@@ -7,8 +7,8 @@ EXTENDS Naturals, FiniteSets
 \*     preserving dirty bits `>= boundLimit` for subsequent higher-limit shaders.
 \*  2) Matrix opcode span accounting (`M4x4`/`M3x4` -> 4 regs, `M4x3`/`M3x3` -> 3,
 \*     `M3x2` -> 2): `analyzeD3dbcConstMeta` must cover the full register span.
-\*  3) Adaptive `D3DQUERYTYPE_EVENT` stall-kick (`PeEventStallTracker`): once
-\*     stalls hit threshold, `Issue(END)` eagerly flushes the pending chunk.
+\*  3) EVENT cuts interleaved with constant updates. PeQuerySubmissionHints
+\*     owns the history, admission and progress properties of these cuts.
 
 CONSTANTS
   MaxSteps,

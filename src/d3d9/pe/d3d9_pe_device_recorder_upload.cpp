@@ -9,6 +9,13 @@
 #include <thread>
 
 namespace {
+bool liveQueryRing(const PeProductionSemanticRecorderState& state) noexcept {
+  return state.sharedCommandRingActive && state.sharedCommandRingHeader &&
+         state.sharedQueueProgress &&
+         __atomic_load_n(&state.sharedCommandRingHeader->failStop, __ATOMIC_ACQUIRE) == 0u &&
+         __atomic_load_n(&state.sharedQueueProgress->failStopOrLost, __ATOMIC_ACQUIRE) == 0u;
+}
+
 class PeTraceWaitScope {
 public:
   PeTraceWaitScope(D9CDevice* device, std::uint32_t kind) noexcept
@@ -100,6 +107,43 @@ void D3D9DeviceImpl::ensureSharedUploadRingInitializedLocked() noexcept {
   }
 }
 
+// S_OK means an actual ring request covers this END. A skipped hint or
+// unavailable ring leaves the ordinary GetData(FLUSH) path responsible.
+HRESULT D3D9DeviceImpl::TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef& query,
+                                                 std::uint32_t issueEpoch) noexcept {
+  assertRecorderThreadConfined();
+  // The Issue guard still covers the same writer and the last boundary.
+  if (!semanticRecorderState_) return S_FALSE;
+  ensureSharedCommandRingInitializedLocked();
+  auto& state = *semanticRecorderState_;
+  if (!liveQueryRing(state) ||
+      __atomic_load_n(&state.sharedQueueProgress->deviceEpoch, __ATOMIC_ACQUIRE) != issueEpoch) {
+    return S_FALSE;
+  }
+  const auto mode = dxmt9::d3d9::pe::peHotKnobs.querySubmission.occlusion;
+  if (!state.occlusionHintBudget.onQualifiedEnd(mode, state.owner.referencesQuery(query),
+                                                issueEpoch)) {
+    return S_FALSE;
+  }
+  const HRESULT hr = FlushPeRecorderForChild();
+  if (FAILED(hr)) return hr;
+  return RequestSharedRingFlushForChild() ? S_OK : S_FALSE;
+}
+
+HRESULT D3D9DeviceImpl::submitDeferredOcclusionLocked() noexcept {
+  auto& state = *semanticRecorderState_;
+  const bool live = liveQueryRing(state) && state.owner.hasQueryIssue();
+  const auto epoch =
+      live ? __atomic_load_n(&state.sharedQueueProgress->deviceEpoch, __ATOMIC_ACQUIRE) : 0u;
+  if (!state.occlusionHintBudget.beforeDraw(live, epoch)) return S_OK;
+  // As for CapacityPre, leave pending state and constants with the new draw.
+  // Later GetData can safely repeat the monotone request if necessary.
+  const HRESULT hr = flushPendingCommandChunk(PeRecorderFlushReason::Child);
+  if (FAILED(hr)) return hr;
+  (void)RequestSharedRingFlushForChild();
+  return S_OK;
+}
+
 bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
@@ -125,6 +169,10 @@ bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
   if (advanced && __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_SEQ_CST) != 0u) {
     (void)dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_WAKE);
   }
+  // PeQuerySubmissionHints.CoverageSound. Only a published prefix covered
+  // by the monotone request can suppress a subsequent GetData(FLUSH).
+  DXMT9_ASSERT(__atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >= targetSeq);
+  DXMT9_ASSERT(__atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_RELAXED) >= targetSeq);
   return true;
 }
 

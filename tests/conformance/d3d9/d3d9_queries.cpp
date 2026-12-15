@@ -7,6 +7,8 @@
  * - test_timestamp_query()
  */
 
+#include "d3d9_query_submission_fixture.hpp"
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d9.h>
@@ -14,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 namespace {
 
@@ -60,7 +63,7 @@ HWND create_window() {
                        nullptr);
 }
 
-IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND window) {
+D3DPRESENT_PARAMETERS present_parameters(HWND window) {
   D3DPRESENT_PARAMETERS pp = {};
   pp.BackBufferWidth = 64;
   pp.BackBufferHeight = 64;
@@ -69,7 +72,11 @@ IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND window) {
   pp.hDeviceWindow = window;
   pp.Windowed = TRUE;
   pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+  return pp;
+}
 
+IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND window) {
+  auto pp = present_parameters(window);
   IDirect3DDevice9* device = nullptr;
   const DWORD flags[] = {
       D3DCREATE_HARDWARE_VERTEXPROCESSING,
@@ -78,6 +85,9 @@ IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND window) {
   };
 
   for (DWORD flags_value : flags) {
+    if (query_fixture::probe() == query_fixture::Probe::Multithreaded) {
+      flags_value |= D3DCREATE_MULTITHREADED;
+    }
     HRESULT hr =
         d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, flags_value, &pp, &device);
     if (SUCCEEDED(hr)) return device;
@@ -269,6 +279,8 @@ void event_query_draw_completion() {
   Fixture fixture;
   if (!fixture.init("event_query_draw_completion")) return;
   auto* device = fixture.device;
+  const auto mode = query_fixture::probe();
+  const bool probe = mode != query_fixture::Probe::Off;
   IDirect3DQuery9* query = nullptr;
   IDirect3DSurface9* target = nullptr;
   IDirect3DSurface9* readback = nullptr;
@@ -293,8 +305,27 @@ void event_query_draw_completion() {
     CHECK_HR(device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE), D3D_OK);
     CHECK_HR(device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1), D3D_OK);
     CHECK_HR(device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE), D3D_OK);
-    for (unsigned issue = 0; issue < 2; ++issue) {
-      const DWORD color = issue ? 0xffc04020u : 0xff20c040u;
+    // With no overrides, check the full adaptive cycle. No FLUSH may
+    // supply progress on an END expected to submit automatically.
+    const auto policy = query_fixture::expectedPolicy("DXMT9_PE_EVENT_STALL_LATCH");
+    const bool latch = policy != 0;
+    const bool adaptive = policy == 2;
+    bool stalls[96]{};
+    bool crossed = false;
+    unsigned hints = 0;
+    unsigned expired = 0;
+    bool resumed = false;
+    const unsigned issues = probe ? (adaptive ? 96u : 64u) : 2u;
+    for (unsigned issue = 0; issue < issues; ++issue) {
+      unsigned recent = 0;
+      bool awake = false;
+      for (unsigned i = issue > 64 ? issue - 64 : 0; i < issue; ++i) {
+        awake |= stalls[i];
+        if (issue - i <= 32) recent += stalls[i];
+      }
+      crossed |= recent >= 16;
+      const bool expectHint = recent >= 16 || (latch && crossed && (!adaptive || awake));
+      const DWORD color = (issue & 1) ? 0xffc04020u : 0xff20c040u;
       struct Vertex {
         float x, y, z, w;
         DWORD color;
@@ -303,7 +334,7 @@ void event_query_draw_completion() {
           {4, 4, 0, 1, color}, {12, 4, 0, 1, color}, {4, 12, 0, 1, color}, {12, 12, 0, 1, color}};
       CHECK_HR(device->Clear(0, nullptr, D3DCLEAR_TARGET, 0xff204060u, 1, 0), D3D_OK);
       IDirect3DVertexBuffer9* vb = nullptr;
-      if (issue) {
+      if (issue == 1) {
         CHECK_HR(device->CreateVertexBuffer(sizeof(vertices), D3DUSAGE_WRITEONLY,
                                             D3DFVF_XYZRHW | D3DFVF_DIFFUSE, D3DPOOL_DEFAULT, &vb,
                                             nullptr),
@@ -335,19 +366,57 @@ void event_query_draw_completion() {
       unsigned pending = 0;
       HRESULT hr = query->GetData(nullptr, 0, 0);
       CHECK_HR_ANY(hr, S_FALSE, S_OK);
-      // A FLUSH poll must make progress even without Present, readback, or a
-      // subsequent producer call. Pending polls preserve caller storage.
+      if (probe && !expectHint) {
+        // A tiny, unpublished END cannot make progress without a cut.
+        if (crossed && expired++ == 0) {
+          Sleep(20);
+          hr = query->GetData(nullptr, 0, 0);
+        }
+        CHECK_HR(hr, S_FALSE);
+      }
+      // No Present, readback or other producer call can supply progress.
+      // Pending polls must preserve the caller's storage.
       const DWORD started = GetTickCount();
+      std::thread reader;
+      bool otherRead = false;
+      if (mode == query_fixture::Probe::Multithreaded && expectHint && hints == 0) {
+        // Two callers may observe the same qualified END. Neither requests
+        // a FLUSH, and both must see the same bytes before the next issue.
+        reader = std::thread([&] {
+          DWORD data[] = {0xdeadbeefu, 0xbaadf00du};
+          do {
+            const HRESULT result = query->GetData(data, sizeof(DWORD), 0);
+            if (data[1] != 0xbaadf00du) return;
+            if (result == S_OK) {
+              otherRead = data[0] == TRUE;
+              return;
+            }
+            if (result != S_FALSE || data[0] != 0xdeadbeefu) return;
+            Sleep(1);
+          } while (GetTickCount() - started < 10000);
+        });
+      }
       do {
         DWORD data[2] = {0xdeadbeefu, 0xbaadf00du};
-        hr = query->GetData(data, sizeof(data[0]), D3DGETDATA_FLUSH);
+        hr = query->GetData(data, sizeof(data[0]), expectHint ? 0 : D3DGETDATA_FLUSH);
         CHECK(data[1] == 0xbaadf00du);
-        if (hr != S_FALSE) break;
+        if (hr != S_FALSE) {
+          if (probe && hr == S_OK) CHECK(data[0] == TRUE);
+          break;
+        }
         CHECK(data[0] == 0xdeadbeefu);
         ++pending;
         Sleep(1);
       } while (GetTickCount() - started < 10000);
+      if (reader.joinable()) {
+        reader.join();
+        CHECK(otherRead);
+        std::printf("EVENT_MT:both_read=%d\n", otherRead && hr == S_OK);
+      }
       CHECK_HR(hr, S_OK);
+      stalls[issue] = !expectHint && pending != 0;
+      if (expectHint && hr == S_OK) ++hints;
+      if (adaptive && expired && expectHint && hr == S_OK) resumed = true;
       std::printf("REACHED:event_query_draw_completion issue=%u pending=%u elapsed_ms=%lu\n", issue,
                   pending, static_cast<unsigned long>(GetTickCount() - started));
       const char* async = std::getenv("DXMT9_ASYNC_QUERY_FENCES");
@@ -372,9 +441,43 @@ void event_query_draw_completion() {
         CHECK_HR(readback->UnlockRect(), D3D_OK);
       }
     }
+    if (probe) {
+      std::printf("EVENT_POLICY:latch=%u nonflush_complete=%u expired=%u resumed=%d\n", policy,
+                  hints, expired, resumed);
+      CHECK(crossed && hints > 0);
+      if (adaptive) {
+        CHECK(hints >= 64 && expired > 0 && resumed);
+      } else {
+        CHECK(latch ? hints > 32 && expired == 0 : expired > 0);
+      }
+      IDirect3DSurface9* backBuffer = nullptr;
+      CHECK_HR(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer), D3D_OK);
+      if (backBuffer) {
+        CHECK_HR(device->SetRenderTarget(0, backBuffer), D3D_OK);
+        backBuffer->Release();
+      }
+    }
   }
   if (readback) readback->Release();
   if (target) target->Release();
+  if (probe && query) {
+    // Keep the trained object alive. The first END in the new device epoch
+    // must wait for a real FLUSH even if the old epoch had a latched hint.
+    auto pp = present_parameters(fixture.window);
+    const HRESULT reset = device->Reset(&pp);
+    CHECK_HR(reset, D3D_OK);
+    if (SUCCEEDED(reset)) {
+      CHECK_HR(query->Issue(D3DISSUE_END), D3D_OK);
+      Sleep(20);
+      DWORD data[] = {0xdeadbeefu, 0xbaadf00du};
+      CHECK_HR(query->GetData(data, sizeof(DWORD), 0), S_FALSE);
+      CHECK(data[0] == 0xdeadbeefu && data[1] == 0xbaadf00du);
+      wait_query(query);
+      CHECK_HR(query->GetData(data, sizeof(DWORD), 0), S_OK);
+      CHECK(data[0] == TRUE && data[1] == 0xbaadf00du);
+      std::puts("EVENT_RESET:reissued");
+    }
+  }
   if (query) query->Release();
 }
 

@@ -6,11 +6,11 @@ HRESULT D3D9PeStateBlockContext::FlushPeRecorderForChild() noexcept {
 bool D3D9PeStateBlockContext::IsStateBlockRecordingForChild() const noexcept {
   return device && device->IsStateBlockRecordingForChild();
 }
-void D3D9PeStateBlockContext::LockStateBlockOperationForChild() noexcept {
-  if (device) device->LockStateBlockOperationForChild();
+void D3D9PeStateBlockContext::LockRecorderForChild() noexcept {
+  if (device) device->LockRecorderForChild();
 }
-void D3D9PeStateBlockContext::UnlockStateBlockOperationForChild() noexcept {
-  if (device) device->UnlockStateBlockOperationForChild();
+void D3D9PeStateBlockContext::UnlockRecorderForChild() noexcept {
+  if (device) device->UnlockRecorderForChild();
 }
 bool D3D9PeStateBlockContext::IsStateBlockRecorderPoisonedForChild() const noexcept {
   return device && device->IsStateBlockRecorderPoisonedForChild();
@@ -144,6 +144,18 @@ void D3D9PeSurfaceTextureContext::ReleaseUnixHandleDeferredForChild(std::uint32_
   }
 }
 
+bool D3D9PeQueryContext::RecorderLockRequiredForChild() const noexcept {
+  return device && device->recorderState_.recorderLockRequired;
+}
+
+void D3D9PeQueryContext::LockRecorderForChild() noexcept {
+  if (device) device->LockRecorderForChild();
+}
+
+void D3D9PeQueryContext::UnlockRecorderForChild() noexcept {
+  if (device) device->UnlockRecorderForChild();
+}
+
 HRESULT D3D9PeQueryContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
 }
@@ -165,9 +177,15 @@ bool D3D9PeQueryContext::RequestSharedRingFlushForChild() noexcept {
   return device && device->RequestSharedRingFlushForChild();
 }
 
-HRESULT D3D9PeQueryContext::AppendQueryIssueForChild(
-    std::uint32_t flags, const dxmt9::d3d9::pe::QueryRef& query) noexcept {
-  return device ? device->AppendQueryIssueForChild(flags, query) : E_FAIL;
+HRESULT D3D9PeQueryContext::TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef& query,
+                                                     std::uint32_t issueEpoch) noexcept {
+  return device ? device->TryHintOcclusionForChild(query, issueEpoch) : S_FALSE;
+}
+
+HRESULT D3D9PeQueryContext::AppendQueryIssueForChild(std::uint32_t flags,
+                                                     const dxmt9::d3d9::pe::QueryRef& query,
+                                                     bool occlusion) noexcept {
+  return device ? device->AppendQueryIssueForChild(flags, query, occlusion) : E_FAIL;
 }
 void D3D9PeQueryContext::ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept {
   if (device) {
@@ -180,11 +198,11 @@ void D3D9PeQueryContext::ReleaseUnixHandleDeferredForChild(std::uint32_t kind, v
 HRESULT D3D9PePresentationContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
 }
-void D3D9PePresentationContext::LockStateBlockOperationForChild() noexcept {
-  if (device) device->LockStateBlockOperationForChild();
+void D3D9PePresentationContext::LockRecorderForChild() noexcept {
+  if (device) device->LockRecorderForChild();
 }
-void D3D9PePresentationContext::UnlockStateBlockOperationForChild() noexcept {
-  if (device) device->UnlockStateBlockOperationForChild();
+void D3D9PePresentationContext::UnlockRecorderForChild() noexcept {
+  if (device) device->UnlockRecorderForChild();
 }
 D3D9PeSurfaceTextureContext* D3D9PePresentationContext::surfaceTextureContextForChild() noexcept {
   return device ? device->surfaceTextureContext() : nullptr;

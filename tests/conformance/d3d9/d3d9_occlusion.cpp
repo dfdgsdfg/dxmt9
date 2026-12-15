@@ -1,6 +1,8 @@
 // Project-authored public PE oracle: exact visibility, query reuse, and pixels.
 // Run explicitly with the real visibility provider; conservative fallback is
 // an intentional negative control, not an alternative passing implementation.
+#include "d3d9_query_submission_fixture.hpp"
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d9.h>
@@ -8,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <thread>
 
 namespace {
 int failures = 0;
@@ -28,6 +31,25 @@ struct Com {
   }
   T* operator->() const { return ptr; }
 };
+
+bool read_visibility(IDirect3DQuery9* query, bool expectHint, DWORD& samples, unsigned& pending) {
+  const DWORD start = GetTickCount();
+  do {
+    DWORD data[] = {0xdeadbeefu, 0xbaadf00du};
+    const HRESULT hr = query->GetData(data, sizeof(DWORD), expectHint ? 0 : D3DGETDATA_FLUSH);
+    CHECK(data[1] == 0xbaadf00du);
+    if (hr != S_FALSE) {
+      CHECK(hr == S_OK);
+      samples = data[0];
+      return hr == S_OK;
+    }
+    CHECK(data[0] == 0xdeadbeefu);
+    ++pending;
+    Sleep(1);
+  } while (GetTickCount() - start < 10000);
+  CHECK(false && "visibility result timed out");
+  return false;
+}
 
 void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
   Com<IDirect3DSurface9> target, depth, readback, scaled, scaledReadback;
@@ -75,6 +97,28 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
         {lo, lo, z, 1, color}, {hi, lo, z, 1, color}, {lo, hi, z, 1, color}, {hi, hi, z, 1, color}};
     OK(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex)));
   };
+  auto softwareDraw = [&](bool indexed) {
+    // XYZ forces the CPU transform path. The triangle is fully depth-hidden.
+    struct Vertex {
+      float x, y, z;
+      DWORD color;
+    };
+    const Vertex vertices[] = {
+        {-0.5f, 0.5f, 0.9f, 0xffff0000u},
+        {0.5f, 0.5f, 0.9f, 0xffff0000u},
+        {-0.5f, -0.5f, 0.9f, 0xffff0000u},
+    };
+    OK(device->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE));
+    OK(device->SetSoftwareVertexProcessing(TRUE));
+    CHECK(device->GetSoftwareVertexProcessing());
+    if (indexed) {
+      const WORD indices[] = {0, 1, 2};
+      OK(device->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, 3, 1, indices, D3DFMT_INDEX16,
+                                        vertices, sizeof(Vertex)));
+    } else {
+      OK(device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, vertices, sizeof(Vertex)));
+    }
+  };
   auto pixels = [&](IDirect3DSurface9* src, IDirect3DSurface9* dst, unsigned extent,
                     DWORD expected) {
     OK(device->GetRenderTargetData(src, dst));
@@ -102,47 +146,165 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
   OK(device->BeginScene());
   draw(0.5f, 0xff00ff00u);
   OK(device->EndScene());
-  const float depths[] = {0.25f, 0.75f, 0.125f};
-  const DWORD colors[] = {0xff00ff00u, 0xffff0000u, 0xff0000ffu};
-  const DWORD expectedCounts[] = {256, 0, 256};
-  for (unsigned issue = 0; issue < 3; ++issue) {
+  const auto mode = query_fixture::probe();
+  const bool probe = mode != query_fixture::Probe::Off;
+  const auto policy = query_fixture::expectedPolicy("DXMT9_PE_OCCLUSION_STALL_HINT");
+  const bool hints = policy != 0;
+  const bool grouped = policy == 2;
+  const char* maxRecords = std::getenv("DXMT9_PE_CHUNK_MAX_RECORDS");
+  const bool capacityPost = probe && maxRecords && std::strcmp(maxRecords, "16") == 0;
+  Com<IDirect3DQuery9> other;
+  if (probe) {
+    OK(device->CreateQuery(D3DQUERYTYPE_OCCLUSION, &other.ptr));
+    if (!other.ptr) return;
+  }
+  // Train A, consume the one hint, then train B while the budget is
+  // exhausted. Present rearms the budget. B sees one old stall at issue 6
+  // and none at issue 7 after two clean non-FLUSH completions.
+  const float depths[] = {0.25f, 0.75f, 0.125f, 0.75f, 0.75f, 0.0625f, 0.75f, 0.03125f};
+  const DWORD colors[] = {0xff00ff00u, 0xffff0000u, 0xff0000ffu, 0xffff0000u,
+                          0xffff0000u, 0xffffff00u, 0xffff0000u, 0xff00ffffu};
+  const DWORD expectedCounts[] = {256, 0, 256, 0, 0, 256, 0, 256};
+  DWORD expected = 0xff00ff00u;
+  for (unsigned issue = 0; issue < (probe ? 8u : 3u); ++issue) {
+    if (capacityPost && issue == 5) {
+      // The last readback emptied the writer. Make Present the sixteenth
+      // record so it settles inside appendRecord. Its budget must be usable
+      // by B now, before any later writer is published.
+      for (unsigned i = 0; i < 15; ++i)
+        OK(device->Clear(0, nullptr, D3DCLEAR_TARGET, expected, 1, 0));
+    }
+    if (issue >= 5) OK(device->Present(nullptr, nullptr, nullptr, nullptr));
+    auto* current = issue < 3 ? query.ptr : other.ptr;
+    const bool expectHint = probe && hints && (issue == 1 || issue == 5 || issue == 6);
     OK(device->BeginScene());
-    OK(query->Issue(D3DISSUE_BEGIN));
+    OK(current->Issue(D3DISSUE_BEGIN));
     draw(depths[issue], colors[issue]);
-    OK(query->Issue(D3DISSUE_END));
-    OK(device->EndScene());
-    DWORD result[2] = {0xdeadbeefu, 0xbaadf00du};
+    OK(current->Issue(D3DISSUE_END));
+    if (!probe) OK(device->EndScene());
+    if (probe && !expectHint) {
+      if (issue == 4 || issue == 7) Sleep(20);
+      CHECK(current->GetData(nullptr, 0, 0) == S_FALSE);
+    }
+    const bool software = mode == query_fixture::Probe::SoftwareVertexProcessing && grouped &&
+                          expectHint && (issue == 5 || issue == 6);
+    if (grouped && expectHint) {
+      CHECK(current->GetData(nullptr, 0, 0) == S_FALSE);
+      if (software) {
+        softwareDraw(issue == 6);
+      } else {
+        draw(0.9f, 0xffff0000u);  // Hidden. The next draw triggers the grouped cut.
+      }
+    }
+    DWORD result = 0;
     unsigned pending = 0;
-    HRESULT hr;
-    const DWORD start = GetTickCount();
-    do {
-      result[0] = 0xdeadbeefu;
-      hr = query->GetData(result, sizeof(DWORD), D3DGETDATA_FLUSH);
-      CHECK(result[1] == 0xbaadf00du);
-      if (hr != S_FALSE) break;
-      CHECK(result[0] == 0xdeadbeefu);
-      ++pending;
-      Sleep(1);
-    } while (GetTickCount() - start < 10000);
-    CHECK(hr == S_OK);
-    if (hr != S_OK) return;
-    CHECK(result[0] == expectedCounts[issue]);
+    if (!read_visibility(current, expectHint, result, pending)) return;
+    if (software) {
+      std::printf("OCCLUSION_SWVP:indexed=%d\n", issue == 6);
+      OK(device->SetSoftwareVertexProcessing(FALSE));
+      OK(device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
+    }
+    if (probe) {
+      OK(device->EndScene());
+      if (issue == 0 || issue == 3 || issue == 4 || issue == 7) CHECK(pending > 0);
+      std::printf("OCCLUSION_POLICY:issue=%u no_flush=%d\n", issue, expectHint);
+      if (capacityPost && issue == 5 && expectHint) std::puts("OCCLUSION_CAPACITY_POST:rearmed");
+    }
+    CHECK(result == expectedCounts[issue]);
     std::printf(
         "REACHED:occlusion_query_draw_pixels issue=%u samples=%lu expected=%lu pending=%u\n", issue,
-        static_cast<unsigned long>(result[0]), static_cast<unsigned long>(expectedCounts[issue]),
+        static_cast<unsigned long>(result), static_cast<unsigned long>(expectedCounts[issue]),
         pending);
     const char* delay = std::getenv("DXMT9_PERF_COMPLETION_SIGNAL_DELAY_MS");
     if (delay && std::strtoul(delay, nullptr, 10) >= 100) CHECK(pending > 0);
     DWORD repeated = 0xdeadbeefu;
-    OK(query->GetData(&repeated, sizeof(repeated), 0));
-    CHECK(repeated == result[0]);
+    OK(current->GetData(&repeated, sizeof(repeated), 0));
+    CHECK(repeated == result);
     // Nothing below may supply progress to the polling loop above.
-    const DWORD expected = issue == 2 ? colors[2] : colors[0];
+    if (expectedCounts[issue]) expected = colors[issue];
     pixels(target.ptr, readback.ptr, 16, expected);
     for (const auto filter : {D3DTEXF_POINT, D3DTEXF_LINEAR}) {
       OK(device->StretchRect(target.ptr, nullptr, scaled.ptr, nullptr, filter));
       pixels(scaled.ptr, scaledReadback.ptr, 8, expected);
     }
+  }
+  if (!probe) return;
+
+  if (grouped) {
+    // Both queries are trained. A must stay pending through B's draw.
+    // Only the next unqueried draw can submit both without a FLUSH.
+    OK(device->Present(nullptr, nullptr, nullptr, nullptr));
+    OK(device->BeginScene());
+    OK(query->Issue(D3DISSUE_BEGIN));
+    draw(0.0234375f, 0xffff00ffu);
+    OK(query->Issue(D3DISSUE_END));
+    if (mode == query_fixture::Probe::Multithreaded) {
+      HRESULT begin = E_FAIL;
+      std::thread adjacent([&] { begin = other->Issue(D3DISSUE_BEGIN); });
+      CHECK(query->GetData(nullptr, 0, 0) == S_FALSE);
+      adjacent.join();
+      OK(begin);
+      std::puts("OCCLUSION_MT:adjacent_begin");
+    } else {
+      CHECK(query->GetData(nullptr, 0, 0) == S_FALSE);
+      OK(other->Issue(D3DISSUE_BEGIN));
+    }
+    draw(0.75f, 0xffff0000u);
+    Sleep(20);
+    CHECK(query->GetData(nullptr, 0, 0) == S_FALSE);
+    OK(other->Issue(D3DISSUE_END));
+    CHECK(query->GetData(nullptr, 0, 0) == S_FALSE);
+    CHECK(other->GetData(nullptr, 0, 0) == S_FALSE);
+    draw(0.9f, 0xffff0000u);
+    DWORD first = 0, second = 0;
+    unsigned pending = 0;
+    if (!read_visibility(query.ptr, true, first, pending) ||
+        !read_visibility(other.ptr, true, second, pending))
+      return;
+    CHECK(first == 256 && second == 0);
+    OK(device->EndScene());
+    std::printf("OCCLUSION_GROUP:first=%lu second=%lu\n", first, second);
+    pixels(target.ptr, readback.ptr, 16, 0xffff00ffu);
+  }
+
+  // The inner END can cut the writer while the outer scope is still live.
+  // The outer query must retain draws on both sides of the cut, including
+  // the shared draw exactly once. Do not supply progress by reading pixels.
+  OK(device->Present(nullptr, nullptr, nullptr, nullptr));
+  OK(device->BeginScene());
+  OK(query->Issue(D3DISSUE_BEGIN));
+  draw(0.015625f, 0xff0000ffu);
+  OK(other->Issue(D3DISSUE_BEGIN));
+  draw(0.0078125f, 0xffff0000u);
+  OK(other->Issue(D3DISSUE_END));
+  if (grouped) draw(0.9f, 0xffff0000u);
+  DWORD inner = 0, outer = 0;
+  unsigned innerPending = 0, outerPending = 0;
+  if (!read_visibility(other.ptr, hints, inner, innerPending)) return;
+  CHECK(inner == 256);
+  draw(0.00390625f, 0xff00ff00u);
+  OK(query->Issue(D3DISSUE_END));
+  if (!read_visibility(query.ptr, false, outer, outerPending)) return;
+  CHECK(outer == 768);
+  OK(device->EndScene());
+  std::printf("OCCLUSION_OVERLAP:inner=%lu outer=%lu hint=%u\n", inner, outer, policy);
+  pixels(target.ptr, readback.ptr, 16, 0xff00ff00u);
+
+  if (grouped) {
+    // With no subsequent draw the ordinary FLUSH must make progress.
+    OK(device->Present(nullptr, nullptr, nullptr, nullptr));
+    OK(device->BeginScene());
+    OK(query->Issue(D3DISSUE_BEGIN));
+    draw(0.001953125f, 0xff00ff00u);
+    OK(query->Issue(D3DISSUE_END));
+    Sleep(20);
+    CHECK(query->GetData(nullptr, 0, 0) == S_FALSE);
+    DWORD samples = 0;
+    unsigned pending = 0;
+    if (!read_visibility(query.ptr, false, samples, pending)) return;
+    CHECK(samples == 256);
+    OK(device->EndScene());
+    std::printf("OCCLUSION_NO_DRAW:samples=%lu\n", samples);
   }
 }
 }  // namespace
@@ -163,9 +325,14 @@ int main(int argc, char** argv) {
   pp.hDeviceWindow = window;
   pp.Windowed = TRUE;
   pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+  DWORD flags = D3DCREATE_HARDWARE_VERTEXPROCESSING;
+  if (query_fixture::probe() == query_fixture::Probe::Multithreaded) {
+    flags |= D3DCREATE_MULTITHREADED;
+  } else if (query_fixture::probe() == query_fixture::Probe::SoftwareVertexProcessing) {
+    flags = D3DCREATE_MIXED_VERTEXPROCESSING;
+  }
   if (!window || !d3d.ptr ||
-      FAILED(d3d->CreateDevice(0, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp,
-                               &device.ptr))) {
+      FAILED(d3d->CreateDevice(0, D3DDEVTYPE_HAL, window, flags, &pp, &device.ptr))) {
     std::printf("SKIP:occlusion_query_draw_pixels: device unavailable\n");
     if (window) DestroyWindow(window);
     return 77;

@@ -88,8 +88,10 @@ FRAME_PATTERNS = (
     re.compile(r"OK: .*finished at frame\s+(\d+)", re.IGNORECASE),
     re.compile(r"OK: rendered frame\s+(\d+)", re.IGNORECASE),
 )
-PERF_COUNTER_PATTERN = re.compile(r"^\[dxmt9-perf\]\s+(.*)$")
-BRIDGE_COUNTER_PATTERN = re.compile(r"^\[dxmt9-bridge-perf\]\s+(.*)$")
+# The game and renderer share a log. A partial game line can precede the
+# final snapshot, leaving only the launcher's counters at column zero.
+PERF_COUNTER_PATTERN = re.compile(r"\[dxmt9-perf\]\s+(.*)$")
+BRIDGE_COUNTER_PATTERN = re.compile(r"\[dxmt9-bridge-perf\]\s+(.*)$")
 PE_RECORDER_COUNTER_PATTERN = re.compile(
     r"^\[dxmt9-device\]\s+(?:[A-Za-z]+:\s+)?"
     r"pe_recorder_(?:stats|gap_call_stats|gap_tail_stats|"
@@ -705,7 +707,7 @@ def extract_dxmt9_perf_counters(log_path: Path) -> dict[str, int | float | str]:
         return {}
     counters: dict[str, int | float | str] = {}
     for line in log_path.read_text(errors="replace").splitlines():
-        match = PERF_COUNTER_PATTERN.match(line)
+        match = PERF_COUNTER_PATTERN.search(line)
         if not match:
             continue
         for key, value in PERF_COUNTER_VALUE_PATTERN.findall(match.group(1)):
@@ -718,7 +720,7 @@ def extract_dxmt9_bridge_counters(log_path: Path) -> dict[str, int | float | str
         return {}
     counters: dict[str, int | float | str] = {}
     for line in log_path.read_text(errors="replace").splitlines():
-        match = BRIDGE_COUNTER_PATTERN.match(line)
+        match = BRIDGE_COUNTER_PATTERN.search(line)
         if not match:
             continue
         for key, value in PERF_COUNTER_VALUE_PATTERN.findall(match.group(1)):

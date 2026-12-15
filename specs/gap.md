@@ -18,7 +18,7 @@ Project-level gap index. Detailed rows live in each domain's `gap.md`; structura
 | Backend | partial | [backend/gap](backend/gap.md) | [backend/log](backend/log.md) | Metal 4 DirectWireEncode over Shared-Ring, pass lowering, resources, UMA lifetime, and encoder lifecycle. |
 | Configuration | partial | [configuration/gap](configuration/gap.md) | [configuration/log](configuration/log.md) | Runtime config (`dxmt9.conf`), `DXMT9_CONFIG`, per-app profiles, and log/cache paths (`R-CFG-*`). |
 | Deployment | partial | [deploy/gap](deploy/gap.md) | [deploy/log](deploy/log.md) | Wine PE / `winemetal_dxmt9.*` builtin and app-local deployment. |
-| Verification | partial | [verification/gap](verification/gap.md) | [verification/log](verification/log.md) | 329-config TLA+ suite (`90` safety + `4` progress + `235` negative controls), AGX audit, and Wine/GPU proof binding. |
+| Verification | partial | [verification/gap](verification/gap.md) | [verification/log](verification/log.md) | 346-config TLA+ suite (`91` safety + `5` progress + `250` negative controls), AGX audit, and Wine/GPU proof binding. |
 | Tests | partial | [tests/gap](tests/gap.md) | [tests/log](tests/log.md) | Shader corpus, Wine D3D9 conformance (`268/268`), and unit-first DoD gaps. |
 | Tracing | partial | [tracing/gap](tracing/gap.md) | [tracing/log](tracing/log.md) | Engine-integrated Perfetto, clock/identity joins, artifact retention, external probes, and observer qualification. |
 | Experiments | partial | [experiments/gap](experiments/gap.md) | [experiments/log](experiments/log.md) | Wild benchmark/experiment coverage and harness evidence contracts. |

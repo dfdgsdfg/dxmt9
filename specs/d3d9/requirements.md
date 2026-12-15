@@ -721,7 +721,9 @@ pointers, or lambdas.
 doorbell wakes (only when `consumerState == SLEEPING` or required by sync
 rules) on `Present` / `PresentEx`, synchronous readbacks, `D3DGETDATA_FLUSH`
 queries, explicit flushes, ring/bulk-pool back-pressure, or `OP_WRAP` batch
-boundaries.
+boundaries. Optional early query cuts follow
+[`R-CORE-11.5(g)`](queries/requirements.md#47-pe-query-submission-hints-r-core-115g)
+and MUST preserve progress on an ordinary FLUSH poll.
 
 **R-CORE-11.6** Hot Opcode Ring capacity (2–4 MiB) and Bulk Transfer Pool
 budgets (8–16 MiB) must be bounded by default so draw-heavy workloads cannot

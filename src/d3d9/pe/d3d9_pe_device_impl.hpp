@@ -960,6 +960,17 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   HRESULT flushPendingCommandChunk(
       PeRecorderFlushReason reason,
       PeRecorderFlushDisposition disposition = PeRecorderFlushDisposition::Submit);
+  HRESULT submitDeferredOcclusionLocked() noexcept;
+  // Transformed software draws enter the UP writers directly. All draw
+  // paths must cut before consuming the next draw's constants and state.
+  [[nodiscard]] HRESULT prepareQuerySubmissionForDrawLocked() noexcept {
+    if (__builtin_expect(
+            semanticRecorderState_ && semanticRecorderState_->occlusionHintBudget.readyForDraw(),
+            0)) {
+      return submitDeferredOcclusionLocked();
+    }
+    return S_OK;
+  }
 
   // Append envelope. Owns the recorder mutex, the negotiation gate, the
   // CapacityPre and CapacityPost flushes, and every append telemetry site.
@@ -1216,8 +1227,8 @@ private:
   HRESULT FlushPeRecorderForChild() noexcept;
 
 public:
-  void LockStateBlockOperationForChild() noexcept;
-  void UnlockStateBlockOperationForChild() noexcept;
+  void LockRecorderForChild() noexcept;
+  void UnlockRecorderForChild() noexcept;
   bool IsStateBlockRecorderPoisonedForChild() const noexcept;
   void DiscardPreparedStateBlockApplyForChild() noexcept;
   void PoisonStateBlockRecorderForChild() noexcept;
@@ -1258,9 +1269,11 @@ public:
   bool PendingChunkReferencesQueryForChild(const dxmt9::d3d9::pe::QueryRef& query) noexcept;
   const D9CSharedQueueProgress* SharedQueueProgressForChild() const noexcept;
   bool RequestSharedRingFlushForChild() noexcept;
+  HRESULT TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef& query,
+                                   std::uint32_t issueEpoch) noexcept;
 
-  HRESULT AppendQueryIssueForChild(std::uint32_t flags,
-                                   const dxmt9::d3d9::pe::QueryRef& query) noexcept;
+  HRESULT AppendQueryIssueForChild(std::uint32_t flags, const dxmt9::d3d9::pe::QueryRef& query,
+                                   bool occlusion) noexcept;
 
   // PE-shadow stateblock support.
   //
@@ -1444,9 +1457,6 @@ public:
                       dxmt9::d3d9::pe::PeSemanticRecordInput{.present = presentBatch.command,
                                                              .surface0 = presentBatch.source});
     const HRESULT appendHr = appendRecord(D9C_COMMAND_RECORD_PRESENT, kStablePresentCadenceBytes);
-    if (SUCCEEDED(appendHr) && semanticRecorderState_) {
-      semanticRecorderState_->chunkHasPresent = true;
-    }
     presentSource->Release();
     if (FAILED(appendHr)) {
       return appendHr;

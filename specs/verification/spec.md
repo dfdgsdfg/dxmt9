@@ -18,8 +18,8 @@ independent protocol models.
 
 ## Exact active TLC inventory
 
-The runner `scripts/check/verify_tla.sh` declares **90 safety models + 4 progress
-configurations + 235 expected counterexamples = 329 configurations**. Every
+The runner `scripts/check/verify_tla.sh` declares **91 safety models + 5 progress
+configurations + 250 expected counterexamples = 346 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.
@@ -32,20 +32,58 @@ standalone safety models.
 | Metal 4, PSO & encoders | [`DrawPsoIdentity`](tla/DrawPsoIdentity.tla), [`PsoSlotPublication`](tla/PsoSlotPublication.tla), [`AsyncPsoPrefetch`](tla/AsyncPsoPrefetch.tla), [`FunctionConstantSpecialization`](tla/FunctionConstantSpecialization.tla), [`VsConstantBankSplit`](tla/VsConstantBankSplit.tla), [`EncoderLifecycle`](tla/EncoderLifecycle.tla), [`Metal4CommandAllocatorAndSync`](tla/Metal4CommandAllocatorAndSync.tla), [`EncodeInitResidencyAndCompletionPool`](tla/EncodeInitResidencyAndCompletionPool.tla), [`Metal4ArchiveAndCrossFrameElision`](tla/Metal4ArchiveAndCrossFrameElision.tla), [`LayeredArchiveMultiGenAndSubBankConsts`](tla/LayeredArchiveMultiGenAndSubBankConsts.tla), [`ArchiveCompactionSafety`](tla/ArchiveCompactionSafety.tla), [`ShaderDualBackendCache`](tla/ShaderDualBackendCache.tla), [`DirectAirDefaultPromotionAndTileInput`](tla/DirectAirDefaultPromotionAndTileInput.tla), [`UnifiedShaderIrPipeline`](tla/UnifiedShaderIrPipeline.tla), [`AirDynamicBankSwitch`](tla/AirDynamicBankSwitch.tla) |
 | PE recorder & StateBlock | [`PeRecorderCommit`](tla/PeRecorderCommit.tla), [`PeRecorderSettlement`](tla/PeRecorderSettlement.tla), [`PeRecorderTransition`](tla/PeRecorderTransition.tla), [`PeDeferredUnixRelease`](tla/PeDeferredUnixRelease.tla), [`PeConstCutAndEventStallKick`](tla/PeConstCutAndEventStallKick.tla), [`PeHotPathDietAndInlineBind`](tla/PeHotPathDietAndInlineBind.tla), [`PeStateBlockTransaction`](tla/PeStateBlockTransaction.tla), [`PeStateBlockValues`](tla/PeStateBlockValues.tla) |
 | Presentation & WSI | [`PresentFrameLatency`](tla/PresentFrameLatency.tla), [`PresentIdAba`](tla/PresentIdAba.tla), [`PresentCbSplit`](tla/PresentCbSplit.tla), [`WsiPresenterReplacement`](tla/WsiPresenterReplacement.tla) |
-| Queries | [`QuerySeqId`](tla/QuerySeqId.tla), [`QueryPublicationFence`](tla/QueryPublicationFence.tla), [`QueryCoveredPending`](tla/QueryCoveredPending.tla), [`QueryReplayReceipt`](tla/QueryReplayReceipt.tla), [`QueryInitializerFence`](tla/QueryInitializerFence.tla), [`QueryOcclusionResults`](tla/QueryOcclusionResults.tla), [`SharedQueryTable`](tla/SharedQueryTable.tla) |
+| Queries | [`PeQuerySubmissionHints`](tla/PeQuerySubmissionHints.tla), [`QuerySeqId`](tla/QuerySeqId.tla), [`QueryPublicationFence`](tla/QueryPublicationFence.tla), [`QueryCoveredPending`](tla/QueryCoveredPending.tla), [`QueryReplayReceipt`](tla/QueryReplayReceipt.tla), [`QueryInitializerFence`](tla/QueryInitializerFence.tla), [`QueryOcclusionResults`](tla/QueryOcclusionResults.tla), [`SharedQueryTable`](tla/SharedQueryTable.tla) |
 | Tracing | [`TracingBatchTransport`](tla/TracingBatchTransport.tla), [`TracingGpuRetirement`](tla/TracingGpuRetirement.tla), [`TracingSessionLifecycle`](tla/TracingSessionLifecycle.tla) |
 
 ### Progress configurations
 
 - [DirectWireEncodeLifecycle.progress.cfg](tla/DirectWireEncodeLifecycle.progress.cfg)
+- [PeQuerySubmissionHints.progress.cfg](tla/PeQuerySubmissionHints.progress.cfg)
 - [QueryReplayReceipt.progress.cfg](tla/QueryReplayReceipt.progress.cfg)
 - [TracingGpuRetirement.progress.cfg](tla/TracingGpuRetirement.progress.cfg)
 - [TracingSessionLifecycle.progress.cfg](tla/TracingSessionLifecycle.progress.cfg)
 
+### PE query submission evidence
+
+`PeQuerySubmissionHints` models one tracked object and a second qualified
+occlusion object on a device. It reduces the EVENT threshold from 16 of 32
+to 2 of 3 and the adaptive quiet interval from 64 to two issues. It keeps
+the two-END occlusion history and one-attempt budget, and compares stall ages
+with an ordered reference. A deferred group belongs to one writer. The most
+recent occlusion boundary decides whether a draw may spend the attempt.
+The model tracks the reference boundary separately from the recorder pause
+bit. END admission and hint registration form one action. A delayed
+registration that overwrites a later BEGIN violates `CutAfterEnd`. The same
+invariant catches a draw that bypasses an eligible group.
+A deferred submission never sets the query's local coverage bit. Repeating
+a request for an already submitted prefix cannot move it back to pending.
+Reset invalidates history. A superseding issue or reset cancels the old
+FLUSH obligation. Weakly fair submission, completion and observation give progress
+for a surviving request. The shared ring, query table and GPU contribution
+protocols have separate models. This bound excludes driver timings, concrete
+resource contents and C++ memory ordering.
+
+`PeQueryStallTracker::onEnd`, `notePending`, `PeOcclusionHintBudget` and
+`needsQueryFlush` implement the corresponding decisions. The conditional
+child guard serializes whole issue and poll operations on multithreaded
+devices. The native `dxmt9-pe-query-stall-prop-spec` exercises the default
+settings, independent overrides and first-device snapshot. It compares the
+production 64-bit history with a deque, checks the lower 32-bit threshold
+and enumerates competing devices, writer closure, UP fallback and intervening
+BEGIN/END sequences. The [public query fixtures](../d3d9/queries/spec.md)
+check progress and visible results, including software-transformed draws,
+cross-thread BEGIN and two readers polling one EVENT.
+Negative controls cover repeated polls, non-FLUSH training, loss of the
+latch or adaptive qualification, missing quiet expiry, stale epoch or
+occlusion history, per-object budget, missing or premature group cuts, delayed
+registration, retained groups, early result success and false coverage.
+A separate temporal control checks that a rejected hint mistaken for coverage
+can strand FLUSH indefinitely.
+
 ### Expected counterexamples
 
 Every counterexample configuration declared in `scripts/check/verify_tla.sh`
-(235 total) must fail at its named runner predicate, rather than merely return
+(250 total) must fail at its named runner predicate, rather than merely return
 a nonzero process status. `ResourceLifetime` additionally requires the
 historical staged-upload/destroy/free trace. A negative control turning green
 is a verification failure. `scripts/check/verify_tla.sh` is the single

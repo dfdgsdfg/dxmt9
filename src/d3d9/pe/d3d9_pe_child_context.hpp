@@ -16,8 +16,8 @@ struct D3D9PeStateBlockContext {
   D3D9DeviceImpl* device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
   bool IsStateBlockRecordingForChild() const noexcept;
-  void LockStateBlockOperationForChild() noexcept;
-  void UnlockStateBlockOperationForChild() noexcept;
+  void LockRecorderForChild() noexcept;
+  void UnlockRecorderForChild() noexcept;
   bool IsStateBlockRecorderPoisonedForChild() const noexcept;
   bool IsChunkRecorderEnabledForChild() const noexcept;
   HRESULT EnsureStateBlockApplyCapacityForChild(const D3D9StateBlockShadow&) noexcept;
@@ -73,20 +73,26 @@ struct D3D9PeSurfaceTextureContext {
 
 struct D3D9PeQueryContext {
   D3D9DeviceImpl* device = nullptr;
+  bool RecorderLockRequiredForChild() const noexcept;
+  void LockRecorderForChild() noexcept;
+  void UnlockRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForChild() noexcept;
   bool IsChunkRecorderEnabledForChild() const noexcept;
   bool PendingChunkReferencesQueryForChild(const dxmt9::d3d9::pe::QueryRef&) noexcept;
   const D9CSharedQueueProgress* SharedQueueProgressForChild() const noexcept;
   bool RequestSharedRingFlushForChild() noexcept;
-  HRESULT AppendQueryIssueForChild(std::uint32_t, const dxmt9::d3d9::pe::QueryRef&) noexcept;
+  HRESULT TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef& query,
+                                   std::uint32_t issueEpoch) noexcept;
+  HRESULT AppendQueryIssueForChild(std::uint32_t, const dxmt9::d3d9::pe::QueryRef&,
+                                   bool occlusion) noexcept;
   void ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept;
 };
 
 struct D3D9PePresentationContext {
   D3D9DeviceImpl* device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
-  void LockStateBlockOperationForChild() noexcept;
-  void UnlockStateBlockOperationForChild() noexcept;
+  void LockRecorderForChild() noexcept;
+  void UnlockRecorderForChild() noexcept;
   D3D9PeSurfaceTextureContext* surfaceTextureContextForChild() noexcept;
   HRESULT PresentPrimarySwapChainForChild(const RECT* src, const RECT* dst, HWND wnd,
                                           const RGNDATA* dirty, DWORD flags) noexcept;

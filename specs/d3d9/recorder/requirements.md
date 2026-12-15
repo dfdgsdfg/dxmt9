@@ -257,6 +257,9 @@ contract explicitly covers the callback.
 The same guard serializes default-pool child ownership increments/decrements
 with `Reset`'s legality read under `D3DCREATE_MULTITHREADED`; the unlocked lane
 retains its ordinary non-atomic counter and one disabled guard branch.
+For [query submission](../queries/requirements.md#47-pe-query-submission-hints-r-core-115g)
+the guard MUST cover each full `Issue` or `GetData` operation, including
+history, group membership and submission requests.
 
 **R-CORE-REC-5.1.3** StateBlock recorder poison is a fail-stop lifetime, not a
 per-call flag. A post-entry End failure, wrapper publication failure after an

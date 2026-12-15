@@ -225,6 +225,11 @@ Default-pool child ownership callbacks use this same guard, so `Reset`'s
 legality read is serialized with concurrent resource creation/destruction on a
 multithreaded device; the disabled lane keeps the existing plain counter and
 only the guard's branch.
+The query child caches the device's lock requirement at construction.
+The same guard spans the [complete query operation](../queries/spec.md#31-pe-submission-hints-r-core-115g)
+so a later BEGIN cannot interleave between recording a qualifying END and
+registering the group. Each poll releases the guard before control returns
+to the application.
 Apply preparation reserves live constant capacity and resolves implicit FVF
 declarations before backend mutation. A live `SetFVF` resolves and publishes
 its cached implicit declaration transaction before changing FVF/declaration

@@ -11,9 +11,10 @@ D3D9 queries let the application probe GPU state asynchronously. Because dxmt9
 uses a deferred command queue, query results are not available until the GPU has
 processed the commands that surround the query. The implementation uses POD
 query operations plus CPU-visible ordinary and initializer completion fences.
-Section 7 describes the implemented completion path. Section 4 describes the
-opt-in Metal occlusion result provider; section 5 describes the still-incomplete
-timestamp target.
+Section 3.1 describes the DirectWire shared-slot path and PE submission policy.
+Section 4 describes the default Metal occlusion result provider. Sections 2
+and 7 document the underlying fence contract and compatibility paths. The
+Unix writer experiments below are independent of PE END scheduling.
 
 The default-off deferred-END candidate (`R-CORE-11.5(d–e)`) retains that
 completion predicate and initializer authority. A queue-local writer owns one
@@ -64,7 +65,8 @@ CommandQueue state:
 A query requires `completedSeqId >= fence.sequence` as well as successful
 initializer completion, a live queue incarnation and the current issue epoch.
 An unbound deferred marker never satisfies this condition. The following
-diagram describes the default eager-END path.
+diagram describes the eager writer reference. A DirectWire END remains a
+PE record until the owning chunk is published as described in section 3.1.
 
 ```mermaid
 sequenceDiagram
@@ -104,10 +106,10 @@ sequenceDiagram
 An event query is a GPU fence with a `BOOL` public result. A caller may poll
 with `GetData(NULL, 0, flags)` without requesting result bytes.
 
-In the default path, `Issue(D3DISSUE_END)` publishes the current writer
-and captures its actual prefix, rather than inserting a new Metal query
-command. No Metal query object is required. Section 7 adds initializer success,
-queue incarnation and failure to the ordinary `completedSeqId` condition.
+DirectWire records `Issue(D3DISSUE_END)` in order with surrounding draws.
+During encoding, `Device::issueDirectWireQuery` binds the actual admitted
+chunk sequence. EVENT requires no Metal visibility result. Its shared slot
+can advertise an END generation before the GPU has completed the work.
 
 `GetData(NULL, 0, flags)` polls that receipt. If the query is unresolved and
 `D3DGETDATA_FLUSH` is set, it requests submission of the published prefix.
@@ -122,6 +124,100 @@ The sticky submission request is the deadlock breaker for this loop. The
 finish thread advances `completedSeqId` only after actual GPU completion;
 initializer completion is observed independently.
 
+### 3.1 PE submission hints (`R-CORE-11.5(g)`)
+
+**Adaptive EVENT and grouped OCCLUSION are the default** for shared-slot
+queries. The first device resolves `PeQuerySubmissionPolicy` once in the
+process-wide PE settings. Each `D3D9QueryImpl` initializes its own history
+when it acquires a shared slot. Submission timing can change while draw
+order, result ownership, Unix encoding, completion waterlines and the wire
+ABI stay fixed. The scheduling policy applies to every application.
+
+| Policy | Decision at an admitted END, before shifting the mask |
+|---|---|
+| Adaptive EVENT (default, `DXMT9_PE_EVENT_STALL_LATCH=2`) | Qualify when at least 16 of this object's last 32 ENDs had a pending FLUSH. Keep qualification for the epoch. Hint while at least one of the last 64 issues stalled. |
+| EVENT latch (`1`) | Use the same initial qualification and keep hinting until the next device epoch or object destruction. |
+| EVENT window (`0`) | Reevaluate the 16-of-32 threshold on every END. |
+| Grouped OCCLUSION (default, `DXMT9_PE_OCCLUSION_STALL_HINT=2`) | If either of the last two ENDs on this object stalled and the device still has its optional cut, defer that cut in the current writer so adjacent queries can join. |
+| Immediate OCCLUSION (`1`) | Use the same history and device budget, with submission at END. |
+| OCCLUSION reference (`0`) | Disable early occlusion submission. |
+| Other types or no shared slot | No early submission under this policy. |
+
+Each diagnostic override accepts the exact strings `0`, `1` and `2`.
+An absent, empty or invalid value independently selects the default.
+The newest bit of `PeQueryStallTracker` records one valid `S_FALSE` with
+FLUSH, regardless of how many times the app polls. A successful BEGIN
+suspends training until the next END. A new epoch clears both the window
+and the latch before the decision. The shared path checks the current issue,
+flags, public buffer, epoch and failure state. The fallback poll trains only
+a qualified pending END with a matching wait epoch. Invalid or unqualified
+observations leave the history alone. A previously qualified EVENT object
+wakes on the END following a new stall. No per-poll clock, allocation or
+environment lookup is needed.
+
+With `D3DCREATE_MULTITHREADED` or forced locking, the conditional recorder
+guard covers each complete `Issue` and `GetData` operation. It orders the
+admitted boundary, history change and group registration together. Otherwise
+an earlier END could arm a group after a concurrent BEGIN had paused it.
+The normal single-producer device skips the lock.
+
+`TryHintOcclusionForChild` checks the live command ring and pending query
+identity under the recorder guard. An already sealed END cannot cut an
+unrelated writer. One `PeOcclusionHintBudget` belongs to the device recorder.
+Reservation consumes the attempt even if the subsequent request is declined,
+since the cut may already have published a chunk. The successful Present
+settlement that increments `wirePresentOrdinal` alone rearms the budget.
+The sealed owner's `hasPresent()` is authoritative even when a capacity
+cut publishes Present inside `appendRecord`. Unrelated publication, failed
+Present and a different query do not rearm the budget.
+
+In grouped mode the recorder remembers the issue epoch and last occlusion
+boundary. For example, after A END, B BEGIN pauses the cut through B's draw.
+B END resumes it even if B did not qualify independently. Both the fast draw
+recorder and the direct UP writers for software-transformed vertices call
+`prepareQuerySubmissionForDrawLocked` before consuming constants or state.
+When the last boundary is END, `submitDeferredOcclusionLocked` checks that
+the writer is live in the same epoch, spends the budget and submits the
+prefix. A fallback through both paths cannot spend the same attempt twice.
+A still-active outer scope may span that cut. Settlement or discard clears
+the deferred state. The recorder retains no query pointer for this hint.
+
+Immediate hints use the ordinary child barrier. Deferred submission uses
+the same pre-draw flush as a capacity cut. Both use the shared ring doorbell.
+The actual producer token supplies the monotone request target. The producer
+token, a PE chunk publication and a Metal command-buffer commit are distinct.
+Only a covered request sets `flushedForCurrentIssue_` at END. Deferred
+queries leave this bit clear and can repeat the monotone request. A skipped,
+deferred or rejected hint leaves `GetData(FLUSH)` able to submit even without
+a later draw or Present. Recorder failure propagates to the caller. A
+non-FLUSH poll does not publish the pending chunk.
+
+A new shared result requires matching `readyGen`, device and slot epochs,
+successful slot and device state, and `completedSeqId >= endSeqId`. EVENT
+publishes the generation during encode. An active OCCLUSION result also waits
+for visibility contributions before publishing the sample count. Pending
+polls leave the output unchanged. A hint cannot bypass either gate.
+
+[PeQuerySubmissionHints](../../verification/tla/PeQuerySubmissionHints.tla)
+checks the reduced history, competing budget and FLUSH progress. The
+`dxmt9-pe-query-stall-prop-spec` test binds these decisions to the full
+production window and tests independent overrides and cold initialization.
+Set `DXMT9_TEST_QUERY_SUBMISSION=1` on the public Wine query and occlusion
+fixtures with both policy overrides unset to exercise the defaults. Value
+`2` creates a multithreaded device and adds a second EVENT reader and a
+cross-thread occlusion BEGIN. Value `3` makes the visibility fixture trigger
+two grouped submissions with software-transformed draws, one indexed and
+one unindexed. The EVENT fixture checks dormancy, reactivation and a trained
+object across Reset. The visibility fixture checks two objects sharing one
+budget, expiry after two clean issues, adjacent queries, a cut inside an outer
+query and FLUSH with no later draw. With `DXMT9_PE_CHUNK_MAX_RECORDS=16` it
+also fills the writer with 15 clears and a Present before the next hint.
+Both fixtures check non-FLUSH completion of predicted cuts, ordinary FLUSH
+fallback, sentinel bytes and pixel readback.
+The [CoP Day comparison](../../../docs/performance/baselines/baselines-cop-query-submission-20261215.md)
+records the trade-off between whole-scene frame times and later isolated
+queries. [Qualification gaps](../gap.md) cover remaining workload and fault evidence.
+
 ---
 
 ## 4. D3DQUERYTYPE_OCCLUSION
@@ -129,55 +225,33 @@ initializer completion is observed independently.
 An occlusion query counts the number of samples that pass the depth-stencil test
 between `BEGIN` and `END`.
 
-`DXMT9_METAL_OCCLUSION` defaults to `1` and DirectWire unconditionally uses Metal 4 visibility result buffers (`MTLVisibilityResultModeCounting`) with lock-free shared query table completion.
+`DXMT9_METAL_OCCLUSION` defaults to `1`. DirectWire uses Metal 4 visibility
+result buffers (`MTLVisibilityResultModeCounting`) and a shared query table
+for local PE completion checks.
 
-The PE QueryIssue wire record is unchanged. Unix core BEGIN creates an
-`OcclusionResult` qualified by object identity, issue generation and reset epoch.
-Core constructs an immutable active `OcclusionScope` (at most 64 simultaneous
-queries); replacing membership first publishes the previous ordinary writer.
-Publication attaches that scope to the active command stream. Repeated BEGIN replaces
-only that query's result generation; repeated END preserves its result. Old
-published scopes retain old generations independently of public Query lifetime.
-Released active owners are pruned at the next query boundary, and reset drains
-before clearing all membership. No strong device Query registry delays release.
+The PE QueryIssue record carries the opaque query handle and flags. At
+encode, `Device::issueDirectWireQuery` builds an immutable active scope of up
+to 64 queries, retaining other non-abandoned results. BEGIN creates a new
+generation even when it supersedes a previous BEGIN. END removes that
+query's membership and binds the actual chunk sequence. Submitted work
+retains its original generation across reissue and release. A cut at an
+inner END preserves the outer query's membership on both sides.
 
-Each actual render pass allocates a separate, zeroed CPU-readable eight-byte
-contribution. Counting is enabled once at pass creation and stays enabled for
-all user draws in that encoder: Metal permits setting a particular visibility
-offset only once per pass. Clear/copy/helper work closes the user encoder and
-does not contribute.
-At successful completion the retained contribution is added once to every
-member of that pass's immutable scope; callbacks precede the queue completion
-waterline. Each contribution's command-buffer status must be checked, including
-mid-chunk command buffers. Reusing one slot across encoders must never be assumed
-to accumulate. Saturating 64-bit totals are clamped to DWORD on public reads.
+`MetalDirectBackendOps::tryEmitInPassQueryIssue` can change the active scope
+within a render pass that has an eligible visibility buffer and free slots.
+It disables the previous counting interval and defers arming the next one
+until a user draw. If this path is unavailable the encoder closes the pass.
+A PE cut may cause additional passes or command buffers. The result includes
+each contributing interval exactly once in either case. Color, depth, stencil
+and multisample contents required by later work survive the boundary.
 
-`GetData` requires the ordinary/initializer END fence, current reset epoch, no
-failure and zero outstanding contributions. Zero outstanding contributions
-before encoding is not itself completion. Pending and failed reads preserve
-caller bytes. Allocation, encoder and command-buffer failure cannot report a
-successful zero. Even the synchronous query-policy override does not bypass
-the candidate's actual result fence.
-
-The provider preserves membership boundaries across the DirectWire command
-stream; a scope change closes an active render pass. Queried FFP draws use
-portable FFP because tile-FFP alpha rejection occurs after rasterization.
-Production queries take precedence over the diagnostic visibility scout's
-single Metal visibility attachment. EVENT END coalescing policy is unchanged;
-occlusion membership changes are eager boundaries and must not be advertised as
-a batching optimization.
-
-Early-prefix publication is suppressed whenever this provider is enabled,
-including before the first BEGIN, so an unscoped prefix cannot park waiting
-for a scope-incompatible successor.
-
-While the provider is enabled, pass stores conservatively preserve color,
-depth and stencil across every source boundary, including unqueried
-predecessors. Neither source-local DontCare proof nor deferred Unknown store
-selection is admitted. MSAA color attachments use StoreAndMultisampleResolve
-so the resolved image and the multisample contents both survive a later Load.
-Ordinary Load/Clear selection is unchanged. Query cuts are not live-out death;
-re-admitting store elision requires a separate cross-boundary proof.
+Each counted interval uses a fresh zeroed eight-byte contribution. On
+completion the encoder credits the retained scope. Helper work does not
+contribute. The BEGIN sentinel prevents publication while the query remains
+active, and the shared slot token protects reissue. Public reads clamp the
+64-bit result to DWORD. An incomplete or failed contribution cannot authorize
+a successful zero. The shared generation and GPU fence gates in section 3.1
+also apply to a completely hidden draw.
 
 Evidence owners: `QueryOcclusionResults.tla`, the shared predicates in
 `include/dxmt9/query_occlusion.hpp`, core lifecycle tests, and the production
@@ -235,7 +309,7 @@ initializer, identity or persistent FLUSH submission checks.
 It defaults ON; explicit `0` (or an empty value) selects the synchronous
 diagnostic/reference path. This is a completion-policy change, not a new
 Metal occlusion/timestamp result provider.
-By default, END first settles any compatibility draw batch, then publishes the ordinary
+In the compatibility writer path, END first settles the draw batch, then publishes the ordinary
 queue writer and obtains `{queue incarnation, published sequence}` under the
 queue mutex. With no writer it captures the existing published prefix, including
 zero for a genuinely empty queue. It does not invent a Query GPU command or
@@ -427,9 +501,8 @@ CBs. Compare it with the separate `sub_command_buffers` commit counter and
 attribution. Final group totals and the first 128 identity events have distinct
 populations. The observer does not turn the candidate on.
 
-Completion fencing alone does not prove query data. Section 4's separately
-gated occlusion provider supplies real visibility values; GPU timestamp data
-remains a separate gap.
+Completion fencing alone does not prove query data. Section 4 describes the
+visibility result owner. Timestamp qualification is tracked separately.
 
 ---
 

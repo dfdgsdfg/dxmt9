@@ -52,8 +52,9 @@ including the unqueried predecessor published by BEGIN. Source-local suffix
 exhaustion is not evidence that a later query will not read the attachment.
 
 The initial bounded provider may retain an eager source boundary and reject
-unsupported replay/parallel admission before effects. Missing wild coverage
-keeps the provider opt-in; that gate does not make synthetic results correct.
+unsupported replay/parallel admission before effects. A submission hint MUST
+preserve all contribution and completion gates, including when it changes
+the number of command buffers.
 
 ### 1.3 Validation and Support Probes (`R-CORE-8.3`)
 
@@ -258,7 +259,46 @@ evidence obligations, not claims implied by promotion.
 
 ---
 
-### 4.7 Query-scope CB composition (`R-CORE-8.2(b)`)
+### 4.7 PE query submission hints (`R-CORE-11.5(g)`)
+
+An early submission hint MAY cut the ordered recorder stream after a
+successfully admitted END. It MUST preserve the serial query
+generations, active scopes, result bytes and GPU completion requirements.
+Only a valid pending `GetData(FLUSH)` for that issue MAY train its query.
+Repeated polls count once. BEGIN, pre-issue polls, errors, non-FLUSH polls
+and stale epochs cannot supply a stall. Device epoch changes clear history.
+
+For shared-slot queries, PE MUST default to adaptive EVENT and grouped
+OCCLUSION submission. EVENT qualifies after at least 16 stalled issues
+among the previous 32 ENDs of the same object. Adaptive EVENT MUST retain
+qualification within the epoch, suspend hints after 64 consecutive issues
+without a pending FLUSH and resume on the END following a new stall.
+OCCLUSION qualifies when either of the object's previous two ENDs stalled.
+All occlusion objects on a device share one attempt until the next
+successfully published Present, including the interval before the first
+Present. A Present that fills its writer counts at publication even when it
+seals inside the append operation. No other cut renews the budget.
+
+Grouped OCCLUSION hints MUST defer the optional cut until the next recorded
+draw for which the most recent occlusion boundary in that writer is END.
+This applies to hardware and software vertex processing, with or without
+indices. An intervening BEGIN MUST pause the hint until another END. The
+hint MUST expire with its writer, including discard, and MUST NOT claim
+coverage while deferred. On multithreaded devices, END admission and hint
+registration MUST be a single recorder operation. Polling the same issue
+MUST preserve the same history and public result as a serial execution.
+
+The budget applies only to optional work. A skipped or rejected hint MUST
+leave ordinary FLUSH progress available, even without a later draw or Present.
+Only actual submission coverage MAY suppress a duplicate request. Publication
+failure MUST propagate through the existing recorder failure protocol. A hint
+MUST NOT invent a receipt, return bytes early, block for GPU completion or
+change the PE/Unix wire format. Independent comparison overrides MAY select
+the rolling EVENT window, an always-awake latch, immediate OCCLUSION submission
+or no early OCCLUSION submission. The same correctness obligations apply to
+each setting. Performance comparisons MUST identify the two policies separately.
+
+### 4.8 Query-scope CB composition (`R-CORE-8.2(b)`)
 
 Consecutive scoped sources may share a bounded command-buffer chain only under
 the [DirectWireEncode spec](../../backend/direct-wire-encode/spec.md).

@@ -653,7 +653,7 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEve
     semanticRecorderState_->chunkRetainedStreamMask = 0u;
     semanticRecorderState_->chunkRetainedIndexBuffer = false;
     semanticRecorderState_->chunkHasInStreamUploadCommit = false;
-    semanticRecorderState_->chunkHasPresent = false;
+    semanticRecorderState_->occlusionHintBudget.onWriterClosed(false);
     semanticRecorderState_->chunkUsedPayloadFirst = false;
   }
   if (semanticRecorderState_) {
@@ -754,7 +754,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
         (commitReason == PeRecorderFlushReason::Present && ((sr->presentEpochCounter & 63u) == 0u));
     const bool willAdvanceEpoch = semanticOwner->willAdvanceRetainerEpoch(baseAdvanceEpoch);
     bool presentWithinLatency = false;
-    if (commitReason == PeRecorderFlushReason::Present && sr->chunkHasPresent && !hasReadback &&
+    if (commitReason == PeRecorderFlushReason::Present && hasPresent && !hasReadback &&
         !willAdvanceEpoch && !ringFailStop && !dxmt9PeRecorderFaultsEnabled()) {
       const std::uint64_t nextPresentOrdinal = sr->wirePresentOrdinal + 1u;
       const std::uint32_t latency =
@@ -1208,15 +1208,16 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
         reason == PeRecorderFlushReason::StateBlock ||
         (reason == PeRecorderFlushReason::Present &&
          (!semanticRecorderState_ || (semanticRecorderState_->presentEpochCounter++ & 63u) == 0u));
+    // A capacity-post cut can publish Present inside appendRecord, before
+    // the public Present call regains control. Use the sealed writer itself.
+    const bool publishedPresent = semanticOwner->hasPresent();
     (void)semanticOwner->settle(advanceRetainerEpoch);
     if (semanticRecorderState_) {
-      if (semanticRecorderState_->chunkHasPresent) {
-        ++semanticRecorderState_->wirePresentOrdinal;
-      }
+      if (publishedPresent) ++semanticRecorderState_->wirePresentOrdinal;
+      semanticRecorderState_->occlusionHintBudget.onWriterClosed(publishedPresent);
       semanticRecorderState_->chunkRetainedStreamMask = 0u;
       semanticRecorderState_->chunkRetainedIndexBuffer = false;
       semanticRecorderState_->chunkHasInStreamUploadCommit = false;
-      semanticRecorderState_->chunkHasPresent = false;
       semanticRecorderState_->chunkUsedPayloadFirst = false;
       semanticRecorderState_->cadenceBytes = 0u;
       semanticRecorderState_->syncPublishedProducerSeq();
