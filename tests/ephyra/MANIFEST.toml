@@ -25,7 +25,7 @@ status = "active"
 abi_entry = "dxmt9_ephyra_direct_state"
 oracle_kind = "differential-serial-fake-metal"
 requirements = ["R-BACK-45.4", "R-BACK-45.8", "R-BACK-45.9", "R-BACK-45.10", "R-BACK-45.11"]
-tla_models = ["DirectWireStateRefinement", "PendingClearRefinement"]
+tla_models = ["DirectWireStateRefinement"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels"]
 
 # Production core/reference baseline: 1b4fbccfef8f36bd10255e02616f0b76d11d74dc.
@@ -80,7 +80,7 @@ status = "active"
 abi_entry = "dxmt9_ephyra_pe_recorder_stateblock"
 oracle_kind = "invariant-tla-mirror"
 requirements = ["R-D3D9-1.*", "R-D3D9-2.*", "R-VERIF-8.6", "R-VERIF-8.7"]
-tla_models = ["PeRecorderCommit", "PeRecorderScalarProjection", "PeRecorderSemanticProjection", "PeRecorderSettlement", "PeRecorderTransition", "PeStateBlockTransaction", "PeStateBlockValues", "StateBlockOrderedReplay"]
+tla_models = ["PeRecorderCommit", "PeRecorderSemanticProjectionTable", "PeRecorderSettlement", "PeRecorderTransition", "PeStateBlockTransaction", "PeStateBlockValues", "StateBlockOrderedReplay"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
 
 [[target]]
@@ -90,7 +90,8 @@ status = "active"
 abi_entry = "dxmt9_ephyra_query_lifecycle"
 oracle_kind = "invariant-tla-mirror"
 requirements = ["R-BACK-9.*", "R-D3D9-9.*", "R-VERIF-8.6", "R-VERIF-8.7"]
-tla_models = ["QuerySeqId", "QueryPublicationFence", "QueryCoveredPending", "QueryReplayReceipt", "QueryInitializerFence", "QueryOcclusionResults"]
+tla_models = ["QuerySeqId", "QueryPublicationFence", "QueryCoveredPending", "QueryReplayReceipt", "QueryInitializerFence", "QueryOcclusionResults", "PeQuerySubmissionHints"]
+temporal_properties = ["CoverageSound", "NoEarlyResult", "FlushProgress", "CutAfterEnd"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
 
 [[target]]

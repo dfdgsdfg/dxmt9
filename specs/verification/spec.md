@@ -29,7 +29,15 @@ Check the trigger is reachable and that the intended control can strand it.
 | Safety at every transition | [Safety config](tla/PeQuerySubmissionHints.cfg) checks `CoverageSound` and `NoEarlyResult`. A rejected hint cannot cover a pending FLUSH, and success requires readiness |
 | Progress of one pending FLUSH | [Progress config](tla/PeQuerySubmissionHints.progress.cfg) checks `FlushProgress` under weak fairness of Submit, Complete and Read. Reset or a superseding issue cancels that obligation |
 | Sensitivity to a lost request | With `SuppressFlush`, the [safety control](tla/PeQuerySubmissionHints.suppress-flush.counterexample.cfg) violates `CoverageSound`. The [temporal control](tla/PeQuerySubmissionHints.lost-progress.counterexample.cfg) violates `FlushProgress` when a polled request remains in Open forever with `covered = TRUE` |
-| Production binding | `tests/native/pe/pe_query_stall_prop_spec.cpp` exercises `groupedWriters` and `needsQueryFlush`. These finite histories check decisions. Real polling and public results require the [PE fixtures](../d3d9/queries/spec.md) |
+| Production binding | [Scheduled queries](../../tests/native/pe/query_schedule.hpp) use the PE history, group budget, FLUSH predicate and occlusion readiness. The [event monitor](../../scripts/run_suites/query_monitor.py) compares each transition with an ordered reference. Real polling and public results require the [PE fixtures](../d3d9/queries/spec.md) |
+
+The [temporal campaign](../../tests/ephyra/README.md#search-temporal-schedules)
+binds `CoverageSound`, `NoEarlyResult`, `FlushProgress` and `CutAfterEnd` to
+positive configurations and named negative controls. With TLC enabled, each
+supported counterexample is projected onto the tracked issue and checked
+against the native mutant. Projection compares phase, coverage, polling and
+GPU readiness. It does not reproduce every model policy or prove fairness in
+the runtime. Unsupported traces fail the import.
 
 For a counterexample, check that its schedule is feasible in the current
 implementation. Reproduce a code defect with controlled actions. For an
@@ -65,10 +73,13 @@ a diagnostic on its fixed stream.
 
 The [PE paired check](../../tests/native/pe/pe_query_cost_prop_spec.cpp)
 enumerates 1,152 histories with 1–8 qualified ENDs, 0–8 intervening records,
-optional BEGIN, accepted or declined cuts and a terminal FLUSH, close, reset
+optional BEGIN, accepted or declined ring requests and a terminal FLUSH, close, reset
 or stop. It compares grouped and disabled hints against a closed-form
-distance sum. Each accepted cut or covering FLUSH/close is a modeled
-publication. Cancellation and outstanding work are counted separately.
+distance sum. A successful cut publishes its prefix before the ring request.
+A declined request can therefore leave published work. Neither grouped
+outcome sets the individual coverage bit. A pending issue can request FLUSH
+once and reuse that coverage on a second poll. Cancellation and outstanding
+work are counted separately.
 
 1. Choose a production decision, an independent correctness oracle and a
    counter at that boundary. Declare the input size range, scenario minima,

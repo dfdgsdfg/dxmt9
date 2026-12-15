@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Paired, bounded schedule search and replay for native Ephyra properties."""
+import argparse
+import ctypes as ct
+from fractions import Fraction
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import sys
+import tomllib
+
+from query_monitor import (CONTROLS, DRAIN, MIDDLE, MODEL, PREFIX, TLA, Violation,
+                           check_control, import_tlc, monitor)
+from temporal_workloads import ADAPTERS, OBJECTIVES, adapter, measure
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / "build-ephyra/tests/ephyra"
+SCHEMA = "dxmt9.temporal.v1"
+MODELS = dict(query=MODEL, queue="CommandQueue", resource="ProducerMarkReclaim",
+              present="PresentFrameLatency", buffer="DynamicBufferStagedRingRefinement")
+# Prefix is the training issue and target END. The drain is always executed.
+QUERY_SEEDS = [
+    ["Record", "Record", "Draw", "Poll", "Flush", "Submit", "Complete", "Record", "Read"],
+    ["BeginOther", "Draw", "EndOther", "Decline", "Flush", "Flush"],
+    ["Close", "Poll", "Poll", "Flush", "Submit", "Poll", "Complete", "Read"],
+    ["Draw", "Submit", "Complete", "Read"],
+]
+FIXTURES = {
+    "CoverageSound": ["End", "Flush", "RejectHint"],
+    "NoEarlyResult": ["End", "Flush", "Poll"],
+    "FlushProgress": ["End", "Flush", "RejectHint", "Flush", "Stutter"],
+    "CutAfterEnd": PREFIX + ["BeginOther", "Draw"],
+}
+
+
+def digest(value):
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def audit(target="query"):
+    """Each projected property must have a positive config, named mutant and native control."""
+    manifest = tomllib.loads((ROOT / "tests/ephyra/MANIFEST.toml").read_text())
+    targets = {row["driver"]: row for row in manifest["target"]}
+    binding = MODELS[target]
+    if binding not in targets[ADAPTERS[target]]["tla_models"]:
+        raise ValueError(f"missing {target} model binding")
+    if target != "query":
+        return {name: sha256((TLA / name).read_bytes()).hexdigest()
+                for name in (binding + ".tla", binding + ".cfg")}
+    query = targets[ADAPTERS["query"]]
+    if (MODEL not in query["tla_models"] or set(query["temporal_properties"]) != set(CONTROLS)
+            or set(FIXTURES) != set(CONTROLS) or not set(ADAPTERS.values()) <= targets.keys()):
+        raise ValueError("temporal registry mismatch")
+    files = [MODEL + ".tla", MODEL + ".cfg", MODEL + ".progress.cfg"]
+    model = (TLA / files[0]).read_text()
+    for name, (suffix, mutation, _) in CONTROLS.items():
+        config = f"{MODEL}.{suffix}.counterexample.cfg"
+        files.append(config)
+        negative = (TLA / config).read_text()
+        positive = (TLA / files[2 if name == "FlushProgress" else 1]).read_text()
+        kind = "PROPERTY" if name == "FlushProgress" else "INVARIANT"
+        if (f"\n{name} ==" not in model or f'{kind} {name}' not in negative
+                or f'CONSTANT Mutation = "{mutation}"' not in negative
+                or not any(line.startswith(kind) and name in line.split()[1:] for line in positive.splitlines())):
+            raise ValueError(f"unbound temporal control {name}")
+    return {name: sha256((TLA / name).read_bytes()).hexdigest() for name in files}
+
+
+def verify_tlc(jar, directory, run):
+    directory.mkdir()
+    for name in audit():
+        shutil.copyfile(TLA / name, directory / name)
+    for cfg in sorted(directory.glob("*.cfg")):
+        command = ["java", "-cp", str(jar.resolve()), "tlc2.TLC", "-workers", "1", "-metadir",
+                   str(directory.resolve() / (cfg.name + ".states")), "-config", cfg.name, MODEL + ".tla"]
+        result = subprocess.run(command, cwd=directory, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=120)
+        (directory / (cfg.name + ".log")).write_text(result.stdout)
+        mutant = ".counterexample." in cfg.name
+        if mutant:
+            if result.returncode not in (12, 13):
+                raise ValueError(f"missing TLC counterexample: {cfg.name}")
+        elif result.returncode or "No error has been found" not in result.stdout:
+            raise ValueError(f"failed positive TLC run: {cfg.name}")
+    return import_tlc(directory, run)
+
+
+def controls(run):
+    results = {name: check_control(run, actions, name, CONTROLS[name][2])
+               for name, actions in FIXTURES.items()}
+    results["IndividualFlushCoverage"] = check_control(run, PREFIX + ["Draw"], "IndividualFlushCoverage", 3)
+    for suffix, cancelled, outstanding in (([], 0, 1), (["Reset"], 1, 0), (["End"], 1, 0)):
+        actions = ["End", "Flush"] + suffix
+        if monitor(actions, run(actions), True) != dict(cancelled=cancelled, outstanding=outstanding):
+            raise ValueError("obligation disposition mismatch")
+    return results
+
+
+def mutate(trace, rng, alphabet, low, high):
+    child = trace.copy()
+    i = rng.randrange(len(child))
+    choice = rng.randrange(3)
+    if choice == 0 and len(child) > low:
+        child.pop(i)
+    elif choice == 1 and len(child) < high:
+        child.insert(i, rng.choice(alphabet))
+    else:
+        child[i] = rng.choice([op for op in alphabet if op != child[i]])
+    return child
+
+
+def reduce_trace(trace, low, accepts):
+    # Preserve order, implicit setup and terminal drain. Stop at a deletion fixed point.
+    while len(trace) > low:
+        for i in range(len(trace)):
+            candidate = trace[:i] + trace[i + 1:]
+            if accepts(candidate):
+                trace = candidate
+                break
+        else:
+            break
+    return trace
+
+
+def capture_failure(target, run, trace):
+    try:
+        measure(target, run, trace)
+    except Violation as exc:
+        return exc.finding
+    return None
+
+
+def reduce_failure(target, run, trace, first, low):
+    # Do not substitute another failing lane, trigger, generation or outcome.
+    def signature(candidate, finding):
+        if not finding:
+            return None
+        if target == "query":
+            action = (PREFIX + candidate + DRAIN)[finding["step"]]
+            return finding["property"], finding["lane"], action, finding["actual"], finding["expected"]
+        return finding["property"], finding["actual"], finding["expected"]
+
+    identity = signature(trace, first)
+    reduced = reduce_trace(trace, low, lambda t: signature(t, capture_failure(target, run, t)) == identity)
+    finding = capture_failure(target, run, reduced)
+    if signature(reduced, finding) != identity or finding != capture_failure(target, run, reduced):
+        raise ValueError("unstable failure reduction")
+    return dict(trace=reduced, sha256=digest(reduced), first=finding)
+
+
+def search(target, run, seed, cases, report):
+    if cases < 12:
+        raise ValueError("at least 12 cases required for controls, feedback and fresh schedules")
+    metrics = OBJECTIVES[target]
+    query = target == "query"
+    alphabet, low, high = (MIDDLE, 1, 24) if query else (["Hold", "Release"], 4, 8)
+    seeds = QUERY_SEEDS if query else [["Release"] * 4, ["Hold", "Hold", "Release", "Hold"]]
+    rng = random.Random(seed)
+    winners, inputs = {}, []
+    hits = dict(positive=0, baseline=0, fresh=0, feedback=0)
+    if query:
+        hits.update(accepted=0, declined=0, paused=0, repeated_flush=0)
+    report.update(status="incomplete", hits=hits, inputs=inputs, executed=0, cases=cases, seed=seed,
+                  prefix=PREFIX if query else [], drain=DRAIN if query else [])
+
+    def evaluate(trace):
+        try:
+            return measure(target, run, trace)
+        except Violation as exc:
+            report.update(status="failed", failure=dict(trace=trace, sha256=digest(trace),
+                          case=report["executed"], first=exc.finding, replay=None))
+            failure = report["failure"]
+            failure["replay"] = capture_failure(target, run, trace)
+            if failure["replay"] == exc.finding:
+                failure["reduced"] = reduce_failure(target, run, trace, exc.finding, low)
+            raise
+
+    def retain(trace, pair, score):
+        return dict(trace=trace, pair=pair, score=str(score), sha256=digest(trace))
+
+    for case in range(cases):
+        parent = metric = None
+        if case < len(seeds):
+            trace = seeds[case]
+        elif case % 3 == 0:
+            trace = rng.choices(alphabet, k=rng.randint(low, high))
+            hits["fresh"] += 1
+        else:
+            metric = metrics[hits["feedback"] % len(metrics)]
+            parent = winners[metric]["case"]
+            trace = mutate(winners[metric]["trace"], rng, alphabet, low, high)
+            hits["feedback"] += 1
+        inputs.append(dict(trace=trace, parent=parent, objective=metric))
+        pair, scores = evaluate(trace)
+        report["executed"] += 1
+        hits["positive"] += int(any(v > 0 for v in scores.values()))
+        hits["baseline"] += int(any(v == 0 for v in scores.values()))
+        if query:
+            events = pair["grouped"]["events"]
+            hits["accepted"] += int(any(e["attempts"] and e["requests"] > e["flushes"] for e in events))
+            hits["declined"] += int(any(e["attempts"] and not e["requested"] for e in events))
+            hits["paused"] += int(any(op == "Draw" and trace[i - 1] == "BeginOther"
+                                      and not events[i + 3]["attempts"] for i, op in enumerate(trace) if i))
+            hits["repeated_flush"] += int(any(op == "Flush" and events[i - 1]["covered"]
+                                              and not e["complete"] and e["flushes"] == 1
+                                              for i, (op, e) in enumerate(zip(PREFIX + trace + DRAIN, events))))
+        for name, value in scores.items():
+            if name not in winners or value > Fraction(winners[name]["score"]):
+                winners[name] = dict(case=case, **retain(trace, pair, value))
+    if not all(hits.values()) or hits["feedback"] < len(metrics):
+        raise ValueError(f"missing temporal coverage: {hits}")
+    for name, item in winners.items():
+        floor = Fraction(item["score"]) * Fraction(3, 4)
+        if floor <= 0:
+            raise ValueError(f"missing cost observation {name}")
+        trace = reduce_trace(item["trace"], low, lambda t: evaluate(t)[1][name] >= floor)
+        pair, scores = evaluate(trace)
+        if evaluate(trace) != (pair, scores) or scores[name] < floor:
+            raise ValueError(f"unstable reduction {name}")
+        item.update(threshold=str(floor), reduced=retain(trace, pair, scores[name]))
+    report.update(status="passed", winners=winners)
+
+
+def replay(target, run, report):
+    if report["status"] not in ("passed", "failed"):
+        raise ValueError("incomplete temporal campaign")
+    if report["prefix"] != (PREFIX if target == "query" else []) or report["drain"] != (
+            DRAIN if target == "query" else []):
+        raise ValueError("setup or drain mismatch")
+    if report["status"] == "failed":
+        failure = report["failure"]
+        for item in [failure] + ([failure["reduced"]] if "reduced" in failure else []):
+            if digest(item["trace"]) != item["sha256"]:
+                raise ValueError("damaged failure")
+            if capture_failure(target, run, item["trace"]) != item["first"]:
+                raise ValueError("failure did not reproduce")
+        finding = failure["first"]
+        raise Violation(finding["property"], finding["step"], finding["actual"], finding["expected"])
+    if (report["status"] != "passed" or report["executed"] != report["cases"] or report["cases"] < 12
+            or report["executed"] != len(report["inputs"]) or not report["hits"]
+            or not all(report["hits"].values())):
+        raise ValueError("incomplete temporal campaign")
+    for metric in OBJECTIVES[target]:
+        winner = report["winners"][metric]
+        reduced = winner["reduced"]
+        parent = iter(winner["trace"])
+        if (report["inputs"][winner["case"]]["trace"] != winner["trace"]
+                or not all(op in parent for op in reduced["trace"])):
+            raise ValueError("lost schedule identity")
+        for item in (winner, reduced):
+            if digest(item["trace"]) != item["sha256"]:
+                raise ValueError("damaged trace")
+            pair, scores = measure(target, run, item["trace"])
+            if pair != item["pair"] or str(scores[metric]) != item["score"]:
+                raise ValueError(f"replay mismatch: {metric}")
+        floor = Fraction(winner["score"]) * Fraction(3, 4)
+        if floor <= 0 or str(floor) != winner["threshold"] or Fraction(reduced["score"]) < floor:
+            raise ValueError("threshold mismatch")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=ADAPTERS, default="query")
+    parser.add_argument("--seed", type=int, default=12345)
+    parser.add_argument("--cases", type=int, default=128)
+    parser.add_argument("--lib-dir", type=Path, default=BUILD)
+    parser.add_argument("--tlc-jar", type=Path, help="verify query model and project four counterexamples")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--out", type=Path)
+    mode.add_argument("--replay", type=Path)
+    args = parser.parse_args()
+    if args.tlc_jar and (args.replay or args.target != "query"):
+        parser.error("--tlc-jar requires a new query campaign")
+    scratch = ROOT / "tests/ephyra/out"
+    scratch.mkdir(exist_ok=True)
+    os.environ.setdefault("LLVM_PROFILE_FILE", str(scratch / "temporal-%p.profraw"))
+    report = json.loads(args.replay.read_text()) if args.replay else {}
+    target = report["target"] if args.replay else args.target
+    library = args.lib_dir / f"libdxmt9_ephyra_{ADAPTERS[target]}.dylib"
+    run = adapter(ct.CDLL(str(library.resolve())), target)
+    if args.replay:
+        if report["schema"] != SCHEMA or report["models"] != audit(target):
+            raise ValueError("schema or model mismatch")
+        if target == "query":
+            if report["controls"] != controls(run):
+                raise ValueError("control mismatch")
+            if "tlc" in report and report["tlc"] != import_tlc(args.replay.parent / "tlc", run):
+                raise ValueError("TLC witness mismatch")
+        replay(target, run, report)
+        print(f"{target}: original and reduced schedules reproduced")
+        return
+    args.out.mkdir(parents=True, exist_ok=False)
+    report.update(schema=SCHEMA, target=target, seed=args.seed, cases=args.cases, status="incomplete",
+                  argv=sys.argv, python=sys.version, models=audit(target), initial_state="fresh",
+                  library_sha256=sha256(library.read_bytes()).hexdigest(),
+                  generator_sha256={p: sha256(Path(__file__).with_name(p).read_bytes()).hexdigest()
+                                    for p in ("hunt_temporal.py", "query_monitor.py", "temporal_workloads.py")},
+                  revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+                  dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)))
+    try:
+        database = args.lib_dir.resolve().parents[1] / "compile_commands.json"
+        if database.is_file():
+            report["compile_commands"] = [e["command"] for e in json.loads(database.read_text())
+                                          if Path(e["file"]).name in {ADAPTERS[target] + "_abi.cpp",
+                                          "query_schedule.cpp" if target == "query" else ""}]
+        if target == "query":
+            report["controls"] = controls(run)
+            if args.tlc_jar:
+                report["tlc"] = verify_tlc(args.tlc_jar, args.out / "tlc", run)
+        search(target, run, args.seed, args.cases, report)
+        for metric, item in report["winners"].items():
+            print(target, metric, item["score"], "->", item["reduced"]["score"], item["reduced"]["trace"])
+    except Exception as exc:
+        report["diagnostic"] = str(exc)
+        raise
+    finally:
+        (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

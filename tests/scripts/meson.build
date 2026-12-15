@@ -52,6 +52,9 @@ test('dxmt9-test-check-ephyra-manifest', python3,
 test('dxmt9-test-hunt-ephyra', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_hunt_ephyra.py')],
      suite: ['ephyra', 'scripts', 'cpu'])
+test('dxmt9-test-temporal-hunt', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_temporal_hunt.py')],
+     suite: ['ephyra', 'scripts', 'cpu'])
 
 # PE ABI/codegen source audit and fault-matrix / bridge-codegen Python harnesses.
 test('dxmt9-d3d9-fault-matrix-script-spec', python3,

@@ -1,8 +1,10 @@
 # scripts/run_suites
 
-Multi-app benchmark and regression suites. Each suite iterates over a fixed
-set of apps under `run_apps/`, aggregates results, and writes summary
-artifacts. None are wired to Meson tests.
+Offline discovery and multi-app regression suites. The application runners
+use `run_apps/`. Meson tests exercise the offline search helpers.
+
+- `hunt_temporal.py` — [paired schedule search, TLC controls and replay](../../tests/ephyra/README.md#search-temporal-schedules).
+- `hunt_ephyra.py` — [DirectWire V2 cost search](../../tests/ephyra/README.md#search-directwire-costs).
 
 - `run_dx9_builtin_oracle_suite.sh` — runs the builtin lane against the
   manifest and compares with oracle outputs.
