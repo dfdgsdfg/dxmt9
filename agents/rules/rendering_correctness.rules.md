@@ -2,12 +2,13 @@
 description: Evidence-first correctness workflow for stateful rendering performance changes
 paths:
   - "src/dxmt9/**"
-  - "src/d3d9/device_c_*replay*"
-  - "tests/native/backend/**"
+  - "src/d3d9/{pe,provider,wire}/**"
+  - "tests/native/{pe,bridge,metal,resources,present}/**"
+  - "tests/ephyra/**"
   - "tests/shader_runner/**"
   - "specs/backend/**"
   - "specs/verification/**"
-globs: "{src/dxmt9/**,src/d3d9/device_c_*replay*,tests/native/backend/**,tests/shader_runner/**,specs/backend/**,specs/verification/**}"
+globs: "{src/dxmt9/**,src/d3d9/{pe,provider,wire}/**,tests/native/{pe,bridge,metal,resources,present}/**,tests/ephyra/**,tests/shader_runner/**,specs/backend/**,specs/verification/**}"
 alwaysApply: false
 ---
 
@@ -18,6 +19,9 @@ while emitting wrong pixels only after a rare state sequence. Treat formal or
 exhaustive refinement as the first correctness layer, and use long wild runs as
 discovery/final integration evidence. The normative contract is
 `specs/verification/requirements.md` R-VERIF-1.5–1.8 and R-VERIF-6.4.
+Use [test selection and replay](test.rules.md) for generated cases and
+temporal controls. A high-cost input can motivate a change before this
+sequence begins. Promotion still requires the applicable layers below.
 
 ## When the Formal Layer Is Required
 

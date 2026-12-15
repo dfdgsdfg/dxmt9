@@ -235,6 +235,8 @@ void transitions() {
   clean(s);
   apply(s, 1, D9CCommandChunkWireRenderState{27, 1}, D::Pipeline);
   CHECK(!dirty(s, D::FfpVs) && !dirty(s, D::FfpPs) && !dirty(s, D::DrawVolatile));
+  apply(s, 1, D9CCommandChunkWireRenderState{168, 1}, D::Pipeline);
+  CHECK(s.renderStates[168] == 1 && s.stateDirty == D::Pipeline);
   clean(s);
   apply(s, 1, D9CCommandChunkWireRenderState{24, 128}, D::Pipeline | D::FfpPs | D::DrawVolatile);
   CHECK(!dirty(s, D::FfpVs));

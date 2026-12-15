@@ -62,7 +62,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - backend/memory-lifetime: [requirements](backend/memory-lifetime/requirements.md), [spec](backend/memory-lifetime/spec.md), [gap](backend/memory-lifetime/gap.md) - Apple Silicon zero-copy UMA rings, sub-allocation dynamic rename, dense device-local IDs, and lock-free sequence-ID lifetime (`R-BACK-48.1`–`48.9`).
 - backend/surface-ops: [requirements](backend/surface-ops/requirements.md), [spec](backend/surface-ops/spec.md) - backend surface copy, fill, scale, and readback semantics (`R-BACK-9.*`).
 - backend/lock-scope: [requirements](backend/lock-scope/requirements.md), [spec](backend/lock-scope/spec.md) - bounded synchronization refinement for range upload, captured stamps, and immutable preparation (`R-BACK-SYNC-1`–`5`).
-- benchmarks: [requirements](benchmarks/requirements.md), [spec](benchmarks/spec.md) - benchmark and regression policy, property workload provenance, and boundary-isolated counter schema.
+- benchmarks: [requirements](benchmarks/requirements.md), [spec](benchmarks/spec.md) - [comparison eligibility](benchmarks/spec.md#comparison-eligibility), workload provenance, regression policy and counter scope.
 - configuration: [requirements](configuration/requirements.md), [spec](configuration/spec.md), [gap](configuration/gap.md) - runtime configuration file (`dxmt9.conf`), `DXMT9_CONFIG`, precedence, per-app profiles, POD cold bridge, and log/cache interfaces (`R-CFG-*`).
 - d3d7: [requirements](d3d7/requirements.md), [spec](d3d7/spec.md) - D3D7 / DirectDraw shim contracts.
 - d3d8: [requirements](d3d8/requirements.md), [spec](d3d8/spec.md) - D3D8 shim contracts.
@@ -86,11 +86,11 @@ status, and [log](log.md) for spec-tree maintenance history.
 - experiments/harness/reduce: [requirements](experiments/harness/reduce/requirements.md), [spec](experiments/harness/reduce/spec.md) - dxmt9-owned CPU supply/wait/counter normalization.
 - experiments/harness/runner: [requirements](experiments/harness/runner/requirements.md), [spec](experiments/harness/runner/spec.md) - experiment runner identity and outcome recording.
 - experiments/runtime: [requirements](experiments/runtime/requirements.md), [spec](experiments/runtime/spec.md) - Wine manifest-selected runtime discovery and prefix lifecycle (`R-RT-*`).
-- tests: [requirements](tests/requirements.md), [spec](tests/spec.md) - test corpus and conformance design.
+- tests: [requirements](tests/requirements.md), [spec](tests/spec.md) - [evidence selection](tests/spec.md#evidence-selection), unit and property tests, fuzz replay, shader corpus and conformance.
 - tracing: [requirements](tracing/requirements.md), [spec](tracing/spec.md), [gap](tracing/gap.md) - engine-integrated Perfetto, correlated performance traces, REA probes, and observer qualification.
 - tracing/collection: [spec](tracing/collection/spec.md) - bounded producers, async drain, independent collectors, shared acquisition, snapshots, and consumers.
 - tracing/clocks: [spec](tracing/clocks/spec.md) - PE QPC direct endpoint point brackets and built-in Metal GPU timing.
 - tracing/external-probes: [spec](tracing/external-probes/spec.md) - external address/register probe manifest and join contract.
 - tracing/artifact-retention: [spec](tracing/artifact-retention/spec.md) - bounded storage, recoverable compression, and evidence-aware cleanup.
-- verification: [requirements](verification/requirements.md), [spec](verification/spec.md) - formal model and evidence contracts.
+- verification: [requirements](verification/requirements.md), [spec](verification/spec.md) - [temporal evidence](verification/spec.md#temporal-evidence), bounded models, implementation checks and [cost-guided search](verification/spec.md#cost-guided-search).
 - winemetal: [requirements](winemetal/requirements.md), [spec](winemetal/spec.md) - Wine/Metal bridge contracts.

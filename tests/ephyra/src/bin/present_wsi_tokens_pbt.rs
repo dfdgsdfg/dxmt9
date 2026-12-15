@@ -12,7 +12,7 @@ fn cmd(op: u32, slot: u32, latency: u32, backbuffers: u32, flags: u32) -> Presen
 }
 
 #[test]
-fn rejects_invalid_and_enforces_present_policy_tokens_and_aba() {
+fn rejects_invalid_and_checks_present_policy_and_aba() {
     assert_eq!(
         present_wsi_tokens_sequence(&[cmd(99, 0, 0, 0, 0)]).error,
         1
@@ -22,12 +22,16 @@ fn rejects_invalid_and_enforces_present_policy_tokens_and_aba() {
         cmd(1, 4, 2, 0, 0),
         cmd(4, 0, 0, 0, 1),
         cmd(4, 0, 0, 0, 2),
-        cmd(5, 0, 0, 0, 0),
+        cmd(2, 0, 0, 0, 0), // Retired token operations in older seeds are inert.
+        cmd(3, 0, 0, 0, 0),
+        cmd(5, 0, 0, 0, 1), // The old reset flag still permits stale-ID checks.
     ];
     let res = present_wsi_tokens_sequence(&seq);
     assert_eq!(res.error, 0);
-    assert!(res.policy_checks >= 2);
-    assert!(res.aba_null_hits >= 1);
+    assert_eq!(res.steps, seq.len() as u64);
+    assert_eq!(res.policy_checks, 2);
+    assert_eq!(res.presenter_ops, 2);
+    assert_eq!(res.aba_null_hits, 2);
     assert_eq!(res.warm_heap_allocs, 0);
 }
 

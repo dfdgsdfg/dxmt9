@@ -7,9 +7,10 @@ tags: [specs, tests, requirements]
 
 # Tests Requirements
 
-Tests are controlled programs that validate specific aspects of the translation layer
-in isolation — before or independently of Wine integration.
-Each test has a defined input, an expected output, and a pass/fail criterion.
+Tests exercise the translation layer at a declared boundary, from a native
+value transform to a Wine-hosted application. Each test has defined inputs,
+observable outcomes and a verdict. See [evidence selection](spec.md#evidence-selection)
+for the minimum observations by risk.
 
 The primary confidence path for shader, state, and draw transformations is fast
 native unit testing of stateless data transforms. Runtime Metal/readback tests
@@ -114,6 +115,39 @@ separate tests-only status inventory. Durable acceptance rules belong in this
 requirements document, implementation mechanics belong in `specs/tests/spec.md`,
 and current evidence, remaining gaps, and next acceptance focus belong in
 `specs/tests/gap.md`.
+
+## Evidence selection and regression coverage
+
+**R-TEST-15.1 (Ownership)** For a changed behavior the owning domain MUST
+map the requirement to the lowest layer that observes it directly. Include
+the real production owner, controlled dependencies, fixture or input domain,
+runnable target, pass condition and scope limits. Additional boundaries
+with distinct observables MUST have their own evidence. Behavior-preserving
+renames and generated output MAY rely on existing owner or generator checks.
+
+**R-TEST-15.2 (Regression)** A reproduced defect MUST have a deterministic
+regression at the lowest reproducing boundary, showing the original failure
+and the corrected result. Where reproduction depends on a live GPU, driver
+or schedule, preserve the original evidence and record any remaining
+reproduction gap. A reduced test covers only the effects it observes.
+
+**R-TEST-15.3 (Property)** For generated or enumerated cases the oracle MUST
+be independent of the decision under test. State the quantified domain,
+preconditions and observable relation. Stateful tests MUST check relevant
+intermediate effects and terminal state, including the absence of effects
+on pre-effect rejection. Exhaustiveness applies only to fully enumerated bounds.
+
+**R-TEST-15.4 (Campaign coverage)** A fuzz campaign MUST declare its input
+grammar or enabled actions, bounds, required scenarios and minimum hits before
+execution. Count actual outcomes separately from generated attempts. Missing
+required coverage, unexecuted cases or a harness failure MUST preclude a pass.
+Defined invalid inputs MUST be distinguished from out-of-domain cases.
+
+**R-TEST-15.5 (Replay)** A generated finding MUST retain the named property,
+initial state, concrete input or ordered actions, relevant completion order,
+first failure or cost observation and replay result. Reduction MUST reproduce the same observation
+under the original preconditions. The [verification contract](../verification/requirements.md)
+adds campaign provenance and permanent fixture requirements for Ephyra.
 
 ---
 

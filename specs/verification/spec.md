@@ -1,7 +1,7 @@
 ---
 type: "Spec"
 title: "Verification Specification"
-description: "Active bounded formal inventory for DirectWireEncode and shared protocols."
+description: "Bounded models, temporal controls, generated implementation checks and cost-guided discovery."
 tags: [specs, verification, spec]
 ---
 
@@ -15,6 +15,82 @@ PE owns recording and StateBlock semantics, unix ingress owns validation and
 capture, the bounded FIFO owns ordering, Encode owns Metal 4/state, and
 GPU/Finish owns sequence completion/reclaim. Presenter and tracing retain their
 independent protocol models.
+
+## Temporal evidence
+
+For [R-VERIF-6.8 and 6.9](requirements.md#6-verification-evidence), map each
+trigger and terminal effect to the same operation, generation and owner.
+Model a handoff only where production can yield or another owner can act.
+Keep the submitted prefix, completed work and observed result distinct.
+Check the trigger is reachable and that the intended control can strand it.
+
+| Claim about a query | Evidence and limit |
+|---|---|
+| Safety at every transition | [Safety config](tla/PeQuerySubmissionHints.cfg) checks `CoverageSound` and `NoEarlyResult`. A rejected hint cannot cover a pending FLUSH, and success requires readiness |
+| Progress of one pending FLUSH | [Progress config](tla/PeQuerySubmissionHints.progress.cfg) checks `FlushProgress` under weak fairness of Submit, Complete and Read. Reset or a superseding issue cancels that obligation |
+| Sensitivity to a lost request | With `SuppressFlush`, the [safety control](tla/PeQuerySubmissionHints.suppress-flush.counterexample.cfg) violates `CoverageSound`. The [temporal control](tla/PeQuerySubmissionHints.lost-progress.counterexample.cfg) violates `FlushProgress` when a polled request remains in Open forever with `covered = TRUE` |
+| Production binding | `tests/native/pe/pe_query_stall_prop_spec.cpp` exercises `groupedWriters` and `needsQueryFlush`. These finite histories check decisions. Real polling and public results require the [PE fixtures](../d3d9/queries/spec.md) |
+
+For a counterexample, check that its schedule is feasible in the current
+implementation. Reproduce a code defect with controlled actions. For an
+abstraction error, document the production evidence and recheck both
+configurations. Retain the model and config identities, TLC version,
+bounds, source revision including local changes, outcome and trace location.
+Revisit this mapping whenever code, ownership or synchronization changes.
+
+## Generated implementation checks
+
+The [test matrix](../tests/spec.md#evidence-selection) applies to both native
+properties and opt-in campaigns. The [registry](../../tests/ephyra/MANIFEST.toml)
+maps targets to C ABI entries, requirements, model names and exclusions.
+The [local Rust drivers](../../tests/ephyra/README.md) use deterministic
+generation. LLVM reports inform manual improvements. The upstream pin alone
+does not establish coverage-guided evolution.
+
+| Boundary | Existing observation | Separate claim |
+|---|---|---|
+| `v2_wire_validator` | Generated valid and malformed bytes, rejection and output spans | Input length cannot reveal internal scan complexity |
+| `direct_state_differential` | `tests/ephyra/direct_state_abi.cpp` compares `Session::apply` effects against required dirty domains. `tests/native/metal/direct_wire_state_spec.cpp` pins color-write and alpha reference in `transitions` | Check isolated mutations after a clean draw. A batch can mask a missing dirty bit |
+| `direct-encoder` | `benchmarks/direct_wire_reference.hpp` supplies `FakeMetalBackendOps` and `SerialReferenceOracle` for the same stream | Symbolic attachment contents need a Metal oracle for pixel claims |
+| `query-lifecycle` | `tests/ephyra/query_lifecycle_abi.cpp` exercises `OcclusionResult` and waterlines | PE hint and submission decisions belong to `PeQueryStallTracker` and `PeOcclusionHintBudget` |
+
+## Cost-guided search
+
+[R-VERIF-8.10–8.13](requirements.md#8-optional-property-testing-fuzzing-and-cost-search)
+define an optional search protocol. It can be executed manually. In
+`tests/ephyra/src/bin/direct_encoder_pbt.rs`, `main` reports the largest
+`opened_passes + committed_sub_cbs` seen in a fixed stream of cases.
+That statistic has no influence on subsequent inputs.
+
+1. Choose a production decision, an independent correctness oracle and a
+   counter at that boundary. Declare the input size range, scenario minima,
+   per-objective retention limit, stopping budget and reduction predicate.
+   Separate typical workload shapes from adversarial cases.
+2. Start from a small valid trace. Mutate action order, spans, aliases,
+   chunk cuts or completion placement within the legal grammar. Replay both
+   policies from equivalent state on identical inputs. Check effects before
+   scoring. Isolate any semantic failure or hard budget violation immediately.
+3. For cost `C` and input work `W > 0`, rank by `C/W` or paired excess
+   `(C_candidate - C_reference)/W` within the class. Keep raw counts and
+   separate maxima per metric. Handle zero-work cases with explicit absolute
+   bounds. Mutate the retained cases alongside fresh cases and record selection
+   order so the search can be replayed.
+4. Remove chunks, actions and redundant values while preserving identity,
+   dependencies, scenario and the declared excess. Recheck the oracle and
+   score from fresh state. Record both traces locally and graduate only the
+   reproducible reduced input under [the seed rules](../../tests/ephyra/README.md#graduate-discoveries).
+
+| Search example | Distinguishing inputs | Candidate observations |
+|---|---|---|
+| Query submission | Isolated qualifying OCCLUSION END versus bursts, intervening BEGIN, draw, writer close, FLUSH, reset | Attempts per qualifying END and intervening records to first covering publication. Count unresolved and cancelled obligations separately |
+| Render passes and stores | Clean reads versus real alias hazards, partial clears and later aspect reads | Extra opens and stores per draw versus a legal reference, with RAW safety and attachment values preserved |
+| Constants, bindings and chunk cuts | Sparse changes, repeated draws, A → B → A, 511/512/513 records and pending groups | Bytes uploaded per changed live byte, redundant binds and cuts per draw |
+| Rings and shader lowering | Wrap under outstanding reads, repeated DISCARD, equivalent shader expressions | Fallbacks per upload or emitted instructions per source operation, with lifetime or shader semantics checked independently |
+
+These are search examples. The [gap inventory](gap.md) identifies missing
+automation and observations. An attempted hint is distinct from publication,
+and record distance has no time unit. Use [clean paired measurements](../benchmarks/spec.md#comparison-eligibility)
+to test a latency hypothesis.
 
 ## Exact active TLC inventory
 

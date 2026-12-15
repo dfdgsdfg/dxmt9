@@ -8,8 +8,9 @@ tags: [specs, benchmarks, requirements]
 # Benchmarks Requirements
 
 Benchmarks measure the performance of dxmt9 and compare it against reference
-stacks. A benchmark failure means a measurable performance regression, not a
-correctness issue.
+stacks. Only a valid comparison can establish a performance regression.
+Incorrect results, incomplete samples and incompatible measurements have
+separate outcomes.
 
 ---
 
@@ -107,9 +108,13 @@ machine-dependent). They are run on demand via:
 
 ```sh
 meson compile -C build dxmt9-bench
-build/dxmt9-bench --output benchmarks/results/latest.json
-scripts/bench_compare.sh benchmarks/baselines/dxmt9.json benchmarks/results/latest.json
+mkdir -p benchmarks/results
+build/benchmarks/dxmt9-bench --lane both --output benchmarks/results/bench2.jsonl
+bash scripts/bench_compare.sh --samples benchmarks/results/bench2.jsonl
 ```
+
+This command summarizes native CPU samples. Stored-baseline comparisons use
+two compatible aggregate JSON files as described in [the design](spec.md#5-comparison-script).
 
 ---
 
@@ -298,3 +303,16 @@ regression rules in `R-BENCH-4.1`–`4.2` and `R-BENCH-5.1`–`5.3`, extended wi
 adversarial or differential benchmark speedups complement, and must never
 substitute for, supervised wild application ABBA promotion evidence
 (`R-BACK-42.8`, `R-VERIF-1.8`).
+
+**R-BENCH-8.6 (Comparison eligibility)** Before timing a discovery from
+[cost search](../verification/spec.md#cost-guided-search), the owner MUST
+declare the measured boundary, unit, workload shape, initial and cache state,
+completion point, warm-up, repetitions, aggregation and acceptance criteria.
+The variants MUST perform equivalent logical work and pass their independent
+oracle outside the timed region. Preserve raw samples and run identities.
+
+**R-BENCH-8.7 (Verdict)** A comparison MUST identify both revisions, relevant
+local changes, build flags, machine, runtime, observers and the intended
+variable. Unexplained mismatches, incomplete runs or insufficient samples for
+the declared statistic MUST withhold the affected verdict. Only eligible
+measurements can use the regression threshold in `R-BENCH-4.1`.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "direct_state_abi.h"
+#include "dxmt9/core_constants.hpp"
 #include "metal/dxmt9_direct_encode_state.hpp"
 
 #include <algorithm>
@@ -224,6 +225,18 @@ struct Session {
           else if (slot == 7 || slot == 14 || slot == 23 || (slot >= 52 && slot <= 56) ||
                    slot == 58 || slot == 59 || (slot >= 185 && slot <= 189))
             dirty = bit(D::DepthStencil);
+          // Blend and color outputs affect pipeline selection. Alpha testing
+          // and sample coverage additionally affect fragment inputs.
+          else if (slot == core::RS_SRC_BLEND || slot == core::RS_DEST_BLEND ||
+                   slot == core::RS_ALPHABLEND_ENABLE || slot == core::RS_BLEND_OP ||
+                   slot == core::RS_COLOR_WRITE_ENABLE || slot == core::RS_SRGB_WRITE_ENABLE ||
+                   (slot >= core::RS_COLOR_WRITE_ENABLE1 && slot <= core::RS_COLOR_WRITE_ENABLE3) ||
+                   (slot >= core::RS_SEPARATE_ALPHA_BLEND_ENABLE &&
+                    slot <= core::RS_BLEND_OP_ALPHA))
+            dirty = bit(D::Pipeline);
+          else if (slot == core::RS_ALPHA_TEST_ENABLE || slot == core::RS_ALPHA_REF ||
+                   slot == core::RS_ALPHA_FUNC || slot == core::RS_MULTISAMPLE_MASK)
+            dirty = bit(D::Pipeline | D::FfpPs | D::DrawVolatile);
           else
             dirty = bit(D::Pipeline | D::FfpVs | D::FfpPs | D::DrawVolatile);
           break;

@@ -1,5 +1,22 @@
 // SPDX-License-Identifier: MIT
 use dxmt9_ephyra::{direct_op, direct_sequence, direct_sparse, next_seed, DirectCommand, DirectSession};
+
+#[test]
+fn isolated_color_write_and_alpha_ref_use_distinct_dirty_domains() {
+    // Seed 12345, case 9 first diverged at the draw after COLORWRITEENABLE.
+    // Consume reset dirtiness first so unrelated writes cannot mask the error.
+    for (state, value) in [(168, 1), (24, 128)] {
+        let result = direct_sequence(&[
+            direct_op(0),
+            direct_op(7),
+            direct_sparse(1, state, 0, value, false),
+            direct_op(7),
+        ]);
+        assert_eq!(result.error, 0, "state={state} result={result:?}");
+        assert_eq!(result.draws, 2);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);

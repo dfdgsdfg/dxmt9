@@ -28,7 +28,7 @@ correctness depends on the interleaving of two or more concurrent agents
 safety depends on a protocol tracked by monotonically advancing counters
 (sequence IDs, reference counts, fence values).
 
-**R-VERIF-1.3** Verification is not required for pure functions (shader
+**R-VERIF-1.3** Formal modeling is optional for pure functions (shader
 translation math, format mapping tables, decomposition algorithms). Those
 are covered by unit tests and property-based tests.
 
@@ -241,9 +241,10 @@ blocked.
 
 ## 6. Verification Evidence
 
-**R-VERIF-6.1** Each TLA+ specification must be checked exhaustively by
-TLC with the model parameters defined in the corresponding `.cfg` file.
-TLC must report zero errors and zero invariant violations.
+**R-VERIF-6.1** TLC MUST finish exploration of each positive configuration
+at its declared bounds without safety or temporal violations. A negative
+control MUST exhibit the intended violation for its named property.
+An unrelated failure, timeout or incomplete exploration MUST NOT qualify.
 
 **R-VERIF-6.2** The TLC model parameters (ring size, inflight limit,
 etc.) must be documented with their production counterparts so reviewers
@@ -309,6 +310,18 @@ Apply fail-stop. Abstract
 cardinality does not replace native fake-COM evidence for exact per-slot
 AddRef/Release/transfer multiplicity.
 
+**R-VERIF-6.8 (Temporal obligations)** For each progress claim the owner
+MUST identify the trigger, identity or generation, terminal observation,
+permitted cancellation, fairness assumptions and external dependencies.
+Check the safety of every intermediate state separately. A bounded trace,
+successful poll or watchdog deadline alone MUST NOT establish eventual progress.
+
+**R-VERIF-6.9 (Temporal controls)** A new or changed progress obligation MUST
+have a reachable trigger, a positive check and a negative control that exposes
+the intended loss of progress. Bind the distinguishing transitions to
+production actions and retain the bounds, configuration, checker identity,
+revision, result and counterexample for review.
+
 ---
 
 ## 7. Data-Oriented / DXMT Merge Acceptance
@@ -350,20 +363,17 @@ state and qualification obligations are `R-BACK-45.1`–`45.14` and
 
 ---
 
-## 8. Optional Coverage-Guided Inductive Property-Based Testing (Ephyra)
+## 8. Optional property testing, fuzzing and cost search
 
 Traceability: `R-VERIF-1.5`–`R-VERIF-1.8`, `R-BACK-2.9`, `R-BACK-45.14`
 
-**R-VERIF-8.1 (Optional, non-substitutable verification role)** Coverage-guided
-inductive property-based testing (`datadog-labs/ephyra`, MIT-licensed) is an
-optional offline bug-finding and generator-optimization layer positioned between
-bounded formal TLA+ models (`R-VERIF-1.5`) and deterministic GPU/wild evidence
-(`R-VERIF-1.7`–`1.8`). It complements hand-written truth tables by using code
-coverage feedback to inductively evolve structured input generators against
-production C++ code. A passing Ephyra campaign is discovery evidence, not a
-formal proof; it must not substitute for bounded TLA+ safety/liveness models,
-shared pure-predicate model-to-code bindings, deterministic GPU readback
-oracles, or multi-threaded concurrency/TSan harnesses.
+**R-VERIF-8.1 (Discovery scope)** Offline campaigns MAY use seeded generation,
+coverage feedback or deterministic cost feedback. They MUST report which
+mechanism actually selected inputs, including manual selection. The external
+Ephyra reference and the local drivers have separate identities. Successful
+discovery runs MUST NOT substitute for bounded refinement, production binding,
+GPU readback or concurrency tests. Native property tests remain independent
+of this opt-in toolchain.
 
 **R-VERIF-8.2 (Toolchain and default-build isolation)** Ephyra integration must
 live in an opt-in location (`tests/ephyra/`) isolated from the default Meson
@@ -394,12 +404,15 @@ races, Metal driver execution, and final GPU pixel output unless paired with a
 separate deterministic GPU readback fixture).
 
 **R-VERIF-8.5 (Counterexample graduation to permanent native regressions)** Any
-reproducible defect or invariant violation discovered by an Ephyra campaign must
+reproducible production defect or invariant violation discovered by an Ephyra campaign MUST
 be minimized to a deterministic seed or concrete fixture (e.g., a minimal wire
 blob or state sequence) and added to the permanent `tests/native/` Meson suite
 (and, when GPU-visible behavior is affected, to `shader_runner_dxmt9`) before
 the defect is marked fixed. Normal `meson test` runs must preserve every
-discovered regression guard without executing Ephyra.
+discovered regression guard without executing Ephyra. If the oracle itself
+is wrong, justify the correction from independent contract evidence and
+retain a regression at the harness boundary. Do not register a false
+positive as a production counterexample.
 
 **R-VERIF-8.6 (Normalized upstream and campaign provenance)** Ephyra integration
 must separate and machine-record two provenance tiers using closed enumerations
@@ -454,6 +467,24 @@ maximize cost counters or expose worst-case churn may be frozen and graduated
 into the clean release benchmark suite (`R-BENCH-8.1`–`8.5`), but timing from a
 coverage-instrumented or sanitizer-enabled Ephyra run must never be reported as
 benchmark performance evidence (`R-BENCH-1.3`).
+
+**R-VERIF-8.11 (Cost objectives)** A cost hunt over native or Ephyra cases
+MUST define a work unit, counter scope, eligible workload class and baseline
+or independent bound. Rank only semantically correct cases. Preserve raw
+counts and use a positive, input-derived denominator or a same-input delta
+to control for size. A high score alone MUST NOT fail a correctness test.
+
+**R-VERIF-8.12 (Feedback and reduction)** A search described as cost-guided
+MUST use retained high-cost cases to select subsequent inputs. Track each
+objective separately and reproduce its declared excess after reduction
+with the same workload constraints. Retain the original and reduced scores,
+reference results and replay identity under the [campaign rules](../tests/requirements.md#evidence-selection-and-regression-coverage).
+
+**R-VERIF-8.13 (Finding disposition)** A violated semantic invariant or
+specified cost limit MUST become a deterministic regression under its owning
+contract. A valid stress case MAY graduate for [separate timing](../benchmarks/requirements.md)
+with its provenance. Neither a diagnostic maximum nor an instrumented run
+establishes an application bottleneck.
 
 ---
 
