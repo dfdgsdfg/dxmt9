@@ -171,6 +171,11 @@ test('dxmt9-run-experiment-renderer-defaults', python3,
      workdir: meson.project_source_root(),
      suite: ['scripts', 'cpu'],
      is_parallel: false)
+test('dxmt9-run-experiment-counters', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_run_experiment_counters.py')],
+     workdir: meson.project_source_root(),
+     suite: ['scripts', 'cpu'],
+     is_parallel: false)
 test('dxmt9-experiment-profile-defaults', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_experiment_profile_defaults.py')],
      workdir: meson.project_source_root(),

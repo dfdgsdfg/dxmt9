@@ -26,9 +26,10 @@ unix side replays them into Metal command buffers and presents through
 D3D9 → Vulkan → Metal.
 - **Formally verified concurrency.** The concurrency-sensitive
 subsystems — command queue, resource lifetime, encoder lifecycle,
-present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 86 TLA+ safety models (315 TLC configs)
-checked with TLC on every test run. Debug builds assert the same
-invariants at runtime.
+present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass
+fusion and query submission — have [bounded TLA+ models](specs/verification/spec.md).
+The verification suite checks safety, progress and expected counterexamples.
+Debug builds also check runtime invariants.
 - **Data-oriented hot paths.** Draw/state/bridge paths use flat records
 and arenas, avoiding per-draw heap allocation.
 - **Two deployment lanes.** App-local (copy files next to the game) and
@@ -103,6 +104,13 @@ See the [performance overview](docs/performance/overview.md) for methodology and
 [Sikarugir D9VK/MoltenVK baseline](docs/performance/baselines/baselines-d9vk-moltenvk.06.md),
 and [SFIV WineD3D baseline](docs/performance/baselines/baselines-sfiv-wined3d.07.md)
 for the measurements and limitations.
+
+Those results predate the new query submission defaults. In a separate
+[CoP Day test on Sikarugir 11](docs/performance/baselines/baselines-cop-query-submission-20261215.md),
+adaptive EVENT and grouped OCCLUSION reached 55.07 FPS in one development
+run. The combination reduced whole-scene p99 frame time, while immediate
+OCCLUSION submission was faster in the last section. Both optimizations
+now work without environment settings.
 
 ## Requirements
 

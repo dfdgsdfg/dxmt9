@@ -13,6 +13,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
 
+  const HRESULT queryHr = prepareQuerySubmissionForDrawLocked();
+  if (FAILED(queryHr)) return queryHr;
   const bool faultsEnabled = dxmt9::d3d9::pe::dxmt9PeHotRecorderFaultsEnabledDirect();
   const bool isIndexed = recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
   const bool isUp = recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||

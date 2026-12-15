@@ -183,16 +183,16 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   std::array<std::uint8_t, 8> resolvedBytes_{};
   DWORD resolvedSize_ = 0u;
   const D9CSharedQuerySlot* sharedSlot_ = nullptr;
-  std::uint64_t peEndGenCounter_ = 0u;
   std::uint64_t peEndGen_ = 0u;
   std::uint32_t peIssueEpoch_ = 0u;
   bool inBeginOnly_ = false;
-  dxmt9::d3d9::pe::PeEventStallTracker eventStallTracker_{};
+  const bool recorderLockRequired_;
+  dxmt9::d3d9::pe::PeQueryStallTracker stalls_{};
 
-  void noteEventStallIfFlush(DWORD flags) noexcept {
-    if (type_ == D3DQUERYTYPE_EVENT && (flags & D3DGETDATA_FLUSH) != 0u) {
-      eventStallTracker_.noteGetDataFlushStall();
-    }
+  void noteSharedPending(DWORD flags) noexcept {
+    // The shared-slot path already checked generation ownership, epoch,
+    // argument validity and failure before returning S_FALSE.
+    stalls_.notePending(flags == D3DGETDATA_FLUSH, true);
   }
 
   bool isConstantQuery() const noexcept {
@@ -208,7 +208,8 @@ public:
       : q_(q),
         device_(device),
         context_(recorder),
-        sharedProgress_(recorder ? recorder->SharedQueueProgressForChild() : nullptr) {
+        sharedProgress_(recorder ? recorder->SharedQueueProgressForChild() : nullptr),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()) {
     if (device_) device_->AddRef();
     if (q_) {
       if (knownDataSize != 0u) {
@@ -235,6 +236,14 @@ public:
         sharedSlot_ = reinterpret_cast<const D9CSharedQuerySlot*>(
                           static_cast<std::uintptr_t>(sharedProgress_->sharedQueryTableAddr)) +
                       slotIdx;
+        using namespace dxmt9::d3d9::pe;
+        const auto policy = peHotKnobs.querySubmission;
+        if (type_ == D3DQUERYTYPE_EVENT) {
+          stalls_ = PeQueryStallTracker(policy.event);
+        } else if (type_ == D3DQUERYTYPE_OCCLUSION &&
+                   policy.occlusion != PeOcclusionHintMode::Disabled) {
+          stalls_ = PeQueryStallTracker(PeQueryStallPolicy::OcclusionRecent);
+        }
       }
     }
   }
@@ -280,11 +289,9 @@ public:
   D3DQUERYTYPE STDMETHODCALLTYPE GetType() noexcept override { return type_; }
   DWORD STDMETHODCALLTYPE GetDataSize() noexcept override { return dataSize_; }
   HRESULT STDMETHODCALLTYPE Issue(DWORD flags) noexcept override {
-    // Phase 20: Query::Issue (D3DISSUE_BEGIN / D3DISSUE_END) is
-    // fire-and-forget — server records it into the query object,
-    // PE caller doesn't wait. Chunk-record path keeps it ordered
-    // with surrounding draws within the same chunk; legacy path
-    // falls back to flush+bridge.
+    // PeQuerySubmissionHints.Issue is one recorder transition. Another
+    // thread's BEGIN must not slip between an END and arming its group.
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     waitKind_ = 0u;
     waitTarget_ = 0u;
     flushedForCurrentIssue_ = false;
@@ -294,27 +301,28 @@ public:
     if (!context_) {
       return D3DERR_INVALIDCALL;
     }
-    const HRESULT hr =
-        context_->AppendQueryIssueForChild(static_cast<std::uint32_t>(flags), wireObject_);
+    const HRESULT hr = context_->AppendQueryIssueForChild(
+        static_cast<std::uint32_t>(flags), wireObject_, type_ == D3DQUERYTYPE_OCCLUSION);
     if (SUCCEEDED(hr)) {
       if ((flags & D3DISSUE_BEGIN) != 0u) {
         inBeginOnly_ = true;
       } else if ((flags & D3DISSUE_END) != 0u) {
         inBeginOnly_ = false;
-        peEndGen_ = ++peEndGenCounter_;
+        ++peEndGen_;
+        const auto previousEpoch = peIssueEpoch_;
         peIssueEpoch_ =
             sharedProgress_ ? __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) : 0u;
-        if (type_ == D3DQUERYTYPE_EVENT) {
-          const bool eagerFlush = eventStallTracker_.shouldEagerFlushOnEnd();
-          eventStallTracker_.noteIssueEnd();
-          if (eagerFlush && sharedSlot_ != nullptr) {
+        if (stalls_.onEnd(previousEpoch != peIssueEpoch_)) {
+          DXMT9_ASSERT(sharedSlot_ != nullptr);
+          if (type_ == D3DQUERYTYPE_OCCLUSION) {
+            const HRESULT hint = context_->TryHintOcclusionForChild(wireObject_, peIssueEpoch_);
+            if (FAILED(hint)) return hint;
+            // S_FALSE leaves GetData(FLUSH) responsible for submission.
+            flushedForCurrentIssue_ = hint == S_OK;
+          } else {
             const HRESULT flushHr = flushChildRecorder(context_);
-            if (FAILED(flushHr)) {
-              return flushHr;
-            }
-            if (context_->RequestSharedRingFlushForChild()) {
-              flushedForCurrentIssue_ = true;
-            }
+            if (FAILED(flushHr)) return flushHr;
+            flushedForCurrentIssue_ = context_->RequestSharedRingFlushForChild();
           }
         }
       }
@@ -322,6 +330,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE GetData(void* pData, DWORD size, DWORD flags) noexcept override {
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (resolved_ && (size == 0u || pData != nullptr)) {
       const bool epochValid =
           isConstantQuery() ||
@@ -365,6 +374,9 @@ public:
             const auto completedSeq =
                 __atomic_load_n(&sharedProgress_->completedSeqId, __ATOMIC_ACQUIRE);
             if (completedSeq >= slotEndSeq) {
+              // PeQuerySubmissionHints.NoEarlyResult: a hint never grants readiness.
+              DXMT9_ASSERT(readyGen == peEndGen_ && slotEpoch == peIssueEpoch_ &&
+                           slotFailed == 0u && completedSeq >= slotEndSeq);
               if (type_ == D3DQUERYTYPE_OCCLUSION) {
                 const DWORD pixels = static_cast<DWORD>(
                     std::min<std::uint64_t>(slotVal, std::numeric_limits<DWORD>::max()));
@@ -395,22 +407,24 @@ public:
               flushedForCurrentIssue_ = false;
               return S_OK;
             }
-            if ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_) {
-              noteEventStallIfFlush(flags);
+            if (!dxmt9::d3d9::pe::needsQueryFlush(flags == D3DGETDATA_FLUSH,
+                                                  flushedForCurrentIssue_)) {
+              noteSharedPending(flags);
               return S_FALSE;
             }
             if (context_ && context_->RequestSharedRingFlushForChild()) {
               flushedForCurrentIssue_ = true;
-              noteEventStallIfFlush(flags);
+              noteSharedPending(flags);
               return S_FALSE;
             }
           }
-        } else if ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_) {
-          noteEventStallIfFlush(flags);
+        } else if (!dxmt9::d3d9::pe::needsQueryFlush(flags == D3DGETDATA_FLUSH,
+                                                     flushedForCurrentIssue_)) {
+          noteSharedPending(flags);
           return S_FALSE;
         } else if (context_ && context_->RequestSharedRingFlushForChild()) {
           flushedForCurrentIssue_ = true;
-          noteEventStallIfFlush(flags);
+          noteSharedPending(flags);
           return S_FALSE;
         }
       }
@@ -450,7 +464,14 @@ public:
     const HRESULT hr = hr32(dxmt9c_query_get_data_wait_hint(q_, pData, size, flags, &nextTarget,
                                                             &nextKind, &nextEpoch));
     if (hr == S_FALSE) {
-      noteEventStallIfFlush(flags);
+      if (sharedSlot_ && flags == D3DGETDATA_FLUSH &&
+          (size == 0u || (pData != nullptr && size >= dataSize_))) {
+        stalls_.notePending(
+            true,
+            peEndGen_ != 0u && !inBeginOnly_ && nextEpoch == peIssueEpoch_ &&
+                __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE) == 0u &&
+                __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) == peIssueEpoch_);
+      }
       waitTarget_ = nextTarget;
       waitKind_ = nextKind;
       waitEpoch_ = nextEpoch;

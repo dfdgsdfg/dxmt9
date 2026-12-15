@@ -26,6 +26,9 @@ WineD3D SFIV references record `43.80` FPS at 1280x720 and `63.34` FPS at
 
 ## Reference Leaf Documents
 
+- [CoP Day query submission on Sikarugir 11.0 r1](baselines-cop-query-submission-20261215.md)
+  covers the new adaptive EVENT and grouped OCCLUSION defaults, the late
+  scene trade-off and the single-run development comparisons.
 - [baselines-sfiv-wined3d.07](baselines-sfiv-wined3d.07.md) — 2026-08-29
   WineD3D SFIV 240-second overlay references: Sikarugir at 1280x720 records
   `43.80 FPS`, while Heroic 11.16 at 1280x800 records `63.34 FPS`.

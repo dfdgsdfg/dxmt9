@@ -384,8 +384,10 @@ Required invariants:
 - `DrawPrimitiveUP` / `DrawIndexedPrimitiveUP` copy caller memory into chunk-owned
   payload or staging storage before returning.
 - Recorded chunks retain opaque backend handles, never COM objects.
-- `Present`, synchronous readback, event-query ordering, explicit flush, chunk size
-  limits, and non-representable lifetime hazards seal the current chunk.
+- `Present`, synchronous readback, required query FLUSH, explicit flush, chunk
+  limits and non-representable lifetime hazards seal the current chunk.
+  [Adaptive EVENT and grouped OCCLUSION](queries/spec.md#31-pe-submission-hints-r-core-115g)
+  may submit an ordered prefix earlier when prior polls stalled.
 
 ### 3.4 Draw and Chunk Payloads
 

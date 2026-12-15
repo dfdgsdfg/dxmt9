@@ -1397,6 +1397,8 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecordWithFvf(D3DPRIMITIVETYPE type
                                                            bool overrideVertexShaderNull) {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  const HRESULT queryHr = prepareQuerySubmissionForDrawLocked();
+  if (FAILED(queryHr)) return queryHr;
   const HRESULT constHr = flushPendingConsts();
   if (FAILED(constHr)) return constHr;
   // Payload sizing moved AHEAD of the state build, because the producer
@@ -1532,6 +1534,8 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecordWithFvf(
     bool overrideVertexShaderNull) {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  const HRESULT queryHr = prepareQuerySubmissionForDrawLocked();
+  if (FAILED(queryHr)) return queryHr;
   const HRESULT constHr = flushPendingConsts();
   if (FAILED(constHr)) return constHr;
   // Payload sizing moved AHEAD of the state build; see the non-indexed UP
@@ -1625,11 +1629,11 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecordWithFvf(
   return hr;
 }
 
-void D3D9DeviceImpl::LockStateBlockOperationForChild() noexcept {
+void D3D9DeviceImpl::LockRecorderForChild() noexcept {
   if (recorderState_.recorderLockRequired) recorderState_.recorderMutex.lock();
 }
 
-void D3D9DeviceImpl::UnlockStateBlockOperationForChild() noexcept {
+void D3D9DeviceImpl::UnlockRecorderForChild() noexcept {
   if (recorderState_.recorderLockRequired) recorderState_.recorderMutex.unlock();
 }
 
@@ -1761,7 +1765,7 @@ bool D3D9DeviceImpl::PendingChunkReferencesQueryForChild(
     return false;
   }
   assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  // GetData holds the conditional child guard through its entire poll.
   const auto* const owner = semanticBatchOwner();
   if (__builtin_expect(!owner || !owner->hasQueryIssue(), 1)) {
     return false;
@@ -1774,7 +1778,10 @@ const D9CSharedQueueProgress* D3D9DeviceImpl::SharedQueueProgressForChild() cons
 }
 
 HRESULT D3D9DeviceImpl::AppendQueryIssueForChild(std::uint32_t flags,
-                                                 const dxmt9::d3d9::pe::QueryRef& query) noexcept {
+                                                 const dxmt9::d3d9::pe::QueryRef& query,
+                                                 bool occlusion) noexcept {
+  assertRecorderThreadConfined();
+  // Issue holds the conditional child guard through hint selection.
   armSemanticRecord(
       dxmt9::d3d9::pe::PeSemanticProducerKind::QueryIssue, D9C_COMMAND_RECORD_QUERY_ISSUE,
       dxmt9::d3d9::pe::PeSemanticRecordInput{
@@ -1784,7 +1791,10 @@ HRESULT D3D9DeviceImpl::AppendQueryIssueForChild(std::uint32_t flags,
           .query = query});
   const HRESULT result =
       appendRecord(D9C_COMMAND_RECORD_QUERY_ISSUE, kStableQueryIssueCadenceBytes);
-
+  if (SUCCEEDED(result) && occlusion && (flags & (D3DISSUE_BEGIN | D3DISSUE_END)) != 0u &&
+      semanticRecorderState_) {
+    semanticRecorderState_->occlusionHintBudget.onOcclusionBoundary((flags & D3DISSUE_BEGIN) != 0u);
+  }
   return result;
 }
 

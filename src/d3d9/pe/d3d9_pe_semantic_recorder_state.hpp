@@ -1,6 +1,7 @@
 #pragma once
 
 #include "d3d9_pe_semantic_owner.hpp"
+#include "d3d9_pe_query_stall.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
 #include "wire/d3d9_shared_upload_ring.hpp"
 #include "dxmt9/device_c.h"
@@ -223,7 +224,7 @@ struct PeProductionSemanticRecorderState {
   bool sharedCommandRingActive = false;
   bool lastCommitUsedSharedCommandRing = false;
   bool chunkHasInStreamUploadCommit = false;
-  bool chunkHasPresent = false;
+  dxmt9::d3d9::pe::PeOcclusionHintBudget occlusionHintBudget{};
   bool chunkUsedPayloadFirst = false;
   bool inSyncUploadFlush = false;
   std::uint64_t presentEpochCounter = 0u;

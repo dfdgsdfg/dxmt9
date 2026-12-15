@@ -92,6 +92,7 @@ normal_models=(
   SpscQueuePagedArenaAndCommitOptsPool
   DirectAirDefaultPromotionAndTileInput
   PeConstCutAndEventStallKick
+  PeQuerySubmissionHints
   UmaConstRingDirectBind
   PackedSuballocTrimAndUploadCursor
   ReplayWaterlineAndNoSharedPtr
@@ -102,15 +103,16 @@ normal_models=(
   TrackCMemoryAndPassClosure
 )
 
-expected_normal_count=90
-expected_progress_count=4
-expected_counterexample_count=235
-expected_cfg_count=329
+expected_normal_count=91
+expected_progress_count=5
+expected_counterexample_count=250
+expected_cfg_count=346
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
   DirectWireEncodeLifecycle.progress
   QueryReplayReceipt.progress
+  PeQuerySubmissionHints.progress
 )
 
 # Generated TLA vocabulary modules are checked against their production enum
@@ -357,6 +359,21 @@ counterexample_models=(
   "DirectAirDefaultPromotionAndTileInput|.omit_air_backend_key.counterexample|Invariant NoCrossBackendArchiveAlias is violated"
   "DirectAirDefaultPromotionAndTileInput|.wrong_tile_logical_slot.counterexample|Invariant NoTileInputSlotMismatch is violated"
   "DirectAirDefaultPromotionAndTileInput|.skip_msl_fallback.counterexample|Invariant NoDroppedUnsupportedFallback is violated"
+  "PeQuerySubmissionHints|.forget-latch.counterexample|Invariant HintMatchesHistory is violated"
+  "PeQuerySubmissionHints|.count-repeat.counterexample|Invariant HistoryExact is violated"
+  "PeQuerySubmissionHints|.non-flush.counterexample|Invariant HistoryExact is violated"
+  "PeQuerySubmissionHints|.stale-epoch.counterexample|Invariant HintMatchesHistory is violated"
+  "PeQuerySubmissionHints|.stale-occlusion.counterexample|Invariant HintMatchesHistory is violated"
+  "PeQuerySubmissionHints|.per-object-budget.counterexample|Invariant OneDeviceAttempt is violated"
+  "PeQuerySubmissionHints|.suppress-flush.counterexample|Invariant CoverageSound is violated"
+  "PeQuerySubmissionHints|.lost-progress.counterexample|Temporal propert(ies were|y FlushProgress was) violated"
+  "PeQuerySubmissionHints|.early-result.counterexample|Invariant NoEarlyResult is violated"
+  "PeQuerySubmissionHints|.forget-qualification.counterexample|Invariant HintMatchesHistory is violated"
+  "PeQuerySubmissionHints|.never-expire.counterexample|Invariant HintMatchesHistory is violated"
+  "PeQuerySubmissionHints|.split-inside.counterexample|Invariant CutAfterEnd is violated"
+  "PeQuerySubmissionHints|.skip-draw.counterexample|Invariant CutAfterEnd is violated"
+  "PeQuerySubmissionHints|.delayed-arm.counterexample|Invariant CutAfterEnd is violated"
+  "PeQuerySubmissionHints|.keep-group.counterexample|Invariant GroupLocal is violated"
   "PeConstCutAndEventStallKick|.cut_drops_high_dirty.counterexample|Invariant (DirtyCoversDiff|NoStaleReadOnDraw) is violated"
   "PeConstCutAndEventStallKick|.matrix_opcode_undercut.counterexample|Invariant NoStaleReadOnDraw is violated"
   "UmaConstRingDirectBind|.reclaim_before_gpu_complete.counterexample|Invariant NoInFlightRingCorruption is violated"

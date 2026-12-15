@@ -262,34 +262,23 @@ void testConstShadowPartialRangeDifferentialProperty() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. PeEventStallTracker Hysteresis Property Test
+// 3. EVENT window and latch thresholds on identical issue histories.
 // ---------------------------------------------------------------------------
 void testEventStallTrackerHysteresis() {
-  PeEventStallTracker tracker{};
-  require(!tracker.shouldEagerFlushOnEnd(), "initial tracker must not eager-flush");
-
-  // 15 stalling issues -> still below threshold (16).
-  for (int i = 0; i < 15; ++i) {
-    tracker.noteIssueEnd();
-    // Multiple flush polls within the same issue must only count once.
-    tracker.noteGetDataFlushStall();
-    tracker.noteGetDataFlushStall();
-    tracker.noteGetDataFlushStall();
-    require(!tracker.shouldEagerFlushOnEnd(), "15 stalls must not trigger eager flush");
+  PeQueryStallTracker window(PeQueryStallPolicy::EventWindow);
+  PeQueryStallTracker latch(PeQueryStallPolicy::EventLatch);
+  for (unsigned issue = 0; issue < 16; ++issue) {
+    require(!window.onEnd(false) && !latch.onEnd(false), "16 prior stalls are required");
+    for (unsigned poll = 0; poll < 3; ++poll) {
+      window.notePending(true, true);
+      latch.notePending(true, true);
+    }
   }
-
-  // 16th stall crosses threshold.
-  tracker.noteIssueEnd();
-  tracker.noteGetDataFlushStall();
-  require(tracker.shouldEagerFlushOnEnd(), "16 stalls must trigger eager flush");
-
-  // 17 non-stalling issues clear enough bits to recover below threshold.
-  for (int i = 0; i < 16; ++i) {
-    tracker.noteIssueEnd();
-    require(tracker.shouldEagerFlushOnEnd(), "hysteresis retains eager flush while >= 16 bits set");
+  for (unsigned clean = 0; clean < 40; ++clean) {
+    require(window.onEnd(false) == (clean <= 16), "window must expire after 17 clean issues");
+    require(latch.onEnd(false), "latch must survive a full clean window");
   }
-  tracker.noteIssueEnd();
-  require(!tracker.shouldEagerFlushOnEnd(), "17th clean issue must turn eager flush back off");
+  require(!window.onEnd(true) && !latch.onEnd(true), "new epoch must clear EVENT history");
 }
 
 // ---------------------------------------------------------------------------
