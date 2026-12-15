@@ -37,11 +37,35 @@ xcrun llvm-cov report build-ephyra/tests/ephyra/libdxmt9_ephyra_v2_validator.dyl
   -instr-profile=tests/ephyra/out/v2.profdata
 ```
 
-Meson runs the C smokes and registry checks. Cargo tests run named Rust
+Meson runs the C smokes, registry checks and an opt-in native search replay.
+Cargo tests run named Rust
 examples. Use `cargo run --bin …` to execute the selected driver loop. Use a
 fresh profile prefix for each coverage comparison. Replay with the same
 source, seed and case count, preserving the original case index and failure
 step. A generated case index is local to that generator revision.
+
+All drivers reject zero cases and require observed outcomes. The counters
+listed in each driver's `require_hits!` call must all be positive, including
+shader rejection, ring reuse and queue retirement in their respective targets.
+The V2 driver requires all ten input shapes.
+The encoder requires all three commit policies, a clean drawing sequence,
+a RAW split, a commit and a checked fault. Query campaigns require successful
+BEGIN/END, a contribution, a FLUSH poll and ready, failed and pending reads.
+Each minimum is one actual hit. Short runs can miss these minima.
+
+The encoder and query drivers save failed checks under `tests/ephyra/out/`.
+Their `dxmt9-v1` traces contain decimal C ABI fields in execution order, including
+chunk cuts and fault ordinal or completion actions. Each starts from fresh state.
+The last comment records the first result and isolated recheck. Replay checks
+the property again without generating earlier cases. Save a normal case with
+a zero-based index and a new path, using the same build environment as above.
+
+```sh
+export RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra"
+export LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/replay-%p.profraw"
+cargo run --offline --manifest-path tests/ephyra/Cargo.toml --bin query_lifecycle_pbt -- 12345 10000 --save-case 5 tests/ephyra/out/query.trace
+cargo run --offline --manifest-path tests/ephyra/Cargo.toml --bin query_lifecycle_pbt -- --replay tests/ephyra/out/query.trace
+```
 
 | Driver under `src/bin/` | Useful observation |
 |---|---|
@@ -201,6 +225,38 @@ has no `ChunkSlot`/legacy replay dependency, but live queue activity, ingress
 validation, real attachment canonicalization, exact Metal bind budgets,
 sanitizers, C++ memory order, concurrency/liveness, driver behavior and GPU
 pixels remain separate gates. Instrumented cost counters are not benchmarks.
+
+## Search DirectWire costs
+
+Build the opt-in encoder adapter first. Choose a new output directory per run.
+
+```sh
+meson compile -C build-ephyra dxmt9-ephyra-direct-encoder
+bash scripts/run_python.sh scripts/run_suites/hunt_ephyra.py --seed 12345 --cases 64 --out tests/ephyra/out/search
+bash scripts/run_python.sh scripts/run_suites/hunt_ephyra.py --replay tests/ephyra/out/search/report.json
+```
+
+The [search driver](../../scripts/run_suites/hunt_ephyra.py) builds one V2
+chunk with a bound color surface and 4–32 draws. Each reads an alias (`A`)
+or distinct owner (`D`), optionally after a full (`C`) or partial (`P`) clear.
+The validator and serial oracle check each policy from fresh state. A bare
+alias after the first draw must split the active pass. Each campaign needs
+at least four inputs and one clean case, split case, feedback mutation and
+positive commit delta. After two controls the driver interleaves fresh
+inputs with mutations of the highest score retained for each objective.
+
+The scores are RAW splits per draw with commits off and extra commits per
+draw under PerRenderPass versus Off. Greedy deletion and clear removal must
+preserve the grammar and a score of at least `min(original, 3/4)`. The report
+retains the parents, original bytes, counts and reduction thresholds.
+Replay verifies the original bytes and reduced files against their digests,
+checks the oracles and compares both counter sets. A reproduced violation
+still returns a failing exit status. Incomplete campaigns cannot graduate.
+
+Use the local output manifest for loader checks. The [registered seeds](MANIFEST.toml)
+have a [separate native check](../../benchmarks/check_ephyra.py). Coverage
+fields on this campaign count scenario hits. Timing, GPU behavior and
+coverage-guided mutation are outside this search.
 
 ## Graduate discoveries
 

@@ -64,9 +64,16 @@ incomplete provenance, SHA-256 mismatches, invalid V2 layouts and record/draw
 count mismatches fail before timing. Counts in this small TOML subset are
 quoted decimal strings; it is not a general TOML parser.
 
-The five MIT-owned **synthetic** V2 seeds model Ephyra target stress shapes;
-they are not discovered campaign artifacts and are not registered as graduated
-seeds in frozen `tests/ephyra/MANIFEST.toml` (R-BENCH-8.2 remains partial).
+The separate [discovery registry](../tests/ephyra/MANIFEST.toml) supplies
+two reduced four-draw workloads. `raw_splits` reopens the pass three times.
+`extra_commits` uses three partial clears and a distinct texture. The search
+observed four commits under PerRenderPass and one under Off. The native
+benchmark precheck uses Off. Verify the frozen bytes, sample provenance and
+precheck counters after building `dxmt9-bench` with
+`bash scripts/run_python.sh benchmarks/check_ephyra.py`. The single sample
+per workload only exercises the loader and result format.
+
+The default registry has five MIT-owned **synthetic** V2 seeds.
 Each begins with an attachment APPLY_STATE and has 96 draws:
 
 | Seed | Records | Shape |

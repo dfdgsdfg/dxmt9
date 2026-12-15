@@ -29,7 +29,7 @@ fn rejects_invalid_and_verifies_discard_nooverwrite_coalesce() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 10000);
     let mut rng = seed.max(1);
 
     let mut total_nooverwrite = 0u64;
@@ -134,6 +134,10 @@ fn main() {
         total_allocs += res.warm_heap_allocs;
     }
 
+    dxmt9_ephyra::require_hits!(seed, cases,
+        total_nooverwrite, total_discard, total_coalesced, total_seals,
+        total_active_idle, total_reused_idle, total_fresh, total_draws,
+    );
     println!(
         "Buffer rename ring PBT: seed={seed} sequences={cases} nooverwrite={total_nooverwrite} discard={total_discard} coalesced={total_coalesced} hazard_seals={total_seals} active_idle={total_active_idle} reused_idle={total_reused_idle} fresh={total_fresh} draws={total_draws} warm_heap_allocs={total_allocs}"
     );

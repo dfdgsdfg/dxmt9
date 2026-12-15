@@ -40,10 +40,11 @@ test('dxmt9-ephyra-direct-state-smoke', direct_smoke, suite: ['ephyra', 'cpu'])
 
 direct_encoder = shared_library(
   'dxmt9_ephyra_direct_encoder',
-  ['direct_encoder_abi.cpp'] + dxmt9_direct_metal_encoder_core_src +
+  ['direct_encoder_abi.cpp'] + dxmt9_chunk_validate_src + dxmt9_direct_metal_encoder_core_src +
   dxmt9_direct_encode_state_src + dxmt9_direct_wire_storage_src,
   include_directories: [
     dxmt9_inc,
+    dxmt9_d3d9_root_inc,
     dxmt9_d3d9_wire_inc,
     dxmt9_runtime_root_inc,
     dxmt9_benchmarks_inc,
@@ -64,6 +65,10 @@ encoder_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-direct-encoder-smoke', encoder_smoke, suite: ['ephyra', 'cpu'])
+test('dxmt9-ephyra-wire-cost', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_hunt_ephyra.py'),
+            '--native', direct_encoder],
+     suite: ['ephyra', 'cpu'])
 
 direct_binding_shadow = shared_library(
   'dxmt9_ephyra_direct_binding_shadow',

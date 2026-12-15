@@ -26,7 +26,7 @@ fn rejects_invalid_and_matches_smoke() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 10000);
     let mut rng = seed.max(1);
     let mut total_passes = 0u64;
     let mut total_draws = 0u64;
@@ -117,6 +117,10 @@ fn main() {
         total_allocs += res.warm_heap_allocs;
     }
 
+    dxmt9_ephyra::require_hits!(seed, cases,
+        total_passes, total_draws, total_set_buf, total_set_off,
+        total_skips,
+    );
     println!(
         "Direct binding shadow PBT: seed={seed} sequences={cases} passes={total_passes} draws={total_draws} set_buf={total_set_buf} set_off={total_set_off} skips={total_skips} warm_heap_allocs={total_allocs}"
     );

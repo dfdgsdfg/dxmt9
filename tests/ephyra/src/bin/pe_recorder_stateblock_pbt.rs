@@ -27,7 +27,7 @@ fn rejects_invalid_and_conserves_stateblock_refs() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 10000);
     let mut rng = seed.max(1);
 
     let (mut commits, mut sb, mut writes, mut flushes, mut allocs) = (0, 0, 0, 0, 0);
@@ -62,6 +62,7 @@ fn main() {
         allocs += res.warm_heap_allocs;
     }
 
+    dxmt9_ephyra::require_hits!(seed, cases, commits, sb, writes, flushes);
     println!(
         "PE recorder & StateBlock PBT: seed={seed} sequences={cases} commit_transitions={commits} stateblock_transitions={sb} const_writes={writes} const_flushes={flushes} leaked_refs=0 warm_heap_allocs={allocs}"
     );

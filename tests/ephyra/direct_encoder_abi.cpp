@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "direct_encoder_abi.h"
 #include "direct_wire_reference.hpp"
+#include "provider/device_c_chunk_validate.hpp"
 
 #include <cstdlib>
 #include <new>
@@ -392,7 +393,112 @@ Dxmt9EncoderResult run(const Dxmt9EncoderCommand* commands, size_t n,
   }
   return out;
 }
+// Use exactly the bytes consumed by dxmt9-bench. The structured driver above
+// uses an out-of-band handle table and cannot supply a frozen V2 workload.
+Dxmt9EncoderResult wireCost(const uint8_t* data, size_t size, uint32_t policy) {
+  using namespace dxmt9::d3d9;
+  Dxmt9EncoderResult out{};
+  out.error = 1;
+  if (!data || size < sizeof(D9CCommandChunkWireHeader) || size > 65536 || policy > 1) return out;
+  const auto* bytes = reinterpret_cast<const std::byte*>(data);
+  const auto h = wireLoad<D9CCommandChunkWireHeader>(bytes);
+  if (h.recordCount < 5 || h.recordCount > 65 || h.handleCount > 33) return out;
+  ImportedChunkView view{};
+  const CommandChunkEnvelope envelope{.recordCount = h.recordCount, .handleCount = h.handleCount};
+  if (!validateCommandChunk({bytes, size}, envelope, &view).valid()) return out;
+  unsigned draws = 0;
+  bool pendingClear = false;
+  for (size_t i = 0; i < view.records.size(); ++i) {
+    const auto record = view.record(i);
+    if (i && record.header.type == 20) {
+      if (pendingClear || !record.handles.empty()) return out;
+      pendingClear = true;
+      continue;
+    }
+    if (record.header.type != (i ? 1u : 28u) || record.sections.size() != 1 ||
+        record.sections.front().kind != (i ? 2u : 7u) || record.handles.size() != 1)
+      return out;
+    const auto owner = record.handles.front().objectId;
+    if (i ? (owner != 3 && owner != 5) : owner != 2) return out;
+    const auto binding = record.section(0).payload;
+    if (binding.size() != 16 || wireLoad<uint32_t>(binding.data()) != 0 ||
+        wireLoad<uint32_t>(binding.data() + 4) != 1)
+      return out;
+    pendingClear = false;
+    if (i) ++draws;
+  }
+  if (pendingClear || draws < 4 || draws > 32 || h.handleCount != draws + 1) return out;
+  Builder b;
+  b.chunk.handles.clear();
+  for (const auto& handle : view.handles) {
+    if (handle.objectId > 127) return out;
+    DirectWireHandleRef ref;
+    ref.handle = core::Handle{static_cast<uint32_t>(handle.objectId)};
+    b.chunk.handles.push_back(std::move(ref));
+  }
+  auto slab = b.pool.tryAcquire(size);
+  if (!slab) return out;
+  b.chunk.slab = std::move(*slab);
+  std::memcpy(b.chunk.slab.data(), bytes, size);
+  b.chunk.recordCount = h.recordCount;
+  b.chunk.handleCount = h.handleCount;
+  b.chunk.chunkSeqId = 1;
+  SerialReferenceOracle reference;
+  reference.run(b.chunk);
+  const DirectEncodeChunkOptions options{static_cast<MidChunkCommitPolicy>(policy), 256};
+  FakeMetalBackendOps fake;
+  DirectMetalEncoder warm;
+  warm.state().bindToCurrentThread();
+  if (!warm.encodeWireChunk(b.chunk, fake, options).succeeded) {
+    out.error = 7;
+    return out;
+  }
+  resetRecorder(fake);
+  DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
+  allocations = 0;
+  measuring = true;
+  const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+  measuring = false;
+  out.chunks = 1;
+  out.records = h.recordCount;
+  out.draws = r.encodedDraws;
+  out.opened_passes = r.openedPasses;
+  out.fused_clears = r.pendingClearsFused;
+  out.flushed_clears = r.pendingClearsFlushed;
+  out.raw_splits = r.rawHazardSplits;
+  out.committed_sub_cbs = r.committedSubCbs;
+  out.warm_heap_allocs = allocations;
+  out.error = 0;
+  if (!r.succeeded || r.terminalFailure || fake.passOpen || fake.tails != 1 ||
+      r.encodedDraws != draws || r.committedSubCbs != fake.prefixes + 1)
+    out.error = 7;
+  else if (!fake.bindingsMatch)
+    out.error = 4;
+  else if (fake.semantic.observations != reference.semantic.observations)
+    out.error = 2;
+  else if (fake.semantic.memory != reference.semantic.memory)
+    out.error = 3;
+  else if (allocations)
+    out.error = 6;
+  else if (r.openedPasses > 2 * h.recordCount || r.committedSubCbs > h.recordCount + 1)
+    out.error = 8;
+  return out;
+}
 }  // namespace
+
+extern "C" Dxmt9EncoderResult dxmt9_ephyra_wire_cost(const uint8_t* bytes, size_t size,
+                                                     uint32_t policy) {
+  try {
+    return wireCost(bytes, size, policy);
+  } catch (...) {
+    measuring = false;
+    Dxmt9EncoderResult out{};
+    out.error = 9;
+    return out;
+  }
+}
+
 extern "C" Dxmt9EncoderResult dxmt9_ephyra_direct_encoder(const Dxmt9EncoderCommand* commands,
                                                           size_t n, const Dxmt9EncoderChunk* chunks,
                                                           size_t count) {

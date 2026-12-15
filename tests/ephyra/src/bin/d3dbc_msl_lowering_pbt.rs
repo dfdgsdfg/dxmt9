@@ -48,13 +48,14 @@ fn translates_valid_rejects_malformed_and_publishes_pso_slots() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(5000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 5000);
     let mut rng = seed.max(1);
     let mut total_steps = 0u64;
     let mut total_vs = 0u64;
     let mut total_ps = 0u64;
     let mut total_paired = 0u64;
     let mut total_adv = 0u64;
+    let mut total_rejected = 0u64;
     let mut total_slots = 0u64;
 
     for case_idx in 0..cases {
@@ -95,10 +96,15 @@ fn main() {
         total_ps += res.fragment_translations;
         total_paired += res.paired_translations;
         total_adv += res.adversarial_inputs;
+        total_rejected += res.adversarial_rejected;
         total_slots += res.pso_slots_published;
     }
 
+    dxmt9_ephyra::require_hits!(seed, cases,
+        total_steps, total_vs, total_ps, total_paired,
+        total_adv, total_rejected, total_slots,
+    );
     println!(
-        "d3dbc_msl_lowering_pbt OK: cases={cases} seed={seed} steps={total_steps} vs={total_vs} ps={total_ps} paired={total_paired} adv={total_adv} slots={total_slots}"
+        "d3dbc_msl_lowering_pbt OK: cases={cases} seed={seed} steps={total_steps} vs={total_vs} ps={total_ps} paired={total_paired} adv={total_adv} rejected={total_rejected} slots={total_slots}"
     );
 }

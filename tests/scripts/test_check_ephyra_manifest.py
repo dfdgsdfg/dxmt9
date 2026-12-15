@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic negative controls for all five Ephyra audit rules."""
+"""Deterministic negative controls for the Ephyra registry."""
 from __future__ import annotations
 
 import hashlib
@@ -28,7 +28,11 @@ class ManifestTests(unittest.TestCase):
         self.dest = self.root / "tests/native/regression.cpp"
         self.dest.parent.mkdir(parents=True)
         self.dest.write_text(f"// [ephyra-provenance]\n// campaign_id: campaign-1\n// seed: tests/ephyra/seeds/min.bin\n// seed_sha256: {self.sha}\n")
-        self.text = (ROOT / "tests/ephyra/MANIFEST.toml").read_text() + f'''
+        source = ROOT / "tests/ephyra"
+        for path in [*source.glob("*_abi.*"), source / "meson.build", source / "src"]:
+            (self.base / path.name).symlink_to(path)
+        self.targets = (source / "MANIFEST.toml").read_text().split("[[campaign]]")[0]
+        self.text = self.targets + f'''
 [[campaign]]
 campaign_id = "campaign-1"
 target_id = "v2_wire_validator"
@@ -39,6 +43,8 @@ oracle_date = "2026-12-05"
 build_flags = ["-fcoverage-mapping"]
 coverage_before = {{ lines_pct = 0.0 }}
 coverage_after = {{ lines_pct = 1.0 }}
+counterexample_sha256 = ["{self.sha}"]
+graduated_regressions = ["tests/native/regression.cpp"]
 [[seed]]
 file = "seeds/min.bin"
 sha256 = "{self.sha}"
@@ -56,6 +62,24 @@ graduated_to = ["tests/native/regression.cpp"]
 
     def test_valid(self):
         self.assertEqual(self.audit(), [])
+
+    def test_target_parity(self):
+        self.assertTrue(any("target parity" in e for e in self.audit(
+            self.text.replace('driver = "direct_encoder"', 'driver = "missing"'))))
+        self.assertTrue(any("missing ABI entry" in e for e in self.audit(
+            self.text.replace("dxmt9_ephyra_direct_encoder", "dxmt9_ephyra_wrong"))))
+
+    def test_campaign_fields(self):
+        for field in ("oracle_date", "ephyra_commit", "dxmt9_commit", "build_flags",
+                      "coverage_before", "coverage_after", "counterexample_sha256", "graduated_regressions"):
+            with self.subTest(field=field):
+                self.assertTrue(any(field in e for e in self.audit(self.text.replace(
+                    f"\n{field} =", f"\nmissing_{field} ="))))
+
+    def test_perf_requires_counts_and_benchmark_link(self):
+        errors = self.audit(self.text.replace("perf_corpus = false", "perf_corpus = true"))
+        for key in ("seed_id", "workload_class", "draw_count", "record_count", "benchmark graduation"):
+            self.assertTrue(any(key in e for e in errors))
 
     def test_bad_enums(self):
         for old in ('external-not-vendored', 'active', 'parser-memory-safety', 'correctness-counterexample'):
@@ -101,7 +125,7 @@ graduated_to = ["tests/native/regression.cpp"]
     def test_empty_registry(self):
         (self.base / "seeds/min.bin").unlink()
         self.dest.unlink()
-        self.assertEqual(self.audit((ROOT / "tests/ephyra/MANIFEST.toml").read_text()), [])
+        self.assertEqual(self.audit(self.targets), [])
 
 
 if __name__ == "__main__":
