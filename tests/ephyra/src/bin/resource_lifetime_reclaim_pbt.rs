@@ -31,7 +31,7 @@ fn rejects_invalid_and_enforces_waterline_and_low4gb_pool_caps() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 10000);
     let mut rng = seed.max(1);
     let (mut reclaims, mut hits, mut evictions, mut allocs) = (0u64, 0u64, 0u64, 0u64);
 
@@ -79,6 +79,7 @@ fn main() {
         allocs += res.warm_heap_allocs;
     }
 
+    dxmt9_ephyra::require_hits!(seed, cases, reclaims, hits, evictions);
     println!(
         "Resource lifetime & pool PBT: seed={seed} sequences={cases} reclaims={reclaims} pool_hits={hits} pool_evictions={evictions} warm_heap_allocs={allocs}"
     );

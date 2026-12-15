@@ -308,9 +308,13 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(const Dxmt9QueryCommand
             return fail(4u);
           }
           ++res.ready_reads;
-        } else if (flush && !q.refFailed && q.initReady) {
+        } else if (q.refFailed) {
+          ++res.failed_reads;
+        } else if (flush && q.initReady) {
           // Flush with satisfied init MUST resolve once pending contributions drained.
           return fail(6u);
+        } else {
+          ++res.pending_reads;
         }
         break;
       }

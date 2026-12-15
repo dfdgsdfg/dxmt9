@@ -20,7 +20,7 @@ fn isolated_color_write_and_alpha_ref_use_distinct_dirty_domains() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(5000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 5000);
     assert!(cases >= 5000, "at least 5000 multi-step sequences required");
     let mut rng = seed.max(1);
     let (mut steps, mut draws, mut hazards) = (0, 0, 0);
@@ -87,6 +87,7 @@ fn main() {
         }
         steps += result.steps; draws += result.draws; hazards += result.hazards;
     }
+    dxmt9_ephyra::require_hits!(seed, cases, steps, draws, hazards);
     println!("Direct state PBT passed: seed={seed} sequences={cases} steps={steps} draws={draws} hazards={hazards} warm_heap_allocs=0");
     println!("Discovery only: no exhaustive, sanitizer, GPU, concurrency or benchmark claim");
 }

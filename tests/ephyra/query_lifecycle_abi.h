@@ -23,6 +23,8 @@ typedef struct Dxmt9QueryResult {
   uint64_t scope_samples;
   uint64_t flush_polls;
   uint64_t ready_reads;
+  uint64_t failed_reads;
+  uint64_t pending_reads;
   uint64_t saturated_checks;
   uint64_t warm_heap_allocs;
   uint32_t error;

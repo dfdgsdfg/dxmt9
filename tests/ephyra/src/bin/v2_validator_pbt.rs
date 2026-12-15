@@ -4,7 +4,7 @@ use dxmt9_ephyra::{chunk, put, sparse, validate};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().expect("decimal seed")).unwrap_or(1);
-    let cases: usize = args.get(2).map(|s| s.parse().expect("case count")).unwrap_or(10000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 10000);
     let mut rng = seed.max(1);
     let mut accepted = 0;
     let mut rejected = 0;
@@ -47,6 +47,7 @@ fn main() {
         max_steps = max_steps.max(first.steps);
         if expected { accepted += 1; } else { rejected += 1; }
     }
+    assert!(cases >= 10 && accepted > 0 && rejected > 0, "all ten V2 shapes required");
     println!("V2 seeded PBT passed: seed={seed} cases={cases} accepted={accepted} rejected={rejected} max_input_work_units={max_steps}");
     println!("Discovery only: no exhaustive proof, live registry, UB proof, measured cost bound, or benchmark timing claim");
 }

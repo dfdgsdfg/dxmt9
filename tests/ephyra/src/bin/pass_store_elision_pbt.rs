@@ -27,7 +27,7 @@ fn rejects_invalid_and_elides_safe_ds_clear() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 10000);
     let mut rng = seed.max(1);
 
     let mut total_chunks = 0u64;
@@ -93,6 +93,10 @@ fn main() {
         total_allocs += res.warm_heap_allocs;
     }
 
+    dxmt9_ephyra::require_hits!(seed, cases,
+        total_chunks, total_passes, total_draws, total_d_discards,
+        total_s_discards, total_partial, total_boundary,
+    );
     println!(
         "Pass store elision PBT: seed={seed} sequences={cases} chunks={total_chunks} passes={total_passes} draws={total_draws} eager_d={total_d_discards} eager_s={total_s_discards} partial_kept={total_partial} boundary_kept={total_boundary} warm_heap_allocs={total_allocs}"
     );

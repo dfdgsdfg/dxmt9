@@ -38,7 +38,7 @@ fn rejects_invalid_and_checks_present_policy_and_aba() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 10000);
     let mut rng = seed.max(1);
     let (mut policy, mut presenter_ops, mut aba, mut allocs) = (0u64, 0u64, 0u64, 0u64);
 
@@ -67,6 +67,7 @@ fn main() {
         allocs += res.warm_heap_allocs;
     }
 
+    dxmt9_ephyra::require_hits!(seed, cases, policy, presenter_ops, aba);
     println!(
         "Present & WSI tokens PBT: seed={seed} sequences={cases} policy_checks={policy} presenter_ops={presenter_ops} aba_null_hits={aba} warm_heap_allocs={allocs}"
     );

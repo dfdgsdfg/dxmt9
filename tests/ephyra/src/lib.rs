@@ -1,5 +1,29 @@
 // SPDX-License-Identifier: MIT
 //! Standalone seeded discovery scaffold, not a vendored upstream Ephyra engine.
+pub mod replay;
+
+/// Each named counter represents an observed outcome in this campaign.
+#[macro_export]
+macro_rules! require_hits {
+    ($seed:expr, $cases:expr, $($counter:ident),+ $(,)?) => {
+        $(assert!($counter > 0, "incomplete campaign: seed={} cases={} missing {}",
+                  $seed, $cases, stringify!($counter));)+
+    };
+}
+
+#[test]
+#[should_panic(expected = "missing retired")]
+fn missing_outcome_cannot_pass() {
+    let (queued, retired) = (1, 0);
+    require_hits!(7, 1, queued, retired);
+}
+
+pub fn case_count(value: Option<&String>, default: usize) -> usize {
+    let cases = value.map(|s| s.parse().expect("case count")).unwrap_or(default);
+    assert!(cases > 0, "positive case count required");
+    cases
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResultCounters {
@@ -272,6 +296,8 @@ pub struct QueryResult {
     pub scope_samples: u64,
     pub flush_polls: u64,
     pub ready_reads: u64,
+    pub failed_reads: u64,
+    pub pending_reads: u64,
     pub saturated_checks: u64,
     pub warm_heap_allocs: u64,
     pub error: u32,

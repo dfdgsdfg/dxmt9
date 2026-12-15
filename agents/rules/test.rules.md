@@ -73,7 +73,7 @@ Pick the applicable commands from the repository root.
 
 ```sh
 meson test -C build dxmt9-state-draw-transform-spec
-meson test -C build dxmt9-pe-query-stall-prop-spec dxmt9-direct-wire-encode-spec
-meson test -C build dxmt9-ephyra-manifest-check dxmt9-test-check-ephyra-manifest
+meson test -C build dxmt9-pe-query-stall-prop-spec dxmt9-pe-query-cost-prop-spec dxmt9-direct-wire-encode-spec
+meson test -C build dxmt9-ephyra-manifest-check dxmt9-test-check-ephyra-manifest dxmt9-test-hunt-ephyra
 bash scripts/check/verify_tla.sh
 ```

@@ -31,6 +31,9 @@ typedef struct Dxmt9EncoderResult {
  * 9 exception. No C++ exception crosses the ABI. */
 Dxmt9EncoderResult dxmt9_ephyra_direct_encoder(const Dxmt9EncoderCommand*, size_t,
                                                const Dxmt9EncoderChunk*, size_t);
+/* Replay one bounded, canonical V2 cost-search input with fresh state.
+ * policy 0 = Off, 1 = PerRenderPass. See scripts/run_suites/hunt_ephyra.py. */
+Dxmt9EncoderResult dxmt9_ephyra_wire_cost(const uint8_t*, size_t, uint32_t policy);
 #ifdef __cplusplus
 }
 #endif

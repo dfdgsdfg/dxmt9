@@ -363,9 +363,11 @@ The example below illustrates the schema with a hypothetical campaign.
 
 ### 8.3 Audit and Non-Substitution Boundary
 
-- `scripts/check/check_ephyra_manifest.py` checks seed files, digests and
-  declared graduation links. It does not require benchmark registration
-  for every `perf_corpus` flag. Verify loader acceptance independently.
+- `scripts/check/check_ephyra_manifest.py` checks adapter and seed parity,
+  campaign metadata, digests and bidirectional graduation links. Each
+  `perf_corpus` seed needs a benchmark destination, identity and work counts.
+  [Native preflight](../../benchmarks/check_ephyra.py) verifies loader acceptance,
+  result metadata and Off-policy counters on both frozen V2 inputs.
 - `benchmarks/seed_loader.cpp` (`loadSeeds`) reads the selected manifest.
   Use `--manifest tests/ephyra/MANIFEST.toml --seed <id>` only for registered,
   supported workloads. Rust command arrays and PE schedules require their

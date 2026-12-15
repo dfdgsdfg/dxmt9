@@ -57,10 +57,18 @@ does not establish coverage-guided evolution.
 ## Cost-guided search
 
 [R-VERIF-8.10–8.13](requirements.md#8-optional-property-testing-fuzzing-and-cost-search)
-define an optional search protocol. It can be executed manually. In
-`tests/ephyra/src/bin/direct_encoder_pbt.rs`, `main` reports the largest
-`opened_passes + committed_sub_cbs` seen in a fixed stream of cases.
-That statistic has no influence on subsequent inputs.
+define an optional search protocol. The [DirectWire search](../../tests/ephyra/README.md#search-directwire-costs)
+retains one parent for RAW splits per draw and one for extra commits per
+draw on identical bytes. It validates semantics before selection and after
+each reduction. The standalone encoder driver's combined maximum remains
+a diagnostic on its fixed stream.
+
+The [PE paired check](../../tests/native/pe/pe_query_cost_prop_spec.cpp)
+enumerates 1,152 histories with 1–8 qualified ENDs, 0–8 intervening records,
+optional BEGIN, accepted or declined cuts and a terminal FLUSH, close, reset
+or stop. It compares grouped and disabled hints against a closed-form
+distance sum. Each accepted cut or covering FLUSH/close is a modeled
+publication. Cancellation and outstanding work are counted separately.
 
 1. Choose a production decision, an independent correctness oracle and a
    counter at that boundary. Declare the input size range, scenario minima,

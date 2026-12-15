@@ -44,6 +44,11 @@ bounds, attempted and executed counts, scenario hits and result location.
 For example, a RAW test can require both an alias split and a clean read
 without a split. Generating a pair of views alone establishes neither.
 
+The [offline drivers](../../tests/ephyra/README.md#build-and-replay) reject
+empty runs. The encoder and query drivers enforce observed scenario minima
+and use [concrete traces](../../tests/ephyra/src/replay.rs) to rerun the
+ordered commands and fault or completion schedule from fresh state.
+
 | Observation | Verdict and verification |
 |---|---|
 | All declared cases and scenario minima met, every property holds | Pass within the stated bounds. Check the verdict also rejects a run missing a required scenario |

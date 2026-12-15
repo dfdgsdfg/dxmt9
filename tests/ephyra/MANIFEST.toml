@@ -10,6 +10,7 @@ notice_path = ""
 
 [[target]]
 id = "v2_wire_validator"
+driver = "v2_validator"
 status = "active"
 abi_entry = "dxmt9_ephyra_v2_validator"
 oracle_kind = "parser-memory-safety"
@@ -19,6 +20,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "direct_state_differential"
+driver = "direct_state"
 status = "active"
 abi_entry = "dxmt9_ephyra_direct_state"
 oracle_kind = "differential-serial-fake-metal"
@@ -33,6 +35,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 # NoActivePassRawRead, PostEffectDrainSafety; warm allocation budget = 0.
 [[target]]
 id = "direct-encoder"
+driver = "direct_encoder"
 status = "active"
 abi_entry = "dxmt9_ephyra_direct_encoder"
 oracle_kind = "differential-serial-fake-metal"
@@ -42,6 +45,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "direct-binding-shadow"
+driver = "direct_binding_shadow"
 status = "active"
 abi_entry = "dxmt9_ephyra_direct_binding_shadow"
 oracle_kind = "differential-serial-fake-metal"
@@ -51,6 +55,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "buffer-rename-ring"
+driver = "buffer_rename_ring"
 status = "active"
 abi_entry = "dxmt9_ephyra_buffer_rename_ring"
 oracle_kind = "differential-serial-fake-metal"
@@ -60,6 +65,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "pass-store-elision"
+driver = "pass_store_elision"
 status = "active"
 abi_entry = "dxmt9_ephyra_pass_store_elision"
 oracle_kind = "differential-serial-fake-metal"
@@ -69,6 +75,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "pe-recorder-stateblock"
+driver = "pe_recorder_stateblock"
 status = "active"
 abi_entry = "dxmt9_ephyra_pe_recorder_stateblock"
 oracle_kind = "invariant-tla-mirror"
@@ -78,6 +85,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "query-lifecycle"
+driver = "query_lifecycle"
 status = "active"
 abi_entry = "dxmt9_ephyra_query_lifecycle"
 oracle_kind = "invariant-tla-mirror"
@@ -87,6 +95,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "d3dbc_msl_lowering"
+driver = "d3dbc_msl_lowering"
 status = "active"
 abi_entry = "dxmt9_ephyra_run_d3dbc_msl"
 oracle_kind = "cost-budget-invariant"
@@ -96,6 +105,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "resource-lifetime-reclaim"
+driver = "resource_lifetime_reclaim"
 status = "active"
 abi_entry = "dxmt9_ephyra_resource_lifetime_reclaim"
 oracle_kind = "invariant-tla-mirror"
@@ -105,6 +115,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "present-wsi-tokens"
+driver = "present_wsi_tokens"
 status = "active"
 abi_entry = "dxmt9_ephyra_present_wsi_tokens"
 oracle_kind = "invariant-tla-mirror"
@@ -114,6 +125,7 @@ exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixe
 
 [[target]]
 id = "queue-mipmap-tracing"
+driver = "queue_mipmap_tracing"
 status = "active"
 abi_entry = "dxmt9_ephyra_queue_mipmap_tracing"
 oracle_kind = "invariant-tla-mirror"
@@ -121,5 +133,57 @@ requirements = ["R-BACK-43.4", "R-BACK-45.5", "R-VERIF-8.6", "R-VERIF-8.7"]
 tla_models = ["CommandQueue", "QueueLifecycleRefinement", "DirectWireEncodeLifecycle", "ConcurrentProgressSignals", "AutogenMipGeneration", "TracingGpuRetirement", "TracingSessionLifecycle", "TracingBatchTransport"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
 
-# No retained discovery receipts or counterexamples yet. A deterministic local
-# campaign is not a discovered bug, a graduated regression, or a benchmark.
+# Local seeded search. The upstream SHA records the reference pin only.
+[[campaign]]
+campaign_id = "wire-20261215T224406586892Z"
+target_id = "direct-encoder"
+dxmt9_commit = "3f9c3ece0193332643f4eff2d1229abfdca4b792"
+dirty = true
+ephyra_commit = "28159097507ef770f1273020985460d2886969a1"
+generator_sha256 = "e7b40c1d2139fce860c199666005b98c9e5c58138a2c3933355f45deb2a99df6"
+library_sha256 = "5ed4d307d7ce0b1855ecb2e99052874627d19dba11428ddfdb5a733c7c61a3ce"
+oracle_kind = "differential-serial-fake-metal"
+oracle_date = "2026-12-15"
+build_flags = ["-O2", "-g", "-fprofile-instr-generate", "-fcoverage-mapping"]
+prng_seed = 12345
+cases = 64
+coverage_before = { clean = 0, alias = 0, feedback = 0, commit_excess = 0 }
+coverage_after = { clean = 2, alias = 62, feedback = 42, commit_excess = 63 }
+counterexample_sha256 = []
+graduated_regressions = ["benchmarks/check_ephyra.py"]
+
+[[seed]]
+seed_id = "raw_splits"
+file = "seeds/raw_splits.bin"
+sha256 = "c3a628105aa3b10d74e964a01632699559450d64de8e47ab8330f0f6e4497220"
+campaign_id = "wire-20261215T224406586892Z"
+source = "direct-encoder V2 cost search"
+workload_class = "alias-and-clear"
+record_count = "5"
+draw_count = "4"
+perf_corpus = true
+target_id = "direct-encoder"
+kind = "adversarial-perf"
+graduated_to = ["benchmarks/check_ephyra.py"]
+original_case = 56
+original_score = "4/5"
+reduced_score = "3/4"
+threshold = "3/4"
+
+[[seed]]
+seed_id = "extra_commits"
+file = "seeds/extra_commits.bin"
+sha256 = "2ceafd2adeddc5677a564d1f2477c640bde3d5620e8233f8b128517594521d28"
+campaign_id = "wire-20261215T224406586892Z"
+source = "direct-encoder V2 cost search"
+workload_class = "alias-and-clear"
+record_count = "8"
+draw_count = "4"
+perf_corpus = true
+target_id = "direct-encoder"
+kind = "adversarial-perf"
+graduated_to = ["benchmarks/check_ephyra.py"]
+original_case = 45
+original_score = "25/27"
+reduced_score = "3/4"
+threshold = "3/4"

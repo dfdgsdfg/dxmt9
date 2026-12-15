@@ -43,7 +43,7 @@ fn rejects_invalid_and_verifies_queue_mipmap_and_tracing() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 10000);
     let mut rng = seed.max(1);
     let (mut chunks, mut muts, mut encoded, mut retired, mut mips, mut trace) =
         (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
@@ -89,6 +89,7 @@ fn main() {
         trace += res.tracing_transitions;
     }
 
+    dxmt9_ephyra::require_hits!(seed, cases, chunks, muts, encoded, retired, mips, trace);
     println!(
         "Queue, mipmap & GPU tracing PBT: seed={seed} sequences={cases} chunks={chunks} muts={muts} encoded={encoded} retired={retired} mips={mips} trace={trace}"
     );

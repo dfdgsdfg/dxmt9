@@ -198,8 +198,7 @@ struct Runner {
         if (kind == DirectWireOpcodeClass::ConstantUpload)
           require(state.applyConstantRecord(r.type, p), "constant apply failed");
         else if (kind == DirectWireOpcodeClass::Draw || kind == DirectWireOpcodeClass::ApplyState)
-          require(state.applySparseSections(p, std::span<const DirectWireHandleRef>(chunk.handles),
-                                            false),
+          require(state.applySparseSections(p, std::span<const DirectWireHandleRef>(chunk.handles)),
                   "sparse apply failed");
       }
       consumed = state.renderStates[7];

@@ -8,6 +8,14 @@ pe_query_stall_prop_spec = executable(
 )
 test('dxmt9-pe-query-stall-prop-spec', pe_query_stall_prop_spec, suite: ['pe', 'cpu'])
 
+pe_query_cost_prop_spec = executable(
+  'dxmt9-pe-query-cost-prop-spec',
+  'pe_query_cost_prop_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_util_internal_inc],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-pe-query-cost-prop-spec', pe_query_cost_prop_spec, suite: ['pe', 'cpu'])
+
 pe_retainer_spec = executable(
   'dxmt9-pe-retainer-spec',
   'pe_retainer_spec.cpp',
