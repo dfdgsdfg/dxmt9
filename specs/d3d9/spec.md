@@ -106,7 +106,7 @@ capability code:
 | Method | Front-end validation |
 |---|---|
 | `GetAdapterDisplayMode()` / `GetAdapterDisplayModeEx()` / `GetDisplayMode()` | Expose display modes as D3D9 adapter formats. If the internal backend or back-buffer mode is `A8R8G8B8`, report `X8R8G8B8` so apps do not reuse alpha formats as adapter formats. |
-| `GetAdapterModeCount()` / `EnumAdapterModes()` | Enumerate Windows D3D9-compatible adapter mode formats only: `X8R8G8B8` and `R5G6B5`. `A8R8G8B8` remains a resource/back-buffer format, not an adapter mode format. |
+| `GetAdapterModeCount*` / `EnumAdapterModes*` | Use the [PE display snapshot](#12-wine-display-modes) with `X8R8G8B8` and `R5G6B5` as the only adapter formats. |
 | `CheckDeviceType()` | Reject invalid adapter indices with `D3DERR_INVALIDCALL`; reject valid but unavailable device types with `D3DERR_NOTAVAILABLE`; reject invalid non-D3D9 device-type enum values with `D3DERR_INVALIDCALL`; reject fullscreen display formats other than `X8R8G8B8` and `R5G6B5` with `D3DERR_NOTAVAILABLE`. |
 | `CheckDeviceFormat()` | Accept only adapter formats `X8R8G8B8`, `R5G6B5`, and `X1R5G5B5`; return `D3DERR_INVALIDCALL` for `UNKNOWN`, `D3DERR_NOTAVAILABLE` for other invalid non-zero adapter formats, and `D3DERR_INVALIDCALL` for unsupported resource types. |
 | `CheckDeviceMultiSampleType()` | Validate adapter and device-type enum before backend sample-count checks; invalid multisample enum values return `D3DERR_INVALIDCALL`; `D3DMULTISAMPLE_NONE` succeeds and reports one quality level; well-formed unsupported sample counts return `D3DERR_NOTAVAILABLE` and preserve/write `pQualityLevels` according to Wine-test-observed Windows D3D9 behaviour. |
@@ -145,6 +145,116 @@ by the Wine-oracle conformance harness:
 | `Direct3DShaderValidatorCreate9()` | Return a stable non-validating singleton with callable `QueryInterface`, `AddRef`, `Release`, `Begin`, `Instruction`, and `End` methods. |
 | `D3DPERF_*` / `DebugSetMute` | No-op compatibility helpers with Wine/Windows-compatible return values; no backend interaction. |
 | `Direct3DCreate9On12()` | Loader-safe entry point. It may create a normal Ex-capable D3D9 factory when 9On12 is disabled, but D3D12 interop interfaces remain query-safe stubs unless explicitly implemented. |
+
+### 1.2 Wine Display Modes
+
+`R-CORE-1.8` through `R-CORE-1.8.5`, `R-CORE-1.16` and `R-CORE-10.2` through
+`R-CORE-10.4` in [requirements](requirements.md) govern the PE factory.
+Wine supplies the modes visible to the Windows application. This includes
+virtual modes that Wine exposes on the selected display. Discovery never
+changes desktop settings or selects a benchmark resolution.
+
+#### Discovery and lifetime
+
+1. After `initPeRuntimeOnce` in `src/d3d9/pe/d3d9_pe_exports.cpp` applies
+   DPI policy, `D3D9FactoryImpl` in `src/d3d9/pe/d3d9_pe_factory.cpp` takes
+   the provider's adapter count and caps. Bind the single default adapter to
+   the primary Wine monitor via `MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)`
+   and `GetMonitorInfoW` with `MONITORINFOEXW`. Keep its `szDevice` and
+   `HMONITOR` on PE. Use the same name for `D3DADAPTER_IDENTIFIER9::DeviceName`
+   and return that monitor from `GetAdapterMonitor`. Additional adapters
+   require an explicit display association. Never cast a provider display ID
+   to `HMONITOR`, infer ordinals from monitor order or add GPU adapters.
+   Determine format support once per allowed format using backend render
+   target capabilities, independently of fullscreen `CheckDeviceType`.
+2. For each mapped name, call `EnumDisplaySettingsExW(name, index, &dm, 0)`
+   from index zero through the first `FALSE`. Zero a fresh `DEVMODEW` and
+   set `dmSize = sizeof(DEVMODEW)` before every call. Query
+   `ENUM_CURRENT_SETTINGS` separately with the same name and flags. Preserve
+   Wine's pixel dimensions without DPI scaling or orientation swaps.
+3. Build the snapshot privately before publishing the factory. Serialize
+   indexed scans across concurrent factory initializations because index
+   zero refreshes the Win32 enumeration cache. Keep User32 calls outside
+   factory cache and device locks. Check index, allocation and count bounds.
+   On overflow or allocation failure, fail factory initialization through
+   its existing error path without publishing a partial list.
+4. Publish immutable per-adapter rows and indices for both COM interfaces.
+   Count and indexed reads perform no further OS scans or provider calls.
+   A new factory rediscovers modes after a display change. Existing indices
+   stay stable until factory destruction. `GetAdapterDisplayMode*` queries
+   `ENUM_CURRENT_SETTINGS` on each call so a desktop change remains visible
+   without reordering the list. A failed current query on a valid adapter
+   returns `D3DERR_NOTAVAILABLE` without writing mode or rotation.
+
+#### Row normalization and views
+
+Apply the same value transform to indexed and current records. The table
+defines dxmt9's Wine runtime policy.
+
+| Win32 input | D3D9 output |
+|---|---|
+| `DM_PELSWIDTH`, `DM_PELSHEIGHT`, `DM_BITSPERPEL` | Require all three fields. Reject zero dimensions and values beyond the adapter's maximum texture width or height. Map 32 bpp to `X8R8G8B8` and 16 bpp to `R5G6B5`. Skip other depths and unsupported render targets. |
+| `DM_DISPLAYFREQUENCY` | Preserve distinct Hz values greater than one. Absent, zero and one denote the driver default and map to `D3DPRESENT_RATE_DEFAULT` (zero). |
+| `DM_DISPLAYFLAGS` | Report interlaced when `DM_INTERLACED` is set in a valid field. Otherwise report progressive. |
+| `DM_DISPLAYORIENTATION` | For current Ex queries map `DMDO_DEFAULT/90/180/270` to the corresponding D3D9 rotation. Use identity for absent or unknown orientation. A null rotation output is valid. |
+
+If the indexed scan produces no eligible rows, use the eligible current
+row alone. If both sources fail or the adapter is unmapped, publish an
+empty list. An unmapped or invalid adapter has a null monitor. A valid
+indexed list survives a failed current query. Apply the cold
+`d3d9.forceAspectRatio` policy once to the adapter before query filters,
+including the desktop fallback in `R-CORE-1.16`. Never fill an empty
+format or scanline selection from another group.
+
+Preserve first occurrence within each format. Ex deduplicates by
+`(format, width, height, refresh, scanline)`. Base projects away scanline
+and deduplicates again. Ex `UNKNOWN` scanline accepts both orders. An
+explicit order selects only matching rows. Ex `D3DFMT_UNKNOWN` concatenates
+`X8R8G8B8` then `R5G6B5`. A null Ex filter selects both wildcards as a
+dxmt9 extension. Base requires an explicit allowed format. Validate adapter,
+non-null filter size and enum fields, output pointer and Ex output size
+before writing. Count and indexing use the same filtered view, including
+the empty case and the bounds rules in `R-CORE-1.8.3`.
+
+#### Fullscreen validation and the bridge
+
+PE owns mode membership. After argument validation, fullscreen
+`CheckDeviceType` returns `D3DERR_NOTAVAILABLE` for a display format with
+no modes and otherwise checks backend capabilities. For `CreateDevice*`
+and `Reset*`, apply `R-CORE-2.6` and `R-CORE-2.7` first. The device retains
+access to its creating factory's snapshot and adapter ordinal for reset.
+Match display format and dimensions, any explicit refresh and any specified
+Ex scanline order. Default refresh accepts any rate. Map an alpha back
+buffer to its display format for lookup only. An invalid fullscreen request
+returns `D3DERR_INVALIDCALL` before rebuilding the swap chain. Preserve the
+base and Ex cooperative-level rules in `R-CORE-2.5`. Keep backend and WSI
+errors distinct from invalid parameters.
+
+Pass the selected scalar parameters through the existing `D9CPresentParams`
+and optional `D9CDisplayModeEx`. No monitor handles, OS structures or mode
+arrays cross the bridge. In `src/d3d9/core/core_factory.cpp`,
+`Factory::checkDeviceType` and `Factory::createDeviceValidated` retain
+independent format, size and capability checks. The production path MUST
+NOT recheck membership against `makeAdapterModes` in
+`src/d3d9/core/core_format.cpp`. Synthetic fixtures remain useful for native
+tests. Device and swap-chain getters retain their own presentation state.
+Exclusive switching and surface rebinding remain under the
+[WSI contract](wsi/requirements.md#5-fullscreen-and-multi-monitor).
+
+#### Verification
+
+| Contract | Required evidence |
+|---|---|
+| `R-CORE-1.8.2`–`1.8.4`, `1.16` | Use injected Wine rows in `dxmt9-pe-display-modes-spec` alongside `dxmt9-core-format-caps-spec` and `dxmt9-runtime-config-spec`. Cover 1280×800 without 1280×720, the inverse, duplicate rows, two refresh rates, both scanline orders, invalid fields, absent depths, ratio fallback, two displays, failed discovery and factory recreation. |
+| `R-CORE-1.8`–`1.8.4`, `10.2`–`10.4` | Run [PE conformance](../../tests/conformance/d3d9/MANIFEST.toml) case `test_wine_display_modes_policy` alongside `test_factory_validation_return_codes`, `test_display_mode_ex_size_filter_smoke`, `test_ex_adapter_mode_enum_bounds` and `test_ex_adapter_display_mode_null_rotation`. Compare every index with an independent same-display Win32 scan on x64 and WoW64, app-local and builtin. Check identity, current settings, invalid inputs, sentinel outputs, wildcard filters and index equal to count. Label Wine discovery and null-filter cases `dxmt9-policy`. |
+| `R-CORE-1.8.5` | Use `dxmt9-core-factory-validation-spec`, `dxmt9-pe-display-modes-spec` and `test_wine_display_modes_policy` to exercise fullscreen check, create and reset with an eligible 1280×800 fixture, an absent size, explicit and default refresh, and arbitrary windowed sizes. Prove a valid mode reaches backend validation even when absent from the old table. Check invalid reset results and cooperative levels against Wine `dlls/d3d9/tests/device.c` and `d3d9ex.c` (`test_reset`), plus `d3d9ex.c` (`test_reset_ex`). |
+
+For [3DMark06](../../agents/rules/experiment_3dmark.rules.md), retain the
+Wine list, D3D9 list and selected `Result.xml` dimensions together. If
+1280×800 is eligible and 1280×720 is absent, verify that D3D9 lists
+1280×800 and omits 1280×720. Application selection is separate evidence.
+Compare scene FPS only after confirming equal rendered dimensions and
+settings across backends.
 
 ---
 
@@ -743,14 +853,14 @@ flowchart TD
 | Ex method | Implementation |
 |---|---|
 | `CheckDeviceState()` | `deviceLost_` flag; adds `S_PRESENT_OCCLUDED` for minimised window |
-| `ResetEx()` | Validate `Windowed`/`D3DDISPLAYMODEEX` relation and back-buffer size match, then `reset()` + `normalizePresentParameters()` |
+| `ResetEx()` | Validate the mode structure, windowed/fullscreen relation, dimensions and [fullscreen membership](#fullscreen-validation-and-the-bridge) before rebuilding the swap chain. |
 | `PresentEx()` | `present()` — dirty-rect and rotation hints ignored |
 | `SetMaximumFrameLatency()` | `backend_->setMaxFrameLatency(n)` (new backend method) |
 | `GetMaximumFrameLatency()` | Returns `maxFrameLatency_` |
 | `WaitForVBlank()` | `CAMetalLayer` drawable wait or `CVDisplayLink` callback |
 | `CheckResourceResidency()` | Always `S_OK` — Metal manages residency |
 | `GetAdapterLUID()` | Synthesised from `MTLDevice.registryID` |
-| `GetAdapterDisplayModeEx()` / `EnumAdapterModesEx()` | Validate structure sizes and filters, report D3D9 adapter formats, and pass through host scanline ordering / rotation when available instead of hardcoding identity/progressive. |
+| `GetAdapterDisplayModeEx()` / `EnumAdapterModesEx()` | Use [Wine display modes](#12-wine-display-modes) for live desktop settings and indexed enumeration respectively. |
 | `IDirect3DSwapChain9Ex::GetDisplayModeEx()` | Return the active swap-chain display mode with size validation and the same format normalization as base display-mode methods. |
 | `GetGPUThreadPriority()` | Always returns 0 |
 | `SetGPUThreadPriority()` | No-op, returns `D3D_OK` |

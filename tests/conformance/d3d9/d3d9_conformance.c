@@ -265,6 +265,7 @@ static const struct test_case tests[] = {
     {"atoc_render_state_msaa_policy", test_atoc_render_state_msaa_policy},
     {"visual_indexed_draw_out_of_range_hwvp_policy",
      test_visual_indexed_draw_out_of_range_hwvp_policy},
+    {"wine_display_modes_policy", test_wine_display_modes_policy},
 };
 
 int main(int argc, char** argv) {

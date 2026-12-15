@@ -26,6 +26,7 @@ std::vector<DisplayMode> filterModesByAspectRatio(const std::vector<DisplayMode>
 bool isDisplayModeFormat(Format format);
 std::vector<DisplayMode> makeAdapterModes(Format format, const BackendLimits& limits);
 PresentParameters normalizePresentParameters(const AdapterInfo& adapter, PresentParameters params);
+bool supportsFullscreenTarget(const PresentParameters& params, const BackendLimits& limits);
 HResult validatePresentParameters(const PresentParameters& params, bool extended);
 HResult validateFullscreenModeRelation(const PresentParameters& params,
                                        const DisplayModeEx* fullscreenMode);

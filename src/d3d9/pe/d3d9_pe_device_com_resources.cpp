@@ -345,6 +345,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
       FAILED(vhr)) {
     return vhr;
   }
+  if (!dxmt9PeSupportsFullscreen(factory_, adapter_, *pPP, nullptr)) {
+    if (!extended_) deviceNotReset_ = true;
+    return D3DERR_INVALIDCALL;
+  }
   // Reset is the recovery edge for effect-unknown recorder failures. Keep
   // this injectable point before any flush, release, WSI adoption, or core
   // reset work so a failed probe cannot partially tear down the device.
@@ -1336,6 +1340,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
       FAILED(vhr)) {
     return vhr;
   }
+  if (!dxmt9PeSupportsFullscreen(factory_, adapter_, *pPP, pFsMode)) return D3DERR_INVALIDCALL;
   std::int32_t injectedFaultHr = 0;
   if (dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint::Reset, injectedFaultHr)) {
     return static_cast<HRESULT>(injectedFaultHr);

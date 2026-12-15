@@ -212,11 +212,11 @@ All 14 fields mapped via `ppFromC` and validated. Partial backend semantics:
 
 ### C.9 D3DDISPLAYMODE / D3DDISPLAYMODEEX
 
-All fields implemented (`✅`); `RefreshRate` hard-codes `60` without platform display query (`🟡`).
+⚠️ The PE factory uses [Wine display modes](spec.md#12-wine-display-modes) for available sizes, refresh rates and scanline order. Current settings include Wine rotation. Runtime evidence covers a single progressive display on builtin x64 and WoW64. See [open verification gaps](gap.md).
 
 ### C.10 D3DADAPTER_IDENTIFIER9
 
-All 10 fields implemented (`DeviceIdentifier` stable per adapter; `WHQLLevel = 0`; env overrides for driver/name/vendor/device IDs). `DeviceName` (`\\.\DISPLAY1`), `SubSysId=0`, `Revision=0` are fixed defaults (`🟡`).
+All 10 fields implemented (`DeviceIdentifier` stable per adapter; `WHQLLevel = 0`; env overrides for driver/name/vendor/device IDs). `DeviceName` comes from the mapped Wine monitor. `SubSysId=0` and `Revision=0` remain fixed defaults (`🟡`).
 
 ### C.11 D3DRASTER_STATUS
 
@@ -243,11 +243,12 @@ All 3 methods implemented and tested (`✅`).
 | Method | Status | Notes |
 |---|---|---|
 | `RegisterSoftwareDevice` | 🚫 | Returns `D3DERR_INVALIDCALL` (unsupported; Wine parity). |
-| Factory validation breadth (`CheckDeviceType`, `GetAdapterMonitor`, etc.) | ⚠️ | Core validation present; `GetAdapterMonitor` returns stub `HMONITOR` and Wine matrix breadth remains open. |
+| Factory validation breadth (`CheckDeviceType`, `GetAdapterMonitor`, etc.) | ⚠️ | PE returns the primary Wine monitor for adapter zero and validates fullscreen membership against that adapter’s modes. See [D3D9 gap](gap.md). |
+| `GetAdapterModeCount`, `EnumAdapterModes`, `GetAdapterDisplayMode` | ⚠️ | PE snapshots indexed Wine modes per factory and queries the desktop on each call. See §C.9. |
 
 ### D.3 IDirect3D9Ex (5 additional methods)
 
-Implemented and gated by Ex creation (`✅`); display-mode/`CreateDeviceEx` validation & Wine `d3d9ex.c` breadth tracked in [D3D9 gap](gap.md).
+⚠️ Ex creation gates the interface. Base and Ex share the §C.9 snapshot. Further `CreateDeviceEx` and Wine `d3d9ex.c` coverage remains open in [D3D9 gap](gap.md).
 
 ### D.4 IDirect3DDevice9 (119 methods)
 

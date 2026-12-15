@@ -246,10 +246,12 @@ HResult Device::resetEx(const PresentParameters& params, const DisplayModeEx* fu
 }
 
 HResult Device::resetValidated(const PresentParameters& params) {
+  const auto normalized = normalizePresentParameters(adapter_, params);
+  if (!supportsFullscreenTarget(normalized, limits_)) return D3DERR_INVALIDCALL;
   if (queryDeviceEpoch_.load(std::memory_order_acquire) == std::numeric_limits<u64>::max())
     return D3DERR_DEVICELOST;
   QueryResetScope queryResetScope(queryResetInProgress_);
-  presentParameters_ = normalizePresentParameters(adapter_, params);
+  presentParameters_ = normalized;
   deviceLost_ = false;
   presentOccluded_ = false;
   if (upperDevice_) {

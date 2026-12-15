@@ -85,6 +85,38 @@ filter fields according to D3D9Ex behaviour. `EnumAdapterModesEx()` must reject
 an invalid `D3DDISPLAYMODEEX::Size` and must not return modes that fail the
 provided `D3DDISPLAYMODEFILTER`.
 
+**R-CORE-1.8.2** *(Wine display discovery.)* For each mapped adapter the PE
+factory MUST obtain its available modes from Wine's `EnumDisplaySettingsExW`
+for that display. It MUST expose every distinct eligible mode in Wine order
+within each format, subject to `R-CORE-1.16`. Eligibility requires a supported
+display depth, nonzero dimensions within device limits and a renderable
+adapter format. It MUST NOT add synthetic resolutions, copy another
+display's modes or assume a fixed refresh rate.
+
+**R-CORE-1.8.3** *(Enumeration consistency.)* Base and Ex count and enumeration
+calls MUST use the same immutable per-adapter snapshot for the factory
+lifetime. Each query MUST count exactly the distinct rows visible through
+its output type and filter. Indices below that count MUST succeed for valid
+outputs. Invalid adapters, formats or filters MUST yield zero counts.
+Enumeration with invalid inputs or an index at or beyond the count MUST
+return `D3DERR_INVALIDCALL` without writing the output.
+
+**R-CORE-1.8.4** *(Wine display identity.)* For a mapped adapter,
+`GetAdapterIdentifier().DeviceName`, `GetAdapterMonitor()` and mode discovery
+MUST identify the same Wine display. `GetAdapterDisplayMode*` MUST query
+its current settings independently of enumeration filters. If indexed
+discovery yields no eligible rows, PE MUST use the eligible current mode
+alone or return zero modes if unavailable. A valid current-mode query
+without usable current settings MUST return `D3DERR_NOTAVAILABLE`.
+
+**R-CORE-1.8.5** *(Fullscreen consistency.)* Fullscreen `CheckDeviceType`
+MUST require an available display format. `CreateDevice*` and `Reset*` MUST
+use the same adapter's modes for fullscreen membership checks. A mode MUST
+NOT fail validation solely because it is absent from a built-in list.
+Presentation parameter, backend capability and [WSI](wsi/requirements.md)
+checks remain in force. Windowed back-buffer sizes MUST remain independent
+of the mode list.
+
 **R-CORE-1.9** Factory validation return codes must match Windows D3D9-observed
 behaviour, using Wine D3D9 tests as the portable oracle:
 
@@ -150,12 +182,12 @@ touching Metal backend state.
 
 **R-CORE-1.16** *(Aspect-ratio display mode filtering.)* When configured via
 `d3d9.forceAspectRatio` (`""` or `"W:H"`, e.g. `"16:9"`, `"4:3"`, resolved per
-`R-CFG-1.2`), `GetAdapterModeCount*` and `EnumAdapterModes*`
-(`src/d3d9/pe/d3d9_pe_factory.cpp`) must filter reported display modes to those
-matching the requested ratio within standard display tolerance (covering
-`1366x768` as `16:9`). If filtering would yield zero modes, at least the
-desktop native mode must be retained; invalid syntax must log one `Warn` and
-retain all modes.
+`R-CFG-1.2`), `GetAdapterModeCount*` and `EnumAdapterModes*` MUST filter
+eligible modes by absolute width/height ratio difference at most `0.025`
+(including `1366x768` for `16:9`). If no mode matches across the adapter,
+PE MUST retain the eligible Wine desktop mode captured at discovery or,
+if unavailable, the unfiltered eligible list. Format and scanline filters
+still apply. Invalid syntax MUST log one `Warn` and retain all eligible modes.
 
 **R-CORE-1.17** *(Adapter identity spoofing and vendor presets.)*
 `d3d9.customVendorId`, `d3d9.customDeviceId`, `d3d9.customDeviceDesc`, and
@@ -594,13 +626,11 @@ without changing existing semantics.
 `IDirect3D9Ex*` when `SDKVersion == D3D_SDK_VERSION`. `IDirect3D9Ex` inherits
 all `IDirect3D9` methods; the existing factory implementation must be reused.
 
-**R-CORE-10.2** `IDirect3D9Ex::GetAdapterModeCountEx(Adapter, pFilter)` must
-return the count of display modes matching `pFilter`. `pFilter` must be
-validated before use; if dxmt9 intentionally accepts a `NULL` filter as a clean
-extension, that behaviour must be documented and covered by a dxmt9-specific
-test rather than attributed to Wine. A `D3DFMT_UNKNOWN` filter format matches
-all supported D3D9 adapter mode formats. The underlying mode list is the same
-as `EnumAdapterModes()` and must not include `D3DFMT_A8R8G8B8`.
+**R-CORE-10.2** `GetAdapterModeCountEx` and `EnumAdapterModesEx` MUST use
+the snapshot in `R-CORE-1.8.3` and validate non-null filters before use.
+`D3DFMT_UNKNOWN` matches all allowed adapter formats and
+`D3DSCANLINEORDERING_UNKNOWN` matches both scanline orders. As a tested
+`dxmt9-policy` extension, a null filter MUST select both wildcards.
 
 **R-CORE-10.3** `IDirect3D9Ex::EnumAdapterModesEx(Adapter, pFilter, Mode, pMode)`
 must fill a `D3DDISPLAYMODEEX` for the matching mode.
@@ -619,10 +649,10 @@ rotation if available; otherwise it may report
 non-zero `LUID` that is stable for the adapter within the process lifetime.
 It may be synthesised from the Metal device registry ID.
 
-**R-CORE-10.6** `IDirect3D9Ex::CreateDeviceEx()` must create an
-`IDirect3DDevice9Ex`. The additional `D3DDISPLAYMODEEX*` parameter overrides
-the fullscreen display mode; if `NULL`, behaviour is identical to `CreateDevice()`.
-Validation of the fullscreen mode follows R-CORE-2.7.
+**R-CORE-10.6** `IDirect3D9Ex::CreateDeviceEx()` MUST create an
+`IDirect3DDevice9Ex` on success. The additional `D3DDISPLAYMODEEX*` MUST
+be null for windowed creation and specify a valid mode for fullscreen
+creation under `R-CORE-2.7` and `R-CORE-1.8.5`.
 
 **R-CORE-10.7** `IDirect3DDevice9Ex` inherits all `IDirect3DDevice9` methods.
 The existing device implementation must be reused where behaviour is identical;
