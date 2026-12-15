@@ -5,6 +5,13 @@ Python script harnesses/audits, and Wine PE D3D9 conformance. All native and
 script suites run via `meson test`; conformance cross-builds PE executables that
 Wine runs on macOS.
 
+Use the [risk matrix](../specs/tests/spec.md#evidence-selection) to choose
+observations and [test rules](../agents/rules/test.rules.md) for replay and
+reduction. The [opt-in seeded drivers](ephyra/README.md) support discovery.
+See [temporal evidence](../specs/verification/spec.md#temporal-evidence)
+for protocol checks and [cost-guided search](../specs/verification/spec.md#cost-guided-search)
+for investigating work amplification.
+
 ## Directory layout
 
 | Directory | Domain / Role | Meson-wired |

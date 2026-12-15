@@ -317,6 +317,9 @@ type contracts, so the question of cost never reaches the call site.
 
 ## Tests And Verification
 
+Use [test.rules.md](test.rules.md) for test selection, replay, temporal
+checks and performance investigations. Keep the following layout constraints.
+
 - For normal implementation changes, run the smallest relevant Meson test target:
   for example `dxmt9-core-spec`, `dxmt9-state-draw-transform-spec`,
   `dxmt9-shader-transform-spec`, `dxmt9-chunk-record-validation-spec`, or

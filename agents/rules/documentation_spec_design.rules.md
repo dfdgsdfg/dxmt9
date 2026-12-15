@@ -87,9 +87,17 @@ Wine D3D9 tests are behavioral oracles, not an implementation structure requirem
 
 ## Tests & Verification
 
+Use the [test selection matrix](../../specs/tests/spec.md#evidence-selection)
+and [testing rule](test.rules.md). Bind each changed requirement to the
+production boundary, fixture or input domain, runnable target, observable
+assertion and exclusions. For generated cases include coverage and replay.
+
 | Evidence | Use For |
 |---|---|
 | Native Meson unit tests | Stateless transforms, packet schemas, descriptors, HRESULT helpers |
+| Native property tests and optional seeded fuzzing | Invariants, differential traces, rejection paths, reduced counterexamples |
+| Temporal models and controlled schedules | Safety, conditional progress, negative controls and model-to-code correspondence |
+| Cost-guided search | Reproducible work amplification candidates for separate timing |
 | `shader_runner_dxmt9` | GPU-visible shader, texture, geometry, and render-state readback |
 | Wine PE conformance (`MANIFEST.toml`) | Public D3D9 ABI, COM, HRESULT, loader, and window behavior |
 | TLA+ / runtime assertions | Queue, resource lifetime, encoder lifecycle, query sequence safety |

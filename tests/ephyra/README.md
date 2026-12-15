@@ -1,40 +1,58 @@
 # Offline Ephyra scaffold (MIT)
 
-This opt-in discovery track calls the **production** V2 wire validator through
-`dxmt9_ephyra_v2_validator`. It requires neither Wine nor Metal nor an upstream
-checkout. `MANIFEST.toml` pins the external MIT Ephyra tool; this dependency-free
-Rust crate is a standalone seeded PBT scaffold, **not** a vendored Ephyra engine
-or an implemented coverage-guided generator optimizer. Coverage currently feeds
-human-directed generator improvements through LLVM reports.
+The [target registry](MANIFEST.toml) lists the optional native C ABI adapters,
+requirements and exclusions. The standalone Rust drivers generate seeded cases
+without external crates, Wine, GPU execution or an upstream checkout. The
+registry pins the external MIT Ephyra reference. LLVM reports guide manual
+generator changes. See [generated checks and cost search](../../specs/verification/spec.md#generated-implementation-checks)
+for evidence limits and [test rules](../../agents/rules/test.rules.md) for triage.
 
 ## Build and replay
 
 Default audits use only the project's uv-owned Python launcher (no Cargo):
 
 ```sh
-meson setup build
 meson test -C build dxmt9-ephyra-manifest-check dxmt9-test-check-ephyra-manifest
 ```
 
-Clang with LLVM source coverage is required for the optional native library:
+Run from the repository root with Clang and LLVM source coverage. Configure
+each build directory once. The Rust library declares all adapter links, so
+build the entire Ephyra suite before selecting an individual driver.
 
 ```sh
 meson setup build-ephyra -Ddxmt9_ephyra=true
-meson compile -C build-ephyra dxmt9-ephyra-v2-validator-smoke
 mkdir -p tests/ephyra/out
 LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/smoke-%p.profraw" \
-  ./build-ephyra/tests/ephyra/dxmt9-ephyra-v2-validator-smoke
+  meson test -C build-ephyra --suite ephyra --print-errorlogs
+RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra" \
+  LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/unit-%p.profraw" \
+  cargo test --offline --manifest-path tests/ephyra/Cargo.toml
 RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra" \
   LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/v2-%p.profraw" \
   cargo run --offline --manifest-path tests/ephyra/Cargo.toml \
   --bin v2_validator_pbt -- 12345 10000
-xcrun llvm-profdata merge -sparse tests/ephyra/out/*.profraw \
+xcrun llvm-profdata merge -sparse tests/ephyra/out/v2-*.profraw \
   -o tests/ephyra/out/v2.profdata
 xcrun llvm-cov report build-ephyra/tests/ephyra/libdxmt9_ephyra_v2_validator.dylib \
   -instr-profile=tests/ephyra/out/v2.profdata
 ```
 
-Arguments are decimal PRNG seed and case count. The runner independently builds
+Meson runs the C smokes and registry checks. Cargo tests run named Rust
+examples. Use `cargo run --bin …` to execute the selected driver loop. Use a
+fresh profile prefix for each coverage comparison. Replay with the same
+source, seed and case count, preserving the original case index and failure
+step. A generated case index is local to that generator revision.
+
+| Driver under `src/bin/` | Useful observation |
+|---|---|
+| `v2_validator_pbt` | Wire acceptance and pre-effect rejection |
+| `direct_state_pbt`, `direct_encoder_pbt`, `direct_binding_shadow_pbt`, `pass_store_elision_pbt` | Effective state, visible effects, bindings and attachment decisions |
+| `pe_recorder_stateblock_pbt`, `query_lifecycle_pbt` | Recorder transitions and query contributions. Use `dxmt9-pe-query-stall-prop-spec` for PE submission policy |
+| `buffer_rename_ring_pbt`, `resource_lifetime_reclaim_pbt` | Hazard handling and retirement |
+| `present_wsi_tokens_pbt`, `queue_mipmap_tracing_pbt` | Latency policy, simulated presenter IDs and bounded queue, mipmap and tracing transitions |
+| `d3dbc_msl_lowering_pbt` | Shader translation observations |
+
+Arguments are decimal PRNG seed and case count. The validator independently builds
 canonical ABI bytes, generates multi-record sparse state, empty boundary chunks,
 truncations, overlapping tables/sections, invalid opcodes/counts and zero-generation
 handle shapes. Expected validity comes from the generated shape, not a second
@@ -42,7 +60,7 @@ call to the validator; repeated calls additionally check determinism. No network
 or external Rust crates are needed. On non-macOS Clang hosts use the corresponding
 LLVM tools and shared-library suffix (the project currently configures on macOS).
 
-## Claim boundary
+## Validator claim boundary
 
 Traceability: `R-VERIF-8.1`–`8.10`, `R-BACK-2.9`–`2.10`, `R-BACK-45.5`,
 `WireObjectRegistry.tla`. The C ABI reports valid/rejected, the production typed
@@ -60,23 +78,20 @@ registry ingress target and cannot be classified stale by wire validation alone.
 
 These tests do not prove C++ memory ordering, scheduling, concurrency/liveness,
 Metal behavior, GPU pixels, exhaustive correctness, linear execution cost, or
-benchmark performance. Real queue integration, D3DBC/MSL lowering and
-rename-ring targets remain planned; the portable DirectMetalEncoder core is
-covered by the third target below. No discovery receipts/seeds are
-retained yet.
+benchmark performance. See the registry for each target's narrower exclusions.
 
 ## Direct state differential and budgets
 
-`direct_state_differential` is the second active target. It compiles production
+`direct_state_differential` compiles production
 `src/dxmt9/metal/dxmt9_direct_encode_state.cpp` and the bounded RAW predicates, not a
 Metal encoder or queue. `direct_state_abi.h` exposes both session/step and sequence
 APIs over fixed POD commands. The independent serial shadow stores D3D9 effective
 values and immediate two-pixel color/depth/stencil attachment contents; it never
 uses production dirty, coalescing, or hazard output as expected values. Every
 draw compares all persistent domains and six constant banks, required dirty
-coverage, and a serial open-pass canonical-owner list. FullSnapshot and sparse
-flags are applied to opposite production shadows, each checked against the serial
-reference (absent domains remain unchanged, not reset). Four surface/view IDs
+coverage, and a serial open-pass canonical-owner list. Both production shadows
+receive the same sparse updates. Their agreement alone cannot establish
+correctness. The independent reference preserves absent domains. Four surface/view IDs
 map to each canonical owning texture, including owner zero.
 
 The deterministic budget scopes only production apply calls. Test-dylib C++
@@ -112,9 +127,7 @@ ABA transitions with intervening draws, all six standalone constant banks,
 coalesced and partial clears, switches, owner aliases, clean reads, reset and
 mutation-free reopen. Seed and sequence index identify deterministic replays;
 failures report command step and oracle error class. LLVM coverage is feedback
-for generator improvement, not automatic upstream generator evolution. Building
-both libraries above satisfies the crate's existing validator FFI link too.
-Remove `tests/ephyra/out/` and `tests/ephyra/target/` after local runs.
+for manual generator improvement. Rebuild the suite after adapter changes.
 
 Traceability: `R-VERIF-8.1`–`8.10`, `R-BACK-45.4`, `R-BACK-45.8`–`45.11`,
 `DirectWireStateRefinement`, `PendingClearRefinement`. Sanitizer, live adapter
@@ -191,6 +204,14 @@ pixels remain separate gates. Instrumented cost counters are not benchmarks.
 
 ## Graduate discoveries
 
+First classify the finding. For a harness mismatch, verify the expected
+effect against the owning contract and retain a test of the corrected oracle.
+For example, a draw after a color-write mask change requires pipeline
+invalidation. Requiring unrelated vertex constants would report a false
+failure. An implementation defect or a reproducible stress workload follows
+the [verification requirements](../../specs/verification/requirements.md#8-optional-property-testing-fuzzing-and-cost-search)
+and the steps below.
+
 1. Minimize a reproducer and retain its exact bytes under `tests/ephyra/seeds/`.
 2. Record a `[[campaign]]` with source/tool commits, date, build flags, oracle,
    before/after coverage and discovered seeds; add a `[[seed]]` with its SHA-256,
@@ -204,7 +225,9 @@ pixels remain separate gates. Instrumented cost counters are not benchmarks.
    with a `dxmt9-bench` workload carrying the same provenance. Counter verification
    and timing are separate passes; timing uses clean release/O3 binaries without
    coverage, sanitizers or differential observers. Native results do not replace
-   supervised wild ABBA promotion evidence (`R-BENCH-8.1`–`8.5`).
+   supervised wild ABBA promotion evidence. Check
+   [comparison eligibility](../../specs/benchmarks/spec.md#comparison-eligibility)
+   before interpreting a timing delta.
 
 Raw profiles, Cargo outputs and campaign logs are ignored scratch in `out/` and
 `target/`; remove them after use. Never commit unminimized dumps or raw profiles.

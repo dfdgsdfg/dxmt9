@@ -11,19 +11,19 @@ tags: [specs, benchmarks, spec]
 
 ## 1. Harness Structure
 
-The benchmark harness is a single native macOS executable `dxmt9-bench` that
-drives the `BackendDevice` interface directly. No Wine, no D3D9 COM.
+The [native CPU harness](../../benchmarks/README.md) runs frozen V2 inputs
+through validation, state application or portable encoding. Its JSONL samples
+measure CPU work. The GPU workloads and stored baseline layout below describe
+qualification targets tracked in [gap.md](gap.md).
 
 ```mermaid
 graph LR
     subgraph Harness["dxmt9-bench"]
-        WL["Workload\n(draw calls, state changes,\ntexture uploads, etc.)"]
+        WL["Frozen V2 chunk\n(validation, state or encode)"]
         TIMER["High-resolution timer\n(mach_absolute_time)"]
-        STATS["Statistics\n(P50, P95, P99,\nmin, max, mean)"]
-        OUT["JSON output\nbenchmarks/results/latest.json"]
+        OUT["Raw JSONL samples"]
     end
-
-    WL --> TIMER --> STATS --> OUT
+    WL --> TIMER --> OUT --> REPORT["scripts/bench_compare.sh --samples"]
 ```
 
 Each workload runs for a fixed number of iterations (warm-up + measured),
@@ -33,15 +33,14 @@ discards the warm-up results, and reports statistics over the measured window.
 
 ## 2. Timing
 
-All timing uses `mach_absolute_time()` converted via `mach_timebase_info` to
-nanoseconds. Wall-clock time, not CPU time — measures end-to-end latency
-including GPU scheduling.
+The native runner uses `mach_absolute_time()` converted via `mach_timebase_info`
+to nanoseconds. Each sample covers one chunk on the host. The default run
+uses 100 warm-up calls plus one priming call per lane, 100 measured samples
+per round and four rounds. No GPU work enters these measurements.
 
-For GPU-bound workloads, timing includes a `flush()` + GPU wait to ensure the
-GPU has completed before the timer stops.
-
-For CPU-bound workloads (draw call throughput), the GPU is intentionally
-kept behind; only CPU submission time is measured.
+For the GPU workloads below, the timed region includes a `flush()` and GPU
+wait when the claim covers completion. The draw throughput workload stops
+at submission. The following sampling example applies to those workloads.
 
 ```
 warm-up: 1000 iterations (discarded)
@@ -90,21 +89,12 @@ Three sub-workloads:
 
 ## 5. Comparison Script
 
-`scripts/bench_compare.sh` takes two JSON files and produces a report:
-
-```
-Workload                          dxmt9       wined3d     ratio
-─────────────────────────────────────────────────────────────────
-draw_throughput_identical         1,850K/s    420K/s      4.4×
-draw_throughput_state_change        920K/s    210K/s      4.4×
-pso_cold_first_frame                340ms     890ms       2.6×
-pso_warm_first_frame                 12ms      45ms       3.8×
-frame_time_simple_p50               2.1ms      8.4ms      4.0×
-frame_time_simple_p99               3.8ms     24.1ms      6.3×
-```
-
-A regression marker `↓` is shown if dxmt9 result is >5% worse than its own
-stored baseline.
+`scripts/bench_compare.sh --samples` checks paired ABBA rounds in raw JSONL
+and reports median, IQR and percentiles per scenario, seed and lane.
+Its separate two-file mode compares baseline and candidate aggregate JSON
+with matching units and provenance. For [eligible measurements](#comparison-eligibility),
+a throughput decrease or latency increase of more than 5% triggers the
+`R-BENCH-4.1` regression marker.
 
 ---
 
@@ -127,7 +117,9 @@ scripts/
 └── bench_compare.sh              Regression comparison + report wrapper
 ```
 
-## 7. Actual PE Constant-Setter Economy
+## 7. PE economy
+
+### Constant setters
 
 R-BENCH-6.1–6.4 define a separate Wine/PE lane. The PE executable owns only
 public COM calls, prebuilt value arrays and Windows timing APIs; no Darwin or
@@ -179,7 +171,7 @@ falls back to process `times()`. The CPU metric includes any fixture/Wine/provid
 helper threads; calling-thread identity identifies the setter source, not
 exclusive CPU attribution. Native Darwin thread observation is a separate lane.
 
-## 8. Actual PE Draw-Parent Economy
+### Draw parents
 
 R-BENCH-7.1–7.4 add a standalone on-demand PE fixture,
 `tests/conformance/d3d9/d3d9_draw_parent_economy.cpp`. The public COM device
@@ -312,23 +304,26 @@ is qualified by getters, not subsequent visual consumption.
 
 ## 8. Property-Driven Adversarial and Differential Benchmarking (`R-BENCH-8.x`)
 
-Ephyra (`R-VERIF-8.1`–`8.10`) and `dxmt9-bench` share one normalized seed
-corpus (`tests/ephyra/MANIFEST.toml`) across a hard instrumentation firewall so
-coverage-guided discovery never contaminates benchmark timing (`R-BENCH-1.3`).
+The default [benchmark registry](../../benchmarks/seeds/MANIFEST.toml) holds
+synthetic workloads. The [discovery registry](../../tests/ephyra/MANIFEST.toml)
+separately owns campaign findings. The following flow applies when a valid
+case from [cost search](../verification/spec.md#cost-guided-search) graduates
+under `R-BENCH-8.2`. It describes the qualification contract, including
+provider comparisons tracked in [gap.md](gap.md).
 
 ```mermaid
 flowchart LR
   subgraph ModeA["Mode A: Discovery (opt-in coverage + ASan/UBSan)"]
     EPH["Ephyra Generator\n(tests/ephyra/)"] --> HARN["Instrumented C-ABI Target\n(Correctness + Cost Counters)"]
-    HARN -->|"coverage + cost-cliff feedback"| EPH
-    HARN -->|"freeze worst-case sequence"| MAN["tests/ephyra/MANIFEST.toml\n(seed + SHA-256 + campaign_id,\nperf_corpus = true)"]
+    HARN -->|"retain and mutate eligible cases"| EPH
+    HARN -->|"reduce and replay"| MAN["tests/ephyra/MANIFEST.toml\n(seed + SHA-256 + campaign_id,\nperf_corpus = true)"]
   end
 
   subgraph ModeB["Mode B: Clean Timing (release/O3, zero instrumentation)"]
-    MAN -->|"immutable seed bytes"| BENCH["dxmt9-bench\n(DirectMetalEncoder:\nTBDR vs Conservative)"]
+    MAN -->|"immutable supported seed bytes"| BENCH["dxmt9-bench"]
     BENCH --> TIMED["Observer-OFF Timing Pass\n(P50 / P95 / P99, draws/sec, ns/draw)"]
     BENCH --> COUNT["Separate Counter Pass\n(bridge ops, binds, passes, warm allocs)"]
-    TIMED --> JSON["benchmarks/results/latest.json\n(+ seed_sha256, campaign_id, provider_lane)"]
+    TIMED --> JSON["Raw samples and qualified aggregate\n(+ seed_sha256, campaign_id, provider_lane)"]
     COUNT --> JSON
   end
 ```
@@ -347,8 +342,8 @@ flowchart LR
 
 ### 8.2 Extended Baseline JSON Provenance (`R-BENCH-8.5`)
 
-Each property-driven workload entry in `benchmarks/baselines/*.json` and
-`benchmarks/results/latest.json` extends the `R-BENCH-5.1` result object with:
+Each graduated workload extends the `R-BENCH-5.1` aggregate result object.
+The example below illustrates the schema with a hypothetical campaign.
 
 ```json
 {
@@ -368,12 +363,41 @@ Each property-driven workload entry in `benchmarks/baselines/*.json` and
 
 ### 8.3 Audit and Non-Substitution Boundary
 
-- `scripts/check/check_ephyra_manifest.py` validates that every `perf_corpus = true`
-  seed in `tests/ephyra/MANIFEST.toml` has an intact SHA-256 and a matching
-  workload registration once `dxmt9-bench` adopts it.
+- `scripts/check/check_ephyra_manifest.py` checks seed files, digests and
+  declared graduation links. It does not require benchmark registration
+  for every `perf_corpus` flag. Verify loader acceptance independently.
+- `benchmarks/seed_loader.cpp` (`loadSeeds`) reads the selected manifest.
+  Use `--manifest tests/ephyra/MANIFEST.toml --seed <id>` only for registered,
+  supported workloads. Rust command arrays and PE schedules require their
+  own replay boundary. Never relabel them as V2 chunks.
 - Native property-driven benchmarks expose CPU/encode/bind bottlenecks rapidly
   without Wine noise, but default-on backend promotion still requires the full
   `R-VERIF-1.5`–`1.8` and `R-BACK-42.8` wild ABBA evidence ladder.
+
+### Comparison eligibility
+
+For `R-BENCH-8.6` and `8.7`, keep separate verdicts for semantic parity,
+counter budgets, measured cost and application impact.
+
+| Check | Acceptable evidence | Withhold a verdict when |
+|---|---|---|
+| Replay | Same seed digest, initial state, policy inputs, draw count, required effects and output oracle | A variant drops work, changes outputs or never reaches the selected path |
+| Timing | Same build conditions except the declared change, same completion boundary and warmed state, raw samples by run and round | Warm-up leaks into samples, observers differ, or a diagnostic oracle is timed against the clean implementation |
+| Application | Matched scene, resolution, quality, runtime and architecture, sync settings, backend identity, cache and thermal conditions, capture method and sample windows | The process crashes, only a partial score exists, or a second variable changes without an explicit comparison design |
+
+For example, compare isolated and clustered query histories separately.
+Measure whether fewer submissions increase the work before publication.
+Then test the latency hypothesis in matched application runs. For CoP Day,
+preselect the late scene window, report frame-time percentiles and sample
+counts alongside whole-scene FPS, and retain per-run results. Overlapping
+GPU command-buffer durations cannot be summed into frame latency.
+
+The current `--lane both` order is serial → direct-wire → direct-wire → serial.
+For `direct_encode_chunk`, the serial reference includes diagnostic hashing.
+Its ratio to the observer-off sink cannot qualify a renderer speedup or the
+Conservative/TBDR comparison. Use `dxmt9-test-bench-compare` for comparison
+logic and the [wild runner](../../agents/rules/test_wild.rules.md) for
+application evidence.
 
 ---
 

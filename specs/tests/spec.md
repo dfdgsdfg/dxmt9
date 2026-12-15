@@ -7,6 +7,54 @@ tags: [specs, tests, spec]
 
 # Tests Spec
 
+## Evidence selection
+
+[R-TEST-15.1–15.5](requirements.md#evidence-selection-and-regression-coverage)
+apply across owners. Start with the observable that could change. The test
+boundary determines what runs. A property defines what holds over a domain,
+fuzzing chooses inputs, and a temporal property constrains a sequence of
+states. One native test can combine these techniques.
+
+| Risk | Minimum observation and example | Additional evidence when applicable |
+|---|---|---|
+| Value conversion, layout, key or HRESULT helper | Native unit examples for ordinary, boundary and failure results, e.g. `dxmt9-state-draw-transform-spec` | Enumerate a small domain or vary combinations against a formula, equivalence relation or reference |
+| Wire or shader parser | Valid packet and a single broken constraint with exact rejection and no published output | Structured mutations such as truncation, overlap and count overflow in `v2_wire_validator`. Use sanitizer evidence for memory safety claims |
+| Stateful encoder or recorder | Compare every visible draw, effect prefix and drain with a serial reference, e.g. `dxmt9-direct-wire-encode-spec` | [Refinement and binding](../verification/spec.md#temporal-evidence) for reuse, elision and ordering. Add GPU readback for byte or pixel effects |
+| Queue, query, lifetime or WSI protocol | Bounded safety and applicable progress checks plus production transitions, e.g. `dxmt9-pe-query-stall-prop-spec` | Real threading and completion tests for actual synchronization. PE conformance for public polling and reset outcomes |
+| GPU output or public D3D9 behavior | Exact readback or declared tolerance via `shader_runner_dxmt9`, or PE HRESULT, state and lifetime checks under Wine | WSI integration or supervised application reproduction for additional process and presentation behavior |
+| Excess work or latency | [Deterministic cost search](../verification/spec.md#cost-guided-search) for work counts, [matched timing](../benchmarks/spec.md#comparison-eligibility) for elapsed time | Qualify application effects on the target runtime and scene |
+
+Keep the production transition inside the test. A fake sink records calls
+and controlled outcomes. A separate reference computes expectations. For
+example, change a binding A → B → A and observe each draw. Final equality
+alone misses a stale B draw. For a format table, an exact boundary example
+can cover the entire change.
+
+### Generated cases and replay
+
+Use an explicit finite enumeration when practical. For larger histories
+start from known examples, select enabled actions, inject defined failures
+and vary pending completions at real handoffs. Compare sparse updates with
+the equivalent full state or compare against a simple serial implementation.
+Keep invalid-wire mutations separate from valid semantic histories.
+
+For a retained campaign, record the target and command, revision and relevant
+local changes, toolchain, generator version and options, seed, case and step
+bounds, attempted and executed counts, scenario hits and result location.
+For example, a RAW test can require both an alias split and a clean read
+without a split. Generating a pair of views alone establishes neither.
+
+| Observation | Verdict and verification |
+|---|---|
+| All declared cases and scenario minima met, every property holds | Pass within the stated bounds. Check the verdict also rejects a run missing a required scenario |
+| Property violated | Fail. Save the concrete trace before reduction, replay it in isolation and pin the first divergent effect in a regression |
+| Timeout, unavailable backend, harness error or missing coverage | Incomplete. Preserve any earlier violation and the reason execution stopped |
+| Deliberately faulty control | Accept only the expected property violation. A different failure or a passing mutant fails the control |
+
+Use [native Meson suites](../../tests/README.md) for permanent guards and
+[seeded drivers](../../tests/ephyra/README.md) for optional exploration.
+Keep regression evidence separate from the cost of executing the harness.
+
 ---
 
 ## 0. Unit-First Strategy and Ownership
@@ -835,7 +883,7 @@ tests/
 │   ├── present/             Presenter, CAMetalLayer swapchain policy
 │   ├── metal/               Metal 4 DirectWire encoder, TBDR pass lowering, GPU readback oracles
 │   └── observability/       Perfetto tracing, query/diagnostic observers, perf counters
-├── ephyra/                  Rust/proptest + LLVM coverage ABI differential harnesses
+├── ephyra/                  Seeded Rust drivers and LLVM coverage C ABI adapters
 ├── scripts/                 Python harness unit tests (test_<subject>.py) & tests/scripts/meson.build
 ├── shader_runner/
 │   ├── shader_runner_dxmt9.cpp
@@ -867,7 +915,7 @@ Boundary ownership:
 | `tests/native/observability/` | Perfetto tracing, query observers, and perf counter specs | session lifecycle, GPU retirement, snapshot/diagnostic stores |
 | `tests/native/support/` & `smoke/` | Shared fixtures (no `main()`) / smoke bootstrap | reusable test helpers and `dxmt9-smoke` |
 | `tests/scripts/` | Python unit specs (`test_*.py`) + static/manifest audit wiring | runner, perf/tracing/retention analyzer, PE ABI/codegen/style audit specs |
-| `tests/ephyra/` | Seeded Rust proptest differential ABI libs (`dxmt9_benchmarks_inc`) | DirectWire/state/lifetime differential & PBT coverage |
+| `tests/ephyra/` | Opt-in Rust drivers and native C ABI adapters | DirectWire/state/lifetime differential and property checks |
 | `tests/shader_runner/` | Native macOS runtime readback harness | `.shader_test` corpus, dxmt9-local extended probes, framebuffer readback evidence |
 | `tests/conformance/d3d9/` | Windows PE binaries under Wine | Wine-oracle D3D9 ABI, HRESULT, COM lifetime, state-machine compatibility |
 | `tests/integration/{wsi_present,tracing}/` | Wine + WSI / live Perfetto trace smoke (`-I` via build flags, no `../` includes) | HWND-to-Metal-layer presentation & closed-window tracing capture |

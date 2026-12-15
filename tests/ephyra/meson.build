@@ -264,6 +264,7 @@ queue_mipmap_tracing = shared_library(
   'dxmt9_ephyra_queue_mipmap_tracing',
   ['queue_mipmap_tracing_abi.cpp'] + dxmt9_direct_encode_queue_src +
   dxmt9_direct_wire_storage_src,
+  dependencies: [dxmt9_util_dep, dxmt9_trace_dep],
   include_directories: [
     dxmt9_inc,
     dxmt9_runtime_root_inc,

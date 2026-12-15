@@ -186,14 +186,10 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiComma
         break;
       }
       case 5u: {
-        // Verify every stale PresentId resolves nullptr + token reset
+        // Check retained stale IDs even when an old seed requests a retired token reset.
         for (size_t s = 0; s < staleCount; ++s) {
           if (lookupPresenter(staleIds[s]) != nullptr) return fail(5u, i);
           res.aba_null_hits += 1u;
-        }
-        if (cmd.slot < kNumSlots && (cmd.flags & 1u) != 0u) {
-          tokenSlots[cmd.slot].reset();
-          if (tokenSlots[cmd.slot].occupied()) return fail(4u, i);
         }
         break;
       }
@@ -202,9 +198,6 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiComma
     }
   }
 
-  for (size_t s = 0; s < kNumSlots; ++s) {
-    tokenSlots[s].reset();
-  }
   res.warm_heap_allocs = allocations;
   return res;
 }

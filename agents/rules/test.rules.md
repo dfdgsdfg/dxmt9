@@ -1,0 +1,79 @@
+---
+description: Select unit, property, fuzz, temporal and performance evidence for dxmt9 changes
+paths:
+  - "tests/**"
+  - "benchmarks/**"
+  - "specs/tests/**"
+  - "specs/verification/**"
+  - "specs/benchmarks/**"
+globs: "{tests/**,benchmarks/**,specs/tests/**,specs/verification/**,specs/benchmarks/**}"
+alwaysApply: false
+---
+
+# Test selection and failure investigation
+
+Start with the [risk matrix](../../specs/tests/spec.md#evidence-selection).
+The owning domain defines the observable contract. The
+[layout rules](codebase_conventions.rules.md#test-layout-boundaries-and-naming)
+cover filenames, includes and Meson registration.
+
+## Choose the observation
+
+1. Name the requirement, production operation, expected effect and first
+   point where a wrong result is visible. For a defect, reproduce the failure
+   before changing the implementation. Retain the smallest reliable regression.
+2. Exercise the real owner. Control inputs, downstream effects and pending
+   completions outside that boundary. Assert the exact result and any forbidden
+   effects, including events that reset or teardown could erase.
+3. Add each distinct observation the change needs. A passing fake encoder
+   cannot establish Metal bytes or pixels. A Wine smoke cannot distinguish a
+   correct rollback from an unexercised error branch.
+4. For stateful optimizations follow [rendering correctness](rendering_correctness.rules.md)
+   through model, code binding, GPU and supervised application qualification.
+
+## Generate and replay
+
+- Pin named boundary examples in native tests. Enumerate small domains.
+  For larger ones, generate valid histories and separate malformed cases with
+  defined rejection behavior. Check an independent property at each observable
+  step and at drain. Include the seed, case, step and first mismatch in failures.
+- Count exercised scenarios. A campaign that never reaches the required
+  alias, wrap, rejection or completion is incomplete even if every assertion passes.
+- Use [offline seeded drivers](../../tests/ephyra/README.md) for deeper search.
+  Record actual feedback and reduction methods. A manifest audit runs no
+  generated cases. Preserve the concrete trace before changing the generator.
+- Replay from a clean initial state. Remove actions or simplify values while
+  preserving dependencies and the same violation. Follow the
+  [graduation procedure](../../tests/ephyra/README.md#graduate-discoveries)
+  for Ephyra findings. Keep normal regressions runnable without Cargo.
+
+## Verify temporal behavior
+
+Separate admission, publication, completion, observation and retirement.
+Control order only at real suspension or handoff points. Bind safety and
+conditional progress to [the production transitions](../../specs/verification/spec.md#temporal-evidence).
+Run the positive configuration and a control that breaks the named property.
+Inspect the violation and its trace. A timeout or parser failure cannot
+validate a control. Recheck the mapping after changes to C++ alone.
+
+## Hunt performance bottlenecks
+
+Use the [cost search protocol](../../specs/verification/spec.md#cost-guided-search)
+to find legal, expensive sequences. Keep correctness failures, hard budget
+violations and expensive valid cases separate. Preserve paired inputs and
+raw counts. Inspect individual metrics before reducing a case.
+
+For timing, follow [benchmark qualification](../../specs/benchmarks/spec.md#comparison-eligibility).
+For catalogue applications use [the wild runner](test_wild.rules.md).
+Record incomplete runs and unmatched baselines explicitly.
+
+## Focused checks
+
+Pick the applicable commands from the repository root.
+
+```sh
+meson test -C build dxmt9-state-draw-transform-spec
+meson test -C build dxmt9-pe-query-stall-prop-spec dxmt9-direct-wire-encode-spec
+meson test -C build dxmt9-ephyra-manifest-check dxmt9-test-check-ephyra-manifest
+bash scripts/check/verify_tla.sh
+```

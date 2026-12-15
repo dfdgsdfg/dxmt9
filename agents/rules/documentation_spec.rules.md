@@ -34,9 +34,9 @@ Root `specs/` is organized by domain/topic:
 | `specs/tracing/` (+ `{collection,clocks,external-probes,artifact-retention}/`) | Engine-integrated Perfetto, GPU/PE clocks, REA probes, retention, diagnostic consumers |
 | `specs/winemetal/` | Wine PE / unixlib bridge contracts and cross-process surface compatibility |
 | `specs/deploy/` | Wine runtime and app-local / release packaging |
-| `specs/tests/` | Test corpus, Wine conformance, deterministic test design |
-| `specs/verification/` | TLA+, offline AGX audit, and implementation evidence |
-| `specs/benchmarks/` | Performance workloads, baselines, regression policy, counter schema |
+| `specs/tests/` | Risk-based test selection, unit and property checks, fuzz coverage and replay, shader corpus and Wine conformance |
+| `specs/verification/` | TLA+ safety and progress, production bindings, optional discovery and cost search, offline AGX audit |
+| `specs/benchmarks/` | Performance workloads, seed graduation, timing eligibility, baselines, regression policy and counter schema |
 | `specs/experiments/` (+ `{harness,runtime}/`) | Wild integration experiments, harness stages, Wine runtime lifecycle |
 | `specs/d3d7/`, `specs/d3d8/` | Compatibility shim layers |
 | `specs/<topic>/gap.md` | Topic-owned open implementation/evidence gap tracker |

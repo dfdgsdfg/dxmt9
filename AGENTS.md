@@ -21,6 +21,7 @@ touching that surface — they encode hard-won constraints, not suggestions:
 | `agents/rules/debug_xcode_metal.rules.md` | Xcode Metal Debugger: capture-layer, resource, validation and replay-counter constraints. Workflow: `agents/skills/gputrace/SKILL.md`. |
 | `agents/rules/experiment_3dmark.rules.md` | Running and qualifying 3DMark05/06 scene, CPU, HDR, and result-artifact lanes. |
 | `agents/rules/experiment_sfiv.rules.md` | Running and qualifying the Street Fighter IV benchmark lane. |
+| `agents/rules/test.rules.md` | Selecting unit, property, fuzz and temporal checks, reproducing failures and hunting performance bottlenecks. |
 | `agents/rules/rendering_correctness.rules.md` | Stateful rendering optimizations: formal/refinement-first evidence, model-code binding, GPU oracle, and promotion order. |
 | `agents/rules/test_wild.rules.md` | Running against real D3D9 binaries under Wine (runtime selection — must use Sikarugir/symbol-exposing `winemac.so`). |
 | `agents/rules/debug_rea.rules.md` | Inspecting target app binaries to understand D3D9 usage, control flow, and compatibility assumptions; provider setup and evidence workflow. Workflow: `agents/skills/binprobe/SKILL.md`. |
@@ -131,9 +132,12 @@ Keep edits scoped to changed lines, build with `warning_level=2` and
 
 ## Tests layout (`tests/`)
 
-- `tests/native/` — fast native unit/spec tests grouped by owner: `core`,
-  `shader`, `backend`, `bridge`, `smoke`. Pure value transforms preferred —
-  testable without Wine/Metal/GPU.
+- [Test selection](specs/tests/spec.md#evidence-selection) maps each risk to
+  its observable evidence. See [tests/README.md](tests/README.md) for suites.
+- `tests/native/` — owner-specific unit, property, fake-backend and Metal GPU
+  tests. Keep portable predicates independently testable without Wine or Metal.
+- `tests/ephyra/` — optional seeded Rust drivers and C ABI adapters. Normal
+  Meson runs audit the registry without running the generators.
 - `tests/shader_runner/` — `shader_runner_dxmt9` + manifest-driven
   `.shader_test` corpus.
 - `tests/conformance/` — Wine-oracle PE D3D9 conformance (Wine tests are
