@@ -56,6 +56,11 @@ Run the positive configuration and a control that breaks the named property.
 Inspect the violation and its trace. A timeout or parser failure cannot
 validate a control. Recheck the mapping after changes to C++ alone.
 
+For query changes, run the [schedule controls](../../tests/ephyra/README.md#search-temporal-schedules).
+Keep publication separate from per-issue FLUSH coverage. Check cancellation
+on reset and reissue. Preserve the model, configuration and witness together
+when replaying a TLC counterexample.
+
 ## Hunt performance bottlenecks
 
 Use the [cost search protocol](../../specs/verification/spec.md#cost-guided-search)

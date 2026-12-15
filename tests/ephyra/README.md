@@ -258,6 +258,57 @@ have a [separate native check](../../benchmarks/check_ephyra.py). Coverage
 fields on this campaign count scenario hits. Timing, GPU behavior and
 coverage-guided mutation are outside this search.
 
+## Search temporal schedules
+
+Use the opt-in build above. The [runner](../../scripts/run_suites/hunt_temporal.py)
+uses the same instrumented adapters as the seeded drivers. All outputs go
+to a new directory. No Rust process, Wine or GPU is needed for this lane.
+
+```sh
+meson test -C build-ephyra --suite ephyra --print-errorlogs
+bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --target query --seed 12345 --cases 128 --out tests/ephyra/out/query-search
+bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --replay tests/ephyra/out/query-search/report.json
+```
+
+For an end-to-end model check, supply a local TLC jar. The runner copies the
+model and configurations, checks safety and progress, then requires four
+named violations from deliberately faulty configurations. It projects the
+supported TLC states into actions and replays each with the ordinary native
+adapter and the matching test mutation. Replay needs the saved `tlc/` directory.
+
+```sh
+bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --tlc-jar "$TLA2TOOLS_JAR" --out tests/ephyra/out/query-tlc
+bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --replay tests/ephyra/out/query-tlc/report.json
+```
+
+| Target | Ordered work and cost |
+|---|---|
+| `query` | Train one pending FLUSH, reissue END, vary 1–24 actions, then offer FLUSH, Submit, Complete and Read. Compare grouped and disabled hints. Score the grouped issue on records to first publication, pending polls, records from completion to observation, and repeated requests. |
+| `queue` | Vary enqueue batches. Count commands between FIFO admission and encoding and require a full drain. |
+| `resource` | Check denied reclamation before the completion waterline, then vary the number of other reclaim probes before slot zero. |
+| `present` | Apply the production ordinal boundary at latency three with controlled retirement. Sum outstanding ordinals after each admission and service opportunity. |
+| `buffer` | Vary completion placement across DISCARD, draw and commit. Count fresh backings with the adapter's byte and reuse checks enabled. |
+
+The four service schedules use 4–8 work items. `Hold` delays service and
+`Release` makes it available. Compare the excess count per item with eager
+service on the same work. These are controlled schedules, not measured waits.
+The query adapter separates the request, publication, submission, completion
+and read. Its [monitor](../../scripts/run_suites/query_monitor.py) checks each
+event against an ordered reference. A pending prefix stays outstanding.
+Reset or reissue cancels the old obligation. Only the specific TLC stutter
+with no enabled Submit, Complete or Read witnesses the lost-progress control.
+
+At least 12 cases must exercise fresh and retained parents, zero and positive
+costs, and each metric's feedback path. Query controls cover accepted and
+declined requests, paused groups and repeated polls. Order-preserving deletion
+keeps the work bounds and at least three quarters of each winning score.
+The report records the original and reduced inputs, observations, raw counts,
+source and binary identity. A property failure stops scoring and records the
+first divergence and isolated replay. Reproducible failures are reduced only
+when the same property and outcome survive. Replay verifies the concrete histories
+without regenerating them. Preserve these reports locally. They cannot be
+loaded as DirectWire V2 benchmarks.
+
 ## Graduate discoveries
 
 First classify the finding. For a harness mismatch, verify the expected

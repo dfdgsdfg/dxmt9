@@ -9,6 +9,9 @@
 extern "C" {
 #endif
 
+/* Boundary needed before admitting the next ordinal in a scheduled trace. */
+uint64_t dxmt9_ephyra_present_boundary(uint64_t ordinal, uint32_t latency);
+
 typedef struct Dxmt9PresentWsiCommand {
   uint32_t op;
   uint32_t slot;

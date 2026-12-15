@@ -62,6 +62,10 @@ void operator delete[](void* p, size_t) noexcept {
   std::free(p);
 }
 
+uint64_t dxmt9_ephyra_present_boundary(uint64_t ordinal, uint32_t latency) {
+  return dxmt9::presentOrdinalBoundaryTarget(ordinal, latency);
+}
+
 Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiCommand* commands,
                                                       size_t count) {
   Dxmt9PresentWsiResult res{};

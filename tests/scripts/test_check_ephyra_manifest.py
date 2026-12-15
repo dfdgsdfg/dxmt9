@@ -29,6 +29,7 @@ class ManifestTests(unittest.TestCase):
         self.dest.parent.mkdir(parents=True)
         self.dest.write_text(f"// [ephyra-provenance]\n// campaign_id: campaign-1\n// seed: tests/ephyra/seeds/min.bin\n// seed_sha256: {self.sha}\n")
         source = ROOT / "tests/ephyra"
+        (self.root / "specs").symlink_to(ROOT / "specs")
         for path in [*source.glob("*_abi.*"), source / "meson.build", source / "src"]:
             (self.base / path.name).symlink_to(path)
         self.targets = (source / "MANIFEST.toml").read_text().split("[[campaign]]")[0]
@@ -64,6 +65,8 @@ graduated_to = ["tests/native/regression.cpp"]
         self.assertEqual(self.audit(), [])
 
     def test_target_parity(self):
+        self.assertTrue(any("unknown TLA model" in e for e in self.audit(
+            self.text.replace("QuerySeqId", "MissingQueryModel"))))
         self.assertTrue(any("target parity" in e for e in self.audit(
             self.text.replace('driver = "direct_encoder"', 'driver = "missing"'))))
         self.assertTrue(any("missing ABI entry" in e for e in self.audit(

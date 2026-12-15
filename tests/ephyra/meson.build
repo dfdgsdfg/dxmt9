@@ -169,8 +169,11 @@ test('dxmt9-ephyra-pe-recorder-stateblock-smoke', pe_sb_smoke, suite: ['ephyra',
 
 query_lifecycle = shared_library(
   'dxmt9_ephyra_query_lifecycle',
-  ['query_lifecycle_abi.cpp'],
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  ['query_lifecycle_abi.cpp', 'query_schedule.cpp'],
+  include_directories: [
+    dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_util_internal_inc,
+    dxmt9_native_pe_test_inc,
+  ],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -294,3 +297,9 @@ qmt_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-queue-mipmap-tracing-smoke', qmt_smoke, suite: ['ephyra', 'cpu'])
+
+test('dxmt9-ephyra-temporal-hunt', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_temporal_hunt.py'),
+            '--native', query_lifecycle, queue_mipmap_tracing, resource_lifetime_reclaim,
+            present_wsi_tokens, buffer_rename_ring],
+     suite: ['ephyra', 'cpu'])
