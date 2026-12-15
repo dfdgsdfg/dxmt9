@@ -1492,3 +1492,233 @@ done_window:
 done_d3d9:
   IDirect3D9_Release(d3d9);
 }
+
+/* dxmt9-policy: compare the COM projections to an independent User32 display scan.
+ * Run with default d3d9.forceAspectRatio. No desktop mode changes are needed. */
+static BOOL wine_display_row(const DEVMODEW* dm, const D3DCAPS9* caps, D3DDISPLAYMODEEX* row) {
+  const DWORD required = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+  if ((dm->dmFields & required) != required || !dm->dmPelsWidth || !dm->dmPelsHeight ||
+      dm->dmPelsWidth > caps->MaxTextureWidth || dm->dmPelsHeight > caps->MaxTextureHeight ||
+      (dm->dmBitsPerPel != 16 && dm->dmBitsPerPel != 32))
+    return FALSE;
+  row->Size = sizeof(*row);
+  row->Width = dm->dmPelsWidth;
+  row->Height = dm->dmPelsHeight;
+  row->Format = dm->dmBitsPerPel == 32 ? D3DFMT_X8R8G8B8 : D3DFMT_R5G6B5;
+  row->RefreshRate = (dm->dmFields & DM_DISPLAYFREQUENCY) && dm->dmDisplayFrequency > 1
+                         ? dm->dmDisplayFrequency
+                         : 0;
+  row->ScanLineOrdering = (dm->dmFields & DM_DISPLAYFLAGS) && (dm->dmDisplayFlags & DM_INTERLACED)
+                              ? D3DSCANLINEORDERING_INTERLACED
+                              : D3DSCANLINEORDERING_PROGRESSIVE;
+  return TRUE;
+}
+
+static void check_wine_view(IDirect3D9Ex* factory, const D3DDISPLAYMODEEX* rows, UINT length,
+                            D3DFORMAT format, D3DSCANLINEORDERING scan, BOOL base, BOOL wildcard) {
+  D3DDISPLAYMODEFILTER filter = {sizeof(filter), format, scan};
+  const D3DDISPLAYMODEFILTER* query = wildcard ? NULL : &filter;
+  UINT index = 0;
+  for (UINT i = 0; i < length; ++i) {
+    const D3DDISPLAYMODEEX* expected = &rows[i];
+    if ((format && expected->Format != format) || (scan && expected->ScanLineOrdering != scan))
+      continue;
+    if (base) {
+      BOOL duplicate = FALSE;
+      for (UINT j = 0; j < i; ++j) {
+        if (rows[j].Format == format && rows[j].Width == expected->Width &&
+            rows[j].Height == expected->Height && rows[j].RefreshRate == expected->RefreshRate)
+          duplicate = TRUE;
+      }
+      if (duplicate) continue;
+      D3DDISPLAYMODE mode = {0};
+      CHECK_HR(IDirect3D9Ex_EnumAdapterModes(factory, 0, format, index, &mode), D3D_OK);
+      CHECK_TRUE(mode.Format == format && mode.Width == expected->Width &&
+                 mode.Height == expected->Height && mode.RefreshRate == expected->RefreshRate);
+    } else {
+      D3DDISPLAYMODEEX mode = {0};
+      mode.Size = sizeof(mode);
+      CHECK_HR(IDirect3D9Ex_EnumAdapterModesEx(factory, 0, query, index, &mode), D3D_OK);
+      CHECK_TRUE(!memcmp(&mode, expected, sizeof(mode)));
+    }
+    ++index;
+  }
+  if (base) {
+    D3DDISPLAYMODE mode = {0};
+    mode.Width = 0xdeadbeef;
+    CHECK_TRUE(IDirect3D9Ex_GetAdapterModeCount(factory, 0, format) == index);
+    CHECK_HR(IDirect3D9Ex_EnumAdapterModes(factory, 0, format, index, &mode), D3DERR_INVALIDCALL);
+    CHECK_TRUE(mode.Width == 0xdeadbeef);
+  } else {
+    D3DDISPLAYMODEEX mode = {0};
+    mode.Size = sizeof(mode);
+    mode.Width = 0xdeadbeef;
+    CHECK_TRUE(IDirect3D9Ex_GetAdapterModeCountEx(factory, 0, query) == index);
+    CHECK_HR(IDirect3D9Ex_EnumAdapterModesEx(factory, 0, query, index, &mode), D3DERR_INVALIDCALL);
+    CHECK_TRUE(mode.Width == 0xdeadbeef);
+  }
+}
+
+static void check_wine_fullscreen_mode(const struct d3d9_api* api, IDirect3D9Ex* factory,
+                                       D3DDISPLAYMODEEX mode) {
+  HWND window = create_test_window();
+  IDirect3DDevice9Ex* device = NULL;
+  D3DPRESENT_PARAMETERS pp = default_present_parameters(window);
+  CHECK_TRUE(window != NULL);
+  if (!window) return;
+  pp.Windowed = FALSE;
+  pp.BackBufferWidth = mode.Width;
+  pp.BackBufferHeight = mode.Height;
+  pp.BackBufferFormat = D3DFMT_A8R8G8B8;
+  printf("Wine fullscreen %ux%u@%u\n", mode.Width, mode.Height, mode.RefreshRate);
+  IDirect3D9* base = api->create9(D3D_SDK_VERSION);
+  CHECK_TRUE(base != NULL);
+  if (base) {
+    IDirect3DDevice9* base_device = NULL;
+    D3DPRESENT_PARAMETERS params = pp;
+    params.FullScreen_RefreshRateInHz = mode.RefreshRate;
+    CHECK_HR(IDirect3D9_CreateDevice(base, 0, D3DDEVTYPE_HAL, window,
+                                     D3DCREATE_SOFTWARE_VERTEXPROCESSING, &params, &base_device),
+             D3D_OK);
+    CHECK_TRUE(base_device != NULL);
+    if (base_device) {
+      params.FullScreen_RefreshRateInHz = 0x7fffffff;
+      CHECK_HR(IDirect3DDevice9_Reset(base_device, &params), D3DERR_INVALIDCALL);
+      CHECK_HR(IDirect3DDevice9_TestCooperativeLevel(base_device), D3DERR_DEVICENOTRESET);
+      params.FullScreen_RefreshRateInHz = 0;
+      CHECK_HR(IDirect3DDevice9_Reset(base_device, &params), D3D_OK);
+      CHECK_HR(IDirect3DDevice9_TestCooperativeLevel(base_device), D3D_OK);
+      IDirect3DDevice9_Release(base_device);
+    }
+    IDirect3D9_Release(base);
+  }
+  CHECK_HR(IDirect3D9Ex_CheckDeviceType(factory, 0, D3DDEVTYPE_HAL, mode.Format,
+                                        pp.BackBufferFormat, FALSE),
+           D3D_OK);
+  const UINT hz = mode.RefreshRate;
+  mode.RefreshRate = 0x7fffffff;
+  CHECK_HR(IDirect3D9Ex_CreateDeviceEx(factory, 0, D3DDEVTYPE_HAL, window,
+                                       D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &mode, &device),
+           D3DERR_INVALIDCALL);
+  CHECK_TRUE(!device);
+  mode.RefreshRate = hz;
+  HRESULT hr = IDirect3D9Ex_CreateDeviceEx(
+      factory, 0, D3DDEVTYPE_HAL, window, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &mode, &device);
+  CHECK_HR(hr, D3D_OK);
+  CHECK_TRUE(device != NULL);
+  if (device) {
+    D3DDISPLAYMODEEX invalid = mode;
+    invalid.RefreshRate = 0x7fffffff;
+    CHECK_HR(IDirect3DDevice9Ex_ResetEx(device, &pp, &invalid), D3DERR_INVALIDCALL);
+    CHECK_HR(IDirect3DDevice9Ex_TestCooperativeLevel(device), D3D_OK);
+    mode.RefreshRate = 0;
+    CHECK_HR(IDirect3DDevice9Ex_ResetEx(device, &pp, &mode), D3D_OK);
+    pp.Windowed = TRUE;
+    pp.BackBufferWidth = 317;
+    pp.BackBufferHeight = 231;
+    CHECK_HR(IDirect3DDevice9Ex_ResetEx(device, &pp, NULL), D3D_OK);
+    IDirect3DDevice9Ex_Release(device);
+  }
+  DestroyWindow(window);
+}
+
+void test_wine_display_modes_policy(const struct d3d9_api* api) {
+  IDirect3D9Ex* factory = NULL;
+  D3DADAPTER_IDENTIFIER9 id = {0};
+  D3DCAPS9 caps = {0};
+  MONITORINFOEXW info = {0};
+  char name[CCHDEVICENAME] = {0};
+  DEVMODEW dm = {0};
+  D3DDISPLAYMODEEX desktop = {0}, current = {0}, *rows = NULL;
+  D3DDISPLAYROTATION rotation = 0;
+  const D3DFORMAT formats[] = {D3DFMT_X8R8G8B8, D3DFMT_R5G6B5};
+  UINT length = 0;
+  CHECK_TRUE(api->create9ex != NULL);
+  if (!api->create9ex) return;
+  CHECK_HR(api->create9ex(D3D_SDK_VERSION, &factory), D3D_OK);
+  CHECK_TRUE(factory != NULL);
+  if (!factory) return;
+  HMONITOR monitor = IDirect3D9Ex_GetAdapterMonitor(factory, 0);
+  info.cbSize = sizeof(info);
+  if (!monitor || !GetMonitorInfoW(monitor, (MONITORINFO*)&info)) {
+    CHECK_TRUE(FALSE);
+    goto done;
+  }
+  CHECK_TRUE(info.dwFlags & MONITORINFOF_PRIMARY);
+  CHECK_TRUE(IDirect3D9Ex_GetAdapterMonitor(factory, IDirect3D9Ex_GetAdapterCount(factory)) ==
+             NULL);
+  CHECK_TRUE(WideCharToMultiByte(CP_ACP, 0, info.szDevice, -1, name, sizeof(name), NULL, NULL));
+  CHECK_HR(IDirect3D9Ex_GetAdapterIdentifier(factory, 0, 0, &id), D3D_OK);
+  CHECK_TRUE(!strncmp(name, id.DeviceName, sizeof(name)));
+  CHECK_HR(IDirect3D9Ex_GetDeviceCaps(factory, 0, D3DDEVTYPE_HAL, &caps), D3D_OK);
+  dm.dmSize = sizeof(dm);
+  if (!EnumDisplaySettingsExW(info.szDevice, ENUM_CURRENT_SETTINGS, &dm, 0) ||
+      !wine_display_row(&dm, &caps, &desktop)) {
+    CHECK_TRUE(FALSE);
+    goto done;
+  }
+  current.Size = sizeof(current);
+  CHECK_HR(IDirect3D9Ex_GetAdapterDisplayModeEx(factory, 0, &current, &rotation), D3D_OK);
+  CHECK_TRUE(!memcmp(&current, &desktop, sizeof(desktop)));
+  CHECK_TRUE(rotation ==
+             ((dm.dmFields & DM_DISPLAYORIENTATION) && dm.dmDisplayOrientation <= DMDO_270
+                  ? D3DDISPLAYROTATION_IDENTITY + dm.dmDisplayOrientation
+                  : D3DDISPLAYROTATION_IDENTITY));
+  for (UINT f = 0; f < ARRAY_SIZE(formats); ++f) {
+    if (FAILED(IDirect3D9Ex_CheckDeviceFormat(factory, 0, D3DDEVTYPE_HAL, desktop.Format,
+                                              D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE, formats[f])))
+      continue;
+    for (DWORD i = 0;; ++i) {
+      D3DDISPLAYMODEEX candidate = {0};
+      memset(&dm, 0, sizeof(dm));
+      dm.dmSize = sizeof(dm);
+      if (!EnumDisplaySettingsExW(info.szDevice, i, &dm, 0)) break;
+      if (!wine_display_row(&dm, &caps, &candidate) || candidate.Format != formats[f]) continue;
+      UINT j = 0;
+      while (j < length && memcmp(&candidate, &rows[j], sizeof(candidate)))
+        ++j;
+      if (j != length) continue;
+      D3DDISPLAYMODEEX* next = realloc(rows, (length + 1) * sizeof(*rows));
+      if (!next) {
+        CHECK_TRUE(FALSE);
+        goto done;
+      }
+      rows = next;
+      rows[length++] = candidate;
+    }
+  }
+  const D3DDISPLAYMODEEX* expected = length ? rows : &desktop;
+  if (!length) length = 1;
+  printf("Wine display %s current=%ux%u distinct=%u\n", name, desktop.Width, desktop.Height,
+         length);
+  for (UINT i = 0; i < length; ++i)
+    printf("Wine mode %ux%u@%u format=%u scan=%u\n", expected[i].Width, expected[i].Height,
+           expected[i].RefreshRate, expected[i].Format, expected[i].ScanLineOrdering);
+  for (UINT f = 0; f < ARRAY_SIZE(formats); ++f) {
+    check_wine_view(factory, expected, length, formats[f], 0, TRUE, FALSE);
+    for (UINT scan = 0; scan <= 2; ++scan)
+      check_wine_view(factory, expected, length, formats[f], scan, FALSE, FALSE);
+  }
+  check_wine_view(factory, expected, length, 0, 0, FALSE, TRUE);
+  check_wine_view(factory, expected, length, 0, 0, FALSE, FALSE);
+  check_wine_view(factory, expected, length, D3DFMT_A8R8G8B8, 0, TRUE, FALSE);
+  check_wine_view(factory, expected, length, D3DFMT_A8R8G8B8, 0, FALSE, FALSE);
+  check_wine_view(factory, expected, length, 0, (D3DSCANLINEORDERING)3, FALSE, FALSE);
+  D3DDISPLAYMODEFILTER bad = {0};
+  CHECK_TRUE(!IDirect3D9Ex_GetAdapterModeCountEx(factory, 0, &bad));
+  CHECK_HR(IDirect3D9Ex_EnumAdapterModesEx(factory, 0, &bad, 0, &current), D3DERR_INVALIDCALL);
+  CHECK_TRUE(!memcmp(&current, &desktop, sizeof(desktop)));
+  const D3DDISPLAYMODEEX* fullscreen = NULL;
+  for (UINT i = 0; i < length; ++i) {
+    if (expected[i].Format != D3DFMT_X8R8G8B8) continue;
+    if (!fullscreen) fullscreen = &expected[i];
+    if (expected[i].Width == 1280 && expected[i].Height == 800) {
+      fullscreen = &expected[i];
+      break;
+    }
+  }
+  if (fullscreen) check_wine_fullscreen_mode(api, factory, *fullscreen);
+done:
+  free(rows);
+  IDirect3D9Ex_Release(factory);
+}

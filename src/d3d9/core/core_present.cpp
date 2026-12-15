@@ -31,6 +31,14 @@ PresentParameters normalizePresentParameters(const AdapterInfo& adapter, Present
   return params;
 }
 
+bool supportsFullscreenTarget(const PresentParameters& params, const BackendLimits& limits) {
+  return params.windowed ||
+         (params.backBufferWidth && params.backBufferWidth <= limits.maxTextureSize &&
+          params.backBufferHeight && params.backBufferHeight <= limits.maxTextureSize &&
+          isDisplayModeFormat(params.backBufferFormat) &&
+          formatSupportsUsage(params.backBufferFormat, UsageRenderTarget, limits));
+}
+
 constexpr u32 kD3dSwapEffectCopy = 3;
 constexpr u32 kD3dSwapEffectFlipex = 5;
 
@@ -115,9 +123,10 @@ PresentParameters applyFullscreenMode(PresentParameters params,
   if (fullscreenMode->height != 0) {
     params.backBufferHeight = fullscreenMode->height;
   }
-  if (fullscreenMode->format != Format::Unknown) {
+  if (params.backBufferFormat == Format::Unknown && fullscreenMode->format != Format::Unknown) {
     params.backBufferFormat = fullscreenMode->format;
   }
+  if (fullscreenMode->refreshRate) params.fullScreenRefreshRateInHz = fullscreenMode->refreshRate;
   return params;
 }
 

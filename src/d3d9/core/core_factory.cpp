@@ -5,7 +5,6 @@
 #include "config/config.hpp"
 #include "config/runtime_config.hpp"
 
-#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -193,20 +192,12 @@ HRESULT Factory::checkDeviceType(size_t adapterIndex, DeviceType deviceType, For
   if (deviceType != DeviceType::Hal) {
     return D3DERR_NOTAVAILABLE;
   }
-  if (windowed) {
-    if (!isDisplayModeFormat(adapterFormat) || !isDisplayModeFormat(backBufferFormat)) {
-      return D3DERR_NOTAVAILABLE;
-    }
-  } else {
-    if (!isDisplayModeFormat(adapterFormat) || !isDisplayModeFormat(backBufferFormat)) {
-      return D3DERR_NOTAVAILABLE;
-    }
-    if (adapterFormat != backBufferFormat) {
-      return D3DERR_NOTAVAILABLE;
-    }
-    if (enumAdapterModes(adapterIndex, backBufferFormat).empty()) {
-      return D3DERR_NOTAVAILABLE;
-    }
+  if (!isDisplayModeFormat(adapterFormat) || !isDisplayModeFormat(backBufferFormat)) {
+    return D3DERR_NOTAVAILABLE;
+  }
+  if (!windowed && adapterFormat != backBufferFormat &&
+      !(adapterFormat == Format::X8R8G8B8 && backBufferFormat == Format::A8R8G8B8)) {
+    return D3DERR_NOTAVAILABLE;
   }
   if (!formatSupportsUsage(adapterFormat, UsageRenderTarget, limits_) ||
       !formatSupportsUsage(backBufferFormat, UsageRenderTarget, limits_)) {
@@ -300,15 +291,8 @@ std::shared_ptr<Device> Factory::createDeviceValidated(size_t adapterIndex,
                       normalized.backBufferFormat, normalized.windowed) != D3D_OK) {
     return {};
   }
-  if (!normalized.windowed) {
-    const auto modes = enumAdapterModes(adapterIndex, normalized.backBufferFormat);
-    const auto match = std::find_if(modes.begin(), modes.end(), [&](const DisplayMode& mode) {
-      return mode.width == normalized.backBufferWidth && mode.height == normalized.backBufferHeight;
-    });
-    if (match == modes.end()) {
-      return {};
-    }
-  }
+  // Wine mode membership belongs to PE. The provider only knows renderable extents.
+  if (!supportsFullscreenTarget(normalized, limits_)) return {};
   auto device = std::shared_ptr<Device>(
       new Device(adapterInfo, limits_, normalized, behaviorFlags, device_, extendedDevice));
   device->initializeDefaultSwapChain();

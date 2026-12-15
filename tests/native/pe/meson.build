@@ -312,3 +312,11 @@ pe_const_flush_spec = executable(
 test('dxmt9-pe-const-flush-spec', pe_const_flush_spec,
      env: dxmt9_native_test_env,
   suite: ['pe', 'cpu'],)
+
+pe_display_modes_spec = executable(
+  'dxmt9-pe-display-modes-spec',
+  'pe_display_modes_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_util_internal_inc],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-pe-display-modes-spec', pe_display_modes_spec, suite: ['pe', 'cpu'])

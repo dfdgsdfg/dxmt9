@@ -6480,3 +6480,25 @@ owner = "pe/recorder"
 requirements = ["R-TEST-12.8", "R-TEST-12.12"]
 acceptance = ["Each typed recorder selector is rejected when unknown, identifies the selected path, reaches its intended D3D9 seam in a fresh process, and cannot pass without both the post-check marker and exact DXMT9_PE_RECORDER_FAULT_CONSUMED=<selector> production receipt", "capacity_pre_reserve, retain_acquire=0/1, bridge pre/retry, bridge-entered fail-stop, active-capture disposition/throw, Reset recovery, and teardown ownership/accounting are exercised by the fixture; unsupported capture is rc=77 SKIP"]
 status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d9-conformance.exe"
+source_file = "d3d9_conformance_swapchain.c"
+function = "test_wine_display_modes_policy"
+source = "dxmt9 Win32 same-display mode enumeration and base/Ex projection"
+source_kind = "dxmt9-policy"
+license = "MIT"
+license_scope = "dxmt9"
+lanes = ["app-local", "builtin"]
+arches = ["x64", "x86"]
+area = "factory-validation"
+owner = "core/factory"
+requirements = ["R-TEST-12.3", "R-TEST-12.4", "R-TEST-12.10"]
+acceptance = ["With default aspect policy, the primary monitor, device name, live mode, rotation, base and Ex mode lists match independent User32 queries. Check wildcard and invalid filters, counts, bounds and output preservation.", "For an available XRGB mode, verify base and Ex fullscreen creation with an alpha back buffer, invalid and default refresh resets, cooperative levels and a windowed reset."]
+status = "failing"
+evidence = [
+  { lane = "builtin", arch = "x64", status = "passing", summary = "All 24 modes agree with User32. Fullscreen creation and reset at 1280x800 passed.", source = "tests/conformance/d3d9/evidence/wine-display-modes-20261215.md:12" },
+  { lane = "builtin", arch = "x86", status = "passing", summary = "WoW64 matched all 24 modes and passed fullscreen creation and reset at 1280x800.", source = "tests/conformance/d3d9/evidence/wine-display-modes-20261215.md:13" },
+  { lane = "app-local", arch = "x64", status = "failing", summary = "Sikarugir 10.0 rejected the bridge Unix call before factory creation.", source = "tests/conformance/d3d9/evidence/wine-display-modes-20261215.md:14" },
+  { lane = "app-local", arch = "x86", status = "failing", summary = "Sikarugir 10.0 WoW64 rejected the bridge Unix call before factory creation.", source = "tests/conformance/d3d9/evidence/wine-display-modes-20261215.md:15" },
+]

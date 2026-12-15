@@ -1,14 +1,17 @@
 /* src/d3d9/pe/d3d9_pe_factory.cpp — PE-side IDirect3D9 / IDirect3D9Ex COM wrapper.
- * All methods delegate to the dxmt9c_factory_* C API. */
+ * Wine display state stays on PE. The provider owns backend capabilities. */
 
-#include <array>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <new>
+#include <optional>
+#include <span>
 #include <unordered_map>
+#include <vector>
 #include "d3d9_pe.hpp"
+#include "d3d9_pe_display_modes.hpp"
 #include "d3d9_pe_wsi.hpp"
 #include "config/runtime_config.hpp"
 #include "wire/d3d9_format_pairs.hpp"
@@ -60,10 +63,6 @@ static bool hasValidVertexProcessingFlags(DWORD behaviorFlags) {
 }
 
 static bool isSupportedFullscreenDisplayFormat(D3DFORMAT fmt) {
-  return fmt == D3DFMT_X8R8G8B8 || fmt == D3DFMT_R5G6B5;
-}
-
-static bool isSupportedAdapterModeFormat(D3DFORMAT fmt) {
   return fmt == D3DFMT_X8R8G8B8 || fmt == D3DFMT_R5G6B5;
 }
 
@@ -174,91 +173,108 @@ static D9CDisplayModeEx toCdme(const D3DDISPLAYMODEEX& m) {
   return c;
 }
 
-static bool isValidDisplayModeFilter(const D3DDISPLAYMODEFILTER* filter) {
-  return !filter || filter->Size == sizeof(D3DDISPLAYMODEFILTER);
+namespace {
+using dxmt9::d3d9::pe::DisplayLimits;
+using dxmt9::d3d9::pe::DisplayModes;
+using dxmt9::d3d9::pe::DisplayRow;
+
+static_assert(D3DSCANLINEORDERING_UNKNOWN == 0 && D3DSCANLINEORDERING_PROGRESSIVE == 1 &&
+              D3DSCANLINEORDERING_INTERLACED == 2);
+static_assert(D3DFMT_X8R8G8B8 == dxmt9::core::detail::kD3DFMT_X8R8G8B8 &&
+              D3DFMT_R5G6B5 == dxmt9::core::detail::kD3DFMT_R5G6B5);
+
+D3DDISPLAYMODEEX toDisplayModeEx(const DisplayRow& row) noexcept {
+  return {sizeof(D3DDISPLAYMODEEX),
+          row.width,
+          row.height,
+          row.refresh,
+          static_cast<D3DFORMAT>(row.format),
+          static_cast<D3DSCANLINEORDERING>(row.scan)};
 }
 
-static bool filterAllowsProgressiveModes(const D3DDISPLAYMODEFILTER* filter) {
-  if (!filter) return true;
-  return filter->ScanLineOrdering == D3DSCANLINEORDERING_UNKNOWN ||
-         filter->ScanLineOrdering == D3DSCANLINEORDERING_PROGRESSIVE;
+D3DDISPLAYMODE toDisplayMode(const DisplayRow& row) noexcept {
+  return {row.width, row.height, row.refresh, static_cast<D3DFORMAT>(row.format)};
 }
 
-static bool filterMatchesAllFormats(const D3DDISPLAYMODEFILTER* filter) {
-  return !filter || filter->Format == D3DFMT_UNKNOWN;
-}
+struct WineDisplay {
+  HMONITOR monitor = nullptr;
+  WCHAR name[CCHDEVICENAME]{};
+  DisplayLimits limits;
+  DisplayModes modes;
 
-static constexpr D3DFORMAT kDisplayModeFormats[] = {
-    D3DFMT_X8R8G8B8,
-    D3DFMT_R5G6B5,
+  std::optional<DisplayRow> normalize(const DEVMODEW& dm) const noexcept {
+    constexpr DWORD required = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    if ((dm.dmFields & required) != required) return std::nullopt;
+    return limits.normalize(dm.dmPelsWidth, dm.dmPelsHeight, dm.dmBitsPerPel,
+                            (dm.dmFields & DM_DISPLAYFREQUENCY) ? dm.dmDisplayFrequency : 0,
+                            (dm.dmFields & DM_DISPLAYFLAGS) && (dm.dmDisplayFlags & DM_INTERLACED));
+  }
+
+  std::optional<DisplayRow> current(D3DDISPLAYROTATION* rotation = nullptr) const noexcept {
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    if (!monitor || !EnumDisplaySettingsExW(name, ENUM_CURRENT_SETTINGS, &dm, 0))
+      return std::nullopt;
+    const auto row = normalize(dm);
+    if (row && rotation) {
+      *rotation = D3DDISPLAYROTATION_IDENTITY;
+      if (dm.dmFields & DM_DISPLAYORIENTATION) {
+        switch (dm.dmDisplayOrientation) {
+          case DMDO_90:
+            *rotation = D3DDISPLAYROTATION_90;
+            break;
+          case DMDO_180:
+            *rotation = D3DDISPLAYROTATION_180;
+            break;
+          case DMDO_270:
+            *rotation = D3DDISPLAYROTATION_270;
+            break;
+        }
+      }
+    }
+    return row;
+  }
+
+  void discoverPrimary(D9CFactory* factory, const D9CCaps& caps) {
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    const auto primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    if (!primary || !GetMonitorInfoW(primary, &info) || !info.szDevice[0]) return;
+    monitor = primary;
+    std::memcpy(name, info.szDevice, sizeof(name));
+    const auto renderable = [factory](D3DFORMAT format) {
+      return SUCCEEDED(hr32(dxmt9c_factory_check_device_format2(
+          factory, D3DADAPTER_DEFAULT, format, D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE)));
+    };
+    limits = {caps.maxTextureWidth, caps.maxTextureHeight, renderable(D3DFMT_X8R8G8B8),
+              renderable(D3DFMT_R5G6B5)};
+    std::vector<DisplayRow> rows;
+    {
+      // User32 refreshes its enumeration cache at index zero. Don't interleave factories.
+      static std::mutex scanMutex;
+      std::lock_guard lock(scanMutex);
+      for (DWORD index = 0;; ++index) {
+        if (index == ENUM_REGISTRY_SETTINGS) throw std::bad_alloc{};
+        DEVMODEW dm{};
+        dm.dmSize = sizeof(dm);
+        if (!EnumDisplaySettingsExW(name, index, &dm, 0)) break;
+        if (auto row = normalize(dm)) rows.push_back(*row);
+      }
+    }
+    const auto ratio = dxmt9::util::parseAspectRatio(dxmt9::util::runtimeConfig().forceAspectRatio);
+    modes = DisplayModes(rows, current(), ratio);
+    dxmt9FactoryDebugLog("Wine display modes: X8R8G8B8=%zu R5G6B5=%zu",
+                         modes.view(D3DFMT_X8R8G8B8, false).size(),
+                         modes.view(D3DFMT_R5G6B5, false).size());
+  }
+
+  std::span<const DisplayRow> filtered(const D3DDISPLAYMODEFILTER* filter) const noexcept {
+    if (!filter) return modes.view(D3DFMT_UNKNOWN, true);
+    if (filter->Size != sizeof(*filter)) return {};
+    return modes.view(filter->Format, true, filter->ScanLineOrdering);
+  }
 };
-
-static D3DFORMAT exposeAdapterDisplayFormat(D3DFORMAT fmt) {
-  if (fmt == D3DFMT_A8R8G8B8) return D3DFMT_X8R8G8B8;
-  return fmt;
-}
-
-static UINT getAdapterModeCountForFilter(D9CFactory* f, UINT adapter,
-                                         const D3DDISPLAYMODEFILTER* filter) {
-  if (!isValidDisplayModeFilter(filter) || !filterAllowsProgressiveModes(filter)) {
-    return 0;
-  }
-
-  if (!filterMatchesAllFormats(filter)) {
-    if (!isSupportedAdapterModeFormat(filter->Format)) {
-      return 0;
-    }
-    return dxmt9c_factory_get_adapter_mode_count(f, adapter, (uint32_t)filter->Format);
-  }
-
-  UINT count = 0;
-  for (D3DFORMAT format : kDisplayModeFormats) {
-    count += dxmt9c_factory_get_adapter_mode_count(f, adapter, (uint32_t)format);
-  }
-  return count;
-}
-
-[[nodiscard]] static HRESULT enumAdapterModeForFormat(D9CFactory* f, UINT adapter, D3DFORMAT format,
-                                                      UINT mode, D3DDISPLAYMODEEX* out) {
-  if (!isSupportedAdapterModeFormat(format)) {
-    return D3DERR_INVALIDCALL;
-  }
-
-  uint32_t w, h, refresh, fOut;
-  HRESULT hr = hr32(dxmt9c_factory_enum_adapter_modes(f, adapter, (uint32_t)format, mode, &w, &h,
-                                                      &refresh, &fOut));
-  if (FAILED(hr)) return hr;
-
-  out->Size = sizeof(D3DDISPLAYMODEEX);
-  out->Width = w;
-  out->Height = h;
-  out->RefreshRate = refresh;
-  out->Format = exposeAdapterDisplayFormat((D3DFORMAT)fOut);
-  out->ScanLineOrdering = D3DSCANLINEORDERING_PROGRESSIVE;
-  return S_OK;
-}
-
-[[nodiscard]] static HRESULT enumAdapterModeForFilter(D9CFactory* f, UINT adapter,
-                                                      const D3DDISPLAYMODEFILTER* filter, UINT mode,
-                                                      D3DDISPLAYMODEEX* out) {
-  if (!isValidDisplayModeFilter(filter) || !filterAllowsProgressiveModes(filter)) {
-    return D3DERR_INVALIDCALL;
-  }
-
-  if (!filterMatchesAllFormats(filter)) {
-    return enumAdapterModeForFormat(f, adapter, filter->Format, mode, out);
-  }
-
-  UINT remaining = mode;
-  for (D3DFORMAT format : kDisplayModeFormats) {
-    const UINT count = dxmt9c_factory_get_adapter_mode_count(f, adapter, (uint32_t)format);
-    if (remaining < count) {
-      return enumAdapterModeForFormat(f, adapter, format, remaining, out);
-    }
-    remaining -= count;
-  }
-  return D3DERR_INVALIDCALL;
-}
+}  // namespace
 
 static bool isValidCheckDeviceResourceType(D3DRESOURCETYPE rtype) {
   switch (rtype) {
@@ -375,21 +391,9 @@ class D3D9FactoryImpl final : public IDirect3D9Ex {
   // `adapter >= adapterCount()` guards below plus the public getter.
   UINT adapterCountCache_ = 0;
 
-  struct CachedDisplayMode {
-    uint32_t w = 0, h = 0, refresh = 0, f = 0;
-    bool valid = false;
-  };
-  struct CachedEnumMode {
-    HRESULT hr = E_FAIL;
-    uint32_t w = 0, h = 0, refresh = 0, f = 0;
-  };
   struct QuadKey {
     uint32_t a, b, c, d;
     bool operator==(const QuadKey&) const noexcept = default;
-  };
-  struct TripleKey {
-    uint32_t a, b, c;
-    bool operator==(const TripleKey&) const noexcept = default;
   };
   struct TupleKeyHash {
     template <typename K>
@@ -408,21 +412,24 @@ class D3D9FactoryImpl final : public IDirect3D9Ex {
   D9CCaps adapterCapsCache_{};
   bool adapterIdValid_ = false;
   D9CAdapterIdentifier adapterIdCache_{};
-  CachedDisplayMode displayModeCache_{};
-  bool adapterMonitorValid_ = false;
-  HMONITOR adapterMonitorCache_ = nullptr;
+  std::vector<WineDisplay> displays_;
   bool adapterLuidValid_ = false;
   LUID adapterLuidCache_{};
   std::unordered_map<QuadKey, HRESULT, TupleKeyHash> checkDeviceFormatCache_;
   std::unordered_map<QuadKey, HRESULT, TupleKeyHash> checkDeviceTypeCache_;
   std::unordered_map<QuadKey, HRESULT, TupleKeyHash> checkDeviceMsCache_;
-  std::unordered_map<std::uint64_t, UINT> modeCountCache_;
-  std::unordered_map<TripleKey, CachedEnumMode, TupleKeyHash> enumModeCache_;
 
 public:
   explicit D3D9FactoryImpl(D9CFactory* f, bool extended) : f_(f), extended_(extended) {
     dxmt9FactoryDebugLog("ctor this=%p factory=%p extended=%u", this, f_, extended_ ? 1u : 0u);
     adapterCountCache_ = dxmt9c_factory_adapter_count(f_);
+    displays_.resize(adapterCountCache_);
+    // The provider exposes a single GPU. Never assign the primary monitor to an
+    // additional ordinal without an explicit Wine display association.
+    if (adapterCountCache_ && SUCCEEDED(hr32(dxmt9c_factory_get_caps(f_, 0, &adapterCapsCache_)))) {
+      adapterCapsValid_ = true;
+      displays_[0].discoverPrimary(f_, adapterCapsCache_);
+    }
   }
 
 private:
@@ -475,7 +482,7 @@ public:
 
   HRESULT STDMETHODCALLTYPE GetAdapterIdentifier(UINT adapter, DWORD /*flags*/,
                                                  D3DADAPTER_IDENTIFIER9* pId) noexcept override {
-    if (!pId) return D3DERR_INVALIDCALL;
+    if (!pId || adapter >= adapterCount()) return D3DERR_INVALIDCALL;
     dxmt9FactoryDebugLog("GetAdapterIdentifier adapter=%u", adapter);
     D9CAdapterIdentifier ci{};
     HRESULT hr = S_OK;
@@ -494,7 +501,9 @@ public:
     if (FAILED(hr)) return hr;
     memcpy(pId->Driver, ci.driver, sizeof(pId->Driver));
     memcpy(pId->Description, ci.description, sizeof(pId->Description));
-    memcpy(pId->DeviceName, ci.deviceName, sizeof(pId->DeviceName));
+    std::memset(pId->DeviceName, 0, sizeof(pId->DeviceName));
+    WideCharToMultiByte(CP_ACP, 0, displays_[adapter].name, -1, pId->DeviceName,
+                        sizeof(pId->DeviceName), nullptr, nullptr);
     pId->DriverVersion.QuadPart = (LONGLONG)ci.driverVersion;
     pId->VendorId = ci.vendorId;
     pId->DeviceId = ci.deviceId;
@@ -512,95 +521,41 @@ public:
   }
 
   UINT STDMETHODCALLTYPE GetAdapterModeCount(UINT adapter, D3DFORMAT fmt) noexcept override {
-    dxmt9FactoryDebugLog("GetAdapterModeCount adapter=%u fmt=%u", adapter, (unsigned)fmt);
-    if (!isSupportedAdapterModeFormat(fmt)) {
-      return 0;
-    }
-    if (adapter >= adapterCount()) {
-      return dxmt9c_factory_get_adapter_mode_count(f_, adapter, (uint32_t)fmt);
-    }
-    const std::uint64_t key =
-        (static_cast<std::uint64_t>(adapter) << 32) | static_cast<uint32_t>(fmt);
-    std::lock_guard<std::mutex> lock(cacheMutex_);
-    if (const auto it = modeCountCache_.find(key); it != modeCountCache_.end()) {
-      return it->second;
-    }
-    const UINT count = dxmt9c_factory_get_adapter_mode_count(f_, adapter, (uint32_t)fmt);
-    modeCountCache_.emplace(key, count);
-    return count;
+    if (adapter >= adapterCount()) return 0;
+    return static_cast<UINT>(displays_[adapter].modes.view(fmt, false).size());
   }
 
   HRESULT STDMETHODCALLTYPE EnumAdapterModes(UINT adapter, D3DFORMAT fmt, UINT mode,
-                                             D3DDISPLAYMODE* pMode) noexcept override {
-    if (!pMode) return D3DERR_INVALIDCALL;
-    dxmt9FactoryDebugLog("EnumAdapterModes adapter=%u fmt=%u mode=%u", adapter, (unsigned)fmt,
-                         mode);
-    if (!isSupportedAdapterModeFormat(fmt)) {
-      return D3DERR_INVALIDCALL;
-    }
-    uint32_t w = 0, h = 0, refresh = 0, f = 0;
-    HRESULT hr = S_OK;
-    {
-      const TripleKey key{adapter, static_cast<uint32_t>(fmt), mode};
-      std::lock_guard<std::mutex> lock(cacheMutex_);
-      if (adapter < adapterCount()) {
-        if (const auto it = enumModeCache_.find(key); it != enumModeCache_.end()) {
-          hr = it->second.hr;
-          w = it->second.w;
-          h = it->second.h;
-          refresh = it->second.refresh;
-          f = it->second.f;
-          goto cached_enum_done;
-        }
-      }
-      hr = hr32(dxmt9c_factory_enum_adapter_modes(f_, adapter, (uint32_t)fmt, mode, &w, &h,
-                                                  &refresh, &f));
-      if (adapter < adapterCount()) {
-        enumModeCache_.emplace(key, CachedEnumMode{hr, w, h, refresh, f});
-      }
-    }
-  cached_enum_done:
-    if (FAILED(hr)) return hr;
-    pMode->Width = w;
-    pMode->Height = h;
-    pMode->RefreshRate = refresh;
-    pMode->Format = exposeAdapterDisplayFormat((D3DFORMAT)f);
-    dxmt9FactoryDebugLog("EnumAdapterModes -> %ux%u refresh=%u fmt=%u", (unsigned)pMode->Width,
-                         (unsigned)pMode->Height, (unsigned)pMode->RefreshRate,
-                         (unsigned)pMode->Format);
-    return S_OK;
+                                             D3DDISPLAYMODE* out) noexcept override {
+    if (!out || adapter >= adapterCount()) return D3DERR_INVALIDCALL;
+    const auto rows = displays_[adapter].modes.view(fmt, false);
+    if (mode >= rows.size()) return D3DERR_INVALIDCALL;
+    *out = toDisplayMode(rows[mode]);
+    return D3D_OK;
   }
 
   HRESULT STDMETHODCALLTYPE GetAdapterDisplayMode(UINT adapter,
-                                                  D3DDISPLAYMODE* pMode) noexcept override {
-    if (!pMode) return D3DERR_INVALIDCALL;
-    dxmt9FactoryDebugLog("GetAdapterDisplayMode adapter=%u", adapter);
-    if (adapter >= adapterCount()) return D3DERR_INVALIDCALL;
-    uint32_t w = 0, h = 0, refresh = 0, f = 0;
-    HRESULT hr = S_OK;
-    {
-      std::lock_guard<std::mutex> lock(cacheMutex_);
-      if (adapter == 0u && displayModeCache_.valid) {
-        w = displayModeCache_.w;
-        h = displayModeCache_.h;
-        refresh = displayModeCache_.refresh;
-        f = displayModeCache_.f;
-      } else {
-        hr = hr32(dxmt9c_factory_get_adapter_display_mode(f_, adapter, &w, &h, &refresh, &f));
-        if (SUCCEEDED(hr) && adapter == 0u) {
-          displayModeCache_ = {w, h, refresh, f, true};
-        }
-      }
-    }
-    if (FAILED(hr)) return hr;
-    pMode->Width = w;
-    pMode->Height = h;
-    pMode->RefreshRate = refresh;
-    pMode->Format = exposeAdapterDisplayFormat((D3DFORMAT)f);
-    dxmt9FactoryDebugLog("GetAdapterDisplayMode -> %ux%u refresh=%u fmt=%u", (unsigned)pMode->Width,
-                         (unsigned)pMode->Height, (unsigned)pMode->RefreshRate,
-                         (unsigned)pMode->Format);
-    return S_OK;
+                                                  D3DDISPLAYMODE* out) noexcept override {
+    if (!out || adapter >= adapterCount()) return D3DERR_INVALIDCALL;
+    const auto row = displays_[adapter].current();
+    if (!row) return D3DERR_NOTAVAILABLE;
+    *out = toDisplayMode(*row);
+    return D3D_OK;
+  }
+
+  bool supportsFullscreen(UINT adapter, const D3DPRESENT_PARAMETERS& pp,
+                          const D3DDISPLAYMODEEX* mode) const noexcept {
+    if (pp.Windowed) return true;
+    if (adapter >= adapterCount()) return false;
+    const auto format =
+        pp.BackBufferFormat == D3DFMT_A8R8G8B8 ? D3DFMT_X8R8G8B8 : pp.BackBufferFormat;
+    if (mode && mode->Format != format) return false;
+    const UINT refresh = pp.FullScreen_RefreshRateInHz;
+    if (mode && refresh && mode->RefreshRate && mode->RefreshRate != refresh) return false;
+    return displays_[adapter].modes.supports(
+        pp.BackBufferWidth, pp.BackBufferHeight, format,
+        mode && mode->RefreshRate ? mode->RefreshRate : refresh,
+        mode ? mode->ScanLineOrdering : D3DSCANLINEORDERING_UNKNOWN);
   }
 
   HRESULT STDMETHODCALLTYPE CheckDeviceType(UINT adapter, D3DDEVTYPE deviceType,
@@ -621,7 +576,8 @@ public:
       dxmt9FactoryDebugLog("CheckDeviceType -> unsupported devType=%u", (unsigned)deviceType);
       return D3DERR_NOTAVAILABLE;
     }
-    if (!windowed && !isSupportedFullscreenDisplayFormat(adapterFmt)) {
+    if (!windowed && (!isSupportedFullscreenDisplayFormat(adapterFmt) ||
+                      displays_[adapter].modes.view(adapterFmt, false).empty())) {
       dxmt9FactoryDebugLog("CheckDeviceType -> unsupported fullscreen display fmt=%u",
                            (unsigned)adapterFmt);
       return D3DERR_NOTAVAILABLE;
@@ -870,18 +826,7 @@ public:
   }
 
   HMONITOR STDMETHODCALLTYPE GetAdapterMonitor(UINT adapter) noexcept override {
-    dxmt9FactoryDebugLog("GetAdapterMonitor adapter=%u", adapter);
-    if (adapter == 0u && adapterCountCache_ > 0u) {
-      std::lock_guard<std::mutex> lock(cacheMutex_);
-      if (adapterMonitorValid_) {
-        return adapterMonitorCache_;
-      }
-      const HMONITOR mon = (HMONITOR)(uintptr_t)dxmt9c_factory_get_adapter_monitor(f_, adapter);
-      adapterMonitorCache_ = mon;
-      adapterMonitorValid_ = true;
-      return mon;
-    }
-    return (HMONITOR)(uintptr_t)dxmt9c_factory_get_adapter_monitor(f_, adapter);
+    return adapter < adapterCount() ? displays_[adapter].monitor : nullptr;
   }
 
   HRESULT STDMETHODCALLTYPE CreateDevice(UINT adapter, D3DDEVTYPE deviceType, HWND hwnd,
@@ -909,6 +854,7 @@ public:
                            (unsigned)validateHr);
       return validateHr;
     }
+    if (!supportsFullscreen(adapter, *pPP, nullptr)) return D3DERR_INVALIDCALL;
     D9CPresentParams cpp = toCpp(*pPP);
     if (!cpp.deviceWindow) {
       cpp.deviceWindow = (uint64_t)(uintptr_t)hwnd;
@@ -960,68 +906,26 @@ public:
 
   UINT STDMETHODCALLTYPE
   GetAdapterModeCountEx(UINT adapter, const D3DDISPLAYMODEFILTER* pFilter) noexcept override {
-    dxmt9FactoryDebugLog(
-        "GetAdapterModeCountEx adapter=%u filter=%p fmt=%u scan=%u", adapter, pFilter,
-        pFilter ? (unsigned)pFilter->Format : (unsigned)D3DFMT_UNKNOWN,
-        pFilter ? (unsigned)pFilter->ScanLineOrdering : (unsigned)D3DSCANLINEORDERING_UNKNOWN);
-    if (adapter >= adapterCount()) {
-      return 0;
-    }
-    const UINT count = getAdapterModeCountForFilter(f_, adapter, pFilter);
-    dxmt9FactoryDebugLog("GetAdapterModeCountEx -> count=%u", count);
-    return count;
+    if (adapter >= adapterCount()) return 0;
+    return static_cast<UINT>(displays_[adapter].filtered(pFilter).size());
   }
 
-  HRESULT STDMETHODCALLTYPE EnumAdapterModesEx(UINT adapter, const D3DDISPLAYMODEFILTER* pFilter,
-                                               UINT mode,
-                                               D3DDISPLAYMODEEX* pMode) noexcept override {
-    if (!pMode) return D3DERR_INVALIDCALL;
-    if (pMode->Size != sizeof(D3DDISPLAYMODEEX)) return D3DERR_INVALIDCALL;
-    dxmt9FactoryDebugLog(
-        "EnumAdapterModesEx adapter=%u filter=%p fmt=%u scan=%u mode=%u", adapter, pFilter,
-        pFilter ? (unsigned)pFilter->Format : (unsigned)D3DFMT_UNKNOWN,
-        pFilter ? (unsigned)pFilter->ScanLineOrdering : (unsigned)D3DSCANLINEORDERING_UNKNOWN,
-        mode);
-    if (adapter >= adapterCount()) return D3DERR_INVALIDCALL;
-    const HRESULT hr = enumAdapterModeForFilter(f_, adapter, pFilter, mode, pMode);
-    dxmt9FactoryDebugLog("EnumAdapterModesEx -> hr=0x%08x", (unsigned)hr);
-    return hr;
+  HRESULT STDMETHODCALLTYPE EnumAdapterModesEx(UINT adapter, const D3DDISPLAYMODEFILTER* filter,
+                                               UINT mode, D3DDISPLAYMODEEX* out) noexcept override {
+    if (!out || out->Size != sizeof(*out) || adapter >= adapterCount()) return D3DERR_INVALIDCALL;
+    const auto rows = displays_[adapter].filtered(filter);
+    if (mode >= rows.size()) return D3DERR_INVALIDCALL;
+    *out = toDisplayModeEx(rows[mode]);
+    return D3D_OK;
   }
 
-  HRESULT STDMETHODCALLTYPE GetAdapterDisplayModeEx(UINT adapter, D3DDISPLAYMODEEX* pMode,
-                                                    D3DDISPLAYROTATION* pRot) noexcept override {
-    if (!pMode) return D3DERR_INVALIDCALL;
-    if (pMode->Size != sizeof(D3DDISPLAYMODEEX)) return D3DERR_INVALIDCALL;
-    uint32_t w = 0, h = 0, refresh = 0, f = 0;
-    dxmt9FactoryDebugLog("GetAdapterDisplayModeEx adapter=%u", adapter);
-    if (adapter >= adapterCount()) return D3DERR_INVALIDCALL;
-    HRESULT hr = S_OK;
-    {
-      std::lock_guard<std::mutex> lock(cacheMutex_);
-      if (adapter == 0u && displayModeCache_.valid) {
-        w = displayModeCache_.w;
-        h = displayModeCache_.h;
-        refresh = displayModeCache_.refresh;
-        f = displayModeCache_.f;
-      } else {
-        hr = hr32(dxmt9c_factory_get_adapter_display_mode(f_, adapter, &w, &h, &refresh, &f));
-        if (SUCCEEDED(hr) && adapter == 0u) {
-          displayModeCache_ = {w, h, refresh, f, true};
-        }
-      }
-    }
-    if (FAILED(hr)) return hr;
-    pMode->Size = sizeof(D3DDISPLAYMODEEX);
-    pMode->Width = w;
-    pMode->Height = h;
-    pMode->RefreshRate = refresh;
-    pMode->Format = exposeAdapterDisplayFormat((D3DFORMAT)f);
-    pMode->ScanLineOrdering = D3DSCANLINEORDERING_PROGRESSIVE;
-    dxmt9FactoryDebugLog("GetAdapterDisplayModeEx -> %ux%u refresh=%u fmt=%u",
-                         (unsigned)pMode->Width, (unsigned)pMode->Height,
-                         (unsigned)pMode->RefreshRate, (unsigned)pMode->Format);
-    if (pRot) *pRot = D3DDISPLAYROTATION_IDENTITY;
-    return S_OK;
+  HRESULT STDMETHODCALLTYPE GetAdapterDisplayModeEx(
+      UINT adapter, D3DDISPLAYMODEEX* out, D3DDISPLAYROTATION* rotation) noexcept override {
+    if (!out || out->Size != sizeof(*out) || adapter >= adapterCount()) return D3DERR_INVALIDCALL;
+    const auto row = displays_[adapter].current(rotation);
+    if (!row) return D3DERR_NOTAVAILABLE;
+    *out = toDisplayModeEx(*row);
+    return D3D_OK;
   }
 
   HRESULT STDMETHODCALLTYPE CreateDeviceEx(UINT adapter, D3DDEVTYPE deviceType, HWND hwnd,
@@ -1071,6 +975,7 @@ public:
                            (unsigned)pPP->BackBufferWidth, (unsigned)pPP->BackBufferHeight);
       return D3DERR_INVALIDCALL;
     }
+    if (!supportsFullscreen(adapter, *pPP, pFsMode)) return D3DERR_INVALIDCALL;
     D9CPresentParams cpp = toCpp(*pPP);
     if (!cpp.deviceWindow) {
       cpp.deviceWindow = (uint64_t)(uintptr_t)hwnd;
@@ -1159,6 +1064,12 @@ public:
     return hr;
   }
 };
+
+bool dxmt9PeSupportsFullscreen(IDirect3D9Ex* factory, UINT adapter, const D3DPRESENT_PARAMETERS& pp,
+                               const D3DDISPLAYMODEEX* mode) noexcept {
+  // The device retains its creating D3D9FactoryImpl, including the immutable snapshot.
+  return static_cast<D3D9FactoryImpl*>(factory)->supportsFullscreen(adapter, pp, mode);
+}
 
 /* ── factory constructors (called from entry.cpp) ────────────────────────── */
 

@@ -234,6 +234,36 @@ void testCreateDeviceExModeValidation() {
   checkEq(d3d->Release(), 0u, "factory ex release");
 }
 
+void testWineFullscreenTarget() {
+  BackendLimits limits{};
+  limits.maxTextureSize = 2048;
+  Factory factory(limits, std::make_shared<RecordingBackend>());
+  PresentParameters pp{};
+  pp.windowed = false;
+  pp.backBufferWidth = 1280;
+  pp.backBufferHeight = 800;
+  pp.backBufferFormat = Format::A8R8G8B8;
+  DisplayModeEx mode{};
+  mode.width = 1280;
+  mode.height = 800;
+  mode.format = Format::X8R8G8B8;
+  mode.refreshRate = 75;
+  checkEq(factory.checkDeviceType(0, DeviceType::Hal, mode.format, pp.backBufferFormat, false),
+          D3D_OK, "alpha back buffer on an XRGB display");
+  auto device = factory.createDeviceEx(0, pp, &mode);
+  check(device != nullptr, "Wine-only size reaches the provider");
+  checkEq(device->presentParameters().backBufferFormat, Format::A8R8G8B8,
+          "display format does not overwrite the back buffer");
+  checkEq(device->presentParameters().fullScreenRefreshRateInHz, 75u, "explicit Ex refresh");
+  pp.backBufferWidth = 2049;
+  check(!factory.createDevice(0, pp), "oversized fullscreen surface rejected");
+  checkEq(device->reset(pp), D3DERR_INVALIDCALL, "reset enforces backend size limit");
+  checkEq(device->presentParameters().backBufferWidth, 1280u, "failed reset preserves extent");
+  pp.backBufferWidth = 1440;
+  pp.backBufferHeight = 900;
+  checkEq(device->reset(pp), D3D_OK, "reset accepts a Wine-only size");
+}
+
 void testFactoryNoThrowBoundsQueries() {
   Factory factory(BackendLimits{});
   const size_t count = factory.adapterCount();
@@ -258,6 +288,7 @@ int main() {
     testCheckDeviceMultiSampleTypeValidation();
     testExFactoryValidation();
     testCreateDeviceExModeValidation();
+    testWineFullscreenTarget();
     testFactoryNoThrowBoundsQueries();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
