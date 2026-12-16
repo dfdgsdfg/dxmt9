@@ -47,7 +47,12 @@ Commercial / 3rd-party titles (require external prefix):
   `sfiv_config.py` updates the active Wine profile and saves
   `sfiv-requested.ini` in the run directory. Explicit `WINEMSYNC` and
   `WINEESYNC` caller values take precedence. Verify the actual mode in the
-  game overlay and the renderer's `present_dst` counter.
+  game overlay and the renderer's `present_dst` counter. Build the helper
+  with `bash scripts/build_apps/build_tool-winctl.sh` before the first run.
+  The default `DXMT9_SFIV_LAUNCH=auto` starts the benchmark from the title
+  screen. Extend the capture delay for a [full result](../../agents/rules/experiment_sfiv.rules.md#result-screen-check).
+  Use `menu` for manual selection or `direct` for historical short sampling
+  runs with `-benchmark`, which can crash on the way to the result screen.
 
 ## Synthetic perf probes (no app source — shared probe binary, parameter-driven)
 

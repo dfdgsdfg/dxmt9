@@ -588,11 +588,16 @@ def scan_log_for_failures(log_path: Path) -> list[str]:
         "Assertion failed",
         "Metal API Validation",
         "validation error",
+        # Wine can leave its debugger running until an allowed UI timeout.
+        "wine: Unhandled page fault",
     ]
     if not log_path.exists():
         return []
     content = log_path.read_text(errors="ignore")
-    return [marker for marker in markers if marker in content]
+    failures = [marker for marker in markers if marker in content]
+    if "[sfiv] launch=auto" in content and "[sfiv] menu-enter=sent" not in content:
+        failures.append("SFIV menu start was not sent")
+    return failures
 
 
 # The five artifacts Wine actually loads, relative to a wine root. Recording
