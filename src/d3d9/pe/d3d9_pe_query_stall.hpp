@@ -4,35 +4,13 @@
 
 #include <bit>
 #include <cstdint>
-#include <string_view>
 
 namespace dxmt9::d3d9::pe {
 
 enum class PeQueryStallPolicy : std::uint8_t {
   Disabled,
-  EventWindow,
-  EventLatch,
   EventAdaptive,
   OcclusionRecent,
-};
-
-enum class PeOcclusionHintMode : std::uint8_t { Disabled, Immediate, Grouped };
-
-// The ordinary path is adaptive EVENT plus grouped OCCLUSION. The two
-// independent reference overrides are resolved once, before query creation.
-struct PeQuerySubmissionPolicy {
-  PeQueryStallPolicy event = PeQueryStallPolicy::EventAdaptive;
-  PeOcclusionHintMode occlusion = PeOcclusionHintMode::Grouped;
-
-  [[nodiscard]] static constexpr PeQuerySubmissionPolicy fromOverrides(
-      std::string_view eventValue, std::string_view occlusionValue) noexcept {
-    PeQuerySubmissionPolicy policy;
-    if (eventValue == "0") policy.event = PeQueryStallPolicy::EventWindow;
-    if (eventValue == "1") policy.event = PeQueryStallPolicy::EventLatch;
-    if (occlusionValue == "0") policy.occlusion = PeOcclusionHintMode::Disabled;
-    if (occlusionValue == "1") policy.occlusion = PeOcclusionHintMode::Immediate;
-    return policy;
-  }
 };
 
 // PeQuerySubmissionHints. Each bit represents a distinct admitted END, newest
@@ -55,10 +33,10 @@ public:
     } else {
       const bool qualified =
           latched_ || std::popcount(static_cast<std::uint32_t>(stallMask_)) >= kEventThreshold;
-      latched_ = policy_ != PeQueryStallPolicy::EventWindow && qualified;
+      latched_ = qualified;
       // Adaptive preserves qualification while dormant. One subsequent
       // pending FLUSH wakes it without another 16-issue training interval.
-      hint = qualified && (policy_ != PeQueryStallPolicy::EventAdaptive || stallMask_ != 0u);
+      hint = qualified && stallMask_ != 0u;
     }
     DXMT9_ASSERT(!epochChanged || !hint);
     DXMT9_ASSERT(!latched_ || hint || policy_ == PeQueryStallPolicy::EventAdaptive);
@@ -93,18 +71,12 @@ private:
 // published a chunk, so even that attempt consumes the optional cut.
 class PeOcclusionHintBudget {
 public:
-  // Only an immediate cut reserves here. A group retains no query pointer
-  // and remains tied to the writer that owns the admitted END.
-  [[nodiscard]] bool onQualifiedEnd(PeOcclusionHintMode mode, bool ownsEnd,
-                                    std::uint32_t epoch) noexcept {
-    if (!ownsEnd || phase_ == Phase::Spent || mode == PeOcclusionHintMode::Disabled) return false;
-    if (mode == PeOcclusionHintMode::Grouped) {
-      epoch_ = epoch;
-      phase_ = Phase::AfterEnd;
-      return false;
-    }
-    // OneDeviceAttempt: only successful Present publication rearms the budget.
-    phase_ = Phase::Spent;
+  // Returns true when this admitted END registers or refreshes a group in the
+  // owning writer. A group retains no query pointer.
+  [[nodiscard]] bool onQualifiedEnd(bool ownsEnd, std::uint32_t epoch) noexcept {
+    if (!ownsEnd || phase_ == Phase::Spent) return false;
+    epoch_ = epoch;
+    phase_ = Phase::AfterEnd;
     return true;
   }
 
@@ -112,6 +84,10 @@ public:
     if (phase_ == Phase::AfterEnd || phase_ == Phase::AfterBegin) {
       phase_ = begin ? Phase::AfterBegin : Phase::AfterEnd;
     }
+  }
+
+  [[nodiscard]] bool groupPending() const noexcept {
+    return phase_ == Phase::AfterBegin || phase_ == Phase::AfterEnd;
   }
 
   [[nodiscard]] bool readyForDraw() const noexcept { return phase_ == Phase::AfterEnd; }

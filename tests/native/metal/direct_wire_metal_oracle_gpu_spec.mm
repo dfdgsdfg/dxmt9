@@ -24,6 +24,7 @@
 
 namespace dxmt9::direct_wire {
 std::array<std::uint64_t, 2> directWireUniformUploadBytesForTest() noexcept;
+std::array<std::uint64_t, 6> directWireCommandStreamStatsForTest() noexcept;
 std::array<std::uint64_t, 3> directWireRenderPassAndGpuStatsForTest() noexcept;
 bool directWireVerifyDirectPsoKeyParityForTest() noexcept;
 }  // namespace dxmt9::direct_wire
@@ -335,8 +336,319 @@ void pixel(const std::vector<unsigned char>& bytes, unsigned x, unsigned y, unsi
   }
   check(got == color, "deterministic expected BGRA pixel");
 }
+
+void packedSlabFanOffsetOracle() {
+  Fixture f;
+  auto* ib =
+      dxmt9c_device_create_index_buffer_shared(f.device, 512u, 0x208u, 101u, 0, nullptr, nullptr);
+  check(ib != nullptr, "packed dynamic fan IB");
+  D9CBufferDirectRingDesc ring{};
+  check(dxmt9c_buffer_try_enable_direct_ring(ib, &ring) == 0 && ring.slabCount >= 3u &&
+            ring.slabSize == 512u && ring.slabAddrs[1] - ring.slabAddrs[0] == 512u,
+        "packed direct ring exposes adjacent 512-byte slabs");
+
+  auto triangle = Fixture::vertices(0xff336699u);
+  triangle[1].x = 17;
+  triangle[2].y = 17;
+  Fixture::upload(f.vb, triangle);
+  const std::array<unsigned short, 4> selectedSlabIndices{3u, 0u, 1u, 2u};
+  std::memcpy(reinterpret_cast<void*>(ring.slabAddrs[1]), selectedSlabIndices.data(),
+              sizeof(selectedSlabIndices));
+  std::array<unsigned short, 256> adjacentSlabIndices{};
+  adjacentSlabIndices.fill(3u);
+  std::memcpy(reinterpret_cast<void*>(ring.slabAddrs[2]), adjacentSlabIndices.data(),
+              sizeof(adjacentSlabIndices));
+
+  Wire w;
+  bind(w, f);
+  clear(w, 1u, 0xff000000u);
+  struct SwitchSlabRecord {
+    D9CCommandRecordCommitSharedUploadRanges header{1u, 0u, 0u};
+    D9CBufferRangeUpload range{};
+  } switchSlab;
+  D9CBufferRangeUpload& range = switchSlab.range;
+  range.objectId = ib->wireIdentity.objectId;
+  range.generation = ib->wireIdentity.generation;
+  range.srcOffset = 1u;
+  range.flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH;
+  w.record(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, switchSlab);
+
+  D9CCommandChunkWireDrawHeader h{};
+  h.primitiveType = 6u;
+  h.primitiveCount = 1u;
+  h.startIndex = 1u;
+  h.numVertices = 4u;
+  const auto vb = w.handle(f.vb->wireIdentity);
+  const auto idx = w.handle(ib->wireIdentity);
+  w.record(2, state(h, {section(3, D9CCommandChunkWireStreamBinding{0u, 1u, vb, 0u, sizeof(Vertex),
+                                                                    1u, 0u}),
+                        section(6, D9CCommandChunkWireIndexBinding{1u, idx})}));
+  const auto pixels = verify("packed-slab-fan-start-index", f, w);
+  pixel(pixels, 2u, 2u, 0xff336699u);
+  pixel(pixels, 14u, 14u, 0xff000000u);
+  dxmt9c_buffer_release(ib);
+}
+
+void directRingMappingOracle() {
+  Fixture f;
+  auto& queue = f.upper()->queue();
+  auto& pool = queue.pool();
+  // Exercise both kinds of candidates through the production transaction.
+  struct Probe final : resources::DirectRingMapper {
+    CommandQueue* queue = nullptr;
+    core::BufferHandle buffer{};
+    unsigned expectedSize = 0u;
+    bool mutate = false;
+    bool reached = false;
+    bool changed = false;
+    bool prepare(std::span<void* const> slots, std::uint32_t size) noexcept override {
+      reached = slots.size() == 2u && slots[0] && slots[1] && slots[0] != slots[1] &&
+                size == expectedSize;
+      if (!mutate || !reached) return false;
+      // This call also checks that the mapper does not run under the arena lock.
+      const std::uint8_t byte = 0xb7u;
+      changed = queue->pool().uploadBufferDataRange(queue->device(), buffer.value, 0u, &byte, 1u,
+                                                    queue->completedSeqIdAcquire());
+      return true;
+    }
+  };
+  for (unsigned size : {60u, 4097u, 16384u, 16385u}) {
+    auto* vb =
+        dxmt9c_device_create_vertex_buffer_shared(f.device, size, 0x208, 0x44, 0, nullptr, nullptr);
+    check(vb != nullptr, "dynamic mapping candidate");
+    const auto handle = vb->obj->handle();
+    const auto original = pool.captureChunkBufferBinding(handle).snapshot;
+    check(original.valid(), "original before mapping");
+    for (const bool mutate : {false, true}) {
+      Probe probe;
+      probe.queue = &queue;
+      probe.buffer = handle;
+      probe.expectedSize = size;
+      probe.mutate = mutate;
+      check(!f.upper()->enableDirectDynamicBufferRing(handle, 2u, probe) && probe.reached &&
+                probe.changed == mutate,
+            "mapping failure and changed revision reject a private candidate");
+      const auto* rec = pool.findBuffer(handle.value);
+      check(rec && rec->buffer.handle == original.metalHandle && rec->renameRing.size() == 1u &&
+                rec->directRingSlabCount == 0u && !rec->directRingPackedPage,
+            "rejected mapping leaves the original backing usable");
+    }
+    auto guard = pool.beginReplayToken();
+    const auto captured = pool.captureChunkBufferBinding(handle, guard.token()).snapshot;
+    D9CBufferDirectRingDesc desc{};
+    check(dxmt9c_buffer_try_enable_direct_ring(vb, &desc) == 0 && desc.slabCount == 16u &&
+              desc.slabSize == size && *reinterpret_cast<std::uint8_t*>(desc.slabAddrs[0]) == 0xb7u,
+          "retry uses a fresh plan and preserves the latest write");
+    const auto* rec = pool.findBuffer(handle.value);
+    const auto oldIndex = size <= 16384u ? desc.slabCount : 0u;
+    check(rec && rec->renameRing.size() > oldIndex &&
+              rec->renameRing[oldIndex].buffer.handle == captured.metalHandle,
+          "outstanding snapshot remains stampable across mapping");
+    const auto seq = queue.completedSeqIdAcquire() + 32u;
+    pool.markBufferSnapshotUse(handle, captured, seq);
+    guard.release();
+    check(rec->renameRing[oldIndex].lastUsedSeqId.load() == seq,
+          "late stamp protects the captured identity after replay release");
+    // The PE owns every direct slot and any captured tail is still GPU-busy.
+    // A nil device deterministically fails the fresh DISCARD allocation.
+    const auto active = rec->buffer.handle;
+    const auto index = rec->renameActiveIndex;
+    const auto entries = rec->renameRing.size();
+    const auto revision = rec->contentRevision.load();
+    check(pool.finalizeBufferMap({}, handle, core::UsageDiscard, seq - 1u) == nullptr &&
+              rec->buffer.handle == active && rec->renameActiveIndex == index &&
+              rec->renameRing.size() == entries && rec->contentRevision.load() == revision &&
+              *static_cast<const std::uint8_t*>(rec->contents) == 0xb7u,
+          "failed overflow keeps the current slab and bytes intact");
+    dxmt9c_buffer_release(vb);
+    pool.reclaimCompleted(seq - 1u);
+    check(pool.findBuffer(handle.value) != nullptr, "old GPU use still owns the buffer");
+    pool.reclaimCompleted(seq);
+    check(pool.findBuffer(handle.value) == nullptr, "last GPU use permits reclamation");
+  }
+}
+
+void commandStreamOracle() {
+  directRingMappingOracle();
+  packedSlabFanOffsetOracle();
+  using direct_wire::directWireCommandStreamStatsForTest;
+  for (bool wide : {false, true}) {
+    Fixture f;
+    const auto before = directWireCommandStreamStatsForTest();
+    auto* vb = dxmt9c_device_create_vertex_buffer_shared(f.device, 7u * sizeof(Vertex), 0, 0x44, 0,
+                                                         nullptr, nullptr);
+    check(vb != nullptr, "indexed run VB");
+    std::array<Vertex, 7> vertices{};
+    vertices.fill({-100, -100, .5f, 1, 0xffff0000u});
+    const auto green = Fixture::vertices(0xff00bb11u);
+    std::copy_n(green.begin(), 3, vertices.begin() + 4);
+    Fixture::upload(vb, vertices);
+    if (wide)
+      Fixture::upload(f.ib32, std::array<unsigned, 6>{0, 0, 0, 1, 2, 3});
+    else
+      Fixture::upload(f.ib16, std::array<unsigned short, 6>{0, 0, 0, 1, 2, 3});
+    Wire w;
+    bind(w, f);
+    clear(w, 1, 0xff000000u);
+    D9CCommandChunkWireDrawHeader h{};
+    h.primitiveType = 4u;
+    h.primitiveCount = 1u;
+    h.numVertices = 4u;
+    const auto v = w.handle(vb->wireIdentity);
+    const auto ib = w.handle((wide ? f.ib32 : f.ib16)->wireIdentity);
+    w.record(
+        2, state(h, {section(3, D9CCommandChunkWireStreamBinding{0, 1, v, 0, sizeof(Vertex), 1, 0}),
+                     section(6, D9CCommandChunkWireIndexBinding{1, ib})}));
+    h.startIndex = 3u;
+    h.baseVertex = 3;
+    w.record(2, state(h, {}));
+    h.startIndex = 0u;
+    h.baseVertex = 0;
+    w.record(2, state(h, {}));
+    const auto event = w.handle(f.event->wireIdentity);
+    w.record(26, D9CCommandChunkWireQueryIssue{event, 1});
+    w.record(2, state(h, {}));
+    const auto pixels = verify(wide ? "repeated-index32" : "repeated-index16", f, w);
+    pixel(pixels, 4, 4, 0xff00bb11u);
+    pixel(pixels, 14, 14, 0xff00bb11u);
+    const auto after = directWireCommandStreamStatsForTest();
+    check(after[0] - before[0] == 4 && after[1] - before[1] == 4, "per-chunk draw totals");
+    check(after[2] - before[2] == 2, "exactly two adjacent repeats, EVENT interrupts reuse");
+    dxmt9c_buffer_release(vb);
+  }
+
+  {
+    Fixture f;
+    check(f.device->sharedConstRing != nullptr, "GPU-visible UP arena");
+    auto& ring = *f.device->sharedConstRing;
+    const auto before = directWireCommandStreamStatsForTest();
+    std::uint64_t expectedBytes = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+      const bool indexed = i != 0u;
+      const auto color = 0xff334455u + 0x00110101u * i;
+      const auto cursor = std::uint64_t{256} * i;
+      const auto vertices = Fixture::vertices(color);
+      auto* dst = ring.data + cursor;
+      const auto count = indexed ? 4u : 3u;
+      const auto size = unsigned(sizeof(Vertex)) * count;
+      std::memcpy(dst + (indexed ? sizeof(Vertex) : 0), vertices.data(), sizeof(Vertex) * 3u);
+      D9CCommandChunkWireDrawHeader h{};
+      h.primitiveType = i == 3u ? 6u : 4u;
+      h.primitiveCount = 1u;
+      h.stride = sizeof(Vertex);
+      if (indexed) {
+        h.minVertex = 1u;
+        h.numVertices = 3u;
+        h.indexFormat = i == 2u ? 102u : 101u;
+        const std::array<unsigned, 3> large{1, 2, 3};
+        const std::array<unsigned short, 3> small{1, 2, 3};
+        if (i == 2u)
+          std::memcpy(dst + 80, large.data(), sizeof(large));
+        else
+          std::memcpy(dst + 80, small.data(), sizeof(small));
+      }
+      const D9CCommandChunkWireUmaUp slice{cursor, size, indexed ? (i == 2u ? 12u : 6u) : 0u};
+      expectedBytes += size + slice.indexBytes;
+      __atomic_store_n(&ring.header->producerCursor, cursor + 256u, __ATOMIC_RELEASE);
+      Wire w;
+      bind(w, f);
+      clear(w, 1, 0xff000000u);
+      w.record(indexed ? 4 : 3, state(h, {section(D9C_COMMAND_CHUNK_SECTION_UMA_UP, slice)}));
+      const auto pixels = verify("shared-UP", f, w);
+      pixel(pixels, 8, 8, color);
+      check(__atomic_load_n(&ring.header->gpuCompletedCursor, __ATOMIC_ACQUIRE) == cursor + 256u,
+            "UP completion releases exactly the aligned snapshot");
+    }
+    const auto after = directWireCommandStreamStatsForTest();
+    check(after[3] - before[3] == 4u && after[4] - before[4] == expectedBytes,
+          "UP took the shared path for all vertex and index bytes");
+
+    D9CCommandChunkWireDrawHeader h{};
+    h.primitiveType = 4u;
+    h.primitiveCount = 1u;
+    h.stride = sizeof(Vertex);
+    const auto valid = [&](unsigned opcode, std::vector<Section> sections) {
+      Wire w;
+      w.record(opcode, state(h, std::move(sections)));
+      const auto blob = w.blob();
+      return d3d9::validateCommandChunk(blob, {D9C_COMMAND_CHUNK_VERSION, 1u, 0u, {}}).valid();
+    };
+    const auto up = [](std::uint64_t cursor, unsigned size, unsigned indices) {
+      return section(D9C_COMMAND_CHUNK_SECTION_UMA_UP,
+                     D9CCommandChunkWireUmaUp{cursor, size, indices});
+    };
+    check(valid(3, {up(0, 60, 0)}), "structural validation of shared UP");
+    check(!valid(3, {up(1, 60, 0)}) && !valid(3, {up(UINT64_MAX - 255u, 60, 0)}) &&
+              !valid(3, {up(0, 59, 0)}) && !valid(3, {up(0, 60, 6)}) &&
+              !valid(3, {up(0, 60, 0), up(256, 60, 0)}),
+          "reject misaligned, overflowing, incorrect or duplicate UP descriptors");
+    check(!valid(3, {{25, 1, 60, std::vector<std::byte>(60)}, up(0, 60, 0)}),
+          "reject mixed UP representations");
+    h.stride = 0;
+    check(!valid(1, {up(0, 60, 0)}), "only an UP draw may reference a transient snapshot");
+  }
+
+  {
+    Fixture f;
+    const auto before = directWireCommandStreamStatsForTest();
+    auto* vb =
+        dxmt9c_device_create_vertex_buffer_shared(f.device, 60, 0x208, 0x44, 0, nullptr, nullptr);
+    auto* ib =
+        dxmt9c_device_create_index_buffer_shared(f.device, 6, 0x208, 101, 0, nullptr, nullptr);
+    check(vb && ib, "tiny dynamic VB and IB");
+    D9CBufferDirectRingDesc vbRing{}, ibRing{};
+    check(dxmt9c_buffer_try_enable_direct_ring(vb, &vbRing) == 0 &&
+              dxmt9c_buffer_try_enable_direct_ring(ib, &ibRing) == 0 && vbRing.slabCount >= 3 &&
+              ibRing.slabCount >= 3,
+          "tiny buffers have persistent slots");
+    const auto after = directWireCommandStreamStatsForTest();
+    check(after[5] - before[5] == 2, "two adaptive allocations");
+    for (unsigned slot : {1u, 2u, 1u}) {
+      const auto color = slot == 1u ? 0xff4433aau : 0xff118844u;
+      const std::array<unsigned short, 3> indices{0, 1, 2};
+      std::memcpy(reinterpret_cast<void*>(vbRing.slabAddrs[slot]), Fixture::vertices(color).data(),
+                  60);
+      std::memcpy(reinterpret_cast<void*>(ibRing.slabAddrs[slot]), indices.data(), 6);
+      Wire w;
+      bind(w, f);
+      clear(w, 1, 0xff010101u);
+      struct Upload {
+        D9CCommandRecordCommitSharedUploadRanges header{2u, 0u, 0u};
+        D9CBufferRangeUpload switches[2]{};
+      } upload;
+      for (unsigned j = 0; j < 2u; ++j) {
+        const auto& id = (j ? ib : vb)->wireIdentity;
+        upload.switches[j] = {id.objectId, id.generation,
+                              0u,          slot,
+                              0u,          D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH,
+                              0u};
+      }
+      w.record(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, upload);
+      const auto v = w.handle(vb->wireIdentity), idx = w.handle(ib->wireIdentity);
+      D9CCommandChunkWireDrawHeader h{};
+      h.primitiveType = 4;
+      h.primitiveCount = 1;
+      h.numVertices = 3;
+      w.record(
+          2,
+          state(h, {section(3, D9CCommandChunkWireStreamBinding{0, 1, v, 0, sizeof(Vertex), 1, 0}),
+                    section(6, D9CCommandChunkWireIndexBinding{1, idx})}));
+      pixel(verify("adaptive-rename", f, w), 8, 8, color);
+      Wire next;
+      clear(next, 1, 0xff010101u);
+      const auto nextV = next.handle(vb->wireIdentity), nextI = next.handle(ib->wireIdentity);
+      next.record(2, state(h, {section(3, D9CCommandChunkWireStreamBinding{0, 1, nextV, 0,
+                                                                           sizeof(Vertex), 1, 0}),
+                               section(6, D9CCommandChunkWireIndexBinding{1, nextI})}));
+      pixel(verify("persistent-rename", f, next), 8, 8, color);
+    }
+    dxmt9c_buffer_release(ib);
+    dxmt9c_buffer_release(vb);
+  }
+  check(direct_wire::directWireRenderPassAndGpuStatsForTest()[2] == 0, "no GPU errors");
+}
 }  // namespace
-int main() {
+int main(int argc, char** argv) {
   setenv("DXMT9_PERF_COUNTERS", "1", 1);
   try {
     @autoreleasepool {
@@ -349,6 +661,10 @@ int main() {
         unsetenv(name);
       setenv("DXMT9_OFFLOAD_COMMIT_REPLAY", "0", 1);
       setenv("DXMT9_METAL_OCCLUSION", "1", 1);
+      if (argc == 2 && std::strcmp(argv[1], "--command-stream") == 0) {
+        commandStreamOracle();
+        return 0;
+      }
       {
         Fixture implicit;
         // No RT/DS/viewport/scissor sections: CreateDevice must supply them.

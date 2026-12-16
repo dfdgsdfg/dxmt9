@@ -325,23 +325,6 @@ void Pool::reclaimCompleted(u64 completedSeqId) {
     }
   }
   const u64 replayCompleted = replayWaterline_.completedWaterline();
-  if (hasRetiredBuffers_.load(std::memory_order_acquire)) {
-    std::lock_guard lock(retiredBuffersMutex_);
-    if (!retiredBuffers_.empty()) {
-      std::erase_if(retiredBuffers_,
-                    [this, completedSeqId, replayCompleted](const RetiredBuffer& rb) {
-                      if (rb.lastUsedSeqId > completedSeqId || rb.lastReplaySeq > replayCompleted)
-                        return false;
-                      if (rb.removeResidency && residencySet_ && rb.buffer) {
-                        residencySet_->removeAllocation(rb.buffer.handle);
-                      }
-                      return true;
-                    });
-    }
-    if (retiredBuffers_.empty()) {
-      hasRetiredBuffers_.store(false, std::memory_order_release);
-    }
-  }
   if (hasTrimmableRenameBuffers_.load(std::memory_order_acquire)) {
     const u64 nextSeq = nextRenameTrimSeq_.load(std::memory_order_relaxed);
     if (completedSeqId >= nextSeq) {
@@ -367,16 +350,6 @@ void Pool::purgeAll() noexcept {
     std::lock_guard lock(retiredTexturesMutex_);
     retiredTextures_.clear();
     hasRetiredTextures_.store(false, std::memory_order_release);
-  }
-  {
-    std::lock_guard lock(retiredBuffersMutex_);
-    for (const auto& rb : retiredBuffers_) {
-      if (rb.removeResidency && residencySet_ && rb.buffer) {
-        residencySet_->removeAllocation(rb.buffer.handle);
-      }
-    }
-    retiredBuffers_.clear();
-    hasRetiredBuffers_.store(false, std::memory_order_release);
   }
   {
     std::lock_guard lock(trimmableRenameMutex_);

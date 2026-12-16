@@ -4,12 +4,15 @@ workload: STALKER CoP Day
 title: "CoP Day query submission on Sikarugir 11.0 r1"
 type: experiment
 status: provisional
+outdated: knob-removed
 updated: 2026-12-15
 source: experiments/output/cop-query-policy-20261215-1946/{aggregate.json,segments.json,qualifications.json,00-probe.diag.json,00-probe.selection.json,selection-audit.json,phase-overlap.json,candidate-scores.json,candidate-tails.json,section-counters.json,candidate-qualifications.json,integrity.json,candidate-runs.log,conformance/complete-summary.json,archive-audit.json,measured-v2/checksums,swvp-before/conformance/x86-22-swvp.log,shipping.sha256,shipping/tla/suite.log,shipping/conformance/complete-summary.json,shipping/checked/property.out,shipping/checked/pe-proof.json,shipping/checked/native.out,shipping/checked/native-concurrent.log}, experiments/output/cop-day-s11-vulkan-nosync-20261215/results.json, experiments/output/bench-sika10-dxmt9-esync-off-20261215/results.json
 related: specs/d3d9/queries/spec.md, docs/performance/baselines/overview.md
 ---
 
 # CoP Day query submission on Sikarugir 11.0 r1
+
+> **Historical settings.** The policy overrides were removed after this comparison. Adaptive EVENT and grouped OCCLUSION are now built in. The saved measurements use the earlier binaries.
 
 The original EVENT latch plus immediate OCCLUSION hint raised the Day
 average from **42.337 to 54.513 FPS** across four matched blocks.
@@ -21,8 +24,7 @@ lowest whole-run p99 (**59.27 ms**) and fewest command buffers per Present
 **The production default is now adaptive EVENT with grouped OCCLUSION
 (`22`).** The choice favors whole-scene frame times and fewer command
 buffers per Present while retaining most of the best average. The late
-section favored immediate OCCLUSION. Set only
-`DXMT9_PE_OCCLUSION_STALL_HINT=1` to compare that alternative (`21`).
+section favored immediate OCCLUSION, identified by mode `21` in this archive.
 Each follow-up setting has one observation. The ranking remains provisional.
 
 ## What changed
@@ -42,7 +44,7 @@ reference back off.
 
 Neither setting changes query data, GPU completion checks, shader code or
 wire records. Both measured builds used explicit settings and defaulted
-to zero. The integrated build selects `22` when both variables are absent.
+to zero. The first integrated build selected `22` when both variables were absent.
 The first digit selects EVENT and the second selects OCCLUSION. These mode
 numbers are independent of the Wine version. In the original comparison
 `10` means P0 only, `01` means P1 only and `11` enables both. The reference
@@ -52,7 +54,7 @@ used the unmodified tree and remains a separate observation.
 
 ## Development candidates on Sikarugir 11.0 r1
 
-The follow-up keeps P0 and P1 available as value `1` and introduces two
+The follow-up kept P0 and P1 available as value `1` and introduced two
 independent alternatives. `DXMT9_PE_EVENT_STALL_LATCH=2` retains qualification
 but pauses early submission after 64 consecutive clean issues of the same
 object. The next pending FLUSH wakes the policy on the following END.
@@ -343,12 +345,12 @@ counters use all encoded Presents, including loading. The bridge's
 `bridge_commit_chunk` counter includes ring doorbells. Only the separate
 producer trace counts ring publications.
 
-## Reproduction
+## Archived invocation
 
-Stage matching release artifacts as in [the build guide](../../build.md).
-Use a private patched Sikarugir 11.0 r1 root and prefix with `extescape-v1`.
-With `WINE_MANIFEST`, `PREFIX` and a unique `TAG` set, this runs candidate
-`22` once on an already staged build.
+The archived candidate binaries were staged as in [the build guide](../../build.md)
+with a private patched Sikarugir 11.0 r1 root and prefix using `extescape-v1`.
+The following command records the environment used for candidate `22`.
+The PE policy variables only apply to those older binaries.
 
 ```sh
 SikarugirAppWine11=1 WINEARCH=win64 WINEESYNC=0 WINEMSYNC=0 WINEDEBUG=-all \
@@ -363,10 +365,9 @@ scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-stkcop-ben
   --skip-stage --output-suffix "$TAG" --capture-delay-sec 115 --timeout 420
 ```
 
-Choose the two PE values from the mode table. On the integrated build,
-omitting both selects `22` and setting both to `0` selects the reference
-scheduling policy. The current source includes the Present fix for every
-setting. The original crossover used the first build. Check the game-owned
+The mode table identifies the settings for each historical build.
+The original crossover used the first build. Current code retains the
+Present fix and the `22` behavior. Check the game-owned
 score with `scripts/run_python.sh scripts/perf/summarize_stkcop_fps.py` and
 the result path.
 

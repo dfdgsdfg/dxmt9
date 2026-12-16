@@ -1,11 +1,11 @@
 ---
 domain: baselines
-workload: 3DMark05 + 3DMark06 + SFIV
+workload: 3DMark05 + 3DMark06 + SFIV + STALKER CoP
 title: "Baselines — the reference captures every other experiment compares against"
 type: domain-index
 status: current
-updated: 2026-12-12
-source: docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
+updated: 2026-12-16
+source: docs/performance/baselines/baselines-command-stream-gt1-sfiv-20261216.md, docs/performance/baselines/baselines-cop-command-stream-20261216.md, docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
 related: docs/performance/baselines/overview.md; docs/performance/baselines/log.md
 ---
 
@@ -26,8 +26,17 @@ WineD3D SFIV references record `43.80` FPS at 1280x720 and `63.34` FPS at
 
 ## Reference Leaf Documents
 
+The first three leaves preserve measurements from builds with retired
+command and query switches. See the [current Metal comparison](../../research/metal-direct-translation-opportunities.md)
+for the scene breakdown and current instrumentation.
+
+- [Command stream coverage in GT1 and SFIV](baselines-command-stream-gt1-sfiv-20261216.md)
+  records the 3DMark05 score, the SFIV measurements before a read fault
+  and the use of each option across three workloads.
+- [CoP Day with five command stream options](baselines-cop-command-stream-20261216.md)
+  compares a single combined run with the saved query policy reference.
 - [CoP Day query submission on Sikarugir 11.0 r1](baselines-cop-query-submission-20261215.md)
-  covers the new adaptive EVENT and grouped OCCLUSION defaults, the late
+  covers the selection of adaptive EVENT and grouped OCCLUSION, the late
   scene trade-off and the single-run development comparisons.
 - [baselines-sfiv-wined3d.07](baselines-sfiv-wined3d.07.md) — 2026-08-29
   WineD3D SFIV 240-second overlay references: Sikarugir at 1280x720 records

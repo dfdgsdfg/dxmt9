@@ -540,8 +540,9 @@ typedef struct D9CSharedUploadRingHeader {
 
 /* Cache-line isolated (128B per Apple Silicon cache line, 256B total for
  * Metal UMA buffer offset alignment): PE writes bank-granular float constant
- * slices directly into the StorageModeShared ring and Metal 4 binds their GPU
- * virtual addresses with zero Unix copies. */
+ * slices and optional UP snapshots directly into the StorageModeShared ring.
+ * producerCursor publishes the end of the latest admitted UP snapshot.
+ * Only GPU completion advances gpuCompletedCursor. */
 typedef struct D9CSharedConstRingHeader {
   uint32_t capacity;
   uint32_t failStop;
@@ -641,7 +642,8 @@ enum {
   D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA = 24,
   D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA = 25,
   D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK = 26,
-  D9C_COMMAND_CHUNK_SECTION_COUNT = 26,
+  D9C_COMMAND_CHUNK_SECTION_UMA_UP = 27,
+  D9C_COMMAND_CHUNK_SECTION_COUNT = 27,
 };
 
 enum {
@@ -666,6 +668,14 @@ typedef struct D9CCommandChunkWireUmaConstBank {
   uint16_t regCount;
   uint16_t reserved;
 } D9CCommandChunkWireUmaConstBank;
+
+/* One transient slice in the GPU-retired constant arena. Vertices start at
+ * ringCursor, followed by indices at the next 16-byte boundary. */
+typedef struct D9CCommandChunkWireUmaUp {
+  uint64_t ringCursor;
+  uint32_t vertexBytes;
+  uint32_t indexBytes;
+} D9CCommandChunkWireUmaUp;
 
 typedef struct D9CCommandChunkWireTextureBinding {
   uint32_t slot;

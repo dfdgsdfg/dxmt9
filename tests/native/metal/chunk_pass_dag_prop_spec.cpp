@@ -340,10 +340,12 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
     return true;
   }
 
-  void closeRenderPass() override { closeRenderPassWithDiscard(0u, 0u); }
+  void closeRenderPass() override {
+    closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Final);
+  }
 
-  void closeRenderPassWithDiscard(std::uint8_t lateDiscardAspects,
-                                  std::uint8_t colorDiscardMask = 0u) override {
+  void closeRenderPassWithDiscard(std::uint8_t lateDiscardAspects, std::uint8_t colorDiscardMask,
+                                  perf::EncoderSplitReason) override {
     if (!passOpen) return;
     const std::uint8_t dsDiscard =
         static_cast<std::uint8_t>(activeHints.dsDiscardMask | lateDiscardAspects);
@@ -418,7 +420,7 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
                                  const D9CCommandChunkWireDrawHeader&,
                                  std::span<const DirectWireHandleRef>,
                                  std::span<const DirectWireBufferSnapshot>,
-                                 std::span<const std::byte>, std::span<const std::byte>) override {
+                                 const DirectUpData&) override {
     require(passOpen, "draw without open pass");
     for (unsigned slot = 0u; slot < 20u; ++slot) {
       if ((state.nonNullTextureMask & (1u << slot)) == 0u) continue;
@@ -506,6 +508,48 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
   bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override { return true; }
   bool drainCommittedPrefixFence() override { return true; }
 };
+
+void testSharedUpOrdering() {
+  for (const auto indexed : {false, true}) {
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.draw();
+    b.bindTargets(2u, 4u);
+    b.draw();
+    auto packet = drawPacket({section(D9C_COMMAND_CHUNK_SECTION_UMA_UP,
+                                      D9CCommandChunkWireUmaUp{256, 60, indexed ? 6u : 0u})});
+    D9CCommandChunkWireDrawHeader header;
+    std::memcpy(&header, packet.data(), sizeof(header));
+    header.stride = 20u;
+    header.numVertices = 3u;
+    header.indexFormat = indexed ? 101u : 0u;
+    std::memcpy(packet.data(), &header, sizeof(header));
+    b.add(indexed ? D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP
+                  : D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
+          std::move(packet));
+    b.draw();
+    b.bindTargets(0u, 4u);
+    b.draw();
+    b.seal();
+    TbdrOracleOps ops;
+    DirectEncodeState st;
+    ChunkPassDag dag;
+    const auto owner = [&](core::Handle h) { return ops.resolveOwningTextureId(h); };
+    require(dag.build(
+                {b.chunk.slab.data(), b.chunk.slab.size()}, b.chunk.handles, b.chunk.recordCount,
+                st, true, false, 0u, false, owner, owner,
+                [](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
+                    const D9CViewport& vp, const D9CRect& sc, bool se) {
+                  return ops.resolveAttachmentClearFacts(rts, ds, flags, vp, sc, se);
+                }),
+            "shared UP DAG builds");
+    const auto events = dag.events();
+    require(events.size() == 3 && !events[0].hasSharedUp && events[1].hasSharedUp &&
+                !events[2].hasSharedUp,
+            "only the middle pass is excluded from reordering through its last draw");
+  }
+}
 
 void testCrossPassColorAndDsElision() {
   DirectEncodeChunkOptions opts;
@@ -825,6 +869,7 @@ void testSrgbWriteEnablePassSplit() {
 }  // namespace
 
 int main() {
+  testSharedUpOrdering();
   testCrossPassColorAndDsElision();
   testInterveningSampleBlocksColorElisionOnly();
   testUnusedStencilPruningAndInPassMerge();

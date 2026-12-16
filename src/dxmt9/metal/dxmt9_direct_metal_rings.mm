@@ -38,6 +38,28 @@ bool MetalDirectBackendOps::reserveUpTransient(std::size_t bytes, std::size_t al
   return reserveConstBump(bytes, align, alignedBytes, outBuffer, outOffset, outContents);
 }
 
+bool MetalDirectBackendOps::resolveSharedUp(const D9CCommandChunkWireUmaUp& slice,
+                                            DirectUpData& data) const {
+  if (!umaConstRingHeader_ || !umaConstRingCpuData_ || !umaConstRingBuffer_.handle ||
+      umaConstRingGpuDataAddr_ < sizeof(D9CSharedConstRingHeader) ||
+      umaConstRingGpuDataAddr_ > UINT64_MAX - umaConstRingCapacity_ ||
+      __atomic_load_n(&umaConstRingHeader_->failStop, __ATOMIC_ACQUIRE) != 0u)
+    return false;
+  const auto layout = d3d9::umaUpLayout(slice.vertexBytes, slice.indexBytes);
+  const auto published = __atomic_load_n(&umaConstRingHeader_->producerCursor, __ATOMIC_ACQUIRE);
+  const auto completed =
+      __atomic_load_n(&umaConstRingHeader_->gpuCompletedCursor, __ATOMIC_ACQUIRE);
+  if (!layout.live(slice.ringCursor, umaConstRingCapacity_, completed, published)) return false;
+  const auto offset = static_cast<std::uint32_t>(slice.ringCursor & (umaConstRingCapacity_ - 1u));
+  const auto* vertex = umaConstRingCpuData_ + offset;
+  data.vertex = {vertex, slice.vertexBytes};
+  if (slice.indexBytes) data.index = {vertex + layout.indexOffset, slice.indexBytes};
+  data.sharedEnd = slice.ringCursor + layout.span;
+  data.vertexOffset = offset;
+  data.indexOffset = offset + layout.indexOffset;
+  return true;
+}
+
 void MetalDirectBackendOps::recomputeRingSafeEnd(SharedBumpRingState& ring) noexcept {
   if (!ring.contents) {
     ring.safeEnd = 0u;
@@ -129,6 +151,7 @@ void MetalDirectBackendOps::syncSharedConstRingBinding() noexcept {
   umaConstRingHeader_ = binding.header;
   umaConstRingCpuData_ = binding.cpuData;
   umaConstRingGpuDataAddr_ = binding.gpuDataAddr;
+  umaConstRingBuffer_ = metal_base::MtlBufferRef{binding.metalBufferHandle};
   umaConstRingCapacity_ = binding.capacity;
   umaConstRingMemOwner_ = std::move(binding.memoryOwner);
   umaConstRingBufOwner_ = std::move(binding.metalBufferOwner);

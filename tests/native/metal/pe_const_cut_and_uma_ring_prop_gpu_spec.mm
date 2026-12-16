@@ -262,23 +262,27 @@ void testConstShadowPartialRangeDifferentialProperty() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. EVENT window and latch thresholds on identical issue histories.
+// 3. Adaptive EVENT qualification, dormancy and epoch reset.
 // ---------------------------------------------------------------------------
 void testEventStallTrackerHysteresis() {
-  PeQueryStallTracker window(PeQueryStallPolicy::EventWindow);
-  PeQueryStallTracker latch(PeQueryStallPolicy::EventLatch);
+  PeQueryStallTracker adaptive(PeQueryStallPolicy::EventAdaptive);
   for (unsigned issue = 0; issue < 16; ++issue) {
-    require(!window.onEnd(false) && !latch.onEnd(false), "16 prior stalls are required");
+    require(!adaptive.onEnd(false), "16 prior stalls are required");
     for (unsigned poll = 0; poll < 3; ++poll) {
-      window.notePending(true, true);
-      latch.notePending(true, true);
+      adaptive.notePending(true, true);
     }
   }
-  for (unsigned clean = 0; clean < 40; ++clean) {
-    require(window.onEnd(false) == (clean <= 16), "window must expire after 17 clean issues");
-    require(latch.onEnd(false), "latch must survive a full clean window");
+  for (unsigned awake = 0; awake < 64; ++awake) {
+    require(adaptive.onEnd(false), "adaptive policy remains awake while a stall is recent");
+    adaptive.notePending(false, true);
   }
-  require(!window.onEnd(true) && !latch.onEnd(true), "new epoch must clear EVENT history");
+  for (unsigned dormant = 0; dormant < 64; ++dormant) {
+    require(!adaptive.onEnd(false), "adaptive policy sleeps after a clean 64-issue window");
+    adaptive.notePending(true, false);
+  }
+  adaptive.notePending(true, true);
+  require(adaptive.onEnd(false), "a new stall wakes a qualified policy");
+  require(!adaptive.onEnd(true), "new epoch must clear EVENT history");
 }
 
 // ---------------------------------------------------------------------------

@@ -38,7 +38,7 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
 - **R-BACK-45.3 (Direct single-pass shared-ring execution)**
   On the DirectWireEncode lane, flat POD command records written by PE flow
   directly through the persistent shared-memory rings (`SharedCommandRing`,
-  `SharedUploadRing`, `SharedQueryTable`) into the dedicated Encode thread
+  `SharedUploadRing`, `SharedConstRing` and `SharedQueryTable`) into the Encode thread
   (`R-BACK-2.1`) without intermediate replay workers, staging SoA copies, or
   whole-chunk slab copies.
 
@@ -91,7 +91,8 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
      space (`consumerSeq` / `head`) reclaims immediately after the Encode
      thread copies and decodes a packet into Metal 4 commands
      (`DirectMetalEncoder`), without waiting for GPU completion.
-  2. **GPU waterline reclamation:** `SharedUploadRing` UMA slices, dynamic
+  2. **GPU waterline reclamation:** GPU-read `SharedUploadRing` slices,
+     `SharedConstRing` banks and UP snapshots, dynamic
      rename slabs, deferred `OP_RELEASE_OBJECT` resources, `MTL4CommandAllocator`
      slots, and deferred `MTLResidencySet` removals remain live until
      `completedSeqId >= lastUsedSeqId` advances on the tail Metal 4 command
@@ -167,7 +168,7 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
 
 ## 4. Shared-Ring Transport, Memory Layout, Doorbell, and TOCTOU Contracts
 
-- **R-BACK-45.15 (Three-ring lock-free shared memory layout and WoW64 low-4GB budget)**
+- **R-BACK-45.15 (Shared memory layout and WoW64 low-4GB budget)**
   PE↔unix hot-path communication must partition shared memory into bounded,
   WoW64-safe low-4GB regions (`Low4GBBackingBudget` in
   `include/dxmt9/core_low4gb_backing.hpp`, aligned to `max(4 KiB, vm_page_size)`
@@ -176,7 +177,7 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
   1. **Control Progress Region (`D9CSharedQueueProgress`):** Exposes
      `completedSeqId`, `encodedOrdinal`, `lastAdmittedOrdinal`, `deviceEpoch`,
      `failStopOrLost`, and shared-region descriptors (`sharedFlags` advertising
-     `QUERY_TABLE`, `UPLOAD_RING`, and `COMMAND_RING`).
+     `QUERY_TABLE`, `UPLOAD_RING`, `COMMAND_RING` and `CONST_RING`).
   2. **`SharedCommandRing` (`D9CSharedCommandRingHeader` + `D9CSharedCommandSlotMeta`):**
      Lock-free SPSC command ring (`D9C_SHARED_COMMAND_RING_SLOTS`, 128B
      cache-line split across immutable header, producer `producerSeq` /
@@ -184,21 +185,26 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
      GPU completion `completedPresentOrdinal` / `completedProducerSeq`).
      Carries flat POD command payloads and handle tables; slots reclaim
      immediately on copy-once decode (`consumerSeq`).
-  3. **`SharedUploadRing` (`D9CSharedUploadRingHeader`):** Zero-copy
-     GPU-visible `MTLStorageModeShared` UMA ring (`R-BACK-48.2`–`48.3`) for
-     `Draw*UP` geometry, dynamic/managed updates, large constants, and texture
-     subresource uploads, reclaimed strictly by GPU `completedSeqId`. Payloads
-     exceeding ring capacity spill via bounded fallback or synchronous transfer.
+  3. **`SharedUploadRing` (`D9CSharedUploadRingHeader`):** Dynamic/managed
+     updates and texture subresources. A staged CPU copy may retire after
+     consumption in FIFO order. Direct GPU reads must defer reclamation
+     through the completion tracker. Oversized transfers retain bounded
+     fallback.
   4. **`SharedQueryTable` (`D9CSharedQuerySlot`):** Fixed-slot shared table
      (`activeToken`, `readyGen`, `endSeqId`, `resultValue`, `epoch`, `failed`)
      enabling lock-free PE `Query->GetData()` polling against `completedSeqId`
      and `readyGen` without `wine_unix_call` crossings.
+  5. **`SharedConstRing` (`D9CSharedConstRingHeader`):** GPU-visible float
+     banks and admitted UP snapshots share one monotonic allocator. Each
+     allocation must start on a 256-byte boundary and fit contiguously.
+     Reclaim only through the completed GPU cursor, respecting live banks.
+     Command-slot consumption alone must never release these bytes.
 
 - **R-BACK-45.16 (SPSC entry serialization, monotonic cursors, and ARM64-safe memory ordering)**
   PE state-shadow and dirty-delta filtering
   (`src/d3d9/pe/d3d9_pe_state_shadow.hpp`,
   `src/d3d9/pe/d3d9_pe_const_shadow.hpp`) remain the upstream producer front
-  end. Across all three shared rings:
+  end. Across all shared regions:
   1. **Strict SPSC discipline:** The shared rings are lock-free SPSC channels
      between one PE producer and one unix Encode consumer. When an application
      enables `D3DCREATE_MULTITHREADED`, PE must serialize concurrent caller
@@ -243,6 +249,25 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
      `D9CSharedQueueProgress::failStopOrLost = 1`, and wake all blocked waiters
      without executing invalid Metal commands.
 
+- **R-BACK-45.19 (Ordered indexed reuse)** Only consecutive ordinary indexed
+  triangle lists in a single ordered chunk with the mid-chunk policy off may
+  reuse a valid native stage-in and index binding. The current draw must have
+  no sections, handles or negative base. Require a clean consumed state and
+  an open, hazard-free pass with no clear, query scope or pending overrides.
+  Check the current index range and use the current start and base. A decline
+  takes the full path. An encoding failure terminates the chunk. For an
+  indexed triangle fan, read from the captured logical CPU range. The
+  physical Metal subrange offset must be applied exactly once.
+
+- **R-BACK-45.20 (Shared UP snapshots)** V2 section 27 must contain a single
+  16-byte `D9CCommandChunkWireUmaUp` with a logical cursor and exact vertex
+  and index byte counts, exclusively on UP draws without inline geometry.
+  Validate the draw dimensions and overflow, align the index region to 16
+  bytes and the allocation to 256 bytes, and check the published, unretired
+  interval against the actual arena before binding. Reject invalid ranges.
+  Exclude passes with shared UP from reordering. A successful use must
+  participate in GPU retirement even if the draw reads no float banks.
+
 ---
 
 ## 5. Hot-Path Observer Discipline and Verification Gates
@@ -252,7 +277,9 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
   must comply with the Observer Boundary contract: no per-draw `os_signpost`
   entry, no per-field `perf::enabled()` polling, and no diagnostic struct
   construction on the disabled path. Any runtime enable flag must be cached once
-  per batch/ring-drain entry (or compiled out).
+  per batch/ring-drain entry (or compiled out). When enabled, accumulate draw
+  totals locally and publish them at the encode boundary, including failure,
+  and before taking a Present snapshot.
 
 - **R-BACK-45.14 (Evidence-first promotion ladder)** Qualification of
   DirectWireEncode over the Shared-Ring Flat Opcode Stream requires all five
@@ -262,7 +289,7 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
      `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`,
      `SharedQueryTable.tla`, `DirectRingPayloadAndUploadCommit.tla`,
      `ChunkSharedHandlesAndRingCacheLine.tla`, `DirectWireEncodeLifecycle.tla`,
-     and `DirectWireStateRefinement.tla` (`R-VERIF-2.26`).
+     `DirectWireStateRefinement.tla` and `CommandStreamRefinement.tla` (`R-VERIF-2.26`).
   2. Shared pure C++ transition predicates bound to native truth-table,
      fake-backend, wraparound, and concurrent TOCTOU-mutation / fuzz tests
      covering `A -> B -> A` state generations, encoder re-emission, pending-clear

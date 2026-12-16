@@ -12,6 +12,12 @@ test('dxmt9-direct-wire-metal-oracle-spec', direct_wire_metal_oracle_spec,
   is_parallel: false, timeout: 60,
   suite: ['metal', 'gpu'],)
 
+test('dxmt9-command-stream-metal-oracle-spec', direct_wire_metal_oracle_spec,
+  args: ['--command-stream'],
+  env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
+  is_parallel: false, timeout: 60,
+  suite: ['metal', 'gpu'])
+
 pass_lowering_differential_oracle_spec = executable(
   'dxmt9-pass-lowering-differential-oracle-spec', 'pass_lowering_differential_oracle_gpu_spec.mm',
   include_directories: dxmt9_inc,
@@ -48,6 +54,13 @@ dxmt9_direct_wire_cpu_test_dep = declare_dependency(
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
   dependencies: [dxmt9_util_dep, dxmt9_trace_dep],
 )
+
+command_stream_prop_spec = executable(
+  'dxmt9-command-stream-prop-spec', 'command_stream_prop_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: [dxmt9_util_dep, dxmt9_direct_wire_cpu_test_dep],
+)
+test('dxmt9-command-stream-prop-spec', command_stream_prop_spec, suite: ['metal', 'cpu'])
 
 direct_wire_encode_spec = executable(
   'dxmt9-direct-wire-encode-spec', 'direct_wire_encode_spec.cpp',

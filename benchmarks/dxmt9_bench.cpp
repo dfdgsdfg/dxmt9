@@ -106,7 +106,7 @@ public:
                                  const D9CCommandChunkWireDrawHeader&,
                                  std::span<const DirectWireHandleRef>,
                                  std::span<const DirectWireBufferSnapshot>,
-                                 std::span<const std::byte>, std::span<const std::byte>) override {
+                                 const dxmt9::direct_wire::DirectUpData&) override {
     state.stateDirty = state.encoderDirty = DirectDirtyMask::None;
     state.dirtyStreamMask = 0;
     state.dirtyTextureMask = state.dirtySamplerMask = 0;

@@ -65,17 +65,6 @@ std::uint64_t processMemoryPresentInterval() {
   return value;
 }
 
-std::uint64_t triangleEstimate(std::uint32_t primitiveType, std::uint32_t primitiveCount) {
-  switch (primitiveType) {
-    case 0:  // PointList
-    case 1:  // LineList
-    case 2:  // LineStrip
-      return 0;
-    default:
-      return primitiveCount;
-  }
-}
-
 std::atomic<std::uint64_t>& pipelineHitCounter(Counters& c, PipelineKind kind) {
   switch (kind) {
     case PipelineKind::Draw:
@@ -143,6 +132,12 @@ std::atomic<std::uint64_t>& splitReasonCounter(Counters& c, EncoderSplitReason r
       return c.renderSplitTileMidPassIneligible;
     case EncoderSplitReason::OrderedControl:
       return c.renderSplitOrderedControl;
+    case EncoderSplitReason::Query:
+      return c.renderSplitQuery;
+    case EncoderSplitReason::Upload:
+      return c.renderSplitUpload;
+    case EncoderSplitReason::Island:
+      return c.renderSplitIsland;
   }
   return c.renderSplitFinal;
 }
@@ -585,21 +580,24 @@ void countRenderPassEnd(EncoderSplitReason reason) {
   add(splitReasonCounter(counters(), reason));
 }
 
-void countDrawCall(std::uint32_t primitiveType, std::uint32_t primitiveCount,
-                   std::uint64_t vertexCount, bool indexed, bool expandedIndexed,
-                   std::size_t userVertexBytes, std::size_t userIndexBytes) {
-  add(counters().drawCalls);
-  if (indexed) {
-    add(counters().drawIndexedCalls);
-  }
-  if (expandedIndexed) {
-    add(counters().drawExpandedIndexedCalls);
-  }
-  add(counters().drawPrimitiveCount, primitiveCount);
-  add(counters().drawTriangleEstimate, triangleEstimate(primitiveType, primitiveCount));
-  add(counters().drawVertexCount, vertexCount);
-  add(counters().drawUpVertexBytes, static_cast<std::uint64_t>(userVertexBytes));
-  add(counters().drawUpIndexBytes, static_cast<std::uint64_t>(userIndexBytes));
+void publishDrawCounters(DrawCounters& delta) {
+  if (delta.calls == 0u && delta.repeatCandidates == 0u) return;
+  auto& c = counters();
+  add(c.drawCalls, delta.calls);
+  if (delta.indexed) add(c.drawIndexedCalls, delta.indexed);
+  if (delta.expanded) add(c.drawExpandedIndexedCalls, delta.expanded);
+  if (delta.primitives) add(c.drawPrimitiveCount, delta.primitives);
+  if (delta.triangles) add(c.drawTriangleEstimate, delta.triangles);
+  if (delta.vertices) add(c.drawVertexCount, delta.vertices);
+  if (delta.upVertexBytes) add(c.drawUpVertexBytes, delta.upVertexBytes);
+  if (delta.upIndexBytes) add(c.drawUpIndexBytes, delta.upIndexBytes);
+  if (delta.repeatCandidates) add(c.drawRepeatCandidates, delta.repeatCandidates);
+  if (delta.repeatNoStageIn) add(c.drawRepeatNoStageIn, delta.repeatNoStageIn);
+  if (delta.repeatOverrides) add(c.drawRepeatOverrides, delta.repeatOverrides);
+  if (delta.repeated) add(c.drawRepeatedIndexed, delta.repeated);
+  if (delta.sharedUpCalls) add(c.drawSharedUpCalls, delta.sharedUpCalls);
+  if (delta.sharedUpBytes) add(c.drawSharedUpBytes, delta.sharedUpBytes);
+  delta = {};
 }
 
 void countGpuCommandBufferTime(std::uint64_t nanoseconds) {
@@ -778,8 +776,21 @@ void countUmaRingBufZeroCopyHit() {
   add(counters().umaRingBufZeroCopyHits);
 }
 
-void countUmaRingBufCopyFallback() {
-  add(counters().umaRingBufCopyFallbacks);
+void countUmaRingBufCopyFallback(std::uint64_t bytes, bool discard, bool unavailable) {
+  auto& c = counters();
+  add(c.umaRingBufCopyFallbacks);
+  add(c.umaRingBufCopyBytes, bytes);
+  if (unavailable)
+    add(c.umaRingBufUnavailableBytes, bytes);
+  else if (discard)
+    add(c.umaRingBufDiscardCopyBytes, bytes);
+  else
+    add(c.umaRingBufAppendCopyBytes, bytes);
+}
+
+void countDirectRing(std::uint64_t bytes, bool adaptive) {
+  add(counters().directRingAllocatedBytes, bytes);
+  if (adaptive) add(counters().directRingAdaptive);
 }
 
 void countUmaRingTexUpload(std::uint64_t bytes, bool zeroCopy) {
@@ -959,6 +970,8 @@ void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta)
   if (delta == 0u) return;
   auto& c = counters();
   switch (bucket) {
+    case SubpassFusionDiagBucket::None:
+      return;
     case SubpassFusionDiagBucket::FusedSubpasses:
       add(c.subpassFusionFusedSubpasses, delta);
       break;
@@ -973,6 +986,39 @@ void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta)
       break;
     case SubpassFusionDiagBucket::ChunkSkipInStreamUpload:
       add(c.subpassFusionChunkSkipInStreamUpload, delta);
+      break;
+    case SubpassFusionDiagBucket::PairBlockedChunk:
+      add(c.subpassFusionPairBlockedChunk, delta);
+      break;
+    case SubpassFusionDiagBucket::PairBlockedQuery:
+      add(c.subpassFusionPairBlockedQuery, delta);
+      break;
+    case SubpassFusionDiagBucket::PairBlockedSharedUp:
+      add(c.subpassFusionPairBlockedSharedUp, delta);
+      break;
+    case SubpassFusionDiagBucket::PairBlockedSegment:
+      add(c.subpassFusionPairBlockedSegment, delta);
+      break;
+    case SubpassFusionDiagBucket::PairBlockedUpload:
+      add(c.subpassFusionPairBlockedUpload, delta);
+      break;
+    case SubpassFusionDiagBucket::PairReady:
+      add(c.subpassFusionPairReady, delta);
+      break;
+    case SubpassFusionDiagBucket::PendingClearIslands:
+      add(c.subpassFusionPendingClearIslands, delta);
+      break;
+    case SubpassFusionDiagBucket::DryRunFailedIslands:
+      add(c.subpassFusionDryRunFailedIslands, delta);
+      break;
+    case SubpassFusionDiagBucket::DryRunRecords:
+      add(c.subpassFusionDryRunRecords, delta);
+      break;
+    case SubpassFusionDiagBucket::AttemptedPairs:
+      add(c.subpassFusionAttemptedPairs, delta);
+      break;
+    case SubpassFusionDiagBucket::AcceptedPairs:
+      add(c.subpassFusionAcceptedPairs, delta);
       break;
     case SubpassFusionDiagBucket::RejectSizeMismatch:
       add(c.subpassFusionRejectSizeMismatch, delta);
@@ -1181,6 +1227,12 @@ std::array<std::uint64_t, 2> readUniformUploadBytes() noexcept {
   const auto& c = counters();
   return {c.uniformVsConstsBytes.load(std::memory_order_relaxed),
           c.uniformPsConstsBytes.load(std::memory_order_relaxed)};
+}
+
+std::array<std::uint64_t, 6> readCommandStreamStats() noexcept {
+  const auto& c = counters();
+  return {load(c.drawCalls),         load(c.drawIndexedCalls),  load(c.drawRepeatedIndexed),
+          load(c.drawSharedUpCalls), load(c.drawSharedUpBytes), load(c.directRingAdaptive)};
 }
 
 std::array<std::uint64_t, 3> readRenderPassAndGpuStats() noexcept {

@@ -16,6 +16,7 @@
 //     the vtable equality check and fall back to out-of-line `D3D9PeValidate*`.
 
 #include "d3d9_pe_wire_types.hpp"
+#include "d3d9_pe_shader_const_meta.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9/device_c.h"
 
@@ -28,11 +29,9 @@ struct IDirect3DDevice9;
 namespace dxmt9::d3d9::pe {
 
 struct PeHotChildHeader {
-  static constexpr std::uint8_t kFlagIndexedFloat = 1u << 0u;
   static constexpr std::uint8_t kFlagAutogenMip = 1u << 1u;
 
   std::atomic<std::uint32_t> refs{1u};
-  std::uint16_t maxConstF = 0u;
   std::uint8_t flags = 0u;
   std::uint8_t kind = 0u;
   IDirect3DDevice9* ownerDevice = nullptr;
@@ -41,7 +40,6 @@ struct PeHotChildHeader {
   std::uint32_t addRef() noexcept { return refs.fetch_add(1u, std::memory_order_relaxed) + 1u; }
   std::uint32_t decRef() noexcept { return refs.fetch_sub(1u, std::memory_order_acq_rel) - 1u; }
 
-  constexpr bool indexedFloat() const noexcept { return (flags & kFlagIndexedFloat) != 0u; }
   constexpr bool autogenMip() const noexcept { return (flags & kFlagAutogenMip) != 0u; }
 
   template <std::uint32_t Kind>
@@ -51,6 +49,12 @@ struct PeHotChildHeader {
     return out;
   }
 };
+
+// Only the two validated shader vtables carry the extended prefix.
+struct PeHotShaderHeader final : PeHotChildHeader {
+  PeShaderConstMeta constMeta{};
+};
+static_assert(alignof(PeHotShaderHeader) == alignof(PeHotChildHeader));
 
 inline constexpr std::ptrdiff_t kPeHotChildHeaderOffset = static_cast<std::ptrdiff_t>(
     (sizeof(void*) < alignof(PeHotChildHeader)) ? alignof(PeHotChildHeader) : sizeof(void*));

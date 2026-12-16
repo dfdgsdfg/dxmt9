@@ -18,6 +18,7 @@
 #include "shader/dxmt9_vertex_descriptor.hpp"
 #include "tracing/dxmt9_trace_gpu.hpp"
 #include "config/config.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -111,6 +112,7 @@ public:
     cbHazardTracker_.setFencePoolEnabled(true);
   }
   ~MetalDirectBackendOps() override;
+  void publishDrawCounters() { perf::publishDrawCounters(drawCounters_); }
   void beginChunk(std::uint64_t seq, bool counters,
                   PassLoweringMode passLoweringMode = PassLoweringMode::Tbdr);
   void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
@@ -137,8 +139,8 @@ public:
                                ActivePassWriteTextures& writesOut, const PassDagHints& hints,
                                bool& outStencilAttached, bool* outDepthAttached = nullptr) override;
   void closeRenderPass() override;
-  void closeRenderPassWithDiscard(std::uint8_t discardAspects,
-                                  std::uint8_t colorDiscardMask = 0u) override;
+  void closeRenderPassWithDiscard(std::uint8_t discardAspects, std::uint8_t colorDiscardMask,
+                                  perf::EncoderSplitReason reason) override;
   bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
                           std::span<const D9CRect> clearRects,
                           const std::array<core::Handle, 4>& rts, core::Handle ds,
@@ -167,12 +169,14 @@ public:
   void applyInStreamBufferOverrides(std::span<const DirectBufferUploadOverride> overrides,
                                     DirectEncodeState& state) override;
   bool encodeUmaTextureUploads(const DirectInStreamUpload& upload) override;
+  bool resolveSharedUp(const D9CCommandChunkWireUmaUp& slice, DirectUpData& data) const override;
+  IndexedRepeatResult tryRepeatIndexed(const DirectEncodeState& state,
+                                       const D9CCommandChunkWireDrawHeader& draw) override;
   bool flushDirtyBindingsAndDraw(DirectEncodeState& state, std::uint32_t recordType,
                                  const D9CCommandChunkWireDrawHeader& drawHeader,
                                  std::span<const DirectWireHandleRef> resolvedHandles,
                                  std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-                                 std::span<const std::byte> upVertexBytes,
-                                 std::span<const std::byte> upIndexBytes) override;
+                                 const DirectUpData& upData) override;
   bool emitSurfaceOp(std::uint32_t recordType, std::span<const std::byte> payload,
                      std::span<const DirectWireHandleRef> resolvedHandles) override;
   bool emitQueryIssue(std::span<const std::byte> payload,
@@ -324,6 +328,7 @@ private:
   D9CSharedConstRingHeader* umaConstRingHeader_ = nullptr;
   const std::byte* umaConstRingCpuData_ = nullptr;
   std::uint64_t umaConstRingGpuDataAddr_ = 0u;
+  metal_base::MtlBufferRef umaConstRingBuffer_{};
   std::uint32_t umaConstRingCapacity_ = 0u;
   std::uint64_t umaConstRingEpoch_ = 0u;
   std::uint64_t umaConstRingHighWater_ = 0u;
@@ -696,6 +701,7 @@ private:
   core::SwapDesc stagedPresentPayload_{};
   bool failed_ = false;
   bool countersEnabled_ = false;
+  perf::DrawCounters drawCounters_{};
   PassLoweringMode passLoweringMode_ = PassLoweringMode::Tbdr;
 
   // Lock-free 64-slot pooled CB completion payloads: eliminates per-CB

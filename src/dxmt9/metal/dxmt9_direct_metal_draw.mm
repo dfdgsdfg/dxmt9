@@ -35,6 +35,10 @@ __attribute__((visibility("default"))) std::array<std::uint64_t, 3>
 directWireRenderPassAndGpuStatsForTest() noexcept {
   return perf::readRenderPassAndGpuStats();
 }
+__attribute__((visibility("default"))) std::array<std::uint64_t, 6>
+directWireCommandStreamStatsForTest() noexcept {
+  return perf::readCommandStreamStats();
+}
 __attribute__((visibility("default"))) bool directWireVerifyDirectPsoKeyParityForTest() noexcept {
   using namespace dxmt9::core;
   using namespace dxmt9::pipeline;
@@ -630,11 +634,57 @@ using draw_detail::setFloatMaskPrefix;
 using draw_detail::vertexCount;
 using draw_detail::vertexKey;
 
+IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
+    const DirectEncodeState& s, const D9CCommandChunkWireDrawHeader& draw) {
+  // The previous draw fully resolved the current pass and chunk snapshots.
+  // Unused streams and an unused fixed-function PS may remain dirty. Neither
+  // can become visible without a sparse delta or an intervening command.
+  if (countersEnabled_) ++drawCounters_.repeatCandidates;
+  const auto dirty = effectiveDrawDirtyMask(s.stateDirty, s.encoderDirty);
+  constexpr auto allowed = DirectDirtyMask::Streams | DirectDirtyMask::FfpPs;
+  if (failed_ || !renderPassOpen_ || !activeMetal4RenderEncoder_ || !cachedStageInValid_ ||
+      !cachedStageInUse_ || !cachedStageInIndexed_ || cachedStageInUp_ ||
+      cachedStageInBaseVertexNeg_ || !hasBoundVolatile_ || !cachedStreamFreqValid_ ||
+      !cachedIbViewValid_ || !s.indexBuffer || cachedIbHandle_ != s.indexBuffer ||
+      !cachedIbBuffer_.handle || !cachedIbGpuAddr_ || !inStreamBufferOverrides_.empty() ||
+      deferredOcclusionScope_ || activePassVisibilityCounting_ || tableTexInvalidated_ ||
+      tableBufInvalidated_ || bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
+      (s.dirtyStreamMask & cachedConsumedStreams_) || (dirty & allowed) != dirty) {
+    if (countersEnabled_) {
+      if (!cachedStageInValid_ || !cachedStageInUse_)
+        ++drawCounters_.repeatNoStageIn;
+      else if (!inStreamBufferOverrides_.empty())
+        ++drawCounters_.repeatOverrides;
+    }
+    return IndexedRepeatResult::Declined;
+  }
+  const bool wide = cachedIbType_ == IndexType::UInt32;
+  if (!indexedTrianglesFit(draw.primitiveCount, draw.startIndex, cachedIbSize_, wide) ||
+      cachedIbOffset_ > UINT64_MAX - cachedIbSize_ ||
+      cachedIbGpuAddr_ > UINT64_MAX - (cachedIbOffset_ + cachedIbSize_)) {
+    (void)logDirectWireFailure(activeSeqId_);
+    return IndexedRepeatResult::Failed;
+  }
+  const u64 count = u64(draw.primitiveCount) * 3u;
+  const u64 start = cachedIbOffset_ + u64(draw.startIndex) * (wide ? 4u : 2u);
+  DirectRenderEncoder encoder(activeMetal4RenderEncoder_.get(), nullptr, nullptr, nullptr, nullptr);
+  encoder.drawIndexedPrimitives(metal_base::PrimitiveType::Triangle,
+                                convert::toIndexType(cachedIbType_), count, cachedIbBuffer_, start,
+                                cachedInstances_, draw.baseVertex, 0u, cachedIbGpuAddr_,
+                                cachedIbOffset_ + cachedIbSize_);
+  if (countersEnabled_) {
+    ++drawCounters_.repeated;
+    drawCounters_.record(draw.primitiveType, draw.primitiveCount, count, true, false, 0u, 0u);
+  }
+  return IndexedRepeatResult::Encoded;
+}
+
 bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     DirectEncodeState& s, u32 recordType, const D9CCommandChunkWireDrawHeader& draw,
     std::span<const DirectWireHandleRef> resolvedHandles,
-    std::span<const DirectWireBufferSnapshot> snapshots, std::span<const std::byte> upVertexBytes,
-    std::span<const std::byte> upIndexBytes) {
+    std::span<const DirectWireBufferSnapshot> snapshots, const DirectUpData& upData) {
+  const auto upVertexBytes = upData.vertex;
+  const auto upIndexBytes = upData.index;
   (void)resolvedHandles;
   if (failed_ || !renderPassOpen_ || !activeMetal4RenderEncoder_) {
     return logDirectWireFailure(activeSeqId_);
@@ -2362,21 +2412,29 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
   }
   const u32 consumedStreams = cachedConsumedStreams_;
+  auto bindUp = [&](std::span<const std::byte> bytes, u32 offset, BufferView& out) {
+    if (upData.sharedEnd) {
+      constexpr u64 header = sizeof(D9CSharedConstRingHeader);
+      out = {umaConstRingBuffer_, header + offset, bytes.size(), umaConstRingGpuDataAddr_ - header,
+             bytes.data()};
+      return true;
+    }
+    metal_base::MtlBufferRef buffer{};
+    u64 transientOffset = 0;
+    std::byte* ptr = nullptr;
+    if (!reserveUpTransient(bytes.size(), 16, buffer, transientOffset, ptr)) return false;
+    std::memcpy(ptr, bytes.data(), bytes.size());
+    const auto address = buffer.handle == constRing_.buffer.handle ? constRing_.gpuAddress : 0u;
+    out = {buffer, transientOffset, bytes.size(), address, ptr};
+    return true;
+  };
   BufferView vertex;
   if (up) {
     if (upVertexBytes.empty() || !draw.stride ||
         (!indexed && count > upVertexBytes.size() / draw.stride))
       return logDirectWireFailure(activeSeqId_);
-    metal_base::MtlBufferRef upBuf{};
-    u64 upOff = 0;
-    std::byte* upPtr = nullptr;
-    if (!reserveUpTransient(upVertexBytes.size(), 16, upBuf, upOff, upPtr))
+    if (!bindUp(upVertexBytes, upData.vertexOffset, vertex))
       return logDirectWireFailure(activeSeqId_);
-    std::memcpy(upPtr, upVertexBytes.data(), upVertexBytes.size());
-    const u64 upGpuAddr = (upBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
-                              ? constRing_.gpuAddress
-                              : 0u;
-    vertex = {upBuf, upOff, upVertexBytes.size(), upGpuAddr, upPtr};
     const auto upAction =
         bindingShadow_.decideStreamBind(0u, vertex.buffer.handle, vertex.offset, stride);
     if (upAction != BufferBindAction::Skip) {
@@ -2476,17 +2534,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (up) {
       type = draw.indexFormat == 102 ? IndexType::UInt32 : IndexType::UInt16;
       if (upIndexBytes.empty()) return logDirectWireFailure(activeSeqId_);
-      metal_base::MtlBufferRef upIbBuf{};
-      u64 upIbOff = 0;
-      std::byte* upIbPtr = nullptr;
-      if (!reserveUpTransient(upIndexBytes.size(), 16, upIbBuf, upIbOff, upIbPtr))
+      if (!bindUp(upIndexBytes, upData.indexOffset, indices))
         return logDirectWireFailure(activeSeqId_);
-      std::memcpy(upIbPtr, upIndexBytes.data(), upIndexBytes.size());
-      const u64 upIbGpuAddr =
-          (upIbBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
-              ? constRing_.gpuAddress
-              : 0u;
-      indices = {upIbBuf, upIbOff, upIndexBytes.size(), upIbGpuAddr, upIbPtr, 0u};
     } else {
       if (!s.indexBuffer) return logDirectWireFailure(activeSeqId_);
       bool ibHasSliceOverride = false;
@@ -2629,11 +2678,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         if (indexed) {
           const auto width = type == IndexType::UInt32 ? 4u : 2u;
           value = 0;
-          const bool contentsPreOffset = up || indices.sliceBaseDstOffset != 0u;
-          std::memcpy(&value,
-                      indices.contents + (contentsPreOffset ? 0 : indices.offset) +
-                          (effectiveStartIndex + i) * width,
-                      width);
+          // contents is already the logical CPU view; offset is GPU binding state.
+          std::memcpy(&value, indices.contents + (effectiveStartIndex + i) * width, width);
         }
         return value;
       };
@@ -2666,9 +2712,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     encoder.drawPrimitives(convert::toPrimitiveType(topology), hwVertexStart,
                            static_cast<u32>(count), instances);
   }
+  if (upData.sharedEnd) {
+    activeCbMaxUmaConstCursor_ = std::max(activeCbMaxUmaConstCursor_, upData.sharedEnd);
+    if (countersEnabled_) {
+      ++drawCounters_.sharedUpCalls;
+      drawCounters_.sharedUpBytes += upVertexBytes.size() + upIndexBytes.size();
+    }
+  }
   if (countersEnabled_)
-    perf::countDrawCall(draw.primitiveType, draw.primitiveCount, count, indexed,
-                        draw.primitiveType == 6, upVertexBytes.size(), upIndexBytes.size());
+    drawCounters_.record(draw.primitiveType, draw.primitiveCount, count, indexed,
+                         draw.primitiveType == 6, upVertexBytes.size(), upIndexBytes.size());
   clean(s, dirty & (DirectDirtyMask::IndexBuffer | DirectDirtyMask::RenderTargets));
   if (up) {
     s.dirtyStreamMask |= 1;

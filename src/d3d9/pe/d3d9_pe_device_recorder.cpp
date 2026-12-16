@@ -653,6 +653,7 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEve
     semanticRecorderState_->chunkRetainedStreamMask = 0u;
     semanticRecorderState_->chunkRetainedIndexBuffer = false;
     semanticRecorderState_->chunkHasInStreamUploadCommit = false;
+    semanticRecorderState_->firstWriterAfterPresent = false;
     semanticRecorderState_->occlusionHintBudget.onWriterClosed(false);
     semanticRecorderState_->chunkUsedPayloadFirst = false;
   }
@@ -1213,7 +1214,10 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
     const bool publishedPresent = semanticOwner->hasPresent();
     (void)semanticOwner->settle(advanceRetainerEpoch);
     if (semanticRecorderState_) {
-      if (publishedPresent) ++semanticRecorderState_->wirePresentOrdinal;
+      semanticRecorderState_->firstWriterAfterPresent = publishedPresent;
+      if (publishedPresent && (++semanticRecorderState_->wirePresentOrdinal & 255u) == 0u) {
+        logCommandStats();
+      }
       semanticRecorderState_->occlusionHintBudget.onWriterClosed(publishedPresent);
       semanticRecorderState_->chunkRetainedStreamMask = 0u;
       semanticRecorderState_->chunkRetainedIndexBuffer = false;

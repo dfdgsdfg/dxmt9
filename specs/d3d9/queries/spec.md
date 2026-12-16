@@ -126,34 +126,29 @@ initializer completion is observed independently.
 
 ### 3.1 PE submission hints (`R-CORE-11.5(g)`)
 
-**Adaptive EVENT and grouped OCCLUSION are the default** for shared-slot
-queries. The first device resolves `PeQuerySubmissionPolicy` once in the
-process-wide PE settings. Each `D3D9QueryImpl` initializes its own history
-when it acquires a shared slot. Submission timing can change while draw
-order, result ownership, Unix encoding, completion waterlines and the wire
-ABI stay fixed. The scheduling policy applies to every application.
+Shared-slot EVENT and OCCLUSION queries use adaptive EVENT and grouped
+OCCLUSION scheduling. Each `D3D9QueryImpl` initializes its own history when it
+acquires a shared slot. Submission timing can change while draw order, result
+ownership, Unix encoding, completion waterlines and the wire ABI stay fixed.
+There are no PE environment selectors for query scheduling.
 
-| Policy | Decision at an admitted END, before shifting the mask |
-|---|---|
-| Adaptive EVENT (default, `DXMT9_PE_EVENT_STALL_LATCH=2`) | Qualify when at least 16 of this object's last 32 ENDs had a pending FLUSH. Keep qualification for the epoch. Hint while at least one of the last 64 issues stalled. |
-| EVENT latch (`1`) | Use the same initial qualification and keep hinting until the next device epoch or object destruction. |
-| EVENT window (`0`) | Reevaluate the 16-of-32 threshold on every END. |
-| Grouped OCCLUSION (default, `DXMT9_PE_OCCLUSION_STALL_HINT=2`) | If either of the last two ENDs on this object stalled and the device still has its optional cut, defer that cut in the current writer so adjacent queries can join. |
-| Immediate OCCLUSION (`1`) | Use the same history and device budget, with submission at END. |
-| OCCLUSION reference (`0`) | Disable early occlusion submission. |
-| Other types or no shared slot | No early submission under this policy. |
+For EVENT, qualify when at least 16 of this object's last 32 ENDs had a
+pending FLUSH. Keep qualification for the epoch and hint while at least one
+of the last 64 issues stalled. For OCCLUSION, qualify when either of the
+object's last two ENDs stalled and the device still has its optional cut;
+defer that cut in the current writer so adjacent queries can join. Other
+query types and queries without a shared slot do not receive early
+submission.
 
-Each diagnostic override accepts the exact strings `0`, `1` and `2`.
-An absent, empty or invalid value independently selects the default.
 The newest bit of `PeQueryStallTracker` records one valid `S_FALSE` with
 FLUSH, regardless of how many times the app polls. A successful BEGIN
-suspends training until the next END. A new epoch clears both the window
-and the latch before the decision. The shared path checks the current issue,
+suspends training until the next END. A new epoch clears the history and
+qualification before the decision. The shared path checks the current issue,
 flags, public buffer, epoch and failure state. The fallback poll trains only
-a qualified pending END with a matching wait epoch. Invalid or unqualified
-observations leave the history alone. A previously qualified EVENT object
-wakes on the END following a new stall. No per-poll clock, allocation or
-environment lookup is needed.
+a pending END with a matching wait epoch. Invalid observations leave the
+history alone. A previously qualified EVENT object wakes on the END
+following a new stall. No per-poll clock, allocation or environment lookup
+is needed.
 
 With `D3DCREATE_MULTITHREADED` or forced locking, the conditional recorder
 guard covers each complete `Issue` and `GetData` operation. It orders the
@@ -166,31 +161,30 @@ identity under the recorder guard. An already sealed END cannot cut an
 unrelated writer. One `PeOcclusionHintBudget` belongs to the device recorder.
 Reservation consumes the attempt even if the subsequent request is declined,
 since the cut may already have published a chunk. The successful Present
-settlement that increments `wirePresentOrdinal` alone rearms the budget.
-The sealed owner's `hasPresent()` is authoritative even when a capacity
-cut publishes Present inside `appendRecord`. Unrelated publication, failed
+settlement that increments `wirePresentOrdinal` alone rearms the budget. The
+sealed owner's `hasPresent()` is authoritative even when a capacity cut
+publishes Present inside `appendRecord`. Unrelated publication, failed
 Present and a different query do not rearm the budget.
 
-In grouped mode the recorder remembers the issue epoch and last occlusion
-boundary. For example, after A END, B BEGIN pauses the cut through B's draw.
-B END resumes it even if B did not qualify independently. Both the fast draw
-recorder and the direct UP writers for software-transformed vertices call
+The recorder remembers the issue epoch and last occlusion boundary. For
+example, after A END, B BEGIN pauses the cut through B's draw. B END resumes
+it even if B did not qualify independently. Both the fast draw recorder and
+the direct UP writers for software-transformed vertices call
 `prepareQuerySubmissionForDrawLocked` before consuming constants or state.
-When the last boundary is END, `submitDeferredOcclusionLocked` checks that
-the writer is live in the same epoch, spends the budget and submits the
-prefix. A fallback through both paths cannot spend the same attempt twice.
-A still-active outer scope may span that cut. Settlement or discard clears
-the deferred state. The recorder retains no query pointer for this hint.
+When the last boundary is END, `submitDeferredOcclusionLocked` checks that the
+writer is live in the same epoch, spends the budget and submits the prefix. A
+fallback through both paths cannot spend the same attempt twice. A
+still-active outer scope may span that cut. Settlement or discard clears the
+deferred state. The recorder retains no query pointer for this hint.
 
-Immediate hints use the ordinary child barrier. Deferred submission uses
-the same pre-draw flush as a capacity cut. Both use the shared ring doorbell.
-The actual producer token supplies the monotone request target. The producer
-token, a PE chunk publication and a Metal command-buffer commit are distinct.
-Only a covered request sets `flushedForCurrentIssue_` at END. Deferred
-queries leave this bit clear and can repeat the monotone request. A skipped,
-deferred or rejected hint leaves `GetData(FLUSH)` able to submit even without
-a later draw or Present. Recorder failure propagates to the caller. A
-non-FLUSH poll does not publish the pending chunk.
+Deferred submission uses the same pre-draw flush as a capacity cut and the
+shared ring doorbell. The actual producer token supplies the monotone request
+target. The producer token, a PE chunk publication and a Metal command-buffer
+commit are distinct. Only a covered request sets `flushedForCurrentIssue_` at
+END. Deferred queries leave this bit clear and can repeat the monotone request.
+A skipped, deferred or rejected hint leaves `GetData(FLUSH)` able to submit
+even without a later draw or Present. Recorder failure propagates to the
+caller. A non-FLUSH poll does not publish the pending chunk.
 
 A new shared result requires matching `readyGen`, device and slot epochs,
 successful slot and device state, and `completedSeqId >= endSeqId`. EVENT
@@ -199,15 +193,14 @@ for visibility contributions before publishing the sample count. Pending
 polls leave the output unchanged. A hint cannot bypass either gate.
 
 [PeQuerySubmissionHints](../../verification/tla/PeQuerySubmissionHints.tla)
-checks the reduced history, competing budget and FLUSH progress. The
-`dxmt9-pe-query-stall-prop-spec` test binds these decisions to the full
-production window and tests independent overrides and cold initialization.
-Set `DXMT9_TEST_QUERY_SUBMISSION=1` on the public Wine query and occlusion
-fixtures with both policy overrides unset to exercise the defaults. Value
-`2` creates a multithreaded device and adds a second EVENT reader and a
+checks the reduced history, grouped budget and FLUSH progress. The
+`dxmt9-pe-query-stall-prop-spec` test binds these decisions to the production
+history and group state. Set `DXMT9_TEST_QUERY_SUBMISSION=1` on the public
+Wine query and occlusion fixtures to exercise the active policy. Value `2`
+creates a multithreaded device and adds a second EVENT reader and a
 cross-thread occlusion BEGIN. Value `3` makes the visibility fixture trigger
-two grouped submissions with software-transformed draws, one indexed and
-one unindexed. The EVENT fixture checks dormancy, reactivation and a trained
+grouped submissions with software-transformed draws, one indexed and one
+unindexed. The EVENT fixture checks dormancy, reactivation and a trained
 object across Reset. The visibility fixture checks two objects sharing one
 budget, expiry after two clean issues, adjacent queries, a cut inside an outer
 query and FLUSH with no later draw. With `DXMT9_PE_CHUNK_MAX_RECORDS=16` it
@@ -216,7 +209,8 @@ Both fixtures check non-FLUSH completion of predicted cuts, ordinary FLUSH
 fallback, sentinel bytes and pixel readback.
 The [CoP Day comparison](../../../docs/performance/baselines/baselines-cop-query-submission-20261215.md)
 records the trade-off between whole-scene frame times and later isolated
-queries. [Qualification gaps](../gap.md) cover remaining workload and fault evidence.
+queries. [Qualification gaps](../gap.md) cover remaining workload and fault
+evidence.
 
 ---
 

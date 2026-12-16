@@ -489,8 +489,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9
         dxmt9::d3d9::pe::swapHotChildRef(vs_, pVS, hdr, dxmt9::d3d9::pe::peVertexShaderVtable);
         recorderState_.peBindingView.vs = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
         if (semanticRecorderState_) {
-          semanticRecorderState_->boundVsMaxConstF = hdr->maxConstF;
-          semanticRecorderState_->boundVsIndexedFloat = hdr->indexedFloat();
+          semanticRecorderState_->boundVs =
+              static_cast<const dxmt9::d3d9::pe::PeHotShaderHeader*>(hdr)->constMeta;
         }
       });
       return S_OK;
@@ -513,9 +513,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9
     setRef(vs_, pVS);
     recorderState_.peBindingView.vs = validatedShader.wire();
     if (semanticRecorderState_) {
-      const auto meta = D3D9PeGetVertexShaderConstMeta(pVS);
-      semanticRecorderState_->boundVsMaxConstF = meta.maxConstF;
-      semanticRecorderState_->boundVsIndexedFloat = meta.indexedFloat;
+      semanticRecorderState_->boundVs = D3D9PeGetVertexShaderConstMeta(pVS);
     }
   });
   return S_OK;
@@ -647,8 +645,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShader(IDirect3DPixelShader9* 
         dxmt9::d3d9::pe::swapHotChildRef(ps_, pPS, hdr, dxmt9::d3d9::pe::pePixelShaderVtable);
         recorderState_.peBindingView.ps = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
         if (semanticRecorderState_) {
-          semanticRecorderState_->boundPsMaxConstF = hdr->maxConstF;
-          semanticRecorderState_->boundPsIndexedFloat = hdr->indexedFloat();
+          semanticRecorderState_->boundPs =
+              static_cast<const dxmt9::d3d9::pe::PeHotShaderHeader*>(hdr)->constMeta;
         }
       });
       return S_OK;
@@ -671,9 +669,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShader(IDirect3DPixelShader9* 
     setRef(ps_, pPS);
     recorderState_.peBindingView.ps = validatedShader.wire();
     if (semanticRecorderState_) {
-      const auto meta = D3D9PeGetPixelShaderConstMeta(pPS);
-      semanticRecorderState_->boundPsMaxConstF = meta.maxConstF;
-      semanticRecorderState_->boundPsIndexedFloat = meta.indexedFloat;
+      semanticRecorderState_->boundPs = D3D9PeGetPixelShaderConstMeta(pPS);
     }
   });
   return S_OK;
@@ -812,8 +808,35 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitive(D3DPRIMITIVETYPE type, U
   return drawPrimitiveCore(type, startVertex, count);
 }
 
+// Only the public UP entry points perform this implicit live-state transition.
+// A regular draw lowered to UP for software processing keeps its app bindings.
+// Do not route through public setters, which would record a StateBlock entry
+// and preserve the old stream layout on a null binding.
+void D3D9DeviceImpl::resetUpBindingsLocked(bool indexed) noexcept {
+  auto& stream = recorderState_.peBindingView.streams[0];
+  if (streamSrc_[0] || stream.offset || stream.stride) {
+    recorderState_.peState.transition().bindStream(0u, [&]() noexcept {
+      setRef(streamSrc_[0], static_cast<IDirect3DVertexBuffer9*>(nullptr));
+      stream = {};
+      if (semanticRecorderState_) {
+        semanticRecorderState_->nonNullStreamMask &= ~1u;
+        semanticRecorderState_->chunkRetainedStreamMask &= ~1u;
+      }
+    });
+  }
+  if (indexed && indexBuf_) {
+    recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
+      setRef(indexBuf_, static_cast<IDirect3DIndexBuffer9*>(nullptr));
+      recorderState_.peBindingView.indexBuffer = {};
+      if (semanticRecorderState_) semanticRecorderState_->chunkRetainedIndexBuffer = false;
+    });
+  }
+}
+
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type, UINT count,
                                                           const void* pData, UINT stride) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (__builtin_expect(
           !deviceNotReset_ && !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(), 1)) {
     if (__builtin_expect(recorderState_.peState.pendingRenderStatesTyped().size() >
@@ -826,6 +849,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
     if (__builtin_expect(FAILED(mipHr), 0)) return mipHr;
     const HRESULT hr = appendDrawPrimitiveUPRecord(type, count, pData, stride);
     if (__builtin_expect(SUCCEEDED(hr), 1)) {
+      resetUpBindingsLocked(false);
       markBoundRenderTargetsAutogenDirtyIfNeeded();
     }
     return hr;
@@ -843,6 +867,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
     if (FAILED(mipHr)) return mipHr;
     const HRESULT hr = appendDrawPrimitiveUPRecord(type, count, pData, stride);
     if (SUCCEEDED(hr)) {
+      resetUpBindingsLocked(false);
       markBoundRenderTargetsAutogenDirtyIfNeeded();
     }
     return hr;
@@ -887,12 +912,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
       if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
     }
   }
+  if (SUCCEEDED(hr)) resetUpBindingsLocked(false);
   return hr;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
     D3DPRIMITIVETYPE type, UINT minVertex, UINT numVertices, UINT count, const void* pIdxData,
     D3DFORMAT idxFmt, const void* pVtxData, UINT stride) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (__builtin_expect(
           !deviceNotReset_ && !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(), 1)) {
     if (__builtin_expect(recorderState_.peState.pendingRenderStatesTyped().size() >
@@ -906,6 +934,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
     const HRESULT hr = appendDrawIndexedPrimitiveUPRecord(type, minVertex, numVertices, count,
                                                           pIdxData, idxFmt, pVtxData, stride);
     if (__builtin_expect(SUCCEEDED(hr), 1)) {
+      resetUpBindingsLocked(true);
       markBoundRenderTargetsAutogenDirtyIfNeeded();
     }
     return hr;
@@ -927,6 +956,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
     const HRESULT hr = appendDrawIndexedPrimitiveUPRecord(type, minVertex, numVertices, count,
                                                           pIdxData, idxFmt, pVtxData, stride);
     if (SUCCEEDED(hr)) {
+      resetUpBindingsLocked(true);
       markBoundRenderTargetsAutogenDirtyIfNeeded();
     }
     return hr;
@@ -1003,6 +1033,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
       if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
     }
   }
+  if (SUCCEEDED(hr)) resetUpBindingsLocked(true);
   return hr;
 }
 
@@ -1249,10 +1280,9 @@ bool D3D9DeviceImpl::clearPeStateTracking() {
     semanticRecorderState_->nonNullStreamMask = 0u;
     semanticRecorderState_->chunkRetainedStreamMask = 0u;
     semanticRecorderState_->chunkRetainedIndexBuffer = false;
-    semanticRecorderState_->boundVsMaxConstF = 0u;
-    semanticRecorderState_->boundPsMaxConstF = 0u;
-    semanticRecorderState_->boundVsIndexedFloat = false;
-    semanticRecorderState_->boundPsIndexedFloat = false;
+    semanticRecorderState_->boundVs = dxmt9::d3d9::pe::PeShaderConstMeta::unused();
+    semanticRecorderState_->boundPs = dxmt9::d3d9::pe::PeShaderConstMeta::unused();
+    semanticRecorderState_->firstWriterAfterPresent = false;
   }
   fvf_ = 0;
   // D3D9 default stream-source frequency divider is 1 (not 0,

@@ -29,6 +29,9 @@ enum class EncoderSplitReason : std::uint8_t {
   PresentAcquire,
   TileMidPassIneligible,
   OrderedControl,
+  Query,
+  Upload,
+  Island,
 };
 
 // R-BACK-2.10 / 2.27: chunk admit/reject + ring arena heap fallback
@@ -119,9 +122,27 @@ void countRenderPassEnd(EncoderSplitReason reason);
 void countGpuCommandBufferTime(std::uint64_t nanoseconds);
 void countUniformVsConsts(std::size_t bytes);
 void countUniformPsConsts(std::size_t bytes);
-void countDrawCall(std::uint32_t primitiveType, std::uint32_t primitiveCount,
-                   std::uint64_t vertexCount, bool indexed, bool expandedIndexed,
-                   std::size_t userVertexBytes, std::size_t userIndexBytes);
+// Single encode-thread owner. Publish at chunk exit and before Present snapshots.
+struct DrawCounters {
+  std::uint64_t calls = 0, indexed = 0, expanded = 0, primitives = 0;
+  std::uint64_t triangles = 0, vertices = 0, upVertexBytes = 0, upIndexBytes = 0;
+  std::uint64_t repeatCandidates = 0, repeatNoStageIn = 0, repeatOverrides = 0, repeated = 0;
+  std::uint64_t sharedUpCalls = 0, sharedUpBytes = 0;
+
+  void record(std::uint32_t type, std::uint32_t count, std::uint64_t vertexCount, bool isIndexed,
+              bool isExpanded, std::size_t vertexBytes, std::size_t indexBytes) noexcept {
+    ++calls;
+    indexed += isIndexed;
+    expanded += isExpanded;
+    primitives += count;
+    triangles += type > 2u ? count : 0u;
+    vertices += vertexCount;
+    upVertexBytes += vertexBytes;
+    upIndexBytes += indexBytes;
+  }
+};
+
+void publishDrawCounters(DrawCounters& delta);
 void countD3D9BufferLock(std::uint64_t nanoseconds, std::uint64_t bytes,
                          std::uint64_t shadowAllocNanoseconds, std::uint64_t shadowCopyNanoseconds,
                          std::uint32_t d3dFlags, std::uint32_t usage, std::uint32_t pool,
@@ -191,7 +212,8 @@ void countTextureLockDiscardFillCpuTime(std::uint64_t nanoseconds, std::uint64_t
 // Zero-copy UMA shared upload ring observability counters.
 void noteUmaRingActive(bool active);
 void countUmaRingBufZeroCopyHit();
-void countUmaRingBufCopyFallback();
+void countUmaRingBufCopyFallback(std::uint64_t bytes, bool discard, bool unavailable);
+void countDirectRing(std::uint64_t bytes, bool adaptive);
 void countUmaRingTexUpload(std::uint64_t bytes, bool zeroCopy);
 void countTexturePixelFormatViewSuppressedRt(std::uint64_t bytes);
 // R-BACK-14.* — MTLHeap pooling counters.
@@ -317,11 +339,23 @@ void countRenderPassStoreActionStencil(std::uint32_t action);
 void countRenderPassLoadActionColorDontCare(bool fullscreenOverwrite);
 // Metal 4 TBDR Subpass Fusion diagnostic funnel (gated by DXMT9_PERF_COUNTERS=1).
 enum class SubpassFusionDiagBucket : std::uint8_t {
-  FusedSubpasses = 0,
+  None = 0,
+  FusedSubpasses,
   ElidedStores,
   AdjacentPairs,
   IslandsAnalyzed,
   ChunkSkipInStreamUpload,
+  PairBlockedChunk,
+  PairBlockedQuery,
+  PairBlockedSharedUp,
+  PairBlockedSegment,
+  PairBlockedUpload,
+  PairReady,
+  PendingClearIslands,
+  DryRunFailedIslands,
+  DryRunRecords,
+  AttemptedPairs,
+  AcceptedPairs,
   RejectSizeMismatch,
   RejectDsMismatch,
   RejectComplexClear,
@@ -434,6 +468,7 @@ CounterSnapshot snapshot();
 void emitFrameDelta(std::uint64_t frameId, const CounterSnapshot& prev,
                     const CounterSnapshot& curr);
 std::array<std::uint64_t, 2> readUniformUploadBytes() noexcept;
+std::array<std::uint64_t, 6> readCommandStreamStats() noexcept;
 std::array<std::uint64_t, 3> readRenderPassAndGpuStats() noexcept;
 
 }  // namespace dxmt9::perf

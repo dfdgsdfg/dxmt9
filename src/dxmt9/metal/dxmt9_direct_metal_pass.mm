@@ -886,11 +886,12 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
 }
 
 void MetalDirectBackendOps::closeRenderPass() {
-  closeRenderPassWithDiscard(0u, 0u);
+  closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Final);
 }
 
 void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspects,
-                                                       std::uint8_t colorDiscardMask) {
+                                                       std::uint8_t colorDiscardMask,
+                                                       perf::EncoderSplitReason reason) {
   if (passLoweringMode_ != PassLoweringMode::Tbdr) {
     discardAspects = 0u;
     colorDiscardMask = 0u;
@@ -976,7 +977,7 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
       }
       activeMetal4RenderEncoder_.reset();
     }
-    if (countersEnabled_) perf::countRenderPassEnd(perf::EncoderSplitReason::Final);
+    if (countersEnabled_) perf::countRenderPassEnd(reason);
   }
   resetPerPassEncoderBindings();
   activePassHints_ = {};
@@ -1021,7 +1022,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
                                                const D9CRect& scissor, bool scissorEnabled) {
   if (failed_ || clearRects.size() != clear.rectCount) return logDirectWireFailure(activeSeqId_);
   (void)scissorEnabled;
-  closeRenderPass();
+  closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::ClearBarrier);
   closeComputeEncoder();
   // D3D9 Clear ignores the draw scissor (only viewport and pRects clip it).
   // Pass scissorEnabled=false for this standalone clear pass so scissored
@@ -1050,7 +1051,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     bool ignoredStencil = false;
     if (!openRenderPassWithHints(rts, clearDs, &pending, writes, clearHints, ignoredStencil))
       return logDirectWireFailure(activeSeqId_);
-    closeRenderPass();
+    closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::ClearBarrier);
     return true;
   }
   // Legacy clipped-clear strategy: one exact-format/sample-count pass per
@@ -1288,74 +1289,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
 
 void MetalDirectBackendOps::noteSubpassFusionDiag(SubpassFusionDiagReason reason,
                                                   std::uint64_t delta) noexcept {
-  if (!countersEnabled_ || delta == 0u) return;
-  switch (reason) {
-    case SubpassFusionDiagReason::FusedSubpasses:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::FusedSubpasses, delta);
-      break;
-    case SubpassFusionDiagReason::ElidedStores:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::ElidedStores, delta);
-      break;
-    case SubpassFusionDiagReason::AdjacentPairs:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::AdjacentPairs, delta);
-      break;
-    case SubpassFusionDiagReason::IslandsAnalyzed:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::IslandsAnalyzed, delta);
-      break;
-    case SubpassFusionDiagReason::ChunkSkipInStreamUpload:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::ChunkSkipInStreamUpload, delta);
-      break;
-    case SubpassFusionDiagReason::RejectSizeMismatch:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectSizeMismatch, delta);
-      break;
-    case SubpassFusionDiagReason::RejectDsMismatch:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectDsMismatch, delta);
-      break;
-    case SubpassFusionDiagReason::RejectComplexClear:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectComplexClear, delta);
-      break;
-    case SubpassFusionDiagReason::RejectSurfaceIneligible:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectSurfaceIneligible, delta);
-      break;
-    case SubpassFusionDiagReason::RejectNoPs:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectNoPs, delta);
-      break;
-    case SubpassFusionDiagReason::RejectViewport:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectViewport, delta);
-      break;
-    case SubpassFusionDiagReason::RejectSrgb:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectSrgb, delta);
-      break;
-    case SubpassFusionDiagReason::RejectUnreadableBuffer:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectUnreadableBuffer, delta);
-      break;
-    case SubpassFusionDiagReason::RejectPrimCount:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectPrimCount, delta);
-      break;
-    case SubpassFusionDiagReason::RejectVsNotPassthrough:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectVsNotPassthrough, delta);
-      break;
-    case SubpassFusionDiagReason::RejectPsCoord:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectPsCoord, delta);
-      break;
-    case SubpassFusionDiagReason::RejectTexFormat:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectTexFormat, delta);
-      break;
-    case SubpassFusionDiagReason::RejectVertexData:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectVertexData, delta);
-      break;
-    case SubpassFusionDiagReason::RejectMultiDrawMismatch:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectMultiDrawMismatch, delta);
-      break;
-    case SubpassFusionDiagReason::RejectWarAlias:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectWarAlias, delta);
-      break;
-    case SubpassFusionDiagReason::RejectPlannerOther:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectPlannerOther, delta);
-      break;
-    case SubpassFusionDiagReason::None:
-      break;
-  }
+  if (countersEnabled_) perf::countSubpassFusionDiag(reason, delta);
 }
 
 bool MetalDirectBackendOps::resolveSubpassSurfaceMeta(core::Handle surface,

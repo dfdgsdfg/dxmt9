@@ -237,11 +237,9 @@ public:
                           static_cast<std::uintptr_t>(sharedProgress_->sharedQueryTableAddr)) +
                       slotIdx;
         using namespace dxmt9::d3d9::pe;
-        const auto policy = peHotKnobs.querySubmission;
         if (type_ == D3DQUERYTYPE_EVENT) {
-          stalls_ = PeQueryStallTracker(policy.event);
-        } else if (type_ == D3DQUERYTYPE_OCCLUSION &&
-                   policy.occlusion != PeOcclusionHintMode::Disabled) {
+          stalls_ = PeQueryStallTracker(PeQueryStallPolicy::EventAdaptive);
+        } else if (type_ == D3DQUERYTYPE_OCCLUSION) {
           stalls_ = PeQueryStallTracker(PeQueryStallPolicy::OcclusionRecent);
         }
       }
@@ -317,8 +315,8 @@ public:
           if (type_ == D3DQUERYTYPE_OCCLUSION) {
             const HRESULT hint = context_->TryHintOcclusionForChild(wireObject_, peIssueEpoch_);
             if (FAILED(hint)) return hint;
-            // S_FALSE leaves GetData(FLUSH) responsible for submission.
-            flushedForCurrentIssue_ = hint == S_OK;
+            // Group registration does not cover END; GetData(FLUSH) remains
+            // responsible until a later draw submits the group.
           } else {
             const HRESULT flushHr = flushChildRecorder(context_);
             if (FAILED(flushHr)) return flushHr;

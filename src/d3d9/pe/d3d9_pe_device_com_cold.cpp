@@ -110,7 +110,28 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
   if (factory_) factory_->AddRef();
 }
 
+void D3D9DeviceImpl::logCommandStats() const noexcept {
+  const auto& knobs = dxmt9::d3d9::pe::peHotKnobs;
+  if (!semanticRecorderState_ || !knobs.perfCounters) return;
+  const auto& stats = semanticRecorderState_->commandStats;
+  dxmt9DeviceInfoLog(
+      "command_stream presents=%llu prefixes=%llu prefix_checks=%llu "
+      "prefix_busy=%llu prefix_grouped=%llu const_written=%llu "
+      "const_reserved=%llu const_filtered=%llu up_shared=%llu up_inline=%llu",
+      static_cast<unsigned long long>(semanticRecorderState_->wirePresentOrdinal),
+      static_cast<unsigned long long>(stats.prefixPublications),
+      static_cast<unsigned long long>(stats.prefixChecks),
+      static_cast<unsigned long long>(stats.prefixBusy),
+      static_cast<unsigned long long>(stats.prefixGrouped),
+      static_cast<unsigned long long>(stats.constBytesWritten),
+      static_cast<unsigned long long>(stats.constBytesReserved),
+      static_cast<unsigned long long>(stats.constBytesFiltered),
+      static_cast<unsigned long long>(stats.upShared),
+      static_cast<unsigned long long>(stats.upInline));
+}
+
 D3D9DeviceImpl::~D3D9DeviceImpl() {
+  logCommandStats();
   std::int32_t teardownFaultHr = 0;
   // Teardown is terminal by definition: consume the probe for matrix
   // accounting, but never turn destruction into a recoverable operation.
@@ -1027,9 +1048,7 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
           return;
         recorderState_.peBindingView.vs = validated.wire();
         if (semanticRecorderState_) {
-          const auto meta = D3D9PeGetVertexShaderConstMeta(vs_);
-          semanticRecorderState_->boundVsMaxConstF = meta.maxConstF;
-          semanticRecorderState_->boundVsIndexedFloat = meta.indexedFloat;
+          semanticRecorderState_->boundVs = D3D9PeGetVertexShaderConstMeta(vs_);
         }
         recorderState_.peState.maintenance().pendingVs() = replayThroughPe;
       });
@@ -1045,9 +1064,7 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
           return;
         recorderState_.peBindingView.ps = validated.wire();
         if (semanticRecorderState_) {
-          const auto meta = D3D9PeGetPixelShaderConstMeta(ps_);
-          semanticRecorderState_->boundPsMaxConstF = meta.maxConstF;
-          semanticRecorderState_->boundPsIndexedFloat = meta.indexedFloat;
+          semanticRecorderState_->boundPs = D3D9PeGetPixelShaderConstMeta(ps_);
         }
         recorderState_.peState.maintenance().pendingPs() = replayThroughPe;
       });

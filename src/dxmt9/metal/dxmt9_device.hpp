@@ -166,7 +166,8 @@ public:
   }
   virtual void setSharedConstRing(D9CSharedConstRingHeader* /*header*/,
                                   const std::byte* /*cpuData*/, std::uint64_t /*gpuDataAddr*/,
-                                  std::uint32_t /*capacity*/, std::shared_ptr<void> /*memoryOwner*/,
+                                  std::uint32_t /*capacity*/, std::uint64_t /*metalBufferHandle*/,
+                                  std::shared_ptr<void> /*memoryOwner*/,
                                   std::shared_ptr<void> /*metalBufferOwner*/) noexcept {}
   virtual bool prepareOffloadedBufferDataRanges(
       std::span<const core::BufferRangeUploadSpec> /*ranges*/, const std::uint8_t* /*ringData*/,
@@ -178,11 +179,9 @@ public:
     return false;
   }
   virtual resources::ReplayTokenGuard beginReplayToken() noexcept { return {}; }
-  virtual bool enableDirectDynamicBufferRing(
-      core::BufferHandle /*handle*/, std::uint32_t /*requestedSlabs*/,
-      std::array<void*, resources::Pool::kDirectDynamicRingMaxSlabs>& /*outContents*/,
-      std::uint32_t& /*outSlabCount*/, std::uint32_t& /*outSlabSize*/,
-      std::uint32_t& /*outActiveSlab*/) {
+  virtual bool enableDirectDynamicBufferRing(core::BufferHandle /*handle*/,
+                                             std::uint32_t /*requestedSlabs*/,
+                                             resources::DirectRingMapper& /*mapper*/) {
     return false;
   }
   // R-BACK-44.x — Managed buffer mutation offload. Defaulted to "not

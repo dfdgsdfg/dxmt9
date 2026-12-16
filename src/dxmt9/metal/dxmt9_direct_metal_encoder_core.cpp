@@ -49,10 +49,12 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
   bool passHazardFree = false;
   std::uint8_t activePassEagerDiscard = 0u;
   std::uint8_t activePassEagerColorDiscard = 0u;
-  auto close = [&](std::uint8_t discardAspects = 0u, std::uint8_t colorDiscardMask = 0u) {
+  using Split = perf::EncoderSplitReason;
+  auto close = [&](Split reason, std::uint8_t discardAspects = 0u,
+                   std::uint8_t colorDiscardMask = 0u) {
     if (state_.passOpen) {
+      ops.closeRenderPassWithDiscard(discardAspects, colorDiscardMask, reason);
       if (discardAspects != 0u || colorDiscardMask != 0u) {
-        ops.closeRenderPassWithDiscard(discardAspects, colorDiscardMask);
         const std::uint8_t uncounted =
             static_cast<std::uint8_t>(discardAspects & ~activePassEagerDiscard);
         if ((uncounted & 2u) != 0u) ++result.discardedDepthStores;
@@ -63,8 +65,6 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             ++result.discardedColorStores;
           }
         }
-      } else {
-        ops.closeRenderPass();
       }
     }
     activePassEagerDiscard = 0u;
@@ -88,7 +88,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                "encode failed seq=%llu record=%u opcode=%u reason=%s:%u committed=%u",
                static_cast<unsigned long long>(chunk.chunkSeqId), i, opcode, where.file_name(),
                where.line(), result.committedSubCbs);
-    close();
+    close(Split::OrderedControl);
     state_.pendingClear.reset();
     result.terminalFailure = true;
     if (requiresPostEffectPrefixDrain(result.committedSubCbs, true))
@@ -115,7 +115,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       return false;
     ++result.openedPasses;
     ++result.pendingClearsFlushed;
-    ops.closeRenderPass();
+    ops.closeRenderPassWithDiscard(0u, 0u, Split::ClearBarrier);
     pending.reset();
     state_.encoderDirty = state_.encoderDirty | encoderDirtyAfterMetal4PassClose();
     return true;
@@ -129,7 +129,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     const bool perN = options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
                       options.midChunkCap && recordsInWindow >= options.midChunkCap;
     if (!perPass && !perN) return true;
-    close();
+    close(Split::OrderedControl);
     if (!flushClear()) return false;
     if (!ops.commitSubCommandBuffer(false, chunk.chunkSeqId, false, 0)) return false;
     ++result.committedSubCbs;
@@ -175,6 +175,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
   ops.prefetchLookaheadShaders(std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                                std::span<const DirectWireHandleRef>(chunk.handles),
                                header.recordCount, state_, options.lookaheadChunks);
+  // Local to a single validated chunk. A non-draw consumes its own record
+  // index, so a query, upload or state record always breaks adjacency.
+  const bool repeatIndexed = options.midChunkPolicy == MidChunkCommitPolicy::Off;
+  std::uint32_t nextRepeatIndex = UINT32_MAX;
   std::size_t nextInStreamUploadIdx = 0u;
   auto encodeSingleRecord = [&](std::uint32_t recIdx, bool more, bool anyOrderHints) -> bool {
     i = recIdx;
@@ -210,7 +214,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
         }
         deferredPassFromPrevChunk = false;
-        close(closeDsDiscard, closeColorDiscard);
+        close(Split::Upload, closeDsDiscard, closeColorDiscard);
         if (!flushClear()) return false;
         if (!ops.encodeUmaTextureUploads(upload)) return false;
       }
@@ -235,6 +239,23 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       }
     } else if (kind == DirectWireOpcodeClass::ApplyState || kind == DirectWireOpcodeClass::Draw) {
       const auto draw = load<D9CCommandChunkWireDrawHeader>(payload.data());
+      const bool indexedList = repeatIndexed && !anyOrderHints &&
+                               record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE &&
+                               draw.primitiveType == 4u;
+      if (indexedList &&
+          canRepeatIndexed(
+              recIdx == nextRepeatIndex, state_.passOpen, state_.pendingClear.aspects != 0u,
+              passHazardFree || !state_.activeWriteTextures.count || !state_.nonNullTextureMask,
+              anyOrderHints, draw.sectionCount, record.handleCount, draw.baseVertex)) {
+        const auto resultCode = ops.tryRepeatIndexed(state_, draw);
+        if (resultCode == IndexedRepeatResult::Failed) return false;
+        if (resultCode == IndexedRepeatResult::Encoded) {
+          ++result.encodedDraws;
+          ++recordsInWindow;
+          nextRepeatIndex = recIdx + 1u;
+          return true;
+        }
+      }
       const auto oldVs = state_.vertexShader, oldPs = state_.pixelShader;
       const auto oldDecl = state_.vertexDeclaration;
       const auto oldFvf = state_.fvf;
@@ -294,7 +315,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             }
           }
           deferredPassFromPrevChunk = false;
-          close(deferredDsDiscard, deferredColorDiscard);
+          close(hazard ? Split::Hazard : Split::RenderTargetChange, deferredDsDiscard,
+                deferredColorDiscard);
           if (hazard) ++result.rawHazardSplits;
           if (!split(true, true)) return false;
         }
@@ -328,17 +350,21 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             (state_.pendingClear.renderTargets != state_.renderTargets ||
              state_.pendingClear.depthStencil != state_.depthStencil || pendingClearSampleHazard()))
           if (!flushClear()) return false;
-        std::span<const std::byte> vertex, index;
+        DirectUpData upData{};
         if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
             record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
           for (unsigned section = 0; section < draw.sectionCount; ++section) {
             const auto desc = load<D9CCommandChunkWireSectionDesc>(
                 payload.data() + draw.sectionTableOffset +
                 section * sizeof(D9CCommandChunkWireSectionDesc));
-            if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA)
-              vertex = payload.subspan(desc.payloadOffset, desc.byteSize);
-            else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA)
-              index = payload.subspan(desc.payloadOffset, desc.byteSize);
+            if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA) {
+              upData.vertex = payload.subspan(desc.payloadOffset, desc.byteSize);
+            } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) {
+              upData.index = payload.subspan(desc.payloadOffset, desc.byteSize);
+            } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UMA_UP) {
+              const auto up = load<D9CCommandChunkWireUmaUp>(payload.data() + desc.payloadOffset);
+              if (!ops.resolveSharedUp(up, upData)) return false;
+            }
           }
         }
         if (!state_.passOpen) {
@@ -401,7 +427,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
           if (tbdr) {
             const std::uint8_t overwriteMask = ops.computeFullscreenOpaqueOverwriteMask(
-                state_, record.type, draw, chunk.bufferSnapshots, vertex, index, pending);
+                state_, record.type, draw, chunk.bufferSnapshots, upData.vertex, upData.index,
+                pending);
             effHints.colorLoadDontCareMask = static_cast<std::uint8_t>(overwriteMask & 0x0fu);
             effHints.depthLoadDontCare = (overwriteMask & 0x10u) != 0u;
           }
@@ -435,10 +462,11 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           ++result.openedPasses;
         }
         if (!ops.flushDirtyBindingsAndDraw(state_, record.type, draw, chunk.handles,
-                                           chunk.bufferSnapshots, vertex, index))
+                                           chunk.bufferSnapshots, upData))
           return false;
         ++result.encodedDraws;
         ++recordsInWindow;
+        if (indexedList) nextRepeatIndex = recIdx + 1u;
         if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
             record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
           state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::Streams;
@@ -486,7 +514,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         }
       }
       deferredPassFromPrevChunk = false;
-      close(discardAspects, colorDiscardMask);
+      close(Split::ClearBarrier, discardAspects, colorDiscardMask);
       if (wasOpen && !split(more, true)) return false;
       if (canCoalescePendingClear(facts)) {
         if (!state_.pendingClear.canCoalesce(facts, state_.renderTargets, state_.depthStencil))
@@ -510,7 +538,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         if (!split(more, false)) return false;
       } else {
         const bool boundary = state_.passOpen || state_.pendingClear.aspects;
-        close();
+        close(Split::Query);
         if (!flushClear()) return false;
         if (!split(more, boundary)) return false;
         if (!ops.emitQueryIssue(payload, chunk.handles, chunk.chunkSeqId)) return false;
@@ -581,7 +609,22 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         }
       }
       deferredPassFromPrevChunk = false;
-      close(closeDsDiscard, closeColorDiscard);
+      Split reason = Split::OrderedControl;
+      if (kind == DirectWireOpcodeClass::Present)
+        reason = Split::Present;
+      else if (kind == DirectWireOpcodeClass::Readback)
+        reason = Split::Readback;
+      else if (kind == DirectWireOpcodeClass::Query)
+        reason = Split::Query;
+      else if (kind == DirectWireOpcodeClass::SurfaceOp) {
+        if (record.type == D9C_COMMAND_RECORD_STRETCH_RECT)
+          reason = Split::StretchRect;
+        else if (record.type == D9C_COMMAND_RECORD_COLOR_FILL)
+          reason = Split::ColorFill;
+        else
+          reason = Split::SurfaceCopy;
+      }
+      close(reason, closeDsDiscard, closeColorDiscard);
       if (!flushClear()) return false;
       if (!split(more, boundary)) return false;
       bool ok = false;
@@ -619,54 +662,32 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                                });
     return it != chunk.inStreamUploads.end() && it->recordIndex < endRec;
   };
-  auto countAdjacentProducerConsumerPairs =
-      [&](std::span<const ChunkPassDag::DagEvent> evs,
-          std::uint64_t& outUploadBlockedPairs) noexcept -> std::uint64_t {
-    std::uint64_t pairs = 0u;
-    outUploadBlockedPairs = 0u;
-    for (std::size_t a = 0u; a + 1u < evs.size(); ++a) {
-      if (evs[a].isLookahead || evs[a + 1u].isLookahead) break;
-      if (evs[a].kind != ChunkPassDag::EventKind::Pass ||
-          evs[a + 1u].kind != ChunkPassDag::EventKind::Pass) {
-        continue;
-      }
-      bool feeds = false;
-      for (std::uint8_t s = 0u; s < 4u && !feeds; ++s) {
-        const std::uint64_t own = evs[a].rtOwningTex[s];
-        if (own == 0u) continue;
-        for (std::uint8_t k = 0u;
-             k < evs[a + 1u].sampledTexCount && k < evs[a + 1u].sampledTexIds.size(); ++k) {
-          if (evs[a + 1u].sampledTexIds[k] == own) {
-            feeds = true;
-            break;
-          }
-        }
-      }
-      if (feeds) {
-        ++pairs;
-        const bool blockedByUpload =
-            evs[a].firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
-            evs[a + 1u].firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
-            hasUploadInRange(evs[a].firstSegmentRecordIndex, evs[a + 1u].endSegmentRecordIndex);
-        if (blockedByUpload) {
-          ++outUploadBlockedPairs;
-        }
-      }
-    }
-    return pairs;
-  };
-  const bool diagFusion = options.countersEnabled && tbdr && ops.supportsSubpassFusion();
+  const bool scanIslands = tbdr && passDag_.valid() && !chunk.hasReadback &&
+                           options.midChunkPolicy != MidChunkCommitPolicy::PerNRecords;
+  const bool diagFusion = countersEnabled && tbdr && ops.supportsSubpassFusion();
   if (diagFusion && passDag_.valid()) {
-    std::uint64_t uploadBlockedPairs = 0u;
-    const std::uint64_t allPairs =
-        countAdjacentProducerConsumerPairs(passDag_.events(), uploadBlockedPairs);
-    if (allPairs != 0u) {
-      ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AdjacentPairs, allPairs);
-      if (uploadBlockedPairs != 0u) {
-        ops.noteSubpassFusionDiag(SubpassFusionDiagReason::ChunkSkipInStreamUpload,
-                                  uploadBlockedPairs);
-      }
+    using Reason = SubpassFusionDiagReason;
+    const auto evs = passDag_.events();
+    // One publication per nonempty bucket, regardless of the number of draws.
+    std::array<std::uint32_t, static_cast<std::size_t>(Reason::PairReady) + 1u> counts{};
+    for (std::size_t i = 1u; i < evs.size(); ++i) {
+      const auto& a = evs[i - 1u];
+      const auto& b = evs[i];
+      if (a.isLookahead || b.isLookahead) break;
+      if (a.kind != ChunkPassDag::EventKind::Pass || b.kind != ChunkPassDag::EventKind::Pass ||
+          !subpassFeedsTexture(a, b))
+        continue;
+      ++counts[static_cast<std::size_t>(Reason::AdjacentPairs)];
+      const bool upload = a.firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
+                          b.firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
+                          hasUploadInRange(a.firstSegmentRecordIndex, b.endSegmentRecordIndex);
+      // Preserve the historical overlapping upload count for older reports.
+      if (upload) ++counts[static_cast<std::size_t>(Reason::ChunkSkipInStreamUpload)];
+      const auto gate = subpassPairGate(a, b, header.recordCount, scanIslands, upload);
+      ++counts[static_cast<std::size_t>(gate)];
     }
+    for (std::size_t i = 0u; i < counts.size(); ++i)
+      if (counts[i]) ops.noteSubpassFusionDiag(static_cast<Reason>(i), counts[i]);
   }
 
   auto extractUpSpans = [](const D9CCommandChunkWireDrawHeader& dr, std::span<const std::byte> pay,
@@ -693,8 +714,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
   // zero-overhead linear replay everywhere else.
   std::uint32_t recCursor = 0u;
   bool usedAnyIslandReplay = false;
-  if (tbdr && passDag_.valid() && !chunk.hasReadback &&
-      options.midChunkPolicy != MidChunkCommitPolicy::PerNRecords) {
+  if (scanIslands) {
     const auto allEvents = passDag_.events();
     std::uint32_t chunkEvCount = 0u;
     while (chunkEvCount < allEvents.size() && !allEvents[chunkEvCount].isLookahead) {
@@ -703,11 +723,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     const bool canFuse = ops.supportsSubpassFusion();
 
     auto isSelfContainedPass = [&](const ChunkPassDag::DagEvent& ev) noexcept -> bool {
+      // Shared UP snapshots must retire in producer order. Never speculate
+      // across such a pass or submit a later slice ahead of an earlier use.
       return ev.kind == ChunkPassDag::EventKind::Pass && !ev.hitQuery && !ev.splitByPerN &&
-             ev.firstDrawRecordIndex != ChunkPassDag::kInvalidIndex &&
-             ev.firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
-             ev.endSegmentRecordIndex > ev.firstSegmentRecordIndex &&
-             ev.endSegmentRecordIndex <= header.recordCount &&
+             !ev.hasSharedUp && boundedSubpassSegment(ev, header.recordCount) &&
              !hasUploadInRange(ev.firstSegmentRecordIndex, ev.endSegmentRecordIndex);
     };
 
@@ -749,17 +768,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         for (std::uint32_t pos = 0u; pos + 1u < islandLen && !hasFusionCandidate; ++pos) {
           const auto& prodEv = islandEvents[activeOrder.order[pos]];
           const auto& consEv = islandEvents[activeOrder.order[pos + 1u]];
-          for (std::uint8_t s = 0u; s < 4u && !hasFusionCandidate; ++s) {
-            const std::uint64_t own = prodEv.rtOwningTex[s];
-            if (own == 0u) continue;
-            for (std::uint8_t k = 0u; k < consEv.sampledTexCount && k < consEv.sampledTexIds.size();
-                 ++k) {
-              if (consEv.sampledTexIds[k] == own) {
-                hasFusionCandidate = true;
-                break;
-              }
-            }
-          }
+          hasFusionCandidate = subpassFeedsTexture(prodEv, consEv);
         }
       }
       if (!useHoist && !hasFusionCandidate) continue;
@@ -775,7 +784,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       recCursor = islandStartRec;
 
       // Never disrupt a pending clear carried in from before the island.
-      if (state_.pendingClear.aspects != 0u) continue;
+      if (state_.pendingClear.aspects != 0u) {
+        if (diagFusion) ops.noteSubpassFusionDiag(SubpassFusionDiagReason::PendingClearIslands);
+        continue;
+      }
 
       if (diagFusion) {
         ops.noteSubpassFusionDiag(SubpassFusionDiagReason::IslandsAnalyzed);
@@ -861,7 +873,13 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
         }
       }
-      if (!dryRunOk) continue;
+      if (!dryRunOk) {
+        if (diagFusion) ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunFailedIslands);
+        continue;
+      }
+      if (diagFusion)
+        ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunRecords,
+                                  islandEndRec - islandStartRec);
 
       // Close any preceding open pass (including a deferred pass from the prior chunk)
       // before entering structured replay of this self-contained pass island.
@@ -876,7 +894,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
         }
         deferredPassFromPrevChunk = false;
-        close(closeDsDiscard, closeColorDiscard);
+        close(Split::Island, closeDsDiscard, closeColorDiscard);
         if (!split(true, true)) return fail();
       }
       deferredPassFromPrevChunk = false;
@@ -895,17 +913,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           const std::uint16_t orig0 = activeOrder.order[pos];
           const auto& ev0 = islandEvents[orig0];
           const auto& evNext = islandEvents[activeOrder.order[pos + 1u]];
-          const bool pairFeedsRt = [&]() noexcept -> bool {
-            for (std::uint8_t s = 0u; s < 4u; ++s) {
-              const std::uint64_t own = ev0.rtOwningTex[s];
-              if (own == 0u) continue;
-              for (std::uint8_t k = 0u;
-                   k < evNext.sampledTexCount && k < evNext.sampledTexIds.size(); ++k) {
-                if (evNext.sampledTexIds[k] == own) return true;
-              }
-            }
-            return false;
-          }();
+          const bool pairFeedsRt = subpassFeedsTexture(ev0, evNext);
           SubpassFusionDiagReason pairRejectReason = SubpassFusionDiagReason::None;
           if (segInfo[orig0].complexClear || segInfo[orig0].hasSrgbWrite || ev0.openAtChunkEnd) {
             if (pairFeedsRt) {
@@ -1184,7 +1192,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
 
             if (bestLen >= 2u) {
               if (state_.passOpen) {
-                close(0u, 0u);
+                close(Split::Island);
                 if (!split(true, true)) return fail();
               }
               // Merge DAG hints across fused subpasses for DS and external sampled reads.
@@ -1374,7 +1382,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                           extractUpSpans(dr, pay, vertex, index);
                         }
                         if (!ops.flushDirtyBindingsAndDraw(state_, rec.type, dr, chunk.handles,
-                                                           chunk.bufferSnapshots, vertex, index)) {
+                                                           chunk.bufferSnapshots,
+                                                           {vertex, index})) {
                           return fail();
                         }
                         ++result.encodedDraws;
@@ -1395,7 +1404,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                   }
                 }
 
-                close(0u, 0u);
+                close(Split::Island);
                 const std::uint32_t fusedDelta = static_cast<std::uint32_t>(bestLen - 1u);
                 result.fusedSubpasses += fusedDelta;
                 if (diagFusion) {
@@ -1410,9 +1419,17 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
               }
             }
           }
-          if (!fusedThisPos && diagFusion && pairFeedsRt &&
-              pairRejectReason != SubpassFusionDiagReason::None) {
-            ops.noteSubpassFusionDiag(pairRejectReason);
+          if (diagFusion && pairFeedsRt) {
+            // Each visited leading edge has exactly one outcome. An accepted
+            // chain may include other edges that are never visited as leaders.
+            ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AttemptedPairs);
+            if (fusedThisPos) {
+              ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AcceptedPairs);
+            } else {
+              ops.noteSubpassFusionDiag(pairRejectReason == SubpassFusionDiagReason::None
+                                            ? SubpassFusionDiagReason::RejectPlannerOther
+                                            : pairRejectReason);
+            }
           }
         }
 
@@ -1433,7 +1450,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       }
 
       if (islandEndRec < header.recordCount && state_.passOpen) {
-        close(0u, 0u);
+        close(Split::Island);
         if (!split(true, true)) return fail();
       }
       state_.copyLogicalStateFrom(scratch);
@@ -1454,7 +1471,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     }
   }
   if (!options.deferEndOfChunkClose || chunk.hasPresent || chunk.hasReadback) {
-    close();
+    close(Split::Final);
     if (!flushClear()) return fail();
   }
   if (!ops.commitSubCommandBuffer(true, chunk.chunkSeqId, chunk.hasPresent, chunk.presentOrdinal))
@@ -1484,7 +1501,7 @@ bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops, bool* ou
                             writes))
       return false;
     if (outOpenedPass) *outOpenedPass = true;
-    ops.closeRenderPass();
+    ops.closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::ClearBarrier);
     state_.pendingClear.reset();
     state_.encoderDirty = kAllEncoderDirtyBits;
   }

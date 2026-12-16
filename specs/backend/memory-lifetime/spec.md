@@ -17,7 +17,7 @@ Companions: [requirements.md](requirements.md), [gap.md](gap.md),
 
 ```mermaid
 flowchart LR
-  PE["PE Game Thread (Lock / Draw*UP / UnlockRect)"] -->|"0-copy write (16 KiB aligned UMA)"| UMA["SharedUploadRing + Dynamic Rename Slabs (MTLStorageModeShared, Low-4GB)"]
+  PE["PE Game Thread (Lock / Draw*UP / UnlockRect)"] -->|"0-copy write (16 KiB aligned UMA)"| UMA["SharedUploadRing + SharedConstRing + Dynamic Rename Slabs (MTLStorageModeShared, Low-4GB)"]
   PE -->|"atomic offset / seqToken"| CMD["SharedCommandRing (Control-Only Slot)"]
   CMD -->|"copy-once decode (reclaims consumerSeq)"| ENC["Unix Encode Thread"]
   ENC -->|"O(1) lock-free findLockFree(denseId)"| DENSE["DenseDeviceSlotTable (Paged Generation-Tagged Slots)"]
@@ -31,7 +31,8 @@ flowchart LR
 
 | Component | Owner / Module | Ownership Class | Responsibility |
 |---|---|---|---|
-| `SharedUploadRing` header & backing | `include/dxmt9/device_c.h` (`D9CSharedUploadRingHeader`), `src/d3d9/provider/device_c_factory.cpp`, `device_c_resources.cpp` (`prepareSharedUploadRingChunkBatchForIngress`) | `queue-shared` (128B cache-line split) | Low-4GB mapped GPU-visible `MTLStorageModeShared` UMA ring; PE writes upload/UP/texture bytes once; Unix consumes directly via `gpuAddress + offset` or GPU blit. |
+| `SharedUploadRing` | `D9CSharedUploadRingHeader`, `device_c_direct_wire_ingress.cpp` | `queue-shared` | Ordered buffer updates and texture uploads, including deferred GPU reads. |
+| `SharedConstRing` | `D9CSharedConstRingHeader`, `d3d9_uma_const_ring.hpp`, `dxmt9_direct_metal_rings.mm` | `queue-shared` | Float banks and admitted UP snapshots with GPU-completed byte retirement. |
 | Dynamic rename slab rings | `src/dxmt9/resources/dxmt9_resource_pool.hpp` / `.mm` (`Pool::enableDirectDynamicBufferRing`), `dxmt9_buffer_rename_ring.hpp` | `queue-shared` | Per-resource or shared UMA slab sub-allocation for `D3DLOCK_DISCARD` and in-encoder dynamic stream/constant overrides; non-blocking overflow allocation on exhaustion. |
 | Dense device-local slot tables | `src/d3d9/provider/device_c_dense_table.hpp` (`DenseDeviceSlotTable`) | `device-owned` (wait-free readers, serialized cold writers) | Paged pointer-stable O(1) lookup (`findLockFree`) with 31-bit monotonic generation + 1-bit live tag; permanent slot retirement at `kMaxGeneration` (zero ABA). |
 | Resource pool & heap manager | `src/dxmt9/resources/dxmt9_resource_pool.hpp` / `.mm`, `dxmt9_heap_manager.hpp` / `.mm` | `backend-owned` | Untracked `MTLHeap` small-resource pooling (`R-BACK-14.*`), `MTLStorageModePrivate`/`Shared`/`Memoryless` allocation, deferred destruction gated on `completedSeqId`. |
@@ -41,35 +42,42 @@ flowchart LR
 
 ## 3. Memory Layout & Protocol Details
 
-### 3.1 `SharedUploadRing` Layout (`R-BACK-48.2`–`48.3`)
+### 3.1 GPU-visible data rings (`R-BACK-48.2`–`48.3`)
 
-```cpp
-// 128B cache-line isolated header (256B total for Metal UMA offset alignment).
-struct D9CSharedUploadRingHeader {
-  uint32_t capacity;
-  uint32_t failStop;
-  uint32_t producerOffset;   // Line 0: PE-owned write cursor
-  uint32_t padProducer[29];
-  uint32_t consumerOffset;   // Line 1: Unix/GPU-reclaimed cursor
-  uint32_t padConsumer[31];
-};
-```
+Both data rings use page-aligned shared mappings. Each has a 256-byte
+header with the consumer cursor on the second 128-byte cache line.
+The layouts in `include/dxmt9/device_c.h` define the ABI.
 
-- Backing memory is allocated at `max(4 KiB, vm_page_size)` alignment (`16 KiB`
-  on Apple Silicon, `R-ARCH-8.6`) inside the WoW64 low-4GB address budget and
-  aliased into a `MTLBuffer` (`MTLStorageModeShared |
-  MTLResourceHazardTrackingModeUntracked`).
-- PE writes vertex/index/constant/texture data starting at
-  `sizeof(D9CSharedUploadRingHeader) + offset` (256-byte aligned).
-- Unix Encode validates bounds once from the command packet metadata and binds
-  the slice directly to `MTL4ArgumentTable` (`gpuAddress + sliceOffset`) or
-  encodes a GPU blit (`copyFromBuffer:toTexture:`). Zero CPU-to-CPU staging
-  copy occurs on the hot path.
-- `consumerOffset` advances only after `completedSeqId` passes the chunk's
-  `seqId` watermark.
+- `D9CSharedUploadRingHeader` tracks `producerCursor` and `consumerCursor`.
+  CPU copies complete in stream order. GPU-read slices defer the consumer
+  advance through the completion tracker, including earlier unresolved
+  ranges.
+- `D9CSharedConstRingHeader` tracks the GPU data address and
+  `gpuCompletedCursor`. The PE allocator owns the write position for both
+  banks and UP. `producerCursor` publishes the latest admitted UP end.
+  The encoder retires the command buffer's highest used cursor subject to
+  live bank references. The [UP wire contract](../direct-wire-encode/spec.md)
+  defines byte sizes, physical wrap checks and binding offsets.
 
 ### 3.2 Dynamic Rename & `NOOVERWRITE` Rules (`R-BACK-48.4`–`48.5`)
 
+- `planDirectRing` packs buffers of 1 byte through 16 KiB in one allocation
+  with a 256-byte aligned stride. The preferred counts are 16 up to 256 KiB,
+  8 through 1 MiB and 4 through 4 MiB. The available address budget can
+  reduce these to two. Larger buffers and insufficient budgets use staging.
+- `PendingDirectRing` reserves page-rounded space and owns the private
+  aliases until installation. `Pool::enableDirectDynamicBufferRing` retains
+  the old allocation while preparing storage and aliases outside the arena
+  lock. Under the exclusive lock it rechecks the handle generation, backing,
+  revision and eligibility before copying packed bytes and swapping slots.
+  On rejection the candidate releases its aliases and budget. Successful
+  mappings remain fixed until destruction.
+- The packed replacement keeps a captured or stamped original outside the
+  PE-managed prefix. Late stamps locate its exact backing and offset.
+  Ordinary staged DISCARD may reuse it only after both the replay and GPU
+  waterlines pass. The unpacked layout retains the original as slot zero.
+  The direct prefix is always excluded from ordinary rename selection.
+  A failed overflow allocation leaves the active bytes and revision intact.
 - **`D3DLOCK_DISCARD`:** Advances to the next idle `(slab, offset)` slice in
   the UMA dynamic ring. Prior in-flight draws retain their recorded
   `(buffer, offset)` slice untouched until `completedSeqId >= slice.lastUsedSeq`.

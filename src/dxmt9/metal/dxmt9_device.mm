@@ -310,12 +310,13 @@ public:
   }
   void setSharedConstRing(D9CSharedConstRingHeader* header, const std::byte* cpuData,
                           std::uint64_t gpuDataAddr, std::uint32_t capacity,
-                          std::shared_ptr<void> memoryOwner,
+                          std::uint64_t metalBufferHandle, std::shared_ptr<void> memoryOwner,
                           std::shared_ptr<void> metalBufferOwner) noexcept override {
     queue_.setSharedConstRing(CommandQueue::SharedConstRingBinding{
         .header = header,
         .cpuData = cpuData,
         .gpuDataAddr = gpuDataAddr,
+        .metalBufferHandle = metalBufferHandle,
         .capacity = capacity,
         .memoryOwner = std::move(memoryOwner),
         .metalBufferOwner = std::move(metalBufferOwner),
@@ -342,14 +343,10 @@ public:
   resources::ReplayTokenGuard beginReplayToken() noexcept override {
     return queue_.pool().beginReplayToken();
   }
-  bool enableDirectDynamicBufferRing(
-      core::BufferHandle handle, std::uint32_t requestedSlabs,
-      std::array<void*, resources::Pool::kDirectDynamicRingMaxSlabs>& outContents,
-      std::uint32_t& outSlabCount, std::uint32_t& outSlabSize,
-      std::uint32_t& outActiveSlab) override {
+  bool enableDirectDynamicBufferRing(core::BufferHandle handle, std::uint32_t requestedSlabs,
+                                     resources::DirectRingMapper& mapper) override {
     return queue_.pool().enableDirectDynamicBufferRing(metalDevice_, handle.value, requestedSlabs,
-                                                       outContents, outSlabCount, outSlabSize,
-                                                       outActiveSlab);
+                                                       mapper);
   }
   bool bufferHasVersionedBacking(core::BufferHandle handle) override {
     return queue_.pool().bufferHasVersionedBacking(handle.value);

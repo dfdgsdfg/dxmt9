@@ -13,6 +13,7 @@ Domain-owned gap tracker for [requirements.md](requirements.md). Rollup: [D3D9 g
 
 | Area | Status | Missing work / evidence | Requirements |
 |---|---|---|---|
+| Command stream qualification | partial | Models, properties and public x86/x64 tests cover ordinary transitions. No [measured workload](../../../docs/performance/baselines/baselines-command-stream-gt1-sfiv-20261216.md) changed the slab layout or count. Native tests cover rejected mappings, stale revisions and failed overflow allocation. Qualify real WoW64 low-address exhaustion, allocation failure during Unlock and the workload effect of each path. | `R-CORE-REC-7.68`–`7.72` |
 | Wine foreign-wrapper & internal COM instrumentation | partial | Native StateBlock/typed-slot/kind-identity specs and TLA+ models pass; broader Wine foreign-wrapper runtime conformance remains open. | `R-CORE-REC-1.2`, `4.*`, `5.1.1` |
 | Allocation & bridge fault injection | partial | Exact-once cleanup and entered-bridge fail-stop pass native specs and `PeRecorderSettlement.tla`; Wine allocation/bridge fault injection on cold failure/SWVP/pending-delta paths remains open. | `R-CORE-REC-2.3`, `3.1`–`3.6`, `7.1` |
 | Mixed-binary bridge ABI skew negative runtime test | partial | Build-time `DXMT9_WINEMETAL_CALL_ABI_HASH` and `dxmt9-bridge-codegen-abi-spec` pass; live mixed-binary Wine handshake negative test remains open. | `R-CORE-REC-7.*` |

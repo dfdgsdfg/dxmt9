@@ -107,8 +107,8 @@ void D3D9DeviceImpl::ensureSharedUploadRingInitializedLocked() noexcept {
   }
 }
 
-// S_OK means an actual ring request covers this END. A skipped hint or
-// unavailable ring leaves the ordinary GetData(FLUSH) path responsible.
+// S_OK means this END registered a grouped cut in its owning writer. It does
+// not cover the END; GetData(FLUSH) remains responsible until a draw submits it.
 HRESULT D3D9DeviceImpl::TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef& query,
                                                  std::uint32_t issueEpoch) noexcept {
   assertRecorderThreadConfined();
@@ -120,14 +120,9 @@ HRESULT D3D9DeviceImpl::TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef
       __atomic_load_n(&state.sharedQueueProgress->deviceEpoch, __ATOMIC_ACQUIRE) != issueEpoch) {
     return S_FALSE;
   }
-  const auto mode = dxmt9::d3d9::pe::peHotKnobs.querySubmission.occlusion;
-  if (!state.occlusionHintBudget.onQualifiedEnd(mode, state.owner.referencesQuery(query),
-                                                issueEpoch)) {
-    return S_FALSE;
-  }
-  const HRESULT hr = FlushPeRecorderForChild();
-  if (FAILED(hr)) return hr;
-  return RequestSharedRingFlushForChild() ? S_OK : S_FALSE;
+  return state.occlusionHintBudget.onQualifiedEnd(state.owner.referencesQuery(query), issueEpoch)
+             ? S_OK
+             : S_FALSE;
 }
 
 HRESULT D3D9DeviceImpl::submitDeferredOcclusionLocked() noexcept {
@@ -408,38 +403,38 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
   return true;
 }
 
-void D3D9DeviceImpl::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                                 std::uint32_t dstOffset, std::uint32_t srcOffset,
-                                                 std::uint32_t size, bool isDiscard) noexcept {
+HRESULT D3D9DeviceImpl::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                    std::uint32_t dstOffset,
+                                                    std::uint32_t srcOffset, std::uint32_t size,
+                                                    bool isDiscard) noexcept {
   if (!semanticRecorderState_) {
-    return;
+    return D3DERR_DEVICELOST;
   }
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto& state = *semanticRecorderState_;
   if (!state.sharedUploadRingActive) {
-    return;
+    return D3DERR_DEVICELOST;
   }
   const std::size_t boundCapacity = static_cast<std::size_t>(state.sharedUploadRingAlloc.capacity);
   auto& stagedRanges = state.peStagedUploadRanges;
   auto& activeLocks = state.peStagedActiveLocks;
-  if (activeLocks > 0u) {
-    --activeLocks;
-  }
-  if (!buffer.valid() || size == 0u || srcOffset > boundCapacity ||
+  if (activeLocks == 0u || !buffer.valid() || size == 0u || srcOffset > boundCapacity ||
       size > boundCapacity - srcOffset) {
-    return;
+    return D3DERR_DEVICELOST;
   }
   const std::uint32_t uploadFlags =
       isDiscard ? D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD : D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE;
   try {
     if (!isDiscard && !stagedRanges.empty()) {
       auto& last = stagedRanges.back();
-      if (last.objectId == buffer.identity.objectId &&
+      // A zero-sized entry is a direct-slab switch, never a byte range.
+      if (last.size != 0u && last.objectId == buffer.identity.objectId &&
           last.generation == buffer.identity.generation &&
           last.dstOffset + last.size == dstOffset && last.srcOffset + last.size == srcOffset) {
         last.size += size;
-        return;
+        --activeLocks;
+        return S_OK;
       }
     }
     stagedRanges.push_back(D9CBufferRangeUpload{
@@ -452,8 +447,11 @@ void D3D9DeviceImpl::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRe
         .reserved = 0u,
     });
   } catch (...) {
-    (void)flushPeStagedBufferUploadsLocked();
+    // Keep both the active lock and its ring reservation for an Unlock retry.
+    return E_OUTOFMEMORY;
   }
+  --activeLocks;
+  return S_OK;
 }
 
 bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
@@ -480,10 +478,10 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
   return true;
 }
 
-void D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                                    std::uint32_t slabIndex) noexcept {
+HRESULT D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                       std::uint32_t slabIndex) noexcept {
   if (!semanticRecorderState_ || !buffer.valid() || slabIndex >= D9C_BUFFER_DIRECT_RING_MAX_SLABS) {
-    return;
+    return D3DERR_DEVICELOST;
   }
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto& state = *semanticRecorderState_;
@@ -498,7 +496,9 @@ void D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::Buffe
         .reserved = 0u,
     });
   } catch (...) {
+    return E_OUTOFMEMORY;
   }
+  return S_OK;
 }
 
 bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize, void** outPtr,

@@ -33,7 +33,7 @@ flowchart TD
     subgraph PE["PE side"]
         VALID["Windows D3D validation: HRESULTs, caps, state blocks, MT entry serialize"]
         DELTA["Dirty-delta state shadow & SPSC SharedCommandRing writer"]
-        UMA["Zero-copy UMA SharedUploadRing writer & SharedQueryTable reader"]
+        UMA["SharedUploadRing and SharedConstRing writer, SharedQueryTable reader"]
     end
 
     subgraph Bridge["winemetal bridge"]
@@ -43,7 +43,7 @@ flowchart TD
     subgraph Shared["Shared low-4GB memory (128B cache-line isolated)"]
         CTRL["D9CSharedQueueProgress (completedSeqId, failStopOrLost, ring descriptors)"]
         RING["SharedCommandRing (16 slots, SPSC consumerSeq/producerSeq)"]
-        POOL["SharedUploadRing (Zero-copy GPU-visible UMA) + SharedQueryTable"]
+        POOL["SharedUploadRing + SharedConstRing + SharedQueryTable"]
     end
 
     subgraph Unix["Unix provider"]
@@ -90,7 +90,8 @@ strictly bounded and partitioned into three lock-free SPSC regions
 |---|---|---|---|
 | **Progress Region (`D9CSharedQueueProgress`)** | Fixed low-4GB, `vm_page_size`-aligned | Unix-published `completedSeqId`, `encodedOrdinal`, `lastAdmittedOrdinal`, `deviceEpoch`, `failStopOrLost`, and ring addresses/capacities. | Device teardown. |
 | **`SharedCommandRing` (`D9CSharedCommandRingHeader`)** | Fixed low-4GB (16 slots) | 128B cache-line split across immutable header, PE `producerSeq`/`producerPresentOrdinal`, Unix `consumerSleeping`/`consumerSeq`, and GPU `completedPresentOrdinal`/`completedProducerSeq`. Copy-once TOCTOU validated. | **Decode-time (`consumerSeq` advance)** immediately after Encode copies the slot into private scratch. |
-| **`SharedUploadRing` (`D9CSharedUploadRingHeader`)** | Bounded low-4GB `MTLStorageModeShared` UMA buffer | 128B cache-line split (`producerOffset` vs `consumerOffset`), 256B Metal offset alignment. Carries `Draw*UP`, dynamic/managed updates, constants, and texture subresource uploads directly to GPU with zero intermediate copy. | **GPU waterline (`completedSeqId >= lastUsedSeqId`)**. |
+| **`SharedUploadRing` (`D9CSharedUploadRingHeader`)** | Bounded low-4GB `MTLStorageModeShared` UMA buffer | Staged and direct dynamic/managed updates and texture subresource uploads. | In-order consumption after CPU copy or GPU completion for deferred reads. |
+| **`SharedConstRing` (`D9CSharedConstRingHeader`)** | Bounded GPU-readable low-4GB arena | Float banks and admitted single-copy UP geometry use 256-byte aligned, contiguous slices. | GPU-completed byte cursor constrained by live bank references. |
 | **`SharedQueryTable` (`D9CSharedQuerySlot`)** | Fixed low-4GB slot array | Per-slot `activeToken`, `readyGen`, `endSeqId`, `resultValue`, `epoch`, `failed`. Lock-free PE polling against `completedSeqId`. | Query destruction after GPU completion. |
 | **Oversized Spill / Fallback** | Bounded dynamic fallback / synchronous call | Payloads exceeding `SharedUploadRing` contiguous capacity spill cleanly so low-4GB pools stay bounded. | Immediate / GPU waterline. |
 
@@ -145,7 +146,7 @@ the hot draw path:
 
 | Agent | Owns | Concurrent With | Must Never |
 |---|---|---|---|
-| **PE Producer Thread** | D3D9 COM state, `DeviceState`, `SharedCommandRing` write (`producerSeq`), zero-copy `SharedUploadRing` write, conditional wake | Encode thread, Finish path | Mutate already-published ring bytes, write `consumerSeq`, or call Metal. |
+| **PE Producer Thread** | D3D9 COM state, `DeviceState`, `SharedCommandRing` write (`producerSeq`), `SharedUploadRing` and `SharedConstRing` writes, conditional wake | Encode thread, Finish path | Mutate already-published ring bytes, write `consumerSeq`, or call Metal. |
 | **Unix Encode Thread** | Copy-once decode, `DirectEncodeState`, `DirectMetalEncoder`, `consumerSeq`, `consumerSleeping` | PE producer, Finish path | Trust uncopied command bytes across two reads, allocate on warm heap, or read PE COM memory. |
 | **Finish / GPU Completion** | `completedSeqId`, `presentCompletedSeqId`, `D9CSharedQueueProgress`, UMA/allocator/residency/handle retirement | PE producer, Encode thread | Retire `SharedUploadRing` slices, allocators, residency, or deferred handles before `lastUsedSeqId <= completedSeqId`. |
 | **Presenter** | `CAMetalLayer` drawable acquisition and tail `Present` | PE producer (latency-capped) | Acquire drawables on non-final sub-CBs. |
@@ -237,7 +238,7 @@ flowchart LR
     end
 
     subgraph SharedMem["Shared Low-4 GiB POD Rings (Explicit Atomics)"]
-        RING64["D9CSharedQueueProgress + SharedCommandRing + SharedUploadRing (UMA) + SharedQueryTable"]
+        RING64["D9CSharedQueueProgress + SharedCommandRing + SharedUploadRing + SharedConstRing + SharedQueryTable"]
     end
 
     subgraph UnixARM64["Native arm64 Unix Host"]
@@ -364,7 +365,7 @@ at every step (`R-ARCH-9.6`):
 | Requirement area | Evidence |
 |---|---|
 | `R-ARCH-1.*` DXMT ownership | `specs/backend/direct-wire-encode/spec.md`, native ingress/queue tests |
-| `R-ARCH-2.*` DOD 3-ring & UMA layout | `D9CSharedCommandRingHeader` / `D9CSharedUploadRingHeader` / `D9CSharedQuerySlot` layout tests, `Low4GBBackingBudget` tests, warm-path zero-alloc tests |
+| `R-ARCH-2.*` Shared memory layout | `D9CSharedCommandRingHeader` / `D9CSharedUploadRingHeader` / `D9CSharedConstRingHeader` / `D9CSharedQuerySlot` layout tests, `Low4GBBackingBudget` tests, warm-path zero-alloc tests |
 | `R-ARCH-3.*` TOCTOU & fail-stop | Copy-once concurrent-mutation tests, fuzz suite, `DirectEncodeQueue::enterFailStop` tests |
 | `R-ARCH-4.*` Provenance | Conformance manifest provenance, `docs/research/shared-ring-flat-opcode-stream.md` license boundary |
 | `R-ARCH-5.*`–`6.*` Concurrency & pacing | `SharedCommandRing.tla`, `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`, `SharedQueryTable.tla`, `ZeroCopyUmaRingAndRename.tla`, `DenseResourceIdAndSpscQueue.tla`, `Metal4CommandAllocatorAndSync.tla`, `DirectWireEncodeLifecycle.tla`, `ConcurrentProgressSignals.tla`, `PresentFrameLatency.tla`, `ResourceLifetime.tla` (`R-VERIF-2.26`) |

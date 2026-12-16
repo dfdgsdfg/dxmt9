@@ -190,10 +190,19 @@ struct Counters {
   std::atomic<std::uint64_t> renderSplitPresentAcquire{0};
   std::atomic<std::uint64_t> renderSplitTileMidPassIneligible{0};
   std::atomic<std::uint64_t> renderSplitOrderedControl{0};
+  std::atomic<std::uint64_t> renderSplitQuery{0};
+  std::atomic<std::uint64_t> renderSplitUpload{0};
+  std::atomic<std::uint64_t> renderSplitIsland{0};
   // Historical importer/replay detail columns remain in the JSON schema
   // at zero for result-parser compatibility. Fields in this block that still
   // have a count* entry are shared by the canonical replay path.
   std::atomic<std::uint64_t> drawCalls{0};
+  std::atomic<std::uint64_t> drawRepeatCandidates{0};
+  std::atomic<std::uint64_t> drawRepeatNoStageIn{0};
+  std::atomic<std::uint64_t> drawRepeatOverrides{0};
+  std::atomic<std::uint64_t> drawRepeatedIndexed{0};
+  std::atomic<std::uint64_t> drawSharedUpCalls{0};
+  std::atomic<std::uint64_t> drawSharedUpBytes{0};
   std::atomic<std::uint64_t> drawIndexedCalls{0};
   std::atomic<std::uint64_t> drawExpandedIndexedCalls{0};
   std::atomic<std::uint64_t> drawPrimitiveCount{0};
@@ -297,6 +306,12 @@ struct Counters {
   std::atomic<std::uint64_t> umaRingActive{0};
   std::atomic<std::uint64_t> umaRingBufZeroCopyHits{0};
   std::atomic<std::uint64_t> umaRingBufCopyFallbacks{0};
+  std::atomic<std::uint64_t> umaRingBufCopyBytes{0};
+  std::atomic<std::uint64_t> umaRingBufDiscardCopyBytes{0};
+  std::atomic<std::uint64_t> umaRingBufAppendCopyBytes{0};
+  std::atomic<std::uint64_t> umaRingBufUnavailableBytes{0};
+  std::atomic<std::uint64_t> directRingAllocatedBytes{0};
+  std::atomic<std::uint64_t> directRingAdaptive{0};
   std::atomic<std::uint64_t> umaRingTexUploads{0};
   std::atomic<std::uint64_t> umaRingTexUploadBytes{0};
   std::atomic<std::uint64_t> umaRingTexZeroCopyHits{0};
@@ -370,6 +385,17 @@ struct Counters {
   std::atomic<std::uint64_t> subpassFusionAdjacentPairs{0};
   std::atomic<std::uint64_t> subpassFusionIslandsAnalyzed{0};
   std::atomic<std::uint64_t> subpassFusionChunkSkipInStreamUpload{0};
+  std::atomic<std::uint64_t> subpassFusionPairBlockedChunk{0};
+  std::atomic<std::uint64_t> subpassFusionPairBlockedQuery{0};
+  std::atomic<std::uint64_t> subpassFusionPairBlockedSharedUp{0};
+  std::atomic<std::uint64_t> subpassFusionPairBlockedSegment{0};
+  std::atomic<std::uint64_t> subpassFusionPairBlockedUpload{0};
+  std::atomic<std::uint64_t> subpassFusionPairReady{0};
+  std::atomic<std::uint64_t> subpassFusionPendingClearIslands{0};
+  std::atomic<std::uint64_t> subpassFusionDryRunFailedIslands{0};
+  std::atomic<std::uint64_t> subpassFusionDryRunRecords{0};
+  std::atomic<std::uint64_t> subpassFusionAttemptedPairs{0};
+  std::atomic<std::uint64_t> subpassFusionAcceptedPairs{0};
   std::atomic<std::uint64_t> subpassFusionRejectSizeMismatch{0};
   std::atomic<std::uint64_t> subpassFusionRejectDsMismatch{0};
   std::atomic<std::uint64_t> subpassFusionRejectComplexClear{0};
