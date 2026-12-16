@@ -108,6 +108,7 @@ bool DirectEncodeState::materializeUmaBankToShadow(std::uint32_t stage,
     void* dst = (stage == 0u) ? static_cast<void*>(&vsConstF[startReg])
                               : static_cast<void*>(&psConstF[startReg]);
     std::memcpy(dst, umaConstRingCpuData + slot.physOffset, slot.bytes);
+    if (countConstCopies) bankShadowBytes += slot.bytes;
   }
   slot.live = false;
   for (std::uint32_t r = 0u; r < regCount; ++r) {
@@ -118,18 +119,59 @@ bool DirectEncodeState::materializeUmaBankToShadow(std::uint32_t stage,
   return true;
 }
 
+void DirectEncodeState::setUmaConstRing(const std::byte* cpuData, std::uint32_t capacity) noexcept {
+  if (umaConstRingCpuData == cpuData && umaConstRingCapacity == capacity) return;
+  // The caller still owns the old mapping until this returns.
+  for (unsigned stage = 0; stage < 2u; ++stage) {
+    if (materializeAllUmaBanksToShadow(stage)) {
+      ++(stage == 0u ? vsBufferConstVersion : psBufferConstVersion);
+      ++(stage == 0u ? vsConstVersion : psConstVersion);
+      stateDirty = stateDirty | constBits[static_cast<std::size_t>(stage * 3u)];
+    }
+  }
+  umaConstRingHighWater = 0u;
+  umaConstRingCpuData = cpuData;
+  umaConstRingCapacity = capacity;
+}
+
+// IndexedConstTransport.File. The destination is a fresh GPU slice, a planning
+// copy or the shadow itself. Never write to a previously submitted GPU slice.
+bool DirectEncodeState::copyUmaFlatTo(std::uint32_t stage,
+                                      std::span<std::byte> dst) const noexcept {
+  if (stage > 1u) return false;
+  const auto& slot = umaFlat[stage];
+  if (!slot.live || !umaConstRingCpuData || slot.bytes != dst.size() ||
+      !fits(umaConstRingCapacity, slot.physOffset, slot.bytes))
+    return false;
+  const auto* base = umaConstRingCpuData + slot.physOffset;
+  const auto& range = umaFlatOverlay[stage];
+  const auto begin = range.minDirtyReg * 16u;
+  const auto end = range.maxDirtyReg * 16u;
+  if (begin > end || end > slot.bytes) return false;
+  if (begin) std::memcpy(dst.data(), base, begin);
+  if (end > begin) {
+    const auto* shadow = stage == 0u ? std::as_bytes(std::span(vsConstF)).data()
+                                     : std::as_bytes(std::span(psConstF)).data();
+    if (dst.data() != shadow) std::memcpy(dst.data() + begin, shadow + begin, end - begin);
+  }
+  if (end < slot.bytes) std::memcpy(dst.data() + end, base + end, slot.bytes - end);
+  return true;
+}
+
 bool DirectEncodeState::materializeUmaFlatToShadow(std::uint32_t stage) noexcept {
   if (stage > 1u) return false;
   auto& slot = umaFlat[stage];
   if (!slot.live) return false;
   const std::uint32_t regCount = d3d9::umaBankRegCount(stage, d3d9::kUmaFlatBank);
-  if (umaConstRingCpuData != nullptr && umaConstRingCapacity != 0u &&
-      slot.physOffset <= umaConstRingCapacity &&
-      slot.bytes <= umaConstRingCapacity - slot.physOffset) {
-    void* dst =
-        (stage == 0u) ? static_cast<void*>(vsConstF.data()) : static_cast<void*>(psConstF.data());
-    std::memcpy(dst, umaConstRingCpuData + slot.physOffset, slot.bytes);
+  std::span<std::byte> shadow =
+      stage == 0u ? std::span<std::byte>(std::as_writable_bytes(std::span(vsConstF)))
+                  : std::span<std::byte>(std::as_writable_bytes(std::span(psConstF)));
+  if (!copyUmaFlatTo(stage, shadow)) return false;
+  auto& overlay = umaFlatOverlay[stage];
+  if (countConstCopies) {
+    flatShadowBytes += slot.bytes - (overlay.maxDirtyReg - overlay.minDirtyReg) * 16u;
   }
+  overlay.clear();
   slot.live = false;
   if (stage == 0u) {
     dirtyConstFloatMask[0].fill(~0ull);
@@ -175,23 +217,13 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   autoDepthStencilHandle = src.autoDepthStencilHandle;
   discardDepthStencilOnPresent = src.discardDepthStencilOnPresent;
   discardBackbufferOnPresent = src.discardBackbufferOnPresent;
-  vsConstF = src.vsConstF;
+  if (!src.copyUmaFlatTo(0u, std::as_writable_bytes(std::span(vsConstF)))) vsConstF = src.vsConstF;
   vsConstI = src.vsConstI;
   vsConstB = src.vsConstB;
-  psConstF = src.psConstF;
+  if (!src.copyUmaFlatTo(1u, std::as_writable_bytes(std::span(psConstF)))) psConstF = src.psConstF;
   psConstI = src.psConstI;
   psConstB = src.psConstB;
   if (src.umaConstRingCpuData != nullptr && src.umaConstRingCapacity != 0u) {
-    if (src.umaFlat[0].live && src.umaFlat[0].physOffset <= src.umaConstRingCapacity &&
-        src.umaFlat[0].bytes <= src.umaConstRingCapacity - src.umaFlat[0].physOffset) {
-      std::memcpy(vsConstF.data(), src.umaConstRingCpuData + src.umaFlat[0].physOffset,
-                  src.umaFlat[0].bytes);
-    }
-    if (src.umaFlat[1].live && src.umaFlat[1].physOffset <= src.umaConstRingCapacity &&
-        src.umaFlat[1].bytes <= src.umaConstRingCapacity - src.umaFlat[1].physOffset) {
-      std::memcpy(psConstF.data(), src.umaConstRingCpuData + src.umaFlat[1].physOffset,
-                  src.umaFlat[1].bytes);
-    }
     for (std::uint32_t b = 0u; b < d3d9::kUmaVsBankCount; ++b) {
       const auto& slot = src.umaVsBanks[b];
       if (slot.live && slot.physOffset <= src.umaConstRingCapacity &&
@@ -212,6 +244,7 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   umaVsBanks = {};
   umaPsBanks = {};
   umaFlat = {};
+  umaFlatOverlay = {};
   ++vsConstVersion;
   ++psConstVersion;
   ++vsBufferConstVersion;
@@ -348,6 +381,7 @@ void DirectEncodeState::reset() noexcept {
   umaVsBanks = {};
   umaPsBanks = {};
   umaFlat = {};
+  umaFlatOverlay = {};
   psConstF = {};
   psConstI = {};
   psConstB = {};
@@ -428,7 +462,48 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   auto* dst = static_cast<std::byte*>(files[bank]) + range.startRegister * width;
   const auto* srcBytes = bytes.data() + sizeof(range);
   bool anyChanged = false;
-  if (bank == 0 || bank == 3) {
+  const auto floatStage = bank / 3u;
+  if ((bank == 0 || bank == 3) && umaFlat[floatStage].live &&
+      range.registerCount <= d3d9::kUmaInlineFloatRegisters) {
+    // IndexedConstTransport.Indexed. Gap bytes become shadow-owned before
+    // widening. A covering bit-exact restore can bind the original file again.
+    const auto& slot = umaFlat[floatStage];
+    const auto* base = umaConstRingCpuData + slot.physOffset;
+    auto& overlay = umaFlatOverlay[floatStage];
+    const auto first = range.startRegister;
+    const auto end = first + range.registerCount;
+    const auto len = range.registerCount * 16u;
+    const bool empty = overlay.maxDirtyReg == 0u;
+    const bool disjoint = empty || first >= overlay.maxDirtyReg || end <= overlay.minDirtyReg;
+    const bool covers = empty || (first <= overlay.minDirtyReg && end >= overlay.maxDirtyReg);
+    const bool matchesBase =
+        (disjoint || covers) &&
+        !std::memcmp(base + static_cast<std::size_t>(first * 16u), srcBytes, len);
+    if ((disjoint && matchesBase) ||
+        (!empty && first >= overlay.minDirtyReg && end <= overlay.maxDirtyReg &&
+         !std::memcmp(dst, srcBytes, len)))
+      return true;
+    if (covers && matchesBase) {
+      overlay.clear();
+    } else {
+      if (!empty && disjoint) {
+        const auto gapFirst = std::min(end, overlay.maxDirtyReg);
+        const auto gapEnd = std::max(first, overlay.minDirtyReg);
+        if (gapFirst < gapEnd) {
+          const auto gapBytes = (gapEnd - gapFirst) * 16u;
+          auto* shadow = static_cast<std::byte*>(files[bank]);
+          const auto offset = static_cast<std::size_t>(gapFirst * 16u);
+          std::memcpy(shadow + offset, base + offset, gapBytes);
+          if (countConstCopies) flatShadowBytes += gapBytes;
+        }
+      }
+      std::memcpy(dst, srcBytes, len);
+      overlay.include(first, range.registerCount);
+    }
+    for (auto reg = first; reg < end; ++reg)
+      dirtyConstFloatMask[floatStage][reg >> 6u] |= 1ull << (reg & 63u);
+    anyChanged = true;
+  } else if (bank == 0 || bank == 3) {
     const unsigned stage = bank == 0 ? 0u : 1u;
     if (materializeUmaFlatToShadow(stage)) {
       anyChanged = true;
@@ -808,7 +883,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
               (v.ringCursor & (d3d9::kUmaConstRingAlign - 1u)) != 0u) {
             return false;
           }
-          if (!d3d9::umaConstRingCapacityValid(umaConstRingCapacity)) {
+          if (!umaConstRingCpuData || !d3d9::umaConstRingCapacityValid(umaConstRingCapacity)) {
             return false;
           }
           const std::uint32_t physOff =
@@ -825,6 +900,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
               } else {
                 umaPsBanks = {};
               }
+              umaFlatOverlay[v.stage].clear();
               auto& slot = umaFlat[v.stage];
               slot.live = true;
               slot.cursor = v.ringCursor;

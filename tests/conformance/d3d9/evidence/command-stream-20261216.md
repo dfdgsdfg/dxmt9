@@ -2,10 +2,49 @@
 type: evidence
 title: "Public D3D9 command stream parity"
 status: passing
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Public D3D9 command stream parity
+
+## Indexed overlay follow-up on 2026-12-17
+
+Hadron 0.4.1 on ARM64 with the x86 FEX guest passed all nine grids with
+counters and frame sampling on, then with both off. Both runs reported
+zero mismatches, zero final references and ABI `0x7ac34a8330f528ff`.
+The same public wide snapshot and three inline writes now produced two
+direct binds and 8,192 bytes of local uploads. Returning to the original
+address reused the immutable UMA file. Later materialization copied
+4,080 bytes into the shadow, preserving the 16-byte patch. There were
+zero flat hash bytes, one memo hit in three probes and zero GPU or
+pipeline errors. The first Present precedes the constant grid, so its
+per-Present row excludes that later work. Totals use the exit counters.
+
+The logs and staged-build records are under
+`experiments/output/indexed-followup-20261217/command-{0,1}.*`.
+The x64 DLLs were built. This follow-up exercised the x86 guest only.
+
+## Hadron 0.4.1 x86
+
+The ARM64 host and x86 FEX guest passed all nine 16×16 readbacks with
+performance counters enabled and disabled. Both runs reported
+`COMMAND_STREAM:pass=1 refs=0` and ABI `0x7ac34a8330f528ff`. The new
+`indexed-constants` grid sets VS c200 before the first programmable VS,
+then performs a wide write and three address changes. Four scissored
+draws produce red, green, red and blue bands. The second draw selects
+the c64 pixel shader. The third restores the interpolated color pipeline.
+The final draw reads VS c200 by relative address.
+
+The instrumented run sent one 4,096-byte flat snapshot and three 16-byte
+inline updates. It recorded one direct flat binding, 4,096 bytes copied
+from a flat alias, 12,288 bytes uploaded to local slices, no flat hash
+work and one pipeline memo hit in three probes. GPU command-buffer and
+pipeline build error counts were zero. The local evidence is in
+`experiments/output/mtld3d-p0-p4-20261216/command-final-{0,1}.log` with
+matching staged-build records. The x64 fixture was built. The previous
+eight-grid x64 observations below predate this added check.
+
+## Sikarugir 11 historical matrix
 
 The builtin Sikarugir 11.0 r1 Wine lane passed **48 of 48 checks** on
 Apple Silicon with the five command stream paths, adaptive EVENT and

@@ -145,6 +145,8 @@ bool runCommandStream(IDirect3DDevice9* device) {
   OK(device->EndStateBlock(&selectLow.ptr));
   const float green[] = {0, 1, 0, 1}, blue[] = {0, 0, 1, 1};
   OK(device->SetPixelShaderConstantF(64, green, 1));
+  // A write made before the first programmable vertex shader must survive readback.
+  OK(device->SetVertexShaderConstantF(200, blue, 1));
   OK(device->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE));
   OK(device->BeginScene());
   for (LONG column = 0; column < 4; ++column) {
@@ -160,7 +162,49 @@ bool runCommandStream(IDirect3DDevice9* device) {
   }
   OK(device->EndScene());
   REQUIRE(pixels("constants", [](UINT x, UINT) { return x >= 4 && x < 8 ? kBlue : kGreen; }));
+
+  // vs_3_0 passes through position and selects COLOR0 from c[1 + int(c0.x)].
+  // Change only the address after the dense snapshot. A -> B -> A also
+  // requires restoring the interpolated-color pipeline after reading PS c64.
+  const DWORD relative[] = {0xfffe0300, 0x0200001f, 0x80000000, 0x900f0000, 0x0200001f, 0x80000000,
+                            0xe00f0000, 0x0200001f, 0x8000000a, 0xe00f0001, 0x02000001, 0xe00f0000,
+                            0x90e40000, 0x0200002e, 0xb0010000, 0xa0000000, 0x03000001, 0xe00f0001,
+                            0xa0e42001, 0xb0000000, 0x0000ffff};
+  const DWORD color[] = {0xffff0300, 0x0200001f, 0x8000000a, 0x900f0000,
+                         0x02000001, 0x800f0800, 0x90e40000, 0x0000ffff};
+  Com<IDirect3DVertexShader9> indexedVs;
+  Com<IDirect3DPixelShader9> colorPs;
+  OK(device->CreateVertexShader(relative, &indexedVs.ptr));
+  OK(device->CreatePixelShader(color, &colorPs.ptr));
+  OK(device->SetVertexShader(indexedVs.ptr));
+  OK(device->SetFVF(D3DFVF_XYZ));
+  // Keep every sample strictly inside the triangle after the D3D9 half-pixel fixup.
+  const float clip[] = {-2, -2, 0.5f, 5, -2, 0.5f, -2, 5, 0.5f};
+  const float redConstant[] = {1, 0, 0, 1};
+  const RECT fullRect{0, 0, kSize, kSize};
+  OK(device->SetScissorRect(&fullRect));
+  OK(device->Clear(0, nullptr, D3DCLEAR_TARGET, 0xff000000, 1.0f, 0));
+  OK(device->SetVertexShaderConstantF(6, redConstant, 1));
+  // Force a wide pending interval independent of the preceding readback cut.
+  OK(device->SetVertexShaderConstantF(40, green, 1));
+  OK(device->BeginScene());
+  for (LONG column = 0; column < 4; ++column) {
+    const RECT rect{4 * column, 0, 4 * column + 4, kSize};
+    const float address[] = {column % 2 ? 199.0f : 5.0f, 0, 0, 0};
+    OK(device->SetScissorRect(&rect));
+    OK(device->SetPixelShader(column == 1 ? high.ptr : colorPs.ptr));
+    OK(device->SetVertexShaderConstantF(0, address, 1));
+    OK(device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, clip, 3 * sizeof(float)));
+  }
+  OK(device->EndScene());
+  REQUIRE(pixels("indexed-constants", [](UINT x, UINT) {
+    constexpr std::array<DWORD, 4> columns{kRed, kGreen, kRed, kBlue};
+    return columns[x / 4];
+  }));
+  OK(device->SetVertexShader(nullptr));
   OK(device->SetPixelShader(nullptr));
+  OK(device->SetFVF(kFvf));
+  OK(device->SetStreamSource(0, vb.ptr, 0, sizeof(Vertex)));
 
   // A different complete backing for each stripe, then an append into a
   // disjoint range. Both buffers are smaller than the old 256-byte cutoff.

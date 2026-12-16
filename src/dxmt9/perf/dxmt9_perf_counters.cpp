@@ -581,7 +581,9 @@ void countRenderPassEnd(EncoderSplitReason reason) {
 }
 
 void publishDrawCounters(DrawCounters& delta) {
-  if (delta.calls == 0u && delta.repeatCandidates == 0u) return;
+  if (delta.calls == 0u && delta.repeatCandidates == 0u && delta.flatShadowBytes == 0u &&
+      delta.bankShadowBytes == 0u && delta.psoMemoProbes == 0u)
+    return;
   auto& c = counters();
   add(c.drawCalls, delta.calls);
   if (delta.indexed) add(c.drawIndexedCalls, delta.indexed);
@@ -597,6 +599,14 @@ void publishDrawCounters(DrawCounters& delta) {
   if (delta.repeated) add(c.drawRepeatedIndexed, delta.repeated);
   if (delta.sharedUpCalls) add(c.drawSharedUpCalls, delta.sharedUpCalls);
   if (delta.sharedUpBytes) add(c.drawSharedUpBytes, delta.sharedUpBytes);
+  if (delta.psoMemoProbes) add(c.psoMemoProbes, delta.psoMemoProbes);
+  if (delta.psoMemoHits) add(c.psoMemoHits, delta.psoMemoHits);
+  if (delta.flatDirectBinds) add(c.flatDirectBinds, delta.flatDirectBinds);
+  if (delta.flatHashBytes) add(c.flatHashBytes, delta.flatHashBytes);
+  if (delta.flatCacheHits) add(c.flatCacheHits, delta.flatCacheHits);
+  if (delta.flatUploadBytes) add(c.flatUploadBytes, delta.flatUploadBytes);
+  if (delta.flatShadowBytes) add(c.flatShadowBytes, delta.flatShadowBytes);
+  if (delta.bankShadowBytes) add(c.bankShadowBytes, delta.bankShadowBytes);
   delta = {};
 }
 
@@ -1262,6 +1272,17 @@ std::array<std::uint64_t, 6> readCommandStreamStats() noexcept {
   const auto& c = counters();
   return {load(c.drawCalls),         load(c.drawIndexedCalls),  load(c.drawRepeatedIndexed),
           load(c.drawSharedUpCalls), load(c.drawSharedUpBytes), load(c.directRingAdaptive)};
+}
+
+std::array<std::uint64_t, 2> readPsoMemoStats() noexcept {
+  const auto& c = counters();
+  return {load(c.psoMemoProbes), load(c.psoMemoHits)};
+}
+
+std::array<std::uint64_t, 4> readFlatConstStats() noexcept {
+  const auto& c = counters();
+  return {load(c.flatDirectBinds), load(c.flatShadowBytes), load(c.flatUploadBytes),
+          load(c.flatHashBytes)};
 }
 
 std::array<std::uint64_t, 3> readRenderPassAndGpuStats() noexcept {

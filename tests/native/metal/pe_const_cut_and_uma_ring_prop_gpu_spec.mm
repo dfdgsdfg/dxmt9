@@ -13,6 +13,7 @@
 #include "metal/dxmt9_direct_encode_state.hpp"
 #include "metal/dxmt9_command_queue.hpp"
 #include "metal/dxmt9_device.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>
 #include <array>
@@ -415,6 +416,20 @@ SectionSpec makeArraySec(std::uint16_t kind, std::span<const T> vals) {
   return s;
 }
 
+SectionSpec makeConstRangeSec(std::uint16_t kind, std::uint32_t startReg,
+                              std::span<const std::array<float, 4>> regs) {
+  SectionSpec s{kind, 16u, static_cast<std::uint32_t>(regs.size()),
+                std::vector<std::byte>(sizeof(D9CCommandChunkWireConstantRange) +
+                                       regs.size() * sizeof(std::array<float, 4>))};
+  const D9CCommandChunkWireConstantRange range{startReg, static_cast<std::uint32_t>(regs.size())};
+  std::memcpy(s.bytes.data(), &range, sizeof(range));
+  if (!regs.empty()) {
+    std::memcpy(s.bytes.data() + sizeof(range), regs.data(),
+                regs.size() * sizeof(std::array<float, 4>));
+  }
+  return s;
+}
+
 std::vector<std::byte> packDrawRecord(D9CCommandChunkWireDrawHeader hdr,
                                       std::vector<SectionSpec> sections) {
   std::sort(sections.begin(), sections.end(),
@@ -722,7 +737,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
   //   D2: Switch from UmaFlat VS -> Direct-Bank VS writing ONLY bank 0 (c0) while reading
   //       c0 + c40 (bank 4) — proves UmaFlat materialized into shadow before bank 0 took UmaLive.
   //   D3: Switch back to UmaFlat VS, then partial inline SET_VS_CONST_F modifying ONLY c0
-  //       (a0.x=39 -> c40) — proves inline update materialized UmaFlat without losing c40.
+  //       (a0.x=39 -> c40) — checks the inline overlay preserves the untouched c40.
   //   D4: Keep UmaFlat VS live while pumping PS bank 0 past capacity/4 -> verifies static
   //       UmaFlat promotion advances gpuCompletedCursor AND keeps c40 bit-exact!
   {
@@ -888,10 +903,129 @@ void testLiveMetal4UmaConstRingGpuOracle() {
               "Subtest D3: partial inline SET_VS_CONST_F after UmaFlat lost untouched c40");
     }
 
-    // D4: Pin a static UmaFlat VS slice (c0.x=39 -> c40=(0.6, 0.4, 0.2, 1.0)) and pump
-    // PS bank 0 past capacity/4 to verify static UmaFlat promotion advances gpuCompletedCursor
-    // without deadlock AND preserves c40 bit-exact!
+    // D3b: Inherit a sparse c0 write, replace it with an indexed UmaFlat
+    // alias, then sparsely override c0 in a DRAW section.
+    // The final direct shader exposes c0.x in red and the untouched flat c40
+    // in green/blue/alpha, so stale alias state changes the exact readback.
+    // Expected RGBA=(0.2, 0.6, 0.8, 1.0) -> BGRA=(204, 153, 51, 255).
     vsRegs[0] = {39.0f, 0.0f, 0.0f, 0.0f};
+    vsRegs[6] = {1.0f, 0.0f, 0.0f, 1.0f};
+    vsRegs[40] = {0.0f, 0.6f, 0.8f, 1.0f};
+    const auto beforeFlat = dxmt9::perf::readFlatConstStats();
+    {
+      WireBuilder wb;
+      struct InlineVsC0 {
+        D9CCommandChunkWireConstantRange range;
+        float val[4];
+      } inheritedC0{{0u, 1u}, {7.0f, 0.0f, 0.0f, 0.0f}};
+      std::vector<std::byte> inheritedBytes(sizeof(inheritedC0));
+      std::memcpy(inheritedBytes.data(), &inheritedC0, sizeof(inheritedC0));
+      wb.addRecord(D9C_COMMAND_RECORD_SET_VS_CONST_F, inheritedBytes);
+
+      const auto vsFlat = writeUmaBank(0u, kUmaFlatBank, vsRegs);
+      const std::array<D9CCommandChunkWireUmaConstBank, 1> umaSec = {vsFlat};
+      const unsigned hVsIdx = wb.addHandle(vsIdxId);
+      const unsigned hPsCol = wb.addHandle(psColId);
+      const std::array<D9CCommandChunkWireShaderBinding, 2> indexedShaders = {{
+          {0u, 1u, hVsIdx, 0u},
+          {1u, 1u, hPsCol, 0u},
+      }};
+      D9CCommandChunkWireDrawHeader dh{};
+      dh.primitiveType = 4u;
+      dh.primitiveCount = 1u;
+      wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                   packDrawRecord(dh, {makeArraySec<D9CCommandChunkWireShaderBinding>(
+                                           D9C_COMMAND_CHUNK_SECTION_SHADER, indexedShaders),
+                                       makeArraySec<D9CCommandChunkWireUmaConstBank>(
+                                           D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
+      submitAndFlush(wb);
+      const auto indexedBgra = readPixel00();
+      require(std::abs(int(indexedBgra[0]) - 204) <= 1 &&
+                  std::abs(int(indexedBgra[1]) - 153) <= 1 && indexedBgra[2] <= 1 &&
+                  indexedBgra[3] == 255,
+              "Subtest D3b: indexed UmaFlat alias must expose c40 before sparse override");
+    }
+
+    const auto afterFlat = dxmt9::perf::readFlatConstStats();
+    require(afterFlat[0] > beforeFlat[0], "indexed full snapshot reached direct UMA binding");
+    // Change just the relative address, repeat the patch, then restore the base.
+    // The first write gathers once. The second reuses that slice across CBs.
+    for (const float index : {5.0f, 5.0f, 39.0f}) {
+      WireBuilder wb;
+      const std::array<std::array<float, 4>, 1> delta = {{{index, 0.0f, 0.0f, 0.0f}}};
+      D9CCommandChunkWireDrawHeader dh{};
+      dh.primitiveType = 4u;
+      dh.primitiveCount = 1u;
+      wb.addRecord(
+          D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+          packDrawRecord(dh, {makeConstRangeSec(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, 0u, delta)}));
+      submitAndFlush(wb);
+      const auto pixel = readPixel00();
+      require(
+          pixel[3] == 255 && (index == 5.0f ? pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 255
+                                            : pixel[0] == 204 && pixel[1] == 153 && pixel[2] == 0),
+          "IndexedConstTransport.IndexedReadsAgree on consecutive inline DRAW deltas");
+    }
+    const auto afterDelta = dxmt9::perf::readFlatConstStats();
+    require(afterDelta[0] > afterFlat[0] && afterDelta[1] == afterFlat[1] &&
+                afterDelta[2] == afterFlat[2] + 4096u && afterDelta[3] == afterFlat[3],
+            "indexed patch gathers once, reuses its slice, then resumes direct binding");
+
+    // Extend the overlay over c6. The relative read must still see the original
+    // red c6 before a second address change selects the newly patched c20.
+    {
+      WireBuilder wb;
+      D9CCommandChunkWireDrawHeader dh{};
+      dh.primitiveType = 4u;
+      dh.primitiveCount = 1u;
+      const std::array<std::array<float, 4>, 1> address = {{{5.f, 0.f, 0.f, 0.f}}};
+      const std::array<std::array<float, 4>, 1> blue = {{{0.f, 0.f, 1.f, 1.f}}};
+      wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                   packDrawRecord(
+                       dh, {makeConstRangeSec(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, 0u, address)}));
+      wb.addRecord(
+          D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+          packDrawRecord(dh, {makeConstRangeSec(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, 20u, blue)}));
+      submitAndFlush(wb);
+      require(readPixel00() == std::array<std::uint8_t, 4>{0, 0, 255, 255},
+              "indexed draw must preserve c6 inside a disjoint overlay gap");
+      const auto afterGap = dxmt9::perf::readFlatConstStats();
+      require(afterGap[1] == afterDelta[1] + 19ull * 16u,
+              "only the gap between c0 and c20 is copied into the shadow");
+      WireBuilder next;
+      const std::array<std::array<float, 4>, 1> selectBlue = {{{19.f, 0.f, 0.f, 0.f}}};
+      next.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                     packDrawRecord(dh, {makeConstRangeSec(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, 0u,
+                                                           selectBlue)}));
+      submitAndFlush(next);
+      require(readPixel00() == std::array<std::uint8_t, 4>{255, 0, 0, 255},
+              "indexed draw must see c20 in the persistent overlay");
+    }
+
+    {
+      WireBuilder wb;
+      const std::array<D9CCommandChunkWireShaderBinding, 1> directShader = {{
+          {0u, 1u, wb.addHandle(vsDirId), 0u},
+      }};
+      const std::array<std::array<float, 4>, 1> sparseOverride = {{{0.2f, 0.0f, 0.0f, 0.0f}}};
+      D9CCommandChunkWireDrawHeader dh{};
+      dh.primitiveType = 4u;
+      dh.primitiveCount = 1u;
+      wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                   packDrawRecord(dh, {makeArraySec<D9CCommandChunkWireShaderBinding>(
+                                           D9C_COMMAND_CHUNK_SECTION_SHADER, directShader),
+                                       makeConstRangeSec(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, 0u,
+                                                         sparseOverride)}));
+      submitAndFlush(wb);
+      const auto bgra = readPixel00();
+      require(std::abs(int(bgra[0]) - 204) <= 1 && std::abs(int(bgra[1]) - 153) <= 1 &&
+                  std::abs(int(bgra[2]) - 51) <= 1 && bgra[3] == 255,
+              "Subtest D3b: sparse DRAW override after indexed UmaFlat lost c0 or preserved c40");
+    }
+
+    // D4: Pin a static UmaFlat VS slice, override the address to select c40,
+    // then push PS bank 0 past capacity/4 to force promotion of the merged file.
+    vsRegs[0] = {5.0f, 0.0f, 0.0f, 0.0f};
     vsRegs[40] = {0.6f, 0.4f, 0.2f, 1.0f};
     {
       const auto vsFlat = writeUmaBank(0u, kUmaFlatBank, vsRegs);
@@ -899,12 +1033,19 @@ void testLiveMetal4UmaConstRingGpuOracle() {
       const std::array<D9CCommandChunkWireUmaConstBank, 1> umaSec = {vsFlat};
       {
         WireBuilder wb;
+        const unsigned hVsIdx = wb.addHandle(vsIdxId);
+        const D9CCommandChunkWireShaderBinding sh{0u, 1u, hVsIdx, 0u};
         D9CCommandChunkWireDrawHeader dh{};
         dh.primitiveType = 4u;
         dh.primitiveCount = 1u;
         wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-                     packDrawRecord(dh, {makeArraySec<D9CCommandChunkWireUmaConstBank>(
-                                            D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
+                     packDrawRecord(dh, {makeSec(D9C_COMMAND_CHUNK_SECTION_SHADER, sh),
+                                         makeArraySec<D9CCommandChunkWireUmaConstBank>(
+                                             D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
+        const std::array<std::array<float, 4>, 1> selectHigh = {{{39.f, 0.f, 0.f, 0.f}}};
+        wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                     packDrawRecord(dh, {makeConstRangeSec(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, 0u,
+                                                           selectHigh)}));
         submitAndFlush(wb);
       }
       const std::uint64_t targetCursor = flatStartCursor + (alloc.capacity / 4u) + 16384u;
@@ -926,6 +1067,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
           __atomic_load_n(&constHdr->gpuCompletedCursor, __ATOMIC_ACQUIRE);
       require(completedAfter >= flatStartCursor + (alloc.capacity / 4u),
               "Subtest D4: static UmaFlat promotion must advance gpuCompletedCursor");
+      std::memset(constData + (flatStartCursor & (alloc.capacity - 1u)), 0, 4096u);
       {
         WireBuilder wb;
         D9CCommandChunkWireDrawHeader dh{};
@@ -957,6 +1099,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
 }  // namespace
 
 int main() {
+  setenv("DXMT9_PERF_COUNTERS", "1", 1);
   @autoreleasepool {
     testAnalyzeD3dbcConstMeta();
     testConstShadowPartialRangeDifferentialProperty();

@@ -32,7 +32,7 @@ lane = "builtin"
 arch = "x86"
 status = "passing"
 source = "tests/conformance/d3d9/evidence/command-stream-20261216.md:1"
-summary = "Sikarugir 11 builtin passed with default and all five paths enabled. Eight exact readback grids, UP binding checks and final Release zero."
+summary = "Hadron 0.4.1 builtin passed nine exact readback grids including relative constants, with counters enabled and disabled. UP binding checks passed and final Release was zero."
 
 [[case]]
 executable = "d3d9_command_stream_x64.exe"

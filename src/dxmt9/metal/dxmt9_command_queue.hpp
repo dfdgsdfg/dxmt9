@@ -47,6 +47,11 @@ public:
   CommandQueue& operator=(const CommandQueue&) = delete;
 
   bool started() const noexcept { return static_cast<bool>(metal4_); }
+  bool psoMemoEnabled() const noexcept { return psoMemoEnabled_.load(std::memory_order_acquire); }
+  void setPsoMemoEnabledForTest(bool enabled) {
+    (void)drainDirectEncodeQueue();
+    psoMemoEnabled_.store(enabled, std::memory_order_release);
+  }
   direct_wire::PassLoweringMode passLoweringMode() const noexcept {
     return passLoweringMode_.load(std::memory_order_acquire);
   }
@@ -267,6 +272,7 @@ private:
   direct_wire::DirectEncodeDefaults directEncodeDefaults_{};  // Protected by mutex_.
   std::atomic<bool> directEncodeResetPending_{false};
   std::atomic<bool> queryPendingTerminal_{false};
+  std::atomic<bool> psoMemoEnabled_{true};
   std::atomic<direct_wire::PassLoweringMode> passLoweringMode_{
       direct_wire::resolvePassLoweringModeFromEnv()};
   std::atomic<std::uint64_t> passLoweringOpenedPasses_{0u};

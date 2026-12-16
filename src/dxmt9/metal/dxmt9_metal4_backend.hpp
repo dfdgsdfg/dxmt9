@@ -19,6 +19,10 @@
 #include <type_traits>
 #include <vector>
 
+namespace dxmt9::perf {
+struct PresentWork;
+}
+
 namespace dxmt9::metal4 {
 
 /// Returns true when the OS is macOS 26.0+ and `device` supports
@@ -177,7 +181,7 @@ public:
                             std::uint32_t maxSamplers,
                             bool supportAttributeStrides = false) const noexcept;
 
-  Metal4ActiveRecording beginCommandBuffer() noexcept;
+  Metal4ActiveRecording beginCommandBuffer(perf::PresentWork* work = nullptr) noexcept;
   /// Ends encoding on `rec` so it can be staged in a multi-CB commit batch
   /// before calling `commitCommandBuffers`. Idempotent if already ended.
   void endCommandBuffer(Metal4ActiveRecording& rec) noexcept;

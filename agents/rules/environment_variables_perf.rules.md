@@ -20,7 +20,7 @@ perf-probe toolkit.
 | `DXMT9_PERF_PSO_CACHE_DIAGNOSTICS` | Opt-in PSO-cache lookup/source-generation/source-library/slot-publication, bounded final-key cardinality, and pre-source VS/PS/clip/layout/declaration/stream-binding/FVF/depth/stencil identity decomposition. Requires `DXMT9_PERF_COUNTERS=1`; disabled path performs only a cached gate and never allocates or reads key payloads | `0` |
 | `DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS` | Emit counters every N presents (numeric) | `0` |
 | `DXMT9_PERF_PROCESS_MEMORY_PRESENTS` | Opt-in low-frequency process-memory observer interval in encoded Presents; requires `DXMT9_PERF_COUNTERS=1`. Positive decimal N samples Mach task RSS (`resident_size`), VM (`virtual_size`), physical footprint, and a flattened 64-bit VM-map walk clipped to `[0,4 GiB)` for mapped bytes and largest free gap. Results feed cumulative latest/peak counters; query failures are counted. Unset, malformed and `0` perform no Mach query, map walk, clock read, allocation, or counter write. Diagnostic only; never a promotion claim by itself. | `0` |
-| `DXMT9_PERF_FRAME_SAMPLING` | Per-frame counter delta snapshots | `0` |
+| `DXMT9_PERF_FRAME_SAMPLING` | Per-Present counter deltas, encoder work and PE producer samples with perf counters enabled | `0` |
 | `DXMT9_PERF_UPLOAD_ARENA_LOCK_SPLIT` | Opt-in native-TID-qualified acquisition-wait and hold timing for `DeviceImpl::uploadBufferData/Range` queue mutexes and buffer HandleArena `update/updateMany/inspect/reclaimCompleted`. Emits cumulative `[dxmt9-upload-arena-lock]` rows at Info level every 60 process-global submitPresent calls. | `0` |
 | `DXMT9_3DMARK05_REQUIRE_UNLOCKED` | 3DMark05 launcher guard: fail early when macOS reports `CGSSessionScreenIsLocked=Yes`, avoiding false black/factory-only perf captures. Set to `0` only for deliberate locked-session experiments | `1` |
 | `DXMT9_3DMARK05_LANE` | Canonical reusable 3DMark05 selection: `gt1`, `gt2`, `gt3`, `graphics`, `cpu1`, `cpu2`, `cpu`, `score`, `feature`, `batch`, or `all`. The launcher appends the standard headless flags and records the resolved identity in `result.json:benchmark_lane` | `gt1` |
@@ -50,6 +50,24 @@ perf-probe toolkit.
 | `DXMT9_3DMARK05_SYSTEM_TRACE_CPU_PRODUCER_THREAD_REGEX` | Default for `run_3dmark05_system_trace_sidecar.sh --cpu-producer-thread-regex`; when set, the xctrace CPU summary verdict treats the matching thread as the P4 producer instead of auto-selecting the highest-weight target-process thread | unset |
 | `DXMT9_3DMARK05_SYSTEM_TRACE_CPU_PRODUCER_FROM_PE_LOG` | Default for `run_3dmark05_system_trace_sidecar.sh --cpu-producer-from-pe-log`; forces PE recorder stats/log info when no explicit regex is set, passes the wrapped probe's `3dmark05-direct.log` to the CPU summarizer, and lets it prefer unix-side `unix_commit_chunk_entry native_tid=0x...` selectors before falling back to PE `pe_present_* thread_id=0x...` selectors. PE ids are Win32 thread ids, so a PE-source `producer-thread-not-found` verdict means native Mach/pthread mapping is still needed | `0` |
 | `DXMT9_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB` | Free-space guard for `run_3dmark05_system_trace_sidecar.sh` before launching xctrace. Defaults to `4096` because a 10s all-processes 3DMark05 Metal System Trace has failed during Instruments trim with about `2.4GiB` free. Set `0` only for deliberate partial-run risk; dry-runs print a warning instead of failing | `4096` |
+
+## Per-Present work samples
+
+With both `DXMT9_PERF_COUNTERS=1` and `DXMT9_PERF_FRAME_SAMPLING=1`, the
+encoder logs `[dxmt9-perf-work frame=…]` at a successful Present. At info
+level the PE file records `producer_frame frame=…` after publication.
+The [offline analyzer](../../scripts/perf/analyze_present_work.py) joins
+these with `dxmt9-perf-frame` on a single device's Present ordinal.
+Use a continuous window with positive wall intervals. Capture with the
+same settings on both sides of an instrumented comparison. Extra lines,
+clock reads and PE log I/O can affect the run.
+
+`dequeue_ns` includes polling, ingestion and any wait inside the worker's
+dequeue calls. `encode_ns` spans chunk encoding and local counter publication.
+`ring_ns` measures slow local constant/UP reservations. The Metal allocator
+wait is timed independently. PE timings include the bridge and belong to
+the requesting Present. These intervals can overlap. The ordinal keys
+identify work membership. Completion, display time and thread CPU need separate evidence.
 
 ## Perfetto analysis surface
 

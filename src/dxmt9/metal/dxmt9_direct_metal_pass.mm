@@ -1034,6 +1034,7 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
       activeMetal4RenderEncoder_.reset();
     }
     if (countersEnabled_) perf::countRenderPassEnd(reason);
+    if (presentWork_ && reason == perf::EncoderSplitReason::Final) ++presentWork_->finalCloses;
   }
   resetPerPassEncoderBindings();
   activePassHints_ = {};

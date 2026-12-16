@@ -1,6 +1,7 @@
 #pragma once
 
 #include "d3d9_pe_shader_bytecode_scan.hpp"
+#include "wire/d3d9_uma_const_ring.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,12 +10,24 @@
 
 namespace dxmt9::d3d9::pe {
 
+enum class PeFloatTransport : std::uint8_t { Subbanks, Flat, Inline };
+
 struct PeShaderConstMeta {
   std::uint16_t maxConstF = 256u;
   bool indexedFloat = true;
   using Word = std::uintptr_t;
   static constexpr std::uint32_t kWordBits = sizeof(Word) * 8u;
   std::array<Word, 256u / kWordBits> liveFloat{};
+
+  // IndexedConstTransport.Indexed. The complete pending interval includes
+  // writes filtered by a previous shader. Only the wire representation changes.
+  [[nodiscard]] constexpr PeFloatTransport transport(std::uint32_t start,
+                                                     std::uint32_t end) const noexcept {
+    if (!indexedFloat) return PeFloatTransport::Subbanks;
+    return start < end && end <= maxConstF && end - start <= kUmaInlineFloatRegisters
+               ? PeFloatTransport::Inline
+               : PeFloatTransport::Flat;
+  }
 
   // UMA banks are aligned to their 8- or 32-register width. Each one fits
   // in one native dirty word, including on the WoW64 producer.

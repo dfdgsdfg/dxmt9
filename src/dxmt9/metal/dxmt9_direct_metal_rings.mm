@@ -148,6 +148,15 @@ void MetalDirectBackendOps::syncSharedConstRingBinding() noexcept {
   const std::uint64_t epoch = queue_.sharedConstRingEpoch();
   if (__builtin_expect(epoch == umaConstRingEpoch_, 1)) return;
   auto binding = queue_.sharedConstRing();
+  if (activeEncodeState_) {
+    // Resolve logical values before releasing either owner of the old mapping.
+    activeEncodeState_->setUmaConstRing(binding.cpuData, binding.capacity);
+  }
+  if (umaConstRingHeader_ != binding.header) {
+    umaConstRingHighWater_ = activeCbMaxUmaConstCursor_ = 0u;
+    fastConstClean_ = {};
+    uploadedConstBuffer_ = {};
+  }
   umaConstRingHeader_ = binding.header;
   umaConstRingCpuData_ = binding.cpuData;
   umaConstRingGpuDataAddr_ = binding.gpuDataAddr;
@@ -156,9 +165,6 @@ void MetalDirectBackendOps::syncSharedConstRingBinding() noexcept {
   umaConstRingMemOwner_ = std::move(binding.memoryOwner);
   umaConstRingBufOwner_ = std::move(binding.metalBufferOwner);
   umaConstRingEpoch_ = epoch;
-  if (activeEncodeState_) {
-    activeEncodeState_->setUmaConstRing(umaConstRingCpuData_, umaConstRingCapacity_);
-  }
 }
 
 void MetalDirectBackendOps::materializeStageUmaBanksToShadow(DirectEncodeState& state,
@@ -347,6 +353,9 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     return true;
   }
 
+  // Only time the slow path of the shared local constant/UP bump ring.
+  auto* const work = &ring == &constRing_ ? presentWork_ : nullptr;
+  const auto start = perf::PresentWork::start(work);
   const auto completedSeq = queue_.completedSeqIdAcquire();
   while (!ring.inFlight.empty() && ring.inFlight.front().seqId <= completedSeq) {
     ring.inFlight.pop_front();
@@ -392,6 +401,7 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     ring.cbReusedSpanCount = 0u;
     ++ring.wrapEpoch;
     cand = 0u;
+    if (work) ++work->ringWraps;
     needGrow = false;
   }
   if (needGrow) {
@@ -432,6 +442,7 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     ring.gpuAddress = static_cast<std::uint64_t>([newBuf.get() gpuAddress]);
     ring.buffer = metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(newBuf.release());
     queue_.residencySet().addAllocation(ring.buffer.handle);
+    if (work) ++work->ringGrows;
     ring.capacity = newCap;
     ring.cursor = 0u;
     ring.cbStart = 0u;
@@ -449,6 +460,10 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
   outContents = ring.contents + cand;
   ring.cursor = cand + alignedBytes;
   recomputeRingSafeEnd(ring);
+  if (work) {
+    ++work->ringSlow;
+    work->ringNs += perf::PresentWork::elapsedNs(start);
+  }
   return true;
 }
 

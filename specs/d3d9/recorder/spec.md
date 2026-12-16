@@ -1570,7 +1570,7 @@ Public binding semantics, record order and failure handling apply on all paths.
 |---|---|---|
 | P0 | Before the next draw, the first writer after a published Present may seal exactly 512 records through the usual capacity path. Require a direct slot, a sleeping consumer with no unread work, no failure, no pending group, no Present or readback and no existing capacity reason. Closing the writer consumes the opportunity. | The command ring still owns wakeup. The cut requests no Metal commit and grants no query coverage. |
 | P1 | The [encoder](../../backend/direct-wire-encode/spec.md) may reuse a valid native indexed binding for the immediately following eligible draw. | Every draw retains its own parameters and order. |
-| P2 | Analyze VS/PS float reads at shader creation, including matrix rows. Snapshot the selected metadata on bind, StateBlock apply and reset. For UMA staging intersect dirty native words with live registers in each bank. Use full flat storage for relative or unknown reads. | Skipping every bank suppresses inline emission for that stage. Skipped dirty bits survive until a successful full-bank or inline write covers them. |
+| P2 | Analyze VS/PS float reads at shader creation, including matrix rows. Snapshot the selected metadata on bind, StateBlock apply and reset. For UMA staging intersect dirty native words with live registers in each bank. Relative or unknown reads retain full visibility and use the indexed transport below. | Skipping every bank suppresses inline emission for that stage. Skipped dirty bits survive until a successful full-bank or inline write covers them. |
 | P3 | Size DEFAULT+DYNAMIC rings within the existing low-address budget. For 1 byte through 16 KiB, pack subranges at 256-byte strides rounded up to the required size. Reduce 16, 8 or 4 requested slots down to two under pressure. | DISCARD skips active and unretired slots. NOOVERWRITE uses the active slot. Exhaustion stages the update. Publish a switch only after successful Unlock and invalidate a previous direct binding on staged DISCARD. |
 | P4 | Reserve UP geometry alongside GPU-retired constant banks. Copy vertex and index data once, then publish a pointer-free descriptor after admission. Retain the allocation on capacity retry and rewind unpublished bytes on failure. | A busy, absent or undersized arena keeps the inline path. Only inline bytes contribute to inline payload capacity. Shared snapshots consume the separate bounded arena. |
 
@@ -1585,6 +1585,46 @@ checks and publications, actual staging writes and aligned reservations,
 filtered bank bytes and accepted shared or inline UP calls. Staging can include
 abandoned attempts. A skipped bank may be counted again on each draw while
 dirty. Filtered bytes therefore cannot establish a bandwidth saving.
+
+#### Indexed float transport (`R-CORE-REC-7.69`)
+
+`PeShaderConstMeta::transport` uses the complete half-open dirty interval
+of each stage. A relative or conservatively classified shader can access
+all 256 VS or 224 PS float registers. Count gaps inside the interval and
+include dirty values left by earlier shaders. A nonempty interval of up to
+16 registers uses the existing inline writer. A wider interval tries to
+reserve the full flat file on the shared ring. An unavailable ring retains
+the existing sparse fallback. The two stages can choose independently.
+
+Successful draw admission settles the covered writes. Capacity retry
+reconstructs the pending range from the shadow. An empty range sends no new
+values, even if the shader changes. The
+[encoder](../../backend/direct-wire-encode/spec.md#45-indexed-constant-visibility)
+must preserve all previously settled values. The wire schema and completion
+waterline are unchanged.
+
+The PE `indexed_constants` snapshots report accepted flat and inline stages
+and their payload bytes on the active UMA path. `inline_full_bytes` sums
+the full stage sizes for those inline updates. It is a comparison quantity.
+It excludes headers, alignment and native copies. Ring fallbacks and sparse
+retries count attempts separately. Keep the PE Present interval distinct
+from the host counter interval.
+
+#### Producer work by Present
+
+With counters and frame sampling enabled, the PE recorder logs an info row
+for each successfully published `wirePresentOrdinal`. `producer_frame` sums
+elapsed QPC time and call counts for SYNC and PACE_PRESENT doorbells and
+for busy shared-command slots. A slot interval includes the wake attempt,
+spin and any yield or sleep. The doorbell intervals include bridge cost.
+Pacing belongs to the caller's ordinal even when it targets an older GPU
+completion. Zero calls distinguish a skipped path from a short call.
+
+`const_bytes` is the difference of cumulative staging writes at publication.
+`const_fallbacks` includes flat and subbank allocation fallback attempts.
+`indexed_fallbacks` is the flat subset. All can include work from retries.
+The per-Present accumulator resets independently of the existing periodic
+stats. Sampling changes no wire fields or doorbell decisions.
 
 ## 7. Acceptance matrix
 

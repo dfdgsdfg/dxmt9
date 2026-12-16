@@ -39,6 +39,10 @@ test('dxmt9-test-audit-specs-hygiene', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_audit_specs_hygiene.py')],
      suite: ['audits', 'scripts', 'cpu'])
 
+test('dxmt9-test-present-work', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_present_work.py')],
+     suite: ['scripts', 'cpu'])
+
 test('dxmt9-test-bench-compare', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_bench_compare.py')],
      suite: ['scripts', 'cpu'])

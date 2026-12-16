@@ -71,7 +71,8 @@ class HadronRuntimeTests(unittest.TestCase):
                 resolve.load_manifest(path)
 
     def test_environment_binds_loader_and_preserves_explicit_sync_and_cache(self):
-        base = {"WINESERVER": "other", "FEX_DISKCACHE": "0", "WINEMSYNC": "1"}
+        base = {"WINESERVER": "other", "FEX_DISKCACHE": "0",
+                "FEX_DYNAMICL1CACHE": "0", "WINEMSYNC": "1"}
         env = self.wine.runtime_env(base)
         self.assertEqual(base["WINESERVER"], "other")
         self.assertEqual(env["WINESERVER"], str(self.wine.path / "bin/wineserver"))
@@ -79,6 +80,7 @@ class HadronRuntimeTests(unittest.TestCase):
         self.assertEqual(env["DYLD_LIBRARY_PATH"], str(self.wine.unix_dir))
         self.assertEqual(env["DYLD_FALLBACK_LIBRARY_PATH"], str(self.wine.path / "ext/lib"))
         self.assertEqual((env["WINEMSYNC"], env["WINEESYNC"], env["FEX_DISKCACHE"]), ("1", "0", "0"))
+        self.assertEqual(env["FEX_DYNAMICL1CACHE"], "0")
 
     def test_trace_runtime_staging_paths_and_live_hashes_agree(self):
         app = self.apps[suite.MARK06]
@@ -147,6 +149,38 @@ class HadronRuntimeTests(unittest.TestCase):
         self.assertEqual(result["launcher_env"]["WINEMSYNC"], "1")
         self.assertTrue(result["benchmark_conditions"]["nojit_arg"])
         self.assertEqual(result["benchmark_conditions"]["sync_observed"], [])
+
+    def test_fex_dynamic_l1_env_reaches_wine_child_and_is_recorded(self):
+        for value in ("0", "1", None):
+            overrides = {} if value is None else {"FEX_DYNAMICL1CACHE": value}
+            code, _, env = self.run_mocked(overrides=overrides)
+            self.assertEqual(code, 0)
+            self.assertEqual(env.get("FEX_DYNAMICL1CACHE"), value)
+            result = json.loads((self.root / suite.SFIV / "result.json").read_text())
+            self.assertEqual(result["launcher_env"]["FEX_DYNAMICL1CACHE"], value)
+
+    def test_fex_suite_request_is_recorded_and_removed_before_wine_child(self):
+        cases = (("fixed", "0"), ("adaptive", "1"), ("default", None))
+        for requested, value in cases:
+            overrides = {"DXMT9_EXPERIMENT_FEX_L1_REQUESTED": requested}
+            if value is not None:
+                overrides["FEX_DYNAMICL1CACHE"] = value
+            code, _, env = self.run_mocked(overrides=overrides)
+            self.assertEqual(code, 0)
+            self.assertNotIn("DXMT9_EXPERIMENT_FEX_L1_REQUESTED", env)
+            result = json.loads((self.root / suite.SFIV / "result.json").read_text())
+            self.assertEqual(result["fex_l1_control"]["requested"], requested)
+            self.assertEqual(result["fex_l1_control"]["observed_launcher_env_value"], value)
+            self.assertFalse(result["fex_l1_control"]["runtime_activation_observed"])
+
+    def test_mismatched_fex_request_fails_before_launch(self):
+        code, stage, env = self.run_mocked(
+            overrides={"DXMT9_EXPERIMENT_FEX_L1_REQUESTED": "fixed",
+                       "FEX_DYNAMICL1CACHE": "1"}
+        )
+        self.assertEqual(code, 2)
+        stage.assert_not_called()
+        self.assertEqual(env, {})
 
     def test_alternate_backend_override_survives_skip_stage(self):
         key = "DXMT9_EXPERIMENT_WINE_DLLOVERRIDES"
@@ -234,7 +268,7 @@ class SuiteTests(unittest.TestCase):
                 mock.patch.object(suite, "preflight", return_value={}) as check, \
                 mock.patch.object(suite, "run_suite", return_value=0) as run:
             self.assertEqual(suite.main(), 0)
-        check.assert_called_once_with("continuation", suite.SCENES[3:])
+        check.assert_called_once_with("continuation", suite.SCENES[3:], "fixed")
         run.assert_called_once_with("continuation", {}, None, suite.SCENES[3:])
 
     def test_check_samples_sensors_once_without_waiting_or_launching(self):
@@ -262,6 +296,24 @@ echo '{"thermal_state":1, "CPU Sensor":67.5, "GPU Sensor":34}'
                     self.assertRaises(ValueError):
                 suite.wait_for_cooldown(Path("sensors"))
 
+    def test_target_run_uses_only_selected_scenes_once_in_suite_order(self):
+        requested = ["--scene", "sfiv", "--scene", "06-gt2"]
+        with mock.patch.object(sys, "argv", ["suite", "--dry-run", *requested]), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(suite.main(), 0)
+        self.assertEqual([row["scene"] for row in json.loads(output.getvalue())], ["06-gt2", "sfiv"])
+        with mock.patch.object(sys, "argv", ["suite", "--run", *requested]), \
+                mock.patch.object(suite, "preflight", return_value={}) as check, \
+                mock.patch.object(suite, "run_suite", return_value=0) as run:
+            self.assertEqual(suite.main(), 0)
+        self.assertEqual([s.name for s in check.call_args.args[1]], ["06-gt2", "sfiv"])
+        self.assertEqual(run.call_args.args[3], check.call_args.args[1])
+        for extra in (["--scene", "sfiv"], ["--start-at", "05-gt1"], ["--scene", "bad"]):
+            with mock.patch.object(sys, "argv", ["suite", "--run", *requested, *extra]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as failure:
+                suite.main()
+            self.assertEqual(failure.exception.code, 2)
+
     def test_default_dry_run_plans_each_scene_once_without_local_payloads(self):
         buf = io.StringIO()
         with mock.patch.object(suite, "preflight") as inputs, \
@@ -282,6 +334,9 @@ echo '{"thermal_state":1, "CPU Sensor":67.5, "GPU Sensor":34}'
             cmd, env = point["cmd"], point["env"]
             self.assertEqual(cmd[cmd.index("--wine-id") + 1], "hadron-0.4.1")
             self.assertEqual(point["launcher_flag"], "-nojit")
+            self.assertEqual(point["fex_l1_control"]["requested"], "fixed")
+            self.assertEqual(point["fex_l1_control"]["effective_launch_env_value"], "0")
+            self.assertEqual(env["FEX_DYNAMICL1CACHE"], "0")
             self.assertEqual(env["WINEESYNC"], "0")
             self.assertEqual(env["WINEMSYNC"], "1" if point["scene"] == "sfiv" else "0")
             if cmd[3] in (suite.SFIV, suite.MARK06):
@@ -295,11 +350,88 @@ echo '{"thermal_state":1, "CPU Sensor":67.5, "GPU Sensor":34}'
 
     def test_suite_ignores_inherited_loader_scene_and_logging_overrides(self):
         old = {"DXMT9_3DMARK05_ARGS": "-cpuall", "DXMT9_3DMARK06_DRY_RUN": "1",
-               "WINEPREFIX": "other", "FEX_SMCCHECKS": "full", "DYLD_LIBRARY_PATH": "/old"}
+               "WINEPREFIX": "other", "FEX_SMCCHECKS": "full",
+               "FEX_DYNAMICL1CACHE": "1", "DYLD_LIBRARY_PATH": "/old"}
         with mock.patch.dict(os.environ, old):
             env = suite.launch_environment(suite.SCENES[0].plan("test")["env"])
-        self.assertTrue(old.keys().isdisjoint(env))
+            default_env = suite.launch_environment(
+                suite.SCENES[0].plan("test", "default")["env"]
+            )
+        self.assertTrue(set(old).difference({"FEX_DYNAMICL1CACHE"}).isdisjoint(env))
+        self.assertEqual(env["FEX_DYNAMICL1CACHE"], "0")
+        self.assertNotIn("FEX_DYNAMICL1CACHE", default_env)
         self.assertEqual(env["DXMT9_3DMARK05_LANE"], "gt1")
+
+    def test_fex_l1_plan_maps_choices_and_rejects_other_runtimes(self):
+        fixed = suite.fex_l1_control("fixed")
+        adaptive = suite.fex_l1_control("adaptive")
+        default = suite.fex_l1_control("default")
+        self.assertEqual(fixed["effective_launch_env_value"], "0")
+        self.assertEqual(adaptive["effective_launch_env_value"], "1")
+        self.assertIsNone(default["effective_launch_env_value"])
+        self.assertFalse(fixed["runtime_activation_observed"])
+        with self.assertRaises(ValueError):
+            suite.fex_l1_control("fixed", runtime_id="sikarugir-cx-24.0.7")
+
+    def test_qualified_fex_control_requires_the_observed_child_environment(self):
+        fixed = suite.fex_l1_control("fixed")
+        self.assertEqual(
+            suite.observe_fex_l1_delivery(fixed, {"FEX_DYNAMICL1CACHE": "0"})[
+                "observed_launcher_env_value"
+            ],
+            "0",
+        )
+        default = suite.fex_l1_control("default")
+        self.assertIsNone(
+            suite.observe_fex_l1_delivery(default, {"FEX_DYNAMICL1CACHE": None})[
+                "observed_launcher_env_value"
+            ]
+        )
+        for environment in ({}, {"FEX_DYNAMICL1CACHE": "1"}):
+            with self.assertRaisesRegex(ValueError, "environment mismatch"):
+                suite.observe_fex_l1_delivery(fixed, environment)
+
+    def test_fex_older_results_are_readable_and_new_null_values_are_explicit(self):
+        self.assertEqual(suite.qualified_fex_metadata({}, {"launcher_env": {}}), {})
+        for request in ("fixed", "adaptive", "default"):
+            plan = suite.fex_l1_control(request)
+            ready = {"fex_l1_control": plan}
+            env = {"FEX_DYNAMICL1CACHE": plan["effective_launch_env_value"]}
+            delivered = suite.observe_fex_l1_delivery(plan, env)
+            result = {"launcher_env": env, "fex_l1_control": delivered}
+            self.assertEqual(suite.qualified_fex_metadata(ready, result), {"fex_l1_control": delivered})
+            with self.assertRaisesRegex(ValueError, "missing FEX"):
+                suite.qualified_fex_metadata({}, result)
+            with self.assertRaisesRegex(ValueError, "environment mismatch"):
+                suite.qualified_fex_metadata(ready, result | {"launcher_env": {}})
+            for key in ("observed_launcher_env_value", "effective_launch_env_value", "requested"):
+                missing = delivered.copy()
+                del missing[key]
+                with self.assertRaisesRegex(ValueError, "mismatched FEX"):
+                    suite.qualified_fex_metadata(ready, result | {"fex_l1_control": missing})
+
+    def test_hadron_fex_modules_expose_the_env_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for relative in ("lib/wine/aarch64-windows/libwow64fex.dll",
+                             "lib/wine/aarch64-windows/xtajit.dll"):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"FEX_DYNAMICL1CACHE\0DynamicL1Cache")
+            suite.verify_fex_l1_configuration(root)
+            (root / "lib/wine/aarch64-windows/xtajit.dll").write_bytes(b"no config")
+            with self.assertRaisesRegex(ValueError, "does not expose"):
+                suite.verify_fex_l1_configuration(root)
+
+    def test_cli_dry_run_records_requested_control(self):
+        for request, expected in (("fixed", "0"), ("adaptive", "1"), ("default", None)):
+            with mock.patch.object(sys, "argv", ["suite", "--fex-l1", request]), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(suite.main(), 0)
+            plans = json.loads(output.getvalue())
+            self.assertEqual(plans[0]["fex_l1_control"]["requested"], request)
+            self.assertEqual(plans[0]["fex_l1_control"]["effective_launch_env_value"], expected)
+            self.assertEqual("FEX_DYNAMICL1CACHE" in plans[0]["env"], expected is not None)
 
     def test_suite_never_retries_a_failed_scene_and_refuses_reused_tag(self):
         with tempfile.TemporaryDirectory() as tmp, \

@@ -12,6 +12,7 @@ inline constexpr std::uint32_t kUmaVsSubBankRegs = 8u;
 inline constexpr std::uint32_t kUmaCoarseBankRegs = 32u;
 inline constexpr std::uint32_t kUmaPsBankCount = 7u;
 inline constexpr std::uint16_t kUmaFlatBank = 0xffffu;
+inline constexpr std::uint32_t kUmaInlineFloatRegisters = 16u;
 inline constexpr std::uint32_t kUmaVsFlatRegs = 256u;
 inline constexpr std::uint32_t kUmaPsFlatRegs = 224u;
 inline constexpr std::uint32_t kUmaMaxBanksPerDraw = kUmaVsBankCount + kUmaPsBankCount;

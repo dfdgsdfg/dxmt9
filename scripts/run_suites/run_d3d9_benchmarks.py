@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan or run the twelve external D3D9 scenes once each on ARM64 Hadron."""
+"""Plan or run selected external D3D9 scenes once each on ARM64 Hadron."""
 
 from __future__ import annotations
 
@@ -38,6 +38,52 @@ COP_SCENES = {
     "day": "dayBenchmark.test", "night": "NightBenchmark.test",
     "rain": "RainBenchmark.test", "sunshafts": "SunShaftsBenchmark.test",
 }
+FEX_L1_CHOICES = tuple(runner.FEX_L1_VALUES)
+FEX_L1_ENV = runner.FEX_L1_ENV
+FEX_L1_REQUEST_ENV = runner.FEX_L1_REQUEST_ENV
+
+
+def fex_l1_control(requested: str, *, runtime_id: str = HADRON_ENGINE_ID) -> dict:
+    require(runtime_id == HADRON_ENGINE_ID,
+            f"FEX DynamicL1Cache control is qualified only for {HADRON_ENGINE_ID}")
+    require(requested in FEX_L1_CHOICES, f"invalid --fex-l1 choice: {requested!r}")
+    return runner.fex_l1_metadata(requested)
+
+
+def verify_fex_l1_configuration(wine_root: Path) -> None:
+    """Confirm the pinned Hadron FEX PE modules expose this config knob."""
+    for relative in (
+        "lib/wine/aarch64-windows/libwow64fex.dll",
+        "lib/wine/aarch64-windows/xtajit.dll",
+    ):
+        path = wine_root / relative
+        data = path.read_bytes()
+        require(FEX_L1_ENV.encode() in data and b"DynamicL1Cache" in data,
+                f"Hadron FEX module does not expose {FEX_L1_ENV}: {path}")
+
+
+def observe_fex_l1_delivery(control: dict, launcher_env: dict) -> dict:
+    expected = control["effective_launch_env_value"]
+    require(FEX_L1_ENV in launcher_env and launcher_env[FEX_L1_ENV] == expected,
+            f"FEX launch environment mismatch: requested {control['requested']}, "
+            f"observed {launcher_env.get(FEX_L1_ENV)!r}")
+    return {**control, "observed_launcher_env_value": launcher_env[FEX_L1_ENV]}
+
+
+def qualified_fex_metadata(ready: dict, result: dict) -> dict:
+    env = result["launcher_env"]
+    if "fex_l1_control" not in ready:
+        # Archived runs predate policy capture. Keep their original measurement
+        # shape without inferring a default or accepting a partial new record.
+        require("fex_l1_control" not in result and FEX_L1_ENV not in env,
+                "missing FEX launch-control plan")
+        return {}
+    control = ready["fex_l1_control"]
+    require(isinstance(control, dict) and control == fex_l1_control(control.get("requested")),
+            "invalid FEX launch-control plan")
+    delivery = observe_fex_l1_delivery(control, env)
+    require(result.get("fex_l1_control") == delivery, "missing or mismatched FEX launch-control metadata")
+    return {"fex_l1_control": delivery}
 
 
 @dataclass(frozen=True)
@@ -54,13 +100,17 @@ class Scene:
             return "sfiv"
         return {MARK05: "05", MARK06: "06", COP: "cop"}[self.app] + "-" + self.lane
 
-    def plan(self, tag: str) -> dict:
+    def plan(self, tag: str, fex_l1: str = "fixed") -> dict:
         suffix = f"{tag}-{self.name}"
+        fex_control = fex_l1_control(fex_l1)
         env = {
             "DXMT9_EXPERIMENT_PROFILE": "perf", "DXMT9_LOG_LEVEL": "info",
             "WINEDEBUG": "-all", "WINEESYNC": "0", "WINEMSYNC": "1" if self.app == SFIV else "0",
             "DXMT9_PERF_FRAME_SAMPLING": "1" if self.app == SFIV else "0",
+            FEX_L1_REQUEST_ENV: fex_l1,
         }
+        if fex_control["effective_launch_env_value"] is not None:
+            env[FEX_L1_ENV] = fex_control["effective_launch_env_value"]
         if self.app == MARK05:
             env.update(DXMT9_3DMARK05_AUTO_ENTER="0", DXMT9_3DMARK05_LANE=self.lane,
                        DXMT9_3DMARK05_RESULT_FILE=f"{suffix}.3dr")
@@ -76,7 +126,8 @@ class Scene:
                        DXMT9_STKCOP_SND_TARGETS="32", DXMT9_STKCOP_EXTRA_ARGS="-max-threads 2")
         return {
             "scene": self.name, "resolution": self.resolution, "launcher_flag": "-nojit",
-            "env": env, "output": str(runner.DEFAULT_OUTPUT_ROOT / f"{self.app}-{suffix}"),
+            "env": env, "fex_l1_control": fex_control,
+            "output": str(runner.DEFAULT_OUTPUT_ROOT / f"{self.app}-{suffix}"),
             "cmd": [
                 "scripts/run_python.sh", "scripts/run_apps/run_experiment.py", "run", self.app,
                 "--wine-id", HADRON_ENGINE_ID, "--capture-delay-sec", str(self.capture),
@@ -168,7 +219,7 @@ def check_app(app: runner.ExperimentApp, wine: WineEntry) -> dict:
             "sha256": checked_binary(app.binary_path, "x86")}
 
 
-def preflight(tag: str, scenes: tuple[Scene, ...] = SCENES) -> dict:
+def preflight(tag: str, scenes: tuple[Scene, ...] = SCENES, fex_l1: str = "fixed") -> dict:
     wine, _ = resolve_wine_id(
         entries=load_manifest(runner.DEFAULT_MANIFEST_PATH), cli_arg=HADRON_ENGINE_ID,
         env_var=None, catalogue_value=None, app_name="D3D9 benchmarks",
@@ -182,6 +233,7 @@ def preflight(tag: str, scenes: tuple[Scene, ...] = SCENES) -> dict:
     windows = wine.path / "lib/wine/aarch64-windows"
     require(checked_binary(windows / "xtajit.dll", "arm64") == sha256_file(windows / "libwow64fex.dll"),
             "Hadron WoW64 is not using FEX")
+    verify_fex_l1_configuration(wine.path)
     helper = ROOT / "experiments/apps/tool-winctl/tool-winctl-x86.exe"
     checked_binary(helper, "x86")
     require(helper.stat().st_mtime >= helper.with_name("tool_winctl.cpp").stat().st_mtime,
@@ -206,7 +258,7 @@ def preflight(tag: str, scenes: tuple[Scene, ...] = SCENES) -> dict:
     apps = {a.name: a for a in runner.load_catalogue(runner.CATALOGUE_PATH)}
     profiles = {name: check_app(apps[name], wine) for name in dict.fromkeys(s.app for s in scenes)}
     for scene in scenes:
-        plan = scene.plan(tag)
+        plan = scene.plan(tag, fex_l1)
         targets = [Path(plan["output"])]
         if scene.app in (MARK05, MARK06):
             name = f"{tag}-{scene.name}.3dr"
@@ -214,7 +266,9 @@ def preflight(tag: str, scenes: tuple[Scene, ...] = SCENES) -> dict:
                             prefix_for(scene.app, wine) / "drive_c" / name))
         for target in targets:
             require(not target.exists() and not target.is_symlink(), f"already exists: {target}")
+    fex_control = fex_l1_control(fex_l1, runtime_id=wine.id)
     return {"runtime": wine.id, "version": wine.version, "host": wine.host_arch, "guest": "x86",
+            "fex_l1_control": fex_control,
             "apps": profiles, "artifacts": hashes, "will_update_on_stage": pending}
 
 
@@ -283,6 +337,7 @@ def read_result(scene: Scene, path: Path, ready: dict) -> dict:
     sync = result["launcher_env"]
     require(sync["WINEESYNC"] == "0" and sync["WINEMSYNC"] == ("1" if scene.app == SFIV else "0"),
             "unexpected Wine sync request")
+    fex_metadata = qualified_fex_metadata(ready, result)
     log = (path / "dxmt9.log").read_text(errors="replace")
     require(result["wsi"]["layer_acquisition"] == "legacy-macdrv-symbols" and
             "abi-hash handshake OK" in log, "missing WSI or ABI evidence")
@@ -313,7 +368,12 @@ def read_result(scene: Scene, path: Path, ready: dict) -> dict:
     else:
         require("[sfiv] launch=auto" in log and "[sfiv] menu-enter=sent" in log, "missing SFIV menu start")
         measurement = sfiv_samples(log)
-    return {**measurement, "timed_out": result["timed_out"], "sync_observed": conditions["sync_observed"]}
+    return {
+        **measurement,
+        "timed_out": result["timed_out"],
+        "sync_observed": conditions["sync_observed"],
+        **fex_metadata,
+    }
 
 
 def launch_environment(overrides: dict[str, str]) -> dict[str, str]:
@@ -332,7 +392,8 @@ def run_suite(tag: str, ready: dict, sensors: Path | None, scenes: tuple[Scene, 
         (out / "inputs.json").write_text(json.dumps(ready, indent=2) + "\n")
         failed = []
         for index, scene in enumerate(scenes):
-            plan = scene.plan(tag)
+            requested_fex_l1 = ready.get("fex_l1_control", {}).get("requested", "fixed")
+            plan = scene.plan(tag, requested_fex_l1)
             path = Path(plan["output"])
             if index:
                 time.sleep(60)
@@ -391,18 +452,28 @@ def main() -> int:
     mode.add_argument("--run", action="store_true", help="check inputs and run each scene once")
     parser.add_argument("--tag", default=datetime.now().strftime("hadron-%Y%m%d-%H%M%S"))
     names = [s.name for s in SCENES]
-    parser.add_argument("--start-at", choices=names, default=names[0],
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--start-at", choices=names,
                         help="start a fresh tag at this scene, omitting earlier scenes")
+    subset.add_argument("--scene", action="append", choices=names,
+                        help="select one scene, repeat for more scenes in suite order")
     parser.add_argument("--sensors", type=Path, help="optional temperature JSON helper, wait for <=50 C")
+    parser.add_argument("--fex-l1", choices=FEX_L1_CHOICES, default="fixed",
+                        help="FEX DynamicL1Cache: fixed=0 (default), adaptive=1, default=unset")
     args = parser.parse_args()
-    scenes = SCENES[names.index(args.start_at):]
+    if args.scene:
+        if len(set(args.scene)) != len(args.scene):
+            parser.error("each --scene can appear only once")
+        scenes = tuple(scene for scene in SCENES if scene.name in args.scene)
+    else:
+        scenes = SCENES[names.index(args.start_at):] if args.start_at else SCENES
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.tag):
         parser.error("use a short alphanumeric tag with optional periods, dashes and underscores")
     if not args.run and not args.check:
-        print(json.dumps([scene.plan(args.tag) for scene in scenes], indent=2))
+        print(json.dumps([scene.plan(args.tag, args.fex_l1) for scene in scenes], indent=2))
         return 0
     try:
-        ready = preflight(args.tag, scenes)
+        ready = preflight(args.tag, scenes, args.fex_l1)
         if args.sensors:
             args.sensors = args.sensors.expanduser().resolve()
             require(args.sensors.is_file() and os.access(args.sensors, os.X_OK),

@@ -9,6 +9,7 @@
 #include "perf/dxmt9_debug_trace.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_shader_air_cache_axes.hpp"
 #include "shader/dxmt9_ffp_shaders.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "dxmt9_metal_async_compile.hpp"
@@ -380,6 +381,7 @@ struct StageIrCacheKeyHash {
 struct CachedStageIrEntry {
   d3d9bc::ShaderIR decoded{};
   ir::IrModule optimizedIr{};
+  ir::SamplerUsageMasks samplerUsage{};
 };
 
 struct StageAirCacheKey {
@@ -568,7 +570,10 @@ u64 hashVsOutLayoutFull(const shaders::VSOutLayout& l) noexcept {
 
 StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shader,
                                       const ShaderVariantKey& key,
-                                      const drawshader::ShaderSourceContext& ctx) noexcept {
+                                      const drawshader::ShaderSourceContext& ctx,
+                                      ir::SamplerUsageMasks samplerUsage = {},
+                                      bool pixelShaderModel1 = false,
+                                      bool projectPixelSamplerAxes = false) noexcept {
   StageAirCacheKey k{};
   k.bytecodeHash = hashShaderBytecodeIdentity(shader);
   k.debugEnvKey = key.debugEnvKey;
@@ -588,21 +593,37 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
     m(ctx.fragmentlessDepthOnly ? 1ull : 0ull);
     m(ctx.vsDirectBankedFloat ? 1ull : 0ull);
   } else {
-    u32 texMask = 0u;
-    for (std::size_t s = 0u; s < ctx.textures.size() && s < 16u; ++s) {
-      if (ctx.textures[s]) texMask |= (1u << s);
-    }
-    m(texMask);
-    m(ctx.unboundTextureFallback ? 1ull : 0ull);
-    for (std::size_t s = 0u; s < ctx.textureTypes.size() && s < 16u; ++s) {
-      m(static_cast<u64>(ctx.textureTypes[s]));
+    if (projectPixelSamplerAxes) {
+      const ir::AirSamplerCacheAxes samplerAxes = ir::makeAirSamplerCacheAxes(
+          ctx, samplerUsage.sampled, samplerUsage.declared, pixelShaderModel1);
+      m(samplerAxes.sampledSamplers);
+      m(samplerAxes.declaredSamplers);
+      m(samplerAxes.boundTextureMask);
+      m(samplerAxes.unboundTextureFallback ? 1ull : 0ull);
+      for (std::uint8_t textureType : samplerAxes.legacyTextureTypes)
+        m(textureType);
+      m(samplerAxes.halfSampleSafeMask);
+      m(samplerAxes.fetch4SamplerMask);
+      m(samplerAxes.x8AlphaOneTextureMask);
+      m(samplerAxes.sampledDepthTextureMask);
+      m(samplerAxes.shadowCompareMask);
+    } else {
+      u32 texMask = 0u;
+      for (std::size_t s = 0u; s < ctx.textures.size() && s < 16u; ++s) {
+        if (ctx.textures[s]) texMask |= (1u << s);
+      }
+      m(texMask);
+      m(ctx.unboundTextureFallback ? 1ull : 0ull);
+      for (std::size_t s = 0u; s < ctx.textureTypes.size() && s < 16u; ++s) {
+        m(static_cast<u64>(ctx.textureTypes[s]));
+      }
+      m(ctx.halfSampleSafeMask);
+      m(ctx.fetch4SamplerMask);
+      m(ctx.x8AlphaOneTextureMask);
+      m(ctx.sampledDepthTextureMask);
+      m(ctx.shadowCompareMask);
     }
     m(ctx.halfColorOutputMask);
-    m(ctx.halfSampleSafeMask);
-    m(ctx.fetch4SamplerMask);
-    m(ctx.x8AlphaOneTextureMask);
-    m(ctx.sampledDepthTextureMask);
-    m(ctx.shadowCompareMask);
     const bool specializeFc = ctx.useFunctionConstants;
     m(((specializeFc ? 0ull : (ctx.alphaTestActive ? 1ull : 0ull)) |
        (specializeFc ? 0ull : (ctx.fogActive ? 2ull : 0ull)) |
@@ -802,17 +823,19 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
   }
 
   auto getOrBuildStageIr =
-      [&](bool isVertex,
-          const core::ShaderRef& shader) -> std::shared_ptr<const CachedStageIrEntry> {
+      [&](bool isVertex, const core::ShaderRef& shader, bool countCacheHit = true,
+          bool* outWasCached = nullptr) -> std::shared_ptr<const CachedStageIrEntry> {
     if (!shader.isBytecode()) return {};
     const StageIrCacheKey irKey = makeStageIrCacheKey(isVertex, shader, shaderSource);
     if (stageCache_) {
       std::lock_guard stageLock(stageCache_->mutex);
       if (auto* hit = stageCache_->irCache.find(irKey); hit != nullptr) {
-        stageCache_->irHits.fetch_add(1u, std::memory_order_relaxed);
+        if (countCacheHit) stageCache_->irHits.fetch_add(1u, std::memory_order_relaxed);
+        if (outWasCached) *outWasCached = true;
         return *hit;
       }
     }
+    if (outWasCached) *outWasCached = false;
     if (stageCache_) {
       stageCache_->irMisses.fetch_add(1u, std::memory_order_relaxed);
     }
@@ -825,6 +848,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     auto entry = std::make_shared<CachedStageIrEntry>();
     entry->decoded = std::move(dec);
     entry->optimizedIr = std::move(irMod);
+    entry->samplerUsage = ir::collectSamplerUsageMasks(entry->optimizedIr);
     if (stageCache_) {
       std::vector<std::shared_ptr<const CachedStageIrEntry>> evictedIr;
       {
@@ -844,7 +868,21 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     const bool isBytecode = shader.isBytecode();
     const bool isFfp = isVertex ? shader.isFfpVertex() : shader.isFfpPixel();
     if (!isBytecode && !isFfp) return std::nullopt;
-    const StageAirCacheKey airKey = makeStageAirCacheKey(isVertex, shader, key, shaderSource);
+    ir::SamplerUsageMasks samplerUsage{};
+    bool pixelShaderModel1 = false;
+    bool pixelIrWasCached = false;
+    if (!isVertex && isBytecode) {
+      // Fetch the immutable IR entry once to derive the cache projection. This
+      // preparatory hit counts as an IR hit only if the AIR cache then misses
+      // and the IR is needed for emission, preserving cache-stat semantics.
+      outIrEntry = getOrBuildStageIr(false, shader, /*countCacheHit=*/false, &pixelIrWasCached);
+      if (!outIrEntry) return std::nullopt;
+      samplerUsage = outIrEntry->samplerUsage;
+      pixelShaderModel1 = outIrEntry->decoded.major == 1u;
+    }
+    const StageAirCacheKey airKey =
+        makeStageAirCacheKey(isVertex, shader, key, shaderSource, samplerUsage, pixelShaderModel1,
+                             !isVertex && isBytecode);
     if (stageCache_) {
       std::lock_guard stageLock(stageCache_->mutex);
       if (auto* hit = stageCache_->airCache.find(airKey); hit != nullptr) {
@@ -854,10 +892,13 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     }
     if (stageCache_) {
       stageCache_->airMisses.fetch_add(1u, std::memory_order_relaxed);
+      if (pixelIrWasCached) {
+        stageCache_->irHits.fetch_add(1u, std::memory_order_relaxed);
+      }
     }
     ir::IrModule irMod{};
     if (isBytecode) {
-      outIrEntry = getOrBuildStageIr(isVertex, shader);
+      if (!outIrEntry) outIrEntry = getOrBuildStageIr(isVertex, shader);
       if (!outIrEntry) return std::nullopt;
       irMod = outIrEntry->optimizedIr;
       ir::lowerRuntimeAbi(irMod, &outIrEntry->decoded, shaderSource);

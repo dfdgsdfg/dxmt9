@@ -128,6 +128,9 @@ struct DrawCounters {
   std::uint64_t triangles = 0, vertices = 0, upVertexBytes = 0, upIndexBytes = 0;
   std::uint64_t repeatCandidates = 0, repeatNoStageIn = 0, repeatOverrides = 0, repeated = 0;
   std::uint64_t sharedUpCalls = 0, sharedUpBytes = 0;
+  std::uint64_t psoMemoProbes = 0, psoMemoHits = 0;
+  std::uint64_t flatDirectBinds = 0, flatHashBytes = 0, flatCacheHits = 0;
+  std::uint64_t flatUploadBytes = 0, flatShadowBytes = 0, bankShadowBytes = 0;
 
   void record(std::uint32_t type, std::uint32_t count, std::uint64_t vertexCount, bool isIndexed,
               bool isExpanded, std::size_t vertexBytes, std::size_t indexBytes) noexcept {
@@ -483,6 +486,8 @@ void emitFrameDelta(std::uint64_t frameId, const CounterSnapshot& prev,
                     const CounterSnapshot& curr);
 std::array<std::uint64_t, 2> readUniformUploadBytes() noexcept;
 std::array<std::uint64_t, 6> readCommandStreamStats() noexcept;
+std::array<std::uint64_t, 2> readPsoMemoStats() noexcept;
+std::array<std::uint64_t, 4> readFlatConstStats() noexcept;
 std::array<std::uint64_t, 3> readRenderPassAndGpuStats() noexcept;
 
 }  // namespace dxmt9::perf

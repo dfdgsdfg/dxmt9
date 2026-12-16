@@ -987,7 +987,48 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       !s.pixelShader || cachedPsUsage_.readsFfpPs || state::fragmentFogCouldApply(s.renderStates);
   const bool flushFfpPs = psNeedsFfpPs && (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_);
   bool lodBiasBecameActive = false;
-  if (has(dirty, DirectDirtyMask::Pipeline)) {
+  const auto colorFormats = [&]() -> std::array<u32, 4> {
+    return {std::to_underlying(activeColorFormat(0)), std::to_underlying(activeColorFormat(1)),
+            std::to_underlying(activeColorFormat(2)), std::to_underlying(activeColorFormat(3))};
+  };
+  bool needsPipeline = has(dirty, DirectDirtyMask::Pipeline);
+  std::optional<DirectPsoInputs> memoInputs;
+  if (needsPipeline && psoMemoEnabled_ && s.vertexShader && s.pixelShader &&
+      !activeFusedSubpassActive_ && !perf::psoCacheDiagnosticsEnabled()) {
+    const DirectPsoDrawContext context{
+        .formats = colorFormats(),
+        .descriptorHash = stageInHash,
+        .sampleCount = activeSampleCount(),
+        .declFvf = cachedDeclSnapshot_.fvf,
+        .usedSamplers = cachedPsUsage_.samplerMask & 0xffffu,
+        .stageIn = useStageIn,
+        .point = isPointPrim,
+        .depthOrStencil = activeDepthFormat() != metal_base::PixelFormat::Invalid ||
+                          activeStencilFormat() != metal_base::PixelFormat::Invalid,
+        .vsBanks = useDirectVsBanks,
+        .psBanks = useDirectPsBanks};
+    memoInputs.emplace(s, context, boundTexShapes_, up, draw.stride);
+    if (countersEnabled_) ++drawCounters_.psoMemoProbes;
+    if (const auto* ready = psoMemo_.find(*memoInputs)) {
+      if (countersEnabled_) ++drawCounters_.psoMemoHits;
+      perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+      lodBiasBecameActive = ready->samplerLodBias && !lastBoundSamplerLodBias_;
+      lastBoundSamplerLodBias_ = ready->samplerLodBias;
+      if (bindingShadow_.decidePsoBind(ready->handle)) {
+        encoder.setRenderPipelineState(metal_base::MtlRenderPipelineRef{ready->handle});
+        // The full-key shortcut belongs to the previously bound pipeline.
+        hasLastPsoKey_ = false;
+      }
+      // DirectPsoMemo.DrawUsesSerialPso, including a fresh encoder.
+      DXMT9_ASSERT(ready->handle && bindingShadow_.lastBoundPsoHandle == ready->handle);
+      lastDrawUsedStageIn_ = useStageIn;
+      lastDrawStageInHash_ = stageInHash;
+      lastDrawWasPointPrim_ = isPointPrim;
+      clean(s, DirectDirtyMask::Pipeline);
+      needsPipeline = false;
+    }
+  }
+  if (needsPipeline) {
     const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
     std::optional<DrawShaderLayoutContext> layoutStorage;
     std::optional<FlatDrawStateRecord> hotStorage;
@@ -1063,9 +1104,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       }
     };
 
-    std::array<u32, 4> formats{
-        std::to_underlying(activeColorFormat(0)), std::to_underlying(activeColorFormat(1)),
-        std::to_underlying(activeColorFormat(2)), std::to_underlying(activeColorFormat(3))};
+    const auto formats = memoInputs ? memoInputs->context.formats : colorFormats();
     pipeline::ShaderVariantKey key{};
     ShaderRef localVsRef{};
     ShaderRef localPsRef{};
@@ -1347,6 +1386,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       lastDrawStageInHash_ = stageInHash;
       lastDrawWasPointPrim_ = isPointPrim;
       clean(s, DirectDirtyMask::Pipeline);
+    }
+    if (memoInputs) {
+      psoMemo_.insert(*memoInputs, {bindingShadow_.lastBoundPsoHandle, key.samplerLodBias});
     }
   }
   if (has(dirty, DirectDirtyMask::DepthStencil)) {
@@ -1948,8 +1990,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (zeroUsage || bytes == 0u) {
       boundConstVersion_[stage] = version;
       boundConstBytes_[stage] = 0u;
-    } else if (s.umaFlat[stage].live && umaConstRingGpuDataAddr_ != 0u &&
-               bytes <= s.umaFlat[stage].bytes) {
+    } else if (s.umaFlat[stage].live && !s.umaFlatOverlay[stage].maxDirtyReg &&
+               umaConstRingGpuDataAddr_ != 0u && bytes <= s.umaFlat[stage].bytes) {
+      if (countersEnabled_) ++drawCounters_.flatDirectBinds;
       const auto& umaFlat = s.umaFlat[stage];
       const std::uint64_t gpuAddr = umaConstRingGpuDataAddr_ + umaFlat.physOffset;
       if (umaFlat.endCursor > activeCbMaxUmaConstCursor_) {
@@ -1980,7 +2023,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       boundConstVersion_[stage] = version;
       boundConstBytes_[stage] = umaFlat.bytes;
     } else {
-      if (s.umaFlat[stage].live) {
+      const bool gatherFlat = s.umaFlat[stage].live && usage.indexedFloat && !usage.indexedInt &&
+                              !usage.unknown && !usage.intCount && bytes == s.umaFlat[stage].bytes;
+      if (s.umaFlat[stage].live && !gatherFlat) {
         materializeStageUmaFlatToShadow(s, stage);
       }
       const bool floatMaskActive =
@@ -1992,7 +2037,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       const bool sliceFreshInEpoch =
           uploadedConstBuffer_[stage] && uploadedConstSeq_[stage] == constRing_.wrapEpoch &&
           !uploadedConstIsCompactInt_[stage] && uploadedConstBytes_[stage] >= bytes &&
-          !anyFloatStale && !intStale;
+          (!gatherFlat || uploadedConstVersion_[stage] == version) && !anyFloatStale && !intStale;
       if (!sliceFreshInEpoch) {
         constexpr std::size_t kConstAlign = state::kConstantBufferOffsetAlignment;
         const std::size_t floatBankBytes = vertex ? sizeof(s.vsConstF) : sizeof(s.psConstF);
@@ -2003,12 +2048,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                                         : static_cast<const void*>(s.psConstF.data());
         std::uint64_t flatHash = 0u;
         uniform::ConstBankSliceCache::Hit cacheHit{};
-        if (floatOnlyFlat && constRing_.contents && constRing_.gpuAddress != 0u &&
+        // A dirty indexed file is 3584 or 4096 bytes. A content probe walks
+        // every word and still requires a byte comparison on hit. Copy once
+        // into a fresh slice. Unchanged slices still reuse the epoch check.
+        const bool canCache = floatOnlyFlat && !usage.indexedFloat && constRing_.contents &&
+                              constRing_.gpuAddress != 0u;
+        if (countersEnabled_ && canCache) drawCounters_.flatHashBytes += bytes;
+        if (canCache &&
             (flatHash = uniform::ConstBankSliceCache::hashBytes(flatSrcPtr,
                                                                 static_cast<std::size_t>(bytes)),
              flatSliceCache_[stage].lookup(constRing_.wrapEpoch, flatHash, flatSrcPtr,
                                            static_cast<std::size_t>(bytes), constRing_.contents,
                                            constRing_.capacity, cacheHit))) {
+          if (countersEnabled_) ++drawCounters_.flatCacheHits;
           if (cacheHit.cbEpoch != activeCbEpoch_) {
             const std::size_t alignedSlice = std::max<std::size_t>(
                 kConstAlign, (cacheHit.bytes + kConstAlign - 1u) & ~(kConstAlign - 1u));
@@ -2042,7 +2094,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                         sizeof(s.vsConstF) == sizeof(state::VsConsts::vsFloatConst));
           static_assert(offsetof(state::PsConsts, psFloatConst) == 0 &&
                         sizeof(s.psConstF) == sizeof(state::PsConsts::psFloatConst));
-          if (vertex) {
+          if (gatherFlat) {
+            if (!s.copyUmaFlatTo(stage, {dst, static_cast<std::size_t>(bytes)}))
+              return logDirectWireFailure(activeSeqId_);
+          } else if (vertex) {
             if (bytes <= sizeof(s.vsConstF)) {
               std::memcpy(dst, s.vsConstF.data(), bytes);
             } else {
@@ -2074,13 +2129,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           uploadedConstSeq_[stage] = constRing_.wrapEpoch;
           uploadedConstCbEpoch_[stage] = activeCbEpoch_;
           uploadedConstIsCompactInt_[stage] = false;
-          if (floatOnlyFlat && dstBuf.handle == constRing_.buffer.handle &&
+          if (canCache && dstBuf.handle == constRing_.buffer.handle &&
               constRing_.gpuAddress != 0u) {
             flatSliceCache_[stage].insert(constRing_.wrapEpoch, flatHash, dstOffset,
                                           uploadedConstGpuAddr_[stage],
                                           static_cast<std::uint32_t>(bytes), activeCbEpoch_);
           }
           if (countersEnabled_) {
+            drawCounters_.flatUploadBytes += bytes;
             if (vertex)
               perf::countUniformVsConsts(bytes);
             else

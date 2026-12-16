@@ -11,6 +11,10 @@
 
 #include "config/config.hpp"
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -26,6 +30,8 @@ struct PeHotKnobs {
   static constexpr std::size_t kAbsoluteMaxPendingCommandBytes = 16u * 1024u * 1024u;
 
   bool perfCounters = false;
+  bool perfFrameSampling = false;
+  std::uint64_t perfQpcFrequency = 0u;
   bool debugLog = false;
   bool recorderChunkLog = false;
   bool recorderFaultsEnabled = false;
@@ -43,6 +49,16 @@ inline PeHotKnobs peHotKnobs{};
     return;
   }
   peHotKnobs.perfCounters = dxmt9::util::getenvFlag("DXMT9_PERF_COUNTERS");
+  peHotKnobs.perfFrameSampling =
+      peHotKnobs.perfCounters && dxmt9::util::getenvFlag("DXMT9_PERF_FRAME_SAMPLING");
+#if defined(_WIN32)
+  if (peHotKnobs.perfFrameSampling) {
+    LARGE_INTEGER frequency{};
+    if (QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0) {
+      peHotKnobs.perfQpcFrequency = static_cast<std::uint64_t>(frequency.QuadPart);
+    }
+  }
+#endif
   peHotKnobs.recorderChunkLog = dxmt9::util::getenvFlag("DXMT9_PE_RECORDER_CHUNK_LOG");
   if (const auto faultOpt = dxmt9::util::getenvOptionalString("DXMT9_PE_RECORDER_FAULT")) {
     peHotKnobs.recorderFaultsEnabled = !faultOpt->empty();

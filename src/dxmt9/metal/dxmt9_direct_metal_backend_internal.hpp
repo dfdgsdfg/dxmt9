@@ -9,6 +9,7 @@
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_tbdr_barrier_tracker.hpp"
 #include "dxmt9_direct_binding_shadow.hpp"
+#include "dxmt9_direct_pso_memo.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
@@ -19,6 +20,7 @@
 #include "tracing/dxmt9_trace_gpu.hpp"
 #include "config/config.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_present_work.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -26,6 +28,7 @@
 #include <deque>
 #include <mutex>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace dxmt9::direct_wire {
@@ -103,7 +106,8 @@ public:
     }
   };
 
-  explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {
+  explicit MetalDirectBackendOps(CommandQueue& queue, perf::PresentWork* work = nullptr)
+      : queue_(queue), presentWork_(work) {
     localPsoCache_.reserve(256u);
     localSamplerCache_.reserve(64u);
     localDepthStencilCache_.reserve(64u);
@@ -112,7 +116,17 @@ public:
     cbHazardTracker_.setFencePoolEnabled(true);
   }
   ~MetalDirectBackendOps() override;
-  void publishDrawCounters() { perf::publishDrawCounters(drawCounters_); }
+  void publishDrawCounters() {
+    if (countersEnabled_ && activeEncodeState_) {
+      drawCounters_.flatShadowBytes += std::exchange(activeEncodeState_->flatShadowBytes, 0u);
+      drawCounters_.bankShadowBytes += std::exchange(activeEncodeState_->bankShadowBytes, 0u);
+    }
+    if (presentWork_) {
+      presentWork_->flatUploadBytes += drawCounters_.flatUploadBytes;
+      presentWork_->flatShadowBytes += drawCounters_.flatShadowBytes;
+    }
+    perf::publishDrawCounters(drawCounters_);
+  }
   void beginChunk(std::uint64_t seq, bool counters,
                   PassLoweringMode passLoweringMode = PassLoweringMode::Tbdr);
   void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
@@ -481,6 +495,8 @@ private:
   FlatOpenHashCache<pipeline::ShaderVariantKey, metal_base::MtlRenderPipelineHandle,
                     pipeline::ShaderVariantKeyHash, 16u>
       localPsoCache_{};
+  DirectPsoMemo psoMemo_{};
+  bool psoMemoEnabled_ = false;
   FlatOpenHashCache<DirectSamplerKey, DirectCachedSampler, DirectSamplerKeyHash, 16u>
       localSamplerCache_{};
   FlatOpenHashCache<pipeline::DepthStencilKey, metal_base::MtlDepthStencilHandle,
@@ -708,6 +724,7 @@ private:
   core::SwapDesc stagedPresentPayload_{};
   bool failed_ = false;
   bool countersEnabled_ = false;
+  perf::PresentWork* const presentWork_;
   perf::DrawCounters drawCounters_{};
   PassLoweringMode passLoweringMode_ = PassLoweringMode::Tbdr;
 

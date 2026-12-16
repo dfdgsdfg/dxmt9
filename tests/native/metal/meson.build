@@ -83,6 +83,22 @@ direct_wire_storage_spec = executable(
 )
 test('dxmt9-direct-wire-storage-spec', direct_wire_storage_spec, suite: ['metal', 'cpu'])
 
+uma_flat_overlay_prop_spec = executable(
+  'dxmt9-uma-flat-overlay-prop-spec', 'uma_flat_overlay_prop_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: dxmt9_direct_wire_cpu_test_dep,
+)
+test('dxmt9-uma-flat-overlay-prop-spec', uma_flat_overlay_prop_spec, suite: ['metal', 'cpu'])
+
+direct_pso_memo_prop_spec = executable(
+  'dxmt9-direct-pso-memo-prop-spec', 'direct_pso_memo_prop_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-direct-pso-memo-prop-spec', direct_pso_memo_prop_spec,
+     env: dxmt9_native_test_env, suite: ['metal', 'cpu'])
+
 direct_wire_state_spec = executable(
   'dxmt9-direct-wire-state-spec', 'direct_wire_state_spec.cpp',
   include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],

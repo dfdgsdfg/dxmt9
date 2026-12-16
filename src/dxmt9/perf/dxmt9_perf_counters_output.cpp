@@ -1,6 +1,7 @@
 #include "tracing/dxmt9_trace.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_perf_snapshot.hpp"
+#include "dxmt9_present_work.hpp"
 
 #include "config/config.hpp"
 #include "dxmt9_perf_counters_internal.hpp"
@@ -19,6 +20,20 @@ using detail::load;
 bool frameSamplingEnabled() {
   static const bool value = util::getenvFlag("DXMT9_PERF_FRAME_SAMPLING");
   return value;
+}
+
+void PresentWork::emitAndReset(std::uint64_t ordinal) noexcept {
+  using U = unsigned long long;
+  std::fprintf(
+      stderr,
+      "[dxmt9-perf-work frame=%llu chunks=%llu dequeue_ns=%llu encode_ns=%llu "
+      "final_closes=%llu deferred_flushes=%llu timeout_flushes=%llu "
+      "ring_slow=%llu ring_wraps=%llu ring_grows=%llu ring_ns=%llu "
+      "allocator_waits=%llu allocator_ns=%llu flat_upload_bytes=%llu flat_shadow_bytes=%llu]\n",
+      U(ordinal), U(chunks), U(dequeueNs), U(encodeNs), U(finalCloses), U(deferredFlushes),
+      U(timeoutFlushes), U(ringSlow), U(ringWraps), U(ringGrows), U(ringNs), U(allocatorWaits),
+      U(allocatorNs), U(flatUploadBytes), U(flatShadowBytes));
+  *this = {};
 }
 
 CounterSnapshot snapshot() {
