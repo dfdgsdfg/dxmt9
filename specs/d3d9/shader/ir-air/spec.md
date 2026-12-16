@@ -235,6 +235,23 @@ or `makeTranslated*Source`).
   archive separation (plus failing `.counterexample.cfg` mutations), bound to
   runtime C++ behavior via `dxmt9-shader-dual-backend-prop-spec` and
   `dxmt9-shader-air-runtime-abi-spec`.
+- For **programmable pixel shaders**, the Direct AIR stage cache derives
+  sampler masks from the optimized SSA IR used for runtime ABI lowering.
+  The IR and AIR caches evict independently. An IR miss rebuilds the optimized
+  module to recover its masks even when the resulting AIR entry is still
+  resident. Bound-texture presence and sample-transform
+  masks are projected onto live `SampleTex` stages. Half-sample and FETCH4
+  masks are projected onto declared samplers because the AIR emitter currently
+  emits typed texture arguments and metadata for every sampler declaration,
+  including declarations with no live sample. Legacy model 1 texture types
+  are retained for every declared sampler because runtime ABI lowering replaces
+  their types from draw context. Model 2/3 types come from bytecode declarations.
+  Fused tile input mappings remain fully keyed because AIR emits their tile
+  color parameters independently of sample liveness. The production projection
+  is bound by an exhaustive three-slot truth table in
+  `testAirSamplerCacheAxesFollowOptimizedIrAndEmitterReads` in
+  `tests/native/shader/shader_dual_backend_prop_spec.cpp`. The dedicated runtime
+  GPU stage-cache test checks that reuse preserves readback pixels.
 - **ABI drift resilience**: Because Apple AIR is a private Apple bitcode ABI,
   any future macOS change that rejects emitted `.metallib` bytes automatically
   falls back to the MSL emitter without breaking rendering.

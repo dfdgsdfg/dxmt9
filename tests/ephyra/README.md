@@ -468,6 +468,45 @@ cuts. The scheduled lane ends and reopens the encoder or commits the chunk.
   The native pass adapter checks the
   result against a store-all reference.
 
+#### Compare a capture's workload shape
+
+`hunt_temporal.py --shape-capture` reads a benchmark-run descriptor such as
+`experiments/output/benchmarks-h041-1216-ec8fc215/sfiv.json`, follows its
+`output` to `result.json`, and records hashes for that result and `dxmt9.log`.
+It compares only mapped aggregate dimensions. SFIV shared-UP draw share and
+3DMark05 indexed draw share have direct counters. Clear, attachment, stream-offset and
+CoP query-retry submixes remain `unknown` where the capture does not identify
+the reviewed action. Reports include per-dimension coverage, absolute error,
+unknown actions, paired synthetic adapter counts and capture completeness.
+The per-process PE command-stream and indexed-constant snapshots can cover
+different windows from the host counters. The report keeps these separate,
+including any launcher and FEX metadata. A suite descriptor with an adjacent
+`inputs.json` also checks the benchmark executable against the reviewed
+module for SFIV and 3DMark. CoP's reviewed module is a separate renderer DLL.
+The action mix cannot establish relative timing.
+
+```sh
+mkdir -p tests/ephyra/out
+bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
+  --target sfiv --seed 12345 --cases 128 \
+  --workload-profile agents/skills/workload-hunt/assets/sfiv.json \
+  --shape-capture experiments/output/benchmarks-h041-1216-ec8fc215/sfiv.json \
+  --shape-guide --out tests/ephyra/out/sfiv-shape
+bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
+  --replay tests/ephyra/out/sfiv-shape/report.json
+```
+
+`--shape-guide` uses the captured SFIV `draw_shared_up_calls / draw_calls`
+share to choose the nearest representable count in a 4–8-action pattern.
+Inline UP frequency is unknown. The remaining `Stream` versus `StreamOffset`
+split and order stay synthetic. A successful SFIV capture with a launcher
+timeout after the score screen remains partial. Failed captures cannot
+guide the generator. For 3DMark05, 3DMark06 and CoP, pass
+the corresponding descriptor (`05-gt1.json`, `06-gt1.json` or `cop-day.json`)
+with the matching target and profile, omitting `--shape-guide`. CoP captures
+can be compared with `query`, `stream` or `pass` projections. Aggregate query,
+lock and render counters are surfaced while unmeasured histories stay unknown.
+
 The [R2 generator](../../scripts/run_suites/cop_workloads.py) accepts 4–8
 actions per pattern. These templates exercise reviewed control flow with
 synthetic sizes, ordering and handoffs. They have no measured weights.

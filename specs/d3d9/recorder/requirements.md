@@ -1313,7 +1313,11 @@ the existing doorbell and the distinction between publication and completion.
 skipped by the bound shader until a successful emission covers that register.
 Shader changes, StateBlock application and reset must update the read set.
 Include every implicit matrix row and use a full conservative range for
-relative addressing or uncertain analysis.
+relative addressing or uncertain analysis. The transport may send a bounded
+inline update when it covers every pending register visible to the stage.
+An indexed draw must observe the complete serial register file, including
+unchanged values held by a previous flat alias. A refused append must leave
+the unaccepted writes pending for the next attempt.
 
 **R-CORE-REC-7.70** A direct dynamic DISCARD must choose a retired,
 non-active backing. NOOVERWRITE may use only the current backing. Exhaustion

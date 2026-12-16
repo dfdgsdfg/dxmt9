@@ -86,14 +86,21 @@ FEX remains enabled. Other games have no Lua-state check.
 ```sh
 scripts/run_python.sh scripts/run_suites/run_d3d9_benchmarks.py --dry-run
 scripts/run_python.sh scripts/run_suites/run_d3d9_benchmarks.py --check
+scripts/run_python.sh scripts/run_suites/run_d3d9_benchmarks.py --run --scene 06-gt2 --scene sfiv
 scripts/run_python.sh scripts/run_suites/run_d3d9_benchmarks.py --run
+# Explicit FEX DynamicL1Cache alternatives:
+scripts/run_python.sh scripts/run_suites/run_d3d9_benchmarks.py --run --fex-l1 adaptive
+scripts/run_python.sh scripts/run_suites/run_d3d9_benchmarks.py --run --fex-l1 default
 ```
 
 The default prints the plan. `--check` verifies the local release, builds,
 app installations, prefixes, registrations and helper without starting Wine.
 It also reports runtime files the runner will refresh when staging.
 Only `--run` starts the games. Leave the desktop unlocked and the SFIV title
-in the foreground. Each scene runs once through `run_experiment.py`, with
+in the foreground. Repeat `--scene` to select a subset for planning, input
+checks or measurement. The suite preserves its normal order and rejects
+duplicate selections or a combination with `--start-at`. Each selected
+scene runs once through `run_experiment.py`, with
 60 seconds between processes and no automatic retry. After an interrupted
 pass, use a fresh tag with `--start-at 06-gt1` or the first remaining scene
 to avoid repeating completed measurements. To reuse a temperature probe,
@@ -102,6 +109,19 @@ add `--sensors /path/to/helper`. The executable must print JSON with
 `Sensor`. With `--check` the helper reads the sensors once. With `--run` the
 suite waits up to 15 minutes before each launch for a nominal thermal state
 and a maximum reading of 50 °C.
+
+The benchmark suite sets `FEX_DYNAMICL1CACHE=0` by default (`--fex-l1 fixed`)
+for the x86/FEX processes. Use `--fex-l1 adaptive` to pass `1`, or
+`--fex-l1 default` to leave the variable unset and use FEX's configured
+default. The pinned FEX [`DynamicL1Cache` config entry](https://github.com/FEX-Emu/FEX/blob/4f9c1f1e36443d22d7655477e34f51b95b685bf1/FEXCore/Source/Interface/Config/Config.json.in#L344)
+defaults to `true`. The suite preflight checks that Hadron's bundled WoW64 FEX modules contain
+the setting and `FEX_DYNAMICL1CACHE` environment key. The suite filters
+inherited `FEX_*` variables, so a caller's shell setting cannot change the
+selected mode. Plans, per-scene suite records and each run's `result.json`
+record the requested mode and delivered environment value. This verifies
+environment delivery. The harness does not observe whether FEX activated the
+setting internally. Ordinary Wine apps do not receive a new DynamicL1Cache
+default.
 
 See `experiments/output/benchmarks-<tag>/` for inputs and per-scene records.
 Each record links to the runner output. The suite validates the scene and

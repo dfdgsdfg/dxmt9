@@ -65,6 +65,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
     std::uint64_t savedUmaCursor = semanticRecorderState_->sharedConstRingAlloc.writeCursor;
     bool vsUsedUma = false;
     bool psUsedUma = false;
+    std::uint32_t indexedInlineMask = 0u;
+    std::uint32_t indexedFlatMask = 0u;
     if ((dirtySummary.ranges[0].active || dirtySummary.ranges[3].active) &&
         semanticRecorderState_->sharedConstRingActive &&
         semanticRecorderState_->sharedConstRingHeader != nullptr &&
@@ -81,19 +83,30 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
         if (!rng.active) return false;
         const bool count = knobs.perfCounters;
         auto& stats = semanticRecorderState_->commandStats;
-        if (meta.indexedFloat) {
+        using dxmt9::d3d9::pe::PeFloatTransport;
+        const auto transport = meta.transport(rng.start, rng.end);
+        if (transport == PeFloatTransport::Inline) {
+          // IndexedConstTransport.SettledRegistersAgree. The existing sparse
+          // writer owns settlement, including the fresh scan on a retry.
+          DXMT9_ASSERT(limit == (stage == 0u ? 256u : 224u) && rng.end <= limit);
+          if (count) indexedInlineMask |= 1u << stage;
+          return false;
+        }
+        if (transport == PeFloatTransport::Flat) {
           const std::uint32_t alignedSpan =
               dxmt9::d3d9::umaBankAlignedSpan(stage, dxmt9::d3d9::kUmaFlatBank);
           const auto allocRes = constAlloc.tryAllocateCached(alignedSpan, [&]() noexcept {
             return __atomic_load_n(&constRingHdr->gpuCompletedCursor, __ATOMIC_ACQUIRE);
           });
           if (!allocRes.ok || umaBankCount >= umaBanks.size()) {
+            if (count) ++stats.indexedRingFallbacks;
             return false;
           }
           const std::uint32_t flatRegs =
               dxmt9::d3d9::umaBankRegCount(stage, dxmt9::d3d9::kUmaFlatBank);
           const std::size_t flatBytes = static_cast<std::size_t>(flatRegs) * 16u;
           if (count) {
+            indexedFlatMask |= 1u << stage;
             stats.constBytesWritten += flatBytes;
             stats.constBytesReserved += alignedSpan;
           }
@@ -132,6 +145,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
             return __atomic_load_n(&constRingHdr->gpuCompletedCursor, __ATOMIC_ACQUIRE);
           });
           if (!allocRes.ok || umaBankCount >= umaBanks.size()) {
+            if (count) ++stats.subbankRingFallbacks;
             constAlloc.writeCursor = stageSavedCursor;
             umaBankCount = stageSavedCount;
             return false;
@@ -506,6 +520,28 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
                   attempt == 0 ? &dirtySummary : nullptr, sharedUp);
             });
         if (fastHr == S_OK) {
+#ifndef NDEBUG
+          // IndexedConstTransport.IndexedReadsAgree. An indexed stage has no
+          // invisible tail. Successful admission must cover every pending bit.
+          if (semanticRecorderState_->boundVs.indexedFloat)
+            DXMT9_ASSERT(!recorderState_.peConsts.vsConstF.dirty());
+          if (semanticRecorderState_->boundPs.indexedFloat)
+            DXMT9_ASSERT(!recorderState_.peConsts.psConstF.dirty());
+#endif
+          if (knobs.perfCounters && (indexedInlineMask || indexedFlatMask)) {
+            auto& stats = semanticRecorderState_->commandStats;
+            stats.indexedFlatStages += std::popcount(indexedFlatMask);
+            if (indexedFlatMask & 1u) stats.indexedFlatBytes += 256u * 16u;
+            if (indexedFlatMask & 2u) stats.indexedFlatBytes += 224u * 16u;
+            while (indexedInlineMask) {
+              const auto stage = static_cast<std::uint32_t>(std::countr_zero(indexedInlineMask));
+              indexedInlineMask &= indexedInlineMask - 1u;
+              const auto& range = dirtySummary.ranges[stage * 3u];
+              ++stats.indexedInlineStages;
+              stats.indexedInlineBytes += (range.end - range.start) * 16u;
+              stats.indexedInlineFullBytes += (stage == 0u ? 256u : 224u) * 16u;
+            }
+          }
           if (sharedUp) {
             // The append owns the snapshot now. No failed reservation or
             // capacity retry may make an unadmitted range visible.
@@ -536,6 +572,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
         if (attempt == 0 && semanticOwner->size() > 0u &&
             semanticOwner->lastAdmissionFailure() ==
                 PeProductionSemanticBatchOwner::AdmissionFailure::Capacity) {
+          if (knobs.perfCounters) ++semanticRecorderState_->commandStats.sparseCapacityRetries;
           const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
           if (FAILED(flushHr)) {
             semanticRecorderState_->sharedConstRingAlloc.writeCursor = savedUmaCursor;

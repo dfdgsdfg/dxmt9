@@ -6,6 +6,7 @@
 #include "dxmt9_metal4_backend.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_present_work.hpp"
 #include "log/log.hpp"
 
 #include <algorithm>
@@ -258,7 +259,7 @@ void* Metal4Context::createArgumentTable(std::uint32_t maxBuffers, std::uint32_t
   return nullptr;
 }
 
-Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
+Metal4ActiveRecording Metal4Context::beginCommandBuffer(perf::PresentWork* work) noexcept {
   if (!queue_) {
     return {};
   }
@@ -312,7 +313,12 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
           }
         }
         if (!acquired) {
+          const auto start = perf::PresentWork::start(work);
           waitForGpuSeq(waitTarget);
+          if (work) {
+            ++work->allocatorWaits;
+            work->allocatorNs += perf::PresentWork::elapsedNs(start);
+          }
           waitedOnGpu = true;
           continue;
         }

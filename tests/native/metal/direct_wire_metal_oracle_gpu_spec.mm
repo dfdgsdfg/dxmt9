@@ -1229,12 +1229,28 @@ int main(int argc, char** argv) {
                                 std::move(vertices)}));
         };
         emit(small, 0, 4);
-        emit(large, 4, 10);  // No intervening constant write.
-        emit(indexed, 10, kSize);
+        emit(large, 4, 8);   // No intervening constant write.
+        emit(small, 8, 12);  // A -> B -> A must restore the first pipeline.
+        emit(indexed, 12, kSize);
+        auto& queue = constantsFixture.upper()->queue();
+        queue.setPsoMemoEnabledForTest(false);
+        const auto baseline = perf::readPsoMemoStats();
         const auto pixels = verify("constant-prefix-growth-and-indexed-read", constantsFixture, w);
+        check(perf::readPsoMemoStats() == baseline, "serial PSO lookup bypasses the memo");
         pixel(pixels, 2, 8, 0xff000000);
-        pixel(pixels, 7, 8, 0xffff0000);
+        pixel(pixels, 6, 8, 0xffff0000);
+        pixel(pixels, 10, 8, 0xff000000);
         pixel(pixels, 13, 8, 0xffff0000);
+        queue.setPsoMemoEnabledForTest(true);
+        check(verify("programmable-pso-memo-a-b-a", constantsFixture, w) == pixels,
+              "memo preserves every pixel across pipeline changes");
+        const auto first = perf::readPsoMemoStats();
+        check(first[0] >= baseline[0] + 4u && first[1] > baseline[1],
+              "programmable A-B-A reached the pre-key hit path");
+        check(verify("programmable-pso-memo-after-readback", constantsFixture, w) == pixels,
+              "readback encoder break still rebinds the memoized pipeline");
+        const auto second = perf::readPsoMemoStats();
+        check(second[1] > first[1], "memo path executed again after encoder restart");
         for (auto* shader : {small, large, indexed, ps})
           dxmt9c_shader_release(shader);
       }

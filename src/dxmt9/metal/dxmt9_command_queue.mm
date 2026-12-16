@@ -503,7 +503,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
   direct_wire::DirectMetalEncoder encoder;
   encoder.state().bindToCurrentThread();
-  direct_wire::MetalDirectBackendOps ops(*this);
+  perf::PresentWork sample{};
+  auto* const work = perf::enabled() && perf::frameSamplingEnabled() ? &sample : nullptr;
+  direct_wire::MetalDirectBackendOps ops(*this, work);
   ops.bindEncodeState(&encoder.state());
   direct_wire::DirectQueueItem item;
   std::vector<core::Handle> markBufs, markTexs, markSurfs;
@@ -547,6 +549,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       presentCompletedCv_.notify_all();
       return committed;
     }
+    if (work) ++work->deferredFlushes;
     const auto first = firstDeferredSeq;
     const auto committedSeq = lastDeferredSeq;
     bool deferredOpenedPass = false;
@@ -566,11 +569,16 @@ void CommandQueue::runDirectWireEncodeLoop() {
     return true;
   };
   while (true) {
+    const auto dequeueStart = perf::PresentWork::start(work);
     if (lastDeferredSeq != 0 || ops.hasActiveCommandBuffer()) {
       const std::uint32_t waitTimeoutMs =
           ops.hasOpenRenderPass() ? kDeferredCbOpenPassTimeoutMs : kDeferredCbTimeoutMs;
       const auto dq = directEncodeQueue_.dequeueNextWireChunkForDeferred(
           item, std::chrono::milliseconds(waitTimeoutMs), lastDeferredSeq);
+      if (work) {
+        work->dequeueNs += perf::PresentWork::elapsedNs(dequeueStart);
+        if (dq == direct_wire::DequeueStatus::Timeout) ++work->timeoutFlushes;
+      }
       if (dq == direct_wire::DequeueStatus::FlushRequested ||
           dq == direct_wire::DequeueStatus::Timeout) {
         if (!flushDeferred()) return;
@@ -582,6 +590,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
     } else {
       if (!directEncodeQueue_.dequeueNext(item, true)) break;
+      if (work) work->dequeueNs += perf::PresentWork::elapsedNs(dequeueStart);
     }
     if (directEncodeResetPending_.exchange(false, std::memory_order_acq_rel)) {
       if (!flushDeferred()) return;
@@ -818,8 +827,14 @@ void CommandQueue::runDirectWireEncodeLoop() {
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.passLoweringMode);
       if (encoder.state().passOpen && !ops.hasOpenRenderPass())
         encoder.noteExternalRenderPassClosed();
+      const auto encodeStart = perf::PresentWork::start(work);
       const auto result = encoder.encodeWireChunk(chunk, ops, options);
       ops.publishDrawCounters();
+      if (work) {
+        ++work->chunks;
+        work->encodeNs += perf::PresentWork::elapsedNs(encodeStart);
+        if (chunk.hasPresent && result.succeeded) work->emitAndReset(chunk.presentOrdinal);
+      }
       passLoweringOpenedPasses_.fetch_add(result.openedPasses, std::memory_order_relaxed);
       passLoweringDiscardedColor_.fetch_add(result.discardedColorStores, std::memory_order_relaxed);
       passLoweringDiscardedDepth_.fetch_add(result.discardedDepthStores, std::memory_order_relaxed);

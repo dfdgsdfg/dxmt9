@@ -248,6 +248,94 @@ buffer even without any constant reads. Existing bank pinning, promotion
 and completion advance the common cursor. This lifetime is independent of
 both command-slot reuse and the upload ring's outstanding Lock operations.
 
+### 4.5 Indexed constant visibility
+
+The [recorder](../../d3d9/recorder/spec.md#64-command-stream-paths) can send
+an indexed float update inline. The serial reference applies every write in
+record order. Each stage retains a complete logical file of 256 VS or 224 PS
+float4 registers. Equality covers every bit, including signed zero and NaN
+payloads. A live flat UMA slot supplies every register outside its half-open
+`umaFlatOverlay` interval. The stage shadow supplies every register inside.
+An empty interval permits direct binding. A new flat slot clears the interval.
+
+A write of up to 16 registers can extend the interval. Fill any intervening
+gap from the immutable slot before widening. A write that covers the whole
+interval and agrees byte for byte with the slot restores direct eligibility.
+Draw dirty masks are transient. Consuming them leaves the interval intact.
+Larger writes, a switch to subbanks, format expansion, promotion, drain or
+ring replacement gather untouched values into the shadow before dropping
+the alias. Reset drops all three representations. A planning copy gathers
+into independent storage and retains no aliases.
+
+An indexed float-only draw with a live override gathers the prefix, shadow
+interval and suffix directly into a fresh local GPU slice. The visible file
+remains 4,096 VS bytes or 3,584 PS bytes. No earlier slice is modified.
+Unchanged local uploads retain the version, wrap and command-buffer reuse
+checks. Indexed files skip content hashing. Other float-only files retain
+content lookup. The live slot remains pinned under the existing watermark
+and static-promotion rules, including while the GPU uses a local slice.
+An earlier direct bind retains GPU completion protection.
+
+Per-chunk counters separate direct flat binds, bytes hashed, content hits,
+fresh local uploads, flat bytes copied into the shadow (including gaps)
+and bank copies. The same logical data can contribute to multiple counters.
+The [verification binding](../../verification/spec.md) covers replacement,
+disjoint edits, relative addressing, snapshot and promotion.
+
+### 4.6 Programmable draw pipeline reuse
+
+Under [`R-BACK-3.20` through `3.22`](../requirements.md), a pipeline-dirty
+draw with programmable VS and PS can consult `DirectPsoMemo` before building
+the full draw key. Fixed-function stages, fused subpasses and PSO diagnostic
+projection go through the canonical path. A clean pipeline needs no probe.
+
+The encode thread keeps 16 sets of two entries with alternating replacement.
+The tag selects the set. A hit requires field equality on shader and
+declaration handles, reset generation, FVF, effective pulling strides or
+the canonical stage-in descriptor identity, color formats, sample count,
+depth/stencil presence, point topology and constant-bank modes. Include
+every render-state input of the programmable key and its refinements.
+The pixel shader's sampler mask selects the relevant texture presence,
+shape, raw LOD bias and point magnification bits. Shader bytecode, usage
+and declaration contents are immutable within an adapter metadata epoch.
+Invalidate the entries with that epoch.
+
+Admit only a ready pipeline owned by `localPsoCache_`. The memo borrows
+its handle and keeps the sampler LOD-bias activation flag. Failed builds
+publish nothing. A hit still consults the current encoder's binding shadow,
+binds after a restart or pipeline change, invalidates any displaced full-key
+shortcut and restores activation and topology state. Other dirty domains
+continue independently. `pso_memo_hits` counts full-key constructions
+avoided among `pso_memo_probes` eligible dirty draws. A hit also contributes
+to `pipeline_hit_draw`. The probe count excludes clean and ineligible draws.
+
+The [bounded models and production checks](../../verification/spec.md#indexed-constants-and-programmable-pipelines)
+exercise these transitions. Performance qualification requires separate
+measurement of compile and replay work.
+
+### 4.7 Per-Present counter attribution
+
+The optional `PresentWork` accumulator belongs to the single FIFO worker.
+It spans queue items after the previous Present through the successful
+Present chunk carrying `ValidatedWireChunk::presentOrdinal`. A deferred
+close before that chunk belongs to this interval. The worker records
+successful slow constant/UP ring reservations, wraps, growth including
+the initial allocation, Metal allocator waits, actual render-pass closes
+with reason `Final`, deferred-tail flushes and dequeue timeouts. Each
+publication of local draw counters contributes flat upload and shadow
+bytes exactly once. No clock is read on a normal draw or bump allocation.
+
+The worker emits `dxmt9-perf-work` after encoding the tail. The existing
+`dxmt9-perf-frame` wall sample runs between earlier snapshots taken before
+tail submission. A frame wall interval can therefore include the prior
+tail. GPU completion deltas can refer to older work. The
+[producer](../../d3d9/recorder/spec.md#producer-work-by-present) runs
+concurrently and records elapsed calls. The
+[analyzer](../../../scripts/perf/analyze_present_work.py) requires a single
+ordinal sequence, positive intervals, one Present per interval and zero
+GPU errors. It rejects incomplete or duplicate joins. Durations can
+overlap, including nested allocator work within encoding.
+
 ## 5. Lazy Render Pass, Pending Clear Fusion, and O(1) Hazard Rules
 
 ### 5.1 State Machine (`R-BACK-45.10`–`45.11`)

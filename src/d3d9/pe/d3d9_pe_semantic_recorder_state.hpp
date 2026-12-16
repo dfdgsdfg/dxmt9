@@ -239,9 +239,24 @@ struct PeProductionSemanticRecorderState {
     std::uint64_t constBytesWritten = 0u;
     std::uint64_t constBytesReserved = 0u;
     std::uint64_t constBytesFiltered = 0u;
+    std::uint64_t indexedFlatStages = 0u;
+    std::uint64_t indexedFlatBytes = 0u;
+    std::uint64_t indexedInlineStages = 0u;
+    std::uint64_t indexedInlineBytes = 0u;
+    std::uint64_t indexedInlineFullBytes = 0u;
+    std::uint64_t indexedRingFallbacks = 0u;
+    std::uint64_t sparseCapacityRetries = 0u;
     std::uint64_t upShared = 0u;
     std::uint64_t upInline = 0u;
+    std::uint64_t subbankRingFallbacks = 0u;
   } commandStats;
+  // Sample cumulative staging counters at Present to keep probes off the draw path.
+  struct ProducerSample {
+    std::uint64_t syncNs = 0u, paceNs = 0u, slotWaitNs = 0u;
+    std::uint64_t syncCalls = 0u, paceCalls = 0u, slotWaits = 0u;
+    std::uint64_t previousConstBytes = 0u, previousIndexedFallbacks = 0u,
+                  previousSubbankFallbacks = 0u;
+  } producerSample;
   IDirect3DSurface9* implicitDepthStencilSurface = nullptr;
   bool implicitDepthStencilAbsent = false;
   bool enableAutoDepthStencil = false;

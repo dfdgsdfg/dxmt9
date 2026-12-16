@@ -20,6 +20,7 @@ import query_monitor as query
 import query_profile as profile
 import queued_pass_cost as queued
 import workload_provenance as provenance
+import workload_shape as shape
 
 NATIVE = sys.argv[1:2] == ["--native"]
 if NATIVE:
@@ -311,6 +312,171 @@ class ProvenanceTests(unittest.TestCase):
                     provenance.check_index(root)
                 git("rm", "--cached", "-f", "--", name)
             provenance.check_index(root)
+
+
+class WorkloadShapeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def capture(self, target, counters, partial=False, workload_target=None, bridge_counters=None):
+        output = self.root / f"{target}-output"
+        output.mkdir()
+        result_name = {
+            "sfiv": "app-d3d9-sfiv-benchmark",
+            "3dmark05": "app-d3d9-3dmark05",
+            "3dmark06": "app-d3d9-3dmark06",
+            "cop": "app-d3d9-stkcop-bench",
+        }[target]
+        result = output / "result.json"
+        result.write_text(json.dumps({"name": result_name, "status": "pass",
+                                     "returncode": -15 if partial else 0,
+                                     "timed_out": partial,
+                                     "dxmt9_perf_counters": counters,
+                                     "dxmt9_bridge_counters": bridge_counters or {}}))
+        (output / "dxmt9.log").write_text("[dxmt9-perf] fixture counters\n")
+        (output / "Fixture_dxmt9.log").write_text(
+            "[dxmt9-device] info: command_stream presents=10 up_shared=19 up_inline=2\n"
+        )
+        descriptor = self.root / f"{target}.json"
+        descriptor.write_text(json.dumps({
+            "name": result_name, "scene": "cop-day" if target == "cop" else target,
+            "output": str(output), "returncode": 0,
+            "measurement": {"timed_out": partial},
+        }))
+        workload_target = workload_target or {"cop": "stream"}.get(target, target)
+        return shape.load_capture(descriptor, workload_target)
+
+    def test_sfiv_up_share_guides_mix_without_rewriting_reviewed_profile(self):
+        capture = self.capture("sfiv", {"draw_calls": 100, "draw_shared_up_calls": 17}, partial=True)
+        profile = benchmark_profile("sfiv")
+        guidance = shape.guide_patterns("sfiv", profile, capture)
+        self.assertEqual(guidance["measured"]["numerator"], 17)
+        self.assertEqual(guidance["measured"]["denominator"], 100)
+        pattern = guidance["guided_patterns"][0]
+        self.assertEqual(len(pattern), 6)
+        self.assertEqual(pattern.count("UP"), 1)
+        self.assertEqual(set(pattern), set(benchmarks.ACTIONS["sfiv"]))
+        self.assertTrue(capture["partial"])
+        self.assertEqual(capture["status"], "partial")
+        self.assertEqual(capture["process_returncode"], -15)
+        self.assertEqual(profile["patterns"], benchmark_profile("sfiv")["patterns"])
+        guided_profile = shape.apply_guidance(profile, guidance)
+        benchmarks.validate("sfiv", guided_profile)
+        rows = dict(hunt.profile_inputs("sfiv", profile, 123, 64, guidance))
+        self.assertEqual(rows[13]["trace"], pattern)
+
+    def test_comparison_reports_error_and_unknown_dimensions(self):
+        capture = self.capture("sfiv", {"draw_calls": 100, "draw_shared_up_calls": 17})
+        projected = [dict(source="projection", trace=["UP", "Stream", "StreamOffset", "Stream"],
+                          counts={"eager": {"draws": 4, "set_buffer_ops": 3}})]
+        compared = shape.compare("sfiv", capture, projected)
+        dimension = compared["dimensions"]["shared_up_draw_share"]
+        self.assertEqual(dimension["status"], "partial")
+        self.assertAlmostEqual(dimension["observed"]["decimal"], 0.17)
+        self.assertAlmostEqual(dimension["projected"]["decimal"], 0.25)
+        self.assertAlmostEqual(dimension["absolute_error"]["decimal"], 0.08)
+        self.assertTrue(dimension["unknown"])
+        self.assertEqual(compared["projected_adapter_counts"]["counts"]["projection"]["eager"]["draws"], 4)
+        self.assertEqual(compared["pe_host_window_note"]["pe_last_up_shared"], 19)
+        self.assertEqual(compared["pe_host_window_note"]["status"], "separate_windows_not_compared")
+
+    def test_failed_or_unidentified_capture_cannot_guide_even_on_timeout(self):
+        self.capture("sfiv", {"draw_calls": 100, "draw_shared_up_calls": 17}, partial=True)
+        path = self.root / "sfiv.json"
+        original = json.loads(path.read_text())
+        for change in ({"returncode": 1}, {"error": "unqualified capture"}, {"measurement": {"timed_out": False}}):
+            path.write_text(json.dumps(original | change))
+            with self.assertRaisesRegex(ValueError, "completed capture"):
+                shape.guide_patterns("sfiv", benchmark_profile("sfiv"), shape.load_capture(path, "sfiv"))
+        result = self.root / "sfiv-output" / "result.json"
+        data = json.loads(result.read_text())
+        del data["status"]
+        result.write_text(json.dumps(data))
+        self.assertEqual(shape.load_capture(result, "sfiv")["status"], "failed")
+        result.write_text(json.dumps(data | {"name": "not-sfiv"}))
+        with self.assertRaisesRegex(ValueError, "target mismatch"):
+            shape.load_capture(result, "sfiv")
+
+    def test_captured_module_counters_and_child_environment(self):
+        self.capture("sfiv", {"const_flat_upload_bytes": 8192, "pso_memo_hits": 2})
+        output = self.root / "sfiv-output"
+        result = output / "result.json"
+        data = json.loads(result.read_text()) | {
+            "binary": "fixture.exe", "launcher_env": {"FEX_DYNAMICL1CACHE": "0"},
+            "fex_l1_control": {"requested": "fixed"}, "benchmark_lane": None}
+        result.write_text(json.dumps(data))
+        (output / "Fixture_dxmt9.log").write_text(
+            "[dxmt9-device] info: indexed_constants presents=1 flat_bytes=4096 inline_bytes=48\n")
+        inputs = self.root / "inputs.json"
+        row = {"binary": "fixture.exe", "sha256": "a" * 64}
+        inputs.write_text(json.dumps({"apps": {data["name"]: row}}))
+        with self.assertRaisesRegex(ValueError, "reviewed module"):
+            shape.load_capture(self.root / "sfiv.json", "sfiv")
+        row["sha256"] = benchmarks.SOURCES["sfiv"][2]
+        inputs.write_text(json.dumps({"apps": {data["name"]: row}}))
+        capture = shape.load_capture(self.root / "sfiv.json", "sfiv")
+        self.assertEqual(capture["run_identity"]["executable_sha256"], row["sha256"])
+        self.assertEqual(capture["run_identity"]["fex_l1_control"]["requested"], "fixed")
+        self.assertEqual(capture["pe_logs"][0]["last_indexed_snapshot"]["inline_bytes"], 48)
+        self.assertEqual(shape.compare("sfiv", capture, [])["counter_units"],
+                         {"const_flat_upload_bytes": "bytes", "pso_memo_hits": "count"})
+
+    def test_indexed_share_matches_3dmark05_projection(self):
+        capture = self.capture("3dmark05", {"draw_calls": 100, "draw_indexed": 98})
+        projection = [dict(source="projection", trace=["Indexed", "IndexedOffset", "IndexedPair", "IndexedOther"])]
+        result = shape.compare("3dmark05", capture, projection)
+        dimension = result["dimensions"]["indexed_draw_share"]
+        self.assertAlmostEqual(dimension["observed"]["decimal"], 0.98)
+        self.assertEqual(dimension["projected"]["decimal"], 1.0)
+        self.assertAlmostEqual(dimension["absolute_error"]["decimal"], 0.02)
+        self.assertIn("Indexed/IndexedOffset", dimension["unknown"][0])
+
+    def test_3dmark06_and_cop_histories_remain_unknown(self):
+        for target in ("3dmark06", "cop"):
+            capture = self.capture(target, {"draw_calls": 100, "draw_indexed": 96,
+                                           "d3d9_buffer_lock_calls": 4,
+                                           "render_split_clear": 20,
+                                           "bridge_query_get_data": 1},
+                                   bridge_counters={"bridge_query": 4, "bridge_query_get_data": 1})
+            workload_target = "3dmark06" if target == "3dmark06" else "stream"
+            result = shape.compare(workload_target, capture, [dict(source="projection", trace=["Draw"] * 4)])
+            self.assertEqual(result["dimensions"]["action_mix"]["status"], "unknown")
+            self.assertIsNone(result["dimensions"]["action_mix"]["absolute_error"])
+            self.assertIn("draw_calls", result["captured_counters"])
+            self.assertEqual(result["captured_counters"]["bridge_query_get_data"], 1)
+
+    def test_capture_and_guidance_provenance_are_checked(self):
+        capture = self.capture("sfiv", {"draw_calls": 100, "draw_shared_up_calls": 17})
+        changed = dict(capture, counters={**capture["counters"], "draw_calls": 99})
+        with self.assertRaisesRegex(ValueError, "invalid workload-shape"):
+            shape.validate_capture(changed, "sfiv")
+        with self.assertRaisesRegex(ValueError, "capture counter"):
+            shape._ratio(dict(capture, counters={"draw_calls": 2, "draw_shared_up_calls": 3}),
+                         "draw_shared_up_calls", "draw_calls")
+
+    def test_temporal_campaign_and_replay_embed_capture_shape(self):
+        capture = self.capture("cop", {"draw_calls": 100, "bridge_query_get_data": 1},
+                               workload_target="query")
+        query_profile = json.loads(COP_PROFILE.read_text())
+        report = {}
+        hunt.search("query", reference, 13, 64, report, query_profile, capture)
+        self.assertEqual(report["workload_shape"]["dimensions"]["action_mix"]["status"], "unknown")
+        hunt.replay("query", reference, json.loads(json.dumps(report)))
+        damaged = json.loads(json.dumps(report))
+        damaged["workload_shape_capture"]["counters"]["draw_calls"] += 1
+        with self.assertRaisesRegex(ValueError, "invalid workload-shape"):
+            hunt.replay("query", reference, damaged)
+        for key in ("workload_shape_capture", "workload_shape", "workload_shape_guidance"):
+            damaged = report.copy()
+            del damaged[key]
+            with self.assertRaisesRegex(ValueError, "incomplete workload-shape"):
+                hunt.replay("query", reference, damaged)
+        damaged = {k: v for k, v in report.items() if k not in ("workload_profile", "workload_sha256")}
+        damaged.update(hits={}, inputs=[])
+        with self.assertRaisesRegex(ValueError, "damaged workload profile"):
+            hunt.replay("query", reference, damaged)
 
 
 class WorkloadTests(unittest.TestCase):

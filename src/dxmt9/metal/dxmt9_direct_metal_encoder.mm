@@ -72,6 +72,7 @@ std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue&
 void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
                                        PassLoweringMode passLoweringMode) {
   passLoweringMode_ = passLoweringMode;
+  psoMemoEnabled_ = queue_.psoMemoEnabled();
   const std::uint64_t adaptersEpoch = queue_.directAdaptersEpoch();
   if (adaptersEpoch != cachedAdaptersEpoch_) {
     queue_.copyDirectAdapters(cachedDrawAdapter_, cachedQueryAdapter_, cachedPresentAdapter_);
@@ -89,6 +90,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
   sliceOverrideBloomMask_ = 0u;
   inStreamBufferOverrides_.clear();
   if (!retainMetadata) {
+    psoMemo_.clear();
     cachedVsHandle_ = cachedPsHandle_ = cachedDeclHandle_ = cachedIbHandle_ = {};
     cachedVsRef_ = {};
     cachedPsRef_ = {};
@@ -119,6 +121,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
   cachedPsBoolValid_ = false;
   activeSeqId_ = seq;
   countersEnabled_ = counters;
+  if (activeEncodeState_) activeEncodeState_->countConstCopies = counters;
   committedSubCbs_ = 0;
   activeChunkHasPresent_ = false;
   stagedPresentPending_ = false;
@@ -154,7 +157,7 @@ bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
       failed_ = true;
       return false;
     }
-    activeMetal4_ = m4->beginCommandBuffer();
+    activeMetal4_ = m4->beginCommandBuffer(presentWork_);
     if (!activeMetal4_.valid()) {
       failed_ = true;
       return false;
@@ -340,7 +343,7 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
     failed_ = true;
     return logDirectWireFailure(activeSeqId_);
   }
-  activeMetal4_ = m4->beginCommandBuffer();
+  activeMetal4_ = m4->beginCommandBuffer(presentWork_);
   if (!activeMetal4_.valid()) {
     failed_ = true;
     return logDirectWireFailure(activeSeqId_);

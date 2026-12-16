@@ -21,6 +21,27 @@
 
 namespace dxmt9::ir {
 
+SamplerUsageMasks collectSamplerUsageMasks(const IrModule& mod) noexcept {
+  SamplerUsageMasks usage{};
+  for (const auto& sampler : mod.samplers) {
+    if (sampler.index < core::kMaxSamplers) {
+      usage.declared |= static_cast<u16>(1u << sampler.index);
+    }
+  }
+  for (const auto& inst : mod.instructions) {
+    if (inst.dead) continue;
+    if (const auto* sample = std::get_if<SampleTex>(&inst.payload)) {
+      if (sample->sampler.valid() && sample->sampler.id < mod.samplers.size()) {
+        const u32 stage = mod.samplers[sample->sampler.id].index;
+        if (stage < core::kMaxSamplers) {
+          usage.sampled |= static_cast<u16>(1u << stage);
+        }
+      }
+    }
+  }
+  return usage;
+}
+
 namespace {
 
 using d3d9bc::D3DShaderStage;
@@ -102,22 +123,6 @@ struct AbiBuilder {
     return emit(ty, LoadRuntimeUniform{src, field, index});
   }
 };
-
-u16 collectLiveSamplerUsage(const IrModule& mod) noexcept {
-  u16 mask = 0u;
-  for (const auto& inst : mod.instructions) {
-    if (inst.dead) continue;
-    if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
-      if (st->sampler.valid() && st->sampler.id < mod.samplers.size()) {
-        const u32 stage = mod.samplers[st->sampler.id].index;
-        if (stage < core::kMaxSamplers) {
-          mask |= static_cast<u16>(1u << stage);
-        }
-      }
-    }
-  }
-  return mask;
-}
 
 InputId findOrCreateInput(IrModule& mod, InputSemantic sem, u32 regIdx, u32 usage, u32 usageIndex,
                           ValueType ty) {
@@ -755,7 +760,7 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
   }
 
   IrAbiContract abi;
-  abi.usedSamplerMask = collectLiveSamplerUsage(mod);
+  abi.usedSamplerMask = collectSamplerUsageMasks(mod).sampled;
   abi.bindingMode = BindingMode::DirectSlots;
   abi.useFunctionConstants = ctx.useFunctionConstants;
   abi.fcFogEligible = false;

@@ -14,6 +14,25 @@
 #include <thread>
 
 namespace {
+std::uint64_t pePerfQpcNow() noexcept {
+#if defined(_WIN32)
+  LARGE_INTEGER value{};
+  return QueryPerformanceCounter(&value) && value.QuadPart > 0
+             ? static_cast<std::uint64_t>(value.QuadPart)
+             : 0u;
+#else
+  return 0u;
+#endif
+}
+
+std::uint64_t pePerfElapsedNs(std::uint64_t begin, std::uint64_t end) noexcept {
+  const std::uint64_t frequency = dxmt9::d3d9::pe::peHotKnobs.perfQpcFrequency;
+  if (begin == 0u || end < begin || frequency == 0u) return 0u;
+  const long double ns =
+      static_cast<long double>(end - begin) * 1000000000.0L / static_cast<long double>(frequency);
+  return ns >= static_cast<long double>(UINT64_MAX) ? UINT64_MAX : static_cast<std::uint64_t>(ns);
+}
+
 bool reasonCanSkipCommandRingDoorbell(PeRecorderFlushReason reason) noexcept {
   switch (reason) {
     case PeRecorderFlushReason::CapacityPre:
@@ -715,6 +734,10 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
   const bool peTraceRequested = dxmt9PeTraceEnabled();
   const bool peTraceActive = peTraceRequested && dxmt9PeTraceChunkBegin(dev_);
   HRESULT bridgeHr = S_OK;
+  const bool producerFrameSampling = dxmt9::d3d9::pe::peHotKnobs.perfFrameSampling;
+  std::uint64_t producerBridgeBegin = 0u;
+  enum class ProducerDoorbell : std::uint8_t { None, Sync, Pace };
+  ProducerDoorbell producerDoorbell = ProducerDoorbell::None;
   if (sharedCommandSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT && semanticRecorderState_ &&
       semanticRecorderState_->sharedCommandRingActive) {
     auto* sr = semanticRecorderState_.get();
@@ -775,8 +798,16 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                                   ringFailStop || hasReadback ||
                                   (!hasPresent && !reasonCanSkipCommandRingDoorbell(commitReason));
     if (needSyncDoorbell) {
+      if (producerFrameSampling) {
+        producerBridgeBegin = pePerfQpcNow();
+        producerDoorbell = ProducerDoorbell::Sync;
+      }
       bridgeHr = hr32(dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_SYNC));
     } else if (hasPresent && !presentWithinLatency) {
+      if (producerFrameSampling) {
+        producerBridgeBegin = pePerfQpcNow();
+        producerDoorbell = ProducerDoorbell::Pace;
+      }
       bridgeHr =
           hr32(dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT));
     } else if (workerSleeping) {
@@ -789,6 +820,18 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
       semanticRecorderState_->lastCommitUsedSharedCommandRing = false;
     }
     bridgeHr = hr32(dxmt9c_device_commit_chunk(dev_, &chunk));
+  }
+  if (producerDoorbell != ProducerDoorbell::None && producerFrameSampling &&
+      semanticRecorderState_) {
+    const std::uint64_t elapsed = pePerfElapsedNs(producerBridgeBegin, pePerfQpcNow());
+    auto& stats = semanticRecorderState_->producerSample;
+    if (producerDoorbell == ProducerDoorbell::Sync) {
+      stats.syncNs += elapsed;
+      ++stats.syncCalls;
+    } else {
+      stats.paceNs += elapsed;
+      ++stats.paceCalls;
+    }
   }
   if (peTraceActive) dxmt9PeTraceChunkEnd(dev_);
   HRESULT hr = bridgeHr;
@@ -891,6 +934,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
                                                  PeRecorderFlushDisposition disposition) {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  const bool producerFrameSampling = dxmt9::d3d9::pe::peHotKnobs.perfFrameSampling;
   const auto flushAction =
       planPeRecorderFlush(disposition, recorderState_.stateBlockTransaction.isPoisoned());
   if (flushAction == PeRecorderFlushAction::Discard) {
@@ -1021,6 +1065,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
         // Wait for the encode worker to release this slot (state 2 -> 0) rather
         // than silently spilling into a ~20 MiB local WoW64 buffer + slab copy.
         if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) != 0u) {
+          const std::uint64_t slotWaitBegin = producerFrameSampling ? pePerfQpcNow() : 0u;
           if (sr->sharedCommandRingSeqToken >
                   __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) ||
               __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) != 0u) {
@@ -1041,6 +1086,11 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
             } else {
               Sleep(1u);
             }
+          }
+          if (producerFrameSampling) {
+            const std::uint64_t slotWaitEnd = pePerfQpcNow();
+            sr->producerSample.slotWaitNs += pePerfElapsedNs(slotWaitBegin, slotWaitEnd);
+            ++sr->producerSample.slotWaits;
           }
         }
         if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) == 0u &&
@@ -1215,8 +1265,32 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
     (void)semanticOwner->settle(advanceRetainerEpoch);
     if (semanticRecorderState_) {
       semanticRecorderState_->firstWriterAfterPresent = publishedPresent;
-      if (publishedPresent && (++semanticRecorderState_->wirePresentOrdinal & 255u) == 0u) {
-        logCommandStats();
+      if (publishedPresent) {
+        const std::uint64_t frameOrdinal = ++semanticRecorderState_->wirePresentOrdinal;
+        if (dxmt9::d3d9::pe::peHotKnobs.perfFrameSampling) {
+          const auto& total = semanticRecorderState_->commandStats;
+          auto& sample = semanticRecorderState_->producerSample;
+          const auto indexed = total.indexedRingFallbacks - sample.previousIndexedFallbacks;
+          const auto subbank = total.subbankRingFallbacks - sample.previousSubbankFallbacks;
+          dxmt9DeviceInfoLog(
+              "producer_frame frame=%llu sync_ns=%llu pace_ns=%llu slot_wait_ns=%llu "
+              "const_fallbacks=%llu const_bytes=%llu sync_calls=%llu pace_calls=%llu "
+              "slot_waits=%llu indexed_fallbacks=%llu",
+              static_cast<unsigned long long>(frameOrdinal),
+              static_cast<unsigned long long>(sample.syncNs),
+              static_cast<unsigned long long>(sample.paceNs),
+              static_cast<unsigned long long>(sample.slotWaitNs),
+              static_cast<unsigned long long>(indexed + subbank),
+              static_cast<unsigned long long>(total.constBytesWritten - sample.previousConstBytes),
+              static_cast<unsigned long long>(sample.syncCalls),
+              static_cast<unsigned long long>(sample.paceCalls),
+              static_cast<unsigned long long>(sample.slotWaits),
+              static_cast<unsigned long long>(indexed));
+          sample = {.previousConstBytes = total.constBytesWritten,
+                    .previousIndexedFallbacks = total.indexedRingFallbacks,
+                    .previousSubbankFallbacks = total.subbankRingFallbacks};
+        }
+        if ((frameOrdinal & 255u) == 0u) logCommandStats();
       }
       semanticRecorderState_->occlusionHintBudget.onWriterClosed(publishedPresent);
       semanticRecorderState_->chunkRetainedStreamMask = 0u;

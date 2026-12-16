@@ -128,6 +128,18 @@ void D3D9DeviceImpl::logCommandStats() const noexcept {
       static_cast<unsigned long long>(stats.constBytesFiltered),
       static_cast<unsigned long long>(stats.upShared),
       static_cast<unsigned long long>(stats.upInline));
+  dxmt9DeviceInfoLog(
+      "indexed_constants presents=%llu flat_stages=%llu flat_bytes=%llu "
+      "inline_stages=%llu inline_bytes=%llu inline_full_bytes=%llu "
+      "ring_fallbacks=%llu sparse_retries=%llu",
+      static_cast<unsigned long long>(semanticRecorderState_->wirePresentOrdinal),
+      static_cast<unsigned long long>(stats.indexedFlatStages),
+      static_cast<unsigned long long>(stats.indexedFlatBytes),
+      static_cast<unsigned long long>(stats.indexedInlineStages),
+      static_cast<unsigned long long>(stats.indexedInlineBytes),
+      static_cast<unsigned long long>(stats.indexedInlineFullBytes),
+      static_cast<unsigned long long>(stats.indexedRingFallbacks),
+      static_cast<unsigned long long>(stats.sparseCapacityRetries));
 }
 
 D3D9DeviceImpl::~D3D9DeviceImpl() {

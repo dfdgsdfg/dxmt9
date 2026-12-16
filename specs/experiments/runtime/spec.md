@@ -265,8 +265,22 @@ before staging.
 
 ### External benchmark qualification
 
+For `R-RT-3.9`, the suite removes inherited `FEX_*` values and applies
+`--fex-l1 fixed` (default, `FEX_DYNAMICL1CACHE=0`), `adaptive` (`1`) or
+`default` (variable absent). Preflight verifies that both Hadron FEX
+modules expose the configuration strings. The catalogue runner checks
+the request against the effective child environment, consumes the internal
+request marker and records the value in `launcher_env` and `fex_l1_control`.
+The suite cross-checks both against its plan. An explicit JSON null records
+absence. A missing field cannot establish delivery. The evidence covers
+configuration and launch only. Comparing two runs with different requests
+cannot isolate a renderer change.
+
 The [single-pass suite](../../../scripts/run_suites/run_d3d9_benchmarks.py)
-delegates every scene to the catalogue runner. Planning and input checks
+delegates each selected scene to the catalogue runner. Repeatable `--scene`
+arguments limit planning, preflight and launch to one ordered subset.
+Reject duplicate names and combining a subset with `--start-at`.
+Planning and input checks
 do not launch Wine. Each benchmark logs one `-nojit` process argument.
 This option has a verified Lua effect only when the CoP hook actually
 reports `jit=nil`. FEX still translates x86 instructions.

@@ -42,6 +42,7 @@ from scripts.wine.bootstrap_prefix import (  # noqa: E402
     BootstrapResult,
     bootstrap as bootstrap_prefix,
 )
+from scripts.wine.install_wine import HADRON_ENGINE_ID  # noqa: E402
 from scripts.run_apps.benchmark_result_artifacts import (  # noqa: E402
     BenchmarkResultCapturePlan,
     collect_benchmark_result_files,
@@ -80,6 +81,22 @@ DEFAULT_TEMP_PREFIX_ROOT = REPO_ROOT / "tmp" / "prefixes"
 DEFAULT_MINGW_BIN_DIR = Path.home() / "llvm-mingw" / "x86_64-w64-mingw32" / "bin"
 DEFAULT_WOW64_MINGW_BIN_DIR = Path.home() / "llvm-mingw" / "i686-w64-mingw32" / "bin"
 DEFAULT_MANIFEST_PATH = REPO_ROOT / "experiments" / "wine" / "manifest.toml"
+FEX_L1_ENV = "FEX_DYNAMICL1CACHE"
+FEX_L1_REQUEST_ENV = "DXMT9_EXPERIMENT_FEX_L1_REQUESTED"
+FEX_L1_VALUES = {"fixed": "0", "adaptive": "1", "default": None}
+
+
+def fex_l1_metadata(requested: str) -> dict[str, Any]:
+    return {
+        "requested": requested,
+        "runtime_id": HADRON_ENGINE_ID,
+        "environment_variable": FEX_L1_ENV,
+        "effective_launch_env_value": FEX_L1_VALUES[requested],
+        "runtime_activation_observed": False,
+        "evidence_scope": "Wine child environment delivery only. FEX activation is unobserved.",
+    }
+
+
 CATALOGUE_SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hlsl", ".fx"}
 
 SSIM_THRESHOLD = 0.90
@@ -1004,6 +1021,7 @@ def resolve_trace_runtime(app: ExperimentApp, args: argparse.Namespace) -> dict[
 
 def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
     trace_profile_name = getattr(args, "trace_profile", None)
+    fex_l1_requested = os.environ.get(FEX_L1_REQUEST_ENV)
     trace_profile = TRACE_PROFILES.get(trace_profile_name) if trace_profile_name else None
     if trace_profile_name and trace_profile is None:
         raise ValueError(f"unknown trace profile {trace_profile_name!r}")
@@ -1326,6 +1344,30 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             print(f"[runtime] {exc}", file=sys.stderr)
             return 2
 
+    fex_l1_control: dict[str, Any] | None = None
+    if fex_l1_requested is not None:
+        if fex_l1_requested not in FEX_L1_VALUES:
+            print(f"[runtime] invalid internal FEX DynamicL1Cache request: {fex_l1_requested!r}",
+                  file=sys.stderr)
+            return 2
+        if (manifest_entry is None or manifest_entry.id != HADRON_ENGINE_ID or not arm64 or
+                binary_architecture(binary_path) != "x86"):
+            print("[runtime] FEX DynamicL1Cache suite control requires Hadron ARM64 Wine and an x86 guest",
+                  file=sys.stderr)
+            return 2
+        expected_fex_value = FEX_L1_VALUES[fex_l1_requested]
+        present = FEX_L1_ENV in os.environ
+        observed_fex_value = os.environ.get(FEX_L1_ENV)
+        if ((expected_fex_value is None and present) or
+                (expected_fex_value is not None and observed_fex_value != expected_fex_value)):
+            print(
+                f"[runtime] FEX DynamicL1Cache request {fex_l1_requested!r} requires "
+                f"{FEX_L1_ENV}={expected_fex_value!r}, got {observed_fex_value!r}",
+                file=sys.stderr,
+            )
+            return 2
+        fex_l1_control = fex_l1_metadata(fex_l1_requested)
+
     # Prefix selection. When a manifest entry was resolved, we use the
     # spec-defined experiments/prefixs/<name>/ path and bootstrap on demand
     # (R-RT-4). Otherwise the legacy temp-prefix logic is preserved exactly.
@@ -1431,10 +1473,11 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         staged_build["skipped"] = bool(skip_stage)
 
         env = os.environ.copy()
+        env.pop(FEX_L1_REQUEST_ENV, None)
         # Catalogue-default launcher env: an explicit caller value wins, and
         # the harness-owned keys set below win over both (launcher_env cannot
         # name them — enforced at parse time).
-        effective_launcher_env: dict[str, str] = {}
+        effective_launcher_env: dict[str, str | None] = {}
         for launcher_env_key, launcher_env_value in app.launcher_env.items():
             env.setdefault(launcher_env_key, launcher_env_value)
             effective_launcher_env[launcher_env_key] = env[launcher_env_key]
@@ -1443,6 +1486,23 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         if arm64:
             for key in ("WINEMSYNC", "WINEESYNC", "FEX_DISKCACHE", "FEX_DISKCACHEMAXFILESIZE"):
                 effective_launcher_env[key] = env[key]
+            # Capture delivery to the Wine child without asserting that FEX
+            # applied this setting internally. The Hadron benchmark suite owns
+            # any request; ordinary ARM64 experiments receive no new default.
+            effective_launcher_env[FEX_L1_ENV] = env.get(FEX_L1_ENV)
+        if fex_l1_control is not None:
+            delivered_value = env.get(FEX_L1_ENV)
+            expected_value = FEX_L1_VALUES[fex_l1_requested]
+            delivered_present = FEX_L1_ENV in env
+            if ((expected_value is None and delivered_present) or
+                    (expected_value is not None and delivered_value != expected_value)):
+                print(
+                    f"[runtime] FEX DynamicL1Cache request {fex_l1_requested!r} was not "
+                    f"delivered to Wine: {FEX_L1_ENV}={delivered_value!r}",
+                    file=sys.stderr,
+                )
+                return 2
+            fex_l1_control["observed_launcher_env_value"] = delivered_value
         for key, path in build_dirs.items():
             env[f"DXMT9_EXPERIMENT_{key.upper()}_BUILD_DIR"] = str(path)
         env.update(
@@ -1761,6 +1821,8 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             # alongside the profile that produced it.
             "profile": extract_experiment_profile(log_path),
         }
+        if fex_l1_control is not None:
+            result["fex_l1_control"] = fex_l1_control
         benchmark_lane = extract_3dmark_lane(log_path)
         if benchmark_lane is not None:
             result["benchmark_lane"] = benchmark_lane

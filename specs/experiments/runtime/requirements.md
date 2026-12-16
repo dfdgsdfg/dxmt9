@@ -135,6 +135,12 @@ It supplies defaults for `WINEESYNC`, `WINEMSYNC`, and FEX disk-cache controls
 without replacing operator-provided values. App-level Wine DLL overrides
 remain available to the experiment launcher.
 
+**R-RT-3.9** The Hadron ARM64 x86 benchmark suite MUST record the requested
+FEX dynamic L1 policy and the environment value delivered to the launcher,
+including explicit absence. A mismatch invalidates the scene. Environment
+delivery alone does not establish internal FEX activation. Ordinary experiment
+launches preserve the caller's policy and gain no new FEX default.
+
 ---
 
 ## 4. Prefix Lifecycle

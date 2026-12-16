@@ -4,8 +4,8 @@ workload: 3DMark05 + 3DMark06 + SFIV + STALKER CoP
 title: "Baselines — the reference captures every other experiment compares against - Current Overview"
 type: domain-overview
 status: current
-updated: 2026-12-16
-source: docs/performance/baselines/baselines-hadron-arm64-20261216.md; docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-sikarugir10-esync-off-20261215.md; docs/performance/baselines/baselines-sikarugir10-20261215.md; docs/performance/baselines/log.md; docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
+updated: 2026-12-17
+source: docs/performance/baselines/baselines-hadron-overlay-20261217.md, docs/performance/baselines/baselines-hadron-targeted-20261216.md, docs/performance/baselines/baselines-hadron-arm64-20261216.md, docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-sikarugir10-esync-off-20261215.md, docs/performance/baselines/baselines-sikarugir10-20261215.md, docs/performance/baselines/log.md, docs/performance/overview.md, docs/performance/baselines/baselines-3dmark06-wined3d.05.md, docs/performance/baselines/baselines-d9vk-moltenvk.06.md, docs/performance/baselines/baselines-sfiv-wined3d.07.md
 related: docs/performance/baselines/index.md; docs/performance/baselines/log.md
 ---
 
@@ -34,11 +34,27 @@ positive samples before the known fault. The final query and pass-close
 fixes followed those runs. Their game impact is still unknown. These
 single observations leave the cross-renderer reference sweep unchanged.
 
+## Targeted Hadron comparison
+
+The [indexed overlay follow-up](baselines-hadron-overlay-20261217.md)
+reduced CPU shadow copies per encoded Present by 58.65% on 05 GT2 and
+83.00% on SFIV. The game scores changed by −0.34% and −0.21% in one run
+each. In SFIV's 4,020-interval window the slowest 5% spent 4.42 ms longer
+in worker dequeue on average. Command ingestion and empty-queue waits
+remain combined in that measurement.
+
+The [05 GT2, 06 GT2 and SFIV comparison](baselines-hadron-targeted-20261216.md)
+found 24–43% fewer constant bytes written to the shared ring per Present
+and more local constant uploads. The three game scores changed by +0.15%,
++0.36% and −0.79% in one run each. The SFIV high-traffic window showed
+longer slow frames. Keep the existing published scores until the effect
+of local uploads and submission timing is better understood.
+
 ## Latest Sweep
 
 The [2026-12-16 ARM64 Hadron runs](baselines-hadron-arm64-20261216.md) cover the same
-12 scenes on dxmt9 only. The latest comparison across backends remains the
-Sikarugir sweep below.
+12 scenes on dxmt9. The targeted comparison above also includes saved
+Hadron results from mtld3d v0.19.1 and DXVK/KosmicKrisp.
 
 The [2026-12-15 Sikarugir 10.0 r8 runs](baselines-sikarugir10-esync-off-20261215.md)
 used `WINEESYNC=0`. In these single runs dxmt9 recorded the highest average

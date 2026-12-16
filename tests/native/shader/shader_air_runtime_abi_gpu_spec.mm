@@ -1930,7 +1930,8 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
       makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
       makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
       makeDst(kD3DSPR_INPUT, 1u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u),
-      makeDst(kD3DSPR_SAMPLER, 0u),
+      makeDst(kD3DSPR_SAMPLER, 0u),    makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 1u, 2u),
+      makeDst(kD3DSPR_SAMPLER, 1u),
   };
   emitDef(psPpWords, 0u, 0.5f, 0.25f, 0.75f, 1.0f);
   emitDef(psPpWords, 1u, 0.1f, 0.2f, 0.3f, 0.0f);
@@ -2111,6 +2112,30 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   const auto st3 = cache.stageCacheStatsForTest();
   check(st3.airHits == 3u && st3.airMisses == 3u && st3.irHits == 1u && st3.irMisses == 2u,
         "StageCache PSO 3 must reuse VS AIR library + reuse PS optimized SSA IR");
+
+  // The shader declares s1 but never samples it. Changes to its binding,
+  // texture type, X8, depth, and shadow axes must reuse the same AIR library.
+  auto ctxUnreadSampler = ctx;
+  ctxUnreadSampler.textures[1] = true;
+  ctxUnreadSampler.textureTypes[1] = TextureType::Cube;
+  ctxUnreadSampler.x8AlphaOneTextureMask |= 1u << 1u;
+  ctxUnreadSampler.sampledDepthTextureMask |= 1u << 1u;
+  ctxUnreadSampler.shadowCompareMask |= 1u << 1u;
+  dxmt9::pipeline::ShaderVariantKey k4 = k1;
+  k4.hash = 0x77110004u;
+  auto pso4 = cache.getOrBuildDrawPipeline(mtlDev, k4, ctxUnreadSampler, nullptr).get();
+  check(bool(pso4), "StageCache PSO 4 (unread sampler-axis permutation) build failed");
+  const auto st4 = cache.stageCacheStatsForTest();
+  check(st4.airHits == 5u && st4.airMisses == 3u,
+        "unread sampler axes must reuse VS and PS AIR cache entries");
+
+  id<MTLRenderPipelineState> cachedAirPso =
+      (__bridge id<MTLRenderPipelineState>)reinterpret_cast<void*>(
+          static_cast<std::uintptr_t>(pso4.handle));
+  const auto pxReused = drawRuntimeMslAndReadback(dev, q, cachedAirPso, ctxUnreadSampler, nil, tex0,
+                                                  vsBuf, psBuf, ffpVs, ffpPs, dv, fsv);
+  check(pxReused == pxAir,
+        "AIR cache hit across unread sampler variants must preserve GPU readback pixels");
 
   std::cout << "  Direct AIR Lossless I/O FP16 (halfSampleSafeMask + halfColorOutputMask) & "
                "Per-Stage IR/AIR Cache: PASS\n";

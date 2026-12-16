@@ -16,6 +16,14 @@ struct ShaderSourceContext;
 
 namespace dxmt9::ir {
 
+struct SamplerUsageMasks {
+  u16 sampled = 0u;
+  u16 declared = 0u;
+};
+
+// Derive sampler axes from the optimized IR sent to runtime ABI lowering and AIR emission.
+SamplerUsageMasks collectSamplerUsageMasks(const IrModule& mod) noexcept;
+
 // Lower runtime shader ABI features (binding mode, vertex fetch mode,
 // function constants, clip planes, half-pixel fixup, point-size clamping,
 // fog/alpha-test tails, FETCH4, X8 alpha=1, sampledDepth, SamplerLodBias,

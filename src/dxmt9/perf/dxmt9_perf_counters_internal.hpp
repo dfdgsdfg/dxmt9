@@ -203,6 +203,14 @@ struct Counters {
   std::atomic<std::uint64_t> drawRepeatedIndexed{0};
   std::atomic<std::uint64_t> drawSharedUpCalls{0};
   std::atomic<std::uint64_t> drawSharedUpBytes{0};
+  std::atomic<std::uint64_t> psoMemoProbes{0};
+  std::atomic<std::uint64_t> psoMemoHits{0};
+  std::atomic<std::uint64_t> flatDirectBinds{0};
+  std::atomic<std::uint64_t> flatHashBytes{0};
+  std::atomic<std::uint64_t> flatCacheHits{0};
+  std::atomic<std::uint64_t> flatUploadBytes{0};
+  std::atomic<std::uint64_t> flatShadowBytes{0};
+  std::atomic<std::uint64_t> bankShadowBytes{0};
   std::atomic<std::uint64_t> drawIndexedCalls{0};
   std::atomic<std::uint64_t> drawExpandedIndexedCalls{0};
   std::atomic<std::uint64_t> drawPrimitiveCount{0};

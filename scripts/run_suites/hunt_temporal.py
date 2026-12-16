@@ -18,6 +18,7 @@ import cop_workloads
 import query_profile
 import queued_pass_cost
 import workload_provenance
+import workload_shape
 from query_monitor import (CONTROLS, DRAIN, MIDDLE, MODEL, PREFIX, TLA, Violation,
                            check_control, import_tlc, monitor)
 from temporal_workloads import ADAPTERS, OBJECTIVES, adapter, measure
@@ -162,7 +163,7 @@ def reduce_failure(target, run, trace, first, low):
     return dict(trace=reduced, sha256=digest(reduced), first=finding)
 
 
-def profile_inputs(target, profile, seed, cases):
+def profile_inputs(target, profile, seed, cases, guidance=None):
     if profile is None:
         return
     if target == "query":
@@ -172,8 +173,11 @@ def profile_inputs(target, profile, seed, cases):
     else:
         generator = benchmarks if target in benchmarks.SOURCES else cop_workloads
         generator.validate(target, profile)
-        minimum = len(profile["patterns"])
-        traces = generator.schedules(target, profile, seed)
+        active_profile = workload_shape.apply_guidance(profile, guidance) if generator is benchmarks else profile
+        if active_profile is not profile:
+            generator.validate(target, active_profile)
+        minimum = len(active_profile["patterns"])
+        traces = generator.schedules(target, active_profile, seed)
     # Keep the initial controls and every fresh schedule.
     slots = range(13, cases - 1, 6)
     if len(slots) < minimum:
@@ -189,7 +193,7 @@ def profile_counts(target, pair):
     return {lane: row["counters"] for lane, row in pair.items()}
 
 
-def search(target, run, seed, cases, report, profile=None):
+def search(target, run, seed, cases, report, profile=None, shape_capture=None, shape_guide=False):
     if cases < 12:
         raise ValueError("at least 12 cases required for controls, feedback and fresh schedules")
     metrics = OBJECTIVES[target]
@@ -211,7 +215,12 @@ def search(target, run, seed, cases, report, profile=None):
         hits.update(rt_switch=0, ds_switch=0, full_clear=0, partial_clear=0, split=0)
     report.update(status="incomplete", hits=hits, inputs=inputs, executed=0, cases=cases, seed=seed,
                   prefix=PREFIX if query else [], drain=DRAIN if query else [])
-    projected = iter(profile_inputs(target, profile, seed, cases))
+    guidance = workload_shape.guide_patterns(target, profile, shape_capture) if shape_guide else None
+    if shape_capture is not None:
+        report["workload_shape_capture"] = shape_capture
+        report["workload_shape_guidance"] = guidance
+        report["workload_shape"] = workload_shape.compare(target, shape_capture, [], guidance)
+    projected = iter(profile_inputs(target, profile, seed, cases, guidance))
     slot, sample = next(projected, (None, None))
     if profile is not None:
         report.update(workload_profile=profile, workload_sha256=digest(profile))
@@ -227,6 +236,8 @@ def search(target, run, seed, cases, report, profile=None):
             failure["replay"] = capture_failure(target, run, trace)
             if failure["replay"] == exc.finding:
                 failure["reduced"] = reduce_failure(target, run, trace, exc.finding, low)
+            if shape_capture is not None:
+                report["workload_shape"] = workload_shape.compare(target, shape_capture, inputs, guidance)
             raise
 
     def retain(trace, pair, score):
@@ -286,6 +297,8 @@ def search(target, run, seed, cases, report, profile=None):
                 winners[name] = dict(case=case, **retain(trace, pair, value))
     if not all(hits.values()) or hits["feedback"] < len(metrics):
         raise ValueError(f"missing temporal coverage: {hits}")
+    if shape_capture is not None:
+        report["workload_shape"] = workload_shape.compare(target, shape_capture, inputs, guidance)
     for name, item in winners.items():
         floor = Fraction(item["score"]) * Fraction(3, 4)
         if floor <= 0:
@@ -304,12 +317,26 @@ def replay(target, run, report):
     if report["prefix"] != (PREFIX if target == "query" else []) or report["drain"] != (
             DRAIN if target == "query" else []):
         raise ValueError("setup or drain mismatch")
-    if ("workload_profile" in report or "workload_sha256" in report or "projection" in report["hits"]
+    shape_fields = {"workload_shape_capture", "workload_shape_guidance", "workload_shape"}
+    has_shape = bool(shape_fields.intersection(report))
+    if has_shape and (not shape_fields.issubset(report) or report["workload_shape_capture"] is None):
+        raise ValueError("incomplete workload-shape provenance")
+    if (has_shape or "workload_profile" in report or "workload_sha256" in report or "projection" in report["hits"]
             or any("source" in row for row in report["inputs"])):
         profile = report.get("workload_profile")
         if profile is None or digest(profile) != report.get("workload_sha256"):
             raise ValueError("damaged workload profile")
-        expected = profile_inputs(target, profile, report["seed"], report["cases"])
+        capture = report.get("workload_shape_capture")
+        guidance = report.get("workload_shape_guidance")
+        if has_shape:
+            workload_shape.validate_capture(capture, target)
+            expected_guidance = (workload_shape.guide_patterns(target, profile, capture)
+                                 if guidance is not None else None)
+            if expected_guidance != guidance:
+                raise ValueError("workload-shape guidance mismatch")
+            if workload_shape.compare(target, capture, report["inputs"], guidance) != report["workload_shape"]:
+                raise ValueError("workload-shape comparison mismatch")
+        expected = profile_inputs(target, profile, report["seed"], report["cases"], guidance)
         totals = dict(projection=0, perturbation=0)
         for index, sample in expected:
             if index >= len(report["inputs"]):
@@ -360,6 +387,10 @@ def main():
     parser.add_argument("--seed", type=int, default=12345)
     parser.add_argument("--cases", type=int, default=128)
     parser.add_argument("--workload-profile", type=Path, help="reviewed CoP, SFIV or 3DMark profile")
+    parser.add_argument("--shape-capture", type=Path,
+                        help="compare projections with an offline run descriptor or result.json")
+    parser.add_argument("--shape-guide", action="store_true",
+                        help="guide SFIV shared-UP share from measured draw counters")
     parser.add_argument("--lib-dir", type=Path, default=BUILD)
     parser.add_argument("--queued-encoder", type=Path, nargs="?", const=queued_pass_cost.DEFAULT,
                         help="also replay pass/3dmark06 inputs through the native cross-chunk oracle")
@@ -370,6 +401,10 @@ def main():
     args = parser.parse_args()
     if args.workload_profile and (args.replay or args.target not in workload_provenance.FILES):
         parser.error("--workload-profile requires a new workload-enabled campaign")
+    if args.shape_capture and (args.replay or not args.workload_profile):
+        parser.error("--shape-capture requires a new campaign with --workload-profile")
+    if args.shape_guide and (not args.shape_capture or args.target != "sfiv"):
+        parser.error("--shape-guide requires --shape-capture and --target sfiv")
     if args.tlc_jar and (args.replay or args.target != "query"):
         parser.error("--tlc-jar requires a new query campaign")
     scratch = ROOT / "tests/ephyra/out"
@@ -403,7 +438,7 @@ def main():
                   generator_sha256={p: sha256(Path(__file__).with_name(p).read_bytes()).hexdigest()
                                     for p in ("hunt_temporal.py", "query_monitor.py", "temporal_workloads.py",
                                               "query_profile.py", "cop_workloads.py", "benchmark_workloads.py",
-                                              "workload_provenance.py", "queued_pass_cost.py")},
+                                              "workload_provenance.py", "workload_shape.py", "queued_pass_cost.py")},
                   revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)))
     try:
@@ -418,7 +453,9 @@ def main():
                 report["tlc"] = verify_tlc(args.tlc_jar, args.out / "tlc", run)
         profile = (workload_provenance.load_profile(args.workload_profile, target, report)
                    if args.workload_profile else None)
-        search(target, run, args.seed, args.cases, report, profile)
+        shape_capture = (workload_shape.load_capture(args.shape_capture, target)
+                         if args.shape_capture else None)
+        search(target, run, args.seed, args.cases, report, profile, shape_capture, args.shape_guide)
         if args.queued_encoder:
             queued_pass_cost.record(args.queued_encoder, report)
         if profile:

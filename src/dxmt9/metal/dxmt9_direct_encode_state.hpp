@@ -128,9 +128,15 @@ struct DirectEncodeState {
   std::array<DirectUmaConstBankSlot, 11> umaVsBanks{};
   std::array<DirectUmaConstBankSlot, 7> umaPsBanks{};
   std::array<DirectUmaConstBankSlot, 2> umaFlat{};
+  // Persistent ownership, independent of dirty masks consumed by each draw.
+  // The stage shadow supplies [minDirtyReg, maxDirtyReg), the live slot the rest.
+  std::array<DirectConstBankRange, 2> umaFlatOverlay{};
   const std::byte* umaConstRingCpuData = nullptr;
   std::uint32_t umaConstRingCapacity = 0u;
   std::uint64_t umaConstRingHighWater = 0u;
+  // Encode-thread diagnostics only. Logical state copies never inherit them.
+  bool countConstCopies = false;
+  std::uint64_t flatShadowBytes = 0u, bankShadowBytes = 0u;
   std::uint64_t vsConstVersion = 1, psConstVersion = 1, renderPassGeneration = 0;
   std::uint64_t resetGeneration = 0;
   std::uint64_t vsBufferConstVersion = 1, psBufferConstVersion = 1;
@@ -154,10 +160,8 @@ struct DirectEncodeState {
   ActivePassWriteTextures activeWriteTextures{};
 
   void bindToCurrentThread() noexcept { ownership_.bindToCurrentThread(); }
-  void setUmaConstRing(const std::byte* cpuData, std::uint32_t capacity) noexcept {
-    umaConstRingCpuData = cpuData;
-    umaConstRingCapacity = capacity;
-  }
+  void setUmaConstRing(const std::byte* cpuData, std::uint32_t capacity) noexcept;
+  bool copyUmaFlatTo(std::uint32_t stage, std::span<std::byte> dst) const noexcept;
   bool materializeUmaBankToShadow(std::uint32_t stage, std::uint32_t bank) noexcept;
   bool materializeUmaFlatToShadow(std::uint32_t stage) noexcept;
   bool materializeAllUmaBanksToShadow(std::uint32_t stage) noexcept;

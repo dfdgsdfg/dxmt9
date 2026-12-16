@@ -2,6 +2,7 @@
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_air_cache_axes.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
 #include "shader/dxmt9_shader_runtime_msl.hpp"
@@ -137,6 +138,176 @@ void testDualBackendCacheKeyModelBinding() {
       }
     }
     check(!model.archiveCrossHit, "ArchiveNoCrossBackendPollution violated");
+  }
+}
+
+void testAirSamplerCacheAxesFollowOptimizedIrAndEmitterReads() {
+  IrModule irMod{};
+  irMod.samplers = {{SamplerId{0u}, 1u, dxmt9::core::TextureType::TwoD},
+                    {SamplerId{1u}, 4u, dxmt9::core::TextureType::TwoD}};
+  IrInstruction liveSample{};
+  liveSample.payload = SampleTex{.sampler = SamplerId{0u}};
+  irMod.instructions.push_back(liveSample);
+  IrInstruction deadSample{};
+  deadSample.dead = true;
+  deadSample.payload = SampleTex{.sampler = SamplerId{1u}};
+  irMod.instructions.push_back(deadSample);
+
+  const SamplerUsageMasks usage = collectSamplerUsageMasks(irMod);
+  check(usage.sampled == 0x0002u, "optimized SampleTex liveness must select only sampler 1");
+  check(usage.declared == 0x0012u,
+        "AIR parameter liveness must include every declared sampler, including unused sampler 4");
+
+  dxmt9::drawshader::ShaderSourceContext base{};
+  base.unboundTextureFallback = true;
+  base.textures[1] = true;
+  base.halfSampleSafeMask = 0x0012u;
+  base.fetch4SamplerMask = 0u;
+  base.x8AlphaOneTextureMask = 0u;
+  base.sampledDepthTextureMask = 0u;
+  base.shadowCompareMask = 0u;
+  base.textureTypes[1] = dxmt9::core::TextureType::TwoD;
+  base.textureTypes[4] = dxmt9::core::TextureType::Cube;
+
+  const auto baseline = makeAirSamplerCacheAxes(base, usage.sampled, usage.declared, true);
+  check(baseline != makeAirSamplerCacheAxes(base, 0u, usage.declared, true),
+        "live SampleTex usage itself is part of AIR entry identity");
+  check(baseline != makeAirSamplerCacheAxes(base, usage.sampled, usage.sampled, true),
+        "AIR declaration set itself is part of AIR entry identity");
+  auto unrelated = base;
+  unrelated.textures[7] = true;
+  unrelated.textureTypes[7] = dxmt9::core::TextureType::Volume;
+  unrelated.textureTypes[8] = dxmt9::core::TextureType::Cube;
+  unrelated.halfSampleSafeMask |= 0x0080u;
+  unrelated.fetch4SamplerMask |= 0x0080u;
+  unrelated.x8AlphaOneTextureMask |= 0x0080u;
+  unrelated.sampledDepthTextureMask |= 0x0080u;
+  unrelated.shadowCompareMask |= 0x0080u;
+  check(baseline == makeAirSamplerCacheAxes(unrelated, usage.sampled, usage.declared, true),
+        "unread and undeclared sampler axes must not split AIR cache identity");
+
+  auto boundReadChanged = base;
+  boundReadChanged.textures[1] = false;
+  check(baseline != makeAirSamplerCacheAxes(boundReadChanged, usage.sampled, usage.declared, true),
+        "bound texture presence must remain keyed when unbound fallback reads it");
+  auto fallbackChanged = boundReadChanged;
+  fallbackChanged.unboundTextureFallback = false;
+  check(makeAirSamplerCacheAxes(boundReadChanged, usage.sampled, usage.declared, true) !=
+            makeAirSamplerCacheAxes(fallbackChanged, usage.sampled, usage.declared, true),
+        "unbound fallback specialization changes a live sampler read");
+
+  auto declarationShapeChanged = base;
+  declarationShapeChanged.halfSampleSafeMask ^= 0x0010u;
+  check(baseline !=
+            makeAirSamplerCacheAxes(declarationShapeChanged, usage.sampled, usage.declared, true),
+        "half sample specialization on an unused declaration changes AIR parameter type");
+  declarationShapeChanged = base;
+  declarationShapeChanged.fetch4SamplerMask ^= 0x0010u;
+  check(baseline !=
+            makeAirSamplerCacheAxes(declarationShapeChanged, usage.sampled, usage.declared, true),
+        "FETCH4 specialization on an unused declaration changes AIR parameter type");
+  declarationShapeChanged = base;
+  declarationShapeChanged.sampledDepthTextureMask ^= 0x0010u;
+  check(baseline !=
+            makeAirSamplerCacheAxes(declarationShapeChanged, usage.sampled, usage.declared, true),
+        "depth specialization clears half-sample parameter typing on unused declarations");
+
+  auto sampleReadChanged = base;
+  sampleReadChanged.x8AlphaOneTextureMask ^= 0x0002u;
+  check(baseline != makeAirSamplerCacheAxes(sampleReadChanged, usage.sampled, usage.declared, true),
+        "X8 alpha-one specialization must remain keyed for a sampled sampler");
+
+  auto nonLegacyTypeChanged = base;
+  nonLegacyTypeChanged.textureTypes[1] = dxmt9::core::TextureType::Cube;
+  check(makeAirSamplerCacheAxes(base, usage.sampled, usage.declared, false) ==
+            makeAirSamplerCacheAxes(nonLegacyTypeChanged, usage.sampled, usage.declared, false),
+        "PS model 2/3 sampler types come from shader declarations, not draw context");
+  check(makeAirSamplerCacheAxes(base, usage.sampled, usage.declared, true) !=
+            makeAirSamplerCacheAxes(nonLegacyTypeChanged, usage.sampled, usage.declared, true),
+        "PS model 1 sampler types are sourced from draw context for every declaration");
+
+  auto bindingWithoutFallback = base;
+  bindingWithoutFallback.unboundTextureFallback = false;
+  const auto noFallbackBound =
+      makeAirSamplerCacheAxes(bindingWithoutFallback, usage.sampled, usage.declared, true);
+  bindingWithoutFallback.textures[1] = false;
+  check(noFallbackBound ==
+            makeAirSamplerCacheAxes(bindingWithoutFallback, usage.sampled, usage.declared, true),
+        "texture binding presence cannot split AIR when fallback is disabled");
+
+  for (u16 sampled = 0u; sampled < 8u; ++sampled) {
+    for (u16 declared = 0u; declared < 8u; ++declared) {
+      if ((sampled & static_cast<u16>(~declared)) != 0u) continue;
+      for (u16 halfMask = 0u; halfMask < 8u; ++halfMask) {
+        for (u16 fetch4Mask = 0u; fetch4Mask < 8u; ++fetch4Mask) {
+          for (u16 depthMask = 0u; depthMask < 8u; ++depthMask) {
+            for (u16 shadowMask = 0u; shadowMask < 8u; ++shadowMask) {
+              dxmt9::drawshader::ShaderSourceContext context{};
+              context.halfSampleSafeMask = halfMask;
+              context.fetch4SamplerMask = fetch4Mask;
+              context.sampledDepthTextureMask = depthMask;
+              context.shadowCompareMask = shadowMask;
+              const auto axes = makeAirSamplerCacheAxes(context, sampled, declared, false);
+              const u16 expectedHalf = static_cast<u16>(halfMask & static_cast<u16>(~depthMask) &
+                                                        static_cast<u16>(~shadowMask) &
+                                                        static_cast<u16>(~fetch4Mask) & declared);
+              check(axes.halfSampleSafeMask == expectedHalf &&
+                        axes.fetch4SamplerMask == static_cast<u16>(fetch4Mask & declared) &&
+                        axes.sampledDepthTextureMask == static_cast<u16>(depthMask & sampled) &&
+                        axes.shadowCompareMask == static_cast<u16>(shadowMask & sampled),
+                    "exhaustive combined mask projection disagrees with AIR emitter dependencies");
+            }
+          }
+        }
+      }
+      for (u32 sampler = 0u; sampler < 3u; ++sampler) {
+        const u16 bit = static_cast<u16>(1u << sampler);
+        const bool isSampled = (sampled & bit) != 0u;
+        const bool isDeclared = (declared & bit) != 0u;
+        for (u16 rawMask = 0u; rawMask < 8u; ++rawMask) {
+          auto assertMaskAxis = [&](auto setMask, bool shouldSplit, const char* axis) {
+            dxmt9::drawshader::ShaderSourceContext left{};
+            left.unboundTextureFallback = true;
+            setMask(left, rawMask);
+            auto right = left;
+            setMask(right, static_cast<u16>(rawMask ^ bit));
+            const bool split = makeAirSamplerCacheAxes(left, sampled, declared, true) !=
+                               makeAirSamplerCacheAxes(right, sampled, declared, true);
+            check(split == shouldSplit,
+                  std::string("exhaustive sampler-axis rule mismatch for ") + axis);
+          };
+          assertMaskAxis([](auto& context, u16 value) { context.halfSampleSafeMask = value; },
+                         isDeclared, "half-sample declaration mask");
+          assertMaskAxis([](auto& context, u16 value) { context.fetch4SamplerMask = value; },
+                         isDeclared, "FETCH4 declaration mask");
+          assertMaskAxis([](auto& context, u16 value) { context.x8AlphaOneTextureMask = value; },
+                         isSampled, "X8 sample mask");
+          assertMaskAxis([](auto& context, u16 value) { context.sampledDepthTextureMask = value; },
+                         isSampled, "sampled-depth mask");
+          assertMaskAxis([](auto& context, u16 value) { context.shadowCompareMask = value; },
+                         isSampled, "shadow-compare mask");
+
+          dxmt9::drawshader::ShaderSourceContext left{};
+          left.unboundTextureFallback = true;
+          left.textures[sampler] = (rawMask & bit) != 0u;
+          auto right = left;
+          right.textures[sampler] = !left.textures[sampler];
+          const bool bindingSplit = makeAirSamplerCacheAxes(left, sampled, declared, true) !=
+                                    makeAirSamplerCacheAxes(right, sampled, declared, true);
+          check(bindingSplit == isSampled,
+                "exhaustive sampler-axis rule mismatch for bound texture fallback");
+        }
+
+        dxmt9::drawshader::ShaderSourceContext typeA{};
+        typeA.textureTypes[sampler] = dxmt9::core::TextureType::TwoD;
+        auto typeB = typeA;
+        typeB.textureTypes[sampler] = dxmt9::core::TextureType::Cube;
+        const bool typeSplit = makeAirSamplerCacheAxes(typeA, sampled, declared, true) !=
+                               makeAirSamplerCacheAxes(typeB, sampled, declared, true);
+        check(typeSplit == isDeclared,
+              "exhaustive sampler-axis rule mismatch for legacy texture type");
+      }
+    }
   }
 }
 
@@ -446,6 +617,7 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
 int main() {
   try {
     testDualBackendCacheKeyModelBinding();
+    testAirSamplerCacheAxesFollowOptimizedIrAndEmitterReads();
     testExpandedAirLoweringsAndPrecision();
     testMalformedBytecodeSafety();
     testVaryingLivenessSoundness();

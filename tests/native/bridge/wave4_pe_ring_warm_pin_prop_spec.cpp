@@ -12,6 +12,8 @@
 #include <cstring>
 #include <iostream>
 #include <random>
+#include <span>
+#include <tuple>
 #include <vector>
 
 struct RefCounter {
@@ -96,6 +98,55 @@ D9CCommandChunkProducerIdentity makeTestProducerIdentity() noexcept {
       .firstSourceOrdinal = 1u,
       .lastSourceOrdinal = 2u,
   };
+}
+
+void setDirtyFloatRegister(ConstShadow& shadow, std::uint32_t reg,
+                           const std::array<float, 4>& value) {
+  applyConstShadowLiveFixedWidth<16u>(shadow, reg, 1u, value.data());
+}
+
+struct DrawSectionView {
+  D9CCommandChunkWireSectionDesc desc{};
+  std::span<const std::byte> bytes{};
+};
+
+bool findDrawSection(const PeSemanticExactFixedEmission& emission, std::uint32_t recordIndex,
+                     std::uint16_t kind, DrawSectionView& out) {
+  if (!emission.valid() || recordIndex >= emission.header.recordCount) return false;
+  D9CCommandChunkWireRecordHeader record{};
+  std::memcpy(&record,
+              emission.wire.data() + emission.header.recordTableOffset +
+                  static_cast<std::size_t>(recordIndex) * sizeof(record),
+              sizeof(record));
+  if (emission.header.payloadArenaOffset > emission.wire.size() ||
+      emission.header.payloadArenaSize >
+          emission.wire.size() - emission.header.payloadArenaOffset ||
+      record.payloadOffset > emission.header.payloadArenaSize ||
+      record.payloadSize > emission.header.payloadArenaSize - record.payloadOffset ||
+      record.payloadSize < sizeof(D9CCommandChunkWireDrawHeader))
+    return false;
+  const auto arena =
+      emission.wire.subspan(emission.header.payloadArenaOffset, emission.header.payloadArenaSize);
+  const auto payload = arena.subspan(record.payloadOffset, record.payloadSize);
+  D9CCommandChunkWireDrawHeader draw{};
+  std::memcpy(&draw, payload.data(), sizeof(draw));
+  if (draw.sectionTableOffset > payload.size() ||
+      draw.sectionCount >
+          (payload.size() - draw.sectionTableOffset) / sizeof(D9CCommandChunkWireSectionDesc))
+    return false;
+  for (std::uint32_t i = 0u; i < draw.sectionCount; ++i) {
+    D9CCommandChunkWireSectionDesc desc{};
+    std::memcpy(
+        &desc,
+        payload.data() + draw.sectionTableOffset + static_cast<std::size_t>(i) * sizeof(desc),
+        sizeof(desc));
+    if (desc.kind != kind) continue;
+    if (desc.payloadOffset > payload.size() || desc.byteSize > payload.size() - desc.payloadOffset)
+      return false;
+    out = {desc, payload.subspan(desc.payloadOffset, desc.byteSize)};
+    return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -599,18 +650,253 @@ void testFfpAndUpSinglePassDifferential() {
 }
 
 // ---------------------------------------------------------------------------
-// Property 5: Stages 1-3 PE Hot-Path Diet (pendingCategoryMask_, sized
+// Property 5: Indexed constant transport admission, settlement, and retry
+// ---------------------------------------------------------------------------
+void testIndexedConstTransportProperty() {
+  using TestOwner = PeSemanticBatchOwner<8u, 16u, 4096u, 8u, 64u>;
+  const auto makeHeader = []() {
+    D9CCommandChunkWireDrawHeader hdr{};
+    hdr.primitiveType = 4u;
+    hdr.primitiveCount = 1u;
+    return hdr;
+  };
+  const auto append = [&](TestOwner& owner, PeHotStateShadow& state, PeConstShadowBlock& constants,
+                          std::uint64_t ordinal, std::uint32_t vsLimit, std::uint32_t psLimit,
+                          const PeConstDirtySummary* summary,
+                          std::span<const D9CCommandChunkWireUmaConstBank> uma = {}) {
+    TestOwner::PeDirectSparseDrawReceipt receipt{};
+    return owner.tryAppendDirectSparseDrawRecord(
+        PeSemanticProducerKind::DrawPrimitive, D9C_COMMAND_RECORD_DRAW_PRIMITIVE, makeHeader(),
+        state, constants, PeBindingView{}, true, 0u, false, 0u, false, ordinal, ordinal, receipt,
+        {}, vsLimit, psLimit, uma, summary);
+  };
+  const auto emitBytes = [&](TestOwner& owner) {
+    PeSemanticExactFixedEmission emitted{};
+    check(owner.emitExactFixed(emitted) && emitted.valid(),
+          "Indexed const owner emits canonical ExactFixed wire");
+    return std::vector<std::byte>(emitted.wire.begin(), emitted.wire.end());
+  };
+
+  // Production transport classification is exhaustive over every non-empty
+  // valid range for both D3D9 float register files. The inclusive width 16
+  // boundary is Inline; every wider indexed range is Flat.
+  for (const std::uint16_t limit : {std::uint16_t{256u}, std::uint16_t{224u}}) {
+    PeShaderConstMeta indexed{.maxConstF = limit, .indexedFloat = true};
+    PeShaderConstMeta nonIndexed{.maxConstF = limit, .indexedFloat = false};
+    for (std::uint32_t start = 0u; start < limit; ++start) {
+      for (std::uint32_t end = start + 1u; end <= limit; ++end) {
+        const auto expected =
+            end - start <= 16u ? PeFloatTransport::Inline : PeFloatTransport::Flat;
+        check(indexed.transport(start, end) == expected,
+              "Indexed float transport classifies every valid interval at the 16-register cutoff");
+        check(nonIndexed.transport(start, end) == PeFloatTransport::Subbanks,
+              "Non-indexed float transport stays in dirty subbanks for every valid interval");
+      }
+    }
+    check(indexed.transport(limit - 16u, limit) == PeFloatTransport::Inline &&
+              indexed.transport(limit - 17u, limit) == PeFloatTransport::Flat,
+          "VS/PS full maxConstF bounds preserve the inclusive 16/17 transport boundary");
+  }
+
+  // Exact record equivalence between the one-scan summary and a retry that
+  // rescans dirty state. Two dirty endpoints leave holes inside each emitted
+  // inclusive span; the wire must still contain the exact intervening bytes.
+  {
+    const auto prepare = [](PeConstShadowBlock& constants) {
+      setDirtyFloatRegister(constants.vsConstF, 4u, {4.0f, 4.25f, 4.5f, 4.75f});
+      setDirtyFloatRegister(constants.vsConstF, 12u, {12.0f, 12.25f, 12.5f, 12.75f});
+      const std::array<float, 4> vsHole{7.0f, 7.25f, 7.5f, 7.75f};
+      std::memcpy(constants.vsConstF.values.data() + 7u * 16u, vsHole.data(), 16u);
+      setDirtyFloatRegister(constants.psConstF, 3u, {3.0f, 3.25f, 3.5f, 3.75f});
+      setDirtyFloatRegister(constants.psConstF, 8u, {8.0f, 8.25f, 8.5f, 8.75f});
+      const std::array<float, 4> psHole{6.0f, 6.25f, 6.5f, 6.75f};
+      std::memcpy(constants.psConstF.values.data() + 6u * 16u, psHole.data(), 16u);
+    };
+    PeConstShadowBlock expectedConsts{}, retryConsts{};
+    prepare(expectedConsts);
+    prepare(retryConsts);
+    const auto expectedSummary = expectedConsts.computeDirtySummary(256u, 224u);
+    check(expectedSummary.ranges[0].active && expectedSummary.ranges[0].start == 4u &&
+              expectedSummary.ranges[0].end == 13u && expectedSummary.ranges[3].active &&
+              expectedSummary.ranges[3].start == 3u && expectedSummary.ranges[3].end == 9u &&
+              expectedConsts.vsConstF.countDirtyInRange(4u, 13u) == 2u &&
+              expectedConsts.psConstF.countDirtyInRange(3u, 9u) == 2u,
+          "Dirty summary bounds preserve holes while counting only actual dirty endpoints");
+
+    TestOwner expectedOwner, retryOwner;
+    PeHotStateShadow expectedState{}, retryState{};
+    check(append(expectedOwner, expectedState, expectedConsts, 1u, 256u, 224u, &expectedSummary),
+          "Precomputed VS/PS sparse constant draw is admitted");
+
+    auto rejectedSummary = retryConsts.computeDirtySummary(256u, 224u);
+    rejectedSummary.ranges[0].end = 257u;
+    check(!append(retryOwner, retryState, retryConsts, 1u, 256u, 224u, &rejectedSummary) &&
+              retryOwner.lastAdmissionFailure() == TestOwner::AdmissionFailure::Malformed,
+          "Malformed precomputed interval is refused before owner acceptance");
+    check(retryConsts.vsConstF.isDirty(4u) && retryConsts.vsConstF.isDirty(12u) &&
+              retryConsts.psConstF.isDirty(3u) && retryConsts.psConstF.isDirty(8u),
+          "Refused precomputed draw leaves every pending constant dirty");
+    check(append(retryOwner, retryState, retryConsts, 1u, 256u, 224u, nullptr),
+          "Retry rescans current dirty state and admits the same draw");
+
+    const auto expectedWire = emitBytes(expectedOwner);
+    const auto retryWire = emitBytes(retryOwner);
+    check(expectedWire == retryWire,
+          "Accepted precomputed and retry-rescanned sparse records are byte-identical");
+    check(!expectedConsts.anyDirty() && !retryConsts.anyDirty(),
+          "Accepted sparse append alone clears the VS and PS dirty ranges");
+
+    PeSemanticExactFixedEmission emitted{};
+    check(expectedOwner.emitExactFixed(emitted), "Expected sparse emission remains available");
+    for (const auto [kind, start, count] :
+         {std::tuple{std::uint16_t{D9C_COMMAND_CHUNK_SECTION_VS_CONST_F}, 4u, 9u},
+          std::tuple{std::uint16_t{D9C_COMMAND_CHUNK_SECTION_PS_CONST_F}, 3u, 6u}}) {
+      DrawSectionView section{};
+      check(findDrawSection(emitted, 0u, kind, section),
+            "Sparse draw contains each expected float constant section");
+      D9CCommandChunkWireConstantRange range{};
+      check(section.bytes.size() == sizeof(range) + count * 16u,
+            "Sparse constant section byte size matches its range");
+      std::memcpy(&range, section.bytes.data(), sizeof(range));
+      check(range.startRegister == start && range.registerCount == count,
+            "Sparse constant section preserves the exact bounded interval");
+      const auto& source = kind == D9C_COMMAND_CHUNK_SECTION_VS_CONST_F
+                               ? expectedConsts.vsConstF.values
+                               : expectedConsts.psConstF.values;
+      check(std::memcmp(section.bytes.data() + sizeof(range),
+                        source.data() + static_cast<std::size_t>(start) * 16u, count * 16u) == 0,
+            "Sparse constant section copies unchanged hole values exactly");
+    }
+  }
+
+  {
+    TestOwner owner;
+    PeHotStateShadow state{};
+    PeConstShadowBlock constants{};
+    for (unsigned i = 1u; i <= 8u; ++i) {
+      setDirtyFloatRegister(constants.vsConstF, i, {1.0f, 0.0f, 0.0f, 1.0f});
+      const auto summary = constants.computeDirtySummary(256u, 224u);
+      check(append(owner, state, constants, i, 256u, 224u, &summary), "fill owner to capacity");
+    }
+    setDirtyFloatRegister(constants.psConstF, 223u, {2.0f, 3.0f, 4.0f, 5.0f});
+    const auto summary = constants.computeDirtySummary(256u, 224u);
+    check(!append(owner, state, constants, 9u, 256u, 224u, &summary) &&
+              owner.lastAdmissionFailure() == TestOwner::AdmissionFailure::Capacity &&
+              constants.psConstF.isDirty(223u),
+          "capacity refusal preserves the last PS register");
+    check(owner.settle() && append(owner, state, constants, 1u, 256u, 224u, nullptr) &&
+              !constants.anyDirty(),
+          "fresh chunk rescans and settles the refused interval once");
+  }
+
+  // A zero-write switch to a non-indexed shader filters a pending c200 write
+  // without clearing it. Switching to an indexed full-limit shader sees the
+  // same pending high register, admits its 1-register inline delta, and clears
+  // it only after the owner accepts the record.
+  {
+    TestOwner owner;
+    PeHotStateShadow state{};
+    PeConstShadowBlock constants{};
+    setDirtyFloatRegister(constants.vsConstF, 200u, {2.0f, 3.0f, 4.0f, 5.0f});
+    const auto lowShader = PeShaderConstMeta{.maxConstF = 32u, .indexedFloat = false};
+    const auto lowSummary = constants.computeDirtySummary(lowShader.maxConstF, 224u);
+    check(lowShader.transport(200u, 201u) == PeFloatTransport::Subbanks &&
+              !lowSummary.ranges[0].active,
+          "Low-bound non-indexed shader has a zero-write summary for pending high c200");
+    state.writer().pendingVs() = true;
+    check(append(owner, state, constants, 1u, lowShader.maxConstF, 224u, &lowSummary),
+          "Zero-write shader switch is admitted");
+    check(constants.vsConstF.isDirty(200u) && !state.pendingVs(),
+          "Zero-write switch accepts shader binding but retains filtered c200 dirtiness");
+    PeSemanticExactFixedEmission afterZeroWrite{};
+    check(owner.emitExactFixed(afterZeroWrite), "Zero-write shader-switch record emits");
+    DrawSectionView section{};
+    check(findDrawSection(afterZeroWrite, 0u, D9C_COMMAND_CHUNK_SECTION_SHADER, section) &&
+              !findDrawSection(afterZeroWrite, 0u, D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, section),
+          "Zero-write shader switch emits its binding without a constant section");
+
+    const auto indexedShader = PeShaderConstMeta::conservative(true);
+    const auto indexedSummary = constants.computeDirtySummary(indexedShader.maxConstF, 224u);
+    check(indexedShader.maxConstF == 256u && indexedSummary.ranges[0].active &&
+              indexedSummary.ranges[0].start == 200u && indexedSummary.ranges[0].end == 201u &&
+              indexedShader.transport(200u, 201u) == PeFloatTransport::Inline,
+          "Indexed full-limit shader rediscovers pending high c200 as inline transport");
+    state.writer().pendingVs() = true;
+    check(append(owner, state, constants, 2u, indexedShader.maxConstF, 224u, &indexedSummary),
+          "Indexed shader switch admits the retained high-register delta");
+    PeSemanticExactFixedEmission afterIndexed{};
+    check(owner.emitExactFixed(afterIndexed), "Indexed shader-switch record emits");
+    check(findDrawSection(afterIndexed, 1u, D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, section),
+          "Indexed shader switch serializes the previously filtered c200 write");
+    D9CCommandChunkWireConstantRange range{};
+    std::memcpy(&range, section.bytes.data(), sizeof(range));
+    check(range.startRegister == 200u && range.registerCount == 1u &&
+              !constants.vsConstF.isDirty(200u),
+          "Accepted indexed switch emits and clears exactly the pending high register");
+  }
+
+  // One stage remains a short inline delta while the other is staged as a
+  // full flat UMA alias. The actual production metadata chooses the classes;
+  // PeConstDirtySummary and the owner perform the real range serialization and
+  // accepted-only dirty clearing.
+  {
+    TestOwner owner;
+    PeHotStateShadow state{};
+    PeConstShadowBlock constants{};
+    setDirtyFloatRegister(constants.vsConstF, 4u, {4.0f, 0.0f, 0.0f, 0.0f});
+    setDirtyFloatRegister(constants.vsConstF, 8u, {8.0f, 0.0f, 0.0f, 0.0f});
+    setDirtyFloatRegister(constants.psConstF, 30u, {30.0f, 0.0f, 0.0f, 0.0f});
+    setDirtyFloatRegister(constants.psConstF, 47u, {47.0f, 0.0f, 0.0f, 0.0f});
+    const PeShaderConstMeta vsMeta{.maxConstF = 256u, .indexedFloat = true};
+    const PeShaderConstMeta psMeta{.maxConstF = 224u, .indexedFloat = true};
+    auto summary = constants.computeDirtySummary(vsMeta.maxConstF, psMeta.maxConstF);
+    check(vsMeta.transport(summary.ranges[0].start, summary.ranges[0].end) ==
+                  PeFloatTransport::Inline &&
+              psMeta.transport(summary.ranges[3].start, summary.ranges[3].end) ==
+                  PeFloatTransport::Flat,
+          "Mixed VS/PS metadata selects VS inline and PS full-flat transport");
+    summary.clearBank(3u);  // Successful flat staging removes PS from inline emission.
+    const std::array<D9CCommandChunkWireUmaConstBank, 1> uma{D9CCommandChunkWireUmaConstBank{
+        .ringCursor = 1024u,
+        .stage = 1u,
+        .bank = kUmaFlatBank,
+        .regCount = 224u,
+        .reserved = 0u,
+    }};
+    check(append(owner, state, constants, 1u, vsMeta.maxConstF, psMeta.maxConstF, &summary, uma),
+          "Mixed inline VS plus full PS UMA draw is admitted");
+    PeSemanticExactFixedEmission emitted{};
+    check(owner.emitExactFixed(emitted), "Mixed transport record emits");
+    DrawSectionView vsSection{}, psSection{}, umaSection{};
+    check(findDrawSection(emitted, 0u, D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, vsSection) &&
+              !findDrawSection(emitted, 0u, D9C_COMMAND_CHUNK_SECTION_PS_CONST_F, psSection) &&
+              findDrawSection(emitted, 0u, D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSection),
+          "Mixed transport emits VS inline, PS UMA, and no duplicate PS inline section");
+    D9CCommandChunkWireConstantRange vsRange{};
+    D9CCommandChunkWireUmaConstBank umaBank{};
+    std::memcpy(&vsRange, vsSection.bytes.data(), sizeof(vsRange));
+    std::memcpy(&umaBank, umaSection.bytes.data(), sizeof(umaBank));
+    check(vsRange.startRegister == 4u && vsRange.registerCount == 5u && umaBank.stage == 1u &&
+              umaBank.bank == kUmaFlatBank && umaBank.regCount == 224u,
+          "Mixed transport carries the precise inline span and full PS flat-bank descriptor");
+    check(!constants.vsConstF.dirty() && !constants.psConstF.dirty(),
+          "Accepted mixed transport clears inline and UMA-covered dirty state");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Property 6: Stages 1-3 PE Hot-Path Diet (pendingCategoryMask_, sized
 // PeConstShadowBlock + single-scan PeConstDirtySummary, lazy StateBlockRecorded
 // / transforms_, and PeHotChildHeader vtable-guarded inline bind & ref swap)
 // ---------------------------------------------------------------------------
 void testPeHotPathDietAndInlineBindProperty() {
-  // 5A. Structural footprint assertions proving hot/cold separation.
+  // 6A. Structural footprint assertions proving hot/cold separation.
   static_assert(sizeof(PeConstShadowBlock) < 9200u,
                 "PeConstShadowBlock must use right-sized inline storage (<9.2 KB)");
   static_assert(sizeof(PeStateBlockTransactionState) < 1024u,
                 "PeStateBlockTransactionState must heap-allocate cold ~50 KB StateBlockRecorded");
 
-  // 5B. Randomized pendingCategoryMask_ exactness across Transition, partial
+  // 6B. Randomized pendingCategoryMask_ exactness across Transition, partial
   //     Consumer accepts, lazy transforms_, and value copy/move.
   {
     PeHotStateShadow shadow;
@@ -684,7 +970,7 @@ void testPeHotPathDietAndInlineBindProperty() {
           "Copied PeHotStateShadow preserves pendingCategoryMask_");
   }
 
-  // 5C. Sized PeConstShadowBlock + single-scan PeConstDirtySummary + UMA batch
+  // 6C. Sized PeConstShadowBlock + single-scan PeConstDirtySummary + UMA batch
   //     clear preserving dirty registers >= boundMaxConstF.
   {
     PeConstShadowBlock consts;
@@ -711,7 +997,7 @@ void testPeHotPathDietAndInlineBindProperty() {
           "Copied PeConstShadowBlock preserves inline constant values");
   }
 
-  // 5D. Lazy PeStateBlockTransactionState lifecycle & isIdle() single-branch.
+  // 6D. Lazy PeStateBlockTransactionState lifecycle & isIdle() single-branch.
   {
     PeStateBlockTransactionState tx;
     check(tx.isIdle() && tx.writeAllowed() && !tx.isRecording(), "Initial tx is Idle");
@@ -729,7 +1015,7 @@ void testPeHotPathDietAndInlineBindProperty() {
     check(!tx.isIdle() && !tx.writeAllowed(), "Teardown enters Terminal");
   }
 
-  // 5E. PeHotChildHeader layout, vtable-guarded inline validation & non-virtual
+  // 6E. PeHotChildHeader layout, vtable-guarded inline validation & non-virtual
   //     refcount swap (matching PeHotPathDietAndInlineBind.tla Contract 3).
   {
     struct MockComInterface {
@@ -827,6 +1113,7 @@ int main() {
   testWarmPinCacheProperty();
   testPayloadFirstAndPrevalidatedProperty();
   testFfpAndUpSinglePassDifferential();
+  testIndexedConstTransportProperty();
   testPeHotPathDietAndInlineBindProperty();
   std::cout << "wave4_pe_ring_warm_pin_prop_spec passed (" << gChecks << " checks)\n";
   return 0;

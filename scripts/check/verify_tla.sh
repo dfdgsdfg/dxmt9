@@ -107,12 +107,14 @@ normal_models=(
   ArchiveCompactionSafety
   TrackCMemoryAndPassClosure
   PassElisionRulesRefinement
+  IndexedConstTransport
+  DirectPsoMemo
 )
 
-expected_normal_count=97
+expected_normal_count=99
 expected_progress_count=5
-expected_counterexample_count=289
-expected_cfg_count=391
+expected_counterexample_count=298
+expected_cfg_count=402
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -445,6 +447,15 @@ counterexample_models=(
   "PassElisionRulesRefinement|.elide-written-stencil.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "PassElisionRulesRefinement|.skip-occlusion-draw.counterexample|Invariant OcclusionCountMatchesReference is violated"
   "PassElisionRulesRefinement|.drop-live-clear.counterexample|Invariant ObservedMemoryMatchesReference is violated"
+  "IndexedConstTransport|.lose-alias.counterexample|Invariant IndexedReadsAgree is violated"
+  "IndexedConstTransport|.premature-clear.counterexample|Invariant SettledRegistersAgree is violated"
+  "IndexedConstTransport|.drop-high.counterexample|Invariant IndexedReadsAgree is violated"
+  "IndexedConstTransport|.bind-stale.counterexample|Invariant IndexedReadsAgree is violated"
+  "IndexedConstTransport|.keep-patch.counterexample|Invariant IndexedReadsAgree is violated"
+  "IndexedConstTransport|.skip-gap.counterexample|Invariant IndexedReadsAgree is violated"
+  "DirectPsoMemo|.tag-only.counterexample|Invariant DrawUsesSerialPso is violated"
+  "DirectPsoMemo|.skip-rebind.counterexample|Invariant DrawUsesSerialPso is violated"
+  "DirectPsoMemo|.publish-failed.counterexample|Invariant OnlyReadyEntries is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept
