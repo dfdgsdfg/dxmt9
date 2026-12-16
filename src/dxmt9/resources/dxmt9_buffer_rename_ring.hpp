@@ -68,13 +68,12 @@ constexpr bool requiresChunkSealBeforeStagedLock(bool isDiscard,
   return isDiscard && referencedInPendingChunk;
 }
 
-// Single-page (SuballocateFromOnePage) layout for small DEFAULT+DYNAMIC direct
-// rings (<= 4 KiB): packs all `requestedSlabs` into ONE 16 KiB-aligned
-// MTLBuffer + ONE low-4GB mach_vm_remap + ONE MTLResidencySet entry with
-// 256 B-aligned per-slot subOffsets (up to 16x fewer buffers/remaps/VA bytes).
-inline constexpr std::uint64_t kPackedDirectRingMaxBufferSize = 4096u;
+// A small dynamic buffer uses one shared Metal allocation and one alias
+// for the entire ring. Each logical slot starts at a 256-byte boundary.
 inline constexpr std::uint32_t kPackedDirectRingSubAlign = 256u;
 inline constexpr std::uint64_t kPackedDirectRingPageBytes = 16384u;
+inline constexpr std::uint32_t kDirectRingMaxSlabs = 16u;
+inline constexpr std::uint64_t kDirectRingMaxSize = 4u * 1024u * 1024u;
 
 struct PackedDirectRingLayout {
   bool packed = false;
@@ -84,21 +83,52 @@ struct PackedDirectRingLayout {
 
 [[nodiscard]] constexpr PackedDirectRingLayout computePackedDirectRingLayout(
     std::uint64_t descSize, std::uint32_t requestedSlabs) noexcept {
-  if (descSize < 256u || descSize > kPackedDirectRingMaxBufferSize || requestedSlabs < 2u) {
+  if (descSize == 0u || descSize > kPackedDirectRingPageBytes || requestedSlabs < 2u ||
+      requestedSlabs > kDirectRingMaxSlabs) {
     return {};
   }
-  const std::uint32_t subStride = static_cast<std::uint32_t>(
-      (descSize + kPackedDirectRingSubAlign - 1u) & ~(kPackedDirectRingSubAlign - 1u));
-  const std::uint64_t rawTotal =
-      static_cast<std::uint64_t>(subStride) * static_cast<std::uint64_t>(requestedSlabs);
-  const std::uint64_t totalBackingBytes =
-      (rawTotal + kPackedDirectRingPageBytes - 1u) & ~(kPackedDirectRingPageBytes - 1u);
-  return PackedDirectRingLayout{
-      .packed = true,
-      .subStride = subStride,
-      .totalBackingBytes = totalBackingBytes,
-  };
+  const auto stride = static_cast<std::uint32_t>((descSize + kPackedDirectRingSubAlign - 1u) &
+                                                 ~(kPackedDirectRingSubAlign - 1u));
+  const auto bytes = static_cast<std::uint64_t>(stride) * requestedSlabs;
+  const auto page = kPackedDirectRingPageBytes;
+  return {true, stride, (bytes + page - 1u) & ~(page - 1u)};
 }
+
+struct DirectRingPlan {
+  std::uint32_t slabs = 0u;
+  std::uint64_t vaBytes = 0u;
+  PackedDirectRingLayout packed{};
+};
+
+[[nodiscard]] constexpr std::uint32_t preferredDirectRingSlabs(std::uint64_t size) noexcept {
+  return size <= 256u * 1024u ? kDirectRingMaxSlabs : size <= 1024u * 1024u ? 8u : 4u;
+}
+
+// The reservation covers all immutable mappings for this buffer. A reduced
+// count changes pressure only. DISCARD still needs a different, retired slot.
+[[nodiscard]] constexpr DirectRingPlan planDirectRing(std::uint64_t size,
+                                                      std::uint64_t available) noexcept {
+  if (size == 0u || size > kDirectRingMaxSize) return {};
+  const auto page = kPackedDirectRingPageBytes;
+  const auto aligned = (size + page - 1u) & ~(page - 1u);
+  for (auto count = preferredDirectRingSlabs(size); count >= 2u; --count) {
+    const auto packed = computePackedDirectRingLayout(size, count);
+    const auto bytes = packed.packed ? packed.totalBackingBytes : aligned * count;
+    if (bytes <= available) return {count, bytes, packed};
+  }
+  return {};
+}
+
+// The provider prepares its aliases synchronously outside the arena lock.
+// Any failed preparation or failed revalidation must roll back those aliases.
+class DirectRingMapper {
+public:
+  [[nodiscard]] virtual bool prepare(std::span<void* const> contents,
+                                     std::uint32_t slabSize) noexcept = 0;
+
+protected:
+  ~DirectRingMapper() = default;
+};
 
 // High-water-mark TTL trim for non-direct-ring renameRing buffers: computes
 // how many trailing idle, non-active, non-replay-resident slots beyond

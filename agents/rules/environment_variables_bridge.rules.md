@@ -18,8 +18,6 @@ and completion watermarks remain mandatory.
 | `DXMT9_WOW64_LOW4GB_TEXTURE_BACKING` | Opt-in lazy promotion of lockable repeat/dynamic 32-bit WoW64 texture/surface CPU byte backings (`LevelByteStorage`) into sub-4GB memory (`allocateLow4GB`) on `LockRect` (excluding compressed multi-slice volumes). Default OFF (`0`) because CoP's transient `Low4GBBlockPool` achieves a 99.98% hit rate whereas permanent per-texture low-4GB allocations incurred `+590 ms` `NtAllocateVirtualMemory` scan/fault overhead; set `1` to opt in. | `0` |
 | `DXMT9_WOW64_LOW4GB_TEXTURE_BACKING_MAX_MB` | Maximum aggregate sub-4GB bytes (`Low4GBBackingBudget`, MiB, clamped `[0, 512]`) reserved by lazy WoW64 texture/surface backing promotions before falling back to heap + shadow. | `96` |
 | `DXMT9_PE_FORCE_RECORDER_LOCK` | Force `recorderMutex_` on even when the app did not pass `D3DCREATE_MULTITHREADED` in `CreateDevice`'s `BehaviorFlags`. Native D3D9 takes its device lock only under that flag; without it `D3D9DeviceImpl` skips the recursive-mutex lock/unlock on every PE recorder append (`recorderLockRequired_`, resolved once at construction via `dxmt9PeRecorderLockRequired()` in `src/d3d9/pe/d3d9_pe_device.cpp`). | follows `D3DCREATE_MULTITHREADED` |
-| `DXMT9_PE_EVENT_STALL_LATCH` | EVENT submission override. `2` latches 16 distinct pending FLUSH issues in the last 32 ENDs, pauses after 64 clean issues and resumes after another stall. `1` keeps the latch awake until the epoch changes. `0` reevaluates the rolling threshold on each END. | `2` |
-| `DXMT9_PE_OCCLUSION_STALL_HINT` | OCCLUSION submission override. If either of the preceding two issues stalled, `2` groups adjacent queries until a draw follows an occlusion END and `1` submits immediately at END. Both share one optional attempt per device between published Presents. `0` disables early occlusion submission. | `2` |
 | `DXMT9_TEST_QUERY_SUBMISSION` | Conformance fixtures only. Use `1` for non-FLUSH completion, FLUSH fallback, visibility and pixels. `2` adds a multithreaded device, concurrent EVENT reads and an adjacent OCCLUSION BEGIN on another thread. `3` exercises grouped OCCLUSION with indexed and unindexed software vertex processing. Set `DXMT9_PE_CHUNK_MAX_RECORDS=16` to make Present fill its writer. | unset |
 | `DXMT9_PE_RECORDER_CHUNK_LOG` | Emit PE recorder chunk boundary logs | `0` |
 | `DXMT9_TEST_INLINE_CONSTANT_CASE` | Conformance-fixture selector only (`d3d9_inline_constants.cpp`), not a renderer knob. Unset runs the original six-family A-A-B-A pixel sequence; `stateblock` checks recorded-state isolation, Apply and Capture via independent A-B-A-A pixels and exact getters. Unknown values fail before COM creation. | unset |
@@ -28,6 +26,9 @@ and completion watermarks remain mandatory.
 | `DXMT9_PE_CHUNK_MAX_RECORDS` | Override max pending PE chunk records before commit (clamped to `4096`). | `2048` |
 | `DXMT9_PE_CHUNK_MAX_BYTES` | Override max pending PE chunk bytes before commit (clamped to `16 MiB`). | `917504` (`896 KiB`) |
 
-The two [query submission overrides](../../specs/d3d9/queries/spec.md#31-pe-submission-hints-r-core-115g)
-are independent. Each accepts exactly `0`, `1` or `2`. Missing, empty and
-unrecognized values select that policy's default at first device creation.
+Adaptive EVENT submission and grouped OCCLUSION submission follow the
+[query contract](../../specs/d3d9/queries/spec.md#31-pe-submission-hints-r-core-115g).
+The [command stream paths](../../specs/d3d9/recorder/spec.md#64-command-stream-paths)
+also run automatically. With `DXMT9_PERF_COUNTERS=1` and info logging the PE
+reports cumulative `command_stream` counters every 256 Presents and at device
+teardown.

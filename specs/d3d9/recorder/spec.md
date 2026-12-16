@@ -1560,6 +1560,32 @@ the borrowed PE regions synchronously, but it must own the complete accepted
 source before the bridge returns; no record-family-specific lifetime inference
 is permitted.
 
+### 6.4 Command stream paths
+
+These five paths run automatically when their guards hold. P0 through P4
+identify the mechanisms in the [historical measurements](../../../docs/performance/baselines/baselines-cop-command-stream-20261216.md).
+Public binding semantics, record order and failure handling apply on all paths.
+
+| Path | Decision | Observation |
+|---|---|---|
+| P0 | Before the next draw, the first writer after a published Present may seal exactly 512 records through the usual capacity path. Require a direct slot, a sleeping consumer with no unread work, no failure, no pending group, no Present or readback and no existing capacity reason. Closing the writer consumes the opportunity. | The command ring still owns wakeup. The cut requests no Metal commit and grants no query coverage. |
+| P1 | The [encoder](../../backend/direct-wire-encode/spec.md) may reuse a valid native indexed binding for the immediately following eligible draw. | Every draw retains its own parameters and order. |
+| P2 | Analyze VS/PS float reads at shader creation, including matrix rows. Snapshot the selected metadata on bind, StateBlock apply and reset. For UMA staging intersect dirty native words with live registers in each bank. Use full flat storage for relative or unknown reads. | Skipping every bank suppresses inline emission for that stage. Skipped dirty bits survive until a successful full-bank or inline write covers them. |
+| P3 | Size DEFAULT+DYNAMIC rings within the existing low-address budget. For 1 byte through 16 KiB, pack subranges at 256-byte strides rounded up to the required size. Reduce 16, 8 or 4 requested slots down to two under pressure. | DISCARD skips active and unretired slots. NOOVERWRITE uses the active slot. Exhaustion stages the update. Publish a switch only after successful Unlock and invalidate a previous direct binding on staged DISCARD. |
+| P4 | Reserve UP geometry alongside GPU-retired constant banks. Copy vertex and index data once, then publish a pointer-free descriptor after admission. Retain the allocation on capacity retry and rewind unpublished bytes on failure. | A busy, absent or undersized arena keeps the inline path. Only inline bytes contribute to inline payload capacity. Shared snapshots consume the separate bounded arena. |
+
+A public UP call clears live stream 0 on success, including offset and stride.
+The indexed variant also clears the index binding. The ordinary live binding
+transition runs under the recorder guard without recording an implicit
+StateBlock setter. A regular draw
+lowered to UP for software vertex processing retains its public bindings.
+
+With performance counters enabled, cumulative PE diagnostics report prefix
+checks and publications, actual staging writes and aligned reservations,
+filtered bank bytes and accepted shared or inline UP calls. Staging can include
+abandoned attempts. A skipped bank may be counted again on each draw while
+dirty. Filtered bytes therefore cannot establish a bandwidth saving.
+
 ## 7. Acceptance matrix
 
 ### 7.0 PE ABI and codegen audit

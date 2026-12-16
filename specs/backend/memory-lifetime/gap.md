@@ -14,5 +14,5 @@ Companions: [requirements.md](requirements.md), [spec.md](spec.md), [Backend gap
 | Area | Status | Missing work / ongoing obligations | Requirements |
 |---|---|---|---|
 | Wild UMA / staging retirement | partial | Expand wild multi-title coverage (3DMark05/06, SFIV) and retire remaining non-UMA fallback staging helpers where unused. | `R-BACK-48.1`–`48.3`, `48.6` |
-| Dynamic ring & `NOOVERWRITE` model binding | ongoing | Maintain TLA+ model/code binding on future dynamic ring extensions (`NoOverwriteByteRange.tla`, `DirectDynamicSlabRingAndConstBuckets.tla`). | `R-BACK-48.4`–`48.6` |
+| Dynamic ring & `NOOVERWRITE` model binding | ongoing | Maintain TLA+ model/code binding on future dynamic ring extensions (`NoOverwriteByteRange.tla`, `DirectDynamicSlabRingAndConstBuckets.tla`, `CommandStreamRefinement.tla`). | `R-BACK-48.4`–`48.6` |
 | Lock-free arena & deferred release model binding | ongoing | Maintain TLA+ model/code binding on future queue, arena, or heap-retirement extensions. | `R-BACK-48.7`–`48.8` |

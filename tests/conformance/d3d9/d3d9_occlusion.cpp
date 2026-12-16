@@ -148,9 +148,6 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
   OK(device->EndScene());
   const auto mode = query_fixture::probe();
   const bool probe = mode != query_fixture::Probe::Off;
-  const auto policy = query_fixture::expectedPolicy("DXMT9_PE_OCCLUSION_STALL_HINT");
-  const bool hints = policy != 0;
-  const bool grouped = policy == 2;
   const char* maxRecords = std::getenv("DXMT9_PE_CHUNK_MAX_RECORDS");
   const bool capacityPost = probe && maxRecords && std::strcmp(maxRecords, "16") == 0;
   Com<IDirect3DQuery9> other;
@@ -176,7 +173,7 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
     }
     if (issue >= 5) OK(device->Present(nullptr, nullptr, nullptr, nullptr));
     auto* current = issue < 3 ? query.ptr : other.ptr;
-    const bool expectHint = probe && hints && (issue == 1 || issue == 5 || issue == 6);
+    const bool expectHint = probe && (issue == 1 || issue == 5 || issue == 6);
     OK(device->BeginScene());
     OK(current->Issue(D3DISSUE_BEGIN));
     draw(depths[issue], colors[issue]);
@@ -186,9 +183,9 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
       if (issue == 4 || issue == 7) Sleep(20);
       CHECK(current->GetData(nullptr, 0, 0) == S_FALSE);
     }
-    const bool software = mode == query_fixture::Probe::SoftwareVertexProcessing && grouped &&
-                          expectHint && (issue == 5 || issue == 6);
-    if (grouped && expectHint) {
+    const bool software =
+        mode == query_fixture::Probe::SoftwareVertexProcessing && (issue == 5 || issue == 6);
+    if (expectHint) {
       CHECK(current->GetData(nullptr, 0, 0) == S_FALSE);
       if (software) {
         softwareDraw(issue == 6);
@@ -230,7 +227,7 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
   }
   if (!probe) return;
 
-  if (grouped) {
+  {
     // Both queries are trained. A must stay pending through B's draw.
     // Only the next unqueried draw can submit both without a FLUSH.
     OK(device->Present(nullptr, nullptr, nullptr, nullptr));
@@ -277,20 +274,20 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
   OK(other->Issue(D3DISSUE_BEGIN));
   draw(0.0078125f, 0xffff0000u);
   OK(other->Issue(D3DISSUE_END));
-  if (grouped) draw(0.9f, 0xffff0000u);
+  draw(0.9f, 0xffff0000u);
   DWORD inner = 0, outer = 0;
   unsigned innerPending = 0, outerPending = 0;
-  if (!read_visibility(other.ptr, hints, inner, innerPending)) return;
+  if (!read_visibility(other.ptr, true, inner, innerPending)) return;
   CHECK(inner == 256);
   draw(0.00390625f, 0xff00ff00u);
   OK(query->Issue(D3DISSUE_END));
   if (!read_visibility(query.ptr, false, outer, outerPending)) return;
   CHECK(outer == 768);
   OK(device->EndScene());
-  std::printf("OCCLUSION_OVERLAP:inner=%lu outer=%lu hint=%u\n", inner, outer, policy);
+  std::printf("OCCLUSION_OVERLAP:inner=%lu outer=%lu hint=grouped\n", inner, outer);
   pixels(target.ptr, readback.ptr, 16, 0xff00ff00u);
 
-  if (grouped) {
+  {
     // With no subsequent draw the ordinary FLUSH must make progress.
     OK(device->Present(nullptr, nullptr, nullptr, nullptr));
     OK(device->BeginScene());

@@ -958,7 +958,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
     if (elementBytes > 0u && rowCount > 0u && totalBytes > 0u &&
         totalBytes <= kMaxRingUploadBytes && minRowBytes <= pitch) {
       if (renderPassOpen_) {
-        closeRenderPass();
+        closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Upload);
       }
       if (!ensureActiveCommandBuffer()) {
         return false;
@@ -1060,7 +1060,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
            bytes.empty();
   }
   if (renderPassOpen_) {
-    closeRenderPass();
+    closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Upload);
   }
   if (!ensureActiveCommandBuffer()) {
     return false;
@@ -1151,7 +1151,7 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
                                   !convert::formatHasStencilAspect(target.desc.format);
     if (canDirectUmaBlit) {
       if (renderPassOpen_) {
-        closeRenderPass();
+        closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Upload);
       }
       if (!ensureActiveCommandBuffer()) {
         return logDirectWireFailure(activeSeqId_);
@@ -1224,7 +1224,7 @@ bool MetalDirectBackendOps::encodeInlineBufferPatch(
     return true;
   }
   if (renderPassOpen_) {
-    closeRenderPass();
+    closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Upload);
   }
   if (!ensureActiveCommandBuffer()) {
     return false;

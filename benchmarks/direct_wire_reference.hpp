@@ -118,7 +118,7 @@ struct SemanticRecorder {
   }
 };
 
-class FakeMetalBackendOps final : public DirectMetalBackendOps {
+class FakeMetalBackendOps : public DirectMetalBackendOps {
 public:
   SemanticRecorder semantic;
   std::vector<BackendEvent> events;
@@ -174,9 +174,11 @@ public:
     }
     return true;
   }
-  void closeRenderPass() override { closeRenderPassWithDiscard(0u, 0u); }
-  void closeRenderPassWithDiscard(std::uint8_t discardAspects,
-                                  std::uint8_t colorDiscardMask = 0u) override {
+  void closeRenderPass() override {
+    closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Final);
+  }
+  void closeRenderPassWithDiscard(std::uint8_t discardAspects, std::uint8_t colorDiscardMask,
+                                  perf::EncoderSplitReason) override {
     (void)colorDiscardMask;
     events.push_back(BackendEvent::Close);
     closeDiscards.push_back(discardAspects);
@@ -207,8 +209,7 @@ public:
                                  const D9CCommandChunkWireDrawHeader& d,
                                  std::span<const DirectWireHandleRef>,
                                  std::span<const DirectWireBufferSnapshot>,
-                                 std::span<const std::byte> vertex,
-                                 std::span<const std::byte> index) override {
+                                 const DirectUpData& up) override {
     if (!step(BackendEvent::Draw)) return false;
     const auto dirty = effectiveDrawDirtyMask(s.stateDirty, s.encoderDirty);
     drawDirty.push_back(dirty);
@@ -224,7 +225,7 @@ public:
                     bound.vsConstI == s.vsConstI && bound.vsConstB == s.vsConstB &&
                     bound.psConstF == s.psConstF && bound.psConstI == s.psConstI &&
                     bound.psConstB == s.psConstB;
-    semantic.draw(s, d, vertex, index);
+    semantic.draw(s, d, up.vertex, up.index);
     s.stateDirty = s.encoderDirty = DirectDirtyMask::None;
     s.dirtyStreamMask = 0;
     s.dirtyTextureMask = s.dirtySamplerMask = 0;

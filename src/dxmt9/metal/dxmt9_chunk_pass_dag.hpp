@@ -85,6 +85,7 @@ public:
     bool writesStencil = false;
     bool splitByPerN = false;
     bool hitQuery = false;
+    bool hasSharedUp = false;
     bool readsAllTextures = false;
     bool hasVertexSampledTex = false;
     bool openAtChunkEnd = false;
@@ -490,6 +491,7 @@ public:
             return false;
           }
 
+          bool sharedUp = false;
           for (unsigned sec = 0u; sec < drawHdr.sectionCount; ++sec) {
             D9CCommandChunkWireSectionDesc desc{};
             std::memcpy(&desc, payload.data() + drawHdr.sectionTableOffset + sec * sizeof(desc),
@@ -508,6 +510,9 @@ public:
             }
             const auto secBytes = payload.subspan(desc.payloadOffset, desc.byteSize);
             switch (desc.kind) {
+              case D9C_COMMAND_CHUNK_SECTION_UMA_UP:
+                sharedUp = true;
+                break;
               case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {
                 for (unsigned e = 0u; e < desc.count; ++e) {
                   D9CCommandChunkWireRenderState rs{};
@@ -768,6 +773,7 @@ public:
             }
 
             if (activePassEventIndex != kInvalidIndex) {
+              events_[activePassEventIndex].hasSharedUp |= sharedUp;
               if (!recordSampledTextures(events_[activePassEventIndex], sampledMask)) {
                 return false;
               }

@@ -14,7 +14,6 @@
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"
-#include "config/config.hpp"
 #include "config/runtime_config.hpp"
 #include "log/log.hpp"
 #include <algorithm>
@@ -820,6 +819,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       if (encoder.state().passOpen && !ops.hasOpenRenderPass())
         encoder.noteExternalRenderPassClosed();
       const auto result = encoder.encodeWireChunk(chunk, ops, options);
+      ops.publishDrawCounters();
       passLoweringOpenedPasses_.fetch_add(result.openedPasses, std::memory_order_relaxed);
       passLoweringDiscardedColor_.fetch_add(result.discardedColorStores, std::memory_order_relaxed);
       passLoweringDiscardedDepth_.fetch_add(result.discardedDepthStores, std::memory_order_relaxed);

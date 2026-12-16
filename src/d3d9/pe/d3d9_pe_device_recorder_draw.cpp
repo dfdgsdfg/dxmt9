@@ -2,6 +2,7 @@
 
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
+#include "d3d9_pe_command_prefix.hpp"
 
 #include <cstdlib>
 #include <new>
@@ -15,6 +16,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
 
   const HRESULT queryHr = prepareQuerySubmissionForDrawLocked();
   if (FAILED(queryHr)) return queryHr;
+  const auto& knobs = dxmt9::d3d9::pe::peHotKnobs;
   const bool faultsEnabled = dxmt9::d3d9::pe::dxmt9PeHotRecorderFaultsEnabledDirect();
   const bool isIndexed = recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
   const bool isUp = recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
@@ -29,8 +31,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
   if (!recorderState_.stateBlockTransaction.isPoisoned() && dev_ != nullptr && !faultsEnabled &&
       semanticRecorderState_ != nullptr && semanticOwner != nullptr &&
       !recorderState_.chunkTransaction.retryable()) {
-    const std::uint32_t vsFloatLimit = semanticRecorderState_->boundVsMaxConstF;
-    const std::uint32_t psFloatLimit = semanticRecorderState_->boundPsMaxConstF;
+    const std::uint32_t vsFloatLimit = semanticRecorderState_->boundVs.maxConstF;
+    const std::uint32_t psFloatLimit = semanticRecorderState_->boundPs.maxConstF;
     if (__builtin_expect(!semanticRecorderState_->sharedConstRingChecked, 0)) {
       semanticRecorderState_->sharedConstRingChecked = true;
       const auto* sp = semanticRecorderState_->sharedQueueProgress;
@@ -71,12 +73,15 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       auto* const constRingHdr = semanticRecorderState_->sharedConstRingHeader;
       std::byte* const constRingData = semanticRecorderState_->sharedConstRingData;
       auto& constAlloc = semanticRecorderState_->sharedConstRingAlloc;
-      auto stageUmaStageBanks = [&](const ConstShadow& shadow, std::uint16_t stage,
-                                    std::uint32_t summaryIdx, std::uint32_t limit,
-                                    bool indexedFloat) noexcept -> bool {
+      auto stageUmaStageBanks =
+          [&](const ConstShadow& shadow, std::uint16_t stage, std::uint32_t summaryIdx,
+              std::uint32_t limit,
+              const dxmt9::d3d9::pe::PeShaderConstMeta& meta) noexcept -> bool {
         const auto& rng = dirtySummary.ranges[summaryIdx];
         if (!rng.active) return false;
-        if (indexedFloat) {
+        const bool count = knobs.perfCounters;
+        auto& stats = semanticRecorderState_->commandStats;
+        if (meta.indexedFloat) {
           const std::uint32_t alignedSpan =
               dxmt9::d3d9::umaBankAlignedSpan(stage, dxmt9::d3d9::kUmaFlatBank);
           const auto allocRes = constAlloc.tryAllocateCached(alignedSpan, [&]() noexcept {
@@ -88,6 +93,10 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
           const std::uint32_t flatRegs =
               dxmt9::d3d9::umaBankRegCount(stage, dxmt9::d3d9::kUmaFlatBank);
           const std::size_t flatBytes = static_cast<std::size_t>(flatRegs) * 16u;
+          if (count) {
+            stats.constBytesWritten += flatBytes;
+            stats.constBytesReserved += alignedSpan;
+          }
           std::byte* const dstPtr = constRingData + allocRes.physOffset;
           const std::size_t copyBytes = std::min(flatBytes, shadow.values.size());
           std::memcpy(dstPtr, shadow.values.data(), copyBytes);
@@ -112,7 +121,12 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
           const std::uint32_t bStart = dxmt9::d3d9::umaBankStartReg(stage, b);
           const std::uint32_t bRegs = dxmt9::d3d9::umaBankRegCount(stage, b);
           const std::uint32_t bCheckEnd = std::min(bStart + bRegs, limit);
-          if (shadow.countDirtyInRange(bStart, bCheckEnd) == 0u) continue;
+          if (!meta.readsDirtyBank(shadow.dirtyWords, bStart, bRegs)) {
+            if (count && shadow.countDirtyInRange(bStart, bCheckEnd) != 0u) {
+              stats.constBytesFiltered += bRegs * 16u;
+            }
+            continue;
+          }
           const std::uint32_t alignedSpan = dxmt9::d3d9::umaBankAlignedSpan(stage, b);
           const auto allocRes = constAlloc.tryAllocateCached(alignedSpan, [&]() noexcept {
             return __atomic_load_n(&constRingHdr->gpuCompletedCursor, __ATOMIC_ACQUIRE);
@@ -123,6 +137,10 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
             return false;
           }
           const std::size_t bankBytes = static_cast<std::size_t>(bRegs) * 16u;
+          if (count) {
+            stats.constBytesWritten += bankBytes;
+            stats.constBytesReserved += alignedSpan;
+          }
           const std::size_t srcOff = static_cast<std::size_t>(bStart) * 16u;
           std::byte* const dstPtr = constRingData + allocRes.physOffset;
           if (srcOff < shadow.values.size()) {
@@ -142,19 +160,18 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
               .reserved = 0u,
           };
         }
-        if (umaBankCount > stageSavedCount) {
-          dirtySummary.clearBank(summaryIdx);
-          return true;
-        }
-        return false;
+        // Suppress inline fallback even when every candidate was filtered.
+        // Only accepted descriptors clear their corresponding shadow bits.
+        dirtySummary.clearBank(summaryIdx);
+        return true;
       };
       if (dirtySummary.ranges[0].active) {
         vsUsedUma = stageUmaStageBanks(recorderState_.peConsts.vsConstF, 0u, 0u, vsFloatLimit,
-                                       semanticRecorderState_->boundVsIndexedFloat);
+                                       semanticRecorderState_->boundVs);
       }
       if (dirtySummary.ranges[3].active) {
         psUsedUma = stageUmaStageBanks(recorderState_.peConsts.psConstF, 1u, 3u, psFloatLimit,
-                                       semanticRecorderState_->boundPsIndexedFloat);
+                                       semanticRecorderState_->boundPs);
       }
     }
 
@@ -327,9 +344,34 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
         pendingConstBytes += static_cast<std::size_t>(r.end - r.start) * kElemBytes[k];
       }
     }
-    const std::size_t estDrawPayload = sizeof(D9CCommandChunkWireDrawHeader) + 128u +
-                                       pendingConstBytes + upPayloads.upVertex.size() +
-                                       upPayloads.upIndex.size();
+    D9CCommandChunkWireUmaUp upSlice{};
+    if (isUp && semanticRecorderState_->sharedConstRingActive) {
+      auto& sr = *semanticRecorderState_;
+      const auto* hdr = sr.sharedConstRingHeader;
+      const auto layout =
+          dxmt9::d3d9::umaUpLayout(upPayloads.upVertex.size(), upPayloads.upIndex.size());
+      if (hdr && sr.sharedConstRingData && layout.span &&
+          __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u) {
+        const auto allocation = sr.sharedConstRingAlloc.tryAllocateCached(layout.span, [&] {
+          return __atomic_load_n(&hdr->gpuCompletedCursor, __ATOMIC_ACQUIRE);
+        });
+        if (allocation.ok) {
+          upSlice = {.ringCursor = allocation.cursor,
+                     .vertexBytes = static_cast<std::uint32_t>(upPayloads.upVertex.size()),
+                     .indexBytes = static_cast<std::uint32_t>(upPayloads.upIndex.size())};
+          auto* dst = sr.sharedConstRingData + allocation.physOffset;
+          std::memcpy(dst, upPayloads.upVertex.data(), upSlice.vertexBytes);
+          if (upSlice.indexBytes) {
+            std::memcpy(dst + layout.indexOffset, upPayloads.upIndex.data(), upSlice.indexBytes);
+          }
+        }
+      }
+    }
+    const auto* sharedUp = upSlice.vertexBytes ? &upSlice : nullptr;
+    const std::size_t upBytes =
+        sharedUp ? sizeof(upSlice) : upPayloads.upVertex.size() + upPayloads.upIndex.size();
+    const std::size_t estDrawPayload =
+        sizeof(D9CCommandChunkWireDrawHeader) + 128u + pendingConstBytes + upBytes;
 
     // Phase 1B: Pre-flush directly on the fast path using actual wire payload
     // bytes instead of falling out to the slow SparseStatePlan cliff on seal.
@@ -339,14 +381,37 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       const auto recordCountBefore = semanticOwner->size();
       const auto prior = semanticOwner->fastFrontier();
       const std::size_t priorPayload = recordCountBefore != 0u ? prior.payloadBytes : 0u;
-      if (__builtin_expect(recordCountBefore > 0u && (recordCountBefore + 1u >= maxRecords ||
-                                                      priorPayload + estDrawPayload >= maxBytes),
+      const bool capacity =
+          recordCountBefore + 1u >= maxRecords || priorPayload + estDrawPayload >= maxBytes;
+      bool prefix = false;
+      if (__builtin_expect(recordCountBefore == dxmt9::d3d9::pe::kCommandPrefixRecords &&
+                               !capacity && semanticRecorderState_->firstWriterAfterPresent,
                            0)) {
+        auto& sr = *semanticRecorderState_;
+        if (knobs.perfCounters) ++sr.commandStats.prefixChecks;
+        const auto* hdr = sr.sharedCommandRingHeader;
+        if (sr.sharedCommandRingActive && hdr && semanticOwner->hasDirectRingSlot() &&
+            !semanticOwner->hasReadback() && !semanticOwner->hasPresent()) {
+          prefix = dxmt9::d3d9::pe::shouldPublishCommandPrefix(
+              sr.firstWriterAfterPresent, recordCountBefore, sr.occlusionHintBudget.groupPending(),
+              __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) != 0u,
+              __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u, sr.sharedCommandRingSeqToken,
+              __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE));
+          if (!prefix && knobs.perfCounters) {
+            if (sr.occlusionHintBudget.groupPending())
+              ++sr.commandStats.prefixGrouped;
+            else
+              ++sr.commandStats.prefixBusy;
+          }
+        }
+      }
+      if (__builtin_expect(recordCountBefore > 0u && (capacity || prefix), 0)) {
         const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
         if (FAILED(flushHr)) {
           semanticRecorderState_->sharedConstRingAlloc.writeCursor = savedUmaCursor;
           return flushHr;
         }
+        if (prefix && knobs.perfCounters) ++semanticRecorderState_->commandStats.prefixPublications;
       }
     }
 
@@ -438,9 +503,23 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
                   semanticRecorderState_->chunkRetainedIndexBuffer, sourceOrd, recordOrd, receipt,
                   upPayloads, inlineVsFloatLimit, inlinePsFloatLimit,
                   std::span<const D9CCommandChunkWireUmaConstBank>(umaBanks.data(), umaBankCount),
-                  attempt == 0 ? &dirtySummary : nullptr);
+                  attempt == 0 ? &dirtySummary : nullptr, sharedUp);
             });
         if (fastHr == S_OK) {
+          if (sharedUp) {
+            // The append owns the snapshot now. No failed reservation or
+            // capacity retry may make an unadmitted range visible.
+            __atomic_store_n(&semanticRecorderState_->sharedConstRingHeader->producerCursor,
+                             semanticRecorderState_->sharedConstRingAlloc.writeCursor,
+                             __ATOMIC_RELEASE);
+          }
+          if (isUp && knobs.perfCounters) {
+            auto& stats = semanticRecorderState_->commandStats;
+            if (sharedUp)
+              ++stats.upShared;
+            else
+              ++stats.upInline;
+          }
           semanticRecorderState_->chunkRetainedStreamMask |=
               (receipt.emittedStreamMask & semanticRecorderState_->nonNullStreamMask);
           if (receipt.hasIndexedReceipt) {

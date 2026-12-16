@@ -181,7 +181,17 @@ void testPureProperties() {
             "4096 B x 16 packs into single 64 KiB backing");
 
     const auto p4097 = computePackedDirectRingLayout(4097u, 16u);
-    require(!p4097.packed, "> 4 KiB must not pack");
+    require(p4097.packed && p4097.subStride == 4352u && p4097.totalBackingBytes == 81920u,
+            "4097 B x 16 packs with 256 B strides and page-rounded storage");
+    const auto pTiny = computePackedDirectRingLayout(1u, 2u);
+    require(pTiny.packed && pTiny.subStride == 256u && pTiny.totalBackingBytes == 16384u,
+            "two tiny logical slots share a page");
+    require(computePackedDirectRingLayout(16384u, 16u).packed &&
+                !computePackedDirectRingLayout(16385u, 16u).packed,
+            "a logical slot can occupy at most one page in a packed mapping");
+    require(!computePackedDirectRingLayout(512u, 1u).packed &&
+                !computePackedDirectRingLayout(512u, 17u).packed,
+            "logical slot count respects the bridge bounds");
 
     const auto pZero = computePackedDirectRingLayout(0u, 16u);
     require(!pZero.packed, "0 B must not pack");

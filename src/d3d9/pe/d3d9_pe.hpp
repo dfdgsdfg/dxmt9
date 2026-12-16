@@ -55,8 +55,7 @@ struct D3D9PeWsiBinding : dxmt9::wsi::SurfaceBindingState {
   D3D9PeWindowDcCapability releaseCapability{};
 };
 
-bool dxmt9PeSupportsFullscreen(IDirect3D9Ex* factory, UINT adapter,
-                               const D3DPRESENT_PARAMETERS& pp,
+bool dxmt9PeSupportsFullscreen(IDirect3D9Ex* factory, UINT adapter, const D3DPRESENT_PARAMETERS& pp,
                                const D3DDISPLAYMODEEX* mode) noexcept;
 IDirect3D9* CreateFactoryImpl(D9CFactory* f) noexcept;
 IDirect3D9Ex* CreateFactoryExImpl(D9CFactory* f) noexcept;

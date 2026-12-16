@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <latch>
 #include <memory>
 #include <random>
 #include <thread>
@@ -103,9 +104,11 @@ void testDenseDeviceSlotTableConcurrentStress() {
 
   std::atomic<bool> stop{false};
   std::atomic<std::uint64_t> totalReads{0};
+  std::latch readersStarted{2};
 
   auto readerFn = [&](std::uint32_t seed) {
     std::mt19937 rng(seed);
+    bool firstRead = true;
     while (!stop.load(std::memory_order_acquire)) {
       const std::size_t idx = rng() % kPoolSize;
       const auto id = publishedIds[idx].load(std::memory_order_acquire);
@@ -118,12 +121,19 @@ void testDenseDeviceSlotTableConcurrentStress() {
         require(p->magic == 0x10000000ull + resolvedIdx);
       }
       totalReads.fetch_add(1u, std::memory_order_relaxed);
+      if (firstRead) {
+        require(p == &storage[idx]);
+        firstRead = false;
+        readersStarted.count_down();
+      }
     }
   };
 
   std::thread r1(readerFn, 11u);
   std::thread r2(readerFn, 29u);
 
+  // A fast writer can finish all 4,000 mutations before either reader is scheduled.
+  readersStarted.wait();
   std::mt19937 wrng(77u);
   for (int iter = 0; iter < 4000; ++iter) {
     const std::size_t idx = wrng() % kPoolSize;
@@ -409,8 +419,10 @@ void testSharedUploadRingConsumerTrackerLockFreeStress() {
     if (hNow < t) {
       const std::uint64_t oldestDeferred =
           deferredPipe[hNow & (kQueueCap - 1u)].load(std::memory_order_acquire);
+      // Sample inside the two head loads. The GPU can retire the slot after the second load.
+      const auto published = tracker.publishedCursor();
       if (oldestDeferred != 0u && pipeHead.load(std::memory_order_acquire) == hNow) {
-        require(tracker.publishedCursor() <= oldestDeferred);
+        require(published <= oldestDeferred);
       }
     }
   }

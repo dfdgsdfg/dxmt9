@@ -3,6 +3,7 @@
 #include "d3d9_pe_shader_bytecode_scan.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -11,6 +12,20 @@ namespace dxmt9::d3d9::pe {
 struct PeShaderConstMeta {
   std::uint16_t maxConstF = 256u;
   bool indexedFloat = true;
+  using Word = std::uintptr_t;
+  static constexpr std::uint32_t kWordBits = sizeof(Word) * 8u;
+  std::array<Word, 256u / kWordBits> liveFloat{};
+
+  // UMA banks are aligned to their 8- or 32-register width. Each one fits
+  // in one native dirty word, including on the WoW64 producer.
+  [[nodiscard]] constexpr bool readsDirtyBank(const decltype(liveFloat)& dirty, std::uint32_t start,
+                                              std::uint32_t count) const noexcept {
+    if (indexedFloat || start >= 256u || count == 0u || count > kWordBits - start % kWordBits)
+      return true;
+    const Word mask = (~Word{0} >> (kWordBits - count)) << (start % kWordBits);
+    const auto word = start / kWordBits;
+    return (liveFloat[word] & dirty[word] & mask) != 0u;
+  }
 
   static constexpr PeShaderConstMeta conservative(bool isVertex) noexcept {
     return PeShaderConstMeta{
@@ -70,13 +85,13 @@ struct PeShaderConstMeta {
   constexpr std::uint32_t kOpM3x2 = 24u;
   constexpr std::uint32_t kOpCall = 25u;
   constexpr std::uint32_t kOpCallNz = 26u;
-  constexpr std::uint32_t kOpEndLoop = 28u;
-  constexpr std::uint32_t kOpElse = 29u;
-  constexpr std::uint32_t kOpEndIf = 30u;
+  constexpr std::uint32_t kOpEndLoop = 29u;
+  constexpr std::uint32_t kOpElse = 42u;
+  constexpr std::uint32_t kOpEndIf = 43u;
   constexpr std::uint32_t kOpDcl = 31u;
   constexpr std::uint32_t kOpEndRep = 39u;
-  constexpr std::uint32_t kOpLabel = 40u;
-  constexpr std::uint32_t kOpRet = 43u;
+  constexpr std::uint32_t kOpLabel = 30u;
+  constexpr std::uint32_t kOpRet = 28u;
   constexpr std::uint32_t kOpBreak = 44u;
   constexpr std::uint32_t kOpDefB = 47u;
   constexpr std::uint32_t kOpDefI = 48u;
@@ -90,7 +105,7 @@ struct PeShaderConstMeta {
   constexpr std::uint32_t kRegConst3 = 12u;
   constexpr std::uint32_t kRegConst4 = 13u;
 
-  std::uint16_t maxConstF = 0u;
+  auto meta = PeShaderConstMeta::unused();
   std::size_t pos = 1u;
   while (pos < wordCount) {
     const std::uint32_t token = words[pos];
@@ -104,6 +119,8 @@ struct PeShaderConstMeta {
       pos += 1u + commentWords;
       continue;
     }
+    if ((opcode >= 49u && opcode < 64u) || opcode == 75u || (opcode > 96u && opcode != kOpPhase))
+      return fallback;
     if (opcode == kOpNop || opcode == kOpPhase) {
       pos += 1u;
       continue;
@@ -183,10 +200,11 @@ struct PeShaderConstMeta {
         }
         const std::uint32_t regNum = param & 0x7FFu;
         const std::uint32_t endReg = regNum + matrixSpan;
-        const std::uint16_t clamped =
-            static_cast<std::uint16_t>(std::min<std::uint32_t>(endReg, fullLimit));
-        if (clamped > maxConstF) {
-          maxConstF = clamped;
+        if (endReg > fullLimit) return fallback;
+        meta.maxConstF = std::max(meta.maxConstF, static_cast<std::uint16_t>(endReg));
+        for (auto reg = regNum; reg < endReg; ++reg) {
+          meta.liveFloat[reg / meta.kWordBits] |= PeShaderConstMeta::Word{1}
+                                                  << (reg % meta.kWordBits);
         }
       }
       if (hasRelAddr) {
@@ -199,10 +217,7 @@ struct PeShaderConstMeta {
     pos += 1u + instLen;
   }
 
-  return PeShaderConstMeta{
-      .maxConstF = maxConstF,
-      .indexedFloat = false,
-  };
+  return meta;
 }
 
 }  // namespace dxmt9::d3d9::pe

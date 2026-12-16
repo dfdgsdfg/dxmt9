@@ -10,7 +10,6 @@
 // load with zero guard overhead.
 
 #include "config/config.hpp"
-#include "d3d9_pe_query_stall.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -26,10 +25,10 @@ struct PeHotKnobs {
   static constexpr std::uint32_t kAbsoluteMaxPendingCommandRecords = 4096u;
   static constexpr std::size_t kAbsoluteMaxPendingCommandBytes = 16u * 1024u * 1024u;
 
+  bool perfCounters = false;
   bool debugLog = false;
   bool recorderChunkLog = false;
   bool recorderFaultsEnabled = false;
-  PeQuerySubmissionPolicy querySubmission{};
   std::uint32_t maxPendingCommandRecords = kDefaultMaxPendingCommandRecords;
   std::size_t maxPendingCommandBytes = kDefaultMaxPendingCommandBytes;
   std::atomic<bool> initialized{false};
@@ -43,9 +42,7 @@ inline PeHotKnobs peHotKnobs{};
   if (peHotKnobs.initialized.load(std::memory_order_acquire)) {
     return;
   }
-  peHotKnobs.querySubmission = PeQuerySubmissionPolicy::fromOverrides(
-      dxmt9::util::getenvString("DXMT9_PE_EVENT_STALL_LATCH"),
-      dxmt9::util::getenvString("DXMT9_PE_OCCLUSION_STALL_HINT"));
+  peHotKnobs.perfCounters = dxmt9::util::getenvFlag("DXMT9_PERF_COUNTERS");
   peHotKnobs.recorderChunkLog = dxmt9::util::getenvFlag("DXMT9_PE_RECORDER_CHUNK_LOG");
   if (const auto faultOpt = dxmt9::util::getenvOptionalString("DXMT9_PE_RECORDER_FAULT")) {
     peHotKnobs.recorderFaultsEnabled = !faultOpt->empty();

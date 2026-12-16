@@ -5,7 +5,6 @@
 #include "resources/dxmt9_buffer_rename_ring.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal/dxmt9_device.hpp"
-#include "config/config.hpp"
 #include "log/log.hpp"
 
 #include <algorithm>
@@ -781,7 +780,7 @@ bool prepareSharedUploadRingChunkBatchForIngress(
         } else {
           batchedCopySpecs.push_back(s);
           copySpecOwnerRec.push_back(static_cast<std::uint32_t>(ri));
-          dxmt9::perf::countUmaRingBufCopyFallback();
+          dxmt9::perf::countUmaRingBufCopyFallback(s.size, isDiscard, !canZc);
         }
       }
     }
@@ -952,136 +951,131 @@ extern "C" int32_t dxmt9c_buffer_get_desc(D9CBuffer* b, D9CBufferDesc* out) {
   return dxmt9::core::D3D_OK;
 }
 
-extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
-                                                        D9CBufferDirectRingDesc* out) {
-  DXMT9_TERMINAL_OR_RETURN(b);
-  if (!b || !out || !b->obj || !b->device) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  *out = {};
-  if (b->directRingSlabCount >= 2u) {
-    for (std::uint32_t i = 0u; i < b->directRingSlabCount; ++i) {
-      out->slabAddrs[i] = b->directRingSlabAddrs[i];
+namespace {
+
+static_assert(D9C_BUFFER_DIRECT_RING_MAX_SLABS == dxmt9::resources::kDirectRingMaxSlabs);
+
+// Own the VA reservation and any aliases until the pool accepts the complete
+// mapping. No operation after publication needs a second allocation.
+class PendingDirectRing final : public dxmt9::resources::DirectRingMapper {
+public:
+  PendingDirectRing(const dxmt9::resources::DirectRingPlan& plan, std::uint32_t size,
+                    bool allowHigh) noexcept
+      : plan_(plan), size_(size), allowHigh_(allowHigh) {}
+  PendingDirectRing(const PendingDirectRing&) = delete;
+  PendingDirectRing& operator=(const PendingDirectRing&) = delete;
+
+  ~PendingDirectRing() {
+    if (published_) return;
+    for (const auto& remap : remaps_) {
+      if (remap) unmapLow4GBRemap(remap);
     }
-    out->slabCount = b->directRingSlabCount;
-    out->slabSize = b->directRingSlabSize;
-    out->activeSlab = 0u;
-    return dxmt9::core::D3D_OK;
+    directDynamicRingVaBudgetUsed().fetch_sub(plan_.vaBytes, std::memory_order_relaxed);
   }
-  const auto& desc = b->obj->desc();
+
+  bool prepare(std::span<void* const> contents, std::uint32_t slabSize) noexcept override {
+    if (contents.size() != plan_.slabs || slabSize != size_) return false;
+    const auto mappings = plan_.packed.packed ? 1u : plan_.slabs;
+    const auto bytes = plan_.vaBytes / mappings;
+    constexpr std::uint64_t lowLimit = 1ull << 32u;
+    for (std::uint32_t i = 0u; i < mappings; ++i) {
+      const auto raw = reinterpret_cast<std::uintptr_t>(contents[i]);
+      if (!raw) return false;
+      if (raw <= lowLimit - bytes) {
+        addresses_[i] = raw;
+      } else {
+        remaps_[i] = remapMemoryToLow4GB(contents[i], bytes);
+        if (remaps_[i])
+          addresses_[i] = reinterpret_cast<std::uintptr_t>(remaps_[i].ptr);
+        else if (allowHigh_)
+          addresses_[i] = raw;
+        else
+          return false;
+      }
+    }
+    if (plan_.packed.packed) {
+      for (std::uint32_t i = 1u; i < plan_.slabs; ++i) {
+        addresses_[i] = addresses_[0] + static_cast<std::uint64_t>(i) * plan_.packed.subStride;
+      }
+    }
+    return true;
+  }
+
+  void publish(D9CBuffer& buffer) noexcept {
+    buffer.directRingRemaps = remaps_;
+    buffer.directRingSlabAddrs = addresses_;
+    buffer.directRingSlabCount = plan_.slabs;
+    buffer.directRingSlabSize = size_;
+    buffer.directRingReservedVaBytes = plan_.vaBytes;
+    published_ = true;
+  }
+
+private:
+  dxmt9::resources::DirectRingPlan plan_;
+  std::uint32_t size_;
+  bool allowHigh_;
+  bool published_ = false;
+  std::array<Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS> remaps_{};
+  std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> addresses_{};
+};
+
+bool installDirectRing(D9CBuffer& buffer) {
+  const auto& desc = buffer.obj->desc();
   if (desc.pool != dxmt9::core::Pool::Default || (desc.usage & dxmt9::core::UsageDynamic) == 0u ||
-      desc.size < 256u || desc.size > 4u * 1024u * 1024u) {
-    return dxmt9::core::D3DERR_NOTAVAILABLE;
+      desc.size == 0u || desc.size > dxmt9::resources::kDirectRingMaxSize) {
+    return false;
   }
-  const auto upper = b->device->dev().upperDevice();
-  if (!upper) {
-    return dxmt9::core::D3DERR_NOTAVAILABLE;
-  }
-  // 16 KiB satisfies both Apple Silicon native 16 KiB and x86_64/Rosetta 4 KiB VM pages.
-  constexpr std::size_t pageSize = 16384u;
-  const std::uint32_t wantSlabs = (desc.size <= 256u * 1024u)    ? 16u
-                                  : (desc.size <= 1024u * 1024u) ? 8u
-                                                                 : 4u;
-  const auto packedLayout = dxmt9::resources::computePackedDirectRingLayout(desc.size, wantSlabs);
-  const std::size_t alignedSlabBytes =
-      (static_cast<std::size_t>(desc.size) + pageSize - 1u) & ~(pageSize - 1u);
-  const std::size_t totalVaBytes = packedLayout.packed
-                                       ? static_cast<std::size_t>(packedLayout.totalBackingBytes)
-                                       : (alignedSlabBytes * wantSlabs);
+  const auto upper = buffer.device->dev().upperDevice();
+  if (!upper) return false;
   auto& budget = directDynamicRingVaBudgetUsed();
   std::size_t prevUsed = budget.load(std::memory_order_relaxed);
-  while (prevUsed + totalVaBytes <= kDirectDynamicRingVaBudgetMax) {
-    if (budget.compare_exchange_weak(prevUsed, prevUsed + totalVaBytes, std::memory_order_acq_rel,
-                                     std::memory_order_relaxed)) {
-      break;
+  dxmt9::resources::DirectRingPlan plan;
+  do {
+    const auto available =
+        kDirectDynamicRingVaBudgetMax - std::min(prevUsed, kDirectDynamicRingVaBudgetMax);
+    plan = dxmt9::resources::planDirectRing(desc.size, available);
+    if (plan.slabs < 2u) {
+      upper->kickThrottleFlush();
+      return false;
     }
-  }
-  if (prevUsed + totalVaBytes > kDirectDynamicRingVaBudgetMax) {
-    upper->kickThrottleFlush();
-    return dxmt9::core::D3DERR_NOTAVAILABLE;
-  }
-  if (prevUsed + totalVaBytes >= (kDirectDynamicRingVaBudgetMax * 3u) / 4u ||
+  } while (!budget.compare_exchange_weak(prevUsed, prevUsed + plan.vaBytes,
+                                         std::memory_order_acq_rel, std::memory_order_relaxed));
+  const bool allowHigh =
+      buffer.device->sharedUploadRing && !pointerFits32Bit(buffer.device->sharedUploadRing->header);
+  PendingDirectRing mapping(plan, static_cast<std::uint32_t>(desc.size), allowHigh);
+  if (prevUsed + plan.vaBytes >= (kDirectDynamicRingVaBudgetMax * 3u) / 4u ||
       upper->shouldThrottleAllocations()) {
     upper->kickThrottleFlush();
   }
-  std::array<void*, D9C_BUFFER_DIRECT_RING_MAX_SLABS> rawContents{};
-  std::uint32_t slabCount = 0u;
-  std::uint32_t slabSize = 0u;
-  std::uint32_t activeSlab = 0u;
-  if (!upper->enableDirectDynamicBufferRing(b->obj->handle(), wantSlabs, rawContents, slabCount,
-                                            slabSize, activeSlab) ||
-      slabCount < 2u || slabCount > D9C_BUFFER_DIRECT_RING_MAX_SLABS) {
-    budget.fetch_sub(totalVaBytes, std::memory_order_relaxed);
+  if (!upper->enableDirectDynamicBufferRing(buffer.obj->handle(), plan.slabs, mapping))
+    return false;
+
+  mapping.publish(buffer);
+  // Keep the counter comparable with the initial fixed-count, 256 B..4 KiB
+  // packed layout. The reference layout has no runtime allocation path.
+  const bool changedLayout = desc.size < 256u || (desc.size > 4096u && plan.packed.packed);
+  dxmt9::perf::countDirectRing(
+      plan.vaBytes,
+      changedLayout || plan.slabs != dxmt9::resources::preferredDirectRingSlabs(desc.size));
+  return true;
+}
+
+}  // namespace
+
+extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
+                                                        D9CBufferDirectRingDesc* out) {
+  DXMT9_TERMINAL_OR_RETURN(b);
+  if (!b || !out || !b->obj || !b->device) return dxmt9::core::D3DERR_INVALIDCALL;
+  *out = {};
+  try {
+    if (b->directRingSlabCount < 2u && !installDirectRing(*b))
+      return dxmt9::core::D3DERR_NOTAVAILABLE;
+  } catch (...) {
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }
-  const bool allow64BitDirectAddr = b->device->sharedUploadRing != nullptr &&
-                                    !pointerFits32Bit(b->device->sharedUploadRing->header);
-  std::array<Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS> remaps{};
-  std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> addrs{};
-  bool remapOk = true;
-  if (packedLayout.packed) {
-    const std::uint64_t baseRaw =
-        static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawContents[0]));
-    std::uint64_t mappedBase = 0u;
-    if (baseRaw != 0u && baseRaw < 0x100000000ull &&
-        baseRaw + static_cast<std::uint64_t>(totalVaBytes) <= 0x100000000ull) {
-      mappedBase = baseRaw;
-    } else {
-      remaps[0] = remapMemoryToLow4GB(rawContents[0], totalVaBytes);
-      if (remaps[0]) {
-        mappedBase = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remaps[0].ptr));
-      } else if (allow64BitDirectAddr && baseRaw != 0u) {
-        mappedBase = baseRaw;
-      } else {
-        remapOk = false;
-      }
-    }
-    if (remapOk) {
-      for (std::uint32_t i = 0u; i < slabCount; ++i) {
-        addrs[i] = mappedBase + static_cast<std::uint64_t>(i) *
-                                    static_cast<std::uint64_t>(packedLayout.subStride);
-      }
-    }
-  } else {
-    for (std::uint32_t i = 0u; i < slabCount; ++i) {
-      const std::uint64_t rawAddr =
-          static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawContents[i]));
-      if (rawAddr != 0u && rawAddr < 0x100000000ull &&
-          rawAddr + static_cast<std::uint64_t>(alignedSlabBytes) <= 0x100000000ull) {
-        addrs[i] = static_cast<std::uint64_t>(rawAddr);
-      } else {
-        remaps[i] = remapMemoryToLow4GB(rawContents[i], alignedSlabBytes);
-        if (remaps[i]) {
-          addrs[i] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remaps[i].ptr));
-        } else if (allow64BitDirectAddr && rawAddr != 0u) {
-          addrs[i] = rawAddr;
-        } else {
-          remapOk = false;
-          break;
-        }
-      }
-    }
-  }
-  if (!remapOk) {
-    for (std::uint32_t i = 0u; i < slabCount; ++i) {
-      if (remaps[i]) {
-        unmapLow4GBRemap(remaps[i]);
-      }
-    }
-    budget.fetch_sub(totalVaBytes, std::memory_order_relaxed);
-    return dxmt9::core::D3DERR_NOTAVAILABLE;
-  }
-  b->directRingRemaps = remaps;
-  b->directRingSlabAddrs = addrs;
-  b->directRingSlabCount = slabCount;
-  b->directRingSlabSize = slabSize;
-  b->directRingReservedVaBytes = totalVaBytes;
-  for (std::uint32_t i = 0u; i < slabCount; ++i) {
-    out->slabAddrs[i] = addrs[i];
-  }
-  out->slabCount = slabCount;
-  out->slabSize = slabSize;
-  out->activeSlab = activeSlab;
+  std::copy_n(b->directRingSlabAddrs.begin(), b->directRingSlabCount, out->slabAddrs);
+  out->slabCount = b->directRingSlabCount;
+  out->slabSize = b->directRingSlabSize;
   return dxmt9::core::D3D_OK;
 }
 

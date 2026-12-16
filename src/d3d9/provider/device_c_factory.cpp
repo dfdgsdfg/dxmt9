@@ -599,7 +599,8 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             constStorage->metalBufferOwner = constUmaRing.bufferOwner;
             upper->setSharedConstRing(
                 rawConstHdr, reinterpret_cast<const std::byte*>(constStorage->data), gpuDataAddr,
-                constStorage->capacity, constStorage->memoryOwner, constStorage->metalBufferOwner);
+                constStorage->capacity, constStorage->metalBufferHandle, constStorage->memoryOwner,
+                constStorage->metalBufferOwner);
             d->sharedConstRing = std::move(constStorage);
             d->sharedQueueProgress->sharedConstRingAddr =
                 static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawConstHdr));

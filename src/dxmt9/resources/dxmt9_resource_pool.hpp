@@ -1255,11 +1255,9 @@ struct Pool {
       std::uint64_t& outOffloadBytes,
       std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr,
       u64 replayToken = 0u);
-  static constexpr u32 kDirectDynamicRingMaxSlabs = 16u;
+  // The mapper never observes an installed direct ring on a failed attempt.
   bool enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 handleValue,
-                                     u32 requestedSlabs,
-                                     std::array<void*, kDirectDynamicRingMaxSlabs>& outContents,
-                                     u32& outSlabCount, u32& outSlabSize, u32& outActiveSlab);
+                                     u32 requestedSlabs, DirectRingMapper& mapper);
 
   [[nodiscard]] ReplayTokenGuard beginReplayToken() noexcept {
     return ReplayTokenGuard(&replayWaterline_, replayWaterline_.beginToken());
@@ -1511,20 +1509,11 @@ private:
     metal_base::MtlTextureHandle texture;
     u64 lastUsedSeqId = 0;
   };
-  struct RetiredBuffer {
-    metal_base::MtlBufferHandle buffer;
-    u64 lastUsedSeqId = 0;
-    u64 lastReplaySeq = 0;
-    bool removeResidency = false;
-  };
   void noteTrimmableRenameBuffer(u64 handleValue);
   ReplayWaterlineTracker replayWaterline_{};
   std::atomic<bool> hasRetiredTextures_{false};
   std::mutex retiredTexturesMutex_;
   std::vector<RetiredTexture> retiredTextures_;
-  std::atomic<bool> hasRetiredBuffers_{false};
-  std::mutex retiredBuffersMutex_;
-  std::vector<RetiredBuffer> retiredBuffers_;
   std::atomic<bool> hasTrimmableRenameBuffers_{false};
   std::atomic<u64> nextRenameTrimSeq_{0u};
   std::mutex trimmableRenameMutex_;

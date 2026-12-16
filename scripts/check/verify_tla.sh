@@ -17,6 +17,7 @@ normal_models=(
   BufferBackingVersioning
   ChunkPassDagRefinement
   CommandQueue
+  CommandStreamRefinement
   ConcurrentProgressSignals
   DirectBindingShadowRefinement
   DirectWireEncodeLifecycle
@@ -103,10 +104,10 @@ normal_models=(
   TrackCMemoryAndPassClosure
 )
 
-expected_normal_count=91
+expected_normal_count=92
 expected_progress_count=5
-expected_counterexample_count=250
-expected_cfg_count=346
+expected_counterexample_count=262
+expected_cfg_count=359
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -359,6 +360,18 @@ counterexample_models=(
   "DirectAirDefaultPromotionAndTileInput|.omit_air_backend_key.counterexample|Invariant NoCrossBackendArchiveAlias is violated"
   "DirectAirDefaultPromotionAndTileInput|.wrong_tile_logical_slot.counterexample|Invariant NoTileInputSlotMismatch is violated"
   "DirectAirDefaultPromotionAndTileInput|.skip_msl_fallback.counterexample|Invariant NoDroppedUnsupportedFallback is violated"
+  "CommandStreamRefinement|.early-install.counterexample|Invariant MappingSound is violated"
+  "CommandStreamRefinement|.stale-mapping.counterexample|Invariant MappingSound is violated"
+  "CommandStreamRefinement|.lose-late-stamp.counterexample|Invariant MappingSound is violated"
+  "CommandStreamRefinement|.every-writer.counterexample|Invariant PrefixSound is violated"
+  "CommandStreamRefinement|.split-group.counterexample|Invariant PrefixSound is violated"
+  "CommandStreamRefinement|.stale-binding.counterexample|Invariant DrawSound is violated"
+  "CommandStreamRefinement|.stale-base.counterexample|Invariant DrawSound is violated"
+  "CommandStreamRefinement|.drop-dirty.counterexample|Invariant ConstantsSound is violated"
+  "CommandStreamRefinement|.overwrite-slab.counterexample|Invariant BackingSound is violated"
+  "CommandStreamRefinement|.early-retire.counterexample|Invariant BackingSound is violated"
+  "CommandStreamRefinement|.keep-up.counterexample|Invariant UpBindingsSound is violated"
+  "CommandStreamRefinement|.record-up.counterexample|Invariant UpBindingsSound is violated"
   "PeQuerySubmissionHints|.forget-latch.counterexample|Invariant HintMatchesHistory is violated"
   "PeQuerySubmissionHints|.count-repeat.counterexample|Invariant HistoryExact is violated"
   "PeQuerySubmissionHints|.non-flush.counterexample|Invariant HistoryExact is violated"

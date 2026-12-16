@@ -376,10 +376,12 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     return true;
   }
 
-  void closeRenderPass() override { closeRenderPassWithDiscard(0u, 0u); }
+  void closeRenderPass() override {
+    closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Final);
+  }
 
-  void closeRenderPassWithDiscard(std::uint8_t discardAspects,
-                                  std::uint8_t colorDiscardMask) override {
+  void closeRenderPassWithDiscard(std::uint8_t discardAspects, std::uint8_t colorDiscardMask,
+                                  perf::EncoderSplitReason) override {
     if (!passOpen) return;
     const std::uint8_t effDsDiscard = static_cast<std::uint8_t>(
         activeHints.dsDiscardMask | (activeHints.deferDsStore ? discardAspects : 0u));
@@ -456,7 +458,7 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
                                  const D9CCommandChunkWireDrawHeader&,
                                  std::span<const DirectWireHandleRef>,
                                  std::span<const DirectWireBufferSnapshot>,
-                                 std::span<const std::byte>, std::span<const std::byte>) override {
+                                 const DirectUpData&) override {
     if (state.textures[0]) {
       const std::uint64_t owner = resolveOwningTextureId(state.textures[0]);
       if (owner == 10u) {

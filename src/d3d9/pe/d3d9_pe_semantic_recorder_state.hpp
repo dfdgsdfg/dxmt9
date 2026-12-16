@@ -2,6 +2,7 @@
 
 #include "d3d9_pe_semantic_owner.hpp"
 #include "d3d9_pe_query_stall.hpp"
+#include "d3d9_pe_shader_const_meta.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
 #include "wire/d3d9_shared_upload_ring.hpp"
 #include "dxmt9/device_c.h"
@@ -229,13 +230,24 @@ struct PeProductionSemanticRecorderState {
   bool inSyncUploadFlush = false;
   std::uint64_t presentEpochCounter = 0u;
   std::uint64_t wirePresentOrdinal = 0u;
+  bool firstWriterAfterPresent = false;
+  struct CommandStats {
+    std::uint64_t prefixChecks = 0u;
+    std::uint64_t prefixBusy = 0u;
+    std::uint64_t prefixGrouped = 0u;
+    std::uint64_t prefixPublications = 0u;
+    std::uint64_t constBytesWritten = 0u;
+    std::uint64_t constBytesReserved = 0u;
+    std::uint64_t constBytesFiltered = 0u;
+    std::uint64_t upShared = 0u;
+    std::uint64_t upInline = 0u;
+  } commandStats;
   IDirect3DSurface9* implicitDepthStencilSurface = nullptr;
   bool implicitDepthStencilAbsent = false;
   bool enableAutoDepthStencil = false;
-  std::uint16_t boundVsMaxConstF = 0u;
-  std::uint16_t boundPsMaxConstF = 0u;
-  bool boundVsIndexedFloat = false;
-  bool boundPsIndexedFloat = false;
+  using ConstMeta = dxmt9::d3d9::pe::PeShaderConstMeta;
+  ConstMeta boundVs = ConstMeta::unused();
+  ConstMeta boundPs = ConstMeta::unused();
   std::unordered_map<std::uint32_t, D9CMatrix> coldTransforms{};
   // Seq-gated deferred Unix handle release queue (replaces per-chunk Unix
   // addref/release + 64-Present sync doorbell when SharedCommandRing is active).

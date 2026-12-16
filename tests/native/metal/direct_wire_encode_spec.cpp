@@ -281,6 +281,64 @@ void clears() {
   changed.seal();
   require(differential(changed).pendingClearsFlushed == 2);
 }
+void indexedRepeatFallback() {
+  struct RepeatSpy final : FakeMetalBackendOps {
+    IndexedRepeatResult response = IndexedRepeatResult::Declined;
+    unsigned attempts = 0;
+    IndexedRepeatResult tryRepeatIndexed(const DirectEncodeState&,
+                                         const D9CCommandChunkWireDrawHeader&) override {
+      ++attempts;
+      return response;
+    }
+  };
+
+  for (const auto reply :
+       {IndexedRepeatResult::Encoded, IndexedRepeatResult::Declined, IndexedRepeatResult::Failed}) {
+    Builder b;
+    b.bind();
+    b.add(2, draw());
+    b.add(2, draw());
+    b.add(2, draw());
+    b.seal();
+    RepeatSpy spy;
+    spy.response = reply;
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    DirectEncodeChunkOptions options;
+    const auto r = encoder.encodeWireChunk(b.chunk, spy, options);
+    const bool failed = reply == IndexedRepeatResult::Failed;
+    require(r.succeeded == !failed && r.terminalFailure == failed);
+    require(spy.attempts == (failed ? 1u : 2u));
+    require(r.encodedDraws == (failed ? 1u : 3u));
+    require(spy.drawDirty.size() == (reply == IndexedRepeatResult::Declined ? 3u : 1u));
+    require(spy.tails == (failed ? 0u : 1u));
+  }
+
+  for (const auto policy : {MidChunkCommitPolicy::Off, MidChunkCommitPolicy::PerNRecords,
+                            MidChunkCommitPolicy::PerRenderPass}) {
+    Builder b;
+    b.bind();
+    b.add(2, draw());
+    b.constant(0, 7);
+    b.add(2, draw());
+    b.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+    b.add(2, draw());
+    b.add(28, draw());
+    b.add(2, draw());
+    b.clear();
+    b.add(2, draw());
+    b.add(2, draw({section(1, D9CCommandChunkWireRenderState{174, 1})}));
+    if (policy != MidChunkCommitPolicy::Off) b.add(2, draw());
+    b.seal();
+    RepeatSpy spy;
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    DirectEncodeChunkOptions options;
+    options.midChunkPolicy = policy;
+    const auto r = encoder.encodeWireChunk(b.chunk, spy, options);
+    require(r.succeeded && spy.attempts == 0u && r.encodedDraws == spy.drawDirty.size());
+  }
+}
 void hazardAndUp() {
   Builder b;
   b.bind();
@@ -469,6 +527,113 @@ void sparseDomains() {
   b.seal();
   differential(b);
 }
+void renderPassDiagnostics() {
+  using Reason = SubpassFusionDiagReason;
+  using Split = perf::EncoderSplitReason;
+  // All combinations include overlapping blockers. The first applicable
+  // gate owns the raw edge exactly once.
+  for (unsigned bits = 0; bits < 256; ++bits) {
+    ChunkPassDag::DagEvent a{}, b{};
+    a.firstSegmentRecordIndex = 0;
+    a.endSegmentRecordIndex = 2;
+    b.firstSegmentRecordIndex = (bits & 32) ? 3 : 2;
+    b.endSegmentRecordIndex = 4;
+    if (bits & 16) a.firstDrawRecordIndex = ChunkPassDag::kInvalidIndex;
+    a.splitByPerN = (bits & 2) != 0;
+    b.hitQuery = (bits & 4) != 0;
+    a.hasSharedUp = (bits & 8) != 0;
+    const unsigned limit = bits & 64 ? 3 : 4;
+    const auto gate = subpassPairGate(a, b, limit, !(bits & 1), bits & 128);
+    const auto expected = bits & 3     ? Reason::PairBlockedChunk
+                          : bits & 4   ? Reason::PairBlockedQuery
+                          : bits & 8   ? Reason::PairBlockedSharedUp
+                          : bits & 112 ? Reason::PairBlockedSegment
+                          : bits & 128 ? Reason::PairBlockedUpload
+                                       : Reason::PairReady;
+    require(gate == expected);
+  }
+
+  struct Spy final : FakeMetalBackendOps {
+    std::array<std::uint64_t, static_cast<unsigned>(Reason::RejectPlannerOther) + 1u> counters{};
+    std::vector<Split> reasons;
+    bool supportsSubpassFusion() const noexcept override { return true; }
+    void noteSubpassFusionDiag(Reason reason, std::uint64_t n) noexcept override {
+      counters[static_cast<unsigned>(reason)] += n;
+    }
+    std::uint64_t count(Reason reason) const { return counters[static_cast<unsigned>(reason)]; }
+    void closeRenderPassWithDiscard(std::uint8_t ds, std::uint8_t color, Split reason) override {
+      require(passOpen);
+      reasons.push_back(reason);
+      FakeMetalBackendOps::closeRenderPassWithDiscard(ds, color, reason);
+    }
+  };
+  // Consecutive passes have a real producer/consumer relationship. The
+  // fake has no physical surface metadata, so the final planner must decline.
+  for (const bool readback : {false, true}) {
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.add(1, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0}),
+                   section(2, D9CCommandChunkWireTextureBinding{0, 1, 0, 0})}));
+    if (readback) {
+      b.add(27, bytes(D9CCommandChunkWireReadback{}));
+      b.chunk.hasReadback = true;
+    }
+    b.seal();
+    SerialReferenceOracle reference;
+    reference.run(b.chunk);
+    for (const bool counters : {false, true}) {
+      DirectMetalEncoder encoder;
+      encoder.state().bindToCurrentThread();
+      Spy spy;
+      DirectEncodeChunkOptions options;
+      options.countersEnabled = counters;
+      const auto result = encoder.encodeWireChunk(b.chunk, spy, options);
+      require(result.succeeded && spy.semantic.observations == reference.semantic.observations);
+      require(spy.reasons.size() == result.openedPasses && spy.reasons.size() == 2);
+      require(spy.reasons.front() == Split::Hazard);
+      require(spy.reasons.back() == (readback ? Split::Readback : Split::Final));
+      if (!counters) {
+        for (auto value : spy.counters)
+          require(value == 0);
+        continue;
+      }
+      require(spy.count(Reason::AdjacentPairs) == 1);
+      require(spy.count(Reason::PairBlockedChunk) == readback);
+      require(spy.count(Reason::PairReady) == !readback);
+      require(spy.count(Reason::IslandsAnalyzed) == !readback);
+      require(spy.count(Reason::DryRunRecords) == (readback ? 0u : 3u));
+      require(spy.count(Reason::AttemptedPairs) == !readback);
+      require(spy.count(Reason::RejectSurfaceIneligible) == !readback);
+      require(spy.count(Reason::AcceptedPairs) == 0);
+    }
+  }
+  Builder b;
+  b.bind();
+  b.add(1, draw());
+  b.add(1, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0})}));
+  b.clear();
+  b.add(1, draw());
+  b.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+  b.add(1, draw());
+  b.add(22, bytes(D9CCommandChunkWireStretchRect{}));
+  b.add(1, draw());
+  b.add(23, bytes(D9CCommandChunkWireColorFill{}));
+  b.add(1, draw());
+  b.add(24, bytes(D9CCommandChunkWireUpdateTexture{}));
+  b.add(1, draw());
+  b.add(21, bytes(D9CCommandChunkWirePresent{}));
+  b.seal();
+  Spy spy;
+  DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
+  const auto result = encoder.encodeWireChunk(b.chunk, spy, {});
+  require(result.succeeded && result.openedPasses == spy.reasons.size());
+  require(spy.reasons == std::vector{Split::RenderTargetChange, Split::ClearBarrier, Split::Query,
+                                     Split::StretchRect, Split::ColorFill, Split::SurfaceCopy,
+                                     Split::Present});
+}
+
 void deferredPasses() {
   DirectEncodeChunkOptions options;
   options.midChunkPolicy = MidChunkCommitPolicy::Off;
@@ -954,8 +1119,7 @@ void omitUnusedDepthStencilPass() {
                                    const D9CCommandChunkWireDrawHeader&,
                                    std::span<const DirectWireHandleRef>,
                                    std::span<const DirectWireBufferSnapshot>,
-                                   std::span<const std::byte>,
-                                   std::span<const std::byte>) override {
+                                   const DirectUpData&) override {
       ++draws;
       s.stateDirty = s.encoderDirty = DirectDirtyMask::None;
       return true;
@@ -1120,9 +1284,11 @@ int main() {
   coverage();
   constantsAndFailure();
   clears();
+  indexedRepeatFallback();
   hazardAndUp();
   shaderAndAllocation();
   sparseNoOpsAndTextureMask();
+  renderPassDiagnostics();
   deferredPasses();
   lifecycleNegativeTraces();
   sampledTextureHazardMask();

@@ -161,7 +161,7 @@ bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
     }
   }
   if (renderPassOpen_) {
-    closeRenderPass();
+    closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Upload);
   }
   auto& pool = queue_.pool();
   bool encodeOk = true;
@@ -1195,6 +1195,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
   Presenter::Metal4PresentOutput presentOut{};
   if (stagedPresentPending_) {
+    publishDrawCounters();
     auto& desc = stagedPresentPayload_;
     queue_.notePresentDequeued(seq);
     const auto uploadPresentGammaBytes = [](void* ud, const void* data,

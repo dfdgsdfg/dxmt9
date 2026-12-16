@@ -305,17 +305,14 @@ void event_query_draw_completion() {
     CHECK_HR(device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE), D3D_OK);
     CHECK_HR(device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1), D3D_OK);
     CHECK_HR(device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE), D3D_OK);
-    // With no overrides, check the full adaptive cycle. No FLUSH may
+    // Check the full adaptive cycle. No FLUSH may
     // supply progress on an END expected to submit automatically.
-    const auto policy = query_fixture::expectedPolicy("DXMT9_PE_EVENT_STALL_LATCH");
-    const bool latch = policy != 0;
-    const bool adaptive = policy == 2;
     bool stalls[96]{};
     bool crossed = false;
     unsigned hints = 0;
     unsigned expired = 0;
     bool resumed = false;
-    const unsigned issues = probe ? (adaptive ? 96u : 64u) : 2u;
+    const unsigned issues = probe ? 96u : 2u;
     for (unsigned issue = 0; issue < issues; ++issue) {
       unsigned recent = 0;
       bool awake = false;
@@ -324,7 +321,7 @@ void event_query_draw_completion() {
         if (issue - i <= 32) recent += stalls[i];
       }
       crossed |= recent >= 16;
-      const bool expectHint = recent >= 16 || (latch && crossed && (!adaptive || awake));
+      const bool expectHint = crossed && awake;
       const DWORD color = (issue & 1) ? 0xffc04020u : 0xff20c040u;
       struct Vertex {
         float x, y, z, w;
@@ -416,7 +413,7 @@ void event_query_draw_completion() {
       CHECK_HR(hr, S_OK);
       stalls[issue] = !expectHint && pending != 0;
       if (expectHint && hr == S_OK) ++hints;
-      if (adaptive && expired && expectHint && hr == S_OK) resumed = true;
+      if (expired && expectHint && hr == S_OK) resumed = true;
       std::printf("REACHED:event_query_draw_completion issue=%u pending=%u elapsed_ms=%lu\n", issue,
                   pending, static_cast<unsigned long>(GetTickCount() - started));
       const char* async = std::getenv("DXMT9_ASYNC_QUERY_FENCES");
@@ -442,14 +439,10 @@ void event_query_draw_completion() {
       }
     }
     if (probe) {
-      std::printf("EVENT_POLICY:latch=%u nonflush_complete=%u expired=%u resumed=%d\n", policy,
-                  hints, expired, resumed);
+      std::printf("EVENT_POLICY:adaptive=1 nonflush_complete=%u expired=%u resumed=%d\n", hints,
+                  expired, resumed);
       CHECK(crossed && hints > 0);
-      if (adaptive) {
-        CHECK(hints >= 64 && expired > 0 && resumed);
-      } else {
-        CHECK(latch ? hints > 32 && expired == 0 : expired > 0);
-      }
+      CHECK(hints >= 64 && expired > 0 && resumed);
       IDirect3DSurface9* backBuffer = nullptr;
       CHECK_HR(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer), D3D_OK);
       if (backBuffer) {

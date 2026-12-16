@@ -150,6 +150,24 @@ constexpr DirectDirtyMask encoderDirtyAfterMetal4PassClose() noexcept {
   return kRenderPassEncoderDirtyBits;
 }
 
+// CommandStreamRefinement.Repeat. Only the preceding serial draw in this
+// pass can supply bindings. No draw-specific parameters are carried forward.
+enum class IndexedRepeatResult : std::uint8_t { Declined, Encoded, Failed };
+
+[[nodiscard]] constexpr bool canRepeatIndexed(bool adjacent, bool open, bool pendingClear,
+                                              bool hazardFree, bool reordered,
+                                              std::uint32_t sections, std::uint32_t handles,
+                                              std::int32_t baseVertex) noexcept {
+  return adjacent && open && !pendingClear && hazardFree && !reordered && sections == 0u &&
+         handles == 0u && baseVertex >= 0;
+}
+
+[[nodiscard]] constexpr bool indexedTrianglesFit(std::uint32_t primitives, std::uint32_t first,
+                                                 std::uint64_t size, bool wide) noexcept {
+  const auto count = std::uint64_t{3} * primitives;
+  return count != 0u && count <= UINT32_MAX && (first + count) * (wide ? 4u : 2u) <= size;
+}
+
 enum class DirectClearAspect : std::uint8_t { Color = 1, Depth = 2, Stencil = 4 };
 struct PendingClearEligibilityInput {
   std::uint32_t rectCount = 0;

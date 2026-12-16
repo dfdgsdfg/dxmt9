@@ -1302,3 +1302,31 @@ argument forms must be closed at compile time; no empty runtime tag, borrowed
 policy object or second transition may replace the eliminated arguments.
 Native alias/null-ordinal cases and linked caller/callee checks must cover
 the narrower entry without inferring whole-parent savings from stack bytes.
+
+**R-CORE-REC-7.68** The recorder may publish one early prefix, at the first
+post-Present writer's 512-record draw boundary, when the direct command
+ring is empty with a sleeping consumer. Ordinary capacity, readback, Present,
+failure and pending occlusion groups take precedence. Preserve record order,
+the existing doorbell and the distinction between publication and completion.
+
+**R-CORE-REC-7.69** Float-bank filtering must retain every dirty register
+skipped by the bound shader until a successful emission covers that register.
+Shader changes, StateBlock application and reset must update the read set.
+Include every implicit matrix row and use a full conservative range for
+relative addressing or uncertain analysis.
+
+**R-CORE-REC-7.70** A direct dynamic DISCARD must choose a retired,
+non-active backing. NOOVERWRITE may use only the current backing. Exhaustion
+must preserve ordered staged updates. A failed Unlock must not publish a
+new slot or lose the lock needed to retry.
+
+**R-CORE-REC-7.71** A shared UP draw must capture caller data before return.
+Only an accepted descriptor may publish its reservation. Capacity retries
+must reuse or abandon the complete snapshot. Inline fallback must give the
+same bytes, including the prefix through minVertex for an indexed draw.
+
+**R-CORE-REC-7.72** Successful public DrawPrimitiveUP and
+DrawIndexedPrimitiveUP must reset the live stream-0 binding, offset and
+stride. The indexed call must also clear the live index binding. These
+implicit resets must stay out of the recorded StateBlock selection and
+must not affect regular draws lowered internally to UP.

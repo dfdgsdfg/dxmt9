@@ -15,12 +15,4 @@ inline Probe probe() {
   return Probe::Off;
 }
 
-// Independent expectations for the public DLL, including its unset defaults.
-inline unsigned expectedPolicy(const char* name) {
-  const char* value = std::getenv(name);
-  if (value && std::strcmp(value, "0") == 0) return 0;
-  if (value && std::strcmp(value, "1") == 0) return 1;
-  return 2;
-}
-
 }  // namespace query_fixture

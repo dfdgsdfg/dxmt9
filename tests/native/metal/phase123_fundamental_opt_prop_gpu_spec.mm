@@ -684,7 +684,7 @@ public:
   bool flushDirtyBindingsAndDraw(DirectEncodeState&, u32, const D9CCommandChunkWireDrawHeader& hdr,
                                  std::span<const DirectWireHandleRef>,
                                  std::span<const DirectWireBufferSnapshot>,
-                                 std::span<const std::byte>, std::span<const std::byte>) override {
+                                 const DirectUpData&) override {
     drawPrimitiveCounts.push_back(hdr.primitiveCount);
     return true;
   }

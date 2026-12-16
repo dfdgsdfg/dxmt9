@@ -92,6 +92,7 @@ public:
     D9CSharedConstRingHeader* header = nullptr;
     const std::byte* cpuData = nullptr;
     std::uint64_t gpuDataAddr = 0u;
+    std::uint64_t metalBufferHandle = 0u;
     std::uint32_t capacity = 0u;
     std::shared_ptr<void> memoryOwner;
     std::shared_ptr<void> metalBufferOwner;

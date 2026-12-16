@@ -593,6 +593,15 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
     if constexpr (!Validated) {
       if (desc.byteSize != std::uint64_t(desc.count) * desc.elementSize) return false;
     }
+    if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UMA_UP) {
+      if constexpr (!Validated) {
+        const auto up = load<D9CCommandChunkWireUmaUp>(bytes);
+        if (!d3d9::umaUpLayout(up.vertexBytes, up.indexBytes)
+                 .fits(up.ringCursor, d3d9::kUmaConstRingDefaultCapacity))
+          return false;
+      }
+      continue;
+    }
     if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA ||
         desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA)
       continue;

@@ -247,14 +247,15 @@ struct D3D9PeBufferLockState {
   const bool dynamicWriteOnly = dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
   const UINT actualSize = descValid ? (size != 0u ? size : desc.size - off) : size;
 
-  // Phase 1A: Direct-mapped multi-slab (4..16 slabs) GPU-visible UMA ring for
-  // DEFAULT+DYNAMIC buffers (256 B..4 MiB). NOOVERWRITE writes straight into
-  // the active MTLBuffer slab with zero staging copy, zero upload wire record,
+  bool exhaustedSlabs = false;
+  // Direct-mapped multi-slab GPU-visible UMA ring for DEFAULT+DYNAMIC buffers.
+  // Adaptive packing admits sub-256 B buffers and 2..16 slots under pressure.
+  // NOOVERWRITE writes into the active slab with no staging copy or wire record
   // and zero Unix lock; DISCARD switches in-stream to the next GPU-retired slab
   // with zero chunk flush. All slabs use StorageModeShared so CPU reads remain
   // coherent even when D3DUSAGE_WRITEONLY is omitted.
   if (dynamicMutable && recorder != nullptr && wireObject.valid() && actualSize > 0u &&
-      desc.size >= 256u && desc.size <= 4u * 1024u * 1024u) {
+      desc.size <= 4u * 1024u * 1024u) {
     const bool isNoOverwrite =
         (flags & D3DLOCK_NOOVERWRITE) != 0u && (flags & D3DLOCK_DISCARD) == 0u;
     const bool isDiscard = (flags & D3DLOCK_DISCARD) != 0u && (flags & D3DLOCK_NOOVERWRITE) == 0u;
@@ -314,19 +315,11 @@ struct D3D9PeBufferLockState {
               state.directRing.slabLastProducerSeq[state.directRing.activeSlab] =
                   curProducerSeq + 1u;
             }
-            std::uint32_t chosen = D9C_BUFFER_DIRECT_RING_MAX_SLABS;
-            for (std::uint32_t step = 1u; step <= state.directRing.slabCount; ++step) {
-              const std::uint32_t cand =
-                  (state.directRing.activeSlab + step) % state.directRing.slabCount;
-              if (state.directRing.active && cand == state.directRing.activeSlab) continue;
-              if (completedProducerSeq >= state.directRing.slabLastProducerSeq[cand]) {
-                chosen = cand;
-                break;
-              }
-            }
+            const auto chosen = dxmt9::d3d9::pe::chooseRetiredSlab(
+                {state.directRing.slabLastProducerSeq.data(), state.directRing.slabCount},
+                state.directRing.activeSlab, state.directRing.active, completedProducerSeq);
             if (chosen < state.directRing.slabCount) {
-              state.directRing.activeSlab = chosen;
-              state.directRing.active = true;
+              // Commit the new active index only when Unlock admits its switch.
               void* directPtr = static_cast<std::byte*>(state.directRing.slabPtrs[chosen]) + off;
               *pp = directPtr;
               state.locked = true;
@@ -345,8 +338,9 @@ struct D3D9PeBufferLockState {
               state.stagedSrcOffset = 0u;
               return S_OK;
             }
-            // All direct slabs are still in-flight on GPU: fall back without stalling.
-            state.directRing.active = false;
+            // All direct slabs are still in flight. Keep the old binding until
+            // a staged reservation or the synchronous lock actually succeeds.
+            exhaustedSlabs = true;
           }
         }
       }
@@ -390,6 +384,8 @@ struct D3D9PeBufferLockState {
       state.servedFromReadonlyCache = false;
       state.servedFromStagedNoOverwrite = true;
       state.stagedIsDiscard = true;
+      if (state.directRing.active && !exhaustedSlabs) state.directRing.enabled = false;
+      state.directRing.active = false;
       state.descValid = descValid;
       state.desc = desc;
       state.flags = flags;
@@ -415,6 +411,12 @@ struct D3D9PeBufferLockState {
   const UINT backendSize = cacheEligible ? desc.size : size;
   const HRESULT lockHr = hr32(dxmt9c_buffer_lock(buffer, backendOff, backendSize, pp, flags));
   if (SUCCEEDED(lockHr)) {
+    if ((flags & D3DLOCK_DISCARD) && state.directRing.active) {
+      // A synchronous DISCARD can rotate to a backend-only allocation.
+      // Without a sampled producer sequence the old slabs cannot be reused.
+      if (!exhaustedSlabs) state.directRing.enabled = false;
+      state.directRing.active = false;
+    }
     state.locked = true;
     state.servedFromReadonlyCache = false;
     state.servedFromStagedNoOverwrite = false;
@@ -447,8 +449,13 @@ struct D3D9PeBufferLockState {
   if (!state.locked) return D3DERR_INVALIDCALL;
   if (state.servedFromDirectRing) {
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    if (state.directRingSwitchPending && recorder) {
-      recorder->CommitDirectSlabSwitchForChild(wireObject, state.directRingSwitchSlab);
+    if (state.directRingSwitchPending) {
+      if (!recorder) return D3DERR_DEVICELOST;
+      const HRESULT hr =
+          recorder->CommitDirectSlabSwitchForChild(wireObject, state.directRingSwitchSlab);
+      if (FAILED(hr)) return hr;
+      state.directRing.activeSlab = state.directRingSwitchSlab;
+      state.directRing.active = true;
     }
     state.locked = false;
     state.servedFromReadonlyCache = false;
@@ -467,10 +474,10 @@ struct D3D9PeBufferLockState {
     return S_OK;
   }
   if (state.servedFromStagedNoOverwrite) {
-    if (recorder) {
-      recorder->CommitStagedDynamicForChild(wireObject, state.offset, state.stagedSrcOffset,
-                                            state.size, state.stagedIsDiscard);
-    }
+    if (!recorder) return D3DERR_DEVICELOST;
+    const HRESULT hr = recorder->CommitStagedDynamicForChild(
+        wireObject, state.offset, state.stagedSrcOffset, state.size, state.stagedIsDiscard);
+    if (FAILED(hr)) return hr;
     state.locked = false;
     state.servedFromReadonlyCache = false;
     state.servedFromStagedNoOverwrite = false;

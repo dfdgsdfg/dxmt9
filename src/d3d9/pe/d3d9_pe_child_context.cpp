@@ -57,24 +57,22 @@ bool D3D9PeBufferContext::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe:
   return device && device->TryAcquireStagedDynamicForChild(buffer, dstOffset, size, isDiscard,
                                                            outPtr, outSrcOffset);
 }
-void D3D9PeBufferContext::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                                      std::uint32_t dstOffset,
-                                                      std::uint32_t srcOffset, std::uint32_t size,
-                                                      bool isDiscard) noexcept {
-  if (device) {
-    device->CommitStagedDynamicForChild(buffer, dstOffset, srcOffset, size, isDiscard);
-  }
+HRESULT D3D9PeBufferContext::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                         std::uint32_t dstOffset,
+                                                         std::uint32_t srcOffset,
+                                                         std::uint32_t size,
+                                                         bool isDiscard) noexcept {
+  return device ? device->CommitStagedDynamicForChild(buffer, dstOffset, srcOffset, size, isDiscard)
+                : D3DERR_DEVICELOST;
 }
 bool D3D9PeBufferContext::QueryDirectRingCommandSeqsForChild(
     std::uint64_t& outProducerSeq, std::uint64_t& outCompletedProducerSeq) noexcept {
   return device &&
          device->QueryDirectRingCommandSeqsForChild(outProducerSeq, outCompletedProducerSeq);
 }
-void D3D9PeBufferContext::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                                         std::uint32_t slabIndex) noexcept {
-  if (device) {
-    device->CommitDirectSlabSwitchForChild(buffer, slabIndex);
-  }
+HRESULT D3D9PeBufferContext::CommitDirectSlabSwitchForChild(
+    const dxmt9::d3d9::pe::BufferRef& buffer, std::uint32_t slabIndex) noexcept {
+  return device ? device->CommitDirectSlabSwitchForChild(buffer, slabIndex) : D3DERR_DEVICELOST;
 }
 HRESULT D3D9PeBufferContext::FlushStagedBufferUploadsIfPendingForChild() noexcept {
   return device ? device->FlushStagedBufferUploadsIfPendingForChild() : S_OK;

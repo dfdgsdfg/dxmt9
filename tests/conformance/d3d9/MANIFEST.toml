@@ -11,6 +11,54 @@
 # Runtime evidence is recorded with [[case.evidence]] lane/arch tables.
 
 [[case]]
+executable = "d3d9_command_stream_x86.exe"
+on_demand = true
+source_file = "d3d9_command_stream.cpp"
+function = "runCommandStream"
+source = "dxmt9-authored public PE command stream pixel and binding checks"
+source_kind = "dxmt9-policy"
+license = "MIT"
+license_scope = "dxmt9"
+lanes = ["builtin"]
+arches = ["x86"]
+area = "command-stream"
+owner = "pe/recorder"
+requirements = ["R-TEST-12.20"]
+acceptance = ["Exact indexed, shader and StateBlock, DISCARD and NOOVERWRITE, caller-owned UP and arena pressure pixels. Require UP stream and index resets, successful rebind and final device Release zero."]
+status = "passing"
+
+[[case.evidence]]
+lane = "builtin"
+arch = "x86"
+status = "passing"
+source = "tests/conformance/d3d9/evidence/command-stream-20261216.md:1"
+summary = "Sikarugir 11 builtin passed with default and all five paths enabled. Eight exact readback grids, UP binding checks and final Release zero."
+
+[[case]]
+executable = "d3d9_command_stream_x64.exe"
+on_demand = true
+source_file = "d3d9_command_stream.cpp"
+function = "runCommandStream"
+source = "dxmt9-authored public PE command stream pixel and binding checks"
+source_kind = "dxmt9-policy"
+license = "MIT"
+license_scope = "dxmt9"
+lanes = ["builtin"]
+arches = ["x64"]
+area = "command-stream"
+owner = "pe/recorder"
+requirements = ["R-TEST-12.20"]
+acceptance = ["Exact indexed, shader and StateBlock, DISCARD and NOOVERWRITE, caller-owned UP and arena pressure pixels. Require UP stream and index resets, successful rebind and final device Release zero."]
+status = "passing"
+
+[[case.evidence]]
+lane = "builtin"
+arch = "x64"
+status = "passing"
+source = "tests/conformance/d3d9/evidence/command-stream-20261216.md:1"
+summary = "Sikarugir 11 builtin passed with default and all five paths enabled. Eight exact readback grids, UP binding checks and final Release zero."
+
+[[case]]
 executable = "d3d9_occlusion_x64.exe"
 on_demand = true
 source_file = "d3d9_occlusion.cpp"

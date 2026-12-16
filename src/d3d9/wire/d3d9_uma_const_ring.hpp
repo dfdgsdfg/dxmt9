@@ -91,6 +91,34 @@ inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u
   return (highWaterCursor - bankCursor) >= (static_cast<std::uint64_t>(capacity) >> 2u);
 }
 
+struct UmaUpLayout {
+  std::uint32_t indexOffset = 0u;
+  std::uint32_t span = 0u;
+
+  [[nodiscard]] constexpr bool fits(std::uint64_t cursor, std::uint32_t capacity) const noexcept {
+    return span && umaConstRingCapacityValid(capacity) && span <= capacity &&
+           (cursor & (kUmaConstRingAlign - 1u)) == 0u && cursor <= UINT64_MAX - span &&
+           (cursor & (capacity - 1u)) <= capacity - span;
+  }
+
+  [[nodiscard]] constexpr bool live(std::uint64_t cursor, std::uint32_t capacity,
+                                    std::uint64_t completed,
+                                    std::uint64_t published) const noexcept {
+    return fits(cursor, capacity) && cursor >= completed && cursor + span <= published &&
+           published - completed <= capacity;
+  }
+};
+
+[[nodiscard]] constexpr UmaUpLayout umaUpLayout(std::uint64_t vertexBytes,
+                                                std::uint64_t indexBytes) noexcept {
+  if (!vertexBytes || vertexBytes > UINT32_MAX || indexBytes > UINT32_MAX) return {};
+  const auto offset = (vertexBytes + 15u) & ~std::uint64_t{15u};
+  const auto mask = std::uint64_t{kUmaConstRingAlign - 1u};
+  const auto span = (offset + indexBytes + mask) & ~mask;
+  if (span > UINT32_MAX) return {};
+  return {static_cast<std::uint32_t>(offset), static_cast<std::uint32_t>(span)};
+}
+
 struct UmaConstRingAllocResult {
   bool ok = false;
   std::uint64_t cursor = 0u;
@@ -116,10 +144,12 @@ struct UmaConstRingAllocator {
     const std::uint64_t mask = static_cast<std::uint64_t>(capacity) - 1u;
     std::uint64_t cand = writeCursor;
     const std::uint32_t phys = static_cast<std::uint32_t>(cand & mask);
-    if (phys + alignedBytes > capacity) {
-      cand += static_cast<std::uint64_t>(capacity - phys);
+    if (alignedBytes > capacity - phys) {
+      const auto pad = capacity - phys;
+      if (cand > UINT64_MAX - pad) return out;
+      cand += pad;
     }
-    if (cand + alignedBytes < gpuCompletedCursor) {
+    if (cand > UINT64_MAX - alignedBytes || writeCursor < gpuCompletedCursor) {
       return out;
     }
     if ((cand + alignedBytes) - gpuCompletedCursor > static_cast<std::uint64_t>(capacity)) {

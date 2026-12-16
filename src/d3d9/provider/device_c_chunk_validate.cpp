@@ -681,6 +681,17 @@ CommandChunkValidationResult validateSparseRecord(
     } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA) {
       sawUpVertex = true;
       upVertexBytes = desc.byteSize;
+    } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UMA_UP) {
+      D9CCommandChunkWireUmaUp up{};
+      if (sawUpIndex || sawUpVertex || !load(bytes, 0u, up) ||
+          !umaUpLayout(up.vertexBytes, up.indexBytes)
+               .fits(up.ringCursor, kUmaConstRingDefaultCapacity)) {
+        return failure(CommandChunkValidationStatus::InvalidUpData, recordIndex, i);
+      }
+      sawUpVertex = true;
+      sawUpIndex = up.indexBytes != 0u;
+      upVertexBytes = up.vertexBytes;
+      upIndexBytes = up.indexBytes;
     }
     expectedSectionOffset = sectionEnd;
   }
@@ -703,7 +714,7 @@ CommandChunkValidationResult validateSparseRecord(
     if (!sawUpIndex || !sawUpVertex ||
         !primitiveElementCount(draw.primitiveType, draw.primitiveCount, primitiveElements) ||
         !checkedMul(primitiveElements, indexSize, expectedBytes) || expectedBytes != upIndexBytes ||
-        !checkedMul(draw.numVertices, draw.stride, expectedBytes) ||
+        !checkedMul(std::uint64_t{draw.minVertex} + draw.numVertices, draw.stride, expectedBytes) ||
         expectedBytes != upVertexBytes) {
       return failure(CommandChunkValidationStatus::InvalidUpData, recordIndex);
     }

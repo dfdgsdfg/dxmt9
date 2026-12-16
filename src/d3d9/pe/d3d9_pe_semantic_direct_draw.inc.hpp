@@ -128,6 +128,7 @@ struct DirectDrawSlowParams {
   PeConstShadowBlock* constants;
   const PeBindingView* bindings;
   const PeDrawPayloads* upPayloads;
+  const D9CCommandChunkWireUmaUp* sharedUp;
   std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks;
   const DirectDrawConstRangeDesc* constDescs;
   std::uint64_t sourceOrdinal;
@@ -186,6 +187,18 @@ struct DirectWireHandleScratch {
   std::uint32_t assignedPinWireCount = 0u;
   bool capacityRejected = false;
 };
+
+static void writeSharedUpSection(D9CCommandChunkWireSectionDesc& desc, std::byte* base,
+                                 std::uint32_t& cursor,
+                                 const D9CCommandChunkWireUmaUp& up) noexcept {
+  desc = {.kind = D9C_COMMAND_CHUNK_SECTION_UMA_UP,
+          .elementSize = sizeof(up),
+          .count = 1u,
+          .payloadOffset = cursor,
+          .byteSize = sizeof(up)};
+  std::memcpy(base + cursor, &up, sizeof(up));
+  cursor += sizeof(up);
+}
 
 static void clearUmaConstDirtyBatch(
     PeConstShadowBlock& constants,
@@ -325,7 +338,8 @@ bool tryAppendDirectSparseDrawRecord(
     const PeDrawPayloads& upPayloads = {}, std::uint32_t vsFloatConstLimit = 256u,
     std::uint32_t psFloatConstLimit = 224u,
     std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks = {},
-    const PeConstDirtySummary* precomputedConsts = nullptr) noexcept {
+    const PeConstDirtySummary* precomputedConsts = nullptr,
+    const D9CCommandChunkWireUmaUp* sharedUp = nullptr) noexcept {
   outReceipt = {};
   lastAdmissionFailure_ = AdmissionFailure::None;
   if (!ready_) {
@@ -442,8 +456,14 @@ bool tryAppendDirectSparseDrawRecord(
     leMask = shadow.pendingLightEnableValidMask() & kAllLights;
     leCount = static_cast<std::size_t>(std::popcount(leMask));
   }
-  const std::size_t upIdxBytes = isIndexedUp ? upPayloads.upIndex.size() : 0u;
-  const std::size_t upVtxBytes = isUp ? upPayloads.upVertex.size() : 0u;
+  if (sharedUp && (!isUp || sharedUp->vertexBytes != upPayloads.upVertex.size() ||
+                   sharedUp->indexBytes != upPayloads.upIndex.size() ||
+                   isIndexedUp != (sharedUp->indexBytes != 0u))) {
+    lastAdmissionFailure_ = AdmissionFailure::Malformed;
+    return false;
+  }
+  const std::size_t upIdxBytes = isIndexedUp && !sharedUp ? upPayloads.upIndex.size() : 0u;
+  const std::size_t upVtxBytes = isUp && !sharedUp ? upPayloads.upVertex.size() : 0u;
 
   const bool hasDeclHandle =
       vertexInput && vertexInputKind == D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION;
@@ -530,7 +550,7 @@ bool tryAppendDirectSparseDrawRecord(
       (viCount != 0u) + (ibCount != 0u) + (rtCount != 0u) + (dsCount != 0u) + (vpCount != 0u) +
       (scCount != 0u) + (matCount != 0u) + (cpCount != 0u) + (tssCount != 0u) + (smpCount != 0u) +
       (tfCount != 0u) + (ltCount != 0u) + (leCount != 0u) + (upIdxBytes != 0u) +
-      (upVtxBytes != 0u) + (umaBankBytes != 0u);
+      (upVtxBytes != 0u) + (umaBankBytes != 0u) + (sharedUp != nullptr);
   if (inlineConstDelta) {
     const std::uint32_t constLimits[D9C_DRAW_PACKET_CONST_DELTA_COUNT] = {
         vsFloatConstLimit, 16u, 16u, psFloatConstLimit, 16u, 16u,
@@ -621,6 +641,7 @@ bool tryAppendDirectSparseDrawRecord(
     }
   }
   sectionDataBytes += upIdxBytes + upPadBetween + upVtxBytes + umaPadBefore + umaBankBytes;
+  if (sharedUp) sectionDataBytes += sizeof(*sharedUp);
 
   const std::size_t sectionTableOffset = sizeof(D9CCommandChunkWireDrawHeader);
   const std::size_t sectionPayloadOffset =
@@ -778,6 +799,7 @@ bool tryAppendDirectSparseDrawRecord(
       std::memcpy(recBase + dataCursor, umaConstBanks.data(), umaBankBytes);
       dataCursor += static_cast<std::uint32_t>(umaBankBytes);
     }
+    if (sharedUp) writeSharedUpSection(tablePtr[secIdx++], recBase, dataCursor, *sharedUp);
     storage_->wireRecords[recordCount_] = {
         .type = recordType,
         .flags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
@@ -827,6 +849,7 @@ bool tryAppendDirectSparseDrawRecord(
       .constants = &constants,
       .bindings = &bindings,
       .upPayloads = &upPayloads,
+      .sharedUp = sharedUp,
       .umaConstBanks = umaConstBanks,
       .constDescs = constDescs,
       .sourceOrdinal = sourceOrdinal,
@@ -888,6 +911,7 @@ bool tryAppendDirectSparseDrawRecord(
   PeConstShadowBlock& constants = *p.constants;
   const PeBindingView& bindings = *p.bindings;
   const PeDrawPayloads& upPayloads = *p.upPayloads;
+  const auto* sharedUp = p.sharedUp;
   const auto renderStates = shadow.pendingRenderStatesTyped();
   const auto tss = shadow.pendingTssTyped();
   const auto samplers = shadow.pendingSamplerStatesTyped();
@@ -1386,6 +1410,7 @@ bool tryAppendDirectSparseDrawRecord(
     std::memcpy(recBase + dataCursor, umaConstBanks.data(), umaBankBytes);
     dataCursor += static_cast<std::uint32_t>(umaBankBytes);
   }
+  if (sharedUp) writeSharedUpSection(tablePtr[secIdx++], recBase, dataCursor, *sharedUp);
 
   const std::size_t nextHandles = emissionHandleCount_ + localHandleCount;
   if (nextHandles > std::numeric_limits<std::uint32_t>::max() ||

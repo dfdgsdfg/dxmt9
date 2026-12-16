@@ -738,7 +738,7 @@ void testPeHotPathDietAndInlineBindProperty() {
       virtual std::uint32_t Release() noexcept = 0;
     };
     struct MockNativeChild final : public MockComInterface {
-      PeHotChildHeader hot_{};
+      PeHotShaderHeader hot_{};
       std::uint32_t* virtualReleaseCalls = nullptr;
       bool* destroyedFlag = nullptr;
 
@@ -747,8 +747,9 @@ void testPeHotPathDietAndInlineBindProperty() {
           : virtualReleaseCalls(relCalls), destroyedFlag(destroyed) {
         verifyHotChildLayout(static_cast<MockComInterface*>(this), &hot_);
         hot_.ownerDevice = dev;
-        hot_.maxConstF = maxConstF;
-        hot_.flags = indexed ? PeHotChildHeader::kFlagIndexedFloat : 0u;
+        hot_.constMeta.maxConstF = maxConstF;
+        hot_.constMeta.indexedFloat = indexed;
+        hot_.constMeta.liveFloat[0] = 1u << 7u;
         hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_SHADER);
         hot_.wire.object = this;
         hot_.wire.identity = {
@@ -793,10 +794,13 @@ void testPeHotPathDietAndInlineBindProperty() {
                                          fakeDevA, D9C_CHUNK_HANDLE_KIND_SHADER);
     auto* hdr2 = tryFastValidateHotChild(static_cast<MockComInterface*>(&obj2), testVtable,
                                          fakeDevA, D9C_CHUNK_HANDLE_KIND_SHADER);
-    check(hdr1 != nullptr && hdr1->maxConstF == 48u && hdr1->indexedFloat(),
+    check(hdr1 && hdr2, "valid shader hot headers");
+    const auto& meta1 = static_cast<const PeHotShaderHeader*>(hdr1)->constMeta;
+    const auto& meta2 = static_cast<const PeHotShaderHeader*>(hdr2)->constMeta;
+    check(meta1.maxConstF == 48u && meta1.indexedFloat,
           "Fast validation reads shader constMeta in 1 pass");
-    check(hdr2 != nullptr && hdr2->maxConstF == 16u && !hdr2->indexedFloat(),
-          "Fast validation reads non-indexed shader constMeta in 1 pass");
+    check(meta2.maxConstF == 16u && !meta2.indexedFloat && meta2.liveFloat[0] == (1u << 7u),
+          "Fast validation reads the non-indexed shader live mask in 1 pass");
 
     MockComInterface* slot = nullptr;
     // Bind obj1: refs 1 -> 2, 0 virtual Release calls

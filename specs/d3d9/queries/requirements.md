@@ -268,7 +268,7 @@ Only a valid pending `GetData(FLUSH)` for that issue MAY train its query.
 Repeated polls count once. BEGIN, pre-issue polls, errors, non-FLUSH polls
 and stale epochs cannot supply a stall. Device epoch changes clear history.
 
-For shared-slot queries, PE MUST default to adaptive EVENT and grouped
+For shared-slot queries, PE MUST use adaptive EVENT and grouped
 OCCLUSION submission. EVENT qualifies after at least 16 stalled issues
 among the previous 32 ENDs of the same object. Adaptive EVENT MUST retain
 qualification within the epoch, suspend hints after 64 consecutive issues
@@ -293,10 +293,9 @@ leave ordinary FLUSH progress available, even without a later draw or Present.
 Only actual submission coverage MAY suppress a duplicate request. Publication
 failure MUST propagate through the existing recorder failure protocol. A hint
 MUST NOT invent a receipt, return bytes early, block for GPU completion or
-change the PE/Unix wire format. Independent comparison overrides MAY select
-the rolling EVENT window, an always-awake latch, immediate OCCLUSION submission
-or no early OCCLUSION submission. The same correctness obligations apply to
-each setting. Performance comparisons MUST identify the two policies separately.
+change the PE/Unix wire format. Adaptive EVENT and grouped OCCLUSION are the
+only active PE scheduling policies. The runtime MUST NOT expose policy
+overrides for the studied alternatives.
 
 ### 4.8 Query-scope CB composition (`R-CORE-8.2(b)`)
 

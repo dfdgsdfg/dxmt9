@@ -2,6 +2,11 @@
 
 Reviewed: 2026-12-09.
 
+> **Historical transport baseline.** The shared command ring, conditional
+> wakeup, sealed producer slab adoption and separate data rings are now
+> implemented. The [follow-up comparison](metal-direct-translation-opportunities.md)
+> identifies which Chromium, ANGLE and virtual GPU techniques still apply.
+
 This is an architectural and upstream-design study of cross-boundary shared-ring command transport (no local builds or benchmarks of the four external systems). Recommendations below document prior art and migration constraints for evolving dxmt9's PE↔unix transport beyond per-chunk `SegmentedTransportV1` copies toward a shared-memory ring buffer carrying a flat opcode stream, conditional doorbell elision, and pooled out-of-band bulk transfers.
 
 ---

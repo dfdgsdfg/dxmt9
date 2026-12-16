@@ -265,6 +265,8 @@ inline constexpr std::array<SectionRule, D9C_COMMAND_CHUNK_SECTION_COUNT> kSecti
      SectionRuleRawBytes, kNoHandleKind},
     {D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, sizeof(D9CCommandChunkWireUmaConstBank), 4u, 18u,
      SectionRuleNone, kNoHandleKind},
+    {D9C_COMMAND_CHUNK_SECTION_UMA_UP, sizeof(D9CCommandChunkWireUmaUp), 4u, 1u, SectionRuleSingle,
+     kNoHandleKind},
 }};
 
 // Closed exhaustive replay topology over the live record alphabet.

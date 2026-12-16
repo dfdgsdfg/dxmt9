@@ -5,6 +5,7 @@
 #include "dxmt9_direct_wire_storage.hpp"
 #include "dxmt9_tbdr_subpass_fusion.hpp"
 #include "config/config.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 #include <array>
 #include <cstddef>
@@ -114,30 +115,43 @@ struct DirectEncodeChunkResult {
   std::uint32_t fullscreenOverwriteDontCareLoads = 0;
 };
 
-enum class SubpassFusionDiagReason : std::uint8_t {
-  None = 0,
-  FusedSubpasses,
-  ElidedStores,
-  AdjacentPairs,
-  IslandsAnalyzed,
-  ChunkSkipInStreamUpload,
-  RejectSizeMismatch,
-  RejectDsMismatch,
-  RejectComplexClear,
-  RejectSurfaceIneligible,
-  RejectNoPs,
-  RejectViewport,
-  RejectSrgb,
-  RejectUnreadableBuffer,
-  RejectPrimCount,
-  RejectVsNotPassthrough,
-  RejectPsCoord,
-  RejectTexFormat,
-  RejectVertexData,
-  RejectMultiDrawMismatch,
-  RejectWarAlias,
-  RejectPlannerOther,
-};
+using SubpassFusionDiagReason = perf::SubpassFusionDiagBucket;
+
+inline bool subpassFeedsTexture(const ChunkPassDag::DagEvent& producer,
+                                const ChunkPassDag::DagEvent& consumer) noexcept {
+  for (const auto own : producer.rtOwningTex) {
+    if (own == 0u) continue;
+    for (std::size_t k = 0u; k < consumer.sampledTexCount && k < consumer.sampledTexIds.size(); ++k)
+      if (consumer.sampledTexIds[k] == own) return true;
+  }
+  return false;
+}
+
+inline bool boundedSubpassSegment(const ChunkPassDag::DagEvent& ev,
+                                  std::uint32_t recordCount) noexcept {
+  // A pass carried from the previous chunk has no local segment start.
+  return ev.firstDrawRecordIndex != ChunkPassDag::kInvalidIndex &&
+         ev.firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
+         ev.endSegmentRecordIndex > ev.firstSegmentRecordIndex &&
+         ev.endSegmentRecordIndex <= recordCount;
+}
+
+// Classify each raw edge once, before hoisting or speculative replay. Ready
+// means both local segments can enter the scanner. Tile access requires the
+// later per-draw proof, which operates on a different (possibly reordered) set.
+inline SubpassFusionDiagReason subpassPairGate(const ChunkPassDag::DagEvent& a,
+                                               const ChunkPassDag::DagEvent& b,
+                                               std::uint32_t recordCount, bool scanChunk,
+                                               bool upload) noexcept {
+  using Reason = SubpassFusionDiagReason;
+  if (!scanChunk || a.splitByPerN || b.splitByPerN) return Reason::PairBlockedChunk;
+  if (a.hitQuery || b.hitQuery) return Reason::PairBlockedQuery;
+  if (a.hasSharedUp || b.hasSharedUp) return Reason::PairBlockedSharedUp;
+  if (!boundedSubpassSegment(a, recordCount) || !boundedSubpassSegment(b, recordCount) ||
+      a.endSegmentRecordIndex != b.firstSegmentRecordIndex)
+    return Reason::PairBlockedSegment;
+  return upload ? Reason::PairBlockedUpload : Reason::PairReady;
+}
 
 struct SubpassDrawFusionCheck {
   bool eligible = false;
@@ -157,6 +171,14 @@ enum class InPassQueryResult : std::uint8_t {
 // Fake-Metal recorders. All input references/spans are synchronous borrows;
 // implementations must not retain them or release chunk handles/backing leases.
 // False means encoding/submission failed: no legacy fallback or effect retry.
+struct DirectUpData {
+  std::span<const std::byte> vertex{};
+  std::span<const std::byte> index{};
+  std::uint64_t sharedEnd = 0u;
+  std::uint32_t vertexOffset = 0u;
+  std::uint32_t indexOffset = 0u;
+};
+
 class DirectMetalBackendOps {
 public:
   virtual ~DirectMetalBackendOps() = default;
@@ -180,7 +202,9 @@ public:
   }
   virtual void closeRenderPass() = 0;
   virtual void closeRenderPassWithDiscard(std::uint8_t discardAspects,
-                                          std::uint8_t colorDiscardMask = 0u) {
+                                          std::uint8_t colorDiscardMask,
+                                          perf::EncoderSplitReason reason) {
+    (void)reason;
     (void)discardAspects;
     (void)colorDiscardMask;
     closeRenderPass();
@@ -248,12 +272,18 @@ public:
     (void)upload;
     return true;
   }
+  virtual bool resolveSharedUp(const D9CCommandChunkWireUmaUp&, DirectUpData&) const {
+    return false;
+  }
+  virtual IndexedRepeatResult tryRepeatIndexed(const DirectEncodeState&,
+                                               const D9CCommandChunkWireDrawHeader&) {
+    return IndexedRepeatResult::Declined;
+  }
   virtual bool flushDirtyBindingsAndDraw(DirectEncodeState& state, std::uint32_t recordType,
                                          const D9CCommandChunkWireDrawHeader& drawHeader,
                                          std::span<const DirectWireHandleRef> resolvedHandles,
                                          std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-                                         std::span<const std::byte> upVertexBytes,
-                                         std::span<const std::byte> upIndexBytes) = 0;
+                                         const DirectUpData& upData) = 0;
 
   // T10: non-draw adapters. Payload spans cover the entire record payload;
   // resolved handles retain the wire handle table's indexing. Surface ops are

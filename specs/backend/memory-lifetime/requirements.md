@@ -35,23 +35,22 @@ and bounded formal refinement (`R-VERIF-1.5`–`1.8`).
   | `D3DPOOL_SYSTEMMEM` | any | Host allocation + `SharedUploadRing` zero-copy GPU transfer on `UpdateTexture`/`UpdateSurface` |
   | `D3DPOOL_SCRATCH` | any | Host allocation only (never reaches GPU) |
 
-- **R-BACK-48.2 (Zero-copy GPU-visible `SharedUploadRing`)**
-  PE-to-GPU transient data (vertex/index `Draw*UP` spans, dynamic/managed
-  updates, large shader constants, and texture subresource uploads) must write
-  directly into a low-4GB-mapped, `vm_page_size`-aligned (`R-ARCH-8.6`),
-  `MTLStorageModeShared` GPU-visible UMA ring (`D9CSharedUploadRingHeader` in
-  `include/dxmt9/device_c.h`). On the hot path, the unix Encode thread must
-  consume ring slices directly by `(umaBuffer.gpuAddress + offset)` or
-  GPU `copyFromBuffer:toTexture:` with zero intermediate CPU staging `memcpy`.
+- **R-BACK-48.2 (GPU-visible data rings)**
+  PE must write dynamic/managed and texture uploads to `SharedUploadRing`.
+  GPU-visible float banks and admitted `Draw*UP` geometry belong to
+  `SharedConstRing`. Both use bounded, page-aligned `MTLStorageModeShared`
+  mappings within the WoW64 low-address budget. Bind an admitted direct
+  slice by checked GPU address and offset or encode a GPU blit. The shared
+  UP binding must preserve the single caller snapshot (`R-BACK-45.20`).
 
-- **R-BACK-48.3 (`SharedUploadRing` cache-line isolation, alignment & spill)**
-  `D9CSharedUploadRingHeader` must isolate `producerOffset` and
-  `consumerOffset` onto disjoint 128-byte Apple Silicon cache lines with
-  256-byte Metal buffer offset alignment. Ring space reclaims strictly when GPU
-  `completedSeqId` passes the slice's last-use sequence watermark. Payloads
-  exceeding single-slice capacity or arriving during ring exhaustion must spill
-  cleanly via bounded fallback allocation or synchronous transfer without
-  overwriting in-flight GPU slices or exhausting WoW64 low-4GB address space.
+- **R-BACK-48.3 (Cursor isolation and reclamation)**
+  Separate producer and consumer cursors on 128-byte cache lines. Shared
+  constant and UP allocations begin at 256-byte boundaries. Reclaim direct
+  GPU reads only on completion of their last use. Keep live constant banks
+  pinned until replaced or materialized. CPU-consumed upload ranges may
+  retire after copy in stream order. Disabled or exhausted rings must keep
+  their bounded fallback without overwriting in-flight data or exhausting
+  the WoW64 address budget.
 
 ---
 
@@ -62,9 +61,13 @@ and bounded formal refinement (`R-VERIF-1.5`–`1.8`).
   dynamic stream/constant renames must issue fresh non-overlapping
   `(mtlBuffer, offset, size)` slices from a GPU-visible UMA slab ring
   (`Pool::enableDirectDynamicBufferRing`, `ZeroCopyUmaRingAndRename.tla`)
-  rather than allocating a new `MTLBuffer` per discard or stalling on GPU
-  completion. If all slabs in the ring are in flight, the backend must allocate
-  a bounded overflow slab rather than blocking the producer thread.
+  without waiting for GPU completion. Direct mappings must be complete and
+  current at installation. Failure must release the candidate reservation
+  and aliases without replacing the original. A captured old backing must
+  remain addressable for a late stamp until replay and GPU uses retire.
+  When no direct slot is available, use ordered staging with an idle or
+  fresh non-direct backing. Failed overflow allocation must preserve the
+  active backing, its bytes and revision and report failure.
 
 - **R-BACK-48.5 (`D3DLOCK_NOOVERWRITE` non-overlapping sub-range contract)**
   A `D3DUSAGE_DYNAMIC` lock carrying `D3DLOCK_NOOVERWRITE` must write directly
@@ -110,7 +113,7 @@ and bounded formal refinement (`R-VERIF-1.5`–`1.8`).
   1. **Decode waterline (`consumerSeq`):** Reclaims `SharedCommandRing` slots
      immediately after Encode copy-once validation completes.
   2. **GPU completion waterline (`completedSeqId >= lastUsedSeqId`):** Reclaims
-     `SharedUploadRing` UMA slices, dynamic rename slabs, versioned buffer
+     GPU-read slices in either data ring, dynamic rename slabs, versioned buffer
      backings, `MTL4CommandAllocator` slots (`R-BACK-47.2`), deferred
      `MTLResidencySet` removals (`R-BACK-47.4`), and deferred object destroys /
      dense slot erasures (`ResourceLifetime.tla`).

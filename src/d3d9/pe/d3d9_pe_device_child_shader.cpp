@@ -26,12 +26,10 @@ T* peNewNoexcept(Args&&... args) noexcept {
  */
 
 class D3D9VertexShaderImpl final : public IDirect3DVertexShader9 {
-  dxmt9::d3d9::pe::PeHotChildHeader hot_{};
+  dxmt9::d3d9::pe::PeHotShaderHeader hot_{};
   D9CShader* s_;
   [[maybe_unused]] D3D9PeShaderDeclarationContext* context_;
   std::uint64_t hash_ = 0;
-  dxmt9::d3d9::pe::PeShaderConstMeta constMeta_ =
-      dxmt9::d3d9::pe::PeShaderConstMeta::conservative(true);
   dxmt9::d3d9::pe::ShaderRef wireObject_{};
 
 public:
@@ -39,12 +37,10 @@ public:
                        D3D9PeShaderDeclarationContext* recorder,
                        dxmt9::d3d9::pe::PeShaderConstMeta constMeta,
                        const D9CWireObjectIdentity* seededIdentity = nullptr)
-      : s_(s), context_(recorder), hash_(hash), constMeta_(constMeta) {
+      : s_(s), context_(recorder), hash_(hash) {
+    hot_.constMeta = constMeta;
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DVertexShader9*>(this), &hot_);
     hot_.ownerDevice = device;
-    hot_.maxConstF = constMeta_.maxConstF;
-    hot_.flags =
-        constMeta_.indexedFloat ? dxmt9::d3d9::pe::PeHotChildHeader::kFlagIndexedFloat : 0u;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_SHADER);
     if (device) device->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_,
@@ -66,7 +62,7 @@ public:
   IDirect3DDevice9* ownerDevice() const { return hot_.ownerDevice; }
   const dxmt9::d3d9::pe::ShaderRef& wireObject() const { return wireObject_; }
   std::uint64_t hash() const { return hash_; }
-  dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return constMeta_; }
+  dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return hot_.constMeta; }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
@@ -104,12 +100,10 @@ public:
  */
 
 class D3D9PixelShaderImpl final : public IDirect3DPixelShader9 {
-  dxmt9::d3d9::pe::PeHotChildHeader hot_{};
+  dxmt9::d3d9::pe::PeHotShaderHeader hot_{};
   D9CShader* s_;
   [[maybe_unused]] D3D9PeShaderDeclarationContext* context_;
   std::uint64_t hash_ = 0;
-  dxmt9::d3d9::pe::PeShaderConstMeta constMeta_ =
-      dxmt9::d3d9::pe::PeShaderConstMeta::conservative(false);
   dxmt9::d3d9::pe::ShaderRef wireObject_{};
 
 public:
@@ -117,12 +111,10 @@ public:
                       D3D9PeShaderDeclarationContext* recorder,
                       dxmt9::d3d9::pe::PeShaderConstMeta constMeta,
                       const D9CWireObjectIdentity* seededIdentity = nullptr)
-      : s_(s), context_(recorder), hash_(hash), constMeta_(constMeta) {
+      : s_(s), context_(recorder), hash_(hash) {
+    hot_.constMeta = constMeta;
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DPixelShader9*>(this), &hot_);
     hot_.ownerDevice = device;
-    hot_.maxConstF = constMeta_.maxConstF;
-    hot_.flags =
-        constMeta_.indexedFloat ? dxmt9::d3d9::pe::PeHotChildHeader::kFlagIndexedFloat : 0u;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_SHADER);
     if (device) device->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_,
@@ -144,7 +136,7 @@ public:
   IDirect3DDevice9* ownerDevice() const { return hot_.ownerDevice; }
   const dxmt9::d3d9::pe::ShaderRef& wireObject() const { return wireObject_; }
   std::uint64_t hash() const { return hash_; }
-  dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return constMeta_; }
+  dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return hot_.constMeta; }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
   ULONG STDMETHODCALLTYPE Release() noexcept override {

@@ -37,13 +37,13 @@ struct D3D9PeBufferContext {
   bool TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                        std::uint32_t dstOffset, std::uint32_t size, bool isDiscard,
                                        void** outPtr, std::uint32_t& outSrcOffset) noexcept;
-  void CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                   std::uint32_t dstOffset, std::uint32_t srcOffset,
-                                   std::uint32_t size, bool isDiscard) noexcept;
+  HRESULT CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                      std::uint32_t dstOffset, std::uint32_t srcOffset,
+                                      std::uint32_t size, bool isDiscard) noexcept;
   bool QueryDirectRingCommandSeqsForChild(std::uint64_t& outProducerSeq,
                                           std::uint64_t& outCompletedProducerSeq) noexcept;
-  void CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                      std::uint32_t slabIndex) noexcept;
+  HRESULT CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                         std::uint32_t slabIndex) noexcept;
   HRESULT FlushStagedBufferUploadsIfPendingForChild() noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;

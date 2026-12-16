@@ -136,6 +136,31 @@ condition:
 
 ---
 
+### 4.1 Pass and fusion diagnostics
+
+`DXMT9_PERF_COUNTERS` observes the actual pass close in
+`MetalDirectBackendOps::closeRenderPassWithDiscard`. Each tracked end
+contributes to one `render_split_*` bucket. A simultaneous sampled-texture
+hazard and attachment change counts as a hazard. Target changes include
+depth or stencil attachment requirements and sRGB write mode. A standalone
+pending clear counts as a clear, and a query handled in the current pass
+produces no split. `island` covers explicit boundaries of structured replay.
+A carried pass is counted only when it closes. Earlier reports assigned all
+these causes to `final`.
+
+The encoder observes separate populations under `subpass_fusion_*`.
+
+| Population | Accounting |
+|---|---|
+| Raw `adjacent_pairs` | Count one edge when an adjacent pass samples at least one producer color owner in the local DAG. Exclude lookahead. `subpassPairGate` assigns one reason in priority order, chunk exclusion, query, shared UP, invalid or noncontiguous segment, upload, then `pair_ready`. The older `chunk_skip_instream_upload` count can overlap these buckets. |
+| Islands | A pending clear can prevent an island from entering `islands_analyzed`. `dry_run_failed_islands` counts failed scratch replays among analyzed islands. `dry_run_records` counts records in successful scratch replays. Shadow hoisting can also enter this step. |
+| Ordered `attempted_pairs` | Count the leading producer/consumer edge at each visited position after reordering. Each has one `accepted_pairs` or `reject_*` outcome. A successful chain can consume several edges. The raw and ordered populations need not be equal. |
+
+The observer uses the existing chunk gate and bounded storage. It changes
+no draw, attachment, submission or retirement decision. Native
+`dxmt9-direct-wire-encode-spec` binds the gate precedence, real ordered
+fallback, disabled observation and close reasons to the serial oracle.
+
 ## 5. Verification Mapping (`R-VERIF-1.5`–`1.8`, `R-BACK-46.9`)
 
 | Evidence Layer | Artifacts | Requirements Covered | Explicit Scope / Exclusions |
@@ -143,5 +168,5 @@ condition:
 | **1. Formal TLA+ (Elision, Aspects & Memoryless)** | `RenderPassLoadAndMemoryless.tla`, `PassStoreElisionRefinement.tla`, `ChunkPassDagRefinement.tla`, `CrossChunkRenderGraph.tla`, `Metal4ArchiveAndCrossFrameElision.tla`, `DepthAspectOmissionAndFixedPointIr.tla` + counterexamples | `R-BACK-46.5`, `R-BACK-46.6`, `R-VERIF-1.5` | Proves bounded no-garbage-read, aspect-omission safety, and `Memoryless`->`Private` promotion invariants. Does not prove Metal driver behavior or pixel precision. |
 | **2. Formal TLA+ (Barriers, Read-Only DS, Hoist & Subpass Fusion)** | `TbdrBarrierLiveness.tla`, `Metal4PassFenceAndVisibility.tla`, `MultiReaderFenceAndPresentSync.tla`, `DualMaskConstUploadAndHazardRetirement.tla`, `TbdrPassReorderAndSubpassFusion.tla`, `MultiSubpassTbdrFusion.tla`, `LiveSubpassTileRewriteAndHoistExecution.tla` + counterexamples | `R-BACK-46.7`, `R-BACK-46.8`, `R-VERIF-1.5` | Proves hazard-free hoist, exact stencil read-only DS classification, 1:1 multi-subpass physical-slot & liveness safety, tile-rewrite preconditions, and single-queue stage-barrier epochs. |
 | **3. Native Pure-Transform & Property Tests** | `dxmt9-stage123-v2-fundamental-opt-prop-spec`, `dxmt9-direct-wire-encode-spec`, `dxmt9-chunk-pass-dag-prop-spec` | `R-BACK-46.2`, `R-BACK-46.4`–`46.8`, `R-VERIF-1.6` | Binds C++ planner/DAG/elision/barrier/1:1 geometry predicates directly to the TLA+ invariants. |
-| **4. GPU Differential Oracle (`Conservative` vs `TBDR`)** | `dxmt9-pass-lowering-differential-oracle-spec` (16 multi-pass Apple Silicon Metal 4 GPU scenes under `MTL_DEBUG_LAYER=1`) and `shader_runner_dxmt9` | `R-BACK-46.3`, `R-BACK-46.9`, `R-VERIF-1.7` | Proves concrete Metal 4 tile-memory, MSAA preserve/resolve, combined `D24S8`, shadow hoist, store-eliding & store-keeping subpass fusion, ping-pong WAR fail-closed, PS `mov`/`texldl`/`vPos` coordinate proofs, indexed & mid-chunk island fusion, attachment-map, and bit-exact pixel parity on Apple Silicon hardware. |
+| **4. GPU Differential Oracle (`Conservative` vs `TBDR`)** | `dxmt9-pass-lowering-differential-oracle-spec` (18 Apple Silicon Metal 4 GPU scenes and resolver under `MTL_DEBUG_LAYER=1`) and `shader_runner_dxmt9` | `R-BACK-46.3`, `R-BACK-46.9`, `R-VERIF-1.7` | Checks concrete Metal 4 tile-memory, MSAA preserve/resolve, combined `D24S8`, shadow hoist, store-eliding & store-keeping subpass fusion, ping-pong WAR fail-closed, PS `mov`/`texldl`/`vPos` coordinate proofs, indexed & mid-chunk island fusion, attachment-map, and bit-exact pixel parity on Apple Silicon hardware. |
 | **5. Wild Correctness & Matched A/B Benchmarks** | Supervised observer-off A/B runs (`Conservative` vs `TBDR`) on S.T.A.L.K.E.R. CoP, 3DMark05/06, and SFIV | `R-BACK-46.9`, `R-VERIF-1.8`, `R-BENCH-2.3`–`2.5` | Isolates pure TBDR tile/bandwidth gains under identical shared-base encoding and confirms zero visual regressions across Apple Silicon generations. |

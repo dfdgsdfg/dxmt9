@@ -113,15 +113,15 @@ to test a latency hypothesis.
 
 ## Exact active TLC inventory
 
-The runner `scripts/check/verify_tla.sh` declares **91 safety models + 5 progress
-configurations + 250 expected counterexamples = 346 configurations**. Every
+The runner `scripts/check/verify_tla.sh` declares **92 safety models + 5 progress
+configurations + 262 expected counterexamples = 359 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.
 
 | Owner | Safety models (`tla/<name>.tla` and `.cfg`) |
 |---|---|
-| DirectWireEncode & pass DAG | [`DirectWireEncodeLifecycle`](tla/DirectWireEncodeLifecycle.tla), [`DirectWireStateRefinement`](tla/DirectWireStateRefinement.tla), [`DirectBindingShadowRefinement`](tla/DirectBindingShadowRefinement.tla), [`ChunkPassDagRefinement`](tla/ChunkPassDagRefinement.tla), [`CrossChunkRenderGraph`](tla/CrossChunkRenderGraph.tla), [`PassStoreElisionRefinement`](tla/PassStoreElisionRefinement.tla), [`RenderPassLoadAndMemoryless`](tla/RenderPassLoadAndMemoryless.tla), [`TbdrBarrierLiveness`](tla/TbdrBarrierLiveness.tla), [`TbdrPassReorderAndSubpassFusion`](tla/TbdrPassReorderAndSubpassFusion.tla), [`LiveSubpassTileRewriteAndHoistExecution`](tla/LiveSubpassTileRewriteAndHoistExecution.tla), [`MultiSubpassTbdrFusion`](tla/MultiSubpassTbdrFusion.tla), [`Metal4PassFenceAndVisibility`](tla/Metal4PassFenceAndVisibility.tla), [`MultiReaderFenceAndPresentSync`](tla/MultiReaderFenceAndPresentSync.tla), [`DualMaskConstUploadAndHazardRetirement`](tla/DualMaskConstUploadAndHazardRetirement.tla), [`DepthAspectOmissionAndFixedPointIr`](tla/DepthAspectOmissionAndFixedPointIr.tla) |
+| DirectWireEncode & pass DAG | [`CommandStreamRefinement`](tla/CommandStreamRefinement.tla), [`DirectWireEncodeLifecycle`](tla/DirectWireEncodeLifecycle.tla), [`DirectWireStateRefinement`](tla/DirectWireStateRefinement.tla), [`DirectBindingShadowRefinement`](tla/DirectBindingShadowRefinement.tla), [`ChunkPassDagRefinement`](tla/ChunkPassDagRefinement.tla), [`CrossChunkRenderGraph`](tla/CrossChunkRenderGraph.tla), [`PassStoreElisionRefinement`](tla/PassStoreElisionRefinement.tla), [`RenderPassLoadAndMemoryless`](tla/RenderPassLoadAndMemoryless.tla), [`TbdrBarrierLiveness`](tla/TbdrBarrierLiveness.tla), [`TbdrPassReorderAndSubpassFusion`](tla/TbdrPassReorderAndSubpassFusion.tla), [`LiveSubpassTileRewriteAndHoistExecution`](tla/LiveSubpassTileRewriteAndHoistExecution.tla), [`MultiSubpassTbdrFusion`](tla/MultiSubpassTbdrFusion.tla), [`Metal4PassFenceAndVisibility`](tla/Metal4PassFenceAndVisibility.tla), [`MultiReaderFenceAndPresentSync`](tla/MultiReaderFenceAndPresentSync.tla), [`DualMaskConstUploadAndHazardRetirement`](tla/DualMaskConstUploadAndHazardRetirement.tla), [`DepthAspectOmissionAndFixedPointIr`](tla/DepthAspectOmissionAndFixedPointIr.tla) |
 | Queue, SPSC & shared rings | [`CommandQueue`](tla/CommandQueue.tla), [`ConcurrentProgressSignals`](tla/ConcurrentProgressSignals.tla), [`QueueLifecycleRefinement`](tla/QueueLifecycleRefinement.tla), [`StateBlockOrderedReplay`](tla/StateBlockOrderedReplay.tla), [`SharedCommandRing`](tla/SharedCommandRing.tla), [`SharedCommandRingDoorbell`](tla/SharedCommandRingDoorbell.tla), [`SharedUploadRing`](tla/SharedUploadRing.tla), [`SharedUploadRingConsumerTracker`](tla/SharedUploadRingConsumerTracker.tla), [`UmaConstRingDirectBind`](tla/UmaConstRingDirectBind.tla), [`PackedSuballocTrimAndUploadCursor`](tla/PackedSuballocTrimAndUploadCursor.tla), [`DirectRingPayloadAndUploadCommit`](tla/DirectRingPayloadAndUploadCommit.tla), [`ChunkSharedHandlesAndRingCacheLine`](tla/ChunkSharedHandlesAndRingCacheLine.tla), [`ZeroCopyUmaRingAndRename`](tla/ZeroCopyUmaRingAndRename.tla), [`UmaTextureUploadAndDynamicStream`](tla/UmaTextureUploadAndDynamicStream.tla), [`UmaSliceOverrideAndRingFlush`](tla/UmaSliceOverrideAndRingFlush.tla), [`DirectDynamicSlabRingAndConstBuckets`](tla/DirectDynamicSlabRingAndConstBuckets.tla), [`DenseResourceIdAndSpscQueue`](tla/DenseResourceIdAndSpscQueue.tla), [`SpscQueuePagedArenaAndCommitOptsPool`](tla/SpscQueuePagedArenaAndCommitOptsPool.tla), [`ConstRingCrossCbRetentionAndPresentPacing`](tla/ConstRingCrossCbRetentionAndPresentPacing.tla), [`ConstBankSliceCacheRetention`](tla/ConstBankSliceCacheRetention.tla), [`SharedRingPresentPacingAndLazyArena`](tla/SharedRingPresentPacingAndLazyArena.tla) |
 | Resources & synchronization | [`ResourceLifetime`](tla/ResourceLifetime.tla), [`ReplayWaterlineAndNoSharedPtr`](tla/ReplayWaterlineAndNoSharedPtr.tla), [`WireObjectRegistry`](tla/WireObjectRegistry.tla), [`DirectWireWarmPinCache`](tla/DirectWireWarmPinCache.tla), [`LockFreeHandleCache`](tla/LockFreeHandleCache.tla), [`BufferBackingVersioning`](tla/BufferBackingVersioning.tla), [`ZeroCopyManagedUmaAndLockSplit`](tla/ZeroCopyManagedUmaAndLockSplit.tla), [`DynamicBufferStagedRingRefinement`](tla/DynamicBufferStagedRingRefinement.tla), [`NoOverwriteByteRange`](tla/NoOverwriteByteRange.tla), [`LockScopeRefinement`](tla/LockScopeRefinement.tla), [`ProducerMarkReclaim`](tla/ProducerMarkReclaim.tla), [`SurfaceUploadRing`](tla/SurfaceUploadRing.tla), [`InlineTextureStaging`](tla/InlineTextureStaging.tla), [`HeapUntrackedAndMirrorDedup`](tla/HeapUntrackedAndMirrorDedup.tla), [`AutogenMipGeneration`](tla/AutogenMipGeneration.tla), [`TrackCMemoryAndPassClosure`](tla/TrackCMemoryAndPassClosure.tla) |
 | Metal 4, PSO & encoders | [`DrawPsoIdentity`](tla/DrawPsoIdentity.tla), [`PsoSlotPublication`](tla/PsoSlotPublication.tla), [`AsyncPsoPrefetch`](tla/AsyncPsoPrefetch.tla), [`FunctionConstantSpecialization`](tla/FunctionConstantSpecialization.tla), [`VsConstantBankSplit`](tla/VsConstantBankSplit.tla), [`EncoderLifecycle`](tla/EncoderLifecycle.tla), [`Metal4CommandAllocatorAndSync`](tla/Metal4CommandAllocatorAndSync.tla), [`EncodeInitResidencyAndCompletionPool`](tla/EncodeInitResidencyAndCompletionPool.tla), [`Metal4ArchiveAndCrossFrameElision`](tla/Metal4ArchiveAndCrossFrameElision.tla), [`LayeredArchiveMultiGenAndSubBankConsts`](tla/LayeredArchiveMultiGenAndSubBankConsts.tla), [`ArchiveCompactionSafety`](tla/ArchiveCompactionSafety.tla), [`ShaderDualBackendCache`](tla/ShaderDualBackendCache.tla), [`DirectAirDefaultPromotionAndTileInput`](tla/DirectAirDefaultPromotionAndTileInput.tla), [`UnifiedShaderIrPipeline`](tla/UnifiedShaderIrPipeline.tla), [`AirDynamicBankSwitch`](tla/AirDynamicBankSwitch.tla) |
@@ -161,8 +161,9 @@ resource contents and C++ memory ordering.
 `PeQueryStallTracker::onEnd`, `notePending`, `PeOcclusionHintBudget` and
 `needsQueryFlush` implement the corresponding decisions. The conditional
 child guard serializes whole issue and poll operations on multithreaded
-devices. The native `dxmt9-pe-query-stall-prop-spec` exercises the default
-settings, independent overrides and first-device snapshot. It compares the
+devices. Alternative policies in the model serve as comparison cases.
+The native `dxmt9-pe-query-stall-prop-spec` exercises adaptive EVENT and
+grouped OCCLUSION. It compares the
 production 64-bit history with a deque, checks the lower 32-bit threshold
 and enumerates competing devices, writer closure, UP fallback and intervening
 BEGIN/END sequences. The [public query fixtures](../d3d9/queries/spec.md)
@@ -175,10 +176,44 @@ registration, retained groups, early result success and false coverage.
 A separate temporal control checks that a rejected hint mistaken for coverage
 can strand FLUSH indefinitely.
 
+### Ordered command stream evidence
+
+`CommandStreamRefinement` checks seven independent projections against serial
+observations. Prefix partitions at most five records, reduces the threshold
+from 512 to one and permits one idle cut outside a pending group. Repeat
+compares a two-valued binding and the current base vertex. Constants checks
+two registers with arbitrary live sets, accepted draws and rejected attempts.
+Slab and UP track two slots and at most three pending reads, including
+fallback and abandoned reservations. UpBindings models the stream-0 tuple
+and index binding separately from the selection captured by a StateBlock.
+Mapping models a private two-alias candidate, partial failure, a stale revision
+and an outstanding capture whose GPU stamp can arrive after installation.
+`MappingSound` requires full preparation before installation, a balanced
+reservation on abort and a reachable original while either owner needs it.
+
+The production decisions are in `shouldPublishCommandPrefix`,
+`canRepeatIndexed`, `MetalDirectBackendOps::tryRepeatIndexed`,
+`PeShaderConstMeta::readsDirtyBank`, `chooseRetiredSlab`, `UmaUpLayout::live`,
+`D3D9DeviceImpl::resetUpBindingsLocked`, `PendingDirectRing` and
+`Pool::enableDirectDynamicBufferRing`. The native
+`dxmt9-command-stream-prop-spec` and `dxmt9-direct-wire-encode-spec` exercise
+the predicates, byte arithmetic, capacity boundaries and failure paths.
+The `dxmt9-command-stream-metal-oracle-spec` and the
+[public PE fixture](../../tests/conformance/d3d9/evidence/command-stream-20261216.md)
+compare exact pixels and exercise actual binding and completion paths.
+
+The twelve controls permit repeated prefix cuts, a cut inside a group, stale
+bindings, stale base vertices, forgotten dirty registers, reuse of an occupied
+slab, early UP retirement, a retained UP binding, an implicit reset captured
+in a StateBlock, early mapping installation, installation after a revision
+change or loss of a late GPU stamp. These projections exclude scheduling time,
+Metal execution, concrete pointer arithmetic, weak memory ordering and
+arbitrary compositions of the seven lanes. The shared-ring and query models retain their own bounds.
+
 ### Expected counterexamples
 
 Every counterexample configuration declared in `scripts/check/verify_tla.sh`
-(250 total) must fail at its named runner predicate, rather than merely return
+(262 total) must fail at its named runner predicate, rather than merely return
 a nonzero process status. `ResourceLifetime` additionally requires the
 historical staged-upload/destroy/free trace. A negative control turning green
 is a verification failure. `scripts/check/verify_tla.sh` is the single
