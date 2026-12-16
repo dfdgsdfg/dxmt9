@@ -192,6 +192,13 @@ class BenchmarkEvidenceTests(unittest.TestCase):
             self.assertEqual(len(cond["lua_hooks"]), len(types))
             self.assertEqual(not cond["errors"], valid)
 
+    def test_05_error_dialog_and_zero_exit_are_not_a_benchmark(self):
+        self.log.write_text("[3dmark05] args=-gt1 -nojit scene.3dr\n")
+        env = {"DXMT9_EXPERIMENT_WINE_HOST_ARCH": "arm64",
+               "DXMT9_EXPERIMENT_WINE_DLLOVERRIDES": "d3d9,winemetal_dxmt9=b"}
+        self.assertTrue(benchmark_conditions(suite.MARK05, self.log, env, {"missing_requested": True})["errors"])
+        self.assertFalse(benchmark_conditions(suite.MARK05, self.log, env, {"missing_requested": False})["errors"])
+
     def test_autorun_timeout_without_display_start_or_save_fails(self):
         env = {"DXMT9_3DMARK06_AUTORUN": "1"}
         artifacts = {"requested": {"value": r"C:\gt1.3dr"}, "missing_requested": False}

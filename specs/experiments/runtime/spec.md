@@ -125,7 +125,7 @@ mmap diagnostics and links the configured drive using a relative path from
 
 ```text
 experiments/
-├── apps_3rd/app-d3d9-3dmark05/3DMark05.exe
+├── apps_3rd/app-d3d9-3dmark05/3DMark05/3DMark05.exe
 └── prefixs/hadron-0.4.1/app-d3d9-3dmark05/
     ├── drive_c/
     └── dosdevices/

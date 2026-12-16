@@ -33,7 +33,8 @@ root with a configured i386 Wine build tree. The Wine build tools supply the
 PE import libraries. The ARM64 provider links with the repository TAPI stubs.
 
 ```sh
-export PATH="$HOME/llvm-mingw/bin:$PATH"
+export PATH="$PATH:$HOME/llvm-mingw/bin"
+export SDKROOT="$(xcrun --show-sdk-path)"
 meson setup build-arm64-builtin --native-file cross/arm64-macos.ini \
   --buildtype=release -Dbuild_tests=false -Dwine_unix_link_stubs=true \
   -Ddxmt9_perfetto=true -Db_lto=true -Db_lto_mode=thin
@@ -68,6 +69,8 @@ prefix discards registry and profile settings. Keep the app payload separate.
 | SFIV | Battle + Demo, Loop off, x86 D3DX9 41 and D3DCompiler 43 |
 | CoP | Standalone benchmark, four scene files, High preset and native D3DX9 24–43 plus D3DCompiler 42 in `redist/` |
 
+Keep the 3DMark05 program in the `3DMark05/` subdirectory. Its path parser
+rejects `D://3DMark05.exe` when the program sits at the drive root.
 Use the x86 `syswow64` directory for the first three rows. Disable the
 Futuremark tip of the day for unattended runs. The launcher applies
 1280×800 and VSync off to SFIV. The 3DMark06 launcher limits dxmt9 modes to

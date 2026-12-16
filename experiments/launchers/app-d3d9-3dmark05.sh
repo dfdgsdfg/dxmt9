@@ -210,7 +210,7 @@ if [[ "${DXMT9_3DMARK05_DIRECT:-0}" != "0" ]]; then
   elif [[ -n "$requested_prefix" && "$wine_unix_dir" != */aarch64-unix ]]; then
     exe_dir="$prefix/drive_c/Program Files (x86)/Futuremark/3DMark05"
   else
-    exe_dir="$exp_repo_root/experiments/apps_3rd/app-d3d9-3dmark05"
+    exe_dir="$exp_repo_root/experiments/apps_3rd/app-d3d9-3dmark05/3DMark05"
   fi
   exe=${DXMT9_3DMARK05_BINARY:-${DXMT9_EXPERIMENT_BINARY:-$exe_dir/3DMark05.exe}}
   exe_dir=$(dirname -- "$exe")

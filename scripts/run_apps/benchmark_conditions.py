@@ -62,6 +62,12 @@ def benchmark_conditions(
     }
     if not nojit:
         errors.append("expected one launch with exactly one -nojit argument")
+    # A Futuremark startup error can leave a non-black dialog and exit 0.
+    if (title == "3dmark05" and env.get("DXMT9_EXPERIMENT_WINE_HOST_ARCH") == "arm64"
+            and env.get("DXMT9_PERF_COUNTERS", "1") == "1"
+            and "d3d9,winemetal_dxmt9=b" in env.get("DXMT9_EXPERIMENT_WINE_DLLOVERRIDES", "")
+            and not sizes and (artifacts or {}).get("missing_requested")):
+        errors.append("3DMark05 produced neither a visible frame nor the requested result")
     if title == "stkcop":
         conditions["lua_hooks"] = [{"jit": jit, "debug": debug} for jit, debug in lua]
         if not lua or any(jit != "nil" for jit, _ in lua):
