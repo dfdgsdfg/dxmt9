@@ -90,6 +90,7 @@ jobs:
           meson setup build-win32-x64 \
             --cross-file cross/x86_64-windows.ini \
             --buildtype=release \
+            -Db_lto=true \
             -Ddxmt9_bridge_perf_counters=false \
             -Dwine_builtin_dll=false
           meson compile -C build-win32-x64
@@ -99,10 +100,12 @@ jobs:
           meson setup build-win32-x86 \
             --cross-file cross/i686-windows.ini \
             --buildtype=release \
+            -Db_lto=true \
             -Ddxmt9_bridge_perf_counters=false \
             -Dwine_builtin_dll=false
           meson compile -C build-win32-x86
 
+      # ARM64EC/ARM64X omit -Db_lto=true due to llvm-mingw ld.lld EC symbol resolution under LTO.
       - name: Build ARM64EC PE DLLs (app-local)
         run: |
           meson setup build-win32-arm64ec \
@@ -135,6 +138,7 @@ jobs:
           meson setup build-x86_64-builtin \
             --native-file cross/x86_64-macos.ini \
             --buildtype=release \
+            -Db_lto=true \
             -Dbuild_tests=false \
             -Ddxmt9_bridge_perf_counters=false \
             -Dwine_install_path="$GITHUB_WORKSPACE/experiments/wine/$SIKARUGIR_ENGINE"
@@ -146,6 +150,7 @@ jobs:
           meson setup build-arm64-builtin \
             --native-file cross/arm64-macos.ini \
             --buildtype=release \
+            -Db_lto=true \
             -Dbuild_tests=false \
             -Ddxmt9_bridge_perf_counters=false \
             -Dwine_unix_link_stubs=true
