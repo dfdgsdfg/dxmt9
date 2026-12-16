@@ -1,7 +1,9 @@
 """Exercise the SFIV display settings without starting Wine."""
 
+import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -16,6 +18,69 @@ from experiments.launchers.sfiv_config import config_path, display_config  # noq
 
 
 class SfivConfigTests(unittest.TestCase):
+    def test_launch_arguments_and_invalid_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            launcher = work / "launchers"
+            launcher.mkdir()
+            for name in ("app-d3d9-sfiv-benchmark.sh", "sfiv_config.py"):
+                (launcher / name).write_bytes((ROOT / "experiments/launchers" / name).read_bytes())
+            scripts = work / "scripts"
+            scripts.mkdir()
+            wrapper = scripts / "run_python.sh"
+            wrapper.write_text('#!/bin/bash\nexec "$TEST_PYTHON" "$@"\n')
+            wrapper.chmod(0o700)
+            helper = work / "experiments/apps/tool-winctl/tool-winctl-x64.exe"
+            helper.parent.mkdir(parents=True)
+            helper.touch()
+            wine = work / "wine"
+            wine.write_text('#!/bin/bash\necho "$WINEPREFIX $*"\n')
+            wine.chmod(0o700)
+            (launcher / "common.sh").write_text(
+                'exp_stage_dxmt9() { echo staged; }\n'
+                'exp_run_wine_binary() { printf "arg=%s\\n" "$@"; wait; }\n'
+                'sleep() { :; }\n'
+                'exp_repo_root="$DXMT9_EXPERIMENT_OUTPUT_DIR"\n'
+            )
+            env = {k: v for k, v in os.environ.items() if not k.startswith("DXMT9_")}
+            env.update(TEST_PYTHON=sys.executable, DXMT9_EXPERIMENT_PREFIX=tmp, DXMT9_EXPERIMENT_OUTPUT_DIR=tmp,
+                       DXMT9_EXPERIMENT_BINARY="test game.exe", DXMT9_EXPERIMENT_WINE_BIN=str(wine))
+            for mode, expected in ((None, []), ("direct", ["-benchmark"]), ("menu", []),
+                                   ("auto", []), ("invalid", None)):
+                if mode:
+                    env["DXMT9_SFIV_LAUNCH"] = mode
+                result = subprocess.run(["bash", str(launcher / "app-d3d9-sfiv-benchmark.sh")],
+                                        capture_output=True, text=True, env=env)
+                if expected is None:
+                    self.assertEqual(result.returncode, 2)
+                    self.assertNotIn("staged", result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"[sfiv] launch={mode or 'auto'}", result.stdout)
+                    args = [line[4:] for line in result.stdout.splitlines() if line.startswith("arg=")]
+                    self.assertEqual(args, ["test game.exe", *expected])
+                    if mode in (None, "auto"):
+                        self.assertIn(f"{tmp} {helper} wait --window STREET FIGHTER IV Benchmark", result.stdout)
+                        self.assertEqual(result.stdout.count("enter --window STREET FIGHTER IV Benchmark "
+                                                             "--exe StreetFighterIV_Benchmark.exe"), 1)
+                        self.assertIn("[sfiv] menu-enter=sent", result.stdout)
+                    else:
+                        self.assertNotIn("menu-enter", result.stdout)
+
+            env["DXMT9_SFIV_LAUNCH"] = "auto"
+            source = helper.with_name("tool_winctl.cpp")
+            source.touch()
+            os.utime(helper, (1, 1))
+            for state in ("stale", "missing"):
+                with self.subTest(helper=state):
+                    if state == "missing":
+                        helper.unlink()
+                    result = subprocess.run(["bash", str(launcher / "app-d3d9-sfiv-benchmark.sh")],
+                                            capture_output=True, text=True, env=env)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("build_tool-winctl.sh", result.stderr)
+                    self.assertNotIn("staged", result.stdout)
+
     def test_catalogue_default_and_fresh_config(self):
         apps = tomllib.loads((ROOT / "experiments/CATALOGUE.toml").read_text())["app"]
         app = next(row for row in apps if row["name"] == "app-d3d9-sfiv-benchmark")

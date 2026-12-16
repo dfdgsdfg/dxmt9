@@ -11,7 +11,8 @@
 //   dump   [--window SUBSTR]                 list top-level windows; for each
 //                                            match (or all when omitted) dump
 //                                            the child control tree
-//   wait   --window SUBSTR [--timeout-ms N]  poll until a matching windowexists
+//   wait   --window SUBSTR [--timeout-ms N]  poll until a matching window exists
+//   enter  --window TITLE --exe BASENAME     one Enter in the verified foreground app
 //   click  --window SUBSTR (--button TEXT | --control-id N)
 //                                            BM_CLICK on a standard control
 //   clickxy --window SUBSTR --x N --y N      WM_LBUTTONDOWN/UP at client
@@ -23,7 +24,7 @@
 //   command --window SUBSTR --id N           WM_COMMAND (menu/accelerator id)
 //   close  --window SUBSTR                   WM_CLOSE
 //
-// Window matching is a case-insensitive substring over the top-level window
+// Except for enter, window matching is a case-insensitive substring over the top-level window
 // title; button-text matching additionally strips '&' mnemonics. Exit codes:
 // 0 success, 1 target not found, 2 usage error.
 
@@ -215,10 +216,11 @@ bool hasArg(int argc, char** argv, const char* name) {
 
 int usage() {
   std::fprintf(stderr,
-               "usage: tool-winctl <dump|wait|click|clickxy|click-controlxy|settext|command|close> "
-               "[options]\n"
+               "usage: tool-winctl <dump|wait|enter|click|clickxy|click-controlxy|settext|"
+               "command|close> [options]\n"
                "  dump    [--window SUBSTR]\n"
                "  wait    --window SUBSTR [--timeout-ms N]\n"
+               "  enter   --window TITLE --exe BASENAME\n"
                "  click   --window SUBSTR (--button TEXT | --control-id N)\n"
                "  clickxy --window SUBSTR --x N --y N\n"
                "  click-controlxy --window SUBSTR --control-id N --x N --y N\n"
@@ -226,6 +228,35 @@ int usage() {
                "  command --window SUBSTR --id N\n"
                "  close   --window SUBSTR\n");
   return 2;
+}
+
+// SendInput follows keyboard focus. Never activate a window or pick the first
+// substring match for a game that polls the keyboard through DirectInput.
+bool enterForeground(const std::wstring& title, const std::wstring& exe) {
+  const auto matches = findTopWindows(title);
+  if (matches.size() != 1) return false;
+  HWND window = matches.front();
+  if (!IsWindowVisible(window) || !IsWindowEnabled(window) || windowText(window) != title ||
+      window != GetForegroundWindow())
+    return false;
+  DWORD pid = 0;
+  if (!GetWindowThreadProcessId(window, &pid)) return false;
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) return false;
+  wchar_t path[1024]{};
+  DWORD size = 1024;
+  const bool ok = QueryFullProcessImageNameW(process, 0, path, &size);
+  CloseHandle(process);
+  const wchar_t* base = ok ? std::wcsrchr(path, L'\\') : nullptr;
+  if (!base || lowered(base + 1) != lowered(exe) || window != GetForegroundWindow()) return false;
+  INPUT key{};
+  key.type = INPUT_KEYBOARD;
+  key.ki.wVk = VK_RETURN;
+  key.ki.wScan = static_cast<WORD>(MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC));
+  if (SendInput(1, &key, sizeof(key)) != 1) return false;
+  Sleep(120);
+  key.ki.dwFlags = KEYEVENTF_KEYUP;
+  return SendInput(1, &key, sizeof(key)) == 1;
 }
 
 HWND requireWindow(const std::wstring& needle) {
@@ -290,6 +321,13 @@ int main(int argc, char** argv) {
 
   if (!windowArg) {
     return usage();
+  }
+  if (cmd == "enter") {
+    const auto exe = widen(argValue(argc, argv, "--exe"));
+    if (needle.empty() || exe.empty()) return usage();
+    if (enterForeground(needle, exe)) return 0;
+    std::fprintf(stderr, "error: Enter requires a unique matching foreground window and process\n");
+    return 1;
   }
   HWND top = requireWindow(needle);
   if (!top) {

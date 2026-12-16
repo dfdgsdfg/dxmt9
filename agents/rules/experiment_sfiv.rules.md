@@ -15,11 +15,12 @@ file fixes the SFIV-specific run and measurement contract.
 
 ## Canonical invocation
 
-Use only the consolidated runner. The launcher sets the benchmark switch and
+Use only the consolidated runner. The launcher selects the startup path and
 the runner owns prefix bootstrap, DLL staging, logging, capture, and
 `result.json`:
 
 ```sh
+bash scripts/build_apps/build_tool-winctl.sh
 DXMT9_EXPERIMENT_PROFILE=perf \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run \
   app-d3d9-sfiv-benchmark --output-suffix sfiv-perf-20260826
@@ -41,7 +42,13 @@ runtime probe and the small bridge sanity test.
 
 ## Profile and lane shape
 
-SFIV has one catalogue benchmark lane: the launcher invokes `-benchmark`.
+SFIV has one catalogue benchmark lane. The launcher logs `[sfiv] launch=`
+and defaults to `DXMT9_SFIV_LAUNCH=auto`, which starts the benchmark through
+the [title menu](#result-screen-check). The catalogue's 25-second capture
+delay and 50-second timeout are for a short run. Allow more time to capture
+the score. Set `DXMT9_SFIV_LAUNCH=direct` to reproduce historical short runs
+with `-benchmark`. Keep the startup path fixed when comparing runs and
+exclude menu time from scene samples.
 There is no `DXMT9_3DMARK*_LANE` selector and no scene-by-scene CLI preset.
 `result.json:benchmark_lane` is consequently absent for SFIV; do not infer a
 3DMark lane from a SFIV log.
@@ -70,9 +77,42 @@ benchmark can leave a final UI/result state after its useful frame interval;
 report `timed_out`, process elapsed time, and the actual sampled interval
 instead of hiding the timeout.
 
+## Result screen check
+
+The direct switch can skip UI initialization needed by the result screen.
+On the reviewed x86 benchmark, dxmt9, WineD3D and DXVK/KosmicKrisp all
+logged a read from `00000048` at `004C4F8E` on that transition. DXVK
+reached the fault after about 636 seconds, beyond the earlier 300-second
+limit. On Sikarugir 11 the title path
+loaded the navigation UI and reached the score with the same dxmt9 binaries,
+display settings and Battle + Demo preset. Do not use direct launch to
+qualify a final score.
+
+For unattended runs build the helper once and use `auto`. For example, on a
+machine that reaches the score within 285 seconds, run the following with a
+fresh output suffix and the same Wine selection as the control.
+
+```sh
+bash scripts/build_apps/build_tool-winctl.sh
+DXMT9_SFIV_LAUNCH=auto DXMT9_EXPERIMENT_PROFILE=perf DXMT9_PERF_FRAME_SAMPLING=1 \
+  scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-sfiv-benchmark \
+  --capture-delay-sec 285 --timeout 16 --output-suffix "sfiv-score-$(date +%s)"
+```
+
+`auto` runs without `-benchmark`. After the window appears it waits 14 seconds
+and sends one Enter only to a unique foreground Wine window matching the
+title and executable in that prefix. Leave Start Benchmark selected. Check
+`[sfiv] menu-enter=sent` in the log. It confirms input delivery only.
+If the title takes longer or focus changes, use `DXMT9_SFIV_LAUNCH=menu`
+and select Start Benchmark manually. The capture delay starts at process
+launch and the timeout starts after capture. Verify the score, average and
+rank in `actual.png`. A timeout or a successful input event alone cannot
+establish that the game reached its result screen.
+
 ## FPS extraction and validity
 
 SFIV does not expose an authoritative `.3dr` result through this launcher.
+Report the game's final AVERAGE separately from renderer frame sampling.
 Treat positive `wall_ms` `[dxmt9-perf-frame]` records in `dxmt9.log` as the
 renderer-side observation and compute:
 
@@ -103,9 +143,10 @@ failure that skips draws. A process timeout is not by itself a renderer
 failure when the catalogue allows it, but a run without a usable positive-wall
 sample interval is not an FPS result.
 
-Check for unhandled page faults even when the runner reports `pass`.
+The runner treats `wine: Unhandled page fault` as a log failure even when
+the timeout is allowed. Check older `pass` reports against the log because
 Wine can leave its debugger open until the allowed timeout. Identify
-pre-fault samples explicitly. For comparisons with the 14,000-sample
+pre-fault samples explicitly. For direct-launch comparisons with the 14,000-sample
 MSYNC runs, use the first 14,000 positive intervals and report the full
 interval separately.
 
