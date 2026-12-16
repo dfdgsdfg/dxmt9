@@ -16,7 +16,8 @@ set -euo pipefail
 #                         engine clamps to what its HW probe accepts)
 #   DXMT9_STKCOP_VID_MODE  WxH (default 1280x720), windowed
 #   DXMT9_STKCOP_EXTRA_ARGS extra engine args appended verbatim
-#                         (default "-max-threads 2"; set empty to opt out)
+#                         (default "-max-threads 2"; set empty to opt out).
+#                         The launcher always adds -nojit.
 #   DXMT9_STKCOP_SND_TARGETS 4..32 voice cap (default empty = preserve preset
 #                         32 voices; pairs with OpenAL Soft wasapi + EAX off)
 #
@@ -53,6 +54,7 @@ case "$lane" in
     exit 2
     ;;
 esac
+result_file="${lane}benchmark.result"
 
 rspec="$app_root/BenchCfg/rspec_${preset}.ltx"
 if [[ ! -f "$rspec" ]]; then
@@ -83,8 +85,9 @@ stage_stkcop_redist() {
 generate_stkcop_config() {
   local appdata="$app_root/_appdata_"
   mkdir -p "$appdata"
-  cp "$exp_repo_root/experiments/apps_3rd/app-d3d9-stkcop-bench/commondocs/CallOfPripyatBench/_appdata_/"*.test \
-    "$appdata/" 2>/dev/null || true
+  if [[ ! -e "$appdata/$test_file" && ! -L "$appdata/$test_file" ]]; then
+    cp "$app_root/../commondocs/CallOfPripyatBench/_appdata_/$test_file" "$appdata/$test_file"
+  fi
   {
     cat "$app_root/BenchCfg/base.cfg"
     echo
@@ -98,8 +101,8 @@ generate_stkcop_config() {
   if [[ -n "${DXMT9_EXPERIMENT_OUTPUT_DIR:-}" ]]; then
     mkdir -p "$DXMT9_EXPERIMENT_OUTPUT_DIR"
     cp "$appdata/test.ltx" "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-requested.ltx"
-    printf 'snd_targets_override=%s\nextra_args=%s\nqualification=%s\n' \
-      "${snd_targets:-unset}" "${extra_args_str}" \
+    printf 'lane=%s\nscene_test=%s\nprocess_nojit=true\nscene_nojit=true\nprofiler_hook=setup_hook skipped; see engine log for [stkcop] jit/debug marker\nsnd_targets_override=%s\nextra_args=%s\nqualification=%s\n' \
+      "$lane" "$test_file" "${snd_targets:-unset}" "${extra_args_str}" \
       'thread-limited (-max-threads 2) + OpenAL Soft wasapi + EAX off' \
       > "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-controls.txt"
   fi
@@ -112,25 +115,23 @@ collect_stkcop_results() {
   if [[ -z "$out_dir" ]]; then
     return 0
   fi
-  mkdir -p "$out_dir"
+  mkdir -p "$out_dir" || return 1
   if [[ -f "$appdata/user.ltx" ]]; then
-    cp "$appdata/user.ltx" "$out_dir/stkcop-after-run.ltx"
+    cp "$appdata/user.ltx" "$out_dir/stkcop-after-run.ltx" || return 1
   fi
-  local copied=0
-  local f
-  for f in "$appdata"/*.result; do
-    [[ -f "$f" ]] || continue
-    cp "$f" "$out_dir/"
-    copied=$((copied + 1))
-    echo "[stkcop] result: $(basename -- "$f")"
-    cat "$f" | sed 's/^/[stkcop-result] /'
-  done
-  if [[ -f "$appdata/logs/xray_crossover.log" ]]; then
-    cp "$appdata/logs/xray_crossover.log" "$out_dir/xray_engine.log"
-  fi
-  if (( copied == 0 )); then
+  local f="$appdata/$result_file"
+  if [[ -s "$f" && ! -L "$f" ]]; then
+    cp "$f" "$out_dir/" || return 1
+    echo "[stkcop] result: $result_file"
+    sed 's/^/[stkcop-result] /' "$f" || return 1
+  else
     echo "[stkcop] no .result produced (run killed early, crash, or benchmark did not finish)" >&2
   fi
+  for f in "$appdata"/logs/xray_*.log; do
+    if [[ -s "$f" && ! -L "$f" && "$f" -nt "$config_lock/started" ]]; then
+      cp "$f" "$out_dir/xray_engine.log" || return 1
+    fi
+  done
 }
 
 # Config files belong to the shared app tree, not to a Wine prefix. Serialize
@@ -141,23 +142,46 @@ if ! mkdir "$config_lock"; then
   exit 2
 fi
 config_ready=0
+app_files=(_appdata_/test.ltx _appdata_/user.ltx gamedata/scripts/profiler.script
+           "_appdata_/$test_file" "_appdata_/$result_file")
+scripts_dir_preexisting=0
+[[ -d "$app_root/gamedata/scripts" ]] && scripts_dir_preexisting=1
+backup_app_file() {
+  local source="$app_root/$1" backup="$config_lock/$1"
+  if [[ -e "$source" || -L "$source" ]]; then
+    mkdir -p "$(dirname -- "$backup")"
+    cp -pP -- "$source" "$backup"
+  fi
+}
+restore_app_file() {
+  local source="$app_root/$1" backup="$config_lock/$1"
+  rm -f -- "$source" || return 1
+  if [[ -e "$backup" || -L "$backup" ]]; then
+    mkdir -p "$(dirname -- "$source")" || return 1
+    cp -pP -- "$backup" "$source" || return 1
+  fi
+}
 finish_stkcop() {
   local status=$?
+  local restore_failed=0
   trap - EXIT
   if (( config_ready )); then
-    collect_stkcop_results || status=1
+    if [[ -f "$config_lock/started" ]] && ! collect_stkcop_results; then
+      (( status != 0 )) || status=1
+    fi
     local name
-    for name in test.ltx user.ltx; do
-      if [[ -f "$config_lock/$name" ]]; then
-        if cp "$config_lock/$name" "$app_root/_appdata_/$name"; then
-          rm -f "$config_lock/$name"
-        else
-          status=1 # Preserve the backup and lock if restoration fails.
-        fi
-      else
-        rm -f "$app_root/_appdata_/$name"
+    for name in "${app_files[@]}"; do
+      if ! restore_app_file "$name"; then
+        status=1 # Preserve the backup and lock if restoration fails.
+        restore_failed=1
       fi
     done
+    if (( scripts_dir_preexisting == 0 )); then
+      rmdir "$app_root/gamedata/scripts" 2>/dev/null || true
+    fi
+    if (( restore_failed == 0 )); then
+      rm -rf -- "$config_lock/_appdata_" "$config_lock/gamedata" "$config_lock/started" "$config_lock/scene.test"
+    fi
   fi
   rmdir "$config_lock" || status=1
   exit "$status"
@@ -166,27 +190,72 @@ trap finish_stkcop EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$app_root/_appdata_"
-for config_name in test.ltx user.ltx; do
-  if [[ -f "$app_root/_appdata_/$config_name" ]]; then
-    cp "$app_root/_appdata_/$config_name" "$config_lock/$config_name"
-  fi
+for config_name in "${app_files[@]}"; do
+  backup_app_file "$config_name"
 done
 config_ready=1
 
 exp_stage_dxmt9
 stage_stkcop_redist
+mkdir -p "$app_root/gamedata/scripts"
+rm -f -- "$app_root/gamedata/scripts/profiler.script"
+cat > "$app_root/gamedata/scripts/profiler.script" <<'EOF'
+function setup_hook()
+    pcall(function()
+        local globals = getfenv(0)
+        print("[stkcop] profiler hook skipped, jit=" .. type(rawget(globals, "jit")) .. ", debug=" .. type(rawget(globals, "debug")))
+    end)
+end
+EOF
+rm -f -- "$app_root/_appdata_/test.ltx" "$app_root/_appdata_/user.ltx"
 generate_stkcop_config
-rm -f "$app_root/_appdata_"/*.result
+scene_test="$app_root/_appdata_/$test_file"
+tmp_test="$config_lock/scene.test"
+# X-Ray reloads the scene command. A switch after -start may become
+# part of the server arguments, so require it on the command's left.
+if ! scene_nojit_count=$(awk '
+  function flags(s, a, n, i, count) {
+    n = split(s, a, /[[:space:]"]+/)
+    for (i = 1; i <= n; i++) if (a[i] == "-nojit") count++
+    return count + 0
+  }
+  {
+    total += flags($0)
+    pos = index($0, "-start server(")
+    if (pos) before = flags(substr($0, 1, pos - 1))
+    starts += gsub(/-start server\(/, "")
+  }
+  END {
+    if (starts != 1 || total > 1 || total != before + 0) exit 1
+    print total
+  }' "$scene_test"); then
+  echo "[stkcop] expected one '-start server(' with at most one preceding -nojit in $test_file" >&2
+  exit 2
+fi
+if (( scene_nojit_count == 0 )); then
+  sed 's/-start server(/-nojit -start server(/' "$scene_test" > "$tmp_test"
+else
+  cp -- "$scene_test" "$tmp_test"
+fi
+mv -f -- "$tmp_test" "$scene_test"
+rm -f -- "$app_root/_appdata_/$result_file"
 
 export DXMT9_EXPERIMENT_WORKDIR="$app_root"
 
 read -r -a extra_args <<< "${extra_args_str}"
-echo "[stkcop] running lane=$lane via $test_file"
+deduplicated_args=()
+for arg in ${extra_args[@]+"${extra_args[@]}"}; do
+  [[ "$arg" == -nojit ]] || deduplicated_args+=("$arg")
+done
+extra_args=(${deduplicated_args[@]+"${deduplicated_args[@]}"} -nojit)
+echo "[stkcop] running lane=$lane via $test_file (-nojit)"
+echo "[stkcop] args=${extra_args[*]}"
+touch "$config_lock/started"
 exp_run_wine_binary "$DXMT9_EXPERIMENT_BINARY" \
   -ltx test.ltx -silent_error_mode -openautomate "$test_file" \
   ${extra_args[@]+"${extra_args[@]}"}
 
-if ! compgen -G "$app_root/_appdata_/*.result" >/dev/null; then
+if [[ ! -s "$app_root/_appdata_/$result_file" || -L "$app_root/_appdata_/$result_file" ]]; then
   echo "[stkcop] engine exited successfully without producing a benchmark result" >&2
   exit 1
 fi

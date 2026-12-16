@@ -27,16 +27,17 @@ scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-3dmark06 \
   --output-suffix hdr-perf-20260826
 ```
 
-The catalogue defaults to the Sikarugir-Engines `sikarugir-cx-24.0.7`
-manifest entry. Verify `result.json:wine` and the staged-artifact hashes before
+The catalogue defaults to native ARM64 Wine with FEX via `hadron-0.4.1`.
+Verify `result.json:wine` and the staged-artifact hashes before
 comparing runs. Do not substitute Heroic Wine 11.x, `*-DXMT`, Proton/Vulkan,
 or CrossOver as a baseline; the accepted-runtime matrix and the small-runtime
 sanity check are in [`test_wild.rules.md`](test_wild.rules.md).
 
 The run must be made from a built, ABI-matched staging set. For a fresh
-measurement, rebuild the canonical `build-x86_64-builtin`,
-`build-win32-x64-builtin`, and `build-win32-x86-builtin` directories, then let
-`run_experiment.py` stage them. Keep the macOS desktop unlocked. A stale or
+Hadron measurement, rebuild `build-arm64-builtin` and
+`build-win32-x86-builtin` and let `run_experiment.py` stage them. An explicit
+CX comparison uses `build-x86_64-builtin` plus both x64 and x86 PE builds.
+Keep the macOS desktop unlocked. A stale or
 partially staged PE/unix set invalidates the measurement even if the process
 starts.
 
@@ -68,9 +69,10 @@ DXMT9_EXPERIMENT_PROFILE=perf DXMT9_3DMARK06_LANE=hdr \
 ```
 
 The launcher appends `-nosplash -nosysteminfo -noscreens` to named lanes and
-emits `[3dmark-lane]`. The runner copies that resolved product, name, and
-source to `result.json:benchmark_lane`. A lane absent from that field is not a
-qualified named-lane result.
+emits `[3dmark-lane]`. Both named and custom arguments include one
+`-nojit` before the result path. Only argument delivery is checked. The runner
+copies the resolved product, name, and source to `result.json:benchmark_lane`.
+A named lane must appear in that field to qualify.
 
 3DMark06 per-test switches are a Professional Edition facility. An Advanced
 Edition installation may accept the arguments but remain at its GUI selection;
@@ -96,6 +98,14 @@ GUI-persisted selection. The path is focus-free and works with the window
 hidden behind macOS windows (`DXMT9_3DMARK06_AUTORUN_SETTLE_SEC` tunes the
 post-window-ready delay, default 3). Build the helper with
 `scripts/build_apps/build_tool-winctl.sh` if the exe is missing.
+
+The catalogue sets `DXMT9_CONFIG=d3d9.forceAspectRatio=16:10` for 06.
+Autorun checks the visible 1280×800 setting and records a confirmed start.
+With an explicit `C:\<basename>.3dr` it also waits for the score window and
+saves the result locally. An absent or mismatched selection, missing start
+or missing requested GUI save fails qualification even after an allowed
+timeout. The [twelve-scene suite](../../experiments/wine/README.md#prepare-or-run-the-twelve-scenes)
+also requires the expected scene and dimensions in the archive.
 
 CPU, feature, and batch lanes are diagnostic workloads. They do not establish
 graphics-scene promotion or GPU-performance claims.
@@ -160,8 +170,8 @@ failure; a discovered file that cannot be copied is a capture failure.
 3DMark05's `.3dr` result is the preferred observer-free score/FPS source for
 the standard 1024x768 convention. 3DMark06 Advanced Edition does not reliably
 produce observer-free per-test `.3dr` output through the command-line lane;
-use its displayed result or the renderer-side frame-sampling artifact and mark
-the selection limitation in the report.
+use the GUI save path for single-scene comparisons. If only a display or
+frame sample is available, identify that source and its selection limits.
 
 ## 3DMark05 probe wrapper
 

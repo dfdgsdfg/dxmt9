@@ -7,13 +7,122 @@ source "$script_dir/3dmark_lane_presets.sh"
 
 dxmt_resolve_3dmark_lane \
   06 "${DXMT9_3DMARK06_LANE:-gt1}" "${DXMT9_3DMARK06_ARGS:-}"
+dxmt_ensure_3dmark_nojit
 dxmt_3dmark06_auto_enter_pid=""
 dxmt_3dmark06_autorun_pid=""
+dxmt_3dmark06_gui_result_basename=""
 
 append_result_file_3dmark06() {
   if [[ -n "${DXMT9_3DMARK06_RESULT_FILE:-}" ]]; then
     dxmt_3dmark06_args+=("$DXMT9_3DMARK06_RESULT_FILE")
+    # GUI saving is limited to the runner's explicit C:\basename.3dr form.
+    # Keep other edition and manual result paths on their existing CLI path.
+    if [[ "${DXMT9_3DMARK06_AUTORUN:-0}" != "0" &&
+          "$DXMT9_3DMARK06_RESULT_FILE" =~ ^[Cc]:\\([A-Za-z0-9][A-Za-z0-9._-]*\.3dr)$ ]]; then
+      dxmt_3dmark06_gui_result_basename=${BASH_REMATCH[1]}
+      local reserved_stem=${dxmt_3dmark06_gui_result_basename%%.*}
+      if [[ "$reserved_stem" =~ ^([Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])$ ]]; then
+        echo "[3dmark06-result] status=skip stage=gui-save reason=reserved-filename file=$dxmt_3dmark06_gui_result_basename" >&2
+        dxmt_3dmark06_gui_result_basename=""
+      fi
+    fi
   fi
+}
+
+check_3dmark06_result_targets() {
+  local result_file=$dxmt_3dmark06_gui_result_basename
+  [[ -n "$result_file" ]] || return 0
+  local timeout_sec=${DXMT9_3DMARK06_SAVE_TIMEOUT_SEC:-900}
+  if [[ ! "$timeout_sec" =~ ^[0-9]+$ ]] || (( timeout_sec < 1 || timeout_sec > 7200 )); then
+    echo "[3dmark06-result] status=fail stage=preflight reason=invalid-timeout seconds=$timeout_sec" >&2
+    return 1
+  fi
+  local candidate
+  for candidate in \
+    "${DXMT9_EXPERIMENT_WORKDIR:-$workdir}/$result_file" \
+    "${DXMT9_EXPERIMENT_PREFIX:-}/drive_c/$result_file"; do
+    if [[ -e "$candidate" || -L "$candidate" ]]; then
+      echo "[3dmark06-result] status=fail stage=preflight reason=already-exists path=$candidate" >&2
+      return 1
+    fi
+  done
+}
+
+save_3dmark06_result() {
+  local wine_bin=$1
+  local winctl=$2
+  local result_file=$dxmt_3dmark06_gui_result_basename
+  [[ -n "$result_file" ]] || return 0
+
+  local target="$DXMT9_EXPERIMENT_PREFIX/drive_c/$result_file"
+  if [[ -e "$target" || -L "$target" || -e "$DXMT9_EXPERIMENT_WORKDIR/$result_file" || -L "$DXMT9_EXPERIMENT_WORKDIR/$result_file" ]]; then
+    echo "[3dmark06-result] status=fail stage=preflight reason=already-exists file=$result_file" >&2
+    return 1
+  fi
+
+  local timeout_sec=${DXMT9_3DMARK06_SAVE_TIMEOUT_SEC:-900}
+  if [[ ! "$timeout_sec" =~ ^[0-9]+$ ]] || (( timeout_sec < 1 || timeout_sec > 7200 )); then
+    echo "[3dmark06-result] status=fail stage=preflight reason=invalid-timeout seconds=$timeout_sec" >&2
+    return 1
+  fi
+  echo "[3dmark06-result] status=waiting stage=score file=$result_file timeout_sec=$timeout_sec"
+  if ! "$wine_bin" "$winctl" wait --window "3DMark Score" \
+    --timeout-ms "$((timeout_sec * 1000))" >/dev/null 2>&1; then
+    echo "[3dmark06-result] status=fail stage=score reason=score-window-timeout seconds=$timeout_sec" >&2
+    return 1
+  fi
+
+  if ! "$wine_bin" "$winctl" click --window "3DMark Score" --control-id 22 >/dev/null 2>&1; then
+    echo "[3dmark06-result] status=fail stage=open-save reason=save-button-missing" >&2
+    return 1
+  fi
+  if ! "$wine_bin" "$winctl" wait --window "Save As" --timeout-ms 15000 >/dev/null 2>&1; then
+    echo "[3dmark06-result] status=fail stage=save-dialog reason=dialog-timeout" >&2
+    return 1
+  fi
+  local save_dump=""
+  if ! save_dump=$("$wine_bin" "$winctl" dump --window "Save As" 2>&1); then
+    echo "[3dmark06-result] status=fail stage=save-dialog reason=dump-failed" >&2
+    return 1
+  fi
+  if ! printf '%s\n' "$save_dump" | grep -Eq 'class="Edit" id=1148 .*visible=1'; then
+    echo "[3dmark06-result] status=fail stage=save-dialog reason=filename-field-missing" >&2
+    return 1
+  fi
+
+  if [[ -e "$target" || -L "$target" ]]; then
+    echo "[3dmark06-result] status=fail stage=save-dialog reason=already-exists file=$result_file" >&2
+    return 1
+  fi
+  if [[ -e "$DXMT9_EXPERIMENT_WORKDIR/$result_file" || -L "$DXMT9_EXPERIMENT_WORKDIR/$result_file" ]]; then
+    echo "[3dmark06-result] status=fail stage=save-dialog reason=already-exists file=$result_file" >&2
+    return 1
+  fi
+  if ! "$wine_bin" "$winctl" settext --window "Save As" --control-id 1148 \
+    --text "C:\\$result_file" >/dev/null 2>&1; then
+    echo "[3dmark06-result] status=fail stage=filename reason=settext-failed" >&2
+    return 1
+  fi
+  # The Save button shares control id 1 with a nested list control. Post the
+  # dialog's command instead, matching the verified archived Advanced Edition path.
+  if ! "$wine_bin" "$winctl" command --window "Save As" --id 1 >/dev/null 2>&1; then
+    echo "[3dmark06-result] status=fail stage=save reason=save-command-failed" >&2
+    return 1
+  fi
+
+  local poll=0
+  while (( poll < 20 )); do
+    if [[ -s "$target" ]]; then
+      echo "[3dmark06-result] status=saved file=$result_file bytes=$(wc -c < "$target" | tr -d ' ')"
+      "$wine_bin" "$winctl" click --window "3DMark Score" --control-id 2 >/dev/null 2>&1 || true
+      "$wine_bin" "$winctl" close --window "3DMark06 - " >/dev/null 2>&1 || true
+      return 0
+    fi
+    sleep 0.5
+    poll=$((poll + 1))
+  done
+  echo "[3dmark06-result] status=fail stage=save reason=result-file-missing file=$result_file" >&2
+  return 1
 }
 
 focus_3dmark06() {
@@ -85,9 +194,10 @@ schedule_3dmark06_enter() {
 # the "3DMark06 - <edition>" main window (the UL-published legacy key
 # registers Advanced Edition; per-test CLI selectors stay Professional-only).
 schedule_3dmark06_autorun() {
-  local winctl="$exp_repo_root/experiments/apps/tool-winctl/tool-winctl-x64.exe"
+  local winctl
+  winctl=$(exp_winctl_binary)
   if [[ ! -f "$winctl" ]]; then
-    echo "[3dmark06-autorun] missing $winctl; build it with scripts/build_apps/build_tool-winctl.sh" >&2
+    echo "[3dmark06-autorun] status=fail stage=helper reason=missing path=$winctl; build it with scripts/build_apps/build_tool-winctl.sh" >&2
     return 0
   fi
   (
@@ -97,9 +207,43 @@ schedule_3dmark06_autorun() {
     export WINEPREFIX="$DXMT9_EXPERIMENT_PREFIX"
     echo "[3dmark06-autorun] waiting for main window"
     if ! "$wine_bin" "$winctl" wait --window "3DMark06 - " --timeout-ms 120000 >/dev/null 2>&1; then
-      echo "[3dmark06-autorun] main window did not appear; leaving GUI untouched" >&2
+      echo "[3dmark06-autorun] status=fail stage=main-window reason=timeout action=none" >&2
       exit 0
     fi
+    local window_dump=""
+    local observed="unavailable"
+    local main_visible=""
+    local attempt=0
+    while (( attempt < 4 )); do
+      attempt=$((attempt + 1))
+      local -a found_resolutions=()
+      if ! window_dump=$("$wine_bin" "$winctl" dump --window "3DMark06 - " 2>&1); then
+        echo "[3dmark06-resolution] source=visible-main-window requested=1280x800 observed=unavailable status=fail reason=dump-failed attempt=$attempt" >&2
+        exit 1
+      fi
+      main_visible=$(printf '%s\n' "$window_dump" | sed -nE '1s/.*visible=([01]).*/\1/p')
+      if [[ "$main_visible" != "1" ]]; then
+        echo "[3dmark06-resolution] source=visible-main-window requested=1280x800 observed=unavailable status=fail reason=main-window-not-visible attempt=$attempt" >&2
+        exit 1
+      fi
+      while IFS= read -r observed; do
+        [[ -n "$observed" ]] && found_resolutions+=("$observed")
+      done < <(printf '%s\n' "$window_dump" | sed -nE 's/.*class="Static".*visible=1.*text="([0-9]+)[[:space:]]+x[[:space:]]+([0-9]+)".*/\1x\2/p')
+      if (( ${#found_resolutions[@]} == 1 )); then
+        observed=${found_resolutions[0]}
+        break
+      elif (( ${#found_resolutions[@]} > 1 )); then
+        observed=ambiguous
+        break
+      fi
+      observed=unavailable
+      sleep 0.5
+    done
+    if [[ "$observed" != "1280x800" ]]; then
+      echo "[3dmark06-resolution] source=visible-main-window requested=1280x800 observed=$observed status=fail reason=resolution-mismatch-or-missing" >&2
+      exit 1
+    fi
+    echo "[3dmark06-resolution] source=visible-main-window requested=1280x800 observed=$observed status=pass"
     local tree_y=""
     case "$DXMT9_3DMARK_RESOLVED_LANE" in
       gt1) tree_y=21 ;;
@@ -112,7 +256,7 @@ schedule_3dmark06_autorun() {
       echo "[3dmark06-autorun] selecting only lane=$DXMT9_3DMARK_RESOLVED_LANE"
       "$wine_bin" "$winctl" click --window "3DMark06 - " --control-id 35 >/dev/null
       if ! "$wine_bin" "$winctl" wait --window "Select Tests" --timeout-ms 10000 >/dev/null 2>&1; then
-        echo "[3dmark06-autorun] Select Tests did not appear; leaving GUI untouched" >&2
+        echo "[3dmark06-autorun] status=fail stage=select-tests reason=timeout action=none" >&2
         exit 0
       fi
       "$wine_bin" "$winctl" click --window "Select Tests" --control-id 22 >/dev/null
@@ -132,14 +276,25 @@ schedule_3dmark06_autorun() {
         | sed 's/^/[3dmark06-autorun] /' || true
       sleep 3
       local head_line=""
-      head_line=$({ "$wine_bin" "$winctl" dump --window "3DMark06 - " 2>/dev/null || true; } | head -1)
-      if [[ -z "$head_line" || "$head_line" == *"enabled=0"* ]]; then
+      local state_dump=""
+      if state_dump=$("$wine_bin" "$winctl" dump --window "3DMark06 - " 2>&1); then
+        head_line=${state_dump%%$'\n'*}
+      elif [[ "$state_dump" == *"no top-level window matching"* ]]; then
+        head_line="window-gone"
+      else
+        echo "[3dmark06-autorun] status=fail stage=run-button reason=state-dump-failed detail=${state_dump//$'\n'/ }" >&2
+        exit 1
+      fi
+      if [[ "$head_line" == "window-gone" || "$head_line" == *"enabled=0"* ]]; then
         echo "[3dmark06-autorun] benchmark started (main window ${head_line:+disabled}${head_line:-gone})"
+        if [[ -n "$dxmt_3dmark06_gui_result_basename" ]]; then
+          save_3dmark06_result "$wine_bin" "$winctl" || exit 1
+        fi
         exit 0
       fi
       i=$((i + 1))
     done
-    echo "[3dmark06-autorun] gave up after $attempts click attempts" >&2
+    echo "[3dmark06-autorun] status=fail stage=run-button reason=attempts-exhausted attempts=$attempts" >&2
   ) &
   dxmt_3dmark06_autorun_pid=$!
 }
@@ -174,6 +329,9 @@ require_unlocked_session_3dmark06
 exp_stage_dxmt9
 
 export DXMT9_EXPERIMENT_WORKDIR="$workdir"
+if ! check_3dmark06_result_targets; then
+  exit 2
+fi
 
 trap cleanup_3dmark06 EXIT
 trap 'cleanup_3dmark06; exit 130' INT

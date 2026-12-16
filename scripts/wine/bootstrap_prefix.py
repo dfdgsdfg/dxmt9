@@ -3,7 +3,7 @@
 Spec: specs/experiments/runtime/{requirements,spec}.md §4 (prefix lifecycle,
 R-RT-4.x).
 
-Creates experiments/prefixs/<name>/ via `wineboot --init`, then symlinks
+Creates a persistent prefix via `wineboot --init`, then symlinks
 experiments/apps_3rd/<name>/ into dosdevices/<letter>: as a relative symlink.
 Counts `try_map_free_area mmap()` errors during wineboot (a known macOS-ASLR
 symptom) and returns a `degraded` flag so the harness can record it in
@@ -68,6 +68,15 @@ class BootstrapResult:
 # ---------------------------------------------------------------------------
 
 
+def prefix_for(name: str, wine: WineEntry) -> Path:
+    """Keep ARM64 Wine away from prefixes initialized by x86_64 Wine."""
+    if not name or name in (".", "..") or Path(name).name != name:
+        raise ValueError(f"invalid experiment prefix name: {name!r}")
+    if wine.host_arch == "arm64":
+        return PREFIXES_ROOT / wine.id / name
+    return PREFIXES_ROOT / name
+
+
 def bootstrap(
     *,
     name: str,
@@ -100,7 +109,7 @@ def bootstrap(
         )
     drive_letter = drive_letter.lower()
 
-    prefix_path = PREFIXES_ROOT / name
+    prefix_path = prefix_for(name, wine)
     apps_path = APPS_3RD_ROOT / name
 
     # Optionally wipe a stale prefix.
@@ -114,7 +123,7 @@ def bootstrap(
     # Run wineboot --init. Capture stdout+stderr for mmap error counting.
     # No timeout: wineboot legitimately takes 15-90 s.
     wine_bin = wine.wine_bin()
-    env = os.environ.copy()
+    env = wine.runtime_env(os.environ.copy())
     env["WINEPREFIX"] = str(prefix_path)
 
     cp = subprocess.run(
@@ -227,7 +236,7 @@ def _cli() -> int:
 
     degraded_note = " (DEGRADED)" if result.degraded else ""
     print(f"prefix: {result.prefix_path}")
-    print(f"junction: {result.drive_letter}: -> ../../apps_3rd/{args.name}")
+    print(f"junction: {result.drive_letter}: -> {APPS_3RD_ROOT / args.name}")
     print(f"mmap_errors: {result.mmap_errors}{degraded_note}")
 
     return 0

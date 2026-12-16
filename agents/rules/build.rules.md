@@ -51,14 +51,15 @@ staged directory — a stale `build-win32-x86-builtin` mismatched against
 
 ## Rule: PE and unix builds are an ABI lockstep pair
 
-Any bridge/schema change requires rebuilding both PE DLL build dirs and
-the unix provider together; the `DXMT9_WINEMETAL_CALL_ABI_HASH` handshake
-refuses mismatched pairs at load.
+For the native Hadron WoW64 benchmark lane, rebuild `build-arm64-builtin`
+and `build-win32-x86-builtin` together. For x86_64 Wine rebuild its Unix
+provider and both PE build directories after any bridge/schema change.
+The `DXMT9_WINEMETAL_CALL_ABI_HASH` handshake refuses mismatched pairs at load.
 
 ## Rule: a measurement must record which binaries it ran
 
-`result.json` carries a `staged_build` block (hash + size of the five artifacts
-Wine actually loads, plus the build dirs they came from), and
+`result.json` carries a `staged_build` block with hash, size and build paths for the
+three ARM64 WoW64 artifacts or the five x86_64 Wine artifacts. The runner
 `run_d3d9_conformance.py` writes a `.staged-build.json` sidecar. Do not remove
 them, and when a result looks surprising, read them first.
 
@@ -73,7 +74,7 @@ the artifact instead of requiring suspicion:
 **Two things follow.**
 
 **Build-config parity is a precondition for any A/B, not an assumption.**
-`run_3dmark05_perf_probe.sh --build-root` checks only that the five directories
+`run_3dmark05_perf_probe.sh --build-root` checks only that the selected directories
 *exist*. Diff `meson-info/intro-buildoptions.json` between the trees until every
 option matches, and prefer a file the change cannot touch (`winemetal_dxmt9.so` for a
 D3D9-only change) as a byte-identity check. Run a same-build A/A pair first — it

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Chunked Sikarugir-CX runner for the D3D9 conformance suites.
+"""Chunked Wine runner for the D3D9 conformance suites.
 
 Drives every conformance executable referenced by
-`tests/conformance/d3d9/MANIFEST.toml` under the Sikarugir-CX 24.0.7
-Wine runtime and captures per-test pass/fail/skip/timeout state into
+`tests/conformance/d3d9/MANIFEST.toml` under the selected manifest Wine
+runtime and captures per-test pass/fail/skip/timeout state into
 a single JSON snapshot.
 
 Two execution shapes:
@@ -70,6 +70,11 @@ from scripts.wine.resolve import (  # noqa: E402
     validate_wsi_spawn,
 )
 
+
+class WineRootMismatchError(ManifestError):
+    """The explicit Wine executable does not belong to the selected manifest id."""
+
+
 def publish_test_observations(archive: Path) -> dict:
     """Use the same immutable SQL/provenance contract as performance captures."""
     from scripts.tracing.tracing_store import publish_store
@@ -100,6 +105,7 @@ DEFAULT_ARCHIVE_ROOT = REPO_ROOT / "experiments/output"
 DEFAULT_MANIFEST = REPO_ROOT / "tests/conformance/d3d9/MANIFEST.toml"
 DEFAULT_WINE_MANIFEST = REPO_ROOT / "experiments/wine/manifest.toml"
 DEFAULT_WINEMETAL_SO = REPO_ROOT / "build-x86_64-builtin/src/winemetal/unix/winemetal_dxmt9.so"
+DEFAULT_ARM64_WINEMETAL_SO = REPO_ROOT / "build-arm64-builtin/src/winemetal/unix/winemetal_dxmt9.so"
 TEST_SOURCE = REPO_ROOT / "tests/conformance/d3d9/d3d9_conformance.c"
 
 # Executables that follow the same `RUN [N:name] ... PASS/FAIL/SKIP [name]`
@@ -146,12 +152,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST,
                    help=f"MANIFEST.toml describing all cases "
                         f"(default: {DEFAULT_MANIFEST.relative_to(REPO_ROOT)}).")
-    p.add_argument("--winemetal-so", type=Path,
-                   default=Path(os.environ.get("DXMT9_CONFORMANCE_WINEMETAL_SO",
-                                               str(DEFAULT_WINEMETAL_SO))),
+    p.add_argument("--winemetal-so", type=Path, default=None,
                    help="winemetal_dxmt9.so to stage next to the conformance exe "
-                        f"(default: {DEFAULT_WINEMETAL_SO.relative_to(REPO_ROOT)}, "
-                        "or DXMT9_CONFORMANCE_WINEMETAL_SO).")
+                        "(default: host-architecture builtin build, or "
+                        "DXMT9_CONFORMANCE_WINEMETAL_SO).")
     p.add_argument("--skip-aux", action="store_true",
                    help="Skip auxiliary executables; only run the main chunked exe.")
     p.add_argument("--aux-exe", action="append", default=[],
@@ -363,7 +367,7 @@ def run_aux_exe(args: argparse.Namespace, exe_path: Path,
 
 def stage_app_local_unixlib(args: argparse.Namespace) -> None:
     """Stage winemetal_dxmt9.so beside app-local winemetal_dxmt9.dll when available."""
-    src = args.winemetal_so
+    src = _provider_source(args)
     if not src.exists():
         return
     dst = args.exe.parent / "winemetal_dxmt9.so"
@@ -459,19 +463,29 @@ def stage_builtin_pe_dlls(args: argparse.Namespace) -> None:
     """Copy the built PE DLLs AND the unix provider into the Wine root.
 
     The unix side has the same trap as the PE side: Wine resolves winemetal_dxmt9.so
-    from $WINE_ROOT/lib/wine/x86_64-unix/, so the copy this runner used to place
+    from the host-architecture unix provider directory, so the copy this runner used to place
     next to the exe (and DXMT9_WINEMETAL_SO) is inert in the builtin lane. Until
     2026-08-02 nothing here wrote that file either, so conformance ran against
     whichever winemetal_dxmt9.so a 3DMark wild run last staged -- the PE half of this
-    bug was fixed first and left the unix half live.  The unix provider remains
-    x86_64-unix for both PE lanes under Sikarugir WoW64.
+    bug was fixed first and left the unix half live. The provider architecture
+    follows the host runtime independently of the PE guest architecture.
     """
     staged: dict[str, dict[str, object]] = {}
     d3d9_src, winemetal_src, pe_arch = canonical_pe_dlls(args)
-    wine_dll_dir = args.wine.parent.parent / "lib" / "wine" / (
+    wine_root = _wine_root(args)
+    unix_arch = _wine_unix_arch(args, wine_root)
+    if unix_arch == "aarch64-unix" and pe_arch == "x64":
+        sys.exit("arm64 Wine builtin staging supports the x86 guest lane only")
+    wine_dll_dir = wine_root / "lib" / "wine" / (
         "i386-windows" if pe_arch == "x86" else "x86_64-windows")
     if not wine_dll_dir.is_dir():
         sys.exit(f"wine dll dir not found: {wine_dll_dir}")
+    unix_dir = wine_root / "lib" / "wine" / unix_arch
+    if not unix_dir.is_dir():
+        sys.exit(f"wine unix dir not found: {unix_dir}")
+    so_src = _provider_source(args, unix_arch)
+    if not so_src.is_file():
+        sys.exit(f"cannot stage winemetal_dxmt9.so: missing {so_src}")
     sources = {"d3d9.dll": d3d9_src, "winemetal_dxmt9.dll": winemetal_src}
     for name in BUILTIN_PE_DLLS:
         src = sources[name]
@@ -486,12 +500,6 @@ def stage_builtin_pe_dlls(args: argparse.Namespace) -> None:
             "bytes": len(data),
         }
 
-    unix_dir = args.wine.parent.parent / "lib" / "wine" / "x86_64-unix"
-    if not unix_dir.is_dir():
-        sys.exit(f"wine unix dir not found: {unix_dir}")
-    so_src = args.winemetal_so
-    if not so_src.is_file():
-        sys.exit(f"cannot stage winemetal_dxmt9.so: missing {so_src}")
     # Same-directory temp + atomic rename, never an in-place overwrite. An
     # in-place cp over a Mach-O file inside the live Wine tree has reproduced
     # `SIGKILL (Code Signature Invalid)` even when codesign --verify passed
@@ -516,6 +524,54 @@ def stage_builtin_pe_dlls(args: argparse.Namespace) -> None:
     args.staged_wine_dll_dir = wine_dll_dir
     args.staged_pe_arch = pe_arch
     args.staged_build = staged
+    args.staged_build_metadata = {
+        "wine_root": str(wine_root),
+        "wine_id": (args.wine_entry.id
+                    if getattr(args, "wine_entry", None) else None),
+        "host_arch": (getattr(args.wine_entry, "host_arch", None)
+                      if getattr(args, "wine_entry", None) else unix_arch.removesuffix("-unix")),
+        "pe_arch": pe_arch,
+        "unix_provider_arch": unix_arch.removesuffix("-unix"),
+    }
+
+
+def _wine_root(args: argparse.Namespace) -> Path:
+    """Return the selected Wine root without following bin/wine symlinks."""
+    return args.wine.parent.parent.absolute()
+
+
+def _wine_unix_arch(args: argparse.Namespace, wine_root: Path) -> str:
+    """Select the Unix provider directory from host Wine architecture."""
+    entry = getattr(args, "wine_entry", None)
+    if entry is not None and getattr(entry, "host_arch", None) == "arm64":
+        return "aarch64-unix"
+    arm64_dir = wine_root / "lib/wine/aarch64-unix"
+    x64_dir = wine_root / "lib/wine/x86_64-unix"
+    if arm64_dir.is_dir() and not x64_dir.is_dir():
+        return "aarch64-unix"
+    return "x86_64-unix"
+
+
+def _provider_source(args: argparse.Namespace, unix_arch: str | None = None) -> Path:
+    """Choose the provider build matching the selected Wine host architecture."""
+    explicit = getattr(args, "winemetal_so", None)
+    if explicit is not None:
+        return explicit
+    override = os.environ.get("DXMT9_CONFORMANCE_WINEMETAL_SO")
+    if override:
+        return Path(override)
+    if unix_arch is None:
+        unix_arch = _wine_unix_arch(args, _wine_root(args))
+    return (DEFAULT_ARM64_WINEMETAL_SO if unix_arch == "aarch64-unix"
+            else DEFAULT_WINEMETAL_SO)
+
+
+def staged_build_record(args: argparse.Namespace) -> dict[str, object]:
+    """Return artifact hashes together with the runtime and arch provenance."""
+    return {
+        "artifacts": getattr(args, "staged_build", {}),
+        "runtime": getattr(args, "staged_build_metadata", {}),
+    }
 
 
 def resolve_wine_identity(args: argparse.Namespace) -> WineEntry:
@@ -537,15 +593,21 @@ def resolve_wine_identity(args: argparse.Namespace) -> WineEntry:
     if args.wine_id:
         for entry in entries:
             if entry.id == args.wine_id:
+                wine_root = _wine_root(args)
+                if entry.path.absolute() != wine_root:
+                    raise WineRootMismatchError(
+                        f"--wine root {wine_root} does not match "
+                        f"--wine-id={entry.id} root {entry.path.absolute()}"
+                    )
                 return entry
         raise ManifestError(
             f"--wine-id={args.wine_id!r} not found in {args.wine_manifest}"
         )
     # `--wine` points at <root>/bin/wine; the manifest keys on <root>.
-    root = args.wine.resolve().parent.parent
+    root = _wine_root(args)
     for entry in entries:
         try:
-            if entry.path.resolve() == root:
+            if entry.path.absolute() == root:
                 return entry
         except OSError:
             continue
@@ -568,6 +630,7 @@ def build_env(args: argparse.Namespace) -> dict[str, str]:
             wine_entry.metal_surface_protocol
         )
         env["DXMT9_WINE_MANIFEST_ID"] = wine_entry.id
+        env = wine_entry.runtime_env(env)
     # Wine requires an absolute WINEPREFIX; a relative path silently resolves
     # to the wrong/default prefix (without the staged dxmt9 trio), so the
     # conformance exe loads no dxmt9 and emits no verdicts -> false all-skip.
@@ -691,11 +754,19 @@ def main() -> int:
     args.wine_entry = None
     try:
         args.wine_entry = resolve_wine_identity(args)
-        validate_wsi_spawn(
-            args.wine_entry,
-            allow_unsupported_negative_test=(
-                args.allow_unsupported_wsi_negative_test),
-        )
+    except WineRootMismatchError as exc:
+        sys.exit(f"Wine identity: {exc}")
+    except ManifestError as exc:
+        if not args.allow_unsupported_wsi_negative_test:
+            sys.exit(f"WSI gate: {exc}")
+        print(f"[runner] WSI gate bypassed: {exc}", file=sys.stderr)
+    try:
+        if args.wine_entry is not None:
+            validate_wsi_spawn(
+                args.wine_entry,
+                allow_unsupported_negative_test=(
+                    args.allow_unsupported_wsi_negative_test),
+            )
     except ManifestError as exc:
         if not args.allow_unsupported_wsi_negative_test:
             sys.exit(f"WSI gate: {exc}")
@@ -706,8 +777,8 @@ def main() -> int:
               f"{args.wine_entry.metal_surface_protocol}",
               file=sys.stderr)
 
-    stage_app_local_unixlib(args)
     stage_builtin_pe_dlls(args)
+    stage_app_local_unixlib(args)
 
     names = discover_test_names()
     total = len(names)
@@ -902,7 +973,7 @@ def main() -> int:
     if staged:
         sidecar = args.output.with_suffix(args.output.suffix + ".staged-build.json")
         with sidecar.open("w") as f:
-            json.dump({"artifacts": staged}, f, indent=2, sort_keys=True)
+            json.dump(staged_build_record(args), f, indent=2, sort_keys=True)
             f.write("\n")
         print(f"[runner] staged build recorded -> {sidecar}", file=sys.stderr)
 
@@ -931,7 +1002,8 @@ def main() -> int:
                 f.write("\n")
             if staged:
                 with (archive / "staged-build.json").open("w") as f:
-                    json.dump({"artifacts": staged}, f, indent=2, sort_keys=True)
+                    json.dump(staged_build_record(args), f,
+                              indent=2, sort_keys=True)
                     f.write("\n")
             with (archive / "run.json").open("w") as f:
                 json.dump({

@@ -1,0 +1,81 @@
+"""Read launcher and renderer evidence for the four external benchmarks."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+
+TITLES = {
+    "app-d3d9-3dmark05": "3dmark05",
+    "app-d3d9-3dmark06": "3dmark06",
+    "app-d3d9-sfiv-benchmark": "sfiv",
+    "app-d3d9-stkcop-bench": "stkcop",
+}
+_PRESENT_SIZE = re.compile(r"\b(present_src|present_dst|present_source_size)=(\d+x\d+)\b")
+_LUA_TYPES = re.compile(r"\[stkcop\] profiler hook skipped, jit=(\w+), debug=(\w+)")
+
+
+def benchmark_conditions(
+    app: str, log: Path, env: dict[str, str], artifacts: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    title = TITLES.get(app)
+    if not title:
+        return None
+
+    # The launcher records argv. Only X-Ray can also report its Lua state.
+    arguments = []
+    lua = []
+    sizes: dict[str, list[str]] = {}
+    autorun = title == "3dmark06" and env.get("DXMT9_3DMARK06_AUTORUN", "0") != "0"
+    resolution_checked = started = saved = False
+    sync = set()
+    requested = (artifacts or {}).get("requested", {}).get("value", "")
+    gui_target = re.fullmatch(r"[Cc]:\\([A-Za-z0-9][A-Za-z0-9._-]*\.3dr)", requested)
+    with log.open(errors="replace") as stream:
+        for line in stream:
+            if line.startswith((f"[{title}] args=", f"[{title}-direct] args=")):
+                arguments.append(line.partition("args=")[2].split())
+            if "present_src=" in line or "present_dst=" in line or "present_source_size=" in line:
+                for key, value in _PRESENT_SIZE.findall(line):
+                    if value != "0x0" and value not in sizes.setdefault(key, []):
+                        sizes[key].append(value)
+            if "sync: up and running" in line:
+                sync.update(re.findall(r"\b([me]sync): up and running", line))
+            if title == "stkcop":
+                lua.extend(_LUA_TYPES.findall(line))
+            if autorun:
+                resolution_checked |= line.startswith(
+                    "[3dmark06-resolution] source=visible-main-window requested=1280x800 "
+                    "observed=1280x800 status=pass"
+                )
+                started |= line.startswith("[3dmark06-autorun] benchmark started")
+                if gui_target:
+                    saved |= line.startswith(f"[3dmark06-result] status=saved file={gui_target[1]} bytes=")
+
+    errors = []
+    nojit = len(arguments) == 1 and arguments[0].count("-nojit") == 1
+    conditions = {
+        "nojit_arg": nojit, "present_sizes": sizes, "sync_observed": sorted(sync),
+        "errors": errors,
+    }
+    if not nojit:
+        errors.append("expected one launch with exactly one -nojit argument")
+    if title == "stkcop":
+        conditions["lua_hooks"] = [{"jit": jit, "debug": debug} for jit, debug in lua]
+        if not lua or any(jit != "nil" for jit, _ in lua):
+            errors.append("CoP did not consistently report jit=nil")
+    if autorun:
+        conditions.update(resolution_checked=resolution_checked, started=started)
+        if not resolution_checked or not started:
+            errors.append("3DMark06 autorun did not confirm 1280x800 and start")
+        if gui_target:
+            conditions["gui_saved"] = saved
+            if not saved or artifacts.get("missing_requested", True):
+                errors.append("3DMark06 did not save and capture the requested .3dr")
+    if autorun or title == "sfiv":
+        for key, seen in sizes.items():
+            if "1280x800" not in seen:
+                errors.append(f"{key} never reached 1280x800")
+    return conditions

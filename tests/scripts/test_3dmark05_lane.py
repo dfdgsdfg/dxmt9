@@ -34,8 +34,14 @@ class ThreeDMark05LaneTests(unittest.TestCase):
             exe.parent.mkdir(parents=True)
             wine_bin.parent.mkdir(parents=True)
             exe.write_bytes(b"")
+            if overrides.get("DXMT9_TEST_ARM_WINE") == "1":
+                exe.unlink()
+                (wine_root / "lib/wine/aarch64-unix").mkdir(parents=True)
+            if overrides.get("DXMT9_TEST_X86_WINE") == "1":
+                (wine_root / "lib/wine/x86_64-unix").mkdir(parents=True)
             wine_bin.write_text(
                 "#!/bin/sh\nprintf 'fake-wine'\n"
+                "printf ' [provider=%s] [loader=%s] [dyld=%s]' \"$DXMT9_WINEMETAL_SO\" \"$WINELOADER\" \"$DYLD_LIBRARY_PATH\"\n"
                 "for arg in \"$@\"; do printf ' <%s>' \"$arg\"; done\n"
                 "printf '\\n'\n"
             )
@@ -77,7 +83,7 @@ class ThreeDMark05LaneTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("[3dmark-lane] product=05 lane=gt1 source=preset", result.stdout)
         self.assertIn(
-            "<-gt1> <-nosplash> <-nosysteminfo> <-noscreens>", result.stdout
+            "<-gt1> <-nosplash> <-nosysteminfo> <-noscreens> <-nojit>", result.stdout
         )
 
     def test_named_presets_cover_every_supported_lane_class(self) -> None:
@@ -112,8 +118,32 @@ class ThreeDMark05LaneTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("[3dmark-lane] product=05 lane=custom source=args", result.stdout)
-        self.assertIn("<-cpu1> <-nosplash>", result.stdout)
+        self.assertIn("<-cpu1> <-nosplash> <-nojit>", result.stdout)
         self.assertNotIn("<-nosysteminfo>", result.stdout)
+
+    def test_nojit_is_unique_and_precedes_the_result_file(self) -> None:
+        result = self.run_direct(
+            DXMT9_3DMARK05_ARGS="-nojit -gt2 -nojit old.3dr",
+            DXMT9_3DMARK05_RESULT_FILE="current.3dr",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args_line = next(line for line in result.stdout.splitlines() if line.startswith("[3dmark05-direct] args="))
+        self.assertEqual(args_line.count("-nojit"), 1, args_line)
+        self.assertLess(args_line.index("-nojit"), args_line.index("current.3dr"))
+        self.assertTrue(args_line.endswith("current.3dr"), args_line)
+
+    def test_direct_dry_run_logs_nojit_and_result_order(self) -> None:
+        result = self.run_direct(
+            DXMT9_EXPERIMENT_NAME="",
+            DXMT9_3DMARK05_DIRECT_DRY_RUN="1",
+            DXMT9_3DMARK05_RESULT_FILE="current.3dr",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args_line = next(line for line in result.stdout.splitlines() if line.startswith("[3dmark05-dry-run] args="))
+        self.assertEqual(args_line.count("-nojit"), 1, args_line)
+        self.assertLess(args_line.index("-nojit"), args_line.index("current.3dr"))
 
     def test_invalid_named_preset_fails_before_launch(self) -> None:
         result = self.run_direct(DXMT9_3DMARK05_LANE="hdr1")
@@ -121,6 +151,49 @@ class ThreeDMark05LaneTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown 3DMark05 lane 'hdr1'", result.stderr)
         self.assertNotIn("fake-wine", result.stdout)
+
+    def test_arm64_prefix_without_legacy_install_uses_shared_payload_path(self) -> None:
+        result = self.run_direct(
+            DXMT9_TEST_ARM_WINE="1",
+            DXMT9_EXPERIMENT_BINARY="",
+            DXMT9_3DMARK05_PREFIX="",
+            DXMT9_EXPERIMENT_PREFIX="",
+        )
+
+        shared_binary = f"{REPO_ROOT}/experiments/apps_3rd/app-d3d9-3dmark05/3DMark05.exe"
+        if result.returncode == 0:
+            self.assertIn(f"<{shared_binary}>", result.stdout)
+        else:
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(f"missing 3DMark05 executable: {shared_binary}", result.stderr)
+
+    def test_direct_selects_arm64_provider_and_loader_from_wine_root(self) -> None:
+        result = self.run_direct(
+            DXMT9_TEST_ARM_WINE="1",
+            DXMT9_EXPERIMENT_WINE_HOST_ARCH="",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"[provider={REPO_ROOT}/build-arm64-builtin/src/winemetal/unix/winemetal_dxmt9.so]",
+            result.stdout,
+        )
+        self.assertIn("[loader=", result.stdout)
+        self.assertIn("/lib/wine/aarch64-unix provider=", result.stdout)
+
+    def test_direct_selects_x86_64_provider_and_preserves_explicit_loader(self) -> None:
+        result = self.run_direct(
+            DXMT9_TEST_X86_WINE="1",
+            WINELOADER="/custom/cx/wine-loader",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"[provider={REPO_ROOT}/build-x86_64-builtin/src/winemetal/unix/winemetal_dxmt9.so]",
+            result.stdout,
+        )
+        self.assertIn("[loader=/custom/cx/wine-loader]", result.stdout)
+        self.assertIn("/lib/wine/x86_64-unix provider=", result.stdout)
 
     def test_result_identity_parser(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

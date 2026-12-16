@@ -10,6 +10,7 @@ referenced bin/wine exists and is executable.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tomllib
 from dataclasses import dataclass
@@ -31,14 +32,39 @@ class WineEntry:
     metal_surface_protocol: str
     version: str | None = None
     notes: str | None = None
+    # Wine's Mach-O host, independent of the Windows executable and uname.
+    host_arch: str = "x86_64"
+
+    @property
+    def unix_dir(self) -> Path:
+        arch = "aarch64" if self.host_arch == "arm64" else "x86_64"
+        return self.path / "lib" / "wine" / f"{arch}-unix"
+
+    def runtime_env(self, base: dict[str, str]) -> dict[str, str]:
+        """Bind ARM64 Wine and its WoW64 translator to the selected distribution."""
+        env = base.copy()
+        if self.host_arch == "arm64":
+            env.update(
+                WINELOADER=str(self.wine_bin()),
+                WINESERVER=str(self.path / "bin/wineserver"),
+                WINEARCH="win64",
+                DYLD_LIBRARY_PATH=str(self.unix_dir),
+                DYLD_FALLBACK_LIBRARY_PATH=str(self.path / "ext/lib"),
+            )
+            env.setdefault("WINEESYNC", "0")
+            env.setdefault("WINEMSYNC", "0")
+            env.setdefault("FEX_DISKCACHE", "1")
+            env.setdefault("FEX_DISKCACHEMAXFILESIZE", "4294967296")
+            env.setdefault("WINEDLLOVERRIDES", "mscoree,mshtml,winemenubuilder.exe=")
+        return env
 
     def wine_bin(self) -> Path:
         for rel in ("bin/wine", "bin/wine64"):
             candidate = self.path / rel
-            if candidate.exists():
+            if candidate.is_file() and os.access(candidate, os.X_OK):
                 return candidate
         raise ManifestError(
-            f"wine entry id={self.id}: no bin/wine or bin/wine64 under {self.path}"
+            f"wine entry id={self.id}: no executable bin/wine or bin/wine64 under {self.path}"
         )
 
 
@@ -101,6 +127,11 @@ def load_manifest(path: Path) -> list[WineEntry]:
                     f"wine[{idx}]: required field '{field}' missing"
                 )
         wid = raw["id"]
+        if not isinstance(wid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", wid):
+            raise ManifestError(f"wine[{idx}]: invalid runtime id {wid!r}")
+        host_arch = raw.get("host_arch", "x86_64")
+        if host_arch not in ("x86_64", "arm64"):
+            raise ManifestError(f"wine[{idx}]: invalid host_arch {host_arch!r}")
         if wid in seen:
             raise ManifestError(
                 f"wine[{idx}]: duplicate id '{wid}' (also at index {seen[wid]})"
@@ -124,6 +155,7 @@ def load_manifest(path: Path) -> list[WineEntry]:
                 metal_surface_protocol=protocol,
                 version=raw.get("version"),
                 notes=raw.get("notes"),
+                host_arch=host_arch,
             )
         )
     return entries

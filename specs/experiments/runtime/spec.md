@@ -27,13 +27,9 @@ experiments/
 │   ├── sfiv/              #          (one subdir per [[app]].name in CATALOGUE)
 │   └── app-d3d9-3dmark05/
 ├── prefixs/               # NEW   — gitignored, per-experiment Wine prefixes
-│   ├── sfiv/
-│   │   ├── drive_c/
-│   │   ├── dosdevices/
-│   │   │   ├── c: -> ../drive_c
-│   │   │   └── d: -> ../../apps_3rd/sfiv      ← junction to install
-│   │   └── system.reg
-│   └── app-d3d9-3dmark05/
+│   ├── sfiv/               #          x86_64 Wine prefix
+│   └── hadron-0.4.1/       #          ARM64 Wine host namespace
+│       └── app-d3d9-3dmark05/
 ├── wine/                  # NEW   — manifest committed; wine bundles gitignored
 │   ├── manifest.toml      #          committed (Wine root catalogue)
 │   ├── README.md          #          committed (workflow doc)
@@ -70,36 +66,28 @@ Variant taxonomy:
 
 | `variant` | Meaning | Used as default? |
 |---|---|---|
-| `vanilla` | Pristine upstream Wine (Heroic vanilla, brew wine-stable, GPTK base) | yes — preferred for `wine_id` |
+| `vanilla` | Pristine upstream Wine (Heroic vanilla, brew wine-stable, GPTK base) | Only when the selected runtime has a qualified surface protocol |
 | `dxmt` | Patched for DXMT D3D11 (carries macdriver / wow64 patches) | no — exception only |
 | `vk` | Vulkan-substituted d3d9 (Proton-style) | no — different surface area |
 | `kegworks` | Wineskin / Sikarugir bundle | no — different lifecycle |
-| `patched` | CrossOver and other forks | no — non-baseline |
+| `patched` | CrossOver, Hadron, and other forks | Hadron 0.4.1 for x86 external benchmarks |
+
+`host_arch` identifies the Wine process architecture independently of the guest. It defaults to
+`x86_64` for compatibility with existing entries. The Hadron 0.4.1 manifest
+entry pins `source = "hadron"`, `host_arch = "arm64"`, ID
+`hadron-0.4.1`, root `experiments/wine/hadron-0.4.1/dist`, and protocol
+`legacy-macdrv-symbols:hadron-0.4.1`. The ARM64 host uses FEX for x86 PE
+benchmarks. This path rejects x64 PE guests.
 
 Path resolution at load time:
 - `$HOME` → user home dir
 - `$REPO_ROOT` → repo top-level (computed from script location)
 - Anything else is treated as an absolute path; relative paths are rejected.
 
-Validation pass at harness startup:
-
-```dot
-digraph manifest_load {
-  load[shape=box, label="parse manifest.toml"];
-  expand[shape=box, label="expand $HOME / $REPO_ROOT"];
-  exists[shape=diamond, label="<path>/bin/wine\nexecutable?"];
-  drop[shape=box, label="drop entry; warn"];
-  keep[shape=box, label="keep; index by id"];
-  dup[shape=diamond, label="duplicate id?"];
-  err[shape=box, label="hard error"];
-
-  load -> expand -> exists;
-  exists -> keep [label=yes];
-  exists -> drop [label=no];
-  keep -> dup;
-  dup -> err [label=yes];
-}
-```
+The resolver checks required fields, unique runtime IDs, valid host
+architectures and exact legacy protocol suffixes when reading the manifest.
+It looks for the loader in the selected root. Other registered roots may
+be absent on this machine.
 
 ---
 
@@ -114,63 +102,45 @@ Wild experiments gain four optional fields on top of the existing schema:
 | `wine_id` | (required when `requires_wine = true`) | Manifest ID for the default Wine root. |
 | `wine_alternatives` | `[]` | Manifest IDs explicitly accepted for A/B runs without warning. |
 | `install_drive_letter` | `"d"` | Drive letter the prefix surfaces `apps_3rd/<name>/` under. |
-| `binary` | (existing) | Reinterpreted for wild apps as `D:/<path>` (a `<drive_letter>:` prefix). |
+| `binary` | (existing) | Wild apps may use a `<drive_letter>:` path through the prefix junction or a repo-relative POSIX path under `experiments/apps_3rd/<name>/`. |
 
 Existing non-wild apps (project-authored fixtures with
 `requires_wine = true` but binaries inside the repo) remain unchanged: no
 `wine_id` is added, the harness keeps the legacy injection path.
 
+ARM64 prefixes use `experiments/prefixs/<wine-id>/<app-name>/`, while the
+x86_64 fallback remains `experiments/prefixs/<app-name>/`. This prevents a
+prefix initialized by native ARM64 Wine/FEX from being reused by an x86_64
+Wine host. The benchmark payload remains in
+`experiments/apps_3rd/<app-name>/`, outside either prefix.
+
 ---
 
 ## 4. Prefix ↔ Install Junction
 
-The model: prefix and install are decoupled storage but joined at runtime
-via a `dosdevices/` symlink.
+The bootstrap computes the profile with `prefix_for(name, wine)`. It creates
+the directory, runs `wineboot --init` with the selected runtime, records
+mmap diagnostics and links the configured drive using a relative path from
+`dosdevices/`. For example, the 3DMark05 layout is
 
-```
-filesystem layout                       wine view (under WINEPREFIX=prefixs/sfiv)
-─────────────────                       ───────────────────────────────────────
-experiments/                            C:\
-├── prefixs/sfiv/                          (Wine system, fonts, registry)
-│   ├── drive_c/                        D:\
-│   └── dosdevices/                        StreetFighterIV_Benchmark.exe   ← real file
-│       ├── c:  → ../drive_c                d3d9.dll                       ← dxmt9 staged
-│       └── d:  → ../../apps_3rd/sfiv      (the rest of the install)
-└── apps_3rd/sfiv/         ←──────── physical install lives here
-    ├── StreetFighterIV_Benchmark.exe
-    ├── d3d9.dll
-    └── ...
+```text
+experiments/
+├── apps_3rd/app-d3d9-3dmark05/3DMark05.exe
+└── prefixs/hadron-0.4.1/app-d3d9-3dmark05/
+    ├── drive_c/
+    └── dosdevices/
+        ├── c: → ../drive_c
+        └── d: → ../../../../apps_3rd/app-d3d9-3dmark05
 ```
 
-The game launches as `D:\StreetFighterIV_Benchmark.exe`. Registry entries
-the installer writes (e.g. `HKCU\Software\Capcom\...\InstallDir = "D:\..."`)
-remain valid because the drive letter is stable and the symlink target is
-stable.
+`--rebuild-prefix` recreates the selected Wine profile, including the registry.
+It leaves `apps_3rd/<name>/` untouched.
 
-Bootstrap sequence:
-
-```dot
-digraph prefix_bootstrap {
-  start[shape=box, label="harness: bootstrap_prefix(name, wine_id)"];
-  resolve[shape=box, label="resolve wine_id → path via manifest"];
-  mkdir[shape=box, label="mkdir experiments/prefixs/<name>"];
-  wineboot[shape=box, label="WINEPREFIX=… <wine>/bin/wine wineboot --init"];
-  mmap[shape=diamond, label="any try_map_free_area\nmmap errors?"];
-  flag_degraded[shape=box, label="set degraded=true\nrecord count"];
-  ensure_apps[shape=box, label="mkdir experiments/apps_3rd/<name>\n(if missing)"];
-  symlink[shape=box, label="ln -s ../../apps_3rd/<name>\n   experiments/prefixs/<name>/dosdevices/<letter>:"];
-  done[shape=doublecircle];
-
-  start -> resolve -> mkdir -> wineboot -> mmap;
-  mmap -> flag_degraded [label=yes];
-  mmap -> ensure_apps [label=no];
-  flag_degraded -> ensure_apps;
-  ensure_apps -> symlink -> done;
-}
-```
-
-`--rebuild-prefix` flow: `rm -rf prefixs/<name>/`, then re-run the
-bootstrap. `apps_3rd/<name>/` untouched.
+The bootstrap creates the configured drive junction. On macOS Wine,
+`wineboot` can rewrite drive links during startup, so the current external
+benchmark catalogue also permits the launcher to pass the POSIX executable
+path under `experiments/apps_3rd/` directly. The install payload is never
+copied into the per-runtime prefix.
 
 ---
 
@@ -180,18 +150,18 @@ Run sequence for a wild experiment:
 
 ```dot
 digraph wild_run {
-  cli[shape=box, label="user: run_<name>_experiment.sh\n[--wine-id X | --rebuild-prefix]"];
+  cli[shape=box, label="run_experiment.py run <name>\n[--wine-id X | --rebuild-prefix]"];
   resolve[shape=box, label="resolve wine_id\n(CLI > env > CATALOGUE)"];
   validate[shape=diamond, label="manifest entry valid?"];
   err[shape=box, label="hard error;\n  precise diagnostic"];
-  warn[shape=diamond, label="variant != vanilla\nand id not in alternatives?"];
-  emit_warn[shape=box, label="emit one-line warning;\n  proceed unless --strict-vanilla"];
+  warn[shape=diamond, label="variant != vanilla\nand id outside default and alternatives?"];
+  emit_warn[shape=box, label="warn unless --allow-non-vanilla"];
   prefix[shape=diamond, label="prefix exists?"];
   bootstrap[shape=box, label="bootstrap_prefix\n(see §4)"];
   install_check[shape=diamond, label="apps_3rd/<name>/<binary>\nexists?"];
   install_err[shape=box, label="error: 'install game into\n   experiments/apps_3rd/<name>/'"];
-  stage[shape=box, label="stage dxmt9 d3d9.dll\n+ winemetal into prefix"];
-  run[shape=box, label="WINEPREFIX=… wine D:\\<binary>"];
+  stage[shape=box, label="stage PE + Unix files for this host"];
+  run[shape=box, label="start catalogue launcher"];
   result[shape=box, label="record result.json:\n  wine, prefix_bootstrap, …"];
 
   cli -> resolve -> validate;
@@ -214,10 +184,13 @@ digraph wild_run {
 ```json
 {
   "wine": {
-    "id": "heroic-11.7",
-    "source": "heroic",
-    "variant": "vanilla",
-    "path": "/Users/.../Wine-11.7/.../wine"
+    "id": "hadron-0.4.1",
+    "source": "hadron",
+    "variant": "patched",
+    "host_arch": "arm64",
+    "guest_arch": "x86",
+    "metal_surface_protocol": "legacy-macdrv-symbols:hadron-0.4.1",
+    "path": "/repo/experiments/wine/hadron-0.4.1/dist"
   },
   "prefix_bootstrap": {
     "ran": false,
@@ -232,7 +205,7 @@ digraph wild_run {
 ## 6. Wine Root Resolution
 
 Resolution algorithm (R-RT-6.1) implemented in
-`scripts/wine/resolve.py` (new):
+`scripts/wine/resolve.py::resolve_wine_id`:
 
 ```python
 def resolve_wine_id(catalogue_app, cli_arg, env_var, manifest):
@@ -255,9 +228,60 @@ def resolve_wine_id(catalogue_app, cli_arg, env_var, manifest):
     )
 ```
 
-This is the single source of truth — every wrapper script and every
-launcher pipes through it. No script directly invokes a bare `wine` binary
-on `$PATH`.
+Manifest-managed wild experiments use this resolver as their source of truth.
+Legacy fixture runs without a manifest entry keep the explicit Wine-root and
+Heroic auto-detection fallback described by R-RT-6.1.
+
+### Host Architecture, Staging, and Environment
+
+`host_arch` is optional in a manifest entry and defaults to `x86_64` so older
+Sikarugir CX and legacy entries keep their existing behavior. The Hadron entry
+uses `host_arch = "arm64"`. For that host, the experiment runner selects the
+ARM64 Unix build and x86 PE build, validates that the benchmark PE is x86,
+and rejects x64 before Wine starts. It does not stage the x64 PE pair.
+
+| Wine host | PE guest | dxmt9 artifacts staged under the Wine root |
+|---|---|---|
+| x86_64 | x64 and x86 | x86_64 `d3d9.dll`, x86_64 `winemetal_dxmt9.dll`, x86_64 Unix `winemetal_dxmt9.so`, plus the i386 PE pair. |
+| ARM64 Hadron | x86 only | ARM64 Unix `winemetal_dxmt9.so` plus the i386 PE pair. |
+
+These counts cover the `dxmt9` artifacts resolved from Wine's runtime tree.
+The ARM64 installer also stages the x86 `libc++.dll` and `libunwind.dll`
+dependencies into the prefix's `syswow64/`. The three-file Wine-root set excludes those dependencies.
+
+The ARM64 environment binds `WINELOADER`, `WINESERVER`, `WINEARCH=win64`,
+and `DYLD_LIBRARY_PATH` / `DYLD_FALLBACK_LIBRARY_PATH` to the selected
+Hadron root. Defaults for `WINEESYNC`, `WINEMSYNC`, `FEX_DISKCACHE`,
+`FEX_DISKCACHEMAXFILESIZE`, and `WINEDLLOVERRIDES` preserve caller-supplied
+values. Experiment-specific `wine_dll_overrides`, `DXMT9_EXPERIMENT_WINE_DLLOVERRIDES`,
+and `DXMT9_CONFORMANCE_DLLOVERRIDES` remain override points for the experiment
+and conformance runners. Explicit build and prefix arguments remain available.
+
+If a caller uses a direct unregistered Wine path, the conformance runner
+selects `aarch64-unix` only when that directory exists and `x86_64-unix` does
+not. Otherwise the existing x86_64 fallback remains. Manifest `--wine-id`
+selection must identify the same lexical root as `--wine`. A mismatch fails
+before staging.
+
+### External benchmark qualification
+
+The [single-pass suite](../../../scripts/run_suites/run_d3d9_benchmarks.py)
+delegates every scene to the catalogue runner. Planning and input checks
+do not launch Wine. Each benchmark logs one `-nojit` process argument.
+This option has a verified Lua effect only when the CoP hook actually
+reports `jit=nil`. FEX still translates x86 instructions.
+
+The runner publishes `benchmark_conditions` with argument delivery,
+renderer dimensions and observed sync messages. CoP also records the Lua
+global types. 3DMark06 autorun requires a visible 1280×800 selection and
+a confirmed start. An explicit GUI result request must produce a newly
+captured archive. A permitted timeout never overrides those checks.
+
+The suite qualifies each 3DMark scene against its own `Result.xml`,
+checks CoP's reloaded scene command and official result, and keeps SFIV
+renderer intervals separate from the game score. Both SFIV and 3DMark06
+require 1280×800 renderer evidence. An x86 display-mode or command-stream
+probe alone does not establish benchmark completion.
 
 ---
 

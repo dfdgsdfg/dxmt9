@@ -8,7 +8,7 @@ runtime, not the dxmt9 build itself.
 > layout are defined in `specs/experiments/runtime/{requirements,spec}.md`.
 > This rule covers operational guidance only.
 
-## Rule: Default to the Sikarugir-Engines Wine runtime
+## Select a Wine runtime with a qualified window bridge
 
 **All wild-experiment runners MUST default to a Wine root whose
 `winemac.so` re-exposes `_macdrv_functions`** so dxmt9 can attach a
@@ -19,7 +19,8 @@ compatibility matrix.
 
 | Runtime | Use as default? | Why |
 |---------|-----------------|-----|
-| **`sikarugir-cx-24.0.7`** (Sikarugir-App/Engines pre-built) | **Yes** | Installed in one command via `scripts/run_python.sh scripts/wine/install_wine.py --engine sikarugir-cx-24.0.7 --target-id sikarugir-cx-24.0.7 --register-in-manifest`. Pre-built `winemac.so` exposes `_macdrv_functions`; wow64 is compatible with dxmt9's `MemoryWineImageInfo` lookup. Verified SFIV end-to-end 2026-05-11 (status pass, 76 s benchmark). |
+| **`hadron-0.4.1`** | **3DMark05, 3DMark06, SFIV, CoP** | [Pinned ARM64 release](../../experiments/wine/README.md#arm64-hadron-for-the-external-benchmarks) with FEX for x86 WoW64 and an exported `_macdrv_functions`. The x86 display-mode and command-stream checks passed. |
+| **`sikarugir-cx-24.0.7`** (Sikarugir-App/Engines pre-built) | x86_64 alternative | Installed in one command via `scripts/run_python.sh scripts/wine/install_wine.py --engine sikarugir-cx-24.0.7 --target-id sikarugir-cx-24.0.7 --register-in-manifest`. Pre-built `winemac.so` exposes `_macdrv_functions`; wow64 is compatible with dxmt9's `MemoryWineImageInfo` lookup. Verified SFIV end-to-end 2026-05-11 (status pass, 76 s benchmark). |
 | Self-built Wine with `wine/patches/winemac-expose-symbols-<ver>.patch` | Yes (alternative) | The reproducible-from-source path; see `specs/winemetal/requirements.md` R-WMB-10.B. |
 | **`3shain-v9.9`** (3Shain/wine fork `v9.9-mingw` — the upstream-DXMT author's Wine) | Yes (alternative) | `winemac.so` exports `_macdrv_functions` with the exact table layout dxmt9 mirrors; triangle x64+x86/wow64 and SFIV verified end-to-end 2026-08-26 reusing the sikarugir-linked `winemetal_dxmt9.so` unmodified. **Caveat:** no bundled Wine Mono/Gecko — bootstrap a fresh/updated prefix once with `WINEDLLOVERRIDES="mscoree=;mshtml="` or a headless run hangs forever on the mono-install dialog. See `specs/winemetal/requirements.md` R-WMB-6.2. |
 | `Wine-11.x` / `Wine-11.x-DXMT` (Heroic / Gcenx redistributed) | **No** | `winemac.so` is stripped (md5-identical between vanilla and `-DXMT`). The `-DXMT` suffix bundles pre-built dxmt D3D11 DLLs only and does **not** patch `winemac.so`. Runtime probe rejects them. |
@@ -84,65 +85,41 @@ process-group kill).
 
 ## How to Apply
 
-In `experiments/CATALOGUE.toml` the per-app default is the manifest id, not a path:
-
-```toml
-# In CATALOGUE [[app]] for a wild experiment:
-wine_id = "heroic-11.7"
-```
-
-On the command line, `--wine-id` overrides the CATALOGUE default:
+The four external benchmarks default to `wine_id = "hadron-0.4.1"`.
+Use the [twelve-scene suite](../../experiments/wine/README.md#prepare-or-run-the-twelve-scenes)
+to check the installed files or to drive one pass through the same runner.
+A single-experiment override selects a different manifest entry, for example
 
 ```sh
-scripts/run_python.sh scripts/run_apps/run_experiment.py run <app-id> --wine-id heroic-11.7
+scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-3dmark05 --wine-id sikarugir-cx-24.0.7
 ```
 
-What to avoid — never hardcode a Wine path or default to a non-vanilla variant. Both bypass the manifest:
-
-```sh
-wine_root_default=".../Wine-11.7-DXMT/.../wine"   # bypasses the manifest.
-```
-
-Always allow `--wine-root <path>` to override the default so a
-maintainer can A/B-test against a patched runtime when intentional.
-
-When choosing a host for a perf A/B run, ensure both `vanilla` and
-`dxmt9` lanes share the **same** Wine root unless the comparison
-explicitly is "vanilla-Wine builtin d3d9 vs. staged dxmt9" — in which
-case both must still be unpatched Wine builds.
+The runner resolves `--wine-id`, then `DXMT9_EXPERIMENT_WINE_ID`, then the
+catalogue ID. Use `--wine-manifest` for a separate qualified installation.
+The Wine host, PE machine, prefix, provider and recorded hashes must agree.
+Keep ARM64 prefixes under `experiments/prefixs/<wine-id>/<app-name>/`.
+For a backend comparison, keep the same runtime version and host architecture
+on both sides. Report any difference explicitly.
 
 ## Documented Exceptions
 
-**There are currently none.** Every catalogue app runs on a Wine root
-accepted by the table above. The one entry that had a standing exception —
-a commercial title that needed a `-DXMT` build because vanilla Wine tripped
-its `d3dx10_43` path — was removed from `experiments/CATALOGUE.toml` on
-2026-07-29 along with the exception itself; it was never re-run after the
-manifest landed, so the exception had no live evidence behind it.
-
-If you find an app that genuinely requires a patched Wine build, add a
-table here (App / Required runtime / Reason) with the failure mode and a
-link to evidence, and set the app's `wine_id` to the patched manifest entry
-so the runtime warning in `specs/experiments/runtime/requirements.md`
-R-RT-6.3 is a pre-approved exception rather than a surprise. Do not
-silently flip a runner's default — that hides what the patched runtime is
-compensating for.
+The four benchmark defaults use the signed Hadron runtime to exercise
+ARM64 Wine and FEX. Its exact manifest ID qualifies the legacy macdrv
+protocol. Additional approved comparison IDs belong in `wine_alternatives`.
+An unsupported window protocol remains ineligible for normal experiments.
 
 ## Diagnostic Checklist When a "Wild" Run Fails
 
 Before reporting a dxmt9 regression from a wild run, confirm:
 
-1. **Wine root is vanilla.** Inspect `result.json:wine_root` — current
-   vanilla Heroic build (e.g. `Wine-11.7`), not `Wine-*-DXMT` /
-   `Wine-*-VK` / a CrossOver bottle.
-2. **A small repro reproduces under the same runtime.** Run a fast
-   sanity test (e.g. `conf-d3d9-triangle`) with the same `--wine-root`.
-   If it passes, the bug is app-specific, not bridge-wide.
-3. **Both x64 and x86 lanes are tested when the failing binary is
-   32-bit.** dxmt9 stages both `build-win32-x64-builtin` and
-   `build-win32-x86-builtin`; a stale `build-x86_64-builtin` /
-   `build-win32-x86-builtin` mismatched against `build/` has bitten us
-   before — when in doubt rebuild every staged directory.
+1. **The runtime matches the plan.** Check `result.json:wine`, `wine_root`,
+   `wsi.layer_acquisition` and the staged hashes.
+2. **Check a small fixture on the same Wine ID.** Use the x86 binary of
+   `conf-d3d9-triangle` for the ARM64 WoW64 lane. Inspect exit diagnostics
+   even when the renderer returns a correct pixel.
+3. **The staged builds agree.** Hadron uses `build-arm64-builtin` and
+   `build-win32-x86-builtin`. The x86_64 runtime also stages x64 PE DLLs
+   and requires `build-x86_64-builtin` for its Unix provider.
 4. **`abi-hash handshake OK` is in `<binary>_dxmt9.log`.** If it is
    absent the PE-side `winemetal_dxmt9.dll` either failed `DllMain` or never
    ran the handshake; further bridge errors are downstream of that.

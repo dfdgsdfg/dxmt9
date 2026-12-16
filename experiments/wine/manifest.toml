@@ -13,7 +13,21 @@
 
 manifest_version = 1
 
-# ─── Path A: Sikarugir-Engines pre-built (recommended default). ──────────
+# Native ARM64 Wine + FEX for the four 32-bit external benchmarks.
+# Install with scripts/run_python.sh scripts/wine/install_wine.py --engine hadron-0.4.1
+[[wine]]
+id             = "hadron-0.4.1"
+source         = "hadron"
+host_arch      = "arm64"
+variant        = "patched"
+version        = "Hadron 0.4.1-b987338b / wine-11.22-57-g7b181b4db7 / FEX-2611.1-12-ge77f0c2"
+path           = "$REPO_ROOT/experiments/wine/hadron-0.4.1/dist"
+requires_patch = true
+patch_status   = "applied"
+metal_surface_protocol = "legacy-macdrv-symbols:hadron-0.4.1"
+notes          = "Signed ARM64 loader, FEX i386 WoW64, exported _macdrv_functions. Stage the arm64 unix provider and i386 PE DLLs only."
+
+# ─── Path A: Sikarugir-Engines pre-built (Rosetta). ──────────
 # Installed via:
 #   python3 scripts/wine/install_wine.py \
 #     --engine sikarugir-cx-24.0.7 --target-id sikarugir-cx-24.0.7
@@ -26,7 +40,7 @@ path           = "$REPO_ROOT/experiments/wine/sikarugir-cx-24.0.7"
 requires_patch = true
 patch_status   = "applied"
 metal_surface_protocol = "legacy-macdrv-symbols:sikarugir-cx-24.0.7"
-notes          = "Sikarugir-App/Engines pre-built CrossOver-derived Wine. _macdrv_functions exposed; wow64 compatible. Verified SFIV end-to-end 2026-05-11. Default wine_id for wild experiments on this machine."
+notes          = "Sikarugir-App/Engines pre-built CrossOver-derived Wine. _macdrv_functions exposed; wow64 compatible. Verified SFIV end-to-end 2026-05-11."
 
 [[wine]]
 id             = "sikarugir-10.0"

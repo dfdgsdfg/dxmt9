@@ -6,6 +6,9 @@ use `run_apps/`. Meson tests exercise the offline search helpers.
 - `hunt_temporal.py` — [paired schedule search, TLC controls and replay](../../tests/ephyra/README.md#search-temporal-schedules).
 - `hunt_ephyra.py` — [DirectWire V2 cost search](../../tests/ephyra/README.md#search-directwire-costs).
 
+- `run_d3d9_benchmarks.py` — [Hadron first-run setup and twelve-scene sweep](../../experiments/wine/README.md#prepare-or-run-the-twelve-scenes).
+  The default prints the plan. `--check` inspects local inputs without Wine,
+  and `--run` invokes the catalogue runner once per scene.
 - `run_dx9_builtin_oracle_suite.sh` — runs the builtin lane against the
   manifest and compares with oracle outputs.
 - `run_dx9_fast_sanity_suite.sh` — fast-sanity suite runner that drives

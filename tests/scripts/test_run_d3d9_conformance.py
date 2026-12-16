@@ -116,6 +116,27 @@ class ChunkProcessFailureTests(unittest.TestCase):
             env["DXMT9_RENDER_TAPE_OUTPUT_ROOT"],
             "Z:" + str(expected_root).replace("/", "\\"))
 
+    def test_manifest_runtime_environment_preserves_conformance_overrides(self):
+        entry = SimpleNamespace(
+            id="hadron-0.4.1",
+            metal_surface_protocol="legacy-macdrv-symbols:hadron-0.4.1",
+            runtime_env=lambda base: {**base, "WINELOADER": "/hadron/bin/wine",
+                                      "FEX_DISKCACHE": "1"},
+        )
+        args = SimpleNamespace(prefix=Path("/tmp/hadron-prefix"),
+                               wine_entry=entry,
+                               pe_recorder_fault=None,
+                               stateblock_fault=None)
+        with patch.dict(os.environ, {
+            "DXMT9_CONFORMANCE_DLLOVERRIDES": "d3d9=n,b;winemetal_dxmt9=b",
+        }, clear=True):
+            env = runner.build_env(args)
+        self.assertEqual(env["WINELOADER"], "/hadron/bin/wine")
+        self.assertEqual(env["FEX_DISKCACHE"], "1")
+        self.assertEqual(env["WINEDLLOVERRIDES"],
+                         "d3d9=n,b;winemetal_dxmt9=b")
+        self.assertEqual(env["DXMT9_WINE_MANIFEST_ID"], "hadron-0.4.1")
+
     def test_recorder_aux_requires_reached_marker(self):
         args = SimpleNamespace(wine=Path("/wine"),
                                pe_recorder_fault="bridge_pre")
@@ -257,6 +278,149 @@ class BuiltinStagingArchitectureTests(unittest.TestCase):
             self.assertEqual(args.staged_pe_arch, "x64")
             self.assertEqual(args.staged_build[str(staged_d3d9)]["source"],
                              str(canonical_d3d9.resolve()))
+
+    def test_arm64_runtime_stages_x86_pe_and_arm64_unix_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build-x86"
+            (build / "src/win32").mkdir(parents=True)
+            (build / "src/winemetal").mkdir(parents=True)
+            for dll in (build / "src/win32/d3d9.dll",
+                        build / "src/winemetal/winemetal_dxmt9.dll"):
+                dll.write_bytes(self._pe(0x014c))
+                Path(str(dll) + ".postproc").write_text("postprocessed\n")
+                os.utime(Path(str(dll) + ".postproc"),
+                         ns=(dll.stat().st_atime_ns,
+                             dll.stat().st_mtime_ns + 1))
+
+            wine_root = root / "hadron"
+            (wine_root / "lib/wine/i386-windows").mkdir(parents=True)
+            (wine_root / "lib/wine/aarch64-unix").mkdir(parents=True)
+            # Hadron's launcher may be a symlink; staging follows the selected
+            # runtime path, not the symlink's external target.
+            (wine_root / "bin").mkdir()
+            launcher = root / "external/wine-launcher"
+            launcher.parent.mkdir()
+            launcher.write_text("launcher")
+            wine = wine_root / "bin/wine"
+            wine.symlink_to(launcher)
+            provider = root / "build-arm64/winemetal_dxmt9.so"
+            provider.parent.mkdir()
+            provider.write_bytes(b"arm64 provider")
+            entry = SimpleNamespace(id="hadron-0.4.1", host_arch="arm64")
+            args = SimpleNamespace(
+                exe=build / "tests/conformance/d3d9/suite.exe",
+                pe_dll_dir=build, pe_arch="x86", wine=wine,
+                winemetal_so=provider, wine_entry=entry,
+            )
+
+            runner.stage_builtin_pe_dlls(args)
+
+            staged_d3d9 = wine_root / "lib/wine/i386-windows/d3d9.dll"
+            staged_provider = wine_root / "lib/wine/aarch64-unix/winemetal_dxmt9.so"
+            self.assertEqual(staged_d3d9.read_bytes(),
+                             (build / "src/win32/d3d9.dll").read_bytes())
+            self.assertEqual(staged_provider.read_bytes(), b"arm64 provider")
+            self.assertEqual(args.staged_pe_arch, "x86")
+            self.assertEqual(args.staged_build_metadata, {
+                "wine_root": str(wine_root.absolute()),
+                "wine_id": "hadron-0.4.1",
+                "host_arch": "arm64",
+                "pe_arch": "x86",
+                "unix_provider_arch": "aarch64",
+            })
+            sidecar = runner.staged_build_record(args)
+            self.assertEqual(sidecar["runtime"], args.staged_build_metadata)
+            self.assertIn(str(staged_provider), sidecar["artifacts"])
+            self.assertNotIn("x86_64-windows", str(args.staged_wine_dll_dir))
+
+    def test_direct_wine_arm64_fallback_requires_only_aarch64_unix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            arm64 = root / "lib/wine/aarch64-unix"
+            arm64.mkdir(parents=True)
+            args = SimpleNamespace(wine_entry=None)
+            self.assertEqual(runner._wine_unix_arch(args, root), "aarch64-unix")
+            (root / "lib/wine/x86_64-unix").mkdir()
+            self.assertEqual(runner._wine_unix_arch(args, root), "x86_64-unix")
+
+    def test_arm64_runtime_uses_arm64_default_provider_build(self):
+        args = SimpleNamespace(
+            wine=Path("/hadron/bin/wine"), wine_entry=SimpleNamespace(host_arch="arm64"),
+            winemetal_so=None,
+        )
+        arm64_provider = Path("/build-arm64/winemetal_dxmt9.so")
+        with patch.object(runner, "DEFAULT_ARM64_WINEMETAL_SO", arm64_provider):
+            self.assertEqual(runner._provider_source(args), arm64_provider)
+
+    def test_arm64_rejects_x64_guest_before_staging_any_dll(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build-x64"
+            (build / "src/win32").mkdir(parents=True)
+            (build / "src/winemetal").mkdir(parents=True)
+            dlls = (build / "src/win32/d3d9.dll",
+                    build / "src/winemetal/winemetal_dxmt9.dll")
+            for dll in dlls:
+                dll.write_bytes(self._pe(0x8664))
+                Path(str(dll) + ".postproc").write_text("postprocessed\n")
+                os.utime(Path(str(dll) + ".postproc"),
+                         ns=(dll.stat().st_atime_ns,
+                             dll.stat().st_mtime_ns + 1))
+            wine_root = root / "hadron"
+            x64_pe_dir = wine_root / "lib/wine/x86_64-windows"
+            x64_pe_dir.mkdir(parents=True)
+            (wine_root / "lib/wine/aarch64-unix").mkdir()
+            provider = root / "provider.so"
+            provider.write_bytes(b"provider")
+            args = SimpleNamespace(
+                exe=root / "suite.exe", pe_dll_dir=build, pe_arch="x64",
+                wine=wine_root / "bin/wine",
+                wine_entry=SimpleNamespace(host_arch="arm64"),
+                winemetal_so=provider,
+            )
+
+            with self.assertRaisesRegex(SystemExit, "x86 guest lane only"):
+                runner.stage_builtin_pe_dlls(args)
+
+            self.assertEqual(list(x64_pe_dir.iterdir()), [])
+
+    def test_wine_id_rejects_a_different_wine_root_before_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "requested/bin").mkdir(parents=True)
+            (root / "other/bin").mkdir(parents=True)
+            wine = root / "requested/bin/wine"
+            wine.touch()
+            entry = SimpleNamespace(id="hadron-0.4.1", path=root / "other")
+            args = SimpleNamespace(
+                wine=wine, wine_id="hadron-0.4.1", wine_manifest=root / "manifest.toml",
+                exe=root / "suite.exe", prefix=root / "prefix",
+                allow_unsupported_wsi_negative_test=True,
+            )
+            args.exe.touch()
+            args.prefix.mkdir()
+            with patch.object(runner, "parse_args", return_value=args), \
+                    patch.object(runner, "load_manifest", return_value=[entry]), \
+                    patch.object(runner, "stage_app_local_unixlib") as app_stage, \
+                    patch.object(runner, "stage_builtin_pe_dlls") as builtin_stage:
+                with self.assertRaisesRegex(SystemExit, "does not match --wine-id"):
+                    runner.main()
+            app_stage.assert_not_called()
+            builtin_stage.assert_not_called()
+
+    def test_wine_root_keeps_lexical_root_for_symlinked_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime = root / "runtime"
+            (runtime / "bin").mkdir(parents=True)
+            target = root / "external/wine"
+            target.parent.mkdir()
+            target.touch()
+            wine = runtime / "bin/wine"
+            wine.symlink_to(target)
+            args = SimpleNamespace(wine=wine)
+            self.assertEqual(runner._wine_root(args), runtime)
 
     def test_rejects_old_postprocess_stamp(self):
         with tempfile.TemporaryDirectory() as tmp:
