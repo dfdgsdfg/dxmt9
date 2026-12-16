@@ -15,6 +15,7 @@ import tomllib
 
 import cop_workloads
 import query_profile
+import workload_provenance
 from query_monitor import (CONTROLS, DRAIN, MIDDLE, MODEL, PREFIX, TLA, Violation,
                            check_control, import_tlc, monitor)
 from temporal_workloads import ADAPTERS, OBJECTIVES, adapter, measure
@@ -383,7 +384,7 @@ def main():
                   library_sha256=sha256(library.read_bytes()).hexdigest(),
                   generator_sha256={p: sha256(Path(__file__).with_name(p).read_bytes()).hexdigest()
                                     for p in ("hunt_temporal.py", "query_monitor.py", "temporal_workloads.py",
-                                              "query_profile.py", "cop_workloads.py")},
+                                              "query_profile.py", "cop_workloads.py", "workload_provenance.py")},
                   revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)))
     try:
@@ -396,9 +397,8 @@ def main():
             report["controls"] = controls(run)
             if args.tlc_jar:
                 report["tlc"] = verify_tlc(args.tlc_jar, args.out / "tlc", run)
-        profile = json.loads(args.workload_profile.read_text()) if args.workload_profile else None
-        if args.workload_profile and profile is None:
-            raise ValueError("empty workload profile")
+        profile = (workload_provenance.load_profile(args.workload_profile, target, report)
+                   if args.workload_profile else None)
         search(target, run, args.seed, args.cases, report, profile)
         if profile:
             print(target, "projected", report["hits"]["projection"], "perturbed",

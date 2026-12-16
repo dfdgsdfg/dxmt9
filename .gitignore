@@ -30,6 +30,21 @@ tmp
 traces/
 experiments/output/*
 !experiments/output/.gitkeep
+# REA exports and Ghidra databases remain local even when copied out of scratch.
+*.decompile.json
+*.instructions.json
+*.rea-snapshot.json
+*.disasm
+*.gpr
+*.rep/
+ghidra-checkpoint/
+*.pe
+# Only reviewed workload profiles and their provenance belong in this directory.
+/agents/skills/workload-hunt/assets/*
+!/agents/skills/workload-hunt/assets/cop-day.json
+!/agents/skills/workload-hunt/assets/cop-stream.json
+!/agents/skills/workload-hunt/assets/cop-pass.json
+!/agents/skills/workload-hunt/assets/PROVENANCE.json
 # Generated Render Tape bundles are large and reproducible. Curated fixtures
 # live under experiments/render-tapes/curated/ and are added deliberately with
 # `git add -f`; already tracked fixtures remain visible regardless of this rule.

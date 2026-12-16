@@ -2,10 +2,14 @@
 """Default model and monitor checks plus opt-in native schedule tests."""
 import ctypes as ct
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/run_suites"))
@@ -13,6 +17,7 @@ import cop_workloads as cop
 import hunt_temporal as hunt
 import query_monitor as query
 import query_profile as profile
+import workload_provenance as provenance
 
 NATIVE = sys.argv[1:2] == ["--native"]
 if NATIVE:
@@ -111,6 +116,77 @@ COP_PROFILE = ROOT / "agents/skills/workload-hunt/assets/cop-day.json"
 
 def cop_profile(target):
     return json.loads(COP_PROFILE.with_name(f"cop-{target}.json").read_text())
+
+
+class ProvenanceTests(unittest.TestCase):
+    def test_portable_manifest_and_campaign_reference(self):
+        assets = ROOT / provenance.ASSETS
+        data = provenance.audit(assets)
+        if (ROOT / ".git").exists():
+            provenance.check_index(ROOT)
+        for target, row in data["profiles"].items():
+            report = {}
+            path = assets / row["file"]
+            self.assertEqual(provenance.load_profile(path, target, report), json.loads(path.read_text()))
+            ref = report["workload_provenance"]
+            self.assertEqual(ref["manifest_sha256"], profile.sha(assets / provenance.MANIFEST))
+            self.assertEqual(ref["file_sha256"], profile.sha(path))
+        with self.assertRaisesRegex(ValueError, "wrong bundled"):
+            provenance.load_profile(COP_PROFILE, "stream", {})
+
+    def test_manifest_rejects_drift_or_unreviewed_content(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            assets = Path(scratch)
+            for name in [provenance.MANIFEST, *provenance.FILES.values()]:
+                shutil.copyfile(ROOT / provenance.ASSETS / name, assets / name)
+            manifest = assets / provenance.MANIFEST
+            original = manifest.read_bytes()
+            for field, value in (("rva", "0x0"), ("archive_sha256", "bad"),
+                                 ("evidence_id", "ev_" + "f" * 64), ("pseudocode", "fixture")):
+                doc = json.loads(original)
+                doc["profiles"]["pass"]["procedures"]["bind"][field] = value
+                manifest.write_text(json.dumps(doc))
+                with self.assertRaises(ValueError):
+                    provenance.audit(assets)
+            manifest.write_bytes(original)
+            local = assets / COP_PROFILE.name
+            data = json.loads(local.read_text())
+            data["weights"][0] -= 1
+            local.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "workload drift"):
+                provenance.audit(assets)
+            report = {}
+            provenance.load_profile(local, "query", report)
+            self.assertNotIn("workload_provenance", report)
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                provenance.load('{"file":"a", "file":"b"}')
+
+    @unittest.skipUnless(shutil.which("git"), "requires git")
+    def test_forced_raw_additions_are_detected_in_index(self):
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        with tempfile.TemporaryDirectory() as scratch, patch.dict(os.environ, clean, clear=True):
+            root = Path(scratch)
+
+            def git(*args):
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+            git("init", "-q")
+            shutil.copyfile(ROOT / ".gitignore", root / ".gitignore")
+            git("add", ".gitignore")
+            provenance.check_index(root)
+            for name in ("experiments/output/rea/snapshot.json", "copy.decompile.json",
+                         "db.rep/project", str(provenance.ASSETS / "dump.json"), "renamed.json"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(dict(normalized_result="fixture")))
+                if name != "renamed.json":
+                    git("check-ignore", "-q", name)
+                git("add", "-f", "--", name)
+                path.unlink()
+                with self.assertRaises(ValueError):
+                    provenance.check_index(root)
+                git("rm", "--cached", "-f", "--", name)
+            provenance.check_index(root)
 
 
 class WorkloadTests(unittest.TestCase):

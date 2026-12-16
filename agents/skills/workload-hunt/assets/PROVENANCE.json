@@ -1,0 +1,103 @@
+{
+  "schema": "dxmt9.workload-provenance.v1",
+  "app": "app-d3d9-stkcop-bench",
+  "license_scope": "external-not-vendored",
+  "module": {
+    "name": "xrRender_R2.dll",
+    "sha256": "6e1914e047075409b727bf9fd3087ae6cb2404ac85fb8cfd2e797550ef3cc776",
+    "format": "PE32",
+    "architecture": "x86",
+    "image_base": "0x10000000"
+  },
+  "analysis": {
+    "rea": "7.1.0",
+    "provider": "ghidra",
+    "version": "12.2",
+    "preset": "ghidra-default",
+    "operation": "procedure_pseudo_code",
+    "evidence_format": 2,
+    "address_space": "static-va",
+    "reproducibility": "reviewed-behavior"
+  },
+  "profiles": {
+    "query": {
+      "file": "cop-day.json",
+      "sha256": "7f4dff080e034417e2ed4d6bcdeee0f015138b73c30df57454da69379a2c2568",
+      "generator": "scripts/run_suites/query_profile.py",
+      "generator_sha256": "dbbe5a5b4f5f3cf8ce1820f5869eea98b26a65db476f9f855a5bffc0325312ff",
+      "method": "reviewed-flush-loop+recent-stall-histogram",
+      "procedures": {
+        "flush_retry": {
+          "va": "0x10024bb0",
+          "rva": "0x24bb0",
+          "evidence_id": "ev_3335c2816dacf0e0ddf89f13733c806809c503b216823afcf08f232d718ff7f9",
+          "archive_sha256": "b86a2046644727edc491a61e8abbf45dc313699ef68cb8497feda2646715d587",
+          "analysis_profile_sha256": "8b8ffb4f68aea1645f6456979461119cb5dcd02269554522147c24d59fe16798",
+          "checkpoint": false
+        }
+      },
+      "calibration": {
+        "run": "cop-query-policy-20261215-1946",
+        "probe": "00-probe.pe",
+        "probe_sha256": "b851e189c621182e4187d3cc7029e4a600c06709101bc2d8e2af8a63f56ff6e2",
+        "diag_sha256": "52063dca13d9caec8a329cf0ca3687301a35c1d1bbf7cddce137eaf95be54ecf",
+        "issue_frames": [
+          130,
+          4970
+        ],
+        "pending_cap": 20,
+        "renderer_hash_attested_by_probe": false
+      }
+    },
+    "stream": {
+      "file": "cop-stream.json",
+      "sha256": "bc8546853815c16f4e3efb817b84e45631ba808e8e9ac8305b5abae1c5e619ae",
+      "generator": "scripts/run_suites/cop_workloads.py",
+      "generator_sha256": "e3eeea0da6b09909939b49c8ff4b3be239641601ed7d8d0b7116857d819a509a",
+      "method": "reviewed-lock-branches+synthetic-sizes-and-retirement",
+      "procedures": {
+        "vertex_lock": {
+          "va": "0x100783f0",
+          "rva": "0x783f0",
+          "evidence_id": "ev_ac00781490f257b4ddff2e4744eaffc84c01953b1e56607c5f665c0a32798248",
+          "archive_sha256": "84cf4ea85999455af7e77686dbd54ce538c06ba3324a21e82f782a60f6472110",
+          "analysis_profile_sha256": "8b1a5a119a74b153531cc7b1902ca2f5e2661233a18ecaacf84d5417040fa006",
+          "checkpoint": true
+        },
+        "index_lock": {
+          "va": "0x100786b0",
+          "rva": "0x786b0",
+          "evidence_id": "ev_6c331c2e75395cd45d82c06d39e09b7363aaaa9aa07829a8902aee1ad3c36286",
+          "archive_sha256": "5a48ad25f8460f56f733bcafc7a429376e4f59d4e596fa66d91e952c75569b1b",
+          "analysis_profile_sha256": "8b1a5a119a74b153531cc7b1902ca2f5e2661233a18ecaacf84d5417040fa006",
+          "checkpoint": true
+        }
+      }
+    },
+    "pass": {
+      "file": "cop-pass.json",
+      "sha256": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
+      "generator": "scripts/run_suites/cop_workloads.py",
+      "generator_sha256": "e3eeea0da6b09909939b49c8ff4b3be239641601ed7d8d0b7116857d819a509a",
+      "method": "reviewed-bind-clear-branches+synthetic-order-and-cuts",
+      "procedures": {
+        "bind": {
+          "va": "0x10058ac0",
+          "rva": "0x58ac0",
+          "evidence_id": "ev_5c978fe3e8efb7a31ed52315ecee45e5e9dc4aa922a761d0635542271340a03f",
+          "archive_sha256": "6b3a8ef716163260f7032eba848c704566f0c4142de41d55311327d60680d61c",
+          "analysis_profile_sha256": "8b8ffb4f68aea1645f6456979461119cb5dcd02269554522147c24d59fe16798",
+          "checkpoint": false
+        },
+        "clear": {
+          "va": "0x10071830",
+          "rva": "0x71830",
+          "evidence_id": "ev_e853aa4750798decccc05ed45893c2800def739815efa07ec3d7d9ed1edf579f",
+          "archive_sha256": "b0d58e6636f67d0662fbd37cff958ef2995f47203427433c725f434cf95efee6",
+          "analysis_profile_sha256": "8b8ffb4f68aea1645f6456979461119cb5dcd02269554522147c24d59fe16798",
+          "checkpoint": false
+        }
+      }
+    }
+  }
+}

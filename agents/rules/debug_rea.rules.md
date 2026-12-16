@@ -168,4 +168,12 @@ Follow [documentation.rules.md](documentation.rules.md). Do not promote a
 static hypothesis to a measured result or commit target executables, provider
 databases, or bulk decompiler output into source documentation.
 
+For [workload-hunt](../skills/workload-hunt/SKILL.md), retain only reviewed
+D3D9 behavior, aggregate counts and the [provenance manifest](../skills/workload-hunt/assets/PROVENANCE.json)
+in Git. Keep raw REA records, text excerpts, snapshots, local paths, Ghidra
+projects and game captures in ignored storage. Before committing, run
+`bash scripts/run_python.sh scripts/run_suites/workload_provenance.py --check-index`.
+Treat a changed decompilation as new evidence requiring behavioral review.
+An archive hash identifies the original export and can change on reanalysis.
+
 External reference: [CLI and Evidence guide](https://github.com/morluto/rea/blob/main/docs/cli.md).
