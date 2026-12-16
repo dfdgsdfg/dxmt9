@@ -5,6 +5,10 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$script_dir/common.sh"
 source "$script_dir/3dmark_lane_presets.sh"
 
+# Wine translates the common dialogs to the host language. Autorun finds
+# "Save As" by its English title.
+export LC_ALL=en_US.UTF-8
+
 dxmt_resolve_3dmark_lane \
   06 "${DXMT9_3DMARK06_LANE:-gt1}" "${DXMT9_3DMARK06_ARGS:-}"
 dxmt_ensure_3dmark_nojit
@@ -50,6 +54,54 @@ check_3dmark06_result_targets() {
       return 1
     fi
   done
+}
+
+# The helper can stall, so test selection is bounded and retried. Returns 124 when the helper had to be stopped.
+run_bounded_3dmark06() {
+  local limit=$1
+  shift
+  "$@" &
+  local pid=$!
+  local deadline=$((SECONDS + limit))
+  while kill -0 "$pid" 2>/dev/null; do
+    if (( SECONDS >= deadline )); then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      return 124
+    fi
+    sleep 0.1
+  done
+  wait "$pid"
+}
+
+# Each attempt clears the tree before checking one row, so repeating it cannot
+# toggle the requested test off.
+select_3dmark06_test() {
+  local wine_bin=$1
+  local winctl=$2
+  local tree_y=$3
+  local dialog="Select Tests"
+  local attempt state
+  for attempt in 1 2 3; do
+    if ! run_bounded_3dmark06 20 "$wine_bin" "$winctl" dump --window "$dialog" >/dev/null 2>&1; then
+      run_bounded_3dmark06 20 "$wine_bin" "$winctl" click --window "3DMark06 - " --control-id 35 >/dev/null || true
+    fi
+    if run_bounded_3dmark06 20 "$wine_bin" "$winctl" wait --window "$dialog" --timeout-ms 10000 >/dev/null 2>&1; then
+      sleep 1
+      if run_bounded_3dmark06 20 "$wine_bin" "$winctl" click --window "$dialog" --control-id 22 >/dev/null &&
+         run_bounded_3dmark06 20 "$wine_bin" "$winctl" click-controlxy --window "$dialog" --control-id 20 \
+           --x 50 --y "$tree_y" &&
+         run_bounded_3dmark06 20 "$wine_bin" "$winctl" click --window "$dialog" --control-id 1 >/dev/null; then
+        sleep 1
+        state=$(run_bounded_3dmark06 20 "$wine_bin" "$winctl" dump --window "$dialog" 2>&1) || true
+        if [[ "$state" == *"no top-level window matching"* ]]; then
+          return 0
+        fi
+      fi
+    fi
+    echo "[3dmark06-autorun] test selection attempt $attempt/3 incomplete" >&2
+  done
+  return 1
 }
 
 save_3dmark06_result() {
@@ -269,15 +321,10 @@ schedule_3dmark06_autorun() {
     if [[ -n "$tree_y" ]]; then
       sleep "$settle"
       echo "[3dmark06-autorun] selecting only lane=$DXMT9_3DMARK_RESOLVED_LANE"
-      "$wine_bin" "$winctl" click --window "3DMark06 - " --control-id 35 >/dev/null
-      if ! "$wine_bin" "$winctl" wait --window "Select Tests" --timeout-ms 10000 >/dev/null 2>&1; then
-        echo "[3dmark06-autorun] status=fail stage=select-tests reason=timeout action=none" >&2
+      if ! select_3dmark06_test "$wine_bin" "$winctl" "$tree_y"; then
+        echo "[3dmark06-autorun] status=fail stage=select-tests reason=attempts-exhausted action=none" >&2
         exit 0
       fi
-      "$wine_bin" "$winctl" click --window "Select Tests" --control-id 22 >/dev/null
-      "$wine_bin" "$winctl" click-controlxy --window "Select Tests" --control-id 20 \
-        --x 50 --y "$tree_y"
-      "$wine_bin" "$winctl" click --window "Select Tests" --control-id 1 >/dev/null
     fi
     # The main window's title appears before its child buttons are created,
     # and a started benchmark disables the main window. So: click, then treat
