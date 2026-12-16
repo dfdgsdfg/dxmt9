@@ -48,14 +48,14 @@ Average FPS from the 3DMark `.3dr` file or the Street Fighter IV result screen.
 
 | Workload | Resolution | dxmt9 | mtld3d | DXVK / KosmicKrisp |
 | --- | --- | ---: | ---: | ---: |
-| 3DMark05 GT1 | 1024×768 | `53.15` | `51.76` | `42.17` |
-| 3DMark05 GT2 | 1024×768 | `51.15` | `50.29` | `41.47` |
-| 3DMark05 GT3 | 1024×768 | `119.37` | `112.71` | `84.72` |
-| 3DMark06 GT1 | 1280×800 | `31.90` | `23.92` | `21.57` |
-| 3DMark06 GT2 | 1280×800 | `38.96` | `29.62` | `36.41` |
-| 3DMark06 HDR1 | 1280×800 | `84.51` | `68.29` | `42.36` |
-| 3DMark06 HDR2 | 1280×800 | `45.34` | `35.49` | `42.59` |
-| Street Fighter IV | 1280×800 | `121.73` | `124.93` | `14.57` |
+| 3DMark05 GT1 | 1024×768 | `53.56` | `51.76` | `42.17` |
+| 3DMark05 GT2 | 1024×768 | `51.51` | `50.29` | `41.47` |
+| 3DMark05 GT3 | 1024×768 | `119.60` | `112.71` | `84.72` |
+| 3DMark06 GT1 | 1280×800 | `31.99` | `23.92` | `21.57` |
+| 3DMark06 GT2 | 1280×800 | `38.60` | `29.62` | `36.41` |
+| 3DMark06 HDR1 | 1280×800 | `85.77` | `68.29` | `42.36` |
+| 3DMark06 HDR2 | 1280×800 | `45.80` | `35.49` | `42.59` |
+| Street Fighter IV | 1280×800 | `122.00` | `124.93` | `14.57` |
 
 The cause of the low DXVK result in Street Fighter IV is unknown, and that run
 has not been repeated.
@@ -67,10 +67,10 @@ Minimum / average / maximum FPS from the benchmark's `.result` file at
 
 | Scene | dxmt9 | mtld3d | DXVK / KosmicKrisp |
 | --- | ---: | ---: | ---: |
-| Day | `19.29` / `84.72` / `138.51` | `22.78` / `62.56` / `130.54` | `23.59` / `79.01` / `103.85` |
-| Night | `24.81` / `91.79` / `197.01` | `26.00` / `71.88` / `140.90` | `15.21` / `82.44` / `125.02` |
-| Rain | `31.28` / `104.23` / `198.74` | `29.41` / `81.33` / `152.29` | `16.58` / `92.18` / `128.93` |
-| Sunshafts | `26.75` / `80.50` / `125.02` | `20.94` / `58.04` / `117.85` | `18.43` / `72.28` / `94.96` |
+| Day | `20.26` / `91.62` / `158.20` | `22.78` / `62.56` / `130.54` | `23.59` / `79.01` / `103.85` |
+| Night | `25.66` / `93.18` / `185.31` | `26.00` / `71.88` / `140.90` | `15.21` / `82.44` / `125.02` |
+| Rain | `23.59` / `103.83` / `208.24` | `29.41` / `81.33` / `152.29` | `16.58` / `92.18` / `128.93` |
+| Sunshafts | `21.96` / `85.70` / `149.33` | `20.94` / `58.04` / `117.85` | `18.43` / `72.28` / `94.96` |
 
 ### Provenance
 
@@ -78,7 +78,7 @@ Minimum / average / maximum FPS from the benchmark's `.result` file at
 | --- | --- |
 | Machine | MacBook Air, Apple M1 (8-core GPU), 16 GB, macOS 27.0.1 |
 | Wine | [Hadron 0.4.1](https://github.com/Broyojo/hadron/releases/tag/v0.4.1) (Wine 11.22, ARM64 host, x86 games through FEX 2611.1) |
-| dxmt9 | Development build `v0.1.1-733-gc067444e+` |
+| dxmt9 | Development build `v0.1.1-738-gec8fc215` |
 | mtld3d | [v0.19.1](https://github.com/athei/mtld3d/releases/tag/v0.19.1) release, replacing the version bundled with Hadron; HDR off |
 | DXVK | 3.2.1, Sikarugir macOS `gplasync` build, `DXVK_ASYNC` unset |
 | KosmicKrisp | LunarG Vulkan SDK 1.4.370.0 |
