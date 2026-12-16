@@ -1,0 +1,40 @@
+{
+  "schema": "dxmt9.query.flush-retry.v1",
+  "module_sha256": "6e1914e047075409b727bf9fd3087ae6cb2404ac85fb8cfd2e797550ef3cc776",
+  "procedure": "ram:0x10024bb0",
+  "evidence_id": "ev_3335c2816dacf0e0ddf89f13733c806809c503b216823afcf08f232d718ff7f9",
+  "capture": {
+    "probe_sha256": "b851e189c621182e4187d3cc7029e4a600c06709101bc2d8e2af8a63f56ff6e2",
+    "issue_frames": [
+      130,
+      4970
+    ],
+    "resolved": 47710,
+    "pending": 2228,
+    "clipped": 2014,
+    "tag": "00-probe"
+  },
+  "weights": [
+    624,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2014
+  ]
+}

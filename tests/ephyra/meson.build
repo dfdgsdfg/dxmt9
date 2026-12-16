@@ -301,5 +301,5 @@ test('dxmt9-ephyra-queue-mipmap-tracing-smoke', qmt_smoke, suite: ['ephyra', 'cp
 test('dxmt9-ephyra-temporal-hunt', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_temporal_hunt.py'),
             '--native', query_lifecycle, queue_mipmap_tracing, resource_lifetime_reclaim,
-            present_wsi_tokens, buffer_rename_ring],
+            present_wsi_tokens, buffer_rename_ring, pass_store_elision],
      suite: ['ephyra', 'cpu'])
