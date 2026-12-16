@@ -20,6 +20,12 @@ LAUNCHER = REPO_ROOT / "experiments/launchers/app-d3d9-3dmark05.sh"
 
 
 class ThreeDMark05LaneTests(unittest.TestCase):
+    def test_catalogue_installs_below_drive_root_for_boost_filesystem(self):
+        app = next(app for app in run_experiment.load_catalogue(run_experiment.CATALOGUE_PATH)
+                   if app.name == "app-d3d9-3dmark05")
+        self.assertEqual(app.binary_path.relative_to(REPO_ROOT / "experiments/apps_3rd" / app.name),
+                         Path("3DMark05/3DMark05.exe"))
+
     def run_direct(self, **overrides: str) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -160,7 +166,7 @@ class ThreeDMark05LaneTests(unittest.TestCase):
             DXMT9_EXPERIMENT_PREFIX="",
         )
 
-        shared_binary = f"{REPO_ROOT}/experiments/apps_3rd/app-d3d9-3dmark05/3DMark05.exe"
+        shared_binary = f"{REPO_ROOT}/experiments/apps_3rd/app-d3d9-3dmark05/3DMark05/3DMark05.exe"
         if result.returncode == 0:
             self.assertIn(f"<{shared_binary}>", result.stdout)
         else:
