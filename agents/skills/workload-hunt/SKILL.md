@@ -16,6 +16,12 @@ Use all three for a general CoP hunt. For a targeted investigation, run
 only the corresponding profile. The saved inputs run without the game,
 REA, a capture, Wine or a GPU.
 
+The [provenance manifest](assets/PROVENANCE.json) links each profile to
+the reviewed module, procedure VAs and RVAs, tool settings, archived evidence
+hashes, generator and optional calibration run. The runner checks bundled
+profiles and records the manifest digest in each new report. Keep experimental
+copies under `tests/ephyra/out/` so they do not inherit that attribution.
+
 | Target | Evidence and question |
 |---|---|
 | [query](assets/cop-day.json) | CoP Day capture and R2 retry loop. Does a grouped publication add a second request while the result is pending? |
@@ -67,6 +73,31 @@ below are x86 VAs for the reviewed R2 build. Keep raw output local.
   To vary an experiment, copy the static profile and edit only `patterns`
   using the [schedule grammar](../../../tests/ephyra/README.md#workload-profiles).
   Recheck both procedures and the native controls before binding another build.
+
+## Check or refresh evidence
+
+Run the portable check before promoting a profile. It needs only Git and the
+project Python. The second command additionally requires the original private
+DLL, five complete REA records under `experiments/output/rea/` and the probe
+and diagnostic JSON under `experiments/output/<run>/`.
+
+```sh
+bash scripts/run_python.sh scripts/run_suites/workload_provenance.py --check-index
+bash scripts/run_python.sh scripts/run_suites/workload_provenance.py --verify-local
+```
+
+The archive hashes identify a specific analysis. A different checkpoint,
+export path or provider build can change them. Review the module digest,
+VA, receiver, flags and branch behavior again before updating evidence IDs.
+Check the query histogram against its recorded issue window. Never infer
+renderer identity from the probe alone. Keep all provider JSON, snapshots,
+disassembly, Ghidra projects and captures in ignored storage.
+
+After reviewing changed inputs, use `--candidate` to print allowlisted
+metadata into a new file under `tests/ephyra/out/`. Inspect the diff against
+the manifest, update only the intended records and rerun both checks.
+The two static templates need manual review. The local check regenerates
+the query profile and verifies the static sources by identity and hash.
 
 ## Derive a query profile
 

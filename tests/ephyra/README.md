@@ -319,6 +319,15 @@ portable CoP campaigns. Pass `--workload-profile FILE` to a new `query`,
 the projected and perturbed inputs and verifies their paired counters.
 Unprofiled hunts need no game data.
 
+The [CoP provenance manifest](../../agents/skills/workload-hunt/assets/PROVENANCE.json)
+pins the three portable profile files, their generators and the five reviewed
+procedures. Bundled campaigns save a `workload_provenance` reference. The
+manifest hashes exact file bytes while `workload_sha256` hashes canonical
+JSON for replay. Custom copies stay independent. The ordinary temporal
+tests check profile drift and inspect the Git index for misplaced raw
+artifacts. See [evidence checks](../../agents/skills/workload-hunt/SKILL.md#check-or-refresh-evidence)
+for the optional private archive verification.
+
 The [R2 generator](../../scripts/run_suites/cop_workloads.py) accepts 4–8
 actions per pattern. These templates exercise reviewed control flow with
 synthetic sizes, ordering and handoffs. They have no measured weights.
