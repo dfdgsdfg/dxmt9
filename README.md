@@ -89,8 +89,7 @@ Minimum / average / maximum FPS from the benchmark's `.result` file at
 | Cooldown | At least 60 seconds between runs, then all monitored sensors at 50 °C or less |
 
 Other backend settings were left at their defaults, and shader caches were not
-equalized between backends. The mtld3d Day value is from a second run because
-the first did not log that Lua JIT was off. It averaged `63.12` FPS. The
+equalized between backends. The
 [measurement notes](docs/performance/baselines/baselines-hadron-arm64-20261216.md)
 cover the dxmt9 runs in detail.
 
