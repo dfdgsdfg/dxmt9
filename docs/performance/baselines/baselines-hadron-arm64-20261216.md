@@ -66,13 +66,3 @@ color attachments on depth/shadow-only passes across every workload (e.g.
   sampling over the whole process, including menus and the result screen,
   gave 86.17 FPS from 27,976 intervals. No log line confirmed that MSYNC
   was active.
-
-## Attempts without a score
-
-| Attempt | Outcome |
-| --- | --- |
-| `ec8fc215` `06-hdr1` | Rendered cleanly (`gpu_command_buffer_errors=0`, 7,740 presents), then timed out waiting for the GUI `Save As` dialog to emit `.3dr`. Re-run `hdr1r2` saved the score. |
-| `ec8fc215` `cop-sunshafts` | Exited during startup with X-Ray `Shader 'portal' not found in library` before benchmark entry. Re-run `r2` completed cleanly. |
-
-No earlier attempt in `ec8fc215` produced a score for either retried scene,
-so neither value was selected from multiple scored results.
