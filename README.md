@@ -38,108 +38,83 @@ three binaries.
 
 ## Performance
 
-Measured on a 16 GB MacBook Air with an Apple M1 8-core GPU. The dxmt9 column
-was refreshed 2026-12-13 (default Metal 4 DirectWire + Direct AIR + TBDR +
-NVIDIA `HWDST/PCF` + `D24X8` Depth32Float + fused-subpass overwrite load
-elision, with 2-minute thermal cooldowns between runs). The Sikarugir
-D9VK/MoltenVK column and WineD3D SFIV row retain the 2026-08-29 baselines;
-the remaining WineD3D rows retain the 2026-08-25/26 Sikarugir baselines:
+All three backends ran the same benchmarks on the same ARM64 Wine on
+**2026-12-16**. Each value comes from one run, so treat differences of around
+10% as inconclusive.
 
+### 3DMark and Street Fighter IV
 
-| Workload                    | dxmt9 / Metal (Sikarugir) | D9VK / MoltenVK (Sikarugir) | WineD3D / OpenGL (Sikarugir) |
-| --------------------------- | -------------------------: | ---------------------------: | ----------------------------: |
-| 3DMark05 GT1                | `35.3`                     | `28.8`                       | `31.4`                        |
-| 3DMark05 GT2                | `39.4`                     | `27.0`                       | `30.7`                        |
-| 3DMark05 GT3                | `83.5`                     | `46.6`                       | `61.0`                        |
-| 3DMark06 GT1                | `17.1`                     | `16.1`                       | `16.0`                        |
-| 3DMark06 GT2                | `21.1`                     | `19.2`                       | `18.9`                        |
-| 3DMark06 HDR1               | `51.8`                     | `46.5`                       | `37.6`                        |
-| 3DMark06 HDR2               | `17.2`                     | `17.1`                       | `15.6`                        |
-| Street Fighter IV Benchmark | `70.2`                     | `46.8`                       | `43.8`                        |
+Average FPS from the 3DMark `.3dr` file or the Street Fighter IV result screen.
 
-Each dxmt9 value is one `perf` run. Measurement modes:
+| Workload | Resolution | dxmt9 | mtld3d | DXVK / KosmicKrisp |
+| --- | --- | ---: | ---: | ---: |
+| 3DMark05 GT1 | 1024×768 | `53.15` | `51.76` | `42.17` |
+| 3DMark05 GT2 | 1024×768 | `51.15` | `50.29` | `41.47` |
+| 3DMark05 GT3 | 1024×768 | `119.37` | `112.71` | `84.72` |
+| 3DMark06 GT1 | 1280×800 | `31.90` | `23.92` | `21.57` |
+| 3DMark06 GT2 | 1280×800 | `38.96` | `29.62` | `36.41` |
+| 3DMark06 HDR1 | 1280×800 | `84.51` | `68.29` | `42.36` |
+| 3DMark06 HDR2 | 1280×800 | `45.34` | `35.49` | `42.59` |
+| Street Fighter IV | 1280×800 | `121.73` | `124.93` | `14.57` |
 
-- 3DMark05
-  - All renderers: 1024x768 (dxmt9 uses the official `.3dr` FPS)
-- 3DMark06
-  - dxmt9: 1280x720 (scene-frame sampling excluding loading frames)
-  - D9VK/MoltenVK and WineD3D: 1280x800
-- Street Fighter IV
-  - dxmt9 and WineD3D: 1280x720 (dxmt9 uses positive-wall frame sampling over the 300s benchmark window with VSync OFF by default and `WINEESYNC=1`; median steady-frame FPS `113.4`)
-  - D9VK/MoltenVK: 1280x800
-  - Non-dxmt9 values use the 240-second benchmark-overlay average
+The cause of the low DXVK result in Street Fighter IV is unknown, and that run
+has not been repeated.
 
-### S.T.A.L.K.E.R.: Call of Pripyat Benchmark
+### S.T.A.L.K.E.R.: Call of Pripyat
 
-| Scene     | API / backend                       | Min FPS | Average FPS | Max FPS |
-| --------- | ----------------------------------- | ------: | ----------: | ------: |
-| Day       | D3D9 / dxmt9 / Metal                | `14.2`  | `41.0`      | `103.3` |
-| Day       | D3D9 / WineD3D / OpenGL (Sikarugir) | `6.3`   | `23.4`      | `60.8`  |
-| Day       | D3D9 / D9VK / MoltenVK 1.4.1        | `2.9`   | `30.4`      | `76.6`  |
-| Night     | D3D9 / dxmt9 / Metal                | `12.2`  | `39.8`      | `115.4` |
-| Night     | D3D9 / WineD3D / OpenGL (Sikarugir) | `6.1`   | `23.3`      | `59.0`  |
-| Night     | D3D9 / D9VK / MoltenVK 1.4.1        | `4.4`   | `31.8`      | `78.3`  |
-| Rain      | D3D9 / dxmt9 / Metal                | `13.4`  | `50.1`      | `137.4` |
-| Rain      | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.7`   | `25.8`      | `60.6`  |
-| Rain      | D3D9 / D9VK / MoltenVK 1.4.1        | `5.5`   | `37.5`      | `93.0`  |
-| Sunshafts | D3D9 / dxmt9 / Metal                | `12.0`  | `38.8`      | `89.7`  |
-| Sunshafts | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.1`   | `21.1`      | `59.3`  |
-| Sunshafts | D3D9 / D9VK / MoltenVK 1.4.1        | `4.0`   | `31.9`      | `75.9`  |
+Minimum / average / maximum FPS from the benchmark's `.result` file at
+1280×720.
 
-The dxmt9 Day and Rain rows were refreshed 2026-12-14 using the updated launcher
-defaults (`-max-threads 2`, OpenAL Soft `wasapi` with `snd_efx off` / `[eax] enable = false`,
-and unmodified preset `snd_targets=32`). The Night/Sunshafts dxmt9 rows retain
-their 2026-12-13 `-max-threads 2` / `snd_targets=4` runs pending refresh under
-the updated defaults, and the WineD3D/D9VK rows retain the 2026-08-31
-unrestricted baselines on the same M1 system with the High preset,
-`renderer_r2.5`, and a 1280x720 window. Each row is one `perf` run and uses the
-pristine Sikarugir builtin D3D9 after one cold shader-cache warm-up. The D9VK
-rows use Sikarugir D9VK `v1.10.3-20250511-async` and the current MoltenVK 1.4.1
-after one state-cache-building run. Additional API rows, including D3D11, can
-be added using the same convention.
+| Scene | dxmt9 | mtld3d | DXVK / KosmicKrisp |
+| --- | ---: | ---: | ---: |
+| Day | `19.29` / `84.72` / `138.51` | `22.78` / `62.56` / `130.54` | `23.59` / `79.01` / `103.85` |
+| Night | `24.81` / `91.79` / `197.01` | `26.00` / `71.88` / `140.90` | `15.21` / `82.44` / `125.02` |
+| Rain | `31.28` / `104.23` / `198.74` | `29.41` / `81.33` / `152.29` | `16.58` / `92.18` / `128.93` |
+| Sunshafts | `26.75` / `80.50` / `125.02` | `20.94` / `58.04` / `117.85` | `18.43` / `72.28` / `94.96` |
 
-See the [performance overview](docs/performance/overview.md) for methodology and
-[baselines overview](docs/performance/baselines/overview.md),
-[3DMark06 WineD3D baseline](docs/performance/baselines/baselines-3dmark06-wined3d.05.md),
-[Sikarugir D9VK/MoltenVK baseline](docs/performance/baselines/baselines-d9vk-moltenvk.06.md),
-and [SFIV WineD3D baseline](docs/performance/baselines/baselines-sfiv-wined3d.07.md)
-for the measurements and limitations.
+### Provenance
 
-Those results predate the new query submission defaults. In a separate
-[CoP Day test on Sikarugir 11](docs/performance/baselines/baselines-cop-query-submission-20261215.md),
-adaptive EVENT and grouped OCCLUSION reached 55.07 FPS in one development
-run. The combination reduced whole-scene p99 frame time, while immediate
-OCCLUSION submission was faster in the last section. Both optimizations
-now work without environment settings.
+| Item | Version or setting |
+| --- | --- |
+| Machine | MacBook Air, Apple M1 (8-core GPU), 16 GB, macOS 27.0.1 |
+| Wine | [Hadron 0.4.1](https://github.com/Broyojo/hadron/releases/tag/v0.4.1) (Wine 11.22, ARM64 host, x86 games through FEX 2611.1) |
+| dxmt9 | Development build `v0.1.1-733-gc067444e+` |
+| mtld3d | [v0.19.1](https://github.com/athei/mtld3d/releases/tag/v0.19.1) release, replacing the version bundled with Hadron; HDR off |
+| DXVK | 3.2.1, Sikarugir macOS `gplasync` build, `DXVK_ASYNC` unset |
+| KosmicKrisp | LunarG Vulkan SDK 1.4.370.0 |
+| Presentation | VSync off |
+| Wine sync | `WINEESYNC=0`; `WINEMSYNC=1` requested for Street Fighter IV only |
+| 3DMark06 resolution | 16:10 mode filter for dxmt9 and DXVK, selected in the app for mtld3d |
+| Call of Pripyat | D3D9 High, `renderer_r2.5`, `-max-threads 2`, `snd_targets 32`, `snd_efx off` |
+| Cooldown | At least 60 seconds between runs, then all monitored sensors at 50 °C or less |
+
+Other backend settings were left at their defaults, and shader caches were not
+equalized between backends. The mtld3d Day value is from a second run because
+the first did not log that Lua JIT was off. It averaged `63.12` FPS. The
+[measurement notes](docs/performance/baselines/baselines-hadron-arm64-20261216.md)
+cover the dxmt9 runs in detail.
 
 ## Requirements
 
 - **Apple Silicon Mac running macOS 26 (Tahoe) or newer** — `dxmt9` targets
   **Metal 4** (`MTLGPUFamilyMetal4`) as its sole GPU runtime (Intel Macs and
-  macOS 15 or older are unsupported; current Wine hosts run the x86_64 lane
-  under Rosetta 2).
+  macOS 15 or older are unsupported).
 - A Wine build whose `winemac.so` exports `_macdrv_functions` — dxmt9
 attaches its `CAMetalLayer` through that interface. This is the main
 compatibility constraint today:
 
 
-| Wine runtime                                                               | Works? | Notes                                                                                                                                                                                                  |
-| -------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [Sikarugir](https://github.com/Sikarugir-App) engine `sikarugir-cx-24.0.7` | Yes    | The runtime dxmt9 is tested against                                                                                                                                                                    |
-| Self-built Wine with the macdrv symbol-export patch                        | Yes    | Reproducible-from-source path; see `specs/winemetal/requirements.md` §4                                                                                                                                |
-| [3Shain/wine](https://github.com/3Shain/wine) fork release `v9.9-mingw`    | Yes    | The upstream-DXMT author's Wine; also serves DXMT's D3D10/11 DLLs, so one runtime covers D3D9–11. No bundled Wine Mono/Gecko: bootstrap fresh prefixes once with `WINEDLLOVERRIDES="mscoree=;mshtml="` |
-| Heroic / Gcenx Wine builds (`Wine-11.x`, `-DXMT` variants)                 | No     | `winemac.so` is stripped; dxmt9 cannot attach a layer                                                                                                                                                  |
-| CrossOver (the commercial product)                                         | No     | Wrapper/runtime layout blocks unixlib staging                                                                                                                                                          |
-| GPTK 1.1 (Wine 7.7)                                                        | No     | Too old for this unixlib bridge model                                                                                                                                                                  |
+| Wine runtime | Works? | Notes |
+| --- | --- | --- |
+| [Hadron](https://github.com/Broyojo/hadron) 0.4.1 | Yes | Native ARM64 Wine. Tested with 32-bit games through the Wine builtin lane |
+| [Sikarugir](https://github.com/Sikarugir-App) engines CX 24.0.7 and 10.0 | Yes | x86_64 Wine under Rosetta 2. CX 24.0.7 needs the Wine builtin lane |
+| Self-built Wine with the macdrv symbol-export patch | Yes | Reproducible-from-source path; see `specs/winemetal/requirements.md` §4 |
+| Heroic / Gcenx Wine builds (`Wine-11.x`, `-DXMT` variants) | No | `winemac.so` is stripped; dxmt9 cannot attach a layer |
+| CrossOver (the commercial product) | No | Wrapper/runtime layout blocks unixlib staging |
 
-> [!NOTE]
-> **Builtin vs. app-local Wine compatibility:** Wine 9-based runtimes
-> (`sikarugir-cx-24.0.7` and `3Shain/wine v9.9-mingw`) do not implement
-> `MemoryWineLoadUnixLibByName`, so they require the **builtin** installation
-> lane ([docs/build.md](docs/build.md#install-lane-1-wine-runtime-builtin)).
-> The **app-local** lane requires a Wine build that supports both
-> `MemoryWineLoadUnixLibByName` and a qualified Metal surface path.
-
+The **app-local** lane also requires a Wine build that supports
+`MemoryWineLoadUnixLibByName`. Otherwise use the
+[builtin lane](docs/build.md#install-lane-1-wine-runtime-builtin).
 
 ## Installation
 
@@ -147,7 +122,11 @@ Download `dxmt9-app-local-<version>.tar.gz` from
 [Releases](https://github.com/dfdgsdfg/dxmt9/releases) and copy one PE
 architecture plus the unix provider into the game's directory.
 
-For a 64-bit game:
+The v0.1.0 package contains only the x86_64 unix provider. An ARM64 Wine such
+as Hadron needs the `arm64` provider, which you currently
+[build from source](docs/build.md#shared-unix-providers-x86_64-and-arm64).
+
+For a 64-bit game on an x86_64 Wine:
 
 ```sh
 GAME_DIR="/path/to/game"
