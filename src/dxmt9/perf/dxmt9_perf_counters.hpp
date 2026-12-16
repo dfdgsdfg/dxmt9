@@ -345,6 +345,10 @@ void countRenderPassStoreActionColor(std::uint32_t action);
 void countRenderPassStoreActionDepth(std::uint32_t action);
 void countRenderPassStoreActionStencil(std::uint32_t action);
 void countRenderPassLoadActionColorDontCare(bool fullscreenOverwrite);
+void countRenderPassColorAttachmentStripped();
+void countRenderPassUnwrittenStencilElided();
+void countDeadDrawSkipped(std::uint64_t delta = 1u);
+void countDeadClearPassCulled(std::uint64_t delta = 1u);
 // Metal 4 TBDR Subpass Fusion diagnostic funnel (gated by DXMT9_PERF_COUNTERS=1).
 enum class SubpassFusionDiagBucket : std::uint8_t {
   None = 0,

@@ -247,4 +247,89 @@ constexpr bool hasActivePassRawHazard(const ActivePassWriteTextures& writes,
   return false;
 }
 
+// PassElisionRulesRefinement: shared pure predicates bound to ChunkPassDag,
+// DirectMetalEncoder, and MetalDirectBackendOps.
+constexpr bool drawWritesStencilState(bool stencilEnable, std::uint32_t stencilWriteMask,
+                                      std::uint32_t failOp, std::uint32_t zFailOp,
+                                      std::uint32_t passOp, bool twoSidedStencil,
+                                      std::uint32_t ccwFailOp, std::uint32_t ccwZFailOp,
+                                      std::uint32_t ccwPassOp) noexcept {
+  if (!stencilEnable || (stencilWriteMask & 0xffu) == 0u) return false;
+  constexpr std::uint32_t kKeep = 1u;  // D3DSTENCILOP_KEEP
+  if (failOp != kKeep || zFailOp != kKeep || passOp != kKeep) return true;
+  if (twoSidedStencil && (ccwFailOp != kKeep || ccwZFailOp != kKeep || ccwPassOp != kKeep)) {
+    return true;
+  }
+  return false;
+}
+
+constexpr std::uint8_t computeDrawColorWriteMask(std::uint8_t boundRtMask, std::uint32_t cwe0,
+                                                 std::uint32_t cwe1, std::uint32_t cwe2,
+                                                 std::uint32_t cwe3) noexcept {
+  std::uint8_t mask = 0u;
+  if ((boundRtMask & 1u) != 0u && (cwe0 & 0xfu) != 0u) mask |= 1u;
+  if ((boundRtMask & 2u) != 0u && (cwe1 & 0xfu) != 0u) mask |= 2u;
+  if ((boundRtMask & 4u) != 0u && (cwe2 & 0xfu) != 0u) mask |= 4u;
+  if ((boundRtMask & 8u) != 0u && (cwe3 & 0xfu) != 0u) mask |= 8u;
+  return mask;
+}
+
+// Gate 3 (PassElisionRulesRefinement.Draw): a draw has zero observable D3D9
+// side effects iff all bound RTs mask off color writes, depth cannot write,
+// stencil cannot change, and no occlusion query is counting.
+constexpr bool isDeadDrawState(bool tbdr, std::uint8_t boundRtMask, bool hasDepthStencil,
+                               std::uint8_t drawColorWriteMask, bool zEnable, bool zWriteEnable,
+                               bool writesStencil, bool hasActiveOcclusionQuery) noexcept {
+  if (!tbdr || hasActiveOcclusionQuery) return false;
+  if (boundRtMask == 0u && !hasDepthStencil) return false;
+  if (drawColorWriteMask != 0u) return false;
+  if (hasDepthStencil && zEnable && zWriteEnable) return false;
+  if (hasDepthStencil && writesStencil) return false;
+  return true;
+}
+
+// Rule H / G (PassElisionRulesRefinement.NoLostColorWrite): strip color slots
+// neither written nor cleared in the pass, while preserving at least one Metal
+// attachment (color or depth/stencil) so the pass descriptor remains valid.
+constexpr std::uint8_t computePassColorStripMask(bool tbdr, bool hintsValid,
+                                                 std::uint8_t presentColorMask,
+                                                 std::uint8_t writtenColorMask,
+                                                 std::uint8_t clearedColorMask,
+                                                 bool hasDepthOrStencilAttachment) noexcept {
+  if (!tbdr || !hintsValid) return 0u;
+  const std::uint8_t present = static_cast<std::uint8_t>(presentColorMask & 0xfu);
+  const std::uint8_t active =
+      static_cast<std::uint8_t>(present & (writtenColorMask | clearedColorMask) & 0xfu);
+  std::uint8_t strip = static_cast<std::uint8_t>(present & ~active);
+  if (!hasDepthOrStencilAttachment && active == 0u && strip != 0u) {
+    const std::uint8_t keepBit = static_cast<std::uint8_t>(strip & (~strip + 1u));
+    strip = static_cast<std::uint8_t>(strip & ~keepBit);
+  }
+  return strip;
+}
+
+// Gate 1 (PassElisionRulesRefinement.ObservedMemoryMatchesReference): elide
+// stencil load+store when stencil is still undefined before this pass and the
+// pass neither clears nor writes stencil (and does not stay open across chunk).
+constexpr bool canElideUnwrittenStencil(bool tbdr, bool stencilUndefinedBefore, bool clearsStencil,
+                                        bool hintsValid, bool passWritesStencil,
+                                        bool openAtChunkEnd) noexcept {
+  return tbdr && stencilUndefinedBefore && !clearsStencil && hintsValid && !passWritesStencil &&
+         !openAtChunkEnd;
+}
+
+constexpr bool canElideDeferredUnwrittenStencil(bool tbdr, bool stencilUndefinedAtOpen,
+                                                bool passEverWroteStencil) noexcept {
+  return tbdr && stencilUndefinedAtOpen && !passEverWroteStencil;
+}
+
+// Rules F & I (PassElisionRulesRefinement.FlushPendingClear): drop pending
+// clear-only aspects proven dead by backward liveness before any read/barrier.
+constexpr std::uint8_t filterLivePendingClearAspects(bool tbdr, bool hintsValid,
+                                                     std::uint8_t requestedAspects,
+                                                     std::uint8_t postFlushLiveAspects) noexcept {
+  if (!tbdr || !hintsValid) return static_cast<std::uint8_t>(requestedAspects & 7u);
+  return static_cast<std::uint8_t>(requestedAspects & postFlushLiveAspects & 7u);
+}
+
 }  // namespace dxmt9::direct_wire

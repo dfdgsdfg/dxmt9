@@ -21,6 +21,8 @@ struct OpenedPassAttachments {
   std::uint8_t eagerColorMask = 0u;
   std::uint8_t pendingColorMask = 0u;
   std::uint8_t supportedDsMask = 6u;
+  std::uint8_t omittedColorMask = 0u;
+  bool unwrittenStencilElided = false;
 
   constexpr std::uint8_t attachedDsMask() const noexcept {
     return (depth ? 2u : 0u) | (stencil ? 4u : 0u);
@@ -142,6 +144,7 @@ struct DirectEncodeState {
   bool openDsHasDepth = false;
   bool openDsHasStencil = false;
   std::uint8_t openDsOmittedMask = 0u;
+  std::uint8_t openColorOmittedMask = 0u;
   bool openPassSrgbWrite = false;
   // Pending Unknown actions belong to the physical pass across chunk boundaries.
   std::uint8_t pendingDsStoreMask = 0u;
@@ -168,6 +171,11 @@ struct DirectEncodeState {
   // PhysicalPassHints.Boundary and ReattachOmittedStencil.
   bool needsDsReopen(bool usesDepth, bool usesStencil) const noexcept {
     return (openDsOmittedMask & ((usesDepth ? 2u : 0u) | (usesStencil ? 4u : 0u))) != 0u;
+  }
+  // PassElisionRulesRefinement.NoLostColorWrite: reopen if a stripped color
+  // slot is now written by a subsequent draw in the same logical pass.
+  bool needsColorReopen(std::uint8_t drawColorWriteMask) const noexcept {
+    return (openColorOmittedMask & drawColorWriteMask) != 0u;
   }
   void onRenderPassClosed() noexcept;
   bool checkActivePassRawHazard(std::uint64_t sampledOwningTex) const noexcept;

@@ -9,9 +9,14 @@
 #include <cstring>
 #include <new>
 
-namespace {
+namespace dxmt9::ephyra_alloc {
 thread_local bool measuring = false;
 thread_local uint64_t allocations = 0;
+}  // namespace dxmt9::ephyra_alloc
+
+namespace {
+using dxmt9::ephyra_alloc::allocations;
+using dxmt9::ephyra_alloc::measuring;
 }  // namespace
 
 void* operator new(size_t n) {

@@ -118,9 +118,11 @@ test('dxmt9-ephyra-buffer-rename-ring-smoke', rename_smoke, suite: ['ephyra', 'c
 
 pass_store_elision = shared_library(
   'dxmt9_ephyra_pass_store_elision',
-  ['pass_store_elision_abi.cpp'] + dxmt9_direct_encode_state_src +
+  ['pass_store_elision_abi.cpp', 'pass_elision_rules.cpp'] +
+  dxmt9_direct_metal_encoder_core_src + dxmt9_direct_encode_state_src +
   dxmt9_direct_wire_storage_src,
   include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
+  dependencies: dxmt9_util_dep,
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,

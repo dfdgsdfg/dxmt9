@@ -181,7 +181,7 @@ struct RegionVal {
 
 static constexpr std::uint32_t kGarbage = 0xdead9999u;
 
-struct TbdrOracleOps final : public DirectMetalBackendOps {
+struct TbdrOracleOps : public DirectMetalBackendOps {
   // Surfaces: [0]=RT0, [1]=RT1, [2]=Depth, [3]=Stencil
   std::array<RegionVal, 4> sutMem{};
   std::array<RegionVal, 4> refMem{};
@@ -866,6 +866,133 @@ void testSrgbWriteEnablePassSplit() {
   ops.verifyAllSurfacesMatchReference("post sRGB split mismatch");
 }
 
+void testGraduatedPassElisionRules() {
+  // Graduated Ephyra Regression A: non-deferred chunk end (`deferEndOfChunkClose=false`)
+  // with a lookahead chunk writing color MUST close the virtual pass before scanning
+  // lookahead so Chunk 1's depth-only pass still strips color (Rule H).
+  {
+    DirectEncodeState init{};
+    init.bindToCurrentThread();
+    init.renderTargets[0] = core::Handle{10};
+    init.depthStencil = core::Handle{30};
+    init.viewport = {0u, 0u, 64u, 64u, 0.0f, 1.0f};
+    init.scissorRect = {0, 0, 64, 64};
+
+    ChunkBuilder c1;
+    c1.bindTargets(0u, 4u);
+    {
+      D9CCommandChunkWireRenderState cwe{core::RS_COLOR_WRITE_ENABLE, 0u};
+      c1.add(D9C_COMMAND_RECORD_APPLY_STATE,
+             drawPacket({section(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, cwe)}));
+    }
+    c1.setDepthStencilEnable(true, false);
+    c1.draw();
+    c1.seal();
+
+    ChunkBuilder c2;
+    c2.bindTargets(0u, 4u);
+    {
+      D9CCommandChunkWireRenderState cwe{core::RS_COLOR_WRITE_ENABLE, 0xfu};
+      c2.add(D9C_COMMAND_RECORD_APPLY_STATE,
+             drawPacket({section(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, cwe)}));
+    }
+    c2.draw();
+    c2.seal();
+
+    ChunkLookaheadView la{
+        std::span<const std::byte>(c2.chunk.slab.data(), c2.chunk.slab.size()),
+        std::span<const DirectWireHandleRef>(c2.chunk.handles),
+        c2.chunk.recordCount,
+        false,
+        false,
+    };
+    ChunkPassDag dag;
+    const bool built = dag.build(
+        std::span<const std::byte>(c1.chunk.slab.data(), c1.chunk.slab.size()),
+        std::span<const DirectWireHandleRef>(c1.chunk.handles), c1.chunk.recordCount, init, true,
+        false, 0u, /*chunkEndCanDefer=*/false, [](core::Handle h) { return h.value / 2u; },
+        [](core::Handle h) { return h.value / 2u; },
+        [](core::Handle, core::Handle, std::uint32_t) { return 0xfffffu; },
+        [](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
+           const D9CViewport&, const D9CRect&, bool) {
+          PendingClearEligibilityInput f{};
+          f.requestedAspects = static_cast<std::uint8_t>(flags & 7u);
+          f.backingPresentAspects = static_cast<std::uint8_t>((rts[0] ? 1u : 0u) | (ds ? 6u : 0u));
+          f.viewportCoversAttachment = true;
+          f.scissorCoversAttachment = true;
+          f.preservesUnclearedAspects = true;
+          return f;
+        },
+        std::span<const ChunkLookaheadView>(&la, 1u));
+    require(built && dag.valid(), "graduated regression A DAG build");
+    const auto* h = dag.findHintsForDrawRecord(3u);
+    require(h && h->valid && h->colorWrittenMask == 0u,
+            "non-deferred chunk end must not leak lookahead colorWrittenMask into chunk 1");
+  }
+
+  // Graduated Ephyra Regression B (case=3292): chunk starting with an active occlusion
+  // query that ends mid-chunk before Clear(7) -> dead draw -> Clear(3) -> Query END.
+  // Flush must match exact pendingClear aspects and preserve live stencil aspect (bit 4).
+  {
+    struct OccFlushSpy final : public TbdrOracleOps {
+      bool occActive = true;
+      std::uint8_t flushedClearAspects = 0u;
+      bool supportsDeadClearElision() const noexcept override { return true; }
+      bool hasActiveOcclusionQuery() const noexcept override { return occActive; }
+      bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
+                                   const PendingClearState* pendingClear,
+                                   ActivePassWriteTextures& writesOut, const PassDagHints& hints,
+                                   OpenedPassAttachments& attached) override {
+        if (pendingClear) flushedClearAspects |= pendingClear->aspects;
+        return TbdrOracleOps::openRenderPassWithHints(rts, ds, pendingClear, writesOut, hints,
+                                                      attached);
+      }
+      bool emitQueryIssue(std::span<const std::byte> pay, std::span<const DirectWireHandleRef>,
+                          std::uint64_t) override {
+        if (pay.size() >= sizeof(D9CCommandChunkWireQueryIssue)) {
+          D9CCommandChunkWireQueryIssue qi{};
+          std::memcpy(&qi, pay.data(), sizeof(qi));
+          if (qi.flags & 1u) occActive = false;
+          if (qi.flags & 2u) occActive = true;
+        }
+        return true;
+      }
+    };
+
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    OccFlushSpy ops;
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    {
+      // Disable color, depth, stencil writes -> draws are dead once occlusion query ends.
+      std::array<D9CCommandChunkWireRenderState, 3> rs{{
+          {core::RS_COLOR_WRITE_ENABLE, 0u},
+          {core::RS_Z_ENABLE, 0u},
+          {core::RS_STENCIL_ENABLE, 0u},
+      }};
+      std::vector<std::byte> raw(sizeof(rs));
+      std::memcpy(raw.data(), rs.data(), sizeof(rs));
+      b.add(D9C_COMMAND_RECORD_APPLY_STATE,
+            drawPacket({Section{D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, sizeof(rs[0]), 3u, raw}}));
+    }
+    // End the pre-existing occlusion query.
+    b.add(D9C_COMMAND_RECORD_QUERY_ISSUE, bytes(D9CCommandChunkWireQueryIssue{0u, 1u}));
+    b.clear(7u, 0x40u, false);  // Clear Color|Depth|Stencil (stencil = 0x40)
+    b.draw();                   // Dead draw skipped by encoder (occActive == false)
+    b.clear(3u, 0x11u, false);  // Coalesces Color|Depth while keeping Stencil = 0x40
+    b.add(D9C_COMMAND_RECORD_QUERY_ISSUE, bytes(D9CCommandChunkWireQueryIssue{0u, 1u}));
+    b.seal();
+
+    DirectEncodeChunkOptions opts{};
+    opts.passLoweringMode = PassLoweringMode::Tbdr;
+    const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+    require(r.succeeded && r.deadDrawsSkipped == 1u, "graduated case=3292 dead draw skipped");
+    require((ops.flushedClearAspects & 4u) != 0u,
+            "graduated case=3292 must preserve live stencil clear aspect on flush");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -875,6 +1002,7 @@ int main() {
   testUnusedStencilPruningAndInPassMerge();
   testSafetyGuards();
   testSrgbWriteEnablePassSplit();
+  testGraduatedPassElisionRules();
   testRandomizedProperty();
   return 0;
 }

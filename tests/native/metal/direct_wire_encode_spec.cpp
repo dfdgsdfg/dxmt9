@@ -1399,7 +1399,9 @@ void omitUnusedDepthStencilPass() {
     require(spy.openDepths.size() == 1u && spy.openDepths[0] == core::Handle{4});
   }
 
-  // 4) Depth-only pass (no bound color RT) must keep DS even when Z_ENABLE=0.
+  // 4) Depth-only pass (no bound color RT) with Z_ENABLE=0 & STENCIL_ENABLE=0:
+  //    Under TBDR with no occlusion query, Gate 3 skips the dead draw entirely;
+  //    under Conservative (or with an active occlusion query), DS stays attached.
   {
     DirectMetalEncoder encoder;
     encoder.state().bindToCurrentThread();
@@ -1413,8 +1415,17 @@ void omitUnusedDepthStencilPass() {
     b.add(1, draw());
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, spy, options);
-    require(r.succeeded && r.openedPasses == 1u);
-    require(spy.openDepths.size() == 1u && spy.openDepths[0] == core::Handle{4});
+    require(r.succeeded && r.openedPasses == 0u && r.deadDrawsSkipped == 1u);
+    require(spy.openDepths.empty());
+
+    DirectMetalEncoder consEnc;
+    consEnc.state().bindToCurrentThread();
+    OmitDsSpyOps consSpy;
+    DirectEncodeChunkOptions consOpts = options;
+    consOpts.passLoweringMode = PassLoweringMode::Conservative;
+    const auto rc = consEnc.encodeWireChunk(b.chunk, consSpy, consOpts);
+    require(rc.succeeded && rc.openedPasses == 1u && rc.deadDrawsSkipped == 0u);
+    require(consSpy.openDepths.size() == 1u && consSpy.openDepths[0] == core::Handle{4});
   }
 }
 

@@ -833,6 +833,18 @@ void CommandQueue::runDirectWireEncodeLoop() {
                                                  std::memory_order_relaxed);
       passLoweringFullscreenOverwriteLoads_.fetch_add(result.fullscreenOverwriteDontCareLoads,
                                                       std::memory_order_relaxed);
+      passLoweringStrippedColorAttachments_.fetch_add(result.strippedColorAttachments,
+                                                      std::memory_order_relaxed);
+      passLoweringUnwrittenStencilElided_.fetch_add(result.unwrittenStencilElided,
+                                                    std::memory_order_relaxed);
+      passLoweringDeadDrawsSkipped_.fetch_add(result.deadDrawsSkipped, std::memory_order_relaxed);
+      passLoweringDeadClearPassesCulled_.fetch_add(result.deadClearPassesCulled,
+                                                   std::memory_order_relaxed);
+      if (options.countersEnabled) {
+        if (result.deadDrawsSkipped != 0u) perf::countDeadDrawSkipped(result.deadDrawsSkipped);
+        if (result.deadClearPassesCulled != 0u)
+          perf::countDeadClearPassCulled(result.deadClearPassesCulled);
+      }
       if (options.passLoweringMode == direct_wire::PassLoweringMode::Conservative) {
         passLoweringConservativeChunks_.fetch_add(1u, std::memory_order_relaxed);
       } else {

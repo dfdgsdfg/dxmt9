@@ -106,12 +106,13 @@ normal_models=(
   SharedUploadRingConsumerTracker
   ArchiveCompactionSafety
   TrackCMemoryAndPassClosure
+  PassElisionRulesRefinement
 )
 
-expected_normal_count=96
+expected_normal_count=97
 expected_progress_count=5
-expected_counterexample_count=285
-expected_cfg_count=386
+expected_counterexample_count=289
+expected_cfg_count=391
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -440,6 +441,10 @@ counterexample_models=(
   "TrackCMemoryAndPassClosure|.record-only-heap-flag.counterexample|Invariant NoHeapMemberLeak is violated"
   "TrackCMemoryAndPassClosure|.stale-retire-gate.counterexample|Invariant NoMissedHeapRetire is violated"
   "TrackCMemoryAndPassClosure|.teardown-without-failstop-wait.counterexample|Invariant NoRingTeardownUaf is violated"
+  "PassElisionRulesRefinement|.skip-color-reopen.counterexample|Invariant NoLostColorWrite is violated"
+  "PassElisionRulesRefinement|.elide-written-stencil.counterexample|Invariant ObservedMemoryMatchesReference is violated"
+  "PassElisionRulesRefinement|.skip-occlusion-draw.counterexample|Invariant OcclusionCountMatchesReference is violated"
+  "PassElisionRulesRefinement|.drop-live-clear.counterexample|Invariant ObservedMemoryMatchesReference is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

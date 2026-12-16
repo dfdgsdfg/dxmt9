@@ -239,6 +239,102 @@ void hazardRefinement() {
   check(!dw::hasActivePassRawHazard({}, 0), "ClosedPassHasNoWrites");
   check(dw::hasActivePassRawHazard({{}, 6}, 99), "invalid count fails closed");
 }
+
+void passElisionRulesRefinement() {
+  // PassElisionRulesRefinement: exhaustive truth tables for all 6 shared predicates.
+  for (unsigned bits = 0; bits < 256u; ++bits) {
+    const bool stEn = bits & 1u;
+    const std::uint32_t wMask = (bits & 2u) ? 0xffu : 0u;
+    const std::uint32_t fail = (bits & 4u) ? 3u : 1u;
+    const std::uint32_t zFail = (bits & 8u) ? 3u : 1u;
+    const std::uint32_t pass = (bits & 16u) ? 3u : 1u;
+    const bool twoSided = bits & 32u;
+    const std::uint32_t ccwPass = (bits & 64u) ? 3u : 1u;
+    const bool expected =
+        stEn && (wMask != 0u) &&
+        ((fail != 1u || zFail != 1u || pass != 1u) || (twoSided && ccwPass != 1u));
+    check(dw::drawWritesStencilState(stEn, wMask, fail, zFail, pass, twoSided, 1u, 1u, ccwPass) ==
+              expected,
+          "drawWritesStencilState truth table");
+  }
+
+  for (unsigned bound = 0; bound < 16u; ++bound) {
+    for (unsigned cweBits = 0; cweBits < 16u; ++cweBits) {
+      const auto mask = dw::computeDrawColorWriteMask(
+          static_cast<std::uint8_t>(bound), (cweBits & 1u) ? 0xfu : 0u, (cweBits & 2u) ? 0x1u : 0u,
+          (cweBits & 4u) ? 0x8u : 0u, (cweBits & 8u) ? 0x3u : 0u);
+      check(mask == static_cast<std::uint8_t>(bound & cweBits),
+            "computeDrawColorWriteMask bit-exact");
+    }
+  }
+
+  for (unsigned bits = 0; bits < 256u; ++bits) {
+    const bool tbdr = bits & 1u;
+    const std::uint8_t boundRt = (bits & 2u) ? 1u : 0u;
+    const bool hasDs = bits & 4u;
+    const std::uint8_t drawColor = (bits & 8u) ? 1u : 0u;
+    const bool zEn = bits & 16u;
+    const bool zWr = bits & 32u;
+    const bool stWr = bits & 64u;
+    const bool occ = bits & 128u;
+    const bool expected = tbdr && !occ && (boundRt != 0u || hasDs) && (drawColor == 0u) &&
+                          !(hasDs && zEn && zWr) && !(hasDs && stWr);
+    check(dw::isDeadDrawState(tbdr, boundRt, hasDs, drawColor, zEn, zWr, stWr, occ) == expected,
+          "isDeadDrawState truth table");
+  }
+
+  // Rule H/G: color strip never leaves an attachmentless pass when DS is absent.
+  for (unsigned present = 0; present < 16u; ++present) {
+    for (unsigned written = 0; written < 16u; ++written) {
+      for (unsigned cleared = 0; cleared < 16u; ++cleared) {
+        for (bool hasDs : {false, true}) {
+          const auto strip = dw::computePassColorStripMask(
+              true, true, static_cast<std::uint8_t>(present), static_cast<std::uint8_t>(written),
+              static_cast<std::uint8_t>(cleared), hasDs);
+          // Never strip a written or cleared slot; never strip an absent slot.
+          check((strip & ~present) == 0u, "never strip absent color slot");
+          check((strip & (written | cleared)) == 0u, "never strip written or cleared color slot");
+          // If any attachment existed initially, at least one remains attached.
+          if (present != 0u || hasDs) {
+            check(((present & ~strip) != 0u) || hasDs, "at least one Metal attachment remains");
+          }
+        }
+      }
+    }
+  }
+  check(dw::computePassColorStripMask(false, true, 0xfu, 0u, 0u, true) == 0u,
+        "Conservative never strips color attachments");
+
+  for (unsigned bits = 0; bits < 64u; ++bits) {
+    const bool tbdr = bits & 1u;
+    const bool undef = bits & 2u;
+    const bool clrS = bits & 4u;
+    const bool hintsValid = bits & 8u;
+    const bool writesS = bits & 16u;
+    const bool openEnd = bits & 32u;
+    const bool expected = tbdr && undef && !clrS && hintsValid && !writesS && !openEnd;
+    check(dw::canElideUnwrittenStencil(tbdr, undef, clrS, hintsValid, writesS, openEnd) == expected,
+          "canElideUnwrittenStencil truth table");
+  }
+  for (unsigned bits = 0; bits < 8u; ++bits) {
+    check(dw::canElideDeferredUnwrittenStencil(bits & 1u, bits & 2u, bits & 4u) ==
+              ((bits & 1u) && (bits & 2u) && !(bits & 4u)),
+          "canElideDeferredUnwrittenStencil truth table");
+  }
+
+  for (unsigned req = 0; req < 8u; ++req) {
+    for (unsigned live = 0; live < 8u; ++live) {
+      check(dw::filterLivePendingClearAspects(true, true, static_cast<std::uint8_t>(req),
+                                              static_cast<std::uint8_t>(live)) ==
+                static_cast<std::uint8_t>(req & live),
+            "filterLivePendingClearAspects TBDR");
+      check(dw::filterLivePendingClearAspects(false, true, static_cast<std::uint8_t>(req),
+                                              static_cast<std::uint8_t>(live)) ==
+                static_cast<std::uint8_t>(req),
+            "filterLivePendingClearAspects Conservative");
+    }
+  }
+}
 }  // namespace
 
 int main() {
@@ -247,5 +343,6 @@ int main() {
   dirtyRefinement();
   clearRefinement();
   hazardRefinement();
+  passElisionRulesRefinement();
   std::cout << "direct-wire predicates: " << checks << " checks passed\n";
 }
