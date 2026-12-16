@@ -205,6 +205,11 @@ test('dxmt9-3dmark06-lane', python3,
      workdir: meson.project_source_root(),
      suite: ['scripts', 'cpu'],
      is_parallel: false)
+test('dxmt9-sfiv-config', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_sfiv_config.py')],
+     workdir: meson.project_source_root(),
+     suite: ['scripts', 'cpu'],
+     is_parallel: false)
 test('dxmt9-stkcop-lane', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_stkcop_lane.py')],
      workdir: meson.project_source_root(),

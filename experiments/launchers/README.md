@@ -42,10 +42,12 @@ Commercial / 3rd-party titles (require external prefix):
   feature, and batch lanes).
 - `app-d3d9-3dmark06.sh` — 3DMark06 (external payload; named SM2, HDR/SM3,
   CPU, feature, and batch lanes).
-- `app-d3d9-sfiv-benchmark.sh` — SFIV benchmark (Heroic + CrossOver
-  oracle lanes (the CrossOver oracle wrapper was removed on 2026-07-29;
-  `agents/rules/test_wild.rules.md` rejects CrossOver as a runtime)
-  for installer-extraction wrapper).
+- `app-d3d9-sfiv-benchmark.sh` — Street Fighter IV Benchmark. The catalogue
+  requests 1280×800 with VSync off and defaults Wine to MSYNC on / ESYNC off.
+  `sfiv_config.py` updates the active Wine profile and saves
+  `sfiv-requested.ini` in the run directory. Explicit `WINEMSYNC` and
+  `WINEESYNC` caller values take precedence. Verify the actual mode in the
+  game overlay and the renderer's `present_dst` counter.
 
 ## Synthetic perf probes (no app source — shared probe binary, parameter-driven)
 
