@@ -375,6 +375,7 @@ void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rt
   openDsHasDepth = static_cast<bool>(ds) && attached.depth;
   openDsHasStencil = static_cast<bool>(ds) && attached.stencil;
   openDsOmittedMask = ds ? (attached.supportedDsMask & ~attached.attachedDsMask()) : 0u;
+  openColorOmittedMask = static_cast<std::uint8_t>(attached.omittedColorMask & 0xfu);
   openPassSrgbWrite = srgbWriteEnable;
   pendingDsStoreMask = 0u;
   pendingColorStoreMask = 0u;
@@ -400,6 +401,7 @@ void DirectEncodeState::onRenderPassClosed() noexcept {
   openDsHasDepth = false;
   openDsHasStencil = false;
   openDsOmittedMask = 0u;
+  openColorOmittedMask = 0u;
   openPassSrgbWrite = false;
   pendingDsStoreMask = 0u;
   pendingColorStoreMask = 0u;

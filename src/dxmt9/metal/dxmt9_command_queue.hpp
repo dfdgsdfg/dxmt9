@@ -67,6 +67,12 @@ public:
     out.elidedSubpassStores = passLoweringElidedSubpassStores_.load(std::memory_order_relaxed);
     out.fullscreenOverwriteDontCareLoads =
         passLoweringFullscreenOverwriteLoads_.load(std::memory_order_relaxed);
+    out.strippedColorAttachments =
+        passLoweringStrippedColorAttachments_.load(std::memory_order_relaxed);
+    out.unwrittenStencilElided =
+        passLoweringUnwrittenStencilElided_.load(std::memory_order_relaxed);
+    out.deadDrawsSkipped = passLoweringDeadDrawsSkipped_.load(std::memory_order_relaxed);
+    out.deadClearPassesCulled = passLoweringDeadClearPassesCulled_.load(std::memory_order_relaxed);
     out.memorylessSurfacesCreated = pool_.memorylessSurfacesCreated();
     out.conservativeChunks = passLoweringConservativeChunks_.load(std::memory_order_relaxed);
     out.tbdrChunks = passLoweringTbdrChunks_.load(std::memory_order_relaxed);
@@ -82,6 +88,10 @@ public:
     passLoweringFusedSubpasses_.store(0u, std::memory_order_relaxed);
     passLoweringElidedSubpassStores_.store(0u, std::memory_order_relaxed);
     passLoweringFullscreenOverwriteLoads_.store(0u, std::memory_order_relaxed);
+    passLoweringStrippedColorAttachments_.store(0u, std::memory_order_relaxed);
+    passLoweringUnwrittenStencilElided_.store(0u, std::memory_order_relaxed);
+    passLoweringDeadDrawsSkipped_.store(0u, std::memory_order_relaxed);
+    passLoweringDeadClearPassesCulled_.store(0u, std::memory_order_relaxed);
     pool_.resetMemorylessSurfacesCreatedForTest();
     passLoweringConservativeChunks_.store(0u, std::memory_order_relaxed);
     passLoweringTbdrChunks_.store(0u, std::memory_order_relaxed);
@@ -213,12 +223,15 @@ public:
     return directPresentAdapter_;
   }
   void setActiveOcclusionScope(query::OcclusionScopeRef scope) noexcept {
-    const bool hasScope = static_cast<bool>(scope);
+    const bool hasScope = scope && scope->count != 0u;
     {
       std::lock_guard lock(directAdapterMutex_);
       activeOcclusionScope_ = std::move(scope);
     }
     hasActiveOcclusionScope_.store(hasScope, std::memory_order_release);
+  }
+  bool hasActiveOcclusionScope() const noexcept {
+    return hasActiveOcclusionScope_.load(std::memory_order_acquire);
   }
   query::OcclusionScopeRef activeOcclusionScope() const noexcept {
     if (!hasActiveOcclusionScope_.load(std::memory_order_acquire)) {
@@ -265,6 +278,10 @@ private:
   std::atomic<std::uint64_t> passLoweringFusedSubpasses_{0u};
   std::atomic<std::uint64_t> passLoweringElidedSubpassStores_{0u};
   std::atomic<std::uint64_t> passLoweringFullscreenOverwriteLoads_{0u};
+  std::atomic<std::uint64_t> passLoweringStrippedColorAttachments_{0u};
+  std::atomic<std::uint64_t> passLoweringUnwrittenStencilElided_{0u};
+  std::atomic<std::uint64_t> passLoweringDeadDrawsSkipped_{0u};
+  std::atomic<std::uint64_t> passLoweringDeadClearPassesCulled_{0u};
   std::atomic<std::uint64_t> passLoweringConservativeChunks_{0u};
   std::atomic<std::uint64_t> passLoweringTbdrChunks_{0u};
   // Dedicated completion mutex protecting GPU completion waterlines,

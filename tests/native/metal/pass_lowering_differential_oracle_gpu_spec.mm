@@ -458,6 +458,12 @@ void checkExactParity(const char* name, const SceneOutput& conservative, const S
   check(conservative.stats.elidedSubpassStores == 0u, "conservative elidedSubpassStores == 0");
   check(conservative.stats.memorylessSurfacesCreated == 0u,
         "conservative memorylessSurfacesCreated == 0");
+  check(conservative.stats.strippedColorAttachments == 0u,
+        "conservative strippedColorAttachments == 0");
+  check(conservative.stats.unwrittenStencilElided == 0u,
+        "conservative unwrittenStencilElided == 0");
+  check(conservative.stats.deadDrawsSkipped == 0u, "conservative deadDrawsSkipped == 0");
+  check(conservative.stats.deadClearPassesCulled == 0u, "conservative deadClearPassesCulled == 0");
   check(conservative.stats.conservativeChunks > 0u, "conservative chunks recorded");
   check(tbdr.stats.tbdrChunks > 0u, "tbdr chunks recorded");
 }
@@ -1593,6 +1599,211 @@ void verifyResolver() {
 
 }  // namespace
 
+// Scene 19: Rule H — Color attachment stripping when COLORWRITEENABLE=0 on a Z-prepass,
+// including both fragmentless depth-only AND alpha-tested fragment shader with stripped color
+// attachment, plus D3D9 larger-DS render-area preservation.
+SceneOutput runScene19RuleHColorStrip(PassLoweringMode mode, bool alphaTestActive, bool largerDs) {
+  ModeFixture f(mode);
+  D9CSurface* ds = f.createDs(largerDs ? kSize * 2u : kSize, largerDs ? kSize * 2u : kSize, 0u,
+                              /*discard=*/0u);
+  // Chunk 1: Clear color=blue, depth=1.0; paint full red quad at z=0.8.
+  {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1},
+                     {core::RS_LIGHTING, 0},
+                     {core::RS_Z_ENABLE, 1},
+                     {core::RS_Z_WRITE_ENABLE, 1},
+                     {core::RS_Z_FUNC, 4},
+                     {core::RS_COLOR_WRITE_ENABLE, 0xf},
+                     {core::RS_ALPHA_TEST_ENABLE, 0}});
+    emitClear(w, 7u, 0xff1122aau, 1.0f, 0u);
+    emitDrawQuad(w, 0, 0, kSize, kSize, 0.8f, 0xffcc2222u);
+    f.submit(w);
+  }
+  // Chunk 2: Z-prepass on center box [6..26) with COLORWRITEENABLE=0 (z=0.3).
+  // Rule H strips color attachment 0; RT0 must preserve its red pixels and DS gets z=0.3!
+  {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1},
+                     {core::RS_LIGHTING, 0},
+                     {core::RS_Z_ENABLE, 1},
+                     {core::RS_Z_WRITE_ENABLE, 1},
+                     {core::RS_Z_FUNC, 4},
+                     {core::RS_COLOR_WRITE_ENABLE, 0u},
+                     {core::RS_ALPHA_TEST_ENABLE, alphaTestActive ? 1u : 0u},
+                     {core::RS_ALPHA_FUNC, 7u /* GREATEREQUAL */},
+                     {core::RS_ALPHA_REF, 128u}});
+    emitDrawQuad(w, 6, 6, 26, 26, 0.3f, 0xff00ff00u);
+    f.submit(w);
+  }
+  // Chunk 3: Re-enable COLORWRITEENABLE=0xf and draw yellow quad at z=0.5.
+  // Inside [6..26) depth test (0.5 < 0.3) fails -> stays red; outside turns yellow.
+  {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1},
+                     {core::RS_LIGHTING, 0},
+                     {core::RS_Z_ENABLE, 1},
+                     {core::RS_Z_WRITE_ENABLE, 0},
+                     {core::RS_Z_FUNC, 2 /* LESS */},
+                     {core::RS_COLOR_WRITE_ENABLE, 0xf},
+                     {core::RS_ALPHA_TEST_ENABLE, 0}});
+    emitDrawQuad(w, 0, 0, kSize, kSize, 0.5f, 0xffffee22u);
+    f.submit(w);
+  }
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
+// Scene 20: Gate 1 — Unwritten Stencil DontCare on fresh D24S8 surface followed by
+// explicit stencil clear, stencil write, and stencil EQUAL readback.
+SceneOutput runScene20UnwrittenStencilDontCare(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  D9CSurface* ds = f.createDs(kSize, kSize, 0u, /*discard=*/0u);
+  // Chunk 1: Pass with STENCIL_ENABLE=1 (read-only KEEP, WRITEMASK=0) on fresh D24S8
+  // where stencil was NEVER cleared or written -> Gate 1 elides stencil load+store!
+  {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1},
+                     {core::RS_LIGHTING, 0},
+                     {core::RS_Z_ENABLE, 1},
+                     {core::RS_Z_WRITE_ENABLE, 1},
+                     {core::RS_Z_FUNC, 4},
+                     {core::RS_STENCIL_ENABLE, 1},
+                     {core::RS_STENCIL_FUNC, 8 /* ALWAYS */},
+                     {core::RS_STENCIL_PASS, 1 /* KEEP */},
+                     {core::RS_STENCIL_FAIL, 1 /* KEEP */},
+                     {core::RS_STENCIL_ZFAIL, 1 /* KEEP */},
+                     {core::RS_STENCIL_WRITEMASK, 0x00}});
+    emitClear(w, 3u /* Color|Depth only — stencil untouched! */, 0xff102030u, 1.0f, 0u);
+    emitDrawQuad(w, 0, 0, kSize, kSize, 0.7f, 0xff335577u);
+    f.submit(w);
+  }
+  // Chunk 2: Now clear stencil=0 and write stencil=7 on left half [0..16).
+  {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1},
+                     {core::RS_LIGHTING, 0},
+                     {core::RS_Z_ENABLE, 0},
+                     {core::RS_Z_WRITE_ENABLE, 0},
+                     {core::RS_STENCIL_ENABLE, 1},
+                     {core::RS_STENCIL_FUNC, 8 /* ALWAYS */},
+                     {core::RS_STENCIL_PASS, 3 /* REPLACE */},
+                     {core::RS_STENCIL_REF, 7},
+                     {core::RS_STENCIL_MASK, 0xff},
+                     {core::RS_STENCIL_WRITEMASK, 0xff}});
+    emitClear(w, 4u /* Stencil only */, 0u, 1.0f, 0u);
+    emitDrawQuad(w, 0, 0, kSize / 2, kSize, 0.5f, 0xff448844u);
+    f.submit(w);
+  }
+  // Chunk 3: Read stencil EQUAL 7 -> must paint magenta ONLY on left half [0..16).
+  {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1},
+                     {core::RS_LIGHTING, 0},
+                     {core::RS_Z_ENABLE, 0},
+                     {core::RS_Z_WRITE_ENABLE, 0},
+                     {core::RS_STENCIL_ENABLE, 1},
+                     {core::RS_STENCIL_FUNC, 3 /* EQUAL */},
+                     {core::RS_STENCIL_PASS, 1 /* KEEP */},
+                     {core::RS_STENCIL_REF, 7},
+                     {core::RS_STENCIL_MASK, 0xff},
+                     {core::RS_STENCIL_WRITEMASK, 0x00}});
+    emitDrawQuad(w, 0, 0, kSize, kSize, 0.5f, 0xffee22eeu);
+    f.submit(w);
+  }
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
+// Scene 21: Gate 3 — Dead draw skip when no writes & no query, vs exact occlusion
+// sample count preservation when an occlusion query IS active.
+struct Scene21Output {
+  SceneOutput scene;
+  std::uint32_t occSamples = 0u;
+};
+
+Scene21Output runScene21DeadDrawAndOcclusion(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  D9CSurface* ds = f.createDs(kSize, kSize, 0u, /*discard=*/0u);
+  D9CQuery* query = dxmt9c_device_create_query(f.device, 9u /* OCCLUSION */, nullptr, nullptr);
+  check(query, "scene21 occlusion query");
+  {
+    Wire w;
+    // Clear green + depth=1.0, then draw with COLORWRITEENABLE=0, ZWRITE=0, STENCIL=0 (DEAD!).
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1},
+                     {core::RS_LIGHTING, 0},
+                     {core::RS_Z_ENABLE, 0},
+                     {core::RS_Z_WRITE_ENABLE, 0},
+                     {core::RS_STENCIL_ENABLE, 0},
+                     {core::RS_COLOR_WRITE_ENABLE, 0u}});
+    emitClear(w, 7u, 0xff22aa44u, 1.0f, 0u);
+    emitDrawQuad(w, 0, 0, kSize, kSize, 0.5f, 0xffff0000u);  // Dead draw -> skipped!
+    // Now start occlusion query and issue identical no-write draw -> MUST NOT be skipped!
+    std::vector<std::byte> qBegin;
+    append(qBegin, D9CCommandChunkWireQueryIssue{w.handle(query->wireIdentity), 2u /* BEGIN */});
+    w.record(D9C_COMMAND_RECORD_QUERY_ISSUE, qBegin);
+    emitDrawQuad(w, 4, 4, 20, 20, 0.5f, 0xff0000ffu);  // 16x16 = 256 pixels!
+    std::vector<std::byte> qEnd;
+    append(qEnd, D9CCommandChunkWireQueryIssue{w.handle(query->wireIdentity), 1u /* END */});
+    w.record(D9C_COMMAND_RECORD_QUERY_ISSUE, qEnd);
+    f.submit(w);
+  }
+  std::uint32_t samples = 0u;
+  const auto hr = dxmt9c_query_get_data_wait_hint(query, &samples, sizeof(samples), 1u, nullptr,
+                                                  nullptr, nullptr);
+  dxmt9c_query_release(query);
+  check(hr == 0, "scene21 occlusion query completed");
+  return {{f.readback(f.backbuffer), f.stats()}, samples};
+}
+
+// Scene 22: Rules F & I — Overwritten unread clear-only pass culling (positive) and
+// sampled live clear preservation (negative control).
+SceneOutput runScene22DeadClearCulling(PassLoweringMode mode, bool sampleIntermediateClear) {
+  ModeFixture f(mode);
+  const auto rt = f.createRtTexture();
+  Wire w;
+  // Clear rt.surf to bright red, then switch to backbuffer!
+  emitBindTargets(w, rt.surf, nullptr,
+                  {{core::RS_CULL_MODE, 1},
+                   {core::RS_LIGHTING, 0},
+                   {core::RS_Z_ENABLE, 0},
+                   {core::RS_STENCIL_ENABLE, 0}});
+  emitClear(w, 1u, 0xffee1122u);
+  if (sampleIntermediateClear) {
+    // Negative control: StretchRect reads rt.surf into backbuffer -> red clear is LIVE!
+    emitStretchRect(w, rt.surf, f.backbuffer);
+  } else {
+    // Positive case: backbuffer draws solid blue without reading rt.surf -> red clear on rt.surf
+    // is overwritten unread by the cyan clear below, so Rule I culls the red clear-only pass!
+    emitBindTargets(w, f.backbuffer, nullptr,
+                    {{core::RS_CULL_MODE, 1},
+                     {core::RS_LIGHTING, 0},
+                     {core::RS_Z_ENABLE, 0},
+                     {core::RS_STENCIL_ENABLE, 0}});
+    emitClear(w, 1u, 0xff1133ccu);
+    emitDrawQuad(w, 0, 0, kSize, kSize, 0.5f, 0xff2244ddu);
+  }
+  // Now rebind rt.surf, full-clear to cyan, draw small yellow box, then StretchRect to backbuffer
+  // (in positive case) or keep backbuffer (in negative control, so red pixels are verified!).
+  emitBindTargets(w, rt.surf, nullptr,
+                  {{core::RS_CULL_MODE, 1},
+                   {core::RS_LIGHTING, 0},
+                   {core::RS_Z_ENABLE, 0},
+                   {core::RS_STENCIL_ENABLE, 0}});
+  emitClear(w, 1u, 0xff22eeffu);
+  emitDrawQuad(w, 8, 8, 24, 24, 0.5f, 0xffffee11u);
+  if (!sampleIntermediateClear) {
+    emitStretchRect(w, rt.surf, f.backbuffer);
+  }
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
 int main() {
   setenv("DXMT9_METAL_OCCLUSION", "1", 1);
   verifyResolver();
@@ -1820,7 +2031,55 @@ int main() {
       check(t.stats.fullscreenOverwriteDontCareLoads == 0u, name);
     }
   }
+  {
+    const auto consA = runScene19RuleHColorStrip(PassLoweringMode::Conservative, false, false);
+    const auto tbdrA = runScene19RuleHColorStrip(PassLoweringMode::Tbdr, false, false);
+    checkExactParity("scene19a-rule-h-color-strip-fragmentless", consA, tbdrA);
+    check(tbdrA.stats.strippedColorAttachments >= 1u,
+          "TBDR stripped unwritten color attachment on Z-prepass");
 
-  std::printf("PASS: pass_lowering_differential_oracle_spec (18 Metal 4 GPU scenes + resolver)\n");
+    const auto consB = runScene19RuleHColorStrip(PassLoweringMode::Conservative, true, false);
+    const auto tbdrB = runScene19RuleHColorStrip(PassLoweringMode::Tbdr, true, false);
+    checkExactParity("scene19b-rule-h-color-strip-alpha-test-fs", consB, tbdrB);
+    check(tbdrB.stats.strippedColorAttachments >= 1u,
+          "TBDR stripped unwritten color attachment with active alpha-test FS");
+
+    const auto consC = runScene19RuleHColorStrip(PassLoweringMode::Conservative, false, true);
+    const auto tbdrC = runScene19RuleHColorStrip(PassLoweringMode::Tbdr, false, true);
+    checkExactParity("scene19c-rule-h-color-strip-larger-ds-area", consC, tbdrC);
+    check(tbdrC.stats.strippedColorAttachments >= 1u,
+          "TBDR stripped color attachment while preserving smaller-RT render area on larger DS");
+  }
+  {
+    const auto cons = runScene20UnwrittenStencilDontCare(PassLoweringMode::Conservative);
+    const auto tbdr = runScene20UnwrittenStencilDontCare(PassLoweringMode::Tbdr);
+    checkExactParity("scene20-unwritten-stencil-dontcare", cons, tbdr);
+    check(tbdr.stats.unwrittenStencilElided >= 1u,
+          "TBDR elided unwritten stencil load+store before first stencil write");
+  }
+  {
+    const auto cons = runScene21DeadDrawAndOcclusion(PassLoweringMode::Conservative);
+    const auto tbdr = runScene21DeadDrawAndOcclusion(PassLoweringMode::Tbdr);
+    checkExactParity("scene21-dead-draw-skip-and-occlusion", cons.scene, tbdr.scene);
+    check(tbdr.scene.stats.deadDrawsSkipped >= 1u, "TBDR skipped dead no-write draw");
+    check(cons.occSamples > 0u && tbdr.occSamples == cons.occSamples,
+          "occlusion query sample count matches Conservative bit-for-bit");
+  }
+  {
+    const auto consPos = runScene22DeadClearCulling(PassLoweringMode::Conservative, false);
+    const auto tbdrPos = runScene22DeadClearCulling(PassLoweringMode::Tbdr, false);
+    checkExactParity("scene22a-rule-i-overwritten-clear-culled", consPos, tbdrPos);
+    check(tbdrPos.stats.deadClearPassesCulled >= 1u,
+          "TBDR culled overwritten unread clear-only pass");
+    check(tbdrPos.stats.openedPasses < consPos.stats.openedPasses,
+          "TBDR opened strictly fewer passes after culling dead clear");
+
+    const auto consNeg = runScene22DeadClearCulling(PassLoweringMode::Conservative, true);
+    const auto tbdrNeg = runScene22DeadClearCulling(PassLoweringMode::Tbdr, true);
+    checkExactParity("scene22b-rule-i-live-sampled-clear-preserved", consNeg, tbdrNeg);
+    check(tbdrNeg.stats.deadClearPassesCulled == 0u, "TBDR preserved live sampled clear-only pass");
+  }
+
+  std::printf("PASS: pass_lowering_differential_oracle_spec (22 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

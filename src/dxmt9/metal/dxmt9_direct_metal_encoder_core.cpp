@@ -34,6 +34,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     ValidatedWireChunk& chunk, DirectMetalBackendOps& ops,
     const DirectEncodeChunkOptions& options) {
   const bool countersEnabled = options.countersEnabled;
+  const bool tbdr = options.passLoweringMode == PassLoweringMode::Tbdr;
   (void)countersEnabled;
   DirectEncodeChunkResult result;
   // Both ownership-checked paths assert affinity even for empty chunks;
@@ -83,24 +84,58 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       result.prefixDrained = ops.drainCommittedPrefixFence();
     return result;
   };
-  auto flushClear = [&] {
+  auto flushClear = [&](std::uint32_t triggerRecIdx) {
     auto& pending = state_.pendingClear;
     if (!pending.aspects) return true;
+    std::uint8_t liveColorMask = (pending.aspects & 1u) != 0u ? 0xfu : 0u;
+    if (tbdr && ops.supportsDeadClearElision() && passDag_.valid()) {
+      const auto info = passDag_.findPendingClearFlushInfo(triggerRecIdx);
+      const core::Handle expectedDs =
+          (pending.aspects & (2u | 4u)) == 0u ? core::Handle{} : pending.depthStencil;
+      bool targetsMatch = info.valid && info.expectedAspects == pending.aspects &&
+                          info.expectedDsHandle == expectedDs.value;
+      if (targetsMatch) {
+        for (std::size_t rtIdx = 0u; rtIdx < 4u; ++rtIdx) {
+          const std::uint64_t expectedRt =
+              pending.renderTargets[rtIdx] ? pending.renderTargets[rtIdx].value : 0u;
+          if (info.expectedRtHandles[rtIdx] != expectedRt) {
+            targetsMatch = false;
+            break;
+          }
+        }
+      }
+      if (targetsMatch) {
+        const std::uint8_t liveAspects =
+            filterLivePendingClearAspects(tbdr, true, pending.aspects, info.liveAspects);
+        if (liveAspects == 0u) {
+          ++result.deadClearPassesCulled;
+          pending.reset();
+          return true;
+        }
+        pending.aspects = liveAspects;
+        liveColorMask = (liveAspects & 1u) != 0u ? info.liveColorMask : 0u;
+      }
+    }
     ActivePassWriteTextures writes;
+    const std::array<core::Handle, 4> flushRts =
+        (pending.aspects & 1u) == 0u ? std::array<core::Handle, 4>{} : pending.renderTargets;
     const core::Handle flushDs =
         (pending.aspects & (2u | 4u)) == 0u ? core::Handle{} : pending.depthStencil;
     PassDagHints clearHints{};
     clearHints.valid = true;
+    clearHints.colorWrittenMask = liveColorMask;
     clearHints.passUsesDepth = (pending.aspects & 2u) != 0u;
     clearHints.passUsesStencil = (pending.aspects & 4u) != 0u;
     clearHints.passWritesDepth = clearHints.passUsesDepth;
     clearHints.passWritesStencil = clearHints.passUsesStencil;
     clearHints.readsAllTextures = false;
     clearHints.sampledTexCount = 0u;
-    OpenedPassAttachments ignored{};
-    if (!ops.openRenderPassWithHints(pending.renderTargets, flushDs, &pending, writes, clearHints,
-                                     ignored))
+    OpenedPassAttachments attached{};
+    if (!ops.openRenderPassWithHints(flushRts, flushDs, &pending, writes, clearHints, attached))
       return false;
+    result.strippedColorAttachments +=
+        static_cast<std::uint32_t>(std::popcount(static_cast<unsigned>(attached.omittedColorMask)));
+    if (attached.unwrittenStencilElided) ++result.unwrittenStencilElided;
     ++result.openedPasses;
     ++result.pendingClearsFlushed;
     ops.closeRenderPassWithDiscard(0u, 0u, Split::ClearBarrier);
@@ -117,7 +152,6 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     }
     chunk.sectionsValidated = true;
   }
-  const bool tbdr = options.passLoweringMode == PassLoweringMode::Tbdr;
   const auto header = load<D9CCommandChunkWireHeader>(chunk.slab.data());
   passDag_.reset();
   if (tbdr && chunkPassDagEnabled()) {
@@ -141,7 +175,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         options.lookaheadChunks, [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); },
         [&](core::Handle h) { return ops.resolveSurfaceCrossFrameDiscardMask(h); },
         [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); },
-        ops.supportsInPassQueries());
+        ops.supportsInPassQueries(), ops.hasActiveOcclusionQuery());
   }
   // PhysicalPassHints.HintScope: only the encoder carried into this chunk
   // can consume the preexisting event's slot masks. Every newly opened
@@ -166,7 +200,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                       options.midChunkCap && recordsInWindow >= options.midChunkCap;
     if (!perPass && !perN) return true;
     closeWithCarriedHints(Split::OrderedControl);
-    if (!flushClear()) return false;
+    if (!flushClear(i)) return false;
     if (!ops.commitSubCommandBuffer(false, chunk.chunkSeqId, false, 0)) return false;
     ++result.committedSubCbs;
     recordsInWindow = 0;
@@ -205,7 +239,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       }
       if (!upload.textureUploads.empty()) {
         closeWithCarriedHints(Split::Upload);
-        if (!flushClear()) return false;
+        if (!flushClear(i)) return false;
         if (!ops.encodeUmaTextureUploads(upload)) return false;
       }
       if (upload.deferConsumerAdvanceToGpu &&
@@ -263,6 +297,32 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       if (oldPs != state_.pixelShader && !state_.pixelShader)
         state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
       if (kind == DirectWireOpcodeClass::Draw) {
+        std::uint8_t boundRtMask = 0u;
+        for (std::size_t rtIdx = 0u; rtIdx < state_.renderTargets.size(); ++rtIdx) {
+          if (state_.renderTargets[rtIdx]) boundRtMask |= static_cast<std::uint8_t>(1u << rtIdx);
+        }
+        const std::uint8_t drawColorMask =
+            computeDrawColorWriteMask(boundRtMask, state_.renderStates[core::RS_COLOR_WRITE_ENABLE],
+                                      state_.renderStates[core::RS_COLOR_WRITE_ENABLE1],
+                                      state_.renderStates[core::RS_COLOR_WRITE_ENABLE2],
+                                      state_.renderStates[core::RS_COLOR_WRITE_ENABLE3]);
+        const bool zEnableNow = state_.renderStates[core::RS_Z_ENABLE] != 0u;
+        const bool zWriteNow = state_.renderStates[core::RS_Z_WRITE_ENABLE] != 0u;
+        const bool stencilEnableNow = state_.renderStates[core::RS_STENCIL_ENABLE] != 0u;
+        const bool writesStencilNow = drawWritesStencilState(
+            stencilEnableNow, state_.renderStates[core::RS_STENCIL_WRITEMASK],
+            state_.renderStates[core::RS_STENCIL_FAIL], state_.renderStates[core::RS_STENCIL_ZFAIL],
+            state_.renderStates[core::RS_STENCIL_PASS],
+            state_.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
+            state_.renderStates[core::RS_STENCIL_CCW_FAIL],
+            state_.renderStates[core::RS_STENCIL_CCW_ZFAIL],
+            state_.renderStates[core::RS_STENCIL_CCW_PASS]);
+        if (isDeadDrawState(tbdr, boundRtMask, static_cast<bool>(state_.depthStencil),
+                            drawColorMask, zEnableNow, zWriteNow, writesStencilNow,
+                            ops.hasActiveOcclusionQuery())) {
+          ++result.deadDrawsSkipped;
+          return true;
+        }
         bool hazard = false;
         const bool mayIntroduceHazard =
             ((state_.stateDirty | state_.encoderDirty) &
@@ -280,7 +340,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           passHazardFree = !hazard;
         }
         const bool usesDepth = drawActuallyUsesDepth(state_);
-        const bool usesStencil = state_.renderStates[core::RS_STENCIL_ENABLE] != 0u;
+        const bool usesStencil = stencilEnableNow;
         const bool needDs = usesDepth || usesStencil;
         const bool dsIncompatible = state_.openDs
                                         ? (state_.openDs != state_.depthStencil ||
@@ -288,8 +348,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                                         : (needDs && static_cast<bool>(state_.depthStencil));
         const bool drawSrgbWrite = (state_.renderStates[core::RS_SRGB_WRITE_ENABLE] != 0u);
         const bool changed =
-            state_.passOpen && (state_.openRts != state_.renderTargets || dsIncompatible ||
-                                state_.openPassSrgbWrite != drawSrgbWrite);
+            state_.passOpen &&
+            (state_.openRts != state_.renderTargets || dsIncompatible ||
+             state_.needsColorReopen(drawColorMask) || state_.openPassSrgbWrite != drawSrgbWrite);
         if (hazard || changed) {
           closeWithCarriedHints(hazard ? Split::Hazard : Split::RenderTargetChange);
           if (hazard) ++result.rawHazardSplits;
@@ -324,7 +385,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         if (state_.pendingClear.aspects &&
             (state_.pendingClear.renderTargets != state_.renderTargets ||
              state_.pendingClear.depthStencil != state_.depthStencil || pendingClearSampleHazard()))
-          if (!flushClear()) return false;
+          if (!flushClear(i)) return false;
         DirectUpData upData{};
         if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
             record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
@@ -427,6 +488,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
           if (attached.depth && (effHints.dsDiscardMask & 2u)) ++result.discardedDepthStores;
           if (attached.stencil && (effHints.dsDiscardMask & 4u)) ++result.discardedStencilStores;
+          result.strippedColorAttachments += static_cast<std::uint32_t>(
+              std::popcount(static_cast<unsigned>(attached.omittedColorMask)));
+          if (attached.unwrittenStencilElided) ++result.unwrittenStencilElided;
           if (pending) ++result.pendingClearsFlushed;
           state_.pendingClear.reset();
           state_.onRenderPassOpened(state_.renderTargets, passDs, writes, attached,
@@ -485,12 +549,12 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       if (wasOpen && !split(more, true)) return false;
       if (canCoalescePendingClear(facts)) {
         if (!state_.pendingClear.canCoalesce(facts, state_.renderTargets, state_.depthStencil))
-          if (!flushClear()) return false;
+          if (!flushClear(i)) return false;
         if (!state_.pendingClear.coalesce(facts, clear, state_.renderTargets, state_.depthStencil))
           return false;
         ++result.pendingClearsFused;
       } else {
-        if (!flushClear() ||
+        if (!flushClear(i) ||
             !ops.emitImmediateClear(clear, clearRects, state_.renderTargets, state_.depthStencil,
                                     state_.viewport, state_.scissorRect, scissorEnabled))
           return false;
@@ -506,7 +570,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       } else {
         const bool boundary = state_.passOpen || state_.pendingClear.aspects;
         closeWithCarriedHints(Split::Query);
-        if (!flushClear()) return false;
+        if (!flushClear(i)) return false;
         if (!split(more, boundary)) return false;
         if (!ops.emitQueryIssue(payload, chunk.handles, chunk.chunkSeqId)) return false;
       }
@@ -584,7 +648,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           reason = Split::SurfaceCopy;
       }
       closeWithCarriedHints(reason, closeDsDiscard, closeColorDiscard);
-      if (!flushClear()) return false;
+      if (!flushClear(i)) return false;
       if (!split(more, boundary)) return false;
       bool ok = false;
       switch (kind) {
@@ -1332,6 +1396,34 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                       if (oldPs != state_.pixelShader && !state_.pixelShader)
                         state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
                       if (rKind == DirectWireOpcodeClass::Draw) {
+                        std::uint8_t fusedRtMask = 0u;
+                        for (std::size_t rtIdx = 0u; rtIdx < state_.renderTargets.size(); ++rtIdx) {
+                          if (state_.renderTargets[rtIdx])
+                            fusedRtMask |= static_cast<std::uint8_t>(1u << rtIdx);
+                        }
+                        const std::uint8_t fusedColorMask = computeDrawColorWriteMask(
+                            fusedRtMask, state_.renderStates[core::RS_COLOR_WRITE_ENABLE],
+                            state_.renderStates[core::RS_COLOR_WRITE_ENABLE1],
+                            state_.renderStates[core::RS_COLOR_WRITE_ENABLE2],
+                            state_.renderStates[core::RS_COLOR_WRITE_ENABLE3]);
+                        const bool fusedWritesStencil = drawWritesStencilState(
+                            state_.renderStates[core::RS_STENCIL_ENABLE] != 0u,
+                            state_.renderStates[core::RS_STENCIL_WRITEMASK],
+                            state_.renderStates[core::RS_STENCIL_FAIL],
+                            state_.renderStates[core::RS_STENCIL_ZFAIL],
+                            state_.renderStates[core::RS_STENCIL_PASS],
+                            state_.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
+                            state_.renderStates[core::RS_STENCIL_CCW_FAIL],
+                            state_.renderStates[core::RS_STENCIL_CCW_ZFAIL],
+                            state_.renderStates[core::RS_STENCIL_CCW_PASS]);
+                        if (isDeadDrawState(tbdr, fusedRtMask,
+                                            static_cast<bool>(state_.depthStencil), fusedColorMask,
+                                            state_.renderStates[core::RS_Z_ENABLE] != 0u,
+                                            state_.renderStates[core::RS_Z_WRITE_ENABLE] != 0u,
+                                            fusedWritesStencil, false)) {
+                          ++result.deadDrawsSkipped;
+                          continue;
+                        }
                         std::span<const std::byte> vertex, index;
                         if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
                             rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
@@ -1435,7 +1527,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     } else {
       close(Split::Final);
     }
-    if (!flushClear()) return fail();
+    if (!flushClear(ChunkPassDag::kChunkEndFlushTrigger)) return fail();
   }
   if (!ops.commitSubCommandBuffer(true, chunk.chunkSeqId, chunk.hasPresent, chunk.presentOrdinal))
     return fail();
@@ -1457,12 +1549,13 @@ bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops, bool* ou
   }
   if (state_.pendingClear.aspects) {
     ActivePassWriteTextures writes;
+    const std::array<core::Handle, 4> flushRts = (state_.pendingClear.aspects & 1u) == 0u
+                                                     ? std::array<core::Handle, 4>{}
+                                                     : state_.pendingClear.renderTargets;
     const core::Handle flushDs = (state_.pendingClear.aspects & (2u | 4u)) == 0u
                                      ? core::Handle{}
                                      : state_.pendingClear.depthStencil;
-    if (!ops.openRenderPass(state_.pendingClear.renderTargets, flushDs, &state_.pendingClear,
-                            writes))
-      return false;
+    if (!ops.openRenderPass(flushRts, flushDs, &state_.pendingClear, writes)) return false;
     if (outOpenedPass) *outOpenedPass = true;
     ops.closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::ClearBarrier);
     state_.pendingClear.reset();

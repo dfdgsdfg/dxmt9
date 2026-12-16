@@ -183,6 +183,12 @@ public:
                       std::span<const DirectWireHandleRef> resolvedHandles,
                       std::uint64_t chunkSeqId) override;
   bool supportsInPassQueries() const noexcept override { return true; }
+  bool hasActiveOcclusionQuery() const noexcept override {
+    return queue_.hasActiveOcclusionScope();
+  }
+  bool supportsDeadClearElision() const noexcept override {
+    return passLoweringMode_ == PassLoweringMode::Tbdr;
+  }
   bool preservesMetal4TablesOnPassOpen() const noexcept override { return true; }
   bool supportsSubpassFusion() const noexcept override {
     return passLoweringMode_ == PassLoweringMode::Tbdr;
@@ -512,6 +518,8 @@ private:
   bool activeStencilStorePending_ = false;
   bool activeDepthEagerDiscard_ = false;
   bool activeStencilEagerDiscard_ = false;
+  bool activeStencilUndefinedAtOpen_ = false;
+  bool activePassWroteStencil_ = false;
   static constexpr std::size_t kVisibilitySlotsPerBuffer = 512u;
   struct VisibilityBufferSlice {
     metal_base::MtlBufferHandle buffer;

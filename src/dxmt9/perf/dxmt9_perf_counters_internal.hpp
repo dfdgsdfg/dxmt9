@@ -380,6 +380,10 @@ struct Counters {
   std::atomic<std::uint64_t> renderPassStoreActionStencilDontCare{0};
   std::atomic<std::uint64_t> renderPassLoadActionDontCare{0};
   std::atomic<std::uint64_t> renderPassFullscreenOverwriteDontCare{0};
+  std::atomic<std::uint64_t> renderPassColorAttachmentStripped{0};
+  std::atomic<std::uint64_t> renderPassUnwrittenStencilElided{0};
+  std::atomic<std::uint64_t> deadDrawsSkipped{0};
+  std::atomic<std::uint64_t> deadClearPassesCulled{0};
   std::atomic<std::uint64_t> subpassFusionFusedSubpasses{0};
   std::atomic<std::uint64_t> subpassFusionElidedStores{0};
   std::atomic<std::uint64_t> subpassFusionAdjacentPairs{0};

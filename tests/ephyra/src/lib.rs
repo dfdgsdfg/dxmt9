@@ -229,16 +229,54 @@ pub struct ElisionResult {
     pub failed_step: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PassRulesCommand {
+    pub op: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+    pub value: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PassRulesResult {
+    pub chunks: u64,
+    pub passes: u64,
+    pub encoded_draws: u64,
+    pub stripped_color_attachments: u64,
+    pub reopen_after_color_strip: u64,
+    pub unwritten_stencil_elided: u64,
+    pub stencil_written_then_preserved: u64,
+    pub dead_draws_skipped: u64,
+    pub occlusion_draws_preserved: u64,
+    pub dead_clears_culled: u64,
+    pub live_clears_preserved: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_chunk: u32,
+}
+
 #[link(name = "dxmt9_ephyra_pass_store_elision")]
 extern "C" {
     fn dxmt9_ephyra_pass_store_elision(
         commands: *const ElisionCommand,
         count: usize,
     ) -> ElisionResult;
+    fn dxmt9_ephyra_pass_elision_rules(
+        commands: *const PassRulesCommand,
+        count: usize,
+    ) -> PassRulesResult;
 }
 
 pub fn pass_store_elision_sequence(commands: &[ElisionCommand]) -> ElisionResult {
     unsafe { dxmt9_ephyra_pass_store_elision(commands.as_ptr(), commands.len()) }
+}
+
+pub fn pass_elision_rules_sequence(commands: &[PassRulesCommand]) -> PassRulesResult {
+    unsafe { dxmt9_ephyra_pass_elision_rules(commands.as_ptr(), commands.len()) }
 }
 
 #[repr(C)]

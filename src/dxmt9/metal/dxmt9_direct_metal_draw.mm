@@ -2651,6 +2651,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const std::int32_t hwBaseVertex = useStageIn ? (shiftedBaseVertexToStreams ? 0 : base) : 0;
   const u32 hwVertexStart =
       useStageIn ? (shiftedStartVertexToStreams ? 0u : static_cast<u32>(draw.startVertex)) : 0u;
+  if (activeStencilStorePending_ && !activePassWroteStencil_ &&
+      drawWritesStencilState(
+          s.renderStates[RS_STENCIL_ENABLE] != 0u, s.renderStates[RS_STENCIL_WRITEMASK],
+          s.renderStates[RS_STENCIL_FAIL], s.renderStates[RS_STENCIL_ZFAIL],
+          s.renderStates[RS_STENCIL_PASS], s.renderStates[RS_TWO_SIDED_STENCIL_MODE] != 0u,
+          s.renderStates[RS_STENCIL_CCW_FAIL], s.renderStates[RS_STENCIL_CCW_ZFAIL],
+          s.renderStates[RS_STENCIL_CCW_PASS])) {
+    activePassWroteStencil_ = true;
+  }
   if (deferredOcclusionScope_ && !armDeferredOcclusionScopeForDraw()) {
     return logDirectWireFailure(activeSeqId_);
   }

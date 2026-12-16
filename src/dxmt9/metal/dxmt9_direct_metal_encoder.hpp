@@ -76,6 +76,10 @@ struct PassLoweringStats {
   std::uint64_t fusedSubpasses = 0;
   std::uint64_t elidedSubpassStores = 0;
   std::uint64_t fullscreenOverwriteDontCareLoads = 0;
+  std::uint64_t strippedColorAttachments = 0;
+  std::uint64_t unwrittenStencilElided = 0;
+  std::uint64_t deadDrawsSkipped = 0;
+  std::uint64_t deadClearPassesCulled = 0;
   std::uint64_t memorylessSurfacesCreated = 0;
   std::uint64_t conservativeChunks = 0;
   std::uint64_t tbdrChunks = 0;
@@ -113,14 +117,21 @@ struct DirectEncodeChunkResult {
   std::uint32_t fusedSubpasses = 0;
   std::uint32_t elidedSubpassStores = 0;
   std::uint32_t fullscreenOverwriteDontCareLoads = 0;
+  std::uint32_t strippedColorAttachments = 0;
+  std::uint32_t unwrittenStencilElided = 0;
+  std::uint32_t deadDrawsSkipped = 0;
+  std::uint32_t deadClearPassesCulled = 0;
 };
 
 using SubpassFusionDiagReason = perf::SubpassFusionDiagBucket;
 
 inline bool subpassFeedsTexture(const ChunkPassDag::DagEvent& producer,
                                 const ChunkPassDag::DagEvent& consumer) noexcept {
-  for (const auto own : producer.rtOwningTex) {
+  for (std::size_t s = 0u; s < producer.rtOwningTex.size(); ++s) {
+    const auto own = producer.rtOwningTex[s];
     if (own == 0u) continue;
+    if ((producer.colorWrittenMask & (1u << s)) == 0u && (producer.pendingClearAspects & 1u) == 0u)
+      continue;
     for (std::size_t k = 0u; k < consumer.sampledTexCount && k < consumer.sampledTexIds.size(); ++k)
       if (consumer.sampledTexIds[k] == own) return true;
   }
@@ -308,6 +319,8 @@ public:
                               std::span<const DirectWireHandleRef> resolvedHandles,
                               std::uint64_t chunkSeqId) = 0;
   virtual bool supportsInPassQueries() const noexcept { return false; }
+  virtual bool hasActiveOcclusionQuery() const noexcept { return false; }
+  virtual bool supportsDeadClearElision() const noexcept { return false; }
   virtual bool preservesMetal4TablesOnPassOpen() const noexcept { return false; }
   virtual bool supportsSubpassFusion() const noexcept { return false; }
   virtual void noteSubpassFusionDiag(SubpassFusionDiagReason reason,

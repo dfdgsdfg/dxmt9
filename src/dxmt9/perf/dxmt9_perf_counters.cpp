@@ -973,6 +973,22 @@ void countRenderPassLoadActionColorDontCare(bool fullscreenOverwrite) {
   }
 }
 
+void countRenderPassColorAttachmentStripped() {
+  add(counters().renderPassColorAttachmentStripped);
+}
+
+void countRenderPassUnwrittenStencilElided() {
+  add(counters().renderPassUnwrittenStencilElided);
+}
+
+void countDeadDrawSkipped(std::uint64_t delta) {
+  if (delta != 0u) add(counters().deadDrawsSkipped, delta);
+}
+
+void countDeadClearPassCulled(std::uint64_t delta) {
+  if (delta != 0u) add(counters().deadClearPassesCulled, delta);
+}
+
 void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta) {
   if (delta == 0u) return;
   auto& c = counters();

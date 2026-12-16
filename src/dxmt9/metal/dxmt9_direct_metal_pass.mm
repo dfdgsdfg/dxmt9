@@ -435,6 +435,9 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
     bool isSrgb = false;
   };
   std::array<PendingColorAttach, 4> colorAttach{};
+  std::array<const resources::SurfaceRecord*, 4> rtRecords{};
+  std::uint8_t presentColorMask = 0u;
+  std::uint8_t clearedColorMask = 0u;
   std::uint8_t colorResolveMask = 0u;
   std::uint8_t colorDiscardMask = 0u;
   const bool tbdr = (passLoweringMode_ == PassLoweringMode::Tbdr);
@@ -448,12 +451,157 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
       continue;
     }
     if (s->desc.depthStencil || !include(*s, rts[i])) return logDirectWireFailure(activeSeqId_);
-    const bool clearing = clear && (clear->aspects & 1u) && clear->renderTargets[i] == rts[i];
+    rtRecords[i] = s;
+    presentColorMask |= static_cast<std::uint8_t>(1u << i);
+    if (clear && (clear->aspects & 1u) && clear->renderTargets[i] == rts[i]) {
+      clearedColorMask |= static_cast<std::uint8_t>(1u << i);
+    }
+  }
+  const bool hasBoundColor = (presentColorMask != 0u);
+  const bool willHaveColorAttach =
+      !tbdr ? hasBoundColor
+            : ((presentColorMask &
+                (hints.valid ? (hints.colorWrittenMask | clearedColorMask) : 0xfu)) != 0u);
+  bool depthStorePending = false, stencilStorePending = false;
+  bool depthEagerDiscard = false, stencilEagerDiscard = false;
+  bool stencilUndefinedAtOpen = false;
+  id<MTLTexture> dsMtlTex = nil;
+  bool dsHasDepth = false, dsHasStencil = false;
+  bool dsClearDepth = false, dsClearStencil = false;
+  MTLLoadAction depthLoad = MTLLoadActionLoad;
+  MTLLoadAction stencilLoad = MTLLoadActionLoad;
+  MTLStoreAction depthStore = MTLStoreActionStore;
+  MTLStoreAction stencilStore = MTLStoreActionStore;
+  double dsClearDepthVal = clear ? clear->z : 1.0;
+  std::uint32_t dsClearStencilVal = clear ? clear->stencil : 0u;
+  if (ds) {
+    const auto* s = findCachedSurface(ds.value);
+    if (!s || !s->texture || !s->desc.depthStencil) return logDirectWireFailure(activeSeqId_);
+    // D3D9 permits a depth/stencil larger than the color targets (GT1 keeps
+    // its full-size depth buffer bound while drawing downsampled bloom).
+    // Colors still agree exactly; depth must cover the render area and match
+    // its sample count. Explicit Metal render dimensions preserve that area.
+    const auto depthSamples = std::max(1u, core::sampleCount(s->desc.multiSampleType));
+    if (any) {
+      if (depthSamples != samples || s->desc.width < width || s->desc.height < height)
+        return logDirectWireFailure(activeSeqId_);
+    } else if (!include(*s, ds))
+      return logDirectWireFailure(activeSeqId_);
+    id<MTLTexture> probedDsTex = metal_direct::mtlTexture(s->texture);
+    const metal_base::PixelFormat dsFmt =
+        static_cast<metal_base::PixelFormat>([probedDsTex pixelFormat]);
+    const bool match = clear && clear->depthStencil == ds;
+    const bool deferStore = tbdr && hints.deferDsStore;
+    const bool hasDepthAspect = convert::formatHasDepthAspect(s->desc.format);
+    const bool hasStencilAspect = convert::formatHasStencilAspect(s->desc.format);
+    const bool candidateClearDepth = match && (clear->aspects & 2u);
+    const bool candidateClearStencil = match && (clear->aspects & 4u);
+    const bool canOmitDsAspect = tbdr && hints.valid;
+    const bool omitDepth = hasDepthAspect && canOmitDsAspect && !hints.passUsesDepth &&
+                           !candidateClearDepth &&
+                           (willHaveColorAttach ||
+                            (hasStencilAspect && (hints.passUsesStencil || candidateClearStencil)));
+    if (hasDepthAspect && !omitDepth) {
+      dsHasDepth = true;
+      depthFormat = dsFmt;
+      dsClearDepth = candidateClearDepth;
+      depthEagerDiscard = tbdr && ((hints.dsDiscardMask & 2u) != 0u);
+      depthStorePending = deferStore && !depthEagerDiscard;
+      const bool allowDepthDontCare =
+          tbdr && (((s->undefinedAspectMask & 2u) != 0u) || hints.depthLoadDontCare);
+      depthLoad = dsClearDepth ? MTLLoadActionClear
+                               : (allowDepthDontCare ? MTLLoadActionDontCare : MTLLoadActionLoad);
+      depthStore = depthStorePending
+                       ? MTLStoreActionUnknown
+                       : (depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
+    }
+    if (hasStencilAspect) {
+      const bool omitStencil = canOmitDsAspect && !hints.passUsesStencil &&
+                               !candidateClearStencil && (willHaveColorAttach || dsHasDepth);
+      if (!omitStencil) {
+        dsHasStencil = true;
+        stencilFormat = dsFmt;
+        dsClearStencil = candidateClearStencil;
+        const bool stencilUndefinedBefore = (s->undefinedAspectMask & 4u) != 0u;
+        stencilUndefinedAtOpen = stencilUndefinedBefore;
+        const bool unwrittenElide =
+            canElideUnwrittenStencil(tbdr, stencilUndefinedBefore, dsClearStencil, hints.valid,
+                                     hints.passWritesStencil, hints.openAtChunkEnd);
+        if (unwrittenElide) {
+          stencilEagerDiscard = true;
+          stencilStorePending = false;
+          stencilLoad = MTLLoadActionDontCare;
+          stencilStore = MTLStoreActionDontCare;
+          attached.unwrittenStencilElided = true;
+          if (countersEnabled_) perf::countRenderPassUnwrittenStencilElided();
+        } else {
+          stencilEagerDiscard = tbdr && ((hints.dsDiscardMask & 4u) != 0u);
+          stencilStorePending = deferStore && !stencilEagerDiscard;
+          stencilLoad = dsClearStencil ? MTLLoadActionClear
+                                       : ((tbdr && stencilUndefinedBefore) ? MTLLoadActionDontCare
+                                                                           : MTLLoadActionLoad);
+          stencilStore = stencilStorePending
+                             ? MTLStoreActionUnknown
+                             : (stencilEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
+        }
+      }
+    }
+    if (hasBoundColor && (dsHasDepth || dsHasStencil) &&
+        writes.count < writes.owningTextures.size()) {
+      writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
+    }
+    const bool dsNeedsPrivate =
+        (dsHasDepth && (depthLoad == MTLLoadActionLoad || depthStore != MTLStoreActionDontCare)) ||
+        (dsHasStencil &&
+         (stencilLoad == MTLLoadActionLoad || stencilStore != MTLStoreActionDontCare));
+    if (s->isMemoryless && dsNeedsPrivate) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), ds,
+                                                  activeSeqId_)) {
+        return logDirectWireFailure(activeSeqId_);
+      }
+      s = findCachedSurface(ds.value);
+      if (!s || !s->texture) return logDirectWireFailure(activeSeqId_);
+    }
+    dsMtlTex = metal_direct::mtlTexture(s->texture);
+    attached.stencil = dsHasStencil;
+    attached.depth = dsHasDepth;
+    attached.supportedDsMask = (hasDepthAspect ? 2u : 0u) | (hasStencilAspect ? 4u : 0u);
+    const std::uint64_t dsOwnerId = resolveOwningTextureId(ds);
+    if (dsHasDepth) {
+      if (dsClearDepth || depthLoad == MTLLoadActionDontCare) {
+        crossFrameLedger_.noteFullClear(dsOwnerId, 2u);
+      } else if (depthLoad == MTLLoadActionLoad) {
+        crossFrameLedger_.noteReadOrLoad(dsOwnerId, 2u);
+      }
+    }
+    if (dsHasStencil) {
+      if (dsClearStencil || stencilLoad == MTLLoadActionDontCare) {
+        crossFrameLedger_.noteFullClear(dsOwnerId, 4u);
+      } else if (stencilLoad == MTLLoadActionLoad) {
+        crossFrameLedger_.noteReadOrLoad(dsOwnerId, 4u);
+      }
+    }
+  }
+  // Rule H / G: strip unwritten, uncleared color attachments when at least one
+  // other attachment (color or depth/stencil) remains.
+  const std::uint8_t colorStripMask =
+      computePassColorStripMask(tbdr, hints.valid, presentColorMask, hints.colorWrittenMask,
+                                clearedColorMask, dsHasDepth || dsHasStencil);
+  attached.omittedColorMask = colorStripMask;
+  for (std::size_t i = 0; i < rts.size(); ++i) {
+    const auto* s = rtRecords[i];
+    if (!s) continue;
+    const std::uint8_t bit = static_cast<std::uint8_t>(1u << i);
+    if ((colorStripMask & bit) != 0u) {
+      if (countersEnabled_) perf::countRenderPassColorAttachmentStripped();
+      continue;
+    }
+    const bool clearing = (clearedColorMask & bit) != 0u;
     const bool hasResolve = static_cast<bool>(s->resolveTexture);
-    const bool discardColor = tbdr && ((hints.colorDiscardMask & (1u << i)) != 0u);
+    const bool discardColor = tbdr && ((hints.colorDiscardMask & bit) != 0u);
     const bool deferColor = tbdr && !discardColor && (!hasResolve || !s->isMemoryless) &&
-                            ((hints.deferColorStoreMask & (1u << i)) != 0u);
-    const bool fullscreenOverwrite = tbdr && ((hints.colorLoadDontCareMask & (1u << i)) != 0u);
+                            ((hints.deferColorStoreMask & bit) != 0u);
+    const bool fullscreenOverwrite = tbdr && ((hints.colorLoadDontCareMask & bit) != 0u);
     const bool allowDontCareColor =
         tbdr ? (((s->undefinedAspectMask & 1u) != 0u) || fullscreenOverwrite)
              : ((s->undefinedAspectMask & 8u) != 0u);
@@ -500,117 +648,13 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
     colorAttach[i].clearing = clearing;
     colorAttach[i].deferStore = deferColor;
     colorAttach[i].isSrgb = useSrgbView;
-    if (hasResolve) colorResolveMask |= static_cast<std::uint8_t>(1u << i);
-    if (discardColor) colorDiscardMask |= static_cast<std::uint8_t>(1u << i);
+    if (hasResolve) colorResolveMask |= bit;
+    if (discardColor) colorDiscardMask |= bit;
     const std::uint64_t rtOwnerId = resolveOwningTextureId(rts[i]);
     if (colorLoad == MTLLoadActionClear || colorLoad == MTLLoadActionDontCare) {
       crossFrameLedger_.noteFullClear(rtOwnerId, 1u);
     } else if (colorLoad == MTLLoadActionLoad) {
       crossFrameLedger_.noteReadOrLoad(rtOwnerId, 1u);
-    }
-  }
-  bool depthStorePending = false, stencilStorePending = false;
-  bool depthEagerDiscard = false, stencilEagerDiscard = false;
-  id<MTLTexture> dsMtlTex = nil;
-  bool dsHasDepth = false, dsHasStencil = false;
-  bool dsClearDepth = false, dsClearStencil = false;
-  MTLLoadAction depthLoad = MTLLoadActionLoad;
-  MTLLoadAction stencilLoad = MTLLoadActionLoad;
-  MTLStoreAction depthStore = MTLStoreActionStore;
-  MTLStoreAction stencilStore = MTLStoreActionStore;
-  double dsClearDepthVal = clear ? clear->z : 1.0;
-  std::uint32_t dsClearStencilVal = clear ? clear->stencil : 0u;
-  if (ds) {
-    const auto* s = findCachedSurface(ds.value);
-    if (!s || !s->texture || !s->desc.depthStencil) return logDirectWireFailure(activeSeqId_);
-    // D3D9 permits a depth/stencil larger than the color targets (GT1 keeps
-    // its full-size depth buffer bound while drawing downsampled bloom).
-    // Colors still agree exactly; depth must cover the render area and match
-    // its sample count. Explicit Metal render dimensions preserve that area.
-    const auto depthSamples = std::max(1u, core::sampleCount(s->desc.multiSampleType));
-    if (any) {
-      if (depthSamples != samples || s->desc.width < width || s->desc.height < height)
-        return logDirectWireFailure(activeSeqId_);
-    } else if (!include(*s, ds))
-      return logDirectWireFailure(activeSeqId_);
-    id<MTLTexture> probedDsTex = metal_direct::mtlTexture(s->texture);
-    const metal_base::PixelFormat dsFmt =
-        static_cast<metal_base::PixelFormat>([probedDsTex pixelFormat]);
-    const bool match = clear && clear->depthStencil == ds;
-    const bool deferStore = tbdr && hints.deferDsStore;
-    const bool hasDepthAspect = convert::formatHasDepthAspect(s->desc.format);
-    const bool hasStencilAspect = convert::formatHasStencilAspect(s->desc.format);
-    const bool candidateClearDepth = match && (clear->aspects & 2u);
-    const bool candidateClearStencil = match && (clear->aspects & 4u);
-    const bool canOmitDsAspect = tbdr && hints.valid;
-    const bool omitDepth =
-        hasDepthAspect && canOmitDsAspect && !hints.passUsesDepth && !candidateClearDepth &&
-        (any || (hasStencilAspect && (hints.passUsesStencil || candidateClearStencil)));
-    if (hasDepthAspect && !omitDepth) {
-      dsHasDepth = true;
-      depthFormat = dsFmt;
-      dsClearDepth = candidateClearDepth;
-      depthEagerDiscard = tbdr && ((hints.dsDiscardMask & 2u) != 0u);
-      depthStorePending = deferStore && !depthEagerDiscard;
-      const bool allowDepthDontCare =
-          tbdr && (((s->undefinedAspectMask & 2u) != 0u) || hints.depthLoadDontCare);
-      depthLoad = dsClearDepth ? MTLLoadActionClear
-                               : (allowDepthDontCare ? MTLLoadActionDontCare : MTLLoadActionLoad);
-      depthStore = depthStorePending
-                       ? MTLStoreActionUnknown
-                       : (depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
-    }
-    if (hasStencilAspect) {
-      const bool omitStencil = canOmitDsAspect && !hints.passUsesStencil &&
-                               !candidateClearStencil && (any || dsHasDepth);
-      if (!omitStencil) {
-        dsHasStencil = true;
-        stencilFormat = dsFmt;
-        dsClearStencil = candidateClearStencil;
-        stencilEagerDiscard = tbdr && ((hints.dsDiscardMask & 4u) != 0u);
-        stencilStorePending = deferStore && !stencilEagerDiscard;
-        stencilLoad = dsClearStencil
-                          ? MTLLoadActionClear
-                          : ((tbdr && (s->undefinedAspectMask & 4u) != 0u) ? MTLLoadActionDontCare
-                                                                           : MTLLoadActionLoad);
-        stencilStore = stencilStorePending
-                           ? MTLStoreActionUnknown
-                           : (stencilEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
-      }
-    }
-    if (any && (dsHasDepth || dsHasStencil) && writes.count < writes.owningTextures.size()) {
-      writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
-    }
-    const bool dsNeedsPrivate =
-        (dsHasDepth && (depthLoad == MTLLoadActionLoad || depthStore != MTLStoreActionDontCare)) ||
-        (dsHasStencil &&
-         (stencilLoad == MTLLoadActionLoad || stencilStore != MTLStoreActionDontCare));
-    if (s->isMemoryless && dsNeedsPrivate) {
-      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), ds,
-                                                  activeSeqId_)) {
-        return logDirectWireFailure(activeSeqId_);
-      }
-      s = findCachedSurface(ds.value);
-      if (!s || !s->texture) return logDirectWireFailure(activeSeqId_);
-    }
-    dsMtlTex = metal_direct::mtlTexture(s->texture);
-    attached.stencil = dsHasStencil;
-    attached.depth = dsHasDepth;
-    attached.supportedDsMask = (hasDepthAspect ? 2u : 0u) | (hasStencilAspect ? 4u : 0u);
-    const std::uint64_t dsOwnerId = resolveOwningTextureId(ds);
-    if (dsHasDepth) {
-      if (dsClearDepth || depthLoad == MTLLoadActionDontCare) {
-        crossFrameLedger_.noteFullClear(dsOwnerId, 2u);
-      } else if (depthLoad == MTLLoadActionLoad) {
-        crossFrameLedger_.noteReadOrLoad(dsOwnerId, 2u);
-      }
-    }
-    if (dsHasStencil) {
-      if (dsClearStencil || stencilLoad == MTLLoadActionDontCare) {
-        crossFrameLedger_.noteFullClear(dsOwnerId, 4u);
-      } else if (stencilLoad == MTLLoadActionLoad) {
-        crossFrameLedger_.noteReadOrLoad(dsOwnerId, 4u);
-      }
     }
   }
   if (hints.valid) {
@@ -842,6 +886,8 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
   activeStencilStorePending_ = stencilStorePending;
   activeDepthEagerDiscard_ = depthEagerDiscard;
   activeStencilEagerDiscard_ = stencilEagerDiscard;
+  activeStencilUndefinedAtOpen_ = stencilUndefinedAtOpen;
+  activePassWroteStencil_ = dsClearStencil;
   if (countersEnabled_) perf::countRenderPassBegin();
   beginStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*RenderPass=*/1u);
   return true;
@@ -937,7 +983,13 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
                                        : metal_base::StoreAction::Store));
         }
         if (activeStencilStorePending_) {
-          const bool discardS = (discardAspects & 4u) != 0u;
+          const bool unwrittenElide = canElideDeferredUnwrittenStencil(
+              passLoweringMode_ == PassLoweringMode::Tbdr, activeStencilUndefinedAtOpen_,
+              activePassWroteStencil_);
+          const bool discardS = ((discardAspects & 4u) != 0u) || unwrittenElide;
+          if (unwrittenElide && (discardAspects & 4u) == 0u && countersEnabled_) {
+            perf::countRenderPassUnwrittenStencilElided();
+          }
           const MTLStoreAction stencilAction =
               discardS ? MTLStoreActionDontCare : MTLStoreActionStore;
           [enc4 setStencilStoreAction:stencilAction];
@@ -1016,6 +1068,8 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   activeStencilStorePending_ = false;
   activeDepthEagerDiscard_ = false;
   activeStencilEagerDiscard_ = false;
+  activeStencilUndefinedAtOpen_ = false;
+  activePassWroteStencil_ = false;
   renderPassOpen_ = false;
 }
 
@@ -1043,9 +1097,12 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     pending.renderTargets = rts;
     pending.depthStencil = ds;
     ActivePassWriteTextures writes{};
+    const std::array<core::Handle, 4> clearRts =
+        (pending.aspects & 1u) == 0u ? std::array<core::Handle, 4>{} : rts;
     const core::Handle clearDs = (pending.aspects & (2u | 4u)) == 0u ? core::Handle{} : ds;
     PassDagHints clearHints{};
     clearHints.valid = true;
+    clearHints.colorWrittenMask = (pending.aspects & 1u) != 0u ? 0xfu : 0u;
     clearHints.passUsesDepth = (pending.aspects & 2u) != 0u;
     clearHints.passUsesStencil = (pending.aspects & 4u) != 0u;
     clearHints.passWritesDepth = clearHints.passUsesDepth;
@@ -1053,7 +1110,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     clearHints.readsAllTextures = false;
     clearHints.sampledTexCount = 0u;
     OpenedPassAttachments ignored{};
-    if (!openRenderPassWithHints(rts, clearDs, &pending, writes, clearHints, ignored))
+    if (!openRenderPassWithHints(clearRts, clearDs, &pending, writes, clearHints, ignored))
       return logDirectWireFailure(activeSeqId_);
     closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::ClearBarrier);
     return true;
@@ -1248,9 +1305,17 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           desc4.depthAttachment.storeAction = MTLStoreActionStore;
         }
         if (hasStencil) {
+          const bool stencilUnwrittenSkip = !writeStencil &&
+                                            passLoweringMode_ == PassLoweringMode::Tbdr &&
+                                            ((s->undefinedAspectMask & 4u) != 0u);
           desc4.stencilAttachment.texture = dsTex;
-          desc4.stencilAttachment.loadAction = MTLLoadActionLoad;
-          desc4.stencilAttachment.storeAction = MTLStoreActionStore;
+          desc4.stencilAttachment.loadAction =
+              stencilUnwrittenSkip ? MTLLoadActionDontCare : MTLLoadActionLoad;
+          desc4.stencilAttachment.storeAction =
+              stencilUnwrittenSkip ? MTLStoreActionDontCare : MTLStoreActionStore;
+          if (stencilUnwrittenSkip && countersEnabled_) {
+            perf::countRenderPassUnwrittenStencilElided();
+          }
         }
         id<MTL4CommandBuffer> cb4 =
             metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
@@ -1280,7 +1345,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           updateMetal4RenderFence(metal_direct::objcRawPtr(encoder), dsUpd);
           [encoder endEncoding];
           pool.updateSurfaceUndefinedAspectMask(
-              ds, static_cast<std::uint8_t>((hasDepth ? 2u : 0u) | (hasStencil ? 4u : 0u)), 0u);
+              ds, static_cast<std::uint8_t>((writeDepth ? 2u : 0u) | (writeStencil ? 4u : 0u)), 0u);
           activeCbHasEncodedWork_ = true;
           dsOk = true;
         }
@@ -1462,12 +1527,18 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
         depthStore = depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore;
       }
       if (dsHasStencil) {
-        stencilEagerDiscard = (mergedHints.dsDiscardMask & 4u) != 0u;
+        const bool stencilUndefinedBefore = (s->undefinedAspectMask & 4u) != 0u;
+        const bool unwrittenElide =
+            canElideUnwrittenStencil(true, stencilUndefinedBefore, dsClearStencil,
+                                     mergedHints.valid, mergedHints.passWritesStencil, false);
+        stencilEagerDiscard = unwrittenElide || ((mergedHints.dsDiscardMask & 4u) != 0u);
         stencilLoad = dsClearStencil
                           ? MTLLoadActionClear
-                          : (((s->undefinedAspectMask & 4u) != 0u) ? MTLLoadActionDontCare
-                                                                   : MTLLoadActionLoad);
+                          : (stencilUndefinedBefore ? MTLLoadActionDontCare : MTLLoadActionLoad);
         stencilStore = stencilEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore;
+        if (unwrittenElide && countersEnabled_) {
+          perf::countRenderPassUnwrittenStencilElided();
+        }
       }
       const bool dsNeedsPrivate =
           (dsHasDepth &&
