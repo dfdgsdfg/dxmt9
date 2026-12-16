@@ -571,6 +571,7 @@ require_positive_timeout = true
 wine_id = "hadron-0.4.1"
 wine_alternatives = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0" }
 
 [[app]]
 name = "app-d3d9-3dmark06"
@@ -600,7 +601,7 @@ install_drive_letter = "d"
 # DXMT9_3DMARK06_AUTORUN=0 in the process environment for a manual-GUI run.
 # Hadron enumerates 1280x720 and 1280x1024 too. Restrict the offered
 # modes to 16:10 and check the actual GUI selection before starting.
-launcher_env = { DXMT9_3DMARK06_AUTORUN = "1", DXMT9_CONFIG = "d3d9.forceAspectRatio=16:10" }
+launcher_env = { DXMT9_3DMARK06_AUTORUN = "1", DXMT9_CONFIG = "d3d9.forceAspectRatio=16:10", WINEESYNC = "0" }
 
 [[app]]
 name = "app-d3d9-stkcop-bench"
@@ -624,6 +625,7 @@ require_positive_timeout = true
 wine_id = "hadron-0.4.1"
 wine_alternatives = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0" }
 # Engine-compiled SM1/SM3 HLSL breaks Wine's vkd3d-shader frontend (E5017);
 # the launcher stages native d3dx9_24..43 + D3DCompiler_42 from redist/ and
 # these overrides select them. See the launcher header for the full story.

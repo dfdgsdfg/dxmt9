@@ -5,7 +5,7 @@ title: "Baselines — the reference captures every other experiment compares aga
 type: domain-overview
 status: current
 updated: 2026-12-16
-source: docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/log.md; docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
+source: docs/performance/baselines/baselines-hadron-arm64-20261216.md; docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-sikarugir10-esync-off-20261215.md; docs/performance/baselines/baselines-sikarugir10-20261215.md; docs/performance/baselines/log.md; docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
 related: docs/performance/baselines/index.md; docs/performance/baselines/log.md
 ---
 
@@ -16,8 +16,8 @@ related: docs/performance/baselines/index.md; docs/performance/baselines/log.md
 
 ## Scope
 
-This domain owns the external third-party D3D9 reference baselines (WineD3D and
-D9VK/MoltenVK) across 3DMark05, 3DMark06, and Street Fighter IV that serve as
+This domain owns external renderer references (WineD3D, D9VK/MoltenVK, and
+DXVK/KosmicKrisp) across 3DMark05, 3DMark06, Street Fighter IV, and CoP that serve as
 cross-implementation denominators for the current Metal 4 / DirectWireEncode
 runtime. Historical pre-DirectWire dxmt9 single-run sweeps were retired; see
 [Performance overview](../overview.md) for current baselines.
@@ -34,7 +34,24 @@ positive samples before the known fault. The final query and pass-close
 fixes followed those runs. Their game impact is still unknown. These
 single observations leave the cross-renderer reference sweep unchanged.
 
-## Latest Conclusions
+## Latest Sweep
+
+The [2026-12-16 ARM64 Hadron runs](baselines-hadron-arm64-20261216.md) cover the same
+12 scenes on dxmt9 only. The latest comparison across backends remains the
+Sikarugir sweep below.
+
+The [2026-12-15 Sikarugir 10.0 r8 runs](baselines-sikarugir10-esync-off-20261215.md)
+used `WINEESYNC=0`. In these single runs dxmt9 recorded the highest average
+FPS in all three 3DMark05 scenes at 1024x768. DXVK/KosmicKrisp recorded the
+highest averages in all four CoP scenes at 1280x720. The 3DMark06 and SFIV
+runs used 1280x720 on dxmt9 and 1280x800 on the comparison backends. SFIV
+values come from the on-screen average about 272 seconds into each run.
+
+The [earlier sweep audit](baselines-sikarugir10-20261215.md) documents
+the original 44 attempts, including 20 with no usable result. The current
+tables use the subsequent ESYNC-off measurements throughout.
+
+## Historical Reference Conclusions
 
 | # | Hypothesis | Verdict | Evidence |
 |---|---|---|---|
