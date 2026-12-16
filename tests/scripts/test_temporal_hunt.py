@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/run_suites"))
+import benchmark_workloads as benchmarks
 import cop_workloads as cop
 import hunt_temporal as hunt
 import query_monitor as query
@@ -118,7 +119,45 @@ def cop_profile(target):
     return json.loads(COP_PROFILE.with_name(f"cop-{target}.json").read_text())
 
 
+def benchmark_profile(target):
+    return json.loads(COP_PROFILE.with_name(provenance.FILES[target]).read_text())
+
+
 class ProvenanceTests(unittest.TestCase):
+    def test_benchmark_evidence_and_drift(self):
+        assets = ROOT / provenance.ASSETS
+        data = provenance.audit_benchmarks(assets)
+        for target, row in data["profiles"].items():
+            report = {}
+            provenance.load_profile(assets / row["file"], target, report)
+            ref = report["workload_provenance"]
+            self.assertEqual(ref["manifest_sha256"], profile.sha(assets / provenance.BENCHMARKS))
+            self.assertEqual(ref["file_sha256"], row["sha256"])
+            self.assertEqual(row["module"]["sha256"], benchmark_profile(target)["module_sha256"])
+        with self.assertRaisesRegex(ValueError, "wrong bundled"):
+            provenance.load_profile(assets / "sfiv.json", "3dmark05", {})
+        with tempfile.TemporaryDirectory() as scratch:
+            local = Path(scratch)
+            for target in benchmarks.SOURCES:
+                shutil.copyfile(assets / provenance.FILES[target], local / provenance.FILES[target])
+            manifest = local / provenance.BENCHMARKS
+            raw = (assets / provenance.BENCHMARKS).read_bytes()
+            for field, value in (("operation", "procedure_pseudo_code"), ("length", 37),
+                                 ("raw_result", "fixture"), ("rva", "0x0"), ("archive_sha256", "bad")):
+                changed = json.loads(raw)
+                changed["profiles"]["3dmark05"]["procedures"]["stream_source"][field] = value
+                manifest.write_text(json.dumps(changed))
+                with self.assertRaises(ValueError):
+                    provenance.audit_benchmarks(local)
+            manifest.write_bytes(raw)
+            custom = local / "sfiv.json"
+            custom.write_bytes(custom.read_bytes() + b" ")
+            with self.assertRaisesRegex(ValueError, "workload drift"):
+                provenance.audit_benchmarks(local)
+            report = {}
+            provenance.load_profile(custom, "sfiv", report)
+            self.assertNotIn("workload_provenance", report)
+
     def test_portable_manifest_and_campaign_reference(self):
         assets = ROOT / provenance.ASSETS
         data = provenance.audit(assets)
@@ -175,10 +214,11 @@ class ProvenanceTests(unittest.TestCase):
             git("add", ".gitignore")
             provenance.check_index(root)
             for name in ("experiments/output/rea/snapshot.json", "copy.decompile.json",
-                         "db.rep/project", str(provenance.ASSETS / "dump.json"), "renamed.json"):
+                         "db.rep/project", "program.gzf", "copy.instructions.json",
+                         str(provenance.ASSETS / "dump.json"), "renamed.json"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(dict(normalized_result="fixture")))
+                path.write_text(json.dumps({"bytes_hex" if name == "renamed.json" else "normalized_result": "fixture"}))
                 if name != "renamed.json":
                     git("check-ignore", "-q", name)
                 git("add", "-f", "--", name)
@@ -190,6 +230,52 @@ class ProvenanceTests(unittest.TestCase):
 
 
 class WorkloadTests(unittest.TestCase):
+    def test_benchmark_grammar_and_single_cut(self):
+        for target in benchmarks.SOURCES:
+            hunt.audit(target)
+            data = benchmark_profile(target)
+            rows = dict(hunt.profile_inputs(target, data, 7, 64))
+            self.assertEqual(rows, dict(hunt.profile_inputs(target, data, 7, 64)))
+            self.assertEqual([rows[i]["trace"] for i in range(13, 37, 6)], data["patterns"])
+            for i, row in rows.items():
+                if row["source"] == "perturbation":
+                    self.assertEqual(row["parent"], i - 1)
+                    self.assertEqual(sum(op.endswith("+cut") for op in row["trace"]), 1)
+                    self.assertEqual([op.removesuffix("+cut") for op in row["trace"]], rows[i - 1]["trace"])
+                    if target != "3dmark06":
+                        self.assertFalse(row["trace"][0].endswith("+cut"))
+            for changes in ({"target": "pass"}, {"module_sha256": "f" * 64}, {"procedures": {}},
+                            {"patterns": []}, {"patterns": [["UP"] * 4]}, {"patterns": [["Draw+cut"] * 5]},
+                            {"patterns": [benchmarks.ACTIONS[target] * 3]}, {"raw_result": "fixture"}):
+                with self.assertRaises(ValueError):
+                    benchmarks.validate(target, data | changes)
+            with self.assertRaisesRegex(ValueError, "too few cases"):
+                list(hunt.profile_inputs(target, data, 7, 32))
+
+    def test_up_slices_and_two_stream_draws(self):
+        def sfiv(commands):
+            self.assertEqual([c[0] for c in commands], [0, 4, 13, 5, 5, 4, 13, 1])
+            self.assertEqual([c[1:4] for c in commands if c[0] in (4, 5)],
+                             [[0, 1, 0], [0, 0x8001, 0], [0, 0x8001, 64], [0, 1, 0]])
+            return dict(steps=len(commands), draws=4, passes=1, set_buffer_ops=3, set_offset_ops=1, skip_ops=0)
+
+        def indexed(commands):
+            self.assertEqual([c[1:4] for c in commands if c[0] == 4],
+                             [[0, 1, 0], [1, 3, 0], [0, 1, 64], [0, 1, 0], [1, 3, 0], [0, 2, 0]])
+            self.assertEqual([c[0] for c in commands if c[0] != 4], [0, 13, 13, 1, 0, 13, 13, 1])
+            return dict(steps=len(commands), draws=4, passes=2, set_buffer_ops=5, set_offset_ops=1, skip_ops=0)
+
+        benchmarks.bindings(sfiv, ["Stream", "UP", "UP", "Stream"], "scheduled")
+        benchmarks.bindings(indexed, ["IndexedPair", "IndexedOffset", "IndexedPair+cut", "IndexedOther"], "scheduled")
+
+    def test_3dmark06_color_and_depth_only(self):
+        def inspect(commands):
+            self.assertEqual([(c[7], c[1]) for c in commands if c[0] == 0],
+                             [(0, 1), (0, 1), (1, 1), (1, 2), (1, 2), (1, 2)])
+            self.assertEqual([c[2:4] for c in commands if c[0] == 2], [[1, 0], [3, 0], [3, 0]])
+            return dict(steps=len(commands), draws=6, chunks=2, passes=6, depth=1, stencil=0)
+        cop.render_pass(inspect, ["Color", "SwitchRT", "SwitchDS", "ColorDepth", "ColorDepth+cut"], "scheduled")
+
     def test_r2_templates_and_perturbations(self):
         for target, suffix in (("stream", "+retire"), ("pass", "+cut")):
             data = cop_profile(target)
@@ -312,6 +398,15 @@ class WorkloadTests(unittest.TestCase):
 
 @unittest.skipUnless(NATIVE, "opt-in native adapters")
 class NativeTests(unittest.TestCase):
+    def test_specific_costs_survive_reduction(self):
+        for target, metric, op in (("sfiv", "up_full_binds", "UP+cut"),
+                                   ("3dmark06", "lost_depth_discards", "ColorDepth+cut")):
+            report = {}
+            hunt.search(target, RUN[target], 23, 64, report, benchmark_profile(target))
+            item = report["winners"][metric]["reduced"]
+            self.assertIn(op, item["trace"])
+            self.assertGreater(item["pair"]["scheduled"][metric], item["pair"]["eager"][metric])
+
     def test_progress_witness_with_intermediate_accepted_issue(self):
         states = [("Idle", False, False), ("Open", False, False), ("Requested", True, True),
                   ("Open", False, False), ("Requested", True, True), ("Requested", True, False),
@@ -329,21 +424,30 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run(["AcceptHint"])
 
-    def test_static_r2_native_profiles(self):
-        for target in ("stream", "pass"):
+    def test_static_native_profiles(self):
+        for target in ("stream", "pass", *benchmarks.SOURCES):
             with self.subTest(target=target):
                 campaign = {}
-                hunt.search(target, RUN[target], 12345, 128, campaign, cop_profile(target))
+                data = benchmark_profile(target) if target in benchmarks.SOURCES else cop_profile(target)
+                hunt.search(target, RUN[target], 12345, 128, campaign, data)
                 self.assertEqual(campaign["hits"]["projection"], 19)
                 self.assertEqual(campaign["hits"]["perturbation"], 19)
+                for row in campaign["inputs"]:
+                    if "counts" in row:
+                        self.assertEqual(row["counts"]["scheduled"]["draws"], row["counts"]["eager"]["draws"])
+                        if row["source"] == "projection" and target != "stream":
+                            self.assertEqual(row["counts"]["scheduled"], row["counts"]["eager"])
                 hunt.replay(target, RUN[target], json.loads(json.dumps(campaign)))
                 campaign["inputs"][14]["counts"]["scheduled"]["draws"] += 1
                 with self.assertRaisesRegex(ValueError, "workload replay"):
                     hunt.replay(target, RUN[target], campaign)
 
-    def test_r2_counter_mutations_fail_before_scoring(self):
+    def test_static_counter_mutations_fail_before_scoring(self):
         for target, field, prop in (("stream", "fresh", "StreamBackingLifetime"),
-                                    ("pass", "depth", "AttachmentHistory")):
+                                    ("pass", "depth", "AttachmentHistory"),
+                                    ("sfiv", "set_offset_ops", "StreamBindingHistory"),
+                                    ("3dmark05", "set_buffer_ops", "StreamBindingHistory"),
+                                    ("3dmark06", "depth", "AttachmentHistory")):
             def faulty(commands):
                 row = RUN[target](commands)
                 if row[field]:
@@ -351,7 +455,8 @@ class NativeTests(unittest.TestCase):
                 return row
             campaign = {}
             with self.assertRaisesRegex(query.Violation, prop):
-                hunt.search(target, faulty, 11, 64, campaign, cop_profile(target))
+                data = benchmark_profile(target) if target in benchmarks.SOURCES else cop_profile(target)
+                hunt.search(target, faulty, 11, 64, campaign, data)
             self.assertNotIn("winners", campaign)
             self.assertEqual(campaign["failure"]["first"]["lane"], "scheduled" if target == "stream" else "eager")
             with self.assertRaisesRegex(query.Violation, prop):

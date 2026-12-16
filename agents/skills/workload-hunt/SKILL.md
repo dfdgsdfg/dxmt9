@@ -1,6 +1,6 @@
 ---
 name: workload-hunt
-description: Guide offline dxmt9 property fuzzing and temporal cost hunts with reviewed D3D9 renderer behavior. Use for CoP R2 query polling, dynamic vertex and index buffer locks, render target changes and depth/stencil clears.
+description: Guide offline dxmt9 property fuzzing and temporal cost hunts with reviewed D3D9 renderer behavior. Use for SFIV UP draws, 3DMark05 indexed stream bindings, 3DMark06 attachment clears and CoP R2 query, buffer and pass histories.
 ---
 
 # Workload-guided D3D9 hunting
@@ -10,13 +10,14 @@ and use the [Ephyra build](../../../tests/ephyra/README.md#build-and-replay).
 Start with an observable effect such as repeated per-issue requests after a
 grouped cut. Keep the property oracle independent of the input profile.
 
-## Run the portable CoP campaigns
+## Run the portable campaigns
 
-Use all three for a general CoP hunt. For a targeted investigation, run
-only the corresponding profile. The saved inputs run without the game,
+Select the target matching the question. Use query, stream and pass together
+for a general CoP hunt. The saved inputs run without the game,
 REA, a capture, Wine or a GPU.
 
-The [provenance manifest](assets/PROVENANCE.json) links each profile to
+The [CoP](assets/PROVENANCE.json) and [benchmark](assets/BENCHMARKS.json)
+manifests link each profile to
 the reviewed module, procedure VAs and RVAs, tool settings, archived evidence
 hashes, generator and optional calibration run. The runner checks bundled
 profiles and records the manifest digest in each new report. Keep experimental
@@ -27,18 +28,24 @@ copies under `tests/ephyra/out/` so they do not inherit that attribution.
 | [query](assets/cop-day.json) | CoP Day capture and R2 retry loop. Does a grouped publication add a second request while the result is pending? |
 | [stream](assets/cop-stream.json) | Static R2 lock rules. Do delayed retirements force chunk seals or new backings at a wrap? |
 | [pass](assets/cop-pass.json) | Static R2 attachment and clear branches. Does a chunk cut force a pass restart or prevent depth/stencil discard? |
+| [sfiv](assets/sfiv.json) | Do UP slices replace stream zero correctly when a normal stream returns or an encoder restarts? |
+| [3dmark05](assets/3dmark05.json) | Do offset changes and repeated indexed bindings use the right stream slot across a pass restart? |
+| [3dmark06](assets/3dmark06.json) | Does a color-only clear preserve depth and stencil? Can a color and depth clear discard just depth before a chunk cut? |
 
 ```sh
 mkdir -p tests/ephyra/out
 work=$(mktemp -d tests/ephyra/out/workload-XXXXXXXX)
 (
 set -e
-for target in query stream pass; do
-  name=$target
-  if [ "$target" = query ]; then name=day; fi
+for target in sfiv 3dmark05 3dmark06 query stream pass; do
+  case "$target" in
+    query) name=cop-day ;;
+    stream|pass) name=cop-$target ;;
+    *) name=$target ;;
+  esac
   bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
     --target "$target" --seed 12345 --cases 1024 \
-    --workload-profile "agents/skills/workload-hunt/assets/cop-$name.json" \
+    --workload-profile "agents/skills/workload-hunt/assets/$name.json" \
     --out "$work/$target"
   bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
     --replay "$work/$target/report.json"
@@ -53,6 +60,28 @@ passes the eager lane keeps one chunk. Report the winning case's
 source and parent chain separately. A feedback mutation or reduced witness
 can leave the app's path. The [schedule guide](../../../tests/ephyra/README.md#workload-profiles)
 explains sampling and the model's limits.
+
+## Review the benchmark executables
+
+Match the catalogue executable and SHA-256 in [BENCHMARKS.json](assets/BENCHMARKS.json).
+Use [binprobe](../binprobe/SKILL.md) to review x86 device dispatch and argument
+order at the recorded VAs. These profiles carry no measured frequencies.
+
+- SFIV uses DrawPrimitiveUP at slot 83 and SetStreamSource at slot 100 with
+  stream zero. Check the packed vertex data offset and the stream argument.
+  Shared upload slices and the order of rebinds are synthetic.
+- 3DMark05 uses DrawIndexedPrimitive at slot 82 and SetStreamSource at slot
+  100. Ghidra did not identify the latter wrapper as a procedure. Review
+  the 36-byte range at `0x0042d860` against the disassembly. Archive the
+  complete REA `read_bytes` record as `*.instructions.json`. Repeated handles,
+  the second stream and specific offsets are stress cases.
+- 3DMark06 uses device slots 37, 39 and 43. Check the two zero-rectangle
+  calls in `0x0045d000` with flags 1 and 3. Independently vary RT0, depth
+  and chunk cuts. The order does not identify a particular benchmark scene.
+
+Keep only reviewed actions and evidence identifiers in each profile. To try
+other sequences, copy a profile outside the asset directory, keep all action
+kinds represented and edit only `patterns`.
 
 ## Review R2 stream and pass inputs
 
@@ -77,9 +106,9 @@ below are x86 VAs for the reviewed R2 build. Keep raw output local.
 ## Check or refresh evidence
 
 Run the portable check before promoting a profile. It needs only Git and the
-project Python. The second command additionally requires the original private
-DLL, five complete REA records under `experiments/output/rea/` and the probe
-and diagnostic JSON under `experiments/output/<run>/`.
+project Python. The second command also requires the three benchmark executables,
+the R2 DLL, thirteen complete records under `experiments/output/rea/` and
+the CoP probe and diagnostic JSON under `experiments/output/<run>/`.
 
 ```sh
 bash scripts/run_python.sh scripts/run_suites/workload_provenance.py --check-index
@@ -93,10 +122,11 @@ Check the query histogram against its recorded issue window. Never infer
 renderer identity from the probe alone. Keep all provider JSON, snapshots,
 disassembly, Ghidra projects and captures in ignored storage.
 
-After reviewing changed inputs, use `--candidate` to print allowlisted
+After reviewing changed inputs, use `--candidate` for CoP or
+`--candidate --benchmarks` for the other three titles to print allowlisted
 metadata into a new file under `tests/ephyra/out/`. Inspect the diff against
 the manifest, update only the intended records and rerun both checks.
-The two static templates need manual review. The local check regenerates
+All static templates need manual review. The local check regenerates
 the query profile and verifies the static sources by identity and hash.
 
 ## Derive a query profile

@@ -2,6 +2,7 @@
 import ctypes as ct
 from fractions import Fraction
 
+import benchmark_workloads as benchmarks
 import cop_workloads
 from query_monitor import DRAIN, METRICS, PREFIX, Violation, measure_query, native_schedule
 
@@ -14,18 +15,30 @@ ADAPTERS = {
     "buffer": "buffer_rename_ring",
     "stream": "buffer_rename_ring",
     "pass": "pass_store_elision",
+    "sfiv": "direct_binding_shadow",
+    "3dmark05": "direct_binding_shadow",
+    "3dmark06": "pass_store_elision",
 }
 LAYOUT = {
     "queue": (4, "steps chunks mutations encoded retired rejected mipmap tracing leaked"),
     "resource": (4, "steps marks reclaims hits misses evictions init allocations"),
     "buffer": (6, "steps nooverwrite discards coalesced seals active reused fresh draws allocations"),
     "pass": (8, "steps chunks passes draws depth stencil partial_kept boundary_kept allocations"),
+    "shadow": (8, "steps passes draws set_buffer_ops set_offset_ops skip_ops allocations"),
 }
 OBJECTIVES = {
     "query": METRICS, "queue": ("enqueue_distance",), "resource": ("reclaim_distance",),
     "present": ("outstanding",), "buffer": ("fresh_backings",),
     "stream": ("fresh_backings", "hazard_seals"), "pass": ("passes", "kept_depth_stencil"),
+    "sfiv": ("full_binds", "binding_writes", "up_full_binds"),
+    "3dmark05": ("full_binds", "binding_writes"),
+    "3dmark06": ("passes", "kept_depth_stencil", "lost_depth_discards"),
 }
+
+
+class ShadowCommand(ct.Structure):
+    _fields_ = [("op", ct.c_uint32), ("slot", ct.c_uint32), ("handle", ct.c_uint64),
+                ("offset", ct.c_uint64)] + [(name, ct.c_uint32) for name in "abcd"]
 
 
 def adapter(lib, target):
@@ -35,13 +48,14 @@ def adapter(lib, target):
         call = lib.dxmt9_ephyra_present_boundary
         call.argtypes, call.restype = [ct.c_uint64, ct.c_uint32], ct.c_uint64
         return call
-    width, names = LAYOUT["buffer" if target == "stream" else target]
+    layout = {"stream": "buffer", "sfiv": "shadow", "3dmark05": "shadow", "3dmark06": "pass"}.get(target, target)
+    width, names = LAYOUT[layout]
 
     class Result(ct.Structure):
         _fields_ = [(name, ct.c_uint64) for name in names.split()] + [
             ("error", ct.c_uint32), ("failed_step", ct.c_uint32)]
 
-    command = ct.c_uint32 * width
+    command = ShadowCommand if layout == "shadow" else ct.c_uint32 * width
     call = getattr(lib, "dxmt9_ephyra_" + ADAPTERS[target])
     call.argtypes, call.restype = [ct.POINTER(command), ct.c_size_t], Result
 
@@ -128,6 +142,8 @@ def buffer(run, holds):
 
 
 def measure(target, run, trace):
+    if target in benchmarks.ALPHABETS:
+        return benchmarks.measure(target, run, trace, OBJECTIVES[target])
     if target in cop_workloads.ALPHABETS:
         return cop_workloads.measure(target, run, trace, OBJECTIVES[target])
     if target == "query":

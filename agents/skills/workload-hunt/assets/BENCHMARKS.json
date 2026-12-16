@@ -1,0 +1,137 @@
+{
+  "schema": "dxmt9.benchmark-provenance.v1",
+  "license_scope": "external-not-vendored",
+  "analysis": {
+    "rea": "7.1.0",
+    "provider": "ghidra",
+    "version": "12.2",
+    "preset": "ghidra-default",
+    "evidence_format": 2,
+    "address_space": "static-va",
+    "reproducibility": "reviewed-behavior"
+  },
+  "generators": {
+    "scripts/run_suites/benchmark_workloads.py": "5f58c68c1eb6429b3e819b8423766841152f00f15c613e1aecb455a5560e9c48",
+    "scripts/run_suites/cop_workloads.py": "c955935344b43a0a38dfa92c9dcf74d45740b8a96f51cf7f00cd65e09ca6fb84"
+  },
+  "profiles": {
+    "sfiv": {
+      "app": "app-d3d9-sfiv-benchmark",
+      "module": {
+        "name": "StreetFighterIV_Benchmark.exe",
+        "sha256": "91dbc67824e60c3435b66db6728a0992c9d5a0034713b694bba4685bb76ddbf6",
+        "format": "PE32",
+        "architecture": "x86",
+        "image_base": "0x400000"
+      },
+      "file": "sfiv.json",
+      "sha256": "76d6fa5164946edc3fdf3b26c9837763658a7f36b83b159895493d1f3a27f1fc",
+      "method": "reviewed-up-and-stream-zero+synthetic-slices-order-and-cuts",
+      "procedures": {
+        "draw_up": {
+          "va": "0x00570dc0",
+          "rva": "0x170dc0",
+          "evidence_id": "ev_aef49ba2b96b4348a9390c7e97e97d281b015fb635cca79d1cf83501059e0247",
+          "archive_sha256": "5b75aaa7ef2f889784c3a3d5d341603c09862d4fa74bd03ae72a9756a4f2d94d",
+          "analysis_profile_sha256": "de136276ec7801e3a2c3e8950553a279e477d0e86bababe3d635117acf8aa64c",
+          "operation": "procedure_pseudo_code",
+          "checkpoint": true
+        },
+        "stream_zero": {
+          "va": "0x00570e30",
+          "rva": "0x170e30",
+          "evidence_id": "ev_99670d75bef5875a0045f96d46d552c1edc04a27f292dc842289f9ed247ffa6e",
+          "archive_sha256": "e45f63cfd523e6122204be76b23faeb9c56316fa7eddfd8deb3e2feaa2babc98",
+          "analysis_profile_sha256": "de136276ec7801e3a2c3e8950553a279e477d0e86bababe3d635117acf8aa64c",
+          "operation": "procedure_pseudo_code",
+          "checkpoint": true
+        }
+      }
+    },
+    "3dmark05": {
+      "app": "app-d3d9-3dmark05",
+      "module": {
+        "name": "3DMark05.exe",
+        "sha256": "434fc2da885bc558247e6ff954a3c964e9477f975952f2bac10b1d6da929df04",
+        "format": "PE32",
+        "architecture": "x86",
+        "image_base": "0x400000"
+      },
+      "file": "3dmark05.json",
+      "sha256": "7e991edd78d0710be948370caaa31800e28b0bbef69c32b472a14723621de1a1",
+      "method": "reviewed-stream-and-indexed-draw+synthetic-bindings-order-and-cuts",
+      "procedures": {
+        "stream_source": {
+          "va": "0x0042d860",
+          "rva": "0x2d860",
+          "evidence_id": "ev_6dfdd25e9b8730ea76344661a054cd92720eb25cc20f0725c31f398e3b567d15",
+          "archive_sha256": "d9a8526603dba9654353152faf5ced77eee23a13f29801f6fc0c56cf7309033d",
+          "analysis_profile_sha256": "914f00c7d9d0020c4df1a783ea9c0d60cf1d657065487d128122c27336d11773",
+          "operation": "read_bytes",
+          "checkpoint": true,
+          "length": 36
+        },
+        "draw_indexed": {
+          "va": "0x0042b290",
+          "rva": "0x2b290",
+          "evidence_id": "ev_b0372655faff139095c1d47e177762a934e34e63f8e70fcbe505561204b694dd",
+          "archive_sha256": "200e684e949ef9fd579a062a0950643473d31196178d48c3d7ba8a394d6f63cb",
+          "analysis_profile_sha256": "914f00c7d9d0020c4df1a783ea9c0d60cf1d657065487d128122c27336d11773",
+          "operation": "procedure_pseudo_code",
+          "checkpoint": true
+        }
+      }
+    },
+    "3dmark06": {
+      "app": "app-d3d9-3dmark06",
+      "module": {
+        "name": "3DMark06.exe",
+        "sha256": "a8270172b9356e5e4870658a54a2b06ef5545c4c771b0c456aa5d490b0f0a8a3",
+        "format": "PE32",
+        "architecture": "x86",
+        "image_base": "0x400000"
+      },
+      "file": "3dmark06.json",
+      "sha256": "427034d706da20f3ad253b5f71a80abc5c28a111fd7c21e4490f38d998573a80",
+      "method": "reviewed-attachment-and-clear-masks+synthetic-order-and-cuts",
+      "procedures": {
+        "render_target": {
+          "va": "0x00432fa0",
+          "rva": "0x32fa0",
+          "evidence_id": "ev_64feb70d2d4abce0e7e3e16839fd864be391fc3d7ad25f5265b28aba856ba0c0",
+          "archive_sha256": "535e919c4d0c1b82709a6b049c3666b73cf621bfa63dd62b1802d529da2baabc",
+          "analysis_profile_sha256": "5ca120708604584cff5bdfb5f8952713b00d002f84711aecc9f837293c20e96c",
+          "operation": "procedure_pseudo_code",
+          "checkpoint": true
+        },
+        "depth_surface": {
+          "va": "0x00432fe0",
+          "rva": "0x32fe0",
+          "evidence_id": "ev_7ee70d3aca4f37d38e4369a59e9a746dbe7c2cdebe876ca06d94973724aee1e2",
+          "archive_sha256": "d6bca3ce5c777df43ef8f96bd27784c687c41aec0ef334605f77a5ee4ffee2c9",
+          "analysis_profile_sha256": "5ca120708604584cff5bdfb5f8952713b00d002f84711aecc9f837293c20e96c",
+          "operation": "procedure_pseudo_code",
+          "checkpoint": true
+        },
+        "clear": {
+          "va": "0x004330a0",
+          "rva": "0x330a0",
+          "evidence_id": "ev_72974ec1a7558e649d748f3b8c8fcaf1e2e5098d0ecc41634ab9fa106c853395",
+          "archive_sha256": "6848c4258bcb056a51780729d34f5ea652fe36d2dfd721bc9b99e2634e75ab54",
+          "analysis_profile_sha256": "5ca120708604584cff5bdfb5f8952713b00d002f84711aecc9f837293c20e96c",
+          "operation": "procedure_pseudo_code",
+          "checkpoint": true
+        },
+        "clear_masks": {
+          "va": "0x0045d000",
+          "rva": "0x5d000",
+          "evidence_id": "ev_35a840d75e48e0ade6904895d66fda9d9112ae426a0907d8b3da8f29e054279e",
+          "archive_sha256": "f18bc1f72cd972ccabd184d7a0f32b763724c4ec9894af038d7dd26c6413b97f",
+          "analysis_profile_sha256": "5ca120708604584cff5bdfb5f8952713b00d002f84711aecc9f837293c20e96c",
+          "operation": "procedure_pseudo_code",
+          "checkpoint": true
+        }
+      }
+    }
+  }
+}

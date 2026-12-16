@@ -53,7 +53,7 @@
       "file": "cop-stream.json",
       "sha256": "bc8546853815c16f4e3efb817b84e45631ba808e8e9ac8305b5abae1c5e619ae",
       "generator": "scripts/run_suites/cop_workloads.py",
-      "generator_sha256": "e3eeea0da6b09909939b49c8ff4b3be239641601ed7d8d0b7116857d819a509a",
+      "generator_sha256": "c955935344b43a0a38dfa92c9dcf74d45740b8a96f51cf7f00cd65e09ca6fb84",
       "method": "reviewed-lock-branches+synthetic-sizes-and-retirement",
       "procedures": {
         "vertex_lock": {
@@ -78,7 +78,7 @@
       "file": "cop-pass.json",
       "sha256": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
       "generator": "scripts/run_suites/cop_workloads.py",
-      "generator_sha256": "e3eeea0da6b09909939b49c8ff4b3be239641601ed7d8d0b7116857d819a509a",
+      "generator_sha256": "c955935344b43a0a38dfa92c9dcf74d45740b8a96f51cf7f00cd65e09ca6fb84",
       "method": "reviewed-bind-clear-branches+synthetic-order-and-cuts",
       "procedures": {
         "bind": {
