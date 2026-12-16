@@ -288,6 +288,8 @@ bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --replay tests/ep
 | `resource` | Check denied reclamation before the completion waterline, then vary the number of other reclaim probes before slot zero. |
 | `present` | Apply the production ordinal boundary at latency three with controlled retirement. Sum outstanding ordinals after each admission and service opportunity. |
 | `buffer` | Vary completion placement across DISCARD, draw and commit. Count fresh backings with the adapter's byte and reuse checks enabled. |
+| `stream` | Vary dynamic VB and IB lock sizes, wrap and retirement. Count excess fresh backings and hazard seals per lock. |
+| `pass` | Change RT0 and depth attachments, clear and draw. Count extra passes and retained depth/stencil aspects per action across chunk cuts. |
 
 The four service schedules use 4–8 work items. `Hold` delays service and
 `Release` makes it available. Compare the excess count per item with eager
@@ -305,9 +307,57 @@ keeps the work bounds and at least three quarters of each winning score.
 The report records the original and reduced inputs, observations, raw counts,
 source and binary identity. A property failure stops scoring and records the
 first divergence and isolated replay. Reproducible failures are reduced only
-when the same property and outcome survive. Replay verifies the concrete histories
-without regenerating them. Preserve these reports locally. They cannot be
+when the same property and outcome survive. Replay verifies the concrete winners
+and reductions. Preserve these reports locally. They cannot be
 loaded as DirectWire V2 benchmarks.
+
+### Workload profiles
+
+Use [workload-hunt](../../agents/skills/workload-hunt/SKILL.md) to run the
+portable CoP campaigns. Pass `--workload-profile FILE` to a new `query`,
+`stream` or `pass` hunt. Replay checks the embedded profile digest, regenerates
+the projected and perturbed inputs and verifies their paired counters.
+Unprofiled hunts need no game data.
+
+The [R2 generator](../../scripts/run_suites/cop_workloads.py) accepts 4–8
+actions per pattern. These templates exercise reviewed control flow with
+synthetic sizes, ordering and handoffs. They have no measured weights.
+
+- `stream` uses `VB1` through `VB4` and `IB1` through `IB4`. The suffix counts
+  four-byte surrogate vertices or two-byte indices in separate 16-byte
+  buffers. Skip one stride before a vertex append. Wrap on exact fit or
+  overflow. Each lock feeds one draw. Compare immediate commit and retirement
+  with deferred service. A perturbation adds `+retire` after one draw.
+  The adapter verifies in-flight bytes. The reference counts live versions,
+  idle reuse and seals across both streams.
+- `pass` starts with a draw and live depth. `Back` and `Offscreen` bind RT0
+  and shared depth, clear depth and stencil (also color for `Offscreen`),
+  then draw. `Draw` reuses the bindings. A perturbation adds `+cut` before
+  one action. Exploration also changes RT or depth independently and tries
+  partial rectangle clears. The native adapter compares depth/stencil
+  contents with a store-all reference. Each pass offers two aspect stores.
+  Subtract eager discards to count retained aspects in this model.
+  The report's `eager` lane has no cuts and `scheduled` honors them.
+
+The [profile builder](../../scripts/run_suites/query_profile.py) represents
+an occlusion GetData FLUSH loop as weights indexed by pending calls before
+success. A null `capture` marks synthetic weights. For the CoP probe, filter
+by issue frame, track the last two ENDs per object, generation and epoch
+including pre-window history, and keep resolved issues with a recent stall.
+This models the harness training condition even when hints were disabled.
+Of 47,710 resolved issues, 2,639 qualified. Of these, 624 succeeded on the
+first call, one had two pending calls and 2,014 exceeded the cap of 20.
+Counts above the cap collapse into the last bucket.
+
+Starting at zero-based case 13, each complete pair six cases apart projects
+one input and perturbs its draw or handoff. Cover each populated bucket or
+template once before sampling. Use at least `9 + 6 * pattern_count` cases.
+The controls, fresh schedules and cost feedback remain active.
+
+For queries the assumed Draw, Submit and Complete placements test a possible grouped
+cut. Only the retry pattern comes from the app. The disabled lane may need
+the terminal drain. Neither the simulated pending count nor the maximum
+across mutants estimates the app's wait time.
 
 ## Graduate discoveries
 

@@ -4,17 +4,21 @@ import ctypes as ct
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/run_suites"))
+import cop_workloads as cop
 import hunt_temporal as hunt
 import query_monitor as query
+import query_profile as profile
 
 NATIVE = sys.argv[1:2] == ["--native"]
 if NATIVE:
-    RUN = {key: hunt.adapter(ct.CDLL(str(Path(path).resolve())), key)
-           for key, path in zip(hunt.ADAPTERS, sys.argv[2:], strict=True)}
+    paths = dict(zip(dict.fromkeys(hunt.ADAPTERS.values()), sys.argv[2:], strict=True))
+    RUN = {key: hunt.adapter(ct.CDLL(str(Path(paths[driver]).resolve())), key)
+           for key, driver in hunt.ADAPTERS.items()}
     del sys.argv[1:]
 
 
@@ -102,8 +106,190 @@ class MonitorTests(unittest.TestCase):
             hunt.replay("query", reference, report)
 
 
+COP_PROFILE = ROOT / "agents/skills/workload-hunt/assets/cop-day.json"
+
+
+def cop_profile(target):
+    return json.loads(COP_PROFILE.with_name(f"cop-{target}.json").read_text())
+
+
+class WorkloadTests(unittest.TestCase):
+    def test_r2_templates_and_perturbations(self):
+        for target, suffix in (("stream", "+retire"), ("pass", "+cut")):
+            data = cop_profile(target)
+            rows = dict(hunt.profile_inputs(target, data, 7, 128))
+            self.assertEqual(rows, dict(hunt.profile_inputs(target, data, 7, 128)))
+            self.assertEqual([rows[i]["trace"] for i in range(13, 37, 6)], data["patterns"])
+            for i, row in rows.items():
+                if row["source"] == "perturbation":
+                    self.assertEqual(row["parent"], i - 1)
+                    self.assertEqual(sum(op.endswith(suffix) for op in row["trace"]), 1)
+                    self.assertEqual([op.removesuffix(suffix) for op in row["trace"]], rows[i - 1]["trace"])
+            for changes in ({"target": "query"}, {"module_sha256": "f" * 64}, {"procedures": {}},
+                            {"patterns": []}, {"patterns": [["Draw"] * 9]}, {"patterns": [["Reset"] * 4]}):
+                with self.assertRaises(ValueError):
+                    cop.validate(target, data | changes)
+            with self.assertRaisesRegex(ValueError, "too few cases"):
+                list(hunt.profile_inputs(target, data, 7, 32))
+
+    def test_stream_lock_bounds_and_retire(self):
+        def inspect(commands):
+            writes = [cmd[:4] for cmd in commands if cmd[0] in (0, 1)]
+            # VB skips one stride. IB appends contiguously. Exact fits wrap both.
+            self.assertEqual(writes, [[0, 0, 4, 4], [1, 0, 0, 4], [0, 1, 0, 8], [1, 1, 0, 8]])
+            self.assertEqual(commands[-2][0], 3)
+            self.assertEqual(commands[-1][0], 4)
+            return dict(steps=len(commands), draws=4, nooverwrite=2, discards=2,
+                        seals=2, active=0, fresh=2, reused=0)
+        cop.stream(inspect, ["VB1", "VB1", "IB4", "IB4"], "scheduled")
+
+    def test_clear_masks_and_shared_depth(self):
+        def inspect(commands):
+            self.assertEqual([(c[7], c[1]) for c in commands if c[0] == 0],
+                             [(0, 1), (1, 1), (0, 1), (0, 1)])
+            self.assertEqual([c[2:4] for c in commands if c[0] == 2], [[7, 0], [6, 0], [6, 1]])
+            self.assertEqual(commands[-1][0], 7)
+            return dict(steps=len(commands), draws=5, chunks=2, passes=4, depth=1, stencil=1)
+        cop.render_pass(inspect, ["Offscreen", "Draw", "Back+cut", "Rect"], "scheduled")
+
+    def test_projection_coverage_and_replay(self):
+        data = json.loads(COP_PROFILE.read_text())
+        report, again, plain = {}, {}, {}
+        hunt.search("query", reference, 13, 64, plain)
+        hunt.search("query", reference, 13, 64, report, data)
+        hunt.search("query", reference, 13, 64, again, data)
+        self.assertEqual(report, again)
+        self.assertEqual(plain["inputs"][:13], report["inputs"][:13])
+        self.assertNotIn("projection", plain["hits"])
+        self.assertEqual(plain["hits"]["fresh"], report["hits"]["fresh"])
+        self.assertGreater(report["hits"]["feedback"], 0)
+        buckets = set()
+        for i, row in enumerate(report["inputs"]):
+            if row.get("source") != "projection":
+                continue
+            count = row["counts"]["grouped"]["pending_polls"]
+            buckets.add(count)
+            self.assertEqual(row["trace"].count("Flush"), count + 1)
+            child = report["inputs"][i + 1]
+            self.assertEqual((child["source"], child["parent"]), ("perturbation", i))
+            self.assertNotEqual(row["trace"], child["trace"])
+            self.assertEqual(child["trace"].count("Flush"), count + 1)
+        self.assertEqual(buckets, {0, 2, 20})
+        hunt.replay("query", reference, json.loads(json.dumps(report)))
+        report["inputs"][13]["counts"]["off"]["pending_polls"] += 1
+        with self.assertRaisesRegex(ValueError, "workload replay"):
+            hunt.replay("query", reference, report)
+        data["weights"][0] += 1
+        with self.assertRaisesRegex(ValueError, "damaged workload"):
+            hunt.replay("query", reference, report)
+
+    def test_profile_guardrails(self):
+        data = json.loads(COP_PROFILE.read_text())
+        for target, cases, patched in [
+                ("buffer", 64, {}), ("query", 26, {}), ("query", 64, {"module_sha256": "abc"}),
+                ("query", 64, {"weights": [True] * 21}), ("query", 64, {"weights": [0] * 21}),
+                ("query", 64, {"weights": [1] * 22}), ("query", 64, {"trace": ["Reset"]})]:
+            with self.subTest(target=target, cases=cases, patched=patched), self.assertRaises(ValueError):
+                hunt.search(target, reference, 13, cases, {}, data | patched)
+
+    def test_probe_and_static_evidence(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            renderer = Path(scratch) / "renderer.dll"
+            renderer.write_bytes(b"fixture")
+            evidence = dict(operation="procedure_pseudo_code", normalized_result="local only",
+                            subject=dict(identity=dict(sha256=profile.sha(renderer))),
+                            parameters=dict(procedure="ram:0x123"), evidence_id="ev_" + "a" * 64)
+            static = profile.build(renderer, evidence)
+            self.assertIsNone(static["capture"])
+            self.assertNotIn("local only", json.dumps(static))
+            self.assertEqual(sum(static["weights"]), 4)
+            renderer.write_bytes(b"other")
+            with self.assertRaisesRegex(ValueError, "renderer mismatch"):
+                profile.build(renderer, evidence)
+
+    def test_probe_history_window_and_clipping(self):
+        def episode(issue, frame, polls, epoch=1, kind=9):
+            row = [0] * 30
+            row[:6] = [1, 1, epoch, issue, kind, frame]
+            row[9:15] = [int(polls > 1), 1, frame + 1, polls, polls, polls - 1]
+            return profile.EPISODE.pack(*row)
+
+        rows = [episode(1, 9, 3), episode(2, 10, 1), episode(3, 11, 1), episode(4, 12, 2),
+                episode(5, 13, 90), episode(1, 14, 2, epoch=2), episode(2, 15, 2, epoch=2),
+                episode(1, 13, 1, kind=8)]
+        diag = dict(tag="test", low=10, high_exclusive=15,
+                    checks=dict(pid=5, freq=10, ends=len(rows), all_polls=102))
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "test.pe"
+            raw = profile.HEADER.pack(10, 5, len(rows)) + b"".join(rows)
+            path.write_bytes(raw + b"padding")
+            capture, counts = profile.calibrate(path, diag)
+            self.assertEqual(counts, {0: 2, 20: 1})
+            self.assertEqual((capture["resolved"], capture["pending"], capture["clipped"]), (5, 3, 1))
+            path.write_bytes(raw[:-1])
+            with self.assertRaisesRegex(ValueError, "truncated"):
+                profile.calibrate(path, diag)
+            diag["checks"]["pid"] += 1
+            with self.assertRaisesRegex(ValueError, "identity"):
+                profile.calibrate(path, diag)
+
+
 @unittest.skipUnless(NATIVE, "opt-in native adapters")
 class NativeTests(unittest.TestCase):
+    def test_progress_witness_with_intermediate_accepted_issue(self):
+        states = [("Idle", False, False), ("Open", False, False), ("Requested", True, True),
+                  ("Open", False, False), ("Requested", True, True), ("Requested", True, False),
+                  ("Open", True, False), ("Open", True, True)]
+        text = "Error: Temporal property FlushProgress was violated.\n"
+        for i, (phase, covered, polled) in enumerate(states, 1):
+            text += (f'State {i}: <Next>\nphase |-> "{phase}", covered |-> {str(covered).upper()}, '
+                     f'polled |-> {str(polled).upper()}, gpuReady |-> FALSE\n')
+        actions, _ = query.project_tlc(text + "State 9: Stuttering\n", "FlushProgress")
+        self.assertEqual(actions, ["End", "Flush"] * 2 + ["AcceptHint", "RejectHint", "Flush", "Stutter"])
+        run = RUN["query"]
+        self.assertEqual(run(actions), reference(actions))
+        self.assertEqual((run(actions)[4]["polled"], run(actions)[4]["covered"]), (0, 1))
+        query.check_control(run, actions, "FlushProgress", 1)
+        with self.assertRaises(ValueError):
+            run(["AcceptHint"])
+
+    def test_static_r2_native_profiles(self):
+        for target in ("stream", "pass"):
+            with self.subTest(target=target):
+                campaign = {}
+                hunt.search(target, RUN[target], 12345, 128, campaign, cop_profile(target))
+                self.assertEqual(campaign["hits"]["projection"], 19)
+                self.assertEqual(campaign["hits"]["perturbation"], 19)
+                hunt.replay(target, RUN[target], json.loads(json.dumps(campaign)))
+                campaign["inputs"][14]["counts"]["scheduled"]["draws"] += 1
+                with self.assertRaisesRegex(ValueError, "workload replay"):
+                    hunt.replay(target, RUN[target], campaign)
+
+    def test_r2_counter_mutations_fail_before_scoring(self):
+        for target, field, prop in (("stream", "fresh", "StreamBackingLifetime"),
+                                    ("pass", "depth", "AttachmentHistory")):
+            def faulty(commands):
+                row = RUN[target](commands)
+                if row[field]:
+                    row[field] -= 1
+                return row
+            campaign = {}
+            with self.assertRaisesRegex(query.Violation, prop):
+                hunt.search(target, faulty, 11, 64, campaign, cop_profile(target))
+            self.assertNotIn("winners", campaign)
+            self.assertEqual(campaign["failure"]["first"]["lane"], "scheduled" if target == "stream" else "eager")
+            with self.assertRaisesRegex(query.Violation, prop):
+                hunt.replay(target, faulty, campaign)
+            with self.assertRaisesRegex(ValueError, "did not reproduce"):
+                hunt.replay(target, RUN[target], campaign)
+
+    def test_profile_against_native(self):
+        campaign = {}
+        hunt.search("query", RUN["query"], 12345, 128, campaign, json.loads(COP_PROFILE.read_text()))
+        hunt.replay("query", RUN["query"], json.loads(json.dumps(campaign)))
+        self.assertEqual(campaign["hits"]["projection"], 19)
+        self.assertEqual(campaign["hits"]["perturbation"], 19)
+
     def test_positive_and_named_mutants(self):
         run = RUN["query"]
         self.assertEqual(set(hunt.controls(run)), set(query.CONTROLS) | {"IndividualFlushCoverage"})

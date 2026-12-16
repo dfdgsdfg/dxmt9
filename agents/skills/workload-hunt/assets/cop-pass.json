@@ -1,0 +1,46 @@
+{
+  "schema": "dxmt9.cop.r2.static.v1",
+  "module_sha256": "6e1914e047075409b727bf9fd3087ae6cb2404ac85fb8cfd2e797550ef3cc776",
+  "target": "pass",
+  "procedures": {
+    "bind": {
+      "address": "0x10058ac0",
+      "evidence_id": "ev_5c978fe3e8efb7a31ed52315ecee45e5e9dc4aa922a761d0635542271340a03f"
+    },
+    "clear": {
+      "address": "0x10071830",
+      "evidence_id": "ev_e853aa4750798decccc05ed45893c2800def739815efa07ec3d7d9ed1edf579f"
+    }
+  },
+  "patterns": [
+    [
+      "Back",
+      "Draw",
+      "Offscreen",
+      "Draw",
+      "Back"
+    ],
+    [
+      "Offscreen",
+      "Draw",
+      "Draw",
+      "Offscreen",
+      "Back",
+      "Draw"
+    ],
+    [
+      "Back",
+      "Draw",
+      "Draw",
+      "Back",
+      "Draw",
+      "Draw"
+    ],
+    [
+      "Offscreen",
+      "Back",
+      "Offscreen",
+      "Back"
+    ]
+  ]
+}

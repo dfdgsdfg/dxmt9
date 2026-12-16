@@ -1,0 +1,51 @@
+{
+  "schema": "dxmt9.cop.r2.static.v1",
+  "module_sha256": "6e1914e047075409b727bf9fd3087ae6cb2404ac85fb8cfd2e797550ef3cc776",
+  "target": "stream",
+  "procedures": {
+    "vertex_lock": {
+      "address": "0x100783f0",
+      "evidence_id": "ev_ac00781490f257b4ddff2e4744eaffc84c01953b1e56607c5f665c0a32798248"
+    },
+    "index_lock": {
+      "address": "0x100786b0",
+      "evidence_id": "ev_6c331c2e75395cd45d82c06d39e09b7363aaaa9aa07829a8902aee1ad3c36286"
+    }
+  },
+  "patterns": [
+    [
+      "VB1",
+      "IB2",
+      "VB1",
+      "IB2",
+      "VB1",
+      "IB4",
+      "VB4",
+      "IB2"
+    ],
+    [
+      "VB4",
+      "VB1",
+      "VB1",
+      "VB2",
+      "VB4",
+      "VB1"
+    ],
+    [
+      "IB2",
+      "IB2",
+      "IB2",
+      "IB2",
+      "IB4",
+      "IB4"
+    ],
+    [
+      "VB2",
+      "IB4",
+      "VB2",
+      "IB4",
+      "VB2",
+      "IB4"
+    ]
+  ]
+}

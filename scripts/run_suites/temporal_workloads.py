@@ -2,6 +2,7 @@
 import ctypes as ct
 from fractions import Fraction
 
+import cop_workloads
 from query_monitor import DRAIN, METRICS, PREFIX, Violation, measure_query, native_schedule
 
 # Counters are in the order of each existing C result, followed by two u32 diagnostics.
@@ -11,15 +12,19 @@ ADAPTERS = {
     "resource": "resource_lifetime_reclaim",
     "present": "present_wsi_tokens",
     "buffer": "buffer_rename_ring",
+    "stream": "buffer_rename_ring",
+    "pass": "pass_store_elision",
 }
 LAYOUT = {
     "queue": (4, "steps chunks mutations encoded retired rejected mipmap tracing leaked"),
     "resource": (4, "steps marks reclaims hits misses evictions init allocations"),
     "buffer": (6, "steps nooverwrite discards coalesced seals active reused fresh draws allocations"),
+    "pass": (8, "steps chunks passes draws depth stencil partial_kept boundary_kept allocations"),
 }
 OBJECTIVES = {
     "query": METRICS, "queue": ("enqueue_distance",), "resource": ("reclaim_distance",),
     "present": ("outstanding",), "buffer": ("fresh_backings",),
+    "stream": ("fresh_backings", "hazard_seals"), "pass": ("passes", "kept_depth_stencil"),
 }
 
 
@@ -30,7 +35,7 @@ def adapter(lib, target):
         call = lib.dxmt9_ephyra_present_boundary
         call.argtypes, call.restype = [ct.c_uint64, ct.c_uint32], ct.c_uint64
         return call
-    width, names = LAYOUT[target]
+    width, names = LAYOUT["buffer" if target == "stream" else target]
 
     class Result(ct.Structure):
         _fields_ = [(name, ct.c_uint64) for name in names.split()] + [
@@ -123,6 +128,8 @@ def buffer(run, holds):
 
 
 def measure(target, run, trace):
+    if target in cop_workloads.ALPHABETS:
+        return cop_workloads.measure(target, run, trace, OBJECTIVES[target])
     if target == "query":
         pair = measure_query(run, PREFIX + trace + DRAIN)
         return pair, {m: Fraction(pair["grouped"][m]) for m in METRICS}

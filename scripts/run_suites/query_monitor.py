@@ -6,7 +6,8 @@ import re
 
 MODEL = "PeQuerySubmissionHints"
 TLA = Path(__file__).resolve().parents[2] / "specs/verification/tla"
-ACTIONS = "End BeginOther EndOther Draw Decline Record Flush Poll Submit Complete Read Close Reset RejectHint Stutter".split()
+ACTIONS = ("End BeginOther EndOther Draw Decline Record Flush Poll Submit Complete Read Close "
+           "Reset RejectHint Stutter AcceptHint").split()
 FIELDS = "epoch issue published requested covered submitted complete observed attempts requests flushes pending polled".split()
 CONTROLS = {
     "CoverageSound": ("suppress-flush", "SuppressFlush", 1),
@@ -53,7 +54,7 @@ def reference(actions, grouped):
     row = dict.fromkeys(FIELDS, 0)
     row["epoch"] = epoch
     for op in actions:
-        if op in ("End", "RejectHint", "Reset"):
+        if op in ("End", "RejectHint", "AcceptHint", "Reset"):
             if op == "Reset":
                 epoch += 1
                 stalls.clear()
@@ -68,6 +69,8 @@ def reference(actions, grouped):
             inside = False
             row = dict.fromkeys(FIELDS, 0)
             row.update(epoch=epoch, issue=issue)
+            if op == "AcceptHint":
+                row.update(published=1, requested=1, covered=1, requests=1)
         elif op == "Close":
             armed = False
             row["published"] = int(bool(row["issue"]))
@@ -201,6 +204,10 @@ def project_tlc(text, prop):
             actions.append("BeginOther")
         elif prop == "CutAfterEnd" and "badCut |-> TRUE" in block:
             actions.append("Draw" if phase == "Requested" else "Decline")
+        elif prop == "FlushProgress" and state == ("Requested", True, False, False):
+            # TLC can take a successful immediate Issue before the rejected
+            # reissue. No FLUSH was made on this intermediate issue.
+            actions.append("AcceptHint")
         elif phase == "Open" and not polled and not ready:
             actions.append("RejectHint" if covered else "End")
         elif polled and not ready and phase in ("Open", "Requested") and not states[-1][2]:

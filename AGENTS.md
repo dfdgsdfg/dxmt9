@@ -21,7 +21,7 @@ touching that surface — they encode hard-won constraints, not suggestions:
 | `agents/rules/debug_xcode_metal.rules.md` | Xcode Metal Debugger: capture-layer, resource, validation and replay-counter constraints. Workflow: `agents/skills/gputrace/SKILL.md`. |
 | `agents/rules/experiment_3dmark.rules.md` | Running and qualifying 3DMark05/06 scene, CPU, HDR, and result-artifact lanes. |
 | `agents/rules/experiment_sfiv.rules.md` | Running and qualifying the Street Fighter IV benchmark lane. |
-| `agents/rules/test.rules.md` | Selecting unit, property, fuzz and temporal checks, reproducing failures and hunting performance bottlenecks. |
+| `agents/rules/test.rules.md` | Selecting unit, property, fuzz and temporal checks, reproducing failures and hunting performance bottlenecks. For renderer-guided inputs use `agents/skills/workload-hunt/SKILL.md`. |
 | `agents/rules/rendering_correctness.rules.md` | Stateful rendering optimizations: formal/refinement-first evidence, model-code binding, GPU oracle, and promotion order. |
 | `agents/rules/test_wild.rules.md` | Running against real D3D9 binaries under Wine (runtime selection — must use Sikarugir/symbol-exposing `winemac.so`). |
 | `agents/rules/debug_rea.rules.md` | Inspecting target app binaries to understand D3D9 usage, control flow, and compatibility assumptions; provider setup and evidence workflow. Workflow: `agents/skills/binprobe/SKILL.md`. |

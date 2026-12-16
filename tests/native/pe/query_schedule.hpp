@@ -27,7 +27,8 @@ enum class Action : uint32_t {
   Close,
   Reset,
   RejectHint,
-  Stutter
+  Stutter,
+  AcceptHint
 };
 enum class Control : uint32_t { Normal, SuppressFlush, EarlyResult, GroupCoversIssue, SplitInside };
 
@@ -54,16 +55,21 @@ inline bool schedule(std::span<const uint32_t> actions, bool grouped, Control co
     const auto op = static_cast<Action>(actions[i]);
     switch (op) {
       case Action::End:
+      case Action::AcceptHint:
       case Action::RejectHint: {
         const bool predicted = tracker.onEnd(changed);
         changed = false;
-        if (op == Action::RejectHint && !predicted) return false;
+        if (op != Action::End && !predicted) return false;
         if (result) result->abandoned.store(true);
         s = QueryEvent{.epoch = s.epoch, .issue = ++serial};
         result.emplace(1, serial, s.epoch);
         result->pending.store(1);
         budget.onOcclusionBoundary(false);
-        if (op == Action::RejectHint) {
+        if (op == Action::AcceptHint) {
+          // An immediate request covers this issue without a caller FLUSH.
+          request();
+          s.covered = 1;
+        } else if (op == Action::RejectHint) {
           // TLC's immediate rejected hint, projected after a qualifying poll.
           s.covered = control == Control::SuppressFlush;
         } else if (grouped && predicted) {

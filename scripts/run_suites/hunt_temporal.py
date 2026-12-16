@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tomllib
 
+import cop_workloads
+import query_profile
 from query_monitor import (CONTROLS, DRAIN, MIDDLE, MODEL, PREFIX, TLA, Violation,
                            check_control, import_tlc, monitor)
 from temporal_workloads import ADAPTERS, OBJECTIVES, adapter, measure
@@ -20,8 +22,11 @@ from temporal_workloads import ADAPTERS, OBJECTIVES, adapter, measure
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build-ephyra/tests/ephyra"
 SCHEMA = "dxmt9.temporal.v1"
-MODELS = dict(query=MODEL, queue="CommandQueue", resource="ProducerMarkReclaim",
-              present="PresentFrameLatency", buffer="DynamicBufferStagedRingRefinement")
+MODELS = {
+    "query": MODEL, "queue": "CommandQueue", "resource": "ProducerMarkReclaim",
+    "present": "PresentFrameLatency", "buffer": "DynamicBufferStagedRingRefinement",
+    "stream": "DynamicBufferStagedRingRefinement", "pass": "PassStoreElisionRefinement",
+}
 # Prefix is the training issue and target END. The drain is always executed.
 QUERY_SEEDS = [
     ["Record", "Record", "Draw", "Poll", "Flush", "Submit", "Complete", "Record", "Read"],
@@ -142,7 +147,7 @@ def reduce_failure(target, run, trace, first, low):
         if target == "query":
             action = (PREFIX + candidate + DRAIN)[finding["step"]]
             return finding["property"], finding["lane"], action, finding["actual"], finding["expected"]
-        return finding["property"], finding["actual"], finding["expected"]
+        return finding["property"], finding.get("lane"), finding["actual"], finding["expected"]
 
     identity = signature(trace, first)
     reduced = reduce_trace(trace, low, lambda t: signature(t, capture_failure(target, run, t)) == identity)
@@ -152,20 +157,57 @@ def reduce_failure(target, run, trace, first, low):
     return dict(trace=reduced, sha256=digest(reduced), first=finding)
 
 
-def search(target, run, seed, cases, report):
+def profile_inputs(target, profile, seed, cases):
+    if profile is None:
+        return
+    if target == "query":
+        query_profile.validate(profile)
+        minimum = sum(bool(n) for n in profile["weights"])
+        traces = query_profile.schedules(profile, seed)
+    else:
+        cop_workloads.validate(target, profile)
+        minimum = len(profile["patterns"])
+        traces = cop_workloads.schedules(target, profile, seed)
+    # Keep the initial controls and every fresh schedule.
+    slots = range(13, cases - 1, 6)
+    if len(slots) < minimum:
+        raise ValueError("too few cases to exercise all workload buckets")
+    for i in slots:
+        yield i, dict(trace=next(traces), parent=None, objective=None, source="projection")
+        yield i + 1, dict(trace=next(traces), parent=i, objective=None, source="perturbation")
+
+
+def profile_counts(target, pair):
+    if target == "query":
+        return {lane: {key: row[key] for key in OBJECTIVES[target]} for lane, row in pair.items()}
+    return {lane: row["counters"] for lane, row in pair.items()}
+
+
+def search(target, run, seed, cases, report, profile=None):
     if cases < 12:
         raise ValueError("at least 12 cases required for controls, feedback and fresh schedules")
     metrics = OBJECTIVES[target]
     query = target == "query"
     alphabet, low, high = (MIDDLE, 1, 24) if query else (["Hold", "Release"], 4, 8)
     seeds = QUERY_SEEDS if query else [["Release"] * 4, ["Hold", "Hold", "Release", "Hold"]]
+    if target in cop_workloads.ALPHABETS:
+        alphabet, seeds = cop_workloads.ALPHABETS[target], cop_workloads.SEEDS[target]
     rng = random.Random(seed)
     winners, inputs = {}, []
     hits = dict(positive=0, baseline=0, fresh=0, feedback=0)
     if query:
         hits.update(accepted=0, declined=0, paused=0, repeated_flush=0)
+    elif target == "stream":
+        hits.update(vb_wrap=0, ib_wrap=0, append=0, hazard=0, reuse=0)
+    elif target == "pass":
+        hits.update(rt_switch=0, ds_switch=0, full_clear=0, partial_clear=0, split=0)
     report.update(status="incomplete", hits=hits, inputs=inputs, executed=0, cases=cases, seed=seed,
                   prefix=PREFIX if query else [], drain=DRAIN if query else [])
+    projected = iter(profile_inputs(target, profile, seed, cases))
+    slot, sample = next(projected, (None, None))
+    if profile is not None:
+        report.update(workload_profile=profile, workload_sha256=digest(profile))
+        hits.update(projection=0, perturbation=0)
 
     def evaluate(trace):
         try:
@@ -184,7 +226,10 @@ def search(target, run, seed, cases, report):
 
     for case in range(cases):
         parent = metric = None
-        if case < len(seeds):
+        if case == slot:
+            trace = sample["trace"]
+            hits[sample["source"]] += 1
+        elif case < len(seeds):
             trace = seeds[case]
         elif case % 3 == 0:
             trace = rng.choices(alphabet, k=rng.randint(low, high))
@@ -194,8 +239,11 @@ def search(target, run, seed, cases, report):
             parent = winners[metric]["case"]
             trace = mutate(winners[metric]["trace"], rng, alphabet, low, high)
             hits["feedback"] += 1
-        inputs.append(dict(trace=trace, parent=parent, objective=metric))
+        inputs.append(sample if case == slot else dict(trace=trace, parent=parent, objective=metric))
         pair, scores = evaluate(trace)
+        if case == slot:
+            sample["counts"] = profile_counts(target, pair)
+            slot, sample = next(projected, (None, None))
         report["executed"] += 1
         hits["positive"] += int(any(v > 0 for v in scores.values()))
         hits["baseline"] += int(any(v == 0 for v in scores.values()))
@@ -208,6 +256,20 @@ def search(target, run, seed, cases, report):
             hits["repeated_flush"] += int(any(op == "Flush" and events[i - 1]["covered"]
                                               and not e["complete"] and e["flushes"] == 1
                                               for i, (op, e) in enumerate(zip(PREFIX + trace + DRAIN, events))))
+        elif target == "stream":
+            commands = pair["scheduled"]["commands"]
+            for buf, key in enumerate(("vb_wrap", "ib_wrap")):
+                hits[key] += int(any(cmd[:2] == [1, buf] for cmd in commands))
+            hits["append"] += int(pair["scheduled"]["counters"]["nooverwrite"] > 0)
+            hits["reuse"] += int(pair["scheduled"]["counters"]["reused"] > 0)
+            hits["hazard"] += int(pair["scheduled"]["hazard_seals"] > 0)
+        elif target == "pass":
+            counters = pair["scheduled"]["counters"]
+            hits["rt_switch"] += int(any(op.startswith("SwitchRT") for op in trace))
+            hits["ds_switch"] += int(any(op.startswith("SwitchDS") for op in trace))
+            hits["full_clear"] += int(counters["depth"] > 0 and counters["stencil"] > 0)
+            hits["partial_clear"] += int(any(op.startswith("Rect") for op in trace))
+            hits["split"] += int(counters["chunks"] > 1)
         for name, value in scores.items():
             if name not in winners or value > Fraction(winners[name]["score"]):
                 winners[name] = dict(case=case, **retain(trace, pair, value))
@@ -231,6 +293,25 @@ def replay(target, run, report):
     if report["prefix"] != (PREFIX if target == "query" else []) or report["drain"] != (
             DRAIN if target == "query" else []):
         raise ValueError("setup or drain mismatch")
+    if ("workload_profile" in report or "workload_sha256" in report or "projection" in report["hits"]
+            or any("source" in row for row in report["inputs"])):
+        profile = report.get("workload_profile")
+        if profile is None or digest(profile) != report.get("workload_sha256"):
+            raise ValueError("damaged workload profile")
+        expected = profile_inputs(target, profile, report["seed"], report["cases"])
+        totals = dict(projection=0, perturbation=0)
+        for index, sample in expected:
+            if index >= len(report["inputs"]):
+                break
+            row = report["inputs"][index]
+            totals[sample["source"]] += 1
+            if index < report["executed"]:
+                sample["counts"] = profile_counts(target, measure(target, run, sample["trace"])[0])
+            if row != sample:
+                raise ValueError("workload replay mismatch")
+        if (any(report["hits"].get(key) != n for key, n in totals.items()) or
+                sum("source" in row for row in report["inputs"]) != sum(totals.values())):
+            raise ValueError("workload coverage mismatch")
     if report["status"] == "failed":
         failure = report["failure"]
         for item in [failure] + ([failure["reduced"]] if "reduced" in failure else []):
@@ -267,12 +348,15 @@ def main():
     parser.add_argument("--target", choices=ADAPTERS, default="query")
     parser.add_argument("--seed", type=int, default=12345)
     parser.add_argument("--cases", type=int, default=128)
+    parser.add_argument("--workload-profile", type=Path, help="reviewed query, stream or pass profile")
     parser.add_argument("--lib-dir", type=Path, default=BUILD)
     parser.add_argument("--tlc-jar", type=Path, help="verify query model and project four counterexamples")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", type=Path)
     mode.add_argument("--replay", type=Path)
     args = parser.parse_args()
+    if args.workload_profile and (args.replay or args.target not in ("query", "stream", "pass")):
+        parser.error("--workload-profile requires a new query, stream or pass campaign")
     if args.tlc_jar and (args.replay or args.target != "query"):
         parser.error("--tlc-jar requires a new query campaign")
     scratch = ROOT / "tests/ephyra/out"
@@ -298,7 +382,8 @@ def main():
                   argv=sys.argv, python=sys.version, models=audit(target), initial_state="fresh",
                   library_sha256=sha256(library.read_bytes()).hexdigest(),
                   generator_sha256={p: sha256(Path(__file__).with_name(p).read_bytes()).hexdigest()
-                                    for p in ("hunt_temporal.py", "query_monitor.py", "temporal_workloads.py")},
+                                    for p in ("hunt_temporal.py", "query_monitor.py", "temporal_workloads.py",
+                                              "query_profile.py", "cop_workloads.py")},
                   revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)))
     try:
@@ -311,7 +396,13 @@ def main():
             report["controls"] = controls(run)
             if args.tlc_jar:
                 report["tlc"] = verify_tlc(args.tlc_jar, args.out / "tlc", run)
-        search(target, run, args.seed, args.cases, report)
+        profile = json.loads(args.workload_profile.read_text()) if args.workload_profile else None
+        if args.workload_profile and profile is None:
+            raise ValueError("empty workload profile")
+        search(target, run, args.seed, args.cases, report, profile)
+        if profile:
+            print(target, "projected", report["hits"]["projection"], "perturbed",
+                  report["hits"]["perturbation"], report["workload_sha256"])
         for metric, item in report["winners"].items():
             print(target, metric, item["score"], "->", item["reduced"]["score"], item["reduced"]["trace"])
     except Exception as exc:
