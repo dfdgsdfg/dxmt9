@@ -40,6 +40,7 @@ class SfivConfigTests(unittest.TestCase):
                 'exp_stage_dxmt9() { echo staged; }\n'
                 'exp_run_wine_binary() { printf "arg=%s\\n" "$@"; wait; }\n'
                 'sleep() { :; }\n'
+                f'exp_winctl_binary() {{ printf "%s\\n" {str(helper)!r}; }}\n'
                 'exp_repo_root="$DXMT9_EXPERIMENT_OUTPUT_DIR"\n'
             )
             env = {k: v for k, v in os.environ.items() if not k.startswith("DXMT9_")}
@@ -57,8 +58,9 @@ class SfivConfigTests(unittest.TestCase):
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn(f"[sfiv] launch={mode or 'auto'}", result.stdout)
+                    self.assertIn("[sfiv] args=-nojit" + (" -benchmark" if mode == "direct" else ""), result.stdout)
                     args = [line[4:] for line in result.stdout.splitlines() if line.startswith("arg=")]
-                    self.assertEqual(args, ["test game.exe", *expected])
+                    self.assertEqual(args, ["test game.exe", "-nojit", *expected])
                     if mode in (None, "auto"):
                         self.assertIn(f"{tmp} {helper} wait --window STREET FIGHTER IV Benchmark", result.stdout)
                         self.assertEqual(result.stdout.count("enter --window STREET FIGHTER IV Benchmark "

@@ -8,7 +8,7 @@ launch=${DXMT9_SFIV_LAUNCH:-auto}
 case "$launch" in
   direct|menu) ;;
   auto)
-    winctl="$exp_repo_root/experiments/apps/tool-winctl/tool-winctl-x64.exe"
+    winctl=$(exp_winctl_binary)
     if [[ ! -f "$winctl" || "$winctl" -ot "${winctl%/*}/tool_winctl.cpp" ]]; then
       echo "[sfiv] build the menu helper with scripts/build_apps/build_tool-winctl.sh" >&2
       exit 2
@@ -17,6 +17,11 @@ case "$launch" in
   *) echo "[sfiv] DXMT9_SFIV_LAUNCH must be direct, menu or auto" >&2; exit 2 ;;
 esac
 echo "[sfiv] launch=$launch"
+sfiv_args=(-nojit)
+if [[ "$launch" == direct ]]; then
+  sfiv_args+=(-benchmark)
+fi
+echo "[sfiv] args=${sfiv_args[*]}"
 
 exp_stage_dxmt9
 
@@ -35,7 +40,7 @@ export DXMT9_EXPERIMENT_WORKDIR
 DXMT9_EXPERIMENT_WORKDIR="$exp_repo_root/experiments/apps_3rd/app-d3d9-sfiv-benchmark"
 
 if [[ "$launch" == direct ]]; then
-  exp_run_wine_binary "$DXMT9_EXPERIMENT_BINARY" -benchmark
+  exp_run_wine_binary "$DXMT9_EXPERIMENT_BINARY" "${sfiv_args[@]}"
   exit
 fi
 
@@ -53,4 +58,4 @@ if [[ "$launch" == auto ]]; then
   helper=$!
   trap 'kill "$helper" 2>/dev/null || true' EXIT
 fi
-exp_run_wine_binary "$DXMT9_EXPERIMENT_BINARY"
+exp_run_wine_binary "$DXMT9_EXPERIMENT_BINARY" "${sfiv_args[@]}"

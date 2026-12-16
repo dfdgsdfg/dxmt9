@@ -21,27 +21,43 @@ exp_wine_unix_dir() {
     return 0
   fi
 
-  local arch
-  case "$(uname -m)" in
-    arm64|aarch64)
-      arch=aarch64-unix
-      ;;
-    x86_64)
-      arch=x86_64-unix
-      ;;
-    *)
-      arch="$(uname -m)-unix"
-      ;;
-  esac
-
-  if [[ -d "$root/lib/wine/$arch" ]]; then
-    printf '%s\n' "$root/lib/wine/$arch"
+  if [[ "${DXMT9_EXPERIMENT_WINE_HOST_ARCH:-}" == arm64 ]]; then
+    printf '%s\n' "$root/lib/wine/aarch64-unix"
   elif [[ -d "$root/lib/wine/x86_64-unix" ]]; then
     printf '%s\n' "$root/lib/wine/x86_64-unix"
   elif [[ -d "$root/lib/wine/aarch64-unix" ]]; then
     printf '%s\n' "$root/lib/wine/aarch64-unix"
   fi
 }
+
+exp_winctl_binary() {
+  local arch=x64
+  if [[ "$(exp_wine_unix_dir)" == */aarch64-unix ]]; then
+    arch=x86
+  fi
+  printf '%s\n' "$exp_repo_root/experiments/apps/tool-winctl/tool-winctl-$arch.exe"
+}
+
+exp_configure_wine() {
+  local root=${DXMT9_EXPERIMENT_WINE_ROOT:-}
+  if [[ -z "$root" || "$(exp_wine_unix_dir)" != */aarch64-unix ]]; then
+    return 0
+  fi
+  # macOS strips DYLD_* when starting /bin/bash. Restore these here so
+  # Wine and the GUI helper both find Hadron's own libraries.
+  export DYLD_FALLBACK_LIBRARY_PATH="$root/ext/lib"
+  export DYLD_LIBRARY_PATH="$root/lib/wine/aarch64-unix"
+  export WINELOADER="${DXMT9_EXPERIMENT_WINE_BIN:-$root/bin/wine}"
+  export WINESERVER="$root/bin/wineserver" WINEARCH=win64
+  export WINEMSYNC="${WINEMSYNC:-0}" WINEESYNC="${WINEESYNC:-0}"
+  export FEX_DISKCACHE="${FEX_DISKCACHE:-1}" FEX_DISKCACHEMAXFILESIZE="${FEX_DISKCACHEMAXFILESIZE:-4294967296}"
+  if [[ "$root" == "$exp_repo_root/experiments/wine/hadron-0.4.1/dist" && -z "${DXMT9_WINE_MANIFEST_ID:-}" ]]; then
+    export DXMT9_WINE_MANIFEST_ID=hadron-0.4.1
+    export DXMT9_WINE_METAL_SURFACE_PROTOCOL=legacy-macdrv-symbols:hadron-0.4.1
+  fi
+}
+
+exp_configure_wine
 
 # Render one profile-record field. An empty profile default (e.g. the debug
 # profile's WINEDEBUG) is reported as the explicit token `unset` so the record
@@ -134,17 +150,21 @@ exp_stage_dxmt9() {
   fi
 
   exp_require_var DXMT9_EXPERIMENT_PREFIX
-  exp_require_var DXMT9_EXPERIMENT_PE_BUILD_DIR
   exp_require_var DXMT9_EXPERIMENT_UNIX_BUILD_DIR
 
   local -a cmd
   cmd=(bash "$exp_repo_root/scripts/install/install_heroic_wine.sh"
        --prefix "$DXMT9_EXPERIMENT_PREFIX"
-       --pe-build-dir "$DXMT9_EXPERIMENT_PE_BUILD_DIR"
        --unix-build-dir "$DXMT9_EXPERIMENT_UNIX_BUILD_DIR")
 
-  if [[ -n "${DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR:-}" ]]; then
-    cmd+=(--runtime-pe-build-dir "$DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR")
+  if [[ "$(exp_wine_unix_dir)" == */aarch64-unix ]]; then
+    cmd+=(--arch arm64 --wow64-only)
+  else
+    exp_require_var DXMT9_EXPERIMENT_PE_BUILD_DIR
+    cmd+=(--pe-build-dir "$DXMT9_EXPERIMENT_PE_BUILD_DIR")
+    if [[ -n "${DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR:-}" ]]; then
+      cmd+=(--runtime-pe-build-dir "$DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR")
+    fi
   fi
 
   if [[ -n "${DXMT9_EXPERIMENT_WOW64_PE_BUILD_DIR:-}" ]]; then
@@ -178,7 +198,7 @@ exp_run_wine_binary() {
   local wine_unix_dir
   wine_unix_dir=$(exp_wine_unix_dir)
   local dyld_library_path=${DYLD_LIBRARY_PATH:-}
-  if [[ -n "$wine_unix_dir" ]]; then
+  if [[ -n "$wine_unix_dir" && "$dyld_library_path" != "$wine_unix_dir" ]]; then
     dyld_library_path="$wine_unix_dir${dyld_library_path:+:$dyld_library_path}"
   fi
   local winemetal_so=${DXMT9_WINEMETAL_SO:-}

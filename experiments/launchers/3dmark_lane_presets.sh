@@ -54,6 +54,32 @@ dxmt_resolve_3dmark_lane() {
   DXMT9_3DMARK_RESOLVED_ARGS="$selection_args -nosplash -nosysteminfo -noscreens"
 }
 
+# Pass -nojit once in every named or custom lane, before an optional final
+# positional .3dr argument. This wrapper does not claim the benchmarks interpret it.
+dxmt_ensure_3dmark_nojit() {
+  local -a args=()
+  local -a normalized=()
+  local result_file=""
+  local arg
+  read -r -a args <<< "$DXMT9_3DMARK_RESOLVED_ARGS"
+  for arg in "${args[@]}"; do
+    [[ "$arg" == "-nojit" ]] || normalized+=("$arg")
+  done
+  local count=${#normalized[@]}
+  if (( count > 0 )); then
+    local last_index=$((count - 1))
+    if [[ "${normalized[$last_index]}" == *.3dr ]]; then
+      result_file=${normalized[$last_index]}
+      unset "normalized[$last_index]"
+    fi
+  fi
+  normalized+=("-nojit")
+  if [[ -n "$result_file" ]]; then
+    normalized+=("$result_file")
+  fi
+  DXMT9_3DMARK_RESOLVED_ARGS="${normalized[*]}"
+}
+
 dxmt_print_3dmark_lane_identity() {
   local product=$1
   echo "[3dmark-lane] product=$product lane=$DXMT9_3DMARK_RESOLVED_LANE source=$DXMT9_3DMARK_RESOLVED_SOURCE"

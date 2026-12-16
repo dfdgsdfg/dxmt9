@@ -35,6 +35,102 @@ def dry_run(**overrides: str) -> subprocess.CompletedProcess[str]:
 
 
 class ThreeDMark06LaneTests(unittest.TestCase):
+    def autorun_probe(self, resolution: str, **overrides: str) -> subprocess.CompletedProcess[str]:
+        import stat
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launcher_dir = root / "launchers"
+            launcher_dir.mkdir()
+            for name in ("app-d3d9-3dmark06.sh", "3dmark_lane_presets.sh"):
+                (launcher_dir / name).write_bytes((LAUNCHER.parent / name).read_bytes())
+            helper = root / "winctl"
+            helper.write_text(r"""#!/bin/bash
+case "$1" in
+  wait)
+    if [[ "$*" == *'Save As'* && "${DXMT9_TEST_SAVE_DIALOG:-ok}" == missing ]]; then exit 1; fi
+    echo 'window-ready'
+    ;;
+  dump)
+    if [[ "$*" == *'Save As'* ]]; then
+      echo 'hwnd=0x4 class="#32770" id=0 pid=1 visible=1 enabled=1 rect=0,0,1,1 text="Save As"'
+      echo '  hwnd=0x5 class="Edit" id=1148 pid=1 visible=1 enabled=1 rect=0,0,1,1 text=""'
+    else
+      echo 'hwnd=0x1 class="Afx" id=0 pid=1 visible=1 enabled=0 rect=0,0,1,1 text="3DMark06 - Advanced Edition"'
+      if [[ "${DXMT9_TEST_RESOLUTION_DELAY:-0}" == 1 && ! -f "$DXMT9_TEST_DUMP_COUNT" ]]; then
+        touch "$DXMT9_TEST_DUMP_COUNT"
+        exit 0
+      fi
+      printf '  hwnd=0x2 class="Static" id=-1 pid=1 visible=1 enabled=1 rect=0,0,1,1 text="%s"\n' "$DXMT9_TEST_RESOLUTION"
+    fi
+    ;;
+  click)
+    if [[ "$*" == *'3DMark Score'* ]]; then
+      echo score-click >> "$DXMT9_TEST_ACTIONS"
+    else
+      echo run-click >> "$DXMT9_TEST_ACTIONS"
+    fi
+    echo 'run-click'
+    echo 'hwnd=0x3 enabled=0'
+    ;;
+  settext) echo "$*" >> "$DXMT9_TEST_ACTIONS" ;;
+  command)
+    filename="${DXMT9_TEST_RESULT_BASENAME:?}"
+    grep -Fq -- "--text C:\\$filename" "$DXMT9_TEST_ACTIONS" || exit 1
+    printf 'fake official result' > "$DXMT9_EXPERIMENT_PREFIX/drive_c/$filename"
+    echo save-command >> "$DXMT9_TEST_ACTIONS"
+    ;;
+  close) echo close >> "$DXMT9_TEST_ACTIONS" ;;
+  *) echo "unexpected helper call: $*" >&2; exit 2 ;;
+esac
+""")
+            helper.chmod(helper.stat().st_mode | stat.S_IXUSR)
+            wine = root / "wine"
+            wine.write_text('#!/bin/bash\nexec "$@"\n')
+            wine.chmod(wine.stat().st_mode | stat.S_IXUSR)
+            (launcher_dir / "common.sh").write_text(
+                f"exp_repo_root={str(root)!r}\n"
+                f"exp_winctl_binary() {{ printf '%s\\n' {str(helper)!r}; }}\n"
+                "exp_stage_dxmt9() { :; }\n"
+                "exp_run_wine_binary() { wait \"$dxmt_3dmark06_autorun_pid\"; }\n"
+                "sleep() { :; }\n"
+            )
+            actions = root / "actions.log"
+            env = os.environ.copy()
+            prefix = root / "prefix"
+            (prefix / "drive_c").mkdir(parents=True)
+            env.update(
+                {
+                    "DXMT9_3DMARK06_AUTORUN": "1",
+                    "DXMT9_3DMARK06_LANE": "graphics",
+                    "DXMT9_3DMARK06_AUTORUN_SETTLE_SEC": "0",
+                    "DXMT9_3DMARK06_AUTORUN_ATTEMPTS": "1",
+                    "DXMT9_EXPERIMENT_BINARY": str(root / "3DMark06.exe"),
+                    "DXMT9_EXPERIMENT_WINE_BIN": str(wine),
+                    "DXMT9_EXPERIMENT_PREFIX": str(prefix),
+                    "DXMT9_TEST_RESOLUTION": resolution,
+                    "DXMT9_TEST_ACTIONS": str(actions),
+                    "DXMT9_TEST_DUMP_COUNT": str(root / "dump-count"),
+                    "DXMT9_TEST_RESULT_BASENAME": "suite-gt1.3dr",
+                }
+            )
+            env.update(overrides)
+            if overrides.get("DXMT9_TEST_PREEXISTING") == "prefix":
+                result_file = "existing.3dr"
+                (prefix / "drive_c" / result_file).write_text("keep-existing")
+            elif overrides.get("DXMT9_TEST_PREEXISTING") == "workdir":
+                result_file = "existing.3dr"
+                (root / result_file).write_text("keep-existing")
+            return subprocess.run(
+                ["bash", str(launcher_dir / "app-d3d9-3dmark06.sh")],
+                cwd=REPO_ROOT,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
     def test_catalogue_declares_bounded_external_d3d9_lane(self) -> None:
         with CATALOGUE.open("rb") as handle:
             entries = tomllib.load(handle)["app"]
@@ -42,7 +138,7 @@ class ThreeDMark06LaneTests(unittest.TestCase):
 
         self.assertEqual(entry["source_kind"], "external-application")
         self.assertEqual(entry["license_scope"], "external-not-vendored")
-        self.assertEqual(entry["wine_id"], "sikarugir-cx-24.0.7")
+        self.assertEqual(entry["wine_id"], "hadron-0.4.1")
         self.assertTrue(entry["require_positive_timeout"])
         self.assertGreater(entry["run_timeout_sec"], 0)
         self.assertTrue({"d3d9", "sm2", "sm3", "hdr"}.issubset(entry["features"]))
@@ -54,7 +150,7 @@ class ThreeDMark06LaneTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("[3dmark-lane] product=06 lane=gt1 source=preset", result.stdout)
-        self.assertIn("args=-gt1 -nosplash -nosysteminfo -noscreens", result.stdout)
+        self.assertIn("args=-gt1 -nosplash -nosysteminfo -noscreens -nojit", result.stdout)
         self.assertIn("workdir=/tmp/3DMark06 Install", result.stdout)
 
     def test_named_presets_cover_every_supported_lane_class(self) -> None:
@@ -83,7 +179,7 @@ class ThreeDMark06LaneTests(unittest.TestCase):
                     result.stdout,
                 )
                 self.assertIn(
-                    f"args={selection} -nosplash -nosysteminfo -noscreens",
+                    f"args={selection} -nosplash -nosysteminfo -noscreens -nojit",
                     result.stdout,
                 )
 
@@ -95,8 +191,88 @@ class ThreeDMark06LaneTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("[3dmark-lane] product=06 lane=custom source=args", result.stdout)
-        self.assertIn("args=-hdr1 -nosplash", result.stdout)
+        self.assertIn("args=-hdr1 -nosplash -nojit", result.stdout)
         self.assertNotIn("args=-gt1", result.stdout)
+
+    def test_nojit_is_unique_for_custom_args_and_precedes_result_file(self) -> None:
+        result = dry_run(
+            DXMT9_3DMARK06_ARGS="-nojit -gt2 -nojit old.3dr",
+            DXMT9_3DMARK06_RESULT_FILE="current.3dr",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args_line = next(line for line in result.stdout.splitlines() if line.startswith("[3dmark06-dry-run] args="))
+        self.assertEqual(args_line.count("-nojit"), 1, args_line)
+        self.assertLess(args_line.index("-nojit"), args_line.index("current.3dr"))
+        self.assertTrue(args_line.endswith("current.3dr"), args_line)
+
+    def test_autorun_requires_visible_1280x800_resolution_before_clicking(self) -> None:
+        good = self.autorun_probe("1280 x 800")
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertIn(
+            "[3dmark06-resolution] source=visible-main-window requested=1280x800 observed=1280x800 status=pass",
+            good.stdout,
+        )
+        self.assertIn("run-click", good.stdout)
+
+        delayed = self.autorun_probe(
+            "1280 x 800", DXMT9_TEST_RESOLUTION_DELAY="1"
+        )
+        self.assertEqual(delayed.returncode, 0, delayed.stderr)
+        self.assertIn("observed=1280x800 status=pass", delayed.stdout)
+
+        for actual in ("1280 x 720", "resolution unavailable"):
+            with self.subTest(actual=actual):
+                bad = self.autorun_probe(actual)
+                self.assertNotEqual(bad.returncode, 0)
+                self.assertIn("status=fail", bad.stderr)
+                self.assertNotIn("run-click", bad.stdout)
+
+    def test_autorun_saves_requested_result_through_gui(self) -> None:
+        result = self.autorun_probe(
+            "1280 x 800", DXMT9_3DMARK06_RESULT_FILE=r"C:\suite-gt1.3dr"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[3dmark06-autorun] benchmark started", result.stdout)
+        self.assertIn(
+            "[3dmark06-result] status=saved file=suite-gt1.3dr bytes=20",
+            result.stdout,
+        )
+
+    def test_autorun_result_save_fails_closed_for_unsafe_existing_or_missing_dialog(self) -> None:
+        unsafe = self.autorun_probe(
+            "1280 x 800", DXMT9_3DMARK06_RESULT_FILE=r"C:\dir\unsafe.3dr"
+        )
+        self.assertEqual(unsafe.returncode, 0, unsafe.stderr)
+        self.assertIn(r"args=-gtall -nosplash -nosysteminfo -noscreens -nojit C:\dir\unsafe.3dr", unsafe.stdout)
+        self.assertNotIn("[3dmark06-result]", unsafe.stdout)
+
+        existing = self.autorun_probe(
+            "1280 x 800",
+            DXMT9_3DMARK06_RESULT_FILE=r"C:\existing.3dr",
+            DXMT9_TEST_PREEXISTING="prefix",
+        )
+        self.assertNotEqual(existing.returncode, 0)
+        self.assertIn("[3dmark06-result] status=fail stage=preflight reason=already-exists", existing.stderr)
+        self.assertNotIn("status=saved", existing.stdout)
+
+        existing_workdir = self.autorun_probe(
+            "1280 x 800",
+            DXMT9_3DMARK06_RESULT_FILE=r"C:\existing.3dr",
+            DXMT9_TEST_PREEXISTING="workdir",
+        )
+        self.assertEqual(existing_workdir.returncode, 2)
+        self.assertIn("reason=already-exists", existing_workdir.stderr)
+        self.assertNotIn("benchmark started", existing_workdir.stdout)
+
+        missing = self.autorun_probe(
+            "1280 x 800",
+            DXMT9_3DMARK06_RESULT_FILE=r"C:\missing-dialog.3dr",
+            DXMT9_TEST_SAVE_DIALOG="missing",
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("[3dmark06-result] status=fail stage=save-dialog reason=dialog-timeout", missing.stderr)
 
     def test_invalid_named_preset_fails_before_staging(self) -> None:
         result = dry_run(DXMT9_3DMARK06_LANE="gt3")
@@ -115,6 +291,19 @@ class ThreeDMark06LaneTests(unittest.TestCase):
             line for line in result.stdout.splitlines() if line.startswith("[3dmark06-dry-run] args=")
         )
         self.assertTrue(args_line.endswith(" dxmt9_gt2.3dr"), args_line)
+
+    def test_manual_c_drive_result_path_remains_cli_only(self) -> None:
+        result = dry_run(
+            DXMT9_3DMARK06_AUTORUN="0",
+            DXMT9_3DMARK06_RESULT_FILE=r"C:\manual-result.3dr",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args_line = next(
+            line for line in result.stdout.splitlines() if line.startswith("[3dmark06-dry-run] args=")
+        )
+        self.assertTrue(args_line.endswith(r" C:\manual-result.3dr"), args_line)
+        self.assertNotIn("[3dmark06-result]", result.stdout)
 
     def test_catalogue_runner_rejects_disabled_timeout(self) -> None:
         result = subprocess.run(

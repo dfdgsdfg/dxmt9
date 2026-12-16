@@ -31,8 +31,8 @@ and continue to use no Wine, no prefix, no external install.
 
 **R-RT-1.2** The system manages three categories of non-source artifact:
 1. **Wine roots** — the `wine` / `wine64` binary plus its `lib/wine/...`
-   support directory. Sourced from Heroic, Homebrew, Apple GPTK, CrossOver,
-   Sikarugir, or a manually placed Heroic-style bundle.
+   support directory. Sourced from Hadron, Heroic, Homebrew, Apple GPTK,
+   CrossOver, Sikarugir, or a manually placed Wine bundle.
 2. **Prefixes** — `WINEPREFIX` directories with their own `drive_c`,
    `system.reg`, etc. One prefix per wild experiment.
 3. **External app installs** — the actual game / benchmark binaries. Stored
@@ -58,16 +58,17 @@ Reason: keeps the experiment namespace cohesive and matches existing
 |---|---|---|
 | `experiments/apps/` | yes | Existing — small fixture EXEs (D9VK, BasicHLSL). Unchanged. |
 | `experiments/apps_3rd/` | no (gitignored) | New — externally-installed app binaries (SFIV, 3DMark05, 3DMark06, etc.). One subdirectory per app. |
-| `experiments/prefixs/` | no (gitignored) | New — per-experiment Wine prefixes. One subdirectory per app. |
+| `experiments/prefixs/` | no (gitignored) | New — per-experiment Wine prefixes. x86_64 uses one subdirectory per app. ARM64 prefixes are isolated below the Wine ID. |
 | `experiments/wine/` | mixed | New — manifest committed; downloaded Wine bundles gitignored. |
 | `experiments/wine/manifest.toml` | yes | New — Wine root catalogue (see §3). |
 | `experiments/wine/README.md` | yes | New — explains the manual-download workflow. |
 | `experiments/CATALOGUE.toml` | yes | Existing — extended with runtime fields (see §5). |
 
-**R-RT-2.3** `experiments/apps_3rd/<name>/` and `experiments/prefixs/<name>/`
-must use the same `<name>` as the matching `[[app]].name` in
-`CATALOGUE.toml`. Naming consistency is mechanical: harness derives both
-paths from `name`.
+**R-RT-2.3** `experiments/apps_3rd/<name>/` must use the same `<name>` as the
+matching `[[app]].name` in `CATALOGUE.toml`. The x86_64 prefix is
+`experiments/prefixs/<name>/`. An ARM64 Wine prefix is
+`experiments/prefixs/<wine-id>/<name>/` so it cannot reuse an x86_64 prefix.
+The harness derives these paths from the app name and resolved Wine entry.
 
 **R-RT-2.4** `.gitignore` must add patterns that ignore `apps_3rd/`,
 `prefixs/`, and `experiments/wine/*` while keeping `manifest.toml`,
@@ -89,19 +90,23 @@ enumerates every Wine root the harness may use. The schema is defined by
 
 **R-RT-3.2** Each entry has, at minimum:
 - `id` (required, unique) — short stable string referenced from CATALOGUE.
-- `source` (required) — one of `heroic`, `brew`, `gptk`, `crossover`,
-  `sikarugir`, `manual`. Drives diagnostics; not behavioral.
+- `source` (required) — one of `hadron`, `heroic`, `brew`, `gptk`,
+  `crossover`, `sikarugir`, `3shain`, `manual`. Used for diagnostics.
 - `variant` (required) — one of `vanilla`, `dxmt`, `vk`, `kegworks`,
-  `patched`. Drives the rule that "default = `vanilla`".
+  `patched`. The catalogue identifies accepted default and comparison runtimes.
 - `path` (required) — absolute path to the Wine root directory. May contain
   `$HOME` or `$REPO_ROOT`, expanded at load time.
+- `host_arch` (defaults to `"x86_64"`) — Wine host architecture,
+  independent of the Windows PE guest architecture. `"arm64"` selects the
+  native ARM64 Wine/FEX runtime environment.
+- `metal_surface_protocol` (required) — the declared window-surface bridge
+  protocol. Legacy symbol-bridge IDs use the exact matching ID suffix.
 
 Optional: `version`, `notes`.
 
-**R-RT-3.3** The harness must validate at load time that `<path>/bin/wine`
-(or `<path>/bin/wine64`) exists and is executable. On validation failure the
-manifest entry is dropped with a warning; an experiment that explicitly
-references it errors out.
+**R-RT-3.3** Loading the manifest does not require installing every
+listed runtime. The selected entry must resolve to an executable
+`<path>/bin/wine` or `<path>/bin/wine64` before launching.
 
 **R-RT-3.4** No two entries may share an `id`. Duplicates are a hard error.
 
@@ -110,24 +115,51 @@ upgrade, or modify entries. A helper script (`scripts/wine/discover.py`,
 optional) may *suggest* entries by scanning known install locations; output
 goes to stdout for the user to paste in.
 
+**R-RT-3.6** The native ARM64 FEX runtime entry is
+`id = "hadron-0.4.1"`, `source = "hadron"`, `host_arch = "arm64"`,
+`path = "$REPO_ROOT/experiments/wine/hadron-0.4.1/dist"`, and
+`metal_surface_protocol = "legacy-macdrv-symbols:hadron-0.4.1"`. Entries
+that omit `host_arch` retain the x86_64 default, including existing
+Sikarugir CX and legacy IDs.
+
+**R-RT-3.7** The ARM64 Hadron lane runs x86 PE benchmarks through FEX WoW64.
+Its three Wine-root `dxmt9` artifacts MUST be the ARM64 Unix provider and the
+i386 PE pair. The harness MUST reject x64 PE guests before staging or launch.
+The x86_64 host uses five Wine-root `dxmt9` artifacts including the x64 PE
+pair, the x86_64 Unix provider, and the i386 PE pair. ARM64 prefix support DLLs
+`libc++.dll` and `libunwind.dll` are outside this Wine-root count.
+
+**R-RT-3.8** ARM64 runtime setup MUST bind `WINELOADER`, `WINESERVER`,
+`WINEARCH=win64`, and the Hadron `DYLD_*` library paths to the manifest root.
+It supplies defaults for `WINEESYNC`, `WINEMSYNC`, and FEX disk-cache controls
+without replacing operator-provided values. App-level Wine DLL overrides
+remain available to the experiment launcher.
+
 ---
 
 ## 4. Prefix Lifecycle
 
-**R-RT-4.1** A prefix at `experiments/prefixs/<name>/` is created by the
-harness's bootstrap step using the wine root resolved from
-`[[app]].wine_id`. Bootstrap is `wineboot --init` followed by junction
-setup (R-RT-4.2).
+**R-RT-4.1** A prefix is created by the harness's bootstrap step using the
+Wine root resolved from `[[app]].wine_id`. The x86_64 prefix path is
+`experiments/prefixs/<name>/`. The ARM64 prefix path is
+`experiments/prefixs/<wine-id>/<name>/`. ARM64 and x86_64 Wine MUST NOT share
+a prefix. Bootstrap is `wineboot --init` followed by junction setup (R-RT-4.2).
 
 **R-RT-4.2** The app install at `experiments/apps_3rd/<name>/` is mounted
 into the prefix as a Windows drive letter via a `dosdevices/` symlink:
 
 ```
-experiments/prefixs/<name>/dosdevices/<letter>:  →  ../../apps_3rd/<name>/
+# x86_64 host
+experiments/prefixs/<name>/dosdevices/<letter>:  →  ../../../apps_3rd/<name>/
+# ARM64 host
+experiments/prefixs/<wine-id>/<name>/dosdevices/<letter>:  →  ../../../../apps_3rd/<name>/
 ```
 
-Default `<letter>` is `d`. The app is then reachable from within Wine as
-`D:\<binary>.exe`. The drive letter is configurable per-app via
+Default `<letter>` is `d`. A Windows-style binary path can launch as
+`D:\<binary>.exe`. macOS Wine may rewrite drive links during `wineboot`, so
+launchers MAY instead pass the POSIX path to the payload under
+`experiments/apps_3rd/<name>/`. The application payload remains outside the
+prefix in either case. The drive letter is configurable per-app via
 `[[app]].install_drive_letter` (default `"d"`).
 
 **R-RT-4.3** The prefix is **single-use per experiment**. The harness must
@@ -135,7 +167,8 @@ not run multiple experiments concurrently against the same prefix. (Future
 parallel runs would need separate prefix dirs.)
 
 **R-RT-4.4** The harness must support a `--rebuild-prefix` flag that
-deletes and re-bootstraps `experiments/prefixs/<name>/`. The matching
+deletes and re-bootstraps the selected per-app prefix path under
+`experiments/prefixs/`. The matching
 `apps_3rd/<name>/` is **not** touched — the user installs the game once,
 re-bootstraps the prefix as often as needed.
 
@@ -158,7 +191,7 @@ gains the following fields:
 | `wine_id` | yes (when `requires_wine = true`) | Default Wine manifest ID for this app. |
 | `wine_alternatives` | no | Array of additional Wine IDs explicitly accepted for manual A/B runs. |
 | `install_drive_letter` | no (default `"d"`) | Drive letter the prefix mounts `apps_3rd/<name>/` under. |
-| `binary` | yes (existing) | Reinterpreted: when the app is wild, this is a Windows-style path beginning with the drive letter (e.g. `"D:/StreetFighterIV_Benchmark.exe"`). For non-wild apps the existing relative-to-repo semantics apply. |
+| `binary` | yes (existing) | For wild apps, either a Windows-style path beginning with the drive letter (e.g. `"D:/StreetFighterIV_Benchmark.exe"`) or a repo-relative POSIX path under `experiments/apps_3rd/<name>/`. For non-wild apps the existing relative-to-repo semantics apply. |
 
 **R-RT-5.2** The `wine_id` referenced from CATALOGUE must exist in the
 manifest. Harness validates this at startup; missing IDs are a hard error
@@ -180,20 +213,22 @@ prefix isolation).
 
 ## 6. Harness Contract
 
-**R-RT-6.1** The harness resolves a wine root in this order, highest priority
-first:
+**R-RT-6.1** For manifest-managed wild experiments, the harness resolves a
+Wine root in this order, highest priority first:
 1. CLI flag: `--wine-id <id>`
 2. Environment variable: `DXMT9_EXPERIMENT_WINE_ID=<id>`
 3. CATALOGUE entry: `[[app]].wine_id`
-4. Hard error if none of the above resolve to a valid manifest entry.
+4. Hard error if none of the above resolve to a valid manifest entry. Legacy
+fixture experiments that do not select a manifest entry retain their existing
+explicit `--wine-root` and Heroic auto-detection fallback.
 
 **R-RT-6.2** The harness must record the resolved wine root in
 `experiments/output/<name>/result.json` under `wine` as
-`{ id, source, variant, path }`. Diagnostic cross-reference for postmortem.
+`{ id, source, variant, version, host_arch, guest_arch, path, metal_surface_protocol }`.
 
 **R-RT-6.3** When `--wine-id` resolves to a non-`vanilla` variant, the
 harness must emit a one-line warning at run start unless the chosen ID
-appears in `[[app]].wine_alternatives` *or* the user passed
+matches `[[app]].wine_id`, appears in `[[app]].wine_alternatives` or the user passed
 `--allow-non-vanilla`. This codifies the existing
 `agents/rules/test_wild.rules.md` rule programmatically.
 
@@ -220,15 +255,9 @@ migrated automatically. Each affected experiment is converted by:
 **R-RT-7.2** SFIV is the first experiment converted (this spec's driving
 case) and serves as the migration template.
 
-**R-RT-7.3** *(Retired 2026-07-29. ID retained, not reused.)* This requirement
-staged the migration of the one commercial catalogue entry that carried a
-documented Wine-DXMT exception, and fixed its `wine_id` to the patched
-manifest entry. That app was removed from `experiments/CATALOGUE.toml`; no
-catalogue entry now requires a non-vanilla Wine root, and
-`agents/rules/test_wild.rules.md` records no documented exceptions. The
-general mechanism the requirement relied on is unaffected and still normative:
-`wine_alternatives` (R-RT-5.3) plus the run-start warning rather than a hard
-refusal (R-RT-6.3). See `specs/experiments/log.md`.
+**R-RT-7.3** *(Retired 2026-07-29. ID retained.)* The commercial app that
+required a Wine-DXMT exception was removed from the catalogue. Runtime
+selection still uses R-RT-5.3 and R-RT-6.3. See `specs/experiments/log.md`.
 
 **R-RT-7.4** No deletion of old `~/Games/_Prefixes/<name>/` is mandatory.
 A maintainer may keep the old prefix for comparison until the new lane is

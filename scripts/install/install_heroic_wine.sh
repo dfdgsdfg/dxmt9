@@ -38,6 +38,7 @@ Options:
   --wow64-mingw-bin-dir <path>
                           Directory containing 32-bit libc++.dll and
                           libunwind.dll. Default: ~/llvm-mingw/i686-w64-mingw32/bin
+  --wow64-only            Stage the ARM64 Wine unix provider and x86 WoW64 lane only.
   --help                  Show this message.
 
 This script installs the currently-built dxmt9 binaries into a Heroic Wine
@@ -106,7 +107,7 @@ backup_if_needed() {
 }
 
 install_file() {
-  local source target
+  local source target temporary
   source=$1
   target=$2
   if [[ ! -f "$source" ]]; then
@@ -115,7 +116,20 @@ install_file() {
   fi
   mkdir -p -- "$(dirname -- "$target")"
   backup_if_needed "$target"
-  cp -f "$source" "$target"
+  if [[ "$wow64_only" == 1 ]]; then
+    # Replacing an in-use signed Mach-O in place can invalidate its mapped
+    # code pages. Keep the previous inode intact until the copy is complete.
+    if [[ -f "$target" && ! -L "$target" ]] && cmp -s "$source" "$target"; then
+      return 0
+    fi
+    temporary=$(mktemp "${target}.stage.XXXXXXXX")
+    if ! cp -p "$source" "$temporary" || ! mv -f "$temporary" "$target"; then
+      rm -f -- "$temporary"
+      return 1
+    fi
+  else
+    cp -f "$source" "$target"
+  fi
   printf 'installed %s -> %s\n' "$source" "$target"
 }
 
@@ -255,6 +269,7 @@ wow64_runtime_pe_build_dir=""
 unix_build_dir=""
 mingw_bin_dir=""
 wow64_mingw_bin_dir="$HOME/llvm-mingw/i686-w64-mingw32/bin"
+wow64_only=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -298,6 +313,10 @@ while [[ $# -gt 0 ]]; do
       wow64_mingw_bin_dir=${2:-}
       shift 2
       ;;
+    --wow64-only)
+      wow64_only=1
+      shift
+      ;;
     --help|-h)
       usage
       exit 0
@@ -317,6 +336,10 @@ if [[ -z "$prefix" ]]; then
 fi
 
 if [[ -z "$wine_root" ]]; then
+  if [[ "$wow64_only" == "1" ]]; then
+    printf 'error: --wow64-only requires an explicit --wine-root\n' >&2
+    exit 1
+  fi
   if ! wine_root=$(detect_heroic_wine_root); then
     printf 'error: could not auto-detect a Heroic Wine runtime; pass --wine-root\n' >&2
     exit 1
@@ -338,6 +361,82 @@ case "$arch" in
     exit 1
     ;;
 esac
+
+validate_wow64_only_inputs() {
+  local so_path pe_path runtime_pe_path libcxx_path unwind_path description source
+  local target_dir
+
+  if [[ "$arch" != "arm64" ]]; then
+    printf 'error: --wow64-only requires --arch arm64\n' >&2
+    exit 1
+  fi
+  if [[ -z "$wine_root" || -z "$wow64_pe_build_dir" || -z "$wow64_runtime_pe_build_dir" || -z "$unix_build_dir" || -z "$wow64_mingw_bin_dir" ]]; then
+    printf 'error: --wow64-only requires --wine-root, --wow64-pe-build-dir, --wow64-runtime-pe-build-dir, --unix-build-dir, and --wow64-mingw-bin-dir\n' >&2
+    exit 1
+  fi
+
+  for target_dir in \
+    "$wine_root/lib/wine/aarch64-unix" \
+    "$wine_root/lib/wine/aarch64-windows" \
+    "$wine_root/lib/wine/i386-windows" \
+    "$prefix/drive_c/windows/system32" \
+    "$prefix/drive_c/windows/syswow64"; do
+    if [[ ! -d "$target_dir" ]]; then
+      printf 'error: wrong or incomplete ARM64 WoW64 Wine layout; missing directory: %s\n' "$target_dir" >&2
+      exit 1
+    fi
+  done
+
+  so_path="$unix_build_dir/winemetal/unix/winemetal_dxmt9.so"
+  pe_path="$wow64_pe_build_dir/d3d9.dll"
+  runtime_pe_path="$wow64_runtime_pe_build_dir/winemetal_dxmt9.dll"
+  libcxx_path="$wow64_mingw_bin_dir/libc++.dll"
+  unwind_path="$wow64_mingw_bin_dir/libunwind.dll"
+  for source in "$so_path" "$pe_path" "$runtime_pe_path" "$libcxx_path" "$unwind_path"; do
+    if [[ ! -f "$source" || -L "$source" ]]; then
+      printf 'error: required regular input file not found: %s\n' "$source" >&2
+      exit 1
+    fi
+  done
+  if ! command -v file >/dev/null 2>&1; then
+    printf 'error: file is required to validate staged binary architectures\n' >&2
+    exit 1
+  fi
+  if [[ -f "$prefix/drive_c/windows/system32/ntdll.dll" ]]; then
+    description=$(file -Lb "$prefix/drive_c/windows/system32/ntdll.dll")
+    if [[ "$description" != *Aarch64* && "$description" != *ARM64* ]]; then
+      printf 'error: refusing to stage ARM64 Wine into an incompatible prefix: %s\n' "$prefix" >&2
+      exit 1
+    fi
+  fi
+
+  description=$(file -b "$so_path")
+  if [[ "$description" != *Mach-O* || "$description" == *universal* || "$description" != *arm64* && "$description" != *aarch64* ]]; then
+    printf 'error: expected an ARM64 Mach-O unix provider, got: %s (%s)\n' "$so_path" "$description" >&2
+    exit 1
+  fi
+  for source in "$pe_path" "$runtime_pe_path" "$libcxx_path" "$unwind_path"; do
+    description=$(file -b "$source")
+    if [[ "$description" != *PE32* || "$description" != *Intel\ 80386* && "$description" != *i386* ]]; then
+      printf 'error: expected an x86 PE DLL, got: %s (%s)\n' "$source" "$description" >&2
+      exit 1
+    fi
+  done
+}
+
+if [[ "$wow64_only" == "1" ]]; then
+  validate_wow64_only_inputs
+  audit_winemetal_unix_install_names "$unix_build_dir/winemetal/unix/winemetal_dxmt9.so"
+  install_file "$unix_build_dir/winemetal/unix/winemetal_dxmt9.so" "$wine_root/lib/wine/aarch64-unix/winemetal_dxmt9.so"
+  install_file "$wow64_pe_build_dir/d3d9.dll" "$prefix/drive_c/windows/syswow64/d3d9.dll"
+  install_file "$wow64_pe_build_dir/d3d9.dll" "$wine_root/lib/wine/i386-windows/d3d9.dll"
+  install_file "$wow64_runtime_pe_build_dir/winemetal_dxmt9.dll" "$prefix/drive_c/windows/syswow64/winemetal_dxmt9.dll"
+  install_file "$wow64_runtime_pe_build_dir/winemetal_dxmt9.dll" "$wine_root/lib/wine/i386-windows/winemetal_dxmt9.dll"
+  install_file "$wow64_mingw_bin_dir/libc++.dll" "$prefix/drive_c/windows/syswow64/libc++.dll"
+  install_file "$wow64_mingw_bin_dir/libunwind.dll" "$prefix/drive_c/windows/syswow64/libunwind.dll"
+  printf '\nARM64 WoW64 dxmt9 staging complete.\n\nPrefix:\n  %s\n\nWine runtime:\n  %s\n' "$prefix" "$wine_root"
+  exit 0
+fi
 
 if [[ "$arch" == "arm64" ]]; then
   if [[ -z "$pe_build_dir" ]]; then

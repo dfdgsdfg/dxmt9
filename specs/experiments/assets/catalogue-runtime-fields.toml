@@ -8,55 +8,27 @@
 # The runtime fields below apply only when requires_wine = true and the
 # app is an external install (source_kind != "project-authored").
 
-# ─── Example 1: vanilla-only wild experiment ───────────────────────────
-# A wild app that should always run on the vanilla baseline. wine_id
-# points at a manifest entry whose variant=vanilla.
+# ─── Example 1: current ARM64 WoW64 benchmark ─────────────────────────
 [[app]]
 name         = "app-d3d9-sfiv-benchmark"
-source       = "https://www.capcom.com/sf4-benchmark"
-license      = "proprietary"
-source_kind  = "third-party-game"
-license_scope = "third-party-game"
-binary       = "D:/StreetFighterIV_Benchmark.exe"   # Windows-style path under <drive_letter>:
+source       = "local-external"
+license      = "commercial"
+source_kind  = "external-application"
+license_scope = "external-not-vendored"
+binary       = "experiments/apps_3rd/app-d3d9-sfiv-benchmark/CAPCOM/STREETFIGHTERIV_BENCHMARK/StreetFighterIV_Benchmark.exe"
 launcher     = "experiments/launchers/app-d3d9-sfiv-benchmark.sh"
-features     = ["wild", "benchmark", "wine"]
-status       = "passing"
+reference    = "experiments/references/app-d3d9-sfiv-benchmark.png"
+features     = ["benchmark", "d3d9"]
+status       = "exploratory"
 requires_wine = true
 window_title = "Street Fighter IV"
-run_timeout_sec = 90
-
-# Runtime fields added by this spec.
-wine_id              = "heroic-11.7"   # default; matches manifest entry
-wine_alternatives    = []              # no alternates; vanilla-only
-install_drive_letter = "d"             # default
-
-# ─── Example 2: wild experiment with documented exception ──────────────
-# Shape for an app that needs a patched (non-vanilla) Wine root: wine_id
-# points at the patched manifest entry. The harness emits a warning at
-# run-start unless the chosen ID is one of wine_alternatives — but when
-# the exception is the *default*, the warning is silenced by listing the
-# chosen ID in alternatives too. (Equivalent to "pre-approved exception".)
-# No catalogue entry currently needs this; the Documented Exceptions
-# section of agents/rules/test_wild.rules.md is empty, and adding one is a
-# deliberate decision that must be justified there first.
-[[app]]
-name         = "some-patched-runtime-d3d9-game"
-source       = "..."
-license      = "proprietary"
-source_kind  = "third-party-game"
-license_scope = "third-party-game"
-binary       = "D:/Game.exe"
-launcher     = "experiments/launchers/some-patched-runtime-d3d9-game.sh"
-features     = ["wild", "wine"]
-status       = "passing"
-requires_wine = true
-run_timeout_sec = 120
-
-wine_id              = "heroic-11.7-dxmt"
-wine_alternatives    = ["heroic-11.7-dxmt"]   # documented exception; suppress warning
+run_timeout_sec = 50
+wine_id              = "hadron-0.4.1"
+wine_alternatives    = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
+launcher_env         = { WINEMSYNC = "1", WINEESYNC = "0" }
 
-# ─── Example 3: wild with explicit A/B alternates ──────────────────────
+# ─── Example 2: wild with explicit A/B alternates ──────────────────────
 # An experiment whose maintainer has verified it works under a few wine
 # roots and wants A/B with --wine-id <alt> to skip the variant warning.
 [[app]]
@@ -68,11 +40,11 @@ binary       = "D:/Game.exe"
 launcher     = "experiments/launchers/some-other-d3d9-game.sh"
 requires_wine = true
 
-wine_id              = "heroic-11.7"
-wine_alternatives    = ["brew-stable", "wine-11.7-local"]   # all pre-approved
+wine_id              = "sikarugir-cx-24.0.7"
+wine_alternatives    = ["hadron-0.4.1", "3shain-v9.9"]
 install_drive_letter = "d"
 
-# ─── Example 4: existing fixture (NO runtime fields) ───────────────────
+# ─── Example 3: existing fixture (NO runtime fields) ───────────────────
 # Project-authored fixtures in experiments/apps/ are unchanged. They
 # don't get wine_id or wine_alternatives — the harness keeps the legacy
 # injection path for them.

@@ -6,7 +6,7 @@
 #
 # Required fields per [[wine]] entry:
 #   id       — unique key, referenced from CATALOGUE.toml [[app]].wine_id.
-#   source   — heroic | brew | gptk | crossover | sikarugir | manual
+#   source   — hadron | heroic | brew | gptk | crossover | sikarugir | 3shain | manual
 #   variant  — vanilla | dxmt | vk | kegworks | patched
 #   path     — wine root directory (contains bin/wine and lib/wine/...)
 #              May start with $HOME or $REPO_ROOT (expanded at load time).
@@ -16,19 +16,31 @@
 #                            winehq-owned-layer:<matching-id> |
 #                            unsupported | unknown
 # Optional:
+#   host_arch — Wine host architecture, x86_64 (default) or arm64.
 #   version  — free-form version string (e.g. "11.7", "2.1").
 #   notes    — operator-facing prose.
 
 manifest_version = 1
 
-# ─── Heroic vanilla (default for most wild experiments) ──────────────────
+# ─── Hadron 0.4.1 (native ARM64 Wine + FEX x86 WoW64) ───────────────────
+[[wine]]
+id             = "hadron-0.4.1"
+source         = "hadron"
+host_arch      = "arm64"
+variant        = "patched"
+version        = "Hadron 0.4.1-b987338b / wine-11.22-57-g7b181b4db7 / FEX-2611.1-12-ge77f0c2"
+path           = "$REPO_ROOT/experiments/wine/hadron-0.4.1/dist"
+metal_surface_protocol = "legacy-macdrv-symbols:hadron-0.4.1"
+notes          = "Native ARM64 Wine host with FEX for x86 WoW64 guests. This lane uses an ARM64 Unix provider and i386 PE DLLs."
+
+# ─── Heroic vanilla (unsupported window bridge) ──────────────────
 [[wine]]
 id          = "heroic-11.7"
 source      = "heroic"
 variant     = "vanilla"
 version     = "11.7"
 path        = "$HOME/Library/Application Support/heroic/tools/wine/Wine-11.7/Contents/Resources/wine"
-notes       = "Default vanilla baseline; see agents/rules/test_wild.rules.md."
+notes       = "Retained for negative tests of the unsupported window bridge."
 metal_surface_protocol = "unsupported"
 
 # ─── Heroic + DXMT patches (documented exceptions only) ─────────────────
@@ -77,6 +89,16 @@ variant     = "kegworks"
 path        = "/Applications/Sikarugir.app/Contents/SharedSupport/wine/bin/wine"
 notes       = "https://github.com/Sikarugir-App/Sikarugir."
 metal_surface_protocol = "legacy-macdrv-symbols:sikarugir-default"
+
+# ─── Sikarugir-App/Engines pre-built CrossOver-derived Wine ──────────────
+[[wine]]
+id          = "sikarugir-cx-24.0.7"
+source      = "sikarugir"
+variant     = "patched"
+version     = "wine-9.0 / SikarugirCX 24.0.7 r6"
+path        = "$REPO_ROOT/experiments/wine/sikarugir-cx-24.0.7"
+notes       = "Keep this CX ID for existing x86_64-host experiments and historical comparisons."
+metal_surface_protocol = "legacy-macdrv-symbols:sikarugir-cx-24.0.7"
 
 # ─── Manually-placed Wine bundle under experiments/wine/ ────────────────
 [[wine]]

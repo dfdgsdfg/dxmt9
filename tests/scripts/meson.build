@@ -151,6 +151,12 @@ test('dxmt9-corpus-sync-smoke', python3,
      args: [join_paths(meson.project_source_root(), 'tests/shader_runner/corpus_sync_smoke.py')],
      suite: ['scripts', 'cpu'],
      is_parallel: false)
+foreach wine_test : ['install_hadron', 'wow64_stage', 'hadron_benchmarks']
+  test('dxmt9-' + wine_test.replace('_', '-'), python3,
+       args: [join_paths(meson.project_source_root(), 'tests/scripts/test_' + wine_test + '.py')],
+       workdir: meson.project_source_root(),
+       suite: ['scripts', 'cpu'])
+endforeach
 test('dxmt9-wine-resolve', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_wine_resolve.py')],
      workdir: meson.project_source_root(),

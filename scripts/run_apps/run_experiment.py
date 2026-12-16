@@ -38,8 +38,7 @@ from scripts.wine.resolve import (  # noqa: E402
     validate_wsi_spawn,
 )
 from scripts.wine.bootstrap_prefix import (  # noqa: E402
-    APPS_3RD_ROOT,
-    PREFIXES_ROOT,
+    prefix_for,
     BootstrapResult,
     bootstrap as bootstrap_prefix,
 )
@@ -48,6 +47,7 @@ from scripts.run_apps.benchmark_result_artifacts import (  # noqa: E402
     collect_benchmark_result_files,
     prepare_benchmark_result_capture,
 )
+from scripts.run_apps.benchmark_conditions import benchmark_conditions  # noqa: E402
 from scripts.run_apps.tracing_harness import (  # noqa: E402
     TRACE_PROFILES,
     attempt_paths,
@@ -74,6 +74,7 @@ DEFAULT_RUNTIME_PE_BUILD_DIR = REPO_ROOT / "build-win32-x64-builtin" / "src" / "
 DEFAULT_WOW64_PE_BUILD_DIR = REPO_ROOT / "build-win32-x86-builtin" / "src" / "win32"
 DEFAULT_WOW64_RUNTIME_PE_BUILD_DIR = REPO_ROOT / "build-win32-x86-builtin" / "src" / "winemetal"
 DEFAULT_UNIX_BUILD_DIR = REPO_ROOT / "build-x86_64-builtin" / "src"
+ARM64_UNIX_BUILD_DIR = REPO_ROOT / "build-arm64-builtin" / "src"
 DEFAULT_OUTPUT_ROOT = REPO_ROOT / "experiments" / "output"
 DEFAULT_TEMP_PREFIX_ROOT = REPO_ROOT / "tmp" / "prefixes"
 DEFAULT_MINGW_BIN_DIR = Path.home() / "llvm-mingw" / "x86_64-w64-mingw32" / "bin"
@@ -590,6 +591,8 @@ def scan_log_for_failures(log_path: Path) -> list[str]:
         "validation error",
         # Wine can leave its debugger running until an allowed UI timeout.
         "wine: Unhandled page fault",
+        # Wine can return zero after a native exception during teardown.
+        "libc++abi: terminating due to uncaught exception",
     ]
     if not log_path.exists():
         return []
@@ -597,10 +600,12 @@ def scan_log_for_failures(log_path: Path) -> list[str]:
     failures = [marker for marker in markers if marker in content]
     if "[sfiv] launch=auto" in content and "[sfiv] menu-enter=sent" not in content:
         failures.append("SFIV menu start was not sent")
+    if "[3dmark06-result] status=fail" in content:
+        failures.append("3DMark06 score save failed")
     return failures
 
 
-# The five artifacts Wine actually loads, relative to a wine root. Recording
+# The artifacts Wine actually loads, relative to a wine root. Recording
 # their identity is not bookkeeping: on 2026-08-01 two separate incidents in one
 # session hinged on not knowing which binary a run used. An A/B compared a
 # release tree against a debugoptimized one and reported a phantom +29.7%; and
@@ -610,16 +615,50 @@ def scan_log_for_failures(log_path: Path) -> list[str]:
 # the app-local copy both read as confirmation while the loaded file was a third
 # one. A hash of what is actually staged, in the run's own output, makes both
 # failures visible in the artifact instead of requiring someone to suspect them.
-STAGED_ARTIFACTS = (
-    "lib/wine/x86_64-windows/d3d9.dll",
-    "lib/wine/x86_64-windows/winemetal_dxmt9.dll",
-    "lib/wine/x86_64-unix/winemetal_dxmt9.so",
-    "lib/wine/i386-windows/d3d9.dll",
-    "lib/wine/i386-windows/winemetal_dxmt9.dll",
-)
+def staged_artifacts(arm64: bool) -> tuple[str, ...]:
+    wow64 = (
+        "lib/wine/i386-windows/d3d9.dll",
+        "lib/wine/i386-windows/winemetal_dxmt9.dll",
+    )
+    if arm64:
+        return ("lib/wine/aarch64-unix/winemetal_dxmt9.so", *wow64)
+    return (
+        "lib/wine/x86_64-windows/d3d9.dll",
+        "lib/wine/x86_64-windows/winemetal_dxmt9.dll",
+        "lib/wine/x86_64-unix/winemetal_dxmt9.so",
+        *wow64,
+    )
 
 
-def describe_staged_build(wine_root: Path | None, build_dirs: dict[str, Path]) -> dict[str, Any]:
+def resolve_build_dirs(args: argparse.Namespace, arm64: bool) -> dict[str, Path]:
+    defaults = {
+        "unix": ARM64_UNIX_BUILD_DIR if arm64 else DEFAULT_UNIX_BUILD_DIR,
+        "wow64_pe": DEFAULT_WOW64_PE_BUILD_DIR,
+        "wow64_runtime_pe": DEFAULT_WOW64_RUNTIME_PE_BUILD_DIR,
+    }
+    if not arm64:
+        defaults.update(pe=DEFAULT_PE_BUILD_DIR, runtime_pe=DEFAULT_RUNTIME_PE_BUILD_DIR)
+    return {
+        key: Path(override).expanduser().resolve() if (
+            override := getattr(args, key + "_build_dir", None)
+        ) else default
+        for key, default in defaults.items()
+    }
+
+
+def resolve_mingw_dirs(args: argparse.Namespace, arm64: bool) -> dict[str, Path]:
+    dirs = {"wow64_mingw": DEFAULT_WOW64_MINGW_BIN_DIR}
+    if not arm64:
+        dirs["mingw"] = DEFAULT_MINGW_BIN_DIR
+    for key in dirs:
+        if override := getattr(args, key + "_bin_dir", None):
+            dirs[key] = Path(override).expanduser().resolve()
+    return dirs
+
+
+def describe_staged_build(
+    wine_root: Path | None, build_dirs: dict[str, Path], *, arm64: bool = False,
+) -> dict[str, Any]:
     """Identity of the binaries this run will actually load."""
     info: dict[str, Any] = {
         "build_dirs": {name: str(path) for name, path in build_dirs.items()},
@@ -627,7 +666,7 @@ def describe_staged_build(wine_root: Path | None, build_dirs: dict[str, Path]) -
     }
     if wine_root is None:
         return info
-    for rel in STAGED_ARTIFACTS:
+    for rel in staged_artifacts(arm64):
         path = wine_root / rel
         try:
             data = path.read_bytes()
@@ -642,48 +681,33 @@ def describe_staged_build(wine_root: Path | None, build_dirs: dict[str, Path]) -
 
 
 def stage_dxmt9(
-    prefix: Path,
-    wine_root: Path | None,
-    pe_build_dir: Path,
-    runtime_pe_build_dir: Path,
-    unix_build_dir: Path,
-    wow64_pe_build_dir: Path | None = None,
-    wow64_runtime_pe_build_dir: Path | None = None,
+    prefix: Path, wine_root: Path | None, build_dirs: dict[str, Path],
+    mingw_dirs: dict[str, Path], *, arm64: bool,
 ) -> None:
     cmd = [
-        "bash",
-        str(REPO_ROOT / "scripts" / "install" / "install_heroic_wine.sh"),
-        "--prefix",
-        str(prefix),
-        "--pe-build-dir",
-        str(pe_build_dir),
-        "--runtime-pe-build-dir",
-        str(runtime_pe_build_dir),
-        "--unix-build-dir",
-        str(unix_build_dir),
+        "bash", str(REPO_ROOT / "scripts/install/install_heroic_wine.sh"),
+        "--prefix", str(prefix),
     ]
-    if wow64_pe_build_dir is not None:
-        cmd.extend(["--wow64-pe-build-dir", str(wow64_pe_build_dir)])
-    if wow64_runtime_pe_build_dir is not None:
-        cmd.extend(["--wow64-runtime-pe-build-dir", str(wow64_runtime_pe_build_dir)])
     if wine_root is not None:
         cmd.extend(["--wine-root", str(wine_root)])
+    if arm64:
+        cmd.extend(["--arch", "arm64", "--wow64-only"])
+    for key, path in build_dirs.items():
+        cmd.extend([f"--{key.replace('_', '-')}-build-dir", str(path)])
+    for key, path in mingw_dirs.items():
+        cmd.extend([f"--{key.replace('_', '-')}-bin-dir", str(path)])
     run_command(cmd, cwd=REPO_ROOT)
 
 
-def stage_mingw_runtime(prefix: Path, mingw_bin_dir: Path, wow64_mingw_bin_dir: Path) -> None:
-    targets = (
-        (mingw_bin_dir / "libc++.dll", prefix / "drive_c/windows/system32/libc++.dll"),
-        (mingw_bin_dir / "libunwind.dll", prefix / "drive_c/windows/system32/libunwind.dll"),
-        (wow64_mingw_bin_dir / "libc++.dll", prefix / "drive_c/windows/syswow64/libc++.dll"),
-        (wow64_mingw_bin_dir / "libunwind.dll", prefix / "drive_c/windows/syswow64/libunwind.dll"),
-    )
-    for source, target in targets:
-        if not source.exists():
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
-        print(f"installed {source} -> {target}")
+def stage_mingw_runtime(prefix: Path, mingw_dirs: dict[str, Path]) -> None:
+    for key, directory in mingw_dirs.items():
+        target_dir = prefix / "drive_c/windows" / ("syswow64" if key == "wow64_mingw" else "system32")
+        for dll in ("libc++.dll", "libunwind.dll"):
+            source = directory / dll
+            if source.is_file():
+                target_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target_dir / dll)
+                print(f"installed {source} -> {target_dir / dll}")
 
 
 def extract_frame_count(log_path: Path) -> int | None:
@@ -902,6 +926,20 @@ def create_temp_prefix(app_name: str) -> Path:
         return Path(tempfile.mkdtemp(prefix=prefix_name))
 
 
+def validate_arm64_run(entry: WineEntry, args: argparse.Namespace, binary: Path) -> None:
+    if binary_architecture(binary) != "x86":
+        raise ManifestError(f"ARM64 WoW64 staging requires an x86 PE executable: {binary}")
+    loader = entry.wine_bin()
+    if args.wine_bin and Path(args.wine_bin).expanduser().resolve() != loader.resolve():
+        raise ManifestError("--wine-bin does not match the selected ARM64 Wine entry")
+    if args.wine_root and Path(args.wine_root).expanduser().resolve() != entry.path.resolve():
+        raise ManifestError("--wine-root does not match the selected ARM64 Wine entry")
+    if args.prefix:
+        ntdll = Path(args.prefix).expanduser() / "drive_c/windows/system32/ntdll.dll"
+        if ntdll.exists() and binary_architecture(ntdll) != "arm64":
+            raise ManifestError(f"incompatible ARM64 Wine prefix: {args.prefix}")
+
+
 def resolve_trace_runtime(app: ExperimentApp, args: argparse.Namespace) -> dict[str, Any]:
     """Resolve the runtime/build inputs used by run without creating or staging."""
     entry: WineEntry | None = None
@@ -925,26 +963,18 @@ def resolve_trace_runtime(app: ExperimentApp, args: argparse.Namespace) -> dict[
     if entry is not None and not args.wine_bin:
         wine_bin = entry.wine_bin()
     elif args.wine_bin:
-        wine_bin = Path(args.wine_bin).expanduser().resolve()
+        wine_bin = Path(args.wine_bin).expanduser().absolute()
     elif wine_root is not None:
         wine_bin = resolve_wine_bin(wine_root)
     elif app.requires_wine:
         raise FileNotFoundError("no Wine root supplied and Heroic runtime auto-detect failed")
     else:
         wine_bin = None
-    build_dirs = {
-        "pe": Path(args.pe_build_dir).expanduser().resolve() if args.pe_build_dir else DEFAULT_PE_BUILD_DIR,
-        "runtime_pe": Path(args.runtime_pe_build_dir).expanduser().resolve() if args.runtime_pe_build_dir else DEFAULT_RUNTIME_PE_BUILD_DIR,
-        "unix": Path(args.unix_build_dir).expanduser().resolve() if args.unix_build_dir else DEFAULT_UNIX_BUILD_DIR,
-        "wow64_pe": Path(args.wow64_pe_build_dir).expanduser().resolve() if args.wow64_pe_build_dir else DEFAULT_WOW64_PE_BUILD_DIR,
-        "wow64_runtime_pe": Path(args.wow64_runtime_pe_build_dir).expanduser().resolve() if args.wow64_runtime_pe_build_dir else DEFAULT_WOW64_RUNTIME_PE_BUILD_DIR,
-    }
-    mingw_dirs = {
-        "mingw": Path(args.mingw_bin_dir).expanduser().resolve() if args.mingw_bin_dir else DEFAULT_MINGW_BIN_DIR,
-        "wow64_mingw": Path(args.wow64_mingw_bin_dir).expanduser().resolve() if args.wow64_mingw_bin_dir else DEFAULT_WOW64_MINGW_BIN_DIR,
-    }
+    arm64 = entry is not None and entry.host_arch == "arm64"
+    build_dirs = resolve_build_dirs(args, arm64)
+    mingw_dirs = resolve_mingw_dirs(args, arm64)
     if entry is not None:
-        prefix = Path(args.prefix).expanduser().resolve() if args.prefix else PREFIXES_ROOT / app.name
+        prefix = Path(args.prefix).expanduser().resolve() if args.prefix else prefix_for(app.name, entry)
         prefix_mode = "persistent"
     elif args.prefix:
         prefix = Path(args.prefix).expanduser().resolve()
@@ -953,14 +983,17 @@ def resolve_trace_runtime(app: ExperimentApp, args: argparse.Namespace) -> dict[
         prefix = None
         prefix_mode = "temporary"
     binary_path = Path(args.binary).expanduser().resolve() if args.binary else app.binary_path
+    if arm64:
+        validate_arm64_run(entry, args, binary_path)
     return {
         "wine": ({"id": entry.id, "source": source, "version": entry.version,
-                  "variant": entry.variant, "root": str(entry.path)} if entry else None),
+                  "variant": entry.variant, "host_arch": entry.host_arch,
+                  "guest_arch": binary_architecture(binary_path), "root": str(entry.path)} if entry else None),
         "wine_root": str(wine_root) if wine_root else None,
         "wine_bin": str(wine_bin) if wine_bin else None,
         "build_dirs": {name: str(path) for name, path in build_dirs.items()},
         "mingw_dirs": {name: str(path) for name, path in mingw_dirs.items()},
-        "staged_build": describe_staged_build(wine_root, build_dirs),
+        "staged_build": describe_staged_build(wine_root, build_dirs, arm64=arm64),
         "skip_stage": bool(app.skip_stage or args.skip_stage),
         "stage_mingw_runtime": bool(getattr(args, "stage_mingw_runtime", False)),
         "prefix": str(prefix) if prefix else None,
@@ -1276,7 +1309,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         # explicit alternatives entry or --allow-non-vanilla override.
         if manifest_entry.variant != "vanilla":
             allow = getattr(args, "allow_non_vanilla", False)
-            if manifest_entry.id not in app.wine_alternatives and not allow:
+            if manifest_entry.id not in (app.wine_id, *app.wine_alternatives) and not allow:
                 print(
                     f"[runtime] WARNING: wine variant={manifest_entry.variant!r} "
                     f"is not vanilla and id {manifest_entry.id!r} is not in "
@@ -1284,6 +1317,14 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                     f"See agents/rules/test_wild.rules.md.",
                     file=sys.stderr,
                 )
+
+    arm64 = manifest_entry is not None and manifest_entry.host_arch == "arm64"
+    if arm64:
+        try:
+            validate_arm64_run(manifest_entry, args, binary_path)
+        except ManifestError as exc:
+            print(f"[runtime] {exc}", file=sys.stderr)
+            return 2
 
     # Prefix selection. When a manifest entry was resolved, we use the
     # spec-defined experiments/prefixs/<name>/ path and bootstrap on demand
@@ -1297,7 +1338,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         if args.prefix:
             prefix = Path(args.prefix).expanduser().resolve()
         else:
-            prefix = PREFIXES_ROOT / app.name
+            prefix = prefix_for(app.name, manifest_entry)
         temp_prefix = False
         rebuild_prefix = getattr(args, "rebuild_prefix", False)
         needs_bootstrap = rebuild_prefix or not (prefix / "system.reg").exists()
@@ -1374,58 +1415,19 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             wine_bin = manifest_entry.wine_bin()
         else:
             wine_bin = (
-                Path(args.wine_bin).expanduser().resolve()
+                Path(args.wine_bin).expanduser().absolute()
                 if args.wine_bin
                 else resolve_wine_bin(wine_root)  # type: ignore[arg-type]
             )
-        pe_build_dir = Path(args.pe_build_dir).expanduser().resolve() if args.pe_build_dir else DEFAULT_PE_BUILD_DIR
-        runtime_pe_build_dir = (
-            Path(args.runtime_pe_build_dir).expanduser().resolve()
-            if args.runtime_pe_build_dir
-            else DEFAULT_RUNTIME_PE_BUILD_DIR
-        )
-        unix_build_dir = Path(args.unix_build_dir).expanduser().resolve() if args.unix_build_dir else DEFAULT_UNIX_BUILD_DIR
-        wow64_pe_build_dir = (
-            Path(args.wow64_pe_build_dir).expanduser().resolve()
-            if args.wow64_pe_build_dir
-            else DEFAULT_WOW64_PE_BUILD_DIR
-        )
-        wow64_runtime_pe_build_dir = (
-            Path(args.wow64_runtime_pe_build_dir).expanduser().resolve()
-            if args.wow64_runtime_pe_build_dir
-            else DEFAULT_WOW64_RUNTIME_PE_BUILD_DIR
-        )
-        mingw_bin_dir = Path(args.mingw_bin_dir).expanduser().resolve() if args.mingw_bin_dir else DEFAULT_MINGW_BIN_DIR
-        wow64_mingw_bin_dir = (
-            Path(args.wow64_mingw_bin_dir).expanduser().resolve()
-            if args.wow64_mingw_bin_dir
-            else DEFAULT_WOW64_MINGW_BIN_DIR
-        )
-
+        build_dirs = resolve_build_dirs(args, arm64)
+        mingw_dirs = resolve_mingw_dirs(args, arm64)
         skip_stage = app.skip_stage or args.skip_stage
         if not skip_stage:
-            stage_dxmt9(
-                prefix,
-                wine_root,
-                pe_build_dir,
-                runtime_pe_build_dir,
-                unix_build_dir,
-                wow64_pe_build_dir,
-                wow64_runtime_pe_build_dir,
-            )
+            stage_dxmt9(prefix, wine_root, build_dirs, mingw_dirs, arm64=arm64)
         elif args.stage_mingw_runtime:
-            stage_mingw_runtime(prefix, mingw_bin_dir, wow64_mingw_bin_dir)
+            stage_mingw_runtime(prefix, mingw_dirs)
 
-        staged_build = describe_staged_build(
-            wine_root,
-            {
-                "pe": pe_build_dir,
-                "runtime_pe": runtime_pe_build_dir,
-                "unix": unix_build_dir,
-                "wow64_pe": wow64_pe_build_dir,
-                "wow64_runtime_pe": wow64_runtime_pe_build_dir,
-            },
-        )
+        staged_build = describe_staged_build(wine_root, build_dirs, arm64=arm64)
         staged_build["skipped"] = bool(skip_stage)
 
         env = os.environ.copy()
@@ -1436,25 +1438,30 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         for launcher_env_key, launcher_env_value in app.launcher_env.items():
             env.setdefault(launcher_env_key, launcher_env_value)
             effective_launcher_env[launcher_env_key] = env[launcher_env_key]
+        if manifest_entry is not None:
+            env = manifest_entry.runtime_env(env)
+        if arm64:
+            for key in ("WINEMSYNC", "WINEESYNC", "FEX_DISKCACHE", "FEX_DISKCACHEMAXFILESIZE"):
+                effective_launcher_env[key] = env[key]
+        for key, path in build_dirs.items():
+            env[f"DXMT9_EXPERIMENT_{key.upper()}_BUILD_DIR"] = str(path)
         env.update(
             {
                 "DXMT9_EXPERIMENT_NAME": app.name,
                 "DXMT9_EXPERIMENT_BINARY": (
-                    args.binary if args.binary else app.binary_for_wine
+                    str(binary_path) if args.binary else app.binary_for_wine
                 ),
                 "DXMT9_EXPERIMENT_PREFIX": str(prefix),
                 "DXMT9_EXPERIMENT_WINE_ROOT": str(wine_root) if wine_root else "",
                 "DXMT9_EXPERIMENT_WINE_BIN": str(wine_bin),
-                "DXMT9_EXPERIMENT_PE_BUILD_DIR": str(pe_build_dir),
-                "DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR": str(runtime_pe_build_dir),
-                "DXMT9_EXPERIMENT_WOW64_PE_BUILD_DIR": str(wow64_pe_build_dir),
-                "DXMT9_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR": str(wow64_runtime_pe_build_dir),
-                "DXMT9_EXPERIMENT_UNIX_BUILD_DIR": str(unix_build_dir),
+                "DXMT9_EXPERIMENT_WINE_HOST_ARCH": manifest_entry.host_arch if manifest_entry else "",
                 "DXMT9_EXPERIMENT_OUTPUT_DIR": str(output_dir),
                 "DXMT9_EXPERIMENT_LOG": str(log_path),
                 "DXMT9_EXPERIMENT_CAPTURE_PATH": str(actual_dump_path),
                 "DXMT9_CAPTURE_FRAME": str(app.capture_frame),
-                "DXMT9_EXPERIMENT_SKIP_STAGE": "1" if skip_stage else "",
+                # The runner already staged and hashed the selected build, or
+                # the operator explicitly requested that staging be skipped.
+                "DXMT9_EXPERIMENT_SKIP_STAGE": "1",
                 # R-BACK-39.5: resolve the per-app renderer ONCE here, at the
                 # single point where the wine process is spawned, so it persists
                 # for that process lifetime. An explicit process environment
@@ -1474,10 +1481,23 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 manifest_entry.metal_surface_protocol
             )
             env["DXMT9_WINE_MANIFEST_ID"] = manifest_entry.id
+        if app.wine_dll_overrides:
+            env.setdefault("DXMT9_EXPERIMENT_WINE_DLLOVERRIDES", app.wine_dll_overrides)
+        if arm64:
+            dll_key = "DXMT9_EXPERIMENT_WINE_DLLOVERRIDES"
+            # Use the staged Wine builtin pair while retaining app-specific
+            # native D3DX selections. Explicit alternate backends own this
+            # setting when the operator supplies --skip-stage.
+            if not (skip_stage and dll_key in os.environ):
+                overrides = env.get(dll_key, "d3d9,winemetal_dxmt9=b")
+                overrides = overrides.replace("d3d9,winemetal_dxmt9=n,b", "d3d9,winemetal_dxmt9=b")
+                env[dll_key] = "mscoree,mshtml,winemenubuilder.exe=;" + overrides
+            if not skip_stage:
+                env["DXMT9_WINEMETAL_SO"] = str(manifest_entry.unix_dir / "winemetal_dxmt9.so")
         if trace_manifest is not None:
             staged_full_hashes: dict[str, Any] = {}
             if wine_root is not None:
-                for relative in STAGED_ARTIFACTS:
+                for relative in staged_artifacts(arm64):
                     staged_path = wine_root / relative
                     try:
                         staged_full_hashes[relative] = {
@@ -1514,8 +1534,6 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 {"path": str(binary_path), "sha256": sha256_file(binary_path)},
             ]
             atomic_write_json(trace_paths["state_manifest"], trace_manifest, replace_existing=True)  # type: ignore[index]
-        if app.wine_dll_overrides:
-            env["DXMT9_EXPERIMENT_WINE_DLLOVERRIDES"] = app.wine_dll_overrides
         if app.cx_bottle:
             env["DXMT9_EXPERIMENT_CX_BOTTLE"] = app.cx_bottle
 
@@ -1556,12 +1574,13 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                             window_info = capture_frontmost_window(actual_path, app.window_title, timeout_sec=10.0)
                     except Exception as exc:  # noqa: BLE001
                         capture_error = str(exc)
-                        fallback_path = output_dir / "capture_fallback.png"
-                        try:
-                            window_info = capture_full_screen(fallback_path)
-                            capture_fallback_path = fallback_path
-                        except Exception:  # noqa: BLE001
-                            pass
+                        if not arm64:
+                            fallback_path = output_dir / "capture_fallback.png"
+                            try:
+                                window_info = capture_full_screen(fallback_path)
+                                capture_fallback_path = fallback_path
+                            except Exception:  # noqa: BLE001
+                                pass
                 wait_timeout_sec = app.run_timeout_sec if args.timeout is None else args.timeout
                 process.wait(timeout=None if wait_timeout_sec <= 0.0 else wait_timeout_sec)
             except subprocess.TimeoutExpired:
@@ -1752,6 +1771,11 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                     "type": "benchmark_result_capture",
                     "errors": benchmark_result_payload["errors"],
                 })
+        conditions = benchmark_conditions(app.name, log_path, env, benchmark_result_payload)
+        if conditions is not None:
+            result["benchmark_conditions"] = conditions
+            if conditions["errors"]:
+                result["failures"].append({"type": "benchmark_conditions", "errors": conditions["errors"]})
         # R-RT-6.2: record the resolved manifest entry and the prefix
         # bootstrap result for diagnostic cross-reference.
         if manifest_entry is not None:
@@ -1759,6 +1783,9 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 "id": manifest_entry.id,
                 "source": manifest_entry.source,
                 "variant": manifest_entry.variant,
+                "version": manifest_entry.version,
+                "host_arch": manifest_entry.host_arch,
+                "guest_arch": binary_architecture(binary_path),
                 "path": str(manifest_entry.path),
                 "metal_surface_protocol": manifest_entry.metal_surface_protocol,
             }
@@ -2057,7 +2084,7 @@ def main() -> int:
     run_parser.add_argument(
         "--rebuild-prefix",
         action="store_true",
-        help="Delete experiments/prefixs/<name>/ and re-bootstrap.",
+        help="Delete the selected runtime's app prefix and re-bootstrap.",
     )
     run_parser.add_argument(
         "--allow-non-vanilla",
@@ -2134,7 +2161,7 @@ def main() -> int:
         run_command(["bash", str(build_script_path)], cwd=REPO_ROOT)
     try:
         return run_experiment(app, args)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ManifestError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 

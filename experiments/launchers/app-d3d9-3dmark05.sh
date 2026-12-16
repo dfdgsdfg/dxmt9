@@ -2,11 +2,15 @@
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+caller_wine_loader=${WINELOADER:-}
+caller_wine_arch=${WINEARCH:-}
+caller_dyld_fallback_library_path=${DYLD_FALLBACK_LIBRARY_PATH:-}
 source "$script_dir/common.sh"
 source "$script_dir/3dmark_lane_presets.sh"
 
 dxmt_resolve_3dmark_lane \
   05 "${DXMT9_3DMARK05_LANE:-gt1}" "${DXMT9_3DMARK05_ARGS:-}"
+dxmt_ensure_3dmark_nojit
 dxmt_3dmark05_auto_enter_pid=""
 
 validate_timeout_app-d3d9-3dmark05() {
@@ -43,6 +47,11 @@ self_supervise_app-d3d9-3dmark05_if_needed() {
 
   if [[ "${DXMT9_3DMARK05_DIRECT_DRY_RUN:-0}" != "0" ]]; then
     echo "launcher_timeout: ${timeout_sec}s"
+    local dry_run_args="$DXMT9_3DMARK_RESOLVED_ARGS"
+    if [[ -n "${DXMT9_3DMARK05_RESULT_FILE:-}" ]]; then
+      dry_run_args+=" $DXMT9_3DMARK05_RESULT_FILE"
+    fi
+    echo "[3dmark05-dry-run] args=$dry_run_args"
     printf 'launcher_cmd: DXMT9_3DMARK05_SELF_SUPERVISED=1'
     printf ' %q' "$0" "$@"
     printf '\n'
@@ -176,14 +185,36 @@ schedule_app-d3d9-3dmark05_enter() {
 }
 
 if [[ "${DXMT9_3DMARK05_DIRECT:-0}" != "0" ]]; then
-  prefix=${DXMT9_3DMARK05_PREFIX:-"$exp_repo_root/experiments/prefixs/app-d3d9-3dmark05-verify"}
-  wine_root=${DXMT9_3DMARK05_WINE_ROOT:-"$exp_repo_root/experiments/wine/sikarugir-cx-24.0.7"}
-  wine_bin=${DXMT9_3DMARK05_WINE_BIN:-"$wine_root/bin/wine"}
-  wine_server=${DXMT9_3DMARK05_WINESERVER:-"$wine_root/bin/wineserver"}
-  exe_dir="$prefix/drive_c/Program Files (x86)/Futuremark/3DMark05"
-  exe="$exe_dir/3DMark05.exe"
+  requested_prefix=${DXMT9_3DMARK05_PREFIX:-${DXMT9_EXPERIMENT_PREFIX:-}}
+  wine_root=${DXMT9_3DMARK05_WINE_ROOT:-${DXMT9_EXPERIMENT_WINE_ROOT:-"$exp_repo_root/experiments/wine/hadron-0.4.1/dist"}}
+  wine_bin=${DXMT9_3DMARK05_WINE_BIN:-${DXMT9_EXPERIMENT_WINE_BIN:-"$wine_root/bin/wine"}}
+  wine_server=${DXMT9_3DMARK05_WINESERVER:-${WINESERVER:-"$wine_root/bin/wineserver"}}
+  export DXMT9_EXPERIMENT_WINE_ROOT="$wine_root"
+  if [[ -z "${DXMT9_EXPERIMENT_WINE_HOST_ARCH:-}" ]]; then
+    if [[ -d "$wine_root/lib/wine/aarch64-unix" ]]; then
+      export DXMT9_EXPERIMENT_WINE_HOST_ARCH=arm64
+    elif [[ -d "$wine_root/lib/wine/x86_64-unix" ]]; then
+      export DXMT9_EXPERIMENT_WINE_HOST_ARCH=x86_64
+    fi
+  fi
+  wine_unix_dir=$(exp_wine_unix_dir)
+  if [[ "$wine_unix_dir" == */aarch64-unix ]]; then
+    prefix=${requested_prefix:-"$exp_repo_root/experiments/prefixs/hadron-0.4.1/app-d3d9-3dmark05"}
+  else
+    prefix=${requested_prefix:-"$exp_repo_root/experiments/prefixs/app-d3d9-3dmark05"}
+  fi
+  if [[ -n "${DXMT9_3DMARK05_WORKDIR:-}" ]]; then
+    exe_dir=$DXMT9_3DMARK05_WORKDIR
+  elif [[ -n "${DXMT9_3DMARK05_BINARY:-${DXMT9_EXPERIMENT_BINARY:-}}" ]]; then
+    exe_dir=$(dirname -- "${DXMT9_3DMARK05_BINARY:-$DXMT9_EXPERIMENT_BINARY}")
+  elif [[ -n "$requested_prefix" && "$wine_unix_dir" != */aarch64-unix ]]; then
+    exe_dir="$prefix/drive_c/Program Files (x86)/Futuremark/3DMark05"
+  else
+    exe_dir="$exp_repo_root/experiments/apps_3rd/app-d3d9-3dmark05"
+  fi
+  exe=${DXMT9_3DMARK05_BINARY:-${DXMT9_EXPERIMENT_BINARY:-$exe_dir/3DMark05.exe}}
+  exe_dir=$(dirname -- "$exe")
   log_path=${DXMT9_3DMARK05_LOG:-/tmp/3dmark05-direct.log}
-  winemetal_so=${DXMT9_WINEMETAL_SO:-"$exp_repo_root/build-x86_64-builtin/src/winemetal/unix/winemetal_dxmt9.so"}
 
   cleanup_app_d3d9_3dmark05_direct() {
     local status=${1:-$?}
@@ -212,12 +243,36 @@ if [[ "${DXMT9_3DMARK05_DIRECT:-0}" != "0" ]]; then
   fi
 
   export DXMT9_EXPERIMENT_PREFIX="$prefix"
-  export DXMT9_EXPERIMENT_WINE_ROOT="$wine_root"
-  export DXMT9_EXPERIMENT_PE_BUILD_DIR="${DXMT9_3DMARK05_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_PE_BUILD_DIR:-$exp_repo_root/build-win32-x64-builtin/src/win32}}"
-  export DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR="${DXMT9_3DMARK05_RUNTIME_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR:-$exp_repo_root/build-win32-x64-builtin/src/winemetal}}"
+  export DXMT9_EXPERIMENT_BINARY="$exe"
+  if [[ "$wine_unix_dir" == */aarch64-unix ]]; then
+    default_unix_build_dir="$exp_repo_root/build-arm64-builtin/src"
+    export DXMT9_EXPERIMENT_PE_BUILD_DIR="${DXMT9_3DMARK05_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_PE_BUILD_DIR:-}}"
+    export DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR="${DXMT9_3DMARK05_RUNTIME_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR:-}}"
+  else
+    default_unix_build_dir="$exp_repo_root/build-x86_64-builtin/src"
+    export DXMT9_EXPERIMENT_PE_BUILD_DIR="${DXMT9_3DMARK05_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_PE_BUILD_DIR:-$exp_repo_root/build-win32-x64-builtin/src/win32}}"
+    export DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR="${DXMT9_3DMARK05_RUNTIME_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR:-$exp_repo_root/build-win32-x64-builtin/src/winemetal}}"
+  fi
   export DXMT9_EXPERIMENT_WOW64_PE_BUILD_DIR="${DXMT9_3DMARK05_WOW64_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_WOW64_PE_BUILD_DIR:-$exp_repo_root/build-win32-x86-builtin/src/win32}}"
   export DXMT9_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR="${DXMT9_3DMARK05_WOW64_RUNTIME_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR:-$exp_repo_root/build-win32-x86-builtin/src/winemetal}}"
-  export DXMT9_EXPERIMENT_UNIX_BUILD_DIR="${DXMT9_3DMARK05_UNIX_BUILD_DIR:-${DXMT9_EXPERIMENT_UNIX_BUILD_DIR:-$exp_repo_root/build-x86_64-builtin/src}}"
+  export DXMT9_EXPERIMENT_UNIX_BUILD_DIR="${DXMT9_3DMARK05_UNIX_BUILD_DIR:-${DXMT9_EXPERIMENT_UNIX_BUILD_DIR:-$default_unix_build_dir}}"
+  winemetal_so=${DXMT9_WINEMETAL_SO:-"$DXMT9_EXPERIMENT_UNIX_BUILD_DIR/winemetal/unix/winemetal_dxmt9.so"}
+  if [[ "$wine_unix_dir" == */aarch64-unix ]]; then
+    exp_configure_wine
+  else
+    export WINELOADER="${caller_wine_loader:-$wine_bin}"
+    export WINESERVER="$wine_server"
+    if [[ -n "$caller_wine_arch" ]]; then
+      export WINEARCH=$caller_wine_arch
+    else
+      unset WINEARCH
+    fi
+    if [[ -n "$caller_dyld_fallback_library_path" ]]; then
+      export DYLD_FALLBACK_LIBRARY_PATH=$caller_dyld_fallback_library_path
+    else
+      unset DYLD_FALLBACK_LIBRARY_PATH
+    fi
+  fi
 
   if [[ "${DXMT9_3DMARK05_STAGE:-1}" != "0" ]]; then
     exp_stage_dxmt9
@@ -238,6 +293,7 @@ if [[ "${DXMT9_3DMARK05_DIRECT:-0}" != "0" ]]; then
 
   echo "[3dmark05-direct] prefix=$prefix"
   echo "[3dmark05-direct] wine=$wine_bin"
+  echo "[3dmark05-direct] wine_unix_dir=$wine_unix_dir provider=$winemetal_so"
   echo "[3dmark05-direct] log=$log_path"
   dxmt_print_3dmark_lane_identity 05
   echo "[3dmark05-direct] args=${dxmt_3dmark05_args[*]}"
@@ -253,9 +309,10 @@ if [[ "${DXMT9_3DMARK05_DIRECT:-0}" != "0" ]]; then
 
   cd "$DXMT9_EXPERIMENT_WORKDIR"
   WINEPREFIX="$prefix" \
-  WINEDLLOVERRIDES="${DXMT9_3DMARK05_DLLOVERRIDES:-d3d9,winemetal_dxmt9=n,b;d3dx9_25,d3dx9_26,d3dx9_27,d3dx9_28,d3dcompiler_43,d3dcompiler_47=n,b}" \
+  WINEDLLOVERRIDES="${DXMT9_3DMARK05_DLLOVERRIDES:-${DXMT9_EXPERIMENT_WINE_DLLOVERRIDES:-d3d9,winemetal_dxmt9=n,b;d3dx9_25,d3dx9_26,d3dx9_27,d3dx9_28,d3dcompiler_43,d3dcompiler_47=n,b}}" \
   WINEDEBUG="${WINEDEBUG:-$EXP_DEFAULT_WINEDEBUG}" \
-  DYLD_LIBRARY_PATH="$wine_root/lib/wine/x86_64-unix${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" \
+  DYLD_LIBRARY_PATH="$wine_unix_dir${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" \
+  DYLD_FALLBACK_LIBRARY_PATH="${DYLD_FALLBACK_LIBRARY_PATH:-}" \
   DXMT9_VALIDATE="${DXMT9_VALIDATE:-$EXP_DEFAULT_DXMT9_VALIDATE}" \
   DXMT9_PERF_COUNTERS="${DXMT9_PERF_COUNTERS:-$EXP_DEFAULT_DXMT9_PERF_COUNTERS}" \
   DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS="${DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS:-$EXP_DEFAULT_DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS}" \
@@ -272,7 +329,7 @@ fi
 exp_stage_dxmt9
 
 export DXMT9_EXPERIMENT_WORKDIR
-DXMT9_EXPERIMENT_WORKDIR="$exp_repo_root/experiments/prefixs/app-d3d9-3dmark05/drive_c/Program Files (x86)/Futuremark/3DMark05"
+DXMT9_EXPERIMENT_WORKDIR="${DXMT9_3DMARK05_WORKDIR:-$(dirname -- "$DXMT9_EXPERIMENT_BINARY")}"
 
 require_unlocked_session_app-d3d9-3dmark05
 

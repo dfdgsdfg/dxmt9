@@ -554,7 +554,8 @@ source = "local-external"
 license = "commercial"
 source_kind = "external-application"
 license_scope = "external-not-vendored"
-binary = "experiments/prefixs/app-d3d9-3dmark05/drive_c/Program Files (x86)/Futuremark/3DMark05/3DMark05.exe"
+binary = "experiments/apps_3rd/app-d3d9-3dmark05/3DMark05.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3dx9_25,d3dx9_26,d3dx9_27,d3dx9_28,d3dcompiler_43=n,b"
 launcher = "experiments/launchers/app-d3d9-3dmark05.sh"
 reference = "experiments/references/app-d3d9-3dmark05.png"
 features = ["commercial", "benchmark", "d3d9", "stress", "scene", "cpu"]
@@ -567,8 +568,8 @@ capture_frame = 0
 reference_optional = true
 allow_timeout = true
 require_positive_timeout = true
-wine_id = "sikarugir-cx-24.0.7"
-wine_alternatives = []
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
 
 [[app]]
@@ -578,6 +579,7 @@ license = "commercial"
 source_kind = "external-application"
 license_scope = "external-not-vendored"
 binary = "experiments/apps_3rd/app-d3d9-3dmark06/3DMark06.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3dx9_28,d3dcompiler_43=n,b"
 launcher = "experiments/launchers/app-d3d9-3dmark06.sh"
 reference = "experiments/references/app-d3d9-3dmark06.png"
 features = ["commercial", "benchmark", "d3d9", "stress", "scene", "sm2", "sm3", "hdr", "cpu"]
@@ -590,13 +592,15 @@ capture_frame = 0
 reference_optional = true
 allow_timeout = true
 require_positive_timeout = true
-wine_id = "sikarugir-cx-24.0.7"
-wine_alternatives = []
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
 # Advanced Edition ignores per-test CLI selectors (Professional-only), so the
 # canonical unattended run clicks the GUI Run button via tool-winctl. Set
 # DXMT9_3DMARK06_AUTORUN=0 in the process environment for a manual-GUI run.
-launcher_env = { DXMT9_3DMARK06_AUTORUN = "1" }
+# Hadron enumerates 1280x720 and 1280x1024 too. Restrict the offered
+# modes to 16:10 and check the actual GUI selection before starting.
+launcher_env = { DXMT9_3DMARK06_AUTORUN = "1", DXMT9_CONFIG = "d3d9.forceAspectRatio=16:10" }
 
 [[app]]
 name = "app-d3d9-stkcop-bench"
@@ -617,8 +621,8 @@ capture_frame = 0
 reference_optional = true
 allow_timeout = false
 require_positive_timeout = true
-wine_id = "sikarugir-cx-24.0.7"
-wine_alternatives = []
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
 # Engine-compiled SM1/SM3 HLSL breaks Wine's vkd3d-shader frontend (E5017);
 # the launcher stages native d3dx9_24..43 + D3DCompiler_42 from redist/ and
@@ -632,6 +636,7 @@ license = "commercial"
 source_kind = "external-application"
 license_scope = "external-not-vendored"
 binary = "experiments/apps_3rd/app-d3d9-sfiv-benchmark/CAPCOM/STREETFIGHTERIV_BENCHMARK/StreetFighterIV_Benchmark.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3dx9_41,d3dcompiler_43=n,b"
 launcher = "experiments/launchers/app-d3d9-sfiv-benchmark.sh"
 reference = "experiments/references/app-d3d9-sfiv-benchmark.png"
 features = ["commercial", "benchmark", "d3d9", "scene", "ui"]
@@ -644,8 +649,8 @@ capture_frame = 0
 reference_optional = true
 allow_timeout = true
 # Runtime spec (specs/experiments/runtime/):
-wine_id = "sikarugir-cx-24.0.7"
-wine_alternatives = []
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
 # Renderer mode is omitted intentionally: the experiment runner injects the
 # promoted "framegraph" default. Set render_mode = "traditional" only for an

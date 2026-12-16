@@ -1,4 +1,4 @@
-"""Install a Sikarugir-Engines pre-built Wine into experiments/wine/.
+"""Install pinned Wine runtimes into experiments/wine/.
 
 Spec: specs/winemetal/requirements.md §10.A.
 Operator workflow: see experiments/wine/README.md.
@@ -9,7 +9,10 @@ Single command per machine:
         --target-id sikarugir-cx-24.0.7 \\
         --register-in-manifest
 
-Steps performed:
+Install pinned official Hadron 0.4.1 (or pass --archive for an offline copy):
+    scripts/run_python.sh scripts/wine/install_wine.py --engine hadron-0.4.1
+
+Sikarugir installation steps:
     1. Fetch the engine tarball from Sikarugir-App/Engines.
     2. Extract the contained wswine.bundle into experiments/wine/<id>/.
     3. Fetch the Wrapper Template tarball from Sikarugir-App/Wrapper.
@@ -46,6 +49,8 @@ overwrite the install cleanly.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import hashlib
 import os
 import re
 import shutil
@@ -69,6 +74,21 @@ ENGINES_RELEASE = (
 WRAPPER_RELEASE = (
     "https://github.com/Sikarugir-App/Wrapper/releases/download/v1.0/{asset}"
 )
+
+HADRON_ENGINE_ID = "hadron-0.4.1"
+HADRON_RELEASE_URL = (
+    "https://github.com/Broyojo/hadron/releases/download/v0.4.1/"
+    "Hadron-0.4.1.dmg"
+)
+HADRON_DMG_SHA256 = (
+    "24721805c8eefd29be821ea07ea02dedcb5bd8849e5ec3b54e0f3017a07b22d8"
+)
+HADRON_BUILD_ID = "0.4.1-b987338b"
+# Hash of the arm64 winemac.so in the locally qualified release 0.4.1 runtime.
+HADRON_WINEMAC_SHA256 = (
+    "735a6a208088d93994e6ffca0307d77fb07f00e994a1c2c3ae8c1df9af458ed7"
+)
+HADRON_INSTALL_DIR = WINE_DIR / HADRON_ENGINE_ID
 
 # Default Wrapper Template revision known to ship libinotify/libfreetype.
 DEFAULT_WRAPPER_TEMPLATE = "Template-1.0.11.tar.xz"
@@ -130,6 +150,194 @@ def _download(url: str, dest: Path) -> None:
     print(f"  fetch {url}")
     with urllib.request.urlopen(url) as resp, dest.open("wb") as f:  # noqa: S310
         shutil.copyfileobj(resp, f)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _verify_hadron_archive(archive: Path) -> None:
+    actual = _sha256(archive)
+    if actual != HADRON_DMG_SHA256:
+        raise RuntimeError(
+            f"{archive}: SHA-256 mismatch; expected {HADRON_DMG_SHA256}, got {actual}"
+        )
+
+
+def _find_hadron_app(mountpoint: Path) -> Path:
+    apps = sorted(mountpoint.rglob("Hadron.app"))
+    apps = [path for path in apps if path.is_dir()]
+    if len(apps) != 1:
+        raise RuntimeError(
+            f"expected one Hadron.app in mounted image {mountpoint}, found {len(apps)}"
+        )
+    return apps[0]
+
+
+def _verify_hadron_app_signature(app: Path) -> None:
+    subprocess.run(
+        ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)],
+        check=True,
+    )
+
+
+def _validate_hadron_runtime(runtime: Path) -> Path:
+    build_id_path = runtime / "BUILD-ID"
+    if not build_id_path.is_file():
+        raise RuntimeError(f"{build_id_path}: missing runtime BUILD-ID")
+    build_id = build_id_path.read_text().strip()
+    if build_id != HADRON_BUILD_ID:
+        raise RuntimeError(
+            f"{build_id_path}: expected {HADRON_BUILD_ID!r}, found {build_id!r}"
+        )
+
+    dist = runtime / "dist"
+    required = (
+        dist / "bin" / "wine",
+        dist / "bin" / "wineserver",
+        dist / "lib" / "wine" / "aarch64-unix" / "winemac.so",
+    )
+    for path in required:
+        if not path.exists():
+            raise RuntimeError(f"{path}: required Hadron runtime file is missing")
+
+    winemac_so = required[-1]
+    if not winemac_so.is_file():
+        raise RuntimeError(f"{winemac_so}: expected a regular winemac.so file")
+    actual_hash = _sha256(winemac_so)
+    if actual_hash != HADRON_WINEMAC_SHA256:
+        raise RuntimeError(
+            f"{winemac_so}: SHA-256 mismatch; expected {HADRON_WINEMAC_SHA256}, "
+            f"got {actual_hash}"
+        )
+    if not _has_symbol(winemac_so, REQUIRED_SYMBOL):
+        raise RuntimeError(
+            f"{winemac_so}: required symbol {REQUIRED_SYMBOL!r} is not visible"
+        )
+    return winemac_so
+
+
+def _replace_directory_atomically(staged: Path, target: Path) -> None:
+    """Replace target with a fully prepared sibling directory."""
+    had_target = target.exists() or target.is_symlink()
+    if not had_target:
+        staged.rename(target)
+        return
+    if target.is_symlink() or not target.is_dir():
+        raise RuntimeError(f"expected an existing runtime directory at {target}")
+
+    # macOS can atomically exchange two same-filesystem directory names. The
+    # installer runs on macOS; the fallback keeps this helper testable elsewhere.
+    libc = ctypes.CDLL(None, use_errno=True)
+    renameatx_np = getattr(libc, "renameatx_np", None)
+    if renameatx_np is not None:
+        renameatx_np.argtypes = (
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        )
+        renameatx_np.restype = ctypes.c_int
+        result = renameatx_np(
+            -2, os.fsencode(staged), -2, os.fsencode(target), 0x00000002
+        )
+        if result != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), str(target))
+        shutil.rmtree(staged)
+        return
+
+    backup = target.with_name(f".{target.name}.previous-{os.getpid()}")
+    if backup.exists() or backup.is_symlink():
+        raise FileExistsError(f"previous installation backup already exists at {backup}")
+
+    target.rename(backup)
+    try:
+        staged.rename(target)
+    except Exception:
+        if backup.exists():
+            backup.rename(target)
+        raise
+    shutil.rmtree(backup)
+
+
+@dataclass
+class HadronInstallResult:
+    install_dir: Path
+    dist_dir: Path
+    winemac_so: Path
+    build_id: str
+
+
+def install_hadron(*, archive: Path | None = None) -> HadronInstallResult:
+    """Verify the signed Hadron 0.4.1 app and install its bundled runtime."""
+    WINE_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="dxmt9-hadron-install-") as temp_name:
+        temp = Path(temp_name)
+        dmg = archive
+        if dmg is None:
+            dmg = temp / "Hadron-0.4.1.dmg"
+            _download(HADRON_RELEASE_URL, dmg)
+        _verify_hadron_archive(dmg)
+
+        mountpoint = temp / "mount"
+        mountpoint.mkdir()
+        attached = False
+        staged: Path | None = None
+        try:
+            subprocess.run(
+                [
+                    "/usr/bin/hdiutil",
+                    "attach",
+                    "-readonly",
+                    "-nobrowse",
+                    "-mountpoint",
+                    str(mountpoint),
+                    str(dmg),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            attached = True
+            app = _find_hadron_app(mountpoint)
+            _verify_hadron_app_signature(app)
+            source_runtime = app / "Contents" / "SharedSupport" / "runtime"
+            if not source_runtime.is_dir():
+                raise RuntimeError(f"{source_runtime}: Hadron runtime directory is missing")
+
+            staged = Path(tempfile.mkdtemp(
+                prefix=f".{HADRON_ENGINE_ID}.staged-", dir=WINE_DIR
+            ))
+            staged.rmdir()
+            shutil.copytree(source_runtime, staged, symlinks=True)
+            _validate_hadron_runtime(staged)
+            _replace_directory_atomically(staged, HADRON_INSTALL_DIR)
+        finally:
+            try:
+                if attached:
+                    subprocess.run(
+                        ["/usr/bin/hdiutil", "detach", str(mountpoint)],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+            finally:
+                if staged is not None and staged.exists():
+                    shutil.rmtree(staged)
+
+    winemac_so = _validate_hadron_runtime(HADRON_INSTALL_DIR)
+    return HadronInstallResult(
+        install_dir=HADRON_INSTALL_DIR,
+        dist_dir=HADRON_INSTALL_DIR / "dist",
+        winemac_so=winemac_so,
+        build_id=HADRON_BUILD_ID,
+    )
 
 
 def _has_symbol(lib: Path, symbol: str) -> bool:
@@ -323,20 +531,24 @@ def install(
 
 def _cli() -> int:
     p = argparse.ArgumentParser(
-        description="Install a Sikarugir Wine bundle into experiments/wine/.",
+        description="Install a pinned Wine runtime into experiments/wine/.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
     p.add_argument(
         "--engine",
         required=True,
-        choices=sorted(KNOWN_ENGINES),
-        help="Sikarugir engine id (resolves to the Sikarugir-App/Engines asset).",
+        choices=sorted((*KNOWN_ENGINES, HADRON_ENGINE_ID)),
+        help="Pinned runtime id (Sikarugir engine or official Hadron release).",
     )
     p.add_argument(
         "--target-id",
-        required=True,
-        help="Subdir name under experiments/wine/ and manifest id to register.",
+        help="Sikarugir install subdir; Hadron always installs to hadron-0.4.1/.",
+    )
+    p.add_argument(
+        "--archive",
+        type=Path,
+        help="Use this Hadron 0.4.1 DMG instead of downloading the pinned release.",
     )
     p.add_argument(
         "--wrapper-template",
@@ -351,6 +563,26 @@ def _cli() -> int:
     args = p.parse_args()
 
     try:
+        if args.engine == HADRON_ENGINE_ID:
+            if args.target_id not in (None, HADRON_ENGINE_ID):
+                p.error(f"Hadron target is fixed to {HADRON_ENGINE_ID!r}")
+            if args.register_in_manifest:
+                p.error("Hadron registration is managed by the runtime manifest")
+            if args.wrapper_template != DEFAULT_WRAPPER_TEMPLATE:
+                p.error("--wrapper-template applies only to Sikarugir engines")
+            result = install_hadron(archive=args.archive)
+            print()
+            print("Hadron install complete.")
+            print(f"  runtime root       : {result.install_dir}")
+            print(f"  wine root          : {result.dist_dir}")
+            print(f"  BUILD-ID           : {result.build_id}")
+            print(f"  winemac.so         : {result.winemac_so} (hash and symbol OK)")
+            return 0
+
+        if args.archive is not None:
+            p.error("--archive applies only to --engine hadron-0.4.1")
+        if not args.target_id:
+            p.error("--target-id is required for Sikarugir engines")
         result = install(
             engine_id=args.engine,
             target_id=args.target_id,

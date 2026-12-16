@@ -22,7 +22,7 @@ class StalkerCopLaneTests(unittest.TestCase):
 
         self.assertEqual(entry["source_kind"], "external-application")
         self.assertEqual(entry["license_scope"], "external-not-vendored")
-        self.assertEqual(entry["wine_id"], "sikarugir-cx-24.0.7")
+        self.assertEqual(entry["wine_id"], "hadron-0.4.1")
         self.assertTrue(entry["require_positive_timeout"])
         self.assertFalse(entry["allow_timeout"])
         self.assertGreater(entry["run_timeout_sec"], 0)
@@ -56,6 +56,17 @@ class StalkerCopLaneTests(unittest.TestCase):
                     source,
                     re.compile(rf"{lane}\)\s+test_file=\"{test_file}\""),
                 )
+
+    def test_launcher_disables_jit_and_skips_only_profiler_hook(self) -> None:
+        source = LAUNCHER.read_text()
+
+        self.assertIn('echo "[stkcop] args=${extra_args[*]}"', source)
+        self.assertIn("sed 's/-start server(/-nojit -start server(/'", source)
+        self.assertIn('function setup_hook()', source)
+        self.assertIn('[stkcop] profiler hook skipped, jit=', source)
+        self.assertIn('rawget(globals, "jit")', source)
+        self.assertIn('rawget(globals, "debug")', source)
+        self.assertNotIn('rawset(globals, "jit"', source)
 
 
 if __name__ == "__main__":

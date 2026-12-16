@@ -7,7 +7,106 @@ Operator workflow for the Wine root manifest used by wild experiments.
 - **Runtime spec:** `specs/experiments/runtime/{requirements,spec}.md`.
 - **macdrv symbol-bridge spec:** `specs/winemetal/{requirements,spec}.md`. Authoritative for which Wine builds actually work and why.
 
-## Recommended setup: Sikarugir pre-built Wine (path A)
+## ARM64 Hadron for the external benchmarks
+
+3DMark05, 3DMark06, SFIV and CoP use the pinned
+[Hadron 0.4.1 release](https://github.com/Broyojo/hadron/releases/tag/v0.4.1).
+The Wine host and Metal provider run natively on ARM64. FEX runs the x86
+Windows executables through WoW64. This configuration uses the existing i386
+builtin PE pair and the ARM64 Unix provider. See [build prerequisites](../../docs/build.md).
+
+```sh
+scripts/run_python.sh scripts/wine/install_wine.py --engine hadron-0.4.1
+scripts/run_python.sh scripts/wine/resolve.py --list
+```
+
+For an offline install, append `--archive /path/to/Hadron-0.4.1.dmg` to
+the installer command. The installer verifies the release SHA-256, app
+signature, runtime BUILD-ID, `winemac.so` hash and exported
+`_macdrv_functions`. It copies the runtime into
+`experiments/wine/hadron-0.4.1/` and preserves the loader symlinks under
+`dist/`. Reinstallation replaces the runtime and its staged files. Keep
+Wine stopped during installation. The checked-in manifest already names it.
+
+For a fresh release configuration, use the following commands from the repo
+root with a configured i386 Wine build tree. The Wine build tools supply the
+PE import libraries. The ARM64 provider links with the repository TAPI stubs.
+
+```sh
+export PATH="$HOME/llvm-mingw/bin:$PATH"
+meson setup build-arm64-builtin --native-file cross/arm64-macos.ini \
+  --buildtype=release -Dbuild_tests=false -Dwine_unix_link_stubs=true \
+  -Ddxmt9_perfetto=true -Db_lto=true -Db_lto_mode=thin
+meson setup build-win32-x86-builtin --cross-file cross/i686-windows.ini \
+  --buildtype=release -Dwine_builtin_dll=true -Dwine_build_path="$HOME/workspaces/wine-build-wow64" \
+  -Db_lto=true -Db_lto_mode=thin
+meson compile -C build-arm64-builtin
+meson compile -C build-win32-x86-builtin
+bash scripts/build_apps/build_tool-winctl.sh
+```
+
+Keep the external applications under `experiments/apps_3rd/<app-name>/`
+at the binary paths in [CATALOGUE.toml](../CATALOGUE.toml). A fresh machine
+needs its own application files, registrations and redistributables. To
+create empty profiles before configuring them, run
+
+```sh
+for app in app-d3d9-3dmark05 app-d3d9-3dmark06 app-d3d9-sfiv-benchmark app-d3d9-stkcop-bench
+do
+  scripts/run_python.sh scripts/wine/bootstrap_prefix.py --wine-id hadron-0.4.1 --name "$app"
+done
+```
+
+The profiles live under `experiments/prefixs/hadron-0.4.1/<app-name>/`.
+The x86_64 Wine runtimes keep their existing per-app paths. Rebuilding a
+prefix discards registry and profile settings. Keep the app payload separate.
+
+| Application | Local prerequisites |
+|---|---|
+| 3DMark05 | Registered installation, x86 D3DX9 25–28 and D3DCompiler 43 |
+| 3DMark06 | Registered Advanced Edition, x86 OpenAL32 and wrap_oal, D3DX9 28 and D3DCompiler 43 |
+| SFIV | Battle + Demo, Loop off, x86 D3DX9 41 and D3DCompiler 43 |
+| CoP | Standalone benchmark, four scene files, High preset and native D3DX9 24–43 plus D3DCompiler 42 in `redist/` |
+
+Use the x86 `syswow64` directory for the first three rows. Disable the
+Futuremark tip of the day for unattended runs. The launcher applies
+1280×800 and VSync off to SFIV. The 3DMark06 launcher limits dxmt9 modes to
+16:10 and requires a visible 1280×800 selection before pressing Run.
+3DMark05 stays at 1024×768 and CoP at 1280×720. Every benchmark receives
+`-nojit` once. CoP reloads the selected scene command, so it also gets one
+`-nojit` there. The temporary profiler hook reports the Lua global types and
+skips the unavailable debug hook. The launcher restores the original files.
+FEX remains enabled. Other games have no Lua-state check.
+
+### Prepare or run the twelve scenes
+
+```sh
+scripts/run_python.sh scripts/run_suites/run_d3d9_benchmarks.py --dry-run
+scripts/run_python.sh scripts/run_suites/run_d3d9_benchmarks.py --check
+scripts/run_python.sh scripts/run_suites/run_d3d9_benchmarks.py --run
+```
+
+The default prints the plan. `--check` verifies the local release, builds,
+app installations, prefixes, registrations and helper without starting Wine.
+It also reports runtime files the runner will refresh when staging.
+Only `--run` starts the games. Leave the desktop unlocked and the SFIV title
+in the foreground. Each scene runs once through `run_experiment.py`, with
+60 seconds between processes and no automatic retry. To reuse a temperature
+probe, add `--sensors /path/to/helper`. The executable must print JSON with
+`thermal_state` and readings in Celsius keyed by sensor names containing
+`Sensor`. With `--check` the helper reads the sensors once. With `--run` the
+suite waits up to 15 minutes before each launch for a nominal thermal state
+and a maximum reading of 50 °C.
+
+See `experiments/output/benchmarks-<tag>/` for inputs and per-scene records.
+Each record links to the runner output. The suite validates the scene and
+resolution in each 3DMark archive, and checks both X-Ray command lines and
+`jit=nil` before using a CoP result. For SFIV, check `actual.png` for the
+game's final AVERAGE. The positive-interval frame sample includes UI time.
+`WINEMSYNC=1` records a request. Only a corresponding Wine startup message
+confirms activation. The other scenes request both ESYNC and MSYNC off.
+
+## Sikarugir pre-built Wine for x86_64 hosts
 
 Run once per machine:
 
@@ -52,14 +151,15 @@ After install, the resolver picks it up automatically:
 scripts/run_python.sh scripts/wine/resolve.py --list   # should show OK sikarugir-cx-24.0.7
 ```
 
-CATALOGUE entries point at this manifest id via `wine_id = "sikarugir-cx-24.0.7"`.
+For a CX comparison, select `--wine-id sikarugir-cx-24.0.7` in the single-experiment runner and use matching x86_64 builds.
 
 ## Which Wine roots work today
 
-Audited 2026-05-11 on macOS Apple Silicon:
+The legacy audit ran on Apple Silicon in May 2026. Hadron was checked in December 2026.
 
 | Source | Works? | How to qualify |
 |---|---|---|
+| **Hadron 0.4.1** | x86 guest | ARM64 Wine with FEX and the legacy macdrv bridge. Verified with x86 display-mode and command-stream probes. |
 | **`Sikarugir-App/Engines` pre-built** (`WS12WineCX24.0.7_*`, `WS12WineSikarugir10.0_*`) | ✅ | `install_wine.py` — fully automated. |
 | **Self-built Wine** with `wine/patches/winemac-expose-symbols-<ver>.patch` applied | ✅ | Follow 3Shain's [DXMT Installation Guide for Geeks](https://github.com/3Shain/dxmt/wiki/DXMT-Installation-Guide-for-Geeks); also documented in `wine/patches/README.md`. |
 | **[`3Shain/wine`](https://github.com/3Shain/wine) fork release `v9.9-mingw`** (the upstream-DXMT author's Wine, `wine-9.9-4-g496a727`) | ✅ | Manual: extract the release `wine.tar.gz` into `experiments/wine/3shain-v9.9/` and add the `manifest.toml` entry (`metal_surface_protocol = "legacy-macdrv-symbols:3shain-v9.9"`). Bootstrap any fresh/version-updated prefix once with `WINEDLLOVERRIDES="mscoree=;mshtml="` — the tarball bundles no Wine Mono/Gecko and the mono-install dialog hangs headless runs. Verified 2026-08-26: triangle x64+x86/wow64 and SFIV end-to-end; see R-WMB-6.2. |

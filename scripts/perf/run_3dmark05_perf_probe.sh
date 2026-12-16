@@ -567,13 +567,17 @@ Options:
   --suffix NAME       Output suffix (default: probe-<timestamp>-frame<N>)
   --build-root DIR    Stage the runtime from DIR's build directories instead of
                       this checkout's. DIR must follow the build-directory-name
-                      contract in agents/rules/build.rules.md (build-x86_64-builtin,
-                      build-win32-x64-builtin, build-win32-x86-builtin). Use a
+                      contract in agents/rules/build.rules.md (build-arm64-builtin
+                      with build-win32-x86-builtin for ARM64 Wine, or
+                      build-x86_64-builtin plus build-win32-x64-builtin and
+                      build-win32-x86-builtin for x86_64 Wine). Use a
                       second prebuilt worktree to A/B two commits without a
                       rebuild between runs -- interleaving A/B/A/B with a rebuild
                       at every switch injects build thermal load immediately
                       before each run, which is the confound the interleaving
                       exists to remove. DXMT9_3DMARK05_BUILD_ROOT sets a default.
+  DXMT9_EXPERIMENT_WINE_ID selects a manifest runtime. Custom roots must match
+  a manifest entry for a live probe; an arbitrary custom root is dry-run only.
   --frame N           1-based Metal capture frame (default: 60)
   --timeout SEC       run_experiment timeout seconds (default: 420 with gputrace,
                       120 with --no-gputrace; DXMT9_3DMARK05_PROBE_TIMEOUT overrides)
@@ -3850,7 +3854,10 @@ print_space_hints() {
     du -sh \
       "$repo_root/traces" \
       "$repo_root/experiments/output" \
-      "$repo_root/build-x86_64-builtin" 2>/dev/null |
+      "$repo_root/build-arm64-builtin" \
+      "$repo_root/build-x86_64-builtin" \
+      "$repo_root/build-win32-x64-builtin" \
+      "$repo_root/build-win32-x86-builtin" 2>/dev/null |
       sort -hr >&"$stream" || true
     echo "large trace run directories:" >&"$stream"
     du -sh "$repo_root/traces"/app-d3d9-3dmark05-* 2>/dev/null |
@@ -3865,6 +3872,7 @@ print_space_hints() {
       "$repo_root/experiments/prefixs"/* \
       "$repo_root/experiments/apps_3rd" \
       "$repo_root/experiments/wine/vendor" \
+      "$repo_root/experiments/wine/hadron-0.4.1" \
       "$repo_root/experiments/wine/sikarugir-cx-24.0.7" 2>/dev/null |
       sort -hr |
       head -20 >&"$stream" || true
@@ -3894,9 +3902,75 @@ run_id="app-d3d9-3dmark05-${suffix}"
 output_dir="$repo_root/experiments/output/$run_id"
 trace_dir="$repo_root/traces/$run_id"
 analysis_dir="$trace_dir/analysis"
-probe_prefix="$repo_root/experiments/prefixs/app-d3d9-3dmark05"
-probe_wine_root="${DXMT9_3DMARK05_WINE_ROOT:-$repo_root/experiments/wine/sikarugir-cx-24.0.7}"
-probe_wineserver="${DXMT9_3DMARK05_WINESERVER:-$probe_wine_root/bin/wineserver}"
+runtime_defaults=$("$repo_root/scripts/run_python.sh" - "$repo_root" <<'PY'
+import os
+import sys
+import tomllib
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+with (repo / "experiments/CATALOGUE.toml").open("rb") as handle:
+    app = next(row for row in tomllib.load(handle)["app"] if row["name"] == "app-d3d9-3dmark05")
+sys.path.insert(0, str(repo))
+from scripts.wine.bootstrap_prefix import prefix_for
+from scripts.wine.resolve import load_manifest, resolve_wine_id
+
+entries = load_manifest(repo / "experiments/wine/manifest.toml")
+explicit_id = os.environ.get("DXMT9_EXPERIMENT_WINE_ID")
+custom_root = os.environ.get("DXMT9_3DMARK05_WINE_ROOT") or os.environ.get("DXMT9_EXPERIMENT_WINE_ROOT")
+entry = None
+source = ""
+if not explicit_id and custom_root:
+    custom_path = Path(custom_root).expanduser().resolve()
+    entry = next((candidate for candidate in entries if candidate.path.resolve() == custom_path), None)
+    if entry is not None:
+        source = "root-match"
+if entry is None:
+    entry, source = resolve_wine_id(
+        entries=entries,
+        cli_arg=None,
+        env_var=explicit_id,
+        catalogue_value=app.get("wine_id"),
+        app_name=app["name"],
+    )
+print("|".join((entry.id, str(entry.path), str(prefix_for(app["name"], entry)), entry.host_arch, source)))
+PY
+)
+IFS='|' read -r probe_wine_id default_wine_root default_prefix probe_host_arch probe_wine_id_source <<< "$runtime_defaults"
+probe_wine_root=${DXMT9_3DMARK05_WINE_ROOT:-${DXMT9_EXPERIMENT_WINE_ROOT:-$default_wine_root}}
+requested_custom_wine_root=${DXMT9_3DMARK05_WINE_ROOT:-${DXMT9_EXPERIMENT_WINE_ROOT:-}}
+if [[ -n "${DXMT9_3DMARK05_WINE_ROOT:-}${DXMT9_EXPERIMENT_WINE_ROOT:-}" ]]; then
+  if [[ -d "$probe_wine_root/lib/wine/aarch64-unix" ]]; then
+    probe_host_arch=arm64
+  elif [[ -d "$probe_wine_root/lib/wine/x86_64-unix" ]]; then
+    probe_host_arch=x86_64
+  fi
+fi
+probe_prefix=${DXMT9_3DMARK05_PREFIX:-${DXMT9_EXPERIMENT_PREFIX:-$default_prefix}}
+probe_prefix_override=0
+if [[ -n "${DXMT9_3DMARK05_PREFIX:-}${DXMT9_EXPERIMENT_PREFIX:-}" ]]; then
+  probe_prefix_override=1
+fi
+if [[ -z "${DXMT9_3DMARK05_PREFIX:-}${DXMT9_EXPERIMENT_PREFIX:-}${DXMT9_EXPERIMENT_WINE_ID:-}" &&
+      -n "${DXMT9_3DMARK05_WINE_ROOT:-}${DXMT9_EXPERIMENT_WINE_ROOT:-}" &&
+      "$probe_host_arch" == "x86_64" ]]; then
+  probe_prefix="$repo_root/experiments/prefixs/app-d3d9-3dmark05"
+  probe_prefix_override=1
+fi
+if [[ -n "${DXMT9_3DMARK05_WINE_BIN:-}" ]]; then
+  probe_wine_bin=$DXMT9_3DMARK05_WINE_BIN
+elif [[ -n "${DXMT9_3DMARK05_WINE_ROOT:-}${DXMT9_EXPERIMENT_WINE_ROOT:-}" ]]; then
+  probe_wine_bin="$probe_wine_root/bin/wine"
+else
+  probe_wine_bin=${DXMT9_EXPERIMENT_WINE_BIN:-$probe_wine_root/bin/wine}
+fi
+if [[ -n "${DXMT9_3DMARK05_WINESERVER:-}" ]]; then
+  probe_wineserver=$DXMT9_3DMARK05_WINESERVER
+elif [[ -n "${DXMT9_3DMARK05_WINE_ROOT:-}${DXMT9_EXPERIMENT_WINE_ROOT:-}" ]]; then
+  probe_wineserver="$probe_wine_root/bin/wineserver"
+else
+  probe_wineserver=${WINESERVER:-$probe_wine_root/bin/wineserver}
+fi
 shader_dump_dir="$analysis_dir/shaders"
 shader_msl_dump_dir="$shader_dump_dir/msl"
 shader_bytecode_dump_dir="$shader_dump_dir/bytecode"
@@ -3978,6 +4052,7 @@ env_args=(
   "DXMT9_3DMARK05_DIRECT=1"
   "DXMT9_3DMARK05_PREFIX=$probe_prefix"
   "DXMT9_3DMARK05_WINE_ROOT=$probe_wine_root"
+  "DXMT9_3DMARK05_WINE_BIN=$probe_wine_bin"
   "DXMT9_3DMARK05_WINESERVER=$probe_wineserver"
   "DXMT9_DISABLE_AUTO_EXPAND_INDEXED=1"
   "DXMT9_3DMARK05_RESULT_FILE=$result_file"
@@ -3989,6 +4064,9 @@ env_args=(
   # A/B recipes must now pass =0 explicitly.
   "DXMT9_OFFLOAD_COMMIT_REPLAY=${DXMT9_OFFLOAD_COMMIT_REPLAY:-1}"
 )
+if [[ "$probe_wine_id_source" == "root-match" && -z "${DXMT9_EXPERIMENT_WINE_ID:-}" ]]; then
+  env_args+=("DXMT9_EXPERIMENT_WINE_ID=$probe_wine_id")
+fi
 
 if (( encoder_breakdown_enabled )); then
   env_args+=("DXMT9_PERF_ENCODER_BREAKDOWN=1")
@@ -4801,34 +4879,46 @@ cmd=(
   --timeout "$timeout"
 )
 if [[ -n "$build_root" ]]; then
-  # Resolve the five staging directories from the build-directory-name contract
-  # (agents/rules/build.rules.md), mirroring run_experiment.py's DEFAULT_*.
+  # Resolve the PE guest and unix provider lanes from the selected Wine host
+  # architecture while retaining the canonical build-dir names.
   build_root_abs=$(cd "$build_root" 2>/dev/null && pwd) || {
     echo "run_3dmark05_perf_probe: --build-root does not exist: $build_root" >&2
     exit 2
   }
-  build_root_pe="$build_root_abs/build-win32-x64-builtin/src/win32"
-  build_root_runtime_pe="$build_root_abs/build-win32-x64-builtin/src/winemetal"
   build_root_wow64_pe="$build_root_abs/build-win32-x86-builtin/src/win32"
   build_root_wow64_runtime_pe="$build_root_abs/build-win32-x86-builtin/src/winemetal"
-  build_root_unix="$build_root_abs/build-x86_64-builtin/src"
+  if [[ "$probe_host_arch" == "arm64" ]]; then
+    build_root_unix="$build_root_abs/build-arm64-builtin/src"
+    build_root_required=("$build_root_wow64_pe" "$build_root_wow64_runtime_pe" "$build_root_unix")
+  else
+    build_root_pe="$build_root_abs/build-win32-x64-builtin/src/win32"
+    build_root_runtime_pe="$build_root_abs/build-win32-x64-builtin/src/winemetal"
+    build_root_unix="$build_root_abs/build-x86_64-builtin/src"
+    build_root_required=("$build_root_pe" "$build_root_runtime_pe" "$build_root_wow64_pe" "$build_root_wow64_runtime_pe" "$build_root_unix")
+  fi
   # Fail before Wine launch rather than silently staging a half-built tree: a
   # run that measures the wrong binaries looks exactly like a real result.
-  for d in "$build_root_pe" "$build_root_runtime_pe" "$build_root_wow64_pe" \
-           "$build_root_wow64_runtime_pe" "$build_root_unix"; do
+  for d in "${build_root_required[@]}"; do
     if [[ ! -d "$d" ]]; then
       echo "run_3dmark05_perf_probe: --build-root missing build directory: $d" >&2
       echo "  build all three lanes there first (see docs/build.md)" >&2
       exit 2
     fi
   done
+  if [[ "$probe_host_arch" != "arm64" ]]; then
+    cmd+=(
+      --pe-build-dir "$build_root_pe"
+      --runtime-pe-build-dir "$build_root_runtime_pe"
+    )
+  fi
   cmd+=(
-    --pe-build-dir "$build_root_pe"
-    --runtime-pe-build-dir "$build_root_runtime_pe"
     --wow64-pe-build-dir "$build_root_wow64_pe"
     --wow64-runtime-pe-build-dir "$build_root_wow64_runtime_pe"
     --unix-build-dir "$build_root_unix"
   )
+fi
+if (( probe_prefix_override )); then
+  cmd+=(--prefix "$probe_prefix")
 fi
 if [[ -n "$capture_delay_sec" ]]; then
   cmd+=(--capture-delay-sec "$capture_delay_sec")
@@ -5684,6 +5774,18 @@ if (( require_xcode_attach_preflight )) &&
   if ! run_xcode_attach_preflight; then
     echo "Xcode attach preflight failed; fix Xcode attach state before starting a developerTools capture run" >&2
     exit 2
+  fi
+fi
+
+if [[ -n "$requested_custom_wine_root" ]]; then
+  requested_root_abs=$(cd "$requested_custom_wine_root" 2>/dev/null && pwd -P || printf '%s' "$requested_custom_wine_root")
+  selected_root_abs=$(cd "$default_wine_root" 2>/dev/null && pwd -P || printf '%s' "$default_wine_root")
+  if [[ "$requested_root_abs" != "$selected_root_abs" ]]; then
+    if (( ! dry_run )); then
+      echo "run_3dmark05_perf_probe: custom Wine root is not the selected manifest runtime; set DXMT9_EXPERIMENT_WINE_ID to a matching manifest entry (custom root: $requested_custom_wine_root, selected id: $probe_wine_id)" >&2
+      exit 2
+    fi
+    echo "runtime_override: dry-run only unregistered_custom_wine_root=$requested_custom_wine_root selected_wine_id=$probe_wine_id"
   fi
 fi
 

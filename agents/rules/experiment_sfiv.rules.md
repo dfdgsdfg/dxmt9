@@ -33,10 +33,11 @@ payload, exposed through the catalogue prefix's `D:` junction. Use
 intentional alternate install and keep the resulting path in the artifact.
 Do not add a hardcoded Wine root or resurrect the removed per-app wrapper.
 
-The catalogue default is the Sikarugir-Engines
-`sikarugir-cx-24.0.7` manifest entry. Confirm the manifest identity,
-`result.json:wine`, `result.json:wsi.layer_acquisition`, and the staged-artifact
-hashes. Keep the desktop unlocked and use the same Wine root for both sides of
+The catalogue default is `hadron-0.4.1` with an ARM64 Wine host,
+FEX and the x86 helper. The launcher passes `-nojit` once on the auto,
+menu and direct paths. This records the process argument only. Confirm the
+manifest identity, `result.json:wine`, `result.json:wsi.layer_acquisition`,
+and the staged-artifact hashes. Keep the desktop unlocked and use the same Wine root for both sides of
 an A/B comparison. Follow [`test_wild.rules.md`](test_wild.rules.md) for the
 runtime probe and the small bridge sanity test.
 
@@ -58,8 +59,9 @@ and saves the requested configuration in `sfiv-requested.ini`. This is an
 inherent benchmark setting, not a resolution override. Check `present_src`,
 `present_dst` and the game overlay for the actual size. Wine can expose a
 different set of display modes across builds. The catalogue defaults to
-Wine's MSYNC backend with `WINEMSYNC=1` and `WINEESYNC=0`; explicit caller
-values take precedence. Verify `msync: up and running.` in the log.
+a request for MSYNC with `WINEMSYNC=1` and `WINEESYNC=0`. Explicit caller
+values take precedence. Check for `msync: up and running.` in the log.
+When the message is absent, report activation as unconfirmed.
 
 Use the `perf` profile for FPS:
 

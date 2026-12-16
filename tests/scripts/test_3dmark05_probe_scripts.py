@@ -676,14 +676,141 @@ esac
         self.assertIn("DXMT9_3DMARK05_DIRECT=1", env_line)
         self.assertIn(
             "DXMT9_3DMARK05_PREFIX="
-            f"{REPO_ROOT}/experiments/prefixs/app-d3d9-3dmark05",
+            f"{REPO_ROOT}/experiments/prefixs/hadron-0.4.1/app-d3d9-3dmark05",
             env_line,
         )
         self.assertIn(
             "DXMT9_3DMARK05_WINESERVER="
-            f"{REPO_ROOT}/experiments/wine/sikarugir-cx-24.0.7/bin/wineserver",
+            f"{REPO_ROOT}/experiments/wine/hadron-0.4.1/dist/bin/wineserver",
             env_line,
         )
+        self.assertIn(
+            "DXMT9_3DMARK05_WINE_BIN="
+            f"{REPO_ROOT}/experiments/wine/hadron-0.4.1/dist/bin/wine",
+            env_line,
+        )
+
+    def test_wrapper_respects_explicit_wine_id_and_avoids_cli_id_with_custom_root(self) -> None:
+        result = self.run_script(
+            RUN_WRAPPER,
+            "--suffix",
+            "explicit-runtime",
+            "--no-gputrace",
+            "--dry-run",
+            env={"DXMT9_EXPERIMENT_WINE_ID": "sikarugir-cx-24.0.7"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env_line = next(line for line in result.stdout.splitlines() if line.startswith("env:"))
+        self.assertIn("DXMT9_3DMARK05_PREFIX=" f"{REPO_ROOT}/experiments/prefixs/app-d3d9-3dmark05", env_line)
+        self.assertIn("DXMT9_3DMARK05_WINE_ROOT=" f"{REPO_ROOT}/experiments/wine/sikarugir-cx-24.0.7", env_line)
+        self.assertNotIn("--wine-id", result.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_root = Path(tmp) / "custom-wine"
+            (custom_root / "lib/wine/x86_64-unix").mkdir(parents=True)
+            custom_prefix = Path(tmp) / "custom-prefix"
+            custom_result = self.run_script(
+                RUN_WRAPPER,
+                "--suffix",
+                "custom-runtime",
+                "--no-gputrace",
+                "--dry-run",
+                env={
+                    "DXMT9_3DMARK05_WINE_ROOT": str(custom_root),
+                    "DXMT9_3DMARK05_PREFIX": str(custom_prefix),
+                },
+            )
+            self.assertEqual(custom_result.returncode, 0, custom_result.stderr)
+            custom_env = next(line for line in custom_result.stdout.splitlines() if line.startswith("env:"))
+            self.assertIn(f"DXMT9_3DMARK05_WINE_ROOT={custom_root}", custom_env)
+            self.assertIn(f"DXMT9_3DMARK05_PREFIX={custom_prefix}", custom_env)
+            self.assertIn(f"{custom_root}/bin/wine", custom_env)
+            self.assertNotIn("--wine-id", custom_result.stdout)
+            self.assertIn(f"--prefix {custom_prefix}", custom_result.stdout)
+
+    def test_wrapper_matches_registered_custom_root_without_unrelated_cli_id(self) -> None:
+        manifest_root = f"{REPO_ROOT}/experiments/wine/sikarugir-cx-24.0.7"
+        result = self.run_script(
+            RUN_WRAPPER,
+            "--suffix",
+            "manifest-root-match",
+            "--no-gputrace",
+            "--dry-run",
+            env={"DXMT9_3DMARK05_WINE_ROOT": manifest_root},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env_line = next(line for line in result.stdout.splitlines() if line.startswith("env:"))
+        self.assertIn("DXMT9_EXPERIMENT_WINE_ID=sikarugir-cx-24.0.7", env_line)
+        self.assertIn("DXMT9_3DMARK05_PREFIX=" f"{REPO_ROOT}/experiments/prefixs/app-d3d9-3dmark05", env_line)
+        self.assertNotIn("--wine-id", result.stdout)
+
+    def test_wrapper_rejects_unregistered_custom_root_for_live_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_root = Path(tmp) / "unregistered-wine"
+            custom_root.mkdir()
+            result = self.run_script(
+                RUN_WRAPPER,
+                "--suffix",
+                "unregistered-live-runtime",
+                "--no-gputrace",
+                env={"DXMT9_3DMARK05_WINE_ROOT": str(custom_root)},
+            )
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("custom Wine root is not the selected manifest runtime", result.stderr)
+
+    def test_wrapper_build_root_uses_arm64_unix_and_x86_guest_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build_root = Path(tmp)
+            for relative in (
+                "build-win32-x86-builtin/src/win32",
+                "build-win32-x86-builtin/src/winemetal",
+                "build-arm64-builtin/src",
+            ):
+                (build_root / relative).mkdir(parents=True)
+            result = self.run_script(
+                RUN_WRAPPER,
+                "--suffix",
+                "arm64-build-root",
+                "--build-root",
+                str(build_root),
+                "--no-gputrace",
+                "--dry-run",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            command_line = next(line for line in result.stdout.splitlines() if line.startswith("cmd:"))
+            self.assertIn(f"--unix-build-dir {build_root}/build-arm64-builtin/src", command_line)
+            self.assertIn(f"--wow64-pe-build-dir {build_root}/build-win32-x86-builtin/src/win32", command_line)
+            self.assertNotIn("--pe-build-dir", command_line)
+            self.assertNotIn("build-x86_64-builtin", command_line)
+
+    def test_wrapper_build_root_uses_x86_64_unix_for_sikarugir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build_root = Path(tmp)
+            for relative in (
+                "build-win32-x64-builtin/src/win32",
+                "build-win32-x64-builtin/src/winemetal",
+                "build-win32-x86-builtin/src/win32",
+                "build-win32-x86-builtin/src/winemetal",
+                "build-x86_64-builtin/src",
+            ):
+                (build_root / relative).mkdir(parents=True)
+            result = self.run_script(
+                RUN_WRAPPER,
+                "--suffix",
+                "sikarugir-build-root",
+                "--build-root",
+                str(build_root),
+                "--no-gputrace",
+                "--dry-run",
+                env={"DXMT9_EXPERIMENT_WINE_ID": "sikarugir-cx-24.0.7"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            command_line = next(line for line in result.stdout.splitlines() if line.startswith("cmd:"))
+            self.assertIn(f"--unix-build-dir {build_root}/build-x86_64-builtin/src", command_line)
+            self.assertIn(f"--pe-build-dir {build_root}/build-win32-x64-builtin/src/win32", command_line)
 
     def test_wrapper_runs_wineserver_cleanup_after_watchdog(self) -> None:
         text = RUN_WRAPPER.read_text(encoding="utf-8")
