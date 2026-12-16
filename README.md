@@ -37,12 +37,6 @@ points, stated plainly:
 - **Direct AIR shader backend.** Translates D3D9 SM1–3 bytecode and
   fixed-function pipelines through an SSA IR optimizer directly into
   Apple Silicon AIR bitcode (with an MSL fallback path).
-- **Formally verified concurrency and pass lowering.** The
-  concurrency-sensitive and stateful subsystems — command queue, UMA
-  resource lifetime, encoder lifecycle, present pacing, bridge wire
-  protocol, Metal 4 allocator sync, TBDR subpass fusion, pass elision
-  rules, and query submission — have [bounded TLA+ models](specs/verification/spec.md),
-  paired with Ephyra differential fuzzing and Metal 4 GPU oracle tests.
 - **Data-oriented hot paths and dual deployment.** Flat POD records,
   dense slot tables, and sequence-ID resource retirement avoid per-draw
   heap allocation. Ships for both app-local and Wine-builtin deployment
