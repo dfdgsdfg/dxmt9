@@ -47,8 +47,8 @@ points, stated plainly:
 - **Data-oriented hot paths and dual deployment.** Flat POD records,
   dense slot tables, and sequence-ID resource retirement avoid per-draw
   heap allocation. Ships for both app-local and Wine-builtin deployment
-  across native ARM64 Wine (Hadron / Wine 11 ARM64/ARM64EC) and x86_64
-  Wine (Rosetta 2 / Sikarugir).
+  across native ARM64 Wine (Hadron / ARM64 Wine) and x86_64 Wine
+  (Rosetta 2 / Sikarugir).
 
 ## Performance
 
@@ -119,10 +119,10 @@ compatibility constraint today:
 
 | Wine runtime | Works? | Notes |
 | --- | --- | --- |
-| [Hadron](https://github.com/Broyojo/hadron) 0.4.1 | Yes | Native ARM64 Wine. Tested with 32-bit games through the Wine builtin lane |
-| [Sikarugir](https://github.com/Sikarugir-App) engines CX 24.0.7 and 10.0 | Yes | x86_64 Wine under Rosetta 2. CX 24.0.7 needs the Wine builtin lane |
+| [Hadron](https://github.com/Broyojo/hadron) | Yes | Native ARM64 Wine (WoW64 / FEX / ARM64EC) |
+| [Sikarugir](https://github.com/Sikarugir-App) engines | Yes | x86_64 Wine under Rosetta 2 (older Wine 9 engines need the Wine builtin lane) |
 | Self-built Wine with the macdrv symbol-export patch | Yes | Reproducible-from-source path; see `specs/winemetal/requirements.md` §4 |
-| Heroic / Gcenx Wine builds (`Wine-11.x`, `-DXMT` variants) | No | `winemac.so` is stripped; dxmt9 cannot attach a layer |
+| Heroic / Gcenx Wine builds | No | `winemac.so` is stripped; dxmt9 cannot attach a layer |
 | CrossOver (the commercial product) | No | Wrapper/runtime layout blocks unixlib staging |
 
 The **app-local** lane also requires a Wine build that supports
@@ -134,8 +134,8 @@ The **app-local** lane also requires a Wine build that supports
 Download the archive matching your Wine host architecture from
 [Releases](https://github.com/dfdgsdfg/dxmt9/releases):
 
-- `dxmt9-<version>-arm64-wine.tar.gz` — Native ARM64 Wine (Hadron 0.4.1+, Wine 11.x ARM64 / ARM64EC / WoW64 FEX)
-- `dxmt9-<version>-x86_64-wine.tar.gz` — x86_64 Wine under Rosetta 2 (Sikarugir 10.0, CX 24.0.7)
+- `dxmt9-<version>-arm64-wine.tar.gz` — Native ARM64 Wine (Hadron, ARM64 / ARM64EC Wine)
+- `dxmt9-<version>-x86_64-wine.tar.gz` — x86_64 Wine under Rosetta 2 (Sikarugir, self-built x86_64 Wine)
 - `dxmt9-app-local-<version>.tar.gz` — All-in-one universal bundle (both unix providers + universal Mach-O + all PE architectures)
 
 Extract the archive and run the bundled installer:
