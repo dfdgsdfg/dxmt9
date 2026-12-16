@@ -151,10 +151,11 @@ it and the useful benchmark interval, output, and counters are complete.
 
 ## `.3dr` result files
 
-`DXMT9_3DMARK05_RESULT_FILE` and `DXMT9_3DMARK06_RESULT_FILE` append a final
-result filename argument after the selected test switches. The benchmark writes
-that file relative to `DXMT9_EXPERIMENT_WORKDIR`, not automatically into the
-catalogue output directory. A result filename alone is therefore not evidence
+`DXMT9_3DMARK05_RESULT_FILE` and `DXMT9_3DMARK06_RESULT_FILE` normally add a
+final filename argument after the test switches. Relative filenames resolve
+under `DXMT9_EXPERIMENT_WORKDIR`. For 06 autorun with `C:\<basename>.3dr`,
+only the Save As dialog receives the path. Advanced Edition interprets
+backslashes in its command line as escape sequences. A result filename alone is therefore not evidence
 that a file was produced.
 
 When the result variable is unset, the catalogue runner injects a run-unique

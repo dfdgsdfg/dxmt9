@@ -94,8 +94,10 @@ app installations, prefixes, registrations and helper without starting Wine.
 It also reports runtime files the runner will refresh when staging.
 Only `--run` starts the games. Leave the desktop unlocked and the SFIV title
 in the foreground. Each scene runs once through `run_experiment.py`, with
-60 seconds between processes and no automatic retry. To reuse a temperature
-probe, add `--sensors /path/to/helper`. The executable must print JSON with
+60 seconds between processes and no automatic retry. After an interrupted
+pass, use a fresh tag with `--start-at 06-gt1` or the first remaining scene
+to avoid repeating completed measurements. To reuse a temperature probe,
+add `--sensors /path/to/helper`. The executable must print JSON with
 `thermal_state` and readings in Celsius keyed by sensor names containing
 `Sensor`. With `--check` the helper reads the sensors once. With `--run` the
 suite waits up to 15 minutes before each launch for a nominal thermal state

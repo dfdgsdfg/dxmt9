@@ -168,7 +168,7 @@ def check_app(app: runner.ExperimentApp, wine: WineEntry) -> dict:
             "sha256": checked_binary(app.binary_path, "x86")}
 
 
-def preflight(tag: str) -> dict:
+def preflight(tag: str, scenes: tuple[Scene, ...] = SCENES) -> dict:
     wine, _ = resolve_wine_id(
         entries=load_manifest(runner.DEFAULT_MANIFEST_PATH), cli_arg=HADRON_ENGINE_ID,
         env_var=None, catalogue_value=None, app_name="D3D9 benchmarks",
@@ -204,8 +204,8 @@ def preflight(tag: str) -> dict:
         if not target.is_file() or sha256_file(target) != hashes[rel]:
             pending.append(rel)
     apps = {a.name: a for a in runner.load_catalogue(runner.CATALOGUE_PATH)}
-    profiles = {name: check_app(apps[name], wine) for name in (MARK05, MARK06, SFIV, COP)}
-    for scene in SCENES:
+    profiles = {name: check_app(apps[name], wine) for name in dict.fromkeys(s.app for s in scenes)}
+    for scene in scenes:
         plan = scene.plan(tag)
         targets = [Path(plan["output"])]
         if scene.app in (MARK05, MARK06):
@@ -322,7 +322,7 @@ def launch_environment(overrides: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith(excluded)} | overrides
 
 
-def run_suite(tag: str, ready: dict, sensors: Path | None) -> int:
+def run_suite(tag: str, ready: dict, sensors: Path | None, scenes: tuple[Scene, ...] = SCENES) -> int:
     root = runner.DEFAULT_OUTPUT_ROOT
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".d3d9-benchmarks.lock").open("a") as lock:
@@ -331,7 +331,7 @@ def run_suite(tag: str, ready: dict, sensors: Path | None) -> int:
         out.mkdir()
         (out / "inputs.json").write_text(json.dumps(ready, indent=2) + "\n")
         failed = []
-        for index, scene in enumerate(SCENES):
+        for index, scene in enumerate(scenes):
             plan = scene.plan(tag)
             path = Path(plan["output"])
             if index:
@@ -341,7 +341,7 @@ def run_suite(tag: str, ready: dict, sensors: Path | None) -> int:
             session = subprocess.check_output(["ioreg", "-n", "Root", "-d1"])
             require(b'"CGSSessionScreenIsLocked"=Yes' not in session, "macOS desktop locked")
             require(not path.exists() and not path.is_symlink(), f"refusing to overwrite {path}")
-            print(f"[{index + 1}/{len(SCENES)}] {scene.name} {scene.resolution}", flush=True)
+            print(f"[{index + 1}/{len(scenes)}] {scene.name} {scene.resolution}", flush=True)
             record = out / f"{scene.name}.json"
             plan["started"] = datetime.now().astimezone().isoformat()
             record.write_text(json.dumps(plan, indent=2) + "\n")
@@ -390,15 +390,19 @@ def main() -> int:
     mode.add_argument("--check", action="store_true", help="verify local inputs without launching Wine")
     mode.add_argument("--run", action="store_true", help="check inputs and run each scene once")
     parser.add_argument("--tag", default=datetime.now().strftime("hadron-%Y%m%d-%H%M%S"))
+    names = [s.name for s in SCENES]
+    parser.add_argument("--start-at", choices=names, default=names[0],
+                        help="start a fresh tag at this scene, omitting earlier scenes")
     parser.add_argument("--sensors", type=Path, help="optional temperature JSON helper, wait for <=50 C")
     args = parser.parse_args()
+    scenes = SCENES[names.index(args.start_at):]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.tag):
         parser.error("use a short alphanumeric tag with optional periods, dashes and underscores")
     if not args.run and not args.check:
-        print(json.dumps([scene.plan(args.tag) for scene in SCENES], indent=2))
+        print(json.dumps([scene.plan(args.tag) for scene in scenes], indent=2))
         return 0
     try:
-        ready = preflight(args.tag)
+        ready = preflight(args.tag, scenes)
         if args.sensors:
             args.sensors = args.sensors.expanduser().resolve()
             require(args.sensors.is_file() and os.access(args.sensors, os.X_OK),
@@ -409,7 +413,7 @@ def main() -> int:
         if args.check:
             print(json.dumps(ready, indent=2))
             return 0
-        return run_suite(args.tag, ready, args.sensors)
+        return run_suite(args.tag, ready, args.sensors, scenes)
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError,
             configparser.Error) as exc:
         print(f"benchmark preflight or launch failed: {exc}", file=sys.stderr)
