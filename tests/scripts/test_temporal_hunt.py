@@ -18,6 +18,7 @@ import cop_workloads as cop
 import hunt_temporal as hunt
 import query_monitor as query
 import query_profile as profile
+import queued_pass_cost as queued
 import workload_provenance as provenance
 
 NATIVE = sys.argv[1:2] == ["--native"]
@@ -30,6 +31,89 @@ if NATIVE:
 
 def reference(actions, grouped=True, control=0):
     return list(query.reference(actions, grouped))
+
+
+class QueuedPassTests(unittest.TestCase):
+    def test_cut_and_attachment_identity(self):
+        self.assertEqual(queued.encode("pass", ["Draw+cut", "Back"]), "DB 1\n")
+        self.assertEqual(queued.encode("pass", ["Back", "Draw", "Offscreen", "Draw+cut", "Back"]),
+                         "BDODB 8\n")
+        self.assertEqual(queued.encode("3dmark06", ["SwitchDS", "ColorDepth+cut", "Color"]),
+                         "SZC 2\n")
+        for trace in ([], ["Draw"] * 9, ["Draw+cut+cut"], ["Color"]):
+            with self.assertRaises(ValueError):
+                queued.encode("pass", trace)
+
+    def test_count_limits_and_carry_parity(self):
+        trace = ["Draw+cut", "Back"]
+        values = ["2 2 1 1"] * len(queued.LANES)
+        for lane in ("closed", "queued", "late"):
+            values[queued.LANES.index(lane)] = "3 3 2 2"
+        row = queued.decode(" ".join(values), 14, trace)
+        self.assertEqual(row["queued"]["depth_stores"], 2)
+        for value in ("3 3 2 2", "2 2 3 2", "2 2 -1 1", "2 2"):
+            values[queued.LANES.index("carry")] = value
+            with self.assertRaisesRegex(ValueError, "case 14"):
+                queued.decode(" ".join(values), 14, trace)
+
+    def test_store_budget_separates_forced_and_unseen_clear(self):
+        trace = ["Draw+cut", "Back+cut"]
+        values = dict.fromkeys(queued.LANES, "2 2 1 1")
+        values.update(closed="3 3 3 3", queued="3 3 2 2", late="3 3 2 2")
+        queued.decode(" ".join(values.values()), 0, trace)
+        # All counts are plausible. Only a per-aspect model catches the
+        # old missed discard on a scheduled close before a known full clear.
+        values["middle"] = "2 2 2 2"
+        with self.assertRaisesRegex(ValueError, "middle depth_stores.*case 0"):
+            queued.decode(" ".join(values.values()), 0, trace)
+        values["middle"] = "2 2 1 1"
+        values["closed"] = "3 3 1 2"
+        with self.assertRaisesRegex(ValueError, "closed depth_stores"):
+            queued.decode(" ".join(values.values()), 0, trace)
+
+    def test_budget_tracks_attachment_identity_and_untouched_aspects(self):
+        for trace, expected in [
+            (["Offscreen"], "2 2 1 1"),
+            (["SwitchDS", "ColorDepth"], "3 2 2 3"),
+            (["Offscreen", "Back", "Offscreen"], "4 3 1 1"),
+            (["Rect", "Back"], "3 3 2 2"),
+            (["Draw", "ColorDepth", "Color"], "3 1 2 3"),
+        ]:
+            line = (expected + " ") * len(queued.LANES)
+            queued.decode(line, 21, trace)
+            # A common regression in all lanes also defeats a pairwise check.
+            with self.assertRaisesRegex(ValueError, "whole .*case 21"):
+                queued.decode("2 1 1 1 " * len(queued.LANES), 21, trace)
+
+    def test_replay_binds_every_input(self):
+        report = dict(target="pass", inputs=[dict(trace=["Draw+cut", "Back"])])
+        line = " ".join("3 3 2 2" if lane in ("closed", "queued", "late") else "2 2 1 1"
+                        for lane in queued.LANES)
+        with patch.object(queued.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 0, line, "")):
+            queued.record(Path(__file__), report)
+            queued.replay(Path(__file__), report)
+            for key in ("queued_cost", "queued_encoder_sha256"):
+                partial = report.copy()
+                del partial[key]
+                with self.assertRaisesRegex(ValueError, "incomplete queued encoder"):
+                    queued.replay(Path(__file__), partial)
+            report["inputs"][0]["trace"] = ["Draw+cut", "Back", "Draw"]
+            with self.assertRaisesRegex(ValueError, "replay mismatch"):
+                queued.replay(Path(__file__), report)
+
+    def test_incomplete_capture_never_reports_pass(self):
+        report = dict(status="passed", target="pass", inputs=[dict(trace=["Draw"])])
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(FileNotFoundError):
+                queued.record(Path(folder) / "missing", report)
+        self.assertEqual(report["status"], "incomplete")
+        report["status"] = "passed"
+        with patch.object(queued.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 2, "", "failed load")):
+            with self.assertRaisesRegex(ValueError, "case 0.*failed load"):
+                queued.record(Path(__file__), report)
+        self.assertEqual(report["status"], "incomplete")
 
 
 class MonitorTests(unittest.TestCase):

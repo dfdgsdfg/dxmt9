@@ -125,6 +125,10 @@ graduated_to = ["tests/native/regression.cpp"]
         self.assertTrue(any("unregistered [ephyra-provenance]" in e
                             for e in self.audit(self.text.replace('graduated_to = ["tests/native/regression.cpp"]', 'graduated_to = []'))))
 
+    def test_unregistered_metal_regression(self):
+        self.dest.with_suffix(".mm").write_text(self.dest.read_text())
+        self.assertTrue(any("unregistered [ephyra-provenance]" in e for e in self.audit()))
+
     def test_empty_registry(self):
         (self.base / "seeds/min.bin").unlink()
         self.dest.unlink()

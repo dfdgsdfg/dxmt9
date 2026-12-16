@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <optional>
 #include <thread>
 
 namespace {
@@ -119,8 +120,8 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
       OK(device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, vertices, sizeof(Vertex)));
     }
   };
-  auto pixels = [&](IDirect3DSurface9* src, IDirect3DSurface9* dst, unsigned extent,
-                    DWORD expected) {
+  auto pixels = [&](IDirect3DSurface9* src, IDirect3DSurface9* dst, unsigned extent, DWORD expected,
+                    std::optional<DWORD> right = std::nullopt) {
     OK(device->GetRenderTargetData(src, dst));
     D3DLOCKED_RECT locked{};
     const HRESULT hr = dst->LockRect(&locked, nullptr, D3DLOCK_READONLY);
@@ -133,7 +134,7 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
         DWORD value;
         std::memcpy(&value, static_cast<const char*>(locked.pBits) + y * locked.Pitch + x * 4,
                     sizeof(value));
-        mismatches += value != expected;
+        mismatches += value != (x < extent / 2 ? expected : right.value_or(expected));
         hash = (hash ^ value) * 16777619u;
       }
     std::printf("PIXELS:extent=%u expected=%08lx mismatches=%u hash=%08x\n", extent,
@@ -142,12 +143,61 @@ void occlusion_query_draw_pixels(IDirect3DDevice9* device, bool edge) {
     OK(dst->UnlockRect());
   };
 
+  const auto mode = query_fixture::probe();
+  const bool probe = mode != query_fixture::Probe::Off;
+  if (probe) {
+    // The first BEGIN on a fresh device can require a visibility buffer
+    // and a new encoder. A later full clear must preserve this earlier
+    // depth reload. Use a separate object to leave both training histories cold.
+    Com<IDirect3DQuery9> first;
+    OK(device->CreateQuery(D3DQUERYTYPE_OCCLUSION, &first.ptr));
+    if (!first.ptr) return;
+    const RECT left{0, 0, 8, 16};
+    OK(device->BeginScene());
+    OK(device->SetScissorRect(&left));
+    OK(device->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE));
+    draw(0.25f, 0xffff0000u);
+    OK(first->Issue(D3DISSUE_BEGIN));
+    OK(device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE));
+    draw(0.5f, 0xff0000ffu);
+    OK(first->Issue(D3DISSUE_END));
+    OK(device->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1, 0));
+    draw(1.0f, 0xffffffffu);
+    OK(device->EndScene());
+    DWORD samples = 0;
+    unsigned pending = 0;
+    if (!read_visibility(first.ptr, false, samples, pending)) return;
+    std::printf("OCCLUSION_FIRST_BEGIN:samples=%lu expected=128\n", samples);
+    CHECK(samples == 128);
+    pixels(target.ptr, readback.ptr, 16, 0xffff0000u, 0xff0000ffu);
+
+    // The same query spans three physical passes. Credit the full first
+    // draw and the left half of the second even though the last is hidden.
+    Com<IDirect3DQuery9> spanning;
+    OK(device->CreateQuery(D3DQUERYTYPE_OCCLUSION, &spanning.ptr));
+    if (!spanning.ptr) return;
+    OK(device->BeginScene());
+    OK(spanning->Issue(D3DISSUE_BEGIN));
+    draw(0.50f, 0xff0000ffu);
+    OK(device->SetRenderState(D3DRS_SRGBWRITEENABLE, TRUE));
+    OK(device->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE));
+    draw(0.25f, 0xff00ff00u);
+    OK(device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE));
+    OK(device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE));
+    draw(0.75f, 0xffffffffu);
+    OK(spanning->Issue(D3DISSUE_END));
+    OK(device->EndScene());
+    if (!read_visibility(spanning.ptr, false, samples, pending)) return;
+    std::printf("OCCLUSION_MULTIPASS:samples=%lu expected=384\n", samples);
+    CHECK(samples == 384);
+    pixels(target.ptr, readback.ptr, 16, 0xff00ff00u, 0xff0000ffu);
+    OK(device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff000000u, 1, 0));
+  }
+
   // A predecessor outside BEGIN must retain depth/color across the query cut.
   OK(device->BeginScene());
   draw(0.5f, 0xff00ff00u);
   OK(device->EndScene());
-  const auto mode = query_fixture::probe();
-  const bool probe = mode != query_fixture::Probe::Off;
   const char* maxRecords = std::getenv("DXMT9_PE_CHUNK_MAX_RECORDS");
   const bool capacityPost = probe && maxRecords && std::strcmp(maxRecords, "16") == 0;
   Com<IDirect3DQuery9> other;

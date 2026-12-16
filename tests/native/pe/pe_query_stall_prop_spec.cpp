@@ -154,6 +154,51 @@ void flushCoverage() {
   }
 }
 
+struct KeyedOcclusionHistory {
+  PeQueryStallTracker tracker{Policy::OcclusionRecent};
+  std::uint32_t objectGeneration = 0u;
+  std::uint64_t endGeneration = 0u;
+  std::uint32_t epoch = 0u;
+  bool initialized = false;
+
+  bool end(std::uint32_t nextObjectGeneration, std::uint32_t deviceEpoch) {
+    const bool changed =
+        !initialized || objectGeneration != nextObjectGeneration || epoch != deviceEpoch;
+    if (changed) tracker = PeQueryStallTracker(Policy::OcclusionRecent);
+    objectGeneration = nextObjectGeneration;
+    epoch = deviceEpoch;
+    initialized = true;
+    ++endGeneration;
+    return tracker.onEnd(changed);
+  }
+
+  void pending(std::uint32_t nextObjectGeneration, std::uint32_t deviceEpoch,
+               std::uint64_t polledEndGeneration, bool flush) {
+    if (initialized && objectGeneration == nextObjectGeneration && epoch == deviceEpoch &&
+        endGeneration == polledEndGeneration)
+      tracker.notePending(flush, true);
+  }
+};
+
+void keyedAndOverlappingHistories() {
+  KeyedOcclusionHistory a, b;
+  check(!a.end(1u, 7u) && !b.end(1u, 7u), "objects train independently", 0u, 0u);
+  a.pending(1u, 7u, a.endGeneration, true);
+  check(a.end(1u, 7u), "same object sees prior stall", 0u, 1u);
+  a.pending(1u, 7u, a.endGeneration - 1u, true);  // stale poll for the prior END
+  check(a.end(1u, 7u), "same-object END reissue retains two-END history", 0u, 2u);
+  check(!b.end(1u, 7u), "other object has no borrowed stall", 0u, 2u);
+
+  // Repeated ENDs remain distinct observations. A new object generation,
+  // unlike a same-object END reissue, starts with an empty stall history.
+  check(!a.end(2u, 7u), "new object generation resets history", 0u, 3u);
+  a.pending(1u, 7u, a.endGeneration, true);
+  check(!a.end(2u, 7u), "stale generation poll is ignored", 0u, 4u);
+  a.pending(2u, 7u, a.endGeneration, true);
+  check(a.end(2u, 7u), "current generation stall qualifies next END", 0u, 5u);
+  check(!a.end(2u, 8u), "new device epoch resets query history", 0u, 6u);
+}
+
 void randomizedHistories() {
   for (const unsigned seed : {1u, 0x8979u, 0x50a17u, 0x5eed2233u}) {
     std::mt19937 rng(seed);
@@ -195,6 +240,7 @@ int main() {
   quietRecovery();
   groupedWriters();
   flushCoverage();
+  keyedAndOverlappingHistories();
   randomizedHistories();
   std::puts(
       "PeQuerySubmissionHints: 2304 active histories, 531441 writer traces, "

@@ -156,7 +156,13 @@ inline PassReorderPlan planShadowPassHoist(
   for (std::uint32_t i = 0u; i < n; ++i) {
     plan.order[i] = static_cast<std::uint16_t>(i);
   }
-  if (n < 2u) return plan;
+  // Only a later shadow pass can move. Preserve the identity plan without
+  // building resource footprints for color-only islands or a leading shadow.
+  std::uint32_t firstCandidate = 1u;
+  while (firstCandidate < n && !isShadowOrDepthOnlyPass(events[firstCandidate])) {
+    ++firstCandidate;
+  }
+  if (firstCandidate >= n) return plan;
 
   std::array<PassResourceFootprint, PassReorderPlan::kMaxEvents> footprints{};
   for (std::uint32_t i = 0u; i < n; ++i) {
@@ -171,7 +177,7 @@ inline PassReorderPlan planShadowPassHoist(
     return a.rtHandles == b.rtHandles && a.dsHandle == b.dsHandle;
   };
 
-  for (std::uint32_t pos = 1u; pos < n; ++pos) {
+  for (std::uint32_t pos = firstCandidate; pos < n; ++pos) {
     const std::uint16_t origIdx = plan.order[pos];
     const auto& ev = events[origIdx];
     if (!isShadowOrDepthOnlyPass(ev)) continue;

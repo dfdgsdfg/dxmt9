@@ -137,7 +137,7 @@ public:
   bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                const PendingClearState* pendingClear,
                                ActivePassWriteTextures& writesOut, const PassDagHints& hints,
-                               bool& outStencilAttached, bool* outDepthAttached = nullptr) override;
+                               OpenedPassAttachments& attached) override;
   void closeRenderPass() override;
   void closeRenderPassWithDiscard(std::uint8_t discardAspects, std::uint8_t colorDiscardMask,
                                   perf::EncoderSplitReason reason) override;
@@ -246,10 +246,9 @@ private:
   // T11 owns allocation, initializer waits, submission, and failure drain.
   bool ensureActiveCommandBuffer();
   bool ensureCbVisibilityBuffer();
-  bool openRenderPassImpl(const std::array<core::Handle, 4>& rts, core::Handle ds,
-                          const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
-                          const PassDagHints& hints, bool& outStencilAttached,
-                          bool* outDepthAttached = nullptr);
+  struct PassVisibility;
+  bool preparePassVisibility(bool mayStartQuery, PassVisibility& visibility);
+  void activatePassVisibility(PassVisibility&& visibility) noexcept;
 
   struct CachedShaderUsage {
     core::ShaderConstantUsageBounds constants{};

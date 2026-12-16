@@ -5,7 +5,7 @@ title: "Baselines — the reference captures every other experiment compares aga
 type: domain-index
 status: current
 updated: 2026-12-16
-source: docs/performance/baselines/baselines-command-stream-gt1-sfiv-20261216.md, docs/performance/baselines/baselines-cop-command-stream-20261216.md, docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
+source: docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-command-stream-gt1-sfiv-20261216.md, docs/performance/baselines/baselines-cop-command-stream-20261216.md, docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
 related: docs/performance/baselines/overview.md; docs/performance/baselines/log.md
 ---
 
@@ -26,9 +26,13 @@ WineD3D SFIV references record `43.80` FPS at 1280x720 and `63.34` FPS at
 
 ## Reference Leaf Documents
 
-The first three leaves preserve measurements from builds with retired
-command and query switches. See the [current Metal comparison](../../research/metal-direct-translation-opportunities.md)
-for the scene breakdown and current instrumentation.
+- [CoP producer waits, occlusion history and pass planning](baselines-pass-planning-20261216.md)
+  records the single Sikarugir 11 runs after command integration, the
+  queue regression and isolated planner costs.
+
+The following three studies preserve measurements from builds with
+retired command and query switches. The [Metal comparison](../../research/metal-direct-translation-opportunities.md)
+separates their scene results from follow-up diagnostics.
 
 - [Command stream coverage in GT1 and SFIV](baselines-command-stream-gt1-sfiv-20261216.md)
   records the 3DMark05 score, the SFIV measurements before a read fault

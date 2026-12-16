@@ -24,6 +24,31 @@ fn rejects_invalid_and_elides_safe_ds_clear() {
     assert_eq!(res.warm_heap_allocs, 0);
 }
 
+#[test]
+fn discard_only_after_the_last_reload() {
+    let draw = cmd(1, 1, 0, 0, 0, 1, 0, 0);
+    let clear = cmd(2, 1, 6, 0, 0, 1, 0, 0);
+    let srgb = |v| cmd(8, 0, 0, 0, 0, 0, 0, v);
+    let texture = |v| cmd(4, 0, 0, 0, 0, 0, 0, v);
+    for (initial, change, passes) in [
+        (srgb(0), srgb(1), 3),
+        (srgb(1), srgb(0), 3),
+        (srgb(1), srgb(1), 2),
+        (texture(0), texture(1), 3),
+        (texture(1), texture(1), 3),
+        (texture(1), texture(0), 2),
+        (texture(0), texture(2), 2),
+        (texture(0), texture(3), 3),
+    ] {
+        let seq = [initial, draw, change, draw, clear, texture(0), draw];
+        let res = pass_store_elision_sequence(&seq);
+        assert_eq!(res.error, 0, "{seq:?}: {res:?}");
+        assert_eq!(res.passes, passes);
+        assert_eq!((res.eager_depth_discards, res.eager_stencil_discards), (1, 1));
+        assert_eq!(res.warm_heap_allocs, 0);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
@@ -49,7 +74,7 @@ fn main() {
             let ops = 6 + (next_seed(&mut rng) % 10) as usize;
             for _ in 0..ops {
                 let r = next_seed(&mut rng);
-                match (r % 8) as u32 {
+                match (r % 9) as u32 {
                     0 | 1 => seq.push(cmd(1, ds, 0, 0, 0, 1, (r & 0xff) as u32, 0)),
                     2 => {
                         let asp = [2u32, 4u32, 6u32, 7u32][(r >> 4) as usize % 4];
@@ -60,7 +85,7 @@ fn main() {
                     }
                     3 => seq.push(cmd(3, 0, 0, 0, 0, 0, 0, 0)),
                     4 => {
-                        let alias_tex = [0u32, 3u32, 4u32, 5u32][(r >> 16) as usize % 4];
+                        let alias_tex = ((r >> 16) % 6) as u32;
                         seq.push(cmd(4, 0, 0, 0, 0, 0, 0, alias_tex));
                     }
                     5 => {
@@ -69,7 +94,8 @@ fn main() {
                         seq.push(cmd(0, next_ds, 0, 0, 0, 1, 0, next_rt));
                     }
                     6 => seq.push(cmd(5, 0, 0, 0, ((r >> 24) & 1) as u32, ((r >> 25) & 1) as u32, 0, 0)),
-                    _ => seq.push(cmd(6, 0, 0, 0, 0, 0, 0, 0)),
+                    7 => seq.push(cmd(6, 0, 0, 0, 0, 0, 0, 0)),
+                    _ => seq.push(cmd(8, 0, 0, 0, 0, 0, 0, ((r >> 28) & 1) as u32)),
                 }
             }
             let per_n = (c & 1) as u32;

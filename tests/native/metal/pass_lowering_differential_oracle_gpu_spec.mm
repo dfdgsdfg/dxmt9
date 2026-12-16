@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -911,7 +912,10 @@ std::vector<std::uint32_t> makePs3VPosMadAddConst(float addR, float addG, float 
 }
 
 // Scene 7: Live Metal 4 1:1 2-Pass Post-Process Subpass Fusion (`setColorAttachmentMap:` + `[[color(1)]]`).
-SceneOutput runScene7SubpassFusion1To1(PassLoweringMode mode) {
+enum class Scene7Query { None, Local, Inherited };
+
+SceneOutput runScene7SubpassFusion1To1(PassLoweringMode mode, Scene7Query begin = Scene7Query::None,
+                                       bool endInNextChunk = false) {
   ModeFixture f(mode);
   const auto inter = f.createRtTexture();
   D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.25f, 0.125f, 0.375f));
@@ -920,6 +924,23 @@ SceneOutput runScene7SubpassFusion1To1(PassLoweringMode mode) {
       {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
   Wire w;
+  D9CQuery* query = nullptr;
+  auto issue = [&](Wire& wire, unsigned flags) {
+    std::vector<std::byte> payload;
+    append(payload, D9CCommandChunkWireQueryIssue{wire.handle(query->wireIdentity), flags});
+    wire.record(D9C_COMMAND_RECORD_QUERY_ISSUE, payload);
+  };
+  if (begin != Scene7Query::None) {
+    query = dxmt9c_device_create_query(f.device, 9u /* OCCLUSION */, nullptr, nullptr);
+    check(query, "scene7 occlusion query");
+    if (begin == Scene7Query::Inherited) {
+      Wire start;
+      issue(start, 2u);
+      f.submit(start);
+    } else {
+      issue(w, 2u);
+    }
+  }
   // Pass 0 (Producer): clear inter RT to dark blue, draw red-green left half.
   emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
                          baseRs);
@@ -937,7 +958,27 @@ SceneOutput runScene7SubpassFusion1To1(PassLoweringMode mode) {
                          baseRs);
   emitClear(w, 1u, 0xff000000u);
 
+  if (query && !endInNextChunk) issue(w, 1u);
   f.submit(w);
+  if (query) {
+    if (endInNextChunk) {
+      Wire end;
+      issue(end, 1u);
+      f.submit(end);
+    }
+    unsigned samples = 0u;
+    const auto hr = dxmt9c_query_get_data_wait_hint(query, &samples, sizeof(samples), 1u, nullptr,
+                                                    nullptr, nullptr);
+    dxmt9c_query_release(query);
+    // Only the producer's left half and the consumer's full quad contribute.
+    check(hr == 0 && samples == (16u + kSize) * kSize, "scene7 occlusion sample total");
+    std::printf("scene7-query %s begin=%s end=%s samples=%u passes=%llu fused=%llu\n",
+                mode == PassLoweringMode::Conservative ? "conservative" : "tbdr",
+                begin == Scene7Query::Inherited ? "inherited" : "local",
+                endInNextChunk ? "next" : "local", samples,
+                static_cast<unsigned long long>(f.stats().openedPasses),
+                static_cast<unsigned long long>(f.stats().fusedSubpasses));
+  }
   return {f.readback(f.backbuffer), f.stats()};
 }
 
@@ -1553,6 +1594,7 @@ void verifyResolver() {
 }  // namespace
 
 int main() {
+  setenv("DXMT9_METAL_OCCLUSION", "1", 1);
   verifyResolver();
 
   {
@@ -1608,6 +1650,21 @@ int main() {
     const std::size_t off = (4 * kSize + 4) * 4;
     check(cons.pixels[off + 2] > 0xb0 && cons.pixels[off + 0] > 0x70,
           "scene7 output pixels reflect both producer color and consumer PS addition");
+  }
+  // Metal4VisibilityAccumulation. A local BEGIN blocks fusion. An inherited
+  // scope must count both draws while preserving the fused encoder and store saving.
+  for (const auto begin : {Scene7Query::Local, Scene7Query::Inherited}) {
+    for (bool endInNextChunk : {false, true}) {
+      const auto cons =
+          runScene7SubpassFusion1To1(PassLoweringMode::Conservative, begin, endInNextChunk);
+      const auto tbdr = runScene7SubpassFusion1To1(PassLoweringMode::Tbdr, begin, endInNextChunk);
+      checkExactParity("scene7b-query-subpass-fusion", cons, tbdr);
+      const auto expectedFusions = begin == Scene7Query::Inherited ? 1u : 0u;
+      check(cons.stats.openedPasses == 3u && tbdr.stats.openedPasses == 3u - expectedFusions &&
+                tbdr.stats.fusedSubpasses == expectedFusions &&
+                tbdr.stats.elidedSubpassStores == expectedFusions,
+            "scene7b occlusion scope and subpass fusion must coexist");
+    }
   }
   {
     const auto cons = runScene8MultiSubpassDeferredChain(PassLoweringMode::Conservative);

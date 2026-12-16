@@ -365,15 +365,19 @@ void DirectEncodeState::reset() noexcept {
 }
 
 void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rts, core::Handle ds,
-                                           const ActivePassWriteTextures& writes, bool dsHasStencil,
-                                           bool preserveMetal4Tables, bool dsHasDepth,
+                                           const ActivePassWriteTextures& writes,
+                                           const OpenedPassAttachments& attached,
+                                           bool preserveMetal4Tables,
                                            bool srgbWriteEnable) noexcept {
   DXMT9_ASSERT_OWNED_BY(ownership_);
   ++renderPassGeneration;
   passOpen = true;
-  openDsHasDepth = static_cast<bool>(ds) && dsHasDepth;
-  openDsHasStencil = static_cast<bool>(ds) && dsHasStencil;
+  openDsHasDepth = static_cast<bool>(ds) && attached.depth;
+  openDsHasStencil = static_cast<bool>(ds) && attached.stencil;
+  openDsOmittedMask = ds ? (attached.supportedDsMask & ~attached.attachedDsMask()) : 0u;
   openPassSrgbWrite = srgbWriteEnable;
+  pendingDsStoreMask = 0u;
+  pendingColorStoreMask = 0u;
   openRts = rts;
   openDs = ds;
   activeWriteTextures = writes;
@@ -395,7 +399,10 @@ void DirectEncodeState::onRenderPassClosed() noexcept {
   passOpen = false;
   openDsHasDepth = false;
   openDsHasStencil = false;
+  openDsOmittedMask = 0u;
   openPassSrgbWrite = false;
+  pendingDsStoreMask = 0u;
+  pendingColorStoreMask = 0u;
   openRts = {};
   openDs = {};
   activeWriteTextures = {};

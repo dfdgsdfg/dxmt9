@@ -36,7 +36,7 @@ Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(const Dxmt9QueryCommand* commands,
 /* One row of 13 uint32_t values per ordered action, up to 64 actions.
  * Action, Control and QueryEvent are defined in tests/native/pe/query_schedule.hpp. */
 int dxmt9_ephyra_query_schedule(const uint32_t* actions, size_t count, uint32_t grouped,
-                               uint32_t control, uint32_t* events, size_t words);
+                                uint32_t control, uint32_t* events, size_t words);
 
 #ifdef __cplusplus
 }

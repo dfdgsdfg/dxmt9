@@ -169,7 +169,7 @@ def audit(manifest: Path, root: Path) -> list[str]:
         if not directory.exists():
             continue
         for path in directory.rglob("*"):
-            if not path.is_file() or path.suffix not in {".cpp", ".c", ".hpp", ".h", ".rs", ".py", ".toml", ".shader_test"}:
+            if not path.is_file() or path.suffix not in {".cpp", ".c", ".mm", ".hpp", ".h", ".rs", ".py", ".toml", ".shader_test"}:
                 continue
             for block in block_re.findall(path.read_text(encoding="utf-8")):
                 fields = [re.search(r"(?m)^\s*(?://|#|\*)?\s*" + key + r":\s*(\S+)", block)

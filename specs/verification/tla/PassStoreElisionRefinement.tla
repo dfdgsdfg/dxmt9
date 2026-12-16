@@ -1,6 +1,6 @@
 ---- MODULE PassStoreElisionRefinement ----
 (*
- * Refinement model for dxmt9::direct_wire::predictEagerDsDiscardAspects
+ * Refinement model for dxmt9::direct_wire::predictEagerDsDiscardWithStatus
  * (src/dxmt9/metal/dxmt9_pass_store_elision.hpp).
  *
  * Models a TBDR tile depth buffer across multiple render passes and chunk
@@ -11,7 +11,8 @@
 EXTENDS Naturals, Sequences
 
 CONSTANT Mode
-ASSUME Mode \in {"Normal", "ChunkEndDiscard", "PartialClearDiscard", "Hybrid"}
+ASSUME Mode \in {"Normal", "ChunkEndDiscard", "PartialClearDiscard", "Hybrid",
+                 "IgnorePhysicalSplit"}
 
 Regions == {"Full", "Edge"}
 Vals == {0, 1, 2, 9}  (* 9 = Garbage discarded by TBDR DontCare *)
@@ -30,7 +31,8 @@ PredictDiscard(seq, idx) ==
   IF idx > Len(seq) THEN
     (Mode = "ChunkEndDiscard")
   ELSE LET op == seq[idx]
-       IN IF op = "Draw1" THEN PredictDiscard(seq, idx + 1)
+       IN IF op = "Draw1" \/ (op = "SplitDraw" /\ Mode = "IgnorePhysicalSplit")
+          THEN PredictDiscard(seq, idx + 1)
           ELSE IF op = "FullClear" THEN TRUE
           ELSE IF op = "PartialClear" THEN (Mode = "PartialClearDiscard")
           ELSE FALSE
@@ -43,8 +45,11 @@ PredictDeferUnknown(seq, idx) ==
        IN IF op = "Draw1" THEN PredictDeferUnknown(seq, idx + 1)
           ELSE FALSE
 
-TwoOpPlans == { <<a, b>> : a \in Ops, b \in Ops }
-ThreeOpPlans == { <<a, b, c>> : a \in Ops, b \in Ops, c \in Ops }
+\* An opening after a visibility fallback or an exhausted DAG can use
+\* the linear predictor. A color RAW hazard or an sRGB mode change
+\* forces a depth reload even though the DS handle has not changed.
+Plans == { <<a, b>> : a \in Ops, b \in Ops }
+         \cup { <<"Draw1", k, last>> : k \in {"Draw1", "SplitDraw"}, last \in Ops }
 
 VARIABLE s
 
@@ -88,8 +93,8 @@ StartChunk(p) ==
 StepOp ==
   /\ s.cursor <= Len(s.plan)
   /\ LET op == s.plan[s.cursor]
-     IN IF op = "Draw1" THEN
-          IF s.passOpen THEN
+     IN IF op \in {"Draw1", "SplitDraw"} THEN
+          IF s.passOpen /\ op = "Draw1" THEN
             (* Continue in open pass *)
             LET nextTile == [r \in Regions |-> 1]
                 nextRef == [r \in Regions |-> 1]
@@ -104,7 +109,11 @@ StepOp ==
             (* Open new pass on D1 and load current sutMem vs refMem *)
             LET eager == PredictDiscard(s.plan, s.cursor + 1)
                 deferUnknown == ~eager /\ PredictDeferUnknown(s.plan, s.cursor + 1)
-                badLoad == (s.sutMem # s.refMem)
+                reload == IF ~s.passOpen THEN s.sutMem
+                          ELSE IF s.activeEagerDiscard THEN [r \in Regions |-> 9]
+                          ELSE s.tile
+                expected == IF s.passOpen THEN s.refTile ELSE s.refMem
+                badLoad == (reload # expected)
                 nextTile == [r \in Regions |-> 1]
                 nextRef == [r \in Regions |-> 1]
             IN s' = [s EXCEPT
@@ -112,6 +121,8 @@ StepOp ==
                  !.passOpen = TRUE,
                  !.activeEagerDiscard = eager,
                  !.activeDeferUnknown = deferUnknown,
+                 !.sutMem = reload,
+                 !.refMem = expected,
                  !.tile = nextTile,
                  !.refTile = nextRef,
                  !.mismatch = s.mismatch \/ badLoad
@@ -200,7 +211,7 @@ EndChunk ==
         ]
 
 Next ==
-  \/ \E p \in TwoOpPlans : StartChunk(p)
+  \/ \E p \in Plans : StartChunk(p)
   \/ StepOp
   \/ MidBoundaryClose
   \/ EndChunk

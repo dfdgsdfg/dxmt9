@@ -2,6 +2,7 @@
 #include "metal/dxmt9_direct_encode_state.hpp"
 #include "metal/dxmt9_direct_metal_encoder.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
+#include "wire/d3d9_uma_const_ring.hpp"
 #include "wire/device_c_chunk_schema.hpp"
 
 #include <algorithm>
@@ -11,7 +12,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
+#include <memory>
 #include <random>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -141,6 +146,11 @@ struct ChunkBuilder {
     add(28u, drawPacket({{1u, sizeof(D9CCommandChunkWireRenderState), 2u, bytes(pair)}}));
   }
 
+  void setSrgbWrite(bool enabled) {
+    const D9CCommandChunkWireRenderState state{core::RS_SRGB_WRITE_ENABLE, enabled ? 1u : 0u};
+    add(28u, drawPacket({section(1u, state)}));
+  }
+
   void bindTex0(std::uint32_t texIdx) {
     add(28u, drawPacket({section(2u, D9CCommandChunkWireTextureBinding{0u, 1u, texIdx, 0u})}));
   }
@@ -235,15 +245,20 @@ struct RegionVal {
 static constexpr std::uint32_t kGarbage = 0xdead9999u;
 
 struct CrossChunkOracleOps final : public DirectMetalBackendOps {
-  // [0]=RT0, [1]=RT1, [2]=Depth, [3]=Stencil
-  std::array<RegionVal, 4> sutMem{};
-  std::array<RegionVal, 4> refMem{};
-  std::array<RegionVal, 4> tile{};
-  std::array<RegionVal, 4> refTile{};
+  // RT0, RT1, depth/stencil 0 and depth/stencil 1 (queued histories).
+  std::array<RegionVal, 6> sutMem{};
+  std::array<RegionVal, 6> refMem{};
+  std::array<RegionVal, 6> tile{};
+  std::array<RegionVal, 6> refTile{};
+
+  std::uint32_t closedPasses = 0u, storedColor = 0u, storedDepth = 0u, storedStencil = 0u;
+
+  static std::size_t depthIndex(core::Handle ds) noexcept { return ds.value == 9u ? 4u : 2u; }
 
   bool passOpen = false;
   bool openDsHasDepth = false;
   bool openDsHasStencil = false;
+  bool formatHasStencil = true;
   std::array<core::Handle, 4> openRts{};
   core::Handle openDs{};
   PassDagHints activeHints{};
@@ -253,6 +268,13 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
   std::uint32_t crossPresentDepthDiscards = 0u;
   std::uint32_t crossChunkColorDiscards = 0u;
   std::uint32_t crossChunkDepthDiscards = 0u;
+
+  // Selected per-test query outcomes let the cross-chunk oracle distinguish
+  // physical query fallback from an issue handled inside the current pass.
+  std::vector<InPassQueryResult> inPassQueryResults;
+  std::size_t inPassQueryCursor = 0u;
+  std::uint32_t queryFallbackIssues = 0u;
+  std::uint32_t physicalQueryIssues = 0u;
 
   static int rtIndex(core::Handle h) noexcept {
     if (h.value == 2u) return 0;
@@ -303,7 +325,7 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     for (auto h : rts) {
       if (h) f.backingPresentAspects |= 1u;
     }
-    if (ds) f.backingPresentAspects |= 6u;
+    if (ds) f.backingPresentAspects |= formatHasStencil ? 6u : 2u;
     return f;
   }
 
@@ -315,14 +337,15 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     fallback.deferDsStore = deferDsStore;
     fallback.passUsesDepth = true;
     fallback.passUsesStencil = true;
-    bool ignored = false;
+    OpenedPassAttachments ignored{};
     return openRenderPassWithHints(rts, ds, clear, writesOut, fallback, ignored);
   }
 
   bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                const PendingClearState* clear, ActivePassWriteTextures& writesOut,
-                               const PassDagHints& hints, bool& outStencilAttached,
-                               bool* outDepthAttached = nullptr) override {
+                               const PassDagHints& hints,
+                               OpenedPassAttachments& attached) override {
+    attached = {false, false, hints.colorDiscardMask, hints.deferColorStoreMask};
     require(!passOpen, "double openRenderPass");
     passOpen = true;
     openRts = rts;
@@ -330,8 +353,6 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     openDsHasDepth = false;
     openDsHasStencil = false;
     activeHints = hints;
-    outStencilAttached = false;
-    if (outDepthAttached) *outDepthAttached = false;
     writesOut = {};
     bool hasAnyRt = false;
     for (auto rt : rts) {
@@ -349,6 +370,7 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
       writesOut.owningTextures[writesOut.count++] = resolveOwningTextureId(rt);
     }
     if (ds) {
+      const auto depth = depthIndex(ds);
       const bool clrD = clear && (clear->aspects & 2u);
       const bool clrS = clear && (clear->aspects & 4u);
       const bool canOmit = hints.valid;
@@ -356,18 +378,20 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
           canOmit && !hints.passUsesDepth && !clrD && (hasAnyRt || hints.passUsesStencil || clrS);
       const bool omitS = canOmit && !hints.passUsesStencil && !clrS && (hasAnyRt || !omitD);
       openDsHasDepth = !omitD;
-      openDsHasStencil = !omitS;
-      outStencilAttached = openDsHasStencil;
-      if (outDepthAttached) *outDepthAttached = openDsHasDepth;
+      openDsHasStencil = formatHasStencil && !omitS;
+      attached.stencil = openDsHasStencil;
+      attached.depth = openDsHasDepth;
+      attached.supportedDsMask = formatHasStencil ? 6u : 2u;
       if (openDsHasDepth) {
-        tile[2] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : sutMem[2];
-        refTile[2] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : refMem[2];
-        if (!clrD) require(sutMem[2] == refMem[2], "Depth Load saw discarded memory");
+        tile[depth] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : sutMem[depth];
+        refTile[depth] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : refMem[depth];
+        if (!clrD) require(sutMem[depth] == refMem[depth], "Depth Load saw discarded memory");
       }
       if (openDsHasStencil) {
-        tile[3] = clrS ? RegionVal{clear->stencil, clear->stencil} : sutMem[3];
-        refTile[3] = clrS ? RegionVal{clear->stencil, clear->stencil} : refMem[3];
-        if (!clrS) require(sutMem[3] == refMem[3], "Stencil Load saw discarded memory");
+        tile[depth + 1u] = clrS ? RegionVal{clear->stencil, clear->stencil} : sutMem[depth + 1u];
+        refTile[depth + 1u] = clrS ? RegionVal{clear->stencil, clear->stencil} : refMem[depth + 1u];
+        if (!clrS)
+          require(sutMem[depth + 1u] == refMem[depth + 1u], "Stencil Load saw discarded memory");
       }
       if (openDsHasDepth || openDsHasStencil) {
         writesOut.owningTextures[writesOut.count++] = resolveOwningTextureId(ds);
@@ -383,6 +407,8 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
   void closeRenderPassWithDiscard(std::uint8_t discardAspects, std::uint8_t colorDiscardMask,
                                   perf::EncoderSplitReason) override {
     if (!passOpen) return;
+    ++closedPasses;
+    const auto depth = depthIndex(openDs);
     const std::uint8_t effDsDiscard = static_cast<std::uint8_t>(
         activeHints.dsDiscardMask | (activeHints.deferDsStore ? discardAspects : 0u));
     const std::uint8_t effColorDiscard = static_cast<std::uint8_t>(
@@ -392,17 +418,20 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
       const int idx = rtIndex(openRts[s]);
       if (idx < 0) continue;
       const bool discardColor = (effColorDiscard & (1u << s)) != 0u;
+      if (!discardColor) ++storedColor;
       sutMem[idx] = discardColor ? RegionVal{kGarbage, kGarbage} : tile[idx];
       refMem[idx] = refTile[idx];
     }
     if (openDs) {
       if (openDsHasDepth) {
-        sutMem[2] = (effDsDiscard & 2u) ? RegionVal{kGarbage, kGarbage} : tile[2];
-        refMem[2] = refTile[2];
+        if (!(effDsDiscard & 2u)) ++storedDepth;
+        sutMem[depth] = (effDsDiscard & 2u) ? RegionVal{kGarbage, kGarbage} : tile[depth];
+        refMem[depth] = refTile[depth];
       }
       if (openDsHasStencil) {
-        sutMem[3] = (effDsDiscard & 4u) ? RegionVal{kGarbage, kGarbage} : tile[3];
-        refMem[3] = refTile[3];
+        if (!(effDsDiscard & 4u)) ++storedStencil;
+        sutMem[depth + 1u] = (effDsDiscard & 4u) ? RegionVal{kGarbage, kGarbage} : tile[depth + 1u];
+        refMem[depth + 1u] = refTile[depth + 1u];
       }
     }
     passOpen = false;
@@ -416,6 +445,7 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
                           std::span<const D9CRect> clearRects,
                           const std::array<core::Handle, 4>& rts, core::Handle ds,
                           const D9CViewport&, const D9CRect&, bool) override {
+    const auto depth = depthIndex(ds);
     const bool partial = !clearRects.empty();
     if (clear.flags & 1u) {
       for (auto rt : rts) {
@@ -433,22 +463,23 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     }
     if (ds && (clear.flags & 2u)) {
       if (partial) {
-        require(sutMem[2] == refMem[2], "partial depth clear observed discarded mem");
-        sutMem[2].full = 0x3f800000u;
-        refMem[2].full = 0x3f800000u;
+        require(sutMem[depth] == refMem[depth], "partial depth clear observed discarded mem");
+        sutMem[depth].full = 0x3f800000u;
+        refMem[depth].full = 0x3f800000u;
       } else {
-        sutMem[2] = {0x3f800000u, 0x3f800000u};
-        refMem[2] = {0x3f800000u, 0x3f800000u};
+        sutMem[depth] = {0x3f800000u, 0x3f800000u};
+        refMem[depth] = {0x3f800000u, 0x3f800000u};
       }
     }
     if (ds && (clear.flags & 4u)) {
       if (partial) {
-        require(sutMem[3] == refMem[3], "partial stencil clear observed discarded mem");
-        sutMem[3].full = clear.stencil;
-        refMem[3].full = clear.stencil;
+        require(sutMem[depth + 1u] == refMem[depth + 1u],
+                "partial stencil clear observed discarded mem");
+        sutMem[depth + 1u].full = clear.stencil;
+        refMem[depth + 1u].full = clear.stencil;
       } else {
-        sutMem[3] = {clear.stencil, clear.stencil};
-        refMem[3] = {clear.stencil, clear.stencil};
+        sutMem[depth + 1u] = {clear.stencil, clear.stencil};
+        refMem[depth + 1u] = {clear.stencil, clear.stencil};
       }
     }
     return true;
@@ -478,6 +509,7 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
       }
     }
     if (openDs) {
+      const auto depth = depthIndex(openDs);
       const bool zEn = state.renderStates[core::RS_Z_ENABLE] != 0u;
       const bool zWrite = state.renderStates[core::RS_Z_WRITE_ENABLE] != 0u;
       const bool zUses =
@@ -487,13 +519,13 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
         require(openDsHasDepth, "Z draw without depth attachment");
       }
       if (zEn && zWrite) {
-        tile[2] = {v, tile[2].edge};
-        refTile[2] = {v, refTile[2].edge};
+        tile[depth] = {v, tile[depth].edge};
+        refTile[depth] = {v, refTile[depth].edge};
       }
-      if (state.renderStates[core::RS_STENCIL_ENABLE]) {
+      if (formatHasStencil && state.renderStates[core::RS_STENCIL_ENABLE]) {
         require(openDsHasStencil, "Stencil draw without stencil attachment");
-        tile[3] = {v, tile[3].edge};
-        refTile[3] = {v, refTile[3].edge};
+        tile[depth + 1u] = {v, tile[depth + 1u].edge};
+        refTile[depth + 1u] = {v, refTile[depth + 1u].edge};
       }
     }
     return true;
@@ -505,12 +537,18 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
   }
   bool emitQueryIssue(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
                       std::uint64_t) override {
+    ++physicalQueryIssues;
     return true;
   }
   bool supportsInPassQueries() const noexcept override { return true; }
   InPassQueryResult tryEmitInPassQueryIssue(std::span<const std::byte>,
                                             std::span<const DirectWireHandleRef>,
                                             std::uint64_t) override {
+    if (inPassQueryCursor < inPassQueryResults.size()) {
+      const auto result = inPassQueryResults[inPassQueryCursor++];
+      if (result == InPassQueryResult::NeedsPassClose) ++queryFallbackIssues;
+      return result;
+    }
     return InPassQueryResult::Handled;
   }
   bool emitReadback(std::span<const std::byte> payload,
@@ -626,6 +664,383 @@ void testQueryTransparency() {
   }
 }
 
+void testQueryFallbackFromCarriedPass() {
+  const auto buildCarryDag = [&](ChunkPassDag& dag, const ChunkBuilder& chunk,
+                                 const DirectEncodeState& initial, const CrossChunkOracleOps& ops,
+                                 bool recordLimit = false) {
+    return dag.build(
+        {chunk.chunk.slab.data(), chunk.chunk.slab.size()}, chunk.chunk.handles,
+        chunk.chunk.recordCount, initial, true, recordLimit, recordLimit ? 3u : 0u, false,
+        [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+        [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+        [&](core::Handle, core::Handle, std::uint32_t) { return 1u; },
+        [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
+            const D9CViewport& vp, const D9CRect& sc,
+            bool se) { return ops.resolveAttachmentClearFacts(rts, ds, flags, vp, sc, se); },
+        {}, nullptr, nullptr, nullptr, ops.supportsInPassQueries());
+  };
+
+  // PhysicalPassHints.NoLostSample. A and B reuse the same attachment
+  // slot. Closing A on a fallback or record limit consumes A's proof.
+  // The later clear of A cannot discard B before a draw samples it.
+  for (const bool recordLimit : {false, true}) {
+    ChunkBuilder first(0u, 1u);
+    first.bindTargets(0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+    first.setDepthStencilEnable(false, false);
+    first.draw();
+    first.seal();
+
+    ChunkBuilder second(0u, 2u);
+    const unsigned prefixQueries = recordLimit ? 3u : 1u;
+    for (unsigned i = 0u; i < prefixQueries; ++i)
+      second.queryEnd();
+    second.bindTargets(2u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);  // B in slot 0
+    second.setDepthStencilEnable(false, false);
+    const auto bDraw = second.records.size();
+    second.draw();
+    second.queryEnd();                                            // handled inside B
+    second.bindTargets(0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);  // A in slot 0
+    second.clear(1u, 0x55667788u);
+    second.bindTex0(3u);  // sample B after the clear has closed physical B
+    second.draw();
+    second.seal();
+
+    CrossChunkOracleOps ops;
+    if (!recordLimit) ops.inPassQueryResults = {InPassQueryResult::NeedsPassClose};
+    DirectMetalEncoder encoder;
+    DirectEncodeChunkOptions carry{};
+    carry.deferEndOfChunkClose = true;
+    const auto firstResult = encoder.encodeWireChunk(first.chunk, ops, carry);
+    require(firstResult.succeeded && encoder.state().passOpen &&
+                (encoder.state().pendingColorStoreMask & 1u) != 0u,
+            "first chunk must leave A's RT0 pass carried and pending");
+
+    ChunkPassDag dag;
+    require(buildCarryDag(dag, second, encoder.state(), ops, recordLimit),
+            "query-fallback carried-pass DAG build");
+    const auto* preexisting = dag.getPreexistingPassHints();
+    require(preexisting && preexisting->valid && (preexisting->colorDiscardMask & 1u) != 0u,
+            "full clear must prove carried A dead at the DAG boundary");
+    bool bDefersLiveColor = false;
+    const auto events = dag.events();
+    for (std::uint32_t i = 0u; i < events.size(); ++i) {
+      if (events[i].kind == ChunkPassDag::EventKind::Pass &&
+          events[i].firstDrawRecordIndex == bDraw) {
+        bDefersLiveColor =
+            (events[i].hints.deferColorStoreMask & 1u) != 0u && dag.isColorLiveAfterEvent(i, 20u);
+      }
+    }
+    require(bDefersLiveColor, "B must remain pending and live through its later sample");
+
+    DirectEncodeChunkOptions options{};
+    if (recordLimit) {
+      options.midChunkPolicy = MidChunkCommitPolicy::PerNRecords;
+      options.midChunkCap = prefixQueries;
+    }
+    const auto secondResult = encoder.encodeWireChunk(second.chunk, ops, options);
+    require(secondResult.succeeded, "query followed by a sampled B must encode");
+    require(ops.queryFallbackIssues == (recordLimit ? 0u : 1u) &&
+                ops.physicalQueryIssues == (recordLimit ? 0u : 1u) &&
+                secondResult.inPassQueryIssues == (recordLimit ? 4u : 1u) &&
+                secondResult.committedSubCbs == (recordLimit ? 2u : 1u),
+            "exercise a physical record-limit or visibility-buffer split");
+    require(ops.sutMem == ops.refMem, "stale carried-pass hints must not discard sampled B");
+    require(ops.storedColor == 2u && secondResult.discardedColorStores == 1u,
+            "query split must discard A once and preserve both B and the last draw");
+    require(encoder.finishDeferredPass(ops) && !ops.passOpen,
+            "query-fallback carried pass must finish closed");
+  }
+
+  // PhysicalPassHints.DeadStoreElided. No peek was available when A
+  // opened. The current suffix kills only the specified aspects of A.
+  for (const bool recordLimit : {false, true}) {
+    for (unsigned kill = 1u; kill <= 7u; ++kill) {
+      ChunkBuilder first(0u, 1u), second(0u, 2u);
+      first.bindTargets(0u, 4u);
+      first.setDepthStencilEnable(true, true);
+      first.draw();
+      first.seal();
+      second.queryEnd();
+      second.clear(kill);
+      second.draw();
+      second.seal();
+      CrossChunkOracleOps ops;
+      if (!recordLimit) ops.inPassQueryResults = {InPassQueryResult::NeedsPassClose};
+      DirectMetalEncoder encoder;
+      DirectEncodeChunkOptions options{};
+      options.deferEndOfChunkClose = true;
+      require(encoder.encodeWireChunk(first.chunk, ops, options).succeeded && ops.passOpen,
+              "open a pass with all stores pending before the query");
+      options.deferEndOfChunkClose = false;
+      if (recordLimit) {
+        options.midChunkPolicy = MidChunkCommitPolicy::PerNRecords;
+        options.midChunkCap = 1u;
+      }
+      const auto result = encoder.encodeWireChunk(second.chunk, ops, options);
+      require(result.succeeded && !ops.passOpen && ops.closedPasses == 2u &&
+                  result.inPassQueryIssues == unsigned(recordLimit) &&
+                  ops.physicalQueryIssues == unsigned(!recordLimit) &&
+                  result.committedSubCbs == (recordLimit ? 2u : 1u) && ops.sutMem == ops.refMem,
+              "a query split before a masked clear preserves all other aspects");
+      require(result.discardedColorStores == !!(kill & 1u) &&
+                  result.discardedDepthStores == !!(kill & 2u) &&
+                  result.discardedStencilStores == !!(kill & 4u) &&
+                  ops.storedColor + result.discardedColorStores == 2u &&
+                  ops.storedDepth + result.discardedDepthStores == 2u &&
+                  ops.storedStencil + result.discardedStencilStores == 2u,
+              "query close must consume each dead pending aspect exactly once");
+    }
+  }
+
+  // The runtime counts handled queries toward the record limit even when
+  // the next pass contains no query. Two handled queries in A move the
+  // limit to the first draw of B, before B's second draw can reload it.
+  {
+    ChunkBuilder first(0u, 1u), second(0u, 2u);
+    first.bindTargets(0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+    first.setDepthStencilEnable(false, false);
+    first.draw();
+    first.seal();
+    second.queryEnd();
+    second.queryEnd();
+    second.bindTargets(2u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+    second.draw();
+    second.draw();
+    second.clear(1u);
+    second.draw();
+    second.seal();
+    CrossChunkOracleOps ops;
+    DirectMetalEncoder encoder;
+    DirectEncodeChunkOptions options{};
+    options.deferEndOfChunkClose = true;
+    require(encoder.encodeWireChunk(first.chunk, ops, options).succeeded && ops.passOpen,
+            "carry A to the record limit test");
+    options.deferEndOfChunkClose = false;
+    options.midChunkPolicy = MidChunkCommitPolicy::PerNRecords;
+    options.midChunkCap = 3u;
+    const auto r = encoder.encodeWireChunk(second.chunk, ops, options);
+    require(r.succeeded && r.inPassQueryIssues == 2u && r.committedSubCbs == 2u &&
+                r.openedPasses == 3u && !ops.passOpen && ops.sutMem == ops.refMem,
+            "prior in-pass queries must not hide a split before a compatible draw");
+  }
+
+  // PhysicalPassHints.NoLostReload. A compatible draw after a query
+  // needs the same depth and stencil even if the query closes the pass.
+  for (const bool handled : {false, true}) {
+    ChunkBuilder first(0u, 1u);
+    first.bindTargets(0u, 4u);
+    first.setDepthStencilEnable(true, true);
+    first.draw();
+    first.seal();
+
+    ChunkBuilder second(0u, 2u);
+    second.queryEnd();
+    second.bindTargets(0u, 4u);
+    second.setDepthStencilEnable(true, true);
+    second.draw();
+    second.clear(6u, 0u);
+    second.seal();
+
+    CrossChunkOracleOps ops;
+    if (!handled) ops.inPassQueryResults = {InPassQueryResult::NeedsPassClose};
+    DirectMetalEncoder encoder;
+    DirectEncodeChunkOptions carry{};
+    carry.deferEndOfChunkClose = true;
+    const auto firstResult = encoder.encodeWireChunk(first.chunk, ops, carry);
+    require(firstResult.succeeded && encoder.state().passOpen,
+            "same-target continuation must start with a carried pass");
+
+    ChunkPassDag dag;
+    require(buildCarryDag(dag, second, encoder.state(), ops),
+            "same-target query-fallback DAG build");
+    const auto* preexisting = dag.getPreexistingPassHints();
+    require(preexisting && preexisting->valid && preexisting->deferDsStore &&
+                preexisting->dsDiscardMask == 0u && dag.events().front().continuesAfterQuery,
+            "preserve a possible depth reload before the later clear");
+
+    const auto secondResult = encoder.encodeWireChunk(second.chunk, ops, {});
+    require(secondResult.succeeded, "same-target query fallback must reload live DS");
+    require(ops.queryFallbackIssues == (handled ? 0u : 1u) &&
+                ops.physicalQueryIssues == (handled ? 0u : 1u) &&
+                secondResult.inPassQueryIssues == (handled ? 1u : 0u),
+            "same-target query must take the requested path");
+    require(ops.sutMem == ops.refMem,
+            "query fallback must store DS before the compatible redraw reloads it");
+    require(encoder.finishDeferredPass(ops) && !ops.passOpen,
+            "same-target query-fallback pass must finish closed");
+  }
+
+  // Enabling stencil on D16/D24X8 cannot attach it. An unnecessary
+  // reopen would reload depth discarded in anticipation of the full clear.
+  for (const bool query : {false, true}) {
+    for (const bool inheritedStencil : {false, true}) {
+      ChunkBuilder chunk;
+      chunk.bindTargets(0u, 4u);
+      chunk.setDepthStencilEnable(true, false);
+      chunk.draw();
+      if (query) chunk.queryEnd();
+      if (inheritedStencil) chunk.setDepthStencilEnable(true, true);
+      chunk.draw();
+      if (!inheritedStencil) chunk.setDepthStencilEnable(true, true);
+      chunk.draw();
+      chunk.clear(2u);
+      chunk.draw();
+      chunk.seal();
+      CrossChunkOracleOps ops;
+      ops.formatHasStencil = false;
+      ops.inPassQueryResults = {InPassQueryResult::NeedsPassClose};
+      DirectMetalEncoder encoder;
+      const auto result = encoder.encodeWireChunk(chunk.chunk, ops, {});
+      require(result.succeeded && ops.sutMem == ops.refMem && !ops.passOpen,
+              "missing stencil must preserve depth before the clear");
+      require(ops.queryFallbackIssues == unsigned(query) &&
+                  ops.closedPasses == 2u + unsigned(query) &&
+                  ops.storedDepth == 1u + unsigned(query) && result.discardedDepthStores == 1u &&
+                  ops.storedStencil == 0u && result.discardedStencilStores == 0u,
+              "a format without stencil must never split or count a stencil store");
+    }
+  }
+
+  // PhysicalPassHints.ReattachOmittedStencil. A D24S8 pass which did
+  // omit stencil must reopen when it becomes live in the following chunk.
+  for (const bool supported : {false, true}) {
+    ChunkBuilder first(0u, 1u), next(0u, 2u);
+    first.bindTargets(0u, 4u);
+    first.setDepthStencilEnable(true, false);
+    first.draw();
+    first.seal();
+    next.setDepthStencilEnable(true, true);
+    next.draw();
+    next.seal();
+    DirectMetalEncoder encoder;
+    CrossChunkOracleOps ops;
+    ops.formatHasStencil = supported;
+    DirectEncodeChunkOptions carry{};
+    carry.deferEndOfChunkClose = true;
+    const auto a = encoder.encodeWireChunk(first.chunk, ops, carry);
+    require(a.succeeded && !ops.openDsHasStencil && ops.openDsHasDepth &&
+                encoder.state().needsDsReopen(true, true) == supported,
+            "only a supported, omitted stencil aspect can require a reopen");
+    ChunkPassDag dag;
+    require(buildCarryDag(dag, next, encoder.state(), ops) &&
+                dag.events().size() == 1u + unsigned(supported),
+            "the carried DAG must agree with physical aspect compatibility");
+    const auto b = encoder.encodeWireChunk(next.chunk, ops, {});
+    require(b.succeeded && b.openedPasses == unsigned(supported) &&
+                ops.closedPasses == 1u + unsigned(supported) &&
+                ops.storedStencil == unsigned(supported) && ops.sutMem == ops.refMem &&
+                !encoder.state().needsDsReopen(true, true),
+            "reattach an omitted stencil once while retaining depth");
+  }
+
+  // A physical query close must retain pending DS writes until a later draw
+  // reloads them. The second split can come from either an sRGB-write change
+  // in either direction or a sampled texture alias of the color target.
+  for (const bool startsSrgb : {false, true}) {
+    for (const bool sampleColorAlias : {false, true}) {
+      ChunkBuilder chunk(0u, 3u);
+      chunk.bindTargets(0u, 4u);
+      chunk.setDepthStencilEnable(true, true);
+      if (startsSrgb) chunk.setSrgbWrite(true);
+      chunk.draw();
+      chunk.queryEnd();
+      chunk.draw();
+      if (sampleColorAlias) {
+        chunk.bindTex0(1u);  // RT0 texture alias, owner 10.
+      } else {
+        chunk.setSrgbWrite(!startsSrgb);
+      }
+      chunk.draw();
+      chunk.clear(6u);  // Prior DS writes are dead only after this clear.
+      if (sampleColorAlias) chunk.bindTex0(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+      chunk.draw();
+      chunk.seal();
+
+      CrossChunkOracleOps ops;
+      ops.inPassQueryResults = {InPassQueryResult::NeedsPassClose};
+      DirectMetalEncoder encoder;
+      const auto result = encoder.encodeWireChunk(chunk.chunk, ops, {});
+      require(result.succeeded && !ops.passOpen && ops.queryFallbackIssues == 1u &&
+                  ops.physicalQueryIssues == 1u,
+              "query close followed by an sRGB or color-alias boundary must encode");
+      require(ops.storedDepth == 3u && ops.storedStencil == 3u &&
+                  result.discardedDepthStores == 1u && result.discardedStencilStores == 1u,
+              "query reload stores must survive until the later full DS clear");
+      require(ops.storedDepth + result.discardedDepthStores == ops.closedPasses &&
+                  ops.storedStencil + result.discardedStencilStores == ops.closedPasses &&
+                  result.discardedColorStores + ops.storedColor == ops.closedPasses,
+              "effective store and discard counts must cover each closed pass once");
+      require(ops.sutMem == ops.refMem,
+              "query split must preserve DS through the later state or color-alias boundary");
+    }
+  }
+
+  // Compatible draws share the reopened pass. A following full DS clear can
+  // discard those writes without adding an intermediate store.
+  {
+    ChunkBuilder chunk(0u, 4u);
+    chunk.bindTargets(0u, 4u);
+    chunk.setDepthStencilEnable(true, true);
+    chunk.draw();
+    chunk.queryEnd();
+    chunk.draw();
+    chunk.draw();
+    chunk.clear(6u);
+    chunk.draw();
+    chunk.seal();
+
+    CrossChunkOracleOps ops;
+    ops.inPassQueryResults = {InPassQueryResult::NeedsPassClose};
+    DirectMetalEncoder encoder;
+    const auto result = encoder.encodeWireChunk(chunk.chunk, ops, {});
+    require(result.succeeded && !ops.passOpen && ops.queryFallbackIssues == 1u &&
+                ops.physicalQueryIssues == 1u,
+            "compatible multi-draw query control must take the physical fallback");
+    require(ops.storedDepth == 2u && ops.storedStencil == 2u && result.discardedDepthStores == 1u &&
+                result.discardedStencilStores == 1u &&
+                ops.storedDepth + result.discardedDepthStores == ops.closedPasses &&
+                ops.storedStencil + result.discardedStencilStores == ops.closedPasses,
+            "compatible multi-draws must add no store before a full DS clear");
+    require(ops.sutMem == ops.refMem,
+            "compatible multi-draw clear control must preserve final DS contents");
+  }
+
+  // Overflow the bounded DAG with unrelated RT1 fills before a pass with no
+  // query. Conservative fallback must retain DS at the sRGB split and discard
+  // it only at the later full clear.
+  {
+    ChunkBuilder chunk(0u, 5u);
+    for (unsigned i = 0u; i < ChunkPassDag::kMaxEvents + 1u; ++i)
+      chunk.colorFill(2u);
+    chunk.bindTargets(0u, 4u);
+    chunk.setDepthStencilEnable(true, true);
+    chunk.draw();
+    chunk.setSrgbWrite(true);
+    chunk.draw();
+    chunk.clear(6u);
+    chunk.draw();
+    chunk.seal();
+
+    CrossChunkOracleOps ops;
+    ChunkPassDag dag;
+    const DirectEncodeState initial{};
+    require(!buildCarryDag(dag, chunk, initial, ops),
+            "unrelated surface events must exhaust the bounded DAG");
+    DirectMetalEncoder encoder;
+    const auto result = encoder.encodeWireChunk(chunk.chunk, ops, {});
+    require(result.succeeded && !ops.passOpen && ops.queryFallbackIssues == 0u &&
+                ops.physicalQueryIssues == 0u,
+            "DAG-exhaustion control without a prior query must encode");
+    require(ops.storedDepth == 2u && ops.storedStencil == 2u && result.discardedDepthStores == 1u &&
+                result.discardedStencilStores == 1u &&
+                ops.storedDepth + result.discardedDepthStores == ops.closedPasses &&
+                ops.storedStencil + result.discardedStencilStores == ops.closedPasses,
+            "DAG exhaustion must not discard DS before its sRGB reload");
+    require(ops.sutMem == ops.refMem,
+            "DAG exhaustion must preserve DS across the no-query state-change boundary");
+  }
+}
+
 void testCrossChunkAndPresentBackwardLiveness() {
   // 1) Chunk0: Pass(RT0+DS0), Present(RT0) -> Chunk1: Clear(RT0+DS0)
   // Color0 must be stored for Present, Depth/Stencil must discard!
@@ -704,6 +1119,393 @@ void testCrossChunkAndPresentBackwardLiveness() {
     require(hints->colorDiscardMask == 0u, "RT1 sampled in Chunk1 must stay stored");
     require(hints->dsDiscardMask == 6u, "DS0 cleared in Chunk1 must discard");
   }
+}
+
+void buildLocalGraph(ChunkPassDag& dag, const ChunkBuilder& b, const DirectEncodeState& state,
+                     bool inPass, std::span<const ChunkLookaheadView> ahead = {}) {
+  CrossChunkOracleOps ops;
+  const auto owner = [&](core::Handle h) { return ops.resolveOwningTextureId(h); };
+  require(dag.build(
+              {b.chunk.slab.data(), b.chunk.slab.size()}, b.chunk.handles, b.chunk.recordCount,
+              state, true, false, 0u, !ahead.empty(), owner, owner,
+              [](core::Handle, core::Handle, unsigned) { return 0xffffffffu; },
+              [&](const auto& rts, core::Handle ds, auto flags, const auto& vp, const auto& sc,
+                  bool se) { return ops.resolveAttachmentClearFacts(rts, ds, flags, vp, sc, se); },
+              ahead, nullptr, nullptr, [](core::Handle) { return true; }, inPass),
+          "local pass graph did not build");
+}
+
+Section umaBank() {
+  return section(D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK,
+                 D9CCommandChunkWireUmaConstBank{256u, 0u, 0u, d3d9::kUmaVsSubBankRegs, 0u});
+}
+
+void testLocalSegmentFacts() {
+  // Compare the scan's constant-space summaries with an independent search
+  // of the actual half-open record ranges, including trailing state records.
+  ChunkPassDag dag;
+  DirectEncodeState initial;
+  for (unsigned encoded = 0u; encoded < 6u * 6u * 6u * 6u; ++encoded) {
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    unsigned rt = 0u;
+    std::vector<unsigned> banks;
+    unsigned digits = encoded;
+    for (unsigned j = 0u; j < 4u; ++j, digits /= 6u) {
+      switch (digits % 6u) {
+        case 0u:
+          b.draw();
+          break;
+        case 1u:
+          b.queryEnd();
+          break;
+        case 2u:
+        case 3u:
+          banks.push_back(b.records.size());
+          b.add(digits % 6u == 2u ? D9C_COMMAND_RECORD_DRAW_PRIMITIVE
+                                  : D9C_COMMAND_RECORD_APPLY_STATE,
+                drawPacket({umaBank()}));
+          break;
+        case 4u:
+          rt ^= 2u;
+          b.bindTargets(rt, 4u);
+          b.draw();
+          break;
+        case 5u:
+          b.colorFill(2u);
+          break;
+      }
+    }
+    b.draw();
+    b.seal();
+    for (const bool inPass : {false, true}) {
+      buildLocalGraph(dag, b, initial, inPass);
+      for (const auto& ev : dag.events()) {
+        if (ev.kind != ChunkPassDag::EventKind::Pass || ev.isLookahead) continue;
+        require(boundedSubpassSegment(ev, b.chunk.recordCount), "bad local record span");
+        bool query = false;
+        bool bank = false;
+        for (auto i = ev.firstSegmentRecordIndex; i < ev.endSegmentRecordIndex; ++i) {
+          if (i < ev.firstDrawRecordIndex && b.records[i].type == D9C_COMMAND_RECORD_QUERY_ISSUE)
+            query = true;
+          bank |= std::find(banks.begin(), banks.end(), i) != banks.end();
+        }
+        require(ev.hasPrefixQuery == query && ev.hasUmaConstBank == bank,
+                "scratch replay preflight disagrees with segment contents");
+      }
+    }
+  }
+
+  // A query issued against an inherited pass may also appear in the next
+  // local segment when that pass closes before its first local draw.
+  initial.bindToCurrentThread();
+  initial.onRenderPassOpened({core::Handle{2u}}, core::Handle{6u}, {});
+  ChunkBuilder b;
+  b.queryEnd();
+  b.bindTargets(2u, 4u);
+  b.draw();
+  b.seal();
+  buildLocalGraph(dag, b, initial, true);
+  require(dag.events().size() == 2u && dag.events()[0].hitQuery && dag.events()[1].hasPrefixQuery,
+          "query in an inherited pass was lost from its local record range");
+}
+
+void testContinuationMetadata() {
+  ChunkBuilder first(0u, 1u);
+  first.bindTargets(0u, 4u);
+  first.setDepthStencilEnable(true, false);
+  first.draw();
+  first.seal();
+  ChunkBuilder next(0u, 2u);
+  next.setDepthStencilEnable(true, true);
+  next.add(D9C_COMMAND_RECORD_APPLY_STATE,
+           drawPacket({umaBank(), section(D9C_COMMAND_CHUNK_SECTION_TEXTURE,
+                                          D9CCommandChunkWireTextureBinding{16u, 1u, 3u, 0u})}));
+  next.add(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
+           drawPacket({section(D9C_COMMAND_CHUNK_SECTION_UMA_UP,
+                               D9CCommandChunkWireUmaUp{512u, 48u, 0u})}));
+  next.queryEnd();
+  next.clear(7u);
+  next.draw();
+  next.seal();
+  const auto ahead = next.view();
+  DirectEncodeState state;
+  ChunkPassDag dag;
+  buildLocalGraph(dag, first, state, true, {&ahead, 1u});
+  const auto& pass = dag.events().front();
+  const auto* hints = dag.findHintsForDrawRecord(2u);
+  require(hints && hints->valid && pass.continuesInLookahead && !pass.isLookahead,
+          "queued continuation must extend the primary event");
+  require(pass.endSegmentRecordIndex == first.chunk.recordCount && !pass.hasUmaConstBank &&
+              !pass.hasPrefixQuery,
+          "queued records must not enter the primary replay range");
+  require(hints->passUsesStencil && hints->hasQuery && pass.hasSharedUp &&
+              hints->hasVertexSampledTex && hints->sampledTexCount == 1u &&
+              hints->sampledTexIds[0] == 20u,
+          "queued hazard and sampling metadata was lost");
+  require(hints->dsDiscardMask == 0u && hints->colorDiscardMask == 0u &&
+              dag.isColorLiveAfterEvent(0u, 10u),
+          "a possible close before the queued draw must preserve the attachments");
+}
+
+void testOmittedAspectCounts() {
+  for (const bool depth : {false, true}) {
+    for (const bool stencil : {false, true}) {
+      for (const bool visible : {false, true}) {
+        ChunkBuilder first(0u, 1u);
+        first.bindTargets(0u, 4u);
+        first.setDepthStencilEnable(depth, stencil);
+        first.draw();
+        first.seal();
+        ChunkBuilder second(0u, 2u);
+        second.clear(7u);
+        second.draw();
+        second.seal();
+        const auto ahead = second.view();
+        DirectMetalEncoder encoder;
+        CrossChunkOracleOps ops;
+        DirectEncodeChunkOptions opts{};
+        opts.deferEndOfChunkClose = true;
+        if (visible) opts.lookaheadChunks = {&ahead, 1u};
+        const auto a = encoder.encodeWireChunk(first.chunk, ops, opts);
+        require(a.succeeded && ops.openDsHasDepth == depth && ops.openDsHasStencil == stencil,
+                "depth/stencil attachment selection");
+        const auto b = encoder.encodeWireChunk(second.chunk, ops, {});
+        require(b.succeeded && ops.sutMem == ops.refMem, "clear after omitted aspect");
+        require(a.discardedDepthStores + b.discardedDepthStores == unsigned(depth) &&
+                    a.discardedStencilStores + b.discardedStencilStores == unsigned(stencil),
+                "omitted aspects must not count as discarded stores");
+        require(!encoder.state().pendingDsStoreMask && !encoder.state().pendingColorStoreMask,
+                "closed pass leaked pending stores");
+      }
+    }
+  }
+}
+
+// [ephyra-provenance]
+// campaign_id: queued-pass-20261216
+// seed: tests/ephyra/seeds/queued-pass-20261216.json
+// seed_sha256: cef3488c8e6742c51c2020de6255e42203ee0fbe7ea02375804b57050faa2d77
+//
+// A cut is before its indexed action. Every action ends in a draw, including
+// the implicit initial draw. The symbolic backend checks each load before a
+// later clear can conceal a mismatch. No Metal device or Wine is required.
+enum class QueueMode { Whole, Closed, Queued, Carry, Late, Middle, BlindCarry };
+
+struct QueueCost {
+  std::uint32_t passes = 0u, color = 0u, depth = 0u, stencil = 0u;
+  bool operator==(const QueueCost&) const = default;
+};
+
+QueueCost replayQueuedPass(std::string_view actions, unsigned cuts, QueueMode mode) {
+  require(!actions.empty() && actions.size() <= 8u && cuts < (1u << actions.size()),
+          "invalid queued-pass history");
+  std::vector<std::unique_ptr<ChunkBuilder>> chunks;
+  auto newChunk = [&] {
+    chunks.push_back(std::make_unique<ChunkBuilder>(0u, chunks.size() + 1u));
+    DirectWireHandleRef ds1;
+    ds1.handle = core::Handle{9u};
+    chunks.back()->chunk.handles.push_back(std::move(ds1));
+  };
+  newChunk();
+  std::uint32_t rt = 0u, ds = 4u;
+  chunks.front()->bindTargets(rt, ds);
+  chunks.front()->setDepthStencilEnable(true, true);
+  chunks.front()->draw();
+  for (unsigned i = 0u; i < actions.size(); ++i) {
+    if (mode != QueueMode::Whole && (cuts & (1u << i))) newChunk();
+    auto& chunk = *chunks.back();
+    std::uint32_t flags = 0u;
+    switch (actions[i]) {
+      case 'D':
+        break;
+      case 'B':
+        rt = 0u;
+        flags = 6u;
+        break;
+      case 'O':
+        rt = 2u;
+        flags = 7u;
+        break;
+      case 'R':
+        flags = 6u;
+        break;
+      case 'C':
+        flags = 1u;
+        break;
+      case 'Z':
+        flags = 3u;
+        break;
+      case 'T':
+        rt ^= 2u;
+        break;
+      case 'S':
+        ds = ds == 4u ? 7u : 4u;
+        break;
+      default:
+        require(false, "invalid queued-pass action");
+    }
+    if (actions[i] != 'D') chunk.bindTargets(rt, ds);
+    if (flags) chunk.clear(flags, i + 1u, actions[i] == 'R');
+    chunk.draw();
+  }
+  std::vector<ChunkLookaheadView> views;
+  for (auto& chunk : chunks) {
+    chunk->seal();
+    views.push_back(chunk->view());
+  }
+  DirectMetalEncoder encoder;
+  CrossChunkOracleOps ops;
+  QueueCost result{};
+  for (std::size_t i = 0u; i < chunks.size(); ++i) {
+    DirectEncodeChunkOptions options{};
+    options.midChunkPolicy = MidChunkCommitPolicy::Off;
+    options.passLoweringMode = PassLoweringMode::Tbdr;
+    options.deferEndOfChunkClose = i + 1u < chunks.size() && mode != QueueMode::Closed &&
+                                   mode != QueueMode::Queued &&
+                                   !(mode == QueueMode::Middle && i == 1u);
+    if (mode != QueueMode::Closed && mode != QueueMode::BlindCarry) {
+      options.lookaheadChunks = std::span<const ChunkLookaheadView>(views).subspan(i + 1u);
+    }
+    const auto r = encoder.encodeWireChunk(chunks[i]->chunk, ops, options);
+    require(r.succeeded, "queued encode failed");
+    result.passes += r.openedPasses;
+    result.color += r.discardedColorStores;
+    result.depth += r.discardedDepthStores;
+    result.stencil += r.discardedStencilStores;
+    if (mode == QueueMode::Late && options.deferEndOfChunkClose) {
+      require(encoder.finishDeferredPass(ops), "late close failed");
+    }
+  }
+  require(encoder.finishDeferredPass(ops) && !ops.passOpen, "undrained queue");
+  require(ops.sutMem == ops.refMem, "queued final attachment mismatch");
+  require(ops.writeGen == actions.size() + 11u && result.passes == ops.closedPasses,
+          "lost draw or pass");
+  require(result.color + ops.storedColor == result.passes &&
+              result.depth + ops.storedDepth == result.passes &&
+              result.stencil + ops.storedStencil == result.passes,
+          "encoder discard counts differ from effective store actions");
+  return {result.passes, ops.storedColor, ops.storedDepth, ops.storedStencil};
+}
+
+constexpr std::array kQueueModes{QueueMode::Whole,     QueueMode::Closed, QueueMode::Queued,
+                                 QueueMode::Carry,     QueueMode::Late,   QueueMode::Middle,
+                                 QueueMode::BlindCarry};
+
+// QueuedPassContinuation.NoStalePeek and FreshClearElided. The middle
+// forced close may use only the visibility available in its own DAG.
+void testCarriedTailProof() {
+  for (bool previousPeek : {false, true}) {
+    for (bool freshPeek : {false, true}) {
+      for (bool reload : {false, true}) {
+        for (unsigned flags = 1u; flags <= 7u; ++flags) {
+          ChunkBuilder first(0u, 1u), middle(0u, 2u), last(0u, 3u);
+          first.bindTargets(0u, 4u);
+          first.setDepthStencilEnable(true, true);
+          first.draw();
+          first.seal();
+          middle.draw();
+          middle.seal();
+          if (reload) last.draw();
+          last.clear(flags);
+          last.draw();
+          last.seal();
+          const std::array views{middle.view(), last.view()};
+          DirectMetalEncoder encoder;
+          CrossChunkOracleOps ops;
+          DirectEncodeChunkOptions options{};
+          options.deferEndOfChunkClose = true;
+          if (previousPeek) options.lookaheadChunks = views;
+          const auto a = encoder.encodeWireChunk(first.chunk, ops, options);
+          require(a.succeeded && ops.passOpen && !a.discardedColorStores &&
+                      !a.discardedDepthStores && !a.discardedStencilStores,
+                  "the middle draw may reload every aspect");
+          options = {};
+          if (freshPeek) options.lookaheadChunks = std::span(views).last(1u);
+          const auto b = encoder.encodeWireChunk(middle.chunk, ops, options);
+          const auto dead = freshPeek && !reload ? flags : 0u;
+          require(b.succeeded && !ops.passOpen && !b.openedPasses &&
+                      b.discardedColorStores == (dead & 1u) &&
+                      b.discardedDepthStores == ((dead >> 1u) & 1u) &&
+                      b.discardedStencilStores == ((dead >> 2u) & 1u),
+                  "middle close must use the current suffix for each pending aspect");
+          const auto c = encoder.encodeWireChunk(last.chunk, ops, {});
+          require(c.succeeded && !ops.passOpen && ops.sutMem == ops.refMem,
+                  "middle store decision must preserve the following draw");
+        }
+      }
+    }
+  }
+}
+
+void testQueuedPassContinuation() {
+  require(replayQueuedPass("DB", 1u, QueueMode::Queued) == QueueCost{3u, 3u, 2u, 2u},
+          "forced continuation must store before the next depth/stencil load");
+  require(replayQueuedPass("DB", 1u, QueueMode::Carry) == QueueCost{2u, 2u, 1u, 1u},
+          "carried continuation must resolve Unknown at the clear");
+  require(replayQueuedPass("B", 1u, QueueMode::Queued) == QueueCost{2u, 2u, 1u, 1u},
+          "immediate clear still permits eager discard");
+  require(replayQueuedPass("C", 1u, QueueMode::Carry) == QueueCost{2u, 1u, 2u, 2u},
+          "carried color discard must count once");
+  require(replayQueuedPass("DC", 1u, QueueMode::Queued) == QueueCost{3u, 2u, 3u, 3u},
+          "color load before a full clear must be defined");
+  require(replayQueuedPass("DB", 3u, QueueMode::Middle) == QueueCost{2u, 2u, 1u, 1u},
+          "fresh full clear must elide the pending depth/stencil stores at a middle close");
+  require(replayQueuedPass("DZ", 3u, QueueMode::Middle) == QueueCost{2u, 1u, 1u, 2u},
+          "a color and depth clear preserves the carried stencil aspect");
+  require(replayQueuedPass("DR", 3u, QueueMode::Middle) == QueueCost{2u, 2u, 2u, 2u},
+          "partial clear after a middle close requires all stores");
+  require(replayQueuedPass("DDB", 3u, QueueMode::Middle) == QueueCost{3u, 3u, 2u, 2u},
+          "middle flush must preserve the next load");
+  QueueCost total{};
+  unsigned schedules = 0u;
+  for (std::string_view actions : {"BDODB", "ODDOBD", "BDDBDD", "OBOB"}) {
+    const auto whole = replayQueuedPass(actions, 0u, QueueMode::Whole);
+    for (unsigned cuts = 0u; cuts < (1u << actions.size()); ++cuts) {
+      for (auto mode : kQueueModes) {
+        if (mode == QueueMode::Whole) continue;
+        const auto cost = replayQueuedPass(actions, cuts, mode);
+        if (mode == QueueMode::Carry) {
+          require(cost == whole, "a queued carry lost a pass or a discard");
+          total.passes += cost.passes;
+          total.color += cost.color;
+          total.depth += cost.depth;
+          total.stencil += cost.stencil;
+        }
+      }
+      ++schedules;
+    }
+  }
+  require(schedules == 176u && total == QueueCost{656u, 576u, 176u, 176u},
+          "queued carry coverage or store budget changed");
+  // 3DMark06 adds independent depth and target switches and rectangular clears.
+  for (std::string_view actions : {"DSRZ", "TSDC", "ZDSRT", "SRDCDS"}) {
+    const auto whole = replayQueuedPass(actions, 0u, QueueMode::Whole);
+    for (unsigned cuts = 0u; cuts < (1u << actions.size()); ++cuts) {
+      for (auto mode : kQueueModes) {
+        if (mode == QueueMode::Whole) continue;
+        const auto cost = replayQueuedPass(actions, cuts, mode);
+        if (mode == QueueMode::Carry) require(cost == whole, "3DMark06 carry cost mismatch");
+      }
+    }
+  }
+}
+
+// Batch protocol for the offline temporal search. Each line is a bounded
+// action string and the cut mask. Emit actual pass and attachment store counts.
+int runQueuedCost() {
+  std::string actions;
+  unsigned cuts = 0u;
+  while (std::cin >> actions) {
+    if (!(std::cin >> cuts)) return 2;
+    for (auto mode : kQueueModes) {
+      const auto cost = replayQueuedPass(actions, cuts, mode);
+      std::cout << cost.passes << ' ' << cost.color << ' ' << cost.depth << ' ' << cost.stencil
+                << ' ';
+    }
+    std::cout << '\n';
+  }
+  return std::cin.eof() ? 0 : 2;
 }
 
 void testRandomizedCrossChunkDifferentialOracle() {
@@ -1011,9 +1813,17 @@ void testPhase1TbdrLivenessProperties() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--queued-cost") return runQueuedCost();
+  if (argc != 1) return 2;
+  testLocalSegmentFacts();
+  testContinuationMetadata();
+  testOmittedAspectCounts();
+  testCarriedTailProof();
+  testQueuedPassContinuation();
   testReadOnlyTextureStorm();
   testQueryTransparency();
+  testQueryFallbackFromCarriedPass();
   testCrossChunkAndPresentBackwardLiveness();
   testSurfaceOpFullOverwriteKillsPriorColorStore();
   testPhase1TbdrLivenessProperties();

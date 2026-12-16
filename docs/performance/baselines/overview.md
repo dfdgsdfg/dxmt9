@@ -1,11 +1,11 @@
 ---
 domain: baselines
-workload: 3DMark05 + 3DMark06 + SFIV
+workload: 3DMark05 + 3DMark06 + SFIV + STALKER CoP
 title: "Baselines — the reference captures every other experiment compares against - Current Overview"
 type: domain-overview
 status: current
-updated: 2026-12-12
-source: docs/performance/baselines/log.md; docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
+updated: 2026-12-16
+source: docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/log.md; docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
 related: docs/performance/baselines/index.md; docs/performance/baselines/log.md
 ---
 
@@ -21,6 +21,18 @@ D9VK/MoltenVK) across 3DMark05, 3DMark06, and Street Fighter IV that serve as
 cross-implementation denominators for the current Metal 4 / DirectWireEncode
 runtime. Historical pre-DirectWire dxmt9 single-run sweeps were retired; see
 [Performance overview](../overview.md) for current baselines.
+
+## Sikarugir 11 follow-up
+
+The [pass planning study](baselines-pass-planning-20261216.md)
+found that most of the extra elapsed time in long late CoP frames
+occurred between Present return and BeginScene. The producer used only
+0.20 ms of CPU on average in the wider bracket. Keep grouped OCCLUSION
+and the 512-record cut. The planner shortcuts reduced isolated CPU costs.
+GT1 scored 35.37 FPS and SFIV averaged 70.48 FPS over its first 14,000
+positive samples before the known fault. The final query and pass-close
+fixes followed those runs. Their game impact is still unknown. These
+single observations leave the cross-renderer reference sweep unchanged.
 
 ## Latest Conclusions
 

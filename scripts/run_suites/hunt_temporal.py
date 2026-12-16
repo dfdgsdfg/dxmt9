@@ -16,6 +16,7 @@ import tomllib
 import benchmark_workloads as benchmarks
 import cop_workloads
 import query_profile
+import queued_pass_cost
 import workload_provenance
 from query_monitor import (CONTROLS, DRAIN, MIDDLE, MODEL, PREFIX, TLA, Violation,
                            check_control, import_tlc, monitor)
@@ -360,6 +361,8 @@ def main():
     parser.add_argument("--cases", type=int, default=128)
     parser.add_argument("--workload-profile", type=Path, help="reviewed CoP, SFIV or 3DMark profile")
     parser.add_argument("--lib-dir", type=Path, default=BUILD)
+    parser.add_argument("--queued-encoder", type=Path, nargs="?", const=queued_pass_cost.DEFAULT,
+                        help="also replay pass/3dmark06 inputs through the native cross-chunk oracle")
     parser.add_argument("--tlc-jar", type=Path, help="verify query model and project four counterexamples")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", type=Path)
@@ -374,6 +377,8 @@ def main():
     os.environ.setdefault("LLVM_PROFILE_FILE", str(scratch / "temporal-%p.profraw"))
     report = json.loads(args.replay.read_text()) if args.replay else {}
     target = report["target"] if args.replay else args.target
+    if args.queued_encoder and target not in queued_pass_cost.TARGETS:
+        parser.error("--queued-encoder requires pass or 3dmark06")
     library = args.lib_dir / f"libdxmt9_ephyra_{ADAPTERS[target]}.dylib"
     run = adapter(ct.CDLL(str(library.resolve())), target)
     if args.replay:
@@ -385,6 +390,10 @@ def main():
             if "tlc" in report and report["tlc"] != import_tlc(args.replay.parent / "tlc", run):
                 raise ValueError("TLC witness mismatch")
         replay(target, run, report)
+        if "queued_cost" in report or "queued_encoder_sha256" in report:
+            queued_pass_cost.replay(args.queued_encoder or queued_pass_cost.DEFAULT, report)
+        elif args.queued_encoder:
+            parser.error("the original campaign did not record queued encoder costs")
         print(f"{target}: original and reduced schedules reproduced")
         return
     args.out.mkdir(parents=True, exist_ok=False)
@@ -394,7 +403,7 @@ def main():
                   generator_sha256={p: sha256(Path(__file__).with_name(p).read_bytes()).hexdigest()
                                     for p in ("hunt_temporal.py", "query_monitor.py", "temporal_workloads.py",
                                               "query_profile.py", "cop_workloads.py", "benchmark_workloads.py",
-                                              "workload_provenance.py")},
+                                              "workload_provenance.py", "queued_pass_cost.py")},
                   revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)))
     try:
@@ -410,6 +419,8 @@ def main():
         profile = (workload_provenance.load_profile(args.workload_profile, target, report)
                    if args.workload_profile else None)
         search(target, run, args.seed, args.cases, report, profile)
+        if args.queued_encoder:
+            queued_pass_cost.record(args.queued_encoder, report)
         if profile:
             print(target, "projected", report["hits"]["projection"], "perturbed",
                   report["hits"]["perturbation"], report["workload_sha256"])

@@ -403,6 +403,32 @@ void testStage3BShadowPassHoistProperty() {
     return ev;
   };
 
+  auto checkIdentity = [](std::span<const ChunkPassDag::DagEvent> events) {
+    const auto plan = planShadowPassHoist(events);
+    require(plan.count == events.size() && plan.hoistedPassCount == 0u &&
+                plan.coalescedSplitCount == 0u,
+            "an immovable island must report no hoist or split");
+    for (u32 pos = 0u; pos < plan.count; ++pos) {
+      require(plan.order[pos] == pos, "identity order changed");
+    }
+    require(verifyPassReorderSafety(events, plan), "invalid identity plan");
+  };
+  std::array<ChunkPassDag::DagEvent, ChunkPassDag::kMaxEvents> colors{};
+  colors.fill(makeMainPass(100u, 200u, 0u));
+  checkIdentity({});
+  checkIdentity(std::span(colors).first(1u));
+  checkIdentity(colors);
+  colors[0] = makeShadowPass(300u);
+  checkIdentity(colors);
+  colors.back() = makeShadowPass(400u);
+  const auto last = planShadowPassHoist(colors);
+  require(last.hoistedPassCount == 1u && last.order[0] == 0u &&
+              last.order[1] == colors.size() - 1u && verifyPassReorderSafety(colors, last),
+          "last shadow must hoist up to the leading shadow");
+  // WAR and WAW must block even a depth-only candidate without sampled reads.
+  checkIdentity(std::array{makeMainPass(100u, 200u, 300u), makeShadowPass(300u)});
+  checkIdentity(std::array{makeMainPass(100u, 300u, 0u), makeShadowPass(300u)});
+
   // 1) Independent shadow pass sandwiched between two same-RT+DS G-Buffer passes MUST hoist.
   {
     std::array<ChunkPassDag::DagEvent, 3> evs = {

@@ -2,14 +2,13 @@
 
 Reviewed 2026-12-16 on Apple M1.
 
-**Start with the gap between the previous Present publication and the next
-EVENT poll.** In an older diagnostic capture, almost all of the difference
-between long and ordinary late frames accumulated before that poll.
-For ordinary frames, the strongest scheduling candidate is to submit a
-likely solitary occlusion query sooner while keeping adjacent queries
-together. The Metal-specific opportunity is to avoid unnecessary attachment
-stores and speculative pass planning. This study uses existing game results
-and new correctness fixtures.
+**Find what the producer waits for between Present and BeginScene.**
+The [follow-up capture](../performance/baselines/baselines-pass-planning-20261216.md)
+placed 97.18% of the extra time in long late CoP frames in that interval.
+The producer used 0.20 ms of CPU over a slightly wider interval. Keep
+the current 512-record cut and grouped OCCLUSION submission. Two Metal
+planner shortcuts reduced CPU cost in isolated tests. The game runs
+leave the FPS effect unresolved.
 
 ## Where the time goes
 
@@ -147,23 +146,20 @@ and 2.28 CPU seconds per elapsed second respectively across the two
 groups. These totals include concurrent game, Wine, Rosetta and renderer
 work. They cannot identify which thread was executing in the PE gap.
 
-### What to measure next
+### Follow-up with producer CPU and host submission timestamps
 
-The PE start marker follows the ring doorbell decision in
-`d3d9_pe_device_recorder.cpp`. The enclosing D3D9 Present can still settle
-the writer, release retained objects and drain deferred Unix releases.
-The next marker is the first poll of the prior EVENT, which can follow
-other D3D calls. **The archive cannot distinguish renderer cleanup, game
-work, Wine waits or descheduling inside this bracket.**
+The [integrated diagnostic](../performance/baselines/baselines-pass-planning-20261216.md#p5-where-cop-spends-long-frames)
+separated Present settlement and releases from the next BeginScene.
+At 88–112 s the previous publication to public return took 0.018 ms for
+37 long frames and 0.023 ms for 827 ordinary frames. Return to BeginScene
+took 72.55 and 5.49 ms respectively. All 864 first EVENT calls succeeded.
+The first publication held 512 records in 863 intervals.
 
-On a future diagnostic run, record the end of settlement and releases,
-public Present return, next BeginScene and first recorded command, first
-EVENT poll, first publication and first covering Metal commit. Join by
-ordinal and sequence, then sample the producer thread in the unresolved
-interval. If the delay precedes the first record, changing the 512-record
-threshold cannot move that part of the frame. If settlement dominates,
-measure release count and bridge time before considering batched retirement.
-Keep the original consumer and GPU waterlines.
+After the previous work's encode and host commit calls had both returned,
+an average of 70.81 ms remained before BeginScene in the long group.
+GPU completion, scheduling and the reason for the wait are unresolved.
+Measure thread states and both sides of the conditional BeginScene guard
+before changing producer thresholds or release batching.
 
 ## 2. Use earlier query history to choose an ordered submission point
 
@@ -192,8 +188,7 @@ ENDs between published Presents, including those after the optional budget
 was spent. At the first candidate, choose immediate submission if **at
 least six of the last eight closed intervals had exactly one qualifying END
 and none had two or more**. Otherwise keep grouping. The rule reads no
-current outcome, scene time, game identity or future END. It was evaluated
-offline only.
+current outcome, scene time, game identity or future END. The first evaluation used archived traces.
 
 | Archived diagnostic range | Immediate choices | Sole candidate waited, chosen / observed | Only a later candidate waited, chosen / observed |
 |---|---:|---:|---:|
@@ -215,11 +210,19 @@ The primary trace contains 57,093 ENDs and 24,358,590 polls. Its producer
 timestamps place frame zero between publications 87 and 88. The earlier
 capture uses a different record layout and contributes whole-window counts
 only. Both traces came from the older policy. Early submission can remove
-the very pending observations that qualify a query. A shadow decision on
-the integrated path should count every qualified END independently of
-the budget and correlate submission with first poll, coverage and result
-availability. Abandon this rule if its selectivity disappears or submission
-does not advance. A selected interval is not a saved stall.
+the pending observations that qualify a query, so the offline choices
+depend on the earlier policy.
+
+### Follow-up on the integrated query path
+
+The [shadow evaluation](../performance/baselines/baselines-pass-planning-20261216.md#p6-a-history-rule-for-early-occlusion-submission)
+counted every qualifying END, even after the optional budget was spent.
+It made no extra submissions. Of 36 late choices, ten were solitary waits.
+The actual grouped publication followed those ten ENDs by just 115.56 µs
+on average. In the middle, 17 of 18 choices with only a later wait already
+covered that wait in the real group. Retain grouped OCCLUSION. The
+[history model](../../specs/verification/tla/PeOcclusionHistory.tla) and
+selector remain experimental.
 
 Keep the [query contract](../../specs/d3d9/queries/spec.md#31-pe-submission-hints-r-core-115g)
 in `PeOcclusionHintBudget` and `D3D9QueryImpl::Issue`. Preserve one optional
@@ -261,19 +264,42 @@ confirmed 12 ready edges, 11 leading attempts, eight accepted chains and
 ten elided stores. These are fixture observations. The old game logs cannot
 be reclassified retrospectively.
 
-Use `DirectMetalEncoder::encodeWireChunk`, `ChunkPassDag` and
-`MetalDirectBackendOps::closeRenderPassWithDiscard` to separate two costs.
+The [follow-up planner measurements](../performance/baselines/baselines-pass-planning-20261216.md#p7-avoiding-unnecessary-pass-planning)
+found no movable shadow pass in 19,221 CoP islands. The identity plan
+now skips footprint construction in that case. Scratch replay also
+declines a segment with a Query prefix or a shared UMA constant descriptor
+before allocating scratch state. GT1 rejected all 3,026 analyzed islands
+on UMA descriptors. SFIV blocked all 1,757 adjacent pairs earlier on
+shared UP. CoP predates the two new rejection counters.
 
-- **CPU planning.** If scratch replay visits many records but produces no
-  useful hoist or fusion, first reject provably impossible pairs with cheap
-  immutable facts. Measure planning time, and keep the normal ordered path
-  and any useful shadow hoist.
-- **Attachment work.** For common split causes, measure the attachment
-  footprint by aspect, extent, format and samples, then check GPU timing.
-  Prioritize same-attachment reopenings, dead stores and full overwrites.
-  Keep exact 1:1 coordinate proof, write-after-read protection, visibility
-  scopes, pending clears, MSAA resolve and readback ordering. Compare pixels
-  with conservative lowering before measuring speed.
+The [queued regression](../performance/baselines/baselines-pass-planning-20261216.md#queued-pass-regression)
+showed that a physical flush can close a compatible logical pass before
+a queued draw reloads depth. A first OCCLUSION BEGIN can do the same
+when the current encoder lacks a visibility buffer. On M1, incorrectly
+discarding depth doubled the sample count from 128 to 256. Keeping the
+reload live restored 128 and corrected all 128 affected pixels. When
+the next use is a full clear, the current DAG can instead prove a
+pending store unnecessary at a query split or a planned middle close.
+The proof belongs to that physical encoder, even if a later pass reuses
+its attachment slot. This saved 906 aspect stores across 10,240 synthetic
+middle-close histories with unchanged pass counts. The game runs predate
+these last changes.
+
+The [physical pass controls](../performance/baselines/baselines-pass-planning-20261216.md#physical-pass-fallback)
+also found unnecessary encoder changes on depth-only formats. The
+fallback now scans the wire records once and checks inherited textures
+only when a later draw could sample them. A separate
+[visibility experiment](../performance/baselines/baselines-pass-planning-20261216.md#visibility-across-encoders)
+shows why image checks alone are insufficient. The original fused pass
+produced the expected pixels while losing all 1,536 passing samples
+of an inherited query. The corrected pass retains the same fusion and
+elides the same intermediate store.
+
+Before attempting further store removal, measure split causes
+by aspect, extent, format and samples, then confirm the GPU cost and
+compare pixels with conservative lowering. Preserve visibility scopes,
+pending clears, MSAA resolve, readback ordering, write-after-read
+protection and exact 1:1 coordinate proof for tile reads.
 
 Keep scene work and Present in separate Metal 4 command buffers.
 `MetalDirectBackendOps::commitSubCommandBuffer` records the CoP queue
@@ -283,7 +309,7 @@ timeout from merging them. A batch can submit several command buffers.
 
 | Reference and mechanism | Where it fits in dxmt9 | Decision |
 |---|---|---|
-| Chromium [client](https://chromium.googlesource.com/chromium/src/+/cc6869fcee48732a9a4b9fe2eb06019aa23beb8d/gpu/command_buffer/client/cmd_buffer_helper.cc#41) adjusts the auto-flush limit using cached consumer progress and outstanding entries. The [service](https://chromium.googlesource.com/chromium/src/+/cc6869fcee48732a9a4b9fe2eb06019aa23beb8d/gpu/command_buffer/service/command_buffer_service.cc#267) consumes bounded slices and can pause between them. | `shouldPublishCommandPrefix` checks for a sleeping, empty consumer at 512 records in the first writer after Present. It published 2,193 times through 6,656 Presents, including 510 of 512 late interior samples. | Link PE publication to provider admission, encode start and the first actual Metal commit covering the work. Adjust a bounded record or byte threshold only if the queue starves and an earlier prefix reaches Metal earlier. |
+| Chromium [client](https://chromium.googlesource.com/chromium/src/+/cc6869fcee48732a9a4b9fe2eb06019aa23beb8d/gpu/command_buffer/client/cmd_buffer_helper.cc#41) adjusts the auto-flush limit using cached consumer progress and outstanding entries. The [service](https://chromium.googlesource.com/chromium/src/+/cc6869fcee48732a9a4b9fe2eb06019aa23beb8d/gpu/command_buffer/service/command_buffer_service.cc#267) consumes bounded slices and can pause between them. | `shouldPublishCommandPrefix` checks for a sleeping, empty consumer at 512 records in the first writer after Present. It published 2,193 times through 6,656 Presents, including 510 of 512 late interior samples. | Keep 512. In the follow-up, mean publication to encode was about 0.10 ms in both late groups. Revisit only if an earlier prefix can advance the covering Metal submission. |
 | ANGLE [RenderCommandEncoder](https://chromium.googlesource.com/angle/angle/+/3c3174288b0b1698a4b9371df076f75b71c34341/src/libANGLE/renderer/metal/mtl_command_buffer.mm#1952) records dependencies before testing buffer identity and offset. An offset-only change emits a smaller update. | `tryRepeatIndexed` rejects any live in-stream override. `applyInStreamBufferOverrides` already tracks matched streams and the index buffer. | Count unrelated overrides separately. Only reuse proven identical consumed bindings, including backing generation, range, alias, DISCARD and NOOVERWRITE state. |
 | Dawn [ImmediateTracker::Apply](https://dawn.googlesource.com/dawn/+/8b601b8ef2f046944a008b5e7fe8a272cef97d8d/src/dawn/native/metal/ImmediatesTrackerMTL.h#77) intersects dirty values with a pipeline mask and packs active ranges into per-stage blocks. | `PeShaderConstMeta::readsDirtyBank` filters float banks. CoP filtered zero bytes yet staged 2.19 GB through 6,656 Presents. | Measure useful registers, padding, repeated writes and relative addressing before considering a compact shader ABI. Keep full fallback for unknown and relative reads and preserve dirty values across shader switches. |
 | Mesa Venus [ring](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-25.3.0/src/virtio/vulkan/vn_ring.c#L431-519) chooses direct bytes or shared-memory descriptors and conditionally wakes a [virglrenderer worker](https://gitlab.freedesktop.org/virgl/virglrenderer/-/blob/1.2.0/src/venus/vkr_ring.c#L260-304) that rechecks the tail before sleeping. Android [gfxstream](https://github.com/google/gfxstream/blob/f88db696baccd22ecf9eec61b0669b2f20108007/host/ring_stream.cpp#L284-L392) separates normal traffic and large transfers. | The [shared ring](shared-ring-flat-opcode-stream.md) now has conditional wakeups, separate upload storage and sealed slab adoption through `DirectWireSlab::adoptExternal`. | Keep this design. Measure fallback bytes and producer blocking before revisiting transport. A consumed command slot cannot release resources still used by the GPU. |
@@ -308,8 +334,10 @@ through `emitReadback`, `waitAndMaterializePendingReadbacks` and
 
 ## Evidence and reproduction
 
-The local archive is under `experiments/output/`. Recompute from the
-repository root without launching an application.
+The [new capture and CPU fixtures](../performance/baselines/baselines-pass-planning-20261216.md#local-reproduction)
+have their own manifests and offline checks. To recompute the **earlier**
+comparisons from the repository root, use the local archive under
+`experiments/output/`. These commands launch no games.
 
 ```sh
 run=experiments/output/command-defaults-20261216-0640

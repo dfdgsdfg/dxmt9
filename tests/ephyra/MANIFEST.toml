@@ -70,7 +70,7 @@ status = "active"
 abi_entry = "dxmt9_ephyra_pass_store_elision"
 oracle_kind = "differential-serial-fake-metal"
 requirements = ["R-BACK-45.6", "R-VERIF-8.6", "R-VERIF-8.7"]
-tla_models = ["PassStoreElisionRefinement", "DirectWireStateRefinement"]
+tla_models = ["PassStoreElisionRefinement", "DirectWireStateRefinement", "CrossChunkRenderGraph", "QueuedPassContinuation"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
 
 [[target]]
@@ -90,7 +90,7 @@ status = "active"
 abi_entry = "dxmt9_ephyra_query_lifecycle"
 oracle_kind = "invariant-tla-mirror"
 requirements = ["R-BACK-9.*", "R-D3D9-9.*", "R-VERIF-8.6", "R-VERIF-8.7"]
-tla_models = ["QuerySeqId", "QueryPublicationFence", "QueryCoveredPending", "QueryReplayReceipt", "QueryInitializerFence", "QueryOcclusionResults", "PeQuerySubmissionHints"]
+tla_models = ["QuerySeqId", "QueryPublicationFence", "QueryCoveredPending", "QueryReplayReceipt", "QueryInitializerFence", "QueryOcclusionResults", "PeQuerySubmissionHints", "PeOcclusionHistory"]
 temporal_properties = ["CoverageSound", "NoEarlyResult", "FlushProgress", "CutAfterEnd"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
 
@@ -188,3 +188,38 @@ original_case = 45
 original_score = "25/27"
 reduced_score = "3/4"
 threshold = "3/4"
+
+# The predictor campaign passed. Replaying its case 14 with the production
+# encoder and a forced close exposed a discarded reload before the next clear.
+[[campaign]]
+campaign_id = "queued-pass-20261216"
+target_id = "pass-store-elision"
+dxmt9_commit = "f348184da6857ca0ff29e8619bb643b6e0065bbe"
+dirty = true
+ephyra_commit = "28159097507ef770f1273020985460d2886969a1"
+generator_sha256 = "794930c2ca4cd02a23ea677e01c33bd6959482ba886dba4102fa9fb2a9714cf5"
+workload_generator_sha256 = "e3eeea0da6b09909939b49c8ff4b3be239641601ed7d8d0b7116857d819a509a"
+profile_sha256 = "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f"
+library_sha256 = "ad894b594b6af4241fa7a62c26216ad12d26aed0c1711677744f9839021c1ef5"
+oracle_kind = "differential-serial-fake-metal"
+oracle_date = "2026-12-16"
+build_flags = ["-O2", "-g", "-fprofile-instr-generate", "-fcoverage-mapping"]
+prng_seed = 12345
+cases = 1024
+coverage_before = { queued_schedules = 0, pixel_witnesses = 0 }
+coverage_after = { queued_schedules = 176, pixel_witnesses = 3 }
+counterexample_sha256 = ["cef3488c8e6742c51c2020de6255e42203ee0fbe7ea02375804b57050faa2d77"]
+graduated_regressions = ["tests/native/metal/cross_chunk_render_graph_prop_spec.cpp", "tests/native/metal/direct_wire_metal_oracle_gpu_spec.mm"]
+
+[[seed]]
+seed_id = "queued-pass-20261216"
+file = "seeds/queued-pass-20261216.json"
+sha256 = "cef3488c8e6742c51c2020de6255e42203ee0fbe7ea02375804b57050faa2d77"
+campaign_id = "queued-pass-20261216"
+source = "CoP pass projection, synthetic cut on case 14, manually reduced with a queued forced close"
+original_case = 14
+original_trace = ["Back", "Draw", "Offscreen", "Draw+cut", "Back"]
+perf_corpus = false
+target_id = "pass-store-elision"
+kind = "correctness-counterexample"
+graduated_to = ["tests/native/metal/cross_chunk_render_graph_prop_spec.cpp", "tests/native/metal/direct_wire_metal_oracle_gpu_spec.mm"]

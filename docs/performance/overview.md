@@ -38,6 +38,10 @@ Scope:
 The [direct Metal comparison](../research/metal-direct-translation-opportunities.md)
 shows the saved CoP Day results by scene, distinguishes attachment activity
 from GPU time and documents the pass counters added after those runs.
+The [follow-up measurements](baselines/baselines-pass-planning-20261216.md)
+locate the CoP producer delay before the first recorded command, quantify
+the small lead available from earlier query publication and separate
+pass planning CPU costs from game FPS.
 
 ## Qualification Rules
 
