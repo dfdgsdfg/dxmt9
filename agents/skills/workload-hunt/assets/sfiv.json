@@ -1,0 +1,45 @@
+{
+  "schema": "dxmt9.benchmark.static.v1",
+  "module_sha256": "91dbc67824e60c3435b66db6728a0992c9d5a0034713b694bba4685bb76ddbf6",
+  "target": "sfiv",
+  "procedures": {
+    "draw_up": {
+      "address": "0x00570dc0",
+      "evidence_id": "ev_aef49ba2b96b4348a9390c7e97e97d281b015fb635cca79d1cf83501059e0247"
+    },
+    "stream_zero": {
+      "address": "0x00570e30",
+      "evidence_id": "ev_99670d75bef5875a0045f96d46d552c1edc04a27f292dc842289f9ed247ffa6e"
+    }
+  },
+  "patterns": [
+    [
+      "Stream",
+      "UP",
+      "Stream",
+      "Stream"
+    ],
+    [
+      "UP",
+      "UP",
+      "UP",
+      "StreamOffset",
+      "Stream"
+    ],
+    [
+      "StreamOffset",
+      "UP",
+      "StreamOffset",
+      "UP",
+      "Stream"
+    ],
+    [
+      "Stream",
+      "StreamOffset",
+      "StreamOffset",
+      "UP",
+      "UP",
+      "Stream"
+    ]
+  ]
+}

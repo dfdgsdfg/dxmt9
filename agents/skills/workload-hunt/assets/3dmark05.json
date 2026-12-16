@@ -1,0 +1,44 @@
+{
+  "schema": "dxmt9.benchmark.static.v1",
+  "module_sha256": "434fc2da885bc558247e6ff954a3c964e9477f975952f2bac10b1d6da929df04",
+  "target": "3dmark05",
+  "procedures": {
+    "stream_source": {
+      "address": "0x0042d860",
+      "evidence_id": "ev_6dfdd25e9b8730ea76344661a054cd92720eb25cc20f0725c31f398e3b567d15"
+    },
+    "draw_indexed": {
+      "address": "0x0042b290",
+      "evidence_id": "ev_b0372655faff139095c1d47e177762a934e34e63f8e70fcbe505561204b694dd"
+    }
+  },
+  "patterns": [
+    [
+      "Indexed",
+      "IndexedOffset",
+      "Indexed",
+      "IndexedOther"
+    ],
+    [
+      "IndexedPair",
+      "IndexedPair",
+      "IndexedOffset",
+      "IndexedPair"
+    ],
+    [
+      "IndexedOther",
+      "Indexed",
+      "IndexedOther",
+      "IndexedOffset",
+      "IndexedPair"
+    ],
+    [
+      "Indexed",
+      "Indexed",
+      "IndexedOffset",
+      "IndexedOffset",
+      "IndexedOther",
+      "Indexed"
+    ]
+  ]
+}

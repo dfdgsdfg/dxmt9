@@ -169,7 +169,8 @@ static hypothesis to a measured result or commit target executables, provider
 databases, or bulk decompiler output into source documentation.
 
 For [workload-hunt](../skills/workload-hunt/SKILL.md), retain only reviewed
-D3D9 behavior, aggregate counts and the [provenance manifest](../skills/workload-hunt/assets/PROVENANCE.json)
+D3D9 behavior, aggregate counts and the [CoP](../skills/workload-hunt/assets/PROVENANCE.json)
+and [benchmark](../skills/workload-hunt/assets/BENCHMARKS.json) provenance manifests
 in Git. Keep raw REA records, text excerpts, snapshots, local paths, Ghidra
 projects and game captures in ignored storage. Before committing, run
 `bash scripts/run_python.sh scripts/run_suites/workload_provenance.py --check-index`.

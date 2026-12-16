@@ -1,0 +1,54 @@
+{
+  "schema": "dxmt9.benchmark.static.v1",
+  "module_sha256": "a8270172b9356e5e4870658a54a2b06ef5545c4c771b0c456aa5d490b0f0a8a3",
+  "target": "3dmark06",
+  "procedures": {
+    "render_target": {
+      "address": "0x00432fa0",
+      "evidence_id": "ev_64feb70d2d4abce0e7e3e16839fd864be391fc3d7ad25f5265b28aba856ba0c0"
+    },
+    "depth_surface": {
+      "address": "0x00432fe0",
+      "evidence_id": "ev_7ee70d3aca4f37d38e4369a59e9a746dbe7c2cdebe876ca06d94973724aee1e2"
+    },
+    "clear": {
+      "address": "0x004330a0",
+      "evidence_id": "ev_72974ec1a7558e649d748f3b8c8fcaf1e2e5098d0ecc41634ab9fa106c853395"
+    },
+    "clear_masks": {
+      "address": "0x0045d000",
+      "evidence_id": "ev_35a840d75e48e0ade6904895d66fda9d9112ae426a0907d8b3da8f29e054279e"
+    }
+  },
+  "patterns": [
+    [
+      "Color",
+      "Draw",
+      "ColorDepth",
+      "Draw"
+    ],
+    [
+      "SwitchRT",
+      "Color",
+      "Draw",
+      "SwitchRT",
+      "ColorDepth"
+    ],
+    [
+      "SwitchDS",
+      "ColorDepth",
+      "Draw",
+      "SwitchDS",
+      "Color"
+    ],
+    [
+      "ColorDepth",
+      "Draw",
+      "Draw",
+      "Color",
+      "SwitchRT",
+      "SwitchDS",
+      "ColorDepth"
+    ]
+  ]
+}

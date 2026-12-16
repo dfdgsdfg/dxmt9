@@ -36,6 +36,7 @@ experiments/output/*
 *.rea-snapshot.json
 *.disasm
 *.gpr
+*.gzf
 *.rep/
 ghidra-checkpoint/
 *.pe
@@ -45,6 +46,10 @@ ghidra-checkpoint/
 !/agents/skills/workload-hunt/assets/cop-stream.json
 !/agents/skills/workload-hunt/assets/cop-pass.json
 !/agents/skills/workload-hunt/assets/PROVENANCE.json
+!/agents/skills/workload-hunt/assets/BENCHMARKS.json
+!/agents/skills/workload-hunt/assets/sfiv.json
+!/agents/skills/workload-hunt/assets/3dmark05.json
+!/agents/skills/workload-hunt/assets/3dmark06.json
 # Generated Render Tape bundles are large and reproducible. Curated fixtures
 # live under experiments/render-tapes/curated/ and are added deliberately with
 # `git add -f`; already tracked fixtures remain visible regardless of this rule.

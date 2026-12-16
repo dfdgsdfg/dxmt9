@@ -135,7 +135,8 @@ def render_pass(run, trace, lane):
     commit = [7, 0, 0, 0, 0, 0, 0, 0]
     commands = [[0, ds, 0, 0, 0, 0, 0, rt], draw]
     passes = chunks = 1
-    elisions = 0
+    depth = stencil = 0
+    masks = {"Back": 6, "Offscreen": 7, "Rect": 6, "Color": 1, "ColorDepth": 3}
     for i, action in enumerate(trace):
         op, _, boundary = action.partition("+")
         cut = bool(boundary) and lane == "scheduled"
@@ -150,16 +151,18 @@ def render_pass(run, trace, lane):
             rt = int(op == "Offscreen")
         if op != "Draw":
             commands.append([0, ds, 0, 0, 0, 0, 0, rt])
-        if op in ("Back", "Offscreen", "Rect"):
-            flags = 7 if op == "Offscreen" else 6
+        if op in masks:
+            flags = masks[op]
             commands.append([2, ds, flags, int(op == "Rect"), 0, 1, i + 1, 0])
-            elisions += int(not cut and op != "Rect")
+            if not cut and op != "Rect":
+                depth += bool(flags & 2)
+                stencil += bool(flags & 4)
         passes += int(cut or op != "Draw")
         commands.append(draw)
     commands.append(commit)
     row = run(commands)
     check(row, dict(draws=1 + len(trace), chunks=chunks, passes=passes,
-                    depth=elisions, stencil=elisions), "AttachmentHistory")
+                    depth=depth, stencil=stencil), "AttachmentHistory")
     return dict(commands=commands, counters=row, passes=row["passes"],
                 kept_depth_stencil=2 * row["passes"] - row["depth"] - row["stencil"])
 

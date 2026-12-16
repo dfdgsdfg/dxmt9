@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tomllib
 
+import benchmark_workloads as benchmarks
 import cop_workloads
 import query_profile
 import workload_provenance
@@ -27,6 +28,8 @@ MODELS = {
     "query": MODEL, "queue": "CommandQueue", "resource": "ProducerMarkReclaim",
     "present": "PresentFrameLatency", "buffer": "DynamicBufferStagedRingRefinement",
     "stream": "DynamicBufferStagedRingRefinement", "pass": "PassStoreElisionRefinement",
+    "sfiv": "DirectBindingShadowRefinement", "3dmark05": "DirectBindingShadowRefinement",
+    "3dmark06": "PassStoreElisionRefinement",
 }
 # Prefix is the training issue and target END. The drain is always executed.
 QUERY_SEEDS = [
@@ -166,9 +169,10 @@ def profile_inputs(target, profile, seed, cases):
         minimum = sum(bool(n) for n in profile["weights"])
         traces = query_profile.schedules(profile, seed)
     else:
-        cop_workloads.validate(target, profile)
+        generator = benchmarks if target in benchmarks.SOURCES else cop_workloads
+        generator.validate(target, profile)
         minimum = len(profile["patterns"])
-        traces = cop_workloads.schedules(target, profile, seed)
+        traces = generator.schedules(target, profile, seed)
     # Keep the initial controls and every fresh schedule.
     slots = range(13, cases - 1, 6)
     if len(slots) < minimum:
@@ -193,6 +197,8 @@ def search(target, run, seed, cases, report, profile=None):
     seeds = QUERY_SEEDS if query else [["Release"] * 4, ["Hold", "Hold", "Release", "Hold"]]
     if target in cop_workloads.ALPHABETS:
         alphabet, seeds = cop_workloads.ALPHABETS[target], cop_workloads.SEEDS[target]
+    elif target in benchmarks.ALPHABETS:
+        alphabet, seeds = benchmarks.ALPHABETS[target], benchmarks.SEEDS[target]
     rng = random.Random(seed)
     winners, inputs = {}, []
     hits = dict(positive=0, baseline=0, fresh=0, feedback=0)
@@ -257,6 +263,9 @@ def search(target, run, seed, cases, report, profile=None):
             hits["repeated_flush"] += int(any(op == "Flush" and events[i - 1]["covered"]
                                               and not e["complete"] and e["flushes"] == 1
                                               for i, (op, e) in enumerate(zip(PREFIX + trace + DRAIN, events))))
+        elif target in benchmarks.SOURCES:
+            for key, covered in benchmarks.coverage(target, trace, pair).items():
+                hits[key] = hits.get(key, 0) + int(covered)
         elif target == "stream":
             commands = pair["scheduled"]["commands"]
             for buf, key in enumerate(("vb_wrap", "ib_wrap")):
@@ -349,15 +358,15 @@ def main():
     parser.add_argument("--target", choices=ADAPTERS, default="query")
     parser.add_argument("--seed", type=int, default=12345)
     parser.add_argument("--cases", type=int, default=128)
-    parser.add_argument("--workload-profile", type=Path, help="reviewed query, stream or pass profile")
+    parser.add_argument("--workload-profile", type=Path, help="reviewed CoP, SFIV or 3DMark profile")
     parser.add_argument("--lib-dir", type=Path, default=BUILD)
     parser.add_argument("--tlc-jar", type=Path, help="verify query model and project four counterexamples")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", type=Path)
     mode.add_argument("--replay", type=Path)
     args = parser.parse_args()
-    if args.workload_profile and (args.replay or args.target not in ("query", "stream", "pass")):
-        parser.error("--workload-profile requires a new query, stream or pass campaign")
+    if args.workload_profile and (args.replay or args.target not in workload_provenance.FILES):
+        parser.error("--workload-profile requires a new workload-enabled campaign")
     if args.tlc_jar and (args.replay or args.target != "query"):
         parser.error("--tlc-jar requires a new query campaign")
     scratch = ROOT / "tests/ephyra/out"
@@ -384,7 +393,8 @@ def main():
                   library_sha256=sha256(library.read_bytes()).hexdigest(),
                   generator_sha256={p: sha256(Path(__file__).with_name(p).read_bytes()).hexdigest()
                                     for p in ("hunt_temporal.py", "query_monitor.py", "temporal_workloads.py",
-                                              "query_profile.py", "cop_workloads.py", "workload_provenance.py")},
+                                              "query_profile.py", "cop_workloads.py", "benchmark_workloads.py",
+                                              "workload_provenance.py")},
                   revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)))
     try:

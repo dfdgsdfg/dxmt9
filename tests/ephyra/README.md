@@ -290,6 +290,9 @@ bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --replay tests/ep
 | `buffer` | Vary completion placement across DISCARD, draw and commit. Count fresh backings with the adapter's byte and reuse checks enabled. |
 | `stream` | Vary dynamic VB and IB lock sizes, wrap and retirement. Count excess fresh backings and hazard seals per lock. |
 | `pass` | Change RT0 and depth attachments, clear and draw. Count extra passes and retained depth/stencil aspects per action across chunk cuts. |
+| `sfiv` | Interleave UP draws and stream-zero rebinds. Count extra full buffer binds and binding writes per draw across encoder restarts. |
+| `3dmark05` | Vary indexed draw stream slots, offsets and buffer identity. Count the same two binding costs. |
+| `3dmark06` | Switch RT0 and depth, then exercise color-only and color-plus-depth clears. Count extra passes and retained aspects across chunk cuts. |
 
 The four service schedules use 4–8 work items. `Hold` delays service and
 `Release` makes it available. Compare the excess count per item with eager
@@ -314,19 +317,50 @@ loaded as DirectWire V2 benchmarks.
 ### Workload profiles
 
 Use [workload-hunt](../../agents/skills/workload-hunt/SKILL.md) to run the
-portable CoP campaigns. Pass `--workload-profile FILE` to a new `query`,
-`stream` or `pass` hunt. Replay checks the embedded profile digest, regenerates
+portable campaigns. Pass `--workload-profile FILE` to a new `query`,
+`stream`, `pass`, `sfiv`, `3dmark05` or `3dmark06` hunt.
+Replay checks the embedded profile digest, regenerates
 the projected and perturbed inputs and verifies their paired counters.
 Unprofiled hunts need no game data.
 
 The [CoP provenance manifest](../../agents/skills/workload-hunt/assets/PROVENANCE.json)
 pins the three portable profile files, their generators and the five reviewed
-procedures. Bundled campaigns save a `workload_provenance` reference. The
+procedures. The [benchmark manifest](../../agents/skills/workload-hunt/assets/BENCHMARKS.json)
+records seven decompilations and one instruction range across three executables.
+Bundled campaigns save a `workload_provenance` reference. The
 manifest hashes exact file bytes while `workload_sha256` hashes canonical
 JSON for replay. Custom copies stay independent. The ordinary temporal
 tests check profile drift and inspect the Git index for misplaced raw
 artifacts. See [evidence checks](../../agents/skills/workload-hunt/SKILL.md#check-or-refresh-evidence)
 for the optional private archive verification.
+
+The [benchmark generator](../../scripts/run_suites/benchmark_workloads.py)
+accepts 1–16 patterns of 4–8 actions, covering all action kinds for that title.
+Order, resource IDs, offsets, draw counts and cuts are synthetic. Each
+perturbation inserts one `+cut` before an action. The eager lane ignores
+cuts. The scheduled lane ends and reopens the encoder or commits the chunk.
+
+- `sfiv` places `UP` draws in successive 64-byte slices of one upload buffer.
+  `Stream` and `StreamOffset` draw from a separate stream-zero buffer at offsets
+  0 and 64. Check that a UP draw replaces the prior stream-zero binding.
+  The reference separately attributes full binds to UP draws after checking
+  the total bind, offset and skip counts against the native adapter.
+- `3dmark05` uses `Indexed` and `IndexedOffset` at offsets 0 and 64.
+  `IndexedOther` switches buffers and `IndexedPair` uses the first buffer
+  plus a second slot. The shadow adapter observes the stream state at a
+  draw. Index contents, strides and vertex fetch are outside this model.
+- Both binding targets start with an empty encoder. A cut before the first
+  binding has no effect. The reference tracks each slot until the encoder
+  ends. A new handle requires a full bind, a changed offset requires one
+  offset write and exact repeats skip both. Compare the full binds and
+  the sum of both kinds of writes against the native counts.
+- `3dmark06` begins with live depth. `Draw`, `SwitchRT` and `SwitchDS` reuse
+  or change the attachments. `Color` and `ColorDepth` use zero rectangles and
+  masks 1 and 3. Only the second allows depth discard within a chunk.
+  Neither permits stencil discard. Score missed depth discards separately
+  as the number of `ColorDepth` actions minus native depth discards.
+  The native pass adapter checks the
+  result against a store-all reference.
 
 The [R2 generator](../../scripts/run_suites/cop_workloads.py) accepts 4–8
 actions per pattern. These templates exercise reviewed control flow with
