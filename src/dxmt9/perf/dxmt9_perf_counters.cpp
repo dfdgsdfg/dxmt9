@@ -930,6 +930,13 @@ void countRenderPassStoreActionColor(std::uint32_t action) {
   }
 }
 
+test::DepthStoreSnapshot test::snapshotDepthStores() {
+  const auto& c = counters();
+  return {c.renderPassStoreActionDepthStore.load(std::memory_order_relaxed),
+          c.renderPassStoreActionDepthDontCare.load(std::memory_order_relaxed),
+          c.renderSplitQuery.load(std::memory_order_relaxed)};
+}
+
 void countRenderPassStoreActionDepth(std::uint32_t action) {
   auto& c = counters();
   switch (action) {
@@ -1010,6 +1017,12 @@ void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta)
       break;
     case SubpassFusionDiagBucket::DryRunFailedIslands:
       add(c.subpassFusionDryRunFailedIslands, delta);
+      break;
+    case SubpassFusionDiagBucket::PreflightQueryIslands:
+      add(c.subpassFusionPreflightQueryIslands, delta);
+      break;
+    case SubpassFusionDiagBucket::PreflightUmaConstIslands:
+      add(c.subpassFusionPreflightUmaConstIslands, delta);
       break;
     case SubpassFusionDiagBucket::DryRunRecords:
       add(c.subpassFusionDryRunRecords, delta);

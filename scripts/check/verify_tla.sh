@@ -56,6 +56,8 @@ normal_models=(
   VsConstantBankSplit
   SurfaceUploadRing
   CrossChunkRenderGraph
+  QueuedPassContinuation
+  PhysicalPassHints
   AsyncPsoPrefetch
   InlineTextureStaging
   PresentCbSplit
@@ -72,6 +74,7 @@ normal_models=(
   ShaderDualBackendCache
   UnifiedShaderIrPipeline
   Metal4PassFenceAndVisibility
+  Metal4VisibilityAccumulation
   ConstRingCrossCbRetentionAndPresentPacing
   MultiReaderFenceAndPresentSync
   UmaTextureUploadAndDynamicStream
@@ -94,6 +97,7 @@ normal_models=(
   DirectAirDefaultPromotionAndTileInput
   PeConstCutAndEventStallKick
   PeQuerySubmissionHints
+  PeOcclusionHistory
   UmaConstRingDirectBind
   PackedSuballocTrimAndUploadCursor
   ReplayWaterlineAndNoSharedPtr
@@ -104,10 +108,10 @@ normal_models=(
   TrackCMemoryAndPassClosure
 )
 
-expected_normal_count=92
+expected_normal_count=96
 expected_progress_count=5
-expected_counterexample_count=262
-expected_cfg_count=359
+expected_counterexample_count=285
+expected_cfg_count=386
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -164,6 +168,7 @@ counterexample_models=(
   "DynamicBufferStagedRingRefinement|.reuse-in-flight-backing.counterexample|Invariant NoOverwriteInFlightBacking is violated"
   "PassStoreElisionRefinement|.chunk-end-discard.counterexample|Invariant ObservedDepthStencilMatchesReference is violated"
   "PassStoreElisionRefinement|.partial-clear-discard.counterexample|Invariant ObservedDepthStencilMatchesReference is violated"
+  "PassStoreElisionRefinement|.ignore-physical-split.counterexample|Invariant ObservedDepthStencilMatchesReference is violated"
   "TracingGpuRetirement|.early-publication.counterexample|Invariant NoCompletionBeforePublication is violated"
   "TracingGpuRetirement|.stale-ticket.counterexample|Invariant NoStaleCompletion is violated"
   "TracingGpuRetirement|.early-reuse.counterexample|Invariant NoReuseBeforeConsumption is violated"
@@ -194,6 +199,9 @@ counterexample_models=(
   "QueryOcclusionResults|.read-before-fence.counterexample|Invariant NoReadBeforeGpu is violated"
   "QueryOcclusionResults|.stale-redirect.counterexample|Invariant ScopeIdentity is violated"
   "QueryOcclusionResults|.missing-failure.counterexample|Invariant FailedNeverSuccess is violated"
+  "Metal4VisibilityAccumulation|.reset-each-pass.counterexample|Invariant NoInventedOrLostSamples is violated"
+  "Metal4VisibilityAccumulation|.reset-after-completed-owner.counterexample|Invariant NoInventedOrLostSamples is violated"
+  "Metal4VisibilityAccumulation|.drop-inherited-fusion.counterexample|Invariant NoInventedOrLostSamples is violated"
   "QueryReplayReceipt|.missing-completion.counterexample|Invariant NoCpuEarlySnapshot is violated"
   "QueryReplayReceipt|.missing-gpu-completion.counterexample|Invariant NoGpuEarlySuccess is violated"
   "QueryReplayReceipt|.ignore-superseded.counterexample|Invariant SnapshotAdmissionIdentity is violated"
@@ -249,6 +257,19 @@ counterexample_models=(
   "VsConstantBankSplit|.clear-ever-written-on-cb.counterexample|Invariant GpuReadsExactHostValues is violated"
   "SurfaceUploadRing|.skip-lock-wait.counterexample|Invariant NoConcurrentSubresourceAccess is violated"
   "SurfaceUploadRing|.skip-raii-cleanup.counterexample|Invariant ShutdownUnblocksWaiters is violated"
+  "QueuedPassContinuation|.early-close.counterexample|Invariant NoDiscardedRead is violated"
+  "QueuedPassContinuation|.late-close.counterexample|Invariant NoDiscardedRead is violated"
+  "QueuedPassContinuation|.middle-close.counterexample|Invariant NoDiscardedRead is violated"
+  "QueuedPassContinuation|.double-count.counterexample|Invariant CountOnce is violated"
+  "QueuedPassContinuation|.discard-reload.counterexample|Invariant NoDiscardedRead is violated"
+  "QueuedPassContinuation|.missed-clear.counterexample|Invariant FreshClearElided is violated"
+  "QueuedPassContinuation|.stale-peek.counterexample|Invariant NoStalePeek is violated"
+  "PhysicalPassHints|.stale-hint.counterexample|Invariant NoLostSample is violated"
+  "PhysicalPassHints|.eager-query.counterexample|Invariant NoLostReload is violated"
+  "PhysicalPassHints|.shifted-limit.counterexample|Invariant NoLostReload is violated"
+  "PhysicalPassHints|.missed-kill.counterexample|Invariant DeadStoreElided is violated"
+  "PhysicalPassHints|.reopen-absent.counterexample|Invariant NoLostReload is violated"
+  "PhysicalPassHints|.ignore-omission.counterexample|Invariant ReattachOmittedStencil is violated"
   "CrossChunkRenderGraph|.discard-before-cross-chunk-sample.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "CrossChunkRenderGraph|.discard-present-source.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "CrossChunkRenderGraph|.partial-surface-op-discard.counterexample|Invariant ObservedMemoryMatchesReference is violated"
@@ -372,6 +393,12 @@ counterexample_models=(
   "CommandStreamRefinement|.early-retire.counterexample|Invariant BackingSound is violated"
   "CommandStreamRefinement|.keep-up.counterexample|Invariant UpBindingsSound is violated"
   "CommandStreamRefinement|.record-up.counterexample|Invariant UpBindingsSound is violated"
+  "PeOcclusionHistory|.threshold-five.counterexample|Invariant CandidateChoiceExact is violated"
+  "PeOcclusionHistory|.count-after-budget.counterexample|Invariant CandidateHistoryExact is violated"
+  "PeOcclusionHistory|.open-interval.counterexample|Invariant CandidateChoiceExact is violated"
+  "PeOcclusionHistory|.stale-epoch.counterexample|Invariant CandidateHistoryExact is violated"
+  "PeOcclusionHistory|.stale-generation.counterexample|Invariant QueryHistoryExact is violated"
+  "PeOcclusionHistory|.ignore-overlap.counterexample|Invariant CandidateHistoryExact is violated"
   "PeQuerySubmissionHints|.forget-latch.counterexample|Invariant HintMatchesHistory is violated"
   "PeQuerySubmissionHints|.count-repeat.counterexample|Invariant HistoryExact is violated"
   "PeQuerySubmissionHints|.non-flush.counterexample|Invariant HistoryExact is violated"

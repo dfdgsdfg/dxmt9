@@ -305,6 +305,14 @@ struct ShaderDecoderRejectSnapshot {
   std::uint64_t declMethodUnsupported = 0;
 };
 ShaderDecoderRejectSnapshot snapshotShaderDecoderRejects();
+
+// Effective Metal actions, sampled before and after a drained test queue.
+struct DepthStoreSnapshot {
+  std::uint64_t store = 0;
+  std::uint64_t dontCare = 0;
+  std::uint64_t querySplits = 0;
+};
+DepthStoreSnapshot snapshotDepthStores();
 }  // namespace test
 
 // R-BACK-3.7 / 3.8 / 4.8 — MTL4Archive prewarming counters.
@@ -353,6 +361,8 @@ enum class SubpassFusionDiagBucket : std::uint8_t {
   PairReady,
   PendingClearIslands,
   DryRunFailedIslands,
+  PreflightQueryIslands,
+  PreflightUmaConstIslands,
   DryRunRecords,
   AttemptedPairs,
   AcceptedPairs,

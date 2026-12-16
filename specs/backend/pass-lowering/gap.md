@@ -15,4 +15,5 @@ Companions: [requirements.md](requirements.md), [spec.md](spec.md), [Backend gap
 |---|---|---|---|
 | Subpass fusion Direct AIR tile-input lowering | partial | Optional Direct AIR `[[color(k)]]` tile-input lowering (currently falls back to MSL) and additional wild multi-title telemetry. | `R-BACK-46.4`, `R-BACK-46.8` |
 | Wild `Conservative` vs `TBDR` A/B benchmarks | partial | Capture matched observer-off A/B benchmarks on 3DMark05/06 and SFIV (CoP Day A/B passes with 0 GPU errors). | `R-BACK-46.3`, `R-BACK-46.7`, `R-BACK-46.9` |
+| Query and queued pass lifetime | partial | The [single-run diagnostics](../../../docs/performance/baselines/baselines-pass-planning-20261216.md) precede the revised store, aspect and visibility decisions. M1 oracles cover carried and fused scopes, sRGB changes and depth-only formats. Game frequency, bandwidth and frame-time effects remain unmeasured. | `R-BACK-46.5`, `R-BACK-46.8`, `R-BACK-46.9` |
 | TLA+ model/code binding | ongoing | Maintain TLA+ refinement binding on future encoder, pass-fusion, or hazard changes. | `R-BACK-46.1`–`46.2`, `R-BACK-46.5`–`46.7` |

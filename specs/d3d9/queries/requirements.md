@@ -40,6 +40,10 @@ changes are ordered boundaries, including empty and repeated BEGIN/END.
 
 Each actual render pass contributes independently. Reusing an offset in a new
 Metal encoder must not assume that Metal adds to a previous pass's value.
+Every new encoder that attaches a partially used buffer must preserve its
+earlier contributions through completion, including slots whose query has
+already ended. A fused pass must honor an active scope inherited from
+another chunk and count each user draw exactly once.
 Results become readable only after the actual END receipt completes and all
 contributions have retired successfully. Capacity/allocation/encoding failure
 must fail closed, never produce synthetic visibility or a successful zero.

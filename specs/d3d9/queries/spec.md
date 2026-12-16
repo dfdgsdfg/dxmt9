@@ -201,7 +201,16 @@ creates a multithreaded device and adds a second EVENT reader and a
 cross-thread occlusion BEGIN. Value `3` makes the visibility fixture trigger
 grouped submissions with software-transformed draws, one indexed and one
 unindexed. The EVENT fixture checks dormancy, reactivation and a trained
-object across Reset. The visibility fixture checks two objects sharing one
+object across Reset. A separate first OCCLUSION BEGIN on a fresh device
+must preserve the preceding half-screen depth across a possible visibility
+split. A later full depth clear follows the queried draw. Check 128 visible
+samples and every red and blue pixel before training the other objects.
+A second object spans three passes with sRGB writes toggled twice. Its
+full and half-width draws contribute 256 and 128 samples. The final
+hidden draw contributes zero. Check 384 samples and a green left half
+with a blue right half.
+The [public regression](../../../docs/performance/baselines/baselines-pass-planning-20261216.md#physical-query-boundaries)
+records the provider control. The visibility fixture checks two objects sharing one
 budget, expiry after two clean issues, adjacent queries, a cut inside an outer
 query and FLUSH with no later draw. With `DXMT9_PE_CHUNK_MAX_RECORDS=16` it
 also fills the writer with 15 clears and a Present before the next hint.
@@ -239,6 +248,26 @@ A PE cut may cause additional passes or command buffers. The result includes
 each contributing interval exactly once in either case. Color, depth, stencil
 and multisample contents required by later work survive the boundary.
 
+Both the ordinary and fused Metal 4 descriptors use
+`preparePassVisibility`. An active scope always needs a visibility
+buffer. An ordinary pass can also reserve one for a possible in-pass
+BEGIN. A fused chain contains no local issue and can inherit a scope from
+the preceding chunk. Rejected fusion leaves that scope available for
+serial encoding. Only an opened encoder activates its prepared scope.
+
+After buffer acquisition or rotation, a zero slot cursor selects
+`MTLVisibilityResultTypeReset`. Any used slot in the attached buffer
+requires `MTLVisibilityResultTypeAccumulate` to preserve earlier results,
+even when all of their owners have ended. The cursor belongs to the
+buffer, independently of current query membership. An encoder that
+only clears allocates no counting interval.
+
+Each buffer has 512 slots. An OCCLUSION issue after the last slot
+forces a pass close. The next pass that needs visibility obtains a
+fresh buffer, while the command buffer retains the previous one.
+The completion callback reads each contribution before returning any
+buffer to the pool.
+
 Each counted interval uses a fresh zeroed eight-byte contribution. On
 completion the encoder credits the retained scope. Helper work does not
 contribute. The BEGIN sentinel prevents publication while the query remains
@@ -247,10 +276,15 @@ active, and the shared slot token protects reissue. Public reads clamp the
 a successful zero. The shared generation and GPU fence gates in section 3.1
 also apply to a completely hidden draw.
 
-Evidence owners: `QueryOcclusionResults.tla`, the shared predicates in
-`include/dxmt9/query_occlusion.hpp`, core lifecycle tests, and the production
-Metal occlusion oracle. Model safety does not prove Metal sample bytes or wild
-performance; remaining gates belong to the D3D9 and verification gap rows.
+[`Metal4VisibilityAccumulation`](../../verification/tla/Metal4VisibilityAccumulation.tla)
+and `QueryOcclusionResults.tla` cover bounded ownership and counting.
+The shared predicates in `include/dxmt9/query_occlusion.hpp` and
+`dxmt9_direct_wire_query_adapter.hpp` bind these decisions to the provider.
+Core lifecycle tests and [Metal oracles](../../../docs/performance/baselines/baselines-pass-planning-20261216.md#visibility-across-encoders)
+check sample counts and pixels. The 515-draw rotation test verifies the
+outer query across both buffers and the latest generation of the reissued
+inner query. Remaining qualification gates belong to the D3D9 and
+verification gap rows.
 
 ---
 

@@ -1,4 +1,7 @@
 #include "direct_wire_reference.hpp"
+#include "metal/dxmt9_direct_wire_query_adapter.hpp"
+#include "metal/dxmt9_pass_store_elision.hpp"
+#include "wire/d3d9_uma_const_ring.hpp"
 
 #include <cassert>
 #include <cstdlib>
@@ -157,6 +160,13 @@ DirectEncodeChunkResult differential(Builder& b, DirectEncodeChunkOptions option
   return result;
 }
 void coverage() {
+  static_assert(!needsPassVisibility(false, false));
+  static_assert(needsPassVisibility(false, true));
+  static_assert(needsPassVisibility(true, false));
+  static_assert(needsPassVisibility(true, true));
+  static_assert(!mustAccumulateVisibility(0u));
+  static_assert(mustAccumulateVisibility(1u));
+  static_assert(mustAccumulateVisibility(511u));
   Builder b;
   b.bind();
   for (unsigned bank = 0; bank < 6; ++bank)
@@ -567,6 +577,96 @@ void renderPassDiagnostics() {
       FakeMetalBackendOps::closeRenderPassWithDiscard(ds, color, reason);
     }
   };
+  // A prefix query or a ring descriptor anywhere in the island would make
+  // scratch replay decline. The complete island must stay on the original
+  // serial path, even when the remaining two passes form a viable pair.
+  for (unsigned bits = 1u; bits < 16u; ++bits) {
+    const bool query = (bits & 1u) != 0u;
+    const bool bank = (bits & 14u) != 0u;
+    const auto uma =
+        section(D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK,
+                D9CCommandChunkWireUmaConstBank{256u, 0u, 0u, d3d9::kUmaVsSubBankRegs, 0u});
+    Builder candidate;
+    candidate.bind();
+    if (query) candidate.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+    if (bits & 2u) candidate.add(28, draw({uma}));
+    candidate.add(1, draw());
+    if (bits & 4u) candidate.add(1, draw({uma}));
+    candidate.add(1, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0}),
+                           section(2, D9CCommandChunkWireTextureBinding{0, 1, 0, 0})}));
+    candidate.add(1, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 6, 0}),
+                           section(2, D9CCommandChunkWireTextureBinding{0, 1, 4, 0})}));
+    if (bits & 8u) candidate.add(1, draw({uma}));
+    candidate.seal();
+    // The reference uses zero constants. Supply the same bytes in the ring
+    // and independently check that the real descriptor was applied.
+    SerialReferenceOracle reference;
+    reference.run(candidate.chunk);
+    std::array<std::byte, 4096> ring{};
+    for (bool observe : {false, true}) {
+      DirectMetalEncoder encoder;
+      encoder.state().bindToCurrentThread();
+      encoder.state().setUmaConstRing(ring.data(), ring.size());
+      Spy spy;
+      spy.semantic.observations.reserve(8u);
+      spy.reasons.reserve(4u);
+      DirectEncodeChunkOptions options{};
+      options.countersEnabled = observe;
+      const auto before = allocations;
+      countAllocations = true;
+      const auto result = encoder.encodeWireChunk(candidate.chunk, spy, options);
+      countAllocations = false;
+      require(result.succeeded && spy.semantic.observations == reference.semantic.observations);
+      require(allocations == before && spy.bindingsMatch && spy.tails == 1u);
+      require(result.openedPasses == 3u && spy.reasons.size() == 3u);
+      require(encoder.state().umaVsBanks[0].live == bank);
+      if (bank) require(encoder.state().umaVsBanks[0].cursor == 256u);
+      require(spy.count(Reason::IslandsAnalyzed) == observe);
+      require(spy.count(Reason::DryRunFailedIslands) == observe);
+      require(spy.count(Reason::PreflightQueryIslands) == (observe && query));
+      require(spy.count(Reason::PreflightUmaConstIslands) == (observe && !query));
+      require(spy.count(Reason::DryRunRecords) == 0u);
+      require(spy.count(Reason::AttemptedPairs) == 0u);
+    }
+  }
+  // Cursor zero is valid. A later inline write must materialize the bank
+  // exactly once and preserve every other register on the serial path.
+  for (bool observe : {false, true}) {
+    using Register = std::array<float, 4>;
+    std::array<Register, d3d9::kUmaVsSubBankRegs> original{};
+    for (unsigned i = 0; i < original.size(); ++i)
+      original[i] = {i + 1.f, i + 2.f, i + 3.f, i + 4.f};
+    std::array<std::byte, 4096> ring{};
+    std::memcpy(ring.data(), original.data(), sizeof(original));
+    Builder b;
+    b.bind();
+    b.add(
+        1,
+        draw({section(D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK,
+                      D9CCommandChunkWireUmaConstBank{0u, 0u, 0u, d3d9::kUmaVsSubBankRegs, 0u})}));
+    auto expected = original;
+    expected[3] = {31.f, 32.f, 33.f, 34.f};
+    auto patch = bytes(D9CCommandChunkWireConstantRange{3u, 1u});
+    auto value = bytes(expected[3]);
+    patch.insert(patch.end(), value.begin(), value.end());
+    b.add(D9C_COMMAND_RECORD_SET_VS_CONST_F, std::move(patch));
+    b.add(1, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0}),
+                   section(2, D9CCommandChunkWireTextureBinding{0, 1, 0, 0})}));
+    b.seal();
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    encoder.state().setUmaConstRing(ring.data(), ring.size());
+    Spy spy;
+    DirectEncodeChunkOptions options{};
+    options.countersEnabled = observe;
+    const auto result = encoder.encodeWireChunk(b.chunk, spy, options);
+    require(result.succeeded && result.encodedDraws == 2u && spy.bindingsMatch);
+    require(spy.count(Reason::PreflightUmaConstIslands) == observe);
+    require(spy.count(Reason::AttemptedPairs) == 0u);
+    require(!encoder.state().umaVsBanks[0].live);
+    require(std::equal(expected.begin(), expected.end(), spy.bound.vsConstF.begin()));
+    require(std::memcmp(ring.data(), original.data(), sizeof(original)) == 0);
+  }
   // Consecutive passes have a real producer/consumer relationship. The
   // fake has no physical surface metadata, so the final planner must decline.
   for (const bool readback : {false, true}) {
@@ -882,6 +982,101 @@ void deferredDepthStencilStoreDiscard() {
     require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 1);
     require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 0u &&
             fake.closeDiscards[1] == 0u);
+  }
+}
+
+void fallbackStoreLookaheadBounds() {
+  // Call the physical-pass fallback directly so the DAG cannot satisfy the
+  // assertions first. Only records after the opening draw count toward the cap.
+  unsigned sampledLookups = 0u;
+  const auto inspect = [&](const Builder& b, unsigned remaining = 0u, bool defer = false,
+                           std::size_t trim = 0u, unsigned inherited = 0u) {
+    const auto& chunk = b.chunk;
+    sampledLookups = 0u;
+    std::array<core::Handle, 20> textures{};
+    if (inherited & (1u << 19u)) textures[19] = core::Handle{42u};
+    auto owner = [](core::Handle h) { return h.value; };
+    auto sampled = [&](core::Handle h) {
+      ++sampledLookups;
+      return h.value == 42u ? 2u : h.value;
+    };
+    return predictEagerDsDiscardWithStatus(
+        {chunk.slab.data(), chunk.slab.size() - trim}, chunk.handles, chunk.recordCount, 1u,
+        {core::Handle{2u}, {}, {}, {}}, core::Handle{4u}, {}, {}, false, false, textures, inherited,
+        remaining != 0u, remaining, defer, owner, sampled,
+        [](const auto&, core::Handle, unsigned flags, const auto&, const auto&, bool) {
+          return PendingClearEligibilityInput{.viewportCoversAttachment = true,
+                                              .requestedAspects = static_cast<std::uint8_t>(flags),
+                                              .backingPresentAspects = 7u,
+                                              .preservesUnclearedAspects = true};
+        });
+  };
+  // A vertex sampler can alias RT0 via a different object. Skip the lookup
+  // if the first draw never happens or the binding is replaced before it.
+  for (const bool unbind : {false, true}) {
+    for (const bool redraw : {false, true}) {
+      Builder b;
+      b.add(1, draw());
+      if (unbind)
+        b.add(28, draw({section(D9C_COMMAND_CHUNK_SECTION_TEXTURE,
+                                D9CCommandChunkWireTextureBinding{
+                                    19u, 1u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0u})}));
+      if (redraw) b.add(1, draw());
+      b.clear(6u);
+      b.seal();
+      const auto result = inspect(b, 0u, false, 0u, 1u << 19u);
+      const bool sampledAlias = redraw && !unbind;
+      require(sampledLookups == unsigned(sampledAlias));
+      require(result.discardMask == (sampledAlias ? 0u : 6u) && !result.undecided);
+      require(!inspect(b, 0u, true, 0u, 1u << 20u).discardMask && !sampledLookups);
+    }
+  }
+  for (unsigned distance : {511u, 512u, 513u}) {
+    Builder b;
+    b.add(1, draw());
+    for (unsigned i = 1; i < distance; ++i)
+      b.constant(0, i);
+    b.clear(6u);
+    b.seal();
+    const auto result = inspect(b);
+    require(result.discardMask == (distance > 512u ? 0u : 6u));
+    require(result.undecided == (distance > 512u));
+  }
+  {
+    Builder b;
+    b.add(1, draw());
+    b.constant(0, 0);
+    b.add(1, draw());
+    b.clear(2u);
+    b.seal();
+    require(inspect(b, 3u).discardMask == 2u);
+    for (unsigned n : {1u, 2u}) {
+      const auto split = inspect(b, n, true);
+      require(!split.discardMask && !split.undecided);
+    }
+    const auto truncated = inspect(b, 0u, true, 1u);
+    require(!truncated.discardMask && !truncated.undecided);
+  }
+  for (bool query : {false, true}) {
+    Builder b;
+    b.add(1, draw());
+    if (query) b.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+    b.seal();
+    for (bool defer : {false, true}) {
+      const auto result = inspect(b, 0u, defer);
+      require(!result.discardMask && result.undecided == (query || defer));
+      require(!inspect(b, 1u, defer).undecided);
+    }
+  }
+  {
+    Builder b;
+    b.add(1, draw());
+    b.add(28, draw({section(D9C_COMMAND_CHUNK_SECTION_TEXTURE,
+                            D9CCommandChunkWireTextureBinding{0u, 1u, 99u, 0u})}));
+    b.clear(6u);
+    b.seal();
+    const auto invalid = inspect(b, 0u, true);
+    require(!invalid.discardMask && !invalid.undecided);
   }
 }
 
@@ -1293,6 +1488,7 @@ int main() {
   lifecycleNegativeTraces();
   sampledTextureHazardMask();
   deferredDepthStencilStoreDiscard();
+  fallbackStoreLookaheadBounds();
   eagerDepthStencilStoreElision();
   policies();
   modelStateTraces();

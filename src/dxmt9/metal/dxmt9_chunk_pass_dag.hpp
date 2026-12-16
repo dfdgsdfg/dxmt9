@@ -91,6 +91,11 @@ public:
     bool openAtChunkEnd = false;
     bool srgbWriteEnable = false;
     bool isLookahead = false;
+    bool continuesInLookahead = false;
+    bool continuesAfterQuery = false;
+    // Only the local record span participates in speculative replay.
+    bool hasPrefixQuery = false;
+    bool hasUmaConstBank = false;
     // Bit i is 1 iff tracked_[i] has color aspect (bit 0) live immediately AFTER this event.
     std::uint64_t postEventLiveColorBitset = ~0ull;
     PassDagHints hints{};
@@ -101,6 +106,7 @@ public:
     trackedCount_ = 0u;
     lookupCursor_ = 0u;
     preexistingPassEventIndex_ = kInvalidIndex;
+    preexistingAtLocalEnd_ = false;
     valid_ = false;
   }
 
@@ -114,6 +120,10 @@ public:
     if (!valid_ || preexistingPassEventIndex_ >= eventCount_) return nullptr;
     return &events_[preexistingPassEventIndex_].hints;
   }
+
+  // QueuedPassContinuation.FreshClearElided: only the carried event that
+  // survived the local scan can resolve a pending store at this chunk's tail.
+  bool preexistingPassAtLocalEnd() const noexcept { return valid_ && preexistingAtLocalEnd_; }
 
   // O(1) amortized monotonic lookup by chunk record index.
   const PassDagHints* findHintsForDrawRecord(std::uint32_t recordIndex) noexcept {
@@ -278,12 +288,12 @@ public:
     bool preexistingOpen = initialState.passOpen;
     std::array<core::Handle, 4> openRts = initialState.openRts;
     core::Handle openDs = initialState.openDs;
-    bool openDsHasDepth = initialState.openDsHasDepth;
-    bool openDsHasStencil = initialState.openDsHasStencil;
     bool openSrgbWrite = initialState.openPassSrgbWrite;
     ActivePassWriteTextures openWrites = initialState.activeWriteTextures;
     std::uint32_t activePassEventIndex = kInvalidIndex;
     std::uint32_t nextSegmentStart = 0u;
+    std::uint32_t lastQueryEnd = 0u;
+    std::uint32_t lastUmaConstEnd = 0u;
     bool hasPresent = false;
     bool hasReadback = false;
 
@@ -335,8 +345,6 @@ public:
       preexistingOpen = false;
       openRts = {};
       openDs = {};
-      openDsHasDepth = false;
-      openDsHasStencil = false;
       openSrgbWrite = false;
       openWrites = {};
       activePassEventIndex = kInvalidIndex;
@@ -510,6 +518,9 @@ public:
             }
             const auto secBytes = payload.subspan(desc.payloadOffset, desc.byteSize);
             switch (desc.kind) {
+              case D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK:
+                if (!inLookahead) lastUmaConstEnd = i + 1u;
+                break;
               case D9C_COMMAND_CHUNK_SECTION_UMA_UP:
                 sharedUp = true;
                 break;
@@ -648,14 +659,11 @@ public:
               }
             }
             const bool drawUsesDepth = drawActuallyUsesDepth();
-            const bool depthIncompatible =
-                preexistingOpen && openDs && !openDsHasDepth && drawUsesDepth;
-            const bool stencilIncompatible =
-                preexistingOpen && openDs && !openDsHasStencil && stencilEnable;
+            const bool needsReopen =
+                preexistingOpen && initialState.needsDsReopen(drawUsesDepth, stencilEnable);
             const bool needDs = !omitUnusedDsPass || drawUsesDepth || stencilEnable;
             const bool dsIncompatible =
-                openDs ? (openDs != ds || depthIncompatible || stencilIncompatible)
-                       : (needDs && static_cast<bool>(ds));
+                openDs ? (openDs != ds || needsReopen) : (needDs && static_cast<bool>(ds));
             const bool changed =
                 passOpen && (openRts != rts || dsIncompatible || openSrgbWrite != srgbWriteEnable);
             if (hazard || changed) {
@@ -720,6 +728,8 @@ public:
               if (!inLookahead) {
                 passEv.firstSegmentRecordIndex = nextSegmentStart;
                 passEv.endSegmentRecordIndex = i + 1u;
+                passEv.hasPrefixQuery = lastQueryEnd > nextSegmentStart;
+                passEv.hasUmaConstBank = lastUmaConstEnd > nextSegmentStart;
               }
               passEv.pendingClearAspects = pendingClear.aspects;
               passEv.usesDepth = drawActuallyUsesDepth() || ((pendingClear.aspects & 2u) != 0u);
@@ -765,8 +775,16 @@ public:
               auto& passEv = events_[activePassEventIndex];
               if (!inLookahead && !passEv.isLookahead) {
                 passEv.endSegmentRecordIndex = i + 1u;
+                passEv.hasUmaConstBank = lastUmaConstEnd > passEv.firstSegmentRecordIndex;
+              } else if (!passEv.isLookahead) {
+                passEv.continuesInLookahead = true;
               }
-              passEv.usesDepth = passEv.usesDepth || drawActuallyUsesDepth();
+              // Handled queries also count toward a physical record limit.
+              // Even a query in an earlier pass can move a split between
+              // otherwise compatible draws in the current pass.
+              const bool shiftedLimit = perNRecordsEnabled && !inLookahead && lastQueryEnd != 0u;
+              passEv.continuesAfterQuery |= passEv.hitQuery || shiftedLimit;
+              passEv.usesDepth = passEv.usesDepth || drawUsesDepth;
               passEv.usesStencil = passEv.usesStencil || stencilEnable;
               passEv.writesDepth = passEv.writesDepth || (zEnable && zWriteEnable);
               passEv.writesStencil = passEv.writesStencil || drawWritesStencil();
@@ -857,10 +875,11 @@ public:
         }
 
         if (kind == DirectWireOpcodeClass::Query) {
-          // Queries read only GPU occlusion/event state, never attachment pixels/depth.
-          // When the backend executes queries in-pass, mark hitQuery on the active
-          // pass without splitting it so a post-query draw does not poison backward
-          // DS/RT liveness before a subsequent Clear/Present.
+          // A query after the last draw can belong to the preceding physical
+          // pass yet fall inside the next segment's pre-draw record range.
+          if (!inLookahead) lastQueryEnd = i + 1u;
+          // The query itself never reads attachment data. A later compatible
+          // draw can still reload it if visibility setup forces a physical close.
           if (inPassQuerySupported && passOpen && activePassEventIndex != kInvalidIndex) {
             events_[activePassEventIndex].hitQuery = true;
             continue;
@@ -1067,6 +1086,7 @@ public:
     }
 
     if (activePassEventIndex != kInvalidIndex) {
+      preexistingAtLocalEnd_ = activePassEventIndex == preexistingPassEventIndex_;
       events_[activePassEventIndex].openAtChunkEnd =
           chunkEndCanDefer && !hasPresent && !hasReadback;
     }
@@ -1240,7 +1260,16 @@ private:
         continue;
       }
 
-      // EventKind::Pass
+      // QueuedPassContinuation.NoDiscardedRead and PhysicalPassHints.NoLostReload.
+      // A queue flush or a query fallback can end a physical encoder before
+      // the logical pass ends. A later clear cannot kill that earlier reload.
+      // A still-open encoder can resolve Unknown at the actual clear.
+      if (ev.continuesInLookahead || ev.continuesAfterQuery) {
+        for (const auto owner : ev.rtOwningTex) {
+          if (owner) setLiveByOwningId(owner, 1u);
+        }
+        if (ev.dsOwningTex) setLiveByOwningId(ev.dsOwningTex, 6u);
+      }
       std::uint64_t postColorLive = 0u;
       for (std::uint32_t ti = 0u; ti < trackedCount_; ++ti) {
         if ((tracked_[ti].liveMask & 1u) != 0u) {
@@ -1339,6 +1368,7 @@ private:
   std::uint32_t trackedCount_ = 0u;
   std::uint32_t lookupCursor_ = 0u;
   std::uint32_t preexistingPassEventIndex_ = kInvalidIndex;
+  bool preexistingAtLocalEnd_ = false;
   bool valid_ = false;
 };
 

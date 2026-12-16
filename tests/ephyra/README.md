@@ -314,6 +314,112 @@ when the same property and outcome survive. Replay verifies the concrete winners
 and reductions. Preserve these reports locally. They cannot be
 loaded as DirectWire V2 benchmarks.
 
+### Physical pass fallback
+
+`pass_store_elision_pbt` exercises the production wire decoder in
+`predictEagerDsDiscardWithStatus`. The independent store simulator
+poisons discarded depth and stencil and checks reloads against the
+always-store reference. Opcode 8 sets the sRGB write state. Opcode 4
+binds a texture to slot zero. Values 1 and 2 can alias color owners,
+3 and 4 can alias depth owners, 5 is unrelated and 0 explicitly unbinds
+the slot. Both sRGB directions, an unchanged mode, inherited aliases
+and replacement before a draw have deterministic controls.
+
+After the [build steps](#build-and-replay), run the focused tests and
+two deterministic streams from the repository root.
+
+```sh
+export RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra"
+export LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/elision-%p.profraw"
+cargo test --offline --manifest-path tests/ephyra/Cargo.toml --bin pass_store_elision_pbt
+for seed in 12345 987654; do
+  cargo run --offline --manifest-path tests/ephyra/Cargo.toml \
+    --bin pass_store_elision_pbt -- "$seed" 50000 || exit 1
+done
+```
+
+The native encoder tests exercise the 512-record cap, the last vertex
+sampler, short slabs, query fallback, DAG exhaustion and the distinction
+between an absent and an omitted stencil aspect. The GPU tests check
+pixels and sample totals. Preserve original temporal reports on a model
+change. Generate new reports with the same seed and profile, check
+inputs, hits and winners against the previous reports and replay the new
+reports with model and binary checks enabled.
+
+### Queued pass replay
+
+Add `--queued-encoder` to a new `pass` or `3dmark06` campaign to replay
+every generated input through the production encoder and a symbolic
+attachment store. Build the native test as well as the Ephyra adapter.
+
+```sh
+meson compile -C build dxmt9-cross-chunk-render-graph-prop-spec
+meson compile -C build-ephyra dxmt9_ephyra_pass_store_elision
+mkdir -p tests/ephyra/out
+work=$(mktemp -d tests/ephyra/out/queued-XXXXXXXX)
+for target in pass 3dmark06; do
+  profile=3dmark06
+  if [ "$target" = pass ]; then profile=cop-pass; fi
+  scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
+    --target "$target" --seed 12345 --cases 1024 --queued-encoder \
+    --workload-profile "agents/skills/workload-hunt/assets/$profile.json" \
+    --out "$work/$target" || exit 1
+  scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
+    --replay "$work/$target/report.json" || exit 1
+done
+```
+
+Each input starts with a draw. A `+cut` starts a new chunk **before**
+the marked action. For each row of `queued_cost.rows` compare the following
+policies on identical draws and clears.
+
+| Lane | Queued chunks visible | Pass closure |
+|---|---|---|
+| `whole` | Single chunk | Ignore all cuts |
+| `closed` | No | Close at every cut |
+| `queued` | Yes | Force close at every cut |
+| `carry` | Yes | Permit uninterrupted carry |
+| `late` | Yes | First permit carry, then finish the deferred pass at each cut |
+| `middle` | Yes | Force close after the second chunk if another follows |
+| `blind_carry` | No | Permit uninterrupted carry |
+
+The native test compares each load with a store-all reference before the
+next clear can hide a lost value. It checks final memory, draw count and
+effective stores. The [batch reader](../../scripts/run_suites/queued_pass_cost.py)
+retains each lane's pass count and color, depth and stencil stores.
+`check_budget` independently computes the following costs for this grammar.
+
+- Begin with a draw to RT0 and DS0. Every action ends with a draw.
+  Each clear or target switch adds one pass. A forced cut adds another
+  pass only before a plain `Draw`. The second cut is the only one forced
+  in `middle`.
+- Begin each aspect's store budget at the pass count. Subtract one for
+  every full clear of that aspect on a previously drawn attachment.
+  `Back` selects RT0 and clears depth and stencil on the current DS.
+  `Offscreen` selects RT1 and clears all three aspects. `Rect` partially
+  clears depth and stencil and kills no store. `Color` clears only color.
+  `ColorDepth` preserves stencil.
+- `whole`, `queued`, `carry`, `late` and `middle` must hit all four budgets
+  exactly. The two blind policies must always match the pass count.
+  With cuts they may store more than the minimum when the overwrite is
+  hidden. A value below the minimum fails in every lane.
+
+These checks run after the usual search and leave winner selection unchanged.
+The report records the executable digest, input digest and model hashes.
+Replay uses the local build by default. Supply `--queued-encoder PATH` to
+select a different native test binary. Each row must reproduce after a
+rebuild. No Metal device or game is needed for these checks.
+
+The [reduced witness](seeds/queued-pass-20261216.json) comes from CoP
+profile projection 13 and perturbation 14. An intervening draw reloads depth
+before a full clear. A forced close must preserve it. The default
+`dxmt9-direct-wire-metal-oracle-spec` checks the same case with GPU
+readback. The placement of the cut and flush is synthetic.
+An additional cost witness is `Draw+cut, Back+cut`. At the second cut a
+visible full clear can eliminate two stores. Insert a draw before that
+clear and both stores are needed. Query fallback and shifted record limits
+have separate native fixtures outside these two action alphabets.
+
 ### Workload profiles
 
 Use [workload-hunt](../../agents/skills/workload-hunt/SKILL.md) to run the

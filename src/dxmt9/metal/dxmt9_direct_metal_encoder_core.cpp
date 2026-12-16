@@ -28,9 +28,6 @@ bool drawActuallyUsesDepth(const DirectEncodeState& state) noexcept {
   if (state.renderStates[core::RS_Z_WRITE_ENABLE] != 0u) return true;
   return state.renderStates[core::RS_Z_FUNC] != 8u /* D3DCMP_ALWAYS */;
 }
-bool drawNeedsDepthStencil(const DirectEncodeState& state) noexcept {
-  return drawActuallyUsesDepth(state) || state.renderStates[core::RS_STENCIL_ENABLE] != 0u;
-}
 }  // namespace
 
 DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
@@ -47,28 +44,19 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     (void)state_.checkActivePassRawHazard(0);
   std::uint32_t recordsInWindow = 0;
   bool passHazardFree = false;
-  std::uint8_t activePassEagerDiscard = 0u;
-  std::uint8_t activePassEagerColorDiscard = 0u;
   using Split = perf::EncoderSplitReason;
   auto close = [&](Split reason, std::uint8_t discardAspects = 0u,
                    std::uint8_t colorDiscardMask = 0u) {
     if (state_.passOpen) {
       ops.closeRenderPassWithDiscard(discardAspects, colorDiscardMask, reason);
-      if (discardAspects != 0u || colorDiscardMask != 0u) {
-        const std::uint8_t uncounted =
-            static_cast<std::uint8_t>(discardAspects & ~activePassEagerDiscard);
-        if ((uncounted & 2u) != 0u) ++result.discardedDepthStores;
-        if ((uncounted & 4u) != 0u) ++result.discardedStencilStores;
-        for (std::size_t rtIdx = 0u; rtIdx < 4u; ++rtIdx) {
-          if ((colorDiscardMask & (1u << rtIdx)) != 0u &&
-              (activePassEagerColorDiscard & (1u << rtIdx)) == 0u) {
-            ++result.discardedColorStores;
-          }
-        }
-      }
+      // QueuedPassContinuation.CountOnce: eager discards were counted at
+      // open. A close can change only the still-pending store actions.
+      const auto ds = discardAspects & state_.pendingDsStoreMask;
+      if (ds & 2u) ++result.discardedDepthStores;
+      if (ds & 4u) ++result.discardedStencilStores;
+      result.discardedColorStores +=
+          std::popcount(static_cast<unsigned>(colorDiscardMask & state_.pendingColorStoreMask));
     }
-    activePassEagerDiscard = 0u;
-    activePassEagerColorDiscard = 0u;
     state_.onRenderPassClosed();
     state_.encoderDirty = encoderDirtyAfterMetal4PassClose();
     passHazardFree = false;
@@ -109,31 +97,15 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     clearHints.passWritesStencil = clearHints.passUsesStencil;
     clearHints.readsAllTextures = false;
     clearHints.sampledTexCount = 0u;
-    bool ignoredStencil = false;
+    OpenedPassAttachments ignored{};
     if (!ops.openRenderPassWithHints(pending.renderTargets, flushDs, &pending, writes, clearHints,
-                                     ignoredStencil))
+                                     ignored))
       return false;
     ++result.openedPasses;
     ++result.pendingClearsFlushed;
     ops.closeRenderPassWithDiscard(0u, 0u, Split::ClearBarrier);
     pending.reset();
     state_.encoderDirty = state_.encoderDirty | encoderDirtyAfterMetal4PassClose();
-    return true;
-  };
-  auto split = [&](bool more, bool passBoundary) {
-    if (__builtin_expect(options.midChunkPolicy == MidChunkCommitPolicy::Off, 1) || !more) {
-      return true;
-    }
-    const bool perPass = options.midChunkPolicy == MidChunkCommitPolicy::PerRenderPass &&
-                         passBoundary && result.committedSubCbs < options.midChunkCap;
-    const bool perN = options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
-                      options.midChunkCap && recordsInWindow >= options.midChunkCap;
-    if (!perPass && !perN) return true;
-    close(Split::OrderedControl);
-    if (!flushClear()) return false;
-    if (!ops.commitSubCommandBuffer(false, chunk.chunkSeqId, false, 0)) return false;
-    ++result.committedSubCbs;
-    recordsInWindow = 0;
     return true;
   };
   if (chunk.slab.size() < sizeof(D9CCommandChunkWireHeader)) return fail();
@@ -171,7 +143,35 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); },
         ops.supportsInPassQueries());
   }
-  bool deferredPassFromPrevChunk = state_.passOpen;
+  // PhysicalPassHints.HintScope: only the encoder carried into this chunk
+  // can consume the preexisting event's slot masks. Every newly opened
+  // pass increments openedPasses, including after a query or record limit
+  // split. No mutable flag needs to follow the individual close paths.
+  auto closeWithCarriedHints = [&](Split reason, std::uint8_t ds = 0u, std::uint8_t colors = 0u) {
+    if (state_.passOpen && result.openedPasses == 0u) {
+      if (const auto* hints = passDag_.getPreexistingPassHints(); hints && hints->valid) {
+        ds |= hints->dsDiscardMask & state_.pendingDsStoreMask;
+        colors |= hints->colorDiscardMask & state_.pendingColorStoreMask;
+      }
+    }
+    close(reason, ds, colors);
+  };
+  auto split = [&](bool more, bool passBoundary) {
+    if (__builtin_expect(options.midChunkPolicy == MidChunkCommitPolicy::Off, 1) || !more) {
+      return true;
+    }
+    const bool perPass = options.midChunkPolicy == MidChunkCommitPolicy::PerRenderPass &&
+                         passBoundary && result.committedSubCbs < options.midChunkCap;
+    const bool perN = options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
+                      options.midChunkCap && recordsInWindow >= options.midChunkCap;
+    if (!perPass && !perN) return true;
+    closeWithCarriedHints(Split::OrderedControl);
+    if (!flushClear()) return false;
+    if (!ops.commitSubCommandBuffer(false, chunk.chunkSeqId, false, 0)) return false;
+    ++result.committedSubCbs;
+    recordsInWindow = 0;
+    return true;
+  };
   ops.prefetchLookaheadShaders(std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                                std::span<const DirectWireHandleRef>(chunk.handles),
                                header.recordCount, state_, options.lookaheadChunks);
@@ -204,17 +204,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         ops.applyInStreamBufferOverrides(upload.overrides, state_);
       }
       if (!upload.textureUploads.empty()) {
-        std::uint8_t closeDsDiscard = 0u;
-        std::uint8_t closeColorDiscard = 0u;
-        if (deferredPassFromPrevChunk && passDag_.valid()) {
-          if (const PassDagHints* preHints = passDag_.getPreexistingPassHints();
-              preHints && preHints->valid) {
-            closeDsDiscard |= preHints->dsDiscardMask;
-            closeColorDiscard |= preHints->colorDiscardMask;
-          }
-        }
-        deferredPassFromPrevChunk = false;
-        close(Split::Upload, closeDsDiscard, closeColorDiscard);
+        closeWithCarriedHints(Split::Upload);
         if (!flushClear()) return false;
         if (!ops.encodeUmaTextureUploads(upload)) return false;
       }
@@ -289,34 +279,19 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
           passHazardFree = !hazard;
         }
-        const bool depthIncompatible =
-            state_.openDs && !state_.openDsHasDepth && drawActuallyUsesDepth(state_);
-        const bool stencilIncompatible = state_.openDs && !state_.openDsHasStencil &&
-                                         (state_.renderStates[core::RS_STENCIL_ENABLE] != 0u);
-        const bool needDs = drawNeedsDepthStencil(state_);
-        const bool dsIncompatible =
-            state_.openDs
-                ? (state_.openDs != state_.depthStencil || depthIncompatible || stencilIncompatible)
-                : (needDs && static_cast<bool>(state_.depthStencil));
+        const bool usesDepth = drawActuallyUsesDepth(state_);
+        const bool usesStencil = state_.renderStates[core::RS_STENCIL_ENABLE] != 0u;
+        const bool needDs = usesDepth || usesStencil;
+        const bool dsIncompatible = state_.openDs
+                                        ? (state_.openDs != state_.depthStencil ||
+                                           state_.needsDsReopen(usesDepth, usesStencil))
+                                        : (needDs && static_cast<bool>(state_.depthStencil));
         const bool drawSrgbWrite = (state_.renderStates[core::RS_SRGB_WRITE_ENABLE] != 0u);
         const bool changed =
             state_.passOpen && (state_.openRts != state_.renderTargets || dsIncompatible ||
                                 state_.openPassSrgbWrite != drawSrgbWrite);
         if (hazard || changed) {
-          std::uint8_t deferredDsDiscard = 0u;
-          std::uint8_t deferredColorDiscard = 0u;
-          if (deferredPassFromPrevChunk && passDag_.valid()) {
-            // Pre-existing deferred pass closing before or after continuation draws in this chunk:
-            // resolve MTLStoreActionUnknown using the preexisting pass's backward liveness hints.
-            if (const PassDagHints* preHints = passDag_.getPreexistingPassHints();
-                preHints && preHints->valid) {
-              deferredDsDiscard = preHints->dsDiscardMask;
-              deferredColorDiscard = preHints->colorDiscardMask;
-            }
-          }
-          deferredPassFromPrevChunk = false;
-          close(hazard ? Split::Hazard : Split::RenderTargetChange, deferredDsDiscard,
-                deferredColorDiscard);
+          closeWithCarriedHints(hazard ? Split::Hazard : Split::RenderTargetChange);
           if (hazard) ++result.rawHazardSplits;
           if (!split(true, true)) return false;
         }
@@ -410,9 +385,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                 std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                 std::span<const DirectWireHandleRef>(chunk.handles), header.recordCount, i + 1u,
                 state_.renderTargets, passDs, state_.viewport, state_.scissorRect,
-                state_.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u, state_.textures,
-                perNEnabled, perNRemaining, chunkEndCanDefer,
-                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                state_.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u, drawSrgbWrite,
+                state_.textures, state_.nonNullTextureMask, perNEnabled, perNRemaining,
+                chunkEndCanDefer, [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle h) { return ops.resolveSampledTextureOwningId(h); },
                 [&](const std::array<core::Handle, 4>& rts, core::Handle ds,
                     std::uint32_t clearFlags, const D9CViewport& vp, const D9CRect& sc, bool scEn) {
                   return ops.resolveAttachmentClearFacts(rts, ds, clearFlags, vp, sc, scEn);
@@ -433,15 +409,12 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             effHints.depthLoadDontCare = (overwriteMask & 0x10u) != 0u;
           }
           effHints.srgbWriteEnable = drawSrgbWrite;
-          bool stencilAttached = static_cast<bool>(passDs);
-          bool depthAttached = static_cast<bool>(passDs);
+          OpenedPassAttachments attached{};
           if (!ops.openRenderPassWithHints(state_.renderTargets, passDs, pending, writes, effHints,
-                                           stencilAttached, &depthAttached))
+                                           attached))
             return false;
-          activePassEagerDiscard = effHints.dsDiscardMask;
-          activePassEagerColorDiscard = effHints.colorDiscardMask;
           for (std::size_t rtIdx = 0u; rtIdx < state_.renderTargets.size(); ++rtIdx) {
-            if (state_.renderTargets[rtIdx] && (effHints.colorDiscardMask & (1u << rtIdx)) != 0u) {
+            if (state_.renderTargets[rtIdx] && (attached.eagerColorMask & (1u << rtIdx)) != 0u) {
               ++result.discardedColorStores;
             }
             if (state_.renderTargets[rtIdx] &&
@@ -449,16 +422,18 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
               ++result.fullscreenOverwriteDontCareLoads;
             }
           }
-          if (passDs && depthAttached && effHints.depthLoadDontCare) {
+          if (passDs && attached.depth && effHints.depthLoadDontCare) {
             ++result.fullscreenOverwriteDontCareLoads;
           }
-          if ((effHints.dsDiscardMask & 2u) != 0u) ++result.discardedDepthStores;
-          if ((effHints.dsDiscardMask & 4u) != 0u) ++result.discardedStencilStores;
+          if (attached.depth && (effHints.dsDiscardMask & 2u)) ++result.discardedDepthStores;
+          if (attached.stencil && (effHints.dsDiscardMask & 4u)) ++result.discardedStencilStores;
           if (pending) ++result.pendingClearsFlushed;
           state_.pendingClear.reset();
-          state_.onRenderPassOpened(state_.renderTargets, passDs, writes, stencilAttached,
-                                    ops.preservesMetal4TablesOnPassOpen(), depthAttached,
-                                    drawSrgbWrite);
+          state_.onRenderPassOpened(state_.renderTargets, passDs, writes, attached,
+                                    ops.preservesMetal4TablesOnPassOpen(), drawSrgbWrite);
+          state_.pendingDsStoreMask =
+              effHints.deferDsStore ? (attached.attachedDsMask() & ~effHints.dsDiscardMask) : 0u;
+          state_.pendingColorStoreMask = attached.pendingColorMask;
           ++result.openedPasses;
         }
         if (!ops.flushDirtyBindingsAndDraw(state_, record.type, draw, chunk.handles,
@@ -506,15 +481,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
         }
       }
-      if (deferredPassFromPrevChunk && passDag_.valid()) {
-        if (const PassDagHints* preHints = passDag_.getPreexistingPassHints();
-            preHints && preHints->valid) {
-          discardAspects |= preHints->dsDiscardMask;
-          colorDiscardMask |= preHints->colorDiscardMask;
-        }
-      }
-      deferredPassFromPrevChunk = false;
-      close(Split::ClearBarrier, discardAspects, colorDiscardMask);
+      closeWithCarriedHints(Split::ClearBarrier, discardAspects, colorDiscardMask);
       if (wasOpen && !split(more, true)) return false;
       if (canCoalescePendingClear(facts)) {
         if (!state_.pendingClear.canCoalesce(facts, state_.renderTargets, state_.depthStencil))
@@ -538,7 +505,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         if (!split(more, false)) return false;
       } else {
         const bool boundary = state_.passOpen || state_.pendingClear.aspects;
-        close(Split::Query);
+        closeWithCarriedHints(Split::Query);
         if (!flushClear()) return false;
         if (!split(more, boundary)) return false;
         if (!ops.emitQueryIssue(payload, chunk.handles, chunk.chunkSeqId)) return false;
@@ -601,14 +568,6 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
         }
       }
-      if (deferredPassFromPrevChunk && passDag_.valid()) {
-        if (const PassDagHints* preHints = passDag_.getPreexistingPassHints();
-            preHints && preHints->valid) {
-          closeDsDiscard |= preHints->dsDiscardMask;
-          closeColorDiscard |= preHints->colorDiscardMask;
-        }
-      }
-      deferredPassFromPrevChunk = false;
       Split reason = Split::OrderedControl;
       if (kind == DirectWireOpcodeClass::Present)
         reason = Split::Present;
@@ -624,7 +583,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         else
           reason = Split::SurfaceCopy;
       }
-      close(reason, closeDsDiscard, closeColorDiscard);
+      closeWithCarriedHints(reason, closeDsDiscard, closeColorDiscard);
       if (!flushClear()) return false;
       if (!split(more, boundary)) return false;
       bool ok = false;
@@ -750,14 +709,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       if (islandLen < 2u) continue;
 
       const auto islandEvents = allEvents.subspan(islandBegin, islandLen);
-      const PassReorderPlan rawHoistPlan = planShadowPassHoist(islandEvents);
+      auto activeOrder = planShadowPassHoist(islandEvents);
       const bool useHoist =
-          rawHoistPlan.hoistedPassCount > 0u && verifyPassReorderSafety(islandEvents, rawHoistPlan);
-      PassReorderPlan activeOrder{};
-      activeOrder.count = islandLen;
-      if (useHoist) {
-        activeOrder = rawHoistPlan;
-      } else {
+          activeOrder.hoistedPassCount > 0u && verifyPassReorderSafety(islandEvents, activeOrder);
+      if (activeOrder.hoistedPassCount > 0u && !useHoist) {
         for (std::uint32_t k = 0u; k < islandLen; ++k) {
           activeOrder.order[k] = static_cast<std::uint16_t>(k);
         }
@@ -791,6 +746,17 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
 
       if (diagFusion) {
         ops.noteSubpassFusionDiag(SubpassFusionDiagReason::IslandsAnalyzed);
+      }
+
+      // Keep the same serial fallback, including recCursor and any carried
+      // pass. Never copy live ring ownership to speculative state.
+      if (const auto reason = subpassReplayBlocker(islandEvents);
+          reason != SubpassFusionDiagReason::None) {
+        if (diagFusion) {
+          ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunFailedIslands);
+          ops.noteSubpassFusionDiag(reason);
+        }
+        continue;
       }
 
       if (!dryRunScratchState_) {
@@ -884,20 +850,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       // Close any preceding open pass (including a deferred pass from the prior chunk)
       // before entering structured replay of this self-contained pass island.
       if (state_.passOpen) {
-        std::uint8_t closeDsDiscard = 0u;
-        std::uint8_t closeColorDiscard = 0u;
-        if (deferredPassFromPrevChunk) {
-          if (const PassDagHints* preHints = passDag_.getPreexistingPassHints();
-              preHints && preHints->valid) {
-            closeDsDiscard = preHints->dsDiscardMask;
-            closeColorDiscard = preHints->colorDiscardMask;
-          }
-        }
-        deferredPassFromPrevChunk = false;
-        close(Split::Island, closeDsDiscard, closeColorDiscard);
+        closeWithCarriedHints(Split::Island);
         if (!split(true, true)) return fail();
       }
-      deferredPassFromPrevChunk = false;
 
       if (!inspectScratchState_) {
         inspectScratchState_ = std::make_unique<DirectEncodeState>();
@@ -1313,17 +1268,18 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                 for (std::uint8_t s = 0u; s < 4u; ++s) {
                   sub0Rts[s] = core::Handle{ev0.rtHandles[s]};
                 }
-                state_.onRenderPassOpened(sub0Rts, sharedDs, writes, stencilAttached,
-                                          ops.preservesMetal4TablesOnPassOpen(), depthAttached);
+                state_.onRenderPassOpened(sub0Rts, sharedDs, writes,
+                                          {.depth = depthAttached, .stencil = stencilAttached},
+                                          ops.preservesMetal4TablesOnPassOpen());
                 ++result.openedPasses;
                 const std::uint32_t elidedCount =
                     static_cast<std::uint32_t>(std::popcount(bestPlan.elidedStorePhysicalMask));
                 result.elidedSubpassStores += elidedCount;
                 result.discardedColorStores += elidedCount;
-                if (sharedDs && (mergedHints.dsDiscardMask & 2u) != 0u) {
+                if (depthAttached && (mergedHints.dsDiscardMask & 2u) != 0u) {
                   ++result.discardedDepthStores;
                 }
-                if (sharedDs && (mergedHints.dsDiscardMask & 4u) != 0u) {
+                if (stencilAttached && (mergedHints.dsDiscardMask & 4u) != 0u) {
                   ++result.discardedStencilStores;
                 }
 
@@ -1471,7 +1427,14 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     }
   }
   if (!options.deferEndOfChunkClose || chunk.hasPresent || chunk.hasReadback) {
-    close(Split::Final);
+    // A scheduled middle close has a fresh view of the queued suffix.
+    // Late external flushes have no such proof and keep unresolved stores.
+    if (!chunk.hasPresent && !chunk.hasReadback && !options.lookaheadChunks.empty() &&
+        passDag_.preexistingPassAtLocalEnd()) {
+      closeWithCarriedHints(Split::Final);
+    } else {
+      close(Split::Final);
+    }
     if (!flushClear()) return fail();
   }
   if (!ops.commitSubCommandBuffer(true, chunk.chunkSeqId, chunk.hasPresent, chunk.presentOrdinal))

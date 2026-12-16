@@ -113,21 +113,21 @@ to test a latency hypothesis.
 
 ## Exact active TLC inventory
 
-The runner `scripts/check/verify_tla.sh` declares **92 safety models + 5 progress
-configurations + 262 expected counterexamples = 359 configurations**. Every
+The runner `scripts/check/verify_tla.sh` declares **96 safety models + 5 progress
+configurations + 285 expected counterexamples = 386 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.
 
 | Owner | Safety models (`tla/<name>.tla` and `.cfg`) |
 |---|---|
-| DirectWireEncode & pass DAG | [`CommandStreamRefinement`](tla/CommandStreamRefinement.tla), [`DirectWireEncodeLifecycle`](tla/DirectWireEncodeLifecycle.tla), [`DirectWireStateRefinement`](tla/DirectWireStateRefinement.tla), [`DirectBindingShadowRefinement`](tla/DirectBindingShadowRefinement.tla), [`ChunkPassDagRefinement`](tla/ChunkPassDagRefinement.tla), [`CrossChunkRenderGraph`](tla/CrossChunkRenderGraph.tla), [`PassStoreElisionRefinement`](tla/PassStoreElisionRefinement.tla), [`RenderPassLoadAndMemoryless`](tla/RenderPassLoadAndMemoryless.tla), [`TbdrBarrierLiveness`](tla/TbdrBarrierLiveness.tla), [`TbdrPassReorderAndSubpassFusion`](tla/TbdrPassReorderAndSubpassFusion.tla), [`LiveSubpassTileRewriteAndHoistExecution`](tla/LiveSubpassTileRewriteAndHoistExecution.tla), [`MultiSubpassTbdrFusion`](tla/MultiSubpassTbdrFusion.tla), [`Metal4PassFenceAndVisibility`](tla/Metal4PassFenceAndVisibility.tla), [`MultiReaderFenceAndPresentSync`](tla/MultiReaderFenceAndPresentSync.tla), [`DualMaskConstUploadAndHazardRetirement`](tla/DualMaskConstUploadAndHazardRetirement.tla), [`DepthAspectOmissionAndFixedPointIr`](tla/DepthAspectOmissionAndFixedPointIr.tla) |
+| DirectWireEncode & pass DAG | [`CommandStreamRefinement`](tla/CommandStreamRefinement.tla), [`DirectWireEncodeLifecycle`](tla/DirectWireEncodeLifecycle.tla), [`DirectWireStateRefinement`](tla/DirectWireStateRefinement.tla), [`DirectBindingShadowRefinement`](tla/DirectBindingShadowRefinement.tla), [`ChunkPassDagRefinement`](tla/ChunkPassDagRefinement.tla), [`CrossChunkRenderGraph`](tla/CrossChunkRenderGraph.tla), [`QueuedPassContinuation`](tla/QueuedPassContinuation.tla), [`PhysicalPassHints`](tla/PhysicalPassHints.tla), [`PassStoreElisionRefinement`](tla/PassStoreElisionRefinement.tla), [`RenderPassLoadAndMemoryless`](tla/RenderPassLoadAndMemoryless.tla), [`TbdrBarrierLiveness`](tla/TbdrBarrierLiveness.tla), [`TbdrPassReorderAndSubpassFusion`](tla/TbdrPassReorderAndSubpassFusion.tla), [`LiveSubpassTileRewriteAndHoistExecution`](tla/LiveSubpassTileRewriteAndHoistExecution.tla), [`MultiSubpassTbdrFusion`](tla/MultiSubpassTbdrFusion.tla), [`Metal4PassFenceAndVisibility`](tla/Metal4PassFenceAndVisibility.tla), [`MultiReaderFenceAndPresentSync`](tla/MultiReaderFenceAndPresentSync.tla), [`DualMaskConstUploadAndHazardRetirement`](tla/DualMaskConstUploadAndHazardRetirement.tla), [`DepthAspectOmissionAndFixedPointIr`](tla/DepthAspectOmissionAndFixedPointIr.tla) |
 | Queue, SPSC & shared rings | [`CommandQueue`](tla/CommandQueue.tla), [`ConcurrentProgressSignals`](tla/ConcurrentProgressSignals.tla), [`QueueLifecycleRefinement`](tla/QueueLifecycleRefinement.tla), [`StateBlockOrderedReplay`](tla/StateBlockOrderedReplay.tla), [`SharedCommandRing`](tla/SharedCommandRing.tla), [`SharedCommandRingDoorbell`](tla/SharedCommandRingDoorbell.tla), [`SharedUploadRing`](tla/SharedUploadRing.tla), [`SharedUploadRingConsumerTracker`](tla/SharedUploadRingConsumerTracker.tla), [`UmaConstRingDirectBind`](tla/UmaConstRingDirectBind.tla), [`PackedSuballocTrimAndUploadCursor`](tla/PackedSuballocTrimAndUploadCursor.tla), [`DirectRingPayloadAndUploadCommit`](tla/DirectRingPayloadAndUploadCommit.tla), [`ChunkSharedHandlesAndRingCacheLine`](tla/ChunkSharedHandlesAndRingCacheLine.tla), [`ZeroCopyUmaRingAndRename`](tla/ZeroCopyUmaRingAndRename.tla), [`UmaTextureUploadAndDynamicStream`](tla/UmaTextureUploadAndDynamicStream.tla), [`UmaSliceOverrideAndRingFlush`](tla/UmaSliceOverrideAndRingFlush.tla), [`DirectDynamicSlabRingAndConstBuckets`](tla/DirectDynamicSlabRingAndConstBuckets.tla), [`DenseResourceIdAndSpscQueue`](tla/DenseResourceIdAndSpscQueue.tla), [`SpscQueuePagedArenaAndCommitOptsPool`](tla/SpscQueuePagedArenaAndCommitOptsPool.tla), [`ConstRingCrossCbRetentionAndPresentPacing`](tla/ConstRingCrossCbRetentionAndPresentPacing.tla), [`ConstBankSliceCacheRetention`](tla/ConstBankSliceCacheRetention.tla), [`SharedRingPresentPacingAndLazyArena`](tla/SharedRingPresentPacingAndLazyArena.tla) |
 | Resources & synchronization | [`ResourceLifetime`](tla/ResourceLifetime.tla), [`ReplayWaterlineAndNoSharedPtr`](tla/ReplayWaterlineAndNoSharedPtr.tla), [`WireObjectRegistry`](tla/WireObjectRegistry.tla), [`DirectWireWarmPinCache`](tla/DirectWireWarmPinCache.tla), [`LockFreeHandleCache`](tla/LockFreeHandleCache.tla), [`BufferBackingVersioning`](tla/BufferBackingVersioning.tla), [`ZeroCopyManagedUmaAndLockSplit`](tla/ZeroCopyManagedUmaAndLockSplit.tla), [`DynamicBufferStagedRingRefinement`](tla/DynamicBufferStagedRingRefinement.tla), [`NoOverwriteByteRange`](tla/NoOverwriteByteRange.tla), [`LockScopeRefinement`](tla/LockScopeRefinement.tla), [`ProducerMarkReclaim`](tla/ProducerMarkReclaim.tla), [`SurfaceUploadRing`](tla/SurfaceUploadRing.tla), [`InlineTextureStaging`](tla/InlineTextureStaging.tla), [`HeapUntrackedAndMirrorDedup`](tla/HeapUntrackedAndMirrorDedup.tla), [`AutogenMipGeneration`](tla/AutogenMipGeneration.tla), [`TrackCMemoryAndPassClosure`](tla/TrackCMemoryAndPassClosure.tla) |
 | Metal 4, PSO & encoders | [`DrawPsoIdentity`](tla/DrawPsoIdentity.tla), [`PsoSlotPublication`](tla/PsoSlotPublication.tla), [`AsyncPsoPrefetch`](tla/AsyncPsoPrefetch.tla), [`FunctionConstantSpecialization`](tla/FunctionConstantSpecialization.tla), [`VsConstantBankSplit`](tla/VsConstantBankSplit.tla), [`EncoderLifecycle`](tla/EncoderLifecycle.tla), [`Metal4CommandAllocatorAndSync`](tla/Metal4CommandAllocatorAndSync.tla), [`EncodeInitResidencyAndCompletionPool`](tla/EncodeInitResidencyAndCompletionPool.tla), [`Metal4ArchiveAndCrossFrameElision`](tla/Metal4ArchiveAndCrossFrameElision.tla), [`LayeredArchiveMultiGenAndSubBankConsts`](tla/LayeredArchiveMultiGenAndSubBankConsts.tla), [`ArchiveCompactionSafety`](tla/ArchiveCompactionSafety.tla), [`ShaderDualBackendCache`](tla/ShaderDualBackendCache.tla), [`DirectAirDefaultPromotionAndTileInput`](tla/DirectAirDefaultPromotionAndTileInput.tla), [`UnifiedShaderIrPipeline`](tla/UnifiedShaderIrPipeline.tla), [`AirDynamicBankSwitch`](tla/AirDynamicBankSwitch.tla) |
 | PE recorder & StateBlock | [`PeRecorderCommit`](tla/PeRecorderCommit.tla), [`PeRecorderSettlement`](tla/PeRecorderSettlement.tla), [`PeRecorderTransition`](tla/PeRecorderTransition.tla), [`PeDeferredUnixRelease`](tla/PeDeferredUnixRelease.tla), [`PeConstCutAndEventStallKick`](tla/PeConstCutAndEventStallKick.tla), [`PeHotPathDietAndInlineBind`](tla/PeHotPathDietAndInlineBind.tla), [`PeStateBlockTransaction`](tla/PeStateBlockTransaction.tla), [`PeStateBlockValues`](tla/PeStateBlockValues.tla) |
 | Presentation & WSI | [`PresentFrameLatency`](tla/PresentFrameLatency.tla), [`PresentIdAba`](tla/PresentIdAba.tla), [`PresentCbSplit`](tla/PresentCbSplit.tla), [`WsiPresenterReplacement`](tla/WsiPresenterReplacement.tla) |
-| Queries | [`PeQuerySubmissionHints`](tla/PeQuerySubmissionHints.tla), [`QuerySeqId`](tla/QuerySeqId.tla), [`QueryPublicationFence`](tla/QueryPublicationFence.tla), [`QueryCoveredPending`](tla/QueryCoveredPending.tla), [`QueryReplayReceipt`](tla/QueryReplayReceipt.tla), [`QueryInitializerFence`](tla/QueryInitializerFence.tla), [`QueryOcclusionResults`](tla/QueryOcclusionResults.tla), [`SharedQueryTable`](tla/SharedQueryTable.tla) |
+| Queries | [`PeQuerySubmissionHints`](tla/PeQuerySubmissionHints.tla), [`PeOcclusionHistory`](tla/PeOcclusionHistory.tla), [`QuerySeqId`](tla/QuerySeqId.tla), [`QueryPublicationFence`](tla/QueryPublicationFence.tla), [`QueryCoveredPending`](tla/QueryCoveredPending.tla), [`QueryReplayReceipt`](tla/QueryReplayReceipt.tla), [`QueryInitializerFence`](tla/QueryInitializerFence.tla), [`QueryOcclusionResults`](tla/QueryOcclusionResults.tla), [`Metal4VisibilityAccumulation`](tla/Metal4VisibilityAccumulation.tla), [`SharedQueryTable`](tla/SharedQueryTable.tla) |
 | Tracing | [`TracingBatchTransport`](tla/TracingBatchTransport.tla), [`TracingGpuRetirement`](tla/TracingGpuRetirement.tla), [`TracingSessionLifecycle`](tla/TracingSessionLifecycle.tla) |
 
 ### Progress configurations
@@ -176,6 +176,77 @@ registration, retained groups, early result success and false coverage.
 A separate temporal control checks that a rejected hint mistaken for coverage
 can strand FLUSH indefinitely.
 
+### Occlusion history experiment
+
+[`PeOcclusionHistory`](tla/PeOcclusionHistory.tla) checks an experimental
+choice between immediate and grouped submission. Count every qualified END,
+even after the optional attempt is spent. Only a published Present closes an
+interval. The choice reads the last eight closed intervals. At least six must
+have one qualified END and none may have more than one. The model uses one
+object, a generation change, one device reset, two initial window shapes
+and at most three subsequent Presents per epoch. Controls exercise the
+threshold, open interval, counting after the attempt, overlapping candidates,
+generation and epoch. The [test-only selector](../../tests/native/pe/pe_occlusion_history.hpp)
+and `dxmt9-pe-query-cost-prop-spec` cover all 6,561 ternary windows and
+separate publication distance from per-issue FLUSH coverage. The
+`dxmt9-pe-query-stall-prop-spec` exercises the production stall tracker.
+No live query policy depends on the selector. It predicts neither GPU
+readiness nor time saved.
+
+### Queued attachment continuations
+
+[`QueuedPassContinuation`](tla/QueuedPassContinuation.tla) models one
+aspect, two or three chunks, a compatible continuation, a full clear and a
+possible flush. `NoDiscardedRead` compares at the reload before the clear.
+`CountOnce` reconciles eager and pending discard counts at drain.
+`FreshClearElided` and `NoStalePeek` require current visibility and no
+intervening reload when resolving a carried store at a planned middle
+close. Seven controls cover premature discard, double counting, loss of
+a visible clear and reliance on the previous peek.
+
+[`PhysicalPassHints`](tla/PhysicalPassHints.tla) distinguishes a query
+handled in the pass from visibility fallback and a record limit split.
+`HintScope` ties carried hints to the physical pass. `NoLostReload` checks
+a compatible draw after a query. `NoLostSample` checks a second surface
+reusing the first color slot before the first surface is cleared.
+`DeadStoreElided` checks that both query close paths consume a dead
+pending store when a later full clear is its first use.
+`ReattachOmittedStencil` requires a new encoder if an omitted stencil
+aspect becomes live. On a depth-only format a spurious reopen can
+instead violate `NoLostReload`. Six controls force eager discard, stale
+mask reuse, a split shifted by handled queries, a missed discard and
+both stencil errors. `ChunkPassDag::build` and the live encoder share
+`DirectEncodeState::needsDsReopen`. `DirectMetalEncoder::encodeWireChunk`
+scopes unresolved masks and fresh liveness to the open pass.
+See [pass lowering](../backend/pass-lowering/spec.md#42-queued-continuation-and-attachment-lifetime).
+
+[`PassStoreElisionRefinement`](tla/PassStoreElisionRefinement.tla) models
+`SplitDraw` as a physical close and reload of the same depth buffer. The
+`IgnorePhysicalSplit` control incorrectly looks through it to a later clear.
+`predictEagerDsDiscardWithStatus` stops at a change of sRGB write mode
+or a possible read of a color or depth attachment. The native and
+[Ephyra tests](../../tests/ephyra/README.md#physical-pass-fallback) check
+both while decoding actual wire records.
+
+[`Metal4VisibilityAccumulation`](tla/Metal4VisibilityAccumulation.tla)
+checks one to three counting intervals and up to two overlapping owners.
+The model permits Reset to invalidate earlier slots. `NoInventedOrLostSamples`
+compares the sum credited to each immutable owner at completion with the
+serial draw counts. Three controls reset every pass, reset after an
+owner ends or ignore an inherited scope during fusion.
+`needsPassVisibility` and `mustAccumulateVisibility` select attachment
+and accumulation in both pass builders. The [query implementation](../d3d9/queries/spec.md#4-d3dquerytype_occlusion)
+defines when to zero, arm, retire and recycle the slots.
+
+The [queued replay](../../tests/ephyra/README.md#queued-pass-replay) uses
+`dxmt9-cross-chunk-render-graph-prop-spec` to compare attachment loads,
+final memory, pass count and effective actions across seven schedules.
+`dxmt9-direct-wire-metal-oracle-spec` checks every output pixel, visibility
+samples, query splits and Metal depth store actions on the real queue.
+A symbolic load can fail even when
+final memory agrees. The bounded model excludes concrete bytes, inter-thread
+memory order, GPU timing and arbitrary aliasing.
+
 ### Ordered command stream evidence
 
 `CommandStreamRefinement` checks seven independent projections against serial
@@ -213,8 +284,8 @@ arbitrary compositions of the seven lanes. The shared-ring and query models reta
 ### Expected counterexamples
 
 Every counterexample configuration declared in `scripts/check/verify_tla.sh`
-(262 total) must fail at its named runner predicate, rather than merely return
-a nonzero process status. `ResourceLifetime` additionally requires the
+(285 total) must fail at its named runner predicate. A nonzero process status
+alone is insufficient. `ResourceLifetime` additionally requires the
 historical staged-upload/destroy/free trace. A negative control turning green
 is a verification failure. `scripts/check/verify_tla.sh` is the single
 authoritative manifest checked against disk on every run.

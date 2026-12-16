@@ -58,7 +58,7 @@ Upstream Asahi research in [shader-translation-asahi-agx.md](shader-translation-
   - `src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp` (`ChunkPassDag`, `PassDagHints`)
   - `src/dxmt9/metal/dxmt9_tbdr_barrier_tracker.hpp` (`CbHazardTracker`, `CbBarrierPlan`)
   - `src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp` (`MultiSubpassFusionRequest`, `MultiSubpassFusionPlan`)
-  - `src/dxmt9/metal/dxmt9_pass_store_elision.hpp` (`LookaheadEvent`, `EagerDsElisionPrediction`)
+  - `src/dxmt9/metal/dxmt9_pass_store_elision.hpp` (`predictEagerDsDiscardWithStatus`, `EagerDsElisionPrediction`)
 
 ---
 

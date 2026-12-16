@@ -309,6 +309,8 @@ constexpr CounterEntry kCounterTable[] = {
     {"subpass_fusion_pair_ready", CounterEntry::UnsignedCount{&Counters::subpassFusionPairReady}},
     {"subpass_fusion_pending_clear_islands", CounterEntry::UnsignedCount{&Counters::subpassFusionPendingClearIslands}},
     {"subpass_fusion_dry_run_failed_islands", CounterEntry::UnsignedCount{&Counters::subpassFusionDryRunFailedIslands}},
+    {"subpass_fusion_preflight_query_islands", CounterEntry::UnsignedCount{&Counters::subpassFusionPreflightQueryIslands}},
+    {"subpass_fusion_preflight_uma_const_islands", CounterEntry::UnsignedCount{&Counters::subpassFusionPreflightUmaConstIslands}},
     {"subpass_fusion_dry_run_records", CounterEntry::UnsignedCount{&Counters::subpassFusionDryRunRecords}},
     {"subpass_fusion_attempted_pairs", CounterEntry::UnsignedCount{&Counters::subpassFusionAttemptedPairs}},
     {"subpass_fusion_accepted_pairs", CounterEntry::UnsignedCount{&Counters::subpassFusionAcceptedPairs}},

@@ -153,7 +153,7 @@ The encoder observes separate populations under `subpass_fusion_*`.
 | Population | Accounting |
 |---|---|
 | Raw `adjacent_pairs` | Count one edge when an adjacent pass samples at least one producer color owner in the local DAG. Exclude lookahead. `subpassPairGate` assigns one reason in priority order, chunk exclusion, query, shared UP, invalid or noncontiguous segment, upload, then `pair_ready`. The older `chunk_skip_instream_upload` count can overlap these buckets. |
-| Islands | A pending clear can prevent an island from entering `islands_analyzed`. `dry_run_failed_islands` counts failed scratch replays among analyzed islands. `dry_run_records` counts records in successful scratch replays. Shadow hoisting can also enter this step. |
+| Islands | A pending clear can prevent entry into `islands_analyzed`. Among analyzed islands, `dry_run_failed_islands` includes proven preflight failures and failed scratch replays. Its disjoint subsets `preflight_query_islands` and `preflight_uma_const_islands` count known blockers, giving Query priority if both occur. `dry_run_records` counts records in successful scratch replays. Shadow hoisting can also enter this step. |
 | Ordered `attempted_pairs` | Count the leading producer/consumer edge at each visited position after reordering. Each has one `accepted_pairs` or `reject_*` outcome. A successful chain can consume several edges. The raw and ordered populations need not be equal. |
 
 The observer uses the existing chunk gate and bounded storage. It changes
@@ -161,12 +161,100 @@ no draw, attachment, submission or retirement decision. Native
 `dxmt9-direct-wire-encode-spec` binds the gate precedence, real ordered
 fallback, disabled observation and close reasons to the serial oracle.
 
+### 4.2 Queued continuation and attachment lifetime
+
+`ChunkPassDag::DagEvent::continuesInLookahead` means a compatible draw in
+a queued chunk extended a local pass. Its reads and attachment requirements
+still participate in hazard analysis. Before computing the local store hints
+and post-pass color liveness, the backward scan restores liveness for every
+attached color owner and both depth/stencil aspects. A flush can close the
+physical pass before the next draw, even after an initial decision to carry
+or after a middle chunk. A full clear as the first use can still permit
+eager discard.
+
+`continuesAfterQuery` protects a compatible draw after a potentially
+in-pass issue. For example, an OCCLUSION BEGIN can require a new encoder
+with a visibility buffer. A handled issue also consumes a physical record
+under `PerNRecords` and can shift a split into a subsequent pass. The
+production queue uses `Off`. The bounded record policy is exercised by
+the native tests. The issue itself reads no attachment.
+
+`closeWithCarriedHints` consumes the current DAG's preexisting slot masks
+only while the inherited encoder is open and the chunk has opened no
+new pass. Intersect the masks with the still-pending physical stores.
+This includes visibility fallback and record-limit closes. A later pass
+may bind a different surface to the same slot. At a scheduled chunk tail,
+require `preexistingPassAtLocalEnd()`, a visible queued suffix and no
+Present or readback. A previous chunk's peek cannot substitute for this
+scan. An external `finishDeferredPass` has no new proof and stores any
+unresolved attachment.
+
+`MetalDirectBackendOps::openRenderPassWithHints` returns the format's
+supported depth/stencil aspects, actual attachments and effective color
+masks in `OpenedPassAttachments`. The supported mask minus the attached
+mask defines `openDsOmittedMask`. Both the preexisting DAG event and the
+physical encoder call `DirectEncodeState::needsDsReopen` on the next
+draw. A D24S8 pass can need to reattach stencil at a chunk boundary.
+Enabling stencil on D16 or D24X8 leaves the depth values in the current
+encoder. No encoder can add stencil to those formats.
+
+The first draw after a physical query split may have no corresponding
+DAG opening. An exhausted event table can also leave a draw without
+hints. In both cases `predictEagerDsDiscardWithStatus` decodes at most
+512 subsequent records once. It stops before a draw that changes an RT
+or sRGB write mode, before a DS change and before a possible read of
+any open attachment. The fallback has no shader sampler proof. It
+checks bound texture owners against all color and DS owners and examines
+inherited bindings only at the first compatible draw. An intervening
+rebind removes the old slot from the inherited mask. A query or a
+truncated scan leaves the action pending. Invalid input or a record
+limit that already forces a close cannot authorize a discard.
+
+The ordinary draw path counts eager discards at open. `DirectEncodeState`
+retains pending store masks across chunk boundaries. At close only a
+pending aspect that becomes `DontCare` contributes a new discard. A forced
+close preserves unresolved stores. Physical Metal store actions are observed
+at close. For fused passes, the encoder's color total also counts logical
+subpass store elisions.
+
+### 4.3 Speculative replay
+
+`planShadowPassHoist` returns the identity permutation without building
+resource footprints when no shadow or depth-only pass follows position zero.
+Otherwise it builds all footprints, including the prefix, and checks the
+same dependencies before moving any pass.
+
+`DirectMetalEncoder::encodeWireChunk` first executes any preceding serial
+records and checks pending clears. `subpassReplayBlocker` then rejects a
+whole candidate island if a local segment contains a Query before its first
+draw or a shared UMA constant bank anywhere in its record range.
+`ChunkPassDag` tracks the exclusive end of the most recent such record.
+A Query after a preceding pass's last draw can belong to the next segment
+even when the preceding encoder handled it in place. Lookahead records do
+not extend these local ranges.
+
+A scope inherited from a preceding chunk has no local BEGIN record.
+Ordinary and fused opens share `preparePassVisibility` and
+`activatePassVisibility`. A fused chain may count an existing scope.
+An in-chain issue remains ineligible. The [visibility rules](../../d3d9/queries/spec.md#4-d3dquerytype_occlusion)
+also apply when END is in the next chunk. Scene 7 of the differential
+Metal oracle checks the two draw contributions, the exact pixels and
+the saved intermediate store for both END placements.
+
+Scratch state has no Query interpreter and no shared constant ring binding.
+Copying logical state materializes prior live constants into private storage.
+It cannot validate new ring descriptors. Preflight leaves the serial cursor
+at the original island start and skips scratch allocation, state copies and
+proposal generation, with or without counters. The normal path consumes
+each record once. Enabling either operation in scratch requires revisiting
+this predicate and proving ordering and ring retirement across commits.
+
 ## 5. Verification Mapping (`R-VERIF-1.5`–`1.8`, `R-BACK-46.9`)
 
 | Evidence Layer | Artifacts | Requirements Covered | Explicit Scope / Exclusions |
 |---|---|---|---|
-| **1. Formal TLA+ (Elision, Aspects & Memoryless)** | `RenderPassLoadAndMemoryless.tla`, `PassStoreElisionRefinement.tla`, `ChunkPassDagRefinement.tla`, `CrossChunkRenderGraph.tla`, `Metal4ArchiveAndCrossFrameElision.tla`, `DepthAspectOmissionAndFixedPointIr.tla` + counterexamples | `R-BACK-46.5`, `R-BACK-46.6`, `R-VERIF-1.5` | Proves bounded no-garbage-read, aspect-omission safety, and `Memoryless`->`Private` promotion invariants. Does not prove Metal driver behavior or pixel precision. |
-| **2. Formal TLA+ (Barriers, Read-Only DS, Hoist & Subpass Fusion)** | `TbdrBarrierLiveness.tla`, `Metal4PassFenceAndVisibility.tla`, `MultiReaderFenceAndPresentSync.tla`, `DualMaskConstUploadAndHazardRetirement.tla`, `TbdrPassReorderAndSubpassFusion.tla`, `MultiSubpassTbdrFusion.tla`, `LiveSubpassTileRewriteAndHoistExecution.tla` + counterexamples | `R-BACK-46.7`, `R-BACK-46.8`, `R-VERIF-1.5` | Proves hazard-free hoist, exact stencil read-only DS classification, 1:1 multi-subpass physical-slot & liveness safety, tile-rewrite preconditions, and single-queue stage-barrier epochs. |
-| **3. Native Pure-Transform & Property Tests** | `dxmt9-stage123-v2-fundamental-opt-prop-spec`, `dxmt9-direct-wire-encode-spec`, `dxmt9-chunk-pass-dag-prop-spec` | `R-BACK-46.2`, `R-BACK-46.4`–`46.8`, `R-VERIF-1.6` | Binds C++ planner/DAG/elision/barrier/1:1 geometry predicates directly to the TLA+ invariants. |
-| **4. GPU Differential Oracle (`Conservative` vs `TBDR`)** | `dxmt9-pass-lowering-differential-oracle-spec` (18 Apple Silicon Metal 4 GPU scenes and resolver under `MTL_DEBUG_LAYER=1`) and `shader_runner_dxmt9` | `R-BACK-46.3`, `R-BACK-46.9`, `R-VERIF-1.7` | Checks concrete Metal 4 tile-memory, MSAA preserve/resolve, combined `D24S8`, shadow hoist, store-eliding & store-keeping subpass fusion, ping-pong WAR fail-closed, PS `mov`/`texldl`/`vPos` coordinate proofs, indexed & mid-chunk island fusion, attachment-map, and bit-exact pixel parity on Apple Silicon hardware. |
-| **5. Wild Correctness & Matched A/B Benchmarks** | Supervised observer-off A/B runs (`Conservative` vs `TBDR`) on S.T.A.L.K.E.R. CoP, 3DMark05/06, and SFIV | `R-BACK-46.9`, `R-VERIF-1.8`, `R-BENCH-2.3`–`2.5` | Isolates pure TBDR tile/bandwidth gains under identical shared-base encoding and confirms zero visual regressions across Apple Silicon generations. |
+| **1. Formal TLA+ (Elision, Aspects & Memoryless)** | `RenderPassLoadAndMemoryless.tla`, `PassStoreElisionRefinement.tla`, `ChunkPassDagRefinement.tla`, `CrossChunkRenderGraph.tla`, [QueuedPassContinuation](../../verification/tla/QueuedPassContinuation.tla), [PhysicalPassHints](../../verification/tla/PhysicalPassHints.tla), `Metal4ArchiveAndCrossFrameElision.tla`, `DepthAspectOmissionAndFixedPointIr.tla` + counterexamples | `R-BACK-46.5`, `R-BACK-46.6`, `R-VERIF-1.5` | Checks bounded no-garbage-read, aspect omission, effective discard counts and `Memoryless` to `Private` promotion. Metal driver behavior and pixel precision require separate evidence. |
+| **2. Formal TLA+ (Barriers, Read-Only DS, Hoist & Subpass Fusion)** | `TbdrBarrierLiveness.tla`, `Metal4PassFenceAndVisibility.tla`, [Metal4VisibilityAccumulation](../../verification/tla/Metal4VisibilityAccumulation.tla), `MultiReaderFenceAndPresentSync.tla`, `DualMaskConstUploadAndHazardRetirement.tla`, `TbdrPassReorderAndSubpassFusion.tla`, `MultiSubpassTbdrFusion.tla`, `LiveSubpassTileRewriteAndHoistExecution.tla` + counterexamples | `R-BACK-46.7`, `R-BACK-46.8`, `R-VERIF-1.5` | Checks bounded hoist safety, stencil read-only classification, subpass slot liveness, tile rewrite preconditions, single-queue stage barriers and retention of visibility contributions across encoders. |
+| **3. Native Pure-Transform & Property Tests** | `dxmt9-stage123-v2-fundamental-opt-prop-spec`, `dxmt9-direct-wire-encode-spec`, `dxmt9-chunk-pass-dag-prop-spec`, `dxmt9-cross-chunk-render-graph-prop-spec`, `dxmt9-stage123-deep-opt-prop-spec` | `R-BACK-46.2`, `R-BACK-46.4`–`46.8`, `R-VERIF-1.6` | Checks planner dependencies, scratch replay exclusions, attachment liveness and effective store counts. [Queued replay](../../../tests/ephyra/README.md#queued-pass-replay) compares seven physical closure schedules against a symbolic attachment oracle and an independent per-aspect budget. Query fallback and record limits have separate fixtures. |
+| **4. GPU Differential Oracle (`Conservative` vs `TBDR`)** | `dxmt9-pass-lowering-differential-oracle-spec` (18 Apple Silicon Metal 4 GPU scenes and resolver under `MTL_DEBUG_LAYER=1`), `dxmt9-direct-wire-metal-oracle-spec` and `shader_runner_dxmt9` | `R-BACK-46.3`, `R-BACK-46.9`, `R-VERIF-1.7` | Checks concrete Metal 4 tile-memory, MSAA preserve/resolve, combined `D24S8`, shadow hoist, store-eliding & store-keeping subpass fusion, ping-pong WAR fail-closed, PS `mov`/`texldl`/`vPos` coordinate proofs, indexed & mid-chunk island fusion, attachment mapping, depth reload after a forced close, a planned middle close, first OCCLUSION BEGIN with and without a reload, visibility counts across fusion and buffer rotation, and bit-exact pixel parity on Apple Silicon hardware. |
+| **5. Wild Correctness & Matched A/B Benchmarks** | Supervised observer-off A/B runs (`Conservative` vs `TBDR`) on S.T.A.L.K.E.R. CoP, 3DMark05/06, and SFIV | `R-BACK-46.9`, `R-VERIF-1.8`, `R-BENCH-2.3`–`2.5` | Matched runs are required to isolate tile and bandwidth effects. See [open qualification gaps](gap.md) for the current evidence. |

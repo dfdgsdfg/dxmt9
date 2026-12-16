@@ -1,0 +1,8 @@
+{
+  "schema": "dxmt9.queued-pass.v1",
+  "setup": ["BindRT0DS0", "EnableDepth", "Draw"],
+  "trace": ["Draw+cut", "Back"],
+  "lookahead": 1,
+  "flush_through": 1,
+  "expected": "LoadDepthBeforeClear"
+}

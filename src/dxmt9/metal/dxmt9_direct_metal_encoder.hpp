@@ -153,6 +153,20 @@ inline SubpassFusionDiagReason subpassPairGate(const ChunkPassDag::DagEvent& a,
   return upload ? Reason::PairBlockedUpload : Reason::PairReady;
 }
 
+// Scratch replay has no query interpreter or UMA ring binding. Either fact
+// proves that replay of the *original island* must decline. Splitting the
+// island here could enable a previously unreachable reorder in its suffix.
+inline SubpassFusionDiagReason subpassReplayBlocker(
+    std::span<const ChunkPassDag::DagEvent> island) noexcept {
+  using Reason = SubpassFusionDiagReason;
+  bool hasUma = false;
+  for (const auto& pass : island) {
+    if (pass.hasPrefixQuery) return Reason::PreflightQueryIslands;
+    hasUma |= pass.hasUmaConstBank;
+  }
+  return hasUma ? Reason::PreflightUmaConstIslands : Reason::None;
+}
+
 struct SubpassDrawFusionCheck {
   bool eligible = false;
   SubpassFusionDiagReason rejectReason = SubpassFusionDiagReason::None;
@@ -167,10 +181,6 @@ enum class InPassQueryResult : std::uint8_t {
   Failed = 2,
 };
 
-// Worker-only backend boundary shared by the real Metal sink and deterministic
-// Fake-Metal recorders. All input references/spans are synchronous borrows;
-// implementations must not retain them or release chunk handles/backing leases.
-// False means encoding/submission failed: no legacy fallback or effect retry.
 struct DirectUpData {
   std::span<const std::byte> vertex{};
   std::span<const std::byte> index{};
@@ -179,6 +189,10 @@ struct DirectUpData {
   std::uint32_t indexOffset = 0u;
 };
 
+// Worker-only backend boundary shared by the real Metal sink and deterministic
+// Fake-Metal recorders. All input references/spans are synchronous borrows;
+// implementations must not retain them or release chunk handles/backing leases.
+// False means encoding/submission failed: no legacy fallback or effect retry.
 class DirectMetalBackendOps {
 public:
   virtual ~DirectMetalBackendOps() = default;
@@ -193,10 +207,9 @@ public:
   virtual bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                        const PendingClearState* pendingClear,
                                        ActivePassWriteTextures& writesOut,
-                                       const PassDagHints& hints, bool& outStencilAttached,
-                                       bool* outDepthAttached = nullptr) {
-    outStencilAttached = static_cast<bool>(ds);
-    if (outDepthAttached) *outDepthAttached = static_cast<bool>(ds);
+                                       const PassDagHints& hints, OpenedPassAttachments& attached) {
+    attached = {static_cast<bool>(ds), static_cast<bool>(ds), hints.colorDiscardMask,
+                hints.deferColorStoreMask};
     return openRenderPass(rts, ds, pendingClear, writesOut, hints.dsDiscardMask,
                           hints.deferDsStore);
   }

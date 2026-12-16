@@ -7,7 +7,7 @@ tags: [specs, verification, gap]
 
 # Verification Gaps
 
-Active proof-binding and qualification gaps against the [359-config TLA+ suite](spec.md) (`92` safety + `5` progress + `262` negative controls).
+Active proof-binding and qualification gaps against the [386-config TLA+ suite](spec.md) (`96` safety + `5` progress + `285` negative controls).
 
 ## Active Verification Gaps
 
@@ -16,5 +16,5 @@ Active proof-binding and qualification gaps against the [359-config TLA+ suite](
 | Shared-Ring, DirectWire, PE/WSI/resource/tracing TLA+ binding | implemented (bounded) | Unbounded interleavings and concrete C++ memory-order proofs remain outside finite TLC bounds; maintain native property tests and model/code binding on protocol or pass-fusion changes. | `R-VERIF-1.5`–`1.6`, `R-VERIF-2.*`–`6.*`, `R-BACK-45.*` |
 | GPU/Wine multi-title qualification | partial | Broaden multi-title Wine wild correctness and matched observer-off benchmarks beyond unit/Metal 4 oracle checks (see [DirectWireEncode gap](../backend/direct-wire-encode/gap.md)). | `R-VERIF-1.7`–`1.8`, `R-BACK-45.14` |
 | Discovery provenance | partial | Adapter and seed parity, receipt fields and graduation links are audited. Rebuilding a dirty campaign from source and verifying instrumented binary identity still require the local artifacts. | `R-VERIF-8.1`, `8.6`–`8.9` |
-| Cost-guided search | partial | [Schedule search](../../tests/ephyra/README.md#search-temporal-schedules) covers query, queue, resource, present and buffer costs under controlled service. Live writer, queue and GPU latency still require independent observation. TLC projection covers four query controls. Other model families require their own trace mappings. | `R-VERIF-6.8`, `6.9`, `8.10`–`8.13` |
+| Cost-guided search | partial | [Schedule search](../../tests/ephyra/README.md#search-temporal-schedules) covers query, queue, resource, present, buffer and queued attachment costs under controlled service. Live writer, queue and GPU latency still require independent observation. TLC projection covers four query controls. Other model families require their own trace mappings. | `R-VERIF-6.8`, `6.9`, `8.10`–`8.13` |
 | Offline AGX disassembly audit (`dxmt9-shader-agx-audit`) | partial | Covers G13 compiler-emitted instruction shape only; runtime GPU pixel verification (`shader_runner_dxmt9`), non-G13 GPUs, and Xcode counter gates remain separate. | `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12` |

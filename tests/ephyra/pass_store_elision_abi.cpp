@@ -296,9 +296,12 @@ struct StateTrack {
   std::array<core::Handle, 4> rts{core::Handle{1}, {}, {}, {}};
   core::Handle ds{3u};
   std::array<core::Handle, 20> textures{};
+  std::uint32_t nonNullTextureMask = 0u;
   D9CViewport viewport{0u, 0u, 64u, 64u, 0.0f, 1.0f};
   D9CRect scissor{0, 0, 64, 64};
   bool scissorEnabled = false;
+  bool srgbWrite = false;
+  bool openSrgbWrite = false;
   core::Handle openRtsDs{};
   std::array<core::Handle, 4> openRts{};
 };
@@ -349,10 +352,21 @@ bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack
           st.rts[rt.slot] = rt.valid ? b.handles[rt.handleIndex].handle : core::Handle{};
         } else if (sd.kind == D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL) {
           const auto ds = getObj<D9CCommandChunkWireDepthStencilBinding>(sb);
-          st.ds = ds.valid ? b.handles[ds.handleIndex].handle : core::Handle{};
+          if (ds.valid)
+            st.ds = ds.handleIndex == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX
+                        ? core::Handle{}
+                        : b.handles[ds.handleIndex].handle;
         } else if (sd.kind == D9C_COMMAND_CHUNK_SECTION_TEXTURE) {
           const auto tx = getObj<D9CCommandChunkWireTextureBinding>(sb);
-          st.textures[tx.slot] = tx.valid ? b.handles[tx.handleIndex].handle : core::Handle{};
+          if (tx.valid) {
+            st.textures[tx.slot] = tx.handleIndex == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX
+                                       ? core::Handle{}
+                                       : b.handles[tx.handleIndex].handle;
+            if (st.textures[tx.slot])
+              st.nonNullTextureMask |= 1u << tx.slot;
+            else
+              st.nonNullTextureMask &= ~(1u << tx.slot);
+          }
         } else if (sd.kind == D9C_COMMAND_CHUNK_SECTION_VIEWPORT) {
           st.viewport = getObj<D9CViewport>(sb);
         } else if (sd.kind == D9C_COMMAND_CHUNK_SECTION_SCISSOR) {
@@ -360,20 +374,21 @@ bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack
         } else if (sd.kind == D9C_COMMAND_CHUNK_SECTION_RENDER_STATE) {
           const auto rs = getObj<D9CCommandChunkWireRenderState>(sb);
           if (rs.state == core::RS_SCISSOR_TEST_ENABLE) st.scissorEnabled = (rs.value != 0u);
+          if (rs.state == core::RS_SRGB_WRITE_ENABLE) st.srgbWrite = (rs.value != 0u);
         }
       }
       if (opClass == DirectWireOpcodeClass::Draw) {
-        const uint64_t dsOwn = owningTexId(st.ds);
         bool hazard = false;
-        if (sutSim.passOpen && dsOwn) {
+        if (sutSim.passOpen) {
           for (auto tx : st.textures) {
-            if (tx && owningTexId(tx) == dsOwn) {
-              hazard = true;
-              break;
-            }
+            if (!tx) continue;
+            hazard |= owningTexId(tx) == owningTexId(st.openRtsDs);
+            for (auto rt : st.openRts)
+              hazard |= owningTexId(tx) == owningTexId(rt);
           }
         }
-        const bool attChanged = sutSim.passOpen && (st.openRts != st.rts || st.openRtsDs != st.ds);
+        const bool attChanged = sutSim.passOpen && (st.openRts != st.rts || st.openRtsDs != st.ds ||
+                                                    st.openSrgbWrite != st.srgbWrite);
         if (hazard || attChanged) {
           refSim.close();
           sutSim.close();
@@ -384,13 +399,17 @@ bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack
           if (st.ds && more) {
             const uint32_t perNRemaining =
                 (perN && perNCap > recordsInWindow) ? (perNCap - recordsInWindow) : 0u;
-            eager = predictEagerDsDiscardAspects(
-                slabSpan, handles, b.recCount, i + 1u, st.rts, st.ds, st.viewport, st.scissor,
-                st.scissorEnabled, st.textures, perN, perNRemaining, owningTexId, clearFactsFn);
+            eager = predictEagerDsDiscardWithStatus(slabSpan, handles, b.recCount, i + 1u, st.rts,
+                                                    st.ds, st.viewport, st.scissor,
+                                                    st.scissorEnabled, st.srgbWrite, st.textures,
+                                                    st.nonNullTextureMask, perN, perNRemaining,
+                                                    false, owningTexId, owningTexId, clearFactsFn)
+                        .discardMask;
           }
           if (!refSim.open(st.ds, 0u) || !sutSim.open(st.ds, eager)) return false;
           st.openRts = st.rts;
           st.openRtsDs = st.ds;
+          st.openSrgbWrite = st.srgbWrite;
           ++res.passes;
           if (eager & 2u) ++res.eager_depth_discards;
           if (eager & 4u) ++res.eager_stencil_discards;
@@ -479,7 +498,7 @@ extern "C" Dxmt9ElisionResult dxmt9_ephyra_pass_store_elision(const Dxmt9Elision
         const uint32_t dsIdx = (cmd.ds == 0u) ? 0u : (3u + ((cmd.ds - 1u) % 2u));
         const D9CCommandChunkWireRenderTargetBinding rtb{0u, 1u, rtIdx, 0u};
         const D9CCommandChunkWireDepthStencilBinding dsb{
-            dsIdx ? 1u : 0u, dsIdx ? dsIdx : D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX};
+            1u, dsIdx ? dsIdx : D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX};
         if (!builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
                                        D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, &rtb,
                                        sizeof(rtb)) ||
@@ -521,10 +540,10 @@ extern "C" Dxmt9ElisionResult dxmt9_ephyra_pass_store_elision(const Dxmt9Elision
         pendingCommit = true;
         break;
       }
-      case 4u: {  // BindTexture (aux=3/4 aliases DS1/DS2; aux=5 non-aliasing; aux=0 clears)
+      case 4u: {  // BindTexture (1/2 alias color, 3/4 alias DS, 5 unrelated, 0 unbinds)
         const uint32_t texIdx =
             (cmd.aux == 0u) ? D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX : (cmd.aux % 6u);
-        const D9CCommandChunkWireTextureBinding tb{0u, (cmd.aux != 0u) ? 1u : 0u, texIdx, 0u};
+        const D9CCommandChunkWireTextureBinding tb{0u, 1u, texIdx, 0u};
         if (!builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
                                        D9C_COMMAND_CHUNK_SECTION_TEXTURE, &tb, sizeof(tb))) {
           return fail(1u);
@@ -561,6 +580,14 @@ extern "C" Dxmt9ElisionResult dxmt9_ephyra_pass_store_elision(const Dxmt9Elision
         }
         builder.reset();
         pendingCommit = false;
+        break;
+      }
+      case 8u: {  // SetSrgbWrite
+        const D9CCommandChunkWireRenderState rs{core::RS_SRGB_WRITE_ENABLE, cmd.aux ? 1u : 0u};
+        if (!builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
+                                       D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, &rs, sizeof(rs)))
+          return fail(1u);
+        pendingCommit = true;
         break;
       }
       default:

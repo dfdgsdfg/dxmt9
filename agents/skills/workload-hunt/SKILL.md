@@ -61,6 +61,15 @@ source and parent chain separately. A feedback mutation or reduced witness
 can leave the app's path. The [schedule guide](../../../tests/ephyra/README.md#workload-profiles)
 explains sampling and the model's limits.
 
+For `pass` and `3dmark06`, use [queued pass replay](../../../tests/ephyra/README.md#queued-pass-replay)
+to test whether a later clear hides a discarded reload. Build the native
+cross-chunk property test and add `--queued-encoder` to the new campaign.
+Compare the per-input stores under forced close, late close and carry.
+The independent budget also catches missed discards. For a surplus at a
+middle close, inspect the current suffix for a full overwrite before the
+next load. A prior peek alone cannot justify a discard. Blind lanes can
+legitimately retain stores across cuts. Replay checks each retained row.
+
 ## Review the benchmark executables
 
 Match the catalogue executable and SHA-256 in [BENCHMARKS.json](assets/BENCHMARKS.json).

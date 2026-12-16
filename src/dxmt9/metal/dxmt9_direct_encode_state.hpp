@@ -13,6 +13,20 @@ namespace dxmt9::direct_wire {
 
 struct DirectWireHandleRef;
 
+// A format can lack an aspect altogether. Only a supported aspect that
+// was omitted from this encoder can require a later draw to reopen it.
+struct OpenedPassAttachments {
+  bool depth = false;
+  bool stencil = false;
+  std::uint8_t eagerColorMask = 0u;
+  std::uint8_t pendingColorMask = 0u;
+  std::uint8_t supportedDsMask = 6u;
+
+  constexpr std::uint8_t attachedDsMask() const noexcept {
+    return (depth ? 2u : 0u) | (stencil ? 4u : 0u);
+  }
+};
+
 struct DirectEncodeDefaults {
   core::Handle renderTarget0{};
   core::Handle depthStencil{};
@@ -127,7 +141,11 @@ struct DirectEncodeState {
   bool passOpen = false;
   bool openDsHasDepth = false;
   bool openDsHasStencil = false;
+  std::uint8_t openDsOmittedMask = 0u;
   bool openPassSrgbWrite = false;
+  // Pending Unknown actions belong to the physical pass across chunk boundaries.
+  std::uint8_t pendingDsStoreMask = 0u;
+  std::uint8_t pendingColorStoreMask = 0u;
   std::array<core::Handle, 4> openRts{};
   core::Handle openDs{};
   ActivePassWriteTextures activeWriteTextures{};
@@ -144,9 +162,13 @@ struct DirectEncodeState {
   void copyLogicalStateFrom(const DirectEncodeState& src) noexcept;
   void applyDefaults(const DirectEncodeDefaults& defaults) noexcept;
   void onRenderPassOpened(const std::array<core::Handle, 4>& rts, core::Handle ds,
-                          const ActivePassWriteTextures& writes, bool dsHasStencil = true,
-                          bool preserveMetal4Tables = false, bool dsHasDepth = true,
-                          bool srgbWriteEnable = false) noexcept;
+                          const ActivePassWriteTextures& writes,
+                          const OpenedPassAttachments& attached = {.depth = true, .stencil = true},
+                          bool preserveMetal4Tables = false, bool srgbWriteEnable = false) noexcept;
+  // PhysicalPassHints.Boundary and ReattachOmittedStencil.
+  bool needsDsReopen(bool usesDepth, bool usesStencil) const noexcept {
+    return (openDsOmittedMask & ((usesDepth ? 2u : 0u) | (usesStencil ? 4u : 0u))) != 0u;
+  }
   void onRenderPassClosed() noexcept;
   bool checkActivePassRawHazard(std::uint64_t sampledOwningTex) const noexcept;
   // payload is the entire record payload beginning with WireDrawHeader.

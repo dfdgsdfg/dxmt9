@@ -98,6 +98,9 @@ refinement (`R-VERIF-1.5`–`1.8`).
   corresponding `Conservative` (`R-BACK-46.3`) behavior for the affected pass
   or attachment without aborting the frame, corrupting adjacent passes, or
   leaking partial tile/state rewrites.
+  An early rejection of speculative replay must preserve the original
+  island boundaries and serial record cursor. It must not admit a new
+  reordered suffix, drop a query, or consume a shared-ring lease.
 
 ---
 
@@ -112,6 +115,19 @@ refinement (`R-VERIF-1.5`–`1.8`).
   cross-frame (`CrossFrameTransientLedger`) liveness proves no subsequent load,
   sample, partial clear, surface op, readback, multi-pass MSAA reuse, or
   present can observe the discarded tile or aspect contents.
+  A compatible draw in a queued chunk can require a reload at any intervening
+  chunk boundary, even if the queue initially permits carry. A later clear
+  cannot justify a discard before this draw. The same rule applies to a
+  possible query visibility split and to a record limit shifted by a
+  handled query. Resolve an `Unknown` store only for the same physical
+  encoder and attachment. A planned close may use a fresh proof of a full
+  overwrite before any read. An unresolved external close must store.
+  Count each actual discard only once across all chunks of a pass.
+  A fallback scan must preserve a possible reload when a draw changes
+  sRGB write mode or samples any open attachment. Reopen for a newly
+  required aspect omitted from this encoder only if the bound format
+  provides it. A stencil test on a depth-only format must not cause a
+  depth reload.
 
 - **R-BACK-46.6 (`Memoryless` storage allocation and mandatory promotion)**
   `TBDR` lowering may relax `R-BACK-46.3` item 4 by backing strictly transient
@@ -151,6 +167,9 @@ refinement (`R-VERIF-1.5`–`1.8`).
      shader backend (`emitSsaIrToMetallib` or `emitRuntimeMsl`) succeeds in
      lowering the fused sampler to `[[color(k)]]` (failing closed per
      `R-BACK-46.4` otherwise).
+     A scope active at entry must receive the passing samples of every
+     fused user draw exactly once, including when BEGIN and END are in
+     different chunks. See `R-CORE-8.2(a)`.
   2. **Tile-shader FFP:** Permitted only under `TBDR` when every `R-BACK-13.1`–`13.8`
      correctness and coverage-preservation gate is satisfied; otherwise fails
      closed to portable fragment FFP.

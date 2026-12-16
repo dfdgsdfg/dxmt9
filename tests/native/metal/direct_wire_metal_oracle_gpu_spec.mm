@@ -9,13 +9,16 @@
 #include "metal/dxmt9_device.hpp"
 #include "metal/dxmt9_command_queue.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -148,7 +151,7 @@ struct Fixture {
   D9CBuffer* ib32 = nullptr;
   D9CQuery* event = nullptr;
   D9CQuery* occlusion = nullptr;
-  Fixture() {
+  explicit Fixture(unsigned depthFormat = 75u) {
     factory = dxmt9c_factory_create();
     check(factory, "factory");
     D9CPresentParams params{};
@@ -167,7 +170,8 @@ struct Fixture {
     check(device && device->directWireEnabled, "device lane selected explicitly");
     check(upper() != nullptr, "DirectWire sole architecture");
     target = dxmt9c_device_get_render_target(device, 0, nullptr);
-    depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr, nullptr);
+    depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, depthFormat, 0, 0, 0, nullptr,
+                                               nullptr);
     vb = dxmt9c_device_create_vertex_buffer_shared(device, 4 * sizeof(Vertex), 0, 0x44, 0, nullptr,
                                                    nullptr);
     ib16 = dxmt9c_device_create_index_buffer_shared(device, 12, 0, 101, 0, nullptr, nullptr);
@@ -647,6 +651,411 @@ void commandStreamOracle() {
   }
   check(direct_wire::directWireRenderPassAndGpuStatsForTest()[2] == 0, "no GPU errors");
 }
+
+struct QueuedPassGate {
+  std::atomic<bool> entered{false};
+  std::atomic<bool> go{false};
+  std::atomic<bool> timeout{false};
+
+  static bool hold(void* ctx) noexcept {
+    auto& gate = *static_cast<QueuedPassGate*>(ctx);
+    gate.entered.store(true);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    while (!gate.go.load()) {
+      if (std::chrono::steady_clock::now() > until) {
+        gate.timeout.store(true);
+        break;
+      }
+      std::this_thread::yield();
+    }
+    return true;
+  }
+};
+
+void drawQueuedDepth(Wire& wire, float z, unsigned color) {
+  D9CCommandChunkWireDrawHeader header{};
+  header.primitiveType = 4u;
+  header.primitiveCount = 1u;
+  header.stride = sizeof(Vertex);
+  const std::array<Vertex, 3> triangle{
+      {{-1, -1, z, 1, color}, {33, -1, z, 1, color}, {-1, 33, z, 1, color}}};
+  auto vertices = arraySection(25u, triangle);
+  vertices.elementSize = 1u;
+  vertices.count = vertices.bytes.size();
+  wire.record(3u, state(header, {vertices}));
+}
+
+enum class QueuedPassSchedule {
+  CarryTwo,
+  CarryTwoImmediateClear,
+  ForcedTwo,
+  ConservativeTwo,
+  ForcedThree,
+  ConservativeThree,
+  ForcedThreeFullClear,
+  ConservativeThreeFullClear,
+  CarryThreeQueryClear,
+  ConservativeThreeQueryClear
+};
+
+void renderQueuedPassCase(const char* label, QueuedPassSchedule schedule) {
+  constexpr unsigned kRed = 0xffff0000u;
+  constexpr unsigned kBlue = 0xff0000ffu;
+  constexpr unsigned kGreen = 0xff00ff00u;
+  constexpr unsigned kWhite = 0xffffffffu;
+  Fixture f;
+  auto& queue = f.upper()->queue();
+  auto& encodeQueue = *f.upper()->directEncodeQueue();
+  const bool queryClose = schedule == QueuedPassSchedule::CarryThreeQueryClear ||
+                          schedule == QueuedPassSchedule::ConservativeThreeQueryClear;
+  const bool threeChunks = queryClose || schedule == QueuedPassSchedule::ForcedThree ||
+                           schedule == QueuedPassSchedule::ConservativeThree ||
+                           schedule == QueuedPassSchedule::ForcedThreeFullClear ||
+                           schedule == QueuedPassSchedule::ConservativeThreeFullClear;
+  const bool fullClearAtTailStart = queryClose ||
+                                    schedule == QueuedPassSchedule::ForcedThreeFullClear ||
+                                    schedule == QueuedPassSchedule::ConservativeThreeFullClear;
+  const bool immediateClear = schedule == QueuedPassSchedule::CarryTwoImmediateClear;
+  const bool forced = schedule == QueuedPassSchedule::ForcedTwo ||
+                      schedule == QueuedPassSchedule::ForcedThree ||
+                      schedule == QueuedPassSchedule::ConservativeTwo ||
+                      schedule == QueuedPassSchedule::ConservativeThree ||
+                      schedule == QueuedPassSchedule::ForcedThreeFullClear ||
+                      schedule == QueuedPassSchedule::ConservativeThreeFullClear;
+  const bool conservative = schedule == QueuedPassSchedule::ConservativeTwo ||
+                            schedule == QueuedPassSchedule::ConservativeThree ||
+                            schedule == QueuedPassSchedule::ConservativeThreeFullClear ||
+                            schedule == QueuedPassSchedule::ConservativeThreeQueryClear;
+  queue.setPassLoweringModeForTest(conservative ? direct_wire::PassLoweringMode::Conservative
+                                                : direct_wire::PassLoweringMode::Tbdr);
+  queue.resetPassLoweringStatsForTest();
+  const auto before = perf::test::snapshotDepthStores();
+
+  Wire first, middle, last;
+  bind(first, f);
+  const auto ds = first.handle(f.depth->wireIdentity);
+  first.record(28, state({}, {arraySection(1,
+                                           std::array<D9CCommandChunkWireRenderState, 3>{
+                                               {{7u, 1u}, {14u, 1u}, {23u, 2u}}}),
+                              section(8, D9CCommandChunkWireDepthStencilBinding{1u, ds})}));
+  clear(first, 7u, kGreen, 0.75f);
+  first.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174u, 1u}),
+                              section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+
+  drawQueuedDepth(first, 0.25f, kRed);
+  if (threeChunks) drawQueuedDepth(middle, 0.20f, kRed);
+  Wire& tail = threeChunks ? last : middle;
+  tail.record(28u, state({}, {section(1u, D9CCommandChunkWireRenderState{174u, 0u})}));
+  // The middle draw prevents eager discard. The first visibility issue
+  // closes the inherited encoder just before a full depth/stencil clear.
+  if (queryClose) {
+    const auto begin = tail.handle(f.occlusion->wireIdentity);
+    tail.record(26u, D9CCommandChunkWireQueryIssue{begin, 2u});
+  }
+  if (immediateClear || fullClearAtTailStart) clear(tail, 6u, 0u, 1.0f);
+  drawQueuedDepth(tail, 0.50f, kBlue);
+  if (queryClose) {
+    const auto end = tail.handle(f.occlusion->wireIdentity);
+    tail.record(26u, D9CCommandChunkWireQueryIssue{end, 1u});
+  }
+  if (!immediateClear && !fullClearAtTailStart) clear(tail, 6u, 0u, 1.0f);
+  drawQueuedDepth(tail, 1.0f, kWhite);  // Strict LESS must reject equality with the clear.
+
+  std::uint64_t firstSeq = 0u;
+  auto gate = std::make_shared<QueuedPassGate>();
+  direct_wire::DirectTextureUploadTask task;
+  task.applyCtx = gate.get();
+  task.stateOwner = gate;
+  task.applyFn = &QueuedPassGate::hold;
+  check(encodeQueue.enqueueTextureUpload(std::move(task), true), "queue pass-test rendezvous");
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+  while (!gate->entered.load() && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::yield();
+  try {
+    check(gate->entered.load(), "worker entered pass-test rendezvous");
+    f.commitAsync(first);
+    firstSeq = encodeQueue.progress().lastAdmittedSeqId;
+    if (threeChunks) f.commitAsync(middle);
+    f.commitAsync(threeChunks ? last : middle);
+    const auto queued = encodeQueue.progress();
+    const auto chunkCount = threeChunks ? 3u : 2u;
+    check(firstSeq > 0u && queued.lastAdmittedSeqId == firstSeq + chunkCount - 1u &&
+              queued.queuedItems == chunkCount && !queued.failStop,
+          "all queued-pass chunks wait behind rendezvous");
+    if (forced) {
+      encodeQueue.requestFlushThroughSeq(firstSeq + (threeChunks ? 1u : 0u));
+      check(encodeQueue.isFlushRequestedForSeq(firstSeq + (threeChunks ? 1u : 0u)),
+            "flush is directed to the selected chunk boundary");
+    }
+  } catch (...) {
+    gate->go.store(true);
+    throw;
+  }
+  gate->go.store(true);
+  check(encodeQueue.waitDrained() && !gate->timeout.load(), "queued-pass chunks encoded");
+  f.upper()->flush();
+  check(encodeQueue.progress().completedSeqId >= firstSeq + (threeChunks ? 2u : 1u),
+        "queued-pass chunks completed");
+
+  const auto stats = queue.passLoweringStatsForTest();
+  const auto after = perf::test::snapshotDepthStores();
+  const auto stored = after.store - before.store;
+  const auto dontCare = after.dontCare - before.dontCare;
+  const auto expectedPasses = fullClearAtTailStart ? 2u : (forced ? 3u : 2u);
+  const auto expectedStores =
+      conservative ? expectedPasses : (fullClearAtTailStart ? 1u : (forced ? 2u : 1u));
+  if (queryClose) {
+    unsigned samples = 0u;
+    check(dxmt9c_query_get_data_wait_hint(f.occlusion, &samples, sizeof(samples), 1u, nullptr,
+                                          nullptr, nullptr) == 0 &&
+              samples == kSize * kSize,
+          "all blue fragments pass after a full depth clear");
+    check(after.querySplits - before.querySplits == 1u,
+          "visibility setup closes the carried pass before the clear");
+    std::printf("%s querySplits=1 samples=%u depthStore=%llu depthDontCare=%llu\n", label, samples,
+                static_cast<unsigned long long>(stored), static_cast<unsigned long long>(dontCare));
+  }
+  check(stats.openedPasses == expectedPasses, "queued-pass physical pass count");
+  check(stored == expectedStores && dontCare == expectedPasses - expectedStores,
+        "effective depth actions match the expected pass boundaries");
+  check(stats.discardedDepthStores == dontCare,
+        immediateClear ? "eager depth discard and immediate clear-close are counted once"
+                       : "encoder depth discard hints match effective Metal DontCare actions");
+  check(conservative ? stats.conservativeChunks == (threeChunks ? 3u : 2u)
+                     : stats.tbdrChunks == (threeChunks ? 3u : 2u),
+        "selected pass-lowering policy ran for every chunk");
+  check(direct_wire::directWireRenderPassAndGpuStatsForTest()[2] == 0u &&
+            !encodeQueue.progress().failStop,
+        "queued-pass GPU and queue health");
+  const auto pixels = f.pixels();
+  check(pixels.size() == 4u * kSize * kSize, "queued depth readback size");
+  for (unsigned y = 0; y < kSize; ++y) {
+    for (unsigned x = 0; x < kSize; ++x) {
+      const unsigned expected =
+          !immediateClear && !fullClearAtTailStart && x < kSize / 2u ? kRed : kBlue;
+      const auto* pixel = pixels.data() + 4u * (y * kSize + x);
+      check(std::memcmp(pixel, &expected, sizeof(expected)) == 0, label);
+    }
+  }
+  std::printf("PASS: %s passes=%llu depthStore=%llu depthDontCare=%llu\n", label,
+              static_cast<unsigned long long>(stats.openedPasses),
+              static_cast<unsigned long long>(stored), static_cast<unsigned long long>(dontCare));
+}
+
+void issueVisibility(Wire& w, D9CQuery* query, unsigned flags) {
+  const auto handle = w.handle(query->wireIdentity);
+  w.record(26u, D9CCommandChunkWireQueryIssue{handle, flags});
+}
+
+unsigned readVisibility(D9CQuery* query) {
+  unsigned samples = 0u;
+  check(dxmt9c_query_get_data_wait_hint(query, &samples, sizeof(samples), 1u, nullptr, nullptr,
+                                        nullptr) == 0,
+        "completed visibility result");
+  return samples;
+}
+
+enum class DepthDrawSchedule { QueryBegin, QuerySrgb, D16Stencil, D24X8QueryStencil };
+
+void physicalPassDepthOracle(bool conservative, DepthDrawSchedule schedule) {
+  using Schedule = DepthDrawSchedule;
+  const bool query = schedule != Schedule::D16Stencil;
+  const bool srgb = schedule == Schedule::QuerySrgb;
+  const bool depthOnly =
+      schedule == Schedule::D16Stencil || schedule == Schedule::D24X8QueryStencil;
+  const bool extraDraw = schedule != Schedule::QueryBegin;
+  constexpr unsigned kRed = 0xffff0000u;
+  constexpr unsigned kBlue = 0xff0000ffu;
+  constexpr unsigned kGreen = 0xff00ff00u;
+  Fixture f(schedule == Schedule::D16Stencil ? 80u : depthOnly ? 77u : 75u);
+  auto& queue = f.upper()->queue();
+  queue.setPassLoweringModeForTest(conservative ? direct_wire::PassLoweringMode::Conservative
+                                                : direct_wire::PassLoweringMode::Tbdr);
+  queue.resetPassLoweringStatsForTest();
+  const auto before = perf::test::snapshotDepthStores();
+
+  Wire w;
+  bind(w, f);
+  const auto ds = w.handle(f.depth->wireIdentity);
+  w.record(28u, state({}, {arraySection(1u,
+                                        std::array<D9CCommandChunkWireRenderState, 3>{
+                                            {{7u, 1u}, {14u, 1u}, {23u, 2u}}}),
+                           section(8u, D9CCommandChunkWireDepthStencilBinding{1u, ds})}));
+  clear(w, depthOnly ? 3u : 7u, kGreen, 0.75f);
+  w.record(28u, state({}, {section(1u, D9CCommandChunkWireRenderState{174u, 1u}),
+                           section(10u, D9CRect{0, 0, int(kSize / 2u), int(kSize)})}));
+  drawQueuedDepth(w, 0.25f, kRed);
+
+  // A fresh device has not enabled occlusion queries yet, so this pass has no
+  // visibility buffer. BEGIN must take the NeedsPassClose fallback here.
+  if (query) issueVisibility(w, f.occlusion, 2u);
+  w.record(28u, state({}, {section(1u, D9CCommandChunkWireRenderState{174u, 0u})}));
+  auto enable = [&](unsigned rs) {
+    w.record(28u, state({}, {section(1u, D9CCommandChunkWireRenderState{rs, 1u})}));
+  };
+  if (schedule == Schedule::D24X8QueryStencil) enable(core::RS_STENCIL_ENABLE);
+  drawQueuedDepth(w, 0.50f, kBlue);
+  if (extraDraw) {
+    // An sRGB switch requires a physical reload. Enabling a missing
+    // stencil aspect must keep depth in the same pass. Both hide green.
+    if (srgb) enable(core::RS_SRGB_WRITE_ENABLE);
+    if (schedule == Schedule::D16Stencil) enable(core::RS_STENCIL_ENABLE);
+    drawQueuedDepth(w, 0.60f, kGreen);
+  } else {
+    issueVisibility(w, f.occlusion, 1u);
+  }
+  // A later clear must not discard the depth needed by the blue draw.
+  clear(w, 2u, 0u, 1.0f);
+  drawQueuedDepth(w, 1.0f, 0xffffffffu);  // Strict LESS rejects equality with the clear.
+  if (query && extraDraw) issueVisibility(w, f.occlusion, 1u);
+  f.submit(w);
+  const auto stats = queue.passLoweringStatsForTest();
+  const auto after = perf::test::snapshotDepthStores();
+  const auto stored = after.store - before.store;
+  const auto dontCare = after.dontCare - before.dontCare;
+  const auto pixels = f.pixels();
+  check(pixels.size() == 4u * kSize * kSize, "query fallback color readback size");
+  unsigned mismatches = 0u;
+  for (unsigned y = 0u; y < kSize; ++y) {
+    for (unsigned x = 0u; x < kSize; ++x) {
+      const unsigned expected = x < kSize / 2u ? kRed : kBlue;
+      const auto* pixel = pixels.data() + 4u * (y * kSize + x);
+      mismatches += std::memcmp(pixel, &expected, sizeof(expected)) != 0;
+    }
+  }
+  const auto samples = query ? readVisibility(f.occlusion) : 0u;
+  const auto* label = srgb         ? "query-srgb"
+                      : !depthOnly ? "query-begin-fallback"
+                      : query      ? "query-d24x8-stencil"
+                                   : "d16-stencil";
+  std::printf("%s-%s passes=%llu depthStore=%llu depthDontCare=%llu samples=%u bad=%u/%u\n", label,
+              conservative ? "conservative" : "tbdr",
+              static_cast<unsigned long long>(stats.openedPasses),
+              static_cast<unsigned long long>(stored), static_cast<unsigned long long>(dontCare),
+              samples, mismatches, static_cast<unsigned>(kSize * kSize));
+  check(mismatches == 0u, "the next physical pass must reload the preceding draw's depth");
+  if (query)
+    check(samples == (kSize / 2u) * kSize, "the query must retain blue across all pass boundaries");
+  const auto passes = 2u + unsigned(query) + unsigned(srgb);
+  check(stats.openedPasses == passes && after.querySplits - before.querySplits == unsigned(query),
+        "only the first BEGIN, sRGB change and full clear may split these draws");
+  const auto expectedStores = conservative ? passes : passes - 1u;
+  check(stored == expectedStores && dontCare == passes - expectedStores &&
+            stats.discardedDepthStores == dontCare,
+        "only the depth store immediately before the clear may be discarded");
+  check(conservative ? stats.conservativeChunks == 1u : stats.tbdrChunks == 1u,
+        "query fallback ran under the selected pass lowering policy");
+  check(direct_wire::directWireRenderPassAndGpuStatsForTest()[2] == 0u,
+        "query fallback GPU health");
+  ++scenarios;
+}
+
+void overlappingVisibilityPassOracle() {
+  constexpr unsigned kRed = 0xffff0000u, kGreen = 0xff00ff00u, kBlue = 0xff0000ffu;
+  Fixture f;
+  auto& queue = f.upper()->queue();
+  auto* second = dxmt9c_device_create_query(f.device, 9u, nullptr, nullptr);
+  check(second, "second overlapping visibility query");
+  // Metal4VisibilityAccumulation. The three intervals have owners A, A+B
+  // and B. A has ended before the last encoder attaches the same buffer.
+  for (const unsigned width : {kSize / 2u, kSize / 4u}) {
+    queue.resetPassLoweringStatsForTest();
+    Wire w;
+    bind(w, f);
+    auto clip = [&](unsigned columns, bool srgb) {
+      w.record(28u, state({}, {arraySection(1u,
+                                            std::array<D9CCommandChunkWireRenderState, 2>{
+                                                {{core::RS_SCISSOR_TEST_ENABLE, 1u},
+                                                 {core::RS_SRGB_WRITE_ENABLE, srgb ? 1u : 0u}}}),
+                               section(10u, D9CRect{0, 0, int(columns), int(kSize)})}));
+    };
+    issueVisibility(w, f.occlusion, 2u);
+    clip(kSize, false);
+    draw(w, f, 3u, kRed);
+    issueVisibility(w, second, 2u);
+    clip(width, false);
+    draw(w, f, 3u, kGreen);
+    issueVisibility(w, f.occlusion, 1u);
+    clip(width / 2u, true);
+    draw(w, f, 3u, kBlue);
+    issueVisibility(w, second, 1u);
+    f.submit(w);
+    const auto stats = queue.passLoweringStatsForTest();
+    check(stats.openedPasses == 2u, "sRGB change must split the overlapping queries once");
+    const auto a = readVisibility(f.occlusion), b = readVisibility(second);
+    const auto pixels = f.pixels();
+    for (unsigned y = 0u; y < kSize; ++y)
+      for (unsigned x = 0u; x < kSize; ++x)
+        pixel(pixels, x, y, x < width / 2u ? kBlue : x < width ? kGreen : kRed);
+    std::printf("multi-pass-overlap width=%u passes=2 a=%u b=%u\n", width, a, b);
+    check(a == (kSize + width) * kSize && b == (width + width / 2u) * kSize,
+          "each retained scope must receive its intervals exactly once");
+    ++scenarios;
+  }
+  dxmt9c_query_release(second);
+}
+
+void visibilityBufferRotationOracle() {
+  constexpr unsigned kSlots = 512u, kDraws = kSlots + 3u;
+  constexpr unsigned kGreen = 0xff00ff00u, kBlue = 0xff0000ffu;
+  Fixture f;
+  auto& queue = f.upper()->queue();
+  auto* inner = dxmt9c_device_create_query(f.device, 9u, nullptr, nullptr);
+  check(inner, "inner visibility query for buffer rotation");
+  queue.resetPassLoweringStatsForTest();
+  const auto before = perf::test::snapshotDepthStores();
+  Wire w;
+  bind(w, f);
+  issueVisibility(w, f.occlusion, 2u);
+  // Toggle inner membership so each draw consumes a slot. An sRGB change
+  // on each side of rotation reattaches each partially used buffer once.
+  for (unsigned i = 0u; i < kDraws; ++i) {
+    issueVisibility(w, inner, i % 2u ? 1u : 2u);
+    if (i == 2u || i == kSlots + 1u) {
+      w.record(28u, state({}, {section(1u, D9CCommandChunkWireRenderState{
+                                               core::RS_SRGB_WRITE_ENABLE, i == 2u ? 1u : 0u})}));
+    }
+    draw(w, f, 3u, i % 2u ? kGreen : kBlue);
+  }
+  issueVisibility(w, inner, 1u);
+  issueVisibility(w, f.occlusion, 1u);
+  f.submit(w);
+  const auto stats = queue.passLoweringStatsForTest();
+  const auto splits = perf::test::snapshotDepthStores().querySplits - before.querySplits;
+  const auto total = readVisibility(f.occlusion), latest = readVisibility(inner);
+  dxmt9c_query_release(inner);
+  std::printf("visibility-rotation draws=%u outer=%u inner=%u passes=%llu querySplits=%llu\n",
+              kDraws, total, latest, static_cast<unsigned long long>(stats.openedPasses),
+              static_cast<unsigned long long>(splits));
+  check(total == kDraws * kSize * kSize && latest == kSize * kSize,
+        "rotation retains all outer contributions and only the newest inner generation");
+  check(stats.openedPasses == 4u && splits == 1u, "two sRGB changes and one visibility rotation");
+  const auto pixels = f.pixels();
+  for (unsigned y = 0u; y < kSize; ++y)
+    for (unsigned x = 0u; x < kSize; ++x)
+      pixel(pixels, x, y, kBlue);
+  ++scenarios;
+}
+
+// [ephyra-provenance]
+// campaign_id: queued-pass-20261216
+// seed: tests/ephyra/seeds/queued-pass-20261216.json
+// seed_sha256: cef3488c8e6742c51c2020de6255e42203ee0fbe7ea02375804b57050faa2d77
+void queuedPassDepthStoreOracle() {
+  using Schedule = QueuedPassSchedule;
+  renderQueuedPassCase("queued-pass-two-carry", Schedule::CarryTwo);
+  renderQueuedPassCase("queued-pass-immediate-clear", Schedule::CarryTwoImmediateClear);
+  renderQueuedPassCase("queued-pass-two-forced", Schedule::ForcedTwo);
+  renderQueuedPassCase("queued-pass-two-conservative", Schedule::ConservativeTwo);
+  renderQueuedPassCase("queued-pass-three-forced", Schedule::ForcedThree);
+  renderQueuedPassCase("queued-pass-three-conservative", Schedule::ConservativeThree);
+  renderQueuedPassCase("queued-pass-three-full-clear-forced", Schedule::ForcedThreeFullClear);
+  renderQueuedPassCase("queued-pass-three-full-clear-conservative",
+                       Schedule::ConservativeThreeFullClear);
+  renderQueuedPassCase("queued-pass-query-clear-conservative",
+                       Schedule::ConservativeThreeQueryClear);
+  renderQueuedPassCase("queued-pass-query-clear-tbdr", Schedule::CarryThreeQueryClear);
+}
 }  // namespace
 int main(int argc, char** argv) {
   setenv("DXMT9_PERF_COUNTERS", "1", 1);
@@ -665,6 +1074,15 @@ int main(int argc, char** argv) {
         commandStreamOracle();
         return 0;
       }
+      for (const auto schedule :
+           {DepthDrawSchedule::QueryBegin, DepthDrawSchedule::QuerySrgb,
+            DepthDrawSchedule::D16Stencil, DepthDrawSchedule::D24X8QueryStencil}) {
+        physicalPassDepthOracle(true, schedule);
+        physicalPassDepthOracle(false, schedule);
+      }
+      overlappingVisibilityPassOracle();
+      visibilityBufferRotationOracle();
+      queuedPassDepthStoreOracle();
       {
         Fixture implicit;
         // No RT/DS/viewport/scissor sections: CreateDevice must supply them.

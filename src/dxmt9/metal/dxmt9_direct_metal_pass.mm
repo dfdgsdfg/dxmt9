@@ -353,6 +353,39 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
   return f;
 }
 
+struct MetalDirectBackendOps::PassVisibility {
+  query::OcclusionScopeRef scope;
+  metal_base::MtlBufferRef buffer;
+  bool accumulate = false;
+
+  void apply(MTL4RenderPassDescriptor* desc) const API_AVAILABLE(macos(26.0)) {
+    desc.visibilityResultBuffer = metal_direct::mtlBuffer(buffer);
+    desc.visibilityResultType =
+        accumulate ? MTLVisibilityResultTypeAccumulate : MTLVisibilityResultTypeReset;
+  }
+};
+
+bool MetalDirectBackendOps::preparePassVisibility(bool mayStartQuery, PassVisibility& visibility) {
+  auto scope = queue_.activeOcclusionScope();
+  const bool active = scope && scope->count;
+  if (!needsPassVisibility(active, mayStartQuery)) return true;
+  if (active) visibility.scope = std::move(scope);
+  if (!ensureCbVisibilityBuffer()) return false;
+  // A full buffer may have rotated. Inspect the new cursor after acquisition.
+  visibility.buffer = activeCbVisibility_.buffer;
+  visibility.accumulate = mustAccumulateVisibility(activeCbVisibilityNextSlot_);
+  return true;
+}
+
+void MetalDirectBackendOps::activatePassVisibility(PassVisibility&& visibility) noexcept {
+  if (visibility.scope) deviceUsesOcclusionQueries_ = true;
+  activePassHasVisibilityBuffer_ = static_cast<bool>(visibility.buffer);
+  activePassVisibilityBufferHandle_ = visibility.buffer.handle;
+  activePassVisibilityCounting_ = false;
+  // Only a user draw arms a contribution. Clear-only passes use no slots.
+  deferredOcclusionScope_ = std::move(visibility.scope);
+}
+
 bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                            const PendingClearState* clear,
                                            ActivePassWriteTextures& writesOut,
@@ -362,27 +395,17 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   fallback.deferDsStore = deferDsStore;
   fallback.passUsesDepth = true;
   fallback.passUsesStencil = true;
-  bool ignoredStencilAttached = false;
-  return openRenderPassImpl(rts, ds, clear, writesOut, fallback, ignoredStencilAttached);
+  OpenedPassAttachments ignored{};
+  return openRenderPassWithHints(rts, ds, clear, writesOut, fallback, ignored);
 }
 
 bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handle, 4>& rts,
                                                     core::Handle ds, const PendingClearState* clear,
                                                     ActivePassWriteTextures& writesOut,
                                                     const PassDagHints& hints,
-                                                    bool& outStencilAttached,
-                                                    bool* outDepthAttached) {
-  return openRenderPassImpl(rts, ds, clear, writesOut, hints, outStencilAttached, outDepthAttached);
-}
-
-bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>& rts,
-                                               core::Handle ds, const PendingClearState* clear,
-                                               ActivePassWriteTextures& writesOut,
-                                               const PassDagHints& hints, bool& outStencilAttached,
-                                               bool* outDepthAttached) {
+                                                    OpenedPassAttachments& attached) {
   writesOut = {};
-  outStencilAttached = false;
-  if (outDepthAttached) *outDepthAttached = false;
+  attached = {};
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
   closeComputeEncoder();
   std::array<metal_base::PixelFormat, 4> formats{};
@@ -571,8 +594,9 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
       if (!s || !s->texture) return logDirectWireFailure(activeSeqId_);
     }
     dsMtlTex = metal_direct::mtlTexture(s->texture);
-    outStencilAttached = dsHasStencil;
-    if (outDepthAttached) *outDepthAttached = dsHasDepth;
+    attached.stencil = dsHasStencil;
+    attached.depth = dsHasDepth;
+    attached.supportedDsMask = (hasDepthAspect ? 2u : 0u) | (hasStencilAspect ? 4u : 0u);
     const std::uint64_t dsOwnerId = resolveOwningTextureId(ds);
     if (dsHasDepth) {
       if (dsClearDepth || depthLoad == MTLLoadActionDontCare) {
@@ -613,21 +637,12 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     return logDirectWireFailure(activeSeqId_);
   }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
-  auto scope = queue_.activeOcclusionScope();
   const bool passMayUseQuery = !hints.valid || hints.hasQuery || hints.openAtChunkEnd;
-  const bool attachVisibility =
-      (scope && scope->count) ||
-      (inPassOcclusionEnabled() && deviceUsesOcclusionQueries_ && passMayUseQuery);
-  id<MTLBuffer> visMtlBuf = nil;
-  if (attachVisibility) {
-    if (scope && scope->count) {
-      deviceUsesOcclusionQueries_ = true;
-    }
-    if (!ensureCbVisibilityBuffer()) {
-      if (scope) scope->fail();
-      return logDirectWireFailure(activeSeqId_);
-    }
-    visMtlBuf = metal_direct::mtlBuffer(activeCbVisibility_.buffer);
+  PassVisibility visibility{};
+  if (!preparePassVisibility(
+          inPassOcclusionEnabled() && deviceUsesOcclusionQueries_ && passMayUseQuery, visibility)) {
+    if (visibility.scope) visibility.scope->fail();
+    return logDirectWireFailure(activeSeqId_);
   }
   std::uint8_t colorStorePendingMask = 0u;
   if (@available(macOS 26.0, *)) {
@@ -718,19 +733,13 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         }
         desc4.renderTargetWidth = width;
         desc4.renderTargetHeight = height;
-        if (visMtlBuf) {
-          desc4.visibilityResultBuffer = visMtlBuf;
-          desc4.visibilityResultType = MTLVisibilityResultTypeReset;
-        } else {
-          desc4.visibilityResultBuffer = nil;
-          desc4.visibilityResultType = MTLVisibilityResultTypeReset;
-        }
+        visibility.apply(desc4);
         id<MTL4CommandBuffer> cb4 =
             metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
         id<MTL4RenderCommandEncoder> rawEnc4 =
             cb4 ? [cb4 renderCommandEncoderWithDescriptor:desc4] : nil;
         if (!rawEnc4) {
-          if (scope) scope->fail();
+          if (visibility.scope) visibility.scope->fail();
           return logDirectWireFailure(activeSeqId_);
         }
         ActivePassWriteTextures hazardWrites{};
@@ -799,23 +808,16 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           tableBufInvalidated_ = true;
           lastTableBufEpoch_ = bufEpoch;
         }
-        // Defer visibility slot allocation & setVisibilityResultMode:Counting until
-        // the first actual draw in this pass so pure-clear / empty-query passes
-        // consume zero visibility slots and issue zero mode toggles.
-        deferredOcclusionScope_ = (scope && scope->count) ? std::move(scope) : nullptr;
-        activePassVisibilityCounting_ = false;
         activeMetal4RenderEncoder_ =
             metal_direct::retainObjC<metal_base::Mtl4RenderEncoderTag>(rawEnc4);
       }
     }
   }
   if (!activeMetal4RenderEncoder_) {
-    if (scope) scope->fail();
+    if (visibility.scope) visibility.scope->fail();
     return logDirectWireFailure(activeSeqId_);
   }
-  activePassHasVisibilityBuffer_ = attachVisibility;
-  activePassVisibilityBufferHandle_ =
-      attachVisibility ? activeCbVisibility_.buffer.handle : kNullObjHandle;
+  activatePassVisibility(std::move(visibility));
   activeColorFormats_ = formats;
   activeDepthFormat_ = depthFormat;
   activeStencilFormat_ = stencilFormat;
@@ -831,6 +833,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   resetPerPassEncoderBindings();
   renderPassOpen_ = true;
   activeCbHasEncodedWork_ = true;
+  attached.eagerColorMask = colorDiscardMask;
+  attached.pendingColorMask = colorStorePendingMask;
   activeColorStorePendingMask_ = colorStorePendingMask;
   activeColorDiscardMask_ = colorDiscardMask;
   activeColorResolveMask_ = colorResolveMask;
@@ -1048,8 +1052,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     clearHints.passWritesStencil = clearHints.passUsesStencil;
     clearHints.readsAllTextures = false;
     clearHints.sampledTexCount = 0u;
-    bool ignoredStencil = false;
-    if (!openRenderPassWithHints(rts, clearDs, &pending, writes, clearHints, ignoredStencil))
+    OpenedPassAttachments ignored{};
+    if (!openRenderPassWithHints(rts, clearDs, &pending, writes, clearHints, ignored))
       return logDirectWireFailure(activeSeqId_);
     closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::ClearBarrier);
     return true;
@@ -1503,6 +1507,11 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
 
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
 
+  PassVisibility visibility{};
+  // A rejected fused open retries the original draws on the serial path.
+  // That path owns terminal failure of any scope inherited from the queue.
+  if (!preparePassVisibility(/*mayStartQuery=*/false, visibility)) return false;
+
   std::array<std::uint64_t, kMaxPhysicalColorAttachments + 1u> fusedHazardWrites{};
   std::array<std::uint64_t, kMaxPhysicalColorAttachments + 1u> fusedHazardWriteSubMasks{};
   fusedHazardWriteSubMasks.fill(CbHazardTracker::kAllSubresourcesMask);
@@ -1625,8 +1634,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
         }
         desc4.renderTargetWidth = width;
         desc4.renderTargetHeight = height;
-        desc4.visibilityResultBuffer = nil;
-        desc4.visibilityResultType = MTLVisibilityResultTypeReset;
+        visibility.apply(desc4);
 
         id<MTL4CommandBuffer> cb4 =
             metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
@@ -1703,10 +1711,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
   activeHazardWrites_ = sub0Writes;
   activeHazardWriteSubMasks_.fill(CbHazardTracker::kAllSubresourcesMask);
   activeHazardDsReadId_ = hazardDsReadId;
-  activePassHasVisibilityBuffer_ = false;
-  activePassVisibilityCounting_ = false;
-  activePassVisibilityBufferHandle_ = kNullObjHandle;
-  deferredOcclusionScope_.reset();
+  activatePassVisibility(std::move(visibility));
   activeDepthFormat_ = depthFormat;
   activeStencilFormat_ = stencilFormat;
   activeWidth_ = width;

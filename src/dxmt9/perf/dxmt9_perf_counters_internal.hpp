@@ -393,6 +393,8 @@ struct Counters {
   std::atomic<std::uint64_t> subpassFusionPairReady{0};
   std::atomic<std::uint64_t> subpassFusionPendingClearIslands{0};
   std::atomic<std::uint64_t> subpassFusionDryRunFailedIslands{0};
+  std::atomic<std::uint64_t> subpassFusionPreflightQueryIslands{0};
+  std::atomic<std::uint64_t> subpassFusionPreflightUmaConstIslands{0};
   std::atomic<std::uint64_t> subpassFusionDryRunRecords{0};
   std::atomic<std::uint64_t> subpassFusionAttemptedPairs{0};
   std::atomic<std::uint64_t> subpassFusionAcceptedPairs{0};
