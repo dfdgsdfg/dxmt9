@@ -650,11 +650,9 @@ install_drive_letter = "d"
 # Renderer mode is omitted intentionally: the experiment runner injects the
 # promoted "framegraph" default. Set render_mode = "traditional" only for an
 # explicit rollback experiment.
-# SFIV's multi-threaded RenderingThread=ON stalls ~32-54ms/frame on default
-# wineserver RPC synchronization under Sikarugir-CX 24.0.7; esync removes
-# that sync tail (~49 -> ~93 steady FPS uncapped). Override with WINEESYNC=0
-# in the caller environment for A/B comparison.
-launcher_env = { WINEESYNC = "1" }
+# Keep the SFIV benchmark on Wine's MSYNC backend by default. The experiment
+# runner uses these only when the caller has not chosen the backend explicitly.
+launcher_env = { WINEMSYNC = "1", WINEESYNC = "0" }
 
 [[app]]
 name = "perf-d3d9-present-loop"

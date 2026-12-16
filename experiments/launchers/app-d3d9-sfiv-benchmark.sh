@@ -10,14 +10,8 @@ exp_stage_dxmt9
 # callers can still opt back in with DXMT9_DISABLE_VSYNC=0.
 export DXMT9_DISABLE_VSYNC="${DXMT9_DISABLE_VSYNC:-1}"
 
-# Keep the game's own config.ini VSync setting OFF when the prefix config exists
-# and DXMT9_DISABLE_VSYNC is enabled.
-if [[ "$DXMT9_DISABLE_VSYNC" != "0" && -n "${DXMT9_EXPERIMENT_PREFIX:-}" ]]; then
-  sfiv_cfg="$DXMT9_EXPERIMENT_PREFIX/drive_c/users/crossover/AppData/Local/CAPCOM/STREETFIGHTERIVBENCHMARK/config.ini"
-  if [[ -f "$sfiv_cfg" ]]; then
-    sed -i '' 's/^VSync=.*/VSync=OFF/' "$sfiv_cfg" 2>/dev/null || true
-  fi
-fi
+# The Wine account can differ from the host account and from older CX prefixes.
+"$exp_repo_root/scripts/run_python.sh" "$script_dir/sfiv_config.py"
 
 # Set the working directory to the physical install location so relative
 # resource lookups inside the game see the correct files.  The harness

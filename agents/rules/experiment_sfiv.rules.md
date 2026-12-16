@@ -46,6 +46,14 @@ There is no `DXMT9_3DMARK*_LANE` selector and no scene-by-scene CLI preset.
 `result.json:benchmark_lane` is consequently absent for SFIV; do not infer a
 3DMark lane from a SFIV log.
 
+The SFIV launcher requests 1280×800 in `[DISPLAY]` in the active Wine profile
+and saves the requested configuration in `sfiv-requested.ini`. This is an
+inherent benchmark setting, not a resolution override. Check `present_src`,
+`present_dst` and the game overlay for the actual size. Wine can expose a
+different set of display modes across builds. The catalogue defaults to
+Wine's MSYNC backend with `WINEMSYNC=1` and `WINEESYNC=0`; explicit caller
+values take precedence. Verify `msync: up and running.` in the log.
+
 Use the `perf` profile for FPS:
 
 ```sh
@@ -94,6 +102,12 @@ GPU command-buffer errors, zero command-chunk rejects, and no pipeline/library
 failure that skips draws. A process timeout is not by itself a renderer
 failure when the catalogue allows it, but a run without a usable positive-wall
 sample interval is not an FPS result.
+
+Check for unhandled page faults even when the runner reports `pass`.
+Wine can leave its debugger open until the allowed timeout. Identify
+pre-fault samples explicitly. For comparisons with the 14,000-sample
+MSYNC runs, use the first 14,000 positive intervals and report the full
+interval separately.
 
 ## Comparing SFIV runs
 
