@@ -1,9 +1,9 @@
 # dxmt9
 
-Direct3D 9 → Metal translation layer for Wine on macOS.
+Direct3D 9 → Metal 4 translation layer for Wine on Apple Silicon macOS.
 
 dxmt9 translates D3D9 API calls from Windows applications running under
-Wine directly into Metal — no Vulkan or MoltenVK middle layer. It
+Wine directly into **Metal 4** — no Vulkan or MoltenVK middle layer. It
 implements `IDirect3D9`, `IDirect3D9Ex`, `IDirect3DDevice9`, and
 `IDirect3DDevice9Ex`, and ships as a drop-in `d3d9.dll` you place next to
 the game, in the style of DXVK.
@@ -12,29 +12,43 @@ the game, in the style of DXVK.
 
 ```
 game.exe
-  └─ d3d9.dll         (PE)          D3D9 COM surface; records state and draws
-       └─ winemetal_dxmt9.dll (PE)        bridge: dispatches into the unix side
-            └─ winemetal_dxmt9.so (unix)  Wine unixlib provider: encodes Metal
-                 └─ Metal / CAMetalLayer
+  └─ d3d9.dll (PE)              D3D9 COM surface; records draws, state & constants
+       ├─ shared UMA rings      lock-free zero-copy command, upload, constant & query rings
+       └─ winemetal_dxmt9.dll   Wine unixcall bridge (lifecycle & adaptive doorbell)
+            └─ winemetal_dxmt9.so (unix)  DirectWire replay → Metal 4 + Direct AIR
+                 └─ Metal 4 / CAMetalLayer
 ```
 
-The PE side records D3D9 commands into flat, pointer-free chunks; the
-unix side replays them into Metal command buffers and presents through
-`CAMetalLayer` via `winemac.drv`. Design points, stated plainly:
+The PE side records D3D9 calls into flat, pointer-free POD records and
+writes draw/upload/constant payloads directly into shared Apple Silicon
+UMA rings; the unix side replays them directly into Metal 4 command
+buffers and presents through `CAMetalLayer` via `winemac.drv`. Design
+points, stated plainly:
 
-- **Direct Metal 4 encoding.** One translation step (DirectWire + TBDR pass lowering + Direct AIR shader backend) instead of
-D3D9 → Vulkan → Metal.
-- **Formally verified concurrency.** The concurrency-sensitive
-subsystems — command queue, resource lifetime, encoder lifecycle,
-present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass
-fusion and query submission — have [bounded TLA+ models](specs/verification/spec.md).
-The verification suite checks safety, progress and expected counterexamples.
-Debug builds also check runtime invariants.
-- **Data-oriented hot paths.** Draw/state/bridge paths use flat records
-and arenas, avoiding per-draw heap allocation.
-- **Two deployment lanes.** App-local (copy files next to the game) and
-Wine-builtin (installed into the Wine runtime); both use the same
-three binaries.
+- **Direct Metal 4 encoding.** Encodes D3D9 directly onto `MTL4CommandQueue` /
+  `MTL4CommandBuffer` with TBDR pass lowering (store/load elision,
+  depth/shadow-only color attachment stripping, subpass fusion, dead clear
+  culling), `MTLHeap` / `MTLResidencySet` memory management, and
+  `MTL4Compiler` with rolling `.delta` `MTL4Archive` pipeline caching.
+- **Zero-copy shared UMA rings.** Lock-free, cache-line-isolated shared
+  command, upload, shader-constant, and query rings map directly into
+  Apple Silicon UMA (`MTLBuffer` GPU addresses) with monotonic 64-bit
+  sequence waterlines, eliminating host staging copies and per-call
+  PE↔unix round-trips on the draw, constant, and dynamic-buffer hot paths.
+- **Direct AIR shader backend.** Translates D3D9 SM1–3 bytecode and
+  fixed-function pipelines through an SSA IR optimizer directly into
+  Apple Silicon AIR bitcode (with an MSL fallback path).
+- **Formally verified concurrency and pass lowering.** The
+  concurrency-sensitive and stateful subsystems — command queue, UMA
+  resource lifetime, encoder lifecycle, present pacing, bridge wire
+  protocol, Metal 4 allocator sync, TBDR subpass fusion, pass elision
+  rules, and query submission — have [bounded TLA+ models](specs/verification/spec.md),
+  paired with Ephyra differential fuzzing and Metal 4 GPU oracle tests.
+- **Data-oriented hot paths and dual deployment.** Flat POD records,
+  dense slot tables, and sequence-ID resource retirement avoid per-draw
+  heap allocation. Ships for both app-local and Wine-builtin deployment
+  across native ARM64 Wine (Hadron / Wine 11 ARM64/ARM64EC) and x86_64
+  Wine (Rosetta 2 / Sikarugir).
 
 ## Performance
 
@@ -117,23 +131,32 @@ The **app-local** lane also requires a Wine build that supports
 
 ## Installation
 
-Download `dxmt9-app-local-<version>.tar.gz` from
-[Releases](https://github.com/dfdgsdfg/dxmt9/releases) and copy one PE
-architecture plus the unix provider into the game's directory.
+Download the archive matching your Wine host architecture from
+[Releases](https://github.com/dfdgsdfg/dxmt9/releases):
 
-The v0.1.0 package contains only the x86_64 unix provider. An ARM64 Wine such
-as Hadron needs the `arm64` provider, which you currently
-[build from source](docs/build.md#shared-unix-providers-x86_64-and-arm64).
+- `dxmt9-<version>-arm64-wine.tar.gz` — Native ARM64 Wine (Hadron 0.4.1+, Wine 11.x ARM64 / ARM64EC / WoW64 FEX)
+- `dxmt9-<version>-x86_64-wine.tar.gz` — x86_64 Wine under Rosetta 2 (Sikarugir 10.0, CX 24.0.7)
+- `dxmt9-app-local-<version>.tar.gz` — All-in-one universal bundle (both unix providers + universal Mach-O + all PE architectures)
 
-For a 64-bit game on an x86_64 Wine:
+Extract the archive and run the bundled installer:
+
+```sh
+./install.sh "/path/to/game" --arch auto --backup
+```
+
+For 64-bit games on native ARM64 Wine, pass `--wine-arch arm64` to install
+the ARM64X / ARM64EC PE DLLs.
+
+Or copy manually (for example, a 32-bit game on ARM64 Wine):
 
 ```sh
 GAME_DIR="/path/to/game"
-cp pe/x64/d3d9.dll pe/x64/winemetal_dxmt9.dll pe/x64/libc++.dll pe/x64/libunwind.dll "$GAME_DIR/"
-cp unix/x86_64-unix/winemetal_dxmt9.so "$GAME_DIR/"
+cp pe/x86/d3d9.dll pe/x86/winemetal_dxmt9.dll pe/x86/libc++.dll pe/x86/libunwind.dll "$GAME_DIR/"
+cp unix/aarch64-unix/winemetal_dxmt9.so "$GAME_DIR/"
 ```
 
-For a 32-bit game, use `pe/x86/` instead (the unix provider is the same).
+(On x86_64 Wine, copy `unix/x86_64-unix/winemetal_dxmt9.so` and either
+`pe/x86/` for 32-bit games or `pe/x64/` for 64-bit games.)
 
 Then run the game through Wine as usual. Wine's default DLL search loads
 the `d3d9.dll` next to the executable; if your launcher forces an
@@ -174,12 +197,13 @@ source.
 ## Status
 
 
-| Layer                                                                                  | Status   |
-| -------------------------------------------------------------------------------------- | -------- |
-| Core (D3D9 COM surface, device state, draw calls)                                      | Complete |
-| Metal backend (command queue, PSO cache, FFP shaders, D3DBC translation)               | Complete |
-| Bridge ABI + PE forwarding (`d3d9.dll` / `winemetal_dxmt9.dll` / `winemetal_dxmt9.so`) | Complete |
-| WSI (`winemac` legacy + fallback resolution, `CAMetalLayer`)                           | Complete |
+| Layer                                                                                      | Status   |
+| ------------------------------------------------------------------------------------------ | -------- |
+| Core (D3D9 COM surface, PE-native state shadow & StateBlock, draw recording)               | Complete |
+| Zero-copy PE↔unix shared UMA rings (command, upload, shader constant, query rings)         | Complete |
+| Metal 4 backend (DirectWire encoding, TBDR pass lowering & elision, `MTLHeap`/residency)   | Complete |
+| Shader & pipeline backend (D3DBC/FFP → SSA IR → Direct AIR + MSL fallback, `MTL4Archive`)  | Complete |
+| WSI (`winemac` legacy + fallback resolution, `CAMetalLayer`)                               | Complete |
 
 
 Correctness and performance work is ongoing and documented as it lands;
