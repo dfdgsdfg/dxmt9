@@ -5,13 +5,21 @@ title: "Baselines — the reference captures every other experiment compares aga
 type: domain-index
 status: current
 updated: 2026-12-16
-source: docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-command-stream-gt1-sfiv-20261216.md, docs/performance/baselines/baselines-cop-command-stream-20261216.md, docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
+source: docs/performance/baselines/baselines-hadron-arm64-20261216.md, docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-command-stream-gt1-sfiv-20261216.md, docs/performance/baselines/baselines-cop-command-stream-20261216.md, docs/performance/baselines/baselines-sikarugir10-esync-off-20261215.md, docs/performance/baselines/baselines-sikarugir10-20261215.md, docs/performance/overview.md, docs/performance/baselines/baselines-3dmark06-wined3d.05.md, docs/performance/baselines/baselines-d9vk-moltenvk.06.md, docs/performance/baselines/baselines-sfiv-wined3d.07.md
 related: docs/performance/baselines/overview.md; docs/performance/baselines/log.md
 ---
 
 # Baselines — the reference captures every other experiment compares against
 
-Latest tracked result: the 2026-08-29 Sikarugir D9VK/MoltenVK baseline records
+The [2026-12-16 ARM64 Hadron results](baselines-hadron-arm64-20261216.md)
+cover all 12 workloads on dxmt9 only.
+
+The [2026-12-15 Sikarugir 10.0 r8 results](baselines-sikarugir10-esync-off-20261215.md)
+cover all 12 workloads on dxmt9, DXVK/KosmicKrisp and WineD3D/OpenGL with
+ESYNC off. Each backend has seven 3DMark scores, four CoP results and one
+partial SFIV overlay average. The 3DMark06 and SFIV display modes differ.
+
+Historical reference: the 2026-08-29 Sikarugir D9VK/MoltenVK baseline records
 3DMark05 GT1/GT2/GT3 at `28.769 / 27.041 / 46.576`, 3DMark06
 GT1/GT2/HDR1/HDR2 at `16.062 / 19.161 / 46.536 / 17.071`, and SFIV's
 240-second overlay average at `46.78` FPS. The Sikarugir and Heroic 11.16
@@ -42,6 +50,12 @@ separates their scene results from follow-up diagnostics.
 - [CoP Day query submission on Sikarugir 11.0 r1](baselines-cop-query-submission-20261215.md)
   covers the selection of adaptive EVENT and grouped OCCLUSION, the late
   scene trade-off and the single-run development comparisons.
+- [dxmt9 on ARM64 Hadron 0.4.1](baselines-hadron-arm64-20261216.md)
+  covers the README Hadron measurements and the 3DMark06 attempts without a score.
+- [Sikarugir 10.0 r8 with ESYNC off](baselines-sikarugir10-esync-off-20261215.md)
+  covers the README backend comparison and its limitations.
+- [Earlier Sikarugir 10.0 sweep audit](baselines-sikarugir10-20261215.md)
+  preserves the initial 44 attempts, corrected CoP fields and missing results.
 - [baselines-sfiv-wined3d.07](baselines-sfiv-wined3d.07.md) — 2026-08-29
   WineD3D SFIV 240-second overlay references: Sikarugir at 1280x720 records
   `43.80 FPS`, while Heroic 11.16 at 1280x800 records `63.34 FPS`.
