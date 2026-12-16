@@ -50,12 +50,24 @@ class ThreeDMark06LaneTests(unittest.TestCase):
 case "$1" in
   wait)
     if [[ "$*" == *'Save As'* && "${DXMT9_TEST_SAVE_DIALOG:-ok}" == missing ]]; then exit 1; fi
+    # Wine titles the dialog in the host language.
+    if [[ "$*" == *'Save As'* && "${LC_ALL:-$LANG}" != en_US.UTF-8 ]]; then exit 1; fi
     echo 'window-ready'
     ;;
   dump)
     if [[ "$*" == *'Save As'* ]]; then
       echo 'hwnd=0x4 class="#32770" id=0 pid=1 visible=1 enabled=1 rect=0,0,1,1 text="Save As"'
       echo '  hwnd=0x5 class="Edit" id=1148 pid=1 visible=1 enabled=1 rect=0,0,1,1 text=""'
+    elif [[ "$*" == *'Select Tests'* ]]; then
+      # The dialog closes on the second OK when the first click is lost.
+      if [[ -f "$DXMT9_TEST_ACTIONS" ]] &&
+         (( $(grep -c select-open "$DXMT9_TEST_ACTIONS") > 0 )) &&
+         (( $(grep -c select-ok "$DXMT9_TEST_ACTIONS") < ${DXMT9_TEST_SELECT_OKS:-1} )); then
+        echo 'hwnd=0x6 text="Select Tests"'
+      else
+        echo 'error: no top-level window matching "Select Tests"' >&2
+        exit 1
+      fi
     else
       echo 'hwnd=0x1 class="Afx" id=0 pid=1 visible=1 enabled=0 rect=0,0,1,1 text="3DMark06 - Advanced Edition"'
       if [[ "${DXMT9_TEST_RESOLUTION_DELAY:-0}" == 1 && ! -f "$DXMT9_TEST_DUMP_COUNT" ]]; then
@@ -68,12 +80,19 @@ case "$1" in
   click)
     if [[ "$*" == *'3DMark Score'* ]]; then
       echo score-click >> "$DXMT9_TEST_ACTIONS"
+    elif [[ "$*" == *'Select Tests --control-id 22' ]]; then
+      echo select-clear >> "$DXMT9_TEST_ACTIONS"
+    elif [[ "$*" == *'Select Tests --control-id 1' ]]; then
+      echo select-ok >> "$DXMT9_TEST_ACTIONS"
+    elif [[ "$*" == *'--control-id 35' ]]; then
+      echo select-open >> "$DXMT9_TEST_ACTIONS"
     else
       echo run-click >> "$DXMT9_TEST_ACTIONS"
     fi
     echo 'run-click'
     echo 'hwnd=0x3 enabled=0'
     ;;
+  click-controlxy) echo "select-row $*" >> "$DXMT9_TEST_ACTIONS" ;;
   settext) echo "$*" >> "$DXMT9_TEST_ACTIONS" ;;
   command)
     filename="${DXMT9_TEST_RESULT_BASENAME:?}"
@@ -122,7 +141,7 @@ esac
             elif overrides.get("DXMT9_TEST_PREEXISTING") == "workdir":
                 result_file = "existing.3dr"
                 (root / result_file).write_text("keep-existing")
-            return subprocess.run(
+            result = subprocess.run(
                 ["bash", str(launcher_dir / "app-d3d9-3dmark06.sh")],
                 cwd=REPO_ROOT,
                 env=env,
@@ -130,6 +149,36 @@ esac
                 capture_output=True,
                 check=False,
             )
+            self.actions = actions.read_text().splitlines() if actions.exists() else []
+            return result
+
+    def test_lost_selection_click_is_retried_from_a_cleared_tree(self) -> None:
+        result = self.autorun_probe(
+            "1280 x 800", DXMT9_3DMARK06_LANE="gt2", DXMT9_TEST_SELECT_OKS="2"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("test selection attempt 1/3 incomplete", result.stderr)
+        self.assertIn("[3dmark06-autorun] benchmark started", result.stdout)
+        steps = [a.split()[0] for a in self.actions if a.startswith("select-")]
+        attempt = ["select-clear", "select-row", "select-ok"]
+        self.assertEqual(steps, ["select-open", *attempt, *attempt])
+        self.assertTrue(all(a.endswith("--y 34") for a in self.actions if a.startswith("select-row")))
+
+    def test_unclosed_selection_dialog_does_not_start_the_benchmark(self) -> None:
+        result = self.autorun_probe(
+            "1280 x 800", DXMT9_3DMARK06_LANE="gt2", DXMT9_TEST_SELECT_OKS="99"
+        )
+        self.assertIn("status=fail stage=select-tests reason=attempts-exhausted", result.stderr)
+        self.assertNotIn("benchmark started", result.stdout)
+
+    def test_save_dialog_is_english_on_a_localized_host(self) -> None:
+        for host in ({"LANG": "ko_KR.UTF-8"}, {"LC_ALL": "ko_KR.UTF-8"}):
+            with self.subTest(host=host):
+                result = self.autorun_probe(
+                    "1280 x 800", DXMT9_3DMARK06_RESULT_FILE=r"C:\suite-gt1.3dr", **host
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("status=saved file=suite-gt1.3dr", result.stdout)
 
     def test_catalogue_declares_bounded_external_d3d9_lane(self) -> None:
         with CATALOGUE.open("rb") as handle:
