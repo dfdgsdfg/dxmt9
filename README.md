@@ -26,10 +26,9 @@ buffers and presents through `CAMetalLayer` via `winemac.drv`. Design
 points, stated plainly:
 
 - **Direct Metal 4 encoding.** Encodes D3D9 directly onto `MTL4CommandQueue` /
-  `MTL4CommandBuffer` with TBDR pass lowering (store/load elision,
-  depth/shadow-only color attachment stripping, subpass fusion, dead clear
-  culling), `MTLHeap` / `MTLResidencySet` memory management, and
-  `MTL4Compiler` with rolling `.delta` `MTL4Archive` pipeline caching.
+  `MTL4CommandBuffer` with TBDR pass lowering, `MTLHeap` / `MTLResidencySet`
+  memory management, and `MTL4Compiler` with rolling `.delta` `MTL4Archive`
+  pipeline caching.
 - **Zero-copy shared UMA rings.** Lock-free, cache-line-isolated shared
   command, upload, shader-constant, and query rings map directly into
   Apple Silicon UMA (`MTLBuffer` GPU addresses) with monotonic 64-bit
@@ -201,7 +200,7 @@ source.
 | ------------------------------------------------------------------------------------------ | -------- |
 | Core (D3D9 COM surface, PE-native state shadow & StateBlock, draw recording)               | Complete |
 | Zero-copy PE↔unix shared UMA rings (command, upload, shader constant, query rings)         | Complete |
-| Metal 4 backend (DirectWire encoding, TBDR pass lowering & elision, `MTLHeap`/residency)   | Complete |
+| Metal 4 backend (DirectWire encoding, TBDR pass lowering, `MTLHeap`/residency)             | Complete |
 | Shader & pipeline backend (D3DBC/FFP → SSA IR → Direct AIR + MSL fallback, `MTL4Archive`)  | Complete |
 | WSI (`winemac` legacy + fallback resolution, `CAMetalLayer`)                               | Complete |
 
