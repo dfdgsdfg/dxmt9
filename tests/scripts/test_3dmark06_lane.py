@@ -234,11 +234,22 @@ esac
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
+        args_line = next(line for line in result.stdout.splitlines() if line.startswith("[3dmark06] args="))
+        self.assertNotIn(".3dr", args_line)
+        self.assertEqual(args_line.split().count("-nojit"), 1)
         self.assertIn("[3dmark06-autorun] benchmark started", result.stdout)
         self.assertIn(
             "[3dmark06-result] status=saved file=suite-gt1.3dr bytes=20",
             result.stdout,
         )
+
+    def test_save_as_target_does_not_reach_advanced_edition_escape_parser(self) -> None:
+        path = r"C:\hadron-06-gt1.3dr"
+        auto = dry_run(DXMT9_3DMARK06_AUTORUN="1", DXMT9_3DMARK06_RESULT_FILE=path)
+        self.assertEqual(auto.returncode, 0, auto.stderr)
+        self.assertNotIn(".3dr", auto.stdout)
+        manual = dry_run(DXMT9_3DMARK06_AUTORUN="0", DXMT9_3DMARK06_RESULT_FILE=path)
+        self.assertIn(path, manual.stdout)
 
     def test_autorun_result_save_fails_closed_for_unsafe_existing_or_missing_dialog(self) -> None:
         unsafe = self.autorun_probe(

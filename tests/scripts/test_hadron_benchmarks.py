@@ -224,6 +224,19 @@ class BenchmarkEvidenceTests(unittest.TestCase):
 
 
 class SuiteTests(unittest.TestCase):
+    def test_new_tag_can_continue_without_replaying_earlier_scenes(self):
+        args = ["suite", "--tag", "continuation", "--start-at", "06-gt1"]
+        with mock.patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(suite.main(), 0)
+        self.assertEqual([row["scene"] for row in json.loads(output.getvalue())],
+                         [s.name for s in suite.SCENES[3:]])
+        with mock.patch.object(sys, "argv", args + ["--run"]), \
+                mock.patch.object(suite, "preflight", return_value={}) as check, \
+                mock.patch.object(suite, "run_suite", return_value=0) as run:
+            self.assertEqual(suite.main(), 0)
+        check.assert_called_once_with("continuation", suite.SCENES[3:])
+        run.assert_called_once_with("continuation", {}, None, suite.SCENES[3:])
+
     def test_check_samples_sensors_once_without_waiting_or_launching(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(suite, "preflight", return_value={}), \

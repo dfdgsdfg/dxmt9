@@ -14,7 +14,6 @@ dxmt_3dmark06_gui_result_basename=""
 
 append_result_file_3dmark06() {
   if [[ -n "${DXMT9_3DMARK06_RESULT_FILE:-}" ]]; then
-    dxmt_3dmark06_args+=("$DXMT9_3DMARK06_RESULT_FILE")
     # GUI saving is limited to the runner's explicit C:\basename.3dr form.
     # Keep other edition and manual result paths on their existing CLI path.
     if [[ "${DXMT9_3DMARK06_AUTORUN:-0}" != "0" &&
@@ -24,8 +23,13 @@ append_result_file_3dmark06() {
       if [[ "$reserved_stem" =~ ^([Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])$ ]]; then
         echo "[3dmark06-result] status=skip stage=gui-save reason=reserved-filename file=$dxmt_3dmark06_gui_result_basename" >&2
         dxmt_3dmark06_gui_result_basename=""
+      else
+        # Advanced Edition parses backslashes in argv as escapes when Run
+        # is clicked. Only the Save As dialog should see the Windows path.
+        return 0
       fi
     fi
+    dxmt_3dmark06_args+=("$DXMT9_3DMARK06_RESULT_FILE")
   fi
 }
 
@@ -66,12 +70,21 @@ save_3dmark06_result() {
     return 1
   fi
   echo "[3dmark06-result] status=waiting stage=score file=$result_file timeout_sec=$timeout_sec"
-  if ! "$wine_bin" "$winctl" wait --window "3DMark Score" \
-    --timeout-ms "$((timeout_sec * 1000))" >/dev/null 2>&1; then
+  "$wine_bin" "$winctl" wait --window "3DMark Score" \
+    --timeout-ms "$((timeout_sec * 1000))" >/dev/null 2>&1 &
+  local score_waiter=$!
+  # The application can exit while the helper is still waiting for a score.
+  trap 'kill "$score_waiter" 2>/dev/null || true; exit 143' TERM INT
+  local score_status=0
+  wait "$score_waiter" || score_status=$?
+  trap - TERM INT
+  if (( score_status != 0 )); then
     echo "[3dmark06-result] status=fail stage=score reason=score-window-timeout seconds=$timeout_sec" >&2
     return 1
   fi
 
+  # The top-level window can become visible before its child controls.
+  sleep 1
   if ! "$wine_bin" "$winctl" click --window "3DMark Score" --control-id 22 >/dev/null 2>&1; then
     echo "[3dmark06-result] status=fail stage=open-save reason=save-button-missing" >&2
     return 1
@@ -81,6 +94,7 @@ save_3dmark06_result() {
     return 1
   fi
   local save_dump=""
+  sleep 1
   if ! save_dump=$("$wine_bin" "$winctl" dump --window "Save As" 2>&1); then
     echo "[3dmark06-result] status=fail stage=save-dialog reason=dump-failed" >&2
     return 1
@@ -115,6 +129,7 @@ save_3dmark06_result() {
     if [[ -s "$target" ]]; then
       echo "[3dmark06-result] status=saved file=$result_file bytes=$(wc -c < "$target" | tr -d ' ')"
       "$wine_bin" "$winctl" click --window "3DMark Score" --control-id 2 >/dev/null 2>&1 || true
+      sleep 1
       "$wine_bin" "$winctl" close --window "3DMark06 - " >/dev/null 2>&1 || true
       return 0
     fi
