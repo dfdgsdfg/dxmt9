@@ -9,6 +9,7 @@
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_tbdr_barrier_tracker.hpp"
 #include "dxmt9_direct_binding_shadow.hpp"
+#include "dxmt9_bump_ring_policy.hpp"
 #include "dxmt9_direct_pso_memo.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "dxmt9_command_queue.hpp"
@@ -46,11 +47,22 @@ public:
   };
   struct RetiredRingBuffer {
     metal_base::MtlBufferHandle buffer{};
+    std::byte* contents = nullptr;
+    std::uint64_t gpuAddress = 0;
+    std::size_t capacity = 0;
     std::uint64_t seqId = 0;
+  };
+  struct PooledRingBuffer {
+    metal_base::MtlBufferHandle buffer{};
+    std::byte* contents = nullptr;
+    std::uint64_t gpuAddress = 0;
+    std::size_t capacity = 0;
+    std::uint64_t retiredSeq = 0;
   };
   struct SharedBumpRingState {
     const char* label = "direct_wire_const_ring";
     std::size_t initialCapacity = 2u * 1024u * 1024u;
+    std::size_t maxSegmentCapacity = kDefaultConstRingMaxSegmentBytes;
     metal_base::MtlBufferHandle buffer{};
     std::byte* contents = nullptr;
     std::uint64_t gpuAddress = 0;
@@ -66,8 +78,9 @@ public:
     std::uint64_t lastCommittedSeq = 0;
     std::vector<RingSpan> currentCbSpans{};
     std::deque<RingSpan> inFlight{};
-    std::vector<metal_base::MtlBufferHandle> currentCbRetired{};
+    std::vector<PooledRingBuffer> currentCbRetired{};
     std::deque<RetiredRingBuffer> retired{};
+    std::vector<PooledRingBuffer> freePool{};
 
     // Track up to 8 disjoint reused intervals (merging nearby intervals within
     // 64 KiB) instead of collapsing all reused slices into one whole-ring
@@ -339,10 +352,12 @@ private:
   std::uint64_t lastConstShadowWrapEpoch_ = 0u;
   bool lastDrawVolatileWasStageIn_ = false;
   // Persistent CB-watermark bump ring shared between D3D9 constants / UP
-  // vertices (`constRing_`, 8 MB initial) and inline texture uploads
-  // (`texUploadRing_`, 16 MB initial).
-  SharedBumpRingState constRing_{"direct_wire_const_ring", 8u * 1024u * 1024u};
-  SharedBumpRingState texUploadRing_{"direct_wire_tex_upload_ring", 16u * 1024u * 1024u};
+  // vertices (`constRing_`, 8 MB initial, 32 MB segment cap) and inline
+  // texture uploads (`texUploadRing_`, 16 MB initial, 32 MB segment cap).
+  SharedBumpRingState constRing_{"direct_wire_const_ring", 8u * 1024u * 1024u,
+                                 kDefaultConstRingMaxSegmentBytes};
+  SharedBumpRingState texUploadRing_{"direct_wire_tex_upload_ring", 16u * 1024u * 1024u,
+                                     kDefaultTexUploadRingMaxSegmentBytes};
   DirectEncodeState* activeEncodeState_ = nullptr;
   D9CSharedConstRingHeader* umaConstRingHeader_ = nullptr;
   const std::byte* umaConstRingCpuData_ = nullptr;
@@ -358,6 +373,7 @@ private:
   void materializeStageUmaFlatToShadow(DirectEncodeState& state, std::uint32_t stage) noexcept;
   void releaseUmaConstRingOnDrain() noexcept;
   void recomputeRingSafeEnd(SharedBumpRingState& ring) noexcept;
+  void drainCompletedRingSegments(SharedBumpRingState& ring, std::uint64_t completedSeq) noexcept;
   void retireRingCbSpans(SharedBumpRingState& ring, std::uint64_t committedSeq, bool tailCommit,
                          bool drainedCompleted) noexcept;
   void retireCbRingSpans(std::uint64_t committedSeq, bool tailCommit,

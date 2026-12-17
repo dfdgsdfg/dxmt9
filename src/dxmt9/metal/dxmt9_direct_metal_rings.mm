@@ -83,14 +83,52 @@ void MetalDirectBackendOps::recomputeRingSafeEnd(SharedBumpRingState& ring) noex
   ring.safeEnd = safeEnd;
 }
 
+void MetalDirectBackendOps::drainCompletedRingSegments(SharedBumpRingState& ring,
+                                                       std::uint64_t completedSeq) noexcept {
+  while (!ring.retired.empty() && ring.retired.front().seqId <= completedSeq) {
+    auto entry = std::move(ring.retired.front());
+    ring.retired.pop_front();
+    if (shouldPoolCompletedRingSegment(entry.capacity, ring.capacity, ring.initialCapacity,
+                                       ring.maxSegmentCapacity, ring.freePool.size(),
+                                       kDefaultMaxPooledRingSegments)) {
+      ring.freePool.push_back({std::move(entry.buffer), entry.contents, entry.gpuAddress,
+                               entry.capacity, entry.seqId});
+    } else {
+      queue_.residencySet().removeAllocation(entry.buffer.handle);
+    }
+  }
+  if (!ring.freePool.empty()) {
+    std::size_t writeIdx = 0u;
+    for (std::size_t i = 0u; i < ring.freePool.size(); ++i) {
+      if (isPooledSegmentExpired(completedSeq, ring.freePool[i].retiredSeq,
+                                 kDefaultPooledRingIdleTtlSeqs)) {
+        queue_.residencySet().removeAllocation(ring.freePool[i].buffer.handle);
+      } else {
+        if (writeIdx != i) ring.freePool[writeIdx] = std::move(ring.freePool[i]);
+        ++writeIdx;
+      }
+    }
+    ring.freePool.resize(writeIdx);
+  }
+}
+
 void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::uint64_t committedSeq,
                                               bool tailCommit, bool drainedCompleted) noexcept {
   if (drainedCompleted) {
     ring.currentCbSpans.clear();
-    for (const auto& buf : ring.currentCbRetired) {
-      queue_.residencySet().removeAllocation(buf.handle);
+    for (const auto& seg : ring.currentCbRetired) {
+      queue_.residencySet().removeAllocation(seg.buffer.handle);
     }
     ring.currentCbRetired.clear();
+    for (const auto& retired : ring.retired) {
+      queue_.residencySet().removeAllocation(retired.buffer.handle);
+    }
+    ring.retired.clear();
+    for (const auto& seg : ring.freePool) {
+      queue_.residencySet().removeAllocation(seg.buffer.handle);
+    }
+    ring.freePool.clear();
+    ring.inFlight.clear();
     ring.cbStart = ring.cursor;
     ring.cbHasSpan = false;
     ring.cbReusedSpanCount = 0u;
@@ -129,9 +167,10 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
     if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
       ring.inFlight.push_back({ring.cbStart, ring.cursor, committedSeq});
     }
-    for (auto& oldBuf : ring.currentCbRetired) {
-      if (oldBuf) {
-        ring.retired.push_back({std::move(oldBuf), committedSeq});
+    for (auto& oldSeg : ring.currentCbRetired) {
+      if (oldSeg.buffer) {
+        ring.retired.push_back({std::move(oldSeg.buffer), oldSeg.contents, oldSeg.gpuAddress,
+                                oldSeg.capacity, committedSeq});
       }
     }
     ring.lastCommittedSeq = std::max(ring.lastCommittedSeq, committedSeq);
@@ -141,6 +180,9 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
   ring.cbStart = ring.cursor;
   ring.cbHasSpan = false;
   ring.cbReusedSpanCount = 0u;
+  if (!ring.retired.empty() || !ring.freePool.empty()) {
+    drainCompletedRingSegments(ring, queue_.completedSeqIdAcquire());
+  }
   recomputeRingSafeEnd(ring);
 }
 
@@ -360,77 +402,129 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
   while (!ring.inFlight.empty() && ring.inFlight.front().seqId <= completedSeq) {
     ring.inFlight.pop_front();
   }
-  while (!ring.retired.empty() && ring.retired.front().seqId <= completedSeq) {
-    queue_.residencySet().removeAllocation(ring.retired.front().buffer.handle);
-    ring.retired.pop_front();
-  }
-  const auto overlapsAny = [&](std::size_t begin, std::size_t end) noexcept -> bool {
-    for (const auto& s : ring.inFlight) {
-      if (begin < s.end && end > s.begin) return true;
-    }
-    for (const auto& s : ring.currentCbSpans) {
-      if (begin < s.end && end > s.begin) return true;
-    }
-    for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i) {
-      if (begin < ring.cbReusedSpans[i].end && end > ring.cbReusedSpans[i].begin) {
-        return true;
-      }
-    }
-    if (ring.cbHasSpan && begin < ring.cursor && end > ring.cbStart) {
-      return true;
-    }
-    return false;
-  };
+  drainCompletedRingSegments(ring, completedSeq);
 
-  bool needGrow = !ring.contents || cand > ring.capacity || requiredTail > ring.capacity - cand ||
-                  overlapsAny(cand, cand + alignedBytes);
-  if (needGrow && ring.contents && requiredTail <= ring.capacity &&
-      !overlapsAny(0u, alignedBytes)) {
-    for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i) {
-      const auto& sp = ring.cbReusedSpans[i];
-      if (sp.end > sp.begin) {
-        ring.currentCbSpans.push_back({sp.begin, sp.end, 0u});
+  std::array<BumpRingSpan, 64u> stackSpans{};
+  std::vector<BumpRingSpan> heapSpans{};
+  std::size_t spanCount = 0u;
+  const auto pushSpan = [&](std::size_t begin, std::size_t end) {
+    if (begin >= end) return;
+    if (heapSpans.empty() && spanCount < stackSpans.size()) {
+      stackSpans[spanCount++] = {begin, end};
+      return;
+    }
+    if (heapSpans.empty()) {
+      heapSpans.reserve(spanCount + 16u);
+      heapSpans.insert(heapSpans.end(), stackSpans.begin(), stackSpans.begin() + spanCount);
+    }
+    heapSpans.push_back({begin, end});
+  };
+  for (const auto& s : ring.inFlight)
+    pushSpan(s.begin, s.end);
+  for (const auto& s : ring.currentCbSpans)
+    pushSpan(s.begin, s.end);
+  for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i)
+    pushSpan(ring.cbReusedSpans[i].begin, ring.cbReusedSpans[i].end);
+  if (ring.cbHasSpan && ring.cursor > ring.cbStart) pushSpan(ring.cbStart, ring.cursor);
+  const std::span<const BumpRingSpan> protectedSpans =
+      heapSpans.empty() ? std::span<const BumpRingSpan>(stackSpans.data(), spanCount)
+                        : std::span<const BumpRingSpan>(heapSpans.data(), heapSpans.size());
+
+  bool needGrow = true;
+  if (ring.contents) {
+    if (const auto fwdCand = findFreeAlignedOffset(cand, ring.capacity, align, alignedBytes,
+                                                   requiredTail, protectedSpans)) {
+      if (*fwdCand != cand) {
+        if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
+          ring.currentCbSpans.push_back({ring.cbStart, ring.cursor, 0u});
+          ring.cbHasSpan = false;
+        }
+        cand = *fwdCand;
       }
+      needGrow = false;
+    } else if (const auto wrapCand = findFreeAlignedOffset(0u, ring.capacity, align, alignedBytes,
+                                                           requiredTail, protectedSpans)) {
+      for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i) {
+        const auto& sp = ring.cbReusedSpans[i];
+        if (sp.end > sp.begin) {
+          ring.currentCbSpans.push_back({sp.begin, sp.end, 0u});
+        }
+      }
+      if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
+        ring.currentCbSpans.push_back({ring.cbStart, ring.cursor, 0u});
+      }
+      ring.cursor = *wrapCand;
+      ring.cbStart = *wrapCand;
+      ring.cbHasSpan = false;
+      ring.cbReusedSpanCount = 0u;
+      ++ring.wrapEpoch;
+      cand = *wrapCand;
+      if (work) ++work->ringWraps;
+      needGrow = false;
     }
-    if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
-      ring.currentCbSpans.push_back({ring.cbStart, ring.cursor, 0u});
-    }
-    ring.cursor = 0u;
-    ring.cbStart = 0u;
-    ring.cbHasSpan = false;
-    ring.cbReusedSpanCount = 0u;
-    ++ring.wrapEpoch;
-    cand = 0u;
-    if (work) ++work->ringWraps;
-    needGrow = false;
   }
   if (needGrow) {
-    std::size_t newCap =
-        std::max<std::size_t>(ring.initialCapacity, ring.capacity ? ring.capacity * 2u : 0u);
-    while (newCap < requiredTail) {
-      newCap *= 2u;
+    // Prefer an already-resident completed segment from freePool before allocating.
+    std::size_t bestPoolIdx = ring.freePool.size();
+    std::size_t bestPoolCap = std::numeric_limits<std::size_t>::max();
+    for (std::size_t i = 0u; i < ring.freePool.size(); ++i) {
+      const std::size_t cap = ring.freePool[i].capacity;
+      if (cap >= requiredTail && cap < bestPoolCap) {
+        bestPoolCap = cap;
+        bestPoolIdx = i;
+      }
     }
-    id<MTLDevice> dev = metal_direct::mtlDevice(queue_.device());
-    auto newBuf = metal_direct::adoptObjC(
-        dev ? [dev newBufferWithLength:newCap
-                               options:MTLResourceStorageModeShared |
-                                       MTLResourceHazardTrackingModeUntracked]
-            : nil);
-    void* newPtr = newBuf ? [newBuf.get() contents] : nullptr;
-    if (!newBuf || !newPtr) {
-      return false;
+
+    metal_base::MtlBufferHandle nextBuffer{};
+    std::byte* nextContents = nullptr;
+    std::uint64_t nextGpuAddr = 0u;
+    std::size_t nextCap = 0u;
+    bool allocatedFresh = false;
+    if (bestPoolIdx < ring.freePool.size()) {
+      auto seg = std::move(ring.freePool[bestPoolIdx]);
+      ring.freePool.erase(ring.freePool.begin() + static_cast<std::ptrdiff_t>(bestPoolIdx));
+      nextBuffer = std::move(seg.buffer);
+      nextContents = seg.contents;
+      nextGpuAddr = seg.gpuAddress;
+      nextCap = seg.capacity;
+    } else {
+      const std::size_t newCap = computeNextRingSegmentCapacity(
+          ring.capacity, ring.initialCapacity, ring.maxSegmentCapacity, requiredTail);
+      id<MTLDevice> dev = metal_direct::mtlDevice(queue_.device());
+      auto newBuf = metal_direct::adoptObjC(
+          dev ? [dev newBufferWithLength:newCap
+                                 options:MTLResourceStorageModeShared |
+                                         MTLResourceHazardTrackingModeUntracked]
+              : nil);
+      void* newPtr = newBuf ? [newBuf.get() contents] : nullptr;
+      if (!newBuf || !newPtr) {
+        return false;
+      }
+      @autoreleasepool {
+        [newBuf.get() setLabel:[NSString stringWithUTF8String:ring.label]];
+      }
+      nextContents = static_cast<std::byte*>(newPtr);
+      nextGpuAddr = static_cast<std::uint64_t>([newBuf.get() gpuAddress]);
+      nextBuffer = metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(newBuf.release());
+      nextCap = newCap;
+      allocatedFresh = true;
     }
-    @autoreleasepool {
-      [newBuf.get() setLabel:[NSString stringWithUTF8String:ring.label]];
-    }
+
     if (ring.buffer) {
       if (ring.cbHasSpan || ring.cbReusedSpanCount > 0u || !ring.currentCbSpans.empty()) {
-        ring.currentCbRetired.push_back(std::move(ring.buffer));
+        ring.currentCbRetired.push_back(
+            {std::move(ring.buffer), ring.contents, ring.gpuAddress, ring.capacity, 0u});
       } else {
         const std::uint64_t retireSeq =
             !ring.inFlight.empty() ? ring.inFlight.back().seqId : ring.lastCommittedSeq;
         if (retireSeq > completedSeq) {
-          ring.retired.push_back({std::move(ring.buffer), retireSeq});
+          ring.retired.push_back(
+              {std::move(ring.buffer), ring.contents, ring.gpuAddress, ring.capacity, retireSeq});
+        } else if (shouldPoolCompletedRingSegment(ring.capacity, nextCap, ring.initialCapacity,
+                                                  ring.maxSegmentCapacity, ring.freePool.size(),
+                                                  kDefaultMaxPooledRingSegments)) {
+          ring.freePool.push_back(
+              {std::move(ring.buffer), ring.contents, ring.gpuAddress, ring.capacity, completedSeq});
         } else {
           queue_.residencySet().removeAllocation(ring.buffer.handle);
         }
@@ -438,12 +532,16 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     }
     ring.inFlight.clear();
     ring.currentCbSpans.clear();
-    ring.contents = static_cast<std::byte*>(newPtr);
-    ring.gpuAddress = static_cast<std::uint64_t>([newBuf.get() gpuAddress]);
-    ring.buffer = metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(newBuf.release());
-    queue_.residencySet().addAllocation(ring.buffer.handle);
-    if (work) ++work->ringGrows;
-    ring.capacity = newCap;
+    ring.contents = nextContents;
+    ring.gpuAddress = nextGpuAddr;
+    ring.buffer = std::move(nextBuffer);
+    if (allocatedFresh) {
+      queue_.residencySet().addAllocation(ring.buffer.handle);
+      if (work) ++work->ringGrows;
+    } else if (work) {
+      ++work->ringWraps;
+    }
+    ring.capacity = nextCap;
     ring.cursor = 0u;
     ring.cbStart = 0u;
     ring.cbHasSpan = false;
