@@ -351,6 +351,19 @@ declarations must be recomputed or marked dirty. Wine refreshes these side
 caches after applying a state block; dxmt9 must do the equivalent for recorder
 state and backend handle caches.
 
+### 2.2 Explicitly Unsupported Render and Sampler States
+
+The states below are accepted and shadowed in `DeviceState` (round-tripped via
+`GetRenderState`, `GetSamplerState`, and state blocks) with no Metal backend
+lowering because Metal lacks native equivalents and `D3DCAPS9` omits the
+corresponding optional capability bits:
+
+| State | Kind | Code | Reason |
+|---|---|---|---|
+| `D3DRS_ANTIALIASEDLINEENABLE` | `D3DRENDERSTATETYPE` | `176` | Metal provides no D3D9 antialiased-line rasterization mode. |
+| `D3DSAMP_ELEMENTINDEX` | `D3DSAMPLERSTATETYPE` | `12` | Multi-element texture array indexing is unsupported. |
+| `D3DSAMP_DMAPOFFSET` | `D3DSAMPLERSTATETYPE` | `13` | Displacement-map / N-patch sampling is unsupported (`D3DCAPS9` displacement-map and adaptive-tessellation bits stay clear). |
+
 ---
 
 ## 3. Core / Backend Boundary

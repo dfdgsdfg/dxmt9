@@ -25,6 +25,7 @@ format as **Required**, **Optional**, or **Unsupported** for dxmt9.
 | D3DFMT_A4R4G4B4 | ABGR4Unorm | **Required** | |
 | D3DFMT_A8 | A8Unorm | **Required** | Alpha-only |
 | D3DFMT_R8G8B8 | none | **Unsupported** | No 24-bit Metal format; apps must use A8R8G8B8 |
+| D3DFMT_R3G3B2 / D3DFMT_A8R3G3B2 / D3DFMT_X4R4G4B4 | none | **Unsupported** | Legacy packed 8/16-bit color; no Metal equivalent (`CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`) |
 | D3DFMT_A16B16G16R16F | RGBA16Float | **Required** | HDR render target |
 | D3DFMT_A32B32G32R32F | RGBA32Float | **Required** | Full precision HDR |
 | D3DFMT_G16R16F | RG16Float | **Required** | Two-component FP |
@@ -42,6 +43,7 @@ format as **Required**, **Optional**, or **Unsupported** for dxmt9.
 | D3DFMT_Q8W8V8U8 | RGBA8Snorm | **Required** | Signed four-channel |
 | D3DFMT_V16U16 | RG16Snorm | **Required** | |
 | D3DFMT_Q16W16V16U16 | RGBA16Snorm | **Optional** | Signed four-channel 16-bit (bump). Color/sampling supported; FormatInfo currently mirrors `A16B16G16R16` including `renderTarget=true` — real D3D9 may not advertise RT for it (minor caps over-report, tracked in `specs/d3d9/gap_d3d9.md`) |
+| D3DFMT_A4L4 / D3DFMT_L6V5U5 / D3DFMT_X8L8V8U8 / D3DFMT_A2W10V10U10 | none | **Unsupported** | Legacy luminance/mixed bump formats; no Metal equivalent (`CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`) |
 | D3DFMT_CxV8U8 | none | **Unsupported** | Computed normal map; no Metal equivalent |
 
 ### BGRA Byte-Order Note
@@ -165,6 +167,8 @@ behaviour in R-FORMAT-11..14, R-CORE-3.9).
 | `ATOC` | Render state: `alphaToCoverageEnabled` | n/a (state hack) | R-FORMAT-13. Enabled via `D3DRS_ADAPTIVETESS_Y`; ATI `A2M1`/`A2M0` aliases. Not a creatable surface. |
 | `NVDB` | none — no Metal depth-bounds test | **Unsupported** | R-FORMAT-14. `CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`; correctness-neutral perf optimization, apps fall back. |
 | `RAWZ` | none | **Unsupported** | Legacy NVIDIA raw-depth read; no Metal path. |
+| `R2VB` | none | **Unsupported** | Legacy ATI render-to-vertex-buffer FOURCC; `CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`. |
+| `UYVY` / `YUY2` / `RGBG` / `GRGB` / `MET1` | none | **Unsupported** | Legacy video/packed YUV FOURCCs; no Metal equivalent (`CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`). |
 | `ATI1` / `ATI2` | BC4_RUnorm / BC5_RGUnorm | **Required** | Compressed; see Compressed Texture Formats table. |
 
 R-FORMAT-15 fixes the Metal shader ABI for the three depth-as-texture formats.
