@@ -33,6 +33,7 @@ struct PeHotKnobs {
   bool perfFrameSampling = false;
   std::uint64_t perfQpcFrequency = 0u;
   bool debugLog = false;
+  bool observeBeginScene = false;
   bool recorderChunkLog = false;
   bool recorderFaultsEnabled = false;
   std::uint32_t maxPendingCommandRecords = kDefaultMaxPendingCommandRecords;
@@ -82,10 +83,6 @@ inline void dxmt9PeEnsureHotKnobsInitialized() noexcept {
   if (__builtin_expect(!peHotKnobs.initialized.load(std::memory_order_acquire), 0)) {
     dxmt9PeInitHotKnobsSlow();
   }
-}
-
-inline void dxmt9PeSetHotDebugLogEnabled(bool enabled) noexcept {
-  peHotKnobs.debugLog = enabled;
 }
 
 // Fast unchecked readers for hot `D3D9DeviceImpl` COM methods (the constructor

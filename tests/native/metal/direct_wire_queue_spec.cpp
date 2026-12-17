@@ -56,6 +56,7 @@ void admissionAndPresentOrdinals() {
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue queue(1, 8);
   require(queue.maxBytes() == 8);
+  require(queue.presentWork() == nullptr);
   require(!queue.waitAdmission(0) && !queue.waitAdmission(9));
   DirectEncodeQueue empty(0, 8);
   require(!empty.waitAdmission(1));
@@ -82,6 +83,62 @@ void admissionAndPresentOrdinals() {
     require(waiter.wait_for(200ms) == std::future_status::ready && !waiter.get());
     require(terminal.isStoppedOrFailStopped());
   }
+}
+void dequeueWaitAccounting() {
+  using Work = dxmt9::perf::DequeueWork;
+  using Wait = Work::Wait;
+  const auto begin = Work::Clock::time_point{} + 100ns;
+  Work work{};
+  work.noteWait(Wait::Idle, begin, begin + 40ns, begin + 30ns, false);
+  work.noteWait(Wait::Deferred, begin, begin + 80ns, begin + 5ns, true);
+  work.noteWait(Wait::Retry, begin, begin + 20ns, begin + 10ns, true);
+  require(work.idleWaits == 1 && work.idleNs == 40);
+  require(work.deferredWaits == 1 && work.deferredNs == 80);
+  require(work.retryWaits == 1 && work.retryNs == 20);
+  require(work.notifies == 1 && work.toNotifyNs == 30 && work.afterNotifyNs == 10);
+  require(work.cvTimeouts == 1 && work.cvTimeoutNs == 80);
+  for (const auto stamp : {Work::Clock::time_point{}, begin - 1ns, begin + 11ns}) {
+    work.noteWait(Wait::Idle, begin, begin + 10ns, stamp, false);
+  }
+  require(work.idleWaits == 4 && work.idleNs == 70 && work.notifies == 1);
+  require(work.toNotifyNs + work.afterNotifyNs + work.cvTimeoutNs == 120);
+}
+void sampledDequeue() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue queue(4, 128, true);
+  auto& dq = queue.presentWork()->dequeue;
+  DirectQueueItem item;
+  require(queue.enqueueWireChunk(chunk(pool, releases), false));
+  require(queue.dequeueNext(item, false) && queue.markItemEncoded(1));
+  require(dq.ready == 1 && dq.ingests == 0 && dq.spins == 0);
+  require(queue.dequeueNextWireChunkForDeferred(item, 10ms) == DequeueStatus::Timeout);
+  require(dq.deferredWaits == 1 && dq.cvTimeouts == 1 && dq.cvTimeoutNs == dq.deferredNs);
+  require(dq.idleWaits == 0 && dq.notifies == 0);
+
+  D9CSharedCommandRingHeader header{};
+  auto ingest = [&] {
+    require(queue.enqueueWireChunk(chunk(pool, releases), false));
+    ++header.consumerSeq;
+    return true;
+  };
+  queue.setSharedCommandIngestCallback(
+      [](void* raw) noexcept { return (*static_cast<decltype(ingest)*>(raw))(); }, &ingest,
+      &header);
+  require(!queue.pollSharedCommandIngest() && dq.lookaheadIngests == 0);
+  ++header.producerSeq;
+  require(queue.pollSharedCommandIngest() && dq.lookaheadIngests == 1 && dq.ingests == 0);
+  require(queue.dequeueNextWireChunkForDeferred(item, 10ms) == DequeueStatus::Item);
+  require(queue.markItemEncoded(2) && dq.ready == 2);
+  ++header.producerSeq;
+  require(queue.dequeueNext(item, true) && queue.markItemEncoded(3));
+  ++header.producerSeq;
+  require(queue.dequeueNextWireChunkForDeferred(item, 10ms) == DequeueStatus::Item);
+  require(queue.markItemEncoded(4) && dq.direct == 2 && dq.ingests == 2);
+  require(dq.ready == 2 && dq.lookaheadIngests == 1 && dq.retryWaits == 0);
+  queue.clearSharedCommandIngestCallback();
+  *queue.presentWork() = {};
+  require(dq.direct == 0 && dq.ready == 0 && dq.cvTimeouts == 0 && dq.lookaheadIngests == 0);
 }
 void deferredDequeue() {
   DirectWireSlabPool pool;
@@ -367,6 +424,8 @@ int main() {
   static_assert(!std::is_copy_constructible_v<DirectQueueItem>);
   static_assert(std::is_nothrow_move_constructible_v<DirectQueueItem>);
   admissionAndPresentOrdinals();
+  dequeueWaitAccounting();
+  sampledDequeue();
   deferredDequeue();
   fifoAndDrain();
   backPressureAndRollback();

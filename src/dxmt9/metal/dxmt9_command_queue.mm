@@ -43,6 +43,8 @@ CommandQueue::CommandQueue(metal_base::MtlDeviceRef device, core::BackendLimits 
     : queryQueueIdentity_(nextQueueIdentity.fetch_add(1)),
       device_(device),
       limits_(limits),
+      directEncodeQueue_(kMaxQueuedChunks, direct_wire::DirectEncodeQueue::kDefaultMaxBytes,
+                         perf::enabled() && perf::frameSamplingEnabled()),
       shaderArchive_(archive_prewarm::resolveMode() == archive_prewarm::Mode::Full
                          ? shaders::Archive()
                          : shaders::Archive(device, resolveInitialArchivePath(
@@ -503,8 +505,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
   direct_wire::DirectMetalEncoder encoder;
   encoder.state().bindToCurrentThread();
-  perf::PresentWork sample{};
-  auto* const work = perf::enabled() && perf::frameSamplingEnabled() ? &sample : nullptr;
+  auto* const work = directEncodeQueue_.presentWork();
   direct_wire::MetalDirectBackendOps ops(*this, work);
   ops.bindEncodeState(&encoder.state());
   direct_wire::DirectQueueItem item;
@@ -577,6 +578,8 @@ void CommandQueue::runDirectWireEncodeLoop() {
           item, std::chrono::milliseconds(waitTimeoutMs), lastDeferredSeq);
       if (work) {
         work->dequeueNs += perf::PresentWork::elapsedNs(dequeueStart);
+        ++work->dequeue.calls;
+        if (dq == direct_wire::DequeueStatus::FlushRequested) ++work->dequeue.flushRequests;
         if (dq == direct_wire::DequeueStatus::Timeout) ++work->timeoutFlushes;
       }
       if (dq == direct_wire::DequeueStatus::FlushRequested ||
@@ -590,7 +593,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
     } else {
       if (!directEncodeQueue_.dequeueNext(item, true)) break;
-      if (work) work->dequeueNs += perf::PresentWork::elapsedNs(dequeueStart);
+      if (work) {
+        work->dequeueNs += perf::PresentWork::elapsedNs(dequeueStart);
+        ++work->dequeue.calls;
+      }
     }
     if (directEncodeResetPending_.exchange(false, std::memory_order_acq_rel)) {
       if (!flushDeferred()) return;

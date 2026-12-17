@@ -699,6 +699,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShaderConstantB(UINT start, co
       recorderState_.peConsts.psConstB, &PeStateBlockConstRecorded::psConstB, start, count, pData);
 }
 
+// Share the existing diagnostic branch. Ordinary scene entry has one
+// cached flag check and never reads the publication sample or a clock.
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginScene() noexcept {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
@@ -708,11 +710,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginScene() noexcept {
     return D3DERR_DEVICELOST;
   }
   if (inScene_) {
-    dxmt9DeviceDebugLog("device_begin_scene pe_local invalidcall device=%p", this);
+    static constexpr BeginSceneEvent kInvalid{"device_begin_scene pe_local invalidcall device=%p",
+                                              false};
+    if (dxmt9DeviceDebugLogEnabled()) observeBeginScene(kInvalid, this);
     return D3DERR_INVALIDCALL;
   }
   inScene_ = true;
-  dxmt9DeviceDebugLog("device_begin_scene pe_local device=%p -> S_OK", this);
+  static constexpr BeginSceneEvent kSuccess{"device_begin_scene pe_local device=%p -> S_OK", true};
+  if (dxmt9::d3d9::pe::peHotKnobs.observeBeginScene) observeBeginScene(kSuccess, this);
   return S_OK;
 }
 

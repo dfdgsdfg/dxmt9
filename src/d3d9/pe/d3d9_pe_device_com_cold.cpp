@@ -53,8 +53,14 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
       creationWindow_(window),
       implicitSwapchainFlagsShadow_(implicitSwapchainFlags) {
   dxmt9::d3d9::pe::dxmt9PeEnsureHotKnobsInitialized();
-  dxmt9::d3d9::pe::dxmt9PeSetHotDebugLogEnabled(
-      dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug));
+  // A second device can be created while the first reads these cached
+  // flags without locking. Only the first constructor may publish them.
+  static std::once_flag loggingFlags;
+  std::call_once(loggingFlags, [] {
+    auto& knobs = dxmt9::d3d9::pe::peHotKnobs;
+    knobs.debugLog = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug);
+    knobs.observeBeginScene = knobs.debugLog || knobs.perfFrameSampling;
+  });
   stateBlockContext_.device = this;
   bufferContext_.device = this;
   surfaceTextureContext_.device = this;

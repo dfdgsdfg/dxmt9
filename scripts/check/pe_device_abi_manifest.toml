@@ -71,7 +71,8 @@ swvp = "src/d3d9/pe/d3d9_pe_device_swvp.cpp"
 [hot]
 symbols = [
   "QueryInterface", "BeginScene", "SetRenderState", "SetStreamSource",
-  "SetVertexShaderConstantF", "SetPixelShaderConstantF", "DrawPrimitive",
+  "SetVertexShaderConstantF", "SetVertexShaderConstantI", "SetVertexShaderConstantB",
+  "SetPixelShaderConstantF", "SetPixelShaderConstantI", "SetPixelShaderConstantB", "DrawPrimitive",
   "DrawIndexedPrimitive", "Present", "appendRecord",
   "setRenderStateCore"
 ]
