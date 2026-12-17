@@ -8,9 +8,14 @@
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
 #include "d3d9_pe_trace.hpp"
+#include "util_diagnostic_report.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -1272,8 +1277,10 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
           auto& sample = semanticRecorderState_->producerSample;
           const auto indexed = total.indexedRingFallbacks - sample.previousIndexedFallbacks;
           const auto subbank = total.subbankRingFallbacks - sample.previousSubbankFallbacks;
-          dxmt9DeviceInfoLog(
-              "producer_frame frame=%llu sync_ns=%llu pace_ns=%llu slot_wait_ns=%llu "
+          std::array<char, 512> producerFields{};
+          const int written = std::snprintf(
+              producerFields.data(), producerFields.size(),
+              "frame=%llu sync_ns=%llu pace_ns=%llu slot_wait_ns=%llu "
               "const_fallbacks=%llu const_bytes=%llu sync_calls=%llu pace_calls=%llu "
               "slot_waits=%llu indexed_fallbacks=%llu",
               static_cast<unsigned long long>(frameOrdinal),
@@ -1286,6 +1293,15 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
               static_cast<unsigned long long>(sample.paceCalls),
               static_cast<unsigned long long>(sample.slotWaits),
               static_cast<unsigned long long>(indexed));
+          if (written > 0) {
+            const std::size_t len =
+                std::min(static_cast<std::size_t>(written), producerFields.size() - 1);
+            const std::string_view fields(producerFields.data(), len);
+            dxmt9DeviceInfoLog("producer_frame %.*s", static_cast<int>(fields.size()),
+                               fields.data());
+            if (dxmt9PeTraceEnabled())
+              dxmt9::diagnostics::report("dxmt9-pe-producer-frame", fields);
+          }
           sample = {.previousConstBytes = total.constBytesWritten,
                     .previousIndexedFallbacks = total.indexedRingFallbacks,
                     .previousSubbankFallbacks = total.subbankRingFallbacks};

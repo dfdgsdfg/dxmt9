@@ -3,6 +3,7 @@
 
 #include "device_c_query_receipt_observer.hpp"
 #include "perf/dxmt9_perf_snapshot.hpp"
+#include "perf/dxmt9_present_work.hpp"
 
 #include "observations/diagnostic_sink.hpp"
 #include "observations/endpoint.hpp"
@@ -275,6 +276,12 @@ int main(int argc, char** argv) {
     require(report(Source::Renderer, "unicode-fragment-fixture", splitUtf8));
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-query-timeline",
                       "queue=%llu query=%llu issue=%u", 17ull, 19ull, 2u);
+    dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-upload-arena-lock",
+                      "pool=%u capacity=%llu", 1u, 65536ull);
+    dxmt9::perf::PresentWork presentWork{};
+    presentWork.chunks = 3;
+    presentWork.encodeNs = 4200;
+    presentWork.emitAndReset(77);
     {
       dxmt9::d3d9::query_drain_diag::Ledger ledger;
       dxmt9::d3d9::query_drain_diag::Detail detail;
@@ -498,6 +505,10 @@ int main(int argc, char** argv) {
   require(raw_text.find("\"category\":\"import\"") != std::string::npos);
   require(raw_text.find("\"diagnostic_schema\":\"pe-pc-sample-v1\"") != std::string::npos);
   require(raw_text.find("\"diagnostic_schema\":\"queue-snapshot-v1\"") != std::string::npos);
+  require(raw_text.find("\"diagnostic_schema\":\"present-work-v1\"") != std::string::npos);
+  require(raw_text.find("frame=77 chunks=3") != std::string::npos);
+  require(raw_text.find("\"diagnostic_schema\":\"dxmt9-upload-arena-lock\"") != std::string::npos);
+  require(raw_text.find("pool=1 capacity=65536") != std::string::npos);
   require(raw_text.find("\"diagnostic_payload\":\"" + peRawHex + "\"") != std::string::npos);
   require(raw_text.find("\"diagnostic_encoding\":\"4\"") != std::string::npos);
   require(raw_text.find("\"observation_record\":\"91017\"") != std::string::npos);
