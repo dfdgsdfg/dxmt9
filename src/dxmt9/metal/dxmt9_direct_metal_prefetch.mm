@@ -1336,12 +1336,11 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           }
           keyInput.psUsesTextureTypes = usesTypes;
         }
+        keyInput.airBackendOverride = airBackendEnabled_;
         auto key = pipeline::makeDirectShaderVariantKey(keyInput);
         const bool isPointPrim = (drawHdr.primitiveType == 1u);
         shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
-        if (shaders::vsoutTrimEnabled() &&
-            drawshader::vsoutTrimAllowlistMatches(vsRef.hash, psRef.hash) &&
-            psUsage.hasPsLiveness) {
+        if (shouldTrimVsOut(vsRef.hash, psRef.hash) && psUsage.hasPsLiveness) {
           resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
                               ? psUsage.psLivenessWithFog
                               : psUsage.psLivenessNoFog;

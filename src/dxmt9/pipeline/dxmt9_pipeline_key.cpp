@@ -643,7 +643,8 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
     }
   }
   key.samplerLodBias = lodBiasNonzero;
-  key.airBackend = shaders::useAirShaderBackend();
+  key.airBackend =
+      input.airBackendOverride ? *input.airBackendOverride : shaders::useAirShaderBackend();
   key.useStageInVertexFetch = input.useStageInVertexFetch;
   key.vertexDescriptorHash = input.vertexDescriptorHash;
   key.sampleCount = std::max(1u, input.sampleCount);
