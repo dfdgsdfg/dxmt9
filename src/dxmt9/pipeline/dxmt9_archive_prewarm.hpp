@@ -38,6 +38,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace dxmt9::archive_prewarm {
@@ -79,13 +80,22 @@ Mode resolveMode();
 // empty string if no candidate is usable.
 std::string resolveCacheRoot();
 
+// Sanitize an executable basename (e.g. "xrEngine.exe" or
+// "StreetFighterIV_Benchmark.exe") into a compact lowercase filename token
+// (e.g. "xrengine", "streetfighteriv_benchmark"). Returns an empty string when
+// no usable token can be extracted.
+std::string sanitizeAppToken(std::string_view exeBasename);
+
 // Compose the archive filename:
-//   ${cache_root}/dxmt9-shaders-v${ABI}.${gpu_family}.metallib-archive
+//   ${cache_root}/dxmt9-shaders-v${ABI}.${gpu_family}[.${app_token}].metallib-archive
 // `gpuFamily` should be the sanitized device-name token (lowercase,
-// spaces → underscores, ASCII-only). `cacheRoot` may be empty, in which
-// case the returned path is empty (caller treats as "archive disabled").
+// spaces → underscores, ASCII-only). When `appToken` is non-empty, each app
+// gets an isolated archive so switching titles never exhausts another title's
+// rolling delta slots or overwrites its base archive on compaction.
+// `cacheRoot` may be empty, in which case the returned path is empty.
 std::string composeArchivePath(const std::string& cacheRoot, const std::string& gpuFamily,
-                               std::uint32_t abiVersion = kArchiveAbiVersion);
+                               std::uint32_t abiVersion = kArchiveAbiVersion,
+                               std::string_view appToken = {});
 
 // Read MTLDevice.name() and sanitize it: lowercase, replace whitespace
 // with '_', drop non-[a-z0-9_-.] characters. Empty input yields
@@ -152,8 +162,11 @@ std::uint64_t resolveMaxPrewarmBytes();
 // oversized file) instead of paying for the deserialize.
 bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmBytes) noexcept;
 
-// Rolling companion delta archive slot count (`basePath + ".delta.0..3"`).
-inline constexpr std::uint32_t kMaxDeltaArchiveSlots = 4u;
+// Rolling companion delta archive slot count (`basePath + ".delta.0..7"`).
+// Eight slots let a multi-scene title (milestone + shutdown deltas across
+// several levels) accumulate warm PSOs without prematurely triggering base
+// compaction and evicting earlier scenes' pipelines.
+inline constexpr std::uint32_t kMaxDeltaArchiveSlots = 8u;
 
 // Default minimum number of pipelines captured by MTL4PipelineDataSetSerializer
 // in a compacting session before atomic base promotion is permitted (prevents a

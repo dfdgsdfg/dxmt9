@@ -7,6 +7,7 @@
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 
 #include <algorithm>
@@ -231,16 +232,69 @@ std::string sanitizeGpuFamilyToken(metal_base::MtlDeviceRef device) {
   return token;
 }
 
+std::string sanitizeAppToken(std::string_view exeBasename) {
+  if (exeBasename.empty()) {
+    return {};
+  }
+  const auto slashPos = exeBasename.find_last_of("/\\");
+  if (slashPos != std::string_view::npos) {
+    exeBasename.remove_prefix(slashPos + 1u);
+  }
+  if (exeBasename.size() >= 4u) {
+    const std::string_view tail = exeBasename.substr(exeBasename.size() - 4u);
+    if (tail[0] == '.' && std::tolower(static_cast<unsigned char>(tail[1])) == 'e' &&
+        std::tolower(static_cast<unsigned char>(tail[2])) == 'x' &&
+        std::tolower(static_cast<unsigned char>(tail[3])) == 'e') {
+      exeBasename.remove_suffix(4u);
+    }
+  }
+  constexpr std::size_t kMaxAppTokenLen = 48u;
+  std::string token;
+  token.reserve(std::min(exeBasename.size(), kMaxAppTokenLen));
+  for (char rawCh : exeBasename) {
+    if (token.size() >= kMaxAppTokenLen) {
+      break;
+    }
+    const auto ch = static_cast<unsigned char>(rawCh);
+    if (std::isalnum(ch)) {
+      token.push_back(static_cast<char>(std::tolower(ch)));
+      continue;
+    }
+    if (ch == '-') {
+      token.push_back('-');
+      continue;
+    }
+    if (ch == '_' || ch == '.' || std::isspace(ch)) {
+      if (!token.empty() && token.back() != '_') {
+        token.push_back('_');
+      }
+      continue;
+    }
+  }
+  while (!token.empty() && (token.back() == '_' || token.back() == '-')) {
+    token.pop_back();
+  }
+  while (!token.empty() && (token.front() == '_' || token.front() == '-')) {
+    token.erase(token.begin());
+  }
+  return token;
+}
+
 std::string composeArchivePath(const std::string& cacheRoot, const std::string& gpuFamily,
-                               std::uint32_t abiVersion) {
+                               std::uint32_t abiVersion, std::string_view appToken) {
   if (cacheRoot.empty()) {
     return {};
   }
-  char filename[128]{};
-  std::snprintf(filename, sizeof(filename), "dxmt9-shaders-v%u.%s.metallib-archive",
-                static_cast<unsigned>(abiVersion),
-                gpuFamily.empty() ? "unknown_gpu" : gpuFamily.c_str());
-  return joinPath(cacheRoot, filename);
+  std::string filename = "dxmt9-shaders-v";
+  filename.append(std::to_string(static_cast<unsigned>(abiVersion)));
+  filename.push_back('.');
+  filename.append(gpuFamily.empty() ? "unknown_gpu" : gpuFamily);
+  if (!appToken.empty()) {
+    filename.push_back('.');
+    filename.append(appToken.data(), appToken.size());
+  }
+  filename.append(".metallib-archive");
+  return joinPath(cacheRoot, filename.c_str());
 }
 
 std::string resolveArchivePath(metal_base::MtlDeviceRef device, Mode mode) {
@@ -258,7 +312,8 @@ std::string resolveArchivePath(metal_base::MtlDeviceRef device, Mode mode) {
     return {};
   }
   const auto family = sanitizeGpuFamilyToken(device);
-  return composeArchivePath(cacheRoot, family);
+  const auto appToken = sanitizeAppToken(util::runtimeConfig().exeBasename);
+  return composeArchivePath(cacheRoot, family, kArchiveAbiVersion, appToken);
 }
 
 namespace {
