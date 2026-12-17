@@ -33,10 +33,12 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
   };
   auto untrackRing = [&](const SharedBumpRingState& ring) {
     untrackBuf(ring.buffer.handle);
-    for (const auto& buf : ring.currentCbRetired)
-      untrackBuf(buf.handle);
+    for (const auto& seg : ring.currentCbRetired)
+      untrackBuf(seg.buffer.handle);
     for (const auto& retired : ring.retired)
       untrackBuf(retired.buffer.handle);
+    for (const auto& seg : ring.freePool)
+      untrackBuf(seg.buffer.handle);
   };
   untrackRing(constRing_);
   untrackRing(texUploadRing_);
