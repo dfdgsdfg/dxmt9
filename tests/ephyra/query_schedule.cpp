@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "query_lifecycle_abi.h"
-#include "query_schedule.hpp"
+#include "query_schedule_helper.hpp"
 
 #include <array>
 #include <cstring>

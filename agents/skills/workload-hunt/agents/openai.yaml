@@ -1,4 +1,0 @@
-interface:
-  display_name: "D3D9 Workload Hunt"
-  short_description: "Guide dxmt9 property hunts with renderer evidence"
-  default_prompt: "Use $workload-hunt to run and replay SFIV, 3DMark05, 3DMark06 or CoP hunts and separate measured inputs from static hypotheses."

@@ -162,7 +162,7 @@ on either of the object's prior two issues. Count all qualified ENDs in
 each closed Present interval, including any after the optional attempt.
 Choose the first candidate if at least six of the previous eight intervals
 had exactly one and none had multiple. The [model](../../../specs/verification/tla/PeOcclusionHistory.tla)
-and [test selector](../../../tests/native/pe/pe_occlusion_history.hpp)
+and [test selector](../../../tests/native/pe/pe_occlusion_history_helper.hpp)
 keep generation, epoch and budget boundaries explicit.
 
 | Window | ENDs | Qualified | Immediate choices | Selected solitary waits / observed | Later-only waits selected / covered by actual group |

@@ -134,7 +134,8 @@ void testRandomizedMultiFrameNoOverwriteAndBoundedCapacity() {
   std::mt19937 rng(0x5F1F2026u);
   for (int frame = 0; frame < 500; ++frame) {
     if (nextSeq > 4u) completedSeq = nextSeq - 4u;
-    while (!inFlight.empty() && inFlight.front().seq <= completedSeq) inFlight.pop_front();
+    while (!inFlight.empty() && inFlight.front().seq <= completedSeq)
+      inFlight.pop_front();
     while (!retired.empty() && retired.front().seq <= completedSeq) {
       const auto r = retired.front();
       retired.pop_front();

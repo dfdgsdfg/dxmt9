@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from experiments.launchers.sfiv_config import config_path, display_config
+from scripts.run_apps.sfiv_config import config_path, display_config
 from scripts.run_apps import run_experiment as runner
 from scripts.run_apps.tracing_harness import binary_architecture, sha256_file
 from scripts.wine.bootstrap_prefix import APPS_3RD_ROOT, prefix_for
