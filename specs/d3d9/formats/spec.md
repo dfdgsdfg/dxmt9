@@ -253,6 +253,4 @@ draws hash to distinct PSOs, and the backend sets
 `MTLRenderPipelineDescriptor.alphaToCoverageEnabled`. The ATI
 `A2M1`/`A2M0` tokens are accepted as aliases.
 
-**Implementation status.** INTZ/DF16/DF24 are implemented. RESZ, NULL,
-ATOC are specified here but not yet implemented; NVDB and RAWZ are
-specified as Unsupported. See `specs/d3d9/gap_d3d9.md` for the live status.
+**Implementation status.** INTZ/DF16/DF24 are implemented. RESZ `CheckDeviceFormat` rejection (`Unsupported` / `NOTAVAILABLE`) and the PE `D3D9_RESZ_MAGIC` depth-resolve command trigger are implemented; NULL and ATOC are classified in `formatTable()` (`Optional` placeholders) with full colorless-RT / ATOC render-state behavior deferred; NVDB and RAWZ are specified as Unsupported. See `specs/d3d9/gap_d3d9.md` for live status.
