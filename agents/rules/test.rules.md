@@ -63,6 +63,21 @@ when replaying a TLC counterexample.
 
 ## Hunt performance bottlenecks
 
+Prefer existing profilers before adding custom in-code instrumentation:
+
+- When `xcrun xctrace` is available, run a bounded `Time Profiler`, `System Trace`,
+  or `Metal System Trace` capture first ([xctrace rules](trace_xctrace.rules.md),
+  [cputrace](../skills/cputrace/SKILL.md)) to locate native CPU hotspots,
+  thread blocking/scheduling, FEX/Wine vs `dxmt9` split, and Metal driver stalls
+  without editing production hot paths or changing `include/dxmt9/device_c.h`.
+- Use engine Perfetto (`--trace`, [Perfetto rules](trace_perfetto.rules.md)) for
+  bounded cross-boundary/GPU timelines and Xcode Metal Debugger
+  ([Metal rules](debug_xcode_metal.rules.md), [gputrace](../skills/gputrace/SKILL.md))
+  for GPU pass/shader attribution.
+- Add new in-code timers or counters only when external profilers cannot observe
+  a semantic state/ownership event; keep them zero-cost when disabled and remove
+  temporary probes once the investigation concludes.
+
 Use the [cost search protocol](../../specs/verification/spec.md#cost-guided-search)
 to find legal, expensive sequences. Keep correctness failures, hard budget
 violations and expensive valid cases separate. Preserve paired inputs and
