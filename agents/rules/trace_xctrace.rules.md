@@ -17,6 +17,21 @@ alwaysApply: false
 support. Workflows live in [cputrace](../skills/cputrace/SKILL.md) and
 [gputrace](../skills/gputrace/SKILL.md).
 
+## Prefer xctrace before custom instrumentation
+
+- When `xcrun xctrace` is available on the host, use it **before** adding
+  custom timers, TLS scopes, per-Present diagnostic structs, or bridge C-ABI
+  clock probes to production code.
+- Reach for `Time Profiler` / `System Trace` / `Metal System Trace` first for:
+  - native CPU hotspots inside `winemetal_dxmt9.so`, `ntdll.so`, `winemac.so`,
+    and Metal driver frameworks (`AGXMetal*`, `FramePacing`, `libsystem_*`),
+  - distinguishing FEX/Wine guest time, `Sleep(0)`/`NtDelayExecution` yields,
+    OS scheduler blocking, and `dxmt9` encode-worker utilization,
+  - Metal command-buffer submission, residency commit, or allocator stalls.
+- Keep benchmark qualification runs separate from profiler runs; attach
+  `xctrace` to a short bounded investigation run instead of perturbing or
+  rewriting production hot paths.
+
 ## Preflight and target identity
 
 - Check the selected full Xcode installation, `xctrace version`, available

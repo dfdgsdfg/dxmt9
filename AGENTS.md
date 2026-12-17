@@ -26,7 +26,7 @@ touching that surface — they encode hard-won constraints, not suggestions:
 | `agents/rules/test_wild.rules.md` | Running against real D3D9 binaries under Wine (runtime selection — must use Sikarugir/symbol-exposing `winemac.so`). |
 | `agents/rules/debug_rea.rules.md` | Inspecting target app binaries to understand D3D9 usage, control flow, and compatibility assumptions; provider setup and evidence workflow. Workflow: `agents/skills/binprobe/SKILL.md`. |
 | `agents/rules/trace_perfetto.rules.md` | Capturing or interpreting Perfetto performance traces; evidence qualification and platform limits. Workflows: `agents/skills/cputrace/SKILL.md` and `agents/skills/gputrace/SKILL.md`. |
-| `agents/rules/trace_xctrace.rules.md` | Instruments CLI collection: target identity, bounded recording, TOC/schema export and artifact preservation. |
+| `agents/rules/trace_xctrace.rules.md` | **Profiler-first bottleneck triage**: prefer `xcrun xctrace` (`Time Profiler`/`System Trace`) before adding custom hot-path timers or C-ABI probes; bounded recording and TOC/schema export. |
 | `agents/rules/trace_instruments.rules.md` | Measurement interpretation: Time Profiler, Processor Trace support, thread states, symbols and CPU/GPU attribution. |
 | `agents/rules/documentation*.rules.md` | Writing docs/specs/rules (English-only for rules/specs; AGENTS.md vs rules vs specs decision flow). |
 | `agents/rules/git.rules.md` | Commit message format and code-level vs `log.md` ADR rationale boundary. |

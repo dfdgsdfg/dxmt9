@@ -199,6 +199,10 @@ General C++ rules:
 - Avoid per-draw or per-state heap allocation in normal rendering paths. If a
   vector or string is unavoidable, keep it in cold/debug/test code or reuse a
   scratch arena.
+- Never call uncached `std::getenv` (or `util::getenv*`) on per-draw, per-pass,
+  or per-state hot paths. Cache env-derived flags once at process or
+  device/backend initialization (prefer backend/device-local caching when tests
+  mutate env vars between fixtures).
 - Use `DXMT9_ASSERT` for debug-mode invariants that correspond to TLA+ safety,
   wire-format bounds, handle generation, queue ordering, or DOD storage shape.
 - Prefer pure value transforms for shader, state, descriptor, format, barrier,
@@ -235,6 +239,16 @@ General C++ rules:
 A diagnostic observes a hot path; it must not become part of it. The disabled
 path is the one that ships, so it is the one the design is judged on.
 
+- **Use external profilers first.** When `xcrun xctrace` (`Time Profiler`,
+  `System Trace`, `Metal System Trace`), integrated Perfetto (`--trace`), or
+  Xcode Metal Debugger (`.gputrace`) is available and can answer a CPU hotspot,
+  thread-wait/scheduling, FEX/Wine vs `winemetal_dxmt9.so` attribution, or
+  Metal-driver submission question, run the profiler with zero source changes
+  before adding in-code timers, TLS scopes, or log lines.
+- **Never add one-off diagnostic opcodes to `include/dxmt9/device_c.h`.** Any
+  change to `device_c.h` alters `DXMT9_WINEMETAL_CALL_ABI_HASH` and breaks
+  PE↔unix binary compatibility; do not churn the bridge ABI for temporary
+  clock or profiling probes.
 - Diagnostics must not add types, fields, parameters, or return values to a
   hot-path signature. A payload that exists only to be logged belongs in the
   diagnostic's own storage, reached through a register-sized handle or an RAII
