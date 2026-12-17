@@ -5,7 +5,7 @@ title: "Baselines — the reference captures every other experiment compares aga
 type: domain-index
 status: current
 updated: 2026-12-17
-source: docs/performance/baselines/baselines-hadron-overlay-20261217.md, docs/performance/baselines/baselines-hadron-targeted-20261216.md, docs/performance/baselines/baselines-hadron-arm64-20261216.md, docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-command-stream-gt1-sfiv-20261216.md, docs/performance/baselines/baselines-cop-command-stream-20261216.md, docs/performance/baselines/baselines-sikarugir10-esync-off-20261215.md, docs/performance/baselines/baselines-sikarugir10-20261215.md, docs/performance/overview.md, docs/performance/baselines/baselines-3dmark06-wined3d.05.md, docs/performance/baselines/baselines-d9vk-moltenvk.06.md, docs/performance/baselines/baselines-sfiv-wined3d.07.md
+source: docs/performance/baselines/baselines-hadron-dequeue-20261217.md, docs/performance/baselines/baselines-hadron-overlay-20261217.md, docs/performance/baselines/baselines-hadron-targeted-20261216.md, docs/performance/baselines/baselines-hadron-arm64-20261216.md, docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-command-stream-gt1-sfiv-20261216.md, docs/performance/baselines/baselines-cop-command-stream-20261216.md, docs/performance/baselines/baselines-sikarugir10-esync-off-20261215.md, docs/performance/baselines/baselines-sikarugir10-20261215.md, docs/performance/overview.md, docs/performance/baselines/baselines-3dmark06-wined3d.05.md, docs/performance/baselines/baselines-d9vk-moltenvk.06.md, docs/performance/baselines/baselines-sfiv-wined3d.07.md
 related: docs/performance/baselines/overview.md; docs/performance/baselines/log.md
 ---
 
@@ -34,6 +34,9 @@ WineD3D SFIV references record `43.80` FPS at 1280x720 and `63.34` FPS at
 
 ## Reference Leaf Documents
 
+- [SFIV worker waits and producer publication](baselines-hadron-dequeue-20261217.md)
+  separates empty waits, time after notification and command ingestion, with two
+  encoding stalls at local ring growth.
 - [Indexed constant overlays and SFIV frame timing](baselines-hadron-overlay-20261217.md)
   compares GT2 and SFIV with the previous candidate and joins producer and
   encoder work by Present ordinal.

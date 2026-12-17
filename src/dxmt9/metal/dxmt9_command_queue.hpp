@@ -315,7 +315,7 @@ private:
   // Declared after `pool_` so `DirectQueueItem::replayToken` guards always
   // release against a live `Pool::replayWaterline_` on teardown.
   direct_wire::DirectWireSlabPool directWireSlabPool_;
-  direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
+  direct_wire::DirectEncodeQueue directEncodeQueue_;
   pipeline::Cache pipelineCache_;
   shaders::Archive shaderArchive_;
   std::unique_ptr<resources::Initializer> initializer_;

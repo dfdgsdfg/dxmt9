@@ -5,7 +5,7 @@ title: "Baselines — the reference captures every other experiment compares aga
 type: domain-overview
 status: current
 updated: 2026-12-17
-source: docs/performance/baselines/baselines-hadron-overlay-20261217.md, docs/performance/baselines/baselines-hadron-targeted-20261216.md, docs/performance/baselines/baselines-hadron-arm64-20261216.md, docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-sikarugir10-esync-off-20261215.md, docs/performance/baselines/baselines-sikarugir10-20261215.md, docs/performance/baselines/log.md, docs/performance/overview.md, docs/performance/baselines/baselines-3dmark06-wined3d.05.md, docs/performance/baselines/baselines-d9vk-moltenvk.06.md, docs/performance/baselines/baselines-sfiv-wined3d.07.md
+source: docs/performance/baselines/baselines-hadron-dequeue-20261217.md, docs/performance/baselines/baselines-hadron-overlay-20261217.md, docs/performance/baselines/baselines-hadron-targeted-20261216.md, docs/performance/baselines/baselines-hadron-arm64-20261216.md, docs/performance/baselines/baselines-pass-planning-20261216.md, docs/performance/baselines/baselines-sikarugir10-esync-off-20261215.md, docs/performance/baselines/baselines-sikarugir10-20261215.md, docs/performance/baselines/log.md, docs/performance/overview.md, docs/performance/baselines/baselines-3dmark06-wined3d.05.md, docs/performance/baselines/baselines-d9vk-moltenvk.06.md, docs/performance/baselines/baselines-sfiv-wined3d.07.md
 related: docs/performance/baselines/index.md; docs/performance/baselines/log.md
 ---
 
@@ -35,6 +35,14 @@ fixes followed those runs. Their game impact is still unknown. These
 single observations leave the cross-renderer reference sweep unchanged.
 
 ## Targeted Hadron comparison
+
+The [SFIV queue measurement](baselines-hadron-dequeue-20261217.md) found
+5.075 ms more ordinary empty-queue wait in the slowest 5% of the fixed
+window. The producer took 5.009 ms longer to reach the next `BeginScene`
+after recorder settlement. Post-notification time grew by only 0.004 ms.
+Two encoding stalls coincided with local ring growth. Measure producer
+thread states and the work following growth before changing queue policy.
+The one instrumented run scored 119.81 FPS.
 
 The [indexed overlay follow-up](baselines-hadron-overlay-20261217.md)
 reduced CPU shadow copies per encoded Present by 58.65% on 05 GT2 and

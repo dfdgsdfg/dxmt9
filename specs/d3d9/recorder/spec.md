@@ -1620,6 +1620,31 @@ spin and any yield or sleep. The doorbell intervals include bridge cost.
 Pacing belongs to the caller's ordinal even when it targets an older GPU
 completion. Zero calls distinguish a skipped path from a short call.
 
+The [recorder](../../../src/d3d9/pe/d3d9_pe_device_recorder.cpp) takes a
+QPC reading after the paired `producerSeq` store and `consumerSleeping`
+load. `wake_calls` and `wake_ns` cover only post-publication WAKE calls.
+A WAKE while waiting for a busy slot stays in the slot interval.
+
+The [publication sample](../../../src/d3d9/pe/d3d9_pe_producer_sample.hpp)
+retains the last shared publication across a successful Present.
+`publish_first_ns` spans the preceding Present publication to the first
+shared publication of this interval. `publish_rest_ns` sums subsequent
+gaps and `publish_max_ns` records the largest observed gap. The full
+interval requires `publish_gaps == publish_calls > 0` and zero
+`publish_fallbacks`. A nonshared commit, discard, reset or invalid clock
+point breaks continuity. The next valid publication establishes an anchor.
+
+When `publish_scene_samples == 1`, the first gap has two internal markers.
+`publish_tail_ns` ends after the preceding Present recorder drains deferred
+releases, including its bridge and logging. `publish_to_scene_ns` continues
+to the first successful `BeginScene` before publication. The remaining
+time to the first publication is `publish_scene_to_first_ns` in the
+offline report. Recorder settlement can precede the public Present return.
+These elapsed brackets can include guest work, translation, driver calls
+and scheduling. The analyzer joins by ordinal without subtracting PE
+and Unix clock points. `dxmt9-pe-commit-transition-spec` exercises the
+brackets and broken publication chains.
+
 `const_bytes` is the difference of cumulative staging writes at publication.
 `const_fallbacks` includes flat and subbank allocation fallback attempts.
 `indexed_fallbacks` is the flat subset. All can include work from retries.
@@ -1636,11 +1661,13 @@ native test and verifies declaration order, owner markers, state-size pins,
 export contract, and fragment removal without opening a PE artifact. Cross
 verification invokes the same tool once for each true builtin x64/x86 build.
 The artifact lane first proves `wine_builtin_dll=true` and a matching release
-toolchain/configuration; a directory name or a DLL's presence is never enough.
+toolchain, architecture and LTO mode. The archive check requires the exact
+vtable reference owners in the manifest. It reads COFF `.refptr` definitions
+in native objects and undefined vtable uses in LLVM bitcode before COFF lowering.
 Per-symbol hot measurements are normalized to byte length, non-padding
-instruction count, and direct-call count; linker fill instructions are
-excluded from instruction counts while retained in byte length. The default
-hot VS/PS constant-F setters additionally require a separate zero-delta proof
+instruction count and direct-call count. The byte metric trims trailing
+linker padding. The instruction metric skips all recognized fill opcodes. The default
+hot VS/PS float, integer and Boolean setters also require a separate zero-delta proof
 for bytes, non-padding instructions, and direct calls. Absolute addresses, timestamps, archive/relocation
 ordering, whole-object hashes, and aggregate text size are intentionally
 excluded because they are unstable or compiler-noisy.

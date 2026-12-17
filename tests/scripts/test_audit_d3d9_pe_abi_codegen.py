@@ -29,6 +29,9 @@ HRESULT D3D9DeviceImpl::SetVertexShaderConstantF() noexcept {
 }
 """
 AUDIT.require_fast_constant_route(fast_body, "SetVertexShaderConstantF")
+incomplete = AUDIT.read_toml(AUDIT.MANIFEST)
+incomplete["hot"]["symbols"].remove("SetVertexShaderConstantI")
+expect_failure("fast setter without a codegen measurement", lambda: AUDIT.source_audit(incomplete))
 expect_failure(
     "a later setter cannot satisfy a missing validated route",
     lambda: AUDIT.require_fast_constant_route(
@@ -105,5 +108,17 @@ expect_failure(
     "unexpected vtable refptr owner",
     lambda: AUDIT.archive_owner_text_check(manifest, owner_text),
 )
+
+definitions = "\n".join(owner_text.splitlines()[:3])
+uses = "lib.a:pe_d3d9_pe_device_com_cold.cpp.obj:          U __ZTV14D3D9DeviceImpl"
+assert AUDIT.archive_owner_text_check(manifest, definitions, bitcode_undefined=uses)[
+    "vtable_refptr"
+] == ["pe_d3d9_pe_device_com_cold.cpp.obj"]
+expect_failure("missing COFF refptr", lambda: AUDIT.archive_owner_text_check(manifest, definitions))
+for invalid in ("", uses.replace("com_cold", "swvp"), uses + "\n" + uses.replace("com_cold", "swvp")):
+    expect_failure(
+        "missing or extra bitcode vtable user",
+        lambda: AUDIT.archive_owner_text_check(manifest, definitions, bitcode_undefined=invalid),
+    )
 
 print("pe-abi-codegen-audit-spec: PASS")

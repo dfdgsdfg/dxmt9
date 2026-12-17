@@ -178,6 +178,8 @@ def source_audit(manifest: dict) -> dict:
         if f"static_assert(alignof(D3D9DeviceImpl) == {alignment});" not in device:
             fail(f"D3D9DeviceImpl {arch} alignof pin is missing")
     for fast_symbol in manifest["hot"]["fast_path_symbols"]:
+        if fast_symbol not in manifest["hot"]["symbols"] or fast_symbol not in HOT_PREFIXES:
+            fail(f"missing codegen measurement for fast setter {fast_symbol}")
         require_fast_constant_route(device, fast_symbol)
 
     owner_markers = {
@@ -363,6 +365,8 @@ def artifact_identity(manifest: dict, build_dir: Path, arch: str,
             fail(f"{label} host {language} compiler is not llvm-mingw")
     return {
         "buildtype": values.get("buildtype"),
+        "b_lto": values.get("b_lto", False),
+        "b_lto_mode": values.get("b_lto_mode") if values.get("b_lto") else None,
         "wine_builtin_dll": values.get("wine_builtin_dll"),
         "machines": machine_identity,
         "compilers": compiler,
@@ -416,7 +420,11 @@ HOT_PREFIXES = {
     "SetRenderState": "ZN14D3D9DeviceImpl14SetRenderState",
     "SetStreamSource": "ZN14D3D9DeviceImpl15SetStreamSource",
     "SetVertexShaderConstantF": "ZN14D3D9DeviceImpl24SetVertexShaderConstantF",
+    "SetVertexShaderConstantI": "ZN14D3D9DeviceImpl24SetVertexShaderConstantI",
+    "SetVertexShaderConstantB": "ZN14D3D9DeviceImpl24SetVertexShaderConstantB",
     "SetPixelShaderConstantF": "ZN14D3D9DeviceImpl23SetPixelShaderConstantF",
+    "SetPixelShaderConstantI": "ZN14D3D9DeviceImpl23SetPixelShaderConstantI",
+    "SetPixelShaderConstantB": "ZN14D3D9DeviceImpl23SetPixelShaderConstantB",
     "DrawPrimitive": "ZN14D3D9DeviceImpl13DrawPrimitive",
     "DrawIndexedPrimitive": "ZN14D3D9DeviceImpl20DrawIndexedPrimitive",
     "Present": "ZN14D3D9DeviceImpl7Present",
@@ -533,7 +541,8 @@ def expected_object_owner(source: str) -> str:
     return rel.replace("/", "_") + ".obj"
 
 
-def archive_owner_text_check(manifest: dict, text: str) -> dict:
+def archive_owner_text_check(manifest: dict, text: str, *,
+                             bitcode_undefined: str | None = None) -> dict:
     real_markers = {
         "query_interface": "ZN14D3D9DeviceImpl14QueryInterface",
         "vtable": "ZTV14D3D9DeviceImpl",
@@ -567,6 +576,16 @@ def archive_owner_text_check(manifest: dict, text: str) -> dict:
         expected_object_owner(source)
         for source in manifest["owners"]["vtable_refptr"]
     )
+    # LTO archives contain LLVM IR. The COFF .refptr is synthesized later,
+    # so check the same exact owner set on the IR's external vtable uses.
+    if bitcode_undefined is not None:
+        if actual_refptr_owners:
+            fail("unexpected COFF vtable refptr in LTO archive")
+        actual_refptr_owners = sorted({
+            object_owner(line) for line in bitcode_undefined.splitlines()
+            if re.search(r"\sU\s+_+ZTV14D3D9DeviceImpl\s*$", line)
+        })
+        owners["vtable_reference_kind"] = "bitcode-undefined"
     if actual_refptr_owners != expected_refptr_owners:
         fail(
             "D3D9DeviceImpl vtable .refptr owners changed: "
@@ -576,12 +595,14 @@ def archive_owner_text_check(manifest: dict, text: str) -> dict:
     return owners
 
 
-def archive_owner_check(manifest: dict, build_dir: Path) -> dict:
+def archive_owner_check(manifest: dict, build_dir: Path, *, lto: bool) -> dict:
     archive = build_dir / "src/d3d9/libdxmt9_pe_core.a"
     if not archive.exists():
         fail(f"missing PE core archive: {archive}")
     text = run_tool(["llvm-nm", "--defined-only", "--print-file-name", str(archive)])
-    return archive_owner_text_check(manifest, text)
+    uses = (run_tool(["llvm-nm", "--undefined-only", "--print-file-name", str(archive)])
+            if lto else None)
+    return archive_owner_text_check(manifest, text, bitcode_undefined=uses)
 
 
 def artifact_audit(manifest: dict, build_dir: Path, baseline_dir: Path, arch: str) -> dict:
@@ -607,7 +628,7 @@ def artifact_audit(manifest: dict, build_dir: Path, baseline_dir: Path, arch: st
         "builtin": True,
         "identity": candidate_identity,
         "export_check": export_pairs(manifest, candidate),
-        "abi_owner_check": archive_owner_check(manifest, build_dir),
+        "abi_owner_check": archive_owner_check(manifest, build_dir, lto=candidate_identity["b_lto"]),
         "hot_metrics": metrics,
         "fast_path_proof": fast_proof,
     }

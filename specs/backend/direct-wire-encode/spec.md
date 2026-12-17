@@ -325,6 +325,41 @@ with reason `Final`, deferred-tail flushes and dequeue timeouts. Each
 publication of local draw counters contributes flat upload and shadow
 bytes exactly once. No clock is read on a normal draw or bump allocation.
 
+The [queue](../../../src/dxmt9/metal/dxmt9_direct_encode_queue.cpp)
+selects the sampled implementation at construction. The two dequeue
+calls have the same predicates, ordering, spin policy and deadlines in
+both modes. Each successful dequeue contributes one ready FIFO pop or
+one direct handoff. Non-wire uploads and patches count as items too.
+For a sealed interval, `dq_calls` equals `dq_ready + dq_direct +
+dq_flush_requests + timeout_flushes`.
+
+| Part of `dequeue_ns` | Elapsed interval |
+| --- | --- |
+| `dq_ready_ns` | Successful FIFO pop, including any admission notification |
+| `dq_ingest_ns` | Worker calls into the provider, including direct handoffs |
+| `dq_spin_ns` | Shared-ring polling, including processor relax and yield |
+| `dq_lock_ns` | Initial queue mutex acquisition before the parking checks |
+| `dq_idle_ns` | Ordinary empty-queue condition wait |
+| `dq_deferred_ns` | Empty wait while the worker can extend an open command buffer |
+| `dq_retry_ns` | Timed retry with an outstanding publication |
+| `dq_other_ns` | Analyzer remainder, including checks, dispatch and timing overhead |
+
+`lookahead_ingest_ns` measures provider calls before chunk encoding,
+outside both dequeue and encoding. Empty polls that never enter the
+callback contribute no ingest count. A callback can admit multiple items.
+
+The [wait accumulator](../../../src/dxmt9/perf/dxmt9_present_work.hpp)
+subdivides `dq_idle_ns + dq_deferred_ns`. The worker clears the previous
+stamp under the queue mutex before entering each wait. A notifier stamps
+the same clock under that mutex immediately before `notify_one`. A
+successful predicate return splits at the last in-range stamp into
+`dq_to_notify_ns` and `dq_after_notify_ns`. The latter includes notification,
+scheduling, mutex reacquisition and predicate evaluation. An expired
+predicate contributes the entire call to `dq_cv_timeout_ns`, including
+any earlier wakes. A later poll may still find work. The analyzer reports
+unstamped returns separately as `dq_unattributed_cv_waits` and
+`dq_unattributed_cv_ns`. Retry waits stay outside this split.
+
 The worker emits `dxmt9-perf-work` after encoding the tail. The existing
 `dxmt9-perf-frame` wall sample runs between earlier snapshots taken before
 tail submission. A frame wall interval can therefore include the prior
@@ -334,7 +369,11 @@ concurrently and records elapsed calls. The
 [analyzer](../../../scripts/perf/analyze_present_work.py) requires a single
 ordinal sequence, positive intervals, one Present per interval and zero
 GPU errors. It rejects incomplete or duplicate joins. Durations can
-overlap, including nested allocator work within encoding.
+overlap, including nested allocator work within encoding. The
+`dxmt9-direct-wire-queue-spec` exercises synthetic timestamps, direct
+handoffs, lookahead and timeout accounting. The
+`dxmt9-shared-command-ring-prop-spec` checks FIFO order and aggregate
+bounds with sampling enabled and disabled.
 
 ## 5. Lazy Render Pass, Pending Clear Fusion, and O(1) Hazard Rules
 
