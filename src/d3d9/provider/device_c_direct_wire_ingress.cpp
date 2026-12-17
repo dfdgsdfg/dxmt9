@@ -1380,6 +1380,7 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
 
 extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChunk* chunk) {
   if (!d || !chunk) return dxmt9::core::D3DERR_INVALIDCALL;
+  dxmt9::d3d9::promoteRenderThreadQosOnce();
   logCommitChunkEntry(d, chunk->recordCount, chunk->handleCount);
   const auto ingestHr = dxmt9::d3d9::waitForSharedCommandRingIngested(d);
   if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
@@ -1407,6 +1408,7 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChun
 
 extern "C" int32_t dxmt9c_device_ring_doorbell(D9CDevice* d, uint32_t mode) {
   if (!d) return dxmt9::core::D3DERR_INVALIDCALL;
+  dxmt9::d3d9::promoteRenderThreadQosOnce();
   if (d->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
     if (!dxmt9::d3d9::flushDirtyManagedBufferPatches(d)) {
       return dxmt9::core::D3DERR_DEVICELOST;
