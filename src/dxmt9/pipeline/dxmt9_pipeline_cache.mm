@@ -1161,11 +1161,18 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       metal_base::MtlArchiveRef archiveRef = resolvedArchive
                                                  ? metal_base::MtlArchiveRef{resolvedArchive.handle}
                                                  : metal_base::MtlArchiveRef{};
+      const bool wasCompacting =
+          archiveRef && metal_async::isMetal4ArchiveCompactionActive(archiveRef);
       bool archiveHit = false;
       auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef,
                                                         archiveHit, vdOpt ? &*vdOpt : nullptr);
       if (!archiveHit) {
-        perf::countColdCompileAfterWarm();
+        // Compaction sessions deliberately route lookups through MTL4Compiler +
+        // lookupArchives so the serializer re-captures the live set; do not
+        // misreport those archive-backed re-captures as cold warm-cache misses.
+        if (!wasCompacting) {
+          perf::countColdCompileAfterWarm();
+        }
         if (pso) {
           archive_prewarm::noteArchiveEntryCompiled();
         }

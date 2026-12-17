@@ -19,8 +19,10 @@
 
 namespace {
 
+using dxmt9::archive_prewarm::composeArchivePath;
 using dxmt9::archive_prewarm::CompactionCommitInput;
 using dxmt9::archive_prewarm::CompactionTriggerInput;
+using dxmt9::archive_prewarm::kArchiveAbiVersion;
 using dxmt9::archive_prewarm::kDefaultCompactionMinCaptured;
 using dxmt9::archive_prewarm::kDefaultMilestonePresents;
 using dxmt9::archive_prewarm::kDefaultQuiescencePresents;
@@ -28,6 +30,7 @@ using dxmt9::archive_prewarm::kDefaultReArmBatchEntries;
 using dxmt9::archive_prewarm::kMaxDeltaArchiveSlots;
 using dxmt9::archive_prewarm::MilestoneState;
 using dxmt9::archive_prewarm::parseMaxPrewarmMb;
+using dxmt9::archive_prewarm::sanitizeAppToken;
 using dxmt9::archive_prewarm::shouldCommitCompactedBase;
 using dxmt9::archive_prewarm::shouldDemoteForSize;
 using dxmt9::archive_prewarm::shouldEnableSessionCompaction;
@@ -206,19 +209,19 @@ void testCustomThresholdsHonored() {
 
 void testCompactionTriggerAndCommitPolicy() {
   check(!shouldEnableSessionCompaction(CompactionTriggerInput{
-            .populatedDeltaSlots = 3u,
+            .populatedDeltaSlots = kMaxDeltaArchiveSlots - 1u,
             .totalDeltaBytes = 1024u,
             .baseBytes = 4096u,
             .explicitRequest = false,
         }),
-        "3 small deltas under base size must not trigger compaction");
+        "small deltas below max rolling slots and under base size must not trigger compaction");
   check(shouldEnableSessionCompaction(CompactionTriggerInput{
             .populatedDeltaSlots = kMaxDeltaArchiveSlots,
             .totalDeltaBytes = 512u,
             .baseBytes = 4096u,
             .explicitRequest = false,
         }),
-        "4 populated rolling delta slots must trigger session compaction");
+        "max populated rolling delta slots must trigger session compaction");
   check(shouldEnableSessionCompaction(CompactionTriggerInput{
             .populatedDeltaSlots = 1u,
             .totalDeltaBytes = 4096u,
@@ -256,6 +259,26 @@ void testCompactionTriggerAndCommitPolicy() {
   check(totalArchiveSetBytes("") == 0u, "empty path has zero total archive bytes");
 }
 
+void testPerAppArchivePathScoping() {
+  check(sanitizeAppToken("") == "", "empty exe produces empty token");
+  check(sanitizeAppToken("xrEngine.exe") == "xrengine", "strip .exe and lowercase");
+  check(sanitizeAppToken("C:\\Program Files\\CAPCOM\\StreetFighterIV_Benchmark.EXE") ==
+            "streetfighteriv_benchmark",
+        "strip windows path prefix and uppercase .EXE");
+  check(sanitizeAppToken("3DMark 06 (v1.2).exe") == "3dmark_06_v1_2",
+        "sanitize spaces, dots, and punctuation");
+  check(sanitizeAppToken("...").empty(), "punctuation-only exe produces empty token");
+
+  const std::string globalPath = composeArchivePath("/tmp/cache", "apple_m1", 21u);
+  check(globalPath == "/tmp/cache/dxmt9-shaders-v21.apple_m1.metallib-archive",
+        "empty appToken preserves legacy global filename");
+  const std::string appPath = composeArchivePath("/tmp/cache", "apple_m1", 21u, "xrengine");
+  check(appPath == "/tmp/cache/dxmt9-shaders-v21.apple_m1.xrengine.metallib-archive",
+        "non-empty appToken scopes archive per executable");
+  check(composeArchivePath("", "apple_m1", kArchiveAbiVersion, "xrengine").empty(),
+        "empty cacheRoot still disables archive");
+}
+
 }  // namespace
 
 int main() {
@@ -282,6 +305,7 @@ int main() {
     testThirdSaveNeverFires();
     testCustomThresholdsHonored();
     testCompactionTriggerAndCommitPolicy();
+    testPerAppArchivePathScoping();
   } catch (const TestFailure& e) {
     std::cerr << "FAIL: " << e.what() << "\n";
     return 1;
