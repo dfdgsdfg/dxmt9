@@ -254,7 +254,7 @@ struct WineDisplay {
       static std::mutex scanMutex;
       std::lock_guard lock(scanMutex);
       for (DWORD index = 0;; ++index) {
-        if (index == ENUM_REGISTRY_SETTINGS) throw std::bad_alloc{};
+        if (index == ENUM_REGISTRY_SETTINGS) break;
         DEVMODEW dm{};
         dm.dmSize = sizeof(dm);
         if (!EnumDisplaySettingsExW(name, index, &dm, 0)) break;

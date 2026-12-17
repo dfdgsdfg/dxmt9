@@ -75,9 +75,8 @@ constexpr std::size_t computeNextRingSegmentCapacity(std::size_t currentCapacity
   }
   std::size_t cap = std::max<std::size_t>(initialCapacity, 16u);
   if (currentCapacity > 0u) {
-    const std::size_t doubled = currentCapacity <= (effectiveMax / 2u)
-                                    ? currentCapacity * 2u
-                                    : effectiveMax;
+    const std::size_t doubled =
+        currentCapacity <= (effectiveMax / 2u) ? currentCapacity * 2u : effectiveMax;
     cap = std::max(cap, std::min(doubled, effectiveMax));
   }
   while (cap < requiredTail && cap < effectiveMax) {
@@ -86,12 +85,9 @@ constexpr std::size_t computeNextRingSegmentCapacity(std::size_t currentCapacity
   return std::min(std::max(cap, requiredTail), effectiveMax);
 }
 
-constexpr bool shouldPoolCompletedRingSegment(std::size_t segmentCapacity,
-                                              std::size_t activeCapacity,
-                                              std::size_t initialCapacity,
-                                              std::size_t maxSegmentCapacity,
-                                              std::size_t currentPoolSize,
-                                              std::size_t maxPoolSize) noexcept {
+constexpr bool shouldPoolCompletedRingSegment(
+    std::size_t segmentCapacity, std::size_t activeCapacity, std::size_t initialCapacity,
+    std::size_t maxSegmentCapacity, std::size_t currentPoolSize, std::size_t maxPoolSize) noexcept {
   if (maxPoolSize == 0u || currentPoolSize >= maxPoolSize) return false;
   const std::size_t effectiveMax = std::max(initialCapacity, maxSegmentCapacity);
   if (segmentCapacity < initialCapacity || segmentCapacity > effectiveMax) return false;

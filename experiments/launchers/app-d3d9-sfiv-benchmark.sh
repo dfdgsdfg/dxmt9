@@ -30,7 +30,7 @@ exp_stage_dxmt9
 export DXMT9_DISABLE_VSYNC="${DXMT9_DISABLE_VSYNC:-1}"
 
 # The Wine account can differ from the host account and from older CX prefixes.
-"$exp_repo_root/scripts/run_python.sh" "$script_dir/sfiv_config.py"
+"$exp_repo_root/scripts/run_python.sh" "$exp_repo_root/scripts/run_apps/sfiv_config.py"
 
 # Set the working directory to the physical install location so relative
 # resource lookups inside the game see the correct files.  The harness

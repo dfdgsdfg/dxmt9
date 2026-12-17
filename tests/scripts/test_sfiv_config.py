@@ -14,7 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from experiments.launchers.sfiv_config import config_path, display_config  # noqa: E402
+from scripts.run_apps.sfiv_config import config_path, display_config  # noqa: E402
 
 
 class SfivConfigTests(unittest.TestCase):
@@ -23,10 +23,16 @@ class SfivConfigTests(unittest.TestCase):
             work = Path(tmp)
             launcher = work / "launchers"
             launcher.mkdir()
-            for name in ("app-d3d9-sfiv-benchmark.sh", "sfiv_config.py"):
-                (launcher / name).write_bytes((ROOT / "experiments/launchers" / name).read_bytes())
+            (launcher / "app-d3d9-sfiv-benchmark.sh").write_bytes(
+                (ROOT / "experiments/launchers/app-d3d9-sfiv-benchmark.sh").read_bytes()
+            )
+            run_apps = work / "scripts/run_apps"
+            run_apps.mkdir(parents=True)
+            (run_apps / "sfiv_config.py").write_bytes(
+                (ROOT / "scripts/run_apps/sfiv_config.py").read_bytes()
+            )
             scripts = work / "scripts"
-            scripts.mkdir()
+            scripts.mkdir(exist_ok=True)
             wrapper = scripts / "run_python.sh"
             wrapper.write_text('#!/bin/bash\nexec "$TEST_PYTHON" "$@"\n')
             wrapper.chmod(0o700)
@@ -135,7 +141,7 @@ class SfivConfigTests(unittest.TestCase):
                 "DXMT9_DISABLE_VSYNC": "1",
                 "DXMT9_SFIV_RESOLUTION": "1024x768",
             }):
-                runpy.run_path(str(ROOT / "experiments/launchers/sfiv_config.py"), run_name="__main__")
+                runpy.run_path(str(ROOT / "scripts/run_apps/sfiv_config.py"), run_name="__main__")
             expected = b"[DISPLAY]\nResolution=1280x800\nVSync=OFF\n[GAME]\nFPS=ON\n"
             self.assertEqual(config.read_bytes(), expected)
             self.assertEqual((prefix / "sfiv-requested.ini").read_bytes(), expected)

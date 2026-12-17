@@ -91,8 +91,8 @@ void MetalDirectBackendOps::drainCompletedRingSegments(SharedBumpRingState& ring
     if (shouldPoolCompletedRingSegment(entry.capacity, ring.capacity, ring.initialCapacity,
                                        ring.maxSegmentCapacity, ring.freePool.size(),
                                        kDefaultMaxPooledRingSegments)) {
-      ring.freePool.push_back({std::move(entry.buffer), entry.contents, entry.gpuAddress,
-                               entry.capacity, entry.seqId});
+      ring.freePool.push_back(
+          {std::move(entry.buffer), entry.contents, entry.gpuAddress, entry.capacity, entry.seqId});
     } else {
       queue_.residencySet().removeAllocation(entry.buffer.handle);
     }
@@ -523,8 +523,8 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
         } else if (shouldPoolCompletedRingSegment(ring.capacity, nextCap, ring.initialCapacity,
                                                   ring.maxSegmentCapacity, ring.freePool.size(),
                                                   kDefaultMaxPooledRingSegments)) {
-          ring.freePool.push_back(
-              {std::move(ring.buffer), ring.contents, ring.gpuAddress, ring.capacity, completedSeq});
+          ring.freePool.push_back({std::move(ring.buffer), ring.contents, ring.gpuAddress,
+                                   ring.capacity, completedSeq});
         } else {
           queue_.residencySet().removeAllocation(ring.buffer.handle);
         }

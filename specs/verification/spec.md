@@ -29,7 +29,7 @@ Check the trigger is reachable and that the intended control can strand it.
 | Safety at every transition | [Safety config](tla/PeQuerySubmissionHints.cfg) checks `CoverageSound` and `NoEarlyResult`. A rejected hint cannot cover a pending FLUSH, and success requires readiness |
 | Progress of one pending FLUSH | [Progress config](tla/PeQuerySubmissionHints.progress.cfg) checks `FlushProgress` under weak fairness of Submit, Complete and Read. Reset or a superseding issue cancels that obligation |
 | Sensitivity to a lost request | With `SuppressFlush`, the [safety control](tla/PeQuerySubmissionHints.suppress-flush.counterexample.cfg) violates `CoverageSound`. The [temporal control](tla/PeQuerySubmissionHints.lost-progress.counterexample.cfg) violates `FlushProgress` when a polled request remains in Open forever with `covered = TRUE` |
-| Production binding | [Scheduled queries](../../tests/native/pe/query_schedule.hpp) use the PE history, group budget, FLUSH predicate and occlusion readiness. The [event monitor](../../scripts/run_suites/query_monitor.py) compares each transition with an ordered reference. Real polling and public results require the [PE fixtures](../d3d9/queries/spec.md) |
+| Production binding | [Scheduled queries](../../tests/native/pe/query_schedule_helper.hpp) use the PE history, group budget, FLUSH predicate and occlusion readiness. The [event monitor](../../scripts/run_suites/query_monitor.py) compares each transition with an ordered reference. Real polling and public results require the [PE fixtures](../d3d9/queries/spec.md) |
 
 The [temporal campaign](../../tests/ephyra/README.md#search-temporal-schedules)
 binds `CoverageSound`, `NoEarlyResult`, `FlushProgress` and `CutAfterEnd` to
@@ -207,7 +207,7 @@ have one qualified END and none may have more than one. The model uses one
 object, a generation change, one device reset, two initial window shapes
 and at most three subsequent Presents per epoch. Controls exercise the
 threshold, open interval, counting after the attempt, overlapping candidates,
-generation and epoch. The [test-only selector](../../tests/native/pe/pe_occlusion_history.hpp)
+generation and epoch. The [test-only selector](../../tests/native/pe/pe_occlusion_history_helper.hpp)
 and `dxmt9-pe-query-cost-prop-spec` cover all 6,561 ternary windows and
 separate publication distance from per-issue FLUSH coverage. The
 `dxmt9-pe-query-stall-prop-spec` exercises the production stall tracker.
