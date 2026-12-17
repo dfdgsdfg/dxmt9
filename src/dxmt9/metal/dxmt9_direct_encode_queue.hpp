@@ -2,7 +2,6 @@
 
 #include "dxmt9_direct_wire_predicates.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
-#include "perf/dxmt9_present_work.hpp"
 #include "resources/dxmt9_managed_mutation_lease.hpp"
 #include "dxmt9/device_c.h"
 
@@ -99,12 +98,9 @@ public:
   static constexpr std::size_t kDefaultMaxItems = 31;
   static constexpr std::size_t kDefaultMaxBytes = 64u * 1024u * 1024u;
   explicit DirectEncodeQueue(std::size_t maxItems = kDefaultMaxItems,
-                             std::size_t maxBytes = kDefaultMaxBytes, bool samplePresents = false);
+                             std::size_t maxBytes = kDefaultMaxBytes);
   DirectEncodeQueue(const DirectEncodeQueue&) = delete;
   DirectEncodeQueue& operator=(const DirectEncodeQueue&) = delete;
-  // Only the worker accesses the sample. Notifiers write a separate
-  // timestamp under the queue lock.
-  perf::PresentWork* presentWork() noexcept { return sampling_ ? &sampling_->work : nullptr; }
   // Consumes ownership even on rejection; sequence identities change only on success.
   bool enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull,
                         std::uint64_t* outPresentOrdinal = nullptr,
@@ -185,12 +181,6 @@ public:
   }
 
 private:
-  template <bool Sample>
-  bool dequeueNextImpl(DirectQueueItem& out, bool waitIfEmpty);
-  template <bool Sample>
-  DequeueStatus dequeueDeferredImpl(DirectQueueItem& out, std::chrono::milliseconds timeout,
-                                    std::uint64_t lastDeferredSeq);
-  void notifyConsumerLocked() noexcept;
   bool enqueue(DirectQueueItem&& item, bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr,
                std::uint64_t* outFifoOrdinal = nullptr, std::uint64_t* outChunkSeqId = nullptr);
   bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
@@ -240,21 +230,6 @@ private:
   // Never acquired on steady-state enqueue, dequeue, commit, retire, or recycle.
   mutable std::mutex mutex_;
   std::condition_variable admissionCv_, consumerCv_, drainCv_;
-  struct Sampling {
-    perf::PresentWork work{};
-    using Clock = perf::PresentWork::Clock;
-    // The CV releases mutex_ only after beginWait and reacquires it before
-    // endWait. No notification from a preceding wait can cross the reset.
-    Clock::time_point waitStart{}, lastNotify{};
-    void beginWait() noexcept {
-      lastNotify = {};
-      waitStart = Clock::now();
-    }
-    void endWait(perf::DequeueWork::Wait kind, bool timedOut = false) noexcept {
-      work.dequeue.noteWait(kind, waitStart, Clock::now(), lastNotify, timedOut);
-    }
-  };
-  const std::unique_ptr<Sampling> sampling_;
   std::array<MpscRingSlot, kSpscRingCapacity> spscRing_{};
   alignas(128) std::atomic<std::uint64_t> spscTail_{0u};
   alignas(128) std::atomic<std::uint64_t> spscHead_{0u};

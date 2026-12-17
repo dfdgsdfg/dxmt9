@@ -994,7 +994,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   bool needsPipeline = has(dirty, DirectDirtyMask::Pipeline);
   std::optional<DirectPsoInputs> memoInputs;
   if (needsPipeline && psoMemoEnabled_ && s.vertexShader && s.pixelShader &&
-      !activeFusedSubpassActive_ && !perf::psoCacheDiagnosticsEnabled()) {
+      !activeFusedSubpassActive_ && !psoCacheDiagnosticsEnabled_) {
     const DirectPsoDrawContext context{
         .formats = colorFormats(),
         .descriptorHash = stageInHash,
@@ -1010,8 +1010,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     memoInputs.emplace(s, context, boundTexShapes_, up, draw.stride);
     if (countersEnabled_) ++drawCounters_.psoMemoProbes;
     if (const auto* ready = psoMemo_.find(*memoInputs)) {
-      if (countersEnabled_) ++drawCounters_.psoMemoHits;
-      perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+      if (countersEnabled_) {
+        ++drawCounters_.psoMemoHits;
+        perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+      }
       lodBiasBecameActive = ready->samplerLodBias && !lastBoundSamplerLodBias_;
       lastBoundSamplerLodBias_ = ready->samplerLodBias;
       if (bindingShadow_.decidePsoBind(ready->handle)) {
@@ -1110,7 +1112,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     ShaderRef localPsRef{};
     const ShaderRef* vsRefPtr = nullptr;
     const ShaderRef* psRefPtr = nullptr;
-    if (perf::psoCacheDiagnosticsEnabled()) {
+    if (psoCacheDiagnosticsEnabled_) {
       populateHotAndLayout(!s.pixelShader);
       FlatDrawStateView view{&*hotStorage, &*layoutStorage};
       auto blend = pipeline::detail::makeBlendAttachmentKeys(view);
@@ -1317,9 +1319,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     lodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
     lastBoundSamplerLodBias_ = key.samplerLodBias;
     if (hasLastPsoKey_ && bindingShadow_.lastBoundPsoHandle != 0 && lastPsoKey_ == probeKey) {
-      if (perf::psoCacheDiagnosticsEnabled())
+      if (psoCacheDiagnosticsEnabled_)
         perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
-      perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+      if (countersEnabled_) perf::countPipelineCacheHit(perf::PipelineKind::Draw);
       lastDrawWasPointPrim_ = isPointPrim;
       clean(s, DirectDirtyMask::Pipeline);
     } else {
@@ -1327,14 +1329,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       metal_base::MtlRenderPipelineHandle builtPso{};
       auto& l0Slot = fastPsoL0_[probeKey.hash & (kFastPsoL0Slots - 1u)];
       if (l0Slot.psoHandle != kNullObjHandle && l0Slot.key == probeKey) {
-        if (perf::psoCacheDiagnosticsEnabled())
+        if (psoCacheDiagnosticsEnabled_)
           perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
-        perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+        if (countersEnabled_) perf::countPipelineCacheHit(perf::PipelineKind::Draw);
         pso = metal_base::MtlRenderPipelineRef{l0Slot.psoHandle};
       } else if (auto* cachedPso = localPsoCache_.find(probeKey)) {
-        if (perf::psoCacheDiagnosticsEnabled())
+        if (psoCacheDiagnosticsEnabled_)
           perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
-        perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+        if (countersEnabled_) perf::countPipelineCacheHit(perf::PipelineKind::Draw);
         pso = metal_base::MtlRenderPipelineRef{cachedPso->handle};
         l0Slot.key = probeKey;
         l0Slot.psoHandle = pso.handle;

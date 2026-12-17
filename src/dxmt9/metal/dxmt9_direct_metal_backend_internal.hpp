@@ -121,8 +121,8 @@ public:
     }
   };
 
-  explicit MetalDirectBackendOps(CommandQueue& queue, perf::PresentWork* work = nullptr)
-      : queue_(queue), presentWork_(work) {
+  explicit MetalDirectBackendOps(CommandQueue& queue)
+      : queue_(queue), presentWork_(perf::currentPresentWork()) {
     localPsoCache_.reserve(256u);
     localSamplerCache_.reserve(64u);
     localDepthStencilCache_.reserve(64u);
@@ -751,6 +751,7 @@ private:
   core::SwapDesc stagedPresentPayload_{};
   bool failed_ = false;
   bool countersEnabled_ = false;
+  bool psoCacheDiagnosticsEnabled_ = false;
   perf::PresentWork* const presentWork_;
   perf::DrawCounters drawCounters_{};
   PassLoweringMode passLoweringMode_ = PassLoweringMode::Tbdr;

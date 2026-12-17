@@ -2,7 +2,6 @@
 
 #include "d3d9_pe_semantic_owner.hpp"
 #include "d3d9_pe_query_stall.hpp"
-#include "d3d9_pe_producer_sample.hpp"
 #include "d3d9_pe_shader_const_meta.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
 #include "wire/d3d9_shared_upload_ring.hpp"
@@ -257,9 +256,6 @@ struct PeProductionSemanticRecorderState {
     std::uint64_t syncCalls = 0u, paceCalls = 0u, slotWaits = 0u;
     std::uint64_t previousConstBytes = 0u, previousIndexedFallbacks = 0u,
                   previousSubbankFallbacks = 0u;
-    dxmt9::d3d9::pe::PeProducerPublicationSample publication{};
-    std::uint64_t publishFallbacks = 0u;
-    std::uint64_t wakeCalls = 0u, wakeNs = 0u;
   } producerSample;
   IDirect3DSurface9* implicitDepthStencilSurface = nullptr;
   bool implicitDepthStencilAbsent = false;
