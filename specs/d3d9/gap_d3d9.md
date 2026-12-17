@@ -16,8 +16,8 @@ Legend: `✅` implemented + tested | `⚠️` partial / narrow test / round-trip
 | Class | Active gaps / documented boundaries |
 |---|---|
 | Unclassified silent drops | None open; remaining items below are partial implementations, explicit failures, or documented no-op/default contracts. |
-| Explicit unsupported / safe-reject | Non-default `D3DDECLMETHOD` `1..6`, `D3DSPR_TEMPFLOAT16`, `D3DSPR_LABEL`, N-patch patch draws/RS, `SetConvolutionMonoKernel`, `ComposeRects`, `RegisterSoftwareDevice`, `RAWZ`/`NVDB`/video YUV formats. |
-| Deferred partial surfaces | `ProcessVertices`/SWVP beyond covered FFP + programmable VS subsets (exotic texture/lighting/clipping/multi-instance/generic decl edges), `P8`/`A8P8` direct core storage (A8R8G8B8 backing works; PE conformance rerun pending unixlib fix), `D3DSAMP_ELEMENTINDEX`/`DMAPOFFSET`, `D3DRS_MULTISAMPLEANTIALIAS`/`ANTIALIASEDLINEENABLE`, `D3DRS_WRAP0..15` cylindrical wrap, `D3DFMT_RESZ`/`NULL` central `formatTable()` audit, D3D9Ex cross-process handles & present stats. |
+| Explicit unsupported / safe-reject | Non-default `D3DDECLMETHOD` `1..6`, `D3DSPR_TEMPFLOAT16`, `D3DSPR_LABEL`, N-patch patch draws/RS, `SetConvolutionMonoKernel`, `ComposeRects`, `RegisterSoftwareDevice`, `D3DRS_ANTIALIASEDLINEENABLE`, `D3DSAMP_ELEMENTINDEX`/`DMAPOFFSET` ([D3D9 spec §2.2](spec.md#22-explicitly-unsupported-render-and-sampler-states)), and legacy color/bump/depth/video/`RAWZ`/`NVDB`/`R2VB` formats ([formats spec](formats/spec.md)). |
+| Deferred partial surfaces | `ProcessVertices`/SWVP beyond covered FFP + programmable VS subsets (exotic texture/lighting/clipping/multi-instance/generic decl edges), `P8`/`A8P8` direct core storage (A8R8G8B8 backing works; PE conformance rerun pending unixlib fix), `D3DRS_MULTISAMPLEANTIALIAS`, `D3DRS_WRAP0..15` cylindrical wrap, `D3DFMT_RESZ`/`NULL` central `formatTable()` audit, D3D9Ex cross-process handles & present stats. |
 | Intentional no-op / default contracts | `SetDialogBoxMode`, `ValidateDevice`, `PreLoad`, non-AUTOGEN `GenerateMipSubLevels`, `AddDirtyBox`, `Set/GetClipStatus` accumulation, `Set/GetNPatchMode`, `DeletePatch`, SwapChain Ex present stats, GPU thread priority, resource residency, cursor WindowServer integration. |
 
 ---
@@ -77,7 +77,7 @@ All 3 `D3DSPDM` destination modifiers (`NONE`, `SATURATE`, `PARTIALPRECISION` de
 
 ### B.1 D3DRENDERSTATETYPE
 
-All active raster, depth/stencil, blend, alpha-test, FFP lighting/fog, point-size, clip-plane, and MRT write-mask states are wired and consumed. Non-`✅`/partial/stub items:
+All active raster, depth/stencil, blend, alpha-test, FFP lighting/fog, point-size, clip-plane, and MRT write-mask states are wired and consumed (`ANTIALIASEDLINEENABLE` is explicitly unsupported per [D3D9 spec §2.2](spec.md#22-explicitly-unsupported-render-and-sampler-states)). Non-`✅`/partial/stub items:
 
 | State | Code | Status | Notes |
 |---|---|---|---|
@@ -90,7 +90,6 @@ All active raster, depth/stencil, blend, alpha-test, FFP lighting/fog, point-siz
 | `DEBUGMONITORTOKEN` | 165 | 🟡 | Generic shadow slot only; debug-time no-op. |
 | `TWEENFACTOR` | 170 | 🚫 | Shadowed only; FFP vertex tweening unimplemented. |
 | `POSITIONDEGREE` / `NORMALDEGREE` | `172`, `173` | 🚫 | Shadowed only; N-patch deferred. |
-| `ANTIALIASEDLINEENABLE` | 176 | ❌ | Shadowed only; Metal has no D3D9 AA-line mode. |
 | `MINTESSELLATIONLEVEL`..`ENABLEADAPTIVETESSELLATION` | `178..184` | 🚫 | N-patch/adaptive tessellation unimplemented (`ADAPTIVETESS_Y` only carries vendor `ATOC` token). |
 | Narrow unit-test breadth | various | ⚠️ | `CULLMODE`, `FOG*` (`COLOR`/`END`/`DENSITY`), `STENCILFAIL`/`ZFAIL`/`PASS`/`FUNC`, `CCW_STENCIL*`, `AMBIENT`, `POINTSPRITEENABLE`, `POINTSCALE*`, `SCISSORTESTENABLE`, `COLORWRITEENABLE`, `BLENDFACTOR` are wired in backend/encoders without isolated per-state specs. |
 
@@ -100,12 +99,7 @@ All active raster, depth/stencil, blend, alpha-test, FFP lighting/fog, point-siz
 
 ### B.3 D3DSAMPLERSTATETYPE
 
-16 fragment + 4 vertex samplers; `ADDRESS*`, `BORDERCOLOR`, `MAG`/`MIN`/`MIP` filters, `MIPMAPLODBIAS`, `MAXMIPLEVEL`, `MAXANISOTROPY`, and `SRGBTEXTURE` are wired (`BORDERCOLOR`/`MIPMAPLODBIAS`/`MAXMIPLEVEL`/`MAXANISOTROPY` pinned explicitly). Non-implemented:
-
-| State | Code | Status | Notes |
-|---|---|---|---|
-| `ELEMENTINDEX` | 12 | ❌ | Deferred; texture-array sampler index not wired. |
-| `DMAPOFFSET` | 13 | ❌ | Deferred; displacement-map offset not wired. |
+16 fragment + 4 vertex samplers; `ADDRESS*`, `BORDERCOLOR`, `MAG`/`MIN`/`MIP` filters, `MIPMAPLODBIAS`, `MAXMIPLEVEL`, `MAXANISOTROPY`, and `SRGBTEXTURE` are wired (`BORDERCOLOR`/`MIPMAPLODBIAS`/`MAXMIPLEVEL`/`MAXANISOTROPY` pinned explicitly). `ELEMENTINDEX` (`12`) and `DMAPOFFSET` (`13`) are explicitly unsupported per [D3D9 spec §2.2](spec.md#22-explicitly-unsupported-render-and-sampler-states).
 
 ### B.4 D3DTRANSFORMSTATETYPE
 
@@ -135,7 +129,7 @@ Shadowed, bridged via unix call, and applied to non-identity present path (`core
 
 ### B.10 Section summary
 
-Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and GammaRamp paths are wired into `draw_state` / `pipeline_cache` / `direct_metal_encoder`. Remaining open gaps: `MULTISAMPLEANTIALIAS`, `ANTIALIASEDLINEENABLE`, `WRAP0..15` cylindrical wrap, N-patch/tween RS, `ELEMENTINDEX`/`DMAPOFFSET`, and `D3DCLIPSTATUS9` accumulation (intentional no-op).
+Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and GammaRamp paths are wired into `draw_state` / `pipeline_cache` / `direct_metal_encoder`. Remaining open gaps: `MULTISAMPLEANTIALIAS`, `WRAP0..15` cylindrical wrap, N-patch/tween RS, and `D3DCLIPSTATUS9` accumulation (intentional no-op).
 
 ---
 
@@ -143,38 +137,27 @@ Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and Gam
 
 ### C.1 D3DFORMAT — Standard color/alpha (`UNKNOWN` .. `A16B16G16R16`)
 
-`UNKNOWN`, `A8R8G8B8`, `X8R8G8B8`, `R5G6B5`, `X1R5G5B5`, `A1R5G5B5`, `A4R4G4B4`, `A8`, `A2B10G10R10` (optional), `A8B8G8R8`, `X8B8G8R8`, `G16R16`, `A2R10G10B10`, `A16B16G16R16` are mapped and used (`6` formats use conformance/indirect test coverage rather than dedicated caps specs). Unsupported/absent:
+`UNKNOWN`, `A8R8G8B8`, `X8R8G8B8`, `R5G6B5`, `X1R5G5B5`, `A1R5G5B5`, `A4R4G4B4`, `A8`, `A2B10G10R10` (optional), `A8B8G8R8`, `X8B8G8R8`, `G16R16`, `A2R10G10B10`, `A16B16G16R16` are mapped and used (`6` formats use conformance/indirect test coverage rather than dedicated caps specs). `R3G3B2`, `A8R3G3B2`, and `X4R4G4B4` are explicitly unsupported per [formats spec](formats/spec.md). Explicit safe-reject:
 
 | Format | Code | Status | Notes |
 |---|---|---|---|
 | `R8G8B8` | 20 | 🔵 | Explicit `FormatClass::Unsupported`; `CheckDeviceFormat` rejects any non-zero usage. |
-| `R3G3B2` / `A8R3G3B2` / `X4R4G4B4` | 27, 29, 30 | ❌ | Absent from `Format` enum (`userMemoryBytesPerPixel` size lookup only for 27/30). |
 
 ### C.2 D3DFORMAT — Palette / Luminance / Bumpmap / etc.
 
-`L8`, `A8L8`, `V8U8`, `Q8W8V8U8`, `V16U16`, `L16` map to Metal formats; `CxV8U8` (117) is explicitly `FormatClass::Unsupported` (`🔵`). Remaining gaps:
+`L8`, `A8L8`, `V8U8`, `Q8W8V8U8`, `V16U16`, `L16`, and `Q16W16V16U16` (`RGBA16Snorm`) map to Metal formats; `CxV8U8` (117) is explicitly `FormatClass::Unsupported` (`🔵`); `A4L4`, `L6V5U5`, `X8L8V8U8`, and `A2W10V10U10` are explicitly unsupported per [formats spec](formats/spec.md). Remaining gaps:
 
 | Format | Code | Status | Notes |
 |---|---|---|---|
 | `A8P8` / `P8` | 40, 41 | ⚠️ | PE caps/locks/expansion onto `A8R8G8B8` work for 2D/cube/volume + `UpdateTexture` + `ProcessVertices`; direct core storage unsupported; Wine conformance visual rerun pending unixlib fix. |
-| `A4L4` / `L6V5U5` / `X8L8V8U8` / `A2W10V10U10` / `Q16W16V16U16` | 52, 61, 62, 67, 110 | ❌ | Absent from `Format` enum (`A4L4` has `userMemoryBytesPerPixel` size lookup only). |
 
 ### C.3 D3DFORMAT — Depth/stencil
 
-`D16_LOCKABLE`, `D32`, `D24S8` (Apple-silicon `Depth32Float_Stencil8` fallback), `D24X8`, `D16`, `D32F_LOCKABLE`, `D24FS8` (optional) map to Metal depth/stencil formats. Unsupported/absent:
-
-| Format | Code | Status | Notes |
-|---|---|---|---|
-| `D15S1` / `D24X4S4` / `S8_LOCKABLE` | 73, 79, 85 | ❌ | Declared in `Format`, mapped to `BackendPixelFormat::Unknown` (unsupported). |
-| `D32_LOCKABLE` | 84 | ❌ | Absent from `Format` enum; sampleable depth explicitly returns `NOTAVAILABLE`. |
+`D16_LOCKABLE`, `D32`, `D24S8` (Apple-silicon `Depth32Float_Stencil8` fallback), `D24X8`, `D16`, `D32F_LOCKABLE`, `D32_LOCKABLE` (`Depth32Float`), and `D24FS8` (optional) map to Metal depth/stencil formats. `D15S1`, `D24X4S4`, and `S8_LOCKABLE` are explicitly unsupported per [formats spec](formats/spec.md).
 
 ### C.4 D3DFORMAT — FOURCC standard (video + DXT)
 
-`DXT1`..`DXT5` map to `BC1`..`BC3` (`✅`, alpha premul `DXT2`/`DXT4` map to `BC2`/`BC3`). Video formats unsupported:
-
-| Format | Code | Status | Notes |
-|---|---|---|---|
-| `UYVY` / `RGBG` / `YUY2` / `GRGB` / `MET1` | FOURCC | ❌ | Absent from `Format`; `UYVY`/`YUY2` tested for explicit rejection. |
+`DXT1`..`DXT5` map to `BC1`..`BC3` (`✅`, alpha premul `DXT2`/`DXT4` map to `BC2`/`BC3`). Video/packed YUV formats (`UYVY`, `RGBG`, `YUY2`, `GRGB`, `MET1`) are explicitly unsupported per [formats spec](formats/spec.md).
 
 ### C.5 D3DFORMAT — Index buffer + reserved
 
@@ -182,12 +165,11 @@ Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and Gam
 
 ### C.6 D3DFORMAT — FOURCC vendor pseudo (`INTZ`, `DF16`, etc.)
 
-`INTZ`, `DF16`, `DF24`, `RESZ`, `NULL`, `ATOC`, `GET4` (unadvertised runtime gather), `GET1`, `ATI1`, `ATI2` are implemented and verified (`RESZ`/`NULL` central `formatTable()` classification still audited per `gap.md`). Non-implemented:
+`INTZ`, `DF16`, `DF24`, `RESZ`, `NULL`, `ATOC`, `GET4` (unadvertised runtime gather), `GET1`, `ATI1`, `ATI2` are implemented and verified (`RESZ`/`NULL` central `formatTable()` classification still audited per `gap.md`). Non-implemented (`R2VB` is explicitly unsupported alongside `RAWZ` and `NVDB` per [formats spec](formats/spec.md)):
 
 | Format | Code | Status | Notes |
 |---|---|---|---|
 | `RAWZ` / `NVDB` | FOURCC | 🚫 | Explicitly classified unsupported (`NOTAVAILABLE`; Metal lacks raw depth / depth-bounds). |
-| `R2VB` | `'R2VB'` | ❌ | Absent from `Format` and runtime. |
 
 ### C.7 D3DCAPS9 fields
 
@@ -226,7 +208,7 @@ All 10 fields implemented (`DeviceIdentifier` stable per adapter; `WHQLLevel = 0
 
 ### C.12 Section summary
 
-`D3DFORMAT`: `43/72` defined and runtime-used; `R8G8B8`/`RAWZ`/`NVDB`/`CxV8U8`/unsupported depth & video formats explicitly reject or remain absent; `P8`/`A8P8` use A8R8G8B8 backing. `D3DCAPS9`, `D3DPRESENT_PARAMETERS`, `D3DDISPLAYMODE`, `D3DADAPTER_IDENTIFIER9`, `D3DRASTER_STATUS` are wired with documented single-adapter/synthetic defaults and remaining `Flags`/`RefreshRate`/`PresentationInterval` semantic gaps.
+`D3DFORMAT`: `45/72` defined and runtime-used (including `Q16W16V16U16` and `D32_LOCKABLE`); `R8G8B8`/`RAWZ`/`NVDB`/`CxV8U8`/legacy packed color, bump, depth, video, and `R2VB` formats are explicitly classified unsupported in [formats spec](formats/spec.md); `P8`/`A8P8` use A8R8G8B8 backing. `D3DCAPS9`, `D3DPRESENT_PARAMETERS`, `D3DDISPLAYMODE`, `D3DADAPTER_IDENTIFIER9`, `D3DRASTER_STATUS` are wired with documented single-adapter/synthetic defaults and remaining `Flags`/`RefreshRate`/`PresentationInterval` semantic gaps.
 
 ---
 
