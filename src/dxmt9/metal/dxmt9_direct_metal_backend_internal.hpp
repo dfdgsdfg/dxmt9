@@ -16,7 +16,9 @@
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_shader_sources.hpp"
 #include "shader/dxmt9_vertex_descriptor.hpp"
 #include "tracing/dxmt9_trace_gpu.hpp"
 #include "config/config.hpp"
@@ -350,6 +352,15 @@ private:
   std::array<uniform::ConstBankSliceCache, uniform::kPsConstBankCount> psBankSliceCache_{};
   std::array<uniform::ConstBankSliceCache, 2> flatSliceCache_{};
   std::uint64_t lastConstShadowWrapEpoch_ = 0u;
+  const bool airBackendEnabled_ = shaders::useAirShaderBackend();
+  const bool vsoutTrimEnabled_ = shaders::vsoutTrimEnabled();
+  const bool vsoutTrimHasAllowlist_ =
+      util::getenvOptionalString("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES").has_value() ||
+      util::getenvOptionalString("DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES").has_value();
+  bool shouldTrimVsOut(std::uint64_t vsHash, std::uint64_t psHash) const noexcept {
+    return vsoutTrimEnabled_ &&
+           (!vsoutTrimHasAllowlist_ || drawshader::vsoutTrimAllowlistMatches(vsHash, psHash));
+  }
   bool lastDrawVolatileWasStageIn_ = false;
   // Persistent CB-watermark bump ring shared between D3D9 constants / UP
   // vertices (`constRing_`, 8 MB initial, 32 MB segment cap) and inline

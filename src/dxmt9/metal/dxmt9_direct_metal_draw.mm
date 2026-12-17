@@ -1209,12 +1209,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         }
         keyInput.psUsesTextureTypes = usesTypes;
       }
+      keyInput.airBackendOverride = airBackendEnabled_;
       key = pipeline::makeDirectShaderVariantKey(keyInput);
     }
 
     shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
-    if (shaders::vsoutTrimEnabled() &&
-        drawshader::vsoutTrimAllowlistMatches(vsRefPtr->hash, psRefPtr->hash)) {
+    if (shouldTrimVsOut(vsRefPtr->hash, psRefPtr->hash)) {
       if (s.pixelShader && cachedPsUsage_.hasPsLiveness) {
         resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
                             ? cachedPsUsage_.psLivenessWithFog

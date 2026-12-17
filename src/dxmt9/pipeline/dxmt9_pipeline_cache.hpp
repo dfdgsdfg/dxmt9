@@ -249,6 +249,7 @@ struct DirectShaderVariantKeyInput {
   u64 vertexDescriptorHash = 0;
   u32 psUsedSamplerMask = 0xffffu;
   bool psUsesTextureTypes = true;
+  std::optional<bool> airBackendOverride{};
 };
 
 ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& input);
