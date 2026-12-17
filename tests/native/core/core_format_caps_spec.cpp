@@ -34,6 +34,7 @@ D9CRuntimeConfig toWireRuntimeConfig(const dxmt9::util::RuntimeConfig& cfg) noex
   std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
   std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));
   std::memcpy(wire.exeBasename, cfg.exeBasename, sizeof(wire.exeBasename));
+  wire.exeFileSize = cfg.exeFileSize;
   return wire;
 }
 

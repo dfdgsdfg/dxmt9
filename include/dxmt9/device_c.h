@@ -108,6 +108,8 @@ typedef struct D9CRuntimeConfig {
   char customDriver[128];
   char forceAspectRatio[32];
   char exeBasename[128];
+  uint32_t reserved1;
+  uint64_t exeFileSize;
 } D9CRuntimeConfig;
 
 #define D9C_WSI_SURFACE_PROTOCOL_EXTESCAPE_V1 1u

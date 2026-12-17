@@ -81,10 +81,13 @@ Mode resolveMode();
 std::string resolveCacheRoot();
 
 // Sanitize an executable basename (e.g. "xrEngine.exe" or
-// "StreetFighterIV_Benchmark.exe") into a compact lowercase filename token
-// (e.g. "xrengine", "streetfighteriv_benchmark"). Returns an empty string when
-// no usable token can be extracted.
-std::string sanitizeAppToken(std::string_view exeBasename);
+// "StreetFighterIV_Benchmark.exe") plus optional executable byte size into a
+// compact lowercase filename token (e.g. "xrengine-1589248"). Including the
+// executable size isolates distinct games that share generic executable names
+// (e.g. "game.exe", "xrEngine.exe") while remaining invariant across install
+// directory moves and Wine prefix changes. Returns an empty string when no
+// usable basename token can be extracted.
+std::string sanitizeAppToken(std::string_view exeBasename, std::uint64_t exeFileSize = 0u);
 
 // Compose the archive filename:
 //   ${cache_root}/dxmt9-shaders-v${ABI}.${gpu_family}[.${app_token}].metallib-archive

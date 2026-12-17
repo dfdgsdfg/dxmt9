@@ -85,6 +85,7 @@ void initPeRuntimeOnce() noexcept {
     std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
     std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));
     std::memcpy(wire.exeBasename, cfg.exeBasename, sizeof(wire.exeBasename));
+    wire.exeFileSize = cfg.exeFileSize;
     (void)dxmt9c_set_runtime_config(&wire);
   });
 }
