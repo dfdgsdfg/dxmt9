@@ -56,18 +56,30 @@ bool releaseSurfaceOnHdc(HDC hdc, std::uint64_t surfaceToken) noexcept {
                    reinterpret_cast<LPCSTR>(&release), 0, nullptr) > 0;
 }
 
+bool isHeadlessHwnd(HWND hwnd) noexcept {
+  const auto hwndVal = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(hwnd));
+  const auto desktopVal =
+      static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(GetDesktopWindow()));
+  return dxmt9::wsi::isHeadlessWindowTarget(hwndVal, desktopVal);
+}
+
 }  // namespace
 
 D3D9PeWsiBinding dxmt9PeAcquireWsiBinding(HWND hwnd) noexcept {
   D3D9PeWsiBinding binding{};
   binding.hwnd = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(hwnd));
+  const bool headlessTarget = isHeadlessHwnd(hwnd);
   if (!hwnd) {
-    logUnsupportedOnce(hwnd, 0);
+    binding.protocol = SurfaceProtocol::Headless;
     return binding;
   }
 
   HDC hdc = GetDC(hwnd);
   if (!hdc) {
+    if (headlessTarget) {
+      binding.protocol = SurfaceProtocol::Headless;
+      return binding;
+    }
     logWsiFailure("getdc", hwnd, 0);
     return binding;
   }
@@ -90,11 +102,19 @@ D3D9PeWsiBinding dxmt9PeAcquireWsiBinding(HWND hwnd) noexcept {
       if (response.surface != 0u) {
         (void)releaseSurfaceOnHdc(hdc, response.surface);
       }
-      binding.protocol = SurfaceProtocol::Unsupported;
-      logWsiFailure("get-surface", hwnd, result);
+      if (headlessTarget) {
+        binding.protocol = SurfaceProtocol::Headless;
+      } else {
+        binding.protocol = SurfaceProtocol::Unsupported;
+        logWsiFailure("get-surface", hwnd, result);
+      }
     }
   } else if (binding.protocol == SurfaceProtocol::Unsupported) {
-    logUnsupportedOnce(hwnd, query);
+    if (headlessTarget) {
+      binding.protocol = SurfaceProtocol::Headless;
+    } else {
+      logUnsupportedOnce(hwnd, query);
+    }
   }
 
   if (!ReleaseDC(hwnd, hdc)) {
@@ -115,12 +135,31 @@ HRESULT dxmt9PeAdoptWsiBinding(D9CSwapChain* swapChain, D3D9PeWsiBinding& bindin
       .surfaceToken = binding.surfaceToken,
       .layerToken = binding.layerToken,
   };
-  const HRESULT hr = static_cast<HRESULT>(dxmt9c_swapchain_adopt_wsi_surface(swapChain, &wire));
+  HRESULT hr = static_cast<HRESULT>(dxmt9c_swapchain_adopt_wsi_surface(swapChain, &wire));
+  if (FAILED(hr) && binding.protocol == SurfaceProtocol::LegacyMacdrvSymbols &&
+      isHeadlessHwnd(reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)))) {
+    const D9CWsiSurfaceBinding headlessWire{
+        .structSize = sizeof(D9CWsiSurfaceBinding),
+        .protocol = static_cast<std::uint32_t>(SurfaceProtocol::Headless),
+        .hwnd = binding.hwnd,
+        .surfaceToken = 0u,
+        .layerToken = 0u,
+    };
+    hr = static_cast<HRESULT>(dxmt9c_swapchain_adopt_wsi_surface(swapChain, &headlessWire));
+    if (SUCCEEDED(hr)) {
+      binding.protocol = SurfaceProtocol::Headless;
+      binding.surfaceToken = 0u;
+      binding.layerToken = 0u;
+    }
+  }
   if (SUCCEEDED(hr)) {
     binding.unixAdopted = true;
-    logLayerAcquisition(
-        binding.protocol == SurfaceProtocol::ExtEscapeV1 ? "extescape-v1" : "legacy-macdrv-symbols",
-        reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)));
+    const char* pathName = binding.protocol == SurfaceProtocol::ExtEscapeV1 ? "extescape-v1"
+                           : binding.protocol == SurfaceProtocol::Headless
+                               ? "headless-owned-target"
+                               : "legacy-macdrv-symbols";
+    logLayerAcquisition(pathName,
+                        reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)));
   } else {
     logWsiFailure("unix-adopt", reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)),
                   static_cast<int>(hr));

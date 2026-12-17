@@ -12,7 +12,15 @@ enum class SurfaceProtocol : std::uint32_t {
   Unsupported = 0u,
   ExtEscapeV1 = 1u,
   LegacyMacdrvSymbols = 2u,
+  Headless = 3u,
 };
+
+// Pure classifier for explicit headless targets (NULL HWND or the Win32
+// desktop window). Normal application HWNDs are never headless targets and
+// remain subject to R-CORE-WSI-1.1 fail-closed protocol checks.
+constexpr bool isHeadlessWindowTarget(std::uint64_t hwnd, std::uint64_t desktopHwnd) noexcept {
+  return hwnd == 0u || (desktopHwnd != 0u && hwnd == desktopHwnd);
+}
 
 struct SurfaceBindingState {
   SurfaceProtocol protocol = SurfaceProtocol::Unsupported;
@@ -101,6 +109,8 @@ constexpr bool validAdoptionCandidate(const SurfaceBindingState& binding) noexce
     case SurfaceProtocol::LegacyMacdrvSymbols:
       return binding.hwnd != 0u && binding.surfaceToken == 0u && binding.layerToken == 0u &&
              !binding.releaseAttempted;
+    case SurfaceProtocol::Headless:
+      return binding.surfaceToken == 0u && binding.layerToken == 0u && !binding.releaseAttempted;
     case SurfaceProtocol::Unsupported:
       return false;
   }
@@ -109,6 +119,9 @@ constexpr bool validAdoptionCandidate(const SurfaceBindingState& binding) noexce
 
 constexpr bool validPresenterRestoreBinding(SurfaceProtocol protocol, std::uint64_t hwnd,
                                             std::uint64_t layerToken) noexcept {
+  if (protocol == SurfaceProtocol::Headless) {
+    return layerToken == 0u;
+  }
   if (hwnd == 0u) {
     return false;
   }

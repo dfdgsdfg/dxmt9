@@ -608,6 +608,80 @@ void testSuite4OffscreenPresentMetal4() {
 
   queue.residencySet().removeAllocation(srcTex.handle);
   queue.residencySet().removeAllocation(dstTex.handle);
+
+  // Owned HeadlessPresentOutput: allocates, pins residency, presents, reads back,
+  // and resizes cleanly without any CAMetalLayer or external destination texture.
+  {
+    auto headless =
+        std::make_shared<HeadlessPresentOutput>(mtlDev, kSize, kSize, &queue.residencySet());
+    check(
+        headless && headless->valid() && headless->width() == kSize && headless->height() == kSize,
+        "HeadlessPresentOutput owns a valid initial texture");
+    queue.commitResidencySetIfDirty();
+
+    Presenter headlessPresenter(mtlDev, headless, nullptr);
+    check(headlessPresenter.valid(), "Presenter backed by HeadlessPresentOutput is valid");
+
+    auto hRec = queue.metal4()->beginCommandBuffer();
+    check(hRec.valid(), "Metal 4 headless recording begun");
+    Presenter::EncodeParams hep{};
+    hep.source = dxmt9::metal_base::MtlTextureRef{srcTex.handle};
+    hep.width = kSize;
+    hep.height = kSize;
+    hep.seqId = 2u;
+    Presenter::Metal4PresentOutput hPresentOut{};
+    // Re-register srcTex for the headless present verification.
+    queue.residencySet().addAllocation(srcTex.handle);
+    queue.commitResidencySetIfDirty();
+    const auto hEncRes = headlessPresenter.encodeCommandsMetal4(
+        hRec, *queue.metal4(), hep, Presenter::Metal4PresentSync{}, {}, hPresentOut);
+    check(hEncRes.acquired && hEncRes.encoded, "Metal 4 headless present encoded");
+    check(headless->scheduledCount() == 1u, "HeadlessPresentOutput scheduled once");
+
+    const auto hSeq = queue.metal4()->commitCommandBuffer(hRec, hPresentOut.drawable.handle,
+                                                          hPresentOut.minPresentDuration, {});
+    check(hSeq > 0u && queue.metal4()->waitForSeq(hSeq), "Metal 4 headless present completed");
+
+    std::vector<std::uint32_t> hPixels(kSize * kSize, 0u);
+    [metal_direct::mtlTexture(headless->texture()) getBytes:hPixels.data()
+                                                bytesPerRow:kSize * 4u
+                                                 fromRegion:MTLRegionMake2D(0, 0, kSize, kSize)
+                                                mipmapLevel:0];
+    check(hPixels[0] == 0xffcc8844u && hPixels[kSize * kSize - 1] == 0xffcc8844u,
+          "HeadlessPresentOutput rendered exact source pixels");
+
+    constexpr std::uint32_t kResized = 32u;
+    check(headless->resize(kResized, kResized) && headless->width() == kResized &&
+              headless->height() == kResized,
+          "HeadlessPresentOutput resize succeeded");
+    queue.commitResidencySetIfDirty();
+
+    auto hRec2 = queue.metal4()->beginCommandBuffer();
+    check(hRec2.valid(), "Metal 4 resized headless recording begun");
+    hep.width = kResized;
+    hep.height = kResized;
+    hep.seqId = 3u;
+    Presenter::Metal4PresentOutput hPresentOut2{};
+    const auto hEncRes2 = headlessPresenter.encodeCommandsMetal4(
+        hRec2, *queue.metal4(), hep, Presenter::Metal4PresentSync{}, {}, hPresentOut2);
+    check(hEncRes2.acquired && hEncRes2.encoded, "Metal 4 resized headless present encoded");
+    check(headless->scheduledCount() == 2u, "HeadlessPresentOutput scheduled twice");
+
+    const auto hSeq2 = queue.metal4()->commitCommandBuffer(hRec2, hPresentOut2.drawable.handle,
+                                                           hPresentOut2.minPresentDuration, {});
+    check(hSeq2 > 0u && queue.metal4()->waitForSeq(hSeq2),
+          "Metal 4 resized headless present completed");
+
+    std::vector<std::uint32_t> hPixels2(kResized * kResized, 0u);
+    [metal_direct::mtlTexture(headless->texture())
+           getBytes:hPixels2.data()
+        bytesPerRow:kResized * 4u
+         fromRegion:MTLRegionMake2D(0, 0, kResized, kResized)
+        mipmapLevel:0];
+    check(hPixels2[0] == 0xffcc8844u && hPixels2[kResized * kResized - 1] == 0xffcc8844u,
+          "resized HeadlessPresentOutput rendered exact source pixels");
+    queue.residencySet().removeAllocation(srcTex.handle);
+  }
   std::printf("PASS: wave6-suite4-offscreen-present-metal4\n");
 }
 

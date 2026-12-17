@@ -416,6 +416,7 @@ void SwapChain::unregisterPresenter() {
     presentId_ = {};
   }
   presenter_.reset();
+  headlessOutput_.reset();
 }
 
 std::shared_ptr<dxmt9::Device> SwapChain::lockUpperDevice() const noexcept {
@@ -449,10 +450,18 @@ void SwapChain::cancelPresentMirror(
   }
 }
 
-std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(u32 protocol, u64 hwnd,
-                                                                 u64 layerToken,
-                                                                 HResult& failure) const noexcept {
+std::shared_ptr<dxmt9::HeadlessPresentOutput> SwapChain::headlessPresentOutput() const noexcept {
+  std::lock_guard wsiLock(wsiMutex_);
+  return headlessOutput_;
+}
+
+std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
+    u32 protocol, u64 hwnd, u64 layerToken, HResult& failure,
+    std::shared_ptr<dxmt9::HeadlessPresentOutput>* outHeadless) const noexcept {
   failure = D3DERR_NOTAVAILABLE;
+  if (outHeadless) {
+    outHeadless->reset();
+  }
   const auto upper = lockUpperDevice();
   if (!upper) {
     return {};
@@ -461,11 +470,34 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(u32 protocol, u
   if (!metalDevice) {
     return {};
   }
-  if (!hwnd) {
-    return {};
-  }
   const auto surfaceProtocol = static_cast<dxmt9::wsi::SurfaceProtocol>(protocol);
   if (!dxmt9::wsi::validPresenterRestoreBinding(surfaceProtocol, hwnd, layerToken)) {
+    return {};
+  }
+  if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::Headless) {
+    try {
+      const u32 width = std::max<u32>(1u, params_.backBufferWidth);
+      const u32 height = std::max<u32>(1u, params_.backBufferHeight);
+      auto headless = std::make_shared<dxmt9::HeadlessPresentOutput>(
+          metalDevice, width, height, &upper->queue().residencySet());
+      if (!headless || !headless->valid()) {
+        failure = E_OUTOFMEMORY;
+        return {};
+      }
+      auto presenter =
+          std::make_unique<dxmt9::Presenter>(metalDevice, headless, upper->shaderArchive());
+      if (outHeadless) {
+        *outHeadless = std::move(headless);
+      }
+      return presenter;
+    } catch (const std::bad_alloc&) {
+      failure = E_OUTOFMEMORY;
+      return {};
+    } catch (...) {
+      return {};
+    }
+  }
+  if (!hwnd) {
     return {};
   }
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::ExtEscapeV1) {
@@ -543,7 +575,9 @@ void SwapChain::restoreWindowPresenter() noexcept {
   }
   WsiQuiescenceScope quiescenceScope(*upper);
   HResult failure = D3DERR_NOTAVAILABLE;
-  auto candidate = makeWindowPresenter(wsiProtocol_, wsiHwnd_, wsiLayerToken_, failure);
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> candidateHeadless;
+  auto candidate =
+      makeWindowPresenter(wsiProtocol_, wsiHwnd_, wsiLayerToken_, failure, &candidateHeadless);
   if (!candidate || !candidate->valid()) {
     return;
   }
@@ -557,16 +591,19 @@ void SwapChain::restoreWindowPresenter() noexcept {
   }
   unregisterPresenter();
   presenter_ = std::move(candidate);
+  headlessOutput_ = std::move(candidateHeadless);
   presentId_ = candidateId;
 }
 
 HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
                                    u64 layerToken) noexcept {
   std::lock_guard wsiLock(wsiMutex_);
-  if (hwnd == 0u ||
+  const bool isHeadless = protocol == static_cast<u32>(dxmt9::wsi::SurfaceProtocol::Headless);
+  if ((!isHeadless && hwnd == 0u) ||
       (protocol == static_cast<u32>(dxmt9::wsi::SurfaceProtocol::ExtEscapeV1) &&
        (surfaceToken == 0u || layerToken == 0u)) ||
-      (protocol == static_cast<u32>(dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) &&
+      ((protocol == static_cast<u32>(dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) ||
+        isHeadless) &&
        (surfaceToken != 0u || layerToken != 0u))) {
     return D3DERR_NOTAVAILABLE;
   }
@@ -581,7 +618,8 @@ HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
   }
   WsiQuiescenceScope quiescenceScope(*upper);
   HResult failure = D3DERR_NOTAVAILABLE;
-  auto candidate = makeWindowPresenter(protocol, hwnd, layerToken, failure);
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> candidateHeadless;
+  auto candidate = makeWindowPresenter(protocol, hwnd, layerToken, failure, &candidateHeadless);
   if (!candidate || !candidate->valid()) {
     return failure;
   }
@@ -600,6 +638,7 @@ HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
   }
   unregisterPresenter();
   presenter_ = std::move(candidate);
+  headlessOutput_ = std::move(candidateHeadless);
   presentId_ = candidateId;
   wsiProtocol_ = protocol;
   wsiHwnd_ = hwnd;
@@ -658,6 +697,14 @@ void SwapChain::resize(const PresentParameters& params) {
          true, params_.multiSampleType, dsDiscardable, dsLockable, false});
   } else {
     depthStencilSurface_.reset();
+  }
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> headless;
+  {
+    std::lock_guard wsiLock(wsiMutex_);
+    headless = headlessOutput_;
+  }
+  if (headless) {
+    (void)headless->resize(width, height);
   }
 }
 

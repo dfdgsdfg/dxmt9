@@ -296,7 +296,7 @@ All 4 methods implemented (`✅`).
 
 ### D.15 IDirect3DSwapChain9 (7 additional methods)
 
-Implemented (`✅`); desktop/NULL-window headless target & Wine `Present` validation breadth tracked in [D3D9 gap](gap.md).
+Implemented (`✅`); owned headless target (`HeadlessPresentOutput`) implemented for NULL/desktop windows, with Wine `Present` validation breadth tracked in [D3D9 gap](gap.md).
 
 ### D.16 IDirect3DSwapChain9Ex (3 additional methods)
 
@@ -306,7 +306,7 @@ Implemented (`✅`); desktop/NULL-window headless target & Wine `Present` valida
 
 ### D.17 IDirect3DQuery9 (5 methods)
 
-Implemented (`✅`); Metal-backed timestamp/disjoint/freq result providers tracked in [D3D9 gap](gap.md).
+Implemented (`✅`); `MTL4CounterHeap`-backed `TIMESTAMP` plus `TIMESTAMPDISJOINT`/`TIMESTAMPFREQ` implemented; deferred END promotion and driver-fault recovery tracked in [D3D9 gap](gap.md).
 
 ### D.18 IDirect3DStateBlock9 (3 methods)
 

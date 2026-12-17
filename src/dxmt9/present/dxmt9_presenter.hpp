@@ -31,6 +31,7 @@
 namespace dxmt9 {
 
 class Device;
+class ResidencySetTracker;
 
 // Render-pass initialization policy for a non-drawable present target.
 //
@@ -105,6 +106,45 @@ public:
 
 private:
   PresentOutputTarget target_{};
+  std::atomic<std::uint64_t> scheduledCount_{0u};
+};
+
+// Owned offscreen Metal texture target for desktop/NULL-window headless swap
+// chains (R-CORE-WSI-1.1). Unlike a null-Presenter no-op, every Present runs
+// the full Metal 4 present pass into a residency-tracked BGRA8Unorm texture
+// owned by this object, supporting resize and pixel readback verification.
+class HeadlessPresentOutput final : public PresentOutput {
+public:
+  HeadlessPresentOutput(metal_base::MtlDeviceRef device, std::uint32_t width, std::uint32_t height,
+                        ResidencySetTracker* residencySet = nullptr) noexcept;
+  ~HeadlessPresentOutput() override;
+
+  HeadlessPresentOutput(const HeadlessPresentOutput&) = delete;
+  HeadlessPresentOutput& operator=(const HeadlessPresentOutput&) = delete;
+
+  bool valid() const noexcept;
+  bool resize(std::uint32_t width, std::uint32_t height) noexcept;
+
+  PresentOutputTarget acquire(std::uint64_t seqId) noexcept override;
+  void schedule(std::uint64_t seqId) noexcept override;
+
+  metal_base::MtlTextureRef texture() const noexcept;
+  std::uint32_t width() const noexcept;
+  std::uint32_t height() const noexcept;
+  std::uint64_t scheduledCount() const noexcept {
+    return scheduledCount_.load(std::memory_order_acquire);
+  }
+
+private:
+  bool allocateLocked(std::uint32_t width, std::uint32_t height) noexcept;
+  void releaseLocked() noexcept;
+
+  metal_base::MtlDeviceHandle device_{};
+  ResidencySetTracker* residencySet_ = nullptr;
+  mutable std::mutex mutex_;
+  metal_base::MtlTextureHandle texture_{};
+  std::uint32_t width_ = 0u;
+  std::uint32_t height_ = 0u;
   std::atomic<std::uint64_t> scheduledCount_{0u};
 };
 

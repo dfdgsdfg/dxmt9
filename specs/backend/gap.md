@@ -12,7 +12,7 @@ Metal 4 DirectWireEncode over Shared-Ring is the sole backend execution architec
 | Area | Status | Missing work / evidence | Requirements |
 |---|---|---|---|
 | DirectWireEncode & three-ring transport | partial | Expand wild multi-title Wine qualification beyond S.T.A.L.K.E.R. CoP / SFIV (see [direct-wire-encode/gap](direct-wire-encode/gap.md)). | `R-BACK-45.1`–`45.18`, `R-VERIF-1.7`–`1.8` |
-| Pass lowering (`Conservative` / `TBDR`) | partial | Expand wild multi-title A/B telemetry (3DMark05/06, SFIV), optional Direct AIR tile-input lowering, and optional MSAA/depth-tile fusion (see [pass-lowering/gap](pass-lowering/gap.md)). | `R-BACK-46.1`–`46.9` |
+| Pass lowering (`Conservative` / `TBDR`) | partial | Direct AIR `[[color(k)]]` tile-input lowering is implemented; expand wild multi-title A/B telemetry (3DMark05/06, SFIV) and optional MSAA/depth-tile fusion (see [pass-lowering/gap](pass-lowering/gap.md)). | `R-BACK-46.1`–`46.9` |
 | Metal 4 runtime (`MTL4*`) | partial | Expand wild multi-title Metal 4 qualification across 3DMark05/06 and SFIV, and maintain lock/archive stress coverage (see [metal4/gap](metal4/gap.md)). | `R-BACK-47.1`–`47.9` |
 | Zero-copy UMA, dynamic rename & lock-free lifetime | partial | Expand wild multi-title coverage, retire unused non-UMA staging helpers, and maintain TLA+ binding on ring/arena changes (see [memory-lifetime/gap](memory-lifetime/gap.md)). | `R-BACK-48.1`–`48.9` |
 | Formal proof binding | ongoing | Maintain TLA+ model/code binding across the 402-config suite on ring/TBDR/fence changes (see [verification/gap](../verification/gap.md)). | `R-VERIF-1.5`–`1.6`, `R-BACK-45.14` |

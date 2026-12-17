@@ -12,6 +12,7 @@
 #include "perf/dxmt9_perf_counters.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "perf/dxmt9_queue.hpp"
+#include "resources/dxmt9_residency_set.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "config/config.hpp"
@@ -138,6 +139,121 @@ PresentOutputTarget OffscreenPresentOutput::acquire(std::uint64_t) noexcept {
 
 void OffscreenPresentOutput::schedule(std::uint64_t) noexcept {
   scheduledCount_.fetch_add(1u, std::memory_order_release);
+}
+
+HeadlessPresentOutput::HeadlessPresentOutput(metal_base::MtlDeviceRef device, std::uint32_t width,
+                                             std::uint32_t height,
+                                             ResidencySetTracker* residencySet) noexcept
+    : device_(device), residencySet_(residencySet) {
+  std::lock_guard lock(mutex_);
+  (void)allocateLocked(width, height);
+}
+
+HeadlessPresentOutput::~HeadlessPresentOutput() {
+  std::lock_guard lock(mutex_);
+  releaseLocked();
+}
+
+bool HeadlessPresentOutput::allocateLocked(std::uint32_t width, std::uint32_t height) noexcept {
+  if (!device_) {
+    return false;
+  }
+  const std::uint32_t clampedW = std::max<std::uint32_t>(1u, width);
+  const std::uint32_t clampedH = std::max<std::uint32_t>(1u, height);
+  metal_base::MtlTextureHandle created{};
+  @autoreleasepool {
+    id<MTLDevice> mtlDev = metal_direct::mtlDevice(metal_base::MtlDeviceRef{device_.handle});
+    if (!mtlDev) {
+      return false;
+    }
+    MTLTextureDescriptor* desc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                           width:clampedW
+                                                          height:clampedH
+                                                       mipmapped:NO];
+    if (!desc) {
+      return false;
+    }
+    desc.storageMode = MTLStorageModeShared;
+    desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    id<MTLTexture> tex = [mtlDev newTextureWithDescriptor:desc];
+    if (!tex) {
+      return false;
+    }
+    tex.label = @"dxmt9_headless_present_target";
+    created = metal_direct::adoptNewRetained<metal_base::MtlTextureHandle>(tex);
+  }
+  if (!created) {
+    return false;
+  }
+  if (residencySet_) {
+    residencySet_->addAllocation(created.handle);
+  }
+  releaseLocked();
+  texture_ = std::move(created);
+  width_ = clampedW;
+  height_ = clampedH;
+  return true;
+}
+
+void HeadlessPresentOutput::releaseLocked() noexcept {
+  if (texture_) {
+    if (residencySet_) {
+      // ResidencySetTracker::removeAllocation retains the underlying allocation
+      // until the GPU completes past submittedSeq_, preserving sequence-ID safety.
+      residencySet_->removeAllocation(texture_.handle);
+    }
+    texture_.reset();
+  }
+  width_ = 0u;
+  height_ = 0u;
+}
+
+bool HeadlessPresentOutput::valid() const noexcept {
+  std::lock_guard lock(mutex_);
+  return static_cast<bool>(texture_);
+}
+
+bool HeadlessPresentOutput::resize(std::uint32_t width, std::uint32_t height) noexcept {
+  const std::uint32_t clampedW = std::max<std::uint32_t>(1u, width);
+  const std::uint32_t clampedH = std::max<std::uint32_t>(1u, height);
+  std::lock_guard lock(mutex_);
+  if (texture_ && width_ == clampedW && height_ == clampedH) {
+    return true;
+  }
+  return allocateLocked(clampedW, clampedH);
+}
+
+PresentOutputTarget HeadlessPresentOutput::acquire(std::uint64_t) noexcept {
+  std::lock_guard lock(mutex_);
+  if (!texture_) {
+    return {};
+  }
+  return PresentOutputTarget{
+      .texture = metal_base::MtlTextureRef{texture_.handle},
+      .width = width_,
+      .height = height_,
+      .loadPolicy = PresentOutputLoadPolicy::DeterministicClear,
+  };
+}
+
+void HeadlessPresentOutput::schedule(std::uint64_t) noexcept {
+  scheduledCount_.fetch_add(1u, std::memory_order_release);
+}
+
+metal_base::MtlTextureRef HeadlessPresentOutput::texture() const noexcept {
+  std::lock_guard lock(mutex_);
+  return texture_ ? metal_base::MtlTextureRef{texture_.handle} : metal_base::MtlTextureRef{};
+}
+
+std::uint32_t HeadlessPresentOutput::width() const noexcept {
+  std::lock_guard lock(mutex_);
+  return width_;
+}
+
+std::uint32_t HeadlessPresentOutput::height() const noexcept {
+  std::lock_guard lock(mutex_);
+  return height_;
 }
 
 bool Presenter::reservePresentMirror(PresentOutputTarget target,

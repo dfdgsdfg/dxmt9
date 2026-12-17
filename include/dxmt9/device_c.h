@@ -114,6 +114,7 @@ typedef struct D9CRuntimeConfig {
 
 #define D9C_WSI_SURFACE_PROTOCOL_EXTESCAPE_V1 1u
 #define D9C_WSI_SURFACE_PROTOCOL_LEGACY_MACDRV_SYMBOLS 2u
+#define D9C_WSI_SURFACE_PROTOCOL_HEADLESS 3u
 
 typedef struct D9CDisplayModeEx {
   uint32_t width, height, refreshRate;

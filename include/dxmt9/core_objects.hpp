@@ -21,6 +21,7 @@ namespace dxmt9 {
 class Device;
 class Presenter;
 class PresentOutput;
+class HeadlessPresentOutput;
 struct PresentOutputTarget;
 class PresentMirrorTicket;
 class CommandQueue;
@@ -448,10 +449,12 @@ public:
   void restoreWindowPresenter() noexcept;
   HResult adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken, u64 layerToken) noexcept;
   HResult teardownWsiSurface() noexcept;
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> headlessPresentOutput() const noexcept;
 
 private:
-  std::unique_ptr<dxmt9::Presenter> makeWindowPresenter(u32 protocol, u64 hwnd, u64 layerToken,
-                                                        HResult& failure) const noexcept;
+  std::unique_ptr<dxmt9::Presenter> makeWindowPresenter(
+      u32 protocol, u64 hwnd, u64 layerToken, HResult& failure,
+      std::shared_ptr<dxmt9::HeadlessPresentOutput>* outHeadless = nullptr) const noexcept;
   std::shared_ptr<dxmt9::Device> lockUpperDevice() const noexcept;
   void unregisterPresenter();
 
@@ -465,6 +468,7 @@ private:
   std::shared_ptr<Surface> backBuffer_;
   std::shared_ptr<Surface> depthStencilSurface_;
   std::unique_ptr<dxmt9::Presenter> presenter_{};
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> headlessOutput_{};
   PresentId presentId_{};
   u32 wsiProtocol_ = 0u;
   u64 wsiHwnd_ = 0u;

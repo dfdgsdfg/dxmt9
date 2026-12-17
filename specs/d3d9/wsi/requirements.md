@@ -32,13 +32,15 @@ the qualified selection in R-WMB-15.1: the planned upstream cross-process
 surface Unix-call contract in R-WMB-20, the retained `ExtEscape` compatibility
 contract in R-WMB-12.1–12.6, exact-qualified legacy path, or provider-owned
 WineHQ adapter in R-WMB-19. If no supported protocol can resolve a presentation
-layer for the `HWND`, device or swap-chain creation must fail cleanly with
-`D3DERR_NOTAVAILABLE`. It must not create a device whose `Present` silently
-becomes a no-window no-op. `GetDesktopWindow()` is not a capability exception:
-when Wine exposes a host client view it follows the normal presenting path;
-when it does not, current production creation fails closed. Wine-compatible
-desktop/NULL-window success requires a separately specified owned headless
-present target and is not provided by the core's null-Presenter test seam.
+layer for a normal application `HWND`, device or swap-chain creation must fail
+cleanly with `D3DERR_NOTAVAILABLE`; it must not create a device whose `Present`
+silently becomes a no-window no-op. Explicit headless targets (`NULL` `HWND`,
+or `GetDesktopWindow()` when Wine exposes no host client view) bind to
+`SurfaceProtocol::Headless` backed by an owned offscreen Metal texture
+(`HeadlessPresentOutput`), executing the full Metal 4 present pass and resize
+lifecycle rather than a null-Presenter no-op. When Wine does expose a host
+client view for `GetDesktopWindow()`, it continues to follow the normal
+presenting path first.
 
 **R-CORE-WSI-1.2** A legacy macdrv rebind may return the same non-retained
 `WineMetalView` pointer that backs the current Presenter. Unix code must treat
