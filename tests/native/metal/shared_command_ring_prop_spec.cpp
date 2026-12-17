@@ -300,10 +300,8 @@ void releaseRingSlotCas(void* ctx, std::size_t slotIdx) noexcept {
                               __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
 
-void testEventlessDoorbellAndDekkerStress(bool samplePresents) {
+void testEventlessDoorbellAndDekkerStress() {
   struct Context {
-    explicit Context(bool sample)
-        : queue(DirectEncodeQueue::kDefaultMaxItems, DirectEncodeQueue::kDefaultMaxBytes, sample) {}
     std::shared_ptr<SharedRingMem> mem = std::make_shared<SharedRingMem>();
     DirectEncodeQueue queue;
     DirectWireSlabPool fallbackPool{64u};
@@ -314,7 +312,7 @@ void testEventlessDoorbellAndDekkerStress(bool samplePresents) {
     std::atomic<std::uint64_t> barrierIngests{0u};
     std::atomic<std::uint64_t> verifiedCount{0u};
     std::atomic<std::uint64_t> lastVerifiedTag{0u};
-  } ctx(samplePresents);
+  } ctx;
 
   ctx.mem->header.slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
   ctx.mem->header.slotCapacity = ctx.mem->slotCapacity;
@@ -408,7 +406,6 @@ void testEventlessDoorbellAndDekkerStress(bool samplePresents) {
   });
 
   constexpr std::uint32_t kTotal = 5000u;
-  const auto start = std::chrono::steady_clock::now();
   std::thread workerThread([&]() {
     DirectQueueItem item;
     std::uint64_t lastDeferredSeq = 0u;
@@ -530,22 +527,6 @@ void testEventlessDoorbellAndDekkerStress(bool samplePresents) {
 
   producerThread.join();
   workerThread.join();
-  const auto elapsedNs = perf::PresentWork::elapsedNs(start);
-  require((ctx.queue.presentWork() != nullptr) == samplePresents, "unexpected sampling mode");
-  if (const auto* work = ctx.queue.presentWork()) {
-    const auto& dq = work->dequeue;
-    require(dq.ready + dq.direct == kTotal && dq.direct <= dq.ingests,
-            "every decoded item needs exactly one queue source");
-    require(dq.lookaheadIngests == 0u, "no lookahead polls in the stress worker");
-    require(dq.notifies + dq.cvTimeouts <= dq.idleWaits + dq.deferredWaits,
-            "empty wait classified more than once");
-    require(dq.toNotifyNs + dq.afterNotifyNs + dq.cvTimeoutNs <= dq.idleNs + dq.deferredNs,
-            "empty wait subsets exceed their parent");
-    require(
-        dq.idleNs + dq.deferredNs + dq.retryNs + dq.lockNs + dq.spinNs + dq.readyNs + dq.ingestNs <=
-            elapsedNs,
-        "dequeue phases overlap");
-  }
   {
     std::lock_guard lock(retireMutex);
     workerDone = true;
@@ -576,8 +557,7 @@ void testZeroCrossingFlushAndCompletedPresentOrdinal() {
   mem->header.slotCapacity = mem->slotCapacity;
   mem->arena.resize(static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
 
-  DirectEncodeQueue queue(DirectEncodeQueue::kDefaultMaxItems, DirectEncodeQueue::kDefaultMaxBytes,
-                          true);
+  DirectEncodeQueue queue;
   std::mutex ingestMutex;
 
   auto ingest = [&]() -> bool {
@@ -681,11 +661,6 @@ void testZeroCrossingFlushAndCompletedPresentOrdinal() {
   worker.join();
   require(flushObserved.load(std::memory_order_acquire),
           "worker did not observe zero-crossing flush");
-  const auto& dq = queue.presentWork()->dequeue;
-  require(dq.deferredWaits == 1 && dq.cvTimeouts == 0 && dq.notifies >= 1,
-          "deferred flush must wake the sampled worker");
-  require(dq.toNotifyNs + dq.afterNotifyNs >= dq.deferredNs,
-          "notification split must cover deferred sleep");
   queue.clearSharedCommandIngestCallback();
   queue.requestShutdown();
   std::printf("shared_command_ring_prop_spec (zero-crossing flush & present ordinal): PASSED\n");
@@ -698,8 +673,7 @@ int main() {
   testRaiiRollbackOnRejection();
   testSinglePassValidatedDecodeEquivalence();
   testSpscStressAndFallback();
-  testEventlessDoorbellAndDekkerStress(false);
-  testEventlessDoorbellAndDekkerStress(true);
+  testEventlessDoorbellAndDekkerStress();
   testZeroCrossingFlushAndCompletedPresentOrdinal();
   return 0;
 }

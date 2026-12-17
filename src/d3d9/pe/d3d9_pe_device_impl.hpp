@@ -598,12 +598,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   bool dsSurfaceExplicit_ = false;
   std::uint8_t boundAutogenRtMask_ = 0u;
   bool inScene_ = false;
-  struct BeginSceneEvent {
-    const char* message;
-    bool succeeded;
-  };
-  [[gnu::noinline]] static void observeBeginScene(const BeginSceneEvent& event,
-                                                  D3D9DeviceImpl* device) noexcept;
   bool deferredWsiPending_ = false;
   bool windowedShadow_ = true;
   // The production all-family transaction is mandatory. Its heap owner

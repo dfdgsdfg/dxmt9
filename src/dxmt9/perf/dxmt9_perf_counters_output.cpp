@@ -13,6 +13,10 @@
 
 namespace dxmt9::perf {
 
+namespace {
+thread_local PresentWork* gCurrentPresentWork = nullptr;
+}  // namespace
+
 using detail::Counters;
 using detail::counters;
 using detail::load;
@@ -22,30 +26,27 @@ bool frameSamplingEnabled() {
   return value;
 }
 
+PresentWork* currentPresentWork() noexcept {
+  return gCurrentPresentWork;
+}
+
+PresentWork* swapCurrentPresentWork(PresentWork* next) noexcept {
+  PresentWork* prev = gCurrentPresentWork;
+  gCurrentPresentWork = next;
+  return prev;
+}
+
 void PresentWork::emitAndReset(std::uint64_t ordinal) noexcept {
   using U = unsigned long long;
-  const auto& dq = dequeue;
   std::fprintf(
       stderr,
       "[dxmt9-perf-work frame=%llu chunks=%llu dequeue_ns=%llu encode_ns=%llu "
       "final_closes=%llu deferred_flushes=%llu timeout_flushes=%llu "
       "ring_slow=%llu ring_wraps=%llu ring_grows=%llu ring_ns=%llu "
-      "allocator_waits=%llu allocator_ns=%llu flat_upload_bytes=%llu flat_shadow_bytes=%llu "
-      "dq_calls=%llu dq_ready=%llu dq_direct=%llu dq_flush_requests=%llu "
-      "dq_ingests=%llu dq_spins=%llu dq_idle_waits=%llu dq_deferred_waits=%llu "
-      "dq_retry_waits=%llu dq_notifies=%llu dq_cv_timeouts=%llu "
-      "dq_ready_ns=%llu dq_ingest_ns=%llu dq_spin_ns=%llu dq_lock_ns=%llu "
-      "dq_idle_ns=%llu dq_deferred_ns=%llu dq_retry_ns=%llu "
-      "dq_to_notify_ns=%llu dq_after_notify_ns=%llu dq_cv_timeout_ns=%llu "
-      "lookahead_ingests=%llu lookahead_ingest_ns=%llu]\n",
+      "allocator_waits=%llu allocator_ns=%llu flat_upload_bytes=%llu flat_shadow_bytes=%llu]\n",
       U(ordinal), U(chunks), U(dequeueNs), U(encodeNs), U(finalCloses), U(deferredFlushes),
       U(timeoutFlushes), U(ringSlow), U(ringWraps), U(ringGrows), U(ringNs), U(allocatorWaits),
-      U(allocatorNs), U(flatUploadBytes), U(flatShadowBytes), U(dq.calls), U(dq.ready),
-      U(dq.direct), U(dq.flushRequests), U(dq.ingests), U(dq.spins), U(dq.idleWaits),
-      U(dq.deferredWaits), U(dq.retryWaits), U(dq.notifies), U(dq.cvTimeouts), U(dq.readyNs),
-      U(dq.ingestNs), U(dq.spinNs), U(dq.lockNs), U(dq.idleNs), U(dq.deferredNs), U(dq.retryNs),
-      U(dq.toNotifyNs), U(dq.afterNotifyNs), U(dq.cvTimeoutNs), U(dq.lookaheadIngests),
-      U(dq.lookaheadIngestNs));
+      U(allocatorNs), U(flatUploadBytes), U(flatShadowBytes));
   *this = {};
 }
 

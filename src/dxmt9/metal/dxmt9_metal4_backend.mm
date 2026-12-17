@@ -259,7 +259,7 @@ void* Metal4Context::createArgumentTable(std::uint32_t maxBuffers, std::uint32_t
   return nullptr;
 }
 
-Metal4ActiveRecording Metal4Context::beginCommandBuffer(perf::PresentWork* work) noexcept {
+Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
   if (!queue_) {
     return {};
   }
@@ -313,6 +313,7 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer(perf::PresentWork* work)
           }
         }
         if (!acquired) {
+          auto* const work = perf::currentPresentWork();
           const auto start = perf::PresentWork::start(work);
           waitForGpuSeq(waitTarget);
           if (work) {

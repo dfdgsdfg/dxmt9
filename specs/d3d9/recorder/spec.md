@@ -1620,31 +1620,6 @@ spin and any yield or sleep. The doorbell intervals include bridge cost.
 Pacing belongs to the caller's ordinal even when it targets an older GPU
 completion. Zero calls distinguish a skipped path from a short call.
 
-The [recorder](../../../src/d3d9/pe/d3d9_pe_device_recorder.cpp) takes a
-QPC reading after the paired `producerSeq` store and `consumerSleeping`
-load. `wake_calls` and `wake_ns` cover only post-publication WAKE calls.
-A WAKE while waiting for a busy slot stays in the slot interval.
-
-The [publication sample](../../../src/d3d9/pe/d3d9_pe_producer_sample.hpp)
-retains the last shared publication across a successful Present.
-`publish_first_ns` spans the preceding Present publication to the first
-shared publication of this interval. `publish_rest_ns` sums subsequent
-gaps and `publish_max_ns` records the largest observed gap. The full
-interval requires `publish_gaps == publish_calls > 0` and zero
-`publish_fallbacks`. A nonshared commit, discard, reset or invalid clock
-point breaks continuity. The next valid publication establishes an anchor.
-
-When `publish_scene_samples == 1`, the first gap has two internal markers.
-`publish_tail_ns` ends after the preceding Present recorder drains deferred
-releases, including its bridge and logging. `publish_to_scene_ns` continues
-to the first successful `BeginScene` before publication. The remaining
-time to the first publication is `publish_scene_to_first_ns` in the
-offline report. Recorder settlement can precede the public Present return.
-These elapsed brackets can include guest work, translation, driver calls
-and scheduling. The analyzer joins by ordinal without subtracting PE
-and Unix clock points. `dxmt9-pe-commit-transition-spec` exercises the
-brackets and broken publication chains.
-
 `const_bytes` is the difference of cumulative staging writes at publication.
 `const_fallbacks` includes flat and subbank allocation fallback attempts.
 `indexed_fallbacks` is the flat subset. All can include work from retries.

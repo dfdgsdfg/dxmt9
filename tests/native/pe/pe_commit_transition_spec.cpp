@@ -4,7 +4,6 @@
 #include "pe/d3d9_pe_state_shadow.hpp"
 #include "pe/d3d9_pe_recorder.hpp"
 #include "pe/d3d9_pe_semantic_owner.hpp"
-#include "pe/d3d9_pe_producer_sample.hpp"
 
 #include <array>
 #include <cstdint>
@@ -442,48 +441,6 @@ void testRecorderChunkTransactionAndPendingTicket() {
         "the current ticket conditionally settles the pending row");
 }
 
-void testProducerPublicationIntervals() {
-  pe::PeProducerPublicationSample sample{};
-  sample.record(100u, 100u);
-  sample = sample.nextFrame();
-  check(sample.calls == 0u && sample.gaps == 0u && sample.lastQpc == 100u,
-        "Present reset preserves the last shared publication clock point");
-
-  sample.settledQpc = 104u;
-  sample.noteBeginScene(115u);
-  sample.record(150u, 100u);
-  sample.record(160u, 100u);
-  check(sample.calls == 2u && sample.gaps == 2u && sample.firstNs == 500000000u &&
-            sample.restNs == 100000000u && sample.maxNs == 500000000u,
-        "first cross-Present and within-Present publication gaps are separated");
-
-  check(sample.sceneSamples == 1u && sample.tailNs == 40000000u && sample.toSceneNs == 110000000u,
-        "the first publication interval contains the previous tail and pre-scene work");
-
-  sample.invalidateContinuity();
-  sample.record(170u, 100u);
-  check(sample.gaps == 2u && sample.lastQpc == 170u,
-        "nonshared publication breaks continuity and establishes a fresh anchor");
-  sample.record(0u, 100u);
-  check(sample.lastQpc == 0u, "failed clock sample invalidates publication continuity");
-  sample.record(200u, 100u);
-  check(sample.gaps == 2u && sample.lastQpc == 200u,
-        "first valid sample after clock failure only reestablishes the anchor");
-  sample = sample.nextFrame();
-  sample.settledQpc = 201u;
-  sample.record(220u, 100u);
-  check(sample.sceneSamples == 0u && sample.firstNs == 200000000u,
-        "a missing scene marker leaves the first interval unsplit");
-  sample = sample.nextFrame();
-  sample.settledQpc = 221u;
-  sample.noteBeginScene(230u);
-  sample.record(219u, 100u);
-  check(sample.gaps == 0u && sample.sceneSamples == 0u,
-        "regressing QPC cannot pair a stale scene marker with a publication");
-  sample.record(230u, 0u);
-  check(sample.gaps == 0u && sample.lastQpc == 0u, "missing QPC frequency breaks the chain");
-}
-
 }  // namespace
 
 int main() {
@@ -493,7 +450,6 @@ int main() {
   testComposedSettlementPredicates();
   testCapacityPreFlushComposition();
   testRecorderChunkTransactionAndPendingTicket();
-  testProducerPublicationIntervals();
   if (failures != 0) return 1;
   std::puts("pe commit transition/production-type seam spec: PASS");
   return 0;

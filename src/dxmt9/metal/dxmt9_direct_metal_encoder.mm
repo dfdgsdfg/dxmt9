@@ -121,6 +121,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
   cachedPsBoolValid_ = false;
   activeSeqId_ = seq;
   countersEnabled_ = counters;
+  psoCacheDiagnosticsEnabled_ = counters && perf::psoCacheDiagnosticsEnabled();
   if (activeEncodeState_) activeEncodeState_->countConstCopies = counters;
   committedSubCbs_ = 0;
   activeChunkHasPresent_ = false;
@@ -157,7 +158,7 @@ bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
       failed_ = true;
       return false;
     }
-    activeMetal4_ = m4->beginCommandBuffer(presentWork_);
+    activeMetal4_ = m4->beginCommandBuffer();
     if (!activeMetal4_.valid()) {
       failed_ = true;
       return false;
@@ -343,7 +344,7 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
     failed_ = true;
     return logDirectWireFailure(activeSeqId_);
   }
-  activeMetal4_ = m4->beginCommandBuffer(presentWork_);
+  activeMetal4_ = m4->beginCommandBuffer();
   if (!activeMetal4_.valid()) {
     failed_ = true;
     return logDirectWireFailure(activeSeqId_);

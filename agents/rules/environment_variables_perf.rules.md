@@ -69,17 +69,6 @@ wait is timed independently. PE timings include the bridge and belong to
 the requesting Present. These intervals can overlap. The ordinal keys
 identify work membership. Completion, display time and thread CPU need separate evidence.
 
-For [queue attribution](../../specs/backend/direct-wire-encode/spec.md#47-per-present-counter-attribution),
-use paired worker and [producer](../../specs/d3d9/recorder/spec.md#producer-work-by-present)
-logs. The v2 report partitions dequeue elapsed time, splits empty waits
-at the last observed notification and reports shared publication coverage.
-The notification split is nested within empty waits. Lookahead ingestion
-is outside dequeue. Check `sample_count` before interpreting publication
-or scene intervals. Missing markers have no derived duration. A v1 pair
-still produces the original metrics. Partial or mixed pairs are rejected.
-Use `--include-rows` to retain all validated observations in ordinal order
-for further comparisons without parsing the logs again.
-
 ## Perfetto analysis surface
 
 During an active trace, `DXMT9_PERF_FRAME_SAMPLING` projects the live

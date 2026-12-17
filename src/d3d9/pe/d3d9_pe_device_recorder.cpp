@@ -14,10 +14,23 @@
 #include <thread>
 
 namespace {
-using dxmt9::d3d9::pe::pePerfQpcNow;
+std::uint64_t pePerfQpcNow() noexcept {
+#if defined(_WIN32)
+  LARGE_INTEGER value{};
+  return QueryPerformanceCounter(&value) && value.QuadPart > 0
+             ? static_cast<std::uint64_t>(value.QuadPart)
+             : 0u;
+#else
+  return 0u;
+#endif
+}
 
 std::uint64_t pePerfElapsedNs(std::uint64_t begin, std::uint64_t end) noexcept {
-  return dxmt9::d3d9::pe::pePerfGapNs(begin, end, dxmt9::d3d9::pe::peHotKnobs.perfQpcFrequency);
+  const std::uint64_t frequency = dxmt9::d3d9::pe::peHotKnobs.perfQpcFrequency;
+  if (begin == 0u || end < begin || frequency == 0u) return 0u;
+  const long double ns =
+      static_cast<long double>(end - begin) * 1000000000.0L / static_cast<long double>(frequency);
+  return ns >= static_cast<long double>(UINT64_MAX) ? UINT64_MAX : static_cast<std::uint64_t>(ns);
 }
 
 bool reasonCanSkipCommandRingDoorbell(PeRecorderFlushReason reason) noexcept {
@@ -634,18 +647,6 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordBoundary(std::uint32_t type, std::si
   return appendSemanticRecord(type, bytes);
 }
 
-void D3D9DeviceImpl::observeBeginScene(const BeginSceneEvent& event,
-                                       D3D9DeviceImpl* device) noexcept {
-  if (event.succeeded && dxmt9::d3d9::pe::peHotKnobs.perfFrameSampling &&
-      device->semanticRecorderState_) {
-    auto& publication = device->semanticRecorderState_->producerSample.publication;
-    if (publication.calls == 0u && !publication.sawScene) {
-      publication.noteBeginScene(dxmt9::d3d9::pe::pePerfQpcNow());
-    }
-  }
-  dxmt9DeviceDebugLog(event.message, device);
-}
-
 bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEvent discardEvent) {
   auto* semanticOwner = semanticBatchOwner();
   const auto discardPlan = dxmt9::d3d9::pe::settleRecorderCommit({
@@ -672,9 +673,6 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEve
     semanticRecorderState_->chunkRetainedIndexBuffer = false;
     semanticRecorderState_->chunkHasInStreamUploadCommit = false;
     semanticRecorderState_->firstWriterAfterPresent = false;
-    if (dxmt9::d3d9::pe::peHotKnobs.perfFrameSampling) {
-      semanticRecorderState_->producerSample.publication.invalidateContinuity();
-    }
     semanticRecorderState_->occlusionHintBudget.onWriterClosed(false);
     semanticRecorderState_->chunkUsedPayloadFirst = false;
   }
@@ -774,10 +772,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&hdr->producerSeq, nextSeq, __ATOMIC_SEQ_CST);
     const bool workerSleeping = __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_SEQ_CST) != 0u;
-    if (producerFrameSampling) {
-      auto& sample = sr->producerSample;
-      sample.publication.record(pePerfQpcNow(), dxmt9::d3d9::pe::peHotKnobs.perfQpcFrequency);
-    }
     const bool ringFailStop = __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u;
     const bool baseAdvanceEpoch =
         commitReason == PeRecorderFlushReason::StateBlock ||
@@ -817,23 +811,13 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
       bridgeHr =
           hr32(dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT));
     } else if (workerSleeping) {
-      const std::uint64_t wakeBegin = producerFrameSampling ? pePerfQpcNow() : 0u;
       bridgeHr = hr32(dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_WAKE));
-      if (producerFrameSampling) {
-        auto& sample = sr->producerSample;
-        sample.wakeNs += pePerfElapsedNs(wakeBegin, pePerfQpcNow());
-        ++sample.wakeCalls;
-      }
     } else {
       bridgeHr = S_OK;
     }
   } else {
     if (semanticRecorderState_) {
       semanticRecorderState_->lastCommitUsedSharedCommandRing = false;
-      if (producerFrameSampling) {
-        ++semanticRecorderState_->producerSample.publishFallbacks;
-        semanticRecorderState_->producerSample.publication.invalidateContinuity();
-      }
     }
     bridgeHr = hr32(dxmt9c_device_commit_chunk(dev_, &chunk));
   }
@@ -884,9 +868,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     // sealed ownership for Reset/teardown cleanup, but poison the
     // PE recorder so ordinary app traffic cannot retry it.
     DXMT9_ASSERT(composedBridgePlan.poison() && bridgePlan.poisons());
-    if (producerFrameSampling && semanticRecorderState_) {
-      semanticRecorderState_->producerSample.publication.invalidateContinuity();
-    }
     poisonStateBlockTransaction();
     const bool bridgeSettled = commitTransaction.recordBridgeResult(false);
     if (!bridgeSettled || !commitTransaction.poisoned()) {
@@ -1289,16 +1270,12 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
         if (dxmt9::d3d9::pe::peHotKnobs.perfFrameSampling) {
           const auto& total = semanticRecorderState_->commandStats;
           auto& sample = semanticRecorderState_->producerSample;
-          const auto& publication = sample.publication;
           const auto indexed = total.indexedRingFallbacks - sample.previousIndexedFallbacks;
           const auto subbank = total.subbankRingFallbacks - sample.previousSubbankFallbacks;
           dxmt9DeviceInfoLog(
               "producer_frame frame=%llu sync_ns=%llu pace_ns=%llu slot_wait_ns=%llu "
               "const_fallbacks=%llu const_bytes=%llu sync_calls=%llu pace_calls=%llu "
-              "slot_waits=%llu indexed_fallbacks=%llu publish_calls=%llu publish_gaps=%llu "
-              "publish_first_ns=%llu publish_rest_ns=%llu publish_max_ns=%llu "
-              "publish_fallbacks=%llu wake_calls=%llu wake_ns=%llu "
-              "publish_scene_samples=%llu publish_tail_ns=%llu publish_to_scene_ns=%llu",
+              "slot_waits=%llu indexed_fallbacks=%llu",
               static_cast<unsigned long long>(frameOrdinal),
               static_cast<unsigned long long>(sample.syncNs),
               static_cast<unsigned long long>(sample.paceNs),
@@ -1308,22 +1285,10 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
               static_cast<unsigned long long>(sample.syncCalls),
               static_cast<unsigned long long>(sample.paceCalls),
               static_cast<unsigned long long>(sample.slotWaits),
-              static_cast<unsigned long long>(indexed),
-              static_cast<unsigned long long>(publication.calls),
-              static_cast<unsigned long long>(publication.gaps),
-              static_cast<unsigned long long>(publication.firstNs),
-              static_cast<unsigned long long>(publication.restNs),
-              static_cast<unsigned long long>(publication.maxNs),
-              static_cast<unsigned long long>(sample.publishFallbacks),
-              static_cast<unsigned long long>(sample.wakeCalls),
-              static_cast<unsigned long long>(sample.wakeNs),
-              static_cast<unsigned long long>(publication.sceneSamples),
-              static_cast<unsigned long long>(publication.tailNs),
-              static_cast<unsigned long long>(publication.toSceneNs));
+              static_cast<unsigned long long>(indexed));
           sample = {.previousConstBytes = total.constBytesWritten,
                     .previousIndexedFallbacks = total.indexedRingFallbacks,
-                    .previousSubbankFallbacks = total.subbankRingFallbacks,
-                    .publication = publication.nextFrame()};
+                    .previousSubbankFallbacks = total.subbankRingFallbacks};
         }
         if ((frameOrdinal & 255u) == 0u) logCommandStats();
       }
@@ -1335,9 +1300,6 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
       semanticRecorderState_->cadenceBytes = 0u;
       semanticRecorderState_->syncPublishedProducerSeq();
       semanticRecorderState_->drainReadyDeferredUnixReleases();
-      if (producerFrameSampling && publishedPresent) {
-        semanticRecorderState_->producerSample.publication.settledQpc = pePerfQpcNow();
-      }
     }
     recorderState_.chunkTransaction.discard();
   }
