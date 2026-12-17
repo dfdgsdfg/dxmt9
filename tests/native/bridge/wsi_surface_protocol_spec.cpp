@@ -190,6 +190,53 @@ void testProductionReleaseSeamBalancesCounts() {
         "partial state still balances a retained acquisition DC exactly once");
 }
 
+void testHeadlessProtocolPredicates() {
+  static_assert(D9C_WSI_SURFACE_PROTOCOL_HEADLESS == 3u);
+  check(dxmt9::wsi::isHeadlessWindowTarget(0u, 0x100u),
+        "NULL HWND is classified as a headless target");
+  check(dxmt9::wsi::isHeadlessWindowTarget(0x100u, 0x100u),
+        "desktop HWND is classified as a headless target");
+  check(!dxmt9::wsi::isHeadlessWindowTarget(0x200u, 0x100u),
+        "normal application HWND is not a headless target");
+  check(!dxmt9::wsi::isHeadlessWindowTarget(0x200u, 0u),
+        "non-null HWND with unknown desktop HWND is not a headless target");
+
+  SurfaceBindingState nullHeadless{
+      .protocol = SurfaceProtocol::Headless,
+      .hwnd = 0u,
+  };
+  check(dxmt9::wsi::validAdoptionCandidate(nullHeadless),
+        "NULL-window Headless binding is a valid adoption candidate");
+  check(dxmt9::wsi::validPresenterRestoreBinding(nullHeadless.protocol, nullHeadless.hwnd,
+                                                 nullHeadless.layerToken),
+        "NULL-window Headless binding is restorable");
+  check(!dxmt9::wsi::hasWineReleaseObligation(nullHeadless),
+        "Headless target has no Wine surface release obligation");
+
+  SurfaceBindingState desktopHeadless{
+      .protocol = SurfaceProtocol::Headless,
+      .hwnd = 0x100u,
+  };
+  check(dxmt9::wsi::validAdoptionCandidate(desktopHeadless),
+        "desktop-window Headless binding is a valid adoption candidate");
+  check(dxmt9::wsi::validPresenterRestoreBinding(desktopHeadless.protocol, desktopHeadless.hwnd,
+                                                 desktopHeadless.layerToken),
+        "desktop-window Headless binding is restorable");
+
+  SurfaceBindingState malformedHeadless = desktopHeadless;
+  malformedHeadless.layerToken = 0x300u;
+  check(!dxmt9::wsi::validAdoptionCandidate(malformedHeadless),
+        "Headless binding with stray layer token is rejected");
+  check(!dxmt9::wsi::validPresenterRestoreBinding(
+            malformedHeadless.protocol, malformedHeadless.hwnd, malformedHeadless.layerToken),
+        "Headless restore with stray layer token is rejected");
+
+  malformedHeadless = desktopHeadless;
+  malformedHeadless.surfaceToken = 0x200u;
+  check(!dxmt9::wsi::validAdoptionCandidate(malformedHeadless),
+        "Headless binding with stray surface token is rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -202,6 +249,7 @@ int main() {
     testTypedOutputRestoreKeepsExtEscapeLayer();
     testReleaseIsExactlyOnceAfterQuiescence();
     testProductionReleaseSeamBalancesCounts();
+    testHeadlessProtocolPredicates();
   } catch (const std::exception& error) {
     std::cerr << "wsi_surface_protocol_spec failed: " << error.what() << '\n';
     return EXIT_FAILURE;

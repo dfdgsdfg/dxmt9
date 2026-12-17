@@ -19,9 +19,9 @@
 
 namespace {
 
-using dxmt9::archive_prewarm::composeArchivePath;
 using dxmt9::archive_prewarm::CompactionCommitInput;
 using dxmt9::archive_prewarm::CompactionTriggerInput;
+using dxmt9::archive_prewarm::composeArchivePath;
 using dxmt9::archive_prewarm::kArchiveAbiVersion;
 using dxmt9::archive_prewarm::kDefaultCompactionMinCaptured;
 using dxmt9::archive_prewarm::kDefaultMilestonePresents;
