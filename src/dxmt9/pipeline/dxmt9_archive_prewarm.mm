@@ -232,7 +232,7 @@ std::string sanitizeGpuFamilyToken(metal_base::MtlDeviceRef device) {
   return token;
 }
 
-std::string sanitizeAppToken(std::string_view exeBasename) {
+std::string sanitizeAppToken(std::string_view exeBasename, std::uint64_t exeFileSize) {
   if (exeBasename.empty()) {
     return {};
   }
@@ -250,7 +250,7 @@ std::string sanitizeAppToken(std::string_view exeBasename) {
   }
   constexpr std::size_t kMaxAppTokenLen = 48u;
   std::string token;
-  token.reserve(std::min(exeBasename.size(), kMaxAppTokenLen));
+  token.reserve(std::min(exeBasename.size(), kMaxAppTokenLen) + 21u);
   for (char rawCh : exeBasename) {
     if (token.size() >= kMaxAppTokenLen) {
       break;
@@ -276,6 +276,10 @@ std::string sanitizeAppToken(std::string_view exeBasename) {
   }
   while (!token.empty() && (token.front() == '_' || token.front() == '-')) {
     token.erase(token.begin());
+  }
+  if (!token.empty() && exeFileSize > 0u) {
+    token.push_back('-');
+    token.append(std::to_string(exeFileSize));
   }
   return token;
 }
@@ -312,7 +316,8 @@ std::string resolveArchivePath(metal_base::MtlDeviceRef device, Mode mode) {
     return {};
   }
   const auto family = sanitizeGpuFamilyToken(device);
-  const auto appToken = sanitizeAppToken(util::runtimeConfig().exeBasename);
+  const auto& cfg = util::runtimeConfig();
+  const auto appToken = sanitizeAppToken(cfg.exeBasename, cfg.exeFileSize);
   return composeArchivePath(cacheRoot, family, kArchiveAbiVersion, appToken);
 }
 

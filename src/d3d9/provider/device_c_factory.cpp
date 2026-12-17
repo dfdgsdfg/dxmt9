@@ -120,6 +120,7 @@ extern "C" int32_t dxmt9c_set_runtime_config(const D9CRuntimeConfig* config) {
   std::memcpy(resolved.forceAspectRatio, config->forceAspectRatio,
               sizeof(resolved.forceAspectRatio) - 1u);
   std::memcpy(resolved.exeBasename, config->exeBasename, sizeof(resolved.exeBasename) - 1u);
+  resolved.exeFileSize = config->exeFileSize;
   dxmt9::util::setProcessRuntimeConfig(resolved);
   return 0;
 }

@@ -267,14 +267,20 @@ void testPerAppArchivePathScoping() {
         "strip windows path prefix and uppercase .EXE");
   check(sanitizeAppToken("3DMark 06 (v1.2).exe") == "3dmark_06_v1_2",
         "sanitize spaces, dots, and punctuation");
+  check(sanitizeAppToken("xrEngine.exe", 1589248ull) == "xrengine-1589248",
+        "append executable byte size when provided");
+  check(sanitizeAppToken("game.exe", 1048576ull) != sanitizeAppToken("game.exe", 2097152ull),
+        "distinct executable sizes isolate games sharing a generic exe name");
+  check(sanitizeAppToken("", 1589248ull).empty(),
+        "empty exe produces empty token even with non-zero size");
   check(sanitizeAppToken("...").empty(), "punctuation-only exe produces empty token");
 
   const std::string globalPath = composeArchivePath("/tmp/cache", "apple_m1", 21u);
   check(globalPath == "/tmp/cache/dxmt9-shaders-v21.apple_m1.metallib-archive",
         "empty appToken preserves legacy global filename");
-  const std::string appPath = composeArchivePath("/tmp/cache", "apple_m1", 21u, "xrengine");
-  check(appPath == "/tmp/cache/dxmt9-shaders-v21.apple_m1.xrengine.metallib-archive",
-        "non-empty appToken scopes archive per executable");
+  const std::string appPath = composeArchivePath("/tmp/cache", "apple_m1", 21u, "xrengine-1589248");
+  check(appPath == "/tmp/cache/dxmt9-shaders-v21.apple_m1.xrengine-1589248.metallib-archive",
+        "non-empty appToken scopes archive per executable and size");
   check(composeArchivePath("", "apple_m1", kArchiveAbiVersion, "xrengine").empty(),
         "empty cacheRoot still disables archive");
 }

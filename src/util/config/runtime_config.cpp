@@ -498,10 +498,17 @@ RuntimeConfig& processConfigStorage() {
 
     const std::string iniText = readTextFileBestEffort(confPath, &warnings);
     const std::string inlineCfg = getenvString("DXMT9_CONFIG");
-    const auto resolved = parseRuntimeConfig(
+    auto resolved = parseRuntimeConfig(
         iniText, inlineCfg, exeBase,
         [](std::string_view name) { return getenvOptionalString(std::string(name).c_str()); },
         &warnings);
+    if (!exePath.empty()) {
+      std::error_code sizeEc;
+      const auto exeSize = std::filesystem::file_size(exePath, sizeEc);
+      if (!sizeEc) {
+        resolved.exeFileSize = static_cast<std::uint64_t>(exeSize);
+      }
+    }
 
     for (const auto& w : warnings) {
       logf(LogLevel::Warn, "dxmt9-config", "%s", w.c_str());

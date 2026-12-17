@@ -45,6 +45,7 @@ struct RuntimeConfig {
   char customDriver[128]{};
   char forceAspectRatio[32]{};
   char exeBasename[128]{};
+  std::uint64_t exeFileSize = 0;
 };
 
 using EnvLookupFn = std::function<std::optional<std::string>(std::string_view)>;
