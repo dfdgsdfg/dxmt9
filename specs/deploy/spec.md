@@ -206,7 +206,7 @@ FEX) and is not part of the active four-directory Rosetta staging contract in
 | Build dir (planned) | Target / cross-file | Artifact installed | Runtime subdir |
 |---|---|---|---|
 | `build-arm64-builtin` | Native `arm64` Darwin (`-Dwine_install_path="$WINE_ARM64_ROOT"`) | `winemetal_dxmt9.so` | `lib/wine/aarch64-unix/` |
-| `build-win32-arm64ec-builtin` | Planned `cross/arm64ec-windows.ini` (`arm64ec-w64-mingw32`) | `d3d9.dll`, `winemetal_dxmt9.dll` | `lib/wine/aarch64-windows/` (64-bit / ARM64EC) |
+| `build-win32-arm64ec-builtin` (planned) | `cross/arm64ec-windows.ini` (`arm64ec-w64-mingw32`) | `d3d9.dll`, `winemetal_dxmt9.dll` | `lib/wine/aarch64-windows/` (64-bit / ARM64EC) |
 | `build-win32-x86-builtin` (existing) | `cross/i686-windows.ini` | `d3d9.dll`, `winemetal_dxmt9.dll` | `lib/wine/i386-windows/` (32-bit WoW64) |
 
 Both `aarch64-windows` (`arm64ec`) and `i386-windows` PE lanes target the same
