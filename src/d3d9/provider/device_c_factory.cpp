@@ -352,6 +352,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   dxmt9DebugLog("factory_create_device ok device=%p", static_cast<void*>(dev.get()));
+  dxmt9::d3d9::promoteRenderThreadQosOnce();
   *outDevice = new D9CDevice(std::move(dev));
   auto* d = *outDevice;
   auto upper = d->dev().upperDevice();
