@@ -421,12 +421,15 @@ void dxmt9PeTraceWaitEnd(D9CDevice* device, uint64_t token) noexcept {
 }
 
 namespace {
-void sendDiagnosticReport(const char* schema, std::string_view bytes, bool truncated) noexcept {
-  if (!dxmt9PeTraceEnabled()) return;
+bool isPeDiagnosticTag(const char* schema) noexcept {
+  if (!schema || !dxmt9PeTraceEnabled()) return false;
   const std::string_view tag(schema);
-  if (!tag.starts_with("dxmt9-pe") && !tag.starts_with("dxmt9-query") &&
-      !tag.starts_with("dxmt9-bridge"))
-    return;
+  return tag.starts_with("dxmt9-pe") || tag.starts_with("dxmt9-query") ||
+         tag.starts_with("dxmt9-bridge");
+}
+
+void sendDiagnosticReport(const char* schema, std::string_view bytes, bool truncated) noexcept {
+  if (!isPeDiagnosticTag(schema)) return;
   const DWORD savedError = GetLastError();
   auto& state = threadState();
   D9CTraceClockProbe probe{};
@@ -468,6 +471,7 @@ void sendDiagnosticReport(const char* schema, std::string_view bytes, bool trunc
 }
 struct DiagnosticRegistration {
   DiagnosticRegistration() noexcept {
+    dxmt9::diagnostics::interest.store(isPeDiagnosticTag, std::memory_order_release);
     dxmt9::diagnostics::consumer.store(sendDiagnosticReport, std::memory_order_release);
   }
 } diagnosticRegistration;

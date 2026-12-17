@@ -1,4 +1,5 @@
 #include "tracing/dxmt9_trace.hpp"
+#include "observations/diagnostic_sink.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_perf_snapshot.hpp"
 #include "dxmt9_present_work.hpp"
@@ -6,10 +7,13 @@
 #include "config/config.hpp"
 #include "dxmt9_perf_counters_internal.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <string_view>
 
 namespace dxmt9::perf {
 
@@ -38,15 +42,25 @@ PresentWork* swapCurrentPresentWork(PresentWork* next) noexcept {
 
 void PresentWork::emitAndReset(std::uint64_t ordinal) noexcept {
   using U = unsigned long long;
-  std::fprintf(
-      stderr,
-      "[dxmt9-perf-work frame=%llu chunks=%llu dequeue_ns=%llu encode_ns=%llu "
+  std::array<char, 768> fields{};
+  const int written = std::snprintf(
+      fields.data(), fields.size(),
+      "frame=%llu chunks=%llu dequeue_ns=%llu encode_ns=%llu "
       "final_closes=%llu deferred_flushes=%llu timeout_flushes=%llu "
       "ring_slow=%llu ring_wraps=%llu ring_grows=%llu ring_ns=%llu "
-      "allocator_waits=%llu allocator_ns=%llu flat_upload_bytes=%llu flat_shadow_bytes=%llu]\n",
+      "allocator_waits=%llu allocator_ns=%llu flat_upload_bytes=%llu flat_shadow_bytes=%llu",
       U(ordinal), U(chunks), U(dequeueNs), U(encodeNs), U(finalCloses), U(deferredFlushes),
       U(timeoutFlushes), U(ringSlow), U(ringWraps), U(ringGrows), U(ringNs), U(allocatorWaits),
       U(allocatorNs), U(flatUploadBytes), U(flatShadowBytes));
+  if (written > 0) {
+    const std::size_t len = std::min(static_cast<std::size_t>(written), fields.size() - 1);
+    const std::string_view payload(fields.data(), len);
+    std::fprintf(stderr, "[dxmt9-perf-work %.*s]\n", static_cast<int>(payload.size()),
+                 payload.data());
+    if (::dxmt9::tracing::enabled())
+      (void)::dxmt9::observations::report(::dxmt9::observations::Source::PerfReport,
+                                          "present-work-v1", payload);
+  }
   *this = {};
 }
 
