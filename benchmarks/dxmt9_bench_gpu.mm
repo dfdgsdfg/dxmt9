@@ -152,6 +152,7 @@ public:
   std::vector<D9CBuffer*> ownedBuffers;
   std::vector<D9CShader*> ownedShaders;
   std::vector<D9CVertexDecl*> ownedDecls;
+  std::vector<D9CQuery*> ownedQueries;
   std::unordered_map<std::uint64_t, D9CWireObjectIdentity> liveMap;
   std::vector<std::byte> initBlob;
   std::uint32_t initRecords = 0u;
@@ -182,14 +183,15 @@ public:
     createRtTextureAlias(2u, 3u);
     createRtTextureAlias(4u, 5u);
     createRtTextureAlias(6u, 7u);
+    createRtTextureAlias(30u, 31u);
 
-    // D24S8 depth-stencil surface at synthetic ID 8.
-    D9CWireObjectIdentity dsId{};
-    D9CSurface* ds = dxmt9c_device_create_depth_stencil(device, rtWidth, rtHeight, 75u, 0u, 0u,
-                                                        discardDs ? 1u : 0u, nullptr, &dsId);
-    require(ds != nullptr, "depth stencil create failed");
-    ownedSurfaces.push_back(ds);
-    liveMap[8u] = dsId;
+    // D24S8 depth-stencil surfaces at synthetic IDs 8 and 28.
+    createDepthStencil(8u, discardDs);
+    createDepthStencil(28u, discardDs);
+
+    // Occlusion queries at synthetic IDs 40 and 42.
+    createOcclusionQuery(40u);
+    createOcclusionQuery(42u);
 
     // Distinct textures at synthetic IDs 9, 11, 13.
     createPatternTexture(9u, 0xFF3399CCu);
@@ -204,13 +206,20 @@ public:
     createIndexBuffer(14u);
     createIndexBuffer(15u);
 
-    // Vertex shaders at synthetic IDs 16, 20.
-    createVs(16u, false);
-    createVs(20u, true);
+    // 8 vertex shaders: 16, 20 plus 60..70 for 64-PSO SFIV/app-profile churn.
+    createVsVariant(16u, 0u);
+    createVsVariant(20u, 1u);
+    for (std::uint32_t i = 0u; i < 6u; ++i)
+      createVsVariant(60u + i * 2u, i + 2u);
 
-    // Pixel shaders at synthetic IDs 18, 22.
-    createPs(18u, false);
-    createPs(22u, true);
+    // 8 pixel shaders: 18, 22 plus 80..90 for 64-PSO churn, plus CoP deferred ps_3_0 (92, 94, 96).
+    createPsVariant(18u, 0u);
+    createPsVariant(22u, 1u);
+    for (std::uint32_t i = 0u; i < 6u; ++i)
+      createPsVariant(80u + i * 2u, i + 2u);
+    createPsMrtGBuf(92u);
+    createPsDualSampleMul(94u);
+    createPsSampleAddConst(96u);
 
     // Vertex declarations at synthetic IDs 24, 26.
     createVertexDecl(24u);
@@ -223,6 +232,8 @@ public:
     if (device) {
       (void)d3d9::drainDirectQueue(device);
     }
+    for (auto* q : ownedQueries)
+      dxmt9c_query_release(q);
     for (auto* d : ownedDecls)
       dxmt9c_vdecl_release(d);
     for (auto* sh : ownedShaders)
@@ -311,6 +322,24 @@ private:
     liveMap[surfSyntheticId] = surfId;
   }
 
+  void createDepthStencil(std::uint64_t syntheticId, bool discardDs) {
+    D9CWireObjectIdentity dsId{};
+    D9CSurface* ds = dxmt9c_device_create_depth_stencil(device, rtWidth, rtHeight, 75u, 0u, 0u,
+                                                        discardDs ? 1u : 0u, nullptr, &dsId);
+    require(ds != nullptr, "depth stencil create failed");
+    ownedSurfaces.push_back(ds);
+    liveMap[syntheticId] = dsId;
+  }
+
+  void createOcclusionQuery(std::uint64_t syntheticId) {
+    D9CWireObjectIdentity qId{};
+    D9CQuery* q =
+        dxmt9c_device_create_query(device, 9u /* D3DQUERYTYPE_OCCLUSION */, &qId, nullptr);
+    require(q != nullptr, "create occlusion query failed");
+    ownedQueries.push_back(q);
+    liveMap[syntheticId] = qId;
+  }
+
   void createPatternTexture(std::uint64_t syntheticId, std::uint32_t rgba) {
     constexpr std::uint32_t kTexSize = 64u;
     D9CWireObjectIdentity texId{};
@@ -372,12 +401,12 @@ private:
     liveMap[syntheticId] = ibId;
   }
 
-  void createVs(std::uint64_t syntheticId, bool variant) {
+  void createVsVariant(std::uint64_t syntheticId, std::uint32_t variant) {
     std::vector<std::uint32_t> words = {
         0xFFFE0300u, d3dInst(31u, 2u), 0x80000000u,      d3dDst(1u, 0u), d3dInst(31u, 2u),
         0x80000000u, d3dDst(6u, 0u),   d3dInst(31u, 2u), 0x80000005u,    d3dDst(6u, 1u),
     };
-    if (variant) {
+    if (variant == 1u) {
       words.insert(words.end(), {
                                     d3dInst(81u, 5u),
                                     d3dDst(2u, 31u),
@@ -389,11 +418,37 @@ private:
                                     d3dDst(6u, 0u),
                                     d3dSrc(1u, 0u),
                                     d3dSrc(2u, 31u),
+                                    d3dInst(1u, 2u),
+                                    d3dDst(6u, 1u),
+                                    d3dSrc(1u, 0u),
+                                });
+    } else if (variant >= 2u) {
+      words.insert(words.end(), {
+                                    d3dInst(81u, 5u),
+                                    d3dDst(2u, 31u),
+                                    f32Bits(0.01f * static_cast<float>(variant)),
+                                    f32Bits(0.0f),
+                                    f32Bits(0.0f),
+                                    f32Bits(0.0f),
+                                    d3dInst(1u, 2u),
+                                    d3dDst(6u, 0u),
+                                    d3dSrc(1u, 0u),
+                                    d3dInst(2u, 3u),
+                                    d3dDst(6u, 1u),
+                                    d3dSrc(1u, 0u),
+                                    d3dSrc(2u, 31u),
                                 });
     } else {
-      words.insert(words.end(), {d3dInst(1u, 2u), d3dDst(6u, 0u), d3dSrc(1u, 0u)});
+      words.insert(words.end(), {
+                                    d3dInst(1u, 2u),
+                                    d3dDst(6u, 0u),
+                                    d3dSrc(1u, 0u),
+                                    d3dInst(1u, 2u),
+                                    d3dDst(6u, 1u),
+                                    d3dSrc(1u, 0u),
+                                });
     }
-    words.insert(words.end(), {d3dInst(1u, 2u), d3dDst(6u, 1u), d3dSrc(1u, 0u), 0x0000FFFFu});
+    words.push_back(0x0000FFFFu);
     D9CWireObjectIdentity id{};
     D9CShader* sh = dxmt9c_device_create_vertex_shader(device, words.data(), &id);
     require(sh != nullptr, "create vertex shader failed");
@@ -401,23 +456,24 @@ private:
     liveMap[syntheticId] = id;
   }
 
-  void createPs(std::uint64_t syntheticId, bool variant) {
+  void createPsVariant(std::uint64_t syntheticId, std::uint32_t variant) {
     std::vector<std::uint32_t> words = {
         0xFFFF0300u,      d3dInst(31u, 2u), 0x80000005u,     d3dDst(1u, 0u),
         d3dInst(31u, 2u), 0x90000000u,      d3dDst(10u, 0u),
     };
-    if (variant) {
+    if (variant >= 1u) {
+      const float bias = variant == 1u ? 0.0625f : 0.01f * static_cast<float>(variant);
       words.insert(words.end(), {
                                     d3dInst(81u, 5u),
                                     d3dDst(2u, 31u),
-                                    f32Bits(0.0625f),
+                                    f32Bits(bias),
                                     f32Bits(0.0f),
                                     f32Bits(0.0f),
                                     f32Bits(0.0f),
                                 });
     }
     words.insert(words.end(), {d3dInst(66u, 3u), d3dDst(0u, 0u), d3dSrc(1u, 0u), d3dSrc(10u, 0u)});
-    if (variant) {
+    if (variant >= 1u) {
       words.insert(words.end(), {d3dInst(2u, 3u), d3dDst(8u, 0u), d3dSrc(0u, 0u), d3dSrc(2u, 31u)});
     } else {
       words.insert(words.end(), {d3dInst(1u, 2u), d3dDst(8u, 0u), d3dSrc(0u, 0u)});
@@ -428,6 +484,50 @@ private:
     require(sh != nullptr, "create pixel shader failed");
     ownedShaders.push_back(sh);
     liveMap[syntheticId] = id;
+  }
+
+  void createPsFromWords(std::uint64_t syntheticId, const std::vector<std::uint32_t>& words) {
+    D9CWireObjectIdentity id{};
+    D9CShader* sh = dxmt9c_device_create_pixel_shader(device, words.data(), &id);
+    require(sh != nullptr, "create ps_3_0 subpass shader failed");
+    ownedShaders.push_back(sh);
+    liveMap[syntheticId] = id;
+  }
+
+  void createPsMrtGBuf(std::uint64_t syntheticId) {
+    createPsFromWords(
+        syntheticId,
+        {
+            0xFFFF0300u,    d3dInst(81u, 5u), d3dDst(2u, 0u),   f32Bits(0.5f),   f32Bits(0.25f),
+            f32Bits(0.75f), f32Bits(1.0f),    d3dInst(81u, 5u), d3dDst(2u, 1u),  f32Bits(0.5f),
+            f32Bits(1.0f),  f32Bits(0.5f),    f32Bits(1.0f),    d3dInst(1u, 2u), d3dDst(8u, 0u),
+            d3dSrc(2u, 0u), d3dInst(1u, 2u),  d3dDst(8u, 1u),   d3dSrc(2u, 1u),  0x0000FFFFu,
+        });
+  }
+
+  void createPsDualSampleMul(std::uint64_t syntheticId) {
+    createPsFromWords(
+        syntheticId,
+        {
+            0xFFFF0300u,      d3dInst(31u, 2u), 0x80000005u,      d3dDst(1u, 0u),  d3dInst(31u, 2u),
+            0x90000000u,      d3dDst(10u, 0u),  d3dInst(31u, 2u), 0x90000000u,     d3dDst(10u, 1u),
+            d3dInst(66u, 3u), d3dDst(0u, 0u),   d3dSrc(1u, 0u),   d3dSrc(10u, 0u), d3dInst(66u, 3u),
+            d3dDst(0u, 1u),   d3dSrc(1u, 0u),   d3dSrc(10u, 1u),  d3dInst(5u, 3u), d3dDst(0u, 0u),
+            d3dSrc(0u, 0u),   d3dSrc(0u, 1u),   d3dInst(1u, 2u),  d3dDst(8u, 0u),  d3dSrc(0u, 0u),
+            0x0000FFFFu,
+        });
+  }
+
+  void createPsSampleAddConst(std::uint64_t syntheticId) {
+    createPsFromWords(
+        syntheticId,
+        {
+            0xFFFF0300u,      d3dInst(81u, 5u), d3dDst(2u, 0u),   f32Bits(0.125f),  f32Bits(0.25f),
+            f32Bits(0.0625f), f32Bits(0.0f),    d3dInst(31u, 2u), 0x80000005u,      d3dDst(1u, 0u),
+            d3dInst(31u, 2u), 0x90000000u,      d3dDst(10u, 0u),  d3dInst(66u, 3u), d3dDst(0u, 0u),
+            d3dSrc(1u, 0u),   d3dSrc(10u, 0u),  d3dInst(2u, 3u),  d3dDst(0u, 0u),   d3dSrc(0u, 0u),
+            d3dSrc(2u, 0u),   d3dInst(1u, 2u),  d3dDst(8u, 0u),   d3dSrc(0u, 0u),   0x0000FFFFu,
+        });
   }
 
   void createVertexDecl(std::uint64_t syntheticId) {
