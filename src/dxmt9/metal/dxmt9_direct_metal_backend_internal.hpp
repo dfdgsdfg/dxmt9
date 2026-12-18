@@ -345,6 +345,7 @@ private:
                                                              bool vertex);
   SoaFlatL0Cache<CachedShaderUsage, 64u> shaderUsageCache_{};
   FlatOpenHashSet<std::uint64_t, U64MixHash> prefetchedShaderHandles_{};
+  std::array<std::uint64_t, 256u> prefetchedShaderL0_{};
   FlatOpenHashSet<pipeline::ShaderVariantKey, pipeline::ShaderVariantKeyHash> prefetchedPsoKeys_{};
   std::uint64_t activeCbEpoch_ = 1u;
   std::uint64_t lastConstBoundPassGen_ = 0;
@@ -471,8 +472,11 @@ private:
     const CachedShaderUsage* usage = nullptr;
     std::uint32_t usageGen = 0u;
   };
-  FlatOpenHashCache<std::uint64_t, ResolvedDirectShader, U64MixHash, 64u> resolvedVsCache_{};
-  FlatOpenHashCache<std::uint64_t, ResolvedDirectShader, U64MixHash, 64u> resolvedPsCache_{};
+  struct TexLodL0Entry {
+    std::uint64_t handle = 0u;
+    std::uint32_t lod = 0u;
+    std::uint32_t pad = 0u;
+  };
   const core::ShaderRef* cachedVsRef_ = nullptr;
   const core::ShaderRef* cachedPsRef_ = nullptr;
   const CachedShaderUsage* cachedVsUsage_ = nullptr;
@@ -570,6 +574,9 @@ private:
   FlatOpenHashCache<pipeline::DepthStencilKey, metal_base::MtlDepthStencilHandle,
                     pipeline::DepthStencilKeyHash, 16u>
       localDepthStencilCache_{};
+  FlatOpenHashCache<std::uint64_t, ResolvedDirectShader, U64MixHash, 16u> resolvedVsCache_{};
+  FlatOpenHashCache<std::uint64_t, ResolvedDirectShader, U64MixHash, 16u> resolvedPsCache_{};
+  std::array<TexLodL0Entry, 64u> texLodL0_{};
 
   DirectBindingShadow bindingShadow_{};
   bool lastDrawUsedStageIn_ = false;

@@ -148,6 +148,8 @@ struct DirectEncodeState {
   std::uint64_t samplerBlockVersion = 0u;
   std::uint64_t vsConstBlockVersion = 0u;
   std::uint64_t psConstBlockVersion = 0u;
+  std::uint64_t coldBlockVersionCursor_ = 0u;
+  std::uint64_t allocColdBlockVersion() noexcept;
   DirectDirtyMask stateDirty = kAllEncoderDirtyBits;
   DirectDirtyMask encoderDirty = kAllEncoderDirtyBits;
   std::uint16_t dirtyStreamMask = 0xffff;

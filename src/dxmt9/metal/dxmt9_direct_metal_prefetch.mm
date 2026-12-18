@@ -1126,6 +1126,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
   }
   if (prefetchedShaderHandles_.size() > 4096u) {
     prefetchedShaderHandles_.clear();
+    prefetchedShaderL0_.fill(0ull);
   }
   if (prefetchedPsoKeys_.size() > 4096u) {
     prefetchedPsoKeys_.clear();
@@ -1137,12 +1138,15 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
   auto hasUnseenShaderHandle = [&](std::span<const DirectWireHandleRef> handles) -> bool {
     for (const auto& h : handles) {
       if (h.kind == D9C_CHUNK_HANDLE_KIND_SHADER && h.handle) {
-        const u64 vsTag = h.handle.value << 1u;
+        const u64 hv = h.handle.value;
+        if (prefetchedShaderL0_[hv & 255u] == hv) continue;
+        const u64 vsTag = hv << 1u;
         const u64 psTag = vsTag | 1ull;
         if (!prefetchedShaderHandles_.contains(vsTag) &&
             !prefetchedShaderHandles_.contains(psTag)) {
           return true;
         }
+        prefetchedShaderL0_[hv & 255u] = hv;
       }
     }
     return false;
@@ -1265,6 +1269,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           const u64 tagged = (h.value << 1u) | (binding.stage == 0u ? 0ull : 1ull);
           if (newShadersResolved < kMaxNewShadersPerChunk &&
               prefetchedShaderHandles_.insert(tagged)) {
+            prefetchedShaderL0_[h.value & 255u] = h.value;
             ShaderRef ref;
             const bool isVs = (binding.stage == 0u);
             const bool ok =

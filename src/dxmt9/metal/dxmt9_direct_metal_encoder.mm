@@ -105,6 +105,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
     cachedIbType_ = core::IndexType::UInt16;
     cachedTexLodHandles_ = {};
     cachedTexLods_ = {};
+    texLodL0_ = {};
   }
   metal4ImpCache_.lastEnc = nullptr;
   metal4ImpCache_.lastTbl = nullptr;
