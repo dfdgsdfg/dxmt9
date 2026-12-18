@@ -215,6 +215,7 @@ struct ChunkLookaheadView {
   bool hasPresent = false;
   bool hasReadback = false;
   std::uint64_t chunkSeqId = 0u;
+  bool sectionsValidated = false;
 };
 
 }  // namespace dxmt9::direct_wire
