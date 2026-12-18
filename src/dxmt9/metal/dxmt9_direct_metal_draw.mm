@@ -971,18 +971,17 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           }
         }
       }
-      std::optional<shaders::VertexDescriptorSpec> stageInSpecOpt;
+      bool builtStageIn = false;
       if (s.vertexShader) {
-        stageInSpecOpt = shaders::buildProgrammableVertexDescriptorSpec(
+        builtStageIn = shaders::buildProgrammableVertexDescriptorSpecInto(
             cachedDeclSnapshot_, cachedVsUsage_->vertexInputs, streamFacts, indexed,
-            draw.baseVertex);
+            draw.baseVertex, cachedStageInSpec_);
       } else if (fixedFfpLayout && !baseVertexNeg) {
-        stageInSpecOpt = ffp::buildFfpVertexDescriptorSpec(
+        builtStageIn = ffp::buildFfpVertexDescriptorSpecInto(
             *fixedFfpLayout, stride, (streamFacts.nonNullMask & 1u) != 0u,
-            (streamFacts.validOffsetMask & 1u) != 0u);
+            (streamFacts.validOffsetMask & 1u) != 0u, cachedStageInSpec_);
       }
-      if (stageInSpecOpt) {
-        cachedStageInSpec_ = *stageInSpecOpt;
+      if (builtStageIn) {
         cachedStageInSpec_.enableDynamicStrides();
         useStageInLocal = true;
       }

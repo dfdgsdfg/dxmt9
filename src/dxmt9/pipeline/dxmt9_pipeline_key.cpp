@@ -628,10 +628,10 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
   bool lodBiasNonzero = false;
   if (input.samplerStates) {
-    for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
-      if ((input.psUsedSamplerMask & (1u << stage)) == 0u) {
-        continue;
-      }
+    u32 m = input.psUsedSamplerMask & 0xffffu;
+    while (m != 0u) {
+      const u32 stage = static_cast<u32>(std::countr_zero(m));
+      m &= m - 1u;
       const u32 rawBias = (*input.samplerStates)[stage][core::SAMP_MIPMAP_LOD_BIAS];
       if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {
         continue;
@@ -653,23 +653,71 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
     const u32 allBits = key.sampleCount >= 32u ? 0xffffffffu : ((1u << key.sampleCount) - 1u);
     key.multisampleMaskActive = key.sampleCount > 1u && ((msMask & allBits) != allBits);
   }
-  for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
-    if (input.psUsesTextureTypes && input.boundTexShapes &&
-        (input.psUsedSamplerMask & (1u << i)) != 0u) {
+  static_assert(static_cast<u32>(core::TextureType::TwoD) == 0u);
+  if (input.psUsesTextureTypes && input.boundTexShapes) {
+    u32 m = input.psUsedSamplerMask & ((1u << core::kMaxTextureStages) - 1u);
+    while (m != 0u) {
+      const u32 i = static_cast<u32>(std::countr_zero(m));
+      m &= m - 1u;
       const std::uint8_t shape = (*input.boundTexShapes)[i];
       key.textureTypes[i] =
           (shape & 1u) != 0u ? static_cast<u32>(static_cast<core::TextureType>((shape >> 1) & 0x7u))
                              : static_cast<u32>(core::TextureType::TwoD);
-    } else {
-      key.textureTypes[i] = static_cast<u32>(core::TextureType::TwoD);
     }
   }
-  auto blendAttachments = detail::makeBlendAttachmentKeysFromRaw(input.renderStates);
+  const bool blendEnabled = stateOr(core::RS_ALPHABLEND_ENABLE, 0u) != 0u;
+  u32 rgbBlendOperation = static_cast<u32>(core::BlendOp::Add);
+  u32 alphaBlendOperation = static_cast<u32>(core::BlendOp::Add);
+  u32 sourceRGBBlendFactor = static_cast<u32>(core::BlendFactor::One);
+  u32 destinationRGBBlendFactor = static_cast<u32>(core::BlendFactor::Zero);
+  u32 sourceAlphaBlendFactor = static_cast<u32>(core::BlendFactor::One);
+  u32 destinationAlphaBlendFactor = static_cast<u32>(core::BlendFactor::Zero);
+  if (blendEnabled) {
+    const bool separateAlphaBlend = stateOr(core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0u;
+    rgbBlendOperation = stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
+    alphaBlendOperation = separateAlphaBlend ? stateOr(core::RS_BLEND_OP_ALPHA, rgbBlendOperation)
+                                             : rgbBlendOperation;
+    sourceRGBBlendFactor = stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
+    destinationRGBBlendFactor =
+        stateOr(core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero));
+    auto fixLegacyBothSrcAlpha = [](u32& src, u32& dst) {
+      if (src == static_cast<u32>(core::BlendFactor::BothSrcAlpha)) {
+        src = static_cast<u32>(core::BlendFactor::SrcAlpha);
+        dst = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
+      } else if (src == static_cast<u32>(core::BlendFactor::BothInvSrcAlpha)) {
+        src = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
+        dst = static_cast<u32>(core::BlendFactor::SrcAlpha);
+      }
+    };
+    fixLegacyBothSrcAlpha(sourceRGBBlendFactor, destinationRGBBlendFactor);
+    sourceAlphaBlendFactor = sourceRGBBlendFactor;
+    destinationAlphaBlendFactor = destinationRGBBlendFactor;
+    if (separateAlphaBlend) {
+      sourceAlphaBlendFactor = stateOr(core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
+      destinationAlphaBlendFactor = stateOr(core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
+      fixLegacyBothSrcAlpha(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
+    }
+  }
+  constexpr std::array<u32, core::kMaxRenderTargets> kColorWriteSlots = {
+      core::RS_COLOR_WRITE_ENABLE,
+      core::RS_COLOR_WRITE_ENABLE1,
+      core::RS_COLOR_WRITE_ENABLE2,
+      core::RS_COLOR_WRITE_ENABLE3,
+  };
   for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
     const u32 fmt = i < input.colorFormats.size() ? input.colorFormats[i] : 0u;
     key.colorFormats[i] = fmt;
-    blendAttachments[i].pixelFormat = fmt;
-    key.blend[i] = detail::canonicalizeBlendAttachmentKey(blendAttachments[i]);
+    if (fmt == 0u) continue;
+    auto& blend = key.blend[i];
+    blend.blendingEnabled = blendEnabled;
+    blend.rgbBlendOperation = rgbBlendOperation;
+    blend.alphaBlendOperation = alphaBlendOperation;
+    blend.sourceRGBBlendFactor = sourceRGBBlendFactor;
+    blend.destinationRGBBlendFactor = destinationRGBBlendFactor;
+    blend.sourceAlphaBlendFactor = sourceAlphaBlendFactor;
+    blend.destinationAlphaBlendFactor = destinationAlphaBlendFactor;
+    blend.colorWriteMask = stateOr(kColorWriteSlots[i], 0xfu);
+    blend.pixelFormat = fmt;
   }
   key.depthFormat = input.depthFormat;
   key.stencilFormat = input.stencilFormat;
