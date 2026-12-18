@@ -1,0 +1,688 @@
+// Differential property test comparing all five production C++ ring families
+// step-by-step against the formally proven Lean 4 oracle (`dxmt9-ring-lean-oracle`).
+// Requirements: R-VERIF-10.3 through R-VERIF-10.8.
+
+#include "d3d9_shared_upload_ring.hpp"
+#include "d3d9_uma_const_ring.hpp"
+#include "dxmt9/device_c.h"
+#include "metal/dxmt9_bump_ring_policy.hpp"
+#include "resources/dxmt9_buffer_rename_ring.hpp"
+
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cinttypes>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <optional>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace dxmt9::d3d9;
+using namespace dxmt9::direct_wire;
+using namespace dxmt9::resources;
+
+[[noreturn]] void failMsg(const char* expr, int line, const std::string& detail) noexcept {
+  std::fprintf(stderr, "ring_lean_differential_prop_spec failed at line %d: %s (%s)\n", line, expr,
+               detail.c_str());
+  std::abort();
+}
+
+#define CHECK(expr)                                 \
+  do {                                              \
+    if (!(expr)) {                                  \
+      failMsg(#expr, __LINE__, "assertion failed"); \
+    }                                               \
+  } while (0)
+
+#define CHECK_EQ(lhs, rhs)                             \
+  do {                                                 \
+    const auto lhsVal_ = (lhs);                        \
+    const auto rhsVal_ = (rhs);                        \
+    if (!(lhsVal_ == rhsVal_)) {                       \
+      std::ostringstream oss_;                         \
+      oss_ << "lhs=" << lhsVal_ << " rhs=" << rhsVal_; \
+      failMsg(#lhs " == " #rhs, __LINE__, oss_.str()); \
+    }                                                  \
+  } while (0)
+
+class LeanOracleClient {
+public:
+  LeanOracleClient() = default;
+  ~LeanOracleClient() { close(); }
+
+  LeanOracleClient(const LeanOracleClient&) = delete;
+  LeanOracleClient& operator=(const LeanOracleClient&) = delete;
+
+  bool start(const std::string& path) {
+    if (::access(path.c_str(), X_OK) != 0) {
+      return false;
+    }
+    int toChild[2]{-1, -1};
+    int fromChild[2]{-1, -1};
+    if (::pipe(toChild) != 0) return false;
+    if (::pipe(fromChild) != 0) {
+      ::close(toChild[0]);
+      ::close(toChild[1]);
+      return false;
+    }
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+      ::close(toChild[0]);
+      ::close(toChild[1]);
+      ::close(fromChild[0]);
+      ::close(fromChild[1]);
+      return false;
+    }
+    if (pid == 0) {
+      ::dup2(toChild[0], STDIN_FILENO);
+      ::dup2(fromChild[1], STDOUT_FILENO);
+      ::close(toChild[0]);
+      ::close(toChild[1]);
+      ::close(fromChild[0]);
+      ::close(fromChild[1]);
+      std::vector<char> argv0(path.begin(), path.end());
+      argv0.push_back('\0');
+      char* argv[] = {argv0.data(), nullptr};
+      ::execv(path.c_str(), argv);
+      ::_exit(127);
+    }
+    ::close(toChild[0]);
+    ::close(fromChild[1]);
+    pid_ = pid;
+    writeFp_ = ::fdopen(toChild[1], "w");
+    readFp_ = ::fdopen(fromChild[0], "r");
+    if (!writeFp_ || !readFp_) {
+      if (!writeFp_) ::close(toChild[1]);
+      if (!readFp_) ::close(fromChild[0]);
+      close();
+      return false;
+    }
+    return query("ping") == "pong";
+  }
+
+  std::string query(const std::string& line) {
+    CHECK(writeFp_ != nullptr && readFp_ != nullptr);
+    const int wr = std::fprintf(writeFp_, "%s\n", line.c_str());
+    CHECK(wr >= 0);
+    CHECK(std::fflush(writeFp_) == 0);
+    std::string out;
+    char buf[1024];
+    while (std::fgets(buf, sizeof(buf), readFp_) != nullptr) {
+      out.append(buf);
+      if (!out.empty() && out.back() == '\n') {
+        out.pop_back();
+        break;
+      }
+    }
+    if (!out.empty() && out.back() == '\r') out.pop_back();
+    ++queryCount_;
+    return out;
+  }
+
+  void close() {
+    if (writeFp_) {
+      std::fprintf(writeFp_, "quit\n");
+      std::fflush(writeFp_);
+      std::fclose(writeFp_);
+      writeFp_ = nullptr;
+    }
+    if (readFp_) {
+      std::fclose(readFp_);
+      readFp_ = nullptr;
+    }
+    if (pid_ > 0) {
+      int status = 0;
+      (void)::waitpid(pid_, &status, 0);
+      pid_ = -1;
+    }
+  }
+
+  std::uint64_t queryCount() const noexcept { return queryCount_; }
+
+private:
+  pid_t pid_ = -1;
+  std::FILE* writeFp_ = nullptr;
+  std::FILE* readFp_ = nullptr;
+  std::uint64_t queryCount_ = 0u;
+};
+
+std::string bool01(bool b) {
+  return b ? "1" : "0";
+}
+
+// ---------------------------------------------------------------------------
+// 1. Shared Command Ring (R-VERIF-10.3)
+//    Exercises the real D9CSharedCommandRingHeader / D9CSharedCommandSlotMeta
+//    ABI layout and slot state transitions against Dxmt9Rings.CommandRing.
+// ---------------------------------------------------------------------------
+void testSharedCommandRingDifferential(LeanOracleClient& oracle) {
+  constexpr std::uint32_t kCmdSlotFree = 0u;
+  constexpr std::uint32_t kCmdSlotPublished = 1u;
+  constexpr std::uint32_t kCmdSlotIngested = 2u;
+  std::mt19937_64 rng(0xC0DE1003ULL);
+  const std::array<std::uint32_t, 4> slotCounts = {2u, 4u, 8u, D9C_SHARED_COMMAND_RING_SLOTS};
+
+  for (const std::uint32_t sc : slotCounts) {
+    D9CSharedCommandRingHeader hdr{};
+    hdr.slotCount = sc;
+    std::uint64_t ackFlushSeq = 0u;
+
+    const auto formatLocal = [&](const char* tag) {
+      std::ostringstream oss;
+      oss << tag << " " << hdr.producerSeq << " " << hdr.consumerSeq << " "
+          << hdr.completedProducerSeq << " " << hdr.requestedFlushProducerSeq << " " << ackFlushSeq
+          << " " << (hdr.failStop ? 1 : 0);
+      return oss.str();
+    };
+
+    CHECK_EQ(oracle.query("cmd_init " + std::to_string(sc)), formatLocal("ok"));
+
+    for (int step = 0; step < 180; ++step) {
+      const std::uint32_t op = static_cast<std::uint32_t>(rng() % 100u);
+      if (op < 35u) {
+        // PE publish
+        bool ok = false;
+        if (!hdr.failStop && hdr.slotCount >= 2u &&
+            (hdr.producerSeq - hdr.completedProducerSeq) < hdr.slotCount) {
+          const std::uint32_t idx = static_cast<std::uint32_t>(hdr.producerSeq % hdr.slotCount);
+          if (hdr.slots[idx].state == kCmdSlotFree) {
+            const std::uint64_t nextSeq = hdr.producerSeq + 1u;
+            hdr.slots[idx].seqToken = nextSeq;
+            hdr.slots[idx].state = kCmdSlotPublished;
+            hdr.producerSeq = nextSeq;
+            ok = true;
+          }
+        }
+        CHECK_EQ(oracle.query("cmd_pub"), formatLocal(ok ? "ok" : "err"));
+      } else if (op < 65u) {
+        // Unix adopt
+        bool ok = false;
+        if (!hdr.failStop && hdr.slotCount >= 2u && hdr.consumerSeq < hdr.producerSeq) {
+          const std::uint32_t idx = static_cast<std::uint32_t>(hdr.consumerSeq % hdr.slotCount);
+          const std::uint64_t expected = hdr.consumerSeq + 1u;
+          if (hdr.slots[idx].state == kCmdSlotPublished && hdr.slots[idx].seqToken == expected) {
+            hdr.slots[idx].state = kCmdSlotIngested;
+            hdr.consumerSeq = expected;
+            ok = true;
+          }
+        }
+        CHECK_EQ(oracle.query("cmd_adopt"), formatLocal(ok ? "ok" : "err"));
+      } else if (op < 88u) {
+        // Worker finish decode
+        bool ok = false;
+        if (hdr.slotCount >= 2u && hdr.completedProducerSeq < hdr.consumerSeq) {
+          const std::uint32_t idx =
+              static_cast<std::uint32_t>(hdr.completedProducerSeq % hdr.slotCount);
+          const std::uint64_t expected = hdr.completedProducerSeq + 1u;
+          if (hdr.slots[idx].state == kCmdSlotIngested && hdr.slots[idx].seqToken == expected) {
+            hdr.slots[idx].state = kCmdSlotFree;
+            hdr.slots[idx].seqToken = 0u;
+            hdr.completedProducerSeq = expected;
+            ok = true;
+          }
+        }
+        CHECK_EQ(oracle.query("cmd_finish"), formatLocal(ok ? "ok" : "err"));
+      } else if (op < 93u) {
+        // PE flush request
+        if (!hdr.failStop) {
+          hdr.requestedFlushProducerSeq = std::max(hdr.requestedFlushProducerSeq, hdr.producerSeq);
+        }
+        CHECK_EQ(oracle.query("cmd_flush"), formatLocal("ok"));
+      } else if (op < 98u) {
+        // Worker ack flush
+        if (hdr.consumerSeq >= hdr.requestedFlushProducerSeq) {
+          ackFlushSeq = std::max(ackFlushSeq, hdr.requestedFlushProducerSeq);
+        }
+        CHECK_EQ(oracle.query("cmd_ack"), formatLocal("ok"));
+      } else {
+        // Fail-stop (only in last 30 steps so we also exercise non-fail-stop deeply)
+        if (step >= 150) {
+          hdr.failStop = 1u;
+          CHECK_EQ(oracle.query("cmd_fail"), formatLocal("ok"));
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Shared Upload Ring (R-VERIF-10.4)
+//    Exercises SharedUploadRingAllocator & SharedUploadRingConsumerTracker.
+// ---------------------------------------------------------------------------
+void testSharedUploadRingDifferential(LeanOracleClient& oracle) {
+  std::mt19937_64 rng(0xC0DE1004ULL);
+
+  // Boundary invalid/valid capacities and sizes
+  const std::array<std::uint32_t, 6> caps = {0u, 32768u, 65536u, 98304u, 131072u, 262144u};
+  for (std::uint32_t cap : caps) {
+    const std::array<std::uint32_t, 5> sizes = {0u, 1u, 4096u, cap, cap + 1u};
+    for (std::uint32_t sz : sizes) {
+      SharedUploadRingAllocator alloc{};
+      alloc.capacity = cap;
+      alloc.writeCursor = (cap > 0u) ? (cap - 1024u) : 0u;
+      alloc.cachedConsumer = 0u;
+      const std::uint64_t cons = (alloc.writeCursor >= 2048u) ? (alloc.writeCursor - 2048u) : 0u;
+
+      const std::string cmd = "upl_alloc " + std::to_string(alloc.writeCursor) + " " +
+                              std::to_string(alloc.cachedConsumer) + " " +
+                              std::to_string(alloc.capacity) + " " + std::to_string(sz) + " " +
+                              std::to_string(cons);
+      const auto res = alloc.tryAllocate(sz, cons);
+      const std::string local =
+          bool01(res.ok) + " " + std::to_string(res.cursor) + " " + std::to_string(res.physOffset) +
+          " " + std::to_string(alloc.writeCursor) + " " + std::to_string(alloc.cachedConsumer);
+      CHECK_EQ(oracle.query(cmd), local);
+    }
+  }
+
+  // Stateful randomized allocator + consumer tracker differential stream
+  SharedUploadRingAllocator alloc{};
+  alloc.capacity = 65536u;
+  SharedUploadRingConsumerTracker tracker{};
+  D9CSharedUploadRingHeader hdr{};
+  std::uint64_t trkNoted = 0u;
+  std::uint64_t trkPending = 0u;
+  std::uint64_t trkDone = 0u;
+  std::uint64_t trkPub = 0u;
+  std::vector<std::uint64_t> deferredQueue;
+  std::vector<std::uint64_t> nonDeferredQueue;
+
+  for (int step = 0; step < 300; ++step) {
+    const std::uint32_t action = static_cast<std::uint32_t>(rng() % 100u);
+    if (action < 55u) {
+      const std::uint32_t sz = static_cast<std::uint32_t>(1u + (rng() % 24576u));
+      const std::uint64_t liveConsumer = hdr.consumerCursor;
+      const std::string cmd = "upl_alloc_cached " + std::to_string(alloc.writeCursor) + " " +
+                              std::to_string(alloc.cachedConsumer) + " " +
+                              std::to_string(alloc.capacity) + " " + std::to_string(sz) + " " +
+                              std::to_string(liveConsumer);
+      const auto res = alloc.tryAllocateCached(sz, [&]() noexcept { return liveConsumer; });
+      const std::string local =
+          bool01(res.ok) + " " + std::to_string(res.cursor) + " " + std::to_string(res.physOffset) +
+          " " + std::to_string(alloc.writeCursor) + " " + std::to_string(alloc.cachedConsumer);
+      CHECK_EQ(oracle.query(cmd), local);
+      if (res.ok) {
+        if ((rng() & 1u) != 0u) {
+          // Deferred upload
+          const std::string tcmd = "trk_note " + std::to_string(trkNoted) + " " +
+                                   std::to_string(trkPending) + " " + std::to_string(trkDone) +
+                                   " " + std::to_string(trkPub) + " " +
+                                   std::to_string(res.nextCursor);
+          tracker.noteDeferredUpload(res.nextCursor);
+          const std::string tres = oracle.query(tcmd);
+          std::istringstream iss(tres);
+          CHECK(static_cast<bool>(iss >> trkNoted >> trkPending >> trkDone >> trkPub));
+          CHECK_EQ(tracker.publishedCursor(), trkPub);
+          deferredQueue.push_back(res.nextCursor);
+        } else {
+          nonDeferredQueue.push_back(res.nextCursor);
+        }
+      }
+    } else if (action < 78u && !nonDeferredQueue.empty()) {
+      const std::size_t idx = static_cast<std::size_t>(rng() % nonDeferredQueue.size());
+      const std::uint64_t cur = nonDeferredQueue[idx];
+      nonDeferredQueue.erase(nonDeferredQueue.begin() + static_cast<std::ptrdiff_t>(idx));
+      const std::string tcmd = "trk_nondef " + std::to_string(trkNoted) + " " +
+                               std::to_string(trkPending) + " " + std::to_string(trkDone) + " " +
+                               std::to_string(trkPub) + " " + std::to_string(cur);
+      const std::uint64_t pub = tracker.completeNonDeferredUpload(cur, &hdr);
+      const std::string tres = oracle.query(tcmd);
+      std::istringstream iss(tres);
+      CHECK(static_cast<bool>(iss >> trkNoted >> trkPending >> trkDone >> trkPub));
+      CHECK_EQ(pub, trkPub);
+      CHECK_EQ(hdr.consumerCursor, trkPub);
+    } else if (!deferredQueue.empty()) {
+      const std::size_t idx = static_cast<std::size_t>(rng() % deferredQueue.size());
+      const std::uint64_t cur = deferredQueue[idx];
+      deferredQueue.erase(deferredQueue.begin() + static_cast<std::ptrdiff_t>(idx));
+      const std::string tcmd = "trk_def " + std::to_string(trkNoted) + " " +
+                               std::to_string(trkPending) + " " + std::to_string(trkDone) + " " +
+                               std::to_string(trkPub) + " " + std::to_string(cur);
+      const std::uint64_t pub = tracker.completeDeferredUpload(cur, &hdr);
+      const std::string tres = oracle.query(tcmd);
+      std::istringstream iss(tres);
+      CHECK(static_cast<bool>(iss >> trkNoted >> trkPending >> trkDone >> trkPub));
+      CHECK_EQ(pub, trkPub);
+      CHECK_EQ(hdr.consumerCursor, trkPub);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. UMA Constant & UP Ring (R-VERIF-10.5)
+//    Exercises UmaConstRingAllocator, umaUpLayout/fits/live, bank partitioning,
+//    and shouldPromoteStaticUmaBank.
+// ---------------------------------------------------------------------------
+void testUmaConstRingDifferential(LeanOracleClient& oracle) {
+  std::mt19937_64 rng(0xC0DE1005ULL);
+
+  // Exhaustive register-to-bank partition across all VS (0..255) and PS (0..223) registers
+  for (std::uint32_t reg = 0u; reg < 256u; ++reg) {
+    const std::uint32_t b = umaBankForReg(0u, reg);
+    const std::uint32_t sr = umaBankStartReg(0u, b);
+    const std::uint32_t rc = umaBankRegCount(0u, b);
+    const bool valid = umaBankValid(0u, b, rc);
+    const std::string local = std::to_string(b) + " " + std::to_string(sr) + " " +
+                              std::to_string(rc) + " " + bool01(valid);
+    CHECK_EQ(oracle.query("uma_bank 0 " + std::to_string(reg)), local);
+  }
+  for (std::uint32_t reg = 0u; reg < 224u; ++reg) {
+    const std::uint32_t b = umaBankForReg(1u, reg);
+    const std::uint32_t sr = umaBankStartReg(1u, b);
+    const std::uint32_t rc = umaBankRegCount(1u, b);
+    const bool valid = umaBankValid(1u, b, rc);
+    const std::string local = std::to_string(b) + " " + std::to_string(sr) + " " +
+                              std::to_string(rc) + " " + bool01(valid);
+    CHECK_EQ(oracle.query("uma_bank 1 " + std::to_string(reg)), local);
+  }
+
+  // Randomized allocator + UP layout + promotion differential tests
+  UmaConstRingAllocator alloc{};
+  alloc.capacity = 8192u;
+  std::uint64_t gpuCompleted = 0u;
+  for (int i = 0; i < 250; ++i) {
+    const std::uint32_t alignedBytes =
+        (i % 13 == 0) ? 128u : static_cast<std::uint32_t>(((rng() % 16u) + 1u) * 256u);
+    const std::string cmd = "uma_alloc " + std::to_string(alloc.writeCursor) + " " +
+                            std::to_string(alloc.capacity) + " " + std::to_string(alignedBytes) +
+                            " " + std::to_string(gpuCompleted);
+    const auto res = alloc.tryAllocate(alignedBytes, gpuCompleted);
+    const std::string local = bool01(res.ok) + " " + std::to_string(res.cursor) + " " +
+                              std::to_string(res.physOffset) + " " +
+                              std::to_string(alloc.writeCursor);
+    CHECK_EQ(oracle.query(cmd), local);
+
+    if ((rng() % 3u) == 0u && gpuCompleted < alloc.writeCursor) {
+      const std::uint64_t advance = static_cast<std::uint64_t>(((rng() % 8u) + 1u) * 256u);
+      gpuCompleted = std::min(alloc.writeCursor, gpuCompleted + advance);
+    }
+
+    // UP layout / fits / live
+    const std::uint64_t vb = (i % 17 == 0) ? 0u : (1u + (rng() % 4096u));
+    const std::uint64_t ib = (rng() % 2048u);
+    const std::uint64_t cursor = ((rng() % 64u) * ((i % 11 == 0) ? 128u : 256u));
+    const std::uint32_t cap = (i % 19 == 0) ? 3072u : 8192u;
+    const std::uint64_t comp = rng() % (cursor + 512u);
+    const std::uint64_t pub = cursor + (rng() % 8192u);
+    const auto layout = umaUpLayout(vb, ib);
+    const bool fits = layout.fits(cursor, cap);
+    const bool live = layout.live(cursor, cap, comp, pub);
+    const std::string upCmd = "uma_up " + std::to_string(vb) + " " + std::to_string(ib) + " " +
+                              std::to_string(cursor) + " " + std::to_string(cap) + " " +
+                              std::to_string(comp) + " " + std::to_string(pub);
+    const std::string upLocal = std::to_string(layout.indexOffset) + " " +
+                                std::to_string(layout.span) + " " + bool01(fits) + " " +
+                                bool01(live);
+    CHECK_EQ(oracle.query(upCmd), upLocal);
+
+    // Static bank promotion predicate
+    const std::uint64_t hw = rng() % 65536u;
+    const std::uint64_t bc = rng() % 65536u;
+    const std::uint32_t pCap = (i % 23 == 0) ? 0u : 8192u;
+    const bool prom = shouldPromoteStaticUmaBank(hw, bc, pCap);
+    CHECK_EQ(oracle.query("uma_promote " + std::to_string(hw) + " " + std::to_string(bc) + " " +
+                          std::to_string(pCap)),
+             bool01(prom));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Metal Backend Shared Bump Ring Policy (R-VERIF-10.6)
+//    Exercises alignUpPow2Checked, findFreeAlignedOffset,
+//    computeNextRingSegmentCapacity, shouldPoolCompletedRingSegment,
+//    isPooledSegmentExpired, and noteReusedBumpRingSpan.
+// ---------------------------------------------------------------------------
+void testBumpRingPolicyDifferential(LeanOracleClient& oracle) {
+  std::mt19937_64 rng(0xC0DE1006ULL);
+
+  // alignUpPow2Checked boundary cases (including near UINT64_MAX overflow)
+  const std::array<std::pair<std::size_t, std::size_t>, 8> alignCases = {{
+      {0u, 256u},
+      {1u, 256u},
+      {256u, 256u},
+      {257u, 0u},
+      {257u, 192u},
+      {std::numeric_limits<std::size_t>::max(), 1u},
+      {std::numeric_limits<std::size_t>::max(), 256u},
+      {std::numeric_limits<std::size_t>::max() - 255u, 256u},
+  }};
+  for (const auto& [val, al] : alignCases) {
+    const auto r = alignUpPow2Checked(val, al);
+    const std::string local = r ? ("some " + std::to_string(*r)) : "none";
+    CHECK_EQ(oracle.query("bump_align " + std::to_string(val) + " " + std::to_string(al)), local);
+  }
+
+  // findFreeAlignedOffset randomized island/wrap/tail tests
+  const std::array<std::size_t, 5> aligns = {0u, 16u, 64u, 192u, 256u};
+  for (int i = 0; i < 200; ++i) {
+    const std::size_t cap = (i % 17 == 0) ? 0u : static_cast<std::size_t>(4096u + (rng() % 65536u));
+    const std::size_t align = aligns[rng() % aligns.size()];
+    const std::size_t start = rng() % (cap + 1024u);
+    const std::size_t payload = (i % 19 == 0) ? 0u : static_cast<std::size_t>(1u + (rng() % 4096u));
+    const std::size_t tail = (i % 23 == 0 && payload > 0u)
+                                 ? (payload - 1u)
+                                 : (payload + static_cast<std::size_t>(rng() % 2048u));
+    const std::size_t n = static_cast<std::size_t>(rng() % 10u);
+    std::vector<BumpRingSpan> spans;
+    spans.reserve(n);
+    std::ostringstream cmd;
+    cmd << "bump_find " << start << " " << cap << " " << align << " " << payload << " " << tail
+        << " " << n;
+    for (std::size_t k = 0u; k < n; ++k) {
+      const std::size_t lo = rng() % (cap + 512u);
+      const std::size_t hi = (rng() % 5u == 0u) ? lo : (lo + (rng() % 8192u));
+      spans.push_back({lo, hi});
+      cmd << " " << lo << " " << hi;
+    }
+    const auto off = findFreeAlignedOffset(start, cap, align, payload, tail, spans);
+    const std::string local = off ? ("some " + std::to_string(*off)) : "none";
+    CHECK_EQ(oracle.query(cmd.str()), local);
+  }
+
+  // computeNextRingSegmentCapacity, shouldPoolCompletedRingSegment, isPooledSegmentExpired
+  for (int i = 0; i < 120; ++i) {
+    const std::size_t initCap = 65536u << (rng() % 6u);
+    const std::size_t maxCap = 65536u << (rng() % 10u);
+    const std::size_t curCap = (rng() % 4u == 0u) ? 0u : (65536u << (rng() % 10u));
+    const std::size_t tail = static_cast<std::size_t>(rng() % (40u * 1024u * 1024u));
+    const std::size_t nextCap = computeNextRingSegmentCapacity(curCap, initCap, maxCap, tail);
+    CHECK_EQ(oracle.query("bump_nextcap " + std::to_string(curCap) + " " + std::to_string(initCap) +
+                          " " + std::to_string(maxCap) + " " + std::to_string(tail)),
+             std::to_string(nextCap));
+
+    const std::size_t segCap = 65536u << (rng() % 10u);
+    const std::size_t actCap = 65536u << (rng() % 10u);
+    const std::size_t curPool = rng() % 4u;
+    const std::size_t maxPool = rng() % 4u;
+    const bool pool =
+        shouldPoolCompletedRingSegment(segCap, actCap, initCap, maxCap, curPool, maxPool);
+    CHECK_EQ(oracle.query("bump_pool " + std::to_string(segCap) + " " + std::to_string(actCap) +
+                          " " + std::to_string(initCap) + " " + std::to_string(maxCap) + " " +
+                          std::to_string(curPool) + " " + std::to_string(maxPool)),
+             bool01(pool));
+
+    const std::uint64_t comp = rng() % 1000u;
+    const std::uint64_t ret = rng() % 1000u;
+    const std::uint64_t ttl = rng() % 400u;
+    const bool exp = isPooledSegmentExpired(comp, ret, ttl);
+    CHECK_EQ(oracle.query("bump_expired " + std::to_string(comp) + " " + std::to_string(ret) + " " +
+                          std::to_string(ttl)),
+             bool01(exp));
+  }
+
+  // noteReusedBumpRingSpan stateful 8-bucket merge differential test
+  constexpr std::size_t kRingCap = 8u * 1024u * 1024u;
+  std::array<BumpRingSpan, kMaxReusedBumpRingSpans> reused{};
+  std::uint32_t reusedCount = 0u;
+  for (int i = 0; i < 160; ++i) {
+    if (i % 32 == 0) reusedCount = 0u;
+    const std::size_t off = rng() % (kRingCap + 4096u);
+    const std::size_t bytes = (i % 19 == 0) ? 0u : static_cast<std::size_t>(1u + (rng() % 131072u));
+    std::ostringstream cmd;
+    cmd << "bump_note " << kRingCap << " " << off << " " << bytes << " " << reusedCount;
+    for (std::uint32_t k = 0u; k < reusedCount; ++k) {
+      cmd << " " << reused[k].begin << " " << reused[k].end;
+    }
+    noteReusedBumpRingSpan<BumpRingSpan>(reused, reusedCount, kRingCap, off, bytes);
+    std::ostringstream local;
+    local << reusedCount;
+    for (std::uint32_t k = 0u; k < reusedCount; ++k) {
+      local << " " << reused[k].begin << " " << reused[k].end;
+    }
+    CHECK_EQ(oracle.query(cmd.str()), local.str());
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Dynamic Buffer Rename & Packed Direct Ring (R-VERIF-10.7)
+//    Exercises selectDiscardRenameSlot, canCoalesceStagedRange,
+//    requiresChunkSealBeforeStagedLock, computePackedDirectRingLayout,
+//    planDirectRing, computeRenameRingTrimCount, shouldUseManagedPartialGpuPatch.
+// ---------------------------------------------------------------------------
+void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
+  std::mt19937_64 rng(0xC0DE1007ULL);
+
+  for (int i = 0; i < 160; ++i) {
+    const std::size_t n = static_cast<std::size_t>(rng() % 12u);
+    std::vector<RenameSlotMeta> slots;
+    slots.reserve(n);
+    for (std::size_t k = 0u; k < n; ++k) {
+      slots.push_back({rng() % 500u, (rng() % 4u) == 0u});
+    }
+    const std::uint32_t activeIdx = static_cast<std::uint32_t>(rng() % (n + 2u));
+    const std::uint64_t completedSeq = rng() % 500u;
+
+    // selectDiscardRenameSlot
+    {
+      std::ostringstream cmd;
+      cmd << "ren_select " << activeIdx << " " << completedSeq << " " << n;
+      for (const auto& s : slots) {
+        cmd << " " << s.lastUsedSeqId << " " << (s.replayResident ? 1 : 0);
+      }
+      const auto ch = selectDiscardRenameSlot(slots, activeIdx, completedSeq);
+      const std::string local = std::to_string(static_cast<std::uint32_t>(ch.selection)) + " " +
+                                std::to_string(ch.slotIndex);
+      CHECK_EQ(oracle.query(cmd.str()), local);
+    }
+
+    // computeRenameRingTrimCount
+    {
+      const std::uint32_t directSlabs = (rng() % 5u == 0u) ? 4u : 0u;
+      const std::uint32_t minKeep = static_cast<std::uint32_t>(rng() % 6u);
+      const std::uint64_t ttl = rng() % 200u;
+      std::ostringstream cmd;
+      cmd << "ren_trim " << activeIdx << " " << directSlabs << " " << completedSeq << " " << minKeep
+          << " " << ttl << " " << n;
+      for (const auto& s : slots) {
+        cmd << " " << s.lastUsedSeqId << " " << (s.replayResident ? 1 : 0);
+      }
+      const std::uint32_t k =
+          computeRenameRingTrimCount(slots, activeIdx, directSlabs, completedSeq, minKeep, ttl);
+      CHECK_EQ(oracle.query(cmd.str()), std::to_string(k));
+    }
+
+    // canCoalesceStagedRange & requiresChunkSealBeforeStagedLock
+    {
+      const std::uint64_t pObj = rng() % 3u;
+      const std::uint32_t pGen = static_cast<std::uint32_t>(rng() % 3u);
+      const std::uint32_t pDst = static_cast<std::uint32_t>(rng() % 4096u);
+      const std::uint32_t pSrc = static_cast<std::uint32_t>(rng() % 4096u);
+      const std::uint32_t pSz = static_cast<std::uint32_t>(rng() % 1024u);
+      const std::uint32_t pFl = static_cast<std::uint32_t>(rng() % 4u);
+      const std::uint64_t nObj = (rng() % 2u == 0u) ? pObj : (rng() % 3u);
+      const std::uint32_t nGen = (rng() % 2u == 0u) ? pGen : static_cast<std::uint32_t>(rng() % 3u);
+      const std::uint32_t nDst =
+          (rng() % 2u == 0u) ? (pDst + pSz) : static_cast<std::uint32_t>(rng() % 4096u);
+      const std::uint32_t nSrc =
+          (rng() % 2u == 0u) ? (pSrc + pSz) : static_cast<std::uint32_t>(rng() % 4096u);
+      const std::uint32_t nFl = static_cast<std::uint32_t>(rng() % 4u);
+      const bool coal =
+          canCoalesceStagedRange(pObj, pGen, pDst, pSrc, pSz, pFl, nObj, nGen, nDst, nSrc, nFl);
+      std::ostringstream cmd;
+      cmd << "ren_coalesce " << pObj << " " << pGen << " " << pDst << " " << pSrc << " " << pSz
+          << " " << pFl << " " << nObj << " " << nGen << " " << nDst << " " << nSrc << " " << nFl;
+      CHECK_EQ(oracle.query(cmd.str()), bool01(coal));
+
+      const bool disc = (rng() & 1u) != 0u;
+      const bool ref = (rng() & 1u) != 0u;
+      CHECK_EQ(oracle.query("ren_seal " + bool01(disc) + " " + bool01(ref)),
+               bool01(requiresChunkSealBeforeStagedLock(disc, ref)));
+    }
+
+    // computePackedDirectRingLayout & planDirectRing & shouldUseManagedPartialGpuPatch
+    {
+      const std::uint64_t descSize = (i % 13 == 0) ? 0u : (rng() % 24576u);
+      const std::uint32_t reqSlabs = static_cast<std::uint32_t>(rng() % 20u);
+      const auto layout = computePackedDirectRingLayout(descSize, reqSlabs);
+      const std::string lLocal = bool01(layout.packed) + " " + std::to_string(layout.subStride) +
+                                 " " + std::to_string(layout.totalBackingBytes);
+      CHECK_EQ(
+          oracle.query("ren_packed " + std::to_string(descSize) + " " + std::to_string(reqSlabs)),
+          lLocal);
+
+      const std::uint64_t sz = (i % 11 == 0) ? 0u : (rng() % (5u * 1024u * 1024u));
+      const std::uint64_t avail = rng() % (16u * 1024u * 1024u);
+      const auto plan = planDirectRing(sz, avail);
+      const std::string pLocal = std::to_string(plan.slabs) + " " + std::to_string(plan.vaBytes) +
+                                 " " + bool01(plan.packed.packed) + " " +
+                                 std::to_string(plan.packed.subStride) + " " +
+                                 std::to_string(plan.packed.totalBackingBytes);
+      CHECK_EQ(oracle.query("ren_plan " + std::to_string(sz) + " " + std::to_string(avail)),
+               pLocal);
+
+      const std::uint64_t bufSz = rng() % (256u * 1024u);
+      const std::uint64_t lockSz = rng() % (64u * 1024u);
+      const bool busy = (rng() & 1u) != 0u;
+      const bool patch = shouldUseManagedPartialGpuPatch(bufSz, lockSz, busy);
+      CHECK_EQ(oracle.query("ren_patch " + std::to_string(bufSz) + " " + std::to_string(lockSz) +
+                            " " + bool01(busy)),
+               bool01(patch));
+    }
+  }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::string oraclePath;
+  if (argc >= 2 && argv[1] && argv[1][0] != '\0') {
+    oraclePath = argv[1];
+  } else if (const char* envPath = std::getenv("DXMT9_RING_LEAN_ORACLE");
+             envPath && envPath[0] != '\0') {
+    oraclePath = envPath;
+  } else {
+    oraclePath = "specs/verification/lean/.lake/build/bin/dxmt9-ring-lean-oracle";
+  }
+
+  LeanOracleClient oracle;
+  if (!oracle.start(oraclePath)) {
+    std::fprintf(stderr,
+                 "ring_lean_differential_prop_spec: Lean oracle not built at '%s'; skipping "
+                 "(run scripts/check/verify_lean_rings.sh first)\n",
+                 oraclePath.c_str());
+    return 77;
+  }
+
+  testSharedCommandRingDifferential(oracle);
+  testSharedUploadRingDifferential(oracle);
+  testUmaConstRingDifferential(oracle);
+  testBumpRingPolicyDifferential(oracle);
+  testBufferRenameRingDifferential(oracle);
+
+  oracle.close();
+  std::printf("ring_lean_differential_prop_spec: PASS (%" PRIu64
+              " differential oracle queries across all 5 ring families)\n",
+              oracle.queryCount());
+  return 0;
+}
