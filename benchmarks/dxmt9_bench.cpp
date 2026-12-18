@@ -142,6 +142,18 @@ struct LaneConfig {
 };
 
 struct Runner {
+  static constexpr std::uint32_t kUmaRingCap = 65536u;
+  static const std::vector<std::byte>& deterministicUmaRing() {
+    static const std::vector<std::byte> ring = [] {
+      std::vector<std::byte> buf(kUmaRingCap);
+      constexpr std::array<float, 4> kPattern{0.125f, 0.25f, 0.0625f, 1.0f};
+      for (std::size_t off = 0u; off + sizeof(kPattern) <= buf.size(); off += sizeof(kPattern)) {
+        std::memcpy(buf.data() + off, kPattern.data(), sizeof(kPattern));
+      }
+      return buf;
+    }();
+    return ring;
+  }
   bench::Seed seed;
   DirectWireSlabPool pool{1};
   ValidatedWireChunk chunk;
@@ -187,16 +199,22 @@ struct Runner {
       require(handle.objectId <= UINT32_MAX, "synthetic handle out of range");
       chunk.handles[i].handle = core::Handle{static_cast<std::uint32_t>(handle.objectId)};
     }
+    const auto& umaRing = deterministicUmaRing();
     state.bindToCurrentThread();
+    state.setUmaConstRing(umaRing.data(), kUmaRingCap);
+    serial.state.setUmaConstRing(umaRing.data(), kUmaRingCap);
     // Differential semantics are checked once per direct-wire option config,
     // entirely outside timing, starting from fresh state for each lane.
     for (std::size_t i = 0; i < laneCount; ++i) {
       encoders[i] = std::make_unique<DirectMetalEncoder>();
       encoders[i]->state().bindToCurrentThread();
+      encoders[i]->state().setUmaConstRing(umaRing.data(), kUmaRingCap);
       if (lanes[i].isSerial) continue;
       auto preSerial = std::make_unique<SerialReferenceOracle>();
+      preSerial->state.setUmaConstRing(umaRing.data(), kUmaRingCap);
       auto preEncoder = std::make_unique<DirectMetalEncoder>();
       preEncoder->state().bindToCurrentThread();
+      preEncoder->state().setUmaConstRing(umaRing.data(), kUmaRingCap);
       FakeMetalBackendOps fake;
       preSerial->run(chunk);
       counters[i] = preEncoder->encodeWireChunk(chunk, fake, lanes[i].options);
@@ -207,8 +225,10 @@ struct Runner {
     // Preserve serial precheck counters if only serial was selected.
     if (laneCount == 1 && lanes[0].isSerial) {
       auto preSerial = std::make_unique<SerialReferenceOracle>();
+      preSerial->state.setUmaConstRing(umaRing.data(), kUmaRingCap);
       auto preEncoder = std::make_unique<DirectMetalEncoder>();
       preEncoder->state().bindToCurrentThread();
+      preEncoder->state().setUmaConstRing(umaRing.data(), kUmaRingCap);
       FakeMetalBackendOps fake;
       preSerial->run(chunk);
       counters[0] = preEncoder->encodeWireChunk(chunk, fake, lanes[0].options);

@@ -177,6 +177,19 @@ public:
             "dxmt9c_factory_create_device2 DirectWire failed");
     upper()->queue().setPassLoweringModeForTest(mode);
     upper()->queue().resetPassLoweringStatsForTest();
+    upper()->queue().resetGpuExecutionStatsForTest();
+    if (device->sharedConstRing && device->sharedConstRing->data &&
+        device->sharedConstRing->capacity >= 65536u) {
+      constexpr std::array<float, 4> kUmaPattern{0.125f, 0.25f, 0.0625f, 1.0f};
+      auto* dst = device->sharedConstRing->data;
+      for (std::size_t off = 0u; off + sizeof(kUmaPattern) <= 65536u; off += sizeof(kUmaPattern)) {
+        std::memcpy(dst + off, kUmaPattern.data(), sizeof(kUmaPattern));
+      }
+      if (device->sharedConstRing->header) {
+        __atomic_store_n(&device->sharedConstRing->header->producerCursor, 65536ull,
+                         __ATOMIC_RELEASE);
+      }
+    }
     backbuffer = dxmt9c_device_get_render_target(device, 0u, nullptr);
     require(backbuffer != nullptr, "backbuffer missing");
 
@@ -657,6 +670,8 @@ struct SampleTimings {
   double submitNs = 0.0;
   double encodeNs = 0.0;
   double elapsedNs = 0.0;
+  double gpuNs = 0.0;
+  std::uint64_t gpuSamples = 0u;
 };
 
 std::size_t parseCount(const std::string& text, bool allowZero, std::size_t maxValue = 100000) {
@@ -827,6 +842,7 @@ int main(int argc, char** argv) {
         const std::uint64_t errBeforeRound = perf::readRenderPassAndGpuStats()[2];
         for (std::size_t i = 0u; i < iters; ++i) {
           @autoreleasepool {
+            const auto gpuBefore = fx.queue().gpuExecutionStatsForTest();
             const std::uint64_t t0 = mach_absolute_time();
             for (std::size_t b = 0u; b < batch; ++b) {
               require(dxmt9c_device_commit_chunk(fx.device, &chunks[li]) == 0,
@@ -838,10 +854,13 @@ int main(int argc, char** argv) {
             const std::uint64_t t2 = mach_absolute_time();
             require(d3d9::drainDirectQueue(fx.device), "GPU drain failed");
             const std::uint64_t t3 = mach_absolute_time();
+            const auto gpuAfter = fx.queue().gpuExecutionStatsForTest();
             samples[i] = {
                 static_cast<double>(t1 - t0) * ticksToNs,
                 static_cast<double>(t2 - t0) * ticksToNs,
                 static_cast<double>(t3 - t0) * ticksToNs,
+                static_cast<double>(gpuAfter.totalGpuNs - gpuBefore.totalGpuNs),
+                gpuAfter.samples - gpuBefore.samples,
             };
             require(samples[i].elapsedNs > 0.0, "nonpositive GPU elapsed_ns");
           }
@@ -870,7 +889,8 @@ int main(int argc, char** argv) {
               << ",\"seed\":" << quote(seed.path.string()) << ",\"round\":" << round
               << ",\"sample\":" << i << ",\"iterations\":" << batch << ",\"elapsed_ns\":" << ns
               << ",\"submit_ns\":" << samples[i].submitNs
-              << ",\"encode_ns\":" << samples[i].encodeNs
+              << ",\"encode_ns\":" << samples[i].encodeNs << ",\"gpu_ns\":" << samples[i].gpuNs
+              << ",\"gpu_samples\":" << samples[i].gpuSamples
               << ",\"record_count\":" << seed.record_count << ",\"draw_count\":" << seed.draw_count
               << ",\"draws_per_sec\":" << (totalDraws * 1e9 / ns)
               << ",\"ns_per_record\":" << (ns / totalRecords)
@@ -882,6 +902,7 @@ int main(int argc, char** argv) {
               << ",\"discarded_stencil_stores\":" << st.discardedStencilStores
               << ",\"fused_subpasses\":" << st.fusedSubpasses
               << ",\"elided_subpass_stores\":" << st.elidedSubpassStores
+              << ",\"subpass_blocked_uma_const_islands\":" << st.subpassBlockedUmaConstIslands
               << ",\"fullscreen_overwrite_dont_care_loads\":" << st.fullscreenOverwriteDontCareLoads
               << ",\"memoryless_surfaces_created\":" << st.memorylessSurfacesCreated
               << ",\"counter_scope\":\"separate-metal4-gpu-precheck\""

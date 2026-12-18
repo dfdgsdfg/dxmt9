@@ -36,6 +36,7 @@ GPU_COUNTER_KEYS = (
     "discarded_stencil_stores",
     "fused_subpasses",
     "elided_subpass_stores",
+    "subpass_blocked_uma_const_islands",
     "fullscreen_overwrite_dont_care_loads",
     "memoryless_surfaces_created",
     "gpu_errors",
@@ -170,14 +171,15 @@ def aggregate_baseline(
         first = group[0]
         prov_keys = ("seed_sha256", "campaign_id", "workload_class", "record_count", "draw_count", "iterations")
         first_prov = tuple(first[k] for k in prov_keys)
-        first_counters = {k: int(first[k]) for k in counter_keys}
+        first_counters = {k: int(first.get(k, 0)) for k in counter_keys}
         elapsed_list = []
         submit_list = []
         encode_list = []
+        gpu_list = []
         for row in group:
             if tuple(row[k] for k in prov_keys) != first_prov:
                 raise ValueError(f"{scenario}:{seed_id}: mismatched sample provenance")
-            if {k: int(row[k]) for k in counter_keys} != first_counters:
+            if {k: int(row.get(k, 0)) for k in counter_keys} != first_counters:
                 raise ValueError(f"{scenario}:{seed_id}: mismatched sample counters")
             elapsed = float(row["elapsed_ns"])
             if not math.isfinite(elapsed) or elapsed <= 0:
@@ -186,6 +188,8 @@ def aggregate_baseline(
             if "submit_ns" in row and "encode_ns" in row:
                 submit_list.append(float(row["submit_ns"]))
                 encode_list.append(float(row["encode_ns"]))
+            if "gpu_ns" in row:
+                gpu_list.append(float(row["gpu_ns"]))
 
         draw_count = int(first["draw_count"])
         iters = int(first["iterations"])
@@ -203,6 +207,11 @@ def aggregate_baseline(
         if submit_list:
             spread["submit_ms"] = statistics.median(submit_list) / (iters * 1e6)
             spread["encode_ms"] = statistics.median(encode_list) / (iters * 1e6)
+        if gpu_list:
+            spread["gpu_ms"] = statistics.median(gpu_list) / (iters * 1e6)
+            spread["gpu_pct"] = (
+                (spread["gpu_ms"] / stats["p50_ms"] * 100.0) if stats["p50_ms"] > 0 else 0.0
+            )
 
         metric_name = f"{scenario}:{seed_id}"
         results[metric_name] = {
@@ -313,8 +322,8 @@ def summarize_abba_rows(
             raise ValueError(f"{key}: mismatched batch/iterations across lanes")
         stats_a = compute_spread([float(r["elapsed_ns"]) for r in a_rows], draw_count, iters_a)
         stats_b = compute_spread([float(r["elapsed_ns"]) for r in b_rows], draw_count, iters_b)
-        cnt_a = {k: int(a_rows[0][k]) for k in counter_keys}
-        cnt_b = {k: int(b_rows[0][k]) for k in counter_keys}
+        cnt_a = {k: int(a_rows[0].get(k, 0)) for k in counter_keys}
+        cnt_b = {k: int(b_rows[0].get(k, 0)) for k in counter_keys}
 
         med_a = stats_a["median_ns_per_draw"]
         med_b = stats_b["median_ns_per_draw"]
@@ -361,6 +370,12 @@ def summarize_abba_rows(
             entry["b_submit_ms"] = statistics.median(float(r["submit_ns"]) for r in b_rows) / (iters_b * 1e6)
             entry["a_encode_ms"] = statistics.median(float(r["encode_ns"]) for r in a_rows) / (iters_a * 1e6)
             entry["b_encode_ms"] = statistics.median(float(r["encode_ns"]) for r in b_rows) / (iters_b * 1e6)
+        if "gpu_ns" in a_rows[0] and "gpu_ns" in b_rows[0]:
+            entry["a_gpu_ms"] = statistics.median(float(r["gpu_ns"]) for r in a_rows) / (iters_a * 1e6)
+            entry["b_gpu_ms"] = statistics.median(float(r["gpu_ns"]) for r in b_rows) / (iters_b * 1e6)
+            entry["gpu_ratio"] = (
+                entry["b_gpu_ms"] / entry["a_gpu_ms"] if entry["a_gpu_ms"] > 0 else math.inf
+            )
         summaries.append(entry)
     return summaries, regressed
 
@@ -379,17 +394,19 @@ def print_baseline_table(aggregate: dict) -> None:
     is_gpu = "submit_ms" in entries[0][1]["spread"]
     if is_gpu:
         print(
-            f"{'Metric':<38} {'submit_ms':>9} {'encode_ms':>9} {'total_ms':>9} "
-            f"{'draws/s':>10} {'IQR%':>7} {'passes':>7} {'disc_c':>7} {'disc_d':>7}"
+            f"{'Metric':<42} {'submit_ms':>9} {'encode_ms':>9} {'gpu_ms':>9} {'total_ms':>9} "
+            f"{'IQR%':>7} {'passes':>7} {'disc_c':>7} {'disc_d':>7} {'fused':>6} {'umaBlk':>6}"
         )
-        print("-" * 112)
+        print("-" * 129)
         for metric, entry in entries:
             c = entry["counters"]
             sp = entry["spread"]
+            gpu_ms = sp.get("gpu_ms", 0.0)
             print(
-                f"{metric:<38} {sp['submit_ms']:>9.3f} {sp['encode_ms']:>9.3f} {entry['p50_ms']:>9.3f} "
-                f"{entry['value']:>10.0f} {sp['iqr_pct']:>6.2f}% {c['opened_passes']:>7} "
-                f"{c['discarded_color_stores']:>7} {c['discarded_depth_stores']:>7}"
+                f"{metric:<42} {sp['submit_ms']:>9.3f} {sp['encode_ms']:>9.3f} {gpu_ms:>9.3f} "
+                f"{entry['p50_ms']:>9.3f} {sp['iqr_pct']:>6.2f}% {c['opened_passes']:>7} "
+                f"{c['discarded_color_stores']:>7} {c['discarded_depth_stores']:>7} "
+                f"{c['fused_subpasses']:>6} {c.get('subpass_blocked_uma_const_islands', 0):>6}"
             )
         return
 
@@ -427,9 +444,12 @@ def print_abba_table(summaries: list[dict], *, is_policy_abba: bool) -> None:
             f"{s['ratio']:>7.4f} {s['speedup']:>7.4f}x {s['status']:<16}"
         )
         if is_gpu and "a_submit_ms" in s:
+            gpu_part = ""
+            if "a_gpu_ms" in s:
+                gpu_part = f", gpu {s['a_gpu_ms']:.3f}->{s['b_gpu_ms']:.3f} ms ({s['gpu_ratio']:.3f}x)"
             print(
                 f"    stages: submit {s['a_submit_ms']:.3f}->{s['b_submit_ms']:.3f} ms, "
-                f"encode {s['a_encode_ms']:.3f}->{s['b_encode_ms']:.3f} ms"
+                f"encode {s['a_encode_ms']:.3f}->{s['b_encode_ms']:.3f} ms{gpu_part}"
             )
         if is_policy_abba:
             ca, cb = s["counters_a"], s["counters_b"]

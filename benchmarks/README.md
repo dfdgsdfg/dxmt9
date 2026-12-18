@@ -124,8 +124,8 @@ native CPU benchmark or its diagnostic oracle ratio.
 To reduce Mach timer quantization and cover broader DirectWire CPU hot paths
 without Wine or GPU overhead, `scripts/perf/generate_pbt_bench_corpus.py`
 searches bounded domain motifs (seed `20261218`, 64 cases/workload, tiled to
-512 draws/chunk) and commits 12 canonical V2 seeds under `benchmarks/seeds/pbt/`,
-combining 8 synthetic primitive workloads with 4 app-profile workloads derived
+512 draws/chunk) and commits 14 canonical V2 seeds under `benchmarks/seeds/pbt/`,
+combining 8 synthetic primitive workloads with 6 app-profile workloads derived
 from reviewed profiles in `agents/skills/workload-hunt/assets/`:
 
 | Seed | Draws | Primary stress target |
@@ -139,6 +139,8 @@ from reviewed profiles in `agents/skills/workload-hunt/assets/`:
 | `up_mixed_512` | 512 | Mixed `DrawPrimitive`, `DrawIndexedPrimitive`, `DrawPrimitiveUP` (list + fan), `DrawIndexedPrimitiveUP` |
 | `stream_indexed_512` | 512 | Indexed stream/IB churn interleaved with `tryRepeatIndexed`-eligible runs |
 | `cop_deferred_subpass` | 512 | CoP MRT deferred G-Buffer (`4, 6`) -> Lighting (`30`) -> ToneMap (`2`) subpass-fusion chains with explicit unbinds |
+| `cop_uma_deferred_subpass` | 512 | CoP MRT deferred chains with flat PS `SEC_UMA_CONST_BANK` bindings at 1280×720 (reproduces `PreflightUmaConstIslands` subpass-fusion blocker) |
+| `cop_tbdr_depth_store_churn` | 512 | High-pass-count (32 passes) 1280×720 MRT + dual D24S8 depth-stencil (`8, 28`) store/overwrite churn for TBDR DRAM bandwidth hunting |
 | `cop_r2_pass_query` | 512 | CoP offscreen/back pass switching, dual depth-stencil (`8, 28`), and `D3DQUERYTYPE_OCCLUSION` (`40, 42`) begin/end bracketing |
 | `sfiv_up_pso_churn` | 512 | SFIV-derived UP/Stream/StreamOffset mix across 64 distinct VS×PS PSO combinations (`8` VS × `8` PS) + VS/PS float constants |
 | `d3dmark_profile_mix` | 512 | Combined 3DMark05 (`Indexed*`) and 3DMark06 (`SwitchRT`/`SwitchDS`/`ColorDepth`) multi-RT/DS draw & pass-transition mix |
@@ -175,14 +177,16 @@ Objective-C++ runner (`meson compile -C build dxmt9-bench-gpu`) that maps
 synthetic V2 object IDs onto live `D9CDevice` / Metal 4 resources (preserving 4
 RT-to-texture owner-alias pairs, dual D24S8 depth-stencil attachments,
 occlusion queries `40, 42`, finite FVF/VDecl geometry, 64 VS×PS PSO variants,
-and `ps_3_0` MRT/subpass shaders), checks `PassLoweringStats` and bit-for-bit
-RT0 pixel parity outside timing, and measures `submit_ns`, `encode_ns`, and
+and `ps_3_0` MRT/subpass shaders), checks `PassLoweringStats` (including
+`subpass_blocked_uma_const_islands`) and bit-for-bit
+RT0 pixel parity outside timing, and measures `submit_ns`, `encode_ns`, pure
+Metal 4 GPU execution `gpu_ns` (`MTL4CommitFeedback` `GPUEndTime - GPUStartTime`), and
 end-to-end GPU completion `elapsed_ns`. Metal driver heap allocations are
 outside C++ `operator new` hooks, so GPU rows report
 `allocation_scope = "unmeasured-metal-driver"` and `gpu_errors == 0`.
 
 ```sh
-# 1) Verify all 12 PBT seeds on Metal 4 with MTL_DEBUG_LAYER=1 + RT0 pixel parity:
+# 1) Verify all 14 PBT seeds on Metal 4 with MTL_DEBUG_LAYER=1 + RT0 pixel parity:
 bash scripts/run_python.sh scripts/perf/generate_pbt_bench_corpus.py \
   --out benchmarks/seeds/pbt \
   --verify-bench build/benchmarks/dxmt9-bench \

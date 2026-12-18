@@ -67,6 +67,10 @@ SEC_PS_CONST_I = 22
 SEC_PS_CONST_B = 23
 SEC_UP_INDEX_DATA = 24
 SEC_UP_VERTEX_DATA = 25
+SEC_UMA_CONST_BANK = 26
+
+UMA_FLAT_BANK = 0xFFFF
+UMA_PS_FLAT_REGS = 224
 
 # Synthetic object IDs aligned with resolveOwningTextureId(h) = h / 2.
 HANDLE_DEFS = {
@@ -135,6 +139,15 @@ class SectionSpec:
 def sec_render_states(pairs: list[tuple[int, int]]) -> SectionSpec:
     payload = b"".join(struct.pack("<2I", st, val) for st, val in pairs)
     return SectionSpec(SEC_RENDER_STATE, 8, len(pairs), payload)
+
+
+def sec_uma_const_bank(entries: list[tuple[int, int, int, int]]) -> SectionSpec:
+    # (ring_cursor, stage, bank, reg_count) -> D9CCommandChunkWireUmaConstBank (<QHHHH)
+    payload = b"".join(
+        struct.pack("<QHHHH", cursor, stage, bank, reg_count, 0)
+        for cursor, stage, bank, reg_count in entries
+    )
+    return SectionSpec(SEC_UMA_CONST_BANK, 16, len(entries), payload)
 
 
 def sec_textures(entries: list[tuple[int, int | None]], *, explicit_unbind: bool = False) -> SectionSpec:
@@ -1005,6 +1018,273 @@ def search_cop_deferred_subpass(rng: random.Random, cases: int, draws: int) -> t
     return blob, recs, draws_out, meta
 
 
+def search_cop_uma_deferred_subpass(rng: random.Random, cases: int, draws: int) -> tuple[bytes, int, int, dict]:
+    # Mirror real CoP Day deferred MRT chains WITH flat PS UMA constant bank
+    # bindings (SEC_UMA_CONST_BANK) on G-Buffer/Lighting draws. Reproduces CoP
+    # Day's PreflightUmaConstIslands subpass-fusion blocker at 1280x720.
+    patterns, asset_sha = load_profile_patterns("cop-pass.json")
+    offscreen_groups = 32
+    if draws % offscreen_groups != 0 or (draws // offscreen_groups) < 4:
+        raise RuntimeError(f"cop_uma_deferred_subpass expects draws divisible into 32 groups >= 4, got {draws}")
+    draws_per_group = draws // offscreen_groups
+    gbuf_draws = draws_per_group - 2
+
+    best_score = -1.0
+    best_group_bias = 0
+    for _ in range(cases):
+        seq = sample_profile_ops(patterns, rng, draws)
+        score = sum(1.0 for op in seq if op in ("Offscreen", "Draw")) / float(len(seq))
+        if score > best_score:
+            best_score = score
+            best_group_bias = rng.randrange(0, 64)
+
+    cb = ChunkBuilder()
+    cb.add_sparse(
+        OP_APPLY_STATE,
+        [
+            sec_render_states([(7, 0), (22, 1), (52, 0), (137, 0), (194, 0)]),
+            sec_viewport(0, 0, 1280, 720),
+            sec_scissor(0, 0, 1280, 720),
+        ],
+    )
+    uma_binds = 0
+    for g in range(offscreen_groups):
+        cb.add_sparse(
+            OP_APPLY_STATE,
+            [
+                sec_render_targets([(0, 4), (1, 6), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(None, explicit_unbind=True),
+            ],
+        )
+        cb.add_clear(1, 0xFF000000)
+
+        for d in range(gbuf_draws):
+            tx = ((g * gbuf_draws + d + best_group_bias) % 4) * 320.0
+            ty = ((g + d) % 3) * 240.0
+            secs = [sec_up_quad_pos_color(tx - 0.5, ty - 0.5, tx + 319.5, ty + 239.5, 0xFF8040C0)]
+            if d == 0:
+                cursor = ((g * 3) % 12) * 4096
+                secs.extend(
+                    [
+                        sec_textures([(0, None), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                        sec_shaders([(0, None), (1, 92)], explicit_unbind=True),
+                        sec_vertex_input(0, 0x44, None),
+                        sec_uma_const_bank([(cursor, 1, UMA_FLAT_BANK, UMA_PS_FLAT_REGS)]),
+                    ]
+                )
+                uma_binds += 1
+            cb.add_sparse(OP_DRAW_PRIMITIVE_UP, secs, prim_type=4, prim_count=2, stride=20)
+
+        # Subpass 2: Lighting (samples G-Buffer aliases 5, 7 -> writes transient RT3 30) with UMA consts.
+        light_cursor = ((g * 3 + 1) % 12) * 4096
+        cb.add_sparse(
+            OP_DRAW_PRIMITIVE_UP,
+            [
+                sec_render_targets([(0, 30), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(None, explicit_unbind=True),
+                sec_textures([(0, 5), (1, 7), (2, None), (3, None)], explicit_unbind=True),
+                sec_shaders([(0, None), (1, 94)], explicit_unbind=True),
+                sec_vertex_input(0, 0x144, None),
+                sec_uma_const_bank([(light_cursor, 1, UMA_FLAT_BANK, UMA_PS_FLAT_REGS)]),
+                sec_up_fullscreen_quad_uv(1280, 720),
+            ],
+            prim_type=4,
+            prim_count=2,
+            stride=28,
+        )
+        uma_binds += 1
+
+        # Subpass 3: ToneMap (samples transient alias 31 -> writes final RT0 2).
+        cb.add_sparse(
+            OP_DRAW_PRIMITIVE_UP,
+            [
+                sec_render_targets([(0, 2), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(None, explicit_unbind=True),
+                sec_textures([(0, 31), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_shaders([(0, None), (1, 96)], explicit_unbind=True),
+                sec_vertex_input(0, 0x144, None),
+                sec_up_fullscreen_quad_uv(1280, 720),
+            ],
+            prim_type=4,
+            prim_count=2,
+            stride=28,
+        )
+
+    # Trailing clear proves intermediate RTs (4, 6, 30) are dead at chunk end.
+    cb.add_sparse(
+        OP_APPLY_STATE,
+        [
+            sec_render_targets([(0, 4), (1, 6), (2, 30), (3, None)], explicit_unbind=True),
+            sec_depth_stencil(None, explicit_unbind=True),
+        ],
+    )
+    cb.add_clear(1, 0xFF000000)
+    blob, recs, draws_out = cb.build()
+    meta = {
+        "asset": "cop-pass.json",
+        "asset_sha256": asset_sha,
+        "groups": offscreen_groups,
+        "draws_per_group": draws_per_group,
+        "uma_const_binds": uma_binds,
+        "dag_events": offscreen_groups * 4 + 1,
+        "score": best_score,
+    }
+    return blob, recs, draws_out, meta
+
+
+def search_cop_tbdr_depth_store_churn(rng: random.Random, cases: int, draws: int) -> tuple[bytes, int, int, dict]:
+    # Mirror CoP Day's ~24-pass / heavy D24S8 depth-stencil & MRT color store
+    # traffic at 1280x720 with large screen-space quads so GPU DRAM load/store
+    # cost is directly observable in dxmt9-bench-gpu gpu_ns.
+    patterns, asset_sha = load_profile_patterns("cop-pass.json")
+    cycles = 8
+    passes_per_cycle = 4
+    total_passes = cycles * passes_per_cycle
+    if draws % total_passes != 0 or (draws // total_passes) < 4:
+        raise RuntimeError(f"cop_tbdr_depth_store_churn expects draws divisible by {total_passes}, got {draws}")
+    draws_per_pass = draws // total_passes
+
+    best_score = -1.0
+    best_bias = 0
+    for _ in range(cases):
+        seq = sample_profile_ops(patterns, rng, draws)
+        score = sum(1.0 for op in seq if op in ("Offscreen", "Clear", "Draw")) / float(len(seq))
+        if score > best_score:
+            best_score = score
+            best_bias = rng.randrange(0, 32)
+
+    cb = ChunkBuilder()
+    cb.add_sparse(
+        OP_APPLY_STATE,
+        [
+            sec_render_states([(7, 1), (14, 1), (22, 1), (52, 0), (137, 0), (194, 0)]),
+            sec_viewport(0, 0, 1280, 720),
+            sec_scissor(0, 0, 1280, 720),
+        ],
+    )
+    clears_emitted = 0
+    for c in range(cycles):
+        # Pass 1: Z-prepass / shadow write into RT1 (4) + DS0 (8) with full clear.
+        cb.add_sparse(
+            OP_APPLY_STATE,
+            [
+                sec_render_targets([(0, 4), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(8, explicit_unbind=True),
+                sec_textures([(0, None), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_shaders([(0, None), (1, 92)], explicit_unbind=True),
+                sec_render_states([(7, 1), (14, 1)]),
+                sec_vertex_input(0, 0x44, None),
+            ],
+        )
+        cb.add_clear(7, 0xFF102030)
+        clears_emitted += 1
+        for d in range(draws_per_pass):
+            tx = ((c + d + best_bias) % 2) * 640.0
+            ty = ((c + d) % 2) * 360.0
+            cb.add_sparse(
+                OP_DRAW_PRIMITIVE_UP,
+                [sec_up_quad_pos_color(tx - 0.5, ty - 0.5, tx + 639.5, ty + 359.5, 0xFF406080)],
+                prim_type=4,
+                prim_count=2,
+                stride=20,
+            )
+
+        # Pass 2: MRT G-Buffer (4, 6) reusing DS0 (8) — forces DS0 reload then dead after pass.
+        cb.add_sparse(
+            OP_APPLY_STATE,
+            [
+                sec_render_targets([(0, 4), (1, 6), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(8, explicit_unbind=True),
+                sec_render_states([(7, 1), (14, 1)]),
+            ],
+        )
+        for d in range(draws_per_pass):
+            tx = ((c * 3 + d + best_bias) % 2) * 640.0
+            ty = ((d >> 1) % 2) * 360.0
+            cb.add_sparse(
+                OP_DRAW_PRIMITIVE_UP,
+                [sec_up_quad_pos_color(tx - 0.5, ty - 0.5, tx + 639.5, ty + 359.5, 0xFF7050A0)],
+                prim_type=4,
+                prim_count=2,
+                stride=20,
+            )
+
+        # Pass 3: Secondary depth/shadow pass on RT3 (30) + DS1 (28) with full clear.
+        cb.add_sparse(
+            OP_APPLY_STATE,
+            [
+                sec_render_targets([(0, 30), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(28, explicit_unbind=True),
+                sec_textures([(0, 5), (1, 7), (2, None), (3, None)], explicit_unbind=True),
+                sec_shaders([(0, None), (1, 94)], explicit_unbind=True),
+                sec_render_states([(7, 1), (14, 1)]),
+                sec_vertex_input(0, 0x144, None),
+            ],
+        )
+        cb.add_clear(7, 0xFF203040)
+        clears_emitted += 1
+        for d in range(draws_per_pass):
+            cb.add_sparse(
+                OP_DRAW_PRIMITIVE_UP,
+                [sec_up_fullscreen_quad_uv(1280, 720)],
+                prim_type=4,
+                prim_count=2,
+                stride=28,
+            )
+
+        # Pass 4: Composite to RT0 (2) sampling RT3 alias (31), no DS.
+        cb.add_sparse(
+            OP_APPLY_STATE,
+            [
+                sec_render_targets([(0, 2), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(None, explicit_unbind=True),
+                sec_textures([(0, 31), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_shaders([(0, None), (1, 96)], explicit_unbind=True),
+                sec_render_states([(7, 0), (14, 0)]),
+                sec_vertex_input(0, 0x144, None),
+            ],
+        )
+        for d in range(draws_per_pass):
+            cb.add_sparse(
+                OP_DRAW_PRIMITIVE_UP,
+                [sec_up_fullscreen_quad_uv(1280, 720)],
+                prim_type=4,
+                prim_count=2,
+                stride=28,
+            )
+
+    # Trailing full clears prove transient RTs (4, 6, 30) and both DS (8, 28) are dead at chunk end.
+    cb.add_sparse(
+        OP_APPLY_STATE,
+        [
+            sec_render_targets([(0, 4), (1, 6), (2, 30), (3, None)], explicit_unbind=True),
+            sec_depth_stencil(8, explicit_unbind=True),
+        ],
+    )
+    cb.add_clear(7, 0xFF000000)
+    cb.add_sparse(
+        OP_APPLY_STATE,
+        [
+            sec_render_targets([(0, 4), (1, None), (2, None), (3, None)], explicit_unbind=True),
+            sec_depth_stencil(28, explicit_unbind=True),
+        ],
+    )
+    cb.add_clear(6, 0xFF000000)
+    clears_emitted += 2
+
+    blob, recs, draws_out = cb.build()
+    meta = {
+        "asset": "cop-pass.json",
+        "asset_sha256": asset_sha,
+        "cycles": cycles,
+        "passes_per_cycle": passes_per_cycle,
+        "draws_per_pass": draws_per_pass,
+        "clears": clears_emitted,
+        "score": best_score,
+    }
+    return blob, recs, draws_out, meta
+
+
 def search_cop_r2_pass_query(rng: random.Random, cases: int, draws: int) -> tuple[bytes, int, int, dict]:
     patterns, asset_sha = load_profile_patterns("cop-pass.json")
     best_ops: list[str] = []
@@ -1261,6 +1541,8 @@ WORKLOADS = (
     ("cop_r2_pass_query", "cop_r2_pass_query", search_cop_r2_pass_query),
     ("sfiv_up_pso_churn", "sfiv_up_pso_churn", search_sfiv_up_pso_churn),
     ("d3dmark_profile_mix", "d3dmark_profile_mix", search_d3dmark_profile_mix),
+    ("cop_uma_deferred_subpass", "cop_uma_deferred", search_cop_uma_deferred_subpass),
+    ("cop_tbdr_depth_store_churn", "cop_depth_store", search_cop_tbdr_depth_store_churn),
 )
 
 
@@ -1344,6 +1626,8 @@ def verify_with_gpu_bench(gpu_bench_bin: Path, manifest_path: Path) -> None:
             raise RuntimeError(f"{lane}/{row['seed_id']}: nonzero gpu_errors={row['gpu_errors']}")
         if not row.get("pixel_parity_checked"):
             raise RuntimeError(f"{lane}/{row['seed_id']}: missing pixel_parity_checked")
+        if float(row.get("gpu_ns", 0.0)) <= 0.0 or int(row.get("gpu_samples", 0)) <= 0:
+            raise RuntimeError(f"{lane}/{row['seed_id']}: missing positive gpu_ns/gpu_samples: {row}")
         by_lane[lane][row["seed_id"]] = row
 
     for lane in ("conservative", "tbdr"):
@@ -1367,6 +1651,21 @@ def verify_with_gpu_bench(gpu_bench_bin: Path, manifest_path: Path) -> None:
         )
     if cop_cons["fused_subpasses"] != 0 or cop_cons["elided_subpass_stores"] != 0:
         raise RuntimeError(f"GPU cop_deferred_subpass under conservative expected 0 fused subpasses, got {cop_cons}")
+
+    cop_uma_tbdr = by_lane["tbdr"]["cop_uma_deferred_subpass"]
+    if cop_uma_tbdr.get("subpass_blocked_uma_const_islands", 0) <= 0 and cop_uma_tbdr["fused_subpasses"] <= 0:
+        raise RuntimeError(
+            f"GPU cop_uma_deferred_subpass under tbdr expected UMA-const blocker or fusion > 0, got {cop_uma_tbdr}"
+        )
+
+    depth_tbdr = by_lane["tbdr"]["cop_tbdr_depth_store_churn"]
+    depth_cons = by_lane["conservative"]["cop_tbdr_depth_store_churn"]
+    if depth_tbdr["discarded_depth_stores"] <= 0 or depth_tbdr["discarded_color_stores"] <= 0:
+        raise RuntimeError(f"GPU cop_tbdr_depth_store_churn under tbdr expected discarded stores > 0, got {depth_tbdr}")
+    if depth_cons["discarded_depth_stores"] != 0 or depth_cons["discarded_color_stores"] != 0:
+        raise RuntimeError(
+            f"GPU cop_tbdr_depth_store_churn under conservative expected 0 discarded stores, got {depth_cons}"
+        )
 
 
 def collect_source_assets() -> dict[str, str]:

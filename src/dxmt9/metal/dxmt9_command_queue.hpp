@@ -70,6 +70,8 @@ public:
     out.coalescedSplitPasses = passLoweringCoalescedSplits_.load(std::memory_order_relaxed);
     out.fusedSubpasses = passLoweringFusedSubpasses_.load(std::memory_order_relaxed);
     out.elidedSubpassStores = passLoweringElidedSubpassStores_.load(std::memory_order_relaxed);
+    out.subpassBlockedUmaConstIslands =
+        passLoweringSubpassBlockedUmaConst_.load(std::memory_order_relaxed);
     out.fullscreenOverwriteDontCareLoads =
         passLoweringFullscreenOverwriteLoads_.load(std::memory_order_relaxed);
     out.strippedColorAttachments =
@@ -92,6 +94,7 @@ public:
     passLoweringCoalescedSplits_.store(0u, std::memory_order_relaxed);
     passLoweringFusedSubpasses_.store(0u, std::memory_order_relaxed);
     passLoweringElidedSubpassStores_.store(0u, std::memory_order_relaxed);
+    passLoweringSubpassBlockedUmaConst_.store(0u, std::memory_order_relaxed);
     passLoweringFullscreenOverwriteLoads_.store(0u, std::memory_order_relaxed);
     passLoweringStrippedColorAttachments_.store(0u, std::memory_order_relaxed);
     passLoweringUnwrittenStencilElided_.store(0u, std::memory_order_relaxed);
@@ -130,6 +133,22 @@ public:
   void runDirectWireEncodeLoop();
   void completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
                                bool succeeded);
+  void recordDirectWireGpuExecutionNs(std::uint64_t ns) noexcept {
+    gpuExecutionTimeNs_.fetch_add(ns, std::memory_order_relaxed);
+    gpuExecutionTimeSamples_.fetch_add(1u, std::memory_order_relaxed);
+  }
+  struct GpuExecutionStats {
+    std::uint64_t totalGpuNs = 0u;
+    std::uint64_t samples = 0u;
+  };
+  GpuExecutionStats gpuExecutionStatsForTest() const noexcept {
+    return {gpuExecutionTimeNs_.load(std::memory_order_relaxed),
+            gpuExecutionTimeSamples_.load(std::memory_order_relaxed)};
+  }
+  void resetGpuExecutionStatsForTest() noexcept {
+    gpuExecutionTimeNs_.store(0u, std::memory_order_relaxed);
+    gpuExecutionTimeSamples_.store(0u, std::memory_order_relaxed);
+  }
 
   metal_base::MtlDeviceRef device() const noexcept { return device_; }
   resources::Pool& pool() noexcept { return pool_; }
@@ -283,7 +302,10 @@ private:
   std::atomic<std::uint64_t> passLoweringCoalescedSplits_{0u};
   std::atomic<std::uint64_t> passLoweringFusedSubpasses_{0u};
   std::atomic<std::uint64_t> passLoweringElidedSubpassStores_{0u};
+  std::atomic<std::uint64_t> passLoweringSubpassBlockedUmaConst_{0u};
   std::atomic<std::uint64_t> passLoweringFullscreenOverwriteLoads_{0u};
+  std::atomic<std::uint64_t> gpuExecutionTimeNs_{0u};
+  std::atomic<std::uint64_t> gpuExecutionTimeSamples_{0u};
   std::atomic<std::uint64_t> passLoweringStrippedColorAttachments_{0u};
   std::atomic<std::uint64_t> passLoweringUnwrittenStencilElided_{0u};
   std::atomic<std::uint64_t> passLoweringDeadDrawsSkipped_{0u};

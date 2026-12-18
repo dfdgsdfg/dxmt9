@@ -131,3 +131,25 @@ workload_class = "d3dmark_profile_mix"
 record_count = "526"
 draw_count = "512"
 perf_corpus = true
+
+[[seed]]
+seed_id = "cop_uma_deferred_subpass"
+file = "cop_uma_deferred_subpass.bin"
+sha256 = "7c9aab1360aa507ecbb78789afc41b8faa560d815be6d52025a837f2deefb5f8"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "cop_uma_deferred"
+record_count = "579"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "cop_tbdr_depth_store_churn"
+file = "cop_tbdr_depth_store_churn.bin"
+sha256 = "393b516698240ad1ff8d775eccff519b07e11f3bf555d5ef08aed763a15aac47"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "cop_depth_store"
+record_count = "565"
+draw_count = "512"
+perf_corpus = true
