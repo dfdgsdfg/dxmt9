@@ -1804,6 +1804,54 @@ SceneOutput runScene22DeadClearCulling(PassLoweringMode mode, bool sampleInterme
   return {f.readback(f.backbuffer), f.stats()};
 }
 
+// Scene 23: Regression test for fused TBDR consumer subpass with multiple draws
+// where Draw 2 has texDirtyMask == 0 while activeSubpassFusedSamplerMask_ != 0
+// (guarding lookedUpTextures[i]) and verifying openRts/drawPredicatesDirty after
+// advanceFusedSubpass.
+SceneOutput runScene23FusedSubpassMultiDrawNonDirtyTex(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  const auto inter = f.createRtTexture();
+  D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.0625f, 0.1875f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  // Pass 0 (Producer): clear inter RT dark blue, draw warm left half.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff203040u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xff503010u);
+
+  // Pass 1 (Consumer): bind inter.tex on s0, issue Draw 1a (opaque) and then Draw 1b
+  // (additive blend, NO texture section -> texDirtyMask == 0 while fused tile sampler
+  // mask bit 0 is active).
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, psPost, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuadUv(w, 0.5f, 0xffffffffu);
+
+  // Draw 1b: update only blend + scissor state (texDirtyMask == 0) and draw again.
+  w.record(
+      D9C_COMMAND_RECORD_APPLY_STATE,
+      makeStatePayload({}, {arraySection(1u, std::array<D9CCommandChunkWireRenderState, 4>{{
+                                                 {core::RS_ALPHABLEND_ENABLE, 1u},
+                                                 {core::RS_SRC_BLEND, 2u},   // ONE
+                                                 {core::RS_DEST_BLEND, 2u},  // ONE
+                                                 {core::RS_SCISSOR_TEST_ENABLE, 1u},
+                                             }}),
+                            section(10u, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+  emitDrawQuadUv(w, 0.5f, 0xffffffffu);
+
+  // Trailing clear on inter proves inter is dead after Pass 1 -> Store-Eliding Fusion.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
 int main() {
   setenv("DXMT9_METAL_OCCLUSION", "1", 1);
   verifyResolver();
@@ -2079,7 +2127,24 @@ int main() {
     checkExactParity("scene22b-rule-i-live-sampled-clear-preserved", consNeg, tbdrNeg);
     check(tbdrNeg.stats.deadClearPassesCulled == 0u, "TBDR preserved live sampled clear-only pass");
   }
+  {
+    const auto cons = runScene23FusedSubpassMultiDrawNonDirtyTex(PassLoweringMode::Conservative);
+    const auto tbdr = runScene23FusedSubpassMultiDrawNonDirtyTex(PassLoweringMode::Tbdr);
+    checkExactParity("scene23-fused-subpass-multidraw-nondirty-tex", cons, tbdr);
+    check(tbdr.stats.fusedSubpasses == 1u,
+          "TBDR fused 2-draw consumer subpass into 1 Metal 4 pass");
+    check(tbdr.stats.elidedSubpassStores == 1u,
+          "TBDR elided transient intermediate RT store on 2-draw consumer subpass");
+    check(tbdr.stats.openedPasses < cons.stats.openedPasses,
+          "TBDR opened strictly fewer passes on 2-draw consumer subpass");
+    const std::size_t leftOff = (4 * kSize + 4) * 4;
+    const std::size_t rightOff = (4 * kSize + (kSize - 4)) * 4;
+    check(cons.pixels[rightOff + 0] > cons.pixels[leftOff + 0] ||
+              cons.pixels[rightOff + 1] > cons.pixels[leftOff + 1] ||
+              cons.pixels[rightOff + 2] != cons.pixels[leftOff + 2],
+          "scene23 second additive draw in consumer subpass produced distinct right-half pixels");
+  }
 
-  std::printf("PASS: pass_lowering_differential_oracle_spec (22 Metal 4 GPU scenes + resolver)\n");
+  std::printf("PASS: pass_lowering_differential_oracle_spec (23 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

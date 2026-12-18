@@ -15,6 +15,15 @@ TITLES = {
 }
 _PRESENT_SIZE = re.compile(r"\b(present_src|present_dst|present_source_size)=(\d+x\d+)\b")
 _LUA_TYPES = re.compile(r"\[stkcop\] profiler hook skipped, jit=(\w+), debug=(\w+)")
+_COP_COMPILED_SHADER = re.compile(r"^compiling shader (\S+)$")
+COP_REQUIRED_SHADERS = (
+    "lod",
+    "water_soft",
+    "waterd_soft",
+    "combine_volumetric",
+    "accum_volumetric_sun",
+    "distort",
+)
 
 
 def benchmark_conditions(
@@ -72,6 +81,26 @@ def benchmark_conditions(
         conditions["lua_hooks"] = [{"jit": jit, "debug": debug} for jit, debug in lua]
         if not lua or any(jit != "nil" for jit, _ in lua):
             errors.append("CoP did not consistently report jit=nil")
+        xray_log = log.parent / "xray_engine.log"
+        if xray_log.is_file():
+            compiled_shaders: set[str] = set()
+            with xray_log.open(errors="replace") as stream:
+                for line in stream:
+                    match = _COP_COMPILED_SHADER.match(line.strip())
+                    if match:
+                        compiled_shaders.add(match.group(1))
+            missing_shaders = [s for s in COP_REQUIRED_SHADERS if s not in compiled_shaders]
+            conditions["compiled_shader_count"] = len(compiled_shaders)
+            conditions["missing_required_shaders"] = missing_shaders
+            if missing_shaders:
+                errors.append(
+                    "CoP missing required shaders in xray_engine.log: "
+                    + ", ".join(missing_shaders)
+                )
+        else:
+            conditions["compiled_shader_count"] = 0
+            conditions["missing_required_shaders"] = list(COP_REQUIRED_SHADERS)
+            errors.append("CoP missing xray_engine.log for required shader verification")
     if autorun:
         conditions.update(resolution_checked=resolution_checked, started=started)
         if not resolution_checked or not started:
