@@ -873,7 +873,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   // Evaluate stream frequencies, stride, and stage_in MTLVertexDescriptor eligibility
   // prior to PSO lookup so stage_in <-> pulling transitions update Pipeline cleanly.
-  if (!cachedStreamFreqValid_ || has(dirty, DirectDirtyMask::Streams)) {
+  if (!cachedStreamFreqValid_ || has(s.stateDirty, DirectDirtyMask::Streams)) {
     u32 maxInst = 1u;
     for (unsigned i = 0; i < kMaxStreams; ++i) {
       const u32 freq = s.streams[i].frequency;
@@ -888,11 +888,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const bool baseVertexNeg = indexed && draw.baseVertex < 0;
   std::array<BufferView, kMaxStreams> preResolvedStreams{};
   u32 preResolvedStreamMask = 0u;
+  const bool upOnlyStream0 = up && cachedStageInUp_ && (cachedConsumedStreams_ & ~1u) == 0u;
+  const bool streamsAffectStageIn = upOnlyStream0 ? has(s.stateDirty, DirectDirtyMask::Streams)
+                                                  : has(dirty, DirectDirtyMask::Streams);
   const bool stageInDirty =
-      !cachedStageInValid_ || has(dirty, DirectDirtyMask::Streams) ||
-      s.vertexDeclaration != cachedStageInDecl_ || s.vertexShader != cachedStageInVs_ ||
-      s.fvf != cachedStageInFvf_ || up != cachedStageInUp_ || indexed != cachedStageInIndexed_ ||
-      baseVertexNeg != cachedStageInBaseVertexNeg_ || (up && stride != cachedStageInStride_);
+      !cachedStageInValid_ || streamsAffectStageIn || s.vertexDeclaration != cachedStageInDecl_ ||
+      s.vertexShader != cachedStageInVs_ || s.fvf != cachedStageInFvf_ || up != cachedStageInUp_ ||
+      indexed != cachedStageInIndexed_ || baseVertexNeg != cachedStageInBaseVertexNeg_ ||
+      (up && stride != cachedStageInStride_);
   if (stageInDirty) {
     std::optional<ffp::FixedFunctionVertexLayout> fixedFfpLayout;
     if (!s.vertexShader || (!up && !stride)) {
@@ -961,6 +964,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     cachedStageInUse_ = useStageInLocal;
     cachedStageInSpec_ = stageInSpec;
     cachedStageInHash_ = useStageInLocal ? stageInSpec.hash() : 0ull;
+    cachedStageInFfpLayoutHash_ =
+        s.vertexShader ? 0ull
+                       : (fixedFfpLayout ? fixedFfpLayout->hash
+                                         : ffp::hashVertexDeclaration(cachedDeclSnapshot_));
     cachedStageInUp_ = up;
     cachedStageInIndexed_ = indexed;
     cachedStageInBaseVertexNeg_ = baseVertexNeg;
@@ -1174,13 +1181,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           cachedLastDeclLayoutValid_ = true;
         }
       } else {
-        VertexDeclSnapshot tmpDecl = cachedDeclSnapshot_;
-        for (unsigned i = 0; i < kMaxStreams; ++i) {
-          tmpDecl.streams[i].offset = s.streams[i].offset;
-          tmpDecl.streams[i].stride = (up && i == 0) ? draw.stride : s.streams[i].stride;
-        }
-        const auto layout = ffp::decodeFixedFunctionVertexLayout(tmpDecl);
-        declHash = layout ? layout->hash : ffp::hashVertexDeclaration(tmpDecl);
+        declHash = cachedStageInFfpLayoutHash_;
       }
       pipeline::DirectShaderVariantKeyInput keyInput{};
       keyInput.renderStates = s.renderStates;

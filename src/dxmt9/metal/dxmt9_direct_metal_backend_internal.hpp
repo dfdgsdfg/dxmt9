@@ -463,6 +463,7 @@ private:
   core::Handle cachedStageInVs_{};
   std::uint32_t cachedStageInFvf_ = 0u;
   std::uint64_t cachedStageInHash_ = 0u;
+  std::uint64_t cachedStageInFfpLayoutHash_ = 0u;
   shaders::VertexDescriptorSpec cachedStageInSpec_{};
   std::array<std::uint32_t, core::kMaxStreams> cachedStreamFrequencies_{};
   std::uint32_t cachedInstances_ = 1u;

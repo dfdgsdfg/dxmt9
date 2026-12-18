@@ -14,6 +14,7 @@
 #include "provider/device_c_direct_queue.hpp"
 
 #include <mach/mach_time.h>
+#include <pthread.h>
 
 #include <algorithm>
 #include <array>
@@ -676,6 +677,7 @@ PassLoweringMode parseLowering(const std::string& text) {
 
 int main(int argc, char** argv) {
   try {
+    (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     std::string manifest = DXMT9_BENCH_SOURCE_ROOT "/benchmarks/seeds/pbt/MANIFEST.toml";
     std::string selection, passLowering = "tbdr", compare = "none", output;
     std::size_t batch = 1u, warmup = 5u, iters = 15u, rounds = 4u;
