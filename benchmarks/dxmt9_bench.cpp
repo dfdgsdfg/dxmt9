@@ -133,6 +133,14 @@ public:
   bool drainCommittedPrefixFence() override { return true; }
 };
 
+struct LaneConfig {
+  std::string name;
+  std::string policyName;
+  std::string passLoweringName;
+  DirectEncodeChunkOptions options{};
+  bool isSerial = false;
+};
+
 struct Runner {
   bench::Seed seed;
   DirectWireSlabPool pool{1};
@@ -140,14 +148,22 @@ struct Runner {
   CommandChunkEnvelope envelope{};
   CommandChunkValidationScratch scratch;
   ImportedChunkView view;
-  DirectMetalEncoder encoder;
+  std::array<std::unique_ptr<DirectMetalEncoder>, 2> encoders;
   DirectEncodeState state;
   BenchNullBackendOps sink;
   SerialReferenceOracle serial;
-  DirectEncodeChunkResult counters;
+  std::array<DirectEncodeChunkResult, 2> counters{};
   std::array<std::size_t, 2> warmAllocs{};
+  std::array<LaneConfig, 2> lanes{};
+  std::size_t laneCount = 0;
 
-  explicit Runner(bench::Seed input) : seed(std::move(input)) {
+  explicit Runner(bench::Seed input, std::span<const LaneConfig> configuredLanes)
+      : seed(std::move(input)) {
+    require(!configuredLanes.empty() && configuredLanes.size() <= lanes.size(),
+            "invalid lane count");
+    laneCount = configuredLanes.size();
+    for (std::size_t i = 0; i < laneCount; ++i)
+      lanes[i] = configuredLanes[i];
     const auto h = wireLoad<D9CCommandChunkWireHeader>(seed.bytes.data());
     envelope.recordCount = h.recordCount;
     envelope.handleCount = h.handleCount;
@@ -171,18 +187,37 @@ struct Runner {
       require(handle.objectId <= UINT32_MAX, "synthetic handle out of range");
       chunk.handles[i].handle = core::Handle{static_cast<std::uint32_t>(handle.objectId)};
     }
-    encoder.state().bindToCurrentThread();
     state.bindToCurrentThread();
-    // Differential semantics are checked once, entirely outside timing.
-    FakeMetalBackendOps fake;
-    serial.run(chunk);
-    counters = encoder.encodeWireChunk(chunk, fake, {});
-    require(counters.succeeded && fake.bindingsMatch &&
-                fake.semantic.observations == serial.semantic.observations,
-            "differential precheck failed");
-    serial.semantic.observations.clear();
+    // Differential semantics are checked once per direct-wire option config,
+    // entirely outside timing, starting from fresh state for each lane.
+    for (std::size_t i = 0; i < laneCount; ++i) {
+      encoders[i] = std::make_unique<DirectMetalEncoder>();
+      encoders[i]->state().bindToCurrentThread();
+      if (lanes[i].isSerial) continue;
+      auto preSerial = std::make_unique<SerialReferenceOracle>();
+      auto preEncoder = std::make_unique<DirectMetalEncoder>();
+      preEncoder->state().bindToCurrentThread();
+      FakeMetalBackendOps fake;
+      preSerial->run(chunk);
+      counters[i] = preEncoder->encodeWireChunk(chunk, fake, lanes[i].options);
+      require(counters[i].succeeded && fake.bindingsMatch &&
+                  fake.semantic.observations == preSerial->semantic.observations,
+              "differential precheck failed");
+    }
+    // Preserve serial precheck counters if only serial was selected.
+    if (laneCount == 1 && lanes[0].isSerial) {
+      auto preSerial = std::make_unique<SerialReferenceOracle>();
+      auto preEncoder = std::make_unique<DirectMetalEncoder>();
+      preEncoder->state().bindToCurrentThread();
+      FakeMetalBackendOps fake;
+      preSerial->run(chunk);
+      counters[0] = preEncoder->encodeWireChunk(chunk, fake, lanes[0].options);
+      require(counters[0].succeeded && fake.bindingsMatch &&
+                  fake.semantic.observations == preSerial->semantic.observations,
+              "differential precheck failed");
+    }
   }
-  void execute(const std::string& scenario, const std::string& lane) {
+  void execute(const std::string& scenario, std::size_t laneIndex) {
     if (scenario == "v2_validate") {
       require(validateCommandChunk(seed.bytes, envelope, &view, scratch).valid(),
               "validation failed");
@@ -202,23 +237,35 @@ struct Runner {
                   "sparse apply failed");
       }
       consumed = state.renderStates[7];
-    } else if (lane == "serial") {
+    } else if (lanes[laneIndex].isSerial) {
       serial.semantic.observations.clear();
       serial.run(chunk);
       consumed = serial.semantic.observations.back().contents;
     } else {
-      const auto result = encoder.encodeWireChunk(chunk, sink, {});
+      const auto result =
+          encoders[laneIndex]->encodeWireChunk(chunk, sink, lanes[laneIndex].options);
       require(result.succeeded, "encode failed");
       consumed = result.encodedDraws;
     }
   }
 };
-std::size_t number(const std::string& text, bool allowZero) {
+std::size_t number(const std::string& text, bool allowZero, std::size_t maxValue = 1000000) {
   require(!text.empty() && text.find_first_not_of("0123456789") == std::string::npos,
           "invalid count");
   const auto n = std::stoull(text);
-  require(n <= 1000000 && (allowZero || n), "count out of range");
+  require(n <= maxValue && (allowZero || n), "count out of range");
   return n;
+}
+MidChunkCommitPolicy parsePolicy(const std::string& value) {
+  if (value == "off") return MidChunkCommitPolicy::Off;
+  if (value == "per-pass") return MidChunkCommitPolicy::PerRenderPass;
+  if (value == "per-n") return MidChunkCommitPolicy::PerNRecords;
+  throw std::runtime_error("invalid policy: " + value);
+}
+PassLoweringMode parsePassLowering(const std::string& value) {
+  if (value == "tbdr") return PassLoweringMode::Tbdr;
+  if (value == "conservative") return PassLoweringMode::Conservative;
+  throw std::runtime_error("invalid pass-lowering mode: " + value);
 }
 }  // namespace
 
@@ -226,23 +273,29 @@ int main(int argc, char** argv) {
   try {
     std::string manifest = DXMT9_BENCH_SOURCE_ROOT "/benchmarks/seeds/MANIFEST.toml";
     std::string selection, lane = "both", scenario = "direct_encode_chunk", output;
-    std::size_t warmup = 100, iters = 100, rounds = 4;
+    std::string policy = "off", passLowering = "tbdr", compare = "none";
+    bool laneExplicit = false, policyCapExplicit = false;
+    std::size_t warmup = 100, iters = 100, rounds = 4, batch = 1, policyCap = 0;
     for (int i = 1; i < argc; ++i) {
       const std::string flag = argv[i];
       if (flag == "--help") {
         std::cout << "dxmt9-bench [--lane direct-wire|serial|both] [--scenario "
                      "v2_validate|direct_state_apply|direct_encode_chunk]\n"
-                     "  [--manifest PATH] [--seed ID|PATH] [--warmup N] [--iters N] [--rounds N] "
-                     "[--output JSONL]\n"
-                     "serial is diagnostic SerialReferenceOracle, NOT SerialFinalSlotThread. both "
-                     "runs ABBA rounds.\n";
+                     "  [--manifest PATH] [--seed ID|PATH] [--batch N] [--warmup N] [--iters N] "
+                     "[--rounds N]\n"
+                     "  [--policy off|per-pass|per-n] [--policy-cap N] [--pass-lowering "
+                     "tbdr|conservative]\n"
+                     "  [--compare none|lowering|commit-policy] [--output JSONL]\n"
+                     "serial is diagnostic SerialReferenceOracle, NOT SerialFinalSlotThread. "
+                     "both/--compare runs ABBA rounds.\n";
         return 0;
       }
       require(i + 1 < argc, "missing option value");
       const std::string value = argv[++i];
-      if (flag == "--lane" || flag == "--provider")
+      if (flag == "--lane" || flag == "--provider") {
         lane = value;
-      else if (flag == "--scenario")
+        laneExplicit = true;
+      } else if (flag == "--scenario")
         scenario = value;
       else if (flag == "--manifest")
         manifest = value;
@@ -256,6 +309,17 @@ int main(int argc, char** argv) {
         iters = number(value, false);
       else if (flag == "--rounds")
         rounds = number(value, false);
+      else if (flag == "--batch")
+        batch = number(value, false, 100000);
+      else if (flag == "--policy")
+        policy = value;
+      else if (flag == "--policy-cap") {
+        policyCap = number(value, true);
+        policyCapExplicit = true;
+      } else if (flag == "--pass-lowering")
+        passLowering = value;
+      else if (flag == "--compare")
+        compare = value;
       else
         throw std::runtime_error("unknown option: " + flag);
     }
@@ -263,7 +327,47 @@ int main(int argc, char** argv) {
     require(scenario == "v2_validate" || scenario == "direct_state_apply" ||
                 scenario == "direct_encode_chunk",
             "invalid scenario");
-    require(lane != "both" || rounds % 4 == 0, "both requires a multiple of four rounds (ABBA)");
+    require(compare == "none" || compare == "lowering" || compare == "commit-policy",
+            "invalid compare mode");
+    const auto basePolicy = parsePolicy(policy);
+    const auto baseLowering = parsePassLowering(passLowering);
+    if (!policyCapExplicit) policyCap = (policy == "per-n" || policy == "per-pass") ? 256u : 0u;
+    if (compare != "none") {
+      require(!laneExplicit || lane == "direct-wire",
+              "--compare cannot be combined with --lane serial or --lane both");
+      require(scenario == "direct_encode_chunk",
+              "--compare requires --scenario direct_encode_chunk");
+      require(rounds % 4 == 0, "--compare requires a multiple of four rounds (ABBA)");
+    } else {
+      require(lane != "both" || rounds % 4 == 0, "both requires a multiple of four rounds (ABBA)");
+    }
+
+    std::vector<LaneConfig> laneConfigs;
+    if (compare == "lowering") {
+      DirectEncodeChunkOptions baseOpts{basePolicy, static_cast<std::uint32_t>(policyCap), false,
+                                        false,      PassLoweringMode::Conservative,        {}};
+      laneConfigs.push_back({"conservative", policy, "conservative", baseOpts, false});
+      baseOpts.passLoweringMode = PassLoweringMode::Tbdr;
+      laneConfigs.push_back({"tbdr", policy, "tbdr", baseOpts, false});
+    } else if (compare == "commit-policy") {
+      const auto perPassCap = policyCapExplicit ? static_cast<std::uint32_t>(policyCap) : 256u;
+      DirectEncodeChunkOptions offOpts{
+          MidChunkCommitPolicy::Off, 0u, false, false, baseLowering, {}};
+      DirectEncodeChunkOptions perPassOpts{
+          MidChunkCommitPolicy::PerRenderPass, perPassCap, false, false, baseLowering, {}};
+      laneConfigs.push_back({"policy-off", "off", passLowering, offOpts, false});
+      laneConfigs.push_back({"policy-per-pass", "per-pass", passLowering, perPassOpts, false});
+    } else {
+      DirectEncodeChunkOptions directOpts{
+          basePolicy, static_cast<std::uint32_t>(policyCap), false, false, baseLowering, {}};
+      if (lane == "both") {
+        laneConfigs.push_back({"serial", policy, passLowering, directOpts, true});
+        laneConfigs.push_back({"direct-wire", policy, passLowering, directOpts, false});
+      } else {
+        laneConfigs.push_back({lane, policy, passLowering, directOpts, lane == "serial"});
+      }
+    }
+
     mach_timebase_info_data_t timebase{};
     require(mach_timebase_info(&timebase) == KERN_SUCCESS && timebase.denom, "no mach timer");
     std::ofstream file;
@@ -275,53 +379,64 @@ int main(int argc, char** argv) {
     out << std::setprecision(12);
     for (auto& seed : bench::loadSeeds(manifest, selection)) {
       require(seed.bytes.size() >= sizeof(D9CCommandChunkWireHeader), "short seed");
-      Runner runner(std::move(seed));
-      std::vector<std::string> lanes = lane == "both"
-                                           ? std::vector<std::string>{"serial", "direct-wire"}
-                                           : std::vector<std::string>{lane};
-      for (const auto& selected : lanes) {
+      Runner runner(std::move(seed), laneConfigs);
+      for (std::size_t li = 0; li < runner.laneCount; ++li) {
         for (std::size_t i = 0; i < warmup + 1; ++i)
-          runner.execute(scenario, selected);
+          runner.execute(scenario, li);
         allocations = 0;
         countAllocations = true;
-        runner.execute(scenario, selected);
+        runner.execute(scenario, li);
         countAllocations = false;
-        runner.warmAllocs[selected == "direct-wire" ? 1 : 0] = allocations;
-        require(selected != "direct-wire" || allocations == 0, "post-warmup direct allocation");
+        runner.warmAllocs[li] = allocations;
+        require(runner.lanes[li].isSerial || allocations == 0, "post-warmup direct allocation");
       }
       std::vector<double> samples(iters);
       for (std::size_t round = 0; round < rounds; ++round) {
-        const std::string selected =
-            lane == "both" ? ((round % 4 == 0 || round % 4 == 3) ? "serial" : "direct-wire") : lane;
+        const std::size_t li =
+            (runner.laneCount == 1) ? 0u : ((round % 4 == 0 || round % 4 == 3) ? 0u : 1u);
+        const auto& activeLane = runner.lanes[li];
+        const auto& laneCounters = (runner.laneCount == 2 && activeLane.isSerial)
+                                       ? runner.counters[1]
+                                       : runner.counters[li];
+        const char* qualification =
+            (compare != "none") ? "observer-off-native-cpu-policy-abba"
+                                : ((activeLane.isSerial && scenario == "direct_encode_chunk")
+                                       ? "diagnostic-unqualified-oracle"
+                                       : "observer-off-native-cpu");
         for (std::size_t i = 0; i < iters; ++i) {
           const auto start = mach_absolute_time();
-          runner.execute(scenario, selected);
+          for (std::size_t b = 0; b < batch; ++b)
+            runner.execute(scenario, li);
           const auto end = mach_absolute_time();
           samples[i] = double(end - start) * timebase.numer / timebase.denom;
           require(samples[i] > 0, "nonpositive timer sample");
         }
+        const double totalRecords = double(runner.seed.record_count) * double(batch);
+        const double totalDraws = double(runner.seed.draw_count) * double(batch);
         for (std::size_t i = 0; i < iters; ++i) {
           const double ns = samples[i];
           const auto& s = runner.seed;
-          out << "{\"scenario\":" << quote(scenario) << ",\"lane\":" << quote(selected)
-              << ",\"qualification\":"
-              << quote(selected == "serial" && scenario == "direct_encode_chunk"
-                           ? "diagnostic-unqualified-oracle"
-                           : "observer-off-native-cpu")
+          out << "{\"scenario\":" << quote(scenario) << ",\"lane\":" << quote(activeLane.name)
+              << ",\"qualification\":" << quote(qualification)
+              << ",\"policy\":" << quote(activeLane.policyName)
+              << ",\"pass_lowering\":" << quote(activeLane.passLoweringName)
               << ",\"seed_id\":" << quote(s.seed_id) << ",\"seed_sha256\":" << quote(s.sha256)
               << ",\"campaign_id\":" << quote(s.campaign_id) << ",\"source\":" << quote(s.source)
               << ",\"workload_class\":" << quote(s.workload_class)
               << ",\"seed\":" << quote(s.path.string()) << ",\"round\":" << round
-              << ",\"sample\":" << i << ",\"iterations\":1,\"elapsed_ns\":" << ns
+              << ",\"sample\":" << i << ",\"iterations\":" << batch << ",\"elapsed_ns\":" << ns
               << ",\"record_count\":" << s.record_count << ",\"draw_count\":" << s.draw_count
-              << ",\"draws_per_sec\":" << s.draw_count * 1e9 / ns
-              << ",\"ns_per_record\":" << ns / s.record_count
-              << ",\"ns_per_draw\":" << ns / s.draw_count
-              << ",\"post_warmup_allocs\":" << runner.warmAllocs[selected == "direct-wire" ? 1 : 0]
-              << ",\"opened_passes\":" << runner.counters.openedPasses
-              << ",\"fused_clears\":" << runner.counters.pendingClearsFused
-              << ",\"raw_hazard_splits\":" << runner.counters.rawHazardSplits
-              << ",\"committed_sub_cbs\":" << runner.counters.committedSubCbs
+              << ",\"draws_per_sec\":" << totalDraws * 1e9 / ns
+              << ",\"ns_per_record\":" << ns / totalRecords
+              << ",\"ns_per_draw\":" << ns / totalDraws
+              << ",\"post_warmup_allocs\":" << runner.warmAllocs[li]
+              << ",\"opened_passes\":" << laneCounters.openedPasses
+              << ",\"fused_clears\":" << laneCounters.pendingClearsFused
+              << ",\"raw_hazard_splits\":" << laneCounters.rawHazardSplits
+              << ",\"committed_sub_cbs\":" << laneCounters.committedSubCbs
+              << ",\"discarded_color_stores\":" << laneCounters.discardedColorStores
+              << ",\"discarded_depth_stores\":" << laneCounters.discardedDepthStores
+              << ",\"discarded_stencil_stores\":" << laneCounters.discardedStencilStores
               << ",\"counter_scope\":\"separate-direct-fake-precheck\"}\n";
         }
       }

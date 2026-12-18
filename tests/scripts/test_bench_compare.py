@@ -80,6 +80,37 @@ class BenchCompare(unittest.TestCase):
     rows[1]["ns_per_record"] = float("nan")
     self.differential(rows, 1)
 
+  def test_differential_batched_iterations(self):
+    rows = self.rows()
+    for r in rows:
+      r["iterations"] = 8
+    result = self.differential(rows, 0)
+    self.assertIn("24.000000 8.000000 12.000000 4.000000 2.000000", result.stdout)
+
+  def test_differential_zero_iterations(self):
+    rows = self.rows()
+    rows[0]["iterations"] = 0
+    self.differential(rows, 1)
+
+  def test_differential_policy_abba_lanes(self):
+    for lane_a, lane_b in (("conservative", "tbdr"), ("policy-off", "policy-per-pass")):
+      rows = [{"scenario": "direct_encode_chunk", "seed_id": "pass_elision_tbdr", "lane": lane,
+               "seed_sha256": "a" * 64, "campaign_id": "pbt-bench-v1", "workload_class": "pass_elision",
+               "seed": "pass_elision_tbdr.bin", "round": i, "sample": 0, "iterations": 8,
+               "elapsed_ns": 1000, "ns_per_record": value, "post_warmup_allocs": 0}
+              for i, (lane, value) in enumerate(((lane_a, 20), (lane_b, 40),
+                                                 (lane_b, 44), (lane_a, 22)))]
+      result = self.differential(rows, 0)
+      self.assertIn("observer-off policy ABBA", result.stdout)
+      self.assertIn("0.500000", result.stdout)
+
+      bad_alloc = copy.deepcopy(rows)
+      bad_alloc[0]["post_warmup_allocs"] = 1
+      self.differential(bad_alloc, 1)
+      bad_alloc_b = copy.deepcopy(rows)
+      bad_alloc_b[1]["post_warmup_allocs"] = 1
+      self.differential(bad_alloc_b, 1)
+
   def test_help(self):
     result = subprocess.run([str(ROOT / "scripts/bench_compare.sh"), "--help"], capture_output=True, text=True)
     self.assertEqual(result.returncode, 0)

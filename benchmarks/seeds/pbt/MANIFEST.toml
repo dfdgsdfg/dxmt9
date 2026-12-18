@@ -1,0 +1,89 @@
+# Property-fuzz-driven native CPU DirectWire V2 benchmark corpus (seed=20261218, cases=64, draws=512).
+
+[[seed]]
+seed_id = "steady_512"
+file = "steady_512.bin"
+sha256 = "20adbe0900c09cc3598067e0f80739618b04c9c79726d1ce27d2e6858da1d4d2"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "steady"
+record_count = "513"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "const_churn_512"
+file = "const_churn_512.bin"
+sha256 = "d48f13ca92e33e79f91277361667bc5afef097332924978867cd825589a1cd93"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "const_churn"
+record_count = "2561"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "state_thrash_512"
+file = "state_thrash_512.bin"
+sha256 = "8063f7c024aa5d157f0ac236a4a8ecb769483e56178ff3338f62a63109cd97d1"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "state_thrash"
+record_count = "513"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "raw_alias_512"
+file = "raw_alias_512.bin"
+sha256 = "c85a4d0483cb0ef4bee23dc60710e8773e856bd9916b2919d36e3ad3e096a2ac"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "raw_alias"
+record_count = "513"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "pass_elision_tbdr"
+file = "pass_elision_tbdr.bin"
+sha256 = "7d2df6179e0439689a993f20efa86ec13dfbf2050e34b0520a0c4c8d3a4db432"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "pass_elision"
+record_count = "599"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "clear_mix_512"
+file = "clear_mix_512.bin"
+sha256 = "fed6c1433081d5a5fc1254b14db55eb31550eaa261aef28e61e818c803c8c5e0"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "clear_mix"
+record_count = "1025"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "up_mixed_512"
+file = "up_mixed_512.bin"
+sha256 = "264d1fa75a236141276af25bb07ebddce9143dd66448460ba32d0f970cd76cfd"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "up_mixed"
+record_count = "513"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "stream_indexed_512"
+file = "stream_indexed_512.bin"
+sha256 = "03d93e2797ab2c07d396f8a223c87393f8878abe201e54b9a4ac086431724080"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "stream_indexed"
+record_count = "513"
+draw_count = "512"
+perf_corpus = true

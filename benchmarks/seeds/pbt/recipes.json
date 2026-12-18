@@ -1,0 +1,304 @@
+{
+  "schema": 1,
+  "campaign_id": "pbt-bench-v1",
+  "generator_seed": 20261218,
+  "cases_per_workload": 64,
+  "target_draws": 512,
+  "workloads": {
+    "steady_512": {
+      "file": "steady_512.bin",
+      "sha256": "20adbe0900c09cc3598067e0f80739618b04c9c79726d1ce27d2e6858da1d4d2",
+      "workload_class": "steady",
+      "record_count": 513,
+      "draw_count": 512,
+      "byte_size": 45620,
+      "meta": {
+        "motif": [
+          [
+            "DRAW",
+            4
+          ],
+          [
+            "DRAW",
+            4
+          ],
+          [
+            "DRAW",
+            4
+          ],
+          [
+            "DRAW",
+            4
+          ]
+        ],
+        "score": 1.0
+      }
+    },
+    "const_churn_512": {
+      "file": "const_churn_512.bin",
+      "sha256": "d48f13ca92e33e79f91277361667bc5afef097332924978867cd825589a1cd93",
+      "workload_class": "const_churn",
+      "record_count": 2561,
+      "draw_count": 512,
+      "byte_size": 250420,
+      "meta": {
+        "motif": [
+          [
+            14,
+            12,
+            4,
+            "aba"
+          ],
+          [
+            17,
+            12,
+            8,
+            "aba"
+          ],
+          [
+            15,
+            12,
+            4,
+            "aba"
+          ],
+          [
+            18,
+            8,
+            8,
+            "seq"
+          ],
+          [
+            19,
+            8,
+            8,
+            "aba"
+          ],
+          [
+            15,
+            8,
+            1,
+            "aba"
+          ],
+          [
+            16,
+            8,
+            8,
+            "seq"
+          ],
+          [
+            17,
+            12,
+            1,
+            "seq"
+          ]
+        ],
+        "score": 195.0
+      }
+    },
+    "state_thrash_512": {
+      "file": "state_thrash_512.bin",
+      "sha256": "8063f7c024aa5d157f0ac236a4a8ecb769483e56178ff3338f62a63109cd97d1",
+      "workload_class": "state_thrash",
+      "record_count": 513,
+      "draw_count": 512,
+      "byte_size": 295516,
+      "meta": {
+        "motif": [
+          [
+            "ib",
+            "rs",
+            "sampler",
+            "scissor",
+            "shader",
+            "stream",
+            "tex",
+            "tss",
+            "vinput",
+            "vp"
+          ],
+          [
+            "ib",
+            "rs",
+            "sampler",
+            "scissor",
+            "shader",
+            "stream",
+            "tex",
+            "tss",
+            "vinput",
+            "vp"
+          ],
+          [
+            "ib",
+            "rs",
+            "sampler",
+            "scissor",
+            "shader",
+            "stream",
+            "tex",
+            "tss",
+            "vinput",
+            "vp"
+          ],
+          [
+            "ib",
+            "rs",
+            "sampler",
+            "scissor",
+            "shader",
+            "stream",
+            "tex",
+            "tss",
+            "vinput",
+            "vp"
+          ],
+          [
+            "ib",
+            "rs",
+            "sampler",
+            "scissor",
+            "stream",
+            "tex",
+            "tss",
+            "vinput",
+            "vp"
+          ],
+          [
+            "ib",
+            "rs",
+            "sampler",
+            "scissor",
+            "shader",
+            "stream",
+            "tss",
+            "vinput",
+            "vp"
+          ],
+          [
+            "ib",
+            "rs",
+            "sampler",
+            "scissor",
+            "shader",
+            "stream",
+            "tex",
+            "tss",
+            "vinput",
+            "vp"
+          ],
+          [
+            "ib",
+            "rs",
+            "sampler",
+            "scissor",
+            "shader",
+            "stream",
+            "tex",
+            "tss",
+            "vinput",
+            "vp"
+          ]
+        ],
+        "score": 98.0
+      }
+    },
+    "raw_alias_512": {
+      "file": "raw_alias_512.bin",
+      "sha256": "c85a4d0483cb0ef4bee23dc60710e8773e856bd9916b2919d36e3ad3e096a2ac",
+      "workload_class": "raw_alias",
+      "record_count": 513,
+      "draw_count": 512,
+      "byte_size": 70196,
+      "meta": {
+        "motif": [
+          "A",
+          "A",
+          "A",
+          "A",
+          "A",
+          "A",
+          "A",
+          "A"
+        ],
+        "score": 0.875
+      }
+    },
+    "pass_elision_tbdr": {
+      "file": "pass_elision_tbdr.bin",
+      "sha256": "7d2df6179e0439689a993f20efa86ec13dfbf2050e34b0520a0c4c8d3a4db432",
+      "workload_class": "pass_elision",
+      "record_count": 599,
+      "draw_count": 512,
+      "byte_size": 50436,
+      "meta": {
+        "draws_per_pass": 6,
+        "clear_flags": 7,
+        "flip_rs": false,
+        "score": 252.0
+      }
+    },
+    "clear_mix_512": {
+      "file": "clear_mix_512.bin",
+      "sha256": "fed6c1433081d5a5fc1254b14db55eb31550eaa261aef28e61e818c803c8c5e0",
+      "workload_class": "clear_mix",
+      "record_count": 1025,
+      "draw_count": 512,
+      "byte_size": 78388,
+      "meta": {
+        "motif": [
+          "full_cds",
+          "partial_c",
+          "full_c",
+          "partial_cds",
+          "full_cds",
+          "partial_c",
+          "full_c",
+          "partial_cds"
+        ],
+        "score": 15.0
+      }
+    },
+    "up_mixed_512": {
+      "file": "up_mixed_512.bin",
+      "sha256": "264d1fa75a236141276af25bb07ebddce9143dd66448460ba32d0f970cd76cfd",
+      "workload_class": "up_mixed",
+      "record_count": 513,
+      "draw_count": 512,
+      "byte_size": 77148,
+      "meta": {
+        "motif": [
+          "dp",
+          "up_fan",
+          "dip",
+          "iup",
+          "up_list",
+          "dip",
+          "up_fan",
+          "dp"
+        ],
+        "score": 22.0
+      }
+    },
+    "stream_indexed_512": {
+      "file": "stream_indexed_512.bin",
+      "sha256": "03d93e2797ab2c07d396f8a223c87393f8878abe201e54b9a4ac086431724080",
+      "workload_class": "stream_indexed",
+      "record_count": 513,
+      "draw_count": 512,
+      "byte_size": 61532,
+      "meta": {
+        "motif": [
+          "offset_churn",
+          "repeat",
+          "repeat",
+          "base_vertex",
+          "ib_switch",
+          "repeat",
+          "repeat",
+          "offset_churn"
+        ],
+        "score": 28.0
+      }
+    }
+  }
+}
