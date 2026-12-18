@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from scripts.run_apps import run_experiment as runner
-from scripts.run_apps.benchmark_conditions import TITLES, benchmark_conditions
+from scripts.run_apps.benchmark_conditions import COP_REQUIRED_SHADERS, TITLES, benchmark_conditions
 from scripts.run_suites import run_d3d9_benchmarks as suite
 from scripts.wine import bootstrap_prefix, resolve
 from tests.scripts.test_wow64_stage import make_x86_pe
@@ -219,12 +219,40 @@ class BenchmarkEvidenceTests(unittest.TestCase):
         self.assertIsNone(benchmark_conditions("conf-d3d9-triangle", self.log, {}, None))
 
     def test_cop_requires_observation_and_rejects_mixed_jit_types(self):
+        xray_log = self.log.parent / "xray_engine.log"
+        xray_log.write_text("".join(f"compiling shader {name}\n" for name in COP_REQUIRED_SHADERS))
         for types, valid in (([], False), (["nil", "nil"], True), (["nil", "table"], False)):
             self.log.write_text("[stkcop] args=-max-threads 2 -nojit\n" + "".join(
                 f"[stkcop] profiler hook skipped, jit={kind}, debug=nil\n" for kind in types))
             cond = benchmark_conditions(suite.COP, self.log, {}, None)
             self.assertEqual(len(cond["lua_hooks"]), len(types))
+            self.assertEqual(cond["missing_required_shaders"], [])
             self.assertEqual(not cond["errors"], valid)
+
+    def test_cop_requires_mandatory_shaders_in_xray_engine_log(self):
+        self.log.write_text(
+            "[stkcop] args=-max-threads 2 -nojit\n"
+            "[stkcop] profiler hook skipped, jit=nil, debug=nil\n"
+        )
+        xray_log = self.log.parent / "xray_engine.log"
+        # Missing xray_engine.log fails closed.
+        missing_log = benchmark_conditions(suite.COP, self.log, {}, None)
+        self.assertEqual(missing_log["missing_required_shaders"], list(COP_REQUIRED_SHADERS))
+        self.assertTrue(any("xray_engine.log" in err for err in missing_log["errors"]))
+        # Dropping any single mandatory shader (e.g. xrRender_R2 LuaJIT corruption) fails.
+        for omitted in COP_REQUIRED_SHADERS:
+            xray_log.write_text(
+                "".join(f"compiling shader {name}\n" for name in COP_REQUIRED_SHADERS if name != omitted)
+            )
+            cond = benchmark_conditions(suite.COP, self.log, {}, None)
+            self.assertEqual(cond["missing_required_shaders"], [omitted])
+            self.assertTrue(any(omitted in err for err in cond["errors"]))
+        # All mandatory shaders present passes cleanly.
+        xray_log.write_text("".join(f"compiling shader {name}\n" for name in COP_REQUIRED_SHADERS))
+        ok = benchmark_conditions(suite.COP, self.log, {}, None)
+        self.assertEqual(ok["compiled_shader_count"], len(COP_REQUIRED_SHADERS))
+        self.assertEqual(ok["missing_required_shaders"], [])
+        self.assertEqual(ok["errors"], [])
 
     def test_05_error_dialog_and_zero_exit_are_not_a_benchmark(self):
         self.log.write_text("[3dmark05] args=-gt1 -nojit scene.3dr\n")

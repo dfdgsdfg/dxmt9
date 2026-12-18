@@ -3692,6 +3692,159 @@ int main(int argc, char** argv) {
         runDepthStretchOracle(77u /* D3DFMT_D24X8 */, true,
                               "direct-wire-depth-stretch-rect-d24x8-to-intz");
       }
+      {
+        // Regression test for sliceOverrideMayAffectConsumed:
+        // Programmable VS + non-dirty stream 0 (no SetStreamSource on draw 2)
+        // must still re-validate stage-in when an in-stream NOOVERWRITE slice
+        // override shifts stream 0 to a 2-byte-unaligned ring offset.
+        Fixture sliceProgFx;
+        struct ProgVertex {
+          float x, y, z, w;
+          unsigned color;
+        };
+        constexpr unsigned kUsageDynamicWriteOnly = 0x208u;
+        auto* dynVb = dxmt9c_device_create_vertex_buffer_shared(
+            sliceProgFx.device, 16u * sizeof(ProgVertex), kUsageDynamicWriteOnly, 0u, 0u, nullptr,
+            nullptr);
+        auto* localIb = dxmt9c_device_create_index_buffer_shared(
+            sliceProgFx.device, 3u * sizeof(std::uint16_t), 0u, 101u, 0u, nullptr, nullptr);
+        check(dynVb && localIb, "create dynamic vb/ib for prog slice override regression");
+
+        void* ibBits = nullptr;
+        check(dxmt9c_buffer_lock(localIb, 0, 0, &ibBits, 0) == 0 && ibBits, "lock localIb");
+        const std::array<std::uint16_t, 3> idx{{0u, 1u, 2u}};
+        std::memcpy(ibBits, idx.data(), sizeof(idx));
+        check(dxmt9c_buffer_unlock(localIb) == 0, "unlock localIb");
+
+        const std::array<unsigned, 20> vsPosColor{{
+            0xfffe0300u, 0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
+            0x0200001fu, 0x8000000au, 0x900f0001u,               // dcl_color0 v1
+            0x0200001fu, 0x80000000u, 0xe00f0000u,               // dcl_position o0
+            0x0200001fu, 0x8000000au, 0xe00f0001u,               // dcl_color0 o1
+            0x02000001u, 0xe00f0000u, 0x90e40000u,               // mov o0, v0
+            0x02000001u, 0xe00f0001u, 0x90e40001u,               // mov o1, v1
+            0x0000ffffu,
+        }};
+        const std::array<unsigned, 8> psColor{{
+            0xffff0300u,
+            0x0200001fu,
+            0x8000000au,
+            0x900f0000u,  // dcl_color0 v0
+            0x02000001u,
+            0x800f0800u,
+            0x90e40000u,  // mov oC0, v0
+            0x0000ffffu,
+        }};
+        const std::array<D9CVertexElement, 3> declElems{{
+            {0, 0, 3 /*D3DDECLTYPE_FLOAT4*/, 0, 0 /*POSITION*/, 0},
+            {0, 16, 4 /*D3DDECLTYPE_D3DCOLOR*/, 0, 10 /*COLOR*/, 0},
+            {0xff, 0, 17 /*D3DDECLTYPE_UNUSED*/, 0, 0, 0},
+        }};
+        auto* vs =
+            dxmt9c_device_create_vertex_shader(sliceProgFx.device, vsPosColor.data(), nullptr);
+        auto* ps = dxmt9c_device_create_pixel_shader(sliceProgFx.device, psColor.data(), nullptr);
+        auto* decl =
+            dxmt9c_device_create_vertex_declaration(sliceProgFx.device, declElems.data(), nullptr);
+        check(vs && ps && decl, "create shaders/decl for prog slice override regression");
+
+        D9CWireObjectIdentity vbId{};
+        check(dxmt9c_buffer_get_wire_identity(dynVb, &vbId) == 0, "vb wire id");
+
+        auto makeTri = [](unsigned argb) {
+          return std::array<ProgVertex, 3>{{
+              {-1.0f, -1.0f, 0.5f, 1.0f, argb},
+              {3.0f, -1.0f, 0.5f, 1.0f, argb},
+              {-1.0f, 3.0f, 0.5f, 1.0f, argb},
+          }};
+        };
+        const auto redTri = makeTri(0xffff0000u);
+        const auto greenTri = makeTri(0xff00ff00u);
+        const auto blueTri = makeTri(0xff0000ffu);
+        constexpr std::uint32_t kSliceBytes = 3u * sizeof(ProgVertex);
+        constexpr std::uint32_t kUnalignedRingOff = 1026u;  // (1026 & 3) == 2
+
+        auto& ring = *sliceProgFx.device->sharedUploadRing;
+        std::memset(ring.data, 0, 2048u + kSliceBytes);
+        std::memcpy(ring.data + 0u, redTri.data(), kSliceBytes);
+        std::memcpy(ring.data + kUnalignedRingOff, greenTri.data(), kSliceBytes);
+        std::memcpy(ring.data + 2048u, blueTri.data(), kSliceBytes);
+        const std::uint64_t c0 = kSliceBytes;
+        const std::uint64_t c1 = kUnalignedRingOff + kSliceBytes;
+        const std::uint64_t c2 = 2048u + kSliceBytes;
+        __atomic_store_n(&ring.header->producerCursor, c2, __ATOMIC_RELEASE);
+
+        auto recordUpload = [&](Wire& wire, std::uint32_t dstOff, std::uint32_t srcOff,
+                                std::uint32_t flags, std::uint64_t newCursor) {
+          struct UploadRec {
+            D9CCommandRecordCommitSharedUploadRanges hdr{};
+            D9CBufferRangeUpload range{};
+          };
+          UploadRec rec{};
+          rec.hdr.rangeCount = 1u;
+          rec.hdr.newProducerCursor = newCursor;
+          rec.range.objectId = vbId.objectId;
+          rec.range.generation = vbId.generation;
+          rec.range.dstOffset = dstOff;
+          rec.range.srcOffset = srcOff;
+          rec.range.size = kSliceBytes;
+          rec.range.flags = flags;
+          wire.record(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, rec);
+        };
+
+        Wire w;
+        bind(w, sliceProgFx);
+        clear(w, 1, 0xff000000u);
+        recordUpload(w, 0u, 0u, D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, c0);
+        recordUpload(w, 8u * sizeof(ProgVertex), kUnalignedRingOff,
+                     D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, c1);
+
+        const auto vsH = w.handle(vs->wireIdentity);
+        const auto psH = w.handle(ps->wireIdentity);
+        const auto declH = w.handle(decl->wireIdentity);
+        const auto vbH = w.handle(dynVb->wireIdentity);
+        const auto ibH = w.handle(localIb->wireIdentity);
+        w.record(
+            28, state({}, {arraySection(4,
+                                        std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                            {{0, 1, vsH, 0}, {1, 1, psH, 0}}}),
+                           section(5, D9CCommandChunkWireVertexInput{1, 1, 0u, declH}),
+                           section(3, D9CCommandChunkWireStreamBinding{0, 1, vbH, 0u,
+                                                                       sizeof(ProgVertex), 1u, 0u}),
+                           section(6, D9CCommandChunkWireIndexBinding{1, ibH}),
+                           section(1, D9CCommandChunkWireRenderState{174u, 1u}),
+                           section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+        D9CCommandChunkWireDrawHeader h0{};
+        h0.primitiveType = 4u;
+        h0.primitiveCount = 1u;
+        h0.baseVertex = 0;
+        h0.numVertices = 3u;
+        w.record(2, state(h0, {}));
+
+        // Draw 2: NO stream binding section (dirtyStreamMask == 0); baseVertex=8 selects
+        // the 2-byte-unaligned slice override on stream 0.
+        w.record(28, state({}, {section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+        D9CCommandChunkWireDrawHeader h1{};
+        h1.primitiveType = 4u;
+        h1.primitiveCount = 1u;
+        h1.baseVertex = 8;
+        h1.numVertices = 3u;
+        w.record(2, state(h1, {}));
+
+        // Trailing DISCARD forces both preceding NOOVERWRITE uploads into slice overrides.
+        recordUpload(w, 0u, 2048u, D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD, c2);
+
+        sliceProgFx.submit(w);
+        const auto px = sliceProgFx.pixels();
+        pixel(px, 2, kSize / 2, 0xffff0000u);
+        pixel(px, kSize - 2, kSize / 2, 0xff00ff00u);
+
+        dxmt9c_vdecl_release(decl);
+        dxmt9c_shader_release(ps);
+        dxmt9c_shader_release(vs);
+        dxmt9c_buffer_release(localIb);
+        dxmt9c_buffer_release(dynVb);
+        std::printf("PASS: direct-wire-prog-vs-nooverwrite-unaligned-slice-override\n");
+      }
     }
     return 0;
   } catch (const std::exception& e) {
