@@ -143,9 +143,14 @@ if ! mkdir "$config_lock"; then
 fi
 config_ready=0
 app_files=(_appdata_/test.ltx _appdata_/user.ltx gamedata/scripts/profiler.script
+           gamedata/shaders/r2/_00_dxmt9_nojit.s
            "_appdata_/$test_file" "_appdata_/$result_file")
 scripts_dir_preexisting=0
 [[ -d "$app_root/gamedata/scripts" ]] && scripts_dir_preexisting=1
+shaders_dir_preexisting=0
+[[ -d "$app_root/gamedata/shaders" ]] && shaders_dir_preexisting=1
+shaders_r2_dir_preexisting=0
+[[ -d "$app_root/gamedata/shaders/r2" ]] && shaders_r2_dir_preexisting=1
 backup_app_file() {
   local source="$app_root/$1" backup="$config_lock/$1"
   if [[ -e "$source" || -L "$source" ]]; then
@@ -179,6 +184,12 @@ finish_stkcop() {
     if (( scripts_dir_preexisting == 0 )); then
       rmdir "$app_root/gamedata/scripts" 2>/dev/null || true
     fi
+    if (( shaders_r2_dir_preexisting == 0 )); then
+      rmdir "$app_root/gamedata/shaders/r2" 2>/dev/null || true
+    fi
+    if (( shaders_dir_preexisting == 0 )); then
+      rmdir "$app_root/gamedata/shaders" 2>/dev/null || true
+    fi
     if (( restore_failed == 0 )); then
       rm -rf -- "$config_lock/_appdata_" "$config_lock/gamedata" "$config_lock/started" "$config_lock/scene.test"
     fi
@@ -206,6 +217,18 @@ function setup_hook()
         print("[stkcop] profiler hook skipped, jit=" .. type(rawget(globals, "jit")) .. ", debug=" .. type(rawget(globals, "debug")))
     end)
 end
+EOF
+# xrRender_R2.dll calls luaopen_jit unconditionally without checking -nojit.
+# Under Hadron/FEX (Broyojo/hadron#278, FEX-Emu/FEX#6243), LuaJIT 1.1.4 code
+# reuse runs stale translations and corrupts .s shader loading (dropping lod,
+# water_soft, combine_volumetric, accum_volumetric_sun, distort).
+# Disable LuaJIT in xrRender_R2's Lua state before any shader script runs.
+mkdir -p "$app_root/gamedata/shaders/r2"
+rm -f -- "$app_root/gamedata/shaders/r2/_00_dxmt9_nojit.s"
+cat > "$app_root/gamedata/shaders/r2/_00_dxmt9_nojit.s" <<'EOF'
+local g = getfenv and getfenv(0) or _G
+local j = g and rawget(g, "jit") or jit
+if j and j.off then j.off() end
 EOF
 rm -f -- "$app_root/_appdata_/test.ltx" "$app_root/_appdata_/user.ltx"
 generate_stkcop_config
