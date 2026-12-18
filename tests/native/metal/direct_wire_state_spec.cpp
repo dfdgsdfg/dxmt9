@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <vector>
 
@@ -326,6 +327,100 @@ void malformed() {
   CHECK(!s.applySparseSections(multi, handles));
   CHECK(s.renderStates[57] == 0 && s.stateDirty == DirectDirtyMask::None);
 }
+void copyLogicalStateRefinement() {
+  auto coldEqual = [](const DirectEncodeState& a, const DirectEncodeState& b) {
+    return std::memcmp(a.transforms.data(), b.transforms.data(), sizeof(a.transforms)) == 0 &&
+           std::memcmp(&a.material, &b.material, sizeof(a.material)) == 0 &&
+           std::memcmp(a.lights.data(), b.lights.data(), sizeof(a.lights)) == 0 &&
+           std::memcmp(a.clipPlanes.data(), b.clipPlanes.data(), sizeof(a.clipPlanes)) == 0 &&
+           std::memcmp(a.textureStageStates.data(), b.textureStageStates.data(),
+                       sizeof(a.textureStageStates)) == 0 &&
+           std::memcmp(a.samplerStates.data(), b.samplerStates.data(), sizeof(a.samplerStates)) ==
+               0 &&
+           std::memcmp(a.vsConstF.data(), b.vsConstF.data(), sizeof(a.vsConstF)) == 0 &&
+           std::memcmp(a.vsConstI.data(), b.vsConstI.data(), sizeof(a.vsConstI)) == 0 &&
+           std::memcmp(a.vsConstB.data(), b.vsConstB.data(), sizeof(a.vsConstB)) == 0 &&
+           std::memcmp(a.psConstF.data(), b.psConstF.data(), sizeof(a.psConstF)) == 0 &&
+           std::memcmp(a.psConstI.data(), b.psConstI.data(), sizeof(a.psConstI)) == 0 &&
+           std::memcmp(a.psConstB.data(), b.psConstB.data(), sizeof(a.psConstB)) == 0;
+  };
+  auto setConst = [](DirectEncodeState& st, unsigned bank, std::uint32_t reg, float fval,
+                     std::int32_t ival, std::uint32_t bval) {
+    std::vector<std::byte> buf(8u + ((bank % 3u == 2u) ? 4u : 16u));
+    std::memcpy(buf.data(), &reg, 4u);
+    const std::uint32_t one = 1u;
+    std::memcpy(buf.data() + 4u, &one, 4u);
+    if (bank % 3u == 2u) {
+      std::memcpy(buf.data() + 8u, &bval, 4u);
+    } else if (bank % 3u == 1u) {
+      const std::array<std::int32_t, 4> iv{ival, ival + 1, ival + 2, ival + 3};
+      std::memcpy(buf.data() + 8u, iv.data(), 16u);
+    } else {
+      const std::array<float, 4> fv{fval, fval + 1.0f, 0.5f, 1.0f};
+      std::memcpy(buf.data() + 8u, fv.data(), 16u);
+    }
+    CHECK(st.applyConstantRecord(14u + bank, buf));
+  };
+
+  auto a = std::make_unique<DirectEncodeState>();
+  auto b = std::make_unique<DirectEncodeState>();
+  auto snap = std::make_unique<DirectEncodeState>();
+  CHECK(coldEqual(*snap, *a));
+  snap->copyLogicalStateFrom(*a);
+  CHECK(coldEqual(*snap, *a));
+
+  // Mutate all 6 cold blocks in A (value A1), snapshot into snap, then mutate A -> B -> A and
+  // also mutate B independently with same logical edits to verify no version collision across instances.
+  D9CDrawPacketTransform tr{256u, 0u, {}};
+  tr.matrix.m[0] = 3.5f;
+  apply(*a, 15, tr, DirectDirtyMask::FfpVs);
+  D9CMaterial mat{};
+  mat.power = 12.0f;
+  apply(*a, 11, mat, DirectDirtyMask::FfpVs);
+  D9CCommandChunkWireLight light{};
+  light.slot = 1u;
+  light.light.type = 2u;
+  light.light.range = 10.0f;
+  apply(*a, 16, light, DirectDirtyMask::FfpVs | DirectDirtyMask::Pipeline);
+  apply(*a, 17, D9CCommandChunkWireLightEnable{1u, 1u},
+        DirectDirtyMask::FfpVs | DirectDirtyMask::Pipeline);
+  apply(*a, 12, D9CCommandChunkWireClipPlane{2u, 0u, {1.0f, 2.0f, 3.0f, 4.0f}},
+        DirectDirtyMask::FfpVs | DirectDirtyMask::DrawVolatile);
+  apply(*a, 13, D9CDrawPacketTextureStageState{2u, 1u, 6u},
+        DirectDirtyMask::FfpVs | DirectDirtyMask::FfpPs | DirectDirtyMask::Pipeline);
+  apply(*a, 14, D9CDrawPacketSamplerState{3u, 5u, 2u}, DirectDirtyMask::Samplers);
+  setConst(*a, 0u, 4u, 7.25f, 0, 0u);
+  setConst(*a, 1u, 2u, 0.0f, 99, 0u);
+  setConst(*a, 2u, 1u, 0.0f, 0, 1u);
+  setConst(*a, 3u, 5u, 9.5f, 0, 0u);
+  setConst(*a, 4u, 3u, 0.0f, 77, 0u);
+  setConst(*a, 5u, 2u, 0.0f, 0, 1u);
+
+  snap->copyLogicalStateFrom(*a);
+  CHECK(coldEqual(*snap, *a));
+
+  // Mutate B independently on all blocks and overwrite snap (different global version tokens).
+  tr.matrix.m[0] = 8.25f;
+  apply(*b, 15, tr, DirectDirtyMask::FfpVs);
+  mat.power = 24.0f;
+  apply(*b, 11, mat, DirectDirtyMask::FfpVs);
+  apply(*b, 13, D9CDrawPacketTextureStageState{2u, 1u, 9u},
+        DirectDirtyMask::FfpVs | DirectDirtyMask::FfpPs | DirectDirtyMask::Pipeline);
+  apply(*b, 14, D9CDrawPacketSamplerState{3u, 5u, 4u}, DirectDirtyMask::Samplers);
+  setConst(*b, 0u, 4u, 11.0f, 0, 0u);
+  setConst(*b, 3u, 5u, 13.0f, 0, 0u);
+  snap->copyLogicalStateFrom(*b);
+  CHECK(coldEqual(*snap, *b));
+
+  // Copy back from A and verify A->B->A restores A's values cleanly.
+  snap->copyLogicalStateFrom(*a);
+  CHECK(coldEqual(*snap, *a));
+
+  // Resetting A restores sentinel 0; copying into previously mutated snap must overwrite snap back to defaults.
+  a->reset();
+  snap->copyLogicalStateFrom(*a);
+  CHECK(coldEqual(*snap, *a));
+}
 }  // namespace
 int main() {
   defaults();
@@ -333,6 +428,7 @@ int main() {
   constants();
   transitions();
   malformed();
+  copyLogicalStateRefinement();
   std::puts(
       "Direct wire state specs passed (all 25 sections, 6 constant banks, zero warm allocations).");
 }

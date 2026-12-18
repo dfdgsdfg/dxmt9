@@ -4,6 +4,7 @@
 #include "d3d9_uma_const_ring.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstring>
 #include <type_traits>
@@ -23,6 +24,19 @@ T load(std::span<const std::byte> bytes, std::size_t offset = 0) {
 }
 bool fits(std::size_t size, std::uint64_t offset, std::uint64_t count) {
   return offset <= size && count <= size - offset;
+}
+std::uint64_t nextColdBlockVersion() noexcept {
+  static std::atomic<std::uint64_t> nextThreadSlot{1u};
+  thread_local std::uint64_t localCounter =
+      (nextThreadSlot.fetch_add(1u, std::memory_order_relaxed) << 40u);
+  return ++localCounter;
+}
+template <std::size_t N>
+bool anyUmaBankLive(const std::array<DirectUmaConstBankSlot, N>& banks) noexcept {
+  for (const auto& slot : banks) {
+    if (slot.live) return true;
+  }
+  return false;
 }
 constexpr std::array<unsigned, 6> capacities{256, 16, 16, 224, 16, 16};
 constexpr std::array<DirectDirtyMask, 6> constBits{
@@ -116,6 +130,7 @@ bool DirectEncodeState::materializeUmaBankToShadow(std::uint32_t stage,
     dirtyConstFloatMask[stage][reg >> 6u] |= (1ull << (reg & 63u));
   }
   constDirtyRanges[stage == 0u ? 0u : 3u].include(startReg, regCount);
+  (stage == 0u ? vsConstBlockVersion : psConstBlockVersion) = nextColdBlockVersion();
   return true;
 }
 
@@ -179,6 +194,7 @@ bool DirectEncodeState::materializeUmaFlatToShadow(std::uint32_t stage) noexcept
     dirtyConstFloatMask[1] = {~0ull, ~0ull, ~0ull, 0x00000000ffffffffull};
   }
   constDirtyRanges[stage == 0u ? 0u : 3u].include(0u, regCount);
+  (stage == 0u ? vsConstBlockVersion : psConstBlockVersion) = nextColdBlockVersion();
   return true;
 }
 
@@ -205,41 +221,65 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   fvf = src.fvf;
   textures = src.textures;
   nonNullTextureMask = src.nonNullTextureMask;
-  samplerStates = src.samplerStates;
-  textureStageStates = src.textureStageStates;
-  transforms = src.transforms;
-  material = src.material;
-  lights = src.lights;
-  clipPlanes = src.clipPlanes;
+  if (samplerBlockVersion != src.samplerBlockVersion) {
+    samplerStates = src.samplerStates;
+    samplerBlockVersion = src.samplerBlockVersion;
+  }
+  if (tssBlockVersion != src.tssBlockVersion) {
+    textureStageStates = src.textureStageStates;
+    tssBlockVersion = src.tssBlockVersion;
+  }
+  if (transformsBlockVersion != src.transformsBlockVersion) {
+    transforms = src.transforms;
+    transformsBlockVersion = src.transformsBlockVersion;
+  }
+  if (ffpColdBlockVersion != src.ffpColdBlockVersion) {
+    material = src.material;
+    lights = src.lights;
+    clipPlanes = src.clipPlanes;
+    ffpColdBlockVersion = src.ffpColdBlockVersion;
+  }
   renderTargets = src.renderTargets;
   depthStencil = src.depthStencil;
   defaultBackbufferHandle = src.defaultBackbufferHandle;
   autoDepthStencilHandle = src.autoDepthStencilHandle;
   discardDepthStencilOnPresent = src.discardDepthStencilOnPresent;
   discardBackbufferOnPresent = src.discardBackbufferOnPresent;
-  if (!src.copyUmaFlatTo(0u, std::as_writable_bytes(std::span(vsConstF)))) vsConstF = src.vsConstF;
-  vsConstI = src.vsConstI;
-  vsConstB = src.vsConstB;
-  if (!src.copyUmaFlatTo(1u, std::as_writable_bytes(std::span(psConstF)))) psConstF = src.psConstF;
-  psConstI = src.psConstI;
-  psConstB = src.psConstB;
-  if (src.umaConstRingCpuData != nullptr && src.umaConstRingCapacity != 0u) {
-    for (std::uint32_t b = 0u; b < d3d9::kUmaVsBankCount; ++b) {
-      const auto& slot = src.umaVsBanks[b];
-      if (slot.live && slot.physOffset <= src.umaConstRingCapacity &&
-          slot.bytes <= src.umaConstRingCapacity - slot.physOffset) {
-        std::memcpy(&vsConstF[d3d9::umaBankStartReg(0u, b)],
-                    src.umaConstRingCpuData + slot.physOffset, slot.bytes);
+  const bool srcHasUmaVs = src.umaFlat[0].live || anyUmaBankLive(src.umaVsBanks);
+  const bool srcHasUmaPs = src.umaFlat[1].live || anyUmaBankLive(src.umaPsBanks);
+  if (srcHasUmaVs || vsConstBlockVersion != src.vsConstBlockVersion) {
+    if (!src.copyUmaFlatTo(0u, std::as_writable_bytes(std::span(vsConstF))))
+      vsConstF = src.vsConstF;
+    if (srcHasUmaVs && src.umaConstRingCpuData != nullptr && src.umaConstRingCapacity != 0u) {
+      for (std::uint32_t b = 0u; b < d3d9::kUmaVsBankCount; ++b) {
+        const auto& slot = src.umaVsBanks[b];
+        if (slot.live && slot.physOffset <= src.umaConstRingCapacity &&
+            slot.bytes <= src.umaConstRingCapacity - slot.physOffset) {
+          std::memcpy(&vsConstF[d3d9::umaBankStartReg(0u, b)],
+                      src.umaConstRingCpuData + slot.physOffset, slot.bytes);
+        }
       }
     }
-    for (std::uint32_t b = 0u; b < d3d9::kUmaPsBankCount; ++b) {
-      const auto& slot = src.umaPsBanks[b];
-      if (slot.live && slot.physOffset <= src.umaConstRingCapacity &&
-          slot.bytes <= src.umaConstRingCapacity - slot.physOffset) {
-        std::memcpy(&psConstF[d3d9::umaBankStartReg(1u, b)],
-                    src.umaConstRingCpuData + slot.physOffset, slot.bytes);
+    vsConstI = src.vsConstI;
+    vsConstB = src.vsConstB;
+    vsConstBlockVersion = srcHasUmaVs ? nextColdBlockVersion() : src.vsConstBlockVersion;
+  }
+  if (srcHasUmaPs || psConstBlockVersion != src.psConstBlockVersion) {
+    if (!src.copyUmaFlatTo(1u, std::as_writable_bytes(std::span(psConstF))))
+      psConstF = src.psConstF;
+    if (srcHasUmaPs && src.umaConstRingCpuData != nullptr && src.umaConstRingCapacity != 0u) {
+      for (std::uint32_t b = 0u; b < d3d9::kUmaPsBankCount; ++b) {
+        const auto& slot = src.umaPsBanks[b];
+        if (slot.live && slot.physOffset <= src.umaConstRingCapacity &&
+            slot.bytes <= src.umaConstRingCapacity - slot.physOffset) {
+          std::memcpy(&psConstF[d3d9::umaBankStartReg(1u, b)],
+                      src.umaConstRingCpuData + slot.physOffset, slot.bytes);
+        }
       }
     }
+    psConstI = src.psConstI;
+    psConstB = src.psConstB;
+    psConstBlockVersion = srcHasUmaPs ? nextColdBlockVersion() : src.psConstBlockVersion;
   }
   umaVsBanks = {};
   umaPsBanks = {};
@@ -311,6 +351,12 @@ void DirectEncodeState::reset() noexcept {
   ++psBufferConstVersion;
   ++renderPassGeneration;
   ++resetGeneration;
+  transformsBlockVersion = 0u;
+  ffpColdBlockVersion = 0u;
+  tssBlockVersion = 0u;
+  samplerBlockVersion = 0u;
+  vsConstBlockVersion = 0u;
+  psConstBlockVersion = 0u;
   renderStates = {};
   // Canonical D3D9 scalar defaults, including float-valued states as raw bits.
   for (unsigned state : {7u, 14u, 16u, 136u, 137u, 141u, 142u, 161u})
@@ -571,10 +617,13 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   if (!anyChanged) return true;
   constDirtyRanges[bank].include(range.startRegister, range.registerCount);
   stateDirty = stateDirty | constBits[bank];
-  if (bank < 3)
+  if (bank < 3) {
     ++vsConstVersion;
-  else
+    vsConstBlockVersion = nextColdBlockVersion();
+  } else {
     ++psConstVersion;
+    psConstBlockVersion = nextColdBlockVersion();
+  }
   if (bank == 0 || bank == 1)
     ++vsBufferConstVersion;
   else if (bank == 3 || bank == 4)
@@ -804,13 +853,19 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           mark(D::Scissor);
           break;
         case D9C_COMMAND_CHUNK_SECTION_MATERIAL:
-          if (apply) material = load<D9CMaterial>(element);
+          if (apply) {
+            material = load<D9CMaterial>(element);
+            ffpColdBlockVersion = nextColdBlockVersion();
+          }
           mark(D::FfpVs);
           break;
         case D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE: {
           auto v = load<D9CCommandChunkWireClipPlane>(element);
           if (v.slot >= clipPlanes.size() || v.reserved0) return false;
-          if (apply) std::copy_n(v.values, 4, clipPlanes[v.slot].begin());
+          if (apply) {
+            std::copy_n(v.values, 4, clipPlanes[v.slot].begin());
+            ffpColdBlockVersion = nextColdBlockVersion();
+          }
           mark(D::FfpVs | D::DrawVolatile);
           break;
         }
@@ -819,7 +874,10 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           if (v.stage >= textureStageStates.size() || v.type >= textureStageStates[0].size())
             return false;
           if (apply && textureStageStates[v.stage][v.type] == v.value) break;
-          if (apply) textureStageStates[v.stage][v.type] = v.value;
+          if (apply) {
+            textureStageStates[v.stage][v.type] = v.value;
+            tssBlockVersion = nextColdBlockVersion();
+          }
           mark(D::FfpVs | D::FfpPs | D::Pipeline);
           break;
         }
@@ -832,6 +890,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
             samplerStates[v.sampler][v.type] = v.value;
             dirtySamplerMask |= 1u << v.sampler;
             dirtySamplerStateOnlyMask |= 1u << v.sampler;
+            samplerBlockVersion = nextColdBlockVersion();
           }
           if (v.type == core::SAMP_SRGB_TEXTURE) {
             mark(D::Textures);
@@ -855,21 +914,30 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
                 (v.state >= kTransformTextureBase && v.state < kTransformTextureBase + 8u) ||
                 (v.state >= kTransformWorldBase && v.state < kTransformWorldBase + 256u)))
             return false;
-          if (apply) transforms[v.state] = v.matrix;
+          if (apply) {
+            transforms[v.state] = v.matrix;
+            transformsBlockVersion = nextColdBlockVersion();
+          }
           mark(D::FfpVs);
           break;
         }
         case D9C_COMMAND_CHUNK_SECTION_LIGHT: {
           auto v = load<D9CCommandChunkWireLight>(element);
           if (v.slot >= lights.size() || v.reserved0) return false;
-          if (apply) lights[v.slot].light = v.light;
+          if (apply) {
+            lights[v.slot].light = v.light;
+            ffpColdBlockVersion = nextColdBlockVersion();
+          }
           mark(D::FfpVs | D::Pipeline);
           break;
         }
         case D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE: {
           auto v = load<D9CCommandChunkWireLightEnable>(element);
           if (v.slot >= lights.size() || v.enabled > 1) return false;
-          if (apply) lights[v.slot].enabled = v.enabled;
+          if (apply) {
+            lights[v.slot].enabled = v.enabled;
+            ffpColdBlockVersion = nextColdBlockVersion();
+          }
           mark(D::FfpVs | D::Pipeline);
           break;
         }
@@ -925,10 +993,12 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
             if (v.stage == 0u) {
               ++vsConstVersion;
               ++vsBufferConstVersion;
+              vsConstBlockVersion = nextColdBlockVersion();
               mark(D::VsConstF);
             } else {
               ++psConstVersion;
               ++psBufferConstVersion;
+              psConstBlockVersion = nextColdBlockVersion();
               mark(D::PsConstF);
             }
           }

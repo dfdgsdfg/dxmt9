@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <memory>
 #include <pthread.h>
 
 namespace dxmt9 {
@@ -501,12 +502,14 @@ void CommandQueue::resetDirectEncodeState(const direct_wire::DirectEncodeDefault
 
 void CommandQueue::runDirectWireEncodeLoop() {
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-  direct_wire::DirectMetalEncoder encoder;
+  auto encoderStorage = std::make_unique<direct_wire::DirectMetalEncoder>();
+  auto& encoder = *encoderStorage;
   encoder.state().bindToCurrentThread();
   perf::PresentWork sample{};
   auto* const work = perf::enabled() && perf::frameSamplingEnabled() ? &sample : nullptr;
   perf::PresentWorkScope workScope(work);
-  direct_wire::MetalDirectBackendOps ops(*this);
+  auto opsStorage = std::make_unique<direct_wire::MetalDirectBackendOps>(*this);
+  auto& ops = *opsStorage;
   ops.bindEncodeState(&encoder.state());
   direct_wire::DirectQueueItem item;
   std::vector<core::Handle> markBufs, markTexs, markSurfs;
