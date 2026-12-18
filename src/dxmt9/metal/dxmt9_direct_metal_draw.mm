@@ -877,31 +877,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       const auto i = std::countr_zero(mask);
       mask &= mask - 1;
       const auto* t = lookedUpTextures[i] = findCachedTexture(s.textures[i].value);
-      std::uint8_t shape = 0;
-      if (t) {
-        const auto format = t->desc.format;
-        const bool rawDepth =
-            format == Format::INTZ || format == Format::DF16 || format == Format::DF24;
-        const bool shadowDepth = format == Format::D24S8 || format == Format::D24X8 ||
-                                 format == Format::D16 || format == Format::D32 ||
-                                 format == Format::D24FS8;
-        const bool depth = rawDepth || shadowDepth;
-        const bool fetch4 = rawDepth || format == Format::R16F || format == Format::R32F ||
-                            format == Format::A8 || format == Format::L8 || format == Format::L16;
-        const bool halfSafe =
-            !depth &&
-            (format == Format::A8R8G8B8 || format == Format::X8R8G8B8 ||
-             format == Format::A8B8G8R8 || format == Format::X8B8G8R8 || format == Format::R5G6B5 ||
-             format == Format::X1R5G5B5 || format == Format::A1R5G5B5 ||
-             format == Format::A4R4G4B4 || format == Format::A8 || format == Format::L8 ||
-             format == Format::A8L8 || format == Format::DXT1 || format == Format::DXT2 ||
-             format == Format::DXT3 || format == Format::DXT4 || format == Format::DXT5 ||
-             format == Format::A16B16G16R16F || format == Format::G16R16F ||
-             format == Format::R16F || format == Format::V8U8 || format == Format::Q8W8V8U8 ||
-             format == Format::ATI1 || format == Format::ATI2);
-        shape = 1u | (static_cast<std::uint8_t>(t->desc.type) << 1) | (shadowDepth ? 0x10u : 0u) |
-                (halfSafe ? 0x20u : 0u) | (depth ? 0x40u : 0u) | (fetch4 ? 0x80u : 0u);
-      }
+      const std::uint8_t shape = t ? t->directShape : 0u;
       if (shape != boundTexShapes_[i]) {
         const bool shadowFlipped = ((shape ^ boundTexShapes_[i]) & 0x10u) != 0u;
         boundTexShapes_[i] = shape;
@@ -1198,15 +1174,56 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     }
   }
   if (has(dirty, DirectDirtyMask::DepthStencil)) {
-    pipeline::DepthStencilKey depthKey;
     const auto& r = s.renderStates;
-    if (!debug::forceVisibleDraw()) {
-      depthKey.depthEnable = r[RS_Z_ENABLE] != 0;
-      depthKey.depthWrite = depthKey.depthEnable && r[RS_Z_WRITE_ENABLE] != 0;
+    const bool forceVis = debug::forceVisibleDraw();
+    const bool hasDepthFmt = activeDepthFormat() != metal_base::PixelFormat::Invalid;
+    const bool hasStencilFmt = activeStencilFormat() != metal_base::PixelFormat::Invalid;
+    const bool stencilOn = !forceVis && hasStencilFmt && r[RS_STENCIL_ENABLE] != 0u;
+    const auto stencilRef = static_cast<std::uint8_t>(r[RS_STENCIL_REF]);
+    const bool stencilChanged = !hasBoundDepthState_ || stencilRef != lastStencilRef_;
+    if (!stencilOn) {
+      const bool depthEnable = !forceVis && hasDepthFmt && r[RS_Z_ENABLE] != 0u;
+      const bool depthWrite = depthEnable && r[RS_Z_WRITE_ENABLE] != 0u;
+      const u32 rawFunc = depthEnable ? r[RS_Z_FUNC] : static_cast<u32>(CompareFunc::Always);
+      const u32 canonFunc =
+          (rawFunc >= 1u && rawFunc <= 8u) ? rawFunc : static_cast<u32>(CompareFunc::Always);
+      const std::uint8_t fastIdx = static_cast<std::uint8_t>(
+          (depthEnable ? 16u : 0u) | (depthWrite ? 8u : 0u) | (canonFunc - 1u));
+      if (!hasBoundDepthState_ || lastBoundNoStencilIdx_ != fastIdx) {
+        auto& slot = fastNoStencilDss_[fastIdx];
+        if (!slot) {
+          pipeline::DepthStencilKey depthKey;
+          depthKey.depthEnable = depthEnable;
+          depthKey.depthWrite = depthWrite;
+          depthKey.depthFunc = canonFunc;
+          auto d = queue_.device();
+          slot = cache.depthStencilStateFor(d, depthKey);
+          if (!slot) return logDirectWireFailure(activeSeqId_);
+        }
+        const metal_base::MtlDepthStencilRef dss{slot.handle};
+        if (stencilChanged) {
+          encoder.setDepthStencilState(dss, stencilRef);
+          lastStencilRef_ = stencilRef;
+          (void)bindingShadow_.decideStencilRefBind(stencilRef);
+        } else {
+          encoder.setDepthStencilStateOnly(dss);
+        }
+        lastBoundNoStencilIdx_ = fastIdx;
+        hasBoundDepthState_ = true;
+      } else if (stencilChanged) {
+        if (bindingShadow_.decideStencilRefBind(stencilRef)) {
+          encoder.setStencilReferenceValue(stencilRef);
+        }
+        lastStencilRef_ = stencilRef;
+      }
+    } else {
+      pipeline::DepthStencilKey depthKey;
+      depthKey.depthEnable = hasDepthFmt && r[RS_Z_ENABLE] != 0u;
+      depthKey.depthWrite = depthKey.depthEnable && r[RS_Z_WRITE_ENABLE] != 0u;
       depthKey.depthFunc =
           depthKey.depthEnable ? r[RS_Z_FUNC] : static_cast<u32>(CompareFunc::Always);
       auto& front = depthKey.front;
-      front.enabled = r[RS_STENCIL_ENABLE] != 0;
+      front.enabled = true;
       front.compareFunction = r[RS_STENCIL_FUNC];
       front.failureOperation = r[RS_STENCIL_FAIL];
       front.depthFailureOperation = r[RS_STENCIL_ZFAIL];
@@ -1220,44 +1237,35 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         depthKey.back.depthFailureOperation = r[RS_STENCIL_CCW_ZFAIL];
         depthKey.back.passOperation = r[RS_STENCIL_CCW_PASS];
       }
-    }
-    if (activeDepthFormat() == metal_base::PixelFormat::Invalid) {
-      depthKey.depthEnable = false;
-      depthKey.depthWrite = false;
-      depthKey.depthFunc = static_cast<u32>(CompareFunc::Always);
-    }
-    if (activeStencilFormat() == metal_base::PixelFormat::Invalid) {
-      depthKey.front.enabled = false;
-      depthKey.back.enabled = false;
-    }
-    const auto stencilRef = static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]);
-    const bool depthChanged = !hasBoundDepthState_ || depthKey != lastDepthKey_;
-    const bool stencilChanged = !hasBoundDepthState_ || stencilRef != lastStencilRef_;
-    if (depthChanged) {
-      metal_base::MtlDepthStencilRef dss{};
-      if (auto* hit = localDepthStencilCache_.find(depthKey)) {
-        dss = metal_base::MtlDepthStencilRef{hit->handle};
-      } else {
-        auto d = queue_.device();
-        auto builtDss = cache.depthStencilStateFor(d, depthKey);
-        if (!builtDss) return logDirectWireFailure(activeSeqId_);
-        dss = metal_base::MtlDepthStencilRef{builtDss.handle};
-        localDepthStencilCache_.emplace(depthKey, std::move(builtDss));
-      }
-      if (stencilChanged) {
-        encoder.setDepthStencilState(dss, stencilRef);
+      const bool depthChanged =
+          !hasBoundDepthState_ || lastBoundNoStencilIdx_ != 0xffu || depthKey != lastDepthKey_;
+      if (depthChanged) {
+        metal_base::MtlDepthStencilRef dss{};
+        if (auto* hit = localDepthStencilCache_.find(depthKey)) {
+          dss = metal_base::MtlDepthStencilRef{hit->handle};
+        } else {
+          auto d = queue_.device();
+          auto builtDss = cache.depthStencilStateFor(d, depthKey);
+          if (!builtDss) return logDirectWireFailure(activeSeqId_);
+          dss = metal_base::MtlDepthStencilRef{builtDss.handle};
+          localDepthStencilCache_.emplace(depthKey, std::move(builtDss));
+        }
+        if (stencilChanged) {
+          encoder.setDepthStencilState(dss, stencilRef);
+          lastStencilRef_ = stencilRef;
+          (void)bindingShadow_.decideStencilRefBind(stencilRef);
+        } else {
+          encoder.setDepthStencilStateOnly(dss);
+        }
+        lastDepthKey_ = depthKey;
+        lastBoundNoStencilIdx_ = 0xffu;
+        hasBoundDepthState_ = true;
+      } else if (stencilChanged) {
+        if (bindingShadow_.decideStencilRefBind(stencilRef)) {
+          encoder.setStencilReferenceValue(stencilRef);
+        }
         lastStencilRef_ = stencilRef;
-        (void)bindingShadow_.decideStencilRefBind(stencilRef);
-      } else {
-        encoder.setDepthStencilStateOnly(dss);
       }
-      lastDepthKey_ = depthKey;
-      hasBoundDepthState_ = true;
-    } else if (stencilChanged) {
-      if (bindingShadow_.decideStencilRefBind(stencilRef)) {
-        encoder.setStencilReferenceValue(stencilRef);
-      }
-      lastStencilRef_ = stencilRef;
     }
     clean(s, DirectDirtyMask::DepthStencil);
   }
@@ -2171,16 +2179,18 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         }
         const bool depthCompare =
             (i < kMaxFragmentSamplers) && ((boundTexShapes_[i] & 0x10u) != 0u);
-        DirectSamplerKey skey{};
-        for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-          skey.states[j - 1] = s.samplerStates[i][j];
-        skey.lodBits = std::bit_cast<u32>(float(lod));
-        skey.depthCompare = depthCompare ? 1u : 0u;
+        const std::uint64_t packedKey = packDirectSamplerKey(s.samplerStates[i], lod, depthCompare);
         metal_base::MtlSamplerRef sampler{};
         u64 sampGpuId = 0u;
-        if (auto* hit = localSamplerCache_.find(skey)) {
+        auto& l0 = samplerSlotL0_[i];
+        if ((samplerSlotL0ValidMask_ & bit) != 0u && l0.packedKey == packedKey) {
+          sampler = metal_base::MtlSamplerRef{l0.handle};
+          sampGpuId = l0.gpuResourceId;
+        } else if (auto* hit = localSamplerCache_.find(packedKey)) {
           sampler = metal_base::MtlSamplerRef{hit->state.handle};
           sampGpuId = hit->gpuResourceId;
+          l0 = {.packedKey = packedKey, .handle = sampler.handle, .gpuResourceId = sampGpuId};
+          samplerSlotL0ValidMask_ |= bit;
         } else {
           if (!samplerDevice) samplerDevice.emplace(queue_.device());
           core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
@@ -2191,10 +2201,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           if (!builtSampler) return logDirectWireFailure(activeSeqId_);
           sampler = metal_base::MtlSamplerRef{builtSampler.handle};
           sampGpuId = metal_direct::samplerGpuResourceId(sampler);
-          localSamplerCache_.emplace(skey, DirectCachedSampler{
-                                               .state = std::move(builtSampler),
-                                               .gpuResourceId = sampGpuId,
-                                           });
+          localSamplerCache_.emplace(packedKey, DirectCachedSampler{
+                                                    .state = std::move(builtSampler),
+                                                    .gpuResourceId = sampGpuId,
+                                                });
+          l0 = {.packedKey = packedKey, .handle = sampler.handle, .gpuResourceId = sampGpuId};
+          samplerSlotL0ValidMask_ |= bit;
         }
         if (i < kMaxFragmentSamplers) {
           if (bindingShadow_.decideFragSampBind(i, sampler.handle)) {

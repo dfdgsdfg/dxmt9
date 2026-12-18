@@ -517,33 +517,64 @@ private:
   [[gnu::noinline]] bool prepareFfpPixelConstantsSlow(const DirectEncodeState& s,
                                                       bool forceUpload) noexcept;
 
-  struct DirectSamplerKey {
-    std::array<std::uint32_t, 13> states{};
-    std::uint32_t lodBits = 0;
-    std::uint32_t depthCompare = 0;
-    bool operator==(const DirectSamplerKey& rhs) const noexcept {
-      return std::memcmp(this, &rhs, sizeof(DirectSamplerKey)) == 0;
-    }
-  };
-  static_assert(sizeof(DirectSamplerKey) == 60u);
-  static_assert(std::tuple_size_v<decltype(DirectEncodeState::samplerStates)::value_type> == 14u,
-                "DirectSamplerKey assumes 13 sampler state indices (1..13)");
-  struct DirectSamplerKeyHash {
-    std::size_t operator()(const DirectSamplerKey& k) const noexcept {
-      std::uint64_t h = 1469598103934665603ull;
-      for (std::size_t off = 0u; off + sizeof(std::uint64_t) <= 56u; off += sizeof(std::uint64_t)) {
-        std::uint64_t word = 0u;
-        std::memcpy(&word, reinterpret_cast<const std::byte*>(&k) + off, sizeof(word));
-        h ^= word;
-        h *= 1099511628211ull;
+  // Canonical 64-bit sampler key matching every Metal-observable field of
+  // `pipeline::Cache::samplerStateFor` (`makeSamplerInfo`), eliminating 60-byte
+  // copies/hashes/memcmps and irrelevant D3D9 states (SRGB, MIPMAPLODBIAS,
+  // ELEMENTINDEX, DMAPOFFSET, unused BORDERCOLOR, MAXMIPLEVEL under MIP=NONE).
+  static constexpr std::uint64_t packDirectSamplerKey(const std::array<std::uint32_t, 14>& states,
+                                                      std::uint32_t lod,
+                                                      bool depthCompare) noexcept {
+    auto canonAddr = [](std::uint32_t v) constexpr noexcept -> std::uint64_t {
+      switch (v) {
+        case 1u:
+          return 0u;  // Repeat
+        case 2u:
+          return 1u;  // MirrorRepeat
+        case 5u:
+          return 2u;  // MirrorClampToEdge
+        case 4u:
+          return 3u;  // ClampToBorderColor
+        default:
+          return 4u;  // ClampToEdge
       }
-      h ^= k.depthCompare;
-      h *= 1099511628211ull;
-      return static_cast<std::size_t>(h ^ (h >> 33));
+    };
+    const std::uint64_t minF = states[core::SAMP_MIN_FILTER] > 1u ? 1ull : 0ull;
+    const std::uint64_t magF = states[core::SAMP_MAG_FILTER] > 1u ? 1ull : 0ull;
+    const std::uint32_t rawMip = states[core::SAMP_MIP_FILTER];
+    const std::uint64_t mipF = rawMip == 2u ? 2ull : (rawMip == 1u ? 1ull : 0ull);
+    const std::uint64_t addrU = canonAddr(states[core::SAMP_ADDRESS_U]);
+    const std::uint64_t addrV = canonAddr(states[core::SAMP_ADDRESS_V]);
+    const std::uint64_t addrW = canonAddr(states[core::SAMP_ADDRESS_W]);
+    std::uint64_t border = 0ull;
+    if (addrU == 3ull || addrV == 3ull || addrW == 3ull) {
+      const std::uint32_t bc = states[core::SAMP_BORDER_COLOR];
+      border = (bc == 0xffffffffu) ? 2ull : (((bc >> 24u) == 0u) ? 0ull : 1ull);
+    }
+    const std::uint64_t cmp = depthCompare ? 1ull : 0ull;
+    const std::uint32_t rawAniso = depthCompare ? 1u : states[core::SAMP_MAX_ANISOTROPY];
+    const std::uint64_t aniso =
+        rawAniso > 0xffffu ? 0xffffull : static_cast<std::uint64_t>(rawAniso);
+    const std::uint32_t effLod =
+        (mipF == 0ull) ? lod : std::max(lod, states[core::SAMP_MAX_MIP_LEVEL]);
+    return minF | (magF << 1u) | (mipF << 2u) | (addrU << 4u) | (addrV << 7u) | (addrW << 10u) |
+           (border << 13u) | (cmp << 15u) | (aniso << 16u) |
+           (static_cast<std::uint64_t>(effLod) << 32u);
+  }
+  struct DirectSamplerKeyHash {
+    std::size_t operator()(std::uint64_t k) const noexcept {
+      std::uint64_t h = k ^ (k >> 33u);
+      h *= 0xff51afd7ed558ccdull;
+      h ^= h >> 33u;
+      return static_cast<std::size_t>(h);
     }
   };
   struct DirectCachedSampler {
     metal_base::MtlSamplerHandle state{};
+    std::uint64_t gpuResourceId = 0u;
+  };
+  struct SamplerSlotL0 {
+    std::uint64_t packedKey = 0u;
+    obj_handle_t handle = kNullObjHandle;
     std::uint64_t gpuResourceId = 0u;
   };
   static constexpr std::size_t kFastPsoL0Slots = 64u;
@@ -557,8 +588,13 @@ private:
       localPsoCache_{};
   DirectPsoMemo psoMemo_{};
   bool psoMemoEnabled_ = false;
-  FlatOpenHashCache<DirectSamplerKey, DirectCachedSampler, DirectSamplerKeyHash, 16u>
+  FlatOpenHashCache<std::uint64_t, DirectCachedSampler, DirectSamplerKeyHash, 16u>
       localSamplerCache_{};
+  std::array<SamplerSlotL0, core::kMaxTextures> samplerSlotL0_{};
+  std::uint32_t samplerSlotL0ValidMask_ = 0u;
+  // O(1) direct-indexed table for all 32 no-stencil depth states:
+  // idx = (depthEnable << 4) | (depthWrite << 3) | (canonDepthFunc - 1).
+  std::array<metal_base::MtlDepthStencilHandle, 32> fastNoStencilDss_{};
   FlatOpenHashCache<pipeline::DepthStencilKey, metal_base::MtlDepthStencilHandle,
                     pipeline::DepthStencilKeyHash, 16u>
       localDepthStencilCache_{};
@@ -571,6 +607,7 @@ private:
   bool lastDrawWasPointPrim_ = false;
   std::uint64_t lastDrawStageInHash_ = 0u;
   bool hasBoundDepthState_ = false;
+  std::uint8_t lastBoundNoStencilIdx_ = 0xffu;
   pipeline::DepthStencilKey lastDepthKey_{};
   std::uint8_t lastStencilRef_ = 0;
   bool hasBoundLodBias_ = false;

@@ -250,10 +250,15 @@ public:
   static constexpr std::size_t setIndex(const DirectPsoInputs& input) noexcept {
     const bool blendOn = (input.packedFlags & DirectPsoInputs::kFlagBlendEnable) != 0u;
     const std::uint64_t blendWord =
-        blendOn ? ((static_cast<std::uint64_t>(input.blendOpsAndFactors[0]) << 8u) |
-                   (static_cast<std::uint64_t>(input.blendOpsAndFactors[1]) << 24u))
+        blendOn ? ((static_cast<std::uint64_t>(input.blendOpsAndFactors[0]) & 0xfu) |
+                   ((static_cast<std::uint64_t>(input.blendOpsAndFactors[1]) & 0xfu) << 4u) |
+                   ((static_cast<std::uint64_t>(input.blendOpsAndFactors[2]) & 0x1fu) << 8u) |
+                   ((static_cast<std::uint64_t>(input.blendOpsAndFactors[3]) & 0x1fu) << 13u) |
+                   ((static_cast<std::uint64_t>(input.blendOpsAndFactors[4]) & 0x1fu) << 18u) |
+                   ((static_cast<std::uint64_t>(input.blendOpsAndFactors[5]) & 0x1fu) << 23u))
                 : 0ull;
-    const std::uint64_t stateWord = static_cast<std::uint64_t>(input.colorWrite[0]) | blendWord |
+    const std::uint64_t stateWord = static_cast<std::uint64_t>(input.colorWrite[0]) |
+                                    (blendWord << 8u) |
                                     (static_cast<std::uint64_t>(input.context.formats[0]) << 40u);
     const std::uint64_t tag = input.vs.value ^ std::rotl(input.ps.value, 17) ^
                               std::rotl(input.decl.value, 33) ^ input.textures ^
