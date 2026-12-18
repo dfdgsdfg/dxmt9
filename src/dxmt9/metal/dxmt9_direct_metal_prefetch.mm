@@ -333,6 +333,21 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
   } else {
     result.usedFloatMask.fill(~0ull);
   }
+  std::uint16_t bankBits = 0u;
+  if (vertex) {
+    for (u32 b = 0u; b < uniform::kVsDirectBankCount; ++b) {
+      if (uniform::extractVsDirectBankMask(result.usedFloatMask, b) != 0u) {
+        bankBits |= static_cast<std::uint16_t>(1u << b);
+      }
+    }
+  } else {
+    for (u32 b = 0u; b < uniform::kPsConstBankCount; ++b) {
+      if (uniform::extractVsBankMask(result.usedFloatMask, b) != 0u) {
+        bankBits |= static_cast<std::uint16_t>(1u << b);
+      }
+    }
+  }
+  result.usedDirectBankMask = bankBits;
   if (shaderUsageCache_.size() > 4096) shaderUsageCache_.clear();
   shaderUsageCache_.emplace(key, result);
   return result;

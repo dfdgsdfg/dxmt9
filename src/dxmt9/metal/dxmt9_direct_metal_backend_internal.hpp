@@ -294,6 +294,7 @@ private:
     bool psUsesDiscard = false;
     std::uint8_t psWrittenColorMask = 0u;
     bool hasPsLiveness = false;
+    std::uint16_t usedDirectBankMask = 0u;
     shaders::VSOutLayout psLivenessNoFog{};
     shaders::VSOutLayout psLivenessWithFog{};
     shaders::ProgrammableVertexDclSemantics vertexInputs{};

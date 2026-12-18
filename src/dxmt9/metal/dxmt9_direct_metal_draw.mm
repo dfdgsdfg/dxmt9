@@ -1603,7 +1603,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         materializeStageUmaFlatToShadow(s, 0u);
       }
       const bool indexedOrUnknown = usage.unknown || usage.indexedFloat || !shaderUsagePtr;
-      for (u32 b = 0u; b < uniform::kVsDirectBankCount; ++b) {
+      u32 activeBanks = indexedOrUnknown ? ((1u << uniform::kVsDirectBankCount) - 1u)
+                                         : static_cast<u32>(shaderUsagePtr->usedDirectBankMask);
+      while (activeBanks != 0u) {
+        const u32 b = static_cast<u32>(std::countr_zero(activeBanks));
+        activeBanks &= activeBanks - 1u;
         const u32 bankUsedMask =
             indexedOrUnknown ? uniform::vsDirectBankFullMask(b)
                              : uniform::extractVsDirectBankMask(shaderUsagePtr->usedFloatMask, b);
@@ -1784,7 +1788,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         materializeStageUmaFlatToShadow(s, 1u);
       }
       const bool indexedOrUnknown = usage.unknown || usage.indexedFloat || !shaderUsagePtr;
-      for (u32 b = 0u; b < uniform::kPsConstBankCount; ++b) {
+      u32 activeBanks = indexedOrUnknown ? ((1u << uniform::kPsConstBankCount) - 1u)
+                                         : static_cast<u32>(shaderUsagePtr->usedDirectBankMask);
+      while (activeBanks != 0u) {
+        const u32 b = static_cast<u32>(std::countr_zero(activeBanks));
+        activeBanks &= activeBanks - 1u;
         const u32 bankUsedMask = indexedOrUnknown
                                      ? 0xffffffffu
                                      : uniform::extractVsBankMask(shaderUsagePtr->usedFloatMask, b);
