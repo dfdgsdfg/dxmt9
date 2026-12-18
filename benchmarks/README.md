@@ -118,3 +118,46 @@ qualified baseline). Scheduling variance and timer quantization are visible;
 references, actual bridge counters and supervised Wine wild ABBA promotion
 remain excluded. No FPS or production optimization claim follows from this
 native CPU benchmark or its diagnostic oracle ratio.
+
+## Property-fuzz CPU benchmark suite (`benchmarks/seeds/pbt/`)
+
+To reduce Mach timer quantization and cover broader DirectWire CPU hot paths
+without Wine or GPU overhead, `scripts/perf/generate_pbt_bench_corpus.py`
+searches bounded domain motifs (seed `20261218`, 64 cases/workload, tiled to
+512 draws/chunk) and commits 8 canonical V2 seeds under `benchmarks/seeds/pbt/`:
+
+| Seed | Draws | Primary stress target |
+|---|---:|---|
+| `steady_512` | 512 | Repeated triangle-list draws, baseline steady state |
+| `const_churn_512` | 512 | All 6 constant banks (`SET_{VS,PS}_CONST_{F,I,B}`), span widening & A/B/A churn |
+| `state_thrash_512` | 512 | High sparse section fan-out (RS, textures, streams, shaders, vertex input, IB, viewport, scissor, TSS, samplers) |
+| `raw_alias_512` | 512 | RT0/texture alias RAW hazard splits (`511` splits) |
+| `pass_elision_tbdr` | 512 | Multi-pass full color+DS overwrite clears (`85` discarded color/depth/stencil stores under `tbdr`, `0` under `conservative`) |
+| `clear_mix_512` | 512 | Alternating full fused clears and partial scissored immediate clears |
+| `up_mixed_512` | 512 | Mixed `DrawPrimitive`, `DrawIndexedPrimitive`, `DrawPrimitiveUP` (list + fan), `DrawIndexedPrimitiveUP` |
+| `stream_indexed_512` | 512 | Indexed stream/IB churn interleaved with `tryRepeatIndexed`-eligible runs |
+
+`dxmt9-bench` additionally supports `--batch N` (multiple chunk executions per
+timed sample), `--policy off|per-pass|per-n`, `--policy-cap N`,
+`--pass-lowering tbdr|conservative`, and single-process observer-off policy ABBA
+via `--compare lowering|commit-policy`.
+
+```sh
+# Regenerate and verify the PBT corpus against production dxmt9-bench:
+bash scripts/run_python.sh scripts/perf/generate_pbt_bench_corpus.py \
+  --out benchmarks/seeds/pbt --verify-bench build/benchmarks/dxmt9-bench
+
+# Collect a batched baseline + bench_compare.sh-compatible aggregate JSON:
+bash scripts/run_python.sh scripts/perf/run_pbt_bench.py --mode baseline \
+  --bin build/benchmarks/dxmt9-bench --batch 8 --warmup 30 --iters 25 --rounds 4 \
+  --json-out benchmarks/results/pbt_base.json --raw-out benchmarks/results/pbt_base.jsonl
+bash scripts/bench_compare.sh benchmarks/results/pbt_base.json benchmarks/results/pbt_base.json
+
+# Compare two dxmt9-bench binaries via interleaved ABBA rounds (fails on >5% or counter regression):
+bash scripts/run_python.sh scripts/perf/run_pbt_bench.py --mode abba \
+  --baseline-bin /path/to/base/dxmt9-bench --candidate-bin ./build/benchmarks/dxmt9-bench
+
+# Single-process observer-off policy ABBA (TBDR vs Conservative, or Off vs PerRenderPass):
+bash scripts/run_python.sh scripts/perf/run_pbt_bench.py --mode policy-abba \
+  --bin build/benchmarks/dxmt9-bench --compare lowering --batch 8 --warmup 30 --iters 25 --rounds 4
+```

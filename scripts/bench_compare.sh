@@ -33,20 +33,35 @@ def numeric(value):
   return value
 
 
+VALID_ABBA_PAIRS = {
+  ("serial", "direct-wire"),
+  ("conservative", "tbdr"),
+  ("policy-off", "policy-per-pass"),
+}
+ALLOWED_LANES = {lane for pair in VALID_ABBA_PAIRS for lane in pair}
+
+
 def differential(lines):
   groups = {}
+  group_slots = {}
   identities = {}
   seen = set()
   for line in lines.splitlines():
+    if not line.strip():
+      continue
     row = json.loads(line, object_pairs_hook=unique)
     key = (row["scenario"], row["seed_id"])
     lane = row["lane"]
-    if lane not in ("serial", "direct-wire"):
+    if lane not in ALLOWED_LANES:
       raise ValueError("unknown lane")
-    if not isinstance(row["round"], int) or row["round"] < 0 or not isinstance(row["sample"], int) or row["sample"] < 0:
+    if (isinstance(row["round"], bool) or not isinstance(row["round"], int) or row["round"] < 0 or
+        isinstance(row["sample"], bool) or not isinstance(row["sample"], int) or row["sample"] < 0):
       raise ValueError("invalid sample ordinal")
-    expected = "serial" if row["round"] % 4 in (0, 3) else "direct-wire"
-    if lane != expected:
+    slot = 0 if row["round"] % 4 in (0, 3) else 1
+    slots = group_slots.setdefault(key, {})
+    if slots.setdefault(slot, lane) != lane:
+      raise ValueError("non-ABBA sample order")
+    if 0 in slots and 1 in slots and (slots[0], slots[1]) not in VALID_ABBA_PAIRS:
       raise ValueError("non-ABBA sample order")
     identity = tuple(row.get(k) for k in ("seed_sha256", "campaign_id", "workload_class", "seed"))
     if not all(identity) or identities.setdefault(key, identity) != identity:
@@ -55,9 +70,10 @@ def differential(lines):
     if sample in seen:
       raise ValueError("duplicate sample")
     seen.add(sample)
-    if row["iterations"] != 1 or numeric(row["elapsed_ns"]) <= 0:
+    if (isinstance(row["iterations"], bool) or not isinstance(row["iterations"], int) or
+        row["iterations"] <= 0 or numeric(row["elapsed_ns"]) <= 0):
       raise ValueError("invalid timing denominator")
-    if lane == "direct-wire" and numeric(row["post_warmup_allocs"]) != 0:
+    if lane != "serial" and numeric(row["post_warmup_allocs"]) != 0:
       raise ValueError("direct lane allocated after warmup")
     value = numeric(row["ns_per_record"])
     if value <= 0:
@@ -65,8 +81,18 @@ def differential(lines):
     groups.setdefault(key, {}).setdefault(lane, []).append(value)
   if not groups:
     raise ValueError("empty differential samples")
-  print("Scenario seed serial_median_ns/record serial_IQR direct_median_ns/record direct_IQR speedup (serial oracle diagnostic/unqualified)")
+  header_printed = False
   for key, lanes in sorted(groups.items()):
+    slots = group_slots[key]
+    if 0 not in slots or 1 not in slots or (slots[0], slots[1]) not in VALID_ABBA_PAIRS:
+      raise ValueError("incomplete ABBA rounds")
+    pair = (slots[0], slots[1])
+    if not header_printed:
+      if pair == ("serial", "direct-wire"):
+        print("Scenario seed serial_median_ns/record serial_IQR direct_median_ns/record direct_IQR speedup (serial oracle diagnostic/unqualified)")
+      else:
+        print(f"Scenario seed {pair[0]}_median_ns/record {pair[0]}_IQR {pair[1]}_median_ns/record {pair[1]}_IQR speedup (observer-off policy ABBA)")
+      header_printed = True
     rounds = {}
     for scenario, seed, lane, round_id, sample_id in seen:
       if (scenario, seed) == key:
@@ -76,10 +102,10 @@ def differential(lines):
     expected_samples = set(range(len(rounds[0])))
     if any(samples != expected_samples for samples in rounds.values()):
       raise ValueError("incomplete round samples")
-    if set(lanes) != {"serial", "direct-wire"} or len(lanes["serial"]) != len(lanes["direct-wire"]):
+    if set(lanes) != set(pair) or len(lanes[pair[0]]) != len(lanes[pair[1]]):
       raise ValueError("missing or unequal lane samples")
     values = []
-    for lane in ("serial", "direct-wire"):
+    for lane in pair:
       data = sorted(lanes[lane])
       def rank(p):
         return data[max(0, math.ceil(p * len(data)) - 1)]
