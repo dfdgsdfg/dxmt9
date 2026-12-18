@@ -310,7 +310,7 @@ private:
     // direct unmodified `MOV`, else `-1`.
     std::array<std::int8_t, 8> vsPassthroughTexcoord{-1, -1, -1, -1, -1, -1, -1, -1};
   };
-  CachedShaderUsage resolveShaderUsage(const core::ShaderRef& ref, bool vertex);
+  const CachedShaderUsage& resolveShaderUsage(const core::ShaderRef& ref, bool vertex);
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(const core::ShaderRef& ref,
                                                              bool vertex);
   SoaFlatL0Cache<CachedShaderUsage, 64u> shaderUsageCache_{};
@@ -437,9 +437,9 @@ private:
   std::vector<DirectBufferUploadOverride> inStreamBufferOverrides_{};
   core::Handle cachedVsHandle_{}, cachedPsHandle_{}, cachedDeclHandle_{}, cachedIbHandle_{};
   core::ShaderRef cachedVsRef_{}, cachedPsRef_{};
-  CachedShaderUsage cachedVsUsage_{}, cachedPsUsage_{};
-  bool cachedVsUsageValid_ = false;
-  bool cachedPsUsageValid_ = false;
+  const CachedShaderUsage* cachedVsUsage_ = nullptr;
+  const CachedShaderUsage* cachedPsUsage_ = nullptr;
+  std::uint32_t cachedShaderUsageGen_ = 0u;
   core::VertexDeclSnapshot cachedDeclSnapshot_{};
   std::uint32_t cachedConsumedStreams_ = 1u;
   core::Handle cachedLastDeclLayoutHandle_{};

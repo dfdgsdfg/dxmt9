@@ -772,7 +772,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
   const auto& adapter = cachedDrawAdapter_;
-  if (s.vertexShader && (s.vertexShader != cachedVsHandle_ || !cachedVsUsageValid_)) {
+  if (cachedShaderUsageGen_ != shaderUsageCache_.generation()) {
+    cachedVsUsage_ = nullptr;
+    cachedPsUsage_ = nullptr;
+    cachedShaderUsageGen_ = shaderUsageCache_.generation();
+  }
+  if (s.vertexShader && (s.vertexShader != cachedVsHandle_ || !cachedVsUsage_)) {
     if (s.vertexShader != cachedVsHandle_) {
       ShaderRef ref;
       if (!adapter.resolveVertexShader ||
@@ -781,10 +786,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       cachedVsRef_ = std::move(ref);
       cachedVsHandle_ = s.vertexShader;
     }
-    cachedVsUsage_ = resolveShaderUsage(cachedVsRef_, true);
-    cachedVsUsageValid_ = true;
+    cachedVsUsage_ = &resolveShaderUsage(cachedVsRef_, true);
+    if (cachedShaderUsageGen_ != shaderUsageCache_.generation()) {
+      cachedPsUsage_ = nullptr;
+      cachedShaderUsageGen_ = shaderUsageCache_.generation();
+    }
   }
-  if (s.pixelShader && (s.pixelShader != cachedPsHandle_ || !cachedPsUsageValid_)) {
+  if (s.pixelShader && (s.pixelShader != cachedPsHandle_ || !cachedPsUsage_)) {
     if (s.pixelShader != cachedPsHandle_) {
       ShaderRef ref;
       if (!adapter.resolvePixelShader ||
@@ -793,16 +801,26 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       cachedPsRef_ = std::move(ref);
       cachedPsHandle_ = s.pixelShader;
     }
-    cachedPsUsage_ = resolveShaderUsage(cachedPsRef_, false);
-    cachedPsUsageValid_ = true;
+    cachedPsUsage_ = &resolveShaderUsage(cachedPsRef_, false);
+    if (cachedShaderUsageGen_ != shaderUsageCache_.generation()) {
+      cachedShaderUsageGen_ = shaderUsageCache_.generation();
+      if (s.vertexShader) {
+        cachedVsUsage_ = &resolveShaderUsage(cachedVsRef_, true);
+        cachedShaderUsageGen_ = shaderUsageCache_.generation();
+      } else {
+        cachedVsUsage_ = nullptr;
+      }
+    }
   }
+  DXMT9_ASSERT(!s.vertexShader || cachedVsUsage_);
+  DXMT9_ASSERT(!s.pixelShader || cachedPsUsage_);
   // Indexed/skinned shaders (hasRelativeConstReads) use a single flat VsConsts/PsConsts
   // buffer at slot 0 so dynamic bone loads (`c[a0.x + k]`) compile to a single AGX load
   // instead of an 11-way bank switch; non-indexed shaders keep 11-bank / 7-bank sub-banks.
-  const bool useDirectVsBanks = bool(s.vertexShader) && !cachedVsUsage_.constants.indexedFloat &&
-                                !cachedVsUsage_.constants.unknown && ensureDirectVsBankDummy();
-  const bool useDirectPsBanks = bool(s.pixelShader) && !cachedPsUsage_.constants.indexedFloat &&
-                                !cachedPsUsage_.constants.unknown && ensureDirectVsBankDummy();
+  const bool useDirectVsBanks = bool(s.vertexShader) && !cachedVsUsage_->constants.indexedFloat &&
+                                !cachedVsUsage_->constants.unknown && ensureDirectVsBankDummy();
+  const bool useDirectPsBanks = bool(s.pixelShader) && !cachedPsUsage_->constants.indexedFloat &&
+                                !cachedPsUsage_->constants.unknown && ensureDirectVsBankDummy();
   if (s.vertexDeclaration != cachedDeclHandle_) {
     VertexDeclSnapshot decl;
     if (s.vertexDeclaration &&
@@ -948,7 +966,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       std::optional<shaders::VertexDescriptorSpec> stageInSpecOpt;
       if (s.vertexShader) {
         stageInSpecOpt = shaders::buildProgrammableVertexDescriptorSpec(
-            cachedDeclSnapshot_, cachedVsUsage_.vertexInputs, streamFacts, indexed,
+            cachedDeclSnapshot_, cachedVsUsage_->vertexInputs, streamFacts, indexed,
             draw.baseVertex);
       } else if (fixedFfpLayout && !baseVertexNeg) {
         stageInSpecOpt = ffp::buildFfpVertexDescriptorSpec(
@@ -991,7 +1009,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   // Keep large value projections out of constant/stream-only draws. The
   // canonical pure helpers remain the authority for keys and sampler probes.
   const bool psNeedsFfpPs =
-      !s.pixelShader || cachedPsUsage_.readsFfpPs || state::fragmentFogCouldApply(s.renderStates);
+      !s.pixelShader || cachedPsUsage_->readsFfpPs || state::fragmentFogCouldApply(s.renderStates);
   const bool flushFfpPs = psNeedsFfpPs && (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_);
   bool lodBiasBecameActive = false;
   const auto colorFormats = [&]() -> std::array<u32, 4> {
@@ -1007,7 +1025,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         .descriptorHash = stageInHash,
         .sampleCount = activeSampleCount(),
         .declFvf = cachedDeclSnapshot_.fvf,
-        .usedSamplers = cachedPsUsage_.samplerMask & 0xffffu,
+        .usedSamplers = cachedPsUsage_->samplerMask & 0xffffu,
         .stageIn = useStageIn,
         .point = isPointPrim,
         .depthOrStencil = activeDepthFormat() != metal_base::PixelFormat::Invalid ||
@@ -1203,7 +1221,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       keyInput.useStageInVertexFetch = useStageIn;
       keyInput.vertexDescriptorHash = stageInHash;
       if (s.pixelShader) {
-        keyInput.psUsedSamplerMask = cachedPsUsage_.samplerMask & 0xffffu;
+        keyInput.psUsedSamplerMask = cachedPsUsage_->samplerMask & 0xffffu;
         bool usesTypes = true;
         if (const auto* bc = psRefPtr->bytecode(); bc && bc->bytes.size() >= 4u) {
           std::uint32_t ver = 0u;
@@ -1218,10 +1236,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
 
     shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
     if (shouldTrimVsOut(vsRefPtr->hash, psRefPtr->hash)) {
-      if (s.pixelShader && cachedPsUsage_.hasPsLiveness) {
+      if (s.pixelShader && cachedPsUsage_->hasPsLiveness) {
         resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
-                            ? cachedPsUsage_.psLivenessWithFog
-                            : cachedPsUsage_.psLivenessNoFog;
+                            ? cachedPsUsage_->psLivenessWithFog
+                            : cachedPsUsage_->psLivenessNoFog;
         resolvedVsOut.pointSize = isPointPrim;
       } else if (!s.pixelShader && psRefPtr->pixelKey() != nullptr) {
         resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(
@@ -1276,7 +1294,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     key.psDirectBankedFloat = useDirectPsBanks;
     if (s.pixelShader) {
       u16 halfMask = 0u;
-      u32 psSamp = cachedPsUsage_.samplerMask & 0xffffu;
+      u32 psSamp = cachedPsUsage_->samplerMask & 0xffffu;
       while (psSamp != 0u) {
         const u32 st = std::countr_zero(psSamp);
         psSamp &= psSamp - 1u;
@@ -1301,7 +1319,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     const bool psSideEffectFree =
         !key.alphaTestActive && !key.alphaToCoverage && !key.multisampleMaskActive &&
         !debug::forceFragmentShaderColor() &&
-        (!s.pixelShader || (!cachedPsUsage_.psWritesDepth && !cachedPsUsage_.psUsesDiscard));
+        (!s.pixelShader || (!cachedPsUsage_->psWritesDepth && !cachedPsUsage_->psUsesDiscard));
     if (allColorWritesMasked && psSideEffectFree &&
         (activeDepthFormat() != metal_base::PixelFormat::Invalid ||
          activeStencilFormat() != metal_base::PixelFormat::Invalid)) {
@@ -1570,8 +1588,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       clean(s, bits);
       return true;
     }
-    const CachedShaderUsage* shaderUsagePtr = vertex ? (s.vertexShader ? &cachedVsUsage_ : nullptr)
-                                                     : (s.pixelShader ? &cachedPsUsage_ : nullptr);
+    const CachedShaderUsage* shaderUsagePtr = vertex ? (s.vertexShader ? cachedVsUsage_ : nullptr)
+                                                     : (s.pixelShader ? cachedPsUsage_ : nullptr);
     ShaderConstantUsageBounds usage{};
     if (shaderUsagePtr) {
       usage = shaderUsagePtr->constants;
@@ -2684,8 +2702,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   if (has(dirty, DirectDirtyMask::DrawVolatile)) {
     const bool vsNeedsDrawVolatile =
-        !s.vertexShader || !useStageIn || cachedVsUsage_.constants.boolCount > 0u ||
-        cachedVsUsage_.constants.indexedBool || cachedVsUsage_.constants.unknown;
+        !s.vertexShader || !useStageIn || cachedVsUsage_->constants.boolCount > 0u ||
+        cachedVsUsage_->constants.indexedBool || cachedVsUsage_->constants.unknown;
     if (vsNeedsDrawVolatile && !(useStageIn && hasBoundVolatile_ && lastDrawVolatileWasStageIn_ &&
                                  cachedVsBoolMask_ == lastDrawVolatile_.vsBoolMask)) {
       static constexpr std::array<u32, kMaxStreams> kZeroStreamFreqs{};

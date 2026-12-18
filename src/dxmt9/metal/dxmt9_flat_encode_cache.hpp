@@ -177,10 +177,12 @@ public:
 
   std::size_t size() const noexcept { return count_; }
   std::size_t capacity() const noexcept { return keys_.size(); }
+  std::uint32_t generation() const noexcept { return generation_; }
 
   void clear() noexcept {
     std::fill(keys_.begin(), keys_.end(), 0ull);
     count_ = 0u;
+    ++generation_;
     invalidateL0();
   }
 
@@ -272,6 +274,7 @@ private:
     }
     keys_.swap(nextKeys);
     values_.swap(nextVals);
+    ++generation_;
     invalidateL0();
   }
 
@@ -279,6 +282,7 @@ private:
   std::vector<Value> values_{};
   std::array<L0Entry, L0Slots> l0_{};
   std::size_t count_ = 0u;
+  std::uint32_t generation_ = 0u;
 };
 
 struct U64MixHash {
