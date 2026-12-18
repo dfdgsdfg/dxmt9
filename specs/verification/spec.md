@@ -411,3 +411,14 @@ Traceability: `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12`.
   not prove D3D9 pixel parity, runtime memory bandwidth, or non-G13 hardware
   variants, and does not replace `shader_runner_dxmt9` or Xcode encoder
   counters.
+
+## Unbounded Lean 4 ring proofs and differential binding
+
+Traceability: `R-VERIF-10.1`–`10.9`.
+
+See [ring-proofs/requirements.md](ring-proofs/requirements.md),
+[ring-proofs/spec.md](ring-proofs/spec.md), and
+[ring-proofs/gap.md](ring-proofs/gap.md) for the four-layer Lean 4 + TLA+ +
+native differential property + Ephyra exploratory verification contract covering
+the Shared Command Ring, Shared Upload Ring, UMA Constant & UP Ring, Metal Bump
+Ring Policy, and Dynamic Buffer Rename & Packed Direct Ring.
