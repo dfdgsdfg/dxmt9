@@ -118,10 +118,15 @@ meson setup build
 ```
 
 Test target names are stable and prefixed `dxmt9-` (e.g. `dxmt9-core-device-coverage-spec`,
-`dxmt9-shader-transform-spec`, `dxmt9-verify-tla`, `dxmt9-smoke`). Pick the
-smallest relevant target for the change. For queue / resource-lifetime / present
-/ encoder / query changes, run `dxmt9-verify-tla` or
-`bash scripts/check/verify_tla.sh` (needs `TLA2TOOLS_JAR` set — see README).
+`dxmt9-shader-transform-spec`, `dxmt9-verify-lean-rings`,
+`dxmt9-ring-lean-differential-spec`, `dxmt9-verify-tla`, `dxmt9-smoke`). Pick
+the smallest relevant target for the change. For ring changes (`R-VERIF-10`),
+run `dxmt9-verify-lean-rings` (or `bash scripts/check/verify_lean_rings.sh`) and
+`dxmt9-ring-lean-differential-spec`. For queue / resource-lifetime / present /
+encoder / query / stateful-pass / shader-policy changes (`R-VERIF-1`–`6`,
+`R-VERIF-11`–`16`), run `dxmt9-verify-tla` or `bash scripts/check/verify_tla.sh`
+(needs `TLA2TOOLS_JAR` set — see README) and check
+`specs/verification/formal-proofs/`.
 
 Formatting and static checks use `.clang-format`, `.clang-tidy`,
 `.editorconfig`, `scripts/check/audit_code_style.py` (`dxmt9-code-style-audit`),

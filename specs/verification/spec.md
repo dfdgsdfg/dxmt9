@@ -412,13 +412,26 @@ Traceability: `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12`.
   variants, and does not replace `shader_runner_dxmt9` or Xcode encoder
   counters.
 
-## Unbounded Lean 4 ring proofs and differential binding
+## Unbounded Lean 4 proofs and differential binding
 
-Traceability: `R-VERIF-10.1`–`10.9`.
+Traceability: `R-VERIF-10.1`–`10.9` (rings, implemented),
+`R-VERIF-11.1`–`17.2` (Tier 1–3 stateful and shader-policy subsystems, specified).
 
-See [ring-proofs/requirements.md](ring-proofs/requirements.md),
-[ring-proofs/spec.md](ring-proofs/spec.md), and
-[ring-proofs/gap.md](ring-proofs/gap.md) for the four-layer Lean 4 + TLA+ +
-native differential property + Ephyra exploratory verification contract covering
-the Shared Command Ring, Shared Upload Ring, UMA Constant & UP Ring, Metal Bump
-Ring Policy, and Dynamic Buffer Rename & Packed Direct Ring.
+- **Rings (`R-VERIF-10`, active):** See
+  [ring-proofs/requirements.md](ring-proofs/requirements.md),
+  [ring-proofs/spec.md](ring-proofs/spec.md), and
+  [ring-proofs/gap.md](ring-proofs/gap.md) for the four-layer Lean 4 + TLA+ +
+  native differential property (`dxmt9-ring-lean-differential-spec`) + Ephyra
+  (`ring-proof`) contract covering the Shared Command Ring, Shared Upload Ring,
+  UMA Constant & UP Ring, Metal Bump Ring Policy, and Dynamic Buffer Rename &
+  Packed Direct Ring.
+- **Tier 1–3 stateful & shader-policy subsystems (`R-VERIF-11`–`17`, roadmap):**
+  See [formal-proofs/requirements.md](formal-proofs/requirements.md),
+  [formal-proofs/spec.md](formal-proofs/spec.md), and
+  [formal-proofs/gap.md](formal-proofs/gap.md) for the unbounded Lean 4 +
+  differential oracle + Ephyra contracts covering Draw-Time State/Binding Shadow
+  & Direct PSO Memo (`R-VERIF-11`), Pass Store Elision & TBDR Barriers
+  (`R-VERIF-12`), Resource Lifetime & Replay Waterlines (`R-VERIF-13`), Query
+  Lifecycle & Replay Receipts (`R-VERIF-14`), PE↔Unix V2 Chunk Validation
+  (`R-VERIF-15`), and Shader Cache Axes / Direct Constant Banks / Backend & FFP
+  Gating (`R-VERIF-16`).

@@ -28,7 +28,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - [configuration/gap](configuration/gap.md) - runtime configuration parser, precedence, per-app profiles, and diagnostic log/cache contracts.
 - [deploy/gap](deploy/gap.md) - Wine PE / winemetal deployment.
 - [tracing/gap](tracing/gap.md) - engine-integrated Perfetto, correlated performance traces, REA probes, and observer qualification.
-- [verification/gap](verification/gap.md) - TLA+, Lean 4 ring proofs, and deterministic native verification shortfalls (plus subtopic gap [ring-proofs](verification/ring-proofs/gap.md)).
+- [verification/gap](verification/gap.md) - TLA+, Lean 4 formal proofs, and deterministic native verification shortfalls (plus subtopic gaps [ring-proofs](verification/ring-proofs/gap.md), [formal-proofs](verification/formal-proofs/gap.md)).
 - [tests/gap](tests/gap.md) - test corpus, Wine conformance, and unit-first DoD gaps.
 - [experiments/gap](experiments/gap.md) - wild integration experiment coverage.
 - [benchmarks/gap](benchmarks/gap.md) - benchmark harness, workloads, and regression-policy gaps.
@@ -94,4 +94,5 @@ status, and [log](log.md) for spec-tree maintenance history.
 - tracing/artifact-retention: [spec](tracing/artifact-retention/spec.md) - bounded storage, recoverable compression, and evidence-aware cleanup.
 - verification: [requirements](verification/requirements.md), [spec](verification/spec.md) - [temporal evidence](verification/spec.md#temporal-evidence), bounded models, implementation checks and [cost-guided search](verification/spec.md#cost-guided-search).
 - verification/ring-proofs: [requirements](verification/ring-proofs/requirements.md), [spec](verification/ring-proofs/spec.md), [gap](verification/ring-proofs/gap.md) - unbounded Lean 4 proofs, TLA+ concurrency correspondence, and falsifiable C++/Ephyra differential checks across all command, upload, UMA, bump, and rename rings (`R-VERIF-10.*`).
+- verification/formal-proofs: [requirements](verification/formal-proofs/requirements.md), [spec](verification/formal-proofs/spec.md), [gap](verification/formal-proofs/gap.md) - Tier 1 (state/binding shadow, PSO memo, constant dirty, pass elision, TBDR DAG/barriers), Tier 2 (resource lifetime/waterlines, query lifecycle, V2 chunk validator), and Tier 3 (shader cache axes, direct const-bank slots, backend/FFP gating) unbounded Lean 4 proofs and differential oracle contracts (`R-VERIF-11.*`–`17.*`).
 - winemetal: [requirements](winemetal/requirements.md), [spec](winemetal/spec.md) - Wine/Metal bridge contracts.
