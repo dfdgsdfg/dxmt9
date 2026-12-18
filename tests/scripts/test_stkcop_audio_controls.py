@@ -42,10 +42,13 @@ class StkcopControls(unittest.TestCase):
             elif malformed_scene == 'late-nojit':
                 original_scene.write_text('[benchmark]\nScene = "-start server(scene/path) -nojit"\n')
             profiler = app / 'gamedata/scripts/profiler.script'
+            render_nojit = app / 'gamedata/shaders/r2/_00_dxmt9_nojit.s'
             if already_patched:
                 original_scene.write_bytes(b'[benchmark]\r\nScene = "-nojit -start server(scene/path)"')
                 profiler.parent.mkdir(parents=True)
                 profiler.write_bytes(b'original profiler\r\n')
+                render_nojit.parent.mkdir(parents=True)
+                render_nojit.write_bytes(b'original render nojit\r\n')
             if scene_absent:
                 original_scene.unlink()
                 common_test = root / 'experiments/apps_3rd/app-d3d9-stkcop-bench/commondocs/CallOfPripyatBench/_appdata_'
@@ -84,6 +87,7 @@ exp_run_wine_binary() {
   printf '%s\\0' "$DXMT9_EXPERIMENT_WORKDIR" "$@" > "$FIXTURE_ROOT/invocation.bin"
   cp -P "$DXMT9_EXPERIMENT_WORKDIR/_appdata_/$6" "$FIXTURE_ROOT/scene-during.test"
   cp "$DXMT9_EXPERIMENT_WORKDIR/gamedata/scripts/profiler.script" "$FIXTURE_ROOT/profiler-during.script"
+  cp "$DXMT9_EXPERIMENT_WORKDIR/gamedata/shaders/r2/_00_dxmt9_nojit.s" "$FIXTURE_ROOT/render-nojit-during.s"
   if [[ "$FIXTURE_FAIL" == 1 ]]; then return 7; fi
   printf 'result' > "$DXMT9_EXPERIMENT_WORKDIR/_appdata_/${DXMT9_STKCOP_LANE}benchmark.result"
   if [[ "$FIXTURE_SIGNAL" == 1 ]]; then kill -TERM $$; fi
@@ -120,9 +124,13 @@ exp_run_wine_binary() {
                     self.assertFalse(path.exists(), proc.stderr)
             if already_patched:
                 self.assertEqual(profiler.read_bytes(), b'original profiler\r\n')
+                self.assertEqual(render_nojit.read_bytes(), b'original render nojit\r\n')
             else:
                 self.assertFalse(profiler.exists(), proc.stderr)
                 self.assertFalse(profiler.parent.exists(), proc.stderr)
+                self.assertFalse(render_nojit.exists(), proc.stderr)
+                self.assertFalse(render_nojit.parent.exists(), proc.stderr)
+                self.assertFalse(render_nojit.parent.parent.exists(), proc.stderr)
             self.assertEqual(lock.exists(), locked, proc.stderr)
             invocation = root/'invocation.bin'
             scene_file = {
@@ -137,6 +145,7 @@ exp_run_wine_binary() {
                 self.assertIn('[stkcop] profiler hook skipped, jit=', hook)
                 self.assertIn('.. type(rawget(globals, "jit"))', hook)
                 self.assertIn('.. type(rawget(globals, "debug"))', hook)
+                self.assertIn('j.off()', (root/'render-nojit-during.s').read_text())
                 if scene_symlink:
                     self.assertTrue(scene_path.is_symlink())
                     self.assertEqual(scene_path.read_bytes(), b'[benchmark]\r\nScene = "-start server(scene/path)"\r\n')
