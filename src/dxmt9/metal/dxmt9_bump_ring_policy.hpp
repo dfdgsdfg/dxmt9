@@ -103,4 +103,50 @@ constexpr bool isPooledSegmentExpired(std::uint64_t completedSeq, std::uint64_t 
   return completedSeq > retiredSeq && (completedSeq - retiredSeq) > idleTtlSeqs;
 }
 
+constexpr std::size_t kMaxReusedBumpRingSpans = 8u;
+constexpr std::size_t kReusedBumpRingMergeGap = 64u * 1024u;
+
+// Track up to `spans.size()` (8 in production) disjoint reused intervals,
+// merging nearby intervals within 64 KiB and collapsing into the closest
+// bucket once full. Formally verified in Dxmt9Rings/BumpRingPolicy.lean.
+template <typename SpanT>
+constexpr void noteReusedBumpRingSpan(std::span<SpanT> spans, std::uint32_t& spanCount,
+                                      std::size_t capacity, std::size_t off,
+                                      std::size_t bytes) noexcept {
+  if (bytes == 0u || capacity == 0u || spans.empty()) return;
+  const std::size_t end = (off > capacity || bytes > capacity - off) ? capacity : (off + bytes);
+  if (end <= off) return;
+  const std::uint32_t maxSpans = static_cast<std::uint32_t>(spans.size());
+  if (spanCount > maxSpans) spanCount = maxSpans;
+  std::uint32_t bestIdx = spanCount;
+  std::size_t bestGap = std::numeric_limits<std::size_t>::max();
+  for (std::uint32_t i = 0u; i < spanCount; ++i) {
+    const auto& sp = spans[i];
+    std::size_t gap = 0u;
+    if (end < sp.begin) {
+      gap = sp.begin - end;
+    } else if (off > sp.end) {
+      gap = off - sp.end;
+    }
+    if (gap <= kReusedBumpRingMergeGap) {
+      spans[i].begin = std::min(sp.begin, off);
+      spans[i].end = std::max(sp.end, end);
+      return;
+    }
+    if (gap < bestGap) {
+      bestGap = gap;
+      bestIdx = i;
+    }
+  }
+  if (spanCount < maxSpans) {
+    SpanT inserted{};
+    inserted.begin = off;
+    inserted.end = end;
+    spans[spanCount++] = inserted;
+  } else if (bestIdx < spanCount) {
+    spans[bestIdx].begin = std::min(spans[bestIdx].begin, off);
+    spans[bestIdx].end = std::max(spans[bestIdx].end, end);
+  }
+}
+
 }  // namespace dxmt9::direct_wire

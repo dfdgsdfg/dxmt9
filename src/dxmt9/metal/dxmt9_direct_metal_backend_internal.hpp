@@ -103,7 +103,7 @@ public:
     std::size_t safeEnd = 0;
     std::size_t cbStart = 0;
     bool cbHasSpan = false;
-    static constexpr std::size_t kMaxReusedSpans = 8u;
+    static constexpr std::size_t kMaxReusedSpans = kMaxReusedBumpRingSpans;
     std::array<RingSpan, kMaxReusedSpans> cbReusedSpans{};
     std::uint32_t cbReusedSpanCount = 0u;
     std::uint64_t wrapEpoch = 1u;
@@ -118,36 +118,7 @@ public:
     // 64 KiB) instead of collapsing all reused slices into one whole-ring
     // bounding box that pins the entire 8 MiB constRing_ in-flight.
     void noteReusedSlice(std::size_t off, std::size_t bytes) noexcept {
-      if (bytes == 0u || capacity == 0u) return;
-      const std::size_t end = std::min(off + bytes, capacity);
-      if (end <= off) return;
-      constexpr std::size_t kMergeGap = 64u * 1024u;
-      std::uint32_t bestIdx = cbReusedSpanCount;
-      std::size_t bestGap = std::numeric_limits<std::size_t>::max();
-      for (std::uint32_t i = 0u; i < cbReusedSpanCount; ++i) {
-        const auto& sp = cbReusedSpans[i];
-        std::size_t gap = 0u;
-        if (end < sp.begin) {
-          gap = sp.begin - end;
-        } else if (off > sp.end) {
-          gap = off - sp.end;
-        }
-        if (gap <= kMergeGap) {
-          cbReusedSpans[i].begin = std::min(sp.begin, off);
-          cbReusedSpans[i].end = std::max(sp.end, end);
-          return;
-        }
-        if (gap < bestGap) {
-          bestGap = gap;
-          bestIdx = i;
-        }
-      }
-      if (cbReusedSpanCount < kMaxReusedSpans) {
-        cbReusedSpans[cbReusedSpanCount++] = RingSpan{off, end, 0u};
-      } else if (bestIdx < cbReusedSpanCount) {
-        cbReusedSpans[bestIdx].begin = std::min(cbReusedSpans[bestIdx].begin, off);
-        cbReusedSpans[bestIdx].end = std::max(cbReusedSpans[bestIdx].end, end);
-      }
+      noteReusedBumpRingSpan<RingSpan>(cbReusedSpans, cbReusedSpanCount, capacity, off, bytes);
     }
   };
 

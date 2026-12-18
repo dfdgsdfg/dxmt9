@@ -528,6 +528,54 @@ pub fn queue_mipmap_tracing_sequence(
     unsafe { dxmt9_ephyra_queue_mipmap_tracing(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RingProofCommand {
+    pub op: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RingProofResult {
+    pub steps: u64,
+    pub cmd_publishes: u64,
+    pub cmd_adopts: u64,
+    pub cmd_finishes: u64,
+    pub cmd_failstop_blocks: u64,
+    pub upl_allocs: u64,
+    pub upl_wraps: u64,
+    pub upl_deferred_holdbacks: u64,
+    pub upl_deferred_catchups: u64,
+    pub uma_allocs: u64,
+    pub uma_up_checks: u64,
+    pub bump_finds: u64,
+    pub bump_reused_merges: u64,
+    pub bump_pool_checks: u64,
+    pub ren_rotations: u64,
+    pub ren_trims: u64,
+    pub ren_packed_plans: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_ring_proof")]
+extern "C" {
+    fn dxmt9_ephyra_ring_proof(
+        commands: *const RingProofCommand,
+        count: usize,
+    ) -> RingProofResult;
+}
+
+pub fn ring_proof_sequence(commands: &[RingProofCommand]) -> RingProofResult {
+    unsafe { dxmt9_ephyra_ring_proof(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

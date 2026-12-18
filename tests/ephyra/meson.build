@@ -300,6 +300,33 @@ qmt_smoke = executable(
 )
 test('dxmt9-ephyra-queue-mipmap-tracing-smoke', qmt_smoke, suite: ['ephyra', 'cpu'])
 
+ring_proof = shared_library(
+  'dxmt9_ephyra_ring_proof',
+  ['ring_proof_abi.cpp'],
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_runtime_root_inc,
+    dxmt9_d3d9_wire_inc,
+  ],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-ring-proof', ring_proof)
+ring_proof_smoke_source = configure_file(
+  input: 'ring_proof_abi.h',
+  output: 'ring_proof_smoke.c',
+  copy: true,
+)
+ring_proof_smoke = executable(
+  'dxmt9-ephyra-ring-proof-smoke',
+  ring_proof_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: ring_proof,
+  install: false,
+)
+test('dxmt9-ephyra-ring-proof-smoke', ring_proof_smoke, suite: ['ephyra', 'cpu'])
+
 test('dxmt9-ephyra-temporal-hunt', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_temporal_hunt.py'),
             '--native', query_lifecycle, queue_mipmap_tracing, resource_lifetime_reclaim,

@@ -95,6 +95,11 @@ test('dxmt9-verify-tla', bash, args: [verify_tla_script],
      suite: ['tla'],
      is_parallel: false,
      timeout: 300)
+verify_lean_rings_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_lean_rings.sh')
+test('dxmt9-verify-lean-rings', bash, args: [verify_lean_rings_script],
+     suite: ['verification', 'scripts', 'cpu'],
+     is_parallel: false,
+     timeout: 180)
 test('dxmt9-manifest-check', bash,
      args: [join_paths(meson.project_source_root(), 'scripts/check/check_manifest.sh')],
      suite: ['audits', 'scripts'],

@@ -1,0 +1,66 @@
+import Dxmt9Rings
+
+/-!
+# Core-Only Axiom Audit (R-VERIF-10.2)
+
+`scripts/check/verify_lean_rings.sh` runs `lake env lean Dxmt9Rings/AxiomAudit.lean`
+and rejects any output containing `sorryAx` or any axiom outside Lean's core set
+(`propext`, `Classical.choice`, `Quot.sound`).
+-/
+
+-- R-VERIF-10.3: Shared Command Ring
+#print axioms Dxmt9Rings.CommandRing.inv_init
+#print axioms Dxmt9Rings.CommandRing.fifo_refinement
+#print axioms Dxmt9Rings.CommandRing.failstop_absorbing_publish
+#print axioms Dxmt9Rings.CommandRing.failstop_absorbing_adopt
+#print axioms Dxmt9Rings.CommandRing.no_overwrite_live_slot
+#print axioms Dxmt9Rings.CommandRing.inv_preserved_publish
+#print axioms Dxmt9Rings.CommandRing.inv_preserved_adopt
+#print axioms Dxmt9Rings.CommandRing.inv_preserved_finish
+#print axioms Dxmt9Rings.CommandRing.inv_preserved_flush
+#print axioms Dxmt9Rings.CommandRing.inv_preserved_ack
+#print axioms Dxmt9Rings.CommandRing.inv_preserved_failstop
+
+-- R-VERIF-10.4: Shared Upload Ring
+#print axioms Dxmt9Rings.UploadRing.tryAllocate_sound
+#print axioms Dxmt9Rings.UploadRing.live_intervals_disjoint
+#print axioms Dxmt9Rings.UploadRing.tryAllocateCached_refines
+#print axioms Dxmt9Rings.UploadRing.tracker_note_monotone
+#print axioms Dxmt9Rings.UploadRing.tracker_nonDeferred_monotone
+#print axioms Dxmt9Rings.UploadRing.tracker_deferred_monotone
+#print axioms Dxmt9Rings.UploadRing.tracker_no_advance_past_deferred
+#print axioms Dxmt9Rings.UploadRing.tracker_catchup_when_drained
+
+-- R-VERIF-10.5: UMA Constant & UP Ring
+#print axioms Dxmt9Rings.UmaConstRing.umaAlloc_aligned_waterline_safe
+#print axioms Dxmt9Rings.UmaConstRing.umaUpLayout_aligned
+#print axioms Dxmt9Rings.UmaConstRing.umaUpLive_sound
+#print axioms Dxmt9Rings.UmaConstRing.vs_bank_partition_complete
+#print axioms Dxmt9Rings.UmaConstRing.ps_bank_partition_complete
+#print axioms Dxmt9Rings.UmaConstRing.vs_banks_pairwise_disjoint
+#print axioms Dxmt9Rings.UmaConstRing.ps_banks_pairwise_disjoint
+#print axioms Dxmt9Rings.UmaConstRing.static_bank_promotion_bounds_pin
+
+-- R-VERIF-10.6: Metal Backend Shared Bump Ring Policy
+#print axioms Dxmt9Rings.BumpRingPolicy.alignUpPow2Checked_ge
+#print axioms Dxmt9Rings.BumpRingPolicy.alignUpPow2Checked_dvd
+#print axioms Dxmt9Rings.BumpRingPolicy.alignUpPow2Checked_min
+#print axioms Dxmt9Rings.BumpRingPolicy.findFreeAlignedOffset_sound
+#print axioms Dxmt9Rings.BumpRingPolicy.findFreeAlignedOffset_minimal
+#print axioms Dxmt9Rings.BumpRingPolicy.findFreeAlignedOffset_complete
+#print axioms Dxmt9Rings.BumpRingPolicy.computeNextRingSegmentCapacity_ge_tail
+#print axioms Dxmt9Rings.BumpRingPolicy.computeNextRingSegmentCapacity_le_cap
+#print axioms Dxmt9Rings.BumpRingPolicy.shouldPoolCompletedRingSegment_oversized_false
+#print axioms Dxmt9Rings.BumpRingPolicy.shouldPoolCompletedRingSegment_full_pool_false
+#print axioms Dxmt9Rings.BumpRingPolicy.isPooledSegmentExpired_iff
+#print axioms Dxmt9Rings.BumpRingPolicy.noteReusedSlice_len_le
+#print axioms Dxmt9Rings.BumpRingPolicy.noteReusedSlice_preserves_old
+#print axioms Dxmt9Rings.BumpRingPolicy.noteReusedSlice_covers_new
+
+-- R-VERIF-10.7: Dynamic Buffer Rename & Packed Direct Ring
+#print axioms Dxmt9Rings.RenameRing.selectDiscardRenameSlot_safe
+#print axioms Dxmt9Rings.RenameRing.canCoalesceStagedRange_discard_false
+#print axioms Dxmt9Rings.RenameRing.requiresChunkSeal_nooverwrite_false
+#print axioms Dxmt9Rings.RenameRing.computePackedDirectRingLayout_valid
+#print axioms Dxmt9Rings.RenameRing.planDirectRing_valid
+#print axioms Dxmt9Rings.RenameRing.computeRenameRingTrimCount_safe
