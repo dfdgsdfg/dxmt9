@@ -42,6 +42,36 @@ enum class BackendEvent {
   Drain
 };
 
+template <std::uint32_t Stage>
+auto effectiveUmaConstF(const DirectEncodeState& s) {
+  auto copy = [&]() {
+    if constexpr (Stage == 0u)
+      return s.vsConstF;
+    else
+      return s.psConstF;
+  }();
+  if (s.umaFlat[Stage].live) {
+    (void)s.copyUmaFlatTo(Stage, std::as_writable_bytes(std::span(copy)));
+  }
+  if (s.umaConstRingCpuData != nullptr && s.umaConstRingCapacity != 0u) {
+    const std::uint32_t bankCount = d3d9::umaBankCount(Stage);
+    for (std::uint32_t b = 0u; b < bankCount; ++b) {
+      const auto& slot = [&]() -> const auto& {
+        if constexpr (Stage == 0u)
+          return s.umaVsBanks[b];
+        else
+          return s.umaPsBanks[b];
+      }();
+      if (slot.live && slot.physOffset <= s.umaConstRingCapacity &&
+          slot.bytes <= s.umaConstRingCapacity - slot.physOffset) {
+        std::memcpy(&copy[d3d9::umaBankStartReg(Stage, b)], s.umaConstRingCpuData + slot.physOffset,
+                    slot.bytes);
+      }
+    }
+  }
+  return copy;
+}
+
 // Two symbolic regions distinguish full clears from partial/scissored clears.
 // This is an attachment-content oracle, not a Metal pixel/float oracle.
 struct SemanticRecorder {
@@ -98,10 +128,10 @@ struct SemanticRecorder {
     }
     add(s.renderTargets);
     add(s.depthStencil);
-    add(s.vsConstF);
+    add(effectiveUmaConstF<0u>(s));
     add(s.vsConstI);
     add(s.vsConstB);
-    add(s.psConstF);
+    add(effectiveUmaConstF<1u>(s));
     add(s.psConstI);
     add(s.psConstB);
     add(d.primitiveType);
@@ -212,33 +242,21 @@ public:
                                  std::span<const DirectWireBufferSnapshot>,
                                  const DirectUpData& up) override {
     if (!step(BackendEvent::Draw)) return false;
-    // Materialize any live UMA constant bank/flat slots into vsConstF/psConstF
-    // before semantic hashing so differential prechecks match SerialReferenceOracle.
-    for (std::uint32_t stage = 0u; stage < 2u; ++stage) {
-      if (s.umaFlat[stage].live) {
-        (void)s.materializeUmaFlatToShadow(stage);
-      }
-      const std::uint32_t bankCount = d3d9::umaBankCount(stage);
-      for (std::uint32_t bank = 0u; bank < bankCount; ++bank) {
-        const auto& slot = (stage == 0u) ? s.umaVsBanks[bank] : s.umaPsBanks[bank];
-        if (slot.live) {
-          (void)s.materializeUmaBankToShadow(stage, bank);
-        }
-      }
-    }
     const auto dirty = effectiveDrawDirtyMask(s.stateDirty, s.encoderDirty);
     drawDirty.push_back(dirty);
     drawRanges.push_back(s.constDirtyRanges);
-    if ((dirty & DirectDirtyMask::VsConstF) != DirectDirtyMask::None) bound.vsConstF = s.vsConstF;
+    const auto effVsF = effectiveUmaConstF<0u>(s);
+    const auto effPsF = effectiveUmaConstF<1u>(s);
+    if ((dirty & DirectDirtyMask::VsConstF) != DirectDirtyMask::None) bound.vsConstF = effVsF;
     if ((dirty & DirectDirtyMask::VsConstI) != DirectDirtyMask::None) bound.vsConstI = s.vsConstI;
     if ((dirty & DirectDirtyMask::VsConstB) != DirectDirtyMask::None) bound.vsConstB = s.vsConstB;
-    if ((dirty & DirectDirtyMask::PsConstF) != DirectDirtyMask::None) bound.psConstF = s.psConstF;
+    if ((dirty & DirectDirtyMask::PsConstF) != DirectDirtyMask::None) bound.psConstF = effPsF;
     if ((dirty & DirectDirtyMask::PsConstI) != DirectDirtyMask::None) bound.psConstI = s.psConstI;
     if ((dirty & DirectDirtyMask::PsConstB) != DirectDirtyMask::None) bound.psConstB = s.psConstB;
     bindingsMatch = bindingsMatch && passOpen && passTargets == s.renderTargets &&
-                    passDepth == s.depthStencil && bound.vsConstF == s.vsConstF &&
+                    passDepth == s.depthStencil && bound.vsConstF == effVsF &&
                     bound.vsConstI == s.vsConstI && bound.vsConstB == s.vsConstB &&
-                    bound.psConstF == s.psConstF && bound.psConstI == s.psConstI &&
+                    bound.psConstF == effPsF && bound.psConstI == s.psConstI &&
                     bound.psConstB == s.psConstB;
     semantic.draw(s, d, up.vertex, up.index);
     s.stateDirty = s.encoderDirty = DirectDirtyMask::None;

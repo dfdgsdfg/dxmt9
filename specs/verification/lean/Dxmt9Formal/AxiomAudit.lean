@@ -14,6 +14,10 @@ import Dxmt9Formal
 #print axioms Dxmt9Pass.raw_waw_require_device_visibility
 #print axioms Dxmt9Pass.dontCare_load_refines_load
 #print axioms Dxmt9Pass.dontCare_store_refines_before_clear
+#print axioms Dxmt9Pass.subpassReplayGate_query_always_blocks
+#print axioms Dxmt9Pass.subpassReplayGate_uma_without_ring_blocks
+#print axioms Dxmt9Pass.subpassReplayGate_uma_with_ring_allows_no_hoist
+#print axioms Dxmt9Pass.inOrder_split_preserves_cursor_order
 
 -- Tier 2a (R-VERIF-13): Resource Lifetime, Replay Waterline, Slot Table & Warm Pin
 #print axioms Dxmt9Lifetime.markStampUpper_monotone
