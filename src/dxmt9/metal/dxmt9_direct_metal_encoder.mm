@@ -94,10 +94,9 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
     cachedVsHandle_ = cachedPsHandle_ = cachedDeclHandle_ = cachedIbHandle_ = {};
     cachedVsRef_ = {};
     cachedPsRef_ = {};
-    cachedVsUsage_ = {};
-    cachedPsUsage_ = {};
-    cachedVsUsageValid_ = false;
-    cachedPsUsageValid_ = false;
+    cachedVsUsage_ = nullptr;
+    cachedPsUsage_ = nullptr;
+    cachedShaderUsageGen_ = shaderUsageCache_.generation();
     cachedDeclSnapshot_ = {};
     cachedConsumedStreams_ = 1u;
     cachedLastDeclLayoutValid_ = false;

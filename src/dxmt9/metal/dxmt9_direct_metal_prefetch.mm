@@ -33,15 +33,18 @@ using draw_detail::rows;
 using draw_detail::setFloatMaskPrefix;
 using draw_detail::vertexCount;
 
-MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsage(
+const MetalDirectBackendOps::CachedShaderUsage& MetalDirectBackendOps::resolveShaderUsage(
     const core::ShaderRef& ref, bool vertex) {
   constexpr std::uint32_t kAllFragmentMask = (1u << kMaxFragmentSamplers) - 1u;
   constexpr std::uint32_t kAllVertexMask = ((1u << kMaxVertexTextureSamplers) - 1u)
                                            << kVertexTextureSampler0;
   if (!ref.isBytecode()) {
-    CachedShaderUsage fallback{};
-    fallback.constants.unknown = false;
-    return fallback;
+    static const CachedShaderUsage kNonBytecodeFallback = [] {
+      CachedShaderUsage fallback{};
+      fallback.constants.unknown = false;
+      return fallback;
+    }();
+    return kNonBytecodeFallback;
   }
   const auto key = ref.hash ^ (vertex ? 0x5653ull : 0x5053ull);
   if (const auto* hit = shaderUsageCache_.find(key)) return *hit;
@@ -349,8 +352,7 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
   }
   result.usedDirectBankMask = bankBits;
   if (shaderUsageCache_.size() > 4096) shaderUsageCache_.clear();
-  shaderUsageCache_.emplace(key, result);
-  return result;
+  return shaderUsageCache_.emplace(key, std::move(result));
 }
 
 core::ShaderConstantUsageBounds MetalDirectBackendOps::resolveShaderConstantUsage(
@@ -365,13 +367,14 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMaskForShaders(
                                            << kVertexTextureSampler0;
   // Query a small direct-mapped cache keyed by (handle, isVs) so ChunkPassDag
   // lookahead scans never clobber the hot draw-path cachedVsHandle_/cachedPsHandle_.
+  const bool usageCacheCurrent = (cachedShaderUsageGen_ == shaderUsageCache_.generation());
   auto lookupMask = [&](core::Handle h, bool isVs, std::uint32_t fallbackMask) -> std::uint32_t {
     if (!h) return 0u;
-    if (isVs && h == cachedVsHandle_ && cachedVsUsageValid_) {
-      return cachedVsUsage_.samplerMask;
+    if (usageCacheCurrent && isVs && h == cachedVsHandle_ && cachedVsUsage_) {
+      return cachedVsUsage_->samplerMask;
     }
-    if (!isVs && h == cachedPsHandle_ && cachedPsUsageValid_) {
-      return cachedPsUsage_.samplerMask;
+    if (usageCacheCurrent && !isVs && h == cachedPsHandle_ && cachedPsUsage_) {
+      return cachedPsUsage_->samplerMask;
     }
     const std::uint64_t tagged = (h.value << 1u) | (isVs ? 1ull : 0ull);
     auto& slot = shaderSamplerMaskCache_[tagged & (kSamplerMaskCacheSize - 1u)];
@@ -465,9 +468,10 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) {
     return reject(SubpassFusionDiagReason::RejectNoPs);
   }
-  const CachedShaderUsage psUsage = resolveShaderUsage(psRef, false);
+  const CachedShaderUsage* psUsagePtr = &resolveShaderUsage(psRef, false);
+  const std::uint32_t genAfterPs = shaderUsageCache_.generation();
 
-  CachedShaderUsage vsUsage{};
+  const CachedShaderUsage* vsUsagePtr = nullptr;
   bool hasResolvedVs = false;
   if (s.vertexShader) {
     if (!adapter.resolveVertexShader)
@@ -476,7 +480,10 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     if (!adapter.resolveVertexShader(adapter.userdata, s.vertexShader, vsRef)) {
       return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
     }
-    vsUsage = resolveShaderUsage(vsRef, true);
+    vsUsagePtr = &resolveShaderUsage(vsRef, true);
+    if (shaderUsageCache_.generation() != genAfterPs) {
+      psUsagePtr = &resolveShaderUsage(psRef, false);
+    }
     hasResolvedVs = true;
   }
 
@@ -490,7 +497,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
 
   // Refuse if vertex stage samples any texture produced by an earlier subpass.
   if (hasResolvedVs) {
-    const std::uint32_t vsSamp = vsUsage.samplerMask >> kVertexTextureSampler0;
+    const std::uint32_t vsSamp = vsUsagePtr->samplerMask >> kVertexTextureSampler0;
     for (std::uint32_t v = 0u; v < kMaxVertexTextureSamplers; ++v) {
       if ((vsSamp & (1u << v)) == 0u) continue;
       const core::Handle texH = s.textures[kVertexTextureSampler0 + v];
@@ -513,7 +520,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   bool needsTexcoordGeometryProof = false;
   const std::span<const float> psConstF(&s.psConstF[0][0], s.psConstF.size() * 4u);
 
-  const std::uint32_t psSamp = psUsage.samplerMask & 0xffffu;
+  const std::uint32_t psSamp = psUsagePtr->samplerMask & 0xffffu;
   for (std::uint32_t stage = 0u; stage < kMaxFragmentSamplers; ++stage) {
     if ((psSamp & (1u << stage)) == 0u) continue;
     const core::Handle texH = s.textures[stage];
@@ -522,7 +529,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     if (!isEarlierWritten(owningId)) continue;
 
     // This sampler reads an earlier subpass RT -> MUST satisfy strict 1:1 tile-read proof.
-    const auto& proof = psUsage.psTileCoordProofs[stage];
+    const auto& proof = psUsagePtr->psTileCoordProofs[stage];
     if (!proof.isValid()) return reject(SubpassFusionDiagReason::RejectPsCoord);
     if (s.samplerStates[stage][SAMP_SRGB_TEXTURE] != 0u) {
       return reject(SubpassFusionDiagReason::RejectSrgb);
@@ -587,7 +594,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     return out;
   }
 
-  if (hasResolvedVs && !vsUsage.vsIsDirectNdcPassThrough) {
+  if (hasResolvedVs && !vsUsagePtr->vsIsDirectNdcPassThrough) {
     return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
   }
 
@@ -782,7 +789,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       const std::int8_t outTc = requiredInputs[r].tcIdx;
       const bool needZW = requiredInputs[r].isZW;
       if (outTc < 0 || outTc >= 8) return reject(SubpassFusionDiagReason::RejectVertexData);
-      const std::int8_t inTc = vsUsage.vsPassthroughTexcoord[outTc];
+      const std::int8_t inTc = vsUsagePtr->vsPassthroughTexcoord[outTc];
       if (inTc < 0 || inTc >= 8 || uvOffsets[inTc] < 0 || (needZW && uvComps[inTc] < 4u)) {
         return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
       }
@@ -927,7 +934,7 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     if (!adapter.resolvePixelShader) return 0u;
     ShaderRef psRef{};
     if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) return 0u;
-    const CachedShaderUsage psUsage = resolveShaderUsage(psRef, false);
+    const CachedShaderUsage& psUsage = resolveShaderUsage(psRef, false);
     if (psUsage.psUsesDiscard) return 0u;
     candidateMask = static_cast<std::uint8_t>((candidateMask & psUsage.psWrittenColorMask) |
                                               (candidateMask & 0x10u));
@@ -942,7 +949,7 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     if (!adapter.resolveVertexShader) return 0u;
     ShaderRef vsRef{};
     if (!adapter.resolveVertexShader(adapter.userdata, s.vertexShader, vsRef)) return 0u;
-    const CachedShaderUsage vsUsage = resolveShaderUsage(vsRef, true);
+    const CachedShaderUsage& vsUsage = resolveShaderUsage(vsRef, true);
     if (!vsUsage.vsIsDirectNdcPassThrough) return 0u;
   }
 
@@ -1279,8 +1286,12 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             !cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, specPs, psRef)) {
           continue;
         }
-        const auto vsUsage = resolveShaderUsage(vsRef, true);
-        const auto psUsage = resolveShaderUsage(psRef, false);
+        const CachedShaderUsage* vsUsagePtr = &resolveShaderUsage(vsRef, true);
+        const std::uint32_t genAfterVs = shaderUsageCache_.generation();
+        const CachedShaderUsage* psUsagePtr = &resolveShaderUsage(psRef, false);
+        if (shaderUsageCache_.generation() != genAfterVs) {
+          vsUsagePtr = &resolveShaderUsage(vsRef, true);
+        }
         shaders::VertexDescriptorSpec prefetchStageInSpec{};
         bool prefetchUseStageIn = false;
         if (!debug::forceFullscreenVertexShader()) {
@@ -1295,7 +1306,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           std::optional<shaders::VertexDescriptorSpec> prefetchStageInOpt;
           if (vsRef.isBytecode()) {
             prefetchStageInOpt = shaders::buildProgrammableVertexDescriptorSpec(
-                cachedDeclSnapshot_, vsUsage.vertexInputs, pfFacts, false, 0);
+                cachedDeclSnapshot_, vsUsagePtr->vertexInputs, pfFacts, false, 0);
           } else {
             const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
             if (fixedLayout) {
@@ -1341,7 +1352,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         keyInput.colorFormats = formats;
         keyInput.useStageInVertexFetch = prefetchUseStageIn;
         keyInput.vertexDescriptorHash = prefetchUseStageIn ? prefetchStageInSpec.hash() : 0ull;
-        keyInput.psUsedSamplerMask = psUsage.samplerMask & 0xffffu;
+        keyInput.psUsedSamplerMask = psUsagePtr->samplerMask & 0xffffu;
         {
           bool usesTypes = true;
           if (const auto* bc = psRef.bytecode(); bc && bc->bytes.size() >= 4u) {
@@ -1355,10 +1366,10 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         auto key = pipeline::makeDirectShaderVariantKey(keyInput);
         const bool isPointPrim = (drawHdr.primitiveType == 1u);
         shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
-        if (shouldTrimVsOut(vsRef.hash, psRef.hash) && psUsage.hasPsLiveness) {
+        if (shouldTrimVsOut(vsRef.hash, psRef.hash) && psUsagePtr->hasPsLiveness) {
           resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
-                              ? psUsage.psLivenessWithFog
-                              : psUsage.psLivenessNoFog;
+                              ? psUsagePtr->psLivenessWithFog
+                              : psUsagePtr->psLivenessNoFog;
           resolvedVsOut.pointSize = isPointPrim;
         }
         key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
@@ -1406,13 +1417,13 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           }
           key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
         }
-        key.vsDirectBankedFloat = !vsUsage.constants.indexedFloat && !vsUsage.constants.unknown &&
-                                  ensureDirectVsBankDummy();
-        key.psDirectBankedFloat = !psUsage.constants.indexedFloat && !psUsage.constants.unknown &&
-                                  ensureDirectVsBankDummy();
+        key.vsDirectBankedFloat = !vsUsagePtr->constants.indexedFloat &&
+                                  !vsUsagePtr->constants.unknown && ensureDirectVsBankDummy();
+        key.psDirectBankedFloat = !psUsagePtr->constants.indexedFloat &&
+                                  !psUsagePtr->constants.unknown && ensureDirectVsBankDummy();
         if (currentState.pixelShader.value != 0u) {
           u16 halfMask = 0u;
-          u32 psSamp = psUsage.samplerMask & 0xffffu;
+          u32 psSamp = psUsagePtr->samplerMask & 0xffffu;
           while (psSamp != 0u) {
             const u32 st = std::countr_zero(psSamp);
             psSamp &= psSamp - 1u;
@@ -1434,7 +1445,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         const bool psSideEffectFree = !key.alphaTestActive && !key.alphaToCoverage &&
                                       !key.multisampleMaskActive &&
                                       !debug::forceFragmentShaderColor() &&
-                                      (!psUsage.psWritesDepth && !psUsage.psUsesDiscard);
+                                      (!psUsagePtr->psWritesDepth && !psUsagePtr->psUsesDiscard);
         if (allColorWritesMasked && psSideEffectFree &&
             (activeDepthFormat() != metal_base::PixelFormat::Invalid ||
              activeStencilFormat() != metal_base::PixelFormat::Invalid)) {
@@ -1446,7 +1457,6 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
         if (!localPsoCache_.find(probeKey) && !cache.findCachedDrawPipeline(key) &&
             prefetchedPsoKeys_.insert(probeKey)) {
-          (void)vsUsage;
           (void)pool;
           DrawShaderLayoutContext layout{};
           layout.vertexDecl = cachedDeclSnapshot_;
