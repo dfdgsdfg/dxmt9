@@ -533,8 +533,6 @@ private:
       localDepthStencilCache_{};
 
   DirectBindingShadow bindingShadow_{};
-  bool hasLastPsoKey_ = false;
-  pipeline::ShaderVariantKey lastPsoKey_{};
   bool lastDrawUsedStageIn_ = false;
   bool lastDrawWasPointPrim_ = false;
   std::uint64_t lastDrawStageInHash_ = 0u;

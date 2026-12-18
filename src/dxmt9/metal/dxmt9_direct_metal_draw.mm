@@ -547,6 +547,15 @@ struct BufferView {
   // `offset` and `contents` correspond to logical D3D9 buffer byte `sliceBaseDstOffset`.
   u64 sliceBaseDstOffset = 0;
 };
+static_assert(std::is_trivially_copyable_v<BufferView> &&
+              std::is_trivially_destructible_v<BufferView>);
+struct UninitBufferView {
+  union {
+    std::byte uninit;
+    BufferView view;
+  };
+  UninitBufferView() noexcept {}
+};
 bool bufferView(resources::Pool& pool, resources::BufferHandleCache& bufCache, Handle handle,
                 std::span<const DirectWireBufferSnapshot> snapshots,
                 std::span<const DirectBufferUploadOverride> overrides, BufferView& out,
@@ -904,7 +913,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const std::int32_t base = indexed ? draw.baseVertex : static_cast<std::int32_t>(draw.startVertex);
   u32 stride = up ? draw.stride : s.streams[0].stride;
   const bool baseVertexNeg = indexed && draw.baseVertex < 0;
-  std::array<BufferView, kMaxStreams> preResolvedStreams{};
+  std::array<UninitBufferView, kMaxStreams> preResolvedStreams;
   u32 preResolvedStreamMask = 0u;
   const bool upOnlyStream0 = up && cachedStageInUp_ && (cachedConsumedStreams_ & ~1u) == 0u;
   const bool streamsAffectStageIn = upOnlyStream0 ? has(s.stateDirty, DirectDirtyMask::Streams)
@@ -927,7 +936,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                                 : ffp::computeVertexDeclStride(cachedDeclSnapshot_);
       }
     }
-    shaders::VertexDescriptorSpec stageInSpec{};
     bool useStageInLocal = false;
     if (!debug::forceFullscreenVertexShader()) {
       shaders::VertexStreamRuntimeFacts streamFacts{};
@@ -952,7 +960,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
                        inStreamBufferOverrides_, checkView, sliceHintOff, 0u) &&
             (checkView.sliceBaseDstOffset != 0u || s.streams[i].offset <= checkView.size)) {
-          preResolvedStreams[i] = checkView;
+          preResolvedStreams[i].view = checkView;
           preResolvedStreamMask |= (1u << i);
           streamFacts.nonNullMask |= (1u << i);
           const u64 effOff = checkView.sliceBaseDstOffset != 0u
@@ -974,14 +982,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             (streamFacts.validOffsetMask & 1u) != 0u);
       }
       if (stageInSpecOpt) {
-        stageInSpec = *stageInSpecOpt;
+        cachedStageInSpec_ = *stageInSpecOpt;
+        cachedStageInSpec_.enableDynamicStrides();
         useStageInLocal = true;
-        stageInSpec.enableDynamicStrides();
       }
     }
     cachedStageInUse_ = useStageInLocal;
-    cachedStageInSpec_ = stageInSpec;
-    cachedStageInHash_ = useStageInLocal ? stageInSpec.hash() : 0ull;
+    cachedStageInHash_ = useStageInLocal ? cachedStageInSpec_.hash() : 0ull;
     cachedStageInFfpLayoutHash_ =
         s.vertexShader ? 0ull
                        : (fixedFfpLayout ? fixedFfpLayout->hash
@@ -1043,8 +1050,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       lastBoundSamplerLodBias_ = ready->samplerLodBias;
       if (bindingShadow_.decidePsoBind(ready->handle)) {
         encoder.setRenderPipelineState(metal_base::MtlRenderPipelineRef{ready->handle});
-        // The full-key shortcut belongs to the previously bound pipeline.
-        hasLastPsoKey_ = false;
       }
       // DirectPsoMemo.DrawUsesSerialPso, including a fresh encoder.
       DXMT9_ASSERT(ready->handle && bindingShadow_.lastBoundPsoHandle == ready->handle);
@@ -1132,40 +1137,41 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     };
 
     const auto formats = memoInputs ? memoInputs->context.formats : colorFormats();
-    pipeline::ShaderVariantKey key{};
     ShaderRef localVsRef{};
     ShaderRef localPsRef{};
     const ShaderRef* vsRefPtr = nullptr;
     const ShaderRef* psRefPtr = nullptr;
-    if (psoCacheDiagnosticsEnabled_) {
-      populateHotAndLayout(!s.pixelShader);
-      FlatDrawStateView view{&*hotStorage, &*layoutStorage};
-      auto blend = pipeline::detail::makeBlendAttachmentKeys(view);
-      for (unsigned i = 0; i < 4; ++i) {
-        blend[i].pixelFormat = formats[i];
-        blend[i] = pipeline::detail::canonicalizeBlendAttachmentKey(blend[i]);
+    const auto makeKey = [&]() __attribute__((always_inline)) -> pipeline::ShaderVariantKey {
+      if (psoCacheDiagnosticsEnabled_) {
+        populateHotAndLayout(!s.pixelShader);
+        FlatDrawStateView view{&*hotStorage, &*layoutStorage};
+        auto blend = pipeline::detail::makeBlendAttachmentKeys(view);
+        for (unsigned i = 0; i < 4; ++i) {
+          blend[i].pixelFormat = formats[i];
+          blend[i] = pipeline::detail::canonicalizeBlendAttachmentKey(blend[i]);
+        }
+        // Metal 4 decouples depth/stencil pixel formats from PSOs, matching the
+        // fast path below so diagnostic/non-fast draws never fork PSO keys.
+        auto diagKey = pipeline::makeShaderVariantKey(view, formats, blend, 0u, 0u, false);
+        diagKey.useStageInVertexFetch = useStageIn;
+        diagKey.vertexDescriptorHash = stageInHash;
+        diagKey.sampleCount = activeSampleCount();
+        vsRefPtr = &layoutStorage->vertexShader;
+        psRefPtr = &layoutStorage->pixelShader;
+        return diagKey;
       }
-      // Metal 4 decouples depth/stencil pixel formats from PSOs, matching the
-      // fast path below so diagnostic/non-fast draws never fork PSO keys.
-      key = pipeline::makeShaderVariantKey(view, formats, blend, 0u, 0u, false);
-      key.useStageInVertexFetch = useStageIn;
-      key.vertexDescriptorHash = stageInHash;
-      key.sampleCount = activeSampleCount();
-      vsRefPtr = &layoutStorage->vertexShader;
-      psRefPtr = &layoutStorage->pixelShader;
-    } else {
       if (s.vertexShader) {
         vsRefPtr = &cachedVsRef_;
       } else {
-        auto key = vertexKey(s);
-        localVsRef = ShaderRef::makeFfpVertex(key.hash, key);
+        auto vKey = vertexKey(s);
+        localVsRef = ShaderRef::makeFfpVertex(vKey.hash, vKey);
         vsRefPtr = &localVsRef;
       }
       if (s.pixelShader) {
         psRefPtr = &cachedPsRef_;
       } else {
-        auto key = pixelKey(s, pool, texHandleCache_);
-        localPsRef = ShaderRef::makeFfpPixel(key.hash, key);
+        auto pKey = pixelKey(s, pool, texHandleCache_);
+        localPsRef = ShaderRef::makeFfpPixel(pKey.hash, pKey);
         psRefPtr = &localPsRef;
       }
       u64 declHash = 0u;
@@ -1231,8 +1237,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         keyInput.psUsesTextureTypes = usesTypes;
       }
       keyInput.airBackendOverride = airBackendEnabled_;
-      key = pipeline::makeDirectShaderVariantKey(keyInput);
-    }
+      return pipeline::makeDirectShaderVariantKey(keyInput);
+    };
+    pipeline::ShaderVariantKey key = makeKey();
 
     shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
     if (shouldTrimVsOut(vsRefPtr->hash, psRefPtr->hash)) {
@@ -1334,16 +1341,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       key.fusedTileLogicalSlots = activeSubpassFusedTileLogicalSlots_;
       key.fusedTilePixelFormats = activeSubpassFusedTileFormats_;
     }
-    const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
+    key.vertexSourceHash = 0u;
+    key.fragmentSourceHash = 0u;
+    const auto& probeKey = key;
     lodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
     lastBoundSamplerLodBias_ = key.samplerLodBias;
-    if (hasLastPsoKey_ && bindingShadow_.lastBoundPsoHandle != 0 && lastPsoKey_ == probeKey) {
-      if (psoCacheDiagnosticsEnabled_)
-        perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
-      if (countersEnabled_) perf::countPipelineCacheHit(perf::PipelineKind::Draw);
-      lastDrawWasPointPrim_ = isPointPrim;
-      clean(s, DirectDirtyMask::Pipeline);
-    } else {
+    {
       metal_base::MtlRenderPipelineRef pso{};
       metal_base::MtlRenderPipelineHandle builtPso{};
       auto& l0Slot = fastPsoL0_[probeKey.hash & (kFastPsoL0Slots - 1u)];
@@ -1401,8 +1404,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if (bindingShadow_.decidePsoBind(pso.handle)) {
         encoder.setRenderPipelineState(pso);
       }
-      lastPsoKey_ = probeKey;
-      hasLastPsoKey_ = true;
       lastDrawUsedStageIn_ = useStageIn;
       lastDrawStageInHash_ = stageInHash;
       lastDrawWasPointPrim_ = isPointPrim;
@@ -2216,27 +2217,30 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const bool useCompactFixup = static_cast<bool>(s.vertexShader);
   if (has(dirty, DirectDirtyMask::FfpVs) || !hasBoundFfpVs_ ||
       lastFfpVsWasCompact_ != useCompactFixup) {
-    state::ProgVsFixupConsts compactFixup{};
-    std::array<std::byte, (sizeof(state::FfpVsConsts) + 15u) & ~std::size_t{15u}> fullUpload{};
-    const std::byte* uploadPtr = nullptr;
-    std::size_t uploadSize = 0u;
+    auto commitFfpVs = [&](const std::byte* uploadPtr, std::size_t uploadSize) {
+      const bool bytesChanged = !hasBoundFfpVs_ || lastFfpVsWasCompact_ != useCompactFixup ||
+                                std::memcmp(uploadPtr, lastFfpVsUpload_.data(), uploadSize) != 0;
+      if (bytesChanged) {
+        encoder.setVertexBytes(uploadPtr, uploadSize, 3);
+        std::memcpy(lastFfpVsUpload_.data(), uploadPtr, uploadSize);
+      }
+    };
     if (useCompactFixup) {
-      compactFixup = progVsFixupConstants(s);
-      uploadPtr = reinterpret_cast<const std::byte*>(&compactFixup);
-      uploadSize = sizeof(compactFixup);
+      const auto compactFixup = progVsFixupConstants(s);
+      commitFfpVs(reinterpret_cast<const std::byte*>(&compactFixup), sizeof(compactFixup));
     } else {
       // Metal rounds the struct's tail to its float4 alignment. Own and zero
       // that padding rather than reading past the host value with a rounded size.
       const auto c = ffpVertexConstants(s);
-      uploadSize = fullUpload.size();
-      std::memcpy(fullUpload.data(), &c, sizeof(c));
-      uploadPtr = fullUpload.data();
-    }
-    const bool bytesChanged = !hasBoundFfpVs_ || lastFfpVsWasCompact_ != useCompactFixup ||
-                              std::memcmp(uploadPtr, lastFfpVsUpload_.data(), uploadSize) != 0;
-    if (bytesChanged) {
-      encoder.setVertexBytes(uploadPtr, uploadSize, 3);
-      std::memcpy(lastFfpVsUpload_.data(), uploadPtr, uploadSize);
+      constexpr std::size_t kAlignedVsSize = (sizeof(c) + 15u) & ~std::size_t{15u};
+      if constexpr (kAlignedVsSize == sizeof(c)) {
+        commitFfpVs(reinterpret_cast<const std::byte*>(&c), kAlignedVsSize);
+      } else {
+        std::array<std::byte, kAlignedVsSize> fullUpload;
+        std::memcpy(fullUpload.data(), &c, sizeof(c));
+        std::memset(fullUpload.data() + sizeof(c), 0, kAlignedVsSize - sizeof(c));
+        commitFfpVs(fullUpload.data(), kAlignedVsSize);
+      }
     }
     lastFfpVsWasCompact_ = useCompactFixup;
     hasBoundFfpVs_ = true;
@@ -2244,13 +2248,22 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   if (flushFfpPs) {
     const auto c = ffpPixelConstants(s);
-    std::array<std::byte, (sizeof(c) + 15u) & ~std::size_t{15u}> upload{};
-    std::memcpy(upload.data(), &c, sizeof(c));
-    const bool bytesChanged =
-        !hasBoundFfpPs_ || std::memcmp(upload.data(), lastFfpPsUpload_.data(), upload.size()) != 0;
-    if (bytesChanged) {
-      encoder.setFragmentBytes(upload.data(), upload.size(), 3);
-      lastFfpPsUpload_ = upload;
+    constexpr std::size_t kAlignedPsSize = (sizeof(c) + 15u) & ~std::size_t{15u};
+    auto commitFfpPs = [&](const std::byte* uploadPtr) {
+      const bool bytesChanged =
+          !hasBoundFfpPs_ || std::memcmp(uploadPtr, lastFfpPsUpload_.data(), kAlignedPsSize) != 0;
+      if (bytesChanged) {
+        encoder.setFragmentBytes(uploadPtr, kAlignedPsSize, 3);
+        std::memcpy(lastFfpPsUpload_.data(), uploadPtr, kAlignedPsSize);
+      }
+    };
+    if constexpr (kAlignedPsSize == sizeof(c)) {
+      commitFfpPs(reinterpret_cast<const std::byte*>(&c));
+    } else {
+      std::array<std::byte, kAlignedPsSize> upload;
+      std::memcpy(upload.data(), &c, sizeof(c));
+      std::memset(upload.data() + sizeof(c), 0, kAlignedPsSize - sizeof(c));
+      commitFfpPs(upload.data());
     }
     hasBoundFfpPs_ = true;
     clean(s, DirectDirtyMask::FfpPs);
@@ -2588,8 +2601,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       const u64 logicalReadOff = s.streams[i].offset + shiftBytes;
       BufferView b;
       if ((preResolvedStreamMask & (1u << i)) != 0u && !shiftedBaseVertexToStreams &&
-          !shiftedStartVertexToStreams && preResolvedStreams[i].sliceBaseDstOffset == 0u) {
-        b = preResolvedStreams[i];
+          !shiftedStartVertexToStreams && preResolvedStreams[i].view.sliceBaseDstOffset == 0u) {
+        b = preResolvedStreams[i].view;
       } else if (s.streams[i].handle &&
                  (!bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
                               inStreamBufferOverrides_, b, logicalReadOff, 0u) ||

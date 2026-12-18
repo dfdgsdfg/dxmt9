@@ -930,8 +930,6 @@ bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
 
 void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   bindingShadow_.resetPassPreserveMetal4Tables();
-  hasLastPsoKey_ = false;
-  lastPsoKey_ = {};
   hasBoundDepthState_ = false;
   lastBoundSamplerLodBias_ = false;
   lastStencilRef_ = 0;
@@ -1869,8 +1867,6 @@ bool MetalDirectBackendOps::advanceFusedSubpass(
     activeSubpassFusedSamplerMask_ |= (1u << samp);
   }
   // Force PSO re-selection for the new subpass logical attachment layout / tile inputs.
-  hasLastPsoKey_ = false;
-  lastPsoKey_ = {};
   bindingShadow_.lastBoundPsoHandle = kNullObjHandle;
   return true;
 }

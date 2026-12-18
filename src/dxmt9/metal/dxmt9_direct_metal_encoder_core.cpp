@@ -175,7 +175,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         options.lookaheadChunks, [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); },
         [&](core::Handle h) { return ops.resolveSurfaceCrossFrameDiscardMask(h); },
         [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); },
-        ops.supportsInPassQueries(), ops.hasActiveOcclusionQuery());
+        ops.supportsInPassQueries(), ops.hasActiveOcclusionQuery(), /*localPrevalidated=*/true);
   }
   // PhysicalPassHints.HintScope: only the encoder carried into this chunk
   // can consume the preexisting event's slot masks. Every newly opened
