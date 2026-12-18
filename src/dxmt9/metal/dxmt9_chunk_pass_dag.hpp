@@ -289,6 +289,13 @@ public:
     if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
       return false;
     }
+    ++dagCacheGen_;
+    if (dagCacheGen_ == 0u) {
+      dagShaderMaskCache_.fill({});
+      dagTexInfoCache_.fill({});
+      dagCacheGen_ = 1u;
+    }
+    const std::uint32_t curGen = dagCacheGen_;
 
     auto surfaceDiscardMask = [&](core::Handle h) noexcept -> std::uint8_t {
       if constexpr (!std::is_same_v<std::decay_t<ResolveSurfaceIsDiscardableFn>, std::nullptr_t>) {
@@ -313,7 +320,27 @@ public:
       }
     };
 
-    // Track virtual state matching encodeWireChunk's pass-open/close transitions
+    auto resolveDagTexOwningId = [&](core::Handle h) noexcept -> std::uint64_t {
+      auto& e = dagTexInfoCache_[h.value & (kDagTexInfoSlots - 1u)];
+      if (e.gen == curGen && e.handle == h.value) {
+        return e.owningId;
+      }
+      const std::uint64_t owningId = resolveSampledTexOwningId(h);
+      e = {.handle = h.value, .owningId = owningId, .gen = curGen, .writableState = 0u};
+      return owningId;
+    };
+    auto isDagTexWritable = [&](core::Handle h, std::uint64_t knownOwningId) noexcept -> bool {
+      auto& e = dagTexInfoCache_[h.value & (kDagTexInfoSlots - 1u)];
+      if (e.gen == curGen && e.handle == h.value && e.writableState != 0u) {
+        return e.writableState == 2u;
+      }
+      const bool w = sampledTexIsWritable(h);
+      e = {.handle = h.value,
+           .owningId = knownOwningId,
+           .gen = curGen,
+           .writableState = static_cast<std::uint8_t>(w ? 2u : 1u)};
+      return w;
+    };
     // inside a single stack struct to avoid 30+ separate lambda reference captures.
     struct ScanState {
       std::array<core::Handle, 4> rts{};
@@ -364,6 +391,10 @@ public:
       bool hasLastShaderSampledMask = false;
       std::uint32_t passHazardCheckedSlotMask = 0u;
       std::uint32_t passRecordedTexSlotMask = 0u;
+      std::uint8_t boundRtMask = 0u;
+      std::uint8_t drawColorMask = 0u;
+      bool writesStencilNow = false;
+      bool rtsMatchOpen = false;
     };
 
     ScanState st{};
@@ -432,6 +463,22 @@ public:
                                     st.stencilZFail, st.stencilPass, st.twoSidedStencil,
                                     st.ccwStencilFail, st.ccwStencilZFail, st.ccwStencilPass);
     };
+    auto computeBoundRtMask = [&]() noexcept -> std::uint8_t {
+      std::uint8_t mask = 0u;
+      for (std::size_t s = 0u; s < st.rts.size(); ++s) {
+        if (st.rts[s]) mask |= static_cast<std::uint8_t>(1u << s);
+      }
+      return mask;
+    };
+    auto recomputeDrawColorMask = [&]() noexcept {
+      st.drawColorMask =
+          computeDrawColorWriteMask(st.boundRtMask, st.colorWriteEnable[0], st.colorWriteEnable[1],
+                                    st.colorWriteEnable[2], st.colorWriteEnable[3]);
+    };
+    st.boundRtMask = computeBoundRtMask();
+    recomputeDrawColorMask();
+    st.writesStencilNow = drawWritesStencil();
+    st.rtsMatchOpen = st.passOpen && (st.openRts == st.rts);
     auto allocEvent = [&]() noexcept -> std::uint32_t {
       if (eventCount_ >= kMaxEvents) {
         return kInvalidIndex;
@@ -485,6 +532,7 @@ public:
         }
       }
       st.passOpen = false;
+      st.rtsMatchOpen = false;
       st.preexistingOpen = false;
       st.openRts = {};
       st.openDs = {};
@@ -543,11 +591,11 @@ public:
         if (slot >= core::kMaxFragmentSamplers) {
           passEv.hasVertexSampledTex = true;
         }
-        const std::uint64_t texId = resolveSampledTexOwningId(st.textures[slot]);
+        const std::uint64_t texId = resolveDagTexOwningId(st.textures[slot]);
         // Track sampled textures either written earlier in this DAG or backed
         // by a writable RT/DS attachment (which may have been written in a
         // prior chunk); read-only static asset textures never alias attachments.
-        if (!isTrackedOwningId(texId) && !sampledTexIsWritable(st.textures[slot])) continue;
+        if (!isTrackedOwningId(texId) && !isDagTexWritable(st.textures[slot], texId)) continue;
         bool already = false;
         for (std::uint8_t k = 0u; k < passEv.sampledTexCount; ++k) {
           if (passEv.sampledTexIds[k] == texId) {
@@ -687,6 +735,8 @@ public:
                 sharedUp = true;
                 break;
               case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {
+                bool colorWriteChanged = false;
+                bool stencilChanged = false;
                 for (unsigned e = 0u; e < desc.count; ++e) {
                   D9CCommandChunkWireRenderState rs{};
                   std::memcpy(&rs, secData + e * sizeof(rs), sizeof(rs));
@@ -706,30 +756,39 @@ public:
                       break;
                     case core::RS_STENCIL_ENABLE:
                       st.stencilEnable = (rs.value != 0u);
+                      stencilChanged = true;
                       break;
                     case core::RS_STENCIL_WRITEMASK:
                       st.stencilWriteMask = rs.value;
+                      stencilChanged = true;
                       break;
                     case core::RS_STENCIL_FAIL:
                       st.stencilFail = rs.value;
+                      stencilChanged = true;
                       break;
                     case core::RS_STENCIL_ZFAIL:
                       st.stencilZFail = rs.value;
+                      stencilChanged = true;
                       break;
                     case core::RS_STENCIL_PASS:
                       st.stencilPass = rs.value;
+                      stencilChanged = true;
                       break;
                     case core::RS_TWO_SIDED_STENCIL_MODE:
                       st.twoSidedStencil = (rs.value != 0u);
+                      stencilChanged = true;
                       break;
                     case core::RS_STENCIL_CCW_FAIL:
                       st.ccwStencilFail = rs.value;
+                      stencilChanged = true;
                       break;
                     case core::RS_STENCIL_CCW_ZFAIL:
                       st.ccwStencilZFail = rs.value;
+                      stencilChanged = true;
                       break;
                     case core::RS_STENCIL_CCW_PASS:
                       st.ccwStencilPass = rs.value;
+                      stencilChanged = true;
                       break;
                     case core::RS_SCISSOR_TEST_ENABLE:
                       st.scissorEnabled = (rs.value != 0u);
@@ -739,20 +798,26 @@ public:
                       break;
                     case core::RS_COLOR_WRITE_ENABLE:
                       st.colorWriteEnable[0] = rs.value;
+                      colorWriteChanged = true;
                       break;
                     case core::RS_COLOR_WRITE_ENABLE1:
                       st.colorWriteEnable[1] = rs.value;
+                      colorWriteChanged = true;
                       break;
                     case core::RS_COLOR_WRITE_ENABLE2:
                       st.colorWriteEnable[2] = rs.value;
+                      colorWriteChanged = true;
                       break;
                     case core::RS_COLOR_WRITE_ENABLE3:
                       st.colorWriteEnable[3] = rs.value;
+                      colorWriteChanged = true;
                       break;
                     default:
                       break;
                   }
                 }
+                if (colorWriteChanged) recomputeDrawColorMask();
+                if (stencilChanged) st.writesStencilNow = drawWritesStencil();
                 break;
               }
               case D9C_COMMAND_CHUNK_SECTION_TEXTURE: {
@@ -804,8 +869,15 @@ public:
                     return false;
                   }
                   if (!rtb.valid) continue;
-                  st.rts[rtb.slot] = decodeHandle(rtb.valid, rtb.handleIndex);
+                  const auto h = decodeHandle(rtb.valid, rtb.handleIndex);
+                  st.rts[rtb.slot] = h;
+                  if (h)
+                    st.boundRtMask |= static_cast<std::uint8_t>(1u << rtb.slot);
+                  else
+                    st.boundRtMask &= static_cast<std::uint8_t>(~(1u << rtb.slot));
                 }
+                recomputeDrawColorMask();
+                st.rtsMatchOpen = st.passOpen && (st.openRts == st.rts);
                 break;
               }
               case D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL: {
@@ -844,14 +916,9 @@ public:
           }
 
           if (kind == DirectWireOpcodeClass::Draw) {
-            std::uint8_t boundRtMask = 0u;
-            for (std::size_t s = 0u; s < st.rts.size(); ++s) {
-              if (st.rts[s]) boundRtMask |= static_cast<std::uint8_t>(1u << s);
-            }
-            const std::uint8_t drawColorMask = computeDrawColorWriteMask(
-                boundRtMask, st.colorWriteEnable[0], st.colorWriteEnable[1], st.colorWriteEnable[2],
-                st.colorWriteEnable[3]);
-            const bool writesStencilNow = drawWritesStencil();
+            const std::uint8_t boundRtMask = st.boundRtMask;
+            const std::uint8_t drawColorMask = st.drawColorMask;
+            const bool writesStencilNow = st.writesStencilNow;
             if (isDeadDrawState(true, boundRtMask, static_cast<bool>(st.ds), drawColorMask,
                                 st.zEnable, st.zWriteEnable, writesStencilNow,
                                 hasActiveOcclusion())) {
@@ -863,8 +930,21 @@ public:
               st.lastMaskVs = st.vs;
               st.lastMaskPs = st.ps;
               st.lastMaskFfp = ffpKey;
-              st.lastShaderSampledMask =
-                  resolveSampledMaskForShaders(st.vs, st.ps, st.ffpStageMask);
+              if (st.ps) {
+                auto& sme = dagShaderMaskCache_[((st.vs.value * 17ull) ^ st.ps.value) &
+                                                (kDagShaderMaskSlots - 1u)];
+                if (sme.gen == curGen && sme.vs == st.vs.value && sme.ps == st.ps.value) {
+                  st.lastShaderSampledMask = sme.mask;
+                } else {
+                  const std::uint32_t m =
+                      resolveSampledMaskForShaders(st.vs, st.ps, st.ffpStageMask);
+                  sme = {.vs = st.vs.value, .ps = st.ps.value, .mask = m, .gen = curGen};
+                  st.lastShaderSampledMask = m;
+                }
+              } else {
+                st.lastShaderSampledMask =
+                    resolveSampledMaskForShaders(st.vs, st.ps, st.ffpStageMask);
+              }
               st.hasLastShaderSampledMask = true;
             }
             const std::uint32_t sampledMask = st.nonNullTexMask & st.lastShaderSampledMask;
@@ -874,8 +954,8 @@ public:
               while (mask != 0u && !hazard) {
                 const unsigned slot = static_cast<unsigned>(std::countr_zero(mask));
                 mask &= (mask - 1u);
-                hazard = hasActivePassRawHazard(st.openWrites,
-                                                resolveSampledTexOwningId(st.textures[slot]));
+                hazard =
+                    hasActivePassRawHazard(st.openWrites, resolveDagTexOwningId(st.textures[slot]));
               }
               if (!hazard) {
                 st.passHazardCheckedSlotMask |= sampledMask;
@@ -890,7 +970,7 @@ public:
                                                   : (needDs && static_cast<bool>(st.ds));
             const bool changed =
                 st.passOpen &&
-                (st.openRts != st.rts || dsIncompatible ||
+                (!st.rtsMatchOpen || dsIncompatible ||
                  (st.preexistingOpen && initialState.needsColorReopen(drawColorMask)) ||
                  st.openSrgbWrite != st.srgbWriteEnable);
             if (hazard || changed) {
@@ -920,8 +1000,8 @@ public:
                 while (mask != 0u && !pendingClearHazard) {
                   const unsigned slot = static_cast<unsigned>(std::countr_zero(mask));
                   mask &= (mask - 1u);
-                  pendingClearHazard = hasActivePassRawHazard(
-                      clearWrites, resolveSampledTexOwningId(st.textures[slot]));
+                  pendingClearHazard =
+                      hasActivePassRawHazard(clearWrites, resolveDagTexOwningId(st.textures[slot]));
                 }
               }
             }
@@ -934,19 +1014,10 @@ public:
               core::Handle passDs = st.ds;
               const bool pendingNeedsDs =
                   st.pendingClear.aspects != 0u && ((st.pendingClear.aspects & (2u | 4u)) != 0u);
-              if (passDs && !needDs && !pendingNeedsDs) {
-                bool hasAnyRtHandle = false;
-                for (auto rt : st.rts) {
-                  if (rt) {
-                    hasAnyRtHandle = true;
-                    break;
-                  }
-                }
-                if (hasAnyRtHandle) {
-                  const auto colorFacts = resolveClearFacts(st.rts, {}, 1u, st.vp, st.sc, false);
-                  if ((colorFacts.backingPresentAspects & 1u) != 0u) {
-                    passDs = {};
-                  }
+              if (passDs && !needDs && !pendingNeedsDs && boundRtMask != 0u) {
+                const auto colorFacts = resolveClearFacts(st.rts, {}, 1u, st.vp, st.sc, false);
+                if ((colorFacts.backingPresentAspects & 1u) != 0u) {
+                  passDs = {};
                 }
               }
 
@@ -996,6 +1067,7 @@ public:
               st.activePassEventIndex = evIdx;
               st.preexistingOpen = false;
               st.passOpen = true;
+              st.rtsMatchOpen = true;
               st.openRts = st.rts;
               st.openDs = passDs;
               st.openSrgbWrite = st.srgbWriteEnable;
@@ -1716,6 +1788,23 @@ private:
   std::uint32_t preexistingPassEventIndex_ = kInvalidIndex;
   bool preexistingAtLocalEnd_ = false;
   bool valid_ = false;
+  struct DagShaderMaskEntry {
+    std::uint64_t vs = 0u;
+    std::uint64_t ps = 0u;
+    std::uint32_t mask = 0u;
+    std::uint32_t gen = 0u;
+  };
+  struct DagTexInfoEntry {
+    std::uint64_t handle = 0u;
+    std::uint64_t owningId = 0u;
+    std::uint32_t gen = 0u;
+    std::uint8_t writableState = 0u;  // 0=unknown, 1=false, 2=true
+  };
+  static constexpr std::size_t kDagShaderMaskSlots = 128u;
+  static constexpr std::size_t kDagTexInfoSlots = 64u;
+  std::array<DagShaderMaskEntry, kDagShaderMaskSlots> dagShaderMaskCache_{};
+  std::array<DagTexInfoEntry, kDagTexInfoSlots> dagTexInfoCache_{};
+  std::uint32_t dagCacheGen_ = 0u;
 };
 
 }  // namespace dxmt9::direct_wire

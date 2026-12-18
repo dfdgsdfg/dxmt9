@@ -289,6 +289,7 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   ++psBufferConstVersion;
   stateDirty = kAllEncoderDirtyBits;
   dirtyStreamMask = 0xffffu;
+  streamFreqDirty = true;
   dirtyTextureMask = 0xfffffu;
   dirtySamplerMask = 0xfffffu;
   dirtySamplerStateOnlyMask = 0xfffffu;
@@ -437,6 +438,7 @@ void DirectEncodeState::reset() noexcept {
   dirtyConstInt = {true, true};
   stateDirty = encoderDirty = kAllEncoderDirtyBits;
   dirtyStreamMask = 0xffff;
+  streamFreqDirty = true;
   dirtyTextureMask = dirtySamplerMask = dirtySamplerStateOnlyMask = 0xfffff;
   pendingClear.reset();
   onRenderPassClosed();
@@ -808,6 +810,9 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           }
           if (!v.valid) continue;
           if (apply) {
+            if (streams[v.slot].frequency != v.frequency) {
+              streamFreqDirty = true;
+            }
             streams[v.slot] = {handle(v.handleIndex), v.handleIndex, v.offset, v.stride,
                                v.frequency};
             dirtyStreamMask |= 1u << v.slot;

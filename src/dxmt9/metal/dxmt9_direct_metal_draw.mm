@@ -918,7 +918,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   // Evaluate stream frequencies, stride, and stage_in MTLVertexDescriptor eligibility
   // prior to PSO lookup so stage_in <-> pulling transitions update Pipeline cleanly.
-  if (!cachedStreamFreqValid_ || has(s.stateDirty, DirectDirtyMask::Streams)) {
+  if (!cachedStreamFreqValid_ || s.streamFreqDirty) {
     u32 maxInst = 1u;
     for (unsigned i = 0; i < kMaxStreams; ++i) {
       const u32 freq = s.streams[i].frequency;
@@ -927,6 +927,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     }
     cachedInstances_ = maxInst;
     cachedStreamFreqValid_ = true;
+    s.streamFreqDirty = false;
   }
   const std::int32_t base = indexed ? draw.baseVertex : static_cast<std::int32_t>(draw.startVertex);
   u32 stride = up ? draw.stride : s.streams[0].stride;
@@ -936,11 +937,58 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const bool upOnlyStream0 = up && cachedStageInUp_ && (cachedConsumedStreams_ & ~1u) == 0u;
   const bool streamsAffectStageIn = upOnlyStream0 ? has(s.stateDirty, DirectDirtyMask::Streams)
                                                   : has(dirty, DirectDirtyMask::Streams);
-  const bool stageInDirty =
-      !cachedStageInValid_ || streamsAffectStageIn || s.vertexDeclaration != cachedStageInDecl_ ||
-      s.vertexShader != cachedStageInVs_ || s.fvf != cachedStageInFvf_ || up != cachedStageInUp_ ||
-      indexed != cachedStageInIndexed_ || baseVertexNeg != cachedStageInBaseVertexNeg_ ||
-      (up && stride != cachedStageInStride_);
+  bool stageInDirty = true;
+  const bool progSemMatch = s.vertexShader && cachedStageInValid_ && cachedStageInIsProg_ &&
+                            s.vertexDeclaration == cachedStageInDecl_ &&
+                            (s.vertexDeclaration || s.fvf == cachedStageInFvf_) &&
+                            baseVertexNeg == cachedStageInBaseVertexNeg_ &&
+                            cachedVsUsage_->vertexInputs == cachedStageInVsSem_;
+  if (progSemMatch && !streamsAffectStageIn && up == cachedStageInUp_ &&
+      (!up || stride == cachedStageInStride_) && (up || indexed == cachedStageInIndexed_)) {
+    stageInDirty = false;
+    cachedStageInIndexed_ = indexed;
+    cachedStageInVs_ = s.vertexShader;
+  } else if (progSemMatch && cachedStageInUse_ && !baseVertexNeg &&
+             (cachedConsumedStreams_ & ~1u) == 0u && stride != 0u &&
+             stride == cachedStageInStride_ &&
+             cachedStreamFrequencies_[0] == cachedStageInStream0Freq_) {
+    if (up) {
+      stageInDirty = false;
+      cachedStageInUp_ = true;
+      cachedStageInIndexed_ = indexed;
+      cachedStageInVs_ = s.vertexShader;
+    } else if (s.streams[0].handle) {
+      const bool perVertexStep0 = (cachedStreamFrequencies_[0] & 0x40000000u) == 0u;
+      const u64 sliceHintOff =
+          s.streams[0].offset + ((perVertexStep0 && draw.baseVertex > 0 && indexed)
+                                     ? u64(draw.baseVertex) * stride
+                                     : ((perVertexStep0 && !indexed && draw.startVertex > 0)
+                                            ? u64(draw.startVertex) * stride
+                                            : 0u));
+      BufferView checkView;
+      if (bufferView(pool, bufHandleCache_, s.streams[0].handle, snapshots,
+                     inStreamBufferOverrides_, checkView, sliceHintOff, 0u) &&
+          (checkView.sliceBaseDstOffset != 0u || s.streams[0].offset <= checkView.size)) {
+        preResolvedStreams[0].view = checkView;
+        preResolvedStreamMask = 1u;
+        const u64 effOff = checkView.sliceBaseDstOffset != 0u
+                               ? checkView.offset
+                               : (checkView.offset + s.streams[0].offset);
+        if ((effOff & 3u) == 0u) {
+          stageInDirty = false;
+          cachedStageInUp_ = false;
+          cachedStageInIndexed_ = indexed;
+          cachedStageInVs_ = s.vertexShader;
+        }
+      }
+    }
+  } else {
+    stageInDirty =
+        !cachedStageInValid_ || streamsAffectStageIn || s.vertexDeclaration != cachedStageInDecl_ ||
+        s.vertexShader != cachedStageInVs_ || s.fvf != cachedStageInFvf_ ||
+        up != cachedStageInUp_ || indexed != cachedStageInIndexed_ ||
+        baseVertexNeg != cachedStageInBaseVertexNeg_ || (up && stride != cachedStageInStride_);
+  }
   if (stageInDirty) {
     std::optional<ffp::FixedFunctionVertexLayout> fixedFfpLayout;
     if (!s.vertexShader || (!up && !stride)) {
@@ -966,18 +1014,26 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           continue;
         }
         BufferView checkView;
-        const u64 streamStrideI = (up && i == 0) ? stride : s.streams[i].stride;
-        const bool perVertexStepI = (cachedStreamFrequencies_[i] & 0x40000000u) == 0u;
-        const u64 sliceHintOff =
-            s.streams[i].offset + ((perVertexStepI && draw.baseVertex > 0 && indexed)
-                                       ? u64(draw.baseVertex) * streamStrideI
-                                       : ((perVertexStepI && !indexed && draw.startVertex > 0)
-                                              ? u64(draw.startVertex) * streamStrideI
-                                              : 0u));
-        if (s.streams[i].handle &&
-            bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
-                       inStreamBufferOverrides_, checkView, sliceHintOff, 0u) &&
-            (checkView.sliceBaseDstOffset != 0u || s.streams[i].offset <= checkView.size)) {
+        bool hasCheckView = false;
+        if ((preResolvedStreamMask & (1u << i)) != 0u) {
+          checkView = preResolvedStreams[i].view;
+          hasCheckView = true;
+        } else {
+          const u64 streamStrideI = (up && i == 0) ? stride : s.streams[i].stride;
+          const bool perVertexStepI = (cachedStreamFrequencies_[i] & 0x40000000u) == 0u;
+          const u64 sliceHintOff =
+              s.streams[i].offset + ((perVertexStepI && draw.baseVertex > 0 && indexed)
+                                         ? u64(draw.baseVertex) * streamStrideI
+                                         : ((perVertexStepI && !indexed && draw.startVertex > 0)
+                                                ? u64(draw.startVertex) * streamStrideI
+                                                : 0u));
+          hasCheckView =
+              s.streams[i].handle &&
+              bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
+                         inStreamBufferOverrides_, checkView, sliceHintOff, 0u) &&
+              (checkView.sliceBaseDstOffset != 0u || s.streams[i].offset <= checkView.size);
+        }
+        if (hasCheckView) {
           preResolvedStreams[i].view = checkView;
           preResolvedStreamMask |= (1u << i);
           streamFacts.nonNullMask |= (1u << i);
@@ -1013,10 +1069,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     cachedStageInUp_ = up;
     cachedStageInIndexed_ = indexed;
     cachedStageInBaseVertexNeg_ = baseVertexNeg;
+    cachedStageInIsProg_ = static_cast<bool>(s.vertexShader);
     cachedStageInStride_ = stride;
+    cachedStageInStream0Freq_ = cachedStreamFrequencies_[0];
     cachedStageInDecl_ = s.vertexDeclaration;
     cachedStageInVs_ = s.vertexShader;
     cachedStageInFvf_ = s.fvf;
+    if (s.vertexShader) {
+      cachedStageInVsSem_ = cachedVsUsage_->vertexInputs;
+    }
     cachedStageInValid_ = true;
   } else if (!up && !stride) {
     stride = cachedStageInStride_;
@@ -1078,356 +1139,23 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     }
   }
   if (needsPipeline) {
-    const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
-    std::optional<DrawShaderLayoutContext> layoutStorage;
-    std::optional<FlatDrawStateRecord> hotStorage;
-    auto populateHotAndLayout = [&](bool fullTssAndSamplers) {
-      if (layoutStorage && hotStorage) return;
-      auto& layout = layoutStorage.emplace();
-      layout.vertexDecl = cachedDeclSnapshot_;
-      if (s.vertexShader) layout.vertexShader = *cachedVsRef_;
-      if (s.pixelShader) layout.pixelShader = *cachedPsRef_;
-      if (!s.vertexShader) {
-        auto key = vertexKey(s);
-        layout.vertexShader = ShaderRef::makeFfpVertex(key.hash, key);
-      }
-      if (!s.pixelShader) {
-        auto key = pixelKey(s, pool, texHandleCache_);
-        layout.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
-      }
-      layout.clipPlaneMask = clipMask;
-      for (unsigned i = 0; i < kMaxStreams; ++i) {
-        layout.vertexDecl.streams[i].offset = s.streams[i].offset;
-        layout.vertexDecl.streams[i].stride = up && i == 0 ? draw.stride : s.streams[i].stride;
-      }
-      auto& hot = hotStorage.emplace();
-      constexpr u32 renderKeys[]{
-          7,   8,   9,   14,  15,  16,  19,  20,  22,  23,  24,  25,  26,  27,  28,  29,  34,
-          35,  36,  37,  38,  48,  52,  53,  54,  55,  56,  57,  58,  59,  60,  128, 129, 130,
-          131, 132, 133, 134, 135, 136, 137, 139, 140, 141, 142, 143, 145, 146, 147, 148, 151,
-          152, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 166, 167, 168, 170, 171, 172,
-          173, 174, 175, 176, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190,
-          191, 192, 193, 194, 195, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209};
-      for (auto i : renderKeys)
-        hot.renderStates.entries[hot.renderStates.count++] = {i, s.renderStates[i]};
-      for (unsigned i = 0; i < kMaxTextureStages; ++i) {
-        auto& target = hot.textureStageStates[i];
-        if (fullTssAndSamplers) {
-          for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
-            if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
-        }
-        const std::uint8_t shape = boundTexShapes_[i];
-        const auto texType =
-            (shape & 1u) != 0u ? static_cast<TextureType>((shape >> 1) & 0x7u) : TextureType::TwoD;
-        target.entries[target.count++] = {TSS_TEXTURE_TYPE, static_cast<u32>(texType)};
-      }
-      for (unsigned i = 0; i < kMaxTextures; ++i) {
-        hot.textures[i] = s.textures[i];
-        if (s.textures[i]) hot.textureMask |= 1u << i;
-        auto& sampler = hot.samplerStates[i];
-        if (fullTssAndSamplers) {
-          for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-            sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
-        } else {
-          const u32 rawBias = s.samplerStates[i][SAMP_MIPMAP_LOD_BIAS];
-          if (rawBias != 0u) {
-            sampler.entries[sampler.count++] = {SAMP_MIPMAP_LOD_BIAS, rawBias};
-          }
-        }
-      }
-      for (unsigned i = 0; i < kMaxStreams; ++i) {
-        const auto& stream = s.streams[i];
-        hot.streamBuffers[i] = stream.handle;
-        hot.streamOffsets[i] = stream.offset;
-        hot.streamStrides[i] = stream.stride;
-        hot.streamFrequencies[i] = stream.frequency;
-        if (stream.handle) hot.streamMask |= 1u << i;
-      }
-      hot.clipPlaneMask = clipMask;
-      hot.viewport.viewport = {s.viewport.x,      s.viewport.y,    s.viewport.width,
-                               s.viewport.height, s.viewport.minZ, s.viewport.maxZ};
-      hot.depthStencil.handle = s.depthStencil;
-      for (unsigned i = 0; i < 4; ++i) {
-        hot.colorAttachments[i].handle = s.renderTargets[i];
-        hot.colorAttachments[i].sampleCount = activeSampleCount();
-      }
-    };
-
     const auto formats = memoInputs ? memoInputs->context.formats : colorFormats();
-    ShaderRef localVsRef{};
-    ShaderRef localPsRef{};
-    const ShaderRef* vsRefPtr = nullptr;
-    const ShaderRef* psRefPtr = nullptr;
-    const auto makeKey = [&]() __attribute__((always_inline)) -> pipeline::ShaderVariantKey {
-      if (psoCacheDiagnosticsEnabled_) {
-        populateHotAndLayout(!s.pixelShader);
-        FlatDrawStateView view{&*hotStorage, &*layoutStorage};
-        auto blend = pipeline::detail::makeBlendAttachmentKeys(view);
-        for (unsigned i = 0; i < 4; ++i) {
-          blend[i].pixelFormat = formats[i];
-          blend[i] = pipeline::detail::canonicalizeBlendAttachmentKey(blend[i]);
-        }
-        // Metal 4 decouples depth/stencil pixel formats from PSOs, matching the
-        // fast path below so diagnostic/non-fast draws never fork PSO keys.
-        auto diagKey = pipeline::makeShaderVariantKey(view, formats, blend, 0u, 0u, false);
-        diagKey.useStageInVertexFetch = useStageIn;
-        diagKey.vertexDescriptorHash = stageInHash;
-        diagKey.sampleCount = activeSampleCount();
-        vsRefPtr = &layoutStorage->vertexShader;
-        psRefPtr = &layoutStorage->pixelShader;
-        return diagKey;
-      }
-      if (s.vertexShader) {
-        vsRefPtr = cachedVsRef_;
-      } else {
-        auto vKey = vertexKey(s);
-        localVsRef = ShaderRef::makeFfpVertex(vKey.hash, vKey);
-        vsRefPtr = &localVsRef;
-      }
-      if (s.pixelShader) {
-        psRefPtr = cachedPsRef_;
-      } else {
-        auto pKey = pixelKey(s, pool, texHandleCache_);
-        localPsRef = ShaderRef::makeFfpPixel(pKey.hash, pKey);
-        psRefPtr = &localPsRef;
-      }
-      u64 declHash = 0u;
-      if (s.vertexShader) {
-        bool strideMatch = cachedLastDeclLayoutValid_ &&
-                           cachedLastDeclLayoutHandle_ == s.vertexDeclaration &&
-                           cachedLastDeclLayoutFvf_ == cachedDeclSnapshot_.fvf;
-        if (strideMatch) {
-          for (unsigned i = 0; i < kMaxStreams; ++i) {
-            const u32 effStride =
-                useStageIn ? 0u : ((up && i == 0) ? draw.stride : s.streams[i].stride);
-            if (cachedLastDeclLayoutStrides_[i] != effStride) {
-              strideMatch = false;
-              break;
-            }
-          }
-        }
-        if (strideMatch) {
-          declHash = cachedLastDeclLayoutHash_;
-        } else {
-          VertexDeclSnapshot tmpDecl = cachedDeclSnapshot_;
-          for (unsigned i = 0; i < kMaxStreams; ++i) {
-            tmpDecl.streams[i].stride =
-                useStageIn ? 0u : ((up && i == 0) ? draw.stride : s.streams[i].stride);
-            cachedLastDeclLayoutStrides_[i] = tmpDecl.streams[i].stride;
-          }
-          declHash = ffp::hashVertexDeclaration(tmpDecl);
-          cachedLastDeclLayoutHandle_ = s.vertexDeclaration;
-          cachedLastDeclLayoutFvf_ = cachedDeclSnapshot_.fvf;
-          cachedLastDeclLayoutHash_ = declHash;
-          cachedLastDeclLayoutValid_ = true;
-        }
-      } else {
-        declHash = cachedStageInFfpLayoutHash_;
-      }
-      pipeline::DirectShaderVariantKeyInput keyInput{};
-      keyInput.renderStates = s.renderStates;
-      keyInput.samplerStates = &s.samplerStates;
-      keyInput.boundTexShapes = &boundTexShapes_;
-      keyInput.nonNullTextureMask = s.nonNullTextureMask;
-      keyInput.vertexShader = *vsRefPtr;
-      keyInput.pixelShader = *psRefPtr;
-      keyInput.declLayoutHash = declHash;
-      keyInput.fvf = cachedDeclSnapshot_.fvf;
-      keyInput.clipPlaneMask = clipMask;
-      // Metal 4 MTL4RenderPipelineDescriptor decouples depth/stencil pixel
-      // formats from PSOs, collapsing depth/stencil format PSO duplicates.
-      keyInput.depthFormat = 0u;
-      keyInput.stencilFormat = 0u;
-      keyInput.sampleCount = activeSampleCount();
-      keyInput.colorFormats = formats;
-      keyInput.forceTextureWhiteOverride = false;
-      keyInput.useStageInVertexFetch = useStageIn;
-      keyInput.vertexDescriptorHash = stageInHash;
-      if (s.pixelShader) {
-        keyInput.psUsedSamplerMask = cachedPsUsage_->samplerMask & 0xffffu;
-        bool usesTypes = true;
-        if (const auto* bc = psRefPtr->bytecode(); bc && bc->bytes.size() >= 4u) {
-          std::uint32_t ver = 0u;
-          std::memcpy(&ver, bc->bytes.data(), sizeof(ver));
-          usesTypes = (ver & 0xffffu) < 0x0200u;
-        }
-        keyInput.psUsesTextureTypes = usesTypes;
-      }
-      keyInput.airBackendOverride = airBackendEnabled_;
-      return pipeline::makeDirectShaderVariantKey(keyInput);
-    };
-    pipeline::ShaderVariantKey key = makeKey();
-
-    shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
-    if (shouldTrimVsOut(vsRefPtr->hash, psRefPtr->hash)) {
-      if (s.pixelShader && cachedPsUsage_->hasPsLiveness) {
-        resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
-                            ? cachedPsUsage_->psLivenessWithFog
-                            : cachedPsUsage_->psLivenessNoFog;
-        resolvedVsOut.pointSize = isPointPrim;
-      } else if (!s.pixelShader && psRefPtr->pixelKey() != nullptr) {
-        resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(
-            *psRefPtr->pixelKey(), s.nonNullTextureMask, key.fogActive, debug::disableFog());
-        resolvedVsOut.pointSize = isPointPrim;
-      }
+    metal_base::MtlRenderPipelineRef resolvedPso{};
+    bool resolvedSamplerLodBias = false;
+    if (!resolveDrawPipelineSlow(s, draw, formats, stageInSpec, useStageIn, stageInHash,
+                                 isPointPrim, up, useDirectVsBanks, useDirectPsBanks, resolvedPso,
+                                 lodBiasBecameActive, resolvedSamplerLodBias)) {
+      return false;
     }
-    key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
-    key.pointSpriteActive = isPointPrim && (s.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);
-    if (key.pointSpriteActive) {
-      key.hash = mix(key.hash, 0x70737072697465ull);
+    if (bindingShadow_.decidePsoBind(resolvedPso.handle)) {
+      encoder.setRenderPipelineState(resolvedPso);
     }
-    u32 fetch4Mask = 0u;
-    u32 depthMask = 0u;
-    u16 shadowMask = 0u;
-    for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
-      const u32 bit = 1u << stage;
-      if ((key.textureMask & bit) == 0u) continue;
-      const std::uint8_t shape = boundTexShapes_[stage];
-      if ((shape & 1u) == 0u) continue;
-      const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
-      const bool isFetch4 = (shape & 0x80u) != 0u &&
-                            (type == TextureType::TwoD || type == TextureType::Array2D) &&
-                            s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4 &&
-                            s.samplerStates[stage][SAMP_MAG_FILTER] == 1u;
-      if (isFetch4) {
-        fetch4Mask |= bit;
-      }
-      if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
-        depthMask |= bit;
-        if (!isFetch4 && (shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
-      }
-    }
-    key.fetch4SamplerMask = fetch4Mask;
-    if (key.fetch4SamplerMask)
-      key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
-    key.sampledDepthTextureMask = depthMask;
-    if (key.sampledDepthTextureMask)
-      key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
-    key.shadowCompareMask = shadowMask;
-    if (key.shadowCompareMask) {
-      key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
-      for (u32 tc = 0u; tc < shaders::kMaxVsOutTexcoords; ++tc) {
-        if ((resolvedVsOut.texcoordMask & (1u << tc)) != 0u &&
-            resolvedVsOut.texcoordWidth[tc] < 3u) {
-          resolvedVsOut.texcoordWidth[tc] = 3u;
-        }
-      }
-      key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
-    }
-    key.vsDirectBankedFloat = useDirectVsBanks;
-    key.psDirectBankedFloat = useDirectPsBanks;
-    if (s.pixelShader) {
-      u16 halfMask = 0u;
-      u32 psSamp = cachedPsUsage_->samplerMask & 0xffffu;
-      while (psSamp != 0u) {
-        const u32 st = std::countr_zero(psSamp);
-        psSamp &= psSamp - 1u;
-        const std::uint8_t shape = boundTexShapes_[st];
-        if ((shape & 0x20u) != 0u && (shape & 0x40u) == 0u &&
-            (key.fetch4SamplerMask & (1u << st)) == 0u) {
-          halfMask |= static_cast<u16>(1u << st);
-        }
-      }
-      key.halfSampleSafeMask = halfMask;
-    }
-    // Enable fragmentless depth-only PSOs when every attached color target has
-    // colorWriteMask == 0 and the fragment stage has no discard / depth-write /
-    // alpha-test / A2C side effects (shadow maps, Z-prepass).
-    bool allColorWritesMasked = true;
-    for (unsigned ci = 0u; ci < core::kMaxRenderTargets; ++ci) {
-      if (formats[ci] != 0u && (key.blend[ci].colorWriteMask & 0xfu) != 0u) {
-        allColorWritesMasked = false;
-        break;
-      }
-    }
-    const bool psSideEffectFree =
-        !key.alphaTestActive && !key.alphaToCoverage && !key.multisampleMaskActive &&
-        !debug::forceFragmentShaderColor() &&
-        (!s.pixelShader || (!cachedPsUsage_->psWritesDepth && !cachedPsUsage_->psUsesDiscard));
-    if (allColorWritesMasked && psSideEffectFree &&
-        (activeDepthFormat() != metal_base::PixelFormat::Invalid ||
-         activeStencilFormat() != metal_base::PixelFormat::Invalid)) {
-      key.fragmentlessDepthOnly = true;
-      resolvedVsOut = shaders::positionOnlyVSOutLayout();
-      resolvedVsOut.pointSize = isPointPrim;
-      key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
-    }
-    if (activeFusedSubpassActive_) {
-      key.usesColorAttachmentMapping = true;
-      key.fusedTileInputSamplers = activeSubpassFusedTileSamplers_;
-      key.fusedTileLogicalSlots = activeSubpassFusedTileLogicalSlots_;
-      key.fusedTilePixelFormats = activeSubpassFusedTileFormats_;
-    }
-    key.vertexSourceHash = 0u;
-    key.fragmentSourceHash = 0u;
-    const auto& probeKey = key;
-    lodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
-    lastBoundSamplerLodBias_ = key.samplerLodBias;
-    {
-      metal_base::MtlRenderPipelineRef pso{};
-      metal_base::MtlRenderPipelineHandle builtPso{};
-      auto& l0Slot = fastPsoL0_[probeKey.hash & (kFastPsoL0Slots - 1u)];
-      if (l0Slot.psoHandle != kNullObjHandle && l0Slot.key == probeKey) {
-        if (psoCacheDiagnosticsEnabled_)
-          perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
-        if (countersEnabled_) perf::countPipelineCacheHit(perf::PipelineKind::Draw);
-        pso = metal_base::MtlRenderPipelineRef{l0Slot.psoHandle};
-      } else if (auto* cachedPso = localPsoCache_.find(probeKey)) {
-        if (psoCacheDiagnosticsEnabled_)
-          perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
-        if (countersEnabled_) perf::countPipelineCacheHit(perf::PipelineKind::Draw);
-        pso = metal_base::MtlRenderPipelineRef{cachedPso->handle};
-        l0Slot.key = probeKey;
-        l0Slot.psoHandle = pso.handle;
-      } else {
-        builtPso = cache.findCachedDrawPipeline(key);
-        if (!builtPso) {
-          populateHotAndLayout(/*fullTssAndSamplers=*/true);
-          auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
-          source.vsOutLayout = resolvedVsOut;
-          source.isPointPrimitive = isPointPrim;
-          source.pointSpriteEnable = key.pointSpriteActive;
-          source.useStageInVertexFetch = useStageIn;
-          if (useStageIn) {
-            source.vertexDescriptor = stageInSpec;
-          }
-          source.fetch4SamplerMask = key.fetch4SamplerMask;
-          source.sampledDepthTextureMask = key.sampledDepthTextureMask;
-          source.shadowCompareMask = key.shadowCompareMask;
-          source.samplerLodBias = key.samplerLodBias;
-          source.vsDirectBankedFloat = key.vsDirectBankedFloat;
-          source.psDirectBankedFloat = key.psDirectBankedFloat;
-          source.halfSampleSafeMask = key.halfSampleSafeMask;
-          source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
-          source.multisampleMaskActive = key.multisampleMaskActive;
-          if (activeFusedSubpassActive_) {
-            source.fusedTileInputSamplers = key.fusedTileInputSamplers;
-            source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
-          }
-          auto& archive = queue_.shaderArchive();
-          auto device = metal_base::MtlDeviceHandle(queue_.device());
-          builtPso =
-              cache.getOrBuildDrawPipeline(device, key, std::move(source), &archive.reference())
-                  .get();
-        }
-        if (builtPso) {
-          pso = metal_base::MtlRenderPipelineRef{builtPso.handle};
-          localPsoCache_.emplace(probeKey, std::move(builtPso));
-          l0Slot.key = probeKey;
-          l0Slot.psoHandle = pso.handle;
-        }
-      }
-      if (!pso) return logDirectWireFailure(activeSeqId_);
-      if (bindingShadow_.decidePsoBind(pso.handle)) {
-        encoder.setRenderPipelineState(pso);
-      }
-      lastDrawUsedStageIn_ = useStageIn;
-      lastDrawStageInHash_ = stageInHash;
-      lastDrawWasPointPrim_ = isPointPrim;
-      clean(s, DirectDirtyMask::Pipeline);
-    }
+    lastDrawUsedStageIn_ = useStageIn;
+    lastDrawStageInHash_ = stageInHash;
+    lastDrawWasPointPrim_ = isPointPrim;
+    clean(s, DirectDirtyMask::Pipeline);
     if (memoInputs) {
-      psoMemo_.insert(*memoInputs, {bindingShadow_.lastBoundPsoHandle, key.samplerLodBias});
+      psoMemo_.insert(*memoInputs, {bindingShadow_.lastBoundPsoHandle, resolvedSamplerLodBias});
     }
   }
   if (has(dirty, DirectDirtyMask::DepthStencil)) {
@@ -2234,53 +1962,25 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const bool useCompactFixup = static_cast<bool>(s.vertexShader);
   if (has(dirty, DirectDirtyMask::FfpVs) || !hasBoundFfpVs_ ||
       lastFfpVsWasCompact_ != useCompactFixup) {
-    auto commitFfpVs = [&](const std::byte* uploadPtr, std::size_t uploadSize) {
-      const bool bytesChanged = !hasBoundFfpVs_ || lastFfpVsWasCompact_ != useCompactFixup ||
-                                std::memcmp(uploadPtr, lastFfpVsUpload_.data(), uploadSize) != 0;
-      if (bytesChanged) {
-        encoder.setVertexBytes(uploadPtr, uploadSize, 3);
-        std::memcpy(lastFfpVsUpload_.data(), uploadPtr, uploadSize);
-      }
-    };
     if (useCompactFixup) {
       const auto compactFixup = progVsFixupConstants(s);
-      commitFfpVs(reinterpret_cast<const std::byte*>(&compactFixup), sizeof(compactFixup));
-    } else {
-      // Metal rounds the struct's tail to its float4 alignment. Own and zero
-      // that padding rather than reading past the host value with a rounded size.
-      const auto c = ffpVertexConstants(s);
-      constexpr std::size_t kAlignedVsSize = (sizeof(c) + 15u) & ~std::size_t{15u};
-      if constexpr (kAlignedVsSize == sizeof(c)) {
-        commitFfpVs(reinterpret_cast<const std::byte*>(&c), kAlignedVsSize);
-      } else {
-        std::array<std::byte, kAlignedVsSize> fullUpload;
-        std::memcpy(fullUpload.data(), &c, sizeof(c));
-        std::memset(fullUpload.data() + sizeof(c), 0, kAlignedVsSize - sizeof(c));
-        commitFfpVs(fullUpload.data(), kAlignedVsSize);
+      const bool bytesChanged =
+          !hasBoundFfpVs_ || !lastFfpVsWasCompact_ ||
+          std::memcmp(&compactFixup, lastFfpVsUpload_.data(), sizeof(compactFixup)) != 0;
+      if (bytesChanged) {
+        encoder.setVertexBytes(&compactFixup, sizeof(compactFixup), 3);
+        std::memcpy(lastFfpVsUpload_.data(), &compactFixup, sizeof(compactFixup));
       }
+    } else if (prepareFfpVertexConstantsSlow(s, !hasBoundFfpVs_ || lastFfpVsWasCompact_)) {
+      encoder.setVertexBytes(lastFfpVsUpload_.data(), lastFfpVsUpload_.size(), 3);
     }
     lastFfpVsWasCompact_ = useCompactFixup;
     hasBoundFfpVs_ = true;
     clean(s, DirectDirtyMask::FfpVs);
   }
   if (flushFfpPs) {
-    const auto c = ffpPixelConstants(s);
-    constexpr std::size_t kAlignedPsSize = (sizeof(c) + 15u) & ~std::size_t{15u};
-    auto commitFfpPs = [&](const std::byte* uploadPtr) {
-      const bool bytesChanged =
-          !hasBoundFfpPs_ || std::memcmp(uploadPtr, lastFfpPsUpload_.data(), kAlignedPsSize) != 0;
-      if (bytesChanged) {
-        encoder.setFragmentBytes(uploadPtr, kAlignedPsSize, 3);
-        std::memcpy(lastFfpPsUpload_.data(), uploadPtr, kAlignedPsSize);
-      }
-    };
-    if constexpr (kAlignedPsSize == sizeof(c)) {
-      commitFfpPs(reinterpret_cast<const std::byte*>(&c));
-    } else {
-      std::array<std::byte, kAlignedPsSize> upload;
-      std::memcpy(upload.data(), &c, sizeof(c));
-      std::memset(upload.data() + sizeof(c), 0, kAlignedPsSize - sizeof(c));
-      commitFfpPs(upload.data());
+    if (prepareFfpPixelConstantsSlow(s, !hasBoundFfpPs_)) {
+      encoder.setFragmentBytes(lastFfpPsUpload_.data(), lastFfpPsUpload_.size(), 3);
     }
     hasBoundFfpPs_ = true;
     clean(s, DirectDirtyMask::FfpPs);
@@ -2310,14 +2010,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                                                                   : 0xffffffffu) &
         ~activeSubpassFusedSamplerMask_;
     std::optional<metal_base::MtlDeviceHandle> samplerDevice;
-    std::array<metal_base::MtlTextureRef, kMaxFragmentSamplers> fragTexToBind{};
-    std::array<u64, kMaxFragmentSamplers> fragTexGpuIds{};
-    std::array<metal_base::MtlTextureRef, kMaxVertexTextureSamplers> vertTexToBind{};
-    std::array<u64, kMaxVertexTextureSamplers> vertTexGpuIds{};
-    std::array<metal_base::MtlSamplerRef, kMaxFragmentSamplers> fragSampToBind{};
-    std::array<u64, kMaxFragmentSamplers> fragSampGpuIds{};
-    std::array<metal_base::MtlSamplerRef, kMaxVertexTextureSamplers> vertSampToBind{};
-    std::array<u64, kMaxVertexTextureSamplers> vertSampGpuIds{};
+    std::array<metal_base::MtlTextureRef, kMaxFragmentSamplers> fragTexToBind;
+    std::array<u64, kMaxFragmentSamplers> fragTexGpuIds;
+    std::array<metal_base::MtlTextureRef, kMaxVertexTextureSamplers> vertTexToBind;
+    std::array<u64, kMaxVertexTextureSamplers> vertTexGpuIds;
+    std::array<metal_base::MtlSamplerRef, kMaxFragmentSamplers> fragSampToBind;
+    std::array<u64, kMaxFragmentSamplers> fragSampGpuIds;
+    std::array<metal_base::MtlSamplerRef, kMaxVertexTextureSamplers> vertSampToBind;
+    std::array<u64, kMaxVertexTextureSamplers> vertSampGpuIds;
     u32 fragTexBindMask = 0u;
     u32 vertTexBindMask = 0u;
     u32 fragSampBindMask = 0u;
@@ -2428,7 +2128,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
           skey.states[j - 1] = s.samplerStates[i][j];
         skey.lodBits = std::bit_cast<u32>(float(lod));
-        skey.depthCompare = depthCompare;
+        skey.depthCompare = depthCompare ? 1u : 0u;
         metal_base::MtlSamplerRef sampler{};
         u64 sampGpuId = 0u;
         if (auto* hit = localSamplerCache_.find(skey)) {
@@ -2860,6 +2560,389 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     s.encoderDirty = s.encoderDirty | DirectDirtyMask::Streams;
     if (indexed) s.encoderDirty = s.encoderDirty | DirectDirtyMask::IndexBuffer;
   }
+  return true;
+}
+
+[[gnu::noinline]] bool MetalDirectBackendOps::prepareFfpVertexConstantsSlow(
+    const DirectEncodeState& s, bool forceUpload) noexcept {
+  const auto c = ffpVertexConstants(s);
+  constexpr std::size_t kAlignedVsSize = (sizeof(c) + 15u) & ~std::size_t{15u};
+  static_assert(kAlignedVsSize == sizeof(lastFfpVsUpload_));
+  std::array<std::byte, kAlignedVsSize> upload;
+  std::memcpy(upload.data(), &c, sizeof(c));
+  if constexpr (kAlignedVsSize > sizeof(c)) {
+    std::memset(upload.data() + sizeof(c), 0, kAlignedVsSize - sizeof(c));
+  }
+  if (!forceUpload && std::memcmp(upload.data(), lastFfpVsUpload_.data(), kAlignedVsSize) == 0) {
+    return false;
+  }
+  std::memcpy(lastFfpVsUpload_.data(), upload.data(), kAlignedVsSize);
+  return true;
+}
+
+[[gnu::noinline]] bool MetalDirectBackendOps::prepareFfpPixelConstantsSlow(
+    const DirectEncodeState& s, bool forceUpload) noexcept {
+  const auto c = ffpPixelConstants(s);
+  constexpr std::size_t kAlignedPsSize = (sizeof(c) + 15u) & ~std::size_t{15u};
+  static_assert(kAlignedPsSize == sizeof(lastFfpPsUpload_));
+  std::array<std::byte, kAlignedPsSize> upload;
+  std::memcpy(upload.data(), &c, sizeof(c));
+  if constexpr (kAlignedPsSize > sizeof(c)) {
+    std::memset(upload.data() + sizeof(c), 0, kAlignedPsSize - sizeof(c));
+  }
+  if (!forceUpload && std::memcmp(upload.data(), lastFfpPsUpload_.data(), kAlignedPsSize) == 0) {
+    return false;
+  }
+  std::memcpy(lastFfpPsUpload_.data(), upload.data(), kAlignedPsSize);
+  return true;
+}
+
+[[gnu::noinline]] bool MetalDirectBackendOps::resolveDrawPipelineSlow(
+    const DirectEncodeState& s, const D9CCommandChunkWireDrawHeader& draw,
+    const std::array<std::uint32_t, 4>& formats, const shaders::VertexDescriptorSpec& stageInSpec,
+    bool useStageIn, std::uint64_t stageInHash, bool isPointPrim, bool up, bool useDirectVsBanks,
+    bool useDirectPsBanks, metal_base::MtlRenderPipelineRef& outPso, bool& outLodBiasBecameActive,
+    bool& outSamplerLodBias) {
+  auto& pool = queue_.pool();
+  auto& cache = queue_.pipelineCache();
+  const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
+  std::optional<DrawShaderLayoutContext> layoutStorage;
+  std::optional<FlatDrawStateRecord> hotStorage;
+  auto populateHotAndLayout = [&](bool fullTssAndSamplers) {
+    if (layoutStorage && hotStorage) return;
+    auto& layout = layoutStorage.emplace();
+    layout.vertexDecl = cachedDeclSnapshot_;
+    if (s.vertexShader) layout.vertexShader = *cachedVsRef_;
+    if (s.pixelShader) layout.pixelShader = *cachedPsRef_;
+    if (!s.vertexShader) {
+      auto key = vertexKey(s);
+      layout.vertexShader = ShaderRef::makeFfpVertex(key.hash, key);
+    }
+    if (!s.pixelShader) {
+      auto key = pixelKey(s, pool, texHandleCache_);
+      layout.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
+    }
+    layout.clipPlaneMask = clipMask;
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      layout.vertexDecl.streams[i].offset = s.streams[i].offset;
+      layout.vertexDecl.streams[i].stride = up && i == 0 ? draw.stride : s.streams[i].stride;
+    }
+    auto& hot = hotStorage.emplace();
+    constexpr u32 renderKeys[]{
+        7,   8,   9,   14,  15,  16,  19,  20,  22,  23,  24,  25,  26,  27,  28,  29,  34,
+        35,  36,  37,  38,  48,  52,  53,  54,  55,  56,  57,  58,  59,  60,  128, 129, 130,
+        131, 132, 133, 134, 135, 136, 137, 139, 140, 141, 142, 143, 145, 146, 147, 148, 151,
+        152, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 166, 167, 168, 170, 171, 172,
+        173, 174, 175, 176, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190,
+        191, 192, 193, 194, 195, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209};
+    for (auto i : renderKeys)
+      hot.renderStates.entries[hot.renderStates.count++] = {i, s.renderStates[i]};
+    for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+      auto& target = hot.textureStageStates[i];
+      if (fullTssAndSamplers) {
+        for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
+          if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
+      }
+      const std::uint8_t shape = boundTexShapes_[i];
+      const auto texType =
+          (shape & 1u) != 0u ? static_cast<TextureType>((shape >> 1) & 0x7u) : TextureType::TwoD;
+      target.entries[target.count++] = {TSS_TEXTURE_TYPE, static_cast<u32>(texType)};
+    }
+    for (unsigned i = 0; i < kMaxTextures; ++i) {
+      hot.textures[i] = s.textures[i];
+      if (s.textures[i]) hot.textureMask |= 1u << i;
+      auto& sampler = hot.samplerStates[i];
+      if (fullTssAndSamplers) {
+        for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+          sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
+      } else {
+        const u32 rawBias = s.samplerStates[i][SAMP_MIPMAP_LOD_BIAS];
+        if (rawBias != 0u) {
+          sampler.entries[sampler.count++] = {SAMP_MIPMAP_LOD_BIAS, rawBias};
+        }
+      }
+    }
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      const auto& stream = s.streams[i];
+      hot.streamBuffers[i] = stream.handle;
+      hot.streamOffsets[i] = stream.offset;
+      hot.streamStrides[i] = stream.stride;
+      hot.streamFrequencies[i] = stream.frequency;
+      if (stream.handle) hot.streamMask |= 1u << i;
+    }
+    hot.clipPlaneMask = clipMask;
+    hot.viewport.viewport = {s.viewport.x,      s.viewport.y,    s.viewport.width,
+                             s.viewport.height, s.viewport.minZ, s.viewport.maxZ};
+    hot.depthStencil.handle = s.depthStencil;
+    for (unsigned i = 0; i < 4; ++i) {
+      hot.colorAttachments[i].handle = s.renderTargets[i];
+      hot.colorAttachments[i].sampleCount = activeSampleCount();
+    }
+  };
+
+  ShaderRef localVsRef{};
+  ShaderRef localPsRef{};
+  const ShaderRef* vsRefPtr = nullptr;
+  const ShaderRef* psRefPtr = nullptr;
+  const auto makeKey = [&]() __attribute__((always_inline)) -> pipeline::ShaderVariantKey {
+    if (psoCacheDiagnosticsEnabled_) {
+      populateHotAndLayout(!s.pixelShader);
+      FlatDrawStateView view{&*hotStorage, &*layoutStorage};
+      auto blend = pipeline::detail::makeBlendAttachmentKeys(view);
+      for (unsigned i = 0; i < 4; ++i) {
+        blend[i].pixelFormat = formats[i];
+        blend[i] = pipeline::detail::canonicalizeBlendAttachmentKey(blend[i]);
+      }
+      // Metal 4 decouples depth/stencil pixel formats from PSOs, matching the
+      // fast path below so diagnostic/non-fast draws never fork PSO keys.
+      auto diagKey = pipeline::makeShaderVariantKey(view, formats, blend, 0u, 0u, false);
+      diagKey.useStageInVertexFetch = useStageIn;
+      diagKey.vertexDescriptorHash = stageInHash;
+      diagKey.sampleCount = activeSampleCount();
+      vsRefPtr = &layoutStorage->vertexShader;
+      psRefPtr = &layoutStorage->pixelShader;
+      return diagKey;
+    }
+    if (s.vertexShader) {
+      vsRefPtr = cachedVsRef_;
+    } else {
+      auto vKey = vertexKey(s);
+      localVsRef = ShaderRef::makeFfpVertex(vKey.hash, vKey);
+      vsRefPtr = &localVsRef;
+    }
+    if (s.pixelShader) {
+      psRefPtr = cachedPsRef_;
+    } else {
+      auto pKey = pixelKey(s, pool, texHandleCache_);
+      localPsRef = ShaderRef::makeFfpPixel(pKey.hash, pKey);
+      psRefPtr = &localPsRef;
+    }
+    u64 declHash = 0u;
+    if (s.vertexShader) {
+      bool strideMatch = cachedLastDeclLayoutValid_ &&
+                         cachedLastDeclLayoutHandle_ == s.vertexDeclaration &&
+                         cachedLastDeclLayoutFvf_ == cachedDeclSnapshot_.fvf;
+      if (strideMatch) {
+        for (unsigned i = 0; i < kMaxStreams; ++i) {
+          const u32 effStride =
+              useStageIn ? 0u : ((up && i == 0) ? draw.stride : s.streams[i].stride);
+          if (cachedLastDeclLayoutStrides_[i] != effStride) {
+            strideMatch = false;
+            break;
+          }
+        }
+      }
+      if (strideMatch) {
+        declHash = cachedLastDeclLayoutHash_;
+      } else {
+        VertexDeclSnapshot tmpDecl = cachedDeclSnapshot_;
+        for (unsigned i = 0; i < kMaxStreams; ++i) {
+          tmpDecl.streams[i].stride =
+              useStageIn ? 0u : ((up && i == 0) ? draw.stride : s.streams[i].stride);
+          cachedLastDeclLayoutStrides_[i] = tmpDecl.streams[i].stride;
+        }
+        declHash = ffp::hashVertexDeclaration(tmpDecl);
+        cachedLastDeclLayoutHandle_ = s.vertexDeclaration;
+        cachedLastDeclLayoutFvf_ = cachedDeclSnapshot_.fvf;
+        cachedLastDeclLayoutHash_ = declHash;
+        cachedLastDeclLayoutValid_ = true;
+      }
+    } else {
+      declHash = cachedStageInFfpLayoutHash_;
+    }
+    pipeline::DirectShaderVariantKeyInput keyInput{};
+    keyInput.renderStates = s.renderStates;
+    keyInput.samplerStates = &s.samplerStates;
+    keyInput.boundTexShapes = &boundTexShapes_;
+    keyInput.nonNullTextureMask = s.nonNullTextureMask;
+    keyInput.vertexShader = *vsRefPtr;
+    keyInput.pixelShader = *psRefPtr;
+    keyInput.declLayoutHash = declHash;
+    keyInput.fvf = cachedDeclSnapshot_.fvf;
+    keyInput.clipPlaneMask = clipMask;
+    // Metal 4 MTL4RenderPipelineDescriptor decouples depth/stencil pixel
+    // formats from PSOs, collapsing depth/stencil format PSO duplicates.
+    keyInput.depthFormat = 0u;
+    keyInput.stencilFormat = 0u;
+    keyInput.sampleCount = activeSampleCount();
+    keyInput.colorFormats = formats;
+    keyInput.forceTextureWhiteOverride = false;
+    keyInput.useStageInVertexFetch = useStageIn;
+    keyInput.vertexDescriptorHash = stageInHash;
+    if (s.pixelShader) {
+      keyInput.psUsedSamplerMask = cachedPsUsage_->samplerMask & 0xffffu;
+      bool usesTypes = true;
+      if (const auto* bc = psRefPtr->bytecode(); bc && bc->bytes.size() >= 4u) {
+        std::uint32_t ver = 0u;
+        std::memcpy(&ver, bc->bytes.data(), sizeof(ver));
+        usesTypes = (ver & 0xffffu) < 0x0200u;
+      }
+      keyInput.psUsesTextureTypes = usesTypes;
+    }
+    keyInput.airBackendOverride = airBackendEnabled_;
+    return pipeline::makeDirectShaderVariantKey(keyInput);
+  };
+  pipeline::ShaderVariantKey key = makeKey();
+
+  shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
+  if (shouldTrimVsOut(vsRefPtr->hash, psRefPtr->hash)) {
+    if (s.pixelShader && cachedPsUsage_->hasPsLiveness) {
+      resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
+                          ? cachedPsUsage_->psLivenessWithFog
+                          : cachedPsUsage_->psLivenessNoFog;
+      resolvedVsOut.pointSize = isPointPrim;
+    } else if (!s.pixelShader && psRefPtr->pixelKey() != nullptr) {
+      resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(
+          *psRefPtr->pixelKey(), s.nonNullTextureMask, key.fogActive, debug::disableFog());
+      resolvedVsOut.pointSize = isPointPrim;
+    }
+  }
+  key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+  key.pointSpriteActive = isPointPrim && (s.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);
+  if (key.pointSpriteActive) {
+    key.hash = mix(key.hash, 0x70737072697465ull);
+  }
+  u32 fetch4Mask = 0u;
+  u32 depthMask = 0u;
+  u16 shadowMask = 0u;
+  for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
+    const u32 bit = 1u << stage;
+    if ((key.textureMask & bit) == 0u) continue;
+    const std::uint8_t shape = boundTexShapes_[stage];
+    if ((shape & 1u) == 0u) continue;
+    const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
+    const bool isFetch4 = (shape & 0x80u) != 0u &&
+                          (type == TextureType::TwoD || type == TextureType::Array2D) &&
+                          s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4 &&
+                          s.samplerStates[stage][SAMP_MAG_FILTER] == 1u;
+    if (isFetch4) {
+      fetch4Mask |= bit;
+    }
+    if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
+      depthMask |= bit;
+      if (!isFetch4 && (shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
+    }
+  }
+  key.fetch4SamplerMask = fetch4Mask;
+  if (key.fetch4SamplerMask)
+    key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
+  key.sampledDepthTextureMask = depthMask;
+  if (key.sampledDepthTextureMask)
+    key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
+  key.shadowCompareMask = shadowMask;
+  if (key.shadowCompareMask) {
+    key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
+    for (u32 tc = 0u; tc < shaders::kMaxVsOutTexcoords; ++tc) {
+      if ((resolvedVsOut.texcoordMask & (1u << tc)) != 0u && resolvedVsOut.texcoordWidth[tc] < 3u) {
+        resolvedVsOut.texcoordWidth[tc] = 3u;
+      }
+    }
+    key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+  }
+  key.vsDirectBankedFloat = useDirectVsBanks;
+  key.psDirectBankedFloat = useDirectPsBanks;
+  if (s.pixelShader) {
+    u16 halfMask = 0u;
+    u32 psSamp = cachedPsUsage_->samplerMask & 0xffffu;
+    while (psSamp != 0u) {
+      const u32 st = std::countr_zero(psSamp);
+      psSamp &= psSamp - 1u;
+      const std::uint8_t shape = boundTexShapes_[st];
+      if ((shape & 0x20u) != 0u && (shape & 0x40u) == 0u &&
+          (key.fetch4SamplerMask & (1u << st)) == 0u) {
+        halfMask |= static_cast<u16>(1u << st);
+      }
+    }
+    key.halfSampleSafeMask = halfMask;
+  }
+  // Enable fragmentless depth-only PSOs when every attached color target has
+  // colorWriteMask == 0 and the fragment stage has no discard / depth-write /
+  // alpha-test / A2C side effects (shadow maps, Z-prepass).
+  bool allColorWritesMasked = true;
+  for (unsigned ci = 0u; ci < core::kMaxRenderTargets; ++ci) {
+    if (formats[ci] != 0u && (key.blend[ci].colorWriteMask & 0xfu) != 0u) {
+      allColorWritesMasked = false;
+      break;
+    }
+  }
+  const bool psSideEffectFree =
+      !key.alphaTestActive && !key.alphaToCoverage && !key.multisampleMaskActive &&
+      !debug::forceFragmentShaderColor() &&
+      (!s.pixelShader || (!cachedPsUsage_->psWritesDepth && !cachedPsUsage_->psUsesDiscard));
+  if (allColorWritesMasked && psSideEffectFree &&
+      (activeDepthFormat() != metal_base::PixelFormat::Invalid ||
+       activeStencilFormat() != metal_base::PixelFormat::Invalid)) {
+    key.fragmentlessDepthOnly = true;
+    resolvedVsOut = shaders::positionOnlyVSOutLayout();
+    resolvedVsOut.pointSize = isPointPrim;
+    key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+  }
+  if (activeFusedSubpassActive_) {
+    key.usesColorAttachmentMapping = true;
+    key.fusedTileInputSamplers = activeSubpassFusedTileSamplers_;
+    key.fusedTileLogicalSlots = activeSubpassFusedTileLogicalSlots_;
+    key.fusedTilePixelFormats = activeSubpassFusedTileFormats_;
+  }
+  key.vertexSourceHash = 0u;
+  key.fragmentSourceHash = 0u;
+  const auto& probeKey = key;
+  outLodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
+  outSamplerLodBias = key.samplerLodBias;
+  lastBoundSamplerLodBias_ = key.samplerLodBias;
+  metal_base::MtlRenderPipelineRef pso{};
+  metal_base::MtlRenderPipelineHandle builtPso{};
+  auto& l0Slot = fastPsoL0_[probeKey.hash & (kFastPsoL0Slots - 1u)];
+  if (l0Slot.psoHandle != kNullObjHandle && l0Slot.key == probeKey) {
+    if (psoCacheDiagnosticsEnabled_)
+      perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
+    if (countersEnabled_) perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+    pso = metal_base::MtlRenderPipelineRef{l0Slot.psoHandle};
+  } else if (auto* cachedPso = localPsoCache_.find(probeKey)) {
+    if (psoCacheDiagnosticsEnabled_)
+      perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
+    if (countersEnabled_) perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+    pso = metal_base::MtlRenderPipelineRef{cachedPso->handle};
+    l0Slot.key = probeKey;
+    l0Slot.psoHandle = pso.handle;
+  } else {
+    builtPso = cache.findCachedDrawPipeline(key);
+    if (!builtPso) {
+      populateHotAndLayout(/*fullTssAndSamplers=*/true);
+      auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
+      source.vsOutLayout = resolvedVsOut;
+      source.isPointPrimitive = isPointPrim;
+      source.pointSpriteEnable = key.pointSpriteActive;
+      source.useStageInVertexFetch = useStageIn;
+      if (useStageIn) {
+        source.vertexDescriptor = stageInSpec;
+      }
+      source.fetch4SamplerMask = key.fetch4SamplerMask;
+      source.sampledDepthTextureMask = key.sampledDepthTextureMask;
+      source.shadowCompareMask = key.shadowCompareMask;
+      source.samplerLodBias = key.samplerLodBias;
+      source.vsDirectBankedFloat = key.vsDirectBankedFloat;
+      source.psDirectBankedFloat = key.psDirectBankedFloat;
+      source.halfSampleSafeMask = key.halfSampleSafeMask;
+      source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
+      source.multisampleMaskActive = key.multisampleMaskActive;
+      if (activeFusedSubpassActive_) {
+        source.fusedTileInputSamplers = key.fusedTileInputSamplers;
+        source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
+      }
+      auto& archive = queue_.shaderArchive();
+      auto device = metal_base::MtlDeviceHandle(queue_.device());
+      builtPso =
+          cache.getOrBuildDrawPipeline(device, key, std::move(source), &archive.reference()).get();
+    }
+    if (builtPso) {
+      pso = metal_base::MtlRenderPipelineRef{builtPso.handle};
+      localPsoCache_.emplace(probeKey, std::move(builtPso));
+      l0Slot.key = probeKey;
+      l0Slot.psoHandle = pso.handle;
+    }
+  }
+  if (!pso) return logDirectWireFailure(activeSeqId_);
+  outPso = pso;
   return true;
 }
 

@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <utility>
 #include <vector>
 
@@ -289,6 +290,54 @@ struct U64MixHash {
   std::size_t operator()(std::uint64_t k) const noexcept {
     return static_cast<std::size_t>(mixCacheHash64(k));
   }
+};
+
+// Pointer-stable direct-mapped L0 + flat fallback cache for small dense shader handles.
+// Avoids hash mixing and std::vector probing on the common < L0Slots shader working set.
+template <typename Value, std::size_t L0Slots = 64u>
+class DirectShaderHandleCache {
+  static_assert((L0Slots & (L0Slots - 1u)) == 0u && L0Slots > 0u, "L0Slots must be a power of 2");
+
+public:
+  DirectShaderHandleCache() = default;
+
+  void clear() noexcept {
+    l0_.fill(L0Entry{});
+    fallback_.clear();
+    storage_.clear();
+  }
+
+  Value* find(std::uint64_t key) noexcept {
+    if (key == 0u) return nullptr;
+    auto& l0 = l0_[static_cast<std::size_t>(key) & (L0Slots - 1u)];
+    if (l0.key == key) [[likely]] {
+      return l0.value;
+    }
+    if (auto** hit = fallback_.find(key); hit != nullptr) {
+      l0 = {.key = key, .value = *hit};
+      return *hit;
+    }
+    return nullptr;
+  }
+
+  Value* emplace(std::uint64_t key, Value&& val) {
+    if (auto* existing = find(key)) return existing;
+    Value& inserted = storage_.emplace_back(std::move(val));
+    fallback_.emplace(key, &inserted);
+    auto& l0 = l0_[static_cast<std::size_t>(key) & (L0Slots - 1u)];
+    l0 = {.key = key, .value = &inserted};
+    return &inserted;
+  }
+
+private:
+  struct L0Entry {
+    std::uint64_t key = 0u;
+    Value* value = nullptr;
+  };
+
+  std::array<L0Entry, L0Slots> l0_{};
+  FlatOpenHashCache<std::uint64_t, Value*, U64MixHash, 16u> fallback_{};
+  std::deque<Value> storage_{};
 };
 
 // Flat open-addressed hash set with zero per-entry heap nodes.
