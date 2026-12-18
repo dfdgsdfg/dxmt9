@@ -934,17 +934,40 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const bool baseVertexNeg = indexed && draw.baseVertex < 0;
   std::array<UninitBufferView, kMaxStreams> preResolvedStreams;
   u32 preResolvedStreamMask = 0u;
+  const bool allStreamsEncDirtyForStageIn = has(s.encoderDirty, DirectDirtyMask::Streams);
+  const u32 consumedDirtyStreams = allStreamsEncDirtyForStageIn
+                                       ? cachedConsumedStreams_
+                                       : (u32(s.dirtyStreamMask) & cachedConsumedStreams_);
   const bool upOnlyStream0 = up && cachedStageInUp_ && (cachedConsumedStreams_ & ~1u) == 0u;
-  const bool streamsAffectStageIn = upOnlyStream0 ? has(s.stateDirty, DirectDirtyMask::Streams)
-                                                  : has(dirty, DirectDirtyMask::Streams);
+  const bool streamsAffectStageIn =
+      upOnlyStream0 ? ((u32(s.dirtyStreamMask) & (cachedConsumedStreams_ & ~1u)) != 0u)
+                    : (consumedDirtyStreams != 0u);
   bool stageInDirty = true;
   const bool progSemMatch = s.vertexShader && cachedStageInValid_ && cachedStageInIsProg_ &&
                             s.vertexDeclaration == cachedStageInDecl_ &&
                             (s.vertexDeclaration || s.fvf == cachedStageInFvf_) &&
                             baseVertexNeg == cachedStageInBaseVertexNeg_ &&
                             cachedVsUsage_->vertexInputs == cachedStageInVsSem_;
-  if (progSemMatch && !streamsAffectStageIn && up == cachedStageInUp_ &&
-      (!up || stride == cachedStageInStride_) && (up || indexed == cachedStageInIndexed_)) {
+  if (s.vertexShader && cachedDeclSnapshot_.elements.empty() && (up || stride != 0u)) {
+    // Without vertex declaration elements, programmable stage_in always
+    // yields attributeCount == 0 and declines regardless of stream bindings.
+    stageInDirty = false;
+    cachedStageInUse_ = false;
+    cachedStageInHash_ = 0ull;
+    cachedStageInFfpLayoutHash_ = 0ull;
+    cachedStageInUp_ = up;
+    cachedStageInIndexed_ = indexed;
+    cachedStageInBaseVertexNeg_ = baseVertexNeg;
+    cachedStageInIsProg_ = true;
+    cachedStageInStride_ = stride;
+    cachedStageInStream0Freq_ = cachedStreamFrequencies_[0];
+    cachedStageInDecl_ = s.vertexDeclaration;
+    cachedStageInVs_ = s.vertexShader;
+    cachedStageInFvf_ = s.fvf;
+    cachedStageInVsSem_ = cachedVsUsage_->vertexInputs;
+    cachedStageInValid_ = true;
+  } else if (progSemMatch && !streamsAffectStageIn && up == cachedStageInUp_ &&
+             (!up || stride == cachedStageInStride_) && (up || indexed == cachedStageInIndexed_)) {
     stageInDirty = false;
     cachedStageInIndexed_ = indexed;
     cachedStageInVs_ = s.vertexShader;
@@ -1223,11 +1246,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     clean(s, DirectDirtyMask::DepthStencil);
   }
   if (has(dirty, DirectDirtyMask::CullRasterizer)) {
-    float bias = 0;
-    if (const auto* ds = findCachedSurface(s.depthStencil.value);
-        ds && ds->desc.depthStencil && convert::formatHasDepthAspect(ds->desc.format))
-      bias = convert::toMetalDepthBiasConstant(std::bit_cast<float>(s.renderStates[RS_DEPTH_BIAS]),
-                                               ds->desc.format, activeDepthFormat());
+    float bias = 0.0f;
+    if (const u32 rawDepthBias = s.renderStates[RS_DEPTH_BIAS]; rawDepthBias != 0u) {
+      if (const auto* ds = findCachedSurface(s.depthStencil.value);
+          ds && ds->desc.depthStencil && convert::formatHasDepthAspect(ds->desc.format))
+        bias = convert::toMetalDepthBiasConstant(std::bit_cast<float>(rawDepthBias),
+                                                 ds->desc.format, activeDepthFormat());
+    }
     const auto fillMode = s.renderStates[RS_FILL_MODE] == 2 ? metal_base::TriangleFillMode::Lines
                                                             : metal_base::TriangleFillMode::Fill;
     const auto cullMode = convert::toCullMode(s.renderStates[RS_CULL_MODE]);
@@ -1336,6 +1361,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     }
     const CachedShaderUsage* shaderUsagePtr = vertex ? (s.vertexShader ? cachedVsUsage_ : nullptr)
                                                      : (s.pixelShader ? cachedPsUsage_ : nullptr);
+    if (shaderUsagePtr && absorbedConstVersion_[stage] == version && !has(dirty, bits) &&
+        !shaderUsagePtr->constants.unknown && !shaderUsagePtr->constants.indexedFloat &&
+        shaderUsagePtr->usedDirectBankMask == 0u && !shaderUsagePtr->constants.indexedInt &&
+        shaderUsagePtr->constants.intCount == 0u) {
+      return true;
+    }
     ShaderConstantUsageBounds usage{};
     if (shaderUsagePtr) {
       usage = shaderUsagePtr->constants;
@@ -2308,10 +2339,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       dirty = dirty | DirectDirtyMask::Streams;
     }
   }
-  if (has(dirty, DirectDirtyMask::Streams) || (s.dirtyStreamMask & consumedStreams) != 0u) {
-    const bool allStreamsEncDirty = has(s.encoderDirty, DirectDirtyMask::Streams);
-    const u32 bindMask =
-        consumedStreams & (allStreamsEncDirty ? consumedStreams : u32(s.dirtyStreamMask));
+  const bool allStreamsEncDirty = has(s.encoderDirty, DirectDirtyMask::Streams);
+  const u32 bindMask =
+      consumedStreams & (allStreamsEncDirty ? consumedStreams : u32(s.dirtyStreamMask));
+  if (bindMask != 0u || allStreamsEncDirty) {
     for (u32 m = bindMask; m != 0u; m &= m - 1u) {
       const unsigned i = static_cast<unsigned>(std::countr_zero(m));
       if (up && i == 0) continue;

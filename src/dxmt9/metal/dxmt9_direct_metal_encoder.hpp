@@ -440,6 +440,8 @@ public:
   void resetState() noexcept { state_.reset(); }
 
 private:
+  struct ChunkSession;
+  friend struct ChunkSession;
   DirectEncodeState state_;
   ChunkPassDag passDag_{};
   // Reusable scratch states for pass-reorder / subpass-fusion dry-run replay
