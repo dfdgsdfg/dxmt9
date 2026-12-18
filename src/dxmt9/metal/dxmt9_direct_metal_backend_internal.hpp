@@ -291,6 +291,7 @@ private:
     std::array<std::uint64_t, 4> usedFloatMask{};
     std::uint32_t samplerMask = 0;
     bool readsFfpPs = false;
+    bool allowsFfpFog = true;
     bool psWritesDepth = false;
     bool psUsesDiscard = false;
     std::uint8_t psWrittenColorMask = 0u;
@@ -516,6 +517,16 @@ private:
                                                        bool forceUpload) noexcept;
   [[gnu::noinline]] bool prepareFfpPixelConstantsSlow(const DirectEncodeState& s,
                                                       bool forceUpload) noexcept;
+  [[gnu::noinline]] metal_base::MtlDepthStencilRef resolveNoStencilDssSlow(
+      std::uint8_t fastIdx, bool depthEnable, bool depthWrite, std::uint32_t canonFunc) noexcept;
+  [[gnu::noinline]] bool resolveStencilDssSlow(const DirectEncodeState& s, bool hasDepthFmt,
+                                               metal_base::MtlDepthStencilRef& outDss,
+                                               bool& outDepthChanged) noexcept;
+  [[gnu::noinline]] bool resolveSamplerMissSlow(const DirectEncodeState& s, unsigned slot,
+                                                std::uint64_t packedKey, std::uint32_t lod,
+                                                bool depthCompare,
+                                                metal_base::MtlSamplerRef& outSampler,
+                                                std::uint64_t& outGpuId) noexcept;
 
   // Canonical 64-bit sampler key matching every Metal-observable field of
   // `pipeline::Cache::samplerStateFor` (`makeSamplerInfo`), eliminating 60-byte

@@ -50,6 +50,7 @@ const MetalDirectBackendOps::CachedShaderUsage& MetalDirectBackendOps::resolveSh
   if (const auto* hit = shaderUsageCache_.find(key)) return *hit;
   CachedShaderUsage result{};
   auto& bounds = result.constants;
+  result.allowsFfpFog = !vertex && state::pixelShaderAllowsFfpFog(ref);
   result.samplerMask = vertex ? kAllVertexMask : kAllFragmentMask;
   const auto module = translator::detail_::translateD3DBytecodeToShaderIR(ref, vertex, {});
   if (const auto* bc = ref.bytecode(); bc && !bc->bytes.empty() && !module.instructions.empty()) {
