@@ -42,6 +42,16 @@ constexpr std::array<std::uint64_t, 4> makeDagRelevantRsMask() noexcept {
   }
   return mask;
 }
+
+static_assert(D9C_COMMAND_CHUNK_SECTION_COUNT < 32u,
+              "kDagRelevantSectionMask requires < 32 section kinds");
+inline constexpr std::uint32_t kDagRelevantSectionMask =
+    (1u << D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK) | (1u << D9C_COMMAND_CHUNK_SECTION_UMA_UP) |
+    (1u << D9C_COMMAND_CHUNK_SECTION_RENDER_STATE) | (1u << D9C_COMMAND_CHUNK_SECTION_TEXTURE) |
+    (1u << D9C_COMMAND_CHUNK_SECTION_SHADER) | (1u << D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET) |
+    (1u << D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL) | (1u << D9C_COMMAND_CHUNK_SECTION_VIEWPORT) |
+    (1u << D9C_COMMAND_CHUNK_SECTION_SCISSOR) |
+    (1u << D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE);
 }  // namespace detail
 
 struct PassDagHints {
@@ -641,11 +651,17 @@ public:
           }
 
           bool sharedUp = false;
+          const auto* secDescs = reinterpret_cast<const D9CCommandChunkWireSectionDesc*>(
+              payload.data() + drawHdr.sectionTableOffset);
           for (unsigned sec = 0u; sec < drawHdr.sectionCount; ++sec) {
             D9CCommandChunkWireSectionDesc desc{};
-            std::memcpy(&desc, payload.data() + drawHdr.sectionTableOffset + sec * sizeof(desc),
-                        sizeof(desc));
-            if (!validated) {
+            if (validated) {
+              desc = secDescs[sec];
+              if (desc.kind >= 32u || (detail::kDagRelevantSectionMask & (1u << desc.kind)) == 0u) {
+                continue;
+              }
+            } else {
+              std::memcpy(&desc, secDescs + sec, sizeof(desc));
               const auto* rule = d3d9::sectionRule(desc.kind);
               if (!rule || desc.elementSize != rule->elementSize || desc.count > rule->maxCount ||
                   !desc.count || desc.payloadOffset > payload.size() ||
@@ -658,8 +674,11 @@ public:
               if (desc.byteSize != static_cast<std::uint64_t>(desc.count) * desc.elementSize) {
                 return false;
               }
+              if (desc.kind >= 32u || (detail::kDagRelevantSectionMask & (1u << desc.kind)) == 0u) {
+                continue;
+              }
             }
-            const auto secBytes = payload.subspan(desc.payloadOffset, desc.byteSize);
+            const std::byte* const secData = payload.data() + desc.payloadOffset;
             switch (desc.kind) {
               case D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK:
                 if (!inLookahead) st.lastUmaConstEnd = i + 1u;
@@ -670,7 +689,7 @@ public:
               case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {
                 for (unsigned e = 0u; e < desc.count; ++e) {
                   D9CCommandChunkWireRenderState rs{};
-                  std::memcpy(&rs, secBytes.data() + e * desc.elementSize, sizeof(rs));
+                  std::memcpy(&rs, secData + e * sizeof(rs), sizeof(rs));
                   if (rs.state >= 256u ||
                       (kRelevantRsMask[rs.state >> 6u] & (1ull << (rs.state & 63u))) == 0u) {
                     continue;
@@ -739,7 +758,7 @@ public:
               case D9C_COMMAND_CHUNK_SECTION_TEXTURE: {
                 for (unsigned e = 0u; e < desc.count; ++e) {
                   D9CCommandChunkWireTextureBinding tb{};
-                  std::memcpy(&tb, secBytes.data() + e * desc.elementSize, sizeof(tb));
+                  std::memcpy(&tb, secData + e * sizeof(tb), sizeof(tb));
                   if (!validated && (tb.slot >= st.textures.size() || tb.reserved0 ||
                                      !validHandleEntry(tb.valid, tb.handleIndex))) {
                     return false;
@@ -762,7 +781,7 @@ public:
               case D9C_COMMAND_CHUNK_SECTION_SHADER: {
                 for (unsigned e = 0u; e < desc.count; ++e) {
                   D9CCommandChunkWireShaderBinding sb{};
-                  std::memcpy(&sb, secBytes.data() + e * desc.elementSize, sizeof(sb));
+                  std::memcpy(&sb, secData + e * sizeof(sb), sizeof(sb));
                   if (!validated && (sb.stage > 1u || sb.reserved0 ||
                                      !validHandleEntry(sb.valid, sb.handleIndex))) {
                     return false;
@@ -779,7 +798,7 @@ public:
               case D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET: {
                 for (unsigned e = 0u; e < desc.count; ++e) {
                   D9CCommandChunkWireRenderTargetBinding rtb{};
-                  std::memcpy(&rtb, secBytes.data() + e * desc.elementSize, sizeof(rtb));
+                  std::memcpy(&rtb, secData + e * sizeof(rtb), sizeof(rtb));
                   if (!validated && (rtb.slot >= st.rts.size() || rtb.reserved0 ||
                                      !validHandleEntry(rtb.valid, rtb.handleIndex))) {
                     return false;
@@ -792,7 +811,7 @@ public:
               case D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL: {
                 for (unsigned e = 0u; e < desc.count; ++e) {
                   D9CCommandChunkWireDepthStencilBinding dsb{};
-                  std::memcpy(&dsb, secBytes.data() + e * desc.elementSize, sizeof(dsb));
+                  std::memcpy(&dsb, secData + e * sizeof(dsb), sizeof(dsb));
                   if (!validated && !validHandleEntry(dsb.valid, dsb.handleIndex)) {
                     return false;
                   }
@@ -802,19 +821,17 @@ public:
                 break;
               }
               case D9C_COMMAND_CHUNK_SECTION_VIEWPORT: {
-                std::memcpy(&st.vp, secBytes.data() + (desc.count - 1u) * desc.elementSize,
-                            sizeof(st.vp));
+                std::memcpy(&st.vp, secData + (desc.count - 1u) * sizeof(st.vp), sizeof(st.vp));
                 break;
               }
               case D9C_COMMAND_CHUNK_SECTION_SCISSOR: {
-                std::memcpy(&st.sc, secBytes.data() + (desc.count - 1u) * desc.elementSize,
-                            sizeof(st.sc));
+                std::memcpy(&st.sc, secData + (desc.count - 1u) * sizeof(st.sc), sizeof(st.sc));
                 break;
               }
               case D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE: {
                 for (unsigned e = 0u; e < desc.count; ++e) {
                   D9CDrawPacketTextureStageState tss{};
-                  std::memcpy(&tss, secBytes.data() + e * desc.elementSize, sizeof(tss));
+                  std::memcpy(&tss, secData + e * sizeof(tss), sizeof(tss));
                   if (tss.stage >= 8u || tss.type != core::TSS_COLOR_OP) continue;
                   st.tssColorOp[tss.stage] = tss.value;
                 }

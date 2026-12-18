@@ -930,6 +930,7 @@ bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
 
 void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   bindingShadow_.resetPassPreserveMetal4Tables();
+  metal4ImpCache_.lastEnc = nullptr;
   hasBoundDepthState_ = false;
   lastBoundSamplerLodBias_ = false;
   lastStencilRef_ = 0;

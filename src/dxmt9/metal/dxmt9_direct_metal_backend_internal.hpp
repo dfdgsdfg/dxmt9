@@ -61,6 +61,36 @@ public:
     std::size_t capacity = 0;
     std::uint64_t retiredSeq = 0;
   };
+  struct DirectMetal4ImpCache {
+    void* lastEnc = nullptr;
+    void* encCls = nullptr;
+    void* selSetPso = nullptr;
+    void* selSetDss = nullptr;
+    void* selSetStencilRef = nullptr;
+    void* selSetCull = nullptr;
+    void* selSetViewport = nullptr;
+    void* selSetScissor = nullptr;
+    void* selDrawIndexed = nullptr;
+    void* selDrawPrim = nullptr;
+    void* impSetPso = nullptr;
+    void* impSetDss = nullptr;
+    void* impSetStencilRef = nullptr;
+    void* impSetCull = nullptr;
+    void* impSetViewport = nullptr;
+    void* impSetScissor = nullptr;
+    void* impDrawIndexed = nullptr;
+    void* impDrawPrim = nullptr;
+    void* lastTbl = nullptr;
+    void* tblCls = nullptr;
+    void* selSetAddr = nullptr;
+    void* selSetAddrStride = nullptr;
+    void* selSetTex = nullptr;
+    void* selSetSamp = nullptr;
+    void* impSetAddr = nullptr;
+    void* impSetAddrStride = nullptr;
+    void* impSetTex = nullptr;
+    void* impSetSamp = nullptr;
+  };
   struct SharedBumpRingState {
     const char* label = "direct_wire_const_ring";
     std::size_t initialCapacity = 2u * 1024u * 1024u;
@@ -436,10 +466,19 @@ private:
   std::uint64_t sliceOverrideBloomMask_ = 0u;
   std::vector<DirectBufferUploadOverride> inStreamBufferOverrides_{};
   core::Handle cachedVsHandle_{}, cachedPsHandle_{}, cachedDeclHandle_{}, cachedIbHandle_{};
-  core::ShaderRef cachedVsRef_{}, cachedPsRef_{};
+  struct ResolvedDirectShader {
+    core::ShaderRef ref{};
+    const CachedShaderUsage* usage = nullptr;
+    std::uint32_t usageGen = 0u;
+  };
+  FlatOpenHashCache<std::uint64_t, ResolvedDirectShader, U64MixHash, 64u> resolvedVsCache_{};
+  FlatOpenHashCache<std::uint64_t, ResolvedDirectShader, U64MixHash, 64u> resolvedPsCache_{};
+  const core::ShaderRef* cachedVsRef_ = nullptr;
+  const core::ShaderRef* cachedPsRef_ = nullptr;
   const CachedShaderUsage* cachedVsUsage_ = nullptr;
   const CachedShaderUsage* cachedPsUsage_ = nullptr;
   std::uint32_t cachedShaderUsageGen_ = 0u;
+  DirectMetal4ImpCache metal4ImpCache_{};
   core::VertexDeclSnapshot cachedDeclSnapshot_{};
   std::uint32_t cachedConsumedStreams_ = 1u;
   core::Handle cachedLastDeclLayoutHandle_{};

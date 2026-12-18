@@ -91,9 +91,11 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
   inStreamBufferOverrides_.clear();
   if (!retainMetadata) {
     psoMemo_.clear();
+    resolvedVsCache_.clear();
+    resolvedPsCache_.clear();
     cachedVsHandle_ = cachedPsHandle_ = cachedDeclHandle_ = cachedIbHandle_ = {};
-    cachedVsRef_ = {};
-    cachedPsRef_ = {};
+    cachedVsRef_ = nullptr;
+    cachedPsRef_ = nullptr;
     cachedVsUsage_ = nullptr;
     cachedPsUsage_ = nullptr;
     cachedShaderUsageGen_ = shaderUsageCache_.generation();
@@ -104,6 +106,8 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
     cachedTexLodHandles_ = {};
     cachedTexLods_ = {};
   }
+  metal4ImpCache_.lastEnc = nullptr;
+  metal4ImpCache_.lastTbl = nullptr;
   cachedIbBuffer_ = {};
   cachedIbOffset_ = 0;
   cachedIbSize_ = 0;
