@@ -183,87 +183,59 @@ struct DirectRenderEncoder {
   using DrawPrimImp = void (*)(id, SEL, MTLPrimitiveType, NSUInteger, NSUInteger, NSUInteger,
                                NSUInteger);
 
-  struct RenderEncImpCache {
-    Class cls = nil;
-    SEL selSetPso = nullptr;
-    SEL selSetDss = nullptr;
-    SEL selSetStencilRef = nullptr;
-    SEL selSetCull = nullptr;
-    SEL selSetViewport = nullptr;
-    SEL selSetScissor = nullptr;
-    SEL selDrawIndexed = nullptr;
-    SEL selDrawPrim = nullptr;
-    SetPsoImp impSetPso = nullptr;
-    SetDssImp impSetDss = nullptr;
-    SetStencilRefImp impSetStencilRef = nullptr;
-    SetCullImp impSetCull = nullptr;
-    SetViewportImp impSetViewport = nullptr;
-    SetScissorImp impSetScissor = nullptr;
-    DrawIndexedImp impDrawIndexed = nullptr;
-    DrawPrimImp impDrawPrim = nullptr;
+  using ImpCache = MetalDirectBackendOps::DirectMetal4ImpCache;
 
-    void resolve(id enc) noexcept {
-      if (!enc) return;
-      Class c = object_getClass(enc);
-      if (c == cls) return;
-      cls = c;
-      selSetPso = @selector(setRenderPipelineState:);
-      selSetDss = @selector(setDepthStencilState:);
-      selSetStencilRef = @selector(setStencilReferenceValue:);
-      selSetCull = @selector(setCullMode:);
-      selSetViewport = @selector(setViewport:);
-      selSetScissor = @selector(setScissorRect:);
-      selDrawIndexed = @selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:
-                                 indexBufferLength:instanceCount:baseVertex:baseInstance:);
-      selDrawPrim = @selector(drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:);
-      impSetPso = reinterpret_cast<SetPsoImp>([enc methodForSelector:selSetPso]);
-      impSetDss = reinterpret_cast<SetDssImp>([enc methodForSelector:selSetDss]);
-      impSetStencilRef =
-          reinterpret_cast<SetStencilRefImp>([enc methodForSelector:selSetStencilRef]);
-      impSetCull = reinterpret_cast<SetCullImp>([enc methodForSelector:selSetCull]);
-      impSetViewport = reinterpret_cast<SetViewportImp>([enc methodForSelector:selSetViewport]);
-      impSetScissor = reinterpret_cast<SetScissorImp>([enc methodForSelector:selSetScissor]);
-      impDrawIndexed = reinterpret_cast<DrawIndexedImp>([enc methodForSelector:selDrawIndexed]);
-      impDrawPrim = reinterpret_cast<DrawPrimImp>([enc methodForSelector:selDrawPrim]);
-    }
-  };
-
-  static RenderEncImpCache& renderEncImps() noexcept {
-    static thread_local RenderEncImpCache cache;
-    return cache;
+  void resolveEnc(id enc) noexcept {
+    if (!enc || enc == imps->lastEnc) return;
+    imps->lastEnc = enc;
+    Class c = object_getClass(enc);
+    if (c == static_cast<Class>(imps->encCls)) return;
+    imps->encCls = c;
+    SEL sPso = @selector(setRenderPipelineState:);
+    SEL sDss = @selector(setDepthStencilState:);
+    SEL sSref = @selector(setStencilReferenceValue:);
+    SEL sCull = @selector(setCullMode:);
+    SEL sVp = @selector(setViewport:);
+    SEL sSc = @selector(setScissorRect:);
+    SEL sDi = @selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferLength:
+                        instanceCount:baseVertex:baseInstance:);
+    SEL sDp = @selector(drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:);
+    imps->selSetPso = sPso;
+    imps->selSetDss = sDss;
+    imps->selSetStencilRef = sSref;
+    imps->selSetCull = sCull;
+    imps->selSetViewport = sVp;
+    imps->selSetScissor = sSc;
+    imps->selDrawIndexed = sDi;
+    imps->selDrawPrim = sDp;
+    imps->impSetPso = reinterpret_cast<void*>([enc methodForSelector:sPso]);
+    imps->impSetDss = reinterpret_cast<void*>([enc methodForSelector:sDss]);
+    imps->impSetStencilRef = reinterpret_cast<void*>([enc methodForSelector:sSref]);
+    imps->impSetCull = reinterpret_cast<void*>([enc methodForSelector:sCull]);
+    imps->impSetViewport = reinterpret_cast<void*>([enc methodForSelector:sVp]);
+    imps->impSetScissor = reinterpret_cast<void*>([enc methodForSelector:sSc]);
+    imps->impDrawIndexed = reinterpret_cast<void*>([enc methodForSelector:sDi]);
+    imps->impDrawPrim = reinterpret_cast<void*>([enc methodForSelector:sDp]);
   }
 
-  struct ArgTableImpCache {
-    Class cls = nil;
-    SEL selSetAddr = nullptr;
-    SEL selSetAddrStride = nullptr;
-    SEL selSetTex = nullptr;
-    SEL selSetSamp = nullptr;
-    SetAddrImp impSetAddr = nullptr;
-    SetAddrStrideImp impSetAddrStride = nullptr;
-    SetResIdImp impSetTex = nullptr;
-    SetResIdImp impSetSamp = nullptr;
-
-    void resolve(id tbl) noexcept {
-      if (!tbl) return;
-      Class c = object_getClass(tbl);
-      if (c == cls) return;
-      cls = c;
-      selSetAddr = @selector(setAddress:atIndex:);
-      selSetAddrStride = @selector(setAddress:attributeStride:atIndex:);
-      selSetTex = @selector(setTexture:atIndex:);
-      selSetSamp = @selector(setSamplerState:atIndex:);
-      impSetAddr = reinterpret_cast<SetAddrImp>([tbl methodForSelector:selSetAddr]);
-      impSetAddrStride =
-          reinterpret_cast<SetAddrStrideImp>([tbl methodForSelector:selSetAddrStride]);
-      impSetTex = reinterpret_cast<SetResIdImp>([tbl methodForSelector:selSetTex]);
-      impSetSamp = reinterpret_cast<SetResIdImp>([tbl methodForSelector:selSetSamp]);
-    }
-  };
-
-  static ArgTableImpCache& argTableImps() noexcept {
-    static thread_local ArgTableImpCache cache;
-    return cache;
+  void resolveTbl(id tbl) noexcept {
+    if (!tbl || tbl == imps->lastTbl) return;
+    imps->lastTbl = tbl;
+    Class c = object_getClass(tbl);
+    if (c == static_cast<Class>(imps->tblCls)) return;
+    imps->tblCls = c;
+    SEL sAddr = @selector(setAddress:atIndex:);
+    SEL sStride = @selector(setAddress:attributeStride:atIndex:);
+    SEL sTex = @selector(setTexture:atIndex:);
+    SEL sSamp = @selector(setSamplerState:atIndex:);
+    imps->selSetAddr = sAddr;
+    imps->selSetAddrStride = sStride;
+    imps->selSetTex = sTex;
+    imps->selSetSamp = sSamp;
+    imps->impSetAddr = reinterpret_cast<void*>([tbl methodForSelector:sAddr]);
+    imps->impSetAddrStride = reinterpret_cast<void*>([tbl methodForSelector:sStride]);
+    imps->impSetTex = reinterpret_cast<void*>([tbl methodForSelector:sTex]);
+    imps->impSetSamp = reinterpret_cast<void*>([tbl methodForSelector:sSamp]);
   }
 
   void* mtl4 = nullptr;
@@ -271,52 +243,53 @@ struct DirectRenderEncoder {
   void* fsTable = nullptr;
   std::uint64_t (*uploadBytes)(void* ctx, const void* ptr, std::size_t len) = nullptr;
   void* uploadCtx = nullptr;
-  ArgTableImpCache* imps = nullptr;
-  RenderEncImpCache* encImps = nullptr;
+  ImpCache* imps = nullptr;
 
   DirectRenderEncoder(void* rawEnc4, void* rawVsTable, void* rawFsTable,
-                      std::uint64_t (*uploadFn)(void*, const void*, std::size_t),
-                      void* ctx) noexcept
+                      std::uint64_t (*uploadFn)(void*, const void*, std::size_t), void* ctx,
+                      ImpCache& impCache) noexcept
       : mtl4(rawEnc4),
         vsTable(rawVsTable),
         fsTable(rawFsTable),
         uploadBytes(uploadFn),
         uploadCtx(ctx),
-        imps(&argTableImps()),
-        encImps(&renderEncImps()) {
-    if (vsTable) imps->resolve(metal_direct::objcCast<id>(vsTable));
-    if (mtl4) encImps->resolve(metal_direct::objcCast<id>(mtl4));
+        imps(&impCache) {
+    resolveTbl(metal_direct::objcCast<id>(vsTable));
+    resolveEnc(metal_direct::objcCast<id>(mtl4));
   }
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
   void setRenderPipelineState(metal_base::MtlRenderPipelineRef pso) {
     id obj = metal_direct::objcCast<id>(pso.handle);
-    encImps->impSetPso(metal_direct::objcCast<id>(mtl4), encImps->selSetPso, obj);
+    reinterpret_cast<SetPsoImp>(imps->impSetPso)(metal_direct::objcCast<id>(mtl4),
+                                                 static_cast<SEL>(imps->selSetPso), obj);
   }
 
   void setDepthStencilStateOnly(metal_base::MtlDepthStencilRef dss) {
     id obj = metal_direct::objcCast<id>(dss.handle);
-    encImps->impSetDss(metal_direct::objcCast<id>(mtl4), encImps->selSetDss, obj);
+    reinterpret_cast<SetDssImp>(imps->impSetDss)(metal_direct::objcCast<id>(mtl4),
+                                                 static_cast<SEL>(imps->selSetDss), obj);
   }
 
   void setDepthStencilState(metal_base::MtlDepthStencilRef dss, std::uint8_t stencilRef) {
     id obj = metal_direct::objcCast<id>(dss.handle);
     id enc = metal_direct::objcCast<id>(mtl4);
-    encImps->impSetDss(enc, encImps->selSetDss, obj);
-    encImps->impSetStencilRef(enc, encImps->selSetStencilRef, stencilRef);
+    reinterpret_cast<SetDssImp>(imps->impSetDss)(enc, static_cast<SEL>(imps->selSetDss), obj);
+    reinterpret_cast<SetStencilRefImp>(imps->impSetStencilRef)(
+        enc, static_cast<SEL>(imps->selSetStencilRef), stencilRef);
   }
 
   void setStencilReferenceValue(std::uint8_t stencilRef) {
-    encImps->impSetStencilRef(metal_direct::objcCast<id>(mtl4), encImps->selSetStencilRef,
-                              stencilRef);
+    reinterpret_cast<SetStencilRefImp>(imps->impSetStencilRef)(
+        metal_direct::objcCast<id>(mtl4), static_cast<SEL>(imps->selSetStencilRef), stencilRef);
   }
 
   void setBlendColorAndStencilRef(float r, float g, float b, float a, std::uint8_t stencilRef) {
     id<MTL4RenderCommandEncoder> enc4 = metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(mtl4);
     [enc4 setBlendColorRed:r green:g blue:b alpha:a];
-    encImps->impSetStencilRef(metal_direct::objcCast<id>(mtl4), encImps->selSetStencilRef,
-                              stencilRef);
+    reinterpret_cast<SetStencilRefImp>(imps->impSetStencilRef)(
+        metal_direct::objcCast<id>(mtl4), static_cast<SEL>(imps->selSetStencilRef), stencilRef);
   }
 
   void setRasterizerStateDelta(const DirectBindingShadow::RasterizerBindDelta& delta,
@@ -328,8 +301,9 @@ struct DirectRenderEncoder {
       [enc4 setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
     }
     if (delta.cullChanged) {
-      encImps->impSetCull(metal_direct::objcCast<id>(mtl4), encImps->selSetCull,
-                          static_cast<MTLCullMode>(cullMode));
+      reinterpret_cast<SetCullImp>(imps->impSetCull)(metal_direct::objcCast<id>(mtl4),
+                                                     static_cast<SEL>(imps->selSetCull),
+                                                     static_cast<MTLCullMode>(cullMode));
     }
     if (delta.initClipWinding) {
       [enc4 setDepthClipMode:static_cast<MTLDepthClipMode>(clipMode)];
@@ -342,23 +316,27 @@ struct DirectRenderEncoder {
 
   void setViewport(const metal_base::Viewport& vp) {
     const MTLViewport mv{vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar};
-    encImps->impSetViewport(metal_direct::objcCast<id>(mtl4), encImps->selSetViewport, mv);
+    reinterpret_cast<SetViewportImp>(imps->impSetViewport)(
+        metal_direct::objcCast<id>(mtl4), static_cast<SEL>(imps->selSetViewport), mv);
   }
 
   void setScissorRect(const metal_base::ScissorRect& sr) {
     const MTLScissorRect msr{static_cast<NSUInteger>(sr.x), static_cast<NSUInteger>(sr.y),
                              static_cast<NSUInteger>(sr.width), static_cast<NSUInteger>(sr.height)};
-    encImps->impSetScissor(metal_direct::objcCast<id>(mtl4), encImps->selSetScissor, msr);
+    reinterpret_cast<SetScissorImp>(imps->impSetScissor)(
+        metal_direct::objcCast<id>(mtl4), static_cast<SEL>(imps->selSetScissor), msr);
   }
 
   void setVertexBufferAddress(u64 gpuAddr, u32 idx) {
     id tbl = metal_direct::objcCast<id>(vsTable);
-    imps->impSetAddr(tbl, imps->selSetAddr, gpuAddr, idx);
+    reinterpret_cast<SetAddrImp>(imps->impSetAddr)(tbl, static_cast<SEL>(imps->selSetAddr), gpuAddr,
+                                                   idx);
   }
 
   void setFragmentBufferAddress(u64 gpuAddr, u32 idx) {
     id tbl = metal_direct::objcCast<id>(fsTable);
-    imps->impSetAddr(tbl, imps->selSetAddr, gpuAddr, idx);
+    reinterpret_cast<SetAddrImp>(imps->impSetAddr)(tbl, static_cast<SEL>(imps->selSetAddr), gpuAddr,
+                                                   idx);
   }
 
   void setVertexBuffer(metal_base::MtlBufferRef buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
@@ -368,7 +346,8 @@ struct DirectRenderEncoder {
             : (buf.handle
                    ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off
                    : 0u);
-    imps->impSetAddr(metal_direct::objcCast<id>(vsTable), imps->selSetAddr, addr, idx);
+    reinterpret_cast<SetAddrImp>(imps->impSetAddr)(metal_direct::objcCast<id>(vsTable),
+                                                   static_cast<SEL>(imps->selSetAddr), addr, idx);
   }
 
   void setVertexBufferWithStride(metal_base::MtlBufferRef buf, u64 off, u32 stride, u32 idx,
@@ -379,8 +358,9 @@ struct DirectRenderEncoder {
             : (buf.handle
                    ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off
                    : 0u);
-    imps->impSetAddrStride(metal_direct::objcCast<id>(vsTable), imps->selSetAddrStride, addr,
-                           static_cast<NSUInteger>(stride), idx);
+    reinterpret_cast<SetAddrStrideImp>(imps->impSetAddrStride)(
+        metal_direct::objcCast<id>(vsTable), static_cast<SEL>(imps->selSetAddrStride), addr,
+        static_cast<NSUInteger>(stride), idx);
   }
 
   void setVertexBufferOffset(metal_base::MtlBufferRef buf, u64 off, u32 idx,
@@ -395,7 +375,8 @@ struct DirectRenderEncoder {
             : (buf.handle
                    ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off
                    : 0u);
-    imps->impSetAddr(metal_direct::objcCast<id>(fsTable), imps->selSetAddr, addr, idx);
+    reinterpret_cast<SetAddrImp>(imps->impSetAddr)(metal_direct::objcCast<id>(fsTable),
+                                                   static_cast<SEL>(imps->selSetAddr), addr, idx);
   }
 
   void setFragmentBufferOffset(metal_base::MtlBufferRef buf, u64 off, u32 idx,
@@ -405,12 +386,14 @@ struct DirectRenderEncoder {
 
   void setVertexBytes(const void* ptr, std::size_t len, u32 idx) {
     const std::uint64_t addr = uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
-    imps->impSetAddr(metal_direct::objcCast<id>(vsTable), imps->selSetAddr, addr, idx);
+    reinterpret_cast<SetAddrImp>(imps->impSetAddr)(metal_direct::objcCast<id>(vsTable),
+                                                   static_cast<SEL>(imps->selSetAddr), addr, idx);
   }
 
   void setFragmentBytes(const void* ptr, std::size_t len, u32 idx) {
     const std::uint64_t addr = uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
-    imps->impSetAddr(metal_direct::objcCast<id>(fsTable), imps->selSetAddr, addr, idx);
+    reinterpret_cast<SetAddrImp>(imps->impSetAddr)(metal_direct::objcCast<id>(fsTable),
+                                                   static_cast<SEL>(imps->selSetAddr), addr, idx);
   }
 
   void setFragmentTexture(metal_base::MtlTextureRef tex, u32 idx, u64 cachedGpuId = 0u) {
@@ -418,12 +401,15 @@ struct DirectRenderEncoder {
         cachedGpuId
             ? MTLResourceID{cachedGpuId}
             : (tex.handle ? [metal_direct::mtlTexture(tex) gpuResourceID] : MTLResourceID{0});
-    imps->impSetTex(metal_direct::objcCast<id>(fsTable), imps->selSetTex, rid, idx);
+    reinterpret_cast<SetResIdImp>(imps->impSetTex)(metal_direct::objcCast<id>(fsTable),
+                                                   static_cast<SEL>(imps->selSetTex), rid, idx);
   }
 
   void setFragmentTextures(const metal_base::MtlTextureRef* texs, const u64* cachedGpuIds,
                            u32 start, u32 count) {
     id tbl = metal_direct::objcCast<id>(fsTable);
+    const auto fn = reinterpret_cast<SetResIdImp>(imps->impSetTex);
+    const SEL sel = static_cast<SEL>(imps->selSetTex);
     for (u32 i = 0; i < count; ++i) {
       const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
       const auto h = texs[start + i].handle;
@@ -431,7 +417,7 @@ struct DirectRenderEncoder {
           cid ? MTLResourceID{cid}
               : (h ? [metal_direct::mtlTexture(metal_base::MtlTextureRef{h}) gpuResourceID]
                    : MTLResourceID{0});
-      imps->impSetTex(tbl, imps->selSetTex, rid, start + i);
+      fn(tbl, sel, rid, start + i);
     }
   }
 
@@ -440,12 +426,15 @@ struct DirectRenderEncoder {
         cachedGpuId
             ? MTLResourceID{cachedGpuId}
             : (tex.handle ? [metal_direct::mtlTexture(tex) gpuResourceID] : MTLResourceID{0});
-    imps->impSetTex(metal_direct::objcCast<id>(vsTable), imps->selSetTex, rid, idx);
+    reinterpret_cast<SetResIdImp>(imps->impSetTex)(metal_direct::objcCast<id>(vsTable),
+                                                   static_cast<SEL>(imps->selSetTex), rid, idx);
   }
 
   void setVertexTextures(const metal_base::MtlTextureRef* texs, const u64* cachedGpuIds, u32 start,
                          u32 count) {
     id tbl = metal_direct::objcCast<id>(vsTable);
+    const auto fn = reinterpret_cast<SetResIdImp>(imps->impSetTex);
+    const SEL sel = static_cast<SEL>(imps->selSetTex);
     for (u32 i = 0; i < count; ++i) {
       const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
       const auto h = texs[start + i].handle;
@@ -453,7 +442,7 @@ struct DirectRenderEncoder {
           cid ? MTLResourceID{cid}
               : (h ? [metal_direct::mtlTexture(metal_base::MtlTextureRef{h}) gpuResourceID]
                    : MTLResourceID{0});
-      imps->impSetTex(tbl, imps->selSetTex, rid, start + i);
+      fn(tbl, sel, rid, start + i);
     }
   }
 
@@ -462,12 +451,15 @@ struct DirectRenderEncoder {
         cachedGpuId
             ? MTLResourceID{cachedGpuId}
             : (samp.handle ? [metal_direct::mtlSampler(samp) gpuResourceID] : MTLResourceID{0});
-    imps->impSetSamp(metal_direct::objcCast<id>(fsTable), imps->selSetSamp, rid, idx);
+    reinterpret_cast<SetResIdImp>(imps->impSetSamp)(metal_direct::objcCast<id>(fsTable),
+                                                    static_cast<SEL>(imps->selSetSamp), rid, idx);
   }
 
   void setFragmentSamplerStates(const metal_base::MtlSamplerRef* samps, const u64* cachedGpuIds,
                                 u32 start, u32 count) {
     id tbl = metal_direct::objcCast<id>(fsTable);
+    const auto fn = reinterpret_cast<SetResIdImp>(imps->impSetSamp);
+    const SEL sel = static_cast<SEL>(imps->selSetSamp);
     for (u32 i = 0; i < count; ++i) {
       const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
       const auto h = samps[start + i].handle;
@@ -475,7 +467,7 @@ struct DirectRenderEncoder {
           cid ? MTLResourceID{cid}
               : (h ? [metal_direct::mtlSampler(metal_base::MtlSamplerRef{h}) gpuResourceID]
                    : MTLResourceID{0});
-      imps->impSetSamp(tbl, imps->selSetSamp, rid, start + i);
+      fn(tbl, sel, rid, start + i);
     }
   }
 
@@ -484,12 +476,15 @@ struct DirectRenderEncoder {
         cachedGpuId
             ? MTLResourceID{cachedGpuId}
             : (samp.handle ? [metal_direct::mtlSampler(samp) gpuResourceID] : MTLResourceID{0});
-    imps->impSetSamp(metal_direct::objcCast<id>(vsTable), imps->selSetSamp, rid, idx);
+    reinterpret_cast<SetResIdImp>(imps->impSetSamp)(metal_direct::objcCast<id>(vsTable),
+                                                    static_cast<SEL>(imps->selSetSamp), rid, idx);
   }
 
   void setVertexSamplerStates(const metal_base::MtlSamplerRef* samps, const u64* cachedGpuIds,
                               u32 start, u32 count) {
     id tbl = metal_direct::objcCast<id>(vsTable);
+    const auto fn = reinterpret_cast<SetResIdImp>(imps->impSetSamp);
+    const SEL sel = static_cast<SEL>(imps->selSetSamp);
     for (u32 i = 0; i < count; ++i) {
       const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
       const auto h = samps[start + i].handle;
@@ -497,7 +492,7 @@ struct DirectRenderEncoder {
           cid ? MTLResourceID{cid}
               : (h ? [metal_direct::mtlSampler(metal_base::MtlSamplerRef{h}) gpuResourceID]
                    : MTLResourceID{0});
-      imps->impSetSamp(tbl, imps->selSetSamp, rid, start + i);
+      fn(tbl, sel, rid, start + i);
     }
   }
 
@@ -512,18 +507,19 @@ struct DirectRenderEncoder {
         cachedIbGpuAddr ? (cachedIbGpuAddr + ibOff)
                         : (mtlIb ? static_cast<std::uint64_t>([mtlIb gpuAddress]) + ibOff : 0u);
     const std::uint64_t availLen = ibLen > ibOff ? (ibLen - ibOff) : 0u;
-    encImps->impDrawIndexed(metal_direct::objcCast<id>(mtl4), encImps->selDrawIndexed,
-                            static_cast<MTLPrimitiveType>(prim), static_cast<NSUInteger>(count),
-                            static_cast<MTLIndexType>(idxType), ibAddr,
-                            static_cast<NSUInteger>(availLen), static_cast<NSUInteger>(instances),
-                            static_cast<NSInteger>(baseVertex),
-                            static_cast<NSUInteger>(baseInstance));
+    reinterpret_cast<DrawIndexedImp>(imps->impDrawIndexed)(
+        metal_direct::objcCast<id>(mtl4), static_cast<SEL>(imps->selDrawIndexed),
+        static_cast<MTLPrimitiveType>(prim), static_cast<NSUInteger>(count),
+        static_cast<MTLIndexType>(idxType), ibAddr, static_cast<NSUInteger>(availLen),
+        static_cast<NSUInteger>(instances), static_cast<NSInteger>(baseVertex),
+        static_cast<NSUInteger>(baseInstance));
   }
 
   void drawPrimitives(metal_base::PrimitiveType prim, u32 vertexStart, u32 count, u32 instances) {
-    encImps->impDrawPrim(metal_direct::objcCast<id>(mtl4), encImps->selDrawPrim,
-                         static_cast<MTLPrimitiveType>(prim), static_cast<NSUInteger>(vertexStart),
-                         static_cast<NSUInteger>(count), static_cast<NSUInteger>(instances), 0);
+    reinterpret_cast<DrawPrimImp>(imps->impDrawPrim)(
+        metal_direct::objcCast<id>(mtl4), static_cast<SEL>(imps->selDrawPrim),
+        static_cast<MTLPrimitiveType>(prim), static_cast<NSUInteger>(vertexStart),
+        static_cast<NSUInteger>(count), static_cast<NSUInteger>(instances), 0);
   }
 #pragma clang diagnostic pop
 };
@@ -676,7 +672,8 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
   }
   const u64 count = u64(draw.primitiveCount) * 3u;
   const u64 start = cachedIbOffset_ + u64(draw.startIndex) * (wide ? 4u : 2u);
-  DirectRenderEncoder encoder(activeMetal4RenderEncoder_.get(), nullptr, nullptr, nullptr, nullptr);
+  DirectRenderEncoder encoder(activeMetal4RenderEncoder_.get(), nullptr, nullptr, nullptr, nullptr,
+                              metal4ImpCache_);
   encoder.drawIndexedPrimitives(metal_base::PrimitiveType::Triangle,
                                 convert::toIndexType(cachedIbType_), count, cachedIbBuffer_, start,
                                 cachedInstances_, draw.baseVertex, 0u, cachedIbGpuAddr_,
@@ -777,7 +774,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     return static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off;
   };
   DirectRenderEncoder encoder(activeMetal4RenderEncoder_.get(), activeMetal4_.vsTable,
-                              activeMetal4_.fsTable, uploadBytesForMetal4, this);
+                              activeMetal4_.fsTable, uploadBytesForMetal4, this, metal4ImpCache_);
   auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
   const auto& adapter = cachedDrawAdapter_;
@@ -786,43 +783,64 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     cachedPsUsage_ = nullptr;
     cachedShaderUsageGen_ = shaderUsageCache_.generation();
   }
-  if (s.vertexShader && (s.vertexShader != cachedVsHandle_ || !cachedVsUsage_)) {
-    if (s.vertexShader != cachedVsHandle_) {
+  if (s.vertexShader && (s.vertexShader != cachedVsHandle_ || !cachedVsUsage_ || !cachedVsRef_)) {
+    auto* entry = resolvedVsCache_.find(s.vertexShader.value);
+    if (!entry) {
       ShaderRef ref;
       if (!adapter.resolveVertexShader ||
           !adapter.resolveVertexShader(adapter.userdata, s.vertexShader, ref))
         return logDirectWireFailure(activeSeqId_);
-      cachedVsRef_ = std::move(ref);
-      cachedVsHandle_ = s.vertexShader;
+      entry = resolvedVsCache_.emplace(s.vertexShader.value,
+                                       ResolvedDirectShader{.ref = std::move(ref)});
     }
-    cachedVsUsage_ = &resolveShaderUsage(cachedVsRef_, true);
-    if (cachedShaderUsageGen_ != shaderUsageCache_.generation()) {
-      cachedPsUsage_ = nullptr;
-      cachedShaderUsageGen_ = shaderUsageCache_.generation();
+    const auto gen = shaderUsageCache_.generation();
+    if (!entry->usage || entry->usageGen != gen) {
+      entry->usage = &resolveShaderUsage(entry->ref, true);
+      entry->usageGen = shaderUsageCache_.generation();
+      if (cachedShaderUsageGen_ != entry->usageGen) {
+        cachedPsUsage_ = nullptr;
+        cachedShaderUsageGen_ = entry->usageGen;
+      }
     }
+    cachedVsHandle_ = s.vertexShader;
+    cachedVsRef_ = &entry->ref;
+    cachedVsUsage_ = entry->usage;
   }
-  if (s.pixelShader && (s.pixelShader != cachedPsHandle_ || !cachedPsUsage_)) {
-    if (s.pixelShader != cachedPsHandle_) {
+  if (s.pixelShader && (s.pixelShader != cachedPsHandle_ || !cachedPsUsage_ || !cachedPsRef_)) {
+    auto* entry = resolvedPsCache_.find(s.pixelShader.value);
+    if (!entry) {
       ShaderRef ref;
       if (!adapter.resolvePixelShader ||
           !adapter.resolvePixelShader(adapter.userdata, s.pixelShader, ref))
         return logDirectWireFailure(activeSeqId_);
-      cachedPsRef_ = std::move(ref);
-      cachedPsHandle_ = s.pixelShader;
+      entry = resolvedPsCache_.emplace(s.pixelShader.value,
+                                       ResolvedDirectShader{.ref = std::move(ref)});
     }
-    cachedPsUsage_ = &resolveShaderUsage(cachedPsRef_, false);
-    if (cachedShaderUsageGen_ != shaderUsageCache_.generation()) {
-      cachedShaderUsageGen_ = shaderUsageCache_.generation();
-      if (s.vertexShader) {
-        cachedVsUsage_ = &resolveShaderUsage(cachedVsRef_, true);
-        cachedShaderUsageGen_ = shaderUsageCache_.generation();
-      } else {
-        cachedVsUsage_ = nullptr;
+    const auto gen = shaderUsageCache_.generation();
+    if (!entry->usage || entry->usageGen != gen) {
+      entry->usage = &resolveShaderUsage(entry->ref, false);
+      entry->usageGen = shaderUsageCache_.generation();
+      if (cachedShaderUsageGen_ != entry->usageGen) {
+        cachedShaderUsageGen_ = entry->usageGen;
+        if (s.vertexShader && cachedVsRef_) {
+          auto* vsEntry = resolvedVsCache_.find(s.vertexShader.value);
+          cachedVsUsage_ = &resolveShaderUsage(*cachedVsRef_, true);
+          cachedShaderUsageGen_ = shaderUsageCache_.generation();
+          if (vsEntry) {
+            vsEntry->usage = cachedVsUsage_;
+            vsEntry->usageGen = cachedShaderUsageGen_;
+          }
+        } else {
+          cachedVsUsage_ = nullptr;
+        }
       }
     }
+    cachedPsHandle_ = s.pixelShader;
+    cachedPsRef_ = &entry->ref;
+    cachedPsUsage_ = entry->usage;
   }
-  DXMT9_ASSERT(!s.vertexShader || cachedVsUsage_);
-  DXMT9_ASSERT(!s.pixelShader || cachedPsUsage_);
+  DXMT9_ASSERT(!s.vertexShader || (cachedVsRef_ && cachedVsUsage_));
+  DXMT9_ASSERT(!s.pixelShader || (cachedPsRef_ && cachedPsUsage_));
   // Indexed/skinned shaders (hasRelativeConstReads) use a single flat VsConsts/PsConsts
   // buffer at slot 0 so dynamic bone loads (`c[a0.x + k]`) compile to a single AGX load
   // instead of an 11-way bank switch; non-indexed shaders keep 11-bank / 7-bank sub-banks.
@@ -1067,8 +1085,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if (layoutStorage && hotStorage) return;
       auto& layout = layoutStorage.emplace();
       layout.vertexDecl = cachedDeclSnapshot_;
-      if (s.vertexShader) layout.vertexShader = cachedVsRef_;
-      if (s.pixelShader) layout.pixelShader = cachedPsRef_;
+      if (s.vertexShader) layout.vertexShader = *cachedVsRef_;
+      if (s.pixelShader) layout.pixelShader = *cachedPsRef_;
       if (!s.vertexShader) {
         auto key = vertexKey(s);
         layout.vertexShader = ShaderRef::makeFfpVertex(key.hash, key);
@@ -1160,14 +1178,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         return diagKey;
       }
       if (s.vertexShader) {
-        vsRefPtr = &cachedVsRef_;
+        vsRefPtr = cachedVsRef_;
       } else {
         auto vKey = vertexKey(s);
         localVsRef = ShaderRef::makeFfpVertex(vKey.hash, vKey);
         vsRefPtr = &localVsRef;
       }
       if (s.pixelShader) {
-        psRefPtr = &cachedPsRef_;
+        psRefPtr = cachedPsRef_;
       } else {
         auto pKey = pixelKey(s, pool, texHandleCache_);
         localPsRef = ShaderRef::makeFfpPixel(pKey.hash, pKey);
@@ -1578,8 +1596,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                              : (DirectDirtyMask::PsConstF | DirectDirtyMask::PsConstI);
     const unsigned stage = vertex ? 0 : 1;
     const auto version = vertex ? s.vsBufferConstVersion : s.psBufferConstVersion;
-    const u64 shaderH = vertex ? (s.vertexShader ? cachedVsRef_.hash : 0ull)
-                               : (s.pixelShader ? cachedPsRef_.hash : 0ull);
+    const u64 shaderH = vertex ? (s.vertexShader ? cachedVsRef_->hash : 0ull)
+                               : (s.pixelShader ? cachedPsRef_->hash : 0ull);
     const std::uint8_t mode = (vertex ? useDirectVsBanks : useDirectPsBanks) ? 1u : 0u;
     if (fastConstClean_[stage] && absorbedConstVersion_[stage] == version &&
         fastConstShaderHash_[stage] == shaderH &&

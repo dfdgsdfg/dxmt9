@@ -243,13 +243,20 @@ struct DirectPsoReady {
 // for this backend's lifetime. No slot or reference escapes the encode thread.
 class DirectPsoMemo {
 public:
-  static constexpr std::size_t kSets = 16u;
+  static constexpr std::size_t kSets = 128u;
   static constexpr std::size_t kWays = 2u;
   static_assert(std::has_single_bit(kSets) && kWays == 2u);
 
   static constexpr std::size_t setIndex(const DirectPsoInputs& input) noexcept {
-    const auto tag = input.vs.value ^ std::rotl(input.ps.value, 17) ^
-                     std::rotl(input.decl.value, 33) ^ input.textures;
+    const std::uint64_t stateWord =
+        static_cast<std::uint64_t>(input.colorWrite[0]) |
+        (static_cast<std::uint64_t>(input.blendOpsAndFactors[0]) << 8u) |
+        (static_cast<std::uint64_t>(input.blendOpsAndFactors[1]) << 24u) |
+        (static_cast<std::uint64_t>(input.context.formats[0]) << 40u);
+    const std::uint64_t tag = input.vs.value ^ std::rotl(input.ps.value, 17) ^
+                              std::rotl(input.decl.value, 33) ^ input.textures ^
+                              std::rotl(static_cast<std::uint64_t>(input.packedFlags), 7) ^
+                              std::rotl(stateWord, 23) ^ input.context.descriptorHash;
     return (tag * 0x9e3779b97f4a7c15ull) >> (64u - std::countr_zero(kSets));
   }
 
