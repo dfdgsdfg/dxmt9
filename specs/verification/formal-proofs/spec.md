@@ -22,15 +22,21 @@ Active implementation shortfalls are tracked in [gap.md](gap.md).
 
 ## Rollout Tiers & Production Owners
 
-| Tier | Req ID | Lean 4 Module (planned under `specs/verification/lean/`) | Production C++ Owners | Existing TLA+ & Ephyra Anchors |
+| Tier | Req ID | Lean 4 Module (`specs/verification/lean/`) | Production C++ Owners | Existing TLA+ & Ephyra Anchors |
 |---|---|---|---|---|
 | Baseline (done) | `R-VERIF-10` | `Dxmt9Rings/{CommandRing,UploadRing,UmaConstRing,BumpRingPolicy,RenameRing}.lean` | `device_c.h`, `d3d9_shared_upload_ring.hpp`, `d3d9_uma_const_ring.hpp`, `dxmt9_bump_ring_policy.hpp`, `dxmt9_buffer_rename_ring.hpp` | `SharedCommandRing*`, `SharedUploadRing*`, `UmaConstRingDirectBind`, `DynamicBufferStagedRingRefinement`; Ephyra `ring-proof` |
-| **Tier 1a** | `R-VERIF-11` | `Dxmt9State/{BindingShadow,PsoMemo,ConstDirty}.lean` | `dxmt9_direct_binding_shadow.hpp`, `dxmt9_direct_pso_memo.hpp`, `dxmt9_flat_encode_cache.hpp`, `d3d9_pe_const_shadow.hpp`, `d3d9_pe_constant_settlement.hpp` | `DirectBindingShadowRefinement`, `DirectWireStateRefinement`, `DirectPsoMemo`, `PeConstCutAndEventStallKick`; Ephyra `direct-binding-shadow`, `direct_state_differential` |
-| **Tier 1b** | `R-VERIF-12` | `Dxmt9Pass/{StoreElision,PassDag,TbdrBarrier}.lean` | `dxmt9_pass_store_elision.hpp`, `dxmt9_chunk_pass_dag.hpp`, `dxmt9_tbdr_barrier_tracker.hpp`, `dxmt9_cross_frame_elision.hpp` | `PassStoreElisionRefinement`, `PassElisionRulesRefinement`, `ChunkPassDagRefinement`, `CrossChunkRenderGraph`, `TbdrBarrierLiveness`, `TbdrPassReorderAndSubpassFusion`, `MultiSubpassTbdrFusion`; Ephyra `pass-store-elision`, `direct-encoder` |
-| **Tier 2a** | `R-VERIF-13` | `Dxmt9Lifetime/{Waterline,SlotTable,WarmPin}.lean` | `dxmt9_resource_lifetime.hpp`, `dxmt9_replay_waterline.hpp`, `dxmt9_mark_reclaim_predicates.hpp`, `dxmt9_segmented_slot_table.hpp`, `device_c_warm_pin_cache.hpp` | `ResourceLifetime`, `ProducerMarkReclaim`, `ReplayWaterlineAndNoSharedPtr`, `DenseResourceIdAndSpscQueue`, `DirectWireWarmPinCache`; Ephyra `resource-lifetime-reclaim` |
-| **Tier 2b** | `R-VERIF-14` | `Dxmt9Query/{QueryPolicy,ReplayReceipt,StallKick}.lean` | `dxmt9_query_policy.hpp`, `dxmt9_query_replay_receipt.hpp`, `d3d9_pe_query_stall.hpp` | `QuerySeqId`, `QueryPublicationFence`, `QueryCoveredPending`, `QueryReplayReceipt`, `QueryOcclusionResults`, `PeQuerySubmissionHints`, `PeOcclusionHistory`; Ephyra `query-lifecycle` |
-| **Tier 2c** | `R-VERIF-15` | `Dxmt9Wire/ChunkValidateV2.lean` | `device_c_chunk_validate.hpp`, `device_c_chunk_schema.hpp` | `WireObjectRegistry`; Ephyra `v2_wire_validator` |
-| **Tier 3** | `R-VERIF-16` | `Dxmt9ShaderPolicy/{AirCacheAxes,VsConstBanks,BackendGating}.lean` | `dxmt9_shader_air_cache_axes.hpp`, `dxmt9_vs_const_banks.hpp`, `dxmt9_shader_backend_adt.hpp` | `ShaderDualBackendCache`, `DirectAirDefaultPromotionAndTileInput`, `VsConstantBankSplit`, `AirDynamicBankSwitch`; Ephyra `d3dbc_msl_lowering` |
+| **Tier 1a** | `R-VERIF-11` | `Dxmt9State/{BindingShadow,PsoMemo,ConstDirty,AxiomAudit,OracleMain}.lean` | `dxmt9_direct_binding_shadow.hpp`, `dxmt9_direct_pso_memo.hpp`, `d3d9_pe_const_shadow.hpp` | `DirectBindingShadowRefinement`, `DirectWireStateRefinement`, `DirectPsoMemo`, `PeConstCutAndEventStallKick`; `dxmt9-state-lean-differential-spec`; Ephyra `direct-binding-shadow` |
+| **Tier 1b** | `R-VERIF-12` | `Dxmt9Pass/PassAndBarrier.lean` | `dxmt9_tbdr_barrier_tracker.hpp`, `dxmt9_pass_store_elision.hpp`, `dxmt9_chunk_pass_dag.hpp` | `PassStoreElisionRefinement`, `ChunkPassDagRefinement`, `TbdrBarrierLiveness`, `MultiSubpassTbdrFusion`; `dxmt9-formal-lean-differential-spec`; Ephyra `pass-store-elision`, `direct-encoder` |
+| **Tier 2a** | `R-VERIF-13` | `Dxmt9Lifetime/Lifetime.lean` | `dxmt9_mark_reclaim_predicates.hpp`, `dxmt9_replay_waterline.hpp`, `dxmt9_resource_lifetime.hpp`, `dxmt9_segmented_slot_table.hpp`, `device_c_warm_pin_cache.hpp` | `ResourceLifetime`, `ProducerMarkReclaim`, `ReplayWaterlineAndNoSharedPtr`, `DenseResourceIdAndSpscQueue`, `DirectWireWarmPinCache`; `dxmt9-formal-lean-differential-spec`; Ephyra `resource-lifetime-reclaim` |
+| **Tier 2b** | `R-VERIF-14` | `Dxmt9Query/ReplayReceipt.lean` | `dxmt9_query_replay_receipt.hpp`, `dxmt9_query_policy.hpp`, `d3d9_pe_query_stall.hpp` | `QuerySeqId`, `QueryPublicationFence`, `QueryCoveredPending`, `QueryReplayReceipt`, `QueryOcclusionResults`; `dxmt9-formal-lean-differential-spec`; Ephyra `query-lifecycle` |
+| **Tier 2c** | `R-VERIF-15` | `Dxmt9Wire/ChunkValidateV2.lean` | `device_c_chunk_validate.hpp`, `device_c_chunk_schema.hpp` | `WireObjectRegistry`; `dxmt9-formal-lean-differential-spec`; Ephyra `v2_wire_validator` |
+| **Tier 3** | `R-VERIF-16` | `Dxmt9ShaderPolicy/ShaderPolicy.lean` | `dxmt9_shader_air_cache_axes.hpp`, `dxmt9_vs_const_banks.hpp`, `dxmt9_shader_backend_adt.hpp` | `ShaderDualBackendCache`, `DirectAirDefaultPromotionAndTileInput`, `VsConstantBankSplit`, `AirDynamicBankSwitch`; `dxmt9-formal-lean-differential-spec`; Ephyra `d3dbc_msl_lowering` |
+
+Verification entry points: `scripts/check/verify_lean_formal.sh`
+(`dxmt9-verify-lean-formal`, builds & audits `Dxmt9State` + `Dxmt9Formal` for
+core-only axioms and smoke-tests both executable oracles),
+`dxmt9-state-lean-differential-spec` (Tier 1a), and
+`dxmt9-formal-lean-differential-spec` (Tier 1b–3).
 
 ---
 

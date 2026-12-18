@@ -1,0 +1,47 @@
+import Dxmt9Formal
+
+/-!
+# Core-Only Axiom Audit for Tier 1b, Tier 2 & Tier 3 (`Dxmt9Formal`, R-VERIF-12..16)
+-/
+
+-- Tier 1b (R-VERIF-12): Pass Store Elision & TBDR Barriers
+#print axioms Dxmt9Pass.subresourceBitIndex_lt_64
+#print axioms Dxmt9Pass.subresourceBitIndex_injective
+#print axioms Dxmt9Pass.subresourceMask_fail_closed
+#print axioms Dxmt9Pass.barrier_no_cross_producer_clobber
+#print axioms Dxmt9Pass.barrier_monotone
+#print axioms Dxmt9Pass.barrier_satisfies_target
+#print axioms Dxmt9Pass.raw_waw_require_device_visibility
+#print axioms Dxmt9Pass.dontCare_load_refines_load
+#print axioms Dxmt9Pass.dontCare_store_refines_before_clear
+
+-- Tier 2a (R-VERIF-13): Resource Lifetime, Replay Waterline, Slot Table & Warm Pin
+#print axioms Dxmt9Lifetime.markStampUpper_monotone
+#print axioms Dxmt9Lifetime.canReclaimRecord_sound
+#print axioms Dxmt9Lifetime.waterline_init_inv
+#print axioms Dxmt9Lifetime.waterline_beginToken_inv
+#print axioms Dxmt9Lifetime.waterline_endToken_inv
+#print axioms Dxmt9Lifetime.waterline_unretired_is_resident
+#print axioms Dxmt9Lifetime.warmPin_eviction_safe
+#print axioms Dxmt9Lifetime.slotFree_invalidates_old_gen
+
+-- Tier 2b (R-VERIF-14): Query Lifecycle & Replay Receipt
+#print axioms Dxmt9Query.classifyReplayReceipt_ready_iff
+#print axioms Dxmt9Query.classifyReplayReceipt_terminal_failed
+#print axioms Dxmt9Query.classifyReplayReceipt_superseded_of_newer_issue
+#print axioms Dxmt9Query.sumSamples_append
+
+-- Tier 2c (R-VERIF-15): PE↔Unix V2 Chunk Validator Geometry
+#print axioms Dxmt9Wire.validateChunkGeometry_sound
+#print axioms Dxmt9Wire.validateRecordSlice_in_bounds
+#print axioms Dxmt9Wire.validateSectionSlice_in_bounds
+
+-- Tier 3 (R-VERIF-16): Shader Cache Axes, Direct Constant Banks & Backend/FFP Gating
+#print axioms Dxmt9ShaderPolicy.airCacheAxes_halfSampleSafe_disjoint
+#print axioms Dxmt9ShaderPolicy.airCacheAxes_legacyTypes_gated
+#print axioms Dxmt9ShaderPolicy.vsDirectBank_bijection
+#print axioms Dxmt9ShaderPolicy.vsDirectBank_slots_pairwise_distinct
+#print axioms Dxmt9ShaderPolicy.vsDirectBank_slots_disjoint_fixed
+#print axioms Dxmt9ShaderPolicy.decideVsBankUpload_never_skips_stale
+#print axioms Dxmt9ShaderPolicy.backend_key_isolates_msl_and_air
+#print axioms Dxmt9ShaderPolicy.ps3_ffp_fog_always_off
