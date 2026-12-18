@@ -47,6 +47,29 @@ cover filenames, includes and Meson registration.
   [graduation procedure](../../tests/ephyra/README.md#graduate-discoveries)
   for Ephyra findings. Keep normal regressions runnable without Cargo.
 
+## Verify unbounded invariants with Lean 4 & differential oracles
+
+For ring protocols (`R-VERIF-10`, active under `specs/verification/lean/`) and
+Tier 1–3 stateful and shader-policy domains (`R-VERIF-11`–`17`,
+`specs/verification/formal-proofs/`), combine four non-substitutable layers:
+
+- **Lean 4 (unbounded safety & refinement):** Pure `Init`/`Std` only (no
+  `Mathlib`, no network fetches, zero `sorry`/`admit`/custom axioms). Audited by
+  `scripts/check/verify_lean_rings.sh` (`dxmt9-verify-lean-rings`, exits `77`
+  when `lake` is not installed). Never link Lean artifacts into runtime DLL/SO
+  binaries.
+- **Executable Lean oracle + C++ differential spec:** Drive production C++
+  headers and the compiled Lean oracle (`dxmt9-ring-lean-oracle`) on identical
+  boundary and seeded traces (`dxmt9-ring-lean-differential-spec`). Any
+  mismatch is an immediate failure that must be minimized into a permanent
+  Cargo-free regression under `tests/native/`.
+- **Ephyra exploratory falsification:** Run seeded PBT drivers (`ring_proof_pbt`,
+  `direct_binding_shadow_pbt`, `pass_store_elision_pbt`,
+  `resource_lifetime_reclaim_pbt`, `query_lifecycle_pbt`, `v2_validator_pbt`)
+  with zero warm-path heap allocations to hunt unmodeled corner cases.
+- **TLA+ / TLC:** Keep concurrency, Dekker wakeups, weak-fair liveness, and
+  expected-failure negative controls in `specs/verification/tla/`.
+
 ## Verify temporal behavior
 
 Separate admission, publication, completion, observation and retirement.
@@ -92,8 +115,10 @@ Record incomplete runs and unmatched baselines explicitly.
 Pick the applicable commands from the repository root.
 
 ```sh
+meson test -C build dxmt9-verify-lean-rings dxmt9-ring-lean-differential-spec
 meson test -C build dxmt9-state-draw-transform-spec
 meson test -C build dxmt9-pe-query-stall-prop-spec dxmt9-pe-query-cost-prop-spec dxmt9-direct-wire-encode-spec
 meson test -C build dxmt9-ephyra-manifest-check dxmt9-test-check-ephyra-manifest dxmt9-test-hunt-ephyra
+bash scripts/check/verify_lean_rings.sh
 bash scripts/check/verify_tla.sh
 ```

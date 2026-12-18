@@ -18,21 +18,35 @@ Stateful rendering optimizations can pass API validation and short native tests
 while emitting wrong pixels only after a rare state sequence. Treat formal or
 exhaustive refinement as the first correctness layer, and use long wild runs as
 discovery/final integration evidence. The normative contract is
-`specs/verification/requirements.md` R-VERIF-1.5–1.8 and R-VERIF-6.4.
+`specs/verification/requirements.md` (`R-VERIF-1.5`–`1.8`, `R-VERIF-6.4`),
+`specs/verification/ring-proofs/requirements.md` (`R-VERIF-10.1`–`10.9`), and
+`specs/verification/formal-proofs/requirements.md` (`R-VERIF-11.1`–`17.2`).
 Use [test selection and replay](test.rules.md) for generated cases and
 temporal controls. A high-cost input can motivate a change before this
 sequence begins. Promotion still requires the applicable layers below.
 
 ## When the Formal Layer Is Required
 
-Use a bounded TLA+ refinement model or equivalent exhaustive state checker when
-the lane changes any of these:
+Use bounded TLA+ refinement (`specs/verification/tla/`) for concurrency,
+interleavings, and liveness, and unbounded Lean 4 + executable differential
+oracle proofs (`specs/verification/lean/`) for parametric invariants, arithmetic
+bounds, and arbitrary-length trace refinement when a lane changes any of these:
 
-- draw, source, partition, pass, encoder, submission, or completion order;
-- mutable state-shadow/cache reuse, invalidation, snapshot, or ownership;
-- load/store/clear/action elision, delayed resolution, or pass coalescing;
-- worker/coordinator interleavings, wakeups, joins, or failure boundaries;
-- resource residency, generation, retirement, or GPU-visible lifetime.
+- **Rings (`R-VERIF-10`, active gate):** Shared Command Ring, Shared Upload Ring
+  + consumer tracker, UMA Constant & UP Ring, Metal Shared Bump Ring policy /
+  reuse buckets, or Dynamic Buffer Rename & Packed Direct Ring;
+- **Tier 1 rendering state & passes (`R-VERIF-11`–`12`):** draw-time
+  binding/state shadow, Direct PSO memo, constant dirty-mask / chunk-cut
+  settlement, pass load/store/clear elision, cross-chunk render graph, TBDR
+  hoisting, subpass fusion, or explicit Metal 4 barriers;
+- **Tier 2 lifetime, queries & wire validation (`R-VERIF-13`–`15`):**
+  sequence-ID / replay-waterline resource retirement, generation-tagged slot
+  tables, warm pin cache, query lifecycle / replay receipts / stall-kick, or
+  V2 wire chunk validation;
+- **Tier 3 shader policy tables (`R-VERIF-16`):** AIR sampler cache-axis
+  projection, direct VS constant-bank slot/upload decisions, dual-backend
+  key isolation, or `ps_3_0+` FFP fog/alpha gating;
+- worker/coordinator interleavings, wakeups, joins, or failure boundaries.
 
 Pure value transforms such as format tables or shader math normally use
 unit/property tests instead. Record the reason when formal refinement is not
@@ -41,11 +55,14 @@ applicable; do not silently omit it because the wild test is convenient.
 ## Required Evidence Order
 
 1. State the serial/reference semantics and observable invariants.
-2. Model the smallest distinguishing trace and check safety; add liveness only
-   for progress, wake, join, or drain obligations.
-3. Bind model transitions to C++ through shared pure predicates and native
-   truth-table/property/fake-backend tests. Do not duplicate the policy in an
-   unrelated test-only implementation.
+2. Prove unbounded safety/refinement in Lean 4 (`specs/verification/lean/`,
+   pure `Init`/`Std` only, zero `Mathlib`, zero `sorryAx`/custom axioms,
+   dev/test-only) when the domain is in `R-VERIF-10`–`16`; model bounded
+   concurrency, wakeups, liveness, and named negative controls in TLA+ (`TLC`).
+3. Bind model transitions to C++ through shared pure headers (never duplicate
+   policy logic in tests), executable Lean differential tests
+   (`dxmt9-ring-lean-differential-spec` and domain peers), and Ephyra
+   exploratory falsification (`tests/ephyra/`).
 4. Add a deterministic GPU oracle when correctness depends on concrete shader
    layout, buffer bytes, attachments, floating point, or pixels.
 5. Run supervised wild correctness tests, then measure performance/locality.
@@ -62,8 +79,13 @@ single composed model would explode.
   `gpu_command_buffer_errors` are clean.
 - Reduce every wild counterexample into the earliest deterministic layer that
   can express it before repeating long runs.
-- State model exclusions explicitly. TLA+ does not prove Metal driver behavior,
-  shader ABI bytes, resource contents, floating-point output, or final pixels.
+- State model exclusions explicitly. Neither Lean 4 nor TLA+ proves ARM64/x86
+  hardware weak-memory reordering, Metal driver behavior, shader ABI bytes,
+  resource contents, floating-point output, or final pixels.
+- For any change to the five ring families (`R-VERIF-10`), `dxmt9-verify-lean-rings`
+  (core-only axioms, zero `sorryAx`) and `dxmt9-ring-lean-differential-spec`
+  MUST pass alongside the matching TLA+ and Ephyra `ring-proof` checks before
+  promotion.
 - Runtime assertions, mismatch counters, and liveness watchdogs are cheap
   production monitors, not substitutes for refinement or GPU readback.
 - Update the owning `specs/<topic>/gap.md` when any required model, code-binding
