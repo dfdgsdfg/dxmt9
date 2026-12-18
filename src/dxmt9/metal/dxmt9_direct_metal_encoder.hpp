@@ -75,6 +75,7 @@ struct PassLoweringStats {
   std::uint64_t coalescedSplitPasses = 0;
   std::uint64_t fusedSubpasses = 0;
   std::uint64_t elidedSubpassStores = 0;
+  std::uint64_t subpassBlockedUmaConstIslands = 0;
   std::uint64_t fullscreenOverwriteDontCareLoads = 0;
   std::uint64_t strippedColorAttachments = 0;
   std::uint64_t unwrittenStencilElided = 0;
@@ -116,6 +117,7 @@ struct DirectEncodeChunkResult {
   std::uint32_t coalescedSplitPasses = 0;
   std::uint32_t fusedSubpasses = 0;
   std::uint32_t elidedSubpassStores = 0;
+  std::uint32_t subpassBlockedUmaConstIslands = 0;
   std::uint32_t fullscreenOverwriteDontCareLoads = 0;
   std::uint32_t strippedColorAttachments = 0;
   std::uint32_t unwrittenStencilElided = 0;

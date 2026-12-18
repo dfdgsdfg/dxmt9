@@ -850,6 +850,8 @@ void CommandQueue::runDirectWireEncodeLoop() {
       passLoweringFusedSubpasses_.fetch_add(result.fusedSubpasses, std::memory_order_relaxed);
       passLoweringElidedSubpassStores_.fetch_add(result.elidedSubpassStores,
                                                  std::memory_order_relaxed);
+      passLoweringSubpassBlockedUmaConst_.fetch_add(result.subpassBlockedUmaConstIslands,
+                                                    std::memory_order_relaxed);
       passLoweringFullscreenOverwriteLoads_.fetch_add(result.fullscreenOverwriteDontCareLoads,
                                                       std::memory_order_relaxed);
       passLoweringStrippedColorAttachments_.fetch_add(result.strippedColorAttachments,

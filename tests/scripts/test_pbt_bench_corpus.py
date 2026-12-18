@@ -95,6 +95,8 @@ def make_gpu_row(
     elapsed_ns: float = 1200000.0,
     submit_ns: float = 80000.0,
     encode_ns: float = 400000.0,
+    gpu_ns: float = 650000.0,
+    gpu_samples: int = 1,
     draw_count: int = 512,
     record_count: int = 599,
     opened_passes: int = 86,
@@ -103,6 +105,7 @@ def make_gpu_row(
     discarded_stencil_stores: int = 85,
     fused_subpasses: int = 0,
     elided_subpass_stores: int = 0,
+    subpass_blocked_uma_const_islands: int = 0,
     fullscreen_overwrite_dont_care_loads: int = 0,
     memoryless_surfaces_created: int = 0,
     gpu_errors: int = 0,
@@ -129,6 +132,8 @@ def make_gpu_row(
         "elapsed_ns": elapsed_ns,
         "submit_ns": submit_ns,
         "encode_ns": encode_ns,
+        "gpu_ns": gpu_ns,
+        "gpu_samples": gpu_samples,
         "record_count": record_count,
         "draw_count": draw_count,
         "draws_per_sec": total_draws * 1e9 / elapsed_ns,
@@ -142,6 +147,7 @@ def make_gpu_row(
         "discarded_stencil_stores": discarded_stencil_stores,
         "fused_subpasses": fused_subpasses,
         "elided_subpass_stores": elided_subpass_stores,
+        "subpass_blocked_uma_const_islands": subpass_blocked_uma_const_islands,
         "fullscreen_overwrite_dont_care_loads": fullscreen_overwrite_dont_care_loads,
         "memoryless_surfaces_created": memoryless_surfaces_created,
         "counter_scope": "separate-metal4-gpu-precheck",
@@ -155,7 +161,7 @@ class PbtBenchCorpusTests(unittest.TestCase):
         manifest = tomllib.loads((committed / "MANIFEST.toml").read_text(encoding="utf-8"))
         recipes = json.loads((committed / "recipes.json").read_text(encoding="utf-8"))
         seed_rows = manifest["seed"]
-        self.assertEqual(len(seed_rows), 12)
+        self.assertEqual(len(seed_rows), 14)
         self.assertEqual(len(seed_rows), len(GEN.WORKLOADS))
         source_assets = recipes.get("source_assets", {})
         for asset_name in ("cop-pass.json", "sfiv.json", "3dmark05.json", "3dmark06.json"):
@@ -343,6 +349,9 @@ class PbtBenchCorpusTests(unittest.TestCase):
         self.assertNotIn("post_warmup_allocs", entry["counters"])
         self.assertIn("submit_ms", entry["spread"])
         self.assertIn("encode_ms", entry["spread"])
+        self.assertIn("gpu_ms", entry["spread"])
+        self.assertAlmostEqual(entry["spread"]["gpu_ms"], 0.65)
+        self.assertIn("subpass_blocked_uma_const_islands", entry["counters"])
 
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "gpu.json"
@@ -395,6 +404,9 @@ class PbtBenchCorpusTests(unittest.TestCase):
         )
         self.assertFalse(pol_reg)
         self.assertLess(pol_sum[0]["ratio"], 1.0)
+        self.assertIn("a_gpu_ms", pol_sum[0])
+        self.assertIn("b_gpu_ms", pol_sum[0])
+        self.assertIn("gpu_ratio", pol_sum[0])
 
 
 if __name__ == "__main__":

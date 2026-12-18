@@ -774,6 +774,9 @@ struct DirectMetalEncoder::ChunkSession {
       // pass. Never copy live ring ownership to speculative state.
       if (const auto reason = subpassReplayBlocker(islandEvents);
           reason != SubpassFusionDiagReason::None) {
+        if (reason == SubpassFusionDiagReason::PreflightUmaConstIslands) {
+          ++result.subpassBlockedUmaConstIslands;
+        }
         if (diagFusion) {
           ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunFailedIslands);
           ops.noteSubpassFusionDiag(reason);

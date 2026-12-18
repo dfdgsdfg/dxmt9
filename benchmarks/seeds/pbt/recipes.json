@@ -371,6 +371,40 @@
         "clears": 7,
         "score": 571.0
       }
+    },
+    "cop_uma_deferred_subpass": {
+      "file": "cop_uma_deferred_subpass.bin",
+      "sha256": "7c9aab1360aa507ecbb78789afc41b8faa560d815be6d52025a837f2deefb5f8",
+      "workload_class": "cop_uma_deferred",
+      "record_count": 579,
+      "draw_count": 512,
+      "byte_size": 155440,
+      "meta": {
+        "asset": "cop-pass.json",
+        "asset_sha256": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
+        "groups": 32,
+        "draws_per_group": 16,
+        "uma_const_binds": 64,
+        "dag_events": 129,
+        "score": 0.697265625
+      }
+    },
+    "cop_tbdr_depth_store_churn": {
+      "file": "cop_tbdr_depth_store_churn.bin",
+      "sha256": "393b516698240ad1ff8d775eccff519b07e11f3bf555d5ef08aed763a15aac47",
+      "workload_class": "cop_depth_store",
+      "record_count": 565,
+      "draw_count": 512,
+      "byte_size": 141536,
+      "meta": {
+        "asset": "cop-pass.json",
+        "asset_sha256": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
+        "cycles": 8,
+        "passes_per_cycle": 4,
+        "draws_per_pass": 16,
+        "clears": 18,
+        "score": 0.6953125
+      }
     }
   }
 }

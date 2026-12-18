@@ -966,8 +966,10 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
                  static_cast<unsigned long long>(ordinal));
     }
   } else if (gpuStart > 0.0 && gpuEnd > gpuStart) {
+    const auto gpuNs = static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9);
+    queue->recordDirectWireGpuExecutionNs(gpuNs);
     if (recordPerf) {
-      perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+      perf::countGpuCommandBufferTime(gpuNs);
     }
   }
   if (kind == CbCompletionKind::TailChunk) {

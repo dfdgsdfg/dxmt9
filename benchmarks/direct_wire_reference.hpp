@@ -1,6 +1,7 @@
 #pragma once
 
 #include "metal/dxmt9_direct_metal_encoder.hpp"
+#include "wire/d3d9_uma_const_ring.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -211,6 +212,20 @@ public:
                                  std::span<const DirectWireBufferSnapshot>,
                                  const DirectUpData& up) override {
     if (!step(BackendEvent::Draw)) return false;
+    // Materialize any live UMA constant bank/flat slots into vsConstF/psConstF
+    // before semantic hashing so differential prechecks match SerialReferenceOracle.
+    for (std::uint32_t stage = 0u; stage < 2u; ++stage) {
+      if (s.umaFlat[stage].live) {
+        (void)s.materializeUmaFlatToShadow(stage);
+      }
+      const std::uint32_t bankCount = d3d9::umaBankCount(stage);
+      for (std::uint32_t bank = 0u; bank < bankCount; ++bank) {
+        const auto& slot = (stage == 0u) ? s.umaVsBanks[bank] : s.umaPsBanks[bank];
+        if (slot.live) {
+          (void)s.materializeUmaBankToShadow(stage, bank);
+        }
+      }
+    }
     const auto dirty = effectiveDrawDirtyMask(s.stateDirty, s.encoderDirty);
     drawDirty.push_back(dirty);
     drawRanges.push_back(s.constDirtyRanges);
@@ -408,6 +423,24 @@ public:
               case 17: {
                 auto v = wireLoad<D9CCommandChunkWireLightEnable>(e);
                 state.lights[v.slot].enabled = v.enabled != 0;
+                break;
+              }
+              case D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK: {
+                auto v = wireLoad<D9CCommandChunkWireUmaConstBank>(e);
+                if (state.umaConstRingCpuData &&
+                    d3d9::umaConstRingCapacityValid(state.umaConstRingCapacity) &&
+                    d3d9::umaBankValid(v.stage, v.bank, v.regCount)) {
+                  const std::uint32_t physOff =
+                      static_cast<std::uint32_t>(v.ringCursor & (state.umaConstRingCapacity - 1u));
+                  const std::uint32_t startReg = d3d9::umaBankStartReg(v.stage, v.bank);
+                  const std::uint32_t bytes = static_cast<std::uint32_t>(v.regCount) * 16u;
+                  if (physOff <= state.umaConstRingCapacity &&
+                      bytes <= state.umaConstRingCapacity - physOff) {
+                    auto* dst = (v.stage == 0u) ? state.vsConstF[startReg].data()
+                                                : state.psConstF[startReg].data();
+                    std::memcpy(dst, state.umaConstRingCpuData + physOff, bytes);
+                  }
+                }
                 break;
               }
             }
