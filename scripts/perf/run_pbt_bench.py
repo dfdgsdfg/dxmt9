@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run and summarize property-fuzz-driven native CPU DirectWire V2 benchmarks."""
+"""Run and summarize property-fuzz-driven native CPU & Metal 4 GPU V2 benchmarks."""
 from __future__ import annotations
 
 import argparse
 from hashlib import sha256
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import statistics
@@ -15,6 +16,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST = ROOT / "benchmarks/seeds/pbt/MANIFEST.toml"
 DEFAULT_BIN = ROOT / "build/benchmarks/dxmt9-bench"
+DEFAULT_GPU_BIN = ROOT / "build/benchmarks/dxmt9-bench-gpu"
 
 COUNTER_KEYS = (
     "opened_passes",
@@ -27,17 +29,49 @@ COUNTER_KEYS = (
     "post_warmup_allocs",
 )
 
-# For binary ABBA, higher discarded_* is better; higher cost/split/alloc counters are regressions.
+GPU_COUNTER_KEYS = (
+    "opened_passes",
+    "discarded_color_stores",
+    "discarded_depth_stores",
+    "discarded_stencil_stores",
+    "fused_subpasses",
+    "elided_subpass_stores",
+    "fullscreen_overwrite_dont_care_loads",
+    "memoryless_surfaces_created",
+    "gpu_errors",
+)
+
+# For binary ABBA, higher discarded_*/elision is better; higher cost/split/alloc/error counters are regressions.
 HIGHER_IS_BETTER_COUNTERS = {
     "discarded_color_stores",
     "discarded_depth_stores",
     "discarded_stencil_stores",
+    "fused_subpasses",
+    "elided_subpass_stores",
+    "fullscreen_overwrite_dont_care_loads",
 }
 
 POLICY_ABBA_PAIRS = {
     "lowering": ("conservative", "tbdr"),
     "commit-policy": ("policy-off", "policy-per-pass"),
 }
+
+
+def is_gpu_row(row: dict) -> bool:
+    return (
+        str(row.get("qualification", "")).startswith("observer-off-native-metal4-gpu")
+        or row.get("scenario") == "direct_metal4_gpu"
+    )
+
+
+def validate_row_health(row: dict) -> None:
+    if is_gpu_row(row):
+        if int(row.get("gpu_errors", 1)) != 0:
+            raise ValueError(f"{row.get('seed_id')}: nonzero gpu_errors={row.get('gpu_errors')}")
+        if row.get("allocation_scope") != "unmeasured-metal-driver":
+            raise ValueError(f"{row.get('seed_id')}: missing unmeasured-metal-driver allocation_scope")
+    elif row.get("lane") != "serial" and int(row.get("post_warmup_allocs", 0)) != 0:
+        raise ValueError(f"{row.get('seed_id')}: nonzero post_warmup_allocs={row.get('post_warmup_allocs')}")
 
 
 def nearest_rank(sorted_vals: list[float], pct: float) -> float:
@@ -109,36 +143,67 @@ def aggregate_baseline(
     batch: int,
     machine: str | None = None,
 ) -> dict:
+    if not rows:
+        raise ValueError("empty baseline rows")
+    gpu_mode = is_gpu_row(rows[0])
+    counter_keys = GPU_COUNTER_KEYS if gpu_mode else COUNTER_KEYS
     grouped: dict[tuple[str, str], list[dict]] = {}
     for row in rows:
-        if row.get("post_warmup_allocs", 0) != 0 and row.get("lane") != "serial":
-            raise ValueError(f"{row.get('seed_id')}: nonzero post_warmup_allocs={row.get('post_warmup_allocs')}")
+        if is_gpu_row(row) != gpu_mode:
+            raise ValueError("cannot mix CPU and GPU rows in one baseline aggregate")
+        validate_row_health(row)
         key = (row["scenario"], row["seed_id"])
         grouped.setdefault(key, []).append(row)
 
-    provider_lane = f"direct_wire_encode:{pass_lowering}:{policy}"
+    provider_lane = (
+        f"direct_wire_metal4_gpu:{pass_lowering}"
+        if gpu_mode
+        else f"direct_wire_encode:{pass_lowering}:{policy}"
+    )
+    execution_scope = "native-metal4-gpu-observer-off" if gpu_mode else "native-cpu-observer-off"
+    counter_scope = "separate-metal4-gpu-precheck" if gpu_mode else "separate-direct-fake-precheck"
+
     results: dict[str, dict] = {}
-    totals = {f"total_{k}": 0 for k in COUNTER_KEYS}
+    totals = {f"total_{k}": 0 for k in counter_keys}
 
     for (scenario, seed_id), group in sorted(grouped.items()):
         first = group[0]
         prov_keys = ("seed_sha256", "campaign_id", "workload_class", "record_count", "draw_count", "iterations")
         first_prov = tuple(first[k] for k in prov_keys)
-        first_counters = {k: int(first[k]) for k in COUNTER_KEYS}
+        first_counters = {k: int(first[k]) for k in counter_keys}
         elapsed_list = []
+        submit_list = []
+        encode_list = []
         for row in group:
             if tuple(row[k] for k in prov_keys) != first_prov:
                 raise ValueError(f"{scenario}:{seed_id}: mismatched sample provenance")
-            if {k: int(row[k]) for k in COUNTER_KEYS} != first_counters:
+            if {k: int(row[k]) for k in counter_keys} != first_counters:
                 raise ValueError(f"{scenario}:{seed_id}: mismatched sample counters")
             elapsed = float(row["elapsed_ns"])
             if not math.isfinite(elapsed) or elapsed <= 0:
                 raise ValueError(f"{scenario}:{seed_id}: nonpositive elapsed_ns")
             elapsed_list.append(elapsed)
+            if "submit_ns" in row and "encode_ns" in row:
+                submit_list.append(float(row["submit_ns"]))
+                encode_list.append(float(row["encode_ns"]))
 
         draw_count = int(first["draw_count"])
         iters = int(first["iterations"])
         stats = compute_spread(elapsed_list, draw_count, iters)
+        spread = {
+            "p95_ms": stats["p95_ms"],
+            "p99_ms": stats["p99_ms"],
+            "min_ms": stats["min_ms"],
+            "max_ms": stats["max_ms"],
+            "mean_ms": stats["mean_ms"],
+            "iqr_ns_per_draw": stats["iqr_ns_per_draw"],
+            "iqr_pct": stats["iqr_pct"],
+            "samples": stats["samples"],
+        }
+        if submit_list:
+            spread["submit_ms"] = statistics.median(submit_list) / (iters * 1e6)
+            spread["encode_ms"] = statistics.median(encode_list) / (iters * 1e6)
+
         metric_name = f"{scenario}:{seed_id}"
         results[metric_name] = {
             "value": stats["draws_per_sec"],
@@ -146,7 +211,7 @@ def aggregate_baseline(
             "p50_ms": stats["p50_ms"],
             "ns_per_draw": stats["median_ns_per_draw"],
             "provider_lane": provider_lane,
-            "execution_scope": "native-cpu-observer-off",
+            "execution_scope": execution_scope,
             "counter_scope": first["counter_scope"],
             "seed": portable_seed_path(first["seed"], manifest_path),
             "seed_sha256": first["seed_sha256"],
@@ -154,16 +219,7 @@ def aggregate_baseline(
             "workload_class": first["workload_class"],
             "draws_per_iteration": draw_count * iters,
             "counters": first_counters,
-            "spread": {
-                "p95_ms": stats["p95_ms"],
-                "p99_ms": stats["p99_ms"],
-                "min_ms": stats["min_ms"],
-                "max_ms": stats["max_ms"],
-                "mean_ms": stats["mean_ms"],
-                "iqr_ns_per_draw": stats["iqr_ns_per_draw"],
-                "iqr_pct": stats["iqr_pct"],
-                "samples": stats["samples"],
-            },
+            "spread": spread,
         }
         for k, v in first_counters.items():
             totals[f"total_{k}"] += v
@@ -172,7 +228,7 @@ def aggregate_baseline(
         "schema": 1,
         "machine": machine or f"{platform.machine()}-{platform.system().lower()}",
         "provider_lane": provider_lane,
-        "counter_scope": "separate-direct-fake-precheck",
+        "counter_scope": counter_scope,
         "manifest": portable_seed_path(str(manifest_path)),
         "manifest_sha256": manifest_sha256,
         "batch": batch,
@@ -221,8 +277,7 @@ def summarize_abba_rows(
         if sample_id in seen:
             raise ValueError(f"duplicate sample {sample_id}")
         seen.add(sample_id)
-        if lane != "serial" and int(row["post_warmup_allocs"]) != 0:
-            raise ValueError(f"{key}/{lane}: nonzero post_warmup_allocs={row['post_warmup_allocs']}")
+        validate_row_health(row)
         if float(row["elapsed_ns"]) <= 0 or int(row["iterations"]) <= 0:
             raise ValueError(f"{key}/{lane}: invalid timing values")
         grouped.setdefault(key, {}).setdefault(lane, []).append(row)
@@ -246,6 +301,11 @@ def summarize_abba_rows(
 
         a_rows = lanes[lane_a]
         b_rows = lanes[lane_b]
+        gpu_mode = is_gpu_row(a_rows[0])
+        if gpu_mode != is_gpu_row(b_rows[0]):
+            raise ValueError(f"{key}: cannot mix CPU and GPU rows in ABBA")
+        counter_keys = GPU_COUNTER_KEYS if gpu_mode else COUNTER_KEYS
+
         draw_count = int(a_rows[0]["draw_count"])
         iters_a = int(a_rows[0]["iterations"])
         iters_b = int(b_rows[0]["iterations"])
@@ -253,8 +313,8 @@ def summarize_abba_rows(
             raise ValueError(f"{key}: mismatched batch/iterations across lanes")
         stats_a = compute_spread([float(r["elapsed_ns"]) for r in a_rows], draw_count, iters_a)
         stats_b = compute_spread([float(r["elapsed_ns"]) for r in b_rows], draw_count, iters_b)
-        cnt_a = {k: int(a_rows[0][k]) for k in COUNTER_KEYS}
-        cnt_b = {k: int(b_rows[0][k]) for k in COUNTER_KEYS}
+        cnt_a = {k: int(a_rows[0][k]) for k in counter_keys}
+        cnt_b = {k: int(b_rows[0][k]) for k in counter_keys}
 
         med_a = stats_a["median_ns_per_draw"]
         med_b = stats_b["median_ns_per_draw"]
@@ -267,7 +327,7 @@ def summarize_abba_rows(
                 row_status = "REGRESSION(>5%)"
                 regressed = True
             else:
-                for ck in COUNTER_KEYS:
+                for ck in counter_keys:
                     va, vb = cnt_a[ck], cnt_b[ck]
                     if ck in HIGHER_IS_BETTER_COUNTERS:
                         if vb < va:
@@ -278,37 +338,64 @@ def summarize_abba_rows(
                         row_status = f"COUNTER_REGR({ck}:{va}->{vb})"
                         regressed = True
                         break
-        summaries.append(
-            {
-                "scenario": key[0],
-                "seed_id": key[1],
-                "lane_a": lane_a,
-                "lane_b": lane_b,
-                "a_ns_per_draw": med_a,
-                "a_iqr_pct": stats_a["iqr_pct"],
-                "b_ns_per_draw": med_b,
-                "b_iqr_pct": stats_b["iqr_pct"],
-                "ratio": ratio,
-                "speedup": speedup,
-                "counters_a": cnt_a,
-                "counters_b": cnt_b,
-                "status": row_status,
-            }
-        )
+        entry = {
+            "scenario": key[0],
+            "seed_id": key[1],
+            "gpu": gpu_mode,
+            "lane_a": lane_a,
+            "lane_b": lane_b,
+            "a_ns_per_draw": med_a,
+            "a_p50_ms": stats_a["p50_ms"],
+            "a_iqr_pct": stats_a["iqr_pct"],
+            "b_ns_per_draw": med_b,
+            "b_p50_ms": stats_b["p50_ms"],
+            "b_iqr_pct": stats_b["iqr_pct"],
+            "ratio": ratio,
+            "speedup": speedup,
+            "counters_a": cnt_a,
+            "counters_b": cnt_b,
+            "status": row_status,
+        }
+        if "submit_ns" in a_rows[0] and "submit_ns" in b_rows[0]:
+            entry["a_submit_ms"] = statistics.median(float(r["submit_ns"]) for r in a_rows) / (iters_a * 1e6)
+            entry["b_submit_ms"] = statistics.median(float(r["submit_ns"]) for r in b_rows) / (iters_b * 1e6)
+            entry["a_encode_ms"] = statistics.median(float(r["encode_ns"]) for r in a_rows) / (iters_a * 1e6)
+            entry["b_encode_ms"] = statistics.median(float(r["encode_ns"]) for r in b_rows) / (iters_b * 1e6)
+        summaries.append(entry)
     return summaries, regressed
 
 
-def run_bench_cmd(args: list[str]) -> list[dict]:
-    completed = subprocess.run(args, capture_output=True, text=True)
+def run_bench_cmd(args: list[str], *, env: dict[str, str] | None = None) -> list[dict]:
+    completed = subprocess.run(args, capture_output=True, text=True, env=env)
     if completed.returncode != 0:
         raise RuntimeError(f"command failed ({completed.returncode}): {' '.join(args)}\n{completed.stderr}")
     return parse_jsonl_rows(completed.stdout)
 
 
 def print_baseline_table(aggregate: dict) -> None:
+    entries = sorted(aggregate["results"].items())
+    if not entries:
+        return
+    is_gpu = "submit_ms" in entries[0][1]["spread"]
+    if is_gpu:
+        print(
+            f"{'Metric':<38} {'submit_ms':>9} {'encode_ms':>9} {'total_ms':>9} "
+            f"{'draws/s':>10} {'IQR%':>7} {'passes':>7} {'disc_c':>7} {'disc_d':>7}"
+        )
+        print("-" * 112)
+        for metric, entry in entries:
+            c = entry["counters"]
+            sp = entry["spread"]
+            print(
+                f"{metric:<38} {sp['submit_ms']:>9.3f} {sp['encode_ms']:>9.3f} {entry['p50_ms']:>9.3f} "
+                f"{entry['value']:>10.0f} {sp['iqr_pct']:>6.2f}% {c['opened_passes']:>7} "
+                f"{c['discarded_color_stores']:>7} {c['discarded_depth_stores']:>7}"
+            )
+        return
+
     print(f"{'Metric':<40} {'ns/draw':>10} {'draws/s':>12} {'IQR%':>7} {'passes':>7} {'splits':>7} {'disc_c':>7} {'disc_d':>7}")
     print("-" * 106)
-    for metric, entry in sorted(aggregate["results"].items()):
+    for metric, entry in entries:
         c = entry["counters"]
         sp = entry["spread"]
         print(
@@ -323,72 +410,111 @@ def print_abba_table(summaries: list[dict], *, is_policy_abba: bool) -> None:
         return
     la = summaries[0]["lane_a"]
     lb = summaries[0]["lane_b"]
+    is_gpu = summaries[0]["gpu"]
+    unit = "ms" if is_gpu else "ns/d"
     print(
-        f"{'Scenario:Seed':<36} {la+'(ns/d)':>12} {'IQR%':>6} {lb+'(ns/d)':>12} {'IQR%':>6} "
+        f"{'Scenario:Seed':<36} {la+'('+unit+')':>12} {'IQR%':>6} {lb+'('+unit+')':>12} {'IQR%':>6} "
         f"{'B/A':>7} {'Speedup':>8} {'Status':<16}"
     )
     print("-" * 112)
     for s in summaries:
         label = f"{s['scenario']}:{s['seed_id']}"
+        va = s["a_p50_ms"] if is_gpu else s["a_ns_per_draw"]
+        vb = s["b_p50_ms"] if is_gpu else s["b_ns_per_draw"]
         print(
-            f"{label:<36} {s['a_ns_per_draw']:>12.3f} {s['a_iqr_pct']:>5.2f}% "
-            f"{s['b_ns_per_draw']:>12.3f} {s['b_iqr_pct']:>5.2f}% "
+            f"{label:<36} {va:>12.3f} {s['a_iqr_pct']:>5.2f}% "
+            f"{vb:>12.3f} {s['b_iqr_pct']:>5.2f}% "
             f"{s['ratio']:>7.4f} {s['speedup']:>7.4f}x {s['status']:<16}"
         )
+        if is_gpu and "a_submit_ms" in s:
+            print(
+                f"    stages: submit {s['a_submit_ms']:.3f}->{s['b_submit_ms']:.3f} ms, "
+                f"encode {s['a_encode_ms']:.3f}->{s['b_encode_ms']:.3f} ms"
+            )
         if is_policy_abba:
             ca, cb = s["counters_a"], s["counters_b"]
-            diffs = [
-                f"{k}:{ca[k]}->{cb[k]}"
-                for k in ("opened_passes", "fused_clears", "raw_hazard_splits", "committed_sub_cbs",
-                          "discarded_color_stores", "discarded_depth_stores", "discarded_stencil_stores")
-                if ca[k] != cb[k]
-            ]
+            delta_keys = (
+                GPU_COUNTER_KEYS
+                if is_gpu
+                else (
+                    "opened_passes",
+                    "fused_clears",
+                    "raw_hazard_splits",
+                    "committed_sub_cbs",
+                    "discarded_color_stores",
+                    "discarded_depth_stores",
+                    "discarded_stencil_stores",
+                )
+            )
+            diffs = [f"{k}:{ca[k]}->{cb[k]}" for k in delta_keys if ca[k] != cb[k]]
             if diffs:
                 print(f"    counter deltas: {', '.join(diffs)}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("cpu", "gpu"), default="cpu")
     parser.add_argument("--mode", choices=("baseline", "abba", "policy-abba"), default="baseline")
-    parser.add_argument("--bin", type=Path, default=DEFAULT_BIN, help="dxmt9-bench binary for baseline/policy-abba")
-    parser.add_argument("--baseline-bin", type=Path, help="Baseline dxmt9-bench binary for --mode abba")
-    parser.add_argument("--candidate-bin", type=Path, help="Candidate dxmt9-bench binary for --mode abba")
+    parser.add_argument("--bin", type=Path, default=None, help="dxmt9-bench or dxmt9-bench-gpu binary")
+    parser.add_argument("--baseline-bin", type=Path, help="Baseline binary for --mode abba")
+    parser.add_argument("--candidate-bin", type=Path, help="Candidate binary for --mode abba")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--seed", default="", help="Optional seed ID or path filter")
-    parser.add_argument("--scenarios", default="direct_encode_chunk", help="Comma-separated scenario names")
-    parser.add_argument("--batch", type=int, default=8)
-    parser.add_argument("--warmup", type=int, default=50)
-    parser.add_argument("--iters", type=int, default=40)
+    parser.add_argument("--scenarios", default="", help="Comma-separated CPU scenario names")
+    parser.add_argument("--batch", type=int, default=None)
+    parser.add_argument("--warmup", type=int, default=None)
+    parser.add_argument("--iters", type=int, default=None)
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--policy", choices=("off", "per-pass", "per-n"), default="off")
     parser.add_argument("--policy-cap", type=int, default=None)
     parser.add_argument("--pass-lowering", choices=("tbdr", "conservative"), default="tbdr")
     parser.add_argument("--compare", choices=("lowering", "commit-policy"), default="lowering")
+    parser.add_argument("--rt-width", type=int, default=1280)
+    parser.add_argument("--rt-height", type=int, default=720)
+    parser.add_argument("--discard-ds", action="store_true")
     parser.add_argument("--max-iqr-pct", type=float, default=None)
     parser.add_argument("--strict-repeatability", action="store_true")
     parser.add_argument("--raw-out", type=Path)
     parser.add_argument("--json-out", type=Path)
     args = parser.parse_args()
 
+    is_gpu = args.backend == "gpu"
+    bench_bin = args.bin or (DEFAULT_GPU_BIN if is_gpu else DEFAULT_BIN)
+    batch = args.batch if args.batch is not None else (1 if is_gpu else 8)
+    warmup = args.warmup if args.warmup is not None else (5 if is_gpu else 50)
+    iters = args.iters if args.iters is not None else (15 if is_gpu else 40)
     manifest = args.manifest.resolve()
     manifest_sha = sha256(manifest.read_bytes()).hexdigest()
-    scenarios = [s.strip() for s in args.scenarios.split(",") if s.strip()]
-    if not scenarios:
-        raise ValueError("empty scenarios")
     max_iqr = args.max_iqr_pct if args.max_iqr_pct is not None else (2.0 if args.strict_repeatability else 5.0)
+
+    sub_env = os.environ.copy()
+    if is_gpu:
+        sub_env.setdefault("DXMT9_PREWARM", "disabled")
+        if args.mode == "policy-abba" and args.compare != "lowering":
+            raise ValueError("--backend gpu --mode policy-abba only supports --compare lowering")
+        scenarios = ["direct_metal4_gpu"]
+    else:
+        raw_scenarios = args.scenarios or "direct_encode_chunk"
+        scenarios = [s.strip() for s in raw_scenarios.split(",") if s.strip()]
+        if not scenarios:
+            raise ValueError("empty scenarios")
 
     def common_flags(scenario: str) -> list[str]:
         flags = [
             "--manifest", str(manifest),
-            "--scenario", scenario,
-            "--batch", str(args.batch),
-            "--warmup", str(args.warmup),
-            "--iters", str(args.iters),
-            "--policy", args.policy,
+            "--batch", str(batch),
+            "--warmup", str(warmup),
+            "--iters", str(iters),
             "--pass-lowering", args.pass_lowering,
         ]
-        if args.policy_cap is not None:
-            flags.extend(["--policy-cap", str(args.policy_cap)])
+        if is_gpu:
+            flags.extend(["--rt-width", str(args.rt_width), "--rt-height", str(args.rt_height)])
+            if args.discard_ds:
+                flags.append("--discard-ds")
+        else:
+            flags.extend(["--scenario", scenario, "--policy", args.policy])
+            if args.policy_cap is not None:
+                flags.extend(["--policy-cap", str(args.policy_cap)])
         if args.seed:
             flags.extend(["--seed", args.seed])
         return flags
@@ -396,8 +522,11 @@ def main() -> int:
     if args.mode == "baseline":
         all_rows: list[dict] = []
         for sc in scenarios:
-            cmd = [str(args.bin.resolve()), "--lane", "direct-wire", "--rounds", str(args.rounds)] + common_flags(sc)
-            all_rows.extend(run_bench_cmd(cmd))
+            cmd = [str(bench_bin.resolve()), "--rounds", str(args.rounds)]
+            if not is_gpu:
+                cmd.extend(["--lane", "direct-wire"])
+            cmd.extend(common_flags(sc))
+            all_rows.extend(run_bench_cmd(cmd, env=sub_env))
         if args.raw_out:
             args.raw_out.parent.mkdir(parents=True, exist_ok=True)
             args.raw_out.write_text("\n".join(json.dumps(r) for r in all_rows) + "\n", encoding="utf-8")
@@ -407,7 +536,7 @@ def main() -> int:
             manifest_sha256=manifest_sha,
             pass_lowering=args.pass_lowering,
             policy=args.policy,
-            batch=args.batch,
+            batch=batch,
         )
         if args.json_out:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
@@ -415,10 +544,9 @@ def main() -> int:
         print_baseline_table(agg)
         rep_issues = check_repeatability(agg, max_iqr)
         if rep_issues:
-            stream = sys.stderr
-            print("Repeatability warnings/violations:", file=stream)
+            print("Repeatability warnings/violations:", file=sys.stderr)
             for issue in rep_issues:
-                print(f"  {issue}", file=stream)
+                print(f"  {issue}", file=sys.stderr)
             if args.strict_repeatability:
                 return 1
         return 0
@@ -427,16 +555,16 @@ def main() -> int:
         raise ValueError(f"--mode {args.mode} requires --rounds to be a multiple of 4 (ABBA)")
 
     if args.mode == "policy-abba":
-        if scenarios != ["direct_encode_chunk"]:
+        if not is_gpu and scenarios != ["direct_encode_chunk"]:
             raise ValueError("--mode policy-abba supports --scenarios direct_encode_chunk only")
         cmd = [
-            str(args.bin.resolve()),
+            str(bench_bin.resolve()),
             "--compare",
             args.compare,
             "--rounds",
             str(args.rounds),
-        ] + common_flags("direct_encode_chunk")
-        rows = run_bench_cmd(cmd)
+        ] + common_flags(scenarios[0])
+        rows = run_bench_cmd(cmd, env=sub_env)
         if args.raw_out:
             args.raw_out.parent.mkdir(parents=True, exist_ok=True)
             args.raw_out.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
@@ -445,7 +573,10 @@ def main() -> int:
         if args.json_out:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(
-                json.dumps({"schema": 1, "mode": "policy-abba", "compare": args.compare, "summaries": summaries}, indent=2)
+                json.dumps(
+                    {"schema": 1, "backend": args.backend, "mode": "policy-abba", "compare": args.compare, "summaries": summaries},
+                    indent=2,
+                )
                 + "\n",
                 encoding="utf-8",
             )
@@ -464,7 +595,11 @@ def main() -> int:
             is_base = r % 4 in (0, 3)
             bin_path = base_bin if is_base else cand_bin
             lane_label = "baseline" if is_base else "candidate"
-            rows = run_bench_cmd([str(bin_path), "--lane", "direct-wire", "--rounds", "1"] + flags)
+            cmd = [str(bin_path), "--rounds", "1"]
+            if not is_gpu:
+                cmd.extend(["--lane", "direct-wire"])
+            cmd.extend(flags)
+            rows = run_bench_cmd(cmd, env=sub_env)
             for row in rows:
                 row["round"] = r
                 row["lane"] = lane_label
@@ -476,7 +611,11 @@ def main() -> int:
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(
-            json.dumps({"schema": 1, "mode": "abba", "regressed": regressed, "summaries": summaries}, indent=2) + "\n",
+            json.dumps(
+                {"schema": 1, "backend": args.backend, "mode": "abba", "regressed": regressed, "summaries": summaries},
+                indent=2,
+            )
+            + "\n",
             encoding="utf-8",
         )
     print_abba_table(summaries, is_policy_abba=False)

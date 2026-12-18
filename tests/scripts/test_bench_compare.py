@@ -111,6 +111,26 @@ class BenchCompare(unittest.TestCase):
       bad_alloc_b[1]["post_warmup_allocs"] = 1
       self.differential(bad_alloc_b, 1)
 
+  def test_differential_gpu_policy_abba(self):
+    rows = [{"scenario": "direct_metal4_gpu", "seed_id": "pass_elision_tbdr", "lane": lane,
+             "qualification": "observer-off-native-metal4-gpu-policy-abba",
+             "allocation_scope": "unmeasured-metal-driver", "gpu_errors": 0,
+             "seed_sha256": "a" * 64, "campaign_id": "pbt-bench-v1", "workload_class": "pass_elision",
+             "seed": "pass_elision_tbdr.bin", "round": i, "sample": 0, "iterations": 1,
+             "elapsed_ns": 1000000, "ns_per_record": value}
+            for i, (lane, value) in enumerate((("conservative", 2000), ("tbdr", 1500),
+                                               ("tbdr", 1500), ("conservative", 2000)))]
+    result = self.differential(rows, 0)
+    self.assertIn("observer-off policy ABBA", result.stdout)
+
+    bad_err = copy.deepcopy(rows)
+    bad_err[1]["gpu_errors"] = 1
+    self.differential(bad_err, 1)
+
+    bad_scope = copy.deepcopy(rows)
+    del bad_scope[1]["allocation_scope"]
+    self.differential(bad_scope, 1)
+
   def test_help(self):
     result = subprocess.run([str(ROOT / "scripts/bench_compare.sh"), "--help"], capture_output=True, text=True)
     self.assertEqual(result.returncode, 0)

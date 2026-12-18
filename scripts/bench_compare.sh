@@ -73,7 +73,13 @@ def differential(lines):
     if (isinstance(row["iterations"], bool) or not isinstance(row["iterations"], int) or
         row["iterations"] <= 0 or numeric(row["elapsed_ns"]) <= 0):
       raise ValueError("invalid timing denominator")
-    if lane != "serial" and numeric(row["post_warmup_allocs"]) != 0:
+    is_gpu = str(row.get("qualification", "")).startswith("observer-off-native-metal4-gpu")
+    if is_gpu:
+      if "gpu_errors" not in row or numeric(row["gpu_errors"]) != 0:
+        raise ValueError("nonzero or missing gpu_errors on GPU row")
+      if row.get("allocation_scope") != "unmeasured-metal-driver":
+        raise ValueError("GPU row missing unmeasured-metal-driver allocation_scope")
+    elif lane != "serial" and numeric(row["post_warmup_allocs"]) != 0:
       raise ValueError("direct lane allocated after warmup")
     value = numeric(row["ns_per_record"])
     if value <= 0:

@@ -6,6 +6,7 @@ import argparse
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import random
 import struct
@@ -212,13 +213,27 @@ def sec_const(kind: int, start_reg: int, reg_count: int, seed_val: int) -> Secti
 
 
 def sec_up_index(seed_val: int) -> SectionSpec:
-    idx = struct.pack("<3H", (seed_val) & 3, (seed_val + 1) & 3, (seed_val + 2) & 3)
+    # Keep all 3 indices strictly within [0, 2] for the 3-vertex UP buffer.
+    rot = seed_val % 3
+    idx = struct.pack("<3H", rot, (rot + 1) % 3, (rot + 2) % 3)
     return SectionSpec(SEC_UP_INDEX_DATA, 1, 6, idx)
 
 
 def sec_up_vertex(seed_val: int) -> SectionSpec:
-    b0 = (seed_val & 0x7F) + 1
-    verts = bytes(((b0 + i * 7) & 0xFF) for i in range(36))
+    # 3 finite NDC float3 triangle vertices (36 bytes = 3 * 12B stride).
+    jitter = float(seed_val & 0xF) * 0.01
+    verts = struct.pack(
+        "<9f",
+        -0.75 + jitter,
+        -0.75,
+        0.5,
+        0.75 - jitter,
+        -0.75,
+        0.5,
+        0.0,
+        0.75 - jitter,
+        0.5,
+    )
     return SectionSpec(SEC_UP_VERTEX_DATA, 1, 36, verts)
 
 
@@ -393,7 +408,7 @@ def base_init_record(cb: ChunkBuilder, *, rt: int = 2, ds: int = 8, indexed: boo
         sec_textures([(0, 11)]),
         sec_streams([(0, 10, 0, 12, 1)]),
         sec_shaders([(0, 16), (1, 18)]),
-        sec_vertex_input(0, 0x102, None),
+        sec_vertex_input(0, 0x002, None),
         sec_render_targets([(0, rt)]),
         sec_depth_stencil(ds),
         sec_viewport(0, 0, 1280, 720),
@@ -528,7 +543,7 @@ def search_state_thrash(rng: random.Random, cases: int, target_draws: int):
         if "shader" in tags:
             sections.append(sec_shaders([(0, 16 if flip == 0 else 20), (1, 18 if flip == 0 else 22)]))
         if "vinput" in tags:
-            sections.append(sec_vertex_input(1, 0x102 + flip * 2, 24 if flip == 0 else 26))
+            sections.append(sec_vertex_input(1, 0x002, 24 if flip == 0 else 26))
         if "ib" in tags:
             sections.append(sec_index_buffer(14 if flip == 0 else 15))
         if "vp" in tags:
@@ -858,6 +873,55 @@ def verify_with_bench(bench_bin: Path, manifest_path: Path) -> None:
         raise RuntimeError(f"raw_alias_512 expected raw_hazard_splits > 0, got {raw_row}")
 
 
+def verify_with_gpu_bench(gpu_bench_bin: Path, manifest_path: Path) -> None:
+    env = os.environ.copy()
+    env["MTL_DEBUG_LAYER"] = "1"
+    env.setdefault("DXMT9_PREWARM", "disabled")
+    out = subprocess.check_output(
+        [
+            str(gpu_bench_bin),
+            "--manifest",
+            str(manifest_path),
+            "--compare",
+            "lowering",
+            "--warmup",
+            "1",
+            "--iters",
+            "1",
+            "--rounds",
+            "4",
+            "--rt-width",
+            "1280",
+            "--rt-height",
+            "720",
+        ],
+        text=True,
+        env=env,
+    )
+    rows = [json.loads(line) for line in out.splitlines() if line.strip()]
+    by_lane: dict[str, dict[str, dict]] = {"conservative": {}, "tbdr": {}}
+    for row in rows:
+        lane = row["lane"]
+        if lane not in by_lane:
+            raise RuntimeError(f"unexpected GPU lane {lane!r}")
+        if row["gpu_errors"] != 0:
+            raise RuntimeError(f"{lane}/{row['seed_id']}: nonzero gpu_errors={row['gpu_errors']}")
+        if not row.get("pixel_parity_checked"):
+            raise RuntimeError(f"{lane}/{row['seed_id']}: missing pixel_parity_checked")
+        by_lane[lane][row["seed_id"]] = row
+
+    for lane in ("conservative", "tbdr"):
+        if len(by_lane[lane]) != len(WORKLOADS):
+            raise RuntimeError(f"GPU {lane}: expected {len(WORKLOADS)} seeds, got {len(by_lane[lane])}")
+
+    elision_tbdr = by_lane["tbdr"]["pass_elision_tbdr"]
+    elision_cons = by_lane["conservative"]["pass_elision_tbdr"]
+    if elision_tbdr["discarded_color_stores"] <= 0 or elision_tbdr["discarded_depth_stores"] <= 0:
+        raise RuntimeError(f"GPU pass_elision_tbdr under tbdr expected discarded stores > 0, got {elision_tbdr}")
+    if elision_cons["discarded_color_stores"] != 0 or elision_cons["discarded_depth_stores"] != 0:
+        raise RuntimeError(f"GPU pass_elision_tbdr under conservative expected 0 discarded stores, got {elision_cons}")
+
+
 def generate_corpus(out_dir: Path, seed: int, cases: int, draws: int) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     campaign_id = "pbt-bench-v1"
@@ -918,6 +982,7 @@ def main() -> int:
     parser.add_argument("--cases", type=int, default=64)
     parser.add_argument("--draws", type=int, default=512)
     parser.add_argument("--verify-bench", type=Path, help="Optional dxmt9-bench binary to verify all generated seeds")
+    parser.add_argument("--verify-gpu-bench", type=Path, help="Optional dxmt9-bench-gpu binary to verify with MTL_DEBUG_LAYER=1")
     args = parser.parse_args()
 
     summary = generate_corpus(args.out, args.seed, args.cases, args.draws)
@@ -925,7 +990,10 @@ def main() -> int:
     if args.verify_bench:
         verify_with_bench(args.verify_bench.resolve(), manifest_path.resolve())
         print(f"Verified {len(WORKLOADS)} PBT benchmark seeds with {args.verify_bench}")
-    else:
+    if args.verify_gpu_bench:
+        verify_with_gpu_bench(args.verify_gpu_bench.resolve(), manifest_path.resolve())
+        print(f"Verified {len(WORKLOADS)} PBT benchmark seeds on Metal 4 GPU with {args.verify_gpu_bench}")
+    if not args.verify_bench and not args.verify_gpu_bench:
         print(f"Generated {len(WORKLOADS)} PBT benchmark seeds in {args.out}")
     for seed_id, info in summary["workloads"].items():
         print(f"  {seed_id}: records={info['record_count']} draws={info['draw_count']} bytes={info['byte_size']} sha256={info['sha256'][:12]}...")

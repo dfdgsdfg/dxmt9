@@ -11,23 +11,33 @@ tags: [specs, benchmarks, spec]
 
 ## 1. Harness Structure
 
-The [native CPU harness](../../benchmarks/README.md) runs frozen V2 inputs
-through validation, state application or portable encoding. Its JSONL samples
-measure CPU work. The GPU workloads and stored baseline layout below describe
-qualification targets tracked in [gap.md](gap.md).
+Two native uninstrumented `-O3 -DNDEBUG` harnesses run frozen canonical V2
+inputs without Wine:
+
+- **Native CPU harness (`dxmt9-bench`)**: executes frozen V2 inputs through
+  validation, state application or portable DirectWire encoding against an
+  observer-off `BenchNullBackendOps` sink (or diagnostic `SerialReferenceOracle`).
+  Supports `--batch N`, `--policy`, `--pass-lowering`, and single-process
+  `--compare lowering|commit-policy` ABBA rounds.
+- **Native Metal 4 GPU harness (`dxmt9-bench-gpu`)**: remaps frozen V2 synthetic
+  handles onto live `D9CDevice` / Metal 4 resources, verifies bit-for-bit RT0
+  pixel parity and `PassLoweringStats` outside timing, and measures `submit_ns`,
+  `encode_ns` and end-to-end GPU completion `elapsed_ns`.
 
 ```mermaid
 graph LR
-    subgraph Harness["dxmt9-bench"]
-        WL["Frozen V2 chunk\n(validation, state or encode)"]
+    subgraph Harness["dxmt9-bench / dxmt9-bench-gpu"]
+        WL["Frozen V2 chunk\n(CPU encode or Metal 4 GPU replay)"]
         TIMER["High-resolution timer\n(mach_absolute_time)"]
         OUT["Raw JSONL samples"]
     end
-    WL --> TIMER --> OUT --> REPORT["scripts/bench_compare.sh --samples"]
+    WL --> TIMER --> OUT --> REPORT["scripts/bench_compare.sh --samples\nscripts/perf/run_pbt_bench.py"]
 ```
 
 Each workload runs for a fixed number of iterations (warm-up + measured),
 discards the warm-up results, and reports statistics over the measured window.
+Stored baselines, ±2% multi-session repeatability qualification and live Wine
+bridge counters remain tracked in [gap.md](gap.md).
 
 ---
 
@@ -90,7 +100,14 @@ Three sub-workloads:
 ## 5. Comparison Script
 
 `scripts/bench_compare.sh --samples` checks paired ABBA rounds in raw JSONL
-and reports median, IQR and percentiles per scenario, seed and lane.
+(`iterations >= 1`) across `serial`/`direct-wire` (diagnostic CPU oracle),
+`conservative`/`tbdr` (lowering ABBA), and `policy-off`/`policy-per-pass`
+(commit-policy ABBA), requiring `post_warmup_allocs == 0` on non-serial CPU rows
+and `gpu_errors == 0` on GPU rows (`allocation_scope = "unmeasured-metal-driver"`).
+It reports median, IQR and percentiles per scenario, seed and lane.
+`scripts/perf/run_pbt_bench.py` wraps both `--backend cpu` and `--backend gpu`
+for `baseline`, two-binary interleaved `abba`, and single-process `policy-abba`
+runs, emitting `bench_compare.sh`-compatible aggregate JSON.
 Its separate two-file mode compares baseline and candidate aggregate JSON
 with matching units and provenance. For [eligible measurements](#comparison-eligibility),
 a throughput decrease or latency increase of more than 5% triggers the
@@ -102,11 +119,13 @@ a throughput decrease or latency increase of more than 5% triggers the
 
 ```
 benchmarks/
-├── dxmt9_bench.cpp               dxmt9-bench runner & BenchNullBackendOps
+├── dxmt9_bench.cpp               dxmt9-bench CPU runner & BenchNullBackendOps
+├── dxmt9_bench_gpu.mm            dxmt9-bench-gpu live Metal 4 GPU V2 replay runner
 ├── direct_wire_reference.hpp     Shared FakeMetalBackendOps & SerialReferenceOracle (exported via dxmt9_benchmarks_inc)
 ├── seed_loader.{hpp,cpp}         Strict frozen V2 seed registry loader
-├── meson.build                   Uninstrumented -O3/-DNDEBUG target & dxmt9_benchmarks_inc
+├── meson.build                   Uninstrumented -O3/-DNDEBUG targets & dxmt9_benchmarks_inc
 ├── seeds/                        Frozen V2 stress corpus + MANIFEST.toml
+│   └── pbt/                      8 deterministic 512-draw property-fuzz V2 workloads
 ├── baselines/
 │   ├── dxmt9.json                dxmt9 stored baseline (committed)
 │   ├── wined3d.json              wined3d reference (committed)
@@ -114,7 +133,10 @@ benchmarks/
 └── results/                      Run output (gitignored)
     └── .gitkeep
 scripts/
-└── bench_compare.sh              Regression comparison + report wrapper
+├── bench_compare.sh              Regression comparison + report wrapper
+└── perf/
+    ├── generate_pbt_bench_corpus.py  Deterministic PBT V2 corpus generator + verifiers
+    └── run_pbt_bench.py              CPU/GPU baseline, binary-ABBA and policy-ABBA runner
 ```
 
 ## 7. PE economy
@@ -305,11 +327,25 @@ is qualified by getters, not subsequent visual consumption.
 ## 8. Property-Driven Adversarial and Differential Benchmarking (`R-BENCH-8.x`)
 
 The default [benchmark registry](../../benchmarks/seeds/MANIFEST.toml) holds
-synthetic workloads. The [discovery registry](../../tests/ephyra/MANIFEST.toml)
-separately owns campaign findings. The following flow applies when a valid
-case from [cost search](../verification/spec.md#cost-guided-search) graduates
-under `R-BENCH-8.2`. It describes the qualification contract, including
-provider comparisons tracked in [gap.md](gap.md).
+synthetic 96-draw workloads, while [the PBT registry](../../benchmarks/seeds/pbt/MANIFEST.toml)
+holds 8 deterministic 512-draw property-fuzz workloads (`steady_512`,
+`const_churn_512`, `state_thrash_512`, `raw_alias_512`, `pass_elision_tbdr`,
+`clear_mix_512`, `up_mixed_512`, `stream_indexed_512`) generated by
+`scripts/perf/generate_pbt_bench_corpus.py`. The [discovery registry](../../tests/ephyra/MANIFEST.toml)
+separately owns Ephyra campaign findings. The following flow applies across
+native CPU (`dxmt9-bench`) and live Metal 4 GPU (`dxmt9-bench-gpu`) runs,
+including `R-BENCH-8.2` graduations and `R-BENCH-8.3` policy ABBA comparisons
+tracked in [gap.md](gap.md).
+
+In `dxmt9-bench-gpu`, synthetic V2 object IDs are remapped onto live `D9CDevice`
+resources while preserving RT-to-texture owner aliasing (for RAW hazard splits),
+D24S8 depth-stencil attachments (for TBDR store elision), valid FVF/vertex-decl
+streams and `vs_3_0`/`ps_3_0` shaders. Under `--compare lowering`, an untimed
+precheck verifies `PassLoweringStats` and bit-for-bit RT0 pixel parity between
+`Conservative` and `TBDR` before running clean observer-OFF GPU timing
+(`submit_ns`, `encode_ns`, and completion `elapsed_ns`). Because `dxmt9-bench-gpu`
+links Metal/Objective-C++ driver stacks, it never fabricates `post_warmup_allocs`
+and reports `allocation_scope = "unmeasured-metal-driver"` alongside `gpu_errors`.
 
 ```mermaid
 flowchart LR

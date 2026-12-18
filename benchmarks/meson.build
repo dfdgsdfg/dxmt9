@@ -17,4 +17,22 @@ else
     override_options: ['buildtype=release', 'optimization=3', 'debug=false',
                       'b_ndebug=true', 'b_sanitize=none', 'b_coverage=false', 'b_lto=false'],
     build_by_default: false)
+
+  if host_machine.system() == 'darwin'
+    executable('dxmt9-bench-gpu',
+      ['dxmt9_bench_gpu.mm', 'seed_loader.cpp'],
+      include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
+      dependencies: [
+        dxmt9_dep,
+        dxmt9_frontend_dep,
+        dxmt9_winemetal_dep,
+        dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+      ],
+      link_args: dxmt9_native_link_args,
+      cpp_args: ['-O3', '-DNDEBUG', '-DDXMT9_BENCH_SOURCE_ROOT="' + meson.project_source_root() + '"'],
+      objcpp_args: ['-O3', '-DNDEBUG', '-DDXMT9_BENCH_SOURCE_ROOT="' + meson.project_source_root() + '"'],
+      override_options: ['buildtype=release', 'optimization=3', 'debug=false',
+                        'b_ndebug=true', 'b_sanitize=none', 'b_coverage=false', 'b_lto=false'],
+      build_by_default: false)
+  endif
 endif
