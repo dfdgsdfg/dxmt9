@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <string>
 
@@ -241,7 +242,14 @@ struct ProgrammableVertexDclSemantics {
   std::array<std::uint8_t, 16> usage{};
   std::array<std::uint8_t, 16> usageIndex{};
 
-  bool operator==(const ProgrammableVertexDclSemantics&) const = default;
+  bool operator==(const ProgrammableVertexDclSemantics& rhs) const noexcept {
+    if (dclMask != rhs.dclMask || readMask != rhs.readMask || valid != rhs.valid ||
+        indexedInputRead != rhs.indexedInputRead) {
+      return false;
+    }
+    return std::memcmp(usage.data(), rhs.usage.data(), sizeof(usage)) == 0 &&
+           std::memcmp(usageIndex.data(), rhs.usageIndex.data(), sizeof(usageIndex)) == 0;
+  }
 };
 
 inline bool buildProgrammableVertexDescriptorSpecInto(const core::VertexDeclSnapshot& decl,

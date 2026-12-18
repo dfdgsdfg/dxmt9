@@ -32,7 +32,7 @@ lean_lib Dxmt9ShaderPolicy where
 
 @[default_target]
 lean_lib Dxmt9Reduction where
-  roots := #[`Dxmt9Reduction.TraceReduction, `Dxmt9Reduction.PassReduction, `Dxmt9Reduction.Shrinker]
+  roots := #[`Dxmt9Reduction.TraceReduction, `Dxmt9Reduction.PassReduction, `Dxmt9Reduction.Shrinker, `Dxmt9Reduction.FiniteBounds]
 
 @[default_target]
 lean_lib Dxmt9Formal where

@@ -6,3 +6,4 @@ import Dxmt9ShaderPolicy.ShaderPolicy
 import Dxmt9Reduction.TraceReduction
 import Dxmt9Reduction.PassReduction
 import Dxmt9Reduction.Shrinker
+import Dxmt9Reduction.FiniteBounds

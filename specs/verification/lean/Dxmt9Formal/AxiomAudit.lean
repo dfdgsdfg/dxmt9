@@ -68,3 +68,9 @@ import Dxmt9Formal
 #print axioms Dxmt9Reduction.Shrinker.shrinkToFixpoint_preserves_witness
 #print axioms Dxmt9Reduction.Shrinker.shrinkToFixpoint_one_minimal
 #print axioms Dxmt9Reduction.Shrinker.shrinkToFixpoint_pair_minimal
+#print axioms Dxmt9Reduction.FiniteBounds.ring_active_window_slot_injective
+#print axioms Dxmt9Reduction.FiniteBounds.waterline_ring256_window_no_alias
+#print axioms Dxmt9Reduction.FiniteBounds.fastNoStencilDss_bijective_on_canonical
+#print axioms Dxmt9Reduction.FiniteBounds.packSamplerTuple_injective
+#print axioms Dxmt9Reduction.FiniteBounds.packPsoBlendWord_injective
+#print axioms Dxmt9Reduction.FiniteBounds.renderBits_lut_eq_switch

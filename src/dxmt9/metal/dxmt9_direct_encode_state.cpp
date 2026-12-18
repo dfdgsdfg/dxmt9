@@ -40,7 +40,7 @@ constexpr std::array<unsigned, 6> capacities{256, 16, 16, 224, 16, 16};
 constexpr std::array<DirectDirtyMask, 6> constBits{
     DirectDirtyMask::VsConstF, DirectDirtyMask::VsConstI, DirectDirtyMask::VsConstB,
     DirectDirtyMask::PsConstF, DirectDirtyMask::PsConstI, DirectDirtyMask::PsConstB};
-DirectDirtyMask renderBits(unsigned state) {
+constexpr DirectDirtyMask renderBitsSwitch(unsigned state) noexcept {
   using D = DirectDirtyMask;
   switch (state) {
     case 7:
@@ -100,8 +100,13 @@ DirectDirtyMask renderBits(unsigned state) {
   }
 }
 
-consteval std::array<std::uint64_t, 4> makeDrawPredicateRsMask() noexcept {
-  std::array<std::uint64_t, 4> mask{};
+inline constexpr std::uint32_t kRenderStateDrawPredBit = 1u << 31u;
+
+consteval std::array<std::uint32_t, 256> makeRenderStateDirtyTable() noexcept {
+  std::array<std::uint32_t, 256> tbl{};
+  for (unsigned s = 0u; s < 256u; ++s) {
+    tbl[s] = static_cast<std::uint32_t>(renderBitsSwitch(s));
+  }
   constexpr std::uint32_t kSlots[] = {
       dxmt9::core::RS_COLOR_WRITE_ENABLE,  dxmt9::core::RS_COLOR_WRITE_ENABLE1,
       dxmt9::core::RS_COLOR_WRITE_ENABLE2, dxmt9::core::RS_COLOR_WRITE_ENABLE3,
@@ -112,11 +117,15 @@ consteval std::array<std::uint64_t, 4> makeDrawPredicateRsMask() noexcept {
       dxmt9::core::RS_STENCIL_CCW_PASS,
   };
   for (std::uint32_t s : kSlots) {
-    mask[s >> 6u] |= (1ull << (s & 63u));
+    tbl[s] |= kRenderStateDrawPredBit;
   }
-  return mask;
+  return tbl;
 }
-inline constexpr std::array<std::uint64_t, 4> kDrawPredicateRsMask = makeDrawPredicateRsMask();
+
+// Proven pointwise identical to `renderBitsSwitch + kDrawPredicateRsMask`
+// across all `Fin 256` states (`Dxmt9Reduction.FiniteBounds.renderBits_lut_eq_switch`).
+inline constexpr std::array<std::uint32_t, 256> kRenderStateDirtyTable =
+    makeRenderStateDirtyTable();
 }  // namespace
 
 void DirectConstBankRange::include(std::uint32_t start, std::uint32_t count) noexcept {
@@ -786,8 +795,9 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           if (apply) {
             if (renderStates[v.state] == v.value) continue;
             renderStates[v.state] = v.value;
-            dirty = dirty | renderBits(v.state);
-            if ((kDrawPredicateRsMask[v.state >> 6u] & (1ull << (v.state & 63u))) != 0ull) {
+            const std::uint32_t lutEntry = kRenderStateDirtyTable[v.state];
+            dirty = dirty | static_cast<D>(lutEntry & ~kRenderStateDrawPredBit);
+            if ((lutEntry & kRenderStateDrawPredBit) != 0u) {
               drawPredicatesDirty = true;
             }
           }

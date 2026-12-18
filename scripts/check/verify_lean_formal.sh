@@ -40,6 +40,7 @@ required_files=(
   "Dxmt9Reduction/TraceReduction.lean"
   "Dxmt9Reduction/PassReduction.lean"
   "Dxmt9Reduction/Shrinker.lean"
+  "Dxmt9Reduction/FiniteBounds.lean"
   "Dxmt9Formal.lean"
   "Dxmt9Formal/AxiomAudit.lean"
   "Dxmt9Formal/OracleMain.lean"
@@ -63,6 +64,7 @@ proof_modules=(
   "Dxmt9Reduction/TraceReduction.lean"
   "Dxmt9Reduction/PassReduction.lean"
   "Dxmt9Reduction/Shrinker.lean"
+  "Dxmt9Reduction/FiniteBounds.lean"
 )
 for rel in "${proof_modules[@]}"; do
   mod_path="$lean_dir/$rel"
@@ -122,7 +124,7 @@ def audit(label: str, text: str, min_theorems: int) -> int:
 
 
 n_state = audit("Dxmt9State", sys.argv[1], 17)
-n_formal = audit("Dxmt9Formal", sys.argv[2], 53)
+n_formal = audit("Dxmt9Formal", sys.argv[2], 59)
 print(
     f"verify_lean_formal: {n_state + n_formal} theorems audited "
     f"({n_state} Tier 1a + {n_formal} Tier 1b-3 & safe reductions; core-only axioms, zero sorryAx)"
