@@ -1,4 +1,6 @@
 #include "direct_wire_reference.hpp"
+
+#include <source_location>
 #include "metal/dxmt9_direct_wire_query_adapter.hpp"
 #include "metal/dxmt9_pass_store_elision.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
@@ -30,10 +32,10 @@ using namespace dxmt9::direct_wire;
 using namespace dxmt9::direct_wire::test;
 namespace {
 unsigned checks = 0;
-void require(bool value) {
+void require(bool value, std::source_location loc = std::source_location::current()) {
   ++checks;
   if (!value) {
-    std::fprintf(stderr, "check %u failed\n", checks);
+    std::fprintf(stderr, "check %u failed at %s:%u\n", checks, loc.file_name(), loc.line());
     std::abort();
   }
 }
@@ -577,9 +579,10 @@ void renderPassDiagnostics() {
       FakeMetalBackendOps::closeRenderPassWithDiscard(ds, color, reason);
     }
   };
-  // A prefix query or a ring descriptor anywhere in the island would make
-  // scratch replay decline. The complete island must stay on the original
-  // serial path, even when the remaining two passes form a viable pair.
+  // A prefix query anywhere in the island still forces scratch replay to decline
+  // onto the serial path. A UMA constant bank descriptor declines when no UMA
+  // ring is bound (`!hasUmaConstRing`), but enters scratch replay safely with
+  // read-only ring access when the ring is bound.
   for (unsigned bits = 1u; bits < 16u; ++bits) {
     const bool query = (bits & 1u) != 0u;
     const bool bank = (bits & 14u) != 0u;
@@ -598,6 +601,15 @@ void renderPassDiagnostics() {
                            section(2, D9CCommandChunkWireTextureBinding{0, 1, 4, 0})}));
     if (bits & 8u) candidate.add(1, draw({uma}));
     candidate.seal();
+    // Negative control: subpassReplayBlocker declines UMA islands when no ring is bound.
+    if (!query && bank) {
+      ChunkPassDag::DagEvent ev{};
+      ev.hasUmaConstBank = true;
+      require(subpassReplayBlocker(std::span<const ChunkPassDag::DagEvent>(&ev, 1u), false) ==
+              Reason::PreflightUmaConstIslands);
+      require(subpassReplayBlocker(std::span<const ChunkPassDag::DagEvent>(&ev, 1u), true) ==
+              Reason::None);
+    }
     // The reference uses zero constants. Supply the same bytes in the ring
     // and independently check that the real descriptor was applied.
     SerialReferenceOracle reference;
@@ -612,25 +624,47 @@ void renderPassDiagnostics() {
       spy.reasons.reserve(4u);
       DirectEncodeChunkOptions options{};
       options.countersEnabled = observe;
-      const auto before = allocations;
-      countAllocations = true;
-      const auto result = encoder.encodeWireChunk(candidate.chunk, spy, options);
-      countAllocations = false;
-      require(result.succeeded && spy.semantic.observations == reference.semantic.observations);
-      require(allocations == before && spy.bindingsMatch && spy.tails == 1u);
-      require(result.openedPasses == 3u && spy.reasons.size() == 3u);
-      require(encoder.state().umaVsBanks[0].live == bank);
-      if (bank) require(encoder.state().umaVsBanks[0].cursor == 256u);
-      require(spy.count(Reason::IslandsAnalyzed) == observe);
-      require(spy.count(Reason::DryRunFailedIslands) == observe);
-      require(spy.count(Reason::PreflightQueryIslands) == (observe && query));
-      require(spy.count(Reason::PreflightUmaConstIslands) == (observe && !query));
-      require(spy.count(Reason::DryRunRecords) == 0u);
-      require(spy.count(Reason::AttemptedPairs) == 0u);
+      if (query) {
+        const auto before = allocations;
+        countAllocations = true;
+        const auto result = encoder.encodeWireChunk(candidate.chunk, spy, options);
+        countAllocations = false;
+        require(result.succeeded && spy.semantic.observations == reference.semantic.observations);
+        require(allocations == before && spy.bindingsMatch && spy.tails == 1u);
+        require(result.openedPasses == 3u && spy.reasons.size() == 3u);
+        require(encoder.state().umaVsBanks[0].live == bank);
+        if (bank) require(encoder.state().umaVsBanks[0].cursor == 256u);
+        require(spy.count(Reason::IslandsAnalyzed) == observe);
+        require(spy.count(Reason::DryRunFailedIslands) == observe);
+        require(spy.count(Reason::PreflightQueryIslands) == observe);
+        require(spy.count(Reason::PreflightUmaConstIslands) == 0u);
+        require(spy.count(Reason::DryRunRecords) == 0u);
+        require(spy.count(Reason::AttemptedPairs) == 0u);
+      } else {
+        // Warm once to allocate scratch/entry pools, then verify 0 post-warmup
+        // allocations on UMA-const island replay.
+        const auto warm = encoder.encodeWireChunk(candidate.chunk, spy, options);
+        require(warm.succeeded && spy.semantic.observations == reference.semantic.observations);
+        require(spy.bindingsMatch && spy.tails == 1u);
+        require(warm.openedPasses == 3u && spy.reasons.size() == 3u);
+        require(spy.count(Reason::IslandsAnalyzed) == observe);
+        require(spy.count(Reason::DryRunFailedIslands) == 0u);
+        require(spy.count(Reason::PreflightUmaConstIslands) == 0u);
+        require(spy.count(Reason::AttemptedPairs) == (observe ? 2u : 0u));
+        require(encoder.state().umaConstRingHighWater >= 256u);
+        Spy spy2;
+        spy2.semantic.observations.reserve(8u);
+        spy2.reasons.reserve(4u);
+        const auto before = allocations;
+        countAllocations = true;
+        const auto res2 = encoder.encodeWireChunk(candidate.chunk, spy2, options);
+        countAllocations = false;
+        require(res2.succeeded && allocations == before && spy2.bindingsMatch);
+      }
     }
   }
   // Cursor zero is valid. A later inline write must materialize the bank
-  // exactly once and preserve every other register on the serial path.
+  // exactly once and preserve every other register through island replay.
   for (bool observe : {false, true}) {
     using Register = std::array<float, 4>;
     std::array<Register, d3d9::kUmaVsSubBankRegs> original{};
@@ -661,8 +695,8 @@ void renderPassDiagnostics() {
     options.countersEnabled = observe;
     const auto result = encoder.encodeWireChunk(b.chunk, spy, options);
     require(result.succeeded && result.encodedDraws == 2u && spy.bindingsMatch);
-    require(spy.count(Reason::PreflightUmaConstIslands) == observe);
-    require(spy.count(Reason::AttemptedPairs) == 0u);
+    require(spy.count(Reason::PreflightUmaConstIslands) == 0u);
+    require(spy.count(Reason::AttemptedPairs) == observe);
     require(!encoder.state().umaVsBanks[0].live);
     require(std::equal(expected.begin(), expected.end(), spy.bound.vsConstF.begin()));
     require(std::memcmp(ring.data(), original.data(), sizeof(original)) == 0);

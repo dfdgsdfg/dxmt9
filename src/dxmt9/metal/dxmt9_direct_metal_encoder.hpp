@@ -166,18 +166,29 @@ inline SubpassFusionDiagReason subpassPairGate(const ChunkPassDag::DagEvent& a,
   return upload ? Reason::PairBlockedUpload : Reason::PairReady;
 }
 
-// Scratch replay has no query interpreter or UMA ring binding. Either fact
-// proves that replay of the *original island* must decline. Splitting the
-// island here could enable a previously unreachable reorder in its suffix.
-inline SubpassFusionDiagReason subpassReplayBlocker(
-    std::span<const ChunkPassDag::DagEvent> island) noexcept {
+// Returns true if any pass event in the island references the shared UMA constant
+// ring. UMA islands preserve in-order pass execution (no shadow-pass hoisting) so
+// mid-chunk CB retirement watermarks stay strictly monotonic across splits.
+inline bool islandHasUmaConstBank(std::span<const ChunkPassDag::DagEvent> island) noexcept {
+  for (const auto& pass : island) {
+    if (pass.hasUmaConstBank) return true;
+  }
+  return false;
+}
+
+// Scratch replay has no query interpreter. UMA constant bank descriptors are
+// safe to replay read-only when a valid UMA constant ring is bound on state_
+// (with hoisting disabled for cursor monotonicity); without a ring binding,
+// UMA islands decline cleanly onto the serial path.
+inline SubpassFusionDiagReason subpassReplayBlocker(std::span<const ChunkPassDag::DagEvent> island,
+                                                    bool hasUmaConstRing = false) noexcept {
   using Reason = SubpassFusionDiagReason;
   bool hasUma = false;
   for (const auto& pass : island) {
     if (pass.hasPrefixQuery) return Reason::PreflightQueryIslands;
     hasUma |= pass.hasUmaConstBank;
   }
-  return hasUma ? Reason::PreflightUmaConstIslands : Reason::None;
+  return (hasUma && !hasUmaConstRing) ? Reason::PreflightUmaConstIslands : Reason::None;
 }
 
 struct SubpassDrawFusionCheck {

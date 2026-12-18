@@ -1852,6 +1852,101 @@ SceneOutput runScene23FusedSubpassMultiDrawNonDirtyTex(PassLoweringMode mode) {
   return {f.readback(f.backbuffer), f.stats()};
 }
 
+// Scene 24: UMA constant-ring Subpass Fusion GPU oracle (positive 1:1 fusion
+// + negative fail-closed when live UMA PS constant holds a misaligned UV bias
+// while shadow psConstF[0] is 0).
+std::vector<std::uint32_t> makePs3DynamicUmaOffsetAndAdd() {
+  return {
+      0xFFFF0300u,
+      d3dInst(31u /* DCL */, 2u),
+      0x80000005u,  // TEXCOORD0
+      d3dDst(1u /* INPUT */, 0u),
+      d3dInst(31u /* DCL */, 2u),
+      0x90000000u,  // 2D sampler 0
+      d3dDst(10u /* SAMPLER */, 0u),
+      d3dInst(2u /* ADD */, 3u),
+      d3dDst(0u /* TEMP */, 1u),
+      d3dSrc(1u /* INPUT */, 0u),
+      d3dSrc(2u /* CONST */, 0u),
+      d3dInst(66u /* TEX */, 3u),
+      d3dDst(0u /* TEMP */, 0u),
+      d3dSrc(0u /* TEMP */, 1u),
+      d3dSrc(10u /* SAMPLER */, 0u),
+      d3dInst(2u /* ADD */, 3u),
+      d3dDst(0u /* TEMP */, 0u),
+      d3dSrc(0u /* TEMP */, 0u),
+      d3dSrc(2u /* CONST */, 1u),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(8u /* COLOROUT */, 0u),
+      d3dSrc(0u /* TEMP */, 0u),
+      0x0000FFFFu,
+  };
+}
+
+SceneOutput runScene24UmaConstSubpassFusion(PassLoweringMode mode, bool misalignedUmaBias) {
+  ModeFixture f(mode);
+  check(f.device->sharedConstRing && f.device->sharedConstRing->data &&
+            f.device->sharedConstRing->capacity >= 8192u,
+        "scene24 requires active UMA constant ring");
+  // Populate UMA flat PS bank at cursor 0 with c0 = UV bias, c1 = color add.
+  std::memset(f.device->sharedConstRing->data, 0, 4096u);
+  const std::array<float, 4> umaC0 = misalignedUmaBias
+                                         ? std::array<float, 4>{0.25f, 0.0f, 0.0f, 0.0f}
+                                         : std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f};
+  const std::array<float, 4> umaC1{0.125f, 0.25f, 0.0625f, 0.0f};
+  std::memcpy(f.device->sharedConstRing->data, umaC0.data(), sizeof(umaC0));
+  std::memcpy(f.device->sharedConstRing->data + 16u, umaC1.data(), sizeof(umaC1));
+  if (f.device->sharedConstRing->header) {
+    __atomic_store_n(&f.device->sharedConstRing->header->producerCursor, 4096ull, __ATOMIC_RELEASE);
+  }
+
+  const auto inter = f.createRtTexture();
+  D9CShader* psUma = f.createPixelShader(makePs3DynamicUmaOffsetAndAdd());
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  // Seed shadow psConstF[0] with the OPPOSITE alignment of the UMA bank so a
+  // stale-shadow read during inspectSubpassDrawFusion would immediately flip
+  // fusion eligibility!
+  emitSetPsConstF(w, 0u,
+                  misalignedUmaBias ? std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f}
+                                    : std::array<float, 4>{0.25f, 0.25f, 0.0f, 0.0f});
+
+  // Pass 0 (Producer): clear inter RT and draw left half.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff204060u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xff804020u);
+
+  // Pass 1 (Consumer): binds flat PS UMA const bank + fullscreen 1:1 quad.
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, psUma, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  {
+    D9CCommandChunkWireDrawHeader h{};
+    h.primitiveType = 4;
+    h.primitiveCount = 2;
+    h.stride = sizeof(VertexUv);
+    const auto verts = fullscreen1To1QuadVertices(0.5f, 0xffffffffu, 0.0f);
+    Section up = arraySection(D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, verts);
+    up.elementSize = 1;
+    up.count = static_cast<unsigned>(up.bytes.size());
+    const std::array<D9CCommandChunkWireUmaConstBank, 1> umaBanks{{{0ull, 1u, 0xffffu, 224u, 0u}}};
+    Section umaSec = arraySection(D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaBanks);
+    w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, makeStatePayload(h, {up, umaSec}));
+  }
+
+  // Trailing clear proves inter RT is dead after Pass 1.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
 int main() {
   setenv("DXMT9_METAL_OCCLUSION", "1", 1);
   verifyResolver();
@@ -2145,6 +2240,26 @@ int main() {
           "scene23 second additive draw in consumer subpass produced distinct right-half pixels");
   }
 
-  std::printf("PASS: pass_lowering_differential_oracle_spec (23 Metal 4 GPU scenes + resolver)\n");
+  {
+    const auto consPos = runScene24UmaConstSubpassFusion(PassLoweringMode::Conservative, false);
+    const auto tbdrPos = runScene24UmaConstSubpassFusion(PassLoweringMode::Tbdr, false);
+    checkExactParity("scene24a-uma-const-subpass-fusion-positive", consPos, tbdrPos);
+    check(tbdrPos.stats.fusedSubpasses == 1u,
+          "TBDR fused 1:1 consumer subpass with live UMA flat PS constant bank");
+    check(tbdrPos.stats.elidedSubpassStores == 1u,
+          "TBDR elided intermediate RT store on UMA-const fused subpass");
+    check(tbdrPos.stats.subpassBlockedUmaConstIslands == 0u,
+          "TBDR did not block UMA-const island when UMA ring is bound");
+    check(tbdrPos.stats.openedPasses < consPos.stats.openedPasses,
+          "TBDR opened strictly fewer passes on UMA-const subpass fusion");
+
+    const auto consNeg = runScene24UmaConstSubpassFusion(PassLoweringMode::Conservative, true);
+    const auto tbdrNeg = runScene24UmaConstSubpassFusion(PassLoweringMode::Tbdr, true);
+    checkExactParity("scene24b-uma-const-subpass-fusion-fail-closed-misaligned", consNeg, tbdrNeg);
+    check(tbdrNeg.stats.fusedSubpasses == 0u,
+          "TBDR failed closed when live UMA PS constant holds misaligned UV bias");
+  }
+
+  std::printf("PASS: pass_lowering_differential_oracle_spec (24 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

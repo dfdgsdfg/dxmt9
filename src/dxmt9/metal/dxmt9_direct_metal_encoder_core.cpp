@@ -1,6 +1,7 @@
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_pass_store_elision.hpp"
 #include "dxmt9_tbdr_subpass_fusion.hpp"
+#include "d3d9_uma_const_ring.hpp"
 
 #include <bit>
 #include <cstdlib>
@@ -731,9 +732,13 @@ struct DirectMetalEncoder::ChunkSession {
       if (islandLen < 2u) continue;
 
       const auto islandEvents = allEvents.subspan(islandBegin, islandLen);
+      const bool islandHasUma = islandHasUmaConstBank(islandEvents);
       auto activeOrder = planShadowPassHoist(islandEvents);
-      const bool useHoist =
-          activeOrder.hoistedPassCount > 0u && verifyPassReorderSafety(islandEvents, activeOrder);
+      // Never reorder passes across an island that references the UMA constant
+      // ring: strict in-order execution keeps mid-chunk CB retirement watermarks
+      // monotonic (proven in Dxmt9Pass.inOrder_split_preserves_cursor_order).
+      const bool useHoist = !islandHasUma && activeOrder.hoistedPassCount > 0u &&
+                            verifyPassReorderSafety(islandEvents, activeOrder);
       if (activeOrder.hoistedPassCount > 0u && !useHoist) {
         for (std::uint32_t k = 0u; k < islandLen; ++k) {
           activeOrder.order[k] = static_cast<std::uint16_t>(k);
@@ -771,8 +776,11 @@ struct DirectMetalEncoder::ChunkSession {
       }
 
       // Keep the same serial fallback, including recCursor and any carried
-      // pass. Never copy live ring ownership to speculative state.
-      if (const auto reason = subpassReplayBlocker(islandEvents);
+      // pass. Scratch replay may read the live UMA constant ring read-only when
+      // bound, but never mutates ring ownership or release cursors.
+      const bool hasUmaConstRing = state_.umaConstRingCpuData != nullptr &&
+                                   d3d9::umaConstRingCapacityValid(state_.umaConstRingCapacity);
+      if (const auto reason = subpassReplayBlocker(islandEvents, hasUmaConstRing);
           reason != SubpassFusionDiagReason::None) {
         if (reason == SubpassFusionDiagReason::PreflightUmaConstIslands) {
           ++result.subpassBlockedUmaConstIslands;
@@ -789,6 +797,8 @@ struct DirectMetalEncoder::ChunkSession {
       }
       auto& scratch = *dryRunScratchState_;
       scratch.bindToCurrentThread();
+      scratch.setUmaConstRing(state_.umaConstRingCpuData, state_.umaConstRingCapacity);
+      scratch.umaConstRingHighWater = state_.umaConstRingHighWater;
       scratch.copyLogicalStateFrom(state_);
       if (passEntryStatePool_.size() < islandLen) {
         passEntryStatePool_.reserve(islandLen);
@@ -884,6 +894,7 @@ struct DirectMetalEncoder::ChunkSession {
         inspectScratchState_->bindToCurrentThread();
       }
       DirectEncodeState& inspectState = *inspectScratchState_;
+      inspectState.setUmaConstRing(state_.umaConstRingCpuData, state_.umaConstRingCapacity);
 
       std::uint32_t pos = 0u;
       while (pos < islandLen) {
@@ -1069,6 +1080,13 @@ struct DirectMetalEncoder::ChunkSession {
                       break;
                     }
                     if (rKind == DirectWireOpcodeClass::Draw) {
+                      // Materialize any live UMA constant banks into shadow
+                      // vsConstF/psConstF so 1:1 coordinate proofs and
+                      // fullscreen-overwrite checks read live constant values.
+                      if (islandHasUma) {
+                        (void)inspectState.materializeAllUmaBanksToShadow(0u);
+                        (void)inspectState.materializeAllUmaBanksToShadow(1u);
+                      }
                       std::span<const std::byte> upV, upI;
                       if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
                           rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
@@ -1242,6 +1260,13 @@ struct DirectMetalEncoder::ChunkSession {
                             pay, std::span<const DirectWireHandleRef>(chunk.handles)))
                       break;
                     if (rKind == DirectWireOpcodeClass::Draw) {
+                      // Materialize any live UMA constant banks into shadow
+                      // vsConstF/psConstF so 1:1 coordinate proofs and
+                      // fullscreen-overwrite checks read live constant values.
+                      if (islandHasUma) {
+                        (void)inspectState.materializeAllUmaBanksToShadow(0u);
+                        (void)inspectState.materializeAllUmaBanksToShadow(1u);
+                      }
                       std::span<const std::byte> upV, upI;
                       if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
                           rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
@@ -1466,6 +1491,9 @@ struct DirectMetalEncoder::ChunkSession {
         if (!split(true, true)) return false;
       }
       state_.copyLogicalStateFrom(scratch);
+      if (scratch.umaConstRingHighWater > state_.umaConstRingHighWater) {
+        state_.umaConstRingHighWater = scratch.umaConstRingHighWater;
+      }
       state_.pendingClear.reset();
       if (useHoist) {
         result.hoistedShadowPasses += activeOrder.hoistedPassCount;

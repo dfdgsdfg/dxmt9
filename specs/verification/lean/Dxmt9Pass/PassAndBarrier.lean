@@ -203,4 +203,75 @@ theorem dontCare_store_refines_before_clear (mem : Nat) (p1 : AbstractPass) (cv 
     evalPass m1a p2 = evalPass m1b p2 := by
   simp [evalPass, hClear, hStore]
 
+/-! ### UMA Constant Ring Subpass Replay Gate & Monotonic Cursor Safety (R-VERIF-12.4) -/
+
+inductive SubpassReplayGate where
+  | allow
+  | blockedQuery
+  | blockedUmaNoRing
+  deriving Repr, DecidableEq, BEq
+
+/-- Exact mirror of `subpassReplayBlocker(island, hasUmaConstRing)` in
+`src/dxmt9/metal/dxmt9_direct_metal_encoder.hpp`. -/
+def evalSubpassReplayGate (hasQuery hasUma hasUmaRing : Bool) : SubpassReplayGate :=
+  if hasQuery then .blockedQuery
+  else if hasUma && !hasUmaRing then .blockedUmaNoRing
+  else .allow
+
+/-- Exact mirror of `!islandHasUma` pass-hoist guard on UMA-const islands. -/
+def allowIslandHoist (hasUma : Bool) : Bool := !hasUma
+
+theorem subpassReplayGate_query_always_blocks (hasUma hasUmaRing : Bool) :
+    evalSubpassReplayGate true hasUma hasUmaRing = .blockedQuery := by
+  rfl
+
+theorem subpassReplayGate_uma_without_ring_blocks :
+    evalSubpassReplayGate false true false = .blockedUmaNoRing := by
+  rfl
+
+theorem subpassReplayGate_uma_with_ring_allows_no_hoist :
+    evalSubpassReplayGate false true true = .allow ∧ allowIslandHoist true = false := by
+  exact ⟨rfl, rfl⟩
+
+/-- Non-decreasing list of UMA ring cursors across passes in original chunk order. -/
+def nonDecreasing : List Nat → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: rest => a ≤ b ∧ nonDecreasing (b :: rest)
+
+theorem nonDecreasing_head_le_all {a : Nat} {xs : List Nat}
+    (h : nonDecreasing (a :: xs)) : ∀ x ∈ xs, a ≤ x := by
+  induction xs generalizing a with
+  | nil => intro x hx; cases hx
+  | cons b rest ih =>
+    rcases h with ⟨hab, hrest⟩
+    intro x hx
+    cases hx with
+    | head => exact hab
+    | tail _ hmem => exact Nat.le_trans hab (ih hrest x hmem)
+
+/-- Under in-order execution (`allowIslandHoist true = false`), for ANY mid-chunk CB split
+`xs = prefix ++ suffix` of a non-decreasing UMA cursor list, every cursor in `prefix` is
+`≤` every cursor in `suffix`. Hence retiring `prefix`'s high-water cursor on CB #1
+completion can NEVER overtake or release any UMA slice still read by CB #2 (`suffix`). -/
+theorem inOrder_split_preserves_cursor_order (pref suff : List Nat)
+    (hMono : nonDecreasing (pref ++ suff)) :
+    ∀ p ∈ pref, ∀ s ∈ suff, p ≤ s := by
+  induction pref with
+  | nil => intro p hp; cases hp
+  | cons a rest ih =>
+    intro p hp s hs
+    cases hp with
+    | head =>
+      have hall := nonDecreasing_head_le_all hMono
+      exact hall s (List.mem_append_right rest hs)
+    | tail _ hmem =>
+      have htail : nonDecreasing (rest ++ suff) := by
+        cases hEq : rest ++ suff with
+        | nil => trivial
+        | cons b tl =>
+          rw [List.cons_append, hEq] at hMono
+          exact hMono.2
+      exact ih htail p hmem s hs
+
 end Dxmt9Pass
