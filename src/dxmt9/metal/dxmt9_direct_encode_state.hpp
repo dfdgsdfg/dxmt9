@@ -140,6 +140,14 @@ struct DirectEncodeState {
   std::uint64_t vsConstVersion = 1, psConstVersion = 1, renderPassGeneration = 0;
   std::uint64_t resetGeneration = 0;
   std::uint64_t vsBufferConstVersion = 1, psBufferConstVersion = 1;
+  // Monotonic block tokens (0 == canonical reset defaults) let planning/replay snapshots
+  // skip redundant copies of untouched cold FFP/constant tables in copyLogicalStateFrom().
+  std::uint64_t transformsBlockVersion = 0u;
+  std::uint64_t ffpColdBlockVersion = 0u;
+  std::uint64_t tssBlockVersion = 0u;
+  std::uint64_t samplerBlockVersion = 0u;
+  std::uint64_t vsConstBlockVersion = 0u;
+  std::uint64_t psConstBlockVersion = 0u;
   DirectDirtyMask stateDirty = kAllEncoderDirtyBits;
   DirectDirtyMask encoderDirty = kAllEncoderDirtyBits;
   std::uint16_t dirtyStreamMask = 0xffff;
