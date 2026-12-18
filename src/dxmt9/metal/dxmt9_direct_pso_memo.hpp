@@ -70,7 +70,7 @@ struct DirectPsoInputs {
   // Populated/compared only when (packedFlags & kFlagBlendEnable) != 0.
   std::array<std::uint32_t, 6> blendOpsAndFactors;
   // Populated/compared only when !context.stageIn.
-  std::array<std::uint32_t, core::kMaxStreams> strides;
+  std::array<std::uint16_t, core::kMaxStreams> strides;
 
   bool operator==(const DirectPsoInputs& rhs) const noexcept {
     if (vs != rhs.vs || ps != rhs.ps || decl != rhs.decl || packedFlags != rhs.packedFlags ||
@@ -211,8 +211,11 @@ struct DirectPsoInputs {
       colorWrite[i] = context.formats[i] != 0u ? rs[kColorWriteSlots[i]] : 0u;
     }
     if (!context.stageIn) {
-      for (std::size_t i = 0; i < strides.size(); ++i)
-        strides[i] = up && i == 0 ? upStride : s.streams[i].stride;
+      for (std::size_t i = 0; i < strides.size(); ++i) {
+        const std::uint32_t st = up && i == 0 ? upStride : s.streams[i].stride;
+        strides[i] =
+            st < 0xffffu ? static_cast<std::uint16_t>(st) : static_cast<std::uint16_t>(0xffffu);
+      }
     }
     auto active = context.usedSamplers & 0xffffu;
     while (active) {
@@ -247,7 +250,7 @@ public:
   static constexpr std::size_t kWays = 2u;
   static_assert(std::has_single_bit(kSets) && kWays == 2u);
 
-  static constexpr std::size_t setIndex(const DirectPsoInputs& input) noexcept {
+  static constexpr std::uint64_t computeTag(const DirectPsoInputs& input) noexcept {
     const bool blendOn = (input.packedFlags & DirectPsoInputs::kFlagBlendEnable) != 0u;
     const std::uint64_t blendWord =
         blendOn ? ((static_cast<std::uint64_t>(input.blendOpsAndFactors[0]) & 0xfu) |
@@ -257,30 +260,40 @@ public:
                    ((static_cast<std::uint64_t>(input.blendOpsAndFactors[4]) & 0x1fu) << 18u) |
                    ((static_cast<std::uint64_t>(input.blendOpsAndFactors[5]) & 0x1fu) << 23u))
                 : 0ull;
-    const std::uint64_t stateWord = static_cast<std::uint64_t>(input.colorWrite[0]) |
-                                    (blendWord << 8u) |
-                                    (static_cast<std::uint64_t>(input.context.formats[0]) << 40u);
-    const std::uint64_t tag = input.vs.value ^ std::rotl(input.ps.value, 17) ^
+    const std::uint64_t cwWord = static_cast<std::uint64_t>(input.colorWrite[0]) |
+                                 (static_cast<std::uint64_t>(input.colorWrite[1]) << 4u);
+    const std::uint64_t stateWord =
+        cwWord | (blendWord << 8u) | (static_cast<std::uint64_t>(input.context.formats[0]) << 40u);
+    const std::uint64_t raw = input.vs.value ^ std::rotl(input.ps.value, 17) ^
                               std::rotl(input.decl.value, 33) ^ input.textures ^
                               std::rotl(static_cast<std::uint64_t>(input.packedFlags), 7) ^
                               std::rotl(stateWord, 23) ^ input.context.descriptorHash;
-    return (tag * 0x9e3779b97f4a7c15ull) >> (64u - std::countr_zero(kSets));
+    return raw * 0x9e3779b97f4a7c15ull;
+  }
+
+  static constexpr std::size_t setIndex(const DirectPsoInputs& input) noexcept {
+    return computeTag(input) >> (64u - std::countr_zero(kSets));
   }
 
   [[nodiscard]] const DirectPsoReady* find(const DirectPsoInputs& input) const noexcept {
-    for (const auto& way : sets_[setIndex(input)].ways) {
-      if (way.pso.handle && way.inputs == input) return &way.pso;
+    const std::uint64_t tag = computeTag(input);
+    const std::size_t idx = tag >> (64u - std::countr_zero(kSets));
+    for (const auto& way : sets_[idx].ways) {
+      if (way.pso.handle && way.tag == tag && way.inputs == input) return &way.pso;
     }
     return nullptr;
   }
 
   void insert(const DirectPsoInputs& input, DirectPsoReady ready) noexcept {
     if (!ready.handle) return;
-    auto& set = sets_[setIndex(input)];
+    const std::uint64_t tag = computeTag(input);
+    const std::size_t idx = tag >> (64u - std::countr_zero(kSets));
+    auto& set = sets_[idx];
     auto& way = set.ways[set.next];
     set.next ^= 1u;
-    way.inputs = input;
+    way.tag = tag;
     way.pso = ready;
+    way.inputs = input;
     // DirectPsoMemo.OnlyReadyEntries
     DXMT9_ASSERT(way.pso.handle != 0u && way.inputs == input);
   }
@@ -288,15 +301,18 @@ public:
   void clear() noexcept {
     for (auto& set : sets_) {
       set.next = 0;
-      for (auto& way : set.ways)
+      for (auto& way : set.ways) {
+        way.tag = 0u;
         way.pso = {};
+      }
     }
   }
 
 private:
   struct Way {
-    DirectPsoInputs inputs{};
+    std::uint64_t tag = 0u;
     DirectPsoReady pso{};
+    DirectPsoInputs inputs{};
   };
   struct Set {
     std::array<Way, kWays> ways{};
