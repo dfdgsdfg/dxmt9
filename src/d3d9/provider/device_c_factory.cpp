@@ -114,6 +114,8 @@ extern "C" int32_t dxmt9c_set_runtime_config(const D9CRuntimeConfig* config) {
   resolved.dpiAware = config->dpiAware != 0u;
   resolved.deferSurfaceCreation = config->deferSurfaceCreation != 0u;
   resolved.clearShaderCache = config->clearShaderCache != 0u;
+  resolved.borderless = config->borderless != 0u;
+  resolved.retinaMode = config->retinaMode != 0u;
   std::memcpy(resolved.customDeviceDesc, config->customDeviceDesc,
               sizeof(resolved.customDeviceDesc) - 1u);
   std::memcpy(resolved.customDriver, config->customDriver, sizeof(resolved.customDriver) - 1u);

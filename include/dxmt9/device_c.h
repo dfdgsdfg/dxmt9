@@ -103,7 +103,9 @@ typedef struct D9CRuntimeConfig {
   uint8_t dpiAware;
   uint8_t deferSurfaceCreation;
   uint8_t clearShaderCache;
-  uint8_t reserved0[3];
+  uint8_t borderless;
+  uint8_t retinaMode;
+  uint8_t reserved0[1];
   char customDeviceDesc[128];
   char customDriver[128];
   char forceAspectRatio[32];

@@ -64,6 +64,17 @@ swap-chain initialization must defer WSI / `CAMetalLayer` attachment from
 probe another graphics API before presenting to initialize cleanly while
 preserving `R-CORE-WSI-1.1` failure reporting on presentation.
 
+**R-CORE-WSI-1.4** *(Borderless device windows and Wine Retina scaling.)* When
+`dxmt9.borderless = True` (default `True`, overridable via `DXMT9_BORDERLESS`,
+resolved per `R-CFG-1.2`), `CreateDevice*` and `Reset*` on PE must strip
+top-level frame styles (`WS_CAPTION`, `WS_THICKFRAME`, `WS_MINIMIZEBOX`,
+`WS_MAXIMIZEBOX`, `WS_SYSMENU`, and modal/edge extended styles) from non-child,
+non-desktop device `HWND`s while preserving client dimensions via
+`SetWindowPos(..., SWP_FRAMECHANGED)`, hiding macOS titlebar chrome without
+modifying `WS_CHILD` windows. Wine prefix bootstrap/install tooling defaults
+`HKCU\Software\Wine\Mac Driver\RetinaMode` to `"N"` unless opted into `"Y"` via
+`dxmt9.retinaMode` (`DXMT9_RETINA_MODE` / `DXMT9_WINE_RETINA_MODE`).
+
 ---
 
 ## 2. Presentation Parameters, `HRESULT`, and Resize

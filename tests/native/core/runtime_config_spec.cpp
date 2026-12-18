@@ -22,6 +22,10 @@ void check(bool cond, const char* msg) {
 }
 
 void testIniParsingAndPrecedence() {
+  const auto defaults = dxmt9::util::parseRuntimeConfig("", "", "game.exe", nullptr, nullptr);
+  check(defaults.borderless, "borderless must default to true");
+  check(!defaults.retinaMode, "retinaMode must default to false");
+
   const std::string ini = R"(# Global comment
 d3d9.maxFrameRate = 120 # trailing comment
 d3d9.presentInterval = 1
@@ -64,12 +68,35 @@ d3d9.forceAspectRatio = 16:9
   check(std::string(cfg.forceAspectRatio) == "16:9", "forceAspectRatio must be 16:9");
   check(cfg.hasCustomVendorId && cfg.customVendorId == 0x1002u,
         "DXMT9_ADAPTER_VENDOR_ID env must set customVendorId");
+  check(cfg.borderless && !cfg.retinaMode, "borderless/retinaMode must keep defaults when unset");
 
   // Individual DXMT9_DISABLE_VSYNC overrides DXMT9_CONFIG presentInterval=2.
   envMap["DXMT9_DISABLE_VSYNC"] = "1";
   const auto cfgEnv = dxmt9::util::parseRuntimeConfig(ini, "d3d9.presentInterval=2", "game.exe",
                                                       envLookup, &warnings);
   check(cfgEnv.presentInterval == 0, "DXMT9_DISABLE_VSYNC must override DXMT9_CONFIG");
+
+  // dxmt9.conf -> DXMT9_CONFIG -> DXMT9_BORDERLESS / DXMT9_RETINA_MODE precedence.
+  const std::string iniWindow = "dxmt9.borderless = False\ndxmt9.retinaMode = True\n";
+  const auto cfgWindowIni =
+      dxmt9::util::parseRuntimeConfig(iniWindow, "", "game.exe", nullptr, &warnings);
+  check(warnings.empty(), "valid borderless/retinaMode ini must emit zero warnings");
+  check(!cfgWindowIni.borderless, "dxmt9.borderless=False must set borderless=false");
+  check(cfgWindowIni.retinaMode, "dxmt9.retinaMode=True must set retinaMode=true");
+
+  const auto cfgWindowInline = dxmt9::util::parseRuntimeConfig(
+      iniWindow, "dxmt9.borderless=True; dxmt9.retina=False", "game.exe", nullptr, &warnings);
+  check(warnings.empty(), "valid borderless/retina inline must emit zero warnings");
+  check(cfgWindowInline.borderless, "DXMT9_CONFIG must override dxmt9.borderless");
+  check(!cfgWindowInline.retinaMode, "DXMT9_CONFIG dxmt9.retina alias must override retinaMode");
+
+  envMap["DXMT9_BORDERLESS"] = "0";
+  envMap["DXMT9_RETINA_MODE"] = "1";
+  const auto cfgWindowEnv = dxmt9::util::parseRuntimeConfig(
+      ini, "dxmt9.borderless=True; dxmt9.retinaMode=False", "game.exe", envLookup, &warnings);
+  check(warnings.empty(), "valid borderless/retina env must emit zero warnings");
+  check(!cfgWindowEnv.borderless, "DXMT9_BORDERLESS=0 must override DXMT9_CONFIG");
+  check(cfgWindowEnv.retinaMode, "DXMT9_RETINA_MODE=1 must override DXMT9_CONFIG");
 }
 
 void testBuiltInAppProfileAndOverride() {
@@ -93,11 +120,15 @@ void testMalformedIsolationAndDefaults() {
       "d3d9.shaderModel = 99\n"
       "d3d9.maxAvailableMemory = 99999\n"
       "d3d9.forceAspectRatio = bad_ratio\n"
+      "dxmt9.borderless = maybe\n"
+      "dxmt9.retinaMode = invalid\n"
       "d3d9.presentInterval = 4\n";
   std::vector<std::string> warnings;
   const auto cfg =
       dxmt9::util::parseRuntimeConfig(badIni, "bad_entry", "app.exe", nullptr, &warnings);
-  check(warnings.size() == 6u, "malformed/unknown/out-of-range lines must emit warnings");
+  check(warnings.size() == 8u, "malformed/unknown/out-of-range lines must emit warnings");
+  check(cfg.borderless, "invalid borderless must fall back to default true");
+  check(!cfg.retinaMode, "invalid retinaMode must fall back to default false");
   check(cfg.shaderModel == 3u, "out-of-range shaderModel must fall back to default 3");
   check(cfg.maxAvailableMemoryMiB == 2048u, "out-of-range VRAM must fall back to default 2048");
   check(cfg.forceAspectRatio[0] == '\0', "invalid forceAspectRatio must stay empty");

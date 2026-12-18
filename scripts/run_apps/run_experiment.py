@@ -41,6 +41,7 @@ from scripts.wine.bootstrap_prefix import (  # noqa: E402
     prefix_for,
     BootstrapResult,
     bootstrap as bootstrap_prefix,
+    ensure_mac_driver_retina_mode,
 )
 from scripts.wine.install_wine import HADRON_ENGINE_ID  # noqa: E402
 from scripts.run_apps.benchmark_result_artifacts import (  # noqa: E402
@@ -419,6 +420,88 @@ def detect_heroic_wine_root() -> Path | None:
     if not preferred:
         return None
     return preferred[-1] / "Contents/Resources/wine"
+
+
+def _parse_bool_flag(raw: str) -> bool | None:
+    cleaned = raw.strip().strip('"').strip().lower()
+    if cleaned in ("true", "1", "yes", "on", "y"):
+        return True
+    if cleaned in ("false", "0", "no", "off", "n"):
+        return False
+    return None
+
+
+def _strip_ini_comment(line: str) -> str:
+    in_quotes = False
+    out: list[str] = []
+    for ch in line:
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif ch == "#" and not in_quotes:
+            break
+        out.append(ch)
+    return "".join(out).strip()
+
+
+def resolve_retina_mode_setting(
+    cli_retina_mode: str | None,
+    env: dict[str, str] | os._Environ[str],
+    binary_path: Path,
+) -> bool:
+    """Resolve effective Wine Mac Driver RetinaMode following dxmt9.conf precedence."""
+    if cli_retina_mode in ("on", "off"):
+        return cli_retina_mode == "on"
+
+    for env_key in ("DXMT9_RETINA_MODE", "DXMT9_WINE_RETINA_MODE"):
+        val = env.get(env_key, "").strip()
+        if val:
+            parsed = _parse_bool_flag(val)
+            if parsed is not None:
+                return parsed
+
+    inline = env.get("DXMT9_CONFIG", "")
+    inline_val: bool | None = None
+    for item in inline.split(";"):
+        if "=" not in item:
+            continue
+        k, v = item.split("=", 1)
+        if k.strip().lower() in ("dxmt9.retinamode", "dxmt9.retina"):
+            parsed = _parse_bool_flag(v)
+            if parsed is not None:
+                inline_val = parsed
+    if inline_val is not None:
+        return inline_val
+
+    conf_env = env.get("DXMT9_CONFIG_FILE", "").strip()
+    conf_path = Path(conf_env) if conf_env else binary_path.parent / "dxmt9.conf"
+    if conf_path.is_file():
+        exe_lower = binary_path.name.lower()
+        section = ""
+        global_val: bool | None = None
+        section_val: bool | None = None
+        for raw_line in conf_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            stripped = _strip_ini_comment(raw_line)
+            if not stripped:
+                continue
+            if stripped.startswith("[") and stripped.endswith("]"):
+                section = stripped[1:-1].strip().lower()
+                continue
+            if "=" not in stripped:
+                continue
+            k, v = stripped.split("=", 1)
+            if k.strip().lower() in ("dxmt9.retinamode", "dxmt9.retina"):
+                parsed = _parse_bool_flag(v)
+                if parsed is not None:
+                    if not section:
+                        global_val = parsed
+                    elif section == exe_lower:
+                        section_val = parsed
+        if section_val is not None:
+            return section_val
+        if global_val is not None:
+            return global_val
+
+    return False
 
 
 def resolve_wine_bin(wine_root: Path) -> Path:
@@ -1376,6 +1459,9 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         "mmap_errors": 0,
         "degraded": False,
     }
+    effective_retina_mode = resolve_retina_mode_setting(
+        getattr(args, "retina_mode", None), os.environ, binary_path
+    )
     if manifest_entry is not None:
         if args.prefix:
             prefix = Path(args.prefix).expanduser().resolve()
@@ -1390,6 +1476,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 wine=manifest_entry,
                 drive_letter=app.install_drive_letter,
                 rebuild=rebuild_prefix,
+                retina_mode=effective_retina_mode,
             )
             prefix_bootstrap_payload = {
                 "ran": True,
@@ -1468,6 +1555,11 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             stage_dxmt9(prefix, wine_root, build_dirs, mingw_dirs, arm64=arm64)
         elif args.stage_mingw_runtime:
             stage_mingw_runtime(prefix, mingw_dirs)
+
+        if manifest_entry is not None and (prefix / "system.reg").exists():
+            ensure_mac_driver_retina_mode(
+                prefix, manifest_entry, retina_mode=effective_retina_mode
+            )
 
         staged_build = describe_staged_build(wine_root, build_dirs, arm64=arm64)
         staged_build["skipped"] = bool(skip_stage)
@@ -1884,6 +1976,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 else "unknown"
             ),
             "layer_acquisition": extract_wsi_layer_acquisition(log_path),
+            "retina_mode": "Y" if effective_retina_mode else "N",
         }
         if effective_launcher_env:
             result["launcher_env"] = effective_launcher_env
@@ -2183,6 +2276,12 @@ def main() -> int:
     run_parser.add_argument("--keep-temp-prefix", action="store_true", help="Keep the auto-created temp prefix after the run (default: delete it)")
     run_parser.add_argument("--output-suffix", help="Append a suffix to the output directory name")
     run_parser.add_argument("--capture-delay-sec", type=float, default=None, help="Override CATALOGUE capture_delay_sec for this run")
+    run_parser.add_argument(
+        "--retina-mode",
+        choices=("on", "off"),
+        default=None,
+        help="Override Wine Mac Driver RetinaMode (default: resolve dxmt9.retinaMode from dxmt9.conf/env, fallback off -> N).",
+    )
     run_parser.add_argument(
         "--build",
         action="store_true",

@@ -6,7 +6,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 usage() {
   cat <<'EOF'
 Usage:
-  ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--backup] [--uninstall]
+  ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--wine-prefix <dir>] [--retina-mode off|on] [--wine-bin <path>] [--backup] [--uninstall]
   ./install.sh --clear-cache [--cache-dir <dir>]
 
 Options:
@@ -14,6 +14,9 @@ Options:
                         Target PE architecture (default: auto, inspects .exe PE headers)
   --wine-arch auto|x86_64|arm64
                         Target Wine host architecture (default: auto)
+  --wine-prefix <dir>   Configure Wine Mac Driver RetinaMode in <dir> (default: off -> N, or reads dxmt9.retinaMode from <game-dir>/dxmt9.conf)
+  --retina-mode off|on  Override RetinaMode when used with --wine-prefix (default: off)
+  --wine-bin <path>     Explicit wine executable for --wine-prefix registry setup
   --backup              Back up existing files as <name>.dxmt9-bak before overwriting
   --uninstall           Remove dxmt9-owned files from <game-dir> and restore backups
   --clear-cache         Delete only dxmt9-shaders-v*.metallib-archive* cache files
@@ -200,9 +203,80 @@ clear_cache() {
   printf 'Cleared %d dxmt9 shader cache file(s) (%d bytes) from %s\n' "$removed" "$freed" "$cache_dir"
 }
 
+normalize_bool_token() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]"]*//;s/[[:space:]"]*$//'
+}
+
+resolve_retina_mode_for_install() {
+  explicit="$1"
+  game_dir="$2"
+  if [ -n "$explicit" ]; then
+    case "$(normalize_bool_token "$explicit")" in
+      on|true|1|yes|y) printf 'Y\n'; return 0 ;;
+      off|false|0|no|n) printf 'N\n'; return 0 ;;
+      *)
+        printf 'error: invalid --retina-mode %s (expected off or on)\n' "$explicit" >&2
+        return 2
+        ;;
+    esac
+  fi
+  if [ -n "${DXMT9_RETINA_MODE:-}" ]; then
+    case "$(normalize_bool_token "$DXMT9_RETINA_MODE")" in
+      on|true|1|yes|y) printf 'Y\n'; return 0 ;;
+      off|false|0|no|n) printf 'N\n'; return 0 ;;
+    esac
+  fi
+  conf_file="$game_dir/dxmt9.conf"
+  if [ -f "$conf_file" ]; then
+    conf_val=$(awk -F= '
+      /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+      /^[[:space:]]*\[/ { next }
+      {
+        k = tolower($1)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+        if (k == "dxmt9.retinamode" || k == "dxmt9.retina") {
+          v = $2
+          sub(/#.*/, "", v)
+          gsub(/^[[:space:]"]+|[[:space:]"\r]+$/, "", v)
+          val = tolower(v)
+        }
+      }
+      END { if (val != "") print val }
+    ' "$conf_file")
+    case "$conf_val" in
+      true|1|yes|on|y) printf 'Y\n'; return 0 ;;
+      false|0|no|off|n) printf 'N\n'; return 0 ;;
+    esac
+  fi
+  printf 'N\n'
+}
+
+apply_wine_retina_mode() {
+  wine_prefix="$1"
+  retina_val="$2"
+  wine_bin="$3"
+  if [ ! -d "$wine_prefix" ]; then
+    printf 'error: Wine prefix does not exist: %s\n' "$wine_prefix" >&2
+    return 1
+  fi
+  if [ -z "$wine_bin" ]; then
+    wine_bin="${WINE:-$(command -v wine 2>/dev/null || true)}"
+  fi
+  if [ -z "$wine_bin" ] || [ ! -x "$wine_bin" ]; then
+    printf 'error: wine executable not found; pass --wine-bin <path> or set WINE\n' >&2
+    return 1
+  fi
+  WINEPREFIX="$wine_prefix" WINEDEBUG=-all "$wine_bin" reg add \
+    'HKCU\Software\Wine\Mac Driver' /v RetinaMode /t REG_SZ /d "$retina_val" /f >/dev/null
+  printf 'Set Wine Mac Driver RetinaMode=%s in %s\n' "$retina_val" "$wine_prefix"
+}
+
 GAME_DIR=""
 ARCH="auto"
 WINE_ARCH="auto"
+WINE_PREFIX=""
+RETINA_MODE=""
+WINE_BIN=""
 BACKUP=0
 UNINSTALL=0
 CLEAR_CACHE=0
@@ -218,6 +292,21 @@ while [ $# -gt 0 ]; do
     --wine-arch)
       [ $# -ge 2 ] || { printf 'error: --wine-arch requires an argument\n' >&2; exit 2; }
       WINE_ARCH="$2"
+      shift 2
+      ;;
+    --wine-prefix)
+      [ $# -ge 2 ] || { printf 'error: --wine-prefix requires an argument\n' >&2; exit 2; }
+      WINE_PREFIX="$2"
+      shift 2
+      ;;
+    --retina-mode)
+      [ $# -ge 2 ] || { printf 'error: --retina-mode requires an argument\n' >&2; exit 2; }
+      RETINA_MODE="$2"
+      shift 2
+      ;;
+    --wine-bin)
+      [ $# -ge 2 ] || { printf 'error: --wine-bin requires an argument\n' >&2; exit 2; }
+      WINE_BIN="$2"
       shift 2
       ;;
     --backup)
@@ -349,5 +438,15 @@ for dep in libc++.dll libunwind.dll; do
   fi
 done
 install_one "$UNIX_SO" "$GAME_DIR/winemetal_dxmt9.so"
+
+if [ -n "$RETINA_MODE" ] && [ -z "$WINE_PREFIX" ]; then
+  printf 'error: --retina-mode requires --wine-prefix <dir>\n' >&2
+  exit 2
+fi
+
+if [ -n "$WINE_PREFIX" ]; then
+  RETINA_VAL=$(resolve_retina_mode_for_install "$RETINA_MODE" "$GAME_DIR")
+  apply_wine_retina_mode "$WINE_PREFIX" "$RETINA_VAL" "$WINE_BIN"
+fi
 
 printf 'Installed dxmt9 (%s) into %s\n' "$ARCH" "$GAME_DIR"

@@ -81,6 +81,8 @@ void initPeRuntimeOnce() noexcept {
     wire.dpiAware = cfg.dpiAware ? 1u : 0u;
     wire.deferSurfaceCreation = cfg.deferSurfaceCreation ? 1u : 0u;
     wire.clearShaderCache = cfg.clearShaderCache ? 1u : 0u;
+    wire.borderless = cfg.borderless ? 1u : 0u;
+    wire.retinaMode = cfg.retinaMode ? 1u : 0u;
     std::memcpy(wire.customDeviceDesc, cfg.customDeviceDesc, sizeof(wire.customDeviceDesc));
     std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
     std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));

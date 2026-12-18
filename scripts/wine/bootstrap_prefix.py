@@ -77,12 +77,70 @@ def prefix_for(name: str, wine: WineEntry) -> Path:
     return PREFIXES_ROOT / name
 
 
+def ensure_mac_driver_retina_mode(
+    prefix_path: Path,
+    wine: WineEntry,
+    *,
+    retina_mode: bool = False,
+) -> bool:
+    """Ensure HKCU\\Software\\Wine\\Mac Driver\\RetinaMode matches `retina_mode`.
+
+    Returns True if `wine reg add` was executed, False if user.reg already has
+    the target value.
+    """
+    target = "Y" if retina_mode else "N"
+    user_reg = prefix_path / "user.reg"
+    if user_reg.is_file():
+        in_section = False
+        for raw_line in user_reg.read_text(encoding="utf-8", errors="ignore").splitlines():
+            stripped = raw_line.strip()
+            if stripped.startswith("["):
+                in_section = stripped.startswith("[Software\\\\Wine\\\\Mac Driver]")
+                continue
+            if in_section and stripped.startswith('"RetinaMode"='):
+                if stripped == f'"RetinaMode"="{target}"':
+                    return False
+                break
+
+    env = wine.runtime_env(os.environ.copy())
+    env["WINEPREFIX"] = str(prefix_path)
+    env["WINEDEBUG"] = "-all"
+    cp = subprocess.run(
+        [
+            str(wine.wine_bin()),
+            "reg",
+            "add",
+            r"HKCU\Software\Wine\Mac Driver",
+            "/v",
+            "RetinaMode",
+            "/t",
+            "REG_SZ",
+            "/d",
+            target,
+            "/f",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        env=env,
+    )
+    if cp.returncode != 0:
+        raise RuntimeError(
+            f"failed to set Mac Driver RetinaMode={target} in {prefix_path} "
+            f"(returncode={cp.returncode}): {cp.stdout}{cp.stderr}"
+        )
+    return True
+
+
 def bootstrap(
     *,
     name: str,
     wine: WineEntry,
     drive_letter: str = "d",
     rebuild: bool = False,
+    retina_mode: bool = False,
 ) -> BootstrapResult:
     """Create or re-create a Wine prefix and wire apps_3rd as a drive letter.
 
@@ -130,6 +188,8 @@ def bootstrap(
         [str(wine_bin), "wineboot", "--init"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         env=env,
     )
@@ -162,6 +222,10 @@ def bootstrap(
         link_path.unlink()
 
     link_path.symlink_to(rel_target)
+
+    # Default RetinaMode=N unless explicitly opted in so apps render at 1x
+    # logical point dimensions instead of half-size Retina physical pixels.
+    ensure_mac_driver_retina_mode(prefix_path, wine, retina_mode=retina_mode)
 
     return BootstrapResult(
         prefix_path=prefix_path,
@@ -204,6 +268,11 @@ def _cli() -> int:
         help="Delete and recreate the prefix if it already exists.",
     )
     parser.add_argument(
+        "--retina-mode",
+        action="store_true",
+        help="Enable Wine Mac Driver RetinaMode=Y (default: N for 1x logical window sizing).",
+    )
+    parser.add_argument(
         "--manifest",
         type=Path,
         default=DEFAULT_MANIFEST,
@@ -232,6 +301,7 @@ def _cli() -> int:
         wine=wine,
         drive_letter=args.drive_letter,
         rebuild=args.rebuild,
+        retina_mode=args.retina_mode,
     )
 
     degraded_note = " (DEGRADED)" if result.degraded else ""

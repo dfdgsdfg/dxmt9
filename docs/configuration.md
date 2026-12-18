@@ -86,7 +86,9 @@ By default, `dxmt9` reports an NVIDIA profile (`0x10de` / `0x0041`) and a
 | `d3d9.maxAvailableMemory` | integer MiB (`64..4095`) | `2048` | Caps `GetAvailableTextureMem()` to prevent 32-bit overflow in older games. |
 | `d3d9.shaderModel` | `0..3` | `3` | Caps reported D3D9 shader model in `D3DCAPS9`. |
 | `d3d9.forceAspectRatio` | `""` or `"W:H"` (`"16:9"`, `"4:3"`) | `""` | Filters enumerated display modes to the target aspect ratio. |
-| `d3d9.dpiAware` | `True` / `False` | `True` | Opts the process into Windows DPI awareness on Retina displays. |
+| `d3d9.dpiAware` | `True` / `False` | `True` | Opts the process into Windows DPI awareness during `Direct3DCreate9`. |
+| `dxmt9.borderless` (`DXMT9_BORDERLESS`) | `True` / `False` | `True` | Strips titlebar and frame borders from top-level D3D9 device windows (`borderless` macOS presentation). |
+| `dxmt9.retinaMode` (`DXMT9_RETINA_MODE` / `DXMT9_WINE_RETINA_MODE`) | `True` / `False` | `False` | Opt-in Wine Mac Driver `RetinaMode=Y` (`False` configures `RetinaMode=N` via prefix bootstrap / `install.sh --wine-prefix` so windows keep 1x macOS point sizing). |
 
 ## Logging & Metal HUD
 

@@ -41,6 +41,8 @@ struct RuntimeConfig {
   bool dpiAware = true;
   bool deferSurfaceCreation = false;
   bool clearShaderCache = false;
+  bool borderless = true;
+  bool retinaMode = false;
   char customDeviceDesc[128]{};
   char customDriver[128]{};
   char forceAspectRatio[32]{};

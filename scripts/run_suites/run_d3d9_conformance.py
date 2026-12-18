@@ -640,6 +640,8 @@ def build_env(args: argparse.Namespace) -> dict[str, str]:
     if getattr(args, "staged_winemetal_so", None):
         env.setdefault("DXMT9_WINEMETAL_SO",
                        str(args.staged_winemetal_so.resolve()))
+    # Raw Win32 conformance checks assert unchanged GWL_STYLE / GWL_EXSTYLE.
+    env.setdefault("DXMT9_BORDERLESS", "0")
     # Fault selectors belong to this runner invocation. Clear inherited
     # selectors first so a StateBlock lane cannot accidentally consume a
     # recorder fault (or vice versa) from the parent shell.

@@ -429,6 +429,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
     recorderState_.peState.maintenance().scissorShadow() = D9CRect{0, 0, (int32_t)w, (int32_t)h};
     recorderState_.peState.maintenance().pendingViewport() = false;
     recorderState_.peState.maintenance().pendingScissor() = false;
+    dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
   } else {
     if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
       dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
@@ -1407,6 +1408,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
     recorderState_.peState.maintenance().scissorShadow() = D9CRect{0, 0, (int32_t)w, (int32_t)h};
     recorderState_.peState.maintenance().pendingViewport() = false;
     recorderState_.peState.maintenance().pendingScissor() = false;
+    dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
   } else {
     if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
       dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);

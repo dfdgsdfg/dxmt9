@@ -15,3 +15,4 @@ void dxmt9PeFinalizeAndReleaseWsiBinding(D9CSwapChain* swapChain,
 void dxmt9PeFinalizeDeviceAndReleaseWsiBinding(D9CDevice* device,
                                                D3D9PeWsiBinding& binding) noexcept;
 void dxmt9PeReleaseWsiBindingAfterQuiescence(D3D9PeWsiBinding& binding) noexcept;
+void dxmt9PeApplyBorderlessWindowStyle(HWND hwnd) noexcept;
