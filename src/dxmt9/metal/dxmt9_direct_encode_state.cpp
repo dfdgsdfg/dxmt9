@@ -99,6 +99,24 @@ DirectDirtyMask renderBits(unsigned state) {
       return D::Pipeline | D::FfpVs | D::FfpPs | D::DrawVolatile;
   }
 }
+
+consteval std::array<std::uint64_t, 4> makeDrawPredicateRsMask() noexcept {
+  std::array<std::uint64_t, 4> mask{};
+  constexpr std::uint32_t kSlots[] = {
+      dxmt9::core::RS_COLOR_WRITE_ENABLE,  dxmt9::core::RS_COLOR_WRITE_ENABLE1,
+      dxmt9::core::RS_COLOR_WRITE_ENABLE2, dxmt9::core::RS_COLOR_WRITE_ENABLE3,
+      dxmt9::core::RS_STENCIL_ENABLE,      dxmt9::core::RS_STENCIL_FAIL,
+      dxmt9::core::RS_STENCIL_ZFAIL,       dxmt9::core::RS_STENCIL_PASS,
+      dxmt9::core::RS_STENCIL_WRITEMASK,   dxmt9::core::RS_TWO_SIDED_STENCIL_MODE,
+      dxmt9::core::RS_STENCIL_CCW_FAIL,    dxmt9::core::RS_STENCIL_CCW_ZFAIL,
+      dxmt9::core::RS_STENCIL_CCW_PASS,
+  };
+  for (std::uint32_t s : kSlots) {
+    mask[s >> 6u] |= (1ull << (s & 63u));
+  }
+  return mask;
+}
+inline constexpr std::array<std::uint64_t, 4> kDrawPredicateRsMask = makeDrawPredicateRsMask();
 }  // namespace
 
 void DirectConstBankRange::include(std::uint32_t start, std::uint32_t count) noexcept {
@@ -290,6 +308,7 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   stateDirty = kAllEncoderDirtyBits;
   dirtyStreamMask = 0xffffu;
   streamFreqDirty = true;
+  drawPredicatesDirty = true;
   dirtyTextureMask = 0xfffffu;
   dirtySamplerMask = 0xfffffu;
   dirtySamplerStateOnlyMask = 0xfffffu;
@@ -330,6 +349,8 @@ bool PendingClearState::mustFlushBefore(PendingClearFlushReason reason,
 }
 
 void DirectEncodeState::applyDefaults(const DirectEncodeDefaults& defaults) noexcept {
+  drawPredicatesDirty = true;
+  streamFreqDirty = true;
   renderTargets[0] = defaults.renderTarget0;
   depthStencil = defaults.depthStencil;
   defaultBackbufferHandle = defaults.renderTarget0;
@@ -439,6 +460,7 @@ void DirectEncodeState::reset() noexcept {
   stateDirty = encoderDirty = kAllEncoderDirtyBits;
   dirtyStreamMask = 0xffff;
   streamFreqDirty = true;
+  drawPredicatesDirty = true;
   dirtyTextureMask = dirtySamplerMask = dirtySamplerStateOnlyMask = 0xfffff;
   pendingClear.reset();
   onRenderPassClosed();
@@ -765,6 +787,9 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
             if (renderStates[v.state] == v.value) continue;
             renderStates[v.state] = v.value;
             dirty = dirty | renderBits(v.state);
+            if ((kDrawPredicateRsMask[v.state >> 6u] & (1ull << (v.state & 63u))) != 0ull) {
+              drawPredicatesDirty = true;
+            }
           }
         }
         break;
@@ -886,6 +911,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           if (!v.valid) continue;
           if (apply) {
             renderTargets[v.slot] = handle(v.handleIndex);
+            drawPredicatesDirty = true;
             dirty = dirty | (D::RenderTargets | D::Pipeline | D::Viewport | D::Scissor);
           }
         }

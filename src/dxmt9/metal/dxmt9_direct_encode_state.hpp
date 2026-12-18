@@ -154,6 +154,7 @@ struct DirectEncodeState {
   DirectDirtyMask encoderDirty = kAllEncoderDirtyBits;
   std::uint16_t dirtyStreamMask = 0xffff;
   bool streamFreqDirty = true;
+  bool drawPredicatesDirty = true;
   std::uint32_t dirtyTextureMask = 0xfffff, dirtySamplerMask = 0xfffff,
                 dirtySamplerStateOnlyMask = 0xfffff;
   PendingClearState pendingClear{};

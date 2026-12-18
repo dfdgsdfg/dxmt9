@@ -227,6 +227,28 @@ public:
     return {};
   }
 
+  bool lookupCachedShaderSampledMask(core::Handle vs, core::Handle ps,
+                                     std::uint32_t& outMask) const noexcept {
+    if (!valid_ || !ps) return false;
+    const auto& sme =
+        dagShaderMaskCache_[((vs.value * 17ull) ^ ps.value) & (kDagShaderMaskSlots - 1u)];
+    if (sme.gen == dagCacheGen_ && sme.vs == vs.value && sme.ps == ps.value) {
+      outMask = sme.mask;
+      return true;
+    }
+    return false;
+  }
+
+  bool lookupCachedTexOwningId(core::Handle tex, std::uint64_t& outOwningId) const noexcept {
+    if (!valid_ || !tex) return false;
+    const auto& e = dagTexInfoCache_[tex.value & (kDagTexInfoSlots - 1u)];
+    if (e.gen == dagCacheGen_ && e.handle == tex.value) {
+      outOwningId = e.owningId;
+      return true;
+    }
+    return false;
+  }
+
   // Random-access lookup by chunk draw record index (used by live hoisted replay).
   const PassDagHints* findHintsForDrawRecordAnyOrder(std::uint32_t recordIndex) const noexcept {
     if (!valid_) return nullptr;
