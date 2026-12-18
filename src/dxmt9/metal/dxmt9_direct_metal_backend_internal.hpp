@@ -502,13 +502,16 @@ private:
   bool cachedStageInUp_ = false;
   bool cachedStageInIndexed_ = false;
   bool cachedStageInBaseVertexNeg_ = false;
+  bool cachedStageInIsProg_ = false;
   std::uint32_t cachedStageInStride_ = 0u;
+  std::uint32_t cachedStageInStream0Freq_ = 1u;
   core::Handle cachedStageInDecl_{};
   core::Handle cachedStageInVs_{};
   std::uint32_t cachedStageInFvf_ = 0u;
   std::uint64_t cachedStageInHash_ = 0u;
   std::uint64_t cachedStageInFfpLayoutHash_ = 0u;
   shaders::VertexDescriptorSpec cachedStageInSpec_{};
+  shaders::ProgrammableVertexDclSemantics cachedStageInVsSem_{};
   std::array<std::uint32_t, core::kMaxStreams> cachedStreamFrequencies_{};
   std::uint32_t cachedInstances_ = 1u;
   bool cachedStreamFreqValid_ = false;
@@ -532,24 +535,38 @@ private:
   bool ensureDirectVsBankDummy();
   void resetPerPassEncoderBindings() noexcept;
 
+  [[gnu::noinline]] bool resolveDrawPipelineSlow(
+      const DirectEncodeState& s, const D9CCommandChunkWireDrawHeader& draw,
+      const std::array<std::uint32_t, 4>& formats, const shaders::VertexDescriptorSpec& stageInSpec,
+      bool useStageIn, std::uint64_t stageInHash, bool isPointPrim, bool up, bool useDirectVsBanks,
+      bool useDirectPsBanks, metal_base::MtlRenderPipelineRef& outPso, bool& outLodBiasBecameActive,
+      bool& outSamplerLodBias);
+  [[gnu::noinline]] bool prepareFfpVertexConstantsSlow(const DirectEncodeState& s,
+                                                       bool forceUpload) noexcept;
+  [[gnu::noinline]] bool prepareFfpPixelConstantsSlow(const DirectEncodeState& s,
+                                                      bool forceUpload) noexcept;
+
   struct DirectSamplerKey {
     std::array<std::uint32_t, 13> states{};
     std::uint32_t lodBits = 0;
-    bool depthCompare = false;
-    bool operator==(const DirectSamplerKey&) const = default;
+    std::uint32_t depthCompare = 0;
+    bool operator==(const DirectSamplerKey& rhs) const noexcept {
+      return std::memcmp(this, &rhs, sizeof(DirectSamplerKey)) == 0;
+    }
   };
+  static_assert(sizeof(DirectSamplerKey) == 60u);
   static_assert(std::tuple_size_v<decltype(DirectEncodeState::samplerStates)::value_type> == 14u,
                 "DirectSamplerKey assumes 13 sampler state indices (1..13)");
   struct DirectSamplerKeyHash {
     std::size_t operator()(const DirectSamplerKey& k) const noexcept {
       std::uint64_t h = 1469598103934665603ull;
-      for (std::uint32_t v : k.states) {
-        h ^= v;
+      for (std::size_t off = 0u; off + sizeof(std::uint64_t) <= 56u; off += sizeof(std::uint64_t)) {
+        std::uint64_t word = 0u;
+        std::memcpy(&word, reinterpret_cast<const std::byte*>(&k) + off, sizeof(word));
+        h ^= word;
         h *= 1099511628211ull;
       }
-      h ^= k.lodBits;
-      h *= 1099511628211ull;
-      h ^= k.depthCompare ? 1ull : 0ull;
+      h ^= k.depthCompare;
       h *= 1099511628211ull;
       return static_cast<std::size_t>(h ^ (h >> 33));
     }
@@ -574,8 +591,8 @@ private:
   FlatOpenHashCache<pipeline::DepthStencilKey, metal_base::MtlDepthStencilHandle,
                     pipeline::DepthStencilKeyHash, 16u>
       localDepthStencilCache_{};
-  FlatOpenHashCache<std::uint64_t, ResolvedDirectShader, U64MixHash, 16u> resolvedVsCache_{};
-  FlatOpenHashCache<std::uint64_t, ResolvedDirectShader, U64MixHash, 16u> resolvedPsCache_{};
+  DirectShaderHandleCache<ResolvedDirectShader, 64u> resolvedVsCache_{};
+  DirectShaderHandleCache<ResolvedDirectShader, 64u> resolvedPsCache_{};
   std::array<TexLodL0Entry, 64u> texLodL0_{};
 
   DirectBindingShadow bindingShadow_{};

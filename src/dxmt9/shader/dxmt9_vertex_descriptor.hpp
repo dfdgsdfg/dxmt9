@@ -240,6 +240,8 @@ struct ProgrammableVertexDclSemantics {
   std::uint16_t readMask = 0u;
   std::array<std::uint8_t, 16> usage{};
   std::array<std::uint8_t, 16> usageIndex{};
+
+  bool operator==(const ProgrammableVertexDclSemantics&) const = default;
 };
 
 inline bool buildProgrammableVertexDescriptorSpecInto(const core::VertexDeclSnapshot& decl,
