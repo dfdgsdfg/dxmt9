@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
 
 namespace dxmt9::direct_wire {
 
@@ -58,16 +59,86 @@ struct DirectPsoInputs {
   core::Handle vs{}, ps{}, decl{};
   std::uint64_t resetGeneration = 0u;
   DirectPsoDrawContext context{};
-  std::array<std::uint32_t, kRenderSlots.size()> render{};
-  std::array<std::uint32_t, core::kMaxStreams> strides{};
+  static constexpr std::uint32_t kFlagBlendEnable = 1u << 7u;
+  std::uint32_t packedFlags = 0u;
+  std::uint32_t clipMask = 0u;
   std::uint32_t textures = 0u;
+  std::uint16_t fetch4BiasMask = 0u;
+  std::uint16_t pointFilters = 0u;
+  std::array<std::uint32_t, core::kMaxRenderTargets> colorWrite{};
   std::array<std::uint8_t, core::kMaxFragmentSamplers> shapes{};
-  std::array<std::uint32_t, core::kMaxFragmentSamplers> biases{};
-  std::uint32_t pointFilters = 0u;
+  // Populated/compared only when (packedFlags & kFlagBlendEnable) != 0.
+  std::array<std::uint32_t, 6> blendOpsAndFactors;
+  // Populated/compared only when !context.stageIn.
+  std::array<std::uint32_t, core::kMaxStreams> strides;
 
-  bool operator==(const DirectPsoInputs&) const = default;
+  bool operator==(const DirectPsoInputs& rhs) const noexcept {
+    if (vs != rhs.vs || ps != rhs.ps || decl != rhs.decl || packedFlags != rhs.packedFlags ||
+        textures != rhs.textures || fetch4BiasMask != rhs.fetch4BiasMask ||
+        pointFilters != rhs.pointFilters || clipMask != rhs.clipMask ||
+        resetGeneration != rhs.resetGeneration || context != rhs.context) {
+      return false;
+    }
+    if (std::memcmp(colorWrite.data(), rhs.colorWrite.data(), sizeof(colorWrite)) != 0 ||
+        std::memcmp(shapes.data(), rhs.shapes.data(), sizeof(shapes)) != 0) {
+      return false;
+    }
+    if ((packedFlags & kFlagBlendEnable) != 0u &&
+        std::memcmp(blendOpsAndFactors.data(), rhs.blendOpsAndFactors.data(),
+                    sizeof(blendOpsAndFactors)) != 0) {
+      return false;
+    }
+    if (!context.stageIn && std::memcmp(strides.data(), rhs.strides.data(), sizeof(strides)) != 0) {
+      return false;
+    }
+    return true;
+  }
 
-  DirectPsoInputs() = default;
+  DirectPsoInputs() noexcept : blendOpsAndFactors{}, strides{} {}
+
+  DirectPsoInputs(const DirectPsoInputs& o) noexcept
+      : vs(o.vs),
+        ps(o.ps),
+        decl(o.decl),
+        resetGeneration(o.resetGeneration),
+        context(o.context),
+        packedFlags(o.packedFlags),
+        clipMask(o.clipMask),
+        textures(o.textures),
+        fetch4BiasMask(o.fetch4BiasMask),
+        pointFilters(o.pointFilters),
+        colorWrite(o.colorWrite),
+        shapes(o.shapes) {
+    if ((o.packedFlags & kFlagBlendEnable) != 0u) {
+      blendOpsAndFactors = o.blendOpsAndFactors;
+    }
+    if (!o.context.stageIn) {
+      strides = o.strides;
+    }
+  }
+
+  DirectPsoInputs& operator=(const DirectPsoInputs& o) noexcept {
+    vs = o.vs;
+    ps = o.ps;
+    decl = o.decl;
+    resetGeneration = o.resetGeneration;
+    context = o.context;
+    packedFlags = o.packedFlags;
+    clipMask = o.clipMask;
+    textures = o.textures;
+    fetch4BiasMask = o.fetch4BiasMask;
+    pointFilters = o.pointFilters;
+    colorWrite = o.colorWrite;
+    shapes = o.shapes;
+    if ((o.packedFlags & kFlagBlendEnable) != 0u) {
+      blendOpsAndFactors = o.blendOpsAndFactors;
+    }
+    if (!o.context.stageIn) {
+      strides = o.strides;
+    }
+    return *this;
+  }
+
   DirectPsoInputs(const DirectEncodeState& s, const DirectPsoDrawContext& draw,
                   const std::array<std::uint8_t, core::kMaxTextures>& boundShapes, bool up,
                   std::uint32_t upStride) noexcept
@@ -77,8 +148,68 @@ struct DirectPsoInputs {
         resetGeneration(s.resetGeneration),
         context(draw),
         textures(s.nonNullTextureMask & draw.usedSamplers) {
-    for (std::size_t i = 0; i < kRenderSlots.size(); ++i)
-      render[i] = s.renderStates[kRenderSlots[i]];
+    const auto& rs = s.renderStates;
+    std::uint32_t flags = 0u;
+    if (rs[core::RS_ALPHA_TEST_ENABLE] != 0u) {
+      const auto func = rs[core::RS_ALPHA_FUNC];
+      if (func >= 1u && func <= 7u) {
+        flags |= func;
+      }
+    }
+    if (rs[core::RS_FOG_ENABLE] != 0u) {
+      static_assert(static_cast<std::uint32_t>(core::FogMode::None) == 0u);
+      std::uint32_t fogMode = rs[core::RS_FOG_TABLE_MODE];
+      std::uint32_t fogSource = 0u;
+      if (fogMode == 0u) {
+        fogMode = rs[core::RS_FOG_FROM_VERTEX];
+        fogSource = fogMode != 0u ? 1u : 0u;
+      }
+      if (fogMode != 0u) {
+        flags |= (1u << 3u);
+        const std::uint32_t fogCfg =
+            fogSource != 0u ? 4u : ((fogMode >= 1u && fogMode <= 3u) ? fogMode : 0u);
+        flags |= (fogCfg << 4u);
+      }
+    }
+    if (rs[core::RS_ALPHABLEND_ENABLE] != 0u) {
+      flags |= kFlagBlendEnable;
+      blendOpsAndFactors[0] = rs[core::RS_BLEND_OP];
+      blendOpsAndFactors[2] = rs[core::RS_SRC_BLEND];
+      blendOpsAndFactors[3] = rs[core::RS_DEST_BLEND];
+      if (rs[core::RS_SEPARATE_ALPHA_BLEND_ENABLE] != 0u) {
+        blendOpsAndFactors[1] = rs[core::RS_BLEND_OP_ALPHA];
+        blendOpsAndFactors[4] = rs[core::RS_SRC_BLEND_ALPHA];
+        blendOpsAndFactors[5] = rs[core::RS_DEST_BLEND_ALPHA];
+      } else {
+        blendOpsAndFactors[1] = blendOpsAndFactors[0];
+        blendOpsAndFactors[4] = blendOpsAndFactors[2];
+        blendOpsAndFactors[5] = blendOpsAndFactors[3];
+      }
+    }
+    const std::uint32_t aty = rs[core::RS_ADAPTIVETESS_Y];
+    if (aty == core::kFourCcAtoc || aty == core::kFourCcA2M1) {
+      flags |= (1u << 8u);
+    }
+    if (context.sampleCount > 1u) {
+      const std::uint32_t allBits =
+          context.sampleCount >= 32u ? 0xffffffffu : ((1u << context.sampleCount) - 1u);
+      if ((rs[core::RS_MULTISAMPLE_MASK] & allBits) != allBits) {
+        flags |= (1u << 9u);
+      }
+    }
+    if (context.point && rs[core::RS_POINT_SPRITE_ENABLE] != 0u) {
+      flags |= (1u << 10u);
+    }
+    clipMask = rs[core::RS_CLIPPING] != 0u ? rs[core::RS_CLIP_PLANE_ENABLE] : 0u;
+    constexpr std::array<std::uint32_t, core::kMaxRenderTargets> kColorWriteSlots{
+        core::RS_COLOR_WRITE_ENABLE,
+        core::RS_COLOR_WRITE_ENABLE1,
+        core::RS_COLOR_WRITE_ENABLE2,
+        core::RS_COLOR_WRITE_ENABLE3,
+    };
+    for (std::size_t i = 0u; i < core::kMaxRenderTargets; ++i) {
+      colorWrite[i] = context.formats[i] != 0u ? rs[kColorWriteSlots[i]] : 0u;
+    }
     if (!context.stageIn) {
       for (std::size_t i = 0; i < strides.size(); ++i)
         strides[i] = up && i == 0 ? upStride : s.streams[i].stride;
@@ -88,9 +219,17 @@ struct DirectPsoInputs {
       const unsigned i = std::countr_zero(active);
       active &= active - 1u;
       shapes[i] = boundShapes[i];
-      biases[i] = s.samplerStates[i][core::SAMP_MIPMAP_LOD_BIAS];
-      if (s.samplerStates[i][core::SAMP_MAG_FILTER] == 1u) pointFilters |= 1u << i;
+      const std::uint32_t rawBias = s.samplerStates[i][core::SAMP_MIPMAP_LOD_BIAS];
+      if (rawBias == core::kFourCcGet4) {
+        fetch4BiasMask |= static_cast<std::uint16_t>(1u << i);
+      } else if (rawBias != core::kFourCcGet1 && std::bit_cast<float>(rawBias) != 0.0f) {
+        flags |= (1u << 11u);
+      }
+      if (s.samplerStates[i][core::SAMP_MAG_FILTER] == 1u) {
+        pointFilters |= static_cast<std::uint16_t>(1u << i);
+      }
     }
+    packedFlags = flags;
   }
 };
 

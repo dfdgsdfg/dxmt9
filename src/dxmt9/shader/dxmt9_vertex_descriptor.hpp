@@ -3,6 +3,7 @@
 #include "dxmt9/core.hpp"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -140,7 +141,19 @@ struct VertexDescriptorSpec {
   std::array<VertexAttributeDesc, 16> attributes{};
   std::array<VertexBufferLayoutDesc, 16> layouts{};
 
-  friend bool operator==(const VertexDescriptorSpec&, const VertexDescriptorSpec&) = default;
+  friend bool operator==(const VertexDescriptorSpec& lhs,
+                         const VertexDescriptorSpec& rhs) noexcept {
+    if (lhs.attributeCount != rhs.attributeCount || lhs.layoutCount != rhs.layoutCount) {
+      return false;
+    }
+    for (std::uint8_t i = 0u; i < lhs.attributeCount; ++i) {
+      if (lhs.attributes[i] != rhs.attributes[i]) return false;
+    }
+    for (std::uint8_t i = 0u; i < lhs.layoutCount; ++i) {
+      if (lhs.layouts[i] != rhs.layouts[i]) return false;
+    }
+    return true;
+  }
 
   std::uint64_t hash() const noexcept {
     constexpr std::uint64_t kFnvOffset = 1469598103934665603ull;
@@ -229,23 +242,25 @@ struct ProgrammableVertexDclSemantics {
   std::array<std::uint8_t, 16> usageIndex{};
 };
 
-inline std::optional<VertexDescriptorSpec> buildProgrammableVertexDescriptorSpec(
-    const core::VertexDeclSnapshot& decl, const ProgrammableVertexDclSemantics& vsSem,
-    const VertexStreamRuntimeFacts& facts, bool indexed, std::int32_t baseVertex) noexcept {
+inline bool buildProgrammableVertexDescriptorSpecInto(const core::VertexDeclSnapshot& decl,
+                                                      const ProgrammableVertexDclSemantics& vsSem,
+                                                      const VertexStreamRuntimeFacts& facts,
+                                                      bool indexed, std::int32_t baseVertex,
+                                                      VertexDescriptorSpec& out) noexcept {
   if (!vsSem.valid || (indexed && baseVertex < 0) || (facts.frequencies[0] & 0x80000000u) != 0u) {
-    return std::nullopt;
+    return false;
   }
-  VertexDescriptorSpec out{};
+  out.attributeCount = 0u;
+  out.layoutCount = 0u;
   const auto slotForStream = [](std::uint32_t stream) noexcept -> std::uint8_t {
     return static_cast<std::uint8_t>(stream == 0u ? 1u : 5u + stream);
   };
-  for (std::uint32_t regIdx = 0u; regIdx < 16u; ++regIdx) {
-    if ((vsSem.dclMask & (1u << regIdx)) == 0u) {
-      continue;
-    }
-    if (!vsSem.indexedInputRead && (vsSem.readMask & (1u << regIdx)) == 0u) {
-      continue;
-    }
+  std::uint32_t activeMask = vsSem.indexedInputRead
+                                 ? static_cast<std::uint32_t>(vsSem.dclMask)
+                                 : static_cast<std::uint32_t>(vsSem.dclMask & vsSem.readMask);
+  while (activeMask != 0u) {
+    const std::uint32_t regIdx = static_cast<std::uint32_t>(std::countr_zero(activeMask));
+    activeMask &= activeMask - 1u;
     const core::VertexElement* matched = nullptr;
     for (const auto& el : decl.elements) {
       if (el.stream >= core::kMaxStreams) continue;
@@ -260,7 +275,7 @@ inline std::optional<VertexDescriptorSpec> buildProgrammableVertexDescriptorSpec
     const std::uint32_t stream = matched->stream;
     if ((facts.nonNullMask & (1u << stream)) == 0u ||
         (facts.validOffsetMask & (1u << stream)) == 0u) {
-      return std::nullopt;
+      return false;
     }
     std::uint32_t stride = facts.strides[stream];
     if (stride == 0u) {
@@ -280,17 +295,24 @@ inline std::optional<VertexDescriptorSpec> buildProgrammableVertexDescriptorSpec
     const std::uint32_t freq = facts.frequencies[stream];
     if (stream != 0u && (freq & 0x80000000u) != 0u) {
       const std::uint32_t div = freq & 0x3fffffffu;
-      if (div == 0u) return std::nullopt;
+      if (div == 0u) return false;
       stepFunc = kVertexStepPerInstance;
       stepRate = div;
     }
     if (!out.addAttributeAndLayout(static_cast<std::uint8_t>(regIdx), slotForStream(stream),
                                    static_cast<std::uint8_t>(matched->type), matched->offset,
                                    stride, stepFunc, stepRate)) {
-      return std::nullopt;
+      return false;
     }
   }
-  if (out.attributeCount == 0u) {
+  return out.attributeCount != 0u;
+}
+
+inline std::optional<VertexDescriptorSpec> buildProgrammableVertexDescriptorSpec(
+    const core::VertexDeclSnapshot& decl, const ProgrammableVertexDclSemantics& vsSem,
+    const VertexStreamRuntimeFacts& facts, bool indexed, std::int32_t baseVertex) noexcept {
+  VertexDescriptorSpec out{};
+  if (!buildProgrammableVertexDescriptorSpecInto(decl, vsSem, facts, indexed, baseVertex, out)) {
     return std::nullopt;
   }
   return out;
