@@ -55,13 +55,16 @@ Tier 1–3 stateful and shader-policy domains (`R-VERIF-11`–`17`,
 
 - **Lean 4 (unbounded safety & refinement):** Pure `Init`/`Std` only (no
   `Mathlib`, no network fetches, zero `sorry`/`admit`/custom axioms). Audited by
-  `scripts/check/verify_lean_rings.sh` (`dxmt9-verify-lean-rings`, exits `77`
-  when `lake` is not installed). Never link Lean artifacts into runtime DLL/SO
-  binaries.
+  `scripts/check/verify_lean_rings.sh` (`dxmt9-verify-lean-rings`) and
+  `scripts/check/verify_lean_formal.sh` (`dxmt9-verify-lean-formal`; both exit
+  `77` when `lake` is not installed). Never link Lean artifacts into runtime
+  DLL/SO binaries.
 - **Executable Lean oracle + C++ differential spec:** Drive production C++
-  headers and the compiled Lean oracle (`dxmt9-ring-lean-oracle`) on identical
-  boundary and seeded traces (`dxmt9-ring-lean-differential-spec`). Any
-  mismatch is an immediate failure that must be minimized into a permanent
+  headers and the compiled Lean oracles (`dxmt9-ring-lean-oracle`,
+  `dxmt9-state-lean-oracle`, `dxmt9-formal-lean-oracle`) on identical boundary
+  and seeded traces (`dxmt9-ring-lean-differential-spec`,
+  `dxmt9-state-lean-differential-spec`, `dxmt9-formal-lean-differential-spec`).
+  Any mismatch is an immediate failure that must be minimized into a permanent
   Cargo-free regression under `tests/native/`.
 - **Ephyra exploratory falsification:** Run seeded PBT drivers (`ring_proof_pbt`,
   `direct_binding_shadow_pbt`, `pass_store_elision_pbt`,
@@ -115,10 +118,10 @@ Record incomplete runs and unmatched baselines explicitly.
 Pick the applicable commands from the repository root.
 
 ```sh
-meson test -C build dxmt9-verify-lean-rings dxmt9-ring-lean-differential-spec
+meson test -C build dxmt9-verify-lean-rings dxmt9-verify-lean-formal dxmt9-ring-lean-differential-spec dxmt9-state-lean-differential-spec dxmt9-formal-lean-differential-spec
 meson test -C build dxmt9-state-draw-transform-spec
 meson test -C build dxmt9-pe-query-stall-prop-spec dxmt9-pe-query-cost-prop-spec dxmt9-direct-wire-encode-spec
 meson test -C build dxmt9-ephyra-manifest-check dxmt9-test-check-ephyra-manifest dxmt9-test-hunt-ephyra
-bash scripts/check/verify_lean_rings.sh
+bash scripts/check/verify_lean_rings.sh && bash scripts/check/verify_lean_formal.sh
 bash scripts/check/verify_tla.sh
 ```
