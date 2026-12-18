@@ -10,6 +10,87 @@ differential C++ specs (`dxmt9-formal-lean-differential-spec`).
 private def parseNat? (s : String) : Option Nat := s.toNat?
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
+private def parsePassPlan (toks : Array String) (idx : Nat) : List Dxmt9Reduction.PassReduction.PassOp :=
+  if h : idx < toks.size then
+    match toks[idx] with
+    | "C" =>
+      if idx + 2 < toks.size then
+        match parseNat? toks[idx + 1]!, parseNat? toks[idx + 2]! with
+        | some rt, some val =>
+          .fullClear rt val :: parsePassPlan toks (idx + 3)
+        | _, _ => []
+      else []
+    | "B" =>
+      if idx + 2 < toks.size then
+        match parseNat? toks[idx + 1]!, parseNat? toks[idx + 2]! with
+        | some src, some dst =>
+          .blit src dst :: parsePassPlan toks (idx + 3)
+        | _, _ => []
+      else []
+    | "R" =>
+      -- R <rt> <loadTag:0=load,1=clear,2=dontCare> <clearVal> <opTag> <samp0> (99=none)
+      if idx + 5 < toks.size then
+        match parseNat? toks[idx + 1]!, parseNat? toks[idx + 2]!, parseNat? toks[idx + 3]!,
+              parseNat? toks[idx + 4]!, parseNat? toks[idx + 5]! with
+        | some rt, some ldTag, some clrVal, some opTag, some samp =>
+          let ld :=
+            if ldTag == 0 then Dxmt9Reduction.PassReduction.PassLoad.load
+            else if ldTag == 1 then .clear clrVal
+            else .dontCare
+          let sampList := if samp == 99 then [] else [samp]
+          .render { rt := rt, load := ld, store := .store, sampled := sampList, opTag := opTag } ::
+            parsePassPlan toks (idx + 6)
+        | _, _, _, _, _ => []
+      else []
+    | _ => []
+  else []
+termination_by toks.size - idx
+
+private def countDontCareStores : List Dxmt9Reduction.PassReduction.PassOp → Nat
+  | [] => 0
+  | .render p :: rest =>
+    (if p.store == .dontCare then 1 else 0) + countDontCareStores rest
+  | _ :: rest => countDontCareStores rest
+
+private def parseConstWrites (toks : Array String) (idx : Nat) : List Dxmt9Reduction.TraceReduction.ConstWrite :=
+  if h : idx + 1 < toks.size then
+    match parseNat? toks[idx], parseNat? toks[idx + 1] with
+    | some reg, some val =>
+      { reg := reg, val := val } :: parseConstWrites toks (idx + 2)
+    | _, _ => []
+  else []
+termination_by toks.size - idx
+
+private def parseNatList (toks : Array String) (idx : Nat) : List Nat :=
+  if h : idx < toks.size then
+    match parseNat? toks[idx] with
+    | some n => n :: parseNatList toks (idx + 1)
+    | none => []
+  else []
+termination_by toks.size - idx
+
+-- Stateful trace validator for shrinker oracle:
+-- op 0 = push (legal if depth < cap), op 1 = pop (legal if depth > 0), op 2 = nop (always legal).
+private def ringDepthStep (cap : Nat) (depth op : Nat) : Option Nat :=
+  if op == 0 then if depth < cap then some (depth + 1) else none
+  else if op == 1 then if depth > 0 then some (depth - 1) else none
+  else if op == 2 then some depth
+  else none
+
+-- Bug witness: trace reaches depth >= bugDepth AND subsequently executes a pop (op 1).
+private def reachesDepthThenPops (bugDepth : Nat) (ops : List Nat) : Bool :=
+  let rec go (d : Nat) (hit : Bool) : List Nat → Bool
+    | [] => false
+    | op :: rest =>
+      if op == 0 then
+        let d' := d + 1
+        go d' (hit || d' ≥ bugDepth) rest
+      else if op == 1 then
+        if hit then true else go (d - 1) hit rest
+      else
+        go d hit rest
+  go 0 false ops
+
 private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
     Dxmt9Lifetime.WaterlineState × Option String :=
   let toks := (line.trimAscii.toString.splitOn " ").filter (· ≠ "") |>.toArray
@@ -114,6 +195,47 @@ private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
             (val != 0) upB
           (wl, some s!"{bool01 d.useDummy} {bool01 d.needUpload} {d.floatCount} {d.uploadBytes}")
         | _, _, _, _, _, _ => (wl, some "error bad_args")
+      else (wl, some "error bad_args")
+    -- Part A: Safe multi-pass reduction (store elision, clear fusion, blit hoist)
+    | "pass_reduce" =>
+      if toks.size >= 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some liveMask, some undef =>
+          let liveOut : Nat → Bool := fun a => ((liveMask >>> a) &&& 1) != 0
+          let plan := parsePassPlan toks 3
+          let red := Dxmt9Reduction.PassReduction.reducePassPlan liveOut plan
+          let initMem : Dxmt9Reduction.PassReduction.AttachMem := fun a => (a + 1) * 10
+          let mOrig := Dxmt9Reduction.PassReduction.evalPlan undef initMem plan
+          let mRed := Dxmt9Reduction.PassReduction.evalPlan undef initMem red
+          let allLiveEq := [0, 1, 2, 3].all fun a => !liveOut a || mRed a == mOrig a
+          let dcCnt := countDontCareStores red
+          (wl, some s!"{red.length} {dcCnt} {bool01 allLiveEq} {mRed 0} {mRed 1} {mRed 2} {mRed 3}")
+        | _, _ => (wl, some "error bad_args")
+      else (wl, some "error bad_args")
+    -- Part A: Safe constant-write coalescing
+    | "const_coalesce" =>
+      let ws := parseConstWrites toks 1
+      let red := Dxmt9Reduction.TraceReduction.coalesceConstWrites ws
+      let rf0 : Dxmt9Reduction.TraceReduction.RegFile := fun _ => 0
+      let rOrig := Dxmt9Reduction.TraceReduction.evalConstWrites rf0 ws
+      let rRed := Dxmt9Reduction.TraceReduction.evalConstWrites rf0 red
+      let eq8 := [0, 1, 2, 3, 4, 5, 6, 7].all fun i => rRed i == rOrig i
+      (wl, some s!"{red.length} {bool01 eq8} {rRed 0} {rRed 1} {rRed 2} {rRed 3} {rRed 4} {rRed 5} {rRed 6} {rRed 7}")
+    -- Part B: Safe 1-minimal counterexample shrinker (well-founded, zero fuel)
+    | "shrink_witness" =>
+      if toks.size >= 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some cap, some bugDepth =>
+          let trace := parseNatList toks 3
+          let step := ringDepthStep cap
+          let fails := reachesDepthThenPops bugDepth
+          let shrunk := Dxmt9Reduction.Shrinker.shrinkToFixpoint step 0 fails trace
+          let valid := Dxmt9Reduction.Shrinker.isValidTrace step 0 shrunk
+          let stillFail := fails shrunk
+          let oneMin := (List.range shrunk.length).all fun i =>
+            !(Dxmt9Reduction.Shrinker.isWitness step 0 fails (Dxmt9Reduction.Shrinker.deleteAt shrunk i))
+          (wl, some s!"{shrunk.length} {bool01 valid} {bool01 stillFail} {bool01 oneMin}")
+        | _, _ => (wl, some "error bad_args")
       else (wl, some "error bad_args")
     | _ => (wl, some "error unknown_cmd")
 

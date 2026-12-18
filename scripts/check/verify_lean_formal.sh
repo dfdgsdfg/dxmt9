@@ -37,6 +37,9 @@ required_files=(
   "Dxmt9Query/ReplayReceipt.lean"
   "Dxmt9Wire/ChunkValidateV2.lean"
   "Dxmt9ShaderPolicy/ShaderPolicy.lean"
+  "Dxmt9Reduction/TraceReduction.lean"
+  "Dxmt9Reduction/PassReduction.lean"
+  "Dxmt9Reduction/Shrinker.lean"
   "Dxmt9Formal.lean"
   "Dxmt9Formal/AxiomAudit.lean"
   "Dxmt9Formal/OracleMain.lean"
@@ -57,6 +60,9 @@ proof_modules=(
   "Dxmt9Query/ReplayReceipt.lean"
   "Dxmt9Wire/ChunkValidateV2.lean"
   "Dxmt9ShaderPolicy/ShaderPolicy.lean"
+  "Dxmt9Reduction/TraceReduction.lean"
+  "Dxmt9Reduction/PassReduction.lean"
+  "Dxmt9Reduction/Shrinker.lean"
 )
 for rel in "${proof_modules[@]}"; do
   mod_path="$lean_dir/$rel"
@@ -71,7 +77,7 @@ for rel in "${proof_modules[@]}"; do
 done
 
 pushd "$lean_dir" >/dev/null
-lake build Dxmt9State Dxmt9Formal
+lake build Dxmt9State Dxmt9Reduction Dxmt9Formal
 lake build dxmt9-state-lean-oracle dxmt9-formal-lean-oracle
 state_audit_output="$(lake env lean Dxmt9State/AxiomAudit.lean 2>&1)"
 formal_audit_output="$(lake env lean Dxmt9Formal/AxiomAudit.lean 2>&1)"
@@ -116,10 +122,10 @@ def audit(label: str, text: str, min_theorems: int) -> int:
 
 
 n_state = audit("Dxmt9State", sys.argv[1], 17)
-n_formal = audit("Dxmt9Formal", sys.argv[2], 32)
+n_formal = audit("Dxmt9Formal", sys.argv[2], 53)
 print(
     f"verify_lean_formal: {n_state + n_formal} theorems audited "
-    f"({n_state} Tier 1a + {n_formal} Tier 1b-3; core-only axioms, zero sorryAx)"
+    f"({n_state} Tier 1a + {n_formal} Tier 1b-3 & safe reductions; core-only axioms, zero sorryAx)"
 )
 PY
 
@@ -140,8 +146,8 @@ if [[ "$state_smoke" != "$state_expected" ]]; then
   exit 1
 fi
 
-formal_smoke="$(printf 'ping\ntbdr_subres 0 0\nwl_reset\nwl_begin\nwl_end 1\nqry_receipt 5 5 5 0\nvs_bank_reg 0\nquit\n' | "$formal_oracle")"
-formal_expected="$(printf 'pong\n1\n0\n1 0\n1\n1\n0 0 8 0 21')"
+formal_smoke="$(printf 'ping\ntbdr_subres 0 0\nwl_reset\nwl_begin\nwl_end 1\nqry_receipt 5 5 5 0\nvs_bank_reg 0\npass_reduce 1 777 C 0 5 R 0 0 0 1 99 C 0 9\nconst_coalesce 0 11 1 22 0 33\nshrink_witness 4 2 2 0 2 0 2 1 2\nquit\n' | "$formal_oracle")"
+formal_expected="$(printf 'pong\n1\n0\n1 0\n1\n1\n0 0 8 0 21\n2 1 1 9 20 30 40\n2 1 33 22 0 0 0 0 0 0\n3 1 1 1')"
 if [[ "$formal_smoke" != "$formal_expected" ]]; then
   echo "verify_lean_formal: formal oracle smoke mismatch" >&2
   printf 'expected:\n%s\nactual:\n%s\n' "$formal_expected" "$formal_smoke" >&2
