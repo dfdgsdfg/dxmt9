@@ -161,3 +161,31 @@ bash scripts/run_python.sh scripts/perf/run_pbt_bench.py --mode abba \
 bash scripts/run_python.sh scripts/perf/run_pbt_bench.py --mode policy-abba \
   --bin build/benchmarks/dxmt9-bench --compare lowering --batch 8 --warmup 30 --iters 25 --rounds 4
 ```
+
+## Native Metal 4 GPU V2 replay (`dxmt9-bench-gpu`)
+
+`benchmarks/dxmt9_bench_gpu.mm` compiles an uninstrumented `-O3 -DNDEBUG`
+Objective-C++ runner (`meson compile -C build dxmt9-bench-gpu`) that maps
+synthetic V2 object IDs onto live `D9CDevice` / Metal 4 resources (preserving
+RT-to-texture owner aliasing, D24S8 depth-stencil attachments, finite FVF/VDecl
+geometry, and `vs_3_0`/`ps_3_0` shaders), checks `PassLoweringStats` and
+bit-for-bit RT0 pixel parity outside timing, and measures `submit_ns`,
+`encode_ns`, and end-to-end GPU completion `elapsed_ns`. Metal driver heap
+allocations are outside C++ `operator new` hooks, so GPU rows report
+`allocation_scope = "unmeasured-metal-driver"` and `gpu_errors == 0`.
+
+```sh
+# 1) Verify all 8 PBT seeds on Metal 4 with MTL_DEBUG_LAYER=1 + RT0 pixel parity:
+bash scripts/run_python.sh scripts/perf/generate_pbt_bench_corpus.py \
+  --out benchmarks/seeds/pbt \
+  --verify-bench build/benchmarks/dxmt9-bench \
+  --verify-gpu-bench build/benchmarks/dxmt9-bench-gpu
+
+# 2) Clean observer-OFF Metal 4 GPU baseline & Conservative vs TBDR GPU ABBA:
+bash scripts/run_python.sh scripts/perf/run_pbt_bench.py --backend gpu --mode baseline \
+  --bin build/benchmarks/dxmt9-bench-gpu --batch 1 --warmup 5 --iters 15 --rounds 4 \
+  --json-out benchmarks/results/pbt_gpu_base.json --raw-out benchmarks/results/pbt_gpu_base.jsonl
+bash scripts/bench_compare.sh benchmarks/results/pbt_gpu_base.json benchmarks/results/pbt_gpu_base.json
+bash scripts/run_python.sh scripts/perf/run_pbt_bench.py --backend gpu --mode policy-abba \
+  --bin build/benchmarks/dxmt9-bench-gpu --compare lowering --batch 1 --warmup 5 --iters 15 --rounds 4
+```

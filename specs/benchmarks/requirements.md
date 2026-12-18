@@ -264,13 +264,15 @@ Traceability: `R-BENCH-1.1`–`1.3`, `R-BENCH-2.1`–`2.6`, `R-VERIF-8.6`–`8.1
 `R-BACK-45.14`
 
 **R-BENCH-8.1 (Shared frozen-seed corpus with strict execution isolation)**
-`dxmt9-bench` may execute frozen, deterministic command-chunk or state-sequence
-seeds registered in `tests/ephyra/MANIFEST.toml` (`perf_corpus = true`) as
-first-class native benchmark workloads. To preserve `R-BENCH-1.3`, benchmark
-timing runs must execute exclusively on clean release/O3 uninstrumented builds
-with LLVM coverage instrumentation, ASan/UBSan, differential oracles, and
-per-draw diagnostic observers compiled or gated OFF. Timings observed inside an
-Ephyra discovery run must never be reported as benchmark evidence.
+`dxmt9-bench` (CPU) and `dxmt9-bench-gpu` (Metal 4 GPU) execute frozen,
+deterministic canonical V2 command-chunk seeds registered in
+`benchmarks/seeds/MANIFEST.toml`, `benchmarks/seeds/pbt/MANIFEST.toml`, or
+`tests/ephyra/MANIFEST.toml` (`perf_corpus = true`) as native benchmark
+workloads. To preserve `R-BENCH-1.3`, benchmark timing runs must execute
+exclusively on clean release/O3 uninstrumented builds with LLVM coverage
+instrumentation, ASan/UBSan, differential oracles, and per-draw diagnostic
+observers compiled or gated OFF. Timings observed inside an Ephyra discovery
+run must never be reported as benchmark evidence.
 
 **R-BENCH-8.2 (Adversarial worst-case workload graduation)** Pathological
 sequences discovered by Ephyra cost-budget properties (`R-VERIF-8.10`)—such as
@@ -281,12 +283,13 @@ benchmark workload must record its `campaign_id`, seed file path, exact SHA-256
 digest, and workload class in both `tests/ephyra/MANIFEST.toml` and the
 benchmark result JSON.
 
-**R-BENCH-8.3 (Same-input provider differential timing)** `dxmt9-bench` must
-support executing identical frozen V2 wire-chunk workloads across selectable
-pass-lowering modes (`PassLoweringMode::Tbdr` vs `PassLoweringMode::Conservative`
-under `R-BACK-46.x`) in alternating order within the same host
-session, discarding warm-up iterations and reporting unfiltered per-iteration
-`P50`, `P95`, `P99`, `draws/sec`, and `ns/draw` per mode.
+**R-BENCH-8.3 (Same-input provider differential timing)** `dxmt9-bench` (CPU
+null sink) and `dxmt9-bench-gpu` (live Metal 4 GPU queue) must support executing
+identical frozen V2 wire-chunk workloads across selectable pass-lowering modes
+(`PassLoweringMode::Tbdr` vs `PassLoweringMode::Conservative` under `R-BACK-46.x`)
+in alternating ABBA order within the same host session, checking semantic or
+RT0 pixel parity outside timing, discarding warm-up iterations, and reporting
+unfiltered per-iteration latency, `draws/sec`, and `ns/draw` per mode.
 
 **R-BENCH-8.4 (Separation of architectural counter pass and timing pass)**
 Architectural budget counters required by `R-BENCH-2.3`–`2.6` and `R-VERIF-8.10`

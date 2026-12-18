@@ -84,6 +84,71 @@ def make_row(
     }
 
 
+def make_gpu_row(
+    *,
+    lane: str = "direct-wire-gpu",
+    seed_id: str = "pass_elision_tbdr",
+    workload_class: str = "pass_elision",
+    round_id: int = 0,
+    sample_id: int = 0,
+    iterations: int = 1,
+    elapsed_ns: float = 1200000.0,
+    submit_ns: float = 80000.0,
+    encode_ns: float = 400000.0,
+    draw_count: int = 512,
+    record_count: int = 599,
+    opened_passes: int = 86,
+    discarded_color_stores: int = 85,
+    discarded_depth_stores: int = 85,
+    discarded_stencil_stores: int = 85,
+    fused_subpasses: int = 0,
+    elided_subpass_stores: int = 0,
+    fullscreen_overwrite_dont_care_loads: int = 0,
+    memoryless_surfaces_created: int = 0,
+    gpu_errors: int = 0,
+    qualification: str = "observer-off-native-metal4-gpu",
+) -> dict:
+    total_draws = draw_count * iterations
+    total_records = record_count * iterations
+    return {
+        "scenario": "direct_metal4_gpu",
+        "lane": lane,
+        "qualification": qualification,
+        "pass_lowering": "tbdr" if lane != "conservative" else "conservative",
+        "rt_width": 1280,
+        "rt_height": 720,
+        "seed_id": seed_id,
+        "seed_sha256": "b" * 64,
+        "campaign_id": "pbt-bench-v1",
+        "source": "MIT-owned deterministic property-fuzz V2 benchmark generator",
+        "workload_class": workload_class,
+        "seed": str(ROOT / "benchmarks/seeds/pbt" / f"{seed_id}.bin"),
+        "round": round_id,
+        "sample": sample_id,
+        "iterations": iterations,
+        "elapsed_ns": elapsed_ns,
+        "submit_ns": submit_ns,
+        "encode_ns": encode_ns,
+        "record_count": record_count,
+        "draw_count": draw_count,
+        "draws_per_sec": total_draws * 1e9 / elapsed_ns,
+        "ns_per_record": elapsed_ns / total_records,
+        "ns_per_draw": elapsed_ns / total_draws,
+        "gpu_errors": gpu_errors,
+        "pixel_parity_checked": True,
+        "opened_passes": opened_passes,
+        "discarded_color_stores": discarded_color_stores,
+        "discarded_depth_stores": discarded_depth_stores,
+        "discarded_stencil_stores": discarded_stencil_stores,
+        "fused_subpasses": fused_subpasses,
+        "elided_subpass_stores": elided_subpass_stores,
+        "fullscreen_overwrite_dont_care_loads": fullscreen_overwrite_dont_care_loads,
+        "memoryless_surfaces_created": memoryless_surfaces_created,
+        "counter_scope": "separate-metal4-gpu-precheck",
+        "allocation_scope": "unmeasured-metal-driver",
+    }
+
+
 class PbtBenchCorpusTests(unittest.TestCase):
     def test_corpus_determinism_and_parity(self):
         committed = ROOT / "benchmarks/seeds/pbt"
@@ -252,6 +317,78 @@ class PbtBenchCorpusTests(unittest.TestCase):
         )
         self.assertFalse(reg)
         self.assertAlmostEqual(summaries[0]["ratio"], 2.5)
+
+    def test_gpu_baseline_and_abba(self):
+        manifest = ROOT / "benchmarks/seeds/pbt/MANIFEST.toml"
+        manifest_sha = sha256(manifest.read_bytes()).hexdigest()
+        gpu_rows = [make_gpu_row(sample_id=i, elapsed_ns=1200000.0 + i * 5000.0) for i in range(4)]
+        agg = RUN.aggregate_baseline(
+            gpu_rows,
+            manifest_path=manifest,
+            manifest_sha256=manifest_sha,
+            pass_lowering="tbdr",
+            policy="off",
+            batch=1,
+            machine="arm64-darwin",
+        )
+        self.assertEqual(agg["provider_lane"], "direct_wire_metal4_gpu:tbdr")
+        entry = agg["results"]["direct_metal4_gpu:pass_elision_tbdr"]
+        self.assertEqual(entry["execution_scope"], "native-metal4-gpu-observer-off")
+        self.assertNotIn("post_warmup_allocs", entry["counters"])
+        self.assertIn("submit_ms", entry["spread"])
+        self.assertIn("encode_ms", entry["spread"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "gpu.json"
+            p.write_text(json.dumps(agg), encoding="utf-8")
+            res = subprocess.run(
+                [str(ROOT / "scripts/bench_compare.sh"), str(p), str(p)],
+                capture_output=True,
+                text=True,
+                env=os.environ.copy(),
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+        def gpu_abba(b_ns: float, b_fused: int = 0, b_err: int = 0):
+            out = []
+            for r in range(4):
+                is_a = r % 4 in (0, 3)
+                out.append(
+                    make_gpu_row(
+                        lane="baseline" if is_a else "candidate",
+                        round_id=r,
+                        sample_id=0,
+                        elapsed_ns=1200000.0 if is_a else b_ns,
+                        fused_subpasses=0 if is_a else b_fused,
+                        gpu_errors=0 if is_a else b_err,
+                    )
+                )
+            return out
+
+        summaries, reg = RUN.summarize_abba_rows(gpu_abba(1200000.0, b_fused=2), lane_a="baseline", lane_b="candidate")
+        self.assertFalse(reg)
+        self.assertTrue(summaries[0]["gpu"])
+        with self.assertRaises(ValueError):
+            RUN.summarize_abba_rows(gpu_abba(1200000.0, b_err=1), lane_a="baseline", lane_b="candidate")
+
+        pol = []
+        for r in range(4):
+            is_a = r % 4 in (0, 3)
+            pol.append(
+                make_gpu_row(
+                    lane="conservative" if is_a else "tbdr",
+                    qualification="observer-off-native-metal4-gpu-policy-abba",
+                    round_id=r,
+                    sample_id=0,
+                    elapsed_ns=1400000.0 if is_a else 1100000.0,
+                    discarded_color_stores=0 if is_a else 85,
+                )
+            )
+        pol_sum, pol_reg = RUN.summarize_abba_rows(
+            pol, lane_a="conservative", lane_b="tbdr", is_policy_abba=True
+        )
+        self.assertFalse(pol_reg)
+        self.assertLess(pol_sum[0]["ratio"], 1.0)
 
 
 if __name__ == "__main__":
