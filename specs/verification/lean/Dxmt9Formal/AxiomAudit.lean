@@ -45,3 +45,26 @@ import Dxmt9Formal
 #print axioms Dxmt9ShaderPolicy.decideVsBankUpload_never_skips_stale
 #print axioms Dxmt9ShaderPolicy.backend_key_isolates_msl_and_air
 #print axioms Dxmt9ShaderPolicy.ps3_ffp_fog_always_off
+
+-- Safe Reductions (Part A: Trace/Pass/Barrier Reductions & Part B: 1-Minimal Shrinker)
+#print axioms Dxmt9Reduction.TraceReduction.shadow_trace_reduction_sound
+#print axioms Dxmt9Reduction.TraceReduction.shadow_trace_reduction_non_expanding
+#print axioms Dxmt9Reduction.TraceReduction.coalesceConstWrites_sound
+#print axioms Dxmt9Reduction.TraceReduction.coalesceConstWrites_length_le
+#print axioms Dxmt9Reduction.TraceReduction.uploadTrimmedElided_preserves_used_reads
+#print axioms Dxmt9Reduction.PassReduction.isDeadAfter_sound
+#print axioms Dxmt9Reduction.PassReduction.storeElision_backward_dead_sound
+#print axioms Dxmt9Reduction.PassReduction.independent_blit_hoist_sound
+#print axioms Dxmt9Reduction.PassReduction.consecutive_fullClear_elision_sound
+#print axioms Dxmt9Reduction.PassReduction.fuse_clear_into_pass_sound
+#print axioms Dxmt9Reduction.PassReduction.rewritePassOnce_sound
+#print axioms Dxmt9Reduction.PassReduction.elideDeadStores_sound
+#print axioms Dxmt9Reduction.PassReduction.reducePassPlan_sound
+#print axioms Dxmt9Reduction.PassReduction.reducePassPlan_length_le
+#print axioms Dxmt9Reduction.PassReduction.stepBarrierElided_covers_hazard
+#print axioms Dxmt9Reduction.Shrinker.deleteChunk_length_lt
+#print axioms Dxmt9Reduction.Shrinker.ddminCandidates_all_shorter
+#print axioms Dxmt9Reduction.Shrinker.shrinkStep_sound
+#print axioms Dxmt9Reduction.Shrinker.shrinkToFixpoint_preserves_witness
+#print axioms Dxmt9Reduction.Shrinker.shrinkToFixpoint_one_minimal
+#print axioms Dxmt9Reduction.Shrinker.shrinkToFixpoint_pair_minimal

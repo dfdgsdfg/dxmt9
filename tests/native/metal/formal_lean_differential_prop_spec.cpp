@@ -500,6 +500,184 @@ void testShaderPolicyDifferential(LeanOracleClient& oracle) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 6. Safe Reductions (Part A: Pass/Const Reduction & Part B: 1-Minimal Shrinker)
+// ---------------------------------------------------------------------------
+void testSafeReductionsDifferential(LeanOracleClient& oracle) {
+  std::mt19937_64 rng(0x5AF32ED0ULL);
+
+  // 6a. Multi-pass safe reduction (store elision, clear fusion, independent blit hoist):
+  // verify against independent C++ big-step attachment memory evaluator on 150 randomized plans.
+  auto evalCppPassPlan = [](std::uint64_t undef, const std::vector<std::string>& ops) {
+    std::array<std::uint64_t, 4> mem{10u, 20u, 30u, 40u};
+    for (std::size_t i = 0u; i < ops.size();) {
+      if (ops[i] == "C") {
+        const std::size_t rt = static_cast<std::size_t>(std::stoul(ops[i + 1]));
+        const std::uint64_t val = std::stoull(ops[i + 2]);
+        mem[rt] = val;
+        i += 3u;
+      } else if (ops[i] == "B") {
+        const std::size_t src = static_cast<std::size_t>(std::stoul(ops[i + 1]));
+        const std::size_t dst = static_cast<std::size_t>(std::stoul(ops[i + 2]));
+        mem[dst] = mem[src];
+        i += 3u;
+      } else {
+        const std::size_t rt = static_cast<std::size_t>(std::stoul(ops[i + 1]));
+        const std::uint64_t ld = std::stoull(ops[i + 2]);
+        const std::uint64_t clr = std::stoull(ops[i + 3]);
+        const std::uint64_t tag = std::stoull(ops[i + 4]);
+        const std::uint64_t samp = std::stoull(ops[i + 5]);
+        const std::uint64_t loaded = (ld == 0u) ? mem[rt] : ((ld == 1u) ? clr : undef);
+        std::uint64_t outVal = loaded + tag * 7u + 3u;
+        if (samp != 99u) {
+          outVal = outVal * 31u + mem[static_cast<std::size_t>(samp)] + 1u;
+        }
+        mem[rt] = outVal;
+        i += 6u;
+      }
+    }
+    return mem;
+  };
+
+  std::uint64_t totalPassOpsOrig = 0u;
+  std::uint64_t totalPassOpsReduced = 0u;
+  std::uint64_t totalDontCareStores = 0u;
+  for (int trial = 0; trial < 150; ++trial) {
+    const std::uint32_t liveMask = static_cast<std::uint32_t>(1u + (rng() % 15u));
+    const std::uint64_t undef = 900u + static_cast<std::uint64_t>(trial);
+    const std::size_t numOps = static_cast<std::size_t>(2u + (rng() % 7u));
+    std::vector<std::string> toks;
+    for (std::size_t k = 0u; k < numOps; ++k) {
+      const std::uint32_t kind = static_cast<std::uint32_t>(rng() % 10u);
+      if (kind < 3u) {
+        toks.push_back("C");
+        toks.push_back(std::to_string(rng() % 4u));
+        toks.push_back(std::to_string(rng() % 20u));
+      } else if (kind < 5u) {
+        toks.push_back("B");
+        toks.push_back(std::to_string(rng() % 4u));
+        toks.push_back(std::to_string(rng() % 4u));
+      } else {
+        toks.push_back("R");
+        toks.push_back(std::to_string(rng() % 4u));
+        toks.push_back(std::to_string(rng() % 2u));  // 0=load, 1=clear
+        toks.push_back(std::to_string(rng() % 20u));
+        toks.push_back(std::to_string(rng() % 5u));
+        toks.push_back((rng() % 3u == 0u) ? "99" : std::to_string(rng() % 4u));
+      }
+    }
+    std::ostringstream q;
+    q << "pass_reduce " << liveMask << " " << undef;
+    for (const auto& t : toks)
+      q << " " << t;
+
+    const std::string ans = oracle.query(q.str());
+    std::istringstream iss(ans);
+    std::size_t redLen = 0u;
+    std::size_t dcStores = 0u;
+    int allLiveEq = 0;
+    std::array<std::uint64_t, 4> redMem{};
+    CHECK(static_cast<bool>(iss >> redLen >> dcStores >> allLiveEq >> redMem[0] >> redMem[1] >>
+                            redMem[2] >> redMem[3]));
+    CHECK(redLen <= numOps);
+    CHECK_EQ(allLiveEq, 1);
+    const auto cppMem = evalCppPassPlan(undef, toks);
+    for (std::size_t a = 0u; a < 4u; ++a) {
+      if ((liveMask & (1u << a)) != 0u) {
+        CHECK_EQ(redMem[a], cppMem[a]);
+      }
+    }
+    totalPassOpsOrig += numOps;
+    totalPassOpsReduced += redLen;
+    totalDontCareStores += dcStores;
+  }
+  CHECK(totalPassOpsReduced < totalPassOpsOrig);
+  CHECK(totalDontCareStores > 0u);
+
+  // 6b. Constant-write coalescing differential verification.
+  for (int trial = 0; trial < 100; ++trial) {
+    const std::size_t nWrites = static_cast<std::size_t>(1u + (rng() % 14u));
+    std::array<std::uint64_t, 8> regs{};
+    std::ostringstream q;
+    q << "const_coalesce";
+    for (std::size_t k = 0u; k < nWrites; ++k) {
+      const std::size_t r = static_cast<std::size_t>(rng() % 8u);
+      const std::uint64_t v = 1u + (rng() % 500u);
+      regs[r] = v;
+      q << " " << r << " " << v;
+    }
+    const std::string ans = oracle.query(q.str());
+    std::istringstream iss(ans);
+    std::size_t redLen = 0u;
+    int eq8 = 0;
+    std::array<std::uint64_t, 8> leanRegs{};
+    CHECK(static_cast<bool>(iss >> redLen >> eq8 >> leanRegs[0] >> leanRegs[1] >> leanRegs[2] >>
+                            leanRegs[3] >> leanRegs[4] >> leanRegs[5] >> leanRegs[6] >>
+                            leanRegs[7]));
+    CHECK(redLen <= nWrites);
+    CHECK_EQ(eq8, 1);
+    for (std::size_t r = 0u; r < 8u; ++r) {
+      CHECK_EQ(leanRegs[r], regs[r]);
+    }
+  }
+
+  // 6c. Safe 1-minimal counterexample shrinker (well-founded, zero fuel):
+  // generate 80 valid failing traces padded with random legal pushes/pops/nops and verify
+  // `shrinkToFixpoint` always shrinks to exact minimal length `bugDepth + 1`, preserving validity,
+  // failure witness, and 1-minimality.
+  for (int trial = 0; trial < 80; ++trial) {
+    const std::uint32_t cap = static_cast<std::uint32_t>(3u + (rng() % 4u));
+    const std::uint32_t bugDepth = static_cast<std::uint32_t>(1u + (rng() % cap));
+    std::vector<std::uint32_t> trace;
+    std::uint32_t depth = 0u;
+    bool hit = false;
+    bool triggered = false;
+    // Build a legal trace with noisy nops and push/pop pairs, then guarantee bug trigger.
+    for (int step = 0; step < 18; ++step) {
+      const std::uint32_t choice = static_cast<std::uint32_t>(rng() % 3u);
+      if (choice == 0u && depth < cap) {
+        trace.push_back(0u);
+        ++depth;
+        if (depth >= bugDepth) hit = true;
+      } else if (choice == 1u && depth > 0u) {
+        trace.push_back(1u);
+        --depth;
+        if (hit) triggered = true;
+      } else {
+        trace.push_back(2u);
+      }
+    }
+    while (!hit) {
+      trace.push_back(0u);
+      ++depth;
+      if (depth >= bugDepth) hit = true;
+    }
+    if (!triggered) {
+      trace.push_back(1u);
+      --depth;
+    }
+    trace.push_back(2u);  // trailing noise
+
+    std::ostringstream q;
+    q << "shrink_witness " << cap << " " << bugDepth;
+    for (std::uint32_t op : trace)
+      q << " " << op;
+
+    const std::string ans = oracle.query(q.str());
+    std::istringstream iss(ans);
+    std::size_t shrunkLen = 0u;
+    int stillValid = 0;
+    int stillFails = 0;
+    int oneMin = 0;
+    CHECK(static_cast<bool>(iss >> shrunkLen >> stillValid >> stillFails >> oneMin));
+    CHECK(shrunkLen <= trace.size());
+    CHECK_EQ(shrunkLen, static_cast<std::size_t>(bugDepth + 1u));
+    CHECK_EQ(stillValid, 1);
+    CHECK_EQ(stillFails, 1);
+    CHECK_EQ(oneMin, 1);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -526,6 +704,7 @@ int main(int argc, char** argv) {
   testQueryReceiptDifferential(oracle);
   testWireChunkGeometryDifferential(oracle);
   testShaderPolicyDifferential(oracle);
+  testSafeReductionsDifferential(oracle);
 
   oracle.close();
   std::printf("formal_lean_differential_prop_spec: PASS (%" PRIu64

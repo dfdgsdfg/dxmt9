@@ -31,6 +31,10 @@ lean_lib Dxmt9ShaderPolicy where
   roots := #[`Dxmt9ShaderPolicy.ShaderPolicy]
 
 @[default_target]
+lean_lib Dxmt9Reduction where
+  roots := #[`Dxmt9Reduction.TraceReduction, `Dxmt9Reduction.PassReduction, `Dxmt9Reduction.Shrinker]
+
+@[default_target]
 lean_lib Dxmt9Formal where
 
 lean_exe «dxmt9-ring-lean-oracle» where

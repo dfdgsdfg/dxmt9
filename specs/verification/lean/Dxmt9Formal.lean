@@ -3,3 +3,6 @@ import Dxmt9Lifetime.Lifetime
 import Dxmt9Query.ReplayReceipt
 import Dxmt9Wire.ChunkValidateV2
 import Dxmt9ShaderPolicy.ShaderPolicy
+import Dxmt9Reduction.TraceReduction
+import Dxmt9Reduction.PassReduction
+import Dxmt9Reduction.Shrinker
