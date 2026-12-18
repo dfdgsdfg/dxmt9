@@ -8,9 +8,7 @@
 #include <bit>
 #include <cstring>
 #include <type_traits>
-#if defined(__aarch64__)
-#include <arm_neon.h>
-#elif defined(__SSE2__)
+#if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
 
@@ -595,14 +593,14 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
     }
 #if defined(__aarch64__)
     for (std::uint32_t r = 0; r < range.registerCount; ++r) {
-      alignas(16) std::uint32_t curArr[4];
-      alignas(16) std::uint32_t nxtArr[4];
-      std::memcpy(curArr, dst + r * 16u, 16u);
-      std::memcpy(nxtArr, srcBytes + r * 16u, 16u);
-      const uint32x4_t cur = vld1q_u32(curArr);
-      const uint32x4_t nxt = vld1q_u32(nxtArr);
-      if (vminvq_u32(vceqq_u32(cur, nxt)) != 0xffffffffu) {
-        std::memcpy(dst + r * 16u, nxtArr, 16u);
+      std::uint64_t a0, a1, b0, b1;
+      std::memcpy(&a0, dst + r * 16u, 8u);
+      std::memcpy(&a1, dst + r * 16u + 8u, 8u);
+      std::memcpy(&b0, srcBytes + r * 16u, 8u);
+      std::memcpy(&b1, srcBytes + r * 16u + 8u, 8u);
+      if (((a0 ^ b0) | (a1 ^ b1)) != 0ull) {
+        std::memcpy(dst + r * 16u, &b0, 8u);
+        std::memcpy(dst + r * 16u + 8u, &b1, 8u);
         const std::uint32_t reg = range.startRegister + r;
         dirtyConstFloatMask[stage][reg >> 6] |= (1ull << (reg & 63u));
         anyChanged = true;
@@ -867,8 +865,12 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           }
           if (!v.valid) continue;
           if (apply) {
-            (v.stage ? pixelShader : vertexShader) = handle(v.handleIndex);
-            dirty = dirty | (D::Pipeline | D::DrawVolatile);
+            const auto newH = handle(v.handleIndex);
+            auto& slot = v.stage ? pixelShader : vertexShader;
+            if (slot != newH) {
+              slot = newH;
+              dirty = dirty | (D::Pipeline | D::DrawVolatile);
+            }
           }
         }
         break;
@@ -884,9 +886,12 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           }
           if (!v.valid) continue;
           if (apply) {
-            fvf = v.value;
-            vertexDeclaration = handle(v.handleIndex);
-            dirty = dirty | (D::Pipeline | D::Streams | D::FfpVs);
+            const auto newH = handle(v.handleIndex);
+            if (fvf != v.value || vertexDeclaration != newH) {
+              fvf = v.value;
+              vertexDeclaration = newH;
+              dirty = dirty | (D::Pipeline | D::Streams | D::FfpVs);
+            }
           }
         }
         break;
@@ -900,9 +905,12 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           }
           if (!v.valid) continue;
           if (apply) {
-            indexBuffer = handle(v.handleIndex);
-            indexBufferIndex = v.handleIndex;
-            dirty = dirty | D::IndexBuffer;
+            const auto newH = handle(v.handleIndex);
+            if (indexBuffer != newH || indexBufferIndex != v.handleIndex) {
+              indexBuffer = newH;
+              indexBufferIndex = v.handleIndex;
+              dirty = dirty | D::IndexBuffer;
+            }
           }
         }
         break;
