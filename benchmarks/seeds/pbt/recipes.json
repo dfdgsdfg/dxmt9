@@ -4,6 +4,12 @@
   "generator_seed": 20261218,
   "cases_per_workload": 64,
   "target_draws": 512,
+  "source_assets": {
+    "agents/skills/workload-hunt/assets/cop-pass.json": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
+    "agents/skills/workload-hunt/assets/sfiv.json": "76d6fa5164946edc3fdf3b26c9837763658a7f36b83b159895493d1f3a27f1fc",
+    "agents/skills/workload-hunt/assets/3dmark05.json": "7e991edd78d0710be948370caaa31800e28b0bbef69c32b472a14723621de1a1",
+    "agents/skills/workload-hunt/assets/3dmark06.json": "427034d706da20f3ad253b5f71a80abc5c28a111fd7c21e4490f38d998573a80"
+  },
   "workloads": {
     "steady_512": {
       "file": "steady_512.bin",
@@ -298,6 +304,72 @@
           "offset_churn"
         ],
         "score": 28.0
+      }
+    },
+    "cop_deferred_subpass": {
+      "file": "cop_deferred_subpass.bin",
+      "sha256": "698966360df7a01b3572084e17d065df960c42dfab2d02b6a17ffd0e5edb2251",
+      "workload_class": "cop_deferred",
+      "record_count": 579,
+      "draw_count": 512,
+      "byte_size": 153392,
+      "meta": {
+        "asset": "cop-pass.json",
+        "asset_sha256": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
+        "groups": 32,
+        "draws_per_group": 16,
+        "dag_events": 129,
+        "score": 0.701171875
+      }
+    },
+    "cop_r2_pass_query": {
+      "file": "cop_r2_pass_query.bin",
+      "sha256": "1034ddd945bda31d1abe2436b9f6b90e5c2f6e500b90f640410ba3cacc4845c0",
+      "workload_class": "cop_r2_pass_query",
+      "record_count": 646,
+      "draw_count": 512,
+      "byte_size": 122652,
+      "meta": {
+        "asset": "cop-pass.json",
+        "asset_sha256": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
+        "pass_switches": 22,
+        "queries_issued": 64,
+        "score": 442.0
+      }
+    },
+    "sfiv_up_pso_churn": {
+      "file": "sfiv_up_pso_churn.bin",
+      "sha256": "14a433776ed157acfc9913f5e03d9951c8d5113c9a2f92ac3a26815718f73dc3",
+      "workload_class": "sfiv_up_pso_churn",
+      "record_count": 770,
+      "draw_count": 512,
+      "byte_size": 202596,
+      "meta": {
+        "asset": "sfiv.json",
+        "asset_sha256": "76d6fa5164946edc3fdf3b26c9837763658a7f36b83b159895493d1f3a27f1fc",
+        "pso_pairs": 64,
+        "score": 499.0
+      }
+    },
+    "d3dmark_profile_mix": {
+      "file": "d3dmark_profile_mix.bin",
+      "sha256": "70b97d97fbd7d7698e065717291d9189b35a235d182ccb5ba0ead1477a2e12fa",
+      "workload_class": "d3dmark_profile_mix",
+      "record_count": 526,
+      "draw_count": 512,
+      "byte_size": 132488,
+      "meta": {
+        "assets": [
+          "3dmark05.json",
+          "3dmark06.json"
+        ],
+        "asset_sha256": {
+          "3dmark05.json": "7e991edd78d0710be948370caaa31800e28b0bbef69c32b472a14723621de1a1",
+          "3dmark06.json": "427034d706da20f3ad253b5f71a80abc5c28a111fd7c21e4490f38d998573a80"
+        },
+        "pass_changes": 42,
+        "clears": 7,
+        "score": 571.0
       }
     }
   }

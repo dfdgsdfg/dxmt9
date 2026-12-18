@@ -155,7 +155,13 @@ class PbtBenchCorpusTests(unittest.TestCase):
         manifest = tomllib.loads((committed / "MANIFEST.toml").read_text(encoding="utf-8"))
         recipes = json.loads((committed / "recipes.json").read_text(encoding="utf-8"))
         seed_rows = manifest["seed"]
+        self.assertEqual(len(seed_rows), 12)
         self.assertEqual(len(seed_rows), len(GEN.WORKLOADS))
+        source_assets = recipes.get("source_assets", {})
+        for asset_name in ("cop-pass.json", "sfiv.json", "3dmark05.json", "3dmark06.json"):
+            rel = f"agents/skills/workload-hunt/assets/{asset_name}"
+            self.assertIn(rel, source_assets)
+            self.assertEqual(sha256((ROOT / rel).read_bytes()).hexdigest(), source_assets[rel])
 
         disk_files = {p.name for p in committed.iterdir() if p.is_file()}
         expected_files = {"MANIFEST.toml", "recipes.json"} | {f"{sid}.bin" for sid, _, _ in GEN.WORKLOADS}

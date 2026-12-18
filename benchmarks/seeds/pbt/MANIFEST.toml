@@ -87,3 +87,47 @@ workload_class = "stream_indexed"
 record_count = "513"
 draw_count = "512"
 perf_corpus = true
+
+[[seed]]
+seed_id = "cop_deferred_subpass"
+file = "cop_deferred_subpass.bin"
+sha256 = "698966360df7a01b3572084e17d065df960c42dfab2d02b6a17ffd0e5edb2251"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "cop_deferred"
+record_count = "579"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "cop_r2_pass_query"
+file = "cop_r2_pass_query.bin"
+sha256 = "1034ddd945bda31d1abe2436b9f6b90e5c2f6e500b90f640410ba3cacc4845c0"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "cop_r2_pass_query"
+record_count = "646"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "sfiv_up_pso_churn"
+file = "sfiv_up_pso_churn.bin"
+sha256 = "14a433776ed157acfc9913f5e03d9951c8d5113c9a2f92ac3a26815718f73dc3"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "sfiv_up_pso_churn"
+record_count = "770"
+draw_count = "512"
+perf_corpus = true
+
+[[seed]]
+seed_id = "d3dmark_profile_mix"
+file = "d3dmark_profile_mix.bin"
+sha256 = "70b97d97fbd7d7698e065717291d9189b35a235d182ccb5ba0ead1477a2e12fa"
+campaign_id = "pbt-bench-v1"
+source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+workload_class = "d3dmark_profile_mix"
+record_count = "526"
+draw_count = "512"
+perf_corpus = true

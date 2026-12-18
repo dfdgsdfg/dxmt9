@@ -21,6 +21,7 @@ KIND_SURFACE = 1
 KIND_BUFFER = 2
 KIND_SHADER = 3
 KIND_VERTEX_DECL = 4
+KIND_QUERY = 5
 
 # Record opcodes (include/dxmt9/device_c.h)
 OP_DRAW_PRIMITIVE = 1
@@ -34,7 +35,16 @@ OP_SET_PS_CONST_F = 17
 OP_SET_PS_CONST_I = 18
 OP_SET_PS_CONST_B = 19
 OP_CLEAR = 20
+OP_QUERY_ISSUE = 26
 OP_APPLY_STATE = 28
+
+QUERY_ISSUE_FLAG_END = 1
+QUERY_ISSUE_FLAG_BEGIN = 2
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WORKLOAD_ASSETS_DIR = REPO_ROOT / "agents/skills/workload-hunt/assets"
+VS_PSO_IDS = (16, 20, 60, 62, 64, 66, 68, 70)
+PS_PSO_IDS = (18, 22, 80, 82, 84, 86, 88, 90)
 
 # Section kinds (include/dxmt9/device_c.h)
 SEC_RENDER_STATE = 1
@@ -80,6 +90,26 @@ HANDLE_DEFS = {
     22: (KIND_SHADER, 1, 22),      # PS 1
     24: (KIND_VERTEX_DECL, 1, 24), # VertexDecl 0
     26: (KIND_VERTEX_DECL, 1, 26), # VertexDecl 1
+    28: (KIND_SURFACE, 1, 28),     # DS 1 (owner 14)
+    30: (KIND_SURFACE, 1, 30),     # RT3 surface (owner 15)
+    31: (KIND_TEXTURE, 1, 31),     # Texture aliasing RT3 (owner 15)
+    40: (KIND_QUERY, 1, 40),       # Occlusion query 0
+    42: (KIND_QUERY, 1, 42),       # Occlusion query 1
+    60: (KIND_SHADER, 1, 60),      # VS variant 2
+    62: (KIND_SHADER, 1, 62),      # VS variant 3
+    64: (KIND_SHADER, 1, 64),      # VS variant 4
+    66: (KIND_SHADER, 1, 66),      # VS variant 5
+    68: (KIND_SHADER, 1, 68),      # VS variant 6
+    70: (KIND_SHADER, 1, 70),      # VS variant 7
+    80: (KIND_SHADER, 1, 80),      # PS variant 2
+    82: (KIND_SHADER, 1, 82),      # PS variant 3
+    84: (KIND_SHADER, 1, 84),      # PS variant 4
+    86: (KIND_SHADER, 1, 86),      # PS variant 5
+    88: (KIND_SHADER, 1, 88),      # PS variant 6
+    90: (KIND_SHADER, 1, 90),      # PS variant 7
+    92: (KIND_SHADER, 1, 92),      # CoP deferred G-Buffer ps_3_0
+    94: (KIND_SHADER, 1, 94),      # CoP deferred lighting ps_3_0
+    96: (KIND_SHADER, 1, 96),      # CoP deferred tonemap ps_3_0
 }
 
 
@@ -107,12 +137,12 @@ def sec_render_states(pairs: list[tuple[int, int]]) -> SectionSpec:
     return SectionSpec(SEC_RENDER_STATE, 8, len(pairs), payload)
 
 
-def sec_textures(entries: list[tuple[int, int | None]]) -> SectionSpec:
+def sec_textures(entries: list[tuple[int, int | None]], *, explicit_unbind: bool = False) -> SectionSpec:
     entries = sorted(entries, key=lambda x: x[0])
     payload = bytearray()
     refs = []
     for i, (slot, oid) in enumerate(entries):
-        valid = 1 if oid is not None else 0
+        valid = 1 if (oid is not None or explicit_unbind) else 0
         refs.append((i * 16 + 8, oid))
         payload.extend(struct.pack("<4I", slot, valid, NULL_HANDLE, 0))
     return SectionSpec(SEC_TEXTURE, 16, len(entries), bytes(payload), tuple(refs))
@@ -129,12 +159,12 @@ def sec_streams(entries: list[tuple[int, int | None, int, int, int]]) -> Section
     return SectionSpec(SEC_STREAM, 28, len(entries), bytes(payload), tuple(refs))
 
 
-def sec_shaders(entries: list[tuple[int, int | None]]) -> SectionSpec:
+def sec_shaders(entries: list[tuple[int, int | None]], *, explicit_unbind: bool = False) -> SectionSpec:
     entries = sorted(entries, key=lambda x: x[0])
     payload = bytearray()
     refs = []
     for i, (stage, oid) in enumerate(entries):
-        valid = 1 if oid is not None else 0
+        valid = 1 if (oid is not None or explicit_unbind) else 0
         refs.append((i * 16 + 8, oid))
         payload.extend(struct.pack("<4I", stage, valid, NULL_HANDLE, 0))
     return SectionSpec(SEC_SHADER, 16, len(entries), bytes(payload), tuple(refs))
@@ -152,19 +182,19 @@ def sec_index_buffer(oid: int | None) -> SectionSpec:
     return SectionSpec(SEC_INDEX_BUFFER, 8, 1, payload, ((4, oid),))
 
 
-def sec_render_targets(entries: list[tuple[int, int | None]]) -> SectionSpec:
+def sec_render_targets(entries: list[tuple[int, int | None]], *, explicit_unbind: bool = False) -> SectionSpec:
     entries = sorted(entries, key=lambda x: x[0])
     payload = bytearray()
     refs = []
     for i, (slot, oid) in enumerate(entries):
-        valid = 1 if oid is not None else 0
+        valid = 1 if (oid is not None or explicit_unbind) else 0
         refs.append((i * 16 + 8, oid))
         payload.extend(struct.pack("<4I", slot, valid, NULL_HANDLE, 0))
     return SectionSpec(SEC_RENDER_TARGET, 16, len(entries), bytes(payload), tuple(refs))
 
 
-def sec_depth_stencil(oid: int | None) -> SectionSpec:
-    valid = 1 if oid is not None else 0
+def sec_depth_stencil(oid: int | None, *, explicit_unbind: bool = False) -> SectionSpec:
+    valid = 1 if (oid is not None or explicit_unbind) else 0
     payload = struct.pack("<2I", valid, NULL_HANDLE)
     return SectionSpec(SEC_DEPTH_STENCIL, 8, 1, payload, ((4, oid),))
 
@@ -235,6 +265,29 @@ def sec_up_vertex(seed_val: int) -> SectionSpec:
         0.5,
     )
     return SectionSpec(SEC_UP_VERTEX_DATA, 1, 36, verts)
+
+
+def sec_up_quad_pos_color(x0: float, y0: float, x1: float, y1: float, color: int) -> SectionSpec:
+    # 6 vertices matching D3DFVF_XYZRHW | D3DFVF_DIFFUSE (0x44), stride 20B.
+    pts = ((x0, y0), (x1, y0), (x0, y1), (x1, y0), (x1, y1), (x0, y1))
+    verts = b"".join(struct.pack("<4fI", px, py, 0.5, 1.0, color) for px, py in pts)
+    return SectionSpec(SEC_UP_VERTEX_DATA, 1, len(verts), verts)
+
+
+def sec_up_fullscreen_quad_uv(width: int = 1280, height: int = 720, color: int = 0xFFFFFFFF) -> SectionSpec:
+    # 6 vertices matching D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1 (0x144), stride 28B.
+    x0, y0 = -0.5, -0.5
+    x1, y1 = float(width) - 0.5, float(height) - 0.5
+    pts = (
+        (x0, y0, 0.0, 0.0),
+        (x1, y0, 1.0, 0.0),
+        (x0, y1, 0.0, 1.0),
+        (x1, y0, 1.0, 0.0),
+        (x1, y1, 1.0, 1.0),
+        (x0, y1, 0.0, 1.0),
+    )
+    verts = b"".join(struct.pack("<4fI2f", px, py, 0.5, 1.0, color, u, v) for px, py, u, v in pts)
+    return SectionSpec(SEC_UP_VERTEX_DATA, 1, len(verts), verts)
 
 
 class ChunkBuilder:
@@ -366,6 +419,11 @@ class ChunkBuilder:
         for l, t, r, b in rects:
             payload.extend(struct.pack("<4i", l, t, r, b))
         self._append_record(OP_CLEAR, bytes(payload), len(self.handles), 0)
+
+    def add_query_issue(self, query_oid: int, flags: int) -> None:
+        first_handle, hmap = self._alloc_handles([query_oid])
+        payload = struct.pack("<2I", hmap[query_oid], flags)
+        self._append_record(OP_QUERY_ISSUE, payload, first_handle, 1)
 
     def _append_record(self, opcode: int, payload: bytes, first_handle: int, handle_count: int) -> None:
         pad4(self.arena)
@@ -820,6 +878,376 @@ def search_stream_indexed(rng: random.Random, cases: int, target_draws: int):
     return blob, recs, draws, {"motif": best_motif, "score": best_score}
 
 
+def load_profile_patterns(asset_name: str) -> tuple[list[list[str]], str]:
+    asset_path = WORKLOAD_ASSETS_DIR / asset_name
+    raw = asset_path.read_bytes()
+    data = json.loads(raw.decode("utf-8"))
+    patterns = data.get("patterns", [])
+    if not patterns:
+        raise RuntimeError(f"missing patterns in {asset_path}")
+    return patterns, sha256(raw).hexdigest()
+
+
+def sample_profile_ops(patterns: list[list[str]], rng: random.Random, draw_budget: int) -> list[str]:
+    ops: list[str] = []
+    while len(ops) < draw_budget:
+        seq = rng.choice(patterns)
+        if not seq:
+            continue
+        ops.extend(seq)
+    return ops[:draw_budget]
+
+
+def search_cop_deferred_subpass(rng: random.Random, cases: int, draws: int) -> tuple[bytes, int, int, dict]:
+    # Mirror CoP deferred MRT G-Buffer -> Lighting -> ToneMap pass chains using explicit unbinds
+    # so backward liveness fuses intermediates (4, 6, 30) into TBDR tile memory while keeping
+    # total DAG events strictly under ChunkPassDag::kMaxEvents (256).
+    patterns, asset_sha = load_profile_patterns("cop-pass.json")
+    offscreen_groups = 32
+    if draws % offscreen_groups != 0 or (draws // offscreen_groups) < 4:
+        raise RuntimeError(f"cop_deferred_subpass expects draws divisible into 32 groups >= 4, got {draws}")
+    draws_per_group = draws // offscreen_groups
+    gbuf_draws = draws_per_group - 2  # e.g. 14 G-Buffer + 1 Lighting + 1 ToneMap = 16 draws/group
+
+    best_score = -1.0
+    best_group_bias = 0
+    for _ in range(cases):
+        seq = sample_profile_ops(patterns, rng, draws)
+        score = sum(1.0 for op in seq if op in ("Offscreen", "Draw")) / float(len(seq))
+        if score > best_score:
+            best_score = score
+            best_group_bias = rng.randrange(0, 64)
+
+    cb = ChunkBuilder()
+    cb.add_sparse(
+        OP_APPLY_STATE,
+        [
+            sec_render_states([(7, 0), (22, 1), (52, 0), (137, 0), (194, 0)]),
+            sec_viewport(0, 0, 1280, 720),
+            sec_scissor(0, 0, 1280, 720),
+        ],
+    )
+    for g in range(offscreen_groups):
+        # Kill dead G-Buffer (4, 6) before opening G-Buffer pass so TBDR load/store elide.
+        cb.add_sparse(
+            OP_APPLY_STATE,
+            [
+                sec_render_targets([(0, 4), (1, 6), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(None, explicit_unbind=True),
+            ],
+        )
+        cb.add_clear(1, 0xFF000000)
+
+        for d in range(gbuf_draws):
+            tx = ((g * gbuf_draws + d + best_group_bias) % 16) * 80.0
+            ty = ((g + d) % 9) * 80.0
+            secs = [sec_up_quad_pos_color(tx - 0.5, ty - 0.5, tx + 79.5, ty + 79.5, 0xFF8040C0)]
+            if d == 0:
+                secs.extend(
+                    [
+                        sec_textures([(0, None), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                        sec_shaders([(0, None), (1, 92)], explicit_unbind=True),
+                        sec_vertex_input(0, 0x44, None),
+                    ]
+                )
+            cb.add_sparse(OP_DRAW_PRIMITIVE_UP, secs, prim_type=4, prim_count=2, stride=20)
+
+        # Subpass 2: Lighting (samples G-Buffer aliases 5, 7 -> writes transient RT3 30).
+        cb.add_sparse(
+            OP_DRAW_PRIMITIVE_UP,
+            [
+                sec_render_targets([(0, 30), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(None, explicit_unbind=True),
+                sec_textures([(0, 5), (1, 7), (2, None), (3, None)], explicit_unbind=True),
+                sec_shaders([(0, None), (1, 94)], explicit_unbind=True),
+                sec_vertex_input(0, 0x144, None),
+                sec_up_fullscreen_quad_uv(1280, 720),
+            ],
+            prim_type=4,
+            prim_count=2,
+            stride=28,
+        )
+
+        # Subpass 3: ToneMap (samples transient alias 31 -> writes final RT0 2).
+        cb.add_sparse(
+            OP_DRAW_PRIMITIVE_UP,
+            [
+                sec_render_targets([(0, 2), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_depth_stencil(None, explicit_unbind=True),
+                sec_textures([(0, 31), (1, None), (2, None), (3, None)], explicit_unbind=True),
+                sec_shaders([(0, None), (1, 96)], explicit_unbind=True),
+                sec_vertex_input(0, 0x144, None),
+                sec_up_fullscreen_quad_uv(1280, 720),
+            ],
+            prim_type=4,
+            prim_count=2,
+            stride=28,
+        )
+
+    # Trailing clear proves intermediate RTs (4, 6, 30) are dead at chunk end.
+    cb.add_sparse(
+        OP_APPLY_STATE,
+        [
+            sec_render_targets([(0, 4), (1, 6), (2, 30), (3, None)], explicit_unbind=True),
+            sec_depth_stencil(None, explicit_unbind=True),
+        ],
+    )
+    cb.add_clear(1, 0xFF000000)
+    blob, recs, draws_out = cb.build()
+    meta = {
+        "asset": "cop-pass.json",
+        "asset_sha256": asset_sha,
+        "groups": offscreen_groups,
+        "draws_per_group": draws_per_group,
+        "dag_events": offscreen_groups * 4 + 1,
+        "score": best_score,
+    }
+    return blob, recs, draws_out, meta
+
+
+def search_cop_r2_pass_query(rng: random.Random, cases: int, draws: int) -> tuple[bytes, int, int, dict]:
+    patterns, asset_sha = load_profile_patterns("cop-pass.json")
+    best_ops: list[str] = []
+    best_score = -1.0
+    for _ in range(cases):
+        ops = sample_profile_ops(patterns, rng, draws)
+        switches = sum(1 for a, b in zip(ops, ops[1:]) if a != b)
+        off_frac = sum(1 for op in ops if op == "Offscreen") / float(len(ops))
+        score = switches + off_frac * 64.0
+        if score > best_score:
+            best_score = score
+            best_ops = ops
+
+    cb = ChunkBuilder()
+    base_init_record(cb, rt=4, ds=8, indexed=False)
+    cb.add_clear(3, 0xFF102030)
+
+    offscreen_rts = (4, 6, 30)
+    alias_tex = (5, 7, 31)
+    active_rt = 4
+    active_ds = 8
+    switches_emitted = 0
+    queries_emitted = 0
+    pass_budget = 64  # Keep total passes + clears strictly < 256.
+
+    for d, op in enumerate(best_ops):
+        is_final_slice = d >= draws - 16
+        secs: list[SectionSpec] = []
+        want_rt = active_rt
+        want_ds = active_ds
+        if is_final_slice and active_rt != 2:
+            want_rt = 2
+            want_ds = 8
+        elif not is_final_slice and (d % 10) == 0 and switches_emitted < pass_budget:
+            if op == "Offscreen":
+                want_rt = offscreen_rts[(d // 10) % len(offscreen_rts)]
+                want_ds = 28 if ((d // 20) & 1) else 8
+            elif op == "Back":
+                want_rt = 2
+                want_ds = 8
+
+        if want_rt != active_rt or want_ds != active_ds:
+            active_rt = want_rt
+            active_ds = want_ds
+            switches_emitted += 1
+            secs.append(sec_render_targets([(0, active_rt), (1, None), (2, None), (3, None)], explicit_unbind=True))
+            secs.append(sec_depth_stencil(active_ds))
+            if active_rt == 2:
+                src_tex = alias_tex[(d // 10) % len(alias_tex)]
+            else:
+                src_tex = 11 if (d & 1) == 0 else 13
+            secs.append(sec_textures([(0, src_tex)]))
+
+        if (d % 8) == 0:
+            q_oid = 40 if ((d // 8) & 1) == 0 else 42
+            cb.add_query_issue(q_oid, QUERY_ISSUE_FLAG_BEGIN)
+            queries_emitted += 1
+
+        secs.append(sec_shaders([(0, VS_PSO_IDS[d & 1]), (1, PS_PSO_IDS[d & 1])]))
+        secs.append(sec_render_states([(7, 1), (14, 1), (22, 1 if (d & 1) else 2), (23, 4)]))
+        cb.add_sparse(OP_DRAW_PRIMITIVE, secs, start_vertex=(d % 8) * 3, prim_count=1)
+        if active_rt != 2 and want_rt != 2 and (d % 40) == 0 and d > 0:
+            cb.add_clear(3, 0xFF182432)
+
+        if (d % 8) == 3 or d == draws - 1:
+            if (d % 8) >= 0 and ((d - (d % 8)) % 8) == 0 and (d % 8) <= 3:
+                q_oid = 40 if (((d // 8) & 1) == 0) else 42
+                cb.add_query_issue(q_oid, QUERY_ISSUE_FLAG_END)
+
+    blob, recs, draws_out = cb.build()
+    meta = {
+        "asset": "cop-pass.json",
+        "asset_sha256": asset_sha,
+        "pass_switches": switches_emitted,
+        "queries_issued": queries_emitted,
+        "score": best_score,
+    }
+    return blob, recs, draws_out, meta
+
+
+def search_sfiv_up_pso_churn(rng: random.Random, cases: int, draws: int) -> tuple[bytes, int, int, dict]:
+    patterns, asset_sha = load_profile_patterns("sfiv.json")
+    best_ops: list[str] = []
+    best_score = -1.0
+    for _ in range(cases):
+        ops = sample_profile_ops(patterns, rng, draws)
+        up_count = sum(1 for op in ops if op == "UP")
+        off_count = sum(1 for op in ops if op == "StreamOffset")
+        score = float(min(up_count, off_count)) + sum(1 for a, b in zip(ops, ops[1:]) if a != b)
+        if score > best_score:
+            best_score = score
+            best_ops = ops
+
+    cb = ChunkBuilder()
+    base_init_record(cb, rt=2, ds=8, indexed=True)
+    cb.add_clear(3, 0xFF0E141C)
+
+    for d, op in enumerate(best_ops):
+        vs_oid = VS_PSO_IDS[(d * 3 + (d >> 3)) & 7]
+        ps_oid = PS_PSO_IDS[(d + (d >> 3)) & 7]
+        secs = [
+            sec_shaders([(0, vs_oid), (1, ps_oid)]),
+            sec_render_states([(22, 1 + (d % 3)), (7, 1), (14, 1 if (d & 1) else 0)]),
+            sec_textures([(0, 11 if (d & 1) == 0 else 13)]),
+            sec_samplers([(0, 1, 1 + (d & 1)), (0, 2, 1 + (d & 1))]),
+        ]
+        if (d & 3) == 0:
+            cb.add_const(OP_SET_VS_CONST_F, 0, 2, d + 1)
+            cb.add_const(OP_SET_PS_CONST_F, 0, 2, d + 17)
+        if op == "UP":
+            if (d & 1) == 0:
+                cb.add_sparse(
+                    OP_DRAW_PRIMITIVE_UP,
+                    secs + [sec_up_vertex(d)],
+                    prim_type=4,
+                    prim_count=1,
+                    stride=12,
+                )
+            else:
+                cb.add_sparse(
+                    OP_DRAW_INDEXED_PRIMITIVE_UP,
+                    secs + [sec_up_index(d), sec_up_vertex(d)],
+                    prim_type=4,
+                    min_vertex=0,
+                    num_vertices=3,
+                    prim_count=1,
+                    stride=12,
+                    index_format=101,
+                )
+        elif op == "StreamOffset":
+            secs.append(sec_streams([(0, 10 if (d & 1) == 0 else 12, (d % 6) * 36, 12, 1)]))
+            cb.add_sparse(OP_DRAW_PRIMITIVE, secs, start_vertex=(d % 3) * 3, prim_count=1)
+        else:  # Stream
+            secs.append(sec_streams([(0, 10 if (d & 1) == 0 else 12, 0, 12, 1)]))
+            cb.add_sparse(OP_DRAW_PRIMITIVE, secs, start_vertex=(d % 4) * 3, prim_count=1)
+
+    blob, recs, draws_out = cb.build()
+    meta = {
+        "asset": "sfiv.json",
+        "asset_sha256": asset_sha,
+        "pso_pairs": len(VS_PSO_IDS) * len(PS_PSO_IDS),
+        "score": best_score,
+    }
+    return blob, recs, draws_out, meta
+
+
+def search_d3dmark_profile_mix(rng: random.Random, cases: int, draws: int) -> tuple[bytes, int, int, dict]:
+    p05, sha05 = load_profile_patterns("3dmark05.json")
+    p06, sha06 = load_profile_patterns("3dmark06.json")
+    best_05: list[str] = []
+    best_06: list[str] = []
+    best_score = -1.0
+    for _ in range(cases):
+        ops05 = sample_profile_ops(p05, rng, draws)
+        ops06 = sample_profile_ops(p06, rng, draws)
+        score = len(set(ops05)) * 10.0 + len(set(ops06)) * 10.0 + sum(
+            1 for a, b in zip(ops06, ops06[1:]) if a != b
+        )
+        if score > best_score:
+            best_score = score
+            best_05 = ops05
+            best_06 = ops06
+
+    cb = ChunkBuilder()
+    base_init_record(cb, rt=4, ds=8, indexed=True)
+    cb.add_clear(3, 0xFF1A222C)
+
+    rts = (4, 6, 30, 2)
+    dss = (8, 28)
+    cur_rt = 4
+    cur_ds = 8
+    rt_idx = 0
+    ds_idx = 0
+    pass_changes = 0
+    clears_emitted = 1
+    pass_limit = 56  # Strictly below kMaxEvents (256).
+
+    for d, (op05, op06) in enumerate(zip(best_05, best_06)):
+        secs: list[SectionSpec] = []
+        is_tail = d >= draws - 16
+        if is_tail:
+            want_rt, want_ds = 2, 8
+        elif (d % 10) == 0 and pass_changes < pass_limit:
+            if op06 in ("SwitchRT", "Color", "ColorDepth"):
+                rt_idx = (rt_idx + 1) % len(rts)
+            if op06 in ("SwitchDS", "ColorDepth"):
+                ds_idx = (ds_idx + 1) % len(dss)
+            want_rt = rts[rt_idx]
+            want_ds = dss[ds_idx]
+        else:
+            want_rt, want_ds = cur_rt, cur_ds
+
+        if want_rt != cur_rt or want_ds != cur_ds:
+            cur_rt, cur_ds = want_rt, want_ds
+            pass_changes += 1
+            secs.append(sec_render_targets([(0, cur_rt), (1, None), (2, None), (3, None)], explicit_unbind=True))
+            secs.append(sec_depth_stencil(cur_ds))
+            if (pass_changes % 6) == 0 and clears_emitted < 16 and not is_tail:
+                cb.add_sparse(OP_APPLY_STATE, secs)
+                secs = []
+                cb.add_clear(3, 0xFF141C24)
+                clears_emitted += 1
+
+        if op05 == "IndexedOther":
+            secs.append(sec_index_buffer(14 if (d & 1) == 0 else 15))
+            start_idx = 0
+            base_vtx = 0
+        elif op05 == "IndexedPair":
+            secs.append(sec_streams([(0, 12 if (d & 1) == 0 else 10, (d & 1) * 36, 12, 1)]))
+            secs.append(sec_index_buffer(15 if (d & 1) == 0 else 14))
+            start_idx = 0
+            base_vtx = 0
+        elif op05 == "IndexedOffset":
+            start_idx = (d % 4) * 3
+            base_vtx = (d % 5) * 3
+        else:  # Indexed
+            start_idx = 0
+            base_vtx = 0
+
+        secs.append(sec_shaders([(0, VS_PSO_IDS[d % 4]), (1, PS_PSO_IDS[d % 4])]))
+        secs.append(sec_textures([(0, 11 if (d & 1) == 0 else 9)]))
+        cb.add_sparse(
+            OP_DRAW_INDEXED_PRIMITIVE,
+            secs,
+            prim_type=4,
+            base_vertex=base_vtx,
+            min_vertex=0,
+            num_vertices=12,
+            start_index=start_idx,
+            prim_count=2,
+        )
+
+    blob, recs, draws_out = cb.build()
+    meta = {
+        "assets": ["3dmark05.json", "3dmark06.json"],
+        "asset_sha256": {"3dmark05.json": sha05, "3dmark06.json": sha06},
+        "pass_changes": pass_changes,
+        "clears": clears_emitted,
+        "score": best_score,
+    }
+    return blob, recs, draws_out, meta
+
+
 WORKLOADS = (
     ("steady_512", "steady", search_steady),
     ("const_churn_512", "const_churn", search_const_churn),
@@ -829,6 +1257,10 @@ WORKLOADS = (
     ("clear_mix_512", "clear_mix", search_clear_mix),
     ("up_mixed_512", "up_mixed", search_up_mixed),
     ("stream_indexed_512", "stream_indexed", search_stream_indexed),
+    ("cop_deferred_subpass", "cop_deferred", search_cop_deferred_subpass),
+    ("cop_r2_pass_query", "cop_r2_pass_query", search_cop_r2_pass_query),
+    ("sfiv_up_pso_churn", "sfiv_up_pso_churn", search_sfiv_up_pso_churn),
+    ("d3dmark_profile_mix", "d3dmark_profile_mix", search_d3dmark_profile_mix),
 )
 
 
@@ -871,6 +1303,10 @@ def verify_with_bench(bench_bin: Path, manifest_path: Path) -> None:
     raw_row = by_lowering["tbdr"]["raw_alias_512"]
     if raw_row["raw_hazard_splits"] <= 0:
         raise RuntimeError(f"raw_alias_512 expected raw_hazard_splits > 0, got {raw_row}")
+
+    cop_tbdr = by_lowering["tbdr"]["cop_deferred_subpass"]
+    if cop_tbdr["raw_hazard_splits"] <= 0:
+        raise RuntimeError(f"cop_deferred_subpass expected raw_hazard_splits > 0, got {cop_tbdr}")
 
 
 def verify_with_gpu_bench(gpu_bench_bin: Path, manifest_path: Path) -> None:
@@ -921,6 +1357,26 @@ def verify_with_gpu_bench(gpu_bench_bin: Path, manifest_path: Path) -> None:
     if elision_cons["discarded_color_stores"] != 0 or elision_cons["discarded_depth_stores"] != 0:
         raise RuntimeError(f"GPU pass_elision_tbdr under conservative expected 0 discarded stores, got {elision_cons}")
 
+    cop_tbdr = by_lane["tbdr"]["cop_deferred_subpass"]
+    cop_cons = by_lane["conservative"]["cop_deferred_subpass"]
+    if cop_tbdr["fused_subpasses"] <= 0 or cop_tbdr["elided_subpass_stores"] <= 0:
+        raise RuntimeError(f"GPU cop_deferred_subpass under tbdr expected subpass fusion > 0, got {cop_tbdr}")
+    if cop_tbdr["opened_passes"] >= cop_cons["opened_passes"]:
+        raise RuntimeError(
+            f"GPU cop_deferred_subpass expected fewer opened passes under tbdr ({cop_tbdr}) than conservative ({cop_cons})"
+        )
+    if cop_cons["fused_subpasses"] != 0 or cop_cons["elided_subpass_stores"] != 0:
+        raise RuntimeError(f"GPU cop_deferred_subpass under conservative expected 0 fused subpasses, got {cop_cons}")
+
+
+def collect_source_assets() -> dict[str, str]:
+    out: dict[str, str] = {}
+    for name in ("cop-pass.json", "sfiv.json", "3dmark05.json", "3dmark06.json"):
+        asset = WORKLOAD_ASSETS_DIR / name
+        if asset.is_file():
+            out[str(asset.relative_to(REPO_ROOT))] = sha256(asset.read_bytes()).hexdigest()
+    return out
+
 
 def generate_corpus(out_dir: Path, seed: int, cases: int, draws: int) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -935,6 +1391,7 @@ def generate_corpus(out_dir: Path, seed: int, cases: int, draws: int) -> dict:
         "generator_seed": seed,
         "cases_per_workload": cases,
         "target_draws": draws,
+        "source_assets": collect_source_assets(),
         "workloads": {},
     }
 
