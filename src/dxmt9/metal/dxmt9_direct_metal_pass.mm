@@ -932,6 +932,7 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   bindingShadow_.resetPassPreserveMetal4Tables();
   metal4ImpCache_.lastEnc = nullptr;
   hasBoundDepthState_ = false;
+  lastBoundNoStencilIdx_ = 0xffu;
   lastBoundSamplerLodBias_ = false;
   lastStencilRef_ = 0;
 }

@@ -427,11 +427,39 @@ struct TextureRecord {
   // path (collapses N useResource calls into a single useHeap per
   // owning MTLHeap).
   bool isHeapBacked = false;
+  // Precomputed DirectWire texture shape byte (bits: 0=bound, 1..3=TextureType,
+  // 4=shadowDepth, 5=halfSafe, 6=depth, 7=fetch4). Immutable after create.
+  std::uint8_t directShape = 0u;
   metal_base::MtlHeapRef heap{};
   u64 gpuResourceId = 0u;
   u64 shaderReadGpuResourceId = 0u;
   u64 srgbShaderReadGpuResourceId = 0u;
 };
+
+constexpr std::uint8_t computeDirectTextureShape(core::TextureType type,
+                                                 core::Format format) noexcept {
+  using core::Format;
+  const bool rawDepth = format == Format::INTZ || format == Format::DF16 || format == Format::DF24;
+  const bool shadowDepth = format == Format::D24S8 || format == Format::D24X8 ||
+                           format == Format::D16 || format == Format::D32 ||
+                           format == Format::D24FS8;
+  const bool depth = rawDepth || shadowDepth;
+  const bool fetch4 = rawDepth || format == Format::R16F || format == Format::R32F ||
+                      format == Format::A8 || format == Format::L8 || format == Format::L16;
+  const bool halfSafe =
+      !depth &&
+      (format == Format::A8R8G8B8 || format == Format::X8R8G8B8 || format == Format::A8B8G8R8 ||
+       format == Format::X8B8G8R8 || format == Format::R5G6B5 || format == Format::X1R5G5B5 ||
+       format == Format::A1R5G5B5 || format == Format::A4R4G4B4 || format == Format::A8 ||
+       format == Format::L8 || format == Format::A8L8 || format == Format::DXT1 ||
+       format == Format::DXT2 || format == Format::DXT3 || format == Format::DXT4 ||
+       format == Format::DXT5 || format == Format::A16B16G16R16F || format == Format::G16R16F ||
+       format == Format::R16F || format == Format::V8U8 || format == Format::Q8W8V8U8 ||
+       format == Format::ATI1 || format == Format::ATI2);
+  return static_cast<std::uint8_t>(1u | (static_cast<std::uint8_t>(type) << 1u) |
+                                   (shadowDepth ? 0x10u : 0u) | (halfSafe ? 0x20u : 0u) |
+                                   (depth ? 0x40u : 0u) | (fetch4 ? 0x80u : 0u));
+}
 
 inline metal_base::MtlTextureRef textureForShaderRead(const TextureRecord& record,
                                                       bool srgb = false) noexcept {

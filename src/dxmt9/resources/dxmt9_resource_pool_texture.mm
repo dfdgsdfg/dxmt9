@@ -113,6 +113,7 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
                                         const core::TextureDesc& desc) {
   TextureRecord record;
   record.desc = desc;
+  record.directShape = computeDirectTextureShape(desc.type, desc.format);
   record.physicalMipLevels = physicalTextureMipLevelCount(desc);
   // R-BACK-5.7 / R-BACK-5.10: every pool — including SYSTEMMEM and
   // SCRATCH — gets a Shared-mode Metal texture backing. SYSTEMMEM in
@@ -272,6 +273,7 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
   }
   TextureRecord record;
   record.desc = desc;
+  record.directShape = computeDirectTextureShape(desc.type, desc.format);
   record.physicalMipLevels = physicalTextureMipLevelCount(desc);
   record.texture = backing.texture;
   record.shaderReadTexture = backing.shaderReadTexture;
