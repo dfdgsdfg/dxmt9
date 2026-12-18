@@ -792,23 +792,38 @@ HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value, bool b
       value->issueOrdinal_ == std::numeric_limits<u64>::max())
     return D3DERR_INVALIDCALL;
   if (value->type() == QueryType::Occlusion) {
-    auto next = std::make_shared<query::OcclusionScope>();
-    if (activeGpuOcclusionScope_) {
-      for (std::size_t i = 0; i < activeGpuOcclusionScope_->count; ++i) {
-        const auto& result = activeGpuOcclusionScope_->results[i];
-        if (result != value->occlusionResult_ && !result->abandoned.load(std::memory_order_acquire))
-          next->results[next->count++] = result;
-      }
-    }
     auto result = value->occlusionResult_;
     if (begin || !result || result->epoch != queryDeviceEpoch_)
       result = std::make_shared<query::OcclusionResult>(value->identity_, value->issueOrdinal_ + 1,
                                                         queryDeviceEpoch_);
-    if (begin) {
-      if (next->count == query::OcclusionScope::capacity) return E_OUTOFMEMORY;
-      next->results[next->count++] = result;
+    bool needNewScope = begin;
+    if (!begin && activeGpuOcclusionScope_) {
+      for (std::size_t i = 0; i < activeGpuOcclusionScope_->count; ++i) {
+        const auto& r = activeGpuOcclusionScope_->results[i];
+        if (r != value->occlusionResult_ && !r->abandoned.load(std::memory_order_acquire)) {
+          needNewScope = true;
+          break;
+        }
+      }
     }
-    activeGpuOcclusionScope_ = next->count ? next : nullptr;
+    if (needNewScope) {
+      auto next = std::make_shared<query::OcclusionScope>();
+      if (activeGpuOcclusionScope_) {
+        for (std::size_t i = 0; i < activeGpuOcclusionScope_->count; ++i) {
+          const auto& existing = activeGpuOcclusionScope_->results[i];
+          if (existing != value->occlusionResult_ &&
+              !existing->abandoned.load(std::memory_order_acquire))
+            next->results[next->count++] = existing;
+        }
+      }
+      if (begin) {
+        if (next->count == query::OcclusionScope::capacity) return E_OUTOFMEMORY;
+        next->results[next->count++] = result;
+      }
+      activeGpuOcclusionScope_ = next->count ? next : nullptr;
+    } else {
+      activeGpuOcclusionScope_.reset();
+    }
     value->occlusionResult_ = std::move(result);
     scope = activeGpuOcclusionScope_;
     scopeChanged = true;

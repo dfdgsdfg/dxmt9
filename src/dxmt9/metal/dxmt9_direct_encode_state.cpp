@@ -25,11 +25,9 @@ T load(std::span<const std::byte> bytes, std::size_t offset = 0) {
 bool fits(std::size_t size, std::uint64_t offset, std::uint64_t count) {
   return offset <= size && count <= size - offset;
 }
-std::uint64_t nextColdBlockVersion() noexcept {
-  static std::atomic<std::uint64_t> nextThreadSlot{1u};
-  thread_local std::uint64_t localCounter =
-      (nextThreadSlot.fetch_add(1u, std::memory_order_relaxed) << 40u);
-  return ++localCounter;
+std::uint64_t nextColdInstanceBase() noexcept {
+  static std::atomic<std::uint64_t> nextInstanceSlot{1u};
+  return nextInstanceSlot.fetch_add(1u, std::memory_order_relaxed) << 40u;
 }
 template <std::size_t N>
 bool anyUmaBankLive(const std::array<DirectUmaConstBankSlot, N>& banks) noexcept {
@@ -130,7 +128,7 @@ bool DirectEncodeState::materializeUmaBankToShadow(std::uint32_t stage,
     dirtyConstFloatMask[stage][reg >> 6u] |= (1ull << (reg & 63u));
   }
   constDirtyRanges[stage == 0u ? 0u : 3u].include(startReg, regCount);
-  (stage == 0u ? vsConstBlockVersion : psConstBlockVersion) = nextColdBlockVersion();
+  (stage == 0u ? vsConstBlockVersion : psConstBlockVersion) = allocColdBlockVersion();
   return true;
 }
 
@@ -194,7 +192,7 @@ bool DirectEncodeState::materializeUmaFlatToShadow(std::uint32_t stage) noexcept
     dirtyConstFloatMask[1] = {~0ull, ~0ull, ~0ull, 0x00000000ffffffffull};
   }
   constDirtyRanges[stage == 0u ? 0u : 3u].include(0u, regCount);
-  (stage == 0u ? vsConstBlockVersion : psConstBlockVersion) = nextColdBlockVersion();
+  (stage == 0u ? vsConstBlockVersion : psConstBlockVersion) = allocColdBlockVersion();
   return true;
 }
 
@@ -262,7 +260,7 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
     }
     vsConstI = src.vsConstI;
     vsConstB = src.vsConstB;
-    vsConstBlockVersion = srcHasUmaVs ? nextColdBlockVersion() : src.vsConstBlockVersion;
+    vsConstBlockVersion = srcHasUmaVs ? allocColdBlockVersion() : src.vsConstBlockVersion;
   }
   if (srcHasUmaPs || psConstBlockVersion != src.psConstBlockVersion) {
     if (!src.copyUmaFlatTo(1u, std::as_writable_bytes(std::span(psConstF))))
@@ -279,7 +277,7 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
     }
     psConstI = src.psConstI;
     psConstB = src.psConstB;
-    psConstBlockVersion = srcHasUmaPs ? nextColdBlockVersion() : src.psConstBlockVersion;
+    psConstBlockVersion = srcHasUmaPs ? allocColdBlockVersion() : src.psConstBlockVersion;
   }
   umaVsBanks = {};
   umaPsBanks = {};
@@ -619,10 +617,10 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   stateDirty = stateDirty | constBits[bank];
   if (bank < 3) {
     ++vsConstVersion;
-    vsConstBlockVersion = nextColdBlockVersion();
+    vsConstBlockVersion = allocColdBlockVersion();
   } else {
     ++psConstVersion;
-    psConstBlockVersion = nextColdBlockVersion();
+    psConstBlockVersion = allocColdBlockVersion();
   }
   if (bank == 0 || bank == 1)
     ++vsBufferConstVersion;
@@ -656,6 +654,13 @@ bool DirectEncodeState::applyValidatedSparseSections(std::span<const std::byte> 
   return sparse<DirectWireHandleRef, true>(payload, handles, true);
 }
 
+std::uint64_t DirectEncodeState::allocColdBlockVersion() noexcept {
+  if (coldBlockVersionCursor_ == 0u) [[unlikely]] {
+    coldBlockVersionCursor_ = nextColdInstanceBase();
+  }
+  return ++coldBlockVersionCursor_;
+}
+
 template <class HandleEntry, bool Validated>
 bool DirectEncodeState::sparse(std::span<const std::byte> payload,
                                std::span<const HandleEntry> handles, bool apply) {
@@ -680,11 +685,10 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
   std::uint64_t previousEnd = header.sectionPayloadOffset;
   (void)previousKind;
   (void)previousEnd;
-  auto mark = [&](D bit) {
-    if (apply) stateDirty = stateDirty | bit;
-  };
-  auto validHandle = [&](unsigned valid, unsigned index) {
+  auto validHandle = [&](unsigned valid, unsigned index) noexcept -> bool {
     if constexpr (Validated) {
+      (void)valid;
+      (void)index;
       return true;
     } else {
       return valid <= 1 &&
@@ -692,17 +696,21 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
              (valid || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
     }
   };
-  auto handle = [&](unsigned index) -> core::Handle {
+  auto handle = [&](unsigned index) noexcept -> core::Handle {
     if (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX) return {};
     if constexpr (std::is_same_v<HandleEntry, core::Handle>)
       return handles[index];
     else
       return handles[index].handle;
   };
+  const auto* const secDescs = reinterpret_cast<const D9CCommandChunkWireSectionDesc*>(
+      payload.data() + header.sectionTableOffset);
   for (unsigned section = 0; section < header.sectionCount; ++section) {
-    const auto desc = load<D9CCommandChunkWireSectionDesc>(
-        payload, header.sectionTableOffset + section * sizeof(D9CCommandChunkWireSectionDesc));
-    if constexpr (!Validated) {
+    D9CCommandChunkWireSectionDesc desc;
+    if constexpr (Validated) {
+      desc = secDescs[section];
+    } else {
+      std::memcpy(&desc, secDescs + section, sizeof(desc));
       const auto* rule = d3d9::sectionRule(desc.kind);
       if (!rule || desc.kind <= previousKind || desc.elementSize != rule->elementSize ||
           desc.count > rule->maxCount || !desc.count || desc.payloadOffset < previousEnd ||
@@ -712,9 +720,9 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
       previousKind = desc.kind;
       previousEnd = std::uint64_t(desc.payloadOffset) + desc.byteSize;
     }
-    const auto bytes = payload.subspan(desc.payloadOffset, desc.byteSize);
     if (desc.kind >= D9C_COMMAND_CHUNK_SECTION_VS_CONST_F &&
         desc.kind <= D9C_COMMAND_CHUNK_SECTION_PS_CONST_B) {
+      const auto bytes = payload.subspan(desc.payloadOffset, desc.byteSize);
       if constexpr (!Validated) {
         if (bytes.size() < sizeof(D9CCommandChunkWireConstantRange) ||
             load<D9CCommandChunkWireConstantRange>(bytes).registerCount != desc.count)
@@ -723,12 +731,14 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
       if (!constants(desc.kind - D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, bytes, apply)) return false;
       continue;
     }
+    const std::byte* const secData = payload.data() + desc.payloadOffset;
     if constexpr (!Validated) {
       if (desc.byteSize != std::uint64_t(desc.count) * desc.elementSize) return false;
     }
-    if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UMA_UP) {
+    if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UMA_UP) [[unlikely]] {
       if constexpr (!Validated) {
-        const auto up = load<D9CCommandChunkWireUmaUp>(bytes);
+        D9CCommandChunkWireUmaUp up;
+        std::memcpy(&up, secData, sizeof(up));
         if (!d3d9::umaUpLayout(up.vertexBytes, up.indexBytes)
                  .fits(up.ringCursor, d3d9::kUmaConstRingDefaultCapacity))
           return false;
@@ -736,40 +746,42 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
       continue;
     }
     if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA ||
-        desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA)
+        desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) [[unlikely]] {
       continue;
+    }
+
+    D dirty = D::None;
     std::uint32_t previousSlot = 0;
     (void)previousSlot;
-    for (unsigned i = 0; i < desc.count; ++i) {
-      const auto element = bytes.subspan(i * desc.elementSize, desc.elementSize);
-      if constexpr (!Validated) {
-        // Canonical slot sections must be strictly ordered, not duplicate writes.
-        const bool ordered = desc.kind == 2 || desc.kind == 3 || desc.kind == 4 || desc.kind == 7 ||
-                             desc.kind == 12 || desc.kind == 16 || desc.kind == 17;
-        if (ordered) {
-          auto slot = load<std::uint32_t>(element);
-          if (i && slot <= previousSlot) return false;
-          previousSlot = slot;
-        }
-      }
-      switch (desc.kind) {
-        case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {
-          auto v = load<D9CCommandChunkWireRenderState>(element);
+    switch (desc.kind) {
+      case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireRenderState v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
           if (v.state >= renderStates.size()) return false;
-          if (apply && renderStates[v.state] == v.value) break;
-          if (apply) renderStates[v.state] = v.value;
-          mark(renderBits(v.state));
-          break;
-        }
-        case D9C_COMMAND_CHUNK_SECTION_TEXTURE: {
-          auto v = load<D9CCommandChunkWireTextureBinding>(element);
-          if (v.slot >= textures.size() || v.reserved0 || !validHandle(v.valid, v.handleIndex))
-            return false;
-          if (!v.valid) break;
-          const auto newHandle = handle(v.handleIndex);
-          const auto oldHandle = textures[v.slot];
-          if (apply && oldHandle == newHandle) break;
           if (apply) {
+            if (renderStates[v.state] == v.value) continue;
+            renderStates[v.state] = v.value;
+            dirty = dirty | renderBits(v.state);
+          }
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_TEXTURE: {
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireTextureBinding v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (i && v.slot <= previousSlot) return false;
+            previousSlot = v.slot;
+            if (v.slot >= textures.size() || v.reserved0 || !validHandle(v.valid, v.handleIndex))
+              return false;
+          }
+          if (!v.valid) continue;
+          const auto newHandle = handle(v.handleIndex);
+          if (apply) {
+            const auto oldHandle = textures[v.slot];
+            if (oldHandle == newHandle) continue;
             textures[v.slot] = newHandle;
             dirtyTextureMask |= 1u << v.slot;
             dirtySamplerMask |= 1u << v.slot;
@@ -777,138 +789,221 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
               nonNullTextureMask |= 1u << v.slot;
             else
               nonNullTextureMask &= ~(1u << v.slot);
+            dirty = dirty | (D::Textures | D::Samplers);
+            if (!pixelShader || (bool(oldHandle) != bool(newHandle)))
+              dirty = dirty | (D::Pipeline | D::FfpPs);
           }
-          mark(D::Textures | D::Samplers);
-          if (!pixelShader || (bool(oldHandle) != bool(newHandle))) mark(D::Pipeline | D::FfpPs);
-          break;
         }
-        case D9C_COMMAND_CHUNK_SECTION_STREAM: {
-          auto v = load<D9CCommandChunkWireStreamBinding>(element);
-          if (v.slot >= streams.size() || v.reserved0 || !validHandle(v.valid, v.handleIndex))
-            return false;
-          if (!v.valid) break;
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_STREAM: {
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireStreamBinding v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (i && v.slot <= previousSlot) return false;
+            previousSlot = v.slot;
+            if (v.slot >= streams.size() || v.reserved0 || !validHandle(v.valid, v.handleIndex))
+              return false;
+          }
+          if (!v.valid) continue;
           if (apply) {
             streams[v.slot] = {handle(v.handleIndex), v.handleIndex, v.offset, v.stride,
                                v.frequency};
             dirtyStreamMask |= 1u << v.slot;
+            dirty = dirty | D::Streams;
           }
-          mark(D::Streams);
-          break;
         }
-        case D9C_COMMAND_CHUNK_SECTION_SHADER: {
-          auto v = load<D9CCommandChunkWireShaderBinding>(element);
-          if (v.stage > 1 || v.reserved0 || !validHandle(v.valid, v.handleIndex)) return false;
-          if (!v.valid) break;
-          if (apply) (v.stage ? pixelShader : vertexShader) = handle(v.handleIndex);
-          mark(D::Pipeline | D::DrawVolatile);
-          break;
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_SHADER: {
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireShaderBinding v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (i && v.stage <= previousSlot) return false;
+            previousSlot = v.stage;
+            if (v.stage > 1 || v.reserved0 || !validHandle(v.valid, v.handleIndex)) return false;
+          }
+          if (!v.valid) continue;
+          if (apply) {
+            (v.stage ? pixelShader : vertexShader) = handle(v.handleIndex);
+            dirty = dirty | (D::Pipeline | D::DrawVolatile);
+          }
         }
-        case D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT: {
-          auto v = load<D9CCommandChunkWireVertexInput>(element);
-          if (v.kind > 1 || !validHandle(v.valid, v.handleIndex) || (!v.valid && v.value) ||
-              (!v.kind && v.handleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX))
-            return false;
-          if (!v.valid) break;
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT: {
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireVertexInput v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (v.kind > 1 || !validHandle(v.valid, v.handleIndex) || (!v.valid && v.value) ||
+                (!v.kind && v.handleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX))
+              return false;
+          }
+          if (!v.valid) continue;
           if (apply) {
             fvf = v.value;
             vertexDeclaration = handle(v.handleIndex);
+            dirty = dirty | (D::Pipeline | D::Streams | D::FfpVs);
           }
-          mark(D::Pipeline | D::Streams | D::FfpVs);
-          break;
         }
-        case D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER: {
-          auto v = load<D9CCommandChunkWireIndexBinding>(element);
-          if (!validHandle(v.valid, v.handleIndex)) return false;
-          if (!v.valid) break;
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER: {
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireIndexBinding v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (!validHandle(v.valid, v.handleIndex)) return false;
+          }
+          if (!v.valid) continue;
           if (apply) {
             indexBuffer = handle(v.handleIndex);
             indexBufferIndex = v.handleIndex;
+            dirty = dirty | D::IndexBuffer;
           }
-          mark(D::IndexBuffer);
-          break;
         }
-        case D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET: {
-          auto v = load<D9CCommandChunkWireRenderTargetBinding>(element);
-          if (v.slot >= renderTargets.size() || v.reserved0 || !validHandle(v.valid, v.handleIndex))
-            return false;
-          if (!v.valid) break;
-          if (apply) renderTargets[v.slot] = handle(v.handleIndex);
-          mark(D::RenderTargets | D::Pipeline | D::Viewport | D::Scissor);
-          break;
-        }
-        case D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL: {
-          auto v = load<D9CCommandChunkWireDepthStencilBinding>(element);
-          if (!validHandle(v.valid, v.handleIndex)) return false;
-          if (!v.valid) break;
-          if (apply) depthStencil = handle(v.handleIndex);
-          mark(D::RenderTargets | D::Pipeline);
-          break;
-        }
-        case D9C_COMMAND_CHUNK_SECTION_VIEWPORT:
-          if (apply) viewport = load<D9CViewport>(element);
-          mark(D::Viewport | D::FfpVs | D::DrawVolatile);
-          break;
-        case D9C_COMMAND_CHUNK_SECTION_SCISSOR:
-          if (apply) scissorRect = load<D9CRect>(element);
-          mark(D::Scissor);
-          break;
-        case D9C_COMMAND_CHUNK_SECTION_MATERIAL:
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET: {
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireRenderTargetBinding v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (i && v.slot <= previousSlot) return false;
+            previousSlot = v.slot;
+            if (v.slot >= renderTargets.size() || v.reserved0 ||
+                !validHandle(v.valid, v.handleIndex))
+              return false;
+          }
+          if (!v.valid) continue;
           if (apply) {
-            material = load<D9CMaterial>(element);
-            ffpColdBlockVersion = nextColdBlockVersion();
+            renderTargets[v.slot] = handle(v.handleIndex);
+            dirty = dirty | (D::RenderTargets | D::Pipeline | D::Viewport | D::Scissor);
           }
-          mark(D::FfpVs);
-          break;
-        case D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE: {
-          auto v = load<D9CCommandChunkWireClipPlane>(element);
-          if (v.slot >= clipPlanes.size() || v.reserved0) return false;
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL: {
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireDepthStencilBinding v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (!validHandle(v.valid, v.handleIndex)) return false;
+          }
+          if (!v.valid) continue;
+          if (apply) {
+            depthStencil = handle(v.handleIndex);
+            dirty = dirty | (D::RenderTargets | D::Pipeline);
+          }
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_VIEWPORT: {
+        if (apply) {
+          std::memcpy(&viewport, secData + (desc.count - 1u) * sizeof(D9CViewport),
+                      sizeof(viewport));
+          dirty = dirty | (D::Viewport | D::FfpVs | D::DrawVolatile);
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_SCISSOR: {
+        if (apply) {
+          std::memcpy(&scissorRect, secData + (desc.count - 1u) * sizeof(D9CRect),
+                      sizeof(scissorRect));
+          dirty = dirty | D::Scissor;
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_MATERIAL: {
+        if (apply) {
+          std::memcpy(&material, secData + (desc.count - 1u) * sizeof(D9CMaterial),
+                      sizeof(material));
+          ffpColdBlockVersion = allocColdBlockVersion();
+          dirty = dirty | D::FfpVs;
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE: {
+        bool ffpChanged = false;
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireClipPlane v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (i && v.slot <= previousSlot) return false;
+            previousSlot = v.slot;
+            if (v.slot >= clipPlanes.size() || v.reserved0) return false;
+          }
           if (apply) {
             std::copy_n(v.values, 4, clipPlanes[v.slot].begin());
-            ffpColdBlockVersion = nextColdBlockVersion();
+            ffpChanged = true;
+            dirty = dirty | (D::FfpVs | D::DrawVolatile);
           }
-          mark(D::FfpVs | D::DrawVolatile);
-          break;
         }
-        case D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE: {
-          auto v = load<D9CDrawPacketTextureStageState>(element);
+        if (ffpChanged) {
+          ffpColdBlockVersion = allocColdBlockVersion();
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE: {
+        bool tssChanged = false;
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CDrawPacketTextureStageState v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
           if (v.stage >= textureStageStates.size() || v.type >= textureStageStates[0].size())
             return false;
-          if (apply && textureStageStates[v.stage][v.type] == v.value) break;
           if (apply) {
+            if (textureStageStates[v.stage][v.type] == v.value) continue;
             textureStageStates[v.stage][v.type] = v.value;
-            tssBlockVersion = nextColdBlockVersion();
+            tssChanged = true;
+            dirty = dirty | (D::FfpVs | D::FfpPs | D::Pipeline);
           }
-          mark(D::FfpVs | D::FfpPs | D::Pipeline);
-          break;
         }
-        case D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE: {
-          auto v = load<D9CDrawPacketSamplerState>(element);
+        if (tssChanged) {
+          tssBlockVersion = allocColdBlockVersion();
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE: {
+        bool sampChanged = false;
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CDrawPacketSamplerState v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
           if (v.sampler >= samplerStates.size() || v.type >= samplerStates[0].size()) return false;
-          const auto oldValue = samplerStates[v.sampler][v.type];
-          if (apply && oldValue == v.value) break;
           if (apply) {
+            const auto oldValue = samplerStates[v.sampler][v.type];
+            if (oldValue == v.value) continue;
             samplerStates[v.sampler][v.type] = v.value;
             dirtySamplerMask |= 1u << v.sampler;
             dirtySamplerStateOnlyMask |= 1u << v.sampler;
-            samplerBlockVersion = nextColdBlockVersion();
+            sampChanged = true;
+            if (v.type == core::SAMP_SRGB_TEXTURE) {
+              dirty = dirty | D::Textures;
+              dirtyTextureMask |= 1u << v.sampler;
+            }
+            if ((v.type == core::SAMP_MIPMAP_LOD_BIAS || v.type == core::SAMP_MAG_FILTER) &&
+                (oldValue == core::kFourCcGet4 || v.value == core::kFourCcGet4))
+              dirty = dirty | D::Pipeline;
+            // Bias presence and Fetch4's point-filter gate participate in the key.
+            if (v.type == core::SAMP_MIPMAP_LOD_BIAS ||
+                (v.type == core::SAMP_MAG_FILTER &&
+                 samplerStates[v.sampler][core::SAMP_MIPMAP_LOD_BIAS] == core::kFourCcGet4))
+              dirty = dirty | D::Pipeline;
+            dirty = dirty | D::Samplers;
           }
-          if (v.type == core::SAMP_SRGB_TEXTURE) {
-            mark(D::Textures);
-            if (apply) dirtyTextureMask |= 1u << v.sampler;
-          }
-          if ((v.type == core::SAMP_MIPMAP_LOD_BIAS || v.type == core::SAMP_MAG_FILTER) &&
-              (oldValue == core::kFourCcGet4 || v.value == core::kFourCcGet4))
-            mark(D::Pipeline);
-          // Bias presence and Fetch4's point-filter gate participate in the key.
-          if (v.type == core::SAMP_MIPMAP_LOD_BIAS ||
-              (v.type == core::SAMP_MAG_FILTER &&
-               samplerStates[v.sampler][core::SAMP_MIPMAP_LOD_BIAS] == core::kFourCcGet4))
-            mark(D::Pipeline);
-          mark(D::Samplers);
-          break;
         }
-        case D9C_COMMAND_CHUNK_SECTION_TRANSFORM: {
-          auto v = load<D9CDrawPacketTransform>(element);
+        if (sampChanged) {
+          samplerBlockVersion = allocColdBlockVersion();
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_TRANSFORM: {
+        bool xformChanged = false;
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CDrawPacketTransform v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
           if (v.reserved ||
               !(v.state == kTransformView || v.state == kTransformProjection ||
                 (v.state >= kTransformTextureBase && v.state < kTransformTextureBase + 8u) ||
@@ -916,37 +1011,63 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
             return false;
           if (apply) {
             transforms[v.state] = v.matrix;
-            transformsBlockVersion = nextColdBlockVersion();
+            xformChanged = true;
+            dirty = dirty | D::FfpVs;
           }
-          mark(D::FfpVs);
-          break;
         }
-        case D9C_COMMAND_CHUNK_SECTION_LIGHT: {
-          auto v = load<D9CCommandChunkWireLight>(element);
-          if (v.slot >= lights.size() || v.reserved0) return false;
+        if (xformChanged) {
+          transformsBlockVersion = allocColdBlockVersion();
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_LIGHT: {
+        bool ffpChanged = false;
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireLight v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (i && v.slot <= previousSlot) return false;
+            previousSlot = v.slot;
+            if (v.slot >= lights.size() || v.reserved0) return false;
+          }
           if (apply) {
             lights[v.slot].light = v.light;
-            ffpColdBlockVersion = nextColdBlockVersion();
+            ffpChanged = true;
+            dirty = dirty | (D::FfpVs | D::Pipeline);
           }
-          mark(D::FfpVs | D::Pipeline);
-          break;
         }
-        case D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE: {
-          auto v = load<D9CCommandChunkWireLightEnable>(element);
-          if (v.slot >= lights.size() || v.enabled > 1) return false;
+        if (ffpChanged) {
+          ffpColdBlockVersion = allocColdBlockVersion();
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE: {
+        bool ffpChanged = false;
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireLightEnable v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
+          if constexpr (!Validated) {
+            if (i && v.slot <= previousSlot) return false;
+            previousSlot = v.slot;
+            if (v.slot >= lights.size() || v.enabled > 1) return false;
+          }
           if (apply) {
             lights[v.slot].enabled = v.enabled;
-            ffpColdBlockVersion = nextColdBlockVersion();
+            ffpChanged = true;
+            dirty = dirty | (D::FfpVs | D::Pipeline);
           }
-          mark(D::FfpVs | D::Pipeline);
-          break;
         }
-        // UP data is consumed by the draw interpreter, not persistent state.
-        case D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA:
-        case D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA:
-          break;
-        case D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK: {
-          auto v = load<D9CCommandChunkWireUmaConstBank>(element);
+        if (ffpChanged) {
+          ffpColdBlockVersion = allocColdBlockVersion();
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK: {
+        bool umaVsUpdated = false;
+        bool umaPsUpdated = false;
+        for (unsigned i = 0; i < desc.count; ++i) {
+          D9CCommandChunkWireUmaConstBank v;
+          std::memcpy(&v, secData + i * sizeof(v), sizeof(v));
           if (v.reserved != 0u || !d3d9::umaBankValid(v.stage, v.bank, v.regCount) ||
               (v.ringCursor & (d3d9::kUmaConstRingAlign - 1u)) != 0u) {
             return false;
@@ -993,20 +1114,29 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
             if (v.stage == 0u) {
               ++vsConstVersion;
               ++vsBufferConstVersion;
-              vsConstBlockVersion = nextColdBlockVersion();
-              mark(D::VsConstF);
+              umaVsUpdated = true;
+              dirty = dirty | D::VsConstF;
             } else {
               ++psConstVersion;
               ++psBufferConstVersion;
-              psConstBlockVersion = nextColdBlockVersion();
-              mark(D::PsConstF);
+              umaPsUpdated = true;
+              dirty = dirty | D::PsConstF;
             }
           }
-          break;
         }
-        default:
-          return false;
+        if (umaVsUpdated) {
+          vsConstBlockVersion = allocColdBlockVersion();
+        }
+        if (umaPsUpdated) {
+          psConstBlockVersion = allocColdBlockVersion();
+        }
+        break;
       }
+      default:
+        return false;
+    }
+    if (apply && dirty != D::None) {
+      stateDirty = stateDirty | dirty;
     }
   }
   return true;

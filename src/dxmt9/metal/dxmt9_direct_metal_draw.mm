@@ -2397,12 +2397,20 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if (sampDirtyMask & bit) {
         u32 lod = 0;
         if (s.textures[i]) {
-          if (cachedTexLodHandles_[i] == s.textures[i])
+          if (cachedTexLodHandles_[i] == s.textures[i]) {
             lod = cachedTexLods_[i];
-          else if (adapter.resolveTextureLod &&
-                   adapter.resolveTextureLod(adapter.userdata, s.textures[i], lod)) {
-            cachedTexLodHandles_[i] = s.textures[i];
-            cachedTexLods_[i] = lod;
+          } else {
+            auto& lodSlot = texLodL0_[s.textures[i].value & 63u];
+            if (lodSlot.handle == s.textures[i].value) {
+              lod = lodSlot.lod;
+              cachedTexLodHandles_[i] = s.textures[i];
+              cachedTexLods_[i] = lod;
+            } else if (adapter.resolveTextureLod &&
+                       adapter.resolveTextureLod(adapter.userdata, s.textures[i], lod)) {
+              cachedTexLodHandles_[i] = s.textures[i];
+              cachedTexLods_[i] = lod;
+              lodSlot = {.handle = s.textures[i].value, .lod = lod, .pad = 0u};
+            }
           }
         }
         // Skip 14-word sampler key hash + map lookup when dirtySamplerMask was
