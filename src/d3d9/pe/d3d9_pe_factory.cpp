@@ -898,6 +898,8 @@ public:
       dxmt9FactoryDebugLog("CreateDevice -> command chunk negotiation failed");
       return createFailure;
     }
+    dxmt9PeApplyBorderlessWindowStyle(
+        reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
     dxmt9FactoryDebugLog("CreateDevice -> device=%p", *ppDevice);
     return S_OK;
   }
@@ -1021,6 +1023,8 @@ public:
       dxmt9FactoryDebugLog("CreateDeviceEx -> command chunk negotiation failed");
       return createFailure;
     }
+    dxmt9PeApplyBorderlessWindowStyle(
+        reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
     dxmt9FactoryDebugLog("CreateDeviceEx -> device=%p", *ppDevice);
     return S_OK;
   }

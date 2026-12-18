@@ -13,6 +13,8 @@ for global notes.
 | `DXMT9_LOG_PATH` | Redirect log to file | stderr |
 | `DXMT9_CONFIG_FILE` | Explicit path to `dxmt9.conf` (overrides `<exe-dir>/dxmt9.conf`) | `<exe-dir>/dxmt9.conf` |
 | `DXMT9_CONFIG` | Inline semicolon-separated `key=value` runtime configuration overrides parsed at Tier 2 precedence (see `docs/configuration.md`) | unset |
+| `DXMT9_BORDERLESS` | Strip top-level D3D9 window titlebar/borders (`1`/`0`; aliases `dxmt9.borderless`) | unset (`True`) |
+| `DXMT9_RETINA_MODE` / `DXMT9_WINE_RETINA_MODE` | Override Wine Mac Driver `RetinaMode` in runner/config (`1`/`0`; aliases `dxmt9.retinaMode`) | unset (`False`) |
 | `DXMT9_TRACE_FILE` | Trace output file | unset |
 | `DXMT9_TRACE_RENDER` | Trace render encoder | unset |
 | `DXMT9_TRACE_QUEUE` / `DXMT9_TRACE_QUEUE_FROM` | Trace queue events | unset |

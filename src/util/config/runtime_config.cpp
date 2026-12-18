@@ -319,6 +319,24 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
     cfg.clearShaderCache = *parsed;
     return true;
   }
+  if (key == "dxmt9.borderless") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid dxmt9.borderless value '" + val + "'");
+      return false;
+    }
+    cfg.borderless = *parsed;
+    return true;
+  }
+  if (key == "dxmt9.retinamode" || key == "dxmt9.retina") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid dxmt9.retinaMode value '" + val + "'");
+      return false;
+    }
+    cfg.retinaMode = *parsed;
+    return true;
+  }
 
   pushWarning(warnings, "unknown config key '" + std::string(trimAscii(rawKey)) + "'");
   return false;
@@ -579,6 +597,14 @@ RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inli
     if (*val != "0") {
       cfg.clearShaderCache = true;
     }
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_BORDERLESS")) {
+    applyKeyValue(cfg, "dxmt9.borderless", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_RETINA_MODE")) {
+    applyKeyValue(cfg, "dxmt9.retinaMode", *val, warnings);
+  } else if (const auto wineVal = lookupNonEmpty("DXMT9_WINE_RETINA_MODE")) {
+    applyKeyValue(cfg, "dxmt9.retinaMode", *wineVal, warnings);
   }
 
   return cfg;

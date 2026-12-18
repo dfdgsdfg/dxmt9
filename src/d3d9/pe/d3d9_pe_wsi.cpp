@@ -1,5 +1,6 @@
 #include "d3d9_pe_wsi.hpp"
 
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 
 #include <atomic>
@@ -268,4 +269,43 @@ void dxmt9PeFinalizeDeviceAndReleaseWsiBinding(D9CDevice* device,
   logWsiFailure("unix-device-finalize-abandoned",
                 reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)),
                 static_cast<int>(hr));
+}
+
+void dxmt9PeApplyBorderlessWindowStyle(HWND hwnd) noexcept {
+  if (!dxmt9::util::runtimeConfig().borderless || !hwnd || !IsWindow(hwnd) ||
+      hwnd == GetDesktopWindow()) {
+    return;
+  }
+  const LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+  const LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+  if ((style & WS_CHILD) != 0) {
+    return;
+  }
+  constexpr LONG kFrameStyleMask =
+      WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
+  constexpr LONG kFrameExStyleMask =
+      WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE | WS_EX_STATICEDGE;
+  const LONG newStyle = style & ~kFrameStyleMask;
+  const LONG newExStyle = exStyle & ~kFrameExStyleMask;
+  if (newStyle == style && newExStyle == exStyle) {
+    return;
+  }
+  RECT clientRect{};
+  RECT windowRect{};
+  const bool hasClient = GetClientRect(hwnd, &clientRect) != FALSE;
+  const bool hasWindow = GetWindowRect(hwnd, &windowRect) != FALSE;
+  const int clientW = hasClient ? static_cast<int>(clientRect.right - clientRect.left) : 0;
+  const int clientH = hasClient ? static_cast<int>(clientRect.bottom - clientRect.top) : 0;
+  SetWindowLongW(hwnd, GWL_STYLE, newStyle);
+  SetWindowLongW(hwnd, GWL_EXSTYLE, newExStyle);
+  if (hasClient && hasWindow && clientW > 0 && clientH > 0) {
+    SetWindowPos(hwnd, nullptr, windowRect.left, windowRect.top, clientW, clientH,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+  } else {
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+  }
+  dxmt9::util::logf(
+      dxmt9::util::LogLevel::Info, "dxmt9-wsi", "borderless style applied hwnd=0x%llx client=%dx%d",
+      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)), clientW, clientH);
 }
