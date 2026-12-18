@@ -733,7 +733,7 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
     }
   }
 
-  if (includeFogTail) {
+  if (includeFogTail && mod.major < 3u) {
     layout.fogFactor = true;
   }
 
@@ -783,7 +783,8 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
   abi.stripFogForDebug = ctx.stripFogForDebug;
   abi.alphaTestActive =
       (ctx.useFunctionConstants || ctx.alphaTestActive) && !ctx.stripAlphaTestForDebug;
-  abi.fogActive = (abi.fcFogEligible || ctx.fogActive) && !ctx.stripFogForDebug;
+  const bool pixelFogAllowed = mod.stage != D3DShaderStage::Pixel || mod.major < 3u;
+  abi.fogActive = pixelFogAllowed && (abi.fcFogEligible || ctx.fogActive) && !ctx.stripFogForDebug;
   abi.sampleCount = ctx.sampleCount;
   abi.multisampleMaskActive = ctx.sampleCount > 1u && ctx.multisampleMaskActive;
   abi.flipVertexY = (mod.stage == D3DShaderStage::Vertex) && debug::flipTranslatedVertexY();

@@ -553,16 +553,16 @@ void runDifferentialVmPropertyTests() {
 
 void runFunctionConstantDedupTests() {
   std::vector<u32> words;
-  words.push_back(makeVersionToken(false, 3u, 0u));
+  words.push_back(makeVersionToken(false, 2u, 0u));
   words.push_back(makeInst(kD3DSIO_DCL, 2u));
-  words.push_back(makeDcl(5u, 0u));
-  words.push_back(makeDst(kD3DSPR_INPUT, 0u));
+  words.push_back(makeDcl(0u, 0u));
+  words.push_back(makeDst(kD3DSPR_TEXTURE, 0u));
   words.push_back(makeInst(kD3DSIO_DCL, 2u));
   words.push_back(makeDcl(0u, 0u, true));
   words.push_back(makeDst(kD3DSPR_SAMPLER, 0u));
   words.push_back(makeInst(kD3DSIO_TEX, 3u));
   words.push_back(makeDst(kD3DSPR_TEMP, 0u));
-  words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  words.push_back(makeSrc(kD3DSPR_TEXTURE, 0u));
   words.push_back(makeSrc(kD3DSPR_SAMPLER, 0u));
   words.push_back(makeInst(kD3DSIO_MOV, 2u));
   words.push_back(makeDst(kD3DSPR_COLOROUT, 0u));
@@ -607,6 +607,40 @@ void runFunctionConstantDedupTests() {
       }
     }
   }
+
+  // D3D9 spec: ps_3_0+ never applies fixed-function fog regardless of RS_FOG_ENABLE.
+  std::vector<u32> ps30Words;
+  ps30Words.push_back(makeVersionToken(false, 3u, 0u));
+  ps30Words.push_back(makeInst(kD3DSIO_DCL, 2u));
+  ps30Words.push_back(makeDcl(5u, 0u));
+  ps30Words.push_back(makeDst(kD3DSPR_INPUT, 0u));
+  ps30Words.push_back(makeInst(kD3DSIO_DCL, 2u));
+  ps30Words.push_back(makeDcl(0u, 0u, true));
+  ps30Words.push_back(makeDst(kD3DSPR_SAMPLER, 0u));
+  ps30Words.push_back(makeInst(kD3DSIO_TEX, 3u));
+  ps30Words.push_back(makeDst(kD3DSPR_TEMP, 0u));
+  ps30Words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  ps30Words.push_back(makeSrc(kD3DSPR_SAMPLER, 0u));
+  ps30Words.push_back(makeInst(kD3DSIO_MOV, 2u));
+  ps30Words.push_back(makeDst(kD3DSPR_COLOROUT, 0u));
+  ps30Words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+  ps30Words.push_back(kD3DSIO_END);
+
+  auto ps30Ctx = base;
+  ps30Ctx.pixelShader = makeShaderRef(0xBEEF0002ull, ps30Words);
+  ps30Ctx.fogActive = true;
+  ps30Ctx.alphaTestActive = true;
+  const auto ps30Dec = dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(
+      ps30Ctx.pixelShader, false, ps30Ctx);
+  IrModule ps30Ir = lowerD3dbcToSsaIr(ps30Dec);
+  optimizeSsaIr(ps30Ir);
+  check(!collectIrFragmentVaryingLiveness(ps30Ir, /*includeFogTail=*/true).fogFactor,
+        "ps_3_0 must not request fogFactor from VSOut");
+  lowerRuntimeAbi(ps30Ir, &ps30Dec, ps30Ctx);
+  check(verifyIr(ps30Ir).has_value(), "ps_3_0 post-ABI verifyIr failed");
+  check(!ps30Ir.abiContract->fogActive, "ps_3_0 must not enable abiContract->fogActive");
+  const std::string ps30Msl = tryEmitRuntimeMsl(ps30Ir).value();
+  checkNotContains(ps30Msl, "ffpPs [[buffer(3)]]", "ps_3_0 must omit FfpPsConsts buffer(3)");
 }
 
 void runEndToEndTranslationOptTests() {

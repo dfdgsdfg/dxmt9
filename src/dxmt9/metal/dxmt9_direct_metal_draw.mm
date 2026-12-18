@@ -938,10 +938,24 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const u32 consumedDirtyStreams = allStreamsEncDirtyForStageIn
                                        ? cachedConsumedStreams_
                                        : (u32(s.dirtyStreamMask) & cachedConsumedStreams_);
+  bool sliceOverrideMayAffectConsumed = false;
+  if (hasAnySliceOverride_ && sliceOverrideBloomMask_ != 0u && !inStreamBufferOverrides_.empty()) {
+    for (u32 m = cachedConsumedStreams_; m != 0u; m &= m - 1u) {
+      const unsigned i = static_cast<unsigned>(std::countr_zero(m));
+      if ((up && i == 0u) || !s.streams[i].handle) continue;
+      const std::uint64_t bh = s.streams[i].handle.value * 0x9e3779b97f4a7c15ull;
+      const std::uint64_t bmask = (1ull << (bh & 63u)) | (1ull << ((bh >> 32u) & 63u));
+      if ((sliceOverrideBloomMask_ & bmask) == bmask) {
+        sliceOverrideMayAffectConsumed = true;
+        break;
+      }
+    }
+  }
   const bool upOnlyStream0 = up && cachedStageInUp_ && (cachedConsumedStreams_ & ~1u) == 0u;
   const bool streamsAffectStageIn =
-      upOnlyStream0 ? ((u32(s.dirtyStreamMask) & (cachedConsumedStreams_ & ~1u)) != 0u)
-                    : (consumedDirtyStreams != 0u);
+      (upOnlyStream0 ? ((u32(s.dirtyStreamMask) & (cachedConsumedStreams_ & ~1u)) != 0u)
+                     : (consumedDirtyStreams != 0u)) ||
+      sliceOverrideMayAffectConsumed;
   bool stageInDirty = true;
   const bool progSemMatch = s.vertexShader && cachedStageInValid_ && cachedStageInIsProg_ &&
                             s.vertexDeclaration == cachedStageInDecl_ &&
@@ -1116,8 +1130,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
 
   // Keep large value projections out of constant/stream-only draws. The
   // canonical pure helpers remain the authority for keys and sampler probes.
-  const bool psNeedsFfpPs =
-      !s.pixelShader || cachedPsUsage_->readsFfpPs || state::fragmentFogCouldApply(s.renderStates);
+  const bool psAllowsFog =
+      !s.pixelShader || (cachedPsRef_ && state::pixelShaderAllowsFfpFog(*cachedPsRef_));
+  const bool psNeedsFfpPs = !s.pixelShader || cachedPsUsage_->readsFfpPs ||
+                            (psAllowsFog && state::fragmentFogCouldApply(s.renderStates));
   const bool flushFfpPs = psNeedsFfpPs && (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_);
   bool lodBiasBecameActive = false;
   const auto colorFormats = [&]() -> std::array<u32, 4> {
@@ -2072,7 +2088,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         } else {
           suppressedAliasTexMask_ &= ~bit;
         }
-        const auto* t = lookedUpTextures[i];
+        const auto* t = (texDirtyMask & bit) != 0u ? lookedUpTextures[i] : nullptr;
         const bool isWritableAttachment =
             t && (t->desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u;
         if (isWritableAttachment) {

@@ -2677,8 +2677,17 @@ void testPairLocalVaryingLivenessKeepsHighTexcoordAndFog() {
   auto fogContext = dxmt9::drawshader::makeShaderSourceContext(fogDesc);
   const auto fogLayout =
       dxmt9::translator::collectTranslatedFragmentVaryingLiveness(shader, fogContext);
-  check(fogLayout.fogFactor,
-        "fog-active translated fragment liveness keeps fogFactor for the fog tail");
+  check(!fogLayout.fogFactor,
+        "ps_3_0 ignores fixed-function fog and trims fogFactor even when RS_FOG_ENABLE is set");
+
+  const auto ps20Shader = makeShader(makePs20ColorInputBytecode());
+  DrawDesc ps20FogDesc = fogDesc;
+  ps20FogDesc.pixelShader = ps20Shader;
+  auto ps20FogContext = dxmt9::drawshader::makeShaderSourceContext(ps20FogDesc);
+  const auto ps20FogLayout =
+      dxmt9::translator::collectTranslatedFragmentVaryingLiveness(ps20Shader, ps20FogContext);
+  check(ps20FogLayout.fogFactor,
+        "fog-active ps_2_0 translated fragment liveness keeps fogFactor for the fog tail");
 }
 
 void testPs30TexkillLoweringContract() {

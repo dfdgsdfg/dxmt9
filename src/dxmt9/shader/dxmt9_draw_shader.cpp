@@ -236,7 +236,8 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
   // uploads (single-source predicates in dxmt9_draw_state), keeping emitted MSL,
   // PSO key bits, and uploaded constants in lockstep. Alpha-test compare func
   // stays runtime-evaluated via FsVolatile so func changes share one PSO.
-  context.fogActive = state::fragmentFogCouldApply(hot.renderStates);
+  context.fogActive = state::pixelShaderAllowsFfpFog(layout.pixelShader) &&
+                      state::fragmentFogCouldApply(hot.renderStates);
   context.alphaTestActive = state::fragmentAlphaTestEnabled(hot.renderStates);
   {
     const u32 sampleMask = flatStateOr(hot.renderStates, RS_MULTISAMPLE_MASK, 0xffffffffu);

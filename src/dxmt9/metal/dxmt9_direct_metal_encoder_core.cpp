@@ -1320,6 +1320,8 @@ struct DirectMetalEncoder::ChunkSession {
                       return false;
                     }
                     state_.openRts = logicalRts;
+                    cachedOpenRtsMatch = (state_.openRts == state_.renderTargets);
+                    state_.drawPredicatesDirty = true;
                   }
                   for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex;
                        ++r) {

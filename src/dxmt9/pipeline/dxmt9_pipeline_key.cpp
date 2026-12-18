@@ -557,10 +557,11 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   // single-source predicates as makeShaderSourceContext and state uploads
   // (dxmt9_draw_state), so emitted MSL, PSO keys, and uploaded constants
   // stay in lockstep. Alpha-test compare-func toggles reuse the alpha-active PSO.
-  key.fogActive = state::fragmentFogCouldApply(hot.renderStates);
+  const bool fogAllowed = state::pixelShaderAllowsFfpFog(pixelShader);
+  key.fogActive = fogAllowed && state::fragmentFogCouldApply(hot.renderStates);
   key.alphaTestFunc = state::resolveFragmentAlphaTestMode(hot.renderStates);
   key.alphaTestActive = key.alphaTestFunc != 0u;
-  key.fogConfig = state::resolveFragmentFogConfig(hot.renderStates);
+  key.fogConfig = fogAllowed ? state::resolveFragmentFogConfig(hot.renderStates) : 0u;
   // R-FORMAT-13: alpha-to-coverage is driven by the cross-vendor render-state
   // hack on D3DRS_ADAPTIVETESS_Y. Writing the ATOC FOURCC (or the ATI A2M1
   // alias) enables it; 0, the A2M0 alias, or any other value leaves it
@@ -620,10 +621,11 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.textured = key.textureMask != 0;
   key.linear = false;
   key.clipPlanes = input.clipPlaneMask != 0;
-  key.fogActive = state::fragmentFogCouldApply(input.renderStates);
+  const bool fogAllowed = state::pixelShaderAllowsFfpFog(input.pixelShader);
+  key.fogActive = fogAllowed && state::fragmentFogCouldApply(input.renderStates);
   key.alphaTestFunc = state::resolveFragmentAlphaTestMode(input.renderStates);
   key.alphaTestActive = key.alphaTestFunc != 0u;
-  key.fogConfig = state::resolveFragmentFogConfig(input.renderStates);
+  key.fogConfig = fogAllowed ? state::resolveFragmentFogConfig(input.renderStates) : 0u;
   const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
   key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
   bool lodBiasNonzero = false;

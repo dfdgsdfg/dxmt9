@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 
 namespace dxmt9::state {
@@ -200,6 +201,15 @@ ResolvedFragmentFog resolveFragmentFog(const core::FlatRenderStateSet& renderSta
 // upload time — the coarse "could fog apply" signal the fog variant keys on.
 bool fragmentFogCouldApply(const core::FlatRenderStateSet& renderStates);
 bool fragmentFogCouldApply(std::span<const u32> rawRenderStates);
+// D3D9 fixed-function fog applies only to FFP and ps_1_x..2_x pixel shaders,
+// never to ps_3_0+ programmable pixel shaders.
+inline bool pixelShaderAllowsFfpFog(const core::ShaderRef& pixelShader) noexcept {
+  const auto* bc = pixelShader.bytecode();
+  if (!bc || bc->bytes.size() < 4u) return true;
+  u32 ver = 0u;
+  std::memcpy(&ver, bc->bytes.data(), sizeof(ver));
+  return ((ver >> 8) & 0xffu) < 3u;
+}
 // Encoded function-constant specialization tokens:
 //   alphaTest: 0 = off/never-discards, 2..7 = D3DCMPFUNC (Lt/Eq/Le/Gt/Ne/Ge).
 //   fogConfig: 0 = off, 1 = table linear, 2 = table exp, 3 = table exp2, 4 = vertex fog.

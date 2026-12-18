@@ -64,8 +64,8 @@ std::expected<std::string, std::string> makeTranslatedFragmentSource(
     const ::dxmt9::core::ShaderRef& shader,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
   const auto dec = detail_::translateD3DBytecodeToShaderIR(shader, /*vertex=*/false, context);
-  return collectTranslatedFragmentVaryingLiveness(dec,
-                                                  context.fogActive && !context.stripFogForDebug);
+  return collectTranslatedFragmentVaryingLiveness(
+      dec, context.fogActive && !context.stripFogForDebug && dec.major < 3u);
 }
 
 ::dxmt9::shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
