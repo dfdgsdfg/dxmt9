@@ -1,6 +1,6 @@
 ---- MODULE PeRecorderTransitionTable ----
 (***************************************************************************
- * Generated from src/d3d9/d3d9_pe_transition_table.inc.  Do not hand-edit.
+ * Generated from formal/specs/pe_tables.toml.  Do not hand-edit.
  ***************************************************************************)
 StateWriteTable == <<
   [phase |-> "Live", origin |-> "Any", liveEquals |-> "False", pendingContains |-> "Any", kind |-> "QueueDelta", writeLive |-> TRUE, writePending |-> TRUE, writeRecorded |-> FALSE, directOrderedCall |-> FALSE, semanticTransition |-> "True"],

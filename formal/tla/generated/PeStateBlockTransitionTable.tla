@@ -1,8 +1,8 @@
 ---- MODULE PeStateBlockTransitionTable ----
 EXTENDS Naturals, Sequences
 (***************************************************************************
- * Generated from src/d3d9/d3d9_pe_stateblock_transition_table.inc.
- * Do not hand-edit. This is the model/code isomorphism witness.
+ * Generated from formal/specs/pe_tables.toml.
+ * Do not hand-edit. This is the StateBlock model/code row binding.
  ***************************************************************************)
 StateBlockRows == <<
   [phase |-> "Idle", event |-> "PoisonRequested", next |-> "Poisoned", action |-> "FailStop", candidateEffect |-> "Discard", stagedRefEffect |-> "Release", captureEffect |-> "Preserve"],

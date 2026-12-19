@@ -151,75 +151,92 @@ constexpr RecorderCommitPlan invalidCommitPlan() noexcept {
   return RecorderCommitPlan(RecorderCommitPhase::Unsealed, RecorderCommitAction::Invalid, false);
 }
 
+enum class RecorderCommitGuard : std::uint8_t {
+  None,
+  NotDiscarded,
+  AliasesRemain,
+  ParentDrainAllowed,
+  AllDrained,
+};
+
+struct RecorderCommitTableRow {
+  bool anyPhase = false;
+  RecorderCommitPhase phase = RecorderCommitPhase::Unsealed;
+  RecorderCommitEvent event = RecorderCommitEvent::SealFailed;
+  RecorderCommitPhase next = RecorderCommitPhase::Unsealed;
+  RecorderCommitAction action = RecorderCommitAction::Invalid;
+  RecorderCommitGuard guard = RecorderCommitGuard::None;
+};
+
+namespace detail {
+inline constexpr RecorderCommitTableRow makeCommitRow(bool anyPhase, RecorderCommitPhase phase,
+                                                      RecorderCommitEvent event,
+                                                      RecorderCommitPhase next,
+                                                      RecorderCommitAction action,
+                                                      RecorderCommitGuard guard) noexcept {
+  return RecorderCommitTableRow{anyPhase, phase, event, next, action, guard};
+}
+
+constexpr bool commitGuardSatisfied(RecorderCommitGuard guard,
+                                    const RecorderCommitFacts& facts) noexcept {
+  switch (guard) {
+    case RecorderCommitGuard::None:
+      return true;
+    case RecorderCommitGuard::NotDiscarded:
+      return facts.phase != RecorderCommitPhase::Discarded;
+    case RecorderCommitGuard::AliasesRemain:
+      return facts.aliasesRemain;
+    case RecorderCommitGuard::ParentDrainAllowed:
+      return recorderParentDrainAllowed(facts.aliasesRemain, facts.parentPending);
+    case RecorderCommitGuard::AllDrained:
+      return !facts.aliasesRemain && !facts.parentPending;
+  }
+  return false;
+}
+}  // namespace detail
+
+// Forward-generated from formal/specs/pe_tables.toml alongside PeRecorderCommitTable.tla.
+inline constexpr RecorderCommitTableRow kRecorderCommitTable[] = {
+#define DXMT9_PE_COMMIT_PHASE_Any true, RecorderCommitPhase::Unsealed
+#define DXMT9_PE_COMMIT_PHASE_Unsealed false, RecorderCommitPhase::Unsealed
+#define DXMT9_PE_COMMIT_PHASE_Sealed false, RecorderCommitPhase::Sealed
+#define DXMT9_PE_COMMIT_PHASE_Accepted false, RecorderCommitPhase::Accepted
+#define DXMT9_PE_COMMIT_PHASE_CaptureSettled false, RecorderCommitPhase::CaptureSettled
+#define DXMT9_PE_COMMIT_PHASE_Draining false, RecorderCommitPhase::Draining
+#define DXMT9_PE_COMMIT_PHASE_Drained false, RecorderCommitPhase::Drained
+#define DXMT9_PE_COMMIT_PHASE_Reset false, RecorderCommitPhase::Reset
+#define DXMT9_PE_COMMIT_PHASE_WarmAdvanced false, RecorderCommitPhase::WarmAdvanced
+#define DXMT9_PE_COMMIT_PHASE_Poisoned false, RecorderCommitPhase::Poisoned
+#define DXMT9_PE_COMMIT_PHASE_Discarded false, RecorderCommitPhase::Discarded
+#define DXMT9_PE_COMMIT_ROW(Phase, Event, Next, Action, Guard)                     \
+  detail::makeCommitRow(DXMT9_PE_COMMIT_PHASE_##Phase, RecorderCommitEvent::Event, \
+                        RecorderCommitPhase::Next, RecorderCommitAction::Action,   \
+                        RecorderCommitGuard::Guard),
+#include "d3d9_pe_commit_transition_table.inc"
+#undef DXMT9_PE_COMMIT_ROW
+#undef DXMT9_PE_COMMIT_PHASE_Discarded
+#undef DXMT9_PE_COMMIT_PHASE_Poisoned
+#undef DXMT9_PE_COMMIT_PHASE_WarmAdvanced
+#undef DXMT9_PE_COMMIT_PHASE_Reset
+#undef DXMT9_PE_COMMIT_PHASE_Drained
+#undef DXMT9_PE_COMMIT_PHASE_Draining
+#undef DXMT9_PE_COMMIT_PHASE_CaptureSettled
+#undef DXMT9_PE_COMMIT_PHASE_Accepted
+#undef DXMT9_PE_COMMIT_PHASE_Sealed
+#undef DXMT9_PE_COMMIT_PHASE_Unsealed
+#undef DXMT9_PE_COMMIT_PHASE_Any
+};
+
 // The production commit/discard paths and native/TLA witnesses use this exact
-// transition. A locally proven pre-effect bridge failure remains retryable;
-// an entered-call failure is effect-unknown and fail-stop. Capture rejection
-// occurs only after command acceptance; parent destruction is illegal while an
-// alias remains; and reset/epoch advancement are distinct post-drain effects.
+// transition table generated from formal/specs/pe_tables.toml.
 constexpr RecorderCommitPlan settleRecorderCommit(RecorderCommitFacts facts) noexcept {
-  if (facts.event == RecorderCommitEvent::ExplicitDiscard ||
-      facts.event == RecorderCommitEvent::DeviceReset) {
-    if (facts.phase == RecorderCommitPhase::Discarded) {
+  for (const auto& row : kRecorderCommitTable) {
+    if ((row.anyPhase || row.phase == facts.phase) && row.event == facts.event) {
+      if (detail::commitGuardSatisfied(row.guard, facts)) {
+        return commitPlan(row.next, row.action);
+      }
       return invalidCommitPlan();
     }
-    return commitPlan(RecorderCommitPhase::Discarded, RecorderCommitAction::DiscardAll);
-  }
-
-  switch (facts.phase) {
-    case RecorderCommitPhase::Unsealed:
-      if (facts.event == RecorderCommitEvent::SealAccepted)
-        return commitPlan(RecorderCommitPhase::Sealed, RecorderCommitAction::Seal);
-      if (facts.event == RecorderCommitEvent::SealFailed)
-        return commitPlan(RecorderCommitPhase::Unsealed, RecorderCommitAction::Retry);
-      break;
-    case RecorderCommitPhase::Sealed:
-      if (facts.event == RecorderCommitEvent::BridgeAccepted)
-        return commitPlan(RecorderCommitPhase::Accepted, RecorderCommitAction::AcceptCommand);
-      if (facts.event == RecorderCommitEvent::BridgePreEffectFailed)
-        return commitPlan(RecorderCommitPhase::Sealed, RecorderCommitAction::Retry);
-      if (facts.event == RecorderCommitEvent::BridgeEffectUnknown)
-        return commitPlan(RecorderCommitPhase::Poisoned, RecorderCommitAction::FailStop);
-      break;
-    case RecorderCommitPhase::Accepted:
-      if (facts.event == RecorderCommitEvent::CaptureMaterialized)
-        return commitPlan(RecorderCommitPhase::CaptureSettled, RecorderCommitAction::CaptureCommit);
-      if (facts.event == RecorderCommitEvent::CaptureRejected)
-        return commitPlan(RecorderCommitPhase::CaptureSettled, RecorderCommitAction::CaptureReject);
-      if (facts.event == RecorderCommitEvent::CaptureSkipped)
-        return commitPlan(RecorderCommitPhase::CaptureSettled, RecorderCommitAction::NoOp);
-      break;
-    case RecorderCommitPhase::CaptureSettled:
-      if (facts.event == RecorderCommitEvent::DrainPending)
-        return commitPlan(RecorderCommitPhase::Draining, RecorderCommitAction::BeginDrain);
-      break;
-    case RecorderCommitPhase::Draining:
-      if (facts.event == RecorderCommitEvent::DrainAlias && facts.aliasesRemain)
-        return commitPlan(RecorderCommitPhase::Draining, RecorderCommitAction::DestroyAlias);
-      if (facts.event == RecorderCommitEvent::DrainParent &&
-          recorderParentDrainAllowed(facts.aliasesRemain, facts.parentPending)) {
-        return commitPlan(RecorderCommitPhase::Drained, RecorderCommitAction::DestroyParent);
-      }
-      if (facts.event == RecorderCommitEvent::DrainComplete && !facts.aliasesRemain &&
-          !facts.parentPending) {
-        return commitPlan(RecorderCommitPhase::Drained, RecorderCommitAction::FinishDrain);
-      }
-      break;
-    case RecorderCommitPhase::Drained:
-      if (facts.event == RecorderCommitEvent::BuilderReset)
-        return commitPlan(RecorderCommitPhase::Reset, RecorderCommitAction::ResetBuilder);
-      break;
-    case RecorderCommitPhase::Reset:
-      if (facts.event == RecorderCommitEvent::WarmEpochAdvance)
-        return commitPlan(RecorderCommitPhase::WarmAdvanced,
-                          RecorderCommitAction::AdvanceWarmEpoch);
-      break;
-    case RecorderCommitPhase::WarmAdvanced:
-      if (facts.event == RecorderCommitEvent::DrainComplete)
-        return commitPlan(RecorderCommitPhase::Unsealed, RecorderCommitAction::NoOp);
-      break;
-    case RecorderCommitPhase::Discarded:
-    case RecorderCommitPhase::Poisoned:
-      break;
   }
   return invalidCommitPlan();
 }

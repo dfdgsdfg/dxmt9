@@ -1,7 +1,7 @@
 ---- MODULE PeStateBlockValueTable ----
 EXTENDS Naturals, Sequences
 (***************************************************************************
- * Generated from src/d3d9/d3d9_pe_stateblock_value_table.inc.
+ * Generated from formal/specs/pe_tables.toml.
  * Do not hand-edit. This is the repeated-value model/code row binding.
  ***************************************************************************)
 StateBlockValueRows == <<

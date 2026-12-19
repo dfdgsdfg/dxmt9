@@ -36,3 +36,4 @@ import Dxmt9Semantics.ComOwnershipVramSemantics
 import Dxmt9Semantics.FlatOpcodeCodecSemantics
 import Dxmt9Semantics.CrossPathRefinementSemantics
 import Dxmt9Semantics.TracingHresultSemantics
+import Dxmt9Semantics.TbdrPassKernelSemantics

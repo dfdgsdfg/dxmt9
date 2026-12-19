@@ -2584,6 +2584,81 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
   CHECK_EQ(idx, responses.size());
 }
 
+void testTbdrPassKernelDifferential(const std::string& oraclePath, std::uint64_t& totalQueries) {
+  struct Case {
+    std::uint32_t rects;
+    std::uint32_t scEn;
+    std::uint32_t scCov;
+    std::uint32_t vpCov;
+    std::uint32_t req;
+    std::uint32_t back;
+    std::uint32_t act;
+    std::uint32_t pres;
+    std::uint32_t sameDs;
+    std::uint32_t reason;
+    std::uint32_t hasP;
+    std::uint32_t presA;
+    std::uint32_t hz;
+    std::uint32_t wt;
+    std::uint32_t isW;
+  };
+  std::vector<Case> cases;
+  for (std::uint32_t rsn = 0u; rsn <= 8u; ++rsn) {
+    for (std::uint32_t mask = 0u; mask < 16u; ++mask) {
+      cases.push_back({
+          (mask & 1u),
+          (mask >> 1u) & 1u,
+          (mask >> 2u) & 1u,
+          1u,
+          static_cast<std::uint32_t>(1u + (rsn % 7u)),
+          static_cast<std::uint32_t>((mask & 8u) ? 7u : 5u),
+          (mask >> 3u) & 1u,
+          1u,
+          (rsn % 2u),
+          rsn,
+          (mask & 2u) ? 1u : 0u,
+          (mask & 4u) ? 1u : 0u,
+          static_cast<std::uint32_t>(rsn + 2u),
+          static_cast<std::uint32_t>((mask & 1u) ? (rsn + 3u) : rsn),
+          (mask & 8u) ? 1u : 0u,
+      });
+    }
+  }
+
+  std::vector<std::string> cmds;
+  cmds.reserve(cases.size());
+  for (const auto& c : cases) {
+    char buf[192];
+    std::snprintf(buf, sizeof(buf), "TBDR_PASS %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u",
+                  c.rects, c.scEn, c.scCov, c.vpCov, c.req, c.back, c.act, c.pres, c.sameDs,
+                  c.reason, c.hasP, c.presA, c.hz, c.wt, c.isW);
+    cmds.emplace_back(buf);
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  CHECK_EQ(responses.size(), cases.size());
+
+  for (std::size_t i = 0u; i < cases.size(); ++i) {
+    const auto& c = cases[i];
+    unsigned eCo = 0u, eDm = 0u, eFl = 0u, eWt = 0u, eVis = 0u;
+    CHECK_EQ(std::sscanf(responses[i].c_str(), "%u %u %u %u %u", &eCo, &eDm, &eFl, &eWt, &eVis), 5);
+    const bool gotCo = dxmt9::convert::generated::canCoalescePendingClear(
+        c.rects, c.scEn != 0u, c.scCov != 0u, c.vpCov != 0u, static_cast<std::uint8_t>(c.req),
+        static_cast<std::uint8_t>(c.back), c.act != 0u, c.pres != 0u);
+    const std::uint8_t gotDm = dxmt9::convert::generated::computePassCloseDiscardAspects(
+        c.sameDs != 0u, c.vpCov != 0u, c.scEn != 0u, c.scCov != 0u, c.pres != 0u,
+        static_cast<std::uint8_t>(c.req), static_cast<std::uint8_t>(c.back), c.rects);
+    const bool gotFl = dxmt9::convert::generated::mustFlushPendingClearBefore(
+        static_cast<std::uint8_t>(c.reason), c.hasP != 0u, c.presA != 0u);
+    const auto gotBr = dxmt9::convert::generated::decideTbdrBarrierSync(c.hz, c.wt, c.isW != 0u);
+    CHECK_EQ(gotCo ? 1u : 0u, eCo);
+    CHECK_EQ(static_cast<unsigned>(gotDm), eDm);
+    CHECK_EQ(gotFl ? 1u : 0u, eFl);
+    CHECK_EQ(gotBr.waitNeeded ? 1u : 0u, eWt);
+    CHECK_EQ(gotBr.needsDeviceVisibility ? 1u : 0u, eVis);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2616,6 +2691,7 @@ int main(int argc, char** argv) {
   testDepthStencilFormatAndControlFlowDifferential(oraclePath, totalQueries);
   testSkinningRectPresentAndTransformDifferential(oraclePath, totalQueries);
   testAluResourceBlendAndDrawBoundsDifferential(oraclePath, totalQueries);
+  testTbdrPassKernelDifferential(oraclePath, totalQueries);
 
   std::printf("semantics_lean_differential_prop_spec: PASS (%" PRIu64
               " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..40 + "

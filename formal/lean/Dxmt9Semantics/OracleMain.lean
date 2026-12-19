@@ -45,6 +45,7 @@ open Dxmt9Semantics.ComOwnershipVram
 open Dxmt9Semantics.FlatOpcodeCodec
 open Dxmt9Semantics.CrossPathRefinement
 open Dxmt9Semantics.TracingHresult
+open Dxmt9Semantics.TbdrPassKernel
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1176,6 +1177,27 @@ private def handleLine (line : String) : String :=
           let ok := hresultSucceeded hr
           s!"{bool01 ca} {bool01 ev} {st.toNat} {hr} {bool01 ok}"
         | _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "TBDR_PASS" =>
+      -- TBDR_PASS <rects> <scEn01> <scCov01> <vpCov01> <req> <back> <open01> <pres01> <sameDs01> <reason> <hasPend01> <presAtt01> <hzEp> <wtEp> <isW01>
+      --   -> <coalesce01> <discardMask> <flush01> <wait01> <vis01>
+      if toks.size == 16 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat?, toks[10]!.toNat? >>= PendingClearFlushReason.ofNat?,
+              toks[11]!.toNat?, toks[12]!.toNat?, toks[13]!.toNat?, toks[14]!.toNat?,
+              toks[15]!.toNat? with
+        | some rects, some scEn, some scCov, some vpCov, some req, some back,
+          some act, some pres, some sameDs, some rsn, some hasP, some presA,
+          some hz, some wt, some isW =>
+          let co := canCoalescePendingClear rects (scEn != 0) (scCov != 0) (vpCov != 0)
+                      req back (act != 0) (pres != 0)
+          let dm := computePassCloseDiscardAspects (sameDs != 0) (vpCov != 0) (scEn != 0)
+                      (scCov != 0) (pres != 0) req back rects
+          let fl := mustFlushPendingClearBefore rsn (hasP != 0) (presA != 0)
+          let br := decideTbdrBarrierSync hz wt (isW != 0)
+          s!"{bool01 co} {dm} {bool01 fl} {bool01 br.waitNeeded} {bool01 br.needsDeviceVisibility}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

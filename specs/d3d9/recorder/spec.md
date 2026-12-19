@@ -598,7 +598,7 @@ the `PreserveExisting` prior-value control must violate
 trace.
 State-write and append rows are generated from their canonical table. Commit
 rows are generated directly from `settleRecorderCommit` by
-`gen_pe_commit_transition_table.py`; the verifier checks that generated matrix
+`formal/specs/pe_tables.toml` via `formal/generator/gen_pe_formal_tables.py`; the verifier checks that generated matrix
 before TLC and every commit action asserts its matching row. This keeps the
 capture-skipped and WarmAdvanced-to-Unsealed edges tied to the production
 algebra without duplicating a second hand-maintained C++ table.

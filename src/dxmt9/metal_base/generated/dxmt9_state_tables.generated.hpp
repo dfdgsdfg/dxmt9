@@ -808,4 +808,49 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
   return policyOrd == 0u;
 }
 
+// TBDR Pass-Coalescing, Store-Elision & Barrier Sync Kernel (TbdrPassKernelSemantics.lean)
+struct TbdrBarrierSyncDecision {
+  bool waitNeeded = false;
+  bool needsDeviceVisibility = false;
+};
+
+constexpr bool canCoalescePendingClear(
+    std::uint32_t rectCount, bool scissorEnabled, bool scissorCoversAttachment,
+    bool viewportCoversAttachment, std::uint8_t requestedAspects,
+    std::uint8_t backingPresentAspects, bool activePassOpen,
+    bool preservesUnclearedAspects) noexcept {
+  return rectCount == 0u && (!scissorEnabled || scissorCoversAttachment) &&
+         viewportCoversAttachment && requestedAspects != 0u &&
+         (requestedAspects & static_cast<std::uint8_t>(~7u)) == 0u &&
+         (requestedAspects & backingPresentAspects) == requestedAspects &&
+         !activePassOpen && preservesUnclearedAspects;
+}
+
+constexpr std::uint8_t computePassCloseDiscardAspects(
+    bool sameNonNullDs, bool viewportCoversAttachment, bool scissorEnabled,
+    bool scissorCoversAttachment, bool preservesUnclearedAspects,
+    std::uint8_t requestedAspects, std::uint8_t backingPresentAspects,
+    std::uint32_t clearRectCount) noexcept {
+  if (!sameNonNullDs || clearRectCount != 0u || !viewportCoversAttachment ||
+      (scissorEnabled && !scissorCoversAttachment) || !preservesUnclearedAspects) {
+    return 0u;
+  }
+  return static_cast<std::uint8_t>((requestedAspects & backingPresentAspects) & 6u);
+}
+
+constexpr bool mustFlushPendingClearBefore(std::uint8_t reasonCode, bool hasPendingClear,
+                                           bool preservedAttachment) noexcept {
+  if (!hasPendingClear) return false;
+  if (reasonCode == 0u || reasonCode == 1u) return false;
+  if (reasonCode == 8u) return preservedAttachment;
+  return true;
+}
+
+constexpr TbdrBarrierSyncDecision decideTbdrBarrierSync(std::uint64_t hazardEpoch,
+                                                        std::uint64_t waitedEpoch,
+                                                        bool isWriteHazard) noexcept {
+  const bool waitNeeded = hazardEpoch > waitedEpoch;
+  return {waitNeeded, waitNeeded && isWriteHazard};
+}
+
 }  // namespace dxmt9::convert::generated

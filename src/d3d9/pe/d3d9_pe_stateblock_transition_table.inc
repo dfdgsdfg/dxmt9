@@ -1,7 +1,5 @@
-// Canonical PE StateBlock serial/reference transition matrix. Included by
-// d3d9_pe_stateblock_transaction.hpp and translated to TLA+ by
-// scripts/codegen/gen_pe_stateblock_transition_table.py.
-//
+// GENERATED FROM formal/specs/pe_tables.toml — DO NOT HAND-EDIT.
+// Regenerate with: bash scripts/run_python.sh formal/generator/generate.py --write --tla
 // phase, event, next, action, candidate effect, staged-ref effect, capture effect
 DXMT9_PE_STATEBLOCK_ROW(Idle, PoisonRequested, Poisoned, FailStop, Discard, Release, Preserve)
 DXMT9_PE_STATEBLOCK_ROW(Recording, PoisonRequested, Poisoned, FailStop, Discard, Release, Preserve)

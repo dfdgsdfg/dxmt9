@@ -1,7 +1,7 @@
 ---- MODULE PeRecorderSettlementTable ----
 EXTENDS Naturals, Sequences
 (***************************************************************************
- * Generated from src/d3d9/d3d9_pe_recorder_settlement_table.inc.
+ * Generated from formal/specs/pe_tables.toml.
  * Do not hand-edit. This is the composed model/code row binding.
  ***************************************************************************)
 SettlementRows == <<
