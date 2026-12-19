@@ -1,4 +1,12 @@
-# Shader Codegen — Generated MSL Is a Hot Path
+---
+description: Emitted MSL/AIR/AGX shader hot-path implementation rules (preventing G13 stack spills, preserving Early-Z/HSR, and AGX-friendly lowering)
+paths:
+  - "src/dxmt9/shader/**"
+globs: "src/dxmt9/shader/**"
+alwaysApply: false
+---
+
+# Shader Implementation Rules — Emitted MSL Is a Hot Path
 
 Rules for the D3D9→MSL translator (`src/dxmt9/shader/dxmt9_shader_ssa_ir.cpp`,
 `dxmt9_shader_runtime_abi.cpp`, `dxmt9_shader_runtime_msl.cpp`,
@@ -76,15 +84,13 @@ in vertex shaders dropped `VS Buffer Device Memory Bytes Written` from
   actually require alpha-test, nontrivial `RS_MULTISAMPLE_MASK`, or shader
   `oDepth`. Unconditional emission lowers to `sample_mask` / `zs_emit` and
   disables hardware Early-Z / HSR.
-- For non-trivial lowering or precision changes, run the offline AGX audit
-  (`meson test -C build dxmt9-shader-agx-audit`) or inspect specific shaders
-  with `scripts/check/audit_shader_agx.py` backed by `subprojects/applegpu/`
-  (native macOS dev/test only, never linked into PE or unix runtime binaries;
-  see `docs/research/apple-gpu-g13-isa.md`) to confirm zero `stack_store` /
-  `stack_load` spills, `_agc.main.constant_program` uniform promotion, absence
-  of unexpected `sample_mask`/`zs_emit`, and expected FP16/SFU/`.sat` emission
-  — then confirm runtime behavior with source-contract tests and Xcode GPU
-  counter gates.
+- For non-trivial lowering or precision changes, follow the layered shader
+  verification workflow in [verification_shader.rules.md](verification_shader.rules.md)
+  (including the offline AGX audit `meson test -C build dxmt9-shader-agx-audit`
+  to confirm zero `stack_store` / `stack_load` spills,
+  `_agc.main.constant_program` uniform promotion, absence of unexpected
+  `sample_mask`/`zs_emit`, and expected FP16/SFU/`.sat` emission), then confirm
+  runtime behavior with source-contract tests and Xcode GPU counter gates.
 
 ## Related
 
@@ -93,5 +99,7 @@ in vertex shaders dropped `VS Buffer Device Memory Bytes Written` from
 - `specs/d3d9/shader/spec.md` — D3D9→MSL translator spec and verification gates.
 - `docs/performance/shader-codegen/shader-codegen-defselect.01.md` — stack-spill
   attribution chains.
+- `agents/rules/verification_shader.rules.md` — layered shader verification,
+  offline AGX disassembly, D3DBC batch gate, and MSL↔Direct AIR parity.
 - `agents/rules/debug_xcode_metal.rules.md` — counter export discipline.
 - `agents/rules/environment_variables_encoder.rules.md` — the trim knobs.

@@ -116,7 +116,7 @@ the Metal compiler lowers the array onto the `sp` stack:
   `stack_load` followed by `wait` scoreboard stalls, plus integer address
   arithmetic.
 - **Confirmed dxmt9 incidents:**
-  - **SFIV H226 (`agents/rules/shader_codegen.rules.md`):** Materializing
+  - **SFIV H226 (`agents/rules/codebase_shader.rules.md`):** Materializing
     `float4 cFloat[137]` per fragment invocation caused 5.6 GB/frame of fragment
     buffer writes, ~90% integer ALU, and `Sync Wait Memory` stalls. Moving to
     in-place `psConsts.psFloatConst` reads and hoisted `DEF` locals cut SFIV CB
@@ -287,5 +287,5 @@ opcodes.
 | `dougallj/applegpu` repository / pinned subproject | https://github.com/dougallj/applegpu (`subprojects/applegpu/PINNED.md`) | Pinned dev/test disassembler (`disassemble.py`, `metal-archive-extractor.cpp`, `metal-compile-tool.m`). |
 | Asahi AGX shader research | [shader-translation-asahi-agx.md](shader-translation-asahi-agx.md) | Mesa NIR→AGX compiler pipeline, prologs/epilogs, UVS/varying layout. |
 | Shader IR and Translator Spec | [../../specs/d3d9/shader/spec.md](../../specs/d3d9/shader/spec.md) | D3D9→MSL translator contract, perf log, and verification gates. |
-| Shader codegen rules | [../../agents/rules/shader_codegen.rules.md](../../agents/rules/shader_codegen.rules.md) | Spill-prevention, Early-Z/HSR, and AGX lowering rules. |
+| Shader implementation rules | [../../agents/rules/codebase_shader.rules.md](../../agents/rules/codebase_shader.rules.md) | Spill-prevention, Early-Z/HSR, and AGX lowering rules. |
 | DEF-overlay copy removal proof | [../performance/shader-codegen/shader-codegen-defselect.01.md](../performance/shader-codegen/shader-codegen-defselect.01.md) | GT1 `VS Buffer Device Memory Bytes Written` `1.59 GiB -> 0` stack-spill proof. |

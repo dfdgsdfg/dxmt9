@@ -15,7 +15,7 @@ Shader translation bugs often pass compilation while breaking edge-case math,
 register spills, varying linkage, or MSL↔Direct AIR parity. Pair this rule with
 [formal_proven.rules.md](formal_proven.rules.md) for Lean 4 proofs,
 [verification.rules.md](verification.rules.md) for differential/fuzzing rules,
-and [shader_codegen.rules.md](shader_codegen.rules.md) for generated MSL
+and [codebase_shader.rules.md](codebase_shader.rules.md) for generated MSL
 hot-path rules.
 
 ## Layered Shader Evidence Ladder

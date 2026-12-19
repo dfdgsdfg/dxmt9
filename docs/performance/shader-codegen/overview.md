@@ -5,7 +5,7 @@ title: "Shader Codegen — translated-VS temp/scratch trim and offline Metal com
 type: domain-overview
 status: current
 updated: 2026-12-12
-source: docs/performance/shader-codegen/log.md; docs/performance/overview.md; agents/rules/shader_codegen.rules.md
+source: docs/performance/shader-codegen/log.md; docs/performance/overview.md; agents/rules/codebase_shader.rules.md
 related: docs/performance/shader-codegen/index.md; docs/performance/shader-codegen/log.md
 ---
 
@@ -68,7 +68,7 @@ above are pre-fix attribution, not a result.
 This is also the first live entry in this domain since the rejections above; it
 does not reopen any of them, because it is not a source-visible `VSOut` or temp
 shape — it is a compiler spill caused by an emitted local array, the class
-`agents/rules/shader_codegen.rules.md` was written to prevent.
+`agents/rules/codebase_shader.rules.md` was written to prevent.
 
 ## Current Navigation
 
