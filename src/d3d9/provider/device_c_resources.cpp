@@ -47,7 +47,9 @@ void clearShadowLockState(ShadowLock& lock) noexcept {
 
 uint32_t lockFlagsToCore(uint32_t flags) {
   uint32_t out = 0;
-  if ((flags & kD3DLockDiscard) != 0) {
+  // D3D9 semantics: NOOVERWRITE takes precedence over DISCARD when both bits
+  // are set, preventing rename-ring rotation or offset-0 reset on subrange appends.
+  if ((flags & kD3DLockDiscard) != 0 && (flags & kD3DLockNoOverwrite) == 0) {
     out |= dxmt9::core::UsageDiscard;
   }
   if ((flags & kD3DLockNoOverwrite) != 0) {

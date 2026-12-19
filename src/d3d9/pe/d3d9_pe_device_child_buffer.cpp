@@ -225,6 +225,16 @@ struct D3D9PeBufferLockState {
                                                       state.locked, off, size, pp, desc, descValid);
   if (FAILED(validationHr)) return validationHr;
 
+  // D3D9 driver/conformance semantics (Wine visual.c:25020, DXVK/D9VK):
+  // when both D3DLOCK_DISCARD and D3DLOCK_NOOVERWRITE are passed (e.g.
+  // Unigine dynamic particle/cloud VBs), NOOVERWRITE dominates and DISCARD is
+  // ignored so sub-allocated ranges at [0..off) are preserved and the PE
+  // direct-ring / staged-nooverwrite fast paths remain active.
+  if ((flags & (D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE)) ==
+      (D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE)) {
+    flags &= ~D3DLOCK_DISCARD;
+  }
+
   const bool cacheEligible = bufferReadonlyCacheEligible(desc, descValid, flags);
   if (cacheEligible && state.readonlyCache.canServe(off, size, desc.size)) {
     *pp = state.readonlyCache.dataFor(off);

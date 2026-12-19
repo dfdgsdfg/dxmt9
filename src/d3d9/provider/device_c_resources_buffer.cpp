@@ -220,6 +220,11 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
 
 extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t size, void** data,
                                       uint32_t flags) {
+  // D3D9 semantics: NOOVERWRITE dominates DISCARD when both flags are combined.
+  if ((flags & (kD3DLockDiscard | kD3DLockNoOverwrite)) ==
+      (kD3DLockDiscard | kD3DLockNoOverwrite)) {
+    flags &= ~kD3DLockDiscard;
+  }
   if (!dxmt9::d3d9::drainDirectQueueForBufferLock(b, flags)) {
     if (data) *data = nullptr;
     return dxmt9::core::D3DERR_DEVICELOST;

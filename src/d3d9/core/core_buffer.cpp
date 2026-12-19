@@ -42,6 +42,9 @@ LockedRegion Buffer::lock(u64 offset, u64 size, u32 flags) {
   if (end > std::numeric_limits<std::size_t>::max()) {
     return {};
   }
+  if ((flags & UsageNoOverwrite) != 0) {
+    flags &= ~UsageDiscard;
+  }
   if ((flags & UsageDiscard) != 0 && (desc_.usage & UsageDynamic) != 0) {
     if (std::max<u64>(size, desc_.size) > std::numeric_limits<std::size_t>::max()) {
       return {};
