@@ -16,6 +16,7 @@
 #include "config/runtime_config.hpp"
 #include "wire/d3d9_format_layout_tables.generated.hpp"
 #include "wire/d3d9_format_pairs.hpp"
+#include "wire/d3d9_present_params_tables.generated.hpp"
 #include "log/log.hpp"
 
 /* ── helpers ─────────────────────────────────────────────────────────────── */
@@ -76,47 +77,12 @@ static bool isKnownMultiSampleType(D3DMULTISAMPLE_TYPE type) {
   return type >= D3DMULTISAMPLE_NONE && type <= D3DMULTISAMPLE_16_SAMPLES;
 }
 
-static bool isValidPresentationIntervalRaw(UINT interval) {
-  return interval == D3DPRESENT_INTERVAL_DEFAULT || interval == D3DPRESENT_INTERVAL_ONE ||
-         interval == D3DPRESENT_INTERVAL_TWO || interval == D3DPRESENT_INTERVAL_THREE ||
-         interval == D3DPRESENT_INTERVAL_FOUR || interval == D3DPRESENT_INTERVAL_IMMEDIATE;
-}
-
 [[nodiscard]] static HRESULT validatePresentParametersD3D(const D3DPRESENT_PARAMETERS& pp,
                                                           bool extended) {
-  switch (pp.SwapEffect) {
-    case D3DSWAPEFFECT_DISCARD:
-    case D3DSWAPEFFECT_FLIP:
-    case D3DSWAPEFFECT_COPY:
-      break;
-    case D3DSWAPEFFECT_FLIPEX:
-      if (extended) break;
-      return D3DERR_INVALIDCALL;
-    default:
-      return D3DERR_INVALIDCALL;
-  }
-
-  const UINT maxBackBufferCount = extended ? 30u : 3u;
-  if (pp.BackBufferCount > maxBackBufferCount) {
-    return D3DERR_INVALIDCALL;
-  }
-  if (pp.SwapEffect == D3DSWAPEFFECT_COPY && pp.BackBufferCount > 1u) {
-    return D3DERR_INVALIDCALL;
-  }
-  if (!isValidPresentationIntervalRaw(pp.PresentationInterval)) {
-    return D3DERR_INVALIDCALL;
-  }
-  // Windows D3D9 (wined3d_swapchain_state_init): multisampling is only
-  // legal with D3DSWAPEFFECT_DISCARD, and a non-zero MultiSampleQuality
-  // requires a non-NONE MultiSampleType. Mirrors pePresentParamsHResult
-  // in d3d9_pe_device.cpp (Reset / ResetEx / CreateAdditionalSwapChain).
-  if (pp.MultiSampleType != D3DMULTISAMPLE_NONE && pp.SwapEffect != D3DSWAPEFFECT_DISCARD) {
-    return D3DERR_INVALIDCALL;
-  }
-  if (pp.MultiSampleType == D3DMULTISAMPLE_NONE && pp.MultiSampleQuality != 0u) {
-    return D3DERR_INVALIDCALL;
-  }
-  return D3D_OK;
+  const auto res = dxmt9::d3d9::generated::validatePresentParameters(
+      static_cast<std::uint32_t>(pp.SwapEffect), pp.BackBufferCount, pp.PresentationInterval,
+      static_cast<std::uint32_t>(pp.MultiSampleType), pp.MultiSampleQuality, extended);
+  return res == dxmt9::d3d9::generated::PresentValidationResult::Ok ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
 static D3DDEVTYPE fromCDeviceType(uint32_t type) {

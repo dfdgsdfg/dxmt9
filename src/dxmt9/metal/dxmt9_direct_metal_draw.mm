@@ -1272,13 +1272,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   if (has(dirty, DirectDirtyMask::Scissor)) {
     const bool enabled = s.renderStates[RS_SCISSOR_TEST_ENABLE] != 0;
     const auto& r = s.scissorRect;
-    const u64 left = enabled ? std::clamp<std::int64_t>(r.left, 0, activeWidth()) : 0;
-    const u64 top = enabled ? std::clamp<std::int64_t>(r.top, 0, activeHeight()) : 0;
-    const u64 right =
-        enabled ? std::clamp<std::int64_t>(r.right, left, activeWidth()) : activeWidth();
-    const u64 bottom =
-        enabled ? std::clamp<std::int64_t>(r.bottom, top, activeHeight()) : activeHeight();
-    const metal_base::ScissorRect sr{left, top, right - left, bottom - top};
+    const auto clamped = convert::generated::clampMetalScissorRect(
+        enabled, r.left, r.top, r.right, r.bottom, activeWidth(), activeHeight());
+    const metal_base::ScissorRect sr{clamped.x, clamped.y, clamped.width, clamped.height};
     if (bindingShadow_.decideScissorBind(sr.x, sr.y, sr.width, sr.height)) {
       encoder.setScissorRect(sr);
     }
@@ -2717,7 +2713,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       layout.vertexShader = ShaderRef::makeFfpVertex(key.hash, key);
     }
     if (!s.pixelShader) {
-      auto key = pixelKey(s, pool, texHandleCache_);
+      auto key = pixelKey(s, pool, texHandleCache_, draw.primitiveType == 1u);
       layout.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
     }
     layout.clipPlaneMask = clipMask;
@@ -2811,7 +2807,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (s.pixelShader) {
       psRefPtr = cachedPsRef_;
     } else {
-      auto pKey = pixelKey(s, pool, texHandleCache_);
+      auto pKey = pixelKey(s, pool, texHandleCache_, draw.primitiveType == 1u);
       localPsRef = ShaderRef::makeFfpPixel(pKey.hash, pKey);
       psRefPtr = &localPsRef;
     }
@@ -2898,7 +2894,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     resolvedVsOut = shaders::mergeUntrimmedVsOutLayout(cachedPsUsage_->psLivenessNoFog);
   }
   key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
-  key.pointSpriteActive = isPointPrim && (s.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);
+  key.pointSpriteActive = shaders::generated::pointSpriteActive(
+      isPointPrim, s.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);
   if (key.pointSpriteActive) {
     key.hash = mix(key.hash, 0x70737072697465ull);
   }

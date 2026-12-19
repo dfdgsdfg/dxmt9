@@ -200,3 +200,43 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ShaderControlFlow.ifc_compare_msl_air_extval_parity
 #print axioms Dxmt9Semantics.ShaderControlFlow.buggy_fcmp_one_diverges_from_msl_ne_on_nan_refuted
 #print axioms Dxmt9Semantics.ShaderControlFlow.compare_control_complement_laws
+
+-- R-VERIF-37: FFP Vertex Skinning, Point Sprites & Point Size
+#print axioms Dxmt9Semantics.FfpSkinningPoint.vertex_blend_0weights_indexed_selects_rigid
+#print axioms Dxmt9Semantics.FfpSkinningPoint.vertex_blend_upload_count_covers_indexed_palette
+#print axioms Dxmt9Semantics.FfpSkinningPoint.vertex_blend_weights_partition_of_unity
+#print axioms Dxmt9Semantics.FfpSkinningPoint.vertex_blend_index_clamp_in_bounds
+#print axioms Dxmt9Semantics.FfpSkinningPoint.point_sprite_requires_point_primitive
+#print axioms Dxmt9Semantics.FfpSkinningPoint.point_scale_bypassed_for_pretransformed
+#print axioms Dxmt9Semantics.FfpSkinningPoint.point_size_special_tokens_exact
+#print axioms Dxmt9Semantics.FfpSkinningPoint.point_size_clamp_in_bounds
+
+-- R-VERIF-38: StretchRect, Clear, Viewport & Scissor Rect Algebra
+#print axioms Dxmt9Semantics.RectBlitClear.scissor_clamp_always_valid_metal_bounds
+#print axioms Dxmt9Semantics.RectBlitClear.clear_rect_in_bounds_and_subset
+#print axioms Dxmt9Semantics.RectBlitClear.stretch_rect_affine_viewport_maps_endpoints_exact
+#print axioms Dxmt9Semantics.RectBlitClear.stretch_rect_blit_fast_path_sound
+#print axioms Dxmt9Semantics.RectBlitClear.stretch_rect_depth_stencil_rejects_render_fallback
+#print axioms Dxmt9Semantics.RectBlitClear.clear_full_rect_covers_attachment_exact
+#print axioms Dxmt9Semantics.RectBlitClear.argb8_unpack_exact_channel_order
+#print axioms Dxmt9Semantics.RectBlitClear.rect_intersection_commutative_and_idempotent
+
+-- R-VERIF-39: PresentParameters, CreateDevice & ResetEx Validation
+#print axioms Dxmt9Semantics.PresentParams.present_swap_effect_flipex_requires_d3d9ex
+#print axioms Dxmt9Semantics.PresentParams.present_backbuffer_count_bounds
+#print axioms Dxmt9Semantics.PresentParams.present_multisample_requires_discard
+#print axioms Dxmt9Semantics.PresentParams.present_multisample_quality_requires_type
+#print axioms Dxmt9Semantics.PresentParams.buggy_core_present_missing_msaa_check_refuted
+#print axioms Dxmt9Semantics.PresentParams.present_interval_exact_whitelist
+#print axioms Dxmt9Semantics.PresentParams.resetex_mode_windowed_fullscreen_xor
+#print axioms Dxmt9Semantics.PresentParams.normalize_backbuffer_count_positive
+
+-- R-VERIF-40: Transform Matrix Stack, MultiplyTransform & Normal Matrix Algebra
+#print axioms Dxmt9Semantics.TransformMatrix.mat4_mul_assoc
+#print axioms Dxmt9Semantics.TransformMatrix.mat4_identity_left_right
+#print axioms Dxmt9Semantics.TransformMatrix.vec_mul_mat_assoc
+#print axioms Dxmt9Semantics.TransformMatrix.d3d9_multiply_transform_applies_arg_first
+#print axioms Dxmt9Semantics.TransformMatrix.buggy_right_multiply_transform_scales_translation_refuted
+#print axioms Dxmt9Semantics.TransformMatrix.normal_matrix_preserves_orthogonality
+#print axioms Dxmt9Semantics.TransformMatrix.mat4_transpose_involutive_and_antimultiplicative
+#print axioms Dxmt9Semantics.TransformMatrix.d3d9_transform_state_index_injective

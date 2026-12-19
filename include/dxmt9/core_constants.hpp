@@ -597,6 +597,8 @@ inline constexpr u32 kFourCcA2M1 = 0x314D3241u;  // 'A2M1' enable token (ATI D3D
 inline constexpr u32 kFourCcA2M0 = 0x304D3241u;  // 'A2M0' disable token (ATI D3DRS_POINTSIZE)
 inline constexpr u32 kFourCcInst = 0x54534E49u;  // 'INST' SM2.0 instancing token (D3DRS_POINTSIZE)
 inline constexpr u32 kFourCcCent = 0x544E4543u;  // 'CENT' centroid sampling token (D3DRS_POINTSIZE)
+inline constexpr u32 kFourCcReszTrigger =
+    0x7fa05000u;  // 'RESZ' depth resolve trigger (D3DRS_POINTSIZE)
 
 inline constexpr bool isAlphaToCoverageEnabled(u32 adaptiveTessY, u32 pointSize) noexcept {
   return adaptiveTessY == kFourCcAtoc || adaptiveTessY == kFourCcA2M1 || pointSize == kFourCcA2M1;
@@ -604,7 +606,7 @@ inline constexpr bool isAlphaToCoverageEnabled(u32 adaptiveTessY, u32 pointSize)
 
 inline constexpr bool isPointSizeSpecialToken(u32 pointSize) noexcept {
   return pointSize == kFourCcA2M1 || pointSize == kFourCcA2M0 || pointSize == kFourCcInst ||
-         pointSize == kFourCcCent;
+         pointSize == kFourCcCent || pointSize == kFourCcReszTrigger;
 }
 // ATI FETCH4 uses the sampler's MIPMAPLODBIAS DWORD as an out-of-band
 // selector. Keep these values separate from numeric LOD-bias handling.

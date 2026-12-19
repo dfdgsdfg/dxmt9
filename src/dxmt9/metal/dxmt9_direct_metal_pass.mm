@@ -1128,24 +1128,13 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   auto& archive = queue_.shaderArchive();
   auto drawRects = [&](auto encoder, const resources::SurfaceRecord& s) {
     auto drawRect = [&](const D9CRect* r) {
-      std::int64_t left = viewport.x, top = viewport.y;
-      std::int64_t right = left + viewport.width, bottom = top + viewport.height;
-      if (r) {
-        left = std::max(left, std::int64_t(r->left));
-        top = std::max(top, std::int64_t(r->top));
-        right = std::min(right, std::int64_t(r->right));
-        bottom = std::min(bottom, std::int64_t(r->bottom));
-      }
-      // D3D9 Clear ignores the draw scissor; only viewport and pRects clip it.
-      // The conservative fusion predicate may still route scissored state here.
-      left = std::max<std::int64_t>(0, left);
-      top = std::max<std::int64_t>(0, top);
-      right = std::min<std::int64_t>(s.desc.width, right);
-      bottom = std::min<std::int64_t>(s.desc.height, bottom);
-      if (right <= left || bottom <= top) return;
-      [encoder
-          setScissorRect:MTLScissorRect{std::uint64_t(left), std::uint64_t(top),
-                                        std::uint64_t(right - left), std::uint64_t(bottom - top)}];
+      // D3D9 Clear ignores the draw scissor; only viewport and pRects clip it (R-VERIF-38.2).
+      const auto clip = convert::generated::computeClearClipRect(
+          viewport.x, viewport.y, std::int64_t(viewport.x) + viewport.width,
+          std::int64_t(viewport.y) + viewport.height, r != nullptr, r ? r->left : 0, r ? r->top : 0,
+          r ? r->right : 0, r ? r->bottom : 0, s.desc.width, s.desc.height);
+      if (!clip) return;
+      [encoder setScissorRect:MTLScissorRect{clip->x, clip->y, clip->width, clip->height}];
       [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     };
     [encoder setViewport:MTLViewport{0, 0, double(s.desc.width), double(s.desc.height), 0, 1}];

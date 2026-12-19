@@ -746,8 +746,13 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
            "ffpVs.ffpNormalMatrix[2].y), inNormal),\n";
     out << "      dot(float3(ffpVs.ffpNormalMatrix[0].z, ffpVs.ffpNormalMatrix[1].z, "
            "ffpVs.ffpNormalMatrix[2].z), inNormal));\n";
+    const auto blendPlan = shaders::generated::resolveVertexBlendPlan(
+        key.vertexBlend, key.indexedVertexBlend, layout->hasBlendWeight, layout->hasBlendIndices);
     const bool emitVertexBlend =
-        key.vertexBlend > 0 && key.vertexBlend <= 3 && layout->hasBlendWeight;
+        !std::holds_alternative<shaders::generated::VertexBlendDisabled>(blendPlan);
+    const bool rigidIndexed0 =
+        std::holds_alternative<shaders::generated::VertexBlendIndexedRigid>(blendPlan);
+    const u32 activeWeightCount = rigidIndexed0 ? 0u : std::min<u32>(key.vertexBlend, 3u);
     out << "  float4 clip;\n";
     out << "  float4 blendedClip = float4(0.0f);\n";
     if (emitVertexBlend) {
@@ -756,31 +761,35 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  float4 blendWeights = float4(0.0f);\n";
       out << "  uint4 blendMatrixIndices = uint4(0u, 1u, 2u, 3u);\n";
       if (useStageIn) {
-        if (layout->blendWeightComponents == 1) {
-          out << "  blendWeights.x = stageIn.aBlendWeight;\n";
-        } else if (layout->blendWeightComponents == 2) {
-          out << "  blendWeights.xy = stageIn.aBlendWeight;\n";
-        } else if (layout->blendWeightComponents == 3) {
-          out << "  blendWeights.xyz = stageIn.aBlendWeight;\n";
-        } else {
-          out << "  blendWeights = stageIn.aBlendWeight;\n";
+        if (!rigidIndexed0) {
+          if (layout->blendWeightComponents == 1) {
+            out << "  blendWeights.x = stageIn.aBlendWeight;\n";
+          } else if (layout->blendWeightComponents == 2) {
+            out << "  blendWeights.xy = stageIn.aBlendWeight;\n";
+          } else if (layout->blendWeightComponents == 3) {
+            out << "  blendWeights.xyz = stageIn.aBlendWeight;\n";
+          } else {
+            out << "  blendWeights = stageIn.aBlendWeight;\n";
+          }
         }
         if (key.indexedVertexBlend && layout->hasBlendIndices) {
           out << "  blendMatrixIndices = uint4(stageIn.aBlendIndices);\n";
         }
       } else {
-        if (layout->blendWeightComponents == 1) {
-          out << "  blendWeights.x = dxmt9_load_f32(stream0, base + " << layout->blendWeightOffset
-              << "u);\n";
-        } else if (layout->blendWeightComponents == 2) {
-          out << "  blendWeights.xy = dxmt9_load_f32x2(stream0, base + "
-              << layout->blendWeightOffset << "u);\n";
-        } else if (layout->blendWeightComponents == 3) {
-          out << "  blendWeights.xyz = dxmt9_load_f32x3(stream0, base + "
-              << layout->blendWeightOffset << "u);\n";
-        } else {
-          out << "  blendWeights = dxmt9_load_f32x4(stream0, base + " << layout->blendWeightOffset
-              << "u);\n";
+        if (!rigidIndexed0) {
+          if (layout->blendWeightComponents == 1) {
+            out << "  blendWeights.x = dxmt9_load_f32(stream0, base + " << layout->blendWeightOffset
+                << "u);\n";
+          } else if (layout->blendWeightComponents == 2) {
+            out << "  blendWeights.xy = dxmt9_load_f32x2(stream0, base + "
+                << layout->blendWeightOffset << "u);\n";
+          } else if (layout->blendWeightComponents == 3) {
+            out << "  blendWeights.xyz = dxmt9_load_f32x3(stream0, base + "
+                << layout->blendWeightOffset << "u);\n";
+          } else {
+            out << "  blendWeights = dxmt9_load_f32x4(stream0, base + " << layout->blendWeightOffset
+                << "u);\n";
+          }
         }
         if (key.indexedVertexBlend && layout->hasBlendIndices) {
           out << "  float4 rawBlendIndices = dxmt9_load_u8x4(stream0, base + "
@@ -792,12 +801,12 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       }
       out << "  blendWeights = clamp(blendWeights, float4(0.0f), float4(1.0f));\n";
       out << "  float4 matrixWeight = float4(0.0f);\n";
-      for (u32 i = 0; i < key.vertexBlend && i < 3u; ++i) {
+      for (u32 i = 0; i < activeWeightCount; ++i) {
         out << "  matrixWeight[" << i << "] = blendWeights[" << i << "];\n";
       }
-      out << "  matrixWeight[" << std::min<u32>(key.vertexBlend, 3u)
+      out << "  matrixWeight[" << activeWeightCount
           << "] = max(0.0f, 1.0f - (matrixWeight.x + matrixWeight.y + matrixWeight.z));\n";
-      for (u32 matrix = 0; matrix <= std::min<u32>(key.vertexBlend, 3u); ++matrix) {
+      for (u32 matrix = 0; matrix <= activeWeightCount; ++matrix) {
         if (key.indexedVertexBlend && layout->hasBlendIndices) {
           out << "  uint blendMatrix" << matrix << " = min(blendMatrixIndices[" << matrix
               << "], 3u);\n";
@@ -932,7 +941,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       } else {
         out << "  float dxmt9_pointSize = ffpVs.pointSize;\n";
       }
-      if (key.pointScaleEnable) {
+      if (shaders::generated::pointScaleActive(layout->preTransformed, key.pointScaleEnable)) {
         // size = pointSize * rsqrt(A + B*d + C*d^2), d = length(view-space pos)
         out << "  float dxmt9_pointDist = length(dxmt9_cameraPosition.xyz);\n";
         out << "  float dxmt9_pointAtten = ffpVs.pointScaleA + ffpVs.pointScaleB * dxmt9_pointDist "

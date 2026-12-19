@@ -505,4 +505,74 @@ struct UpdateTextureMipPlan {
   return hasDepth && zEnable && zWriteEnable;
 }
 
+// Proved Metal Scissor/Clear rect clamping & StretchRect path classifier
+// (RectBlitClearSemantics.lean, R-VERIF-38).
+struct MetalScissorRect {
+  std::uint64_t x;
+  std::uint64_t y;
+  std::uint64_t width;
+  std::uint64_t height;
+};
+
+[[nodiscard]] inline constexpr MetalScissorRect clampMetalScissorRect(
+    bool scissorEnabled, std::int64_t left, std::int64_t top, std::int64_t right,
+    std::int64_t bottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {
+  if (!scissorEnabled) {
+    return MetalScissorRect{0u, 0u, rtW, rtH};
+  }
+  const std::int64_t wI = static_cast<std::int64_t>(rtW);
+  const std::int64_t hI = static_cast<std::int64_t>(rtH);
+  const std::int64_t l = std::clamp<std::int64_t>(left, 0, wI);
+  const std::int64_t t = std::clamp<std::int64_t>(top, 0, hI);
+  const std::int64_t r = std::clamp<std::int64_t>(right, l, wI);
+  const std::int64_t b = std::clamp<std::int64_t>(bottom, t, hI);
+  return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),
+                          static_cast<std::uint64_t>(r - l),
+                          static_cast<std::uint64_t>(b - t)};
+}
+
+[[nodiscard]] inline constexpr std::optional<MetalScissorRect> computeClearClipRect(
+    std::int64_t vpLeft, std::int64_t vpTop, std::int64_t vpRight, std::int64_t vpBottom,
+    bool hasClearRect, std::int64_t crLeft, std::int64_t crTop, std::int64_t crRight,
+    std::int64_t crBottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {
+  std::int64_t l = vpLeft;
+  std::int64_t t = vpTop;
+  std::int64_t r = vpRight;
+  std::int64_t b = vpBottom;
+  if (hasClearRect) {
+    l = std::max(l, crLeft);
+    t = std::max(t, crTop);
+    r = std::min(r, crRight);
+    b = std::min(b, crBottom);
+  }
+  l = std::max<std::int64_t>(0, l);
+  t = std::max<std::int64_t>(0, t);
+  r = std::min<std::int64_t>(static_cast<std::int64_t>(rtW), r);
+  b = std::min<std::int64_t>(static_cast<std::int64_t>(rtH), b);
+  if (r <= l || b <= t) return std::nullopt;
+  return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),
+                          static_cast<std::uint64_t>(r - l),
+                          static_cast<std::uint64_t>(b - t)};
+}
+
+enum class StretchRectPath : std::uint8_t {
+  BlitFastPath = 0u,
+  RenderPassFallback = 1u,
+  Invalid = 2u,
+};
+
+[[nodiscard]] inline constexpr StretchRectPath classifyStretchRectPath(
+    bool srcDepth, bool dstDepth, bool formatBlitCompat, std::uint32_t srcW,
+    std::uint32_t srcH, std::uint32_t dstW, std::uint32_t dstH, bool srcHasResolve,
+    bool dstHasResolve, std::uint32_t srcSamples, std::uint32_t dstSamples) noexcept {
+  if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u) return StretchRectPath::Invalid;
+  if (formatBlitCompat && srcW == dstW && srcH == dstH && !srcHasResolve &&
+      !dstHasResolve && srcSamples <= 1u && dstSamples <= 1u) {
+    return StretchRectPath::BlitFastPath;
+  }
+  if (srcDepth || dstDepth) return StretchRectPath::Invalid;
+  if (srcSamples > 1u && !srcHasResolve) return StretchRectPath::Invalid;
+  return StretchRectPath::RenderPassFallback;
+}
+
 }  // namespace dxmt9::convert::generated

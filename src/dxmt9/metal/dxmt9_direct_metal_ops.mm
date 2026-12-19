@@ -723,10 +723,15 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         src->desc.format == dst->desc.format ||
         (bothDepthStencil && [metal_direct::mtlTexture(src->texture) pixelFormat] ==
                                  [metal_direct::mtlTexture(dst->texture) pixelFormat]);
-    if (formatBlitCompatible && from.right - from.left == to.right - to.left &&
-        from.bottom - from.top == to.bottom - to.top && !src->resolveTexture &&
-        !dst->resolveTexture && core::sampleCount(src->desc.multiSampleType) <= 1 &&
-        core::sampleCount(dst->desc.multiSampleType) <= 1) {
+    const auto stretchPath = convert::generated::classifyStretchRectPath(
+        src->desc.depthStencil, dst->desc.depthStencil, formatBlitCompatible,
+        static_cast<std::uint32_t>(from.right - from.left),
+        static_cast<std::uint32_t>(from.bottom - from.top),
+        static_cast<std::uint32_t>(to.right - to.left),
+        static_cast<std::uint32_t>(to.bottom - to.top), static_cast<bool>(src->resolveTexture),
+        static_cast<bool>(dst->resolveTexture), core::sampleCount(src->desc.multiSampleType),
+        core::sampleCount(dst->desc.multiSampleType));
+    if (stretchPath == convert::generated::StretchRectPath::BlitFastPath) {
       if (src->isMemoryless) {
         if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH,
                                                     activeSeqId_))
@@ -751,7 +756,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       activeCbHasEncodedWork_ = true;
       return true;
     }
-    if (src->desc.depthStencil || dst->desc.depthStencil) return logDirectWireFailure(activeSeqId_);
+    if (stretchPath == convert::generated::StretchRectPath::Invalid)
+      return logDirectWireFailure(activeSeqId_);
     closeComputeEncoder();
     if (src->isMemoryless && !src->resolveTexture) {
       if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH,

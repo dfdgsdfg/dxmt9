@@ -20,6 +20,7 @@
 #include "wire/d3d9_format_layout_tables.generated.hpp"
 #include "wire/d3d9_fvf_topology_tables.generated.hpp"
 #include "wire/d3d9_lock_flags.hpp"
+#include "wire/d3d9_present_params_tables.generated.hpp"
 #include "wire/d3d9_resource_copy_tables.generated.hpp"
 
 #include <sys/wait.h>
@@ -1503,6 +1504,251 @@ void testDepthStencilFormatAndControlFlowDifferential(const std::string& oracleP
   CHECK_EQ(idx, responses.size());
 }
 
+// ============================================================================
+// R-VERIF-37..40 Differential: Skinning/Point, Rect/Blit, PresentParams, Matrix
+// ============================================================================
+
+void testSkinningRectPresentAndTransformDifferential(const std::string& oraclePath,
+                                                     std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+
+  // R-VERIF-37: SKIN_PLAN & SKIN_UPLOAD & PT_SPRITE & PT_SCALE
+  const std::vector<std::uint32_t> vbModes{0u, 1u, 2u, 3u, 4u, 256u};
+  for (std::uint32_t vb : vbModes) {
+    for (unsigned ie = 0u; ie < 2u; ++ie) {
+      cmds.push_back("SKIN_UPLOAD " + std::to_string(vb) + " " + std::to_string(ie));
+      for (unsigned hw = 0u; hw < 2u; ++hw) {
+        for (unsigned hi = 0u; hi < 2u; ++hi) {
+          cmds.push_back("SKIN_PLAN " + std::to_string(vb) + " " + std::to_string(ie) + " " +
+                         std::to_string(hw) + " " + std::to_string(hi));
+        }
+      }
+    }
+  }
+  for (unsigned a = 0u; a < 2u; ++a) {
+    for (unsigned b = 0u; b < 2u; ++b) {
+      cmds.push_back("PT_SPRITE " + std::to_string(a) + " " + std::to_string(b));
+      cmds.push_back("PT_SCALE " + std::to_string(a) + " " + std::to_string(b));
+    }
+  }
+
+  // R-VERIF-38: SCISSOR_CLAMP, CLEAR_CLIP, STRETCH_PATH
+  struct ScissorCase {
+    unsigned en;
+    std::int64_t l, t, r, b;
+    std::uint32_t w, h;
+  };
+  const std::vector<ScissorCase> scCases{
+      {0u, 10, 20, 30, 40, 100u, 80u},  {1u, -5, 10, 999, 50, 100u, 100u},
+      {1u, 50, 50, 10, 10, 100u, 100u}, {1u, 120, 120, 200, 200, 100u, 100u},
+      {1u, 0, 0, 64, 32, 64u, 32u},     {1u, -100, -100, -10, -10, 64u, 32u},
+  };
+  for (const auto& c : scCases) {
+    cmds.push_back("SCISSOR_CLAMP " + std::to_string(c.en) + " " + std::to_string(c.l) + " " +
+                   std::to_string(c.t) + " " + std::to_string(c.r) + " " + std::to_string(c.b) +
+                   " " + std::to_string(c.w) + " " + std::to_string(c.h));
+  }
+  struct ClearCase {
+    std::int64_t vl, vt, vr, vb;
+    unsigned hasCr;
+    std::int64_t cl, ct, cr, cb;
+    std::uint32_t w, h;
+  };
+  const std::vector<ClearCase> clCases{
+      {0, 0, 100, 100, 0u, 0, 0, 0, 0, 100u, 100u},
+      {10, 10, 90, 90, 1u, 20, 5, 80, 120, 100u, 100u},
+      {0, 0, 50, 50, 1u, 60, 60, 100, 100, 100u, 100u},
+      {-10, -10, 200, 200, 0u, 0, 0, 0, 0, 64u, 48u},
+  };
+  for (const auto& c : clCases) {
+    cmds.push_back("CLEAR_CLIP " + std::to_string(c.vl) + " " + std::to_string(c.vt) + " " +
+                   std::to_string(c.vr) + " " + std::to_string(c.vb) + " " +
+                   std::to_string(c.hasCr) + " " + std::to_string(c.cl) + " " +
+                   std::to_string(c.ct) + " " + std::to_string(c.cr) + " " + std::to_string(c.cb) +
+                   " " + std::to_string(c.w) + " " + std::to_string(c.h));
+  }
+  struct StretchCase {
+    unsigned sD, dD, cm, sW, sH, dW, dH, sR, dR, sS, dS;
+  };
+  const std::vector<StretchCase> stCases{
+      {0u, 0u, 1u, 64u, 64u, 64u, 64u, 0u, 0u, 1u, 1u},
+      {0u, 0u, 1u, 64u, 64u, 32u, 32u, 0u, 0u, 1u, 1u},
+      {1u, 1u, 1u, 64u, 64u, 64u, 64u, 0u, 0u, 1u, 1u},
+      {1u, 1u, 1u, 64u, 64u, 32u, 32u, 0u, 0u, 1u, 1u},
+      {0u, 0u, 1u, 64u, 64u, 64u, 64u, 0u, 0u, 4u, 1u},
+      {0u, 0u, 1u, 64u, 64u, 64u, 64u, 1u, 0u, 4u, 1u},
+      {0u, 0u, 1u, 0u, 64u, 64u, 64u, 0u, 0u, 1u, 1u},
+  };
+  for (const auto& c : stCases) {
+    cmds.push_back("STRETCH_PATH " + std::to_string(c.sD) + " " + std::to_string(c.dD) + " " +
+                   std::to_string(c.cm) + " " + std::to_string(c.sW) + " " + std::to_string(c.sH) +
+                   " " + std::to_string(c.dW) + " " + std::to_string(c.dH) + " " +
+                   std::to_string(c.sR) + " " + std::to_string(c.dR) + " " + std::to_string(c.sS) +
+                   " " + std::to_string(c.dS));
+  }
+
+  // R-VERIF-39: PP_VALID & RESETEX_MODE
+  struct PpCase {
+    std::uint32_t sw, bb, iv, mt, mq;
+    unsigned ex;
+  };
+  const std::vector<PpCase> ppCases{
+      {1u, 1u, 1u, 0u, 0u, 0u},  {5u, 1u, 1u, 0u, 0u, 0u}, {5u, 1u, 1u, 0u, 0u, 1u},
+      {4u, 1u, 1u, 0u, 0u, 1u},  {1u, 4u, 1u, 0u, 0u, 0u}, {1u, 30u, 1u, 0u, 0u, 1u},
+      {1u, 31u, 1u, 0u, 0u, 1u}, {3u, 2u, 1u, 0u, 0u, 0u}, {3u, 1u, 0x80000000u, 0u, 0u, 0u},
+      {1u, 1u, 3u, 0u, 0u, 0u},  {2u, 1u, 1u, 2u, 0u, 0u}, {1u, 1u, 1u, 2u, 0u, 0u},
+      {1u, 1u, 1u, 0u, 1u, 0u},
+  };
+  for (const auto& c : ppCases) {
+    cmds.push_back("PP_VALID " + std::to_string(c.sw) + " " + std::to_string(c.bb) + " " +
+                   std::to_string(c.iv) + " " + std::to_string(c.mt) + " " + std::to_string(c.mq) +
+                   " " + std::to_string(c.ex));
+  }
+  struct RxCase {
+    unsigned win, hm, ms, es, mw, mh, pw, ph;
+  };
+  const std::vector<RxCase> rxCases{
+      {1u, 0u, 0u, 24u, 0u, 0u, 800u, 600u},      {1u, 1u, 24u, 24u, 800u, 600u, 800u, 600u},
+      {0u, 0u, 0u, 24u, 0u, 0u, 800u, 600u},      {0u, 1u, 24u, 24u, 800u, 600u, 800u, 600u},
+      {0u, 1u, 20u, 24u, 800u, 600u, 800u, 600u}, {0u, 1u, 24u, 24u, 640u, 480u, 800u, 600u},
+  };
+  for (const auto& c : rxCases) {
+    cmds.push_back("RESETEX_MODE " + std::to_string(c.win) + " " + std::to_string(c.hm) + " " +
+                   std::to_string(c.ms) + " " + std::to_string(c.es) + " " + std::to_string(c.mw) +
+                   " " + std::to_string(c.mh) + " " + std::to_string(c.pw) + " " +
+                   std::to_string(c.ph));
+  }
+
+  // R-VERIF-40: MAT_MULT_XFORM
+  const std::vector<std::pair<int, int>> matCases{{10, 2}, {-5, 3}, {7, 1}, {0, 4}};
+  for (const auto& [tx, sx] : matCases) {
+    cmds.push_back("MAT_MULT_XFORM " + std::to_string(tx) + " " + std::to_string(sx));
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (std::uint32_t vb : vbModes) {
+    for (unsigned ie = 0u; ie < 2u; ++ie) {
+      unsigned expUp = 99u;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expUp), 1);
+      CHECK_EQ(shaders::generated::blendMatrixUploadCount(vb, ie != 0u), expUp);
+      for (unsigned hw = 0u; hw < 2u; ++hw) {
+        for (unsigned hi = 0u; hi < 2u; ++hi) {
+          unsigned eKind = 99u, eWc = 99u, eIx = 99u;
+          CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eKind, &eWc, &eIx), 3);
+          const auto plan =
+              shaders::generated::resolveVertexBlendPlan(vb, ie != 0u, hw != 0u, hi != 0u);
+          unsigned gKind = 99u, gWc = 0u, gIx = 0u;
+          if (std::holds_alternative<shaders::generated::VertexBlendDisabled>(plan)) {
+            gKind = 0u;
+          } else if (std::holds_alternative<shaders::generated::VertexBlendIndexedRigid>(plan)) {
+            gKind = 1u;
+            gIx = 1u;
+          } else if (const auto* w = std::get_if<shaders::generated::VertexBlendWeighted>(&plan)) {
+            gKind = 2u;
+            gWc = w->weightCount;
+            gIx = w->indexed ? 1u : 0u;
+          }
+          CHECK_EQ(gKind, eKind);
+          CHECK_EQ(gWc, eWc);
+          CHECK_EQ(gIx, eIx);
+        }
+      }
+    }
+  }
+  for (unsigned a = 0u; a < 2u; ++a) {
+    for (unsigned b = 0u; b < 2u; ++b) {
+      unsigned expSp = 99u, expSc = 99u;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expSp), 1);
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expSc), 1);
+      CHECK_EQ(shaders::generated::pointSpriteActive(a != 0u, b != 0u) ? 1u : 0u, expSp);
+      CHECK_EQ(shaders::generated::pointScaleActive(a != 0u, b != 0u) ? 1u : 0u, expSc);
+    }
+  }
+  for (const auto& c : scCases) {
+    unsigned long long ex = 0, ey = 0, ew = 0, eh = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu %llu %llu %llu", &ex, &ey, &ew, &eh), 4);
+    const auto got =
+        convert::generated::clampMetalScissorRect(c.en != 0u, c.l, c.t, c.r, c.b, c.w, c.h);
+    CHECK_EQ(got.x, ex);
+    CHECK_EQ(got.y, ey);
+    CHECK_EQ(got.width, ew);
+    CHECK_EQ(got.height, eh);
+  }
+  for (const auto& c : clCases) {
+    unsigned eOk = 99u;
+    unsigned long long ex = 0, ey = 0, ew = 0, eh = 0;
+    CHECK_EQ(
+        std::sscanf(responses[idx++].c_str(), "%u %llu %llu %llu %llu", &eOk, &ex, &ey, &ew, &eh),
+        5);
+    const auto got = convert::generated::computeClearClipRect(c.vl, c.vt, c.vr, c.vb, c.hasCr != 0u,
+                                                              c.cl, c.ct, c.cr, c.cb, c.w, c.h);
+    CHECK_EQ(got.has_value() ? 1u : 0u, eOk);
+    if (got) {
+      CHECK_EQ(got->x, ex);
+      CHECK_EQ(got->y, ey);
+      CHECK_EQ(got->width, ew);
+      CHECK_EQ(got->height, eh);
+    }
+  }
+  for (const auto& c : stCases) {
+    unsigned ePath = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &ePath), 1);
+    const auto got =
+        convert::generated::classifyStretchRectPath(c.sD != 0u, c.dD != 0u, c.cm != 0u, c.sW, c.sH,
+                                                    c.dW, c.dH, c.sR != 0u, c.dR != 0u, c.sS, c.dS);
+    CHECK_EQ(static_cast<unsigned>(got), ePath);
+  }
+  for (const auto& c : ppCases) {
+    unsigned eRes = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &eRes), 1);
+    const auto got =
+        dxmt9::d3d9::generated::validatePresentParameters(c.sw, c.bb, c.iv, c.mt, c.mq, c.ex != 0u);
+    CHECK_EQ(static_cast<unsigned>(got), eRes);
+  }
+  for (const auto& c : rxCases) {
+    unsigned eOk = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &eOk), 1);
+    CHECK_EQ(dxmt9::d3d9::generated::validateResetExMode(c.win != 0u, c.hm != 0u, c.ms, c.es, c.mw,
+                                                         c.mh, c.pw, c.ph)
+                 ? 1u
+                 : 0u,
+             eOk);
+  }
+  for (const auto& [tx, sx] : matCases) {
+    int eVx = 0, eR3x = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%d %d", &eVx, &eR3x), 2);
+    const float cur[16] = {
+        1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, static_cast<float>(tx),
+        0.f, 0.f, 1.f};
+    const float arg[16] = {static_cast<float>(sx),
+                           0.f,
+                           0.f,
+                           0.f,
+                           0.f,
+                           static_cast<float>(sx),
+                           0.f,
+                           0.f,
+                           0.f,
+                           0.f,
+                           static_cast<float>(sx),
+                           0.f,
+                           0.f,
+                           0.f,
+                           0.f,
+                           1.f};
+    float out[16]{};
+    dxmt9::d3d9::generated::multiplyTransformRowMajor(cur, arg, out);
+    const int gVx = static_cast<int>(out[0] + out[12]);
+    const int gR3x = static_cast<int>(out[12]);
+    CHECK_EQ(gVx, eVx);
+    CHECK_EQ(gR3x, eR3x);
+  }
+
+  CHECK_EQ(idx, responses.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1533,10 +1779,11 @@ int main(int argc, char** argv) {
   testFvfTopologySemanticsDifferential(oraclePath, totalQueries);
   testAirCacheAndFfpLightingDifferential(oraclePath, totalQueries);
   testDepthStencilFormatAndControlFlowDifferential(oraclePath, totalQueries);
+  testSkinningRectPresentAndTransformDifferential(oraclePath, totalQueries);
 
   std::printf(
       "semantics_lean_differential_prop_spec: PASS (%" PRIu64
-      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..36 domains)\n",
+      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..40 domains)\n",
       totalQueries);
   return 0;
 }

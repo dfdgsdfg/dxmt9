@@ -16,3 +16,7 @@ import Dxmt9Semantics.DepthStencilSemantics
 import Dxmt9Semantics.FormatLayoutSemantics
 import Dxmt9Semantics.FormatCapsSemantics
 import Dxmt9Semantics.ShaderControlFlowSemantics
+import Dxmt9Semantics.FfpSkinningPointSemantics
+import Dxmt9Semantics.RectBlitClearSemantics
+import Dxmt9Semantics.PresentParamsSemantics
+import Dxmt9Semantics.TransformMatrixSemantics

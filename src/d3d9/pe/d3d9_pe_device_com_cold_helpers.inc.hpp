@@ -73,82 +73,29 @@ inline uint32_t peFullMipLevelCount(UINT maxDimension) {
 // validators apply the identical present-parameter rule at the device's
 // own re-configuration entry points without crossing the C bridge first.
 inline bool isValidPresentationIntervalRaw(UINT interval) {
-  return interval == D3DPRESENT_INTERVAL_DEFAULT || interval == D3DPRESENT_INTERVAL_ONE ||
-         interval == D3DPRESENT_INTERVAL_TWO || interval == D3DPRESENT_INTERVAL_THREE ||
-         interval == D3DPRESENT_INTERVAL_FOUR || interval == D3DPRESENT_INTERVAL_IMMEDIATE;
+  return dxmt9::d3d9::generated::isValidPresentationIntervalRaw(interval);
 }
 
-// Mirror: core_d3d9_device_validation_spec.cpp::mirrorPresentParamsHResult.
-//
-// multiSampleType / multiSampleQuality encode the Windows D3D9
-// multisample-vs-swap-effect contract validated by Wine's
-// wined3d_swapchain_state_init: multisampling is only legal with
-// D3DSWAPEFFECT_DISCARD, and a non-zero MultiSampleQuality requires a
-// non-NONE MultiSampleType. (test_swapchain_multisample_reset resets
-// with DISCARD + 2_SAMPLES, which stays valid under this rule.)
 [[nodiscard]] inline HRESULT pePresentParamsHResult(D3DSWAPEFFECT swapEffect, UINT backBufferCount,
                                                     UINT presentationInterval,
                                                     D3DMULTISAMPLE_TYPE multiSampleType,
                                                     UINT multiSampleQuality, bool extended) {
-  switch (swapEffect) {
-    case D3DSWAPEFFECT_DISCARD:
-    case D3DSWAPEFFECT_FLIP:
-    case D3DSWAPEFFECT_COPY:
-      break;
-    case D3DSWAPEFFECT_FLIPEX:
-      if (extended) break;
-      return D3DERR_INVALIDCALL;
-    default:
-      return D3DERR_INVALIDCALL;
-  }
-
-  const UINT maxBackBufferCount = extended ? 30u : 3u;
-  if (backBufferCount > maxBackBufferCount) {
-    return D3DERR_INVALIDCALL;
-  }
-  // COPY swap effect supports at most a single back buffer.
-  if (swapEffect == D3DSWAPEFFECT_COPY && backBufferCount > 1u) {
-    return D3DERR_INVALIDCALL;
-  }
-  if (!isValidPresentationIntervalRaw(presentationInterval)) {
-    return D3DERR_INVALIDCALL;
-  }
-  // Multisampled swap chains require D3DSWAPEFFECT_DISCARD; a quality
-  // level cannot be requested without a sample type.
-  if (multiSampleType != D3DMULTISAMPLE_NONE && swapEffect != D3DSWAPEFFECT_DISCARD) {
-    return D3DERR_INVALIDCALL;
-  }
-  if (multiSampleType == D3DMULTISAMPLE_NONE && multiSampleQuality != 0u) {
-    return D3DERR_INVALIDCALL;
-  }
-  return D3D_OK;
+  const auto res = dxmt9::d3d9::generated::validatePresentParameters(
+      static_cast<std::uint32_t>(swapEffect), backBufferCount, presentationInterval,
+      static_cast<std::uint32_t>(multiSampleType), multiSampleQuality, extended);
+  return res == dxmt9::d3d9::generated::PresentValidationResult::Ok ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
-// Mirror: core_d3d9_device_validation_spec.cpp::mirrorResetExModeHResult.
-// hasMode == (pFsMode != nullptr); when hasMode is false modeSize/modeW/
-// modeH are ignored.
 [[nodiscard]] inline HRESULT peResetExModeHResult(bool windowed, bool hasMode, UINT modeSize,
                                                   UINT modeW, UINT modeH, UINT ppW, UINT ppH) {
-  if (hasMode && modeSize != sizeof(D3DDISPLAYMODEEX)) {
-    return D3DERR_INVALIDCALL;
-  }
-  // Windowed ResetEx must pass a NULL mode; fullscreen must pass a mode.
-  if (windowed ? hasMode : !hasMode) {
-    return D3DERR_INVALIDCALL;
-  }
-  // Fullscreen mode dimensions must match the requested back-buffer size
-  // (this also rejects a zero-dimension mode when the back buffer is sized).
-  if (hasMode && (modeW != ppW || modeH != ppH)) {
-    return D3DERR_INVALIDCALL;
-  }
-  return D3D_OK;
+  return dxmt9::d3d9::generated::validateResetExMode(
+             windowed, hasMode, modeSize, sizeof(D3DDISPLAYMODEEX), modeW, modeH, ppW, ppH)
+             ? D3D_OK
+             : D3DERR_INVALIDCALL;
 }
 
-// Mirror: core_d3d9_device_validation_spec.cpp::mirrorNormalizeBackBufferCount.
-// BackBufferCount == 0 normalizes to 1 (the documented minimum the
-// swap-chain reports back through GetPresentParameters).
 [[nodiscard]] inline UINT peNormalizeBackBufferCount(UINT count) {
-  return count == 0u ? 1u : count;
+  return dxmt9::d3d9::generated::normalizeBackBufferCount(count);
 }
 
 // Mirror: core_d3d9_device_validation_spec.cpp::mirrorQueryDataSizeForType.

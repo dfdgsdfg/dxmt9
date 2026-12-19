@@ -732,3 +732,129 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/ShaderControlFlowSemantics
   outcomes in MSL and Direct AIR over `ExtVal` including `NaN`: `BinaryKind::Ne` MUST
   emit LLVM `FCMP_UNE (14)` rather than `FCMP_ONE (6)` (`ifc_compare_msl_air_extval_parity`,
   `buggy_fcmp_one_diverges_from_msl_ne_on_nan_refuted`, `compare_control_complement_laws`).
+
+---
+
+## 37. FFP Vertex Skinning, Point Sprites & Point Size (`FfpSkinningPointSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/FfpSkinningPointSemantics.lean`,
+`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`include/dxmt9/core_constants.hpp`,
+`src/dxmt9/shader/dxmt9_ffp_shaders.cpp`,
+`src/dxmt9/shader/dxmt9_ffp_ir_lower.cpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_constants.cpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_draw.mm`.
+
+- **R-VERIF-37.1 (Indexed vertex skinning, `D3DVBF_0WEIGHTS`, weight partition & bone palette upload)**:
+  1. `resolveVertexBlendPlan` MUST treat `D3DVBF_0WEIGHTS (256)` combined with
+     `D3DRS_INDEXEDVERTEXBLENDENABLE` as active rigid 1-bone indexed skinning
+     across both MSL and Direct AIR (`vertex_blend_0weights_indexed_selects_rigid`).
+  2. `blendMatrixUploadCount` MUST upload the full 4-matrix indexed bone palette
+     whenever indexed vertex skinning is active (`D3DVBF_0WEIGHTS` or `1..3` weights),
+     preventing truncated uploads from zeroing palette slots `2..3`
+     (`vertex_blend_upload_count_covers_indexed_palette`).
+  3. Residual blend weight `w_k = 1 - ∑_{i<k} w_i` MUST form an exact partition of
+     unity and raw byte bone indices MUST clamp into `[0, maxBones - 1]`
+     (`vertex_blend_weights_partition_of_unity`, `vertex_blend_index_clamp_in_bounds`).
+- **R-VERIF-37.2 (Point sprite primitive gating, `POSITIONT` point-scale bypass & point-size special tokens)**:
+  1. `pointSpriteActive` MUST gate `D3DRS_POINTSPRITEENABLE` strictly on
+     `D3DPT_POINTLIST` draws in both pipeline key construction and draw encoding
+     (`point_sprite_requires_point_primitive`).
+  2. `pointScaleActive` MUST bypass `D3DRS_POINTSCALEENABLE` for pre-transformed
+     `POSITIONT` vertices identically across MSL and Direct AIR
+     (`point_scale_bypassed_for_pretransformed`).
+  3. `isPointSizeSpecialToken` MUST recognize the exact set of D3D9 vendor
+     `POINTSIZE` FourCC triggers (`A2M1`, `A2M0`, `INST`, `CENT`, `RESZ = 0x7fa05000`),
+     and `clampPointSize` MUST preserve `[minSize, maxSize]` bounds
+     (`point_size_special_tokens_exact`, `point_size_clamp_in_bounds`).
+
+---
+
+## 38. `StretchRect`, `Clear`, Viewport & Scissor Rect Algebra (`RectBlitClearSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/RectBlitClearSemantics.lean`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_draw.mm`,
+`src/dxmt9/metal/dxmt9_direct_metal_pass.mm`,
+`src/dxmt9/metal/dxmt9_direct_metal_ops.mm`.
+
+- **R-VERIF-38.1 (Metal scissor bounds & D3D9 `Clear` viewport/rect clipping)**:
+  1. `clampMetalScissorRect` MUST always produce a Metal-valid scissor rect with
+     `x + w ≤ rtW`, `y + h ≤ rtH`, and empty fallback `(0, 0, 0, 0)` when clipped
+     outside the render target (`scissor_clamp_always_valid_metal_bounds`).
+  2. `computeClearClipRect` MUST intersect attachment bounds, the active viewport,
+     and the user `D3DRECT` (ignoring draw `D3DRS_SCISSORTESTENABLE` per D3D9 spec),
+     producing a subset of both viewport and attachment bounds with exact full-rect
+     coverage (`clear_rect_in_bounds_and_subset`,
+     `clear_full_rect_covers_attachment_exact`,
+     `rect_intersection_commutative_and_idempotent`).
+- **R-VERIF-38.2 (`StretchRect` path classification, affine viewport mapping & `ARGB8` unpacking)**:
+  1. `classifyStretchRectPath` MUST allow the blit fast path only for non-scaled,
+     in-bounds, format-identical copies and MUST reject depth/stencil render-pass
+     fallback (`stretch_rect_blit_fast_path_sound`,
+     `stretch_rect_depth_stencil_rejects_render_fallback`).
+  2. The `StretchRect` sub-rect affine viewport transform MUST map source rect
+     endpoints exactly to destination rect endpoints (`stretch_rect_affine_viewport_maps_endpoints_exact`),
+     and `D3DCOLOR` `ARGB8` unpacking MUST extract `(R, G, B, A)` in exact channel order
+     (`argb8_unpack_exact_channel_order`).
+
+---
+
+## 39. `PresentParameters`, `CreateDevice` & `ResetEx` Validation (`PresentParamsSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/PresentParamsSemantics.lean`,
+`src/d3d9/wire/d3d9_present_params_tables.generated.hpp`,
+`src/d3d9/core/core_present.cpp`,
+`src/d3d9/pe/d3d9_pe_factory.cpp`,
+`src/d3d9/pe/d3d9_pe_device_impl.hpp`,
+`src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`.
+
+- **R-VERIF-39.1 (Unified PE/Core `PresentParameters` validation)**:
+  1. PE `CreateDevice`/`CreateDeviceEx`, PE `Reset`/`ResetEx`, and Unix `core_present.cpp`
+     MUST share the single Lean-reflected `validatePresentParams` policy.
+  2. `D3DSWAPEFFECT_FLIPEX (5)` MUST be allowed only on D3D9Ex (never `4 / OVERLAY`),
+     `BackBufferCount` MUST be bounded by `≤ 3` on D3D9 and `≤ 30` on D3D9Ex,
+     `MultiSampleType != None` MUST require `D3DSWAPEFFECT_DISCARD`, and
+     `MultiSampleType == None` MUST require `MultiSampleQuality == 0`
+     (`present_swap_effect_flipex_requires_d3d9ex`,
+     `present_backbuffer_count_bounds`,
+     `present_multisample_requires_discard`,
+     `present_multisample_quality_requires_type`,
+     `buggy_core_present_missing_msaa_check_refuted`).
+- **R-VERIF-39.2 (Presentation interval whitelist, `ResetEx` display mode XOR & back-buffer count normalization)**:
+  1. `isValidPresentationInterval` MUST accept only the exact D3D9 whitelist
+     (`DEFAULT`, `ONE`, `TWO`, `THREE`, `FOUR`, `IMMEDIATE`)
+     (`present_interval_exact_whitelist`).
+  2. `validateResetExDisplayMode` MUST reject non-null `pFullscreenDisplayMode`
+     when `Windowed = true` and require valid non-zero dimensions/format when
+     `Windowed = false` (`resetex_mode_windowed_fullscreen_xor`).
+  3. `normalizeBackBufferCount` MUST map `0 -> 1` and always yield a positive count
+     (`normalize_backbuffer_count_positive`).
+
+---
+
+## 40. Transform Matrix Stack, `MultiplyTransform` & Normal Matrix Algebra (`TransformMatrixSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/TransformMatrixSemantics.lean`,
+`src/d3d9/wire/d3d9_present_params_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device.cpp`.
+
+- **R-VERIF-40.1 (Row-vector 4×4 matrix algebra & D3D9 `MultiplyTransform` left-multiply)**:
+  1. 4×4 matrix multiplication MUST be associative with left/right identity and
+     associate with D3D9 row-vector multiplication `(v * A) * B = v * (A * B)`
+     (`mat4_mul_assoc`, `mat4_identity_left_right`, `vec_mul_mat_assoc`).
+  2. `IDirect3DDevice9::MultiplyTransform(State, pMatrix)` MUST compute
+     `result = (*pMatrix) * current` so that `v * result = (v * (*pMatrix)) * current`
+     applies `pMatrix` first in D3D9 row-vector convention — refuting the reversed
+     `current * (*pMatrix)` multiplication that erroneously scaled translations
+     (`d3d9_multiply_transform_applies_arg_first`,
+     `buggy_right_multiply_transform_scales_translation_refuted`).
+- **R-VERIF-40.2 (Normal matrix orthogonality, transpose laws & transform-state slot injectivity)**:
+  1. Transforming surface normals by `(WV)^{-T}` MUST preserve tangent-normal
+     orthogonality `(t * M) · (n * M^{-T}) = t · n`
+     (`normal_matrix_preserves_orthogonality`).
+  2. Matrix transposition MUST be involutive and anti-multiplicative
+     (`(A * B)^T = B^T * A^T`), and D3D9 transform state slot mapping MUST be
+     injective across `View`, `Projection`, `Texture0..7`, and `World0..255`
+     (`mat4_transpose_involutive_and_antimultiplicative`,
+     `d3d9_transform_state_index_injective`).

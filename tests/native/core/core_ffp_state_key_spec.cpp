@@ -706,6 +706,31 @@ void testRVerif32FfpLightingAndClipRegressions() {
       dxmt9::ffp::makeFfpVertexSource(litKey, dxmt9::drawshader::makeShaderSourceContext(litDesc));
   checkContains(specSource, "dxmt9_halfLen0 > 1.0e-8f",
                 "directional specular guards zero-length half-vector");
+
+  // 4) R-VERIF-37.1: D3DVBF_0WEIGHTS (256) + INDEXEDVERTEXBLENDENABLE emits rigid
+  // 1-bone indexed skinning even without BLENDWEIGHT attribute.
+  DrawDesc rigidDesc{};
+  rigidDesc.vertexDecl.elements = {
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0},
+      VertexElement{0, 12, dxmt9::ffp::kD3DDeclTypeUByte4, 0, dxmt9::ffp::kD3DDeclUsageBlendIndices,
+                    0},
+  };
+  rigidDesc.vertexDecl.streams[0].stride = 16;
+  FfpVertexKey rigidKey{};
+  rigidKey.vertexBlend = 256u;  // D3DVBF_0WEIGHTS
+  rigidKey.indexedVertexBlend = true;
+  const auto rigidSource = dxmt9::ffp::makeFfpVertexSource(
+      rigidKey, dxmt9::drawshader::makeShaderSourceContext(rigidDesc));
+  checkContains(rigidSource, "ffpBlendWorldViewProj[blendMatrix0]",
+                "D3DVBF_0WEIGHTS + INDEXEDVERTEXBLENDENABLE emits rigid 1-bone skinning");
+
+  // 5) R-VERIF-37.3: POSITIONT + pointScaleEnable MUST NOT emit point-scale attenuation in MSL.
+  FfpVertexKey ptScaleKey{};
+  ptScaleKey.pointScaleEnable = true;
+  const auto prePtSource = dxmt9::ffp::makeFfpVertexSource(
+      ptScaleKey, dxmt9::drawshader::makeShaderSourceContext(preDesc));
+  check(prePtSource.find("dxmt9_pointAtten") == std::string::npos,
+        "POSITIONT pre-transformed FFP VS must bypass point-scale attenuation");
 }
 
 }  // namespace

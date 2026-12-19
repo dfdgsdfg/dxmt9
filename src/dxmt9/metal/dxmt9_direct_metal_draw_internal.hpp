@@ -18,7 +18,7 @@ using Rows = std::array<std::array<float, 4>, 4>;
 std::uint64_t mix(std::uint64_t seed, std::uint64_t value) noexcept;
 core::FfpVertexKey vertexKey(const DirectEncodeState& s);
 core::FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
-                           resources::TextureHandleCache& texCache);
+                           resources::TextureHandleCache& texCache, bool isPointPrimitive = true);
 
 core::Matrix4x4 matrix(const D9CMatrix& m);
 core::Matrix4x4 product(const core::Matrix4x4& a, const core::Matrix4x4& b);

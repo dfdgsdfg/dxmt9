@@ -2001,13 +2001,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::MultiplyTransform(D3DTRANSFORMSTATETYP
   D3DMATRIX cur{};
   GetTransform(state, &cur);
   D3DMATRIX result{};
-  for (int r = 0; r < 4; ++r)
-    for (int c = 0; c < 4; ++c) {
-      float s = 0;
-      for (int k = 0; k < 4; ++k)
-        s += cur.m[r][k] * pM->m[k][c];
-      result.m[r][c] = s;
-    }
+  // R-VERIF-40.2: D3D9 MultiplyTransform left-multiplies M_new = pM * cur
+  // so row-vector transform v * M_new = (v * pM) * cur.
+  dxmt9::d3d9::generated::multiplyTransformRowMajor(&cur.m[0][0], &pM->m[0][0], &result.m[0][0]);
   const D9CMatrix& wireResult = *reinterpret_cast<const D9CMatrix*>(&result);
   return setTransformNormalized(state, wireResult,
                                 dxmt9::d3d9::pe::WriteOrigin::PriorValueOperation);

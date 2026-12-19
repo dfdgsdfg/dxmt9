@@ -1,6 +1,7 @@
 #include "core_private.hpp"
 #include "dxmt9/core.hpp"
 #include "config/config.hpp"
+#include "wire/d3d9_present_params_tables.generated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,9 +12,7 @@ PresentParameters normalizePresentParameters(const AdapterInfo& adapter, Present
   if (dxmt9::util::getenvFlag("DXMT9_FORCE_WINDOWED")) {
     params.windowed = true;
   }
-  if (params.backBufferCount == 0) {
-    params.backBufferCount = 1;
-  }
+  params.backBufferCount = dxmt9::d3d9::generated::normalizeBackBufferCount(params.backBufferCount);
   if (params.backBufferFormat == Format::Unknown) {
     params.backBufferFormat = adapter.displayMode.format;
   }
@@ -39,16 +38,6 @@ bool supportsFullscreenTarget(const PresentParameters& params, const BackendLimi
           formatSupportsUsage(params.backBufferFormat, UsageRenderTarget, limits));
 }
 
-constexpr u32 kD3dSwapEffectCopy = 3;
-constexpr u32 kD3dSwapEffectFlipex = 5;
-
-constexpr u32 kD3dPresentIntervalDefault = 0x00000000u;
-constexpr u32 kD3dPresentIntervalOne = 0x00000001u;
-constexpr u32 kD3dPresentIntervalTwo = 0x00000002u;
-constexpr u32 kD3dPresentIntervalThree = 0x00000004u;
-constexpr u32 kD3dPresentIntervalFour = 0x00000008u;
-constexpr u32 kD3dPresentIntervalImmediate = 0x80000000u;
-
 bool isValidPresentationInterval(PresentInterval interval) {
   switch (interval) {
     case PresentInterval::Immediate:
@@ -59,41 +48,14 @@ bool isValidPresentationInterval(PresentInterval interval) {
   return false;
 }
 
-bool isValidPresentationIntervalRaw(u32 interval) {
-  switch (interval) {
-    case kD3dPresentIntervalDefault:
-    case kD3dPresentIntervalOne:
-    case kD3dPresentIntervalTwo:
-    case kD3dPresentIntervalThree:
-    case kD3dPresentIntervalFour:
-    case kD3dPresentIntervalImmediate:
-      return true;
-    default:
-      return false;
-  }
-}
-
 HResult validatePresentParameters(const PresentParameters& params, bool extended) {
-  const u32 maxSwapEffect = extended ? kD3dSwapEffectFlipex : kD3dSwapEffectCopy;
-  if (params.swapEffect == 0 || params.swapEffect > maxSwapEffect) {
+  if (!isValidPresentationInterval(params.presentationInterval)) {
     return D3DERR_INVALIDCALL;
   }
-
-  const u32 maxBackBufferCount = extended ? 30u : 3u;
-  if (params.backBufferCount > maxBackBufferCount) {
-    return D3DERR_INVALIDCALL;
-  }
-
-  if (params.swapEffect == kD3dSwapEffectCopy && params.backBufferCount > 1) {
-    return D3DERR_INVALIDCALL;
-  }
-
-  if (!isValidPresentationInterval(params.presentationInterval) ||
-      !isValidPresentationIntervalRaw(params.presentationIntervalRaw)) {
-    return D3DERR_INVALIDCALL;
-  }
-
-  return D3D_OK;
+  const auto res = dxmt9::d3d9::generated::validatePresentParameters(
+      params.swapEffect, params.backBufferCount, params.presentationIntervalRaw,
+      static_cast<std::uint32_t>(params.multiSampleType), params.multiSampleQuality, extended);
+  return res == dxmt9::d3d9::generated::PresentValidationResult::Ok ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
 HResult validateFullscreenModeRelation(const PresentParameters& params,

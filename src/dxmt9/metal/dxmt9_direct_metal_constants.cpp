@@ -74,7 +74,7 @@ FfpVertexKey vertexKey(const DirectEncodeState& s) {
   return k;
 }
 FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
-                     resources::TextureHandleCache& texCache) {
+                     resources::TextureHandleCache& texCache, bool isPointPrimitive) {
   FfpPixelKey k;
   u64 h = 1469598103934665603ull;
   for (unsigned i = 0; i < kMaxTextureStages; ++i) {
@@ -101,7 +101,8 @@ FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
       static_cast<FogMode>(r[RS_FOG_TABLE_MODE] ? r[RS_FOG_TABLE_MODE] : r[RS_FOG_FROM_VERTEX]);
   k.alphaTestEnable = r[RS_ALPHA_TEST_ENABLE] != 0;
   k.alphaTestFunc = r[RS_ALPHA_FUNC];
-  k.pointSpriteEnable = r[RS_POINT_SPRITE_ENABLE] != 0;
+  k.pointSpriteEnable =
+      shaders::generated::pointSpriteActive(isPointPrimitive, r[RS_POINT_SPRITE_ENABLE] != 0u);
   h = mix(h, static_cast<u32>(k.fogMode));
   h = mix(h, k.alphaTestEnable);
   h = mix(h, k.alphaTestFunc);
@@ -193,7 +194,8 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
     const auto view = matrix(s.transforms[DirectEncodeState::kTransformView]);
     const auto projection = matrix(s.transforms[DirectEncodeState::kTransformProjection]);
     const u32 vertexBlend = s.renderStates[RS_VERTEX_BLEND];
-    const u32 blendCount = vertexBlend == 0u ? 1u : std::min<u32>(4u, (vertexBlend & 0xffu) + 1u);
+    const bool indexedBlend = s.renderStates[RS_INDEXED_VERTEX_BLEND_ENABLE] != 0u;
+    const u32 blendCount = shaders::generated::blendMatrixUploadCount(vertexBlend, indexedBlend);
     const bool lighting = s.renderStates[RS_LIGHTING] != 0u;
     bool needsNormalMatrix = lighting;
     if (!needsNormalMatrix) {

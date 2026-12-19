@@ -831,27 +831,35 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
                                             b.cF4Splat(0.0f), 0x8u)
                                  : b.cF4Splat(0.0f);
 
+    const auto blendPlan = shaders::generated::resolveVertexBlendPlan(
+        key.vertexBlend, key.indexedVertexBlend, layout->hasBlendWeight, layout->hasBlendIndices);
     const bool emitVertexBlend =
-        key.vertexBlend > 0u && key.vertexBlend <= 3u && layout->hasBlendWeight;
+        !std::holds_alternative<shaders::generated::VertexBlendDisabled>(blendPlan);
+    const bool rigidIndexed0 =
+        std::holds_alternative<shaders::generated::VertexBlendIndexedRigid>(blendPlan);
+    const u32 activeWeightCount = rigidIndexed0 ? 0u : std::min<u32>(key.vertexBlend, 3u);
 
     ValueId clipPos{};
     ValueId cameraNormal{};
     if (emitVertexBlend) {
-      const u32 bwComps = std::clamp<u32>(layout->blendWeightComponents, 1u, 4u);
-      const u8 bwType = static_cast<u8>(ffp::kD3DDeclTypeFloat1 + (bwComps - 1u));
-      const ValueId rawBw = registerAttr(5u, static_cast<u16>(layout->blendWeightOffset), bwType);
-      const ValueId bwClamped = b.sat4(rawBw);
-
       std::array<ValueId, 4> w{};
       w.fill(b.cF(0.0f));
-      ValueId wSum = b.cF(0.0f);
-      for (u32 i = 0u; i < key.vertexBlend && i < 3u; ++i) {
-        w[i] = (i < bwComps) ? b.lane(bwClamped, static_cast<u8>(i)) : b.cF(0.0f);
-        wSum = b.add1(wSum, w[i]);
+      if (rigidIndexed0) {
+        w[0] = b.cF(1.0f);
+      } else {
+        const u32 bwComps = std::clamp<u32>(layout->blendWeightComponents, 1u, 4u);
+        const u8 bwType = static_cast<u8>(ffp::kD3DDeclTypeFloat1 + (bwComps - 1u));
+        const ValueId rawBw = registerAttr(5u, static_cast<u16>(layout->blendWeightOffset), bwType);
+        const ValueId bwClamped = b.sat4(rawBw);
+        ValueId wSum = b.cF(0.0f);
+        for (u32 i = 0u; i < activeWeightCount; ++i) {
+          w[i] = (i < bwComps) ? b.lane(bwClamped, static_cast<u8>(i)) : b.cF(0.0f);
+          wSum = b.add1(wSum, w[i]);
+        }
+        w[activeWeightCount] = b.max1(b.cF(0.0f), b.sub1(b.cF(1.0f), wSum));
       }
-      w[std::min<u32>(key.vertexBlend, 3u)] = b.max1(b.cF(0.0f), b.sub1(b.cF(1.0f), wSum));
 
-      const bool indexed = key.indexedVertexBlend && layout->hasBlendIndices;
+      const bool indexed = rigidIndexed0 || (key.indexedVertexBlend && layout->hasBlendIndices);
       ValueId rawIndices{};
       if (indexed) {
         rawIndices = registerAttr(6u, static_cast<u16>(layout->blendIndicesOffset),
@@ -882,7 +890,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
       clipPos = b.cF4Splat(0.0f);
       cameraPos = b.cF4Splat(0.0f);
       cameraNormal = b.cF4Splat(0.0f);
-      for (u32 m = 0u; m <= std::min<u32>(key.vertexBlend, 3u); ++m) {
+      for (u32 m = 0u; m <= activeWeightCount; ++m) {
         ValueId bClip{};
         ValueId bCamPos{};
         ValueId bCamNorm{};
@@ -1134,7 +1142,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
                                               static_cast<u8>(ffp::kD3DDeclTypeFloat1)),
                                  0u)
                         : b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSize));
-    if (!layout->preTransformed && key.pointScaleEnable) {
+    if (shaders::generated::pointScaleActive(layout->preTransformed, key.pointScaleEnable)) {
       const ValueId pDist = b.length3(cameraPos);
       const ValueId scaleA = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleA));
       const ValueId scaleB = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleB));

@@ -20,6 +20,7 @@
 // runtime.
 
 #include "core_spec_fixtures.hpp"
+#include "wire/d3d9_present_params_tables.generated.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::spec;
@@ -89,15 +90,22 @@ Mat4 rotateZ(f32 theta) {
   return r;
 }
 
-// Row-major multiply identical to the body of
-// d3d9_pe_device.cpp::MultiplyTransform: result = cur * pM.
-Mat4 multiply(const Mat4& cur, const Mat4& pM) {
+// Row-major D3D9 MultiplyTransform (R-VERIF-40.2): result = arg * cur
+// so row-vector v * result = (v * arg) * cur (applies arg first, then cur).
+Mat4 multiplyTransform(const Mat4& cur, const Mat4& arg) {
+  Mat4 result{};
+  dxmt9::d3d9::generated::multiplyTransformRowMajor(cur.m.data(), arg.m.data(), result.m.data());
+  return result;
+}
+
+// General row-major product left * right.
+Mat4 multiply(const Mat4& left, const Mat4& right) {
   Mat4 result{};
   for (u32 r = 0; r < 4; ++r) {
     for (u32 c = 0; c < 4; ++c) {
       f32 sum = 0.0f;
       for (u32 k = 0; k < 4; ++k) {
-        sum += cur.at(r, k) * pM.at(k, c);
+        sum += left.at(r, k) * right.at(k, c);
       }
       result.at(r, c) = sum;
     }
@@ -242,6 +250,15 @@ void testAgainstDxmt9MatrixHelperConvention() {
   }
   checkEq(product, dxScale,
           "core Matrix4x4 identity * scale(2) = scale(2) — same row-major convention");
+
+  // R-VERIF-40.2 regression: MultiplyTransform(Translate(10,0,0), Scale3D(2)) MUST
+  // left-multiply Scale3D(2) * Translate(10,0,0), keeping row3.x == 10 (not 20).
+  const Mat4 curT = translate(10.0f, 0.0f, 0.0f);
+  const Mat4 argS = scale3D(2.0f);
+  const Mat4 composed = multiplyTransform(curT, argS);
+  checkNear(composed.at(0, 0), 2.0f, 1e-6f, "MultiplyTransform left-multiplies scale");
+  checkNear(composed.at(3, 0), 10.0f, 1e-6f,
+            "MultiplyTransform preserves existing world translation (10, not 20)");
 }
 
 }  // namespace

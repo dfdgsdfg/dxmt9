@@ -25,6 +25,10 @@ open Dxmt9Semantics.DepthStencil
 open Dxmt9Semantics.FormatLayout
 open Dxmt9Semantics.FormatCaps
 open Dxmt9Semantics.ShaderControlFlow
+open Dxmt9Semantics.FfpSkinningPoint
+open Dxmt9Semantics.RectBlitClear
+open Dxmt9Semantics.PresentParams
+open Dxmt9Semantics.TransformMatrix
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -769,6 +773,112 @@ private def handleLine (line : String) : String :=
         match toks[1]!.toNat? with
         | some ctrl => s!"{llvmFcmpCode (toLlvmFcmp (decodeD3dCmpCtrl ctrl))}"
         | none => "ERR"
+      else "ERR"
+    | "SKIN_PLAN" =>
+      -- SKIN_PLAN <rawVb> <idxEn> <hasW> <hasI> -> <kindId> <wCount> <indexed>
+      -- kindId: 0=disabled, 1=indexedRigid0Weight, 2=weighted
+      if toks.size == 5 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat? with
+        | some vb, some ie, some hw, some hi =>
+          match resolveVertexBlendPlan vb (ie != 0) (hw != 0) (hi != 0) with
+          | .disabled => "0 0 0"
+          | .indexedRigid0Weight => "1 0 1"
+          | .weighted wc ix => s!"2 {wc} {bool01 ix}"
+        | _, _, _, _ => "ERR"
+      else "ERR"
+    | "SKIN_UPLOAD" =>
+      -- SKIN_UPLOAD <rawVb> <idxEn> -> <count>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some vb, some ie => s!"{blendMatrixUploadCount vb (ie != 0)}"
+        | _, _ => "ERR"
+      else "ERR"
+    | "PT_SPRITE" =>
+      -- PT_SPRITE <isPt> <en> -> <active01>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some ip, some en => bool01 (pointSpriteActive (ip != 0) (en != 0))
+        | _, _ => "ERR"
+      else "ERR"
+    | "PT_SCALE" =>
+      -- PT_SCALE <preTrans> <en> -> <active01>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some pt, some en => bool01 (pointScaleActive (pt != 0) (en != 0))
+        | _, _ => "ERR"
+      else "ERR"
+    | "SCISSOR_CLAMP" =>
+      -- SCISSOR_CLAMP <en> <l> <t> <r> <b> <rtW> <rtH> -> <x> <y> <w> <h>
+      if toks.size == 8 then
+        match toks[1]!.toNat?, toks[2]!.toInt?, toks[3]!.toInt?, toks[4]!.toInt?,
+              toks[5]!.toInt?, toks[6]!.toNat?, toks[7]!.toNat? with
+        | some en, some l, some t, some r, some b, some w, some h =>
+          let sc := clampScissorRect (en != 0) { left := l, top := t, right := r, bottom := b } w h
+          s!"{sc.x} {sc.y} {sc.width} {sc.height}"
+        | _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "CLEAR_CLIP" =>
+      -- CLEAR_CLIP <vpL> <vpT> <vpR> <vpB> <hasCr> <crL> <crT> <crR> <crB> <rtW> <rtH> -> <ok> <x> <y> <w> <h>
+      if toks.size == 12 then
+        match toks[1]!.toInt?, toks[2]!.toInt?, toks[3]!.toInt?, toks[4]!.toInt?,
+              toks[5]!.toNat?, toks[6]!.toInt?, toks[7]!.toInt?, toks[8]!.toInt?,
+              toks[9]!.toInt?, toks[10]!.toNat?, toks[11]!.toNat? with
+        | some vl, some vt, some vr, some vb, some hc, some cl, some ct, some cr, some cb, some w, some h =>
+          let optCr := if hc != 0 then some { left := cl, top := ct, right := cr, bottom := cb } else none
+          match computeClearClipRect { left := vl, top := vt, right := vr, bottom := vb } optCr w h with
+          | some sc => s!"1 {sc.x} {sc.y} {sc.width} {sc.height}"
+          | none => "0 0 0 0 0"
+        | _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "STRETCH_PATH" =>
+      -- STRETCH_PATH <sD> <dD> <compat> <sW> <sH> <dW> <dH> <sRes> <dRes> <sSc> <dSc> -> <pathId>
+      if toks.size == 12 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat?, toks[10]!.toNat?, toks[11]!.toNat? with
+        | some sD, some dD, some cm, some sW, some sH, some dW, some dH, some sR, some dR, some sS, some dS =>
+          match classifyStretchRectPath (sD != 0) (dD != 0) (cm != 0) sW sH dW dH (sR != 0) (dR != 0) sS dS with
+          | .blitFastPath => "0"
+          | .renderPassFallback => "1"
+          | .invalid => "2"
+        | _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "PP_VALID" =>
+      -- PP_VALID <swap> <bbCnt> <interval> <msType> <msQual> <ext> -> <resCode>
+      if toks.size == 7 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat? with
+        | some sw, some bb, some iv, some mt, some mq, some ex =>
+          match validatePresentParams
+              { swapEffect := sw, backBufferCount := bb, presentationInterval := iv
+              , multiSampleType := mt, multiSampleQuality := mq, extended := (ex != 0) } with
+          | .ok => "0"
+          | .invalidSwapEffect => "1"
+          | .backBufferCountExceeded => "2"
+          | .copySwapBackBufferLimit => "3"
+          | .invalidPresentationInterval => "4"
+          | .multisampleRequiresDiscard => "5"
+          | .multisampleQualityWithoutType => "6"
+        | _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "RESETEX_MODE" =>
+      -- RESETEX_MODE <win> <hasM> <mSz> <expSz> <mW> <mH> <ppW> <ppH> -> <ok01>
+      if toks.size == 9 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat? with
+        | some win, some hm, some ms, some es, some mw, some mh, some pw, some ph =>
+          bool01 (validateResetExMode (win != 0) (hm != 0) ms es mw mh pw ph)
+        | _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "MAT_MULT_XFORM" =>
+      -- MAT_MULT_XFORM <tx> <sx> -> <vOutX> <row3X> for cur=Translate(tx,0,0), arg=Scale3D(sx,sx,sx), v=(1,0,0,1)
+      if toks.size == 3 then
+        match toks[1]!.toInt?, toks[2]!.toInt? with
+        | some tx, some sx =>
+          let m := d3d9MultiplyTransform (matTranslate tx 0 0) (matScale3D sx sx sx)
+          let v : Vec4 := fun i => match i.val with | 0 => 1 | 3 => 1 | _ => 0
+          s!"{vecMulMat v m 0} {m 3 0}"
+        | _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

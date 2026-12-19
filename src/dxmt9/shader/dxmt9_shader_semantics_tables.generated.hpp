@@ -235,4 +235,50 @@ inline constexpr std::array<std::uint8_t, 16> kD3dCompareControlToLlvmFcmp = {{
   return kD3dCompareControlToLlvmFcmp[rawControl & 0xfu];
 }
 
+// Proved FFP vertex skinning, point-sprite & point-scale Tier-2 ADTs
+// (FfpSkinningPointSemantics.lean, R-VERIF-37).
+struct VertexBlendDisabled {};
+struct VertexBlendIndexedRigid {};
+struct VertexBlendWeighted {
+  std::uint8_t weightCount;
+  bool indexed;
+};
+using VertexBlendPlan =
+    std::variant<VertexBlendDisabled, VertexBlendIndexedRigid, VertexBlendWeighted>;
+
+[[nodiscard]] inline constexpr VertexBlendPlan resolveVertexBlendPlan(
+    std::uint32_t rawVertexBlend, bool indexedBlendEnable, bool hasBlendWeight,
+    bool hasBlendIndices) noexcept {
+  if (rawVertexBlend == 256u /* D3DVBF_0WEIGHTS */) {
+    if (indexedBlendEnable && hasBlendIndices) return VertexBlendIndexedRigid{};
+    return VertexBlendDisabled{};
+  }
+  if (rawVertexBlend >= 1u && rawVertexBlend <= 3u && hasBlendWeight) {
+    return VertexBlendWeighted{static_cast<std::uint8_t>(rawVertexBlend),
+                               indexedBlendEnable && hasBlendIndices};
+  }
+  return VertexBlendDisabled{};
+}
+
+[[nodiscard]] inline constexpr std::uint32_t blendMatrixUploadCount(
+    std::uint32_t rawVertexBlend, bool indexedBlendEnable) noexcept {
+  if (rawVertexBlend == 0u) return 1u;
+  if (indexedBlendEnable &&
+      (rawVertexBlend == 256u || (rawVertexBlend >= 1u && rawVertexBlend <= 3u))) {
+    return 4u;
+  }
+  if (rawVertexBlend >= 1u && rawVertexBlend <= 3u) return rawVertexBlend + 1u;
+  return 1u;
+}
+
+[[nodiscard]] inline constexpr bool pointSpriteActive(
+    bool isPointPrimitive, bool pointSpriteEnable) noexcept {
+  return isPointPrimitive && pointSpriteEnable;
+}
+
+[[nodiscard]] inline constexpr bool pointScaleActive(
+    bool preTransformed, bool pointScaleEnable) noexcept {
+  return !preTransformed && pointScaleEnable;
+}
+
 }  // namespace dxmt9::shaders::generated
