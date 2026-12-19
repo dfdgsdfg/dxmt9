@@ -54,6 +54,8 @@ endif
 bash = find_program('bash', required: true)
 
 dxmt9_native_test_support_inc = include_directories('native/support')
+dxmt9_verification_fuzz_inc = include_directories('verification/fuzz')
+dxmt9_ssa_opt_diff_abi_src = files('verification/fuzz/ssa_opt_diff_abi.cpp')
 dxmt9_native_test_support_lib = static_library(
   'dxmt9_native_test_support',
   files(

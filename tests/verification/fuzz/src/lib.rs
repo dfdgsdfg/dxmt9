@@ -576,6 +576,47 @@ pub fn ring_proof_sequence(commands: &[RingProofCommand]) -> RingProofResult {
     unsafe { dxmt9_ephyra_ring_proof(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SsaOptDiffCommand {
+    pub topology: u32,
+    pub op_count: u32,
+    pub pass_mask: u32,
+    pub flags: u32,
+    pub seed: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SsaOptDiffResult {
+    pub modules_checked: u64,
+    pub dag_modules: u64,
+    pub branch_modules: u64,
+    pub nested_branch_modules: u64,
+    pub loop_modules: u64,
+    pub total_evals: u64,
+    pub special_float_evals: u64,
+    pub total_folded: u64,
+    pub total_algebra: u64,
+    pub total_cse: u64,
+    pub total_dead_branches: u64,
+    pub total_dce: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_ssa_opt_diff")]
+extern "C" {
+    fn dxmt9_ephyra_ssa_opt_diff(
+        commands: *const SsaOptDiffCommand,
+        count: usize,
+    ) -> SsaOptDiffResult;
+}
+
+pub fn ssa_opt_diff_sequence(commands: &[SsaOptDiffCommand]) -> SsaOptDiffResult {
+    unsafe { dxmt9_ephyra_ssa_opt_diff(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

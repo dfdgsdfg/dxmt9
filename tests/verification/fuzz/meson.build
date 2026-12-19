@@ -327,6 +327,30 @@ ring_proof_smoke = executable(
 )
 test('dxmt9-ephyra-ring-proof-smoke', ring_proof_smoke, suite: ['ephyra', 'cpu'])
 
+ssa_opt_diff = shared_library(
+  'dxmt9_ephyra_ssa_opt_diff',
+  ['ssa_opt_diff_abi.cpp'] + dxmt9_ephyra_shader_msl_srcs,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-ssa-opt-diff', ssa_opt_diff)
+ssa_opt_diff_smoke_source = configure_file(
+  input: 'ssa_opt_diff_abi.h',
+  output: 'ssa_opt_diff_smoke.c',
+  copy: true,
+)
+ssa_opt_diff_smoke = executable(
+  'dxmt9-ephyra-ssa-opt-diff-smoke',
+  ssa_opt_diff_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: ssa_opt_diff,
+  install: false,
+)
+test('dxmt9-ephyra-ssa-opt-diff-smoke', ssa_opt_diff_smoke, suite: ['ephyra', 'cpu'])
+
 test('dxmt9-ephyra-temporal-hunt', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_temporal_hunt.py'),
             '--native', query_lifecycle, queue_mipmap_tracing, resource_lifetime_reclaim,

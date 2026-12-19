@@ -13,7 +13,8 @@ import tomllib
 ENUMS = {
     "license_scope": {"external-not-vendored", "third-party-mit"},
     "status": {"planned", "active", "graduated", "retired"},
-    "oracle_kind": {"differential-serial-fake-metal", "invariant-tla-mirror",
+    "oracle_kind": {"differential-serial-fake-metal", "differential-ir-interpreter",
+                    "invariant-tla-mirror",
                     "parser-memory-safety", "cost-budget-invariant"},
     "kind": {"correctness-counterexample", "budget-violation", "adversarial-perf"},
 }

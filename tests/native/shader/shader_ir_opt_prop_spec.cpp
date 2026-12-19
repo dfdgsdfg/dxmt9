@@ -8,6 +8,7 @@
 #include "shader/dxmt9_shader_runtime_msl.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
+#include "ssa_opt_diff_abi.h"
 
 #include <algorithm>
 #include <array>
@@ -1217,6 +1218,34 @@ void runSincosCmpSwizzleAndIntFoldTests() {
   checkNotContains(msl, "fract(", "MSL must not contain dead SINCOS range-reduction fract()");
 }
 
+void runRandomSsaIrOptDifferentialFuzzTests() {
+  std::vector<Dxmt9SsaOptDiffCommand> cmds;
+  cmds.reserve(1200u);
+  for (u32 i = 0u; i < 1200u; ++i) {
+    Dxmt9SsaOptDiffCommand c{};
+    c.topology = i % 4u;
+    c.op_count = 8u + (i % 20u);
+    c.pass_mask = ((i % 7u) == 0u) ? (1u + (i % 31u)) : 0x1fu;
+    c.flags =
+        0x3u |
+        (((i % 5u) == 0u) ? 0x4u : 0u);  // special floats + idempotency + periodic const branch
+    c.seed = 0x51a07d1ff0000000ull + static_cast<u64>(i) * 0x9e3779b97f4a7c15ull;
+    cmds.push_back(c);
+  }
+  const Dxmt9SsaOptDiffResult res = dxmt9_ephyra_ssa_opt_diff(cmds.data(), cmds.size());
+  check(res.error == 0u,
+        "random SSA-IR opt differential fuzz failed: error=" + std::to_string(res.error) +
+            " failed_step=" + std::to_string(res.failed_step));
+  check(res.modules_checked == 1200u, "expected 1200 random SSA-IR modules checked");
+  check(res.dag_modules == 300u && res.branch_modules == 300u &&
+            res.nested_branch_modules == 300u && res.loop_modules == 300u,
+        "expected balanced coverage across DAG, If/Else, Nested If, and Loop topologies");
+  check(res.special_float_evals == 1200u, "expected special IEEE-754 float evals on every module");
+  check(res.total_folded > 0u && res.total_algebra > 0u && res.total_cse > 0u &&
+            res.total_dead_branches > 0u && res.total_dce > 0u,
+        "expected every SSA optimizer pass family to fire across the 1200-module fuzz campaign");
+}
+
 }  // namespace
 
 int main() {
@@ -1229,6 +1258,7 @@ int main() {
     runSignMinMaxAbsNormalizationTests();
     runRcpSqrtAndLowerBoundTests();
     runSincosCmpSwizzleAndIntFoldTests();
+    runRandomSsaIrOptDifferentialFuzzTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {
