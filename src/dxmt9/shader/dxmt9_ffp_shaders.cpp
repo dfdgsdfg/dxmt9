@@ -1130,17 +1130,38 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   const auto emitFsVolatileParam = [&]() {
     out << ", constant FsVolatile& fsVolatile [[buffer(5)]]";
   };
+  const auto fusedTileSlotForStage = [&](size_t stage) -> std::optional<u8> {
+    for (size_t ti = 0u; ti < context.fusedTileInputSamplers.size(); ++ti) {
+      if (context.fusedTileInputSamplers[ti] == stage && context.fusedTileLogicalSlots[ti] < 8u) {
+        return context.fusedTileLogicalSlots[ti];
+      }
+    }
+    return std::nullopt;
+  };
+  const auto emitFusedTileParams = [&]() {
+    std::array<bool, 8> emittedSlot{};
+    for (size_t ti = 0u; ti < context.fusedTileInputSamplers.size(); ++ti) {
+      const u8 samp = context.fusedTileInputSamplers[ti];
+      const u8 slot = context.fusedTileLogicalSlots[ti];
+      if (samp < core::kMaxFragmentSamplers && slot < 8u && !emittedSlot[slot]) {
+        emittedSlot[slot] = true;
+        out << ", float4 dxmt9_tile_color_in_" << static_cast<u32>(slot) << " [[color("
+            << static_cast<u32>(slot) << ")]]";
+      }
+    }
+  };
   if (hasTextureParams) {
     out << "fragment FfpFsOut dxmt9_fs(VSOut in [[stage_in]], "
            "constant PsConsts& psConsts [[buffer(0)]], "
            "constant FfpPsConsts& ffpPs [[buffer(3)]]";
     emitPointCoordParam();
-    out << ", ";
+    emitFusedTileParams();
     for (size_t i = 0; i < sampledStages.size(); ++i) {
       const size_t stage = sampledStages[i];
-      if (i != 0) {
-        out << ", ";
+      if (fusedTileSlotForStage(stage).has_value()) {
+        continue;
       }
+      out << ", ";
       const bool depthTexture = (context.sampledDepthTextureMask & (1u << stage)) != 0u;
       out << (depthTexture ? "depth2d<float> tex" : "texture2d<float> tex") << stage
           << " [[texture(" << stage << ")]], sampler samp" << stage << " [[sampler(" << stage
@@ -1157,6 +1178,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
            "constant PsConsts& psConsts [[buffer(0)]], "
            "constant FfpPsConsts& ffpPs [[buffer(3)]]";
     emitPointCoordParam();
+    emitFusedTileParams();
     emitFsVolatileParam();
     out << ") {\n";
     out << "  (void)psConsts;\n";
@@ -1195,6 +1217,13 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     return s.str();
   };
   const auto sampleExpr = [&](size_t stage, std::string coord) {
+    if (const auto tileSlot = fusedTileSlotForStage(stage); tileSlot.has_value()) {
+      std::string sample = "dxmt9_tile_color_in_" + std::to_string(static_cast<u32>(*tileSlot));
+      if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
+        sample = "dxmt9_x8_alpha_one(" + sample + ")";
+      }
+      return sample;
+    }
     if (context.forceTextureWhiteForDebug ||
         (context.forceSampledDepthWhiteForDebug && stage < kMaxTextureStages &&
          (context.sampledDepthTextureMask & (1u << stage)) != 0u)) {

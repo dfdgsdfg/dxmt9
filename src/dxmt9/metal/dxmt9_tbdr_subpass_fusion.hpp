@@ -1058,4 +1058,26 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
   return true;
 }
 
+// Pure FFP 1:1 tile-input texcoord index predicate for TBDR subpass fusion.
+// Returns the vertex/VS-output texcoord index (0..7) read unmodified by FFP
+// pixel stage `stage`, or nullopt if the stage perturbs or generates UVs
+// (BumpEnvMap, point sprites, texture transform matrix, or FFP texgen).
+inline std::optional<std::int8_t> ffpStageTileInputTexcoordIndex(
+    std::uint32_t colorOp, std::uint32_t texCoordIndex, std::uint32_t texTransformFlags,
+    bool pointSpriteEnable, bool hasProgrammableVs, std::uint32_t stage) noexcept {
+  if (stage >= 8u || pointSpriteEnable) return std::nullopt;
+  if (colorOp == 1u /* D3DTOP_DISABLE */ || colorOp == 22u /* D3DTOP_BUMPENVMAP */ ||
+      colorOp == 23u /* D3DTOP_BUMPENVMAPLUMINANCE */) {
+    return std::nullopt;
+  }
+  if (hasProgrammableVs) {
+    // Matches `lowerFfpPixelToSsaIr`: FFP fragment stage `stage` reads
+    // `VSOut::texcoord[stage]` directly when a programmable VS is bound.
+    return static_cast<std::int8_t>(stage);
+  }
+  if ((texTransformFlags & 0xffu) != 0u) return std::nullopt;
+  if ((texCoordIndex & 0xffff0000u) != 0u) return std::nullopt;
+  return static_cast<std::int8_t>(texCoordIndex & 0x7u);
+}
+
 }  // namespace dxmt9::direct_wire

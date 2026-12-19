@@ -52,7 +52,7 @@ struct FfpIrBuilder {
   ValueId emit(ValueType ty, InstPayload payload) {
     const u32 id = static_cast<u32>(mod.instructions.size());
     IrInstruction inst{};
-    inst.result = ValueId{id};
+    inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
     inst.type = ty;
     inst.precision = PrecisionHint::Full;
     inst.payload = std::move(payload);
@@ -317,6 +317,25 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   abi.fogActive = emitFog;
   abi.multisampleMaskActive = emitSampleMask;
   abi.colorOutputCount = 1u;
+  for (size_t i = 0u; i < context.fusedTileInputSamplers.size(); ++i) {
+    const u8 sampler = context.fusedTileInputSamplers[i];
+    const u8 logicalSlot = context.fusedTileLogicalSlots[i];
+    if (sampler < core::kMaxFragmentSamplers && logicalSlot < 8u &&
+        abi.fusedTileInputCount < abi.fusedTileInputSamplers.size()) {
+      bool dup = false;
+      for (u8 j = 0u; j < abi.fusedTileInputCount; ++j) {
+        if (abi.fusedTileInputSamplers[j] == sampler) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) {
+        const u8 idx = abi.fusedTileInputCount++;
+        abi.fusedTileInputSamplers[idx] = sampler;
+        abi.fusedTileLogicalSlots[idx] = logicalSlot;
+      }
+    }
+  }
   b.mod.abiContract = abi;
 
   // Stage inputs matching VSOut layout.

@@ -357,6 +357,8 @@ private:
   std::array<uniform::ConstBankSliceCache, 2> flatSliceCache_{};
   std::uint64_t lastConstShadowWrapEpoch_ = 0u;
   const bool airBackendEnabled_ = shaders::useAirShaderBackend();
+  const bool debugFragmentModeEnabled_ =
+      util::getenvOptionalString("DXMT9_DEBUG_FRAGMENT_MODE").has_value();
   const bool vsoutTrimEnabled_ = shaders::vsoutTrimEnabled();
   const bool vsoutTrimHasAllowlist_ =
       util::getenvOptionalString("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES").has_value() ||

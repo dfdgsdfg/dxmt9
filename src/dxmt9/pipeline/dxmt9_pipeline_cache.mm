@@ -137,19 +137,22 @@ void traceDrawPipelineBuild(const char* stage, const ShaderVariantKey& key, u64 
   if (!pipelineBuildTraceEnabled()) {
     return;
   }
-  util::logf(
-      util::LogLevel::Info, "dxmt9-pipeline-cache",
-      "draw-pso %s variant=0x%llx source=0x%llx "
-      "fetch4=0x%x "
-      "sampled_depth=0x%x fragmentless=%u sample=%u "
-      "color0=%u depth=%u stencil=%u vsout=0x%llx alpha_to_coverage=%u",
-      stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
-      static_cast<unsigned long long>(sourceHash), static_cast<unsigned>(key.fetch4SamplerMask),
-      static_cast<unsigned>(key.sampledDepthTextureMask), key.fragmentlessDepthOnly ? 1u : 0u,
-      static_cast<unsigned>(std::max(1u, key.sampleCount)),
-      static_cast<unsigned>(key.colorFormats[0]), static_cast<unsigned>(key.depthFormat),
-      static_cast<unsigned>(key.stencilFormat), static_cast<unsigned long long>(key.vsOutLayoutKey),
-      key.alphaToCoverage ? 1u : 0u);
+  util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",
+             "draw-pso %s variant=0x%llx source=0x%llx air=%u tile0=%u:%u "
+             "fetch4=0x%x "
+             "sampled_depth=0x%x fragmentless=%u sample=%u "
+             "color0=%u depth=%u stencil=%u vsout=0x%llx alpha_to_coverage=%u",
+             stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
+             static_cast<unsigned long long>(sourceHash), key.airBackend ? 1u : 0u,
+             static_cast<unsigned>(key.fusedTileInputSamplers[0]),
+             static_cast<unsigned>(key.fusedTileLogicalSlots[0]),
+             static_cast<unsigned>(key.fetch4SamplerMask),
+             static_cast<unsigned>(key.sampledDepthTextureMask),
+             key.fragmentlessDepthOnly ? 1u : 0u,
+             static_cast<unsigned>(std::max(1u, key.sampleCount)),
+             static_cast<unsigned>(key.colorFormats[0]), static_cast<unsigned>(key.depthFormat),
+             static_cast<unsigned>(key.stencilFormat),
+             static_cast<unsigned long long>(key.vsOutLayoutKey), key.alphaToCoverage ? 1u : 0u);
 }
 
 std::shared_future<metal_base::MtlRenderPipelineHandle> makeReadyPipelineFuture(
@@ -904,20 +907,60 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       ir::lowerRuntimeAbi(irMod, &outIrEntry->decoded, shaderSource);
     } else if (isVertex) {
       auto lowered = ir::lowerFfpVertexToSsaIr(*shader.vertexKey(), shaderSource);
-      if (!lowered || !ir::verifyIr(*lowered)) return std::nullopt;
+      if (!lowered) {
+        if (pipelineBuildTraceEnabled()) {
+          util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",
+                     "air-fallback ffp-vs err=nullopt");
+        }
+        return std::nullopt;
+      }
+      if (auto vr = ir::verifyIr(*lowered); !vr) {
+        if (pipelineBuildTraceEnabled()) {
+          util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache", "air-fallback ffp-vs err=%s",
+                     vr.error().message.c_str());
+        }
+        return std::nullopt;
+      }
       ir::optimizeSsaIr(*lowered);
       irMod = std::move(*lowered);
     } else {
       auto lowered = ir::lowerFfpPixelToSsaIr(*shader.pixelKey(), shaderSource);
-      if (!lowered || !ir::verifyIr(*lowered)) return std::nullopt;
+      if (!lowered) {
+        if (pipelineBuildTraceEnabled()) {
+          util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",
+                     "air-fallback ffp-fs err=nullopt");
+        }
+        return std::nullopt;
+      }
+      if (auto vr = ir::verifyIr(*lowered); !vr) {
+        if (pipelineBuildTraceEnabled()) {
+          util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache", "air-fallback ffp-fs err=%s",
+                     vr.error().message.c_str());
+        }
+        return std::nullopt;
+      }
       ir::optimizeSsaIr(*lowered);
       irMod = std::move(*lowered);
     }
     auto stageAir = air::emitSsaIrToMetallib(irMod, {.abiMode = air::AirAbiMode::RuntimeDirect});
-    if (!stageAir) return std::nullopt;
+    if (!stageAir) {
+      if (pipelineBuildTraceEnabled()) {
+        util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",
+                   "air-fallback emit isVertex=%u err=%s", isVertex ? 1u : 0u,
+                   stageAir.error().c_str());
+      }
+      return std::nullopt;
+    }
     auto lib =
         getOrLoadAirLibrary(stageCache_.get(), device, stageAir->hash, stageAir->metallibBytes);
-    if (!lib) return std::nullopt;
+    if (!lib) {
+      if (pipelineBuildTraceEnabled()) {
+        util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",
+                   "air-fallback loadLib isVertex=%u bytes=%zu", isVertex ? 1u : 0u,
+                   stageAir->metallibBytes.size());
+      }
+      return std::nullopt;
+    }
     CachedStageAirEntry result{
         .airHash = stageAir->hash,
         .metallibBytes = stageAir->metallibBytes.size(),
