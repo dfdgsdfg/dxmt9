@@ -525,6 +525,181 @@ void testDemandedLaneNarrowingGpuParity(id<MTLDevice> device) {
   }
 }
 
+void testRcpSqrtFastPathGpuParity(id<MTLDevice> device) {
+  // Minimal passthrough VS + PS testing:
+  //  - oC0.x = rcp(rsq(abs(dp3(v0.xyz, v0.xyz)))) -> Sqrt(dp3) = length(v0.xyz)
+  //  - oC0.y = rcp(max(v0.x, 1.3f))               -> fast fdiv (proven >= 1.3)
+  //  - oC0.z = rcp(saturate(v0.y) + 0.1f)         -> fast fdiv (proven >= 0.1)
+  //  - oC0.w = rcp(v0.w)                          -> strict guard (v0.w = 0.0 -> FLT_MAX!)
+  std::vector<u32> vsWords = {
+      0xfffe0300u,
+      makeInst(kD3DSIO_DCL, 2u),
+      0x80000000u,
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      0x80000005u,
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+
+  IrModule fsIr;
+  fsIr.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  fsIr.major = 3u;
+  fsIr.minor = 0u;
+  InputDecl in0{};
+  in0.id = InputId{0u};
+  in0.registerIndex = 0u;
+  in0.locationIndex = 0u;
+  in0.semantic = InputSemantic::Texcoord;
+  in0.usage = 5u;
+  in0.usageIndex = 0u;
+  in0.type = ValueType::f32Ty(4u);
+  fsIr.inputs = {in0};
+  OutputDecl out0{};
+  out0.id = OutputId{0u};
+  out0.semantic = OutputSemantic::Color;
+  out0.type = ValueType::f32Ty(4u);
+  fsIr.outputs = {out0};
+  BasicBlock bb;
+  bb.id = BlockId{0u};
+  bb.label = "entry";
+  auto add = [&](ValueType ty, InstPayload payload) -> ValueId {
+    const u32 id = static_cast<u32>(fsIr.instructions.size());
+    IrInstruction ins{};
+    ins.result = ty.isVoid() ? ValueId{} : ValueId{id};
+    ins.type = ty;
+    ins.payload = std::move(payload);
+    fsIr.instructions.push_back(std::move(ins));
+    bb.instIndices.push_back(id);
+    return ValueId{id};
+  };
+  const ValueId v = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+  const ValueId vx = add(ValueType::f32Ty(1u), ExtractLane{v, 0u});
+  const ValueId vy = add(ValueType::f32Ty(1u), ExtractLane{v, 1u});
+  const ValueId vw = add(ValueType::f32Ty(1u), ExtractLane{v, 3u});
+  const ValueId dp = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, v, v});
+  const ValueId absDp = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, dp});
+  const ValueId rsqDp = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, absDp});
+  const ValueId outX = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, rsqDp});
+  const ValueId maxD =
+      add(ValueType::f32Ty(1u),
+          BinaryOp{BinaryKind::Max, vx, add(ValueType::f32Ty(1u), ConstFloat{1.3f})});
+  const ValueId outY = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, maxD});
+  const ValueId satY = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, vy});
+  const ValueId denZ =
+      add(ValueType::f32Ty(1u),
+          BinaryOp{BinaryKind::Add, satY, add(ValueType::f32Ty(1u), ConstFloat{0.1f})});
+  const ValueId outZ = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, denZ});
+  const ValueId outW = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, vw});
+  const ValueId vec = add(ValueType::f32Ty(4u), ConstructVec{{outX, outY, outZ, outW}, 4u});
+  (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, vec});
+  bb.terminator = Return{};
+  fsIr.blocks.push_back(std::move(bb));
+  fsIr.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x1021ull, vsWords),
+                                                                 true, DrawDesc{});
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  optimizeSsaIr(vsIr);
+  for (const auto& outDecl : vsIr.outputs) {
+    if (outDecl.semantic == OutputSemantic::Texcoord) {
+      fsIr.inputs[0].locationIndex = outDecl.locationIndex;
+      break;
+    }
+  }
+  optimizeSsaIr(fsIr);
+
+  const auto vsAir = emitSsaIrToMetallib(vsIr);
+  const auto fsAir = emitSsaIrToMetallib(fsIr);
+  check(vsAir.has_value(), "rcp/sqrt VS AIR emit failed");
+  check(fsAir.has_value(), "rcp/sqrt FS AIR emit failed: " + (fsAir ? "" : fsAir.error()));
+  check(fsAir->fastRcpCount == 2u,
+        "expected exactly 2 fast Rcp emissions (max>=1.3 and sat+0.1), got " +
+            std::to_string(fsAir->fastRcpCount));
+
+  id<MTLLibrary> vsLib = loadMetallib(device, vsAir->metallibBytes, "rcp/sqrt VS");
+  id<MTLLibrary> fsLib = loadMetallib(device, fsAir->metallibBytes, "rcp/sqrt FS");
+  MTLRenderPipelineDescriptor* psoDesc = [MTLRenderPipelineDescriptor new];
+  psoDesc.vertexFunction = [vsLib newFunctionWithName:@"vertexMain"];
+  psoDesc.fragmentFunction = [fsLib newFunctionWithName:@"fragmentMain"];
+  psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+  vd.attributes[0].format = MTLVertexFormatFloat4;
+  vd.attributes[0].offset = 0u;
+  vd.attributes[0].bufferIndex = 1u;
+  vd.attributes[1].format = MTLVertexFormatFloat4;
+  vd.attributes[1].offset = 16u;
+  vd.attributes[1].bufferIndex = 1u;
+  vd.layouts[1].stride = 32u;
+  vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  psoDesc.vertexDescriptor = vd;
+  NSError* pErr = nil;
+  id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:psoDesc
+                                                                          error:&pErr];
+  check(pso != nil, "rcp/sqrt PSO failed: " +
+                        std::string(pErr ? [[pErr localizedDescription] UTF8String] : ""));
+
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                         width:4
+                                                        height:4
+                                                     mipmapped:NO];
+  rtDesc.usage = MTLTextureUsageRenderTarget;
+  rtDesc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> rt = [device newTextureWithDescriptor:rtDesc];
+
+  struct Vtx {
+    float pos[4];
+    float attr[4];
+  };
+  // attr = (3.0, 0.4, 0.0, 0.0) -> length = sqrt(9.16), max(3, 1.3)=3 -> 1/3, sat(0.4)+0.1=0.5 -> 2.0, rcp(0.0) = FLT_MAX.
+  const Vtx verts[3] = {
+      {{-1.0f, -1.0f, 0.0f, 1.0f}, {3.0f, 0.4f, 0.0f, 0.0f}},
+      {{3.0f, -1.0f, 0.0f, 1.0f}, {3.0f, 0.4f, 0.0f, 0.0f}},
+      {{-1.0f, 3.0f, 0.0f, 1.0f}, {3.0f, 0.4f, 0.0f, 0.0f}},
+  };
+  id<MTLBuffer> vbuf = [device newBufferWithBytes:verts
+                                           length:sizeof(verts)
+                                          options:MTLResourceStorageModeShared];
+  id<MTLCommandQueue> q = [device newCommandQueue];
+  id<MTLCommandBuffer> cb = [q commandBuffer];
+  MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+  rpd.colorAttachments[0].texture = rt;
+  rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+  rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+  [enc setRenderPipelineState:pso];
+  [enc setVertexBuffer:vbuf offset:0 atIndex:1];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  check(cb.status == MTLCommandBufferStatusCompleted, "rcp/sqrt draw CB failed");
+
+  std::array<float, 4> px{};
+  [rt getBytes:px.data()
+      bytesPerRow:4 * sizeof(float) * 4
+       fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+      mipmapLevel:0];
+  check(std::fabs(px[0] - std::sqrt(9.16f)) <= 1e-4f, "rcp(rsq(dp3)) -> sqrt mismatch");
+  check(std::fabs(px[1] - (1.0f / 3.0f)) <= 1e-5f, "fast rcp(max(3, 1.3)) mismatch");
+  check(std::fabs(px[2] - 2.0f) <= 1e-5f, "fast rcp(sat(0.4) + 0.1) mismatch");
+  check(std::isfinite(px[3]) && px[3] > 1.0e37f,
+        "unknown rcp(0.0f) must preserve strict +FLT_MAX guard");
+}
+
 void testFailClosedOnUnsupported() {
   IrModule invalid;
   const auto res = emitSsaIrToMetallib(invalid);
@@ -548,6 +723,7 @@ int main() {
       testMinimalPassthroughAndSolid(device);
       testAluConstBranchDiscard(device);
       testDemandedLaneNarrowingGpuParity(device);
+      testRcpSqrtFastPathGpuParity(device);
       std::cout << "dxmt9-shader-air-smoke-spec: PASS\n";
       return 0;
     } catch (const std::exception& e) {

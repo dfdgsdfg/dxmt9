@@ -198,6 +198,164 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveSha
   return demanded;
 }
 
+std::optional<float> provenLowerBoundForLane(const IrModule& mod, ValueId v, u8 lane,
+                                             int depth) noexcept {
+  if (depth > 12 || !v.valid() || v.id >= mod.instructions.size()) {
+    return std::nullopt;
+  }
+  const auto& inst = mod.instructions[v.id];
+  if (inst.dead || !inst.type.isFloat() || lane >= inst.type.lanes) {
+    return std::nullopt;
+  }
+  return std::visit(
+      Overloaded{
+          [&](const ConstFloat& c) -> std::optional<float> {
+            return std::isfinite(c.value) ? std::optional<float>{c.value} : std::nullopt;
+          },
+          [&](const ConstFloat4& c) -> std::optional<float> {
+            const float val = c.value[lane];
+            return std::isfinite(val) ? std::optional<float>{val} : std::nullopt;
+          },
+          [&](const Swizzle& swz) -> std::optional<float> {
+            if (lane >= swz.outLanes) return std::nullopt;
+            return provenLowerBoundForLane(mod, swz.src, swz.lanes[lane], depth + 1);
+          },
+          [&](const ExtractLane& ex) -> std::optional<float> {
+            return provenLowerBoundForLane(mod, ex.src, ex.lane, depth + 1);
+          },
+          [&](const ConstructVec& cv) -> std::optional<float> {
+            if (lane >= cv.count) return std::nullopt;
+            return provenLowerBoundForLane(mod, cv.elems[lane], 0u, depth + 1);
+          },
+          [&](const WriteMaskMerge& wm) -> std::optional<float> {
+            const ValueId src = ((wm.mask & (1u << lane)) != 0u) ? wm.value : wm.base;
+            return provenLowerBoundForLane(mod, src, lane, depth + 1);
+          },
+          [&](const UnaryOp& u) -> std::optional<float> {
+            switch (u.op) {
+              case UnaryKind::Abs:
+              case UnaryKind::Saturate:
+              case UnaryKind::Sqrt:
+              case UnaryKind::Rsq:
+              case UnaryKind::Exp2:
+              case UnaryKind::Exp:
+              case UnaryKind::Frc:
+                return 0.0f;
+              case UnaryKind::Rcp: {
+                const auto srcLb = provenLowerBoundForLane(mod, u.src, lane, depth + 1);
+                if (srcLb && *srcLb >= 1.0e-6f) {
+                  return 0.0f;
+                }
+                return std::nullopt;
+              }
+              default:
+                return std::nullopt;
+            }
+          },
+          [&](const BinaryOp& bin) -> std::optional<float> {
+            switch (bin.op) {
+              case BinaryKind::Dp2:
+              case BinaryKind::Dp3:
+              case BinaryKind::Dp4:
+                return (bin.lhs == bin.rhs) ? std::optional<float>{0.0f} : std::nullopt;
+              case BinaryKind::Mul: {
+                if (bin.lhs == bin.rhs) return 0.0f;
+                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
+                const auto lbB = provenLowerBoundForLane(mod, bin.rhs, lane, depth + 1);
+                if (lbA && lbB && *lbA >= 0.0f && *lbB >= 0.0f) {
+                  const float prod = (*lbA) * (*lbB);
+                  if (std::isfinite(prod)) return prod;
+                }
+                return std::nullopt;
+              }
+              case BinaryKind::Max: {
+                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
+                const auto lbB = provenLowerBoundForLane(mod, bin.rhs, lane, depth + 1);
+                if (lbA && lbB) return std::max(*lbA, *lbB);
+                if (lbA) return *lbA;
+                if (lbB) return *lbB;
+                return std::nullopt;
+              }
+              case BinaryKind::Min: {
+                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
+                const auto lbB = provenLowerBoundForLane(mod, bin.rhs, lane, depth + 1);
+                if (lbA && lbB) return std::min(*lbA, *lbB);
+                return std::nullopt;
+              }
+              case BinaryKind::Add: {
+                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
+                const auto lbB = provenLowerBoundForLane(mod, bin.rhs, lane, depth + 1);
+                if (lbA && lbB) {
+                  const float sum = (*lbA) + (*lbB);
+                  if (std::isfinite(sum)) return sum;
+                }
+                return std::nullopt;
+              }
+              case BinaryKind::Sub: {
+                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
+                const auto rv = asConstFloatVec(mod, bin.rhs);
+                if (lbA && rv && std::isfinite((*rv)[lane])) {
+                  const float diff = (*lbA) - (*rv)[lane];
+                  if (std::isfinite(diff)) return diff;
+                }
+                return std::nullopt;
+              }
+              default:
+                return std::nullopt;
+            }
+          },
+          [&](const TernaryOp& t) -> std::optional<float> {
+            switch (t.op) {
+              case TernaryKind::Mad: {
+                const auto lbC = provenLowerBoundForLane(mod, t.c, lane, depth + 1);
+                if (!lbC) return std::nullopt;
+                if (t.a == t.b) return *lbC;
+                const auto lbA = provenLowerBoundForLane(mod, t.a, lane, depth + 1);
+                const auto lbB = provenLowerBoundForLane(mod, t.b, lane, depth + 1);
+                if (lbA && lbB && *lbA >= 0.0f && *lbB >= 0.0f) {
+                  const float res = (*lbA) * (*lbB) + (*lbC);
+                  if (std::isfinite(res)) return res;
+                }
+                return std::nullopt;
+              }
+              case TernaryKind::Select:
+              case TernaryKind::Cmp:
+              case TernaryKind::Cnd: {
+                const auto lbB = provenLowerBoundForLane(mod, t.b, lane, depth + 1);
+                const auto lbC = provenLowerBoundForLane(mod, t.c, lane, depth + 1);
+                if (lbB && lbC) return std::min(*lbB, *lbC);
+                return std::nullopt;
+              }
+              default:
+                return std::nullopt;
+            }
+          },
+          [](const auto&) -> std::optional<float> { return std::nullopt; },
+      },
+      inst.payload);
+}
+
+bool isProvenLowerBoundAtLeast(const IrModule& mod, ValueId v, u8 laneMask,
+                               float minBound) noexcept {
+  if (laneMask == 0u || !v.valid() || v.id >= mod.instructions.size()) {
+    return false;
+  }
+  const auto& inst = mod.instructions[v.id];
+  if (inst.dead || !inst.type.isFloat() || inst.type.lanes == 0u) {
+    return false;
+  }
+  bool checkedAny = false;
+  for (u8 c = 0u; c < inst.type.lanes && c < 4u; ++c) {
+    if ((laneMask & (1u << c)) == 0u) continue;
+    checkedAny = true;
+    const auto lb = provenLowerBoundForLane(mod, v, c, 0);
+    if (!lb || *lb < minBound) {
+      return false;
+    }
+  }
+  return checkedAny;
+}
+
 // --- SSA Optimizer ----------------------------------------------------------
 
 IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
@@ -725,6 +883,15 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
               }
             }
           } else if (const auto* un = std::get_if<UnaryOp>(&inst.payload)) {
+            const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
+            if (un->op == UnaryKind::Abs && inst.type.isFloat() &&
+                mod.instructions[un->src.id].type == inst.type &&
+                isProvenLowerBoundAtLeast(mod, un->src, fullMask, 0.0f)) {
+              // abs(x) -> x when x is statically proven >= 0 (e.g. dot(v, v), saturate, sqr).
+              replacement[instIdx] = un->src;
+              ++stats.simplifiedAlgebra;
+              continue;
+            }
             if (const auto* inner = std::get_if<UnaryOp>(&mod.instructions[un->src.id].payload)) {
               if (un->op == UnaryKind::Neg && inner->op == UnaryKind::Neg) {
                 replacement[instIdx] = inner->src;
@@ -741,6 +908,14 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                   mod.instructions[inner->src.id].type == inst.type) {
                 // abs(-x) -> abs(x) (bit-exact IEEE-754 identity, exposes CSE with abs(x)).
                 inst.payload = UnaryOp{UnaryKind::Abs, inner->src};
+                ++stats.simplifiedAlgebra;
+              } else if (un->op == UnaryKind::Rcp && inner->op == UnaryKind::Rsq &&
+                         inst.type.isFloat() && mod.instructions[inner->src.id].type == inst.type &&
+                         isProvenLowerBoundAtLeast(mod, inner->src, fullMask, 0.0f)) {
+                // D3D9 SM2/3 length(v) idiom: rcp(rsq(x)) -> sqrt(x) for proven x >= 0.
+                // Handles x == 0 identically (rcp(rsq(0)) = rcp(+inf) = 0 = sqrt(0))
+                // and replaces the 7-op IEEE RCP guard + serial dependency with 1 fast_sqrt.
+                inst.payload = UnaryOp{UnaryKind::Sqrt, inner->src};
                 ++stats.simplifiedAlgebra;
               }
             } else if (un->op == UnaryKind::Neg && inst.type.isFloat()) {

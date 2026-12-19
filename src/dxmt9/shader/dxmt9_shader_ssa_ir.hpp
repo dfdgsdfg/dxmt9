@@ -682,6 +682,18 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
 // so hardware shadow-compare reference depths are never eliminated.
 std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveShadowCompareZ = true);
 
+// Conservative per-lane finite lower bound over the SSA DAG (`depth <= 12`).
+// Returns a finite `L` only when every non-NaN evaluation of `lane` of `v` is
+// statically guaranteed `>= L`. Fails closed (`std::nullopt`) on unknown inputs,
+// loads, samples, Phis, or non-finite bounds.
+std::optional<float> provenLowerBoundForLane(const IrModule& mod, ValueId v, u8 lane,
+                                             int depth = 0) noexcept;
+
+// True iff every demanded lane in `laneMask` (bit k for lane k) has a proven
+// finite lower bound `>= minBound`.
+bool isProvenLowerBoundAtLeast(const IrModule& mod, ValueId v, u8 laneMask,
+                               float minBound) noexcept;
+
 // Emits deterministic standalone MSL source from a verified `IrModule`.
 std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts = {});
 

@@ -29,6 +29,7 @@ struct AirEmitOutput {
   std::uint64_t hash = 0;
   std::uint32_t narrowedInstructionCount = 0;
   std::uint32_t scalarConstLoadCount = 0;
+  std::uint32_t fastRcpCount = 0;
 };
 using AirEmitResult = std::expected<AirEmitOutput, std::string>;
 
