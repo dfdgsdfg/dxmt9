@@ -903,8 +903,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                 case UnaryKind::Abs:
                   expr = "abs(" + s + ")";
                   break;
-                case UnaryKind::Rcp:
-                  if (dstScalar == ScalarType::Float16) {
+                case UnaryKind::Rcp: {
+                  const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
+                  if (isProvenLowerBoundAtLeast(mod, x.src, fullMask, 1.0e-6f)) {
+                    expr = (dstScalar == ScalarType::Float16) ? ("(1.0h / (" + s + "))")
+                                                              : ("(1.0f / (" + s + "))");
+                  } else if (dstScalar == ScalarType::Float16) {
                     expr = "select(clamp(1.0h / (" + s + "), -65504.0h, 65504.0h), 65504.0h, (" +
                            s + ") == 0.0h)";
                   } else {
@@ -913,6 +917,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                            ") == 0.0f)";
                   }
                   break;
+                }
                 case UnaryKind::Rsq:
                   expr = "rsqrt(" + s + ")";
                   break;

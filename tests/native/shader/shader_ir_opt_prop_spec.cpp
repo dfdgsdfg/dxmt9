@@ -967,6 +967,132 @@ void runSignMinMaxAbsNormalizationTests() {
   }
 }
 
+void runRcpSqrtAndLowerBoundTests() {
+  IrModule mod;
+  mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  mod.major = 3u;
+  mod.minor = 0u;
+  InputDecl in0{};
+  in0.id = InputId{0u};
+  in0.registerIndex = 0u;
+  in0.locationIndex = 0u;
+  in0.semantic = InputSemantic::Texcoord;
+  in0.usage = 5u;
+  in0.usageIndex = 0u;
+  in0.type = ValueType::f32Ty(4u);
+  mod.inputs = {in0};
+  OutputDecl out0{};
+  out0.id = OutputId{0u};
+  out0.semantic = OutputSemantic::Color;
+  out0.type = ValueType::f32Ty(4u);
+  mod.outputs.push_back(out0);
+
+  BasicBlock bb;
+  bb.id = BlockId{0u};
+  bb.label = "entry";
+  auto addInst = [&](ValueType ty, InstPayload payload) -> ValueId {
+    const u32 id = static_cast<u32>(mod.instructions.size());
+    IrInstruction ins{};
+    ins.result = ty.isVoid() ? ValueId{} : ValueId{id};
+    ins.type = ty;
+    ins.payload = std::move(payload);
+    mod.instructions.push_back(std::move(ins));
+    bb.instIndices.push_back(id);
+    return ValueId{id};
+  };
+
+  const ValueId v = addInst(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+  const ValueId vx = addInst(ValueType::f32Ty(1u), ExtractLane{v, 0u});
+  // Pattern 1 (CoP combine_1 SSAO length): dp3(v, v) -> abs -> rsq -> rcp => sqrt(dp3(v, v)).
+  const ValueId dp = addInst(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, v, v});
+  const ValueId absDp = addInst(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, dp});
+  const ValueId rsqDp = addInst(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, absDp});
+  const ValueId lenV = addInst(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, rsqDp});
+  // Pattern 2 (CoP depth clamp): rcp(max(v.x, 1.3f)) => proven >= 1.3f.
+  const ValueId c13 = addInst(ValueType::f32Ty(1u), ConstFloat{1.3f});
+  const ValueId clampedDepth = addInst(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, vx, c13});
+  const ValueId invDepth = addInst(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, clampedDepth});
+  // Pattern 3 (CoP SSAO weight): rcp(saturate(lenV) + 0.1f) => proven >= 0.1f.
+  const ValueId satLen = addInst(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, lenV});
+  const ValueId c01 = addInst(ValueType::f32Ty(1u), ConstFloat{0.1f});
+  const ValueId satPlus01 = addInst(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, satLen, c01});
+  const ValueId invSat = addInst(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, satPlus01});
+  // Pattern 4 (CoP SSAO weight accumulator): fma(satLen, invDepth, 0.1f) => proven >= 0.1f.
+  const ValueId acc =
+      addInst(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Mad, satLen, invDepth, c01});
+  // Pattern 5 (fail-closed unknown input & zero-bound): MUST NOT be proven >= 1e-6f.
+  const ValueId cZero = addInst(ValueType::f32Ty(1u), ConstFloat{0.0f});
+  const ValueId maxZero = addInst(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, vx, cZero});
+  const ValueId invUnknown = addInst(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, vx});
+  const ValueId combined = addInst(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, acc, maxZero});
+  const ValueId resVec =
+      addInst(ValueType::f32Ty(4u), ConstructVec{{lenV, invDepth, invSat, invUnknown}, 4u});
+  const ValueId comb4 = addInst(ValueType::f32Ty(4u), Swizzle{combined, {0u, 0u, 0u, 0u}, 4u});
+  const ValueId finalOut = addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, resVec, comb4});
+  (void)addInst(ValueType::voidTy(), StoreOutput{OutputId{0u}, finalOut});
+  bb.terminator = Return{};
+  mod.blocks.push_back(std::move(bb));
+  mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+  const auto vrPre = verifyIr(mod);
+  check(vrPre.has_value(), "pre-opt IR verify failed");
+  (void)optimizeSsaIr(mod);
+  const auto vrPost = verifyIr(mod);
+  check(vrPost.has_value(), "post-opt IR verify failed");
+
+  u32 liveAbs = 0u;
+  u32 liveRsq = 0u;
+  u32 liveSqrt = 0u;
+  u32 liveRcp = 0u;
+  u32 provenSafeRcp = 0u;
+  u32 provenSafeMad = 0u;
+  u32 checkedMaxZero = 0u;
+  for (u32 idx = 0u; idx < mod.instructions.size(); ++idx) {
+    const auto& ins = mod.instructions[idx];
+    if (ins.dead) continue;
+    if (const auto* u = std::get_if<UnaryOp>(&ins.payload)) {
+      if (u->op == UnaryKind::Abs) ++liveAbs;
+      if (u->op == UnaryKind::Rsq) ++liveRsq;
+      if (u->op == UnaryKind::Sqrt) ++liveSqrt;
+      if (u->op == UnaryKind::Rcp) {
+        ++liveRcp;
+        if (isProvenLowerBoundAtLeast(mod, u->src, 0x1u, 1.0e-6f)) {
+          ++provenSafeRcp;
+        }
+      }
+    } else if (const auto* t = std::get_if<TernaryOp>(&ins.payload);
+               t && t->op == TernaryKind::Mad) {
+      if (isProvenLowerBoundAtLeast(mod, ValueId{idx}, 0x1u, 0.099f)) {
+        ++provenSafeMad;
+      }
+    } else if (const auto* bin = std::get_if<BinaryOp>(&ins.payload);
+               bin && bin->op == BinaryKind::Max) {
+      const auto lb = provenLowerBoundForLane(mod, ValueId{idx}, 0u);
+      if (lb && *lb == 0.0f) {
+        ++checkedMaxZero;
+        check(!isProvenLowerBoundAtLeast(mod, ValueId{idx}, 0x1u, 1.0e-6f),
+              "max(x, 0.0f) must NOT prove positive lower bound >= 1e-6");
+      }
+    }
+  }
+  check(liveAbs == 0u, "abs(dp3(v, v)) must be eliminated");
+  check(liveRsq == 0u, "dead rsq after rcp(rsq(dp3)) -> sqrt(dp3) must be eliminated");
+  check(liveSqrt == 1u, "rcp(rsq(abs(dp3(v, v)))) must simplify to exactly 1 Sqrt");
+  check(liveRcp == 3u, "expected 3 live Rcp ops (invDepth, invSat, invUnknown)");
+  check(provenSafeRcp == 2u,
+        "expected exactly 2 proven-safe Rcp ops and 1 fail-closed unknown Rcp");
+  check(provenSafeMad == 1u, "fma(saturate, rcp(>=1.3), 0.1) must prove lower bound >= 0.1");
+  check(checkedMaxZero == 1u, "expected live max(x, 0.0f) for negative fail-closed check");
+
+  dxmt9::drawshader::ShaderSourceContext mslCtx{};
+  mslCtx.vsOutLayout.texcoordMask = 0x1u;
+  lowerRuntimeAbi(mod, nullptr, mslCtx);
+  const auto msl = tryEmitRuntimeMsl(mod).value();
+  checkContains(msl, "sqrt(", "MSL must emit sqrt() for rcp(rsq(abs(dp3)))");
+  checkContains(msl, "(1.0f / (", "MSL must emit fast reciprocal for proven-positive Rcp");
+  checkContains(msl, "3.402823466e+38f", "MSL must keep strict FLT_MAX guard for unknown Rcp");
+}
+
 }  // namespace
 
 int main() {
@@ -977,6 +1103,7 @@ int main() {
     runWave2MovaAndVsOutDceTests();
     runPhase3ScalarIrAndDceTests();
     runSignMinMaxAbsNormalizationTests();
+    runRcpSqrtAndLowerBoundTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

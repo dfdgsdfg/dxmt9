@@ -1459,10 +1459,20 @@ void AirEmitState::emitBody() {
                         emitCall(bbIdx, intrinsicFnIndices["air.fabs" + suffix], true, {s});
                     break;
                   case UnaryKind::Rcp: {
+                    // When all demanded denominator lanes are statically proven
+                    // >= 1e-6f (e.g. `max(depth, 1.3f)` or `saturate(x) + 0.1f`),
+                    // 1.0f / s cannot divide by zero or overflow FLT_MAX; emit a
+                    // single fast-math reciprocal instead of the 7-op IEEE guard.
+                    const u32 one = b.constValueId(oneF32ForLanes(effLanes));
+                    if (opts.fastMath && ir::isProvenLowerBoundAtLeast(mod, u.src, eff, 1.0e-6f)) {
+                      irValToLlvmVal[instIdx] =
+                          emitBinop(bbIdx, kBinopFDiv, one, s, /*fpFastMath=*/true);
+                      ++output.fastRcpCount;
+                      break;
+                    }
                     // D3D9 SM2/3 RCP(±0.0) = +FLT_MAX and overflow clamps to ±FLT_MAX
                     // (strict IEEE fdiv without ninf/nnan) so downstream `frc(±inf) -> NaN`
                     // never breaks dynamic loop bounds (e.g. X-Ray accum_volumetric_sun sky).
-                    const u32 one = b.constValueId(oneF32ForLanes(effLanes));
                     const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
                     const u32 fltMax = b.constValueId(fltMaxF32ForLanes(effLanes));
                     const u32 negFltMax = b.constValueId(negFltMaxF32ForLanes(effLanes));
