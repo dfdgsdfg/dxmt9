@@ -128,19 +128,41 @@ def cmd_matrix(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tri_oracle(args: argparse.Namespace) -> int:
+    fwd = ["--build-dir", args.build_dir]
+    if args.live_tlc:
+        fwd.append("--live-tlc")
+    else:
+        fwd.append("--offline-traces")
+    if args.run_cpp:
+        fwd.append("--run-cpp")
+    if args.strict:
+        fwd.append("--strict")
+    if args.json:
+        fwd.append("--json")
+    return _run_py("scripts/check/verify_tla_tri_oracle.py", fwd)
+
+
 def cmd_gate(args: argparse.Namespace) -> int:
-    tla_args = ["--tla", *(["--strict"] if args.strict else [])]
+    effective_strict = bool(args.strict or args.profile == "strict")
+    tla_args = ["--tla", *(["--strict"] if effective_strict else [])]
     if args.profile != "release" and not args.full_tla:
         tla_args.append("--inventory-only")
+    tri_args = ["--offline-traces", "--build-dir", args.build_dir]
+    if args.profile in {"merge", "release", "strict"}:
+        tri_args.append("--run-cpp")
+    if effective_strict:
+        tri_args.append("--strict")
     steps: list[tuple[str, callable]] = [
         ("audit-bindings", lambda: cmd_audit_bindings(args)),
-        ("generate-check", lambda: _run_py("formal/generator/generate.py", ["--check", "--all", *(["--strict"] if args.strict else [])])),
-        ("prove-lean", lambda: _run_py("formal/prove.py", ["--lean", "all", *(["--strict"] if args.strict else [])])),
+        ("generate-check", lambda: _run_py("formal/generator/generate.py", ["--check", "--all", *(["--strict"] if effective_strict else [])])),
+        ("prove-lean", lambda: _run_py("formal/prove.py", ["--lean", "all", *(["--strict"] if effective_strict else [])])),
         ("prove-tla" if "--inventory-only" not in tla_args else "prove-tla-inventory", lambda: _run_py("formal/prove.py", tla_args)),
+        ("tri-oracle", lambda: _run_py("scripts/check/verify_tla_tri_oracle.py", tri_args)),
     ]
-    if args.profile in {"merge", "release"}:
+    if args.profile in {"merge", "release", "strict"}:
         steps.append(("bind", lambda: cmd_bind(args)))
-    if args.profile == "release":
+    if args.profile in {"release", "strict"}:
         steps.append(("test-gpu", lambda: _run_cmd(["meson", "test", "-C", args.build_dir, "--suite", "gpu", "--print-errorlogs"])))
 
     results: list[dict] = []
@@ -148,7 +170,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
     exit_code = 0
     for name, fn in steps:
         rc = fn()
-        status = "pass" if rc == 0 else ("skip" if rc == 77 and not args.strict else "fail")
+        status = "pass" if rc == 0 else ("skip" if rc == 77 and not effective_strict else "fail")
         results.append({"step": name, "returncode": rc, "status": status})
         if status == "fail":
             overall = "fail"
@@ -158,7 +180,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
     receipt = {
         "schema": "dxmt9.verification_receipt.v1",
         "profile": args.profile,
-        "strict": bool(args.strict),
+        "strict": effective_strict,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "status": overall,
         "steps": results,
@@ -224,8 +246,16 @@ def main(argv: list[str] | None = None) -> int:
     p_matrix.add_argument("--json", action="store_true")
     p_matrix.set_defaults(func=cmd_matrix)
 
+    p_tri = sub.add_parser("tri-oracle", help="Run Core 12-Model TLA+/Lean/C++ Tri-Oracle replay")
+    p_tri.add_argument("--build-dir", default="build")
+    p_tri.add_argument("--live-tlc", action="store_true")
+    p_tri.add_argument("--run-cpp", action="store_true")
+    p_tri.add_argument("--strict", action="store_true")
+    p_tri.add_argument("--json", action="store_true")
+    p_tri.set_defaults(func=cmd_tri_oracle)
+
     p_gate = sub.add_parser("gate", help="Run ordered verification gate and emit receipt JSON")
-    p_gate.add_argument("--profile", choices=["pr", "merge", "release"], default="pr")
+    p_gate.add_argument("--profile", choices=["pr", "merge", "release", "strict"], default="pr")
     p_gate.add_argument("--build-dir", default="build")
     p_gate.add_argument("--strict", action="store_true")
     p_gate.add_argument("--full-tla", action="store_true", help="Run full TLC model checking instead of inventory-only on pr/merge")

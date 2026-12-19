@@ -94,6 +94,14 @@ class VerifyOrchestratorTests(unittest.TestCase):
         self.assertIn("`shader`", md)
         self.assertIn("`rings`", md)
 
+    def test_tri_oracle_offline_replay_passes(self) -> None:
+        from scripts.check.verify_tla_tri_oracle import CORE_CASES, run_tri_oracle
+
+        rc, receipt = run_tri_oracle(ROOT, ROOT / "build", live_tlc=False, run_cpp=False, strict=False)
+        self.assertEqual(rc, 0, receipt["errors"])
+        self.assertEqual(receipt["models_checked"], len(CORE_CASES))
+        self.assertGreaterEqual(receipt["models_checked"], 12)
+
 
 if __name__ == "__main__":
     unittest.main()

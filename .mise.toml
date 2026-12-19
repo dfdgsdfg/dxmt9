@@ -70,6 +70,14 @@ run = "scripts/run_python.sh scripts/verify/cli.py matrix"
 description = "Run ordered PR/merge/release verification gate and emit receipt JSON"
 run = "scripts/run_python.sh scripts/verify/cli.py gate --profile pr"
 
+[tasks."verify:tri-oracle"]
+description = "Run Core 12-Model TLA+/Lean/C++ Tri-Oracle replay"
+run = "scripts/run_python.sh scripts/verify/cli.py tri-oracle --run-cpp --strict"
+
+[tasks."verify:strict"]
+description = "Run strict closed-loop verification gate (bindings, codegen, Lean, TLA+, Tri-Oracle, bind, GPU oracles)"
+run = "scripts/run_python.sh scripts/verify/cli.py gate --profile strict --strict"
+
 [tasks."bench:build"]
 description = "Build uninstrumented release/-O3/-DNDEBUG native CPU and GPU microbenchmarks"
 run = "meson compile -C build dxmt9-bench dxmt9-bench-gpu"
