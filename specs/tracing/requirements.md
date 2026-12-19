@@ -602,11 +602,13 @@ controls (`scripts/check/verify_tla.sh`), verifying no append-after-seal, no
 premature retirement/reuse before reader/GPU quiescence, and weak-fair drain
 progress (`R-VERIF-1.5`, `R-VERIF-6.8`–`6.9`).
 
-### 19.1 Formal-First Target: Observer Non-Interference, Causality Monotonicity & Retention Conservation (`F-TRACE-1`, planned)
+### 19.1 Observer Non-Interference, Causality Monotonicity & Retention Conservation (`F-TRACE-1`, implemented — F12a)
 
 Traceability: `R-HARN-TRACE-2.1`–`2.3`, `R-HARN-TRACE-3.1`–`3.4`,
 `R-HARN-TRACE-4.1`–`4.3`, `R-HARN-TRACE-18.1`–`18.7`,
-`src/dxmt9/tracing/`, `scripts/tracing/retain_trace_artifacts.py` (backlog `F12a`).
+`formal/lean/Dxmt9Semantics/TracingHresultSemantics.lean` (8 core-only theorems),
+`src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp`,
+`src/dxmt9/tracing/`, `scripts/tracing/retain_trace_artifacts.py`.
 
 - **F-TRACE-1.1 (Observer Non-Interference on Rendering & Queue Semantics)**:
   A Lean 4 non-interference proof MUST formalize the tracing observer projection

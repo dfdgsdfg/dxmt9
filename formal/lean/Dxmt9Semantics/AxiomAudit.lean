@@ -390,3 +390,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.CrossPathRefinement.mid_chunk_split_preserves_serial_draw_order
 #print axioms Dxmt9Semantics.CrossPathRefinement.mid_chunk_split_policy_bounds
 #print axioms Dxmt9Semantics.CrossPathRefinement.buggy_early_sub_cb_completion_refuted
+
+-- F-TRACE-1 & F-CORE-4.2: Tracing Non-Interference, Clock/Causality, Retention & Fail-Closed HRESULT
+#print axioms Dxmt9Semantics.TracingHresult.tracing_observer_non_interference
+#print axioms Dxmt9Semantics.TracingHresult.rational_clock_calibration_monotone
+#print axioms Dxmt9Semantics.TracingHresult.causal_bracket_accepts_monotone_and_rejects_inversion
+#print axioms Dxmt9Semantics.TracingHresult.retention_eviction_conserves_referenced_and_digest
+#print axioms Dxmt9Semantics.TracingHresult.buggy_eviction_ignoring_refcount_refuted
+#print axioms Dxmt9Semantics.TracingHresult.hresult_codec_roundtrip_and_fail_closed
+#print axioms Dxmt9Semantics.TracingHresult.fail_closed_api_preserves_state_and_out_ptr
+#print axioms Dxmt9Semantics.TracingHresult.buggy_unknown_status_defaulting_to_ok_refuted

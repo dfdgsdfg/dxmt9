@@ -44,6 +44,7 @@ open Dxmt9Semantics.PsoCacheNonInterference
 open Dxmt9Semantics.ComOwnershipVram
 open Dxmt9Semantics.FlatOpcodeCodec
 open Dxmt9Semantics.CrossPathRefinement
+open Dxmt9Semantics.TracingHresult
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1160,6 +1161,21 @@ private def handleLine (line : String) : String :=
           let rep := repeatIndexedAllowedForPolicy pol
           s!"{bool01 cs0} {bool01 cib} {bool01 spl} {bool01 rep}"
         | _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "TRACE_HR" =>
+      -- TRACE_HR <tsA> <tsB> <unc> <refCnt> <liveOwn01> <rawHr>
+      --   -> <causal01> <evict01> <statusId> <roundHr> <succ01>
+      if toks.size == 7 then
+        match toks[1]!.toInt?, toks[2]!.toInt?, toks[3]!.toInt?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat? with
+        | some ta, some tb, some un, some rc, some lo, some rhr =>
+          let ca := checkCausalBracket ta tb un
+          let ev := canEvictArtifact ⟨0, rc, lo != 0, false⟩
+          let st := decodeBridgeHresult rhr
+          let hr := statusToHresult st
+          let ok := hresultSucceeded hr
+          s!"{bool01 ca} {bool01 ev} {st.toNat} {hr} {bool01 ok}"
+        | _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

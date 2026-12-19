@@ -18,7 +18,6 @@ Active implementation and qualification gaps for [requirements](requirements.md)
 | Fan-out causality & exclusive GPU cost | partial | Typed submit-to-CB edges pass on native and x64 Wine captures; broad many-source/shared-CB fan-out remains unqualified and completion membership does not establish exclusive physical GPU cost. | `R-HARN-TRACE-2.2`, `3.3` |
 | GPU draw-boundary level & timeout injection | partial | `MTL4CommitFeedback` CB and `MTL4CounterHeap` stage tracing are active on Apple M1; `DrawBoundary` remains unsupported and live timeout-injection fault testing remains pending. | `R-HARN-TRACE-10.2`, `10.4` |
 | Cross-run DuckDB/Parquet analytics | optional | Directory layout (`experiments/analysis/README.md`) and Brew CLI exist; no integrated exporter or scale/parity benchmark exists (not a gap in per-run SQLite). | `spec.md` |
-| Formal F12a: Observer Non-Interference, Causality & Retention | planned | Prove tracing observer non-interference, rational clock/causality monotonicity, and referenced-evidence retention conservation in Lean 4. | `F-TRACE-1.1`–`1.3` |
 
 ## Artifact retention
 

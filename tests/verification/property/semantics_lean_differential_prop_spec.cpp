@@ -2166,6 +2166,37 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
+  // F-TRACE-1 & F-CORE-4.2: TRACE_HR (16 tuples covering all 12 known HRESULTs + unknown wire
+  // codes + causal bracket + retention eviction)
+  struct TraceHrCase {
+    std::int64_t tsA, tsB, unc;
+    unsigned rc, lo;
+    std::uint32_t rawHr;
+  };
+  const std::vector<TraceHrCase> traceHrCases{
+      {100, 105, 10, 0u, 0u, static_cast<std::uint32_t>(core::D3D_OK)},
+      {100, 100, 0, 1u, 0u, static_cast<std::uint32_t>(core::S_FALSE)},
+      {110, 105, 5, 0u, 1u, static_cast<std::uint32_t>(core::S_PRESENT_OCCLUDED)},
+      {111, 105, 5, 1u, 1u, static_cast<std::uint32_t>(core::D3DERR_INVALIDCALL)},
+      {50, 40, 10, 0u, 0u, static_cast<std::uint32_t>(core::D3DERR_NOTAVAILABLE)},
+      {51, 40, 10, 2u, 0u, static_cast<std::uint32_t>(core::D3DERR_DEVICELOST)},
+      {0, 0, 0, 0u, 0u, static_cast<std::uint32_t>(core::D3DERR_DEVICENOTRESET)},
+      {10, 5, 0, 0u, 1u, static_cast<std::uint32_t>(core::D3DERR_NOTFOUND)},
+      {100, 200, 1000, 0u, 0u, 0x8876017Cu},
+      {200, 100, 50, 3u, 0u, static_cast<std::uint32_t>(core::E_OUTOFMEMORY)},
+      {1000, 1000, 1000, 0u, 0u, static_cast<std::uint32_t>(core::E_NOTIMPL)},
+      {1001, 1000, 0, 0u, 1u, 0x80004005u},
+      {500, 500, 10, 0u, 0u, 0x0000DEADu},
+      {500, 400, 10, 1u, 0u, 0x00000002u},
+      {0, 10, 0, 0u, 0u, 0xFFFFFFFFu},
+      {20, 10, 10, 0u, 0u, 0x12345678u},
+  };
+  for (const auto& c : traceHrCases) {
+    cmds.push_back("TRACE_HR " + std::to_string(c.tsA) + " " + std::to_string(c.tsB) + " " +
+                   std::to_string(c.unc) + " " + std::to_string(c.rc) + " " + std::to_string(c.lo) +
+                   " " + std::to_string(c.rawHr));
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2534,6 +2565,20 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
             ? 1u
             : 0u,
         eRep);
+  }
+  for (const auto& c : traceHrCases) {
+    unsigned eCa = 99u, eEv = 99u, eSt = 99u, eOk = 99u;
+    std::uint32_t eHr = 0u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %" SCNu32 " %u", &eCa, &eEv, &eSt,
+                         &eHr, &eOk),
+             5);
+    CHECK_EQ(dxmt9::d3d9::generated::checkCausalBracket(c.tsA, c.tsB, c.unc) ? 1u : 0u, eCa);
+    CHECK_EQ(dxmt9::d3d9::generated::canEvictTraceArtifact(c.rc, c.lo != 0u) ? 1u : 0u, eEv);
+    const auto st = dxmt9::d3d9::generated::decodeBridgeHresultFailClosed(c.rawHr);
+    CHECK_EQ(static_cast<unsigned>(st), eSt);
+    const std::uint32_t roundHr = dxmt9::d3d9::generated::wireStatusToHresult(st);
+    CHECK_EQ(roundHr, eHr);
+    CHECK_EQ(dxmt9::d3d9::generated::wireHresultSucceeded(roundHr) ? 1u : 0u, eOk);
   }
 
   CHECK_EQ(idx, responses.size());

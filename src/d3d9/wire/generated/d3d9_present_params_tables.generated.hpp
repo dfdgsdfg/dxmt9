@@ -223,4 +223,97 @@ enum class WsiAdapterKind : std::uint8_t {
   return poolOrd == 0u ? 1u : 0u;
 }
 
+// ============================================================================
+// F-TRACE-1.2..1.3 & F-CORE-4.2: Causality, Retention & Fail-Closed HRESULT
+// ============================================================================
+
+[[nodiscard]] inline constexpr bool checkCausalBracket(
+    std::int64_t tsA, std::int64_t tsB, std::int64_t bracketUncertainty) noexcept {
+  return tsA <= tsB + bracketUncertainty;
+}
+
+[[nodiscard]] inline constexpr bool canEvictTraceArtifact(
+    std::uint32_t refCount, bool liveOwner) noexcept {
+  return refCount == 0u && !liveOwner;
+}
+
+enum class Dxmt9WireStatus : std::uint8_t {
+  Ok = 0u,
+  FalsePending = 1u,
+  PresentOccluded = 2u,
+  InvalidCall = 3u,
+  NotAvailable = 4u,
+  DeviceLost = 5u,
+  DeviceNotReset = 6u,
+  NotFound = 7u,
+  OutOfVideoMemory = 8u,
+  OutOfMemory = 9u,
+  NotImpl = 10u,
+  GenericFail = 11u,
+};
+
+[[nodiscard]] inline constexpr std::uint32_t wireStatusToHresult(Dxmt9WireStatus s) noexcept {
+  switch (s) {
+    case Dxmt9WireStatus::Ok:
+      return 0x00000000u;
+    case Dxmt9WireStatus::FalsePending:
+      return 0x00000001u;
+    case Dxmt9WireStatus::PresentOccluded:
+      return 0x08760878u;
+    case Dxmt9WireStatus::InvalidCall:
+      return 0x8876086Cu;
+    case Dxmt9WireStatus::NotAvailable:
+      return 0x8876086Au;
+    case Dxmt9WireStatus::DeviceLost:
+      return 0x88760868u;
+    case Dxmt9WireStatus::DeviceNotReset:
+      return 0x88760869u;
+    case Dxmt9WireStatus::NotFound:
+      return 0x88760866u;
+    case Dxmt9WireStatus::OutOfVideoMemory:
+      return 0x8876017Cu;
+    case Dxmt9WireStatus::OutOfMemory:
+      return 0x8007000Eu;
+    case Dxmt9WireStatus::NotImpl:
+      return 0x80004001u;
+    case Dxmt9WireStatus::GenericFail:
+      return 0x80004005u;
+  }
+  return 0x80004005u;
+}
+
+[[nodiscard]] inline constexpr bool wireHresultSucceeded(std::uint32_t hr) noexcept {
+  return (hr & 0x80000000u) == 0u;
+}
+
+[[nodiscard]] inline constexpr Dxmt9WireStatus decodeBridgeHresultFailClosed(
+    std::uint32_t rawHr) noexcept {
+  switch (rawHr) {
+    case 0x00000000u:
+      return Dxmt9WireStatus::Ok;
+    case 0x00000001u:
+      return Dxmt9WireStatus::FalsePending;
+    case 0x08760878u:
+      return Dxmt9WireStatus::PresentOccluded;
+    case 0x8876086Cu:
+      return Dxmt9WireStatus::InvalidCall;
+    case 0x8876086Au:
+      return Dxmt9WireStatus::NotAvailable;
+    case 0x88760868u:
+      return Dxmt9WireStatus::DeviceLost;
+    case 0x88760869u:
+      return Dxmt9WireStatus::DeviceNotReset;
+    case 0x88760866u:
+      return Dxmt9WireStatus::NotFound;
+    case 0x8876017Cu:
+      return Dxmt9WireStatus::OutOfVideoMemory;
+    case 0x8007000Eu:
+      return Dxmt9WireStatus::OutOfMemory;
+    case 0x80004001u:
+      return Dxmt9WireStatus::NotImpl;
+    default:
+      return Dxmt9WireStatus::GenericFail;
+  }
+}
+
 }  // namespace dxmt9::d3d9::generated
