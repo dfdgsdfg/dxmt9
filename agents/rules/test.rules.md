@@ -15,7 +15,12 @@ alwaysApply: false
 Start with the [risk matrix](../../specs/tests/spec.md#evidence-selection).
 The owning domain defines the observable contract. The
 [layout rules](codebase_conventions.rules.md#test-layout-boundaries-and-naming)
-cover filenames, includes and Meson registration.
+cover filenames, includes and Meson registration. See
+[first-class formal verification](formal_verification.rules.md) for the
+`R-VERIF-41` target split between domain-scoped `tests/native/<domain>/`
+(unit, domain PBT, domain GPU oracles) and cross-cutting `tests/verification/`
+(`differential/`, `fuzz/`, `hunt/` input generators — currently staged across
+`tests/native/metal/`, `tests/ephyra/`, and `scripts/run_suites/hunt_*`).
 
 ## Choose the observation
 

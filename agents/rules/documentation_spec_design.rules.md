@@ -33,7 +33,7 @@ Recommended `spec.md` outline (keep `Overview` and `Verification` stable; combin
 | `Constraints & Solution Strategy` | Key design choices responding to `R-*` and DOD constraints |
 | `Building Blocks` | Module responsibilities, C4 component diagram when clarifying ownership, `path + symbol` links |
 | `Runtime Behavior` | Dynamic Mermaid diagrams (`sequenceDiagram`, `stateDiagram-v2`, `flowchart TD`) for ordering, concurrency, reset/lost-device, and failure policy |
-| `Verification` | Concrete mapping from `R-*` to Meson native specs, TLA+ models, `shader_runner_dxmt9`, or Wine conformance targets |
+| `Verification` | Concrete mapping from `R-*` to domain formal contracts (`R-VERIF-41.1`: `formal/` models, `src/*/generated/` anchors, explicit exclusions), Meson native specs, `tests/verification/`, `shader_runner_dxmt9`, or Wine conformance targets |
 | `Trade-offs / Pros & Cons` | Optional comparison when one design beat plausible alternatives |
 
 - Cite code with **file `path` + symbol name**, never `path:LINE` (see [documentation.rules.md](documentation.rules.md#citing-code-from-specs-and-docs)).
@@ -104,6 +104,7 @@ assertion and exclusions. For generated cases include coverage and replay.
 | Benchmarks (`dxmt9-bench`) | Bridge-op budget, batching, throughput, frame timing |
 
 - Prefer deterministic unit or fake-backend evidence before sleep/timing-sensitive runtime evidence.
+- Each owning domain spec owns its domain formal verification contract (`R-VERIF-41.1`, [formal_verification.rules.md](formal_verification.rules.md)): proof obligations, `formal/` model mapping, `src/*/generated/` table anchors, and explicit exclusions. Do not add new domain formal chapters under `specs/verification/`.
 - Stateful rendering optimizations **MUST** classify their layers against `specs/verification/requirements.md` `R-VERIF-1.5`–`1.8` (semantic, bounded refinement, model/code binding, GPU oracle, wild, perf); put missing layers in `specs/<topic>/gap.md` instead of treating a wild run as proof.
 
 ## Benchmarks

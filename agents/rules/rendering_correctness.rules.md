@@ -23,8 +23,11 @@ discovery/final integration evidence. The normative contract is
 `specs/verification/formal-proofs/requirements.md` (`R-VERIF-11.1`–`17.2`), and
 `specs/verification/semantic-proofs/requirements.md` (`R-VERIF-18.1`–`22.4`).
 Use [test selection and replay](test.rules.md) for generated cases and
-temporal controls. A high-cost input can motivate a change before this
-sequence begins. Promotion still requires the applicable layers below.
+temporal controls, and [first-class formal verification](formal_verification.rules.md)
+for the overall `specs/ -> formal/ -> src/ -> tests/` topology,
+`generator` ↔ `generated` symmetry, and `@formal-binding` convention. A
+high-cost input can motivate a change before this sequence begins. Promotion
+still requires the applicable layers below.
 
 ## When the Formal Layer Is Required
 

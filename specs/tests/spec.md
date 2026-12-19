@@ -928,6 +928,29 @@ Boundary ownership:
 
 All `test()` declarations apply 2-axis `suite: ['<domain>', '<tier>']` tags (`<tier>` in `cpu`, `gpu`, `audits`, `scripts`; shader-corpus keeps `shader-corpus`/`shader-corpus-direct-wire`), and `scripts/check/audit_code_style.py` rejects relative `../` includes, domain-boundary crossings, or unregistered native `*_spec` / Python `test_*.py` files.
 
+### Target verification boundary alignment (`R-VERIF-41.4`)
+
+Under the first-class formal verification topology (`R-VERIF-41`,
+[verification/spec.md](../verification/spec.md#first-class-verification-architecture-r-verif-41)):
+
+- `tests/native/<domain>/` remains domain-centric, mirroring `src/` 1:1 for
+  traditional unit specs, domain property-based tests (`*_prop_spec.cpp`), and
+  domain GPU oracle specs (`*_gpu_spec.mm`).
+- Cross-cutting formal-bound verification and test-input generators consolidate
+  into `tests/verification/`:
+  - `tests/verification/differential/` — Lean oracle ↔ C++ differential specs
+    and TLC counterexample projection/replay (currently staged under
+    `tests/native/metal/*_lean_differential_prop_spec.cpp`),
+  - `tests/verification/fuzz/` — seeded Rust PBT/fuzz generators, C ABI
+    adapters, and minimized promoted `seeds/` (currently staged at
+    `tests/ephyra/`),
+  - `tests/verification/hunt/` — deterministic cost/temporal hunt generators,
+    workload profiles, and provenance manifests (currently staged in
+    `scripts/run_suites/hunt_{ephyra,temporal}.py` and
+    `agents/skills/workload-hunt/assets/`).
+- Production code generation (`formal/generator/` → `src/*/generated/`) MUST
+  remain strictly outside `tests/`; `src/` never depends on `tests/`.
+
 Historical migration mapping (legacy flat `tests/*` and intermediate `tests/native/backend/` dissolved into 1:1 domains above):
 
 | Legacy path | Current location |

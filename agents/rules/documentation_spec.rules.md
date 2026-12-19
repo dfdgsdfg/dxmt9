@@ -35,7 +35,7 @@ Root `specs/` is organized by domain/topic:
 | `specs/winemetal/` | Wine PE / unixlib bridge contracts and cross-process surface compatibility |
 | `specs/deploy/` | Wine runtime and app-local / release packaging |
 | `specs/tests/` | Risk-based test selection, unit and property checks, fuzz coverage and replay, shader corpus and Wine conformance |
-| `specs/verification/` | TLA+ safety and progress, production bindings, optional discovery and cost search, offline AGX audit |
+| `specs/verification/` | Verification **meta-specs only** (`R-VERIF-41.1`): methodology, evidence ladder, `formal/` & manifest schemas, `generator` ↔ `generated` contracts, formal-binding convention, fuzz/hunt/AGX provenance, thin orchestration, CI strictness (domain formal contracts belong in `specs/<domain>/`; executable Lean/TLA+ models move to `formal/`, currently staged under `specs/verification/{lean,tla}`) |
 | `specs/benchmarks/` | Performance workloads, seed graduation, timing eligibility, baselines, regression policy and counter schema |
 | `specs/experiments/` (+ `{harness,runtime}/`) | Wild integration experiments, harness stages, Wine runtime lifecycle |
 | `specs/d3d7/`, `specs/d3d8/` | Compatibility shim layers |

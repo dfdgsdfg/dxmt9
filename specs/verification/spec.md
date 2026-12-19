@@ -16,6 +16,96 @@ capture, the bounded FIFO owns ordering, Encode owns Metal 4/state, and
 GPU/Finish owns sequence completion/reclaim. Presenter and tracing retain their
 independent protocol models.
 
+## First-Class Verification Architecture (`R-VERIF-41`)
+
+Target topology separates normative documentation, executable formal models,
+reflected production code, domain-scoped tests, cross-cutting verification
+generators, and wild experiments into a strict acyclic flow orchestrated by a
+thin `.mise.toml` + `scripts/verify/` facade.
+
+```mermaid
+flowchart TD
+    SPECS["specs/ (pure Markdown: meta + domain contracts)"]
+    FORMAL["formal/ (MANIFEST.toml, lean/, tla/, generator/, prove.py)"]
+    SRC["src/ (generated/ + @formal-binding pure kernels + runtime)"]
+    TESTS_DOM["tests/native/&lt;domain&gt;/ (unit, domain PBT, GPU oracles)"]
+    TESTS_VER["tests/verification/ (differential, fuzz, hunt generators)"]
+    WILD["experiments/ (8-stage wild app harness)"]
+    ORCH[".mise.toml (verify:*) + scripts/verify/ (thin facade)"]
+
+    SPECS --> FORMAL
+    FORMAL -->|"generator/ -> generated/"| SRC
+    FORMAL -->|"Oracles/ + TLC traces"| TESTS_VER
+    SRC --> TESTS_DOM
+    SRC --> TESTS_VER
+    SRC --> WILD
+    ORCH -.->|"delegates"| FORMAL
+    ORCH -.->|"delegates"| TESTS_DOM
+    ORCH -.->|"delegates"| TESTS_VER
+    ORCH -.->|"delegates"| WILD
+```
+
+### Generating-source separation
+
+| Generation class | Canonical source | Generated output | Rationale |
+|---|---|---|---|
+| Formal-to-code reflection (Lean 4 → C++23 `constexpr`) | `formal/generator/` + `formal/lean/Generator/` | `src/d3d9/wire/generated/`, `src/dxmt9/metal_base/generated/`, `src/dxmt9/shader/generated/` | `src/` MUST NOT depend on `tests/`; layer-scoped `generated/` preserves PE/Unix/Metal include boundaries |
+| Transitional C++ → TLA+ tables | `formal/generator/` | `formal/tla/generated/` | Reverse-extracted helpers stay isolated until replaced by formal-first generation |
+| Fuzz/PBT/hunt input generation | `tests/verification/fuzz/`, `tests/verification/hunt/` | Runtime test cases, replay traces, promoted `seeds/` | Pure falsification inputs never enter production binaries |
+| Executable Lean oracle vs. differential driver | Oracle: `formal/lean/Oracles/`; Driver: `tests/verification/differential/` | `dxmt9-*-lean-oracle` binaries consumed by C++ differential specs | Oracles import Lean proofs directly; drivers live with test code |
+| Wine bridge C ABI codegen | `scripts/codegen/` (`include/dxmt9/device_c.h`) | `build*/dxmt9_*bridge*.generated.*` | C ABI contract codegen, distinct from formal proofs |
+
+### Meta-spec vs. domain-owned formal specs
+
+`specs/verification/` owns verification meta-specs only (`R-VERIF-41.1`). All
+new domain formal contracts go in their owning domain directory; legacy
+sections retain stable IDs until migrated:
+
+| Legacy `specs/verification/` scope | Target owning spec domain |
+|---|---|
+| `§2` Command Queue, `§4` Encoder, `§7` Wire/DirectWire, `ring-proofs/` (`R-VERIF-10`), `formal-proofs/` (`R-VERIF-11`–`13`, `15`) | `specs/backend/` (and subtopics `direct-wire-encode/`, `pass-lowering/`, `metal4/`, `memory-lifetime/`) |
+| `§3` Resource Lifetime (`R-VERIF-3.*`) | `specs/backend/memory-lifetime/` & `specs/winemetal/` (`WireObjectRegistry`) |
+| `§5` Queries, `formal-proofs/` (`R-VERIF-14`) | `specs/d3d9/queries/` |
+| `formal-proofs/` (`R-VERIF-16`), `semantic-proofs/` (`R-VERIF-18`–`40`) | `specs/d3d9/` (`shader/`, `formats/`, `caps/`, `recorder/`, `wsi/`) & `specs/backend/` |
+| Tracing TLA+ models (`Tracing*`) | `specs/tracing/` |
+| `§1`, `§6`, `§8`, `§9`, `§10` (`R-VERIF-1`, `6`, `8`, `9`, `41`) | Remains in `specs/verification/` (meta-spec) |
+
+### Thin orchestration surface (no top-level `harness/`)
+
+Each pillar owns its runner (`formal/prove.py` & `formal/generator/`, Meson
+suites & `tests/verification/`, and `experiments/` with
+`specs/experiments/harness/`). `.mise.toml` (`mise run verify:*`) calls the
+thin `scripts/verify/` facade backed by `formal/MANIFEST.toml`:
+
+| Command | Delegates to | Responsibility |
+|---|---|---|
+| `verify:plan` | `scripts/verify/` | Derive minimal proofs, `generated/` checks, tests, and GPU oracles from `git diff` + `@formal-binding` |
+| `verify:prove` | `formal/prove.py` | Lean 4 build/axiom audit + TLC safety/progress/negative controls (`--strict` forbids `exit 77`) |
+| `verify:generate` | `formal/generator/` | Regenerate (`--write`) or drift-check (`--check`) `src/*/generated/` and `formal/tla/generated/` |
+| `verify:bind` | `tests/verification/{differential,fuzz}/` | Run Lean↔C++ differential specs, TLC projection replays, and fuzz/PBT smokes |
+| `verify:hunt` | `tests/verification/hunt/` | Run cost/temporal hunts, workload-shape checks, and seed-graduation audits |
+| `verify:unit` / `gpu` / `conformance` / `wild` | Meson / `tests/` / `experiments/` | Traditional test tiers and supervised wild runs |
+| `verify:gate` | All above in ladder order | Run `pr`/`merge`/`release` gate and emit a normalized Verification Receipt JSON |
+| `verify:matrix` | `scripts/verify/` | Print `R-* <-> formal <-> generated <-> tests <-> wild` coverage and orphan/gap report |
+
+### Current-to-target migration path map
+
+Until Phase 1–4 migrations land (tracked in [gap.md](gap.md)), continue using
+the current staging paths:
+
+| Current staging path | Target path (`R-VERIF-41`) |
+|---|---|
+| `specs/verification/lean/` | `formal/lean/` (`Dxmt9/`, `Oracles/`, `Generator/`) |
+| `specs/verification/tla/` | `formal/tla/<domain>/` and `formal/tla/generated/` |
+| `scripts/check/verify_lean_*.sh`, `scripts/check/verify_tla.sh` | `formal/prove.py` (wrapped during transition) |
+| `scripts/codegen/gen_lean_semantics_tables.sh`, `scripts/codegen/gen_pe_*.py` | `formal/generator/` |
+| `src/d3d9/wire/*.generated.hpp` | `src/d3d9/wire/generated/*.generated.hpp` |
+| `src/dxmt9/{metal_base,shader}/*.generated.hpp` | `src/dxmt9/{metal_base,shader}/generated/*.generated.hpp` |
+| `tests/native/metal/*_lean_differential_prop_spec.cpp` | `tests/verification/differential/` |
+| `tests/ephyra/` | `tests/verification/fuzz/` |
+| `scripts/run_suites/hunt_{ephyra,temporal}.py`, `agents/skills/workload-hunt/assets/` | `tests/verification/hunt/` |
+| *(none — ad-hoc commands)* | `.mise.toml` (`verify:*`) + `scripts/verify/` |
+
 ## Temporal evidence
 
 For [R-VERIF-6.8 and 6.9](requirements.md#6-verification-evidence), map each

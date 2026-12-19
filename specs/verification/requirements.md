@@ -18,6 +18,15 @@ DirectWireEncode is the sole documented execution architecture; cutover is in
 progress and T17/T18 Wine qualification remains open. The exact active model
 inventory is owned by [spec.md](spec.md) and `scripts/check/verify_tla.sh`.
 
+> **Meta-spec scope (`R-VERIF-41.1`):** `specs/verification/` owns
+> verification methodology, evidence ladders, workspace/manifest schemas, and
+> binding/orchestration contracts only. Legacy domain chapters (`§2`–`5`, `§7`)
+> and domain subtopics ([ring-proofs](ring-proofs/requirements.md),
+> [formal-proofs](formal-proofs/requirements.md),
+> [semantic-proofs](semantic-proofs/requirements.md)) remain here with stable
+> IDs until relocated to their owning `specs/<domain>/` specs; new domain
+> formal contracts MUST be authored in their owning domain spec.
+
 ## 1. Scope
 
 **R-VERIF-1.1** Formal verification is required for any subsystem where
@@ -552,3 +561,97 @@ probe host capabilities and exit with Meson skip status (`77`) while leaving
 `dxmt9-test-check-shader-agx-manifest` unconditional. On Apple Silicon hosts
 with Metal available, skipping is forbidden and every active manifest case must
 compile, disassemble, and pass its bounds.
+
+---
+
+## 10. First-Class Formal Verification Architecture, Meta-Spec Boundary & Orchestration
+
+**R-VERIF-41.1 (Verification meta-spec vs. domain-owned formal contracts)**
+`specs/verification/` MUST contain verification meta-specifications only:
+methodology, evidence ladders (`R-VERIF-1.5`–`1.8`, `R-VERIF-6.*`), workspace
+and manifest schemas, `generator` ↔ `generated` contracts, formal-binding
+conventions, fuzz/hunt/AGX provenance, thin orchestration, and CI strictness.
+New domain-specific formal verification contracts, invariants, model mappings,
+and explicit exclusions MUST live in their owning `specs/<domain>/`
+(`requirements.md`, `spec.md`, `gap.md`). Legacy domain chapters in this tree
+(`§2`–`5`, `§7`, `R-VERIF-10.*`–`40.*`) MUST retain their existing requirement
+IDs unchanged during relocation to owning domain specs.
+
+**R-VERIF-41.2 (Top-level `formal/` workspace as single source of truth)**
+Executable formal specifications and code-generation sources MUST be separated
+from pure-Markdown `specs/` into a single first-class top-level `formal/`
+workspace:
+- `formal/MANIFEST.toml`: single source of truth mapping each domain to its
+  `R-*` IDs, Lean modules, TLA+ safety/progress/negative-control configs,
+  generated headers, binding tests, and explicit exclusions.
+- `formal/lean/`: unified Lake package (`Dxmt9/`, `Oracles/`, `Generator/`).
+- `formal/tla/`: domain-partitioned TLA+ models plus transitional
+  `formal/tla/generated/` helper tables.
+- `formal/generator/`: formal↔code generator drivers and zero-drift checkers.
+- `formal/prove.py`: proof-layer runner for Lean 4 (build, static scan,
+  core-only axiom audit) and TLC (safety, progress, named negative controls).
+
+`specs/` MUST hold durable Markdown specifications only (no Lake build trees,
+executable proof packages, or `.tla` model sources after migration).
+
+**R-VERIF-41.3 (`generator` ↔ `generated` symmetry & unidirectional dependency DAG)**
+Dependencies across the repository MUST form a strict acyclic flow:
+`specs/ -> formal/ -> src/ -> tests/`.
+- Formal-to-code generation sources MUST live under `formal/generator/` and
+  `formal/lean/Generator/`; `src/` MUST NEVER depend on `tests/`.
+- Checked-in Lean-generated C++23 `constexpr` reflection headers MUST follow
+  symmetric `generated/` naming inside their owning architectural boundary:
+  `src/d3d9/wire/generated/` (PE↔Unix shared, strictly free of Metal/ObjC++
+  APIs), `src/dxmt9/metal_base/generated/`, and `src/dxmt9/shader/generated/`.
+- Transitional C++→TLA+ extracted helper tables MUST emit into
+  `formal/tla/generated/` until replaced by formal-first generation.
+- `scripts/codegen/` remains strictly reserved for Wine bridge C ABI codegen
+  sourced from `include/dxmt9/device_c.h`.
+- Every checked-in file under `generated/` MUST pass byte-exact drift checks
+  against its `generator/` source.
+
+**R-VERIF-41.4 (Domain-centric `tests/native/<domain>/` vs. `tests/verification/`)**
+Test ownership MUST separate domain-scoped checks from cross-cutting
+formal-bound verification and input generators:
+- `tests/native/<domain>/` mirrors `src/` 1:1 and owns traditional unit tests,
+  domain property-based tests (`*_prop_spec.cpp`), and domain GPU oracle specs
+  (`*_gpu_spec.mm`).
+- `tests/verification/` owns cross-cutting formal-bound verification and
+  test-input generation sources:
+  - `tests/verification/differential/` (Lean oracle ↔ C++ differential specs
+    and TLC counterexample projection/replay),
+  - `tests/verification/fuzz/` (seeded Rust PBT/fuzz generators, C ABI
+    adapters, and minimized promoted `seeds/`), and
+  - `tests/verification/hunt/` (deterministic cost/temporal search generators,
+    workload profiles, and provenance manifests).
+
+**R-VERIF-41.5 (Formal-binding convention)**
+Model-bound pure C++ headers under `src/` MUST carry a machine-parseable
+`@formal-binding` anchor comment referencing their `formal/MANIFEST.toml` domain,
+Lean module, and/or TLA+ model, paired with `DXMT9_ASSERT` checks for safety
+invariants (`R-VERIF-6.3`). The manifest audit MUST fail on dangling anchors,
+unregistered `formal/` models, or missing `generated/` drift checks.
+
+**R-VERIF-41.6 (Layer-owned runners and thin cross-layer orchestration)**
+Each architectural pillar MUST own its native runner without introducing a
+second top-level `harness/` directory (preserving `experiments/` and
+`specs/experiments/harness/` for the 8-stage wild experiment pipeline):
+- `formal/` owns `formal/prove.py` and `formal/generator/`.
+- `tests/` owns Meson suites and `tests/verification/{differential,fuzz,hunt}/`
+  drivers.
+- `experiments/` owns `CATALOGUE.toml` and wild app/benchmark execution.
+
+Cross-layer orchestration MUST live solely in a thin facade — `.mise.toml`
+(`mise run verify:*`) delegating to `scripts/verify/` — which reads
+`formal/MANIFEST.toml` and exposes `plan`, `prove`, `generate`, `bind`, `hunt`,
+`unit`/`gpu`/`conformance`/`wild`, `gate` (emitting a normalized Verification
+Receipt JSON), and `matrix` (`R-* <-> formal <-> generated <-> tests <-> wild`).
+`scripts/verify/` MUST delegate rather than duplicate runner logic.
+
+**R-VERIF-41.7 (Strict CI and zero silent toolchain skips)**
+Local developer runs MAY exit with Meson skip status (`77`) when optional
+toolchains (`lake`, TLC) are absent, but strict/CI invocations (`--strict`)
+MUST fail instead of silently skipping when Lean 4, TLC, or `generated/` drift
+verification is required. CI MUST install pinned Lean 4 and Java/TLC toolchains
+so proof builds, axiom audits, and `generator` ↔ `generated` drift checks run
+unconditionally.
