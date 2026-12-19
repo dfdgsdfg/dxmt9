@@ -934,20 +934,32 @@ Under the first-class formal verification topology (`R-VERIF-41`,
 [verification/spec.md](../verification/spec.md#first-class-verification-architecture-r-verif-41)):
 
 - `tests/native/<domain>/` remains domain-centric, mirroring `src/` 1:1 for
-  traditional unit specs, domain property-based tests (`*_prop_spec.cpp`), and
-  domain GPU oracle specs (`*_gpu_spec.mm`).
-- Cross-cutting formal-bound verification and test-input generators consolidate
-  into `tests/verification/`:
-  - `tests/verification/differential/` — Lean oracle ↔ C++ differential specs
-    and TLC counterexample projection/replay (currently staged under
-    `tests/native/metal/*_lean_differential_prop_spec.cpp`),
-  - `tests/verification/fuzz/` — seeded Rust PBT/fuzz generators, C ABI
-    adapters, and minimized promoted `seeds/` (currently staged at
-    `tests/ephyra/`),
-  - `tests/verification/hunt/` — deterministic cost/temporal hunt generators,
-    workload profiles, and provenance manifests (currently staged in
-    `scripts/run_suites/hunt_{ephyra,temporal}.py` and
-    `agents/skills/workload-hunt/assets/`).
+  traditional unit specs, single-domain property-based tests
+  (`*_prop_spec.cpp`), and domain GPU oracle specs (`*_gpu_spec.mm`).
+- Cross-cutting formal-bound verification and test-input generation split into
+  four pillars under `tests/verification/`:
+  - `tests/verification/generators/` — formal-derived property, trace,
+    schedule, and mutation input generators; `Dxmt9Reduction`-aligned
+    shrinkers; canonical `dxmt9-v1` replay format; scenario-hit coverage
+    matrices; and workload profiles/provenance (currently split across
+    `tests/ephyra/`, `scripts/run_suites/*workloads*.py`, and
+    `agents/skills/workload-hunt/assets/`),
+  - `tests/verification/property/` — valid-grammar Lean oracle ↔ C++
+    differential specs, cross-domain C ABI model-bound PBT, and TLC
+    counterexample projection/replay (currently staged under
+    `tests/native/metal/*_lean_differential_prop_spec.cpp` and valid-grammar
+    drivers in `tests/ephyra/`),
+  - `tests/verification/fuzz/` — malformed/adversarial mutation fuzzers,
+    coverage feedback, sanitizer lanes, `MANIFEST.toml`, and minimized
+    promoted `seeds/` (currently staged at `tests/ephyra/`),
+  - `tests/verification/hunt/` — deterministic cost/temporal search drivers,
+    capture workload-shape comparison, and worst-case stress seeds (currently
+    staged in `scripts/run_suites/hunt_{ephyra,temporal}.py`).
+- Placement rule: use `tests/native/<domain>/*_prop_spec.cpp` for a single
+  domain's pure header/predicate; `tests/verification/property/` for valid
+  histories against a Lean oracle or cross-domain C ABI;
+  `tests/verification/fuzz/` for malformed/adversarial bytes and pre-effect
+  rejection; and `tests/verification/hunt/` for valid high-cost schedules.
 - Production code generation (`formal/generator/` → `src/*/generated/`) MUST
   remain strictly outside `tests/`; `src/` never depends on `tests/`.
 

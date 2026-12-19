@@ -37,9 +37,11 @@ correctness depends on the interleaving of two or more concurrent agents
 safety depends on a protocol tracked by monotonically advancing counters
 (sequence IDs, reference counts, fence values).
 
-**R-VERIF-1.3** Formal modeling is optional for pure functions (shader
-translation math, format mapping tables, decomposition algorithms). Those
-are covered by unit tests and property-based tests.
+**R-VERIF-1.3** Unbounded formal theorem proving and verified `generated/`
+reflection are required for API-semantic, coordinate, shader-lowering,
+format/swizzle, and lock-flag translations (`R-VERIF-18`–`40`, `R-VERIF-22`).
+Formal modeling remains optional only for local non-API pure value helpers
+outside those scopes, which are covered by domain unit and property tests.
 
 **R-VERIF-1.4** For each verified subsystem, the formal spec must:
 - Identify all agents and their actions.
@@ -612,18 +614,28 @@ Dependencies across the repository MUST form a strict acyclic flow:
 
 **R-VERIF-41.4 (Domain-centric `tests/native/<domain>/` vs. `tests/verification/`)**
 Test ownership MUST separate domain-scoped checks from cross-cutting
-formal-bound verification and input generators:
+formal-bound verification and test-input generation:
 - `tests/native/<domain>/` mirrors `src/` 1:1 and owns traditional unit tests,
-  domain property-based tests (`*_prop_spec.cpp`), and domain GPU oracle specs
-  (`*_gpu_spec.mm`).
-- `tests/verification/` owns cross-cutting formal-bound verification and
-  test-input generation sources:
-  - `tests/verification/differential/` (Lean oracle ↔ C++ differential specs
-    and TLC counterexample projection/replay),
-  - `tests/verification/fuzz/` (seeded Rust PBT/fuzz generators, C ABI
-    adapters, and minimized promoted `seeds/`), and
-  - `tests/verification/hunt/` (deterministic cost/temporal search generators,
-    workload profiles, and provenance manifests).
+  single-domain property-based tests (`*_prop_spec.cpp`), and domain GPU
+  oracle specs (`*_gpu_spec.mm`).
+- `tests/verification/` splits cross-cutting formal-bound verification into
+  four non-overlapping pillars:
+  - `tests/verification/generators/` — formal-derived property, trace,
+    schedule, and mutation input generators; deterministic shrinkers aligned
+    with `Dxmt9Reduction`; canonical `dxmt9-v1` replay format; scenario-hit
+    coverage matrices (`require_hits!`); and workload profiles/provenance.
+  - `tests/verification/property/` — valid-grammar formal-bound verification:
+    Lean executable oracle ↔ C++ differential specs, cross-domain C ABI
+    model-bound PBT (e.g., `direct_state`, `direct_encoder`,
+    `pass_store_elision`, `query_lifecycle`), and TLC counterexample
+    projection/replay.
+  - `tests/verification/fuzz/` — malformed/adversarial mutation fuzzing
+    (truncation, overlap, count overflow, invalid opcodes/handles, coverage
+    feedback, sanitizer lanes) asserting pre-effect rejection and memory
+    safety, plus minimized graduated `seeds/` and `MANIFEST.toml`.
+  - `tests/verification/hunt/` — deterministic cost-guided and temporal
+    schedule search over valid workloads, capture workload-shape comparison,
+    and worst-case stress-seed graduation.
 
 **R-VERIF-41.5 (Formal-binding convention)**
 Model-bound pure C++ headers under `src/` MUST carry a machine-parseable
@@ -637,7 +649,7 @@ Each architectural pillar MUST own its native runner without introducing a
 second top-level `harness/` directory (preserving `experiments/` and
 `specs/experiments/harness/` for the 8-stage wild experiment pipeline):
 - `formal/` owns `formal/prove.py` and `formal/generator/`.
-- `tests/` owns Meson suites and `tests/verification/{differential,fuzz,hunt}/`
+- `tests/` owns Meson suites and `tests/verification/{generators,property,fuzz,hunt}/`
   drivers.
 - `experiments/` owns `CATALOGUE.toml` and wild app/benchmark execution.
 
