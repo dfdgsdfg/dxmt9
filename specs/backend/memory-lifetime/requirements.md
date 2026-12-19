@@ -132,3 +132,81 @@ and bounded formal refinement (`R-VERIF-1.5`–`1.8`).
   `ResourceLifetime.tla`, `WireObjectRegistry.tla`, `ProducerMarkReclaim.tla`,
   `SurfaceUploadRing.tla`, `InlineTextureStaging.tla`), native property tests,
   and observable zero-copy hit-rate counters (`uma_ring_tex_zero_copy_hits`).
+
+---
+
+## Formal Verification Contracts (`R-VERIF-2`, `R-VERIF-3`, `R-VERIF-10`, `R-VERIF-13`)
+
+Relocated from `specs/verification/` (`§2`, `§3`, `ring-proofs/`, `formal-proofs/ §13`)
+per `R-VERIF-41.1` (legacy IDs preserved unchanged).
+
+### Command Queue & Shared-Ring Protocols (`R-VERIF-2.1`–`2.10`, `2.26`)
+
+- **R-VERIF-2.1–2.5**: Ring overwrite safety (Wine write index never overwrites
+  Pending/Encoding/GPU slots), `MAX_INFLIGHT` back-pressure bound,
+  `completedSeqId <= currentSeqId` monotonicity, weak-fair progress to `Free`,
+  and drain to quiescence (`CommandQueue.tla`).
+- **R-VERIF-2.6–2.8**: `QueueLifecycleController` refinement (`readySlots`,
+  `pendingCompletion`, `completedSeqQueue`, inline/empty commits,
+  `waitForSequence` never returning before `completedSeqId >= target` unless
+  shutting down; `QueueLifecycleRefinement.tla`).
+- **R-VERIF-2.9–2.10**: `presentCompletedSeqId <= completedSeqId` in every
+  reachable state and queue-owned frame-latency token bounds
+  (`PresentFrameLatency.tla`, `ConcurrentProgressSignals.tla`).
+- **R-VERIF-2.26**: Shared-ring transport (`SharedCommandRing.tla`,
+  `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`, `SharedQueryTable.tla`,
+  `DirectRingPayloadAndUploadCommit.tla`) MUST prove forward-only `OP_WRAP`
+  safety, conditional doorbell lost-wakeup freedom, stream-ordered dual
+  reclamation (`head` vs `completedSeqId >= lastUsedSeqId`), fail-stop liveness,
+  and expected-failure negative controls. (`R-VERIF-2.11`–`2.25` retired.)
+
+### Resource Lifetime & Backing Versioning (`R-VERIF-3.1`–`3.7`)
+
+- **R-VERIF-3.1–3.3**: No Metal use-after-free while GPU executes referencing
+  commands; `FreeResource` reachable only from `DestroyPending` when
+  `completedSeqId >= lastUsedSeqId`; eventual reclamation without permanent leak
+  (`ResourceLifetime.tla`).
+- **R-VERIF-3.4–3.5**: ABA-safe `(slot, generation)` tagged-handle lookups
+  (`PresentIdAba.tla`, `WireObjectRegistry.tla`, `LockFreeHandleCache.tla`),
+  retiring slots at `UINT32_MAX` rather than wrapping. (`R-VERIF-3.6` retired.)
+- **R-VERIF-3.7**: Managed buffer backing-version lifetime (`BufferBackingVersioning.tla`,
+  `ZeroCopyManagedUmaAndLockSplit.tla`): draws stamp exact captured backings;
+  uploads reuse only completed backings; logical watermark covers all concrete
+  backings and never decreases.
+
+### Unbounded Ring Proofs (`R-VERIF-10.1`–`10.9`, `Dxmt9Rings`)
+
+- **R-VERIF-10.1–10.2**: Four-layer ring verification (unbounded Lean 4 +
+  bounded TLA+ + C++ differential oracle `dxmt9-ring-lean-differential-spec` +
+  Ephyra `ring-proof`) with pure `Init`/`Std` Lean hygiene.
+- **R-VERIF-10.3 (Shared Command Ring)**: Arbitrary `slotCount >= 2`
+  monotonicity, `NoOverwriteLiveSlot`, `CommandRingFifoRefinement`, fail-stop
+  absorption, and doorbell/flush-ack correspondence.
+- **R-VERIF-10.4 (Shared Upload Ring)**: Arbitrary power-of-two capacity
+  `>= 65536` no-straddle allocation, live physical disjointness, cached-consumer
+  refinement, and dual-path `SharedUploadRingConsumerTracker` deferral safety.
+- **R-VERIF-10.5 (UMA Constant & UP Ring)**: 256-byte aligned no-straddle
+  allocation, GPU waterline physical non-overlap, `umaUpLayout` alignment &
+  liveness soundness, VS/PS bank partition bijection, and anti-deadlock
+  static-bank promotion (`>= capacity / 4`).
+- **R-VERIF-10.6 (Metal Bump Ring Policy)**: `findFreeAlignedOffset` soundness &
+  minimality, bounded growth cap, pool retention/TTL monotonicity, and disjoint
+  reuse-bucket containment (`SharedBumpRingState::noteReusedSlice`).
+- **R-VERIF-10.7 (Dynamic Buffer Rename & Packed Direct Ring)**:
+  `selectDiscardRenameSlot` GPU/replay-residency safety, `canCoalesceStagedRange`
+  contiguity/non-`DISCARD` soundness, `requiresChunkSealBeforeStagedLock`, and
+  `computePackedDirectRingLayout`/`planDirectRing` non-overlapping 256B/16KiB
+  slab layout.
+- **R-VERIF-10.8–10.9**: Executable `dxmt9-ring-lean-oracle` + Ephyra
+  `ring_proof_abi` differential falsification and explicit exclusions (hardware
+  weak-memory reordering, Wine VM faults, Metal driver internals).
+
+### Unbounded Resource Lifetime & Waterlines (`R-VERIF-13.1`–`13.2`, `Dxmt9Lifetime`)
+
+- **R-VERIF-13.1 (Unbounded sequence-ID & dual-waterline retirement safety)**:
+  No resource backing freed/recycled while `completedSeqId < lastUsedSeqId` or
+  `replayWaterline < lastUsedSeqId` (`no_use_after_free_unbounded`);
+  `WarmPinCache` eviction and reset-drain safety.
+- **R-VERIF-13.2 (Generation-tagged lookup ABA safety)**: Exact `(slot,
+  generation)` match in `SegmentedSlotTable` and wire registries, retiring at
+  saturation (`generation_lookup_aba_safe`).

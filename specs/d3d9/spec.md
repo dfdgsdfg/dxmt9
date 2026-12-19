@@ -905,3 +905,15 @@ PE/unix ownership:
 - **Core adapter & caps (`winemetal_dxmt9.so`):** `d3d9.custom*` /
   `d3d9.hide*Gpu` (`R-CORE-1.17`) and `d3d9.shaderModel` (`R-CAPS-10`) apply at
   cold factory/caps initialization without per-draw bridge traffic.
+
+---
+
+## Formal Verification & Reflection Mapping
+
+| Contract | Lean 4 / TLA+ Model | Reflected Header / Production Owner | Evidence & Exclusions |
+|---|---|---|---|
+| `R-CORE-4.14`–`4.17` | `Dxmt9Semantics/ResourceCreateSemantics.lean` (8 theorems) | `src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp` → `d3d9_pe_device_com_{cold_helpers.inc.hpp,resources.cpp}` | `dxmt9-verify-lean-semantics`, `dxmt9-semantics-lean-differential-spec` (`RES_*`); Win32 handle transport outside Lean scope |
+| `R-VERIF-25` | `Dxmt9Semantics/ResourceCopySemantics.lean` | `src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp` → `d3d9_pe_device_com_resources.cpp`, `dxmt9_direct_metal_ops.mm` | `COPY_POOL`/`UPD_TEX_MIP` differential oracle; concrete Metal blit pixels covered by GPU tests |
+| `R-VERIF-29` | `Dxmt9Semantics/StateBlockSemantics.lean` (10 theorems), `PeStateBlock{Transaction,Values}.tla` | `src/d3d9/wire/d3d9_stateblock_tables.generated.hpp` → `d3d9_pe_{state_views,default_state}.hpp` | `SB_*` differential oracle, `dxmt9-pe-stateblock-category-spec`; exact COM AddRef/Release counts covered by fake-COM tests |
+| `R-VERIF-30` | `Dxmt9Semantics/FvfTopologySemantics.lean` (8 theorems) | `src/d3d9/wire/d3d9_fvf_topology_tables.generated.hpp` → `d3d9_pe_{device_impl.hpp,process_vertices.cpp,device.cpp}`, `dxmt9_direct_metal_prefetch.mm` | `FVF_*`/`PRIM_VCOUNT` differential oracle, `dxmt9-core-d3d9-process-vertices-spec` |
+| `R-VERIF-40` | `Dxmt9Semantics/TransformMatrixSemantics.lean` (8 theorems) | `src/d3d9/wire/d3d9_present_params_tables.generated.hpp` → `d3d9_pe_device.cpp` (`MultiplyTransform`) | `MAT_MULT_XFORM` differential oracle, `dxmt9-core-d3d9-multiply-transform-spec`; float32 rounding outside Lean scope |

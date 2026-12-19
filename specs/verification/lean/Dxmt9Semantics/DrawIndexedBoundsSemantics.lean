@@ -1,5 +1,5 @@
 /-!
-  # R-VERIF-44: Indexed Draw Bounds, `BaseVertexIndex`, `StageIn` vs `RawBufferPull` & Stream Frequency
+  # R-BACK-45.21..45.24: Indexed Draw Bounds, `BaseVertexIndex`, `StageIn` vs `RawBufferPull` & Stream Frequency
 
   Formally verifies D3D9 indexed/instanced draw addressing and safety invariants
   shared across `dxmt9_direct_wire_predicates.hpp`, `dxmt9_vertex_descriptor.hpp`,
@@ -89,7 +89,7 @@ def stageInShiftedVertexByteAddr (streamOffset stride idx baseVertexNat : Nat)
   let shiftedOff := if perVertexStep then streamOffset + baseVertexNat * stride else streamOffset
   Int.ofNat shiftedOff + Int.ofNat idx * Int.ofNat stride
 
-/-- **Theorem 1 (`R-VERIF-44.1`)**: For all 32-bit `primitives` and `first`,
+/-- **Theorem 1 (`R-BACK-45.21`)**: For all 32-bit `primitives` and `first`,
     `indexedTrianglesFit = true` implies zero 64-bit overflow and exact byte
     containment `first * elemBytes + (3 * primitives) * elemBytes ≤ ibBytes`. -/
 theorem indexed_triangles_fit_implies_byte_bounds_and_no_u64_overflow :
@@ -113,7 +113,7 @@ theorem indexed_triangles_fit_implies_byte_bounds_and_no_u64_overflow :
     · unfold kUInt32Max kUInt64Max at *; omega
     · omega
 
-/-- **Theorem 2 (`R-VERIF-44.1`)**: `indexedTrianglesFit` always rejects zero
+/-- **Theorem 2 (`R-BACK-45.21`)**: `indexedTrianglesFit` always rejects zero
     primitives regardless of `first`, `ibBytes`, or index width. -/
 theorem indexed_triangles_fit_zero_primitives_false :
     ∀ (first ibBytes : Nat) (wide : Bool),
@@ -121,7 +121,7 @@ theorem indexed_triangles_fit_zero_primitives_false :
   intro first ibBytes wide
   cases wide <;> rfl
 
-/-- **Theorem 3 (`R-VERIF-44.2`)**: `canRepeatIndexedDraw = true` strictly
+/-- **Theorem 3 (`R-BACK-45.22`)**: `canRepeatIndexedDraw = true` strictly
     requires `currentBaseVertex ≥ 0`. -/
 theorem repeat_indexed_requires_non_negative_current_base_vertex :
     ∀ adj openP pend haz reord sec hnd bv,
@@ -131,7 +131,7 @@ theorem repeat_indexed_requires_non_negative_current_base_vertex :
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   exact h.2
 
-/-- **Theorem 4 (`R-VERIF-44.2` negative control)**: Checking only the previous
+/-- **Theorem 4 (`R-BACK-45.22` negative control)**: Checking only the previous
     draw's `prevBaseVertexNeg = false` admits a negative `currentBaseVertex = -4`,
     whereas `canRepeatIndexedDraw` rejects it. -/
 theorem buggy_repeat_indexed_ignoring_current_neg_base_vertex_refuted :
@@ -139,7 +139,7 @@ theorem buggy_repeat_indexed_ignoring_current_neg_base_vertex_refuted :
     canRepeatIndexedDraw true true false true false 0 0 (-4) = false := by
   decide
 
-/-- **Theorem 5 (`R-VERIF-44.3`)**: `resolveDrawInstanceCount` is always `≥ 1`,
+/-- **Theorem 5 (`R-BACK-45.23`)**: `resolveDrawInstanceCount` is always `≥ 1`,
     always equals `1` for non-indexed draws, and returns `N` for indexed draws
     with `D3DSTREAMSOURCE_INDEXEDDATA | N` (`N ≥ 1`). -/
 theorem draw_instance_count_positive_and_non_indexed_is_one :
@@ -186,7 +186,7 @@ theorem draw_instance_count_positive_and_non_indexed_is_one :
     simp [hnz]
     omega
 
-/-- **Theorem 6 (`R-VERIF-44.3` negative control)**: Reusing `cachedInstances_` on
+/-- **Theorem 6 (`R-BACK-45.23` negative control)**: Reusing `cachedInstances_` on
     a non-indexed `DrawPrimitive` erroneously draws `8` instances instead of `1`. -/
 theorem buggy_non_indexed_draw_using_indexed_instance_count_refuted :
     let freq := kStreamSourceIndexedData ||| 8
@@ -195,7 +195,7 @@ theorem buggy_non_indexed_draw_using_indexed_instance_count_refuted :
     buggyDrawInstanceCount freq ≠ resolveDrawInstanceCount false freq := by
   decide
 
-/-- **Theorem 7 (`R-VERIF-44.4`)**: `stageInAllowedForDraw` rejects negative
+/-- **Theorem 7 (`R-BACK-45.24`)**: `stageInAllowedForDraw` rejects negative
     `baseVertex` on indexed draws and `D3DSTREAMSOURCE_INSTANCEDATA` on stream 0. -/
 theorem stage_in_rejects_negative_base_vertex_and_stream0_instanced :
     (∀ bv freq, bv < 0 → stageInAllowedForDraw true bv freq = false) ∧
@@ -214,7 +214,7 @@ theorem stage_in_rejects_negative_base_vertex_and_stream0_instanced :
     have hnot : ¬ (bv < 0) := by omega
     simp [hnot, kStreamSourceInstanceData]
 
-/-- **Theorem 8 (`R-VERIF-44.4`)**: For all non-negative `baseVertex : Nat`,
+/-- **Theorem 8 (`R-BACK-45.24`)**: For all non-negative `baseVertex : Nat`,
     Metal `StageIn` with pre-shifted stream offset computes the exact same vertex
     byte address as `RawBufferPull` for both per-vertex and per-instance streams. -/
 theorem stage_in_and_raw_pull_vertex_address_equivalence :

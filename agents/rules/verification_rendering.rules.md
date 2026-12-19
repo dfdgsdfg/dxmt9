@@ -27,10 +27,10 @@ lanes. For shader-specific verification, see
 tests and profiling, see [test.rules.md](test.rules.md).
 
 Normative contracts:
-`specs/verification/requirements.md` (`R-VERIF-1.5`–`1.8`, `R-VERIF-6.4`),
-`specs/verification/ring-proofs/requirements.md` (`R-VERIF-10.1`–`10.9`),
-`specs/verification/formal-proofs/requirements.md` (`R-VERIF-11.1`–`17.2`), and
-`specs/verification/semantic-proofs/requirements.md` (`R-VERIF-18.1`–`40.2`).
+`specs/verification/requirements.md` (`R-VERIF-1.5`–`1.8`, `R-VERIF-6.4`,
+`R-VERIF-17`, `21`, `22`, `41`) and domain-owned formal chapters under
+`specs/backend/{requirements.md,memory-lifetime/,direct-wire-encode/,pass-lowering/,surface-ops/}`
+and `specs/d3d9/{requirements.md,formats/,caps/,shader/,queries/,recorder/,wsi/}`.
 
 ## When the Formal Layer Is Required
 

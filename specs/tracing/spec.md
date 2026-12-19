@@ -609,3 +609,13 @@ behavior, it has exceeded this observation-only design and must satisfy the
 owning rendering refinement contracts before integration.
 
 All remaining acquired diagnostic families follow [shared diagnostic consumers](collection/spec.md#shared-diagnostic-consumers), R-HARN-TRACE-15.1–15.6.
+
+---
+
+## Formal Verification Mapping
+
+| Model (`specs/verification/tla/`) | Properties & Progress | Exclusions |
+|---|---|---|
+| `TracingSessionLifecycle.tla` (+ `.progress.cfg`) | No late admission, no append-after-seal, no premature seal/reuse before quiescence, no stale generation, weak-fair drain | Wall-clock timestamps, Perfetto protobuf bytes, and OS thread scheduling remain outside TLC bounds |
+| `TracingBatchTransport.tla` | Bounded producer batch handoff and async drain without loss or overwrite | Disk I/O latency and filesystem errors covered by `dxmt9-tracing-artifact-spec` |
+| `TracingGpuRetirement.tla` (+ `.progress.cfg`) | No early publication/retirement/reuse, no stale ticket, reader-safe retirement, weak-fair completion | Metal `MTLCommandBuffer` driver callback timing covered by `dxmt9-tracing-gpu-spec` |

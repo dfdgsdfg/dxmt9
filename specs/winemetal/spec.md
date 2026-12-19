@@ -295,3 +295,11 @@ provider (`winemetal_dxmt9.so`) and Wine's exported surface Unix-call interface:
 | Native contract seams (planned) | `R-WMB-20.1`/`R-WMB-20.2`/`R-WMB-20.4`: runtime discovery, fail-closed post-handshake failure, candidate rollback, exactly-once release after quiescence |
 | x64 and WoW64 Wine PE integration (planned) | `R-WMB-20.6`: create/present/resize/reset/destroy on accepted upstream Wine, cross-process child windows, and `macdrv_surface_flush()` visibility coexistence |
 | Negative and coexistence gates (planned) | `R-WMB-20.5`/`R-WMB-20.6`: stock-Wine fail-closed `D3DERR_NOTAVAILABLE` without black window, orthogonal loader capability logging, and separate D3D9/D3D11 initialization alongside upstream DXMT |
+
+---
+
+## Formal Verification Mapping
+
+| Contract | Model / Check | Scope & Exclusions |
+|---|---|---|
+| `R-VERIF-3.5` | `specs/verification/tla/WireObjectRegistry.tla` (`scripts/check/verify_tla.sh`), `Dxmt9Lifetime` (`generation_lookup_aba_safe`) | Cross-side `(slot, generation)` ABA-free handle validation and retirement-at-saturation; Win32/Mach-O loader symbols and AppKit view parenting remain covered by native/Wine WSI suites. |

@@ -153,3 +153,59 @@ before Metal side effects.
 AUTOGEN creation accepts only `Levels=0` or `Levels=1`, rejects SYSTEMMEM, and
 rejects volume textures. These are creation-time semantic errors and shall be
 rejected on the PE side before a resource crosses the provider boundary.
+
+---
+
+## Formal Verification Contracts (`R-VERIF-20`, `R-VERIF-34`)
+
+Relocated from `specs/verification/semantic-proofs/` per `R-VERIF-41.1` (legacy
+IDs preserved unchanged).
+
+### State, Format, Swizzle & `D3DLOCK_*` Semantics (`R-VERIF-20`, `StateFormatSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/StateFormatSemantics.lean`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp`,
+`src/dxmt9/metal_base/dxmt9_format_convert.{hpp,cpp}`,
+`src/d3d9/wire/d3d9_lock_flags.hpp`.
+
+- **R-VERIF-20.1 (Format channel-by-channel & swizzle soundness)**:
+  All 40 D3D9 formats mapped through `toMetalPixelFormat` + `toShaderReadSwizzle`
+  MUST reconstruct exact D3D9 RGBA channels (including `X8*`/`X1R5G5B5` alpha-one
+  and `L8`/`A8L8` luminance replication) and preserve depth/stencil aspects.
+- **R-VERIF-20.2 (Compare, blend, legacy `BOTH*`, stencil, cull & color-write tables)**:
+  Fixed-function comparison, blend operation, RGB/alpha blend factors (including
+  `BOTHSRCALPHA`/`BOTHINVSRCALPHA` pair resolution), stencil operations, cull
+  modes, and 4-bit color-write masks MUST preserve D3D9 semantics via Lean-reflected
+  `constexpr` tables.
+- **R-VERIF-20.3 (sRGB & view-usage policy)**:
+  `toSrgbPixelFormat` and `toFormatMetalPolicy` MUST preserve linear/sRGB view
+  compatibility without assigning sRGB views to unsupported formats.
+- **R-VERIF-20.4 (Exhaustive `Fin 16` raw `D3DLOCK_*` bitmask precedence)**:
+  `normalizeD3d9LockFlags`, `classifyD3d9BufferLock`,
+  `d3d9BufferLockRequiresHazardFlush`, and `lockFlagsToCore` MUST obey exact
+  D3D9 precedence (`READONLY` > `DISCARD` > `NOOVERWRITE`, refuting `0x3000`
+  `DISCARD|NOOVERWRITE` mis-classification) across PE, Unix provider, and Core.
+
+### Texture/Surface Byte Layout, Mip Halving & Sub-Rect Bounds (`R-VERIF-34`, `FormatLayoutSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/FormatLayoutSemantics.lean`,
+`src/d3d9/wire/d3d9_format_layout_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device_child_surface_internal.hpp`,
+`src/d3d9/provider/device_c_resources_texture.cpp`,
+`src/d3d9/core/core_{texture,surface}.cpp`.
+
+- **R-VERIF-34.1 (Single PE↔Core format layout table & mip halving)**:
+  All D3D9 format block widths/heights/bytes, compressed flags, UMA direct-upload
+  eligibility, and X8 alpha-fill requirements MUST derive from the single reflected
+  `lookupD3d9FormatLayout` / `computeDirectUmaUploadLayout` table; `mipDimension`
+  MUST remain `>= 1` and monotonically non-increasing (`mip_dim_positive_and_monotone`,
+  `compressed_block_geometry_exact`, `uma_direct_upload_layout_agrees_with_core`).
+- **R-VERIF-34.2 (Pitch, compressed volume slice pitch & sub-rect bounds)**:
+  `formatRowPitch` MUST be positive and divisible by `blockBytes`; compressed
+  volume slice pitch MUST equal `rowPitch * formatRowCount` (never `rowPitch * height`);
+  and `computeLockSubrectOffset` MUST stay strictly in-bounds
+  (`offset + blockBytes <= sliceBytes`) (`format_row_pitch_divisible_and_positive`,
+  `format_slice_bytes_exact_and_positive`,
+  `compressed_volume_slice_pitch_uses_row_count`, `lock_subrect_offset_in_bounds`,
+  `lock_subrect_full_rect_zero_offset`).

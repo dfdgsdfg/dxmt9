@@ -318,3 +318,41 @@ handles until the owning chunk has completed.
 A query object may be reused after it resolves. Reissuing a query before its
 previous result resolves follows D3D9 undefined behavior and is not required to
 provide additional safety beyond preserving process integrity.
+
+---
+
+## Formal Verification Contracts (`R-VERIF-5`, `R-VERIF-14`)
+
+Relocated from `specs/verification/` per `R-VERIF-41.1` (legacy IDs preserved
+unchanged).
+
+Traceability: `src/dxmt9/metal/dxmt9_query_policy.hpp`,
+`src/dxmt9/metal/dxmt9_query_replay_receipt.hpp`,
+`src/d3d9/pe/d3d9_pe_query_stall.hpp`,
+`specs/verification/lean/Dxmt9Query/`,
+`specs/verification/tla/Query*.tla`,
+`specs/verification/tla/PeQuerySubmissionHints.tla`,
+`specs/verification/tla/PeOcclusionHistory.tla`,
+`specs/verification/tla/Metal4VisibilityAccumulation.tla`,
+`specs/verification/tla/SharedQueryTable.tla`.
+
+- **R-VERIF-5.1**: The formal spec MUST prove that a query is never transitioned
+  to the Resolved state before `completedSeqId >= issuedSeqId` (premature
+  resolution is impossible).
+- **R-VERIF-5.2**: The formal spec MUST prove that every Issued query eventually
+  resolves (no permanent `S_FALSE`).
+- **R-VERIF-5.3**: The formal spec MUST prove deadlock freedom for the busy-wait
+  pattern `while (GetData(D3DGETDATA_FLUSH) == S_FALSE) {}`: if a query is
+  Issued and a FLUSH is requested, the system eventually reaches Resolved
+  without permanently blocking the Wine thread.
+- **R-VERIF-14.1 (Query resolution, occlusion accumulation & stall-kick safety)**:
+  For arbitrary sequences of `BEGIN`, `END`, `GetData(FLUSH)`, draws, pass
+  splits, superseding issues, and device resets:
+  1. A query MUST NEVER report ready (`S_OK`) before both CPU publication and
+     GPU completion cover its issued sequence (`no_early_query_result`).
+  2. Occlusion sample accumulation across pass splits and inherited fusions MUST
+     neither drop nor double-count samples, and reset or superseding issue MUST
+     invalidate prior receipts (`reset_and_supersede_invalidate_receipt`).
+  3. PE flush-hint and stall-kick tracking MUST never mark an uncovered pending
+     issue as covered (`flush_coverage_sound`); bounded liveness (`FlushProgress`)
+     remains verified in TLA+ (`PeQuerySubmissionHints.progress.cfg`).

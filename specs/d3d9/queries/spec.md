@@ -683,3 +683,13 @@ mutex while some callers still own the runtime lock; it perturbs contention and
 does not include its own aggregation time in those hold samples. Device resource
 creation/destruction, initializer entries and newer direct/query paths need a
 coverage audit before attributing the entire queue wait population.
+
+---
+
+## Formal Verification Mapping (`R-VERIF-5`, `R-VERIF-14`)
+
+| Layer | Models & Artifacts | Coverage & Exclusions |
+|---|---|---|
+| Unbounded Lean 4 | `Dxmt9Query/QueryLifecycle.lean` (`no_early_query_result`, `reset_and_supersede_invalidate_receipt`, `flush_coverage_sound`) | Parametric seq-ID, receipt invalidation, and stall-kick coverage safety (`dxmt9-verify-lean-formal`, `dxmt9-formal-lean-differential-spec`). |
+| Bounded TLA+ / TLC | `QuerySeqId.tla`, `QueryPublicationFence.tla`, `QueryCoveredPending.tla`, `QueryReplayReceipt.tla` (+ `.progress.cfg`), `QueryInitializerFence.tla`, `QueryOcclusionResults.tla`, `Metal4VisibilityAccumulation.tla`, `SharedQueryTable.tla`, `PeQuerySubmissionHints.tla` (+ `.progress.cfg`), `PeOcclusionHistory.tla` | Concurrency, weak-fair `FlushProgress`, visibility counter accumulation across pass fusion/splits, and named negative controls (`scripts/check/verify_tla.sh`). |
+| Native & Public Fixtures | `dxmt9-pe-query-stall-prop-spec`, `dxmt9-pe-query-cost-prop-spec`, `dxmt9-query-poll-snapshot-spec`, `dxmt9-query-end-marker-spec`, `tests/conformance/d3d9/d3d9_queries.cpp` | Concrete PE/Unix polling, `GetDataSize`, and Wine conformance. Driver timings and C++ memory ordering remain outside formal bounds. |

@@ -144,3 +144,14 @@ sequenceDiagram
 
 No bounded formal model alone proves shader ABI bytes, Metal behavior, pixels,
 C++ memory ordering, or end-to-end performance.
+
+---
+
+## Formal Verification & Reflection Mapping
+
+| Contract | Lean 4 / TLA+ Models | Reflected Headers & Production Owners | Grounding & Exclusions |
+|---|---|---|---|
+| `R-VERIF-18` | `Dxmt9Semantics/CoordSemantics.lean` (12 theorems) | `core_format.cpp`, `dxmt9_direct_metal_constants.cpp`, `dxmt9_ffp_shaders.cpp`, `dxmt9_format_convert.cpp` | `dxmt9-semantics-lean-differential-spec`, `dxmt9-semantics-metal-gpu-oracle-spec` (quad row `0`/`H-1`, `VPOS`); IEEE subpixel tie-breaking & MSAA sample offsets outside Lean scope |
+| `R-VERIF-23`, `R-VERIF-24` | `VertexSemantics.lean`, `SamplerSemantics.lean` | `dxmt9_shader_semantics_tables.generated.hpp`, `dxmt9_state_tables.generated.hpp` → `dxmt9_vertex_descriptor.hpp`, `dxmt9_pipeline_state_cache.mm`, `dxmt9_direct_metal_draw.mm` | `VTX_FMT`/`STREAM_STEP`/`SAMPLER` differential oracle |
+| `R-VERIF-33` | `DepthStencilSemantics.lean` (8 theorems) | `dxmt9_state_tables.generated.hpp` → `dxmt9_pipeline_key.cpp`, `dxmt9_direct_metal_{draw.mm,encoder_core.cpp,prefetch.mm}`, `dxmt9_direct_wire_predicates.hpp`, `dxmt9_tbdr_subpass_fusion.hpp` | `DS_*` differential oracle, `dxmt9-core-ffp-state-key-spec` |
+| `R-BACK-3.26`–`3.28` | `BlendMrtPsoSemantics.lean` (8 theorems), `DrawPsoIdentity.tla`, `PsoSlotPublication.tla`, `AsyncPsoPrefetch.tla` | `dxmt9_state_tables.generated.hpp` → `dxmt9_pipeline_key.cpp`, `core_constants.hpp` | `BLEND_KEY`/`MS_MASK_A2C` differential oracle; hardware Metal blend-unit float rounding outside Lean scope |

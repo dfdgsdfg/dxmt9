@@ -173,3 +173,35 @@ Surface operations must not introduce a per-operation Wine bridge path:
   the Wine runtime hot path.
 - A design that issues one `WINE_UNIX_CALL` per surface copy, per mip upload, per
   fill, or per readback sub-step is non-compliant.
+
+---
+
+## Formal Verification Contracts (`R-VERIF-38`)
+
+Relocated from `specs/verification/semantic-proofs/` per `R-VERIF-41.1` (legacy
+IDs preserved unchanged).
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/RectBlitClearSemantics.lean`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_{draw,pass,ops}.mm`.
+
+- **R-VERIF-38.1 (Metal scissor bounds & D3D9 `Clear` viewport/rect clipping)**:
+  1. `clampMetalScissorRect` MUST always produce a Metal-valid scissor rect with
+     `x + w <= rtW`, `y + h <= rtH`, and empty fallback `(0, 0, 0, 0)` when
+     clipped outside the render target (`scissor_clamp_always_valid_metal_bounds`).
+  2. `computeClearClipRect` MUST intersect attachment bounds, the active
+     viewport, and the user `D3DRECT` (ignoring draw `D3DRS_SCISSORTESTENABLE`
+     per D3D9 spec), producing a subset of both viewport and attachment bounds
+     with exact full-rect coverage (`clear_rect_in_bounds_and_subset`,
+     `clear_full_rect_covers_attachment_exact`,
+     `rect_intersection_commutative_and_idempotent`).
+- **R-VERIF-38.2 (`StretchRect` path classification, affine viewport mapping & `ARGB8` unpacking)**:
+  1. `classifyStretchRectPath` MUST allow the blit fast path only for non-scaled,
+     in-bounds, format-identical copies and MUST reject depth/stencil render-pass
+     fallback (`stretch_rect_blit_fast_path_sound`,
+     `stretch_rect_depth_stencil_rejects_render_fallback`).
+  2. The `StretchRect` sub-rect affine viewport transform MUST map source rect
+     endpoints exactly to destination rect endpoints
+     (`stretch_rect_affine_viewport_maps_endpoints_exact`), and `D3DCOLOR`
+     `ARGB8` unpacking MUST extract `(R, G, B, A)` in exact channel order
+     (`argb8_unpack_exact_channel_order`).

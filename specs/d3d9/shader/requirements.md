@@ -872,3 +872,113 @@ cache keys backend- and ABI-isolated under `ShaderDualBackendCache.tla`.
 must not be retired until Waves 1–3 meet all exit
 gates (`225/225` corpus diff, `450/450` SFIV batch gate, full `ShaderSourceContext`
 ABI differential suite, and wild 3DMark05/06 + SFIV A/B qualification).
+
+---
+
+## 14. Formal Verification Contracts (Domain-Owned)
+
+Per `R-VERIF-41.1`, `specs/d3d9/shader/` owns all shader policy, D3DBC/FFP/SSA
+lowering, optimizer soundness, and dual-backend ALU parity formal contracts.
+Legacy `R-VERIF-*` IDs are preserved unchanged; new obligations carry
+`R-CORE-SHADER-*` IDs.
+
+### 14.1 Shader ALU & Address-Rounding Dual-Backend Parity (`ShaderAluParitySemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/ShaderAluParitySemantics.lean`,
+`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_shader_{ssa_lower,ssa_msl,runtime_msl,air_ops}.cpp`.
+
+- **R-CORE-SHADER-14.1 (`RCP` zero/overflow clamping parity)**:
+  Both MSL emitters and Direct AIR MUST clamp `RCP` overflow to `±FLT_MAX` and
+  map `RCP(±0.0) = +FLT_MAX` over `ExtVal`, refuting raw IEEE `1.0f / 0.0f -> +inf`
+  (`rcp_zero_and_clamp_msl_air_parity`, `buggy_raw_ieee_rcp_zero_yields_inf_refuted`).
+- **R-CORE-SHADER-14.2 (`POW(x, 0) = 1.0` guard across MSL and Direct AIR)**:
+  Unless `rhs` is a known non-zero constant (or `0.5` lowered to `sqrt(|a|)`),
+  both MSL and Direct AIR MUST guard `rhs == 0.0f -> 1.0f`
+  (`powExponentNeedsZeroGuard`), preventing `exp2(0 * log2(0)) = NaN`
+  (`pow_zero_exponent_is_one_msl_air_parity`,
+  `buggy_unprotected_exp2_log2_pow_zero_zero_nan_refuted`).
+- **R-CORE-SHADER-14.3 (`SGN` `NaN -> 0` ordered-select parity)**:
+  Both MSL and Direct AIR MUST lower `SGN` via ordered comparisons
+  (`x > 0 -> 1`, `x < 0 -> -1`, `0/NaN -> 0`), refuting raw MSL `sign(NaN) -> NaN`
+  (`sgn_ordered_select_msl_air_parity`, `buggy_msl_sign_nan_diverges_refuted`).
+- **R-CORE-SHADER-14.4 (`vs_1_x` `mov a0` `Floor` vs `vs_2_0+` `mova` `RoundNearest`)**:
+  `resolveAddressRoundMode(shaderMajor)` MUST select `AddressRoundMode::Floor`
+  for `shaderMajor < 2` and `AddressRoundMode::RoundNearest` for
+  `shaderMajor >= 2`, matching all 6 Wine `visual.c:test_mova` oracle witnesses
+  (`address_round_mode_vs1_floor_vs2_round`, `buggy_vs1_mov_a0_using_round_refuted`).
+
+### 14.2 Shader Cache Axes, Constant Banks & Dual-Backend Gating (`R-VERIF-16`, `Dxmt9ShaderPolicy`)
+
+- **R-VERIF-16.1 (AIR sampler cache-axis containment and separation)**:
+  `boundTextureMask`, `x8AlphaOneTextureMask`, `sampledDepthTextureMask`, and
+  `shadowCompareMask` MUST remain subsets of `sampledSamplers`;
+  `halfSampleSafeMask` MUST be a subset of `declaredSamplers` and strictly
+  disjoint from `sampledDepthTextureMask | shadowCompareMask | fetch4SamplerMask`
+  (`half_sample_safe_disjoint`); `legacyTextureTypes[s]` MUST be zero whenever
+  `!pixelShaderModel1` or sampler `s` is undeclared.
+- **R-VERIF-16.2 (Direct VS constant-bank slot disjointness and upload safety)**:
+  The 11 direct VS bank Metal slots (`{21,2,4,29,22..28}`) MUST be pairwise
+  distinct and disjoint from fixed slots (`{0,1,3,5,6..20,30}`), form a bijection
+  with `[0, 256)` (`vs_direct_bank_slot_disjoint`), and `decideVsBankUpload` /
+  `decideVsDirectBankUpload` MUST never skip stale registers or invalid epochs
+  (`bank_upload_never_skips_stale`).
+- **R-VERIF-16.3 (Dual-backend key isolation and FFP fog gating)**:
+  Shader/archive cache keys MUST distinguish `Msl` from `DirectAir`
+  (`backend_key_injective`), failed AIR compile MUST fail closed to MSL without
+  poisoning the AIR slot, and FFP fog MUST be gated off for `ps_3_0+`
+  (`ps3_ffp_fog_always_off`).
+
+### 14.3 Shader Constant, Address-Clamp, ALU & SM3.0 Varying Linkage (`R-VERIF-19`, `ShaderSemantics`)
+
+- **R-VERIF-19.1 (Unbounded `a0.x` & scratch clamping)**: Relative constant
+  addressing and scratch indices MUST clamp into `[0, 255]` / valid bounds.
+- **R-VERIF-19.2 (Path-independent `def` constant overlay)**: Static and
+  flat/banked relative `def` overlays MUST agree identically across all lowering
+  paths.
+- **R-VERIF-19.3 (`ExtVal` guarded `dxmt9_mul`, `cmp`, `slt`, `sge`, `sat`)**:
+  D3D9 `0 * NaN = 0` / `0 * Inf = 0` guarded multiplication and `cmp` (`>= 0`)
+  semantics MUST hold identically over `ExtVal`.
+- **R-VERIF-19.4 (`FsVolatile` alpha-test & FFP fog canonicalization)**:
+  `resolveFragmentAlphaTestMode` and `encodeFogConfig` MUST canonicalize inactive
+  states to avoid PSO fanout.
+- **R-VERIF-19.5 (Complete `Fin 14 x Fin 16` SM3.0 VS->PS varying linkage)**:
+  `classifySm3Varying`, `texcoordLocn`, and `extraVaryingLocn` MUST be injective,
+  stay within the `< 30` Metal varying slot budget, stay disjoint from
+  `ClipDistance = 31`, and preserve untrimmed inputs.
+
+### 14.4 D3DBC Modifiers, FFP TSS/TexGen, SSA Optimizer, AIR Cache/FP16, FFP Lighting/Fog, Control Flow & Skinning/Points (`R-VERIF-26`–`28`, `31`–`32`, `36`–`37`)
+
+- **R-VERIF-26 (D3DBC Modifiers & Opcodes, `D3dbcSemantics`)**:
+  `ps_1_x` `resultShift` reflection, SM1 vs SM2+ `TEXKILL` mask (`.xyz` vs `.xyzw`),
+  and `LIT` `sx > 0 && sy > 0` specular guard (`R-VERIF-26.1`–`26.4`).
+- **R-VERIF-27 (FFP TSS & TexGen, `FfpSemantics`)**:
+  MSL↔Direct AIR parity across all 26 `D3DTOP_*` opcodes, `D3DTA_*` modifier
+  precedence, and `TCI_*`/`TTFF_*` divisor bounds (`R-VERIF-27.1`–`27.3`).
+- **R-VERIF-28 (SSA Optimizer Soundness, `OptSemantics`)**:
+  Demanded-lane/`Swizzle`/`WriteMaskMerge` exact reductions, `provenLowerBoundForLane`
+  transfer-function soundness (refuting unguarded `Sqrt`/`Rsq`), and `ExtVal`/`RatQ`
+  algebraic peepholes including non-negative-guarded `Pow` strength reduction
+  (`R-VERIF-28.1`–`28.3`).
+- **R-VERIF-31 (Direct AIR Cache-Key Non-Interference & FP16 Safety, `AirCacheFp16Semantics`)**:
+  `StageAirCacheKey` non-interference against `lowerRuntimeAbi` (gating `fogActive`
+  strictly by `!fcFogEligible`, never masking under `useFunctionConstants` when
+  `!fcFogEligible`; SM3.0 `fogActive` sharing; `boundTextureMask`/`legacyTextureTypes`
+  irrelevance) and `normalizeHalfSampleSafeMask` / `normalizeSampledDepthMask`
+  idempotence and precision-sensitive sampler exclusion (`R-VERIF-31.1`–`31.2`).
+- **R-VERIF-32 (FFP Lighting, Clip Planes & Fog Precedence, `FfpLightingSemantics`)**:
+  `COLORVERTEX`+`D3DMCS_*` material routing, `POSITIONT` lighting bypass across MSL
+  and Direct AIR, dual clip-plane mask agreement, 6-plane `min` collapse,
+  `(ViewProj)^{-T}` covector invariance, closed `FfpFogSelection` (`Table > Vertex >
+  Disabled`), spotlight cone `[0, 1]` bounds, and zero-length half-vector guard
+  (`R-VERIF-32.1`–`32.3`).
+- **R-VERIF-36 (Shader Control Flow, `defi`/`defb` & `IFC`/`BREAKC`, `ShaderControlFlowSemantics`)**:
+  `LOOP`/`REP` `[0, 255]` clamping & `aL = init + k * step` termination, `defi`/`defb`
+  overlay precedence, 16-bit bool mask round-trip, and MSL↔Direct AIR `ExtVal`
+  comparison parity (`BinaryKind::Ne -> kFcmpUne (14)`) (`R-VERIF-36.1`–`36.3`).
+- **R-VERIF-37 (FFP Vertex Skinning, Point Sprites & Point Size, `FfpSkinningPointSemantics`)**:
+  `D3DVBF_0WEIGHTS (256)` rigid indexed skinning, 4-bone palette upload coverage,
+  residual blend-weight partition of unity, bone-index clamping, `D3DPT_POINTLIST`
+  point-sprite gating, `POSITIONT` point-scale bypass, exact `POINTSIZE` FourCC
+  triggers (`A2M1`/`A2M0`/`INST`/`CENT`/`RESZ=0x7fa05000`), and point-size clamp
+  bounds (`R-VERIF-37.1`–`37.2`).

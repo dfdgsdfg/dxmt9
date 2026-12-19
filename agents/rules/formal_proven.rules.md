@@ -14,12 +14,9 @@ alwaysApply: false
 # Formal Theorem Proving (`formal_proven.rules.md`)
 
 See [formal.rules.md](formal.rules.md) for overall topology and
-[specs/verification/semantic-proofs/requirements.md](../../specs/verification/semantic-proofs/requirements.md)
-(`R-VERIF-18`–`40`),
-[ring-proofs/requirements.md](../../specs/verification/ring-proofs/requirements.md)
-(`R-VERIF-10`), and
-[formal-proofs/requirements.md](../../specs/verification/formal-proofs/requirements.md)
-(`R-VERIF-11`–`17`).
+[specs/verification/requirements.md](../../specs/verification/requirements.md)
+(`R-VERIF-17`, `21`, `22`, `41` meta-contracts; domain formal contracts live in
+their owning `specs/<domain>/requirements.md`).
 
 ## Pure Lean 4 Hygiene
 

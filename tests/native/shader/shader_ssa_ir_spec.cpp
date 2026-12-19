@@ -1249,7 +1249,7 @@ void testOptSemanticsSoundnessGuards() {
   }
 }
 
-void testRVerif41AluAndAddressRoundParity() {
+void testShaderAluAndAddressRoundParity() {
   // 1) vs_1_1 `mov a0.x, c7.x` MUST lower with UnaryKind::Floor (Wine visual.c:test_mova),
   //    whereas vs_2_0 `mova a0.x, c7.x` MUST lower with UnaryKind::Round.
   auto makeAddrShader = [](u32 major, u32 op) {
@@ -1309,7 +1309,7 @@ void testRVerif41AluAndAddressRoundParity() {
     const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x9412u, words), false, DrawDesc{});
     const IrModule ir = lowerD3dbcToSsaIr(decoded);
-    check(verifyIr(ir).has_value(), "R-VERIF-41 ALU parity shader IR must verify");
+    check(verifyIr(ir).has_value(), "R-CORE-SHADER-14 ALU parity shader IR must verify");
     const std::string msl = emitSsaIrToMsl(ir);
     check(msl.find("3.402823466e+38f") != std::string::npos,
           "SSA MSL RCP must clamp to +-FLT_MAX and guard zero");
@@ -1331,7 +1331,7 @@ int main() {
     testFmaFusionMulAdd();
     testShadowCompareCoordZPreservedThroughOptimizeIr();
     testOptSemanticsSoundnessGuards();
-    testRVerif41AluAndAddressRoundParity();
+    testShaderAluAndAddressRoundParity();
     std::cout << "dxmt9-shader-ssa-ir-spec: PASS\n";
     return 0;
   } catch (const std::exception& e) {

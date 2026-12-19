@@ -1693,3 +1693,13 @@ At each step, preserve the PE/unix ABI, `QueryInterface` key-function
 placement, and capture-off chunk cadence unless that step explicitly owns and
 measures the change. No step may use a later wild run to waive an earlier
 transaction or model/code gate.
+
+---
+
+## Formal Verification Mapping (`R-VERIF-15`)
+
+| Layer | Models & Artifacts | Coverage & Exclusions |
+|---|---|---|
+| Unbounded Lean 4 | `Dxmt9Wire/ChunkValidate.lean` (`validated_chunk_all_offsets_in_bounds`, `reject_before_side_effect`) | Parametric V2 chunk header/section/handle framing and pre-effect rejection (`dxmt9-verify-lean-formal`, `dxmt9-formal-lean-differential-spec`). |
+| Bounded TLA+ / TLC | `PeRecorderCommit.tla`, `PeRecorderSettlement.tla`, `PeRecorderTransition.tla`, `PeDeferredUnixRelease.tla`, `PeConstCutAndEventStallKick.tla`, `IndexedConstTransport.tla`, `PeHotPathDietAndInlineBind.tla`, `PeStateBlockTransaction.tla`, `PeStateBlockValues.tla` | Settlement, capacity rollback, fail-stop, StateBlock value/transaction invariants, indexed constant transport, and named negative controls (`scripts/check/verify_tla.sh`). |
+| Fuzz & Native | `tests/ephyra/v2_validator_abi.{h,cpp}`, `dxmt9-chunk-record-{layout,validation,registry}-spec`, `dxmt9-pe-{transition-algebra,commit-transition,recorder-fault-matrix,stateblock-category}-spec` | Malformed wire bytes, exact C++ struct sizes, and fake-COM RefCount multiplicity (outside abstract TLA+ scope). |

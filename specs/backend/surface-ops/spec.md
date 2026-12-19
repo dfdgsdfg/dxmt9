@@ -217,3 +217,11 @@ Surface operation records are imported into queue-owned execution chunks:
 No surface operation uses a per-operation bridge entry point in the runtime path. The
 bridge carries POD chunk bytes, and the unix side replays imported records into Metal
 commands.
+
+---
+
+## Formal Verification & Reflection Mapping (`R-VERIF-38`)
+
+| Contract | Lean 4 Model | Reflected Header & Production Owners | Evidence & Exclusions |
+|---|---|---|---|
+| `R-VERIF-38` | `Dxmt9Semantics/RectBlitClearSemantics.lean` (8 theorems) | `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp` → `dxmt9_direct_metal_{draw,pass,ops}.mm` | `SCISSOR_CLAMP`/`CLEAR_CLIP`/`STRETCH_PATH` differential oracle, `dxmt9-partial-clear-spec`; bilinear texture filtering and Metal blit pixel output remain covered by GPU oracle tests. |

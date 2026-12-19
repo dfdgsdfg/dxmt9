@@ -107,7 +107,7 @@ struct UpdateTextureMipPlan {
 }
 
 // ============================================================================
-// R-VERIF-42: D3D9 / D3D9Ex Resource Creation Pool, Usage, Mip & SharedHandle
+// R-CORE-4.14..4.17: D3D9 / D3D9Ex Resource Creation Pool, Usage, Mip & SharedHandle
 // ============================================================================
 
 enum class ResourceKind : std::uint8_t {

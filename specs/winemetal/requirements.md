@@ -718,3 +718,13 @@ requires:
 - an upstream DXMT coexistence run using suffix-qualified `winemetal_dxmt9.dll`
   and `winemetal_dxmt9.so`, recording exact Wine commit/release, macOS/GPU,
   loader capability, and bridge ABI hash provenance.
+
+---
+
+## 21. Formal Verification Contracts (Domain-Owned)
+
+Per `R-VERIF-41.1`, `specs/winemetal/` co-owns the cross-boundary PE↔Unix wire
+object identity invariant (`R-VERIF-3.5`, `WireObjectRegistry.tla` — exact
+nonzero `uint32_t` generation and kind match before retain/dispatch, retiring
+slots at `UINT32_MAX` without wrap) and the bridge ABI lockstep handshake
+(`DXMT9_WINEMETAL_CALL_ABI_HASH`, generated from `include/dxmt9/device_c.h`).

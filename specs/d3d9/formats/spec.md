@@ -254,3 +254,12 @@ draws hash to distinct PSOs, and the backend sets
 `A2M1`/`A2M0` tokens are accepted as aliases.
 
 **Implementation status.** INTZ/DF16/DF24 are implemented. RESZ `CheckDeviceFormat` rejection (`Unsupported` / `NOTAVAILABLE`) and the PE `D3D9_RESZ_MAGIC` depth-resolve command trigger are implemented; NULL and ATOC are classified in `formatTable()` (`Optional` placeholders) with full colorless-RT / ATOC render-state behavior deferred; NVDB and RAWZ are specified as Unsupported. See `specs/d3d9/gap_d3d9.md` for live status.
+
+---
+
+## Formal Verification & Reflection Mapping
+
+| Contract | Lean 4 Model | Reflected Headers & Owners | Grounding & Exclusions |
+|---|---|---|---|
+| `R-VERIF-20` | `Dxmt9Semantics/StateFormatSemantics.lean` (18 theorems) | `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`, `src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp` → `dxmt9_format_convert.{hpp,cpp}`, `d3d9_lock_flags.hpp`, `d3d9_pe_buffer_hazard.hpp`, `device_c_resources.cpp`, `core_buffer.cpp` | `dxmt9-semantics-lean-differential-spec`, `dxmt9-semantics-metal-gpu-oracle-spec` (`X8R8G8B8`/`X1R5G5B5`/`L8`/`A8L8` swizzle & write-mask readback), `dxmt9-discard-range-upload-spec`, `dxmt9-pe-buffer-lock-order-spec`. Hardware BCn block decoding & float blend rounding remain outside Lean scope. |
+| `R-VERIF-34` | `Dxmt9Semantics/FormatLayoutSemantics.lean` (8 theorems) | `src/d3d9/wire/d3d9_format_layout_tables.generated.hpp` → `d3d9_pe_device_child_surface_internal.hpp`, `device_c_resources_texture.cpp`, `core_{texture,surface}.cpp` | `FMT_UMA_LAYOUT`/`FMT_SUBRECT_OFF` differential oracle; hardware texture compression/view backing layout remains outside Lean scope. |

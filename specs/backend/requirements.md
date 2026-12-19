@@ -930,3 +930,78 @@ allocation absorbs the expected fraction of total `MTLTexture` /
 deferred-destroy sequence-ID gate as direct allocations
 (`R-BACK-5.6` / `R-BACK-7.3`). Heap reclamation cannot occur while any
 heap-backed resource is referenced by an in-flight chunk.
+
+---
+
+## 15. Formal Verification Contracts (Domain-Owned)
+
+Per `R-VERIF-41.1`, `specs/backend/` owns the formal proof and reflection
+contracts for coordinate/rasterizer semantics, vertex/instancing descriptors,
+sampler state, depth/stencil state, and MRT blend/PSO key canonicalization.
+Legacy `R-VERIF-*` IDs are preserved unchanged; new obligations carry
+`R-BACK-*` IDs.
+
+### 15.1 MRT Blend, `SEPARATEALPHABLEND`, `COLORWRITEENABLE`, `MULTISAMPLEMASK` & PSO Key Canonicalization (`BlendMrtPsoSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/BlendMrtPsoSemantics.lean`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/dxmt9/pipeline/dxmt9_pipeline_key.cpp`,
+`include/dxmt9/core_constants.hpp`.
+
+- **R-BACK-3.26 (Idempotent canonicalization & 4-bit `colorWriteMask` masking)**:
+  `canonicalizeBlendKey` MUST be idempotent, mask `colorWriteMask` to 4 bits
+  (`& 0xf`), reset inactive blend ops/factors to `(Add, One, Zero)`, and collapse
+  unattached RTs (`pixelFormat = 0`) (`canonicalize_blend_key_idempotent`,
+  `canonicalize_blend_key_masks_write_mask_4bit`,
+  `buggy_unmasked_write_mask_pso_fanout_refuted`).
+- **R-BACK-3.27 (Single-source MRT/SeparateAlpha blend key resolution)**:
+  `resolveBlendKey` MUST unify `makeBlendAttachmentKeysImpl` and
+  `makeDirectShaderVariantKey`, produce already-canonical keys, ignore ops/factors
+  when `blendEnabled = false`, and resolve `BOTHSRCALPHA`/`BOTHINVSRCALPHA`
+  independently on RGB vs Alpha lanes under `SEPARATEALPHABLENDENABLE`
+  (`resolve_blend_key_already_canonical`,
+  `resolve_blend_key_disabled_ignores_factors_and_ops`,
+  `resolve_blend_key_separate_alpha_independent_from_rgb`).
+- **R-BACK-3.28 (`MULTISAMPLEMASK` & `AlphaToCoverage` gating)**:
+  `multisampleMaskActive` MUST handle `sampleCount <= 1`, `2..31`, and `>= 32`
+  without shift UB, and `alphaToCoverageEnabled` MUST match `ATOC`/`A2M1`/`A2M0`
+  (`multisample_mask_active_exact_bounds`, `alpha_to_coverage_fourcc_policy_exact`).
+
+### 15.2 Coordinate, Rasterization & Screen-Space Semantics (`R-VERIF-18`, `CoordSemantics`)
+
+- **R-VERIF-18.1–18.4**: Exact rational `halfPixelFixup` commutative lift
+  (`-1/H` sign & magnitude, refuting `+1/H`), clip-divide equivalence, full-screen
+  quad coverage, `POSITIONT` equivalence, `VPOS` exact inversion, `CullMode` +
+  `VFACE` winding polarity, scissor containment, clip-Z, and depth-bias scaling.
+
+### 15.3 Vertex Descriptors, Instancing & Sampler State (`R-VERIF-23`, `R-VERIF-24`)
+
+- **R-VERIF-23 (Vertex & Instancing, `VertexSemantics`)**:
+  `D3DDECLTYPE 0..16` Metal vertex format mapping, `D3DSTREAMSOURCE_INDEXEDDATA`
+  vs `INSTANCEDATA` per-vertex/per-instance stream stepping, and unaligned
+  `RawBufferPull` MSL load safety (`R-VERIF-23.1`–`23.3`).
+- **R-VERIF-24 (Sampler State, `SamplerSemantics`)**:
+  Address/min/mag/mip/border mappings, `maxAnisotropy` `[1, 16]` clamping &
+  `ANISOTROPIC` gating, `MIPFILTER = ANISOTROPIC` normalization, and L0 sampler
+  `depthCompare` transition guard (`R-VERIF-24.1`–`24.3`).
+
+### 15.4 Depth/Stencil, Two-Sided Stencil & Write-Predicate Soundness (`R-VERIF-33`, `DepthStencilSemantics`)
+
+- **R-VERIF-33.1 (Two-sided stencil `D3DCULL_NONE` gate)**:
+  `D3DRS_TWOSIDEDSTENCILMODE` MUST activate CCW stencil operations iff
+  `twoSided && cullMode == D3DCULL_NONE (1)`
+  (`effective_two_sided_stencil_requires_cull_none`,
+  `buggy_twosided_stencil_ignores_cull_mode_refuted`).
+- **R-VERIF-33.2 (Depth/stencil operational equivalence)**:
+  When `hasDepth = false` or `D3DRS_ZENABLE = 0`, Metal MUST force
+  `depthWrite = false` and `depthCompare = Always`; `translateDepthStencil` MUST
+  preserve D3D9 depth/stencil test and write outcomes across CW and CCW faces
+  under `MTLWindingClockwise` (`depth_disabled_forces_no_write_and_always_compare`,
+  `depth_stencil_translation_preserves_d3d9`).
+- **R-VERIF-33.3 (Write-effect and always-pass predicate soundness)**:
+  `drawWritesStencilState` (invalid op `0 -> Keep`, CCW gated on
+  `effectiveTwoSidedStencil`, 8-bit mask truncation), `stencilTestIsAlwaysPass`,
+  and `depthCanWrite` MUST be sound over all 8-bit stencil states
+  (`stencil_can_write_sound`, `stencil_always_pass_sound`,
+  `invalid_stencil_op_zero_is_keep_and_depth_write_exact`,
+  `stencil_mask_truncation_8bit`).

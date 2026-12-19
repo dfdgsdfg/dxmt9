@@ -65,3 +65,37 @@ corresponding cursor behavior is observable.
 `D3DCAPS9::VertexShaderVersion` and `PixelShaderVersion` must be capped to the
 selected shader model (`0` disables shaders, `1` caps to `1_1`/`1_4`, `2` caps
 to `2_0`, `3` preserves `3_0`) while keeping `R-CAPS-1` consistency intact.
+
+---
+
+## Formal Verification Contracts (`R-VERIF-35`)
+
+Relocated from `specs/verification/semantic-proofs/` per `R-VERIF-41.1` (legacy
+IDs preserved unchanged).
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/FormatCapsSemantics.lean`,
+`src/d3d9/wire/d3d9_format_layout_tables.generated.hpp`,
+`src/d3d9/core/core_format.cpp`,
+`src/d3d9/pe/d3d9_pe_factory.cpp`.
+
+- **R-VERIF-35.1 (Cross-layer RT/DS capability vs Metal pixel format soundness)**:
+  Every format passing `UsageRenderTarget` MUST be `NullRt` or map to a valid
+  non-depth Metal color format; every format passing `UsageDepthStencil` MUST
+  map to a Metal format with `formatHasDepthAspect = true`
+  (`check_format_rt_implies_valid_metal_color`,
+  `check_format_ds_implies_metal_depth_aspect`).
+- **R-VERIF-35.2 (`AutoGenMipmap`, `PostPixelShaderBlending` & unsupported format invariants)**:
+  `UsageAutoGenMipmap` MUST reject depth-stencil, compressed, 32-bit float
+  (`R32F`/`G32R32F`/`A32B32G32R32F`), `NullRt`, and `Unknown`-backend formats;
+  `UsageQueryPostPixelShaderBlending` MUST reject `G32R32F`, `A32B32G32R32F`, and
+  `NullRt`; unsupported formats MUST always fail
+  (`check_format_autogen_excludes_ds_compressed_f32_null`,
+  `check_format_post_ps_blend_excludes_g32_a32_null`,
+  `check_format_unsupported_always_rejected`).
+- **R-VERIF-35.3 (Vendor DF16/DF24, depth-as-texture, AUTOGEN & MSAA policies)**:
+  `DF16`/`DF24` MUST be gated by `supportDFFormats && !isNvidia`, PE
+  `CheckDeviceFormat` depth-as-texture and `AUTOGEN` policies MUST reflect the
+  proved gates, and MSAA (`> 1`) MUST require supported sample counts (`{2, 4, 8}`)
+  and RT or DS support (`check_format_df_nvidia_policy_exact`,
+  `check_format_depth_as_texture_and_autogen_policy`,
+  `check_msaa_requires_rt_or_ds_and_supported_count`).

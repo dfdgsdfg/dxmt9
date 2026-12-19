@@ -832,3 +832,130 @@ index, while broad or unknown state mutation must invalidate that index and forc
 a rebuild before reuse. Equal contents and usage must recover the same identity
 after an A→B→A sequence; generation-only identity is insufficient. A hash match
 must not bypass the authoritative payload shape and byte comparison.
+
+---
+
+## 12. Formal Verification Contracts (Domain-Owned)
+
+Per `R-VERIF-41.1`, the D3D9 frontend owns the formal proof and reflection
+contracts for resource creation/copy, StateBlock algebra, FVF/topology decoding,
+and transform matrix stack semantics. Legacy `R-VERIF-*` IDs are preserved
+unchanged; new obligations carry `R-CORE-*` IDs.
+
+### 12.1 Resource Creation Pool, Usage, Mip-Levels & Shared Handles (`ResourceCreateSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/ResourceCreateSemantics.lean`,
+`src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`,
+`src/d3d9/pe/d3d9_pe_device_com_resources.cpp`.
+
+- **R-CORE-4.14 (Full mip-chain count & explicit level bounds)**:
+  `fullMipLevelCount` MUST be positive and monotone, and `validateTextureLevels`
+  MUST reject any zero dimension or explicit `levels > fullMipLevelCount(maxDim)`
+  (`full_mip_level_count_positive_and_monotone`,
+  `validate_texture_levels_rejects_zero_dim_and_overlong`).
+- **R-CORE-4.15 (`D3DUSAGE_AUTOGENMIPMAP` creation contract)**:
+  `validateAutogenTexture` MUST reject volume textures, `D3DPOOL_SYSTEMMEM`,
+  `D3DPOOL_SCRATCH`, and `levels > 1`, and `seedTextureLevelCount` MUST return `1`
+  when `levels = 0` with `AUTOGENMIPMAP`
+  (`validate_autogen_rejects_volume_sysmem_scratch_and_multi_level`).
+- **R-CORE-4.16 (Universal D3D9Ex `D3DPOOL_MANAGED` rejection & Pool×Usage compatibility)**:
+  `validateResourcePoolAndUsage` MUST reject `D3DPOOL_MANAGED` on D3D9Ex across ALL
+  resource kinds (textures, buffers, and surfaces), reject `SCRATCH` on buffers and
+  `MANAGED` on offscreen plain surfaces, enforce `RT`/`DS => DEFAULT` and
+  `!(RT|DS && DYNAMIC)`, and reject `DYNAMIC` on `MANAGED`/`SCRATCH`
+  (`ex_rejects_managed_pool_for_all_resources`,
+  `buggy_ex_buffer_allowing_managed_pool_refuted`,
+  `buffer_rejects_scratch_and_offscreen_rejects_managed`).
+- **R-CORE-4.17 (Shared-handle `HRESULT` policy)**:
+  `validateSharedHandle` MUST return `E_NOTIMPL` on non-Ex devices and enforce exact
+  Wine pool/level contracts on D3D9Ex (`D3DERR_NOTAVAILABLE` on non-`DEFAULT` buffers,
+  `SYSTEMMEM` 1-mip user memory for 2D textures) (`shared_handle_non_ex_always_not_impl`,
+  `shared_handle_ex_pool_policy_exact`).
+
+### 12.2 Resource Pool & Copy Contracts (`R-VERIF-25`, `ResourceCopySemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/ResourceCopySemantics.lean`,
+`src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device_com_resources.cpp`.
+
+- **R-VERIF-25.1 (Resource pool copy validity)**:
+  `UpdateSurface` (`SYSTEMMEM -> DEFAULT`), `GetRenderTargetData` (`DEFAULT -> SYSTEMMEM`),
+  `UpdateTexture` (`SYSTEMMEM -> DEFAULT`), and `StretchRect` (`DEFAULT -> DEFAULT`)
+  MUST obey the reflected `4 x 4 x 4` pool-pair matrix across 2D, Cube, and Volume
+  resources (`copy_op_pool_matrix_exact`).
+- **R-VERIF-25.2 (`UpdateTexture` mip-chain sub-level planning)**:
+  `resolveUpdateTextureMipPlan` MUST locate exact mip-halving sub-level alignments
+  across mismatched pyramid dimensions and stay strictly within source and
+  destination level counts (`update_texture_mip_plan_bounds_and_match`).
+- **R-VERIF-25.3 (UMA storage mode correspondence)**:
+  D3D9 pools MUST map monotonically to Apple Silicon UMA Metal storage modes
+  without violating CPU/GPU access contracts (`uma_storage_mode_sound`).
+
+### 12.3 StateBlock Capture/Apply Algebra & Default State (`R-VERIF-29`, `StateBlockSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/StateBlockSemantics.lean`,
+`src/d3d9/wire/d3d9_stateblock_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_state_views.hpp`,
+`src/d3d9/pe/d3d9_pe_default_state.hpp`.
+
+- **R-VERIF-29.1 (Exhaustive `D3DSBT_*` scope partition)**:
+  Every `D3DRS_*` (`Fin 256`), `D3DTSS_*` (`Fin 64`), `D3DSAMP_*` (`Fin 16`), and
+  device category (`Fin 22`) MUST be classified by the reflected `StateBlockScope`
+  partition: 61 pixel RS / 45 vertex RS / 4 shared RS, 18 pixel / 2 vertex TSS,
+  sampler `1..12` pixel / `13` vertex, and 10 vertex categories including
+  `StreamFrequency` (`stateBlock_renderState_exact_counts`,
+  `stateBlock_pixel_critical_states_included`,
+  `stateBlock_vertex_critical_states_included`, `stateBlock_tss_exact_partition`,
+  `stateBlock_sampler_disjoint_cover`, `stateBlock_category_partition`).
+- **R-VERIF-29.2 (D3D9 initial / `Reset()` default state reflection)**:
+  Initial/`Reset()` defaults for `D3DRS_*`, `D3DTSS_*` (`0..7`), and `D3DSAMP_*`
+  (`0..19`) MUST be reflected from Lean 4 with dynamic overrides only for
+  `D3DRS_ZENABLE` and `D3DRS_POINTSIZE_MAX` (`stateBlock_default_state_invariants`).
+- **R-VERIF-29.3 (Abstract `Capture`/`Apply` restoration & isolation laws)**:
+  `Capture` and `Apply` MUST satisfy identity, masked restoration, unmasked
+  isolation, idempotence, and right-biased composition (`stateBlock_capture_apply_laws`,
+  `buggy_pre_fix_stateblock_omissions_refuted`).
+
+### 12.4 FVF-to-VertexDeclaration Synthesis & Primitive Topology Algebra (`R-VERIF-30`, `FvfTopologySemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/FvfTopologySemantics.lean`,
+`src/d3d9/wire/d3d9_fvf_topology_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device_impl.hpp`,
+`src/d3d9/pe/d3d9_pe_process_vertices.cpp`,
+`src/d3d9/pe/d3d9_pe_device.cpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_prefetch.mm`.
+
+- **R-VERIF-30.1 (Canonical FVF position mask `0x400E`, blend/texcoord decoding & stride)**:
+  FVF position decoding MUST mask with `0x400E` (`XYZW` vs `XYZ`), decode
+  `TEXCOORDSIZE1..4` identically across PE and Unix/Metal, emit contiguous
+  4-byte-aligned elements summing to `fvfVertexStride`, and emit `BLENDINDICES`
+  for `XYZB5` (`fvf_position_mask_distinguishes_xyzw_from_xyz`,
+  `fvf_texcoord_format_table_exact`, `fvf_elements_contiguous_and_aligned`,
+  `fvf_xyzb_total_bytes_exact`, `fvf_stride_and_xyzw_shift_exact`).
+- **R-VERIF-30.2 (Primitive topology vertex count & `TRIANGLEFAN` expansion)**:
+  `primitiveVertexCount` MUST return `0` when `primitiveCount = 0` across all 6
+  topologies, reject invalid topologies or 32-bit overflow via `std::optional`,
+  and `TRIANGLEFAN -> TRIANGLELIST` expansion MUST emit distinct in-bounds indices
+  `< n + 2` (`primitive_vertex_count_zero_is_zero`,
+  `primitive_vertex_count_monotone_and_exact`,
+  `triangle_fan_expansion_bounds_and_distinct`).
+
+### 12.5 Transform Matrix Stack, `MultiplyTransform` & Normal Matrix Algebra (`R-VERIF-40`, `TransformMatrixSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/TransformMatrixSemantics.lean`,
+`src/d3d9/wire/d3d9_present_params_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device.cpp`.
+
+- **R-VERIF-40.1 (Row-vector 4×4 matrix algebra & D3D9 `MultiplyTransform` left-multiply)**:
+  4×4 multiplication MUST be associative with identity and associate with row
+  vectors; `MultiplyTransform(State, pMatrix)` MUST compute `(*pMatrix) * current`
+  (`mat4_mul_assoc`, `mat4_identity_left_right`, `vec_mul_mat_assoc`,
+  `d3d9_multiply_transform_applies_arg_first`,
+  `buggy_right_multiply_transform_scales_translation_refuted`).
+- **R-VERIF-40.2 (Normal matrix orthogonality, transpose laws & slot injectivity)**:
+  Normal transform `(WV)^{-T}` MUST preserve `(t * M) · (n * M^{-T}) = t · n`,
+  transpose MUST be involutive and anti-multiplicative, and transform state slot
+  mapping MUST be injective (`normal_matrix_preserves_orthogonality`,
+  `mat4_transpose_involutive_and_antimultiplicative`,
+  `d3d9_transform_state_index_injective`).

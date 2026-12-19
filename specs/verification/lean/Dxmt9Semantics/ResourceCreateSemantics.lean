@@ -1,5 +1,5 @@
 /-!
-  # R-VERIF-42: D3D9 Resource Creation Pool, Usage, Mip-Levels & Shared-Handle Semantics
+  # R-CORE-4.14..4.17: D3D9 Resource Creation Pool, Usage, Mip-Levels & Shared-Handle Semantics
 
   Formally verifies the complete D3D9 / D3D9Ex resource creation parameter contract
   shared across `CreateTexture`, `CreateVolumeTexture`, `CreateCubeTexture`,
@@ -173,7 +173,7 @@ private theorem fullMipLevelCount_mono :
       have hrec := ih (a / 2) (b / 2) hdiv hbk
       omega
 
-/-- **Theorem 1 (`R-VERIF-42.1`)**: `fullMipLevelCount` is always `≥ 1` and
+/-- **Theorem 1 (`R-CORE-4.14`)**: `fullMipLevelCount` is always `≥ 1` and
     monotonically non-decreasing in `maxDim`. -/
 theorem full_mip_level_count_positive_and_monotone :
     (∀ d : Nat, fullMipLevelCount d ≥ 1) ∧
@@ -185,7 +185,7 @@ theorem full_mip_level_count_positive_and_monotone :
   · intro a b hab
     exact fullMipLevelCount_mono b a b hab (Nat.le_refl b)
 
-/-- **Theorem 2 (`R-VERIF-42.1`)**: `validateTextureLevels` rejects any zero axis
+/-- **Theorem 2 (`R-CORE-4.14`)**: `validateTextureLevels` rejects any zero axis
     and any explicit `levels > fullMipLevelCount maxDim`, while always accepting
     `levels = 0` when `minDim > 0`. -/
 theorem validate_texture_levels_rejects_zero_dim_and_overlong :
@@ -209,7 +209,7 @@ theorem validate_texture_levels_rejects_zero_dim_and_overlong :
       simp [beq_eq_false_iff_ne]; omega
     simp [h0]
 
-/-- **Theorem 3 (`R-VERIF-42.2`)**: `D3DUSAGE_AUTOGENMIPMAP` rejects volume textures,
+/-- **Theorem 3 (`R-CORE-4.15`)**: `D3DUSAGE_AUTOGENMIPMAP` rejects volume textures,
     `SYSTEMMEM`, `SCRATCH`, and `levels > 1`, and `seedTextureLevelCount` returns `1`
     for `AUTOGENMIPMAP` when `levels = 0`. -/
 theorem validate_autogen_rejects_volume_sysmem_scratch_and_multi_level :
@@ -235,7 +235,7 @@ theorem validate_autogen_rejects_volume_sysmem_scratch_and_multi_level :
     · simp [kUsageAutogenMipmap, hbad, h0, h1]
   · intro w h d; rfl
 
-/-- **Theorem 4 (`R-VERIF-42.3`)**: On D3D9Ex (`extended = true`), `D3DPOOL_MANAGED`
+/-- **Theorem 4 (`R-CORE-4.16`)**: On D3D9Ex (`extended = true`), `D3DPOOL_MANAGED`
     is unconditionally rejected for EVERY resource kind (textures, buffers, surfaces). -/
 theorem ex_rejects_managed_pool_for_all_resources :
     ∀ (kind : ResourceKind) (usage : Nat),
@@ -243,7 +243,7 @@ theorem ex_rejects_managed_pool_for_all_resources :
   intro kind usage
   rfl
 
-/-- **Theorem 5 (`R-VERIF-42.3` negative control)**: The pre-fix buffer validator
+/-- **Theorem 5 (`R-CORE-4.16` negative control)**: The pre-fix buffer validator
     accepted `D3DPOOL_MANAGED` on D3D9Ex devices, violating the D3D9Ex contract. -/
 theorem buggy_ex_buffer_allowing_managed_pool_refuted :
     buggyPreFixBufferPoolValid kPoolManaged = true ∧
@@ -251,7 +251,7 @@ theorem buggy_ex_buffer_allowing_managed_pool_refuted :
     validateResourcePoolAndUsage .indexBuffer true kPoolManaged 0 = false := by
   decide
 
-/-- **Theorem 6 (`R-VERIF-42.3`)**: Buffers reject `SCRATCH` and `DYNAMIC+MANAGED`,
+/-- **Theorem 6 (`R-CORE-4.16`)**: Buffers reject `SCRATCH` and `DYNAMIC+MANAGED`,
     offscreen surfaces reject `MANAGED`, and textures with `RT`/`DS` require `DEFAULT`
     and reject `DYNAMIC`. -/
 theorem buffer_rejects_scratch_and_offscreen_rejects_managed :
@@ -277,7 +277,7 @@ theorem buffer_rejects_scratch_and_offscreen_rejects_managed :
         simp [hgt, hmanaged, kUsageRenderTarget, kUsageDepthStencil, hneB]
   · intro ext; cases ext <;> rfl
 
-/-- **Theorem 7 (`R-VERIF-42.4`)**: A non-null `pSharedHandle` on a non-Ex D3D9
+/-- **Theorem 7 (`R-CORE-4.17`)**: A non-null `pSharedHandle` on a non-Ex D3D9
     device ALWAYS returns `E_NOTIMPL` across every resource kind, pool, and level. -/
 theorem shared_handle_non_ex_always_not_impl :
     ∀ (kind : ResourceKind) (pool levels : Nat),
@@ -285,7 +285,7 @@ theorem shared_handle_non_ex_always_not_impl :
   intro kind pool levels
   rfl
 
-/-- **Theorem 8 (`R-VERIF-42.4`)**: On D3D9Ex, shared handles obey the exact Wine
+/-- **Theorem 8 (`R-CORE-4.17`)**: On D3D9Ex, shared handles obey the exact Wine
     pool/level contract:
     - `VB`/`IB` + non-`DEFAULT` -> `D3DERR_NOTAVAILABLE`
     - `Texture2D` + `SYSTEMMEM` -> `ok` iff `levels = 1`

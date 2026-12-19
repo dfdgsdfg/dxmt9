@@ -28,7 +28,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - [configuration/gap](configuration/gap.md) - runtime configuration parser, precedence, per-app profiles, and diagnostic log/cache contracts.
 - [deploy/gap](deploy/gap.md) - Wine PE / winemetal deployment.
 - [tracing/gap](tracing/gap.md) - engine-integrated Perfetto, correlated performance traces, REA probes, and observer qualification.
-- [verification/gap](verification/gap.md) - TLA+, Lean 4 formal proofs, and deterministic native verification shortfalls (plus subtopic gaps [ring-proofs](verification/ring-proofs/gap.md), [formal-proofs](verification/formal-proofs/gap.md), [semantic-proofs](verification/semantic-proofs/gap.md)).
+- [verification/gap](verification/gap.md) - meta-verification, proof-binding, and `R-VERIF-41` infrastructure shortfalls (domain-owned formal contracts live in their owning `specs/<domain>/` specs).
 - [tests/gap](tests/gap.md) - test corpus, Wine conformance, and unit-first DoD gaps.
 - [experiments/gap](experiments/gap.md) - wild integration experiment coverage.
 - [benchmarks/gap](benchmarks/gap.md) - benchmark harness, workloads, and regression-policy gaps.
@@ -92,8 +92,5 @@ status, and [log](log.md) for spec-tree maintenance history.
 - tracing/clocks: [spec](tracing/clocks/spec.md) - PE QPC direct endpoint point brackets and built-in Metal GPU timing.
 - tracing/external-probes: [spec](tracing/external-probes/spec.md) - external address/register probe manifest and join contract.
 - tracing/artifact-retention: [spec](tracing/artifact-retention/spec.md) - bounded storage, recoverable compression, and evidence-aware cleanup.
-- verification: [requirements](verification/requirements.md), [spec](verification/spec.md) - [temporal evidence](verification/spec.md#temporal-evidence), bounded models, implementation checks and [cost-guided search](verification/spec.md#cost-guided-search).
-- verification/ring-proofs: [requirements](verification/ring-proofs/requirements.md), [spec](verification/ring-proofs/spec.md), [gap](verification/ring-proofs/gap.md) - unbounded Lean 4 proofs, TLA+ concurrency correspondence, and falsifiable C++/Ephyra differential checks across all command, upload, UMA, bump, and rename rings (`R-VERIF-10.*`).
-- verification/formal-proofs: [requirements](verification/formal-proofs/requirements.md), [spec](verification/formal-proofs/spec.md), [gap](verification/formal-proofs/gap.md) - Tier 1 (state/binding shadow, PSO memo, constant dirty, pass elision, TBDR DAG/barriers), Tier 2 (resource lifetime/waterlines, query lifecycle, V2 chunk validator), and Tier 3 (shader cache axes, direct const-bank slots, backend/FFP gating) unbounded Lean 4 proofs and differential oracle contracts (`R-VERIF-11.*`–`17.*`).
-- verification/semantic-proofs: [requirements](verification/semantic-proofs/requirements.md), [spec](verification/semantic-proofs/spec.md), [gap](verification/semantic-proofs/gap.md) - D3D9 -> Transform -> Metal commutative-diagram Lean 4 semantic soundness proofs, C++ differential oracle binding, and Metal GPU hardware grounding for coordinates/rasterization (`R-VERIF-18`), shader constant/ALU lowering (`R-VERIF-19`), and state/format/swizzle translation (`R-VERIF-20`–`21`).
+- verification: [requirements](verification/requirements.md), [spec](verification/spec.md) - meta-verification methodology, [temporal evidence](verification/spec.md#temporal-evidence), Lean 4 hygiene/reflection (`R-VERIF-17`, `21`, `22`), `R-VERIF-41` architecture, and [cost-guided search](verification/spec.md#cost-guided-search). Domain formal contracts live in their owning `specs/<domain>/` specs.
 - winemetal: [requirements](winemetal/requirements.md), [spec](winemetal/spec.md) - Wine/Metal bridge contracts.

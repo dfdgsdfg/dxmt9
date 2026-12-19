@@ -241,7 +241,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TransformMatrix.mat4_transpose_involutive_and_antimultiplicative
 #print axioms Dxmt9Semantics.TransformMatrix.d3d9_transform_state_index_injective
 
--- R-VERIF-41: Shader ALU & Address-Rounding Dual-Backend Parity
+-- R-CORE-SHADER-14: Shader ALU & Address-Rounding Dual-Backend Parity
 #print axioms Dxmt9Semantics.ShaderAluParity.rcp_zero_and_clamp_msl_air_parity
 #print axioms Dxmt9Semantics.ShaderAluParity.buggy_raw_ieee_rcp_zero_yields_inf_refuted
 #print axioms Dxmt9Semantics.ShaderAluParity.pow_zero_exponent_is_one_msl_air_parity
@@ -251,7 +251,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ShaderAluParity.address_round_mode_vs1_floor_vs2_round
 #print axioms Dxmt9Semantics.ShaderAluParity.buggy_vs1_mov_a0_using_round_refuted
 
--- R-VERIF-42: D3D9 Resource Creation Pool, Usage, Mip-Levels & Shared-Handle Semantics
+-- R-CORE-4.14..4.17: D3D9 Resource Creation Pool, Usage, Mip-Levels & Shared-Handle Semantics
 #print axioms Dxmt9Semantics.ResourceCreate.full_mip_level_count_positive_and_monotone
 #print axioms Dxmt9Semantics.ResourceCreate.validate_texture_levels_rejects_zero_dim_and_overlong
 #print axioms Dxmt9Semantics.ResourceCreate.validate_autogen_rejects_volume_sysmem_scratch_and_multi_level
@@ -261,7 +261,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ResourceCreate.shared_handle_non_ex_always_not_impl
 #print axioms Dxmt9Semantics.ResourceCreate.shared_handle_ex_pool_policy_exact
 
--- R-VERIF-43: MRT Blend, SEPARATEALPHABLEND, COLORWRITEENABLE, MULTISAMPLEMASK & PSO Key Canonicalization
+-- R-BACK-3.26..3.28: MRT Blend, SEPARATEALPHABLEND, COLORWRITEENABLE, MULTISAMPLEMASK & PSO Key Canonicalization
 #print axioms Dxmt9Semantics.BlendMrtPso.canonicalize_blend_key_idempotent
 #print axioms Dxmt9Semantics.BlendMrtPso.canonicalize_blend_key_masks_write_mask_4bit
 #print axioms Dxmt9Semantics.BlendMrtPso.buggy_unmasked_write_mask_pso_fanout_refuted
@@ -271,7 +271,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.BlendMrtPso.multisample_mask_active_exact_bounds
 #print axioms Dxmt9Semantics.BlendMrtPso.alpha_to_coverage_fourcc_policy_exact
 
--- R-VERIF-44: Indexed Draw Bounds, BaseVertexIndex, StageIn vs RawBufferPull & Stream Frequency
+-- R-BACK-45.21..45.24: Indexed Draw Bounds, BaseVertexIndex, StageIn vs RawBufferPull & Stream Frequency
 #print axioms Dxmt9Semantics.DrawIndexedBounds.indexed_triangles_fit_implies_byte_bounds_and_no_u64_overflow
 #print axioms Dxmt9Semantics.DrawIndexedBounds.indexed_triangles_fit_zero_primitives_false
 #print axioms Dxmt9Semantics.DrawIndexedBounds.repeat_indexed_requires_non_negative_current_base_vertex

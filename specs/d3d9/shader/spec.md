@@ -929,3 +929,14 @@ per-opcode coverage diff plus focused `.shader_test` fixtures under
 `tests/shader_runner/corpus/`, with upstream URL, commit, model, opcode
 coverage, license scope, and drift-check status recorded. This keeps
 vkd3d a behaviour oracle instead of an implementation dependency.
+
+---
+
+## Formal Verification & Reflection Mapping
+
+| Contract | Lean 4 / TLA+ Models | Reflected Headers & Production Owners | Grounding & Exclusions |
+|---|---|---|---|
+| `R-VERIF-16` | `Dxmt9ShaderPolicy/ShaderPolicy.lean`, `ShaderDualBackendCache.tla`, `DirectAirDefaultPromotionAndTileInput.tla`, `FunctionConstantSpecialization.tla`, `VsConstantBankSplit.tla`, `AirDynamicBankSwitch.tla`, `UnifiedShaderIrPipeline.tla` | `dxmt9_shader_air_cache_axes.hpp`, `dxmt9_vs_const_banks.hpp`, `dxmt9_shader_backend_adt.hpp` | `dxmt9-verify-lean-formal`, `dxmt9-formal-lean-differential-spec`, `dxmt9-shader-air-runtime-abi-spec` |
+| `R-VERIF-19` | `Dxmt9Semantics/ShaderSemantics.lean` (21 theorems) | `src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp` → `dxmt9_shader_varying_linkage.hpp`, `dxmt9_draw_state.{hpp,cpp}`, `dxmt9_shader_runtime_{abi,msl}.cpp` | `dxmt9-semantics-lean-differential-spec`, `dxmt9-semantics-metal-gpu-oracle-spec`, `dxmt9-shader-air-runtime-abi-spec` |
+| `R-VERIF-26`–`28` | `D3dbcSemantics.lean`, `FfpSemantics.lean`, `OptSemantics.lean` (14+ theorems) | `dxmt9_shader_semantics_tables.generated.hpp`, `dxmt9_opt_tables.generated.hpp` → `dxmt9_shader_ssa_{lower,opt}.cpp`, `dxmt9_ffp_{shaders,ir_lower}.cpp` | `dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-ir-opt-prop-spec`, `shader_runner_dxmt9` |
+| `R-VERIF-31`–`32`, `36`–`37`, `R-CORE-SHADER-14` | `AirCacheFp16Semantics.lean` (9), `FfpLightingSemantics.lean` (8), `ShaderControlFlowSemantics.lean` (8), `FfpSkinningPointSemantics.lean` (8), `ShaderAluParitySemantics.lean` (8) | `dxmt9_shader_semantics_tables.generated.hpp` → `dxmt9_pipeline_cache.mm`, `dxmt9_ffp_{shaders,ir_lower}.cpp`, `dxmt9_direct_metal_{constants.cpp,draw.mm}`, `dxmt9_shader_{ssa_lower,ssa_msl,runtime_msl,air_ops}.cpp` | `dxmt9-semantics-lean-differential-spec`, `dxmt9-core-ffp-state-key-spec`, `dxmt9-shader-{ssa-ir,transform,dual-backend-prop,air-runtime-abi}-spec`, `dxmt9-shader-agx-audit`. Full LLVM bitcode serialization, Metal compiler optimizations, and IEEE ULP bounds remain outside Lean scope. |

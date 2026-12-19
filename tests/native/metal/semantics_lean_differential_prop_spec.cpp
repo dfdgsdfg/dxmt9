@@ -1751,14 +1751,14 @@ void testSkinningRectPresentAndTransformDifferential(const std::string& oraclePa
 }
 
 // ============================================================================
-// R-VERIF-41..44 Differential: ALU Parity, Resource Creation, Blend/MRT, Draw Bounds
+// Domain-owned formal contracts: R-CORE-SHADER-14, R-CORE-4.14..4.17, R-BACK-3.26..3.28, R-BACK-45.21..45.24
 // ============================================================================
 
 void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath,
                                                    std::uint64_t& totalQueries) {
   std::vector<std::string> cmds;
 
-  // R-VERIF-41: ALU_ADDR_ROUND & ALU_POW_GUARD
+  // R-CORE-SHADER-14: ALU_ADDR_ROUND & ALU_POW_GUARD
   for (unsigned maj = 0u; maj <= 4u; ++maj) {
     cmds.push_back("ALU_ADDR_ROUND " + std::to_string(maj));
   }
@@ -1768,7 +1768,7 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
-  // R-VERIF-42: RES_MIP_CNT, RES_AUTOGEN, RES_POOL_USAGE, RES_SHARED
+  // R-CORE-4.14..4.17: RES_MIP_CNT, RES_AUTOGEN, RES_POOL_USAGE, RES_SHARED
   struct MipCase {
     std::uint32_t lv, us, w, h, d;
   };
@@ -1819,7 +1819,7 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                    std::to_string(c.lv));
   }
 
-  // R-VERIF-43: BLEND_KEY & MS_MASK_A2C
+  // R-BACK-3.26..3.28: BLEND_KEY & MS_MASK_A2C
   struct BlendCase {
     std::uint32_t fmt, bl, sep, ro, ao, sr, dr, sa, da, wm;
   };
@@ -1853,7 +1853,7 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                    std::to_string(c.ty) + " " + std::to_string(c.ps));
   }
 
-  // R-VERIF-44: DRAW_BOUNDS
+  // R-BACK-45.21..45.24: DRAW_BOUNDS
   struct DrawCase {
     std::uint32_t pr, fi;
     std::uint64_t ib;
@@ -2007,9 +2007,9 @@ int main(int argc, char** argv) {
   testSkinningRectPresentAndTransformDifferential(oraclePath, totalQueries);
   testAluResourceBlendAndDrawBoundsDifferential(oraclePath, totalQueries);
 
-  std::printf(
-      "semantics_lean_differential_prop_spec: PASS (%" PRIu64
-      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..44 domains)\n",
-      totalQueries);
+  std::printf("semantics_lean_differential_prop_spec: PASS (%" PRIu64
+              " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..40 + "
+              "domain contracts)\n",
+              totalQueries);
   return 0;
 }

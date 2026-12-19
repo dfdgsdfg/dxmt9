@@ -70,17 +70,23 @@ flowchart TD
 ### Meta-spec vs. domain-owned formal specs
 
 `specs/verification/` owns verification meta-specs only (`R-VERIF-41.1`). All
-new domain formal contracts go in their owning domain directory; legacy
-sections retain stable IDs until migrated:
+domain formal contracts live in their owning domain directory (legacy
+`R-VERIF-*` IDs preserved unchanged; new obligations use domain-scoped IDs):
 
-| Legacy `specs/verification/` scope | Target owning spec domain |
+| Domain Formal Scope | Owning Spec Domain |
 |---|---|
-| `§2` Command Queue, `§4` Encoder, `§7` Wire/DirectWire, `ring-proofs/` (`R-VERIF-10`), `formal-proofs/` (`R-VERIF-11`–`13`, `15`) | `specs/backend/` (and subtopics `direct-wire-encode/`, `pass-lowering/`, `metal4/`, `memory-lifetime/`) |
-| `§3` Resource Lifetime (`R-VERIF-3.*`) | `specs/backend/memory-lifetime/` & `specs/winemetal/` (`WireObjectRegistry`) |
-| `§5` Queries, `formal-proofs/` (`R-VERIF-14`) | `specs/d3d9/queries/` |
-| `formal-proofs/` (`R-VERIF-16`), `semantic-proofs/` (`R-VERIF-18`–`40`) | `specs/d3d9/` (`shader/`, `formats/`, `caps/`, `recorder/`, `wsi/`) & `specs/backend/` |
-| Tracing TLA+ models (`Tracing*`) | `specs/tracing/` |
-| `§1`, `§6`, `§8`, `§9`, `§10` (`R-VERIF-1`, `6`, `8`, `9`, `41`) | Remains in `specs/verification/` (meta-spec) |
+| `R-VERIF-2.*`, `R-VERIF-3.*`, `R-VERIF-10.*` (5 ring families), `R-VERIF-13.*` (unbounded lifetime/ABA) | [specs/backend/memory-lifetime/](../backend/memory-lifetime/requirements.md) & [specs/winemetal/](../winemetal/requirements.md) (`WireObjectRegistry`) |
+| `R-VERIF-4.*`, `R-VERIF-7.*`, `R-VERIF-11.*` (state/binding shadow, PSO memo, dirty masks), `R-BACK-45.21`–`45.24` (indexed draw bounds & instancing) | [specs/backend/direct-wire-encode/](../backend/direct-wire-encode/requirements.md) |
+| `R-VERIF-12.*` (pass elision, cross-chunk DAG, TBDR fusion & barriers) | [specs/backend/pass-lowering/](../backend/pass-lowering/requirements.md) |
+| `R-VERIF-18`, `23`, `24`, `33`, `38`, `R-BACK-3.26`–`3.28` (coords, vertex, sampler, depth/stencil, stretch/clear/scissor, MRT blend/PSO key) | [specs/backend/](../backend/requirements.md) & [specs/backend/surface-ops/](../backend/surface-ops/requirements.md) |
+| `R-VERIF-5.*`, `R-VERIF-14.*` (query seq-ID, receipts, occlusion, stall-kick) | [specs/d3d9/queries/](../d3d9/queries/requirements.md) |
+| `R-VERIF-15.*` (V2 chunk validation) & PE recorder/StateBlock TLA+ | [specs/d3d9/recorder/](../d3d9/recorder/requirements.md) |
+| `R-VERIF-16`, `19`, `26`–`28`, `31`–`32`, `36`–`37`, `R-CORE-SHADER-14.*` (shader policy, D3DBC, FFP, SSA opt, AIR cache, control flow, skinning, ALU parity) | [specs/d3d9/shader/](../d3d9/shader/requirements.md) |
+| `R-VERIF-20`, `34`, `35` (formats/swizzle/locks, layout/sub-rects, caps/MSAA) | [specs/d3d9/formats/](../d3d9/formats/requirements.md) & [specs/d3d9/caps/](../d3d9/caps/requirements.md) |
+| `R-VERIF-25`, `29`, `30`, `40`, `R-CORE-4.14`–`4.17` (resource create/copy, StateBlock/defaults, FVF/topology, transform matrix) | [specs/d3d9/](../d3d9/requirements.md) |
+| `R-VERIF-39` (`PresentParameters`/`ResetEx`) & Present/WSI TLA+ | [specs/d3d9/wsi/](../d3d9/wsi/requirements.md) |
+| Tracing TLA+ models (`Tracing*`) | [specs/tracing/](../tracing/requirements.md) |
+| `§1`, `§6`, `§8`, `§9`, `§10` (`R-VERIF-41`), `§11` (`R-VERIF-17`, `21`, `22`) | Remains in `specs/verification/` (meta-spec) |
 
 ### Thin orchestration surface (no top-level `harness/`)
 
@@ -514,36 +520,35 @@ Traceability: `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12`.
   variants, and does not replace `shader_runner_dxmt9` or Xcode encoder
   counters.
 
-## Unbounded Lean 4 proofs and differential binding
+## Unbounded Lean 4 proofs, reflection codegen & differential binding
 
-Traceability: `R-VERIF-10.1`–`10.9` (rings, implemented),
-`R-VERIF-11.1`–`17.2` (Tier 1–3 stateful and shader-policy subsystems, implemented),
-`R-VERIF-18.1`–`21.3` (D3D9 -> Transform -> Metal API semantic translation soundness, implemented).
+Traceability: `R-VERIF-17`, `R-VERIF-21`, `R-VERIF-22` (meta contracts) and
+domain-owned formal contracts listed in the ownership table above.
 
-- **Rings (`R-VERIF-10`, active):** See
-  [ring-proofs/requirements.md](ring-proofs/requirements.md),
-  [ring-proofs/spec.md](ring-proofs/spec.md), and
-  [ring-proofs/gap.md](ring-proofs/gap.md) for the four-layer Lean 4 + TLA+ +
-  native differential property (`dxmt9-ring-lean-differential-spec`) + Ephyra
-  (`ring-proof`) contract covering the Shared Command Ring, Shared Upload Ring,
-  UMA Constant & UP Ring, Metal Bump Ring Policy, and Dynamic Buffer Rename &
-  Packed Direct Ring.
-- **Tier 1–3 stateful & shader-policy subsystems (`R-VERIF-11`–`17`, active):**
-  See [formal-proofs/requirements.md](formal-proofs/requirements.md),
-  [formal-proofs/spec.md](formal-proofs/spec.md), and
-  [formal-proofs/gap.md](formal-proofs/gap.md) for the unbounded Lean 4 +
-  differential oracle + Ephyra contracts covering Draw-Time State/Binding Shadow
-  & Direct PSO Memo (`R-VERIF-11`), Pass Store Elision & TBDR Barriers
-  (`R-VERIF-12`), Resource Lifetime & Replay Waterlines (`R-VERIF-13`), Query
-  Lifecycle & Replay Receipts (`R-VERIF-14`), PE↔Unix V2 Chunk Validation
-  (`R-VERIF-15`), and Shader Cache Axes / Direct Constant Banks / Backend & FFP
-  Gating (`R-VERIF-16`).
-- **API semantic translation soundness (`R-VERIF-18`–`21`, active):**
-  See [semantic-proofs/requirements.md](semantic-proofs/requirements.md),
-  [semantic-proofs/spec.md](semantic-proofs/spec.md), and
-  [semantic-proofs/gap.md](semantic-proofs/gap.md) for the independent
-  `Sem_D3D9` -> `Translate` -> `Sem_Metal` commutative-diagram Lean 4 proofs
-  (`Dxmt9Semantics`), C++ differential oracle (`dxmt9-semantics-lean-differential-spec`),
-  and Metal GPU hardware grounding (`dxmt9-semantics-metal-gpu-oracle-spec`)
-  covering coordinates/rasterization (`R-VERIF-18`), shader constants/ALU
-  lowering (`R-VERIF-19`), and state/format/swizzle translation (`R-VERIF-20`).
+- **Rings (`Dxmt9Rings`, `dxmt9-verify-lean-rings`):** Unbounded parametric
+  proofs + executable oracle (`dxmt9-ring-lean-differential-spec`) + Ephyra
+  `ring-proof` across all 5 ring families — owned by
+  [specs/backend/memory-lifetime/](../backend/memory-lifetime/spec.md).
+- **Stateful & shader-policy subsystems (`Dxmt9Formal`, `dxmt9-verify-lean-formal`,
+  84 core-only theorems):** Unbounded proofs + differential oracle
+  (`dxmt9-state-lean-differential-spec`, `dxmt9-formal-lean-differential-spec`)
+  for state/binding shadow & PSO memo
+  ([direct-wire-encode](../backend/direct-wire-encode/spec.md)), pass elision &
+  TBDR barriers ([pass-lowering](../backend/pass-lowering/spec.md)), resource
+  lifetime & ABA ([memory-lifetime](../backend/memory-lifetime/spec.md)), query
+  lifecycle ([queries](../d3d9/queries/spec.md)), V2 chunk validation
+  ([recorder](../d3d9/recorder/spec.md)), and shader policy tables
+  ([shader](../d3d9/shader/spec.md)).
+- **API semantic translation & `constexpr` reflection (`Dxmt9Semantics`,
+  `dxmt9-verify-lean-semantics`, 227 core-only theorems across 26 modules):**
+  Independent `Sem_D3D9` → `Translate` → `Sem_Metal` commutative proofs,
+  executable differential oracle (`dxmt9-semantics-lean-differential-spec`,
+  4,153 queries), Apple Silicon Metal GPU grounding
+  (`dxmt9-semantics-metal-gpu-oracle-spec`), and `dxmt9-semantics-codegen`
+  emitting 10 checked-in zero-drift C++23 `constexpr` reflection headers
+  (`scripts/codegen/gen_lean_semantics_tables.sh --check`) across
+  [specs/d3d9/](../d3d9/spec.md), [formats](../d3d9/formats/spec.md),
+  [caps](../d3d9/caps/spec.md), [shader](../d3d9/shader/spec.md),
+  [wsi](../d3d9/wsi/spec.md), [specs/backend/](../backend/spec.md),
+  [direct-wire-encode](../backend/direct-wire-encode/spec.md), and
+  [surface-ops](../backend/surface-ops/spec.md).

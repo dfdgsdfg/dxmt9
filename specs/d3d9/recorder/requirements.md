@@ -1334,3 +1334,34 @@ DrawIndexedPrimitiveUP must reset the live stream-0 binding, offset and
 stride. The indexed call must also clear the live index binding. These
 implicit resets must stay out of the recorded StateBlock selection and
 must not affect regular draws lowered internally to UP.
+
+---
+
+## Formal Verification Contracts (`R-VERIF-15`)
+
+Relocated from `specs/verification/formal-proofs/` per `R-VERIF-41.1` (legacy
+IDs preserved unchanged).
+
+Traceability: `src/d3d9/provider/device_c_chunk_validate.hpp`,
+`src/d3d9/wire/device_c_chunk_schema.hpp`,
+`specs/verification/lean/Dxmt9Wire/`,
+`specs/verification/tla/PeRecorderCommit.tla`,
+`specs/verification/tla/PeRecorderSettlement.tla`,
+`specs/verification/tla/PeRecorderTransition.tla`,
+`specs/verification/tla/PeDeferredUnixRelease.tla`,
+`specs/verification/tla/PeConstCutAndEventStallKick.tla`,
+`specs/verification/tla/IndexedConstTransport.tla`,
+`specs/verification/tla/PeHotPathDietAndInlineBind.tla`,
+`specs/verification/tla/PeStateBlockTransaction.tla`,
+`specs/verification/tla/PeStateBlockValues.tla`.
+
+- **R-VERIF-15.1 (Wire V2 parser bounds and alignment soundness)**:
+  For arbitrary byte buffers, record counts, section counts, and handle tables:
+  1. Whenever V2 chunk validation succeeds, every record header, variable-length
+     payload slice, section descriptor, section payload range, and handle-table
+     index MUST lie strictly within the validated buffer bounds and satisfy its
+     alignment and element-size invariants without integer overflow
+     (`validated_chunk_all_offsets_in_bounds`).
+  2. Any malformed length, overflow, unknown opcode, misaligned offset, or
+     out-of-range handle index MUST fail pre-effect before mutating device or
+     registry state (`reject_before_side_effect`).

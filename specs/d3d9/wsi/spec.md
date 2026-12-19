@@ -227,3 +227,12 @@ Qualification must record:
 Owned-layer qualification additionally requires R-WMB-19.6's identity,
 main-thread lifetime, input, clipping, DPI, and monitor matrix. ExtEscape or
 legacy evidence alone does not qualify that adapter.
+
+---
+
+## Formal Verification & Reflection Mapping (`R-VERIF-39`)
+
+| Layer | Models & Artifacts | Coverage & Exclusions |
+|---|---|---|
+| Unbounded Lean 4 & Reflection | `Dxmt9Semantics/PresentParamsSemantics.lean` (8 theorems) → `src/d3d9/wire/d3d9_present_params_tables.generated.hpp` | Unified PE/Core `PresentParameters`, interval whitelist, `ResetEx` mode XOR (`PP_VALID`/`RESETEX_MODE` differential oracle, `dxmt9-core-d3d9-device-validation-spec`). |
+| Bounded TLA+ / TLC | `PresentFrameLatency.tla`, `PresentIdAba.tla`, `PresentCbSplit.tla`, `WsiPresenterReplacement.tla` | Queue-owned present pacing, ABA-safe `PresentId` lookup, Present CB split, and safe presenter replacement. AppKit/Quartz/WindowServer OS callbacks remain outside formal scope. |

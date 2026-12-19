@@ -589,3 +589,15 @@ scope review. Pins, owner/lifecycle checks and review ages still apply. Archival
 must retain every byte and logical dependency; it must not authorize permanent
 deletion or derived pruning of referenced evidence. Unqualified formats/readers
 remain materialized or require explicit verified restoration before use.
+
+---
+
+## 19. Formal Verification Contracts (Domain-Owned)
+
+Per `R-VERIF-41.1`, `specs/tracing/` owns the bounded temporal models governing
+session lifecycle, bounded batch transport, and GPU completion retirement:
+`TracingSessionLifecycle.tla` (+ `.progress.cfg`), `TracingBatchTransport.tla`,
+and `TracingGpuRetirement.tla` (+ `.progress.cfg`) with their named negative
+controls (`scripts/check/verify_tla.sh`), verifying no append-after-seal, no
+premature retirement/reuse before reader/GPU quiescence, and weak-fair drain
+progress (`R-VERIF-1.5`, `R-VERIF-6.8`–`6.9`).

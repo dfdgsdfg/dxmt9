@@ -19,13 +19,11 @@ progress and T17/T18 Wine qualification remains open. The exact active model
 inventory is owned by [spec.md](spec.md) and `scripts/check/verify_tla.sh`.
 
 > **Meta-spec scope (`R-VERIF-41.1`):** `specs/verification/` owns
-> verification methodology, evidence ladders, workspace/manifest schemas, and
-> binding/orchestration contracts only. Legacy domain chapters (`§2`–`5`, `§7`)
-> and domain subtopics ([ring-proofs](ring-proofs/requirements.md),
-> [formal-proofs](formal-proofs/requirements.md),
-> [semantic-proofs](semantic-proofs/requirements.md)) remain here with stable
-> IDs until relocated to their owning `specs/<domain>/` specs; new domain
-> formal contracts MUST be authored in their owning domain spec.
+> verification methodology, evidence ladders, Lean 4 hygiene & reflection
+> contracts, workspace/manifest schemas, and binding/orchestration rules only.
+> All domain-specific formal verification contracts (including relocated legacy
+> `R-VERIF-2`–`5`, `7`, `10`–`16`, `18`–`20`, `23`–`40` and domain-scoped
+> `R-CORE-*` / `R-BACK-*` IDs) live in their owning `specs/<domain>/` specs.
 
 ## 1. Scope
 
@@ -82,171 +80,27 @@ Metal validation, command-buffer status, and GPU error counters are clean.
 
 ---
 
-## 2. Command Queue
+## 2–5 & 7. Domain-Owned Formal Verification Contracts (Relocated per `R-VERIF-41.1`)
 
-Traceability: R-ARCH-6.1-R-ARCH-6.7, R-BACK-2.1, R-BACK-2.2,
-R-BACK-2.12, R-BACK-2.13, R-BACK-6.4-R-BACK-6.8
+All domain-specific formal requirements have been relocated to their owning
+domain specifications while keeping legacy `R-VERIF-*` IDs unchanged:
 
-**R-VERIF-2.1** The formal spec must prove that the ring buffer never
-allows the Wine thread's write index to overwrite a slot that is still
-Pending, Encoding, or GPU (ring overwrite safety).
-
-**R-VERIF-2.2** The formal spec must prove that the number of simultaneously
-in-flight chunks (Pending + Encoding + GPU) never exceeds `MAX_INFLIGHT`
-in any reachable state (back-pressure correctness).
-
-**R-VERIF-2.3** The formal spec must prove that `completedSeqId` never
-exceeds `currentSeqId` (seq ID monotonicity).
-
-**R-VERIF-2.4** The formal spec must prove, under weak fairness of the
-encode and finish threads, that every committed chunk eventually reaches
-the Free state (no permanent stall).
-
-**R-VERIF-2.5** The formal spec must prove that once the Wine thread stops
-committing, all in-flight work eventually drains and the queue reaches
-quiescence.
-
-**R-VERIF-2.6** The formal spec must include a concrete queue lifecycle model
-for `QueueLifecycleController` that exposes `readySlots`, `pendingCompletion`,
-`completedSeqQueue`, inline completion, empty commit, `lastCommittedSeqId`,
-`waitForSequence`, and shutdown wakeups.
-
-**R-VERIF-2.7** The concrete queue lifecycle model must prove that `readySlots`
-contains only Pending slots, `pendingCompletion` contains only GPU-submitted
-slots, `completedSeqQueue` entries never exceed `lastCommittedSeqId`, and the
-implementation-level slot transitions refine the abstract queue lifecycle.
-
-**R-VERIF-2.8** The concrete queue lifecycle model must prove that
-`waitForSequence(target)` cannot return before `completedSeqId >= target`
-unless queue shutdown has been requested.
-
-**R-VERIF-2.9** The formal spec must model present-bearing chunks separately
-from non-present chunks. Present completion must not advance ahead of normal
-command-buffer completion, i.e. `presentCompletedSeqId <= completedSeqId` in
-every reachable state.
-
-**R-VERIF-2.10** The formal spec must prove that queue-owned frame-latency
-tokens bound accepted but incomplete present-bearing chunks by the configured
-maximum frame latency, and that an application present wait cannot return while
-the gate remains full unless shutdown has been requested.
-
-Requirement IDs `R-VERIF-2.11`–`2.25` are retired; they must not be used to claim DirectWireEncode evidence.
-
-**R-VERIF-2.26** *(Shared-ring transport, conditional doorbell, and
-stream-ordered lifecycle.)* The shared-ring formal models
-(`specs/verification/tla/SharedCommandRing.tla`, `SharedUploadRing.tla`,
-`SharedQueryTable.tla`, and `DirectRingPayloadAndUploadCommit.tla`) must prove bounded safety,
-weak-fair liveness, and expected-failure negative controls for DirectWireEncode
-over the Shared-Ring Flat Opcode Stream (`R-BACK-45.5`–`45.7`,
-`R-BACK-45.15`–`45.18`, `R-ARCH-6.24`–`6.25`):
-1. **Ring overwrite & forward-only `OP_WRAP` safety:** Producer writes never
-   overwrite unconsumed bytes (`tail - head <= ringSize`), and every `OP_WRAP`
-   advances `head`/`tail` strictly forward to the ring wrap boundary without
-   split packets or backward jumps.
-2. **Conditional doorbell lost-wakeup freedom:** When the Encode consumer sets
-   `consumerState = SLEEPING` and re-checks `tail` before blocking while PE
-   publishes `tail` before reading `consumerState`, no reachable state may
-   deadlock with `head < tail` and both threads idle.
-3. **Stream-ordered lifecycle & dual reclamation:** Hot Opcode Ring bytes
-   reclaim via `head` upon consumer copy/decode, while Bulk Transfer Pool slots,
-   `OP_BUFFER_REBIND` old backings, and deferred `OP_RELEASE_OBJECT` handles
-   remain valid until `completedSeqId >= lastUsedSeqId`.
-4. **Fail-stop & back-pressure liveness:** Ring-full or bulk-pool waits
-   eventually resume on `head`/`completedSeqId` advance or wake immediately on
-   `failStopOrLost = 1` with same-queue prefix drain.
-5. **Expected-failure controls:** Independent counterexample configs must fail
-   for lost-wakeup (reordered check/publish), ring overwrite, premature bulk-slot
-   reclaim before GPU waterline, premature `OP_RELEASE_OBJECT` before
-   `head`/`completedSeqId`, and split-packet wrap.
-
----
-
-## 3. Resource Lifetime
-
-Traceability: R-BACK-5.6, R-BACK-7.3
-
-**R-VERIF-3.1** The formal spec must prove that a resource's underlying
-Metal object is never freed while the GPU is still executing commands that
-reference it (no use-after-free).
-
-**R-VERIF-3.2** The formal spec must prove that `FreeResource` is only
-reachable from `DestroyPending` when `completedSeqId >= lastUsedSeqId`.
-No other path to the Freed state may exist.
-
-**R-VERIF-3.3** The formal spec must prove that a resource in
-`DestroyPending` is eventually freed once the GPU has drained past its
-last-use sequence ID (no permanent leak).
-
-**R-VERIF-3.4** The formal spec must prove that (slot, generation)
-tagged-handle lookups are ABA-safe: an unregistered id never resolves
-to a re-handed occupant of the same slot, and a lookup of an id always
-returns the entity in exactly the slot the id points at. This applies
-to `HandleArena` today and to any future `PresenterSlot`-style registry
-that hands out stable opaque ids across threads. Coverage is provided
-by `tla/PresentIdAba.tla`.
-
-**R-VERIF-3.5** The formal spec must prove the cross-side
-stable-identity invariant on the PE → unix command-chunk bridge:
-the device-local `WireObjectRegistry` must admit a wire entry only when its
-nonzero full-`uint32_t` generation and exact kind/object ID match the live slot,
-must reject stale generations and wrong kinds before any retain or record
-dispatch, and must retire a slot at `UINT32_MAX` instead of wrapping. Coverage
-is provided by `tla/WireObjectRegistry.tla`.
-
-**R-VERIF-3.6** *(Retired.)* `PresentDrawableToken` and `DrawableToken.tla` were
-retired once async-acquire token stashing (`stashDrawableToken` / `takeDrawableToken`)
-was removed; drawable acquisition runs directly on the Metal 4 Present CB.
-
-**R-VERIF-3.7** The formal spec must prove the backing-version lifetime
-contract for a logical MANAGED buffer: a draw stamps the exact concrete
-backing captured by its packet; writable upload selects only a backing whose
-last-use sequence has completed or allocates a fresh backing; the logical
-last-use watermark covers every concrete backing watermark and never decreases;
-and logical destruction cannot release any backing still referenced by queued
-or in-flight GPU work. Coverage is provided by
-`tla/BufferBackingVersioning.tla`.
-
----
-
-## 4. Encoder Lifecycle
-
-Traceability: R-BACK-2.4, R-BACK-2.6
-
-**R-VERIF-4.1** The formal spec must prove that at most one
-`MTLCommandEncoder` of any kind is active at any point in the command
-stream (mutual exclusion).
-
-**R-VERIF-4.2** The formal spec must prove that a transition between two
-different encoder kinds (Render → Blit, Blit → Compute, etc.) always
-passes through the `None` state, i.e., `endEncoding` is always called
-before opening a different kind.
-
-**R-VERIF-4.3** The formal spec must prove that a Render encoder's active
-render target is always a valid non-null render target whenever the encoder
-is in the Render state.
-
-**R-VERIF-4.4** The formal spec must prove that when an exact read/write resource
-hazard is detected, no further draw merging into the existing encoder is possible
-until the encoder is ended and a new one is opened.
-
----
-
-## 5. Query Resolution
-
-Traceability: R-CORE-8.1, R-CORE-8.2, d3d9/queries/spec.md §2–3
-
-**R-VERIF-5.1** The formal spec must prove that a query is never
-transitioned to the Resolved state before `completedSeqId >= issuedSeqId`
-(premature resolution is impossible).
-
-**R-VERIF-5.2** The formal spec must prove that every Issued query
-eventually resolves (no permanent S_FALSE).
-
-**R-VERIF-5.3** The formal spec must prove deadlock freedom for the
-busy-wait pattern `while (GetData(D3DGETDATA_FLUSH) == S_FALSE) {}`.
-Specifically: if a query is Issued and a FLUSH is requested, the system
-eventually reaches Resolved without the Wine thread being permanently
-blocked.
+| Owning Domain Spec | Relocated & Domain-Owned Formal Contracts |
+|---|---|
+| [specs/d3d9/requirements.md](../d3d9/requirements.md#12-formal-verification-contracts-domain-owned) | `R-CORE-4.14`–`4.17` (Resource Creation), `R-VERIF-25` (Resource Copy), `R-VERIF-29` (StateBlock/Defaults), `R-VERIF-30` (FVF/Topology), `R-VERIF-40` (Transform/MultiplyTransform) |
+| [specs/d3d9/formats/requirements.md](../d3d9/formats/requirements.md#formal-verification-contracts-r-verif-20-r-verif-34) | `R-VERIF-20` (Formats/Swizzle/State/`D3DLOCK_*`), `R-VERIF-34` (Format Layout/Mip/Sub-Rect) |
+| [specs/d3d9/caps/requirements.md](../d3d9/caps/requirements.md#formal-verification-contracts-r-verif-35) | `R-VERIF-35` (Format Caps, `CheckDeviceFormat` & MSAA) |
+| [specs/d3d9/shader/requirements.md](../d3d9/shader/requirements.md#14-formal-verification-contracts-domain-owned) | `R-CORE-SHADER-14.1`–`14.4` (ALU/`MOVA` Parity), `R-VERIF-16` (Shader Policy/Banks), `R-VERIF-19` (Shader/SM3 Varying), `R-VERIF-26` (D3DBC), `R-VERIF-27` (FFP TSS/TexGen), `R-VERIF-28` (SSA Opt), `R-VERIF-31` (AIR Cache/FP16), `R-VERIF-32` (FFP Lighting/Clip/Fog), `R-VERIF-36` (Control Flow/`FCMP_UNE`), `R-VERIF-37` (FFP Skinning/Points) |
+| [specs/d3d9/queries/requirements.md](../d3d9/queries/requirements.md#formal-verification-contracts-r-verif-5-r-verif-14) | `R-VERIF-5.1`–`5.3` (Query Resolution TLA+), `R-VERIF-14.1` (Query Lifecycle/Receipts/Stall-Kick) |
+| [specs/d3d9/recorder/requirements.md](../d3d9/recorder/requirements.md#formal-verification-contracts-r-verif-15) | `R-VERIF-15.1` (V2 Chunk Validator) & PE Recorder/StateBlock TLA+ |
+| [specs/d3d9/wsi/requirements.md](../d3d9/wsi/requirements.md#formal-verification-contracts-r-verif-39) | `R-VERIF-39.1`–`39.2` (`PresentParameters`/`ResetEx`) & Present/WSI TLA+ |
+| [specs/backend/requirements.md](../backend/requirements.md#15-formal-verification-contracts-domain-owned) | `R-BACK-3.26`–`3.28` (MRT Blend/PSO Key/`MULTISAMPLEMASK`/A2C), `R-VERIF-18` (Coords/Rasterizer/`VPOS`), `R-VERIF-23` (Vertex/Instancing), `R-VERIF-24` (Sampler), `R-VERIF-33` (Depth/Stencil) |
+| [specs/backend/surface-ops/requirements.md](../backend/surface-ops/requirements.md#formal-verification-contracts-r-verif-38) | `R-VERIF-38.1`–`38.2` (`StretchRect`/`Clear`/Viewport/Scissor) |
+| [specs/backend/memory-lifetime/requirements.md](../backend/memory-lifetime/requirements.md#formal-verification-contracts-r-verif-2-r-verif-3-r-verif-10-r-verif-13) | `R-VERIF-2.*` (Command Queue/Shared-Ring TLA+), `R-VERIF-3.*` (Resource Lifetime/Versioning TLA+), `R-VERIF-10.*` (5 Ring Families Lean 4), `R-VERIF-13.*` (Unbounded Lifetime/Waterline/ABA) |
+| [specs/backend/direct-wire-encode/requirements.md](../backend/direct-wire-encode/requirements.md#formal-verification-contracts-domain-owned) | `R-BACK-45.21`–`45.24` (Indexed Draw Bounds/`BaseVertex`/`StageIn`/Instancing), `R-VERIF-4.*` (Encoder Lifecycle), `R-VERIF-7.*` (Wire/Replay Acceptance), `R-VERIF-11.*` (State/Binding Shadow/PSO Memo/Dirty Masks) |
+| [specs/backend/pass-lowering/requirements.md](../backend/pass-lowering/requirements.md#formal-verification-contracts-r-verif-12) | `R-VERIF-12.1`–`12.3` (Pass Store Elision, Cross-Chunk DAG, TBDR Fusion & Explicit Barriers) |
+| [specs/tracing/requirements.md](../tracing/requirements.md#19-formal-verification-contracts-domain-owned) | Tracing Session, Batch Transport & GPU Retirement TLA+ |
+| [specs/winemetal/requirements.md](../winemetal/requirements.md#21-formal-verification-contracts-domain-owned) | `R-VERIF-3.5` (`WireObjectRegistry.tla`) & Bridge ABI Lockstep |
 
 ---
 
@@ -335,42 +189,9 @@ revision, result and counterexample for review.
 
 ---
 
-## 7. Data-Oriented / DXMT Merge Acceptance
-
-Traceability: R-BACK-2.7-R-BACK-2.27, R-CORE-11.14-R-CORE-11.18,
-R-BENCH-2.3-R-BENCH-2.5
-
-**R-VERIF-7.1** Command chunk wire records must have a layout acceptance test
-that pins `sizeof`, `alignof`, command IDs, version constants, fixed header
-offsets, and every variable-tail length rule. Any intentional wire-schema change
-must update the acceptance evidence in the same change.
-
-**R-VERIF-7.2** Imported-record validation must be testable without Metal or
-Wine. Fake byte buffers must cover valid records, malformed sizes, truncated
-tails, unknown command IDs, record-count mismatches, and stale or null handles.
-
-**R-VERIF-7.3** Deterministic native/fake-backend observation must conserve exact
-wire order, sequence/generation, opcode, resource identities, barrier/readback
-boundaries and failure disposition without sleeps or GPU timing. Disabled
-observation may pay only one cached gate and must not allocate, retain borrowed
-spans or perform diagnostic work. DirectWireEncode predicate and fake-backend
-tests must bind the lifecycle and state models to production decisions.
-
-**R-VERIF-7.4** DXMT concept mapping acceptance must be explicit: every hot-path
-owner in the README mapping has a corresponding implementation owner and test
-evidence. In particular, PE state shadow, POD chunk construction, unix import,
-queue-owned execution, presentation pacing, and deferred resource safety must not
-collapse into ad-hoc cross-boundary state.
-
-**R-VERIF-7.5** Bridge-operation budget evidence from benchmarks must be linked
-to verification results. A regression from chunked submission to per-state or
-per-draw bridge calls is a DXMT merge-readiness failure even if rendering output
-remains correct.
-
-Requirement IDs `R-VERIF-7.6`–`7.10` are retired with the old carrier/pipeline
-lifecycle and replay-projection providers. DirectWireEncode ownership, lifecycle,
-state and qualification obligations are `R-BACK-45.1`–`45.14` and
-`R-VERIF-1.5`–`1.8`.
+*(Section 7, Data-Oriented / DXMT Merge Acceptance `R-VERIF-7.1`–`7.5`, has been
+relocated to [specs/backend/direct-wire-encode/requirements.md](../backend/direct-wire-encode/requirements.md#wire-layout-deterministic-observation--dxmt-acceptance-r-verif-7175)
+per `R-VERIF-41.1`.)*
 
 ---
 
@@ -667,3 +488,35 @@ MUST fail instead of silently skipping when Lean 4, TLC, or `generated/` drift
 verification is required. CI MUST install pinned Lean 4 and Java/TLC toolchains
 so proof builds, axiom audits, and `generator` ↔ `generated` drift checks run
 unconditionally.
+
+---
+
+## 11. Lean 4 Hygiene, Differential Oracles & `constexpr` Reflection Meta-Contracts (`R-VERIF-17`, `21`, `22`)
+
+These cross-cutting meta-requirements govern all Lean 4 theorem modules and
+generated C++23 reflection headers across every owning domain:
+
+- **R-VERIF-17.1 (Pure Lean 4 hygiene & differential binding)**:
+  All Lean 4 packages MUST use `Init`/`Std` only (zero `Mathlib`, zero network
+  fetches, zero `sorry`/`admit`/custom axioms, `-DwarningAsError=true`), pass
+  core-only `#print axioms` auditing (`propext`, `Classical.choice`,
+  `Quot.sound` only), stay strictly dev/test-only (never linked into runtime
+  DLL/SO binaries), and export executable differential oracles checked against
+  production C++ implementations.
+- **R-VERIF-17.2 (Explicit formal exclusions)**:
+  Lean 4 proofs and bounded TLA+ models DO NOT prove ARM64/x86 weak-memory
+  reordering, OS thread scheduling fairness, Metal driver internals, IEEE-754
+  ULP rounding, concrete GPU pixels, or wall-clock performance.
+- **R-VERIF-21.1–21.3 (Three-layer semantic verification triad)**:
+  API-semantic translation proofs MUST combine (1) independent `Sem_D3D9` →
+  `Translate` → `Sem_Metal` Lean 4 commutative theorems, (2) executable Lean
+  oracle ↔ C++ differential specs (`dxmt9-semantics-lean-differential-spec`),
+  and (3) Apple Silicon Metal GPU hardware grounding
+  (`dxmt9-semantics-metal-gpu-oracle-spec`, `shader_runner_dxmt9`).
+- **R-VERIF-22.1–22.4 (Lean-first `constexpr` reflection codegen & zero-drift gate)**:
+  Finite total D3D9→Metal decision tables and closed ADT accessors MUST be
+  generated directly from proved Lean 4 functions (`dxmt9-semantics-codegen`)
+  into checked-in, zero-overhead, boundary-safe `*.generated.hpp` headers
+  verified byte-exact by `scripts/codegen/gen_lean_semantics_tables.sh --check`
+  inside `dxmt9-verify-lean-semantics` (Tier 1 reflection LUT/ADT, Tier 2
+  executable differential oracles, Tier 3 GPU grounding).

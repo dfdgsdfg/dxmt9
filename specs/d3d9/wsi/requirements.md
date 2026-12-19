@@ -230,3 +230,38 @@ historical comment thread in `dxmt9_presenter.cpp:226-235` referring to
 "D3D9 Lock() / GetRenderTargetData() on the backbuffer can read it" is
 about the drawable's system-memory residency for the WindowServer
 compositor path, not about the dxmt9 backbuffer `MTLTexture` read path.
+
+---
+
+## Formal Verification Contracts (`R-VERIF-39`)
+
+Relocated from `specs/verification/semantic-proofs/` per `R-VERIF-41.1` (legacy
+IDs preserved unchanged).
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/PresentParamsSemantics.lean`,
+`src/d3d9/wire/d3d9_present_params_tables.generated.hpp`,
+`src/d3d9/core/core_present.cpp`,
+`src/d3d9/pe/d3d9_pe_factory.cpp`,
+`src/d3d9/pe/d3d9_pe_device_impl.hpp`,
+`src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`,
+`specs/verification/tla/PresentFrameLatency.tla`,
+`specs/verification/tla/PresentIdAba.tla`,
+`specs/verification/tla/PresentCbSplit.tla`,
+`specs/verification/tla/WsiPresenterReplacement.tla`.
+
+- **R-VERIF-39.1 (Unified PE/Core `PresentParameters` validation)**:
+  PE `CreateDevice`/`CreateDeviceEx`, PE `Reset`/`ResetEx`, and Unix
+  `core_present.cpp` MUST share the single Lean-reflected `validatePresentParams`
+  policy: `D3DSWAPEFFECT_FLIPEX (5)` allowed only on D3D9Ex (never `4 / OVERLAY`),
+  `BackBufferCount <= 3` (D3D9) / `<= 30` (D3D9Ex), `MultiSampleType != None =>
+  SwapEffect == Discard`, and `MultiSampleType == None => MultiSampleQuality == 0`
+  (`present_swap_effect_flipex_requires_d3d9ex`, `present_backbuffer_count_bounds`,
+  `present_multisample_requires_discard`,
+  `present_multisample_quality_requires_type`,
+  `buggy_core_present_missing_msaa_check_refuted`).
+- **R-VERIF-39.2 (Presentation interval whitelist, `ResetEx` mode XOR & back-buffer normalization)**:
+  `isValidPresentationInterval` MUST accept only `{DEFAULT, ONE, TWO, THREE,
+  FOUR, IMMEDIATE}`, `validateResetExDisplayMode` MUST enforce windowed vs
+  fullscreen mode XOR, and `normalizeBackBufferCount` MUST map `0 -> 1`
+  (`present_interval_exact_whitelist`, `resetex_mode_windowed_fullscreen_xor`,
+  `normalize_backbuffer_count_positive`).

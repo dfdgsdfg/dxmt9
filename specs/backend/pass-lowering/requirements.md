@@ -194,3 +194,40 @@ refinement (`R-VERIF-1.5`–`1.8`).
   Every active `TBDR` lowering stage must remain backed by a bounded TLA+
   safety model with expected negative counterexample controls
   (`R-VERIF-1.5`–`1.6`).
+
+---
+
+## Formal Verification Contracts (`R-VERIF-12`)
+
+Relocated from `specs/verification/formal-proofs/` (`§12`) per `R-VERIF-41.1`
+(legacy IDs preserved unchanged).
+
+Traceability: `src/dxmt9/metal/dxmt9_pass_store_elision.hpp`,
+`src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp`,
+`src/dxmt9/metal/dxmt9_tbdr_barrier_tracker.hpp`,
+`src/dxmt9/metal/dxmt9_cross_frame_elision.hpp`,
+`specs/verification/lean/Dxmt9Pass/`,
+`specs/verification/tla/PassStoreElisionRefinement.tla`,
+`specs/verification/tla/PassElisionRulesRefinement.tla`,
+`specs/verification/tla/ChunkPassDagRefinement.tla`,
+`specs/verification/tla/CrossChunkRenderGraph.tla`,
+`specs/verification/tla/TbdrBarrierLiveness.tla`,
+`specs/verification/tla/TbdrPassReorderAndSubpassFusion.tla`,
+`specs/verification/tla/MultiSubpassTbdrFusion.tla`.
+
+- **R-VERIF-12.1 (Pass load/store and clear elision soundness)**:
+  `DontCare` store action is permitted ONLY when the attachment aspect is dead;
+  `DontCare` load action is permitted ONLY when the current pass performs an
+  unclipped full overwrite before reading that aspect; color-attachment
+  stripping, unwritten-stencil elision, dead-clear culling, and dead-draw
+  skipping MUST preserve both observable attachment memory and active occlusion
+  sample counts (`pass_elision_refines_serial_semantics`).
+- **R-VERIF-12.2 (TBDR pass reordering, hoisting, and subpass fusion safety)**:
+  For arbitrary chunk pass DAGs, reordering or hoisting a pass MUST preserve all
+  RAW/WAR/WAW edges (`hoist_preserves_dependency_order`), and multi-subpass TBDR
+  fusion MUST fuse only eligible 1:1 tile-local intermediate consumers without
+  eliding a store needed by external reads or presents.
+- **R-VERIF-12.3 (Explicit Metal 4 barrier coverage)**:
+  In `TbdrBarrierTracker`, every cross-pass RAW/WAR/WAW hazard on untracked
+  resources MUST emit an explicit barrier covering producer and consumer stages
+  before the conflicting read/write executes (`barrier_covers_all_hazards`).

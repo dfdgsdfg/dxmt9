@@ -305,3 +305,73 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
      performance evidence (`docs/research/boundary-benchmarks.md`) proving
      material CPU reduction and non-regressing or improved FPS without bridge-op
      regression (`R-BENCH-2.3`–`2.5`).
+
+---
+
+## Formal Verification Contracts (Domain-Owned)
+
+Relocated from `specs/verification/` (`§4`, `§7`, `formal-proofs/ §11`) per
+`R-VERIF-41.1` (legacy `R-VERIF-*` IDs preserved unchanged; new obligations
+carry `R-BACK-45.*` IDs).
+
+### Indexed Draw Bounds, `BaseVertexIndex`, `StageIn` vs `RawBufferPull` & Stream Frequency (`DrawIndexedBoundsSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/DrawIndexedBoundsSemantics.lean`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/dxmt9/metal/dxmt9_direct_wire_predicates.hpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_draw.mm`.
+
+- **R-BACK-45.21 (Overflow-free index buffer byte bounds)**:
+  `indexedTrianglesFit` MUST reject `primitives = 0`, remain overflow-free in
+  64-bit arithmetic for all 32-bit `(primitives, first)`, and imply exact byte
+  containment `first * elemBytes + (3 * primitives) * elemBytes <= ibBytes`
+  (`indexed_triangles_fit_implies_byte_bounds_and_no_u64_overflow`,
+  `indexed_triangles_fit_zero_primitives_false`).
+- **R-BACK-45.22 (Repeat-indexed current `baseVertex >= 0` guard)**:
+  Both `canRepeatIndexed` and `tryRepeatIndexed` MUST reject negative
+  `draw.baseVertex` on the current draw
+  (`repeat_indexed_requires_non_negative_current_base_vertex`,
+  `buggy_repeat_indexed_ignoring_current_neg_base_vertex_refuted`).
+- **R-BACK-45.23 (`D3DSTREAMSOURCE_INDEXEDDATA` instance count isolation)**:
+  `resolveDrawInstanceCount` MUST always return `>= 1`, force `1` for all
+  non-indexed draws (`DrawPrimitive`/`DrawPrimitiveUP`), and use stream 0's
+  `INDEXEDDATA` count for indexed draws
+  (`draw_instance_count_positive_and_non_indexed_is_one`,
+  `buggy_non_indexed_draw_using_indexed_instance_count_refuted`).
+- **R-BACK-45.24 (`StageIn` eligibility & `StageIn`↔`RawBufferPull` address equivalence)**:
+  `stageInAllowedForDraw` MUST reject negative `baseVertex` on indexed draws and
+  `INSTANCEDATA` on stream 0, and for all non-negative `baseVertex`, `StageIn`
+  with pre-shifted stream offset MUST read the exact same vertex byte address as
+  `RawBufferPull` (`stage_in_rejects_negative_base_vertex_and_stream0_instanced`,
+  `stage_in_and_raw_pull_vertex_address_equivalence`).
+
+### Encoder Lifecycle (`R-VERIF-4.1`–`4.4`)
+
+- **R-VERIF-4.1–4.4**: At most one `MTLCommandEncoder` active at any point;
+  kind switches (`Render -> Blit`, etc.) always pass through `None`
+  (`endEncoding`); active Render encoders hold valid non-null render targets;
+  exact read/write resource hazards block draw merging until encoder close/reopen
+  (`EncoderLifecycle.tla`, `DirectWireEncodeLifecycle.tla`).
+
+### Wire Layout, Deterministic Observation & DXMT Acceptance (`R-VERIF-7.1`–`7.5`)
+
+- **R-VERIF-7.1–7.5**: Wire layout acceptance pinning `sizeof`/`alignof`/opcodes
+  and variable tails; Metal/Wine-free malformed record validation; deterministic
+  order/handle/barrier observation with single cached disabled gate; explicit
+  hot-path owner mapping; bridge-operation budget evidence. (`R-VERIF-7.6`–`7.10`
+  retired.)
+
+### Draw-Time State Shadow, Binding Shadow, Direct PSO Memo & Constant Dirty Invalidation (`R-VERIF-11.1`–`11.3`, `Dxmt9State`)
+
+- **R-VERIF-11.1 (Binding-shadow skip refinement)**: Elided buffer/offset/
+  texture/sampler/pipeline binds MUST equal exact serial D3D9 bindings
+  (`skip_preserves_serial_binding`), and pass reopen/encoder switch/UP override
+  MUST invalidate affected slots (`reopen_and_up_invalidation_complete`).
+- **R-VERIF-11.2 (Direct PSO memo soundness)**: A `DirectPsoMemo` hit MUST match
+  the exact serial pipeline key (`pso_memo_hit_equals_serial_key`), and failed
+  publication, AIR->MSL fallback, or axis invalidation MUST never leave a stale
+  ready entry observable.
+- **R-VERIF-11.3 (Constant dirty-mask & chunk-cut settlement)**: Dirty masks
+  MUST cover every differing VS/PS float/int/bool register
+  (`dirty_mask_covers_all_diffs`), and chunk cuts / bank transitions MUST
+  preserve uncommitted writes.
