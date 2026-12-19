@@ -124,6 +124,26 @@ void testManagedWritableSealsBeforeUnlockUploadRename() {
         "MANAGED upload rotation preserves one generation per raw chunk");
 }
 
+void testDiscardPlusNoOverwriteAndReadonlyDiscardDoNotSeal() {
+  for (std::uint32_t flags : {0x00003000u, 0x00002010u, 0x00003010u}) {
+    FakePeRecorderBridge sink;
+    sink.draw();
+    check(sink.lock(flags, false, false) == 0, "combined lock flags succeed");
+    sink.draw();
+
+    const std::vector<Event> expected{
+        {EventKind::Draw, 0u},
+        {EventKind::BridgeLock, 0u},
+        {EventKind::BridgeUnlock, 0u},
+        {EventKind::Draw, 0u},
+    };
+    check(sink.events == expected,
+          "NOOVERWRITE/READONLY dominate DISCARD so PE hazard seal is not forced");
+    check(sink.rawChunks == std::vector<std::vector<std::uint32_t>>{{0u, 0u}},
+          "dominated DISCARD draws retain G0 in one PE raw chunk");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -131,6 +151,7 @@ int main() {
     testDynamicDiscardSealsG0BeforeLockRename();
     testNoOverwriteKeepsOneGenerationAndChunk();
     testManagedWritableSealsBeforeUnlockUploadRename();
+    testDiscardPlusNoOverwriteAndReadonlyDiscardDoNotSeal();
   } catch (const TestFailure& error) {
     std::cerr << "pe_buffer_lock_order_spec failed: " << error.what() << '\n';
     return 1;

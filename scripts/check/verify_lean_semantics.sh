@@ -87,8 +87,8 @@ for ln in lines:
         print(f"verify_lean_semantics: forbidden axioms {sorted(bad)} in {thm}", file=sys.stderr)
         sys.exit(1)
     count += 1
-if count < 35:
-    print(f"verify_lean_semantics: expected >= 35 audited theorems, got {count}", file=sys.stderr)
+if count < 40:
+    print(f"verify_lean_semantics: expected >= 40 audited theorems, got {count}", file=sys.stderr)
     sys.exit(1)
 print(f"verify_lean_semantics: PASS ({count} core-only theorems)")
 PY
@@ -105,6 +105,8 @@ FOG_RES 3 1 1 2
 FMT X8R8G8B8 0 1 0 1 0
 WMASK 1
 WMASK 8
+LOCK_FLAGS 12288
+LOCK_FLAGS 8208
 EOF
 )"
 expected_out="$(cat <<'EOF'
@@ -118,6 +120,8 @@ expected_out="$(cat <<'EOF'
 80 81 2 3 4 1 0 0 1 1
 8
 1
+4096 1 0 512
+16 0 0 2048
 EOF
 )"
 if [[ "$smoke_out" != "$expected_out" ]]; then

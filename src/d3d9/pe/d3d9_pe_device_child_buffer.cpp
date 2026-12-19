@@ -10,6 +10,7 @@
 
 #include "d3d9_pe_buffer_readonly_cache.hpp"
 #include "d3d9_pe_buffer_hazard.hpp"
+#include "wire/d3d9_lock_flags.hpp"
 #include "com/com_private_data.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
@@ -225,15 +226,12 @@ struct D3D9PeBufferLockState {
                                                       state.locked, off, size, pp, desc, descValid);
   if (FAILED(validationHr)) return validationHr;
 
-  // D3D9 driver/conformance semantics (Wine visual.c:25020, DXVK/D9VK):
-  // when both D3DLOCK_DISCARD and D3DLOCK_NOOVERWRITE are passed (e.g.
-  // Unigine dynamic particle/cloud VBs), NOOVERWRITE dominates and DISCARD is
-  // ignored so sub-allocated ranges at [0..off) are preserved and the PE
-  // direct-ring / staged-nooverwrite fast paths remain active.
-  if ((flags & (D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE)) ==
-      (D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE)) {
-    flags &= ~D3DLOCK_DISCARD;
-  }
+  // Single source of truth for D3DLOCK_* precedence (R-VERIF-20.4):
+  // NOOVERWRITE and READONLY dominate DISCARD so sub-allocated dynamic appends
+  // preserve [0..off) and stay on the PE direct-ring / staged-nooverwrite paths.
+  flags =
+      static_cast<DWORD>(dxmt9::d3d9::normalizeD3d9LockFlags(static_cast<std::uint32_t>(flags)));
+  const auto lockIntent = dxmt9::d3d9::classifyD3d9BufferLock(static_cast<std::uint32_t>(flags));
 
   const bool cacheEligible = bufferReadonlyCacheEligible(desc, descValid, flags);
   if (cacheEligible && state.readonlyCache.canServe(off, size, desc.size)) {
@@ -266,9 +264,8 @@ struct D3D9PeBufferLockState {
   // coherent even when D3DUSAGE_WRITEONLY is omitted.
   if (dynamicMutable && recorder != nullptr && wireObject.valid() && actualSize > 0u &&
       desc.size <= 4u * 1024u * 1024u) {
-    const bool isNoOverwrite =
-        (flags & D3DLOCK_NOOVERWRITE) != 0u && (flags & D3DLOCK_DISCARD) == 0u;
-    const bool isDiscard = (flags & D3DLOCK_DISCARD) != 0u && (flags & D3DLOCK_NOOVERWRITE) == 0u;
+    const bool isNoOverwrite = lockIntent == dxmt9::d3d9::BufferLockIntent::NoOverwrite;
+    const bool isDiscard = lockIntent == dxmt9::d3d9::BufferLockIntent::Discard;
     if (isNoOverwrite || isDiscard) {
       std::uint64_t curProducerSeq = 0u;
       std::uint64_t completedProducerSeq = 0u;
@@ -357,7 +354,7 @@ struct D3D9PeBufferLockState {
     }
   }
   if (dynamicWriteOnly && recorder != nullptr && wireObject.valid() &&
-      (flags & D3DLOCK_NOOVERWRITE) != 0u && (flags & D3DLOCK_DISCARD) == 0u && actualSize > 0u) {
+      lockIntent == dxmt9::d3d9::BufferLockIntent::NoOverwrite && actualSize > 0u) {
     std::uint32_t stagedSrcOffset = 0u;
     void* stagedPtr = nullptr;
     if (recorder->TryAcquireStagedDynamicForChild(wireObject, off, actualSize, /*isDiscard=*/false,
@@ -380,7 +377,7 @@ struct D3D9PeBufferLockState {
 
   constexpr UINT kPeDiscardWholeBufferMaxBytes = 4u * 1024u * 1024u;
   if (dynamicMutable && recorder != nullptr && wireObject.valid() &&
-      (flags & D3DLOCK_DISCARD) != 0u && (flags & D3DLOCK_NOOVERWRITE) == 0u && actualSize > 0u &&
+      lockIntent == dxmt9::d3d9::BufferLockIntent::Discard && actualSize > 0u &&
       (size != 0u || actualSize <= kPeDiscardWholeBufferMaxBytes)) {
     // In-stream DISCARD rename executes at record order inside the Unix
     // encoder (and binds zero-copy from the UMA upload ring when superseded),

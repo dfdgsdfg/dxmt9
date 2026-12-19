@@ -4,6 +4,7 @@
 // src/d3d9/provider/device_c_resources*.cpp.
 
 #include "device_c_provider.hpp"
+#include "wire/d3d9_lock_flags.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -13,9 +14,9 @@
 
 namespace dxmt9::d3d9::devicec::resources_detail {
 
-inline constexpr uint32_t kD3DLockDiscard = 0x00002000u;
-inline constexpr uint32_t kD3DLockNoOverwrite = 0x00001000u;
-inline constexpr uint32_t kD3DLockReadOnly = 0x00000010u;
+inline constexpr uint32_t kD3DLockDiscard = dxmt9::d3d9::kD3DLockDiscard;
+inline constexpr uint32_t kD3DLockNoOverwrite = dxmt9::d3d9::kD3DLockNoOverwrite;
+inline constexpr uint32_t kD3DLockReadOnly = dxmt9::d3d9::kD3DLockReadOnly;
 inline constexpr uint32_t kD3DUsageAutoGenMipmap = 0x00000400u;
 inline constexpr uint32_t kD3DFmtA8R8G8B8 = 21u;
 inline constexpr uint32_t kD3DFmtA8P8 = 40u;

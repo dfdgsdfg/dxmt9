@@ -7,8 +7,10 @@
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_direct_metal_draw_internal.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
+#include "pe/d3d9_pe_buffer_hazard.hpp"
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
+#include "wire/d3d9_lock_flags.hpp"
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -511,6 +513,27 @@ void testStateFormatSemanticsDifferential(const std::string& oraclePath,
   for (std::uint32_t m = 0; m < 16; ++m)
     cmds.push_back("WMASK " + std::to_string(m));
 
+  // 3g. Exhaustive 16 primary D3DLOCK_* subsets x 4 auxiliary flag subsets = 64 raw bitmasks
+  std::vector<std::uint32_t> lockFlagCases;
+  lockFlagCases.reserve(64);
+  const std::array<std::uint32_t, 4> auxFlags{{
+      0u,
+      dxmt9::d3d9::kD3DLockNoSysLock,
+      dxmt9::d3d9::kD3DLockNoDirtyUpdate,
+      dxmt9::d3d9::kD3DLockNoSysLock | dxmt9::d3d9::kD3DLockNoDirtyUpdate,
+  }};
+  for (std::uint32_t aux : auxFlags) {
+    for (std::uint32_t m = 0; m < 16; ++m) {
+      std::uint32_t raw = aux;
+      if ((m & 1u) != 0u) raw |= dxmt9::d3d9::kD3DLockReadOnly;
+      if ((m & 2u) != 0u) raw |= dxmt9::d3d9::kD3DLockNoOverwrite;
+      if ((m & 4u) != 0u) raw |= dxmt9::d3d9::kD3DLockDiscard;
+      if ((m & 8u) != 0u) raw |= dxmt9::d3d9::kD3DLockDoNotWait;
+      lockFlagCases.push_back(raw);
+      cmds.push_back("LOCK_FLAGS " + std::to_string(raw));
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0;
 
@@ -593,6 +616,21 @@ void testStateFormatSemanticsDifferential(const std::string& oraclePath,
     unsigned exp = 99;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
     CHECK_EQ(static_cast<unsigned>(convert::toColorWriteMask(m)), exp);
+  }
+
+  // 3g. D3D9 buffer lock-flag bitmask normalization, PE hazard flush, and Unix
+  //     core-flag translation (R-VERIF-20.4)
+  for (std::uint32_t raw : lockFlagCases) {
+    unsigned expNorm = 0, expIntent = 99, expFlush = 99, expCore = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &expNorm, &expIntent, &expFlush,
+                         &expCore),
+             4);
+    CHECK_EQ(dxmt9::d3d9::normalizeD3d9LockFlags(raw), expNorm);
+    CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::classifyD3d9BufferLock(raw)), expIntent);
+    CHECK_EQ(dxmt9::d3d9::pe::bufferLockRequiresHazardFlush(raw) ? 1u : 0u, expFlush);
+    CHECK_EQ(dxmt9::d3d9::d3d9LockFlagsToCoreMask(raw, core::UsageDiscard, core::UsageNoOverwrite,
+                                                  core::UsageReadOnly),
+             expCore);
   }
   CHECK_EQ(idx, responses.size());
 }

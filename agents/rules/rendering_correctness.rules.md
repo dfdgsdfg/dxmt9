@@ -50,9 +50,14 @@ bounds, and arbitrary-length trace refinement when a lane changes any of these:
 - **API semantic translation (`R-VERIF-18`–`21`):** D3D9-to-Metal coordinate /
   half-pixel / `POSITIONT` / `VPOS` / cull / depth-bias transforms, shader
   `def`-overlay / address-clamp / ALU / `FsVolatile` / FFP fog lowering, or
-  format / swizzle / blend / stencil / compare / write-mask tables — prove
+  format / swizzle / blend / stencil / compare / write-mask / `D3DLOCK_*`
+  bitmask-precedence tables — prove
   `Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))` against independent source and
-  target API models instead of self-testing the C++ formula;
+  target API models instead of self-testing the C++ formula. Always model from
+  raw D3D9 `DWORD` bitmasks and enum values (including combined/undocumented
+  flag combinations such as `D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE`), never
+  from pre-decoded booleans that hide PE↔Unix decoding drift; route PE and Unix
+  through one shared pure decoder header under `src/d3d9/wire/`;
 - worker/coordinator interleavings, wakeups, joins, or failure boundaries.
 
 Other pure value helpers outside `R-VERIF-18`–`20` may use unit/property tests.
@@ -105,6 +110,9 @@ single composed model would explode.
 - Are cached/bound generations correct at every emitted draw, not only at the
   first draw of a pass or child?
 - Are model actions tied to production predicates and code owners?
+- Do API-boundary models start from raw D3D9 bitmasks/enums (covering combined
+  or undocumented flag subsets) rather than pre-decoded booleans, with PE and
+  Unix sharing a single pure decoder?
 - Does the GPU fixture prove the changed path executed and compare a meaningful
   output, rather than only checking for non-black output or API errors?
 - Is the wild run the final evidence layer rather than the only oracle?

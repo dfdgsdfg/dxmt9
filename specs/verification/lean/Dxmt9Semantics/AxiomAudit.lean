@@ -48,3 +48,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.StateFormat.color_write_mask_preserves_channels
 #print axioms Dxmt9Semantics.StateFormat.srgb_format_mapping_sound
 #print axioms Dxmt9Semantics.StateFormat.format_policy_view_usage_sound
+#print axioms Dxmt9Semantics.StateFormat.lock_flags_normalize_idempotent
+#print axioms Dxmt9Semantics.StateFormat.lock_flags_discard_mutually_exclusive
+#print axioms Dxmt9Semantics.StateFormat.lock_flags_nooverwrite_dominates_discard
+#print axioms Dxmt9Semantics.StateFormat.lock_flags_readonly_never_discards
+#print axioms Dxmt9Semantics.StateFormat.lock_flags_pe_unix_core_agree
+#print axioms Dxmt9Semantics.StateFormat.unnormalized_discard_nooverwrite_clobbers_offset

@@ -293,6 +293,81 @@ void testDirectUnlockRangeRoutesSliceWithoutTouchingStorage() {
   checkEq(d3d->Release(), 0u, "release direct unlock range factory");
 }
 
+void testDiscardPlusNoOverwritePreservesOffsetAndRoutesNoOverwrite() {
+  using namespace dxmt9::com;
+
+  auto backend = std::make_shared<RecordingBackend>();
+  auto* d3d = Direct3DCreate9Ex(D3D_SDK_VERSION, backend);
+  check(d3d != nullptr, "factory for DISCARD|NOOVERWRITE precedence");
+
+  PresentParameters params{};
+  params.backBufferWidth = 320;
+  params.backBufferHeight = 240;
+  params.windowed = true;
+  auto* device = d3d->CreateDeviceEx(0, params, nullptr);
+  check(device != nullptr, "device for DISCARD|NOOVERWRITE precedence");
+
+  {
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
+    auto* buffer = dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0,
+                                                             kPoolDefault, nullptr, nullptr);
+    check(buffer != nullptr, "create Default+Dynamic buffer for DISCARD|NOOVERWRITE");
+
+    void* data = nullptr;
+    checkEq(dxmt9c_buffer_lock(buffer, 0, 256, &data, 0), D3D_OK,
+            "DISCARD|NOOVERWRITE fixture initial full lock");
+    std::memset(data, 0x11, 256);
+    checkEq(dxmt9c_buffer_unlock(buffer), D3D_OK,
+            "DISCARD|NOOVERWRITE fixture initial full unlock");
+
+    // Unigine Heaven 4.0 locks dynamic particle/cloud VBs with 0x3000
+    // (D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE). NOOVERWRITE dominates DISCARD:
+    // offset 96 must be preserved (never reset to 0) and [0..96) untouched.
+    data = nullptr;
+    checkEq(dxmt9c_buffer_lock(buffer, 96, 32, &data, kLockDiscard | kLockNoOverwrite), D3D_OK,
+            "DISCARD|NOOVERWRITE lock at offset 96");
+    std::memset(data, 0x77, 32);
+    checkEq(dxmt9c_buffer_unlock(buffer), D3D_OK, "DISCARD|NOOVERWRITE unlock");
+
+    checkEq(backend->bufferUploads.size(), size_t{1},
+            "DISCARD|NOOVERWRITE never adds a full upload");
+    checkEq(backend->bufferRangeUploads.size(), size_t{1},
+            "DISCARD|NOOVERWRITE enqueues one range upload");
+    const auto& range = backend->bufferRangeUploads.back();
+    checkEq(range.offset, std::uint64_t{96},
+            "DISCARD|NOOVERWRITE preserves lock offset 96 instead of resetting to 0");
+    checkEq(range.bytes.size(), size_t{32}, "DISCARD|NOOVERWRITE preserves lock size");
+    check(std::all_of(range.bytes.begin(), range.bytes.end(),
+                      [](std::uint8_t value) { return value == 0x77u; }),
+          "DISCARD|NOOVERWRITE range upload carries written bytes");
+
+    // Verify [0..96) was preserved by reading it back via READONLY | DISCARD.
+    data = nullptr;
+    checkEq(dxmt9c_buffer_lock(buffer, 0, 96, &data, kLockReadOnly | kLockDiscard), D3D_OK,
+            "READONLY|DISCARD lock preserves prior [0..96) range");
+    const auto* prefix = static_cast<const std::uint8_t*>(data);
+    check(std::all_of(prefix, prefix + 96, [](std::uint8_t value) { return value == 0x11u; }),
+          "prefix [0..96) remains intact after DISCARD|NOOVERWRITE and READONLY|DISCARD");
+    checkEq(dxmt9c_buffer_unlock(buffer), D3D_OK, "READONLY|DISCARD unlock");
+    checkEq(backend->bufferUploads.size(), size_t{1}, "READONLY|DISCARD uploads nothing");
+    checkEq(backend->bufferRangeUploads.size(), size_t{1},
+            "READONLY|DISCARD enqueues no range upload");
+
+    // Verify READONLY | DISCARD at non-zero offset preserves offset 96 too.
+    data = nullptr;
+    checkEq(dxmt9c_buffer_lock(buffer, 96, 32, &data, kLockReadOnly | kLockDiscard), D3D_OK,
+            "READONLY|DISCARD lock at offset 96");
+    const auto* slice = static_cast<const std::uint8_t*>(data);
+    check(std::all_of(slice, slice + 32, [](std::uint8_t value) { return value == 0x77u; }),
+          "READONLY|DISCARD at offset 96 reads back offset 96 bytes, not offset 0");
+    checkEq(dxmt9c_buffer_unlock(buffer), D3D_OK, "READONLY|DISCARD offset 96 unlock");
+
+    checkEq(dxmt9c_buffer_release(buffer), 0u, "release DISCARD|NOOVERWRITE buffer");
+  }
+  checkEq(device->Release(), 0u, "release DISCARD|NOOVERWRITE device");
+  checkEq(d3d->Release(), 0u, "release DISCARD|NOOVERWRITE factory");
+}
+
 }  // namespace
 
 int main() {
@@ -303,6 +378,7 @@ int main() {
     testPlainDefaultDiscardRoutingUnaffectedByEnv();
     testReadonlyDiscardUnlockUploadsNothingRegardlessOfEnv();
     testDirectUnlockRangeRoutesSliceWithoutTouchingStorage();
+    testDiscardPlusNoOverwritePreservesOffsetAndRoutesNoOverwrite();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

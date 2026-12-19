@@ -1,5 +1,6 @@
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
+#include "wire/d3d9_lock_flags.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "metal/dxmt9_query_policy.hpp"
 
@@ -8,9 +9,6 @@ namespace {
 constexpr std::uint32_t kD3DPoolDefault = 0;
 constexpr std::uint32_t kD3DPoolManaged = 1;
 constexpr std::uint32_t kD3DUsageDynamic = 0x00000200u;
-constexpr std::uint32_t kD3DLockReadOnly = 0x00000010u;
-constexpr std::uint32_t kD3DLockNoOverwrite = 0x00001000u;
-constexpr std::uint32_t kD3DLockDiscard = 0x00002000u;
 
 }  // namespace
 
@@ -53,10 +51,11 @@ bool drainDirectQueueForBufferLock(D9CBuffer* b, std::uint32_t lockFlags) {
   if (waitForSharedCommandRingIngested(b->device) != core::D3D_OK) return false;
   if (directQueueTerminal(b->device)) return false;
   const auto upper = b->obj ? b->obj->backend() : nullptr;
-  if ((lockFlags & kD3DLockReadOnly) != 0u ||
-      (b->desc.pool == kD3DPoolDefault && (lockFlags & kD3DLockNoOverwrite) != 0u) ||
+  const auto intent = classifyD3d9BufferLock(lockFlags);
+  if (intent == BufferLockIntent::ReadOnly ||
+      (b->desc.pool == kD3DPoolDefault && intent == BufferLockIntent::NoOverwrite) ||
       (b->desc.pool == kD3DPoolDefault && (b->desc.usage & kD3DUsageDynamic) != 0u &&
-       (lockFlags & kD3DLockDiscard) != 0u && upper) ||
+       intent == BufferLockIntent::Discard && upper) ||
       (b->desc.pool == kD3DPoolManaged && b->obj && upper &&
        upper->bufferHasVersionedBacking(b->obj->handle())))
     return true;
@@ -78,11 +77,12 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
     return true;
   }
   const auto upper = b->obj ? b->obj->backend() : nullptr;
+  const auto intent = classifyD3d9BufferLock(b->lastLockFlags);
   if (b->lastLockSucceeded &&
-      (b->lastLockReadOnly ||
-       (b->desc.pool == kD3DPoolDefault && (b->lastLockFlags & kD3DLockNoOverwrite) != 0u) ||
+      (b->lastLockReadOnly || intent == BufferLockIntent::ReadOnly ||
+       (b->desc.pool == kD3DPoolDefault && intent == BufferLockIntent::NoOverwrite) ||
        (b->desc.pool == kD3DPoolDefault && (b->desc.usage & kD3DUsageDynamic) != 0u &&
-        (b->lastLockFlags & kD3DLockDiscard) != 0u && upper)))
+        intent == BufferLockIntent::Discard && upper)))
     return true;
   return drainDirectQueue(b->device);
 }

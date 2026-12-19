@@ -244,6 +244,12 @@ private def metalCullId : MetalCullMode → Nat
   | .front => 1
   | .back => 2
 
+private def bufferLockIntentId : BufferLockIntent → Nat
+  | .readOnly => 0
+  | .noOverwrite => 1
+  | .discard => 2
+  | .syncWrite => 3
+
 private def parseDefPairs (toks : Array String) (idx : Nat) : List (Nat × Int) :=
   if _ : idx + 1 < toks.size then
     match toks[idx]!.toNat?, toks[idx + 1]!.toInt? with
@@ -373,6 +379,18 @@ private def handleLine (line : String) : String :=
       if toks.size == 2 then
         match toks[1]!.toNat? with
         | some m => s!"{toMetalColorWriteMask m}"
+        | none => "ERR"
+      else "ERR"
+    | "LOCK_FLAGS" =>
+      -- LOCK_FLAGS <rawFlags> -> <normFlags> <intentId> <hazardFlush01> <coreMask>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some raw =>
+          let norm := normalizeD3d9LockFlags raw
+          let intent := bufferLockIntentId (classifyD3d9BufferLock raw)
+          let flush := bool01 (d3d9BufferLockRequiresHazardFlush raw)
+          let core := lockFlagsToCore raw
+          s!"{norm} {intent} {flush} {core}"
         | none => "ERR"
       else "ERR"
     | _ => "ERR"

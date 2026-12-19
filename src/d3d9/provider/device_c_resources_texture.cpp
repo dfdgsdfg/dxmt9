@@ -804,6 +804,7 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
   // attribution as dxmt9c_surface_lock_rect above (shared opcode family /
   // cost shape).
   t->waitPendingSubresourceUpload(level);
+  flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
   if (t->obj && requiresWow64PointerShadow()) {
     tryPromoteTextureLevelLow4GBIfEligible(*t->obj, level, flags);
   }
@@ -1258,6 +1259,7 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
   // dxmt9c_surface_lock_rect's 1.33 ms/call cost between the core lockRect
   // body and the 32-bit wow64 pointer-shadow block below (GT2 is a 32-bit
   // lane, so the shadow path is live there).
+  flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
   if (requiresWow64PointerShadow()) {
     if (s->ownerTex && s->ownerTex->obj && !s->ownerTex->palettized) {
       tryPromoteTextureLevelLow4GBIfEligible(*s->ownerTex->obj, s->ownerLevel, flags);

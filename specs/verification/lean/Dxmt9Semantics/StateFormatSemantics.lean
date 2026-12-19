@@ -562,4 +562,156 @@ theorem format_policy_view_usage_sound (f : D3dFormat)
   | inl hsw => simp [hsw]
   | inr hsr => simp [hsr]
 
+-- ============================================================================
+-- D3D9 Buffer Lock-Flag Bitmask Precedence & PE/Unix/Core Agreement (`R-VERIF-20.4`)
+-- ============================================================================
+
+def d3dLockReadOnly : Nat := 0x00000010
+def d3dLockNoOverwrite : Nat := 0x00001000
+def d3dLockDiscard : Nat := 0x00002000
+def d3dLockDoNotWait : Nat := 0x00004000
+
+def coreUsageDiscard : Nat := 256      -- 1 << 8
+def coreUsageNoOverwrite : Nat := 512  -- 1 << 9
+def coreUsageReadOnly : Nat := 2048    -- 1 << 11
+
+/-- Maps a 4-bit subset index over `{READONLY, NOOVERWRITE, DISCARD, DONOTWAIT}`
+    directly to the raw D3D9 `DWORD` lock-flag bitmask (`Sem_D3D9` entry point). -/
+def lockBitsMask (m : Fin 16) : Nat :=
+  (if (m.val &&& 1) != 0 then d3dLockReadOnly else 0) |||
+  (if (m.val &&& 2) != 0 then d3dLockNoOverwrite else 0) |||
+  (if (m.val &&& 4) != 0 then d3dLockDiscard else 0) |||
+  (if (m.val &&& 8) != 0 then d3dLockDoNotWait else 0)
+
+inductive BufferLockIntent where
+  | readOnly
+  | noOverwrite
+  | discard
+  | syncWrite
+  deriving DecidableEq, Repr
+
+structure BufferLockEffect where
+  intent : BufferLockIntent
+  requiresHazardSeal : Bool
+  mayResetOffsetAndRotate : Bool
+  deriving DecidableEq, Repr
+
+/-- Independent D3D9 driver/conformance lock-flag semantics (`Sem_D3D9`,
+    Wine `visual.c:25020`, DXVK `d3d9_device.cpp`):
+    `D3DLOCK_READONLY` > `D3DLOCK_NOOVERWRITE` > `D3DLOCK_DISCARD` > `SyncWrite`.
+    In particular, `D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE` (0x3000) has
+    `noOverwrite` semantics and MUST NOT reset the lock offset to 0 or rotate
+    the rename ring away from previously sub-allocated ranges. -/
+def semD3d9BufferLockEffect (rawFlags : Nat) (isDynamic : Bool) : BufferLockEffect :=
+  let hasRo := (rawFlags &&& d3dLockReadOnly) != 0
+  let hasNo := (rawFlags &&& d3dLockNoOverwrite) != 0
+  let hasDis := (rawFlags &&& d3dLockDiscard) != 0
+  if hasRo then
+    { intent := .readOnly, requiresHazardSeal := false, mayResetOffsetAndRotate := false }
+  else if hasNo then
+    { intent := .noOverwrite, requiresHazardSeal := false, mayResetOffsetAndRotate := false }
+  else if hasDis then
+    { intent := .discard, requiresHazardSeal := true, mayResetOffsetAndRotate := isDynamic }
+  else
+    { intent := .syncWrite, requiresHazardSeal := true, mayResetOffsetAndRotate := false }
+
+/-- Production `dxmt9::d3d9::normalizeD3d9LockFlags` (`src/d3d9/wire/d3d9_lock_flags.hpp`). -/
+def normalizeD3d9LockFlags (rawFlags : Nat) : Nat :=
+  if (rawFlags &&& (d3dLockNoOverwrite ||| d3dLockReadOnly)) != 0 then
+    rawFlags &&& (0xFFFFFFFF ^^^ d3dLockDiscard)
+  else
+    rawFlags
+
+/-- Production `dxmt9::d3d9::classifyD3d9BufferLock`. -/
+def classifyD3d9BufferLock (rawFlags : Nat) : BufferLockIntent :=
+  let flags := normalizeD3d9LockFlags rawFlags
+  if (flags &&& d3dLockReadOnly) != 0 then .readOnly
+  else if (flags &&& d3dLockNoOverwrite) != 0 then .noOverwrite
+  else if (flags &&& d3dLockDiscard) != 0 then .discard
+  else .syncWrite
+
+/-- Production `dxmt9::d3d9::d3d9BufferLockRequiresHazardFlush`. -/
+def d3d9BufferLockRequiresHazardFlush (rawFlags : Nat) : Bool :=
+  match classifyD3d9BufferLock rawFlags with
+  | .discard | .syncWrite => true
+  | .readOnly | .noOverwrite => false
+
+/-- Production `lockFlagsToCore` (`src/d3d9/provider/device_c_resources.cpp`). -/
+def lockFlagsToCore (rawFlags : Nat) : Nat :=
+  let flags := normalizeD3d9LockFlags rawFlags
+  (if (flags &&& d3dLockDiscard) != 0 then coreUsageDiscard else 0) |||
+  (if (flags &&& d3dLockNoOverwrite) != 0 then coreUsageNoOverwrite else 0) |||
+  (if (flags &&& d3dLockReadOnly) != 0 then coreUsageReadOnly else 0)
+
+/-- Production `core::Buffer::lock` offset-0 reset & rename-ring trigger predicate. -/
+def coreBufferLockResetsOffset (coreFlags : Nat) (isDynamic : Bool) : Bool :=
+  let norm :=
+    if (coreFlags &&& (coreUsageNoOverwrite ||| coreUsageReadOnly)) != 0 then
+      coreFlags &&& (0xFFFFFFFF ^^^ coreUsageDiscard)
+    else
+      coreFlags
+  isDynamic && ((norm &&& coreUsageDiscard) != 0)
+
+/-- **R-VERIF-20.4 (1)**: Lock-flag normalization is idempotent across all 16
+    raw `D3DLOCK_*` bitmask combinations. -/
+theorem lock_flags_normalize_idempotent (m : Fin 16) :
+    normalizeD3d9LockFlags (normalizeD3d9LockFlags (lockBitsMask m)) =
+      normalizeD3d9LockFlags (lockBitsMask m) := by
+  revert m; decide
+
+/-- **R-VERIF-20.4 (2)**: After normalization, `D3DLOCK_DISCARD` is mutually
+    exclusive with both `D3DLOCK_NOOVERWRITE` and `D3DLOCK_READONLY`. -/
+theorem lock_flags_discard_mutually_exclusive (m : Fin 16) :
+    let norm := normalizeD3d9LockFlags (lockBitsMask m)
+    ((norm &&& d3dLockDiscard) != 0) →
+      ((norm &&& d3dLockNoOverwrite) == 0) ∧ ((norm &&& d3dLockReadOnly) == 0) := by
+  revert m; decide
+
+/-- **R-VERIF-20.4 (3)**: `D3DLOCK_NOOVERWRITE` dominates `D3DLOCK_DISCARD`
+    whenever `D3DLOCK_READONLY` is clear (including Unigine's `0x3000`). -/
+theorem lock_flags_nooverwrite_dominates_discard (m : Fin 16) :
+    let raw := lockBitsMask m
+    ((raw &&& d3dLockReadOnly) == 0) →
+    ((raw &&& d3dLockNoOverwrite) != 0) →
+      classifyD3d9BufferLock raw = .noOverwrite ∧
+      d3d9BufferLockRequiresHazardFlush raw = false ∧
+      ((lockFlagsToCore raw &&& coreUsageDiscard) == 0) ∧
+      coreBufferLockResetsOffset (lockFlagsToCore raw) true = false := by
+  revert m; decide
+
+/-- **R-VERIF-20.4 (4)**: `D3DLOCK_READONLY` never triggers discard, hazard seal,
+    or offset-0 reset under any combination of other bits. -/
+theorem lock_flags_readonly_never_discards (m : Fin 16) :
+    let raw := lockBitsMask m
+    ((raw &&& d3dLockReadOnly) != 0) →
+      classifyD3d9BufferLock raw = .readOnly ∧
+      d3d9BufferLockRequiresHazardFlush raw = false ∧
+      ((lockFlagsToCore raw &&& coreUsageDiscard) == 0) ∧
+      coreBufferLockResetsOffset (lockFlagsToCore raw) true = false := by
+  revert m; decide
+
+/-- **R-VERIF-20.4 (5)**: PE classification, PE hazard flush, Unix core-flag
+    translation, and Core offset-reset trigger all refine `Sem_D3D9` across all
+    16 raw bitmask combinations and both dynamic/static buffer usages. -/
+theorem lock_flags_pe_unix_core_agree (m : Fin 16) (isDynamic : Bool) :
+    let raw := lockBitsMask m
+    let eff := semD3d9BufferLockEffect raw isDynamic
+    classifyD3d9BufferLock raw = eff.intent ∧
+    d3d9BufferLockRequiresHazardFlush raw = eff.requiresHazardSeal ∧
+    coreBufferLockResetsOffset (lockFlagsToCore raw) isDynamic = eff.mayResetOffsetAndRotate := by
+  cases isDynamic <;> (revert m; decide)
+
+/-- Negative control witness: without normalization, combining
+    `D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE` (0x3000) on a dynamic buffer sets
+    `coreUsageDiscard` and clobbers sub-allocated `[0..off)` ranges — the exact
+    bug that caused Unigine Heaven 4.0 cloud/smoke flickering. -/
+theorem unnormalized_discard_nooverwrite_clobbers_offset :
+    let raw := d3dLockDiscard ||| d3dLockNoOverwrite
+    let buggyCoreFlags :=
+      (if (raw &&& d3dLockDiscard) != 0 then coreUsageDiscard else 0) |||
+      (if (raw &&& d3dLockNoOverwrite) != 0 then coreUsageNoOverwrite else 0)
+    ((buggyCoreFlags &&& coreUsageDiscard) != 0) = true ∧
+    (semD3d9BufferLockEffect raw true).mayResetOffsetAndRotate = false := by
+  decide
+
 end Dxmt9Semantics.StateFormat

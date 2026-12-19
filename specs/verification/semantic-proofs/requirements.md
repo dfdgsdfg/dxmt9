@@ -191,6 +191,32 @@ Define independent D3D9 equation semantics and Metal pipeline state semantics:
    a shader-read swizzle view or sRGB view is required and not explicitly
    suppressed by policy flags (`format_policy_view_usage_sound`).
 
+**R-VERIF-20.4 (D3D9 lock-flag bitmask precedence and PE/Unix/Core agreement)**
+Model D3D9 buffer lock decoding starting directly from raw 32-bit `D3DLOCK_*`
+bitmasks across all `Fin 16` combinations of
+`{D3DLOCK_READONLY, D3DLOCK_NOOVERWRITE, D3DLOCK_DISCARD, D3DLOCK_DONOTWAIT}`
+(never from pre-decoded booleans), anchored to independent D3D9/Wine/DXVK
+driver precedence (`READONLY > NOOVERWRITE > DISCARD > SyncWrite`):
+1. `normalizeD3d9LockFlags` (shared in `src/d3d9/wire/d3d9_lock_flags.hpp`
+   across PE, provider, and core) MUST be idempotent
+   (`lock_flags_normalize_idempotent`) and MUST render `D3DLOCK_DISCARD`
+   mutually exclusive with both `D3DLOCK_NOOVERWRITE` and `D3DLOCK_READONLY`
+   (`lock_flags_discard_mutually_exclusive`).
+2. Whenever `D3DLOCK_NOOVERWRITE` is set without `D3DLOCK_READONLY` (including
+   combined `D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE = 0x3000`), PE
+   classification MUST select `NoOverwrite`, PE hazard-flush MUST return
+   `false`, Unix `lockFlagsToCore` MUST clear `UsageDiscard`, and Core
+   `Buffer::lock` MUST NOT reset the lock offset to 0 or rotate the rename ring
+   (`lock_flags_nooverwrite_dominates_discard`).
+3. Whenever `D3DLOCK_READONLY` is set, effective `Discard`, PE hazard-flush,
+   `UsageDiscard`, and offset-0 reset MUST all be `false`
+   (`lock_flags_readonly_never_discards`).
+4. PE classification, PE hazard-flush, Unix core-flag translation, and Core
+   offset-reset / rename-ring triggers MUST agree identically with
+   `Sem_D3D9` across all 16 bitmask combinations and both dynamic/static
+   buffer usages (`lock_flags_pe_unix_core_agree`), accompanied by a named
+   negative-control theorem (`unnormalized_discard_nooverwrite_clobbers_offset`).
+
 ---
 
 ## 21. Three-Layer Semantic Binding, Hygiene & Hardware Grounding

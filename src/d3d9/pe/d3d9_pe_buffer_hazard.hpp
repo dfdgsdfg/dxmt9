@@ -1,5 +1,7 @@
 #pragma once
 
+#include "wire/d3d9_lock_flags.hpp"
+
 #include <cstdint>
 #include <span>
 
@@ -20,23 +22,10 @@ namespace dxmt9::d3d9::pe {
 }
 
 inline bool bufferLockRequiresHazardFlush(std::uint32_t flags) noexcept {
-  constexpr std::uint32_t kReadOnly = 0x00000010u;
-  constexpr std::uint32_t kNoOverwrite = 0x00001000u;
-  constexpr std::uint32_t kDiscard = 0x00002000u;
-  if ((flags & kReadOnly) != 0u) {
-    return false;
-  }
-  // DISCARD can bypass the unix replay wait only after this PE hazard flush
-  // seals the raw chunk that names the pre-rename backing generation.
-  if ((flags & kDiscard) != 0u) {
-    return true;
-  }
-  if ((flags & kNoOverwrite) != 0u) {
-    return false;
-  }
-  // Plain writable and MANAGED writable locks seal before unlock can rotate
-  // and publish a new backing.
-  return true;
+  // Single source of truth for D3DLOCK_* precedence: READONLY and NOOVERWRITE
+  // dominate DISCARD (so DISCARD | NOOVERWRITE never forces a hazard flush),
+  // whereas effective DISCARD and plain writable locks seal prior chunks.
+  return dxmt9::d3d9::d3d9BufferLockRequiresHazardFlush(flags);
 }
 
 template <typename Result, typename Seal>
