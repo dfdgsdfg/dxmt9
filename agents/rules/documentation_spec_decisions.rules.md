@@ -13,7 +13,7 @@ Read the [spec authoring router](documentation_spec.rules.md) alongside this rul
 
 **Purpose:** preserve the rationale for significant, accepted architecture and contract decisions without turning `requirements.md` or `spec.md` into a chronological diary. `log.md` is an append-only, ADR-inspired decision log with newest entries at the bottom.
 
-Write at the level of **behavior contracts, PE/unix/Metal ownership boundaries, wire/ABI architecture, lifetime invariants, and durable operational trade-offs** — decisions that remain meaningful even when individual functions or classes are renamed. Code-level implementation choices, branch caveats, caller assumptions, and local refactoring rationale belong in the [commit body](git.rules.md#commit-body-optional), not in `log.md`. Never duplicate the same narrative across both.
+Write at the level of **behavior contracts, PE/unix/Metal ownership boundaries, wire/ABI architecture, lifetime invariants, and durable operational trade-offs** — decisions that remain meaningful even when individual functions or classes are renamed. Code-level implementation choices, branch caveats, caller assumptions, and local refactoring rationale belong in the [commit body](codebase_git.rules.md#commit-body-optional), not in `log.md`. Never duplicate the same narrative across both.
 
 Preserve accepted entries. When a decision changes, append a new entry citing `- Supersedes:` rather than rewriting or deleting earlier entries (typo and broken-link fixes excepted). A topic `log.md` MAY contain only its YAML frontmatter, `# Title`, and intro line when no decision meets the threshold below; never invent filler entries.
 

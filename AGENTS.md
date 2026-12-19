@@ -30,7 +30,7 @@ touching that surface — they encode hard-won constraints, not suggestions:
 | `agents/rules/trace_xctrace.rules.md` | **Profiler-first bottleneck triage**: prefer `xcrun xctrace` (`Time Profiler`/`System Trace`) before adding custom hot-path timers or C-ABI probes; bounded recording and TOC/schema export. |
 | `agents/rules/trace_instruments.rules.md` | Measurement interpretation: Time Profiler, Processor Trace support, thread states, symbols and CPU/GPU attribution. |
 | `agents/rules/documentation*.rules.md` | Writing docs/specs/rules (English-only for rules/specs; AGENTS.md vs rules vs specs decision flow). |
-| `agents/rules/git.rules.md` | Commit message format and code-level vs `log.md` ADR rationale boundary. |
+| `agents/rules/codebase_git.rules.md` | Commit message format and code-level vs `log.md` ADR rationale boundary. |
 | `specs/gap.md`, `specs/<domain>/gap.md`, `specs/d3d9/gap_d3d9.md`, `specs/tests/gap_d3d9_wine_test.md` | Implementation status / missing evidence before assuming a feature exists. |
 | `docs/performance/overview.md` | Performance model, baselines, and shader-codegen findings. |
 

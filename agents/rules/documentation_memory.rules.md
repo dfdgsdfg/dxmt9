@@ -48,7 +48,7 @@ make the same mistake without this rule?" If no, skip it.
 | `spec.md` | Current topic-specific design truth |
 | `log.md` | Significant accepted topic ADR; immutable and superseded rather than rewritten |
 | `agents/rules/` | Decision establishes a reusable project-wide constraint or recurring pitfall |
-| Git commit body | Code-level implementation rationale, branch caveats, caller assumptions ([git rules](git.rules.md)) |
+| Git commit body | Code-level implementation rationale, branch caveats, caller assumptions ([git rules](codebase_git.rules.md)) |
 
 When a decision becomes a project rule, write only the concise active rule in `agents/rules/` and link the qualifying `log.md` entry for rationale rather than copying history into rules.
 

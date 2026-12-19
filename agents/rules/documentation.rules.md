@@ -188,7 +188,7 @@ Decision flow:
 
 - Local implementation detail that may change with code: update `AGENTS.md`.
 - Reusable rule, pitfall, or project convention: update `agents/rules/`.
-- Code-level rationale for why a change works: put ADR bullets in commit body (`git.rules.md`).
+- Code-level rationale for why a change works: put ADR bullets in commit body (`codebase_git.rules.md`).
 - Requirements, architecture, verification, or compatibility contract: update `specs/`.
 - Accepted durable architectural/contract choice meeting ADR threshold: append to `specs/<topic>/log.md`.
 - Implementation status or missing evidence: update the owning `specs/<topic>/gap.md`; update `specs/gap.md` only for root rollup or navigation changes.
@@ -218,4 +218,4 @@ Cross-reference rules:
   [documentation_spec_decisions.rules.md](documentation_spec_decisions.rules.md),
   [documentation_spec_planning.rules.md](documentation_spec_planning.rules.md) -
   artifact-scoped spec rules.
-- [git.rules.md](git.rules.md) - commit format and ADR abstraction boundary.
+- [codebase_git.rules.md](codebase_git.rules.md) - commit format and ADR abstraction boundary.
