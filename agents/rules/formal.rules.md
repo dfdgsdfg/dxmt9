@@ -25,7 +25,7 @@ pass under documentation. Normative contracts live in
 |---|---|
 | [formal_proven.rules.md](formal_proven.rules.md) | Unbounded theorem proving and formal-to-code reflection (currently Lean 4: `Init`/`Std` hygiene, independent `Sem_D3D9`/`Sem_Metal` models, `formal/generator/` → `src/*/generated/`) |
 | [formal_temporal.rules.md](formal_temporal.rules.md) | Bounded concurrency, temporal logic, and model checking (currently TLA+ / TLC: safety, weak-fair progress, named negative controls, bounds) |
-| *(reserved: `formal_solver.rules.md`)* | Future SMT / bounded constraint solving under `R-VERIF-6.5` (not yet authored) |
+| *(not adopted: standalone SMT)* | Standalone general-purpose SMT / deductive-solver verification (e.g. Dafny/Boogie or hand-authored SMT models) is **not** adopted (`R-VERIF-6.5`); `formal/` uses Lean 4 + TLA+ only. Opt-in `Ephyra + Alive2` (`alive-tv`) shader IR translation validation lives in [verification.rules.md](verification.rules.md) and [verification_shader.rules.md](verification_shader.rules.md). |
 
 For formal-bound differential checks, PBT/fuzzing, cost/temporal hunting, and
 subdomain promotion gates, see [verification.rules.md](verification.rules.md).

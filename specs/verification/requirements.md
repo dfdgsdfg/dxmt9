@@ -132,12 +132,18 @@ substitutes for an earlier one.
 its finite domain. Exhaustive native tests enumerate every input/state tuple in
 a declared bounded domain while executing the production pure predicate. TLA+
 and TLC verify reachable state transitions, interleavings, safety, and liveness
-in a finite abstract protocol. An SMT solver may prove satisfiability,
-unsatisfiability, or equivalence of bounded value constraints and static policy
-decisions. `UNSAT` proves only that the encoded formula has no counterexample
-within its stated assumptions; it does not prove Metal behavior, final pixels,
-runtime scheduling, or performance economics. A lane must not cite one method
-as evidence for a claim owned by another without an explicit refinement link.
+in a finite abstract protocol. dxmt9 does **not** adopt a standalone
+general-purpose SMT or deductive-solver formal verification pillar (such as
+Dafny/Boogie or hand-authored SMT constraint models); unbounded proofs belong
+to Lean 4 (`R-VERIF-17`, `21`, `22`) and bounded concurrency/temporal checks
+belong to TLA+/TLC. Solver-backed equivalence checking is restricted strictly
+to opt-in **Alive2 (`alive-tv`)** translation validation paired with **Ephyra**
+over lowered shader IR optimization pairs (`R-VERIF-8.14`). An Alive2 pass
+proves refinement only for the specific lowered `src -> tgt` IR pair within
+Alive2's modeled assumptions; it does not prove universal pass soundness across
+all shaders, Metal behavior, final pixels, runtime scheduling, or performance
+economics. A lane must not cite one method as evidence for a claim owned by
+another without an explicit refinement link.
 
 `R-VERIF-6.6` is retired with the full-frame tape reference provider.
 
@@ -224,7 +230,9 @@ wall-clock/GPU-timing dependencies. Primary target classes are:
   interpreter over generated V2 command-chunk sequences),
 - V2 command-chunk wire validation and pre-effect ingress rejection
   (`R-BACK-2.9`, `R-BACK-45.5`),
-- D3DBC-to-MSL shader translation and FFP state-lowering invariants, and
+- D3DBC-to-MSL/SSA-IR shader translation, FFP state-lowering invariants, and
+  opt-in Alive2 translation validation of SSA IR optimization passes
+  (`R-VERIF-8.14`), and
 - deterministic buffer rename-ring and `NOOVERWRITE`/`DISCARD` sequence
   invariants.
 
@@ -317,6 +325,33 @@ specified cost limit MUST become a deterministic regression under its owning
 contract. A valid stress case MAY graduate for [separate timing](../benchmarks/requirements.md)
 with its provenance. Neither a diagnostic maximum nor an instrumented run
 establishes an application bottleneck.
+
+**R-VERIF-8.14 (Opt-in Ephyra + Alive2 shader IR translation validation)**
+Shader SSA IR optimization passes (`dxmt9::ir` / `dxmt9_shader_ssa_opt.cpp`,
+`R-VERIF-28`) MAY be checked by a two-stage opt-in pipeline pairing Ephyra
+with **Alive2 (`alive-tv`)**:
+- **Program vs. data split:** Ephyra coverage-guided valid-IR generators
+  explore the shader IR program space and shrink counterexamples, while
+  `alive-tv` checks all-input refinement of each lowered `src -> tgt`
+  standard LLVM IR pair. Invoke `alive-tv` only when an optimization pass
+  actually rewrites the IR.
+- **Encapsulated solver & toolchain isolation:** Standalone general-purpose
+  SMT verification is not adopted (`R-VERIF-6.5`). Alive2 (and its
+  encapsulated Z3/LLVM runtime) MUST remain an opt-in dev/test-only oracle
+  isolated from default native and cross-Wine Meson builds and never linked
+  into `d3d9.dll`, `winemetal_dxmt9.dll`, or `winemetal_dxmt9.so`
+  (`R-VERIF-8.2`).
+- **Domain focus & explicit exclusions:** Prioritize bitvector, lane/swizzle,
+  write-mask, integer/boolean/predicate, DCE, constant-folding, and
+  algebraic/CFG passes. Bounded loop unrolling, IEEE-754/fast-math GPU
+  rounding, Metal compiler lowering, AGX spills, and final pixels remain
+  outside Alive2 claims and continue to rely on Lean 4 `OptSemantics`
+  (`R-VERIF-28`), offline AGX disassembly (`R-VERIF-9`), and Metal GPU
+  oracles (`R-VERIF-21`).
+- **Provenance & graduation:** Pin upstream Alive2 provenance in the
+  verification manifest alongside Ephyra targets and graduate every
+  reproducible misoptimization into a minimized, toolchain-free regression in
+  `tests/native/shader/` (`R-VERIF-8.5`–`8.8`).
 
 ---
 

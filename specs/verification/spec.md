@@ -63,7 +63,7 @@ flowchart TD
 | **Proven** (`formal/lean/`) | Symbolic / unbounded | Core-only Lean 4 theorems (`Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))`) | `Dxmt9/`, `Oracles/`, `Generator/` → `src/*/generated/` | Mathematical invariants & finite total reflection tables |
 | **Temporal** (`formal/tla/`) | Bounded interleavings | TLC safety, weak-fair progress, named negative controls | `tla/<domain>/`, `tla/generated/` | Concurrency, wakeups, seq-ID waterlines, liveness |
 | **Generators** (`tests/verification/generators/`) | Formal action alphabets, mutations, workload templates | Valid vs. malformed separation, `require_hits!` coverage, reduction preservation | Generators, `Dxmt9Reduction`-aligned shrinkers, `dxmt9-v1` replay, workload profiles | Shared test-input synthesis (never inside `formal/generator/` or `src/`) |
-| **Property** (`tests/verification/property/`) vs. domain PBT | Valid-grammar states & histories | Executable Lean oracle, serial reference, `@formal-binding` invariants | Differential specs, valid-grammar C ABI PBT (`direct_state`, `direct_encoder`, `pass_store_elision`, `query_lifecycle`), TLC projection replays | Single-domain pure header → `tests/native/<domain>/*_prop_spec.cpp`; Lean oracle / cross-domain C ABI → `tests/verification/property/` |
+| **Property** (`tests/verification/property/`) vs. domain PBT | Valid-grammar states & histories | Executable Lean oracle, serial reference, `@formal-binding` invariants, opt-in Alive2 (`alive-tv`) | Differential specs, valid-grammar C ABI PBT (`direct_state`, `direct_encoder`, `pass_store_elision`, `query_lifecycle`), TLC projection replays, Ephyra + Alive2 shader IR translation validation | Single-domain pure header → `tests/native/<domain>/*_prop_spec.cpp`; Lean oracle / cross-domain C ABI → `tests/verification/property/` |
 | **Fuzz** (`tests/verification/fuzz/`) | Malformed / adversarial bytes & handles | Pre-effect rejection, zero published side effects, memory/sanitizer safety | Mutation fuzzers (`v2_validator`), coverage feedback, promoted `seeds/`, `MANIFEST.toml` | Invalid inputs, crash/UB resistance, graduation receipts |
 | **Hunt** (`tests/verification/hunt/`) | Legal, high-cost histories & delayed schedules | Semantic oracle + paired cost delta / work-unit bounds | Cost/temporal search drivers, capture shape comparison, stress seeds | Worst-case valid amplification candidates for clean `dxmt9-bench` timing |
 
@@ -169,6 +169,34 @@ does not establish coverage-guided evolution.
 | `direct_state_differential` | `tests/ephyra/direct_state_abi.cpp` compares `Session::apply` effects against required dirty domains. `tests/native/metal/direct_wire_state_spec.cpp` pins color-write and alpha reference in `transitions` | Check isolated mutations after a clean draw. A batch can mask a missing dirty bit |
 | `direct-encoder` | `benchmarks/direct_wire_reference.hpp` supplies `FakeMetalBackendOps` and `SerialReferenceOracle` for the same stream | Symbolic attachment contents need a Metal oracle for pixel claims |
 | `query-lifecycle` | `tests/ephyra/query_lifecycle_abi.cpp` exercises `OcclusionResult` and waterlines | PE hint and submission decisions belong to `PeQueryStallTracker` and `PeOcclusionHintBudget` |
+
+### Ephyra + Alive2 shader IR translation validation (`R-VERIF-6.5`, `R-VERIF-8.14`)
+
+dxmt9 intentionally does not introduce a standalone general-purpose SMT or
+deductive-solver formal pillar (Lean 4 and TLA+/TLC own `formal/`). Instead,
+per-program solver equivalence checking is scoped strictly to an opt-in
+two-stage pipeline in `tests/verification/property/` (currently staged under
+`tests/ephyra/`):
+
+1. **Program-space exploration (Ephyra):** coverage-guided valid-IR
+   generators construct `dxmt9::ir` shaders targeting uncovered branches of
+   `src/dxmt9/shader/dxmt9_shader_ssa_opt.cpp` and shrink failures to minimal
+   reproducible IR traces.
+2. **Data-space refinement oracle (Alive2 / `alive-tv`):** when an
+   optimization pass actually rewrites the IR, export `src` and `tgt` to
+   standard LLVM IR and run `alive-tv` to validate refinement across all
+   register/constant bit patterns within Alive2's modeled semantics. Alive2's
+   internal Z3/LLVM runtime remains encapsulated and opt-in (excluded from
+   default builds and runtime binaries).
+3. **Graduation:** minimize every genuine misoptimization and promote it into
+   a permanent, toolchain-free `tests/native/shader/` regression carrying
+   campaign/seed provenance (`R-VERIF-8.5`–`8.8`).
+
+Target passes are bitvector, swizzle/write-mask, integer/predicate, DCE,
+constant-folding, and algebraic/CFG transforms. Universal pass soundness
+stays in Lean 4 `OptSemantics` (`R-VERIF-28`), compiled machine-code shape in
+offline AGX audits (`R-VERIF-9`), and FP/FTZ/pixel fidelity in Metal GPU
+oracles (`R-VERIF-21`).
 
 ## Cost-guided search
 
