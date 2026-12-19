@@ -38,10 +38,12 @@ import Dxmt9Semantics
 -- Priority 3 (R-VERIF-20): State, Format, Swizzle & Color-Channel Semantics
 #print axioms Dxmt9Semantics.StateFormat.format_swizzle_preserves_d3d9_rgba
 #print axioms Dxmt9Semantics.StateFormat.x8_formats_force_alpha_one
+#print axioms Dxmt9Semantics.StateFormat.x1r5g5b5_forces_alpha_one
 #print axioms Dxmt9Semantics.StateFormat.format_aspects_sound
 #print axioms Dxmt9Semantics.StateFormat.compare_function_preserves_d3d9
 #print axioms Dxmt9Semantics.StateFormat.blend_operation_preserves_d3d9
 #print axioms Dxmt9Semantics.StateFormat.blend_factor_lane_sound
+#print axioms Dxmt9Semantics.StateFormat.legacy_both_blend_pair_preserves_d3d9
 #print axioms Dxmt9Semantics.StateFormat.stencil_operation_preserves_d3d9
 #print axioms Dxmt9Semantics.StateFormat.color_write_mask_preserves_channels
 #print axioms Dxmt9Semantics.StateFormat.srgb_format_mapping_sound

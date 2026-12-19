@@ -234,22 +234,13 @@ std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeysI
   u32 sourceRGBBlendFactor = stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
   u32 destinationRGBBlendFactor =
       stateOr(core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero));
-  auto fixLegacyBothSrcAlpha = [](u32& src, u32& dst) {
-    if (src == static_cast<u32>(core::BlendFactor::BothSrcAlpha)) {
-      src = static_cast<u32>(core::BlendFactor::SrcAlpha);
-      dst = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
-    } else if (src == static_cast<u32>(core::BlendFactor::BothInvSrcAlpha)) {
-      src = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
-      dst = static_cast<u32>(core::BlendFactor::SrcAlpha);
-    }
-  };
-  fixLegacyBothSrcAlpha(sourceRGBBlendFactor, destinationRGBBlendFactor);
+  convert::resolveLegacyBothBlendPair(sourceRGBBlendFactor, destinationRGBBlendFactor);
   u32 sourceAlphaBlendFactor = sourceRGBBlendFactor;
   u32 destinationAlphaBlendFactor = destinationRGBBlendFactor;
   if (separateAlphaBlend) {
     sourceAlphaBlendFactor = stateOr(core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
     destinationAlphaBlendFactor = stateOr(core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
-    fixLegacyBothSrcAlpha(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
+    convert::resolveLegacyBothBlendPair(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
   }
   constexpr std::array<u32, core::kMaxRenderTargets> kColorWriteSlots = {
       core::RS_COLOR_WRITE_ENABLE,
@@ -684,22 +675,13 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
     sourceRGBBlendFactor = stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
     destinationRGBBlendFactor =
         stateOr(core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero));
-    auto fixLegacyBothSrcAlpha = [](u32& src, u32& dst) {
-      if (src == static_cast<u32>(core::BlendFactor::BothSrcAlpha)) {
-        src = static_cast<u32>(core::BlendFactor::SrcAlpha);
-        dst = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
-      } else if (src == static_cast<u32>(core::BlendFactor::BothInvSrcAlpha)) {
-        src = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
-        dst = static_cast<u32>(core::BlendFactor::SrcAlpha);
-      }
-    };
-    fixLegacyBothSrcAlpha(sourceRGBBlendFactor, destinationRGBBlendFactor);
+    convert::resolveLegacyBothBlendPair(sourceRGBBlendFactor, destinationRGBBlendFactor);
     sourceAlphaBlendFactor = sourceRGBBlendFactor;
     destinationAlphaBlendFactor = destinationRGBBlendFactor;
     if (separateAlphaBlend) {
       sourceAlphaBlendFactor = stateOr(core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
       destinationAlphaBlendFactor = stateOr(core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
-      fixLegacyBothSrcAlpha(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
+      convert::resolveLegacyBothBlendPair(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
     }
   }
   constexpr std::array<u32, core::kMaxRenderTargets> kColorWriteSlots = {

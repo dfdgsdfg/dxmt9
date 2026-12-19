@@ -642,8 +642,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  float clipW = fabs(inPosition.w) > 1.0e-8f ? (1.0f / inPosition.w) : 1.0f;\n";
     out << "  float2 viewportSize = max(ffpVs.viewportSize, float2(1.0f));\n";
     // D3D9 POSITIONT pixel centers are integral; Metal centers are at +0.5.
-    // Apply this in screen space: the NDC Y offset has the opposite sign
-    // from X, unlike the transformed-position fixup below.
+    // Applying +0.5 in top-down screen space yields the same (+1/W, -1/H) NDC
+    // shift as halfPixelFixup (proven in Dxmt9Semantics.Coord).
     out << "  float2 screenPosition = inPosition.xy + float2(0.5f);\n";
     out << "  float2 ndc = float2(((screenPosition.x - ffpVs.viewportOrigin.x) / viewportSize.x) * "
            "2.0f - 1.0f,\n";

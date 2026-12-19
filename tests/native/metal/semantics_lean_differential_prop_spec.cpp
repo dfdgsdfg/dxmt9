@@ -501,6 +501,11 @@ void testStateFormatSemanticsDifferential(const std::string& oraclePath,
     cmds.push_back("BLEND_FAC " + std::to_string(f) + " 0");
     cmds.push_back("BLEND_FAC " + std::to_string(f) + " 1");
   }
+  for (std::uint32_t src = 1; src <= 15; ++src) {
+    for (std::uint32_t dst = 1; dst <= 15; ++dst) {
+      cmds.push_back("BLEND_PAIR " + std::to_string(src) + " " + std::to_string(dst));
+    }
+  }
   for (std::uint32_t s = 1; s <= 8; ++s)
     cmds.push_back("STENCIL_OP " + std::to_string(s));
   for (std::uint32_t m = 0; m < 16; ++m)
@@ -560,6 +565,19 @@ void testStateFormatSemanticsDifferential(const std::string& oraclePath,
       unsigned exp = 99;
       CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
       CHECK_EQ(static_cast<unsigned>(convert::toBlendFactor(f, lane != 0)), exp);
+    }
+  }
+
+  // 3d-pair. Exhaustive 15x15 = 225 legacy BothSrcAlpha / BothInvSrcAlpha pairs
+  for (std::uint32_t src = 1; src <= 15; ++src) {
+    for (std::uint32_t dst = 1; dst <= 15; ++dst) {
+      unsigned expSrc = 99, expDst = 99;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &expSrc, &expDst), 2);
+      std::uint32_t s = src;
+      std::uint32_t d = dst;
+      convert::resolveLegacyBothBlendPair(s, d);
+      CHECK_EQ(s, expSrc);
+      CHECK_EQ(d, expDst);
     }
   }
 

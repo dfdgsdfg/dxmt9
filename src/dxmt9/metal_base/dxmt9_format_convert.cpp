@@ -42,6 +42,7 @@ ShaderReadSwizzlePolicy shaderReadSwizzlePolicy(Format format) {
   switch (format) {
     case Format::X8R8G8B8:
     case Format::X8B8G8R8:
+    case Format::X1R5G5B5:
       return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::Green,
                                            TextureSwizzle::Blue, TextureSwizzle::One}};
     case Format::R16F:

@@ -86,6 +86,17 @@ metal_base::IndexType toIndexType(core::IndexType type);
 metal_base::CompareFunction toCompareFunction(u32 value);
 metal_base::BlendOperation toBlendOperation(u32 value);
 metal_base::BlendFactor toBlendFactor(u32 value, bool alphaLane = false);
+// D3D9 legacy pair rule: D3DBLEND_BOTHSRCALPHA forces (SrcAlpha, InvSrcAlpha)
+// and D3DBLEND_BOTHINVSRCALPHA forces (InvSrcAlpha, SrcAlpha) regardless of dst.
+inline constexpr void resolveLegacyBothBlendPair(u32& src, u32& dst) noexcept {
+  if (src == static_cast<u32>(core::BlendFactor::BothSrcAlpha)) {
+    src = static_cast<u32>(core::BlendFactor::SrcAlpha);
+    dst = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
+  } else if (src == static_cast<u32>(core::BlendFactor::BothInvSrcAlpha)) {
+    src = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
+    dst = static_cast<u32>(core::BlendFactor::SrcAlpha);
+  }
+}
 metal_base::CullMode toCullMode(u32 value);
 metal_base::StencilOperation toStencilOperation(u32 value);
 

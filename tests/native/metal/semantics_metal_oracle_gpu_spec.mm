@@ -603,6 +603,15 @@ fragment float4 fs_const() {
             std::fabs(pxX8[2] - 0.2f) < 0.01f && std::fabs(pxX8[3] - 1.0f) < 1.0e-5f,
         "X8R8G8B8 GPU readback failed to force alpha=1.0 or preserve RGB");
 
+  // 3a'. X1R5G5B5: BGR5A1 memory with X1=0, R=31(1.0), G=0, B=0 -> MUST still read A=1.0!
+  // In MTLPixelFormatBGR5A1Unorm, bits [0..4]=B, [5..9]=G, [10..14]=R, [15]=A.
+  const std::uint16_t x1Val = static_cast<std::uint16_t>(31u << 10u);  // A=0, R=31, G=0, B=0
+  const std::uint16_t x1Bytes[4] = {x1Val, x1Val, x1Val, x1Val};
+  const auto pxX1 = sampleSwizzled(core::Format::X1R5G5B5, x1Bytes, 4);
+  check(std::fabs(pxX1[0] - 1.0f) < 0.02f && std::fabs(pxX1[1]) < 0.02f &&
+            std::fabs(pxX1[2]) < 0.02f && std::fabs(pxX1[3] - 1.0f) < 1.0e-5f,
+        "X1R5G5B5 GPU readback failed to force alpha=1.0 despite X1=0 in memory");
+
   // 3b. L8: L=153(0.6) -> MUST read (0.6, 0.6, 0.6, 1.0)
   const std::uint8_t l8Bytes[4] = {153, 153, 153, 153};
   const auto pxL8 = sampleSwizzled(core::Format::L8, l8Bytes, 2);

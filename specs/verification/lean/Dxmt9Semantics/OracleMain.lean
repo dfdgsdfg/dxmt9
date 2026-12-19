@@ -178,6 +178,23 @@ private def parseD3dBlendFactor? : Nat → Option D3dBlendFactor
   | 15 => some .invBlendFactor
   | _ => none
 
+private def d3dBlendFactorId : D3dBlendFactor → Nat
+  | .zero => 1
+  | .one => 2
+  | .srcColor => 3
+  | .invSrcColor => 4
+  | .srcAlpha => 5
+  | .invSrcAlpha => 6
+  | .destAlpha => 7
+  | .invDestAlpha => 8
+  | .destColor => 9
+  | .invDestColor => 10
+  | .srcAlphaSat => 11
+  | .bothSrcAlpha => 12
+  | .bothInvSrcAlpha => 13
+  | .blendFactor => 14
+  | .invBlendFactor => 15
+
 private def metalBlendFactorId : MetalBlendFactor → Nat
   | .zero => 0
   | .one => 1
@@ -335,6 +352,15 @@ private def handleLine (line : String) : String :=
       if toks.size == 3 then
         match toks[1]!.toNat? >>= parseD3dBlendFactor?, toks[2]!.toNat? with
         | some fac, some lane => s!"{metalBlendFactorId (toMetalBlendFactor fac (lane != 0))}"
+        | _, _ => "ERR"
+      else "ERR"
+    | "BLEND_PAIR" =>
+      if toks.size == 3 then
+        match toks[1]!.toNat? >>= parseD3dBlendFactor?,
+              toks[2]!.toNat? >>= parseD3dBlendFactor? with
+        | some src, some dst =>
+          let (s', d') := resolveLegacyBothBlendPair src dst
+          s!"{d3dBlendFactorId s'} {d3dBlendFactorId d'}"
         | _, _ => "ERR"
       else "ERR"
     | "STENCIL_OP" =>

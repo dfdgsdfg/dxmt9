@@ -77,11 +77,8 @@ def semD3d9FormatRgba : D3dFormat → RgbaSem
   | .a2r10g10b10 | .a2b10g10r10 | .q8w8v8u8
   | .dxt1 | .dxt3 | .dxt5 =>
     { r := .r, g := .g, b := .b, a := .a }
-  | .x8r8g8b8 | .x8b8g8r8 | .r5g6b5 =>
+  | .x8r8g8b8 | .x8b8g8r8 | .x1r5g5b5 | .r5g6b5 =>
     { r := .r, g := .g, b := .b, a := .one }
-  | .x1r5g5b5 =>
-    -- Backed by BGR5A1Unorm without swizzle (legacy 1-bit alpha bit preserved)
-    { r := .r, g := .g, b := .b, a := .a }
   | .a8 =>
     { r := .zero, g := .zero, b := .zero, a := .a }
   | .r16f | .r32f =>
@@ -191,7 +188,7 @@ def toMetalPixelFormat (supportsD24S8 supportsD32FS8 : Bool) : D3dFormat → Met
   | .d24fs8 => .depth32FloatStencil8
 
 def toShaderReadSwizzle : D3dFormat → SwizzleChannels
-  | .x8r8g8b8 | .x8b8g8r8 => { r := .red, g := .green, b := .blue, a := .one }
+  | .x8r8g8b8 | .x8b8g8r8 | .x1r5g5b5 => { r := .red, g := .green, b := .blue, a := .one }
   | .r16f | .r32f => { r := .red, g := .one, b := .one, a := .one }
   | .g16r16f | .g32r32f | .g16r16 => { r := .red, g := .green, b := .one, a := .one }
   | .l8 | .l16 => { r := .red, g := .red, b := .red, a := .one }
@@ -225,6 +222,11 @@ theorem x8_formats_force_alpha_one (d24 d32s8 : Bool) :
                         (toShaderReadSwizzle .x8r8g8b8)).a = .one ∧
     (semMetalSampleRgba (toMetalPixelFormat d24 d32s8 .x8b8g8r8)
                         (toShaderReadSwizzle .x8b8g8r8)).a = .one := by
+  cases d24 <;> cases d32s8 <;> decide
+
+theorem x1r5g5b5_forces_alpha_one (d24 d32s8 : Bool) :
+    (semMetalSampleRgba (toMetalPixelFormat d24 d32s8 .x1r5g5b5)
+                        (toShaderReadSwizzle .x1r5g5b5)).a = .one := by
   cases d24 <;> cases d32s8 <;> decide
 
 theorem format_aspects_sound (f : D3dFormat) :
@@ -394,6 +396,37 @@ theorem blend_factor_lane_sound (f : D3dBlendFactor) (alphaLane : Bool)
     evalMetalBlendFactor (toMetalBlendFactor f alphaLane) alphaLane inp =
       evalD3d9BlendFactor f alphaLane inp := by
   cases f <;> cases alphaLane <;> rfl
+
+/-- Independent D3D9 legacy pair rule (`D3DBLEND_BOTHSRCALPHA` forces
+    `dst = InvSrcAlpha`; `D3DBLEND_BOTHINVSRCALPHA` forces `dst = SrcAlpha`). -/
+def semD3d9BlendPair (src dst : D3dBlendFactor) (alphaLane : Bool)
+    (inp : BlendInputs) : Int × Int :=
+  match src with
+  | .bothSrcAlpha =>
+    (evalD3d9BlendFactor .srcAlpha alphaLane inp,
+     evalD3d9BlendFactor .invSrcAlpha alphaLane inp)
+  | .bothInvSrcAlpha =>
+    (evalD3d9BlendFactor .invSrcAlpha alphaLane inp,
+     evalD3d9BlendFactor .srcAlpha alphaLane inp)
+  | _ =>
+    (evalD3d9BlendFactor src alphaLane inp,
+     evalD3d9BlendFactor dst alphaLane inp)
+
+/-- Production `dxmt9::convert::resolveLegacyBothBlendPair`. -/
+def resolveLegacyBothBlendPair (src dst : D3dBlendFactor) :
+    D3dBlendFactor × D3dBlendFactor :=
+  match src with
+  | .bothSrcAlpha => (.srcAlpha, .invSrcAlpha)
+  | .bothInvSrcAlpha => (.invSrcAlpha, .srcAlpha)
+  | _ => (src, dst)
+
+theorem legacy_both_blend_pair_preserves_d3d9 (src dst : D3dBlendFactor)
+    (alphaLane : Bool) (inp : BlendInputs) :
+    let (s', d') := resolveLegacyBothBlendPair src dst
+    (evalMetalBlendFactor (toMetalBlendFactor s' alphaLane) alphaLane inp,
+     evalMetalBlendFactor (toMetalBlendFactor d' alphaLane) alphaLane inp) =
+      semD3d9BlendPair src dst alphaLane inp := by
+  cases src <;> cases dst <;> cases alphaLane <;> rfl
 
 inductive D3dStencilOp where
   | keep | zero | replace | incrSat | decrSat | invert | incr | decr
