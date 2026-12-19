@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9_draw_shader.hpp"
+#include "dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
 #include <cstdint>
@@ -40,14 +41,14 @@ inline AirSamplerCacheAxes makeAirSamplerCacheAxes(const drawshader::ShaderSourc
       }
     }
   }
-  axes.halfSampleSafeMask = static_cast<std::uint16_t>(
-      context.halfSampleSafeMask & ~context.sampledDepthTextureMask & ~context.shadowCompareMask &
-      ~context.fetch4SamplerMask & declaredSamplers);
+  axes.halfSampleSafeMask = shaders::generated::normalizeHalfSampleSafeMask(
+      context.halfSampleSafeMask, context.sampledDepthTextureMask, context.shadowCompareMask,
+      context.fetch4SamplerMask, declaredSamplers);
   axes.fetch4SamplerMask = static_cast<std::uint16_t>(context.fetch4SamplerMask & declaredSamplers);
   axes.x8AlphaOneTextureMask =
       static_cast<std::uint16_t>(context.x8AlphaOneTextureMask & sampledSamplers);
-  axes.sampledDepthTextureMask =
-      static_cast<std::uint16_t>(context.sampledDepthTextureMask & sampledSamplers);
+  axes.sampledDepthTextureMask = shaders::generated::normalizeSampledDepthMask(
+      context.sampledDepthTextureMask, context.shadowCompareMask, sampledSamplers);
   axes.shadowCompareMask = static_cast<std::uint16_t>(context.shadowCompareMask & sampledSamplers);
   if (pixelShaderModel1) {
     for (std::uint32_t sampler = 0u; sampler < core::kMaxFragmentSamplers; ++sampler) {

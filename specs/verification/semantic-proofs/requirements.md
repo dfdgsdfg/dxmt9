@@ -554,3 +554,74 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/FvfTopologySemantics.lean`
   2. `D3DPT_TRIANGLEFAN -> D3DPT_TRIANGLELIST` expansion MUST emit `n` triangles
      `(0, i+1, i+2)` with strictly distinct in-bounds indices `< n + 2`
      (`triangle_fan_expansion_bounds_and_distinct`).
+
+---
+
+## 31. Direct AIR Cache-Key Non-Interference & FP16 Sample Safety (`AirCacheFp16Semantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/AirCacheFp16Semantics.lean`,
+`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_shader_air_cache_axes.hpp`,
+`src/dxmt9/shader/dxmt9_shader_runtime_abi.cpp`,
+`src/dxmt9/pipeline/dxmt9_pipeline_cache.mm`.
+
+- **R-VERIF-31.1 (Direct AIR pixel cache-key non-interference)**:
+  1. For any two `ShaderSourceContext` values with identical projected `StageAirCacheKey`
+     (including `encodePixelAirFlagBits` and `AirSamplerCacheAxes`), the observable
+     Direct AIR `IrAbiContract` emitted by `lowerRuntimeAbi` MUST be bit-identical
+     (`air_cache_key_non_interference`).
+  2. `encodePixelAirFlagBits` MUST gate `alphaTestActive` by `!useFunctionConstants`
+     and `fogActive` strictly by `!fcFogEligible` (never masking `fogActive` when
+     `useFunctionConstants = true` and `fcFogEligible = false`)
+     (`buggy_fc_masks_fog_cache_collision_refuted`, `fc_alpha_test_sharing_sound`).
+  3. `boundTextureMask` MUST be irrelevant when `unboundTextureFallback = false` or
+     `sampledSamplers = 0`, `legacyTextureTypes` MUST be irrelevant for SM2+
+     pixel shaders, and `fogActive` MUST be irrelevant for SM3.0 pixel shaders
+     where `pixelFogAllowed = false` (`bound_texture_mask_irrelevant_without_fallback`,
+     `legacy_texture_types_irrelevant_for_sm2_plus`, `sm3_fog_irrelevant_for_air_cache`).
+- **R-VERIF-31.2 (FP16 `half` sample safety & sampled-depth mask normalization)**:
+  1. `normalizeHalfSampleSafeMask` MUST exclude every sampler in `sampledDepthTextureMask`,
+     `shadowCompareMask`, `fetch4SamplerMask`, or outside `declaredSamplers`, and MUST
+     be idempotent (`half_sample_safe_excludes_precision_sensitive_samplers`,
+     `half_sample_safe_idempotent`).
+  2. `normalizeSampledDepthMask` MUST include `shadowCompareMask` restricted to
+     `sampledSamplers` (`shadow_compare_implies_sampled_depth`), ensuring
+     `makeAirSamplerCacheAxes` and `lowerRuntimeAbi` stay aligned.
+
+---
+
+## 32. Fixed-Function Lighting, User Clip Planes & Fog Precedence (`FfpLightingSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/FfpLightingSemantics.lean`,
+`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_ffp_shaders.cpp`,
+`src/dxmt9/shader/dxmt9_ffp_ir_lower.cpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_constants.cpp`,
+`src/dxmt9/metal/dxmt9_direct_pso_memo.hpp`.
+
+- **R-VERIF-32.1 (Material source routing & `POSITIONT` lighting bypass)**:
+  1. `resolveMaterialSource(colorVertexEnabled, rawSource)` MUST force
+     `MaterialSource::Material` when `D3DRS_COLORVERTEX == FALSE` and route
+     `D3DMCS_COLOR1 (1)` / `D3DMCS_COLOR2 (2)` / default `D3DMCS_MATERIAL (0)`
+     when enabled (`ffp_material_source_routing_exact`).
+  2. `ffpLightingActive(preTransformed, lightingEnabled, hasSupportedLight)` MUST
+     bypass FFP vertex lighting for `POSITIONT` (`D3DFVF_XYZRHW`) draws across both
+     MSL and Direct AIR (`ffp_pretransformed_bypasses_lighting`).
+- **R-VERIF-32.2 (User clip-plane dual-mask agreement, 6-plane `min` collapse & covector invariance)**:
+  1. Both the MSL `VSOut` prelude (`withClipDistances`) and the clip-distance body
+     in MSL and Direct AIR MUST use `ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask)`
+     (`ffp_clip_plane_dual_mask_agreement`).
+  2. Collapsing up to 6 enabled clip planes into a single `[[clip_distance]]` slot
+     via `min(1, d_i)` MUST clip a vertex iff at least one enabled plane has `d_i < 0`
+     (`ffp_clip_min_collapse_exact`), and transforming clip planes by `(ViewProj)^{-T}`
+     MUST preserve exact half-space dot products `(v * M) · (M^{-1} p) = v · p`
+     (`ffp_clip_plane_covector_invariance`).
+- **R-VERIF-32.3 (FFP fog precedence ADT, spotlight cone bounds & safe half-vector normalization)**:
+  1. `resolveFfpFogSelection(fogEnable, rawTableMode, rawVertexMode)` MUST return a
+     closed `std::variant<FfpFogDisabled, FfpTableFog, FfpVertexFog>` enforcing
+     `FOGENABLE` gating, `TableFog > VertexFog > Disabled` precedence, and out-of-range
+     rejection (`ffp_fog_precedence_exact`).
+  2. Spotlight cone attenuation MUST remain within `[0, 1]` with `0` outside outer cone
+     and `1` inside inner cone (`ffp_spot_cone_bounds`), and specular half-vector
+     normalization MUST guard zero-length sums `L + E = 0` identically across MSL and
+     Direct AIR (`ffp_safe_half_vector_nonzero`).

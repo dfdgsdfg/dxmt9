@@ -22,6 +22,7 @@
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_semantics_tables.generated.hpp"
 #include "shader/dxmt9_shader_sources.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
@@ -581,7 +582,8 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
                                       const drawshader::ShaderSourceContext& ctx,
                                       ir::SamplerUsageMasks samplerUsage = {},
                                       bool pixelShaderModel1 = false,
-                                      bool projectPixelSamplerAxes = false) noexcept {
+                                      bool projectPixelSamplerAxes = false,
+                                      bool pixelFogAllowed = true) noexcept {
   StageAirCacheKey k{};
   k.bytecodeHash = hashShaderBytecodeIdentity(shader);
   k.debugEnvKey = key.debugEnvKey;
@@ -625,22 +627,23 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
       for (std::size_t s = 0u; s < ctx.textureTypes.size() && s < 16u; ++s) {
         m(static_cast<u64>(ctx.textureTypes[s]));
       }
-      m(ctx.halfSampleSafeMask);
+      m(shaders::generated::normalizeHalfSampleSafeMask(
+          ctx.halfSampleSafeMask, ctx.sampledDepthTextureMask, ctx.shadowCompareMask,
+          ctx.fetch4SamplerMask, 0xffffu));
       m(ctx.fetch4SamplerMask);
       m(ctx.x8AlphaOneTextureMask);
-      m(ctx.sampledDepthTextureMask);
+      m(shaders::generated::normalizeSampledDepthMask(ctx.sampledDepthTextureMask,
+                                                      ctx.shadowCompareMask, 0xffffu));
       m(ctx.shadowCompareMask);
     }
     m(ctx.halfColorOutputMask);
     const bool specializeFc = ctx.useFunctionConstants;
-    m(((specializeFc ? 0ull : (ctx.alphaTestActive ? 1ull : 0ull)) |
-       (specializeFc ? 0ull : (ctx.fogActive ? 2ull : 0ull)) |
-       (ctx.stripAlphaTestForDebug ? 4ull : 0ull) | (ctx.stripFogForDebug ? 8ull : 0ull) |
-       (ctx.samplerLodBias ? 16ull : 0ull) | (ctx.psDirectBankedFloat ? 32ull : 0ull) |
-       ((ctx.sampleCount > 1u && ctx.multisampleMaskActive) ? 64ull : 0ull) |
-       (ctx.forceTextureWhiteForDebug ? 128ull : 0ull) |
-       (ctx.forceSampledDepthWhiteForDebug ? 256ull : 0ull) | (specializeFc ? 512ull : 0ull) |
-       (ctx.pointSpriteEnable ? 1024ull : 0ull)));
+    m(shaders::generated::encodePixelAirFlagBits(
+        specializeFc, /*fcFogEligible=*/false, ctx.alphaTestActive,
+        pixelFogAllowed && ctx.fogActive, ctx.stripAlphaTestForDebug, ctx.stripFogForDebug,
+        ctx.samplerLodBias, ctx.psDirectBankedFloat,
+        ctx.sampleCount > 1u && ctx.multisampleMaskActive, ctx.forceTextureWhiteForDebug,
+        ctx.forceSampledDepthWhiteForDebug, ctx.pointSpriteEnable));
     for (std::size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
       m((static_cast<u64>(ctx.fusedTileInputSamplers[i]) << 8u) |
         static_cast<u64>(ctx.fusedTileLogicalSlots[i]));
@@ -878,6 +881,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     if (!isBytecode && !isFfp) return std::nullopt;
     ir::SamplerUsageMasks samplerUsage{};
     bool pixelShaderModel1 = false;
+    bool pixelFogAllowed = true;
     bool pixelIrWasCached = false;
     if (!isVertex && isBytecode) {
       // Fetch the immutable IR entry once to derive the cache projection. This
@@ -887,10 +891,11 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       if (!outIrEntry) return std::nullopt;
       samplerUsage = outIrEntry->samplerUsage;
       pixelShaderModel1 = outIrEntry->decoded.major == 1u;
+      pixelFogAllowed = outIrEntry->decoded.major < 3u;
     }
     const StageAirCacheKey airKey =
         makeStageAirCacheKey(isVertex, shader, key, shaderSource, samplerUsage, pixelShaderModel1,
-                             !isVertex && isBytecode);
+                             !isVertex && isBytecode, pixelFogAllowed);
     if (stageCache_) {
       std::lock_guard stageLock(stageCache_->mutex);
       if (auto* hit = stageCache_->airCache.find(airKey); hit != nullptr) {

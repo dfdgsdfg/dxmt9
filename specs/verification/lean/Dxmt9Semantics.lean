@@ -10,3 +10,5 @@ import Dxmt9Semantics.FfpSemantics
 import Dxmt9Semantics.OptSemantics
 import Dxmt9Semantics.StateBlockSemantics
 import Dxmt9Semantics.FvfTopologySemantics
+import Dxmt9Semantics.AirCacheFp16Semantics
+import Dxmt9Semantics.FfpLightingSemantics

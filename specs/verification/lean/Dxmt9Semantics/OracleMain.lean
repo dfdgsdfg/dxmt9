@@ -19,6 +19,8 @@ open Dxmt9Semantics.Ffp
 open Dxmt9Semantics.Opt
 open Dxmt9Semantics.StateBlock
 open Dxmt9Semantics.FvfTopology
+open Dxmt9Semantics.AirCacheFp16
+open Dxmt9Semantics.FfpLighting
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -639,6 +641,53 @@ private def handleLine (line : String) : String :=
           | some pt => s!"1 {primitiveVertexCount pt n}"
           | none => "0 0"
         | _, _ => "ERR"
+      else "ERR"
+    | "AIR_HALF_MASK" =>
+      -- AIR_HALF_MASK <rawHalf> <depth> <shadow> <fetch4> <decl> -> <normMask>
+      if toks.size == 6 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat? with
+        | some rh, some dm, some sm, some f4, some dl =>
+          s!"{normalizeHalfSampleSafeMask rh dm sm f4 dl}"
+        | _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "AIR_DEPTH_MASK" =>
+      -- AIR_DEPTH_MASK <depth> <shadow> <sampled> -> <normMask>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? with
+        | some dm, some sm, some sp => s!"{normalizeSampledDepthMask dm sm sp}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "AIR_PIXEL_FLAGS" =>
+      -- AIR_PIXEL_FLAGS <useFc> <fcFog> <alpha> <fog> <sA> <sF> <lod> <bank> <ms> <fw> <fdw> <ps>
+      if toks.size == 13 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat?, toks[10]!.toNat?, toks[11]!.toNat?, toks[12]!.toNat? with
+        | some a, some b, some c, some d, some e, some f,
+          some g, some h, some i, some j, some k, some l =>
+          s!"{encodePixelAirFlagBits (a != 0) (b != 0) (c != 0) (d != 0) (e != 0) (f != 0) (g != 0) (h != 0) (i != 0) (j != 0) (k != 0) (l != 0)}"
+        | _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "FFP_MAT_SRC" =>
+      -- FFP_MAT_SRC <colorVertex01> <rawSrc> -> <srcId>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some cv, some rs =>
+          match resolveMaterialSource (cv != 0) rs with
+          | .material => "0"
+          | .vertexDiffuse => "1"
+          | .vertexSpecular => "2"
+        | _, _ => "ERR"
+      else "ERR"
+    | "FFP_FOG_SEL" =>
+      -- FFP_FOG_SEL <fogEn01> <tableMode> <vertexMode> -> <mode> <source>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? with
+        | some en, some tm, some vm =>
+          let sel := resolveFfpFogSelection (en != 0) tm vm
+          s!"{ffpFogSelectionModeNat sel} {ffpFogSelectionSourceNat sel}"
+        | _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

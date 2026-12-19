@@ -642,6 +642,55 @@ void testVisualPortCoverage() {
   check(varyingVertexKey != baselineVertexKey, "vshader varying key differs");
 }
 
+void testRVerif32FfpLightingAndClipRegressions() {
+  // 1) POSITIONT (pre-transformed) vertices MUST bypass FFP lighting even when
+  // RS_LIGHTING=1 and lights are enabled (R-VERIF-32.2).
+  DrawDesc preDesc{};
+  preDesc.vertexDecl.elements = {
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat4, 0, dxmt9::ffp::kD3DDeclUsagePositionT, 0},
+      VertexElement{0, 16, dxmt9::ffp::kD3DDeclTypeD3DColor, 0, dxmt9::ffp::kD3DDeclUsageColor, 0},
+  };
+  preDesc.vertexDecl.streams[0].stride = 20;
+  FfpVertexKey litKey{};
+  litKey.lightingEnabled = true;
+  litKey.specularEnabled = true;
+  litKey.lightEnabled[0] = true;
+  litKey.lightType[0] = static_cast<u32>(LightType::Directional);
+  const auto preLitSource =
+      dxmt9::ffp::makeFfpVertexSource(litKey, dxmt9::drawshader::makeShaderSourceContext(preDesc));
+  check(preLitSource.find("dxmt9_diffuseAccum") == std::string::npos,
+        "POSITIONT pre-transformed FFP VS must bypass lighting");
+
+  // 2) Dual clip-plane mask agreement: context.clipPlaneMask != 0 with
+  // key.clipPlaneMask == 0 MUST declare VSOut::clipDistance0 (R-VERIF-32.3).
+  DrawDesc clipDesc{};
+  clipDesc.vertexDecl.elements = {
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0},
+  };
+  clipDesc.vertexDecl.streams[0].stride = 12;
+  auto clipCtx = dxmt9::drawshader::makeShaderSourceContext(clipDesc);
+  clipCtx.clipPlaneMask = 1u;
+  FfpVertexKey zeroClipKey{};
+  zeroClipKey.clipPlaneMask = 0u;
+  const auto ctxClipSource = dxmt9::ffp::makeFfpVertexSource(zeroClipKey, clipCtx);
+  checkContains(ctxClipSource, "clipDistance0 [[clip_distance]]",
+                "context.clipPlaneMask != 0 declares VSOut::clipDistance0");
+  checkContains(ctxClipSource, "out.clipDistance0 = dxmt9_minClip;",
+                "context.clipPlaneMask != 0 writes VSOut::clipDistance0");
+
+  // 3) Specular half-vector normalization guards against zero-length NaN (R-VERIF-32.7).
+  DrawDesc litDesc{};
+  litDesc.vertexDecl.elements = {
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0},
+      VertexElement{0, 12, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsageNormal, 0},
+  };
+  litDesc.vertexDecl.streams[0].stride = 24;
+  const auto specSource =
+      dxmt9::ffp::makeFfpVertexSource(litKey, dxmt9::drawshader::makeShaderSourceContext(litDesc));
+  checkContains(specSource, "dxmt9_halfLen0 > 1.0e-8f",
+                "directional specular guards zero-length half-vector");
+}
+
 }  // namespace
 
 int main() {
@@ -654,6 +703,7 @@ int main() {
     testInactiveLightingKeyFieldsDoNotChangeVertexSource();
     testFixedFunctionDeclarationMissingInputsEmitD3DDefaults();
     testVisualPortCoverage();
+    testRVerif32FfpLightingAndClipRegressions();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

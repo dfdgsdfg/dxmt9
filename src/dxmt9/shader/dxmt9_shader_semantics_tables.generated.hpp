@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <variant>
 
 namespace dxmt9::shaders::generated {
 
@@ -127,6 +128,88 @@ inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
 [[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat(
     std::uint32_t rawFvf, std::uint32_t texStage) noexcept {
   return kFvfTexcoordFormatTable[(rawFvf >> (16u + texStage * 2u)) & 0x3u];
+}
+
+// Proved Direct AIR FP16 sample safety & cache-key non-interference helpers
+// (AirCacheFp16Semantics.lean, R-VERIF-31).
+[[nodiscard]] inline constexpr std::uint16_t normalizeHalfSampleSafeMask(
+    std::uint16_t rawHalf, std::uint16_t depthMask, std::uint16_t shadowMask,
+    std::uint16_t fetch4Mask, std::uint16_t declaredMask) noexcept {
+  const std::uint16_t excl = static_cast<std::uint16_t>(depthMask | shadowMask | fetch4Mask);
+  return static_cast<std::uint16_t>(rawHalf & declaredMask & ~excl);
+}
+
+[[nodiscard]] inline constexpr std::uint16_t normalizeSampledDepthMask(
+    std::uint16_t depthMask, std::uint16_t shadowMask, std::uint16_t sampledMask) noexcept {
+  return static_cast<std::uint16_t>((depthMask | shadowMask) & sampledMask);
+}
+
+[[nodiscard]] inline constexpr std::uint64_t encodePixelAirFlagBits(
+    bool useFunctionConstants, bool fcFogEligible, bool alphaTestActive, bool fogActive,
+    bool stripAlphaTest, bool stripFog, bool samplerLodBias, bool psDirectBankedFloat,
+    bool multisampleMaskActive, bool forceTextureWhite, bool forceSampledDepthWhite,
+    bool pointSpriteEnable) noexcept {
+  return ((!useFunctionConstants && alphaTestActive) ? 1ull : 0ull) |
+         ((!fcFogEligible && fogActive) ? 2ull : 0ull) |
+         (stripAlphaTest ? 4ull : 0ull) | (stripFog ? 8ull : 0ull) |
+         (samplerLodBias ? 16ull : 0ull) | (psDirectBankedFloat ? 32ull : 0ull) |
+         (multisampleMaskActive ? 64ull : 0ull) | (forceTextureWhite ? 128ull : 0ull) |
+         (forceSampledDepthWhite ? 256ull : 0ull) | (useFunctionConstants ? 512ull : 0ull) |
+         (pointSpriteEnable ? 1024ull : 0ull) | (fcFogEligible ? 2048ull : 0ull);
+}
+
+// Proved FFP lighting, clip-plane, and fog precedence Tier-2 ADTs
+// (FfpLightingSemantics.lean, R-VERIF-32).
+enum class MaterialSource : std::uint8_t {
+  Material = 0u,
+  VertexDiffuse = 1u,
+  VertexSpecular = 2u,
+};
+
+[[nodiscard]] inline constexpr MaterialSource resolveMaterialSource(
+    bool colorVertexEnabled, std::uint32_t rawSource) noexcept {
+  if (!colorVertexEnabled) return MaterialSource::Material;
+  if (rawSource == 1u) return MaterialSource::VertexDiffuse;
+  if (rawSource == 2u) return MaterialSource::VertexSpecular;
+  return MaterialSource::Material;
+}
+
+[[nodiscard]] inline constexpr bool ffpLightingActive(
+    bool preTransformed, bool lightingEnabled, bool hasSupportedLight) noexcept {
+  return !preTransformed && lightingEnabled && hasSupportedLight;
+}
+
+[[nodiscard]] inline constexpr bool ffpClipPlanesEnabled(
+    std::uint32_t keyClipMask, std::uint32_t ctxClipMask) noexcept {
+  return (keyClipMask | ctxClipMask) != 0u;
+}
+
+enum class FfpFogKind : std::uint8_t {
+  None = 0u,
+  Exp = 1u,
+  Exp2 = 2u,
+  Linear = 3u,
+};
+
+struct FfpFogDisabled {};
+struct FfpTableFog {
+  FfpFogKind mode;
+};
+struct FfpVertexFog {
+  FfpFogKind mode;
+};
+using FfpFogSelection = std::variant<FfpFogDisabled, FfpTableFog, FfpVertexFog>;
+
+[[nodiscard]] inline constexpr FfpFogSelection resolveFfpFogSelection(
+    bool fogEnable, std::uint32_t rawTableMode, std::uint32_t rawVertexMode) noexcept {
+  if (!fogEnable) return FfpFogDisabled{};
+  if (rawTableMode >= 1u && rawTableMode <= 3u) {
+    return FfpTableFog{static_cast<FfpFogKind>(rawTableMode)};
+  }
+  if (rawVertexMode >= 1u && rawVertexMode <= 3u) {
+    return FfpVertexFog{static_cast<FfpFogKind>(rawVertexMode)};
+  }
+  return FfpFogDisabled{};
 }
 
 }  // namespace dxmt9::shaders::generated

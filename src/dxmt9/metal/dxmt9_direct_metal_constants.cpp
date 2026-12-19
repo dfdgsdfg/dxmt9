@@ -1,5 +1,7 @@
 #include "dxmt9_direct_metal_draw_internal.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
+#include "shader/dxmt9_shader_semantics_tables.generated.hpp"
+#include "util_overloaded.hpp"
 
 #include <algorithm>
 #include <array>
@@ -32,7 +34,8 @@ FfpVertexKey vertexKey(const DirectEncodeState& s) {
   const u32 materialSources[]{RS_EMISSIVE_MATERIAL_SOURCE, RS_AMBIENT_MATERIAL_SOURCE,
                               RS_DIFFUSE_MATERIAL_SOURCE, RS_SPECULAR_MATERIAL_SOURCE};
   for (unsigned i = 0; i < 4; ++i)
-    k.colorMaterialMode[i] = k.colorVertexEnabled ? r[materialSources[i]] : 0;
+    k.colorMaterialMode[i] = static_cast<u32>(
+        shaders::generated::resolveMaterialSource(k.colorVertexEnabled, r[materialSources[i]]));
   k.fogMode =
       static_cast<FogMode>(r[RS_FOG_TABLE_MODE] ? r[RS_FOG_TABLE_MODE] : r[RS_FOG_FROM_VERTEX]);
   k.fogFromVertex = r[RS_FOG_FROM_VERTEX] != 0;
@@ -313,16 +316,24 @@ state::FfpPsConsts ffpPixelConstants(const DirectEncodeState& s) {
   out.textureFactor = argb(s.renderStates[RS_TEXTURE_FACTOR]);
   out.alphaTestEnable = !debug::disableAlphaTest() && (s.renderStates[RS_ALPHA_TEST_ENABLE] != 0u);
   out.alphaTestFunc = s.renderStates[RS_ALPHA_FUNC];
-  u32 fogMode = s.renderStates[RS_FOG_TABLE_MODE];
-  u32 fogSource = 0u;
-  if (s.renderStates[RS_FOG_ENABLE] == 0u) {
-    fogMode = static_cast<u32>(FogMode::None);
-  } else if (fogMode == static_cast<u32>(FogMode::None)) {
-    fogMode = s.renderStates[RS_FOG_FROM_VERTEX];
-    fogSource = fogMode != static_cast<u32>(FogMode::None) ? 1u : 0u;
-  }
-  out.fogMode = fogMode;
-  out.fogSource = fogSource;
+  const auto fogSel = shaders::generated::resolveFfpFogSelection(
+      s.renderStates[RS_FOG_ENABLE] != 0u, s.renderStates[RS_FOG_TABLE_MODE],
+      s.renderStates[RS_FOG_FROM_VERTEX]);
+  std::visit(util::Overloaded{
+                 [&](shaders::generated::FfpFogDisabled) {
+                   out.fogMode = static_cast<u32>(FogMode::None);
+                   out.fogSource = 0u;
+                 },
+                 [&](shaders::generated::FfpTableFog f) {
+                   out.fogMode = static_cast<u32>(f.mode);
+                   out.fogSource = 0u;
+                 },
+                 [&](shaders::generated::FfpVertexFog f) {
+                   out.fogMode = static_cast<u32>(f.mode);
+                   out.fogSource = 1u;
+                 },
+             },
+             fogSel);
   out.fogColor = argb(s.renderStates[RS_FOG_COLOR]);
   out.alphaRef = static_cast<float>(s.renderStates[RS_ALPHA_REF]) / 255.0f;
   out.fogStart = std::bit_cast<float>(s.renderStates[RS_FOG_START]);

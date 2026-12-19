@@ -12,6 +12,7 @@
 #include "pe/d3d9_pe_state_views.hpp"
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_opt_tables.generated.hpp"
+#include "shader/dxmt9_shader_air_cache_axes.hpp"
 #include "shader/dxmt9_shader_semantics_tables.generated.hpp"
 #include "shader/dxmt9_shader_varying_linkage.hpp"
 #include "shader/dxmt9_vertex_descriptor.hpp"
@@ -1138,6 +1139,185 @@ void testFvfTopologySemanticsDifferential(const std::string& oraclePath,
   CHECK_EQ(idx, responses.size());
 }
 
+// ============================================================================
+// R-VERIF-31 & R-VERIF-32 Differential: AIR Cache/FP16 Masks & FFP Lighting/Fog
+// ============================================================================
+
+void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
+                                            std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+  std::mt19937 rng(0x3132c0deu);
+
+  struct HalfCase {
+    std::uint16_t rawHalf, depth, shadow, fetch4, decl;
+  };
+  std::vector<HalfCase> halfCases{
+      {0xffffu, 0x0001u, 0x0002u, 0x0004u, 0x00ffu},
+      {0x00ffu, 0x0000u, 0x0000u, 0x0000u, 0x000fu},
+      {0x00ffu, 0x00ffu, 0x0000u, 0x0000u, 0xffffu},
+      {0x0000u, 0xffffu, 0xffffu, 0xffffu, 0xffffu},
+  };
+  for (int i = 0; i < 28; ++i) {
+    halfCases.push_back({
+        static_cast<std::uint16_t>(rng() & 0xffffu),
+        static_cast<std::uint16_t>(rng() & 0xffffu),
+        static_cast<std::uint16_t>(rng() & 0xffffu),
+        static_cast<std::uint16_t>(rng() & 0xffffu),
+        static_cast<std::uint16_t>(rng() & 0xffffu),
+    });
+  }
+  for (const auto& c : halfCases) {
+    cmds.push_back("AIR_HALF_MASK " + std::to_string(c.rawHalf) + " " + std::to_string(c.depth) +
+                   " " + std::to_string(c.shadow) + " " + std::to_string(c.fetch4) + " " +
+                   std::to_string(c.decl));
+  }
+
+  struct DepthCase {
+    std::uint16_t depth, shadow, sampled;
+  };
+  std::vector<DepthCase> depthCases{
+      {0x0000u, 0x0001u, 0x0003u},
+      {0x0004u, 0x0002u, 0x0007u},
+      {0xffffu, 0x0000u, 0x0000u},
+      {0x0001u, 0x0008u, 0xffffu},
+  };
+  for (int i = 0; i < 28; ++i) {
+    depthCases.push_back({
+        static_cast<std::uint16_t>(rng() & 0xffffu),
+        static_cast<std::uint16_t>(rng() & 0xffffu),
+        static_cast<std::uint16_t>(rng() & 0xffffu),
+    });
+  }
+  for (const auto& c : depthCases) {
+    cmds.push_back("AIR_DEPTH_MASK " + std::to_string(c.depth) + " " + std::to_string(c.shadow) +
+                   " " + std::to_string(c.sampled));
+  }
+
+  struct FlagCase {
+    bool useFc, fcFog, alpha, fog, sA, sF, lod, bank, ms, fw, fdw, ps;
+  };
+  std::vector<FlagCase> flagCases;
+  for (unsigned m = 0u; m < 16u; ++m) {
+    flagCases.push_back({(m & 1u) != 0u, (m & 2u) != 0u, (m & 4u) != 0u, (m & 8u) != 0u, false,
+                         false, false, false, false, false, false, false});
+  }
+  for (unsigned bit = 0u; bit < 8u; ++bit) {
+    flagCases.push_back({true, false, true, true, bit == 0u, bit == 1u, bit == 2u, bit == 3u,
+                         bit == 4u, bit == 5u, bit == 6u, bit == 7u});
+  }
+  for (const auto& c : flagCases) {
+    cmds.push_back("AIR_PIXEL_FLAGS " + std::to_string(c.useFc ? 1 : 0) + " " +
+                   std::to_string(c.fcFog ? 1 : 0) + " " + std::to_string(c.alpha ? 1 : 0) + " " +
+                   std::to_string(c.fog ? 1 : 0) + " " + std::to_string(c.sA ? 1 : 0) + " " +
+                   std::to_string(c.sF ? 1 : 0) + " " + std::to_string(c.lod ? 1 : 0) + " " +
+                   std::to_string(c.bank ? 1 : 0) + " " + std::to_string(c.ms ? 1 : 0) + " " +
+                   std::to_string(c.fw ? 1 : 0) + " " + std::to_string(c.fdw ? 1 : 0) + " " +
+                   std::to_string(c.ps ? 1 : 0));
+  }
+
+  for (unsigned cv = 0u; cv < 2u; ++cv) {
+    for (unsigned rs = 0u; rs <= 4u; ++rs) {
+      cmds.push_back("FFP_MAT_SRC " + std::to_string(cv) + " " + std::to_string(rs));
+    }
+  }
+
+  for (unsigned en = 0u; en < 2u; ++en) {
+    for (unsigned tm = 0u; tm <= 4u; ++tm) {
+      for (unsigned vm = 0u; vm <= 4u; ++vm) {
+        cmds.push_back("FFP_FOG_SEL " + std::to_string(en) + " " + std::to_string(tm) + " " +
+                       std::to_string(vm));
+      }
+    }
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (const auto& c : halfCases) {
+    unsigned expMask = 0xffffffffu;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expMask), 1);
+    const std::uint16_t got = shaders::generated::normalizeHalfSampleSafeMask(
+        c.rawHalf, c.depth, c.shadow, c.fetch4, c.decl);
+    CHECK_EQ(static_cast<unsigned>(got), expMask);
+    drawshader::ShaderSourceContext ctx{};
+    ctx.halfSampleSafeMask = c.rawHalf;
+    ctx.sampledDepthTextureMask = c.depth;
+    ctx.shadowCompareMask = c.shadow;
+    ctx.fetch4SamplerMask = c.fetch4;
+    const auto axes = ir::makeAirSamplerCacheAxes(ctx, c.decl, c.decl, false);
+    CHECK_EQ(static_cast<unsigned>(axes.halfSampleSafeMask), expMask);
+  }
+
+  for (const auto& c : depthCases) {
+    unsigned expMask = 0xffffffffu;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expMask), 1);
+    const std::uint16_t got =
+        shaders::generated::normalizeSampledDepthMask(c.depth, c.shadow, c.sampled);
+    CHECK_EQ(static_cast<unsigned>(got), expMask);
+    drawshader::ShaderSourceContext ctx{};
+    ctx.sampledDepthTextureMask = c.depth;
+    ctx.shadowCompareMask = c.shadow;
+    const auto axes = ir::makeAirSamplerCacheAxes(ctx, c.sampled, c.sampled, false);
+    CHECK_EQ(static_cast<unsigned>(axes.sampledDepthTextureMask), expMask);
+  }
+
+  for (const auto& c : flagCases) {
+    unsigned long long expBits = ~0ull;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expBits), 1);
+    const std::uint64_t got = shaders::generated::encodePixelAirFlagBits(
+        c.useFc, c.fcFog, c.alpha, c.fog, c.sA, c.sF, c.lod, c.bank, c.ms, c.fw, c.fdw, c.ps);
+    CHECK_EQ(got, static_cast<std::uint64_t>(expBits));
+  }
+  // Explicit regression check for the R-VERIF-31 cache-collision fix:
+  // useFunctionConstants=true, fcFogEligible=false MUST distinguish fogActive=false vs true.
+  CHECK(shaders::generated::encodePixelAirFlagBits(true, false, false, false, false, false, false,
+                                                   false, false, false, false, false) !=
+        shaders::generated::encodePixelAirFlagBits(true, false, false, true, false, false, false,
+                                                   false, false, false, false, false));
+
+  for (unsigned cv = 0u; cv < 2u; ++cv) {
+    for (unsigned rs = 0u; rs <= 4u; ++rs) {
+      unsigned expSrc = 99u;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expSrc), 1);
+      CHECK_EQ(static_cast<unsigned>(shaders::generated::resolveMaterialSource(cv != 0u, rs)),
+               expSrc);
+    }
+  }
+
+  for (unsigned en = 0u; en < 2u; ++en) {
+    for (unsigned tm = 0u; tm <= 4u; ++tm) {
+      for (unsigned vm = 0u; vm <= 4u; ++vm) {
+        unsigned expMode = 99u, expSource = 99u;
+        CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &expMode, &expSource), 2);
+        const auto sel = shaders::generated::resolveFfpFogSelection(en != 0u, tm, vm);
+        unsigned gotMode = 99u, gotSource = 99u;
+        if (std::holds_alternative<shaders::generated::FfpFogDisabled>(sel)) {
+          gotMode = 0u;
+          gotSource = 0u;
+        } else if (const auto* tf = std::get_if<shaders::generated::FfpTableFog>(&sel)) {
+          gotMode = static_cast<unsigned>(tf->mode);
+          gotSource = 0u;
+        } else if (const auto* vf = std::get_if<shaders::generated::FfpVertexFog>(&sel)) {
+          gotMode = static_cast<unsigned>(vf->mode);
+          gotSource = 1u;
+        }
+        CHECK_EQ(gotMode, expMode);
+        CHECK_EQ(gotSource, expSource);
+
+        direct_wire::DirectEncodeState state{};
+        state.renderStates[core::RS_FOG_ENABLE] = en;
+        state.renderStates[core::RS_FOG_TABLE_MODE] = tm;
+        state.renderStates[core::RS_FOG_FROM_VERTEX] = vm;
+        const auto psConsts = direct_wire::draw_detail::ffpPixelConstants(state);
+        CHECK_EQ(psConsts.fogMode, expMode);
+        CHECK_EQ(psConsts.fogSource, expSource);
+      }
+    }
+  }
+
+  CHECK_EQ(idx, responses.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1166,10 +1346,11 @@ int main(int argc, char** argv) {
   testOptSemanticsDifferential(oraclePath, totalQueries);
   testStateBlockSemanticsDifferential(oraclePath, totalQueries);
   testFvfTopologySemanticsDifferential(oraclePath, totalQueries);
+  testAirCacheAndFfpLightingDifferential(oraclePath, totalQueries);
 
   std::printf(
       "semantics_lean_differential_prop_spec: PASS (%" PRIu64
-      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..30 domains)\n",
+      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..32 domains)\n",
       totalQueries);
   return 0;
 }

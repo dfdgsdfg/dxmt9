@@ -2,6 +2,7 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9_direct_encode_state.hpp"
+#include "shader/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
 #include <bit>
@@ -157,20 +158,14 @@ struct DirectPsoInputs {
         flags |= func;
       }
     }
-    if (rs[core::RS_FOG_ENABLE] != 0u) {
-      static_assert(static_cast<std::uint32_t>(core::FogMode::None) == 0u);
-      std::uint32_t fogMode = rs[core::RS_FOG_TABLE_MODE];
-      std::uint32_t fogSource = 0u;
-      if (fogMode == 0u) {
-        fogMode = rs[core::RS_FOG_FROM_VERTEX];
-        fogSource = fogMode != 0u ? 1u : 0u;
-      }
-      if (fogMode != 0u) {
-        flags |= (1u << 3u);
-        const std::uint32_t fogCfg =
-            fogSource != 0u ? 4u : ((fogMode >= 1u && fogMode <= 3u) ? fogMode : 0u);
-        flags |= (fogCfg << 4u);
-      }
+    const auto fogSel = shaders::generated::resolveFfpFogSelection(
+        rs[core::RS_FOG_ENABLE] != 0u, rs[core::RS_FOG_TABLE_MODE], rs[core::RS_FOG_FROM_VERTEX]);
+    if (const auto* tf = std::get_if<shaders::generated::FfpTableFog>(&fogSel)) {
+      flags |= (1u << 3u);
+      flags |= (static_cast<std::uint32_t>(tf->mode) << 4u);
+    } else if (std::holds_alternative<shaders::generated::FfpVertexFog>(fogSel)) {
+      flags |= (1u << 3u);
+      flags |= (4u << 4u);
     }
     if (rs[core::RS_ALPHABLEND_ENABLE] != 0u) {
       flags |= kFlagBlendEnable;

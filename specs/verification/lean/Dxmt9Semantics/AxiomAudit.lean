@@ -139,3 +139,24 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.FvfTopology.primitive_vertex_count_zero_is_zero
 #print axioms Dxmt9Semantics.FvfTopology.primitive_vertex_count_monotone_and_exact
 #print axioms Dxmt9Semantics.FvfTopology.triangle_fan_expansion_bounds_and_distinct
+
+-- R-VERIF-31: Direct AIR Cache Key Non-Interference & FP16 Promotion Soundness
+#print axioms Dxmt9Semantics.AirCacheFp16.air_cache_key_non_interference
+#print axioms Dxmt9Semantics.AirCacheFp16.buggy_fc_masks_fog_cache_collision_refuted
+#print axioms Dxmt9Semantics.AirCacheFp16.half_sample_safe_excludes_precision_sensitive_samplers
+#print axioms Dxmt9Semantics.AirCacheFp16.half_sample_safe_idempotent
+#print axioms Dxmt9Semantics.AirCacheFp16.shadow_compare_implies_sampled_depth
+#print axioms Dxmt9Semantics.AirCacheFp16.fc_alpha_test_sharing_sound
+#print axioms Dxmt9Semantics.AirCacheFp16.bound_texture_mask_irrelevant_without_fallback
+#print axioms Dxmt9Semantics.AirCacheFp16.legacy_texture_types_irrelevant_for_sm2_plus
+#print axioms Dxmt9Semantics.AirCacheFp16.sm3_fog_irrelevant_for_air_cache
+
+-- R-VERIF-32: FFP Vertex Lighting, Clip-Plane & Fog Precedence Semantics
+#print axioms Dxmt9Semantics.FfpLighting.ffp_material_source_routing_exact
+#print axioms Dxmt9Semantics.FfpLighting.ffp_pretransformed_bypasses_lighting
+#print axioms Dxmt9Semantics.FfpLighting.ffp_clip_plane_dual_mask_agreement
+#print axioms Dxmt9Semantics.FfpLighting.ffp_clip_min_collapse_exact
+#print axioms Dxmt9Semantics.FfpLighting.ffp_clip_plane_covector_invariance
+#print axioms Dxmt9Semantics.FfpLighting.ffp_fog_precedence_exact
+#print axioms Dxmt9Semantics.FfpLighting.ffp_spot_cone_bounds
+#print axioms Dxmt9Semantics.FfpLighting.ffp_safe_half_vector_nonzero

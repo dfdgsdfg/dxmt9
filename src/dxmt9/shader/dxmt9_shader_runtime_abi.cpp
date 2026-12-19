@@ -4,6 +4,7 @@
 #include "dxmt9_draw_shader.hpp"
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_shader_decoder.hpp"
+#include "dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
 #include "dxmt9_vs_const_banks.hpp"
 #include "config/config.hpp"
@@ -781,8 +782,9 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
   abi.fcFogEligible = false;
   abi.vsOutLayout = ctx.vsOutLayout;
   abi.halfColorOutputMask = ctx.halfColorOutputMask;
-  abi.halfSampleSafeMask = static_cast<u16>(ctx.halfSampleSafeMask & ~ctx.sampledDepthTextureMask &
-                                            ~ctx.shadowCompareMask & ~ctx.fetch4SamplerMask);
+  abi.halfSampleSafeMask = shaders::generated::normalizeHalfSampleSafeMask(
+      ctx.halfSampleSafeMask, ctx.sampledDepthTextureMask, ctx.shadowCompareMask,
+      ctx.fetch4SamplerMask, 0xffffu);
   abi.clipPlaneMask = static_cast<u8>(ctx.clipPlaneMask & 0x3fu);
   abi.isPointPrimitive = ctx.isPointPrimitive;
   abi.pointSpriteEnable = (mod.stage == D3DShaderStage::Pixel) && ctx.pointSpriteEnable;
@@ -814,8 +816,8 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
   abi.fetch4SamplerMask = static_cast<u16>(ctx.fetch4SamplerMask & 0xffffu);
   abi.x8AlphaOneTextureMask = static_cast<u16>(ctx.x8AlphaOneTextureMask & 0xffffu);
   abi.shadowCompareMask = static_cast<u16>(ctx.shadowCompareMask & 0xffffu);
-  abi.sampledDepthTextureMask =
-      static_cast<u16>((ctx.sampledDepthTextureMask | ctx.shadowCompareMask) & 0xffffu);
+  abi.sampledDepthTextureMask = shaders::generated::normalizeSampledDepthMask(
+      ctx.sampledDepthTextureMask, ctx.shadowCompareMask, 0xffffu);
   if (mod.stage == D3DShaderStage::Pixel) {
     auto addFusedTileInput = [&](u8 sampler, u8 logicalSlot) {
       if (sampler >= core::kMaxFragmentSamplers || logicalSlot >= 8u) return;

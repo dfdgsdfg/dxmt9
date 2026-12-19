@@ -3,6 +3,7 @@
 #include "config/config.hpp"
 #include "dxmt9_draw_state.hpp"
 #include "dxmt9_ffp_shaders.hpp"
+#include "dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 
@@ -737,7 +738,8 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     outPointSize = b.addOutput(0u, 0u, OutputSemantic::PointSize, 4u, 0u, ValueType::f32Ty(1u));
   }
   OutputId outClipDist{};
-  const bool emitClip = (key.clipPlaneMask != 0u || context.clipPlaneMask != 0u);
+  const bool emitClip =
+      shaders::generated::ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask);
   if (emitClip) {
     outClipDist = b.addOutput(0u, 0u, OutputSemantic::ClipDistance, 0u, 0u, ValueType::f32Ty(1u));
   }
@@ -1001,107 +1003,111 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   // Vertex lighting (Directional / Point / Spot, 8 lights, specular, localViewer).
   ValueId finalDiffuse = diffuseVal;
   ValueId finalSpecular = specularVal;
-  if (key.lightingEnabled) {
-    bool hasSupportedLight = false;
+  bool hasSupportedLight = false;
+  for (u32 i = 0u; i < kMaxLights; ++i) {
+    if (!key.lightEnabled[i]) continue;
+    const u32 lt = key.lightType[i];
+    if (lt == static_cast<u32>(LightType::Directional) ||
+        lt == static_cast<u32>(LightType::Point) || lt == static_cast<u32>(LightType::Spot)) {
+      hasSupportedLight = true;
+      break;
+    }
+  }
+  if (shaders::generated::ffpLightingActive(layout->preTransformed, key.lightingEnabled,
+                                            hasSupportedLight)) {
+    auto matSource = [&](u32 mode, size_t fieldOffset) -> ValueId {
+      switch (shaders::generated::resolveMaterialSource(true, mode)) {
+        case shaders::generated::MaterialSource::VertexDiffuse:
+          return diffuseVal;
+        case shaders::generated::MaterialSource::VertexSpecular:
+          return specularVal;
+        case shaders::generated::MaterialSource::Material:
+          return b.loadFfpVsF4(fieldOffset);
+      }
+      return b.loadFfpVsF4(fieldOffset);
+    };
+    const ValueId matEmissive =
+        matSource(key.colorMaterialMode[0], offsetof(FfpVsConsts, materialEmissive));
+    const ValueId matAmbient =
+        matSource(key.colorMaterialMode[1], offsetof(FfpVsConsts, materialAmbient));
+    const ValueId matDiffuse =
+        matSource(key.colorMaterialMode[2], offsetof(FfpVsConsts, materialDiffuse));
+    const ValueId matSpecular =
+        matSource(key.colorMaterialMode[3], offsetof(FfpVsConsts, materialSpecular));
+    const ValueId globalAmbient = b.loadFfpVsF4(offsetof(FfpVsConsts, globalAmbient));
+    const ValueId matPower =
+        b.max1(b.lane(b.loadFfpVsF4(offsetof(FfpVsConsts, materialPower)), 0u), b.cF(1.0f));
+
+    ValueId diffAccum = b.mad4(matAmbient, globalAmbient, matEmissive);
+    ValueId specAccum = b.cF4Splat(0.0f);
+    ValueId eyeVec = b.cF4(0.0f, 0.0f, -1.0f, 0.0f);
+    if (key.specularEnabled && key.localViewer) {
+      eyeVec = b.safeNormalize3(b.neg4(cameraPos), b.cF4(0.0f, 0.0f, -1.0f, 0.0f));
+    }
+
     for (u32 i = 0u; i < kMaxLights; ++i) {
       if (!key.lightEnabled[i]) continue;
       const u32 lt = key.lightType[i];
-      if (lt == static_cast<u32>(LightType::Directional) ||
-          lt == static_cast<u32>(LightType::Point) || lt == static_cast<u32>(LightType::Spot)) {
-        hasSupportedLight = true;
-        break;
+      const bool isDir = lt == static_cast<u32>(LightType::Directional);
+      const bool isPoint = lt == static_cast<u32>(LightType::Point);
+      const bool isSpot = lt == static_cast<u32>(LightType::Spot);
+      if (!isDir && !isPoint && !isSpot) continue;
+
+      const ValueId lAmbient = b.loadFfpVsF4(offsetof(FfpVsConsts, lightAmbient) + i * 16u);
+      const ValueId lDiffuse = b.loadFfpVsF4(offsetof(FfpVsConsts, lightDiffuse) + i * 16u);
+      const ValueId lSpecular = b.loadFfpVsF4(offsetof(FfpVsConsts, lightSpecular) + i * 16u);
+      const ValueId lDirRaw = b.loadFfpVsF4(offsetof(FfpVsConsts, lightDirection) + i * 16u);
+
+      ValueId lightVec{};
+      ValueId atten = b.cF(1.0f);
+      if (isDir) {
+        lightVec = b.safeNormalize3(b.neg4(lDirRaw), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+      } else {
+        const ValueId lPos = b.loadFfpVsF4(offsetof(FfpVsConsts, lightPosition) + i * 16u);
+        const ValueId lAtten = b.loadFfpVsF4(offsetof(FfpVsConsts, lightAttenuation) + i * 16u);
+        const ValueId delta = b.sub4(lPos, cameraPos);
+        const ValueId dist = b.length3(delta);
+        const ValueId range = b.lane(lPos, 3u);
+        lightVec = b.safeNormalize3(delta, b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+        const ValueId attenDenom =
+            b.add1(b.add1(b.lane(lAtten, 0u), b.mul1(b.lane(lAtten, 1u), dist)),
+                   b.mul1(b.lane(lAtten, 2u), b.mul1(dist, dist)));
+        const ValueId rawAtten = b.sat1(b.div1(b.cF(1.0f), b.max1(attenDenom, b.cF(1.0e-8f))));
+        atten = b.sel1(b.cmp1(BinaryKind::Gt, dist, range), b.cF(0.0f), rawAtten);
+        if (isSpot) {
+          const ValueId spotDir = b.safeNormalize3(b.neg4(lDirRaw), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+          const ValueId rho = b.dp3(spotDir, lightVec);
+          const ValueId cone = b.loadFfpVsF4(offsetof(FfpVsConsts, lightSpotCone) + i * 16u);
+          const ValueId cosIn = b.lane(cone, 0u);
+          const ValueId cosOut = b.lane(cone, 1u);
+          const ValueId falloff = b.max1(b.lane(lAtten, 3u), b.cF(0.0f));
+          const ValueId spotDenom = b.max1(b.sub1(cosIn, cosOut), b.cF(1.0e-6f));
+          const ValueId t = b.sat1(b.div1(b.sub1(rho, cosOut), spotDenom));
+          const ValueId between = b.pow1(t, falloff);
+          ValueId spotF = b.sel1(b.cmp1(BinaryKind::Ge, rho, cosIn), b.cF(1.0f), between);
+          spotF = b.sel1(b.cmp1(BinaryKind::Le, rho, cosOut), b.cF(0.0f), spotF);
+          atten = b.mul1(atten, spotF);
+        }
+      }
+
+      const ValueId atten4 = b.splat4(atten);
+      diffAccum = b.mad4(b.mul4(matAmbient, lAmbient), atten4, diffAccum);
+      const ValueId ndotl = b.max1(b.dp3(lightingNormal, lightVec), b.cF(0.0f));
+      diffAccum = b.mad4(b.mul4(matDiffuse, lDiffuse), b.splat4(b.mul1(ndotl, atten)), diffAccum);
+      if (key.specularEnabled) {
+        const ValueId halfVec =
+            b.safeNormalize3(b.add4(lightVec, eyeVec), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+        const ValueId ndoth = b.max1(b.dp3(lightingNormal, halfVec), b.cF(0.0f));
+        const ValueId specF =
+            b.sel1(b.cmp1(BinaryKind::Gt, ndotl, b.cF(0.0f)), b.pow1(ndoth, matPower), b.cF(0.0f));
+        specAccum =
+            b.mad4(b.mul4(matSpecular, lSpecular), b.splat4(b.mul1(specF, atten)), specAccum);
       }
     }
-    if (hasSupportedLight) {
-      auto matSource = [&](u32 mode, size_t fieldOffset) -> ValueId {
-        if (mode == 1u) return diffuseVal;
-        if (mode == 2u) return specularVal;
-        return b.loadFfpVsF4(fieldOffset);
-      };
-      const ValueId matEmissive =
-          matSource(key.colorMaterialMode[0], offsetof(FfpVsConsts, materialEmissive));
-      const ValueId matAmbient =
-          matSource(key.colorMaterialMode[1], offsetof(FfpVsConsts, materialAmbient));
-      const ValueId matDiffuse =
-          matSource(key.colorMaterialMode[2], offsetof(FfpVsConsts, materialDiffuse));
-      const ValueId matSpecular =
-          matSource(key.colorMaterialMode[3], offsetof(FfpVsConsts, materialSpecular));
-      const ValueId globalAmbient = b.loadFfpVsF4(offsetof(FfpVsConsts, globalAmbient));
-      const ValueId matPower =
-          b.max1(b.lane(b.loadFfpVsF4(offsetof(FfpVsConsts, materialPower)), 0u), b.cF(1.0f));
 
-      ValueId diffAccum = b.mad4(matAmbient, globalAmbient, matEmissive);
-      ValueId specAccum = b.cF4Splat(0.0f);
-      ValueId eyeVec = b.cF4(0.0f, 0.0f, -1.0f, 0.0f);
-      if (key.specularEnabled && key.localViewer) {
-        eyeVec = b.safeNormalize3(b.neg4(cameraPos), b.cF4(0.0f, 0.0f, -1.0f, 0.0f));
-      }
-
-      for (u32 i = 0u; i < kMaxLights; ++i) {
-        if (!key.lightEnabled[i]) continue;
-        const u32 lt = key.lightType[i];
-        const bool isDir = lt == static_cast<u32>(LightType::Directional);
-        const bool isPoint = lt == static_cast<u32>(LightType::Point);
-        const bool isSpot = lt == static_cast<u32>(LightType::Spot);
-        if (!isDir && !isPoint && !isSpot) continue;
-
-        const ValueId lAmbient = b.loadFfpVsF4(offsetof(FfpVsConsts, lightAmbient) + i * 16u);
-        const ValueId lDiffuse = b.loadFfpVsF4(offsetof(FfpVsConsts, lightDiffuse) + i * 16u);
-        const ValueId lSpecular = b.loadFfpVsF4(offsetof(FfpVsConsts, lightSpecular) + i * 16u);
-        const ValueId lDirRaw = b.loadFfpVsF4(offsetof(FfpVsConsts, lightDirection) + i * 16u);
-
-        ValueId lightVec{};
-        ValueId atten = b.cF(1.0f);
-        if (isDir) {
-          lightVec = b.safeNormalize3(b.neg4(lDirRaw), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
-        } else {
-          const ValueId lPos = b.loadFfpVsF4(offsetof(FfpVsConsts, lightPosition) + i * 16u);
-          const ValueId lAtten = b.loadFfpVsF4(offsetof(FfpVsConsts, lightAttenuation) + i * 16u);
-          const ValueId delta = b.sub4(lPos, cameraPos);
-          const ValueId dist = b.length3(delta);
-          const ValueId range = b.lane(lPos, 3u);
-          lightVec = b.safeNormalize3(delta, b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
-          const ValueId attenDenom =
-              b.add1(b.add1(b.lane(lAtten, 0u), b.mul1(b.lane(lAtten, 1u), dist)),
-                     b.mul1(b.lane(lAtten, 2u), b.mul1(dist, dist)));
-          const ValueId rawAtten = b.sat1(b.div1(b.cF(1.0f), b.max1(attenDenom, b.cF(1.0e-8f))));
-          atten = b.sel1(b.cmp1(BinaryKind::Gt, dist, range), b.cF(0.0f), rawAtten);
-          if (isSpot) {
-            const ValueId spotDir =
-                b.safeNormalize3(b.neg4(lDirRaw), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
-            const ValueId rho = b.dp3(spotDir, lightVec);
-            const ValueId cone = b.loadFfpVsF4(offsetof(FfpVsConsts, lightSpotCone) + i * 16u);
-            const ValueId cosIn = b.lane(cone, 0u);
-            const ValueId cosOut = b.lane(cone, 1u);
-            const ValueId falloff = b.max1(b.lane(lAtten, 3u), b.cF(0.0f));
-            const ValueId spotDenom = b.max1(b.sub1(cosIn, cosOut), b.cF(1.0e-6f));
-            const ValueId t = b.sat1(b.div1(b.sub1(rho, cosOut), spotDenom));
-            const ValueId between = b.pow1(t, falloff);
-            ValueId spotF = b.sel1(b.cmp1(BinaryKind::Ge, rho, cosIn), b.cF(1.0f), between);
-            spotF = b.sel1(b.cmp1(BinaryKind::Le, rho, cosOut), b.cF(0.0f), spotF);
-            atten = b.mul1(atten, spotF);
-          }
-        }
-
-        const ValueId atten4 = b.splat4(atten);
-        diffAccum = b.mad4(b.mul4(matAmbient, lAmbient), atten4, diffAccum);
-        const ValueId ndotl = b.max1(b.dp3(lightingNormal, lightVec), b.cF(0.0f));
-        diffAccum = b.mad4(b.mul4(matDiffuse, lDiffuse), b.splat4(b.mul1(ndotl, atten)), diffAccum);
-        if (key.specularEnabled) {
-          const ValueId halfVec =
-              b.safeNormalize3(b.add4(lightVec, eyeVec), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
-          const ValueId ndoth = b.max1(b.dp3(lightingNormal, halfVec), b.cF(0.0f));
-          const ValueId specF = b.sel1(b.cmp1(BinaryKind::Gt, ndotl, b.cF(0.0f)),
-                                       b.pow1(ndoth, matPower), b.cF(0.0f));
-          specAccum =
-              b.mad4(b.mul4(matSpecular, lSpecular), b.splat4(b.mul1(specF, atten)), specAccum);
-        }
-      }
-
-      finalDiffuse = b.sat4(b.merge4(diffAccum, matDiffuse, 0x8u));
-      if (key.specularEnabled) {
-        finalSpecular = b.merge4(specAccum, b.cF4Splat(0.0f), 0x8u);
-      }
+    finalDiffuse = b.sat4(b.merge4(diffAccum, matDiffuse, 0x8u));
+    if (key.specularEnabled) {
+      finalSpecular = b.merge4(specAccum, b.cF4Splat(0.0f), 0x8u);
     }
   }
 

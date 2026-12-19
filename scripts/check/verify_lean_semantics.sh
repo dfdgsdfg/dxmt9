@@ -40,6 +40,8 @@ required_files=(
   "Dxmt9Semantics/OptSemantics.lean"
   "Dxmt9Semantics/StateBlockSemantics.lean"
   "Dxmt9Semantics/FvfTopologySemantics.lean"
+  "Dxmt9Semantics/AirCacheFp16Semantics.lean"
+  "Dxmt9Semantics/FfpLightingSemantics.lean"
   "Dxmt9Semantics/AxiomAudit.lean"
   "Dxmt9Semantics/OracleMain.lean"
   "Dxmt9Semantics/CodegenMain.lean"
@@ -64,6 +66,8 @@ proof_modules=(
   "Dxmt9Semantics/OptSemantics.lean"
   "Dxmt9Semantics/StateBlockSemantics.lean"
   "Dxmt9Semantics/FvfTopologySemantics.lean"
+  "Dxmt9Semantics/AirCacheFp16Semantics.lean"
+  "Dxmt9Semantics/FfpLightingSemantics.lean"
 )
 for rel in "${proof_modules[@]}"; do
   mod_path="$lean_dir/$rel"
@@ -108,8 +112,8 @@ for ln in lines:
         print(f"verify_lean_semantics: forbidden axioms {sorted(bad)} in {thm}", file=sys.stderr)
         sys.exit(1)
     count += 1
-if count < 113:
-    print(f"verify_lean_semantics: expected >= 113 audited theorems, got {count}", file=sys.stderr)
+if count < 129:
+    print(f"verify_lean_semantics: expected >= 129 audited theorems, got {count}", file=sys.stderr)
     sys.exit(1)
 print(f"verify_lean_semantics: PASS ({count} core-only theorems)")
 PY
@@ -150,6 +154,10 @@ FVF_POS 16386
 FVF_STRIDE 16658
 PRIM_VCOUNT 5 0
 PRIM_VCOUNT 6 4
+AIR_HALF_MASK 15 2 4 8 15
+AIR_PIXEL_FLAGS 1 0 0 1 0 0 0 0 0 0 0 0
+FFP_MAT_SRC 0 1
+FFP_FOG_SEL 1 0 3
 EOF
 )"
 expected_out="$(cat <<'EOF'
@@ -187,6 +195,10 @@ expected_out="$(cat <<'EOF'
 3 36
 1 0
 1 6
+1
+514
+0
+3 1
 EOF
 )"
 if [[ "$smoke_out" != "$expected_out" ]]; then

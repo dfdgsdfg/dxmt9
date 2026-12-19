@@ -253,7 +253,8 @@ void testAirSamplerCacheAxesFollowOptimizedIrAndEmitterReads() {
                                                         static_cast<u16>(~fetch4Mask) & declared);
               check(axes.halfSampleSafeMask == expectedHalf &&
                         axes.fetch4SamplerMask == static_cast<u16>(fetch4Mask & declared) &&
-                        axes.sampledDepthTextureMask == static_cast<u16>(depthMask & sampled) &&
+                        axes.sampledDepthTextureMask ==
+                            static_cast<u16>((depthMask | shadowMask) & sampled) &&
                         axes.shadowCompareMask == static_cast<u16>(shadowMask & sampled),
                     "exhaustive combined mask projection disagrees with AIR emitter dependencies");
             }

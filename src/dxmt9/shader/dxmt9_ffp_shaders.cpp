@@ -1,6 +1,7 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 #include "dxmt9_draw_shader.hpp"
+#include "dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
 #include "config/config.hpp"
@@ -119,20 +120,18 @@ std::string texcoordLoadExpression(u32 offset, u32 components) {
 }
 
 std::string materialSourceExpr(u32 mode, const char* materialField) {
-  switch (mode) {
-    case 1u:
+  switch (shaders::generated::resolveMaterialSource(true, mode)) {
+    case shaders::generated::MaterialSource::VertexDiffuse:
       return "dxmt9_vertexDiffuse";
-    case 2u:
+    case shaders::generated::MaterialSource::VertexSpecular:
       return "dxmt9_vertexSpecular";
-    default:
+    case shaders::generated::MaterialSource::Material:
       return std::string("ffpVs.") + materialField;
   }
+  return std::string("ffpVs.") + materialField;
 }
 
-void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key) {
-  if (!key.lightingEnabled) {
-    return;
-  }
+void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key, bool preTransformed) {
   bool hasSupportedLight = false;
   for (u32 i = 0; i < kMaxLights; ++i) {
     if (!key.lightEnabled[i]) {
@@ -145,7 +144,8 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key) {
       break;
     }
   }
-  if (!hasSupportedLight) {
+  if (!shaders::generated::ffpLightingActive(preTransformed, key.lightingEnabled,
+                                             hasSupportedLight)) {
     return;
   }
 
@@ -203,8 +203,11 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key) {
       shader << "  dxmt9_diffuseAccum += dxmt9_materialDiffuse.rgb * ffpVs.lightDiffuse[" << i
              << "].rgb * dxmt9_ndotl" << i << ";\n";
       if (key.specularEnabled) {
-        shader << "  float3 dxmt9_halfVec" << i << " = normalize(dxmt9_lightVec" << i
-               << " + dxmt9_eyeVec);\n";
+        shader << "  float3 dxmt9_halfRaw" << i << " = dxmt9_lightVec" << i << " + dxmt9_eyeVec;\n";
+        shader << "  float dxmt9_halfLen" << i << " = length(dxmt9_halfRaw" << i << ");\n";
+        shader << "  float3 dxmt9_halfVec" << i << " = dxmt9_halfLen" << i
+               << " > 1.0e-8f ? dxmt9_halfRaw" << i << " / dxmt9_halfLen" << i
+               << " : float3(0.0f, 0.0f, 1.0f);\n";
         shader << "  float dxmt9_specFactor" << i << " = dxmt9_ndotl" << i
                << " > 0.0f ? pow(max(dot(dxmt9_litNormal, dxmt9_halfVec" << i
                << "), 0.0f), max(ffpVs.materialPower.x, 1.0f)) : 0.0f;\n";
@@ -265,8 +268,11 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key) {
              << " * ffpVs.lightDiffuse[" << i << "].rgb * dxmt9_ndotl" << i
              << " * dxmt9_attenuation" << i << ";\n";
       if (key.specularEnabled) {
-        shader << "  float3 dxmt9_halfVec" << i << " = normalize(dxmt9_lightVec" << i
-               << " + dxmt9_eyeVec);\n";
+        shader << "  float3 dxmt9_halfRaw" << i << " = dxmt9_lightVec" << i << " + dxmt9_eyeVec;\n";
+        shader << "  float dxmt9_halfLen" << i << " = length(dxmt9_halfRaw" << i << ");\n";
+        shader << "  float3 dxmt9_halfVec" << i << " = dxmt9_halfLen" << i
+               << " > 1.0e-8f ? dxmt9_halfRaw" << i << " / dxmt9_halfLen" << i
+               << " : float3(0.0f, 0.0f, 1.0f);\n";
         shader << "  float dxmt9_specFactor" << i << " = dxmt9_ndotl" << i
                << " > 0.0f ? pow(max(dot(dxmt9_litNormal, dxmt9_halfVec" << i
                << "), 0.0f), max(ffpVs.materialPower.x, 1.0f)) : 0.0f;\n";
@@ -554,7 +560,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     }
   };
   shaders::ShaderPreludeOptions preludeOptions{};
-  preludeOptions.withClipDistances = key.clipPlaneMask != 0;
+  preludeOptions.withClipDistances =
+      shaders::generated::ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask);
   preludeOptions.vsOutLayout = context.vsOutLayout;
   out << shaders::makeShaderPrelude(preludeOptions);
   if (useStageIn && layout) {
@@ -977,8 +984,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  out.pointSize = clamp(ffpVs.pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
     }
   }
-  emitLightingBlock(out, key);
-  if (key.clipPlaneMask != 0 || context.clipPlaneMask != 0) {
+  emitLightingBlock(out, key, layout && layout->preTransformed);
+  if (shaders::generated::ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask)) {
     // Apple Metal limits us to a single `[[clip_distance]]` per VS
     // output (see comment in `dxmt9_shader_sources.cpp`). Collapse the
     // up-to-six D3D9 clip planes into one slot by writing the minimum
