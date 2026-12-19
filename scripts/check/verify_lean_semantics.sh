@@ -84,6 +84,10 @@ proof_modules=(
   "Dxmt9Semantics/RectBlitClearSemantics.lean"
   "Dxmt9Semantics/PresentParamsSemantics.lean"
   "Dxmt9Semantics/TransformMatrixSemantics.lean"
+  "Dxmt9Semantics/ShaderAluParitySemantics.lean"
+  "Dxmt9Semantics/ResourceCreateSemantics.lean"
+  "Dxmt9Semantics/BlendMrtPsoSemantics.lean"
+  "Dxmt9Semantics/DrawIndexedBoundsSemantics.lean"
 )
 for rel in "${proof_modules[@]}"; do
   mod_path="$lean_dir/$rel"
@@ -128,8 +132,8 @@ for ln in lines:
         print(f"verify_lean_semantics: forbidden axioms {sorted(bad)} in {thm}", file=sys.stderr)
         sys.exit(1)
     count += 1
-if count < 194:
-    print(f"verify_lean_semantics: expected >= 194 audited theorems, got {count}", file=sys.stderr)
+if count < 226:
+    print(f"verify_lean_semantics: expected >= 226 audited theorems, got {count}", file=sys.stderr)
     sys.exit(1)
 print(f"verify_lean_semantics: PASS ({count} core-only theorems)")
 PY
@@ -186,6 +190,13 @@ PT_SPRITE 0 1
 SCISSOR_CLAMP 1 -5 10 999 50 100 100
 PP_VALID 2 1 1 2 0 0
 MAT_MULT_XFORM 10 2
+ALU_ADDR_ROUND 1
+ALU_ADDR_ROUND 2
+RES_POOL_USAGE 3 1 1 0
+RES_SHARED 3 1 1 2 1
+BLEND_KEY 80 1 1 1 2 12 1 2 1 4294967295
+MS_MASK_A2C 4 5 1129272385 0
+DRAW_BOUNDS 2 0 12 0 0 -4 1073741832
 EOF
 )"
 expected_out="$(cat <<'EOF'
@@ -239,6 +250,13 @@ expected_out="$(cat <<'EOF'
 0 10 100 40
 5
 12 10
+0
+1
+0
+3
+80 1 1 2 5 6 2 1 15
+1 1
+1 1 1
 EOF
 )"
 if [[ "$smoke_out" != "$expected_out" ]]; then

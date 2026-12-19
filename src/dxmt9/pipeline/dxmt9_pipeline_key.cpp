@@ -232,17 +232,16 @@ std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeysI
   const u32 rgbBlendOperation = stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
   const u32 alphaBlendOperation =
       separateAlphaBlend ? stateOr(core::RS_BLEND_OP_ALPHA, rgbBlendOperation) : rgbBlendOperation;
-  u32 sourceRGBBlendFactor = stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
-  u32 destinationRGBBlendFactor =
+  const u32 sourceRGBBlendFactor =
+      stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
+  const u32 destinationRGBBlendFactor =
       stateOr(core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero));
-  convert::resolveLegacyBothBlendPair(sourceRGBBlendFactor, destinationRGBBlendFactor);
-  u32 sourceAlphaBlendFactor = sourceRGBBlendFactor;
-  u32 destinationAlphaBlendFactor = destinationRGBBlendFactor;
-  if (separateAlphaBlend) {
-    sourceAlphaBlendFactor = stateOr(core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
-    destinationAlphaBlendFactor = stateOr(core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
-    convert::resolveLegacyBothBlendPair(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
-  }
+  const u32 sourceAlphaBlendFactor = separateAlphaBlend
+                                         ? stateOr(core::RS_SRC_BLEND_ALPHA, sourceRGBBlendFactor)
+                                         : sourceRGBBlendFactor;
+  const u32 destinationAlphaBlendFactor =
+      separateAlphaBlend ? stateOr(core::RS_DEST_BLEND_ALPHA, destinationRGBBlendFactor)
+                         : destinationRGBBlendFactor;
   constexpr std::array<u32, core::kMaxRenderTargets> kColorWriteSlots = {
       core::RS_COLOR_WRITE_ENABLE,
       core::RS_COLOR_WRITE_ENABLE1,
@@ -251,15 +250,21 @@ std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeysI
   };
 
   for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
+    const u32 rawWriteMask = forceVisibleDraw ? 0xfu : stateOr(kColorWriteSlots[i], 0xfu);
+    const auto resolved = convert::generated::resolveBlendKey(
+        1u /* placeholder format; caller stamps real pixelFormat and canonicalizes */, blendEnabled,
+        separateAlphaBlend, rgbBlendOperation, alphaBlendOperation, sourceRGBBlendFactor,
+        destinationRGBBlendFactor, sourceAlphaBlendFactor, destinationAlphaBlendFactor,
+        rawWriteMask);
     auto& blend = blendAttachments[i];
-    blend.blendingEnabled = blendEnabled;
-    blend.rgbBlendOperation = rgbBlendOperation;
-    blend.alphaBlendOperation = alphaBlendOperation;
-    blend.sourceRGBBlendFactor = sourceRGBBlendFactor;
-    blend.destinationRGBBlendFactor = destinationRGBBlendFactor;
-    blend.sourceAlphaBlendFactor = sourceAlphaBlendFactor;
-    blend.destinationAlphaBlendFactor = destinationAlphaBlendFactor;
-    blend.colorWriteMask = forceVisibleDraw ? 0xfu : stateOr(kColorWriteSlots[i], 0xfu);
+    blend.blendingEnabled = resolved.blendingEnabled;
+    blend.rgbBlendOperation = resolved.rgbBlendOperation;
+    blend.alphaBlendOperation = resolved.alphaBlendOperation;
+    blend.sourceRGBBlendFactor = resolved.sourceRGBBlendFactor;
+    blend.destinationRGBBlendFactor = resolved.destinationRGBBlendFactor;
+    blend.sourceAlphaBlendFactor = resolved.sourceAlphaBlendFactor;
+    blend.destinationAlphaBlendFactor = resolved.destinationAlphaBlendFactor;
+    blend.colorWriteMask = resolved.colorWriteMask;
   }
   return blendAttachments;
 }
@@ -282,18 +287,28 @@ std::array<BlendAttachmentKey, core::kMaxRenderTargets> detail::makeBlendAttachm
 }
 
 BlendAttachmentKey detail::canonicalizeBlendAttachmentKey(BlendAttachmentKey key) noexcept {
-  if (key.pixelFormat == 0u) {
-    return BlendAttachmentKey{};
-  }
-  if (!key.blendingEnabled) {
-    key.rgbBlendOperation = static_cast<u32>(core::BlendOp::Add);
-    key.alphaBlendOperation = static_cast<u32>(core::BlendOp::Add);
-    key.sourceRGBBlendFactor = static_cast<u32>(core::BlendFactor::One);
-    key.destinationRGBBlendFactor = static_cast<u32>(core::BlendFactor::Zero);
-    key.sourceAlphaBlendFactor = static_cast<u32>(core::BlendFactor::One);
-    key.destinationAlphaBlendFactor = static_cast<u32>(core::BlendFactor::Zero);
-  }
-  return key;
+  const auto canon = convert::generated::canonicalizeBlendKey(convert::generated::CanonicalBlendKey{
+      .pixelFormat = key.pixelFormat,
+      .blendingEnabled = key.blendingEnabled,
+      .rgbBlendOperation = key.rgbBlendOperation,
+      .alphaBlendOperation = key.alphaBlendOperation,
+      .sourceRGBBlendFactor = key.sourceRGBBlendFactor,
+      .destinationRGBBlendFactor = key.destinationRGBBlendFactor,
+      .sourceAlphaBlendFactor = key.sourceAlphaBlendFactor,
+      .destinationAlphaBlendFactor = key.destinationAlphaBlendFactor,
+      .colorWriteMask = key.colorWriteMask,
+  });
+  BlendAttachmentKey out{};
+  out.pixelFormat = canon.pixelFormat;
+  out.blendingEnabled = canon.blendingEnabled;
+  out.rgbBlendOperation = canon.rgbBlendOperation;
+  out.alphaBlendOperation = canon.alphaBlendOperation;
+  out.sourceRGBBlendFactor = canon.sourceRGBBlendFactor;
+  out.destinationRGBBlendFactor = canon.destinationRGBBlendFactor;
+  out.sourceAlphaBlendFactor = canon.sourceAlphaBlendFactor;
+  out.destinationAlphaBlendFactor = canon.destinationAlphaBlendFactor;
+  out.colorWriteMask = canon.colorWriteMask;
+  return out;
 }
 
 ShaderVariantKey detail::makeFillPipelineKey(u32 pixelFormat, u32 sampleCount) noexcept {
@@ -573,8 +588,7 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   key.sampleCount = std::max(1u, hot.colorAttachments[0].sampleCount);
   {
     const u32 msMask = core::flatStateOr(hot.renderStates, core::RS_MULTISAMPLE_MASK, 0xffffffffu);
-    const u32 allBits = key.sampleCount >= 32u ? 0xffffffffu : ((1u << key.sampleCount) - 1u);
-    key.multisampleMaskActive = key.sampleCount > 1u && ((msMask & allBits) != allBits);
+    key.multisampleMaskActive = convert::generated::multisampleMaskActive(key.sampleCount, msMask);
   }
   for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
     key.textureTypes[i] = core::flatStateOr(hot.textureStageStates[i], core::TSS_TEXTURE_TYPE,
@@ -646,8 +660,7 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.sampleCount = std::max(1u, input.sampleCount);
   {
     const u32 msMask = stateOr(core::RS_MULTISAMPLE_MASK, 0xffffffffu);
-    const u32 allBits = key.sampleCount >= 32u ? 0xffffffffu : ((1u << key.sampleCount) - 1u);
-    key.multisampleMaskActive = key.sampleCount > 1u && ((msMask & allBits) != allBits);
+    key.multisampleMaskActive = convert::generated::multisampleMaskActive(key.sampleCount, msMask);
   }
   static_assert(static_cast<u32>(core::TextureType::TwoD) == 0u);
   if (input.psUsesTextureTypes && input.boundTexShapes) {
@@ -662,29 +675,19 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
     }
   }
   const bool blendEnabled = stateOr(core::RS_ALPHABLEND_ENABLE, 0u) != 0u;
-  u32 rgbBlendOperation = static_cast<u32>(core::BlendOp::Add);
-  u32 alphaBlendOperation = static_cast<u32>(core::BlendOp::Add);
-  u32 sourceRGBBlendFactor = static_cast<u32>(core::BlendFactor::One);
-  u32 destinationRGBBlendFactor = static_cast<u32>(core::BlendFactor::Zero);
-  u32 sourceAlphaBlendFactor = static_cast<u32>(core::BlendFactor::One);
-  u32 destinationAlphaBlendFactor = static_cast<u32>(core::BlendFactor::Zero);
-  if (blendEnabled) {
-    const bool separateAlphaBlend = stateOr(core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0u;
-    rgbBlendOperation = stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
-    alphaBlendOperation = separateAlphaBlend ? stateOr(core::RS_BLEND_OP_ALPHA, rgbBlendOperation)
-                                             : rgbBlendOperation;
-    sourceRGBBlendFactor = stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
-    destinationRGBBlendFactor =
-        stateOr(core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero));
-    convert::resolveLegacyBothBlendPair(sourceRGBBlendFactor, destinationRGBBlendFactor);
-    sourceAlphaBlendFactor = sourceRGBBlendFactor;
-    destinationAlphaBlendFactor = destinationRGBBlendFactor;
-    if (separateAlphaBlend) {
-      sourceAlphaBlendFactor = stateOr(core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
-      destinationAlphaBlendFactor = stateOr(core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
-      convert::resolveLegacyBothBlendPair(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
-    }
-  }
+  const bool separateAlphaBlend =
+      blendEnabled && stateOr(core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0u;
+  const u32 rawRgbOp =
+      blendEnabled ? stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add)) : 1u;
+  const u32 rawAlphaOp = separateAlphaBlend ? stateOr(core::RS_BLEND_OP_ALPHA, rawRgbOp) : rawRgbOp;
+  const u32 rawSrcRgb =
+      blendEnabled ? stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One)) : 2u;
+  const u32 rawDstRgb =
+      blendEnabled ? stateOr(core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero)) : 1u;
+  const u32 rawSrcAlpha =
+      separateAlphaBlend ? stateOr(core::RS_SRC_BLEND_ALPHA, rawSrcRgb) : rawSrcRgb;
+  const u32 rawDstAlpha =
+      separateAlphaBlend ? stateOr(core::RS_DEST_BLEND_ALPHA, rawDstRgb) : rawDstRgb;
   constexpr std::array<u32, core::kMaxRenderTargets> kColorWriteSlots = {
       core::RS_COLOR_WRITE_ENABLE,
       core::RS_COLOR_WRITE_ENABLE1,
@@ -695,16 +698,19 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
     const u32 fmt = i < input.colorFormats.size() ? input.colorFormats[i] : 0u;
     key.colorFormats[i] = fmt;
     if (fmt == 0u) continue;
+    const auto resolved = convert::generated::resolveBlendKey(
+        fmt, blendEnabled, separateAlphaBlend, rawRgbOp, rawAlphaOp, rawSrcRgb, rawDstRgb,
+        rawSrcAlpha, rawDstAlpha, stateOr(kColorWriteSlots[i], 0xfu));
     auto& blend = key.blend[i];
-    blend.blendingEnabled = blendEnabled;
-    blend.rgbBlendOperation = rgbBlendOperation;
-    blend.alphaBlendOperation = alphaBlendOperation;
-    blend.sourceRGBBlendFactor = sourceRGBBlendFactor;
-    blend.destinationRGBBlendFactor = destinationRGBBlendFactor;
-    blend.sourceAlphaBlendFactor = sourceAlphaBlendFactor;
-    blend.destinationAlphaBlendFactor = destinationAlphaBlendFactor;
-    blend.colorWriteMask = stateOr(kColorWriteSlots[i], 0xfu);
-    blend.pixelFormat = fmt;
+    blend.blendingEnabled = resolved.blendingEnabled;
+    blend.rgbBlendOperation = resolved.rgbBlendOperation;
+    blend.alphaBlendOperation = resolved.alphaBlendOperation;
+    blend.sourceRGBBlendFactor = resolved.sourceRGBBlendFactor;
+    blend.destinationRGBBlendFactor = resolved.destinationRGBBlendFactor;
+    blend.sourceAlphaBlendFactor = resolved.sourceAlphaBlendFactor;
+    blend.destinationAlphaBlendFactor = resolved.destinationAlphaBlendFactor;
+    blend.colorWriteMask = resolved.colorWriteMask;
+    blend.pixelFormat = resolved.pixelFormat;
   }
   key.depthFormat = input.depthFormat;
   key.stencilFormat = input.stencilFormat;

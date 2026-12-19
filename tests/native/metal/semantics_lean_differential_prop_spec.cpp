@@ -7,6 +7,7 @@
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_direct_metal_draw_internal.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
+#include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
 #include "pe/d3d9_pe_default_state.hpp"
 #include "pe/d3d9_pe_state_views.hpp"
@@ -1749,6 +1750,230 @@ void testSkinningRectPresentAndTransformDifferential(const std::string& oraclePa
   CHECK_EQ(idx, responses.size());
 }
 
+// ============================================================================
+// R-VERIF-41..44 Differential: ALU Parity, Resource Creation, Blend/MRT, Draw Bounds
+// ============================================================================
+
+void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath,
+                                                   std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+
+  // R-VERIF-41: ALU_ADDR_ROUND & ALU_POW_GUARD
+  for (unsigned maj = 0u; maj <= 4u; ++maj) {
+    cmds.push_back("ALU_ADDR_ROUND " + std::to_string(maj));
+  }
+  for (unsigned h = 0u; h < 2u; ++h) {
+    for (unsigned nz = 0u; nz < 2u; ++nz) {
+      cmds.push_back("ALU_POW_GUARD " + std::to_string(h) + " " + std::to_string(nz));
+    }
+  }
+
+  // R-VERIF-42: RES_MIP_CNT, RES_AUTOGEN, RES_POOL_USAGE, RES_SHARED
+  struct MipCase {
+    std::uint32_t lv, us, w, h, d;
+  };
+  const std::vector<MipCase> mipCases{
+      {0u, 0u, 64u, 64u, 1u},   {0u, 0x400u, 64u, 64u, 1u}, {1u, 0u, 64u, 64u, 1u},
+      {7u, 0u, 64u, 64u, 1u},   {8u, 0u, 64u, 64u, 1u},     {0u, 0u, 0u, 64u, 1u},
+      {0u, 0u, 128u, 32u, 16u}, {3u, 0u, 1u, 1u, 1u},
+  };
+  for (const auto& c : mipCases) {
+    cmds.push_back("RES_MIP_CNT " + std::to_string(c.lv) + " " + std::to_string(c.us) + " " +
+                   std::to_string(c.w) + " " + std::to_string(c.h) + " " + std::to_string(c.d));
+  }
+  struct AutoCase {
+    std::uint32_t us, pl, lv;
+    unsigned iv;
+  };
+  const std::vector<AutoCase> autoCases{
+      {0u, 2u, 4u, 1u},     {0x400u, 0u, 0u, 0u}, {0x400u, 0u, 1u, 0u}, {0x400u, 0u, 2u, 0u},
+      {0x400u, 1u, 0u, 0u}, {0x400u, 2u, 0u, 0u}, {0x400u, 3u, 0u, 0u}, {0x400u, 0u, 1u, 1u},
+  };
+  for (const auto& c : autoCases) {
+    cmds.push_back("RES_AUTOGEN " + std::to_string(c.us) + " " + std::to_string(c.pl) + " " +
+                   std::to_string(c.lv) + " " + std::to_string(c.iv));
+  }
+  const std::vector<std::uint32_t> poolUsages{0u, 1u, 2u, 0x200u, 0x201u};
+  for (unsigned kind = 0u; kind < 8u; ++kind) {
+    for (unsigned ext = 0u; ext < 2u; ++ext) {
+      for (unsigned pool = 0u; pool <= 4u; ++pool) {
+        for (std::uint32_t us : poolUsages) {
+          cmds.push_back("RES_POOL_USAGE " + std::to_string(kind) + " " + std::to_string(ext) +
+                         " " + std::to_string(pool) + " " + std::to_string(us));
+        }
+      }
+    }
+  }
+  struct ShCase {
+    unsigned kind, ext, hh, pool, lv;
+  };
+  const std::vector<ShCase> shCases{
+      {0u, 0u, 0u, 0u, 1u}, {0u, 0u, 1u, 0u, 1u}, {0u, 1u, 1u, 0u, 1u}, {0u, 1u, 1u, 2u, 1u},
+      {0u, 1u, 1u, 2u, 0u}, {0u, 1u, 1u, 2u, 2u}, {1u, 1u, 1u, 2u, 1u}, {2u, 1u, 1u, 2u, 1u},
+      {3u, 1u, 1u, 0u, 1u}, {3u, 1u, 1u, 2u, 1u}, {4u, 0u, 1u, 0u, 1u}, {4u, 1u, 1u, 1u, 1u},
+      {5u, 1u, 1u, 2u, 1u}, {5u, 1u, 1u, 3u, 1u}, {6u, 1u, 1u, 0u, 1u}, {7u, 0u, 1u, 0u, 1u},
+  };
+  for (const auto& c : shCases) {
+    cmds.push_back("RES_SHARED " + std::to_string(c.kind) + " " + std::to_string(c.ext) + " " +
+                   std::to_string(c.hh) + " " + std::to_string(c.pool) + " " +
+                   std::to_string(c.lv));
+  }
+
+  // R-VERIF-43: BLEND_KEY & MS_MASK_A2C
+  struct BlendCase {
+    std::uint32_t fmt, bl, sep, ro, ao, sr, dr, sa, da, wm;
+  };
+  const std::vector<BlendCase> blendCases{
+      {0u, 1u, 1u, 2u, 3u, 5u, 6u, 7u, 8u, 0xffffffffu},
+      {80u, 0u, 1u, 2u, 3u, 5u, 6u, 7u, 8u, 0xffffffffu},
+      {80u, 1u, 0u, 1u, 3u, 12u, 1u, 2u, 1u, 0xfu},
+      {80u, 1u, 1u, 1u, 2u, 12u, 1u, 2u, 1u, 0xffffffffu},
+      {80u, 1u, 1u, 1u, 2u, 5u, 6u, 13u, 1u, 0x35u},
+  };
+  for (const auto& c : blendCases) {
+    cmds.push_back("BLEND_KEY " + std::to_string(c.fmt) + " " + std::to_string(c.bl) + " " +
+                   std::to_string(c.sep) + " " + std::to_string(c.ro) + " " + std::to_string(c.ao) +
+                   " " + std::to_string(c.sr) + " " + std::to_string(c.dr) + " " +
+                   std::to_string(c.sa) + " " + std::to_string(c.da) + " " + std::to_string(c.wm));
+  }
+  struct MsA2cCase {
+    std::uint32_t sc, rm, ty, ps;
+  };
+  const std::vector<MsA2cCase> msCases{
+      {1u, 0u, 0u, 0u},
+      {4u, 0x5u, core::kFourCcAtoc, 0u},
+      {4u, 0xfu, core::kFourCcA2M1, 0u},
+      {4u, 0x1fu, 0u, core::kFourCcA2M1},
+      {8u, 0x7fu, core::kFourCcA2M0, core::kFourCcA2M0},
+      {32u, 0xffffffffu, 0u, 0u},
+      {32u, 0xfffffffeu, 0u, 0u},
+  };
+  for (const auto& c : msCases) {
+    cmds.push_back("MS_MASK_A2C " + std::to_string(c.sc) + " " + std::to_string(c.rm) + " " +
+                   std::to_string(c.ty) + " " + std::to_string(c.ps));
+  }
+
+  // R-VERIF-44: DRAW_BOUNDS
+  struct DrawCase {
+    std::uint32_t pr, fi;
+    std::uint64_t ib;
+    unsigned wd, ix;
+    std::int32_t bv;
+    std::uint32_t fr;
+  };
+  const std::vector<DrawCase> drawCases{
+      {0u, 0u, 64u, 0u, 1u, 0, 1u},           {2u, 0u, 12u, 0u, 0u, -4, 0x40000008u},
+      {2u, 0u, 12u, 0u, 1u, -4, 0x40000008u}, {2u, 0u, 24u, 1u, 1u, 10, 0x40000000u},
+      {2u, 1u, 24u, 1u, 1u, 0, 0x80000002u},  {2u, 1u, 28u, 1u, 1u, 0, 1u},
+  };
+  for (const auto& c : drawCases) {
+    cmds.push_back("DRAW_BOUNDS " + std::to_string(c.pr) + " " + std::to_string(c.fi) + " " +
+                   std::to_string(c.ib) + " " + std::to_string(c.wd) + " " + std::to_string(c.ix) +
+                   " " + std::to_string(c.bv) + " " + std::to_string(c.fr));
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (unsigned maj = 0u; maj <= 4u; ++maj) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(static_cast<unsigned>(shaders::generated::resolveAddressRoundMode(maj)), exp);
+  }
+  for (unsigned h = 0u; h < 2u; ++h) {
+    for (unsigned nz = 0u; nz < 2u; ++nz) {
+      unsigned exp = 99u;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+      CHECK_EQ(shaders::generated::powExponentNeedsZeroGuard(h != 0u, nz != 0u) ? 1u : 0u, exp);
+    }
+  }
+  for (const auto& c : mipCases) {
+    unsigned eFull = 0u, eSeed = 0u, eValid = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eFull, &eSeed, &eValid), 3);
+    const std::uint32_t mn = std::min(c.w, std::min(c.h, c.d));
+    const std::uint32_t mx = std::max(c.w, std::max(c.h, c.d));
+    CHECK_EQ(dxmt9::d3d9::generated::fullMipLevelCount(mx), eFull);
+    CHECK_EQ(dxmt9::d3d9::generated::seedTextureLevelCount(c.lv, c.us, c.w, c.h, c.d), eSeed);
+    CHECK_EQ(dxmt9::d3d9::generated::validateTextureLevels(mn, mx, c.lv) ? 1u : 0u, eValid);
+  }
+  for (const auto& c : autoCases) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(dxmt9::d3d9::generated::validateAutogenTexture(c.us, c.pl, c.lv, c.iv != 0u) ? 1u : 0u,
+             exp);
+  }
+  for (unsigned kind = 0u; kind < 8u; ++kind) {
+    for (unsigned ext = 0u; ext < 2u; ++ext) {
+      for (unsigned pool = 0u; pool <= 4u; ++pool) {
+        for (std::uint32_t us : poolUsages) {
+          unsigned exp = 99u;
+          CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+          CHECK_EQ(dxmt9::d3d9::generated::validateResourcePoolAndUsage(
+                       static_cast<dxmt9::d3d9::generated::ResourceKind>(kind), ext != 0u, pool, us)
+                       ? 1u
+                       : 0u,
+                   exp);
+        }
+      }
+    }
+  }
+  for (const auto& c : shCases) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::validateSharedHandle(
+                 static_cast<dxmt9::d3d9::generated::ResourceKind>(c.kind), c.ext != 0u, c.hh != 0u,
+                 c.pool, c.lv)),
+             exp);
+  }
+  for (const auto& c : blendCases) {
+    unsigned eFmt = 0u, eBl = 0u, eRo = 0u, eAo = 0u, eSr = 0u, eDr = 0u, eSa = 0u, eDa = 0u,
+             eWm = 0u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u %u %u %u", &eFmt, &eBl, &eRo,
+                         &eAo, &eSr, &eDr, &eSa, &eDa, &eWm),
+             9);
+    const auto g = convert::generated::resolveBlendKey(c.fmt, c.bl != 0u, c.sep != 0u, c.ro, c.ao,
+                                                       c.sr, c.dr, c.sa, c.da, c.wm);
+    CHECK_EQ(g.pixelFormat, eFmt);
+    CHECK_EQ(g.blendingEnabled ? 1u : 0u, eBl);
+    CHECK_EQ(g.rgbBlendOperation, eRo);
+    CHECK_EQ(g.alphaBlendOperation, eAo);
+    CHECK_EQ(g.sourceRGBBlendFactor, eSr);
+    CHECK_EQ(g.destinationRGBBlendFactor, eDr);
+    CHECK_EQ(g.sourceAlphaBlendFactor, eSa);
+    CHECK_EQ(g.destinationAlphaBlendFactor, eDa);
+    CHECK_EQ(g.colorWriteMask, eWm);
+    // Also verify production pipeline::detail::canonicalizeBlendAttachmentKey idempotence & mask.
+    pipeline::BlendAttachmentKey prod{};
+    prod.pixelFormat = g.pixelFormat;
+    prod.blendingEnabled = g.blendingEnabled;
+    prod.rgbBlendOperation = g.rgbBlendOperation;
+    prod.alphaBlendOperation = g.alphaBlendOperation;
+    prod.sourceRGBBlendFactor = g.sourceRGBBlendFactor;
+    prod.destinationRGBBlendFactor = g.destinationRGBBlendFactor;
+    prod.sourceAlphaBlendFactor = g.sourceAlphaBlendFactor;
+    prod.destinationAlphaBlendFactor = g.destinationAlphaBlendFactor;
+    prod.colorWriteMask = c.wm;
+    const auto canon = pipeline::detail::canonicalizeBlendAttachmentKey(prod);
+    CHECK_EQ(canon.colorWriteMask, eWm);
+  }
+  for (const auto& c : msCases) {
+    unsigned eMs = 99u, eA2c = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &eMs, &eA2c), 2);
+    CHECK_EQ(convert::generated::multisampleMaskActive(c.sc, c.rm) ? 1u : 0u, eMs);
+    CHECK_EQ(convert::generated::alphaToCoverageEnabled(c.ty, c.ps) ? 1u : 0u, eA2c);
+    CHECK_EQ(core::isAlphaToCoverageEnabled(c.ty, c.ps) ? 1u : 0u, eA2c);
+  }
+  for (const auto& c : drawCases) {
+    unsigned eFit = 99u, eInst = 0u, eStg = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eFit, &eInst, &eStg), 3);
+    CHECK_EQ(direct_wire::indexedTrianglesFit(c.pr, c.fi, c.ib, c.wd != 0u) ? 1u : 0u, eFit);
+    CHECK_EQ(convert::generated::resolveDrawInstanceCount(c.ix != 0u, c.fr), eInst);
+    CHECK_EQ(convert::generated::stageInAllowedForDraw(c.ix != 0u, c.bv, c.fr) ? 1u : 0u, eStg);
+  }
+
+  CHECK_EQ(idx, responses.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1780,10 +2005,11 @@ int main(int argc, char** argv) {
   testAirCacheAndFfpLightingDifferential(oraclePath, totalQueries);
   testDepthStencilFormatAndControlFlowDifferential(oraclePath, totalQueries);
   testSkinningRectPresentAndTransformDifferential(oraclePath, totalQueries);
+  testAluResourceBlendAndDrawBoundsDifferential(oraclePath, totalQueries);
 
   std::printf(
       "semantics_lean_differential_prop_spec: PASS (%" PRIu64
-      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..40 domains)\n",
+      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..44 domains)\n",
       totalQueries);
   return 0;
 }

@@ -281,4 +281,23 @@ using VertexBlendPlan =
   return !preTransformed && pointScaleEnable;
 }
 
+// ============================================================================
+// R-VERIF-41: Shader ALU & Address-Rounding Dual-Backend Parity
+// ============================================================================
+
+enum class AddressRoundMode : std::uint8_t {
+  Floor = 0u,
+  RoundNearest = 1u,
+};
+
+[[nodiscard]] inline constexpr AddressRoundMode resolveAddressRoundMode(
+    std::uint32_t shaderMajor) noexcept {
+  return shaderMajor < 2u ? AddressRoundMode::Floor : AddressRoundMode::RoundNearest;
+}
+
+[[nodiscard]] inline constexpr bool powExponentNeedsZeroGuard(
+    bool rhsIsHalf, bool rhsIsNonZeroConst) noexcept {
+  return !rhsIsHalf && !rhsIsNonZeroConst;
+}
+
 }  // namespace dxmt9::shaders::generated

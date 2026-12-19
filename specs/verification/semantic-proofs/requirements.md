@@ -858,3 +858,125 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/TransformMatrixSemantics.l
      injective across `View`, `Projection`, `Texture0..7`, and `World0..255`
      (`mat4_transpose_involutive_and_antimultiplicative`,
      `d3d9_transform_state_index_injective`).
+
+---
+
+## 41. Shader ALU & Address-Rounding Dual-Backend Parity (`ShaderAluParitySemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/ShaderAluParitySemantics.lean`,
+`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_shader_ssa_lower.cpp`,
+`src/dxmt9/shader/dxmt9_shader_ssa_msl.cpp`,
+`src/dxmt9/shader/dxmt9_shader_runtime_msl.cpp`,
+`src/dxmt9/shader/dxmt9_shader_air_ops.cpp`.
+
+- **R-VERIF-41.1 (`RCP` zero/overflow clamping parity)**:
+  Both MSL emitters and Direct AIR MUST clamp `RCP` overflow to `±FLT_MAX` and map
+  `RCP(±0.0) = +FLT_MAX` over `ExtVal`, refuting raw IEEE `1.0f / 0.0f -> +inf`
+  (`rcp_zero_and_clamp_msl_air_parity`, `buggy_raw_ieee_rcp_zero_yields_inf_refuted`).
+- **R-VERIF-41.2 (`POW(x, 0) = 1.0` guard across MSL and Direct AIR)**:
+  Unless `rhs` is a known non-zero constant (or `0.5` lowered to `sqrt(|a|)`),
+  both MSL and Direct AIR MUST guard `rhs == 0.0f -> 1.0f` (`powExponentNeedsZeroGuard`),
+  preventing `exp2(0 * log2(0)) = NaN` (`pow_zero_exponent_is_one_msl_air_parity`,
+  `buggy_unprotected_exp2_log2_pow_zero_zero_nan_refuted`).
+- **R-VERIF-41.3 (`SGN` `NaN -> 0` ordered-select parity)**:
+  Both MSL and Direct AIR MUST lower `SGN` via ordered comparisons
+  (`x > 0 -> 1`, `x < 0 -> -1`, `0/NaN -> 0`), refuting raw MSL `sign(NaN) -> NaN`
+  (`sgn_ordered_select_msl_air_parity`, `buggy_msl_sign_nan_diverges_refuted`).
+- **R-VERIF-41.4 (`vs_1_x` `mov a0` `Floor` vs `vs_2_0+` `mova` `RoundNearest`)**:
+  `resolveAddressRoundMode(shaderMajor)` MUST select `AddressRoundMode::Floor` for
+  `shaderMajor < 2` and `AddressRoundMode::RoundNearest` for `shaderMajor >= 2`,
+  matching all 6 Wine `visual.c:test_mova` oracle witnesses (`-2.4 -> -3` vs `-2`)
+  (`address_round_mode_vs1_floor_vs2_round`, `buggy_vs1_mov_a0_using_round_refuted`).
+
+---
+
+## 42. D3D9 Resource Creation Pool, Usage, Mip-Levels & Shared-Handle Semantics (`ResourceCreateSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/ResourceCreateSemantics.lean`,
+`src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`,
+`src/d3d9/pe/d3d9_pe_device_com_resources.cpp`.
+
+- **R-VERIF-42.1 (Full mip-chain calculation & explicit level bounds)**:
+  `fullMipLevelCount` MUST be positive and monotone, and `validateTextureLevels`
+  MUST reject any zero dimension or explicit `levels > fullMipLevelCount(maxDim)`
+  (`full_mip_level_count_positive_and_monotone`,
+  `validate_texture_levels_rejects_zero_dim_and_overlong`).
+- **R-VERIF-42.2 (`D3DUSAGE_AUTOGENMIPMAP` creation contract)**:
+  `validateAutogenTexture` MUST reject volume textures, `D3DPOOL_SYSTEMMEM`,
+  `D3DPOOL_SCRATCH`, and `levels > 1`, and `seedTextureLevelCount` MUST return `1`
+  when `levels = 0` with `AUTOGENMIPMAP` (`validate_autogen_rejects_volume_sysmem_scratch_and_multi_level`).
+- **R-VERIF-42.3 (Universal D3D9Ex `D3DPOOL_MANAGED` rejection & Pool×Usage compatibility)**:
+  `validateResourcePoolAndUsage` MUST reject `D3DPOOL_MANAGED` on D3D9Ex across ALL
+  resource kinds including `CreateVertexBuffer` and `CreateIndexBuffer`, reject
+  `SCRATCH` on buffers and `MANAGED` on offscreen plain surfaces, enforce
+  `RT`/`DS ⇒ DEFAULT` and `!(RT|DS && DYNAMIC)`, and reject `DYNAMIC` on `MANAGED`/`SCRATCH`
+  (`ex_rejects_managed_pool_for_all_resources`,
+  `buggy_ex_buffer_allowing_managed_pool_refuted`,
+  `buffer_rejects_scratch_and_offscreen_rejects_managed`).
+- **R-VERIF-42.4 (Shared-handle `HRESULT` policy)**:
+  `validateSharedHandle` MUST return `E_NOTIMPL` on non-Ex devices and enforce exact
+  Wine pool/level contracts on D3D9Ex (`D3DERR_NOTAVAILABLE` on non-`DEFAULT` buffers,
+  `SYSTEMMEM` 1-mip user memory for 2D textures) (`shared_handle_non_ex_always_not_impl`,
+  `shared_handle_ex_pool_policy_exact`).
+
+---
+
+## 43. MRT Blend, `SEPARATEALPHABLEND`, `COLORWRITEENABLE`, `MULTISAMPLEMASK` & PSO Key Canonicalization (`BlendMrtPsoSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/BlendMrtPsoSemantics.lean`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/dxmt9/pipeline/dxmt9_pipeline_key.cpp`,
+`include/dxmt9/core_constants.hpp`.
+
+- **R-VERIF-43.1 (Idempotent canonicalization & 4-bit `colorWriteMask` masking)**:
+  `canonicalizeBlendKey` MUST be idempotent, mask `colorWriteMask` to 4 bits
+  (`& 0xf`), reset inactive blend ops/factors to `(Add, One, Zero)`, and collapse
+  unattached RTs (`pixelFormat = 0`) — preventing PSO cache fanout when apps write
+  `0xFFFFFFFF` vs `0xF` (`canonicalize_blend_key_idempotent`,
+  `canonicalize_blend_key_masks_write_mask_4bit`,
+  `buggy_unmasked_write_mask_pso_fanout_refuted`).
+- **R-VERIF-43.2 (Single-source MRT/SeparateAlpha blend key resolution)**:
+  `resolveBlendKey` MUST unify `makeBlendAttachmentKeysImpl` and
+  `makeDirectShaderVariantKey`, produce already-canonical keys, ignore ops/factors
+  when `blendEnabled = false`, and resolve `BOTHSRCALPHA`/`BOTHINVSRCALPHA`
+  independently on RGB vs Alpha lanes under `SEPARATEALPHABLENDENABLE`
+  (`resolve_blend_key_already_canonical`,
+  `resolve_blend_key_disabled_ignores_factors_and_ops`,
+  `resolve_blend_key_separate_alpha_independent_from_rgb`).
+- **R-VERIF-43.3 (`MULTISAMPLEMASK` & `AlphaToCoverage` gating)**:
+  `multisampleMaskActive` MUST handle `sampleCount ≤ 1`, `2..31`, and `≥ 32`
+  without shift UB, and `alphaToCoverageEnabled` MUST match `ATOC`/`A2M1`/`A2M0`
+  (`multisample_mask_active_exact_bounds`, `alpha_to_coverage_fourcc_policy_exact`).
+
+---
+
+## 44. Indexed Draw Bounds, `BaseVertexIndex`, `StageIn` vs `RawBufferPull` & Stream Frequency (`DrawIndexedBoundsSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/DrawIndexedBoundsSemantics.lean`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/dxmt9/metal/dxmt9_direct_wire_predicates.hpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_draw.mm`.
+
+- **R-VERIF-44.1 (Overflow-free index buffer byte bounds)**:
+  `indexedTrianglesFit` MUST reject `primitives = 0`, remain overflow-free in
+  64-bit arithmetic for all 32-bit `(primitives, first)`, and imply exact byte
+  containment `first * elemBytes + (3 * primitives) * elemBytes ≤ ibBytes`
+  (`indexed_triangles_fit_implies_byte_bounds_and_no_u64_overflow`,
+  `indexed_triangles_fit_zero_primitives_false`).
+- **R-VERIF-44.2 (Repeat-indexed current `baseVertex ≥ 0` guard)**:
+  Both `canRepeatIndexed` and `tryRepeatIndexed` MUST reject negative
+  `draw.baseVertex` on the current draw (`repeat_indexed_requires_non_negative_current_base_vertex`,
+  `buggy_repeat_indexed_ignoring_current_neg_base_vertex_refuted`).
+- **R-VERIF-44.3 (`D3DSTREAMSOURCE_INDEXEDDATA` instance count isolation)**:
+  `resolveDrawInstanceCount` MUST always return `≥ 1`, force `1` for all
+  non-indexed draws (`DrawPrimitive`/`DrawPrimitiveUP`), and use stream 0's
+  `INDEXEDDATA` count for indexed draws (`draw_instance_count_positive_and_non_indexed_is_one`,
+  `buggy_non_indexed_draw_using_indexed_instance_count_refuted`).
+- **R-VERIF-44.4 (`StageIn` eligibility & `StageIn`↔`RawBufferPull` address equivalence)**:
+  `stageInAllowedForDraw` MUST reject negative `baseVertex` on indexed draws and
+  `INSTANCEDATA` on stream 0, and for all non-negative `baseVertex`, `StageIn`
+  with pre-shifted stream offset MUST read the exact same vertex byte address as
+  `RawBufferPull` (`stage_in_rejects_negative_base_vertex_and_stream0_instanced`,
+  `stage_in_and_raw_pull_vertex_address_equivalence`).

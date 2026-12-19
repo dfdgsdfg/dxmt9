@@ -12,7 +12,7 @@ tags: [specs, verification, semantic-proofs, lean4, metal, d3d9, spec]
 This specification defines the **Source API (`Sem_D3D9`) → Transform (`Translate`)
 → Target API (`Sem_Metal`)** formal verification and **Lean-first `constexpr`
 reflection** architecture fulfilling [requirements.md](requirements.md)
-(`R-VERIF-18`–`40`).
+(`R-VERIF-18`–`44`).
 
 While [ring-proofs](../ring-proofs/spec.md) (`R-VERIF-10`) and
 [formal-proofs](../formal-proofs/spec.md) (`R-VERIF-11`–`17`) prove stateful
@@ -85,6 +85,10 @@ flowchart LR
 | **StretchRect, Clear & Scissor Rects** | `R-VERIF-38` | `RectBlitClearSemantics.lean` | `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`, `src/dxmt9/metal/dxmt9_direct_metal_{draw.mm,pass.mm,ops.mm}` | `SCISSOR_CLAMP`/`CLEAR_CLIP`/`STRETCH_PATH` differential oracle, Metal scissor clamp, D3D9 `Clear` viewport/rect clipping, `StretchRect` fast-path vs render-pass |
 | **PresentParameters & `ResetEx`** | `R-VERIF-39` | `PresentParamsSemantics.lean` | `src/d3d9/wire/d3d9_present_params_tables.generated.hpp`, `src/d3d9/core/core_present.cpp`, `src/d3d9/pe/d3d9_pe_{factory.cpp,device_impl.hpp,device_com_cold_helpers.inc.hpp}` | `PP_VALID`/`RESETEX_MODE` differential oracle, unified PE/Core MSAA+SwapEffect/interval/`ResetEx` validation |
 | **Transform Matrix & `MultiplyTransform`** | `R-VERIF-40` | `TransformMatrixSemantics.lean` | `src/d3d9/wire/d3d9_present_params_tables.generated.hpp`, `src/d3d9/pe/d3d9_pe_device.cpp` | `MAT_MULT_XFORM` differential oracle, `dxmt9-core-d3d9-multiply-transform-spec` (D3D9 left-multiply `pM * cur` fix) |
+| **Shader ALU & `MOVA` Rounding Parity** | `R-VERIF-41` | `ShaderAluParitySemantics.lean` | `src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`, `src/dxmt9/shader/dxmt9_shader_{ssa_lower,ssa_msl,runtime_msl,air_ops}.cpp` | `ALU_ADDR_ROUND`/`ALU_POW_GUARD` differential oracle, `dxmt9-shader-ssa-ir-spec` (`vs_1_1 mov a0` `Floor` vs `vs_2_0 mova` `Round`, `RCP` `FLT_MAX`, `POW(x,0)=1`, `SGN(NaN)=0`) |
+| **Resource Creation Pool/Usage/SharedHandle** | `R-VERIF-42` | `ResourceCreateSemantics.lean` | `src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`, `src/d3d9/pe/d3d9_pe_device_com_{cold_helpers.inc.hpp,resources.cpp}` | `RES_MIP_CNT`/`RES_AUTOGEN`/`RES_POOL_USAGE`/`RES_SHARED` differential oracle, D3D9Ex `MANAGED` rejection on VB/IB, `AUTOGEN+SCRATCH` rejection |
+| **MRT Blend, `MULTISAMPLEMASK` & PSO Key** | `R-VERIF-43` | `BlendMrtPsoSemantics.lean` | `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`, `src/dxmt9/pipeline/dxmt9_pipeline_key.cpp`, `include/dxmt9/core_constants.hpp` | `BLEND_KEY`/`MS_MASK_A2C` differential oracle, 4-bit `colorWriteMask` PSO canonicalization, `SEPARATEALPHABLEND` + `BOTH*` |
+| **Indexed Draw Bounds & Stream Freq** | `R-VERIF-44` | `DrawIndexedBoundsSemantics.lean` | `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`, `src/dxmt9/metal/dxmt9_direct_{wire_predicates.hpp,metal_draw.mm}` | `DRAW_BOUNDS` differential oracle, `tryRepeatIndexed` current `baseVertex >= 0`, non-indexed `instances = 1` isolation |
 
 ---
 

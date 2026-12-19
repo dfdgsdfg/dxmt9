@@ -650,11 +650,12 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
   constexpr auto allowed = DirectDirtyMask::Streams | DirectDirtyMask::FfpPs;
   if (failed_ || !renderPassOpen_ || !activeMetal4RenderEncoder_ || !cachedStageInValid_ ||
       !cachedStageInUse_ || !cachedStageInIndexed_ || cachedStageInUp_ ||
-      cachedStageInBaseVertexNeg_ || !hasBoundVolatile_ || !cachedStreamFreqValid_ ||
-      !cachedIbViewValid_ || !s.indexBuffer || cachedIbHandle_ != s.indexBuffer ||
-      !cachedIbBuffer_.handle || !cachedIbGpuAddr_ || !inStreamBufferOverrides_.empty() ||
-      deferredOcclusionScope_ || activePassVisibilityCounting_ || tableTexInvalidated_ ||
-      tableBufInvalidated_ || bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
+      cachedStageInBaseVertexNeg_ || draw.baseVertex < 0 || !hasBoundVolatile_ ||
+      !cachedStreamFreqValid_ || !cachedIbViewValid_ || !s.indexBuffer ||
+      cachedIbHandle_ != s.indexBuffer || !cachedIbBuffer_.handle || !cachedIbGpuAddr_ ||
+      !inStreamBufferOverrides_.empty() || deferredOcclusionScope_ ||
+      activePassVisibilityCounting_ || tableTexInvalidated_ || tableBufInvalidated_ ||
+      bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
       (s.dirtyStreamMask & cachedConsumedStreams_) || (dirty & allowed) != dirty) {
     if (countersEnabled_) {
       if (!cachedStageInValid_ || !cachedStageInUse_)
@@ -895,13 +896,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   // Evaluate stream frequencies, stride, and stage_in MTLVertexDescriptor eligibility
   // prior to PSO lookup so stage_in <-> pulling transitions update Pipeline cleanly.
   if (!cachedStreamFreqValid_ || s.streamFreqDirty) {
-    u32 maxInst = 1u;
     for (unsigned i = 0; i < kMaxStreams; ++i) {
-      const u32 freq = s.streams[i].frequency;
-      cachedStreamFrequencies_[i] = freq;
-      if (freq & 0x40000000u) maxInst = std::max(maxInst, freq & 0x3fffffffu);
+      cachedStreamFrequencies_[i] = s.streams[i].frequency;
     }
-    cachedInstances_ = maxInst;
+    cachedInstances_ =
+        convert::generated::resolveDrawInstanceCount(true, cachedStreamFrequencies_[0]);
     cachedStreamFreqValid_ = true;
     s.streamFreqDirty = false;
   }
@@ -2490,7 +2489,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     hasBoundVolatile_ = true;
     clean(s, DirectDirtyMask::DrawVolatile);
   }
-  const u32 instances = cachedInstances_;
+  const u32 instances =
+      convert::generated::resolveDrawInstanceCount(indexed, cachedStreamFrequencies_[0]);
   const std::int32_t hwBaseVertex = useStageIn ? (shiftedBaseVertexToStreams ? 0 : base) : 0;
   const u32 hwVertexStart =
       useStageIn ? (shiftedStartVertexToStreams ? 0u : static_cast<u32>(draw.startVertex)) : 0u;

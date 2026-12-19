@@ -1,6 +1,7 @@
 #include "dxmt9_shader_runtime_msl.hpp"
 
 #include "dxmt9_ffp_shaders.hpp"
+#include "dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
 #include "dxmt9_vs_const_banks.hpp"
@@ -10,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <charconv>
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -971,9 +973,14 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                 case UnaryKind::Saturate:
                   expr = "saturate(" + s + ")";
                   break;
-                case UnaryKind::Sgn:
-                  expr = "sign(" + s + ")";
+                case UnaryKind::Sgn: {
+                  const char* zeroLit = (dstScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
+                  const char* oneLit = (dstScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
+                  const char* negOneLit = (dstScalar == ScalarType::Float16) ? "-1.0h" : "-1.0f";
+                  expr = "select(select(" + std::string(zeroLit) + ", " + negOneLit + ", (" + s +
+                         ") < " + zeroLit + "), " + oneLit + ", (" + s + ") > " + zeroLit + ")";
                   break;
+                }
                 case UnaryKind::Ddx:
                   expr = "dfdx(" + s + ")";
                   break;
@@ -997,7 +1004,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                     }
                     if (checkInst) {
                       if (const auto* uo = std::get_if<UnaryOp>(&checkInst->payload);
-                          uo && uo->op == UnaryKind::Round) {
+                          uo && (uo->op == UnaryKind::Round || uo->op == UnaryKind::Floor)) {
                         alreadyRounded = true;
                       }
                     }
@@ -1055,15 +1062,34 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                   break;
                 case BinaryKind::Pow: {
                   bool rhsIsHalf = false;
+                  bool rhsIsNonZeroConst = false;
                   if (const auto* rhsInst = mod.getInst(x.rhs)) {
                     if (const auto* cf = std::get_if<ConstFloat>(&rhsInst->payload)) {
                       rhsIsHalf = (cf->value == 0.5f);
+                      rhsIsNonZeroConst = (cf->value != 0.0f && !std::isnan(cf->value));
                     } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
                       rhsIsHalf = (cf4->value[0] == 0.5f && cf4->value[1] == 0.5f &&
                                    cf4->value[2] == 0.5f && cf4->value[3] == 0.5f);
+                      rhsIsNonZeroConst = true;
+                      for (float v : cf4->value) {
+                        if (v == 0.0f || std::isnan(v)) {
+                          rhsIsNonZeroConst = false;
+                          break;
+                        }
+                      }
                     }
                   }
-                  expr = rhsIsHalf ? ("sqrt(abs(" + a + "))") : ("pow(" + a + ", " + b + ")");
+                  if (rhsIsHalf) {
+                    expr = "sqrt(abs(" + a + "))";
+                  } else if (shaders::generated::powExponentNeedsZeroGuard(rhsIsHalf,
+                                                                           rhsIsNonZeroConst)) {
+                    const char* zeroLit = (opScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
+                    const char* oneLit = (opScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
+                    expr = "select(pow(" + a + ", " + b + "), " + oneLit + ", (" + b +
+                           ") == " + zeroLit + ")";
+                  } else {
+                    expr = "pow(" + a + ", " + b + ")";
+                  }
                   break;
                 }
                 case BinaryKind::Slt:

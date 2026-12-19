@@ -18,35 +18,45 @@ inline bool isUnknownFormat(D3DFORMAT fmt) {
 // over-long count reaches MTLTextureDescriptor, which asserts instead of
 // failing gracefully.
 inline uint32_t peFullMipLevelCount(UINT maxDimension) {
-  UINT dimension = maxDimension;
-  uint32_t levels = 1u;
-  while (dimension > 1u) {
-    dimension >>= 1u;
-    ++levels;
-  }
-  return levels;
+  return dxmt9::d3d9::generated::fullMipLevelCount(maxDimension);
 }
 
 [[nodiscard]] inline HRESULT peTextureLevelCountHResult(UINT minDimension, UINT maxDimension,
                                                         UINT levels) {
-  // Every axis must be nonzero: MTLTextureDescriptor asserts on a zero
-  // width/height/depth just as it does on an over-long level count, so a
-  // single zero axis must be rejected here even when another axis is large.
-  if (minDimension == 0u) return D3DERR_INVALIDCALL;
-  if (levels != 0u && levels > peFullMipLevelCount(maxDimension)) return D3DERR_INVALIDCALL;
-  return S_OK;
+  return dxmt9::d3d9::generated::validateTextureLevels(minDimension, maxDimension, levels)
+             ? S_OK
+             : D3DERR_INVALIDCALL;
 }
 
-// Wine d3d9 texture.c::texture_init AUTOGEN contract.  AUTOGEN exposes one
-// public level but accepts either Levels=0 (request automatic hidden chain) or
-// Levels=1.  SYSTEMMEM cannot own a generated GPU pyramid, and D3D9 volume
-// textures never support AUTOGENMIPMAP.
 [[nodiscard]] inline HRESULT peAutogenTextureCreationHResult(DWORD usage, D3DPOOL pool, UINT levels,
                                                              bool volumeTexture) {
-  if ((usage & D3DUSAGE_AUTOGENMIPMAP) == 0u) return S_OK;
-  if (volumeTexture || pool == D3DPOOL_SYSTEMMEM) return D3DERR_INVALIDCALL;
-  if (levels != 0u && levels != 1u) return D3DERR_INVALIDCALL;
-  return S_OK;
+  return dxmt9::d3d9::generated::validateAutogenTexture(
+             static_cast<uint32_t>(usage), static_cast<uint32_t>(pool), levels, volumeTexture)
+             ? S_OK
+             : D3DERR_INVALIDCALL;
+}
+
+[[nodiscard]] inline HRESULT peResourcePoolUsageHResult(dxmt9::d3d9::generated::ResourceKind kind,
+                                                        bool extended, D3DPOOL pool, DWORD usage) {
+  return dxmt9::d3d9::generated::validateResourcePoolAndUsage(
+             kind, extended, static_cast<uint32_t>(pool), static_cast<uint32_t>(usage))
+             ? S_OK
+             : D3DERR_INVALIDCALL;
+}
+
+[[nodiscard]] inline HRESULT resourceCreateStatusToHResult(
+    dxmt9::d3d9::generated::ResourceCreateStatus status) noexcept {
+  switch (status) {
+    case dxmt9::d3d9::generated::ResourceCreateStatus::Ok:
+      return S_OK;
+    case dxmt9::d3d9::generated::ResourceCreateStatus::InvalidCall:
+      return D3DERR_INVALIDCALL;
+    case dxmt9::d3d9::generated::ResourceCreateStatus::NotImpl:
+      return E_NOTIMPL;
+    case dxmt9::d3d9::generated::ResourceCreateStatus::NotAvailable:
+      return D3DERR_NOTAVAILABLE;
+  }
+  return D3DERR_INVALIDCALL;
 }
 
 // ── D3D9 present-parameter / Ex-mode / query validation ──────────────────
@@ -139,16 +149,10 @@ inline bool isValidPresentationIntervalRaw(UINT interval) {
 [[nodiscard]] inline HRESULT validateSharedHandleForTexture(bool extended, HANDLE* sharedHandle,
                                                             D3DPOOL pool, UINT levels,
                                                             bool allowSystemMemUserMemory) {
-  if (!sharedHandle) return S_OK;
-  if (!extended) return E_NOTIMPL;
-  if (pool == D3DPOOL_SYSTEMMEM) {
-    if (!allowSystemMemUserMemory) return D3DERR_INVALIDCALL;
-    if (levels != 1) return D3DERR_INVALIDCALL;
-    return S_OK;
-  }
-  if (pool != D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
-  // Extended + DEFAULT: provider handles create/open-existing semantics.
-  return S_OK;
+  const auto kind = allowSystemMemUserMemory ? dxmt9::d3d9::generated::ResourceKind::Texture2D
+                                             : dxmt9::d3d9::generated::ResourceKind::CubeTexture;
+  return resourceCreateStatusToHResult(dxmt9::d3d9::generated::validateSharedHandle(
+      kind, extended, sharedHandle != nullptr, static_cast<uint32_t>(pool), levels));
 }
 
 // VB/IB shared-handle contract (Wine d3d9 d3d9_device_CreateVertexBuffer /
@@ -156,11 +160,9 @@ inline bool isValidPresentationIntervalRaw(UINT interval) {
 // -> D3DERR_NOTAVAILABLE; extended + DEFAULT -> provider shared path.
 [[nodiscard]] inline HRESULT validateSharedHandleForBuffer(bool extended, HANDLE* sharedHandle,
                                                            D3DPOOL pool) {
-  if (!sharedHandle) return S_OK;
-  if (!extended) return E_NOTIMPL;
-  if (pool != D3DPOOL_DEFAULT) return D3DERR_NOTAVAILABLE;
-  // Extended + DEFAULT: provider handles create/open-existing semantics.
-  return S_OK;
+  return resourceCreateStatusToHResult(dxmt9::d3d9::generated::validateSharedHandle(
+      dxmt9::d3d9::generated::ResourceKind::VertexBuffer, extended, sharedHandle != nullptr,
+      static_cast<uint32_t>(pool), 1u));
 }
 
 // Offscreen plain surface shared-handle contract (Wine d3d9
@@ -171,16 +173,12 @@ inline bool isValidPresentationIntervalRaw(UINT interval) {
 [[nodiscard]] inline HRESULT validateSharedHandleForSurface(bool extended, HANDLE* sharedHandle,
                                                             D3DPOOL pool,
                                                             bool allowSystemMemUserMemory) {
-  if (!sharedHandle) return S_OK;
-  if (!extended) return E_NOTIMPL;
-  if (pool == D3DPOOL_SYSTEMMEM) {
-    if (!allowSystemMemUserMemory) return D3DERR_INVALIDCALL;
-    return S_OK;
+  if (!allowSystemMemUserMemory && sharedHandle && extended && pool == D3DPOOL_SYSTEMMEM) {
+    return D3DERR_INVALIDCALL;
   }
-  if (pool == D3DPOOL_SCRATCH) return D3DERR_INVALIDCALL;
-  if (pool != D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
-  // Extended + DEFAULT: provider handles create/open-existing semantics.
-  return S_OK;
+  return resourceCreateStatusToHResult(dxmt9::d3d9::generated::validateSharedHandle(
+      dxmt9::d3d9::generated::ResourceKind::OffscreenPlainSurface, extended,
+      sharedHandle != nullptr, static_cast<uint32_t>(pool), 1u));
 }
 
 // Render-target / depth-stencil surfaces are DEFAULT-pool only. Wine d3d9
@@ -188,8 +186,7 @@ inline bool isValidPresentationIntervalRaw(UINT interval) {
 // -> E_NOTIMPL; extended -> provider shared path.
 [[nodiscard]] inline HRESULT validateSharedHandleForDefaultSurface(bool extended,
                                                                    HANDLE* sharedHandle) {
-  if (!sharedHandle) return S_OK;
-  if (!extended) return E_NOTIMPL;
-  // Extended: provider handles create/open-existing semantics.
-  return S_OK;
+  return resourceCreateStatusToHResult(dxmt9::d3d9::generated::validateSharedHandle(
+      dxmt9::d3d9::generated::ResourceKind::RenderTargetSurface, extended, sharedHandle != nullptr,
+      0u, 1u));
 }

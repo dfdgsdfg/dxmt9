@@ -620,7 +620,11 @@ struct SsaBuilder {
       return;
     }
     if (reg.kind == D3DRegisterKind::Address) {
-      ValueId rounded = emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Round, val}, hint);
+      const auto roundOp = shaders::generated::resolveAddressRoundMode(mod.major) ==
+                                   shaders::generated::AddressRoundMode::Floor
+                               ? UnaryKind::Floor
+                               : UnaryKind::Round;
+      ValueId rounded = emitValue(ValueType::f32Ty(4u), UnaryOp{roundOp, val}, hint);
       RegKey rk{reg.kind, reg.index};
       auto prevIt = currentRegs.find(rk);
       ValueId merged = rounded;

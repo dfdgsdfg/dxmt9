@@ -33,6 +33,7 @@
 #include "d3d9_pe.hpp"
 #include "d3d9_pe_wsi.hpp"
 #include "wire/d3d9_present_params_tables.generated.hpp"
+#include "wire/d3d9_resource_copy_tables.generated.hpp"
 
 #ifndef S_PRESENT_OCCLUDED
 #define S_PRESENT_OCCLUDED ((HRESULT)0x08760878L)

@@ -166,8 +166,7 @@ enum class IndexedRepeatResult : std::uint8_t { Declined, Encoded, Failed };
 
 [[nodiscard]] constexpr bool indexedTrianglesFit(std::uint32_t primitives, std::uint32_t first,
                                                  std::uint64_t size, bool wide) noexcept {
-  const auto count = std::uint64_t{3} * primitives;
-  return count != 0u && count <= UINT32_MAX && (first + count) * (wide ? 4u : 2u) <= size;
+  return dxmt9::convert::generated::indexedTrianglesFit(primitives, first, size, wide);
 }
 
 enum class DirectClearAspect : std::uint8_t { Color = 1, Depth = 2, Stencil = 4 };

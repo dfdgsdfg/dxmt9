@@ -1697,15 +1697,20 @@ void AirEmitState::emitBody() {
                     break;
                   case BinaryKind::Pow: {
                     bool rhsIsHalf = false;
+                    bool rhsIsNonZeroConst = false;
                     if (const auto* rhsInst = mod.getInst(bin.rhs)) {
                       if (const auto* cf = std::get_if<ConstFloat>(&rhsInst->payload)) {
                         rhsIsHalf = (cf->value == 0.5f);
+                        rhsIsNonZeroConst = (cf->value != 0.0f && !std::isnan(cf->value));
                       } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
                         rhsIsHalf = (eff != 0u);
+                        rhsIsNonZeroConst = (eff != 0u);
                         for (u8 k = 0u; k < 4u; ++k) {
-                          if ((eff & (1u << k)) != 0u && cf4->value[k] != 0.5f) {
-                            rhsIsHalf = false;
-                            break;
+                          if ((eff & (1u << k)) != 0u) {
+                            if (cf4->value[k] != 0.5f) rhsIsHalf = false;
+                            if (cf4->value[k] == 0.0f || std::isnan(cf4->value[k])) {
+                              rhsIsNonZeroConst = false;
+                            }
                           }
                         }
                       }
@@ -1719,8 +1724,17 @@ void AirEmitState::emitBody() {
                       const u32 lg =
                           emitCall(bbIdx, intrinsicFnIndices["air.fast_log2" + suffix], true, {a});
                       const u32 prod = emitBinop(bbIdx, kBinopMul, rhs, lg, true);
-                      irValToLlvmVal[instIdx] = emitCall(
+                      const u32 rawPow = emitCall(
                           bbIdx, intrinsicFnIndices["air.fast_exp2" + suffix], true, {prod});
+                      if (shaders::generated::powExponentNeedsZeroGuard(rhsIsHalf,
+                                                                        rhsIsNonZeroConst)) {
+                        const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
+                        const u32 one = b.constValueId(oneF32ForLanes(effLanes));
+                        const u32 isZero = emitFcmp(bbIdx, kFcmpOeq, rhs, zero);
+                        irValToLlvmVal[instIdx] = emitSelect(bbIdx, isZero, one, rawPow);
+                      } else {
+                        irValToLlvmVal[instIdx] = rawPow;
+                      }
                     }
                     break;
                   }

@@ -55,15 +55,8 @@ inline uint32_t userMemoryBytesPerPixel(D3DFORMAT fmt) {
 }
 
 DWORD seedTextureLevelCount(UINT levels, DWORD usage, UINT w, UINT h, UINT d) noexcept {
-  if (levels != 0u) return levels;
-  if ((usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) return 1u;
-  UINT dim = std::max({w, h, d});
-  DWORD count = 1u;
-  while (dim > 1u) {
-    dim >>= 1u;
-    ++count;
-  }
-  return count;
+  return dxmt9::d3d9::generated::seedTextureLevelCount(levels, static_cast<uint32_t>(usage), w, h,
+                                                       d);
 }
 
 uint32_t maskSurfaceUsage(DWORD usage) noexcept {
@@ -548,13 +541,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   if (FAILED(autogenHr)) return autogenHr;
   const HRESULT levelHr = peTextureLevelCountHResult(std::min(w, h), std::max(w, h), levels);
   if (FAILED(levelHr)) return levelHr;
-  // Wine D3D9Ex contract from dlls/d3d9/tests/d3d9ex.c
-  // test_resource_access: D3DPOOL_MANAGED is rejected outright on
-  // Ex devices (every MANAGED row in the matrix is marked
-  // valid=FALSE, regardless of usage / format). Scaffold:
-  // tests/conformance/d3d9/d3d9_conformance_device.c
-  // test_resource_access_ex_pool_policy.
-  if (extended_ && pool == D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
+  const HRESULT poolHr = peResourcePoolUsageHResult(dxmt9::d3d9::generated::ResourceKind::Texture2D,
+                                                    extended_, pool, usage);
+  if (FAILED(poolHr)) return poolHr;
   const HRESULT sharedHr = validateSharedHandleForTexture(extended_, psh, pool, levels, true);
   if (FAILED(sharedHr)) return sharedHr;
   // T4 (D3D9Ex shared-handle, SYSTEMMEM partial): SYSTEMMEM 1-mip
@@ -622,9 +611,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UI
   const HRESULT levelHr =
       peTextureLevelCountHResult(std::min({w, h, d}), std::max({w, h, d}), levels);
   if (FAILED(levelHr)) return levelHr;
-  // Wine D3D9Ex contract: see CreateTexture above — MANAGED pool
-  // is rejected outright on Ex devices.
-  if (extended_ && pool == D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
+  const HRESULT poolHr = peResourcePoolUsageHResult(
+      dxmt9::d3d9::generated::ResourceKind::VolumeTexture, extended_, pool, usage);
+  if (FAILED(poolHr)) return poolHr;
   const HRESULT sharedHr = validateSharedHandleForTexture(extended_, psh, pool, levels, false);
   if (FAILED(sharedHr)) return sharedHr;
   dxmt9DeviceDebugLog(
@@ -665,9 +654,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT leve
   if (FAILED(autogenHr)) return autogenHr;
   const HRESULT levelHr = peTextureLevelCountHResult(size, size, levels);
   if (FAILED(levelHr)) return levelHr;
-  // Wine D3D9Ex contract: see CreateTexture above — MANAGED pool
-  // is rejected outright on Ex devices.
-  if (extended_ && pool == D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
+  const HRESULT poolHr = peResourcePoolUsageHResult(
+      dxmt9::d3d9::generated::ResourceKind::CubeTexture, extended_, pool, usage);
+  if (FAILED(poolHr)) return poolHr;
   const HRESULT sharedHr = validateSharedHandleForTexture(extended_, psh, pool, levels, false);
   if (FAILED(sharedHr)) return sharedHr;
   dxmt9DeviceDebugLog(
@@ -703,10 +692,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usa
                                                              HANDLE* psh) noexcept {
   if (!ppBuf) return D3DERR_INVALIDCALL;
   *ppBuf = nullptr;
-  // Wine D3D9 (test_vertex_buffer_desc_binding_policy line 2887):
-  // SCRATCH pool is invalid for vertex buffers; Wine returns
-  // D3DERR_INVALIDCALL.
-  if (pool == D3DPOOL_SCRATCH) return D3DERR_INVALIDCALL;
+  // R-VERIF-42: validate pool/usage including SCRATCH rejection, DYNAMIC+MANAGED
+  // rejection, and D3D9Ex D3DPOOL_MANAGED rejection on vertex buffers.
+  const HRESULT poolHr = peResourcePoolUsageHResult(
+      dxmt9::d3d9::generated::ResourceKind::VertexBuffer, extended_, pool, usage);
+  if (FAILED(poolHr)) return poolHr;
   const HRESULT sharedHr = validateSharedHandleForBuffer(extended_, psh, pool);
   if (FAILED(sharedHr)) return sharedHr;
   dxmt9DeviceDebugLog("device_create_vertex_buffer device=%p len=%u usage=0x%x fvf=0x%x pool=%u",
@@ -739,10 +729,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateIndexBuffer(UINT len, DWORD usag
                                                             HANDLE* psh) noexcept {
   if (!ppBuf) return D3DERR_INVALIDCALL;
   *ppBuf = nullptr;
-  // Wine D3D9 (test_index_buffer_desc_binding_policy line 2768):
-  // SCRATCH pool is invalid for index buffers; Wine returns
-  // D3DERR_INVALIDCALL.
-  if (pool == D3DPOOL_SCRATCH) return D3DERR_INVALIDCALL;
+  // R-VERIF-42: validate pool/usage including SCRATCH rejection, DYNAMIC+MANAGED
+  // rejection, and D3D9Ex D3DPOOL_MANAGED rejection on index buffers.
+  const HRESULT poolHr = peResourcePoolUsageHResult(
+      dxmt9::d3d9::generated::ResourceKind::IndexBuffer, extended_, pool, usage);
+  if (FAILED(poolHr)) return poolHr;
   const HRESULT sharedHr = validateSharedHandleForBuffer(extended_, psh, pool);
   if (FAILED(sharedHr)) return sharedHr;
   dxmt9DeviceDebugLog("device_create_index_buffer device=%p len=%u usage=0x%x fmt=%u pool=%u", this,
@@ -1276,10 +1267,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UI
   // height of zero is rejected with D3DERR_INVALIDCALL.
   if (w == 0 || h == 0) return D3DERR_INVALIDCALL;
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
-  // visual_offscreen_surface_creation_policy: only DEFAULT, SYSTEMMEM
-  // and SCRATCH are valid pools for offscreen-plain surfaces. MANAGED
-  // is rejected with INVALIDCALL.
-  if (pool == D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
+  const HRESULT poolHr = peResourcePoolUsageHResult(
+      dxmt9::d3d9::generated::ResourceKind::OffscreenPlainSurface, extended_, pool, 0u);
+  if (FAILED(poolHr)) return poolHr;
   const HRESULT sharedHr = validateSharedHandleForSurface(extended_, psh, pool, true);
   if (FAILED(sharedHr)) return sharedHr;
   // T4 (D3D9Ex shared-handle, SYSTEMMEM partial): SYSTEMMEM

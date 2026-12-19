@@ -29,6 +29,10 @@ open Dxmt9Semantics.FfpSkinningPoint
 open Dxmt9Semantics.RectBlitClear
 open Dxmt9Semantics.PresentParams
 open Dxmt9Semantics.TransformMatrix
+open Dxmt9Semantics.ShaderAluParity
+open Dxmt9Semantics.ResourceCreate
+open Dxmt9Semantics.BlendMrtPso
+open Dxmt9Semantics.DrawIndexedBounds
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -879,6 +883,80 @@ private def handleLine (line : String) : String :=
           let v : Vec4 := fun i => match i.val with | 0 => 1 | 3 => 1 | _ => 0
           s!"{vecMulMat v m 0} {m 3 0}"
         | _, _ => "ERR"
+      else "ERR"
+    | "ALU_ADDR_ROUND" =>
+      -- ALU_ADDR_ROUND <shaderMajor> -> <modeId: 0=Floor, 1=RoundNearest>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some maj => s!"{(resolveAddressRoundMode maj).toNat}"
+        | none => "ERR"
+      else "ERR"
+    | "ALU_POW_GUARD" =>
+      -- ALU_POW_GUARD <rhsIsHalf01> <rhsIsNonZeroConst01> -> <needsGuard01>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some h, some nz => bool01 (powExponentNeedsZeroGuard (h != 0) (nz != 0))
+        | _, _ => "ERR"
+      else "ERR"
+    | "RES_MIP_CNT" =>
+      -- RES_MIP_CNT <levels> <usage> <w> <h> <d> -> <fullMax> <seeded> <valid01>
+      if toks.size == 6 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?, toks[5]!.toNat? with
+        | some lv, some us, some w, some h, some d =>
+          let mn := min w (min h d)
+          let mx := max w (max h d)
+          s!"{fullMipLevelCount mx} {seedTextureLevelCount lv us w h d} {bool01 (validateTextureLevels mn mx lv)}"
+        | _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "RES_AUTOGEN" =>
+      -- RES_AUTOGEN <usage> <pool> <levels> <isVol01> -> <valid01>
+      if toks.size == 5 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat? with
+        | some us, some pl, some lv, some iv => bool01 (validateAutogenTexture us pl lv (iv != 0))
+        | _, _, _, _ => "ERR"
+      else "ERR"
+    | "RES_POOL_USAGE" =>
+      -- RES_POOL_USAGE <kindId> <ext01> <pool> <usage> -> <valid01>
+      if toks.size == 5 then
+        match toks[1]!.toNat? >>= ResourceKind.ofNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat? with
+        | some k, some ex, some pl, some us => bool01 (validateResourcePoolAndUsage k (ex != 0) pl us)
+        | _, _, _, _ => "ERR"
+      else "ERR"
+    | "RES_SHARED" =>
+      -- RES_SHARED <kindId> <ext01> <hasH01> <pool> <levels> -> <statusId>
+      if toks.size == 6 then
+        match toks[1]!.toNat? >>= ResourceKind.ofNat?, toks[2]!.toNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat? with
+        | some k, some ex, some hh, some pl, some lv =>
+          s!"{(validateSharedHandle k (ex != 0) (hh != 0) pl lv).toNat}"
+        | _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "BLEND_KEY" =>
+      -- BLEND_KEY <fmt> <bl> <sep> <rOp> <aOp> <sR> <dR> <sA> <dA> <wm> -> <fmt> <bl> <rOp> <aOp> <sR> <dR> <sA> <dA> <wm>
+      if toks.size == 11 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?, toks[5]!.toNat?,
+              toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?, toks[9]!.toNat?, toks[10]!.toNat? with
+        | some fmt, some bl, some sep, some ro, some ao, some sr, some dr, some sa, some da, some wm =>
+          let k := resolveBlendKey fmt (bl != 0) (sep != 0) ro ao sr dr sa da wm
+          s!"{k.pixelFormat} {bool01 k.blendEnabled} {k.rgbOp} {k.alphaOp} {k.srcRgb} {k.dstRgb} {k.srcAlpha} {k.dstAlpha} {k.colorWriteMask}"
+        | _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "MS_MASK_A2C" =>
+      -- MS_MASK_A2C <sampleCnt> <rawMask> <tessY> <ptSize> -> <msActive01> <a2c01>
+      if toks.size == 5 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat? with
+        | some sc, some rm, some ty, some ps =>
+          s!"{bool01 (multisampleMaskActive sc rm)} {bool01 (alphaToCoverageEnabled ty ps)}"
+        | _, _, _, _ => "ERR"
+      else "ERR"
+    | "DRAW_BOUNDS" =>
+      -- DRAW_BOUNDS <prims> <first> <ibBytes> <wide01> <indexed01> <bvInt> <s0Freq> -> <fit01> <instCnt> <stageIn01>
+      if toks.size == 8 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toInt?, toks[7]!.toNat? with
+        | some pr, some fi, some ib, some wd, some ix, some bv, some fr =>
+          s!"{bool01 (indexedTrianglesFit pr fi ib (wd != 0))} {resolveDrawInstanceCount (ix != 0) fr} {bool01 (stageInAllowedForDraw (ix != 0) bv fr)}"
+        | _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

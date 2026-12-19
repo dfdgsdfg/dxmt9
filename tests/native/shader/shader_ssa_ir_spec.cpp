@@ -1249,6 +1249,77 @@ void testOptSemanticsSoundnessGuards() {
   }
 }
 
+void testRVerif41AluAndAddressRoundParity() {
+  // 1) vs_1_1 `mov a0.x, c7.x` MUST lower with UnaryKind::Floor (Wine visual.c:test_mova),
+  //    whereas vs_2_0 `mova a0.x, c7.x` MUST lower with UnaryKind::Round.
+  auto makeAddrShader = [](u32 major, u32 op) {
+    std::vector<u32> words = {
+        makeVersionToken(true, major, major == 1u ? 1u : 0u),
+        makeInst(op, 2u),
+        makeDst(kD3DSPR_ADDR, 0u, 0x1u),
+        makeSrc(kD3DSPR_CONST, 7u, 0x00u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_RASTOUT, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    return words;
+  };
+  {
+    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9410u, makeAddrShader(1u, kD3DSIO_MOV)), true, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(decoded);
+    check(verifyIr(ir).has_value(), "vs_1_1 mov a0 IR must verify");
+    bool sawFloor = false;
+    bool sawRound = false;
+    for (const auto& inst : ir.instructions) {
+      if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
+        if (u->op == UnaryKind::Floor) sawFloor = true;
+        if (u->op == UnaryKind::Round) sawRound = true;
+      }
+    }
+    check(sawFloor && !sawRound, "vs_1_1 mov a0 must emit UnaryKind::Floor, not Round");
+  }
+  {
+    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9411u, makeAddrShader(2u, kD3DSIO_MOVA)), true, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(decoded);
+    check(verifyIr(ir).has_value(), "vs_2_0 mova a0 IR must verify");
+    bool sawFloor = false;
+    bool sawRound = false;
+    for (const auto& inst : ir.instructions) {
+      if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
+        if (u->op == UnaryKind::Floor) sawFloor = true;
+        if (u->op == UnaryKind::Round) sawRound = true;
+      }
+    }
+    check(sawRound && !sawFloor, "vs_2_0 mova a0 must emit UnaryKind::Round, not Floor");
+  }
+
+  // 2) SSA MSL emitter must emit D3D9 FLT_MAX-clamped RCP, NaN-safe SGN, and POW(x, 0)=1 guard.
+  {
+    const std::vector<u32> words = {
+        makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_RCP, 2u),  makeDst(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),      makeInst(kD3DSIO_SGN, 2u),  makeDst(kD3DSPR_TEMP, 1u),
+        makeSrc(kD3DSPR_CONST, 1u),      makeInst(kD3DSIO_POW, 3u),  makeDst(kD3DSPR_TEMP, 2u),
+        makeSrc(kD3DSPR_TEMP, 0u),       makeSrc(kD3DSPR_CONST, 2u), makeInst(kD3DSIO_ADD, 3u),
+        makeDst(kD3DSPR_COLOROUT, 0u),   makeSrc(kD3DSPR_TEMP, 1u),  makeSrc(kD3DSPR_TEMP, 2u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9412u, words), false, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(decoded);
+    check(verifyIr(ir).has_value(), "R-VERIF-41 ALU parity shader IR must verify");
+    const std::string msl = emitSsaIrToMsl(ir);
+    check(msl.find("3.402823466e+38f") != std::string::npos,
+          "SSA MSL RCP must clamp to +-FLT_MAX and guard zero");
+    check(msl.find("sign(") == std::string::npos,
+          "SSA MSL SGN must use NaN-safe ordered select, not raw sign()");
+    check(msl.find("select(pow(") != std::string::npos,
+          "SSA MSL POW must guard exp == 0.0f -> 1.0f");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1260,6 +1331,7 @@ int main() {
     testFmaFusionMulAdd();
     testShadowCompareCoordZPreservedThroughOptimizeIr();
     testOptSemanticsSoundnessGuards();
+    testRVerif41AluAndAddressRoundParity();
     std::cout << "dxmt9-shader-ssa-ir-spec: PASS\n";
     return 0;
   } catch (const std::exception& e) {

@@ -106,4 +106,118 @@ struct UpdateTextureMipPlan {
   return std::nullopt;
 }
 
+// ============================================================================
+// R-VERIF-42: D3D9 / D3D9Ex Resource Creation Pool, Usage, Mip & SharedHandle
+// ============================================================================
+
+enum class ResourceKind : std::uint8_t {
+  Texture2D = 0u,
+  VolumeTexture = 1u,
+  CubeTexture = 2u,
+  VertexBuffer = 3u,
+  IndexBuffer = 4u,
+  OffscreenPlainSurface = 5u,
+  RenderTargetSurface = 6u,
+  DepthStencilSurface = 7u,
+};
+
+enum class ResourceCreateStatus : std::uint8_t {
+  Ok = 0u,
+  InvalidCall = 1u,
+  NotImpl = 2u,
+  NotAvailable = 3u,
+};
+
+[[nodiscard]] inline constexpr std::uint32_t fullMipLevelCount(
+    std::uint32_t maxDim) noexcept {
+  std::uint32_t dim = maxDim;
+  std::uint32_t levels = 1u;
+  while (dim > 1u) {
+    dim >>= 1u;
+    ++levels;
+  }
+  return levels;
+}
+
+[[nodiscard]] inline constexpr std::uint32_t seedTextureLevelCount(
+    std::uint32_t levels, std::uint32_t usage, std::uint32_t w, std::uint32_t h,
+    std::uint32_t d) noexcept {
+  if (levels != 0u) return levels;
+  if ((usage & 0x00000400u /* D3DUSAGE_AUTOGENMIPMAP */) != 0u) return 1u;
+  const std::uint32_t maxDim = std::max(w, std::max(h, d));
+  return fullMipLevelCount(maxDim);
+}
+
+[[nodiscard]] inline constexpr bool validateTextureLevels(
+    std::uint32_t minDim, std::uint32_t maxDim, std::uint32_t levels) noexcept {
+  if (minDim == 0u) return false;
+  if (levels != 0u && levels > fullMipLevelCount(maxDim)) return false;
+  return true;
+}
+
+[[nodiscard]] inline constexpr bool validateAutogenTexture(
+    std::uint32_t usage, std::uint32_t pool, std::uint32_t levels,
+    bool isVolume) noexcept {
+  if ((usage & 0x00000400u /* D3DUSAGE_AUTOGENMIPMAP */) == 0u) return true;
+  if (isVolume || pool == 2u /* SYSTEMMEM */ || pool == 3u /* SCRATCH */) return false;
+  return levels == 0u || levels == 1u;
+}
+
+[[nodiscard]] inline constexpr bool validateResourcePoolAndUsage(
+    ResourceKind kind, bool extended, std::uint32_t pool,
+    std::uint32_t usage) noexcept {
+  if (pool > 3u) return false;
+  if (extended && pool == 1u /* MANAGED */) return false;
+  const bool isRt = (usage & 0x00000001u) != 0u;
+  const bool isDs = (usage & 0x00000002u) != 0u;
+  const bool isDyn = (usage & 0x00000200u) != 0u;
+  switch (kind) {
+    case ResourceKind::VertexBuffer:
+    case ResourceKind::IndexBuffer:
+      if (pool == 3u /* SCRATCH */) return false;
+      if (isDyn && pool == 1u /* MANAGED */) return false;
+      return true;
+    case ResourceKind::OffscreenPlainSurface:
+      return pool != 1u /* MANAGED */;
+    case ResourceKind::RenderTargetSurface:
+    case ResourceKind::DepthStencilSurface:
+      return pool == 0u /* DEFAULT */;
+    case ResourceKind::Texture2D:
+    case ResourceKind::VolumeTexture:
+    case ResourceKind::CubeTexture:
+      if ((isRt || isDs) && pool != 0u) return false;
+      if ((isRt || isDs) && isDyn) return false;
+      if (isDyn && (pool == 1u || pool == 3u)) return false;
+      return true;
+  }
+  return false;
+}
+
+[[nodiscard]] inline constexpr ResourceCreateStatus validateSharedHandle(
+    ResourceKind kind, bool extended, bool hasHandle, std::uint32_t pool,
+    std::uint32_t levels) noexcept {
+  if (!hasHandle) return ResourceCreateStatus::Ok;
+  if (!extended) return ResourceCreateStatus::NotImpl;
+  switch (kind) {
+    case ResourceKind::VertexBuffer:
+    case ResourceKind::IndexBuffer:
+      return pool == 0u ? ResourceCreateStatus::Ok : ResourceCreateStatus::NotAvailable;
+    case ResourceKind::Texture2D:
+      if (pool == 2u) {
+        return levels == 1u ? ResourceCreateStatus::Ok : ResourceCreateStatus::InvalidCall;
+      }
+      return pool == 0u ? ResourceCreateStatus::Ok : ResourceCreateStatus::InvalidCall;
+    case ResourceKind::VolumeTexture:
+    case ResourceKind::CubeTexture:
+      return pool == 0u ? ResourceCreateStatus::Ok : ResourceCreateStatus::InvalidCall;
+    case ResourceKind::OffscreenPlainSurface:
+      return (pool == 2u || pool == 0u) ? ResourceCreateStatus::Ok
+                                        : ResourceCreateStatus::InvalidCall;
+    case ResourceKind::RenderTargetSurface:
+    case ResourceKind::DepthStencilSurface:
+      return ResourceCreateStatus::Ok;
+  }
+  return ResourceCreateStatus::InvalidCall;
+}
+
 }  // namespace dxmt9::d3d9::generated

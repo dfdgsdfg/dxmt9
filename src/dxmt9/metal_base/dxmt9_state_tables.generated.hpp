@@ -575,4 +575,103 @@ enum class StretchRectPath : std::uint8_t {
   return StretchRectPath::RenderPassFallback;
 }
 
+// ============================================================================
+// R-VERIF-43: MRT Blend, MULTISAMPLEMASK & AlphaToCoverage Canonicalization
+// ============================================================================
+
+struct CanonicalBlendKey {
+  std::uint32_t pixelFormat = 0u;
+  bool blendingEnabled = false;
+  std::uint32_t rgbBlendOperation = 1u;
+  std::uint32_t alphaBlendOperation = 1u;
+  std::uint32_t sourceRGBBlendFactor = 2u;
+  std::uint32_t destinationRGBBlendFactor = 1u;
+  std::uint32_t sourceAlphaBlendFactor = 2u;
+  std::uint32_t destinationAlphaBlendFactor = 1u;
+  std::uint32_t colorWriteMask = 0xfu;
+};
+
+[[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKey(
+    CanonicalBlendKey key) noexcept {
+  if (key.pixelFormat == 0u) return CanonicalBlendKey{};
+  key.colorWriteMask &= 0xfu;
+  if (!key.blendingEnabled) {
+    key.rgbBlendOperation = 1u;
+    key.alphaBlendOperation = 1u;
+    key.sourceRGBBlendFactor = 2u;
+    key.destinationRGBBlendFactor = 1u;
+    key.sourceAlphaBlendFactor = 2u;
+    key.destinationAlphaBlendFactor = 1u;
+  }
+  return key;
+}
+
+[[nodiscard]] inline constexpr LegacyBothBlendPair resolveLegacyBothPair(
+    std::uint32_t rawSrc, std::uint32_t rawDst) noexcept {
+  if (rawSrc < kLegacyBothBlendPairTable.size() &&
+      kLegacyBothBlendPairTable[rawSrc].overridesDst) {
+    return LegacyBothBlendPair{kLegacyBothBlendPairTable[rawSrc].src,
+                               kLegacyBothBlendPairTable[rawSrc].dst};
+  }
+  return LegacyBothBlendPair{rawSrc, rawDst};
+}
+
+[[nodiscard]] inline constexpr CanonicalBlendKey resolveBlendKey(
+    std::uint32_t pixelFormat, bool blendEnabled, bool separateAlpha,
+    std::uint32_t rawRgbOp, std::uint32_t rawAlphaOp, std::uint32_t rawSrcRgb,
+    std::uint32_t rawDstRgb, std::uint32_t rawSrcAlpha, std::uint32_t rawDstAlpha,
+    std::uint32_t rawWriteMask) noexcept {
+  if (pixelFormat == 0u) return CanonicalBlendKey{};
+  if (!blendEnabled) {
+    return CanonicalBlendKey{pixelFormat, false, 1u, 1u, 2u, 1u, 2u, 1u, rawWriteMask & 0xfu};
+  }
+  const auto rgbPair = resolveLegacyBothPair(rawSrcRgb, rawDstRgb);
+  const std::uint32_t alphaOp = separateAlpha ? rawAlphaOp : rawRgbOp;
+  const auto alphaPair =
+      separateAlpha ? resolveLegacyBothPair(rawSrcAlpha, rawDstAlpha) : rgbPair;
+  return CanonicalBlendKey{pixelFormat,     true,          rawRgbOp,      alphaOp,
+                           rgbPair.src,     rgbPair.dst,   alphaPair.src, alphaPair.dst,
+                           rawWriteMask & 0xfu};
+}
+
+[[nodiscard]] inline constexpr bool multisampleMaskActive(
+    std::uint32_t sampleCount, std::uint32_t rawMask) noexcept {
+  if (sampleCount <= 1u) return false;
+  const std::uint32_t allBits =
+      sampleCount >= 32u ? 0xffffffffu : ((1u << sampleCount) - 1u);
+  return (rawMask & allBits) != allBits;
+}
+
+[[nodiscard]] inline constexpr bool alphaToCoverageEnabled(
+    std::uint32_t adaptiveTessY, std::uint32_t pointSize) noexcept {
+  return adaptiveTessY == 0x434F5441u || adaptiveTessY == 0x314D3241u ||
+         pointSize == 0x314D3241u;
+}
+
+// ============================================================================
+// R-VERIF-44: Indexed Draw Bounds, BaseVertex, StageIn & Stream Frequency
+// ============================================================================
+
+[[nodiscard]] inline constexpr bool indexedTrianglesFit(
+    std::uint32_t primitives, std::uint32_t first, std::uint64_t ibBytes,
+    bool wide) noexcept {
+  const std::uint64_t count = std::uint64_t{3u} * primitives;
+  return count != 0u && count <= 0xffffffffull &&
+         (std::uint64_t{first} + count) * (wide ? 4u : 2u) <= ibBytes;
+}
+
+[[nodiscard]] inline constexpr std::uint32_t resolveDrawInstanceCount(
+    bool indexed, std::uint32_t stream0Freq) noexcept {
+  if (indexed && (stream0Freq & 0x40000000u) != 0u) {
+    const std::uint32_t n = stream0Freq & 0x3fffffffu;
+    return n > 1u ? n : 1u;
+  }
+  return 1u;
+}
+
+[[nodiscard]] inline constexpr bool stageInAllowedForDraw(
+    bool indexed, std::int32_t baseVertex, std::uint32_t stream0Freq) noexcept {
+  return !(indexed && baseVertex < 0) && (stream0Freq & 0x80000000u) == 0u;
+}
+
 }  // namespace dxmt9::convert::generated

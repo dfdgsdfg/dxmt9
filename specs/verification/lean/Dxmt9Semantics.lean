@@ -20,3 +20,7 @@ import Dxmt9Semantics.FfpSkinningPointSemantics
 import Dxmt9Semantics.RectBlitClearSemantics
 import Dxmt9Semantics.PresentParamsSemantics
 import Dxmt9Semantics.TransformMatrixSemantics
+import Dxmt9Semantics.ShaderAluParitySemantics
+import Dxmt9Semantics.ResourceCreateSemantics
+import Dxmt9Semantics.BlendMrtPsoSemantics
+import Dxmt9Semantics.DrawIndexedBoundsSemantics
