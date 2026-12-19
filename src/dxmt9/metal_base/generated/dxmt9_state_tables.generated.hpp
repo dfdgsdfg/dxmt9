@@ -788,4 +788,24 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
   return !dirty && entryEpoch == curEpoch && entryHash == curHash;
 }
 
+// ============================================================================
+// F-BACK-5.2: Mid-Chunk Multi-CB Split Policy & Repeat-Indexed Gating
+// ============================================================================
+
+// Policy ordinals match MidChunkCommitPolicy: 0=Off, 1=PerRenderPass, 2=PerNRecords.
+[[nodiscard]] inline constexpr bool shouldSplitMidChunkSubCb(
+    std::uint8_t policyOrd, bool moreRecords, bool passBoundary,
+    std::uint32_t committedSubCbs, std::uint32_t recordsInWindow,
+    std::uint32_t cap) noexcept {
+  if (!moreRecords || policyOrd == 0u) return false;
+  if (policyOrd == 1u) return passBoundary && committedSubCbs < cap;
+  if (policyOrd == 2u) return cap > 0u && recordsInWindow >= cap;
+  return false;
+}
+
+[[nodiscard]] inline constexpr bool repeatIndexedAllowedForMidChunkPolicy(
+    std::uint8_t policyOrd) noexcept {
+  return policyOrd == 0u;
+}
+
 }  // namespace dxmt9::convert::generated

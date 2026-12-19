@@ -1040,9 +1040,11 @@ Traceability: `R-CORE-2.9`, `R-CORE-4.1`–`4.9.1`,
   released. *Exclusions:* Actual macOS/Metal physical heap fragmentation and
   OS virtual-memory pressure remain outside formal scope.
 
-### 12.8 Formal-First Target: SWVP↔GPU Refinement & `HRESULT` Fail-Closed Atomicity (`F-CORE-4`, planned — F11a / F12b)
+### 12.8 SWVP↔GPU Refinement (`F-CORE-4.1`, implemented — F11a) & `HRESULT` Fail-Closed Atomicity (`F-CORE-4.2`, planned — F12b)
 
-Traceability: `R-CORE-6.*`, `R-CORE-9.1`–`9.5`, `src/d3d9/pe/d3d9_pe_process_vertices.cpp`,
+Traceability: `R-CORE-6.*`, `R-CORE-9.1`–`9.5`,
+`formal/lean/Dxmt9Semantics/CrossPathRefinementSemantics.lean` (`F-CORE-4.1`),
+`src/d3d9/pe/d3d9_pe_process_vertices.cpp`,
 `src/d3d9/pe/d3d9_pe_device*.cpp`, `src/d3d9/provider/device_c*.cpp`.
 
 - **F-CORE-4.1 (SWVP `ProcessVertices` ↔ GPU FFP/VS Algebraic Refinement)**:

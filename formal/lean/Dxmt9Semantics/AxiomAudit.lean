@@ -380,3 +380,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.FlatOpcodeCodec.decode_rejects_malformed_frames_pre_effect
 #print axioms Dxmt9Semantics.FlatOpcodeCodec.buggy_unaligned_4byte_encode_breaks_u64_alignment_refuted
 #print axioms Dxmt9Semantics.FlatOpcodeCodec.producer_identity_importable_exact
+
+-- F-CORE-4.1, F-REC-1.2, F-BACK-5.2: SWVP<->GPU, UP Reset Isolation & Mid-Chunk Multi-CB Split
+#print axioms Dxmt9Semantics.CrossPathRefinement.swvp_gpu_position_transform_refinement
+#print axioms Dxmt9Semantics.CrossPathRefinement.swvp_gpu_ffp_base_lighting_parity
+#print axioms Dxmt9Semantics.CrossPathRefinement.public_up_resets_live_bindings_without_stateblock_pollution
+#print axioms Dxmt9Semantics.CrossPathRefinement.internal_up_lowering_and_failed_draw_preserve_state
+#print axioms Dxmt9Semantics.CrossPathRefinement.buggy_up_polluting_sb_or_clearing_internal_refuted
+#print axioms Dxmt9Semantics.CrossPathRefinement.mid_chunk_split_preserves_serial_draw_order
+#print axioms Dxmt9Semantics.CrossPathRefinement.mid_chunk_split_policy_bounds
+#print axioms Dxmt9Semantics.CrossPathRefinement.buggy_early_sub_cb_completion_refuted

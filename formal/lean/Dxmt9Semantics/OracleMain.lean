@@ -43,6 +43,7 @@ open Dxmt9Semantics.ConfigPrecedence
 open Dxmt9Semantics.PsoCacheNonInterference
 open Dxmt9Semantics.ComOwnershipVram
 open Dxmt9Semantics.FlatOpcodeCodec
+open Dxmt9Semantics.CrossPathRefinement
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1144,6 +1145,21 @@ private def handleLine (line : String) : String :=
           let pi := producerIdentityImportable fe le fs ls
           s!"{fb} {bool01 hOk} {bool01 wr} {bool01 pi}"
         | _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "CROSS_REFINE" =>
+      -- CROSS_REFINE <upKind> <adm01> <pol> <more01> <pb01> <subCbs> <recs> <cap>
+      --   -> <clrS0> <clrIb> <split01> <repIdx01>
+      if toks.size == 9 then
+        match toks[1]!.toNat? >>= UpDrawKind.ofNat?, toks[2]!.toNat?,
+              toks[3]!.toNat? >>= MidChunkPolicy.ofNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat? with
+        | some uk, some adm, some pol, some mr, some pb, some sub, some rec, some cap =>
+          let cs0 := upPostDrawClearsStream0 uk (adm != 0)
+          let cib := upPostDrawClearsIndexBuffer uk (adm != 0)
+          let spl := shouldSplitSubCb pol (mr != 0) (pb != 0) sub rec cap
+          let rep := repeatIndexedAllowedForPolicy pol
+          s!"{bool01 cs0} {bool01 cib} {bool01 spl} {bool01 rep}"
+        | _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

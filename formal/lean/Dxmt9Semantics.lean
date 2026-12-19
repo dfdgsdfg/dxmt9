@@ -34,3 +34,4 @@ import Dxmt9Semantics.ConfigPrecedenceSemantics
 import Dxmt9Semantics.PsoCacheNonInterferenceSemantics
 import Dxmt9Semantics.ComOwnershipVramSemantics
 import Dxmt9Semantics.FlatOpcodeCodecSemantics
+import Dxmt9Semantics.CrossPathRefinementSemantics

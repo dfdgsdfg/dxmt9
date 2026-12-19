@@ -147,6 +147,7 @@ required_files = [
   "Dxmt9Semantics/PsoCacheNonInterferenceSemantics.lean",
   "Dxmt9Semantics/ComOwnershipVramSemantics.lean",
   "Dxmt9Semantics/FlatOpcodeCodecSemantics.lean",
+  "Dxmt9Semantics/CrossPathRefinementSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
   "Dxmt9Semantics/OracleMain.lean",
   "Dxmt9Semantics/CodegenMain.lean",
@@ -188,12 +189,13 @@ proof_modules = [
   "Dxmt9Semantics/PsoCacheNonInterferenceSemantics.lean",
   "Dxmt9Semantics/ComOwnershipVramSemantics.lean",
   "Dxmt9Semantics/FlatOpcodeCodecSemantics.lean",
+  "Dxmt9Semantics/CrossPathRefinementSemantics.lean",
 ]
 check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Semantics/AxiomAudit.lean"
-min_theorems = 307
+min_theorems = 315
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-semantics-lean-oracle"
@@ -276,6 +278,8 @@ COM_VRAM 2147483649 1 0 1 4096 0
 COM_VRAM 1 1 0 0 64 67108864
 FLAT_CODEC 1 8 32 100 112 1 5 2 6
 FLAT_CODEC 24 6 16 100 200 1 0 2 6
+CROSS_REFINE 1 1 1 1 1 1 4 3
+CROSS_REFINE 2 1 0 1 1 0 10 4
 """
 expected = """
 1 1280 -1 720
@@ -355,7 +359,9 @@ expected = """
 2147483648 0 0 1 0 1 0 4293918720
 0 0 0 1 1 1 1 0
 24 1 1 1
-24 0 0 0"""
+24 0 0 0
+1 1 1 0
+0 0 0 1"""
 
 # --- Lean 4 -> C++23 constexpr reflection headers (R-VERIF-22, R-VERIF-41.3) ---
 
@@ -385,7 +391,7 @@ key = "fvf_topology"
 target = "src/d3d9/wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 domain = "direct_wire"
 lean_module = "Dxmt9Semantics.FvfTopologySemantics"
-requirements = ["R-VERIF-30", "F-BACK-5.1"]
+requirements = ["R-VERIF-30", "F-BACK-5.1", "F-REC-1.2"]
 
 [[generated_header]]
 key = "format_layout"
@@ -524,6 +530,7 @@ lean_modules = [
   "Dxmt9Semantics.FvfTopologySemantics",
   "Dxmt9Semantics.DrawIndexedBoundsSemantics",
   "Dxmt9Semantics.FlatOpcodeCodecSemantics",
+  "Dxmt9Semantics.CrossPathRefinementSemantics",
 ]
 tla_domain = "direct_wire"
 generated_headers = [

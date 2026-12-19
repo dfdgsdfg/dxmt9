@@ -2142,6 +2142,30 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
+  // F-REC-1.2 & F-BACK-5.2: CROSS_REFINE (36 tuples: 3 UpKinds * 2 admitted * 3 policies * 2
+  // passBoundary)
+  struct CrossRefineCase {
+    unsigned uk, adm, pol, mr, pb, sub, rec, cap;
+  };
+  std::vector<CrossRefineCase> crCases;
+  for (unsigned uk = 0u; uk < 3u; ++uk) {
+    for (unsigned adm = 0u; adm < 2u; ++adm) {
+      for (unsigned pol = 0u; pol < 3u; ++pol) {
+        for (unsigned pb = 0u; pb < 2u; ++pb) {
+          const unsigned mr = (uk + pb) & 1u;
+          const unsigned sub = uk;
+          const unsigned rec = 2u + adm + pb;
+          const unsigned cap = (adm == 0u) ? 0u : 2u;
+          crCases.push_back({uk, adm, pol, mr, pb, sub, rec, cap});
+          cmds.push_back("CROSS_REFINE " + std::to_string(uk) + " " + std::to_string(adm) + " " +
+                         std::to_string(pol) + " " + std::to_string(mr) + " " + std::to_string(pb) +
+                         " " + std::to_string(sub) + " " + std::to_string(rec) + " " +
+                         std::to_string(cap));
+        }
+      }
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2486,6 +2510,30 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(dxmt9::d3d9::generated::ringTailNeedsWrap(c.cb, fb, c.cap) ? 1u : 0u, eWrap);
     D9CCommandChunkProducerIdentity pid{c.fe, c.le, c.fs, c.ls};
     CHECK_EQ(dxmt9::d3d9::commandChunkProducerIdentityImportable(pid) ? 1u : 0u, ePi);
+  }
+  for (const auto& c : crCases) {
+    unsigned eS0 = 99u, eIb = 99u, eSpl = 99u, eRep = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eS0, &eIb, &eSpl, &eRep), 4);
+    CHECK_EQ(dxmt9::d3d9::generated::upPostDrawClearsStream0(static_cast<std::uint8_t>(c.uk),
+                                                             c.adm != 0u)
+                 ? 1u
+                 : 0u,
+             eS0);
+    CHECK_EQ(dxmt9::d3d9::generated::upPostDrawClearsIndexBuffer(static_cast<std::uint8_t>(c.uk),
+                                                                 c.adm != 0u)
+                 ? 1u
+                 : 0u,
+             eIb);
+    CHECK_EQ(convert::generated::shouldSplitMidChunkSubCb(
+                 static_cast<std::uint8_t>(c.pol), c.mr != 0u, c.pb != 0u, c.sub, c.rec, c.cap)
+                 ? 1u
+                 : 0u,
+             eSpl);
+    CHECK_EQ(
+        convert::generated::repeatIndexedAllowedForMidChunkPolicy(static_cast<std::uint8_t>(c.pol))
+            ? 1u
+            : 0u,
+        eRep);
   }
 
   CHECK_EQ(idx, responses.size());

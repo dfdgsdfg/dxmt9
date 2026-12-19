@@ -1366,11 +1366,13 @@ Traceability: `src/d3d9/provider/device_c_chunk_validate.hpp`,
      out-of-range handle index MUST fail pre-effect before mutating device or
      registry state (`reject_before_side_effect`).
 
-### `DrawSnapshotCache` Non-Interference (`F-REC-1.1`, implemented — F8b) & UP Post-Draw Isolation (`F-REC-1.2`, planned — F11b)
+### `DrawSnapshotCache` Non-Interference & UP Post-Draw Isolation (`F-REC-1.1`–`1.2`, implemented — F8b / F11b)
 
 Traceability: `R-CORE-11.19`, `R-CORE-REC-7.72`,
 `formal/lean/Dxmt9Semantics/PsoCacheNonInterferenceSemantics.lean` (`F-REC-1.1`),
+`formal/lean/Dxmt9Semantics/CrossPathRefinementSemantics.lean` (`F-REC-1.2`),
 `src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp`,
+`src/d3d9/wire/generated/d3d9_fvf_topology_tables.generated.hpp`,
 `src/d3d9/pe/d3d9_pe_recorder*.hpp`, `src/d3d9/pe/d3d9_pe_device.cpp`.
 
 - **F-REC-1.1 (`DrawSnapshotCache` Constant Identity Non-Interference)**:

@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 103
+safety = 104
 progress = 5
-counterexample = 307
-total = 415
+counterexample = 309
+total = 418
 
 [generated]
 dir = "generated"
@@ -430,6 +430,10 @@ domain = "present"
 name = "ComContainerLifetime"
 domain = "pe"
 
+[[model]]
+name = "MidChunkMultiCbSplit"
+domain = "direct_wire"
+
 [[progress]]
 model = "TracingGpuRetirement"
 domain = "tracing"
@@ -514,6 +518,18 @@ model = "ComContainerLifetime"
 domain = "pe"
 suffix = ".orphaned-child-destroy.counterexample"
 expected = "Invariant NoDanglingParentPointer is violated"
+
+[[counterexample]]
+model = "MidChunkMultiCbSplit"
+domain = "direct_wire"
+suffix = ".early-completion.counterexample"
+expected = "Invariant NoEarlyChunkCompletion is violated"
+
+[[counterexample]]
+model = "MidChunkMultiCbSplit"
+domain = "direct_wire"
+suffix = ".leaked-prefix-lease.counterexample"
+expected = "Invariant NoLeakedPrefixLeasesAfterFailStop is violated"
 
 [[counterexample]]
 model = "DirectBindingShadowRefinement"

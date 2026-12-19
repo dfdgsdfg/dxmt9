@@ -148,4 +148,16 @@ inline constexpr std::uint32_t kFlatCodecOpWrap = 0xFFFFu;
   return absent || valid;
 }
 
+// F-REC-1.2: Public vs. internal UP post-draw stream0/IB reset predicates (R-CORE-REC-7.72).
+// Kind ordinals: 0=PublicNonIndexed, 1=PublicIndexed, 2=InternalRegularLowering.
+[[nodiscard]] inline constexpr bool upPostDrawClearsStream0(
+    std::uint8_t upKindOrd, bool admitted) noexcept {
+  return admitted && (upKindOrd == 0u || upKindOrd == 1u);
+}
+
+[[nodiscard]] inline constexpr bool upPostDrawClearsIndexBuffer(
+    std::uint8_t upKindOrd, bool admitted) noexcept {
+  return admitted && upKindOrd == 1u;
+}
+
 }  // namespace dxmt9::d3d9::generated
