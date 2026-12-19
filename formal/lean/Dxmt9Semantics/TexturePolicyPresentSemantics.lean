@@ -1,0 +1,310 @@
+/-!
+# Texture Promotion Lattice, Present Pacing ADT & `MTLHeap` Pool Lifecycle (`F-BACK-3.1`, `3.3`, `3.4`)
+
+Formal-First models and proofs for:
+- `F-BACK-3.1`: Texture `MTLTextureUsage` (`ShaderRead`, `RenderTarget`, `PixelFormatView`)
+  monotone join-semilattice (`promoteUsage(cur, req) = cur ⊔ req`), idempotence,
+  capability preservation, and active RT-vs-SR feedback-loop classification.
+- `F-BACK-3.3`: Total Present acquire/pacing policy ADT over
+  `(PresentInterval, OverrideInterval, DisableVsync, LayerDisplaySync, Headless)`
+  plus bounded `presentOrdinalBoundaryTarget` frame-latency accounting.
+- `F-BACK-3.4`: `MTLHeap` three-tier pool partition (`PrivateTexture`, `SharedTextureUm`,
+  `SharedBuffer`) with usage/footprint gating (`≤ 64 KiB`, `Managed` buffer `≤ 16 KiB`,
+  excluding RT/DS/Dynamic) and deferred reclamation waterline predicate
+  (`liveMembers == 0 ∧ lastUsedSeq ≤ completedSeq`).
+-/
+
+namespace Dxmt9Semantics.TexturePolicyPresent
+
+-- ============================================================================
+-- F-BACK-3.1: Texture Usage Join-Semilattice & Feedback-Loop Classification
+-- ============================================================================
+
+/-- Finite product representing the 3 orthogonal Metal texture capability bits
+    tracked during usage promotion (`ShaderRead=1`, `RenderTarget=4`, `PixelFormatView=16`). -/
+structure TextureUsageBits where
+  shaderRead : Bool
+  renderTarget : Bool
+  pixelFormatView : Bool
+  deriving DecidableEq, Repr
+
+def TextureUsageBits.toMask (u : TextureUsageBits) : Nat :=
+  (if u.shaderRead then 1 else 0) |||
+  (if u.renderTarget then 4 else 0) |||
+  (if u.pixelFormatView then 16 else 0)
+
+def TextureUsageBits.ofMask (m : Nat) : TextureUsageBits :=
+  { shaderRead := (m &&& 1) != 0
+  , renderTarget := (m &&& 4) != 0
+  , pixelFormatView := (m &&& 16) != 0
+  }
+
+/-- Join operation (`cur ⊔ req`) on `TextureUsageBits`. -/
+def promoteUsage (cur req : TextureUsageBits) : TextureUsageBits :=
+  { shaderRead := cur.shaderRead || req.shaderRead
+  , renderTarget := cur.renderTarget || req.renderTarget
+  , pixelFormatView := cur.pixelFormatView || req.pixelFormatView
+  }
+
+/-- Non-monotone replacement (negative control: drops existing capability bits). -/
+def buggyReplaceUsage (_cur req : TextureUsageBits) : TextureUsageBits := req
+
+/-- Partial order `a ⊑ b`: every active capability bit in `a` remains active in `b`. -/
+def usageLeq (a b : TextureUsageBits) : Prop :=
+  (a.shaderRead = true → b.shaderRead = true) ∧
+  (a.renderTarget = true → b.renderTarget = true) ∧
+  (a.pixelFormatView = true → b.pixelFormatView = true)
+
+/-- RT-vs-SR same-texture feedback loop predicate (`R-BACK-5.14`). -/
+def isTextureFeedbackLoop (rtTexId sampledTexId : Nat) (rtBound sampledBound : Bool) : Bool :=
+  rtBound && sampledBound && rtTexId != 0 && rtTexId == sampledTexId
+
+-- ============================================================================
+-- F-BACK-3.3: Present Acquire & Pacing Policy Total ADT
+-- ============================================================================
+
+/-- Matches `core::PresentInterval`: `Immediate = 0`, `Default = 1`, `Two = 2`. -/
+inductive AppPresentInterval where
+  | immediate
+  | defaultOne
+  | two
+  deriving DecidableEq, Repr
+
+def AppPresentInterval.ofNat? : Nat → Option AppPresentInterval
+  | 0 => some .immediate
+  | 1 => some .defaultOne
+  | 2 => some .two
+  | _ => none
+
+/-- Effective present interval matching `resolvePresentPacing` in
+    `src/dxmt9/present/dxmt9_present_policy.hpp`. -/
+def resolveEffectivePresentInterval (app : AppPresentInterval)
+    (overrideInterval : Int) (disableVsync : Bool) : Nat :=
+  if disableVsync || overrideInterval == 0 then
+    0
+  else if overrideInterval ≥ 1 && overrideInterval ≤ 4 then
+    overrideInterval.toNat
+  else
+    match app with
+    | .immediate => 0
+    | .defaultOne => 1
+    | .two => 2
+
+/-- Closed Present pacing ADT (`F-BACK-3.3`). -/
+inductive PresentPacingMode where
+  | headless
+  | immediateUnlocked
+  | displaySynced (interval : Nat)
+  | pacedDuration (interval : Nat)
+  deriving DecidableEq, Repr
+
+def PresentPacingMode.tagNat : PresentPacingMode → Nat
+  | .headless => 0
+  | .immediateUnlocked => 1
+  | .displaySynced _ => 2
+  | .pacedDuration _ => 3
+
+def PresentPacingMode.blocksOnVsync : PresentPacingMode → Bool
+  | .headless => false
+  | .immediateUnlocked => false
+  | .displaySynced _ => true
+  | .pacedDuration _ => true
+
+def resolvePresentPacingMode (app : AppPresentInterval) (overrideInterval : Int)
+    (disableVsync layerDisplaySync headless : Bool) : PresentPacingMode :=
+  if headless then
+    .headless
+  else
+    let eff := resolveEffectivePresentInterval app overrideInterval disableVsync
+    if eff == 0 then
+      .immediateUnlocked
+    else if layerDisplaySync then
+      .displaySynced eff
+    else
+      .pacedDuration eff
+
+def kMaxQueuedChunks : Nat := 31
+
+def presentOrdinalBoundaryTarget (presentOrdinal maxFrameLatency : Nat) : Nat :=
+  if presentOrdinal == 0 then
+    0
+  else
+    let clamped := max 1 (min maxFrameLatency kMaxQueuedChunks)
+    if presentOrdinal ≤ clamped then 0 else presentOrdinal - clamped
+
+-- ============================================================================
+-- F-BACK-3.4: `MTLHeap` Three-Tier Pool Partition & Deferred Reclamation
+-- ============================================================================
+
+inductive HeapFamily where
+  | privateTexture
+  | sharedTextureUm
+  | sharedBuffer
+  deriving DecidableEq, Repr
+
+def HeapFamily.toNat : HeapFamily → Nat
+  | .privateTexture => 0
+  | .sharedTextureUm => 1
+  | .sharedBuffer => 2
+
+def kHeapEligibilityFootprintBytes : Nat := 65536
+def kManagedHeapBufferMaxBytes : Nat := 16384
+def kUsageRenderTarget : Nat := 0x1
+def kUsageDepthStencil : Nat := 0x2
+def kUsageDynamic : Nat := 0x200
+
+def usageBlocksHeap (usage : Nat) : Bool :=
+  ((usage &&& kUsageRenderTarget) != 0) ||
+  ((usage &&& kUsageDepthStencil) != 0) ||
+  ((usage &&& kUsageDynamic) != 0)
+
+/-- Matches `HeapManager::classifyTexture` (`pool`: 0=Default, 1=Managed, 2=SystemMem, 3=Scratch). -/
+def classifyTextureHeap (footprint pool usage : Nat) : Option HeapFamily :=
+  if footprint == 0 || footprint > kHeapEligibilityFootprintBytes || usageBlocksHeap usage then
+    none
+  else if pool == 0 then
+    some .privateTexture
+  else if pool == 1 then
+    some .sharedTextureUm
+  else
+    none
+
+/-- Matches `HeapManager::classifyBuffer` (`pool`: 0=Default, 1=Managed, 2=SystemMem, 3=Scratch). -/
+def classifyBufferHeap (footprint pool usage : Nat) : Option HeapFamily :=
+  if footprint == 0 || footprint > kHeapEligibilityFootprintBytes || usageBlocksHeap usage then
+    none
+  else if pool == 0 then
+    some .sharedBuffer
+  else if pool == 1 && footprint ≤ kManagedHeapBufferMaxBytes then
+    some .sharedBuffer
+  else
+    none
+
+/-- Matches `HeapManager::retireFreedHeaps` (`liveMembers == 0 && lastUsedSeq <= completedSeq`). -/
+def heapEligibleForReclaim (liveMembers lastUsedSeq completedSeq : Nat) : Bool :=
+  liveMembers == 0 && lastUsedSeq ≤ completedSeq
+
+def buggyHeapReclaimIgnoringWaterline (liveMembers _lastUsedSeq _completedSeq : Nat) : Bool :=
+  liveMembers == 0
+
+-- ============================================================================
+-- Core-Only Theorems (`F-BACK-3.1`, `3.3`, `3.4`)
+-- ============================================================================
+
+/-- Theorem 1 (`F-BACK-3.1`): `promoteUsage` forms a commutative, associative,
+    idempotent, monotone join-semilattice over `TextureUsageBits`. -/
+theorem promote_usage_join_semilattice (a b c : TextureUsageBits) :
+    promoteUsage a b = promoteUsage b a ∧
+    promoteUsage (promoteUsage a b) c = promoteUsage a (promoteUsage b c) ∧
+    promoteUsage a a = a ∧
+    usageLeq a (promoteUsage a b) ∧
+    usageLeq b (promoteUsage a b) := by
+  cases a with | mk a1 a2 a3 =>
+  cases b with | mk b1 b2 b3 =>
+  cases c with | mk c1 c2 c3 =>
+  cases a1 <;> cases a2 <;> cases a3 <;>
+  cases b1 <;> cases b2 <;> cases b3 <;>
+  cases c1 <;> cases c2 <;> cases c3 <;>
+  simp [promoteUsage, usageLeq]
+
+/-- Theorem 2 (`F-BACK-3.1` negative control): Replacing usage instead of joining
+    drops active `ShaderRead` when promoting to `RenderTarget`. -/
+theorem buggy_usage_replace_drops_capability_refuted :
+    let cur : TextureUsageBits := ⟨true, false, false⟩
+    let req : TextureUsageBits := ⟨false, true, false⟩
+    (promoteUsage cur req).shaderRead = true ∧
+    (buggyReplaceUsage cur req).shaderRead = false := by
+  decide
+
+/-- Theorem 3 (`F-BACK-3.1`): Active feedback loop holds iff both RT and SR are bound
+    to the exact same non-zero texture handle. -/
+theorem feedback_loop_classification_exact (rt sr : Nat) (rtB srB : Bool) :
+    isTextureFeedbackLoop rt sr rtB srB = true ↔
+      (rtB = true ∧ srB = true ∧ rt ≠ 0 ∧ rt = sr) := by
+  unfold isTextureFeedbackLoop
+  simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq]
+  grind
+
+/-- Theorem 4 (`F-BACK-3.3`): `IMMEDIATE` (or `disableVsync` or `overrideInterval = 0`)
+    never blocks on VSync, and `headless` always maps to `.headless`. -/
+theorem present_immediate_and_headless_never_block_vsync
+    (app : AppPresentInterval) (ov : Int) (dv lds hl : Bool) :
+    (hl = true → resolvePresentPacingMode app ov dv lds hl = .headless) ∧
+    (dv = true → (resolvePresentPacingMode app ov dv lds hl).blocksOnVsync = false) ∧
+    (ov = 0 → (resolvePresentPacingMode app ov dv lds hl).blocksOnVsync = false) ∧
+    (app = .immediate → ov < 0 → (resolvePresentPacingMode app ov dv lds hl).blocksOnVsync = false) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro h; simp [resolvePresentPacingMode, h]
+  · intro h; cases hl <;> simp [resolvePresentPacingMode, resolveEffectivePresentInterval, h, PresentPacingMode.blocksOnVsync]
+  · intro h; cases hl <;> simp [resolvePresentPacingMode, resolveEffectivePresentInterval, h, PresentPacingMode.blocksOnVsync]
+  · intro ha ho
+    cases hl
+    · have h2 : (decide (ov ≥ 1) && decide (ov ≤ 4)) = false := by
+        have : ¬ (ov ≥ 1) := by omega
+        simp [this]
+      cases dv <;> simp [resolvePresentPacingMode, resolveEffectivePresentInterval, ha, h2, PresentPacingMode.blocksOnVsync]
+    · simp [resolvePresentPacingMode, PresentPacingMode.blocksOnVsync]
+
+/-- Theorem 5 (`F-BACK-3.3`): `presentOrdinalBoundaryTarget` is always `≤ presentOrdinal`
+    and bounds the in-flight frame lag by `clamp(maxFrameLatency, 1, 31)`. -/
+theorem present_boundary_target_bounded (ord lat : Nat) :
+    presentOrdinalBoundaryTarget ord lat ≤ ord ∧
+    ord - presentOrdinalBoundaryTarget ord lat ≤ max 1 (min lat kMaxQueuedChunks) := by
+  unfold presentOrdinalBoundaryTarget
+  dsimp only
+  split
+  · next h =>
+    have ho : ord = 0 := by simpa using h
+    subst ho; omega
+  · split <;> omega
+
+/-- Theorem 6 (`F-BACK-3.4`): Texture and buffer heap classifications partition into
+    disjoint families and strictly exclude zero/oversize footprints and RT/DS/Dynamic usage. -/
+theorem heap_three_tier_partition_and_exclusions (fp pool usage : Nat) :
+    classifyTextureHeap fp pool usage ≠ some .sharedBuffer ∧
+    classifyBufferHeap fp pool usage ≠ some .privateTexture ∧
+    classifyBufferHeap fp pool usage ≠ some .sharedTextureUm ∧
+    ((fp = 0 ∨ fp > kHeapEligibilityFootprintBytes ∨ usageBlocksHeap usage = true) →
+      classifyTextureHeap fp pool usage = none ∧ classifyBufferHeap fp pool usage = none) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold classifyTextureHeap
+    split
+    · decide
+    · split
+      · decide
+      · split <;> decide
+  · unfold classifyBufferHeap
+    split
+    · decide
+    · split
+      · decide
+      · split <;> decide
+  · unfold classifyBufferHeap
+    split
+    · decide
+    · split
+      · decide
+      · split <;> decide
+  · intro h
+    have hcond : (fp == 0 || decide (fp > kHeapEligibilityFootprintBytes) || usageBlocksHeap usage) = true := by
+      rcases h with h0 | hgt | hu
+      · simp [h0]
+      · simp [hgt]
+      · simp [hu]
+    simp [classifyTextureHeap, classifyBufferHeap, hcond]
+
+/-- Theorem 7 (`F-BACK-3.4`): Deferred heap reclamation requires both zero live members
+    and GPU completion passing `lastUsedSeq`. -/
+theorem heap_reclaim_requires_zero_live_and_waterline (live lastSeq compSeq : Nat) :
+    heapEligibleForReclaim live lastSeq compSeq = true ↔ (live = 0 ∧ lastSeq ≤ compSeq) := by
+  unfold heapEligibleForReclaim
+  simp [Bool.and_eq_true]
+
+/-- Theorem 8 (`F-BACK-3.4` negative control): Reclaiming an empty heap without checking
+    `lastUsedSeq ≤ completedSeq` permits premature free of in-flight GPU memory. -/
+theorem buggy_heap_reclaim_ignoring_waterline_refuted :
+    heapEligibleForReclaim 0 5 3 = false ∧
+    buggyHeapReclaimIgnoringWaterline 0 5 3 = true := by
+  decide
+
+end Dxmt9Semantics.TexturePolicyPresent

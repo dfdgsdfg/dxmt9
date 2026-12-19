@@ -8,6 +8,7 @@
 #include "dxmt9/core_snapshots.hpp"
 #include "config/config.hpp"
 #include "config/runtime_config.hpp"
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -78,25 +79,9 @@ inline PresentPacingDecision resolvePresentPacing(core::PresentInterval appInter
                                                   util::FrameLimiterMode limiterMode,
                                                   double refreshHz) noexcept {
   const double safeHz = (refreshHz >= 24.0 && refreshHz <= 480.0) ? refreshHz : 60.0;
-  std::int32_t effectiveInterval = 1;
-  if (disableVsyncEnv || configPresentInterval == 0) {
-    effectiveInterval = 0;
-  } else if (configPresentInterval >= 1 && configPresentInterval <= 4) {
-    effectiveInterval = configPresentInterval;
-  } else {
-    switch (appInterval) {
-      case core::PresentInterval::Immediate:
-        effectiveInterval = 0;
-        break;
-      case core::PresentInterval::Two:
-        effectiveInterval = 2;
-        break;
-      case core::PresentInterval::Default:
-      default:
-        effectiveInterval = 1;
-        break;
-    }
-  }
+  const std::int32_t effectiveInterval =
+      static_cast<std::int32_t>(convert::generated::resolveEffectivePresentInterval(
+          static_cast<std::uint32_t>(appInterval), configPresentInterval, disableVsyncEnv));
 
   PresentPacingDecision out{};
   out.displaySyncEnabled = (effectiveInterval > 0) && layerDisplaySync;

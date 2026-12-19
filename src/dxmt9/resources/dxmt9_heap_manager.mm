@@ -5,6 +5,7 @@
 
 #include "dxmt9/assert.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>
@@ -47,13 +48,6 @@ metal_base::StorageMode storageModeOf(metal_base::ResourceOptions opts) noexcept
   }
 }
 
-// R-BACK-14.2 — usage flags incompatible with heap allocation: render
-// targets, depth/stencil, and dynamic-rename buffers always go direct.
-bool usageBlocksHeap(u32 usage) noexcept {
-  return (usage & core::UsageRenderTarget) != 0 || (usage & core::UsageDepthStencil) != 0 ||
-         (usage & core::UsageDynamic) != 0;
-}
-
 }  // namespace
 
 HeapManager::~HeapManager() {
@@ -79,29 +73,12 @@ std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core:
   if (!initialized_.load(std::memory_order_acquire)) {
     return std::nullopt;
   }
-  if (footprintBytes == 0 || footprintBytes > kHeapEligibilityFootprintBytes) {
+  const std::uint8_t fam = convert::generated::classifyTextureHeapFamily(
+      footprintBytes, static_cast<std::uint32_t>(pool), usage);
+  if (fam == 0xFFu) {
     return std::nullopt;
   }
-  if (usageBlocksHeap(usage)) {
-    return std::nullopt;
-  }
-  switch (pool) {
-    case core::Pool::Default:
-      // R-BACK-14.1 PrivateTexture family: D3DPOOL_DEFAULT non-RT non-DS
-      // small textures stay Private (R-BACK-5.7).
-      return HeapFamily::PrivateTexture;
-    case core::Pool::Managed:
-      // R-BACK-14.1 SharedTextureUm: MANAGED textures land in a shared heap
-      // on Metal 4 Apple Silicon UMA.
-      return HeapFamily::SharedTextureUm;
-    case core::Pool::SystemMem:
-    case core::Pool::Scratch:
-      // SystemMem / Scratch never allocate Metal textures (Pool::createTexture
-      // skips the device.newTexture call), so heap-eligibility doesn't
-      // apply.
-      return std::nullopt;
-  }
-  return std::nullopt;
+  return static_cast<HeapFamily>(fam);
 }
 
 std::optional<HeapFamily> HeapManager::classifyBuffer(u64 footprintBytes, core::Pool pool,
@@ -109,19 +86,12 @@ std::optional<HeapFamily> HeapManager::classifyBuffer(u64 footprintBytes, core::
   if (!initialized_.load(std::memory_order_acquire)) {
     return std::nullopt;
   }
-  if (footprintBytes == 0 || footprintBytes > kHeapEligibilityFootprintBytes) {
+  const std::uint8_t fam = convert::generated::classifyBufferHeapFamily(
+      footprintBytes, static_cast<std::uint32_t>(pool), usage);
+  if (fam == 0xFFu) {
     return std::nullopt;
   }
-  if (usageBlocksHeap(usage)) {
-    return std::nullopt;
-  }
-  if (pool == core::Pool::Default) {
-    return HeapFamily::SharedBuffer;
-  }
-  if (pool == core::Pool::Managed && footprintBytes <= kManagedHeapBufferMaxBytes) {
-    return HeapFamily::SharedBuffer;
-  }
-  return std::nullopt;
+  return static_cast<HeapFamily>(fam);
 }
 
 void HeapManager::recomputeRetireGateLocked() noexcept {
@@ -362,7 +332,8 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
       // freshly destroyed member might still be in flight on the GPU
       // (member's seqId propagated to instance->lastUsedSeqId via
       // releaseHeapMember).
-      if (it->liveMembers == 0 && it->lastUsedSeqId <= completedSeqId) {
+      if (convert::generated::heapEligibleForReclaim(it->liveMembers, it->lastUsedSeqId,
+                                                     completedSeqId)) {
         if (it->heap) {
           if (sharedResidency_ && sharedResidency_->active()) {
             sharedResidency_->removeAllocation(it->heap.handle);

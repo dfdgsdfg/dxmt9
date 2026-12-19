@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 100
+safety = 101
 progress = 5
-counterexample = 300
-total = 405
+counterexample = 303
+total = 409
 
 [generated]
 dir = "generated"
@@ -418,6 +418,10 @@ domain = "pipeline"
 name = "DeviceResetDrain"
 domain = "present"
 
+[[model]]
+name = "TextureMigrationAndHeapReclaim"
+domain = "resources"
+
 [[progress]]
 model = "TracingGpuRetirement"
 domain = "tracing"
@@ -460,6 +464,24 @@ model = "DeviceResetDrain"
 domain = "present"
 suffix = ".stale-epoch-draw.counterexample"
 expected = "Invariant NoStaleEpochDrawAdmitted is violated"
+
+[[counterexample]]
+model = "TextureMigrationAndHeapReclaim"
+domain = "resources"
+suffix = ".premature-old-free.counterexample"
+expected = "Invariant NoPrematureOldBackingFree is violated"
+
+[[counterexample]]
+model = "TextureMigrationAndHeapReclaim"
+domain = "resources"
+suffix = ".dropped-copy.counterexample"
+expected = "Invariant PublishedBackingHasLiveTexels is violated"
+
+[[counterexample]]
+model = "TextureMigrationAndHeapReclaim"
+domain = "resources"
+suffix = ".premature-heap-reclaim.counterexample"
+expected = "Invariant NoPrematureHeapReclaim is violated"
 
 [[counterexample]]
 model = "DirectBindingShadowRefinement"

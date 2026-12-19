@@ -8,6 +8,7 @@
 #include "metal/dxmt9_direct_metal_draw_internal.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "present/dxmt9_present_policy.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
 #include "pe/d3d9_pe_default_state.hpp"
 #include "pe/d3d9_pe_shader_bytecode_scan.hpp"
@@ -1966,6 +1967,44 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
+  // F-BACK-3: TEX_HEAP_PRES (60 differential tuples covering usage lattice, present ADT, heap tiers)
+  struct TexHeapPresCase {
+    unsigned curU, reqU, appInt;
+    int ovInt;
+    unsigned dv, lds, hl;
+    std::uint64_t fp;
+    unsigned pool, usage, live;
+    std::uint64_t lSeq, cSeq;
+  };
+  std::vector<TexHeapPresCase> thpCases;
+  const std::array<unsigned, 5> usages{0u, 1u, 4u, 16u, 21u};
+  const std::array<std::uint64_t, 4> fps{0u, 4096u, 32768u, 131072u};
+  for (unsigned ai = 0u; ai < 3u; ++ai) {
+    for (unsigned uIdx = 0u; uIdx < 5u; ++uIdx) {
+      for (unsigned fIdx = 0u; fIdx < 4u; ++fIdx) {
+        const unsigned curU = usages[uIdx];
+        const unsigned reqU = usages[(uIdx + fIdx + 1u) % 5u];
+        const int ovInt = static_cast<int>((ai + fIdx) % 4u) - 1;  // -1, 0, 1, 2
+        const unsigned dv = (uIdx == 4u) ? 1u : 0u;
+        const unsigned lds = (ai + uIdx) & 1u;
+        const unsigned hl = (fIdx == 3u && ai == 2u) ? 1u : 0u;
+        const unsigned pool = (uIdx + fIdx) % 4u;
+        const unsigned heapUsage = (uIdx == 3u) ? 0x200u : ((uIdx == 2u) ? 0x1u : 0u);
+        const unsigned live = (fIdx == 0u) ? 1u : 0u;
+        const std::uint64_t lSeq = 2u + fIdx;
+        const std::uint64_t cSeq = 3u + ai;
+        thpCases.push_back(
+            {curU, reqU, ai, ovInt, dv, lds, hl, fps[fIdx], pool, heapUsage, live, lSeq, cSeq});
+        cmds.push_back("TEX_HEAP_PRES " + std::to_string(curU) + " " + std::to_string(reqU) + " " +
+                       std::to_string(ai) + " " + std::to_string(ovInt) + " " + std::to_string(dv) +
+                       " " + std::to_string(lds) + " " + std::to_string(hl) + " " +
+                       std::to_string(fps[fIdx]) + " " + std::to_string(pool) + " " +
+                       std::to_string(heapUsage) + " " + std::to_string(live) + " " +
+                       std::to_string(lSeq) + " " + std::to_string(cSeq));
+      }
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2156,6 +2195,31 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                  dxmt9::d3d9::scanShaderBytecodeForEnd(stream.data(), stream.size(), &endWords)),
              static_cast<unsigned>(dxmt9::d3d9::ShaderBytecodeScanResult::EndFound));
     CHECK_EQ(endWords, 6u);
+  }
+  for (const auto& c : thpCases) {
+    unsigned ePm = 99u, eEff = 99u, eMode = 99u, eTf = 99u, eBf = 99u, eRc = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u", &ePm, &eEff, &eMode, &eTf,
+                         &eBf, &eRc),
+             6);
+    CHECK_EQ(convert::generated::promoteTextureUsageMask(c.curU, c.reqU), ePm);
+    CHECK_EQ(convert::generated::resolveEffectivePresentInterval(c.appInt, c.ovInt, c.dv != 0u),
+             eEff);
+    const auto mode = convert::generated::resolvePresentPacingMode(c.appInt, c.ovInt, c.dv != 0u,
+                                                                   c.lds != 0u, c.hl != 0u);
+    CHECK_EQ(static_cast<unsigned>(mode.kind), eMode);
+    if (c.hl == 0u) {
+      const auto pacing =
+          resolvePresentPacing(static_cast<core::PresentInterval>(c.appInt), c.ovInt, c.dv != 0u,
+                               c.lds != 0u, 0u, util::FrameLimiterMode::Auto, 60.0);
+      CHECK_EQ(pacing.displaySyncEnabled ? 1u : 0u, (eMode == 2u) ? 1u : 0u);
+    }
+    CHECK_EQ(
+        static_cast<unsigned>(convert::generated::classifyTextureHeapFamily(c.fp, c.pool, c.usage)),
+        eTf);
+    CHECK_EQ(
+        static_cast<unsigned>(convert::generated::classifyBufferHeapFamily(c.fp, c.pool, c.usage)),
+        eBf);
+    CHECK_EQ(convert::generated::heapEligibleForReclaim(c.live, c.lSeq, c.cSeq) ? 1u : 0u, eRc);
   }
 
   CHECK_EQ(idx, responses.size());

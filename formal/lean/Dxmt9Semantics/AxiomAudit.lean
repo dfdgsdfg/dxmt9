@@ -320,3 +320,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.D3dbcTexSample.buggy_ssa_msl_omits_projected_flag_refuted
 #print axioms Dxmt9Semantics.D3dbcTexSample.texbem_identity_and_texbeml_luminance_bounded
 #print axioms Dxmt9Semantics.D3dbcTexSample.dsx_dsy_polarity_matches_coord_semantics
+
+-- F-BACK-3: Texture Usage Join-Semilattice, Present Pacing ADT & MTLHeap Partition/Reclaim
+#print axioms Dxmt9Semantics.TexturePolicyPresent.promote_usage_join_semilattice
+#print axioms Dxmt9Semantics.TexturePolicyPresent.buggy_usage_replace_drops_capability_refuted
+#print axioms Dxmt9Semantics.TexturePolicyPresent.feedback_loop_classification_exact
+#print axioms Dxmt9Semantics.TexturePolicyPresent.present_immediate_and_headless_never_block_vsync
+#print axioms Dxmt9Semantics.TexturePolicyPresent.present_boundary_target_bounded
+#print axioms Dxmt9Semantics.TexturePolicyPresent.heap_three_tier_partition_and_exclusions
+#print axioms Dxmt9Semantics.TexturePolicyPresent.heap_reclaim_requires_zero_live_and_waterline
+#print axioms Dxmt9Semantics.TexturePolicyPresent.buggy_heap_reclaim_ignoring_waterline_refuted

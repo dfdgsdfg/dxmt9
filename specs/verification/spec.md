@@ -273,8 +273,8 @@ order nor its execution cost is a measured game trace.
 
 ## Exact active TLC inventory
 
-The runner `formal/prove.py --tla` (`scripts/check/verify_tla.sh`) declares **100 safety models + 5 progress
-configurations + 300 expected counterexamples = 405 configurations**. Every
+The runner `formal/prove.py --tla` (`scripts/check/verify_tla.sh`) declares **101 safety models + 5 progress
+configurations + 303 expected counterexamples = 409 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.

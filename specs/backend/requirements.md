@@ -1008,12 +1008,14 @@ Traceability: `R-BACK-3.*`,
   `invalid_stencil_op_zero_is_keep_and_depth_write_exact`,
   `stencil_mask_truncation_8bit`).
 
-### 15.5 Formal-First Target: Texture Storage-Promotion Lattice, Present Policy ADT & Heap Pool Lifecycle (`F-BACK-3`, planned — F5)
+### 15.5 Texture Storage-Promotion Lattice, Present Policy ADT & Heap Pool Lifecycle (`F-BACK-3`, implemented — F5)
 
 Traceability: `R-BACK-5.13`–`5.15`, `R-BACK-6.10`–`6.14`, `R-BACK-14.1`–`14.4`,
-`src/dxmt9/resources/dxmt9_resource_pool_texture.mm`,
+`formal/lean/Dxmt9Semantics/TexturePolicyPresentSemantics.lean` (8 core-only theorems),
+`formal/tla/resources/TextureMigrationAndHeapReclaim.tla` (636 distinct states + 3 negative controls),
+`src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp`,
 `src/dxmt9/resources/dxmt9_heap_manager.mm`,
-`src/dxmt9/present/dxmt9_presenter.mm`.
+`src/dxmt9/present/dxmt9_present_policy.hpp`.
 
 - **F-BACK-3.1 (Texture Usage/View Storage-Promotion Lattice)**:
   Texture `MTLTextureUsage` (`ShaderRead`, `RenderTarget`, `PixelFormatView`)

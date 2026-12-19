@@ -37,6 +37,7 @@ open Dxmt9Semantics.DeviceLifecycle
 open Dxmt9Semantics.QueryApi
 open Dxmt9Semantics.FactoryCapsAlgebra
 open Dxmt9Semantics.D3dbcTexSample
+open Dxmt9Semantics.TexturePolicyPresent
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1024,6 +1025,25 @@ private def handleLine (line : String) : String :=
             | none => 255
           s!"{bool01 hdrOk} {bool01 doProj} {lanes} {bool01 stOk} {cKind} {mslDerivativePolarity.1} {airDerivativePolarity.2}"
         | _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "TEX_HEAP_PRES" =>
+      -- TEX_HEAP_PRES <curU> <reqU> <appInt> <ovInt> <dv01> <lds01> <hl01> <fp> <pool> <usage> <live> <lSeq> <cSeq>
+      --   -> <promMask> <effInt> <modeTag> <texFamOr255> <bufFamOr255> <reclaim01>
+      if toks.size == 14 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? >>= AppPresentInterval.ofNat?,
+              toks[4]!.toInt?, toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?,
+              toks[8]!.toNat?, toks[9]!.toNat?, toks[10]!.toNat?,
+              toks[11]!.toNat?, toks[12]!.toNat?, toks[13]!.toNat? with
+        | some cu, some ru, some ai, some ov, some dv, some lds, some hl,
+          some fp, some pl, some us, some lv, some ls, some cs =>
+          let pm := (promoteUsage (TextureUsageBits.ofMask cu) (TextureUsageBits.ofMask ru)).toMask
+          let eff := resolveEffectivePresentInterval ai ov (dv != 0)
+          let pmMode := resolvePresentPacingMode ai ov (dv != 0) (lds != 0) (hl != 0)
+          let tf := match classifyTextureHeap fp pl us with | some f => f.toNat | none => 255
+          let bf := match classifyBufferHeap fp pl us with | some f => f.toNat | none => 255
+          let rc := heapEligibleForReclaim lv ls cs
+          s!"{pm} {eff} {pmMode.tagNat} {tf} {bf} {bool01 rc}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 
