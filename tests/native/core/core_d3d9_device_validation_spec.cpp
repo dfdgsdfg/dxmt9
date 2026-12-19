@@ -75,8 +75,9 @@ constexpr uint32_t kIntervalThree = 0x00000004u;
 constexpr uint32_t kIntervalFour = 0x00000008u;
 constexpr uint32_t kIntervalImmediate = 0x80000000u;
 
-// D3DQUERYTYPE (<d3d9types.h>): EVENT=8, OCCLUSION=9, TIMESTAMP=10,
-// TIMESTAMPDISJOINT=11, TIMESTAMPFREQ=12.
+// D3DQUERYTYPE (<d3d9types.h>): VCACHE=4, EVENT=8, OCCLUSION=9,
+// TIMESTAMP=10, TIMESTAMPDISJOINT=11, TIMESTAMPFREQ=12.
+constexpr uint32_t kQueryVCache = 4u;
 constexpr uint32_t kQueryEvent = 8u;
 constexpr uint32_t kQueryOcclusion = 9u;
 constexpr uint32_t kQueryTimestamp = 10u;
@@ -157,13 +158,16 @@ uint32_t mirrorNormalizeBackBufferCount(uint32_t count) {
 }
 
 // Mirrors peQueryDataSizeForType().  Sizes from the Wine oracle:
-//   EVENT             -> sizeof(BOOL)   = 4
-//   OCCLUSION         -> sizeof(DWORD)  = 4
-//   TIMESTAMP         -> sizeof(UINT64) = 8
-//   TIMESTAMPDISJOINT -> sizeof(BOOL)   = 4
-//   TIMESTAMPFREQ     -> sizeof(UINT64) = 8
+//   VCACHE            -> sizeof(D3DDEVINFO_VCACHE) = 16
+//   EVENT             -> sizeof(BOOL)              = 4
+//   OCCLUSION         -> sizeof(DWORD)             = 4
+//   TIMESTAMP         -> sizeof(UINT64)            = 8
+//   TIMESTAMPDISJOINT -> sizeof(BOOL)              = 4
+//   TIMESTAMPFREQ     -> sizeof(UINT64)            = 8
 uint32_t mirrorQueryDataSizeForType(uint32_t type) {
   switch (type) {
+    case kQueryVCache:
+      return 16u;  // D3DDEVINFO_VCACHE
     case kQueryEvent:
       return 4u;  // BOOL
     case kQueryOcclusion:
@@ -325,6 +329,7 @@ void testBackBufferCountNormalization() {
 
 void testQueryDataSizePerType() {
   // GetDataSize per-type contract from the query conformance specs.
+  checkEq(mirrorQueryDataSizeForType(kQueryVCache), 16u, "VCACHE size = sizeof(D3DDEVINFO_VCACHE)");
   checkEq(mirrorQueryDataSizeForType(kQueryEvent), 4u, "EVENT size = sizeof(BOOL)");
   checkEq(mirrorQueryDataSizeForType(kQueryOcclusion), 4u, "OCCLUSION size = sizeof(DWORD)");
   checkEq(mirrorQueryDataSizeForType(kQueryTimestamp), 8u, "TIMESTAMP size = sizeof(UINT64)");
@@ -334,8 +339,8 @@ void testQueryDataSizePerType() {
           "TIMESTAMPFREQ size = sizeof(UINT64)");
   // Every supported type reports a strictly positive size (the oracle's
   // CHECK_TRUE(size > 0) invariant).
-  for (uint32_t t : {kQueryEvent, kQueryOcclusion, kQueryTimestamp, kQueryTimestampDisjoint,
-                     kQueryTimestampFreq}) {
+  for (uint32_t t : {kQueryVCache, kQueryEvent, kQueryOcclusion, kQueryTimestamp,
+                     kQueryTimestampDisjoint, kQueryTimestampFreq}) {
     check(mirrorQueryDataSizeForType(t) > 0u, "supported query size is > 0");
   }
   // An unsupported type reports 0.

@@ -154,6 +154,18 @@ extern "C" IDirect3D9* WINAPI dxmt9_pe_create9_on12(UINT sdkVersion, void* d3d9O
   return static_cast<IDirect3D9*>(d3d9);
 }
 
+extern "C" HRESULT WINAPI dxmt9_pe_create9_on12_ex(UINT sdkVersion, void* d3d9On12Args,
+                                                   UINT d3d9On12ArgsCount, IDirect3D9Ex** ppD3D) {
+  (void)d3d9On12Args;
+  (void)d3d9On12ArgsCount;
+  return dxmt9_pe_create9_ex(sdkVersion, ppD3D);
+}
+
+extern "C" void WINAPI dxmt9_pe_psgp_error(void*, UINT, UINT) {}
+
+extern "C" void WINAPI dxmt9_pe_psgp_sample_texture(void*, UINT, float (*const)[4], UINT,
+                                                    float (*const)[4]) {}
+
 extern "C" int WINAPI dxmt9_pe_perf_begin_event(D3DCOLOR, const WCHAR*) {
   return d3dperfEventLevel.fetch_add(1, std::memory_order_relaxed);
 }
@@ -176,4 +188,12 @@ extern "C" void WINAPI dxmt9_pe_perf_set_options(DWORD) {}
 
 extern "C" void WINAPI dxmt9_pe_perf_set_region(D3DCOLOR, const WCHAR*) {}
 
+extern "C" int WINAPI dxmt9_pe_debug_set_level(void) {
+  return 0;
+}
+
 extern "C" void WINAPI dxmt9_pe_debug_set_mute(void) {}
+
+extern "C" int WINAPI dxmt9_pe_enable_maximized_windowed_mode_shim(UINT) {
+  return 0;
+}

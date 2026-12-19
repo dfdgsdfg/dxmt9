@@ -67,7 +67,8 @@ static bool isSupportedFullscreenDisplayFormat(D3DFORMAT fmt) {
 }
 
 static bool isValidCheckDeviceAdapterFormat(D3DFORMAT fmt) {
-  return fmt == D3DFMT_X8R8G8B8 || fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_X1R5G5B5;
+  return fmt == D3DFMT_X8R8G8B8 || fmt == D3DFMT_R5G6B5 || fmt == D3DFMT_X1R5G5B5 ||
+         fmt == D3DFMT_A2R10G10B10;
 }
 
 static bool isKnownMultiSampleType(D3DMULTISAMPLE_TYPE type) {

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -57,7 +58,8 @@ struct QueryPollSnapshot {
   bool publishedOnly = false;
 
   bool constant() const noexcept {
-    return type == QueryType::TimestampFreq || type == QueryType::TimestampDisjoint;
+    return type == QueryType::TimestampFreq || type == QueryType::TimestampDisjoint ||
+           type == QueryType::VCache;
   }
   bool preIssue() const noexcept { return issueOrdinal == 0; }
   bool deferredBackendFence() const noexcept {
@@ -81,6 +83,8 @@ inline std::size_t queryPollResultBytes(QueryType type) noexcept {
     case QueryType::TimestampDisjoint:
     case QueryType::Occlusion:
       return sizeof(u32);
+    case QueryType::VCache:
+      return sizeof(VCacheQueryData);
     case QueryType::Event:
       return 0;  // Preserve the current reference contract.
   }
@@ -98,6 +102,12 @@ inline HResult formatQueryPollResult(QueryType type, std::optional<u64> value, v
   if (type == QueryType::TimestampDisjoint) {
     if (output && size >= sizeof(u32)) {
       *static_cast<u32*>(output) = 0u;
+    }
+    return S_OK;
+  }
+  if (type == QueryType::VCache) {
+    if (output && size >= sizeof(VCacheQueryData)) {
+      std::memcpy(output, &kDefaultVCacheQueryData, sizeof(VCacheQueryData));
     }
     return S_OK;
   }

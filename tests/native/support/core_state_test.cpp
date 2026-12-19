@@ -262,7 +262,7 @@ HResult Device::issueQuery(const std::shared_ptr<Query>& query, bool begin) {
   }
   query->issueDeviceEpoch_ = queryDeviceEpoch_;
   if (async && !begin && query->type() != QueryType::TimestampFreq &&
-      query->type() != QueryType::TimestampDisjoint) {
+      query->type() != QueryType::TimestampDisjoint && query->type() != QueryType::VCache) {
     query->backendFence_ = upperDevice_->publishQueryEnd();
     query->failedIssue_ = !query->backendFence_.valid();
   }

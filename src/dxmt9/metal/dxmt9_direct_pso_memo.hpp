@@ -51,6 +51,7 @@ struct DirectPsoInputs {
                                            core::RS_COLOR_WRITE_ENABLE2,
                                            core::RS_COLOR_WRITE_ENABLE3,
                                            core::RS_ADAPTIVETESS_Y,
+                                           core::RS_POINTSIZE,
                                            core::RS_MULTISAMPLE_MASK,
                                            core::RS_CLIPPING,
                                            core::RS_CLIP_PLANE_ENABLE,
@@ -186,8 +187,7 @@ struct DirectPsoInputs {
         blendOpsAndFactors[5] = blendOpsAndFactors[3];
       }
     }
-    const std::uint32_t aty = rs[core::RS_ADAPTIVETESS_Y];
-    if (aty == core::kFourCcAtoc || aty == core::kFourCcA2M1) {
+    if (core::isAlphaToCoverageEnabled(rs[core::RS_ADAPTIVETESS_Y], rs[core::RS_POINTSIZE])) {
       flags |= (1u << 8u);
     }
     if (context.sampleCount > 1u) {

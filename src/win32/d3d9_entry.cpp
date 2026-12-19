@@ -29,8 +29,22 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9On12(UINT sdkVersion, void* d3d9On1
   return dxmt9_pe_create9_on12(sdkVersion, d3d9On12Args, d3d9On12ArgsCount);
 }
 
+extern "C" HRESULT WINAPI Direct3DCreate9On12Ex(UINT sdkVersion, void* d3d9On12Args,
+                                                UINT d3d9On12ArgsCount, IDirect3D9Ex** ppD3D) {
+  return dxmt9_pe_create9_on12_ex(sdkVersion, d3d9On12Args, d3d9On12ArgsCount, ppD3D);
+}
+
 extern "C" IDirect3DShaderValidator9* WINAPI Direct3DShaderValidatorCreate9(void) {
   return dxmt9_pe_create_shader_validator();
+}
+
+extern "C" void WINAPI PSGPError(void* state, UINT errorId, UINT extra) {
+  dxmt9_pe_psgp_error(state, errorId, extra);
+}
+
+extern "C" void WINAPI PSGPSampleTexture(void* state, UINT stage, float (*const coords)[4],
+                                         UINT flags, float (*const out)[4]) {
+  dxmt9_pe_psgp_sample_texture(state, stage, coords, flags, out);
 }
 
 extern "C" int WINAPI D3DPERF_BeginEvent(D3DCOLOR color, const WCHAR* name) {
@@ -61,6 +75,14 @@ extern "C" void WINAPI D3DPERF_SetRegion(D3DCOLOR color, const WCHAR* name) {
   dxmt9_pe_perf_set_region(color, name);
 }
 
+extern "C" int WINAPI DebugSetLevel(void) {
+  return dxmt9_pe_debug_set_level();
+}
+
 extern "C" void WINAPI DebugSetMute(void) {
   dxmt9_pe_debug_set_mute();
+}
+
+extern "C" int WINAPI Direct3D9EnableMaximizedWindowedModeShim(UINT enable) {
+  return dxmt9_pe_enable_maximized_windowed_mode_shim(enable);
 }

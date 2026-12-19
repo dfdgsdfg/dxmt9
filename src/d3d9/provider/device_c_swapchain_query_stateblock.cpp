@@ -14,6 +14,8 @@ namespace {
 
 std::optional<dxmt9::core::QueryType> queryTypeFromD3D(uint32_t type) {
   switch (type) {
+    case 4:
+      return dxmt9::core::QueryType::VCache;
     case 8:
       return dxmt9::core::QueryType::Event;
     case 9:
@@ -226,6 +228,8 @@ extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* q) {
     case dxmt9::core::QueryType::Event:
     case dxmt9::core::QueryType::TimestampDisjoint:
       return 4;
+    case dxmt9::core::QueryType::VCache:
+      return sizeof(dxmt9::core::VCacheQueryData);
     default:
       return 0;
   }
@@ -234,6 +238,8 @@ extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* q) {
 extern "C" uint32_t dxmt9c_query_get_type(D9CQuery* q) {
   DXMT9_TERMINAL_OR_RETURN(q);
   switch (q->obj->type()) {
+    case dxmt9::core::QueryType::VCache:
+      return 4;
     case dxmt9::core::QueryType::Event:
       return 8;
     case dxmt9::core::QueryType::Occlusion:

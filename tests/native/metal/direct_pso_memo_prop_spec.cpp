@@ -61,12 +61,28 @@ void testProjection() {
   const auto expected = serial(state, draw, shapes);
   for (auto& rs : state.renderStates) {
     const auto old = rs;
-    for (const auto value : {0u, 2u, 7u, 15u, core::kFourCcAtoc, 0xffffffffu}) {
+    for (const auto value :
+         {0u, 2u, 7u, 15u, core::kFourCcAtoc, core::kFourCcA2M1, core::kFourCcA2M0, 0xffffffffu}) {
       rs = value;
       require(snapshot() != original || serial(state, draw, shapes) == expected,
               "equal projection preserves all raw RS dependencies");
     }
     rs = old;
+  }
+  {
+    state.renderStates[core::RS_ADAPTIVETESS_Y] = 0u;
+    state.renderStates[core::RS_POINTSIZE] = std::bit_cast<std::uint32_t>(1.0f);
+    require(!serial(state, draw, shapes).alphaToCoverage, "ATOC default disabled");
+    state.renderStates[core::RS_POINTSIZE] = core::kFourCcA2M1;
+    require(serial(state, draw, shapes).alphaToCoverage, "AMD A2M1 on RS_POINTSIZE enables ATOC");
+    require(core::isPointSizeSpecialToken(core::kFourCcA2M1), "A2M1 recognized as pointSize token");
+    state.renderStates[core::RS_POINTSIZE] = core::kFourCcA2M0;
+    require(!serial(state, draw, shapes).alphaToCoverage, "AMD A2M0 on RS_POINTSIZE disables ATOC");
+    require(core::isPointSizeSpecialToken(core::kFourCcA2M0), "A2M0 recognized as pointSize token");
+    require(!core::isPointSizeSpecialToken(std::bit_cast<std::uint32_t>(4.0f)),
+            "ordinary float pointSize is not a special token");
+    state.renderStates[core::RS_ADAPTIVETESS_Y] = 1u;
+    state.renderStates[core::RS_POINTSIZE] = 1u;
   }
   for (unsigned i = 0u; i < core::kMaxTextures; ++i) {
     const bool used = (draw.usedSamplers & (1u << i)) != 0u;

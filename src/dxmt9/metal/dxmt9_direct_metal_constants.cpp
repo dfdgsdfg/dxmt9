@@ -176,7 +176,8 @@ state::ProgVsFixupConsts progVsFixupConstants(const DirectEncodeState& s) {
                            ? std::array<float, 2>{1.0f / s.viewport.width, 1.0f / s.viewport.height}
                            : std::array<float, 2>{};
   auto f = [&](u32 key) { return std::bit_cast<float>(s.renderStates[key]); };
-  out.pointSize = f(RS_POINTSIZE);
+  const u32 rawPointSize = s.renderStates[RS_POINTSIZE];
+  out.pointSize = isPointSizeSpecialToken(rawPointSize) ? 1.0f : std::bit_cast<float>(rawPointSize);
   out.pointSizeMin = f(RS_POINTSIZE_MIN);
   out.pointSizeMax = f(RS_POINTSIZE_MAX);
   return out;
@@ -295,7 +296,8 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
   out.fogDensity = f(RS_FOG_DENSITY);
   out.fogMode = s.renderStates[RS_FOG_FROM_VERTEX];
   out.rangeFog = s.renderStates[RS_RANGE_FOG] != 0;
-  out.pointSize = f(RS_POINTSIZE);
+  const u32 rawPointSize = s.renderStates[RS_POINTSIZE];
+  out.pointSize = isPointSizeSpecialToken(rawPointSize) ? 1.0f : std::bit_cast<float>(rawPointSize);
   out.pointSizeMin = f(RS_POINTSIZE_MIN);
   out.pointSizeMax = f(RS_POINTSIZE_MAX);
   out.pointScaleA = f(RS_POINTSCALE_A);

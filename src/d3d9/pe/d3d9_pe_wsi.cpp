@@ -57,11 +57,29 @@ bool releaseSurfaceOnHdc(HDC hdc, std::uint64_t surfaceToken) noexcept {
                    reinterpret_cast<LPCSTR>(&release), 0, nullptr) > 0;
 }
 
+bool isMessageOnlyHwnd(HWND hwnd, HWND desktop) noexcept {
+  if (!hwnd) {
+    return false;
+  }
+  if (hwnd == HWND_MESSAGE) {
+    return true;
+  }
+  if (!IsWindow(hwnd) || hwnd == desktop) {
+    return false;
+  }
+  const HWND root = GetAncestor(hwnd, GA_ROOT);
+  if (!root || root == desktop) {
+    return false;
+  }
+  const HWND rootParent = GetAncestor(root, GA_PARENT);
+  return rootParent != nullptr && rootParent != desktop;
+}
+
 bool isHeadlessHwnd(HWND hwnd) noexcept {
+  const HWND desktop = GetDesktopWindow();
   const auto hwndVal = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(hwnd));
-  const auto desktopVal =
-      static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(GetDesktopWindow()));
-  return dxmt9::wsi::isHeadlessWindowTarget(hwndVal, desktopVal);
+  const auto desktopVal = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(desktop));
+  return dxmt9::wsi::isHeadlessWindowTarget(hwndVal, desktopVal, isMessageOnlyHwnd(hwnd, desktop));
 }
 
 }  // namespace
@@ -272,8 +290,9 @@ void dxmt9PeFinalizeDeviceAndReleaseWsiBinding(D9CDevice* device,
 }
 
 void dxmt9PeApplyBorderlessWindowStyle(HWND hwnd) noexcept {
-  if (!dxmt9::util::runtimeConfig().borderless || !hwnd || !IsWindow(hwnd) ||
-      hwnd == GetDesktopWindow()) {
+  const HWND desktop = GetDesktopWindow();
+  if (!dxmt9::util::runtimeConfig().borderless || !hwnd || !IsWindow(hwnd) || hwnd == desktop ||
+      isMessageOnlyHwnd(hwnd, desktop)) {
     return;
   }
   const LONG style = GetWindowLongW(hwnd, GWL_STYLE);

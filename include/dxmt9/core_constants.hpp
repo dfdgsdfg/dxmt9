@@ -278,7 +278,17 @@ enum class QueryType : u32 {
   Timestamp,
   TimestampDisjoint,
   TimestampFreq,
+  VCache,
 };
+
+struct VCacheQueryData {
+  u32 pattern = 0x48434143u;  // FOURCC 'CACH'
+  u32 optMethod = 1u;         // Longest strips / vertex cache optimization
+  u32 cacheSize = 24u;        // Post-transform vertex cache entries
+  u32 magicNumber = 20u;      // Strip restart threshold
+};
+
+inline constexpr VCacheQueryData kDefaultVCacheQueryData{};
 
 enum class StateBlockType : u32 {
   Recorded = 0,
@@ -583,8 +593,16 @@ inline constexpr u32 RS_WRAP15 = 205;
 // backend sets Metal `alphaToCoverageEnabled` accordingly.
 inline constexpr u32 RS_ADAPTIVETESS_Y = 181;
 inline constexpr u32 kFourCcAtoc = 0x434F5441u;  // 'ATOC' (little-endian byte order)
-inline constexpr u32 kFourCcA2M1 = 0x314D3241u;  // 'A2M1' enable alias
-inline constexpr u32 kFourCcA2M0 = 0x304D3241u;  // 'A2M0' disable alias
+inline constexpr u32 kFourCcA2M1 = 0x314D3241u;  // 'A2M1' enable token (ATI D3DRS_POINTSIZE)
+inline constexpr u32 kFourCcA2M0 = 0x304D3241u;  // 'A2M0' disable token (ATI D3DRS_POINTSIZE)
+
+inline constexpr bool isAlphaToCoverageEnabled(u32 adaptiveTessY, u32 pointSize) noexcept {
+  return adaptiveTessY == kFourCcAtoc || adaptiveTessY == kFourCcA2M1 || pointSize == kFourCcA2M1;
+}
+
+inline constexpr bool isPointSizeSpecialToken(u32 pointSize) noexcept {
+  return pointSize == kFourCcA2M1 || pointSize == kFourCcA2M0;
+}
 // ATI FETCH4 uses the sampler's MIPMAPLODBIAS DWORD as an out-of-band
 // selector. Keep these values separate from numeric LOD-bias handling.
 inline constexpr u32 kFourCcGet4 = 0x34544547u;  // 'GET4'

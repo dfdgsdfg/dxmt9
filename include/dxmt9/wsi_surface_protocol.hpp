@@ -15,11 +15,13 @@ enum class SurfaceProtocol : std::uint32_t {
   Headless = 3u,
 };
 
-// Pure classifier for explicit headless targets (NULL HWND or the Win32
-// desktop window). Normal application HWNDs are never headless targets and
-// remain subject to R-CORE-WSI-1.1 fail-closed protocol checks.
-constexpr bool isHeadlessWindowTarget(std::uint64_t hwnd, std::uint64_t desktopHwnd) noexcept {
-  return hwnd == 0u || (desktopHwnd != 0u && hwnd == desktopHwnd);
+// Pure classifier for explicit headless targets (NULL HWND, the Win32
+// desktop window, or a HWND_MESSAGE message-only window which has no visible
+// host presentation surface). Normal application HWNDs are never headless
+// targets and remain subject to R-CORE-WSI-1.1 fail-closed protocol checks.
+constexpr bool isHeadlessWindowTarget(std::uint64_t hwnd, std::uint64_t desktopHwnd,
+                                      bool messageOnlyWindow = false) noexcept {
+  return hwnd == 0u || (desktopHwnd != 0u && hwnd == desktopHwnd) || messageOnlyWindow;
 }
 
 struct SurfaceBindingState {

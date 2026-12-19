@@ -157,7 +157,7 @@ Query::Query(QueryType type) : type_(type) {
   }
   if (type_ == QueryType::TimestampFreq) {
     resolvedValue_ = 1000000000ull;
-  } else if (type_ == QueryType::TimestampDisjoint) {
+  } else if (type_ == QueryType::TimestampDisjoint || type_ == QueryType::VCache) {
     resolvedValue_ = 0ull;
   }
 }
@@ -223,6 +223,12 @@ HRESULT Query::getData(void* output, size_t size, u32 flags, u64 completedSequen
   if (type_ == QueryType::TimestampDisjoint) {
     if (output && size >= sizeof(u32)) {
       *static_cast<u32*>(output) = 0u;
+    }
+    return S_OK;
+  }
+  if (type_ == QueryType::VCache) {
+    if (output && size >= sizeof(VCacheQueryData)) {
+      std::memcpy(output, &kDefaultVCacheQueryData, sizeof(VCacheQueryData));
     }
     return S_OK;
   }
@@ -852,9 +858,10 @@ HResult Device::getQueryData(const std::shared_ptr<Query>& query, void* output, 
       if (deviceLost_ || query->failedIssue_ ||
           (query->issueOrdinal_ && query->issueDeviceEpoch_ != queryDeviceEpoch_))
         return D3DERR_DEVICELOST;
-      // Frequency/disjoint have no per-END GPU data in the existing provider.
+      // Frequency/disjoint/vcache have no per-END GPU data in the existing provider.
       const bool constant = query->type() == QueryType::TimestampFreq ||
-                            query->type() == QueryType::TimestampDisjoint;
+                            query->type() == QueryType::TimestampDisjoint ||
+                            query->type() == QueryType::VCache;
       if (!constant && query->issueOrdinal_) {
         if (query->active_) return S_FALSE;
         switch (upperDevice_->pollQueryFence(query->backendFence_,

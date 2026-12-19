@@ -155,6 +155,8 @@ inline bool isValidPresentationIntervalRaw(UINT interval) {
 // Per-type IDirect3DQuery9::GetDataSize byte size (0 = unsupported type).
 [[nodiscard]] inline DWORD peQueryDataSizeForType(D3DQUERYTYPE type) {
   switch (type) {
+    case D3DQUERYTYPE_VCACHE:
+      return sizeof(D3DDEVINFO_VCACHE);
     case D3DQUERYTYPE_EVENT:
       return sizeof(BOOL);
     case D3DQUERYTYPE_OCCLUSION:

@@ -180,7 +180,7 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   bool flushedForCurrentIssue_ = false;
   bool resolved_ = false;
   std::uint32_t resolvedEpoch_ = 0u;
-  std::array<std::uint8_t, 8> resolvedBytes_{};
+  std::array<std::uint8_t, 16> resolvedBytes_{};
   DWORD resolvedSize_ = 0u;
   const D9CSharedQuerySlot* sharedSlot_ = nullptr;
   std::uint64_t peEndGen_ = 0u;
@@ -196,7 +196,8 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   }
 
   bool isConstantQuery() const noexcept {
-    return type_ == D3DQUERYTYPE_TIMESTAMPFREQ || type_ == D3DQUERYTYPE_TIMESTAMPDISJOINT;
+    return type_ == D3DQUERYTYPE_TIMESTAMPFREQ || type_ == D3DQUERYTYPE_TIMESTAMPDISJOINT ||
+           type_ == D3DQUERYTYPE_VCACHE;
   }
 
 public:

@@ -200,6 +200,10 @@ void testHeadlessProtocolPredicates() {
         "normal application HWND is not a headless target");
   check(!dxmt9::wsi::isHeadlessWindowTarget(0x200u, 0u),
         "non-null HWND with unknown desktop HWND is not a headless target");
+  check(dxmt9::wsi::isHeadlessWindowTarget(0x200u, 0x100u, true),
+        "message-only HWND_MESSAGE window is classified as a headless target");
+  check(!dxmt9::wsi::isHeadlessWindowTarget(0x200u, 0x100u, false),
+        "non-message-only application HWND remains non-headless");
 
   SurfaceBindingState nullHeadless{
       .protocol = SurfaceProtocol::Headless,

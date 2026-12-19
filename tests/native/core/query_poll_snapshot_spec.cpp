@@ -100,6 +100,18 @@ void testFormatterParityAndShortBuffers() {
   checkEq(formatQueryPollResult(QueryType::TimestampDisjoint, {}, &disjoint, sizeof(disjoint)),
           S_OK, "disjoint formatter");
   checkEq(disjoint, 0u, "disjoint value");
+
+  VCacheQueryData vcache{0u, 0u, 0u, 0u};
+  checkEq(queryPollResultBytes(QueryType::VCache), sizeof(VCacheQueryData), "vcache result bytes");
+  checkEq(formatQueryPollResult(QueryType::VCache, {}, &vcache, sizeof(u64)), S_OK,
+          "short vcache still succeeds");
+  checkEq(vcache.pattern, 0u, "short vcache preserves bytes");
+  checkEq(formatQueryPollResult(QueryType::VCache, {}, &vcache, sizeof(vcache)), S_OK,
+          "vcache formatter");
+  checkEq(vcache.pattern, 0x48434143u, "vcache FOURCC CACH");
+  checkEq(vcache.optMethod, 1u, "vcache optMethod");
+  checkEq(vcache.cacheSize, 24u, "vcache cacheSize");
+  checkEq(vcache.magicNumber, 20u, "vcache magicNumber");
 }
 
 void testEligibilityAndIndependentOwner() {
