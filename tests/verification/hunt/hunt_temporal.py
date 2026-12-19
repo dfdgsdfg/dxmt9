@@ -13,6 +13,13 @@ import subprocess
 import sys
 import tomllib
 
+HUNT_DIR = Path(__file__).resolve().parent
+ROOT = HUNT_DIR.parents[2]
+GEN_DIR = ROOT / "tests/verification/generators"
+for _p in (GEN_DIR, HUNT_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
 import benchmark_workloads as benchmarks
 import cop_workloads
 import query_profile
@@ -23,8 +30,7 @@ from query_monitor import (CONTROLS, DRAIN, MIDDLE, MODEL, PREFIX, TLA, Violatio
                            check_control, import_tlc, monitor)
 from temporal_workloads import ADAPTERS, OBJECTIVES, adapter, measure
 
-ROOT = Path(__file__).resolve().parents[2]
-BUILD = ROOT / "build-ephyra/tests/ephyra"
+BUILD = ROOT / "build-ephyra/tests/verification/fuzz"
 SCHEMA = "dxmt9.temporal.v1"
 MODELS = {
     "query": MODEL, "queue": "CommandQueue", "resource": "ProducerMarkReclaim",
@@ -54,7 +60,7 @@ def digest(value):
 
 def audit(target="query"):
     """Each projected property must have a positive config, named mutant and native control."""
-    manifest = tomllib.loads((ROOT / "tests/ephyra/MANIFEST.toml").read_text())
+    manifest = tomllib.loads((ROOT / "tests/verification/fuzz/MANIFEST.toml").read_text())
     targets = {row["driver"]: row for row in manifest["target"]}
     binding = MODELS[target]
     if binding not in targets[ADAPTERS[target]]["tla_models"]:
@@ -408,7 +414,7 @@ def main():
         parser.error("--shape-guide requires --shape-capture and --target sfiv")
     if args.tlc_jar and (args.replay or args.target != "query"):
         parser.error("--tlc-jar requires a new query campaign")
-    scratch = ROOT / "tests/ephyra/out"
+    scratch = ROOT / "tests/verification/fuzz/out"
     scratch.mkdir(exist_ok=True)
     os.environ.setdefault("LLVM_PROFILE_FILE", str(scratch / "temporal-%p.profraw"))
     report = json.loads(args.replay.read_text()) if args.replay else {}
@@ -436,15 +442,18 @@ def main():
     report.update(schema=SCHEMA, target=target, seed=args.seed, cases=args.cases, status="incomplete",
                   argv=sys.argv, python=sys.version, models=audit(target), initial_state="fresh",
                   library_sha256=sha256(library.read_bytes()).hexdigest(),
-                  generator_sha256={p: sha256(Path(__file__).with_name(p).read_bytes()).hexdigest()
-                                    for p in ("hunt_temporal.py", "query_monitor.py", "temporal_workloads.py",
-                                              "query_profile.py", "cop_workloads.py", "benchmark_workloads.py",
-                                              "workload_provenance.py", "workload_shape.py", "queued_pass_cost.py")},
+                  generator_sha256={
+                      p: sha256((HUNT_DIR if p in ("hunt_temporal.py", "query_monitor.py", "queued_pass_cost.py")
+                                 else GEN_DIR).joinpath(p).read_bytes()).hexdigest()
+                      for p in ("hunt_temporal.py", "query_monitor.py", "temporal_workloads.py",
+                                "query_profile.py", "cop_workloads.py", "benchmark_workloads.py",
+                                "workload_provenance.py", "workload_shape.py", "queued_pass_cost.py")},
                   revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)))
     try:
-        database = args.lib_dir.resolve().parents[1] / "compile_commands.json"
-        if database.is_file():
+        database = next((p / "compile_commands.json" for p in args.lib_dir.resolve().parents
+                         if (p / "compile_commands.json").is_file()), None)
+        if database is not None:
             report["compile_commands"] = [e["command"] for e in json.loads(database.read_text())
                                           if Path(e["file"]).name in {ADAPTERS[target] + "_abi.cpp",
                                           "query_schedule.cpp" if target == "query" else ""}]

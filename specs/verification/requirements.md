@@ -222,7 +222,7 @@ GPU readback or concurrency tests. Native property tests remain independent
 of this opt-in toolchain.
 
 **R-VERIF-8.2 (Toolchain and default-build isolation)** Ephyra integration must
-live in an opt-in location (`tests/ephyra/`) isolated from the default Meson
+live in an opt-in location (`tests/verification/fuzz/`) isolated from the default Meson
 build and `meson test` suite so normal native and cross-Wine builds never
 require a Rust/Cargo toolchain or coding-agent execution. The C++ codebase may
 expose only thin, deterministic C-ABI harness libraries compiled with LLVM
@@ -265,12 +265,12 @@ positive as a production counterexample.
 **R-VERIF-8.6 (Normalized upstream and campaign provenance)** Ephyra integration
 must separate and machine-record two provenance tiers using closed enumerations
 aligned with `R-TEST-9.1`:
-- **Upstream tool provenance** (`[upstream]` in `tests/ephyra/MANIFEST.toml`):
+- **Upstream tool provenance** (`[upstream]` in `tests/verification/fuzz/MANIFEST.toml`):
   `upstream_url`, pinned `upstream_commit` (full git SHA), `license = "MIT"`,
   `license_scope` (`external-not-vendored | third-party-mit`), and `notice_path`
   when vendored or mirrored.
 - **Campaign and seed provenance** (`[[campaign]]` / `[[seed]]` in
-  `tests/ephyra/MANIFEST.toml`): `campaign_id`, `dxmt9_commit`,
+  `tests/verification/fuzz/MANIFEST.toml`): `campaign_id`, `dxmt9_commit`,
   `ephyra_commit`, `target_id`, `build_flags` (coverage and sanitizer flags),
   `oracle_kind` (`differential-serial-fake-metal | invariant-tla-mirror |
   parser-memory-safety | cost-budget-invariant`), `coverage_before`,
@@ -278,11 +278,11 @@ aligned with `R-TEST-9.1`:
   `graduated_regressions`.
 
 **R-VERIF-8.7 (Machine-readable manifest and pure-Python audit gate)**
-`tests/ephyra/MANIFEST.toml` must inventory every Ephyra target, retained
-campaign receipt, and minimized seed under `tests/ephyra/` with explicit status
+`tests/verification/fuzz/MANIFEST.toml` must inventory every Ephyra target, retained
+campaign receipt, and minimized seed under `tests/verification/fuzz/` with explicit status
 (`planned | active | graduated | retired`), requirement IDs, and TLA+ invariant
 references. Adding, removing, or renaming a target or committed seed without
-atomically updating `tests/ephyra/MANIFEST.toml` must fail a pure-Python
+atomically updating `tests/verification/fuzz/MANIFEST.toml` must fail a pure-Python
 manifest audit (`scripts/check/check_ephyra_manifest.py`) runnable inside the
 default `meson test` suite with zero Rust/Cargo dependency.
 
@@ -293,11 +293,11 @@ compare against an independent serial reference interpreter, mathematical/ABI
 specification, or TLA+-derived invariant. Every graduated regression in
 `tests/native/` (or adversarial benchmark workload under `R-BENCH-8.2`) must
 carry a machine-readable provenance comment citing its originating
-`campaign_id` and minimized seed SHA-256, and `tests/ephyra/MANIFEST.toml` must
+`campaign_id` and minimized seed SHA-256, and `tests/verification/fuzz/MANIFEST.toml` must
 link back to that file; stale or dangling links are audit failures.
 
 **R-VERIF-8.9 (Committed artifacts versus local scratch boundary)** Only
-`tests/ephyra/MANIFEST.toml`, compact normalized campaign receipts, target
+`tests/verification/fuzz/MANIFEST.toml`, compact normalized campaign receipts, target
 definitions/generators, and minimized counterexample or adversarial perf seeds
 may be committed to git. Raw LLVM `.profraw`/`.profdata` profiles, transient
 hill-climbing logs, and unminimized corpus dumps must stay untracked and

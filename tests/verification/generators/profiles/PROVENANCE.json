@@ -23,7 +23,7 @@
     "query": {
       "file": "cop-day.json",
       "sha256": "7f4dff080e034417e2ed4d6bcdeee0f015138b73c30df57454da69379a2c2568",
-      "generator": "scripts/run_suites/query_profile.py",
+      "generator": "tests/verification/generators/query_profile.py",
       "generator_sha256": "dbbe5a5b4f5f3cf8ce1820f5869eea98b26a65db476f9f855a5bffc0325312ff",
       "method": "reviewed-flush-loop+recent-stall-histogram",
       "procedures": {
@@ -52,7 +52,7 @@
     "stream": {
       "file": "cop-stream.json",
       "sha256": "bc8546853815c16f4e3efb817b84e45631ba808e8e9ac8305b5abae1c5e619ae",
-      "generator": "scripts/run_suites/cop_workloads.py",
+      "generator": "tests/verification/generators/cop_workloads.py",
       "generator_sha256": "c955935344b43a0a38dfa92c9dcf74d45740b8a96f51cf7f00cd65e09ca6fb84",
       "method": "reviewed-lock-branches+synthetic-sizes-and-retirement",
       "procedures": {
@@ -77,7 +77,7 @@
     "pass": {
       "file": "cop-pass.json",
       "sha256": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
-      "generator": "scripts/run_suites/cop_workloads.py",
+      "generator": "tests/verification/generators/cop_workloads.py",
       "generator_sha256": "c955935344b43a0a38dfa92c9dcf74d45740b8a96f51cf7f00cd65e09ca6fb84",
       "method": "reviewed-bind-clear-branches+synthetic-order-and-cuts",
       "procedures": {

@@ -69,3 +69,19 @@ run = "scripts/run_python.sh scripts/verify/cli.py matrix"
 [tasks."verify:gate"]
 description = "Run ordered PR/merge/release verification gate and emit receipt JSON"
 run = "scripts/run_python.sh scripts/verify/cli.py gate --profile pr"
+
+[tasks."bench:build"]
+description = "Build uninstrumented release/-O3/-DNDEBUG native CPU and GPU microbenchmarks"
+run = "meson compile -C build dxmt9-bench dxmt9-bench-gpu"
+
+[tasks."bench:check-seeds"]
+description = "Verify promoted V2 discovery seeds against dxmt9-bench loader and precheck counters"
+run = "scripts/run_python.sh scripts/check/check_bench_seeds.py"
+
+[tasks."bench:cpu"]
+description = "Run observer-off native CPU policy ABBA microbenchmarks (TBDR vs conservative)"
+run = "scripts/run_python.sh scripts/perf/run_pbt_bench.py --mode policy-abba --bin build/benchmarks/dxmt9-bench --compare lowering --batch 8 --warmup 30 --iters 25 --rounds 4"
+
+[tasks."bench:gpu"]
+description = "Run observer-off native Metal 4 GPU policy ABBA microbenchmarks (TBDR vs conservative)"
+run = "scripts/run_python.sh scripts/perf/run_pbt_bench.py --backend gpu --mode policy-abba --bin build/benchmarks/dxmt9-bench-gpu --compare lowering --batch 1 --warmup 5 --iters 15 --rounds 4"

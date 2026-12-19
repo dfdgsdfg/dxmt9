@@ -9,7 +9,7 @@ import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("hunt", ROOT / "scripts/run_suites/hunt_ephyra.py")
+SPEC = importlib.util.spec_from_file_location("hunt", ROOT / "tests/verification/hunt/hunt_ephyra.py")
 H = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(H)
 NATIVE = len(sys.argv) == 3 and sys.argv[1] == "--native"
@@ -52,7 +52,7 @@ class SearchTests(unittest.TestCase):
     @unittest.skipUnless(NATIVE, "requires the opt-in DirectWire adapter")
     def test_frozen_wire_and_invalid_envelopes(self):
         native = H.measure_wire()
-        registry = ROOT / "tests/ephyra/MANIFEST.toml"
+        registry = ROOT / "tests/verification/fuzz/MANIFEST.toml"
         seeds = {s["seed_id"]: s for s in tomllib.loads(registry.read_text())["seed"] if s["perf_corpus"]}
         for metric, trace in (("raw_splits", ("A",) * 4), ("extra_commits", ("D", "PD", "PD", "PD"))):
             item = seeds[metric]

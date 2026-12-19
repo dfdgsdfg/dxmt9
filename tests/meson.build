@@ -95,7 +95,7 @@ dxmt9_tests_conformance_d3d9_inc = include_directories('conformance/d3d9')
 
 if get_option('dxmt9_ephyra')
   dxmt9_native_pe_test_inc = include_directories('native/pe')
-  subdir('ephyra')
+  subdir('verification/fuzz')
 endif
 
 subdir('native/pe')

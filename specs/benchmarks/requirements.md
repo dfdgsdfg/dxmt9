@@ -267,7 +267,7 @@ Traceability: `R-BENCH-1.1`–`1.3`, `R-BENCH-2.1`–`2.6`, `R-VERIF-8.6`–`8.1
 `dxmt9-bench` (CPU) and `dxmt9-bench-gpu` (Metal 4 GPU) execute frozen,
 deterministic canonical V2 command-chunk seeds registered in
 `benchmarks/seeds/MANIFEST.toml`, `benchmarks/seeds/pbt/MANIFEST.toml`, or
-`tests/ephyra/MANIFEST.toml` (`perf_corpus = true`) as native benchmark
+`tests/verification/fuzz/MANIFEST.toml` (`perf_corpus = true`) as native benchmark
 workloads. To preserve `R-BENCH-1.3`, benchmark timing runs must execute
 exclusively on clean release/O3 uninstrumented builds with LLVM coverage
 instrumentation, ASan/UBSan, differential oracles, and per-draw diagnostic
@@ -280,7 +280,7 @@ worst-case render-state churn, aspect-clear churn, RT-to-texture alias hazards,
 or bind amplification—may be frozen as immutable binary seeds and graduated into
 `dxmt9-bench` alongside the synthetic workloads in `R-BENCH-2.2`. Each graduated
 benchmark workload must record its `campaign_id`, seed file path, exact SHA-256
-digest, and workload class in both `tests/ephyra/MANIFEST.toml` and the
+digest, and workload class in both `tests/verification/fuzz/MANIFEST.toml` and the
 benchmark result JSON.
 
 **R-BENCH-8.3 (Same-input provider differential timing)** `dxmt9-bench` (CPU

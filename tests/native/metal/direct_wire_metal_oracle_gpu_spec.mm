@@ -1039,7 +1039,7 @@ void visibilityBufferRotationOracle() {
 
 // [ephyra-provenance]
 // campaign_id: queued-pass-20261216
-// seed: tests/ephyra/seeds/queued-pass-20261216.json
+// seed: tests/verification/fuzz/seeds/queued-pass-20261216.json
 // seed_sha256: cef3488c8e6742c51c2020de6255e42203ee0fbe7ea02375804b57050faa2d77
 void queuedPassDepthStoreOracle() {
   using Schedule = QueuedPassSchedule;

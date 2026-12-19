@@ -2,11 +2,15 @@
 from hashlib import sha256
 from pathlib import Path
 import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[3]
+for _p in (ROOT / "tests/verification/generators", ROOT / "tests/verification/hunt"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import benchmark_workloads as benchmarks
 import cop_workloads as cop
-
-ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT / "build/tests/native/metal/dxmt9-cross-chunk-render-graph-prop-spec"
 MODELS = ("QueuedPassContinuation", "CrossChunkRenderGraph")
 ACTIONS = {"Draw": "D", "Back": "B", "Offscreen": "O", "Rect": "R", "Color": "C",

@@ -161,7 +161,7 @@ cases = 64
 coverage_before = { clean = 0, alias = 0, feedback = 0, commit_excess = 0 }
 coverage_after = { clean = 2, alias = 62, feedback = 42, commit_excess = 63 }
 counterexample_sha256 = []
-graduated_regressions = ["benchmarks/check_ephyra.py"]
+graduated_regressions = ["scripts/check/check_bench_seeds.py"]
 
 [[seed]]
 seed_id = "raw_splits"
@@ -175,7 +175,7 @@ draw_count = "4"
 perf_corpus = true
 target_id = "direct-encoder"
 kind = "adversarial-perf"
-graduated_to = ["benchmarks/check_ephyra.py"]
+graduated_to = ["scripts/check/check_bench_seeds.py"]
 original_case = 56
 original_score = "4/5"
 reduced_score = "3/4"
@@ -193,7 +193,7 @@ draw_count = "4"
 perf_corpus = true
 target_id = "direct-encoder"
 kind = "adversarial-perf"
-graduated_to = ["benchmarks/check_ephyra.py"]
+graduated_to = ["scripts/check/check_bench_seeds.py"]
 original_case = 45
 original_score = "25/27"
 reduced_score = "3/4"

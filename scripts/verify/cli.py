@@ -5,7 +5,7 @@ Delegates to layer-owned runners without duplicating logic:
   - formal/prove.py
   - formal/generator/generate.py
   - Meson (`tests/`)
-  - scripts/run_suites/hunt_*.py
+  - tests/verification/hunt/hunt_*.py
   - scripts/run_suites/run_d3d9_conformance.py
   - scripts/run_apps/run_experiment.py
 """
@@ -92,8 +92,8 @@ def cmd_bind(args: argparse.Namespace) -> int:
 
 def cmd_hunt(args: argparse.Namespace) -> int:
     if args.kind == "direct-wire":
-        return _run_py("scripts/run_suites/hunt_ephyra.py", args.extra)
-    return _run_py("scripts/run_suites/hunt_temporal.py", args.extra)
+        return _run_py("tests/verification/hunt/hunt_ephyra.py", args.extra)
+    return _run_py("tests/verification/hunt/hunt_temporal.py", args.extra)
 
 
 def cmd_test(args: argparse.Namespace) -> int:

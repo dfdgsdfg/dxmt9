@@ -165,7 +165,7 @@ class PbtBenchCorpusTests(unittest.TestCase):
         self.assertEqual(len(seed_rows), len(GEN.WORKLOADS))
         source_assets = recipes.get("source_assets", {})
         for asset_name in ("cop-pass.json", "sfiv.json", "3dmark05.json", "3dmark06.json"):
-            rel = f"agents/skills/workload-hunt/assets/{asset_name}"
+            rel = f"tests/verification/generators/profiles/{asset_name}"
             self.assertIn(rel, source_assets)
             self.assertEqual(sha256((ROOT / rel).read_bytes()).hexdigest(), source_assets[rel])
 

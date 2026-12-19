@@ -44,9 +44,9 @@ bounds, attempted and executed counts, scenario hits and result location.
 For example, a RAW test can require both an alias split and a clean read
 without a split. Generating a pair of views alone establishes neither.
 
-The [offline drivers](../../tests/ephyra/README.md#build-and-replay) reject
+The [offline drivers](../../tests/verification/fuzz/README.md#build-and-replay) reject
 empty runs. The encoder and query drivers enforce observed scenario minima
-and use [concrete traces](../../tests/ephyra/src/replay.rs) to rerun the
+and use [concrete traces](../../tests/verification/fuzz/src/replay.rs) to rerun the
 ordered commands and fault or completion schedule from fresh state.
 
 | Observation | Verdict and verification |
@@ -57,7 +57,7 @@ ordered commands and fault or completion schedule from fresh state.
 | Deliberately faulty control | Accept only the expected property violation. A different failure or a passing mutant fails the control |
 
 Use [native Meson suites](../../tests/README.md) for permanent guards and
-[seeded drivers](../../tests/ephyra/README.md) for optional exploration.
+[seeded drivers](../../tests/verification/fuzz/README.md) for optional exploration.
 Keep regression evidence separate from the cost of executing the harness.
 
 ---
@@ -920,7 +920,7 @@ Boundary ownership:
 | `tests/native/observability/` | Perfetto tracing, query observers, and perf counter specs | session lifecycle, GPU retirement, snapshot/diagnostic stores |
 | `tests/native/support/` & `smoke/` | Shared fixtures (no `main()`) / smoke bootstrap | reusable test helpers and `dxmt9-smoke` |
 | `tests/scripts/` | Python unit specs (`test_*.py`) + static/manifest audit wiring | runner, perf/tracing/retention analyzer, PE ABI/codegen/style audit specs |
-| `tests/ephyra/` | Opt-in Rust drivers and native C ABI adapters | DirectWire/state/lifetime differential and property checks |
+| `tests/verification/` | Cross-cutting formal-bound verification (`generators/`, `property/`, `fuzz/`, `hunt/`) | Lean differential specs, workload profiles, opt-in Ephyra Cargo crate/C ABI adapters, and cost/temporal search |
 | `tests/shader_runner/` | Native macOS runtime readback harness | `.shader_test` corpus, dxmt9-local extended probes, framebuffer readback evidence |
 | `tests/conformance/d3d9/` | Windows PE binaries under Wine | Wine-oracle D3D9 ABI, HRESULT, COM lifetime, state-machine compatibility |
 | `tests/integration/{wsi_present,tracing}/` | Wine + WSI / live Perfetto trace smoke (`-I` via build flags, no `../` includes) | HWND-to-Metal-layer presentation & closed-window tracing capture |
@@ -941,20 +941,15 @@ Under the first-class formal verification topology (`R-VERIF-41`,
   - `tests/verification/generators/` — formal-derived property, trace,
     schedule, and mutation input generators; `Dxmt9Reduction`-aligned
     shrinkers; canonical `dxmt9-v1` replay format; scenario-hit coverage
-    matrices; and workload profiles/provenance (currently split across
-    `tests/ephyra/`, `scripts/run_suites/*workloads*.py`, and
-    `agents/skills/workload-hunt/assets/`),
+    matrices; and reviewed workload profiles/provenance (`profiles/`),
   - `tests/verification/property/` — valid-grammar Lean oracle ↔ C++
     differential specs, cross-domain C ABI model-bound PBT, and TLC
-    counterexample projection/replay (currently staged under
-    `tests/native/metal/*_lean_differential_prop_spec.cpp` and valid-grammar
-    drivers in `tests/ephyra/`),
-  - `tests/verification/fuzz/` — malformed/adversarial mutation fuzzers,
-    coverage feedback, sanitizer lanes, `MANIFEST.toml`, and minimized
-    promoted `seeds/` (currently staged at `tests/ephyra/`),
+    counterexample projection/replay,
+  - `tests/verification/fuzz/` — opt-in Ephyra Cargo crate & C ABI adapters,
+    malformed/adversarial mutation fuzzers, coverage feedback, sanitizer lanes,
+    `MANIFEST.toml`, and minimized promoted `seeds/`,
   - `tests/verification/hunt/` — deterministic cost/temporal search drivers,
-    capture workload-shape comparison, and worst-case stress seeds (currently
-    staged in `scripts/run_suites/hunt_{ephyra,temporal}.py`).
+    capture workload-shape comparison, and worst-case stress seeds.
 - Placement rule: use `tests/native/<domain>/*_prop_spec.cpp` for a single
   domain's pure header/predicate; `tests/verification/property/` for valid
   histories against a Lean oracle or cross-domain C ABI;

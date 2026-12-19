@@ -4,8 +4,8 @@ The [target registry](MANIFEST.toml) lists the optional native C ABI adapters,
 requirements and exclusions. The standalone Rust drivers generate seeded cases
 without external crates, Wine, GPU execution or an upstream checkout. The
 registry pins the external MIT Ephyra reference. LLVM reports guide manual
-generator changes. See [generated checks and cost search](../../specs/verification/spec.md#generated-implementation-checks)
-for evidence limits and [test rules](../../agents/rules/test.rules.md) for triage.
+generator changes. See [generated checks and cost search](../../../specs/verification/spec.md#generated-implementation-checks)
+for evidence limits and [test rules](../../../agents/rules/test.rules.md) for triage.
 
 ## Build and replay
 
@@ -21,20 +21,20 @@ build the entire Ephyra suite before selecting an individual driver.
 
 ```sh
 meson setup build-ephyra -Ddxmt9_ephyra=true
-mkdir -p tests/ephyra/out
-LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/smoke-%p.profraw" \
+mkdir -p tests/verification/fuzz/out
+LLVM_PROFILE_FILE="$PWD/tests/verification/fuzz/out/smoke-%p.profraw" \
   meson test -C build-ephyra --suite ephyra --print-errorlogs
-RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra" \
-  LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/unit-%p.profraw" \
-  cargo test --offline --manifest-path tests/ephyra/Cargo.toml
-RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra" \
-  LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/v2-%p.profraw" \
-  cargo run --offline --manifest-path tests/ephyra/Cargo.toml \
+RUSTFLAGS="-L native=$PWD/build-ephyra/tests/verification/fuzz -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/verification/fuzz" \
+  LLVM_PROFILE_FILE="$PWD/tests/verification/fuzz/out/unit-%p.profraw" \
+  cargo test --offline --manifest-path tests/verification/fuzz/Cargo.toml
+RUSTFLAGS="-L native=$PWD/build-ephyra/tests/verification/fuzz -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/verification/fuzz" \
+  LLVM_PROFILE_FILE="$PWD/tests/verification/fuzz/out/v2-%p.profraw" \
+  cargo run --offline --manifest-path tests/verification/fuzz/Cargo.toml \
   --bin v2_validator_pbt -- 12345 10000
-xcrun llvm-profdata merge -sparse tests/ephyra/out/v2-*.profraw \
-  -o tests/ephyra/out/v2.profdata
-xcrun llvm-cov report build-ephyra/tests/ephyra/libdxmt9_ephyra_v2_validator.dylib \
-  -instr-profile=tests/ephyra/out/v2.profdata
+xcrun llvm-profdata merge -sparse tests/verification/fuzz/out/v2-*.profraw \
+  -o tests/verification/fuzz/out/v2.profdata
+xcrun llvm-cov report build-ephyra/tests/verification/fuzz/libdxmt9_ephyra_v2_validator.dylib \
+  -instr-profile=tests/verification/fuzz/out/v2.profdata
 ```
 
 Meson runs the C smokes, registry checks and an opt-in native search replay.
@@ -53,7 +53,7 @@ a RAW split, a commit and a checked fault. Query campaigns require successful
 BEGIN/END, a contribution, a FLUSH poll and ready, failed and pending reads.
 Each minimum is one actual hit. Short runs can miss these minima.
 
-The encoder and query drivers save failed checks under `tests/ephyra/out/`.
+The encoder and query drivers save failed checks under `tests/verification/fuzz/out/`.
 Their `dxmt9-v1` traces contain decimal C ABI fields in execution order, including
 chunk cuts and fault ordinal or completion actions. Each starts from fresh state.
 The last comment records the first result and isolated recheck. Replay checks
@@ -61,10 +61,10 @@ the property again without generating earlier cases. Save a normal case with
 a zero-based index and a new path, using the same build environment as above.
 
 ```sh
-export RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra"
-export LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/replay-%p.profraw"
-cargo run --offline --manifest-path tests/ephyra/Cargo.toml --bin query_lifecycle_pbt -- 12345 10000 --save-case 5 tests/ephyra/out/query.trace
-cargo run --offline --manifest-path tests/ephyra/Cargo.toml --bin query_lifecycle_pbt -- --replay tests/ephyra/out/query.trace
+export RUSTFLAGS="-L native=$PWD/build-ephyra/tests/verification/fuzz -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/verification/fuzz"
+export LLVM_PROFILE_FILE="$PWD/tests/verification/fuzz/out/replay-%p.profraw"
+cargo run --offline --manifest-path tests/verification/fuzz/Cargo.toml --bin query_lifecycle_pbt -- 12345 10000 --save-case 5 tests/verification/fuzz/out/query.trace
+cargo run --offline --manifest-path tests/verification/fuzz/Cargo.toml --bin query_lifecycle_pbt -- --replay tests/verification/fuzz/out/query.trace
 ```
 
 | Driver under `src/bin/` | Useful observation |
@@ -132,17 +132,17 @@ budget is claimed for this state-only target.
 
 ```sh
 meson compile -C build-ephyra dxmt9-ephyra-direct-state-smoke dxmt9-ephyra-v2-validator-smoke
-mkdir -p tests/ephyra/out
-LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/direct-smoke-%p.profraw" \
-  ./build-ephyra/tests/ephyra/dxmt9-ephyra-direct-state-smoke
-RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra" \
-  LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/direct-%p.profraw" \
-  cargo run --offline --manifest-path tests/ephyra/Cargo.toml \
+mkdir -p tests/verification/fuzz/out
+LLVM_PROFILE_FILE="$PWD/tests/verification/fuzz/out/direct-smoke-%p.profraw" \
+  ./build-ephyra/tests/verification/fuzz/dxmt9-ephyra-direct-state-smoke
+RUSTFLAGS="-L native=$PWD/build-ephyra/tests/verification/fuzz -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/verification/fuzz" \
+  LLVM_PROFILE_FILE="$PWD/tests/verification/fuzz/out/direct-%p.profraw" \
+  cargo run --offline --manifest-path tests/verification/fuzz/Cargo.toml \
   --bin direct_state_pbt -- 12345 5000
-xcrun llvm-profdata merge -sparse tests/ephyra/out/direct-*.profraw \
-  -o tests/ephyra/out/direct.profdata
-xcrun llvm-cov report build-ephyra/tests/ephyra/libdxmt9_ephyra_direct_state.dylib \
-  -instr-profile=tests/ephyra/out/direct.profdata \
+xcrun llvm-profdata merge -sparse tests/verification/fuzz/out/direct-*.profraw \
+  -o tests/verification/fuzz/out/direct.profdata
+xcrun llvm-cov report build-ephyra/tests/verification/fuzz/libdxmt9_ephyra_direct_state.dylib \
+  -instr-profile=tests/verification/fuzz/out/direct.profdata \
   src/dxmt9/metal/dxmt9_direct_encode_state.cpp
 ```
 
@@ -197,14 +197,14 @@ upstream Ephyra minimizer or coverage evolution is claimed.
 
 ```sh
 meson compile -C build-ephyra dxmt9-ephyra-direct-encoder dxmt9-ephyra-direct-encoder-smoke
-RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra" \
-  LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/encoder-%p.profraw" \
-  cargo run --offline --manifest-path tests/ephyra/Cargo.toml \
+RUSTFLAGS="-L native=$PWD/build-ephyra/tests/verification/fuzz -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/verification/fuzz" \
+  LLVM_PROFILE_FILE="$PWD/tests/verification/fuzz/out/encoder-%p.profraw" \
+  cargo run --offline --manifest-path tests/verification/fuzz/Cargo.toml \
   --bin direct_encoder_pbt -- 12345 5000
-xcrun llvm-profdata merge -sparse tests/ephyra/out/encoder-*.profraw \
-  -o tests/ephyra/out/encoder.profdata
-xcrun llvm-cov report build-ephyra/tests/ephyra/libdxmt9_ephyra_direct_encoder.dylib \
-  -instr-profile=tests/ephyra/out/encoder.profdata \
+xcrun llvm-profdata merge -sparse tests/verification/fuzz/out/encoder-*.profraw \
+  -o tests/verification/fuzz/out/encoder.profdata
+xcrun llvm-cov report build-ephyra/tests/verification/fuzz/libdxmt9_ephyra_direct_encoder.dylib \
+  -instr-profile=tests/verification/fuzz/out/encoder.profdata \
   src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp
 ```
 
@@ -232,11 +232,11 @@ Build the opt-in encoder adapter first. Choose a new output directory per run.
 
 ```sh
 meson compile -C build-ephyra dxmt9-ephyra-direct-encoder
-bash scripts/run_python.sh scripts/run_suites/hunt_ephyra.py --seed 12345 --cases 64 --out tests/ephyra/out/search
-bash scripts/run_python.sh scripts/run_suites/hunt_ephyra.py --replay tests/ephyra/out/search/report.json
+bash scripts/run_python.sh tests/verification/hunt/hunt_ephyra.py --seed 12345 --cases 64 --out tests/verification/fuzz/out/search
+bash scripts/run_python.sh tests/verification/hunt/hunt_ephyra.py --replay tests/verification/fuzz/out/search/report.json
 ```
 
-The [search driver](../../scripts/run_suites/hunt_ephyra.py) builds one V2
+The [search driver](../hunt/hunt_ephyra.py) builds one V2
 chunk with a bound color surface and 4–32 draws. Each reads an alias (`A`)
 or distinct owner (`D`), optionally after a full (`C`) or partial (`P`) clear.
 The validator and serial oracle check each policy from fresh state. A bare
@@ -254,20 +254,20 @@ checks the oracles and compares both counter sets. A reproduced violation
 still returns a failing exit status. Incomplete campaigns cannot graduate.
 
 Use the local output manifest for loader checks. The [registered seeds](MANIFEST.toml)
-have a [separate native check](../../benchmarks/check_ephyra.py). Coverage
+have a [separate native check](../../../scripts/check/check_bench_seeds.py). Coverage
 fields on this campaign count scenario hits. Timing, GPU behavior and
 coverage-guided mutation are outside this search.
 
 ## Search temporal schedules
 
-Use the opt-in build above. The [runner](../../scripts/run_suites/hunt_temporal.py)
+Use the opt-in build above. The [runner](../hunt/hunt_temporal.py)
 uses the same instrumented adapters as the seeded drivers. All outputs go
 to a new directory. No Rust process, Wine or GPU is needed for this lane.
 
 ```sh
 meson test -C build-ephyra --suite ephyra --print-errorlogs
-bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --target query --seed 12345 --cases 128 --out tests/ephyra/out/query-search
-bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --replay tests/ephyra/out/query-search/report.json
+bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py --target query --seed 12345 --cases 128 --out tests/verification/fuzz/out/query-search
+bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py --replay tests/verification/fuzz/out/query-search/report.json
 ```
 
 For an end-to-end model check, supply a local TLC jar. The runner copies the
@@ -277,8 +277,8 @@ supported TLC states into actions and replays each with the ordinary native
 adapter and the matching test mutation. Replay needs the saved `tlc/` directory.
 
 ```sh
-bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --tlc-jar "$TLA2TOOLS_JAR" --out tests/ephyra/out/query-tlc
-bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py --replay tests/ephyra/out/query-tlc/report.json
+bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py --tlc-jar "$TLA2TOOLS_JAR" --out tests/verification/fuzz/out/query-tlc
+bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py --replay tests/verification/fuzz/out/query-tlc/report.json
 ```
 
 | Target | Ordered work and cost |
@@ -298,7 +298,7 @@ The four service schedules use 4–8 work items. `Hold` delays service and
 `Release` makes it available. Compare the excess count per item with eager
 service on the same work. These are controlled schedules, not measured waits.
 The query adapter separates the request, publication, submission, completion
-and read. Its [monitor](../../scripts/run_suites/query_monitor.py) checks each
+and read. Its [monitor](../hunt/query_monitor.py) checks each
 event against an ordered reference. A pending prefix stays outstanding.
 Reset or reissue cancels the old obligation. Only the specific TLC stutter
 with no enabled Submit, Complete or Read witnesses the lost-progress control.
@@ -329,11 +329,11 @@ After the [build steps](#build-and-replay), run the focused tests and
 two deterministic streams from the repository root.
 
 ```sh
-export RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra"
-export LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/elision-%p.profraw"
-cargo test --offline --manifest-path tests/ephyra/Cargo.toml --bin pass_store_elision_pbt
+export RUSTFLAGS="-L native=$PWD/build-ephyra/tests/verification/fuzz -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/verification/fuzz"
+export LLVM_PROFILE_FILE="$PWD/tests/verification/fuzz/out/elision-%p.profraw"
+cargo test --offline --manifest-path tests/verification/fuzz/Cargo.toml --bin pass_store_elision_pbt
 for seed in 12345 987654; do
-  cargo run --offline --manifest-path tests/ephyra/Cargo.toml \
+  cargo run --offline --manifest-path tests/verification/fuzz/Cargo.toml \
     --bin pass_store_elision_pbt -- "$seed" 50000 || exit 1
 done
 ```
@@ -355,16 +355,16 @@ attachment store. Build the native test as well as the Ephyra adapter.
 ```sh
 meson compile -C build dxmt9-cross-chunk-render-graph-prop-spec
 meson compile -C build-ephyra dxmt9_ephyra_pass_store_elision
-mkdir -p tests/ephyra/out
-work=$(mktemp -d tests/ephyra/out/queued-XXXXXXXX)
+mkdir -p tests/verification/fuzz/out
+work=$(mktemp -d tests/verification/fuzz/out/queued-XXXXXXXX)
 for target in pass 3dmark06; do
   profile=3dmark06
   if [ "$target" = pass ]; then profile=cop-pass; fi
-  scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
+  scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
     --target "$target" --seed 12345 --cases 1024 --queued-encoder \
-    --workload-profile "agents/skills/workload-hunt/assets/$profile.json" \
+    --workload-profile "tests/verification/generators/profiles/$profile.json" \
     --out "$work/$target" || exit 1
-  scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
+  scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
     --replay "$work/$target/report.json" || exit 1
 done
 ```
@@ -385,7 +385,7 @@ policies on identical draws and clears.
 
 The native test compares each load with a store-all reference before the
 next clear can hide a lost value. It checks final memory, draw count and
-effective stores. The [batch reader](../../scripts/run_suites/queued_pass_cost.py)
+effective stores. The [batch reader](../hunt/queued_pass_cost.py)
 retains each lane's pass count and color, depth and stencil stores.
 `check_budget` independently computes the following costs for this grammar.
 
@@ -422,25 +422,25 @@ have separate native fixtures outside these two action alphabets.
 
 ### Workload profiles
 
-Use [workload-hunt](../../agents/skills/workload-hunt/SKILL.md) to run the
+Use [workload-hunt](../../../agents/skills/workload-hunt/SKILL.md) to run the
 portable campaigns. Pass `--workload-profile FILE` to a new `query`,
 `stream`, `pass`, `sfiv`, `3dmark05` or `3dmark06` hunt.
 Replay checks the embedded profile digest, regenerates
 the projected and perturbed inputs and verifies their paired counters.
 Unprofiled hunts need no game data.
 
-The [CoP provenance manifest](../../agents/skills/workload-hunt/assets/PROVENANCE.json)
+The [CoP provenance manifest](../generators/profiles/PROVENANCE.json)
 pins the three portable profile files, their generators and the five reviewed
-procedures. The [benchmark manifest](../../agents/skills/workload-hunt/assets/BENCHMARKS.json)
+procedures. The [benchmark manifest](../generators/profiles/BENCHMARKS.json)
 records seven decompilations and one instruction range across three executables.
 Bundled campaigns save a `workload_provenance` reference. The
 manifest hashes exact file bytes while `workload_sha256` hashes canonical
 JSON for replay. Custom copies stay independent. The ordinary temporal
 tests check profile drift and inspect the Git index for misplaced raw
-artifacts. See [evidence checks](../../agents/skills/workload-hunt/SKILL.md#check-or-refresh-evidence)
+artifacts. See [evidence checks](../../../agents/skills/workload-hunt/SKILL.md#check-or-refresh-evidence)
 for the optional private archive verification.
 
-The [benchmark generator](../../scripts/run_suites/benchmark_workloads.py)
+The [benchmark generator](../generators/benchmark_workloads.py)
 accepts 1–16 patterns of 4–8 actions, covering all action kinds for that title.
 Order, resource IDs, offsets, draw counts and cuts are synthetic. Each
 perturbation inserts one `+cut` before an action. The eager lane ignores
@@ -486,14 +486,14 @@ module for SFIV and 3DMark. CoP's reviewed module is a separate renderer DLL.
 The action mix cannot establish relative timing.
 
 ```sh
-mkdir -p tests/ephyra/out
-bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
+mkdir -p tests/verification/fuzz/out
+bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
   --target sfiv --seed 12345 --cases 128 \
-  --workload-profile agents/skills/workload-hunt/assets/sfiv.json \
+  --workload-profile tests/verification/generators/profiles/sfiv.json \
   --shape-capture experiments/output/benchmarks-h041-1216-ec8fc215/sfiv.json \
-  --shape-guide --out tests/ephyra/out/sfiv-shape
-bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
-  --replay tests/ephyra/out/sfiv-shape/report.json
+  --shape-guide --out tests/verification/fuzz/out/sfiv-shape
+bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
+  --replay tests/verification/fuzz/out/sfiv-shape/report.json
 ```
 
 `--shape-guide` uses the captured SFIV `draw_shared_up_calls / draw_calls`
@@ -507,7 +507,7 @@ with the matching target and profile, omitting `--shape-guide`. CoP captures
 can be compared with `query`, `stream` or `pass` projections. Aggregate query,
 lock and render counters are surfaced while unmeasured histories stay unknown.
 
-The [R2 generator](../../scripts/run_suites/cop_workloads.py) accepts 4–8
+The [R2 generator](../generators/cop_workloads.py) accepts 4–8
 actions per pattern. These templates exercise reviewed control flow with
 synthetic sizes, ordering and handoffs. They have no measured weights.
 
@@ -527,7 +527,7 @@ synthetic sizes, ordering and handoffs. They have no measured weights.
   Subtract eager discards to count retained aspects in this model.
   The report's `eager` lane has no cuts and `scheduled` honors them.
 
-The [profile builder](../../scripts/run_suites/query_profile.py) represents
+The [profile builder](../generators/query_profile.py) represents
 an occlusion GetData FLUSH loop as weights indexed by pending calls before
 success. A null `capture` marks synthetic weights. For the CoP probe, filter
 by issue frame, track the last two ENDs per object, generation and epoch
@@ -554,24 +554,24 @@ effect against the owning contract and retain a test of the corrected oracle.
 For example, a draw after a color-write mask change requires pipeline
 invalidation. Requiring unrelated vertex constants would report a false
 failure. An implementation defect or a reproducible stress workload follows
-the [verification requirements](../../specs/verification/requirements.md#8-optional-property-testing-fuzzing-and-cost-search)
+the [verification requirements](../../../specs/verification/requirements.md#8-optional-property-testing-fuzzing-and-cost-search)
 and the steps below.
 
-1. Minimize a reproducer and retain its exact bytes under `tests/ephyra/seeds/`.
+1. Minimize a reproducer and retain its exact bytes under `tests/verification/fuzz/seeds/`.
 2. Record a `[[campaign]]` with source/tool commits, date, build flags, oracle,
    before/after coverage and discovered seeds; add a `[[seed]]` with its SHA-256,
    target/campaign IDs, kind and `graduated_to` files. Preserve full provenance
    fields from `specs/verification/requirements.md` R-VERIF-8.6.
 3. Add a deterministic fixture to `tests/native/` (and a GPU oracle when needed)
    before marking a bug fixed. Its adjacent comment must contain
-   `[ephyra-provenance]`, `campaign_id: ...`, `seed: tests/ephyra/seeds/...`,
+   `[ephyra-provenance]`, `campaign_id: ...`, `seed: tests/verification/fuzz/seeds/...`,
    and `seed_sha256: ...`. The audit checks both link directions and seed parity.
 4. Worst-case performance seeds may set `perf_corpus = true` only when registered
    with a `dxmt9-bench` workload carrying the same provenance. Counter verification
    and timing are separate passes; timing uses clean release/O3 binaries without
    coverage, sanitizers or differential observers. Native results do not replace
    supervised wild ABBA promotion evidence. Check
-   [comparison eligibility](../../specs/benchmarks/spec.md#comparison-eligibility)
+   [comparison eligibility](../../../specs/benchmarks/spec.md#comparison-eligibility)
    before interpreting a timing delta.
 
 Raw profiles, Cargo outputs and campaign logs are ignored scratch in `out/` and

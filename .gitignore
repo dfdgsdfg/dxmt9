@@ -4,6 +4,10 @@ build/
 build-*/
 builddir/
 # Offline Ephyra campaign scratch and Rust build artifacts.
+tests/verification/fuzz/out/
+tests/verification/fuzz/target/
+tests/verification/fuzz/**/*.profraw
+tests/verification/fuzz/**/*.profdata
 tests/ephyra/out/
 tests/ephyra/target/
 tests/ephyra/**/*.profraw
@@ -41,15 +45,15 @@ experiments/output/*
 ghidra-checkpoint/
 *.pe
 # Only reviewed workload profiles and their provenance belong in this directory.
-/agents/skills/workload-hunt/assets/*
-!/agents/skills/workload-hunt/assets/cop-day.json
-!/agents/skills/workload-hunt/assets/cop-stream.json
-!/agents/skills/workload-hunt/assets/cop-pass.json
-!/agents/skills/workload-hunt/assets/PROVENANCE.json
-!/agents/skills/workload-hunt/assets/BENCHMARKS.json
-!/agents/skills/workload-hunt/assets/sfiv.json
-!/agents/skills/workload-hunt/assets/3dmark05.json
-!/agents/skills/workload-hunt/assets/3dmark06.json
+/tests/verification/generators/profiles/*
+!/tests/verification/generators/profiles/cop-day.json
+!/tests/verification/generators/profiles/cop-stream.json
+!/tests/verification/generators/profiles/cop-pass.json
+!/tests/verification/generators/profiles/PROVENANCE.json
+!/tests/verification/generators/profiles/BENCHMARKS.json
+!/tests/verification/generators/profiles/sfiv.json
+!/tests/verification/generators/profiles/3dmark05.json
+!/tests/verification/generators/profiles/3dmark06.json
 # Generated Render Tape bundles are large and reproducible. Curated fixtures
 # live under experiments/render-tapes/curated/ and are added deliberately with
 # `git add -f`; already tracked fixtures remain visible regardless of this rule.

@@ -12,7 +12,8 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts/run_suites"))
+sys.path.insert(0, str(ROOT / "tests/verification/generators"))
+sys.path.insert(0, str(ROOT / "tests/verification/hunt"))
 import benchmark_workloads as benchmarks
 import cop_workloads as cop
 import hunt_temporal as hunt
@@ -197,7 +198,7 @@ class MonitorTests(unittest.TestCase):
             hunt.replay("query", reference, report)
 
 
-COP_PROFILE = ROOT / "agents/skills/workload-hunt/assets/cop-day.json"
+COP_PROFILE = ROOT / "tests/verification/generators/profiles/cop-day.json"
 
 
 def cop_profile(target):

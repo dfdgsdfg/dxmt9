@@ -8,14 +8,14 @@ import tomllib
 
 # [ephyra-provenance]
 # campaign_id: wire-20261215T224406586892Z
-# seed: tests/ephyra/seeds/raw_splits.bin
+# seed: tests/verification/fuzz/seeds/raw_splits.bin
 # seed_sha256: c3a628105aa3b10d74e964a01632699559450d64de8e47ab8330f0f6e4497220
 # [ephyra-provenance]
 # campaign_id: wire-20261215T224406586892Z
-# seed: tests/ephyra/seeds/extra_commits.bin
+# seed: tests/verification/fuzz/seeds/extra_commits.bin
 # seed_sha256: 2ceafd2adeddc5677a564d1f2477c640bde3d5620e8233f8b128517594521d28
-ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = ROOT / "tests/ephyra/MANIFEST.toml"
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = ROOT / "tests/verification/fuzz/MANIFEST.toml"
 
 
 def main():

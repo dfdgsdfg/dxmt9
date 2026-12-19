@@ -2,11 +2,9 @@
 description: Formal-bound verification, input generators, valid-grammar property/differential checks, malformed fuzzing, cost/temporal hunting, and subdomain router
 paths:
   - "tests/verification/**"
-  - "tests/ephyra/**"
   - "scripts/verify/**"
-  - "scripts/run_suites/hunt_*"
   - "specs/verification/**"
-globs: "{tests/verification/**,tests/ephyra/**,scripts/verify/**,scripts/run_suites/hunt_*}"
+globs: "{tests/verification/**,scripts/verify/**}"
 alwaysApply: false
 ---
 
@@ -95,7 +93,7 @@ thin cross-layer orchestration.
   builds (`R-VERIF-8.2`). Default manifest audits must run with zero Cargo
   dependency (`dxmt9-ephyra-manifest-check`).
 - Follow the
-  [graduation procedure](../../tests/ephyra/README.md#graduate-discoveries):
+  [graduation procedure](../../tests/verification/fuzz/README.md#graduate-discoveries):
   minimize into `seeds/`, record `[[campaign]]` and `[[seed]]` in
   `MANIFEST.toml`, and add a Cargo-free `tests/native/` regression carrying
   `[ephyra-provenance]` (`campaign_id`, `seed`, `seed_sha256`).
@@ -105,7 +103,7 @@ thin cross-layer orchestration.
 ## 4. Cost & Temporal Hunting (`tests/verification/hunt/`)
 
 - Follow the [cost search protocol](../../specs/verification/spec.md#cost-guided-search)
-  and [temporal campaign rules](../../tests/ephyra/README.md#search-temporal-schedules).
+  and [temporal campaign rules](../../tests/verification/fuzz/README.md#search-temporal-schedules).
 - Keep **correctness failures**, **hard budget violations**, and **valid
   expensive cases** strictly separate. Preserve paired inputs, raw counts, and
   per-objective maxima before reducing a case.

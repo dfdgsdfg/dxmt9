@@ -1,5 +1,6 @@
 build/
 build-*/
+tests/verification/fuzz/out/**
 tests/ephyra/out/**
 *.generated.h
 *.generated.hpp

@@ -150,8 +150,11 @@ Keep edits scoped to changed lines, build with `warning_level=2` and
   its observable evidence. See [tests/README.md](tests/README.md) for suites.
 - `tests/native/` — owner-specific unit, property, fake-backend and Metal GPU
   tests. Keep portable predicates independently testable without Wine or Metal.
-- `tests/ephyra/` — optional seeded Rust drivers and C ABI adapters. Normal
-  Meson runs audit the registry without running the generators.
+- `tests/verification/` — formal-bound verification (`generators/` workload &
+  schedule synthesis + reviewed profiles, `property/` Lean↔C++ differential
+  specs, `fuzz/` opt-in Ephyra Cargo crate + C ABI adapters + `MANIFEST.toml` +
+  `seeds/`, `hunt/` cost-guided & temporal schedule search). Normal Meson runs
+  audit the registries without running Rust/Cargo generators.
 - `tests/shader_runner/` — `shader_runner_dxmt9` + manifest-driven
   `.shader_test` corpus.
 - `tests/conformance/` — Wine-oracle PE D3D9 conformance (Wine tests are

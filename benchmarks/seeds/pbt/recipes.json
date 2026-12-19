@@ -5,10 +5,10 @@
   "cases_per_workload": 64,
   "target_draws": 512,
   "source_assets": {
-    "agents/skills/workload-hunt/assets/cop-pass.json": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
-    "agents/skills/workload-hunt/assets/sfiv.json": "76d6fa5164946edc3fdf3b26c9837763658a7f36b83b159895493d1f3a27f1fc",
-    "agents/skills/workload-hunt/assets/3dmark05.json": "7e991edd78d0710be948370caaa31800e28b0bbef69c32b472a14723621de1a1",
-    "agents/skills/workload-hunt/assets/3dmark06.json": "427034d706da20f3ad253b5f71a80abc5c28a111fd7c21e4490f38d998573a80"
+    "tests/verification/generators/profiles/cop-pass.json": "47cc66921cd4541b3854d5080e9008d519bbecbf08da47716adf13c4efa4288f",
+    "tests/verification/generators/profiles/sfiv.json": "76d6fa5164946edc3fdf3b26c9837763658a7f36b83b159895493d1f3a27f1fc",
+    "tests/verification/generators/profiles/3dmark05.json": "7e991edd78d0710be948370caaa31800e28b0bbef69c32b472a14723621de1a1",
+    "tests/verification/generators/profiles/3dmark06.json": "427034d706da20f3ad253b5f71a80abc5c28a111fd7c21e4490f38d998573a80"
   },
   "workloads": {
     "steady_512": {

@@ -165,7 +165,7 @@ ordinal under the same FEX policy. These captures lack that timing detail.
   draw fraction was 16.781% against the guided 1/6 (16.667%). The timed-out
   capture retains its partial status. The 05 indexed fraction was 98.51%
   against 100% in the projection. The 06 clear and attachment mix remains
-  unknown. The [workload comparison](../../../tests/ephyra/README.md#compare-a-captures-workload-shape)
+  unknown. The [workload comparison](../../../tests/verification/fuzz/README.md#compare-a-captures-workload-shape)
   checks action coverage and ordering separately from timing.
 - **P4** here denotes the benchmark-only control for FEX DynamicL1Cache.
   `--fex-l1 fixed` delivered `FEX_DYNAMICL1CACHE=0` to the Wine launch

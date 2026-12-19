@@ -6,7 +6,7 @@ description: Guide offline dxmt9 property fuzzing and temporal cost hunts with r
 # Workload-guided D3D9 hunting
 
 Run from the dxmt9 root. Read the [test rules](../../rules/test.rules.md)
-and use the [Ephyra build](../../../tests/ephyra/README.md#build-and-replay).
+and use the [Ephyra build](../../../tests/verification/fuzz/README.md#build-and-replay).
 Start with an observable effect such as repeated per-issue requests after a
 grouped cut. Keep the property oracle independent of the input profile.
 
@@ -16,25 +16,25 @@ Select the target matching the question. Use query, stream and pass together
 for a general CoP hunt. The saved inputs run without the game,
 REA, a capture, Wine or a GPU.
 
-The [CoP](assets/PROVENANCE.json) and [benchmark](assets/BENCHMARKS.json)
+The [CoP](../../../tests/verification/generators/profiles/PROVENANCE.json) and [benchmark](../../../tests/verification/generators/profiles/BENCHMARKS.json)
 manifests link each profile to
 the reviewed module, procedure VAs and RVAs, tool settings, archived evidence
 hashes, generator and optional calibration run. The runner checks bundled
 profiles and records the manifest digest in each new report. Keep experimental
-copies under `tests/ephyra/out/` so they do not inherit that attribution.
+copies under `tests/verification/fuzz/out/` so they do not inherit that attribution.
 
 | Target | Evidence and question |
 |---|---|
-| [query](assets/cop-day.json) | CoP Day capture and R2 retry loop. Does a grouped publication add a second request while the result is pending? |
-| [stream](assets/cop-stream.json) | Static R2 lock rules. Do delayed retirements force chunk seals or new backings at a wrap? |
-| [pass](assets/cop-pass.json) | Static R2 attachment and clear branches. Does a chunk cut force a pass restart or prevent depth/stencil discard? |
-| [sfiv](assets/sfiv.json) | Do UP slices replace stream zero correctly when a normal stream returns or an encoder restarts? |
-| [3dmark05](assets/3dmark05.json) | Do offset changes and repeated indexed bindings use the right stream slot across a pass restart? |
-| [3dmark06](assets/3dmark06.json) | Does a color-only clear preserve depth and stencil? Can a color and depth clear discard just depth before a chunk cut? |
+| [query](../../../tests/verification/generators/profiles/cop-day.json) | CoP Day capture and R2 retry loop. Does a grouped publication add a second request while the result is pending? |
+| [stream](../../../tests/verification/generators/profiles/cop-stream.json) | Static R2 lock rules. Do delayed retirements force chunk seals or new backings at a wrap? |
+| [pass](../../../tests/verification/generators/profiles/cop-pass.json) | Static R2 attachment and clear branches. Does a chunk cut force a pass restart or prevent depth/stencil discard? |
+| [sfiv](../../../tests/verification/generators/profiles/sfiv.json) | Do UP slices replace stream zero correctly when a normal stream returns or an encoder restarts? |
+| [3dmark05](../../../tests/verification/generators/profiles/3dmark05.json) | Do offset changes and repeated indexed bindings use the right stream slot across a pass restart? |
+| [3dmark06](../../../tests/verification/generators/profiles/3dmark06.json) | Does a color-only clear preserve depth and stencil? Can a color and depth clear discard just depth before a chunk cut? |
 
 ```sh
-mkdir -p tests/ephyra/out
-work=$(mktemp -d tests/ephyra/out/workload-XXXXXXXX)
+mkdir -p tests/verification/fuzz/out
+work=$(mktemp -d tests/verification/fuzz/out/workload-XXXXXXXX)
 (
 set -e
 for target in sfiv 3dmark05 3dmark06 query stream pass; do
@@ -43,11 +43,11 @@ for target in sfiv 3dmark05 3dmark06 query stream pass; do
     stream|pass) name=cop-$target ;;
     *) name=$target ;;
   esac
-  bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
+  bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
     --target "$target" --seed 12345 --cases 1024 \
-    --workload-profile "agents/skills/workload-hunt/assets/$name.json" \
+    --workload-profile "tests/verification/generators/profiles/$name.json" \
     --out "$work/$target"
-  bash scripts/run_python.sh scripts/run_suites/hunt_temporal.py \
+  bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
     --replay "$work/$target/report.json"
 done
 )
@@ -58,10 +58,10 @@ Inspect each projected input and its perturbation together. Compare
 `counts.eager` with `counts.scheduled` at equal lock and draw work. For
 passes the eager lane keeps one chunk. Report the winning case's
 source and parent chain separately. A feedback mutation or reduced witness
-can leave the app's path. The [schedule guide](../../../tests/ephyra/README.md#workload-profiles)
+can leave the app's path. The [schedule guide](../../../tests/verification/fuzz/README.md#workload-profiles)
 explains sampling and the model's limits.
 
-For `pass` and `3dmark06`, use [queued pass replay](../../../tests/ephyra/README.md#queued-pass-replay)
+For `pass` and `3dmark06`, use [queued pass replay](../../../tests/verification/fuzz/README.md#queued-pass-replay)
 to test whether a later clear hides a discarded reload. Build the native
 cross-chunk property test and add `--queued-encoder` to the new campaign.
 Compare the per-input stores under forced close, late close and carry.
@@ -72,7 +72,7 @@ legitimately retain stores across cuts. Replay checks each retained row.
 
 ## Review the benchmark executables
 
-Match the catalogue executable and SHA-256 in [BENCHMARKS.json](assets/BENCHMARKS.json).
+Match the catalogue executable and SHA-256 in [BENCHMARKS.json](../../../tests/verification/generators/profiles/BENCHMARKS.json).
 Use [binprobe](../binprobe/SKILL.md) to review x86 device dispatch and argument
 order at the recorded VAs. These profiles carry no measured frequencies.
 
@@ -109,7 +109,7 @@ below are x86 VAs for the reviewed R2 build. Keep raw output local.
   The CoP Day command-stream capture has only aggregate counters for these
   paths. They cannot supply lock or pass histories.
   To vary an experiment, copy the static profile and edit only `patterns`
-  using the [schedule grammar](../../../tests/ephyra/README.md#workload-profiles).
+  using the [schedule grammar](../../../tests/verification/fuzz/README.md#workload-profiles).
   Recheck both procedures and the native controls before binding another build.
 
 ## Check or refresh evidence
@@ -120,8 +120,8 @@ the R2 DLL, thirteen complete records under `experiments/output/rea/` and
 the CoP probe and diagnostic JSON under `experiments/output/<run>/`.
 
 ```sh
-bash scripts/run_python.sh scripts/run_suites/workload_provenance.py --check-index
-bash scripts/run_python.sh scripts/run_suites/workload_provenance.py --verify-local
+bash scripts/run_python.sh tests/verification/generators/workload_provenance.py --check-index
+bash scripts/run_python.sh tests/verification/generators/workload_provenance.py --verify-local
 ```
 
 The archive hashes identify a specific analysis. A different checkpoint,
@@ -133,7 +133,7 @@ disassembly, Ghidra projects and captures in ignored storage.
 
 After reviewing changed inputs, use `--candidate` for CoP or
 `--candidate --benchmarks` for the other three titles to print allowlisted
-metadata into a new file under `tests/ephyra/out/`. Inspect the diff against
+metadata into a new file under `tests/verification/fuzz/out/`. Inspect the diff against
 the manifest, update only the intended records and rerun both checks.
 All static templates need manual review. The local check regenerates
 the query profile and verifies the static sources by identity and hash.
@@ -155,7 +155,7 @@ the query profile and verifies the static sources by identity and hash.
    or infers timing. Use a new scratch directory as above.
 
 ```sh
-bash scripts/run_python.sh scripts/run_suites/query_profile.py \
+bash scripts/run_python.sh tests/verification/generators/query_profile.py \
   --renderer "$renderer" --reviewed-flush-loop "$evidence" --out "$work/static.json"
 ```
 
@@ -172,6 +172,6 @@ bash scripts/run_python.sh scripts/run_suites/query_profile.py \
    different behavior, define a matching grammar, independent oracle, coverage
    controls and replay tests before mapping it.
 
-Follow [graduation](../../../tests/ephyra/README.md#graduate-discoveries) for
+Follow [graduation](../../../tests/verification/fuzz/README.md#graduate-discoveries) for
 reproducible failures. Validate performance candidates with a focused
 benchmark and a qualified app run before claiming a timing or FPS change.

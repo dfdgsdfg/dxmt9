@@ -19,7 +19,7 @@ Domain-owned implementation and evidence gap tracker. Rollup: [root gap index](.
 | Programmable instancing readback probe | partial | `SetStreamSourceFreq` state/divider/Metal `instance_id` work; a pixel/readback probe distinguishing multiple instances with non-1 divisor remains open. | `R-TEST-*` |
 | Runtime bridge-op budget counters | partial | `dxmt9-bridge-ops-spec` and data-driven counter table pass; workload-level runtime bridge-op counters and benchmark JSON remain open. | `R-BENCH-2.3`–`2.5` |
 | Global warm-path zero-allocation assertion | partial | `dxmt9-allocation-counter-spec`, arena rollback, and DirectWire scratch reuse pass; general allocation interposer and whole-runtime zero-alloc gate remain open. | `R-BACK-2.56` |
-| Generated scenario coverage and replay | partial | Extend the encoder and query [concrete replay checks](../../tests/ephyra/src/replay.rs) to remaining drivers that rely on the original generator revision. Audit per-target scenario minima as the action grammars expand. | `R-TEST-15.3`–`15.5` |
+| Generated scenario coverage and replay | partial | Extend the encoder and query [concrete replay checks](../../tests/verification/fuzz/src/replay.rs) to remaining drivers that rely on the original generator revision. Audit per-target scenario minima as the action grammars expand. | `R-TEST-15.3`–`15.5` |
 
 ## Unit-First Coverage & Oracle Status
 

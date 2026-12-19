@@ -64,13 +64,13 @@ incomplete provenance, SHA-256 mismatches, invalid V2 layouts and record/draw
 count mismatches fail before timing. Counts in this small TOML subset are
 quoted decimal strings; it is not a general TOML parser.
 
-The separate [discovery registry](../tests/ephyra/MANIFEST.toml) supplies
+The separate [discovery registry](../tests/verification/fuzz/MANIFEST.toml) supplies
 two reduced four-draw workloads. `raw_splits` reopens the pass three times.
 `extra_commits` uses three partial clears and a distinct texture. The search
 observed four commits under PerRenderPass and one under Off. The native
 benchmark precheck uses Off. Verify the frozen bytes, sample provenance and
 precheck counters after building `dxmt9-bench` with
-`bash scripts/run_python.sh benchmarks/check_ephyra.py`. The single sample
+`bash scripts/run_python.sh scripts/check/check_bench_seeds.py`. The single sample
 per workload only exercises the loader and result format.
 
 The default registry has five MIT-owned **synthetic** V2 seeds.
@@ -126,7 +126,7 @@ without Wine or GPU overhead, `scripts/perf/generate_pbt_bench_corpus.py`
 searches bounded domain motifs (seed `20261218`, 64 cases/workload, tiled to
 512 draws/chunk) and commits 14 canonical V2 seeds under `benchmarks/seeds/pbt/`,
 combining 8 synthetic primitive workloads with 6 app-profile workloads derived
-from reviewed profiles in `agents/skills/workload-hunt/assets/`:
+from reviewed profiles in `tests/verification/generators/profiles/`:
 
 | Seed | Draws | Primary stress target |
 |---|---:|---|
@@ -200,3 +200,20 @@ bash scripts/bench_compare.sh benchmarks/results/pbt_gpu_base.json benchmarks/re
 bash scripts/run_python.sh scripts/perf/run_pbt_bench.py --backend gpu --mode policy-abba \
   --bin build/benchmarks/dxmt9-bench-gpu --compare lowering --batch 1 --warmup 5 --iters 15 --rounds 4
 ```
+
+## Boundary with formal-bound verification
+
+Top-level `benchmarks/` holds only uninstrumented `-O3 -DNDEBUG` native
+microbenchmarks (`dxmt9-bench`, `dxmt9-bench-gpu`), `seed_loader.*`, the
+downward-exported `direct_wire_reference.hpp`, and frozen `seeds/`. Seed
+discovery and validation live under `tests/verification/`:
+
+- `tests/verification/hunt/` discovers high-cost valid workloads and records
+  minimized seeds in `tests/verification/fuzz/seeds/` + `MANIFEST.toml`.
+- `scripts/check/check_bench_seeds.py` checks promoted V2 discovery seeds
+  against `dxmt9-bench`.
+- `benchmarks/seeds/pbt/` stores reproducible 512-draw workloads built from
+  `tests/verification/generators/profiles/` via
+  `scripts/perf/generate_pbt_bench_corpus.py`.
+- Common `.mise.toml` entry points: `bench:build`, `bench:check-seeds`,
+  `bench:cpu`, and `bench:gpu`.

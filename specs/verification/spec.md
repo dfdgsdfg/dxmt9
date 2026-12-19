@@ -124,8 +124,8 @@ the current staging paths:
 | `src/d3d9/wire/*.generated.hpp` | `src/d3d9/wire/generated/*.generated.hpp` |
 | `src/dxmt9/{metal_base,shader}/*.generated.hpp` | `src/dxmt9/{metal_base,shader}/generated/*.generated.hpp` |
 | `tests/native/metal/*_lean_differential_prop_spec.cpp` | `tests/verification/property/` |
-| `tests/ephyra/` | Split across `tests/verification/{generators,property,fuzz}/` (generators/replay/shrinker → `generators/`, valid-grammar C ABI PBT → `property/`, malformed fuzzers & `seeds/`/`MANIFEST.toml` → `fuzz/`) |
-| `scripts/run_suites/hunt_{ephyra,temporal}.py`, `agents/skills/workload-hunt/assets/` | `tests/verification/hunt/` (shared workload templates/profiles → `tests/verification/generators/`) |
+| `tests/ephyra/` | `tests/verification/fuzz/` (opt-in Ephyra Cargo crate, C ABI adapters, `MANIFEST.toml`, `seeds/`) |
+| `scripts/run_suites/hunt_{ephyra,temporal}.py`, `agents/skills/workload-hunt/assets/` | `tests/verification/hunt/` (drivers/monitors) and `tests/verification/generators/` (+ `profiles/`) |
 | *(none — ad-hoc commands)* | `.mise.toml` (`verify:*`) + `scripts/verify/` |
 
 ## Temporal evidence
@@ -141,9 +141,9 @@ Check the trigger is reachable and that the intended control can strand it.
 | Safety at every transition | [Safety config](../../formal/tla/queries/PeQuerySubmissionHints.cfg) checks `CoverageSound` and `NoEarlyResult`. A rejected hint cannot cover a pending FLUSH, and success requires readiness |
 | Progress of one pending FLUSH | [Progress config](../../formal/tla/queries/PeQuerySubmissionHints.progress.cfg) checks `FlushProgress` under weak fairness of Submit, Complete and Read. Reset or a superseding issue cancels that obligation |
 | Sensitivity to a lost request | With `SuppressFlush`, the [safety control](../../formal/tla/queries/PeQuerySubmissionHints.suppress-flush.counterexample.cfg) violates `CoverageSound`. The [temporal control](../../formal/tla/queries/PeQuerySubmissionHints.lost-progress.counterexample.cfg) violates `FlushProgress` when a polled request remains in Open forever with `covered = TRUE` |
-| Production binding | [Scheduled queries](../../tests/native/pe/query_schedule_helper.hpp) use the PE history, group budget, FLUSH predicate and occlusion readiness. The [event monitor](../../scripts/run_suites/query_monitor.py) compares each transition with an ordered reference. Real polling and public results require the [PE fixtures](../d3d9/queries/spec.md) |
+| Production binding | [Scheduled queries](../../tests/native/pe/query_schedule_helper.hpp) use the PE history, group budget, FLUSH predicate and occlusion readiness. The [event monitor](../../tests/verification/hunt/query_monitor.py) compares each transition with an ordered reference. Real polling and public results require the [PE fixtures](../d3d9/queries/spec.md) |
 
-The [temporal campaign](../../tests/ephyra/README.md#search-temporal-schedules)
+The [temporal campaign](../../tests/verification/fuzz/README.md#search-temporal-schedules)
 binds `CoverageSound`, `NoEarlyResult`, `FlushProgress` and `CutAfterEnd` to
 positive configurations and named negative controls. With TLC enabled, each
 supported counterexample is projected onto the tracked issue and checked
@@ -161,18 +161,18 @@ Revisit this mapping whenever code, ownership or synchronization changes.
 ## Generated implementation checks
 
 The [test matrix](../tests/spec.md#evidence-selection) applies to both native
-properties and opt-in campaigns. The [registry](../../tests/ephyra/MANIFEST.toml)
+properties and opt-in campaigns. The [registry](../../tests/verification/fuzz/MANIFEST.toml)
 maps targets to C ABI entries, requirements, model names and exclusions.
-The [local Rust drivers](../../tests/ephyra/README.md) use deterministic
+The [local Rust drivers](../../tests/verification/fuzz/README.md) use deterministic
 generation. LLVM reports inform manual improvements. The upstream pin alone
 does not establish coverage-guided evolution.
 
 | Boundary | Existing observation | Separate claim |
 |---|---|---|
 | `v2_wire_validator` | Generated valid and malformed bytes, rejection and output spans | Input length cannot reveal internal scan complexity |
-| `direct_state_differential` | `tests/ephyra/direct_state_abi.cpp` compares `Session::apply` effects against required dirty domains. `tests/native/metal/direct_wire_state_spec.cpp` pins color-write and alpha reference in `transitions` | Check isolated mutations after a clean draw. A batch can mask a missing dirty bit |
+| `direct_state_differential` | `tests/verification/fuzz/direct_state_abi.cpp` compares `Session::apply` effects against required dirty domains. `tests/native/metal/direct_wire_state_spec.cpp` pins color-write and alpha reference in `transitions` | Check isolated mutations after a clean draw. A batch can mask a missing dirty bit |
 | `direct-encoder` | `benchmarks/direct_wire_reference.hpp` supplies `FakeMetalBackendOps` and `SerialReferenceOracle` for the same stream | Symbolic attachment contents need a Metal oracle for pixel claims |
-| `query-lifecycle` | `tests/ephyra/query_lifecycle_abi.cpp` exercises `OcclusionResult` and waterlines | PE hint and submission decisions belong to `PeQueryStallTracker` and `PeOcclusionHintBudget` |
+| `query-lifecycle` | `tests/verification/fuzz/query_lifecycle_abi.cpp` exercises `OcclusionResult` and waterlines | PE hint and submission decisions belong to `PeQueryStallTracker` and `PeOcclusionHintBudget` |
 
 ### Optional Ephyra + lightweight Z3 IR and cache-key validation (`R-VERIF-6.5`, `R-VERIF-8.14`)
 
@@ -181,8 +181,7 @@ deductive-solver formal pillar (Lean 4 and TLA+/TLC own `formal/`), nor does
 it adopt heavyweight upstream LLVM **Alive2 (`alive-tv`)** (Apple AIR dialect
 mismatch, FP SMT timeouts, and LLVM build cost). Instead, optional
 solver-backed checking is restricted to lightweight Python **`z3-solver`**
-(zero LLVM dependency, opt-in dev/test-only under `tests/verification/property/`,
-currently staged under `tests/ephyra/`):
+(zero LLVM dependency, opt-in dev/test-only under `tests/verification/property/`):
 
 1. **Direct `dxmt9::ir` bit/mask translation validation (paired with Ephyra):**
    coverage-guided valid-IR generators explore `dxmt9_shader_ssa_opt.cpp`
@@ -205,7 +204,7 @@ FP/FTZ/pixel fidelity to MSL↔AIR and Metal GPU oracles (`R-VERIF-21`).
 ## Cost-guided search
 
 [R-VERIF-8.10–8.13](requirements.md#8-optional-property-testing-fuzzing-and-cost-search)
-define an optional search protocol. The [DirectWire search](../../tests/ephyra/README.md#search-directwire-costs)
+define an optional search protocol. The [DirectWire search](../../tests/verification/fuzz/README.md#search-directwire-costs)
 retains one parent for RAW splits per draw and one for extra commits per
 draw on identical bytes. It validates semantics before selection and after
 each reduction. The standalone encoder driver's combined maximum remains
@@ -237,7 +236,7 @@ work are counted separately.
 4. Remove chunks, actions and redundant values while preserving identity,
    dependencies, scenario and the declared excess. Recheck the oracle and
    score from fresh state. Record both traces locally and graduate only the
-   reproducible reduced input under [the seed rules](../../tests/ephyra/README.md#graduate-discoveries).
+   reproducible reduced input under [the seed rules](../../tests/verification/fuzz/README.md#graduate-discoveries).
 
 | Search example | Distinguishing inputs | Candidate observations |
 |---|---|---|
@@ -253,7 +252,7 @@ to test a latency hypothesis.
 
 ### Workload shape from recorded counters
 
-[Offline capture comparison](../../tests/ephyra/README.md#compare-a-captures-workload-shape)
+[Offline capture comparison](../../tests/verification/fuzz/README.md#compare-a-captures-workload-shape)
 uses a saved suite descriptor or a single experiment result. Record the
 original result, available file digests, run identity and qualification
 status. Check the reviewed application identity and available suite binary
@@ -386,7 +385,7 @@ See [pass lowering](../backend/pass-lowering/spec.md#42-queued-continuation-and-
 `IgnorePhysicalSplit` control incorrectly looks through it to a later clear.
 `predictEagerDsDiscardWithStatus` stops at a change of sRGB write mode
 or a possible read of a color or depth attachment. The native and
-[Ephyra tests](../../tests/ephyra/README.md#physical-pass-fallback) check
+[Ephyra tests](../../tests/verification/fuzz/README.md#physical-pass-fallback) check
 both while decoding actual wire records.
 
 [`Metal4VisibilityAccumulation`](../../formal/tla/queries/Metal4VisibilityAccumulation.tla)
@@ -399,7 +398,7 @@ owner ends or ignore an inherited scope during fusion.
 and accumulation in both pass builders. The [query implementation](../d3d9/queries/spec.md#4-d3dquerytype_occlusion)
 defines when to zero, arm, retire and recycle the slots.
 
-The [queued replay](../../tests/ephyra/README.md#queued-pass-replay) uses
+The [queued replay](../../tests/verification/fuzz/README.md#queued-pass-replay) uses
 `dxmt9-cross-chunk-render-graph-prop-spec` to compare attachment loads,
 final memory, pass count and effective actions across seven schedules.
 `dxmt9-direct-wire-metal-oracle-spec` checks every output pixel, visibility

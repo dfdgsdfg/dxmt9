@@ -42,7 +42,7 @@ QUERY_ISSUE_FLAG_END = 1
 QUERY_ISSUE_FLAG_BEGIN = 2
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WORKLOAD_ASSETS_DIR = REPO_ROOT / "agents/skills/workload-hunt/assets"
+WORKLOAD_ASSETS_DIR = REPO_ROOT / "tests/verification/generators/profiles"
 VS_PSO_IDS = (16, 20, 60, 62, 64, 66, 68, 70)
 PS_PSO_IDS = (18, 22, 80, 82, 84, 86, 88, 90)
 

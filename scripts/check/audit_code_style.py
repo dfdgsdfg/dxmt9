@@ -167,7 +167,7 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
     if "\t" in text:
         errors.append(f"{rel}: contains tab characters (use 2 spaces)")
 
-    skip_pragma_once = rel.startswith("tests/ephyra/") and rel.endswith("_abi.h")
+    skip_pragma_once = rel.startswith("tests/verification/fuzz/") and rel.endswith("_abi.h")
     if path.suffix in HEADER_EXTS and not rel.endswith(".inc.hpp"):
         head = "\n".join(lines[:30])
         if not skip_pragma_once and "#pragma once" not in head:
@@ -483,6 +483,10 @@ def main() -> int:
         check_boundaries = root in boundary_roots
         for candidate in sorted(root_dir.rglob("*")):
             if candidate.is_file() and candidate.suffix in SOURCE_EXTS:
+                rel_cand = candidate.relative_to(REPO_ROOT).as_posix()
+                if rel_cand.startswith(("tests/ephyra/out/", "tests/ephyra/target/",
+                                        "tests/verification/fuzz/out/", "tests/verification/fuzz/target/")):
+                    continue
                 files.append((candidate, check_boundaries))
 
     all_errors: list[str] = []

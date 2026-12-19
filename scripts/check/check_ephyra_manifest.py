@@ -139,7 +139,8 @@ def audit(manifest: Path, root: Path) -> list[str]:
                 require(bool(re.fullmatch("[1-9][0-9]*", row.get(key, ""))), f"invalid perf {key}")
             require(row.get("seed_id") not in perf_ids, "duplicate performance seed id")
             perf_ids.add(row.get("seed_id"))
-            require(any(d.startswith("benchmarks/") for d in row.get("graduated_to", [])),
+            require(any(d.startswith("benchmarks/") or d == "scripts/check/check_bench_seeds.py"
+                        for d in row.get("graduated_to", [])),
                     "missing benchmark graduation")
         name = row.get("file", "")
         require(name.startswith("seeds/"), f"seed outside seeds/: {name}")
@@ -165,11 +166,14 @@ def audit(manifest: Path, root: Path) -> list[str]:
                     f"missing [ephyra-provenance] back-reference: {destination}")
             linked.add((destination, *expected))
     # Reverse audit: a graduated fixture may not silently outlive its manifest row.
-    for directory in (root / "tests/native", root / "benchmarks", root / "tests/shader_runner"):
+    for directory in (root / "tests/native", root / "benchmarks", root / "tests/shader_runner",
+                      root / "scripts/check"):
         if not directory.exists():
             continue
         for path in directory.rglob("*"):
             if not path.is_file() or path.suffix not in {".cpp", ".c", ".mm", ".hpp", ".h", ".rs", ".py", ".toml", ".shader_test"}:
+                continue
+            if path.resolve() == Path(__file__).resolve():
                 continue
             for block in block_re.findall(path.read_text(encoding="utf-8")):
                 fields = [re.search(r"(?m)^\s*(?://|#|\*)?\s*" + key + r":\s*(\S+)", block)
@@ -185,7 +189,7 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--manifest", type=Path)
     args = parser.parse_args()
-    manifest = args.manifest or args.root / "tests/ephyra/MANIFEST.toml"
+    manifest = args.manifest or args.root / "tests/verification/fuzz/MANIFEST.toml"
     try:
         errors = audit(manifest.resolve(), args.root.resolve())
     except (OSError, ValueError, TypeError, KeyError) as exc:

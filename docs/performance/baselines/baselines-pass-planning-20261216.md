@@ -254,7 +254,7 @@ overstate the effect.
 
 ## Queued pass regression
 
-The [workload seed](../../../tests/ephyra/seeds/queued-pass-20261216.json)
+The [workload seed](../../../tests/verification/fuzz/seeds/queued-pass-20261216.json)
 came from CoP pass profile case 14 at seed 12345. A compatible future draw
 extended the logical pass. A later clear made the store appear redundant,
 but a physical flush closed the pass before the future draw could reload
@@ -287,7 +287,7 @@ visibility, intervening reload and seven aspect masks. The three-chunk
 Metal fixture opens two passes. It stores depth once under TBDR and
 twice under conservative lowering.
 
-The [queued replay](../../../tests/ephyra/README.md#queued-pass-replay)
+The [queued replay](../../../tests/verification/fuzz/README.md#queued-pass-replay)
 uses an independent count of pass boundaries and prior writes killed
 by full clears. Each profile contributed 1,024 cases at seed 12345 and
 4,096 at seed 987654. Only the planned middle close changed. It saved
@@ -445,7 +445,7 @@ options were off for these conformance runs.
 The host passed 280 tests outside the TLA+ suite, 18 opt-in Ephyra tests
 and 16 Rust tests. Both Metal validation settings passed 70 standalone
 DirectWire scenarios and the differential GPU scenes. The
-[physical-pass generator](../../../tests/ephyra/README.md#physical-pass-fallback)
+[physical-pass generator](../../../tests/verification/fuzz/README.md#physical-pass-fallback)
 ran 50,000 sequences at each of seeds 12345 and 987654, totaling
 583,299 draws with zero measured warm heap allocations. All six profiles
 replayed. For the two updated model digests, fresh reports matched the
@@ -487,6 +487,6 @@ native encoder. The retained comparison in `queue-verified.py` checks
 the recorded encoder digest against the matching queued campaign.
 
 To repeat the queued regression independently of the private capture,
-follow the [temporal workload instructions](../../../tests/ephyra/README.md)
+follow the [temporal workload instructions](../../../tests/verification/fuzz/README.md)
 with `--target pass --seed 12345 --cases 1024 --queued-encoder` and the
 `cop-pass.json` profile.

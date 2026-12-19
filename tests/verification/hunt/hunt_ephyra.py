@@ -15,8 +15,8 @@ import struct
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
-LIB = ROOT / "build-ephyra/tests/ephyra/libdxmt9_ephyra_direct_encoder.dylib"
+ROOT = Path(__file__).resolve().parents[3]
+LIB = ROOT / "build-ephyra/tests/verification/fuzz/libdxmt9_ephyra_direct_encoder.dylib"
 OBJECTIVES = ("raw_splits", "extra_commits")
 # One elite per objective, 4..32 draws, each with at most one preceding clear.
 # A and D read an alias and a distinct owner respectively, C and P clear full/partial.
@@ -263,7 +263,7 @@ def main():
     mode.add_argument("--out", type=Path)
     mode.add_argument("--replay", type=Path, help="replay all findings in a saved report")
     ns = args.parse_args()
-    scratch = ROOT / "tests/ephyra/out"
+    scratch = ROOT / "tests/verification/fuzz/out"
     scratch.mkdir(exist_ok=True)
     os.environ.setdefault("LLVM_PROFILE_FILE", str(scratch / "hunt-%p.profraw"))
     measure = measure_wire()

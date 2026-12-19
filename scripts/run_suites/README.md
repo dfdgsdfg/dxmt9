@@ -3,10 +3,11 @@
 Offline discovery and multi-app regression suites. The application runners
 use `run_apps/`. Meson tests exercise the offline search helpers.
 
-- `hunt_temporal.py` — [paired schedule search, TLC controls and replay](../../tests/ephyra/README.md#search-temporal-schedules).
-  Use `--shape-capture` to [compare a saved run with generated schedules](../../tests/ephyra/README.md#compare-a-captures-workload-shape)
-  offline. SFIV also supports `--shape-guide` for the shared-UP draw fraction.
-- `hunt_ephyra.py` — [DirectWire V2 cost search](../../tests/ephyra/README.md#search-directwire-costs).
+- Formal-bound hunt drivers (`hunt_temporal.py`, `hunt_ephyra.py`,
+  `query_monitor.py`, `queued_pass_cost.py`) and workload generators/profiles
+  now live under `tests/verification/{hunt,generators}/` (see
+  [tests/verification/README.md](../../tests/verification/README.md) and
+  [fuzz/README.md](../../tests/verification/fuzz/README.md)).
 
 - `run_d3d9_benchmarks.py` — [Hadron first-run setup and twelve-scene sweep](../../experiments/wine/README.md#prepare-or-run-the-twelve-scenes).
   Repeat `--scene` to select specific scenes, for example `--scene 06-gt2 --scene sfiv`.

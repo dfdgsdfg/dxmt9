@@ -6,14 +6,19 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tomllib
+
+ROOT = Path(__file__).resolve().parents[3]
+for _p in (ROOT / "tests/verification/generators", ROOT / "tests/verification/hunt"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import benchmark_workloads as benchmarks
 import cop_workloads as cop
 import query_profile as query
 
-ROOT = Path(__file__).resolve().parents[2]
-ASSETS = Path("agents/skills/workload-hunt/assets")
+ASSETS = Path("tests/verification/generators/profiles")
 MANIFEST = "PROVENANCE.json"
 BENCHMARKS = "BENCHMARKS.json"
 COP_FILES = {"query": "cop-day.json", "stream": "cop-stream.json", "pass": "cop-pass.json"}
@@ -84,7 +89,7 @@ def manifest(assets, records, diag_hash):
                                  checkpoint=target == "stream")
         generator = "query_profile.py" if target == "query" else "cop_workloads.py"
         row = dict(file=FILES[target], sha256=query.sha(assets / FILES[target]),
-                   generator="scripts/run_suites/" + generator,
+                   generator="tests/verification/generators/" + generator,
                    generator_sha256=query.sha(Path(__file__).with_name(generator)),
                    method=METHODS[target], procedures=sources)
         if target == "query":
@@ -146,7 +151,7 @@ def benchmark_manifest(assets, records):
                                                 architecture="x86", image_base="0x400000"),
                             file=FILES[target], sha256=query.sha(assets / FILES[target]),
                             method=METHODS[target], procedures=sources)
-    generators = {f"scripts/run_suites/{name}": query.sha(Path(__file__).with_name(name))
+    generators = {f"tests/verification/generators/{name}": query.sha(Path(__file__).with_name(name))
                   for name in ("benchmark_workloads.py", "cop_workloads.py")}
     return dict(schema="dxmt9.benchmark-provenance.v1", license_scope="external-not-vendored",
                 analysis=dict(rea="7.1.0", provider="ghidra", version="12.2", preset="ghidra-default",
@@ -282,7 +287,8 @@ def check_index(root):
         if path == "experiments/output/.gitkeep":
             continue
         lower = path.lower()
-        raw = (lower.startswith(("experiments/output/", "experiments/apps_3rd/", "tests/ephyra/out/"))
+        raw = (lower.startswith(("experiments/output/", "experiments/apps_3rd/", "tests/ephyra/out/",
+                                 "tests/verification/fuzz/out/"))
                or lower.endswith((".decompile.json", ".instructions.json", ".rea-snapshot.json",
                                   ".disasm", ".pe", ".gpr", ".gzf", ".dll", ".exe"))
                or ".rep/" in lower or "ghidra-checkpoint/" in lower)

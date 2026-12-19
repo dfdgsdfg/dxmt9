@@ -20,15 +20,15 @@ class ManifestTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.base = self.root / "tests/ephyra"
+        self.base = self.root / "tests/verification/fuzz"
         (self.base / "seeds").mkdir(parents=True)
         self.seed = self.base / "seeds/min.bin"
         self.seed.write_bytes(b"minimal deterministic seed")
         self.sha = hashlib.sha256(self.seed.read_bytes()).hexdigest()
         self.dest = self.root / "tests/native/regression.cpp"
         self.dest.parent.mkdir(parents=True)
-        self.dest.write_text(f"// [ephyra-provenance]\n// campaign_id: campaign-1\n// seed: tests/ephyra/seeds/min.bin\n// seed_sha256: {self.sha}\n")
-        source = ROOT / "tests/ephyra"
+        self.dest.write_text(f"// [ephyra-provenance]\n// campaign_id: campaign-1\n// seed: tests/verification/fuzz/seeds/min.bin\n// seed_sha256: {self.sha}\n")
+        source = ROOT / "tests/verification/fuzz"
         (self.root / "specs").symlink_to(ROOT / "specs")
         (self.root / "formal").symlink_to(ROOT / "formal")
         for path in [*source.glob("*_abi.*"), source / "meson.build", source / "src"]:
