@@ -340,3 +340,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.WsiLifecycle.wsi_extescape_forbids_zero_hwnd_or_layer
 #print axioms Dxmt9Semantics.WsiLifecycle.wsi_wine_release_preconditions_exact
 #print axioms Dxmt9Semantics.WsiLifecycle.wsi_legacy_host_view_claim_final_only
+
+-- F-CFG-1: Runtime Configuration Five-Tier Precedence Monoid & Namespace Isolation
+#print axioms Dxmt9Semantics.ConfigPrecedence.merge_layer_monoid_and_idempotent
+#print axioms Dxmt9Semantics.ConfigPrecedence.five_tier_strict_dominance
+#print axioms Dxmt9Semantics.ConfigPrecedence.malformed_entry_no_op_and_sibling_isolation
+#print axioms Dxmt9Semantics.ConfigPrecedence.buggy_malformed_zero_clobber_refuted
+#print axioms Dxmt9Semantics.ConfigPrecedence.namespace_partition_disjoint_from_dxmt
+#print axioms Dxmt9Semantics.ConfigPrecedence.buggy_loose_dxmt_prefix_admits_excluded_refuted
+#print axioms Dxmt9Semantics.ConfigPrecedence.numeric_config_validators_exact_bounds
+#print axioms Dxmt9Semantics.ConfigPrecedence.cold_snapshot_publish_immutable

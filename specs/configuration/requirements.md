@@ -83,10 +83,13 @@ so multi-process launchers do not overwrite each other's logs.
 
 ## 3. Formal Verification Contracts (Domain-Owned)
 
-### 3.1 Formal-First Target: Option-Override Monoid & Namespace Isolation (`F-CFG-1`, planned)
+### 3.1 Option-Override Monoid & Namespace Isolation (`F-CFG-1`, implemented — F7)
 
-Traceability: `R-CFG-1.1`–`1.6`, `src/util/config/config.{hpp,cpp}`,
-`tests/native/core/runtime_config_spec.cpp` (backlog `F7`).
+Traceability: `R-CFG-1.1`–`1.6`,
+`formal/lean/Dxmt9Semantics/ConfigPrecedenceSemantics.lean` (8 core-only theorems),
+`src/util/config/generated/dxmt9_config_policy_tables.generated.hpp`,
+`src/util/config/runtime_config.{hpp,cpp}`,
+`tests/native/core/runtime_config_spec.cpp`.
 
 - **F-CFG-1.1 (Option-Override Monoid & Five-Tier Precedence Algebra)**:
   Configuration layer merging (`Default < BuiltInProfile < ConfGlobal <

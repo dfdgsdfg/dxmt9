@@ -143,6 +143,7 @@ required_files = [
   "Dxmt9Semantics/D3dbcTexSampleSemantics.lean",
   "Dxmt9Semantics/TexturePolicyPresentSemantics.lean",
   "Dxmt9Semantics/WsiLifecycleSemantics.lean",
+  "Dxmt9Semantics/ConfigPrecedenceSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
   "Dxmt9Semantics/OracleMain.lean",
   "Dxmt9Semantics/CodegenMain.lean",
@@ -180,12 +181,13 @@ proof_modules = [
   "Dxmt9Semantics/D3dbcTexSampleSemantics.lean",
   "Dxmt9Semantics/TexturePolicyPresentSemantics.lean",
   "Dxmt9Semantics/WsiLifecycleSemantics.lean",
+  "Dxmt9Semantics/ConfigPrecedenceSemantics.lean",
 ]
 check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Semantics/AxiomAudit.lean"
-min_theorems = 275
+min_theorems = 283
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-semantics-lean-oracle"
@@ -260,6 +262,8 @@ TEX_HEAP_PRES 1 4 0 -1 0 1 0 4096 0 0 0 3 5
 TEX_HEAP_PRES 16 1 1 2 0 0 1 32768 1 0 0 5 3
 WSI_LIFE 0 1 1 1 1 0 1 100 200 300 1 1 0 1
 WSI_LIFE 0 0 0 0 1 0 1 100 200 0 1 0 1 0
+CFG_PREC d3d9.presentinterval 2 60 3 3 1 10 1 20 1 30 0 0 1 50
+CFG_PREC dxmt.hud 5 10001 17 4 1 10 0 0 0 0 0 0 0 0
 """
 expected = """
 1 1280 -1 720
@@ -331,7 +335,9 @@ expected = """
 5 0 1 0 2 1
 17 2 0 1 255 0
 1 1 1 1 1 1 0 1
-5 0 0 0 0 0 0 0"""
+5 0 0 0 0 0 0 0
+0 1 1 1 1 1 50
+2 0 0 0 0 0 10"""
 
 # --- Lean 4 -> C++23 constexpr reflection headers (R-VERIF-22, R-VERIF-41.3) ---
 
@@ -418,6 +424,13 @@ target = "src/dxmt9/shader/generated/dxmt9_opt_tables.generated.hpp"
 domain = "shader"
 lean_module = "Dxmt9Semantics.OptSemantics"
 requirements = ["R-VERIF-28"]
+
+[[generated_header]]
+key = "config_policy"
+target = "src/util/config/generated/dxmt9_config_policy_tables.generated.hpp"
+domain = "configuration"
+lean_module = "Dxmt9Semantics.ConfigPrecedenceSemantics"
+requirements = ["F-CFG-1.1", "F-CFG-1.2"]
 
 # --- Transitional C++ -> TLA+ extracted helper tables (R-VERIF-41.3) ---
 
@@ -669,3 +682,15 @@ bound_sources = []
 verification_tests = ["dxmt9-tracing-lifecycle-binding", "dxmt9-tracing-gpu-retirement-binding"]
 gpu_oracles = []
 exclusions = ["Perfetto SDK internal scheduling", "OS clock skew"]
+
+[[domain]]
+name = "configuration"
+spec = "specs/configuration/requirements.md"
+requirements = ["F-CFG-1.1", "F-CFG-1.2"]
+lean_modules = ["Dxmt9Semantics.ConfigPrecedenceSemantics"]
+tla_domain = ""
+generated_headers = ["src/util/config/generated/dxmt9_config_policy_tables.generated.hpp"]
+bound_sources = ["src/util/config/runtime_config.cpp"]
+verification_tests = ["dxmt9-semantics-lean-differential-spec", "dxmt9-runtime-config-spec"]
+gpu_oracles = []
+exclusions = ["Filesystem I/O errors", "Win32/POSIX environment encoding"]

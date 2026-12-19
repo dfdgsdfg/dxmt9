@@ -45,6 +45,7 @@ open Dxmt9Semantics.QueryApi
 open Dxmt9Semantics.D3dbcTexSample
 open Dxmt9Semantics.TexturePolicyPresent
 open Dxmt9Semantics.WsiLifecycle
+open Dxmt9Semantics.ConfigPrecedence
 
 private def joinLines (lines : List String) : String :=
   String.intercalate "\n" lines ++ "\n"
@@ -2703,6 +2704,71 @@ private def emitShaderValidateTablesHeader : String :=
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 
+-- ============================================================================
+-- Target 13: `src/util/config/generated/dxmt9_config_policy_tables.generated.hpp`
+-- ============================================================================
+
+private def emitConfigPolicyTablesHeader : String :=
+  joinLines <|
+    banner "formal/lean/Dxmt9Semantics/ConfigPrecedenceSemantics.lean (F-CFG-1.1..1.2)" ++
+    [ ""
+    , "#include <cstdint>"
+    , "#include <optional>"
+    , "#include <string_view>"
+    , ""
+    , "namespace dxmt9::util::generated {"
+    , ""
+    , "enum class ConfigKeyNamespace : std::uint8_t {"
+    , "  D3d9 = 0u,"
+    , "  Dxmt9 = 1u,"
+    , "  DxmtExcluded = 2u,"
+    , "  Unknown = 3u,"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr ConfigKeyNamespace classifyConfigKeyNamespace("
+    , "    std::string_view lowerKey) noexcept {"
+    , "  if (lowerKey.starts_with(\"d3d9.\")) return ConfigKeyNamespace::D3d9;"
+    , "  if (lowerKey.starts_with(\"dxmt9.\")) return ConfigKeyNamespace::Dxmt9;"
+    , "  if (lowerKey.starts_with(\"dxmt.\")) return ConfigKeyNamespace::DxmtExcluded;"
+    , "  return ConfigKeyNamespace::Unknown;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isAcceptedConfigNamespace(ConfigKeyNamespace ns) noexcept {"
+    , "  return ns == ConfigKeyNamespace::D3d9 || ns == ConfigKeyNamespace::Dxmt9;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isValidPresentInterval(std::int64_t value) noexcept {"
+    , "  return value >= -1 && value <= 4;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isValidMaxFrameRate(std::uint64_t value) noexcept {"
+    , "  return value <= 10000u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isValidMaxFrameLatency(std::uint64_t value) noexcept {"
+    , "  return value <= 16u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isValidShaderModel(std::uint64_t value) noexcept {"
+    , "  return value <= 3u;"
+    , "}"
+    , ""
+    , "template <typename T>"
+    , "[[nodiscard]] inline constexpr T resolveFiveTierOption("
+    , "    T defaultVal, std::optional<T> builtIn, std::optional<T> confGlobal,"
+    , "    std::optional<T> confApp, std::optional<T> inlineCfg,"
+    , "    std::optional<T> envOverride) noexcept {"
+    , "  if (envOverride.has_value()) return *envOverride;"
+    , "  if (inlineCfg.has_value()) return *inlineCfg;"
+    , "  if (confApp.has_value()) return *confApp;"
+    , "  if (confGlobal.has_value()) return *confGlobal;"
+    , "  if (builtIn.has_value()) return *builtIn;"
+    , "  return defaultVal;"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::util::generated"
+    ]
+
 def main (args : List String) : IO UInt32 := do
   let stdout ← IO.getStdout
   let stderr ← IO.getStderr
@@ -2743,6 +2809,9 @@ def main (args : List String) : IO UInt32 := do
   | ["shader_validate"] =>
     stdout.putStr emitShaderValidateTablesHeader
     return 0
+  | ["config_policy"] =>
+    stdout.putStr emitConfigPolicyTablesHeader
+    return 0
   | _ =>
-    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout|present_params|query_api|shader_validate>"
+    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout|present_params|query_api|shader_validate|config_policy>"
     return 2

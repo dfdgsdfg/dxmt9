@@ -1,6 +1,9 @@
+// @formal-binding: domain=configuration lean=Dxmt9Semantics.ConfigPrecedenceSemantics
+
 #include "runtime_config.hpp"
 
 #include "config.hpp"
+#include "generated/dxmt9_config_policy_tables.generated.hpp"
 #include "log/log.hpp"
 #include "util_string.hpp"
 
@@ -126,9 +129,15 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
   const std::string key = str::toLowerAscii(trimAscii(rawKey));
   const std::string val = unquoteValue(rawVal);
 
+  const auto ns = generated::classifyConfigKeyNamespace(key);
+  if (!generated::isAcceptedConfigNamespace(ns)) {
+    pushWarning(warnings, "unknown config key '" + std::string(trimAscii(rawKey)) + "'");
+    return false;
+  }
+
   if (key == "d3d9.presentinterval") {
     const auto parsed = parseSignedAuto(val);
-    if (!parsed || *parsed < -1 || *parsed > 4) {
+    if (!parsed || !generated::isValidPresentInterval(*parsed)) {
       pushWarning(warnings, "invalid d3d9.presentInterval value '" + val + "'");
       return false;
     }
@@ -137,7 +146,7 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
   }
   if (key == "d3d9.maxframerate" || key == "dxmt9.preferredmaxframerate") {
     const auto parsed = parseUnsignedAuto(val);
-    if (!parsed || *parsed > 10000) {
+    if (!parsed || !generated::isValidMaxFrameRate(*parsed)) {
       pushWarning(warnings, "invalid frame rate value '" + val + "'");
       return false;
     }
@@ -163,7 +172,7 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
   }
   if (key == "d3d9.maxframelatency") {
     const auto parsed = parseUnsignedAuto(val);
-    if (!parsed || *parsed > 16) {
+    if (!parsed || !generated::isValidMaxFrameLatency(*parsed)) {
       pushWarning(warnings, "invalid d3d9.maxFrameLatency value '" + val + "'");
       return false;
     }
@@ -277,7 +286,7 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
   }
   if (key == "d3d9.shadermodel") {
     const auto parsed = parseUnsignedAuto(val);
-    if (!parsed || *parsed > 3u) {
+    if (!parsed || !generated::isValidShaderModel(*parsed)) {
       pushWarning(warnings, "invalid d3d9.shaderModel value '" + val + "'");
       return false;
     }

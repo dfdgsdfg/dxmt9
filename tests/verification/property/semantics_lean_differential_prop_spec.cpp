@@ -4,6 +4,8 @@
 // Requirements: R-VERIF-18.1..18.4, R-VERIF-19.1..19.4, R-VERIF-20.1..20.3,
 // R-VERIF-21.1..21.2.
 
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
+#include "config/runtime_config.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "metal/dxmt9_direct_metal_draw_internal.hpp"
@@ -2037,6 +2039,34 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                    std::to_string(claims));
   }
 
+  // F-CFG-1: CFG_PREC (32 exhaustive tier masks * namespaces/bounds = 32 differential queries)
+  struct CfgPrecCase {
+    std::string key;
+    int pi;
+    unsigned fps, lat, sm, mask;
+  };
+  std::vector<CfgPrecCase> cfgCases;
+  const std::array<std::string, 4> cfgKeys{"d3d9.presentinterval", "dxmt9.borderless", "dxmt.hud",
+                                           "unknown.key"};
+  const std::array<int, 4> cfgPis{-2, -1, 4, 5};
+  for (unsigned mask = 0u; mask < 32u; ++mask) {
+    const std::string& key = cfgKeys[mask & 3u];
+    const int pi = cfgPis[(mask >> 2) & 3u];
+    const unsigned fps = (mask & 1u) ? 10000u : 10001u;
+    const unsigned lat = (mask & 2u) ? 16u : 17u;
+    const unsigned sm = mask % 5u;
+    cfgCases.push_back({key, pi, fps, lat, sm, mask});
+    const unsigned bh = (mask >> 0) & 1u;
+    const unsigned gh = (mask >> 1) & 1u;
+    const unsigned ah = (mask >> 2) & 1u;
+    const unsigned ih = (mask >> 3) & 1u;
+    const unsigned eh = (mask >> 4) & 1u;
+    cmds.push_back("CFG_PREC " + key + " " + std::to_string(pi) + " " + std::to_string(fps) + " " +
+                   std::to_string(lat) + " " + std::to_string(sm) + " " + std::to_string(bh) +
+                   " 10 " + std::to_string(gh) + " 20 " + std::to_string(ah) + " 30 " +
+                   std::to_string(ih) + " 40 " + std::to_string(eh) + " 50");
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2290,6 +2320,40 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(cl.valid ? 1u : 0u, eCv);
     CHECK_EQ(static_cast<unsigned>(cl.remainingClaims), eCrem);
     CHECK_EQ(cl.releaseHostView ? 1u : 0u, eCrh);
+  }
+  for (const auto& c : cfgCases) {
+    unsigned eNs = 99u, eAcc = 99u, ePi = 99u, eFps = 99u, eLat = 99u, eSm = 99u, eRes = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u %u", &eNs, &eAcc, &ePi, &eFps,
+                         &eLat, &eSm, &eRes),
+             7);
+    const auto ns = util::generated::classifyConfigKeyNamespace(c.key);
+    CHECK_EQ(static_cast<unsigned>(ns), eNs);
+    CHECK_EQ(util::generated::isAcceptedConfigNamespace(ns) ? 1u : 0u, eAcc);
+    CHECK_EQ(util::generated::isValidPresentInterval(c.pi) ? 1u : 0u, ePi);
+    CHECK_EQ(util::generated::isValidMaxFrameRate(c.fps) ? 1u : 0u, eFps);
+    CHECK_EQ(util::generated::isValidMaxFrameLatency(c.lat) ? 1u : 0u, eLat);
+    CHECK_EQ(util::generated::isValidShaderModel(c.sm) ? 1u : 0u, eSm);
+    auto opt = [](bool has, unsigned v) -> std::optional<unsigned> {
+      return has ? std::optional<unsigned>(v) : std::nullopt;
+    };
+    const unsigned resolved = util::generated::resolveFiveTierOption<unsigned>(
+        99u, opt((c.mask & 1u) != 0u, 10u), opt((c.mask & 2u) != 0u, 20u),
+        opt((c.mask & 4u) != 0u, 30u), opt((c.mask & 8u) != 0u, 40u),
+        opt((c.mask & 16u) != 0u, 50u));
+    CHECK_EQ(resolved, eRes);
+  }
+  // F-CFG-1 end-to-end check against parseRuntimeConfig: malformed inline entry preserves lower
+  // tier, and dxmt.* key is cleanly rejected without mutating sibling keys.
+  {
+    std::vector<std::string> warns;
+    const auto cfg = util::parseRuntimeConfig(
+        "d3d9.presentInterval = 2\ndxmt.hud = false\n",
+        "d3d9.presentInterval = 99; d3d9.maxFrameLatency = 4", "game.exe",
+        [](std::string_view) { return std::nullopt; }, &warns);
+    CHECK_EQ(cfg.presentInterval, 2);
+    CHECK_EQ(cfg.maxFrameLatency, 4u);
+    CHECK_EQ(cfg.hud, true);
+    CHECK_EQ(warns.size() >= 2u, true);
   }
 
   CHECK_EQ(idx, responses.size());

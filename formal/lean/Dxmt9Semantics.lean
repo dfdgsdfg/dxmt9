@@ -30,3 +30,4 @@ import Dxmt9Semantics.FactoryCapsAlgebraSemantics
 import Dxmt9Semantics.D3dbcTexSampleSemantics
 import Dxmt9Semantics.TexturePolicyPresentSemantics
 import Dxmt9Semantics.WsiLifecycleSemantics
+import Dxmt9Semantics.ConfigPrecedenceSemantics

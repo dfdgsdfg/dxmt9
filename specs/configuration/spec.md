@@ -91,8 +91,10 @@ while its behavioral contract lives in the owning domain specification:
 - **Directory log path test (`R-CFG-2.1`):** Native test confirming
   `<exe_basename>_dxmt9.log` creation when `DXMT9_LOG_PATH` is a directory and
   clean fallback when unwritable.
-- **Formal verification (`F-CFG-1.1`–`1.2`, F7, planned):** Planned Lean 4
-  `ConfigPrecedenceSemantics.lean` proving option-override monoid associativity,
-  five-tier precedence dominance, malformed-entry isolation, and `d3d9.*`/
-  `dxmt9.*` vs `dxmt.*` namespace disjointness, bound differentially against
+- **Formal verification (`F-CFG-1.1`–`1.2`, F7, implemented):** Lean 4
+  `ConfigPrecedenceSemantics.lean` (8 core-only theorems) proves option-override
+  monoid associativity, five-tier precedence dominance, malformed-entry isolation,
+  and `d3d9.*`/`dxmt9.*` vs `dxmt.*` namespace disjointness, reflected into
+  `src/util/config/generated/dxmt9_config_policy_tables.generated.hpp` and bound
+  in `runtime_config.cpp` + `dxmt9-semantics-lean-differential-spec` +
   `dxmt9-runtime-config-spec`. Filesystem I/O remains outside Lean scope.

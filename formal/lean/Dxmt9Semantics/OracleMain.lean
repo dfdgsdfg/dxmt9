@@ -39,6 +39,7 @@ open Dxmt9Semantics.FactoryCapsAlgebra
 open Dxmt9Semantics.D3dbcTexSample
 open Dxmt9Semantics.TexturePolicyPresent
 open Dxmt9Semantics.WsiLifecycle
+open Dxmt9Semantics.ConfigPrecedence
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1063,6 +1064,26 @@ private def handleLine (line : String) : String :=
           let relOk := canAttemptWsiWineRelease pr st (dc != 0) (q != 0) (ra != 0)
           let (cv, crem, crh) := releaseLegacyHostViewClaim cl
           s!"{ad.toNat} {cp} {bool01 adOk} {bool01 rsOk} {bool01 relOk} {bool01 cv} {crem} {bool01 crh}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "CFG_PREC" =>
+      -- CFG_PREC <keyStr> <piInt> <fps> <lat> <sm> <biHas> <biV> <cgHas> <cgV> <caHas> <caV> <inHas> <inV> <evHas> <evV>
+      --   -> <nsId> <acc01> <piOk01> <fpsOk01> <latOk01> <smOk01> <resolved>
+      if toks.size == 16 then
+        let keyStr := toks[1]!
+        match toks[2]!.toInt?, toks[3]!.toNat?, toks[4]!.toNat?, toks[5]!.toNat?,
+              toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?, toks[9]!.toNat?,
+              toks[10]!.toNat?, toks[11]!.toNat?, toks[12]!.toNat?, toks[13]!.toNat?,
+              toks[14]!.toNat?, toks[15]!.toNat? with
+        | some pi, some fps, some lat, some sm,
+          some bh, some bv, some gh, some gv, some ah, some av, some ih, some iv, some eh, some ev =>
+          let ns := classifyKeyNamespace keyStr
+          let acc := isAcceptedNamespace ns
+          let optOf (h v : Nat) : Option Nat := if h != 0 then some v else none
+          let res := resolveFiveTiers (fun _ : Unit => 99)
+            (fun _ => optOf bh bv) (fun _ => optOf gh gv) (fun _ => optOf ah av)
+            (fun _ => optOf ih iv) (fun _ => optOf eh ev) ()
+          s!"{ns.toNat} {bool01 acc} {bool01 (validatePresentInterval pi).isSome} {bool01 (validateMaxFrameRate fps).isSome} {bool01 (validateMaxFrameLatency lat).isSome} {bool01 (validateShaderModel sm).isSome} {res}"
         | _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
