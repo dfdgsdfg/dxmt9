@@ -19,33 +19,7 @@ using namespace dxmt9::core;
 // FogMode, Handle, and the kMax* constants.
 
 u32 declTypeSize(u32 type) {
-  switch (type) {
-    case kD3DDeclTypeFloat1:
-      return 4;
-    case kD3DDeclTypeFloat2:
-      return 8;
-    case kD3DDeclTypeFloat3:
-      return 12;
-    case kD3DDeclTypeFloat4:
-      return 16;
-    case kD3DDeclTypeD3DColor:
-    case kD3DDeclTypeUByte4:
-    case kD3DDeclTypeUByte4N:
-    case kD3DDeclTypeShort2:
-    case kD3DDeclTypeShort2N:
-    case kD3DDeclTypeUShort2N:
-    case kD3DDeclTypeUDec3:
-    case kD3DDeclTypeDec3N:
-    case kD3DDeclTypeFloat16_2:
-      return 4;
-    case kD3DDeclTypeShort4:
-    case kD3DDeclTypeShort4N:
-    case kD3DDeclTypeUShort4N:
-    case kD3DDeclTypeFloat16_4:
-      return 8;
-    default:
-      return 0;
-  }
+  return type < 256u ? shaders::vertexFormatInfo(static_cast<std::uint8_t>(type)).byteSize : 0u;
 }
 
 namespace {
@@ -317,6 +291,12 @@ void emitFfpTextureOpHelper(std::ostringstream& out) {
   out << "    case 12u: return mix(arg2, arg1, diffuse.a);\n";
   out << "    case 13u: return mix(arg2, arg1, texture.a);\n";
   out << "    case 14u: return mix(arg2, arg1, tfactor.a);\n";
+  out << "    case 15u: return saturate(arg1 + arg2 * (1.0f - texture.a));\n";
+  out << "    case 16u: return mix(arg2, arg1, current.a);\n";
+  out << "    case 18u: return saturate(arg1 + arg2 * arg1.a);\n";
+  out << "    case 19u: return saturate(arg1 * arg2 + float4(arg1.a));\n";
+  out << "    case 20u: return saturate(arg1 + arg2 * (1.0f - arg1.a));\n";
+  out << "    case 21u: return saturate((float4(1.0f) - arg1) * arg2 + float4(arg1.a));\n";
   // D3DTOP_BUMPENVMAP (22) and D3DTOP_BUMPENVMAPLUMINANCE (23): the
   // perturbation + luminance scale has already been baked into the
   // stage's `texColor` (and therefore into `texture` here) by the

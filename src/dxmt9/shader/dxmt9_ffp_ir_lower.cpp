@@ -459,6 +459,24 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
         return b.mix4(arg2, arg1, b.splat4(b.lane(tex, 3u)));
       case 14u:  // BlendFactorAlpha
         return b.mix4(arg2, arg1, b.splat4(b.lane(getTfactor(), 3u)));
+      case 15u: {  // BlendTextureAlphaPM: sat(arg1 + arg2 * (1 - tex.a))
+        const ValueId invA = b.sub4(b.cF4Splat(1.0f), b.splat4(b.lane(tex, 3u)));
+        return b.sat4(b.mad4(arg2, invA, arg1));
+      }
+      case 16u:  // BlendCurrentAlpha
+        return b.mix4(arg2, arg1, b.splat4(b.lane(cur, 3u)));
+      case 18u:  // ModulateAlphaAddColor: sat(arg1 + arg1.a * arg2)
+        return b.sat4(b.mad4(arg2, b.splat4(b.lane(arg1, 3u)), arg1));
+      case 19u:  // ModulateColorAddAlpha: sat(arg1 * arg2 + arg1.a)
+        return b.sat4(b.mad4(arg1, arg2, b.splat4(b.lane(arg1, 3u))));
+      case 20u: {  // ModulateInvAlphaAddColor: sat(arg1 + (1 - arg1.a) * arg2)
+        const ValueId invA = b.sub4(b.cF4Splat(1.0f), b.splat4(b.lane(arg1, 3u)));
+        return b.sat4(b.mad4(arg2, invA, arg1));
+      }
+      case 21u: {  // ModulateInvColorAddAlpha: sat((1 - arg1) * arg2 + arg1.a)
+        const ValueId invC = b.sub4(b.cF4Splat(1.0f), arg1);
+        return b.sat4(b.mad4(invC, arg2, b.splat4(b.lane(arg1, 3u))));
+      }
       case 22u:  // BumpEnvMap
       case 23u:  // BumpEnvMapLuminance
         return tex;

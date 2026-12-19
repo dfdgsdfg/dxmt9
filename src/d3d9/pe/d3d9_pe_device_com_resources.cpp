@@ -3,6 +3,7 @@
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_shader_bytecode_scan.hpp"
 #include "d3d9_pe_stateblock_fault.hpp"
+#include "wire/d3d9_resource_copy_tables.generated.hpp"
 
 #include <cstdlib>
 #include <new>
@@ -972,14 +973,38 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateTexture(IDirect3DBaseTexture9* s
     return D3DERR_INVALIDCALL;
   }
   bool palettizedUpdate = false;
-  if (src->GetType() == D3DRTYPE_TEXTURE && dst->GetType() == D3DRTYPE_TEXTURE) {
+  const D3DRESOURCETYPE srcType = src->GetType();
+  const D3DRESOURCETYPE dstType = dst->GetType();
+  if (srcType != dstType) return D3DERR_INVALIDCALL;
+  D3DPOOL srcPool = D3DPOOL_FORCE_DWORD;
+  D3DPOOL dstPool = D3DPOOL_FORCE_DWORD;
+  if (srcType == D3DRTYPE_TEXTURE) {
     D3DSURFACE_DESC sd{}, dd{};
     ((IDirect3DTexture9*)src)->GetLevelDesc(0, &sd);
     ((IDirect3DTexture9*)dst)->GetLevelDesc(0, &dd);
-    if (sd.Pool != D3DPOOL_SYSTEMMEM) return D3DERR_INVALIDCALL;
-    if (dd.Pool == D3DPOOL_SYSTEMMEM || dd.Pool == D3DPOOL_SCRATCH) return D3DERR_INVALIDCALL;
+    srcPool = sd.Pool;
+    dstPool = dd.Pool;
     palettizedUpdate =
         (sd.Format == D3DFMT_P8 || sd.Format == D3DFMT_A8P8) && sd.Format == dd.Format;
+  } else if (srcType == D3DRTYPE_CUBETEXTURE) {
+    D3DSURFACE_DESC sd{}, dd{};
+    ((IDirect3DCubeTexture9*)src)->GetLevelDesc(0, &sd);
+    ((IDirect3DCubeTexture9*)dst)->GetLevelDesc(0, &dd);
+    srcPool = sd.Pool;
+    dstPool = dd.Pool;
+  } else if (srcType == D3DRTYPE_VOLUMETEXTURE) {
+    D3DVOLUME_DESC sd{}, dd{};
+    ((IDirect3DVolumeTexture9*)src)->GetLevelDesc(0, &sd);
+    ((IDirect3DVolumeTexture9*)dst)->GetLevelDesc(0, &dd);
+    srcPool = sd.Pool;
+    dstPool = dd.Pool;
+  } else {
+    return D3DERR_INVALIDCALL;
+  }
+  if (!dxmt9::d3d9::generated::isCopyOpPoolPairValid(
+          dxmt9::d3d9::generated::CopyOpKind::UpdateTexture, static_cast<std::uint32_t>(srcPool),
+          static_cast<std::uint32_t>(dstPool))) {
+    return D3DERR_INVALIDCALL;
   }
   const HRESULT barrierHr = chunkBarrierFlush();
   if (FAILED(barrierHr)) return barrierHr;

@@ -32,6 +32,11 @@ required_files=(
   "Dxmt9Semantics/CoordSemantics.lean"
   "Dxmt9Semantics/ShaderSemantics.lean"
   "Dxmt9Semantics/StateFormatSemantics.lean"
+  "Dxmt9Semantics/VertexSemantics.lean"
+  "Dxmt9Semantics/SamplerSemantics.lean"
+  "Dxmt9Semantics/ResourceCopySemantics.lean"
+  "Dxmt9Semantics/D3dbcSemantics.lean"
+  "Dxmt9Semantics/FfpSemantics.lean"
   "Dxmt9Semantics/AxiomAudit.lean"
   "Dxmt9Semantics/OracleMain.lean"
   "Dxmt9Semantics/CodegenMain.lean"
@@ -48,6 +53,11 @@ proof_modules=(
   "Dxmt9Semantics/CoordSemantics.lean"
   "Dxmt9Semantics/ShaderSemantics.lean"
   "Dxmt9Semantics/StateFormatSemantics.lean"
+  "Dxmt9Semantics/VertexSemantics.lean"
+  "Dxmt9Semantics/SamplerSemantics.lean"
+  "Dxmt9Semantics/ResourceCopySemantics.lean"
+  "Dxmt9Semantics/D3dbcSemantics.lean"
+  "Dxmt9Semantics/FfpSemantics.lean"
 )
 for rel in "${proof_modules[@]}"; do
   mod_path="$lean_dir/$rel"
@@ -92,8 +102,8 @@ for ln in lines:
         print(f"verify_lean_semantics: forbidden axioms {sorted(bad)} in {thm}", file=sys.stderr)
         sys.exit(1)
     count += 1
-if count < 40:
-    print(f"verify_lean_semantics: expected >= 40 audited theorems, got {count}", file=sys.stderr)
+if count < 80:
+    print(f"verify_lean_semantics: expected >= 80 audited theorems, got {count}", file=sys.stderr)
     sys.exit(1)
 print(f"verify_lean_semantics: PASS ({count} core-only theorems)")
 PY
@@ -112,6 +122,12 @@ WMASK 1
 WMASK 8
 LOCK_FLAGS 12288
 LOCK_FLAGS 8208
+STREAM_STEP 0 1073741828
+STREAM_STEP 1 2147483649
+SAMPLER 3 2 3 1 4 3 4294967295 32 2 1 0
+UPD_TEX_MIP 128 128 1 2 512 512 1 10
+TEXKILL_MASK 1 15
+TEXKILL_MASK 3 15
 EOF
 )"
 expected_out="$(cat <<'EOF'
@@ -127,6 +143,12 @@ expected_out="$(cat <<'EOF'
 1
 4096 1 0 512
 16 0 0 2048
+1
+0
+1 1 2 2 5 0 2 16 2 1
+1 0 2 2
+7
+15
 EOF
 )"
 if [[ "$smoke_out" != "$expected_out" ]]; then

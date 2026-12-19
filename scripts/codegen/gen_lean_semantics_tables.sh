@@ -36,8 +36,10 @@ codegen_bin="$lean_dir/.lake/build/bin/dxmt9-semantics-codegen"
 
 targets=(
   "lock_flags:src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp"
+  "resource_copy:src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp"
   "state_tables:src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp"
   "sm3_varying:src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp"
+  "shader_semantics:src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp"
 )
 
 if [[ "$mode" == "write" ]]; then

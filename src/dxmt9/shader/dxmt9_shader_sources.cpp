@@ -468,8 +468,15 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  const float invW = 1.0f / coord.w;\n";
   out << "  return float4(coord.xyz * invW, 1.0f);\n";
   out << "}\n";
+  out << "inline ushort dxmt9_load_u16_le(const device uchar* base, uint offset) {\n";
+  out << "  return ushort(base[offset]) | (ushort(base[offset + 1u]) << 8u);\n";
+  out << "}\n";
+  out << "inline uint dxmt9_load_u32_le(const device uchar* base, uint offset) {\n";
+  out << "  return uint(base[offset]) | (uint(base[offset + 1u]) << 8u) |\n";
+  out << "         (uint(base[offset + 2u]) << 16u) | (uint(base[offset + 3u]) << 24u);\n";
+  out << "}\n";
   out << "inline float dxmt9_load_f32(const device uchar* base, uint offset) {\n";
-  out << "  return as_type<float>(*reinterpret_cast<const device uint*>(base + offset));\n";
+  out << "  return as_type<float>(dxmt9_load_u32_le(base, offset));\n";
   out << "}\n";
   out << "inline float2 dxmt9_load_f32x2(const device uchar* base, uint offset) {\n";
   out << "  return float2(dxmt9_load_f32(base, offset), dxmt9_load_f32(base, offset + 4u));\n";
@@ -484,18 +491,18 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "                dxmt9_load_f32(base, offset + 8u));\n";
   out << "}\n";
   out << "inline float4 dxmt9_load_d3dcolor(const device uchar* base, uint offset) {\n";
-  out << "  const uint raw = *reinterpret_cast<const device uint*>(base + offset);\n";
-  out << "  return float4(float((raw >> 16) & 0xffu), float((raw >> 8) & 0xffu), float(raw & "
-         "0xffu),\n";
-  out << "                float((raw >> 24) & 0xffu)) / 255.0f;\n";
+  out << "  return float4(float(base[offset + 2u]), float(base[offset + 1u]),\n";
+  out << "                float(base[offset + 0u]), float(base[offset + 3u])) / 255.0f;\n";
   out << "}\n";
   out << "inline float2 dxmt9_load_i16x2(const device uchar* base, uint offset) {\n";
-  out << "  const device short* p = reinterpret_cast<const device short*>(base + offset);\n";
-  out << "  return float2(float(p[0]), float(p[1]));\n";
+  out << "  return float2(float(short(dxmt9_load_u16_le(base, offset))),\n";
+  out << "                float(short(dxmt9_load_u16_le(base, offset + 2u))));\n";
   out << "}\n";
   out << "inline float4 dxmt9_load_i16x4(const device uchar* base, uint offset) {\n";
-  out << "  const device short* p = reinterpret_cast<const device short*>(base + offset);\n";
-  out << "  return float4(float(p[0]), float(p[1]), float(p[2]), float(p[3]));\n";
+  out << "  return float4(float(short(dxmt9_load_u16_le(base, offset))),\n";
+  out << "                float(short(dxmt9_load_u16_le(base, offset + 2u))),\n";
+  out << "                float(short(dxmt9_load_u16_le(base, offset + 4u))),\n";
+  out << "                float(short(dxmt9_load_u16_le(base, offset + 6u))));\n";
   out << "}\n";
   out << "inline float2 dxmt9_load_i16x2_snorm(const device uchar* base, uint offset) {\n";
   out << "  return clamp(dxmt9_load_i16x2(base, offset) / 32767.0f, float2(-1.0f), "
@@ -506,12 +513,14 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
          "float4(1.0f));\n";
   out << "}\n";
   out << "inline float2 dxmt9_load_u16x2_unorm(const device uchar* base, uint offset) {\n";
-  out << "  const device ushort* p = reinterpret_cast<const device ushort*>(base + offset);\n";
-  out << "  return float2(float(p[0]), float(p[1])) / 65535.0f;\n";
+  out << "  return float2(float(dxmt9_load_u16_le(base, offset)),\n";
+  out << "                float(dxmt9_load_u16_le(base, offset + 2u))) / 65535.0f;\n";
   out << "}\n";
   out << "inline float4 dxmt9_load_u16x4_unorm(const device uchar* base, uint offset) {\n";
-  out << "  const device ushort* p = reinterpret_cast<const device ushort*>(base + offset);\n";
-  out << "  return float4(float(p[0]), float(p[1]), float(p[2]), float(p[3])) / 65535.0f;\n";
+  out << "  return float4(float(dxmt9_load_u16_le(base, offset)),\n";
+  out << "                float(dxmt9_load_u16_le(base, offset + 2u)),\n";
+  out << "                float(dxmt9_load_u16_le(base, offset + 4u)),\n";
+  out << "                float(dxmt9_load_u16_le(base, offset + 6u))) / 65535.0f;\n";
   out << "}\n";
   out << "inline float4 dxmt9_load_u8x4(const device uchar* base, uint offset) {\n";
   out << "  return float4(float(base[offset + 0u]), float(base[offset + 1u]),\n";
@@ -521,7 +530,7 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  return dxmt9_load_u8x4(base, offset) / 255.0f;\n";
   out << "}\n";
   out << "inline float dxmt9_load_f16(const device uchar* base, uint offset) {\n";
-  out << "  return float(as_type<half>(*reinterpret_cast<const device ushort*>(base + offset)));\n";
+  out << "  return float(as_type<half>(dxmt9_load_u16_le(base, offset)));\n";
   out << "}\n";
   out << "inline float2 dxmt9_load_f16x2(const device uchar* base, uint offset) {\n";
   out << "  return float2(dxmt9_load_f16(base, offset), dxmt9_load_f16(base, offset + 2u));\n";
@@ -531,7 +540,7 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "                dxmt9_load_f16(base, offset + 4u), dxmt9_load_f16(base, offset + 6u));\n";
   out << "}\n";
   out << "inline float4 dxmt9_load_udec3(const device uchar* base, uint offset) {\n";
-  out << "  const uint raw = *reinterpret_cast<const device uint*>(base + offset);\n";
+  out << "  const uint raw = dxmt9_load_u32_le(base, offset);\n";
   out << "  return float4(float(raw & 0x3ffu), float((raw >> 10) & 0x3ffu), float((raw >> 20) & "
          "0x3ffu), 1.0f);\n";
   out << "}\n";
@@ -541,7 +550,7 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  return clamp(float(value) / 511.0f, -1.0f, 1.0f);\n";
   out << "}\n";
   out << "inline float4 dxmt9_load_dec3n(const device uchar* base, uint offset) {\n";
-  out << "  const uint raw = *reinterpret_cast<const device uint*>(base + offset);\n";
+  out << "  const uint raw = dxmt9_load_u32_le(base, offset);\n";
   out << "  return float4(dxmt9_snorm10(raw), dxmt9_snorm10(raw >> 10), dxmt9_snorm10(raw >> 20), "
          "1.0f);\n";
   out << "}\n";

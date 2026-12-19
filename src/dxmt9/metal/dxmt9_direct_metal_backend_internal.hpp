@@ -491,6 +491,7 @@ private:
   bool cachedStreamFreqValid_ = false;
   std::array<std::uint32_t, 20> cachedBoundSamplerLod_{};
   std::uint32_t cachedBoundSamplerLodValidMask_ = 0u;
+  std::uint32_t cachedBoundSamplerDepthCompareMask_ = 0u;
   std::uint32_t cachedVsBoolMask_ = 0u;
   std::uint32_t cachedPsBoolMask_ = 0u;
   bool cachedVsBoolValid_ = false;
@@ -531,44 +532,36 @@ private:
                                                 std::uint64_t& outGpuId) noexcept;
 
   // Canonical 64-bit sampler key matching every Metal-observable field of
-  // `pipeline::Cache::samplerStateFor` (`makeSamplerInfo`), eliminating 60-byte
-  // copies/hashes/memcmps and irrelevant D3D9 states (SRGB, MIPMAPLODBIAS,
-  // ELEMENTINDEX, DMAPOFFSET, unused BORDERCOLOR, MAXMIPLEVEL under MIP=NONE).
+  // `pipeline::Cache::samplerStateFor` (`makeSamplerInfo`), reflected from
+  // `SamplerSemantics.lean` (R-VERIF-24.4).
   static constexpr std::uint64_t packDirectSamplerKey(const std::array<std::uint32_t, 14>& states,
                                                       std::uint32_t lod,
                                                       bool depthCompare) noexcept {
-    auto canonAddr = [](std::uint32_t v) constexpr noexcept -> std::uint64_t {
-      switch (v) {
-        case 1u:
-          return 0u;  // Repeat
-        case 2u:
-          return 1u;  // MirrorRepeat
-        case 5u:
-          return 2u;  // MirrorClampToEdge
-        case 4u:
-          return 3u;  // ClampToBorderColor
-        default:
-          return 4u;  // ClampToEdge
-      }
-    };
-    const std::uint64_t minF = states[core::SAMP_MIN_FILTER] > 1u ? 1ull : 0ull;
-    const std::uint64_t magF = states[core::SAMP_MAG_FILTER] > 1u ? 1ull : 0ull;
-    const std::uint32_t rawMip = states[core::SAMP_MIP_FILTER];
-    const std::uint64_t mipF = rawMip == 2u ? 2ull : (rawMip == 1u ? 1ull : 0ull);
-    const std::uint64_t addrU = canonAddr(states[core::SAMP_ADDRESS_U]);
-    const std::uint64_t addrV = canonAddr(states[core::SAMP_ADDRESS_V]);
-    const std::uint64_t addrW = canonAddr(states[core::SAMP_ADDRESS_W]);
+    const std::uint32_t rawMin = states[core::SAMP_MIN_FILTER];
+    const std::uint32_t rawMag = states[core::SAMP_MAG_FILTER];
+    const std::uint64_t minF = static_cast<std::uint64_t>(convert::toSamplerMinMagFilter(rawMin));
+    const std::uint64_t magF = static_cast<std::uint64_t>(convert::toSamplerMinMagFilter(rawMag));
+    const auto mipMode = convert::toSamplerMipFilter(states[core::SAMP_MIP_FILTER]);
+    const std::uint64_t mipF = static_cast<std::uint64_t>(mipMode);
+    const auto addrUMode = convert::toSamplerAddressMode(states[core::SAMP_ADDRESS_U]);
+    const auto addrVMode = convert::toSamplerAddressMode(states[core::SAMP_ADDRESS_V]);
+    const auto addrWMode = convert::toSamplerAddressMode(states[core::SAMP_ADDRESS_W]);
+    const std::uint64_t addrU = static_cast<std::uint64_t>(addrUMode);
+    const std::uint64_t addrV = static_cast<std::uint64_t>(addrVMode);
+    const std::uint64_t addrW = static_cast<std::uint64_t>(addrWMode);
     std::uint64_t border = 0ull;
-    if (addrU == 3ull || addrV == 3ull || addrW == 3ull) {
-      const std::uint32_t bc = states[core::SAMP_BORDER_COLOR];
-      border = (bc == 0xffffffffu) ? 2ull : (((bc >> 24u) == 0u) ? 0ull : 1ull);
+    if (addrUMode == metal_base::SamplerAddressMode::ClampToBorderColor ||
+        addrVMode == metal_base::SamplerAddressMode::ClampToBorderColor ||
+        addrWMode == metal_base::SamplerAddressMode::ClampToBorderColor) {
+      border = static_cast<std::uint64_t>(
+          convert::toSamplerBorderColor(states[core::SAMP_BORDER_COLOR]));
     }
     const std::uint64_t cmp = depthCompare ? 1ull : 0ull;
-    const std::uint32_t rawAniso = depthCompare ? 1u : states[core::SAMP_MAX_ANISOTROPY];
-    const std::uint64_t aniso =
-        rawAniso > 0xffffu ? 0xffffull : static_cast<std::uint64_t>(rawAniso);
-    const std::uint32_t effLod =
-        (mipF == 0ull) ? lod : std::max(lod, states[core::SAMP_MAX_MIP_LEVEL]);
+    const std::uint64_t aniso = convert::toEffectiveMaxAnisotropy(
+        rawMin, rawMag, states[core::SAMP_MAX_ANISOTROPY], depthCompare);
+    const std::uint32_t effLod = (mipMode == metal_base::SamplerMipFilter::NotMipmapped)
+                                     ? lod
+                                     : std::max(lod, states[core::SAMP_MAX_MIP_LEVEL]);
     return minF | (magF << 1u) | (mipF << 2u) | (addrU << 4u) | (addrV << 7u) | (addrW << 10u) |
            (border << 13u) | (cmp << 15u) | (aniso << 16u) |
            (static_cast<std::uint64_t>(effLod) << 32u);

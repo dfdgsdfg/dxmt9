@@ -442,16 +442,18 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     auto* src = texture(w.srcHandleIndex);
     auto* dst = texture(w.dstHandleIndex);
     if (!src || !dst || !src->texture || !dst->texture || src->desc.format != dst->desc.format ||
-        src->desc.type != dst->desc.type || src->desc.width != dst->desc.width ||
-        src->desc.height != dst->desc.height || src->desc.depth != dst->desc.depth ||
-        !src->desc.levels || !dst->desc.levels || src->desc.levels > 32 || dst->desc.levels > 32 ||
-        !ready())
+        src->desc.type != dst->desc.type || !src->desc.levels || !dst->desc.levels ||
+        src->desc.levels > 32 || dst->desc.levels > 32 || !ready())
       return logDirectWireFailure(activeSeqId_);
+    const std::uint32_t srcAvailLevels = std::min(src->desc.levels, src->physicalMipLevels);
+    const std::uint32_t dstAvailLevels = std::min(dst->desc.levels, dst->physicalMipLevels);
+    const auto mipPlan = convert::generated::resolveUpdateTextureMipPlan(
+        src->desc.width, src->desc.height, src->desc.depth, srcAvailLevels, dst->desc.width,
+        dst->desc.height, dst->desc.depth, dstAvailLevels);
+    if (!mipPlan.valid) return logDirectWireFailure(activeSeqId_);
     bool blitOk = false;
     id<MTLTexture> from = metal_direct::mtlTexture(metal_base::MtlTextureRef{src->texture.handle});
     id<MTLTexture> to = metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->texture.handle});
-    const auto levels = std::min(
-        {src->desc.levels, dst->desc.levels, src->physicalMipLevels, dst->physicalMipLevels});
     const auto slices = src->desc.type == core::TextureType::Cube ? 6u : 1u;
     const auto srcTexH = handleAt(handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
     const auto dstTexH = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
@@ -465,18 +467,24 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
         if (comp) {
           for (std::uint32_t s = 0; s < slices; ++s)
-            for (std::uint32_t l = 0; l < levels; ++l)
+            for (std::uint32_t l = 0; l < mipPlan.copyLevels; ++l) {
+              const std::uint32_t srcLevel = mipPlan.srcBase + l;
+              const std::uint32_t dstLevel = mipPlan.dstBase + l;
               [comp copyFromTexture:from
                         sourceSlice:s
-                        sourceLevel:l
+                        sourceLevel:srcLevel
                        sourceOrigin:MTLOriginMake(0, 0, 0)
-                         sourceSize:MTLSizeMake(std::max(1u, src->desc.width >> l),
-                                                std::max(1u, src->desc.height >> l),
-                                                std::max(1u, src->desc.depth >> l))
+                         sourceSize:MTLSizeMake(convert::generated::mipDimClamped(src->desc.width,
+                                                                                  srcLevel),
+                                                convert::generated::mipDimClamped(src->desc.height,
+                                                                                  srcLevel),
+                                                convert::generated::mipDimClamped(src->desc.depth,
+                                                                                  srcLevel))
                           toTexture:to
                    destinationSlice:s
-                   destinationLevel:l
+                   destinationLevel:dstLevel
                   destinationOrigin:MTLOriginMake(0, 0, 0)];
+            }
           if (needAutoGenMip) {
             [comp barrierAfterEncoderStages:MTLStageBlit
                         beforeEncoderStages:MTLStageBlit

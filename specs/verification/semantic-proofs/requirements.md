@@ -339,3 +339,104 @@ Verification MUST separate concerns across three non-overlapping tiers:
    `dxmt9-semantics-lean-oracle` + `dxmt9-semantics-lean-differential-spec`.
 3. **Tier 3 (Metal GPU hardware grounding)**: real Apple Silicon execution
    (`dxmt9-semantics-metal-gpu-oracle-spec`) grounding `Sem_Metal` axioms.
+
+---
+
+## 23. Phase B.1: Vertex Declaration (`D3DDECLTYPE 0..16`) & `SetStreamSourceFreq` Soundness (`VertexSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/VertexSemantics.lean`,
+`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_vertex_descriptor.hpp`,
+`src/dxmt9/shader/dxmt9_shader_sources.cpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_draw.mm`.
+
+- **R-VERIF-23.1**: All 17 `D3DDECLTYPE` values (`0..16`) MUST reconstruct
+  identical logical RGBA channels, normalization, and `(0, 0, 1)` missing-lane
+  defaults across `Sem_D3D9`, `StageIn MSL`, `RawBufferPull MSL`, and `Direct AIR`
+  (`vertex_decl_all_paths_preserve_d3d9`).
+- **R-VERIF-23.2**: `D3DCOLOR` MUST swap BGRA bytes identically across all paths,
+  and `UDEC3`/`DEC3N` MUST force `.w = 1` (overriding `Int1010102Normalized.w`
+  bits 30..31) (`vertex_decl_bgra_and_dec3_w_one`).
+- **R-VERIF-23.3**: RawBufferPull MSL load helpers MUST perform alignment-safe
+  little-endian reads so unaligned vertex offsets/strides never invoke MSL UB.
+- **R-VERIF-23.4**: `streamIsPerVertexStep(streamIdx, rawFreq)` MUST classify
+  Stream 0 as always per-vertex and Streams 1..15 as per-instance iff
+  `D3DSTREAMSOURCE_INSTANCEDATA (0x80000000)` is set (never testing
+  `D3DSTREAMSOURCE_INDEXEDDATA = 0x40000000`) (`stream_step_preserves_d3d9`,
+  `buggy_indexed_bit_inverts_stream_stepping`).
+
+## 24. Phase B.2: Sampler State Translation & Cache-Key Soundness (`SamplerSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/SamplerSemantics.lean`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/dxmt9/pipeline/dxmt9_pipeline_state_cache.mm`,
+`src/dxmt9/metal/dxmt9_direct_metal_backend_internal.hpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_draw.mm`.
+
+- **R-VERIF-24.1**: `D3DTADDRESS_*` (`1..5`) and `D3DTEXF_*` (`0..7`, including
+  `MIPFILTER = ANISOTROPIC`) MUST preserve D3D9 address/filter semantics
+  (`sampler_address_preserves_d3d9`).
+- **R-VERIF-24.2**: Effective Metal `maxAnisotropy` MUST stay within `[1, 16]`,
+  equal `1` under `depthCompare`, and equal `1` whenever neither `MINFILTER` nor
+  `MAGFILTER` is `D3DTEXF_ANISOTROPIC` (`sampler_anisotropy_in_metal_bounds`,
+  `sampler_anisotropy_gated_by_filter_and_compare`).
+- **R-VERIF-24.3**: `MIPFILTER=NONE` MUST ignore `MAXMIPLEVEL` and pin `SetLOD > 0`
+  to `Nearest` with `lodMin = lodMax = SetLOD` (`sampler_mip_none_ignores_max_mip_level`,
+  `sampler_mip_none_nonzero_lod_pins_exact_level`, `sampler_mip_active_combines_max_lod`).
+- **R-VERIF-24.4**: `packDirectSamplerKey` MUST refine `makeSamplerInfo`
+  (`sampler_cache_key_sound`), and L0 sampler fast-skip MUST check `depthCompare`
+  equality alongside `lod` (`sampler_l0_skip_requires_depth_compare_match`).
+
+## 25. Phase B.3: Resource Pool / Copy Compatibility & `UpdateTexture` Mip-Chain Soundness (`ResourceCopySemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/ResourceCopySemantics.lean`,
+`src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device_com_resources.cpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_ops.mm`.
+
+- **R-VERIF-25.1**: UMA `toResourceOptions` MUST assign `StorageModeShared` to
+  all CPU-accessible pools (`SYSTEMMEM`, `SCRATCH`, `MANAGED`, `DEFAULT+DYNAMIC`)
+  and `StorageModePrivate` to non-dynamic `DEFAULT` (`storage_mode_preserves_cpu_access`).
+- **R-VERIF-25.2**: The 4×4×4 `[CopyOp][srcPool][dstPool]` matrix MUST validate
+  `UpdateTexture` / `UpdateSurface` (`SYSTEMMEM -> DEFAULT`), `StretchRect`
+  (`DEFAULT -> DEFAULT`), and `GetRenderTargetData` (`DEFAULT -> SYSTEMMEM`)
+  uniformly across 2D, Cube, and Volume textures (`copy_op_pool_matrix_laws`).
+- **R-VERIF-25.3**: `resolveUpdateTextureMipPlan` MUST support equal-size,
+  smaller-source mip-tail streaming, and larger-source top-drop copies while
+  proving every copied mip level `l < copyLevels` stays in bounds with exact
+  matching `(W, H, D)` dimensions (`update_texture_mip_plan_sound`).
+
+## 26. Phase B.4: D3DBC Source Modifiers, `ps_1_x` Result Shift & Special Opcodes (`D3dbcSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/D3dbcSemantics.lean`,
+`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_shader_ssa_lower.cpp`.
+
+- **R-VERIF-26.1**: All 14 `D3DSPSM_*` source modifiers MUST satisfy their exact
+  rational identities (`src_mod_algebraic_laws`, `src_mod_abs_and_not_laws`).
+- **R-VERIF-26.2**: All 16 `ps_1_x` `resultShift` codes MUST be reflected from
+  Lean with positive reciprocal scales (`ps1_result_shift_positive_and_inverse`).
+- **R-VERIF-26.3**: `kD3DSIO_TEXKILL` MUST mask `.w` off on SM 1.x (`& 0x7`)
+  while preserving the 4-bit writemask on SM 2.0+ (`texkill_sm1_ignores_w_and_sm2_preserves_mask`).
+- **R-VERIF-26.4**: `kD3DSIO_LIT` MUST gate specular `pow` on BOTH `src.x > 0`
+  AND `src.y > 0`, preventing `pow(0, ≤0)` NaN/Inf (`lit_specular_guarantees_positive_pow_base`,
+  `buggy_lit_only_sx_activates_zero_base`).
+
+## 27. Phase B.5: FFP TSS (`D3DTOP_*`, `D3DTA_*`), TexGen & Material Sources (`FfpSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/FfpSemantics.lean`,
+`src/dxmt9/shader/dxmt9_ffp_shaders.cpp`,
+`src/dxmt9/shader/dxmt9_ffp_ir_lower.cpp`.
+
+- **R-VERIF-27.1**: `D3DTA_ALPHAREPLICATE (0x20)` MUST execute before
+  `D3DTA_COMPLEMENT (0x10)` (`ffp_arg_flags_alpha_rep_then_comp`).
+- **R-VERIF-27.2**: All 26 `D3DTEXTUREOP` values — including
+  `BLENDTEXTUREALPHAPM (15)`, `BLENDCURRENTALPHA (16)`,
+  `MODULATEALPHA_ADDCOLOR (18)`, `MODULATECOLOR_ADDALPHA (19)`,
+  `MODULATEINVALPHA_ADDCOLOR (20)`, and `MODULATEINVCOLOR_ADDALPHA (21)` — MUST
+  have identical semantics across `Sem_D3D9`, MSL FFP, and Direct AIR FFP
+  (`ffp_all_26_texops_sound`, `ffp_six_new_ops_distinct_from_arg1_fallback`).
+- **R-VERIF-27.3**: Projected `TTFF_*` divisor lane MUST stay within `1..3`
+  (`ffp_ttff_divisor_in_bounds`), and `D3DMCS_*` (`0..2`) MUST map exhaustively
+  (`ffp_material_source_exhaustive`).

@@ -94,47 +94,8 @@ u32 samplerStateOr(const core::FlatStateSet<core::kMaxSamplerStates>& states, u3
   return core::flatStateOr(states, state, fallback);
 }
 
-metal_base::SamplerAddressMode resolveSamplerAddressMode(u32 value) {
-  switch (value) {
-    case 1u:
-      return metal_base::SamplerAddressMode::Repeat;
-    case 2u:
-      return metal_base::SamplerAddressMode::MirrorRepeat;
-    case 5u:
-      return metal_base::SamplerAddressMode::MirrorClampToEdge;
-    case 4u:
-      return metal_base::SamplerAddressMode::ClampToBorderColor;
-    case 3u:
-    default:
-      return metal_base::SamplerAddressMode::ClampToEdge;
-  }
-}
-
-metal_base::SamplerBorderColor resolveSamplerBorderColor(u32 value) {
-  switch (value) {
-    case 0x00000000u:
-      return metal_base::SamplerBorderColor::TransparentBlack;
-    case 0xff000000u:
-      return metal_base::SamplerBorderColor::OpaqueBlack;
-    case 0xffffffffu:
-      return metal_base::SamplerBorderColor::OpaqueWhite;
-    default:
-      return (value >> 24) == 0u ? metal_base::SamplerBorderColor::TransparentBlack
-                                 : metal_base::SamplerBorderColor::OpaqueBlack;
-  }
-}
-
-metal_base::SamplerMinMagFilter resolveSamplerMinMagFilter(u32 value) {
-  // D3DTEXF_POINT is 1, LINEAR is 2, and ANISOTROPIC is 3. Metal controls
-  // anisotropy separately through max_anisotroy, but still requires the
-  // min/mag filter to be linear. Treat every supported value above POINT as
-  // linear so D3DTEXF_ANISOTROPIC does not silently degrade to nearest.
-  return value > 1u ? metal_base::SamplerMinMagFilter::Linear
-                    : metal_base::SamplerMinMagFilter::Nearest;
-}
-
 metal_base::SamplerDesc makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>& states,
-                                        float lodMinClamp) {
+                                        float lodMinClamp, bool depthCompare) {
   const auto minFilter = samplerStateOr(states, core::SAMP_MIN_FILTER, 0u);
   const auto magFilter = samplerStateOr(states, core::SAMP_MAG_FILTER, 0u);
   const auto mipFilter = samplerStateOr(states, core::SAMP_MIP_FILTER, 0u);
@@ -142,53 +103,36 @@ metal_base::SamplerDesc makeSamplerInfo(const core::FlatStateSet<core::kMaxSampl
   const auto addressV = samplerStateOr(states, core::SAMP_ADDRESS_V, 1u);
   const auto addressW = samplerStateOr(states, core::SAMP_ADDRESS_W, 1u);
   const auto borderColor = samplerStateOr(states, core::SAMP_BORDER_COLOR, 0u);
-  const auto maxAnisotropy = samplerStateOr(states, core::SAMP_MAX_ANISOTROPY, 0u);
+  const auto maxAnisotropy = samplerStateOr(states, core::SAMP_MAX_ANISOTROPY, 1u);
   const auto maxMipLevel = samplerStateOr(states, core::SAMP_MAX_MIP_LEVEL, 0u);
   metal_base::SamplerDesc info{};
-  info.min_filter = resolveSamplerMinMagFilter(minFilter);
-  info.mag_filter = resolveSamplerMinMagFilter(magFilter);
-  switch (mipFilter) {
-    case 2u:
-      info.mip_filter = metal_base::SamplerMipFilter::Linear;
-      break;
-    case 1u:
-      info.mip_filter = metal_base::SamplerMipFilter::Nearest;
-      break;
-    default:
-      info.mip_filter = metal_base::SamplerMipFilter::NotMipmapped;
-      break;
-  }
-  info.s_address_mode = resolveSamplerAddressMode(addressU);
-  info.t_address_mode = resolveSamplerAddressMode(addressV);
-  info.r_address_mode = resolveSamplerAddressMode(addressW);
+  info.min_filter = convert::toSamplerMinMagFilter(minFilter);
+  info.mag_filter = convert::toSamplerMinMagFilter(magFilter);
+  info.mip_filter = convert::toSamplerMipFilter(mipFilter);
+  info.s_address_mode = convert::toSamplerAddressMode(addressU);
+  info.t_address_mode = convert::toSamplerAddressMode(addressV);
+  info.r_address_mode = convert::toSamplerAddressMode(addressW);
   if (info.s_address_mode == metal_base::SamplerAddressMode::ClampToBorderColor ||
       info.t_address_mode == metal_base::SamplerAddressMode::ClampToBorderColor ||
       info.r_address_mode == metal_base::SamplerAddressMode::ClampToBorderColor) {
-    info.border_color = resolveSamplerBorderColor(borderColor);
+    info.border_color = convert::toSamplerBorderColor(borderColor);
   }
-  // See FlatStateSet sibling above: combine D3DSAMP_MAXMIPLEVEL with SetLOD
-  // (encoded in `lodMinClamp`) as max — Wine d3d9 visual.c maxmip_test.
-  // Base-level selection follows wined3d/stateblock.c (`mip_base_level`), which
-  // the Wine visual.c maxmip_test pins: under MIPFILTER=NONE the base level is
-  // SetLOD ALONE -- "with mipmapping disabled, the max mip level is ignored,
-  // only level 0 is used" (visual.c:4795) -- and only with a real mip filter is
-  // it max(MAXMIPLEVEL, SetLOD). Folding MAXMIPLEVEL in unconditionally makes
-  // NONE + MAXMIPLEVEL=N sample level N where D3D9 samples level 0.
+  // Base-level selection (R-VERIF-24.3, Wine visual.c:4795 maxmip_test):
+  // under MIPFILTER=NONE, MAXMIPLEVEL is ignored and SetLOD alone applies;
+  // when SetLOD > 0, pin to Nearest with min == max so Metal honors lodMinClamp.
   const bool mipFilterNone = info.mip_filter == metal_base::SamplerMipFilter::NotMipmapped;
   info.lod_min_clamp =
       mipFilterNone ? lodMinClamp : std::max(lodMinClamp, static_cast<float>(maxMipLevel));
   info.lod_max_clamp = 1e9f;
-  // The other half of the same knob problem: MIPFILTER=NONE means "do not filter
-  // BETWEEN mips", SetLOD means "the most-detailed level is N", and
-  // MTLSamplerMipFilterNotMipmapped expresses only the first -- Metal ignores
-  // lodMinClamp there and always samples level 0. Pin to the single requested
-  // level instead; nearest selection with min == max cannot filter between mips,
-  // so both semantics hold. See specs/d3d9/gap.md 2026-08-02.
   if (mipFilterNone && info.lod_min_clamp > 0.0f) {
     info.mip_filter = metal_base::SamplerMipFilter::Nearest;
     info.lod_max_clamp = info.lod_min_clamp;
   }
-  info.max_anisotroy = maxAnisotropy;
+  info.max_anisotroy =
+      convert::toEffectiveMaxAnisotropy(minFilter, magFilter, maxAnisotropy, depthCompare);
+  if (depthCompare) {
+    info.compare_function = metal_base::CompareFunction::LessEqual;
+  }
   info.normalized_coords = true;
   info.support_argument_buffers = true;
   return info;
@@ -208,11 +152,7 @@ metal_base::MtlSamplerHandle Cache::samplerStateFor(
   if (auto it = sampler.find(key); it != sampler.end()) {
     return it->second;
   }
-  auto info = makeSamplerInfo(states, lodMinClamp);
-  if (depthCompare) {
-    info.compare_function = metal_base::CompareFunction::LessEqual;
-    info.max_anisotroy = 1;
-  }
+  auto info = makeSamplerInfo(states, lodMinClamp, depthCompare);
   DXMT9_ASSERT(device && "samplerStateFor called with stale/null Metal device handle");
   auto state = metal_direct::newSamplerStateDirect(device, info);
   sampler.emplace(std::move(key), state);

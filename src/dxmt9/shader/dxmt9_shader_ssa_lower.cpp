@@ -1,4 +1,5 @@
 #include "dxmt9_shader_ssa_ir.hpp"
+#include "dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_shader_ssa_internal.hpp"
 
 #include "dxmt9_shader_decoder.hpp"
@@ -911,29 +912,7 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
     ValueId shiftedVal = val;
     if (decoded.stage == D3DShaderStage::Pixel && decoded.major == 1u) {
       const u32 shiftCode = (dstToken >> 24) & 0xfu;
-      float scale = 1.0f;
-      switch (shiftCode) {
-        case 1u:
-          scale = 2.0f;
-          break;
-        case 2u:
-          scale = 4.0f;
-          break;
-        case 3u:
-          scale = 8.0f;
-          break;
-        case 13u:
-          scale = 0.125f;
-          break;
-        case 14u:
-          scale = 0.25f;
-          break;
-        case 15u:
-          scale = 0.5f;
-          break;
-        default:
-          break;
-      }
+      const float scale = shaders::generated::kPs1ResultShiftScaleTable[shiftCode];
       if (scale != 1.0f) {
         shiftedVal = b.emitValue(
             ValueType::f32Ty(4u),
@@ -1329,7 +1308,12 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       cw = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, cw, b.constFloat(-128.0f)},
                        hint);
       ValueId p = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, cy, cw}, hint);
-      ValueId cond = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, sx, zero}, hint);
+      // D3D9 LIT spec (R-VERIF-26.4): specular z requires BOTH src.x > 0 AND src.y > 0,
+      // preventing pow(0, <=0) NaN/Inf artifacts when N.L > 0 and N.H <= 0.
+      ValueId condX = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, sx, zero}, hint);
+      ValueId condY = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, sy, zero}, hint);
+      ValueId cond =
+          b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, condX, condY}, hint);
       ValueId z =
           b.emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, cond, p, zero}, hint);
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), ConstructVec{{one, y, z, one}, 4u}, hint));
@@ -1402,7 +1386,9 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
         return;
       }
       const auto dst = b.resolveTokenReg(inst.operands[0]);
-      const u32 mask = decodeWriteMask(inst.operands[0]) & 0xfu;
+      // D3D9 TEXKILL (R-VERIF-26.3): SM1.x tests only .xyz; SM2.0+ respects writemask.
+      const u32 mask = shaders::generated::effectiveTexkillMask(decoded.major,
+                                                                decodeWriteMask(inst.operands[0]));
       ValueId val = b.readRegister(dst, std::nullopt);
       ValueId zero = b.constFloat(0.0f);
       std::optional<ValueId> cond;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9/core.hpp"
+#include "dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
 #include <bit>
@@ -43,65 +44,25 @@ struct VertexFormatMapping {
 };
 
 constexpr VertexFormatMapping vertexFormatInfo(std::uint8_t d3dType) noexcept {
-  switch (d3dType) {
-    case 0u:  // FLOAT1
-      return {VertexAttrMetalFormat::Float, 4u, 4u, true, "float", "float4(",
-              ", 0.0f, 0.0f, 1.0f)"};
-    case 1u:  // FLOAT2
-      return {VertexAttrMetalFormat::Float2, 4u, 8u, true, "float2", "float4(", ", 0.0f, 1.0f)"};
-    case 2u:  // FLOAT3
-      return {VertexAttrMetalFormat::Float3, 4u, 12u, true, "float3", "float4(", ", 1.0f)"};
-    case 3u:  // FLOAT4
-      return {VertexAttrMetalFormat::Float4, 4u, 16u, true, "float4", "", ""};
-    case 4u:  // D3DCOLOR
-      return {VertexAttrMetalFormat::UChar4NormalizedBGRA, 1u, 4u, true, "float4", "", ""};
-    case 5u:  // UBYTE4
-      return {VertexAttrMetalFormat::UChar4, 1u, 4u, true, "uint4", "float4(", ")"};
-    case 6u:  // SHORT2
-      return {
-          VertexAttrMetalFormat::Short2, 2u, 4u, true, "int2", "float4(float2(", "), 0.0f, 1.0f)"};
-    case 7u:  // SHORT4
-      return {VertexAttrMetalFormat::Short4, 2u, 8u, true, "int4", "float4(", ")"};
-    case 8u:  // UBYTE4N
-      return {VertexAttrMetalFormat::UChar4Normalized, 1u, 4u, true, "float4", "", ""};
-    case 9u:  // SHORT2N
-      return {VertexAttrMetalFormat::Short2Normalized,
-              2u,
-              4u,
-              true,
-              "float2",
-              "float4(",
-              ", 0.0f, 1.0f)"};
-    case 10u:  // SHORT4N
-      return {VertexAttrMetalFormat::Short4Normalized, 2u, 8u, true, "float4", "", ""};
-    case 11u:  // USHORT2N
-      return {VertexAttrMetalFormat::UShort2Normalized,
-              2u,
-              4u,
-              true,
-              "float2",
-              "float4(",
-              ", 0.0f, 1.0f)"};
-    case 12u:  // USHORT4N
-      return {VertexAttrMetalFormat::UShort4Normalized, 2u, 8u, true, "float4", "", ""};
-    case 13u:  // UDEC3 — unpack 10/10/10 unsigned integer components with w = 1.0
-      return {VertexAttrMetalFormat::UInt, 4u, 4u, true, "uint", "", ""};
-    case 14u:  // DEC3N — Metal Int1010102Normalized populates .w from bits 30..31; override w = 1.0
-      return {VertexAttrMetalFormat::Int1010102Normalized,
-              4u,
-              4u,
-              true,
-              "float4",
-              "float4((",
-              ").xyz, 1.0f)"};
-    case 15u:  // FLOAT16_2
-      return {
-          VertexAttrMetalFormat::Half2, 2u, 4u, true, "half2", "float4(float2(", "), 0.0f, 1.0f)"};
-    case 16u:  // FLOAT16_4
-      return {VertexAttrMetalFormat::Half4, 2u, 8u, true, "half4", "float4(", ")"};
-    default:
-      return {};
+  if (d3dType >= generated::kVertexDeclFormatTable.size()) {
+    return {};
   }
+  const auto& e = generated::kVertexDeclFormatTable[d3dType];
+  return {static_cast<VertexAttrMetalFormat>(e.metalFormatId),
+          e.alignBytes,
+          e.byteSize,
+          e.supported,
+          e.mslType,
+          e.mslConvertPrefix,
+          e.mslConvertSuffix};
+}
+
+// Proved SetStreamSourceFreq per-vertex vs per-instance predicate (R-VERIF-23.4).
+// Stream 0 is ALWAYS per-vertex; streams 1..15 are per-instance iff
+// D3DSTREAMSOURCE_INSTANCEDATA (0x80000000) is set.
+[[nodiscard]] inline constexpr bool streamIsPerVertexStep(std::uint32_t streamIndex,
+                                                          std::uint32_t rawFrequency) noexcept {
+  return generated::streamIsPerVertexStep(streamIndex, rawFrequency);
 }
 
 inline std::string emitStageInToFloat4Expr(std::uint8_t d3dType, const std::string& fieldExpr) {

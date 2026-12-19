@@ -218,19 +218,11 @@ FormatMetalPolicy toFormatMetalPolicy(const TextureDesc& desc, const core::Backe
 }
 
 ResourceOptions toResourceOptions(Pool pool, u32 usage) {
-  // R-BACK-5.7: Pool/Usage → Metal storage mode on Apple Silicon UMA.
-  //
-  //   D3D9 pool         Usage          Metal 4 (Apple Silicon UMA)
-  //   ─────────         ─────          ───────────────────────────
-  //   SYSTEMMEM/SCRATCH any            Shared (host slab)
-  //   MANAGED           any            Shared (no staging)
-  //   DEFAULT           DYNAMIC        Shared (rename ring)
-  //   DEFAULT           RT/DS / other  Private
-  if (pool == Pool::SystemMem || pool == Pool::Scratch || pool == Pool::Managed) {
-    return ResourceOptions::StorageModeShared;
-  }
-  return (usage & UsageDynamic) != 0 ? ResourceOptions::StorageModeShared
-                                     : ResourceOptions::StorageModePrivate;
+  const auto pIdx = static_cast<std::size_t>(pool);
+  const std::size_t dynIdx = (usage & UsageDynamic) != 0 ? 1u : 0u;
+  return pIdx < generated::kPoolStorageModeTable.size()
+             ? generated::kPoolStorageModeTable[pIdx][dynIdx]
+             : ResourceOptions::StorageModePrivate;
 }
 
 TextureUsage toTextureUsage(const SurfaceDesc& desc) {

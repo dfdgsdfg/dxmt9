@@ -7,6 +7,7 @@
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9_metal_types.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -342,6 +343,117 @@ struct ShaderReadSwizzleEntry {
     default:
       return false;
   }
+}
+
+// Sampler state tables reflected from SamplerSemantics.lean (R-VERIF-24).
+inline constexpr std::array<metal_base::SamplerAddressMode, 6> kSamplerAddressModeTable = {{
+    metal_base::SamplerAddressMode::ClampToEdge,
+    metal_base::SamplerAddressMode::Repeat,
+    metal_base::SamplerAddressMode::MirrorRepeat,
+    metal_base::SamplerAddressMode::ClampToEdge,
+    metal_base::SamplerAddressMode::ClampToBorderColor,
+    metal_base::SamplerAddressMode::MirrorClampToEdge,
+}};
+
+inline constexpr std::array<metal_base::SamplerMinMagFilter, 8> kSamplerMinMagFilterTable = {{
+    metal_base::SamplerMinMagFilter::Nearest,
+    metal_base::SamplerMinMagFilter::Nearest,
+    metal_base::SamplerMinMagFilter::Linear,
+    metal_base::SamplerMinMagFilter::Linear,
+    metal_base::SamplerMinMagFilter::Linear,
+    metal_base::SamplerMinMagFilter::Linear,
+    metal_base::SamplerMinMagFilter::Linear,
+    metal_base::SamplerMinMagFilter::Linear,
+}};
+
+inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTable = {{
+    metal_base::SamplerMipFilter::NotMipmapped,
+    metal_base::SamplerMipFilter::Nearest,
+    metal_base::SamplerMipFilter::Linear,
+    metal_base::SamplerMipFilter::Linear,
+    metal_base::SamplerMipFilter::Linear,
+    metal_base::SamplerMipFilter::Linear,
+    metal_base::SamplerMipFilter::Linear,
+    metal_base::SamplerMipFilter::Linear,
+}};
+
+[[nodiscard]] inline constexpr metal_base::SamplerBorderColor lookupSamplerBorderColor(
+    std::uint32_t argb) noexcept {
+  if (argb == 0xffffffffu) return metal_base::SamplerBorderColor::OpaqueWhite;
+  return ((argb >> 24u) & 0xffu) == 0u ? metal_base::SamplerBorderColor::TransparentBlack
+                                     : metal_base::SamplerBorderColor::OpaqueBlack;
+}
+
+[[nodiscard]] inline constexpr std::uint32_t lookupEffectiveAnisotropy(
+    std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t rawMaxAniso,
+    bool depthCompare) noexcept {
+  if (depthCompare) return 1u;
+  if (minFilter == 3u || magFilter == 3u) {
+    if (rawMaxAniso < 1u) return 1u;
+    if (rawMaxAniso > 16u) return 16u;
+    return rawMaxAniso;
+  }
+  return 1u;
+}
+
+// UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1).
+inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>
+    kPoolStorageModeTable = {{
+    {{metal_base::ResourceOptions::StorageModePrivate, metal_base::ResourceOptions::StorageModeShared}},
+    {{metal_base::ResourceOptions::StorageModeShared, metal_base::ResourceOptions::StorageModeShared}},
+    {{metal_base::ResourceOptions::StorageModeShared, metal_base::ResourceOptions::StorageModeShared}},
+    {{metal_base::ResourceOptions::StorageModeShared, metal_base::ResourceOptions::StorageModeShared}},
+}};
+
+struct UpdateTextureMipPlan {
+  bool valid = false;
+  std::uint32_t srcBase = 0u;
+  std::uint32_t dstBase = 0u;
+  std::uint32_t copyLevels = 0u;
+};
+
+[[nodiscard]] inline constexpr std::uint32_t mipDimClamped(
+    std::uint32_t base, std::uint32_t level) noexcept {
+  if (level >= 32u) return 1u;
+  const std::uint32_t v = base >> level;
+  return v > 0u ? v : 1u;
+}
+
+// Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3).
+[[nodiscard]] inline constexpr UpdateTextureMipPlan resolveUpdateTextureMipPlan(
+    std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,
+    std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,
+    std::uint32_t dstLevels) noexcept {
+  if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||
+      srcLevels == 0u || dstLevels == 0u) {
+    return {};
+  }
+  if (srcW == dstW && srcH == dstH && srcD == dstD) {
+    return {true, 0u, 0u, std::min(srcLevels, dstLevels)};
+  }
+  if (srcW <= dstW && srcH <= dstH && srcD <= dstD) {
+    for (std::uint32_t lvl = 0u; lvl < dstLevels; ++lvl) {
+      if (mipDimClamped(dstW, lvl) == srcW && mipDimClamped(dstH, lvl) == srcH &&
+          mipDimClamped(dstD, lvl) == srcD) {
+        const std::uint32_t count = std::min(srcLevels, dstLevels - lvl);
+        if (count > 0u) return {true, 0u, lvl, count};
+        return {};
+      }
+    }
+    return {};
+  }
+  if (dstW <= srcW && dstH <= srcH && dstD <= srcD) {
+    for (std::uint32_t lvl = 0u; lvl < srcLevels; ++lvl) {
+      if (mipDimClamped(srcW, lvl) == dstW && mipDimClamped(srcH, lvl) == dstH &&
+          mipDimClamped(srcD, lvl) == dstD) {
+        const std::uint32_t count = std::min(srcLevels - lvl, dstLevels);
+        if (count > 0u) return {true, lvl, 0u, count};
+        return {};
+      }
+    }
+    return {};
+  }
+  return {};
 }
 
 }  // namespace dxmt9::convert::generated

@@ -60,3 +60,44 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.StateFormat.lock_flags_readonly_never_discards
 #print axioms Dxmt9Semantics.StateFormat.lock_flags_pe_unix_core_agree
 #print axioms Dxmt9Semantics.StateFormat.unnormalized_discard_nooverwrite_clobbers_offset
+
+-- Phase B.1 (R-VERIF-23): Vertex Declaration & Stream-Source Instancing Semantics
+#print axioms Dxmt9Semantics.Vertex.vertex_decl_all_paths_preserve_d3d9
+#print axioms Dxmt9Semantics.Vertex.vertex_decl_bgra_and_dec3_w_one
+#print axioms Dxmt9Semantics.Vertex.vertex_decl_align_divides_size
+#print axioms Dxmt9Semantics.Vertex.stream_step_preserves_d3d9
+#print axioms Dxmt9Semantics.Vertex.draw_instance_count_sound
+#print axioms Dxmt9Semantics.Vertex.buggy_indexed_bit_inverts_stream_stepping
+
+-- Phase B.2 (R-VERIF-24): Sampler State Translation & Cache-Key Soundness
+#print axioms Dxmt9Semantics.Sampler.sampler_address_preserves_d3d9
+#print axioms Dxmt9Semantics.Sampler.sampler_anisotropy_in_metal_bounds
+#print axioms Dxmt9Semantics.Sampler.sampler_anisotropy_gated_by_filter_and_compare
+#print axioms Dxmt9Semantics.Sampler.sampler_border_color_canonical
+#print axioms Dxmt9Semantics.Sampler.sampler_mip_none_ignores_max_mip_level
+#print axioms Dxmt9Semantics.Sampler.sampler_mip_none_nonzero_lod_pins_exact_level
+#print axioms Dxmt9Semantics.Sampler.sampler_mip_active_combines_max_lod
+#print axioms Dxmt9Semantics.Sampler.sampler_cache_key_sound
+#print axioms Dxmt9Semantics.Sampler.sampler_l0_skip_requires_depth_compare_match
+
+-- Phase B.3 (R-VERIF-25): Resource Pool / Copy Matrix & UpdateTexture Mip-Chain Soundness
+#print axioms Dxmt9Semantics.ResourceCopy.storage_mode_preserves_cpu_access
+#print axioms Dxmt9Semantics.ResourceCopy.copy_op_pool_matrix_laws
+#print axioms Dxmt9Semantics.ResourceCopy.mipDim_step
+#print axioms Dxmt9Semantics.ResourceCopy.update_texture_mip_plan_sound
+#print axioms Dxmt9Semantics.ResourceCopy.update_texture_mip_tail_streaming_witness
+
+-- Phase B.4 (R-VERIF-26): D3DBC Modifiers, ps_1_x Result Shift & Special Opcodes
+#print axioms Dxmt9Semantics.D3dbc.src_mod_algebraic_laws
+#print axioms Dxmt9Semantics.D3dbc.src_mod_abs_and_not_laws
+#print axioms Dxmt9Semantics.D3dbc.ps1_result_shift_positive_and_inverse
+#print axioms Dxmt9Semantics.D3dbc.texkill_sm1_ignores_w_and_sm2_preserves_mask
+#print axioms Dxmt9Semantics.D3dbc.lit_specular_guarantees_positive_pow_base
+#print axioms Dxmt9Semantics.D3dbc.buggy_lit_only_sx_activates_zero_base
+
+-- Phase B.5 (R-VERIF-27): FFP TSS, TexGen & Material Color Source Semantics
+#print axioms Dxmt9Semantics.Ffp.ffp_arg_flags_alpha_rep_then_comp
+#print axioms Dxmt9Semantics.Ffp.ffp_all_26_texops_sound
+#print axioms Dxmt9Semantics.Ffp.ffp_six_new_ops_distinct_from_arg1_fallback
+#print axioms Dxmt9Semantics.Ffp.ffp_ttff_divisor_in_bounds
+#print axioms Dxmt9Semantics.Ffp.ffp_material_source_exhaustive

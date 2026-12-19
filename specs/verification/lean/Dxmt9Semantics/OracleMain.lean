@@ -11,6 +11,11 @@ translation functions for direct C++ differential verification
 open Dxmt9Semantics.Coord
 open Dxmt9Semantics.Shader
 open Dxmt9Semantics.StateFormat
+open Dxmt9Semantics.Vertex
+open Dxmt9Semantics.Sampler
+open Dxmt9Semantics.ResourceCopy
+open Dxmt9Semantics.D3dbc
+open Dxmt9Semantics.Ffp
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -277,6 +282,38 @@ private def parseDefPairs (toks : Array String) (idx : Nat) : List (Nat × Int) 
   else []
 termination_by toks.size - idx
 
+private def samplerAddrId : MetalSamplerAddress → Nat
+  | .clampToEdge => 0
+  | .mirrorClampToEdge => 1
+  | .repeat => 2
+  | .mirrorRepeat => 3
+  | .clampToBorderColor => 5
+
+private def samplerMinMagId : MetalMinMagFilter → Nat
+  | .nearest => 0
+  | .linear => 1
+
+private def samplerMipId : MetalMipFilter → Nat
+  | .notMipmapped => 0
+  | .nearest => 1
+  | .linear => 2
+
+private def samplerBorderId : MetalBorderColor → Nat
+  | .transparentBlack => 0
+  | .opaqueBlack => 1
+  | .opaqueWhite => 2
+
+private def storageModeId : MetalStorageMode → Nat
+  | .shared => 0
+  | .gpuPrivate => 32
+
+private def copyOpOfNat? : Nat → Option CopyOp
+  | 0 => some .updateTexture
+  | 1 => some .updateSurface
+  | 2 => some .stretchRect
+  | 3 => some .getRenderTargetData
+  | _ => none
+
 private def handleLine (line : String) : String :=
   let toks := (line.trimAscii.toString.splitOn " ").filter (· ≠ "") |>.toArray
   if toks.isEmpty then ""
@@ -424,6 +461,66 @@ private def handleLine (line : String) : String :=
           let rt := resolveSm3VaryingSlot live qU qI
           let ru := resolveSm3VaryingSlot untrim qU qI
           s!"{resolvedVaryingKindId rt.kind} {rt.locn} {rt.extraSlot} {resolvedVaryingKindId ru.kind} {ru.locn} {ru.extraSlot}"
+        | _, _ => "ERR"
+      else "ERR"
+    | "VTX_FMT" =>
+      -- VTX_FMT <d3dType> -> <align> <byteSize> <supported>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some t =>
+          match d3dDeclTypeOfNat? t with
+          | some dt =>
+            let m := toMetalVertexMapping dt
+            s!"{m.alignBytes} {m.byteSize} 1"
+          | none => "4 0 0"
+        | none => "ERR"
+      else "ERR"
+    | "STREAM_STEP" =>
+      -- STREAM_STEP <streamIdx> <rawFreq> -> <isPerVertex01>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some st, some freq => s!"{bool01 (streamIsPerVertexStep (st == 0) freq)}"
+        | _, _ => "ERR"
+      else "ERR"
+    | "SAMPLER" =>
+      -- SAMPLER <minF> <magF> <mipF> <addrU> <addrV> <addrW> <border> <aniso> <maxMip> <lod> <dc>
+      if toks.size == 12 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat?,
+              toks[7]!.toNat?, toks[8]!.toNat?, toks[9]!.toNat?,
+              toks[10]!.toNat?, toks[11]!.toNat? with
+        | some minF, some magF, some mipF, some au, some av, some aw,
+          some brd, some aniso, some maxMip, some lod, some dc =>
+          let d := buildMetalSamplerDesc ⟨minF, magF, mipF, au, av, aw, brd, aniso, maxMip, lod, dc != 0⟩
+          s!"{samplerMinMagId d.minFilter} {samplerMinMagId d.magFilter} {samplerMipId d.mipLod.mipFilter} {samplerAddrId d.addrU} {samplerAddrId d.addrV} {samplerAddrId d.addrW} {samplerBorderId d.border} {d.maxAnisotropy} {d.mipLod.lodMin} {bool01 d.mipLod.lodMaxUnbounded}"
+        | _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "COPY_POOL" =>
+      -- COPY_POOL <opId> <srcPool> <dstPool> -> <valid01> <srcStorage> <dstStorage>
+      if toks.size == 4 then
+        match toks[1]!.toNat? >>= copyOpOfNat?,
+              toks[2]!.toNat? >>= d3dPoolOfNat?,
+              toks[3]!.toNat? >>= d3dPoolOfNat? with
+        | some op, some sp, some dp =>
+          s!"{bool01 (copyOpPoolsValid op sp dp)} {storageModeId (toMetalStorageMode sp false)} {storageModeId (toMetalStorageMode dp false)}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "UPD_TEX_MIP" =>
+      -- UPD_TEX_MIP <sw> <sh> <sd> <sl> <dw> <dh> <dd> <dl> -> <valid> <srcBase> <dstBase> <count>
+      if toks.size == 9 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat? with
+        | some sw, some sh, some sd, some sl, some dw, some dh, some dd, some dl =>
+          match resolveUpdateTextureMipPlan sw sh sd sl dw dh dd dl with
+          | some p => s!"1 {p.srcBase} {p.dstBase} {p.copyLevels}"
+          | none => "0 0 0 0"
+        | _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "TEXKILL_MASK" =>
+      -- TEXKILL_MASK <major> <rawMask> -> <effMask>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some maj, some m => s!"{effectiveTexkillMask maj m}"
         | _, _ => "ERR"
       else "ERR"
     | _ => "ERR"

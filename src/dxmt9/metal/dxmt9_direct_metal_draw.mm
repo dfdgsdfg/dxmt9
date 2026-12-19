@@ -971,7 +971,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       cachedStageInIndexed_ = indexed;
       cachedStageInVs_ = s.vertexShader;
     } else if (s.streams[0].handle) {
-      const bool perVertexStep0 = (cachedStreamFrequencies_[0] & 0x40000000u) == 0u;
+      const bool perVertexStep0 = shaders::streamIsPerVertexStep(0u, cachedStreamFrequencies_[0]);
       const u64 sliceHintOff =
           s.streams[0].offset + ((perVertexStep0 && draw.baseVertex > 0 && indexed)
                                      ? u64(draw.baseVertex) * stride
@@ -1033,7 +1033,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           hasCheckView = true;
         } else {
           const u64 streamStrideI = (up && i == 0) ? stride : s.streams[i].stride;
-          const bool perVertexStepI = (cachedStreamFrequencies_[i] & 0x40000000u) == 0u;
+          const bool perVertexStepI =
+              shaders::streamIsPerVertexStep(i, cachedStreamFrequencies_[i]);
           const u64 sliceHintOff =
               s.streams[i].offset + ((perVertexStepI && draw.baseVertex > 0 && indexed)
                                          ? u64(draw.baseVertex) * streamStrideI
@@ -2135,17 +2136,18 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             }
           }
         }
-        // Skip 14-word sampler key hash + map lookup when dirtySamplerMask was
-        // only triggered by a texture bind whose resolved LOD matches the
-        // sampler already bound on this slot.
+        const bool depthCompare =
+            (i < kMaxFragmentSamplers) && ((boundTexShapes_[i] & 0x10u) != 0u);
+        // Skip 14-word sampler key hash + map lookup only when dirtySamplerMask was
+        // triggered solely by a texture bind whose resolved LOD AND depth-compare
+        // mode both match the sampler already bound on this slot (R-VERIF-24.4).
         if (!has(s.encoderDirty, DirectDirtyMask::Samplers) &&
             (s.dirtySamplerStateOnlyMask & bit) == 0u &&
-            (cachedBoundSamplerLodValidMask_ & bit) != 0u && cachedBoundSamplerLod_[i] == lod) {
+            (cachedBoundSamplerLodValidMask_ & bit) != 0u && cachedBoundSamplerLod_[i] == lod &&
+            ((cachedBoundSamplerDepthCompareMask_ & bit) != 0u) == depthCompare) {
           s.dirtySamplerMask &= ~bit;
           continue;
         }
-        const bool depthCompare =
-            (i < kMaxFragmentSamplers) && ((boundTexShapes_[i] & 0x10u) != 0u);
         const std::uint64_t packedKey = packDirectSamplerKey(s.samplerStates[i], lod, depthCompare);
         metal_base::MtlSamplerRef sampler{};
         u64 sampGpuId = 0u;
@@ -2181,6 +2183,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         }
         cachedBoundSamplerLod_[i] = lod;
         cachedBoundSamplerLodValidMask_ |= bit;
+        if (depthCompare) {
+          cachedBoundSamplerDepthCompareMask_ |= bit;
+        } else {
+          cachedBoundSamplerDepthCompareMask_ &= ~bit;
+        }
         s.dirtySamplerMask &= ~bit;
         s.dirtySamplerStateOnlyMask &= ~bit;
       }
@@ -2310,7 +2317,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         if (ov.buffer == s.streams[i].handle && ov.isSliceOverride) {
           s.dirtyStreamMask |= static_cast<std::uint16_t>(1u << i);
           dirty = dirty | DirectDirtyMask::Streams;
-          const bool perVertexStepI = (cachedStreamFrequencies_[i] & 0x40000000u) == 0u;
+          const bool perVertexStepI =
+              shaders::streamIsPerVertexStep(i, cachedStreamFrequencies_[i]);
           if (perVertexStepI) {
             if (indexed && base > 0) shiftedBaseVertexToStreams = true;
             if (!indexed && draw.startVertex > 0) shiftedStartVertexToStreams = true;
@@ -2332,7 +2340,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       const unsigned i = static_cast<unsigned>(std::countr_zero(m));
       if (up && i == 0) continue;
       const u32 stStride = (i == 0u && stride != 0u) ? stride : s.streams[i].stride;
-      const bool perVertexStepI = (cachedStreamFrequencies_[i] & 0x40000000u) == 0u;
+      const bool perVertexStepI = shaders::streamIsPerVertexStep(i, cachedStreamFrequencies_[i]);
       const u64 shiftBytes =
           perVertexStepI
               ? (shiftedBaseVertexToStreams

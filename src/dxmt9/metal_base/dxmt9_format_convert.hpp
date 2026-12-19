@@ -105,4 +105,35 @@ metal_base::StencilOperation toStencilOperation(u32 value);
 // D3D9-style color-write-mask bits (RGBA = 1|2|4|8) → metal_base color-write-mask.
 std::uint8_t toColorWriteMask(u32 value);
 
+// Lean-reflected D3D9 sampler state conversions (SamplerSemantics.lean, R-VERIF-24).
+[[nodiscard]] inline constexpr metal_base::SamplerAddressMode toSamplerAddressMode(
+    u32 value) noexcept {
+  return value < generated::kSamplerAddressModeTable.size()
+             ? generated::kSamplerAddressModeTable[value]
+             : metal_base::SamplerAddressMode::ClampToEdge;
+}
+
+[[nodiscard]] inline constexpr metal_base::SamplerMinMagFilter toSamplerMinMagFilter(
+    u32 value) noexcept {
+  return value < generated::kSamplerMinMagFilterTable.size()
+             ? generated::kSamplerMinMagFilterTable[value]
+             : metal_base::SamplerMinMagFilter::Linear;
+}
+
+[[nodiscard]] inline constexpr metal_base::SamplerMipFilter toSamplerMipFilter(u32 value) noexcept {
+  return value < generated::kSamplerMipFilterTable.size() ? generated::kSamplerMipFilterTable[value]
+                                                          : metal_base::SamplerMipFilter::Linear;
+}
+
+[[nodiscard]] inline constexpr metal_base::SamplerBorderColor toSamplerBorderColor(
+    u32 argb) noexcept {
+  return generated::lookupSamplerBorderColor(argb);
+}
+
+[[nodiscard]] inline constexpr u32 toEffectiveMaxAnisotropy(u32 minFilter, u32 magFilter,
+                                                            u32 rawMaxAniso,
+                                                            bool depthCompare) noexcept {
+  return generated::lookupEffectiveAnisotropy(minFilter, magFilter, rawMaxAniso, depthCompare);
+}
+
 }  // namespace dxmt9::convert

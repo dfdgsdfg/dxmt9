@@ -19,6 +19,11 @@ rejected by `scripts/codegen/gen_lean_semantics_tables.sh --check` inside
 open Dxmt9Semantics.Coord
 open Dxmt9Semantics.Shader
 open Dxmt9Semantics.StateFormat
+open Dxmt9Semantics.Vertex
+open Dxmt9Semantics.Sampler
+open Dxmt9Semantics.ResourceCopy
+open Dxmt9Semantics.D3dbc
+open Dxmt9Semantics.Ffp
 
 private def joinLines (lines : List String) : String :=
   String.intercalate "\n" lines ++ "\n"
@@ -433,6 +438,7 @@ private def emitStateTablesHeader : String :=
     , "#include \"dxmt9/core_constants.hpp\""
     , "#include \"dxmt9_metal_types.hpp\""
     , ""
+    , "#include <algorithm>"
     , "#include <array>"
     , "#include <cstdint>"
     , ""
@@ -545,6 +551,120 @@ private def emitStateTablesHeader : String :=
     , "  }"
     , "}"
     , ""
+    , "// Sampler state tables reflected from SamplerSemantics.lean (R-VERIF-24)."
+    , "inline constexpr std::array<metal_base::SamplerAddressMode, 6> kSamplerAddressModeTable = {{"
+    ] ++ ((List.range 6).map fun i =>
+      let m := toMetalSamplerAddressNat i
+      let s := match m with
+        | .clampToEdge => "metal_base::SamplerAddressMode::ClampToEdge"
+        | .mirrorClampToEdge => "metal_base::SamplerAddressMode::MirrorClampToEdge"
+        | .repeat => "metal_base::SamplerAddressMode::Repeat"
+        | .mirrorRepeat => "metal_base::SamplerAddressMode::MirrorRepeat"
+        | .clampToBorderColor => "metal_base::SamplerAddressMode::ClampToBorderColor"
+      s!"    {s},") ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<metal_base::SamplerMinMagFilter, 8> kSamplerMinMagFilterTable = {{"
+    ] ++ ((List.range 8).map fun i =>
+      let s := match toMetalMinMagFilter i with
+        | .nearest => "metal_base::SamplerMinMagFilter::Nearest"
+        | .linear => "metal_base::SamplerMinMagFilter::Linear"
+      s!"    {s},") ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTable = {{"
+    ] ++ ((List.range 8).map fun i =>
+      let s := match toMetalMipFilter i with
+        | .notMipmapped => "metal_base::SamplerMipFilter::NotMipmapped"
+        | .nearest => "metal_base::SamplerMipFilter::Nearest"
+        | .linear => "metal_base::SamplerMipFilter::Linear"
+      s!"    {s},") ++
+    [ "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr metal_base::SamplerBorderColor lookupSamplerBorderColor("
+    , "    std::uint32_t argb) noexcept {"
+    , "  if (argb == 0xffffffffu) return metal_base::SamplerBorderColor::OpaqueWhite;"
+    , "  return ((argb >> 24u) & 0xffu) == 0u ? metal_base::SamplerBorderColor::TransparentBlack"
+    , "                                     : metal_base::SamplerBorderColor::OpaqueBlack;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t lookupEffectiveAnisotropy("
+    , "    std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t rawMaxAniso,"
+    , "    bool depthCompare) noexcept {"
+    , "  if (depthCompare) return 1u;"
+    , "  if (minFilter == 3u || magFilter == 3u) {"
+    , "    if (rawMaxAniso < 1u) return 1u;"
+    , "    if (rawMaxAniso > 16u) return 16u;"
+    , "    return rawMaxAniso;"
+    , "  }"
+    , "  return 1u;"
+    , "}"
+    , ""
+    , "// UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1)."
+    , "inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>"
+    , "    kPoolStorageModeTable = {{"
+    ] ++ ((List.range 4).map fun pIdx =>
+      let p := (d3dPoolOfNat? pIdx).getD .default
+      let f0 := match toMetalStorageMode p false with
+        | .shared => "metal_base::ResourceOptions::StorageModeShared"
+        | .gpuPrivate => "metal_base::ResourceOptions::StorageModePrivate"
+      let f1 := match toMetalStorageMode p true with
+        | .shared => "metal_base::ResourceOptions::StorageModeShared"
+        | .gpuPrivate => "metal_base::ResourceOptions::StorageModePrivate"
+      s!"    \{\{{f0}, {f1}}},") ++
+    [ "}};"
+    , ""
+    , "struct UpdateTextureMipPlan {"
+    , "  bool valid = false;"
+    , "  std::uint32_t srcBase = 0u;"
+    , "  std::uint32_t dstBase = 0u;"
+    , "  std::uint32_t copyLevels = 0u;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t mipDimClamped("
+    , "    std::uint32_t base, std::uint32_t level) noexcept {"
+    , "  if (level >= 32u) return 1u;"
+    , "  const std::uint32_t v = base >> level;"
+    , "  return v > 0u ? v : 1u;"
+    , "}"
+    , ""
+    , "// Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3)."
+    , "[[nodiscard]] inline constexpr UpdateTextureMipPlan resolveUpdateTextureMipPlan("
+    , "    std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,"
+    , "    std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,"
+    , "    std::uint32_t dstLevels) noexcept {"
+    , "  if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||"
+    , "      srcLevels == 0u || dstLevels == 0u) {"
+    , "    return {};"
+    , "  }"
+    , "  if (srcW == dstW && srcH == dstH && srcD == dstD) {"
+    , "    return {true, 0u, 0u, std::min(srcLevels, dstLevels)};"
+    , "  }"
+    , "  if (srcW <= dstW && srcH <= dstH && srcD <= dstD) {"
+    , "    for (std::uint32_t lvl = 0u; lvl < dstLevels; ++lvl) {"
+    , "      if (mipDimClamped(dstW, lvl) == srcW && mipDimClamped(dstH, lvl) == srcH &&"
+    , "          mipDimClamped(dstD, lvl) == srcD) {"
+    , "        const std::uint32_t count = std::min(srcLevels, dstLevels - lvl);"
+    , "        if (count > 0u) return {true, 0u, lvl, count};"
+    , "        return {};"
+    , "      }"
+    , "    }"
+    , "    return {};"
+    , "  }"
+    , "  if (dstW <= srcW && dstH <= srcH && dstD <= srcD) {"
+    , "    for (std::uint32_t lvl = 0u; lvl < srcLevels; ++lvl) {"
+    , "      if (mipDimClamped(srcW, lvl) == dstW && mipDimClamped(srcH, lvl) == dstH &&"
+    , "          mipDimClamped(srcD, lvl) == dstD) {"
+    , "        const std::uint32_t count = std::min(srcLevels - lvl, dstLevels);"
+    , "        if (count > 0u) return {true, lvl, 0u, count};"
+    , "        return {};"
+    , "      }"
+    , "    }"
+    , "    return {};"
+    , "  }"
+    , "  return {};"
+    , "}"
+    , ""
     , "}  // namespace dxmt9::convert::generated"
     ]
 
@@ -617,6 +737,221 @@ private def emitSm3VaryingHeader : String :=
     , "}  // namespace dxmt9::shaders::generated"
     ]
 
+-- ============================================================================
+-- Target 4: `src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`
+-- ============================================================================
+
+private def emitResourceCopyHeader : String :=
+  let ops : List CopyOp := [.updateTexture, .updateSurface, .stretchRect, .getRenderTargetData]
+  let pools : List D3dPool := [.default, .managed, .systemMem, .scratch]
+  let opBlocks : List String :=
+    ops.map fun op =>
+      let srcRows : List String :=
+        pools.map fun sp =>
+          let cols := pools.map fun dp => boolCpp (copyOpPoolsValid op sp dp)
+          s!"        \{\{{String.intercalate ", " cols}}},"
+      String.intercalate "\n" (["    {{"] ++ srcRows ++ ["    }},"])
+  joinLines <|
+    banner "specs/verification/lean/Dxmt9Semantics/ResourceCopySemantics.lean (R-VERIF-25)" ++
+    [ ""
+    , "#include <algorithm>"
+    , "#include <array>"
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::d3d9::generated {"
+    , ""
+    , "enum class CopyOpKind : std::uint8_t {"
+    , "  UpdateTexture = 0u,"
+    , "  UpdateSurface = 1u,"
+    , "  StretchRect = 2u,"
+    , "  GetRenderTargetData = 3u,"
+    , "};"
+    , ""
+    , "// Exhaustive 4x4x4 [CopyOpKind][srcPool][dstPool] compatibility matrix"
+    , "// proved in ResourceCopySemantics.lean (pool ordinals: 0=DEFAULT, 1=MANAGED,"
+    , "// 2=SYSTEMMEM, 3=SCRATCH)."
+    , "inline constexpr std::array<std::array<std::array<bool, 4>, 4>, 4> kCopyOpPoolValidTable = {{"
+    ] ++ opBlocks ++
+    [ "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isCopyOpPoolPairValid("
+    , "    CopyOpKind op, std::uint32_t srcPool, std::uint32_t dstPool) noexcept {"
+    , "  const auto opIdx = static_cast<std::size_t>(op);"
+    , "  if (opIdx >= 4u || srcPool >= 4u || dstPool >= 4u) return false;"
+    , "  return kCopyOpPoolValidTable[opIdx][srcPool][dstPool];"
+    , "}"
+    , ""
+    , "struct UpdateTextureMipPlan {"
+    , "  bool valid = false;"
+    , "  std::uint32_t srcBase = 0u;"
+    , "  std::uint32_t dstBase = 0u;"
+    , "  std::uint32_t copyLevels = 0u;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t mipDimClamped("
+    , "    std::uint32_t base, std::uint32_t level) noexcept {"
+    , "  if (level >= 32u) return 1u;"
+    , "  const std::uint32_t v = base >> level;"
+    , "  return v > 0u ? v : 1u;"
+    , "}"
+    , ""
+    , "// Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3)."
+    , "[[nodiscard]] inline constexpr UpdateTextureMipPlan resolveUpdateTextureMipPlan("
+    , "    std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,"
+    , "    std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,"
+    , "    std::uint32_t dstLevels) noexcept {"
+    , "  if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||"
+    , "      srcLevels == 0u || dstLevels == 0u) {"
+    , "    return {};"
+    , "  }"
+    , "  if (srcW == dstW && srcH == dstH && srcD == dstD) {"
+    , "    return {true, 0u, 0u, std::min(srcLevels, dstLevels)};"
+    , "  }"
+    , "  if (srcW <= dstW && srcH <= dstH && srcD <= dstD) {"
+    , "    for (std::uint32_t lvl = 0u; lvl < dstLevels; ++lvl) {"
+    , "      if (mipDimClamped(dstW, lvl) == srcW && mipDimClamped(dstH, lvl) == srcH &&"
+    , "          mipDimClamped(dstD, lvl) == srcD) {"
+    , "        const std::uint32_t count = std::min(srcLevels, dstLevels - lvl);"
+    , "        if (count > 0u) return {true, 0u, lvl, count};"
+    , "        return {};"
+    , "      }"
+    , "    }"
+    , "    return {};"
+    , "  }"
+    , "  if (dstW <= srcW && dstH <= srcH && dstD <= srcD) {"
+    , "    for (std::uint32_t lvl = 0u; lvl < srcLevels; ++lvl) {"
+    , "      if (mipDimClamped(srcW, lvl) == dstW && mipDimClamped(srcH, lvl) == dstH &&"
+    , "          mipDimClamped(srcD, lvl) == dstD) {"
+    , "        const std::uint32_t count = std::min(srcLevels - lvl, dstLevels);"
+    , "        if (count > 0u) return {true, lvl, 0u, count};"
+    , "        return {};"
+    , "      }"
+    , "    }"
+    , "    return {};"
+    , "  }"
+    , "  return {};"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::d3d9::generated"
+    ]
+
+-- ============================================================================
+-- Target 5: `src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`
+-- ============================================================================
+
+private def metalVtxFmtId : MetalVertexFormat → Nat
+  | .invalid => 0
+  | .float => 1
+  | .float2 => 2
+  | .float3 => 3
+  | .float4 => 4
+  | .uchar4NormalizedBGRA => 5
+  | .uchar4 => 6
+  | .short2 => 7
+  | .short4 => 8
+  | .uchar4Normalized => 9
+  | .short2Normalized => 10
+  | .short4Normalized => 11
+  | .ushort2Normalized => 12
+  | .ushort4Normalized => 13
+  | .uint => 14
+  | .int1010102Normalized => 15
+  | .half2 => 16
+  | .half4 => 17
+
+private def mslTypeOfDecl : D3dDeclType → String × String × String
+  | .float1    => ("float",  "float4(", ", 0.0f, 0.0f, 1.0f)")
+  | .float2    => ("float2", "float4(", ", 0.0f, 1.0f)")
+  | .float3    => ("float3", "float4(", ", 1.0f)")
+  | .float4    => ("float4", "", "")
+  | .d3dColor  => ("float4", "", "")
+  | .ubyte4    => ("uint4",  "float4(", ")")
+  | .short2    => ("int2",   "float4(float2(", "), 0.0f, 1.0f)")
+  | .short4    => ("int4",   "float4(", ")")
+  | .ubyte4N   => ("float4", "", "")
+  | .short2N   => ("float2", "float4(", ", 0.0f, 1.0f)")
+  | .short4N   => ("float4", "", "")
+  | .ushort2N  => ("float2", "float4(", ", 0.0f, 1.0f)")
+  | .ushort4N  => ("float4", "", "")
+  | .udec3     => ("uint",   "", "")
+  | .dec3N     => ("float4", "float4((", ").xyz, 1.0f)")
+  | .float16_2 => ("half2",  "float4(float2(", "), 0.0f, 1.0f)")
+  | .float16_4 => ("half4",  "float4(", ")")
+
+private def ps1ShiftCpp (code : Nat) : String :=
+  let r := ps1ResultShiftScale code
+  if r.den == 1 then s!"{r.num}.0f"
+  else if r.den == 2 then "0.5f"
+  else if r.den == 4 then "0.25f"
+  else if r.den == 8 then "0.125f"
+  else "1.0f"
+
+private def emitShaderSemanticsHeader : String :=
+  let vtxRows : List String :=
+    (List.range 17).map fun i =>
+      match d3dDeclTypeOfNat? i with
+      | some dt =>
+        let m := toMetalVertexMapping dt
+        let (mslTy, pfx, sfx) := mslTypeOfDecl dt
+        s!"    \{{metalVtxFmtId m.metalFormat}u, {m.alignBytes}u, {m.byteSize}u, true, {m.airMtlDataType}u, \"{mslTy}\", \"{pfx}\", \"{sfx}\"},"
+      | none =>
+        "    {0u, 4u, 0u, false, 6u, \"float4\", \"\", \"\"},"
+  let shiftVals : String :=
+    String.intercalate ", " ((List.range 16).map ps1ShiftCpp)
+  let texkillSm1Vals : String :=
+    String.intercalate ", " ((List.range 16).map fun m => s!"{effectiveTexkillMask 1 m}u")
+  let texkillSm2Vals : String :=
+    String.intercalate ", " ((List.range 16).map fun m => s!"{effectiveTexkillMask 2 m}u")
+  joinLines <|
+    banner "specs/verification/lean/Dxmt9Semantics/{Vertex,D3dbc,Ffp}Semantics.lean (R-VERIF-23, R-VERIF-26, R-VERIF-27)" ++
+    [ ""
+    , "#include <array>"
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::shaders::generated {"
+    , ""
+    , "struct VertexDeclFormatEntry {"
+    , "  std::uint8_t metalFormatId;"
+    , "  std::uint8_t alignBytes;"
+    , "  std::uint8_t byteSize;"
+    , "  bool supported;"
+    , "  std::uint8_t airMtlDataType;"
+    , "  const char* mslType;"
+    , "  const char* mslConvertPrefix;"
+    , "  const char* mslConvertSuffix;"
+    , "};"
+    , ""
+    , "inline constexpr std::array<VertexDeclFormatEntry, 17> kVertexDeclFormatTable = {{"
+    ] ++ vtxRows ++
+    [ "}};"
+    , ""
+    , "// Proved SetStreamSourceFreq per-vertex vs per-instance predicate (R-VERIF-23.4)."
+    , "// Stream 0 is ALWAYS per-vertex; streams 1..15 are per-instance iff"
+    , "// D3DSTREAMSOURCE_INSTANCEDATA (0x80000000) is set."
+    , "[[nodiscard]] inline constexpr bool streamIsPerVertexStep("
+    , "    std::uint32_t streamIndex, std::uint32_t rawFrequency) noexcept {"
+    , "  return streamIndex == 0u || (rawFrequency & 0x80000000u) == 0u;"
+    , "}"
+    , ""
+    , "// Proved ps_1_x 4-bit resultShift scale table (Fin 16, R-VERIF-26.2)."
+    , "inline constexpr std::array<float, 16> kPs1ResultShiftScaleTable = {{"
+    , s!"    {shiftVals}"
+    , "}};"
+    , ""
+    , "// Proved TEXKILL version-aware component mask table [smMajor >= 2][rawMask] (R-VERIF-26.3)."
+    , "inline constexpr std::array<std::array<std::uint8_t, 16>, 2> kTexkillMaskTable = {{"
+    , s!"    \{\{{texkillSm1Vals}}},"
+    , s!"    \{\{{texkillSm2Vals}}},"
+    , "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint8_t effectiveTexkillMask("
+    , "    std::uint32_t shaderMajor, std::uint32_t rawWriteMask) noexcept {"
+    , "  return kTexkillMaskTable[shaderMajor >= 2u ? 1u : 0u][rawWriteMask & 0xfu];"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::shaders::generated"
+    ]
+
 def main (args : List String) : IO UInt32 := do
   let stdout ← IO.getStdout
   let stderr ← IO.getStderr
@@ -630,6 +965,12 @@ def main (args : List String) : IO UInt32 := do
   | ["sm3_varying"] =>
     stdout.putStr emitSm3VaryingHeader
     return 0
+  | ["resource_copy"] =>
+    stdout.putStr emitResourceCopyHeader
+    return 0
+  | ["shader_semantics"] =>
+    stdout.putStr emitShaderSemanticsHeader
+    return 0
   | _ =>
-    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying>"
+    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics>"
     return 2

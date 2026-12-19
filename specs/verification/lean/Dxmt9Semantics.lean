@@ -2,3 +2,8 @@ import Dxmt9Semantics.Rat
 import Dxmt9Semantics.CoordSemantics
 import Dxmt9Semantics.ShaderSemantics
 import Dxmt9Semantics.StateFormatSemantics
+import Dxmt9Semantics.VertexSemantics
+import Dxmt9Semantics.SamplerSemantics
+import Dxmt9Semantics.ResourceCopySemantics
+import Dxmt9Semantics.D3dbcSemantics
+import Dxmt9Semantics.FfpSemantics

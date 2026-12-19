@@ -9,9 +9,12 @@
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
 #include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_shader_semantics_tables.generated.hpp"
 #include "shader/dxmt9_shader_varying_linkage.hpp"
+#include "shader/dxmt9_vertex_descriptor.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "wire/d3d9_lock_flags.hpp"
+#include "wire/d3d9_resource_copy_tables.generated.hpp"
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -722,6 +725,184 @@ void testStateFormatSemanticsDifferential(const std::string& oraclePath,
   CHECK_EQ(idx, responses.size());
 }
 
+// ============================================================================
+// Phase B Differential: Vertex Decl / Stream Step / Sampler / Copy / D3DBC
+// ============================================================================
+
+void testPhaseBSemanticsDifferential(const std::string& oraclePath, std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+
+  // B.1a: All 18 D3DDECLTYPE values (0..16 supported + 17 unsupported)
+  for (std::uint32_t t = 0u; t <= 17u; ++t) {
+    cmds.push_back("VTX_FMT " + std::to_string(t));
+  }
+
+  // B.1b: Stream-source stepping across stream 0 and stream 1 x all 4 flag combinations
+  struct StreamStepCase {
+    std::uint32_t stream;
+    std::uint32_t freq;
+  };
+  std::vector<StreamStepCase> stepCases;
+  for (std::uint32_t st : {0u, 1u, 3u}) {
+    for (std::uint32_t fl = 0u; fl < 4u; ++fl) {
+      const std::uint32_t freq = ((fl & 1u) ? core::kStreamSourceIndexedData : 0u) |
+                                 ((fl & 2u) ? core::kStreamSourceInstanceData : 0u) | 4u;
+      stepCases.push_back({st, freq});
+      cmds.push_back("STREAM_STEP " + std::to_string(st) + " " + std::to_string(freq));
+    }
+  }
+
+  // B.2: Sampler state translation across filter, address, border, aniso, mip/lod, depthCompare
+  struct SamplerCase {
+    std::uint32_t minF, magF, mipF, au, av, aw, border, aniso, maxMip, lod;
+    bool dc;
+  };
+  const std::vector<SamplerCase> samplerCases{
+      {1, 1, 0, 1, 2, 3, 0x00000000u, 16, 4, 0, false},
+      {1, 1, 0, 4, 5, 3, 0xffffffffu, 0, 3, 2, false},
+      {2, 2, 1, 3, 4, 1, 0xff000000u, 8, 2, 1, false},
+      {3, 2, 2, 1, 1, 1, 0x00abcdefu, 0, 0, 0, false},
+      {3, 2, 3, 2, 4, 5, 0xff123456u, 32, 3, 1, false},
+      {2, 3, 3, 4, 3, 2, 0xffffffffu, 8, 1, 4, false},
+      {3, 3, 2, 3, 3, 3, 0x00000000u, 16, 2, 0, true},
+      {2, 2, 0, 3, 3, 3, 0x00000000u, 4, 5, 0, true},
+  };
+  for (const auto& sc : samplerCases) {
+    cmds.push_back(
+        "SAMPLER " + std::to_string(sc.minF) + " " + std::to_string(sc.magF) + " " +
+        std::to_string(sc.mipF) + " " + std::to_string(sc.au) + " " + std::to_string(sc.av) + " " +
+        std::to_string(sc.aw) + " " + std::to_string(sc.border) + " " + std::to_string(sc.aniso) +
+        " " + std::to_string(sc.maxMip) + " " + std::to_string(sc.lod) + " " + (sc.dc ? "1" : "0"));
+  }
+
+  // B.3a: Exhaustive 4x4x4 = 64 copy-op pool compatibility + UMA storage mode
+  for (std::uint32_t op = 0u; op < 4u; ++op) {
+    for (std::uint32_t sp = 0u; sp < 4u; ++sp) {
+      for (std::uint32_t dp = 0u; dp < 4u; ++dp) {
+        cmds.push_back("COPY_POOL " + std::to_string(op) + " " + std::to_string(sp) + " " +
+                       std::to_string(dp));
+      }
+    }
+  }
+
+  // B.3b: UpdateTexture mip-chain sub-level alignment cases
+  struct UpdTexCase {
+    std::uint32_t sw, sh, sd, sl, dw, dh, dd, dl;
+  };
+  const std::vector<UpdTexCase> updTexCases{
+      {512, 512, 1, 10, 512, 512, 1, 10}, {128, 128, 1, 2, 512, 512, 1, 10},
+      {64, 32, 1, 4, 256, 128, 1, 9},     {512, 512, 1, 10, 128, 128, 1, 3},
+      {16, 16, 4, 3, 64, 64, 16, 7},      {100, 100, 1, 2, 512, 512, 1, 10},
+      {128, 64, 1, 2, 64, 128, 1, 2},     {0, 64, 1, 1, 64, 64, 1, 1},
+  };
+  for (const auto& tc : updTexCases) {
+    cmds.push_back("UPD_TEX_MIP " + std::to_string(tc.sw) + " " + std::to_string(tc.sh) + " " +
+                   std::to_string(tc.sd) + " " + std::to_string(tc.sl) + " " +
+                   std::to_string(tc.dw) + " " + std::to_string(tc.dh) + " " +
+                   std::to_string(tc.dd) + " " + std::to_string(tc.dl));
+  }
+
+  // B.4: TEXKILL SM1 vs SM2/SM3 x all 16 writemasks
+  for (std::uint32_t maj : {1u, 2u, 3u}) {
+    for (std::uint32_t m = 0u; m < 16u; ++m) {
+      cmds.push_back("TEXKILL_MASK " + std::to_string(maj) + " " + std::to_string(m));
+    }
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (std::uint32_t t = 0u; t <= 17u; ++t) {
+    unsigned expAlign = 0, expSize = 0, expSup = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &expAlign, &expSize, &expSup), 3);
+    const auto info = shaders::vertexFormatInfo(static_cast<std::uint8_t>(t));
+    CHECK_EQ(static_cast<unsigned>(info.alignBytes), expAlign);
+    CHECK_EQ(static_cast<unsigned>(info.byteSize), expSize);
+    CHECK_EQ(info.supported ? 1u : 0u, expSup);
+  }
+
+  for (const auto& sc : stepCases) {
+    unsigned expPv = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expPv), 1);
+    CHECK_EQ(shaders::streamIsPerVertexStep(sc.stream, sc.freq) ? 1u : 0u, expPv);
+  }
+
+  for (const auto& sc : samplerCases) {
+    unsigned eMin = 99, eMag = 99, eMip = 99, eAu = 99, eAv = 99, eAw = 99;
+    unsigned eBrd = 99, eAniso = 99, eLodMin = 99, eMaxInf = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u %u %u %u %u", &eMin, &eMag,
+                         &eMip, &eAu, &eAv, &eAw, &eBrd, &eAniso, &eLodMin, &eMaxInf),
+             10);
+    CHECK_EQ(static_cast<unsigned>(convert::toSamplerMinMagFilter(sc.minF)), eMin);
+    CHECK_EQ(static_cast<unsigned>(convert::toSamplerMinMagFilter(sc.magF)), eMag);
+    const auto au = convert::toSamplerAddressMode(sc.au);
+    const auto av = convert::toSamplerAddressMode(sc.av);
+    const auto aw = convert::toSamplerAddressMode(sc.aw);
+    CHECK_EQ(static_cast<unsigned>(au), eAu);
+    CHECK_EQ(static_cast<unsigned>(av), eAv);
+    CHECK_EQ(static_cast<unsigned>(aw), eAw);
+    const bool usesBorder = au == metal_base::SamplerAddressMode::ClampToBorderColor ||
+                            av == metal_base::SamplerAddressMode::ClampToBorderColor ||
+                            aw == metal_base::SamplerAddressMode::ClampToBorderColor;
+    const auto brd = usesBorder ? convert::toSamplerBorderColor(sc.border)
+                                : metal_base::SamplerBorderColor::TransparentBlack;
+    CHECK_EQ(static_cast<unsigned>(brd), eBrd);
+    CHECK_EQ(convert::toEffectiveMaxAnisotropy(sc.minF, sc.magF, sc.aniso, sc.dc), eAniso);
+    auto mip = convert::toSamplerMipFilter(sc.mipF);
+    const bool mipNone = mip == metal_base::SamplerMipFilter::NotMipmapped;
+    const std::uint32_t lodMin = mipNone ? sc.lod : std::max(sc.lod, sc.maxMip);
+    bool maxInf = true;
+    if (mipNone && lodMin > 0u) {
+      mip = metal_base::SamplerMipFilter::Nearest;
+      maxInf = false;
+    }
+    CHECK_EQ(static_cast<unsigned>(mip), eMip);
+    CHECK_EQ(lodMin, eLodMin);
+    CHECK_EQ(maxInf ? 1u : 0u, eMaxInf);
+  }
+
+  for (std::uint32_t op = 0u; op < 4u; ++op) {
+    for (std::uint32_t sp = 0u; sp < 4u; ++sp) {
+      for (std::uint32_t dp = 0u; dp < 4u; ++dp) {
+        unsigned expValid = 99, expSrcStor = 99, expDstStor = 99;
+        CHECK_EQ(
+            std::sscanf(responses[idx++].c_str(), "%u %u %u", &expValid, &expSrcStor, &expDstStor),
+            3);
+        CHECK_EQ(dxmt9::d3d9::generated::isCopyOpPoolPairValid(
+                     static_cast<dxmt9::d3d9::generated::CopyOpKind>(op), sp, dp)
+                     ? 1u
+                     : 0u,
+                 expValid);
+        CHECK_EQ(static_cast<unsigned>(convert::toResourceOptions(static_cast<core::Pool>(sp), 0u)),
+                 expSrcStor);
+        CHECK_EQ(static_cast<unsigned>(convert::toResourceOptions(static_cast<core::Pool>(dp), 0u)),
+                 expDstStor);
+      }
+    }
+  }
+
+  for (const auto& tc : updTexCases) {
+    unsigned eValid = 99, eSrc = 99, eDst = 99, eCnt = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eValid, &eSrc, &eDst, &eCnt), 4);
+    const auto plan = convert::generated::resolveUpdateTextureMipPlan(tc.sw, tc.sh, tc.sd, tc.sl,
+                                                                      tc.dw, tc.dh, tc.dd, tc.dl);
+    CHECK_EQ(plan.valid ? 1u : 0u, eValid);
+    CHECK_EQ(plan.srcBase, eSrc);
+    CHECK_EQ(plan.dstBase, eDst);
+    CHECK_EQ(plan.copyLevels, eCnt);
+  }
+
+  for (std::uint32_t maj : {1u, 2u, 3u}) {
+    for (std::uint32_t m = 0u; m < 16u; ++m) {
+      unsigned expMask = 99;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expMask), 1);
+      CHECK_EQ(static_cast<unsigned>(shaders::generated::effectiveTexkillMask(maj, m)), expMask);
+    }
+  }
+
+  CHECK_EQ(idx, responses.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -746,9 +927,10 @@ int main(int argc, char** argv) {
   testCoordSemanticsDifferential(oraclePath, totalQueries);
   testShaderSemanticsDifferential(oraclePath, totalQueries);
   testStateFormatSemanticsDifferential(oraclePath, totalQueries);
+  testPhaseBSemanticsDifferential(oraclePath, totalQueries);
 
   std::printf("semantics_lean_differential_prop_spec: PASS (%" PRIu64
-              " differential oracle queries across Priority 1-3 coords/shader/state-format)\n",
+              " differential oracle queries across Priority 1-3 + Phase B domains)\n",
               totalQueries);
   return 0;
 }
