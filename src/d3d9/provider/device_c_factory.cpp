@@ -839,8 +839,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                                core::SwapDesc& out) noexcept {
       auto* owner = static_cast<D9CDevice*>(ctx);
       try {
-        out = owner->dev().snapshotSwapDesc();
-        out.sourceSurface = source;
+        out = owner->dev().snapshotSwapDescForSource(source);
         if (wire.hwnd) out.window = {wire.hwnd};
         if (auto runtime = owner->dev().upperDevice())
           out.maxFrameLatency = runtime->maxFrameLatency();

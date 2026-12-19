@@ -502,8 +502,32 @@ struct SsaBuilder {
             emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, baseIdx, *relAddr});
         return emitValue(ValueType::f32Ty(4u), LoadScratch{sIt->second, effIdx});
       }
+      if (reg.kind == D3DRegisterKind::Input ||
+          (mod.stage == D3DShaderStage::Pixel && reg.kind == D3DRegisterKind::TexCoordOut)) {
+        // SM 3.0 allows relative indexing of declared input registers (v#[aL]
+        // / v#[a0.x]). Lower as a pure-SSA select chain over the declared
+        // inputs so both MSL and AIR emitters handle it without stack spill
+        // and varying liveness retains every reachable input slot.
+        ValueId baseIdx = constInt(static_cast<i32>(reg.index));
+        ValueId effIdx =
+            emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, baseIdx, *relAddr});
+        ValueId acc = constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
+        for (const auto& [key, inId] : inputByReg) {
+          if (static_cast<D3DRegisterKind>(key >> 16) != reg.kind) {
+            continue;
+          }
+          const u32 regIdx = key & 0xffffu;
+          ValueId eq = emitValue(
+              ValueType::boolTy(1u),
+              BinaryOp{BinaryKind::Eq, effIdx, constInt(static_cast<i32>(regIdx))});
+          ValueId val = emitValue(ValueType::f32Ty(4u), LoadInput{inId});
+          acc = emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, eq, val, acc});
+        }
+        return acc;
+      }
       mod.hasUnsupportedLowering = true;
-      mod.diagnostic = "unsupported relative register read";
+      mod.diagnostic = "unsupported relative register read (kind=" +
+                       std::to_string(static_cast<u32>(reg.kind)) + ")";
       return constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
     }
 
@@ -1116,8 +1140,25 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       return;
     }
 
-    case kD3DSIO_EXP:
-    case kD3DSIO_EXPP: {
+    case kD3DSIO_EXPP:
+      // D3D9 vs_1_1 EXPP produces the 4-component decomposition:
+      //   x = 2^floor(s), y = s - floor(s), z = 2^s, w = 1.0
+      // (used by SM 1.x shaders to compute frac(s) via expp dst.y, src.xxxx).
+      // From SM 2.0 onward EXPP is partial-precision scalar exp2(s).
+      if (decoded.major < 2u) {
+        ValueId s = b.emitValue(ValueType::f32Ty(1u),
+                                ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+        ValueId fl = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Floor, s}, hint);
+        ValueId x = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, fl}, hint);
+        ValueId y = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, s, fl}, hint);
+        ValueId z = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, s}, hint);
+        ValueId w = b.constFloat(1.0f);
+        emitFinalWrite(
+            b.emitValue(ValueType::f32Ty(4u), ConstructVec{{x, y, z, w}, 4u}, hint));
+        return;
+      }
+      [[fallthrough]];
+    case kD3DSIO_EXP: {
       const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
       const bool scalarSrc =
           inst.operands.size() > 1u &&
@@ -1834,6 +1875,13 @@ void emitReturnOutputs(SsaBuilder& b, const ShaderIR& decoded) {
           b.constFloat4(0.0f, 0.0f, 0.0f, (out.semantic == OutputSemantic::Position) ? 1.0f : 0.0f);
     }
 
+    // D3D9 SM 1.x / 2.x vertex shaders clamp dedicated oD0 (Color) and oD1
+    // (SecondaryColor) outputs to [0, 1] before interpolation. SM 3.0 generic
+    // o# outputs are unclamped float4s.
+    if (b.mod.stage == D3DShaderStage::Vertex && decoded.major < 3u &&
+        (out.semantic == OutputSemantic::Color || out.semantic == OutputSemantic::SecondaryColor)) {
+      regVal = b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, regVal});
+    }
     if (b.mod.stage == D3DShaderStage::Pixel && decoded.major == 1u &&
         out.semantic == OutputSemantic::Color) {
       regVal = b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, regVal});

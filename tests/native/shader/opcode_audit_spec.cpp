@@ -88,7 +88,7 @@ constexpr std::array<OpcodeAudit, 83> kOpcodeAudit = {{
     {bc::kD3DSIO_RET, "ret", 0, false, false, 1},
     {bc::kD3DSIO_ENDLOOP, "endloop", 0, false, false, 1},
     {bc::kD3DSIO_LABEL, "label", 1, false, false, 1},
-    {bc::kD3DSIO_DCL, "dcl", kUnsupportedFixedOperandCount, false, false, 1},
+    {bc::kD3DSIO_DCL, "dcl", 2, false, false, 1},
     {bc::kD3DSIO_POW, "pow", 3, true, false, 1},
     {bc::kD3DSIO_CRS, "crs", 3, true, false, 1},
     {bc::kD3DSIO_SGN, "sgn", 2, true, false, 1},

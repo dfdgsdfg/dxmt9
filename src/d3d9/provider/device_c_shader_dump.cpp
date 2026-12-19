@@ -33,6 +33,8 @@ constexpr uint32_t kD3DSIO_SLT = 12u;
 constexpr uint32_t kD3DSIO_SGE = 13u;
 constexpr uint32_t kD3DSIO_EXP = 14u;
 constexpr uint32_t kD3DSIO_LOG = 15u;
+constexpr uint32_t kD3DSIO_LIT = 16u;
+constexpr uint32_t kD3DSIO_DST = 17u;
 constexpr uint32_t kD3DSIO_LRP = 18u;
 constexpr uint32_t kD3DSIO_FRC = 19u;
 constexpr uint32_t kD3DSIO_M4x4 = 20u;
@@ -46,6 +48,7 @@ constexpr uint32_t kD3DSIO_LOOP = 27u;
 constexpr uint32_t kD3DSIO_RET = 28u;
 constexpr uint32_t kD3DSIO_ENDLOOP = 29u;
 constexpr uint32_t kD3DSIO_LABEL = 30u;
+constexpr uint32_t kD3DSIO_DCL = 31u;
 constexpr uint32_t kD3DSIO_POW = 32u;
 constexpr uint32_t kD3DSIO_CRS = 33u;
 constexpr uint32_t kD3DSIO_SGN = 34u;
@@ -116,24 +119,21 @@ uint32_t shaderFixedOperandCount(uint32_t opcode, bool* known) {
       return 0;
     case kD3DSIO_MOV:
     case kD3DSIO_DEFB:
+    case kD3DSIO_DCL:
     case kD3DSIO_RCP:
     case kD3DSIO_RSQ:
     case kD3DSIO_FRC:
     case kD3DSIO_DSX:
     case kD3DSIO_DSY:
-    case kD3DSIO_SETP:
-    case kD3DSIO_BREAKP:
     case kD3DSIO_MOVA:
     case kD3DSIO_LOG:
     case kD3DSIO_LOGP:
     case kD3DSIO_EXP:
     case kD3DSIO_EXPP:
-    case kD3DSIO_SGN:
+    case kD3DSIO_LIT:
     case kD3DSIO_ABS:
     case kD3DSIO_NRM:
-    case kD3DSIO_TEX:
     case kD3DSIO_TEXCOORD:
-    case kD3DSIO_TEXKILL:
     case kD3DSIO_TEXBEM:
     case kD3DSIO_TEXBEML:
     case kD3DSIO_TEXREG2AR:
@@ -151,28 +151,32 @@ uint32_t shaderFixedOperandCount(uint32_t opcode, bool* known) {
     case kD3DSIO_TEXM3x3:
       return 2;
     case kD3DSIO_TEXDEPTH:
+    case kD3DSIO_TEXKILL:
+    case kD3DSIO_BREAKP:
       return 1;
     case kD3DSIO_LABEL:
     case kD3DSIO_CALL:
     case kD3DSIO_IF:
-    case kD3DSIO_LOOP:
     case kD3DSIO_REP:
       return 1;
     case kD3DSIO_IFC:
     case kD3DSIO_BREAKC:
     case kD3DSIO_CALLNZ:
+    case kD3DSIO_LOOP:
       return 2;
     case kD3DSIO_ADD:
     case kD3DSIO_SUB:
     case kD3DSIO_MUL:
     case kD3DSIO_DP3:
     case kD3DSIO_DP4:
+    case kD3DSIO_DST:
     case kD3DSIO_MIN:
     case kD3DSIO_MAX:
     case kD3DSIO_POW:
     case kD3DSIO_CRS:
-    case kD3DSIO_TEXLDD:
+    case kD3DSIO_TEX:
     case kD3DSIO_TEXLDL:
+    case kD3DSIO_SETP:
     case kD3DSIO_SLT:
     case kD3DSIO_SGE:
     case kD3DSIO_M4x4:
@@ -182,16 +186,18 @@ uint32_t shaderFixedOperandCount(uint32_t opcode, bool* known) {
     case kD3DSIO_M3x2:
     case kD3DSIO_BEM:
     case kD3DSIO_TEXM3x3SPEC:
-    case kD3DSIO_SINCOS:
       return 3;
     case kD3DSIO_MAD:
     case kD3DSIO_LRP:
     case kD3DSIO_CND:
     case kD3DSIO_CMP:
     case kD3DSIO_DP2ADD:
+    case kD3DSIO_SGN:
+    case kD3DSIO_SINCOS:
       return 4;
     case kD3DSIO_DEF:
     case kD3DSIO_DEFI:
+    case kD3DSIO_TEXLDD:
       return 5;
     default:
       *known = false;
@@ -241,8 +247,9 @@ bool computeShaderBytecodeWordCount(const uint32_t* bytecode, size_t* outWords) 
     return false;
   }
   const uint32_t version = bytecode[0];
-  const bool legacyPixel = (version >> 16) == 0xffffu && ((version >> 8) & 0xffu) == 1u;
+  const uint32_t major = (version >> 8) & 0xffu;
   const uint32_t minor = version & 0xffu;
+  const bool legacyPixel = (version >> 16) == 0xffffu && major == 1u;
   size_t words = 1;
   while (words < kMaxShaderDwords) {
     const uint32_t token = bytecode[words++];
@@ -262,18 +269,33 @@ bool computeShaderBytecodeWordCount(const uint32_t* bytecode, size_t* outWords) 
     if (opcode == kD3DSIO_PHASE) {
       continue;
     }
-    bool known = false;
-    size_t operandCount = shaderFixedOperandCount(opcode, &known);
-    // SM1 texture instructions do not encode their length. TEX/TEXCOORD
-    // gained a source in ps_1_4; TEXKILL still has only a destination.
-    if (legacyPixel) {
-      if (opcode == kD3DSIO_TEX || opcode == kD3DSIO_TEXCOORD)
-        operandCount = minor >= 4u ? 2u : 1u;
-      else if (opcode == kD3DSIO_TEXKILL)
-        operandCount = 1u;
-    }
-    if (!known) {
+    size_t operandCount = 0;
+    if (major >= 2u) {
+      // SM 2.0+ encodes the exact following DWORD count (including relative
+      // addressing extra tokens and predicate tokens) in D3DSI_INSTLENGTH.
+      // Fall back to the opcode table only when a synthetic test omits it.
       operandCount = static_cast<size_t>((token >> 24) & 0x0fu);
+      if (operandCount == 0u) {
+        bool known = false;
+        operandCount = shaderFixedOperandCount(opcode, &known);
+        if (opcode == kD3DSIO_SINCOS && major >= 3u) {
+          operandCount = 2u;
+        }
+      }
+    } else {
+      bool known = false;
+      operandCount = shaderFixedOperandCount(opcode, &known);
+      // SM1 texture instructions do not encode their length. TEX/TEXCOORD
+      // gained a source in ps_1_4; TEXKILL still has only a destination.
+      if (legacyPixel) {
+        if (opcode == kD3DSIO_TEX || opcode == kD3DSIO_TEXCOORD)
+          operandCount = minor >= 4u ? 2u : 1u;
+        else if (opcode == kD3DSIO_TEXKILL)
+          operandCount = 1u;
+      }
+      if (!known) {
+        operandCount = static_cast<size_t>((token >> 24) & 0x0fu);
+      }
     }
     if (operandCount > kMaxShaderDwords - words) {
       return false;

@@ -221,6 +221,27 @@ SwapDesc Device::snapshotSwapDesc() const {
   return desc;
 }
 
+SwapDesc Device::snapshotSwapDescForSource(Handle sourceSurface) const {
+  if (sourceSurface) {
+    for (const auto& sc : swapChains_) {
+      if (!sc) continue;
+      auto backBuffer = sc->backBuffer();
+      if (!backBuffer || backBuffer->handle() != sourceSurface) continue;
+      auto desc = makeSwapDesc(sc->params());
+      desc.sourceSurface = sourceSurface;
+      desc.presentId = sc->snapshotPresentId();
+      desc.gammaRamp = gammaRamp_;
+      desc.gammaRampIsIdentity = gammaRampIsIdentity_;
+      return desc;
+    }
+  }
+  auto desc = snapshotSwapDesc();
+  if (sourceSurface) {
+    desc.sourceSurface = sourceSurface;
+  }
+  return desc;
+}
+
 HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect,
                           Handle destinationWindowOverride, const void* dirtyRegion, u32 flags) {
   (void)sourceRect;

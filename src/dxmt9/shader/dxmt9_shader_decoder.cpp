@@ -501,6 +501,7 @@ std::optional<u32> fixedOperandCountIfKnown(u32 opcode) noexcept {
     case kD3DSIO_BREAK:
       return 0;
     case kD3DSIO_MOV:
+    case kD3DSIO_DCL:
     case kD3DSIO_DEFB:
     case kD3DSIO_RCP:
     case kD3DSIO_RSQ:
@@ -1220,13 +1221,19 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
     }
 
     u32 operandCount = 0;
+    const u32 encodedInstLen = (token >> 24) & 0xfu;
     if (const auto legacyCount =
             legacyPixelOperandCount(opcode, module.major, module.minor, module.stage)) {
       operandCount = *legacyCount;
+    } else if (module.major >= 2u && encodedInstLen > 0u &&
+               (opcode == kD3DSIO_SETP || opcode == kD3DSIO_BREAKP || opcode == kD3DSIO_SGN)) {
+      // Real SM 2.0/3.0 bytecode encodes SETP=3, BREAKP=1, SGN=4 in
+      // D3DSI_INSTLENGTH, whereas synthetic unit tests may encode 2.
+      operandCount = encodedInstLen;
     } else if (const auto fixedCount = fixedOperandCountIfKnown(opcode)) {
       operandCount = *fixedCount;
     } else {
-      operandCount = (token >> 24) & 0xfu;
+      operandCount = encodedInstLen;
       if (operandCount == 0) {
         switch (opcode) {
           case kD3DSIO_NOP:
@@ -1267,6 +1274,8 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
           return false;  // label index only
         case kD3DSIO_CALLNZ:
           return i != 0;  // label index, then predicate src
+        case kD3DSIO_DCL:
+          return i != 0;  // semantic/texture-type usage token, then register dst
         default:
           return true;
       }
@@ -1286,12 +1295,22 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
           return std::unexpected(kind.error());
         }
         if (tokenHasRelativeAddressing(operandToken)) {
-          if (offset + sizeof(u32) > bytes.size()) {
-            return std::unexpected(DecoderRejectReason::Truncated);
+          // D3DBC spec: vs_1_1 relative addressing implicitly uses a0.x with
+          // NO extra relative-address DWORD in the token stream. SM 2.0+
+          // emits an explicit rel-addr token following the operand.
+          if (module.major >= 2u) {
+            if (offset + sizeof(u32) > bytes.size()) {
+              return std::unexpected(DecoderRejectReason::Truncated);
+            }
+            const u32 relAddrToken = readWord(offset);
+            offset += sizeof(u32);
+            instruction.relAddrTokens[i] = relAddrToken;
+          } else {
+            // Canonical a0.x register token (bit 31 set, D3DSPR_ADDR=3 in
+            // bits [30:28], reg 0, swizzle .xxxx=0).
+            constexpr u32 kImplicitVs11AddrXToken = 0xb0000000u;
+            instruction.relAddrTokens[i] = kImplicitVs11AddrXToken;
           }
-          const u32 relAddrToken = readWord(offset);
-          offset += sizeof(u32);
-          instruction.relAddrTokens[i] = relAddrToken;
         }
       }
     }

@@ -68,12 +68,17 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveSha
       tt = mod.samplers[st.sampler.id].textureType;
       samplerIndex = mod.samplers[st.sampler.id].index;
     }
-    const bool is3d = (tt == core::TextureType::Cube || tt == core::TextureType::Volume);
+    const bool sm1UnresolvedSamplerType =
+        !mod.abiContract.has_value() && mod.stage == D3DShaderStage::Pixel && mod.major == 1u;
+    const bool is3d = sm1UnresolvedSamplerType ||
+                      (tt == core::TextureType::Cube || tt == core::TextureType::Volume);
     // D3D9 pixel-shader 2D samples can bind hardware shadow-compare depth textures
     // (D24X8/D24S8/D16/D32/D24FS8) at draw time where lane `.z` carries the
     // shadow-compare reference depth (e.g. `tex2Dproj` / `tex2Dlod` in HWDST/PCF).
     // Preserve lane `.z` unless ABI lowering has already proven the sampler is not
-    // shadow-compare.
+    // shadow-compare. Similarly, SM 1.x pixel shaders carry no DCL sampler
+    // dimensionality tokens (any stage may bind a Cube or Volume texture at draw
+    // time), so pre-ABI demand analysis must treat SM 1.x samplers as 3D.
     const bool mayCompareZ =
         (mod.stage == D3DShaderStage::Pixel) && (tt == core::TextureType::TwoD) &&
         ((mod.abiContract.has_value() && samplerIndex < 16u &&
@@ -89,7 +94,12 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveSha
     if (st.sampler.valid() && st.sampler.id < mod.samplers.size()) {
       tt = mod.samplers[st.sampler.id].textureType;
     }
-    return (tt == core::TextureType::Cube || tt == core::TextureType::Volume) ? 0x7u : 0x3u;
+    const bool sm1UnresolvedSamplerType =
+        !mod.abiContract.has_value() && mod.stage == D3DShaderStage::Pixel && mod.major == 1u;
+    return (sm1UnresolvedSamplerType || tt == core::TextureType::Cube ||
+            tt == core::TextureType::Volume)
+               ? 0x7u
+               : 0x3u;
   };
 
   std::vector<ValueId> ops;

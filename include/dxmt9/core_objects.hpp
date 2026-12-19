@@ -546,6 +546,7 @@ public:
 
   ClearDesc snapshotClearDesc(const ClearDesc& desc) const;
   SwapDesc snapshotSwapDesc() const;
+  SwapDesc snapshotSwapDescForSource(Handle sourceSurface) const;
 
   // Per-device gamma ramp shadow — D3D9 SetGammaRamp transports the 1.5 KB
   // payload through the D9C bridge to here; snapshotSwapDesc embeds the

@@ -97,6 +97,8 @@ struct D3D9PePresentationContext {
   D3D9PeSurfaceTextureContext* surfaceTextureContextForChild() noexcept;
   HRESULT PresentPrimarySwapChainForChild(const RECT* src, const RECT* dst, HWND wnd,
                                           const RGNDATA* dirty, DWORD flags) noexcept;
+  HRESULT PresentSwapChainForChild(IDirect3DSurface9* backBuffer, const RECT* src, const RECT* dst,
+                                   HWND wnd, const RGNDATA* dirty, DWORD flags) noexcept;
 };
 
 struct D3D9PeShaderDeclarationContext {

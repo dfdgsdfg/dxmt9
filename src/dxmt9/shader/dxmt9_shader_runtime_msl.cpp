@@ -977,8 +977,16 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                   const char* zeroLit = (dstScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
                   const char* oneLit = (dstScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
                   const char* negOneLit = (dstScalar == ScalarType::Float16) ? "-1.0h" : "-1.0f";
-                  expr = "select(select(" + std::string(zeroLit) + ", " + negOneLit + ", (" + s +
-                         ") < " + zeroLit + "), " + oneLit + ", (" + s + ") > " + zeroLit + ")";
+                  const std::string ty = scalarTypeMslName(dstScalar, inst.type.lanes);
+                  const std::string zeroVal =
+                      (inst.type.lanes > 1u) ? (ty + "(" + zeroLit + ")") : std::string(zeroLit);
+                  const std::string oneVal =
+                      (inst.type.lanes > 1u) ? (ty + "(" + oneLit + ")") : std::string(oneLit);
+                  const std::string negOneVal = (inst.type.lanes > 1u)
+                                                    ? (ty + "(" + negOneLit + ")")
+                                                    : std::string(negOneLit);
+                  expr = "select(select(" + zeroVal + ", " + negOneVal + ", (" + s + ") < " +
+                         zeroLit + "), " + oneVal + ", (" + s + ") > " + zeroLit + ")";
                   break;
                 }
                 case UnaryKind::Ddx:

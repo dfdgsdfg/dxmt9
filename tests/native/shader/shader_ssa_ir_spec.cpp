@@ -1320,6 +1320,290 @@ void testShaderAluAndAddressRoundParity() {
   }
 }
 
+void testPs30RelativeInputReadLowersToSelectChain() {
+  // FFXIV ARR regression: ps_3_0 loop indexing v0[aL] must lower to a valid
+  // pure-SSA select chain over declared inputs (and verify/emit cleanly).
+  constexpr u32 kRelBit = 1u << 13;
+  const u32 dclTex0 = 5u;             // D3DDECLUSAGE_TEXCOORD = 5, index 0
+  const u32 dclTex1 = 5u | (1u << 16);
+  const std::vector<u32> words = {
+      makeVersionToken(false, 3u, 0u),
+      makeInst(kD3DSIO_DEFI, 5u),
+      makeDst(kD3DSPR_CONSTINT, 0u),
+      2u,
+      0u,
+      1u,
+      0u,
+      makeInst(kD3DSIO_DCL, 2u),
+      dclTex0,
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      dclTex1,
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEMP, 0u),
+      makeSrc(kD3DSPR_CONST, 0u),
+      makeInst(kD3DSIO_LOOP, 2u),
+      makeSrc(kD3DSPR_LOOP, 0u),
+      makeSrc(kD3DSPR_CONSTINT, 0u),
+      // add r0, r0, v0[aL]
+      makeInst(kD3DSIO_ADD, 4u),
+      makeDst(kD3DSPR_TEMP, 0u),
+      makeSrc(kD3DSPR_TEMP, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u) | kRelBit,
+      makeSrc(kD3DSPR_LOOP, 0u),
+      makeInst(kD3DSIO_ENDLOOP, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_COLOROUT, 0u),
+      makeSrc(kD3DSPR_TEMP, 0u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+      makeShaderRef(0x9413u, words), false, DrawDesc{});
+  const IrModule ir = lowerD3dbcToSsaIr(decoded);
+  check(!ir.hasUnsupportedLowering,
+        "ps_3_0 relative input read v0[aL] must not fail lowering: " + ir.diagnostic);
+  check(verifyIr(ir).has_value(), "ps_3_0 relative input read IR must verify");
+  const std::string msl = emitSsaIrToMsl(ir);
+  check(msl.find("select(") != std::string::npos,
+        "ps_3_0 relative input read must emit pure-SSA select chain");
+}
+
+void testVs11DclZeroInstLenAndImplicitRelAddr() {
+  // 3DMark03 GT1 regression: vs_1_1 DCL tokens have D3DSI_INSTLENGTH=0
+  // (0x0000001f) and vs_1_1 relative addressing (c[a0.x + N]) has NO extra
+  // relative-address DWORD in the token stream.
+  constexpr u32 kRelBit = 1u << 13;
+  const std::vector<u32> words = {
+      makeVersionToken(true, 1u, 1u),
+      // dcl_position v0 (instLen=0)
+      kD3DSIO_DCL,
+      0x80000000u,
+      makeDst(kD3DSPR_INPUT, 0u),
+      // mov a0.x, v0 (instLen=0)
+      kD3DSIO_MOV,
+      makeDst(kD3DSPR_ADDR, 0u, 0x1u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      // mov oPos, c4[a0.x] (instLen=0, NO extra rel-addr DWORD!)
+      kD3DSIO_MOV,
+      makeDst(kD3DSPR_RASTOUT, 0u),
+      makeSrc(kD3DSPR_CONST, 4u) | kRelBit,
+      kD3DSIO_END,
+  };
+  const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+      makeShaderRef(0x9414u, words), true, DrawDesc{});
+  check(decoded.instructions.size() == 3u,
+        "vs_1_1 DCL (instLen=0) + implicit a0.x rel-addr must decode all 3 instructions");
+  check(decoded.instructions[2].relAddrTokens.size() == 2u &&
+            decoded.instructions[2].relAddrTokens[1] != 0u,
+        "vs_1_1 implicit rel-addr must synthesize canonical a0.x token");
+  const IrModule ir = lowerD3dbcToSsaIr(decoded);
+  check(!ir.hasUnsupportedLowering,
+        "vs_1_1 DCL + implicit rel-addr must lower cleanly: " + ir.diagnostic);
+  check(verifyIr(ir).has_value(), "vs_1_1 DCL + implicit rel-addr IR must verify");
+}
+
+void testVs11ExppFourComponentDecomposition() {
+  // 3DMark03 GT4 Mother Nature regression: vs_1_1 EXPP must emit
+  // (2^floor(s), s - floor(s), 2^s, 1.0) so shaders reading .y for frac(s)
+  // compute the fractional part rather than exp2(s).
+  const auto makeSplatSwizzle = [](u32 ch) -> u32 {
+    return (ch | (ch << 2u) | (ch << 4u) | (ch << 6u)) << 16u;
+  };
+  const std::vector<u32> words = {
+      makeVersionToken(true, 1u, 1u),
+      kD3DSIO_DCL,
+      0x80000000u,
+      makeDst(kD3DSPR_INPUT, 0u),
+      // expp oPos, v0.xxxx  (instLen=0)
+      kD3DSIO_EXPP,
+      makeDst(kD3DSPR_RASTOUT, 0u, 0xfu),
+      makeSrc(kD3DSPR_INPUT, 0u) | makeSplatSwizzle(0u),
+      kD3DSIO_END,
+  };
+  const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+      makeShaderRef(0x9415u, words), true, DrawDesc{});
+  const IrModule ir = lowerD3dbcToSsaIr(decoded);
+  check(!ir.hasUnsupportedLowering,
+        "vs_1_1 EXPP must lower cleanly: " + ir.diagnostic);
+  check(verifyIr(ir).has_value(), "vs_1_1 EXPP IR must verify");
+
+  auto evalFor = [&](float s) {
+    std::map<u32, std::array<float, 4>> inputs;
+    std::map<u32, std::array<float, 4>> consts;
+    inputs[0u] = {s, 0.0f, 0.0f, 0.0f};
+    const auto preOut = runSsaIrVm(ir, inputs, consts);
+    IrModule irOpt = ir;
+    optimizeSsaIr(irOpt);
+    check(verifyIr(irOpt).has_value(), "post-opt vs_1_1 EXPP IR must verify");
+    const auto optOut = runSsaIrVm(irOpt, inputs, consts);
+    check(preOut.outputs.count(0u) == 1u && optOut.outputs.count(0u) == 1u,
+          "vs_1_1 EXPP VM output missing");
+    const auto& p = preOut.outputs.at(0u);
+    const auto& o = optOut.outputs.at(0u);
+    for (u32 c = 0; c < 4u; ++c) {
+      check(std::fabs(p[c] - o[c]) < 1e-5f,
+            "vs_1_1 EXPP post-opt output diverged from pre-opt");
+    }
+    return o;
+  };
+
+  // Positive s = 2.25 -> (4.0, 0.25, 2^2.25, 1.0)
+  {
+    const auto out = evalFor(2.25f);
+    check(std::fabs(out[0] - 4.0f) < 1e-5f, "EXPP.x must be 2^floor(2.25) = 4");
+    check(std::fabs(out[1] - 0.25f) < 1e-5f, "EXPP.y must be 2.25 - floor(2.25) = 0.25");
+    check(std::fabs(out[2] - std::exp2(2.25f)) < 1e-5f, "EXPP.z must be 2^2.25");
+    check(std::fabs(out[3] - 1.0f) < 1e-5f, "EXPP.w must be 1.0");
+  }
+  // Negative s = -1.75 -> floor=-2 -> (0.25, 0.25, 2^-1.75, 1.0)
+  {
+    const auto out = evalFor(-1.75f);
+    check(std::fabs(out[0] - 0.25f) < 1e-5f, "EXPP.x must be 2^floor(-1.75) = 0.25");
+    check(std::fabs(out[1] - 0.25f) < 1e-5f, "EXPP.y must be -1.75 - (-2) = 0.25");
+    check(std::fabs(out[2] - std::exp2(-1.75f)) < 1e-5f, "EXPP.z must be 2^-1.75");
+    check(std::fabs(out[3] - 1.0f) < 1e-5f, "EXPP.w must be 1.0");
+  }
+}
+
+void testSm1PixelLivenessPreservesCubeZAndTexm3x3Row3() {
+  // 3DMark03 GT4 Mother Nature regression: SM 1.x pixel shaders have no DCL
+  // sampler dimensionality tokens, so pre-ABI varying liveness must preserve
+  // .xyz (width >= 3) on sampled texcoords (for normalization/reflection
+  // cubemaps) AND keep row 3 (t3) live for TEXM3x3TEX.
+  {
+    // ps_1_1: tex t0; tex t1; dp3 r0.rgb, t0_bx2, t1_bx2;
+    const std::vector<u32> words = {
+        makeVersionToken(false, 1u, 1u),
+        kD3DSIO_TEX,
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        kD3DSIO_TEX,
+        makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        kD3DSIO_DP3,
+        makeDst(kD3DSPR_TEMP, 0u, 0x7u),
+        makeSrc(kD3DSPR_TEXCRDOUT, 0u, 0xe4u, 4u),
+        makeSrc(kD3DSPR_TEXCRDOUT, 1u, 0xe4u, 4u),
+        kD3DSIO_END,
+    };
+    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9416u, words), false, DrawDesc{});
+    const auto layout =
+        dxmt9::translator::collectTranslatedFragmentVaryingLiveness(decoded, /*includeFogTail=*/false);
+    check((layout.texcoordMask & 0x3u) == 0x3u, "ps_1_1 TEX t0/t1 must both be live");
+    check(layout.texcoordWidth[0] >= 3u && layout.texcoordWidth[1] >= 3u,
+          "ps_1_1 TEX must preserve .xyz width >= 3 for draw-time Cube/Volume bindings");
+  }
+  {
+    // ps_1_1: tex t0; texm3x3pad t1, t0_bx2; texm3x3pad t2, t0_bx2;
+    //         texm3x3tex t3, t0_bx2; mov r0, t3
+    const std::vector<u32> words = {
+        makeVersionToken(false, 1u, 1u),
+        kD3DSIO_TEX,
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        kD3DSIO_TEXM3x3PAD,
+        makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeSrc(kD3DSPR_TEXCRDOUT, 0u, 0xe4u, 4u),
+        kD3DSIO_TEXM3x3PAD,
+        makeDst(kD3DSPR_TEXCRDOUT, 2u),
+        makeSrc(kD3DSPR_TEXCRDOUT, 0u, 0xe4u, 4u),
+        kD3DSIO_TEXM3x3TEX,
+        makeDst(kD3DSPR_TEXCRDOUT, 3u),
+        makeSrc(kD3DSPR_TEXCRDOUT, 0u, 0xe4u, 4u),
+        kD3DSIO_MOV,
+        makeDst(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_TEXCRDOUT, 3u),
+        kD3DSIO_END,
+    };
+    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9417u, words), false, DrawDesc{});
+    const auto layout =
+        dxmt9::translator::collectTranslatedFragmentVaryingLiveness(decoded, /*includeFogTail=*/false);
+    check((layout.texcoordMask & 0xfu) == 0xfu,
+          "ps_1_1 TEXM3x3TEX must keep t0..t3 (including row 3 t3!) live");
+    check(layout.texcoordWidth[1] >= 3u && layout.texcoordWidth[2] >= 3u &&
+              layout.texcoordWidth[3] >= 3u,
+          "ps_1_1 TEXM3x3TEX rows t1/t2/t3 must keep width >= 3");
+  }
+}
+
+void testVsSm12ColorOutputsSaturatedWhileSm3Unclamped() {
+  // 3DMark03 GT4 Mother Nature regression: vs_1_1 projective shadow receiver
+  // writes negative dot(-L, N) to oD0 and relies on D3D9 clamping oD0/oD1 to
+  // [0, 1] before pixel shader interpolation.
+  {
+    const std::vector<u32> words = {
+        makeVersionToken(true, 1u, 1u),
+        kD3DSIO_DCL,
+        0x80000000u,
+        makeDst(kD3DSPR_INPUT, 0u),
+        kD3DSIO_MOV,
+        makeDst(kD3DSPR_RASTOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        kD3DSIO_MOV,
+        makeDst(kD3DSPR_ATTROUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        kD3DSIO_MOV,
+        makeDst(kD3DSPR_ATTROUT, 1u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        kD3DSIO_END,
+    };
+    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9418u, words), true, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(decoded);
+    check(verifyIr(ir).has_value(), "vs_1_1 oD0/oD1 clamp IR must verify");
+    std::map<u32, std::array<float, 4>> inputs;
+    std::map<u32, std::array<float, 4>> consts;
+    inputs[0u] = {-0.95f, 0.4f, 2.5f, -3.0f};
+    const auto out = runSsaIrVm(ir, inputs, consts);
+    for (u32 oi = 0u; oi < ir.outputs.size(); ++oi) {
+      if (ir.outputs[oi].semantic == OutputSemantic::Color ||
+          ir.outputs[oi].semantic == OutputSemantic::SecondaryColor) {
+        const auto& c = out.outputs.at(oi);
+        check(std::fabs(c[0] - 0.0f) < 1e-5f && std::fabs(c[1] - 0.4f) < 1e-5f &&
+                  std::fabs(c[2] - 1.0f) < 1e-5f && std::fabs(c[3] - 0.0f) < 1e-5f,
+              "vs_1_1 oD0/oD1 must clamp to [0, 1]");
+      }
+    }
+  }
+  // SM 3.0 generic o# Color output must remain unclamped.
+  {
+    const std::vector<u32> words = {
+        makeVersionToken(true, 3u, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(10u, 0u),  // D3DDECLUSAGE_COLOR = 10
+        makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9419u, words), true, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(decoded);
+    check(verifyIr(ir).has_value(), "vs_3_0 generic color output IR must verify");
+    std::map<u32, std::array<float, 4>> inputs;
+    std::map<u32, std::array<float, 4>> consts;
+    inputs[0u] = {-0.95f, 0.4f, 2.5f, -3.0f};
+    const auto out = runSsaIrVm(ir, inputs, consts);
+    for (u32 oi = 0u; oi < ir.outputs.size(); ++oi) {
+      if (ir.outputs[oi].semantic == OutputSemantic::Color) {
+        const auto& c = out.outputs.at(oi);
+        check(std::fabs(c[0] - (-0.95f)) < 1e-5f && std::fabs(c[2] - 2.5f) < 1e-5f,
+              "vs_3_0 generic color output must remain unclamped");
+      }
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1332,6 +1616,11 @@ int main() {
     testShadowCompareCoordZPreservedThroughOptimizeIr();
     testOptSemanticsSoundnessGuards();
     testShaderAluAndAddressRoundParity();
+    testPs30RelativeInputReadLowersToSelectChain();
+    testVs11DclZeroInstLenAndImplicitRelAddr();
+    testVs11ExppFourComponentDecomposition();
+    testSm1PixelLivenessPreservesCubeZAndTexm3x3Row3();
+    testVsSm12ColorOutputsSaturatedWhileSm3Unclamped();
     std::cout << "dxmt9-shader-ssa-ir-spec: PASS\n";
     return 0;
   } catch (const std::exception& e) {

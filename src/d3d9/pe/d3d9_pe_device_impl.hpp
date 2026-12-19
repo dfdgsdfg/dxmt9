@@ -1359,7 +1359,7 @@ public:
   HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* pPP) noexcept override;
 
   HRESULT presentRecordedChunk(const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty,
-                               DWORD flags) noexcept {
+                               DWORD flags, IDirect3DSurface9* explicitSource = nullptr) noexcept {
     assertRecorderThreadConfined();
     PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
     if (deviceNotReset_) {
@@ -1405,7 +1405,16 @@ public:
     }
     IDirect3DSurface9* presentSource = nullptr;
     D3D9PeValidatedSurface validatedPresentSource{};
-    if (cachedPresentSource0_.publicIdentity() && cachedPresentSource0_.wire().valid()) {
+    if (explicitSource) {
+      presentSource = explicitSource;
+      presentSource->AddRef();
+      const HRESULT presentValidationHr = D3D9PeValidateSurface(
+          presentSource, static_cast<IDirect3DDevice9*>(this), &validatedPresentSource);
+      if (FAILED(presentValidationHr) || !validatedPresentSource.wire().valid()) {
+        presentSource->Release();
+        return D3DERR_INVALIDCALL;
+      }
+    } else if (cachedPresentSource0_.publicIdentity() && cachedPresentSource0_.wire().valid()) {
       presentSource = cachedPresentSource0_.publicIdentity();
       presentSource->AddRef();
       validatedPresentSource = cachedPresentSource0_;

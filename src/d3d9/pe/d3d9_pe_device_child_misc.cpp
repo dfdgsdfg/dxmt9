@@ -815,6 +815,14 @@ public:
     if (isPrimary_ && context_ && dirty == nullptr) {
       return context_->PresentPrimarySwapChainForChild(src, dst, wnd, dirty, flags);
     }
+    if (!isPrimary_ && context_ && dirty == nullptr) {
+      if (IDirect3DSurface9* backBuffer = acquireCachedBackBuffer(0u)) {
+        const HRESULT hr =
+            context_->PresentSwapChainForChild(backBuffer, src, dst, wnd, dirty, flags);
+        backBuffer->Release();
+        return hr;
+      }
+    }
     D9CRect cs{}, cd{};
     if (src) cs = toR(*src);
     if (dst) cd = toR(*dst);
