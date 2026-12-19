@@ -105,10 +105,11 @@ UINT STDMETHODCALLTYPE D3D9DeviceImpl::GetAvailableTextureMem() noexcept {
   // Wine base_vidmem_accounting_policy: report a pseudo-budget that
   // decreases with each large allocation, capped by d3d9.maxAvailableMemory
   // (R-CORE-2.9, clamped 64..4095 MiB to prevent 32-bit overflow).
+  const std::uint64_t usedBytes = vidmemBytesUsedShadow_.load(std::memory_order_relaxed);
   const UINT value = static_cast<UINT>(dxmt9::util::computeAvailableTextureMem(
-      dxmt9::util::runtimeConfig().maxAvailableMemoryMiB, vidmemBytesUsedShadow_));
+      dxmt9::util::runtimeConfig().maxAvailableMemoryMiB, usedBytes));
   dxmt9DeviceDebugLog("device_get_available_texture_mem -> %u (0x%x) used=%llu", value,
-                      (unsigned)value, (unsigned long long)vidmemBytesUsedShadow_);
+                      (unsigned)value, (unsigned long long)usedBytes);
   return value;
 }
 
@@ -582,8 +583,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_TEXTURE, w, h, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, 1u);
+  const std::uint64_t chargedVidmemBytes =
+      extended_ ? 0u : static_cast<std::uint64_t>(w) * h * std::max<uint32_t>(1u, levels) * 4u;
   *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), userPtr, userPitch, &seededDesc,
-                           seededLevels, &wireId);
+                           seededLevels, &wireId, chargedVidmemBytes);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
     return E_OUTOFMEMORY;
@@ -596,9 +599,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   // Wine base_vidmem_accounting_policy expects a strictly-decreasing
   // budget on non-Ex devices; ex_vidmem_accounting_policy expects
   // the value to stay roughly constant for D3D9Ex devices (the spec
-  // reports an "unlimited" budget for Ex). Only charge non-Ex.
-  if (!extended_) {
-    vidmemBytesUsedShadow_ += static_cast<uint64_t>(w) * h * std::max<uint32_t>(1u, levels) * 4u;
+  // reports an "unlimited" budget for Ex). Only charge non-Ex, and
+  // credit back in ~D3D9TextureImpl so streaming sessions do not hit 0.
+  if (chargedVidmemBytes != 0u) {
+    vidmemBytesUsedShadow_.fetch_add(chargedVidmemBytes, std::memory_order_relaxed);
   }
   dxmt9DeviceDebugLog("device_create_texture -> texture=%p", *ppTex);
   return S_OK;

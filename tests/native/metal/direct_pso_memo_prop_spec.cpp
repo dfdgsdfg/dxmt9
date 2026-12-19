@@ -79,6 +79,8 @@ void testProjection() {
     state.renderStates[core::RS_POINTSIZE] = core::kFourCcA2M0;
     require(!serial(state, draw, shapes).alphaToCoverage, "AMD A2M0 on RS_POINTSIZE disables ATOC");
     require(core::isPointSizeSpecialToken(core::kFourCcA2M0), "A2M0 recognized as pointSize token");
+    require(core::isPointSizeSpecialToken(core::kFourCcInst), "INST recognized as pointSize token");
+    require(core::isPointSizeSpecialToken(core::kFourCcCent), "CENT recognized as pointSize token");
     require(!core::isPointSizeSpecialToken(std::bit_cast<std::uint32_t>(4.0f)),
             "ordinary float pointSize is not a special token");
     state.renderStates[core::RS_ADAPTIVETESS_Y] = 1u;

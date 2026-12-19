@@ -1785,6 +1785,17 @@ void D3D9DeviceImpl::ReleaseDefaultPoolResourceRefForChild() noexcept {
   }
 }
 
+void D3D9DeviceImpl::ReleaseVidmemBytesForChild(std::uint64_t bytes) noexcept {
+  if (bytes == 0u) return;
+  std::uint64_t current = vidmemBytesUsedShadow_.load(std::memory_order_relaxed);
+  while (current != 0u) {
+    const std::uint64_t next = current > bytes ? current - bytes : 0u;
+    if (vidmemBytesUsedShadow_.compare_exchange_weak(current, next, std::memory_order_relaxed)) {
+      break;
+    }
+  }
+}
+
 bool D3D9DeviceImpl::IsChunkRecorderEnabledForChild() const noexcept {
   return true;
 }

@@ -68,6 +68,7 @@ struct D3D9PeSurfaceTextureContext {
   std::uint64_t CompletedSharedCommandSeqForChild() const noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
+  void ReleaseVidmemBytesForChild(std::uint64_t bytes) noexcept;
   void ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept;
 };
 

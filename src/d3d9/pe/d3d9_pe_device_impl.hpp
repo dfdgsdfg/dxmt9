@@ -534,11 +534,10 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   // Wine d3d9ex test_frame_latency: default Ex device latency is 3.
   UINT maxFrameLatencyShadow_ = 3;
   // Wine d3d9 base_vidmem_accounting_policy + ex_vidmem_accounting_policy:
-  // GetAvailableTextureMem must report a value that strictly decreases as
-  // large RT-pool textures are allocated. Monotonic accounting only; we
-  // never grow it back on Release because the test does not require it
-  // and tracking release would couple the device to every child wrapper.
-  uint64_t vidmemBytesUsedShadow_ = 0;
+  // GetAvailableTextureMem decreases as textures are allocated on non-Ex
+  // devices and recovers when textures are destroyed so long-running
+  // streaming engines do not deplete the pseudo-budget to 0.
+  std::atomic<uint64_t> vidmemBytesUsedShadow_{0};
   bool extended_ = false;
   bool cursorSurfaceSet_ = false;
   bool cursorVisible_ = false;
@@ -1264,6 +1263,7 @@ public:
   void InvalidateStateBlockShadowForChild() noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
+  void ReleaseVidmemBytesForChild(std::uint64_t bytes) noexcept;
   void ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept;
   void drainAllDeferredUnixReleasesLocked() noexcept;
   bool IsChunkRecorderEnabledForChild() const noexcept;

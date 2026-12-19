@@ -40,6 +40,7 @@ struct RuntimeConfig {
   std::uint8_t shaderModel = 3;
   bool dpiAware = true;
   bool deferSurfaceCreation = false;
+  bool supportDFFormats = true;
   bool clearShaderCache = false;
   bool borderless = true;
   bool retinaMode = false;

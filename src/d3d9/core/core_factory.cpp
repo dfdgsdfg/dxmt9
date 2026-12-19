@@ -215,7 +215,8 @@ HRESULT Factory::checkDeviceFormat(size_t adapterIndex, Format format, u32 usage
   // DF16/DF24 pseudo-formats. Non-NVIDIA adapters (e.g. AMD via
   // DXMT9_ADAPTER_VENDOR_ID=0x1002) continue to expose DF16/DF24.
   if ((format == Format::DF16 || format == Format::DF24) &&
-      resolveAdapterIdentity(util::runtimeConfig()).vendorId == 0x10deu) {
+      (!util::runtimeConfig().supportDFFormats ||
+       resolveAdapterIdentity(util::runtimeConfig()).vendorId == 0x10deu)) {
     return D3DERR_NOTAVAILABLE;
   }
   return formatSupportsUsage(format, usage, limits_) ? D3D_OK : D3DERR_NOTAVAILABLE;

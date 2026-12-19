@@ -302,6 +302,15 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
     cfg.deferSurfaceCreation = *parsed;
     return true;
   }
+  if (key == "d3d9.supportdfformats") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.supportDFFormats value '" + val + "'");
+      return false;
+    }
+    cfg.supportDFFormats = *parsed;
+    return true;
+  }
   if (key == "d3d9.forceaspectratio") {
     if (!val.empty() && !parseAspectRatio(val)) {
       pushWarning(warnings, "invalid d3d9.forceAspectRatio value '" + val + "'");

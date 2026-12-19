@@ -11,7 +11,8 @@ IDirect3DSurface9* CreatePeSurface(D9CSurface*, IDirect3DDevice9*, IUnknown*,
 IDirect3DTexture9* CreatePeTexture(D9CTexture*, IDirect3DDevice9*,
                                    D3D9PeSurfaceTextureContext* = nullptr, void* = nullptr,
                                    int32_t = 0, const D9CSurfaceDesc* = nullptr, DWORD = 0u,
-                                   const D9CWireObjectIdentity* = nullptr) noexcept;
+                                   const D9CWireObjectIdentity* = nullptr,
+                                   std::uint64_t = 0u) noexcept;
 IDirect3DVolumeTexture9* CreatePeVolumeTexture(D9CTexture*, IDirect3DDevice9*,
                                                D3D9PeSurfaceTextureContext* = nullptr,
                                                const D9CSurfaceDesc* = nullptr, DWORD = 0u,

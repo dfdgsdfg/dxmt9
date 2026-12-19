@@ -32,6 +32,7 @@ D9CRuntimeConfig toWireRuntimeConfig(const dxmt9::util::RuntimeConfig& cfg) noex
   wire.clearShaderCache = cfg.clearShaderCache ? 1u : 0u;
   wire.borderless = cfg.borderless ? 1u : 0u;
   wire.retinaMode = cfg.retinaMode ? 1u : 0u;
+  wire.supportDFFormats = cfg.supportDFFormats ? 1u : 0u;
   std::memcpy(wire.customDeviceDesc, cfg.customDeviceDesc, sizeof(wire.customDeviceDesc));
   std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
   std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));
@@ -336,6 +337,24 @@ void testVendorDepthPseudoFormats() {
             "DF16 color render-target usage rejected");
     checkEq(amdFactory.checkDeviceFormat(0, Format::DF24, UsageRenderTarget), D3DERR_NOTAVAILABLE,
             "DF24 color render-target usage rejected");
+
+    const auto amdNoDfCfg =
+        dxmt9::util::parseRuntimeConfig("d3d9.supportDFFormats = False\n", "", "",
+                                        [](std::string_view name) -> std::optional<std::string> {
+                                          if (name == "DXMT9_ADAPTER_VENDOR_ID")
+                                            return std::string("0x1002");
+                                          return std::nullopt;
+                                        });
+    check(!amdNoDfCfg.supportDFFormats, "d3d9.supportDFFormats = False parsed");
+    const auto amdNoDfWire = toWireRuntimeConfig(amdNoDfCfg);
+    checkEq(dxmt9c_set_runtime_config(&amdNoDfWire), 0,
+            "dxmt9c_set_runtime_config(AMD no-DF) succeeded");
+    dxmt9::util::setProcessRuntimeConfig(amdNoDfCfg);
+    checkEq(amdFactory.checkDeviceFormat(0, Format::DF16, UsageDepthStencil), D3DERR_NOTAVAILABLE,
+            "d3d9.supportDFFormats=False hides DF16 on AMD adapter");
+    checkEq(amdFactory.checkDeviceFormat(0, Format::DF24, UsageDepthStencil), D3DERR_NOTAVAILABLE,
+            "d3d9.supportDFFormats=False hides DF24 on AMD adapter");
+
     const auto savedWire = toWireRuntimeConfig(savedCfg);
     checkEq(dxmt9c_set_runtime_config(&savedWire), 0,
             "dxmt9c_set_runtime_config(restore) succeeded");

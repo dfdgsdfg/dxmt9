@@ -133,6 +133,9 @@ void D3D9PeSurfaceTextureContext::AddDefaultPoolResourceRefForChild() noexcept {
 void D3D9PeSurfaceTextureContext::ReleaseDefaultPoolResourceRefForChild() noexcept {
   if (device) device->ReleaseDefaultPoolResourceRefForChild();
 }
+void D3D9PeSurfaceTextureContext::ReleaseVidmemBytesForChild(std::uint64_t bytes) noexcept {
+  if (device) device->ReleaseVidmemBytesForChild(bytes);
+}
 void D3D9PeSurfaceTextureContext::ReleaseUnixHandleDeferredForChild(std::uint32_t kind,
                                                                     void* ptr) noexcept {
   if (device) {
