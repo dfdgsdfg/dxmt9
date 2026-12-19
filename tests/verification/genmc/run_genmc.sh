@@ -3,8 +3,21 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPILE_ONLY=0
-if [[ "${1:-}" == "--compile-only" ]]; then
-  COMPILE_ONLY=1
+STRICT=0
+for arg in "$@"; do
+  case "$arg" in
+    --compile-only) COMPILE_ONLY=1 ;;
+    --strict) STRICT=1 ;;
+    *)
+      echo "usage: $0 [--compile-only | --strict]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "$COMPILE_ONLY" -eq 1 && "$STRICT" -eq 1 ]]; then
+  echo "error: --compile-only and --strict are mutually exclusive" >&2
+  exit 2
 fi
 
 HARNESSES=(
@@ -28,6 +41,11 @@ if [[ "$COMPILE_ONLY" -eq 0 ]] && command -v genmc >/dev/null 2>&1; then
   done
   echo "genmc: ALL ${#HARNESSES[@]} harnesses + mutants PASS"
   exit 0
+fi
+
+if [[ "$STRICT" -eq 1 ]]; then
+  echo "error: genmc binary not found in PATH (--strict requires full RC11 model checking)" >&2
+  exit 1
 fi
 
 TMPDIR_OUT="$(mktemp -d)"

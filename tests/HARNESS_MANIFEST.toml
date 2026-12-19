@@ -224,3 +224,51 @@ evidence = [
   "scripts/run_apps/run_experiment.py",
 ]
 next = ["Run supervised wild benchmarks with visual oracle verification."]
+
+[[harness]]
+id = "formal-verification"
+name = "Formal-bound Lean 4 / TLA+ differential and tri-oracle specs"
+path = "tests/verification"
+kind = "formal-verification"
+status = "implemented"
+cost_class = "compile-time-test-only"
+release_default = "not-linked"
+requirements = ["R-VERIF-10", "R-VERIF-11", "R-VERIF-18", "R-VERIF-41"]
+meson_targets = [
+  "dxmt9-ring-lean-differential-spec",
+  "dxmt9-state-lean-differential-spec",
+  "dxmt9-formal-lean-differential-spec",
+  "dxmt9-semantics-lean-differential-spec",
+  "dxmt9-tla-tri-oracle-audit",
+  "dxmt9-formal-manifest-audit",
+]
+evidence = [
+  "tests/verification/property/ring_lean_differential_prop_spec.cpp",
+  "tests/verification/property/state_lean_differential_prop_spec.cpp",
+  "tests/verification/property/formal_lean_differential_prop_spec.cpp",
+  "tests/verification/property/semantics_lean_differential_prop_spec.cpp",
+  "scripts/check/verify_tla_tri_oracle.py",
+]
+next = ["Keep Lean 4 reflection headers, TLA+ models, and differential specs in zero-drift lockstep."]
+
+[[harness]]
+id = "genmc-rc11"
+name = "C11/RC11 weak-memory lock-free concurrency harnesses (GenMC + native smoke)"
+path = "tests/verification/genmc"
+kind = "concurrency-model-check"
+status = "implemented"
+cost_class = "compile-time-test-only"
+release_default = "not-linked"
+requirements = ["R-VERIF-10", "R-BACK-45.5"]
+meson_targets = [
+  "dxmt9-genmc-smoke",
+]
+evidence = [
+  "tests/verification/genmc/run_genmc.sh",
+  "tests/verification/genmc/direct_queue_dekker_ingest.c",
+  "tests/verification/genmc/direct_queue_admission_wakeup.c",
+  "tests/verification/genmc/dense_table_seqlock_lookup.c",
+  "tests/verification/genmc/shared_command_ring_spsc.c",
+  "tests/verification/genmc/uma_const_ring_waterline.c",
+]
+next = ["Run run_genmc.sh --strict on hosts with GenMC installed for exhaustive RC11 verification."]

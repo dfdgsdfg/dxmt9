@@ -94,11 +94,7 @@ smoke = executable(
 test('dxmt9-smoke', smoke, suite: ['smoke', 'cpu'])
 
 dxmt9_tests_conformance_d3d9_inc = include_directories('conformance/d3d9')
-
-if get_option('dxmt9_ephyra')
-  dxmt9_native_pe_test_inc = include_directories('native/pe')
-  subdir('verification/fuzz')
-endif
+dxmt9_native_pe_test_inc = include_directories('native/pe')
 
 subdir('native/pe')
 subdir('native/bridge')
@@ -109,7 +105,7 @@ subdir('native/pipeline')
 subdir('native/present')
 subdir('native/metal')
 subdir('native/observability')
-subdir('verification/property')
+subdir('verification')
 subdir('scripts')
 
 shader_runner = executable(
