@@ -22,7 +22,8 @@
 //                                            coords (tree/list controls)
 //   settext --window SUBSTR --control-id N --text S
 //   command --window SUBSTR --id N           WM_COMMAND (menu/accelerator id)
-//   close  --window SUBSTR                   WM_CLOSE
+//   key     --window SUBSTR --vk N           WM_KEYDOWN/WM_KEYUP posted directly
+//   close   --window SUBSTR                  WM_CLOSE
 //
 // Except for enter, window matching is a case-insensitive substring over the top-level window
 // title; button-text matching additionally strips '&' mnemonics. Exit codes:
@@ -217,7 +218,7 @@ bool hasArg(int argc, char** argv, const char* name) {
 int usage() {
   std::fprintf(stderr,
                "usage: tool-winctl <dump|wait|enter|click|clickxy|click-controlxy|settext|"
-               "command|close> [options]\n"
+               "command|key|close> [options]\n"
                "  dump    [--window SUBSTR]\n"
                "  wait    --window SUBSTR [--timeout-ms N]\n"
                "  enter   --window TITLE --exe BASENAME\n"
@@ -226,6 +227,7 @@ int usage() {
                "  click-controlxy --window SUBSTR --control-id N --x N --y N\n"
                "  settext --window SUBSTR --control-id N --text S\n"
                "  command --window SUBSTR --id N\n"
+               "  key     --window SUBSTR --vk N\n"
                "  close   --window SUBSTR\n");
   return 2;
 }
@@ -366,11 +368,30 @@ int main(int argc, char** argv) {
     if (!xArg || !yArg) {
       return usage();
     }
-    LPARAM point = MAKELPARAM(std::atoi(xArg), std::atoi(yArg));
+    const int x = std::atoi(xArg);
+    const int y = std::atoi(yArg);
+    LPARAM point = MAKELPARAM(x, y);
+    if (hasArg(argc, argv, "--activate")) {
+      PostMessageW(top, WM_ACTIVATEAPP, TRUE, 0);
+      PostMessageW(top, WM_ACTIVATE, MAKEWPARAM(WA_ACTIVE, FALSE), 0);
+      PostMessageW(top, WM_SETFOCUS, 0, 0);
+      Sleep(50);
+    }
+    if (hasArg(argc, argv, "--move")) {
+      POINT pt{x, y};
+      if (ClientToScreen(top, &pt)) {
+        SetCursorPos(pt.x, pt.y);
+      }
+      PostMessageW(top, WM_MOUSEMOVE, 0, point);
+      Sleep(50);
+    }
     // Post the pair instead of sending: custom-drawn UIs often run modal work
     // straight from the button-up handler, and a synchronous send would block
     // this tool for the whole benchmark run.
     PostMessageW(top, WM_LBUTTONDOWN, MK_LBUTTON, point);
+    if (const char* holdArg = argValue(argc, argv, "--hold-ms")) {
+      Sleep(static_cast<DWORD>(std::strtoul(holdArg, nullptr, 10)));
+    }
     PostMessageW(top, WM_LBUTTONUP, 0, point);
     return 0;
   }
@@ -426,6 +447,28 @@ int main(int argc, char** argv) {
       return usage();
     }
     PostMessageW(top, WM_COMMAND, MAKEWPARAM(std::atoi(idArg), 0), 0);
+    return 0;
+  }
+
+  if (cmd == "key") {
+    const char* vkArg = argValue(argc, argv, "--vk");
+    if (!vkArg) {
+      return usage();
+    }
+    if (hasArg(argc, argv, "--activate")) {
+      PostMessageW(top, WM_ACTIVATEAPP, TRUE, 0);
+      PostMessageW(top, WM_ACTIVATE, MAKEWPARAM(WA_ACTIVE, FALSE), 0);
+      PostMessageW(top, WM_SETFOCUS, 0, 0);
+      Sleep(50);
+    }
+    const UINT vk = static_cast<UINT>(std::strtoul(vkArg, nullptr, 0));
+    const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+    const LPARAM downLParam = static_cast<LPARAM>(1u | ((scan & 0xffu) << 16));
+    const LPARAM upLParam =
+        static_cast<LPARAM>(1u | ((scan & 0xffu) << 16) | (1u << 30) | (1u << 31));
+    PostMessageW(top, WM_KEYDOWN, static_cast<WPARAM>(vk), downLParam);
+    Sleep(120);
+    PostMessageW(top, WM_KEYUP, static_cast<WPARAM>(vk), upLParam);
     return 0;
   }
 

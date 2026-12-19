@@ -700,6 +700,8 @@ def scan_log_for_failures(log_path: Path) -> list[str]:
     failures = [marker for marker in markers if marker in content]
     if "[sfiv] launch=auto" in content and "[sfiv] menu-enter=sent" not in content:
         failures.append("SFIV menu start was not sent")
+    if "[tlr] launch=auto" in content and "[tlr] menu-start=sent" not in content:
+        failures.append("TLR benchmark start was not sent")
     if "[3dmark06-result] status=fail" in content:
         failures.append("3DMark06 score save failed")
     return failures

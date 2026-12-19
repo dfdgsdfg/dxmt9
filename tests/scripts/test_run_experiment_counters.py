@@ -20,6 +20,16 @@ class ExperimentCounterTests(unittest.TestCase):
             log.write_text("[sfiv] launch=auto\n[sfiv] menu-enter=sent\n")
             self.assertEqual(run_experiment.scan_log_for_failures(log), [])
 
+    def test_tlr_autorun_requires_a_confirmed_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "dxmt9.log"
+            for mode in ("menu", "auto"):
+                log.write_text(f"[tlr] launch={mode} resolution=1280x720\n")
+                self.assertEqual(run_experiment.scan_log_for_failures(log),
+                                 ["TLR benchmark start was not sent"] if mode == "auto" else [])
+            log.write_text("[tlr] launch=auto resolution=1280x720\n[tlr] menu-start=sent xy=150,350\n")
+            self.assertEqual(run_experiment.scan_log_for_failures(log), [])
+
     def test_wine_debugger_fault_is_not_an_idle_result_window(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "dxmt9.log"

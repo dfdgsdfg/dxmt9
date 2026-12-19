@@ -129,6 +129,7 @@ class HadronRuntimeTests(unittest.TestCase):
         with mock.patch.dict(os.environ, overrides or {}, clear=True), mock.patch.object(sys, "argv", argv), \
                 mock.patch.object(runner, "DEFAULT_OUTPUT_ROOT", self.root), \
                 mock.patch.object(runner, "load_manifest", return_value=[self.wine]), \
+                mock.patch.object(runner, "ensure_mac_driver_retina_mode"), \
                 mock.patch.object(runner, "stage_dxmt9") as stage, \
                 mock.patch.object(runner.subprocess, "Popen", side_effect=launch), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -352,11 +353,11 @@ echo '{"thermal_state":1, "CPU Sensor":67.5, "GPU Sensor":34}'
         inputs.assert_not_called()
         run.assert_not_called()
         plan = json.loads(buf.getvalue())
-        self.assertEqual(len(plan), 12)
-        self.assertEqual(len({p["output"] for p in plan}), 12)
+        self.assertEqual(len(plan), 13)
+        self.assertEqual(len({p["output"] for p in plan}), 13)
         self.assertEqual([p["scene"] for p in plan], [
             "05-gt1", "05-gt2", "05-gt3", "06-gt1", "06-gt2", "06-hdr1", "06-hdr2",
-            "sfiv", "cop-day", "cop-night", "cop-rain", "cop-sunshafts",
+            "sfiv", "cop-day", "cop-night", "cop-rain", "cop-sunshafts", "tlr",
         ])
         for point in plan:
             cmd, env = point["cmd"], point["env"]
@@ -375,6 +376,12 @@ echo '{"thermal_state":1, "CPU Sensor":67.5, "GPU Sensor":34}'
             elif cmd[3] == suite.COP:
                 self.assertEqual(env["DXMT9_STKCOP_VID_MODE"], "1280x720")
                 self.assertEqual(env["DXMT9_STKCOP_SND_TARGETS"], "32")
+            elif cmd[3] == suite.TLR:
+                self.assertEqual(point["resolution"], "1280x720")
+                self.assertEqual(env["DXMT9_TLR_LAUNCH"], "auto")
+                self.assertEqual((env["DXMT9_TLR_RES_X"], env["DXMT9_TLR_RES_Y"]), ("1280", "720"))
+                self.assertEqual(env["DXMT9_DISABLE_VSYNC"], "1")
+                self.assertEqual(env["DXMT9_PERF_FRAME_SAMPLING"], "1")
 
     def test_suite_ignores_inherited_loader_scene_and_logging_overrides(self):
         old = {"DXMT9_3DMARK05_ARGS": "-cpuall", "DXMT9_3DMARK06_DRY_RUN": "1",
@@ -520,6 +527,35 @@ echo '{"thermal_state":1, "CPU Sensor":67.5, "GPU Sensor":34}'
         self.assertNotIn("fps", result)
         with self.assertRaises(ValueError):
             suite.sfiv_samples("[dxmt9-perf-frame frame=0 wall_ms=0]")
+
+    def test_tlr_conditions_and_post_start_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "dxmt9.log"
+            log.write_text(
+                "[tlr] launch=auto resolution=1280x720\n"
+                "[tlr] args=-nojit -WINDOWED ResX=1280 ResY=720\n"
+                "[tlr] eula=accepted\n"
+                "[dxmt9-perf-frame frame=1 wall_ms=5]\n"
+                "[tlr] menu-start=sent xy=150,350\n"
+                "[dxmt9-perf] present_src=1280x720 present_dst=1280x720\n"
+                "[dxmt9-perf-frame frame=2 wall_ms=10]\n"
+                "[dxmt9-perf-frame frame=3 wall_ms=15]\n"
+            )
+            cond = benchmark_conditions(suite.TLR, log, {}, None)
+            self.assertEqual(cond["errors"], [])
+            self.assertTrue(cond["eula_accepted"] and cond["menu_started"])
+            result = suite.tlr_samples(log.read_text())
+            self.assertEqual((result["samples"], result["wall_ms"], result["sampled_fps"]), (2, 25, 80))
+            self.assertNotIn("fps", result)
+
+            log.write_text(
+                "[tlr] launch=auto resolution=1280x720\n"
+                "[tlr] args=-nojit -WINDOWED ResX=1280 ResY=720\n"
+                "[dxmt9-perf] present_src=1024x768 present_dst=1280x720\n"
+            )
+            bad = benchmark_conditions(suite.TLR, log, {}, None)
+            self.assertTrue(any("menu-start=sent" in err for err in bad["errors"]))
+            self.assertTrue(any("present_src" in err for err in bad["errors"]))
 
 
 if __name__ == "__main__":

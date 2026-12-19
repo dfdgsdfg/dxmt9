@@ -1,4 +1,4 @@
-"""Read launcher and renderer evidence for the four external benchmarks."""
+"""Read launcher and renderer evidence for the external benchmarks."""
 
 from __future__ import annotations
 
@@ -12,8 +12,10 @@ TITLES = {
     "app-d3d9-3dmark06": "3dmark06",
     "app-d3d9-sfiv-benchmark": "sfiv",
     "app-d3d9-stkcop-bench": "stkcop",
+    "app-d3d9-tlr-benchmark": "tlr",
 }
 _PRESENT_SIZE = re.compile(r"\b(present_src|present_dst|present_source_size)=(\d+x\d+)\b")
+_TLR_LAUNCH = re.compile(r"^\[tlr\] launch=(\w+) resolution=(\d+x\d+)\b")
 _LUA_TYPES = re.compile(r"\[stkcop\] profiler hook skipped, jit=(\w+), debug=(\w+)")
 _COP_COMPILED_SHADER = re.compile(r"^compiling shader (\S+)$")
 COP_REQUIRED_SHADERS = (
@@ -39,6 +41,9 @@ def benchmark_conditions(
     sizes: dict[str, list[str]] = {}
     autorun = title == "3dmark06" and env.get("DXMT9_3DMARK06_AUTORUN", "0") != "0"
     resolution_checked = started = saved = False
+    tlr_launch = ""
+    tlr_resolution = "1280x720"
+    tlr_eula = tlr_started = False
     sync = set()
     requested = (artifacts or {}).get("requested", {}).get("value", "")
     gui_target = re.fullmatch(r"[Cc]:\\([A-Za-z0-9][A-Za-z0-9._-]*\.3dr)", requested)
@@ -54,6 +59,12 @@ def benchmark_conditions(
                 sync.update(re.findall(r"\b([me]sync): up and running", line))
             if title == "stkcop":
                 lua.extend(_LUA_TYPES.findall(line))
+            if title == "tlr":
+                tlr_match = _TLR_LAUNCH.match(line.strip())
+                if tlr_match:
+                    tlr_launch, tlr_resolution = tlr_match.groups()
+                tlr_eula |= line.startswith("[tlr] eula=accepted")
+                tlr_started |= line.startswith("[tlr] menu-start=sent")
             if autorun:
                 resolution_checked |= line.startswith(
                     "[3dmark06-resolution] source=visible-main-window requested=1280x800 "
@@ -113,4 +124,12 @@ def benchmark_conditions(
         for key, seen in sizes.items():
             if "1280x800" not in seen:
                 errors.append(f"{key} never reached 1280x800")
+    if title == "tlr":
+        conditions.update(eula_accepted=tlr_eula, menu_started=tlr_started,
+                          requested_resolution=tlr_resolution)
+        if tlr_launch == "auto" and not tlr_started:
+            errors.append("TLR auto run did not confirm menu-start=sent")
+        for key, seen in sizes.items():
+            if tlr_resolution not in seen:
+                errors.append(f"{key} never reached {tlr_resolution}")
     return conditions

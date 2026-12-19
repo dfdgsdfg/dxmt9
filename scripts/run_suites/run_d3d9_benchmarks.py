@@ -34,6 +34,7 @@ MARK05 = "app-d3d9-3dmark05"
 MARK06 = "app-d3d9-3dmark06"
 SFIV = "app-d3d9-sfiv-benchmark"
 COP = "app-d3d9-stkcop-bench"
+TLR = "app-d3d9-tlr-benchmark"
 COP_SCENES = {
     "day": "dayBenchmark.test", "night": "NightBenchmark.test",
     "rain": "RainBenchmark.test", "sunshafts": "SunShaftsBenchmark.test",
@@ -98,6 +99,8 @@ class Scene:
     def name(self) -> str:
         if self.app == SFIV:
             return "sfiv"
+        if self.app == TLR:
+            return "tlr"
         return {MARK05: "05", MARK06: "06", COP: "cop"}[self.app] + "-" + self.lane
 
     def plan(self, tag: str, fex_l1: str = "fixed") -> dict:
@@ -106,7 +109,7 @@ class Scene:
         env = {
             "DXMT9_EXPERIMENT_PROFILE": "perf", "DXMT9_LOG_LEVEL": "info",
             "WINEDEBUG": "-all", "WINEESYNC": "0", "WINEMSYNC": "1" if self.app == SFIV else "0",
-            "DXMT9_PERF_FRAME_SAMPLING": "1" if self.app == SFIV else "0",
+            "DXMT9_PERF_FRAME_SAMPLING": "1" if self.app in (SFIV, TLR) else "0",
             FEX_L1_REQUEST_ENV: fex_l1,
         }
         if fex_control["effective_launch_env_value"] is not None:
@@ -120,6 +123,10 @@ class Scene:
                        DXMT9_CONFIG="d3d9.forceAspectRatio=16:10")
         elif self.app == SFIV:
             env.update(DXMT9_SFIV_LAUNCH="auto", DXMT9_DISABLE_VSYNC="1")
+        elif self.app == TLR:
+            width, height = self.resolution.split("x", 1)
+            env.update(DXMT9_TLR_LAUNCH="auto", DXMT9_TLR_RES_X=width, DXMT9_TLR_RES_Y=height,
+                       DXMT9_DISABLE_VSYNC="1")
         else:
             env.update(DXMT9_STKCOP_LANE=self.lane, DXMT9_STKCOP_PRESET="high",
                        DXMT9_STKCOP_RENDERER="renderer_r2.5", DXMT9_STKCOP_VID_MODE=self.resolution,
@@ -141,6 +148,7 @@ SCENES = (
     *(Scene(MARK06, lane, "1280x800", 58, 300) for lane in ("gt1", "gt2", "hdr1", "hdr2")),
     Scene(SFIV, "auto", "1280x800", 285, 45),
     *(Scene(COP, lane, "1280x720", 105, 420) for lane in COP_SCENES),
+    Scene(TLR, "auto", "1280x720", 265, 45),
 )
 
 
@@ -192,6 +200,10 @@ def check_app(app: runner.ExperimentApp, wine: WineEntry) -> dict:
         settings.read_string(display_config(data, True).decode("utf-8-sig"))
         require(settings.get("BENCHMARK", "Type") == "BATTLE+DEMO" and
                 settings.get("BENCHMARK", "Loop") == "OFF", "SFIV requires one Battle + Demo pass")
+    elif app.name == TLR:
+        require((payload / "RushGame/CookedPC/BM0/BM0_0000_MP0.tlr").is_file(),
+                "missing TLR benchmark map package")
+        native = ["d3dx9_35.dll", "xinput1_3.dll"]
     else:
         root = payload / "app"
         require(not (root / ".dxmt9-experiment-config-lock").exists(), f"busy CoP install: {root}")
@@ -208,7 +220,12 @@ def check_app(app: runner.ExperimentApp, wine: WineEntry) -> dict:
                     f"wrong CoP scene: {source}")
         native = ["D3DCompiler_42.dll", *(f"d3dx9_{i}.dll" for i in range(24, 44))]
     for name in native:
-        dll = (payload / "redist" if app.name == COP else wow64) / name
+        if app.name == COP:
+            dll = payload / "redist" / name
+        elif app.name == TLR:
+            dll = payload / "Binaries" / name
+        else:
+            dll = wow64 / name
         digest = checked_binary(dll, "x86")
         require(not is_wine_builtin(dll), f"expected native DLL: {dll}")
         # CoP stages absent and Wine builtin DLLs, preserving native ones.
@@ -316,6 +333,19 @@ def sfiv_samples(log: str) -> dict:
             "score_screen": "inspect actual.png for the game-reported AVERAGE"}
 
 
+def tlr_samples(log: str) -> dict:
+    # Measure post-start frame intervals; still distinct from the game's result screen score.
+    _, sep, after = log.partition("[tlr] menu-start=sent")
+    require(bool(sep), "missing TLR menu start marker")
+    times = [float(t) for t in re.findall(r"\[dxmt9-perf-frame frame=\d+ wall_ms=([\d.]+)", after)
+             if float(t) > 0]
+    wall = sum(times)
+    require(times and math.isfinite(wall), "missing TLR frame samples")
+    return {"source": "dxmt9.log (positive intervals after menu-start)",
+            "sampled_fps": len(times) * 1000 / wall, "samples": len(times), "wall_ms": wall,
+            "score_screen": "inspect actual.png for the game-reported Average FPS"}
+
+
 def read_result(scene: Scene, path: Path, ready: dict) -> dict:
     result = json.loads((path / "result.json").read_text())
     require(result["status"] == "pass" and not result["failures"], str(result["failures"]))
@@ -365,6 +395,10 @@ def read_result(scene: Scene, path: Path, ready: dict) -> dict:
                 and all(line.split().count("-nojit") == 1 for line in commands),
                 "missing X-Ray process or scene -nojit")
         measurement = cop_result(path / f"{scene.lane}benchmark.result")
+    elif scene.app == TLR:
+        require("[tlr] launch=auto" in log and "[tlr] eula=accepted" in log and
+                "[tlr] menu-start=sent" in log, "missing TLR EULA or menu start")
+        measurement = tlr_samples(log)
     else:
         require("[sfiv] launch=auto" in log and "[sfiv] menu-enter=sent" in log, "missing SFIV menu start")
         measurement = sfiv_samples(log)
