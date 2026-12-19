@@ -2067,6 +2067,27 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                    std::to_string(ih) + " 40 " + std::to_string(eh) + " 50");
   }
 
+  // F-BACK-4 & F-REC-1.1: PSO_ARCH_CACHE (32 tuples: clean + every single-bit diagnostic override *
+  // MSL/AIR + snapshot cache epoch/hash/dirty matrix)
+  struct PsoArchCacheCase {
+    unsigned fm, air, eEp, cEp, eH, cH, dirty;
+  };
+  std::vector<PsoArchCacheCase> pacCases;
+  for (unsigned i = 0u; i < 16u; ++i) {
+    const unsigned fm = (i == 0u) ? 1u : ((i == 1u) ? 0u : (1u | (1u << (i - 1u))));
+    for (unsigned air = 0u; air < 2u; ++air) {
+      const unsigned eEp = 5u;
+      const unsigned cEp = (i & 1u) ? 6u : 5u;
+      const unsigned eH = 100u + i;
+      const unsigned cH = (i & 2u) ? (101u + i) : eH;
+      const unsigned dirty = (i & 4u) ? 1u : 0u;
+      pacCases.push_back({fm, air, eEp, cEp, eH, cH, dirty});
+      cmds.push_back("PSO_ARCH_CACHE " + std::to_string(fm) + " " + std::to_string(air) + " " +
+                     std::to_string(eEp) + " " + std::to_string(cEp) + " " + std::to_string(eH) +
+                     " " + std::to_string(cH) + " " + std::to_string(dirty));
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2354,6 +2375,31 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(cfg.maxFrameLatency, 4u);
     CHECK_EQ(cfg.hud, true);
     CHECK_EQ(warns.size() >= 2u, true);
+  }
+  for (const auto& c : pacCases) {
+    unsigned eElig = 99u, eNs = 99u, eSv = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eElig, &eNs, &eSv), 3);
+    const bool elig = convert::generated::isProductionArchiveEligible(
+        (c.fm & 1u) != 0u, (c.fm & 2u) != 0u, (c.fm & 4u) != 0u, (c.fm & 8u) != 0u,
+        (c.fm & 16u) != 0u, (c.fm & 32u) != 0u, (c.fm & 64u) != 0u, (c.fm & 128u) != 0u,
+        (c.fm & 256u) != 0u, (c.fm & 512u) != 0u, (c.fm & 1024u) != 0u, (c.fm & 2048u) != 0u,
+        (c.fm & 4096u) != 0u);
+    CHECK_EQ(elig ? 1u : 0u, eElig);
+    CHECK_EQ(convert::generated::archiveBackendNamespace(c.air != 0u), eNs);
+    CHECK_EQ(convert::generated::snapshotCacheEntryValid(c.eEp, c.cEp, c.eH, c.cH, c.dirty != 0u)
+                 ? 1u
+                 : 0u,
+             eSv);
+    // Verify makeShaderSourceDebugEnvKey separates MSL vs Direct AIR and every diagnostic override.
+    const std::uint64_t defKey = pipeline::makeShaderSourceDebugEnvKey(
+        true, false, false, false, false, false, false, false, std::string_view{}, false, false,
+        false, false, c.air != 0u);
+    const std::uint64_t curKey = pipeline::makeShaderSourceDebugEnvKey(
+        (c.fm & 1u) != 0u, (c.fm & 2u) != 0u, (c.fm & 4u) != 0u, (c.fm & 8u) != 0u,
+        (c.fm & 16u) != 0u, (c.fm & 32u) != 0u, (c.fm & 64u) != 0u, (c.fm & 128u) != 0u,
+        (c.fm & 256u) != 0u ? std::string_view{"diag"} : std::string_view{}, (c.fm & 512u) != 0u,
+        (c.fm & 1024u) != 0u, (c.fm & 2048u) != 0u, (c.fm & 4096u) != 0u, c.air != 0u);
+    CHECK_EQ((curKey == defKey) ? 1u : 0u, eElig);
   }
 
   CHECK_EQ(idx, responses.size());

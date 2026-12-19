@@ -40,6 +40,7 @@ open Dxmt9Semantics.D3dbcTexSample
 open Dxmt9Semantics.TexturePolicyPresent
 open Dxmt9Semantics.WsiLifecycle
 open Dxmt9Semantics.ConfigPrecedence
+open Dxmt9Semantics.PsoCacheNonInterference
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1085,6 +1086,34 @@ private def handleLine (line : String) : String :=
             (fun _ => optOf ih iv) (fun _ => optOf eh ev) ()
           s!"{ns.toNat} {bool01 acc} {bool01 (validatePresentInterval pi).isSome} {bool01 (validateMaxFrameRate fps).isSome} {bool01 (validateMaxFrameLatency lat).isSome} {bool01 (validateShaderModel sm).isSome} {res}"
         | _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "PSO_ARCH_CACHE" =>
+      -- PSO_ARCH_CACHE <flagMask13> <air01> <eEp> <cEp> <eH> <cH> <dirty01>
+      --   -> <archElig01> <archNs> <snapValid01>
+      if toks.size == 8 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat? with
+        | some fm, some air, some eEp, some cEp, some eH, some cH, some drt =>
+          let fl : DebugEnvFlags :=
+            { trimUnusedVaryings := (fm &&& 1) != 0
+            , forceFullscreenVertex := (fm &&& 2) != 0
+            , flipTranslatedVertexY := (fm &&& 4) != 0
+            , forceFragmentShaderColor := (fm &&& 8) != 0
+            , disableAlphaTest := (fm &&& 16) != 0
+            , disableFog := (fm &&& 32) != 0
+            , forceTextureWhite := (fm &&& 64) != 0
+            , forceSampledDepthWhite := (fm &&& 128) != 0
+            , hasFragmentMode := (fm &&& 256) != 0
+            , forcePixelVFlip := (fm &&& 512) != 0
+            , debugFfpUv := (fm &&& 1024) != 0
+            , debugFfpTexture := (fm &&& 2048) != 0
+            , debugFfpAlpha := (fm &&& 4096) != 0
+            }
+          let elig := isProductionArchiveEligible fl (air != 0)
+          let ns := archiveBackendNamespace (air != 0)
+          let sv := snapshotCacheEntryValid eEp cEp eH cH (drt != 0)
+          s!"{bool01 elig} {ns} {bool01 sv}"
+        | _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

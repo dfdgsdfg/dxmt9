@@ -46,6 +46,7 @@ open Dxmt9Semantics.D3dbcTexSample
 open Dxmt9Semantics.TexturePolicyPresent
 open Dxmt9Semantics.WsiLifecycle
 open Dxmt9Semantics.ConfigPrecedence
+open Dxmt9Semantics.PsoCacheNonInterference
 
 private def joinLines (lines : List String) : String :=
   String.intercalate "\n" lines ++ "\n"
@@ -998,6 +999,32 @@ private def emitStateTablesHeader : String :=
     , "[[nodiscard]] inline constexpr bool heapEligibleForReclaim("
     , "    std::uint32_t liveMembers, std::uint64_t lastUsedSeq, std::uint64_t completedSeq) noexcept {"
     , "  return liveMembers == 0u && lastUsedSeq <= completedSeq;"
+    , "}"
+    , ""
+    , "// ============================================================================"
+    , "// F-BACK-4.1..4.2 & F-REC-1.1: Archive Admission & Snapshot Cache Non-Interference"
+    , "// ============================================================================"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isProductionArchiveEligible("
+    , "    bool trimUnusedVaryings, bool forceFullscreenVertex, bool flipTranslatedVertexY,"
+    , "    bool forceFragmentShaderColor, bool disableAlphaTest, bool disableFog,"
+    , "    bool forceTextureWhite, bool forceSampledDepthWhite, bool hasFragmentMode,"
+    , "    bool forcePixelVFlip, bool debugFfpUv, bool debugFfpTexture,"
+    , "    bool debugFfpAlpha) noexcept {"
+    , "  return trimUnusedVaryings && !forceFullscreenVertex && !flipTranslatedVertexY &&"
+    , "         !forceFragmentShaderColor && !disableAlphaTest && !disableFog &&"
+    , "         !forceTextureWhite && !forceSampledDepthWhite && !hasFragmentMode &&"
+    , "         !forcePixelVFlip && !debugFfpUv && !debugFfpTexture && !debugFfpAlpha;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t archiveBackendNamespace(bool airBackend) noexcept {"
+    , "  return airBackend ? 1u : 0u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool snapshotCacheEntryValid("
+    , "    std::uint64_t entryEpoch, std::uint64_t curEpoch, std::uint64_t entryHash,"
+    , "    std::uint64_t curHash, bool dirty) noexcept {"
+    , "  return !dirty && entryEpoch == curEpoch && entryHash == curHash;"
     , "}"
     , ""
     , "}  // namespace dxmt9::convert::generated"

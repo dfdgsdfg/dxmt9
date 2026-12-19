@@ -1044,9 +1044,11 @@ Traceability: `R-BACK-5.13`–`5.15`, `R-BACK-6.10`–`6.14`, `R-BACK-14.1`–`1
   allocator fragmentation heuristics, frame-limiter wall-clock sleeps, and
   MetalFX pixel quality remain outside formal scope.
 
-### 15.6 Formal-First Target: Dual-Path PSO Key Non-Interference & Archive Isolation (`F-BACK-4`, planned — F8a)
+### 15.6 Dual-Path PSO Key Non-Interference & Archive Isolation (`F-BACK-4`, implemented — F8a)
 
 Traceability: `R-BACK-3.3`, `R-BACK-3.11`–`3.12`, `R-BACK-3.15`, `R-BACK-13.3`,
+`formal/lean/Dxmt9Semantics/PsoCacheNonInterferenceSemantics.lean` (8 core-only theorems),
+`src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp`,
 `src/dxmt9/pipeline/dxmt9_pipeline_key.cpp`,
 `src/dxmt9/pipeline/dxmt9_pipeline_cache.mm`.
 

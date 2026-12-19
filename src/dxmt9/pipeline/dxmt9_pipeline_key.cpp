@@ -120,18 +120,22 @@ u64 currentShaderSourceDebugEnvKey() noexcept {
 bool shaderSourceDebugEnvIsDefault() noexcept {
   // Both MSL and Direct AIR are production shader backends separated by
   // ShaderVariantKey::airBackend in the MTL4Archive; enabling
-  // DXMT9_SHADER_AIR_BACKEND=1 must not poison archive persistence.
-  const bool airSelected = shaders::useAirShaderBackend();
-  const u64 defaultForBackend = makeShaderSourceDebugEnvKey(
-      /*trimUnusedVaryings=*/true,
-      /*forceFullscreenVertex=*/false, /*flipTranslatedVertexY=*/false,
-      /*forceFragmentShaderColor=*/false, /*disableAlphaTest=*/false,
-      /*disableFog=*/false, /*forceTextureWhite=*/false,
+  // DXMT9_SHADER_AIR_BACKEND=1 must not poison archive persistence (F-BACK-4.2).
+  const std::string fragmentMode = util::getenvString("DXMT9_DEBUG_FRAGMENT_MODE");
+  return convert::generated::isProductionArchiveEligible(
+      /*trimUnusedVaryings=*/shaders::vsoutTrimEnabled(),
+      /*forceFullscreenVertex=*/util::getenvFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX"),
+      /*flipTranslatedVertexY=*/util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y"),
+      /*forceFragmentShaderColor=*/util::getenvFlag("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR"),
+      /*disableAlphaTest=*/util::getenvFlag("DXMT9_DISABLE_ALPHA_TEST"),
+      /*disableFog=*/util::getenvFlag("DXMT9_DISABLE_FOG"),
+      /*forceTextureWhite=*/util::getenvFlag("DXMT9_FORCE_TEXTURE_WHITE"),
       /*forceSampledDepthWhite=*/false,
-      /*fragmentMode=*/std::string_view{}, /*forcePixelVFlip=*/false,
-      /*debugFfpUv=*/false, /*debugFfpTexture=*/false,
-      /*debugFfpAlpha=*/false, /*airShaderBackend=*/airSelected);
-  return currentShaderSourceDebugEnvKey() == defaultForBackend;
+      /*hasFragmentMode=*/!fragmentMode.empty(),
+      /*forcePixelVFlip=*/util::getenvFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP"),
+      /*debugFfpUv=*/false,
+      /*debugFfpTexture=*/false,
+      /*debugFfpAlpha=*/false);
 }
 
 ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept {
