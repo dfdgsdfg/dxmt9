@@ -16,7 +16,7 @@ Formalizes and proves:
 4. Unused-sampler independence (`unused_sampler_bit_non_interference`).
 
 Proved finite masks and key-flag encoders are reflected into
-`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`.
+`src/dxmt9/shader/generated/dxmt9_shader_semantics_tables.generated.hpp`.
 -/
 
 namespace Dxmt9Semantics.AirCacheFp16

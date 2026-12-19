@@ -64,7 +64,7 @@ and the TLA+ Toolbox.
 
 ### Checking TLA+ specs
 
-The `.tla` files in `specs/verification/tla/` are checked with **TLC**,
+The `.tla` files in `formal/tla/` are checked with **TLC**,
 the model checker bundled with the TLA+ tools.
 
 **Install (macOS):**

@@ -2,10 +2,9 @@
 description: Bounded concurrency, temporal logic, and model-checking rules (TLA+ / TLC) for protocols, wakeups, liveness, and negative controls
 paths:
   - "formal/tla/**"
-  - "specs/verification/tla/**"
+  - "formal/generator/gen_pe_*.py"
   - "scripts/check/verify_tla.sh"
-  - "scripts/codegen/gen_pe_*.py"
-globs: "{formal/tla/**,specs/verification/tla/**,scripts/check/verify_tla.sh,scripts/codegen/gen_pe_*.py}"
+globs: "{formal/tla/**,formal/generator/gen_pe_*.py,scripts/check/verify_tla.sh}"
 alwaysApply: false
 ---
 
@@ -61,8 +60,8 @@ Author or update bounded TLA+ / TLC models when a change touches:
 ## Execution & Exclusions
 
 ```sh
-# Current staging command (requires TLA2TOOLS_JAR or installed tlc/Java):
-bash scripts/check/verify_tla.sh
+# Primary runner (requires TLA2TOOLS_JAR or installed tlc/Java):
+scripts/run_python.sh formal/prove.py --tla
 meson test -C build dxmt9-verify-tla
 ```
 

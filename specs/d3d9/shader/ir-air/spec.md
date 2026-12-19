@@ -228,8 +228,8 @@ or `makeTranslated*Source`).
   and `makePsoCacheKeyAxes`) so AIR and MSL artifacts never collide or alias in
   the shared `MTL4Archive`.
 - **Formal cache safety & property binding**:
-  `specs/verification/tla/ShaderDualBackendCache.tla` and
-  `specs/verification/tla/DirectAirDefaultPromotionAndTileInput.tla` model-check
+  `formal/tla/pipeline/ShaderDualBackendCache.tla` and
+  `formal/tla/pipeline/DirectAirDefaultPromotionAndTileInput.tla` model-check
   backend key isolation, Subpass Fusion `[[color(k)]]` logical-slot binding,
   fail-closed MSL fallback without caching failed AIR entries, and cross-backend
   archive separation (plus failing `.counterexample.cfg` mutations), bound to

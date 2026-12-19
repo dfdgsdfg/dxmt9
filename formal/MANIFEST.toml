@@ -309,7 +309,7 @@ key = "resource_copy"
 target = "src/d3d9/wire/generated/d3d9_resource_copy_tables.generated.hpp"
 domain = "resources"
 lean_module = "Dxmt9Semantics.ResourceCopySemantics"
-requirements = ["R-VERIF-25", "F-CORE-1.1", "F-CORE-1.4"]
+requirements = ["R-VERIF-25", "F-CORE-1.1", "F-CORE-1.2", "F-CORE-1.3", "F-CORE-1.4"]
 
 [[generated_header]]
 key = "stateblock_tables"
@@ -323,7 +323,7 @@ key = "fvf_topology"
 target = "src/d3d9/wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 domain = "direct_wire"
 lean_module = "Dxmt9Semantics.FvfTopologySemantics"
-requirements = ["R-VERIF-30", "F-BACK-2.1"]
+requirements = ["R-VERIF-30"]
 
 [[generated_header]]
 key = "format_layout"
@@ -344,7 +344,7 @@ key = "state_tables"
 target = "src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp"
 domain = "formats"
 lean_module = "Dxmt9Semantics.StateFormatSemantics"
-requirements = ["R-VERIF-18.3", "R-VERIF-20.1", "F-BACK-1.1"]
+requirements = ["R-VERIF-18.3", "R-VERIF-20.1", "F-BACK-1.1", "F-BACK-1.2", "F-BACK-1.3", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4"]
 
 [[generated_header]]
 key = "sm3_varying"
@@ -372,27 +372,42 @@ requirements = ["R-VERIF-28"]
 [[tla_generated_table]]
 generator = "formal/generator/gen_pe_transition_table.py"
 target = "formal/tla/generated/PeRecorderTransitionTable.tla"
+domain = "pe"
+sources = ["src/d3d9/pe/d3d9_pe_transition_table.inc"]
 
 [[tla_generated_table]]
 generator = "formal/generator/gen_pe_commit_transition_table.py"
 target = "formal/tla/generated/PeRecorderCommitTable.tla"
+domain = "pe"
+sources = ["src/d3d9/pe/d3d9_pe_commit_transition.hpp"]
 
 [[tla_generated_table]]
 generator = "formal/generator/gen_pe_stateblock_transition_table.py"
 target = "formal/tla/generated/PeStateBlockTransitionTable.tla"
+domain = "pe"
+sources = [
+  "src/d3d9/pe/d3d9_pe_stateblock_transaction.hpp",
+  "src/d3d9/pe/d3d9_pe_stateblock_transition_table.inc",
+]
 
 [[tla_generated_table]]
 generator = "formal/generator/gen_pe_semantic_producer_table.py"
 target = "formal/tla/generated/PeRecorderSemanticProjectionTable.tla"
+domain = "pe"
+sources = ["src/d3d9/pe/d3d9_pe_semantic_tokens.hpp"]
 
 [[tla_generated_table]]
 generator = "formal/generator/gen_pe_composed_tables.py"
 target = "formal/tla/generated/PeRecorderSettlementTable.tla"
+domain = "pe"
+sources = ["src/d3d9/pe/d3d9_pe_recorder_settlement_table.inc"]
 extra_checks = ["--verify-generation"]
 
 [[tla_generated_table]]
 generator = "formal/generator/gen_pe_composed_tables.py"
 target = "formal/tla/generated/PeStateBlockValueTable.tla"
+domain = "pe"
+sources = ["src/d3d9/pe/d3d9_pe_stateblock_value_table.inc"]
 
 # --- Domain traceability map ---
 
@@ -417,7 +432,7 @@ exclusions = ["ARM64/x86 weak hardware memory reordering", "OS thread scheduler 
 [[domain]]
 name = "direct_wire"
 spec = "specs/backend/direct-wire-encode/requirements.md"
-requirements = ["R-VERIF-4", "R-VERIF-7", "R-VERIF-11", "F-BACK-2.1"]
+requirements = ["R-VERIF-4", "R-VERIF-7", "R-VERIF-11", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4", "F-BACK-5.1", "F-BACK-5.2"]
 lean_modules = [
   "Dxmt9State.BindingShadow",
   "Dxmt9State.PsoMemo",
@@ -427,7 +442,10 @@ lean_modules = [
   "Dxmt9Semantics.DrawIndexedBoundsSemantics",
 ]
 tla_domain = "direct_wire"
-generated_headers = ["src/d3d9/wire/generated/d3d9_fvf_topology_tables.generated.hpp"]
+generated_headers = [
+  "src/d3d9/wire/generated/d3d9_fvf_topology_tables.generated.hpp",
+  "src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp",
+]
 bound_sources = [
   "src/dxmt9/metal/dxmt9_direct_encode_state.hpp",
   "src/dxmt9/metal/dxmt9_direct_pso_memo.hpp",
@@ -474,13 +492,13 @@ exclusions = ["hardware weak memory order", "allocator heap fragmentation"]
 [[domain]]
 name = "pipeline"
 spec = "specs/backend/requirements.md"
-requirements = ["R-VERIF-11", "R-BACK-3.26", "F-BACK-1.1"]
+requirements = ["R-VERIF-11", "F-BACK-1.1", "F-BACK-1.2", "F-BACK-1.3", "F-BACK-3.1", "F-BACK-3.2", "F-BACK-3.3", "F-BACK-3.4", "F-BACK-4.1", "F-BACK-4.2"]
 lean_modules = [
   "Dxmt9State.PsoMemo",
   "Dxmt9Semantics.BlendMrtPsoSemantics",
 ]
 tla_domain = "pipeline"
-generated_headers = []
+generated_headers = ["src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp"]
 bound_sources = ["src/dxmt9/pipeline/dxmt9_async_pso_prefetch.hpp"]
 verification_tests = ["dxmt9-state-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec"]

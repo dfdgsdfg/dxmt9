@@ -129,11 +129,14 @@ def cmd_matrix(args: argparse.Namespace) -> int:
 
 
 def cmd_gate(args: argparse.Namespace) -> int:
+    tla_args = ["--tla", *(["--strict"] if args.strict else [])]
+    if args.profile != "release" and not args.full_tla:
+        tla_args.append("--inventory-only")
     steps: list[tuple[str, callable]] = [
         ("audit-bindings", lambda: cmd_audit_bindings(args)),
         ("generate-check", lambda: _run_py("formal/generator/generate.py", ["--check", "--all", *(["--strict"] if args.strict else [])])),
         ("prove-lean", lambda: _run_py("formal/prove.py", ["--lean", "all", *(["--strict"] if args.strict else [])])),
-        ("prove-tla-inventory", lambda: _run_py("formal/prove.py", ["--tla", "--inventory-only"])),
+        ("prove-tla" if "--inventory-only" not in tla_args else "prove-tla-inventory", lambda: _run_py("formal/prove.py", tla_args)),
     ]
     if args.profile in {"merge", "release"}:
         steps.append(("bind", lambda: cmd_bind(args)))
@@ -225,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     p_gate.add_argument("--profile", choices=["pr", "merge", "release"], default="pr")
     p_gate.add_argument("--build-dir", default="build")
     p_gate.add_argument("--strict", action="store_true")
+    p_gate.add_argument("--full-tla", action="store_true", help="Run full TLC model checking instead of inventory-only on pr/merge")
     p_gate.add_argument("--receipt")
     p_gate.set_defaults(func=cmd_gate)
 

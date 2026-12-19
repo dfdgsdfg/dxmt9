@@ -163,9 +163,9 @@ IDs preserved unchanged).
 
 ### State, Format, Swizzle & `D3DLOCK_*` Semantics (`R-VERIF-20`, `StateFormatSemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/StateFormatSemantics.lean`,
-`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
-`src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp`,
+Traceability: `formal/lean/Dxmt9Semantics/StateFormatSemantics.lean`,
+`src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp`,
+`src/d3d9/wire/generated/d3d9_lock_flags_tables.generated.hpp`,
 `src/dxmt9/metal_base/dxmt9_format_convert.{hpp,cpp}`,
 `src/d3d9/wire/d3d9_lock_flags.hpp`.
 
@@ -189,8 +189,8 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/StateFormatSemantics.lean`
 
 ### Texture/Surface Byte Layout, Mip Halving & Sub-Rect Bounds (`R-VERIF-34`, `FormatLayoutSemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/FormatLayoutSemantics.lean`,
-`src/d3d9/wire/d3d9_format_layout_tables.generated.hpp`,
+Traceability: `formal/lean/Dxmt9Semantics/FormatLayoutSemantics.lean`,
+`src/d3d9/wire/generated/d3d9_format_layout_tables.generated.hpp`,
 `src/d3d9/pe/d3d9_pe_device_child_surface_internal.hpp`,
 `src/d3d9/provider/device_c_resources_texture.cpp`,
 `src/d3d9/core/core_{texture,surface}.cpp`.

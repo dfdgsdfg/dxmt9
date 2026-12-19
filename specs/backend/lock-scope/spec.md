@@ -38,7 +38,7 @@ continue to apply.
 
 ## Verification Mapping
 
-- **Formal model (`R-BACK-SYNC-4`):** `specs/verification/tla/LockScopeRefinement.tla`
+- **Formal model (`R-BACK-SYNC-4`):** `formal/tla/resources/LockScopeRefinement.tla`
   with negative configurations rejecting wrong backing collapse, missing flush,
   and stale destination effects.
 - **Native tests:** production predicate correspondence tables, batch mutation,

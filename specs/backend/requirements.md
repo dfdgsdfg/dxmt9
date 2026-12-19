@@ -945,8 +945,8 @@ obligations carry the independent `F-BACK-*` prefix.
 ### 15.1 MRT Blend, `SEPARATEALPHABLEND`, `COLORWRITEENABLE`, `MULTISAMPLEMASK` & PSO Key Canonicalization (`F-BACK-1`, `BlendMrtPsoSemantics`)
 
 Traceability: `R-BACK-3.*`,
-`specs/verification/lean/Dxmt9Semantics/BlendMrtPsoSemantics.lean`,
-`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`formal/lean/Dxmt9Semantics/BlendMrtPsoSemantics.lean`,
+`src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp`,
 `src/dxmt9/pipeline/dxmt9_pipeline_key.cpp`,
 `include/dxmt9/core_constants.hpp`.
 

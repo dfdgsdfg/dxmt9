@@ -3,11 +3,9 @@ description: Unbounded theorem proving (Lean 4) hygiene, independent semantic mo
 paths:
   - "formal/lean/**"
   - "formal/generator/**"
-  - "specs/verification/lean/**"
   - "src/**/generated/**"
   - "scripts/check/verify_lean_*.sh"
-  - "scripts/codegen/gen_lean_*.sh"
-globs: "{formal/lean/**,formal/generator/**,specs/verification/lean/**,src/**/generated/**,scripts/check/verify_lean_*.sh,scripts/codegen/gen_lean_*.sh}"
+globs: "{formal/lean/**,formal/generator/**,src/**/generated/**,scripts/check/verify_lean_*.sh}"
 alwaysApply: false
 ---
 
@@ -73,11 +71,9 @@ and all domain-owned formal obligations using the `F-<DOMAIN>-<N>.<M>` prefix
 `F-WSI-*`, `F-CFG-*`, `F-TRACE-*`; `R-VERIF-41.1`).
 
 ```sh
-# Current staging commands (until formal/ migration completes):
-bash scripts/check/verify_lean_rings.sh
-bash scripts/check/verify_lean_formal.sh
-bash scripts/check/verify_lean_semantics.sh
-bash scripts/codegen/gen_lean_semantics_tables.sh --check
+# Primary runner & drift-check commands:
+scripts/run_python.sh formal/prove.py --lean all
+scripts/run_python.sh formal/generator/generate.py --check --lean
 # Meson equivalents (exit 77 locally when lake is absent; CI --strict fails):
 meson test -C build dxmt9-verify-lean-rings dxmt9-verify-lean-formal dxmt9-verify-lean-semantics
 ```

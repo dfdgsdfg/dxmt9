@@ -206,14 +206,14 @@ Traceability: `src/dxmt9/metal/dxmt9_pass_store_elision.hpp`,
 `src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp`,
 `src/dxmt9/metal/dxmt9_tbdr_barrier_tracker.hpp`,
 `src/dxmt9/metal/dxmt9_cross_frame_elision.hpp`,
-`specs/verification/lean/Dxmt9Pass/`,
-`specs/verification/tla/PassStoreElisionRefinement.tla`,
-`specs/verification/tla/PassElisionRulesRefinement.tla`,
-`specs/verification/tla/ChunkPassDagRefinement.tla`,
-`specs/verification/tla/CrossChunkRenderGraph.tla`,
-`specs/verification/tla/TbdrBarrierLiveness.tla`,
-`specs/verification/tla/TbdrPassReorderAndSubpassFusion.tla`,
-`specs/verification/tla/MultiSubpassTbdrFusion.tla`.
+`formal/lean/Dxmt9Pass/`,
+`formal/tla/direct_wire/PassStoreElisionRefinement.tla`,
+`formal/tla/direct_wire/PassElisionRulesRefinement.tla`,
+`formal/tla/direct_wire/ChunkPassDagRefinement.tla`,
+`formal/tla/direct_wire/CrossChunkRenderGraph.tla`,
+`formal/tla/direct_wire/TbdrBarrierLiveness.tla`,
+`formal/tla/direct_wire/TbdrPassReorderAndSubpassFusion.tla`,
+`formal/tla/direct_wire/MultiSubpassTbdrFusion.tla`.
 
 - **R-VERIF-12.1 (Pass load/store and clear elision soundness)**:
   `DontCare` store action is permitted ONLY when the attachment aspect is dead;

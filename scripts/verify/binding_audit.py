@@ -49,20 +49,45 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
     lean_dir = manifest["meta"]["lean_dir"]
     tla_dir = repo_root / manifest["meta"]["tla_dir"]
 
-    # 1. Generated headers & TLA generator entries exist
+    # 1. Generated headers & TLA generator entries exist (+ orphan checks per R-VERIF-41.5)
+    registered_gen_headers: set[str] = set()
     for entry in manifest.get("generated_header", []):
         target = repo_root / entry["target"]
+        registered_gen_headers.add(entry["target"])
         if not target.is_file():
             errors.append(f"missing generated header: {entry['target']}")
         mod_path = lean_module_to_path(repo_root, lean_dir, entry["lean_module"])
         if not mod_path.is_file():
             errors.append(f"generated header {entry['key']} references missing Lean module: {entry['lean_module']}")
 
+    src_root = repo_root / "src"
+    if src_root.is_dir():
+        for gen_path in sorted(src_root.rglob("*.generated.hpp")):
+            rel = gen_path.relative_to(repo_root).as_posix()
+            if rel not in registered_gen_headers:
+                errors.append(f"unregistered generated header on disk: {rel}")
+
+    registered_lean_files: set[str] = set()
+    for suite in manifest.get("lean_suite", []):
+        for rel in suite.get("required_files", []):
+            registered_lean_files.add(rel)
+    lean_root = repo_root / lean_dir
+    if lean_root.is_dir():
+        for lean_path in sorted(lean_root.rglob("*.lean")):
+            if ".lake" in lean_path.parts:
+                continue
+            rel = lean_path.relative_to(lean_root).as_posix()
+            if rel not in registered_lean_files:
+                errors.append(f"unregistered Lean file on disk: {lean_dir}/{rel}")
+
     for entry in manifest.get("tla_generated_table", []):
         if not (repo_root / entry["generator"]).is_file():
             errors.append(f"missing TLA generator script: {entry['generator']}")
         if not (repo_root / entry["target"]).is_file():
             errors.append(f"missing generated TLA table: {entry['target']}")
+        for src_rel in entry.get("sources", []):
+            if not (repo_root / src_rel).is_file():
+                errors.append(f"TLA table {entry['target']} references missing source: {src_rel}")
 
     # 2. TLA domains & models exist
     tla_domains = {m["domain"] for m in tla_manifest.get("model", [])}

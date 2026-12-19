@@ -38,7 +38,7 @@ Owned by [external probe spec](external-probes/spec.md):
 
 ## Requirement Evidence Matrix
 
-Maps active `R-HARN-TRACE-*` groups (retired `7.1`/`7.2` reserved) to code, tests/models, and remaining limits. Test basenames live under `tests/scripts/` or `tests/native/{backend,bridge}/`; formal models under `specs/verification/tla/`.
+Maps active `R-HARN-TRACE-*` groups (retired `7.1`/`7.2` reserved) to code, tests/models, and remaining limits. Test basenames live under `tests/scripts/` or `tests/native/{backend,bridge}/`; formal models under `formal/tla/`.
 
 | Requirements | Contract scope | Primary code & tests/models | Evidence status & remaining limits |
 |---|---|---|---|

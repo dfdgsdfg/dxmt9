@@ -7,7 +7,7 @@ Formalizes and proves the Microsoft Direct3D 9 StateBlock membership partitions
 `Capture` / `Apply` algebraic restoration laws.
 
 Proved finite tables are reflected directly into
-`src/d3d9/wire/d3d9_stateblock_tables.generated.hpp` via `CodegenMain.lean`
+`src/d3d9/wire/generated/d3d9_stateblock_tables.generated.hpp` via `CodegenMain.lean`
 and consumed by `src/d3d9/pe/d3d9_pe_state_views.hpp` and
 `src/d3d9/pe/d3d9_pe_default_state.hpp`.
 -/

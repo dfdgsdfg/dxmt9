@@ -317,8 +317,8 @@ obligations carry the independent `F-BACK-*` prefix).
 ### Indexed Draw Bounds, `BaseVertexIndex`, `StageIn` vs `RawBufferPull` & Stream Frequency (`F-BACK-2`, `DrawIndexedBoundsSemantics`)
 
 Traceability: `R-BACK-45.19`–`45.20`,
-`specs/verification/lean/Dxmt9Semantics/DrawIndexedBoundsSemantics.lean`,
-`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`formal/lean/Dxmt9Semantics/DrawIndexedBoundsSemantics.lean`,
+`src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp`,
 `src/dxmt9/metal/dxmt9_direct_wire_predicates.hpp`,
 `src/dxmt9/metal/dxmt9_direct_metal_draw.mm`.
 

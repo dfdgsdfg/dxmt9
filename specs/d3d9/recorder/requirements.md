@@ -1344,16 +1344,16 @@ IDs preserved unchanged).
 
 Traceability: `src/d3d9/provider/device_c_chunk_validate.hpp`,
 `src/d3d9/wire/device_c_chunk_schema.hpp`,
-`specs/verification/lean/Dxmt9Wire/`,
-`specs/verification/tla/PeRecorderCommit.tla`,
-`specs/verification/tla/PeRecorderSettlement.tla`,
-`specs/verification/tla/PeRecorderTransition.tla`,
-`specs/verification/tla/PeDeferredUnixRelease.tla`,
-`specs/verification/tla/PeConstCutAndEventStallKick.tla`,
-`specs/verification/tla/IndexedConstTransport.tla`,
-`specs/verification/tla/PeHotPathDietAndInlineBind.tla`,
-`specs/verification/tla/PeStateBlockTransaction.tla`,
-`specs/verification/tla/PeStateBlockValues.tla`.
+`formal/lean/Dxmt9Wire/`,
+`formal/tla/pe/PeRecorderCommit.tla`,
+`formal/tla/pe/PeRecorderSettlement.tla`,
+`formal/tla/pe/PeRecorderTransition.tla`,
+`formal/tla/pe/PeDeferredUnixRelease.tla`,
+`formal/tla/pe/PeConstCutAndEventStallKick.tla`,
+`formal/tla/pe/IndexedConstTransport.tla`,
+`formal/tla/pe/PeHotPathDietAndInlineBind.tla`,
+`formal/tla/pe/PeStateBlockTransaction.tla`,
+`formal/tla/pe/PeStateBlockValues.tla`.
 
 - **R-VERIF-15.1 (Wire V2 parser bounds and alignment soundness)**:
   For arbitrary byte buffers, record counts, section counts, and handle tables:

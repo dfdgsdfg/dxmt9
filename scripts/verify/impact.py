@@ -41,9 +41,19 @@ def compute_impact(changed_files: list[str], repo_root: Path = DEFAULT_REPO_ROOT
     need_generate_tla = False
 
     gen_hdr_domain = {h["target"]: h["domain"] for h in manifest.get("generated_header", [])}
-    tla_gen_targets = {t["target"] for t in manifest.get("tla_generated_table", [])} | {
-        t["generator"] for t in manifest.get("tla_generated_table", [])
-    }
+    tla_gen_targets: set[str] = set()
+    tla_source_domains: dict[str, set[str]] = {}
+    for entry in manifest.get("tla_generated_table", []):
+        tla_gen_targets.add(entry["target"])
+        tla_gen_targets.add(entry["generator"])
+        dom = entry.get("domain", "")
+        for src_path in entry.get("sources", []):
+            tla_gen_targets.add(src_path)
+            if dom:
+                tla_source_domains.setdefault(src_path, set()).add(dom)
+        if dom:
+            tla_source_domains.setdefault(entry["target"], set()).add(dom)
+            tla_source_domains.setdefault(entry["generator"], set()).add(dom)
 
     for path in changed_files:
         if path in anchor_domains:
@@ -53,6 +63,8 @@ def compute_impact(changed_files: list[str], repo_root: Path = DEFAULT_REPO_ROOT
             need_generate_lean = True
         if path in tla_gen_targets or path.endswith(".inc"):
             need_generate_tla = True
+            if path in tla_source_domains:
+                impacted_domains.update(tla_source_domains[path])
         if path.startswith("formal/lean/"):
             need_generate_lean = True
             if "Dxmt9Rings" in path:

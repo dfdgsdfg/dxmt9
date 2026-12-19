@@ -329,12 +329,12 @@ unchanged).
 Traceability: `src/dxmt9/metal/dxmt9_query_policy.hpp`,
 `src/dxmt9/metal/dxmt9_query_replay_receipt.hpp`,
 `src/d3d9/pe/d3d9_pe_query_stall.hpp`,
-`specs/verification/lean/Dxmt9Query/`,
-`specs/verification/tla/Query*.tla`,
-`specs/verification/tla/PeQuerySubmissionHints.tla`,
-`specs/verification/tla/PeOcclusionHistory.tla`,
-`specs/verification/tla/Metal4VisibilityAccumulation.tla`,
-`specs/verification/tla/SharedQueryTable.tla`.
+`formal/lean/Dxmt9Query/`,
+`formal/tla/Query*.tla`,
+`formal/tla/queries/PeQuerySubmissionHints.tla`,
+`formal/tla/queries/PeOcclusionHistory.tla`,
+`formal/tla/queries/Metal4VisibilityAccumulation.tla`,
+`formal/tla/queries/SharedQueryTable.tla`.
 
 - **R-VERIF-5.1**: The formal spec MUST prove that a query is never transitioned
   to the Resolved state before `completedSeqId >= issuedSeqId` (premature

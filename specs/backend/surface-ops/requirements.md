@@ -181,8 +181,8 @@ Surface operations must not introduce a per-operation Wine bridge path:
 Relocated from `specs/verification/semantic-proofs/` per `R-VERIF-41.1` (legacy
 IDs preserved unchanged).
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/RectBlitClearSemantics.lean`,
-`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+Traceability: `formal/lean/Dxmt9Semantics/RectBlitClearSemantics.lean`,
+`src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp`,
 `src/dxmt9/metal/dxmt9_direct_metal_{draw,pass,ops}.mm`.
 
 - **R-VERIF-38.1 (Metal scissor bounds & D3D9 `Clear` viewport/rect clipping)**:

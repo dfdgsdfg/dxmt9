@@ -224,4 +224,4 @@ commands.
 
 | Contract | Lean 4 Model | Reflected Header & Production Owners | Evidence & Exclusions |
 |---|---|---|---|
-| `R-VERIF-38` | `Dxmt9Semantics/RectBlitClearSemantics.lean` (8 theorems) | `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp` → `dxmt9_direct_metal_{draw,pass,ops}.mm` | `SCISSOR_CLAMP`/`CLEAR_CLIP`/`STRETCH_PATH` differential oracle, `dxmt9-partial-clear-spec`; bilinear texture filtering and Metal blit pixel output remain covered by GPU oracle tests. |
+| `R-VERIF-38` | `Dxmt9Semantics/RectBlitClearSemantics.lean` (8 theorems) | `src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp` → `dxmt9_direct_metal_{draw,pass,ops}.mm` | `SCISSOR_CLAMP`/`CLEAR_CLIP`/`STRETCH_PATH` differential oracle, `dxmt9-partial-clear-spec`; bilinear texture filtering and Metal blit pixel output remain covered by GPU oracle tests. |

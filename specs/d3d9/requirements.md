@@ -847,8 +847,8 @@ IDs are preserved unchanged; all new formal obligations carry the independent
 ### 12.1 Resource Creation Pool, Usage, Mip-Levels & Shared Handles (`F-CORE-1`, `ResourceCreateSemantics`)
 
 Traceability: `R-CORE-4.1`–`4.7`, `R-CORE-10.*`,
-`specs/verification/lean/Dxmt9Semantics/ResourceCreateSemantics.lean`,
-`src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`,
+`formal/lean/Dxmt9Semantics/ResourceCreateSemantics.lean`,
+`src/d3d9/wire/generated/d3d9_resource_copy_tables.generated.hpp`,
 `src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`,
 `src/d3d9/pe/d3d9_pe_device_com_resources.cpp`.
 
@@ -878,8 +878,8 @@ Traceability: `R-CORE-4.1`–`4.7`, `R-CORE-10.*`,
 
 ### 12.2 Resource Pool & Copy Contracts (`R-VERIF-25`, `ResourceCopySemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/ResourceCopySemantics.lean`,
-`src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`,
+Traceability: `formal/lean/Dxmt9Semantics/ResourceCopySemantics.lean`,
+`src/d3d9/wire/generated/d3d9_resource_copy_tables.generated.hpp`,
 `src/d3d9/pe/d3d9_pe_device_com_resources.cpp`.
 
 - **R-VERIF-25.1 (Resource pool copy validity)**:
@@ -897,8 +897,8 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/ResourceCopySemantics.lean
 
 ### 12.3 StateBlock Capture/Apply Algebra & Default State (`R-VERIF-29`, `StateBlockSemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/StateBlockSemantics.lean`,
-`src/d3d9/wire/d3d9_stateblock_tables.generated.hpp`,
+Traceability: `formal/lean/Dxmt9Semantics/StateBlockSemantics.lean`,
+`src/d3d9/wire/generated/d3d9_stateblock_tables.generated.hpp`,
 `src/d3d9/pe/d3d9_pe_state_views.hpp`,
 `src/d3d9/pe/d3d9_pe_default_state.hpp`.
 
@@ -922,8 +922,8 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/StateBlockSemantics.lean`,
 
 ### 12.4 FVF-to-VertexDeclaration Synthesis & Primitive Topology Algebra (`R-VERIF-30`, `FvfTopologySemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/FvfTopologySemantics.lean`,
-`src/d3d9/wire/d3d9_fvf_topology_tables.generated.hpp`,
+Traceability: `formal/lean/Dxmt9Semantics/FvfTopologySemantics.lean`,
+`src/d3d9/wire/generated/d3d9_fvf_topology_tables.generated.hpp`,
 `src/d3d9/pe/d3d9_pe_device_impl.hpp`,
 `src/d3d9/pe/d3d9_pe_process_vertices.cpp`,
 `src/d3d9/pe/d3d9_pe_device.cpp`,
@@ -946,8 +946,8 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/FvfTopologySemantics.lean`
 
 ### 12.5 Transform Matrix Stack, `MultiplyTransform` & Normal Matrix Algebra (`R-VERIF-40`, `TransformMatrixSemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/TransformMatrixSemantics.lean`,
-`src/d3d9/wire/d3d9_present_params_tables.generated.hpp`,
+Traceability: `formal/lean/Dxmt9Semantics/TransformMatrixSemantics.lean`,
+`src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp`,
 `src/d3d9/pe/d3d9_pe_device.cpp`.
 
 - **R-VERIF-40.1 (Row-vector 4×4 matrix algebra & D3D9 `MultiplyTransform` left-multiply)**:

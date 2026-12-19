@@ -157,7 +157,7 @@ ABI constraints of each layer:
 |---|---|---|
 | **Tier 1 — ABI / Wire / Hot DOD** | `include/dxmt9/*.h`, `src/d3d9/pe/d3d9_pe_device*`, `src/dxmt9/metal/dxmt9_direct_metal_draw.mm`, queues/rings | POD / flat arrays, `std::array`, `std::span`, explicit tag enums, no exceptions, no per-draw heap allocation, simple indexed/span loops (avoid `std::ranges` view pipelines and wide `std::variant` dispatch in hot draw/encode loops). |
 | **Tier 2 — Domain / Shader IR / Core / Validation** | `src/dxmt9/shader/dxmt9_shader_*`, `src/d3d9/core/core_*`, validators, state transitions, diagnostics | Rust-inspired zero-cost Safe C++23: `const` by default, non-owning `std::span` / `std::string_view`, owned `std::unique_ptr` + `std::move`, `std::optional`, `std::expected<T, E>` (preferred over exceptions once `cpp_std=c++23` is enabled), `std::variant` + `std::visit` (`Overloaded`) for closed sum types outside wire/hot loops, `concept` / `requires` for template contracts, and shallow `std::ranges` / `std::views` pipelines in cold/IR/test paths. |
-| **Tier 3 — Concurrency & TLA+-Verified Pipelines** | `specs/verification/tla/` models and their bound rings, queues, waterlines, and presenter | Preserve direct 1:1 correspondence between TLA+ models and lock-free rings, sequence-ID waterlines, and presenter boundaries; do not replace them with generic async frameworks or `std::execution`. |
+| **Tier 3 — Concurrency & TLA+-Verified Pipelines** | `formal/tla/` models and their bound rings, queues, waterlines, and presenter | Preserve direct 1:1 correspondence between TLA+ models and lock-free rings, sequence-ID waterlines, and presenter boundaries; do not replace them with generic async frameworks or `std::execution`. |
 
 ### Algebraic Data Types (ADTs)
 

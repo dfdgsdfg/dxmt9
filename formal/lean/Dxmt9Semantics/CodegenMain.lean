@@ -5,8 +5,8 @@ import Dxmt9Semantics
 
 Evaluates the proved finite total functions from `Dxmt9Semantics` directly and
 emits deterministic, header-only, zero-dependency C++23 `constexpr` tables into:
-  - `src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp` (`lock_flags`)
-  - `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp` (`state_tables`)
+  - `src/d3d9/wire/generated/d3d9_lock_flags_tables.generated.hpp` (`lock_flags`)
+  - `src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp` (`state_tables`)
   - `src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp` (`sm3_varying`)
 
 The emitted C++ headers obey every repository code-style and boundary rule
@@ -57,7 +57,7 @@ private def banner (leanSource : String) : List String :=
   ]
 
 -- ============================================================================
--- Target 1: `src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp`
+-- Target 1: `src/d3d9/wire/generated/d3d9_lock_flags_tables.generated.hpp`
 -- ============================================================================
 
 private def lockIntentCpp : BufferLockIntent → String
@@ -121,7 +121,7 @@ private def emitLockFlagsHeader : String :=
     ]
 
 -- ============================================================================
--- Target 2: `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`
+-- Target 2: `src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp`
 -- ============================================================================
 
 private def cppCompare : MetalCompare → String
@@ -1010,7 +1010,7 @@ private def emitSm3VaryingHeader : String :=
     ]
 
 -- ============================================================================
--- Target 4: `src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`
+-- Target 4: `src/d3d9/wire/generated/d3d9_resource_copy_tables.generated.hpp`
 -- ============================================================================
 
 private def emitResourceCopyHeader : String :=
@@ -1223,7 +1223,7 @@ private def emitResourceCopyHeader : String :=
     ]
 
 -- ============================================================================
--- Target 5: `src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`
+-- Target 5: `src/dxmt9/shader/generated/dxmt9_shader_semantics_tables.generated.hpp`
 -- ============================================================================
 
 private def metalVtxFmtId : MetalVertexFormat → Nat
@@ -1916,7 +1916,7 @@ private def emitFvfTopologyTablesHeader : String :=
     ]
 
 -- ============================================================================
--- Target 9: `src/d3d9/wire/d3d9_format_layout_tables.generated.hpp`
+-- Target 9: `src/d3d9/wire/generated/d3d9_format_layout_tables.generated.hpp`
 -- ============================================================================
 
 private def emitFormatLayoutTablesHeader : String :=
@@ -2039,7 +2039,7 @@ private def emitFormatLayoutTablesHeader : String :=
     ]
 
 -- ============================================================================
--- Target 10: `src/d3d9/wire/d3d9_present_params_tables.generated.hpp`
+-- Target 10: `src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp`
 -- ============================================================================
 
 private def emitPresentParamsTablesHeader : String :=

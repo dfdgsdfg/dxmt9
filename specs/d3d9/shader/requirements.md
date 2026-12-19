@@ -885,8 +885,8 @@ the independent `F-SHADER-*` prefix.
 ### 14.1 Shader ALU & Address-Rounding Dual-Backend Parity (`F-SHADER-1`, `ShaderAluParitySemantics`)
 
 Traceability: `R-CORE-SHADER-9.*`, `R-CORE-SHADER-10.*`,
-`specs/verification/lean/Dxmt9Semantics/ShaderAluParitySemantics.lean`,
-`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`formal/lean/Dxmt9Semantics/ShaderAluParitySemantics.lean`,
+`src/dxmt9/shader/generated/dxmt9_shader_semantics_tables.generated.hpp`,
 `src/dxmt9/shader/dxmt9_shader_{ssa_lower,ssa_msl,runtime_msl,air_ops}.cpp`.
 
 - **F-SHADER-1.1 (`RCP` zero/overflow clamping parity)**:

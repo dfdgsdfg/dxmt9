@@ -12,8 +12,8 @@ Formalizes and proves:
    expansion bounds & distinctness (`R-VERIF-30.2`).
 
 Proved finite tables and ADT decoders are reflected into
-`src/d3d9/wire/d3d9_fvf_topology_tables.generated.hpp` (PE) and
-`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp` (Unix/Metal).
+`src/d3d9/wire/generated/d3d9_fvf_topology_tables.generated.hpp` (PE) and
+`src/dxmt9/shader/generated/dxmt9_shader_semantics_tables.generated.hpp` (Unix/Metal).
 -/
 
 namespace Dxmt9Semantics.FvfTopology

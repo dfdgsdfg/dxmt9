@@ -38,7 +38,7 @@ path under `traces/`, since that tree is gitignored.
 | `check_d3d9_conformance_status.py` | 315 | Reads the same manifest and renders a text/Markdown/Mermaid status report (counts by status, next actions, per-status buckets); optionally exits non-zero via `--fail-if-full-support-missing`. |
 | `check_drift.sh` | 6 | Thin forwarder: `scripts/run_python.sh scripts/tools/shader_corpus_tool.py drift "$@"`. |
 | `check_manifest.sh` | 138 | Validates the shader corpus `MANIFEST.toml`: the referent-existence case cited in requirements.md R-HARN-AUDIT-4.4 is its `comm -3` diff between the actual `*.shader_test` files under `tests/shader_runner/corpus/` and the `file = "..."` entries the manifest declares (lines 14-29), plus a TOML-level field/enum check and a per-file provenance-comment check. |
-| `verify_tla.sh` | 40 | Runs the TLA+ model checker (`tlc`, or a downloaded `tla2tools.jar`) over every `.tla`/`.cfg` pair under `specs/verification/tla/`. |
+| `verify_tla.sh` | 40 | Runs the TLA+ model checker (`tlc`, or a downloaded `tla2tools.jar`) over every `.tla`/`.cfg` pair under `formal/tla/`. |
 
 `417 + 158 + 98 + 107 + 123 + 203 + 315 + 6 + 138 + 40 = 1,605` total
 lines, matching the sum `wc -l` itself reports for the ten paths in

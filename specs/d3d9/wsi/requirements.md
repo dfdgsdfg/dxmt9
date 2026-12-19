@@ -238,16 +238,16 @@ compositor path, not about the dxmt9 backbuffer `MTLTexture` read path.
 Relocated from `specs/verification/semantic-proofs/` per `R-VERIF-41.1` (legacy
 IDs preserved unchanged).
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/PresentParamsSemantics.lean`,
-`src/d3d9/wire/d3d9_present_params_tables.generated.hpp`,
+Traceability: `formal/lean/Dxmt9Semantics/PresentParamsSemantics.lean`,
+`src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp`,
 `src/d3d9/core/core_present.cpp`,
 `src/d3d9/pe/d3d9_pe_factory.cpp`,
 `src/d3d9/pe/d3d9_pe_device_impl.hpp`,
 `src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`,
-`specs/verification/tla/PresentFrameLatency.tla`,
-`specs/verification/tla/PresentIdAba.tla`,
-`specs/verification/tla/PresentCbSplit.tla`,
-`specs/verification/tla/WsiPresenterReplacement.tla`.
+`formal/tla/present/PresentFrameLatency.tla`,
+`formal/tla/present/PresentIdAba.tla`,
+`formal/tla/present/PresentCbSplit.tla`,
+`formal/tla/present/WsiPresenterReplacement.tla`.
 
 - **R-VERIF-39.1 (Unified PE/Core `PresentParameters` validation)**:
   PE `CreateDevice`/`CreateDeviceEx`, PE `Reset`/`ResetEx`, and Unix

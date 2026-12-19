@@ -62,7 +62,7 @@ ShaderRef makeShaderRef(u64 hash, const std::vector<u32>& words) {
   return ShaderRef::makeBytecode(hash, std::move(code));
 }
 
-// Model-code binding test mirroring specs/verification/tla/ShaderDualBackendCache.tla
+// Model-code binding test mirroring formal/tla/pipeline/ShaderDualBackendCache.tla
 void testDualBackendCacheKeyModelBinding() {
   struct ModelCache {
     std::map<std::pair<u64, bool>, bool> psoEntries;

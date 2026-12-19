@@ -73,8 +73,8 @@ to `2_0`, `3` preserves `3_0`) while keeping `R-CAPS-1` consistency intact.
 Relocated from `specs/verification/semantic-proofs/` per `R-VERIF-41.1` (legacy
 IDs preserved unchanged).
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/FormatCapsSemantics.lean`,
-`src/d3d9/wire/d3d9_format_layout_tables.generated.hpp`,
+Traceability: `formal/lean/Dxmt9Semantics/FormatCapsSemantics.lean`,
+`src/d3d9/wire/generated/d3d9_format_layout_tables.generated.hpp`,
 `src/d3d9/core/core_format.cpp`,
 `src/d3d9/pe/d3d9_pe_factory.cpp`.
 
