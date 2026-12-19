@@ -704,14 +704,20 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginScene() noexcept {
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const auto* const sp =
       semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
-  if (deviceNotReset_ || (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u)) {
+  const bool queueLost = sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u;
+  const auto phase = queueLost ? dxmt9::d3d9::generated::DevicePhase::Lost
+                               : (deviceNotReset_ ? dxmt9::d3d9::generated::DevicePhase::NotReset
+                                                  : dxmt9::d3d9::generated::DevicePhase::Active);
+  // F-CORE-2.2: closed BeginScene/EndScene toggle gated by device health.
+  const auto step = dxmt9::d3d9::generated::stepSceneToggle(extended_, phase, inScene_, true);
+  inScene_ = step.inScene;
+  if (step.outcome == dxmt9::d3d9::generated::LifecycleOutcome::DeviceLost) {
     return D3DERR_DEVICELOST;
   }
-  if (inScene_) {
+  if (step.outcome == dxmt9::d3d9::generated::LifecycleOutcome::InvalidCall) {
     dxmt9DeviceDebugLog("device_begin_scene pe_local invalidcall device=%p", this);
     return D3DERR_INVALIDCALL;
   }
-  inScene_ = true;
   dxmt9DeviceDebugLog("device_begin_scene pe_local device=%p -> S_OK", this);
   return S_OK;
 }
@@ -721,14 +727,20 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndScene() noexcept {
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const auto* const sp =
       semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
-  if (deviceNotReset_ || (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u)) {
+  const bool queueLost = sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u;
+  const auto phase = queueLost ? dxmt9::d3d9::generated::DevicePhase::Lost
+                               : (deviceNotReset_ ? dxmt9::d3d9::generated::DevicePhase::NotReset
+                                                  : dxmt9::d3d9::generated::DevicePhase::Active);
+  // F-CORE-2.2: closed BeginScene/EndScene toggle gated by device health.
+  const auto step = dxmt9::d3d9::generated::stepSceneToggle(extended_, phase, inScene_, false);
+  inScene_ = step.inScene;
+  if (step.outcome == dxmt9::d3d9::generated::LifecycleOutcome::DeviceLost) {
     return D3DERR_DEVICELOST;
   }
-  if (!inScene_) {
+  if (step.outcome == dxmt9::d3d9::generated::LifecycleOutcome::InvalidCall) {
     dxmt9DeviceDebugLog("device_end_scene pe_local invalidcall device=%p", this);
     return D3DERR_INVALIDCALL;
   }
-  inScene_ = false;
   dxmt9DeviceDebugLog("device_end_scene pe_local device=%p -> S_OK", this);
   return S_OK;
 }

@@ -341,7 +341,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
     return vhr;
   }
   if (!dxmt9PeSupportsFullscreen(factory_, adapter_, *pPP, nullptr)) {
-    if (!extended_) deviceNotReset_ = true;
+    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
     return D3DERR_INVALIDCALL;
   }
   // Reset is the recovery edge for effect-unknown recorder failures. Keep
@@ -372,14 +372,17 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
       peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned()));
   if (FAILED(flushHr)) return flushHr;
   releaseAllBound();
-  if (defaultPoolResourceRefs_ != 0) {
+  // F-CORE-2.2: base D3D9 rejects Reset() with live user POOL_DEFAULT refs and
+  // enters DEVICENOTRESET; D3D9Ex permits POOL_DEFAULT survival and never enters
+  // DEVICENOTRESET.
+  if (dxmt9::d3d9::generated::resetPoolDefaultBlocked(extended_, defaultPoolResourceRefs_)) {
     if (!clearPeStateTracking()) {
-      deviceNotReset_ = true;
+      if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
       return D3DERR_DEVICELOST;
     }
     releaseRecordedStateBlockRefs();
     recorderState_.stateBlockTransaction.resetFailed();
-    deviceNotReset_ = true;
+    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
     return D3DERR_INVALIDCALL;
   }
   D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
@@ -387,12 +390,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
       FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {
     dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
     recorderState_.stateBlockTransaction.resetFailed();
-    deviceNotReset_ = true;
+    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
     return D3DERR_NOTAVAILABLE;
   }
   D3D9PeWsiBinding oldBinding = std::move(implicitWsiBinding_);
   if (!clearPeStateTracking()) {
-    deviceNotReset_ = true;
+    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
     return D3DERR_DEVICELOST;
   }
   releaseRecordedStateBlockRefs();
@@ -435,6 +438,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
       implicitWsiBinding_ = {};
     }
     recorderState_.stateBlockTransaction.resetFailed();
+    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
   }
 
   return hr;

@@ -4,6 +4,7 @@
 #include "metal/dxmt9_device.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -169,17 +170,33 @@ Device::~Device() {
 }
 
 HResult Device::testCooperativeLevel() const {
-  return deviceLost_ ? D3DERR_DEVICELOST : D3D_OK;
+  const auto phase = deviceLost_ ? dxmt9::d3d9::generated::DevicePhase::Lost
+                                 : dxmt9::d3d9::generated::DevicePhase::Active;
+  const auto outcome = dxmt9::d3d9::generated::queryCooperativeLevel(extendedDevice_, phase);
+  switch (outcome) {
+    case dxmt9::d3d9::generated::LifecycleOutcome::Ok:
+      return D3D_OK;
+    case dxmt9::d3d9::generated::LifecycleOutcome::DeviceNotReset:
+      return D3DERR_DEVICENOTRESET;
+    default:
+      return D3DERR_DEVICELOST;
+  }
 }
 
 HResult Device::checkDeviceState() const {
-  if (deviceLost_) {
-    return D3DERR_DEVICELOST;
+  const auto phase = deviceLost_ ? dxmt9::d3d9::generated::DevicePhase::Lost
+                                 : dxmt9::d3d9::generated::DevicePhase::Active;
+  const auto outcome = dxmt9::d3d9::generated::queryCheckDeviceState(phase, presentOccluded_);
+  switch (outcome) {
+    case dxmt9::d3d9::generated::LifecycleOutcome::Ok:
+      return D3D_OK;
+    case dxmt9::d3d9::generated::LifecycleOutcome::PresentOccluded:
+      return S_PRESENT_OCCLUDED;
+    case dxmt9::d3d9::generated::LifecycleOutcome::DeviceNotReset:
+      return D3DERR_DEVICENOTRESET;
+    default:
+      return D3DERR_DEVICELOST;
   }
-  if (presentOccluded_) {
-    return S_PRESENT_OCCLUDED;
-  }
-  return D3D_OK;
 }
 
 SwapDesc Device::snapshotSwapDesc() const {
@@ -229,7 +246,7 @@ HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect,
 }
 
 HResult Device::reset(const PresentParameters& params) {
-  if (const auto hr = validatePresentParameters(params, false); hr != D3D_OK) {
+  if (const auto hr = validatePresentParameters(params, extendedDevice_); hr != D3D_OK) {
     return hr;
   }
   return resetValidated(params);
@@ -270,8 +287,8 @@ HResult Device::resetValidated(const PresentParameters& params) {
   activeOcclusionQuery_.reset();
   activeOcclusionCount_ = 0;
   completeUpTo(submittedSequenceId_);
-  // Drain-before-teardown: Reset waits for queued work to drain before
-  // invalidating default-pool resources.
+  // DeviceResetDrain::NoPrematureResetReclaim: Reset waits for queued work to
+  // drain before invalidating default-pool/swapchain backings.
   DXMT9_ASSERT(completedSequenceId_ == submittedSequenceId_);
   invalidateDefaultPoolResources();
   for (auto& chain : swapChains_) {

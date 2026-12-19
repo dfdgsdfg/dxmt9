@@ -33,6 +33,7 @@ open Dxmt9Semantics.ShaderAluParity
 open Dxmt9Semantics.ResourceCreate
 open Dxmt9Semantics.BlendMrtPso
 open Dxmt9Semantics.DrawIndexedBounds
+open Dxmt9Semantics.DeviceLifecycle
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -957,6 +958,22 @@ private def handleLine (line : String) : String :=
         | some pr, some fi, some ib, some wd, some ix, some bv, some fr =>
           s!"{bool01 (indexedTrianglesFit pr fi ib (wd != 0))} {resolveDrawInstanceCount (ix != 0) fr} {bool01 (stageInAllowedForDraw (ix != 0) bv fr)}"
         | _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "DEV_LIFE" =>
+      -- DEV_LIFE <isEx01> <phaseId> <occ01> <inScene01> <isBegin01> <poolDefCnt>
+      --   -> <coopId> <stateId> <sceneHrId> <nextInScene01> <poolBlocked01> <failNotReset01>
+      if toks.size == 7 then
+        match toks[1]!.toNat?, toks[2]!.toNat? >>= DevicePhase.ofNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat? with
+        | some ex, some ph, some oc, some ins, some isb, some pdc =>
+          let isEx := ex != 0
+          let coop := queryCooperativeLevel isEx ph
+          let st := queryCheckDeviceState ph (oc != 0)
+          let (shr, nins) := stepSceneToggle isEx ph (ins != 0) (isb != 0)
+          let pblk := resetPoolDefaultBlocked isEx pdc
+          let fnr := resetFailureEntersNotReset isEx
+          s!"{coop.toNat} {st.toNat} {shr.toNat} {bool01 nins} {bool01 pblk} {bool01 fnr}"
+        | _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

@@ -963,33 +963,43 @@ Traceability: `formal/lean/Dxmt9Semantics/TransformMatrixSemantics.lean`,
   `mat4_transpose_involutive_and_antimultiplicative`,
   `d3d9_transform_state_index_injective`).
 
-### 12.6 Formal-First Target: Device Lifecycle, Lost/Reset & Scene FSM (`F-CORE-2`, planned — F1)
+### 12.6 Device Lifecycle, Lost/Reset & Scene FSM (`F-CORE-2`, `DeviceLifecycleSemantics` & `DeviceResetDrain`)
 
-Traceability: `R-CORE-2.2`–`2.8`, `R-CORE-3.4`, `R-CORE-4.3`, `R-CORE-10.8`–`10.9`.
+Traceability: `R-CORE-2.2`–`2.8`, `R-CORE-3.4`, `R-CORE-4.3`, `R-CORE-10.8`–`10.9`,
+`formal/lean/Dxmt9Semantics/DeviceLifecycleSemantics.lean`,
+`formal/tla/present/DeviceResetDrain.tla`,
+`src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp`,
+`src/d3d9/core/core.cpp`, `src/d3d9/pe/d3d9_pe_device*.cpp`.
 
 - **F-CORE-2.1 (Closed Device Lifecycle & Base vs. Ex State-Transition Operator)**:
-  The device lifecycle (`Active`, `Lost`, `NotReset`, `Resetting`) MUST be
-  formalized in Lean 4 as a closed total transition function
-  `stepDeviceLifecycle(isEx, state, poolDefaultCount, inScene, op)` distinguishing
+  The device lifecycle (`Active`, `Lost`, `NotReset`) MUST be formalized in
+  Lean 4 as a closed total transition function `stepDeviceLifecycle` distinguishing
   base D3D9 (`TestCooperativeLevel` returning `D3D_OK` / `D3DERR_DEVICELOST` /
-  `D3DERR_DEVICENOTRESET`) from D3D9Ex (`CheckDeviceState` and non-losing
-  `ResetEx` behavior).
+  `D3DERR_DEVICENOTRESET`) from D3D9Ex (`TestCooperativeLevel` always `D3D_OK`,
+  `CheckDeviceState` prioritizing `D3DERR_DEVICELOST` over `S_PRESENT_OCCLUDED`,
+  and never entering `NotReset`) (`ex_test_cooperative_level_always_ok`,
+  `buggy_ex_test_coop_reporting_lost_refuted`, `check_device_state_lost_beats_occluded`,
+  `ex_device_never_enters_not_reset`).
 - **F-CORE-2.2 (`Reset` Precondition, Default-State Restoration & Scene Pairing)**:
   The formal model MUST prove that:
-  1. Base `Reset()` MUST fail with `D3DERR_DEVICELOST` whenever any
-     user-owned `D3DPOOL_DEFAULT` resource remains alive (`poolDefaultCount > 0`),
-     leaving prior state uncorrupted.
-  2. Successful `Reset()` / `ResetEx()` MUST atomically reset `inScene = false`,
-     restore the proved D3D9 default render/TSS/sampler state (`R-VERIF-29.2`),
-     rebind implicit backbuffer0/depth-stencil, and reset viewport/scissor to
-     new backbuffer bounds.
+  1. Base `Reset()` MUST fail with `D3DERR_INVALIDCALL` and transition to
+     `NotReset` whenever user-owned `D3DPOOL_DEFAULT` resources remain alive
+     (`poolDefaultCount > 0`), whereas D3D9Ex permits `D3DPOOL_DEFAULT` survival
+     (`base_reset_blocked_by_pool_default_enters_not_reset`,
+     `buggy_ex_reset_rejecting_pool_default_refuted`).
+  2. Successful `Reset()` / `ResetEx()` MUST atomically restore `Active`, clear
+     `occluded` and `inScene = false`, and advance `epoch`
+     (`successful_reset_restores_active_clears_scene_and_advances_epoch`).
   3. `BeginScene()` / `EndScene()` MUST form a closed 2-state toggle rejecting
-     nested `BeginScene()` and unmatched `EndScene()` with `D3DERR_INVALIDCALL`.
+     nested `BeginScene()` and unmatched `EndScene()` with `D3DERR_INVALIDCALL`
+     and lost/not-reset devices with `D3DERR_DEVICELOST`
+     (`scene_toggle_closed_and_lost_gated`).
 - **F-CORE-2.3 (Complementary Temporal Model for `Reset` Drain & Resource Release)**:
-  A bounded TLA+ model MUST complement the Lean 4 FSM by proving that `Reset()` /
+  Bounded TLA+ model `DeviceResetDrain.tla` MUST prove that `Reset()` /
   `ResetEx()` drains all in-flight command chunks and retires swapchain/implicit
-  backings past `completedSeqId` before publishing the new epoch, with named
-  negative controls for premature reset-reclaim and stale-epoch draw admission.
+  backings strictly past `completedSeq` before publishing the new epoch, with
+  named negative controls for premature reset-reclaim (`NoPrematureResetReclaim`)
+  and stale-epoch draw admission (`NoStaleEpochDrawAdmitted`).
   *Exclusions:* OS window-focus/Alt-Tab notifications and Metal drawable
   recreation remain in GPU/WSI tests.
 

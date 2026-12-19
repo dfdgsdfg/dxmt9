@@ -364,6 +364,8 @@ void testComWrappersEx() {
           "occluded device state");
   backend->triggerDeviceLost(true);
   checkEq(device->CheckDeviceState(params.deviceWindow), D3DERR_DEVICELOST, "lost beats occluded");
+  checkEq(device->TestCooperativeLevel(), D3D_OK,
+          "F-CORE-2.1: D3D9Ex TestCooperativeLevel stays D3D_OK even when lost");
   checkEq(device->ResetEx(params, &fullscreenMode), D3D_OK, "device ex reset");
   checkEq(device->CheckDeviceState(params.deviceWindow), D3D_OK, "device recovered after reset");
   checkEq(device->coreDevice().presentParameters().backBufferWidth, 1024u, "reset ex width");

@@ -24,3 +24,4 @@ import Dxmt9Semantics.ShaderAluParitySemantics
 import Dxmt9Semantics.ResourceCreateSemantics
 import Dxmt9Semantics.BlendMrtPsoSemantics
 import Dxmt9Semantics.DrawIndexedBoundsSemantics
+import Dxmt9Semantics.DeviceLifecycleSemantics

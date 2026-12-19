@@ -280,3 +280,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.DrawIndexedBounds.buggy_non_indexed_draw_using_indexed_instance_count_refuted
 #print axioms Dxmt9Semantics.DrawIndexedBounds.stage_in_rejects_negative_base_vertex_and_stream0_instanced
 #print axioms Dxmt9Semantics.DrawIndexedBounds.stage_in_and_raw_pull_vertex_address_equivalence
+
+-- F-CORE-2: Device Lifecycle, Base vs. Ex Cooperative Level, Reset & Scene FSM
+#print axioms Dxmt9Semantics.DeviceLifecycle.ex_test_cooperative_level_always_ok
+#print axioms Dxmt9Semantics.DeviceLifecycle.buggy_ex_test_coop_reporting_lost_refuted
+#print axioms Dxmt9Semantics.DeviceLifecycle.check_device_state_lost_beats_occluded
+#print axioms Dxmt9Semantics.DeviceLifecycle.scene_toggle_closed_and_lost_gated
+#print axioms Dxmt9Semantics.DeviceLifecycle.base_reset_blocked_by_pool_default_enters_not_reset
+#print axioms Dxmt9Semantics.DeviceLifecycle.ex_device_never_enters_not_reset
+#print axioms Dxmt9Semantics.DeviceLifecycle.buggy_ex_reset_rejecting_pool_default_refuted
+#print axioms Dxmt9Semantics.DeviceLifecycle.successful_reset_restores_active_clears_scene_and_advances_epoch

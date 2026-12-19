@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 99
+safety = 100
 progress = 5
-counterexample = 298
-total = 402
+counterexample = 300
+total = 405
 
 [generated]
 dir = "generated"
@@ -414,6 +414,10 @@ domain = "pe"
 name = "DirectPsoMemo"
 domain = "pipeline"
 
+[[model]]
+name = "DeviceResetDrain"
+domain = "present"
+
 [[progress]]
 model = "TracingGpuRetirement"
 domain = "tracing"
@@ -444,6 +448,18 @@ model = "DirectBindingShadowRefinement"
 domain = "direct_wire"
 suffix = ".stale-pass-reopen.counterexample"
 expected = "Invariant DrawBindingsMatchReference is violated"
+
+[[counterexample]]
+model = "DeviceResetDrain"
+domain = "present"
+suffix = ".premature-reclaim.counterexample"
+expected = "Invariant NoPrematureResetReclaim is violated"
+
+[[counterexample]]
+model = "DeviceResetDrain"
+domain = "present"
+suffix = ".stale-epoch-draw.counterexample"
+expected = "Invariant NoStaleEpochDrawAdmitted is violated"
 
 [[counterexample]]
 model = "DirectBindingShadowRefinement"

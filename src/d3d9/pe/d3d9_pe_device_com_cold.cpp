@@ -533,6 +533,14 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::TestCooperativeLevel() noexcept {
   dxmt9DeviceDebugLog("device_test_cooperative_level device=%p", this);
+  // F-CORE-2.1 / R-CORE-2.5: D3D9Ex TestCooperativeLevel() always returns S_OK.
+  if (dxmt9::d3d9::generated::queryCooperativeLevel(extended_,
+                                                    dxmt9::d3d9::generated::DevicePhase::Lost) ==
+          dxmt9::d3d9::generated::LifecycleOutcome::Ok &&
+      extended_) {
+    dxmt9DeviceDebugLog("device_test_cooperative_level ex -> S_OK");
+    return S_OK;
+  }
   if (deviceNotReset_) {
     dxmt9DeviceDebugLog("device_test_cooperative_level -> device not reset");
     return D3DERR_DEVICENOTRESET;

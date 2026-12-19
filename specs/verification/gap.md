@@ -8,9 +8,9 @@ tags: [specs, verification, gap]
 # Verification Gaps
 
 Active meta-verification and infrastructure gaps against the
-[402-config TLA+ suite](spec.md) (`99` safety + `5` progress + `298` negative
-controls) and Lean 4 suites (`Dxmt9Rings` + `84` `Dxmt9Formal` + `227`
-`Dxmt9Semantics` core-only theorems, `10` zero-drift generated headers, `4,153`
+[405-config TLA+ suite](spec.md) (`100` safety + `5` progress + `300` negative
+controls) and Lean 4 suites (`Dxmt9Rings` + `84` `Dxmt9Formal` + `235`
+`Dxmt9Semantics` core-only theorems, `10` zero-drift generated headers, `4,297`
 semantic differential oracle queries). Domain-specific formal gaps live in their
 owning `specs/<domain>/gap.md`.
 

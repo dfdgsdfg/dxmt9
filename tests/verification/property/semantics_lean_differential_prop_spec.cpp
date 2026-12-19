@@ -1872,6 +1872,28 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                    " " + std::to_string(c.bv) + " " + std::to_string(c.fr));
   }
 
+  // F-CORE-2: DEV_LIFE (exhaustive 2 * 3 * 2 * 2 * 2 * 3 = 144 tuples)
+  struct DevLifeCase {
+    unsigned ex, ph, oc, ins, isb, pdc;
+  };
+  std::vector<DevLifeCase> lifeCases;
+  for (unsigned ex = 0u; ex < 2u; ++ex) {
+    for (unsigned ph = 0u; ph < 3u; ++ph) {
+      for (unsigned oc = 0u; oc < 2u; ++oc) {
+        for (unsigned ins = 0u; ins < 2u; ++ins) {
+          for (unsigned isb = 0u; isb < 2u; ++isb) {
+            for (const unsigned pdc : {0u, 1u, 3u}) {
+              lifeCases.push_back({ex, ph, oc, ins, isb, pdc});
+              cmds.push_back("DEV_LIFE " + std::to_string(ex) + " " + std::to_string(ph) + " " +
+                             std::to_string(oc) + " " + std::to_string(ins) + " " +
+                             std::to_string(isb) + " " + std::to_string(pdc));
+            }
+          }
+        }
+      }
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -1969,6 +1991,25 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(direct_wire::indexedTrianglesFit(c.pr, c.fi, c.ib, c.wd != 0u) ? 1u : 0u, eFit);
     CHECK_EQ(convert::generated::resolveDrawInstanceCount(c.ix != 0u, c.fr), eInst);
     CHECK_EQ(convert::generated::stageInAllowedForDraw(c.ix != 0u, c.bv, c.fr) ? 1u : 0u, eStg);
+  }
+  for (const auto& c : lifeCases) {
+    unsigned eCoop = 99u, eSt = 99u, eShr = 99u, eNins = 99u, ePblk = 99u, eFnr = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u", &eCoop, &eSt, &eShr, &eNins,
+                         &ePblk, &eFnr),
+             6);
+    const auto phase = static_cast<dxmt9::d3d9::generated::DevicePhase>(c.ph);
+    const bool isEx = c.ex != 0u;
+    CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::queryCooperativeLevel(isEx, phase)),
+             eCoop);
+    CHECK_EQ(
+        static_cast<unsigned>(dxmt9::d3d9::generated::queryCheckDeviceState(phase, c.oc != 0u)),
+        eSt);
+    const auto step =
+        dxmt9::d3d9::generated::stepSceneToggle(isEx, phase, c.ins != 0u, c.isb != 0u);
+    CHECK_EQ(static_cast<unsigned>(step.outcome), eShr);
+    CHECK_EQ(step.inScene ? 1u : 0u, eNins);
+    CHECK_EQ(dxmt9::d3d9::generated::resetPoolDefaultBlocked(isEx, c.pdc) ? 1u : 0u, ePblk);
+    CHECK_EQ(dxmt9::d3d9::generated::resetFailureEntersNotReset(isEx) ? 1u : 0u, eFnr);
   }
 
   CHECK_EQ(idx, responses.size());
