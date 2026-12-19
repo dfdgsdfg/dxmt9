@@ -3207,7 +3207,7 @@ void testPs30WriteMaskSwizzleAndSourceModifiers() {
   checkContains(fsBody, "psConsts.psFloatConst[0]", "ps_3_0 c0 constant read emitted");
   checkContains(fsBody, ".wzyx;", "ps_3_0 source swizzle is preserved in MOV transform");
   checkContains(fsBody, "-(", "ps_3_0 negate source modifier wraps swizzled temp source");
-  checkContains(fsBody, ".yxwz", "ps_3_0 temp source swizzle is preserved");
+  checkContains(fsBody, ".zwxy", "ps_3_0 composed temp source swizzle is preserved");
   checkContains(fsBody, "abs(", "ps_3_0 abs source modifier emitted");
   checkContains(fsBody, "psConsts.psFloatConst[1]", "ps_3_0 c1 constant read emitted");
   checkNotContains(fsBody, "dxmt9_merge(", "ps_3_0 partial write mask avoids dxmt9_merge helper");

@@ -1205,7 +1205,11 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                 (void)registerNarrowShuffle(emittedMaskForInst(t.a.id), 0x3u);
                 (void)registerNarrowShuffle(emittedMaskForInst(t.b.id), 0x3u);
               } else if (isNarrowableInst(i)) {
-                if (t.op != TernaryKind::Select && mod.instructions[t.a.id].type.isFloat()) {
+                if (t.op == TernaryKind::Select) {
+                  if (mod.instructions[t.a.id].type == ValueType::boolTy(4u)) {
+                    (void)registerNarrowShuffle(emittedMaskForInst(t.a.id), eff);
+                  }
+                } else if (mod.instructions[t.a.id].type.isFloat()) {
                   (void)registerNarrowShuffle(emittedMaskForInst(t.a.id), eff);
                 }
                 (void)registerNarrowShuffle(emittedMaskForInst(t.b.id), eff);

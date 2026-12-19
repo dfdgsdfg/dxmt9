@@ -700,6 +700,194 @@ void testRcpSqrtFastPathGpuParity(id<MTLDevice> device) {
         "unknown rcp(0.0f) must preserve strict +FLT_MAX guard");
 }
 
+void testSincosAndCmpFoldGpuParity(id<MTLDevice> device) {
+  using namespace dxmt9::d3d9bc;
+  const std::vector<u32> vsWords = {
+      0xfffe0300u,
+      makeInst(kD3DSIO_DCL, 2u),
+      0x80000000u,
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      0x80000005u,
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+
+  IrModule fsIr;
+  fsIr.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  fsIr.major = 3u;
+  fsIr.minor = 0u;
+  InputDecl inDecl{};
+  inDecl.id = InputId{0u};
+  inDecl.registerIndex = 0u;
+  inDecl.locationIndex = 0u;
+  inDecl.semantic = InputSemantic::Texcoord;
+  inDecl.usage = 5u;
+  inDecl.usageIndex = 0u;
+  inDecl.type = ValueType::f32Ty(4u);
+  fsIr.inputs = {inDecl};
+  OutputDecl outDecl{};
+  outDecl.id = OutputId{0u};
+  outDecl.semantic = OutputSemantic::Color;
+  outDecl.type = ValueType::f32Ty(4u);
+  fsIr.outputs = {outDecl};
+
+  BasicBlock bb;
+  bb.id = BlockId{0u};
+  bb.label = "entry";
+  auto add = [&](ValueType ty, InstPayload payload) -> ValueId {
+    const u32 id = static_cast<u32>(fsIr.instructions.size());
+    IrInstruction inst{};
+    inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
+    inst.type = ty;
+    inst.payload = std::move(payload);
+    fsIr.instructions.push_back(std::move(inst));
+    bb.instIndices.push_back(id);
+    return ValueId{id};
+  };
+
+  // attr = (angle=7.5f, zLow=0.00005f, zHigh=0.25f, unused)
+  // .x = sin(rangeReduced(attr.x))  -> sin(7.5)
+  // .y = cos(rangeReduced(attr.x))  -> cos(7.5)
+  // .z = Cmp((-attr.y + 0.0001f).wwww, 100.0f, attr.y).w -> 100.0f (0.0001 >= 0.00005)
+  // .w = Cmp((-attr.z + 0.0001f).wwww, 100.0f, attr.z).w -> 0.25f  (0.0001 < 0.25)
+  const ValueId in0 = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+  const ValueId inv2Pi = add(ValueType::f32Ty(4u),
+                             ConstFloat4{{0.159154937f, 0.159154937f, 0.159154937f, 0.159154937f}});
+  const ValueId half4 = add(ValueType::f32Ty(4u), ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}});
+  const ValueId twoPi =
+      add(ValueType::f32Ty(4u), ConstFloat4{{6.28318548f, 6.28318548f, 6.28318548f, 6.28318548f}});
+  const ValueId negPi = add(ValueType::f32Ty(4u),
+                            ConstFloat4{{-3.14159274f, -3.14159274f, -3.14159274f, -3.14159274f}});
+  const ValueId x4 = add(ValueType::f32Ty(4u), Swizzle{in0, {0u, 0u, 0u, 0u}, 4u});
+  const ValueId t1 = add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, x4, inv2Pi, half4});
+  const ValueId t2 = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Frc, t1});
+  const ValueId t3 = add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, t2, twoPi, negPi});
+  const ValueId ang = add(ValueType::f32Ty(1u), ExtractLane{t3, 0u});
+  const ValueId sinV = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Sin, ang});
+  const ValueId cosV = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Cos, ang});
+
+  const ValueId eps = add(ValueType::f32Ty(4u), ConstFloat4{{1.0e-4f, 1.0e-4f, 1.0e-4f, 1.0e-4f}});
+  const ValueId farC = add(ValueType::f32Ty(4u), ConstFloat4{{100.0f, 100.0f, 100.0f, 100.0f}});
+  const ValueId y4 = add(ValueType::f32Ty(4u), Swizzle{in0, {1u, 1u, 1u, 1u}, 4u});
+  const ValueId ny4 = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, y4});
+  const ValueId dy4 = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, ny4, eps});
+  const ValueId selY = add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, dy4, farC, y4});
+  const ValueId resZ = add(ValueType::f32Ty(1u), ExtractLane{selY, 3u});
+
+  const ValueId z4 = add(ValueType::f32Ty(4u), Swizzle{in0, {2u, 2u, 2u, 2u}, 4u});
+  const ValueId nz4 = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, z4});
+  const ValueId dz4 = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, nz4, eps});
+  const ValueId selZ = add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, dz4, farC, z4});
+  const ValueId resW = add(ValueType::f32Ty(1u), ExtractLane{selZ, 3u});
+
+  const ValueId outVec = add(ValueType::f32Ty(4u), ConstructVec{{sinV, cosV, resZ, resW}, 4u});
+  (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, outVec});
+  bb.terminator = Return{};
+  fsIr.blocks.push_back(std::move(bb));
+  fsIr.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x1022ull, vsWords),
+                                                                 true, DrawDesc{});
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  optimizeSsaIr(vsIr);
+  for (const auto& od : vsIr.outputs) {
+    if (od.semantic == OutputSemantic::Texcoord) {
+      fsIr.inputs[0].locationIndex = od.locationIndex;
+      break;
+    }
+  }
+  optimizeSsaIr(fsIr);
+  check(verifyIr(fsIr).has_value(), "sincos/cmp GPU test IR invalid");
+
+  const auto vsRes = emitSsaIrToMetallib(vsIr);
+  const auto fsRes = emitSsaIrToMetallib(fsIr);
+  check(vsRes.has_value(), "sincos/cmp VS AIR emit failed");
+  check(fsRes.has_value(), "sincos/cmp FS AIR emit failed: " + (fsRes ? "" : fsRes.error()));
+  check(fsRes->narrowedInstructionCount > 0u,
+        "folded Cmp -> Select(Ge) must still narrow demanded lanes in Direct AIR");
+
+  id<MTLLibrary> vsLib = loadMetallib(device, vsRes->metallibBytes, "sincos/cmp VS");
+  id<MTLLibrary> fsLib = loadMetallib(device, fsRes->metallibBytes, "sincos/cmp FS");
+  MTLRenderPipelineDescriptor* psoDesc = [MTLRenderPipelineDescriptor new];
+  psoDesc.vertexFunction = [vsLib newFunctionWithName:@"vertexMain"];
+  psoDesc.fragmentFunction = [fsLib newFunctionWithName:@"fragmentMain"];
+  psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+  vd.attributes[0].format = MTLVertexFormatFloat4;
+  vd.attributes[0].offset = 0u;
+  vd.attributes[0].bufferIndex = 1u;
+  vd.attributes[1].format = MTLVertexFormatFloat4;
+  vd.attributes[1].offset = 16u;
+  vd.attributes[1].bufferIndex = 1u;
+  vd.layouts[1].stride = 32u;
+  vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  psoDesc.vertexDescriptor = vd;
+  NSError* pErr = nil;
+  id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:psoDesc
+                                                                          error:&pErr];
+  check(pso != nil, "sincos/cmp PSO failed: " +
+                        std::string(pErr ? [[pErr localizedDescription] UTF8String] : ""));
+
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                         width:4
+                                                        height:4
+                                                     mipmapped:NO];
+  rtDesc.usage = MTLTextureUsageRenderTarget;
+  rtDesc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> rt = [device newTextureWithDescriptor:rtDesc];
+
+  struct Vtx {
+    float pos[4];
+    float attr[4];
+  };
+  const Vtx verts[3] = {
+      {{-1.0f, -1.0f, 0.0f, 1.0f}, {7.5f, 5.0e-5f, 0.25f, 0.0f}},
+      {{3.0f, -1.0f, 0.0f, 1.0f}, {7.5f, 5.0e-5f, 0.25f, 0.0f}},
+      {{-1.0f, 3.0f, 0.0f, 1.0f}, {7.5f, 5.0e-5f, 0.25f, 0.0f}},
+  };
+  id<MTLBuffer> vbuf = [device newBufferWithBytes:verts
+                                           length:sizeof(verts)
+                                          options:MTLResourceStorageModeShared];
+  id<MTLCommandQueue> q = [device newCommandQueue];
+  id<MTLCommandBuffer> cb = [q commandBuffer];
+  MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+  rpd.colorAttachments[0].texture = rt;
+  rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+  rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+  [enc setRenderPipelineState:pso];
+  [enc setVertexBuffer:vbuf offset:0 atIndex:1];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  check(cb.status == MTLCommandBufferStatusCompleted, "sincos/cmp draw CB failed");
+
+  std::array<float, 4> px{};
+  [rt getBytes:px.data()
+      bytesPerRow:4 * sizeof(float) * 4
+       fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+      mipmapLevel:0];
+  check(std::fabs(px[0] - std::sin(7.5f)) <= 1e-4f, "unwrapped sin(7.5) GPU parity mismatch");
+  check(std::fabs(px[1] - std::cos(7.5f)) <= 1e-4f, "unwrapped cos(7.5) GPU parity mismatch");
+  check(std::fabs(px[2] - 100.0f) <= 1e-5f, "folded Cmp true branch mismatch");
+  check(std::fabs(px[3] - 0.25f) <= 1e-5f, "folded Cmp false branch mismatch");
+}
+
 void testFailClosedOnUnsupported() {
   IrModule invalid;
   const auto res = emitSsaIrToMetallib(invalid);
@@ -724,6 +912,7 @@ int main() {
       testAluConstBranchDiscard(device);
       testDemandedLaneNarrowingGpuParity(device);
       testRcpSqrtFastPathGpuParity(device);
+      testSincosAndCmpFoldGpuParity(device);
       std::cout << "dxmt9-shader-air-smoke-spec: PASS\n";
       return 0;
     } catch (const std::exception& e) {
