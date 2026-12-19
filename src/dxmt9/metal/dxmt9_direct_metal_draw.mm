@@ -2884,6 +2884,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           *psRefPtr->pixelKey(), s.nonNullTextureMask, key.fogActive, debug::disableFog());
       resolvedVsOut.pointSize = isPointPrim;
     }
+  } else if (s.pixelShader && cachedPsUsage_->hasPsLiveness) {
+    const auto& live = cachedPsUsage_->psLivenessNoFog;
+    resolvedVsOut.texcoordMask |= live.texcoordMask & 0xff00u;
+    resolvedVsOut.extraVaryingCount = live.extraVaryingCount;
+    resolvedVsOut.extraVaryings = live.extraVaryings;
   }
   key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
   key.pointSpriteActive = isPointPrim && (s.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);

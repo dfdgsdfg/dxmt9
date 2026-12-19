@@ -4010,6 +4010,175 @@ void testFlatConstRelativeDefOverlayDualBackendGpuParity(id<MTLDevice> dev, id<M
   std::cout << "  Flat-Buffer Relative `def` Constant Overlay Direct AIR vs MSL GPU Oracle: PASS\n";
 }
 
+void testSm30ExtraVaryingColor2AndTangentDualBackendGpuParity(id<MTLDevice> dev,
+                                                              id<MTLCommandQueue> q) {
+  // Regression for UE3 (The Last Remnant Scene 1) where FVertexFactoryInterpolants
+  // passes vertex color on COLOR2 alongside COLOR0/COLOR1 (and other SM3.0 engines
+  // pass TANGENT0/NORMAL0). Both MSL and Direct AIR must route COLOR1, COLOR2, and
+  // TANGENT0 without clobbering or zero-substituting COLOR2.
+  const auto fbits = [](float v) -> u32 { return std::bit_cast<u32>(v); };
+  const std::vector<u32> vsWords{
+      makeVersionToken(true, 3u, 0u),
+      // c0 = COLOR0 (0.0, 0.0, 0.0, 1.0)
+      makeInst(kD3DSIO_DEF, 5u),
+      makeDst(kD3DSPR_CONST, 0u),
+      fbits(0.0f),
+      fbits(0.0f),
+      fbits(0.0f),
+      fbits(1.0f),
+      // c1 = COLOR1 (0.20, 0.0, 0.0, 1.0)
+      makeInst(kD3DSIO_DEF, 5u),
+      makeDst(kD3DSPR_CONST, 1u),
+      fbits(0.20f),
+      fbits(0.0f),
+      fbits(0.0f),
+      fbits(1.0f),
+      // c2 = COLOR2 (0.40, 0.60, 0.0, 1.0)
+      makeInst(kD3DSIO_DEF, 5u),
+      makeDst(kD3DSPR_CONST, 2u),
+      fbits(0.40f),
+      fbits(0.60f),
+      fbits(0.0f),
+      fbits(1.0f),
+      // c3 = TANGENT0 (0.0, 0.20, 0.80, 1.0)
+      makeInst(kD3DSIO_DEF, 5u),
+      makeDst(kD3DSPR_CONST, 3u),
+      fbits(0.0f),
+      fbits(0.20f),
+      fbits(0.80f),
+      fbits(1.0f),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 1u),
+      makeDst(kD3DSPR_TEXCRDOUT, 2u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 3u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(6u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 4u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_CONST, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 2u),
+      makeSrc(kD3DSPR_CONST, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 3u),
+      makeSrc(kD3DSPR_CONST, 2u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 4u),
+      makeSrc(kD3DSPR_CONST, 3u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  // PS outputs COLOR1 + COLOR2 + TANGENT0 = (0.60, 0.80, 0.80, 1.0) -> (153, 204, 204, 255).
+  const std::vector<u32> psWords{
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u),  makeDcl(10u, 1u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u),  makeDcl(10u, 2u),
+      makeDst(kD3DSPR_INPUT, 1u),      makeInst(kD3DSIO_DCL, 2u),  makeDcl(6u, 0u),
+      makeDst(kD3DSPR_INPUT, 2u),      makeInst(kD3DSIO_ADD, 3u),  makeDst(kD3DSPR_TEMP, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),      makeSrc(kD3DSPR_INPUT, 1u), makeInst(kD3DSIO_ADD, 3u),
+      makeDst(kD3DSPR_COLOROUT, 0u),   makeSrc(kD3DSPR_TEMP, 0u),  makeSrc(kD3DSPR_INPUT, 2u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ctx.vertexShader = makeShaderRef(0x5f300001u, vsWords);
+  ctx.pixelShader = makeShaderRef(0x5f300002u, psWords);
+  ctx.useStageInVertexFetch = true;
+  ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}};
+  ctx.vertexDecl.streams[0].stride = 16u;
+  ctx.vertexDescriptor.attributes[0] = dxmt9::shaders::VertexAttributeDesc{
+      0u, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, 0u};
+  ctx.vertexDescriptor.attributeCount = 1u;
+  ctx.vertexDescriptor.layouts[0] =
+      dxmt9::shaders::VertexBufferLayoutDesc{1u, dxmt9::shaders::kVertexStepPerVertex, 16u, 1u};
+  ctx.vertexDescriptor.layoutCount = 1u;
+  ctx.vsOutLayout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(ctx);
+  check(ctx.vsOutLayout.secondaryColor && ctx.vsOutLayout.extraVaryingCount == 2u,
+        "COLOR1 + COLOR2 + TANGENT0 must populate secondaryColor + 2 extra varyings");
+
+  const float verts[3][4] = {
+      {-1.0f, 1.0f, 0.5f, 1.0f},
+      {3.0f, 1.0f, 0.5f, 1.0f},
+      {-1.0f, -3.0f, 0.5f, 1.0f},
+  };
+  id<MTLBuffer> vb = [dev newBufferWithBytes:verts
+                                      length:sizeof(verts)
+                                     options:MTLResourceStorageModeShared];
+  HostProgVsFixup ffpVs{};
+  HostFfpPsConsts ffpPs{};
+  HostDrawVolatile dv{};
+  HostFsVolatile fsv{};
+
+  dxmt9::metal_base::MtlDeviceRef mtlDev{
+      static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)dev))};
+  dxmt9::pipeline::Cache cache{};
+  dxmt9::pipeline::ShaderVariantKey keyMsl{};
+  keyMsl.hash = 0x5f300101u;
+  keyMsl.useStageInVertexFetch = true;
+  keyMsl.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
+  keyMsl.vsOutLayoutKey = dxmt9::shaders::vsoutLayoutKey(ctx.vsOutLayout);
+  keyMsl.airBackend = false;
+
+  dxmt9::pipeline::ShaderVariantKey keyAir = keyMsl;
+  keyAir.hash = 0x5f300102u;
+  keyAir.airBackend = true;
+
+  auto mslH = cache.getOrBuildDrawPipeline(mtlDev, keyMsl, ctx, nullptr).get();
+  auto airH = cache.getOrBuildDrawPipeline(mtlDev, keyAir, ctx, nullptr).get();
+  check(bool(mslH) && bool(airH), "SM3.0 COLOR2+TANGENT0 PSO build failed");
+
+  auto runDraw = [&](dxmt9::metal_base::MtlRenderPipelineHandle psoH) {
+    id<MTLRenderPipelineState> pso =
+        (__bridge id<MTLRenderPipelineState>)reinterpret_cast<void*>(psoH.handle);
+    id<MTLTexture> rt = makeColorTarget(dev, MTLPixelFormatRGBA8Unorm);
+    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = rt;
+    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vb offset:0 atIndex:1];
+    [enc setVertexBytes:&ffpVs length:sizeof(ffpVs) atIndex:3];
+    [enc setVertexBytes:&dv length:sizeof(dv) atIndex:5];
+    [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:3];
+    [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    std::array<u8, 4> px{};
+    [rt getBytes:px.data()
+        bytesPerRow:kRtSize * 4
+         fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+        mipmapLevel:0];
+    return px;
+  };
+
+  const auto mslPx = runDraw(mslH);
+  const auto airPx = runDraw(airH);
+  check(
+      mslPx[0] >= 151u && mslPx[0] <= 155u && mslPx[1] >= 202u && mslPx[1] <= 206u &&
+          mslPx[2] >= 202u && mslPx[2] <= 206u,
+      "SM3.0 COLOR1+COLOR2+TANGENT0 MSL GPU readback mismatch (got R=" + std::to_string(mslPx[0]) +
+          " G=" + std::to_string(mslPx[1]) + " B=" + std::to_string(mslPx[2]) + ")");
+  check(mslPx == airPx, "SM3.0 COLOR1+COLOR2+TANGENT0 Direct AIR vs MSL GPU parity mismatch");
+  std::cout << "  SM3.0 COLOR2 & TANGENT0 Extra Varyings Direct AIR vs MSL GPU Oracle: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -4034,6 +4203,7 @@ int main() {
       testFfpDirectAirVsMslGpuParity(dev, q);
       testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(dev, q);
       testFlatConstRelativeDefOverlayDualBackendGpuParity(dev, q);
+      testSm30ExtraVaryingColor2AndTangentDualBackendGpuParity(dev, q);
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";

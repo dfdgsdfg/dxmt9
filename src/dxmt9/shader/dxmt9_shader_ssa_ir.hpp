@@ -9,6 +9,7 @@
 
 #include "dxmt9/core.hpp"
 #include "dxmt9_d3d9_bytecode.hpp"
+#include "dxmt9_shader_sources.hpp"
 
 #include <array>
 #include <compare>
@@ -197,6 +198,7 @@ enum class OutputSemantic : u8 {
   PointSize,
   ClipDistance,
   SampleMask,
+  Extra,
 };
 
 struct InputDecl {
@@ -529,6 +531,20 @@ struct VsOutLayoutContract {
   bool secondaryColor = true;
   bool fogFactor = true;
   bool pointSize = true;
+  u8 extraVaryingCount = 0u;
+  std::array<shaders::ExtraVaryingSemantic, shaders::kMaxVsOutExtraVaryings> extraVaryings{};
+
+  int findExtraVaryingSlot(u8 usage, u8 usageIndex) const noexcept {
+    const std::size_t count = extraVaryingCount < shaders::kMaxVsOutExtraVaryings
+                                  ? extraVaryingCount
+                                  : shaders::kMaxVsOutExtraVaryings;
+    for (std::size_t i = 0u; i < count; ++i) {
+      if (extraVaryings[i].usage == usage && extraVaryings[i].usageIndex == usageIndex) {
+        return static_cast<int>(i);
+      }
+    }
+    return -1;
+  }
 };
 
 struct IrAbiContract {
@@ -573,6 +589,7 @@ struct IrAbiContract {
   bool centroidColor = false;
   bool centroidSecondaryColor = false;
   u32 centroidTexcoordMask = 0u;
+  u32 centroidExtraVaryingMask = 0u;
   bool centroidFogFactor = false;
   std::array<VertexInputAbiBinding, 16> vertexInputs{};
   u32 vertexStreamMask = 0u;

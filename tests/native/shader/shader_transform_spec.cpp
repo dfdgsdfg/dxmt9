@@ -2726,6 +2726,133 @@ void testVs30OutputSemanticMappingBySemanticIndex() {
                 "out.secondaryColor =", "vs_3_0 color1 semantic maps to secondary color output");
 }
 
+void testVs30Ps30ExtraVaryingColor2AndNonTexcoordSemantics() {
+  using namespace dxmt9::d3d9bc;
+  constexpr u32 kD3DDeclUsagePosition = 0u;
+  constexpr u32 kD3DDeclUsageNormal = 3u;
+  constexpr u32 kD3DDeclUsageTangent = 6u;
+  constexpr u32 kD3DDeclUsageColor = 10u;
+  // UE3 FVertexFactoryInterpolants layout: COLOR0, COLOR1, COLOR2 (vertex color),
+  // plus non-TEXCOORD SM3.0 interpolators (TANGENT0, NORMAL0).
+  const std::vector<u32> vsWords = {
+      makeVersionToken(true, 3, 0),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSemanticToken(kD3DDeclUsagePosition, 0u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 0),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSemanticToken(kD3DDeclUsageColor, 0u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 1),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSemanticToken(kD3DDeclUsageColor, 1u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 2),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSemanticToken(kD3DDeclUsageColor, 2u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 3),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSemanticToken(kD3DDeclUsageTangent, 0u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 4),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSemanticToken(kD3DDeclUsageNormal, 0u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 5),
+      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 0),
+      makeSrcToken(kD3DSPR_CONST, 0),
+      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 1),
+      makeSrcToken(kD3DSPR_CONST, 1),
+      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 2),
+      makeSrcToken(kD3DSPR_CONST, 2),
+      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 3),
+      makeSrcToken(kD3DSPR_CONST, 3),
+      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 4),
+      makeSrcToken(kD3DSPR_CONST, 4),
+      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 5),
+      makeSrcToken(kD3DSPR_CONST, 5),
+      kD3DSIO_END,
+  };
+  // PS reads COLOR2 (centroid), TANGENT0, and NORMAL0 (leaving COLOR0/COLOR1 unused).
+  const std::vector<u32> psWords = {
+      makeVersionToken(false, 3, 0),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSemanticToken(kD3DDeclUsageColor, 2u),
+      makeDstToken(kD3DSPR_INPUT, 0, 0xfu, 0x4u /* centroid */),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSemanticToken(kD3DDeclUsageTangent, 0u),
+      makeDstToken(kD3DSPR_INPUT, 1),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSemanticToken(kD3DDeclUsageNormal, 0u),
+      makeDstToken(kD3DSPR_INPUT, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 0),
+      makeSrcToken(kD3DSPR_INPUT, 0),
+      makeSrcToken(kD3DSPR_INPUT, 1),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 0),
+      makeSrcToken(kD3DSPR_INPUT, 2),
+      kD3DSIO_END,
+  };
+
+  DrawDesc desc{};
+  desc.vertexShader = makeShader(vsWords);
+  desc.pixelShader = makeShader(psWords);
+  auto ctx = dxmt9::drawshader::makeShaderSourceContext(desc);
+
+  // Trimmed layout: extraVaryings must be canonical sorted [(NORMAL,0), (TANGENT,0), (COLOR,2)].
+  {
+    const ScopedSetEnv enableTrim("DXMT9_TRIM_UNUSED_VARYINGS", "1");
+    const auto layout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(ctx);
+    checkEqual(static_cast<u32>(layout.extraVaryingCount), 3u,
+               "ps_3_0 COLOR2+TANGENT0+NORMAL0 must produce 3 extra varying slots");
+    checkEqual(static_cast<u32>(layout.extraVaryings[0].usage), kD3DDeclUsageNormal,
+               "extraVarying0 must be sorted NORMAL0");
+    checkEqual(static_cast<u32>(layout.extraVaryings[1].usage), kD3DDeclUsageTangent,
+               "extraVarying1 must be sorted TANGENT0");
+    checkEqual(static_cast<u32>(layout.extraVaryings[2].usage), kD3DDeclUsageColor,
+               "extraVarying2 must be sorted COLOR2");
+    checkEqual(static_cast<u32>(layout.extraVaryings[2].usageIndex), 2u,
+               "extraVarying2 usageIndex must be 2");
+    check(!layout.color && !layout.secondaryColor,
+          "COLOR2 must not alias COLOR0 or COLOR1 liveness");
+    check((dxmt9::shaders::vsoutLayoutKey(layout) & (1ull << 63u)) != 0ull,
+          "extra-varying layout key must set bit 63");
+
+    ctx.vsOutLayout = layout;
+    const auto vsMsl =
+        unwrapTranslated(dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx));
+    const auto psMsl =
+        unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx));
+    checkContains(vsMsl, "out.extraVarying0 =", "vs_3_0 writes NORMAL0 to extraVarying0");
+    checkContains(vsMsl, "out.extraVarying1 =", "vs_3_0 writes TANGENT0 to extraVarying1");
+    checkContains(vsMsl, "out.extraVarying2 =", "vs_3_0 writes COLOR2 to extraVarying2");
+    checkContains(vsMsl, "vsConsts.vsFloatConst[3]", "vs_3_0 COLOR2 reads c3");
+    checkContains(vsMsl, "vsConsts.vsFloatConst[4]", "vs_3_0 TANGENT0 reads c4");
+    checkContains(vsMsl, "vsConsts.vsFloatConst[5]", "vs_3_0 NORMAL0 reads c5");
+    checkContains(psMsl, "float4 extraVarying2 [[centroid_perspective]];",
+                  "ps_3_0 COLOR2 centroid qualifier propagates to extraVarying2");
+    checkContains(psMsl, "in.extraVarying0", "ps_3_0 reads NORMAL0 from extraVarying0");
+    checkContains(psMsl, "in.extraVarying1", "ps_3_0 reads TANGENT0 from extraVarying1");
+    checkContains(psMsl, "in.extraVarying2", "ps_3_0 reads COLOR2 from extraVarying2");
+    checkNotContains(psMsl, "float4(0.0f);", "ps_3_0 COLOR2 must never fall back to zero");
+  }
+
+  // Untrimmed layout (DXMT9_TRIM_UNUSED_VARYINGS=0) must STILL preserve extraVaryings!
+  {
+    const ScopedSetEnv disableTrim("DXMT9_TRIM_UNUSED_VARYINGS", "0");
+    const auto layout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(ctx);
+    checkEqual(static_cast<u32>(layout.extraVaryingCount), 3u,
+               "DXMT9_TRIM_UNUSED_VARYINGS=0 must preserve extra SM3 varyings");
+    ctx.vsOutLayout = layout;
+    const auto psMsl =
+        unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx));
+    checkContains(psMsl, "in.extraVarying2", "untrimmed ps_3_0 reads COLOR2 from extraVarying2");
+  }
+}
+
 void testVsTempAnalysisPreservesConservativeDefault() {
   const auto noTempSource = translateVertex(makeVs30OutputSemanticBytecode());
   checkNotContains(noTempSource, "float4 r[32];",
@@ -4222,6 +4349,7 @@ int main() {
     testPs30TexkillLoweringContract();
     testPs20ColorInputUsesLegacyInputMapping();
     testVs30OutputSemanticMappingBySemanticIndex();
+    testVs30Ps30ExtraVaryingColor2AndNonTexcoordSemantics();
     testVsTempAnalysisPreservesConservativeDefault();
     testVsOutputScratchAnalysisPreservesConservativeDefault();
     testVsOutTrimHashAllowlistScopesPairLiveness();

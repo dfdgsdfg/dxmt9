@@ -5,6 +5,7 @@
 // other consumer can call them without pulling in the full backend TU.
 
 #include <array>
+#include <compare>
 #include <cstdint>
 #include <string>
 
@@ -58,19 +59,33 @@ std::string makeGammaApplyFragmentSource(u64 variantHash, bool forceOpaqueAlpha 
 // [[clip_distance]] scalar. Enabled D3D9 clip planes are min-folded into that
 // single Apple-supported slot.
 inline constexpr std::size_t kMaxVsOutTexcoords = 16u;
+inline constexpr std::size_t kMaxVsOutExtraVaryings = 10u;
 
 // Maps D3D9 TEXCOORD index (0..15) to the VS->FS AIR user(locn*) slot.
 // locn 0=color, 1=secondaryColor, 2..9=texcoord0..7, 10=fog, 11=pointSize,
-// 12..19=texcoord8..15.
+// 12..19=texcoord8..15, 20..29=extraVarying0..9 (SM3 COLOR2..15, NORMAL,
+// TANGENT, BINORMAL, POSITION1+, etc.).
 constexpr std::uint32_t texcoordLocationIndex(std::uint32_t tcIdx) noexcept {
   return tcIdx < 8u ? (2u + tcIdx) : (12u + (tcIdx - 8u));
 }
+
+constexpr std::uint32_t extraVaryingLocationIndex(std::uint32_t extraIdx) noexcept {
+  return 20u + extraIdx;
+}
+
+struct ExtraVaryingSemantic {
+  std::uint8_t usage = 0u;
+  std::uint8_t usageIndex = 0u;
+  constexpr bool operator==(const ExtraVaryingSemantic&) const noexcept = default;
+  constexpr auto operator<=>(const ExtraVaryingSemantic&) const noexcept = default;
+};
 
 struct ShaderPreludeOptions {
   bool withClipDistances = false;
   bool centroidColor = false;
   bool centroidSecondaryColor = false;
   std::uint32_t centroidTexcoordMask = 0;
+  std::uint32_t centroidExtraVaryingMask = 0;
   bool centroidFogFactor = false;
   struct VSOutLayout {
     std::uint32_t texcoordMask = 0xffu;
@@ -80,8 +95,43 @@ struct ShaderPreludeOptions {
     bool secondaryColor = true;
     bool fogFactor = true;
     bool pointSize = true;
+    std::uint8_t extraVaryingCount = 0u;
+    std::array<ExtraVaryingSemantic, kMaxVsOutExtraVaryings> extraVaryings{};
   } vsOutLayout{};
 };
+
+constexpr int findExtraVaryingSlot(const ShaderPreludeOptions::VSOutLayout& layout,
+                                   std::uint8_t usage, std::uint8_t usageIndex) noexcept {
+  const std::size_t count = layout.extraVaryingCount < kMaxVsOutExtraVaryings
+                                ? layout.extraVaryingCount
+                                : kMaxVsOutExtraVaryings;
+  for (std::size_t i = 0u; i < count; ++i) {
+    if (layout.extraVaryings[i].usage == usage &&
+        layout.extraVaryings[i].usageIndex == usageIndex) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
+constexpr bool insertExtraVarying(ShaderPreludeOptions::VSOutLayout& layout, std::uint8_t usage,
+                                  std::uint8_t usageIndex) noexcept {
+  if (findExtraVaryingSlot(layout, usage, usageIndex) >= 0) {
+    return true;
+  }
+  if (layout.extraVaryingCount >= kMaxVsOutExtraVaryings) {
+    return false;
+  }
+  const ExtraVaryingSemantic entry{usage, usageIndex};
+  std::size_t pos = layout.extraVaryingCount;
+  while (pos > 0u && entry < layout.extraVaryings[pos - 1u]) {
+    layout.extraVaryings[pos] = layout.extraVaryings[pos - 1u];
+    --pos;
+  }
+  layout.extraVaryings[pos] = entry;
+  ++layout.extraVaryingCount;
+  return true;
+}
 
 std::string makeShaderPrelude(const ShaderPreludeOptions& options);
 std::string makeShaderPrelude(bool withClipDistances);

@@ -61,6 +61,23 @@ std::uint64_t vsoutLayoutKey(const VSOutLayout& layout) {
       key |= static_cast<std::uint64_t>(w & 0x3u) << (36u + 2u * (i - 8u));
     }
   }
+  if (layout.extraVaryingCount > 0u) {
+    const std::size_t count =
+        std::min<std::size_t>(layout.extraVaryingCount, kMaxVsOutExtraVaryings);
+    std::uint64_t h = 14695981039346656037ull;
+    auto mix = [&](std::uint64_t v) {
+      h ^= v;
+      h *= 1099511628211ull;
+    };
+    mix(key);
+    mix(count);
+    for (std::size_t i = 0u; i < count; ++i) {
+      mix((static_cast<std::uint64_t>(layout.extraVaryings[i].usage) << 8u) |
+          static_cast<std::uint64_t>(layout.extraVaryings[i].usageIndex));
+    }
+    // Bit 63 distinguishes extra-varying layouts from canonical 52-bit keys.
+    return h | (1ull << 63u);
+  }
   return key;
 }
 
@@ -416,6 +433,10 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
     const std::uint8_t w = vsoutTexcoordWidth(options.vsOutLayout, i);
     out << "  " << vsoutTexcoordMslType(w) << " texcoord" << i << centroidAttribute(centroid)
         << ";\n";
+  }
+  for (size_t i = 0; i < options.vsOutLayout.extraVaryingCount && i < kMaxVsOutExtraVaryings; ++i) {
+    const bool centroid = (options.centroidExtraVaryingMask & (1u << i)) != 0u;
+    out << "  float4 extraVarying" << i << centroidAttribute(centroid) << ";\n";
   }
   if (vsoutEmitFogFactor(options.vsOutLayout)) {
     out << "  float fogFactor" << centroidAttribute(options.centroidFogFactor) << ";\n";

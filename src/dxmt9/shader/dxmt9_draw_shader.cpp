@@ -180,8 +180,11 @@ shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& 
       const auto live =
           translator::collectTranslatedFragmentVaryingLiveness(context.pixelShader, context);
       // Keep fullVSOutLayout()'s canonical 0xfffu key for SM2/SM3 TEXCOORD0..7,
-      // while still passing through any high SM3 TEXCOORD8..15 varyings.
+      // while still passing through any high SM3 TEXCOORD8..15 and extra
+      // (COLOR2+, NORMAL, TANGENT, BINORMAL, etc.) varyings.
       layout.texcoordMask |= live.texcoordMask & 0xff00u;
+      layout.extraVaryingCount = live.extraVaryingCount;
+      layout.extraVaryings = live.extraVaryings;
     }
     return layout;
   }

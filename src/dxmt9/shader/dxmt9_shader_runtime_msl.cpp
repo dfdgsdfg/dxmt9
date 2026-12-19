@@ -82,6 +82,8 @@ shaders::VSOutLayout toShaderVsOutLayout(const VsOutLayoutContract& c) noexcept 
   l.secondaryColor = c.secondaryColor;
   l.fogFactor = c.fogFactor;
   l.pointSize = c.pointSize;
+  l.extraVaryingCount = c.extraVaryingCount;
+  l.extraVaryings = c.extraVaryings;
   return l;
 }
 
@@ -156,6 +158,13 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
         const u8 w = abi.vsOutLayout.texcoordWidth[tcIdx];
         return shaders::vsoutWidenTexcoordExpr("in.texcoord" + std::to_string(tcIdx), w);
       }
+      if (mod.major >= 3u) {
+        const int slot = abi.vsOutLayout.findExtraVaryingSlot(static_cast<u8>(inDecl.usage),
+                                                              static_cast<u8>(inDecl.usageIndex));
+        if (slot >= 0) {
+          return "float4(in.extraVarying" + std::to_string(slot) + ")";
+        }
+      }
       return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
     }
     case InputSemantic::Color: {
@@ -165,6 +174,11 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
         }
         if (inDecl.usageIndex == 1u) {
           return abi.vsOutLayout.secondaryColor ? "float4(in.secondaryColor)" : "float4(0.0f)";
+        }
+        const int slot = abi.vsOutLayout.findExtraVaryingSlot(static_cast<u8>(inDecl.usage),
+                                                              static_cast<u8>(inDecl.usageIndex));
+        if (slot >= 0) {
+          return "float4(in.extraVarying" + std::to_string(slot) + ")";
         }
         return "float4(0.0f)";
       }
@@ -180,6 +194,14 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
       return "float4(0.0f)";
     }
     case InputSemantic::Other: {
+      if (mod.major >= 3u) {
+        const int slot = abi.vsOutLayout.findExtraVaryingSlot(static_cast<u8>(inDecl.usage),
+                                                              static_cast<u8>(inDecl.usageIndex));
+        if (slot >= 0) {
+          return "float4(in.extraVarying" + std::to_string(slot) + ")";
+        }
+        return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
+      }
       if (inDecl.registerIndex < shaders::kMaxVsOutTexcoords &&
           (abi.vsOutLayout.texcoordMask & (1u << inDecl.registerIndex)) != 0u) {
         const u8 w = abi.vsOutLayout.texcoordWidth[inDecl.registerIndex];
@@ -328,6 +350,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
   preludeOpts.centroidColor = abi.centroidColor;
   preludeOpts.centroidSecondaryColor = abi.centroidSecondaryColor;
   preludeOpts.centroidTexcoordMask = abi.centroidTexcoordMask;
+  preludeOpts.centroidExtraVaryingMask = abi.centroidExtraVaryingMask;
   preludeOpts.centroidFogFactor = abi.centroidFogFactor;
 
   out << shaders::makeShaderPrelude(preludeOpts);
@@ -442,6 +465,10 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
           out << "  out.texcoord" << i << " = float4(0.0f, 0.0f, 0.0f, 1.0f)"
               << shaders::vsoutTexcoordSwizzle(w) << ";\n";
         }
+      }
+      for (u32 i = 0u; i < abi.vsOutLayout.extraVaryingCount && i < shaders::kMaxVsOutExtraVaryings;
+           ++i) {
+        out << "  out.extraVarying" << i << " = float4(0.0f);\n";
       }
       if (abi.vsOutLayout.fogFactor) out << "  out.fogFactor = 1.0f;\n";
       if (abi.vsOutLayout.pointSize) {
@@ -1296,6 +1323,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                     break;
                   case OutputSemantic::ClipDistance:
                     out << indent << "out.clipDistance0 = " << val << ";\n";
+                    break;
+                  case OutputSemantic::Extra:
+                    out << indent << "out.extraVarying" << o.registerIndex << " = " << val << ";\n";
                     break;
                   default:
                     break;

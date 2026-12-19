@@ -568,6 +568,11 @@ u64 hashVsOutLayoutFull(const shaders::VSOutLayout& l) noexcept {
     m(w);
   m((l.color ? 1ull : 0ull) | (l.secondaryColor ? 2ull : 0ull) | (l.fogFactor ? 4ull : 0ull) |
     (l.pointSize ? 8ull : 0ull));
+  m(l.extraVaryingCount);
+  for (std::size_t i = 0u; i < l.extraVaryingCount && i < shaders::kMaxVsOutExtraVaryings; ++i) {
+    m((static_cast<u64>(l.extraVaryings[i].usage) << 8u) |
+      static_cast<u64>(l.extraVaryings[i].usageIndex));
+  }
   return h;
 }
 

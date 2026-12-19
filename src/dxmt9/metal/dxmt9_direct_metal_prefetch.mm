@@ -1436,6 +1436,11 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
                               ? psUsagePtr->psLivenessWithFog
                               : psUsagePtr->psLivenessNoFog;
           resolvedVsOut.pointSize = isPointPrim;
+        } else if (psUsagePtr->hasPsLiveness) {
+          const auto& live = psUsagePtr->psLivenessNoFog;
+          resolvedVsOut.texcoordMask |= live.texcoordMask & 0xff00u;
+          resolvedVsOut.extraVaryingCount = live.extraVaryingCount;
+          resolvedVsOut.extraVaryings = live.extraVaryings;
         }
         key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
         key.pointSpriteActive =
