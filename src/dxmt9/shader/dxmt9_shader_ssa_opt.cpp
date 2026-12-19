@@ -1,3 +1,4 @@
+#include "dxmt9_opt_tables.generated.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "dxmt9_shader_ssa_internal.hpp"
 
@@ -78,13 +79,10 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveSha
         ((mod.abiContract.has_value() && samplerIndex < 16u &&
           ((mod.abiContract->shadowCompareUsedMask & (1u << samplerIndex)) != 0u)) ||
          (!mod.abiContract.has_value() && preserveShadowCompareZ));
-    const u8 baseMask = (is3d || mayCompareZ) ? 0x7u : 0x3u;
-    if (st.projected || st.kind == SampleKind::Project ||
-        ((st.kind == SampleKind::Bias || st.kind == SampleKind::Lod) &&
-         !st.biasOrLod.has_value())) {
-      return static_cast<u8>(baseMask | 0x8u);
-    }
-    return baseMask;
+    const bool needsW =
+        st.projected || st.kind == SampleKind::Project ||
+        ((st.kind == SampleKind::Bias || st.kind == SampleKind::Lod) && !st.biasOrLod.has_value());
+    return generated::sampleTexDemandedCoordMask(is3d, mayCompareZ, needsW);
   };
   auto sampleDerivMask = [&](const SampleTex& st) noexcept -> u8 {
     core::TextureType tt = core::TextureType::TwoD;
@@ -235,12 +233,20 @@ std::optional<float> provenLowerBoundForLane(const IrModule& mod, ValueId v, u8 
             switch (u.op) {
               case UnaryKind::Abs:
               case UnaryKind::Saturate:
-              case UnaryKind::Sqrt:
-              case UnaryKind::Rsq:
               case UnaryKind::Exp2:
               case UnaryKind::Exp:
               case UnaryKind::Frc:
                 return 0.0f;
+              case UnaryKind::Sqrt: {
+                // R-VERIF-28.2 (lb_transfer_functions_sound, buggy_unconditional_sqrt_lb_refuted):
+                // sqrt(x) is NaN when x < 0, so only certify lower bound 0.0f when x >= 0.0f.
+                const auto srcLb = provenLowerBoundForLane(mod, u.src, lane, depth + 1);
+                if (srcLb && *srcLb >= 0.0f) {
+                  return 0.0f;
+                }
+                return std::nullopt;
+              }
+              case UnaryKind::Rsq:
               case UnaryKind::Rcp: {
                 const auto srcLb = provenLowerBoundForLane(mod, u.src, lane, depth + 1);
                 if (srcLb && *srcLb >= 1.0e-6f) {
@@ -822,29 +828,55 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                 rebuilt.push_back(newId);
                 return ValueId{newId};
               };
-              if (isAllConstVal(expVal, 3.0f)) {
-                const ValueId x2 = emitMulBefore(base, base);
-                mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x2, base};
-                ++stats.simplifiedAlgebra;
-                blockMutated = true;
-              } else if (isAllConstVal(expVal, 4.0f)) {
-                const ValueId x2 = emitMulBefore(base, base);
-                mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x2, x2};
-                ++stats.simplifiedAlgebra;
-                blockMutated = true;
-              } else if (isAllConstVal(expVal, 8.0f)) {
-                const ValueId x2 = emitMulBefore(base, base);
-                const ValueId x4 = emitMulBefore(x2, x2);
-                mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x4, x4};
-                ++stats.simplifiedAlgebra;
-                blockMutated = true;
-              } else if (isAllConstVal(expVal, 16.0f)) {
-                const ValueId x2 = emitMulBefore(base, base);
-                const ValueId x4 = emitMulBefore(x2, x2);
-                const ValueId x8 = emitMulBefore(x4, x4);
-                mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x8, x8};
-                ++stats.simplifiedAlgebra;
-                blockMutated = true;
+              // R-VERIF-28.3 (opt_pow_strength_reduction_sound,
+              // buggy_unguarded_pow_negative_base_refuted): Metal pow(x, k) = exp2(k*log2(x))
+              // is NaN for x < 0, so strength-reduce only when base is proven >= 0.0f.
+              if (isProvenLowerBoundAtLeast(mod, base, 0xfu, 0.0f)) {
+                auto constIntExpKind = [&](ValueId v) -> generated::PowStrengthReduceKind {
+                  const auto cv = asConstFloatVec(mod, v);
+                  if (!cv) return generated::PowStrengthReduceKind::Keep;
+                  const float f = (*cv)[0];
+                  if (!std::isfinite(f) || f < 1.0f || f > 16.0f || std::floor(f) != f) {
+                    return generated::PowStrengthReduceKind::Keep;
+                  }
+                  if (!isAllConstVal(v, f)) return generated::PowStrengthReduceKind::Keep;
+                  return generated::classifyPowStrengthReduce(static_cast<u32>(f));
+                };
+                switch (constIntExpKind(expVal)) {
+                  case generated::PowStrengthReduceKind::Cube: {
+                    const ValueId x2 = emitMulBefore(base, base);
+                    mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x2, base};
+                    ++stats.simplifiedAlgebra;
+                    blockMutated = true;
+                    break;
+                  }
+                  case generated::PowStrengthReduceKind::Pow4: {
+                    const ValueId x2 = emitMulBefore(base, base);
+                    mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x2, x2};
+                    ++stats.simplifiedAlgebra;
+                    blockMutated = true;
+                    break;
+                  }
+                  case generated::PowStrengthReduceKind::Pow8: {
+                    const ValueId x2 = emitMulBefore(base, base);
+                    const ValueId x4 = emitMulBefore(x2, x2);
+                    mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x4, x4};
+                    ++stats.simplifiedAlgebra;
+                    blockMutated = true;
+                    break;
+                  }
+                  case generated::PowStrengthReduceKind::Pow16: {
+                    const ValueId x2 = emitMulBefore(base, base);
+                    const ValueId x4 = emitMulBefore(x2, x2);
+                    const ValueId x8 = emitMulBefore(x4, x4);
+                    mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x8, x8};
+                    ++stats.simplifiedAlgebra;
+                    blockMutated = true;
+                    break;
+                  }
+                  default:
+                    break;
+                }
               }
             }
           }
@@ -1185,13 +1217,37 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                 continue;
               }
             }
-          } else if (const auto* wm = std::get_if<WriteMaskMerge>(&inst.payload)) {
+          } else if (auto* wm = std::get_if<WriteMaskMerge>(&inst.payload)) {
             if (wm->mask == 0xfu) {
               replacement[instIdx] = wm->value;
               ++stats.simplifiedAlgebra;
               continue;
             }
-            if (wm->mask == 0u) {
+            if (wm->mask == 0u || wm->base == wm->value) {
+              replacement[instIdx] = wm->base;
+              ++stats.simplifiedAlgebra;
+              continue;
+            }
+            // R-VERIF-28.1 (writeMaskMerge_reductions_exact):
+            // 1) Outer write shadows inner WriteMaskMerge in `base`: drop inner write.
+            if (wm->base.valid() && wm->base.id < mod.instructions.size()) {
+              if (const auto* innerBase =
+                      std::get_if<WriteMaskMerge>(&mod.instructions[wm->base.id].payload);
+                  innerBase && generated::writeMaskShadowsInner(innerBase->mask, wm->mask)) {
+                wm->base = innerBase->base;
+                ++stats.simplifiedAlgebra;
+              }
+            }
+            // 2) Inner WriteMaskMerge in `value` covers every lane of `wm->mask`: bypass inner base.
+            if (wm->value.valid() && wm->value.id < mod.instructions.size()) {
+              if (const auto* innerVal =
+                      std::get_if<WriteMaskMerge>(&mod.instructions[wm->value.id].payload);
+                  innerVal && generated::writeMaskShadowsInner(wm->mask, innerVal->mask)) {
+                wm->value = innerVal->value;
+                ++stats.simplifiedAlgebra;
+              }
+            }
+            if (wm->base == wm->value) {
               replacement[instIdx] = wm->base;
               ++stats.simplifiedAlgebra;
               continue;
@@ -1357,14 +1413,26 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                   (void)tryMaxMinSat(bin->rhs, bin->lhs);
                 }
               } else if (bin->op == BinaryKind::Pow) {
-                if (isAllVal(bin->rhs, 1.0f)) {
-                  replacement[instIdx] = bin->lhs;
-                  ++stats.simplifiedAlgebra;
-                  continue;
-                }
-                if (isAllVal(bin->rhs, 2.0f)) {
-                  inst.payload = BinaryOp{BinaryKind::Mul, bin->lhs, bin->lhs};
-                  ++stats.simplifiedAlgebra;
+                // R-VERIF-28.3 (opt_pow_strength_reduction_sound): only sound on Metal
+                // when base is proven >= 0.0f.
+                if (isProvenLowerBoundAtLeast(mod, bin->lhs, 0xfu, 0.0f)) {
+                  const auto cv = asConstFloatVec(mod, bin->rhs);
+                  if (cv) {
+                    const float f = (*cv)[0];
+                    if (std::isfinite(f) && f >= 1.0f && f <= 16.0f && std::floor(f) == f &&
+                        isAllVal(bin->rhs, f)) {
+                      const auto kind = generated::classifyPowStrengthReduce(static_cast<u32>(f));
+                      if (kind == generated::PowStrengthReduceKind::Identity) {
+                        replacement[instIdx] = bin->lhs;
+                        ++stats.simplifiedAlgebra;
+                        continue;
+                      }
+                      if (kind == generated::PowStrengthReduceKind::Square) {
+                        inst.payload = BinaryOp{BinaryKind::Mul, bin->lhs, bin->lhs};
+                        ++stats.simplifiedAlgebra;
+                      }
+                    }
+                  }
                 }
               } else if (bin->op == BinaryKind::Mul) {
                 if (isAllVal(bin->rhs, 1.0f)) {

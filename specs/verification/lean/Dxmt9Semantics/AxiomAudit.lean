@@ -101,3 +101,19 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.Ffp.ffp_six_new_ops_distinct_from_arg1_fallback
 #print axioms Dxmt9Semantics.Ffp.ffp_ttff_divisor_in_bounds
 #print axioms Dxmt9Semantics.Ffp.ffp_material_source_exhaustive
+
+-- Safe Intermediate Optimization & Reduction Soundness (R-VERIF-28)
+#print axioms Dxmt9Semantics.Opt.swizzle_compose_exact
+#print axioms Dxmt9Semantics.Opt.swizzle_id_exact
+#print axioms Dxmt9Semantics.Opt.swizzle_writeMaskMerge_forwarding_sound
+#print axioms Dxmt9Semantics.Opt.writeMaskMerge_reductions_exact
+#print axioms Dxmt9Semantics.Opt.sampleTex_demanded_mask_sound
+#print axioms Dxmt9Semantics.Opt.lb_transfer_functions_sound
+#print axioms Dxmt9Semantics.Opt.buggy_unconditional_sqrt_lb_refuted
+#print axioms Dxmt9Semantics.Opt.opt_unary_and_minmax_sound
+#print axioms Dxmt9Semantics.Opt.opt_cmp_offset_fold_sound
+#print axioms Dxmt9Semantics.Opt.opt_d3d9_mad_zero_sound
+#print axioms Dxmt9Semantics.Opt.opt_ieee_mul_zero_unsound_refuted
+#print axioms Dxmt9Semantics.Opt.opt_pow_strength_reduction_sound
+#print axioms Dxmt9Semantics.Opt.buggy_unguarded_pow_negative_base_refuted
+#print axioms Dxmt9Semantics.Opt.opt_lrp_endpoints_sound

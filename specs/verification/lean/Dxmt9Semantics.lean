@@ -7,3 +7,4 @@ import Dxmt9Semantics.SamplerSemantics
 import Dxmt9Semantics.ResourceCopySemantics
 import Dxmt9Semantics.D3dbcSemantics
 import Dxmt9Semantics.FfpSemantics
+import Dxmt9Semantics.OptSemantics

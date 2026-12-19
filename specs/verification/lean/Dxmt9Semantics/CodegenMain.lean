@@ -24,6 +24,7 @@ open Dxmt9Semantics.Sampler
 open Dxmt9Semantics.ResourceCopy
 open Dxmt9Semantics.D3dbc
 open Dxmt9Semantics.Ffp
+open Dxmt9Semantics.Opt
 
 private def joinLines (lines : List String) : String :=
   String.intercalate "\n" lines ++ "\n"
@@ -952,6 +953,81 @@ private def emitShaderSemanticsHeader : String :=
     , "}  // namespace dxmt9::shaders::generated"
     ]
 
+private def emitOptTablesHeader : String :=
+  let sampleRow (is3d : Bool) : String :=
+    let r00 := sampleTexDemandedCoordMask is3d false false
+    let r01 := sampleTexDemandedCoordMask is3d false true
+    let r10 := sampleTexDemandedCoordMask is3d true false
+    let r11 := sampleTexDemandedCoordMask is3d true true
+    s!"    \{\{\{\{{r00}u, {r01}u}}, \{\{{r10}u, {r11}u}}}},"
+  let shadowRows : List String :=
+    (List.finRange 16).map fun m1 =>
+      let cols := (List.finRange 16).map fun m2 =>
+        match classifyWriteMaskShadow m1 m2 with
+        | .shadowInner => "1u"
+        | .keep => "0u"
+      s!"    \{\{{String.intercalate ", " cols}}},"
+  let powCols : String :=
+    String.intercalate ", " ((List.range 17).map fun k => s!"{powStrengthReduceKind k}u")
+  joinLines <|
+    banner "specs/verification/lean/Dxmt9Semantics/OptSemantics.lean (R-VERIF-28)" ++
+    [ ""
+    , "#include <array>"
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::ir::generated {"
+    , ""
+    , "// Proved SampleTex demanded coordinate lane mask [is3d][mayCompareZ][needsW] (R-VERIF-28.1)."
+    , "inline constexpr std::array<std::array<std::array<std::uint8_t, 2>, 2>, 2>"
+    , "    kSampleTexCoordMaskTable = {{"
+    , sampleRow false
+    , sampleRow true
+    , "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMask("
+    , "    bool is3d, bool mayCompareZ, bool needsW) noexcept {"
+    , "  return kSampleTexCoordMaskTable[is3d ? 1u : 0u][mayCompareZ ? 1u : 0u]"
+    , "                                 [needsW ? 1u : 0u];"
+    , "}"
+    , ""
+    , "// Proved WriteMaskMerge shadow table [innerMask][outerMask] (R-VERIF-28.1)."
+    , "// Value is 1u iff (innerMask & ~outerMask) == 0."
+    , "inline constexpr std::array<std::array<std::uint8_t, 16>, 16> kWriteMaskShadowTable = {{"
+    ] ++ shadowRows ++
+    [ "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr bool writeMaskShadowsInner("
+    , "    std::uint8_t innerMask, std::uint8_t outerMask) noexcept {"
+    , "  return kWriteMaskShadowTable[innerMask & 0xfu][outerMask & 0xfu] != 0u;"
+    , "}"
+    , ""
+    , "// Proved integer Pow(x, k) strength reduction kind for k in 0..16 (R-VERIF-28.3)."
+    , "// Only sound on Metal when base x is proven >= 0.0f."
+    , "enum class PowStrengthReduceKind : std::uint8_t {"
+    , "  Keep = 0,"
+    , "  Identity = 1,"
+    , "  Square = 2,"
+    , "  Cube = 3,"
+    , "  Pow4 = 4,"
+    , "  Pow8 = 5,"
+    , "  Pow16 = 6,"
+    , "};"
+    , ""
+    , "inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{"
+    , s!"    {powCols}"
+    , "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr PowStrengthReduceKind classifyPowStrengthReduce("
+    , "    std::uint32_t expNat) noexcept {"
+    , "  if (expNat >= kPowStrengthReduceKindTable.size()) {"
+    , "    return PowStrengthReduceKind::Keep;"
+    , "  }"
+    , "  return static_cast<PowStrengthReduceKind>(kPowStrengthReduceKindTable[expNat]);"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::ir::generated"
+    ]
+
 def main (args : List String) : IO UInt32 := do
   let stdout ← IO.getStdout
   let stderr ← IO.getStderr
@@ -971,6 +1047,9 @@ def main (args : List String) : IO UInt32 := do
   | ["shader_semantics"] =>
     stdout.putStr emitShaderSemanticsHeader
     return 0
+  | ["opt_tables"] =>
+    stdout.putStr emitOptTablesHeader
+    return 0
   | _ =>
-    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics>"
+    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables>"
     return 2

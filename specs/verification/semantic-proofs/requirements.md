@@ -440,3 +440,46 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/FfpSemantics.lean`,
 - **R-VERIF-27.3**: Projected `TTFF_*` divisor lane MUST stay within `1..3`
   (`ffp_ttff_divisor_in_bounds`), and `D3DMCS_*` (`0..2`) MUST map exhaustively
   (`ffp_material_source_exhaustive`).
+
+---
+
+## 28. Safe Intermediate Optimization & Reduction Soundness (`OptSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/OptSemantics.lean`,
+`src/dxmt9/shader/dxmt9_opt_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_shader_ssa_opt.cpp`,
+`tests/native/shader/shader_ssa_ir_spec.cpp`.
+
+- **R-VERIF-28.1 (Demanded-lane, Swizzle & WriteMaskMerge exact reduction)**:
+  1. `Swizzle` composition, identity elimination, and `WriteMaskMerge` forwarding
+     MUST preserve all 4 lanes bit-identically (`swizzle_compose_exact`,
+     `swizzle_id_exact`, `swizzle_writeMaskMerge_forwarding_sound`).
+  2. `WriteMaskMerge` reductions (`mask = 0xf -> value`, `mask = 0x0 -> base`,
+     `base = value -> base`, outer mask shadowing inner mask `(m1 & ~m2) == 0`,
+     and peeling inner value mask) MUST preserve all 4 lanes identically across
+     all `Fin 16 × Fin 16` mask pairs (`writeMaskMerge_reductions_exact`).
+  3. `SampleTex` demanded-coordinate mask (`[is3d][mayCompareZ][needsW]`) MUST
+     preserve `.xy`, include `.z` iff `is3d ∨ mayCompareZ`, and include `.w`
+     iff `needsW` (`sampleTex_demanded_mask_sound`).
+- **R-VERIF-28.2 (Interval / lower-bound abstract interpretation soundness)**:
+  `provenLowerBoundForLane` transfer functions (`Abs`, `Saturate`, `x*x`,
+  non-negative `Mul`, `Add`, `Sub(const)`, `Max`, `Min`, `Select`/`Cmp`/`Cnd`)
+  MUST satisfy the concretization invariant: whenever a lower bound `ge b` is
+  claimed, the concrete value is finite (never `NaN`) and `≥ b`
+  (`lb_transfer_functions_sound`). In particular, `Sqrt(x)` and `Rsq(x)` MUST
+  NOT claim `ge 0` unless `x` is proven `≥ 0` (`buggy_unconditional_sqrt_lb_refuted`).
+- **R-VERIF-28.3 (`ExtVal` & exact rational algebraic peephole soundness)**:
+  1. Algebraic reductions (`-(-x) = x`, `abs(abs(x)) = abs(x)`, `abs(-x) = abs(x)`,
+     `x ≥ 0 -> abs(x) = x`, `sat(sat(x)) = sat(x)`, `abs(sat(x)) = sat(x)`,
+     `-max(-a,-b) = min(a,b)`, `-min(-a,-b) = max(a,b)`, `min(max(x,0),1) = sat(x)`,
+     `max(min(x,1),0) = sat(x)`, `Cmp(±x ± k, b, c) -> Select(Ge, b, c)`,
+     `Lrp(0/1/same)`) MUST preserve exact semantics (`opt_unary_and_minmax_sound`,
+     `opt_cmp_offset_fold_sound`, `opt_lrp_endpoints_sound`).
+  2. D3D9 `Mad(0, b, c) -> c` and `Mad(a, 0, c) -> c` MUST be justified strictly
+     under D3D9 guarded `d3d9Mul` (`0 * NaN/Inf = 0`), with an explicit negative
+     control proving IEEE `mul(0, Inf) = NaN ≠ 0` (`opt_d3d9_mad_zero_sound`,
+     `opt_ieee_mul_zero_unsound_refuted`).
+  3. Small integer `Pow(x, k)` strength reduction (`k ∈ {1, 2, 3, 4, 8, 16}`)
+     MUST require `x` to be statically proven `≥ 0` (`opt_pow_strength_reduction_sound`,
+     `buggy_unguarded_pow_negative_base_refuted`), avoiding `pow(x < 0, k) = NaN`
+     divergence on Metal.

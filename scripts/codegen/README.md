@@ -42,4 +42,5 @@ agree on it; never edit generated build outputs.
   `src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`,
   `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
   `src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp`,
-  `src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`).
+  `src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+  `src/dxmt9/shader/dxmt9_opt_tables.generated.hpp`).

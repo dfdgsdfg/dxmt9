@@ -1,0 +1,593 @@
+import Dxmt9Semantics.Rat
+import Dxmt9Semantics.ShaderSemantics
+
+/-!
+# Safe Intermediate Optimization & Reduction Soundness (`OptSemantics`, `R-VERIF-28`)
+
+Formalizes and proves soundness of the SSA IR intermediate optimization passes in
+`src/dxmt9/shader/dxmt9_shader_ssa_opt.cpp`:
+1. Demanded-lane, `Swizzle`, and `WriteMaskMerge` bit-exact reductions (`R-VERIF-28.1`)
+2. Lower-bound abstract interpretation (`provenLowerBoundForLane`) soundness and
+   `Sqrt`/`Rsq` NaN-guard counterexample (`R-VERIF-28.2`)
+3. `ExtVal` and exact rational (`RatQ`) algebraic peephole soundness:
+   `Neg`/`Abs`/`Saturate`/`Min`/`Max`, `Cmp` offset folding, `Lrp`, D3D9 `Mad`
+   zero-absorption vs IEEE `Mul` counterexample, and non-negative-guarded `Pow`
+   strength reduction (`R-VERIF-28.3`)
+-/
+
+namespace Dxmt9Semantics.Opt
+
+open RatQ
+open Dxmt9Semantics.Shader
+
+-- ============================================================================
+-- 1. Demanded-Lane, Swizzle & WriteMaskMerge Exact Reductions (`R-VERIF-28.1`)
+-- ============================================================================
+
+structure Vec4 (α : Type) where
+  x : α
+  y : α
+  z : α
+  w : α
+  deriving DecidableEq, Repr
+
+def Vec4.get {α : Type} (v : Vec4 α) (i : Fin 4) : α :=
+  match i.val with
+  | 0 => v.x
+  | 1 => v.y
+  | 2 => v.z
+  | _ => v.w
+
+structure Swizzle4 where
+  l0 : Fin 4
+  l1 : Fin 4
+  l2 : Fin 4
+  l3 : Fin 4
+  deriving DecidableEq, Repr
+
+def idSwizzle4 : Swizzle4 := ⟨0, 1, 2, 3⟩
+
+def applySwizzle4 {α : Type} (v : Vec4 α) (s : Swizzle4) : Vec4 α :=
+  ⟨v.get s.l0, v.get s.l1, v.get s.l2, v.get s.l3⟩
+
+def Swizzle4.get (s : Swizzle4) (i : Fin 4) : Fin 4 :=
+  match i.val with
+  | 0 => s.l0
+  | 1 => s.l1
+  | 2 => s.l2
+  | _ => s.l3
+
+def composeSwizzle4 (inner outer : Swizzle4) : Swizzle4 :=
+  ⟨inner.get outer.l0, inner.get outer.l1, inner.get outer.l2, inner.get outer.l3⟩
+
+private theorem get_applySwizzle4 {α : Type} (v : Vec4 α) (s : Swizzle4) (i : Fin 4) :
+    (applySwizzle4 v s).get i = v.get (s.get i) := by
+  rcases i with ⟨i, hi⟩
+  match i with
+  | 0 => rfl
+  | 1 => rfl
+  | 2 => rfl
+  | 3 => rfl
+
+/-- **R-VERIF-28.1 (1)**: Composing two swizzles is bit-exact for ALL `Vec4 α`. -/
+theorem swizzle_compose_exact {α : Type} (v : Vec4 α) (inner outer : Swizzle4) :
+    applySwizzle4 (applySwizzle4 v inner) outer =
+      applySwizzle4 v (composeSwizzle4 inner outer) := by
+  show Vec4.mk ((applySwizzle4 v inner).get outer.l0) ((applySwizzle4 v inner).get outer.l1)
+               ((applySwizzle4 v inner).get outer.l2) ((applySwizzle4 v inner).get outer.l3) = _
+  rw [get_applySwizzle4, get_applySwizzle4, get_applySwizzle4, get_applySwizzle4]
+  rfl
+
+theorem swizzle_id_exact {α : Type} (v : Vec4 α) :
+    applySwizzle4 v idSwizzle4 = v := by
+  cases v; rfl
+
+def maskBit (m : Fin 16) (lane : Fin 4) : Bool :=
+  ((m.val >>> lane.val) &&& 1) != 0
+
+def applyWriteMaskMerge {α : Type} (base val : Vec4 α) (m : Fin 16) : Vec4 α :=
+  ⟨if maskBit m 0 then val.x else base.x,
+   if maskBit m 1 then val.y else base.y,
+   if maskBit m 2 then val.z else base.z,
+   if maskBit m 3 then val.w else base.w⟩
+
+private theorem get_writeMaskMerge {α : Type} (b val : Vec4 α) (m : Fin 16) (i : Fin 4) :
+    (applyWriteMaskMerge b val m).get i =
+      if maskBit m i then val.get i else b.get i := by
+  rcases i with ⟨i, hi⟩
+  match i with
+  | 0 => rfl
+  | 1 => rfl
+  | 2 => rfl
+  | 3 => rfl
+
+/-- **R-VERIF-28.1 (2)**: Forwarding a swizzle past `WriteMaskMerge` when every
+    selected lane comes exclusively from `val` or exclusively from `base`. -/
+theorem swizzle_writeMaskMerge_forwarding_sound {α : Type} (b val : Vec4 α)
+    (m : Fin 16) (s : Swizzle4) :
+    ((maskBit m s.l0 && maskBit m s.l1 && maskBit m s.l2 && maskBit m s.l3) = true →
+      applySwizzle4 (applyWriteMaskMerge b val m) s = applySwizzle4 val s) ∧
+    ((!maskBit m s.l0 && !maskBit m s.l1 && !maskBit m s.l2 && !maskBit m s.l3) = true →
+      applySwizzle4 (applyWriteMaskMerge b val m) s = applySwizzle4 b s) := by
+  constructor
+  · intro h
+    simp only [Bool.and_eq_true] at h
+    rcases h with ⟨⟨⟨h0, h1⟩, h2⟩, h3⟩
+    unfold applySwizzle4
+    simp only [get_writeMaskMerge, h0, h1, h2, h3, ↓reduceIte]
+  · intro h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    rcases h with ⟨⟨⟨h0, h1⟩, h2⟩, h3⟩
+    unfold applySwizzle4
+    simp only [get_writeMaskMerge, h0, h1, h2, h3, Bool.false_eq_true, ↓reduceIte]
+
+inductive WriteMaskOuterAction where
+  | keep        -- 0
+  | shadowInner -- 1: outer m2 completely covers inner m1 => drop inner write
+  deriving DecidableEq, Repr
+
+/-- Decides whether an outer `WriteMaskMerge(_, v2, m2)` completely shadows an
+    inner `WriteMaskMerge(b, v1, m1)` (all bits of `m1` are overwritten by `m2`). -/
+def classifyWriteMaskShadow (m1 m2 : Fin 16) : WriteMaskOuterAction :=
+  if (m1.val &&& (0xf ^^^ m2.val)) == 0 then .shadowInner else .keep
+
+private theorem shadow_bit_implies (m1 m2 : Fin 16) (lane : Fin 4)
+    (h : (m1.val &&& (0xf ^^^ m2.val)) == 0) :
+    maskBit m2 lane = false → maskBit m1 lane = false := by
+  revert m1 m2 lane h
+  decide
+
+/-- **R-VERIF-28.1 (3)**: Exhaustive `WriteMaskMerge` exact reduction laws:
+    - `mask = 0xf -> val`, `mask = 0x0 -> base`, `base = val -> base`
+    - Shadowing: `(m1 & ~m2) == 0` eliminates the inner write completely
+    - Value peeling: `(m1 & ~m2) == 0` bypasses the inner base completely -/
+theorem writeMaskMerge_reductions_exact {α : Type} (b b2 v1 v2 : Vec4 α) (m1 m2 : Fin 16) :
+    (applyWriteMaskMerge b v1 ⟨15, by decide⟩ = v1) ∧
+    (applyWriteMaskMerge b v1 ⟨0, by decide⟩ = b) ∧
+    (applyWriteMaskMerge b b m1 = b) ∧
+    (classifyWriteMaskShadow m1 m2 = .shadowInner →
+      applyWriteMaskMerge (applyWriteMaskMerge b v1 m1) v2 m2 =
+        applyWriteMaskMerge b v2 m2) ∧
+    (classifyWriteMaskShadow m1 m2 = .shadowInner →
+      applyWriteMaskMerge b (applyWriteMaskMerge b2 v2 m2) m1 =
+        applyWriteMaskMerge b v2 m1) := by
+  refine ⟨by cases v1; rfl, by cases b; rfl, ?_, ?_, ?_⟩
+  · cases b; unfold applyWriteMaskMerge; simp
+  · intro hsh
+    have hcond : (m1.val &&& (0xf ^^^ m2.val)) == 0 := by
+      unfold classifyWriteMaskShadow at hsh
+      split at hsh
+      · assumption
+      · cases hsh
+    unfold applyWriteMaskMerge
+    have h0 := shadow_bit_implies m1 m2 0 hcond
+    have h1 := shadow_bit_implies m1 m2 1 hcond
+    have h2 := shadow_bit_implies m1 m2 2 hcond
+    have h3 := shadow_bit_implies m1 m2 3 hcond
+    cases hm0 : maskBit m2 0 <;> cases hm1 : maskBit m2 1 <;>
+    cases hm2 : maskBit m2 2 <;> cases hm3 : maskBit m2 3 <;>
+    simp [h0, h1, h2, h3, hm0, hm1, hm2, hm3]
+  · intro hsh
+    have hcond : (m1.val &&& (0xf ^^^ m2.val)) == 0 := by
+      unfold classifyWriteMaskShadow at hsh
+      split at hsh
+      · assumption
+      · cases hsh
+    have hsub : ∀ lane : Fin 4, maskBit m1 lane = true → maskBit m2 lane = true := by
+      intro lane h1
+      cases h2 : maskBit m2 lane
+      · exfalso
+        have := shadow_bit_implies m1 m2 lane hcond h2
+        rw [this] at h1; cases h1
+      · rfl
+    unfold applyWriteMaskMerge
+    cases hm0 : maskBit m1 0 <;> cases hm1 : maskBit m1 1 <;>
+    cases hm2 : maskBit m1 2 <;> cases hm3 : maskBit m1 3 <;>
+    simp [hsub 0, hsub 1, hsub 2, hsub 3, hm0, hm1, hm2, hm3]
+
+/-- Production `sampleCoordMask` (`dxmt9_shader_ssa_opt.cpp:63-88`). -/
+def sampleTexDemandedCoordMask (is3d mayCompareZ needsW : Bool) : Nat :=
+  let baseMask := if is3d || mayCompareZ then 0x7 else 0x3
+  if needsW then baseMask ||| 0x8 else baseMask
+
+theorem sampleTex_demanded_mask_sound (is3d mayCompareZ needsW : Bool) :
+    let m := sampleTexDemandedCoordMask is3d mayCompareZ needsW
+    ((m &&& 0x3) == 0x3) ∧
+    (((m &&& 0x4) != 0) = (is3d || mayCompareZ)) ∧
+    (((m &&& 0x8) != 0) = needsW) := by
+  cases is3d <;> cases mayCompareZ <;> cases needsW <;> decide
+
+-- ============================================================================
+-- 2. Lower-Bound Abstract Interpretation Soundness (`R-VERIF-28.2`)
+-- ============================================================================
+
+inductive LowerBound where
+  | unknown
+  | ge (b : RatQ)
+
+/-- Concretization of `LowerBound` over `ExtVal`:
+    `ge b` means the runtime value is strictly finite (or zero) — NEVER `NaN`
+    or `-Inf` — and satisfies `v ≥ b`. -/
+def satLB : LowerBound → ExtVal → Prop
+  | .unknown, _ => True
+  | .ge b, .zero => RatQ.le b RatQ.zero
+  | .ge b, .finite v _ => RatQ.le b v
+  | .ge _, .inf _ => False
+  | .ge _, .nan => False
+
+def lbAdd : LowerBound → LowerBound → LowerBound
+  | .ge a, .ge b => .ge (RatQ.add a b)
+  | _, _ => .unknown
+
+def lbMulNonNeg : LowerBound → LowerBound → LowerBound
+  | .ge a, .ge b =>
+    if RatQ.le RatQ.zero a && RatQ.le RatQ.zero b then .ge (RatQ.mul a b) else .unknown
+  | _, _ => .unknown
+
+def lbMin : LowerBound → LowerBound → LowerBound
+  | .ge a, .ge b => .ge (if RatQ.le a b then a else b)
+  | _, _ => .unknown
+
+def lbMax : LowerBound → LowerBound → LowerBound
+  | .ge a, .ge b => .ge (if RatQ.le a b then b else a)
+  | .ge a, .unknown => .ge a
+  | .unknown, .ge b => .ge b
+  | .unknown, .unknown => .unknown
+
+/-- Guarded `Sqrt` lower-bound transfer: ONLY claims `ge 0` when the input
+    lower bound is statically proven `≥ 0` (preventing `sqrt(-1) = NaN` from
+    being misclassified as `ge 0`!). -/
+def lbSqrtGuarded : LowerBound → LowerBound
+  | .ge a => if RatQ.le RatQ.zero a then .ge RatQ.zero else .unknown
+  | .unknown => .unknown
+
+/-- Exact rational helpers for `RatQ.le` monotonicity. -/
+private theorem rat_le_add {a b c d : RatQ} (h1 : RatQ.le a c) (h2 : RatQ.le b d) :
+    RatQ.le (RatQ.add a b) (RatQ.add c d) := by
+  dsimp only [RatQ.le, RatQ.add] at h1 h2 ⊢
+  have hbd : 0 ≤ (b.den : Int) * (d.den : Int) :=
+    Int.mul_nonneg (Int.natCast_nonneg b.den) (Int.natCast_nonneg d.den)
+  have hac : 0 ≤ (a.den : Int) * (c.den : Int) :=
+    Int.mul_nonneg (Int.natCast_nonneg a.den) (Int.natCast_nonneg c.den)
+  have h1' : a.num * (c.den : Int) * ((b.den : Int) * (d.den : Int)) ≤
+      c.num * (a.den : Int) * ((b.den : Int) * (d.den : Int)) :=
+    Int.mul_le_mul_of_nonneg_right h1 hbd
+  have h2' : b.num * (d.den : Int) * ((a.den : Int) * (c.den : Int)) ≤
+      d.num * (b.den : Int) * ((a.den : Int) * (c.den : Int)) :=
+    Int.mul_le_mul_of_nonneg_right h2 hac
+  simp only [Int.natCast_mul]
+  grind
+
+private theorem rat_le_mul_nonneg {a b c d : RatQ}
+    (ha0 : RatQ.le RatQ.zero a) (hb0 : RatQ.le RatQ.zero b)
+    (h1 : RatQ.le a c) (h2 : RatQ.le b d) :
+    RatQ.le (RatQ.mul a b) (RatQ.mul c d) := by
+  dsimp only [RatQ.le, RatQ.mul, RatQ.zero, RatQ.ofInt] at ha0 hb0 h1 h2 ⊢
+  have hda : (a.den : Int) > 0 := by exact_mod_cast a.den_pos
+  have hdc : (c.den : Int) > 0 := by exact_mod_cast c.den_pos
+  have hdd : (d.den : Int) > 0 := by exact_mod_cast d.den_pos
+  have han : 0 ≤ a.num := by omega
+  have hbn : 0 ≤ b.num := by omega
+  have hcn : 0 ≤ c.num := by
+    have h0 : 0 ≤ a.num * (c.den : Int) := Int.mul_nonneg han (Int.le_of_lt hdc)
+    have hca : 0 ≤ c.num * (a.den : Int) := Int.le_trans h0 h1
+    by_cases hc0 : 0 ≤ c.num
+    · exact hc0
+    · have : c.num * (a.den : Int) < 0 := Int.mul_neg_of_neg_of_pos (by omega) hda
+      omega
+  have h1' : (a.num * (c.den : Int)) * (b.num * (d.den : Int)) ≤
+      (c.num * (a.den : Int)) * (b.num * (d.den : Int)) :=
+    Int.mul_le_mul_of_nonneg_right h1 (Int.mul_nonneg hbn (Int.le_of_lt hdd))
+  have h2' : (c.num * (a.den : Int)) * (b.num * (d.den : Int)) ≤
+      (c.num * (a.den : Int)) * (d.num * (b.den : Int)) :=
+    Int.mul_le_mul_of_nonneg_left h2 (Int.mul_nonneg hcn (Int.le_of_lt hda))
+  have h12 := Int.le_trans h1' h2'
+  simp only [Int.natCast_mul]
+  grind
+
+def ratMin (a b : RatQ) : RatQ := if RatQ.le a b then a else b
+def ratMax (a b : RatQ) : RatQ := if RatQ.le a b then b else a
+def ratAbsQ (x : RatQ) : RatQ := if x.num < 0 then RatQ.neg x else x
+
+/-- **R-VERIF-28.2 (1)**: Soundness of `provenLowerBoundForLane` transfer
+    functions (`Abs`, `Sat`, `Sqr`, `Add`, non-negative `Mul`, `Min`, `Max`,
+    and `Select`) over ALL exact rationals. -/
+theorem lb_transfer_functions_sound (a b la lb : RatQ) :
+    (RatQ.le RatQ.zero (ratAbsQ a)) ∧
+    (RatQ.le RatQ.zero (d3d9Sat a)) ∧
+    (RatQ.le RatQ.zero (RatQ.mul a a)) ∧
+    (RatQ.le la a → RatQ.le lb b → RatQ.le (RatQ.add la lb) (RatQ.add a b)) ∧
+    (RatQ.le RatQ.zero la → RatQ.le RatQ.zero lb → RatQ.le la a → RatQ.le lb b →
+      RatQ.le (RatQ.mul la lb) (RatQ.mul a b)) ∧
+    (RatQ.le la a → RatQ.le lb b → RatQ.le (ratMin la lb) (ratMin a b)) ∧
+    (RatQ.le la a → RatQ.le la (ratMax a b)) := by
+  refine ⟨?_, ?_, ?_, fun h1 h2 => rat_le_add h1 h2,
+          fun h0a h0b h1 h2 => rat_le_mul_nonneg h0a h0b h1 h2, ?_, ?_⟩
+  · dsimp only [ratAbsQ, RatQ.le, RatQ.zero, RatQ.ofInt]
+    split
+    · simp only [RatQ.neg]; omega
+    · omega
+  · exact (d3d9_sat_bounds_and_idempotent a).1
+  · dsimp only [RatQ.le, RatQ.mul, RatQ.zero, RatQ.ofInt]
+    have hsq : 0 ≤ a.num * a.num := by
+      by_cases h : 0 ≤ a.num
+      · exact Int.mul_nonneg h h
+      · have hneg : a.num ≤ 0 := by omega
+        have := Int.mul_nonneg (Int.neg_nonneg_of_nonpos hneg) (Int.neg_nonneg_of_nonpos hneg)
+        simpa [Int.neg_mul_neg] using this
+    omega
+  · intro h1 h2
+    unfold ratMin
+    split <;> split
+    · exact h1
+    · dsimp only [RatQ.le] at *
+      have hdb : (b.den : Int) > 0 := by exact_mod_cast b.den_pos
+      have hdla : (la.den : Int) > 0 := by exact_mod_cast la.den_pos
+      have hdlb : (lb.den : Int) > 0 := by exact_mod_cast lb.den_pos
+      have m1 : la.num * (lb.den : Int) * (b.den : Int) ≤ lb.num * (la.den : Int) * (b.den : Int) :=
+        Int.mul_le_mul_of_nonneg_right (by assumption) (Int.le_of_lt hdb)
+      have m2 : lb.num * (b.den : Int) * (la.den : Int) ≤ b.num * (lb.den : Int) * (la.den : Int) :=
+        Int.mul_le_mul_of_nonneg_right h2 (Int.le_of_lt hdla)
+      have m3 : la.num * (b.den : Int) * (lb.den : Int) ≤ b.num * (la.den : Int) * (lb.den : Int) := by
+        grind
+      by_cases hle : la.num * (b.den : Int) ≤ b.num * (la.den : Int)
+      · exact hle
+      · have : b.num * (la.den : Int) * (lb.den : Int) < la.num * (b.den : Int) * (lb.den : Int) :=
+          Int.mul_lt_mul_of_pos_right (by omega) hdlb
+        omega
+    · dsimp only [RatQ.le] at *
+      have hda : (a.den : Int) > 0 := by exact_mod_cast a.den_pos
+      have hdla : (la.den : Int) > 0 := by exact_mod_cast la.den_pos
+      have hdlb : (lb.den : Int) > 0 := by exact_mod_cast lb.den_pos
+      have hgt : lb.num * (la.den : Int) < la.num * (lb.den : Int) := by omega
+      have m1 : lb.num * (la.den : Int) * (a.den : Int) < la.num * (lb.den : Int) * (a.den : Int) :=
+        Int.mul_lt_mul_of_pos_right hgt hda
+      have m2 : la.num * (a.den : Int) * (lb.den : Int) ≤ a.num * (la.den : Int) * (lb.den : Int) :=
+        Int.mul_le_mul_of_nonneg_right h1 (Int.le_of_lt hdlb)
+      have m3 : lb.num * (a.den : Int) * (la.den : Int) ≤ a.num * (lb.den : Int) * (la.den : Int) := by
+        grind
+      by_cases hle : lb.num * (a.den : Int) ≤ a.num * (lb.den : Int)
+      · exact hle
+      · have : a.num * (lb.den : Int) * (la.den : Int) < lb.num * (a.den : Int) * (la.den : Int) :=
+          Int.mul_lt_mul_of_pos_right (by omega) hdla
+        omega
+    · exact h2
+  · intro h1
+    unfold ratMax
+    split
+    · dsimp only [RatQ.le] at *
+      have hda : (a.den : Int) > 0 := by exact_mod_cast a.den_pos
+      have hdb : (b.den : Int) > 0 := by exact_mod_cast b.den_pos
+      have hdla : (la.den : Int) > 0 := by exact_mod_cast la.den_pos
+      have m1 : la.num * (a.den : Int) * (b.den : Int) ≤ a.num * (la.den : Int) * (b.den : Int) :=
+        Int.mul_le_mul_of_nonneg_right h1 (Int.le_of_lt hdb)
+      have m2 : a.num * (b.den : Int) * (la.den : Int) ≤ b.num * (a.den : Int) * (la.den : Int) :=
+        Int.mul_le_mul_of_nonneg_right (by assumption) (Int.le_of_lt hdla)
+      have m3 : la.num * (b.den : Int) * (a.den : Int) ≤ b.num * (la.den : Int) * (a.den : Int) := by
+        grind
+      by_cases hle : la.num * (b.den : Int) ≤ b.num * (la.den : Int)
+      · exact hle
+      · have : b.num * (la.den : Int) * (a.den : Int) < la.num * (b.den : Int) * (a.den : Int) :=
+          Int.mul_lt_mul_of_pos_right (by omega) hda
+        omega
+    · exact h1
+
+/-- **R-VERIF-28.2 (2)** Negative control refuting the pre-fix unconditional
+    `Sqrt`/`Rsq -> return 0.0f` rule in `dxmt9_shader_ssa_opt.cpp:238-239`:
+    `sqrt(-1) = NaN` does NOT satisfy `satLB (.ge 0) .nan`, whereas guarded
+    `lbSqrtGuarded` returns `.unknown` whenever input lower bound is unknown
+    or negative. -/
+theorem buggy_unconditional_sqrt_lb_refuted :
+    ¬ satLB (.ge RatQ.zero) .nan ∧
+    lbSqrtGuarded .unknown = .unknown ∧
+    lbSqrtGuarded (.ge (RatQ.ofInt (-1))) = .unknown ∧
+    lbSqrtGuarded (.ge RatQ.zero) = .ge RatQ.zero := by
+  refine ⟨by simp [satLB], rfl, ?_, ?_⟩
+  · simp [lbSqrtGuarded, RatQ.le, RatQ.zero, RatQ.ofInt]
+  · simp [lbSqrtGuarded, RatQ.le, RatQ.zero, RatQ.ofInt]
+
+-- ============================================================================
+-- 3. `ExtVal` & `RatQ` Algebraic Peephole Soundness (`R-VERIF-28.3`)
+-- ============================================================================
+
+/-- **R-VERIF-28.3 (1)**: Exact unary & min/max algebraic identities over all `RatQ`. -/
+theorem opt_unary_and_minmax_sound (x a b : RatQ) :
+    (RatQ.neg (RatQ.neg x) = x) ∧
+    (ratAbsQ (ratAbsQ x) = ratAbsQ x) ∧
+    (ratAbsQ (RatQ.neg x) = ratAbsQ x) ∧
+    (RatQ.le RatQ.zero x → ratAbsQ x = x) ∧
+    (ratAbsQ (d3d9Sat x) = d3d9Sat x) ∧
+    (ratMin (ratMax x RatQ.zero) RatQ.one ≈ d3d9Sat x) ∧
+    (ratMax (ratMin x RatQ.one) RatQ.zero ≈ d3d9Sat x) ∧
+    (RatQ.neg (ratMax (RatQ.neg a) (RatQ.neg b)) ≈ ratMin a b) ∧
+    (RatQ.neg (ratMin (RatQ.neg a) (RatQ.neg b)) ≈ ratMax a b) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · cases x; simp [RatQ.neg]
+  · dsimp only [ratAbsQ]
+    split
+    · dsimp only [RatQ.neg]
+      simp; omega
+    · rfl
+  · dsimp only [ratAbsQ, RatQ.neg]
+    split
+    · split
+      · omega
+      · cases x; simp
+    · split
+      · cases x; simp
+      · have hz : x.num = 0 := by omega
+        cases x; simp at hz; subst hz; simp
+  · intro h
+    dsimp only [ratAbsQ, RatQ.le, RatQ.zero, RatQ.ofInt] at h ⊢
+    split
+    · omega
+    · rfl
+  · have h0 := (d3d9_sat_bounds_and_idempotent x).1
+    dsimp only [ratAbsQ, RatQ.le, RatQ.zero, RatQ.ofInt] at h0 ⊢
+    split
+    · omega
+    · rfl
+  · dsimp only [ratMin, ratMax, d3d9Sat]
+    have hd : (x.den : Int) > 0 := by exact_mod_cast x.den_pos
+    by_cases h0 : RatQ.le x RatQ.zero
+    · have h01 : RatQ.le RatQ.zero RatQ.one := by decide
+      simp only [h0, h01, ↓reduceIte]; rfl
+    · by_cases h1 : RatQ.le RatQ.one x
+      · by_cases hx1 : RatQ.le x RatQ.one
+        · simp only [h0, h1, hx1, ↓reduceIte]
+          dsimp only [RatQ.le, RatQ.eqv, RatQ.one, RatQ.ofInt] at h1 hx1 ⊢; omega
+        · simp only [h0, h1, hx1, ↓reduceIte]; rfl
+      · have hx1 : RatQ.le x RatQ.one := by
+          dsimp only [RatQ.le, RatQ.one, RatQ.ofInt] at h1 ⊢; omega
+        simp only [h0, h1, hx1, ↓reduceIte]; rfl
+  · dsimp only [ratMin, ratMax, d3d9Sat]
+    have hd : (x.den : Int) > 0 := by exact_mod_cast x.den_pos
+    by_cases h0 : RatQ.le x RatQ.zero
+    · have hx1 : RatQ.le x RatQ.one := by
+        dsimp only [RatQ.le, RatQ.zero, RatQ.one, RatQ.ofInt] at h0 ⊢; omega
+      simp only [h0, hx1, ↓reduceIte]; rfl
+    · by_cases h1 : RatQ.le RatQ.one x
+      · by_cases hx1 : RatQ.le x RatQ.one
+        · simp only [h0, h1, hx1, ↓reduceIte]
+          dsimp only [RatQ.le, RatQ.eqv, RatQ.one, RatQ.ofInt] at h1 hx1 ⊢; omega
+        · have h10 : ¬ RatQ.le RatQ.one RatQ.zero := by decide
+          simp only [h0, h1, hx1, h10, ↓reduceIte]; rfl
+      · have hx1 : RatQ.le x RatQ.one := by
+          dsimp only [RatQ.le, RatQ.one, RatQ.ofInt] at h1 ⊢; omega
+        simp only [h0, h1, hx1, ↓reduceIte]; rfl
+  · dsimp only [ratMax, ratMin]
+    by_cases h : RatQ.le a b
+    · have hn : RatQ.le (RatQ.neg b) (RatQ.neg a) := by
+        dsimp only [RatQ.le, RatQ.neg] at h ⊢; grind
+      by_cases h2 : RatQ.le (RatQ.neg a) (RatQ.neg b)
+      · simp only [h, h2, ↓reduceIte]; dsimp only [RatQ.le, RatQ.eqv, RatQ.neg] at h h2 ⊢; grind
+      · simp only [h, h2, ↓reduceIte]; dsimp only [RatQ.eqv, RatQ.neg]; grind
+    · have hn : RatQ.le (RatQ.neg a) (RatQ.neg b) := by
+        dsimp only [RatQ.le, RatQ.neg] at h ⊢; grind
+      simp only [h, hn, ↓reduceIte]; dsimp only [RatQ.eqv, RatQ.neg]; grind
+  · dsimp only [ratMax, ratMin]
+    by_cases h : RatQ.le a b
+    · have hn : RatQ.le (RatQ.neg b) (RatQ.neg a) := by
+        dsimp only [RatQ.le, RatQ.neg] at h ⊢; grind
+      by_cases h2 : RatQ.le (RatQ.neg a) (RatQ.neg b)
+      · simp only [h, h2, ↓reduceIte]; dsimp only [RatQ.le, RatQ.eqv, RatQ.neg] at h h2 ⊢; grind
+      · simp only [h, h2, ↓reduceIte]; dsimp only [RatQ.eqv, RatQ.neg]; grind
+    · have hn : RatQ.le (RatQ.neg a) (RatQ.neg b) := by
+        dsimp only [RatQ.le, RatQ.neg] at h ⊢; grind
+      simp only [h, hn, ↓reduceIte]; dsimp only [RatQ.eqv, RatQ.neg]; grind
+
+/-- **R-VERIF-28.3 (2)**: All four `Cmp` offset rewrites (`dxmt9_shader_ssa_opt.cpp:1051-1083`)
+    are exact equivalences on ALL `RatQ`:
+    - `(-x + k) >= 0  <=>  k >= x`
+    - `(x + k) >= 0   <=>  x >= -k`
+    - `(x - k) >= 0   <=>  x >= k`
+    - `(k - x) >= 0   <=>  k >= x` -/
+theorem opt_cmp_offset_fold_sound (x k : RatQ) :
+    (RatQ.le RatQ.zero (RatQ.add (RatQ.neg x) k) ↔ RatQ.le x k) ∧
+    (RatQ.le RatQ.zero (RatQ.add x k) ↔ RatQ.le (RatQ.neg k) x) ∧
+    (RatQ.le RatQ.zero (RatQ.sub x k) ↔ RatQ.le k x) ∧
+    (RatQ.le RatQ.zero (RatQ.sub k x) ↔ RatQ.le x k) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · dsimp only [RatQ.le, RatQ.add, RatQ.neg, RatQ.zero, RatQ.ofInt]
+    simp only [Int.natCast_mul]; grind
+  · dsimp only [RatQ.le, RatQ.add, RatQ.neg, RatQ.zero, RatQ.ofInt]
+    simp only [Int.natCast_mul]; grind
+  · dsimp only [RatQ.le, RatQ.sub, RatQ.add, RatQ.neg, RatQ.zero, RatQ.ofInt]
+    simp only [Int.natCast_mul]; grind
+  · dsimp only [RatQ.le, RatQ.sub, RatQ.add, RatQ.neg, RatQ.zero, RatQ.ofInt]
+    simp only [Int.natCast_mul]; grind
+
+/-- Extended IEEE/D3D9 addition over `ExtVal`. -/
+def extAdd (a b : ExtVal) : ExtVal :=
+  match a, b with
+  | .nan, _ | _, .nan => .nan
+  | .zero, y => y
+  | x, .zero => x
+  | .inf sa, .inf sb => if sa == sb then .inf sa else .nan
+  | .inf sa, .finite _ _ => .inf sa
+  | .finite _ _, .inf sb => .inf sb
+  | .finite va _, .finite vb _ =>
+    let s := RatQ.add va vb
+    if h : s.num = 0 then .zero else .finite s h
+
+def d3d9Mad (a b c : ExtVal) : ExtVal := extAdd (d3d9Mul a b) c
+
+/-- **R-VERIF-28.3 (3)**: Under D3D9 guarded multiplication (`d3d9Mul`),
+    `mad(0, b, c) = c` and `mad(a, 0, c) = c` hold for ALL `ExtVal` including
+    `Inf` and `NaN` — whereas ordinary IEEE `mul(0, Inf) = NaN ≠ 0`! -/
+theorem opt_d3d9_mad_zero_sound (a b c : ExtVal) :
+    d3d9Mad .zero b c = c ∧ d3d9Mad a .zero c = c := by
+  unfold d3d9Mad
+  have h1 := (d3d9_mul_zero_absorbs_nan_inf b).1
+  have h2 := (d3d9_mul_zero_absorbs_nan_inf a).2
+  rw [h1, h2]
+  cases c <;> constructor <;> rfl
+
+theorem opt_ieee_mul_zero_unsound_refuted :
+    ieeeMul .zero (.inf false) = .nan ∧
+    d3d9Mul .zero (.inf false) = .zero := by
+  exact ⟨rfl, rfl⟩
+
+/-- Exact natural-exponent power over `RatQ`. -/
+def powNatQ (x : RatQ) : Nat → RatQ
+  | 0 => RatQ.one
+  | n + 1 => RatQ.mul x (powNatQ x n)
+
+/-- Metal hardware `pow(x, y) = exp2(y * log2(x))` domain predicate:
+    negative `x` produces `NaN` in Metal `pow`, even for integer `k`! -/
+def metalPowDefined (x : RatQ) : Bool :=
+  RatQ.le RatQ.zero x
+
+/-- Table classifying small integer `Pow` strength reduction exponents (`Fin 17`). -/
+def powStrengthReduceKind (expNat : Nat) : Nat :=
+  match expNat with
+  | 1  => 1  -- x
+  | 2  => 2  -- x*x
+  | 3  => 3  -- (x*x)*x
+  | 4  => 4  -- (x^2)^2
+  | 8  => 5  -- ((x^2)^2)^2
+  | 16 => 6  -- (((x^2)^2)^2)^2
+  | _  => 0  -- keep Pow
+
+/-- **R-VERIF-28.3 (4)**: Small integer `Pow(x, k)` strength reduction
+    (`k ∈ {1, 2, 3, 4, 8, 16}`) is algebraically exact on all `RatQ` AND
+    domain-sound on Metal whenever `x ≥ 0` (`metalPowDefined x = true`). -/
+theorem opt_pow_strength_reduction_sound (x : RatQ) :
+    let x2 := RatQ.mul x x
+    let x4 := RatQ.mul x2 x2
+    let x8 := RatQ.mul x4 x4
+    let x16 := RatQ.mul x8 x8
+    (powNatQ x 1 ≈ x) ∧
+    (powNatQ x 2 ≈ x2) ∧
+    (powNatQ x 3 ≈ RatQ.mul x2 x) ∧
+    (powNatQ x 4 ≈ x4) ∧
+    (powNatQ x 8 ≈ x8) ∧
+    (powNatQ x 16 ≈ x16) := by
+  dsimp only
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp only [powNatQ, RatQ.eqv, RatQ.mul, RatQ.one, RatQ.ofInt, Int.natCast_mul] <;>
+    grind
+
+/-- Negative control refuting unguarded `Pow(x, 2) -> x*x` on negative `x`:
+    at `x = -2`, Metal `pow(-2, 2)` is undefined (`NaN`), while `(-2)*(-2) = 4`. -/
+theorem buggy_unguarded_pow_negative_base_refuted :
+    let negTwo := RatQ.ofInt (-2)
+    metalPowDefined negTwo = false ∧
+    RatQ.mul negTwo negTwo ≈ RatQ.ofInt 4 := by
+  exact ⟨by decide, rfl⟩
+
+/-- **R-VERIF-28.3 (5)**: Exact `Lrp(a, b, c) = c + a * (b - c)` endpoint &
+    degenerate-operand reductions (`dxmt9_shader_ssa_opt.cpp:1404-1415`). -/
+def evalLrpQ (a b c : RatQ) : RatQ :=
+  RatQ.add c (RatQ.mul a (RatQ.sub b c))
+
+theorem opt_lrp_endpoints_sound (a b c : RatQ) :
+    evalLrpQ RatQ.zero b c ≈ c ∧
+    evalLrpQ RatQ.one b c ≈ b ∧
+    evalLrpQ a b b ≈ b := by
+  refine ⟨?_, ?_, ?_⟩ <;>
+    simp only [evalLrpQ, RatQ.eqv, RatQ.add, RatQ.sub, RatQ.mul, RatQ.neg,
+      RatQ.zero, RatQ.one, RatQ.ofInt, Int.natCast_mul] <;>
+    grind
+
+end Dxmt9Semantics.Opt

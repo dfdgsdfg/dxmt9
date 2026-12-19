@@ -16,6 +16,7 @@ open Dxmt9Semantics.Sampler
 open Dxmt9Semantics.ResourceCopy
 open Dxmt9Semantics.D3dbc
 open Dxmt9Semantics.Ffp
+open Dxmt9Semantics.Opt
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -522,6 +523,33 @@ private def handleLine (line : String) : String :=
         match toks[1]!.toNat?, toks[2]!.toNat? with
         | some maj, some m => s!"{effectiveTexkillMask maj m}"
         | _, _ => "ERR"
+      else "ERR"
+    | "OPT_SAMPLE_MASK" =>
+      -- OPT_SAMPLE_MASK <is3d> <mayCompareZ> <needsW> -> <mask>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? with
+        | some is3d, some cmpZ, some needW =>
+          s!"{sampleTexDemandedCoordMask (is3d != 0) (cmpZ != 0) (needW != 0)}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "OPT_WM_SHADOW" =>
+      -- OPT_WM_SHADOW <innerMask> <outerMask> -> <shadows01>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some m1, some m2 =>
+          let f1 : Fin 16 := ⟨m1 % 16, Nat.mod_lt m1 (by decide)⟩
+          let f2 : Fin 16 := ⟨m2 % 16, Nat.mod_lt m2 (by decide)⟩
+          match classifyWriteMaskShadow f1 f2 with
+          | .shadowInner => "1"
+          | .keep => "0"
+        | _, _ => "ERR"
+      else "ERR"
+    | "OPT_POW_KIND" =>
+      -- OPT_POW_KIND <expNat> -> <kindId>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some k => s!"{powStrengthReduceKind k}"
+        | none => "ERR"
       else "ERR"
     | _ => "ERR"
 

@@ -354,7 +354,7 @@ LegacyVmState runLegacyVm(const ShaderIR& module, LegacyVmState st) {
 struct SsaVal {
   std::array<float, 4> f{};
   std::array<i32, 4> i{};
-  bool b = false;
+  std::array<bool, 4> bv{};
 };
 
 struct SsaVmResult {
@@ -384,7 +384,7 @@ SsaVmResult runSsaIrVm(const IrModule& mod, const std::map<u32, std::array<float
             } else if constexpr (std::is_same_v<T, ConstInt>) {
               out.i[0] = p.value;
             } else if constexpr (std::is_same_v<T, ConstBool>) {
-              out.b = p.value;
+              out.bv.fill(p.value);
             } else if constexpr (std::is_same_v<T, LoadInput>) {
               const auto& inDecl = mod.inputs[p.input.id];
               if (auto it = inputs.find(inDecl.registerIndex); it != inputs.end()) {
@@ -407,6 +407,9 @@ SsaVmResult runSsaIrVm(const IrModule& mod, const std::map<u32, std::array<float
                     break;
                   case UnaryKind::Rcp:
                     out.f[c] = 1.0f / x;
+                    break;
+                  case UnaryKind::Sqrt:
+                    out.f[c] = std::sqrt(x);
                     break;
                   case UnaryKind::Rsq:
                     out.f[c] = 1.0f / std::sqrt(x);
@@ -445,60 +448,74 @@ SsaVmResult runSsaIrVm(const IrModule& mod, const std::map<u32, std::array<float
             } else if constexpr (std::is_same_v<T, BinaryOp>) {
               const auto& a = vals[p.lhs.id];
               const auto& b = vals[p.rhs.id];
+              const u8 aLanes = mod.instructions[p.lhs.id].type.lanes;
+              const u8 bLanes = mod.instructions[p.rhs.id].type.lanes;
+              auto laneF = [](const SsaVal& v, u8 lanes, u8 c) {
+                return (lanes == 1u) ? v.f[0] : v.f[c];
+              };
+              auto laneB = [](const SsaVal& v, u8 lanes, u8 c) {
+                return (lanes == 1u) ? v.bv[0] : v.bv[c];
+              };
               switch (p.op) {
                 case BinaryKind::Add:
                   for (u8 c = 0; c < 4u; ++c)
-                    out.f[c] = a.f[c] + b.f[c];
+                    out.f[c] = laneF(a, aLanes, c) + laneF(b, bLanes, c);
                   break;
                 case BinaryKind::Sub:
                   for (u8 c = 0; c < 4u; ++c)
-                    out.f[c] = a.f[c] - b.f[c];
+                    out.f[c] = laneF(a, aLanes, c) - laneF(b, bLanes, c);
                   break;
                 case BinaryKind::Mul:
                   for (u8 c = 0; c < 4u; ++c)
-                    out.f[c] = a.f[c] * b.f[c];
+                    out.f[c] = laneF(a, aLanes, c) * laneF(b, bLanes, c);
                   break;
                 case BinaryKind::Div:
                   for (u8 c = 0; c < 4u; ++c)
-                    out.f[c] = a.f[c] / b.f[c];
+                    out.f[c] = laneF(a, aLanes, c) / laneF(b, bLanes, c);
                   break;
                 case BinaryKind::Min:
                   for (u8 c = 0; c < 4u; ++c)
-                    out.f[c] = std::min(a.f[c], b.f[c]);
+                    out.f[c] = std::min(laneF(a, aLanes, c), laneF(b, bLanes, c));
                   break;
                 case BinaryKind::Max:
                   for (u8 c = 0; c < 4u; ++c)
-                    out.f[c] = std::max(a.f[c], b.f[c]);
+                    out.f[c] = std::max(laneF(a, aLanes, c), laneF(b, bLanes, c));
                   break;
                 case BinaryKind::Pow:
                   for (u8 c = 0; c < 4u; ++c)
-                    out.f[c] = std::pow(a.f[c], b.f[c]);
+                    out.f[c] = std::pow(laneF(a, aLanes, c), laneF(b, bLanes, c));
                   break;
                 case BinaryKind::Slt:
                   for (u8 c = 0; c < 4u; ++c)
-                    out.f[c] = (a.f[c] < b.f[c]) ? 1.0f : 0.0f;
+                    out.f[c] = (laneF(a, aLanes, c) < laneF(b, bLanes, c)) ? 1.0f : 0.0f;
                   break;
                 case BinaryKind::Sge:
                   for (u8 c = 0; c < 4u; ++c)
-                    out.f[c] = (a.f[c] >= b.f[c]) ? 1.0f : 0.0f;
+                    out.f[c] = (laneF(a, aLanes, c) >= laneF(b, bLanes, c)) ? 1.0f : 0.0f;
                   break;
                 case BinaryKind::Eq:
-                  out.b = (a.f[0] == b.f[0]);
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.bv[c] = (laneF(a, aLanes, c) == laneF(b, bLanes, c));
                   break;
                 case BinaryKind::Ne:
-                  out.b = (a.f[0] != b.f[0]);
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.bv[c] = (laneF(a, aLanes, c) != laneF(b, bLanes, c));
                   break;
                 case BinaryKind::Gt:
-                  out.b = (a.f[0] > b.f[0]);
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.bv[c] = (laneF(a, aLanes, c) > laneF(b, bLanes, c));
                   break;
                 case BinaryKind::Ge:
-                  out.b = (a.f[0] >= b.f[0]);
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.bv[c] = (laneF(a, aLanes, c) >= laneF(b, bLanes, c));
                   break;
                 case BinaryKind::Lt:
-                  out.b = (a.f[0] < b.f[0]);
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.bv[c] = (laneF(a, aLanes, c) < laneF(b, bLanes, c));
                   break;
                 case BinaryKind::Le:
-                  out.b = (a.f[0] <= b.f[0]);
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.bv[c] = (laneF(a, aLanes, c) <= laneF(b, bLanes, c));
                   break;
                 case BinaryKind::Dp2:
                   out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1];
@@ -510,10 +527,12 @@ SsaVmResult runSsaIrVm(const IrModule& mod, const std::map<u32, std::array<float
                   out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2] + a.f[3] * b.f[3];
                   break;
                 case BinaryKind::And:
-                  out.b = a.b && b.b;
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.bv[c] = laneB(a, aLanes, c) && laneB(b, bLanes, c);
                   break;
                 case BinaryKind::Or:
-                  out.b = a.b || b.b;
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.bv[c] = laneB(a, aLanes, c) || laneB(b, bLanes, c);
                   break;
                 default:
                   fail("unhandled BinaryKind in SSA VM");
@@ -522,28 +541,42 @@ SsaVmResult runSsaIrVm(const IrModule& mod, const std::map<u32, std::array<float
               const auto& a = vals[p.a.id];
               const auto& b = vals[p.b.id];
               const auto& c = vals[p.c.id];
+              const u8 aLanes = mod.instructions[p.a.id].type.lanes;
+              const u8 bLanes = mod.instructions[p.b.id].type.lanes;
+              const u8 cLanes = mod.instructions[p.c.id].type.lanes;
+              auto laneF = [](const SsaVal& v, u8 lanes, u8 i) {
+                return (lanes == 1u) ? v.f[0] : v.f[i];
+              };
               switch (p.op) {
                 case TernaryKind::Mad:
                   for (u8 i = 0; i < 4u; ++i)
-                    out.f[i] = a.f[i] * b.f[i] + c.f[i];
+                    out.f[i] = laneF(a, aLanes, i) * laneF(b, bLanes, i) + laneF(c, cLanes, i);
                   break;
                 case TernaryKind::Lrp:
                   for (u8 i = 0; i < 4u; ++i)
-                    out.f[i] = c.f[i] + (b.f[i] - c.f[i]) * a.f[i];
+                    out.f[i] = laneF(c, cLanes, i) +
+                               (laneF(b, bLanes, i) - laneF(c, cLanes, i)) * laneF(a, aLanes, i);
                   break;
                 case TernaryKind::Cmp:
                   for (u8 i = 0; i < 4u; ++i)
-                    out.f[i] = (a.f[i] >= 0.0f) ? b.f[i] : c.f[i];
+                    out.f[i] =
+                        (laneF(a, aLanes, i) >= 0.0f) ? laneF(b, bLanes, i) : laneF(c, cLanes, i);
                   break;
                 case TernaryKind::Cnd:
                   for (u8 i = 0; i < 4u; ++i)
-                    out.f[i] = (a.f[i] > 0.5f) ? b.f[i] : c.f[i];
+                    out.f[i] =
+                        (laneF(a, aLanes, i) > 0.5f) ? laneF(b, bLanes, i) : laneF(c, cLanes, i);
                   break;
                 case TernaryKind::Dp2Add:
                   out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + c.f[0];
                   break;
                 case TernaryKind::Select:
-                  out = a.b ? b : c;
+                  for (u8 i = 0; i < 4u; ++i) {
+                    const bool cond = (aLanes == 1u) ? a.bv[0] : a.bv[i];
+                    out.f[i] = cond ? laneF(b, bLanes, i) : laneF(c, cLanes, i);
+                    out.bv[i] = cond ? ((bLanes == 1u) ? b.bv[0] : b.bv[i])
+                                     : ((cLanes == 1u) ? c.bv[0] : c.bv[i]);
+                  }
                   break;
               }
             } else if constexpr (std::is_same_v<T, Swizzle>) {
@@ -563,7 +596,7 @@ SsaVmResult runSsaIrVm(const IrModule& mod, const std::map<u32, std::array<float
                 if ((p.mask & (1u << c)) != 0u) out.f[c] = v.f[c];
               }
             } else if constexpr (std::is_same_v<T, Discard>) {
-              if (!p.condition || vals[p.condition->id].b) {
+              if (!p.condition || vals[p.condition->id].bv[0]) {
                 res.discarded = true;
               }
             } else if constexpr (std::is_same_v<T, StoreOutput>) {
@@ -590,7 +623,7 @@ SsaVmResult runSsaIrVm(const IrModule& mod, const std::map<u32, std::array<float
     if (const auto* br = std::get_if<Branch>(&bb.terminator)) {
       curBlock = br->target.id;
     } else if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
-      curBlock = vals[cbr->cond.id].b ? cbr->thenBlock.id : cbr->elseBlock.id;
+      curBlock = vals[cbr->cond.id].bv[0] ? cbr->thenBlock.id : cbr->elseBlock.id;
     }
   }
   fail("SSA VM exceeded step limit");
@@ -1075,6 +1108,147 @@ void testShadowCompareCoordZPreservedThroughOptimizeIr() {
   checkPreservesDp4Z(kD3DSIO_TEXLDL, 0u, 0x9203u, "ps_3_0 texldl shadow ref");
 }
 
+void testOptSemanticsSoundnessGuards() {
+  // 1) R-VERIF-28.2: Sqrt/Rsq lower bound must NOT claim >= 0.0f for potentially negative inputs.
+  {
+    IrModule m;
+    m.stage = D3DShaderStage::Pixel;
+    m.inputs.push_back(
+        InputDecl{InputId{0}, 0, 0, InputSemantic::Texcoord, 0, 0, false, ValueType::f32Ty(4u)});
+    m.outputs.push_back(
+        OutputDecl{OutputId{0}, 0, 0, OutputSemantic::Color, 0, 0, ValueType::f32Ty(4u)});
+    m.blocks.push_back(BasicBlock{BlockId{0}, "entry", {0u, 1u, 2u, 3u, 4u}, Return{}});
+    m.instructions.push_back(IrInstruction{ValueId{0}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, LoadInput{InputId{0}}});
+    m.instructions.push_back(IrInstruction{ValueId{1}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, UnaryOp{UnaryKind::Sqrt, ValueId{0}}});
+    m.instructions.push_back(IrInstruction{ValueId{2}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, UnaryOp{UnaryKind::Abs, ValueId{0}}});
+    m.instructions.push_back(IrInstruction{ValueId{3}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, UnaryOp{UnaryKind::Sqrt, ValueId{2}}});
+    m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full,
+                                           false, StoreOutput{OutputId{0}, ValueId{1}}});
+    check(!isProvenLowerBoundAtLeast(m, ValueId{1}, 0xfu, 0.0f),
+          "sqrt(unknown) must NOT be certified >= 0.0f");
+    check(isProvenLowerBoundAtLeast(m, ValueId{3}, 0xfu, 0.0f),
+          "sqrt(abs(x)) MUST be certified >= 0.0f");
+  }
+
+  // 2) R-VERIF-28.3: Pow(x, 2) must NOT strength-reduce when x may be negative,
+  //    but Pow(abs(x), 2) MUST strength-reduce to Mul(abs(x), abs(x)).
+  {
+    auto buildPowMod = [](bool wrapAbs) {
+      IrModule m;
+      m.stage = D3DShaderStage::Pixel;
+      m.inputs.push_back(
+          InputDecl{InputId{0}, 0, 0, InputSemantic::Texcoord, 0, 0, false, ValueType::f32Ty(4u)});
+      m.outputs.push_back(
+          OutputDecl{OutputId{0}, 0, 0, OutputSemantic::Color, 0, 0, ValueType::f32Ty(4u)});
+      std::vector<u32> ids;
+      m.instructions.push_back(IrInstruction{ValueId{0}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                             false, LoadInput{InputId{0}}});
+      ids.push_back(0u);
+      ValueId base{0u};
+      if (wrapAbs) {
+        const u32 absId = static_cast<u32>(m.instructions.size());
+        m.instructions.push_back(IrInstruction{ValueId{absId}, ValueType::f32Ty(4u),
+                                               PrecisionHint::Full, false,
+                                               UnaryOp{UnaryKind::Abs, ValueId{0}}});
+        ids.push_back(absId);
+        base = ValueId{absId};
+      }
+      const u32 twoId = static_cast<u32>(m.instructions.size());
+      m.instructions.push_back(IrInstruction{ValueId{twoId}, ValueType::f32Ty(4u),
+                                             PrecisionHint::Full, false,
+                                             ConstFloat4{{2.0f, 2.0f, 2.0f, 2.0f}}});
+      ids.push_back(twoId);
+      const u32 powId = static_cast<u32>(m.instructions.size());
+      m.instructions.push_back(IrInstruction{ValueId{powId}, ValueType::f32Ty(4u),
+                                             PrecisionHint::Full, false,
+                                             BinaryOp{BinaryKind::Pow, base, ValueId{twoId}}});
+      ids.push_back(powId);
+      const u32 storeId = static_cast<u32>(m.instructions.size());
+      m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full,
+                                             false, StoreOutput{OutputId{0}, ValueId{powId}}});
+      ids.push_back(storeId);
+      m.blocks.push_back(BasicBlock{BlockId{0}, "entry", std::move(ids), Return{}});
+      return m;
+    };
+
+    IrModule unguarded = buildPowMod(false);
+    optimizeSsaIr(unguarded);
+    check(verifyIr(unguarded).has_value(), "unguarded pow module verifies");
+    bool hasPow = false;
+    for (const auto& inst : unguarded.instructions) {
+      if (inst.dead) continue;
+      if (const auto* bin = std::get_if<BinaryOp>(&inst.payload);
+          bin && bin->op == BinaryKind::Pow) {
+        hasPow = true;
+      }
+    }
+    check(hasPow, "Pow(unknown, 2) must NOT be strength-reduced to Mul");
+
+    IrModule guarded = buildPowMod(true);
+    optimizeSsaIr(guarded);
+    check(verifyIr(guarded).has_value(), "guarded pow module verifies");
+    bool guardedHasPow = false;
+    bool guardedHasMul = false;
+    for (const auto& inst : guarded.instructions) {
+      if (inst.dead) continue;
+      if (const auto* bin = std::get_if<BinaryOp>(&inst.payload)) {
+        if (bin->op == BinaryKind::Pow) guardedHasPow = true;
+        if (bin->op == BinaryKind::Mul) guardedHasMul = true;
+      }
+    }
+    check(!guardedHasPow && guardedHasMul, "Pow(abs(x), 2) MUST strength-reduce to Mul");
+  }
+
+  // 3) R-VERIF-28.1: WriteMaskMerge shadowing drops inner shadowed write cleanly.
+  {
+    IrModule m;
+    m.stage = D3DShaderStage::Pixel;
+    m.inputs.push_back(
+        InputDecl{InputId{0}, 0, 0, InputSemantic::Texcoord, 0, 0, false, ValueType::f32Ty(4u)});
+    m.inputs.push_back(
+        InputDecl{InputId{1}, 1, 1, InputSemantic::Texcoord, 1, 0, false, ValueType::f32Ty(4u)});
+    m.inputs.push_back(
+        InputDecl{InputId{2}, 2, 2, InputSemantic::Texcoord, 2, 0, false, ValueType::f32Ty(4u)});
+    m.outputs.push_back(
+        OutputDecl{OutputId{0}, 0, 0, OutputSemantic::Color, 0, 0, ValueType::f32Ty(4u)});
+    m.blocks.push_back(BasicBlock{BlockId{0}, "entry", {0u, 1u, 2u, 3u, 4u, 5u}, Return{}});
+    m.instructions.push_back(IrInstruction{ValueId{0}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, LoadInput{InputId{0}}});
+    m.instructions.push_back(IrInstruction{ValueId{1}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, LoadInput{InputId{1}}});
+    m.instructions.push_back(IrInstruction{ValueId{2}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, LoadInput{InputId{2}}});
+    // inner: WMM(in0, in1, 0x3) — completely shadowed by outer mask 0x7!
+    m.instructions.push_back(IrInstruction{ValueId{3}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, WriteMaskMerge{ValueId{0}, ValueId{1}, 0x3u}});
+    m.instructions.push_back(IrInstruction{ValueId{4}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, WriteMaskMerge{ValueId{3}, ValueId{2}, 0x7u}});
+    m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full,
+                                           false, StoreOutput{OutputId{0}, ValueId{4}}});
+    optimizeSsaIr(m);
+    check(verifyIr(m).has_value(), "shadowed WriteMaskMerge module verifies");
+    u32 liveWmm = 0u;
+    for (const auto& inst : m.instructions) {
+      if (!inst.dead && std::holds_alternative<WriteMaskMerge>(inst.payload)) {
+        ++liveWmm;
+      }
+    }
+    check(liveWmm == 1u, "shadowed inner WriteMaskMerge must be eliminated");
+    const auto vm = runSsaIrVm(m,
+                               {{0u, {1.0f, 2.0f, 3.0f, 4.0f}},
+                                {1u, {10.0f, 20.0f, 30.0f, 40.0f}},
+                                {2u, {100.0f, 200.0f, 300.0f, 400.0f}}},
+                               {});
+    const auto& out = vm.outputs.at(0u);
+    check(out[0] == 100.0f && out[1] == 200.0f && out[2] == 300.0f && out[3] == 4.0f,
+          "shadowed WriteMaskMerge preserves exact output lanes");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1085,6 +1259,7 @@ int main() {
     testCseAndDeadBranchKeepIfNodeCondValid();
     testFmaFusionMulAdd();
     testShadowCompareCoordZPreservedThroughOptimizeIr();
+    testOptSemanticsSoundnessGuards();
     std::cout << "dxmt9-shader-ssa-ir-spec: PASS\n";
     return 0;
   } catch (const std::exception& e) {

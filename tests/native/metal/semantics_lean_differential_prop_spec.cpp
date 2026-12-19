@@ -9,6 +9,7 @@
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
 #include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_opt_tables.generated.hpp"
 #include "shader/dxmt9_shader_semantics_tables.generated.hpp"
 #include "shader/dxmt9_shader_varying_linkage.hpp"
 #include "shader/dxmt9_vertex_descriptor.hpp"
@@ -903,6 +904,65 @@ void testPhaseBSemanticsDifferential(const std::string& oraclePath, std::uint64_
   CHECK_EQ(idx, responses.size());
 }
 
+// ============================================================================
+// R-VERIF-28 Differential: SSA Optimizer Reflected Tables
+// ============================================================================
+
+void testOptSemanticsDifferential(const std::string& oraclePath, std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+  // 1) All 8 SampleTex demanded coordinate mask combinations
+  for (unsigned is3d = 0u; is3d < 2u; ++is3d) {
+    for (unsigned cmpZ = 0u; cmpZ < 2u; ++cmpZ) {
+      for (unsigned needW = 0u; needW < 2u; ++needW) {
+        cmds.push_back("OPT_SAMPLE_MASK " + std::to_string(is3d) + " " + std::to_string(cmpZ) +
+                       " " + std::to_string(needW));
+      }
+    }
+  }
+  // 2) Exhaustive 16x16 = 256 WriteMaskMerge shadow table entries
+  for (unsigned m1 = 0u; m1 < 16u; ++m1) {
+    for (unsigned m2 = 0u; m2 < 16u; ++m2) {
+      cmds.push_back("OPT_WM_SHADOW " + std::to_string(m1) + " " + std::to_string(m2));
+    }
+  }
+  // 3) Integer Pow strength-reduction classifier for k in 0..20
+  for (unsigned k = 0u; k <= 20u; ++k) {
+    cmds.push_back("OPT_POW_KIND " + std::to_string(k));
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (unsigned is3d = 0u; is3d < 2u; ++is3d) {
+    for (unsigned cmpZ = 0u; cmpZ < 2u; ++cmpZ) {
+      for (unsigned needW = 0u; needW < 2u; ++needW) {
+        unsigned expMask = 99;
+        CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expMask), 1);
+        CHECK_EQ(static_cast<unsigned>(ir::generated::sampleTexDemandedCoordMask(
+                     is3d != 0u, cmpZ != 0u, needW != 0u)),
+                 expMask);
+      }
+    }
+  }
+  for (unsigned m1 = 0u; m1 < 16u; ++m1) {
+    for (unsigned m2 = 0u; m2 < 16u; ++m2) {
+      unsigned expShadow = 99;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expShadow), 1);
+      CHECK_EQ(ir::generated::writeMaskShadowsInner(static_cast<std::uint8_t>(m1),
+                                                    static_cast<std::uint8_t>(m2))
+                   ? 1u
+                   : 0u,
+               expShadow);
+    }
+  }
+  for (unsigned k = 0u; k <= 20u; ++k) {
+    unsigned expKind = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expKind), 1);
+    CHECK_EQ(static_cast<unsigned>(ir::generated::classifyPowStrengthReduce(k)), expKind);
+  }
+  CHECK_EQ(idx, responses.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -928,9 +988,10 @@ int main(int argc, char** argv) {
   testShaderSemanticsDifferential(oraclePath, totalQueries);
   testStateFormatSemanticsDifferential(oraclePath, totalQueries);
   testPhaseBSemanticsDifferential(oraclePath, totalQueries);
+  testOptSemanticsDifferential(oraclePath, totalQueries);
 
   std::printf("semantics_lean_differential_prop_spec: PASS (%" PRIu64
-              " differential oracle queries across Priority 1-3 + Phase B domains)\n",
+              " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28 domains)\n",
               totalQueries);
   return 0;
 }

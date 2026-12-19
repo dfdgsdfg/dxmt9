@@ -40,6 +40,7 @@ targets=(
   "state_tables:src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp"
   "sm3_varying:src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp"
   "shader_semantics:src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp"
+  "opt_tables:src/dxmt9/shader/dxmt9_opt_tables.generated.hpp"
 )
 
 if [[ "$mode" == "write" ]]; then
