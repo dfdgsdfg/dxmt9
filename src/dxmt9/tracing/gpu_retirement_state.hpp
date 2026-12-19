@@ -1,5 +1,6 @@
 #pragma once
 
+// @formal-binding: domain=tracing lean=Dxmt9Semantics.TracingHresultSemantics tla=formal/tla/tracing/TracingGpuRetirement.tla
 #include <cstdint>
 
 namespace dxmt9::trace::gpu::retirement {

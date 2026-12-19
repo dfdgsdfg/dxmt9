@@ -1,5 +1,6 @@
 #pragma once
 
+// @formal-binding: domain=queries lean=Dxmt9Query.ReplayReceipt tla=formal/tla/queries/PeQuerySubmissionHints.tla
 #include "dxmt9/assert.hpp"
 
 #include <bit>

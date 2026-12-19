@@ -1,5 +1,6 @@
 #pragma once
 
+// @formal-binding: domain=tracing lean=Dxmt9Semantics.TracingHresultSemantics tla=formal/tla/tracing/TracingSessionLifecycle.tla
 #include <cstdint>
 #include <atomic>
 #include <chrono>

@@ -12,7 +12,52 @@ from .manifest import DEFAULT_REPO_ROOT, lean_module_to_path, load_formal_manife
 
 BINDING_RE = re.compile(r"@formal-binding:\s*(.+)$")
 KV_RE = re.compile(r"([a-z_]+)=([^\s]+)")
+F_OBLIGATION_DEF_RE = re.compile(r"^\s*-\s+\*\*(F-[A-Z0-9]+-[0-9]+\.[0-9]+)\b")
+INCLUDE_RE = re.compile(r'#include\s+"([^"]+)"')
 SOURCE_EXTS = {".h", ".hpp", ".c", ".cpp", ".mm", ".m"}
+
+
+def scan_spec_formal_obligations(repo_root: Path) -> dict[str, tuple[str, str]]:
+    """Collect every F-<DOMAIN>-<N>.<M> obligation declared in specs/**/requirements.md.
+
+    Returns mapping: obligation_id -> (relative_spec_path, "active" | "planned").
+    """
+    obligations: dict[str, tuple[str, str]] = {}
+    specs_root = repo_root / "specs"
+    if not specs_root.is_dir():
+        return obligations
+    for path in sorted(specs_root.rglob("requirements.md")):
+        rel = path.relative_to(repo_root).as_posix()
+        # specs/verification/requirements.md is a cross-domain index, not an owner.
+        if rel == "specs/verification/requirements.md":
+            continue
+        section_planned = False
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("#"):
+                lower = line.lower()
+                section_planned = "planned" in lower and "implemented" not in lower
+                continue
+            match = F_OBLIGATION_DEF_RE.match(line)
+            if match:
+                fid = match.group(1)
+                obligations[fid] = (rel, "planned" if section_planned else "active")
+    return obligations
+
+
+def scan_included_header_basenames(repo_root: Path) -> set[str]:
+    included: set[str] = set()
+    src_root = repo_root / "src"
+    if not src_root.is_dir():
+        return included
+    for path in src_root.rglob("*"):
+        if not path.is_file() or path.suffix not in SOURCE_EXTS:
+            continue
+        if "generated" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for match in INCLUDE_RE.finditer(text):
+            included.add(Path(match.group(1)).name)
+    return included
 
 
 def parse_binding_line(line: str) -> dict[str, str] | None:
@@ -150,6 +195,52 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
     for src_rel, dom_name in sorted(declared_bound_sources.items()):
         if src_rel not in seen_anchor_files:
             errors.append(f"domain '{dom_name}': bound_source {src_rel} lacks @formal-binding annotation")
+
+    # 5. Every domain must have >=1 @formal-binding anchor, and every generated header must be included in src/.
+    for name, dom in sorted(domains.items()):
+        if not dom.get("bound_sources"):
+            errors.append(
+                f"domain '{name}': bound_sources is empty (every active formal domain requires >=1 @formal-binding source)"
+            )
+
+    included_basenames = scan_included_header_basenames(repo_root)
+    for entry in manifest.get("generated_header", []):
+        hdr_name = Path(entry["target"]).name
+        if hdr_name not in included_basenames:
+            errors.append(
+                f"generated header {entry['target']} is not #include'd by any non-generated file in src/"
+            )
+
+    # 6. 2-Tier F-<DOMAIN>-<N>.<M> obligation enforcement (active -> manifest+binding; planned -> domain gap.md).
+    spec_obligations = scan_spec_formal_obligations(repo_root)
+    manifest_f_reqs: set[str] = set()
+    for entry in manifest.get("generated_header", []):
+        for req in entry.get("requirements", []):
+            if req.startswith("F-"):
+                manifest_f_reqs.add(req)
+    for dom in manifest.get("domain", []):
+        for req in dom.get("requirements", []):
+            if req.startswith("F-"):
+                manifest_f_reqs.add(req)
+
+    for fid, (spec_rel, tier) in sorted(spec_obligations.items()):
+        if tier == "active":
+            if fid not in manifest_f_reqs:
+                errors.append(
+                    f"active formal obligation {fid} ({spec_rel}) is not registered in formal/MANIFEST.toml"
+                )
+        else:
+            gap_path = (repo_root / spec_rel).parent / "gap.md"
+            gap_text = gap_path.read_text(encoding="utf-8", errors="replace") if gap_path.is_file() else ""
+            if fid not in gap_text:
+                errors.append(
+                    f"planned formal obligation {fid} ({spec_rel}) is not tracked in {gap_path.relative_to(repo_root)}"
+                )
+
+    for fid in sorted(manifest_f_reqs - set(spec_obligations)):
+        errors.append(
+            f"formal/MANIFEST.toml references unknown formal obligation {fid} not defined in specs/**/requirements.md"
+        )
 
     return errors
 

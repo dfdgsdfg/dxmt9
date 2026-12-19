@@ -22,6 +22,7 @@ for _p in (GEN_DIR, HUNT_DIR):
 
 import benchmark_workloads as benchmarks
 import cop_workloads
+import lean_oracle_client
 import query_profile
 import queued_pass_cost
 import workload_provenance
@@ -318,6 +319,19 @@ def search(target, run, seed, cases, report, profile=None, shape_capture=None, s
     report.update(status="passed", winners=winners)
 
 
+def verify_lean_report(target, report, strict=False):
+    """Cross-check winning reduced schedule against its Lean 4 oracle and stamp leanVerified."""
+    winners = report.get("winners", {})
+    sample_trace = []
+    if winners:
+        first_metric = next(iter(winners))
+        sample_trace = winners[first_metric].get("reduced", {}).get("trace", [])
+    result = lean_oracle_client.verify_target_schedule(target, sample_trace, strict=strict)
+    report["leanVerified"] = bool(result["leanVerified"])
+    report["leanOracle"] = result
+    return result
+
+
 def replay(target, run, report):
     if report["status"] not in ("passed", "failed"):
         raise ValueError("incomplete temporal campaign")
@@ -402,6 +416,10 @@ def main():
     parser.add_argument("--queued-encoder", type=Path, nargs="?", const=queued_pass_cost.DEFAULT,
                         help="also replay pass/3dmark06 inputs through the native cross-chunk oracle")
     parser.add_argument("--tlc-jar", type=Path, help="verify query model and project four counterexamples")
+    parser.add_argument("--verify-lean", action="store_true",
+                        help="cross-check winning schedule against built Lean 4 oracle binaries")
+    parser.add_argument("--strict-lean", action="store_true",
+                        help="fail if Lean 4 oracle binary is unavailable during --verify-lean")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", type=Path)
     mode.add_argument("--replay", type=Path)
@@ -466,6 +484,11 @@ def main():
         shape_capture = (workload_shape.load_capture(args.shape_capture, target)
                          if args.shape_capture else None)
         search(target, run, args.seed, args.cases, report, profile, shape_capture, args.shape_guide)
+        if args.verify_lean or args.strict_lean:
+            verify_lean_report(target, report, strict=args.strict_lean)
+        else:
+            # Opportunistically attach Lean oracle verification when binaries exist locally.
+            verify_lean_report(target, report, strict=False)
         if args.queued_encoder:
             queued_pass_cost.record(args.queued_encoder, report)
         if profile:

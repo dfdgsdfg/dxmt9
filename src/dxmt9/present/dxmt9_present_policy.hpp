@@ -1,5 +1,6 @@
 #pragma once
 
+// @formal-binding: domain=present lean=Dxmt9Semantics.TexturePolicyPresentSemantics tla=formal/tla/present/PresentFrameLatency.tla
 // Pure C++ present frame-latency and boundary policy helpers extracted from
 // dxmt9_presenter.hpp / dxmt9_command_queue.hpp so unit/PBT harnesses can
 // exercise them without pulling Metal/Objective-C++ runtime headers.

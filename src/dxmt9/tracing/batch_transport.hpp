@@ -1,5 +1,6 @@
 #pragma once
 
+// @formal-binding: domain=tracing lean=Dxmt9Semantics.TracingHresultSemantics tla=formal/tla/tracing/TracingBatchTransport.tla
 #include <algorithm>
 #include <atomic>
 #include <cstdint>

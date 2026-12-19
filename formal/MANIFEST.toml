@@ -527,7 +527,7 @@ exclusions = ["ARM64/x86 weak hardware memory reordering", "OS thread scheduler 
 [[domain]]
 name = "direct_wire"
 spec = "specs/backend/direct-wire-encode/requirements.md"
-requirements = ["R-VERIF-4", "R-VERIF-7", "R-VERIF-11", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4", "F-BACK-5.1", "F-BACK-5.2"]
+requirements = ["R-VERIF-4", "R-VERIF-7", "R-VERIF-11", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4", "F-BACK-5.1", "F-BACK-5.2", "F-CORE-4.1"]
 lean_modules = [
   "Dxmt9State.BindingShadow",
   "Dxmt9State.PsoMemo",
@@ -631,7 +631,10 @@ lean_modules = [
 ]
 tla_domain = "present"
 generated_headers = ["src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp"]
-bound_sources = []
+bound_sources = [
+  "src/dxmt9/present/dxmt9_present_policy.hpp",
+  "src/d3d9/core/core_resources.cpp",
+]
 verification_tests = ["dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = []
 exclusions = ["macOS AppKit/CAMetalLayer driver scheduling", "display vsync timing"]
@@ -643,7 +646,10 @@ requirements = ["R-VERIF-5", "R-VERIF-14", "F-QUERY-1.1", "F-QUERY-1.2", "F-QUER
 lean_modules = ["Dxmt9Query.ReplayReceipt", "Dxmt9Semantics.QueryApiSemantics"]
 tla_domain = "queries"
 generated_headers = ["src/d3d9/wire/generated/d3d9_query_api_tables.generated.hpp"]
-bound_sources = []
+bound_sources = [
+  "src/d3d9/pe/d3d9_pe_query_stall.hpp",
+  "src/d3d9/pe/d3d9_pe_device_child_misc.cpp",
+]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-pe-query-stall-prop-spec"]
 gpu_oracles = ["dxmt9-direct-wire-metal-oracle-spec"]
 exclusions = ["driver timestamp precision", "wall-clock FLUSH latency"]
@@ -651,7 +657,7 @@ exclusions = ["driver timestamp precision", "wall-clock FLUSH latency"]
 [[domain]]
 name = "shader"
 spec = "specs/d3d9/shader/requirements.md"
-requirements = ["R-VERIF-16", "R-VERIF-19", "R-VERIF-23", "R-VERIF-26", "R-VERIF-27", "R-VERIF-28", "R-VERIF-31", "R-VERIF-32", "R-VERIF-36", "R-VERIF-37", "F-SHADER-1.1", "F-SHADER-2.1", "F-SHADER-2.2", "F-SHADER-2.3"]
+requirements = ["R-VERIF-16", "R-VERIF-19", "R-VERIF-23", "R-VERIF-26", "R-VERIF-27", "R-VERIF-28", "R-VERIF-31", "R-VERIF-32", "R-VERIF-36", "R-VERIF-37", "F-SHADER-1.1", "F-SHADER-1.2", "F-SHADER-1.3", "F-SHADER-1.4", "F-SHADER-2.1", "F-SHADER-2.2", "F-SHADER-2.3"]
 lean_modules = [
   "Dxmt9ShaderPolicy.ShaderPolicy",
   "Dxmt9Semantics.ShaderSemantics",
@@ -712,7 +718,11 @@ requirements = ["F-TRACE-1.1", "F-TRACE-1.2", "F-TRACE-1.3", "F-CORE-4.2", "R-HA
 lean_modules = ["Dxmt9Semantics.TracingHresultSemantics"]
 tla_domain = "tracing"
 generated_headers = ["src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp"]
-bound_sources = []
+bound_sources = [
+  "src/dxmt9/tracing/gpu_retirement_state.hpp",
+  "src/dxmt9/tracing/session_state.hpp",
+  "src/dxmt9/tracing/batch_transport.hpp",
+]
 verification_tests = ["dxmt9-tracing-lifecycle-binding", "dxmt9-tracing-gpu-retirement-binding", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = []
 exclusions = ["Perfetto SDK internal scheduling", "OS clock skew"]

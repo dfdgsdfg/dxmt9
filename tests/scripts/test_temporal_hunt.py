@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tests/verification/hunt"))
 import benchmark_workloads as benchmarks
 import cop_workloads as cop
 import hunt_temporal as hunt
+import lean_oracle_client as lean_oracle
 import query_monitor as query
 import query_profile as profile
 import queued_pass_cost as queued
@@ -258,6 +259,26 @@ class ProvenanceTests(unittest.TestCase):
             self.assertEqual(ref["file_sha256"], profile.sha(path))
         with self.assertRaisesRegex(ValueError, "wrong bundled"):
             provenance.load_profile(COP_PROFILE, "stream", {})
+
+
+class LeanOracleClientTests(unittest.TestCase):
+    def test_verify_all_targets_against_lean_oracles(self):
+        for target in lean_oracle.TARGET_ORACLE:
+            with self.subTest(target=target):
+                client = lean_oracle.LeanOracleClient(lean_oracle.TARGET_ORACLE[target])
+                if not client.available:
+                    res = lean_oracle.verify_target_schedule(target, [], strict=False)
+                    self.assertFalse(res["leanVerified"])
+                    self.assertEqual(res["status"], "unavailable")
+                else:
+                    res = lean_oracle.verify_target_schedule(target, [], strict=True)
+                    self.assertTrue(res["leanVerified"])
+                    self.assertEqual(res["status"], "verified")
+                    self.assertGreater(res["stepsChecked"], 0)
+                    report = {"winners": {"m": {"reduced": {"trace": []}}}}
+                    stamped = hunt.verify_lean_report(target, report, strict=True)
+                    self.assertTrue(report["leanVerified"])
+                    self.assertEqual(report["leanOracle"], stamped)
 
     def test_manifest_rejects_drift_or_unreviewed_content(self):
         with tempfile.TemporaryDirectory() as scratch:

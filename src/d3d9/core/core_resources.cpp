@@ -1,3 +1,4 @@
+// @formal-binding: domain=present lean=Dxmt9Semantics.WsiLifecycleSemantics tla=formal/tla/present/WsiSurfaceQuiescentRelease.tla
 #include "present/dxmt9_presenter.hpp"
 #include "core_format_utils.hpp"
 #include "core_private.hpp"
