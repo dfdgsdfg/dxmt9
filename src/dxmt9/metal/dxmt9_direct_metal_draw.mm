@@ -1174,8 +1174,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   if (has(dirty, DirectDirtyMask::DepthStencil)) {
     const auto& r = s.renderStates;
     const bool forceVis = debug::forceVisibleDraw();
-    const bool hasDepthFmt = activeDepthFormat() != metal_base::PixelFormat::Invalid;
-    const bool hasStencilFmt = activeStencilFormat() != metal_base::PixelFormat::Invalid;
+    // Inside a coalesced/fused render pass, a shared DS may be physically attached
+    // for another subpass even when the current D3D9 logical state has depthStencil==0.
+    // Gate depth/stencil testing on both logical binding and physical format!
+    const bool dsBound = static_cast<bool>(s.depthStencil);
+    const bool hasDepthFmt = dsBound && activeDepthFormat() != metal_base::PixelFormat::Invalid;
+    const bool hasStencilFmt = dsBound && activeStencilFormat() != metal_base::PixelFormat::Invalid;
     const bool stencilOn = !forceVis && hasStencilFmt && r[RS_STENCIL_ENABLE] != 0u;
     const auto stencilRef = static_cast<std::uint8_t>(r[RS_STENCIL_REF]);
     const bool stencilChanged = !hasBoundDepthState_ || stencilRef != lastStencilRef_;

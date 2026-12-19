@@ -344,6 +344,7 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
   std::uint32_t refW = 0u, refH = 0u;
   std::uint8_t refSamples = 0u;
   std::uint64_t refDs = 0u;
+  std::uint64_t refDsOwningTex = 0u;
 
   auto findPhysicalByOwning = [&](std::uint64_t owningId) noexcept -> std::uint8_t {
     if (owningId == 0u) return kInvalidPhysicalAttachment;
@@ -414,8 +415,15 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
       return MultiSubpassFusionPlan{};
     }
     if (ev.dsHandle != 0u) {
+      const std::uint64_t dsOwn = (ev.dsOwningTex != 0u) ? ev.dsOwningTex : ev.dsHandle;
+      if (wasSampledExternallyEarlier(dsOwn)) {
+        MultiSubpassFusionPlan warReject{};
+        warReject.rejectedByWarAlias = true;
+        return warReject;
+      }
       if (refDs == 0u) {
         refDs = ev.dsHandle;
+        refDsOwningTex = dsOwn;
       } else if (ev.dsHandle != refDs) {
         return MultiSubpassFusionPlan{};
       }
@@ -433,9 +441,13 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
     }
 
     // Verify every sampled texture written by an earlier subpass is explicitly tile-read,
-    // and record external sampled textures for WAR alias checking against later subpasses.
+    // forbid sampling the attached shared DS inside the merged render pass, and record
+    // external sampled textures for WAR alias checking against later subpasses.
     for (std::uint8_t k = 0u; k < ev.sampledTexCount && k < ev.sampledTexIds.size(); ++k) {
       const std::uint64_t sid = ev.sampledTexIds[k];
+      if (refDsOwningTex != 0u && sid == refDsOwningTex) {
+        return MultiSubpassFusionPlan{};
+      }
       const std::uint8_t p = findPhysicalByOwning(sid);
       if (p != kInvalidPhysicalAttachment &&
           (writtenByEarlierMask & static_cast<std::uint8_t>(1u << p)) != 0u) {
@@ -559,6 +571,18 @@ inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
       return false;  // NEVER elide a live attachment
     }
   }
+  std::uint64_t sharedDsOwningId = 0u;
+  for (std::uint8_t sp = 0u; sp < plan.stageCount; ++sp) {
+    const auto& ev = req.stages[sp].pass;
+    if (ev.dsHandle != 0u) {
+      const std::uint64_t dsOwn = (ev.dsOwningTex != 0u) ? ev.dsOwningTex : ev.dsHandle;
+      if (sharedDsOwningId == 0u) {
+        sharedDsOwningId = dsOwn;
+      } else if (sharedDsOwningId != dsOwn) {
+        return false;
+      }
+    }
+  }
   for (std::uint8_t sp = 0u; sp < plan.stageCount; ++sp) {
     std::uint8_t seenPhys = 0u;
     for (std::uint8_t l = 0u; l < kMaxPhysicalColorAttachments; ++l) {
@@ -568,12 +592,16 @@ inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
       if ((seenPhys & static_cast<std::uint8_t>(1u << phys)) != 0u) return false;
       seenPhys |= static_cast<std::uint8_t>(1u << phys);
     }
-    // Verify no subpass samples ANY physical attachment as an external texture
-    // (every reference to a physical attachment MUST go through `tileReadOwningIds`).
+    // Verify no subpass samples ANY physical attachment (or shared DS) as an external
+    // texture (every reference to a physical color attachment MUST go through
+    // `tileReadOwningIds`).
     const auto& st = req.stages[sp];
     const auto& ev = st.pass;
     for (std::uint8_t k = 0u; k < ev.sampledTexCount && k < ev.sampledTexIds.size(); ++k) {
       const std::uint64_t sid = ev.sampledTexIds[k];
+      if (sharedDsOwningId != 0u && sid == sharedDsOwningId) {
+        return false;  // Cannot sample attached shared DS inside merged render pass!
+      }
       for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
         if (plan.physicalOwningIds[p] != sid) continue;
         bool isTileReadHere = false;
@@ -843,6 +871,43 @@ inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
 // pixel centers of `[0.5, rtWidth - 0.5] x [0.5, rtHeight - 0.5]` as a single
 // convex region (so by convexity EVERY pixel center in `[0, rtWidth) x [0, rtHeight)`
 // is guaranteed rasterized with zero gaps or cracks).
+// Exact mirror of Lean `Dxmt9Pass.alphaTestIsAlwaysPass` (R-VERIF-12.5).
+inline constexpr bool alphaTestIsAlwaysPass(std::uint32_t alphaTestEnable,
+                                            std::uint32_t alphaFunc) noexcept {
+  return alphaTestEnable == 0u || alphaFunc == 8u /* D3DCMP_ALWAYS */;
+}
+
+// Exact mirror of Lean `Dxmt9Pass.stencilTestIsAlwaysPass` (R-VERIF-12.5).
+inline constexpr bool stencilTestIsAlwaysPass(std::uint32_t stencilEnable,
+                                              std::uint32_t stencilFunc,
+                                              std::uint32_t twoSidedEnable,
+                                              std::uint32_t ccwFunc) noexcept {
+  if (stencilEnable == 0u) return true;
+  if (stencilFunc != 8u /* D3DCMP_ALWAYS */) return false;
+  return twoSidedEnable == 0u || ccwFunc == 8u /* D3DCMP_ALWAYS */;
+}
+
+// Exact mirror of Lean `Dxmt9Pass.blendIsOpaqueOverwrite` (R-VERIF-12.5).
+// D3DBLEND_ZERO = 1, D3DBLEND_ONE = 2, D3DBLENDOP_ADD = 1.
+inline constexpr bool blendIsOpaqueOverwrite(std::uint32_t blendEnable, std::uint32_t srcBlend,
+                                             std::uint32_t dstBlend, std::uint32_t blendOp,
+                                             std::uint32_t sepAlphaEnable,
+                                             std::uint32_t srcBlendAlpha,
+                                             std::uint32_t dstBlendAlpha,
+                                             std::uint32_t blendOpAlpha) noexcept {
+  if (blendEnable == 0u) return true;
+  if (srcBlend != 2u /* ONE */ || dstBlend != 1u /* ZERO */ || blendOp != 1u /* ADD */) {
+    return false;
+  }
+  if (sepAlphaEnable == 0u) return true;
+  return srcBlendAlpha == 2u /* ONE */ && dstBlendAlpha == 1u /* ZERO */ &&
+         blendOpAlpha == 1u /* ADD */;
+}
+
+// Returns true iff a 1-triangle (3 pts) or 2-triangle (4 pts strip / 6 pts list)
+// draw in Metal screen-space pixels completely covers every pixel center
+// `[0.5, W - 0.5] x [0.5, H - 0.5]` of an `rtWidth x rtHeight` target under
+// the given D3D9 cull mode (1=NONE, 2=CW, 3=CCW).
 inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>> pts,
                                             bool isTriangleStrip, std::uint32_t rtWidth,
                                             std::uint32_t rtHeight,
@@ -884,10 +949,14 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
 
   // Check all 4 outer pixel centers under Metal's top-left rasterization rule:
   // top/left pixel centers (0.5, 0.5) are covered even right on a top/left edge,
-  // whereas right/bottom edges exclude pixel centers on the boundary, so require
-  // strict overshoot (+0.05 px) past (W - 0.5, H - 0.5) on the right/bottom.
-  const double x0 = 0.5;
-  const double y0 = 0.5;
+  // and hardware subpixel vertex snapping (8-bit = 1/256 px, half-step = 1/512 ~=
+  // 0.00195 px) snaps tiny D3D9 POSITIONT nudges (e.g. X-Ray Engine's EPS = 1e-5)
+  // directly onto exact 0.5. Keep a strict conservative 1e-4 px subpixel bound
+  // (~20x tighter than 1/512) on the top/left edges, while right/bottom edges
+  // require strict overshoot (+0.05 px) past (W - 0.5, H - 0.5).
+  constexpr double kTopLeftSubpixelSnapEps = 1.0e-4;
+  const double x0 = 0.5 + kTopLeftSubpixelSnapEps;
+  const double y0 = 0.5 + kTopLeftSubpixelSnapEps;
   const double x1 = static_cast<double>(rtWidth) - 0.45;
   const double y1 = static_cast<double>(rtHeight) - 0.45;
   const std::array<Pt2d, 4> corners = {{
@@ -958,9 +1027,29 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
     return false;
   }
 
-  // Order the convex quad perimeter as (d0 -> opp0 -> d1 -> opp1) and verify
-  // every corner lies inside one of the two half-triangles (sufficient because
-  // both triangles form a gap-free convex quad).
+  // Order the quad perimeter as Q = (d0 -> opp0 -> d1 -> opp1). When Q is
+  // strictly convex (all 4 consecutive vertex turns share the same strict sign),
+  // test the 4 outer perimeter edges directly so corners landing on the shared
+  // internal diagonal can never be falsely rejected by FMA rounding cracks.
+  const std::array<Pt2d, 4> quad = {{d0, opp0, d1, opp1}};
+  const double turn0 = cross2(quad[0], quad[1], quad[2]);
+  const double turn1 = cross2(quad[1], quad[2], quad[3]);
+  const double turn2 = cross2(quad[2], quad[3], quad[0]);
+  const double turn3 = cross2(quad[3], quad[0], quad[1]);
+  const bool convexPos = turn0 > 1.0e-3 && turn1 > 1.0e-3 && turn2 > 1.0e-3 && turn3 > 1.0e-3;
+  const bool convexNeg = turn0 < -1.0e-3 && turn1 < -1.0e-3 && turn2 < -1.0e-3 && turn3 < -1.0e-3;
+  if (convexPos || convexNeg) {
+    for (const auto& c : corners) {
+      for (std::size_t i = 0u; i < 4u; ++i) {
+        const double edge = cross2(quad[i], quad[(i + 1u) & 3u], c);
+        if (convexPos ? (edge < 0.0) : (edge > 0.0)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   for (const auto& c : corners) {
     if (!pointInTri(t0[0], t0[1], t0[2], c) && !pointInTri(t1[0], t1[1], t1[2], c)) {
       return false;
