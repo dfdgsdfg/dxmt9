@@ -63,29 +63,33 @@ flowchart TD
 | **Proven** (`formal/lean/`) | Symbolic / unbounded | Core-only Lean 4 theorems (`Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))`) | `Dxmt9/`, `Oracles/`, `Generator/` → `src/*/generated/` | Mathematical invariants & finite total reflection tables |
 | **Temporal** (`formal/tla/`) | Bounded interleavings | TLC safety, weak-fair progress, named negative controls | `tla/<domain>/`, `tla/generated/` | Concurrency, wakeups, seq-ID waterlines, liveness |
 | **Generators** (`tests/verification/generators/`) | Formal action alphabets, mutations, workload templates | Valid vs. malformed separation, `require_hits!` coverage, reduction preservation | Generators, `Dxmt9Reduction`-aligned shrinkers, `dxmt9-v1` replay, workload profiles | Shared test-input synthesis (never inside `formal/generator/` or `src/`) |
-| **Property** (`tests/verification/property/`) vs. domain PBT | Valid-grammar states & histories | Executable Lean oracle, serial reference, `@formal-binding` invariants, opt-in Alive2 (`alive-tv`) | Differential specs, valid-grammar C ABI PBT (`direct_state`, `direct_encoder`, `pass_store_elision`, `query_lifecycle`), TLC projection replays, Ephyra + Alive2 shader IR translation validation | Single-domain pure header → `tests/native/<domain>/*_prop_spec.cpp`; Lean oracle / cross-domain C ABI → `tests/verification/property/` |
+| **Property** (`tests/verification/property/`) vs. domain PBT | Valid-grammar states & histories | Executable Lean oracle, serial reference, `@formal-binding` invariants, optional lightweight Z3 | Differential specs, valid-grammar C ABI PBT (`direct_state`, `direct_encoder`, `pass_store_elision`, `query_lifecycle`), TLC projection replays, opt-in Ephyra + lightweight Z3 IR/key checks | Single-domain pure header → `tests/native/<domain>/*_prop_spec.cpp`; Lean oracle / cross-domain C ABI → `tests/verification/property/` |
 | **Fuzz** (`tests/verification/fuzz/`) | Malformed / adversarial bytes & handles | Pre-effect rejection, zero published side effects, memory/sanitizer safety | Mutation fuzzers (`v2_validator`), coverage feedback, promoted `seeds/`, `MANIFEST.toml` | Invalid inputs, crash/UB resistance, graduation receipts |
 | **Hunt** (`tests/verification/hunt/`) | Legal, high-cost histories & delayed schedules | Semantic oracle + paired cost delta / work-unit bounds | Cost/temporal search drivers, capture shape comparison, stress seeds | Worst-case valid amplification candidates for clean `dxmt9-bench` timing |
 
 ### Meta-spec vs. domain-owned formal specs
 
 `specs/verification/` owns verification meta-specs only (`R-VERIF-41.1`). All
-domain formal contracts live in their owning domain directory (legacy
-`R-VERIF-*` IDs preserved unchanged; new obligations use domain-scoped IDs):
+domain formal contracts live in their owning domain directory: legacy
+relocated `R-VERIF-*` IDs remain unchanged, while all new formal obligations
+use the independent **`F-<DOMAIN>-<N>.<M>`** prefix (orthogonal to functional
+`R-*` requirements and meta `R-VERIF-*` rules):
 
 | Domain Formal Scope | Owning Spec Domain |
 |---|---|
-| `R-VERIF-2.*`, `R-VERIF-3.*`, `R-VERIF-10.*` (5 ring families), `R-VERIF-13.*` (unbounded lifetime/ABA) | [specs/backend/memory-lifetime/](../backend/memory-lifetime/requirements.md) & [specs/winemetal/](../winemetal/requirements.md) (`WireObjectRegistry`) |
-| `R-VERIF-4.*`, `R-VERIF-7.*`, `R-VERIF-11.*` (state/binding shadow, PSO memo, dirty masks), `R-BACK-45.21`–`45.24` (indexed draw bounds & instancing) | [specs/backend/direct-wire-encode/](../backend/direct-wire-encode/requirements.md) |
+| `R-VERIF-2.*`, `R-VERIF-3.*`, `R-VERIF-10.*` (5 ring families), `R-VERIF-13.*` (unbounded lifetime/ABA) | [specs/backend/memory-lifetime/](../backend/memory-lifetime/requirements.md) |
+| `F-WSI-1.*` (adapter selection & quiescent surface lifecycle), `R-VERIF-3.5` (`WireObjectRegistry`) | [specs/winemetal/](../winemetal/requirements.md) & [specs/d3d9/wsi/](../d3d9/wsi/requirements.md) |
+| `F-BACK-2.*` (indexed draw bounds & instancing), `F-BACK-5.*` (flat opcode codec round-trip/WoW64 framing & mid-chunk multi-CB split refinement), `R-VERIF-4.*`, `R-VERIF-7.*`, `R-VERIF-11.*` (state/binding shadow, PSO memo, dirty masks) | [specs/backend/direct-wire-encode/](../backend/direct-wire-encode/requirements.md) |
 | `R-VERIF-12.*` (pass elision, cross-chunk DAG, TBDR fusion & barriers) | [specs/backend/pass-lowering/](../backend/pass-lowering/requirements.md) |
-| `R-VERIF-18`, `23`, `24`, `33`, `38`, `R-BACK-3.26`–`3.28` (coords, vertex, sampler, depth/stencil, stretch/clear/scissor, MRT blend/PSO key) | [specs/backend/](../backend/requirements.md) & [specs/backend/surface-ops/](../backend/surface-ops/requirements.md) |
-| `R-VERIF-5.*`, `R-VERIF-14.*` (query seq-ID, receipts, occlusion, stall-kick) | [specs/d3d9/queries/](../d3d9/queries/requirements.md) |
-| `R-VERIF-15.*` (V2 chunk validation) & PE recorder/StateBlock TLA+ | [specs/d3d9/recorder/](../d3d9/recorder/requirements.md) |
-| `R-VERIF-16`, `19`, `26`–`28`, `31`–`32`, `36`–`37`, `R-CORE-SHADER-14.*` (shader policy, D3DBC, FFP, SSA opt, AIR cache, control flow, skinning, ALU parity) | [specs/d3d9/shader/](../d3d9/shader/requirements.md) |
-| `R-VERIF-20`, `34`, `35` (formats/swizzle/locks, layout/sub-rects, caps/MSAA) | [specs/d3d9/formats/](../d3d9/formats/requirements.md) & [specs/d3d9/caps/](../d3d9/caps/requirements.md) |
-| `R-VERIF-25`, `29`, `30`, `40`, `R-CORE-4.14`–`4.17` (resource create/copy, StateBlock/defaults, FVF/topology, transform matrix) | [specs/d3d9/](../d3d9/requirements.md) |
+| `F-BACK-1.*` (MRT blend/PSO key), `F-BACK-3.*` (texture promotion lattice, present ADT, heap reclaim), `F-BACK-4.*` (dual-path PSO key non-interference & archive isolation), `R-VERIF-18`, `23`, `24`, `33`, `38` | [specs/backend/](../backend/requirements.md) & [specs/backend/surface-ops/](../backend/surface-ops/requirements.md) |
+| `F-QUERY-1.*` (query API FSM, `GetDataSize`, `GetData` return classification), `R-VERIF-5.*`, `R-VERIF-14.*` (query seq-ID, receipts, occlusion, stall-kick) | [specs/d3d9/queries/](../d3d9/queries/requirements.md) |
+| `F-REC-1.*` (`DrawSnapshotCache` non-interference & UP post-draw stream reset isolation), `R-VERIF-15.*` (V2 chunk validation) & PE recorder/StateBlock TLA+ | [specs/d3d9/recorder/](../d3d9/recorder/requirements.md) |
+| `F-SHADER-1.*` (ALU/`MOVA` parity), `F-SHADER-2.*` (D3DBC validator & tex-sample/derivative parity), `R-VERIF-16`, `19`, `26`–`28`, `31`–`32`, `36`–`37` | [specs/d3d9/shader/](../d3d9/shader/requirements.md) |
+| `F-CAPS-1.*` (factory/caps cross-consistency algebra), `R-VERIF-20`, `34`, `35` (formats/swizzle/locks, layout/sub-rects, caps/MSAA) | [specs/d3d9/formats/](../d3d9/formats/requirements.md) & [specs/d3d9/caps/](../d3d9/caps/requirements.md) |
+| `F-CORE-1.*` (resource creation), `F-CORE-2.*` (device/scene FSM & reset drain), `F-CORE-3.*` (COM dual refcount/ownership & VRAM conservation), `F-CORE-4.*` (SWVP↔GPU refinement & `HRESULT` fail-closed), `R-VERIF-25`, `29`, `30`, `40` | [specs/d3d9/](../d3d9/requirements.md) |
 | `R-VERIF-39` (`PresentParameters`/`ResetEx`) & Present/WSI TLA+ | [specs/d3d9/wsi/](../d3d9/wsi/requirements.md) |
-| Tracing TLA+ models (`Tracing*`) | [specs/tracing/](../tracing/requirements.md) |
+| `F-CFG-1.*` (five-tier option-override monoid, namespace partition & snapshot immutability) | [specs/configuration/](../configuration/requirements.md) |
+| `F-TRACE-1.*` (observer non-interference, causality monotonicity & retention conservation) & Tracing TLA+ models (`Tracing*`) | [specs/tracing/](../tracing/requirements.md) |
 | `§1`, `§6`, `§8`, `§9`, `§10` (`R-VERIF-41`), `§11` (`R-VERIF-17`, `21`, `22`) | Remains in `specs/verification/` (meta-spec) |
 
 ### Thin orchestration surface (no top-level `harness/`)
@@ -170,33 +174,33 @@ does not establish coverage-guided evolution.
 | `direct-encoder` | `benchmarks/direct_wire_reference.hpp` supplies `FakeMetalBackendOps` and `SerialReferenceOracle` for the same stream | Symbolic attachment contents need a Metal oracle for pixel claims |
 | `query-lifecycle` | `tests/ephyra/query_lifecycle_abi.cpp` exercises `OcclusionResult` and waterlines | PE hint and submission decisions belong to `PeQueryStallTracker` and `PeOcclusionHintBudget` |
 
-### Ephyra + Alive2 shader IR translation validation (`R-VERIF-6.5`, `R-VERIF-8.14`)
+### Optional Ephyra + lightweight Z3 IR and cache-key validation (`R-VERIF-6.5`, `R-VERIF-8.14`)
 
 dxmt9 intentionally does not introduce a standalone general-purpose SMT or
-deductive-solver formal pillar (Lean 4 and TLA+/TLC own `formal/`). Instead,
-per-program solver equivalence checking is scoped strictly to an opt-in
-two-stage pipeline in `tests/verification/property/` (currently staged under
-`tests/ephyra/`):
+deductive-solver formal pillar (Lean 4 and TLA+/TLC own `formal/`), nor does
+it adopt heavyweight upstream LLVM **Alive2 (`alive-tv`)** (Apple AIR dialect
+mismatch, FP SMT timeouts, and LLVM build cost). Instead, optional
+solver-backed checking is restricted to lightweight Python **`z3-solver`**
+(zero LLVM dependency, opt-in dev/test-only under `tests/verification/property/`,
+currently staged under `tests/ephyra/`):
 
-1. **Program-space exploration (Ephyra):** coverage-guided valid-IR
-   generators construct `dxmt9::ir` shaders targeting uncovered branches of
-   `src/dxmt9/shader/dxmt9_shader_ssa_opt.cpp` and shrink failures to minimal
-   reproducible IR traces.
-2. **Data-space refinement oracle (Alive2 / `alive-tv`):** when an
-   optimization pass actually rewrites the IR, export `src` and `tgt` to
-   standard LLVM IR and run `alive-tv` to validate refinement across all
-   register/constant bit patterns within Alive2's modeled semantics. Alive2's
-   internal Z3/LLVM runtime remains encapsulated and opt-in (excluded from
-   default builds and runtime binaries).
-3. **Graduation:** minimize every genuine misoptimization and promote it into
-   a permanent, toolchain-free `tests/native/shader/` regression carrying
-   campaign/seed provenance (`R-VERIF-8.5`–`8.8`).
+1. **Direct `dxmt9::ir` bit/mask translation validation (paired with Ephyra):**
+   coverage-guided valid-IR generators explore `dxmt9_shader_ssa_opt.cpp`
+   integer/bitvector/swizzle/write-mask/DCE passes and shrink counterexamples;
+   when a pass rewrites IR, `z3-solver` checks `src -> tgt` equivalence
+   directly on `dxmt9::ir` without exporting to upstream LLVM IR or building
+   Alive2.
+2. **Bitfield cache-key collision (`UNSAT`) checks:** verify non-collision of
+   packed bitfield keys (`StageAirCacheKey`, `packDirectSamplerKey`,
+   `PipelineKey`) under declared field bounds.
+3. **Graduation:** minimize every genuine misoptimization or key collision and
+   promote it into a permanent, toolchain-free `tests/native/` regression
+   carrying campaign/seed provenance (`R-VERIF-8.5`–`8.8`).
 
-Target passes are bitvector, swizzle/write-mask, integer/predicate, DCE,
-constant-folding, and algebraic/CFG transforms. Universal pass soundness
-stays in Lean 4 `OptSemantics` (`R-VERIF-28`), compiled machine-code shape in
-offline AGX audits (`R-VERIF-9`), and FP/FTZ/pixel fidelity in Metal GPU
-oracles (`R-VERIF-21`).
+FP/IEEE-754/fast-math semantics and Apple AIR intrinsics stay outside Z3
+scope: universal pass soundness belongs to Lean 4 `OptSemantics` (`R-VERIF-28`),
+compiled machine-code shape to offline AGX audits (`R-VERIF-9`), and
+FP/FTZ/pixel fidelity to MSL↔AIR and Metal GPU oracles (`R-VERIF-21`).
 
 ## Cost-guided search
 

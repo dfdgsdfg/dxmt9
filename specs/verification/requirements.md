@@ -21,9 +21,10 @@ inventory is owned by [spec.md](spec.md) and `scripts/check/verify_tla.sh`.
 > **Meta-spec scope (`R-VERIF-41.1`):** `specs/verification/` owns
 > verification methodology, evidence ladders, Lean 4 hygiene & reflection
 > contracts, workspace/manifest schemas, and binding/orchestration rules only.
-> All domain-specific formal verification contracts (including relocated legacy
-> `R-VERIF-2`–`5`, `7`, `10`–`16`, `18`–`20`, `23`–`40` and domain-scoped
-> `R-CORE-*` / `R-BACK-*` IDs) live in their owning `specs/<domain>/` specs.
+> All domain-specific formal verification contracts — both relocated legacy
+> `R-VERIF-2`–`5`, `7`, `10`–`16`, `18`–`20`, `23`–`40` and all new
+> domain-owned formal obligations using the independent **`F-<DOMAIN>-<N>.<M>`**
+> prefix — live in their owning `specs/<domain>/` specs.
 
 ## 1. Scope
 
@@ -82,25 +83,28 @@ Metal validation, command-buffer status, and GPU error counters are clean.
 
 ## 2–5 & 7. Domain-Owned Formal Verification Contracts (Relocated per `R-VERIF-41.1`)
 
-All domain-specific formal requirements have been relocated to their owning
-domain specifications while keeping legacy `R-VERIF-*` IDs unchanged:
+All domain-specific formal requirements live in their owning domain
+specifications. Legacy relocated contracts keep their `R-VERIF-*` IDs
+unchanged; all new domain-owned formal obligations use the independent
+**`F-<DOMAIN>-<N>.<M>`** prefix (distinct from functional `R-*` requirements):
 
-| Owning Domain Spec | Relocated & Domain-Owned Formal Contracts |
+| Owning Domain Spec | Relocated Legacy & `F-<DOMAIN>-*` Formal Contracts |
 |---|---|
-| [specs/d3d9/requirements.md](../d3d9/requirements.md#12-formal-verification-contracts-domain-owned) | `R-CORE-4.14`–`4.17` (Resource Creation), `R-VERIF-25` (Resource Copy), `R-VERIF-29` (StateBlock/Defaults), `R-VERIF-30` (FVF/Topology), `R-VERIF-40` (Transform/MultiplyTransform) |
+| [specs/d3d9/requirements.md](../d3d9/requirements.md#12-formal-verification-contracts-domain-owned) | `F-CORE-1.1`–`1.4` (Resource Creation), `F-CORE-2.1`–`2.3` (Device/Scene FSM & Reset Drain), `F-CORE-3.1`–`3.3` (COM Dual RefCount/Ownership & VRAM Conservation), `F-CORE-4.1`–`4.2` (SWVP↔GPU Refinement & `HRESULT` Fail-Closed), `R-VERIF-25` (Resource Copy), `R-VERIF-29` (StateBlock/Defaults), `R-VERIF-30` (FVF/Topology), `R-VERIF-40` (Transform/MultiplyTransform) |
 | [specs/d3d9/formats/requirements.md](../d3d9/formats/requirements.md#formal-verification-contracts-r-verif-20-r-verif-34) | `R-VERIF-20` (Formats/Swizzle/State/`D3DLOCK_*`), `R-VERIF-34` (Format Layout/Mip/Sub-Rect) |
-| [specs/d3d9/caps/requirements.md](../d3d9/caps/requirements.md#formal-verification-contracts-r-verif-35) | `R-VERIF-35` (Format Caps, `CheckDeviceFormat` & MSAA) |
-| [specs/d3d9/shader/requirements.md](../d3d9/shader/requirements.md#14-formal-verification-contracts-domain-owned) | `R-CORE-SHADER-14.1`–`14.4` (ALU/`MOVA` Parity), `R-VERIF-16` (Shader Policy/Banks), `R-VERIF-19` (Shader/SM3 Varying), `R-VERIF-26` (D3DBC), `R-VERIF-27` (FFP TSS/TexGen), `R-VERIF-28` (SSA Opt), `R-VERIF-31` (AIR Cache/FP16), `R-VERIF-32` (FFP Lighting/Clip/Fog), `R-VERIF-36` (Control Flow/`FCMP_UNE`), `R-VERIF-37` (FFP Skinning/Points) |
-| [specs/d3d9/queries/requirements.md](../d3d9/queries/requirements.md#formal-verification-contracts-r-verif-5-r-verif-14) | `R-VERIF-5.1`–`5.3` (Query Resolution TLA+), `R-VERIF-14.1` (Query Lifecycle/Receipts/Stall-Kick) |
-| [specs/d3d9/recorder/requirements.md](../d3d9/recorder/requirements.md#formal-verification-contracts-r-verif-15) | `R-VERIF-15.1` (V2 Chunk Validator) & PE Recorder/StateBlock TLA+ |
-| [specs/d3d9/wsi/requirements.md](../d3d9/wsi/requirements.md#formal-verification-contracts-r-verif-39) | `R-VERIF-39.1`–`39.2` (`PresentParameters`/`ResetEx`) & Present/WSI TLA+ |
-| [specs/backend/requirements.md](../backend/requirements.md#15-formal-verification-contracts-domain-owned) | `R-BACK-3.26`–`3.28` (MRT Blend/PSO Key/`MULTISAMPLEMASK`/A2C), `R-VERIF-18` (Coords/Rasterizer/`VPOS`), `R-VERIF-23` (Vertex/Instancing), `R-VERIF-24` (Sampler), `R-VERIF-33` (Depth/Stencil) |
+| [specs/d3d9/caps/requirements.md](../d3d9/caps/requirements.md#formal-verification-contracts-r-verif-35-f-caps-1) | `F-CAPS-1.1`–`1.3` (Factory/Caps Cross-Consistency Algebra), `R-VERIF-35` (Format Caps, `CheckDeviceFormat` & MSAA) |
+| [specs/d3d9/shader/requirements.md](../d3d9/shader/requirements.md#14-formal-verification-contracts-domain-owned) | `F-SHADER-1.1`–`1.4` (ALU/`MOVA` Parity), `F-SHADER-2.1`–`2.3` (D3DBC Validator & Tex-Sample/Derivative Parity), `R-VERIF-16` (Shader Policy/Banks), `R-VERIF-19` (Shader/SM3 Varying), `R-VERIF-26` (D3DBC), `R-VERIF-27` (FFP TSS/TexGen), `R-VERIF-28` (SSA Opt), `R-VERIF-31` (AIR Cache/FP16), `R-VERIF-32` (FFP Lighting/Clip/Fog), `R-VERIF-36` (Control Flow/`FCMP_UNE`), `R-VERIF-37` (FFP Skinning/Points) |
+| [specs/d3d9/queries/requirements.md](../d3d9/queries/requirements.md#formal-verification-contracts-r-verif-5-r-verif-14-f-query-1) | `F-QUERY-1.1`–`1.3` (Query Public API FSM, `GetDataSize` & `GetData` Semantics), `R-VERIF-5.1`–`5.3` (Query Resolution TLA+), `R-VERIF-14.1` (Query Lifecycle/Receipts/Stall-Kick) |
+| [specs/d3d9/recorder/requirements.md](../d3d9/recorder/requirements.md#formal-verification-contracts-r-verif-15-f-rec-1) | `F-REC-1.1`–`1.2` (`DrawSnapshotCache` Non-Interference & UP Post-Draw Stream Reset Isolation), `R-VERIF-15.1` (V2 Chunk Validator) & PE Recorder/StateBlock TLA+ |
+| [specs/d3d9/wsi/requirements.md](../d3d9/wsi/requirements.md#formal-verification-contracts-r-verif-39) | `R-VERIF-39.1`–`39.2` (`PresentParameters`/`ResetEx`), Present/WSI TLA+ & `F-WSI-1.*` surface-lifecycle link |
+| [specs/backend/requirements.md](../backend/requirements.md#15-formal-verification-contracts-domain-owned) | `F-BACK-1.1`–`1.3` (MRT Blend/PSO Key/`MULTISAMPLEMASK`/A2C), `F-BACK-3.1`–`3.4` (Texture Promotion Lattice, Present ADT & Heap Reclaim), `F-BACK-4.1`–`4.2` (Dual-Path PSO Key Non-Interference & Archive Isolation), `R-VERIF-18` (Coords/Rasterizer/`VPOS`), `R-VERIF-23` (Vertex/Instancing), `R-VERIF-24` (Sampler), `R-VERIF-33` (Depth/Stencil) |
 | [specs/backend/surface-ops/requirements.md](../backend/surface-ops/requirements.md#formal-verification-contracts-r-verif-38) | `R-VERIF-38.1`–`38.2` (`StretchRect`/`Clear`/Viewport/Scissor) |
 | [specs/backend/memory-lifetime/requirements.md](../backend/memory-lifetime/requirements.md#formal-verification-contracts-r-verif-2-r-verif-3-r-verif-10-r-verif-13) | `R-VERIF-2.*` (Command Queue/Shared-Ring TLA+), `R-VERIF-3.*` (Resource Lifetime/Versioning TLA+), `R-VERIF-10.*` (5 Ring Families Lean 4), `R-VERIF-13.*` (Unbounded Lifetime/Waterline/ABA) |
-| [specs/backend/direct-wire-encode/requirements.md](../backend/direct-wire-encode/requirements.md#formal-verification-contracts-domain-owned) | `R-BACK-45.21`–`45.24` (Indexed Draw Bounds/`BaseVertex`/`StageIn`/Instancing), `R-VERIF-4.*` (Encoder Lifecycle), `R-VERIF-7.*` (Wire/Replay Acceptance), `R-VERIF-11.*` (State/Binding Shadow/PSO Memo/Dirty Masks) |
+| [specs/backend/direct-wire-encode/requirements.md](../backend/direct-wire-encode/requirements.md#formal-verification-contracts-domain-owned) | `F-BACK-2.1`–`2.4` (Indexed Draw Bounds/`BaseVertex`/`StageIn`/Instancing), `F-BACK-5.1`–`5.2` (Flat Opcode Codec Round-Trip/WoW64 Framing & Mid-Chunk Multi-CB Split Refinement), `R-VERIF-4.*` (Encoder Lifecycle), `R-VERIF-7.*` (Wire/Replay Acceptance), `R-VERIF-11.*` (State/Binding Shadow/PSO Memo/Dirty Masks) |
 | [specs/backend/pass-lowering/requirements.md](../backend/pass-lowering/requirements.md#formal-verification-contracts-r-verif-12) | `R-VERIF-12.1`–`12.3` (Pass Store Elision, Cross-Chunk DAG, TBDR Fusion & Explicit Barriers) |
-| [specs/tracing/requirements.md](../tracing/requirements.md#19-formal-verification-contracts-domain-owned) | Tracing Session, Batch Transport & GPU Retirement TLA+ |
-| [specs/winemetal/requirements.md](../winemetal/requirements.md#21-formal-verification-contracts-domain-owned) | `R-VERIF-3.5` (`WireObjectRegistry.tla`) & Bridge ABI Lockstep |
+| [specs/tracing/requirements.md](../tracing/requirements.md#19-formal-verification-contracts-domain-owned) | `F-TRACE-1.1`–`1.3` (Observer Non-Interference, Causality Monotonicity & Evidence Retention Conservation) & Tracing TLA+ |
+| [specs/winemetal/requirements.md](../winemetal/requirements.md#21-formal-verification-contracts-domain-owned) | `F-WSI-1.1`–`1.3` (Deterministic Adapter Selection & Quiescent Exactly-Once Surface Lifecycle), `R-VERIF-3.5` (`WireObjectRegistry.tla`) & Bridge ABI Lockstep |
+| [specs/configuration/requirements.md](../configuration/requirements.md#3-formal-verification-contracts-domain-owned) | `F-CFG-1.1`–`1.2` (Five-Tier Option-Override Monoid, Namespace Partition & Snapshot Immutability) |
 
 ---
 
@@ -134,16 +138,20 @@ a declared bounded domain while executing the production pure predicate. TLA+
 and TLC verify reachable state transitions, interleavings, safety, and liveness
 in a finite abstract protocol. dxmt9 does **not** adopt a standalone
 general-purpose SMT or deductive-solver formal verification pillar (such as
-Dafny/Boogie or hand-authored SMT constraint models); unbounded proofs belong
-to Lean 4 (`R-VERIF-17`, `21`, `22`) and bounded concurrency/temporal checks
-belong to TLA+/TLC. Solver-backed equivalence checking is restricted strictly
-to opt-in **Alive2 (`alive-tv`)** translation validation paired with **Ephyra**
-over lowered shader IR optimization pairs (`R-VERIF-8.14`). An Alive2 pass
-proves refinement only for the specific lowered `src -> tgt` IR pair within
-Alive2's modeled assumptions; it does not prove universal pass soundness across
-all shaders, Metal behavior, final pixels, runtime scheduling, or performance
-economics. A lane must not cite one method as evidence for a claim owned by
-another without an explicit refinement link.
+Dafny/Boogie or hand-authored SMT constraint models), nor does it adopt
+heavyweight upstream LLVM **Alive2 (`alive-tv`)** (due to Apple AIR dialect
+mismatch, FP SMT timeouts, and LLVM toolchain build cost). Unbounded proofs
+belong to Lean 4 (`R-VERIF-17`, `21`, `22`) and bounded concurrency/temporal
+checks belong to TLA+/TLC. Optional solver-backed checks are restricted
+strictly to lightweight Python **`z3-solver`** (zero LLVM dependency) for
+(a) opt-in Ephyra-paired `dxmt9::ir` integer/bitvector/swizzle/write-mask/DCE
+translation validation (`R-VERIF-8.14`) and (b) bitfield cache-key collision
+(`UNSAT`) checks. Such checks prove equivalence or non-collision only within
+their modeled bitvector/mask assumptions; they do not prove universal pass
+soundness across all shaders, FP/fast-math behavior, Metal behavior, final
+pixels, runtime scheduling, or performance economics. A lane must not cite one
+method as evidence for a claim owned by another without an explicit refinement
+link.
 
 `R-VERIF-6.6` is retired with the full-frame tape reference provider.
 
@@ -231,8 +239,8 @@ wall-clock/GPU-timing dependencies. Primary target classes are:
 - V2 command-chunk wire validation and pre-effect ingress rejection
   (`R-BACK-2.9`, `R-BACK-45.5`),
 - D3DBC-to-MSL/SSA-IR shader translation, FFP state-lowering invariants, and
-  opt-in Alive2 translation validation of SSA IR optimization passes
-  (`R-VERIF-8.14`), and
+  optional lightweight Z3 translation validation of SSA IR bitvector/mask
+  optimization passes (zero LLVM/Alive2 dependency, `R-VERIF-8.14`), and
 - deterministic buffer rename-ring and `NOOVERWRITE`/`DISCARD` sequence
   invariants.
 
@@ -326,32 +334,31 @@ contract. A valid stress case MAY graduate for [separate timing](../benchmarks/r
 with its provenance. Neither a diagnostic maximum nor an instrumented run
 establishes an application bottleneck.
 
-**R-VERIF-8.14 (Opt-in Ephyra + Alive2 shader IR translation validation)**
+**R-VERIF-8.14 (Optional Ephyra + lightweight Z3 IR/key validation, zero LLVM/Alive2)**
 Shader SSA IR optimization passes (`dxmt9::ir` / `dxmt9_shader_ssa_opt.cpp`,
-`R-VERIF-28`) MAY be checked by a two-stage opt-in pipeline pairing Ephyra
-with **Alive2 (`alive-tv`)**:
-- **Program vs. data split:** Ephyra coverage-guided valid-IR generators
-  explore the shader IR program space and shrink counterexamples, while
-  `alive-tv` checks all-input refinement of each lowered `src -> tgt`
-  standard LLVM IR pair. Invoke `alive-tv` only when an optimization pass
-  actually rewrites the IR.
-- **Encapsulated solver & toolchain isolation:** Standalone general-purpose
-  SMT verification is not adopted (`R-VERIF-6.5`). Alive2 (and its
-  encapsulated Z3/LLVM runtime) MUST remain an opt-in dev/test-only oracle
-  isolated from default native and cross-Wine Meson builds and never linked
-  into `d3d9.dll`, `winemetal_dxmt9.dll`, or `winemetal_dxmt9.so`
+`R-VERIF-28`) and bitfield cache keys MAY be checked with an optional
+lightweight Python **`z3-solver`** oracle (zero LLVM/Alive2 dependency):
+- **Program vs. data split:** Ephyra valid-IR generators explore `dxmt9::ir`
+  (`dxmt9_shader_ssa_opt.cpp`) and shrink counterexamples, while optional
+  Python `z3-solver` checks direct `dxmt9::ir` `src -> tgt`
+  integer/bitvector/swizzle/write-mask/DCE equivalence (invoked only when a
+  pass rewrites IR) or bitfield cache-key collision (`UNSAT`) without exporting
+  to upstream LLVM IR or building Alive2 (`alive-tv`).
+- **Toolchain isolation:** Standalone SMT pillars and upstream LLVM Alive2
+  are not adopted (`R-VERIF-6.5`). `z3-solver` MUST remain optional
+  dev/test-only, excluded from default native and cross-Wine Meson builds, and
+  never linked into `d3d9.dll`, `winemetal_dxmt9.dll`, or `winemetal_dxmt9.so`
   (`R-VERIF-8.2`).
-- **Domain focus & explicit exclusions:** Prioritize bitvector, lane/swizzle,
-  write-mask, integer/boolean/predicate, DCE, constant-folding, and
-  algebraic/CFG passes. Bounded loop unrolling, IEEE-754/fast-math GPU
-  rounding, Metal compiler lowering, AGX spills, and final pixels remain
-  outside Alive2 claims and continue to rely on Lean 4 `OptSemantics`
-  (`R-VERIF-28`), offline AGX disassembly (`R-VERIF-9`), and Metal GPU
-  oracles (`R-VERIF-21`).
-- **Provenance & graduation:** Pin upstream Alive2 provenance in the
-  verification manifest alongside Ephyra targets and graduate every
-  reproducible misoptimization into a minimized, toolchain-free regression in
-  `tests/native/shader/` (`R-VERIF-8.5`–`8.8`).
+- **Domain focus & explicit exclusions:** Restricted to integer/bitvector,
+  lane/swizzle, write-mask, boolean/predicate, DCE, constant-folding passes,
+  and bitfield cache keys (`StageAirCacheKey`, `packDirectSamplerKey`,
+  `PipelineKey`). IEEE-754/fast-math FP, Apple AIR intrinsics, universal pass
+  soundness, AGX spills, and final pixels remain outside Z3 claims and stay
+  owned by Lean 4 `OptSemantics` (`R-VERIF-28`), offline AGX disassembly
+  (`R-VERIF-9`), and MSL↔AIR / Metal GPU oracles (`R-VERIF-21`).
+- **Provenance & graduation:** Graduate every reproducible misoptimization or
+  key collision into a minimized, toolchain-free regression in `tests/native/`
+  (`R-VERIF-8.5`–`8.8`).
 
 ---
 
@@ -424,23 +431,32 @@ compile, disassemble, and pass its bounds.
 
 ## 10. First-Class Formal Verification Architecture, Meta-Spec Boundary & Orchestration
 
-**R-VERIF-41.1 (Verification meta-spec vs. domain-owned formal contracts)**
+**R-VERIF-41.1 (Verification meta-spec vs. domain-owned formal contracts & `F-<DOMAIN>-*` prefix)**
 `specs/verification/` MUST contain verification meta-specifications only:
 methodology, evidence ladders (`R-VERIF-1.5`–`1.8`, `R-VERIF-6.*`), workspace
 and manifest schemas, `generator` ↔ `generated` contracts, formal-binding
 conventions, fuzz/hunt/AGX provenance, thin orchestration, and CI strictness.
 New domain-specific formal verification contracts, invariants, model mappings,
 and explicit exclusions MUST live in their owning `specs/<domain>/`
-(`requirements.md`, `spec.md`, `gap.md`). Legacy domain chapters in this tree
-(`§2`–`5`, `§7`, `R-VERIF-10.*`–`40.*`) MUST retain their existing requirement
-IDs unchanged during relocation to owning domain specs.
+(`requirements.md`, `spec.md`, `gap.md`) and MUST use the independent formal
+obligation prefix **`F-<DOMAIN>-<N>.<M>`** (for example `F-CORE-*`,
+`F-QUERY-*`, `F-CAPS-*`, `F-SHADER-*`, `F-REC-*`, `F-BACK-*`, `F-WSI-*`,
+`F-CFG-*`, `F-TRACE-*`), keeping functional requirements (`R-*`) and
+meta-verification rules (`R-VERIF-*`) strictly orthogonal. Every `F-*`
+obligation MUST cite the functional `R-*` requirement(s) it proves, declare its
+proof/reflection mechanism (`Lean 4`, `TLA+`, `generated/` reflection, or
+differential oracle), and fix explicit exclusions. Legacy domain chapters
+relocated out of this tree (`§2`–`5`, `§7`, `R-VERIF-2`–`5`, `7`,
+`10`–`16`, `18`–`20`, `23`–`40`) MUST retain their existing `R-VERIF-*` IDs
+unchanged.
 
 **R-VERIF-41.2 (Top-level `formal/` workspace as single source of truth)**
 Executable formal specifications and code-generation sources MUST be separated
 from pure-Markdown `specs/` into a single first-class top-level `formal/`
 workspace:
 - `formal/MANIFEST.toml`: single source of truth mapping each domain to its
-  `R-*` IDs, Lean modules, TLA+ safety/progress/negative-control configs,
+  `F-*` / legacy `R-VERIF-*` formal obligations (and proved `R-*`
+  requirements), Lean modules, TLA+ safety/progress/negative-control configs,
   generated headers, binding tests, and explicit exclusions.
 - `formal/lean/`: unified Lake package (`Dxmt9/`, `Oracles/`, `Generator/`).
 - `formal/tla/`: domain-partitioned TLA+ models plus transitional

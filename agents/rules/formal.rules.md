@@ -25,7 +25,7 @@ pass under documentation. Normative contracts live in
 |---|---|
 | [formal_proven.rules.md](formal_proven.rules.md) | Unbounded theorem proving and formal-to-code reflection (currently Lean 4: `Init`/`Std` hygiene, independent `Sem_D3D9`/`Sem_Metal` models, `formal/generator/` → `src/*/generated/`) |
 | [formal_temporal.rules.md](formal_temporal.rules.md) | Bounded concurrency, temporal logic, and model checking (currently TLA+ / TLC: safety, weak-fair progress, named negative controls, bounds) |
-| *(not adopted: standalone SMT)* | Standalone general-purpose SMT / deductive-solver verification (e.g. Dafny/Boogie or hand-authored SMT models) is **not** adopted (`R-VERIF-6.5`); `formal/` uses Lean 4 + TLA+ only. Opt-in `Ephyra + Alive2` (`alive-tv`) shader IR translation validation lives in [verification.rules.md](verification.rules.md) and [verification_shader.rules.md](verification_shader.rules.md). |
+| *(not adopted: standalone SMT / Alive2)* | Standalone general-purpose SMT / deductive-solver verification (e.g. Dafny/Boogie) and upstream LLVM `Alive2` (`alive-tv`) are **not** adopted (`R-VERIF-6.5`); `formal/` uses Lean 4 + TLA+ only. Optional lightweight Python `z3-solver` checks (zero LLVM dependency: `dxmt9::ir` bit/mask translation validation paired with Ephyra, or bitfield cache-key `UNSAT` checks) live under [verification.rules.md](verification.rules.md) and [verification_shader.rules.md](verification_shader.rules.md). |
 
 For formal-bound differential checks, PBT/fuzzing, cost/temporal hunting, and
 subdomain promotion gates, see [verification.rules.md](verification.rules.md).
@@ -92,12 +92,17 @@ Keep generator classes strictly separated:
 - **`specs/verification/` is meta-only (`R-VERIF-41.1`)**: author methodology,
   evidence ladders, manifest/provenance schemas, binding conventions,
   orchestration, and CI strictness rules there.
-- **Domain formal contracts live in `specs/<domain>/`**: every new formal
-  proof obligation, invariant table, `formal/` model link, `generated/` table
-  anchor, and exclusion list belongs in its owning domain spec (`specs/d3d9/`,
-  `specs/backend/`, `specs/winemetal/`, `specs/tracing/`, etc.).
-- Do not renumber legacy `R-VERIF-*` IDs (`§2`–`5`, `§7`, `R-VERIF-10`–`40`)
-  when relocating legacy chapters to owning domains.
+- **Independent `F-<DOMAIN>-<N>.<M>` formal obligation prefix**: every new
+  domain-owned formal proof obligation in `specs/<domain>/` (`specs/d3d9/`,
+  `specs/backend/`, `specs/winemetal/`, `specs/configuration/`, `specs/tracing/`,
+  etc.) MUST use the independent `F-<DOMAIN>-<N>.<M>` prefix (`F-CORE-*`,
+  `F-QUERY-*`, `F-CAPS-*`, `F-SHADER-*`, `F-REC-*`, `F-BACK-*`, `F-WSI-*`,
+  `F-CFG-*`, `F-TRACE-*`) rather than overloading functional `R-*` or
+  appending new `R-VERIF-*` IDs. Every `F-*` obligation must trace to its
+  functional `R-*` requirement(s), declare its proof/reflection mechanism, and
+  fix explicit exclusions.
+- Do not renumber relocated legacy `R-VERIF-*` IDs (`§2`–`5`, `§7`,
+  `R-VERIF-2`–`40`).
 
 ## CI Strictness & Current Staging Paths
 

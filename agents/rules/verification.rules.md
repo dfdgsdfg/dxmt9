@@ -31,7 +31,7 @@ thin cross-layer orchestration.
 |---|---|---|
 | Single-domain pure header / predicate PBT | `tests/native/<domain>/*_prop_spec.cpp` | Bounded enumeration or domain invariants (no Cargo, no Lean oracle) |
 | Shared trace/schedule/mutation generator, shrinker, `dxmt9-v1` replay, workload profile | `tests/verification/generators/` | Derived from `formal/` action alphabets & `Dxmt9Reduction`; separates valid vs. malformed |
-| Valid-grammar Lean oracle ↔ C++ differential, cross-domain C ABI PBT, TLC counterexample projection, Ephyra + Alive2 shader IR translation validation | `tests/verification/property/` | Valid histories/IR only, checked against executable Lean oracles, serial reference, or opt-in Alive2 (`alive-tv`) |
+| Valid-grammar Lean oracle ↔ C++ differential, cross-domain C ABI PBT, TLC counterexample projection, opt-in Ephyra + lightweight Z3 IR/key checks | `tests/verification/property/` | Valid histories/IR only, checked against executable Lean oracles, serial reference, or optional lightweight Z3 (zero LLVM/Alive2) |
 | Malformed / adversarial mutation fuzzer (truncation, overlap, overflow, bad handles) | `tests/verification/fuzz/` | Invalid inputs checking pre-effect rejection, sanitizer/memory safety, promoted `seeds/` |
 | Legal high-cost sequence or delayed-schedule search | `tests/verification/hunt/` | Valid workloads ranked by work-unit cost or paired excess after oracle check |
 
@@ -75,14 +75,16 @@ thin cross-layer orchestration.
   model, configuration, and witness together on replay.
 - Minimize every production mismatch into a permanent Cargo-free regression
   under `tests/native/`.
-- For shader SSA IR optimization passes (`R-VERIF-6.5`, `R-VERIF-8.14`,
-  `R-VERIF-28`), pair Ephyra valid-IR generators/shrinkers with opt-in
-  **Alive2 (`alive-tv`)** translation validation over rewritten `src -> tgt`
-  lowered LLVM IR pairs rather than introducing a standalone general-purpose
-  SMT formal layer. Keep Alive2/LLVM/Z3 strictly encapsulated and isolated
-  from default builds (`R-VERIF-8.2`), and graduate every minimized
-  misoptimization into a permanent toolchain-free regression under
-  `tests/native/shader/`.
+- Upstream LLVM **Alive2 (`alive-tv`)** is **not** adopted (heavy LLVM build
+  cost, Apple AIR dialect mismatch, and FP SMT timeouts). Instead, Ephyra
+  valid-IR generators/shrinkers MAY optionally pair with lightweight Python
+  **`z3-solver`** (zero LLVM dependency, opt-in dev/test-only, isolated from
+  default builds per `R-VERIF-8.2`) strictly for:
+  (1) `dxmt9::ir` integer/bitvector/swizzle/write-mask/DCE translation
+  validation (`R-VERIF-6.5`, `R-VERIF-8.14`, `R-VERIF-28`) and
+  (2) bitfield cache-key collision (`UNSAT`) checks. Graduate every minimized
+  counterexample into a permanent toolchain-free regression under
+  `tests/native/`.
 
 ## 3. Adversarial & Malformed Fuzzing (`tests/verification/fuzz/`)
 

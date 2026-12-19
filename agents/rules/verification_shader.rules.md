@@ -43,14 +43,16 @@ evidence:
      `dxmt9-vs-const-bank-split-prop-spec`).
    - Keep `DXMT9_CORE_SPEC_SOURCE_CONTRACT_ONLY=1` checks separate for forced
      debug V-flip / Y-flip contracts.
-   - Opt-in **Ephyra + Alive2 (`alive-tv`) IR translation validation**
-     (`R-VERIF-6.5`, `R-VERIF-8.14`): drive `dxmt9::ir` optimization passes
-     (`dxmt9_shader_ssa_opt.cpp`) with coverage-guided Ephyra valid-IR
-     generators, filter to rewritten IR, and validate lowered `src -> tgt`
-     LLVM IR pairs via `alive-tv` (prioritizing bitvector, swizzle/write-mask,
-     integer/predicate, DCE, constant-folding, and algebraic/CFG passes). Keep
-     Alive2/Ephyra off default builds and graduate minimized counterexamples
-     into permanent `tests/native/shader/` regressions.
+   - Optional lightweight **Ephyra + Z3 (`z3-solver`, zero LLVM/Alive2)** IR
+     validation (`R-VERIF-6.5`, `R-VERIF-8.14`): upstream LLVM Alive2
+     (`alive-tv`) is not adopted; drive `dxmt9::ir` integer/bitvector/swizzle/
+     write-mask/DCE passes (`dxmt9_shader_ssa_opt.cpp`) with Ephyra valid-IR
+     generators, filter to rewritten IR, and validate equivalence with
+     optional Python `z3-solver` (plus optional bitfield cache-key `UNSAT`
+     checks). FP/fast-math/AIR intrinsics remain owned by Lean 4 `OptSemantics`,
+     MSL↔Direct AIR GPU diff, and offline AGX audit. Keep `z3-solver`/Ephyra
+     off default builds and graduate minimized counterexamples into permanent
+     `tests/native/shader/` regressions.
 3. **Offline AGX machine-code verification (`R-VERIF-9`, `subprojects/applegpu/`)**:
    - Keep `dxmt9-applegpu-pin` (SHA-256/commit/BSD-3-Clause isolation) and
      `dxmt9-shader-agx-manifest-check` unconditional on every host.
@@ -91,9 +93,9 @@ meson test -C build dxmt9-shader-corpus-air-diff dxmt9-semantics-metal-gpu-oracl
   execution.
 - Keep `subprojects/applegpu/` dev/test-only; never link it into PE or Unix
   runtime binaries.
-- Opt-in `Alive2` (`alive-tv`) translation validation checks per-program
-  refinement of lowered LLVM IR pairs within bounded/declared semantics only
-  (its internal Z3 backend is strictly encapsulated and not a standalone
-  general-purpose SMT formal layer); it does not prove universal pass
-  soundness across all shaders (owned by Lean 4 `OptSemantics`), Metal
-  compiler lowering, AGX register spills, or GPU pixels.
+- Upstream LLVM `Alive2` (`alive-tv`) is not adopted. Any optional lightweight
+  `z3-solver` `dxmt9::ir` or bitfield cache-key check proves bounded
+  bitvector/mask equivalence or key non-collision only; it does not prove
+  universal pass soundness across all shaders (owned by Lean 4 `OptSemantics`),
+  FP/fast-math parity, Metal compiler lowering, AGX register spills, or GPU
+  pixels.
