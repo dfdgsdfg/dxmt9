@@ -22,7 +22,7 @@
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
-#include "shader/dxmt9_shader_semantics_tables.generated.hpp"
+#include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "shader/dxmt9_shader_sources.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"

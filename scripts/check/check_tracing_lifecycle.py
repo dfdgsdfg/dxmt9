@@ -13,7 +13,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TLA_DIR = ROOT / "specs/verification/tla"
+TLA_DIR = ROOT / "formal/tla/tracing"
 MODEL = TLA_DIR / "TracingSessionLifecycle.tla"
 PREDICATES = ROOT / "src/dxmt9/tracing/session_state.hpp"
 NATIVE_TEST = ROOT / "tests/native/observability/tracing_lifecycle_spec.cpp"

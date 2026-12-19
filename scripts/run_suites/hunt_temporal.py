@@ -60,7 +60,8 @@ def audit(target="query"):
     if binding not in targets[ADAPTERS[target]]["tla_models"]:
         raise ValueError(f"missing {target} model binding")
     if target != "query":
-        return {name: sha256((TLA / name).read_bytes()).hexdigest()
+        tla_root = ROOT / "formal/tla"
+        return {name: sha256(next(tla_root.rglob(name)).read_bytes()).hexdigest()
                 for name in (binding + ".tla", binding + ".cfg")}
     query = targets[ADAPTERS["query"]]
     if (MODEL not in query["tla_models"] or set(query["temporal_properties"]) != set(CONTROLS)

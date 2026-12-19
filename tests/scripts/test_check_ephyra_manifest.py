@@ -30,6 +30,7 @@ class ManifestTests(unittest.TestCase):
         self.dest.write_text(f"// [ephyra-provenance]\n// campaign_id: campaign-1\n// seed: tests/ephyra/seeds/min.bin\n// seed_sha256: {self.sha}\n")
         source = ROOT / "tests/ephyra"
         (self.root / "specs").symlink_to(ROOT / "specs")
+        (self.root / "formal").symlink_to(ROOT / "formal")
         for path in [*source.glob("*_abi.*"), source / "meson.build", source / "src"]:
             (self.base / path.name).symlink_to(path)
         self.targets = (source / "MANIFEST.toml").read_text().split("[[campaign]]")[0]

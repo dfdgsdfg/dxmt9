@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pipeline lean=Dxmt9State.PsoMemo tla=formal/tla/pipeline/AsyncPsoPrefetch.tla
+
 #include <algorithm>
 #include <condition_variable>
 #include <cstddef>
@@ -56,7 +58,7 @@ inline std::size_t resolveCompileWorkerCount() noexcept {
 inline constexpr std::size_t kDefaultMaxPendingPrefetch = 16u;
 
 // Deterministic priority-separated single-flight state machine matching
-// specs/verification/tla/AsyncPsoPrefetch.tla.
+// formal/tla/AsyncPsoPrefetch.tla.
 class AsyncPsoPrefetchScheduler {
 public:
   explicit AsyncPsoPrefetchScheduler(std::size_t maxPrefetch = 16u) noexcept

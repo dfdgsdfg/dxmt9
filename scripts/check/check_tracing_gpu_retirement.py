@@ -11,7 +11,7 @@ import re
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TLA = ROOT / "specs/verification/tla"
+TLA = ROOT / "formal/tla/tracing"
 COUNTEREXAMPLES = {
     "early-publication": "NoCompletionBeforePublication",
     "stale-ticket": "NoStaleCompletion",

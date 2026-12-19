@@ -4,7 +4,7 @@
 #include "dxmt9_draw_shader.hpp"
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_shader_decoder.hpp"
-#include "dxmt9_shader_semantics_tables.generated.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
 #include "dxmt9_vs_const_banks.hpp"
 #include "config/config.hpp"

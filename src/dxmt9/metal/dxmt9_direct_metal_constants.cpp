@@ -1,6 +1,6 @@
 #include "dxmt9_direct_metal_draw_internal.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
-#include "shader/dxmt9_shader_semantics_tables.generated.hpp"
+#include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "util_overloaded.hpp"
 
 #include <algorithm>

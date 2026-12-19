@@ -1,5 +1,5 @@
 #include "d3d9_pe_process_vertices_internal.hpp"
-#include "wire/d3d9_fvf_topology_tables.generated.hpp"
+#include "wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 
 #include <algorithm>
 #include <cmath>

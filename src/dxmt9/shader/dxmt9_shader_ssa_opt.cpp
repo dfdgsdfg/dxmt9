@@ -1,4 +1,4 @@
-#include "dxmt9_opt_tables.generated.hpp"
+#include "generated/dxmt9_opt_tables.generated.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "dxmt9_shader_ssa_internal.hpp"
 

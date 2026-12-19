@@ -105,8 +105,12 @@ def measure(binary, target, inputs):
     rows = [decode(line, i, row["trace"]) for i, (row, line) in enumerate(zip(inputs, lines))]
     totals = {lane: {key: sum(row[lane][key] for row in rows) for key in FIELDS}
               for lane in LANES}
-    models = {name + ext: sha256((ROOT / "specs/verification/tla" / (name + ext)).read_bytes()).hexdigest()
-              for name in MODELS for ext in (".tla", ".cfg")}
+    models = {
+        name + ext: sha256(
+            next((ROOT / "formal/tla").rglob(name + ext)).read_bytes()
+        ).hexdigest()
+        for name in MODELS for ext in (".tla", ".cfg")
+    }
     return dict(schema="dxmt9.queued-cost.v1", models=models, rows=rows, totals=totals,
                 input_sha256=sha256(payload.encode()).hexdigest())
 

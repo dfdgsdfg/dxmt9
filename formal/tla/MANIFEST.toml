@@ -1,0 +1,2228 @@
+# Machine-readable TLA+ model inventory (R-VERIF-41.2).
+# Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
+
+[counts]
+safety = 99
+progress = 5
+counterexample = 298
+total = 402
+
+[generated]
+dir = "generated"
+tables = [
+  "PeRecorderCommitTable.tla",
+  "PeRecorderSemanticProjectionTable.tla",
+  "PeRecorderSettlementTable.tla",
+  "PeRecorderTransitionTable.tla",
+  "PeStateBlockTransitionTable.tla",
+  "PeStateBlockValueTable.tla",
+]
+
+[[model]]
+name = "TracingGpuRetirement"
+domain = "tracing"
+
+[[model]]
+name = "TracingSessionLifecycle"
+domain = "tracing"
+
+[[model]]
+name = "TracingBatchTransport"
+domain = "tracing"
+
+[[model]]
+name = "AutogenMipGeneration"
+domain = "resources"
+
+[[model]]
+name = "BufferBackingVersioning"
+domain = "resources"
+
+[[model]]
+name = "ChunkPassDagRefinement"
+domain = "direct_wire"
+
+[[model]]
+name = "CommandQueue"
+domain = "rings"
+
+[[model]]
+name = "CommandStreamRefinement"
+domain = "direct_wire"
+
+[[model]]
+name = "ConcurrentProgressSignals"
+domain = "rings"
+
+[[model]]
+name = "DirectBindingShadowRefinement"
+domain = "direct_wire"
+
+[[model]]
+name = "DirectWireEncodeLifecycle"
+domain = "direct_wire"
+
+[[model]]
+name = "DirectWireStateRefinement"
+domain = "direct_wire"
+
+[[model]]
+name = "DrawPsoIdentity"
+domain = "pipeline"
+
+[[model]]
+name = "DynamicBufferStagedRingRefinement"
+domain = "resources"
+
+[[model]]
+name = "EncoderLifecycle"
+domain = "pipeline"
+
+[[model]]
+name = "LockScopeRefinement"
+domain = "resources"
+
+[[model]]
+name = "Low4GBTextureBacking"
+domain = "resources"
+
+[[model]]
+name = "NoOverwriteByteRange"
+domain = "resources"
+
+[[model]]
+name = "PassStoreElisionRefinement"
+domain = "direct_wire"
+
+[[model]]
+name = "PeRecorderCommit"
+domain = "pe"
+
+[[model]]
+name = "PeRecorderSettlement"
+domain = "pe"
+
+[[model]]
+name = "PeRecorderTransition"
+domain = "pe"
+
+[[model]]
+name = "PeStateBlockTransaction"
+domain = "pe"
+
+[[model]]
+name = "PeStateBlockValues"
+domain = "pe"
+
+[[model]]
+name = "PresentFrameLatency"
+domain = "present"
+
+[[model]]
+name = "PresentIdAba"
+domain = "present"
+
+[[model]]
+name = "ProducerMarkReclaim"
+domain = "resources"
+
+[[model]]
+name = "PsoSlotPublication"
+domain = "pipeline"
+
+[[model]]
+name = "QuerySeqId"
+domain = "queries"
+
+[[model]]
+name = "QueryPublicationFence"
+domain = "queries"
+
+[[model]]
+name = "QueryCoveredPending"
+domain = "queries"
+
+[[model]]
+name = "QueryReplayReceipt"
+domain = "queries"
+
+[[model]]
+name = "QueryInitializerFence"
+domain = "queries"
+
+[[model]]
+name = "QueryOcclusionResults"
+domain = "queries"
+
+[[model]]
+name = "QueueLifecycleRefinement"
+domain = "rings"
+
+[[model]]
+name = "SharedCommandRing"
+domain = "rings"
+
+[[model]]
+name = "SharedCommandRingDoorbell"
+domain = "rings"
+
+[[model]]
+name = "SharedQueryTable"
+domain = "queries"
+
+[[model]]
+name = "SharedUploadRing"
+domain = "rings"
+
+[[model]]
+name = "ResourceLifetime"
+domain = "resources"
+
+[[model]]
+name = "StateBlockOrderedReplay"
+domain = "rings"
+
+[[model]]
+name = "WireObjectRegistry"
+domain = "resources"
+
+[[model]]
+name = "WsiPresenterReplacement"
+domain = "present"
+
+[[model]]
+name = "VsConstantBankSplit"
+domain = "pipeline"
+
+[[model]]
+name = "SurfaceUploadRing"
+domain = "resources"
+
+[[model]]
+name = "CrossChunkRenderGraph"
+domain = "direct_wire"
+
+[[model]]
+name = "QueuedPassContinuation"
+domain = "direct_wire"
+
+[[model]]
+name = "PhysicalPassHints"
+domain = "direct_wire"
+
+[[model]]
+name = "AsyncPsoPrefetch"
+domain = "pipeline"
+
+[[model]]
+name = "InlineTextureStaging"
+domain = "resources"
+
+[[model]]
+name = "PresentCbSplit"
+domain = "present"
+
+[[model]]
+name = "LockFreeHandleCache"
+domain = "resources"
+
+[[model]]
+name = "FunctionConstantSpecialization"
+domain = "pipeline"
+
+[[model]]
+name = "DirectRingPayloadAndUploadCommit"
+domain = "rings"
+
+[[model]]
+name = "DirectWireWarmPinCache"
+domain = "resources"
+
+[[model]]
+name = "RenderPassLoadAndMemoryless"
+domain = "direct_wire"
+
+[[model]]
+name = "HeapUntrackedAndMirrorDedup"
+domain = "resources"
+
+[[model]]
+name = "Metal4CommandAllocatorAndSync"
+domain = "pipeline"
+
+[[model]]
+name = "TbdrBarrierLiveness"
+domain = "direct_wire"
+
+[[model]]
+name = "ZeroCopyUmaRingAndRename"
+domain = "rings"
+
+[[model]]
+name = "DenseResourceIdAndSpscQueue"
+domain = "rings"
+
+[[model]]
+name = "ShaderDualBackendCache"
+domain = "pipeline"
+
+[[model]]
+name = "UnifiedShaderIrPipeline"
+domain = "pipeline"
+
+[[model]]
+name = "Metal4PassFenceAndVisibility"
+domain = "direct_wire"
+
+[[model]]
+name = "Metal4VisibilityAccumulation"
+domain = "queries"
+
+[[model]]
+name = "ConstRingCrossCbRetentionAndPresentPacing"
+domain = "rings"
+
+[[model]]
+name = "MultiReaderFenceAndPresentSync"
+domain = "direct_wire"
+
+[[model]]
+name = "UmaTextureUploadAndDynamicStream"
+domain = "rings"
+
+[[model]]
+name = "Metal4ArchiveAndCrossFrameElision"
+domain = "pipeline"
+
+[[model]]
+name = "UmaSliceOverrideAndRingFlush"
+domain = "rings"
+
+[[model]]
+name = "LayeredArchiveMultiGenAndSubBankConsts"
+domain = "pipeline"
+
+[[model]]
+name = "TbdrPassReorderAndSubpassFusion"
+domain = "direct_wire"
+
+[[model]]
+name = "DirectDynamicSlabRingAndConstBuckets"
+domain = "rings"
+
+[[model]]
+name = "AirDynamicBankSwitch"
+domain = "pipeline"
+
+[[model]]
+name = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+
+[[model]]
+name = "ConstBankSliceCacheRetention"
+domain = "rings"
+
+[[model]]
+name = "ChunkSharedHandlesAndRingCacheLine"
+domain = "rings"
+
+[[model]]
+name = "MultiSubpassTbdrFusion"
+domain = "direct_wire"
+
+[[model]]
+name = "DualMaskConstUploadAndHazardRetirement"
+domain = "direct_wire"
+
+[[model]]
+name = "SharedRingPresentPacingAndLazyArena"
+domain = "rings"
+
+[[model]]
+name = "DepthAspectOmissionAndFixedPointIr"
+domain = "direct_wire"
+
+[[model]]
+name = "EncodeInitResidencyAndCompletionPool"
+domain = "pipeline"
+
+[[model]]
+name = "ZeroCopyManagedUmaAndLockSplit"
+domain = "resources"
+
+[[model]]
+name = "SpscQueuePagedArenaAndCommitOptsPool"
+domain = "rings"
+
+[[model]]
+name = "DirectAirDefaultPromotionAndTileInput"
+domain = "pipeline"
+
+[[model]]
+name = "PeConstCutAndEventStallKick"
+domain = "pe"
+
+[[model]]
+name = "PeQuerySubmissionHints"
+domain = "queries"
+
+[[model]]
+name = "PeOcclusionHistory"
+domain = "queries"
+
+[[model]]
+name = "UmaConstRingDirectBind"
+domain = "rings"
+
+[[model]]
+name = "PackedSuballocTrimAndUploadCursor"
+domain = "rings"
+
+[[model]]
+name = "ReplayWaterlineAndNoSharedPtr"
+domain = "resources"
+
+[[model]]
+name = "PeHotPathDietAndInlineBind"
+domain = "pe"
+
+[[model]]
+name = "PeDeferredUnixRelease"
+domain = "pe"
+
+[[model]]
+name = "SharedUploadRingConsumerTracker"
+domain = "rings"
+
+[[model]]
+name = "ArchiveCompactionSafety"
+domain = "pipeline"
+
+[[model]]
+name = "TrackCMemoryAndPassClosure"
+domain = "resources"
+
+[[model]]
+name = "PassElisionRulesRefinement"
+domain = "direct_wire"
+
+[[model]]
+name = "IndexedConstTransport"
+domain = "pe"
+
+[[model]]
+name = "DirectPsoMemo"
+domain = "pipeline"
+
+[[progress]]
+model = "TracingGpuRetirement"
+domain = "tracing"
+config = "TracingGpuRetirement.progress.cfg"
+
+[[progress]]
+model = "TracingSessionLifecycle"
+domain = "tracing"
+config = "TracingSessionLifecycle.progress.cfg"
+
+[[progress]]
+model = "DirectWireEncodeLifecycle"
+domain = "direct_wire"
+config = "DirectWireEncodeLifecycle.progress.cfg"
+
+[[progress]]
+model = "QueryReplayReceipt"
+domain = "queries"
+config = "QueryReplayReceipt.progress.cfg"
+
+[[progress]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+config = "PeQuerySubmissionHints.progress.cfg"
+
+[[counterexample]]
+model = "DirectBindingShadowRefinement"
+domain = "direct_wire"
+suffix = ".stale-pass-reopen.counterexample"
+expected = "Invariant DrawBindingsMatchReference is violated"
+
+[[counterexample]]
+model = "DirectBindingShadowRefinement"
+domain = "direct_wire"
+suffix = ".stale-up-stream0.counterexample"
+expected = "Invariant DrawBindingsMatchReference is violated"
+
+[[counterexample]]
+model = "DirectWireEncodeLifecycle"
+domain = "direct_wire"
+suffix = ".premature-slab-reuse.counterexample"
+expected = "Invariant SlabReadSafety is violated"
+
+[[counterexample]]
+model = "DirectWireEncodeLifecycle"
+domain = "direct_wire"
+suffix = ".mutation-reorder.counterexample"
+expected = "Invariant MutationBeforeDraw is violated"
+
+[[counterexample]]
+model = "DirectWireEncodeLifecycle"
+domain = "direct_wire"
+suffix = ".post-effect-skip-drain.counterexample"
+expected = "Invariant PostEffectDrainSafety is violated"
+
+[[counterexample]]
+model = "DirectWireEncodeLifecycle"
+domain = "direct_wire"
+suffix = ".stale-snapshot.counterexample"
+expected = "Invariant SnapshotLeaseSafety is violated"
+
+[[counterexample]]
+model = "DirectWireStateRefinement"
+domain = "direct_wire"
+suffix = ".missing-reopen-dirty.counterexample"
+expected = "Invariant DrawBindingMatchesReference is violated"
+
+[[counterexample]]
+model = "DirectWireStateRefinement"
+domain = "direct_wire"
+suffix = ".lost-pending-clear.counterexample"
+expected = "Invariant ObservedAttachmentsMatchReference is violated"
+
+[[counterexample]]
+model = "DirectWireStateRefinement"
+domain = "direct_wire"
+suffix = ".missed-raw-hazard.counterexample"
+expected = "Invariant NoActivePassRawRead is violated"
+
+[[counterexample]]
+model = "DynamicBufferStagedRingRefinement"
+domain = "resources"
+suffix = ".missing-hazard-flush.counterexample"
+expected = "Invariant DrawsObserveCommittedBytes is violated"
+
+[[counterexample]]
+model = "DynamicBufferStagedRingRefinement"
+domain = "resources"
+suffix = ".reuse-in-flight-backing.counterexample"
+expected = "Invariant NoOverwriteInFlightBacking is violated"
+
+[[counterexample]]
+model = "PassStoreElisionRefinement"
+domain = "direct_wire"
+suffix = ".chunk-end-discard.counterexample"
+expected = "Invariant ObservedDepthStencilMatchesReference is violated"
+
+[[counterexample]]
+model = "PassStoreElisionRefinement"
+domain = "direct_wire"
+suffix = ".partial-clear-discard.counterexample"
+expected = "Invariant ObservedDepthStencilMatchesReference is violated"
+
+[[counterexample]]
+model = "PassStoreElisionRefinement"
+domain = "direct_wire"
+suffix = ".ignore-physical-split.counterexample"
+expected = "Invariant ObservedDepthStencilMatchesReference is violated"
+
+[[counterexample]]
+model = "TracingGpuRetirement"
+domain = "tracing"
+suffix = ".early-publication.counterexample"
+expected = "Invariant NoCompletionBeforePublication is violated"
+
+[[counterexample]]
+model = "TracingGpuRetirement"
+domain = "tracing"
+suffix = ".stale-ticket.counterexample"
+expected = "Invariant NoStaleCompletion is violated"
+
+[[counterexample]]
+model = "TracingGpuRetirement"
+domain = "tracing"
+suffix = ".early-reuse.counterexample"
+expected = "Invariant NoReuseBeforeConsumption is violated"
+
+[[counterexample]]
+model = "TracingGpuRetirement"
+domain = "tracing"
+suffix = ".session-reuse.counterexample"
+expected = "Invariant SessionReuseRequiresQuiescence is violated"
+
+[[counterexample]]
+model = "TracingGpuRetirement"
+domain = "tracing"
+suffix = ".early-retire.counterexample"
+expected = "Invariant NoRetireBeforeGpuCompletion is violated"
+
+[[counterexample]]
+model = "TracingGpuRetirement"
+domain = "tracing"
+suffix = ".reader-retire.counterexample"
+expected = "Invariant NoRetireWithCpuReaders is violated"
+
+[[counterexample]]
+model = "TracingBatchTransport"
+domain = "tracing"
+suffix = ".early-publication.counterexample"
+expected = "Invariant NoUninitializedRead is violated"
+
+[[counterexample]]
+model = "TracingBatchTransport"
+domain = "tracing"
+suffix = ".early-recycle.counterexample"
+expected = "Invariant NoRecycleBeforePersistence is violated"
+
+[[counterexample]]
+model = "TracingBatchTransport"
+domain = "tracing"
+suffix = ".live-reuse.counterexample"
+expected = "Invariant NoLiveGenerationReuse is violated"
+
+[[counterexample]]
+model = "TracingSessionLifecycle"
+domain = "tracing"
+suffix = ".late-admission.counterexample"
+expected = "Invariant AdmittedOnlyDuringCollection is violated"
+
+[[counterexample]]
+model = "TracingSessionLifecycle"
+domain = "tracing"
+suffix = ".premature-seal.counterexample"
+expected = "Invariant SealWaitsForQuiescence is violated"
+
+[[counterexample]]
+model = "TracingSessionLifecycle"
+domain = "tracing"
+suffix = ".append-after-seal.counterexample"
+expected = "Invariant NoAppendToSealedStorage is violated"
+
+[[counterexample]]
+model = "TracingSessionLifecycle"
+domain = "tracing"
+suffix = ".reuse-before-quiescence.counterexample"
+expected = "Invariant NoReuseWithLiveWriter is violated"
+
+[[counterexample]]
+model = "TracingSessionLifecycle"
+domain = "tracing"
+suffix = ".stale-generation.counterexample"
+expected = "Invariant NoStaleGenerationAdmission is violated"
+
+[[counterexample]]
+model = "QueryInitializerFence"
+domain = "queries"
+suffix = ".ignore-upload.counterexample"
+expected = "Invariant CompletionSafety is violated"
+
+[[counterexample]]
+model = "QueryInitializerFence"
+domain = "queries"
+suffix = ".signal-only.counterexample"
+expected = "Invariant CompletionSafety is violated"
+
+[[counterexample]]
+model = "QueryInitializerFence"
+domain = "queries"
+suffix = ".capacity.counterexample"
+expected = "Invariant CapacitySafety is violated"
+
+[[counterexample]]
+model = "QueryPublicationFence"
+domain = "queries"
+suffix = ".early-completion.counterexample"
+expected = "Invariant NoInventedCompletion is violated"
+
+[[counterexample]]
+model = "QueryCoveredPending"
+domain = "queries"
+suffix = ".early-request.counterexample"
+expected = "Invariant CoverageSound is violated"
+
+[[counterexample]]
+model = "QueryCoveredPending"
+domain = "queries"
+suffix = ".early-wake.counterexample"
+expected = "Invariant CoverageSound is violated"
+
+[[counterexample]]
+model = "QueryCoveredPending"
+domain = "queries"
+suffix = ".upload.counterexample"
+expected = "Invariant UploadSound is violated"
+
+[[counterexample]]
+model = "QueryCoveredPending"
+domain = "queries"
+suffix = ".terminal.counterexample"
+expected = "Invariant PendingSound is violated"
+
+[[counterexample]]
+model = "QueryCoveredPending"
+domain = "queries"
+suffix = ".identity.counterexample"
+expected = "Invariant PendingSound is violated"
+
+[[counterexample]]
+model = "QueryPublicationFence"
+domain = "queries"
+suffix = ".drop-request.counterexample"
+expected = "Invariant StickyRequest is violated"
+
+[[counterexample]]
+model = "QueryPublicationFence"
+domain = "queries"
+suffix = ".old-issue.counterexample"
+expected = "Invariant CompletionSafety is violated"
+
+[[counterexample]]
+model = "QueryPublicationFence"
+domain = "queries"
+suffix = ".ignore-failure.counterexample"
+expected = "Invariant CompletionSafety is violated"
+
+[[counterexample]]
+model = "QueryPublicationFence"
+domain = "queries"
+suffix = ".retire-on-publish.counterexample"
+expected = "Invariant SubmissionPressureSafety is violated"
+
+[[counterexample]]
+model = "QueryOcclusionResults"
+domain = "queries"
+suffix = ".read-before-fence.counterexample"
+expected = "Invariant NoReadBeforeGpu is violated"
+
+[[counterexample]]
+model = "QueryOcclusionResults"
+domain = "queries"
+suffix = ".stale-redirect.counterexample"
+expected = "Invariant ScopeIdentity is violated"
+
+[[counterexample]]
+model = "QueryOcclusionResults"
+domain = "queries"
+suffix = ".missing-failure.counterexample"
+expected = "Invariant FailedNeverSuccess is violated"
+
+[[counterexample]]
+model = "Metal4VisibilityAccumulation"
+domain = "queries"
+suffix = ".reset-each-pass.counterexample"
+expected = "Invariant NoInventedOrLostSamples is violated"
+
+[[counterexample]]
+model = "Metal4VisibilityAccumulation"
+domain = "queries"
+suffix = ".reset-after-completed-owner.counterexample"
+expected = "Invariant NoInventedOrLostSamples is violated"
+
+[[counterexample]]
+model = "Metal4VisibilityAccumulation"
+domain = "queries"
+suffix = ".drop-inherited-fusion.counterexample"
+expected = "Invariant NoInventedOrLostSamples is violated"
+
+[[counterexample]]
+model = "QueryReplayReceipt"
+domain = "queries"
+suffix = ".missing-completion.counterexample"
+expected = "Invariant NoCpuEarlySnapshot is violated"
+
+[[counterexample]]
+model = "QueryReplayReceipt"
+domain = "queries"
+suffix = ".missing-gpu-completion.counterexample"
+expected = "Invariant NoGpuEarlySuccess is violated"
+
+[[counterexample]]
+model = "QueryReplayReceipt"
+domain = "queries"
+suffix = ".ignore-superseded.counterexample"
+expected = "Invariant SnapshotAdmissionIdentity is violated"
+
+[[counterexample]]
+model = "QueryReplayReceipt"
+domain = "queries"
+suffix = ".mutable-receipt.counterexample"
+expected = "Invariant PostSnapshotIssueStable is violated"
+
+[[counterexample]]
+model = "QueryReplayReceipt"
+domain = "queries"
+suffix = ".ignore-terminal-reset.counterexample"
+expected = "Invariant TerminalAndResetInvalidate is violated"
+
+[[counterexample]]
+model = "NoOverwriteByteRange"
+domain = "resources"
+suffix = ".counterexample"
+expected = "Invariant NoOverwriteReadPreserved is violated"
+
+[[counterexample]]
+model = "LockScopeRefinement"
+domain = "resources"
+suffix = ".wrong-backing-collapse.counterexample"
+expected = "Invariant CapturedBackingExact is violated"
+
+[[counterexample]]
+model = "LockScopeRefinement"
+domain = "resources"
+suffix = ".missing-prepublish-flush.counterexample"
+expected = "Invariant PublicationRequiresFinalFlush is violated"
+
+[[counterexample]]
+model = "LockScopeRefinement"
+domain = "resources"
+suffix = ".unretained-input.counterexample"
+expected = "Invariant PreparationRequiresRetainedInput is violated"
+
+[[counterexample]]
+model = "LockScopeRefinement"
+domain = "resources"
+suffix = ".stale-destination.counterexample"
+expected = "Invariant EffectRequiresPostAcquireValidation is violated"
+
+[[counterexample]]
+model = "Low4GBTextureBacking"
+domain = "resources"
+suffix = ".premature-free.counterexample"
+expected = "Invariant NoUseAfterFree is violated"
+
+[[counterexample]]
+model = "Low4GBTextureBacking"
+domain = "resources"
+suffix = ".budget-overflow.counterexample"
+expected = "Invariant BudgetBounded is violated"
+
+[[counterexample]]
+model = "Low4GBTextureBacking"
+domain = "resources"
+suffix = ".discard-copy-loss.counterexample"
+expected = "Invariant BytesMatchReference is violated"
+
+[[counterexample]]
+model = "ProducerMarkReclaim"
+domain = "resources"
+suffix = ".counterexample"
+expected = "Invariant NoUseAfterFree is violated"
+
+[[counterexample]]
+model = "ProducerMarkReclaim"
+domain = "resources"
+suffix = ".restamp.counterexample"
+expected = "Invariant NoUseAfterFree is violated"
+
+[[counterexample]]
+model = "ProducerMarkReclaim"
+domain = "resources"
+suffix = ".capture.counterexample"
+expected = "Invariant NoCaptureAfterFree is violated"
+
+[[counterexample]]
+model = "PeRecorderTransition"
+domain = "pe"
+suffix = ".counterexample"
+expected = "Invariant NoLostPending is violated"
+
+[[counterexample]]
+model = "PeRecorderTransition"
+domain = "pe"
+suffix = ".consume-witness.counterexample"
+expected = "Invariant OnlyAcceptedConsumes is violated"
+
+[[counterexample]]
+model = "PeRecorderTransition"
+domain = "pe"
+suffix = ".accepted-witness.counterexample"
+expected = "Invariant AcceptedExactlyRepresented is violated"
+
+[[counterexample]]
+model = "PeRecorderTransition"
+domain = "pe"
+suffix = ".prior-pending.counterexample"
+expected = "Invariant PendingMatchesLive is violated"
+
+[[counterexample]]
+model = "PeRecorderTransition"
+domain = "pe"
+suffix = ".stale.counterexample"
+expected = "Invariant DurableTokenMatchesPayload is violated"
+
+[[counterexample]]
+model = "PeRecorderCommit"
+domain = "pe"
+suffix = ".parent-before-alias.counterexample"
+expected = "Invariant AliasBeforeParent is violated"
+
+[[counterexample]]
+model = "PeRecorderCommit"
+domain = "pe"
+suffix = ".early-reset.counterexample"
+expected = "Invariant NoEarlyDrainReset is violated"
+
+[[counterexample]]
+model = "PeRecorderCommit"
+domain = "pe"
+suffix = ".stuck-success.counterexample"
+expected = "Temporal propert(ies were|y ReusableWarmCompletion was) violated"
+
+[[counterexample]]
+model = "PeRecorderSettlement"
+domain = "pe"
+suffix = ".bridge-retry.counterexample"
+expected = "Invariant BridgeEffectUnknownFailStop is violated"
+
+[[counterexample]]
+model = "PeRecorderSettlement"
+domain = "pe"
+suffix = ".capacity-pre-consume.counterexample"
+expected = "Invariant CapacityPreDoesNotConsume is violated"
+
+[[counterexample]]
+model = "PeRecorderSettlement"
+domain = "pe"
+suffix = ".capture-retract.counterexample"
+expected = "Invariant CaptureAfterAccept is violated"
+
+[[counterexample]]
+model = "PeRecorderSettlement"
+domain = "pe"
+suffix = ".early-reset.counterexample"
+expected = "Invariant NoEarlyDrainReset is violated"
+
+[[counterexample]]
+model = "PeStateBlockTransaction"
+domain = "pe"
+suffix = ".no-poison.counterexample"
+expected = "Invariant NoStaleOpenAfterPostEffectFailure is violated"
+
+[[counterexample]]
+model = "PeStateBlockTransaction"
+domain = "pe"
+suffix = ".no-release.counterexample"
+expected = "Invariant FailedRefsReleased is violated"
+
+[[counterexample]]
+model = "PeStateBlockTransaction"
+domain = "pe"
+suffix = ".stale-open.counterexample"
+expected = "Invariant NoStaleOpenAfterPostEffectFailure is violated"
+
+[[counterexample]]
+model = "PeStateBlockTransaction"
+domain = "pe"
+suffix = ".lost-duplicate.counterexample"
+expected = "Invariant PreparedRefMultiplicity is violated"
+
+[[counterexample]]
+model = "PeStateBlockTransaction"
+domain = "pe"
+suffix = ".poison-leak.counterexample"
+expected = "Invariant PoisonOwnsNoCandidateOrRefs is violated"
+
+[[counterexample]]
+model = "PeStateBlockTransaction"
+domain = "pe"
+suffix = ".stale-capability.counterexample"
+expected = "Invariant NoStaleCapabilityWrite is violated"
+
+[[counterexample]]
+model = "PeStateBlockValues"
+domain = "pe"
+suffix = ".mutable-tracked.counterexample"
+expected = "Invariant FrozenTrackedSet is violated"
+
+[[counterexample]]
+model = "PeStateBlockValues"
+domain = "pe"
+suffix = ".failed-capture.counterexample"
+expected = "Invariant FailedCapturePreservesSnapshot is violated"
+
+[[counterexample]]
+model = "PeStateBlockValues"
+domain = "pe"
+suffix = ".stale-apply.counterexample"
+expected = "Invariant LatestCapturedApplied is violated"
+
+[[counterexample]]
+model = "ResourceLifetime"
+domain = "resources"
+suffix = ".counterexample"
+expected = "Invariant NoUseAfterFree is violated"
+
+[[counterexample]]
+model = "PsoSlotPublication"
+domain = "pipeline"
+suffix = ".counterexample"
+expected = "Invariant LookupFailClosed is violated"
+
+[[counterexample]]
+model = "StateBlockOrderedReplay"
+domain = "rings"
+suffix = ".non-fifo.counterexample"
+expected = "Invariant CompletedIsAcceptedPrefix is violated"
+
+[[counterexample]]
+model = "SharedQueryTable"
+domain = "queries"
+suffix = ".missing-pending-zero.counterexample"
+expected = "Invariant ReadExactSamples is violated"
+
+[[counterexample]]
+model = "SharedQueryTable"
+domain = "queries"
+suffix = ".stale-gen-read.counterexample"
+expected = "Invariant NoStaleIssueRead is violated"
+
+[[counterexample]]
+model = "SharedUploadRing"
+domain = "rings"
+suffix = ".overwrite-before-copy.counterexample"
+expected = "Invariant RingBytesPreserved is violated"
+
+[[counterexample]]
+model = "SharedUploadRing"
+domain = "rings"
+suffix = ".draw-before-copy.counterexample"
+expected = "Invariant DrawSeesUploadedBytes is violated"
+
+[[counterexample]]
+model = "ChunkPassDagRefinement"
+domain = "direct_wire"
+suffix = ".ignore-intervening-sample.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "ChunkPassDagRefinement"
+domain = "direct_wire"
+suffix = ".chunk-end-color-discard.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "SharedCommandRing"
+domain = "rings"
+suffix = ".early-release-before-decode.counterexample"
+expected = "Invariant NoOverwriteBeforeDecode is violated"
+
+[[counterexample]]
+model = "SharedCommandRing"
+domain = "rings"
+suffix = ".overwrite-submitted-slot.counterexample"
+expected = "Invariant NoOverwriteBeforeDecode is violated"
+
+[[counterexample]]
+model = "SharedCommandRingDoorbell"
+domain = "rings"
+suffix = ".no-dekker-recheck.counterexample"
+expected = "Invariant NoLostWakeup is violated"
+
+[[counterexample]]
+model = "SharedCommandRingDoorbell"
+domain = "rings"
+suffix = ".no-flush-dekker-recheck.counterexample"
+expected = "Invariant NoLostFlushWakeup is violated"
+
+[[counterexample]]
+model = "SharedCommandRingDoorbell"
+domain = "rings"
+suffix = ".barrier-without-ingest.counterexample"
+expected = "Invariant NoBarrierBypass is violated"
+
+[[counterexample]]
+model = "VsConstantBankSplit"
+domain = "pipeline"
+suffix = ".skip-epoch-invalidation.counterexample"
+expected = "Invariant NoCrossCbBankReuse is violated"
+
+[[counterexample]]
+model = "VsConstantBankSplit"
+domain = "pipeline"
+suffix = ".clear-ever-written-on-cb.counterexample"
+expected = "Invariant GpuReadsExactHostValues is violated"
+
+[[counterexample]]
+model = "SurfaceUploadRing"
+domain = "resources"
+suffix = ".skip-lock-wait.counterexample"
+expected = "Invariant NoConcurrentSubresourceAccess is violated"
+
+[[counterexample]]
+model = "SurfaceUploadRing"
+domain = "resources"
+suffix = ".skip-raii-cleanup.counterexample"
+expected = "Invariant ShutdownUnblocksWaiters is violated"
+
+[[counterexample]]
+model = "QueuedPassContinuation"
+domain = "direct_wire"
+suffix = ".early-close.counterexample"
+expected = "Invariant NoDiscardedRead is violated"
+
+[[counterexample]]
+model = "QueuedPassContinuation"
+domain = "direct_wire"
+suffix = ".late-close.counterexample"
+expected = "Invariant NoDiscardedRead is violated"
+
+[[counterexample]]
+model = "QueuedPassContinuation"
+domain = "direct_wire"
+suffix = ".middle-close.counterexample"
+expected = "Invariant NoDiscardedRead is violated"
+
+[[counterexample]]
+model = "QueuedPassContinuation"
+domain = "direct_wire"
+suffix = ".double-count.counterexample"
+expected = "Invariant CountOnce is violated"
+
+[[counterexample]]
+model = "QueuedPassContinuation"
+domain = "direct_wire"
+suffix = ".discard-reload.counterexample"
+expected = "Invariant NoDiscardedRead is violated"
+
+[[counterexample]]
+model = "QueuedPassContinuation"
+domain = "direct_wire"
+suffix = ".missed-clear.counterexample"
+expected = "Invariant FreshClearElided is violated"
+
+[[counterexample]]
+model = "QueuedPassContinuation"
+domain = "direct_wire"
+suffix = ".stale-peek.counterexample"
+expected = "Invariant NoStalePeek is violated"
+
+[[counterexample]]
+model = "PhysicalPassHints"
+domain = "direct_wire"
+suffix = ".stale-hint.counterexample"
+expected = "Invariant NoLostSample is violated"
+
+[[counterexample]]
+model = "PhysicalPassHints"
+domain = "direct_wire"
+suffix = ".eager-query.counterexample"
+expected = "Invariant NoLostReload is violated"
+
+[[counterexample]]
+model = "PhysicalPassHints"
+domain = "direct_wire"
+suffix = ".shifted-limit.counterexample"
+expected = "Invariant NoLostReload is violated"
+
+[[counterexample]]
+model = "PhysicalPassHints"
+domain = "direct_wire"
+suffix = ".missed-kill.counterexample"
+expected = "Invariant DeadStoreElided is violated"
+
+[[counterexample]]
+model = "PhysicalPassHints"
+domain = "direct_wire"
+suffix = ".reopen-absent.counterexample"
+expected = "Invariant NoLostReload is violated"
+
+[[counterexample]]
+model = "PhysicalPassHints"
+domain = "direct_wire"
+suffix = ".ignore-omission.counterexample"
+expected = "Invariant ReattachOmittedStencil is violated"
+
+[[counterexample]]
+model = "CrossChunkRenderGraph"
+domain = "direct_wire"
+suffix = ".discard-before-cross-chunk-sample.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "CrossChunkRenderGraph"
+domain = "direct_wire"
+suffix = ".discard-present-source.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "CrossChunkRenderGraph"
+domain = "direct_wire"
+suffix = ".partial-surface-op-discard.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "CrossChunkRenderGraph"
+domain = "direct_wire"
+suffix = ".discard-non-discardable-ds-at-present.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "AsyncPsoPrefetch"
+domain = "pipeline"
+suffix = ".duplicate-compile.counterexample"
+expected = "Invariant SingleFlight is violated"
+
+[[counterexample]]
+model = "AsyncPsoPrefetch"
+domain = "pipeline"
+suffix = ".prefetch-overflow.counterexample"
+expected = "Invariant PrefetchCapBounded is violated"
+
+[[counterexample]]
+model = "AsyncPsoPrefetch"
+domain = "pipeline"
+suffix = ".fifo-starves-urgent.counterexample"
+expected = "Invariant UrgentNoHeadOfLineBlock is violated"
+
+[[counterexample]]
+model = "AsyncPsoPrefetch"
+domain = "pipeline"
+suffix = ".admit-after-shutdown.counterexample"
+expected = "Invariant NoAdmitAfterShutdown is violated"
+
+[[counterexample]]
+model = "InlineTextureStaging"
+domain = "resources"
+suffix = ".direct-replace-while-gpu-reading.counterexample"
+expected = "Invariant NoWriteWhileGpuReading is violated"
+
+[[counterexample]]
+model = "InlineTextureStaging"
+domain = "resources"
+suffix = ".skip-relock-wait.counterexample"
+expected = "Invariant NoConcurrentHostAndStagingRead is violated"
+
+[[counterexample]]
+model = "PresentCbSplit"
+domain = "present"
+suffix = ".complete-before-offscreen.counterexample"
+expected = "Invariant CompleteOnlyAfterAllPrefixAndPresent is violated"
+
+[[counterexample]]
+model = "PresentCbSplit"
+domain = "present"
+suffix = ".drop-prefix-error.counterexample"
+expected = "Invariant NoDroppedPrefixError is violated"
+
+[[counterexample]]
+model = "LockFreeHandleCache"
+domain = "resources"
+suffix = ".stale-after-reclaim.counterexample"
+expected = "Invariant NoStaleRecordRead is violated"
+
+[[counterexample]]
+model = "LockFreeHandleCache"
+domain = "resources"
+suffix = ".stale-after-rename.counterexample"
+expected = "Invariant ObservedBackingMatchesActive is violated"
+
+[[counterexample]]
+model = "FunctionConstantSpecialization"
+domain = "pipeline"
+suffix = ".wrong-l2-key.counterexample"
+expected = "Invariant SpecializedPsoMatchesVariant is violated"
+
+[[counterexample]]
+model = "FunctionConstantSpecialization"
+domain = "pipeline"
+suffix = ".unspecialized-discard.counterexample"
+expected = "Invariant EarlyZPreservedWhenAlphaTestOff is violated"
+
+[[counterexample]]
+model = "DirectRingPayloadAndUploadCommit"
+domain = "rings"
+suffix = ".write-in-flight-slot.counterexample"
+expected = "Invariant NoOverwriteActiveDirectSlot is violated"
+
+[[counterexample]]
+model = "DirectRingPayloadAndUploadCommit"
+domain = "rings"
+suffix = ".advance-upload-before-copy.counterexample"
+expected = "Invariant NoOverwriteUnreadUploadSlice is violated"
+
+[[counterexample]]
+model = "DirectWireWarmPinCache"
+domain = "resources"
+suffix = ".evict-before-waterline.counterexample"
+expected = "Invariant NoUseAfterRelease is violated"
+
+[[counterexample]]
+model = "DirectWireWarmPinCache"
+domain = "resources"
+suffix = ".skip-reset-drain.counterexample"
+expected = "Invariant NoPinLeakAfterResetDrain is violated"
+
+[[counterexample]]
+model = "RenderPassLoadAndMemoryless"
+domain = "direct_wire"
+suffix = ".load-memoryless-without-promote.counterexample"
+expected = "Invariant NoInvalidMemorylessLoadOrStore is violated"
+
+[[counterexample]]
+model = "RenderPassLoadAndMemoryless"
+domain = "direct_wire"
+suffix = ".dontcare-after-store.counterexample"
+expected = "Invariant ObservedMatchesReference is violated"
+
+[[counterexample]]
+model = "RenderPassLoadAndMemoryless"
+domain = "direct_wire"
+suffix = ".partial-overwrite-dontcare.counterexample"
+expected = "Invariant ObservedMatchesReference is violated"
+
+[[counterexample]]
+model = "HeapUntrackedAndMirrorDedup"
+domain = "resources"
+suffix = ".unpinned-prev-slot-copy-forward.counterexample"
+expected = "Invariant NoCopyForwardFromRecycledPrevSlot is violated"
+
+[[counterexample]]
+model = "HeapUntrackedAndMirrorDedup"
+domain = "resources"
+suffix = ".missing-cross-cb-event.counterexample"
+expected = "Invariant UntrackedHazardSynchronized is violated"
+
+[[counterexample]]
+model = "Metal4CommandAllocatorAndSync"
+domain = "pipeline"
+suffix = ".reset-in-flight-allocator.counterexample"
+expected = "Invariant NoAllocatorResetWhileInFlight is violated"
+
+[[counterexample]]
+model = "Metal4CommandAllocatorAndSync"
+domain = "pipeline"
+suffix = ".signal-drawable-after-present.counterexample"
+expected = "Invariant DrawableSyncOrdering is violated"
+
+[[counterexample]]
+model = "Metal4CommandAllocatorAndSync"
+domain = "pipeline"
+suffix = ".premature-residency-removal.counterexample"
+expected = "Invariant NoResidencyEvictWhileInFlight is violated"
+
+[[counterexample]]
+model = "Metal4CommandAllocatorAndSync"
+domain = "pipeline"
+suffix = ".out-of-order-completion-reclaim.counterexample"
+expected = "Invariant NoAllocatorResetWhileInFlight is violated"
+
+[[counterexample]]
+model = "TbdrBarrierLiveness"
+domain = "direct_wire"
+suffix = ".skip-raw-wait.counterexample"
+expected = "Invariant NoRawHazardViolation is violated"
+
+[[counterexample]]
+model = "TbdrBarrierLiveness"
+domain = "direct_wire"
+suffix = ".skip-war-wait.counterexample"
+expected = "Invariant NoWarHazardViolation is violated"
+
+[[counterexample]]
+model = "TbdrBarrierLiveness"
+domain = "direct_wire"
+suffix = ".conflate-producer-stages.counterexample"
+expected = "Invariant NoRawHazardViolation is violated"
+
+[[counterexample]]
+model = "TbdrBarrierLiveness"
+domain = "direct_wire"
+suffix = ".reset-on-commit.counterexample"
+expected = "Invariant No(Raw|War|Waw)HazardViolation is violated"
+
+[[counterexample]]
+model = "TbdrBarrierLiveness"
+domain = "direct_wire"
+suffix = ".skip-watermark-wait.counterexample"
+expected = "Invariant NoWawHazardViolation is violated"
+
+[[counterexample]]
+model = "ZeroCopyUmaRingAndRename"
+domain = "rings"
+suffix = ".advance-before-gpu.counterexample"
+expected = "Invariant NoOverwriteGpuVisibleRingSlice is violated"
+
+[[counterexample]]
+model = "ZeroCopyUmaRingAndRename"
+domain = "rings"
+suffix = ".capture-after-upload.counterexample"
+expected = "Invariant InStreamRenameMatchesSerialOrder is violated"
+
+[[counterexample]]
+model = "DenseResourceIdAndSpscQueue"
+domain = "rings"
+suffix = ".stale-generation-aba.counterexample"
+expected = "Invariant NoAbaStaleLookup is violated"
+
+[[counterexample]]
+model = "DenseResourceIdAndSpscQueue"
+domain = "rings"
+suffix = ".retire-before-waterline.counterexample"
+expected = "Invariant NoRetireBeforeGpuWaterline is violated"
+
+[[counterexample]]
+model = "ShaderDualBackendCache"
+domain = "pipeline"
+suffix = ".omit-backend-from-key.counterexample"
+expected = "Invariant BackendKeyIsolation is violated"
+
+[[counterexample]]
+model = "ShaderDualBackendCache"
+domain = "pipeline"
+suffix = ".cache-failed-air-without-fallback.counterexample"
+expected = "Invariant FailClosedFallbackSafety is violated"
+
+[[counterexample]]
+model = "ShaderDualBackendCache"
+domain = "pipeline"
+suffix = ".cross-backend-archive-alias.counterexample"
+expected = "Invariant ArchiveNoCrossBackendPollution is violated"
+
+[[counterexample]]
+model = "UnifiedShaderIrPipeline"
+domain = "pipeline"
+suffix = ".bypass-abi.counterexample"
+expected = "Invariant (SingleIrIdentity|NoBypassAbiContract) is violated"
+
+[[counterexample]]
+model = "UnifiedShaderIrPipeline"
+domain = "pipeline"
+suffix = ".dual-clip-distance.counterexample"
+expected = "Invariant SingleClipDistanceInvariant is violated"
+
+[[counterexample]]
+model = "UnifiedShaderIrPipeline"
+domain = "pipeline"
+suffix = ".air-bypass-fallback.counterexample"
+expected = "Invariant FailClosedAirFallback is violated"
+
+[[counterexample]]
+model = "Metal4PassFenceAndVisibility"
+domain = "direct_wire"
+suffix = ".bad-global-dedup.counterexample"
+expected = "Invariant NoOrderViolation is violated"
+
+[[counterexample]]
+model = "Metal4PassFenceAndVisibility"
+domain = "direct_wire"
+suffix = ".bad-raw-no-visibility.counterexample"
+expected = "Invariant NoCacheCoherenceFault is violated"
+
+[[counterexample]]
+model = "Metal4PassFenceAndVisibility"
+domain = "direct_wire"
+suffix = ".bad-unsignaled-present-fence.counterexample"
+expected = "Invariant NoUnsignaledFenceWait is violated"
+
+[[counterexample]]
+model = "ConstRingCrossCbRetentionAndPresentPacing"
+domain = "rings"
+suffix = ".bad-no-extend-span.counterexample"
+expected = "Invariant NoConstSliceOverwriteWhileInFlight is violated"
+
+[[counterexample]]
+model = "ConstRingCrossCbRetentionAndPresentPacing"
+domain = "rings"
+suffix = ".bad-no-wrap-epoch.counterexample"
+expected = "Invariant NoStaleCrossEpochReuse is violated"
+
+[[counterexample]]
+model = "ConstRingCrossCbRetentionAndPresentPacing"
+domain = "rings"
+suffix = ".bad-sync-bypass.counterexample"
+expected = "Invariant PresentLatencyBoundedAndSyncPreserved is violated"
+
+[[counterexample]]
+model = "MultiReaderFenceAndPresentSync"
+domain = "direct_wire"
+suffix = ".drop-reader-fence.counterexample"
+expected = "Invariant NoWarHazardFault is violated"
+
+[[counterexample]]
+model = "MultiReaderFenceAndPresentSync"
+domain = "direct_wire"
+suffix = ".skip-present-fence.counterexample"
+expected = "Invariant NoPresentRaceFault is violated"
+
+[[counterexample]]
+model = "MultiReaderFenceAndPresentSync"
+domain = "direct_wire"
+suffix = ".bypass-readback-sync.counterexample"
+expected = "Invariant NoReadbackSyncBypassFault is violated"
+
+[[counterexample]]
+model = "UmaTextureUploadAndDynamicStream"
+domain = "rings"
+suffix = ".early-consumer-advance.counterexample"
+expected = "Invariant NoUmaDataRaceFault is violated"
+
+[[counterexample]]
+model = "UmaTextureUploadAndDynamicStream"
+domain = "rings"
+suffix = ".overwrite-active-slice.counterexample"
+expected = "Invariant NoActiveSliceOverwriteFault is violated"
+
+[[counterexample]]
+model = "UmaTextureUploadAndDynamicStream"
+domain = "rings"
+suffix = ".skip-present-waterline.counterexample"
+expected = "Invariant NoPresentOrderingFault is violated"
+
+[[counterexample]]
+model = "Metal4ArchiveAndCrossFrameElision"
+domain = "pipeline"
+suffix = ".elide-read-before-clear.counterexample"
+expected = "Invariant NoCorruptedElisionFault is violated"
+
+[[counterexample]]
+model = "Metal4ArchiveAndCrossFrameElision"
+domain = "pipeline"
+suffix = ".overwrite-base-archive.counterexample"
+expected = "Invariant NoBaseArchiveLossFault is violated"
+
+[[counterexample]]
+model = "Metal4ArchiveAndCrossFrameElision"
+domain = "pipeline"
+suffix = ".recycle-heap-before-resolve.counterexample"
+expected = "Invariant NoTimestampUseAfterRecycleFault is violated"
+
+[[counterexample]]
+model = "UmaSliceOverrideAndRingFlush"
+domain = "rings"
+suffix = ".stale-nooverwrite-after-discard.counterexample"
+expected = "Invariant NoStaleSliceOverrideFault is violated"
+
+[[counterexample]]
+model = "UmaSliceOverrideAndRingFlush"
+domain = "rings"
+suffix = ".skip-ring-full-flush.counterexample"
+expected = "Invariant NoRingWrapOverwriteFault is violated"
+
+[[counterexample]]
+model = "UmaSliceOverrideAndRingFlush"
+domain = "rings"
+suffix = ".reclaim-before-waterline.counterexample"
+expected = "Invariant NoPrematureUmaReclaimFault is violated"
+
+[[counterexample]]
+model = "LayeredArchiveMultiGenAndSubBankConsts"
+domain = "pipeline"
+suffix = ".skip-prewarm-wait.counterexample"
+expected = "Invariant NoNullPrewarmRaceFault is violated"
+
+[[counterexample]]
+model = "LayeredArchiveMultiGenAndSubBankConsts"
+domain = "pipeline"
+suffix = ".overwrite-single-delta.counterexample"
+expected = "Invariant NoDeltaSessionClobberFault is violated"
+
+[[counterexample]]
+model = "LayeredArchiveMultiGenAndSubBankConsts"
+domain = "pipeline"
+suffix = ".reuse-subbank-across-wrap.counterexample"
+expected = "Invariant NoStaleSubBankAddressFault is violated"
+
+[[counterexample]]
+model = "TbdrPassReorderAndSubpassFusion"
+domain = "direct_wire"
+suffix = ".hoist-across-hazard.counterexample"
+expected = "Invariant NoHoistHazardFault is violated"
+
+[[counterexample]]
+model = "TbdrPassReorderAndSubpassFusion"
+domain = "direct_wire"
+suffix = ".fuse-live-or-non1to1-rt.counterexample"
+expected = "Invariant NoUnsafeSubpassFusionFault is violated"
+
+[[counterexample]]
+model = "TbdrPassReorderAndSubpassFusion"
+domain = "direct_wire"
+suffix = ".readonly-on-writing-stencil.counterexample"
+expected = "Invariant NoStencilWriteMisclassificationFault is violated"
+
+[[counterexample]]
+model = "DirectDynamicSlabRingAndConstBuckets"
+domain = "rings"
+suffix = ".stale_slab_reuse.counterexample"
+expected = "Invariant NoPrematureSlabReuse is violated"
+
+[[counterexample]]
+model = "DirectDynamicSlabRingAndConstBuckets"
+domain = "rings"
+suffix = ".fallback_clobber_pe_slab.counterexample"
+expected = "Invariant NoPeSlabClobber is violated"
+
+[[counterexample]]
+model = "DirectDynamicSlabRingAndConstBuckets"
+domain = "rings"
+suffix = ".const_bucket_overlap.counterexample"
+expected = "Invariant NoConstBucketOverlap is violated"
+
+[[counterexample]]
+model = "AirDynamicBankSwitch"
+domain = "pipeline"
+suffix = ".oob_bank_load.counterexample"
+expected = "Invariant NoOutOfBoundsOrMultiBankLoad is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".hoist_state_drift.counterexample"
+expected = "Invariant NoHoistHazardOrStateDrift is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".unsafe_tile_rewrite.counterexample"
+expected = "Invariant NoUnsafeTileInputRewrite is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".upload_liveness_drop.counterexample"
+expected = "Invariant NoUploadedTextureLivenessLoss is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".msaa_stretch_non_resolve_drop.counterexample"
+expected = "Invariant NoMsaaStretchLivenessLoss is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".hoist_then_fuse_inverted_tail.counterexample"
+expected = "Invariant NoHoistThenFuseLivenessFault is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".island_index_or_open_pass.counterexample"
+expected = "Invariant NoIslandBoundaryOrIndexFault is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".ps_affine_or_store_keep_fault.counterexample"
+expected = "Invariant NoPsAffineOrStoreKeepFault is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".upload_crossing_island.counterexample"
+expected = "Invariant NoUploadCrossingIslandFault is violated"
+
+[[counterexample]]
+model = "ConstBankSliceCacheRetention"
+domain = "rings"
+suffix = ".skip_reused_slice_note.counterexample"
+expected = "Invariant NoStaleOrOverwrittenConstSlice is violated"
+
+[[counterexample]]
+model = "ConstBankSliceCacheRetention"
+domain = "rings"
+suffix = ".reuse_across_wrap_epoch.counterexample"
+expected = "Invariant NoStaleOrOverwrittenConstSlice is violated"
+
+[[counterexample]]
+model = "ConstBankSliceCacheRetention"
+domain = "rings"
+suffix = ".missing_memcmp_collision.counterexample"
+expected = "Invariant NoStaleOrOverwrittenConstSlice is violated"
+
+[[counterexample]]
+model = "ChunkSharedHandlesAndRingCacheLine"
+domain = "rings"
+suffix = ".unassigned_pin_reuse.counterexample"
+expected = "Invariant NoInvalidSharedHandleOrRingRace is violated"
+
+[[counterexample]]
+model = "ChunkSharedHandlesAndRingCacheLine"
+domain = "rings"
+suffix = ".missing_rollback_clear.counterexample"
+expected = "Invariant NoInvalidSharedHandleOrRingRace is violated"
+
+[[counterexample]]
+model = "ChunkSharedHandlesAndRingCacheLine"
+domain = "rings"
+suffix = ".consumer_ahead_of_producer.counterexample"
+expected = "Invariant NoInvalidSharedHandleOrRingRace is violated"
+
+[[counterexample]]
+model = "MultiSubpassTbdrFusion"
+domain = "direct_wire"
+suffix = ".elide_live_intermediate.counterexample"
+expected = "Invariant NoUnsafeMultiSubpassFusion is violated"
+
+[[counterexample]]
+model = "MultiSubpassTbdrFusion"
+domain = "direct_wire"
+suffix = ".physical_attachment_overflow.counterexample"
+expected = "Invariant NoUnsafeMultiSubpassFusion is violated"
+
+[[counterexample]]
+model = "MultiSubpassTbdrFusion"
+domain = "direct_wire"
+suffix = ".non_1to1_tile_read.counterexample"
+expected = "Invariant NoUnsafeMultiSubpassFusion is violated"
+
+[[counterexample]]
+model = "MultiSubpassTbdrFusion"
+domain = "direct_wire"
+suffix = ".war_external_sample_alias.counterexample"
+expected = "Invariant NoUnsafeMultiSubpassFusion is violated"
+
+[[counterexample]]
+model = "DualMaskConstUploadAndHazardRetirement"
+domain = "direct_wire"
+suffix = ".shared_stale_mask.counterexample"
+expected = "Invariant NoStaleConstOrDroppedHazard is violated"
+
+[[counterexample]]
+model = "DualMaskConstUploadAndHazardRetirement"
+domain = "direct_wire"
+suffix = ".premature_hazard_retire.counterexample"
+expected = "Invariant NoStaleConstOrDroppedHazard is violated"
+
+[[counterexample]]
+model = "DualMaskConstUploadAndHazardRetirement"
+domain = "direct_wire"
+suffix = ".skip_present_fence.counterexample"
+expected = "Invariant NoStaleConstOrDroppedHazard is violated"
+
+[[counterexample]]
+model = "SharedRingPresentPacingAndLazyArena"
+domain = "rings"
+suffix = ".pace_zero_wirebytes.counterexample"
+expected = "Invariant NoPacingUmaOrSnapshotFault is violated"
+
+[[counterexample]]
+model = "SharedRingPresentPacingAndLazyArena"
+domain = "rings"
+suffix = ".stale_uma_seq_skip.counterexample"
+expected = "Invariant NoPacingUmaOrSnapshotFault is violated"
+
+[[counterexample]]
+model = "SharedRingPresentPacingAndLazyArena"
+domain = "rings"
+suffix = ".skip_versioned_snapshot.counterexample"
+expected = "Invariant NoPacingUmaOrSnapshotFault is violated"
+
+[[counterexample]]
+model = "DepthAspectOmissionAndFixedPointIr"
+domain = "direct_wire"
+suffix = ".miss_depth_reopen.counterexample"
+expected = "Invariant NoDepthOmissionOrIrTrimFault is violated"
+
+[[counterexample]]
+model = "DepthAspectOmissionAndFixedPointIr"
+domain = "direct_wire"
+suffix = ".multiuse_fma_overwrite.counterexample"
+expected = "Invariant NoDepthOmissionOrIrTrimFault is violated"
+
+[[counterexample]]
+model = "DepthAspectOmissionAndFixedPointIr"
+domain = "direct_wire"
+suffix = ".trim_live_texcoord_lane.counterexample"
+expected = "Invariant NoDepthOmissionOrIrTrimFault is violated"
+
+[[counterexample]]
+model = "EncodeInitResidencyAndCompletionPool"
+domain = "pipeline"
+suffix = ".gpu_zero_init_without_barrier.counterexample"
+expected = "Invariant NoZeroInitOrderingHazard is violated"
+
+[[counterexample]]
+model = "EncodeInitResidencyAndCompletionPool"
+domain = "pipeline"
+suffix = ".residency_lock_order_inversion.counterexample"
+expected = "Invariant NoResidencySplitLockDeadlock is violated"
+
+[[counterexample]]
+model = "EncodeInitResidencyAndCompletionPool"
+domain = "pipeline"
+suffix = ".pooled_cb_reuse_before_release.counterexample"
+expected = "Invariant NoPrematureCompletionSlotReuse is violated"
+
+[[counterexample]]
+model = "ZeroCopyManagedUmaAndLockSplit"
+domain = "resources"
+suffix = ".managed_write_while_inflight.counterexample"
+expected = "Invariant NoInFlightManagedOverwrite is violated"
+
+[[counterexample]]
+model = "ZeroCopyManagedUmaAndLockSplit"
+domain = "resources"
+suffix = ".heap_reclaim_lock_inversion.counterexample"
+expected = "Invariant NoLockOrderInversion is violated"
+
+[[counterexample]]
+model = "ZeroCopyManagedUmaAndLockSplit"
+domain = "resources"
+suffix = ".nooverwrite_missing_rotate_epoch.counterexample"
+expected = "Invariant ObservedBackingMatchesActive is violated"
+
+[[counterexample]]
+model = "SpscQueuePagedArenaAndCommitOptsPool"
+domain = "rings"
+suffix = ".spsc_lost_wakeup.counterexample"
+expected = "Invariant NoLostConsumerWakeup is violated"
+
+[[counterexample]]
+model = "SpscQueuePagedArenaAndCommitOptsPool"
+domain = "rings"
+suffix = ".paged_arena_publish_before_init.counterexample"
+expected = "Invariant NoUninitializedRead is violated"
+
+[[counterexample]]
+model = "SpscQueuePagedArenaAndCommitOptsPool"
+domain = "rings"
+suffix = ".commit_opts_reuse_while_inflight.counterexample"
+expected = "Invariant NoInFlightCommitOptsOverwrite is violated"
+
+[[counterexample]]
+model = "DirectAirDefaultPromotionAndTileInput"
+domain = "pipeline"
+suffix = ".omit_air_backend_key.counterexample"
+expected = "Invariant NoCrossBackendArchiveAlias is violated"
+
+[[counterexample]]
+model = "DirectAirDefaultPromotionAndTileInput"
+domain = "pipeline"
+suffix = ".wrong_tile_logical_slot.counterexample"
+expected = "Invariant NoTileInputSlotMismatch is violated"
+
+[[counterexample]]
+model = "DirectAirDefaultPromotionAndTileInput"
+domain = "pipeline"
+suffix = ".skip_msl_fallback.counterexample"
+expected = "Invariant NoDroppedUnsupportedFallback is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".early-install.counterexample"
+expected = "Invariant MappingSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".stale-mapping.counterexample"
+expected = "Invariant MappingSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".lose-late-stamp.counterexample"
+expected = "Invariant MappingSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".every-writer.counterexample"
+expected = "Invariant PrefixSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".split-group.counterexample"
+expected = "Invariant PrefixSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".stale-binding.counterexample"
+expected = "Invariant DrawSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".stale-base.counterexample"
+expected = "Invariant DrawSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".drop-dirty.counterexample"
+expected = "Invariant ConstantsSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".overwrite-slab.counterexample"
+expected = "Invariant BackingSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".early-retire.counterexample"
+expected = "Invariant BackingSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".keep-up.counterexample"
+expected = "Invariant UpBindingsSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".record-up.counterexample"
+expected = "Invariant UpBindingsSound is violated"
+
+[[counterexample]]
+model = "PeOcclusionHistory"
+domain = "queries"
+suffix = ".threshold-five.counterexample"
+expected = "Invariant CandidateChoiceExact is violated"
+
+[[counterexample]]
+model = "PeOcclusionHistory"
+domain = "queries"
+suffix = ".count-after-budget.counterexample"
+expected = "Invariant CandidateHistoryExact is violated"
+
+[[counterexample]]
+model = "PeOcclusionHistory"
+domain = "queries"
+suffix = ".open-interval.counterexample"
+expected = "Invariant CandidateChoiceExact is violated"
+
+[[counterexample]]
+model = "PeOcclusionHistory"
+domain = "queries"
+suffix = ".stale-epoch.counterexample"
+expected = "Invariant CandidateHistoryExact is violated"
+
+[[counterexample]]
+model = "PeOcclusionHistory"
+domain = "queries"
+suffix = ".stale-generation.counterexample"
+expected = "Invariant QueryHistoryExact is violated"
+
+[[counterexample]]
+model = "PeOcclusionHistory"
+domain = "queries"
+suffix = ".ignore-overlap.counterexample"
+expected = "Invariant CandidateHistoryExact is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".forget-latch.counterexample"
+expected = "Invariant HintMatchesHistory is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".count-repeat.counterexample"
+expected = "Invariant HistoryExact is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".non-flush.counterexample"
+expected = "Invariant HistoryExact is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".stale-epoch.counterexample"
+expected = "Invariant HintMatchesHistory is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".stale-occlusion.counterexample"
+expected = "Invariant HintMatchesHistory is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".per-object-budget.counterexample"
+expected = "Invariant OneDeviceAttempt is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".suppress-flush.counterexample"
+expected = "Invariant CoverageSound is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".lost-progress.counterexample"
+expected = "Temporal propert(ies were|y FlushProgress was) violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".early-result.counterexample"
+expected = "Invariant NoEarlyResult is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".forget-qualification.counterexample"
+expected = "Invariant HintMatchesHistory is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".never-expire.counterexample"
+expected = "Invariant HintMatchesHistory is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".split-inside.counterexample"
+expected = "Invariant CutAfterEnd is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".skip-draw.counterexample"
+expected = "Invariant CutAfterEnd is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".delayed-arm.counterexample"
+expected = "Invariant CutAfterEnd is violated"
+
+[[counterexample]]
+model = "PeQuerySubmissionHints"
+domain = "queries"
+suffix = ".keep-group.counterexample"
+expected = "Invariant GroupLocal is violated"
+
+[[counterexample]]
+model = "PeConstCutAndEventStallKick"
+domain = "pe"
+suffix = ".cut_drops_high_dirty.counterexample"
+expected = "Invariant (DirtyCoversDiff|NoStaleReadOnDraw) is violated"
+
+[[counterexample]]
+model = "PeConstCutAndEventStallKick"
+domain = "pe"
+suffix = ".matrix_opcode_undercut.counterexample"
+expected = "Invariant NoStaleReadOnDraw is violated"
+
+[[counterexample]]
+model = "UmaConstRingDirectBind"
+domain = "rings"
+suffix = ".reclaim_before_gpu_complete.counterexample"
+expected = "Invariant NoInFlightRingCorruption is violated"
+
+[[counterexample]]
+model = "UmaConstRingDirectBind"
+domain = "rings"
+suffix = ".partial_inline_without_sync.counterexample"
+expected = "Invariant NoPartialSyncLoss is violated"
+
+[[counterexample]]
+model = "UmaConstRingDirectBind"
+domain = "rings"
+suffix = ".release_past_live_bank.counterexample"
+expected = "Invariant NoInFlightRingCorruption is violated"
+
+[[counterexample]]
+model = "UmaConstRingDirectBind"
+domain = "rings"
+suffix = ".skip_flat_mat_on_bank.counterexample"
+expected = "Invariant NoPartialSyncLoss is violated"
+
+[[counterexample]]
+model = "PackedSuballocTrimAndUploadCursor"
+domain = "rings"
+suffix = ".stamp-ignores-suboffset.counterexample"
+expected = "Invariant PackedSlotsSafe is violated"
+
+[[counterexample]]
+model = "PackedSuballocTrimAndUploadCursor"
+domain = "rings"
+suffix = ".trim-active-or-direct-ring.counterexample"
+expected = "Invariant TrimPreservesLiveAndDirectRing is violated"
+
+[[counterexample]]
+model = "PackedSuballocTrimAndUploadCursor"
+domain = "rings"
+suffix = ".nondeferred-overtakes-deferred.counterexample"
+expected = "Invariant DeferredUploadBytesIntact is violated"
+
+[[counterexample]]
+model = "PackedSuballocTrimAndUploadCursor"
+domain = "rings"
+suffix = ".partial-patch-skip-wait.counterexample"
+expected = "Invariant ManagedPatchCoherent is violated"
+
+[[counterexample]]
+model = "ReplayWaterlineAndNoSharedPtr"
+domain = "resources"
+suffix = ".out-of-order-overtake.counterexample"
+expected = "Invariant NoReplayOverwrite is violated"
+
+[[counterexample]]
+model = "ReplayWaterlineAndNoSharedPtr"
+domain = "resources"
+suffix = ".release-before-mark.counterexample"
+expected = "Invariant NoReplayOverwrite is violated"
+
+[[counterexample]]
+model = "ReplayWaterlineAndNoSharedPtr"
+domain = "resources"
+suffix = ".reclaim-during-replay.counterexample"
+expected = "Invariant NoReclaimDuringReplay is violated"
+
+[[counterexample]]
+model = "PeHotPathDietAndInlineBind"
+domain = "pe"
+suffix = ".stale-category-mask.counterexample"
+expected = "Invariant CategoryMaskSound is violated"
+
+[[counterexample]]
+model = "PeHotPathDietAndInlineBind"
+domain = "pe"
+suffix = ".uma-drops-high-dirty.counterexample"
+expected = "Invariant HighDirtyPreserved is violated"
+
+[[counterexample]]
+model = "PeHotPathDietAndInlineBind"
+domain = "pe"
+suffix = ".skip-vtable-or-ref-zero.counterexample"
+expected = "Invariant InlineBindAndRefcountSafe is violated"
+
+[[counterexample]]
+model = "PeDeferredUnixRelease"
+domain = "pe"
+suffix = ".release-before-consumer-seq.counterexample"
+expected = "Invariant NoUnixUseAfterFree is violated"
+
+[[counterexample]]
+model = "PeDeferredUnixRelease"
+domain = "pe"
+suffix = ".reset-before-deferred-drain.counterexample"
+expected = "Invariant NoResetWithLiveDefaultResource is violated"
+
+[[counterexample]]
+model = "SharedUploadRingConsumerTracker"
+domain = "rings"
+suffix = ".read-noted-before-pending.counterexample"
+expected = "Invariant NeverOvertakeInFlightDeferred is violated"
+
+[[counterexample]]
+model = "ArchiveCompactionSafety"
+domain = "pipeline"
+suffix = ".non-atomic-write.counterexample"
+expected = "Invariant NoCorruptReaderObservation is violated"
+
+[[counterexample]]
+model = "ArchiveCompactionSafety"
+domain = "pipeline"
+suffix = ".short-session-truncation.counterexample"
+expected = "Invariant NoShortSessionBaseTruncation is violated"
+
+[[counterexample]]
+model = "ArchiveCompactionSafety"
+domain = "pipeline"
+suffix = ".milestone-drops-prior-flush.counterexample"
+expected = "Invariant CompactedBaseRetainsAllSessionPipelines is violated"
+
+[[counterexample]]
+model = "TrackCMemoryAndPassClosure"
+domain = "resources"
+suffix = ".multi-mip-single-fence.counterexample"
+expected = "Invariant NoMultiMipConsumerRace is violated"
+
+[[counterexample]]
+model = "TrackCMemoryAndPassClosure"
+domain = "resources"
+suffix = ".record-only-heap-flag.counterexample"
+expected = "Invariant NoHeapMemberLeak is violated"
+
+[[counterexample]]
+model = "TrackCMemoryAndPassClosure"
+domain = "resources"
+suffix = ".stale-retire-gate.counterexample"
+expected = "Invariant NoMissedHeapRetire is violated"
+
+[[counterexample]]
+model = "TrackCMemoryAndPassClosure"
+domain = "resources"
+suffix = ".teardown-without-failstop-wait.counterexample"
+expected = "Invariant NoRingTeardownUaf is violated"
+
+[[counterexample]]
+model = "PassElisionRulesRefinement"
+domain = "direct_wire"
+suffix = ".skip-color-reopen.counterexample"
+expected = "Invariant NoLostColorWrite is violated"
+
+[[counterexample]]
+model = "PassElisionRulesRefinement"
+domain = "direct_wire"
+suffix = ".elide-written-stencil.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "PassElisionRulesRefinement"
+domain = "direct_wire"
+suffix = ".skip-occlusion-draw.counterexample"
+expected = "Invariant OcclusionCountMatchesReference is violated"
+
+[[counterexample]]
+model = "PassElisionRulesRefinement"
+domain = "direct_wire"
+suffix = ".drop-live-clear.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "IndexedConstTransport"
+domain = "pe"
+suffix = ".lose-alias.counterexample"
+expected = "Invariant IndexedReadsAgree is violated"
+
+[[counterexample]]
+model = "IndexedConstTransport"
+domain = "pe"
+suffix = ".premature-clear.counterexample"
+expected = "Invariant SettledRegistersAgree is violated"
+
+[[counterexample]]
+model = "IndexedConstTransport"
+domain = "pe"
+suffix = ".drop-high.counterexample"
+expected = "Invariant IndexedReadsAgree is violated"
+
+[[counterexample]]
+model = "IndexedConstTransport"
+domain = "pe"
+suffix = ".bind-stale.counterexample"
+expected = "Invariant IndexedReadsAgree is violated"
+
+[[counterexample]]
+model = "IndexedConstTransport"
+domain = "pe"
+suffix = ".keep-patch.counterexample"
+expected = "Invariant IndexedReadsAgree is violated"
+
+[[counterexample]]
+model = "IndexedConstTransport"
+domain = "pe"
+suffix = ".skip-gap.counterexample"
+expected = "Invariant IndexedReadsAgree is violated"
+
+[[counterexample]]
+model = "DirectPsoMemo"
+domain = "pipeline"
+suffix = ".tag-only.counterexample"
+expected = "Invariant DrawUsesSerialPso is violated"
+
+[[counterexample]]
+model = "DirectPsoMemo"
+domain = "pipeline"
+suffix = ".skip-rebind.counterexample"
+expected = "Invariant DrawUsesSerialPso is violated"
+
+[[counterexample]]
+model = "DirectPsoMemo"
+domain = "pipeline"
+suffix = ".publish-failed.counterexample"
+expected = "Invariant OnlyReadyEntries is violated"

@@ -1,10 +1,12 @@
 #pragma once
 
+// @formal-binding: domain=shader lean=Dxmt9Semantics.ShaderSemantics
+
 // Pure C++20/23 single source of truth for D3D9 SM3.0 VS->PS varying semantic
 // classification, liveness recording, untrimmed layout merging, and Metal
 // `user(locnN)` slot resolution (R-VERIF-19.5).
 //
-// Formalized and proved in `specs/verification/lean/Dxmt9Semantics/ShaderSemantics.lean`
+// Formalized and proved in `formal/lean/Dxmt9Semantics/ShaderSemantics.lean`
 // over the complete finite D3D9 SM3.0 semantic domain `D3DDECLUSAGE (0..13) x
 // usageIndex (0..15)` (224 semantics):
 //   - Injectivity (no two distinct interpolators ever alias the same Metal locn)
@@ -16,7 +18,7 @@
 //     high TEXCOORD8..15 and extra SM3.0 varyings).
 
 #include "dxmt9_shader_sources.hpp"
-#include "dxmt9_sm3_varying_tables.generated.hpp"
+#include "generated/dxmt9_sm3_varying_tables.generated.hpp"
 
 #include <cstdint>
 

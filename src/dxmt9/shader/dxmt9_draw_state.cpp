@@ -1,5 +1,5 @@
 #include "dxmt9_draw_state.hpp"
-#include "dxmt9_sm3_varying_tables.generated.hpp"
+#include "generated/dxmt9_sm3_varying_tables.generated.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 
 #include <algorithm>

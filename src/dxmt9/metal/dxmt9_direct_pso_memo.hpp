@@ -1,8 +1,10 @@
 #pragma once
 
+// @formal-binding: domain=direct_wire lean=Dxmt9State.PsoMemo tla=formal/tla/pipeline/DirectPsoMemo.tla
+
 #include "dxmt9/assert.hpp"
 #include "dxmt9_direct_encode_state.hpp"
-#include "shader/dxmt9_shader_semantics_tables.generated.hpp"
+#include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
 #include <bit>

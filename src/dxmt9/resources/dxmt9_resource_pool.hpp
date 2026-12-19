@@ -33,7 +33,7 @@
 //        through the same exact sequence ticket before publication.
 //
 //    A caller that stamps outside the queue mutex owes TWO obligations, both
-//    model-checked in `specs/verification/tla/ProducerMarkReclaim.tla` with a
+//    model-checked in `formal/tla/ProducerMarkReclaim.tla` with a
 //    purpose-built counterexample configuration each:
 //      1. PIN ORDERING — every record it stamps must be held by a reference
 //         the caller owns for the whole stamping window, so `destroyPending`
@@ -531,7 +531,7 @@ struct HandleEncodeCache {
 // invariants of this pattern (a stale handle whose slot has been
 // re-occupied resolves to nullptr rather than aliasing onto the new
 // record) are formally proven in
-// specs/verification/tla/PresentIdAba.tla — StaleResolvesNull,
+// formal/tla/PresentIdAba.tla — StaleResolvesNull,
 // NoCrossSlotAlias, GenerationMonotone, EventualReclaim. The spec
 // documents the boundedness assumption that the 24-bit generation
 // counter never wraps during the lifetime of any outstanding handle.

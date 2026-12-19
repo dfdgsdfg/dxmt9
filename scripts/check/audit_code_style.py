@@ -458,6 +458,18 @@ def audit_test_registration() -> list[str]:
         if rel not in combined_tests_meson:
             errors.append(f"{rel}: unregistered Python test missing from tests/**/meson.build")
 
+    verif_prop_dir = REPO_ROOT / "tests" / "verification" / "property"
+    if verif_prop_dir.is_dir():
+        verif_meson_text = native_meson_texts.get(verif_prop_dir, "")
+        for spec_path in sorted(verif_prop_dir.iterdir()):
+            if spec_path.is_file() and spec_path.suffix in {".cpp", ".mm"} and spec_path.stem.endswith("_spec"):
+                if spec_path.name not in verif_meson_text:
+                    rel = spec_path.relative_to(REPO_ROOT).as_posix()
+                    errors.append(
+                        f"{rel}: unregistered verification spec missing from "
+                        "tests/verification/property/meson.build"
+                    )
+
     return errors
 
 

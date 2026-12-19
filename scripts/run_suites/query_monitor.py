@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 MODEL = "PeQuerySubmissionHints"
-TLA = Path(__file__).resolve().parents[2] / "specs/verification/tla"
+TLA = Path(__file__).resolve().parents[2] / "formal/tla/queries"
 ACTIONS = ("End BeginOther EndOther Draw Decline Record Flush Poll Submit Complete Read Close "
            "Reset RejectHint Stutter AcceptHint").split()
 FIELDS = "epoch issue published requested covered submitted complete observed attempts requests flushes pending polled".split()

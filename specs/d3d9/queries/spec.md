@@ -192,7 +192,7 @@ publishes the generation during encode. An active OCCLUSION result also waits
 for visibility contributions before publishing the sample count. Pending
 polls leave the output unchanged. A hint cannot bypass either gate.
 
-[PeQuerySubmissionHints](../../verification/tla/PeQuerySubmissionHints.tla)
+[PeQuerySubmissionHints](../../../formal/tla/queries/PeQuerySubmissionHints.tla)
 checks the reduced history, grouped budget and FLUSH progress. The
 `dxmt9-pe-query-stall-prop-spec` test binds these decisions to the production
 history and group state. Set `DXMT9_TEST_QUERY_SUBMISSION=1` on the public
@@ -276,7 +276,7 @@ active, and the shared slot token protects reissue. Public reads clamp the
 a successful zero. The shared generation and GPU fence gates in section 3.1
 also apply to a completely hidden draw.
 
-[`Metal4VisibilityAccumulation`](../../verification/tla/Metal4VisibilityAccumulation.tla)
+[`Metal4VisibilityAccumulation`](../../../formal/tla/queries/Metal4VisibilityAccumulation.tla)
 and `QueryOcclusionResults.tla` cover bounded ownership and counting.
 The shared predicates in `include/dxmt9/query_occlusion.hpp` and
 `dxmt9_direct_wire_query_adapter.hpp` bind these decisions to the provider.

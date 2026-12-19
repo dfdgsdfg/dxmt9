@@ -3,7 +3,7 @@
 #include "config/config.hpp"
 #include "dxmt9_draw_state.hpp"
 #include "dxmt9_ffp_shaders.hpp"
-#include "dxmt9_shader_semantics_tables.generated.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 

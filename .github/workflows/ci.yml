@@ -21,15 +21,31 @@ jobs:
       - name: Sync locked Python environment
         run: mise run python:sync
 
-      # TLC (scripts/check/verify_tla.sh) needs a Java runtime; it
-      # downloads tla2tools.jar itself.
+      # TLC (formal/prove.py --tla) needs a Java runtime; it
+      # downloads tla2tools.jar itself when TLA2TOOLS_JAR is unset.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
+      # Install pinned Lean 4 toolchain (formal/lean/lean-toolchain) so proof
+      # builds, axiom audits, and generated header drift checks never silently skip.
+      - name: Install Lean 4 toolchain (elan)
+        run: |
+          LEAN_TOOLCHAIN="$(cat formal/lean/lean-toolchain)"
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain "$LEAN_TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
       - name: Install build tools
         run: brew install meson ninja
+
+      - name: Verify formal manifest, bindings, codegen drift, and Lean 4 proofs (strict)
+        run: |
+          bash scripts/run_python.sh scripts/verify/cli.py audit-bindings
+          bash scripts/run_python.sh scripts/verify/cli.py generate --check --all --strict
+          bash scripts/run_python.sh scripts/verify/cli.py prove --lean all --strict
+          bash scripts/run_python.sh scripts/verify/cli.py prove --tla --inventory-only
 
       - name: Configure
         run: meson setup build

@@ -107,6 +107,7 @@ subdir('native/pipeline')
 subdir('native/present')
 subdir('native/metal')
 subdir('native/observability')
+subdir('verification/property')
 subdir('scripts')
 
 shader_runner = executable(

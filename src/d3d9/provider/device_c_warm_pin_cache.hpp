@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=resources lean=Dxmt9Lifetime.Lifetime tla=formal/tla/resources/DirectWireWarmPinCache.tla
+
 #include "wire/device_c_chunk_schema.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
 
@@ -16,7 +18,7 @@ namespace dxmt9::d3d9 {
 // direct ingress path so repeated chunks reuse cached raw wrapper pointers
 // without re-acquiring WireObjectRegistry's mutex or bouncing AddRef/Release.
 //
-// Invariants (verified in specs/verification/tla/DirectWireWarmPinCache.tla):
+// Invariants (verified in formal/tla/DirectWireWarmPinCache.tla):
 // 1. An entry with `activeCaptures > 0` or `lastUsedSeqId > completedSeqId`
 //    is NEVER evicted or swept.
 // 2. Access is strictly confined to the sole encode-worker consumer thread

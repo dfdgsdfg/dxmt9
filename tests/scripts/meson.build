@@ -53,6 +53,12 @@ test('dxmt9-test-pbt-bench-corpus', python3,
 test('dxmt9-ephyra-manifest-check', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/check_ephyra_manifest.py')],
      suite: ['ephyra', 'audits', 'scripts'])
+test('dxmt9-formal-manifest-audit', python3,
+     args: [join_paths(meson.project_source_root(), 'scripts/verify/cli.py'), 'audit-bindings'],
+     suite: ['verification', 'audits', 'scripts'])
+test('dxmt9-test-verify-orchestrator', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_verify_orchestrator.py')],
+     suite: ['verification', 'scripts', 'cpu'])
 test('dxmt9-test-check-ephyra-manifest', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_check_ephyra_manifest.py')],
      suite: ['ephyra', 'scripts', 'cpu'])

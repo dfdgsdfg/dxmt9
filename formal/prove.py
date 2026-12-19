@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""Proof-layer runner for formal/ (Lean 4 + TLA+/TLC, R-VERIF-41.2, R-VERIF-41.7).
+
+Reads `formal/MANIFEST.toml` and `formal/tla/MANIFEST.toml`.
+Exits 77 (Meson SKIP) locally when optional toolchains (`lake`, `tlc`/`java`)
+are absent; fails with exit 1 when `--strict` is specified.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import urllib.request
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MANIFEST_PATH = REPO_ROOT / "formal/MANIFEST.toml"
+ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+FORBIDDEN_SORRY_RE = re.compile(r"(^|[^A-Za-z0-9_])(sorry|admit)([^A-Za-z0-9_]|$)")
+FORBIDDEN_AXIOM_RE = re.compile(r"^[ \t]*axiom[ \t]+")
+
+
+def _load_toml(path: Path) -> dict:
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _find_lake() -> str | None:
+    lake = shutil.which("lake")
+    if lake:
+        return lake
+    elan_lake = Path.home() / ".elan" / "bin" / "lake"
+    if elan_lake.is_file() and os.access(elan_lake, os.X_OK):
+        return str(elan_lake)
+    return None
+
+
+def _audit_axioms(label: str, output: str, min_theorems: int) -> tuple[bool, int]:
+    collapsed = re.sub(r",\n\s+", ", ", output)
+    lines = [ln.strip() for ln in collapsed.splitlines() if ln.strip()]
+    count = 0
+    for ln in lines:
+        if "does not depend on any axioms" in ln:
+            count += 1
+            continue
+        m = re.match(r"^'([^']+)' depends on axioms: \[([^\]]*)\]$", ln)
+        if not m:
+            print(f"prove(lean:{label}): unexpected AxiomAudit line: {ln}", file=sys.stderr)
+            return False, count
+        thm, raw = m.group(1), m.group(2)
+        axioms = {a.strip() for a in raw.split(",") if a.strip()}
+        bad = sorted(axioms - ALLOWED_AXIOMS)
+        if bad:
+            print(f"prove(lean:{label}): forbidden axioms {bad} in {thm}", file=sys.stderr)
+            return False, count
+        count += 1
+    if count < min_theorems:
+        print(
+            f"prove(lean:{label}): expected >= {min_theorems} audited theorems, got {count}",
+            file=sys.stderr,
+        )
+        return False, count
+    return True, count
+
+
+def run_lean(manifest: dict, suite_names: list[str], *, strict: bool) -> int:
+    lake = _find_lake()
+    if lake is None:
+        msg = "formal/prove: lake/lean4 toolchain not installed"
+        if strict:
+            print(f"{msg} (--strict: failing)", file=sys.stderr)
+            return 1
+        print(f"{msg}; skipping (exit 77)", file=sys.stderr)
+        return 77
+
+    env = os.environ.copy()
+    lake_parent = str(Path(lake).parent)
+    if lake_parent not in env.get("PATH", "").split(os.pathsep):
+        env["PATH"] = f"{lake_parent}{os.pathsep}{env.get('PATH', '')}"
+
+    lean_dir = REPO_ROOT / manifest["meta"]["lean_dir"]
+    suites = {s["name"]: s for s in manifest["lean_suite"]}
+    selected = list(suites.keys()) if suite_names == ["all"] else suite_names
+    for name in selected:
+        if name not in suites:
+            print(f"formal/prove: unknown lean suite: {name}", file=sys.stderr)
+            return 2
+
+    # 1. File presence & static sorry/admit/axiom scan
+    for name in selected:
+        suite = suites[name]
+        for rel in suite["required_files"]:
+            if not (lean_dir / rel).is_file():
+                print(f"formal/prove(lean:{name}): missing required file: {lean_dir / rel}", file=sys.stderr)
+                return 1
+        for rel in suite["proof_modules"]:
+            mod_path = lean_dir / rel
+            text = mod_path.read_text(encoding="utf-8")
+            for idx, line in enumerate(text.splitlines(), start=1):
+                if FORBIDDEN_SORRY_RE.search(line):
+                    print(
+                        f"formal/prove(lean:{name}): forbidden sorry/admit at {rel}:{idx}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                if FORBIDDEN_AXIOM_RE.search(line):
+                    print(
+                        f"formal/prove(lean:{name}): forbidden custom axiom at {rel}:{idx}",
+                        file=sys.stderr,
+                    )
+                    return 1
+
+    # 2. Build targets (deduplicated preserving order)
+    build_targets: list[str] = []
+    for name in selected:
+        for tgt in suites[name]["lake_targets"]:
+            if tgt not in build_targets:
+                build_targets.append(tgt)
+    build_res = subprocess.run([lake, "build", *build_targets], cwd=lean_dir, env=env)
+    if build_res.returncode != 0:
+        return build_res.returncode
+
+    # 3. Axiom audits & oracle smokes
+    for name in selected:
+        suite = suites[name]
+        for audit in suite.get("axiom_audit", []):
+            res = subprocess.run(
+                [lake, "env", "lean", audit["file"]],
+                cwd=lean_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            combined = res.stdout + res.stderr
+            if res.returncode != 0:
+                sys.stderr.write(combined)
+                return res.returncode
+            ok, count = _audit_axioms(f"{name}:{audit['file']}", combined, audit["min_theorems"])
+            if not ok:
+                return 1
+            print(f"prove(lean:{name}): {audit['file']} PASS ({count} core-only theorems)")
+
+        for smoke in suite.get("oracle_smoke", []):
+            oracle_bin = lean_dir / ".lake/build/bin" / smoke["binary"]
+            if not oracle_bin.is_file() or not os.access(oracle_bin, os.X_OK):
+                print(f"formal/prove(lean:{name}): missing oracle binary: {oracle_bin}", file=sys.stderr)
+                return 1
+            sres = subprocess.run(
+                [str(oracle_bin)],
+                input=smoke["input"],
+                capture_output=True,
+                text=True,
+            )
+            if sres.returncode != 0:
+                sys.stderr.write(sres.stderr)
+                return sres.returncode
+            actual = sres.stdout.rstrip("\n")
+            expected = smoke["expected"].rstrip("\n")
+            if actual != expected:
+                print(f"formal/prove(lean:{name}): oracle smoke mismatch for {smoke['binary']}", file=sys.stderr)
+                print(f"--- expected ---\n{expected}\n--- got ---\n{actual}", file=sys.stderr)
+                return 1
+            print(f"prove(lean:{name}): {smoke['binary']} smoke PASS")
+
+        if suite.get("check_codegen", False):
+            cmd = ["bash", str(REPO_ROOT / "scripts/run_python.sh"),
+                   str(REPO_ROOT / "formal/generator/generate.py"), "--check", "--lean"]
+            if strict:
+                cmd.append("--strict")
+            rc = subprocess.run(cmd, cwd=REPO_ROOT, env=env).returncode
+            if rc != 0:
+                return rc
+
+    return 0
+
+
+def _resolve_tlc(temp_dir: Path, *, strict: bool) -> list[str] | int:
+    tlc = shutil.which("tlc")
+    if tlc:
+        return [tlc]
+    env_jar = os.environ.get("TLA2TOOLS_JAR", "")
+    if env_jar and Path(env_jar).is_file():
+        java = shutil.which("java")
+        if java:
+            return [java, "-cp", env_jar, "tlc2.TLC"]
+    java = shutil.which("java")
+    if not java:
+        msg = "formal/prove(tla): neither tlc nor java is installed"
+        if strict:
+            print(f"{msg} (--strict: failing)", file=sys.stderr)
+            return 1
+        print(f"{msg}; skipping (exit 77)", file=sys.stderr)
+        return 77
+    if strict:
+        print(
+            "formal/prove(tla): TLA2TOOLS_JAR unset and tlc not installed (--strict: failing)",
+            file=sys.stderr,
+        )
+        return 1
+    jar_path = temp_dir / "tla2tools.jar"
+    url = "https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar"
+    urllib.request.urlretrieve(url, jar_path)
+    return [java, "-cp", str(jar_path), "tlc2.TLC"]
+
+
+def validate_tla_inventory(tla_dir: Path, tla_manifest: dict) -> list[str]:
+    errors: list[str] = []
+    counts = tla_manifest["counts"]
+    models = tla_manifest["model"]
+    progress = tla_manifest["progress"]
+    ces = tla_manifest["counterexample"]
+
+    if len(models) != counts["safety"]:
+        errors.append(f"safety count mismatch: {len(models)} != {counts['safety']}")
+    if len(progress) != counts["progress"]:
+        errors.append(f"progress count mismatch: {len(progress)} != {counts['progress']}")
+    if len(ces) != counts["counterexample"]:
+        errors.append(f"counterexample count mismatch: {len(ces)} != {counts['counterexample']}")
+    if len(models) + len(progress) + len(ces) != counts["total"]:
+        errors.append("total count mismatch in formal/tla/MANIFEST.toml")
+
+    expected_cfgs: set[str] = set()
+    for m in models:
+        rel_tla = f"{m['domain']}/{m['name']}.tla"
+        rel_cfg = f"{m['domain']}/{m['name']}.cfg"
+        if rel_cfg in expected_cfgs:
+            errors.append(f"duplicate safety cfg: {rel_cfg}")
+        expected_cfgs.add(rel_cfg)
+        if not (tla_dir / rel_tla).is_file():
+            errors.append(f"missing TLA spec: {rel_tla}")
+        if not (tla_dir / rel_cfg).is_file():
+            errors.append(f"missing TLA cfg: {rel_cfg}")
+
+    for p in progress:
+        rel_tla = f"{p['domain']}/{p['model']}.tla"
+        rel_cfg = f"{p['domain']}/{p['config']}"
+        if rel_cfg in expected_cfgs:
+            errors.append(f"duplicate progress cfg: {rel_cfg}")
+        expected_cfgs.add(rel_cfg)
+        if not (tla_dir / rel_tla).is_file() or not (tla_dir / rel_cfg).is_file():
+            errors.append(f"missing progress pair: {rel_tla} + {rel_cfg}")
+
+    for c in ces:
+        rel_tla = f"{c['domain']}/{c['model']}.tla"
+        rel_cfg = f"{c['domain']}/{c['model']}{c['suffix']}.cfg"
+        if rel_cfg in expected_cfgs:
+            errors.append(f"duplicate counterexample cfg: {rel_cfg}")
+        expected_cfgs.add(rel_cfg)
+        if not (tla_dir / rel_tla).is_file() or not (tla_dir / rel_cfg).is_file():
+            errors.append(f"missing counterexample pair: {rel_tla} + {rel_cfg}")
+
+    actual_cfgs = {p.relative_to(tla_dir).as_posix() for p in tla_dir.rglob("*.cfg")}
+    missing = sorted(expected_cfgs - actual_cfgs)
+    extra = sorted(actual_cfgs - expected_cfgs)
+    if missing:
+        errors.append(f"missing on-disk cfgs: {missing[:10]}")
+    if extra:
+        errors.append(f"unlisted on-disk cfgs: {extra[:10]}")
+
+    gen_dir = tla_dir / tla_manifest["generated"]["dir"]
+    for table in tla_manifest["generated"]["tables"]:
+        if not (gen_dir / table).is_file():
+            errors.append(f"missing generated TLA table: {table}")
+
+    return errors
+
+
+def run_tla(
+    manifest: dict,
+    *,
+    domain: str | None,
+    model_filter: str | None,
+    inventory_only: bool,
+    strict: bool,
+) -> int:
+    # 1. Check transitional C++->TLA+ generated helper tables first
+    rc = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts/run_python.sh"),
+         str(REPO_ROOT / "formal/generator/generate.py"), "--check", "--tla"],
+        cwd=REPO_ROOT,
+    ).returncode
+    if rc != 0:
+        return rc
+
+    tla_dir = REPO_ROOT / manifest["meta"]["tla_dir"]
+    tla_manifest = _load_toml(REPO_ROOT / manifest["meta"]["tla_manifest"])
+    inv_errors = validate_tla_inventory(tla_dir, tla_manifest)
+    if inv_errors:
+        for err in inv_errors:
+            print(f"formal/prove(tla): {err}", file=sys.stderr)
+        return 1
+
+    counts = tla_manifest["counts"]
+    print(
+        f"prove(tla): inventory PASS ({counts['safety']} safety + {counts['progress']} progress "
+        f"+ {counts['counterexample']} counterexamples = {counts['total']} configs)"
+    )
+    if inventory_only:
+        return 0
+
+    workers = os.environ.get("DXMT9_TLC_WORKERS", "auto")
+    gen_dir = tla_dir / tla_manifest["generated"]["dir"]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        tlc_or_rc = _resolve_tlc(tmp_path, strict=strict)
+        if isinstance(tlc_or_rc, int):
+            return tlc_or_rc
+        tlc_cmd = tlc_or_rc
+        # Pass TLA-Library so models in formal/tla/<domain>/ can EXTENDS tables in formal/tla/generated/
+        java_lib_prefix = []
+        if len(tlc_cmd) >= 2 and Path(tlc_cmd[0]).name == "java":
+            tlc_base = [tlc_cmd[0], f"-DTLA-Library={gen_dir}", *tlc_cmd[1:]]
+        else:
+            tlc_base = [*tlc_cmd]
+            java_lib_prefix = [f"TLA_LIBRARY={gen_dir}"]
+
+        env = os.environ.copy()
+        if java_lib_prefix:
+            env["TLA_LIBRARY"] = str(gen_dir)
+
+        def match_item(dom: str, name: str) -> bool:
+            if domain and dom != domain:
+                return False
+            if model_filter and name != model_filter:
+                return False
+            return True
+
+        ran = 0
+        for m in tla_manifest["model"]:
+            if not match_item(m["domain"], m["name"]):
+                continue
+            spec = tla_dir / m["domain"] / f"{m['name']}.tla"
+            cfg = tla_dir / m["domain"] / f"{m['name']}.cfg"
+            metadir = tmp_path / f"meta_{ran}"
+            metadir.mkdir()
+            print(f"=== {m['domain']}/{m['name']}.tla ===")
+            res = subprocess.run(
+                [*tlc_base, "-workers", workers, "-metadir", str(metadir), "-config", str(cfg), str(spec)],
+                cwd=spec.parent,
+                env=env,
+            )
+            if res.returncode != 0:
+                return res.returncode
+            ran += 1
+
+        for p in tla_manifest["progress"]:
+            if not match_item(p["domain"], p["model"]):
+                continue
+            spec = tla_dir / p["domain"] / f"{p['model']}.tla"
+            cfg = tla_dir / p["domain"] / p["config"]
+            metadir = tmp_path / f"meta_{ran}"
+            metadir.mkdir()
+            print(f"=== {p['domain']}/{p['config']} ===")
+            res = subprocess.run(
+                [*tlc_base, "-workers", workers, "-metadir", str(metadir), "-config", str(cfg), str(spec)],
+                cwd=spec.parent,
+                env=env,
+            )
+            if res.returncode != 0:
+                return res.returncode
+            ran += 1
+
+        for c in tla_manifest["counterexample"]:
+            if not match_item(c["domain"], c["model"]):
+                continue
+            spec = tla_dir / c["domain"] / f"{c['model']}.tla"
+            cfg = tla_dir / c["domain"] / f"{c['model']}{c['suffix']}.cfg"
+            metadir = tmp_path / f"meta_{ran}"
+            metadir.mkdir()
+            res = subprocess.run(
+                [*tlc_base, "-workers", workers, "-metadir", str(metadir), "-config", str(cfg), str(spec)],
+                cwd=spec.parent,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            log = res.stdout + res.stderr
+            if res.returncode == 0 or not re.search(c["expected"], log):
+                sys.stderr.write(log)
+                print(
+                    f"formal/prove(tla): expected counterexample not observed for "
+                    f"{c['domain']}/{c['model']}{c['suffix']}.cfg",
+                    file=sys.stderr,
+                )
+                return 1
+            if c["model"] == "ResourceLifetime" and not (
+                re.search(r"<StageInitializerUpload[ (]", log)
+                and re.search(r"<DestroyResource[ (]", log)
+                and re.search(r"<FreeResource[ (]", log)
+            ):
+                sys.stderr.write(log)
+                print("formal/prove(tla): expected ResourceLifetime historical trace missing", file=sys.stderr)
+                return 1
+            print(f"=== {c['domain']}/{c['model']}{c['suffix']}.cfg (expected failure) PASS ===")
+            ran += 1
+
+    print(f"formal/prove(tla): PASS ({ran} configs checked)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--lean",
+        nargs="?",
+        const="all",
+        choices=["rings", "formal", "semantics", "all"],
+        help="Run Lean 4 proof suite(s)",
+    )
+    parser.add_argument("--tla", action="store_true", help="Run TLA+ inventory/TLC checks")
+    parser.add_argument("--domain", help="Restrict TLA+ execution to one domain")
+    parser.add_argument("--model", help="Restrict TLA+ execution to one model name")
+    parser.add_argument(
+        "--inventory-only",
+        action="store_true",
+        help="Validate TLA+ generated tables and 402-config inventory without invoking TLC",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Fail instead of returning exit 77 when required toolchains are missing",
+    )
+    args = parser.parse_args(argv)
+
+    manifest = _load_toml(MANIFEST_PATH)
+    do_lean = args.lean is not None
+    do_tla = args.tla or args.inventory_only or args.domain is not None or args.model is not None
+    if not do_lean and not do_tla:
+        do_lean = True
+        do_tla = True
+        args.lean = "all"
+
+    if do_lean:
+        rc = run_lean(manifest, [args.lean], strict=args.strict)
+        if rc != 0:
+            return rc
+    if do_tla:
+        rc = run_tla(
+            manifest,
+            domain=args.domain,
+            model_filter=args.model,
+            inventory_only=args.inventory_only,
+            strict=args.strict,
+        )
+        if rc != 0:
+            return rc
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

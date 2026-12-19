@@ -65,7 +65,7 @@ def audit(manifest: Path, root: Path) -> list[str]:
             require(bool(row.get(field)), f"missing target {field}")
         for model in row.get("tla_models", []):
             require(bool(re.fullmatch("[A-Za-z0-9_]+", model)) and
-                    (root / "specs/verification/tla" / (model + ".tla")).is_file(),
+                    any((root / "formal/tla").rglob(model + ".tla")),
                     f"unknown TLA model: {model}")
         if row.get("status") in {"active", "graduated"}:
             stem = row.get("driver", "")

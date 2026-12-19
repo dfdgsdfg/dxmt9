@@ -238,52 +238,6 @@ test('dxmt9-shared-command-ring-prop-spec', shared_command_ring_prop_spec,
      env: dxmt9_native_test_env,
   suite: ['metal', 'cpu'],)
 
-ring_lean_differential_prop_spec = executable(
-  'dxmt9-ring-lean-differential-spec',
-  'ring_lean_differential_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_wire_inc],
-)
-test('dxmt9-ring-lean-differential-spec', ring_lean_differential_prop_spec,
-     args: [join_paths(meson.project_source_root(),
-                       'specs/verification/lean/.lake/build/bin/dxmt9-ring-lean-oracle')],
-     env: dxmt9_native_test_env,
-     suite: ['verification', 'metal', 'cpu'],)
-
-state_lean_differential_prop_spec = executable(
-  'dxmt9-state-lean-differential-spec',
-  'state_lean_differential_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
-)
-test('dxmt9-state-lean-differential-spec', state_lean_differential_prop_spec,
-     args: [join_paths(meson.project_source_root(),
-                       'specs/verification/lean/.lake/build/bin/dxmt9-state-lean-oracle')],
-     env: dxmt9_native_test_env,
-     suite: ['verification', 'metal', 'cpu'],)
-
-formal_lean_differential_prop_spec = executable(
-  'dxmt9-formal-lean-differential-spec',
-  ['formal_lean_differential_prop_spec.cpp', dxmt9_chunk_validate_src],
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
-)
-test('dxmt9-formal-lean-differential-spec', formal_lean_differential_prop_spec,
-     args: [join_paths(meson.project_source_root(),
-                       'specs/verification/lean/.lake/build/bin/dxmt9-formal-lean-oracle')],
-     env: dxmt9_native_test_env,
-     suite: ['verification', 'metal', 'cpu'],)
-
-semantics_lean_differential_prop_spec = executable(
-  'dxmt9-semantics-lean-differential-spec',
-  'semantics_lean_differential_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-semantics-lean-differential-spec', semantics_lean_differential_prop_spec,
-     args: [join_paths(meson.project_source_root(),
-                       'specs/verification/lean/.lake/build/bin/dxmt9-semantics-lean-oracle')],
-     env: dxmt9_native_test_env,
-     suite: ['verification', 'metal', 'cpu'],)
-
 semantics_metal_gpu_oracle_spec = executable(
   'dxmt9-semantics-metal-gpu-oracle-spec',
   'semantics_metal_oracle_gpu_spec.mm',

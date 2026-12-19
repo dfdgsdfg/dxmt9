@@ -14,9 +14,9 @@
 #include "d3d9_pe_display_modes.hpp"
 #include "d3d9_pe_wsi.hpp"
 #include "config/runtime_config.hpp"
-#include "wire/d3d9_format_layout_tables.generated.hpp"
+#include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 #include "wire/d3d9_format_pairs.hpp"
-#include "wire/d3d9_present_params_tables.generated.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 #include "log/log.hpp"
 
 /* ── helpers ─────────────────────────────────────────────────────────────── */

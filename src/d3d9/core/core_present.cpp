@@ -1,7 +1,7 @@
 #include "core_private.hpp"
 #include "dxmt9/core.hpp"
 #include "config/config.hpp"
-#include "wire/d3d9_present_params_tables.generated.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
 #include <algorithm>
 #include <array>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "metal_base/dxmt9_state_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 
 #include <array>
 #include <cstdint>

@@ -6,7 +6,7 @@
 #include "dxmt9_shader_backend_adt.hpp"
 #include "log/log.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
-#include "metal_base/dxmt9_state_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "perf/dxmt9_pso_cache_diagnostics.hpp"

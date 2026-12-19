@@ -1,7 +1,7 @@
 #pragma once
 
 #include "dxmt9/core.hpp"
-#include "dxmt9_shader_semantics_tables.generated.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
 #include <bit>

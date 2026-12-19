@@ -20,7 +20,7 @@
 // runtime.
 
 #include "core_spec_fixtures.hpp"
-#include "wire/d3d9_present_params_tables.generated.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::spec;

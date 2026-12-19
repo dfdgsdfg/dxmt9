@@ -25,3 +25,47 @@ run = "git clang-format --diff -- include src tests tools benchmarks"
 [tasks."lint:tidy"]
 description = "Run clang-tidy on changed C/C++/ObjC++ files"
 run = "scripts/run_python.sh scripts/check/run_clang_tidy_diff.py"
+
+[tasks."verify:plan"]
+description = "Derive impacted formal domains, proofs, and tests from git diff"
+run = "scripts/run_python.sh scripts/verify/cli.py plan --changed"
+
+[tasks."verify:audit-bindings"]
+description = "Audit formal/MANIFEST.toml and @formal-binding anchors"
+run = "scripts/run_python.sh scripts/verify/cli.py audit-bindings"
+
+[tasks."verify:generate"]
+description = "Check zero drift for Lean->C++ headers and C++->TLA+ tables"
+run = "scripts/run_python.sh scripts/verify/cli.py generate --check --all"
+
+[tasks."verify:generate:write"]
+description = "Regenerate Lean->C++ headers and C++->TLA+ tables"
+run = "scripts/run_python.sh scripts/verify/cli.py generate --write --all"
+
+[tasks."verify:prove"]
+description = "Run formal/prove.py (Lean 4 + TLA+)"
+run = "scripts/run_python.sh scripts/verify/cli.py prove"
+
+[tasks."verify:bind"]
+description = "Run formal-bound verification specs and manifest audits"
+run = "scripts/run_python.sh scripts/verify/cli.py bind"
+
+[tasks."verify:hunt"]
+description = "Run temporal or DirectWire cost hunting drivers"
+run = "scripts/run_python.sh scripts/verify/cli.py hunt"
+
+[tasks."verify:unit"]
+description = "Run native CPU unit/property test suite"
+run = "scripts/run_python.sh scripts/verify/cli.py test --tier unit"
+
+[tasks."verify:gpu"]
+description = "Run native Metal GPU test suite"
+run = "scripts/run_python.sh scripts/verify/cli.py test --tier gpu"
+
+[tasks."verify:matrix"]
+description = "Print domain formal traceability matrix"
+run = "scripts/run_python.sh scripts/verify/cli.py matrix"
+
+[tasks."verify:gate"]
+description = "Run ordered PR/merge/release verification gate and emit receipt JSON"
+run = "scripts/run_python.sh scripts/verify/cli.py gate --profile pr"

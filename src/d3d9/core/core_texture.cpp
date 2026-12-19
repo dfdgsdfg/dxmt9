@@ -3,7 +3,7 @@
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
-#include "wire/d3d9_format_layout_tables.generated.hpp"
+#include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 
 #include <algorithm>
 #include <chrono>

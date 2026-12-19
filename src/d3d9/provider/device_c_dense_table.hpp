@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=rings lean=Dxmt9Rings.CommandRing tla=formal/tla/rings/DenseResourceIdAndSpscQueue.tla
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -19,7 +21,7 @@ namespace dxmt9::d3d9 {
 // pointer-stable fixed pages. Mutations (`insert`, `erase`) serialize under a
 // writer mutex and publish with release semantics so readers never observe
 // torn state or ABA-recycled identities (modeled in
-// specs/verification/tla/DenseResourceIdAndSpscQueue.tla).
+// formal/tla/DenseResourceIdAndSpscQueue.tla).
 template <typename T>
 class DenseDeviceSlotTable {
 public:

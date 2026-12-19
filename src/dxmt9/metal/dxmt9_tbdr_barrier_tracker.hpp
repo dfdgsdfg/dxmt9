@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pass_lowering lean=Dxmt9Pass.PassAndBarrier tla=formal/tla/direct_wire/TbdrBarrierLiveness.tla
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -15,7 +17,7 @@ namespace dxmt9::direct_wire {
 // (write-after-write) dependencies across untracked MTLHeap / MTLTexture
 // resources using a 3x3 (consumerStage x producerStage) monotonic barrier epoch
 // matrix so waiting e.g. Fragment->Fragment never falsely marks Blit->Fragment
-// as satisfied. Formally verified by `specs/verification/tla/TbdrBarrierLiveness.tla`.
+// as satisfied. Formally verified by `formal/tla/TbdrBarrierLiveness.tla`.
 
 namespace cb_stage {
 inline constexpr std::uint8_t None = 0u;

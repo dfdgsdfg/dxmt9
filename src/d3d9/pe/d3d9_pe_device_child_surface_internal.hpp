@@ -17,7 +17,7 @@
 #include "com/com_private_data.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
-#include "wire/d3d9_format_layout_tables.generated.hpp"
+#include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 
 #include <algorithm>
 #include <atomic>

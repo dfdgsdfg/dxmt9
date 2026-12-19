@@ -1,7 +1,9 @@
 #pragma once
 
+// @formal-binding: domain=shader lean=Dxmt9Semantics.AirCacheFp16Semantics tla=formal/tla/pipeline/ShaderDualBackendCache.tla
+
 #include "dxmt9_draw_shader.hpp"
-#include "dxmt9_shader_semantics_tables.generated.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
 #include <cstdint>

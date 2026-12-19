@@ -2,7 +2,7 @@
 #include "dxmt9_shader_ssa_internal.hpp"
 
 #include "dxmt9_shader_decoder.hpp"
-#include "dxmt9_shader_semantics_tables.generated.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "util_overloaded.hpp"
 
 #include <algorithm>

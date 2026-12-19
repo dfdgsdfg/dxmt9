@@ -80,4 +80,4 @@ uv-cache/
 # Meson subproject resolver lock; the pinned SDK sources remain tracked.
 /subprojects/.wraplock
 # Local Lean 4 / Lake build cache.
-specs/verification/lean/.lake/
+formal/lean/.lake/

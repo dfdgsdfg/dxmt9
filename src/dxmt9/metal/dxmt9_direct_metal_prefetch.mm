@@ -12,7 +12,7 @@
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_shader_semantics_tables.generated.hpp"
+#include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "shader/dxmt9_shader_sources.hpp"
 #include "shader/dxmt9_shader_varying_linkage.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"

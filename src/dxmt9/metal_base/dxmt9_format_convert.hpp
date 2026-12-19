@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=formats lean=Dxmt9Semantics.StateFormatSemantics
+
 // Conversion helpers from core D3D9-style enums/types to metal_base equivalents.
 // Pure functions with no state — lifted out of backend_metal.mm's anonymous
 // namespace so they can be reused by ResourcePool, PipelineCache, and backend
@@ -7,7 +9,7 @@
 
 #include "dxmt9/core.hpp"
 #include "dxmt9_objc_handle.hpp"
-#include "dxmt9_state_tables.generated.hpp"
+#include "generated/dxmt9_state_tables.generated.hpp"
 
 #include <cstdint>
 

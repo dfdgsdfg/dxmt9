@@ -3,7 +3,7 @@
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_shader_bytecode_scan.hpp"
 #include "d3d9_pe_stateblock_fault.hpp"
-#include "wire/d3d9_resource_copy_tables.generated.hpp"
+#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
 #include <cstdlib>
 #include <new>

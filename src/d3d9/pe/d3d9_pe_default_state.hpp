@@ -1,12 +1,14 @@
 #pragma once
 
+// @formal-binding: domain=pe lean=Dxmt9Semantics.StateBlockSemantics tla=formal/tla/pe/PeStateBlockValues.tla
+
 // Pure dependency-free D3D9 initial-state default tables shared between the PE
 // frontend and the Unix core layer. Reflected directly from the proved Lean 4
-// model in `specs/verification/lean/Dxmt9Semantics/StateBlockSemantics.lean`
+// model in `formal/lean/Dxmt9Semantics/StateBlockSemantics.lean`
 // (R-VERIF-29.2). Keeps PE GetRenderState / GetTextureStageState /
 // GetSamplerState / GetTransform 100% local with zero PE->Unix bridge calls.
 
-#include "wire/d3d9_stateblock_tables.generated.hpp"
+#include "wire/generated/d3d9_stateblock_tables.generated.hpp"
 
 #include <bit>
 #include <cstdint>

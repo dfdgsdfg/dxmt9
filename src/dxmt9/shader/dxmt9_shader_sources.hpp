@@ -4,7 +4,7 @@
 // backend_metal.mm's anonymous namespace so PipelineCache + Presenter + any
 // other consumer can call them without pulling in the full backend TU.
 
-#include "dxmt9_sm3_varying_tables.generated.hpp"
+#include "generated/dxmt9_sm3_varying_tables.generated.hpp"
 
 #include <array>
 #include <compare>

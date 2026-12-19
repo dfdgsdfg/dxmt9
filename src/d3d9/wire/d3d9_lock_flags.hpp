@@ -1,6 +1,8 @@
 #pragma once
 
-#include "d3d9_lock_flags_tables.generated.hpp"
+// @formal-binding: domain=resources lean=Dxmt9Semantics.StateFormatSemantics
+
+#include "generated/d3d9_lock_flags_tables.generated.hpp"
 
 #include <cstdint>
 
@@ -23,7 +25,7 @@ using generated::BufferLockIntent;
 // D3D9 driver/conformance semantics (Wine visual.c:25020, DXVK d3d9_device.cpp):
 // D3DLOCK_NOOVERWRITE and D3DLOCK_READONLY both dominate D3DLOCK_DISCARD.
 // Precedence tables are generated directly from the proved Lean 4 model in
-// `specs/verification/lean/Dxmt9Semantics/StateFormatSemantics.lean` (R-VERIF-22).
+// `formal/lean/Dxmt9Semantics/StateFormatSemantics.lean` (R-VERIF-22).
 [[nodiscard]] constexpr std::uint32_t normalizeD3d9LockFlags(std::uint32_t rawFlags) noexcept {
   const auto& entry = generated::kD3d9LockFlagTable[generated::d3d9LockFlagTableIndex(rawFlags)];
   return rawFlags & ~entry.clearMask;

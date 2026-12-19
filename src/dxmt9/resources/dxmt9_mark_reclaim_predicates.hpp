@@ -1,9 +1,11 @@
 #pragma once
 
+// @formal-binding: domain=resources lean=Dxmt9Lifetime.Lifetime tla=formal/tla/resources/ProducerMarkReclaim.tla
+
 // Shared pure predicates for the producer mark / reclaim protocol.
 //
 // These two functions are the C++ half of the vocabulary that
-// `specs/verification/tla/ProducerMarkReclaim.tla` uses for its transitions.
+// `formal/tla/ProducerMarkReclaim.tla` uses for its transitions.
 // Production code, the model, and
 // `tests/native/backend/producer_mark_reclaim_spec.cpp` all name the same two
 // predicates, so a TLC counterexample trace is mechanically translatable into

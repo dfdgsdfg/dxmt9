@@ -1,7 +1,9 @@
 #pragma once
 
+// @formal-binding: domain=pe lean=Dxmt9Semantics.StateBlockSemantics tla=formal/tla/pe/PeStateBlockTransaction.tla
+
 #include "d3d9_pe_state_tables.hpp"
-#include "wire/d3d9_stateblock_tables.generated.hpp"
+#include "wire/generated/d3d9_stateblock_tables.generated.hpp"
 
 // These interfaces are deliberately only forward-declared here.  The shadow
 // stores COM identity tokens, never dereferences them; this keeps the native
@@ -380,7 +382,7 @@ constexpr bool stateBlockScopeSelected(StateBlockCaptureDisposition disposition,
 }
 
 // Proved D3D9 StateBlock membership partitions reflected from
-// `specs/verification/lean/Dxmt9Semantics/StateBlockSemantics.lean` (R-VERIF-29).
+// `formal/lean/Dxmt9Semantics/StateBlockSemantics.lean` (R-VERIF-29).
 constexpr bool stateBlockCaptureCategorySelected(StateBlockCaptureDisposition disposition,
                                                  StateBlockCaptureCategory category) noexcept {
   return stateBlockScopeSelected(disposition, dxmt9::d3d9::generated::lookupCategoryScope(

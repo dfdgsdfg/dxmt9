@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=direct_wire lean=Dxmt9State.BindingShadow tla=formal/tla/direct_wire/DirectWireStateRefinement.tla
+
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9/device_c.h"
 #include "dxmt9/thread_ownership.hpp"
