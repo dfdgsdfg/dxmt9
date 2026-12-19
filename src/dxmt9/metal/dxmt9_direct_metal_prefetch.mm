@@ -13,6 +13,7 @@
 #include "shader/dxmt9_shader_translator.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_shader_sources.hpp"
+#include "shader/dxmt9_shader_varying_linkage.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "d3d9_uma_const_ring.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
@@ -1437,10 +1438,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
                               : psUsagePtr->psLivenessNoFog;
           resolvedVsOut.pointSize = isPointPrim;
         } else if (psUsagePtr->hasPsLiveness) {
-          const auto& live = psUsagePtr->psLivenessNoFog;
-          resolvedVsOut.texcoordMask |= live.texcoordMask & 0xff00u;
-          resolvedVsOut.extraVaryingCount = live.extraVaryingCount;
-          resolvedVsOut.extraVaryings = live.extraVaryings;
+          resolvedVsOut = shaders::mergeUntrimmedVsOutLayout(psUsagePtr->psLivenessNoFog);
         }
         key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
         key.pointSpriteActive =

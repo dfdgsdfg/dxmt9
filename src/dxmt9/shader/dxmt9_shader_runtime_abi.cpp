@@ -195,15 +195,16 @@ void buildPostAbiOutputs(IrModule& mod, const IrAbiContract& abi) {
                     sem.usageIndex, ValueType::f32Ty(4u));
     }
     if (abi.vsOutLayout.fogFactor) {
-      addOutputDecl(mod, OutputSemantic::Fog, 1u, 10u, translator::detail_::kD3DDeclUsageFog, 0u,
-                    ValueType::f32Ty(1u));
+      addOutputDecl(mod, OutputSemantic::Fog, 1u, shaders::kFog0LocationIndex,
+                    translator::detail_::kD3DDeclUsageFog, 0u, ValueType::f32Ty(1u));
     }
     if (abi.vsOutLayout.pointSize) {
-      addOutputDecl(mod, OutputSemantic::PointSize, 2u, 11u,
+      addOutputDecl(mod, OutputSemantic::PointSize, 2u, shaders::kPointSize0LocationIndex,
                     translator::detail_::kD3DDeclUsagePSize, 0u, ValueType::f32Ty(1u));
     }
     if (abi.clipPlaneMask != 0u) {
-      addOutputDecl(mod, OutputSemantic::ClipDistance, 0u, 12u, 0u, 0u, ValueType::f32Ty(1u));
+      addOutputDecl(mod, OutputSemantic::ClipDistance, 0u, shaders::kClipDistanceLocationIndex, 0u,
+                    0u, ValueType::f32Ty(1u));
     }
     return;
   }
@@ -703,43 +704,41 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
   for (u32 i = 0u; i < mod.inputs.size(); ++i) {
     const auto& in = mod.inputs[i];
     const u8 dmask = anyInputLoadSeen ? inputDemanded[i] : 0xfu;
+    if (mod.major >= 3u) {
+      if (in.semantic == InputSemantic::VPos || in.semantic == InputSemantic::VFace ||
+          in.semantic == InputSemantic::PointCoord || in.usage > shaders::kMaxD3dDeclUsage) {
+        continue;
+      }
+      const std::uint8_t w = widthFromMask(dmask);
+      if (w == 0u) continue;
+      if (shaders::classifySm3Varying(static_cast<u8>(in.usage), static_cast<u8>(in.usageIndex)) ==
+          shaders::Sm3VaryingKind::Texcoord) {
+        noteTexcoord(in.usageIndex, dmask);
+      } else {
+        shaders::recordLiveSm3Varying(layout, static_cast<u8>(in.usage),
+                                      static_cast<u8>(in.usageIndex), w);
+      }
+      continue;
+    }
     switch (in.semantic) {
       case InputSemantic::Color:
         if (dmask == 0u) break;
-        if (mod.major >= 3u) {
-          if (in.usageIndex == 0u) {
-            layout.color = true;
-          } else if (in.usageIndex == 1u) {
-            layout.secondaryColor = true;
-          } else {
-            shaders::insertExtraVarying(layout, static_cast<std::uint8_t>(in.usage),
-                                        static_cast<std::uint8_t>(in.usageIndex));
-          }
+        if (in.registerIndex == 0u) {
+          layout.color = true;
+        } else if (in.registerIndex == 1u) {
+          noteTexcoord(0u, dmask);
+          layout.secondaryColor = true;
+        } else if (in.registerIndex == 2u) {
+          layout.secondaryColor = true;
+        } else if (in.registerIndex == 3u) {
+          layout.fogFactor = true;
         } else {
-          if (in.registerIndex == 0u) {
-            layout.color = true;
-          } else if (in.registerIndex == 1u) {
-            noteTexcoord(0u, dmask);
-            layout.secondaryColor = true;
-          } else if (in.registerIndex == 2u) {
-            layout.secondaryColor = true;
-          } else if (in.registerIndex == 3u) {
-            layout.fogFactor = true;
-          } else {
-            noteTexcoord(in.registerIndex, dmask);
-          }
+          noteTexcoord(in.registerIndex, dmask);
         }
         break;
-      case InputSemantic::Texcoord: {
-        const u32 tcIdx = mod.major >= 3u ? in.usageIndex : in.registerIndex;
-        if (tcIdx < shaders::kMaxVsOutTexcoords) {
-          noteTexcoord(tcIdx, dmask);
-        } else if (dmask != 0u && mod.major >= 3u) {
-          shaders::insertExtraVarying(layout, static_cast<std::uint8_t>(in.usage),
-                                      static_cast<std::uint8_t>(in.usageIndex));
-        }
+      case InputSemantic::Texcoord:
+        noteTexcoord(in.registerIndex, dmask);
         break;
-      }
       case InputSemantic::Fog:
         if (dmask != 0u) layout.fogFactor = true;
         break;
@@ -747,14 +746,7 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
         if (dmask != 0u) layout.pointSize = true;
         break;
       case InputSemantic::Other:
-        if (mod.major >= 3u) {
-          if (dmask != 0u) {
-            shaders::insertExtraVarying(layout, static_cast<std::uint8_t>(in.usage),
-                                        static_cast<std::uint8_t>(in.usageIndex));
-          }
-        } else {
-          noteTexcoord(in.registerIndex, dmask);
-        }
+        noteTexcoord(in.registerIndex, dmask);
         break;
       case InputSemantic::VPos:
       case InputSemantic::VFace:
@@ -1005,20 +997,42 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
       if (!in.centroid) {
         continue;
       }
-      if (in.semantic == InputSemantic::Color) {
-        if (mod.major >= 3u) {
-          if (in.usageIndex == 0u) {
-            abi.centroidColor = true;
-          } else if (in.usageIndex == 1u) {
-            abi.centroidSecondaryColor = true;
-          } else {
-            const int slot = abi.vsOutLayout.findExtraVaryingSlot(static_cast<u8>(in.usage),
-                                                                  static_cast<u8>(in.usageIndex));
-            if (slot >= 0) {
-              abi.centroidExtraVaryingMask |= (1u << static_cast<u32>(slot));
-            }
+      if (mod.major >= 3u) {
+        if (in.semantic == InputSemantic::VPos || in.semantic == InputSemantic::VFace ||
+            in.semantic == InputSemantic::PointCoord || in.usage > shaders::kMaxD3dDeclUsage) {
+          continue;
+        }
+        const auto resolved = shaders::resolveSm3VaryingSlot(abi.vsOutLayout.toShaderLayout(),
+                                                             static_cast<u8>(in.usage),
+                                                             static_cast<u8>(in.usageIndex));
+        if (resolved.extraSlot >= 0) {
+          abi.centroidExtraVaryingMask |= (1u << static_cast<u32>(resolved.extraSlot));
+        } else if (resolved.kind == shaders::ResolvedVaryingKind::LocnFloat4 ||
+                   resolved.kind == shaders::ResolvedVaryingKind::LocnScalarF32) {
+          switch (shaders::classifySm3Varying(static_cast<u8>(in.usage),
+                                              static_cast<u8>(in.usageIndex))) {
+            case shaders::Sm3VaryingKind::Color0:
+              abi.centroidColor = true;
+              break;
+            case shaders::Sm3VaryingKind::Color1:
+              abi.centroidSecondaryColor = true;
+              break;
+            case shaders::Sm3VaryingKind::Texcoord:
+              if (in.usageIndex < shaders::kMaxVsOutTexcoords) {
+                abi.centroidTexcoordMask |= (1u << in.usageIndex);
+              }
+              break;
+            case shaders::Sm3VaryingKind::Fog0:
+              abi.centroidFogFactor = true;
+              break;
+            default:
+              break;
           }
-        } else if (in.registerIndex == 0u) {
+        }
+        continue;
+      }
+      if (in.semantic == InputSemantic::Color) {
+        if (in.registerIndex == 0u) {
           abi.centroidColor = true;
         } else if (in.registerIndex == 1u) {
           abi.centroidSecondaryColor = true;
@@ -1026,26 +1040,12 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
       } else if (in.semantic == InputSemantic::Fog) {
         abi.centroidFogFactor = true;
       } else if (in.semantic == InputSemantic::Texcoord) {
-        const u32 tcIdx = mod.major >= 3u ? in.usageIndex : in.registerIndex;
-        if (tcIdx < shaders::kMaxVsOutTexcoords) {
-          abi.centroidTexcoordMask |= (1u << tcIdx);
-        } else if (mod.major >= 3u) {
-          const int slot = abi.vsOutLayout.findExtraVaryingSlot(static_cast<u8>(in.usage),
-                                                                static_cast<u8>(in.usageIndex));
-          if (slot >= 0) {
-            abi.centroidExtraVaryingMask |= (1u << static_cast<u32>(slot));
-          }
-        }
-      } else if (in.semantic == InputSemantic::Other) {
-        if (mod.major >= 3u) {
-          const int slot = abi.vsOutLayout.findExtraVaryingSlot(static_cast<u8>(in.usage),
-                                                                static_cast<u8>(in.usageIndex));
-          if (slot >= 0) {
-            abi.centroidExtraVaryingMask |= (1u << static_cast<u32>(slot));
-          }
-        } else if (in.registerIndex < shaders::kMaxVsOutTexcoords) {
+        if (in.registerIndex < shaders::kMaxVsOutTexcoords) {
           abi.centroidTexcoordMask |= (1u << in.registerIndex);
         }
+      } else if (in.semantic == InputSemantic::Other &&
+                 in.registerIndex < shaders::kMaxVsOutTexcoords) {
+        abi.centroidTexcoordMask |= (1u << in.registerIndex);
       }
     }
   }

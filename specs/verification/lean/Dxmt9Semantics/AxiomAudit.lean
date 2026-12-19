@@ -34,6 +34,12 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.Shader.fs_volatile_alpha_test_preserves_d3d9
 #print axioms Dxmt9Semantics.Shader.alpha_test_mode_token_preserves_d3d9
 #print axioms Dxmt9Semantics.Shader.ffp_fog_resolution_sound
+#print axioms Dxmt9Semantics.Shader.sm3_varying_roundtrip_sound
+#print axioms Dxmt9Semantics.Shader.sm3_varying_pair_disjoint_locations
+#print axioms Dxmt9Semantics.Shader.sm3_varying_location_in_metal_budget
+#print axioms Dxmt9Semantics.Shader.sm3_untrimmed_preserves_all_live_varyings
+#print axioms Dxmt9Semantics.Shader.sm3_ue3_color2_and_tangent_order_independent
+#print axioms Dxmt9Semantics.Shader.sm3_legacy_color2_bug_refuted
 
 -- Priority 3 (R-VERIF-20): State, Format, Swizzle & Color-Channel Semantics
 #print axioms Dxmt9Semantics.StateFormat.format_swizzle_preserves_d3d9_rgba

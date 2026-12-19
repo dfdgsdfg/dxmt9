@@ -10,6 +10,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9_d3d9_bytecode.hpp"
 #include "dxmt9_shader_sources.hpp"
+#include "dxmt9_shader_varying_linkage.hpp"
 
 #include <array>
 #include <compare>
@@ -544,6 +545,19 @@ struct VsOutLayoutContract {
       }
     }
     return -1;
+  }
+
+  constexpr shaders::VSOutLayout toShaderLayout() const noexcept {
+    shaders::VSOutLayout l{};
+    l.texcoordMask = texcoordMask;
+    l.texcoordWidth = texcoordWidth;
+    l.color = color;
+    l.secondaryColor = secondaryColor;
+    l.fogFactor = fogFactor;
+    l.pointSize = pointSize;
+    l.extraVaryingCount = extraVaryingCount;
+    l.extraVaryings = extraVaryings;
+    return l;
   }
 };
 

@@ -250,6 +250,23 @@ private def bufferLockIntentId : BufferLockIntent → Nat
   | .discard => 2
   | .syncWrite => 3
 
+private def resolvedVaryingKindId : ResolvedVaryingKind → Nat
+  | .systemPosition => 0
+  | .systemPointSize => 1
+  | .locnFloat4 => 2
+  | .locnScalarF32 => 3
+  | .fallbackOne => 4
+  | .fallbackZero => 5
+  | .fallbackTexDefault => 6
+
+private def parseExtraSemPairs (toks : Array String) (idx : Nat) : List ExtraSem :=
+  if _ : idx + 1 < toks.size then
+    match toks[idx]!.toNat?, toks[idx + 1]!.toNat? with
+    | some u, some i => ⟨u, i⟩ :: parseExtraSemPairs toks (idx + 2)
+    | _, _ => []
+  else []
+termination_by toks.size - idx
+
 private def parseDefPairs (toks : Array String) (idx : Nat) : List (Nat × Int) :=
   if _ : idx + 1 < toks.size then
     match toks[idx]!.toNat?, toks[idx + 1]!.toInt? with
@@ -392,6 +409,20 @@ private def handleLine (line : String) : String :=
           let core := lockFlagsToCore raw
           s!"{norm} {intent} {flush} {core}"
         | none => "ERR"
+      else "ERR"
+    | "SM3_VARYING" =>
+      -- SM3_VARYING <qUsage> <qIdx> <u0> <i0> ... ->
+      --   <trimKind> <trimLocn> <trimExtra> <untrimKind> <untrimLocn> <untrimExtra>
+      if toks.size ≥ 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some qU, some qI =>
+          let livePairs := parseExtraSemPairs toks 3
+          let live := livePairs.foldl (fun acc p => recordLiveSm3Varying acc p.usage p.usageIndex) {}
+          let untrim := mergeUntrimmedVsOutLayout live
+          let rt := resolveSm3VaryingSlot live qU qI
+          let ru := resolveSm3VaryingSlot untrim qU qI
+          s!"{resolvedVaryingKindId rt.kind} {rt.locn} {rt.extraSlot} {resolvedVaryingKindId ru.kind} {ru.locn} {ru.extraSlot}"
+        | _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

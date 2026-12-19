@@ -57,19 +57,20 @@ InputSemantic classifyInputSemantic(D3DShaderStage stage, D3DRegisterKind kind, 
   }
   if (stage == D3DShaderStage::Pixel) {
     if (hasDcl) {
-      switch (usage) {
-        case kD3DDeclUsageColor:
+      switch (shaders::classifySm3Varying(static_cast<u8>(usage), static_cast<u8>(usageIndex))) {
+        case shaders::Sm3VaryingKind::Position0:
+          return InputSemantic::VPos;
+        case shaders::Sm3VaryingKind::PointSize0:
+          return InputSemantic::PointSize;
+        case shaders::Sm3VaryingKind::Color0:
+        case shaders::Sm3VaryingKind::Color1:
           return InputSemantic::Color;
-        case kD3DDeclUsageTexcoord:
+        case shaders::Sm3VaryingKind::Texcoord:
           return InputSemantic::Texcoord;
-        case kD3DDeclUsageFog:
-          return (usageIndex == 0u) ? InputSemantic::Fog : InputSemantic::Other;
-        case kD3DDeclUsagePSize:
-          return (usageIndex == 0u) ? InputSemantic::PointSize : InputSemantic::Other;
-        case kD3DDeclUsagePosition:
-          return (usageIndex == 0u) ? InputSemantic::VPos : InputSemantic::Other;
-        default:
-          return InputSemantic::Other;
+        case shaders::Sm3VaryingKind::Fog0:
+          return InputSemantic::Fog;
+        case shaders::Sm3VaryingKind::Extra:
+          return (usage == kD3DDeclUsageColor) ? InputSemantic::Color : InputSemantic::Other;
       }
     }
     if (kind == D3DRegisterKind::Input) {
@@ -564,6 +565,18 @@ struct SsaBuilder {
       return loaded;
     }
     if (reg.kind == D3DRegisterKind::Input || reg.kind == D3DRegisterKind::MiscType) {
+      const u32 key = (static_cast<u32>(reg.kind) << 16) | (reg.index & 0xffffu);
+      if (auto it = inputByReg.find(key); it != inputByReg.end()) {
+        return emitValue(ValueType::f32Ty(4u), LoadInput{it->second});
+      }
+      if (mod.stage == D3DShaderStage::Pixel && mod.major >= 3u &&
+          reg.kind == D3DRegisterKind::Input) {
+        // Undeclared ps_3_0 input register read: mark usage = 0xffu so neither
+        // liveness nor MSL/AIR emitters alias it onto a real D3DDECLUSAGE.
+        InputId inId =
+            ensureInput(reg.index, reg.kind, InputSemantic::Other, 0xffu, reg.index, false);
+        return emitValue(ValueType::f32Ty(4u), LoadInput{inId});
+      }
       const InputSemantic sem = classifyInputSemantic(mod.stage, reg.kind, reg.index,
                                                       kD3DDeclUsageTexcoord, reg.index, false);
       InputId inId = ensureInput(reg.index, reg.kind, sem, kD3DDeclUsageTexcoord, reg.index, false);
@@ -2456,31 +2469,26 @@ IrModule lowerD3dbcToSsaIr(const ShaderIR& decoded) {
         const u32 usageIdx = (semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
         OutputSemantic outSem = OutputSemantic::Texcoord;
         if (decoded.major >= 3u) {
-          switch (usage) {
-            case kD3DDeclUsagePosition:
-            case kD3DDeclUsagePositionT:
-              outSem = (usageIdx == 0u) ? OutputSemantic::Position : OutputSemantic::Extra;
+          switch (shaders::classifySm3Varying(static_cast<u8>(usage), static_cast<u8>(usageIdx))) {
+            case shaders::Sm3VaryingKind::Position0:
+              outSem = OutputSemantic::Position;
               break;
-            case kD3DDeclUsageColor:
-              if (usageIdx == 0u) {
-                outSem = OutputSemantic::Color;
-              } else if (usageIdx == 1u) {
-                outSem = OutputSemantic::SecondaryColor;
-              } else {
-                outSem = OutputSemantic::Extra;
-              }
+            case shaders::Sm3VaryingKind::PointSize0:
+              outSem = OutputSemantic::PointSize;
               break;
-            case kD3DDeclUsageTexcoord:
-              outSem = (usageIdx < shaders::kMaxVsOutTexcoords) ? OutputSemantic::Texcoord
-                                                                : OutputSemantic::Extra;
+            case shaders::Sm3VaryingKind::Color0:
+              outSem = OutputSemantic::Color;
               break;
-            case kD3DDeclUsageFog:
-              outSem = (usageIdx == 0u) ? OutputSemantic::Fog : OutputSemantic::Extra;
+            case shaders::Sm3VaryingKind::Color1:
+              outSem = OutputSemantic::SecondaryColor;
               break;
-            case kD3DDeclUsagePSize:
-              outSem = (usageIdx == 0u) ? OutputSemantic::PointSize : OutputSemantic::Extra;
+            case shaders::Sm3VaryingKind::Texcoord:
+              outSem = OutputSemantic::Texcoord;
               break;
-            default:
+            case shaders::Sm3VaryingKind::Fog0:
+              outSem = OutputSemantic::Fog;
+              break;
+            case shaders::Sm3VaryingKind::Extra:
               outSem = OutputSemantic::Extra;
               break;
           }

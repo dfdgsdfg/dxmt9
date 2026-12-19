@@ -2851,6 +2851,40 @@ void testVs30Ps30ExtraVaryingColor2AndNonTexcoordSemantics() {
         unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx));
     checkContains(psMsl, "in.extraVarying2", "untrimmed ps_3_0 reads COLOR2 from extraVarying2");
   }
+
+  // Regression for ClipDistance (previously locn=12) vs TEXCOORD8 (locn=12) collision:
+  // a vs_3_0 shader writing TEXCOORD8 with user clip planes enabled must pass IR
+  // verification and emit both out.texcoord8 and out.clipDistance0 cleanly.
+  {
+    constexpr u32 kD3DDeclUsageTexcoord = 5u;
+    const std::vector<u32> vsTc8Words = {
+        makeVersionToken(true, 3, 0),
+        makeInstructionToken(kD3DSIO_DCL, 2),
+        makeDclSemanticToken(kD3DDeclUsagePosition, 0u),
+        makeDstToken(kD3DSPR_TEXCRDOUT, 0),
+        makeInstructionToken(kD3DSIO_DCL, 2),
+        makeDclSemanticToken(kD3DDeclUsageTexcoord, 8u),
+        makeDstToken(kD3DSPR_TEXCRDOUT, 1),
+        makeInstructionToken(kD3DSIO_MOV, 2),
+        makeDstToken(kD3DSPR_TEXCRDOUT, 0),
+        makeSrcToken(kD3DSPR_CONST, 0),
+        makeInstructionToken(kD3DSIO_MOV, 2),
+        makeDstToken(kD3DSPR_TEXCRDOUT, 1),
+        makeSrcToken(kD3DSPR_CONST, 1),
+        kD3DSIO_END,
+    };
+    DrawDesc clipDesc{};
+    clipDesc.vertexShader = makeShader(vsTc8Words);
+    auto clipCtx = dxmt9::drawshader::makeShaderSourceContext(clipDesc);
+    clipCtx.clipPlaneMask = 0x1u;
+    clipCtx.vsOutLayout = dxmt9::shaders::positionOnlyVSOutLayout();
+    clipCtx.vsOutLayout.texcoordMask = 1u << 8u;
+    const auto vsClipMsl = unwrapTranslated(
+        dxmt9::translator::makeTranslatedVertexSource(clipCtx.vertexShader, clipCtx));
+    checkContains(vsClipMsl, "out.texcoord8 =", "TEXCOORD8 + clip plane emits out.texcoord8");
+    checkContains(vsClipMsl, "out.clipDistance0 =",
+                  "TEXCOORD8 + clip plane emits out.clipDistance0 without locn=12 collision");
+  }
 }
 
 void testVsTempAnalysisPreservesConservativeDefault() {

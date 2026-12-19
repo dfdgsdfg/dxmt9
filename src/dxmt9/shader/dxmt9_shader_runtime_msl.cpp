@@ -140,48 +140,63 @@ std::string emitRawVertexLoadExpr(const LoadVertexStream& lvs) {
 
 std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
                                const InputDecl& inDecl) {
+  if (inDecl.semantic == InputSemantic::VPos) {
+    return "float4(in.position.xy - float2(0.5f), in.position.zw)";
+  }
+  if (inDecl.semantic == InputSemantic::VFace) {
+    return "float4(frontFacing ? 1.0f : -1.0f)";
+  }
+  if (inDecl.semantic == InputSemantic::PointCoord) {
+    return "dxmt9_pointCoord";
+  }
+  if (mod.major >= 3u) {
+    if (inDecl.usage > shaders::kMaxD3dDeclUsage) {
+      return "float4(0.0f)";
+    }
+    const auto resolved = shaders::resolveSm3VaryingSlot(abi.vsOutLayout.toShaderLayout(),
+                                                         static_cast<u8>(inDecl.usage),
+                                                         static_cast<u8>(inDecl.usageIndex));
+    switch (resolved.kind) {
+      case shaders::ResolvedVaryingKind::SystemPosition:
+        return "float4(in.position.xy - float2(0.5f), in.position.zw)";
+      case shaders::ResolvedVaryingKind::SystemPointSize:
+        return abi.vsOutLayout.pointSize ? "float4(in.pointSize)" : "float4(1.0f)";
+      case shaders::ResolvedVaryingKind::LocnScalarF32:
+        return "float4(in.fogFactor)";
+      case shaders::ResolvedVaryingKind::LocnFloat4: {
+        if (resolved.extraSlot >= 0) {
+          return "float4(in.extraVarying" + std::to_string(resolved.extraSlot) + ")";
+        }
+        if (resolved.locn == shaders::kColor0LocationIndex) return "float4(in.color)";
+        if (resolved.locn == shaders::kColor1LocationIndex) return "float4(in.secondaryColor)";
+        const u32 tcIdx = inDecl.usageIndex;
+        const u8 w =
+            tcIdx < shaders::kMaxVsOutTexcoords ? abi.vsOutLayout.texcoordWidth[tcIdx] : 4u;
+        return shaders::vsoutWidenTexcoordExpr("in.texcoord" + std::to_string(tcIdx), w);
+      }
+      case shaders::ResolvedVaryingKind::FallbackOne:
+        return "float4(1.0f)";
+      case shaders::ResolvedVaryingKind::FallbackZero:
+        return "float4(0.0f)";
+      case shaders::ResolvedVaryingKind::FallbackTexDefault:
+        return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
+    }
+  }
   switch (inDecl.semantic) {
-    case InputSemantic::VPos:
-      return "float4(in.position.xy - float2(0.5f), in.position.zw)";
-    case InputSemantic::VFace:
-      return "float4(frontFacing ? 1.0f : -1.0f)";
-    case InputSemantic::PointCoord:
-      return "dxmt9_pointCoord";
     case InputSemantic::Fog:
       return abi.vsOutLayout.fogFactor ? "float4(in.fogFactor)" : "float4(1.0f)";
     case InputSemantic::PointSize:
       return abi.vsOutLayout.pointSize ? "float4(in.pointSize)" : "float4(1.0f)";
     case InputSemantic::Texcoord: {
-      const u32 tcIdx = mod.major >= 3u ? inDecl.usageIndex : inDecl.registerIndex;
+      const u32 tcIdx = inDecl.registerIndex;
       if (tcIdx < shaders::kMaxVsOutTexcoords &&
           (abi.vsOutLayout.texcoordMask & (1u << tcIdx)) != 0u) {
         const u8 w = abi.vsOutLayout.texcoordWidth[tcIdx];
         return shaders::vsoutWidenTexcoordExpr("in.texcoord" + std::to_string(tcIdx), w);
       }
-      if (mod.major >= 3u) {
-        const int slot = abi.vsOutLayout.findExtraVaryingSlot(static_cast<u8>(inDecl.usage),
-                                                              static_cast<u8>(inDecl.usageIndex));
-        if (slot >= 0) {
-          return "float4(in.extraVarying" + std::to_string(slot) + ")";
-        }
-      }
       return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
     }
     case InputSemantic::Color: {
-      if (mod.major >= 3u) {
-        if (inDecl.usageIndex == 0u) {
-          return abi.vsOutLayout.color ? "float4(in.color)" : "float4(1.0f)";
-        }
-        if (inDecl.usageIndex == 1u) {
-          return abi.vsOutLayout.secondaryColor ? "float4(in.secondaryColor)" : "float4(0.0f)";
-        }
-        const int slot = abi.vsOutLayout.findExtraVaryingSlot(static_cast<u8>(inDecl.usage),
-                                                              static_cast<u8>(inDecl.usageIndex));
-        if (slot >= 0) {
-          return "float4(in.extraVarying" + std::to_string(slot) + ")";
-        }
-        return "float4(0.0f)";
-      }
       if (inDecl.registerIndex == 0u) {
         return abi.vsOutLayout.color ? "float4(in.color)" : "float4(1.0f)";
       }
@@ -194,14 +209,6 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
       return "float4(0.0f)";
     }
     case InputSemantic::Other: {
-      if (mod.major >= 3u) {
-        const int slot = abi.vsOutLayout.findExtraVaryingSlot(static_cast<u8>(inDecl.usage),
-                                                              static_cast<u8>(inDecl.usageIndex));
-        if (slot >= 0) {
-          return "float4(in.extraVarying" + std::to_string(slot) + ")";
-        }
-        return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
-      }
       if (inDecl.registerIndex < shaders::kMaxVsOutTexcoords &&
           (abi.vsOutLayout.texcoordMask & (1u << inDecl.registerIndex)) != 0u) {
         const u8 w = abi.vsOutLayout.texcoordWidth[inDecl.registerIndex];

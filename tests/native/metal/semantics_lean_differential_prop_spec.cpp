@@ -9,6 +9,7 @@
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
 #include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_shader_varying_linkage.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "wire/d3d9_lock_flags.hpp"
 
@@ -412,6 +413,92 @@ void testShaderSemanticsDifferential(const std::string& oraclePath, std::uint64_
     CHECK_EQ(vf, vm);
   }
   CHECK_EQ(idx, responses.size());
+
+  // 2d. Exhaustive SM3.0 VS->PS varying semantic linkage (R-VERIF-19.5):
+  //     all 14 x 16 = 224 (D3DDECLUSAGE, usageIndex) semantics + multi-input UE3 /
+  //     overflow / missing-input combinations compared against Lean 4 oracle.
+  struct VaryingQuery {
+    std::uint8_t qUsage;
+    std::uint8_t qIndex;
+    std::vector<shaders::ExtraVaryingSemantic> live;
+  };
+  std::vector<VaryingQuery> vq;
+  vq.reserve(300u);
+  for (std::uint8_t u = 0u; u <= shaders::kMaxD3dDeclUsage; ++u) {
+    for (std::uint8_t i = 0u; i <= shaders::kMaxD3dUsageIndex; ++i) {
+      vq.push_back({u, i, {{u, i}}});
+    }
+  }
+  // Multi-varying UE3 FVertexFactoryInterpolants (two different declaration orders)
+  const std::vector<shaders::ExtraVaryingSemantic> ue3A{
+      {10u, 0u}, {10u, 1u}, {10u, 2u}, {6u, 0u}, {3u, 0u}, {5u, 8u}, {5u, 15u}, {11u, 0u},
+  };
+  const std::vector<shaders::ExtraVaryingSemantic> ue3B{
+      {11u, 0u}, {3u, 0u}, {10u, 2u}, {5u, 15u}, {6u, 0u}, {10u, 1u}, {5u, 8u}, {10u, 0u},
+  };
+  for (const auto& p : ue3A) {
+    vq.push_back({p.usage, p.usageIndex, ue3A});
+    vq.push_back({p.usage, p.usageIndex, ue3B});
+  }
+  // Missing-input fallbacks against empty layout
+  for (const auto& p : std::vector<shaders::ExtraVaryingSemantic>{{10u, 0u},
+                                                                  {10u, 1u},
+                                                                  {10u, 2u},
+                                                                  {5u, 0u},
+                                                                  {5u, 8u},
+                                                                  {6u, 0u},
+                                                                  {11u, 0u},
+                                                                  {0u, 0u},
+                                                                  {4u, 0u}}) {
+    vq.push_back({p.usage, p.usageIndex, {}});
+  }
+  // 10-slot extra capacity + 11th overflow boundary (COLOR2..COLOR12)
+  std::vector<shaders::ExtraVaryingSemantic> elevenExtra;
+  for (std::uint8_t ci = 2u; ci <= 12u; ++ci) {
+    elevenExtra.push_back({10u, ci});
+  }
+  for (std::uint8_t ci = 2u; ci <= 12u; ++ci) {
+    vq.push_back({10u, ci, elevenExtra});
+  }
+
+  std::vector<std::string> sm3Cmds;
+  sm3Cmds.reserve(vq.size());
+  for (const auto& q : vq) {
+    std::ostringstream oss;
+    oss << "SM3_VARYING " << static_cast<unsigned>(q.qUsage) << ' '
+        << static_cast<unsigned>(q.qIndex);
+    for (const auto& p : q.live) {
+      oss << ' ' << static_cast<unsigned>(p.usage) << ' ' << static_cast<unsigned>(p.usageIndex);
+    }
+    sm3Cmds.push_back(oss.str());
+  }
+  const auto sm3Responses = queryOracle(oraclePath, sm3Cmds, totalQueries);
+  for (std::size_t qi = 0u; qi < vq.size(); ++qi) {
+    unsigned expTk = 99, expTl = 99, expUk = 99, expUl = 99;
+    int expTe = -99, expUe = -99;
+    CHECK_EQ(std::sscanf(sm3Responses[qi].c_str(), "%u %u %d %u %u %d", &expTk, &expTl, &expTe,
+                         &expUk, &expUl, &expUe),
+             6);
+    shaders::VSOutLayout live = shaders::positionOnlyVSOutLayout();
+    for (const auto& p : vq[qi].live) {
+      shaders::recordLiveSm3Varying(live, p.usage, p.usageIndex, 4u);
+    }
+    const shaders::VSOutLayout untrim = shaders::mergeUntrimmedVsOutLayout(live);
+    const auto rt = shaders::resolveSm3VaryingSlot(live, vq[qi].qUsage, vq[qi].qIndex);
+    const auto ru = shaders::resolveSm3VaryingSlot(untrim, vq[qi].qUsage, vq[qi].qIndex);
+    CHECK_EQ(static_cast<unsigned>(rt.kind), expTk);
+    CHECK_EQ(rt.locn, expTl);
+    CHECK_EQ(rt.extraSlot, expTe);
+    CHECK_EQ(static_cast<unsigned>(ru.kind), expUk);
+    CHECK_EQ(ru.locn, expUl);
+    CHECK_EQ(ru.extraSlot, expUe);
+    if (rt.kind == shaders::ResolvedVaryingKind::LocnFloat4 ||
+        rt.kind == shaders::ResolvedVaryingKind::LocnScalarF32) {
+      CHECK(rt.locn < 30u);
+      CHECK(rt.locn != shaders::kPointSize0LocationIndex);
+      CHECK(rt.locn != shaders::kClipDistanceLocationIndex);
+    }
+  }
 }
 
 // ============================================================================

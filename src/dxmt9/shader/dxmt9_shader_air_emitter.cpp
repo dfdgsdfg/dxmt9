@@ -384,6 +384,31 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
       return {PsInputBindingKind::StageInDirect, in.locationIndex};
     }
     const auto& layout = mod.abiContract->vsOutLayout;
+    if (mod.major >= 3u) {
+      if (in.usage > shaders::kMaxD3dDeclUsage) {
+        return {PsInputBindingKind::ConstZero, 0u};
+      }
+      const auto resolved = shaders::resolveSm3VaryingSlot(
+          layout.toShaderLayout(), static_cast<u8>(in.usage), static_cast<u8>(in.usageIndex));
+      switch (resolved.kind) {
+        case shaders::ResolvedVaryingKind::SystemPosition:
+          return {PsInputBindingKind::VPos, 0u};
+        case shaders::ResolvedVaryingKind::SystemPointSize:
+          return layout.pointSize
+                     ? PsInputResolution{PsInputBindingKind::LocnScalarF32, resolved.locn}
+                     : PsInputResolution{PsInputBindingKind::ConstOne, 0u};
+        case shaders::ResolvedVaryingKind::LocnFloat4:
+          return {PsInputBindingKind::LocnFloat4, resolved.locn};
+        case shaders::ResolvedVaryingKind::LocnScalarF32:
+          return {PsInputBindingKind::LocnScalarF32, resolved.locn};
+        case shaders::ResolvedVaryingKind::FallbackOne:
+          return {PsInputBindingKind::ConstOne, 0u};
+        case shaders::ResolvedVaryingKind::FallbackZero:
+          return {PsInputBindingKind::ConstZero, 0u};
+        case shaders::ResolvedVaryingKind::FallbackTexDefault:
+          return {PsInputBindingKind::ConstTexDefault, 0u};
+      }
+    }
     switch (in.semantic) {
       case InputSemantic::Fog:
         return layout.fogFactor ? PsInputResolution{PsInputBindingKind::LocnScalarF32, 10u}
@@ -392,38 +417,13 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
         return layout.pointSize ? PsInputResolution{PsInputBindingKind::LocnScalarF32, 11u}
                                 : PsInputResolution{PsInputBindingKind::ConstOne, 0u};
       case InputSemantic::Texcoord: {
-        const u32 tcIdx = mod.major >= 3u ? in.usageIndex : in.registerIndex;
+        const u32 tcIdx = in.registerIndex;
         if (tcIdx < shaders::kMaxVsOutTexcoords && (layout.texcoordMask & (1u << tcIdx)) != 0u) {
           return {PsInputBindingKind::LocnFloat4, shaders::texcoordLocationIndex(tcIdx)};
-        }
-        if (mod.major >= 3u) {
-          const int slot = layout.findExtraVaryingSlot(static_cast<u8>(in.usage),
-                                                       static_cast<u8>(in.usageIndex));
-          if (slot >= 0) {
-            return {PsInputBindingKind::LocnFloat4,
-                    shaders::extraVaryingLocationIndex(static_cast<u32>(slot))};
-          }
         }
         return {PsInputBindingKind::ConstTexDefault, 0u};
       }
       case InputSemantic::Color: {
-        if (mod.major >= 3u) {
-          if (in.usageIndex == 0u) {
-            return layout.color ? PsInputResolution{PsInputBindingKind::LocnFloat4, 0u}
-                                : PsInputResolution{PsInputBindingKind::ConstOne, 0u};
-          }
-          if (in.usageIndex == 1u) {
-            return layout.secondaryColor ? PsInputResolution{PsInputBindingKind::LocnFloat4, 1u}
-                                         : PsInputResolution{PsInputBindingKind::ConstZero, 0u};
-          }
-          const int slot = layout.findExtraVaryingSlot(static_cast<u8>(in.usage),
-                                                       static_cast<u8>(in.usageIndex));
-          if (slot >= 0) {
-            return {PsInputBindingKind::LocnFloat4,
-                    shaders::extraVaryingLocationIndex(static_cast<u32>(slot))};
-          }
-          return {PsInputBindingKind::ConstZero, 0u};
-        }
         if (in.registerIndex == 0u) {
           return layout.color ? PsInputResolution{PsInputBindingKind::LocnFloat4, 0u}
                               : PsInputResolution{PsInputBindingKind::ConstOne, 0u};
@@ -439,15 +439,6 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
         return {PsInputBindingKind::ConstZero, 0u};
       }
       case InputSemantic::Other: {
-        if (mod.major >= 3u) {
-          const int slot = layout.findExtraVaryingSlot(static_cast<u8>(in.usage),
-                                                       static_cast<u8>(in.usageIndex));
-          if (slot >= 0) {
-            return {PsInputBindingKind::LocnFloat4,
-                    shaders::extraVaryingLocationIndex(static_cast<u32>(slot))};
-          }
-          return {PsInputBindingKind::ConstTexDefault, 0u};
-        }
         if (in.registerIndex < shaders::kMaxVsOutTexcoords &&
             (layout.texcoordMask & (1u << in.registerIndex)) != 0u) {
           return {PsInputBindingKind::LocnFloat4, shaders::texcoordLocationIndex(in.registerIndex)};

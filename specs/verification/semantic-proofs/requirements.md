@@ -144,6 +144,31 @@ rational values:
    fog off for `ps_3_0+` programmable shaders regardless of `D3DRS_FOGENABLE`,
    and keep fog blend factor clamped to `[0, 1]` (`ffp_fog_resolution_sound`).
 
+**R-VERIF-19.5 (SM3.0 VS->PS varying semantic linkage soundness)**
+Model D3D9 SM3.0 inter-stage `(D3DDECLUSAGE, usageIndex)` linkage over the
+complete finite domain `Fin 14 × Fin 16` (224 semantics) against dxmt9's
+single-source-of-truth router (`src/dxmt9/shader/dxmt9_shader_varying_linkage.hpp`):
+1. Every valid SM3.0 interpolator (excluding system outputs `POSITION0`,
+   `POSITIONT0`, `PSIZE0`) recorded by PS liveness MUST resolve to a live Metal
+   `user(locn)` slot and NEVER fall back to `FallbackZero` or
+   `FallbackTexDefault` (`sm3_varying_roundtrip_sound`).
+2. Global injectivity: for any `VSOutLayout`, two live SM3.0 semantics resolving
+   to the same Metal `user(locn)` MUST be identical (`u1 = u2 ∧ i1 = i2`)
+   (`sm3_varying_pair_disjoint_locations`), preventing `COLOR2 -> SecondaryColor`
+   and `TANGENT0 -> Texcoord0` collisions.
+3. Hardware slot budget: every live `user(locn)` MUST satisfy `locn < 30` and
+   stay strictly disjoint from system outputs `PointSize0` (`11`) and
+   `ClipDistance` (`31`) (`sm3_varying_location_in_metal_budget`), preventing
+   `TEXCOORD8 (12) == ClipDistance (12)` collisions and respecting Apple
+   Silicon's 31-attribute limit.
+4. Untrimmed preservation: `mergeUntrimmedVsOutLayout` (`DXMT9_TRIM_UNUSED_VARYINGS=0`)
+   MUST preserve every live SM3.0 varying slot identically, including
+   `TEXCOORD8..15` and `extraVaryings` (`sm3_untrimmed_preserves_all_live_varyings`).
+5. Declaration-order independence on the UE3 `FVertexFactoryInterpolants` layout
+   (`COLOR0, COLOR1, COLOR2, TANGENT0, NORMAL0`) and refutation of the legacy
+   `COLOR2` zero-drop/collision bug (`sm3_ue3_color2_and_tangent_order_independent`,
+   `sm3_legacy_color2_bug_refuted`).
+
 ---
 
 ## 20. Priority 3: State, Format, Swizzle & Color-Channel Soundness (`StateFormatSemantics`)

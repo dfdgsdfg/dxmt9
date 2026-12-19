@@ -1154,7 +1154,8 @@ VerifyResult verifyIr(const IrModule& mod) {
       }
     } else {
       for (const auto& outDecl : mod.outputs) {
-        if (outDecl.semantic == OutputSemantic::Position) {
+        if (outDecl.semantic == OutputSemantic::Position ||
+            outDecl.semantic == OutputSemantic::ClipDistance) {
           continue;
         }
         if (!usedLocs.insert(outDecl.locationIndex).second) {
