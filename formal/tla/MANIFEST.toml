@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 102
+safety = 103
 progress = 5
-counterexample = 305
-total = 412
+counterexample = 307
+total = 415
 
 [generated]
 dir = "generated"
@@ -426,6 +426,10 @@ domain = "resources"
 name = "WsiSurfaceQuiescentRelease"
 domain = "present"
 
+[[model]]
+name = "ComContainerLifetime"
+domain = "pe"
+
 [[progress]]
 model = "TracingGpuRetirement"
 domain = "tracing"
@@ -498,6 +502,18 @@ model = "WsiSurfaceQuiescentRelease"
 domain = "present"
 suffix = ".release-while-presenting.counterexample"
 expected = "Invariant NoReleaseWhilePresenting is violated"
+
+[[counterexample]]
+model = "ComContainerLifetime"
+domain = "pe"
+suffix = ".double-decrement.counterexample"
+expected = "Invariant ExactParentCreditConservation is violated"
+
+[[counterexample]]
+model = "ComContainerLifetime"
+domain = "pe"
+suffix = ".orphaned-child-destroy.counterexample"
+expected = "Invariant NoDanglingParentPointer is violated"
 
 [[counterexample]]
 model = "DirectBindingShadowRefinement"

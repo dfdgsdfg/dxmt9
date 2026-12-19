@@ -13,6 +13,7 @@
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "present/dxmt9_present_policy.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
+#include "pe/d3d9_pe_cached_com_lifetime.hpp"
 #include "pe/d3d9_pe_default_state.hpp"
 #include "pe/d3d9_pe_shader_bytecode_scan.hpp"
 #include "pe/d3d9_pe_state_views.hpp"
@@ -2088,6 +2089,31 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
+  // F-CORE-3: COM_VRAM (12 packed states * 4 actions = 48 differential queries)
+  struct ComVramCase {
+    std::uint32_t packed;
+    unsigned act, pool, imp;
+    std::uint32_t mib;
+    std::uint64_t used;
+  };
+  std::vector<ComVramCase> comVramCases;
+  const std::array<std::uint32_t, 6> packedVals{0u, 1u, 2u, 0x7FFFFFFFu, 0x80000000u, 0x80000001u};
+  const std::array<std::uint32_t, 6> mibVals{0u, 32u, 64u, 2048u, 4095u, 8192u};
+  for (std::size_t pi = 0u; pi < packedVals.size(); ++pi) {
+    for (unsigned act = 0u; act < 4u; ++act) {
+      for (unsigned imp = 0u; imp < 2u; ++imp) {
+        const unsigned pool = static_cast<unsigned>((pi + act) % 4u);
+        const std::uint32_t mib = mibVals[(pi + act + imp) % mibVals.size()];
+        const std::uint64_t used =
+            (imp == 0u) ? (static_cast<std::uint64_t>(act) * 33554432ull) : 5000000000ull;
+        comVramCases.push_back({packedVals[pi], act, pool, imp, mib, used});
+        cmds.push_back("COM_VRAM " + std::to_string(packedVals[pi]) + " " + std::to_string(act) +
+                       " " + std::to_string(pool) + " " + std::to_string(imp) + " " +
+                       std::to_string(mib) + " " + std::to_string(used));
+      }
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2400,6 +2426,24 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
         (c.fm & 256u) != 0u ? std::string_view{"diag"} : std::string_view{}, (c.fm & 512u) != 0u,
         (c.fm & 1024u) != 0u, (c.fm & 2048u) != 0u, (c.fm & 4096u) != 0u, c.air != 0u);
     CHECK_EQ((curKey == defKey) ? 1u : 0u, eElig);
+  }
+  for (const auto& c : comVramCases) {
+    std::uint32_t eNext = 0u, eExt = 0u, eAvail = 0u;
+    unsigned eAcqP = 99u, eRelP = 99u, eDest = 99u, eVal = 99u, ePd = 99u;
+    CHECK_EQ(
+        std::sscanf(responses[idx++].c_str(), "%" SCNu32 " %" SCNu32 " %u %u %u %u %u %" SCNu32,
+                    &eNext, &eExt, &eAcqP, &eRelP, &eDest, &eVal, &ePd, &eAvail),
+        8);
+    const auto tr = dxmt9::d3d9::pe::planCachedComTransition(
+        c.packed, static_cast<dxmt9::d3d9::pe::CachedComAction>(c.act));
+    CHECK_EQ(tr.next, eNext);
+    CHECK_EQ(tr.externalRefs, eExt);
+    CHECK_EQ(tr.acquireParents ? 1u : 0u, eAcqP);
+    CHECK_EQ(tr.releaseParents ? 1u : 0u, eRelP);
+    CHECK_EQ(tr.destroy ? 1u : 0u, eDest);
+    CHECK_EQ(tr.valid ? 1u : 0u, eVal);
+    CHECK_EQ(dxmt9::d3d9::generated::poolDefaultResetContribution(c.pool, c.imp != 0u), ePd);
+    CHECK_EQ(util::computeAvailableTextureMem(c.mib, c.used), eAvail);
   }
 
   CHECK_EQ(idx, responses.size());

@@ -648,12 +648,7 @@ void setProcessRuntimeConfig(const RuntimeConfig& cfg) noexcept {
 
 std::uint32_t computeAvailableTextureMem(std::uint32_t maxAvailableMemoryMiB,
                                          std::uint64_t usedBytes) noexcept {
-  const std::uint32_t clampedMiB = std::clamp<std::uint32_t>(maxAvailableMemoryMiB, 64u, 4095u);
-  const std::uint64_t budget = static_cast<std::uint64_t>(clampedMiB) * 1024ull * 1024ull;
-  if (usedBytes >= budget) {
-    return 0u;
-  }
-  return static_cast<std::uint32_t>(budget - usedBytes);
+  return generated::computeAvailableTextureMem(maxAvailableMemoryMiB, usedBytes);
 }
 
 std::optional<AspectRatio> parseAspectRatio(std::string_view spec) noexcept {

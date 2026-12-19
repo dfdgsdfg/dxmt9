@@ -216,4 +216,11 @@ enum class WsiAdapterKind : std::uint8_t {
          !releaseAttempted;
 }
 
+// F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution.
+[[nodiscard]] inline constexpr std::uint32_t poolDefaultResetContribution(
+    std::uint32_t poolOrd, bool isImplicitContainerChild) noexcept {
+  if (isImplicitContainerChild) return 0u;
+  return poolOrd == 0u ? 1u : 0u;
+}
+
 }  // namespace dxmt9::d3d9::generated

@@ -58,4 +58,23 @@ template <typename T>
   return defaultVal;
 }
 
+// ============================================================================
+// F-CORE-3.3: GetAvailableTextureMem Monotone Non-Wrapping VRAM Conservation
+// ============================================================================
+
+[[nodiscard]] inline constexpr std::uint32_t clampAvailableVramMiB(
+    std::uint32_t maxAvailableMemoryMiB) noexcept {
+  if (maxAvailableMemoryMiB < 64u) return 64u;
+  if (maxAvailableMemoryMiB > 4095u) return 4095u;
+  return maxAvailableMemoryMiB;
+}
+
+[[nodiscard]] inline constexpr std::uint32_t computeAvailableTextureMem(
+    std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes) noexcept {
+  const std::uint64_t ceiling =
+      static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * 1048576ull;
+  if (usedBytes >= ceiling) return 0u;
+  return static_cast<std::uint32_t>(ceiling - usedBytes);
+}
+
 }  // namespace dxmt9::util::generated

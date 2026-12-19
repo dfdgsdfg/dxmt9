@@ -145,6 +145,7 @@ required_files = [
   "Dxmt9Semantics/WsiLifecycleSemantics.lean",
   "Dxmt9Semantics/ConfigPrecedenceSemantics.lean",
   "Dxmt9Semantics/PsoCacheNonInterferenceSemantics.lean",
+  "Dxmt9Semantics/ComOwnershipVramSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
   "Dxmt9Semantics/OracleMain.lean",
   "Dxmt9Semantics/CodegenMain.lean",
@@ -184,12 +185,13 @@ proof_modules = [
   "Dxmt9Semantics/WsiLifecycleSemantics.lean",
   "Dxmt9Semantics/ConfigPrecedenceSemantics.lean",
   "Dxmt9Semantics/PsoCacheNonInterferenceSemantics.lean",
+  "Dxmt9Semantics/ComOwnershipVramSemantics.lean",
 ]
 check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Semantics/AxiomAudit.lean"
-min_theorems = 291
+min_theorems = 299
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-semantics-lean-oracle"
@@ -268,6 +270,8 @@ CFG_PREC d3d9.presentinterval 2 60 3 3 1 10 1 20 1 30 0 0 1 50
 CFG_PREC dxmt.hud 5 10001 17 4 1 10 0 0 0 0 0 0 0 0
 PSO_ARCH_CACHE 1 1 5 5 123 123 0
 PSO_ARCH_CACHE 65 0 5 6 123 123 0
+COM_VRAM 2147483649 1 0 1 4096 0
+COM_VRAM 1 1 0 0 64 67108864
 """
 expected = """
 1 1280 -1 720
@@ -343,7 +347,9 @@ expected = """
 0 1 1 1 1 1 50
 2 0 0 0 0 0 10
 1 1 1
-0 0 0"""
+0 0 0
+2147483648 0 0 1 0 1 0 4293918720
+0 0 0 1 1 1 1 0"""
 
 # --- Lean 4 -> C++23 constexpr reflection headers (R-VERIF-22, R-VERIF-41.3) ---
 
@@ -436,7 +442,7 @@ key = "config_policy"
 target = "src/util/config/generated/dxmt9_config_policy_tables.generated.hpp"
 domain = "configuration"
 lean_module = "Dxmt9Semantics.ConfigPrecedenceSemantics"
-requirements = ["F-CFG-1.1", "F-CFG-1.2"]
+requirements = ["F-CFG-1.1", "F-CFG-1.2", "F-CORE-3.3"]
 
 # --- Transitional C++ -> TLA+ extracted helper tables (R-VERIF-41.3) ---
 
@@ -580,10 +586,11 @@ exclusions = ["Metal archive binary format internals", "cold compile wall-clock 
 [[domain]]
 name = "pe"
 spec = "specs/d3d9/recorder/requirements.md"
-requirements = ["R-VERIF-15", "R-VERIF-29", "F-REC-1.1"]
+requirements = ["R-VERIF-15", "R-VERIF-29", "F-REC-1.1", "F-CORE-3.1", "F-CORE-3.2", "F-CORE-3.3"]
 lean_modules = [
   "Dxmt9Wire.ChunkValidateV2",
   "Dxmt9Semantics.StateBlockSemantics",
+  "Dxmt9Semantics.ComOwnershipVramSemantics",
 ]
 tla_domain = "pe"
 generated_headers = ["src/d3d9/wire/generated/d3d9_stateblock_tables.generated.hpp"]

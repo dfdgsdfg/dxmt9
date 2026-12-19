@@ -47,6 +47,7 @@ open Dxmt9Semantics.TexturePolicyPresent
 open Dxmt9Semantics.WsiLifecycle
 open Dxmt9Semantics.ConfigPrecedence
 open Dxmt9Semantics.PsoCacheNonInterference
+open Dxmt9Semantics.ComOwnershipVram
 
 private def joinLines (lines : List String) : String :=
   String.intercalate "\n" lines ++ "\n"
@@ -2542,6 +2543,13 @@ private def emitPresentParamsTablesHeader : String :=
     , "         !releaseAttempted;"
     , "}"
     , ""
+    , "// F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution."
+    , "[[nodiscard]] inline constexpr std::uint32_t poolDefaultResetContribution("
+    , "    std::uint32_t poolOrd, bool isImplicitContainerChild) noexcept {"
+    , "  if (isImplicitContainerChild) return 0u;"
+    , "  return poolOrd == 0u ? 1u : 0u;"
+    , "}"
+    , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 
@@ -2791,6 +2799,25 @@ private def emitConfigPolicyTablesHeader : String :=
     , "  if (confGlobal.has_value()) return *confGlobal;"
     , "  if (builtIn.has_value()) return *builtIn;"
     , "  return defaultVal;"
+    , "}"
+    , ""
+    , "// ============================================================================"
+    , "// F-CORE-3.3: GetAvailableTextureMem Monotone Non-Wrapping VRAM Conservation"
+    , "// ============================================================================"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t clampAvailableVramMiB("
+    , "    std::uint32_t maxAvailableMemoryMiB) noexcept {"
+    , "  if (maxAvailableMemoryMiB < 64u) return 64u;"
+    , "  if (maxAvailableMemoryMiB > 4095u) return 4095u;"
+    , "  return maxAvailableMemoryMiB;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t computeAvailableTextureMem("
+    , "    std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes) noexcept {"
+    , "  const std::uint64_t ceiling ="
+    , "      static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * 1048576ull;"
+    , "  if (usedBytes >= ceiling) return 0u;"
+    , "  return static_cast<std::uint32_t>(ceiling - usedBytes);"
     , "}"
     , ""
     , "}  // namespace dxmt9::util::generated"

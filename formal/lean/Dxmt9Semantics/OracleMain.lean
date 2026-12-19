@@ -41,6 +41,7 @@ open Dxmt9Semantics.TexturePolicyPresent
 open Dxmt9Semantics.WsiLifecycle
 open Dxmt9Semantics.ConfigPrecedence
 open Dxmt9Semantics.PsoCacheNonInterference
+open Dxmt9Semantics.ComOwnershipVram
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1114,6 +1115,19 @@ private def handleLine (line : String) : String :=
           let sv := snapshotCacheEntryValid eEp cEp eH cH (drt != 0)
           s!"{bool01 elig} {ns} {bool01 sv}"
         | _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "COM_VRAM" =>
+      -- COM_VRAM <packed> <actId> <pool> <imp01> <mib> <usedBytes>
+      --   -> <next> <ext> <acqP01> <relP01> <dest01> <val01> <pdDelta> <availBytes>
+      if toks.size == 7 then
+        match toks[1]!.toNat?, toks[2]!.toNat? >>= CachedComAction.ofNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat? with
+        | some pk, some act, some pl, some imp, some mib, some ub =>
+          let tr := planCachedComTransition pk act
+          let pd := poolDefaultResetContribution pl (imp != 0)
+          let av := computeAvailableTextureMem mib ub
+          s!"{tr.next} {tr.externalRefs} {bool01 tr.acquireParents} {bool01 tr.releaseParents} {bool01 tr.destroy} {bool01 tr.valid} {pd} {av}"
+        | _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

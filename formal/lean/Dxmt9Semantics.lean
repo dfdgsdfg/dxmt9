@@ -32,3 +32,4 @@ import Dxmt9Semantics.TexturePolicyPresentSemantics
 import Dxmt9Semantics.WsiLifecycleSemantics
 import Dxmt9Semantics.ConfigPrecedenceSemantics
 import Dxmt9Semantics.PsoCacheNonInterferenceSemantics
+import Dxmt9Semantics.ComOwnershipVramSemantics

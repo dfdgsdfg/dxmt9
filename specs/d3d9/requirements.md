@@ -1003,10 +1003,15 @@ Traceability: `R-CORE-2.2`–`2.8`, `R-CORE-3.4`, `R-CORE-4.3`, `R-CORE-10.8`–
   *Exclusions:* OS window-focus/Alt-Tab notifications and Metal drawable
   recreation remain in GPU/WSI tests.
 
-### 12.7 Formal-First Target: COM Ownership & VRAM Conservation Laws (`F-CORE-3`, planned — F9)
+### 12.7 COM Ownership & VRAM Conservation Laws (`F-CORE-3`, implemented — F9)
 
-Traceability: `R-CORE-2.9`, `R-CORE-4.1`–`4.9.1`, `src/d3d9/pe/d3d9_pe_device_com_cold.cpp`,
-`src/d3d9/pe/d3d9_pe_device_com_resources.cpp`.
+Traceability: `R-CORE-2.9`, `R-CORE-4.1`–`4.9.1`,
+`formal/lean/Dxmt9Semantics/ComOwnershipVramSemantics.lean` (8 core-only theorems),
+`formal/tla/pe/ComContainerLifetime.tla` (12 distinct states + 2 negative controls),
+`src/util/config/generated/dxmt9_config_policy_tables.generated.hpp`,
+`src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_cached_com_lifetime.hpp`,
+`src/util/config/runtime_config.cpp`.
 
 - **F-CORE-3.1 (COM External vs. Internal RefCount & Implicit Container Conservation)**:
   A Lean 4 conservation model MUST formalize external COM refcounts (`extRef`),
