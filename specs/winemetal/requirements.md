@@ -729,10 +729,14 @@ nonzero `uint32_t` generation and kind match before retain/dispatch, retiring
 slots at `UINT32_MAX` without wrap) and the bridge ABI lockstep handshake
 (`DXMT9_WINEMETAL_CALL_ABI_HASH`, generated from `include/dxmt9/device_c.h`).
 
-### 21.1 Formal-First Target: WSI Adapter Selection & Surface/Layer Lifecycle FSM (`F-WSI-1`, planned)
+### 21.1 WSI Adapter Selection & Surface/Layer Lifecycle FSM (`F-WSI-1`, implemented — F6)
 
 Traceability: `R-WMB-12.5`–`12.6`, `R-WMB-15.1`, `R-WMB-16.1`–`16.3`,
-`R-WMB-19.5`, `R-WMB-20.2`–`20.4`, `R-CORE-WSI-1.1`–`1.3`, `5.1` (backlog `F6`).
+`R-WMB-19.5`, `R-WMB-20.2`–`20.4`, `R-CORE-WSI-1.1`–`1.3`, `5.1`,
+`formal/lean/Dxmt9Semantics/WsiLifecycleSemantics.lean` (8 core-only theorems),
+`formal/tla/present/WsiSurfaceQuiescentRelease.tla` (9 distinct states + 2 negative controls),
+`src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp`,
+`src/d3d9/core/core_resources.cpp`, `include/dxmt9/wsi_surface_protocol.hpp`.
 
 - **F-WSI-1.1 (Deterministic WSI Adapter Selection Total Function)**:
   Runtime WSI protocol selection (`R-WMB-15.1`, `R-WMB-20.2`) MUST be formalized

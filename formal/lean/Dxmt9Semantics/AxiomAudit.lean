@@ -330,3 +330,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TexturePolicyPresent.heap_three_tier_partition_and_exclusions
 #print axioms Dxmt9Semantics.TexturePolicyPresent.heap_reclaim_requires_zero_live_and_waterline
 #print axioms Dxmt9Semantics.TexturePolicyPresent.buggy_heap_reclaim_ignoring_waterline_refuted
+
+-- F-WSI-1: WSI Adapter Selection Priority & Surface/Layer Lifecycle FSM
+#print axioms Dxmt9Semantics.WsiLifecycle.wsi_adapter_priority_and_unixlib_orthogonality
+#print axioms Dxmt9Semantics.WsiLifecycle.buggy_wsi_windowed_headless_fallback_refuted
+#print axioms Dxmt9Semantics.WsiLifecycle.wsi_acquire_failure_clean_rollback
+#print axioms Dxmt9Semantics.WsiLifecycle.wsi_release_at_most_once_and_released_absorbing
+#print axioms Dxmt9Semantics.WsiLifecycle.buggy_release_error_retry_double_releases_refuted
+#print axioms Dxmt9Semantics.WsiLifecycle.wsi_extescape_forbids_zero_hwnd_or_layer
+#print axioms Dxmt9Semantics.WsiLifecycle.wsi_wine_release_preconditions_exact
+#print axioms Dxmt9Semantics.WsiLifecycle.wsi_legacy_host_view_claim_final_only

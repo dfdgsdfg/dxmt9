@@ -8,6 +8,7 @@
 #include "metal/dxmt9_device.hpp"
 #include "core_progress_predicates.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
 
@@ -604,13 +605,8 @@ void SwapChain::restoreWindowPresenter() noexcept {
 HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
                                    u64 layerToken) noexcept {
   std::lock_guard wsiLock(wsiMutex_);
-  const bool isHeadless = protocol == static_cast<u32>(dxmt9::wsi::SurfaceProtocol::Headless);
-  if ((!isHeadless && hwnd == 0u) ||
-      (protocol == static_cast<u32>(dxmt9::wsi::SurfaceProtocol::ExtEscapeV1) &&
-       (surfaceToken == 0u || layerToken == 0u)) ||
-      ((protocol == static_cast<u32>(dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) ||
-        isHeadless) &&
-       (surfaceToken != 0u || layerToken != 0u))) {
+  if (!dxmt9::d3d9::generated::validWsiAdoptionCandidate(protocol, hwnd, surfaceToken, layerToken,
+                                                         /*releaseAttempted=*/false)) {
     return D3DERR_NOTAVAILABLE;
   }
 

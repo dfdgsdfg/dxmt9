@@ -161,4 +161,59 @@ struct SceneStepResult {
   return !isEx;
 }
 
+// ============================================================================
+// F-WSI-1.1..1.2: WSI Adapter Selection Priority & Surface Lifecycle FSM
+// ============================================================================
+
+enum class WsiAdapterKind : std::uint8_t {
+  WineSurfaceUnixCall = 0u,
+  OwnedLayer = 1u,
+  ExtEscape = 2u,
+  LegacyMacdrv = 3u,
+  Headless = 4u,
+  Unavailable = 5u,
+};
+
+[[nodiscard]] inline constexpr WsiAdapterKind selectWsiAdapter(
+    bool hasUnixCallSurface, bool hasOwnedLayer, bool hasExtEscape,
+    bool hasLegacyMacdrv, bool headlessTarget) noexcept {
+  if (headlessTarget) return WsiAdapterKind::Headless;
+  if (hasUnixCallSurface) return WsiAdapterKind::WineSurfaceUnixCall;
+  if (hasOwnedLayer) return WsiAdapterKind::OwnedLayer;
+  if (hasExtEscape) return WsiAdapterKind::ExtEscape;
+  if (hasLegacyMacdrv) return WsiAdapterKind::LegacyMacdrv;
+  return WsiAdapterKind::Unavailable;
+}
+
+[[nodiscard]] inline constexpr std::uint32_t selectCurrentSurfaceProtocolOrd(
+    bool escapeQuerySupported, bool legacyQualified) noexcept {
+  if (escapeQuerySupported) return 1u;
+  return legacyQualified ? 2u : 0u;
+}
+
+[[nodiscard]] inline constexpr bool validWsiAdoptionCandidate(
+    std::uint32_t protocolOrd, std::uint64_t hwnd, std::uint64_t surfaceToken,
+    std::uint64_t layerToken, bool releaseAttempted) noexcept {
+  if (releaseAttempted) return false;
+  if (protocolOrd == 1u) return hwnd != 0u && surfaceToken != 0u && layerToken != 0u;
+  if (protocolOrd == 2u) return hwnd != 0u && surfaceToken == 0u && layerToken == 0u;
+  if (protocolOrd == 3u) return surfaceToken == 0u && layerToken == 0u;
+  return false;
+}
+
+[[nodiscard]] inline constexpr bool validWsiPresenterRestore(
+    std::uint32_t protocolOrd, std::uint64_t hwnd, std::uint64_t layerToken) noexcept {
+  if (protocolOrd == 3u) return layerToken == 0u;
+  if (hwnd == 0u) return false;
+  if (protocolOrd == 1u) return layerToken != 0u;
+  return protocolOrd == 2u && layerToken == 0u;
+}
+
+[[nodiscard]] inline constexpr bool canAttemptWsiWineRelease(
+    std::uint32_t protocolOrd, std::uint64_t surfaceToken, bool hasAcquisitionDc,
+    bool unixQuiescent, bool releaseAttempted) noexcept {
+  return protocolOrd == 1u && surfaceToken != 0u && hasAcquisitionDc && unixQuiescent &&
+         !releaseAttempted;
+}
+
 }  // namespace dxmt9::d3d9::generated

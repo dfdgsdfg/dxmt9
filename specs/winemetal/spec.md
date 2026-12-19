@@ -303,4 +303,4 @@ provider (`winemetal_dxmt9.so`) and Wine's exported surface Unix-call interface:
 | Contract | Model / Check | Scope & Exclusions |
 |---|---|---|
 | `R-VERIF-3.5` | `formal/tla/resources/WireObjectRegistry.tla` (`scripts/check/verify_tla.sh`), `Dxmt9Lifetime` (`generation_lookup_aba_safe`) | Cross-side `(slot, generation)` ABA-free handle validation and retirement-at-saturation; Win32/Mach-O loader symbols and AppKit view parenting remain covered by native/Wine WSI suites. |
-| `F-WSI-1.1`–`1.3` *(F6, planned)* | Planned: Lean 4 `WsiLifecycleSemantics.lean` + TLA+ `WsiSurfaceQuiescentRelease.tla` | Deterministic WSI adapter selection priority, fail-closed rollback, and quiescent exactly-once surface/layer release across Reset/teardown. |
+| `F-WSI-1.1`–`1.3` *(F6, implemented)* | Lean 4 `WsiLifecycleSemantics.lean` (8 core-only theorems) + TLA+ `WsiSurfaceQuiescentRelease.tla` (9 distinct states + 2 negative controls) | Deterministic WSI adapter selection priority, fail-closed rollback, and quiescent exactly-once surface/layer release across Reset/teardown; bound in `d3d9_present_params_tables.generated.hpp` and `SwapChain::adoptWsiSurface`. |

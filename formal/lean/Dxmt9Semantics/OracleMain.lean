@@ -38,6 +38,7 @@ open Dxmt9Semantics.QueryApi
 open Dxmt9Semantics.FactoryCapsAlgebra
 open Dxmt9Semantics.D3dbcTexSample
 open Dxmt9Semantics.TexturePolicyPresent
+open Dxmt9Semantics.WsiLifecycle
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1044,6 +1045,25 @@ private def handleLine (line : String) : String :=
           let rc := heapEligibleForReclaim lv ls cs
           s!"{pm} {eff} {pmMode.tagNat} {tf} {bf} {bool01 rc}"
         | _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "WSI_LIFE" =>
+      -- WSI_LIFE <ux01> <ow01> <es01> <lg01> <ul01> <hl01> <prot> <hwnd> <sTok> <lTok> <dc01> <q01> <ra01> <claims>
+      --   -> <adapterId> <curProt> <adopt01> <restore01> <canRel01> <clValid01> <clRem> <clRelHost01>
+      if toks.size == 15 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat?, toks[10]!.toNat?, toks[11]!.toNat?, toks[12]!.toNat?,
+              toks[13]!.toNat?, toks[14]!.toNat? with
+        | some ux, some ow, some es, some lg, some ul, some hl,
+          some pr, some hw, some st, some lt, some dc, some q, some ra, some cl =>
+          let ad := selectWsiAdapter ⟨ux != 0, ow != 0, es != 0, lg != 0, ul != 0⟩ (hl != 0)
+          let cp := selectCurrentSurfaceProtocol (es != 0) (lg != 0)
+          let adOk := validWsiAdoptionCandidate pr hw st lt (ra != 0)
+          let rsOk := validWsiPresenterRestore pr hw lt
+          let relOk := canAttemptWsiWineRelease pr st (dc != 0) (q != 0) (ra != 0)
+          let (cv, crem, crh) := releaseLegacyHostViewClaim cl
+          s!"{ad.toNat} {cp} {bool01 adOk} {bool01 rsOk} {bool01 relOk} {bool01 cv} {crem} {bool01 crh}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

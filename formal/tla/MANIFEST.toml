@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 101
+safety = 102
 progress = 5
-counterexample = 303
-total = 409
+counterexample = 305
+total = 412
 
 [generated]
 dir = "generated"
@@ -422,6 +422,10 @@ domain = "present"
 name = "TextureMigrationAndHeapReclaim"
 domain = "resources"
 
+[[model]]
+name = "WsiSurfaceQuiescentRelease"
+domain = "present"
+
 [[progress]]
 model = "TracingGpuRetirement"
 domain = "tracing"
@@ -482,6 +486,18 @@ model = "TextureMigrationAndHeapReclaim"
 domain = "resources"
 suffix = ".premature-heap-reclaim.counterexample"
 expected = "Invariant NoPrematureHeapReclaim is violated"
+
+[[counterexample]]
+model = "WsiSurfaceQuiescentRelease"
+domain = "present"
+suffix = ".double-release.counterexample"
+expected = "Invariant AtMostOnceRelease is violated"
+
+[[counterexample]]
+model = "WsiSurfaceQuiescentRelease"
+domain = "present"
+suffix = ".release-while-presenting.counterexample"
+expected = "Invariant NoReleaseWhilePresenting is violated"
 
 [[counterexample]]
 model = "DirectBindingShadowRefinement"

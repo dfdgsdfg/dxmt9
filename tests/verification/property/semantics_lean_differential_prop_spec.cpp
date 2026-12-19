@@ -5,6 +5,7 @@
 // R-VERIF-21.1..21.2.
 
 #include "dxmt9/core.hpp"
+#include "dxmt9/wsi_surface_protocol.hpp"
 #include "metal/dxmt9_direct_metal_draw_internal.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
@@ -2005,6 +2006,37 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
+  // F-WSI-1: WSI_LIFE (64 tuples covering all 2^5 adapter caps/headless + protocol/release states)
+  struct WsiLifeCase {
+    unsigned ux, ow, es, lg, ul, hl, prot;
+    std::uint64_t hwnd, sTok, lTok;
+    unsigned dc, q, ra, claims;
+  };
+  std::vector<WsiLifeCase> wsiCases;
+  for (unsigned mask = 0u; mask < 64u; ++mask) {
+    const unsigned ux = (mask >> 0) & 1u;
+    const unsigned ow = (mask >> 1) & 1u;
+    const unsigned es = (mask >> 2) & 1u;
+    const unsigned lg = (mask >> 3) & 1u;
+    const unsigned ul = (mask >> 4) & 1u;
+    const unsigned hl = (mask >> 5) & 1u;
+    const unsigned prot = mask % 4u;
+    const std::uint64_t hwnd = (mask % 5u == 0u) ? 0u : 0x100u;
+    const std::uint64_t sTok = ((mask / 2u) % 3u == 0u) ? 0u : 0x200u;
+    const std::uint64_t lTok = ((mask / 4u) % 3u == 0u) ? 0u : 0x300u;
+    const unsigned dc = (mask >> 1) & 1u;
+    const unsigned q = (mask >> 2) & 1u;
+    const unsigned ra = (mask >> 3) & 1u;
+    const unsigned claims = mask % 4u;
+    wsiCases.push_back({ux, ow, es, lg, ul, hl, prot, hwnd, sTok, lTok, dc, q, ra, claims});
+    cmds.push_back("WSI_LIFE " + std::to_string(ux) + " " + std::to_string(ow) + " " +
+                   std::to_string(es) + " " + std::to_string(lg) + " " + std::to_string(ul) + " " +
+                   std::to_string(hl) + " " + std::to_string(prot) + " " + std::to_string(hwnd) +
+                   " " + std::to_string(sTok) + " " + std::to_string(lTok) + " " +
+                   std::to_string(dc) + " " + std::to_string(q) + " " + std::to_string(ra) + " " +
+                   std::to_string(claims));
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2220,6 +2252,44 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
         static_cast<unsigned>(convert::generated::classifyBufferHeapFamily(c.fp, c.pool, c.usage)),
         eBf);
     CHECK_EQ(convert::generated::heapEligibleForReclaim(c.live, c.lSeq, c.cSeq) ? 1u : 0u, eRc);
+  }
+  for (const auto& c : wsiCases) {
+    unsigned eAd = 99u, eCp = 99u, eAdopt = 99u, eRest = 99u, eRel = 99u;
+    unsigned eCv = 99u, eCrem = 99u, eCrh = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u %u %u", &eAd, &eCp, &eAdopt,
+                         &eRest, &eRel, &eCv, &eCrem, &eCrh),
+             8);
+    CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::selectWsiAdapter(
+                 c.ux != 0u, c.ow != 0u, c.es != 0u, c.lg != 0u, c.hl != 0u)),
+             eAd);
+    CHECK_EQ(dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(c.es != 0u, c.lg != 0u), eCp);
+    CHECK_EQ(static_cast<unsigned>(dxmt9::wsi::selectSurfaceProtocol(c.es != 0u, c.lg != 0u)), eCp);
+    dxmt9::wsi::SurfaceBindingState bs{};
+    bs.protocol = static_cast<dxmt9::wsi::SurfaceProtocol>(c.prot);
+    bs.hwnd = c.hwnd;
+    bs.surfaceToken = c.sTok;
+    bs.layerToken = c.lTok;
+    bs.releaseAttempted = c.ra != 0u;
+    CHECK_EQ(dxmt9::d3d9::generated::validWsiAdoptionCandidate(c.prot, c.hwnd, c.sTok, c.lTok,
+                                                               c.ra != 0u)
+                 ? 1u
+                 : 0u,
+             eAdopt);
+    CHECK_EQ(dxmt9::wsi::validAdoptionCandidate(bs) ? 1u : 0u, eAdopt);
+    CHECK_EQ(dxmt9::d3d9::generated::validWsiPresenterRestore(c.prot, c.hwnd, c.lTok) ? 1u : 0u,
+             eRest);
+    CHECK_EQ(dxmt9::wsi::validPresenterRestoreBinding(bs.protocol, c.hwnd, c.lTok) ? 1u : 0u,
+             eRest);
+    CHECK_EQ(dxmt9::d3d9::generated::canAttemptWsiWineRelease(c.prot, c.sTok, c.dc != 0u, c.q != 0u,
+                                                              c.ra != 0u)
+                 ? 1u
+                 : 0u,
+             eRel);
+    CHECK_EQ(dxmt9::wsi::canAttemptWineRelease(bs, c.dc != 0u, c.q != 0u) ? 1u : 0u, eRel);
+    const auto cl = dxmt9::wsi::releaseLegacyHostViewClaim(c.claims);
+    CHECK_EQ(cl.valid ? 1u : 0u, eCv);
+    CHECK_EQ(static_cast<unsigned>(cl.remainingClaims), eCrem);
+    CHECK_EQ(cl.releaseHostView ? 1u : 0u, eCrh);
   }
 
   CHECK_EQ(idx, responses.size());
