@@ -22,6 +22,7 @@
 #include "wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 #include "wire/d3d9_lock_flags.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
+#include "wire/generated/d3d9_query_api_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
 #include <sys/wait.h>
@@ -1894,6 +1895,26 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
+  // F-QUERY-1: QRY_API (10 types * 3 phases * 5 issue-flag shapes = 150 differential queries)
+  struct QryApiCase {
+    unsigned qt, ph, ifl, pdn, sz, gfl, gr;
+  };
+  std::vector<QryApiCase> qryCases;
+  for (const unsigned qt : {0u, 4u, 5u, 8u, 9u, 10u, 11u, 12u, 13u, 99u}) {
+    for (unsigned ph = 0u; ph < 3u; ++ph) {
+      for (const unsigned ifl : {0u, 1u, 2u, 3u, 4u}) {
+        const unsigned pdn = (qt + ph + ifl) & 1u;
+        const unsigned sz = (ifl == 0u) ? 0u : ((ifl == 1u) ? 2u : 16u);
+        const unsigned gfl = (ifl >= 3u) ? 2u : (ifl & 1u);
+        const unsigned gr = (ph + ifl) & 1u;
+        qryCases.push_back({qt, ph, ifl, pdn, sz, gfl, gr});
+        cmds.push_back("QRY_API " + std::to_string(qt) + " " + std::to_string(ph) + " " +
+                       std::to_string(ifl) + " " + std::to_string(pdn) + " " + std::to_string(sz) +
+                       " " + std::to_string(gfl) + " " + std::to_string(gr));
+      }
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2010,6 +2031,22 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(step.inScene ? 1u : 0u, eNins);
     CHECK_EQ(dxmt9::d3d9::generated::resetPoolDefaultBlocked(isEx, c.pdc) ? 1u : 0u, ePblk);
     CHECK_EQ(dxmt9::d3d9::generated::resetFailureEntersNotReset(isEx) ? 1u : 0u, eFnr);
+  }
+  for (const auto& c : qryCases) {
+    unsigned eDsz = 99u, eIout = 99u, eNph = 99u, eGout = 99u, eCpy = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u", &eDsz, &eIout, &eNph, &eGout,
+                         &eCpy),
+             5);
+    const std::uint32_t dsz = dxmt9::d3d9::generated::queryDataSize(c.qt);
+    CHECK_EQ(dsz, eDsz);
+    const auto phase = static_cast<dxmt9::d3d9::generated::QueryApiPhase>(c.ph);
+    const auto step = dxmt9::d3d9::generated::stepQueryApi(c.qt, phase, c.ifl);
+    CHECK_EQ(static_cast<unsigned>(step.outcome), eIout);
+    CHECK_EQ(static_cast<unsigned>(step.nextPhase), eNph);
+    const auto gd = dxmt9::d3d9::generated::classifyQueryGetData(phase, c.pdn != 0u, c.sz, dsz,
+                                                                 c.gfl, c.gr != 0u);
+    CHECK_EQ(static_cast<unsigned>(gd.outcome), eGout);
+    CHECK_EQ(gd.copyBytes, eCpy);
   }
 
   CHECK_EQ(idx, responses.size());

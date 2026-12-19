@@ -5,6 +5,7 @@
 #include "tracing/dxmt9_trace_bindings.hpp"
 #include "config/config.hpp"
 #include "metal/dxmt9_device.hpp"
+#include "wire/generated/d3d9_query_api_tables.generated.hpp"
 
 #include <new>
 
@@ -219,20 +220,8 @@ extern "C" uint32_t dxmt9c_query_get_shared_slot(D9CQuery* q) {
 
 extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* q) {
   DXMT9_TERMINAL_OR_RETURN(q);
-  switch (q->obj->type()) {
-    case dxmt9::core::QueryType::Occlusion:
-      return 4;
-    case dxmt9::core::QueryType::Timestamp:
-    case dxmt9::core::QueryType::TimestampFreq:
-      return 8;
-    case dxmt9::core::QueryType::Event:
-    case dxmt9::core::QueryType::TimestampDisjoint:
-      return 4;
-    case dxmt9::core::QueryType::VCache:
-      return sizeof(dxmt9::core::VCacheQueryData);
-    default:
-      return 0;
-  }
+  // F-QUERY-1.2: single Lean-reflected query data-size table shared with PE.
+  return dxmt9::d3d9::generated::queryDataSize(dxmt9c_query_get_type(q));
 }
 
 extern "C" uint32_t dxmt9c_query_get_type(D9CQuery* q) {

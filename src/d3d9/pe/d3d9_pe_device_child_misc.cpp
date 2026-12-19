@@ -15,6 +15,7 @@
 #include "d3d9_pe_wsi.hpp"
 
 #include "wire/d3d9_raster_status.hpp"
+#include "wire/generated/d3d9_query_api_tables.generated.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
 
@@ -291,6 +292,20 @@ public:
     // PeQuerySubmissionHints.Issue is one recorder transition. Another
     // thread's BEGIN must not slip between an END and arming its group.
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
+    // F-QUERY-1.1: validate (type, phase, flags) via Lean-reflected FSM before
+    // mutating any local state or emitting a wire record.
+    const auto curPhase = inBeginOnly_
+                              ? dxmt9::d3d9::generated::QueryApiPhase::Building
+                              : (peEndGen_ > 0u ? dxmt9::d3d9::generated::QueryApiPhase::Issued
+                                                : dxmt9::d3d9::generated::QueryApiPhase::Signaled);
+    const auto step = dxmt9::d3d9::generated::stepQueryApi(
+        static_cast<std::uint32_t>(type_), curPhase, static_cast<std::uint32_t>(flags));
+    if (step.outcome == dxmt9::d3d9::generated::QueryApiOutcome::NotAvailable) {
+      return D3DERR_NOTAVAILABLE;
+    }
+    if (step.outcome == dxmt9::d3d9::generated::QueryApiOutcome::InvalidCall) {
+      return D3DERR_INVALIDCALL;
+    }
     waitKind_ = 0u;
     waitTarget_ = 0u;
     flushedForCurrentIssue_ = false;
@@ -303,9 +318,9 @@ public:
     const HRESULT hr = context_->AppendQueryIssueForChild(
         static_cast<std::uint32_t>(flags), wireObject_, type_ == D3DQUERYTYPE_OCCLUSION);
     if (SUCCEEDED(hr)) {
-      if ((flags & D3DISSUE_BEGIN) != 0u) {
+      if (step.nextPhase == dxmt9::d3d9::generated::QueryApiPhase::Building) {
         inBeginOnly_ = true;
-      } else if ((flags & D3DISSUE_END) != 0u) {
+      } else if (step.nextPhase == dxmt9::d3d9::generated::QueryApiPhase::Issued) {
         inBeginOnly_ = false;
         ++peEndGen_;
         const auto previousEpoch = peIssueEpoch_;
@@ -330,6 +345,13 @@ public:
   }
   HRESULT STDMETHODCALLTYPE GetData(void* pData, DWORD size, DWORD flags) noexcept override {
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
+    // F-QUERY-1.3: reject invalid flags or (pData == NULL && size > 0) pre-effect.
+    const auto argCheck = dxmt9::d3d9::generated::classifyQueryGetData(
+        dxmt9::d3d9::generated::QueryApiPhase::Signaled, pData == nullptr,
+        static_cast<std::uint32_t>(size), dataSize_, static_cast<std::uint32_t>(flags), true);
+    if (argCheck.outcome == dxmt9::d3d9::generated::QueryApiOutcome::InvalidCall) {
+      return D3DERR_INVALIDCALL;
+    }
     if (resolved_ && (size == 0u || pData != nullptr)) {
       const bool epochValid =
           isConstantQuery() ||

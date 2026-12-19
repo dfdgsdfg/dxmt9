@@ -34,6 +34,7 @@ open Dxmt9Semantics.ResourceCreate
 open Dxmt9Semantics.BlendMrtPso
 open Dxmt9Semantics.DrawIndexedBounds
 open Dxmt9Semantics.DeviceLifecycle
+open Dxmt9Semantics.QueryApi
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -974,6 +975,19 @@ private def handleLine (line : String) : String :=
           let fnr := resetFailureEntersNotReset isEx
           s!"{coop.toNat} {st.toNat} {shr.toNat} {bool01 nins} {bool01 pblk} {bool01 fnr}"
         | _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "QRY_API" =>
+      -- QRY_API <rawType> <phaseId> <issueFlags> <pDataNull01> <size> <getFlags> <gpuReady01>
+      --   -> <dataSize> <issueOutId> <nextPhaseId> <getOutId> <copyBytes>
+      if toks.size == 8 then
+        match toks[1]!.toNat?, toks[2]!.toNat? >>= QueryApiPhase.ofNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat? with
+        | some qt, some ph, some ifl, some pdn, some sz, some gfl, some gr =>
+          let dsz := queryDataSize qt
+          let (iout, nph) := stepQueryApi qt ph ifl
+          let (gout, cpy) := classifyQueryGetData ph (pdn != 0) sz dsz gfl (gr != 0)
+          s!"{dsz} {iout.toNat} {nph.toNat} {gout.toNat} {cpy}"
+        | _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

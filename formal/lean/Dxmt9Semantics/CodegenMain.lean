@@ -41,6 +41,7 @@ open Dxmt9Semantics.ShaderAluParity
 open Dxmt9Semantics.ResourceCreate
 open Dxmt9Semantics.BlendMrtPso
 open Dxmt9Semantics.DrawIndexedBounds
+open Dxmt9Semantics.QueryApi
 
 private def joinLines (lines : List String) : String :=
   String.intercalate "\n" lines ++ "\n"
@@ -2206,6 +2207,106 @@ private def emitPresentParamsTablesHeader : String :=
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 
+-- ============================================================================
+-- Target 11: `src/d3d9/wire/generated/d3d9_query_api_tables.generated.hpp`
+-- ============================================================================
+
+def emitQueryApiTablesHeader : String :=
+  let sizeRows := (List.range 24).map fun t => s!"  {queryDataSize t}u,"
+  let beginRows := (List.range 24).map fun t => s!"  {if querySupportsBegin t then "true" else "false"},"
+  joinLines <|
+    banner "Dxmt9Semantics.QueryApiSemantics" ++
+    [ "#pragma once"
+    , ""
+    , "#include <array>"
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::d3d9::generated {"
+    , ""
+    , "// ============================================================================"
+    , "// F-QUERY-1.1..1.3: D3D9 Query Public API FSM, GetDataSize & GetData Semantics"
+    , "// ============================================================================"
+    , ""
+    , "enum class QueryApiPhase : std::uint8_t {"
+    , "  Signaled = 0u,"
+    , "  Building = 1u,"
+    , "  Issued = 2u,"
+    , "};"
+    , ""
+    , "enum class QueryApiOutcome : std::uint8_t {"
+    , "  Ok = 0u,"
+    , "  FalsePending = 1u,"
+    , "  InvalidCall = 2u,"
+    , "  NotAvailable = 3u,"
+    , "};"
+    , ""
+    , "struct QueryApiStepResult {"
+    , "  QueryApiOutcome outcome = QueryApiOutcome::Ok;"
+    , "  QueryApiPhase nextPhase = QueryApiPhase::Signaled;"
+    , "};"
+    , ""
+    , "struct QueryGetDataDecision {"
+    , "  QueryApiOutcome outcome = QueryApiOutcome::Ok;"
+    , "  std::uint32_t copyBytes = 0u;"
+    , "};"
+    , ""
+    , "inline constexpr std::array<std::uint32_t, 24> kQueryDataSizeTable = {"
+    ] ++ sizeRows ++
+    [ "};"
+    , ""
+    , "inline constexpr std::array<bool, 24> kQuerySupportsBeginTable = {"
+    ] ++ beginRows ++
+    [ "};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t queryDataSize(std::uint32_t rawType) noexcept {"
+    , "  return rawType < kQueryDataSizeTable.size() ? kQueryDataSizeTable[rawType] : 0u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool queryTypeSupported(std::uint32_t rawType) noexcept {"
+    , "  return queryDataSize(rawType) > 0u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool querySupportsBegin(std::uint32_t rawType) noexcept {"
+    , "  return rawType < kQuerySupportsBeginTable.size() && kQuerySupportsBeginTable[rawType];"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr QueryApiStepResult stepQueryApi("
+    , "    std::uint32_t rawType, QueryApiPhase phase, std::uint32_t rawFlags) noexcept {"
+    , "  if (!queryTypeSupported(rawType)) {"
+    , "    return QueryApiStepResult{QueryApiOutcome::NotAvailable, phase};"
+    , "  }"
+    , "  if (rawFlags == 2u) {"
+    , "    return querySupportsBegin(rawType)"
+    , "               ? QueryApiStepResult{QueryApiOutcome::Ok, QueryApiPhase::Building}"
+    , "               : QueryApiStepResult{QueryApiOutcome::InvalidCall, phase};"
+    , "  }"
+    , "  if (rawFlags == 1u) {"
+    , "    return QueryApiStepResult{QueryApiOutcome::Ok, QueryApiPhase::Issued};"
+    , "  }"
+    , "  return QueryApiStepResult{QueryApiOutcome::InvalidCall, phase};"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr QueryGetDataDecision classifyQueryGetData("
+    , "    QueryApiPhase phase, bool pDataNull, std::uint32_t size, std::uint32_t requiredSize,"
+    , "    std::uint32_t rawFlags, bool gpuReady) noexcept {"
+    , "  if (rawFlags > 1u) return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};"
+    , "  if (pDataNull && size > 0u) return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};"
+    , "  const std::uint32_t copyBytes = pDataNull ? 0u : (size < requiredSize ? size : requiredSize);"
+    , "  switch (phase) {"
+    , "    case QueryApiPhase::Signaled:"
+    , "      return QueryGetDataDecision{QueryApiOutcome::Ok, copyBytes};"
+    , "    case QueryApiPhase::Building:"
+    , "      return QueryGetDataDecision{QueryApiOutcome::FalsePending, 0u};"
+    , "    case QueryApiPhase::Issued:"
+    , "      return gpuReady ? QueryGetDataDecision{QueryApiOutcome::Ok, copyBytes}"
+    , "                      : QueryGetDataDecision{QueryApiOutcome::FalsePending, 0u};"
+    , "  }"
+    , "  return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::d3d9::generated"
+    ]
+
 def main (args : List String) : IO UInt32 := do
   let stdout ← IO.getStdout
   let stderr ← IO.getStderr
@@ -2240,6 +2341,9 @@ def main (args : List String) : IO UInt32 := do
   | ["present_params"] =>
     stdout.putStr emitPresentParamsTablesHeader
     return 0
+  | ["query_api"] =>
+    stdout.putStr emitQueryApiTablesHeader
+    return 0
   | _ =>
-    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout|present_params>"
+    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout|present_params|query_api>"
     return 2

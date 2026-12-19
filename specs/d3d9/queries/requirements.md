@@ -357,29 +357,42 @@ Traceability: `src/dxmt9/metal/dxmt9_query_policy.hpp`,
      issue as covered (`flush_coverage_sound`); bounded liveness (`FlushProgress`)
      remains verified in TLA+ (`PeQuerySubmissionHints.progress.cfg`).
 
-### Formal-First Target: D3D9 Query Public API FSM & Type Table (`F-QUERY-1`, planned — F2)
+### D3D9 Query Public API FSM & Type Table (`F-QUERY-1`, `QueryApiSemantics`)
 
-Traceability: `R-CORE-8.1`–`8.3`, `src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`,
-`src/d3d9/pe/d3d9_pe_device_child_misc.cpp`.
+Traceability: `R-CORE-8.1`–`8.3`,
+`formal/lean/Dxmt9Semantics/QueryApiSemantics.lean`,
+`src/d3d9/wire/generated/d3d9_query_api_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`,
+`src/d3d9/pe/d3d9_pe_device_child_misc.cpp`,
+`src/d3d9/provider/device_c_swapchain_query_stateblock.cpp`.
 
 - **F-QUERY-1.1 (Closed Query API State-Transition Operator)**:
   The public D3D9 query lifecycle (`Signaled`, `Building`, `Issued`) MUST be
   formalized in Lean 4 as a closed total transition function
-  `stepQueryApi(queryType, phase, issueFlag)` over all supported `D3DQUERYTYPE`
+  `stepQueryApi(rawType, phase, rawFlags)` over all supported `D3DQUERYTYPE`
   values (`EVENT`, `OCCLUSION`, `TIMESTAMP`, `TIMESTAMPDISJOINT`,
   `TIMESTAMPFREQ`, `VCACHE`) and raw `D3DISSUE_BEGIN`/`D3DISSUE_END` bitmasks,
-  proving exact per-type acceptance (e.g., `EVENT`/`TIMESTAMP`/`TIMESTAMPFREQ`/
-  `VCACHE` reject `D3DISSUE_BEGIN`, while `OCCLUSION`/`TIMESTAMPDISJOINT`
-  accept both `BEGIN` and `END`).
+  proving exact per-type acceptance (`EVENT`/`TIMESTAMP`/`TIMESTAMPFREQ`/
+  `VCACHE` reject `D3DISSUE_BEGIN`; `OCCLUSION`/`TIMESTAMPDISJOINT` accept
+  both `BEGIN` and `END`; `0`/`BEGIN|END`/unknown bits fail with `InvalidCall`)
+  (`query_issue_begin_restricted_to_scoped_types`,
+  `buggy_issue_allowing_event_begin_refuted`,
+  `query_issue_rejects_zero_combined_and_unknown_flags`,
+  `query_issue_end_transitions_to_issued`).
 - **F-QUERY-1.2 (`GetDataSize` Total Reflection Table)**:
-  `queryDataSize(queryType)` MUST be reflected from Lean 4 as a single `constexpr`
-  table shared between PE (`peQueryDataSizeForType`) and native tests
+  `queryDataSize(rawType)` MUST be reflected from Lean 4 as a single `constexpr`
+  table shared across PE (`peQueryDataSizeForType`), Unix
+  (`dxmt9c_query_get_data_size`), and native tests
   (`core_d3d9_device_validation_spec.cpp`), mapping unsupported types to `0` and
-  all 6 supported types to their exact ABI byte sizes.
-- **F-QUERY-1.3 (`GetData` Return-Code & Buffer-Validation Decision)**:
-  `classifyQueryGetData(phase, pDataNull, size, requiredSize, flags, gpuReady)`
-  MUST prove exact `S_OK` / `S_FALSE` / `D3DERR_INVALIDCALL` outcomes (including
-  `pData == NULL && size == 0` probe semantics and `Signaled`-state immediate
-  readiness) and compose cleanly with `R-VERIF-5.*` / `R-VERIF-14.1` so the
-  API->queue->GPU query pipeline is formally closed end-to-end. *Exclusions:*
+  all 6 supported types to their exact ABI byte sizes
+  (`query_data_size_exact_abi_table`).
+- **F-QUERY-1.3 (`GetData` Return-Code & Bounded-Copy Decision)**:
+  `classifyQueryGetData(phase, pDataNull, size, requiredSize, rawFlags, gpuReady)`
+  MUST prove exact `S_OK` / `S_FALSE` / `D3DERR_INVALIDCALL` outcomes and
+  `copyBytes <= min(size, requiredSize)` (rejecting `pData == NULL && size > 0`
+  and unknown flags while allowing the `pData == NULL && size == 0` probe and
+  clamped partial-size copies per Wine conformance)
+  (`query_get_data_rejects_null_with_nonzero_size_and_bad_flags`,
+  `query_get_data_phase_semantics_and_copy_bounds`,
+  `buggy_get_data_null_nonzero_size_returning_ok_refuted`). *Exclusions:*
   Metal counter-heap values and driver timestamps remain in GPU/Wine tests.

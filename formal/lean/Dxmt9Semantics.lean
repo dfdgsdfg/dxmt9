@@ -25,3 +25,4 @@ import Dxmt9Semantics.ResourceCreateSemantics
 import Dxmt9Semantics.BlendMrtPsoSemantics
 import Dxmt9Semantics.DrawIndexedBoundsSemantics
 import Dxmt9Semantics.DeviceLifecycleSemantics
+import Dxmt9Semantics.QueryApiSemantics

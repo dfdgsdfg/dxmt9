@@ -290,3 +290,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.DeviceLifecycle.ex_device_never_enters_not_reset
 #print axioms Dxmt9Semantics.DeviceLifecycle.buggy_ex_reset_rejecting_pool_default_refuted
 #print axioms Dxmt9Semantics.DeviceLifecycle.successful_reset_restores_active_clears_scene_and_advances_epoch
+
+-- F-QUERY-1: D3D9 Query Public API FSM, GetDataSize Table & GetData Semantics
+#print axioms Dxmt9Semantics.QueryApi.query_data_size_exact_abi_table
+#print axioms Dxmt9Semantics.QueryApi.query_issue_begin_restricted_to_scoped_types
+#print axioms Dxmt9Semantics.QueryApi.buggy_issue_allowing_event_begin_refuted
+#print axioms Dxmt9Semantics.QueryApi.query_issue_rejects_zero_combined_and_unknown_flags
+#print axioms Dxmt9Semantics.QueryApi.query_issue_end_transitions_to_issued
+#print axioms Dxmt9Semantics.QueryApi.query_get_data_rejects_null_with_nonzero_size_and_bad_flags
+#print axioms Dxmt9Semantics.QueryApi.query_get_data_phase_semantics_and_copy_bounds
+#print axioms Dxmt9Semantics.QueryApi.buggy_get_data_null_nonzero_size_returning_ok_refuted

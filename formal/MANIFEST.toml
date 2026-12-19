@@ -138,6 +138,7 @@ required_files = [
   "Dxmt9Semantics/BlendMrtPsoSemantics.lean",
   "Dxmt9Semantics/DrawIndexedBoundsSemantics.lean",
   "Dxmt9Semantics/DeviceLifecycleSemantics.lean",
+  "Dxmt9Semantics/QueryApiSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
   "Dxmt9Semantics/OracleMain.lean",
   "Dxmt9Semantics/CodegenMain.lean",
@@ -170,12 +171,13 @@ proof_modules = [
   "Dxmt9Semantics/BlendMrtPsoSemantics.lean",
   "Dxmt9Semantics/DrawIndexedBoundsSemantics.lean",
   "Dxmt9Semantics/DeviceLifecycleSemantics.lean",
+  "Dxmt9Semantics/QueryApiSemantics.lean",
 ]
 check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Semantics/AxiomAudit.lean"
-min_theorems = 235
+min_theorems = 243
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-semantics-lean-oracle"
@@ -239,6 +241,9 @@ MS_MASK_A2C 4 5 1129272385 0
 DRAW_BOUNDS 2 0 12 0 0 -4 1073741832
 DEV_LIFE 1 1 1 0 1 3
 DEV_LIFE 0 2 0 0 1 1
+QRY_API 8 0 2 1 0 1 0
+QRY_API 9 0 2 0 2 1 1
+QRY_API 12 2 1 1 4 0 1
 """
 expected = """
 1 1280 -1 720
@@ -299,7 +304,10 @@ expected = """
 1 1
 1 1 1
 0 2 2 0 0 0
-3 3 2 0 1 1"""
+3 3 2 0 1 1
+4 2 0 0 0
+4 0 1 0 2
+8 0 2 2 0"""
 
 # --- Lean 4 -> C++23 constexpr reflection headers (R-VERIF-22, R-VERIF-41.3) ---
 
@@ -344,6 +352,13 @@ target = "src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp"
 domain = "present"
 lean_module = "Dxmt9Semantics.PresentParamsSemantics"
 requirements = ["R-VERIF-39", "R-VERIF-40", "F-CORE-2.1", "F-CORE-2.2"]
+
+[[generated_header]]
+key = "query_api"
+target = "src/d3d9/wire/generated/d3d9_query_api_tables.generated.hpp"
+domain = "queries"
+lean_module = "Dxmt9Semantics.QueryApiSemantics"
+requirements = ["F-QUERY-1.1", "F-QUERY-1.2", "F-QUERY-1.3"]
 
 [[generated_header]]
 key = "state_tables"
@@ -544,10 +559,10 @@ exclusions = ["macOS AppKit/CAMetalLayer driver scheduling", "display vsync timi
 [[domain]]
 name = "queries"
 spec = "specs/d3d9/queries/requirements.md"
-requirements = ["R-VERIF-5", "R-VERIF-14", "F-QUERY-1.1"]
-lean_modules = ["Dxmt9Query.ReplayReceipt"]
+requirements = ["R-VERIF-5", "R-VERIF-14", "F-QUERY-1.1", "F-QUERY-1.2", "F-QUERY-1.3"]
+lean_modules = ["Dxmt9Query.ReplayReceipt", "Dxmt9Semantics.QueryApiSemantics"]
 tla_domain = "queries"
-generated_headers = []
+generated_headers = ["src/d3d9/wire/generated/d3d9_query_api_tables.generated.hpp"]
 bound_sources = []
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-pe-query-stall-prop-spec"]
 gpu_oracles = ["dxmt9-direct-wire-metal-oracle-spec"]

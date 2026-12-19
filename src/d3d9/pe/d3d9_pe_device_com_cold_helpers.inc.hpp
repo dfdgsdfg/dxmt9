@@ -108,25 +108,10 @@ inline bool isValidPresentationIntervalRaw(UINT interval) {
   return dxmt9::d3d9::generated::normalizeBackBufferCount(count);
 }
 
-// Mirror: core_d3d9_device_validation_spec.cpp::mirrorQueryDataSizeForType.
-// Per-type IDirect3DQuery9::GetDataSize byte size (0 = unsupported type).
+// F-QUERY-1.2: Lean-reflected per-type IDirect3DQuery9::GetDataSize byte size
+// (0 = unsupported type). Single source of truth shared with Unix & tests.
 [[nodiscard]] inline DWORD peQueryDataSizeForType(D3DQUERYTYPE type) {
-  switch (type) {
-    case D3DQUERYTYPE_VCACHE:
-      return sizeof(D3DDEVINFO_VCACHE);
-    case D3DQUERYTYPE_EVENT:
-      return sizeof(BOOL);
-    case D3DQUERYTYPE_OCCLUSION:
-      return sizeof(DWORD);
-    case D3DQUERYTYPE_TIMESTAMP:
-      return sizeof(UINT64);
-    case D3DQUERYTYPE_TIMESTAMPDISJOINT:
-      return sizeof(BOOL);
-    case D3DQUERYTYPE_TIMESTAMPFREQ:
-      return sizeof(UINT64);
-    default:
-      return 0u;
-  }
+  return dxmt9::d3d9::generated::queryDataSize(static_cast<std::uint32_t>(type));
 }
 
 // T4 (D3D9Ex shared-handle, SYSTEMMEM partial): for SYSTEMMEM textures

@@ -36,6 +36,7 @@
 // Wine commit 6e073d28dee3af7f4c965daec94644e0f9f92727.
 
 #include "core_spec_fixtures.hpp"
+#include "wire/generated/d3d9_query_api_tables.generated.hpp"
 
 #include <cstdint>
 
@@ -157,30 +158,9 @@ uint32_t mirrorNormalizeBackBufferCount(uint32_t count) {
   return count == 0u ? 1u : count;
 }
 
-// Mirrors peQueryDataSizeForType().  Sizes from the Wine oracle:
-//   VCACHE            -> sizeof(D3DDEVINFO_VCACHE) = 16
-//   EVENT             -> sizeof(BOOL)              = 4
-//   OCCLUSION         -> sizeof(DWORD)             = 4
-//   TIMESTAMP         -> sizeof(UINT64)            = 8
-//   TIMESTAMPDISJOINT -> sizeof(BOOL)              = 4
-//   TIMESTAMPFREQ     -> sizeof(UINT64)            = 8
+// F-QUERY-1.2: delegates directly to the Lean-reflected table shared by PE and Unix.
 uint32_t mirrorQueryDataSizeForType(uint32_t type) {
-  switch (type) {
-    case kQueryVCache:
-      return 16u;  // D3DDEVINFO_VCACHE
-    case kQueryEvent:
-      return 4u;  // BOOL
-    case kQueryOcclusion:
-      return 4u;  // DWORD
-    case kQueryTimestamp:
-      return 8u;  // UINT64
-    case kQueryTimestampDisjoint:
-      return 4u;  // BOOL
-    case kQueryTimestampFreq:
-      return 8u;  // UINT64
-    default:
-      return 0u;
-  }
+  return dxmt9::d3d9::generated::queryDataSize(type);
 }
 
 // Mirrors peFullMipLevelCount() / peTextureLevelCountHResult(): the D3D9
