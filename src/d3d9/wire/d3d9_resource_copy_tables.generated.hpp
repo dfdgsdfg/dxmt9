@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace dxmt9::d3d9::generated {
 
@@ -55,7 +56,6 @@ inline constexpr std::array<std::array<std::array<bool, 4>, 4>, 4> kCopyOpPoolVa
 }
 
 struct UpdateTextureMipPlan {
-  bool valid = false;
   std::uint32_t srcBase = 0u;
   std::uint32_t dstBase = 0u;
   std::uint32_t copyLevels = 0u;
@@ -69,40 +69,41 @@ struct UpdateTextureMipPlan {
 }
 
 // Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3).
-[[nodiscard]] inline constexpr UpdateTextureMipPlan resolveUpdateTextureMipPlan(
+// Returns std::nullopt when no valid matching sub-level exists.
+[[nodiscard]] inline constexpr std::optional<UpdateTextureMipPlan> resolveUpdateTextureMipPlan(
     std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,
     std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,
     std::uint32_t dstLevels) noexcept {
   if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||
       srcLevels == 0u || dstLevels == 0u) {
-    return {};
+    return std::nullopt;
   }
   if (srcW == dstW && srcH == dstH && srcD == dstD) {
-    return {true, 0u, 0u, std::min(srcLevels, dstLevels)};
+    return UpdateTextureMipPlan{0u, 0u, std::min(srcLevels, dstLevels)};
   }
   if (srcW <= dstW && srcH <= dstH && srcD <= dstD) {
     for (std::uint32_t lvl = 0u; lvl < dstLevels; ++lvl) {
       if (mipDimClamped(dstW, lvl) == srcW && mipDimClamped(dstH, lvl) == srcH &&
           mipDimClamped(dstD, lvl) == srcD) {
         const std::uint32_t count = std::min(srcLevels, dstLevels - lvl);
-        if (count > 0u) return {true, 0u, lvl, count};
-        return {};
+        if (count > 0u) return UpdateTextureMipPlan{0u, lvl, count};
+        return std::nullopt;
       }
     }
-    return {};
+    return std::nullopt;
   }
   if (dstW <= srcW && dstH <= srcH && dstD <= srcD) {
     for (std::uint32_t lvl = 0u; lvl < srcLevels; ++lvl) {
       if (mipDimClamped(srcW, lvl) == dstW && mipDimClamped(srcH, lvl) == dstH &&
           mipDimClamped(srcD, lvl) == dstD) {
         const std::uint32_t count = std::min(srcLevels - lvl, dstLevels);
-        if (count > 0u) return {true, lvl, 0u, count};
-        return {};
+        if (count > 0u) return UpdateTextureMipPlan{lvl, 0u, count};
+        return std::nullopt;
       }
     }
-    return {};
+    return std::nullopt;
   }
-  return {};
+  return std::nullopt;
 }
 
 }  // namespace dxmt9::d3d9::generated

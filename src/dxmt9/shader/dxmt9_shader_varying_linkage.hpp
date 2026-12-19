@@ -31,21 +31,19 @@ inline constexpr std::uint32_t kFog0LocationIndex = 10u;
 inline constexpr std::uint32_t kPointSize0LocationIndex = 11u;
 inline constexpr std::uint32_t kClipDistanceLocationIndex = 31u;
 
-enum class Sm3VaryingKind : std::uint8_t {
-  Position0 = 0,   // (POSITION | POSITIONT, 0) -> clip-space [[position]] / vPos
-  PointSize0 = 1,  // (PSIZE, 0) -> vertex-only [[point_size]]
-  Color0 = 2,      // (COLOR, 0) -> locn 0 (VSOut.color)
-  Color1 = 3,      // (COLOR, 1) -> locn 1 (VSOut.secondaryColor)
-  Texcoord = 4,    // (TEXCOORD, 0..15) -> locn 2..9, 12..19 (VSOut.texcoordN)
-  Fog0 = 5,        // (FOG, 0) -> locn 10 (VSOut.fogFactor)
-  Extra = 6,       // All other SM3.0 (usage, usageIndex): COLOR2..15, NORMAL*, TANGENT*,
-                   // BINORMAL*, BLENDWEIGHT*, BLENDINDICES*, POSITION1+, POSITIONT1+,
-                   // FOG1+, PSIZE1+, TESSFACTOR*, DEPTH*, SAMPLE* -> locn 20..29
-};
+using generated::Sm3FallbackOne;
+using generated::Sm3FallbackTexDefault;
+using generated::Sm3FallbackZero;
+using generated::Sm3LocnFloat4;
+using generated::Sm3LocnScalarF32;
+using generated::Sm3ResolvedVarying;
+using generated::Sm3SystemPointSize;
+using generated::Sm3SystemPosition;
+using generated::Sm3VaryingKind;
 
 constexpr Sm3VaryingKind classifySm3Varying(std::uint8_t usage, std::uint8_t usageIndex) noexcept {
   if (usage < generated::kSm3MaxUsageCount && usageIndex < generated::kSm3MaxUsageIndexCount) {
-    return static_cast<Sm3VaryingKind>(generated::kSm3VaryingKindTable[usage][usageIndex]);
+    return generated::kSm3VaryingKindTable[usage][usageIndex];
   }
   return Sm3VaryingKind::Extra;
 }
@@ -155,6 +153,30 @@ constexpr ResolvedVaryingSlot resolveSm3VaryingSlot(const VSOutLayout& layout, s
     }
   }
   return {ResolvedVaryingKind::FallbackZero, 0u, -1};
+}
+
+// Tier-2 closed sum-type (std::variant) resolution making illegal states
+// (e.g. Fallback carrying a Metal locn or extraSlot) unrepresentable.
+constexpr Sm3ResolvedVarying resolveSm3VaryingAdt(const VSOutLayout& layout, std::uint8_t usage,
+                                                  std::uint8_t usageIndex) noexcept {
+  const auto slot = resolveSm3VaryingSlot(layout, usage, usageIndex);
+  switch (slot.kind) {
+    case ResolvedVaryingKind::SystemPosition:
+      return Sm3SystemPosition{};
+    case ResolvedVaryingKind::SystemPointSize:
+      return Sm3SystemPointSize{};
+    case ResolvedVaryingKind::LocnFloat4:
+      return Sm3LocnFloat4{slot.locn, slot.extraSlot};
+    case ResolvedVaryingKind::LocnScalarF32:
+      return Sm3LocnScalarF32{slot.locn};
+    case ResolvedVaryingKind::FallbackOne:
+      return Sm3FallbackOne{};
+    case ResolvedVaryingKind::FallbackZero:
+      return Sm3FallbackZero{};
+    case ResolvedVaryingKind::FallbackTexDefault:
+      return Sm3FallbackTexDefault{};
+  }
+  return Sm3FallbackZero{};
 }
 
 }  // namespace dxmt9::shaders

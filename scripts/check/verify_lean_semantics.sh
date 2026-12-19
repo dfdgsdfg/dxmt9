@@ -38,6 +38,7 @@ required_files=(
   "Dxmt9Semantics/D3dbcSemantics.lean"
   "Dxmt9Semantics/FfpSemantics.lean"
   "Dxmt9Semantics/OptSemantics.lean"
+  "Dxmt9Semantics/StateBlockSemantics.lean"
   "Dxmt9Semantics/AxiomAudit.lean"
   "Dxmt9Semantics/OracleMain.lean"
   "Dxmt9Semantics/CodegenMain.lean"
@@ -60,6 +61,7 @@ proof_modules=(
   "Dxmt9Semantics/D3dbcSemantics.lean"
   "Dxmt9Semantics/FfpSemantics.lean"
   "Dxmt9Semantics/OptSemantics.lean"
+  "Dxmt9Semantics/StateBlockSemantics.lean"
 )
 for rel in "${proof_modules[@]}"; do
   mod_path="$lean_dir/$rel"
@@ -104,8 +106,8 @@ for ln in lines:
         print(f"verify_lean_semantics: forbidden axioms {sorted(bad)} in {thm}", file=sys.stderr)
         sys.exit(1)
     count += 1
-if count < 95:
-    print(f"verify_lean_semantics: expected >= 95 audited theorems, got {count}", file=sys.stderr)
+if count < 105:
+    print(f"verify_lean_semantics: expected >= 105 audited theorems, got {count}", file=sys.stderr)
     sys.exit(1)
 print(f"verify_lean_semantics: PASS ({count} core-only theorems)")
 PY
@@ -136,6 +138,12 @@ OPT_WM_SHADOW 3 7
 OPT_WM_SHADOW 5 3
 OPT_POW_KIND 4
 OPT_POW_KIND 5
+SB_RS_SCOPE 168
+SB_RS_SCOPE 28
+SB_RS_SCOPE 36
+SB_CAT_SCOPE 6
+SB_DEF_RS 7 1 1115684864
+SB_DEF_TSS 0 1
 EOF
 )"
 expected_out="$(cat <<'EOF'
@@ -163,6 +171,12 @@ expected_out="$(cat <<'EOF'
 0
 4
 0
+1
+2
+3
+2
+1
+4
 EOF
 )"
 if [[ "$smoke_out" != "$expected_out" ]]; then

@@ -483,3 +483,39 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/OptSemantics.lean`,
      MUST require `x` to be statically proven `≥ 0` (`opt_pow_strength_reduction_sound`,
      `buggy_unguarded_pow_negative_base_refuted`), avoiding `pow(x < 0, k) = NaN`
      divergence on Metal.
+
+---
+
+## 29. D3D9 StateBlock Capture/Apply Set Algebra & Default State (`StateBlockSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/StateBlockSemantics.lean`,
+`src/d3d9/wire/d3d9_stateblock_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_state_views.hpp`,
+`src/d3d9/pe/d3d9_pe_default_state.hpp`,
+`tests/native/pe/pe_stateblock_category_spec.cpp`.
+
+- **R-VERIF-29.1 (StateBlock membership partitions & closed `StateBlockScope` ADT)**:
+  1. Every `D3DRS_*` (`Fin 256`), `D3DTSS_*` (`Fin 64`), `D3DSAMP_*` (`Fin 16`),
+     and `StateBlockCaptureCategory` (`Fin 22`) MUST be classified into the
+     closed 4-way sum type `StateBlockScope = {None, PixelOnly, VertexOnly,
+     PixelAndVertex}` reflected directly from Lean 4.
+  2. `D3DSBT_PIXELSTATE` MUST select exactly the 61 D3D9 pixel render states
+     (including `COLORWRITEENABLE=168`, `BLENDOP=171`, `ANTIALIASEDLINEENABLE=176`,
+     `FOGSTART/END/DENSITY=36..38`), 18 TSS keys, and sampler states `1..12`.
+  3. `D3DSBT_VERTEXSTATE` MUST select exactly the 45 D3D9 vertex render states
+     (including `FOGENABLE=28`), TSS keys `{11, 24}`, sampler state `13`, and
+     the 10 vertex categories (including `StreamFrequency`).
+  4. `D3DSBT_ALL` and `Explicit` MUST cover `Pixel ∪ Vertex` across all families
+     (`stateBlock_renderState_exact_counts`, `stateBlock_pixel_critical_states_included`,
+     `stateBlock_vertex_critical_states_included`, `stateBlock_tss_exact_partition`,
+     `stateBlock_sampler_disjoint_cover`, `stateBlock_category_partition`).
+- **R-VERIF-29.2 (D3D9 initial / `Reset()` default state reflection)**:
+  Initial / `Reset()` defaults for `D3DRS_*`, `D3DTSS_*` (stages `0..7`), and
+  `D3DSAMP_*` (samplers `0..19`) MUST be reflected from Lean 4 with dynamic
+  overrides only for `D3DRS_ZENABLE` (`enableAutoDepthStencil`) and
+  `D3DRS_POINTSIZE_MAX` (`maxPointSize`) (`stateBlock_default_state_invariants`).
+- **R-VERIF-29.3 (Abstract `Capture`/`Apply` restoration & isolation laws)**:
+  `Capture` and `Apply` MUST satisfy identity (`Apply(Capture(mask, s), s) = s`),
+  exact restoration on masked keys, strict isolation on unmasked keys,
+  idempotence, and right-biased sequential composition
+  (`stateBlock_capture_apply_laws`, `buggy_pre_fix_stateblock_omissions_refuted`).

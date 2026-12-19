@@ -18,12 +18,7 @@ inline constexpr std::uint32_t kD3DLockDiscard = 0x00002000u;
 inline constexpr std::uint32_t kD3DLockDoNotWait = 0x00004000u;
 inline constexpr std::uint32_t kD3DLockNoDirtyUpdate = 0x00008000u;
 
-enum class BufferLockIntent : std::uint8_t {
-  ReadOnly = 0u,
-  NoOverwrite = 1u,
-  Discard = 2u,
-  SyncWrite = 3u,
-};
+using generated::BufferLockIntent;
 
 // D3D9 driver/conformance semantics (Wine visual.c:25020, DXVK d3d9_device.cpp):
 // D3DLOCK_NOOVERWRITE and D3DLOCK_READONLY both dominate D3DLOCK_DISCARD.
@@ -66,8 +61,7 @@ enum class BufferLockIntent : std::uint8_t {
 }
 
 [[nodiscard]] constexpr BufferLockIntent classifyD3d9BufferLock(std::uint32_t rawFlags) noexcept {
-  const auto& entry = generated::kD3d9LockFlagTable[generated::d3d9LockFlagTableIndex(rawFlags)];
-  return static_cast<BufferLockIntent>(entry.intent);
+  return generated::kD3d9LockFlagTable[generated::d3d9LockFlagTableIndex(rawFlags)].intent;
 }
 
 [[nodiscard]] constexpr bool d3d9BufferLockRequiresHazardFlush(std::uint32_t rawFlags) noexcept {

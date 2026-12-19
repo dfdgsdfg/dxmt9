@@ -123,7 +123,7 @@ metal_base::TextureType toTextureType(TextureType type, bool multisample) {
 }
 
 bool formatNeedsShaderReadSwizzle(Format format) {
-  return generated::lookupShaderReadSwizzle(format).needsSwizzle;
+  return generated::lookupShaderReadSwizzle(format).has_value();
 }
 
 bool suppressRenderTargetPixelFormatViewEnabled() {
@@ -156,7 +156,7 @@ bool textureNeedsShaderReadView(const TextureDesc& desc) {
 }
 
 TextureSwizzleChannels toShaderReadSwizzle(Format format) {
-  return generated::lookupShaderReadSwizzle(format).swizzle;
+  return generated::lookupShaderReadSwizzle(format).value_or(kIdentitySwizzle);
 }
 
 std::uint16_t toShaderReadViewSliceCount(TextureType type) {
@@ -190,11 +190,11 @@ FormatMetalPolicy toFormatMetalPolicy(const TextureDesc& desc, const core::Backe
   policy.pixelFormat = toPixelFormat(desc.format, limits);
   policy.srgbPixelFormat = toSrgbPixelFormat(policy.pixelFormat);
   const auto swizzlePolicy = generated::lookupShaderReadSwizzle(desc.format);
-  policy.shaderReadSwizzle = swizzlePolicy.swizzle;
+  policy.shaderReadSwizzle = swizzlePolicy.value_or(kIdentitySwizzle);
 
   const bool suppressPixelFormatViews = suppressesTexturePixelFormatViews(
       desc, suppressRenderTargetPixelFormatView, suppressX8RenderTargetPixelFormatView);
-  policy.needsShaderReadView = swizzlePolicy.needsSwizzle && !suppressPixelFormatViews;
+  policy.needsShaderReadView = swizzlePolicy.has_value() && !suppressPixelFormatViews;
   policy.supportsSrgbView =
       policy.srgbPixelFormat != policy.pixelFormat && !suppressPixelFormatViews;
 

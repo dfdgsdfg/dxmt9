@@ -9,9 +9,16 @@
 
 namespace dxmt9::d3d9::generated {
 
+enum class BufferLockIntent : std::uint8_t {
+  ReadOnly = 0u,
+  NoOverwrite = 1u,
+  Discard = 2u,
+  SyncWrite = 3u,
+};
+
 struct LockFlagTableEntry {
   std::uint32_t clearMask;
-  std::uint8_t intent;
+  BufferLockIntent intent;
   bool requiresHazardFlush;
   bool coreDiscard;
   bool coreNoOverwrite;
@@ -26,22 +33,22 @@ struct LockFlagTableEntry {
 }
 
 inline constexpr std::array<LockFlagTableEntry, 16> kD3d9LockFlagTable = {{
-    {0u, 3u, true, false, false, false},
-    {0u, 0u, false, false, false, true},
-    {0u, 1u, false, false, true, false},
-    {0u, 0u, false, false, true, true},
-    {0u, 2u, true, true, false, false},
-    {8192u, 0u, false, false, false, true},
-    {8192u, 1u, false, false, true, false},
-    {8192u, 0u, false, false, true, true},
-    {0u, 3u, true, false, false, false},
-    {0u, 0u, false, false, false, true},
-    {0u, 1u, false, false, true, false},
-    {0u, 0u, false, false, true, true},
-    {0u, 2u, true, true, false, false},
-    {8192u, 0u, false, false, false, true},
-    {8192u, 1u, false, false, true, false},
-    {8192u, 0u, false, false, true, true},
+    {0u, BufferLockIntent::SyncWrite, true, false, false, false},
+    {0u, BufferLockIntent::ReadOnly, false, false, false, true},
+    {0u, BufferLockIntent::NoOverwrite, false, false, true, false},
+    {0u, BufferLockIntent::ReadOnly, false, false, true, true},
+    {0u, BufferLockIntent::Discard, true, true, false, false},
+    {8192u, BufferLockIntent::ReadOnly, false, false, false, true},
+    {8192u, BufferLockIntent::NoOverwrite, false, false, true, false},
+    {8192u, BufferLockIntent::ReadOnly, false, false, true, true},
+    {0u, BufferLockIntent::SyncWrite, true, false, false, false},
+    {0u, BufferLockIntent::ReadOnly, false, false, false, true},
+    {0u, BufferLockIntent::NoOverwrite, false, false, true, false},
+    {0u, BufferLockIntent::ReadOnly, false, false, true, true},
+    {0u, BufferLockIntent::Discard, true, true, false, false},
+    {8192u, BufferLockIntent::ReadOnly, false, false, false, true},
+    {8192u, BufferLockIntent::NoOverwrite, false, false, true, false},
+    {8192u, BufferLockIntent::ReadOnly, false, false, true, true},
 }};
 
 }  // namespace dxmt9::d3d9::generated

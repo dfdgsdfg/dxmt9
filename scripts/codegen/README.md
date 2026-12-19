@@ -40,6 +40,7 @@ agree on it; never edit generated build outputs.
   drift-check (`--check`) the checked-in C++23 `constexpr` reflection headers
   (`src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp`,
   `src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`,
+  `src/d3d9/wire/d3d9_stateblock_tables.generated.hpp`,
   `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
   `src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp`,
   `src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,

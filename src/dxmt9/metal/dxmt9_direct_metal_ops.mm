@@ -450,7 +450,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     const auto mipPlan = convert::generated::resolveUpdateTextureMipPlan(
         src->desc.width, src->desc.height, src->desc.depth, srcAvailLevels, dst->desc.width,
         dst->desc.height, dst->desc.depth, dstAvailLevels);
-    if (!mipPlan.valid) return logDirectWireFailure(activeSeqId_);
+    if (!mipPlan) return logDirectWireFailure(activeSeqId_);
     bool blitOk = false;
     id<MTLTexture> from = metal_direct::mtlTexture(metal_base::MtlTextureRef{src->texture.handle});
     id<MTLTexture> to = metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->texture.handle});
@@ -467,9 +467,9 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
         if (comp) {
           for (std::uint32_t s = 0; s < slices; ++s)
-            for (std::uint32_t l = 0; l < mipPlan.copyLevels; ++l) {
-              const std::uint32_t srcLevel = mipPlan.srcBase + l;
-              const std::uint32_t dstLevel = mipPlan.dstBase + l;
+            for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
+              const std::uint32_t srcLevel = mipPlan->srcBase + l;
+              const std::uint32_t dstLevel = mipPlan->dstBase + l;
               [comp copyFromTexture:from
                         sourceSlice:s
                         sourceLevel:srcLevel

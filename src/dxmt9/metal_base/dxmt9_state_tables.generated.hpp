@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace dxmt9::convert::generated {
 
@@ -53,6 +54,11 @@ inline constexpr std::array<std::array<metal_base::BlendFactor, 2>, 16> kBlendFa
     {{metal_base::BlendFactor::OneMinusBlendColor, metal_base::BlendFactor::OneMinusBlendAlpha}},
 }};
 
+struct LegacyBothBlendPair {
+  std::uint32_t src;
+  std::uint32_t dst;
+};
+
 struct LegacyBothBlendPairEntry {
   std::uint32_t src;
   std::uint32_t dst;
@@ -77,6 +83,16 @@ inline constexpr std::array<LegacyBothBlendPairEntry, 16> kLegacyBothBlendPairTa
     {14u, 0u, false},
     {15u, 0u, false},
 }};
+
+// Tier-2 ADT lookup over the compact Tier-1 LUT: returns std::nullopt unless
+// `src` is D3DBLEND_BOTHSRCALPHA or D3DBLEND_BOTHINVSRCALPHA.
+[[nodiscard]] inline constexpr std::optional<LegacyBothBlendPair> lookupLegacyBothBlendPair(
+    std::uint32_t src) noexcept {
+  if (src >= kLegacyBothBlendPairTable.size()) return std::nullopt;
+  const auto& entry = kLegacyBothBlendPairTable[src];
+  if (!entry.overridesDst) return std::nullopt;
+  return LegacyBothBlendPair{entry.src, entry.dst};
+}
 
 inline constexpr std::array<metal_base::CullMode, 4> kCullModeTable = {{
     metal_base::CullMode::None,
@@ -115,13 +131,6 @@ inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{
     7u,
     15u,
 }};
-
-struct ShaderReadSwizzleEntry {
-  bool needsSwizzle = false;
-  metal_base::TextureSwizzleChannels swizzle{
-      metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-      metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
-};
 
 [[nodiscard]] inline constexpr metal_base::PixelFormat lookupMetalPixelFormat(
     core::Format format, bool supportsDepth24Stencil8,
@@ -251,44 +260,45 @@ struct ShaderReadSwizzleEntry {
   }
 }
 
-[[nodiscard]] inline constexpr ShaderReadSwizzleEntry lookupShaderReadSwizzle(
-    core::Format format) noexcept {
+// Tier-2 ADT lookup: returns std::nullopt when format requires identity swizzle.
+[[nodiscard]] inline constexpr std::optional<metal_base::TextureSwizzleChannels>
+lookupShaderReadSwizzle(core::Format format) noexcept {
   switch (format) {
     case core::Format::X8R8G8B8:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                     metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                                                metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
     case core::Format::X8B8G8R8:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                     metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                                                metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
     case core::Format::X1R5G5B5:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                     metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                                                metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
     case core::Format::G16R16F:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                     metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::R16F:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One,
-                     metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One,
+                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::G32R32F:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                     metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::R32F:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One,
-                     metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One,
+                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::G16R16:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                     metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::L8:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
-                     metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
+                                                metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One};
     case core::Format::L16:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
-                     metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
+                                                metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One};
     case core::Format::A8L8:
-      return {true, {metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
-                     metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green}};
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
+                                                metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green};
     default:
-      return {};
+      return std::nullopt;
   }
 }
 
@@ -406,7 +416,6 @@ inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>
 }};
 
 struct UpdateTextureMipPlan {
-  bool valid = false;
   std::uint32_t srcBase = 0u;
   std::uint32_t dstBase = 0u;
   std::uint32_t copyLevels = 0u;
@@ -420,40 +429,41 @@ struct UpdateTextureMipPlan {
 }
 
 // Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3).
-[[nodiscard]] inline constexpr UpdateTextureMipPlan resolveUpdateTextureMipPlan(
+// Returns std::nullopt when no valid matching sub-level exists.
+[[nodiscard]] inline constexpr std::optional<UpdateTextureMipPlan> resolveUpdateTextureMipPlan(
     std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,
     std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,
     std::uint32_t dstLevels) noexcept {
   if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||
       srcLevels == 0u || dstLevels == 0u) {
-    return {};
+    return std::nullopt;
   }
   if (srcW == dstW && srcH == dstH && srcD == dstD) {
-    return {true, 0u, 0u, std::min(srcLevels, dstLevels)};
+    return UpdateTextureMipPlan{0u, 0u, std::min(srcLevels, dstLevels)};
   }
   if (srcW <= dstW && srcH <= dstH && srcD <= dstD) {
     for (std::uint32_t lvl = 0u; lvl < dstLevels; ++lvl) {
       if (mipDimClamped(dstW, lvl) == srcW && mipDimClamped(dstH, lvl) == srcH &&
           mipDimClamped(dstD, lvl) == srcD) {
         const std::uint32_t count = std::min(srcLevels, dstLevels - lvl);
-        if (count > 0u) return {true, 0u, lvl, count};
-        return {};
+        if (count > 0u) return UpdateTextureMipPlan{0u, lvl, count};
+        return std::nullopt;
       }
     }
-    return {};
+    return std::nullopt;
   }
   if (dstW <= srcW && dstH <= srcH && dstD <= srcD) {
     for (std::uint32_t lvl = 0u; lvl < srcLevels; ++lvl) {
       if (mipDimClamped(srcW, lvl) == dstW && mipDimClamped(srcH, lvl) == dstH &&
           mipDimClamped(srcD, lvl) == dstD) {
         const std::uint32_t count = std::min(srcLevels - lvl, dstLevels);
-        if (count > 0u) return {true, lvl, 0u, count};
-        return {};
+        if (count > 0u) return UpdateTextureMipPlan{lvl, 0u, count};
+        return std::nullopt;
       }
     }
-    return {};
+    return std::nullopt;
   }
-  return {};
+  return std::nullopt;
 }
 
 }  // namespace dxmt9::convert::generated

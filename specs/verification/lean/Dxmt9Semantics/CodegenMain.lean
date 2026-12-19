@@ -25,6 +25,7 @@ open Dxmt9Semantics.ResourceCopy
 open Dxmt9Semantics.D3dbc
 open Dxmt9Semantics.Ffp
 open Dxmt9Semantics.Opt
+open Dxmt9Semantics.StateBlock
 
 private def joinLines (lines : List String) : String :=
   String.intercalate "\n" lines ++ "\n"
@@ -44,11 +45,11 @@ private def banner (leanSource : String) : List String :=
 -- Target 1: `src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp`
 -- ============================================================================
 
-private def lockIntentId : BufferLockIntent → Nat
-  | .readOnly => 0
-  | .noOverwrite => 1
-  | .discard => 2
-  | .syncWrite => 3
+private def lockIntentCpp : BufferLockIntent → String
+  | .readOnly => "BufferLockIntent::ReadOnly"
+  | .noOverwrite => "BufferLockIntent::NoOverwrite"
+  | .discard => "BufferLockIntent::Discard"
+  | .syncWrite => "BufferLockIntent::SyncWrite"
 
 private def emitLockFlagsHeader : String :=
   let entries : List String :=
@@ -58,13 +59,13 @@ private def emitLockFlagsHeader : String :=
         let raw := lockBitsMask m
         let norm := normalizeD3d9LockFlags raw
         let clearMask := raw ^^^ norm
-        let intent := lockIntentId (classifyD3d9BufferLock raw)
+        let intent := lockIntentCpp (classifyD3d9BufferLock raw)
         let flush := d3d9BufferLockRequiresHazardFlush raw
         let core := lockFlagsToCore raw
         let cDis := (core &&& coreUsageDiscard) != 0
         let cNo := (core &&& coreUsageNoOverwrite) != 0
         let cRo := (core &&& coreUsageReadOnly) != 0
-        s!"    \{{clearMask}u, {intent}u, {boolCpp flush}, {boolCpp cDis}, {boolCpp cNo}, {boolCpp cRo}},"
+        s!"    \{{clearMask}u, {intent}, {boolCpp flush}, {boolCpp cDis}, {boolCpp cNo}, {boolCpp cRo}},"
       else ""
   joinLines <|
     banner "specs/verification/lean/Dxmt9Semantics/StateFormatSemantics.lean (R-VERIF-20.4)" ++
@@ -74,9 +75,16 @@ private def emitLockFlagsHeader : String :=
     , ""
     , "namespace dxmt9::d3d9::generated {"
     , ""
+    , "enum class BufferLockIntent : std::uint8_t {"
+    , "  ReadOnly = 0u,"
+    , "  NoOverwrite = 1u,"
+    , "  Discard = 2u,"
+    , "  SyncWrite = 3u,"
+    , "};"
+    , ""
     , "struct LockFlagTableEntry {"
     , "  std::uint32_t clearMask;"
-    , "  std::uint8_t intent;"
+    , "  BufferLockIntent intent;"
     , "  bool requiresHazardFlush;"
     , "  bool coreDiscard;"
     , "  bool coreNoOverwrite;"
@@ -418,8 +426,8 @@ private def emitStateTablesHeader : String :=
       if formatNeedsSwizzle f then
         let sw := toShaderReadSwizzle f
         some [ s!"    case core::Format::{n}:"
-             , s!"      return \{true, \{{cppSwizzle sw.r}, {cppSwizzle sw.g},"
-             , s!"                     {cppSwizzle sw.b}, {cppSwizzle sw.a}}};" ]
+             , s!"      return metal_base::TextureSwizzleChannels\{{cppSwizzle sw.r}, {cppSwizzle sw.g},"
+             , s!"                                                {cppSwizzle sw.b}, {cppSwizzle sw.a}};" ]
       else none).flatten
   let depthCases : List String :=
     cppCoreFormats.filterMap fun (n, f) =>
@@ -442,6 +450,7 @@ private def emitStateTablesHeader : String :=
     , "#include <algorithm>"
     , "#include <array>"
     , "#include <cstdint>"
+    , "#include <optional>"
     , ""
     , "namespace dxmt9::convert::generated {"
     , ""
@@ -457,6 +466,11 @@ private def emitStateTablesHeader : String :=
     ] ++ blendFactorRows ++
     [ "}};"
     , ""
+    , "struct LegacyBothBlendPair {"
+    , "  std::uint32_t src;"
+    , "  std::uint32_t dst;"
+    , "};"
+    , ""
     , "struct LegacyBothBlendPairEntry {"
     , "  std::uint32_t src;"
     , "  std::uint32_t dst;"
@@ -466,6 +480,16 @@ private def emitStateTablesHeader : String :=
     , "inline constexpr std::array<LegacyBothBlendPairEntry, 16> kLegacyBothBlendPairTable = {{"
     ] ++ legacyBothRows ++
     [ "}};"
+    , ""
+    , "// Tier-2 ADT lookup over the compact Tier-1 LUT: returns std::nullopt unless"
+    , "// `src` is D3DBLEND_BOTHSRCALPHA or D3DBLEND_BOTHINVSRCALPHA."
+    , "[[nodiscard]] inline constexpr std::optional<LegacyBothBlendPair> lookupLegacyBothBlendPair("
+    , "    std::uint32_t src) noexcept {"
+    , "  if (src >= kLegacyBothBlendPairTable.size()) return std::nullopt;"
+    , "  const auto& entry = kLegacyBothBlendPairTable[src];"
+    , "  if (!entry.overridesDst) return std::nullopt;"
+    , "  return LegacyBothBlendPair{entry.src, entry.dst};"
+    , "}"
     , ""
     , "inline constexpr std::array<metal_base::CullMode, 4> kCullModeTable = {{"
     ] ++ cullRows ++
@@ -478,13 +502,6 @@ private def emitStateTablesHeader : String :=
     , "inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{"
     ] ++ writeMaskRows ++
     [ "}};"
-    , ""
-    , "struct ShaderReadSwizzleEntry {"
-    , "  bool needsSwizzle = false;"
-    , "  metal_base::TextureSwizzleChannels swizzle{"
-    , "      metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,"
-    , "      metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};"
-    , "};"
     , ""
     , "[[nodiscard]] inline constexpr metal_base::PixelFormat lookupMetalPixelFormat("
     , "    core::Format format, bool supportsDepth24Stencil8,"
@@ -505,12 +522,13 @@ private def emitStateTablesHeader : String :=
     , "  }"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr ShaderReadSwizzleEntry lookupShaderReadSwizzle("
-    , "    core::Format format) noexcept {"
+    , "// Tier-2 ADT lookup: returns std::nullopt when format requires identity swizzle."
+    , "[[nodiscard]] inline constexpr std::optional<metal_base::TextureSwizzleChannels>"
+    , "lookupShaderReadSwizzle(core::Format format) noexcept {"
     , "  switch (format) {"
     ] ++ swizzleCases ++
     [ "    default:"
-    , "      return {};"
+    , "      return std::nullopt;"
     , "  }"
     , "}"
     , ""
@@ -616,7 +634,6 @@ private def emitStateTablesHeader : String :=
     [ "}};"
     , ""
     , "struct UpdateTextureMipPlan {"
-    , "  bool valid = false;"
     , "  std::uint32_t srcBase = 0u;"
     , "  std::uint32_t dstBase = 0u;"
     , "  std::uint32_t copyLevels = 0u;"
@@ -630,40 +647,41 @@ private def emitStateTablesHeader : String :=
     , "}"
     , ""
     , "// Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3)."
-    , "[[nodiscard]] inline constexpr UpdateTextureMipPlan resolveUpdateTextureMipPlan("
+    , "// Returns std::nullopt when no valid matching sub-level exists."
+    , "[[nodiscard]] inline constexpr std::optional<UpdateTextureMipPlan> resolveUpdateTextureMipPlan("
     , "    std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,"
     , "    std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,"
     , "    std::uint32_t dstLevels) noexcept {"
     , "  if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||"
     , "      srcLevels == 0u || dstLevels == 0u) {"
-    , "    return {};"
+    , "    return std::nullopt;"
     , "  }"
     , "  if (srcW == dstW && srcH == dstH && srcD == dstD) {"
-    , "    return {true, 0u, 0u, std::min(srcLevels, dstLevels)};"
+    , "    return UpdateTextureMipPlan{0u, 0u, std::min(srcLevels, dstLevels)};"
     , "  }"
     , "  if (srcW <= dstW && srcH <= dstH && srcD <= dstD) {"
     , "    for (std::uint32_t lvl = 0u; lvl < dstLevels; ++lvl) {"
     , "      if (mipDimClamped(dstW, lvl) == srcW && mipDimClamped(dstH, lvl) == srcH &&"
     , "          mipDimClamped(dstD, lvl) == srcD) {"
     , "        const std::uint32_t count = std::min(srcLevels, dstLevels - lvl);"
-    , "        if (count > 0u) return {true, 0u, lvl, count};"
-    , "        return {};"
+    , "        if (count > 0u) return UpdateTextureMipPlan{0u, lvl, count};"
+    , "        return std::nullopt;"
     , "      }"
     , "    }"
-    , "    return {};"
+    , "    return std::nullopt;"
     , "  }"
     , "  if (dstW <= srcW && dstH <= srcH && dstD <= srcD) {"
     , "    for (std::uint32_t lvl = 0u; lvl < srcLevels; ++lvl) {"
     , "      if (mipDimClamped(srcW, lvl) == dstW && mipDimClamped(srcH, lvl) == dstH &&"
     , "          mipDimClamped(srcD, lvl) == dstD) {"
     , "        const std::uint32_t count = std::min(srcLevels - lvl, dstLevels);"
-    , "        if (count > 0u) return {true, lvl, 0u, count};"
-    , "        return {};"
+    , "        if (count > 0u) return UpdateTextureMipPlan{lvl, 0u, count};"
+    , "        return std::nullopt;"
     , "      }"
     , "    }"
-    , "    return {};"
+    , "    return std::nullopt;"
     , "  }"
-    , "  return {};"
+    , "  return std::nullopt;"
     , "}"
     , ""
     , "}  // namespace dxmt9::convert::generated"
@@ -673,19 +691,19 @@ private def emitStateTablesHeader : String :=
 -- Target 3: `src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp`
 -- ============================================================================
 
-private def sm3KindId : Sm3VaryingKind → Nat
-  | .position0 => 0
-  | .pointSize0 => 1
-  | .color0 => 2
-  | .color1 => 3
-  | .texcoord => 4
-  | .fog0 => 5
-  | .extra => 6
+private def sm3KindCpp : Sm3VaryingKind → String
+  | .position0 => "Sm3VaryingKind::Position0"
+  | .pointSize0 => "Sm3VaryingKind::PointSize0"
+  | .color0 => "Sm3VaryingKind::Color0"
+  | .color1 => "Sm3VaryingKind::Color1"
+  | .texcoord => "Sm3VaryingKind::Texcoord"
+  | .fog0 => "Sm3VaryingKind::Fog0"
+  | .extra => "Sm3VaryingKind::Extra"
 
 private def emitSm3VaryingHeader : String :=
   let kindRows : List String :=
     (List.range 14).map fun u =>
-      let cols := (List.range 16).map fun i => s!"{sm3KindId (classifySm3Varying u i)}u"
+      let cols := (List.range 16).map fun i => sm3KindCpp (classifySm3Varying u i)
       s!"    \{\{{String.intercalate ", " cols}}},"
   let tcLocns : String :=
     String.intercalate ", " ((List.range 16).map fun i => s!"{texcoordLocn i}u")
@@ -705,15 +723,45 @@ private def emitSm3VaryingHeader : String :=
     [ ""
     , "#include <array>"
     , "#include <cstdint>"
+    , "#include <variant>"
     , ""
     , "namespace dxmt9::shaders::generated {"
     , ""
     , "inline constexpr std::uint32_t kSm3MaxUsageCount = 14u;"
     , "inline constexpr std::uint32_t kSm3MaxUsageIndexCount = 16u;"
     , ""
+    , "enum class Sm3VaryingKind : std::uint8_t {"
+    , "  Position0 = 0u,"
+    , "  PointSize0 = 1u,"
+    , "  Color0 = 2u,"
+    , "  Color1 = 3u,"
+    , "  Texcoord = 4u,"
+    , "  Fog0 = 5u,"
+    , "  Extra = 6u,"
+    , "};"
+    , ""
+    , "// Tier-2 closed sum type for resolved SM3.0 varying bindings."
+    , "// Makes illegal states (e.g. Fallback with a Metal locn) unrepresentable."
+    , "struct Sm3SystemPosition {};"
+    , "struct Sm3SystemPointSize {};"
+    , "struct Sm3LocnFloat4 {"
+    , "  std::uint32_t locn = 0u;"
+    , "  int extraSlot = -1;"
+    , "};"
+    , "struct Sm3LocnScalarF32 {"
+    , "  std::uint32_t locn = 0u;"
+    , "};"
+    , "struct Sm3FallbackOne {};"
+    , "struct Sm3FallbackZero {};"
+    , "struct Sm3FallbackTexDefault {};"
+    , ""
+    , "using Sm3ResolvedVarying = std::variant<Sm3SystemPosition, Sm3SystemPointSize, Sm3LocnFloat4,"
+    , "                                        Sm3LocnScalarF32, Sm3FallbackOne, Sm3FallbackZero,"
+    , "                                        Sm3FallbackTexDefault>;"
+    , ""
     , "// Complete Fin 14 x Fin 16 (224-entry) SM3.0 (D3DDECLUSAGE, usageIndex)"
     , "// varying classification table proved in ShaderSemantics.lean."
-    , "inline constexpr std::array<std::array<std::uint8_t, 16>, 14> kSm3VaryingKindTable = {{"
+    , "inline constexpr std::array<std::array<Sm3VaryingKind, 16>, 14> kSm3VaryingKindTable = {{"
     ] ++ kindRows ++
     [ "}};"
     , ""
@@ -758,6 +806,7 @@ private def emitResourceCopyHeader : String :=
     , "#include <algorithm>"
     , "#include <array>"
     , "#include <cstdint>"
+    , "#include <optional>"
     , ""
     , "namespace dxmt9::d3d9::generated {"
     , ""
@@ -783,7 +832,6 @@ private def emitResourceCopyHeader : String :=
     , "}"
     , ""
     , "struct UpdateTextureMipPlan {"
-    , "  bool valid = false;"
     , "  std::uint32_t srcBase = 0u;"
     , "  std::uint32_t dstBase = 0u;"
     , "  std::uint32_t copyLevels = 0u;"
@@ -797,40 +845,41 @@ private def emitResourceCopyHeader : String :=
     , "}"
     , ""
     , "// Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3)."
-    , "[[nodiscard]] inline constexpr UpdateTextureMipPlan resolveUpdateTextureMipPlan("
+    , "// Returns std::nullopt when no valid matching sub-level exists."
+    , "[[nodiscard]] inline constexpr std::optional<UpdateTextureMipPlan> resolveUpdateTextureMipPlan("
     , "    std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,"
     , "    std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,"
     , "    std::uint32_t dstLevels) noexcept {"
     , "  if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||"
     , "      srcLevels == 0u || dstLevels == 0u) {"
-    , "    return {};"
+    , "    return std::nullopt;"
     , "  }"
     , "  if (srcW == dstW && srcH == dstH && srcD == dstD) {"
-    , "    return {true, 0u, 0u, std::min(srcLevels, dstLevels)};"
+    , "    return UpdateTextureMipPlan{0u, 0u, std::min(srcLevels, dstLevels)};"
     , "  }"
     , "  if (srcW <= dstW && srcH <= dstH && srcD <= dstD) {"
     , "    for (std::uint32_t lvl = 0u; lvl < dstLevels; ++lvl) {"
     , "      if (mipDimClamped(dstW, lvl) == srcW && mipDimClamped(dstH, lvl) == srcH &&"
     , "          mipDimClamped(dstD, lvl) == srcD) {"
     , "        const std::uint32_t count = std::min(srcLevels, dstLevels - lvl);"
-    , "        if (count > 0u) return {true, 0u, lvl, count};"
-    , "        return {};"
+    , "        if (count > 0u) return UpdateTextureMipPlan{0u, lvl, count};"
+    , "        return std::nullopt;"
     , "      }"
     , "    }"
-    , "    return {};"
+    , "    return std::nullopt;"
     , "  }"
     , "  if (dstW <= srcW && dstH <= srcH && dstD <= srcD) {"
     , "    for (std::uint32_t lvl = 0u; lvl < srcLevels; ++lvl) {"
     , "      if (mipDimClamped(srcW, lvl) == dstW && mipDimClamped(srcH, lvl) == dstH &&"
     , "          mipDimClamped(srcD, lvl) == dstD) {"
     , "        const std::uint32_t count = std::min(srcLevels - lvl, dstLevels);"
-    , "        if (count > 0u) return {true, lvl, 0u, count};"
-    , "        return {};"
+    , "        if (count > 0u) return UpdateTextureMipPlan{lvl, 0u, count};"
+    , "        return std::nullopt;"
     , "      }"
     , "    }"
-    , "    return {};"
+    , "    return std::nullopt;"
     , "  }"
-    , "  return {};"
+    , "  return std::nullopt;"
     , "}"
     , ""
     , "}  // namespace dxmt9::d3d9::generated"
@@ -1028,6 +1077,159 @@ private def emitOptTablesHeader : String :=
     , "}  // namespace dxmt9::ir::generated"
     ]
 
+private def sbScopeCpp : StateBlockScope → String
+  | .none => "StateBlockScope::None"
+  | .pixelOnly => "StateBlockScope::PixelOnly"
+  | .vertexOnly => "StateBlockScope::VertexOnly"
+  | .pixelAndVertex => "StateBlockScope::PixelAndVertex"
+
+private def chunkList {α : Type} (n : Nat) : List α → List (List α)
+  | [] => []
+  | x :: xs =>
+    if h : n == 0 then [x :: xs]
+    else
+      have hn : 0 < n := Nat.pos_of_ne_zero (by simpa using h)
+      (x :: xs).take n :: chunkList n ((x :: xs).drop n)
+termination_by xs => xs.length
+decreasing_by
+  simp only [List.length_drop, List.length_cons]
+  omega
+
+private def emitStateBlockTablesHeader : String :=
+  let rsScopeRows : List String :=
+    (chunkList 4 ((List.range 256).map fun k => sbScopeCpp (renderStateScope k))).map fun row =>
+      s!"    {String.intercalate ", " row},"
+  let tssScopeRows : List String :=
+    (chunkList 4 ((List.range 64).map fun k => sbScopeCpp (tssScope k))).map fun row =>
+      s!"    {String.intercalate ", " row},"
+  let sampScopeRows : List String :=
+    (chunkList 4 ((List.range 16).map fun k => sbScopeCpp (samplerStateScope k))).map fun row =>
+      s!"    {String.intercalate ", " row},"
+  let catScopeRows : List String :=
+    (chunkList 4 (allCategories.map fun c => sbScopeCpp (categoryScope c))).map fun row =>
+      s!"    {String.intercalate ", " row},"
+  let defRsRows : List String :=
+    (chunkList 8 ((List.range 256).map fun k =>
+      let v := defaultRenderStateValue k false 0
+      s!"0x{String.ofList (Nat.toDigits 16 v)}u")).map fun row =>
+      s!"    {String.intercalate ", " row},"
+  let defTss0Rows : List String :=
+    (chunkList 8 ((List.range 64).map fun k =>
+      s!"{defaultTextureStageStateValue 0 k}u")).map fun row =>
+      s!"    {String.intercalate ", " row},"
+  let defTssNRows : List String :=
+    (chunkList 8 ((List.range 64).map fun k =>
+      s!"{defaultTextureStageStateValue 1 k}u")).map fun row =>
+      s!"    {String.intercalate ", " row},"
+  let defSampVals : String :=
+    String.intercalate ", " ((List.range 16).map fun k => s!"{defaultSamplerStateValue 0 k}u")
+  joinLines <|
+    banner "specs/verification/lean/Dxmt9Semantics/StateBlockSemantics.lean (R-VERIF-29)" ++
+    [ ""
+    , "#include <array>"
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::d3d9::generated {"
+    , ""
+    , "// Closed 4-way StateBlock membership classification (R-VERIF-29.1)."
+    , "enum class StateBlockScope : std::uint8_t {"
+    , "  None = 0u,"
+    , "  PixelOnly = 1u,"
+    , "  VertexOnly = 2u,"
+    , "  PixelAndVertex = 3u,"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr bool scopeIncludesPixel(StateBlockScope scope) noexcept {"
+    , "  return scope == StateBlockScope::PixelOnly || scope == StateBlockScope::PixelAndVertex;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool scopeIncludesVertex(StateBlockScope scope) noexcept {"
+    , "  return scope == StateBlockScope::VertexOnly || scope == StateBlockScope::PixelAndVertex;"
+    , "}"
+    , ""
+    , "// Complete Fin 256 D3DRS_* StateBlock membership table (61 pixel, 45 vertex, 4 shared)."
+    , "inline constexpr std::array<StateBlockScope, 256> kRenderStateScopeTable = {{"
+    ] ++ rsScopeRows ++
+    [ "}};"
+    , ""
+    , "// Complete Fin 64 D3DTSS_* StateBlock membership table (18 pixel, 2 vertex)."
+    , "inline constexpr std::array<StateBlockScope, 64> kTssScopeTable = {{"
+    ] ++ tssScopeRows ++
+    [ "}};"
+    , ""
+    , "// Complete Fin 16 D3DSAMP_* StateBlock membership table (1..12 pixel, 13 vertex)."
+    , "inline constexpr std::array<StateBlockScope, 16> kSamplerStateScopeTable = {{"
+    ] ++ sampScopeRows ++
+    [ "}};"
+    , ""
+    , "// Complete 22-entry StateBlockCaptureCategory scope table (R-VERIF-29.1)."
+    , "inline constexpr std::array<StateBlockScope, 22> kCategoryScopeTable = {{"
+    ] ++ catScopeRows ++
+    [ "}};"
+    , ""
+    , "// Complete Fin 256 D3DRS_* static default value table (R-VERIF-29.2)."
+    , "// Dynamic overrides: key 7 (ZENABLE = autoDS), key 166 (POINTSIZE_MAX = maxPointSize)."
+    , "inline constexpr std::array<std::uint32_t, 256> kDefaultRenderStateBaseTable = {{"
+    ] ++ defRsRows ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<std::uint32_t, 64> kDefaultTssStage0Table = {{"
+    ] ++ defTss0Rows ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<std::uint32_t, 64> kDefaultTssStageNTable = {{"
+    ] ++ defTssNRows ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<std::uint32_t, 16> kDefaultSamplerStateTable = {{"
+    , s!"    {defSampVals}"
+    , "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr StateBlockScope lookupRenderStateScope("
+    , "    std::uint32_t key) noexcept {"
+    , "  return key < kRenderStateScopeTable.size() ? kRenderStateScopeTable[key]"
+    , "                                             : StateBlockScope::None;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr StateBlockScope lookupTssScope(std::uint32_t key) noexcept {"
+    , "  return key < kTssScopeTable.size() ? kTssScopeTable[key] : StateBlockScope::None;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr StateBlockScope lookupSamplerStateScope("
+    , "    std::uint32_t key) noexcept {"
+    , "  return key < kSamplerStateScopeTable.size() ? kSamplerStateScopeTable[key]"
+    , "                                              : StateBlockScope::None;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr StateBlockScope lookupCategoryScope("
+    , "    std::uint32_t categoryOrdinal) noexcept {"
+    , "  return categoryOrdinal < kCategoryScopeTable.size() ? kCategoryScopeTable[categoryOrdinal]"
+    , "                                                      : StateBlockScope::None;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t lookupDefaultRenderState("
+    , "    std::uint32_t key, bool enableAutoDepthStencil, std::uint32_t maxPointSizeBits) noexcept {"
+    , "  if (key == 7u) return enableAutoDepthStencil ? 1u : 0u;"
+    , "  if (key == 166u) return maxPointSizeBits;"
+    , "  return key < kDefaultRenderStateBaseTable.size() ? kDefaultRenderStateBaseTable[key] : 0u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t lookupDefaultTextureStageState("
+    , "    std::uint32_t stage, std::uint32_t key) noexcept {"
+    , "  if (stage >= 8u || key >= kDefaultTssStage0Table.size()) return 0u;"
+    , "  if (key == 11u) return stage;"
+    , "  return stage == 0u ? kDefaultTssStage0Table[key] : kDefaultTssStageNTable[key];"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t lookupDefaultSamplerState("
+    , "    std::uint32_t sampler, std::uint32_t key) noexcept {"
+    , "  if (sampler >= 20u || key >= kDefaultSamplerStateTable.size()) return 0u;"
+    , "  return kDefaultSamplerStateTable[key];"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::d3d9::generated"
+    ]
+
 def main (args : List String) : IO UInt32 := do
   let stdout ← IO.getStdout
   let stderr ← IO.getStderr
@@ -1050,6 +1252,9 @@ def main (args : List String) : IO UInt32 := do
   | ["opt_tables"] =>
     stdout.putStr emitOptTablesHeader
     return 0
+  | ["stateblock_tables"] =>
+    stdout.putStr emitStateBlockTablesHeader
+    return 0
   | _ =>
-    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables>"
+    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables>"
     return 2

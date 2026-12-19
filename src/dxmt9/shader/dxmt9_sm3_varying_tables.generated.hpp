@@ -6,29 +6,59 @@
 
 #include <array>
 #include <cstdint>
+#include <variant>
 
 namespace dxmt9::shaders::generated {
 
 inline constexpr std::uint32_t kSm3MaxUsageCount = 14u;
 inline constexpr std::uint32_t kSm3MaxUsageIndexCount = 16u;
 
+enum class Sm3VaryingKind : std::uint8_t {
+  Position0 = 0u,
+  PointSize0 = 1u,
+  Color0 = 2u,
+  Color1 = 3u,
+  Texcoord = 4u,
+  Fog0 = 5u,
+  Extra = 6u,
+};
+
+// Tier-2 closed sum type for resolved SM3.0 varying bindings.
+// Makes illegal states (e.g. Fallback with a Metal locn) unrepresentable.
+struct Sm3SystemPosition {};
+struct Sm3SystemPointSize {};
+struct Sm3LocnFloat4 {
+  std::uint32_t locn = 0u;
+  int extraSlot = -1;
+};
+struct Sm3LocnScalarF32 {
+  std::uint32_t locn = 0u;
+};
+struct Sm3FallbackOne {};
+struct Sm3FallbackZero {};
+struct Sm3FallbackTexDefault {};
+
+using Sm3ResolvedVarying = std::variant<Sm3SystemPosition, Sm3SystemPointSize, Sm3LocnFloat4,
+                                        Sm3LocnScalarF32, Sm3FallbackOne, Sm3FallbackZero,
+                                        Sm3FallbackTexDefault>;
+
 // Complete Fin 14 x Fin 16 (224-entry) SM3.0 (D3DDECLUSAGE, usageIndex)
 // varying classification table proved in ShaderSemantics.lean.
-inline constexpr std::array<std::array<std::uint8_t, 16>, 14> kSm3VaryingKindTable = {{
-    {{0u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{1u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u}},
-    {{6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{0u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{2u, 3u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{5u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
-    {{6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u}},
+inline constexpr std::array<std::array<Sm3VaryingKind, 16>, 14> kSm3VaryingKindTable = {{
+    {{Sm3VaryingKind::Position0, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::PointSize0, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord, Sm3VaryingKind::Texcoord}},
+    {{Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Position0, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Color0, Sm3VaryingKind::Color1, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Fog0, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
+    {{Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra, Sm3VaryingKind::Extra}},
 }};
 
 inline constexpr std::array<std::uint32_t, 16> kTexcoordLocationTable = {{

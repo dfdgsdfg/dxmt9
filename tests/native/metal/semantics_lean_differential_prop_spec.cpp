@@ -8,6 +8,8 @@
 #include "metal/dxmt9_direct_metal_draw_internal.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
+#include "pe/d3d9_pe_default_state.hpp"
+#include "pe/d3d9_pe_state_views.hpp"
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_opt_tables.generated.hpp"
 #include "shader/dxmt9_shader_semantics_tables.generated.hpp"
@@ -887,10 +889,12 @@ void testPhaseBSemanticsDifferential(const std::string& oraclePath, std::uint64_
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eValid, &eSrc, &eDst, &eCnt), 4);
     const auto plan = convert::generated::resolveUpdateTextureMipPlan(tc.sw, tc.sh, tc.sd, tc.sl,
                                                                       tc.dw, tc.dh, tc.dd, tc.dl);
-    CHECK_EQ(plan.valid ? 1u : 0u, eValid);
-    CHECK_EQ(plan.srcBase, eSrc);
-    CHECK_EQ(plan.dstBase, eDst);
-    CHECK_EQ(plan.copyLevels, eCnt);
+    CHECK_EQ(plan.has_value() ? 1u : 0u, eValid);
+    if (plan) {
+      CHECK_EQ(plan->srcBase, eSrc);
+      CHECK_EQ(plan->dstBase, eDst);
+      CHECK_EQ(plan->copyLevels, eCnt);
+    }
   }
 
   for (std::uint32_t maj : {1u, 2u, 3u}) {
@@ -963,6 +967,113 @@ void testOptSemanticsDifferential(const std::string& oraclePath, std::uint64_t& 
   CHECK_EQ(idx, responses.size());
 }
 
+// ============================================================================
+// R-VERIF-29 Differential: StateBlock Partitions & D3D9 Default States
+// ============================================================================
+
+void testStateBlockSemanticsDifferential(const std::string& oraclePath,
+                                         std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+  // 1) Exhaustive Fin 256 D3DRS_* scope
+  for (unsigned k = 0u; k < 256u; ++k) {
+    cmds.push_back("SB_RS_SCOPE " + std::to_string(k));
+  }
+  // 2) Exhaustive Fin 64 D3DTSS_* scope
+  for (unsigned k = 0u; k < 64u; ++k) {
+    cmds.push_back("SB_TSS_SCOPE " + std::to_string(k));
+  }
+  // 3) Exhaustive Fin 16 D3DSAMP_* scope
+  for (unsigned k = 0u; k < 16u; ++k) {
+    cmds.push_back("SB_SAMP_SCOPE " + std::to_string(k));
+  }
+  // 4) All 22 StateBlockCaptureCategory scopes
+  for (unsigned c = 0u; c < 22u; ++c) {
+    cmds.push_back("SB_CAT_SCOPE " + std::to_string(c));
+  }
+  // 5) Exhaustive Fin 256 default render states (autoDS = true, maxPointSize = 64.0f)
+  const std::uint32_t kMaxPtBits = std::bit_cast<std::uint32_t>(64.0f);
+  for (unsigned k = 0u; k < 256u; ++k) {
+    cmds.push_back("SB_DEF_RS " + std::to_string(k) + " 1 " + std::to_string(kMaxPtBits));
+  }
+  // Also autoDS = false for D3DRS_ZENABLE (7)
+  cmds.push_back("SB_DEF_RS 7 0 " + std::to_string(kMaxPtBits));
+  // 6) Stage 0 and Stage 3 default TSS across keys 0..33
+  for (unsigned st : {0u, 3u}) {
+    for (unsigned k = 0u; k <= 33u; ++k) {
+      cmds.push_back("SB_DEF_TSS " + std::to_string(st) + " " + std::to_string(k));
+    }
+  }
+  // 7) Exhaustive Fin 16 default sampler states
+  for (unsigned k = 0u; k < 16u; ++k) {
+    cmds.push_back("SB_DEF_SAMP 0 " + std::to_string(k));
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (unsigned k = 0u; k < 256u; ++k) {
+    unsigned expScope = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expScope), 1);
+    const bool px = stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, k);
+    const bool vx = stateBlockRenderStateSelected(StateBlockCaptureDisposition::VertexState, k);
+    const unsigned gotScope = (px ? 1u : 0u) | (vx ? 2u : 0u);
+    CHECK_EQ(gotScope, expScope);
+    CHECK_EQ(stateBlockRenderStateSelected(StateBlockCaptureDisposition::All, k) ? 1u : 0u, 1u);
+  }
+  for (unsigned k = 0u; k < 64u; ++k) {
+    unsigned expScope = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expScope), 1);
+    const bool px =
+        stateBlockTextureStageStateSelected(StateBlockCaptureDisposition::PixelState, k);
+    const bool vx =
+        stateBlockTextureStageStateSelected(StateBlockCaptureDisposition::VertexState, k);
+    CHECK_EQ(((px ? 1u : 0u) | (vx ? 2u : 0u)), expScope);
+  }
+  for (unsigned k = 0u; k < 16u; ++k) {
+    unsigned expScope = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expScope), 1);
+    const bool px = stateBlockSamplerStateSelected(StateBlockCaptureDisposition::PixelState, k);
+    const bool vx = stateBlockSamplerStateSelected(StateBlockCaptureDisposition::VertexState, k);
+    CHECK_EQ(((px ? 1u : 0u) | (vx ? 2u : 0u)), expScope);
+  }
+  for (unsigned c = 0u; c < 22u; ++c) {
+    unsigned expScope = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expScope), 1);
+    const auto cat = static_cast<StateBlockCaptureCategory>(c);
+    const bool px =
+        stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::PixelState, cat);
+    const bool vx =
+        stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::VertexState, cat);
+    CHECK_EQ(((px ? 1u : 0u) | (vx ? 2u : 0u)), expScope);
+  }
+  for (unsigned k = 0u; k < 256u; ++k) {
+    unsigned long long expVal = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expVal), 1);
+    CHECK_EQ(dxmt9::d3d9::defaultRenderStateValue(k, true, 64.0f),
+             static_cast<std::uint32_t>(expVal));
+  }
+  {
+    unsigned long long expVal = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expVal), 1);
+    CHECK_EQ(dxmt9::d3d9::defaultRenderStateValue(7u, false, 64.0f),
+             static_cast<std::uint32_t>(expVal));
+  }
+  for (unsigned st : {0u, 3u}) {
+    for (unsigned k = 0u; k <= 33u; ++k) {
+      unsigned long long expVal = 0;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expVal), 1);
+      CHECK_EQ(dxmt9::d3d9::defaultTextureStageStateValue(st, k),
+               static_cast<std::uint32_t>(expVal));
+    }
+  }
+  for (unsigned k = 0u; k < 16u; ++k) {
+    unsigned long long expVal = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expVal), 1);
+    CHECK_EQ(dxmt9::d3d9::defaultSamplerStateValue(0u, k), static_cast<std::uint32_t>(expVal));
+  }
+  CHECK_EQ(idx, responses.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -989,9 +1100,11 @@ int main(int argc, char** argv) {
   testStateFormatSemanticsDifferential(oraclePath, totalQueries);
   testPhaseBSemanticsDifferential(oraclePath, totalQueries);
   testOptSemanticsDifferential(oraclePath, totalQueries);
+  testStateBlockSemanticsDifferential(oraclePath, totalQueries);
 
-  std::printf("semantics_lean_differential_prop_spec: PASS (%" PRIu64
-              " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28 domains)\n",
-              totalQueries);
+  std::printf(
+      "semantics_lean_differential_prop_spec: PASS (%" PRIu64
+      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..29 domains)\n",
+      totalQueries);
   return 0;
 }

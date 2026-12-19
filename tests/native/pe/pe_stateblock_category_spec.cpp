@@ -329,14 +329,28 @@ void testCandidateAbaAndDomains() {
                                                StateBlockCaptureCategory::Texture),
         "vertex/pixel category filtering");
   check(stateBlockRenderStateSelected(StateBlockCaptureDisposition::VertexState, 22u) &&
+            stateBlockRenderStateSelected(StateBlockCaptureDisposition::VertexState, 28u) &&
             !stateBlockRenderStateSelected(StateBlockCaptureDisposition::VertexState, 27u) &&
+            !stateBlockRenderStateSelected(StateBlockCaptureDisposition::VertexState, 168u) &&
+            !stateBlockRenderStateSelected(StateBlockCaptureDisposition::VertexState, 171u) &&
             stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 27u) &&
+            stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 36u) &&
+            stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 37u) &&
+            stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 38u) &&
+            stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 168u) &&
+            stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 171u) &&
+            stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 176u) &&
+            !stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 28u) &&
             !stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 137u) &&
+            stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::VertexState,
+                                              StateBlockCaptureCategory::StreamFrequency) &&
+            !stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::PixelState,
+                                               StateBlockCaptureCategory::StreamFrequency) &&
             stateBlockTextureStageStateSelected(StateBlockCaptureDisposition::VertexState, 24u) &&
             !stateBlockTextureStageStateSelected(StateBlockCaptureDisposition::VertexState, 1u) &&
             stateBlockSamplerStateSelected(StateBlockCaptureDisposition::PixelState, 6u) &&
             !stateBlockSamplerStateSelected(StateBlockCaptureDisposition::PixelState, 13u),
-        "vertex/pixel key filtering");
+        "vertex/pixel key filtering (R-VERIF-29)");
 
   StateBlockRecorded vertexInput{};
   std::uint32_t releasedDeclarations = 0u;

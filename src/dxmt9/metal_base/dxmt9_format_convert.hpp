@@ -91,12 +91,9 @@ metal_base::BlendFactor toBlendFactor(u32 value, bool alphaLane = false);
 // and D3DBLEND_BOTHINVSRCALPHA forces (InvSrcAlpha, SrcAlpha) regardless of dst.
 // Reflected from Lean 4 (`StateFormatSemantics.lean`, R-VERIF-20.2 / R-VERIF-22).
 inline constexpr void resolveLegacyBothBlendPair(u32& src, u32& dst) noexcept {
-  if (src < generated::kLegacyBothBlendPairTable.size()) {
-    const auto& entry = generated::kLegacyBothBlendPairTable[src];
-    if (entry.overridesDst) {
-      src = entry.src;
-      dst = entry.dst;
-    }
+  if (const auto pair = generated::lookupLegacyBothBlendPair(src)) {
+    src = pair->src;
+    dst = pair->dst;
   }
 }
 metal_base::CullMode toCullMode(u32 value);

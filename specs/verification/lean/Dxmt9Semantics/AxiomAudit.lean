@@ -117,3 +117,15 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.Opt.opt_pow_strength_reduction_sound
 #print axioms Dxmt9Semantics.Opt.buggy_unguarded_pow_negative_base_refuted
 #print axioms Dxmt9Semantics.Opt.opt_lrp_endpoints_sound
+
+-- R-VERIF-29: StateBlock Capture/Apply Set Algebra & D3D9 Default State
+#print axioms Dxmt9Semantics.StateBlock.stateBlock_disposition_mapping
+#print axioms Dxmt9Semantics.StateBlock.stateBlock_renderState_exact_counts
+#print axioms Dxmt9Semantics.StateBlock.stateBlock_pixel_critical_states_included
+#print axioms Dxmt9Semantics.StateBlock.stateBlock_vertex_critical_states_included
+#print axioms Dxmt9Semantics.StateBlock.stateBlock_tss_exact_partition
+#print axioms Dxmt9Semantics.StateBlock.stateBlock_sampler_disjoint_cover
+#print axioms Dxmt9Semantics.StateBlock.stateBlock_category_partition
+#print axioms Dxmt9Semantics.StateBlock.stateBlock_default_state_invariants
+#print axioms Dxmt9Semantics.StateBlock.stateBlock_capture_apply_laws
+#print axioms Dxmt9Semantics.StateBlock.buggy_pre_fix_stateblock_omissions_refuted

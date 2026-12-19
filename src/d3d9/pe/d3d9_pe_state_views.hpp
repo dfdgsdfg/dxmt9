@@ -1,6 +1,7 @@
 #pragma once
 
 #include "d3d9_pe_state_tables.hpp"
+#include "wire/d3d9_stateblock_tables.generated.hpp"
 
 // These interfaces are deliberately only forward-declared here.  The shadow
 // stores COM identity tokens, never dereferences them; this keeps the native
@@ -364,78 +365,41 @@ constexpr StateBlockCaptureDisposition stateBlockCaptureDispositionFromType(
                       : StateBlockCaptureDisposition::All;
 }
 
-constexpr bool stateBlockCaptureCategorySelected(StateBlockCaptureDisposition disposition,
-                                                 StateBlockCaptureCategory category) noexcept {
-  if (disposition == StateBlockCaptureDisposition::All ||
-      disposition == StateBlockCaptureDisposition::Explicit) {
-    return true;
-  }
-  if (disposition == StateBlockCaptureDisposition::VertexState) {
-    switch (category) {
-      case StateBlockCaptureCategory::RenderState:
-      case StateBlockCaptureCategory::TextureStageState:
-      case StateBlockCaptureCategory::SamplerState:
-      case StateBlockCaptureCategory::VertexShader:
-      case StateBlockCaptureCategory::Fvf:
-      case StateBlockCaptureCategory::VertexDeclaration:
-      case StateBlockCaptureCategory::Light:
-      case StateBlockCaptureCategory::LightEnable:
-      case StateBlockCaptureCategory::VertexConstants:
-        return true;
-      default:
-        return false;
-    }
-  }
-  switch (category) {
-    case StateBlockCaptureCategory::RenderState:
-    case StateBlockCaptureCategory::TextureStageState:
-    case StateBlockCaptureCategory::SamplerState:
-    case StateBlockCaptureCategory::PixelShader:
-    case StateBlockCaptureCategory::PixelConstants:
+constexpr bool stateBlockScopeSelected(StateBlockCaptureDisposition disposition,
+                                       dxmt9::d3d9::generated::StateBlockScope scope) noexcept {
+  switch (disposition) {
+    case StateBlockCaptureDisposition::All:
+    case StateBlockCaptureDisposition::Explicit:
       return true;
-    default:
-      return false;
+    case StateBlockCaptureDisposition::VertexState:
+      return dxmt9::d3d9::generated::scopeIncludesVertex(scope);
+    case StateBlockCaptureDisposition::PixelState:
+      return dxmt9::d3d9::generated::scopeIncludesPixel(scope);
   }
+  return false;
 }
 
-// D3D9's mixed render/TSS/sampler families have vertex and pixel subsets.
-// These are the numeric D3D9 enum values, kept here so the host shadow header
-// remains independent of Windows headers while matching the backend masks.
+// Proved D3D9 StateBlock membership partitions reflected from
+// `specs/verification/lean/Dxmt9Semantics/StateBlockSemantics.lean` (R-VERIF-29).
+constexpr bool stateBlockCaptureCategorySelected(StateBlockCaptureDisposition disposition,
+                                                 StateBlockCaptureCategory category) noexcept {
+  return stateBlockScopeSelected(disposition, dxmt9::d3d9::generated::lookupCategoryScope(
+                                                  static_cast<std::uint32_t>(category)));
+}
+
 constexpr bool stateBlockRenderStateSelected(StateBlockCaptureDisposition disposition,
                                              std::uint32_t key) noexcept {
-  if (disposition == StateBlockCaptureDisposition::All ||
-      disposition == StateBlockCaptureDisposition::Explicit)
-    return true;
-  if (disposition == StateBlockCaptureDisposition::VertexState) {
-    return key == 9u || key == 22u || key == 29u || (key >= 34u && key <= 38u) || key == 48u ||
-           (key >= 136u && key <= 137u) || key == 139u || (key >= 140u && key <= 143u) ||
-           (key >= 145u && key <= 148u) || key == 151u || key == 152u ||
-           (key >= 154u && key <= 163u) || key == 166u || key == 167u || key == 170u ||
-           (key >= 172u && key <= 173u) || (key >= 178u && key <= 184u);
-  }
-  return key == 7u || key == 8u || key == 9u || key == 14u || key == 15u || key == 16u ||
-         key == 19u || key == 20u || (key >= 23u && key <= 27u) || (key >= 52u && key <= 60u) ||
-         (key >= 128u && key <= 135u) || key == 174u || key == 175u ||
-         (key >= 185u && key <= 195u) || (key >= 198u && key <= 209u);
+  return stateBlockScopeSelected(disposition, dxmt9::d3d9::generated::lookupRenderStateScope(key));
 }
 
 constexpr bool stateBlockTextureStageStateSelected(StateBlockCaptureDisposition disposition,
                                                    std::uint32_t key) noexcept {
-  if (disposition == StateBlockCaptureDisposition::All ||
-      disposition == StateBlockCaptureDisposition::Explicit)
-    return true;
-  if (disposition == StateBlockCaptureDisposition::VertexState) return key == 11u || key == 24u;
-  return (key >= 1u && key <= 11u) || (key >= 22u && key <= 24u) || (key >= 26u && key <= 28u) ||
-         key == 32u;
+  return stateBlockScopeSelected(disposition, dxmt9::d3d9::generated::lookupTssScope(key));
 }
 
 constexpr bool stateBlockSamplerStateSelected(StateBlockCaptureDisposition disposition,
                                               std::uint32_t key) noexcept {
-  if (disposition == StateBlockCaptureDisposition::All ||
-      disposition == StateBlockCaptureDisposition::Explicit)
-    return true;
-  return disposition == StateBlockCaptureDisposition::VertexState ? key == 13u
-                                                                  : key >= 1u && key <= 12u;
+  return stateBlockScopeSelected(disposition, dxmt9::d3d9::generated::lookupSamplerStateScope(key));
 }
 
 inline std::uint32_t textureStageSlot(std::uint32_t stage) noexcept {

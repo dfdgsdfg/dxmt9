@@ -17,6 +17,7 @@ open Dxmt9Semantics.ResourceCopy
 open Dxmt9Semantics.D3dbc
 open Dxmt9Semantics.Ffp
 open Dxmt9Semantics.Opt
+open Dxmt9Semantics.StateBlock
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -315,6 +316,12 @@ private def copyOpOfNat? : Nat → Option CopyOp
   | 3 => some .getRenderTargetData
   | _ => none
 
+private def sbScopeId : StateBlockScope → Nat
+  | .none => 0
+  | .pixelOnly => 1
+  | .vertexOnly => 2
+  | .pixelAndVertex => 3
+
 private def handleLine (line : String) : String :=
   let toks := (line.trimAscii.toString.splitOn " ").filter (· ≠ "") |>.toArray
   if toks.isEmpty then ""
@@ -550,6 +557,58 @@ private def handleLine (line : String) : String :=
         match toks[1]!.toNat? with
         | some k => s!"{powStrengthReduceKind k}"
         | none => "ERR"
+      else "ERR"
+    | "SB_RS_SCOPE" =>
+      -- SB_RS_SCOPE <key> -> <scopeId>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some k => s!"{sbScopeId (renderStateScope k)}"
+        | none => "ERR"
+      else "ERR"
+    | "SB_TSS_SCOPE" =>
+      -- SB_TSS_SCOPE <key> -> <scopeId>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some k => s!"{sbScopeId (tssScope k)}"
+        | none => "ERR"
+      else "ERR"
+    | "SB_SAMP_SCOPE" =>
+      -- SB_SAMP_SCOPE <key> -> <scopeId>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some k => s!"{sbScopeId (samplerStateScope k)}"
+        | none => "ERR"
+      else "ERR"
+    | "SB_CAT_SCOPE" =>
+      -- SB_CAT_SCOPE <catOrd> -> <scopeId>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some idx =>
+          match allCategories[idx]? with
+          | some c => s!"{sbScopeId (categoryScope c)}"
+          | none => "0"
+        | none => "ERR"
+      else "ERR"
+    | "SB_DEF_RS" =>
+      -- SB_DEF_RS <key> <autoDS01> <maxPtBits> -> <val>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? with
+        | some k, some ads, some mp => s!"{defaultRenderStateValue k (ads != 0) mp}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "SB_DEF_TSS" =>
+      -- SB_DEF_TSS <stage> <key> -> <val>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some st, some k => s!"{defaultTextureStageStateValue st k}"
+        | _, _ => "ERR"
+      else "ERR"
+    | "SB_DEF_SAMP" =>
+      -- SB_DEF_SAMP <sampler> <key> -> <val>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some sm, some k => s!"{defaultSamplerStateValue sm k}"
+        | _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 
