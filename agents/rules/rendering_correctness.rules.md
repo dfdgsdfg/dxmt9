@@ -19,8 +19,9 @@ while emitting wrong pixels only after a rare state sequence. Treat formal or
 exhaustive refinement as the first correctness layer, and use long wild runs as
 discovery/final integration evidence. The normative contract is
 `specs/verification/requirements.md` (`R-VERIF-1.5`–`1.8`, `R-VERIF-6.4`),
-`specs/verification/ring-proofs/requirements.md` (`R-VERIF-10.1`–`10.9`), and
-`specs/verification/formal-proofs/requirements.md` (`R-VERIF-11.1`–`17.2`).
+`specs/verification/ring-proofs/requirements.md` (`R-VERIF-10.1`–`10.9`),
+`specs/verification/formal-proofs/requirements.md` (`R-VERIF-11.1`–`17.2`), and
+`specs/verification/semantic-proofs/requirements.md` (`R-VERIF-18.1`–`21.3`).
 Use [test selection and replay](test.rules.md) for generated cases and
 temporal controls. A high-cost input can motivate a change before this
 sequence begins. Promotion still requires the applicable layers below.
@@ -46,11 +47,17 @@ bounds, and arbitrary-length trace refinement when a lane changes any of these:
 - **Tier 3 shader policy tables (`R-VERIF-16`):** AIR sampler cache-axis
   projection, direct VS constant-bank slot/upload decisions, dual-backend
   key isolation, or `ps_3_0+` FFP fog/alpha gating;
+- **API semantic translation (`R-VERIF-18`–`21`):** D3D9-to-Metal coordinate /
+  half-pixel / `POSITIONT` / `VPOS` / cull / depth-bias transforms, shader
+  `def`-overlay / address-clamp / ALU / `FsVolatile` / FFP fog lowering, or
+  format / swizzle / blend / stencil / compare / write-mask tables — prove
+  `Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))` against independent source and
+  target API models instead of self-testing the C++ formula;
 - worker/coordinator interleavings, wakeups, joins, or failure boundaries.
 
-Pure value transforms such as format tables or shader math normally use
-unit/property tests instead. Record the reason when formal refinement is not
-applicable; do not silently omit it because the wild test is convenient.
+Other pure value helpers outside `R-VERIF-18`–`20` may use unit/property tests.
+Record the reason when formal refinement is not applicable; do not silently omit
+it because the wild test is convenient.
 
 ## Required Evidence Order
 

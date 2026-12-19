@@ -49,21 +49,25 @@ cover filenames, includes and Meson registration.
 
 ## Verify unbounded invariants with Lean 4 & differential oracles
 
-For ring protocols (`R-VERIF-10`, active under `specs/verification/lean/`) and
+For ring protocols (`R-VERIF-10`, active under `specs/verification/lean/`),
 Tier 1–3 stateful and shader-policy domains (`R-VERIF-11`–`17`,
-`specs/verification/formal-proofs/`), combine four non-substitutable layers:
+`specs/verification/formal-proofs/`), and D3D9-to-Metal API semantic translation
+domains (`R-VERIF-18`–`21`, `specs/verification/semantic-proofs/`), combine
+non-substitutable layers:
 
-- **Lean 4 (unbounded safety & refinement):** Pure `Init`/`Std` only (no
-  `Mathlib`, no network fetches, zero `sorry`/`admit`/custom axioms). Audited by
-  `scripts/check/verify_lean_rings.sh` (`dxmt9-verify-lean-rings`) and
-  `scripts/check/verify_lean_formal.sh` (`dxmt9-verify-lean-formal`; both exit
-  `77` when `lake` is not installed). Never link Lean artifacts into runtime
-  DLL/SO binaries.
+- **Lean 4 (unbounded safety, refinement & semantic soundness):** Pure
+  `Init`/`Std` only (no `Mathlib`, no network fetches, zero `sorry`/`admit`/
+  custom axioms). Audited by `scripts/check/verify_lean_rings.sh`
+  (`dxmt9-verify-lean-rings`), `scripts/check/verify_lean_formal.sh`
+  (`dxmt9-verify-lean-formal`), and `scripts/check/verify_lean_semantics.sh`
+  (`dxmt9-verify-lean-semantics`; all exit `77` when `lake` is not installed).
+  Never link Lean artifacts into runtime DLL/SO binaries.
 - **Executable Lean oracle + C++ differential spec:** Drive production C++
   headers and the compiled Lean oracles (`dxmt9-ring-lean-oracle`,
-  `dxmt9-state-lean-oracle`, `dxmt9-formal-lean-oracle`) on identical boundary
-  and seeded traces (`dxmt9-ring-lean-differential-spec`,
-  `dxmt9-state-lean-differential-spec`, `dxmt9-formal-lean-differential-spec`).
+  `dxmt9-state-lean-oracle`, `dxmt9-formal-lean-oracle`,
+  `dxmt9-semantics-lean-oracle`) on identical boundary and seeded traces
+  (`dxmt9-ring-lean-differential-spec`, `dxmt9-state-lean-differential-spec`,
+  `dxmt9-formal-lean-differential-spec`, `dxmt9-semantics-lean-differential-spec`).
   Any mismatch is an immediate failure that must be minimized into a permanent
   Cargo-free regression under `tests/native/`.
 - **Ephyra exploratory falsification:** Run seeded PBT drivers (`ring_proof_pbt`,

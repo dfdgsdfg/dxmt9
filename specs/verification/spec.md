@@ -415,7 +415,8 @@ Traceability: `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12`.
 ## Unbounded Lean 4 proofs and differential binding
 
 Traceability: `R-VERIF-10.1`–`10.9` (rings, implemented),
-`R-VERIF-11.1`–`17.2` (Tier 1–3 stateful and shader-policy subsystems, specified).
+`R-VERIF-11.1`–`17.2` (Tier 1–3 stateful and shader-policy subsystems, implemented),
+`R-VERIF-18.1`–`21.3` (D3D9 -> Transform -> Metal API semantic translation soundness, specified).
 
 - **Rings (`R-VERIF-10`, active):** See
   [ring-proofs/requirements.md](ring-proofs/requirements.md),
@@ -425,7 +426,7 @@ Traceability: `R-VERIF-10.1`–`10.9` (rings, implemented),
   (`ring-proof`) contract covering the Shared Command Ring, Shared Upload Ring,
   UMA Constant & UP Ring, Metal Bump Ring Policy, and Dynamic Buffer Rename &
   Packed Direct Ring.
-- **Tier 1–3 stateful & shader-policy subsystems (`R-VERIF-11`–`17`, roadmap):**
+- **Tier 1–3 stateful & shader-policy subsystems (`R-VERIF-11`–`17`, active):**
   See [formal-proofs/requirements.md](formal-proofs/requirements.md),
   [formal-proofs/spec.md](formal-proofs/spec.md), and
   [formal-proofs/gap.md](formal-proofs/gap.md) for the unbounded Lean 4 +
@@ -435,3 +436,12 @@ Traceability: `R-VERIF-10.1`–`10.9` (rings, implemented),
   Lifecycle & Replay Receipts (`R-VERIF-14`), PE↔Unix V2 Chunk Validation
   (`R-VERIF-15`), and Shader Cache Axes / Direct Constant Banks / Backend & FFP
   Gating (`R-VERIF-16`).
+- **API semantic translation soundness (`R-VERIF-18`–`21`, specified):**
+  See [semantic-proofs/requirements.md](semantic-proofs/requirements.md),
+  [semantic-proofs/spec.md](semantic-proofs/spec.md), and
+  [semantic-proofs/gap.md](semantic-proofs/gap.md) for the independent
+  `Sem_D3D9` -> `Translate` -> `Sem_Metal` commutative-diagram Lean 4 proofs
+  (`Dxmt9Semantics`), C++ differential oracle (`dxmt9-semantics-lean-differential-spec`),
+  and Metal GPU hardware grounding (`dxmt9-semantics-metal-gpu-oracle-spec`)
+  covering coordinates/rasterization (`R-VERIF-18`), shader constants/ALU
+  lowering (`R-VERIF-19`), and state/format/swizzle translation (`R-VERIF-20`).

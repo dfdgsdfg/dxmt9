@@ -1,0 +1,106 @@
+---
+type: "Spec"
+title: "API Semantic Translation Verification Specification (D3D9 -> Transform -> Metal)"
+description: "Architecture, commutative-diagram Lean 4 modules, executable C++ differential oracle binding, and Metal GPU hardware grounding for Priorities 1–3 semantic translation proofs."
+tags: [specs, verification, semantic-proofs, lean4, metal, d3d9, spec]
+---
+
+# API Semantic Translation Verification Specification
+
+## Overview
+
+This specification defines the **Source API (`Sem_D3D9`) → Transform (`Translate`)
+→ Target API (`Sem_Metal`)** formal verification architecture fulfilling
+[requirements.md](requirements.md) (`R-VERIF-18`–`21`).
+
+While [ring-proofs](../ring-proofs/spec.md) (`R-VERIF-10`) and
+[formal-proofs](../formal-proofs/spec.md) (`R-VERIF-11`–`17`) prove stateful
+ring, pass-graph, lifetime, query, wire, and policy-table invariants,
+`Dxmt9Semantics` closes the orthogonal failure class of **semantic translation
+inversion** (such as inverted Y-axis half-pixel fixups, missing `def` constant
+overlays on a single lowering branch, or mis-mapped blend/swizzle tables).
+
+Active implementation status is tracked in [gap.md](gap.md).
+
+---
+
+## Commutative-Diagram Architecture
+
+```mermaid
+flowchart LR
+  D3D["Source API Input<br/>D3D9 Vertex / Shader / State"] --> SEM_D3D["Independent D3D9 Semantics<br/>Sem_D3D9 (Lean Spec Axioms)"]
+  D3D --> TRANS["dxmt9 Translation<br/>Translate (Lean Model)"]
+  TRANS --> SEM_MTL["Independent Metal Semantics<br/>Sem_Metal (Lean Spec Axioms)"]
+  SEM_D3D -->|"Lift (exact pixel/channel/value map)"| EQ{"Lean 4 Theorem<br/>Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))"}
+  SEM_MTL --> EQ
+  TRANS <-->|"dxmt9-semantics-lean-oracle<br/>dxmt9-semantics-lean-differential-spec"| CPP["Production C++ Owners<br/>core_format.cpp, dxmt9_direct_metal_constants.cpp,<br/>dxmt9_format_convert.cpp, dxmt9_draw_state.hpp"]
+  SEM_MTL <-->|"Hardware Axiom Grounding<br/>dxmt9-semantics-metal-gpu-oracle-spec"| GPU["Apple Silicon Metal GPU<br/>Actual Rasterizer, MSL & Direct AIR"]
+```
+
+### Why Three Non-Substitutable Layers Are Required
+
+1. **Lean 4 Commutative Proof (`Dxmt9Semantics`)** eliminates tautological
+   tests: changing `halfPixelFixup.y` from `-1/H` to `+1/H` breaks the theorem
+   `half_pixel_fixup_lifts_d3d9_to_metal_center` directly at proof-check time,
+   because `Sem_D3D9` and `Sem_Metal` are stated independently of the fixup
+   formula.
+2. **Executable Lean Oracle ↔ Production C++ Differential Spec** eliminates
+   model-code drift: every constant, sign, enum mapping, and canonicalization
+   rule proved in Lean is compared directly against the compiled C++ production
+   functions.
+3. **Metal GPU Hardware Grounding Oracle** eliminates specification-vs-hardware
+   drift: real Apple Metal GPU renders confirm that `Sem_Metal` (top-down NDC Y
+   polarity, `+0.5` pixel centers, `VPOS`, Direct AIR / MSL codegen, swizzle
+   views, cull polarity, alpha-test discard) matches physical GPU behavior.
+
+---
+
+## Module Layout & Production Owners
+
+| Priority | Req ID | Lean 4 Module (`specs/verification/lean/Dxmt9Semantics/`) | Production C++ Owners | Downstream GPU Grounding |
+|---|---|---|---|---|
+| **Priority 1** | `R-VERIF-18` | `CoordSemantics.lean` | `src/d3d9/core/core_format.cpp` (`halfPixelFixup`), `src/dxmt9/metal/dxmt9_direct_metal_constants.cpp` (`progVsFixupConstants`, `ffpVertexConstants`), `src/dxmt9/shader/dxmt9_ffp_shaders.cpp` (`POSITIONT`), `src/dxmt9/shader/dxmt9_shader_ssa_msl.cpp` / `dxmt9_shader_air_ops.cpp` (`VPOS`/`VFACE`), `src/dxmt9/metal_base/dxmt9_format_convert.cpp` (`toCullMode`, `toMetalDepthBiasConstant`) | Full-screen quad row `0` / `H-1` hit test, `POSITIONT` vs Prog VS parity, `VPOS` exact `(i, j)` readback |
+| **Priority 2** | `R-VERIF-19` | `ShaderSemantics.lean` | `src/dxmt9/shader/dxmt9_shader_air_emitter.cpp`, `src/dxmt9/shader/dxmt9_shader_air_ops.cpp`, `src/dxmt9/shader/dxmt9_shader_ssa_msl.cpp`, `src/dxmt9/shader/dxmt9_draw_state.hpp` (`makeFsVolatile`, `resolveFfpFogActive`), `src/dxmt9/shader/dxmt9_vs_const_banks.hpp` | `dxmt9-shader-air-runtime-abi-spec` (flat & banked relative `def` overlay parity), `dxmt9_mul(0, NaN/Inf)` & `cmp` GPU parity, alpha-test discard probes |
+| **Priority 3** | `R-VERIF-20` | `StateFormatSemantics.lean` | `src/dxmt9/metal_base/dxmt9_format_convert.{hpp,cpp}` (`toPixelFormat`, `toSrgbPixelFormat`, `toShaderReadSwizzle`, `formatHasDepthAspect`, `formatHasStencilAspect`, `toFormatMetalPolicy`, `toCompareFunction`, `toBlendOperation`, `toBlendFactor`, `toStencilOperation`, `toCullMode`, `toColorWriteMask`) | `X8R8G8B8` alpha-one, `L8`/`A8L8` swizzle, `D3DCULL_CW`/`CCW`, blend/compare readback |
+| **Audit & Oracle** | `R-VERIF-21` | `AxiomAudit.lean`, `OracleMain.lean`, `../Dxmt9Semantics.lean` | `scripts/check/verify_lean_semantics.sh`, `tests/native/metal/semantics_lean_differential_prop_spec.cpp`, `tests/native/metal/semantics_metal_gpu_oracle_spec.mm` | `dxmt9-verify-lean-semantics`, `dxmt9-semantics-lean-differential-spec`, `dxmt9-semantics-metal-gpu-oracle-spec` |
+
+---
+
+## Exact Arithmetic Design (Pure `Init`/`Std`, Zero `Mathlib`)
+
+To remain 100% `Init`/`Std`-only (`R-VERIF-21.1`) without introducing floating-point
+axioms or `Mathlib` dependencies, `CoordSemantics.lean` and `ShaderSemantics.lean`
+use a minimal exact rational type `Rat2` (`num : Int`, `den : Nat`, `den > 0`,
+with cross-multiplication equivalence `a.num * b.den = b.num * a.den`) and an
+explicit extended IEEE value ADT (`ExtVal := zero | finite (v : Rat2) (nonzero) | inf (neg : Bool) | nan`):
+
+- Exact rational proofs cleanly prove algebraic identities such as:
+  $$\mathrm{vx} + \frac{(1 - (y_{\mathrm{ndc}} - 1/H)) \cdot H}{2} = \left(\mathrm{vx} + \frac{(1 - y_{\mathrm{ndc}}) \cdot H}{2}\right) + \frac{1}{2}$$
+  for ALL `W > 0`, `H > 0`, and rational `y_ndc` — not just finite sample points.
+- `ExtVal` cleanly separates D3D9 `0 * NaN = 0` / `0 * Inf = 0` guarded
+  multiplication from IEEE `0 * NaN = NaN` without relying on opaque hardware
+  `Float` primitives.
+
+---
+
+## Proof Scope vs. Non-Goals
+
+| Domain | Proven in Lean 4 + Differential Spec | Grounded by GPU Oracle / Outside Lean 4 |
+|---|---|---|
+| Coordinates & Rasterizer (`R-VERIF-18`) | Exact rational `halfPixelFixup` sign & magnitude, `POSITIONT` equivalence, `VPOS` exact inversion, cull/winding polarity, scissor containment, clip-Z & depth-bias sign/scale | IEEE-754 float32 rounding, subpixel tie-breaking rules, MSAA sample positions, Apple GPU hardware rasterizer |
+| Shader Lowering (`R-VERIF-19`) | Path-independent `def` constant overlay across `(Static\|Relative) × (Flat\|Banked)`, unbounded `a0.x` & scratch clamping, `dxmt9_mul`/`cmp`/`slt`/`sge`/`sat` laws, `FsVolatile` alpha-test & FFP fog canonicalization | Full D3DBC parser/SSA IR/LLVM bitcode serialization, Apple Metal compiler optimization, AGX ISA (`dxmt9-shader-agx-audit`) |
+| State & Format Translation (`R-VERIF-20`) | Channel-by-channel RGBA reconstruction for all D3D9 formats + swizzles, depth/stencil aspect preservation, compare/blend/stencil/cull/write-mask semantic preservation, sRGB & view-usage policy | Metal driver texture-view compression/decompression, BCn hardware block decoding, blend-unit float rounding |
+
+---
+
+## Verification Entry Points
+
+- `scripts/check/verify_lean_semantics.sh` (`dxmt9-verify-lean-semantics`):
+  static `sorry`/`admit`/`axiom` scan, `lake build Dxmt9Semantics dxmt9-semantics-lean-oracle`
+  with `-DwarningAsError=true`, core-only `#print axioms` audit, and oracle smoke
+  test (exits `77` when `lake` is absent).
+- `dxmt9-semantics-lean-differential-spec`: drives `dxmt9-semantics-lean-oracle`
+  side-by-side with production C++ translation functions across all Priority 1–3
+  domains.
+- `dxmt9-semantics-metal-gpu-oracle-spec`: executes Metal GPU hardware grounding
+  checks on Apple Silicon (`metal+gpu` suite).
