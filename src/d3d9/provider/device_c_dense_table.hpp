@@ -74,7 +74,10 @@ public:
       return 0u;
     }
 
-    slot.ptr.store(object, std::memory_order_relaxed);
+    // Release store on ptr synchronizes-with findLockFree()'s acquire load so a
+    // concurrent reader observing a reused slot's new ptr is guaranteed under
+    // C++11/RC11 to observe the prior erase()'s invalidated tag on re-check.
+    slot.ptr.store(object, std::memory_order_release);
     slot.tag.store((static_cast<std::uint64_t>(gen) << 1u) | 1ull, std::memory_order_release);
     return packId(slotIndex, gen);
   }
@@ -103,8 +106,11 @@ public:
     const bool retire = (gen >= kMaxGeneration);
     const std::uint32_t nextGen = retire ? kMaxGeneration : (gen + 1u);
     // Clear occupied bit and advance generation BEFORE clearing ptr.
+    // The seq_cst fence prevents ARM64 STLR+STR reordering of ptr=nullptr ahead
+    // of tag=nextGen, and the release store on ptr pairs with findLockFree().
     slot.tag.store(static_cast<std::uint64_t>(nextGen) << 1u, std::memory_order_release);
-    slot.ptr.store(nullptr, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    slot.ptr.store(nullptr, std::memory_order_release);
     if (!retire) {
       freeSlots_.push_back(slotIndex);
     }
@@ -129,10 +135,10 @@ public:
     if (slot.tag.load(std::memory_order_acquire) != expectedTag) {
       return nullptr;
     }
-    T* result = slot.ptr.load(std::memory_order_relaxed);
-    // Re-check tag after loading ptr so concurrent erase+reuse cannot race.
-    std::atomic_thread_fence(std::memory_order_acquire);
-    if (slot.tag.load(std::memory_order_relaxed) != expectedTag) {
+    // Acquire load on ptr pairs with insert()/erase() release stores and orders
+    // the ptr read strictly before the trailing tag re-check under RC11 & ARM64.
+    T* result = slot.ptr.load(std::memory_order_acquire);
+    if (slot.tag.load(std::memory_order_acquire) != expectedTag) {
       return nullptr;
     }
     return result;

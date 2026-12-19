@@ -227,9 +227,12 @@ bool DirectEncodeQueue::hasAdmissionRoom(std::size_t bytes) const noexcept {
 
 void DirectEncodeQueue::setSharedCommandIngestCallback(SharedCommandIngestFn fn, void* ctx,
                                                        D9CSharedCommandRingHeader* hdr) noexcept {
+  // Dekker barrier paired with pollSharedCommandIngest(): both sides must use
+  // seq_cst store+load so Reader cannot miss ingestEnabled_=false while Writer
+  // observes ingestActiveCount_==0 and mutates non-atomic ingestFn_/ingestCtx_.
   ingestEnabled_.store(false, std::memory_order_seq_cst);
-  sharedRingHeaderAtomic_.store(nullptr, std::memory_order_release);
-  while (ingestActiveCount_.load(std::memory_order_acquire) != 0u) {
+  sharedRingHeaderAtomic_.store(nullptr, std::memory_order_seq_cst);
+  while (ingestActiveCount_.load(std::memory_order_seq_cst) != 0u) {
     cpuRelax();
   }
   ingestFn_ = fn;
@@ -350,7 +353,7 @@ bool DirectEncodeQueue::pollSharedCommandIngest(DirectQueueItem* directOut,
       __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
     return false;
   }
-  ingestActiveCount_.fetch_add(1u, std::memory_order_acq_rel);
+  ingestActiveCount_.fetch_add(1u, std::memory_order_seq_cst);
   struct ActiveGuard {
     std::atomic<std::uint32_t>& count;
     DirectEncodeQueue* prevQueue;
@@ -370,7 +373,7 @@ bool DirectEncodeQueue::pollSharedCommandIngest(DirectQueueItem* directOut,
     workerDirectOut = directOut;
     workerTookDirect = false;
   }
-  if (!ingestEnabled_.load(std::memory_order_acquire) ||
+  if (!ingestEnabled_.load(std::memory_order_seq_cst) ||
       !sharedRingHeaderAtomic_.load(std::memory_order_acquire) || !ingestFn_ || !ingestCtx_) {
     return false;
   }
@@ -491,7 +494,9 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
         }
       }
       if (!reserved) {
-        queuedBytesAtomic_.fetch_sub(item.chargedBytes, std::memory_order_acq_rel);
+        // Dekker barrier paired with waitAdmission()/enqueue() waiter path:
+        // fetch_sub MUST be seq_cst so SC order prevents lost wakeup.
+        queuedBytesAtomic_.fetch_sub(item.chargedBytes, std::memory_order_seq_cst);
         if (admissionWaitersAtomic_.load(std::memory_order_seq_cst) != 0u) {
           std::lock_guard lock(mutex_);
           admissionCv_.notify_all();
@@ -570,7 +575,7 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
       const std::size_t bytes = item.chargedBytes;
       out = std::move(item);
       slot.item.reset();
-      queuedBytesAtomic_.fetch_sub(bytes, std::memory_order_acq_rel);
+      queuedBytesAtomic_.fetch_sub(bytes, std::memory_order_seq_cst);
       slot.seq.store(head + kSpscRingCapacity, std::memory_order_seq_cst);
       spscHead_.store(head + 1u, std::memory_order_seq_cst);
       if (admissionWaitersAtomic_.load(std::memory_order_seq_cst) != 0u) {
@@ -735,7 +740,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       const std::size_t bytes = item.chargedBytes;
       out = std::move(item);
       slot.item.reset();
-      queuedBytesAtomic_.fetch_sub(bytes, std::memory_order_acq_rel);
+      queuedBytesAtomic_.fetch_sub(bytes, std::memory_order_seq_cst);
       slot.seq.store(head + kSpscRingCapacity, std::memory_order_seq_cst);
       spscHead_.store(head + 1u, std::memory_order_seq_cst);
       if (admissionWaitersAtomic_.load(std::memory_order_seq_cst) != 0u) {

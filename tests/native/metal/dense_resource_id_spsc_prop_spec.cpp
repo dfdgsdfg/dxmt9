@@ -498,6 +498,61 @@ void testDirectEncodeQueueMpscAndPendingRingStress() {
   require(queue.progress().pendingCompletions == 0u);
 }
 
+void testDekkerIngestTeardownAndDenseSeqLockStress() {
+  // 1. Dekker callback teardown vs. concurrent pollSharedCommandIngest stress.
+  DirectEncodeQueue queue;
+  D9CSharedCommandRingHeader hdr{};
+  hdr.producerSeq = 1u;
+  hdr.consumerSeq = 0u;
+  std::atomic<std::uint64_t> activeCalls{0u};
+  std::atomic<bool> stopReader{false};
+  auto ingestCb = [](void* ctx) noexcept -> bool {
+    auto* c = static_cast<std::atomic<std::uint64_t>*>(ctx);
+    c->fetch_add(1u, std::memory_order_relaxed);
+    return false;
+  };
+  std::thread reader([&]() {
+    while (!stopReader.load(std::memory_order_acquire)) {
+      (void)queue.pollSharedCommandIngest(nullptr, nullptr);
+    }
+  });
+  for (int i = 0; i < 4000; ++i) {
+    queue.setSharedCommandIngestCallback(ingestCb, &activeCalls, &hdr);
+    queue.setSharedCommandIngestCallback(nullptr, nullptr, nullptr);
+  }
+  stopReader.store(true, std::memory_order_release);
+  reader.join();
+
+  // 2. DenseDeviceSlotTable concurrent insert/erase/reuse vs. findLockFree:
+  //    an erased handle must NEVER observe the reused slot's new pointer.
+  DenseDeviceSlotTable<DummyObj> table;
+  DummyObj objA{0xAAAAu};
+  DummyObj objB{0xBBBBu};
+  std::atomic<std::uint64_t> publishedId{0u};
+  std::atomic<bool> done{false};
+  std::thread lookupThread([&]() {
+    while (!done.load(std::memory_order_acquire)) {
+      const std::uint64_t id = publishedId.load(std::memory_order_acquire);
+      if (id == 0u) continue;
+      DummyObj* p = table.findLockFree(id);
+      if (p != nullptr) {
+        require(p == &objA);
+      }
+    }
+  });
+  for (int i = 0; i < 10000; ++i) {
+    const std::uint64_t idA = table.insert(&objA);
+    require(idA != 0u);
+    publishedId.store(idA, std::memory_order_release);
+    require(table.erase(idA, &objA));
+    const std::uint64_t idB = table.insert(&objB);
+    require(idB != 0u);
+    require(table.erase(idB, &objB));
+  }
+  done.store(true, std::memory_order_release);
+  lookupThread.join();
+}
+
 }  // namespace
 
 int main() {
@@ -510,6 +565,7 @@ int main() {
   testReplayWaterlineLockFreeConcurrentStress();
   testSharedUploadRingConsumerTrackerLockFreeStress();
   testDirectEncodeQueueMpscAndPendingRingStress();
+  testDekkerIngestTeardownAndDenseSeqLockStress();
   std::printf("dense_resource_id_spsc_prop_spec: ALL PASS\n");
   return 0;
 }
