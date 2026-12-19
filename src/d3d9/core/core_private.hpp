@@ -12,7 +12,7 @@ namespace dxmt9::core {
 
 struct ResolvedAdapterIdentity {
   u32 vendorId = 0x10deu;
-  u32 deviceId = 0x0041u;
+  u32 deviceId = 0x06c0u;
   std::string description;
   std::string driver;
 };

@@ -147,6 +147,20 @@ void testCompatibilityHelpers() {
 
   // Adapter spoofing (R-CORE-1.17)
   dxmt9::util::RuntimeConfig cfg{};
+  const auto defaultIdentity = dxmt9::core::resolveAdapterIdentity(cfg);
+  check(defaultIdentity.vendorId == 0x10deu && defaultIdentity.deviceId == 0x06c0u &&
+            defaultIdentity.description == "NVIDIA GeForce GTX 480" &&
+            defaultIdentity.driver == "nvd3dum.dll",
+        "default adapter identity must report NVIDIA GeForce GTX 480 (0x10de / 0x06c0)");
+
+  const auto customCfg = dxmt9::util::parseRuntimeConfig(
+      "d3d9.customDeviceId = 0x0041\nd3d9.customDeviceDesc = \"NVIDIA GeForce 6800\"\n", "",
+      "game.exe", nullptr, nullptr);
+  const auto customIdentity = dxmt9::core::resolveAdapterIdentity(customCfg);
+  check(customIdentity.vendorId == 0x10deu && customIdentity.deviceId == 0x0041u &&
+            customIdentity.description == "NVIDIA GeForce 6800",
+        "dxmt9.conf customDeviceId/customDeviceDesc must override default adapter identity");
+
   cfg.hideNvidiaGpu = true;
   const auto hidden = dxmt9::core::resolveAdapterIdentity(cfg);
   check(hidden.vendorId == 0x1002u, "hideNvidiaGpu must switch vendor to AMD 0x1002");

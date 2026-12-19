@@ -73,14 +73,14 @@ To clear cached shader archives offline from a release bundle:
 
 ## Adapter & Legacy D3D9 Compatibility Overrides
 
-By default, `dxmt9` reports an NVIDIA profile (`0x10de` / `0x0041`) and a
+By default, `dxmt9` reports an NVIDIA profile (`0x10de` / `0x06c0`) and a
 `2048` MiB texture-memory ceiling.
 
 | Key / Variable | Values / Format | Default | Purpose |
 |---|---|---|---|
 | `d3d9.customVendorId` / `DXMT9_ADAPTER_VENDOR_ID` | hex or decimal (`0x1002`, etc.) | `0x10de` | Override reported PCI vendor ID. Non-NVIDIA vendor IDs (e.g. `0x1002`) also expose `DF16`/`DF24`. |
-| `d3d9.customDeviceId` / `DXMT9_ADAPTER_DEVICE_ID` | hex or decimal | `0x0041` | Override reported PCI device ID. |
-| `d3d9.customDeviceDesc` / `DXMT9_ADAPTER_NAME` | string | `"NVIDIA GeForce 6800"` | Override `D3DADAPTER_IDENTIFIER9::Description`. |
+| `d3d9.customDeviceId` / `DXMT9_ADAPTER_DEVICE_ID` | hex or decimal | `0x06c0` | Override reported PCI device ID. |
+| `d3d9.customDeviceDesc` / `DXMT9_ADAPTER_NAME` | string | `"NVIDIA GeForce GTX 480"` | Override `D3DADAPTER_IDENTIFIER9::Description`. |
 | `d3d9.customDriver` / `DXMT9_ADAPTER_DRIVER` | string | `"nvd3dum.dll"` | Override `D3DADAPTER_IDENTIFIER9::Driver`. |
 | `d3d9.hideNvidiaGpu` / `hideAmdGpu` / `hideIntelGpu` | `True` / `False` | `False` | Vendor-hide compatibility presets. |
 | `d3d9.maxAvailableMemory` | integer MiB (`64..4095`) | `2048` | Caps `GetAvailableTextureMem()` to prevent 32-bit overflow in older games. |

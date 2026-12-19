@@ -16,8 +16,8 @@ namespace dxmt9::core {
 ResolvedAdapterIdentity resolveAdapterIdentity(const util::RuntimeConfig& cfg) {
   ResolvedAdapterIdentity out{};
   out.vendorId = 0x10deu;
-  out.deviceId = 0x0041u;
-  out.description = "NVIDIA GeForce 6800";
+  out.deviceId = 0x06c0u;
+  out.description = "NVIDIA GeForce GTX 480";
   out.driver = "nvd3dum.dll";
 
   if (cfg.hideNvidiaGpu) {
@@ -42,8 +42,8 @@ ResolvedAdapterIdentity resolveAdapterIdentity(const util::RuntimeConfig& cfg) {
 
   if (cfg.hideAmdGpu && !cfg.hasCustomVendorId && out.vendorId == 0x1002u) {
     out.vendorId = 0x10deu;
-    out.deviceId = cfg.hasCustomDeviceId ? cfg.customDeviceId : 0x0041u;
-    if (cfg.customDeviceDesc[0] == '\0') out.description = "NVIDIA GeForce 6800";
+    out.deviceId = cfg.hasCustomDeviceId ? cfg.customDeviceId : 0x06c0u;
+    if (cfg.customDeviceDesc[0] == '\0') out.description = "NVIDIA GeForce GTX 480";
     if (cfg.customDriver[0] == '\0') out.driver = "nvd3dum.dll";
   }
   if (cfg.hideIntelGpu && !cfg.hasCustomVendorId && out.vendorId == 0x8086u) {
