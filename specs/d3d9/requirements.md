@@ -839,27 +839,30 @@ must not bypass the authoritative payload shape and byte comparison.
 
 Per `R-VERIF-41.1`, the D3D9 frontend owns the formal proof and reflection
 contracts for resource creation/copy, StateBlock algebra, FVF/topology decoding,
-and transform matrix stack semantics. Legacy `R-VERIF-*` IDs are preserved
-unchanged; new obligations carry `R-CORE-*` IDs.
+transform matrix stack semantics, device/scene lifecycle, COM/VRAM conservation,
+SWVP↔GPU refinement, and cross-boundary `HRESULT` atomicity. Legacy `R-VERIF-*`
+IDs are preserved unchanged; all new formal obligations carry the independent
+`F-CORE-*` prefix.
 
-### 12.1 Resource Creation Pool, Usage, Mip-Levels & Shared Handles (`ResourceCreateSemantics`)
+### 12.1 Resource Creation Pool, Usage, Mip-Levels & Shared Handles (`F-CORE-1`, `ResourceCreateSemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/ResourceCreateSemantics.lean`,
+Traceability: `R-CORE-4.1`–`4.7`, `R-CORE-10.*`,
+`specs/verification/lean/Dxmt9Semantics/ResourceCreateSemantics.lean`,
 `src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp`,
 `src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`,
 `src/d3d9/pe/d3d9_pe_device_com_resources.cpp`.
 
-- **R-CORE-4.14 (Full mip-chain count & explicit level bounds)**:
+- **F-CORE-1.1 (Full mip-chain count & explicit level bounds)**:
   `fullMipLevelCount` MUST be positive and monotone, and `validateTextureLevels`
   MUST reject any zero dimension or explicit `levels > fullMipLevelCount(maxDim)`
   (`full_mip_level_count_positive_and_monotone`,
   `validate_texture_levels_rejects_zero_dim_and_overlong`).
-- **R-CORE-4.15 (`D3DUSAGE_AUTOGENMIPMAP` creation contract)**:
+- **F-CORE-1.2 (`D3DUSAGE_AUTOGENMIPMAP` creation contract)**:
   `validateAutogenTexture` MUST reject volume textures, `D3DPOOL_SYSTEMMEM`,
   `D3DPOOL_SCRATCH`, and `levels > 1`, and `seedTextureLevelCount` MUST return `1`
   when `levels = 0` with `AUTOGENMIPMAP`
   (`validate_autogen_rejects_volume_sysmem_scratch_and_multi_level`).
-- **R-CORE-4.16 (Universal D3D9Ex `D3DPOOL_MANAGED` rejection & Pool×Usage compatibility)**:
+- **F-CORE-1.3 (Universal D3D9Ex `D3DPOOL_MANAGED` rejection & Pool×Usage compatibility)**:
   `validateResourcePoolAndUsage` MUST reject `D3DPOOL_MANAGED` on D3D9Ex across ALL
   resource kinds (textures, buffers, and surfaces), reject `SCRATCH` on buffers and
   `MANAGED` on offscreen plain surfaces, enforce `RT`/`DS => DEFAULT` and
@@ -867,7 +870,7 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/ResourceCreateSemantics.le
   (`ex_rejects_managed_pool_for_all_resources`,
   `buggy_ex_buffer_allowing_managed_pool_refuted`,
   `buffer_rejects_scratch_and_offscreen_rejects_managed`).
-- **R-CORE-4.17 (Shared-handle `HRESULT` policy)**:
+- **F-CORE-1.4 (Shared-handle `HRESULT` policy)**:
   `validateSharedHandle` MUST return `E_NOTIMPL` on non-Ex devices and enforce exact
   Wine pool/level contracts on D3D9Ex (`D3DERR_NOTAVAILABLE` on non-`DEFAULT` buffers,
   `SYSTEMMEM` 1-mip user memory for 2D textures) (`shared_handle_non_ex_always_not_impl`,
@@ -959,3 +962,92 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/TransformMatrixSemantics.l
   mapping MUST be injective (`normal_matrix_preserves_orthogonality`,
   `mat4_transpose_involutive_and_antimultiplicative`,
   `d3d9_transform_state_index_injective`).
+
+### 12.6 Formal-First Target: Device Lifecycle, Lost/Reset & Scene FSM (`F-CORE-2`, planned — F1)
+
+Traceability: `R-CORE-2.2`–`2.8`, `R-CORE-3.4`, `R-CORE-4.3`, `R-CORE-10.8`–`10.9`.
+
+- **F-CORE-2.1 (Closed Device Lifecycle & Base vs. Ex State-Transition Operator)**:
+  The device lifecycle (`Active`, `Lost`, `NotReset`, `Resetting`) MUST be
+  formalized in Lean 4 as a closed total transition function
+  `stepDeviceLifecycle(isEx, state, poolDefaultCount, inScene, op)` distinguishing
+  base D3D9 (`TestCooperativeLevel` returning `D3D_OK` / `D3DERR_DEVICELOST` /
+  `D3DERR_DEVICENOTRESET`) from D3D9Ex (`CheckDeviceState` and non-losing
+  `ResetEx` behavior).
+- **F-CORE-2.2 (`Reset` Precondition, Default-State Restoration & Scene Pairing)**:
+  The formal model MUST prove that:
+  1. Base `Reset()` MUST fail with `D3DERR_DEVICELOST` whenever any
+     user-owned `D3DPOOL_DEFAULT` resource remains alive (`poolDefaultCount > 0`),
+     leaving prior state uncorrupted.
+  2. Successful `Reset()` / `ResetEx()` MUST atomically reset `inScene = false`,
+     restore the proved D3D9 default render/TSS/sampler state (`R-VERIF-29.2`),
+     rebind implicit backbuffer0/depth-stencil, and reset viewport/scissor to
+     new backbuffer bounds.
+  3. `BeginScene()` / `EndScene()` MUST form a closed 2-state toggle rejecting
+     nested `BeginScene()` and unmatched `EndScene()` with `D3DERR_INVALIDCALL`.
+- **F-CORE-2.3 (Complementary Temporal Model for `Reset` Drain & Resource Release)**:
+  A bounded TLA+ model MUST complement the Lean 4 FSM by proving that `Reset()` /
+  `ResetEx()` drains all in-flight command chunks and retires swapchain/implicit
+  backings past `completedSeqId` before publishing the new epoch, with named
+  negative controls for premature reset-reclaim and stale-epoch draw admission.
+  *Exclusions:* OS window-focus/Alt-Tab notifications and Metal drawable
+  recreation remain in GPU/WSI tests.
+
+### 12.7 Formal-First Target: COM Ownership & VRAM Conservation Laws (`F-CORE-3`, planned — F9)
+
+Traceability: `R-CORE-2.9`, `R-CORE-4.1`–`4.9.1`, `src/d3d9/pe/d3d9_pe_device_com_cold.cpp`,
+`src/d3d9/pe/d3d9_pe_device_com_resources.cpp`.
+
+- **F-CORE-3.1 (COM External vs. Internal RefCount & Implicit Container Conservation)**:
+  A Lean 4 conservation model MUST formalize external COM refcounts (`extRef`),
+  internal device/container refcounts (`intRef`), and parent-child forwarding
+  (sub-surface / volume-level ↔ container texture/swapchain, implicit backbuffer
+  & auto depth-stencil) and prove:
+  1. An object is destroyed if and only if `extRef == 0 && intRef == 0`
+     (no premature free while bound or referenced, no leak after last release).
+  2. Private backend chunk retention never perturbs public `AddRef()`/`Release()`
+     return counts (`R-CORE-4.8`).
+  3. Implicit backbuffers / swapchain surfaces forward public refcounts to their
+     owning container without double-counting `poolDefaultCount` on `Reset()`
+     (`R-CORE-4.9`, `R-CORE-4.9.1`).
+- **F-CORE-3.2 (Implicit Backbuffer/Container Concurrent Teardown TLA+ Refinement)**:
+  A bounded TLA+ model MUST verify concurrent `Release`, `GetBackBuffer`,
+  `GetSurfaceLevel`, `Reset`, and failed-`Reset` interleavings under
+  `D3DCREATE_MULTITHREADED`, proving zero dangling parent pointers and exact
+  conservation of private allocation credits (`R-CORE-4.9.1`), with named
+  negative controls for double-decrement and orphaned-child destruction.
+- **F-CORE-3.3 (`GetAvailableTextureMem` Monotone VRAM Accounting Conservation)**:
+  A Lean 4 model MUST formalize `base_vidmem_accounting_policy` parameterized by
+  `d3d9.maxAvailableMemory` (`64..4095` MiB, `R-CORE-2.9`) and prove exact
+  conservation across arbitrary allocation/destruction sequences: reported memory
+  equals `saturatingSub(ceilingBytes, livePoolDefaultBytes)`, never wraps a
+  32-bit `UINT`, and returns to `ceilingBytes` when all tracked allocations are
+  released. *Exclusions:* Actual macOS/Metal physical heap fragmentation and
+  OS virtual-memory pressure remain outside formal scope.
+
+### 12.8 Formal-First Target: SWVP↔GPU Refinement & `HRESULT` Fail-Closed Atomicity (`F-CORE-4`, planned — F11a / F12b)
+
+Traceability: `R-CORE-6.*`, `R-CORE-9.1`–`9.5`, `src/d3d9/pe/d3d9_pe_process_vertices.cpp`,
+`src/d3d9/pe/d3d9_pe_device*.cpp`, `src/d3d9/provider/device_c*.cpp`.
+
+- **F-CORE-4.1 (SWVP `ProcessVertices` ↔ GPU FFP/VS Algebraic Refinement)**:
+  A Lean 4 refinement proof MUST relate the CPU `ProcessVertices` / SWVP
+  vertex-transform pipeline (position transform, normal matrix `(WV)^{-T}`,
+  lighting, fog, texgen, and FVF output packing) against the proved GPU FFP/VS
+  semantics (`R-VERIF-30`, `32`, `37`, `40`) over exact `RatQ`/`ExtVal`
+  arithmetic, proving that identical `(decl, stream, transform, lighting)`
+  inputs produce identical transformed semantic outputs across SWVP and GPU
+  paths. *Exclusions:* IEEE-754 ULP rounding and SIMD vectorization order
+  remain in native/GPU differential tests.
+- **F-CORE-4.2 (PE↔Unix `HRESULT` Lossless Fail-Closed Propagation)**:
+  A Lean 4 total codec model MUST formalize the cross-boundary error-code mapping
+  (`Dxmt9Result` / Unix status ↔ Win32 `HRESULT`: `D3D_OK`, `S_FALSE`,
+  `D3DERR_INVALIDCALL`, `D3DERR_NOTAVAILABLE`, `D3DERR_DEVICELOST`,
+  `D3DERR_DEVICENOTRESET`, `D3DERR_OUTOFVIDEOMEMORY`, `E_OUTOFMEMORY`,
+  `E_NOTIMPL`) and prove that:
+  1. Every non-OK backend/bridge error maps strictly to a non-`SUCCEEDED`
+     `HRESULT` (zero silent swallowing to `D3D_OK`, `R-CORE-9.1`–`9.5`).
+  2. Validation failures leave caller out-pointers untouched (`nullptr`/unchanged
+     per Wine oracle) and mutate zero PE shadow state (fail-closed atomicity).
+  *Exclusions:* OS SEH exceptions and Wine loader import failures remain outside
+  formal scope.

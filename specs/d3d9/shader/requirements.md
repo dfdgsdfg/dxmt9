@@ -879,30 +879,31 @@ ABI differential suite, and wild 3DMark05/06 + SFIV A/B qualification).
 
 Per `R-VERIF-41.1`, `specs/d3d9/shader/` owns all shader policy, D3DBC/FFP/SSA
 lowering, optimizer soundness, and dual-backend ALU parity formal contracts.
-Legacy `R-VERIF-*` IDs are preserved unchanged; new obligations carry
-`R-CORE-SHADER-*` IDs.
+Legacy `R-VERIF-*` IDs are preserved unchanged; all new formal obligations carry
+the independent `F-SHADER-*` prefix.
 
-### 14.1 Shader ALU & Address-Rounding Dual-Backend Parity (`ShaderAluParitySemantics`)
+### 14.1 Shader ALU & Address-Rounding Dual-Backend Parity (`F-SHADER-1`, `ShaderAluParitySemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/ShaderAluParitySemantics.lean`,
+Traceability: `R-CORE-SHADER-9.*`, `R-CORE-SHADER-10.*`,
+`specs/verification/lean/Dxmt9Semantics/ShaderAluParitySemantics.lean`,
 `src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
 `src/dxmt9/shader/dxmt9_shader_{ssa_lower,ssa_msl,runtime_msl,air_ops}.cpp`.
 
-- **R-CORE-SHADER-14.1 (`RCP` zero/overflow clamping parity)**:
+- **F-SHADER-1.1 (`RCP` zero/overflow clamping parity)**:
   Both MSL emitters and Direct AIR MUST clamp `RCP` overflow to `±FLT_MAX` and
   map `RCP(±0.0) = +FLT_MAX` over `ExtVal`, refuting raw IEEE `1.0f / 0.0f -> +inf`
   (`rcp_zero_and_clamp_msl_air_parity`, `buggy_raw_ieee_rcp_zero_yields_inf_refuted`).
-- **R-CORE-SHADER-14.2 (`POW(x, 0) = 1.0` guard across MSL and Direct AIR)**:
+- **F-SHADER-1.2 (`POW(x, 0) = 1.0` guard across MSL and Direct AIR)**:
   Unless `rhs` is a known non-zero constant (or `0.5` lowered to `sqrt(|a|)`),
   both MSL and Direct AIR MUST guard `rhs == 0.0f -> 1.0f`
   (`powExponentNeedsZeroGuard`), preventing `exp2(0 * log2(0)) = NaN`
   (`pow_zero_exponent_is_one_msl_air_parity`,
   `buggy_unprotected_exp2_log2_pow_zero_zero_nan_refuted`).
-- **R-CORE-SHADER-14.3 (`SGN` `NaN -> 0` ordered-select parity)**:
+- **F-SHADER-1.3 (`SGN` `NaN -> 0` ordered-select parity)**:
   Both MSL and Direct AIR MUST lower `SGN` via ordered comparisons
   (`x > 0 -> 1`, `x < 0 -> -1`, `0/NaN -> 0`), refuting raw MSL `sign(NaN) -> NaN`
   (`sgn_ordered_select_msl_air_parity`, `buggy_msl_sign_nan_diverges_refuted`).
-- **R-CORE-SHADER-14.4 (`vs_1_x` `mov a0` `Floor` vs `vs_2_0+` `mova` `RoundNearest`)**:
+- **F-SHADER-1.4 (`vs_1_x` `mov a0` `Floor` vs `vs_2_0+` `mova` `RoundNearest`)**:
   `resolveAddressRoundMode(shaderMajor)` MUST select `AddressRoundMode::Floor`
   for `shaderMajor < 2` and `AddressRoundMode::RoundNearest` for
   `shaderMajor >= 2`, matching all 6 Wine `visual.c:test_mova` oracle witnesses
@@ -982,3 +983,29 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/ShaderAluParitySemantics.l
   point-sprite gating, `POSITIONT` point-scale bypass, exact `POINTSIZE` FourCC
   triggers (`A2M1`/`A2M0`/`INST`/`CENT`/`RESZ=0x7fa05000`), and point-size clamp
   bounds (`R-VERIF-37.1`–`37.2`).
+
+### 14.5 Formal-First Target: D3DBC Structural Validator & Texture Sampling/Derivative Semantics (`F-SHADER-2`, planned — F4)
+
+Traceability: `R-CORE-6.*`, `R-CORE-SHADER-9.*`–`13.*`,
+`src/d3d9/pe/d3d9_pe_device_com_shader_validators.inc.hpp`,
+`src/dxmt9/shader/dxmt9_shader_{decoder,ssa_lower,ssa_msl,runtime_msl,air_ops}.cpp`.
+
+- **F-SHADER-2.1 (D3DBC Bytecode Structural Validator Soundness)**:
+  The D3DBC structural validator (version token stage/major/minor, SM1 vs SM2+
+  instruction token length, `END` termination, register-file index bounds, and
+  structured control-flow stack balance for `IF`/`ELSE`/`ENDIF`, `LOOP`/`ENDLOOP`,
+  and `REP`/`ENDREP`) MUST be formalized in Lean 4 and reflected into a shared
+  pure validator, proving that any accepted bytecode stream decodes without
+  out-of-bounds reads or unbalanced block stacks.
+- **F-SHADER-2.2 (Texture Sampling Projection, LOD & Bump-Env Parity)**:
+  Texture sampling coordinate transforms across `TEX`, `TEXLDP` (projective
+  divide `xyz / w` on 2D/3D vs non-projective Cube), `TEXLDL` (explicit LOD in
+  `.w`), `TEXLDD` (explicit gradients), and `TEXBEM`/`TEXBEML` (2×2 bump-env
+  matrix `(du, dv)` + luminance scale/offset) MUST be proved equivalent across
+  MSL and Direct AIR over exact rational/`ExtVal` arithmetic.
+- **F-SHADER-2.3 (Screen-Space Derivative `DSX`/`DSY` Sign & Polarity Parity)**:
+  `DSX`/`DSY` (`dfdx`/`dfdy`) screen-space derivative signs MUST be proved
+  consistent with `CoordSemantics` (`R-VERIF-18`) top-down Metal rasterization
+  polarity identically in MSL and Direct AIR. *Exclusions:* Hardware anisotropic
+  footprint selection, texture cache filtering, and IEEE ULP bounds remain in
+  `shader_runner_dxmt9` and GPU oracle tests.

@@ -1751,14 +1751,14 @@ void testSkinningRectPresentAndTransformDifferential(const std::string& oraclePa
 }
 
 // ============================================================================
-// Domain-owned formal contracts: R-CORE-SHADER-14, R-CORE-4.14..4.17, R-BACK-3.26..3.28, R-BACK-45.21..45.24
+// Domain-owned formal contracts: F-SHADER-1, F-CORE-1, F-BACK-1, F-BACK-2
 // ============================================================================
 
 void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath,
                                                    std::uint64_t& totalQueries) {
   std::vector<std::string> cmds;
 
-  // R-CORE-SHADER-14: ALU_ADDR_ROUND & ALU_POW_GUARD
+  // F-SHADER-1: ALU_ADDR_ROUND & ALU_POW_GUARD
   for (unsigned maj = 0u; maj <= 4u; ++maj) {
     cmds.push_back("ALU_ADDR_ROUND " + std::to_string(maj));
   }
@@ -1768,7 +1768,7 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
-  // R-CORE-4.14..4.17: RES_MIP_CNT, RES_AUTOGEN, RES_POOL_USAGE, RES_SHARED
+  // F-CORE-1: RES_MIP_CNT, RES_AUTOGEN, RES_POOL_USAGE, RES_SHARED
   struct MipCase {
     std::uint32_t lv, us, w, h, d;
   };
@@ -1819,7 +1819,7 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                    std::to_string(c.lv));
   }
 
-  // R-BACK-3.26..3.28: BLEND_KEY & MS_MASK_A2C
+  // F-BACK-1: BLEND_KEY & MS_MASK_A2C
   struct BlendCase {
     std::uint32_t fmt, bl, sep, ro, ao, sr, dr, sa, da, wm;
   };
@@ -1853,7 +1853,7 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                    std::to_string(c.ty) + " " + std::to_string(c.ps));
   }
 
-  // R-BACK-45.21..45.24: DRAW_BOUNDS
+  // F-BACK-2: DRAW_BOUNDS
   struct DrawCase {
     std::uint32_t pr, fi;
     std::uint64_t ib;

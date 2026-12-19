@@ -937,24 +937,26 @@ heap-backed resource is referenced by an in-flight chunk.
 
 Per `R-VERIF-41.1`, `specs/backend/` owns the formal proof and reflection
 contracts for coordinate/rasterizer semantics, vertex/instancing descriptors,
-sampler state, depth/stencil state, and MRT blend/PSO key canonicalization.
-Legacy `R-VERIF-*` IDs are preserved unchanged; new obligations carry
-`R-BACK-*` IDs.
+sampler state, depth/stencil state, MRT blend/PSO key canonicalization, texture
+storage-promotion/present/heap policies, and dual-path PSO/archive
+non-interference. Legacy `R-VERIF-*` IDs are preserved unchanged; all new formal
+obligations carry the independent `F-BACK-*` prefix.
 
-### 15.1 MRT Blend, `SEPARATEALPHABLEND`, `COLORWRITEENABLE`, `MULTISAMPLEMASK` & PSO Key Canonicalization (`BlendMrtPsoSemantics`)
+### 15.1 MRT Blend, `SEPARATEALPHABLEND`, `COLORWRITEENABLE`, `MULTISAMPLEMASK` & PSO Key Canonicalization (`F-BACK-1`, `BlendMrtPsoSemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/BlendMrtPsoSemantics.lean`,
+Traceability: `R-BACK-3.*`,
+`specs/verification/lean/Dxmt9Semantics/BlendMrtPsoSemantics.lean`,
 `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
 `src/dxmt9/pipeline/dxmt9_pipeline_key.cpp`,
 `include/dxmt9/core_constants.hpp`.
 
-- **R-BACK-3.26 (Idempotent canonicalization & 4-bit `colorWriteMask` masking)**:
+- **F-BACK-1.1 (Idempotent canonicalization & 4-bit `colorWriteMask` masking)**:
   `canonicalizeBlendKey` MUST be idempotent, mask `colorWriteMask` to 4 bits
   (`& 0xf`), reset inactive blend ops/factors to `(Add, One, Zero)`, and collapse
   unattached RTs (`pixelFormat = 0`) (`canonicalize_blend_key_idempotent`,
   `canonicalize_blend_key_masks_write_mask_4bit`,
   `buggy_unmasked_write_mask_pso_fanout_refuted`).
-- **R-BACK-3.27 (Single-source MRT/SeparateAlpha blend key resolution)**:
+- **F-BACK-1.2 (Single-source MRT/SeparateAlpha blend key resolution)**:
   `resolveBlendKey` MUST unify `makeBlendAttachmentKeysImpl` and
   `makeDirectShaderVariantKey`, produce already-canonical keys, ignore ops/factors
   when `blendEnabled = false`, and resolve `BOTHSRCALPHA`/`BOTHINVSRCALPHA`
@@ -962,7 +964,7 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/BlendMrtPsoSemantics.lean`
   (`resolve_blend_key_already_canonical`,
   `resolve_blend_key_disabled_ignores_factors_and_ops`,
   `resolve_blend_key_separate_alpha_independent_from_rgb`).
-- **R-BACK-3.28 (`MULTISAMPLEMASK` & `AlphaToCoverage` gating)**:
+- **F-BACK-1.3 (`MULTISAMPLEMASK` & `AlphaToCoverage` gating)**:
   `multisampleMaskActive` MUST handle `sampleCount <= 1`, `2..31`, and `>= 32`
   without shift UB, and `alphaToCoverageEnabled` MUST match `ATOC`/`A2M1`/`A2M0`
   (`multisample_mask_active_exact_bounds`, `alpha_to_coverage_fourcc_policy_exact`).
@@ -1005,3 +1007,61 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/BlendMrtPsoSemantics.lean`
   (`stencil_can_write_sound`, `stencil_always_pass_sound`,
   `invalid_stencil_op_zero_is_keep_and_depth_write_exact`,
   `stencil_mask_truncation_8bit`).
+
+### 15.5 Formal-First Target: Texture Storage-Promotion Lattice, Present Policy ADT & Heap Pool Lifecycle (`F-BACK-3`, planned — F5)
+
+Traceability: `R-BACK-5.13`–`5.15`, `R-BACK-6.10`–`6.14`, `R-BACK-14.1`–`14.4`,
+`src/dxmt9/resources/dxmt9_resource_pool_texture.mm`,
+`src/dxmt9/resources/dxmt9_heap_manager.mm`,
+`src/dxmt9/present/dxmt9_presenter.mm`.
+
+- **F-BACK-3.1 (Texture Usage/View Storage-Promotion Lattice)**:
+  Texture `MTLTextureUsage` (`ShaderRead`, `RenderTarget`, `PixelFormatView`)
+  and `StorageMode` promotion MUST be formalized in Lean 4 as a monotone finite
+  join-semilattice (`promoteUsage(cur, req) = cur ⊔ req`), proving idempotence,
+  monotonicity (never dropping an active capability bit), feedback-loop
+  classification soundness (`R-BACK-5.14`), and lossless migration eligibility.
+- **F-BACK-3.2 (Complementary Temporal Model for In-Flight Texture Migration)**:
+  A bounded TLA+ model MUST complement `F-BACK-3.1` by proving that storage
+  promotion transactions (`R-BACK-5.15`) copy live texel contents before
+  publishing the promoted backing and defer retirement of the replaced backing
+  past `completedSeqId`, with named negative controls for premature old-backing
+  free and dropped copy.
+- **F-BACK-3.3 (Present Acquire & Pacing Policy Total ADT)**:
+  Drawable acquisition and present-boundary pacing (`R-BACK-6.11`–`6.14`) MUST
+  be formalized in Lean 4 as a total function over
+  `(PresentInterval, OverrideInterval, ForceVsync, MaxFrameLatency, Headless)`
+  emitting a closed policy ADT reflected into `dxmt9_state_tables.generated.hpp`,
+  proving that `IMMEDIATE` never blocks on VSync while preserving bounded frame
+  latency when configured.
+- **F-BACK-3.4 (`MTLHeap` Three-Tier Pool Eligibility & Deferred Reclamation)**:
+  Heap-pool tier classification (`R-BACK-14.1`–`14.2`) and deferred reclamation
+  (`R-BACK-14.4`) MUST be formalized (Lean 4 tier partition + TLA+ heap-slot
+  retirement bound) proving that no heap backing is reclaimed while any resident
+  sub-allocation has `lastUsedSeqId > completedSeqId`. *Exclusions:* Metal
+  allocator fragmentation heuristics, frame-limiter wall-clock sleeps, and
+  MetalFX pixel quality remain outside formal scope.
+
+### 15.6 Formal-First Target: Dual-Path PSO Key Non-Interference & Archive Isolation (`F-BACK-4`, planned — F8a)
+
+Traceability: `R-BACK-3.3`, `R-BACK-3.11`–`3.12`, `R-BACK-3.15`, `R-BACK-13.3`,
+`src/dxmt9/pipeline/dxmt9_pipeline_key.cpp`,
+`src/dxmt9/pipeline/dxmt9_pipeline_cache.mm`.
+
+- **F-BACK-4.1 (Dual-Path PSO Key Equivalence & Completeness Non-Interference)**:
+  A Lean 4 non-interference proof MUST formalize both PSO key constructors
+  (`makeShaderVariantKey` and `makeDirectShaderVariantKey`) over all pipeline
+  axes (shader backend `Msl`/`DirectAir`, vertex/stream layout, MRT formats &
+  blend, depth/stencil format, sample count, `alphaToCoverage`, `tileFfpMode`,
+  and runtime-vs-compile specialization axes) and prove:
+  1. Equivalent draw states produce identical canonical keys across both paths.
+  2. Any state axis that changes compiled pipeline behavior MUST strictly
+     distinguish keys (non-interference: `key(s1) == key(s2) => compiledPso(s1) == compiledPso(s2)`).
+  3. Inactive axes collapse canonically without PSO fanout.
+- **F-BACK-4.2 (Archive Diagnostic-Variant Pollution & Backend Isolation)**:
+  A Lean 4 isolation proof MUST verify that persistent `MTL4Archive` /
+  `MTLBinaryArchive` admission (`R-BACK-3.11`, `R-CORE-SHADER-10.6`) strictly
+  excludes diagnostic/override/debug variants from production archives and
+  partitions `Msl` vs `DirectAir` archive namespaces so diagnostic or fallback
+  runs can never pollute clean production keys. *Exclusions:* Metal driver
+  binary archive internal hashing and disk I/O errors remain in native/GPU tests.

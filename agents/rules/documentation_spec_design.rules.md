@@ -11,7 +11,7 @@ alwaysApply: false
 
 Read the [spec authoring router](documentation_spec.rules.md) alongside this rule.
 
-`requirements.md` defines **what** must hold (normative contracts with `R-*` IDs, compatibility scope, and acceptance obligations). `spec.md` explains **how** the chosen design satisfies those requirements (ownership, boundaries, runtime ordering, failure policy, and verification mapping).
+`requirements.md` defines **what** must hold (normative functional contracts with `R-*` IDs, domain-owned formal proof obligations with `F-<DOMAIN>-*` IDs per `R-VERIF-41.1`, compatibility scope, and acceptance obligations). `spec.md` explains **how** the chosen design satisfies those requirements (ownership, boundaries, runtime ordering, failure policy, and verification mapping).
 
 ## Architecture Documentation (`arc42` + `C4`)
 
@@ -19,7 +19,7 @@ For new topics and substantive spec revisions (existing topics do not require bu
 
 | arc42 Concern | Canonical Home |
 |---|---|
-| Goals, compatibility scope, constraints, requirement IDs | `requirements.md` (`R-*`) |
+| Goals, compatibility scope, constraints, requirement & formal IDs | `requirements.md` (`R-*`, `F-<DOMAIN>-*`) |
 | Context, solution strategy, building blocks, runtime behavior, deployment, crosscutting concepts | `spec.md` |
 | Durable architectural decisions & supersession rationale | Accepted design in `spec.md`; decision rationale in `log.md` |
 | Risks & open mismatches | Design trade-offs in `spec.md`; verified open gaps in `gap.md` |
@@ -33,7 +33,7 @@ Recommended `spec.md` outline (keep `Overview` and `Verification` stable; combin
 | `Constraints & Solution Strategy` | Key design choices responding to `R-*` and DOD constraints |
 | `Building Blocks` | Module responsibilities, C4 component diagram when clarifying ownership, `path + symbol` links |
 | `Runtime Behavior` | Dynamic Mermaid diagrams (`sequenceDiagram`, `stateDiagram-v2`, `flowchart TD`) for ordering, concurrency, reset/lost-device, and failure policy |
-| `Verification` | Concrete mapping from `R-*` to domain formal contracts (`R-VERIF-41.1`: `formal/` models, `src/*/generated/` anchors, explicit exclusions), Meson native specs, `tests/verification/`, `shader_runner_dxmt9`, or Wine conformance targets |
+| `Verification` | Concrete mapping from `R-*` and `F-<DOMAIN>-*` to domain formal contracts (`R-VERIF-41.1`: `formal/` models, `src/*/generated/` anchors, explicit exclusions), Meson native specs, `tests/verification/`, `shader_runner_dxmt9`, or Wine conformance targets |
 | `Trade-offs / Pros & Cons` | Optional comparison when one design beat plausible alternatives |
 
 - Cite code with **file `path` + symbol name**, never `path:LINE` (see [documentation.rules.md](documentation.rules.md#citing-code-from-specs-and-docs)).

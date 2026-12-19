@@ -68,7 +68,7 @@ to `2_0`, `3` preserves `3_0`) while keeping `R-CAPS-1` consistency intact.
 
 ---
 
-## Formal Verification Contracts (`R-VERIF-35`)
+## Formal Verification Contracts (`R-VERIF-35`, `F-CAPS-1`)
 
 Relocated from `specs/verification/semantic-proofs/` per `R-VERIF-41.1` (legacy
 IDs preserved unchanged).
@@ -99,3 +99,32 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/FormatCapsSemantics.lean`,
   and RT or DS support (`check_format_df_nvidia_policy_exact`,
   `check_format_depth_as_texture_and_autogen_policy`,
   `check_msaa_requires_rt_or_ds_and_supported_count`).
+
+### Formal-First Target: Factory Validation & Capability Cross-Consistency Algebra (`F-CAPS-1`, planned — F3)
+
+Traceability: `R-CORE-1.3`–`1.12`, `R-CAPS-1`–`10`, `R-FORMAT-1`–`16`,
+`src/d3d9/core/core_format.cpp`, `src/d3d9/pe/d3d9_pe_factory.cpp`.
+
+- **F-CAPS-1.1 (Cross-Method Validation Algebraic Consistency)**:
+  A Lean 4 model MUST formalize `CheckDeviceType`, `CheckDepthStencilMatch`,
+  `CheckDeviceFormatConversion`, and `CheckDeviceMultiSampleType` alongside
+  `FormatCapsSemantics` (`R-VERIF-35`), proving global cross-method invariants:
+  1. `CheckDeviceType(adapterFmt, backBufFmt, windowed)` admits only valid
+     display/backbuffer pairs and rejects `D3DDEVTYPE_REF` / out-of-range
+     adapters (`R-CORE-1.5`, `1.7`, `1.9`).
+  2. `CheckDepthStencilMatch(adapterFmt, rtFmt, dsFmt)` succeeds iff `rtFmt`
+     passes RT capability and `dsFmt` passes DS capability without conflicting
+     display constraints.
+  3. `CheckDeviceFormatConversion(srcFmt, dstFmt)` aligns with supported
+     render-target and source texture conversion capabilities (`R-CAPS-6`).
+- **F-CAPS-1.2 (Shader-Model Cap & `D3DCAPS9` Internal Consistency)**:
+  `capShaderModel(rawSetting)` (`0..3`, `R-CAPS-10`) MUST be proved to emit
+  valid D3D9 `D3DVS_VERSION`/`D3DPS_VERSION` pairs whose constant counts,
+  instruction limits, and dependent cap flags remain mutually consistent with
+  `R-CAPS-1`–`9`.
+- **F-CAPS-1.3 (Single Reflected Factory Validation Table)**:
+  The proved validation predicates MUST be reflected as `constexpr` helpers
+  shared across `d3d9_pe_factory.cpp` and `core_format.cpp`, eliminating
+  PE-vs-Unix drift in `D3DERR_INVALIDCALL` vs `D3DERR_NOTAVAILABLE` return
+  codes. *Exclusions:* Live macOS display enumeration and Metal GPU runtime
+  feature probes remain in native/Wine tests.

@@ -576,7 +576,7 @@ enum class StretchRectPath : std::uint8_t {
 }
 
 // ============================================================================
-// R-BACK-3.26..3.28: MRT Blend, MULTISAMPLEMASK & AlphaToCoverage Canonicalization
+// F-BACK-1.1..1.3: MRT Blend, MULTISAMPLEMASK & AlphaToCoverage Canonicalization
 // ============================================================================
 
 struct CanonicalBlendKey {
@@ -649,7 +649,7 @@ struct CanonicalBlendKey {
 }
 
 // ============================================================================
-// R-BACK-45.21..45.24: Indexed Draw Bounds, BaseVertex, StageIn & Stream Frequency
+// F-BACK-2.1..2.4: Indexed Draw Bounds, BaseVertex, StageIn & Stream Frequency
 // ============================================================================
 
 [[nodiscard]] inline constexpr bool indexedTrianglesFit(

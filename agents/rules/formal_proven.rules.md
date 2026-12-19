@@ -66,8 +66,11 @@ their owning `specs/<domain>/requirements.md`).
 
 ## Applicable Domains & Current Staging Commands
 
-Applies to rings (`R-VERIF-10`), Tier 1–3 stateful/shader policy tables
-(`R-VERIF-11`–`17`), and API semantic translation (`R-VERIF-18`–`40`).
+Applies to relocated legacy rings (`R-VERIF-10`), Tier 1–3 stateful/shader
+policy tables (`R-VERIF-11`–`17`), API semantic translation (`R-VERIF-18`–`40`),
+and all domain-owned formal obligations using the `F-<DOMAIN>-<N>.<M>` prefix
+(`F-CORE-*`, `F-QUERY-*`, `F-CAPS-*`, `F-SHADER-*`, `F-REC-*`, `F-BACK-*`,
+`F-WSI-*`, `F-CFG-*`, `F-TRACE-*`; `R-VERIF-41.1`).
 
 ```sh
 # Current staging commands (until formal/ migration completes):

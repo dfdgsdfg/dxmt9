@@ -1309,7 +1309,7 @@ void testShaderAluAndAddressRoundParity() {
     const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x9412u, words), false, DrawDesc{});
     const IrModule ir = lowerD3dbcToSsaIr(decoded);
-    check(verifyIr(ir).has_value(), "R-CORE-SHADER-14 ALU parity shader IR must verify");
+    check(verifyIr(ir).has_value(), "F-SHADER-1 ALU parity shader IR must verify");
     const std::string msl = emitSsaIrToMsl(ir);
     check(msl.find("3.402823466e+38f") != std::string::npos,
           "SSA MSL RCP must clamp to +-FLT_MAX and guard zero");

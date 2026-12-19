@@ -692,7 +692,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usa
                                                              HANDLE* psh) noexcept {
   if (!ppBuf) return D3DERR_INVALIDCALL;
   *ppBuf = nullptr;
-  // R-CORE-4.16: validate pool/usage including SCRATCH rejection, DYNAMIC+MANAGED
+  // F-CORE-1.3: validate pool/usage including SCRATCH rejection, DYNAMIC+MANAGED
   // rejection, and D3D9Ex D3DPOOL_MANAGED rejection on vertex buffers.
   const HRESULT poolHr = peResourcePoolUsageHResult(
       dxmt9::d3d9::generated::ResourceKind::VertexBuffer, extended_, pool, usage);
@@ -729,7 +729,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateIndexBuffer(UINT len, DWORD usag
                                                             HANDLE* psh) noexcept {
   if (!ppBuf) return D3DERR_INVALIDCALL;
   *ppBuf = nullptr;
-  // R-CORE-4.16: validate pool/usage including SCRATCH rejection, DYNAMIC+MANAGED
+  // F-CORE-1.3: validate pool/usage including SCRATCH rejection, DYNAMIC+MANAGED
   // rejection, and D3D9Ex D3DPOOL_MANAGED rejection on index buffers.
   const HRESULT poolHr = peResourcePoolUsageHResult(
       dxmt9::d3d9::generated::ResourceKind::IndexBuffer, extended_, pool, usage);

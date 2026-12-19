@@ -78,3 +78,28 @@ colliding.
 user-facing diagnostic interfaces. When `DXMT9_LOG_PATH` points to an existing
 directory, `dxmt9` must create `<exe_basename>_dxmt9.log` inside that directory
 so multi-process launchers do not overwrite each other's logs.
+
+---
+
+## 3. Formal Verification Contracts (Domain-Owned)
+
+### 3.1 Formal-First Target: Option-Override Monoid & Namespace Isolation (`F-CFG-1`, planned)
+
+Traceability: `R-CFG-1.1`–`1.6`, `src/util/config/config.{hpp,cpp}`,
+`tests/native/core/runtime_config_spec.cpp` (backlog `F7`).
+
+- **F-CFG-1.1 (Option-Override Monoid & Five-Tier Precedence Algebra)**:
+  Configuration layer merging (`Default < BuiltInProfile < ConfGlobal <
+  ConfAppSection < InlineConfig < EnvOverride`) MUST be formalized in Lean 4 as
+  an associative option-override monoid with identity `None`, proving strict
+  higher-tier dominance, idempotence of re-applying identical layers, and
+  deterministic order-independent resolution per key (`R-CFG-1.2`, `1.4`).
+- **F-CFG-1.2 (Malformed-Input Isolation, Namespace Partition & Snapshot Immutability)**:
+  The formal model MUST prove that:
+  1. Any malformed or out-of-range entry maps to `None` (falling back to the
+     lower tier / default) without mutating any sibling key (`R-CFG-1.5`).
+  2. Key parsing strictly partitions accepted `d3d9.*`/`dxmt9.*` keys from
+     excluded `dxmt.*` keys (`R-CFG-1.6`).
+  3. The resolved cold `D9CRuntimeConfig` snapshot is immutable and identical
+     across PE and Unix once published (`R-CFG-1.3`). *Exclusions:* Filesystem
+     I/O errors and Win32/POSIX environment encoding remain in native tests.

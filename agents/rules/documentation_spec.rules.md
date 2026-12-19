@@ -59,12 +59,14 @@ Durable `specs/**/*.md` documents (excluding `specs/README.md`, `plan.md`, and `
 | Wine / Metal bridge | `R-WMB-*` |
 | Tests and conformance | `R-TEST-*` |
 | Deployment | `R-DEPLOY-*` |
-| Verification / TLA+ | `R-VERIF-*` |
+| Verification meta / legacy relocated | `R-VERIF-*` |
+| Domain-owned formal obligations (`R-VERIF-41.1`) | `F-<DOMAIN>-*` (`F-CORE-*`, `F-QUERY-*`, `F-CAPS-*`, `F-SHADER-*`, `F-REC-*`, `F-BACK-*`, `F-WSI-*`, `F-CFG-*`, `F-TRACE-*`) |
 | Benchmarks | `R-BENCH-*` |
 | Experiments / harness / runtime | `R-WILD-*`, `R-HARN-*`, `R-RT-*` |
 | D3D7 / D3D8 shims | `R-D3D7-*`, `R-D3D8-*` |
 
 - State one observable contract per ID and state the compatibility scope (Windows D3D9 behavior, Wine runtime compatibility, DXMT-shaped architecture, or DOD transform design).
+- Keep functional requirements (`R-*`), verification meta/legacy rules (`R-VERIF-*`), and new domain-owned formal proof obligations (`F-<DOMAIN>-<N>.<M>`) strictly separate: every `F-*` obligation MUST live in its owning `specs/<domain>/`, trace to the functional `R-*` requirement(s) it proves, declare its proof/reflection artifact (`Lean 4`, `TLA+`, `generated/` header, or differential oracle), and fix explicit exclusions. Never renumber relocated legacy `R-VERIF-2`–`40` IDs.
 - Keep IDs stable. When retiring an obsolete requirement ID, never reuse its number: prefix its body with `*(Retired <date>. ID retained, not reused.)*`, keep a tombstone summarizing what it used to require and what replaces it, and record a `log.md` ADR entry if the retirement meets the decision threshold.
 - Update cross-references in `spec.md`, tests, benchmarks, verification docs, and `gap.md` when contracts change.
 

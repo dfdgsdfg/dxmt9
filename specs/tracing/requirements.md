@@ -601,3 +601,30 @@ and `TracingGpuRetirement.tla` (+ `.progress.cfg`) with their named negative
 controls (`scripts/check/verify_tla.sh`), verifying no append-after-seal, no
 premature retirement/reuse before reader/GPU quiescence, and weak-fair drain
 progress (`R-VERIF-1.5`, `R-VERIF-6.8`–`6.9`).
+
+### 19.1 Formal-First Target: Observer Non-Interference, Causality Monotonicity & Retention Conservation (`F-TRACE-1`, planned)
+
+Traceability: `R-HARN-TRACE-2.1`–`2.3`, `R-HARN-TRACE-3.1`–`3.4`,
+`R-HARN-TRACE-4.1`–`4.3`, `R-HARN-TRACE-18.1`–`18.7`,
+`src/dxmt9/tracing/`, `scripts/tracing/retain_trace_artifacts.py` (backlog `F12a`).
+
+- **F-TRACE-1.1 (Observer Non-Interference on Rendering & Queue Semantics)**:
+  A Lean 4 non-interference proof MUST formalize the tracing observer projection
+  (`enabled` vs `disabled`, buffer-full drop, session seal) over engine
+  transitions and prove that enabling, disabling, or dropping trace records
+  NEVER alters any rendered state transition, command ordering, sequence-ID
+  waterline, or query readiness outcome (`R-HARN-TRACE-4.1`, `8.3`).
+- **F-TRACE-1.2 (Causal Relation & Rational Clock Transform Monotonicity)**:
+  A Lean 4 algebraic proof MUST verify that rational clock calibration
+  (`R-HARN-TRACE-3.1`) is order-preserving (`t1 <= t2 => mapClock(t1) <= mapClock(t2)`)
+  over non-negative scale factors and that typed producer-consumer relations
+  (`submit -> CB -> completion`, `R-HARN-TRACE-2.2`) preserve causal partial
+  order (`a ≺ b => normalizedTs(a) <= normalizedTs(b)` within declared bracket
+  uncertainty, or else fail-closed rejection).
+- **F-TRACE-1.3 (Referenced Evidence Retention Conservation)**:
+  A Lean 4 conservation proof MUST formalize artifact inventory, reverse-ref
+  pins, archival, and eviction planning (`R-HARN-TRACE-18.1`–`18.7`) and prove
+  that no eviction plan ever deletes a referenced or live-owner artifact, and
+  that archive-then-restore preserves exact content-digest identity.
+  *Exclusions:* Disk I/O faults, OS clock drift jitter, and Perfetto protobuf
+  wire bytes remain in native/script tests.

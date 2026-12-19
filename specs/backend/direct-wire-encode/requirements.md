@@ -311,34 +311,35 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
 ## Formal Verification Contracts (Domain-Owned)
 
 Relocated from `specs/verification/` (`§4`, `§7`, `formal-proofs/ §11`) per
-`R-VERIF-41.1` (legacy `R-VERIF-*` IDs preserved unchanged; new obligations
-carry `R-BACK-45.*` IDs).
+`R-VERIF-41.1` (legacy `R-VERIF-*` IDs preserved unchanged; all new formal
+obligations carry the independent `F-BACK-*` prefix).
 
-### Indexed Draw Bounds, `BaseVertexIndex`, `StageIn` vs `RawBufferPull` & Stream Frequency (`DrawIndexedBoundsSemantics`)
+### Indexed Draw Bounds, `BaseVertexIndex`, `StageIn` vs `RawBufferPull` & Stream Frequency (`F-BACK-2`, `DrawIndexedBoundsSemantics`)
 
-Traceability: `specs/verification/lean/Dxmt9Semantics/DrawIndexedBoundsSemantics.lean`,
+Traceability: `R-BACK-45.19`–`45.20`,
+`specs/verification/lean/Dxmt9Semantics/DrawIndexedBoundsSemantics.lean`,
 `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
 `src/dxmt9/metal/dxmt9_direct_wire_predicates.hpp`,
 `src/dxmt9/metal/dxmt9_direct_metal_draw.mm`.
 
-- **R-BACK-45.21 (Overflow-free index buffer byte bounds)**:
+- **F-BACK-2.1 (Overflow-free index buffer byte bounds)**:
   `indexedTrianglesFit` MUST reject `primitives = 0`, remain overflow-free in
   64-bit arithmetic for all 32-bit `(primitives, first)`, and imply exact byte
   containment `first * elemBytes + (3 * primitives) * elemBytes <= ibBytes`
   (`indexed_triangles_fit_implies_byte_bounds_and_no_u64_overflow`,
   `indexed_triangles_fit_zero_primitives_false`).
-- **R-BACK-45.22 (Repeat-indexed current `baseVertex >= 0` guard)**:
+- **F-BACK-2.2 (Repeat-indexed current `baseVertex >= 0` guard)**:
   Both `canRepeatIndexed` and `tryRepeatIndexed` MUST reject negative
   `draw.baseVertex` on the current draw
   (`repeat_indexed_requires_non_negative_current_base_vertex`,
   `buggy_repeat_indexed_ignoring_current_neg_base_vertex_refuted`).
-- **R-BACK-45.23 (`D3DSTREAMSOURCE_INDEXEDDATA` instance count isolation)**:
+- **F-BACK-2.3 (`D3DSTREAMSOURCE_INDEXEDDATA` instance count isolation)**:
   `resolveDrawInstanceCount` MUST always return `>= 1`, force `1` for all
   non-indexed draws (`DrawPrimitive`/`DrawPrimitiveUP`), and use stream 0's
   `INDEXEDDATA` count for indexed draws
   (`draw_instance_count_positive_and_non_indexed_is_one`,
   `buggy_non_indexed_draw_using_indexed_instance_count_refuted`).
-- **R-BACK-45.24 (`StageIn` eligibility & `StageIn`↔`RawBufferPull` address equivalence)**:
+- **F-BACK-2.4 (`StageIn` eligibility & `StageIn`↔`RawBufferPull` address equivalence)**:
   `stageInAllowedForDraw` MUST reject negative `baseVertex` on indexed draws and
   `INSTANCEDATA` on stream 0, and for all non-negative `baseVertex`, `StageIn`
   with pre-shifted stream offset MUST read the exact same vertex byte address as
@@ -375,3 +376,30 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/DrawIndexedBoundsSemantics
   MUST cover every differing VS/PS float/int/bool register
   (`dirty_mask_covers_all_diffs`), and chunk cuts / bank transitions MUST
   preserve uncommitted writes.
+
+### Formal-First Target: Flat Opcode Codec Round-Trip, WoW64 Framing & Multi-CB Split Refinement (`F-BACK-5`, planned — F10 / F11c)
+
+Traceability: `R-BACK-2.11`, `R-BACK-2.19`–`2.25`, `R-BACK-2.29`–`2.34`,
+`R-BACK-2.54`–`2.56`, `src/d3d9/wire/device_c_chunk_schema.hpp`,
+`src/d3d9/provider/device_c_direct_wire_ingress.cpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp`.
+
+- **F-BACK-5.1 (Shared-Ring Flat Opcode Encoder↔Decoder Round-Trip & WoW64 Framing)**:
+  A Lean 4 codec proof MUST formalize the PE flat-opcode packet encoder and
+  Unix DirectWire decoder across all opcodes (`OP_WRAP`, fixed-size records,
+  inline constant/UP/surface payloads) and prove:
+  1. `decode(encode(packet)) == Ok(packet)` for every valid command record
+     (lossless bijective round-trip across 32-bit WoW64 PE and 64-bit Unix
+     ABI framing, zero pointer-width dependence, exact 8-byte alignment).
+  2. `OP_WRAP` padding and ring-tail wraparound preserve record boundaries
+     without byte truncation or cross-packet aliasing.
+  3. Any truncated, misaligned, or overflowing frame fails closed pre-effect.
+- **F-BACK-5.2 (Mid-Chunk Multi-CB Split & Sub-CB Commit Refinement)**:
+  A Lean 4 + TLA+ refinement proof MUST verify that splitting a single chunk's
+  work across `1..K` sub-command-buffers (`MidChunkCommitPolicy::PerRenderPass`,
+  `R-BACK-2.29`–`2.34`) preserves exact serial draw order, shared `seqId`
+  completion visibility, attachment load/store actions, and post-effect
+  prefix-drain fail-stop recovery on mid-split errors, with named negative
+  controls for early completion on sub-CB `< K` and leaked prefix leases.
+  *Exclusions:* Metal driver command-buffer scheduling latency and concrete
+  DMA byte throughput remain in GPU/benchmark tests.

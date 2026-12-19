@@ -1337,7 +1337,7 @@ must not affect regular draws lowered internally to UP.
 
 ---
 
-## Formal Verification Contracts (`R-VERIF-15`)
+## Formal Verification Contracts (`R-VERIF-15`, `F-REC-1`)
 
 Relocated from `specs/verification/formal-proofs/` per `R-VERIF-41.1` (legacy
 IDs preserved unchanged).
@@ -1365,3 +1365,28 @@ Traceability: `src/d3d9/provider/device_c_chunk_validate.hpp`,
   2. Any malformed length, overflow, unknown opcode, misaligned offset, or
      out-of-range handle index MUST fail pre-effect before mutating device or
      registry state (`reject_before_side_effect`).
+
+### Formal-First Target: `DrawSnapshotCache` Non-Interference & UP Post-Draw Isolation (`F-REC-1`, planned — F8b / F11b)
+
+Traceability: `R-CORE-11.19`, `R-CORE-REC-7.72`, `src/d3d9/pe/d3d9_pe_recorder*.hpp`,
+`src/d3d9/pe/d3d9_pe_device.cpp`.
+
+- **F-REC-1.1 (`DrawSnapshotCache` Constant Identity Non-Interference)**:
+  A Lean 4 non-interference proof MUST formalize the `DrawSnapshotCache` key
+  (shader handles, constant bank epochs/masks, stream/decl bindings, render/TSS/
+  sampler dirty masks) and prove that two draw states with equal cache keys
+  yield identical emitted constant/binding snapshots (`R-CORE-11.19`) — any
+  mutation to a live constant register, shader binding, or FFP input MUST
+  either invalidate or change the cache key before the next draw.
+- **F-REC-1.2 (`StageIn` / `RawBufferPull` / `DrawPrimitiveUP` Post-Draw Reset & StateBlock Isolation)**:
+  A Lean 4 refinement proof MUST formalize public `DrawPrimitiveUP` /
+  `DrawIndexedPrimitiveUP` versus internal UP-lowered regular draws
+  (`R-CORE-REC-7.72`), proving that:
+  1. Public UP draws clear live stream-0 (`vb = null, offset = 0, stride = 0`)
+     and (for indexed UP) clear the live index buffer binding strictly after
+     draw admission.
+  2. Internal UP lowering of regular draws preserves all live stream-0 and
+     index buffer bindings unchanged.
+  3. Implicit post-UP resets never enter a currently recording `StateBlock`
+     selection (`PeStateBlockRecorded`). *Exclusions:* Concrete pointer
+     dereferencing and GPU DMA timing remain in native/GPU specs.

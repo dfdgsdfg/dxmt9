@@ -1,7 +1,7 @@
 import Dxmt9Semantics.StateFormatSemantics
 
 /-!
-  # R-BACK-3.26..3.28: MRT Blend, `SEPARATEALPHABLEND`, `COLORWRITEENABLE`, `MULTISAMPLEMASK` & PSO Key Canonicalization
+  # F-BACK-1.1..1.3: MRT Blend, `SEPARATEALPHABLEND`, `COLORWRITEENABLE`, `MULTISAMPLEMASK` & PSO Key Canonicalization
 
   Formally verifies the complete per-RT Metal blend attachment key resolution,
   PSO canonicalization, `MULTISAMPLEMASK` gating, and `AlphaToCoverage` FourCC
@@ -141,7 +141,7 @@ def multisampleMaskActive (sampleCount rawMask : Nat) : Bool :=
 def alphaToCoverageEnabled (adaptiveTessY pointSize : Nat) : Bool :=
   adaptiveTessY == kFourCcAtoc || adaptiveTessY == kFourCcA2M1 || pointSize == kFourCcA2M1
 
-/-- **Theorem 1 (`R-BACK-3.26`)**: `canonicalizeBlendKey` is strictly idempotent. -/
+/-- **Theorem 1 (`F-BACK-1.1`)**: `canonicalizeBlendKey` is strictly idempotent. -/
 theorem canonicalize_blend_key_idempotent :
     ∀ k : BlendKey, canonicalizeBlendKey (canonicalizeBlendKey k) = canonicalizeBlendKey k := by
   intro k
@@ -150,7 +150,7 @@ theorem canonicalize_blend_key_idempotent :
   · simp [hfmt, emptyBlendKey]
   · cases k.blendEnabled <;> simp [hfmt]
 
-/-- **Theorem 2 (`R-BACK-3.26`)**: `canonicalizeBlendKey` always yields a 4-bit
+/-- **Theorem 2 (`F-BACK-1.1`)**: `canonicalizeBlendKey` always yields a 4-bit
     `colorWriteMask < 16` matching Metal `MTLColorWriteMask` (`R|G|B|A`). -/
 theorem canonicalize_blend_key_masks_write_mask_4bit :
     ∀ k : BlendKey, (canonicalizeBlendKey k).colorWriteMask < 16 := by
@@ -162,7 +162,7 @@ theorem canonicalize_blend_key_masks_write_mask_4bit :
     · simp [hfmt]; exact Nat.mod_lt _ (by decide)
     · simp [hfmt]; exact Nat.mod_lt _ (by decide)
 
-/-- **Theorem 3 (`R-BACK-3.26` negative control)**: Pre-fix `canonicalizeBlendAttachmentKey`
+/-- **Theorem 3 (`F-BACK-1.1` negative control)**: Pre-fix `canonicalizeBlendAttachmentKey`
     failed to collapse `0xFFFFFFFF` and `0xF` (identical Metal RGBA masks), causing
     unnecessary PSO cache fanout; the fixed `canonicalizeBlendKey` collapses them. -/
 theorem buggy_unmasked_write_mask_pso_fanout_refuted :
@@ -172,7 +172,7 @@ theorem buggy_unmasked_write_mask_pso_fanout_refuted :
     canonicalizeBlendKey k1 = canonicalizeBlendKey k2 := by
   decide
 
-/-- **Theorem 4 (`R-BACK-3.27`)**: Every key produced by `resolveBlendKey` is
+/-- **Theorem 4 (`F-BACK-1.2`)**: Every key produced by `resolveBlendKey` is
     already in canonical form. -/
 theorem resolve_blend_key_already_canonical :
     ∀ fmt bl sep rgbOp aOp sRgb dRgb sA dA wm,
@@ -184,7 +184,7 @@ theorem resolve_blend_key_already_canonical :
   · simp [hfmt, emptyBlendKey]
   · cases bl <;> simp [hfmt]
 
-/-- **Theorem 5 (`R-BACK-3.27`)**: When `blendEnabled = false`, `resolveBlendKey`
+/-- **Theorem 5 (`F-BACK-1.2`)**: When `blendEnabled = false`, `resolveBlendKey`
     is completely independent of blend ops, factors, and `separateAlpha`. -/
 theorem resolve_blend_key_disabled_ignores_factors_and_ops :
     ∀ fmt sep1 sep2 rgbOp1 aOp1 sRgb1 dRgb1 sA1 dA1 rgbOp2 aOp2 sRgb2 dRgb2 sA2 dA2 wm,
@@ -194,7 +194,7 @@ theorem resolve_blend_key_disabled_ignores_factors_and_ops :
   unfold resolveBlendKey
   by_cases hfmt : fmt == 0 <;> simp [hfmt]
 
-/-- **Theorem 6 (`R-BACK-3.27`)**: Under `separateAlpha = true`, `BOTHSRCALPHA (12)`
+/-- **Theorem 6 (`F-BACK-1.2`)**: Under `separateAlpha = true`, `BOTHSRCALPHA (12)`
     on RGB resolves the RGB pair to `(SrcAlpha, InvSrcAlpha)` without corrupting
     independent Alpha factors `(One, Zero)`. -/
 theorem resolve_blend_key_separate_alpha_independent_from_rgb :
@@ -203,7 +203,7 @@ theorem resolve_blend_key_separate_alpha_independent_from_rgb :
     k.rgbOp = 1 ∧ k.alphaOp = 2 := by
   decide
 
-/-- **Theorem 7 (`R-BACK-3.28`)**: `multisampleMaskActive` is always `false` for
+/-- **Theorem 7 (`F-BACK-1.3`)**: `multisampleMaskActive` is always `false` for
     non-MSAA (`sampleCount ≤ 1`) and when all sample bits (`0xffffffff`) are set,
     and `true` for 4x MSAA with a partial mask (`0x5`). -/
 theorem multisample_mask_active_exact_bounds :
@@ -221,7 +221,7 @@ theorem multisample_mask_active_exact_bounds :
     have : ∀ s : Fin 33, multisampleMaskActive s.val 0xffffffff = false := by decide
     exact this ⟨sc, by omega⟩
 
-/-- **Theorem 8 (`R-BACK-3.28`)**: `alphaToCoverageEnabled` enables on `ATOC` or
+/-- **Theorem 8 (`F-BACK-1.3`)**: `alphaToCoverageEnabled` enables on `ATOC` or
     `A2M1` (either render state) and disables on `0` / `A2M0`. -/
 theorem alpha_to_coverage_fourcc_policy_exact :
     alphaToCoverageEnabled kFourCcAtoc 0 = true ∧

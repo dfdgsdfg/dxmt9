@@ -728,3 +728,35 @@ object identity invariant (`R-VERIF-3.5`, `WireObjectRegistry.tla` — exact
 nonzero `uint32_t` generation and kind match before retain/dispatch, retiring
 slots at `UINT32_MAX` without wrap) and the bridge ABI lockstep handshake
 (`DXMT9_WINEMETAL_CALL_ABI_HASH`, generated from `include/dxmt9/device_c.h`).
+
+### 21.1 Formal-First Target: WSI Adapter Selection & Surface/Layer Lifecycle FSM (`F-WSI-1`, planned)
+
+Traceability: `R-WMB-12.5`–`12.6`, `R-WMB-15.1`, `R-WMB-16.1`–`16.3`,
+`R-WMB-19.5`, `R-WMB-20.2`–`20.4`, `R-CORE-WSI-1.1`–`1.3`, `5.1` (backlog `F6`).
+
+- **F-WSI-1.1 (Deterministic WSI Adapter Selection Total Function)**:
+  Runtime WSI protocol selection (`R-WMB-15.1`, `R-WMB-20.2`) MUST be formalized
+  in Lean 4 as a total priority function
+  `selectWsiAdapter(capabilities, headless)` over
+  `{WineSurfaceUnixCall, OwnedLayer, ExtEscape, LegacyMacdrv, Headless, Unavailable}`,
+  proving deterministic priority ordering, fail-closed `Unavailable` on
+  unsupported runtimes without partial initialization, and orthogonality from
+  unixlib loader capability (`R-WMB-15.6`).
+- **F-WSI-1.2 (Closed Surface/Layer Lifecycle FSM & Rollback)**:
+  The cold surface/layer handle lifecycle (`Unbound`, `Acquiring`, `Active`,
+  `Rebinding`, `Quiescing`, `Released`) MUST be formalized as a closed
+  transition operator proving that:
+  1. Acquisition failure rolls back cleanly to `Unbound` with zero leaked tokens
+     (`R-WMB-16.1`–`16.2`).
+  2. Reset/rebind never exposes a half-bound or zero layer token to presenting
+     chunks (`R-WMB-12.6`).
+  3. Every acquired handle is released **at most once** — release errors never
+     trigger a second release (`R-WMB-12.5`, `R-WMB-16.3`).
+- **F-WSI-1.3 (Complementary Temporal Model for Quiescent Exactly-Once Release)**:
+  A bounded TLA+ model (extending `WsiPresenterReplacement.tla`) MUST prove that
+  across concurrent Present, Reset, HWND destruction/reuse, and teardown
+  (`R-WMB-19.5`, `R-WMB-20.4`), every acquired surface token transitions to
+  `Released` **exactly once** strictly after queue/presenter quiescence, with
+  named negative controls for double-release and release-while-presenting.
+  *Exclusions:* AppKit main-thread dispatch, Quartz/WindowServer compositing,
+  and Win32 HWND message loops remain in native/Wine WSI suites.

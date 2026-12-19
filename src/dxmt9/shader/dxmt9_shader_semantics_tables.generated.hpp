@@ -282,7 +282,7 @@ using VertexBlendPlan =
 }
 
 // ============================================================================
-// R-CORE-SHADER-14: Shader ALU & Address-Rounding Dual-Backend Parity
+// F-SHADER-1.1..1.4: Shader ALU & Address-Rounding Dual-Backend Parity
 // ============================================================================
 
 enum class AddressRoundMode : std::uint8_t {

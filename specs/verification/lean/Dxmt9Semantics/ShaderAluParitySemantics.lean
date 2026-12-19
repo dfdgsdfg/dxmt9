@@ -1,7 +1,7 @@
 import Dxmt9Semantics.ShaderSemantics
 
 /-!
-  # R-CORE-SHADER-14: Shader ALU & Address-Rounding Dual-Backend Parity
+  # F-SHADER-1.1..1.4: Shader ALU & Address-Rounding Dual-Backend Parity
 
   Formally verifies D3D9 ALU edge-case semantics and MSL <-> Direct AIR parity
   over the exact extended-IEEE value ADT `ExtVal` and exact rational `RatQ`:
@@ -88,7 +88,7 @@ theorem invRat_nz (r : RatQ) (hnz : r.num ≠ 0) : (invRat r hnz).num ≠ 0 := b
   have hden : r.den > 0 := r.den_pos
   split <;> simp only [Int.ofNat_eq_natCast] <;> omega
 
-/-- **Theorem 1 (`R-CORE-SHADER-14.1`)**: Guarded MSL and Direct AIR `RCP` match D3D9
+/-- **Theorem 1 (`F-SHADER-1.1`)**: Guarded MSL and Direct AIR `RCP` match D3D9
     `d3d9RcpExt` identically across all `ExtVal` inputs (including `0`, `±inf`, `NaN`). -/
 theorem rcp_zero_and_clamp_msl_air_parity :
     ∀ x : ExtVal, guardedRcpExt x = d3d9RcpExt x := by
@@ -102,7 +102,7 @@ theorem rcp_zero_and_clamp_msl_air_parity :
     have hinv : (invRat r hnz).num ≠ 0 := invRat_nz r hnz
     simp [hinv]
 
-/-- **Theorem 2 (`R-CORE-SHADER-14.1` negative control)**: Raw unguarded `1.0f / 0.0f`
+/-- **Theorem 2 (`F-SHADER-1.1` negative control)**: Raw unguarded `1.0f / 0.0f`
     produces `+inf` instead of D3D9 `+FLT_MAX`. -/
 theorem buggy_raw_ieee_rcp_zero_yields_inf_refuted :
     buggyRawIeeeRcpExt .zero = .inf false ∧
@@ -137,7 +137,7 @@ def d3d9GuardedPowExt (base exp : ExtVal) : ExtVal :=
 def powExponentNeedsZeroGuard (rhsIsHalf rhsIsNonZeroConst : Bool) : Bool :=
   !rhsIsHalf && !rhsIsNonZeroConst
 
-/-- **Theorem 3 (`R-CORE-SHADER-14.2`)**: Guarded `POW` guarantees `POW(base, 0) = 1.0`
+/-- **Theorem 3 (`F-SHADER-1.2`)**: Guarded `POW` guarantees `POW(base, 0) = 1.0`
     for ALL `base` (including `0`, `±inf`, and finite bases), and `POW(0, e) = 0`
     for all positive finite exponents `e > 0`. -/
 theorem pow_zero_exponent_is_one_msl_air_parity :
@@ -150,7 +150,7 @@ theorem pow_zero_exponent_is_one_msl_air_parity :
     unfold d3d9GuardedPowExt buggyExp2Log2PowExt
     simp [hpos]
 
-/-- **Theorem 4 (`R-CORE-SHADER-14.2` negative control)**: Unguarded `exp2(rhs * fast_log2(a))`
+/-- **Theorem 4 (`F-SHADER-1.2` negative control)**: Unguarded `exp2(rhs * fast_log2(a))`
     evaluates `POW(0, 0)` to `NaN`, violating D3D9 `POW(0, 0) = 1.0`. -/
 theorem buggy_unprotected_exp2_log2_pow_zero_zero_nan_refuted :
     buggyExp2Log2PowExt .zero .zero = .nan ∧
@@ -192,7 +192,7 @@ def buggyMslSignExt : ExtVal → ExtVal
   | .nan => .nan
   | x => d3d9SgnExt x
 
-/-- **Theorem 5 (`R-CORE-SHADER-14.3`)**: Ordered-select `SGN` matches `d3d9SgnExt`
+/-- **Theorem 5 (`F-SHADER-1.3`)**: Ordered-select `SGN` matches `d3d9SgnExt`
     identically on all `ExtVal` inputs (including `NaN -> 0`). -/
 theorem sgn_ordered_select_msl_air_parity :
     ∀ x : ExtVal, orderedSelectSgnExt x = d3d9SgnExt x := by
@@ -209,7 +209,7 @@ theorem sgn_ordered_select_msl_air_parity :
       · simp [hgt, hlt]
       · simp [hgt, hlt]
 
-/-- **Theorem 6 (`R-CORE-SHADER-14.3` negative control)**: Raw MSL `sign(NaN)` yields `NaN`,
+/-- **Theorem 6 (`F-SHADER-1.3` negative control)**: Raw MSL `sign(NaN)` yields `NaN`,
     diverging from Direct AIR and D3D9 `SGN(NaN) = 0`. -/
 theorem buggy_msl_sign_nan_diverges_refuted :
     buggyMslSignExt .nan = .nan ∧
@@ -254,7 +254,7 @@ def evalAddressRound (mode : AddressRoundMode) (r : RatQ) : Int :=
 /-- Exact rational `num / 10` helper for Wine `visual.c:test_mova` witnesses. -/
 def tenths (n : Int) : RatQ := ⟨n, 10, by decide⟩
 
-/-- **Theorem 7 (`R-CORE-SHADER-14.4`)**: `resolveAddressRoundMode` selects `floor` iff
+/-- **Theorem 7 (`F-SHADER-1.4`)**: `resolveAddressRoundMode` selects `floor` iff
     `shaderMajor < 2` and reproduces all 6 Wine `visual.c:test_mova` oracle rows
     for both `vs_1_1` (`mov a0`) and `vs_2_0+` (`mova a0`). -/
 theorem address_round_mode_vs1_floor_vs2_round :
@@ -277,7 +277,7 @@ theorem address_round_mode_vs1_floor_vs2_round :
   unfold resolveAddressRoundMode
   by_cases h : m < 2 <;> simp [h]
 
-/-- **Theorem 8 (`R-CORE-SHADER-14.4` negative control)**: The pre-fix SSA lowerer used
+/-- **Theorem 8 (`F-SHADER-1.4` negative control)**: The pre-fix SSA lowerer used
     `roundNearest` for `vs_1_1` `mov a0`, yielding `-2` on `-2.4` instead of `-3`. -/
 theorem buggy_vs1_mov_a0_using_round_refuted :
     evalAddressRound .roundNearest (tenths (-24)) = -2 ∧

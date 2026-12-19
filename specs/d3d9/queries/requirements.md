@@ -321,7 +321,7 @@ provide additional safety beyond preserving process integrity.
 
 ---
 
-## Formal Verification Contracts (`R-VERIF-5`, `R-VERIF-14`)
+## Formal Verification Contracts (`R-VERIF-5`, `R-VERIF-14`, `F-QUERY-1`)
 
 Relocated from `specs/verification/` per `R-VERIF-41.1` (legacy IDs preserved
 unchanged).
@@ -356,3 +356,30 @@ Traceability: `src/dxmt9/metal/dxmt9_query_policy.hpp`,
   3. PE flush-hint and stall-kick tracking MUST never mark an uncovered pending
      issue as covered (`flush_coverage_sound`); bounded liveness (`FlushProgress`)
      remains verified in TLA+ (`PeQuerySubmissionHints.progress.cfg`).
+
+### Formal-First Target: D3D9 Query Public API FSM & Type Table (`F-QUERY-1`, planned — F2)
+
+Traceability: `R-CORE-8.1`–`8.3`, `src/d3d9/pe/d3d9_pe_device_com_cold_helpers.inc.hpp`,
+`src/d3d9/pe/d3d9_pe_device_child_misc.cpp`.
+
+- **F-QUERY-1.1 (Closed Query API State-Transition Operator)**:
+  The public D3D9 query lifecycle (`Signaled`, `Building`, `Issued`) MUST be
+  formalized in Lean 4 as a closed total transition function
+  `stepQueryApi(queryType, phase, issueFlag)` over all supported `D3DQUERYTYPE`
+  values (`EVENT`, `OCCLUSION`, `TIMESTAMP`, `TIMESTAMPDISJOINT`,
+  `TIMESTAMPFREQ`, `VCACHE`) and raw `D3DISSUE_BEGIN`/`D3DISSUE_END` bitmasks,
+  proving exact per-type acceptance (e.g., `EVENT`/`TIMESTAMP`/`TIMESTAMPFREQ`/
+  `VCACHE` reject `D3DISSUE_BEGIN`, while `OCCLUSION`/`TIMESTAMPDISJOINT`
+  accept both `BEGIN` and `END`).
+- **F-QUERY-1.2 (`GetDataSize` Total Reflection Table)**:
+  `queryDataSize(queryType)` MUST be reflected from Lean 4 as a single `constexpr`
+  table shared between PE (`peQueryDataSizeForType`) and native tests
+  (`core_d3d9_device_validation_spec.cpp`), mapping unsupported types to `0` and
+  all 6 supported types to their exact ABI byte sizes.
+- **F-QUERY-1.3 (`GetData` Return-Code & Buffer-Validation Decision)**:
+  `classifyQueryGetData(phase, pDataNull, size, requiredSize, flags, gpuReady)`
+  MUST prove exact `S_OK` / `S_FALSE` / `D3DERR_INVALIDCALL` outcomes (including
+  `pData == NULL && size == 0` probe semantics and `Signaled`-state immediate
+  readiness) and compose cleanly with `R-VERIF-5.*` / `R-VERIF-14.1` so the
+  API->queue->GPU query pipeline is formally closed end-to-end. *Exclusions:*
+  Metal counter-heap values and driver timestamps remain in GPU/Wine tests.
