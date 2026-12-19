@@ -175,9 +175,16 @@ enum class MaterialSource : std::uint8_t {
 }
 
 [[nodiscard]] inline constexpr bool ffpLightingActive(
-    bool preTransformed, bool lightingEnabled, bool hasSupportedLight) noexcept {
-  return !preTransformed && lightingEnabled && hasSupportedLight;
+    bool preTransformed, bool lightingEnabled) noexcept {
+  return !preTransformed && lightingEnabled;
 }
+
+// Proved D3D9 D3DLIGHTTYPE ordinals (FfpLightingSemantics.lean, R-VERIF-32.1).
+enum class FfpLightKind : std::uint8_t {
+  Point = 1u,
+  Spot = 2u,
+  Directional = 3u,
+};
 
 [[nodiscard]] inline constexpr bool ffpClipPlanesEnabled(
     std::uint32_t keyClipMask, std::uint32_t ctxClipMask) noexcept {

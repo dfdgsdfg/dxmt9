@@ -392,15 +392,40 @@ struct SsaBuilder {
     return z;
   }
 
-  ValueId readPredBool(u32 predIdx) {
+  ValueId constBool4(bool v) {
+    ValueId b1 = constBool(v);
+    return emitValue(ValueType::boolTy(4u), ConstructVec{{b1, b1, b1, b1}, 4u});
+  }
+
+  ValueId readPredVec(u32 predIdx) {
     RegKey rk{D3DRegisterKind::Predicate, predIdx};
     auto it = currentRegs.find(rk);
     if (it != currentRegs.end()) {
       return it->second;
     }
-    ValueId f = constBool(false);
+    ValueId f = constBool4(false);
     currentRegs[rk] = f;
     return f;
+  }
+
+  ValueId readPredMaskForToken(u32 predToken) {
+    const u32 predIdx = predToken ? decodeRegisterIndex(predToken) : 0u;
+    ValueId pv = readPredVec(predIdx);
+    if (predToken != 0u) {
+      const auto swz = decodeSwizzle(predToken);
+      if (swz != std::array<u8, 4>{0u, 1u, 2u, 3u}) {
+        pv = emitValue(ValueType::boolTy(4u), Swizzle{pv, swz});
+      }
+      if (decodeSourceModifier(predToken) == 13u /* D3DSPSM_NOT */) {
+        pv = emitValue(ValueType::boolTy(4u), UnaryOp{UnaryKind::Not, pv});
+      }
+    }
+    return pv;
+  }
+
+  ValueId readPredBool(u32 predIdx, u32 predToken = 0u) {
+    ValueId pv = predToken != 0u ? readPredMaskForToken(predToken) : readPredVec(predIdx);
+    return emitValue(ValueType::boolTy(1u), ExtractLane{pv, 0u});
   }
 
   static ValueType regKeyValueType(const RegKey& rk) noexcept {
@@ -408,7 +433,7 @@ struct SsaBuilder {
       return ValueType::i32Ty(1u);
     }
     if (rk.kind == D3DRegisterKind::Predicate) {
-      return ValueType::boolTy(1u);
+      return ValueType::boolTy(4u);
     }
     return ValueType::f32Ty(4u);
   }
@@ -418,7 +443,7 @@ struct SsaBuilder {
       return constInt(0);
     }
     if (rk.kind == D3DRegisterKind::Predicate) {
-      return constBool(false);
+      return constBool4(false);
     }
     if (mod.stage == D3DShaderStage::Pixel && mod.major == 1u &&
         rk.kind == D3DRegisterKind::TexCoordOut) {
@@ -518,17 +543,18 @@ struct SsaBuilder {
             continue;
           }
           const u32 regIdx = key & 0xffffu;
-          ValueId eq = emitValue(
-              ValueType::boolTy(1u),
-              BinaryOp{BinaryKind::Eq, effIdx, constInt(static_cast<i32>(regIdx))});
+          ValueId eq =
+              emitValue(ValueType::boolTy(1u),
+                        BinaryOp{BinaryKind::Eq, effIdx, constInt(static_cast<i32>(regIdx))});
           ValueId val = emitValue(ValueType::f32Ty(4u), LoadInput{inId});
           acc = emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, eq, val, acc});
         }
         return acc;
       }
       mod.hasUnsupportedLowering = true;
-      mod.diagnostic = "unsupported relative register read (kind=" +
-                       std::to_string(static_cast<u32>(reg.kind)) + ")";
+      mod.diagnostic =
+          "unsupported relative register read (kind=" + std::to_string(static_cast<u32>(reg.kind)) +
+          ")";
       return constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
     }
 
@@ -566,10 +592,10 @@ struct SsaBuilder {
       return splat4(f1);
     }
     if (reg.kind == D3DRegisterKind::Predicate) {
-      ValueId pb = readPredBool(reg.index);
-      ValueId f1 = emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, pb,
-                                                             constFloat(1.0f), constFloat(0.0f)});
-      return splat4(f1);
+      ValueId pv = readPredVec(reg.index);
+      return emitValue(ValueType::f32Ty(4u),
+                       TernaryOp{TernaryKind::Select, pv, constFloat4(1.0f, 1.0f, 1.0f, 1.0f),
+                                 constFloat4(0.0f, 0.0f, 0.0f, 0.0f)});
     }
     if (reg.kind == D3DRegisterKind::Loop) {
       ValueId li = readLoopInt();
@@ -952,6 +978,12 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
                                                  UnaryOp{UnaryKind::Saturate, shiftedVal}, hint)
                                    : shiftedVal;
     auto rel = b.evalRelAddr(inst, 0u);
+    if (inst.predicated && inst.predicateToken != 0u) {
+      ValueId predMask = b.readPredMaskForToken(inst.predicateToken);
+      ValueId prevVal = b.readRegister(dst, rel);
+      finalVal = b.emitValue(ValueType::f32Ty(4u),
+                             TernaryOp{TernaryKind::Select, predMask, finalVal, prevVal}, hint);
+    }
     b.writeRegister(dst, rel, finalVal, mask, hint);
   };
 
@@ -1148,15 +1180,14 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       // From SM 2.0 onward EXPP is partial-precision scalar exp2(s).
       if (shaders::generated::resolveExppLoweringMode(decoded.major) ==
           shaders::generated::ExppLoweringMode::Sm1FourComponent) {
-        ValueId s = b.emitValue(ValueType::f32Ty(1u),
-                                ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+        ValueId s =
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
         ValueId fl = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Floor, s}, hint);
         ValueId x = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, fl}, hint);
         ValueId y = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, s, fl}, hint);
         ValueId z = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, s}, hint);
         ValueId w = b.constFloat(1.0f);
-        emitFinalWrite(
-            b.emitValue(ValueType::f32Ty(4u), ConstructVec{{x, y, z, w}, 4u}, hint));
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), ConstructVec{{x, y, z, w}, 4u}, hint));
         return;
       }
       [[fallthrough]];
@@ -1415,14 +1446,15 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       }
       ValueId predVal{};
       if (inst.operands.size() >= 3u) {
-        ValueId s0 = b.readSrcScalar(inst, 1u, hint);
-        ValueId s1 = b.readSrcScalar(inst, 2u, hint);
-        predVal = b.emitValue(ValueType::boolTy(1u),
+        ValueId s0 = b.readSrc(inst, 1u, hint);
+        ValueId s1 = b.readSrc(inst, 2u, hint);
+        predVal = b.emitValue(ValueType::boolTy(4u),
                               BinaryOp{compareOpFromControls(inst.controls), s0, s1}, hint);
       } else {
-        ValueId s0 = b.readSrcScalar(inst, 1u, hint);
-        predVal = b.emitValue(ValueType::boolTy(1u),
-                              BinaryOp{BinaryKind::Ne, s0, b.constFloat(0.0f)}, hint);
+        ValueId s0 = b.readSrc(inst, 1u, hint);
+        predVal =
+            b.emitValue(ValueType::boolTy(4u),
+                        BinaryOp{BinaryKind::Ne, s0, b.constFloat4(0.0f, 0.0f, 0.0f, 0.0f)}, hint);
       }
       b.currentRegs[{D3DRegisterKind::Predicate, dst.index}] = predVal;
       return;
@@ -1879,9 +1911,9 @@ void emitReturnOutputs(SsaBuilder& b, const ShaderIR& decoded) {
 
     // D3D9 SM-version-dependent output saturation policy proved in
     // ShaderAluParitySemantics.lean (`shouldSaturateShaderOutput`).
-    if (shaders::generated::shouldSaturateShaderOutput(
-            b.mod.stage == D3DShaderStage::Vertex, decoded.major,
-            static_cast<std::uint8_t>(out.semantic))) {
+    if (shaders::generated::shouldSaturateShaderOutput(b.mod.stage == D3DShaderStage::Vertex,
+                                                       decoded.major,
+                                                       static_cast<std::uint8_t>(out.semantic))) {
       regVal = b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, regVal});
     }
     if (out.type.lanes == 1u) {
@@ -1977,8 +2009,8 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
   RegionResult res;
   res.nodes.push_back(BlockNode{b.activeBlock});
 
-  auto wrapWithPredGuard = [&](auto&& bodyEmitter) {
-    ValueId p0 = b.readPredBool(0u);
+  auto wrapWithPredGuard = [&](u32 predToken, auto&& bodyEmitter) {
+    ValueId p0 = b.readPredBool(0u, predToken);
     const BlockId condBlock = b.activeBlock;
     const auto preMap = b.currentRegs;
     const ValueId preTexm = b.legacyTexmVal;
@@ -2267,7 +2299,7 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       }
       ValueId cond{};
       if (inst.opcode == kD3DSIO_BREAK) {
-        cond = b.readPredBool(0u);
+        cond = b.readPredBool(0u, inst.predicateToken);
       } else if (inst.opcode == kD3DSIO_BREAKP) {
         if (inst.operands.empty()) {
           b.mod.hasUnsupportedLowering = true;
@@ -2276,7 +2308,7 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         }
         const auto predReg = decodeRegisterRef(inst.operands[0], decoded.stage);
         cond = (predReg.kind == D3DRegisterKind::Predicate)
-                   ? b.readPredBool(predReg.index)
+                   ? b.readPredBool(predReg.index, inst.operands[0])
                    : b.emitValue(
                          ValueType::boolTy(1u),
                          BinaryOp{BinaryKind::Ne, b.readSrcScalar(inst, 0u, PrecisionHint::Full),
@@ -2294,7 +2326,8 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       }
       if (inst.predicated && inst.opcode != kD3DSIO_BREAK) {
         cond =
-            b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, b.readPredBool(0u), cond});
+            b.emitValue(ValueType::boolTy(1u),
+                        BinaryOp{BinaryKind::And, b.readPredBool(0u, inst.predicateToken), cond});
       }
       const BlockId condBlock = b.activeBlock;
       const BlockId breakDoBlock = b.createBlock("break_do");
@@ -2323,7 +2356,8 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       }
       if (inst.predicated) {
         cond =
-            b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, b.readPredBool(0u), cond});
+            b.emitValue(ValueType::boolTy(1u),
+                        BinaryOp{BinaryKind::And, b.readPredBool(0u, inst.predicateToken), cond});
       }
 
       const BlockId condBlock = b.activeBlock;
@@ -2421,8 +2455,9 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
     }
 
     ++cur.pc;
-    if (inst.predicated) {
-      wrapWithPredGuard([&]() { lowerSingleInstruction(b, decoded, inst); });
+    if (inst.predicated &&
+        (inst.predicateToken == 0u || !ssaOpcodeWritesFirstOperand(inst.opcode))) {
+      wrapWithPredGuard(inst.predicateToken, [&]() { lowerSingleInstruction(b, decoded, inst); });
     } else {
       lowerSingleInstruction(b, decoded, inst);
     }

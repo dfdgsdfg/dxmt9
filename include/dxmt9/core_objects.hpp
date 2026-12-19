@@ -605,7 +605,7 @@ private:
   void maybeCaptureExperimentFrame();
   u32 experimentCaptureRequestedCount() const;
   void recordExperimentCaptureSkip(const std::string& capturePath, const char* reason);
-  HResult resetValidated(const PresentParameters& params);
+  HResult resetValidated(const PresentParameters& params, bool isExReset = false);
 
   AdapterInfo adapter_{};
   BackendLimits limits_{};

@@ -93,9 +93,9 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveSha
     if (st.sampler.valid() && st.sampler.id < mod.samplers.size()) {
       tt = mod.samplers[st.sampler.id].textureType;
     }
-    return generated::sampleTexDemandedDerivMaskEx(
-        mod.stage == D3DShaderStage::Pixel, mod.major, mod.abiContract.has_value(),
-        static_cast<std::uint32_t>(tt));
+    return generated::sampleTexDemandedDerivMaskEx(mod.stage == D3DShaderStage::Pixel, mod.major,
+                                                   mod.abiContract.has_value(),
+                                                   static_cast<std::uint32_t>(tt));
   };
 
   std::vector<ValueId> ops;

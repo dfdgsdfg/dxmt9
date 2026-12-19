@@ -517,7 +517,8 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
   ValueId vpos = b.emit(ValueType::f32Ty(4u), LoadInput{vposIn});
   ValueId fogDepth = b.emit(ValueType::f32Ty(1u), ExtractLane{vpos, 2u});
 
-  // Mode 1: linear = saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1e-6f))
+  // D3D9 D3DFOGMODE (FfpLightingSemantics.lean): 1=Exp, 2=Exp2, 3=Linear.
+  // Mode 3: linear = saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1e-6f))
   ValueId num = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, fogEnd, fogDepth});
   ValueId span = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, fogEnd, fogStart});
   ValueId eps = b.constF32(1.0e-6f);
@@ -525,23 +526,23 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
   ValueId linRatio = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, num, denom});
   ValueId lin = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, linRatio});
 
-  // Mode 2: exp = saturate(exp(-fogDensity * fogDepth))
-  // Mode 3: exp2 = saturate(exp(-(densZ * densZ)))
-  // Share a single transcendental exp() across modes 2 and 3.
+  // Mode 1: exp = saturate(exp(-fogDensity * fogDepth))
+  // Mode 2: exp2 = saturate(exp(-(densZ * densZ)))
+  // Share a single transcendental exp() across modes 1 and 2.
   ValueId densZ = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, fogDensity, fogDepth});
   ValueId densZ2 = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, densZ, densZ});
-  ValueId is3 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fogMode, b.constU32(3u)});
-  ValueId expMag = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, is3, densZ2, densZ});
+  ValueId is2 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fogMode, b.constU32(2u)});
+  ValueId expMag = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, is2, densZ2, densZ});
   ValueId negExpMag = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Neg, expMag});
   ValueId expRaw = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp, negExpMag});
   ValueId expFactor = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, expRaw});
 
   ValueId f = b.constF32(1.0f);
-  ValueId is2 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fogMode, b.constU32(2u)});
-  ValueId isExp = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Or, is2, is3});
-  f = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, isExp, expFactor, f});
   ValueId is1 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fogMode, b.constU32(1u)});
-  f = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, is1, lin, f});
+  ValueId isExp = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Or, is1, is2});
+  f = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, isExp, expFactor, f});
+  ValueId is3 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fogMode, b.constU32(3u)});
+  f = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, is3, lin, f});
 
   ValueId vFog = b.constF32(1.0f);
   if (fogIn.has_value()) {

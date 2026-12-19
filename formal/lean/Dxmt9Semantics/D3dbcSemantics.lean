@@ -342,4 +342,30 @@ theorem d3dbc_operand_is_register_framing_exact :
     d3dbcOperandIsRegister 1 1 = true := by
   decide
 
+/-- Logical operand count for `dxmt9_shader_decoder.cpp` including SM 2.0+
+    predicated instructions (`token & (1 << 28)`). Real D3DBC (`fxc`) emits an
+    extra predicate source token (`p0.<swz>`) when `predicated = true`, reflected
+    by `encodedInstLen > baseCount`; synthetic tests without an explicit predicate
+    token keep `baseCount`. -/
+def d3dbcResolveLogicalOperandCountEx (opcode : Nat) (isVertex : Bool)
+    (major minor encodedInstLen : Nat) (predicated : Bool) : Option Nat :=
+  match d3dbcResolveLogicalOperandCount opcode isVertex major minor encodedInstLen with
+  | none => none
+  | some base =>
+    if predicated && major >= 2 && encodedInstLen > base then
+      some (base + 1)
+    else
+      some base
+
+/-- **R-VERIF-26.5 (4)**: Real SM 2.0/3.0 predicated instructions (`(p0) mov r0, r1`
+    with `encodedInstLen = 3`) resolve to `some 3` (`base + 1`) so the extra `p0`
+    token is consumed without desynchronizing the stream, refuting ignoring
+    `predicated` (`some 2`). -/
+theorem d3dbc_predicated_sm2_includes_predicate_token :
+    d3dbcResolveLogicalOperandCountEx 1 false 3 0 3 true = some 3 ∧
+    d3dbcResolveLogicalOperandCount 1 false 3 0 3 = some 2 ∧
+    d3dbcResolveLogicalOperandCountEx 1 false 3 0 2 true = some 2 ∧
+    d3dbcResolveLogicalOperandCountEx 2 false 3 0 4 true = some 4 := by
+  decide
+
 end Dxmt9Semantics.D3dbc

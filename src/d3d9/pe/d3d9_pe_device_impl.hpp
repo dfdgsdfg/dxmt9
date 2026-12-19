@@ -759,9 +759,12 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   bool buildSparseStatePlanForRecord(const dxmt9::d3d9::pe::RecorderLockCapability& access,
                                      const dxmt9::d3d9::pe::PeDrawParams& params,
                                      bool inlineConstDelta = false);
+  static std::optional<UINT> checkedPrimitiveVertexCountOpt(D3DPRIMITIVETYPE type,
+                                                            UINT primitiveCount);
   static UINT primitiveVertexCount(D3DPRIMITIVETYPE type, UINT primitiveCount);
 
   static bool checkedByteCount(UINT count, UINT stride, std::uint32_t& bytes);
+  static bool checkedByteCount(std::optional<UINT> count, UINT stride, std::uint32_t& bytes);
 
   struct SoftwareFfpDrawData {
     std::vector<std::uint8_t> vertices;

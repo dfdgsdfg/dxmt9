@@ -35,7 +35,14 @@ enum class ShaderBytecodeScanResult : std::uint8_t {
 inline ShaderBytecodeScanResult scanShaderBytecodeForEnd(const std::uint32_t* code,
                                                          std::size_t boundWords,
                                                          std::size_t* endWordCount = nullptr) {
-  for (std::size_t i = 1; i < boundWords;) {
+  if (!code || boundWords == 0u) {
+    return ShaderBytecodeScanResult::MissingEnd;
+  }
+  const std::uint32_t version = code[0];
+  const bool isVertex = (version >> 16u) == generated::kD3dbcHeaderVS;
+  const std::uint32_t major = (version >> 8u) & 0xFFu;
+  const std::uint32_t minor = version & 0xFFu;
+  for (std::size_t i = 1u; i < boundWords;) {
     const auto tok = generated::classifyD3dbcToken(code[i]);
     switch (tok.kind) {
       case generated::D3dbcTokenClass::EndToken:
@@ -48,9 +55,12 @@ inline ShaderBytecodeScanResult scanShaderBytecodeForEnd(const std::uint32_t* co
         continue;
       case generated::D3dbcTokenClass::RunawaySentinel:
         return ShaderBytecodeScanResult::RunawaySentinel;
-      case generated::D3dbcTokenClass::Regular:
-        ++i;
+      case generated::D3dbcTokenClass::Regular: {
+        const std::size_t skip = static_cast<std::size_t>(
+            generated::d3dbcScanSkipAfterRegularToken(code[i], isVertex, major, minor));
+        i += 1u + skip;
         break;
+      }
     }
   }
   return ShaderBytecodeScanResult::MissingEnd;

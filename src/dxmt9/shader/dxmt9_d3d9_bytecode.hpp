@@ -58,6 +58,10 @@ struct D3DDecodedInstruction {
   // that immediately followed the corresponding operand token in the
   // bytecode stream. Empty (or all-zero) when no operand has rel-addr.
   std::vector<u32> relAddrTokens;
+  // Raw predicate source token (`p0.<swz>` with optional `D3DSPSM_NOT`) when
+  // `predicated == true` and an explicit predicate operand was encoded in the
+  // D3DBC stream. Zero when absent (e.g. synthetic fixtures).
+  u32 predicateToken = 0;
 };
 
 struct ShaderIR {

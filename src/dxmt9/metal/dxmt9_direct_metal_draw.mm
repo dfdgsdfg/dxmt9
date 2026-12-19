@@ -3,6 +3,7 @@
 
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_direct_metal_draw_internal.hpp"
+#include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
@@ -1059,14 +1060,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         }
       }
       bool builtStageIn = false;
-      if (s.vertexShader) {
-        builtStageIn = shaders::buildProgrammableVertexDescriptorSpecInto(
-            cachedDeclSnapshot_, cachedVsUsage_->vertexInputs, streamFacts, indexed,
-            draw.baseVertex, cachedStageInSpec_);
-      } else if (fixedFfpLayout && !baseVertexNeg) {
-        builtStageIn = ffp::buildFfpVertexDescriptorSpecInto(
-            *fixedFfpLayout, stride, (streamFacts.nonNullMask & 1u) != 0u,
-            (streamFacts.validOffsetMask & 1u) != 0u, cachedStageInSpec_);
+      if (generated::stageInAllowedForDraw(indexed, draw.baseVertex, cachedStreamFrequencies_[0])) {
+        if (s.vertexShader) {
+          builtStageIn = shaders::buildProgrammableVertexDescriptorSpecInto(
+              cachedDeclSnapshot_, cachedVsUsage_->vertexInputs, streamFacts, indexed,
+              draw.baseVertex, cachedStageInSpec_);
+        } else if (fixedFfpLayout) {
+          builtStageIn = ffp::buildFfpVertexDescriptorSpecInto(
+              *fixedFfpLayout, stride, (streamFacts.nonNullMask & 1u) != 0u,
+              (streamFacts.validOffsetMask & 1u) != 0u, cachedStageInSpec_);
+        }
       }
       if (builtStageIn) {
         cachedStageInSpec_.enableDynamicStrides();

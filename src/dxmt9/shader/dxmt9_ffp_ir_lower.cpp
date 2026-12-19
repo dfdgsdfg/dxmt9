@@ -217,22 +217,23 @@ struct FfpIrBuilder {
     return merge4(acc, cF4(0.0f, 0.0f, 0.0f, 0.0f), 0x8u);
   }
 
-  // Compute fog factor matching `dxmt9_compute_fog_factor(fogMode, fogDepth, start, end, density)`.
+  // Compute fog factor matching D3D9 D3DFOGMODE (1=Exp, 2=Exp2, 3=Linear) and
+  // `dxmt9_compute_fog_factor(fogMode, fogDepth, start, end, density)`.
   ValueId computeFogFactor(ValueId fogModeU32, ValueId fogDepth, ValueId fogStart, ValueId fogEnd,
                            ValueId fogDensity) {
-    // Linear (1): saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1e-6))
-    const ValueId denom = max1(sub1(fogEnd, fogStart), cF(1.0e-6f));
-    const ValueId fLinear = sat1(div1(sub1(fogEnd, fogDepth), denom));
-    // Exp (2): saturate(exp(-fogDensity * fogDepth))
+    // Exp (1): saturate(exp(-fogDensity * fogDepth))
     const ValueId d = mul1(fogDensity, fogDepth);
     const ValueId fExp = sat1(exp1(neg1(d)));
-    // Exp2 (3): saturate(exp(-(d * d)))
+    // Exp2 (2): saturate(exp(-(d * d)))
     const ValueId fExp2 = sat1(exp1(neg1(mul1(d, d))));
+    // Linear (3): saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1e-6))
+    const ValueId denom = max1(sub1(fogEnd, fogStart), cF(1.0e-6f));
+    const ValueId fLinear = sat1(div1(sub1(fogEnd, fogDepth), denom));
 
     ValueId f = cF(1.0f);
-    f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(1u)), fLinear, f);
-    f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(2u)), fExp, f);
-    f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(3u)), fExp2, f);
+    f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(1u)), fExp, f);
+    f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(2u)), fExp2, f);
+    f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(3u)), fLinear, f);
     return f;
   }
 
@@ -339,8 +340,10 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   for (u32 st = 0u; st < kMaxTextureStages; ++st) {
     inTexcoordIds[st] = b.addInput(st, 2u + st, InputSemantic::Texcoord, 5u, st);
   }
+  InputId inPosId{};
   InputId inFogId{};
   if (emitFog) {
+    inPosId = b.addInput(0u, 0u, InputSemantic::Position, 0u, 0u);
     inFogId = b.addInput(0u, 10u, InputSemantic::Fog, 11u, 0u, ValueType::f32Ty(1u));
   }
   InputId inPointCoordId{};
@@ -601,7 +604,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
     b.emitVoid(Discard{shouldDiscard});
   }
 
-  // Fog tail (matches `makeFfpPixelSource`: fogDepth = color.a).
+  // Fog tail: table fog uses fragment depth `in.position.z`, never pixel alpha.
   if (emitFog) {
     const ValueId fogColor = b.loadU(RuntimeUniformSource::FfpPsConsts,
                                      RuntimeUniformField::FfpPsFogColor, ValueType::f32Ty(4u));
@@ -612,7 +615,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
     const ValueId fogDensity = b.loadU(RuntimeUniformSource::FfpPsConsts,
                                        RuntimeUniformField::FfpPsFogDensity, ValueType::f32Ty(1u));
     const ValueId vFog = b.sat1(b.emit(ValueType::f32Ty(1u), LoadInput{inFogId}));
-    const ValueId fogDepth = b.lane(color, 3u);
+    const ValueId fogDepth = b.lane(b.emit(ValueType::f32Ty(4u), LoadInput{inPosId}), 2u);
 
     ValueId fogFactor{};
     if (fcEnabled) {
@@ -1009,20 +1012,11 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   }
 
   // Vertex lighting (Directional / Point / Spot, 8 lights, specular, localViewer).
+  // Per D3D9 spec (FfpLightingSemantics.lean, R-VERIF-32.1), D3DRS_LIGHTING=TRUE
+  // computes emissive + ambient * globalAmbient even when 0 lights are enabled.
   ValueId finalDiffuse = diffuseVal;
   ValueId finalSpecular = specularVal;
-  bool hasSupportedLight = false;
-  for (u32 i = 0u; i < kMaxLights; ++i) {
-    if (!key.lightEnabled[i]) continue;
-    const u32 lt = key.lightType[i];
-    if (lt == static_cast<u32>(LightType::Directional) ||
-        lt == static_cast<u32>(LightType::Point) || lt == static_cast<u32>(LightType::Spot)) {
-      hasSupportedLight = true;
-      break;
-    }
-  }
-  if (shaders::generated::ffpLightingActive(layout->preTransformed, key.lightingEnabled,
-                                            hasSupportedLight)) {
+  if (shaders::generated::ffpLightingActive(layout->preTransformed, key.lightingEnabled)) {
     auto matSource = [&](u32 mode, size_t fieldOffset) -> ValueId {
       switch (shaders::generated::resolveMaterialSource(true, mode)) {
         case shaders::generated::MaterialSource::VertexDiffuse:

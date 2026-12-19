@@ -1115,27 +1115,42 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
     }
 
     const u32 encodedInstLen = (token >> 24) & 0xfu;
-    const auto resolvedOperandCount = ::dxmt9::d3d9::generated::d3dbcResolveLogicalOperandCount(
+    const bool predicated = ((token >> 28) & 0x1u) != 0;
+    const auto baseOperandCount = ::dxmt9::d3d9::generated::d3dbcResolveLogicalOperandCount(
         opcode, module.stage == D3DShaderStage::Vertex, module.major, module.minor, encodedInstLen);
+    const auto resolvedOperandCount = ::dxmt9::d3d9::generated::d3dbcResolveLogicalOperandCountEx(
+        opcode, module.stage == D3DShaderStage::Vertex, module.major, module.minor, encodedInstLen,
+        predicated);
     if (!resolvedOperandCount) {
       return std::unexpected(DecoderRejectReason::InvalidOpcode);
     }
     const u32 operandCount = *resolvedOperandCount;
+    const bool hasExplicitPredToken =
+        predicated && baseOperandCount && operandCount == *baseOperandCount + 1u;
     D3DDecodedInstruction instruction;
     instruction.opcode = opcode;
     instruction.controls = (token >> 16) & 0xffu;
-    instruction.predicated = ((token >> 28) & 0x1u) != 0;
+    instruction.predicated = predicated;
     instruction.coissue = (token & 0x40000000u) != 0;
-    instruction.operands.reserve(operandCount);
-    instruction.relAddrTokens.assign(operandCount, 0u);
+    instruction.operands.reserve(baseOperandCount ? *baseOperandCount : operandCount);
+    instruction.relAddrTokens.reserve(baseOperandCount ? *baseOperandCount : operandCount);
     for (u32 i = 0; i < operandCount; ++i) {
       if (offset + sizeof(u32) > bytes.size()) {
         return std::unexpected(DecoderRejectReason::Truncated);
       }
       const u32 operandToken = readWord(offset);
       offset += sizeof(u32);
+      const u32 logicalIdx = static_cast<u32>(instruction.operands.size());
+      if (hasExplicitPredToken && instruction.predicateToken == 0u && opcode != kD3DSIO_SETP &&
+          opcode != kD3DSIO_BREAKP &&
+          tryDecodeRegisterKind(decodeRegisterType(operandToken), module.stage) ==
+              D3DRegisterKind::Predicate) {
+        instruction.predicateToken = operandToken;
+        continue;
+      }
       instruction.operands.push_back(operandToken);
-      if (::dxmt9::d3d9::generated::d3dbcOperandIsRegister(opcode, i)) {
+      u32 relAddrTokenOut = 0u;
+      if (::dxmt9::d3d9::generated::d3dbcOperandIsRegister(opcode, logicalIdx)) {
         // Validate register kind eagerly via std::expected so TEMPFLOAT16 /
         // LABEL safe-rejects without throwing. See specs/d3d9.plan.md §3 P1-2.
         if (const auto kind = tryDecodeRegisterKind(decodeRegisterType(operandToken), module.stage);
@@ -1150,14 +1165,14 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
             if (offset + sizeof(u32) > bytes.size()) {
               return std::unexpected(DecoderRejectReason::Truncated);
             }
-            const u32 relAddrToken = readWord(offset);
+            relAddrTokenOut = readWord(offset);
             offset += sizeof(u32);
-            instruction.relAddrTokens[i] = relAddrToken;
           } else {
-            instruction.relAddrTokens[i] = ::dxmt9::d3d9::generated::kD3dbcImplicitVs11AddrXToken;
+            relAddrTokenOut = ::dxmt9::d3d9::generated::kD3dbcImplicitVs11AddrXToken;
           }
         }
       }
+      instruction.relAddrTokens.push_back(relAddrTokenOut);
     }
     if (opcode == kD3DSIO_TEX || opcode == kD3DSIO_TEXLDD || opcode == kD3DSIO_TEXLDL ||
         opcode == kD3DSIO_TEXBEM || opcode == kD3DSIO_TEXBEML || opcode == kD3DSIO_TEXREG2AR ||

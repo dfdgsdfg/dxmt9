@@ -97,6 +97,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.D3dbc.d3dbc_sm2_encoded_instlen_prevents_texld_sampler_collision
 #print axioms Dxmt9Semantics.D3dbc.d3dbc_vs11_dcl_and_implicit_reladdr_framing
 #print axioms Dxmt9Semantics.D3dbc.d3dbc_operand_is_register_framing_exact
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_predicated_sm2_includes_predicate_token
 
 -- Phase B.5 (R-VERIF-27): FFP TSS, TexGen & Material Color Source Semantics
 #print axioms Dxmt9Semantics.Ffp.ffp_arg_flags_alpha_rep_then_comp
@@ -159,6 +160,7 @@ import Dxmt9Semantics
 -- R-VERIF-32: FFP Vertex Lighting, Clip-Plane & Fog Precedence Semantics
 #print axioms Dxmt9Semantics.FfpLighting.ffp_material_source_routing_exact
 #print axioms Dxmt9Semantics.FfpLighting.ffp_pretransformed_bypasses_lighting
+#print axioms Dxmt9Semantics.FfpLighting.ffp_fog_and_light_d3d9_ordinals_exact
 #print axioms Dxmt9Semantics.FfpLighting.ffp_clip_plane_dual_mask_agreement
 #print axioms Dxmt9Semantics.FfpLighting.ffp_clip_min_collapse_exact
 #print axioms Dxmt9Semantics.FfpLighting.ffp_clip_plane_covector_invariance
@@ -323,6 +325,7 @@ import Dxmt9Semantics
 -- F-SHADER-2: D3DBC Structural Validator & Texture Sampling / Derivative Parity
 #print axioms Dxmt9Semantics.D3dbcTexSample.d3dbc_header_exact_stage_and_major
 #print axioms Dxmt9Semantics.D3dbcTexSample.comment_skip_scan_handles_debug_payload_and_refutes_raw_scan
+#print axioms Dxmt9Semantics.D3dbcTexSample.framed_scan_skips_def_defi_literals_and_refutes_raw_scan
 #print axioms Dxmt9Semantics.D3dbcTexSample.cf_stack_balanced_blocks_preserve_outer
 #print axioms Dxmt9Semantics.D3dbcTexSample.cf_stack_rejects_malformed_blocks
 #print axioms Dxmt9Semantics.D3dbcTexSample.tex_project_cube_never_and_dims_bounded

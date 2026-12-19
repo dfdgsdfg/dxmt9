@@ -132,20 +132,7 @@ std::string materialSourceExpr(u32 mode, const char* materialField) {
 }
 
 void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key, bool preTransformed) {
-  bool hasSupportedLight = false;
-  for (u32 i = 0; i < kMaxLights; ++i) {
-    if (!key.lightEnabled[i]) {
-      continue;
-    }
-    const u32 type = key.lightType[i];
-    if (type == static_cast<u32>(LightType::Directional) ||
-        type == static_cast<u32>(LightType::Point) || type == static_cast<u32>(LightType::Spot)) {
-      hasSupportedLight = true;
-      break;
-    }
-  }
-  if (!shaders::generated::ffpLightingActive(preTransformed, key.lightingEnabled,
-                                             hasSupportedLight)) {
+  if (!shaders::generated::ffpLightingActive(preTransformed, key.lightingEnabled)) {
     return;
   }
 
@@ -1394,23 +1381,23 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, saturate(in.fogFactor)), "
              "color.a);\n";
       out << "    } else if (dxmt9_fc_fog == 1u) {\n";
-      out << "      float f = saturate((ffpPs.fogEnd - color.a) / max(ffpPs.fogEnd - "
-             "ffpPs.fogStart, 1.0e-6f));\n";
+      out << "      float f = saturate(exp(-ffpPs.fogDensity * in.position.z));\n";
       out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
       out << "    } else if (dxmt9_fc_fog == 2u) {\n";
-      out << "      float f = saturate(exp(-ffpPs.fogDensity * color.a));\n";
-      out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
-      out << "    } else if (dxmt9_fc_fog == 3u) {\n";
-      out << "      float d = ffpPs.fogDensity * color.a;\n";
+      out << "      float d = ffpPs.fogDensity * in.position.z;\n";
       out << "      float f = saturate(exp(-(d * d)));\n";
       out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
+      out << "    } else if (dxmt9_fc_fog == 3u) {\n";
+      out << "      float f = saturate((ffpPs.fogEnd - in.position.z) / max(ffpPs.fogEnd - "
+             "ffpPs.fogStart, 1.0e-6f));\n";
+      out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
       out << "    } else {\n";
-      out << "      float fogDepth = color.a;\n";
+      out << "      float fogDepth = in.position.z;\n";
       out << "      color = dxmt9_apply_fog(color, ffpPs, fogDepth, in.fogFactor);\n";
       out << "    }\n";
       out << "  }\n";
     } else {
-      out << "  float fogDepth = color.a;\n";
+      out << "  float fogDepth = in.position.z;\n";
       out << "  color = dxmt9_apply_fog(color, ffpPs, fogDepth, in.fogFactor);\n";
     }
   }

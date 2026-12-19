@@ -383,12 +383,12 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "                                      float fogDensity) {\n";
   out << "  float fog = 1.0f;\n";
   out << "  if (fogMode == 1u) {\n";
-  out << "    fog = saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1.0e-6f));\n";
-  out << "  } else if (fogMode == 2u) {\n";
   out << "    fog = saturate(exp(-fogDensity * fogDepth));\n";
-  out << "  } else if (fogMode == 3u) {\n";
+  out << "  } else if (fogMode == 2u) {\n";
   out << "    float d = fogDensity * fogDepth;\n";
   out << "    fog = saturate(exp(-(d * d)));\n";
+  out << "  } else if (fogMode == 3u) {\n";
+  out << "    fog = saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1.0e-6f));\n";
   out << "  }\n";
   out << "  return fog;\n";
   out << "}\n";

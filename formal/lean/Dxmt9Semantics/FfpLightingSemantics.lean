@@ -39,10 +39,32 @@ def resolveMaterialSource (colorVertex : Bool) (rawSource : Nat) : MaterialSourc
     | 2 => .vertexSpecular
     | _ => .material
 
-/-- Exact D3D9 FFP lighting gate: pretransformed (`D3DFVF_XYZRHW` / `POSITIONT`)
-    vertices are ALREADY lit and MUST NEVER run FFP lighting! -/
-def ffpLightingActive (preTransformed lightingEnabled hasSupportedLight : Bool) : Bool :=
-  !preTransformed && lightingEnabled && hasSupportedLight
+/-- Exact D3D9 FFP lighting gate (`R-VERIF-32.1`): pretransformed (`D3DFVF_XYZRHW` /
+    `POSITIONT`) vertices are ALREADY lit and MUST NEVER run FFP lighting.
+    When `D3DRS_LIGHTING = TRUE` on non-pretransformed vertices, FFP lighting MUST
+    run even when 0 lights are enabled so `diffuse = saturate(emissive + ambient * globalAmbient)`
+    and `specular = 0` are computed per D3D9 spec. -/
+def ffpLightingActive (preTransformed lightingEnabled : Bool) : Bool :=
+  !preTransformed && lightingEnabled
+
+/-- Closed 3-way ADT matching exact D3D9 `D3DLIGHTTYPE` ordinals:
+    `POINT = 1`, `SPOT = 2`, `DIRECTIONAL = 3`. -/
+inductive FfpLightKind where
+  | point       -- 1 (D3DLIGHT_POINT)
+  | spot        -- 2 (D3DLIGHT_SPOT)
+  | directional -- 3 (D3DLIGHT_DIRECTIONAL)
+  deriving DecidableEq, Repr
+
+def lightKindOfNat? : Nat → Option FfpLightKind
+  | 1 => some .point
+  | 2 => some .spot
+  | 3 => some .directional
+  | _ => none
+
+def lightKindToNat : FfpLightKind → Nat
+  | .point => 1
+  | .spot => 2
+  | .directional => 3
 
 -- ============================================================================
 -- 2. User Clip-Plane Dual-Mask, Min-Collapse & Matrix Covector Law (`R-VERIF-32.2`)
@@ -231,12 +253,31 @@ theorem ffp_material_source_routing_exact (raw : Nat) :
   | _ + 3 => rfl
 
 /-- **R-VERIF-32.1 (2)**: Pretransformed (`D3DFVF_XYZRHW` / `POSITIONT`) vertices
-    NEVER run FFP lighting even when `D3DRS_LIGHTING = TRUE` and lights are enabled
-    (refuting pre-fix `dxmt9_ffp_shaders.cpp:980` and `dxmt9_ffp_ir_lower.cpp:1004`). -/
-theorem ffp_pretransformed_bypasses_lighting (en hasL : Bool) :
-    ffpLightingActive true en hasL = false ∧
-    ffpLightingActive false true true = true := by
-  cases en <;> cases hasL <;> exact ⟨rfl, rfl⟩
+    NEVER run FFP lighting even when `D3DRS_LIGHTING = TRUE`, while non-pretransformed
+    vertices with `D3DRS_LIGHTING = TRUE` ALWAYS run FFP lighting (even with 0 enabled
+    lights, computing `emissive + ambient * globalAmbient`). -/
+theorem ffp_pretransformed_bypasses_lighting (en : Bool) :
+    ffpLightingActive true en = false ∧
+    ffpLightingActive false true = true ∧
+    ffpLightingActive false false = false := by
+  cases en <;> exact ⟨rfl, rfl, rfl⟩
+
+/-- **R-VERIF-32.1 (3)**: Exact D3D9 `D3DFOGMODE` (`Exp=1, Exp2=2, Linear=3`) and
+    `D3DLIGHTTYPE` (`Point=1, Spot=2, Directional=3`) ordinal preservation, refuting
+    the pre-fix `core::FogMode` (`Linear=1`) and `core::LightType` (`Directional=1`)
+    permutations. -/
+theorem ffp_fog_and_light_d3d9_ordinals_exact :
+    fogKindToNat .exp = 1 ∧
+    fogKindToNat .exp2 = 2 ∧
+    fogKindToNat .linear = 3 ∧
+    lightKindToNat .point = 1 ∧
+    lightKindToNat .spot = 2 ∧
+    lightKindToNat .directional = 3 ∧
+    fogKindOfNat 1 = .exp ∧
+    fogKindOfNat 3 = .linear ∧
+    lightKindOfNat? 1 = some .point ∧
+    lightKindOfNat? 3 = some .directional := by
+  decide
 
 /-- **R-VERIF-32.2 (1)**: Dual-mask clip-plane activation is symmetric and refutes
     the pre-fix MSL prelude bug (`keyClipMask != 0` missing `ctxClipMask != 0`). -/

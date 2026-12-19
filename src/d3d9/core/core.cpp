@@ -270,7 +270,7 @@ HResult Device::reset(const PresentParameters& params) {
   if (const auto hr = validatePresentParameters(params, extendedDevice_); hr != D3D_OK) {
     return hr;
   }
-  return resetValidated(params);
+  return resetValidated(params, /*isExReset=*/extendedDevice_);
 }
 
 HResult Device::resetEx(const PresentParameters& params, const DisplayModeEx* fullscreenMode) {
@@ -280,10 +280,10 @@ HResult Device::resetEx(const PresentParameters& params, const DisplayModeEx* fu
   if (const auto hr = validateFullscreenModeRelation(params, fullscreenMode); hr != D3D_OK) {
     return hr;
   }
-  return resetValidated(applyFullscreenMode(params, fullscreenMode));
+  return resetValidated(applyFullscreenMode(params, fullscreenMode), /*isExReset=*/true);
 }
 
-HResult Device::resetValidated(const PresentParameters& params) {
+HResult Device::resetValidated(const PresentParameters& params, bool isExReset) {
   const auto normalized = normalizePresentParameters(adapter_, params);
   if (!supportsFullscreenTarget(normalized, limits_)) return D3DERR_INVALIDCALL;
   if (queryDeviceEpoch_.load(std::memory_order_acquire) == std::numeric_limits<u64>::max())
@@ -311,11 +311,15 @@ HResult Device::resetValidated(const PresentParameters& params) {
   // DeviceResetDrain::NoPrematureResetReclaim: Reset waits for queued work to
   // drain before invalidating default-pool/swapchain backings.
   DXMT9_ASSERT(completedSequenceId_ == submittedSequenceId_);
-  invalidateDefaultPoolResources();
-  for (auto& chain : swapChains_) {
-    if (chain) {
-      chain->resize(presentParameters_);
-    }
+  // Per D3D9Ex spec (DeviceLifecycleSemantics.lean, F-CORE-2.2), POOL_DEFAULT
+  // resources survive ResetEx; only non-Ex Reset invalidates them.
+  if (!isExReset) {
+    invalidateDefaultPoolResources();
+  }
+  // Only the primary implicit swapchain (index 0) adopts the Reset parameters;
+  // additional swapchains retain their own dimensions/window/format.
+  if (!swapChains_.empty() && swapChains_[0]) {
+    swapChains_[0]->resize(presentParameters_);
   }
   submittedSequenceId_ = 0;
   completedSequenceId_ = 0;

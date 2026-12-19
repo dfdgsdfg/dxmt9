@@ -1,5 +1,6 @@
 #include "device_c_chunk_validate.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
+#include "wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -228,27 +229,14 @@ std::uint32_t constantSectionLimit(std::uint16_t kind) {
 }
 
 bool primitiveElementCount(std::uint32_t type, std::uint32_t primitiveCount, std::uint64_t& count) {
-  const std::uint64_t n = primitiveCount;
-  switch (type) {
-    case 1u:
-      count = n;
-      return true;
-    case 2u:
-      count = n * 2u;
-      return true;
-    case 3u:
-      count = n + 1u;
-      return true;
-    case 4u:
-      count = n * 3u;
-      return true;
-    case 5u:
-    case 6u:
-      count = n + 2u;
-      return true;
-    default:
-      return false;
+  // Single source of truth proved in FvfTopologySemantics.lean (R-VERIF-30.2):
+  // primitiveCount == 0 yields 0 across all topologies, matching PE's UP payload sizing.
+  const auto checked = generated::checkedPrimitiveVertexCount(type, primitiveCount);
+  if (!checked.has_value()) {
+    return false;
   }
+  count = *checked;
+  return true;
 }
 
 CommandChunkValidationResult markHandleReference(

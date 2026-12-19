@@ -1062,8 +1062,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderTargetData(IDirect3DSurface9*
   // get_render_target_data_msaa_policy.
   {
     D3DSURFACE_DESC sdSrc{};
-    if (SUCCEEDED(rt->GetDesc(&sdSrc))) {
-      if (sdSrc.MultiSampleType != D3DMULTISAMPLE_NONE) {
+    D3DSURFACE_DESC sdDst{};
+    if (SUCCEEDED(rt->GetDesc(&sdSrc)) && SUCCEEDED(dst->GetDesc(&sdDst))) {
+      if (!dxmt9::d3d9::generated::isCopyOpPoolPairValid(
+              dxmt9::d3d9::generated::CopyOpKind::GetRenderTargetData,
+              static_cast<std::uint32_t>(sdSrc.Pool), static_cast<std::uint32_t>(sdDst.Pool))) {
+        return D3DERR_INVALIDCALL;
+      }
+      if (sdSrc.MultiSampleType != D3DMULTISAMPLE_NONE || sdSrc.Format != sdDst.Format ||
+          sdSrc.Width != sdDst.Width || sdSrc.Height != sdDst.Height) {
         return D3DERR_INVALIDCALL;
       }
     }

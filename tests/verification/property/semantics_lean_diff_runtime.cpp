@@ -914,10 +914,9 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
           for (unsigned cmp = 0u; cmp < 2u; ++cmp) {
             for (unsigned nw = 0u; nw < 2u; ++nw) {
               optCases.push_back({isPx, major, hasAbi, tt, cmp, nw});
-              cmds.push_back("OPT_SAMPLE_EX " + std::to_string(isPx) + " " +
-                             std::to_string(major) + " " + std::to_string(hasAbi) + " " +
-                             std::to_string(tt) + " " + std::to_string(cmp) + " " +
-                             std::to_string(nw));
+              cmds.push_back("OPT_SAMPLE_EX " + std::to_string(isPx) + " " + std::to_string(major) +
+                             " " + std::to_string(hasAbi) + " " + std::to_string(tt) + " " +
+                             std::to_string(cmp) + " " + std::to_string(nw));
             }
           }
         }
@@ -945,9 +944,8 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     std::uint32_t op, isVs, major, minor, instLen, opIdx;
   };
   const std::vector<std::uint32_t> probeOps{
-      0u,  1u,  4u,  25u, 26u, 27u, 30u, 31u, 34u, 37u, 38u, 47u,   48u,
-      64u, 65u, 66u, 67u, 76u, 78u, 81u, 87u, 89u, 93u, 94u, 95u,   96u,
-      0xfffdu, 0xfffeu, 0xffffu, 0x1234u,
+      0u,  1u,  4u,  25u, 26u, 27u, 30u, 31u, 34u, 37u, 38u, 47u,     48u,     64u,     65u,
+      66u, 67u, 76u, 78u, 81u, 87u, 89u, 93u, 94u, 95u, 96u, 0xfffdu, 0xfffeu, 0xffffu, 0x1234u,
   };
   const std::vector<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> stages{
       {1u, 1u, 1u}, {0u, 1u, 1u}, {0u, 1u, 4u}, {1u, 2u, 0u}, {0u, 2u, 0u}, {0u, 3u, 0u},
@@ -1002,8 +1000,8 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     unsigned eMode = 99u, eSat = 99u;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &eMode, &eSat), 2);
     CHECK_EQ(static_cast<unsigned>(shaders::generated::resolveExppLoweringMode(c.major)), eMode);
-    CHECK_EQ(shaders::generated::shouldSaturateShaderOutput(
-                 c.isVs != 0u, c.major, static_cast<std::uint8_t>(c.sem))
+    CHECK_EQ(shaders::generated::shouldSaturateShaderOutput(c.isVs != 0u, c.major,
+                                                            static_cast<std::uint8_t>(c.sem))
                  ? 1u
                  : 0u,
              eSat);
@@ -1011,9 +1009,9 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
 
   for (const auto& c : frameCases) {
     unsigned eF = 999u, eL = 999u, eR = 999u, eS = 999u, eHr = 99u, eIr = 99u;
-    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u", &eF, &eL, &eR, &eS, &eHr,
-                         &eIr),
-             6);
+    CHECK_EQ(
+        std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u", &eF, &eL, &eR, &eS, &eHr, &eIr),
+        6);
     CHECK_EQ(d3d9::generated::d3dbcFixedOperandCount(c.op).value_or(255u), eF);
     CHECK_EQ(d3d9::generated::d3dbcLegacyPixelOperandCount(c.op, c.isVs != 0u, c.major, c.minor)
                  .value_or(255u),

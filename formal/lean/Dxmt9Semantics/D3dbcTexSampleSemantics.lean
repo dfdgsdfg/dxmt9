@@ -1,5 +1,6 @@
 import Dxmt9Semantics.Rat
 import Dxmt9Semantics.CoordSemantics
+import Dxmt9Semantics.D3dbcSemantics
 
 /-!
 # D3DBC Structural Validator & Texture Sampling / Derivative Parity (`F-SHADER-2.1`–`2.3`)
@@ -89,6 +90,46 @@ def scanBodyForEndAux : Nat → List Nat → Nat → BytecodeScanResult
 
 def scanBodyForEnd (body : List Nat) : BytecodeScanResult :=
   scanBodyForEndAux (body.length + 1) body 1
+
+/-- Operand-skip count after a regular (non-END, non-COMMENT, non-runaway) D3DBC
+    instruction token during `scanShaderBytecodeForEnd` (`F-SHADER-2.1` / P0-D5):
+    - `DEF` (81) / `DEFI` (48) / `DEFB` (47): ALWAYS skip immediate literal payload
+      (`5 / 5 / 2` words) so literals like `-1` (`0xFFFFFFFF`), `65535` (`0x0000FFFF`),
+      or `2.0f`-ish (`0x3FFFFFFE`) are NEVER misclassified as runaway/END/comment.
+    - SM 2.0+ with `encodedInstLen > 0`: skip `encodedInstLen` words.
+    - SM 1.x: skip via `D3dbc.d3dbcResolveStreamSkipWords`.
+    - SM 2.0+ synthetic word with `encodedInstLen = 0` (non-DEF): skip `0` extra words. -/
+def d3dbcScanSkipAfterRegularToken (token : Nat) (isVertex : Bool) (major minor : Nat) : Nat :=
+  let opcode := token &&& 0xFFFF
+  let encodedInstLen := (token >>> 24) &&& 0xF
+  if opcode == 81 || opcode == 48 then
+    5
+  else if opcode == 47 then
+    2
+  else if major >= 2 then
+    encodedInstLen
+  else
+    Dxmt9Semantics.D3dbc.d3dbcResolveStreamSkipWords opcode isVertex major minor encodedInstLen
+
+/-- Framed operand-skipping END scan matching `scanShaderBytecodeForEnd`
+    in `src/d3d9/pe/d3d9_pe_shader_bytecode_scan.hpp`. -/
+def scanBodyForEndFramedAux (isVertex : Bool) (major minor : Nat) :
+    Nat → List Nat → Nat → BytecodeScanResult
+  | 0, _, _ => .missingEnd
+  | _ + 1, [], _ => .missingEnd
+  | fuel + 1, w :: rest, idx =>
+    match classifyD3dbcToken w with
+    | .endToken => .endFound (idx + 1)
+    | .comment payloadWords =>
+      scanBodyForEndFramedAux isVertex major minor fuel (rest.drop payloadWords) (idx + 1 + payloadWords)
+    | .runawaySentinel => .runawaySentinel
+    | .regular =>
+      let skip := d3dbcScanSkipAfterRegularToken w isVertex major minor
+      scanBodyForEndFramedAux isVertex major minor fuel (rest.drop skip) (idx + 1 + skip)
+
+def scanBodyForEndFramed (isVertex : Bool) (major minor : Nat) (body : List Nat) :
+    BytecodeScanResult :=
+  scanBodyForEndFramedAux isVertex major minor (body.length + 1) body 1
 
 /-- Naive comment-blind scanner (negative control representing the historical
     S.T.A.L.K.E.R. CoP `DBUG`/`CTAB` bug). -/
@@ -327,7 +368,18 @@ theorem comment_skip_scan_handles_debug_payload_and_refutes_raw_scan :
     let commentHdr := (2 <<< 16) ||| kTokenCommentOpcode
     let stream := [commentHdr, kTokenRunawaySentinel, kTokenEnd, 0x00000001, kTokenEnd]
     scanBodyForEnd stream = .endFound 6 ∧
+      scanBodyForEndFramed true 3 0 stream = .endFound 6 ∧
       buggyRawScanBodyForEnd stream 1 = .runawaySentinel := by
+  decide
+
+/-- Theorem 2b (`F-SHADER-2.1`): `scanBodyForEndFramed` skips `DEFI`/`DEF`
+    immediate payloads containing `0xFFFFFFFF`, `0x0000FFFF`, and `0x3FFFFFFE`
+    (comment-opcode bits), refuting the pre-fix word-by-word `scanBodyForEnd`. -/
+theorem framed_scan_skips_def_defi_literals_and_refutes_raw_scan :
+    let defiStream :=
+      [ 0x05000030, 0x800F0000, kTokenRunawaySentinel, kTokenEnd, 0x3FFFFFFE, 0, kTokenEnd ]
+    scanBodyForEndFramed false 3 0 defiStream = .endFound 8 ∧
+      scanBodyForEnd defiStream = .runawaySentinel := by
   decide
 
 /-- Theorem 3 (`F-SHADER-2.1`): Structured CF stack stepping preserves any outer stack

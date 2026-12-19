@@ -292,6 +292,18 @@ enum class D3dbcStrictRegKind : std::uint8_t {
   return std::nullopt;
 }
 
+[[nodiscard]] inline constexpr std::optional<std::uint32_t> d3dbcResolveLogicalOperandCountEx(
+    std::uint32_t opcode, bool isVertex, std::uint32_t major, std::uint32_t minor,
+    std::uint32_t encodedInstLen, bool predicated) noexcept {
+  const auto base =
+      d3dbcResolveLogicalOperandCount(opcode, isVertex, major, minor, encodedInstLen);
+  if (!base) return std::nullopt;
+  if (predicated && major >= 2u && encodedInstLen > *base) {
+    return *base + 1u;
+  }
+  return base;
+}
+
 [[nodiscard]] inline constexpr std::uint32_t d3dbcResolveStreamSkipWords(
     std::uint32_t opcode, bool isVertex, std::uint32_t major, std::uint32_t minor,
     std::uint32_t encodedInstLen) noexcept {
@@ -314,6 +326,18 @@ enum class D3dbcStrictRegKind : std::uint8_t {
     return *fixed;
   }
   return encodedInstLen;
+}
+
+// Proved operand-skip count after a regular D3DBC instruction token during
+// bounded END scan (D3dbcTexSampleSemantics.lean, F-SHADER-2.1).
+[[nodiscard]] inline constexpr std::uint32_t d3dbcScanSkipAfterRegularToken(
+    std::uint32_t token, bool isVertex, std::uint32_t major, std::uint32_t minor) noexcept {
+  const std::uint32_t opcode = token & 0xFFFFu;
+  const std::uint32_t encodedInstLen = (token >> 24u) & 0xFu;
+  if (opcode == 81u || opcode == 48u) return 5u;
+  if (opcode == 47u) return 2u;
+  if (major >= 2u) return encodedInstLen;
+  return d3dbcResolveStreamSkipWords(opcode, isVertex, major, minor, encodedInstLen);
 }
 
 }  // namespace dxmt9::d3d9::generated

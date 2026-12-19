@@ -246,17 +246,19 @@ enum class CullMode : u32 {
   Ccw = 3,
 };
 
+// Exact D3D9 D3DFOGMODE ordinals (FfpLightingSemantics.lean, R-VERIF-32.1).
 enum class FogMode : u32 {
   None = 0,
-  Linear = 1,
-  Exp = 2,
-  Exp2 = 3,
+  Exp = 1,
+  Exp2 = 2,
+  Linear = 3,
 };
 
+// Exact D3D9 D3DLIGHTTYPE ordinals (FfpLightingSemantics.lean, R-VERIF-32.1).
 enum class LightType : u32 {
-  Directional = 1,
-  Point = 2,
-  Spot = 3,
+  Point = 1,
+  Spot = 2,
+  Directional = 3,
 };
 
 enum class PresentInterval : u32 {

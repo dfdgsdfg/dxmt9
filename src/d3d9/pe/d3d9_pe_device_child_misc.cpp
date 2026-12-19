@@ -859,10 +859,10 @@ public:
 
     IDirect3DSurface9* readbackSource = backBuffer;
     IDirect3DSurface9* resolved = nullptr;
-    if (backBufferDesc.MultiSampleType != D3DMULTISAMPLE_NONE) {
-      hr = device_->CreateRenderTarget(backBufferDesc.Width, backBufferDesc.Height,
-                                       backBufferDesc.Format, D3DMULTISAMPLE_NONE, 0, FALSE,
-                                       &resolved, nullptr);
+    if (backBufferDesc.MultiSampleType != D3DMULTISAMPLE_NONE ||
+        backBufferDesc.Format != D3DFMT_A8R8G8B8) {
+      hr = device_->CreateRenderTarget(backBufferDesc.Width, backBufferDesc.Height, D3DFMT_A8R8G8B8,
+                                       D3DMULTISAMPLE_NONE, 0, FALSE, &resolved, nullptr);
       if (SUCCEEDED(hr))
         hr = device_->StretchRect(backBuffer, nullptr, resolved, nullptr, D3DTEXF_NONE);
       if (SUCCEEDED(hr)) readbackSource = resolved;

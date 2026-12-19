@@ -985,9 +985,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
           type, minVertex, numVertices, count, pVtxData, stride, swvpDraw);
     }
     if (candidateHr == S_OK && renderStateValue(D3DRS_CLIPPING) != FALSE) {
+      if (idxFmt != D3DFMT_INDEX16 && idxFmt != D3DFMT_INDEX32) {
+        return D3DERR_INVALIDCALL;
+      }
       const UINT indexSize = idxFmt == D3DFMT_INDEX32 ? 4u : 2u;
       std::uint32_t indexBytes = 0;
-      if (!checkedByteCount(primitiveVertexCount(type, count), indexSize, indexBytes) ||
+      if (!checkedByteCount(checkedPrimitiveVertexCountOpt(type, count), indexSize, indexBytes) ||
           (indexBytes != 0u && !pIdxData)) {
         return D3DERR_INVALIDCALL;
       }
@@ -1370,11 +1373,16 @@ bool D3D9DeviceImpl::buildSparseStatePlanForRecord(
 }
 
 // Proved D3D9 primitive topology vertex count (FvfTopologySemantics.lean, R-VERIF-30.2):
-// returns 0 for primitiveCount == 0 across all topologies and fails closed on overflow.
-UINT D3D9DeviceImpl::primitiveVertexCount(D3DPRIMITIVETYPE type, UINT primitiveCount) {
+// returns 0 for primitiveCount == 0 across all topologies and std::nullopt on invalid
+// topology or 32-bit overflow.
+std::optional<UINT> D3D9DeviceImpl::checkedPrimitiveVertexCountOpt(D3DPRIMITIVETYPE type,
+                                                                   UINT primitiveCount) {
   return dxmt9::d3d9::generated::checkedPrimitiveVertexCount(static_cast<std::uint32_t>(type),
-                                                             primitiveCount)
-      .value_or(0u);
+                                                             primitiveCount);
+}
+
+UINT D3D9DeviceImpl::primitiveVertexCount(D3DPRIMITIVETYPE type, UINT primitiveCount) {
+  return checkedPrimitiveVertexCountOpt(type, primitiveCount).value_or(0u);
 }
 
 bool D3D9DeviceImpl::checkedByteCount(UINT count, UINT stride, std::uint32_t& bytes) {
@@ -1384,6 +1392,14 @@ bool D3D9DeviceImpl::checkedByteCount(UINT count, UINT stride, std::uint32_t& by
   }
   bytes = static_cast<std::uint32_t>(value);
   return true;
+}
+
+bool D3D9DeviceImpl::checkedByteCount(std::optional<UINT> count, UINT stride,
+                                      std::uint32_t& bytes) {
+  if (!count.has_value()) {
+    return false;
+  }
+  return checkedByteCount(*count, stride, bytes);
 }
 
 // appendDrawPrimitiveRecord and appendDrawIndexedPrimitiveRecord live in
@@ -1402,7 +1418,7 @@ bool D3D9DeviceImpl::pendingChunkReferencesBuffer(const dxmt9::d3d9::pe::BufferR
 HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecord(D3DPRIMITIVETYPE type, UINT count,
                                                     const void* data, UINT stride) {
   std::uint32_t vertexBytes = 0;
-  if (!checkedByteCount(primitiveVertexCount(type, count), stride, vertexBytes) ||
+  if (!checkedByteCount(checkedPrimitiveVertexCountOpt(type, count), stride, vertexBytes) ||
       (vertexBytes != 0 && !data)) {
     return D3DERR_INVALIDCALL;
   }
@@ -1439,7 +1455,7 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecordWithFvf(D3DPRIMITIVETYPE type
   // consumes no pending state, so failing here instead of after the build
   // returns the same D3DERR_INVALIDCALL from the same inputs.
   std::uint32_t vertexBytes = 0;
-  if (!checkedByteCount(primitiveVertexCount(type, count), stride, vertexBytes) ||
+  if (!checkedByteCount(checkedPrimitiveVertexCountOpt(type, count), stride, vertexBytes) ||
       (vertexBytes != 0 && !data)) {
     return D3DERR_INVALIDCALL;
   }
@@ -1525,13 +1541,16 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecord(D3DPRIMITIVETYPE type
                                                            const void* indexData,
                                                            D3DFORMAT indexFormat,
                                                            const void* vertexData, UINT stride) {
+  if (indexFormat != D3DFMT_INDEX16 && indexFormat != D3DFMT_INDEX32) {
+    return D3DERR_INVALIDCALL;
+  }
   const UINT indexSize = indexFormat == D3DFMT_INDEX32 ? 4u : 2u;
   std::uint32_t indexBytes = 0;
   std::uint32_t vertexBytes = 0;
   if (minVertex > 0xffffffffu - numVertices) {
     return D3DERR_INVALIDCALL;
   }
-  if (!checkedByteCount(primitiveVertexCount(type, count), indexSize, indexBytes) ||
+  if (!checkedByteCount(checkedPrimitiveVertexCountOpt(type, count), indexSize, indexBytes) ||
       !checkedByteCount(minVertex + numVertices, stride, vertexBytes) ||
       (indexBytes != 0 && !indexData) || (vertexBytes != 0 && !vertexData)) {
     return D3DERR_INVALIDCALL;
@@ -1572,13 +1591,16 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecordWithFvf(
   if (FAILED(constHr)) return constHr;
   // Payload sizing moved AHEAD of the state build; see the non-indexed UP
   // site for why that is behaviour-preserving.
+  if (indexFormat != D3DFMT_INDEX16 && indexFormat != D3DFMT_INDEX32) {
+    return D3DERR_INVALIDCALL;
+  }
   const UINT indexSize = indexFormat == D3DFMT_INDEX32 ? 4u : 2u;
   std::uint32_t indexBytes = 0;
   std::uint32_t vertexBytes = 0;
   if (minVertex > 0xffffffffu - numVertices) {
     return D3DERR_INVALIDCALL;
   }
-  if (!checkedByteCount(primitiveVertexCount(type, count), indexSize, indexBytes) ||
+  if (!checkedByteCount(checkedPrimitiveVertexCountOpt(type, count), indexSize, indexBytes) ||
       !checkedByteCount(minVertex + numVertices, stride, vertexBytes) ||
       (indexBytes != 0 && !indexData) || (vertexBytes != 0 && !vertexData)) {
     return D3DERR_INVALIDCALL;

@@ -1719,6 +1719,15 @@ void testShaderBytecodeScanSkipsCommentBlocks() {
   const std::uint32_t truncated[] = {0xFFFE0300u, 0x0200001Fu, 0x80000000u, 0x900F0000u};
   check(scanShaderBytecodeForEnd(truncated, 4) == ShaderBytecodeScanResult::MissingEnd,
         "missing END within the bound is still rejected");
+
+  // P0-D5: DEFI / DEF immediate payloads containing 0xFFFFFFFF (-1), 0x0000FFFF (65535),
+  // and 0x3FFFFFFE (comment-opcode low 16 bits) must be skipped as instruction operands.
+  const std::uint32_t defiLiterals[] = {0xFFFF0300u, 0x05000030u, 0x800F0000u, 0xFFFFFFFFu,
+                                        0x0000FFFFu, 0x3FFFFFFEu, 0x00000000u, 0x0000FFFFu};
+  words = 0;
+  check(scanShaderBytecodeForEnd(defiLiterals, 64, &words) == ShaderBytecodeScanResult::EndFound,
+        "DEFI immediate literals 0xFFFFFFFF/0x0000FFFF/0x3FFFFFFE must not trip scan");
+  check(words == 8, "DEFI literal scan must reach the real END token");
 }
 
 }  // namespace

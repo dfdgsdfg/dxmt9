@@ -308,6 +308,10 @@ HResult Device::getRenderTargetData(const std::shared_ptr<Surface>& src,
   if (src->isNullRenderTarget() || dst->isNullRenderTarget()) {
     return D3DERR_INVALIDCALL;
   }
+  if (src->desc().multiSampleType != MultiSampleType::None ||
+      src->desc().format != dst->desc().format) {
+    return D3DERR_INVALIDCALL;
+  }
   if (upperDevice_) {
     const auto readRoute = attachmentReadRoute(upperDevice_->attachmentContentOwner(),
                                                detail::backendOwnsSurfaceContents(src->desc()),
@@ -334,7 +338,7 @@ HResult Device::getRenderTargetData(const std::shared_ptr<Surface>& src,
       const u32 width = std::min(src->desc().width, dst->desc().width);
       const u32 height = std::min(src->desc().height, dst->desc().height);
       const size_t rowBytes = static_cast<size_t>(width) * bpp;
-      if (pixels.pitch < rowBytes ||
+      if (dstRegion.pitch < rowBytes || pixels.pitch < rowBytes ||
           pixels.bytes.size() < static_cast<size_t>(pixels.pitch) * height) {
         dst->unlockRect();
         return D3DERR_INVALIDCALL;

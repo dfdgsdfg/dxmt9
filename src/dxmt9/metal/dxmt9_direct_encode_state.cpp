@@ -62,10 +62,13 @@ constexpr DirectDirtyMask renderBitsSwitch(unsigned state) noexcept {
     case 193:
       return D::BlendFactor;
     case 8:
-    case 22:
     case 175:
     case 195:
       return D::CullRasterizer;
+    case 22:
+      // RS_CULL_MODE gates effectiveTwoSidedStencil (DepthStencilSemantics.lean, R-VERIF-33.1)
+      // and drawWritesStencilState; toggling cull mode must rebuild MTLDepthStencilState.
+      return D::CullRasterizer | D::DepthStencil;
     case 174:
       return D::CullRasterizer | D::Scissor;
     // Pure blend/color-write/sRGB-write states affect BlendAttachmentKey or
@@ -111,8 +114,8 @@ consteval std::array<std::uint32_t, 256> makeRenderStateDirtyTable() noexcept {
       dxmt9::core::RS_STENCIL_ENABLE,      dxmt9::core::RS_STENCIL_FAIL,
       dxmt9::core::RS_STENCIL_ZFAIL,       dxmt9::core::RS_STENCIL_PASS,
       dxmt9::core::RS_STENCIL_WRITEMASK,   dxmt9::core::RS_TWO_SIDED_STENCIL_MODE,
-      dxmt9::core::RS_STENCIL_CCW_FAIL,    dxmt9::core::RS_STENCIL_CCW_ZFAIL,
-      dxmt9::core::RS_STENCIL_CCW_PASS,
+      dxmt9::core::RS_CULL_MODE,           dxmt9::core::RS_STENCIL_CCW_FAIL,
+      dxmt9::core::RS_STENCIL_CCW_ZFAIL,   dxmt9::core::RS_STENCIL_CCW_PASS,
   };
   for (std::uint32_t s : kSlots) {
     tbl[s] |= kRenderStateDrawPredBit;
