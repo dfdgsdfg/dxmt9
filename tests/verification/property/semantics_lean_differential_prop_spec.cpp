@@ -32,6 +32,7 @@
 #include "wire/generated/d3d9_query_api_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 #include "wire/generated/d3d9_shader_validate_tables.generated.hpp"
+#include "wire/device_c_chunk_schema.hpp"
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -2114,6 +2115,33 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
+  // F-BACK-5.1: FLAT_CODEC (32 tuples covering opcodes 0..24, 4B/8B alignment, OP_WRAP, producer
+  // identity)
+  struct FlatCodecCase {
+    unsigned op, pb, rb, cb, cap, fe, le, fs, ls;
+  };
+  std::vector<FlatCodecCase> flatCodecCases;
+  const std::array<unsigned, 8> ops{0u, 1u, 5u, 12u, 22u, 23u, 24u, 0xFFFFu};
+  const std::array<unsigned, 4> pbs{0u, 2u, 4u, 8u};
+  for (std::size_t oi = 0u; oi < ops.size(); ++oi) {
+    for (std::size_t pi = 0u; pi < pbs.size(); ++pi) {
+      const unsigned op = ops[oi];
+      const unsigned pb = pbs[pi];
+      const unsigned rb = (pi & 1u) ? 16u : 32u;
+      const unsigned cb = (oi & 1u) ? 96u : 112u;
+      const unsigned cap = 128u;
+      const unsigned fe = (oi == 0u) ? 0u : 1u;
+      const unsigned le = (oi == 0u) ? 0u : ((pi == 1u) ? 0u : 5u);
+      const unsigned fs = (oi == 0u) ? 0u : 2u;
+      const unsigned ls = (oi == 0u) ? 0u : ((pi == 3u) ? 1u : 6u);
+      flatCodecCases.push_back({op, pb, rb, cb, cap, fe, le, fs, ls});
+      cmds.push_back("FLAT_CODEC " + std::to_string(op) + " " + std::to_string(pb) + " " +
+                     std::to_string(rb) + " " + std::to_string(cb) + " " + std::to_string(cap) +
+                     " " + std::to_string(fe) + " " + std::to_string(le) + " " +
+                     std::to_string(fs) + " " + std::to_string(ls));
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2444,6 +2472,20 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(tr.valid ? 1u : 0u, eVal);
     CHECK_EQ(dxmt9::d3d9::generated::poolDefaultResetContribution(c.pool, c.imp != 0u), ePd);
     CHECK_EQ(util::computeAvailableTextureMem(c.mib, c.used), eAvail);
+  }
+  for (const auto& c : flatCodecCases) {
+    std::uint64_t eFb = 0u;
+    unsigned eHdr = 99u, eWrap = 99u, ePi = 99u;
+    CHECK_EQ(
+        std::sscanf(responses[idx++].c_str(), "%" SCNu64 " %u %u %u", &eFb, &eHdr, &eWrap, &ePi),
+        4);
+    const std::uint64_t fb = dxmt9::d3d9::generated::flatPacketFrameBytes(c.pb);
+    CHECK_EQ(fb, eFb);
+    CHECK_EQ(fb % 8u, 0u);
+    CHECK_EQ(dxmt9::d3d9::generated::validateFlatRecordHeader(c.op, c.pb, c.rb) ? 1u : 0u, eHdr);
+    CHECK_EQ(dxmt9::d3d9::generated::ringTailNeedsWrap(c.cb, fb, c.cap) ? 1u : 0u, eWrap);
+    D9CCommandChunkProducerIdentity pid{c.fe, c.le, c.fs, c.ls};
+    CHECK_EQ(dxmt9::d3d9::commandChunkProducerIdentityImportable(pid) ? 1u : 0u, ePi);
   }
 
   CHECK_EQ(idx, responses.size());

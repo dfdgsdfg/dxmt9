@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9/device_c.h"
+#include "generated/d3d9_fvf_topology_tables.generated.hpp"
 
 #include <array>
 #include <bit>
@@ -33,8 +34,9 @@ constexpr bool commandChunkProducerIdentityValid(
 
 constexpr bool commandChunkProducerIdentityImportable(
     const D9CCommandChunkProducerIdentity& identity) noexcept {
-  return commandChunkProducerIdentityAbsent(identity) ||
-         commandChunkProducerIdentityValid(identity);
+  return generated::producerIdentityImportable(
+      identity.firstEventOrdinal, identity.lastEventOrdinal, identity.firstSourceOrdinal,
+      identity.lastSourceOrdinal);
 }
 
 constexpr bool commandChunkProducerIdentityEqual(

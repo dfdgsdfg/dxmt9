@@ -42,6 +42,7 @@ open Dxmt9Semantics.WsiLifecycle
 open Dxmt9Semantics.ConfigPrecedence
 open Dxmt9Semantics.PsoCacheNonInterference
 open Dxmt9Semantics.ComOwnershipVram
+open Dxmt9Semantics.FlatOpcodeCodec
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1128,6 +1129,21 @@ private def handleLine (line : String) : String :=
           let av := computeAvailableTextureMem mib ub
           s!"{tr.next} {tr.externalRefs} {bool01 tr.acquireParents} {bool01 tr.releaseParents} {bool01 tr.destroy} {bool01 tr.valid} {pd} {av}"
         | _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "FLAT_CODEC" =>
+      -- FLAT_CODEC <op> <pBytes> <remBytes> <curB> <capB> <fe> <le> <fs> <ls>
+      --   -> <frameBytes> <hdrOk01> <wrap01> <prodImp01>
+      if toks.size == 10 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat? with
+        | some op, some pb, some rb, some cb, some cap, some fe, some le, some fs, some ls =>
+          let fb := totalFrameBytes pb
+          let hOk := isValidOpcode op && pb % 4 == 0 && fb ≤ rb
+          let wr := ringTailNeedsWrap cb fb cap
+          let pi := producerIdentityImportable fe le fs ls
+          s!"{fb} {bool01 hOk} {bool01 wr} {bool01 pi}"
+        | _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 

@@ -377,10 +377,13 @@ Traceability: `R-BACK-45.19`–`45.20`,
   (`dirty_mask_covers_all_diffs`), and chunk cuts / bank transitions MUST
   preserve uncommitted writes.
 
-### Formal-First Target: Flat Opcode Codec Round-Trip, WoW64 Framing & Multi-CB Split Refinement (`F-BACK-5`, planned — F10 / F11c)
+### Flat Opcode Codec Round-Trip (`F-BACK-5.1`, implemented — F10) & Multi-CB Split Refinement (`F-BACK-5.2`, planned — F11c)
 
 Traceability: `R-BACK-2.11`, `R-BACK-2.19`–`2.25`, `R-BACK-2.29`–`2.34`,
-`R-BACK-2.54`–`2.56`, `src/d3d9/wire/device_c_chunk_schema.hpp`,
+`R-BACK-2.54`–`2.56`,
+`formal/lean/Dxmt9Semantics/FlatOpcodeCodecSemantics.lean` (8 core-only theorems),
+`src/d3d9/wire/generated/d3d9_fvf_topology_tables.generated.hpp`,
+`src/d3d9/wire/device_c_chunk_schema.hpp`,
 `src/d3d9/provider/device_c_direct_wire_ingress.cpp`,
 `src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp`.
 

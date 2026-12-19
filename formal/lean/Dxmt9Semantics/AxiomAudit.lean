@@ -370,3 +370,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ComOwnershipVram.vram_non_wrapping_antitone_and_ceiling
 #print axioms Dxmt9Semantics.ComOwnershipVram.vram_balanced_alloc_free_conservation
 #print axioms Dxmt9Semantics.ComOwnershipVram.buggy_unclamped_4096mib_wraps_u32_refuted
+
+-- F-BACK-5.1: Shared-Ring Flat Opcode Codec Round-Trip, OP_WRAP & WoW64 Framing
+#print axioms Dxmt9Semantics.FlatOpcodeCodec.align_up_8_multiple_bounded_idempotent
+#print axioms Dxmt9Semantics.FlatOpcodeCodec.encode_packet_eight_byte_aligned
+#print axioms Dxmt9Semantics.FlatOpcodeCodec.flat_opcode_encode_decode_roundtrip
+#print axioms Dxmt9Semantics.FlatOpcodeCodec.flat_opcode_stream_roundtrip
+#print axioms Dxmt9Semantics.FlatOpcodeCodec.op_wrap_preserves_packet_boundaries
+#print axioms Dxmt9Semantics.FlatOpcodeCodec.decode_rejects_malformed_frames_pre_effect
+#print axioms Dxmt9Semantics.FlatOpcodeCodec.buggy_unaligned_4byte_encode_breaks_u64_alignment_refuted
+#print axioms Dxmt9Semantics.FlatOpcodeCodec.producer_identity_importable_exact
