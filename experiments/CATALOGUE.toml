@@ -549,6 +549,31 @@ capture_frame = 0
 reference_optional = true
 
 [[app]]
+name = "app-d3d9-3dmark03"
+source = "https://archive.org/download/pcmark-8-v-2-10-901/3DMark03_v360_1901.exe (3DMark03 v3.6.0, UL/Futuremark legacy freeware D3D9 benchmark)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-3dmark03/3DMark03/3DMark03.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b"
+launcher = "experiments/launchers/app-d3d9-3dmark03.sh"
+reference = "experiments/references/app-d3d9-3dmark03.png"
+features = ["freeware", "benchmark", "d3d9", "ffp", "vs_1_1", "ps_1_4", "ps_2_0", "stencil-shadow"]
+status = "exploratory"
+requires_wine = true
+window_title = "AppWindow"
+capture_delay_sec = 45.0
+run_timeout_sec = 120
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+require_positive_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0" }
+
+[[app]]
 name = "app-d3d9-3dmark05"
 source = "local-external"
 license = "commercial"
@@ -700,6 +725,30 @@ status = "exploratory"
 requires_wine = true
 window_title = "Unigine Heaven Benchmark"
 capture_delay_sec = 270.0
+run_timeout_sec = 60
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0" }
+
+[[app]]
+name = "app-d3d9-ffxiv-arr-bench"
+source = "http://download.finalfantasyxiv.com/inst/FFXIV-ARR-Bench-Character.zip (FINAL FANTASY XIV: A Realm Reborn Official Benchmark - Character Creation, free standalone Square Enix D3D9 benchmark)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-ffxiv-arr-bench/game/ffxiv.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b"
+launcher = "experiments/launchers/app-d3d9-ffxiv-arr-bench.sh"
+reference = "experiments/references/app-d3d9-ffxiv-arr-bench.png"
+features = ["freeware", "benchmark", "d3d9", "scene", "sm3", "hdr", "square-enix", "ffxiv"]
+status = "exploratory"
+requires_wine = true
+window_title = "FINAL FANTASY XIV"
+capture_delay_sec = 45.0
 run_timeout_sec = 60
 capture_frame = 0
 reference_optional = true

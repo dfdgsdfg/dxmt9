@@ -19,25 +19,35 @@ dxmt_resolve_3dmark_lane() {
   fi
 
   case "$product:$requested_lane" in
-    05:gt1|06:gt1) selection_args="-gt1" ;;
-    05:gt2|06:gt2) selection_args="-gt2" ;;
-    05:gt3) selection_args="-gt3" ;;
+    03:gt1|05:gt1|06:gt1) selection_args="-gt1" ;;
+    03:gt2|05:gt2|06:gt2) selection_args="-gt2" ;;
+    03:gt3|05:gt3) selection_args="-gt3" ;;
+    03:gt4) selection_args="-gt4" ;;
     06:sm2) selection_args="-gt1 -gt2" ;;
     06:hdr1) selection_args="-hdr1" ;;
     06:hdr2) selection_args="-hdr2" ;;
     06:hdr) selection_args="-hdr1 -hdr2" ;;
+    03:graphics) selection_args="-gt1 -gt2 -gt3 -gt4" ;;
     05:graphics|06:graphics) selection_args="-gtall" ;;
-    05:cpu1|06:cpu1) selection_args="-cpu1" ;;
-    05:cpu2|06:cpu2) selection_args="-cpu2" ;;
+    03:cpu1|05:cpu1|06:cpu1) selection_args="-cpu1" ;;
+    03:cpu2|05:cpu2|06:cpu2) selection_args="-cpu2" ;;
+    03:cpu) selection_args="-cpu1 -cpu2" ;;
     05:cpu|06:cpu) selection_args="-cpuall" ;;
+    03:score) selection_args="-gt1 -gt2 -gt3 -gt4 -cpu1 -cpu2" ;;
     05:score|06:score) selection_args="-gtall -cpuall" ;;
+    03:feature) selection_args="-singlefill -multifill -vertex -pixel -physics" ;;
     05:feature|06:feature) selection_args="-featureall" ;;
     05:batch|06:batch) selection_args="-batchall" ;;
+    03:all)
+      selection_args="-gt1 -gt2 -gt3 -gt4 -cpu1 -cpu2 -singlefill -multifill -vertex -pixel -physics"
+      ;;
     05:all|06:all)
       selection_args="-gtall -cpuall -featureall -batchall"
       ;;
     *)
-      if [[ "$product" == "05" ]]; then
+      if [[ "$product" == "03" ]]; then
+        echo "unknown 3DMark03 lane '$requested_lane'; expected one of: gt1 gt2 gt3 gt4 graphics cpu1 cpu2 cpu score feature all" >&2
+      elif [[ "$product" == "05" ]]; then
         echo "unknown 3DMark05 lane '$requested_lane'; expected one of: gt1 gt2 gt3 graphics cpu1 cpu2 cpu score feature batch all" >&2
       elif [[ "$product" == "06" ]]; then
         echo "unknown 3DMark06 lane '$requested_lane'; expected one of: gt1 gt2 sm2 hdr1 hdr2 hdr graphics cpu1 cpu2 cpu score feature batch all" >&2
