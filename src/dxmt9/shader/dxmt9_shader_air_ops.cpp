@@ -127,8 +127,9 @@ u8 AirEmitState::emittedMaskForInst(u32 id) const noexcept {
 
 u8 AirEmitState::emittedLanesForInst(u32 id) const noexcept {
   if (id >= mod.instructions.size()) return 0u;
-  if (mod.instructions[id].type == ValueType::f32Ty(4u) && id < effectiveLaneMask.size() &&
-      effectiveLaneMask[id] != 0u) {
+  if ((mod.instructions[id].type == ValueType::f32Ty(4u) ||
+       mod.instructions[id].type == ValueType::boolTy(4u)) &&
+      id < effectiveLaneMask.size() && effectiveLaneMask[id] != 0u) {
     return laneCountForMask(effectiveLaneMask[id]);
   }
   return mod.instructions[id].type.lanes;
@@ -142,7 +143,27 @@ u32 AirEmitState::emittedLlvmTypeForInst(u32 id) {
 bool AirEmitState::isNarrowableInst(u32 id) const noexcept {
   if (id >= mod.instructions.size()) return false;
   const auto& inst = mod.instructions[id];
-  if (inst.dead || inst.type != ValueType::f32Ty(4u)) return false;
+  if (inst.dead) return false;
+  if (inst.type == ValueType::boolTy(4u)) {
+    if (const auto* bin = std::get_if<BinaryOp>(&inst.payload)) {
+      switch (bin->op) {
+        case BinaryKind::Eq:
+        case BinaryKind::Ne:
+        case BinaryKind::Gt:
+        case BinaryKind::Ge:
+        case BinaryKind::Lt:
+        case BinaryKind::Le:
+          return bin->lhs.valid() && bin->rhs.valid() && bin->lhs.id < mod.instructions.size() &&
+                 bin->rhs.id < mod.instructions.size() &&
+                 mod.instructions[bin->lhs.id].type == ValueType::f32Ty(4u) &&
+                 mod.instructions[bin->rhs.id].type == ValueType::f32Ty(4u);
+        default:
+          return false;
+      }
+    }
+    return false;
+  }
+  if (inst.type != ValueType::f32Ty(4u)) return false;
   return std::visit(Overloaded{
                         [](const ConstFloat4&) { return true; },
                         [&](const LoadConstFloat& x) {
@@ -197,7 +218,9 @@ bool AirEmitState::isNarrowableInst(u32 id) const noexcept {
                               return true;
                             case TernaryKind::Select:
                               return t.a.valid() && t.a.id < mod.instructions.size() &&
-                                     mod.instructions[t.a.id].type.lanes == 1u;
+                                     (mod.instructions[t.a.id].type.lanes == 1u ||
+                                      (mod.instructions[t.a.id].type == ValueType::boolTy(4u) &&
+                                       isNarrowableInst(t.a.id)));
                             default:
                               return false;
                           }
@@ -355,7 +378,11 @@ void AirEmitState::computeNarrowPlans() {
                 requireOpMask(t.b, 0x3u);
                 requireOpMask(t.c, 0x1u);
               } else if (isNarrowableInst(idx)) {
-                requireOpMask(t.a, (t.op == TernaryKind::Select) ? 0x1u : eff);
+                const u8 condMask =
+                    (t.op == TernaryKind::Select && mod.instructions[t.a.id].type.lanes == 1u)
+                        ? 0x1u
+                        : eff;
+                requireOpMask(t.a, condMask);
                 requireOpMask(t.b, eff);
                 requireOpMask(t.c, eff);
               } else {
@@ -1795,9 +1822,14 @@ void AirEmitState::emitBody() {
                 }
                 const bool narrow = isNarrowableInst(instIdx);
                 auto fetchOp = [&](u32 id, bool isCond) -> u32 {
+                  if (isCond) {
+                    if (narrow && mod.instructions[id].type == ValueType::boolTy(4u)) {
+                      return getValForMask(bbIdx, id, eff);
+                    }
+                    return irValToLlvmVal[id];
+                  }
                   if (!mod.instructions[id].type.isFloat()) return irValToLlvmVal[id];
-                  return (narrow && !isCond) ? getValForMask(bbIdx, id, eff)
-                                             : getValAsF32(bbIdx, id);
+                  return narrow ? getValForMask(bbIdx, id, eff) : getValAsF32(bbIdx, id);
                 };
                 const u32 av = fetchOp(t.a.id, t.op == TernaryKind::Select);
                 const u32 bv = fetchOp(t.b.id, false);

@@ -1093,6 +1093,130 @@ void runRcpSqrtAndLowerBoundTests() {
   checkContains(msl, "3.402823466e+38f", "MSL must keep strict FLT_MAX guard for unknown Rcp");
 }
 
+void runSincosCmpSwizzleAndIntFoldTests() {
+  IrModule mod;
+  mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  mod.major = 3u;
+  mod.minor = 0u;
+  InputDecl inDecl{};
+  inDecl.id = InputId{0u};
+  inDecl.registerIndex = 0u;
+  inDecl.locationIndex = 0u;
+  inDecl.semantic = InputSemantic::Texcoord;
+  inDecl.usage = 5u;
+  inDecl.usageIndex = 0u;
+  inDecl.type = ValueType::f32Ty(4u);
+  mod.inputs = {inDecl};
+  OutputDecl outDecl{};
+  outDecl.id = OutputId{0u};
+  outDecl.semantic = OutputSemantic::Color;
+  outDecl.type = ValueType::f32Ty(4u);
+  mod.outputs.push_back(outDecl);
+
+  BasicBlock bb;
+  bb.id = BlockId{0u};
+  bb.label = "entry";
+  auto add = [&](ValueType ty, InstPayload payload) -> ValueId {
+    const u32 id = static_cast<u32>(mod.instructions.size());
+    IrInstruction inst{};
+    inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
+    inst.type = ty;
+    inst.payload = std::move(payload);
+    mod.instructions.push_back(std::move(inst));
+    bb.instIndices.push_back(id);
+    return ValueId{id};
+  };
+
+  // 1) D3D9 fxc SINCOS range-reduction preamble through WriteMaskMerge + Swizzle:
+  //    mad(frc(mad(x, 1/(2*pi), 0.5)), 2*pi, -pi) -> sin/cos(x)
+  const ValueId in0 = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+  const ValueId inv2Pi = add(ValueType::f32Ty(4u),
+                             ConstFloat4{{0.159154937f, 0.159154937f, 0.159154937f, 0.159154937f}});
+  const ValueId half4 = add(ValueType::f32Ty(4u), ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}});
+  const ValueId twoPi =
+      add(ValueType::f32Ty(4u), ConstFloat4{{6.28318548f, 6.28318548f, 6.28318548f, 6.28318548f}});
+  const ValueId negPi = add(ValueType::f32Ty(4u),
+                            ConstFloat4{{-3.14159274f, -3.14159274f, -3.14159274f, -3.14159274f}});
+  const ValueId xSplat = add(ValueType::f32Ty(4u), Swizzle{in0, {0u, 0u, 0u, 0u}, 4u});
+  const ValueId scaled =
+      add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, xSplat, inv2Pi, half4});
+  const ValueId fr = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Frc, scaled});
+  const ValueId merged = add(ValueType::f32Ty(4u), WriteMaskMerge{in0, fr, 0x4u});
+  const ValueId frZ = add(ValueType::f32Ty(4u), Swizzle{merged, {2u, 2u, 2u, 2u}, 4u});
+  const ValueId wrapped = add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, frZ, twoPi, negPi});
+  const ValueId angle = add(ValueType::f32Ty(1u), ExtractLane{wrapped, 2u});
+  const ValueId sinV = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Sin, angle});
+  const ValueId cosV = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Cos, angle});
+
+  // 2) CoP combine_2 Cmp idiom: (-in0.z + 0.0001f).wwww >= 0 ? constFar : in0.z
+  const ValueId zSplat = add(ValueType::f32Ty(4u), Swizzle{in0, {2u, 2u, 2u, 2u}, 4u});
+  const ValueId negZ = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, zSplat});
+  const ValueId eps = add(ValueType::f32Ty(4u), ConstFloat4{{1.0e-4f, 1.0e-4f, 1.0e-4f, 1.0e-4f}});
+  const ValueId diff = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, negZ, eps});
+  const ValueId mergedCmp = add(ValueType::f32Ty(4u), WriteMaskMerge{in0, diff, 0x8u});
+  const ValueId condW = add(ValueType::f32Ty(4u), Swizzle{mergedCmp, {3u, 3u, 3u, 3u}, 4u});
+  const ValueId farC = add(ValueType::f32Ty(4u), ConstFloat4{{100.0f, 100.0f, 100.0f, 100.0f}});
+  const ValueId selFar =
+      add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, condW, farC, zSplat});
+  const ValueId selFarW = add(ValueType::f32Ty(1u), ExtractLane{selFar, 3u});
+
+  // 3) ConstInt comparison & Select folding (CoP steep parallax rep bound: 255 < 0 ? 0 : 255).
+  const ValueId c255 = add(ValueType::i32Ty(1u), ConstInt{255});
+  const ValueId c0 = add(ValueType::i32Ty(1u), ConstInt{0});
+  const ValueId ltBool = add(ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, c255, c0});
+  const ValueId selInt =
+      add(ValueType::i32Ty(1u), TernaryOp{TernaryKind::Select, ltBool, c0, c255});
+  const ValueId intAsF = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::IntToFloat, selInt});
+
+  const ValueId outVec = add(ValueType::f32Ty(4u), ConstructVec{{sinV, cosV, selFarW, intAsF}, 4u});
+  (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, outVec});
+  bb.terminator = Return{};
+  mod.blocks.push_back(std::move(bb));
+  mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+  check(verifyIr(mod).has_value(), "pre-opt sincos/cmp/int module invalid");
+  optimizeSsaIr(mod);
+  check(verifyIr(mod).has_value(), "post-opt sincos/cmp/int module invalid");
+
+  u32 liveFrc = 0u;
+  u32 liveCmp = 0u;
+  u32 liveGe = 0u;
+  u32 liveSelect = 0u;
+  u32 liveNeg = 0u;
+  u32 liveLt = 0u;
+  ValueId sinSrc{};
+  ValueId cosSrc{};
+  for (const auto& inst : mod.instructions) {
+    if (inst.dead) continue;
+    if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
+      if (u->op == UnaryKind::Frc) ++liveFrc;
+      if (u->op == UnaryKind::Neg) ++liveNeg;
+      if (u->op == UnaryKind::Sin) sinSrc = u->src;
+      if (u->op == UnaryKind::Cos) cosSrc = u->src;
+    } else if (const auto* b = std::get_if<BinaryOp>(&inst.payload)) {
+      if (b->op == BinaryKind::Ge) ++liveGe;
+      if (b->op == BinaryKind::Lt) ++liveLt;
+    } else if (const auto* t = std::get_if<TernaryOp>(&inst.payload)) {
+      if (t->op == TernaryKind::Cmp) ++liveCmp;
+      if (t->op == TernaryKind::Select) ++liveSelect;
+    }
+  }
+  check(liveFrc == 0u, "SINCOS range-reduction Frc must be eliminated");
+  check(sinSrc.valid() && sinSrc == cosSrc,
+        "Sin and Cos must share deduplicated unwrapped angle operand");
+  check(liveCmp == 0u && liveNeg == 0u, "Cmp((-z + eps).wwww, far, z) must fold away Cmp and Neg");
+  check(liveGe == 1u && liveSelect == 1u,
+        "Cmp fold must emit one Ge + Select (and fold away int Select)");
+  check(liveLt == 0u, "ConstInt 255 < 0 comparison must constant-fold away");
+
+  dxmt9::drawshader::ShaderSourceContext mslCtx{};
+  mslCtx.vsOutLayout.texcoordMask = 0x1u;
+  lowerRuntimeAbi(mod, nullptr, mslCtx);
+  const auto msl = tryEmitRuntimeMsl(mod).value();
+  checkContains(msl, "sincos(", "unwrapped Sin/Cos pair must still fuse into MSL sincos()");
+  checkNotContains(msl, "fract(", "MSL must not contain dead SINCOS range-reduction fract()");
+}
+
 }  // namespace
 
 int main() {
@@ -1104,6 +1228,7 @@ int main() {
     runPhase3ScalarIrAndDceTests();
     runSignMinMaxAbsNormalizationTests();
     runRcpSqrtAndLowerBoundTests();
+    runSincosCmpSwizzleAndIntFoldTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

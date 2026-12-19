@@ -567,6 +567,42 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                   continue;
                 }
               }
+            } else {
+              // Fold integer comparisons on ConstInt operands (e.g. D3D9 `rep` loop bounds).
+              const auto* li = std::get_if<ConstInt>(&mod.instructions[bin->lhs.id].payload);
+              const auto* ri = std::get_if<ConstInt>(&mod.instructions[bin->rhs.id].payload);
+              if (li && ri && inst.type == ValueType::boolTy(1u)) {
+                bool matched = true;
+                bool boolRes = false;
+                switch (bin->op) {
+                  case BinaryKind::Eq:
+                    boolRes = li->value == ri->value;
+                    break;
+                  case BinaryKind::Ne:
+                    boolRes = li->value != ri->value;
+                    break;
+                  case BinaryKind::Gt:
+                    boolRes = li->value > ri->value;
+                    break;
+                  case BinaryKind::Ge:
+                    boolRes = li->value >= ri->value;
+                    break;
+                  case BinaryKind::Lt:
+                    boolRes = li->value < ri->value;
+                    break;
+                  case BinaryKind::Le:
+                    boolRes = li->value <= ri->value;
+                    break;
+                  default:
+                    matched = false;
+                    break;
+                }
+                if (matched) {
+                  inst.payload = ConstBool{boolRes};
+                  ++stats.foldedConstants;
+                  continue;
+                }
+              }
             }
           } else if (const auto* tern = std::get_if<TernaryOp>(&inst.payload)) {
             if (tern->op == TernaryKind::Select) {
@@ -574,6 +610,16 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                 ValueId chosen = *cb ? tern->b : tern->c;
                 if (auto cv = asConstFloatVec(mod, chosen)) {
                   replaceWithFloat4(*cv);
+                  continue;
+                }
+                if (const auto* ci = std::get_if<ConstInt>(&mod.instructions[chosen.id].payload)) {
+                  inst.payload = *ci;
+                  ++stats.foldedConstants;
+                  continue;
+                }
+                if (const auto* cu = std::get_if<ConstUInt>(&mod.instructions[chosen.id].payload)) {
+                  inst.payload = *cu;
+                  ++stats.foldedConstants;
                   continue;
                 }
               }
@@ -808,6 +854,250 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
           mod.blocks[b].instIndices = std::move(rebuilt);
         }
       }
+
+      // Phase 2B: Eliminate D3D9 fxc SINCOS [-pi, pi] range-reduction preamble
+      // (`mad(frc(mad(x, 1/(2*pi), 0.5)), 2*pi, -pi)`) feeding Sin/Cos, and fold
+      // `Cmp(x +/- const, b, c)` / `Cmp(-x + const, b, c)` into direct `Select(Ge(...), b, c)`.
+      auto traceFloatLane = [&](ValueId v, u8 lane) -> std::pair<ValueId, u8> {
+        for (int hop = 0; hop < 8; ++hop) {
+          if (!v.valid() || v.id >= mod.instructions.size()) break;
+          const auto& p = mod.instructions[v.id].payload;
+          if (const auto* ex = std::get_if<ExtractLane>(&p)) {
+            v = ex->src;
+            lane = ex->lane & 3u;
+          } else if (const auto* swz = std::get_if<Swizzle>(&p)) {
+            if (lane >= swz->outLanes) break;
+            v = swz->src;
+            lane = swz->lanes[lane] & 3u;
+          } else if (const auto* wm = std::get_if<WriteMaskMerge>(&p)) {
+            v = ((wm->mask & (1u << lane)) != 0u) ? wm->value : wm->base;
+          } else if (const auto* cv = std::get_if<ConstructVec>(&p)) {
+            if (lane >= cv->count) break;
+            v = cv->elems[lane];
+            lane = 0u;
+          } else {
+            break;
+          }
+        }
+        return {v, lane};
+      };
+      auto constFloatAtLane = [&](ValueId v, u8 lane) -> std::optional<float> {
+        const auto [tv, tl] = traceFloatLane(v, lane);
+        if (!tv.valid() || tv.id >= mod.instructions.size()) return std::nullopt;
+        const auto cv = asConstFloatVec(mod, tv);
+        if (!cv) return std::nullopt;
+        const u8 lanes = mod.instructions[tv.id].type.lanes;
+        const float val = (lanes == 1u) ? (*cv)[0] : (*cv)[tl & 3u];
+        return std::isfinite(val) ? std::optional<float>{val} : std::nullopt;
+      };
+      auto matchLinearAtLane = [&](ValueId v, u8 lane, float wantScale, float scaleTol,
+                                   float wantBias,
+                                   float biasTol) -> std::optional<std::pair<ValueId, u8>> {
+        const auto [tv, tl] = traceFloatLane(v, lane);
+        if (!tv.valid() || tv.id >= mod.instructions.size()) return std::nullopt;
+        const auto& payload = mod.instructions[tv.id].payload;
+        auto matchMul = [&](ValueId a, ValueId b) -> std::optional<std::pair<ValueId, u8>> {
+          if (auto ca = constFloatAtLane(a, tl); ca && std::fabs(*ca - wantScale) <= scaleTol) {
+            return traceFloatLane(b, tl);
+          }
+          if (auto cb = constFloatAtLane(b, tl); cb && std::fabs(*cb - wantScale) <= scaleTol) {
+            return traceFloatLane(a, tl);
+          }
+          return std::nullopt;
+        };
+        if (const auto* tern = std::get_if<TernaryOp>(&payload);
+            tern && tern->op == TernaryKind::Mad) {
+          const auto cc = constFloatAtLane(tern->c, tl);
+          if (cc && std::fabs(*cc - wantBias) <= biasTol) {
+            return matchMul(tern->a, tern->b);
+          }
+        } else if (const auto* bin = std::get_if<BinaryOp>(&payload)) {
+          auto matchAddSide = [&](ValueId mulCand, ValueId biasCand,
+                                  float sign) -> std::optional<std::pair<ValueId, u8>> {
+            const auto cb = constFloatAtLane(biasCand, tl);
+            if (!cb || std::fabs((*cb) * sign - wantBias) > biasTol) return std::nullopt;
+            const auto [mv, ml] = traceFloatLane(mulCand, tl);
+            if (!mv.valid() || mv.id >= mod.instructions.size()) return std::nullopt;
+            if (const auto* mbin = std::get_if<BinaryOp>(&mod.instructions[mv.id].payload);
+                mbin && mbin->op == BinaryKind::Mul) {
+              if (auto ca = constFloatAtLane(mbin->lhs, ml);
+                  ca && std::fabs(*ca - wantScale) <= scaleTol) {
+                return traceFloatLane(mbin->rhs, ml);
+              }
+              if (auto cb2 = constFloatAtLane(mbin->rhs, ml);
+                  cb2 && std::fabs(*cb2 - wantScale) <= scaleTol) {
+                return traceFloatLane(mbin->lhs, ml);
+              }
+            }
+            return std::nullopt;
+          };
+          if (bin->op == BinaryKind::Add) {
+            if (auto r = matchAddSide(bin->lhs, bin->rhs, 1.0f)) return r;
+            if (auto r = matchAddSide(bin->rhs, bin->lhs, 1.0f)) return r;
+          } else if (bin->op == BinaryKind::Sub) {
+            if (auto r = matchAddSide(bin->lhs, bin->rhs, -1.0f)) return r;
+          }
+        }
+        return std::nullopt;
+      };
+      auto matchSincosRangeReduce = [&](ValueId arg) -> std::optional<std::pair<ValueId, u8>> {
+        constexpr float kTwoPi = 6.2831853071795864769f;
+        constexpr float kNegPi = -3.1415926535897932385f;
+        constexpr float kInvTwoPi = 0.15915494309189533577f;
+        const auto afterTwoPi = matchLinearAtLane(arg, 0u, kTwoPi, 1.0e-4f, kNegPi, 1.0e-4f);
+        if (!afterTwoPi) return std::nullopt;
+        const auto [frcV, frcL] = *afterTwoPi;
+        if (!frcV.valid() || frcV.id >= mod.instructions.size()) return std::nullopt;
+        const auto* frcU = std::get_if<UnaryOp>(&mod.instructions[frcV.id].payload);
+        if (!frcU || frcU->op != UnaryKind::Frc) return std::nullopt;
+        const auto orig = matchLinearAtLane(frcU->src, frcL, kInvTwoPi, 1.0e-5f, 0.5f, 1.0e-6f);
+        if (!orig) return std::nullopt;
+        if (!orig->first.valid() || orig->first.id >= mod.instructions.size() ||
+            !mod.instructions[orig->first.id].type.isFloat()) {
+          return std::nullopt;
+        }
+        return orig;
+      };
+      auto isSafeCmpConst = [&](ValueId v, u8 lanes) -> std::optional<std::array<float, 4>> {
+        const auto cv = asConstFloatVec(mod, v);
+        if (!cv) return std::nullopt;
+        for (u8 c = 0u; c < lanes && c < 4u; ++c) {
+          const float val = (*cv)[c];
+          if (!std::isfinite(val)) return std::nullopt;
+          if (val != 0.0f && std::fabs(val) < 1.0e-30f) return std::nullopt;
+        }
+        return cv;
+      };
+
+      for (u32 b = 0u; b < mod.blocks.size(); ++b) {
+        if (!cfg.reachable[b]) continue;
+        std::vector<u32> rebuilt;
+        rebuilt.reserve(mod.blocks[b].instIndices.size());
+        bool blockMutated = false;
+        auto appendNewInst = [&](ValueType ty, PrecisionHint prec, auto payload) -> ValueId {
+          const u32 newId = static_cast<u32>(mod.instructions.size());
+          IrInstruction ni{};
+          ni.result = ValueId{newId};
+          ni.type = ty;
+          ni.precision = prec;
+          ni.payload = std::move(payload);
+          mod.instructions.push_back(std::move(ni));
+          replacement.push_back(ValueId{});
+          rebuilt.push_back(newId);
+          return ValueId{newId};
+        };
+        for (u32 instIdx : mod.blocks[b].instIndices) {
+          const auto instSnap = mod.instructions[instIdx];
+          if (!instSnap.dead && instSnap.type.isFloat()) {
+            if (const auto* un = std::get_if<UnaryOp>(&instSnap.payload);
+                un && (un->op == UnaryKind::Sin || un->op == UnaryKind::Cos) &&
+                instSnap.type == ValueType::f32Ty(1u)) {
+              if (const auto rawAngle = matchSincosRangeReduce(un->src)) {
+                ValueId srcVal = rawAngle->first;
+                if (mod.instructions[srcVal.id].type.lanes != 1u) {
+                  srcVal = appendNewInst(ValueType::f32Ty(1u), instSnap.precision,
+                                         ExtractLane{rawAngle->first, rawAngle->second});
+                }
+                mod.instructions[instIdx].payload = UnaryOp{un->op, srcVal};
+                ++stats.simplifiedAlgebra;
+                blockMutated = true;
+              }
+            } else if (const auto* tern = std::get_if<TernaryOp>(&instSnap.payload);
+                       tern && tern->op == TernaryKind::Cmp &&
+                       mod.instructions[tern->a.id].type == instSnap.type) {
+              // Peel a single Swizzle on `tern->a` (after Swizzle/WriteMaskMerge forwarding
+              // exposes `Swizzle(Add/Sub, swz)` such as `(-depth + 0.0001f).wwww`).
+              ValueId condBase = tern->a;
+              std::optional<Swizzle> outerSwz;
+              if (const auto* swz = std::get_if<Swizzle>(&mod.instructions[condBase.id].payload);
+                  swz && swz->outLanes == instSnap.type.lanes &&
+                  mod.instructions[swz->src.id].type == instSnap.type) {
+                outerSwz = *swz;
+                condBase = swz->src;
+              }
+              if (const auto* cbin = std::get_if<BinaryOp>(&mod.instructions[condBase.id].payload);
+                  cbin && (cbin->op == BinaryKind::Add || cbin->op == BinaryKind::Sub) &&
+                  mod.instructions[cbin->lhs.id].type == instSnap.type &&
+                  mod.instructions[cbin->rhs.id].type == instSnap.type) {
+                const u8 lanes = instSnap.type.lanes;
+                auto makeConst = [&](std::array<float, 4> vals, bool negate) -> ValueId {
+                  std::array<float, 4> out{};
+                  for (u8 c = 0u; c < lanes && c < 4u; ++c) {
+                    const u8 srcL = outerSwz ? (outerSwz->lanes[c] & 3u) : c;
+                    out[c] = negate ? -vals[srcL] : vals[srcL];
+                  }
+                  if (lanes == 1u) {
+                    return appendNewInst(instSnap.type, instSnap.precision, ConstFloat{out[0]});
+                  }
+                  return appendNewInst(instSnap.type, instSnap.precision, ConstFloat4{out});
+                };
+                auto wrapVar = [&](ValueId x) -> ValueId {
+                  if (!outerSwz) return x;
+                  Swizzle s = *outerSwz;
+                  s.src = x;
+                  return appendNewInst(instSnap.type, instSnap.precision, s);
+                };
+                auto tryUnwrapNeg = [&](ValueId x) -> std::optional<ValueId> {
+                  if (const auto* nu = std::get_if<UnaryOp>(&mod.instructions[x.id].payload);
+                      nu && nu->op == UnaryKind::Neg &&
+                      mod.instructions[nu->src.id].type == instSnap.type) {
+                    return nu->src;
+                  }
+                  return std::nullopt;
+                };
+
+                ValueId geLhs{};
+                ValueId geRhs{};
+                if (cbin->op == BinaryKind::Add) {
+                  if (auto rk = isSafeCmpConst(cbin->rhs, lanes)) {
+                    if (auto nx = tryUnwrapNeg(cbin->lhs)) {
+                      // (-x + k) >= 0  <=>  k >= x
+                      geLhs = makeConst(*rk, false);
+                      geRhs = wrapVar(*nx);
+                    } else {
+                      // (x + k) >= 0   <=>  x >= -k
+                      geLhs = wrapVar(cbin->lhs);
+                      geRhs = makeConst(*rk, true);
+                    }
+                  } else if (auto lk = isSafeCmpConst(cbin->lhs, lanes)) {
+                    if (auto nx = tryUnwrapNeg(cbin->rhs)) {
+                      // (k + -x) >= 0  <=>  k >= x
+                      geLhs = makeConst(*lk, false);
+                      geRhs = wrapVar(*nx);
+                    } else {
+                      // (k + x) >= 0   <=>  x >= -k
+                      geLhs = wrapVar(cbin->rhs);
+                      geRhs = makeConst(*lk, true);
+                    }
+                  }
+                } else if (cbin->op == BinaryKind::Sub) {
+                  if (auto rk = isSafeCmpConst(cbin->rhs, lanes)) {
+                    // (x - k) >= 0  <=>  x >= k
+                    geLhs = wrapVar(cbin->lhs);
+                    geRhs = makeConst(*rk, false);
+                  } else if (auto lk = isSafeCmpConst(cbin->lhs, lanes)) {
+                    // (k - x) >= 0  <=>  k >= x
+                    geLhs = makeConst(*lk, false);
+                    geRhs = wrapVar(cbin->rhs);
+                  }
+                }
+                if (geLhs.valid() && geRhs.valid()) {
+                  const ValueId geVal = appendNewInst(ValueType::boolTy(lanes), instSnap.precision,
+                                                      BinaryOp{BinaryKind::Ge, geLhs, geRhs});
+                  mod.instructions[instIdx].payload =
+                      TernaryOp{TernaryKind::Select, geVal, tern->b, tern->c};
+                  ++stats.simplifiedAlgebra;
+                  blockMutated = true;
+                }
+              }
+            }
+          }
+          rebuilt.push_back(instIdx);
+        }
+        if (blockMutated) {
+          mod.blocks[b].instIndices = std::move(rebuilt);
+        }
+      }
     }
 
     // Build dominator tree children for scoped CSE.
@@ -838,12 +1128,62 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
             }
             return true;
           };
-          if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
-            if (swz->outLanes == mod.instructions[swz->src.id].type.lanes && swz->lanes[0] == 0u &&
-                swz->lanes[1] == 1u && swz->lanes[2] == 2u && swz->lanes[3] == 3u) {
-              replacement[instIdx] = swz->src;
-              ++stats.simplifiedAlgebra;
-              continue;
+          if (auto* swz = std::get_if<Swizzle>(&inst.payload)) {
+            bool forwarded = true;
+            for (u32 hop = 0u; hop < 8u && forwarded; ++hop) {
+              forwarded = false;
+              const auto& srcPayload = mod.instructions[swz->src.id].payload;
+              if (const auto* inner = std::get_if<Swizzle>(&srcPayload)) {
+                bool validCompose = true;
+                for (u8 k = 0u; k < swz->outLanes && k < 4u; ++k) {
+                  if ((swz->lanes[k] & 3u) >= inner->outLanes) {
+                    validCompose = false;
+                    break;
+                  }
+                }
+                if (validCompose) {
+                  for (u8 k = 0u; k < swz->outLanes && k < 4u; ++k) {
+                    swz->lanes[k] = inner->lanes[swz->lanes[k] & 3u];
+                  }
+                  swz->src = inner->src;
+                  forwarded = true;
+                  ++stats.simplifiedAlgebra;
+                }
+              } else if (const auto* wm = std::get_if<WriteMaskMerge>(&srcPayload)) {
+                bool allFromVal = true;
+                bool allFromBase = true;
+                for (u8 k = 0u; k < swz->outLanes && k < 4u; ++k) {
+                  const u8 bit = static_cast<u8>(1u << (swz->lanes[k] & 3u));
+                  if ((wm->mask & bit) != 0u) {
+                    allFromBase = false;
+                  } else {
+                    allFromVal = false;
+                  }
+                }
+                if (allFromVal) {
+                  swz->src = wm->value;
+                  forwarded = true;
+                  ++stats.simplifiedAlgebra;
+                } else if (allFromBase) {
+                  swz->src = wm->base;
+                  forwarded = true;
+                  ++stats.simplifiedAlgebra;
+                }
+              }
+            }
+            if (swz->outLanes == mod.instructions[swz->src.id].type.lanes) {
+              bool isIdentity = true;
+              for (u8 k = 0u; k < swz->outLanes && k < 4u; ++k) {
+                if (swz->lanes[k] != k) {
+                  isIdentity = false;
+                  break;
+                }
+              }
+              if (isIdentity) {
+                replacement[instIdx] = swz->src;
+                ++stats.simplifiedAlgebra;
+                continue;
+              }
             }
           } else if (const auto* wm = std::get_if<WriteMaskMerge>(&inst.payload)) {
             if (wm->mask == 0xfu) {
