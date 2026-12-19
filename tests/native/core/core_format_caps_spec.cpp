@@ -126,6 +126,8 @@ void testFormatAndCaps() {
   // presenter or WindowServer consumer yet, so hardware cursor caps must stay
   // clear even though PE validation and shadow state remain available.
   checkEq(caps0.cursorCaps, 0u, "CursorCaps must stay clear while cursor behavior is shadow-only");
+  checkEq(caps0.presentationIntervals, 0x80000000u | 0x00000001u | 0x00000002u,
+          "PresentationIntervals must advertise IMMEDIATE | ONE | TWO matching PresentInterval");
   check(caps0.alphaCmpCaps != 0u,
         "AlphaCmpCaps must be non-zero (zero GUID-equivalent for legacy apps)");
   check((caps0.alphaCmpCaps & kAlphaCmpRequired) == kAlphaCmpRequired,

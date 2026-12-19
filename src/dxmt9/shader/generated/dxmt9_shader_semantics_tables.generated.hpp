@@ -300,6 +300,30 @@ enum class AddressRoundMode : std::uint8_t {
   return !rhsIsHalf && !rhsIsNonZeroConst;
 }
 
+// Proved SM-version-dependent EXPP lowering mode (ShaderAluParitySemantics.lean).
+// SM 1.x (major < 2): 4-component [2^floor(s), s - floor(s), 2^s, 1.0].
+// SM 2.0+ (major >= 2): partial-precision scalar exp2(s).
+enum class ExppLoweringMode : std::uint8_t {
+  Sm1FourComponent = 0u,
+  Sm2ScalarExp2 = 1u,
+};
+
+[[nodiscard]] inline constexpr ExppLoweringMode resolveExppLoweringMode(
+    std::uint32_t shaderMajor) noexcept {
+  return shaderMajor < 2u ? ExppLoweringMode::Sm1FourComponent : ExppLoweringMode::Sm2ScalarExp2;
+}
+
+// Proved D3D9 SM-version-dependent shader output [0, 1] saturation policy
+// (ShaderAluParitySemantics.lean). outputSemanticOrd matches dxmt9::ir::OutputSemantic
+// (1=Color, 4=SecondaryColor).
+[[nodiscard]] inline constexpr bool shouldSaturateShaderOutput(
+    bool isVertex, std::uint32_t shaderMajor, std::uint8_t outputSemanticOrd) noexcept {
+  if (isVertex) {
+    return shaderMajor < 3u && (outputSemanticOrd == 1u || outputSemanticOrd == 4u);
+  }
+  return shaderMajor == 1u && outputSemanticOrd == 1u;
+}
+
 // ============================================================================
 // F-SHADER-2.2..2.3: Texture Sampling Projection, Controls & DSX/DSY Polarity
 // ============================================================================

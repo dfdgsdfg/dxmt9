@@ -1,3 +1,4 @@
+// @formal-binding: domain=shader lean=Dxmt9Semantics.OptSemantics
 #include "generated/dxmt9_opt_tables.generated.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "dxmt9_shader_ssa_internal.hpp"
@@ -68,38 +69,33 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveSha
       tt = mod.samplers[st.sampler.id].textureType;
       samplerIndex = mod.samplers[st.sampler.id].index;
     }
-    const bool sm1UnresolvedSamplerType =
-        !mod.abiContract.has_value() && mod.stage == D3DShaderStage::Pixel && mod.major == 1u;
-    const bool is3d = sm1UnresolvedSamplerType ||
-                      (tt == core::TextureType::Cube || tt == core::TextureType::Volume);
     // D3D9 pixel-shader 2D samples can bind hardware shadow-compare depth textures
     // (D24X8/D24S8/D16/D32/D24FS8) at draw time where lane `.z` carries the
     // shadow-compare reference depth (e.g. `tex2Dproj` / `tex2Dlod` in HWDST/PCF).
     // Preserve lane `.z` unless ABI lowering has already proven the sampler is not
-    // shadow-compare. Similarly, SM 1.x pixel shaders carry no DCL sampler
-    // dimensionality tokens (any stage may bind a Cube or Volume texture at draw
-    // time), so pre-ABI demand analysis must treat SM 1.x samplers as 3D.
+    // shadow-compare. SM 1.x pre-ABI unresolved sampler dimensionality is proved
+    // directly in Lean `OptSemantics::sampleTexDemandedCoordMaskEx`.
+    const bool isPixelStage = mod.stage == D3DShaderStage::Pixel;
     const bool mayCompareZ =
-        (mod.stage == D3DShaderStage::Pixel) && (tt == core::TextureType::TwoD) &&
+        isPixelStage && (tt == core::TextureType::TwoD) &&
         ((mod.abiContract.has_value() && samplerIndex < 16u &&
           ((mod.abiContract->shadowCompareUsedMask & (1u << samplerIndex)) != 0u)) ||
          (!mod.abiContract.has_value() && preserveShadowCompareZ));
     const bool needsW =
         st.projected || st.kind == SampleKind::Project ||
         ((st.kind == SampleKind::Bias || st.kind == SampleKind::Lod) && !st.biasOrLod.has_value());
-    return generated::sampleTexDemandedCoordMask(is3d, mayCompareZ, needsW);
+    return generated::sampleTexDemandedCoordMaskEx(
+        isPixelStage, mod.major, mod.abiContract.has_value(), static_cast<std::uint32_t>(tt),
+        mayCompareZ, needsW);
   };
   auto sampleDerivMask = [&](const SampleTex& st) noexcept -> u8 {
     core::TextureType tt = core::TextureType::TwoD;
     if (st.sampler.valid() && st.sampler.id < mod.samplers.size()) {
       tt = mod.samplers[st.sampler.id].textureType;
     }
-    const bool sm1UnresolvedSamplerType =
-        !mod.abiContract.has_value() && mod.stage == D3DShaderStage::Pixel && mod.major == 1u;
-    return (sm1UnresolvedSamplerType || tt == core::TextureType::Cube ||
-            tt == core::TextureType::Volume)
-               ? 0x7u
-               : 0x3u;
+    return generated::sampleTexDemandedDerivMaskEx(
+        mod.stage == D3DShaderStage::Pixel, mod.major, mod.abiContract.has_value(),
+        static_cast<std::uint32_t>(tt));
   };
 
   std::vector<ValueId> ops;

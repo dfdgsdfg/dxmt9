@@ -286,4 +286,133 @@ theorem buggy_vs1_mov_a0_using_round_refuted :
       evalAddressRound (resolveAddressRoundMode 1) (tenths (-24)) := by
   decide
 
+-- ============================================================================
+-- SM-Version-Dependent `EXPP` Lowering & Output Saturation (`F-SHADER-1.5..1.6`)
+-- ============================================================================
+
+/-- D3D9 `EXPP` lowering mode:
+    - SM 1.x (`major < 2`): 4-component decomposition `[2^floor(s), s - floor(s), 2^s, 1.0]`
+      (used by `vs_1_1` shaders to compute `frac(s)` via `expp dst.y, src.xxxx`).
+    - SM 2.0+ (`major >= 2`): partial-precision scalar `exp2(s)`. -/
+inductive ExppLoweringMode where
+  | sm1FourComponent
+  | sm2ScalarExp2
+  deriving DecidableEq, Repr
+
+def ExppLoweringMode.toNat : ExppLoweringMode → Nat
+  | .sm1FourComponent => 0
+  | .sm2ScalarExp2 => 1
+
+def resolveExppLoweringMode (shaderMajor : Nat) : ExppLoweringMode :=
+  if shaderMajor < 2 then .sm1FourComponent else .sm2ScalarExp2
+
+/-- Exact rational `.y` component of SM 1.x `EXPP`: `frac(s) = s - floor(s)`. -/
+def sm1ExppFracY (s : RatQ) : RatQ :=
+  RatQ.sub s (RatQ.ofInt (floorRat s))
+
+/-- **Theorem 9 (`F-SHADER-1.5`)**: `resolveExppLoweringMode` selects
+    `sm1FourComponent` iff `shaderMajor < 2`, and `sm1ExppFracY s = s - floor(s)`
+    lies strictly in `[0, 1)` for ALL exact rationals `s : RatQ`. -/
+theorem expp_sm1_four_component_and_frac_y_bounds (s : RatQ) :
+    (∀ m : Nat, resolveExppLoweringMode m = .sm1FourComponent ↔ m < 2) ∧
+    RatQ.le RatQ.zero (sm1ExppFracY s) ∧
+    RatQ.lt (sm1ExppFracY s) RatQ.one := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro m
+    unfold resolveExppLoweringMode
+    by_cases h : m < 2 <;> simp [h]
+  · dsimp only [sm1ExppFracY, floorRat, RatQ.le, RatQ.sub, RatQ.add, RatQ.neg,
+      RatQ.zero, RatQ.ofInt]
+    have hden : (s.den : Int) > 0 := by exact_mod_cast s.den_pos
+    have hfdiv : Int.fdiv s.num (s.den : Int) = s.num / (s.den : Int) :=
+      Int.fdiv_eq_ediv_of_nonneg s.num (Int.le_of_lt hden)
+    have hmod := Int.emod_nonneg s.num (Int.ne_of_gt hden)
+    have hdiv := Int.mul_ediv_add_emod s.num (s.den : Int)
+    simp only [Int.ofNat_eq_natCast]
+    rw [hfdiv]
+    grind
+  · dsimp only [sm1ExppFracY, floorRat, RatQ.lt, RatQ.sub, RatQ.add, RatQ.neg,
+      RatQ.one, RatQ.ofInt]
+    have hden : (s.den : Int) > 0 := by exact_mod_cast s.den_pos
+    have hfdiv : Int.fdiv s.num (s.den : Int) = s.num / (s.den : Int) :=
+      Int.fdiv_eq_ediv_of_nonneg s.num (Int.le_of_lt hden)
+    have hlt := Int.emod_lt_of_pos s.num hden
+    have hdiv := Int.mul_ediv_add_emod s.num (s.den : Int)
+    simp only [Int.ofNat_eq_natCast]
+    rw [hfdiv]
+    grind
+
+/-- **Theorem 10 (`F-SHADER-1.5` negative control)**: Lowering `vs_1_1 EXPP` as
+    scalar `exp2(s)` produces `2^0 = 1` on `s = 0` instead of `.y = frac(0) = 0`. -/
+theorem buggy_sm1_expp_as_scalar_exp2_refuted :
+    resolveExppLoweringMode 1 = .sm1FourComponent ∧
+    resolveExppLoweringMode 2 = .sm2ScalarExp2 ∧
+    sm1ExppFracY RatQ.zero ≈ RatQ.zero ∧
+    ¬ (sm1ExppFracY RatQ.zero ≈ RatQ.one) ∧
+    sm1ExppFracY ⟨-3, 4, by decide⟩ ≈ ⟨1, 4, by decide⟩ := by
+  refine ⟨rfl, rfl, rfl, ?_, rfl⟩
+  dsimp [RatQ.eqv, sm1ExppFracY, floorRat, RatQ.sub, RatQ.add, RatQ.neg, RatQ.zero, RatQ.one, RatQ.ofInt]
+  decide
+
+/-- Matches `dxmt9::ir::OutputSemantic` ordinals (`0..9`). -/
+inductive ShaderOutputSemantic where
+  | position       -- 0
+  | color          -- 1
+  | depth          -- 2
+  | texcoord       -- 3
+  | secondaryColor -- 4
+  | fog            -- 5
+  | pointSize      -- 6
+  | clipDistance   -- 7
+  | sampleMask     -- 8
+  | extra          -- 9
+  deriving DecidableEq, Repr
+
+def ShaderOutputSemantic.ofNat? : Nat → Option ShaderOutputSemantic
+  | 0 => some .position
+  | 1 => some .color
+  | 2 => some .depth
+  | 3 => some .texcoord
+  | 4 => some .secondaryColor
+  | 5 => some .fog
+  | 6 => some .pointSize
+  | 7 => some .clipDistance
+  | 8 => some .sampleMask
+  | 9 => some .extra
+  | _ => none
+
+/-- D3D9 SM-version-dependent output saturation policy:
+    - Vertex SM 1.x / 2.x (`major < 3`): dedicated `oD0` (`color`) and `oD1`
+      (`secondaryColor`) clamp to `[0, 1]` before rasterizer interpolation.
+    - Vertex SM 3.0 (`major >= 3`): generic `o#` outputs are unclamped float4s.
+    - Pixel SM 1.x (`major == 1`): `r0` (`color`) output clamps to `[0, 1]`. -/
+def shouldSaturateShaderOutput (isVertex : Bool) (shaderMajor : Nat)
+    (sem : ShaderOutputSemantic) : Bool :=
+  if isVertex then
+    shaderMajor < 3 && (sem == .color || sem == .secondaryColor)
+  else
+    shaderMajor == 1 && sem == .color
+
+/-- **Theorem 11 (`F-SHADER-1.6`)**: Exact D3D9 output saturation partition
+    across Vertex/Pixel stages and SM 1/2/3. -/
+theorem shader_output_saturate_policy_exact (sem : ShaderOutputSemantic) :
+    (shouldSaturateShaderOutput true 1 .color = true) ∧
+    (shouldSaturateShaderOutput true 1 .secondaryColor = true) ∧
+    (shouldSaturateShaderOutput true 2 .color = true) ∧
+    (shouldSaturateShaderOutput true 2 .secondaryColor = true) ∧
+    (shouldSaturateShaderOutput true 3 sem = false) ∧
+    (shouldSaturateShaderOutput false 1 .color = true) ∧
+    (shouldSaturateShaderOutput false 2 sem = false) ∧
+    (shouldSaturateShaderOutput false 3 sem = false) := by
+  cases sem <;> decide
+
+/-- **Theorem 12 (`F-SHADER-1.6` negative control)**: Refutes both omitting
+    SM 1.x/2.x VS `oD0/oD1` clamping and erroneously clamping SM 3.0 VS `o#`. -/
+theorem buggy_vs_output_saturation_omission_and_sm3_clamp_refuted :
+    shouldSaturateShaderOutput true 1 .color = true ∧
+    shouldSaturateShaderOutput true 2 .secondaryColor = true ∧
+    shouldSaturateShaderOutput true 3 .color = false ∧
+    shouldSaturateShaderOutput true 1 .texcoord = false := by
+  decide
+
 end Dxmt9Semantics.ShaderAluParity

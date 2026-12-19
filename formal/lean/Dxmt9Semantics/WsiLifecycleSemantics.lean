@@ -287,4 +287,66 @@ theorem wsi_legacy_host_view_claim_final_only (n : Nat) :
   | succ k =>
     cases k <;> simp [releaseLegacyHostViewClaim]
 
+-- ============================================================================
+-- F-WSI-1.3: Primary & Additional SwapChain Present Routing
+-- ============================================================================
+
+/-- Closed routing target for `IDirect3DSwapChain9::Present` on PE:
+    both primary and additional (`CreateAdditionalSwapChain`) swapchains MUST
+    route through DirectWire whenever a recorder context is active and no dirty
+    region forces fallback. -/
+inductive SwapChainPresentRoute where
+  | directWirePrimary
+  | directWireAdditional
+  | legacyUnixFallback
+  deriving DecidableEq, Repr
+
+def SwapChainPresentRoute.toNat : SwapChainPresentRoute → Nat
+  | .directWirePrimary => 0
+  | .directWireAdditional => 1
+  | .legacyUnixFallback => 2
+
+def resolveSwapChainPresentRoute
+    (isPrimary hasRecorderContext hasDirtyRegion hasBackBuffer0 : Bool) :
+    SwapChainPresentRoute :=
+  if !hasRecorderContext || hasDirtyRegion then
+    .legacyUnixFallback
+  else if isPrimary then
+    .directWirePrimary
+  else if hasBackBuffer0 then
+    .directWireAdditional
+  else
+    .legacyUnixFallback
+
+/-- Negative control: pre-fix `D3D9SwapChainImpl::Present` gated DirectWire
+    routing on `isPrimary_`, dropping `CreateAdditionalSwapChain::Present` into
+    `legacyUnixFallback` (a no-op under DirectWire, causing 3DMark03 black screen). -/
+def buggyResolveSwapChainPresentRoute
+    (isPrimary hasRecorderContext hasDirtyRegion : Bool) : SwapChainPresentRoute :=
+  if isPrimary && hasRecorderContext && !hasDirtyRegion then
+    .directWirePrimary
+  else
+    .legacyUnixFallback
+
+/-- Theorem 9 (`F-WSI-1.3`): Both primary and additional swapchains with an
+    active recorder context, no dirty region, and a valid backbuffer 0 route
+    through DirectWire (never dropping to `legacyUnixFallback`). -/
+theorem swapchain_present_routes_both_primary_and_additional_to_directwire
+    (isPrimary hasRec hasDirty hasBb0 : Bool) :
+    (resolveSwapChainPresentRoute isPrimary true false true ≠ .legacyUnixFallback) ∧
+    (resolveSwapChainPresentRoute true true false hasBb0 = .directWirePrimary) ∧
+    (resolveSwapChainPresentRoute false true false true = .directWireAdditional) ∧
+    (hasDirty = true → resolveSwapChainPresentRoute isPrimary hasRec hasDirty hasBb0 = .legacyUnixFallback) ∧
+    (hasRec = false → resolveSwapChainPresentRoute isPrimary hasRec hasDirty hasBb0 = .legacyUnixFallback) := by
+  cases isPrimary <;> cases hasRec <;> cases hasDirty <;> cases hasBb0 <;> decide
+
+/-- Theorem 10 (`F-WSI-1.3` negative control): Refutes primary-only routing that
+    dropped additional swapchains (`isPrimary = false`) to `legacyUnixFallback`. -/
+theorem buggy_additional_swapchain_drops_to_legacy_fallback_refuted :
+    resolveSwapChainPresentRoute false true false true = .directWireAdditional ∧
+    buggyResolveSwapChainPresentRoute false true false = .legacyUnixFallback ∧
+    resolveSwapChainPresentRoute false true false true ≠
+      buggyResolveSwapChainPresentRoute false true false := by
+  decide
+
 end Dxmt9Semantics.WsiLifecycle

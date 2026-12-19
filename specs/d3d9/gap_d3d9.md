@@ -178,7 +178,7 @@ Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and Gam
 | Field | Status | Notes |
 |---|---|---|
 | `AdapterOrdinal`, `MaxNpatchTessellationLevel`, `MasterAdapterOrdinal`, `AdapterOrdinalInGroup`, `NumberOfAdaptersInGroup` | 🟡 | Fixed defaults (`0`/`0.0f`/`1`) on single-adapter Macs; acceptable. |
-| `PresentationIntervals` | ⚠️ | Exposes `IMMEDIATE\|ONE`; validator also accepts `TWO`/`THREE`/`FOUR`. |
+| `PresentationIntervals` | ⚠️ | Exposes `IMMEDIATE\|ONE\|TWO` (`0x80000003`); validator also accepts `THREE`/`FOUR` (clamped to `TWO`). |
 | Unpinned caps fields (~54 of 75) | ⚠️ | Core/conformance pin ~21 fields explicitly; remaining capability masks lack per-bit unit specs. |
 
 ### C.8 D3DPRESENT_PARAMETERS

@@ -191,4 +191,155 @@ theorem buggy_lit_only_sx_activates_zero_base :
     (RatQ.lt RatQ.zero sx) ∧ semD3d9LitSpecularActive sx sy = false := by
   decide
 
+-- ============================================================================
+-- Single-Source D3DBC Instruction Framing & Relative Addressing (`R-VERIF-26.5`)
+-- ============================================================================
+
+/-- Fixed logical operand count for D3DBC opcodes whose arity is independent of
+    SM version. Version-dependent opcodes (`LOOP=27`, `SINCOS=37`, `REP=38`,
+    `TEXCOORD=64`, `TEX=66`, `TEXBEM..TEXM3x3`, `TEXDEPTH=87`, `BEM=89`) return
+    `none` and are resolved by `d3dbcLegacyPixelOperandCount` /
+    `d3dbcResolveLogicalOperandCount` / `d3dbcResolveStreamSkipWords`. -/
+def d3dbcFixedOperandCount (opcode : Nat) : Option Nat :=
+  match opcode with
+  | 0 | 28 | 29 | 39 | 42 | 43 | 44 | 0xfffd | 0xfffe | 0xffff => some 0
+  | 25 | 30 | 40 | 65 => some 1
+  | 1 | 6 | 7 | 14 | 15 | 16 | 19 | 26 | 31 | 34 | 35 | 36 | 41 | 45 | 46 | 47
+  | 78 | 79 | 91 | 92 | 94 | 96 => some 2
+  | 2 | 3 | 5 | 8 | 9 | 10 | 11 | 12 | 13 | 17 | 20 | 21 | 22 | 23 | 24
+  | 32 | 33 | 95 => some 3
+  | 4 | 18 | 80 | 88 | 90 => some 4
+  | 48 | 81 | 93 => some 5
+  | _ => none
+
+/-- SM 1.x pixel-shader legacy texture instruction operand counts (`!isVertex && major == 1`).
+    `TEX (66)` and `TEXCOORD (64)` take 1 operand in `ps_1_1..1_3` and 2 in `ps_1_4`. -/
+def d3dbcLegacyPixelOperandCount (opcode : Nat) (isVertex : Bool) (major minor : Nat) : Option Nat :=
+  if isVertex || major != 1 then
+    none
+  else
+    match opcode with
+    | 64 | 66 => some (if minor >= 4 then 2 else 1)
+    | 87 => some 1
+    | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 77 | 82 | 83 | 84 | 85 | 86 => some 2
+    | 76 | 89 => some 3
+    | _ => none
+
+/-- Whether a relative-addressed operand token (`bit 13 = 1`) is followed by an
+    explicit relative-address DWORD in the D3DBC stream:
+    - `vs_1_1` (`major < 2`): `false` (implicit `a0.x`, 0 extra stream DWORDs).
+    - SM 2.0+ (`major >= 2`): `true` (1 explicit relative-address DWORD). -/
+def d3dbcHasExplicitRelAddrToken (major : Nat) : Bool :=
+  major >= 2
+
+/-- Whether operand index `operandIdx` of `opcode` encodes a register token
+    (rather than immediate floats/ints/bools, label IDs, or DCL usage bits). -/
+def d3dbcOperandIsRegister (opcode operandIdx : Nat) : Bool :=
+  match opcode with
+  | 81 | 48 | 47 => operandIdx == 0      -- DEF / DEFI / DEFB: [dst, imm...]
+  | 30 | 25 => false                      -- LABEL / CALL: label index only
+  | 26 | 31 => operandIdx != 0            -- CALLNZ: [label, pred]; DCL: [usage, dst]
+  | _ => true
+
+/-- Logical operand count for `dxmt9_shader_decoder.cpp` (excluding extra SM 2.0+
+    relative-address DWORDs consumed inside the decoder's operand loop). -/
+def d3dbcResolveLogicalOperandCount (opcode : Nat) (isVertex : Bool)
+    (major minor encodedInstLen : Nat) : Option Nat :=
+  match d3dbcLegacyPixelOperandCount opcode isVertex major minor with
+  | some n => some n
+  | none =>
+    if major >= 2 && encodedInstLen > 0 &&
+       (opcode == 94 || opcode == 96 || opcode == 34) then
+      -- Real SM 2.0/3.0 bytecode encodes SETP=3, BREAKP=1, SGN=4 in D3DSI_INSTLENGTH,
+      -- while synthetic unit tests may encode 2.
+      some encodedInstLen
+    else
+      match d3dbcFixedOperandCount opcode with
+      | some n => some n
+      | none =>
+        if encodedInstLen > 0 then some encodedInstLen else none
+
+/-- Raw token-stream DWORD skip count for `computeShaderBytecodeWordCount`
+    (`device_c_shader_dump.cpp`). For SM 2.0+ (`major >= 2`), `D3DSI_INSTLENGTH`
+    includes all following operand, predicate, and explicit relative-address
+    DWORDs and takes strict priority whenever nonzero. -/
+def d3dbcResolveStreamSkipWords (opcode : Nat) (isVertex : Bool)
+    (major minor encodedInstLen : Nat) : Nat :=
+  if major >= 2 && encodedInstLen > 0 then
+    encodedInstLen
+  else
+    match d3dbcLegacyPixelOperandCount opcode isVertex major minor with
+    | some n => n
+    | none =>
+      if opcode == 37 then
+        if major >= 3 then 2 else 4  -- SINCOS: SM3=2, SM2=4
+      else if opcode == 66 then
+        3                            -- SM2+ TEX fallback when instLen omitted
+      else if opcode == 27 then
+        2                            -- LOOP fallback
+      else if opcode == 38 then
+        1                            -- REP fallback
+      else if opcode == 64 then
+        2                            -- TEXCOORD fallback
+      else if opcode == 87 then
+        1                            -- TEXDEPTH fallback
+      else if opcode == 94 then
+        3                            -- SETP fallback
+      else if opcode == 96 then
+        1                            -- BREAKP fallback
+      else if opcode == 34 then
+        4                            -- SGN fallback
+      else
+        match d3dbcFixedOperandCount opcode with
+        | some n => n
+        | none => encodedInstLen
+
+/-- **R-VERIF-26.5 (1)**: In SM 2.0/3.0, `texld r0, t0, s1` (`opcode=66`,
+    `encodedInstLen=3`) resolves to 3 following DWORDs in both logical and
+    stream-skip resolvers (preventing `s1 = 0xa0e40001` from colliding with
+    `MOV` and skipping past `END`), and `texldd` resolves to 5. -/
+theorem d3dbc_sm2_encoded_instlen_prevents_texld_sampler_collision :
+    d3dbcResolveStreamSkipWords 66 false 3 0 3 = 3 ∧
+    d3dbcResolveLogicalOperandCount 66 false 3 0 3 = some 3 ∧
+    d3dbcResolveStreamSkipWords 93 false 3 0 5 = 5 ∧
+    d3dbcResolveLogicalOperandCount 93 false 3 0 5 = some 5 ∧
+    d3dbcResolveStreamSkipWords 1 true 3 0 3 = 3 ∧
+    d3dbcResolveLogicalOperandCount 1 true 3 0 3 = some 2 := by
+  decide
+
+/-- **R-VERIF-26.5 (2)**: `vs_1_1 DCL` (`opcode=31, instLen=0`) always resolves
+    to 2 operands in both decoder and word-counter, `vs_1_1` relative addressing
+    consumes 0 extra stream words (`d3dbcHasExplicitRelAddrToken 1 = false`),
+    SM 2.0/3.0 consumes 1 (`true`), and `ps_1_1..1_3` vs `ps_1_4` `TEX`/`TEXCOORD`
+    agree on 1 vs 2 operands across both resolvers. -/
+theorem d3dbc_vs11_dcl_and_implicit_reladdr_framing :
+    d3dbcResolveLogicalOperandCount 31 true 1 1 0 = some 2 ∧
+    d3dbcResolveStreamSkipWords 31 true 1 1 0 = 2 ∧
+    d3dbcHasExplicitRelAddrToken 1 = false ∧
+    d3dbcHasExplicitRelAddrToken 2 = true ∧
+    d3dbcHasExplicitRelAddrToken 3 = true ∧
+    d3dbcResolveLogicalOperandCount 66 false 1 1 0 = some 1 ∧
+    d3dbcResolveStreamSkipWords 66 false 1 1 0 = 1 ∧
+    d3dbcResolveLogicalOperandCount 66 false 1 4 0 = some 2 ∧
+    d3dbcResolveStreamSkipWords 66 false 1 4 0 = 2 ∧
+    d3dbcResolveLogicalOperandCount 64 false 1 3 0 = some 1 ∧
+    d3dbcResolveLogicalOperandCount 64 false 1 4 0 = some 2 := by
+  decide
+
+/-- **R-VERIF-26.5 (3)**: Register-token classification for non-register immediate,
+    label, and `DCL` usage operands is exact. -/
+theorem d3dbc_operand_is_register_framing_exact :
+    d3dbcOperandIsRegister 81 0 = true ∧
+    d3dbcOperandIsRegister 81 1 = false ∧
+    d3dbcOperandIsRegister 48 0 = true ∧
+    d3dbcOperandIsRegister 48 2 = false ∧
+    d3dbcOperandIsRegister 31 0 = false ∧
+    d3dbcOperandIsRegister 31 1 = true ∧
+    d3dbcOperandIsRegister 26 0 = false ∧
+    d3dbcOperandIsRegister 26 1 = true ∧
+    d3dbcOperandIsRegister 30 0 = false ∧
+    d3dbcOperandIsRegister 1 0 = true ∧
+    d3dbcOperandIsRegister 1 1 = true := by
+  decide
+
 end Dxmt9Semantics.D3dbc

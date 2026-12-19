@@ -1,4 +1,5 @@
 // @formal-binding: domain=queries lean=Dxmt9Semantics.QueryApiSemantics
+// @formal-binding: domain=present lean=Dxmt9Semantics.WsiLifecycleSemantics
 /* src/d3d9/pe/d3d9_pe_device_child_misc.cpp — PE-side child COM wrappers
  * for IDirect3DVertexDeclaration9, IDirect3DQuery9, IDirect3DStateBlock9
  * and IDirect3DSwapChain9Ex (the non-resource families). */
@@ -16,6 +17,7 @@
 #include "d3d9_pe_wsi.hpp"
 
 #include "wire/d3d9_raster_status.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 #include "wire/generated/d3d9_query_api_tables.generated.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
@@ -812,11 +814,16 @@ public:
     dxmt9DeviceDebugLog("swapchain_present sc=%p wnd=%p flags=0x%x src=%s dst=%s dirty=%p", this,
                         wnd, (unsigned)flags, src ? "<custom>" : "<full>",
                         dst ? "<custom>" : "<full>", dirty);
-    if (isPrimary_ && context_ && dirty == nullptr) {
+    const auto route = dxmt9::d3d9::generated::resolveSwapChainPresentRoute(
+        isPrimary_, context_ != nullptr, dirty != nullptr, true);
+    if (route == dxmt9::d3d9::generated::SwapChainPresentRoute::DirectWirePrimary) {
       return context_->PresentPrimarySwapChainForChild(src, dst, wnd, dirty, flags);
     }
-    if (!isPrimary_ && context_ && dirty == nullptr) {
-      if (IDirect3DSurface9* backBuffer = acquireCachedBackBuffer(0u)) {
+    if (route == dxmt9::d3d9::generated::SwapChainPresentRoute::DirectWireAdditional) {
+      IDirect3DSurface9* backBuffer = acquireCachedBackBuffer(0u);
+      if (dxmt9::d3d9::generated::resolveSwapChainPresentRoute(
+              isPrimary_, context_ != nullptr, dirty != nullptr, backBuffer != nullptr) ==
+          dxmt9::d3d9::generated::SwapChainPresentRoute::DirectWireAdditional) {
         const HRESULT hr =
             context_->PresentSwapChainForChild(backBuffer, src, dst, wnd, dirty, flags);
         backBuffer->Release();

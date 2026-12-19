@@ -208,7 +208,7 @@ check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Semantics/AxiomAudit.lean"
-min_theorems = 333
+min_theorems = 344
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-semantics-lean-oracle"
@@ -679,6 +679,7 @@ generated_headers = ["src/d3d9/wire/generated/d3d9_present_params_tables.generat
 bound_sources = [
   "src/dxmt9/present/dxmt9_present_policy.hpp",
   "src/d3d9/core/core_resources.cpp",
+  "src/d3d9/pe/d3d9_pe_device_child_misc.cpp",
 ]
 verification_tests = ["dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = []
@@ -727,6 +728,10 @@ generated_headers = [
 bound_sources = [
   "src/dxmt9/shader/dxmt9_shader_varying_linkage.hpp",
   "src/dxmt9/shader/dxmt9_shader_air_cache_axes.hpp",
+  "src/dxmt9/shader/dxmt9_shader_decoder.cpp",
+  "src/dxmt9/shader/dxmt9_shader_ssa_lower.cpp",
+  "src/dxmt9/shader/dxmt9_shader_ssa_opt.cpp",
+  "src/d3d9/provider/device_c_shader_dump.cpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec", "dxmt9-shader-corpus-air-diff", "dxmt9-shader-agx-audit"]

@@ -628,7 +628,7 @@ DeviceCaps makeDefaultCaps(const BackendLimits& limits) {
   caps.caps = kCaps;
   caps.caps2 = kCaps2;
   caps.caps3 = kCaps3;
-  caps.presentationIntervals = 0x80000000u | 0x00000001u;
+  caps.presentationIntervals = 0x80000000u | 0x00000001u | 0x00000002u;
   caps.cursorCaps = kCursorCaps;
   caps.primitiveMiscCaps = kPrimitiveMiscCaps;
   caps.textureCaps = kTextureCaps;

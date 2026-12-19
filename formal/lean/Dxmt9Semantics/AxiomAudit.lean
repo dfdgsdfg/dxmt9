@@ -94,6 +94,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.D3dbc.texkill_sm1_ignores_w_and_sm2_preserves_mask
 #print axioms Dxmt9Semantics.D3dbc.lit_specular_guarantees_positive_pow_base
 #print axioms Dxmt9Semantics.D3dbc.buggy_lit_only_sx_activates_zero_base
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_sm2_encoded_instlen_prevents_texld_sampler_collision
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_vs11_dcl_and_implicit_reladdr_framing
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_operand_is_register_framing_exact
 
 -- Phase B.5 (R-VERIF-27): FFP TSS, TexGen & Material Color Source Semantics
 #print axioms Dxmt9Semantics.Ffp.ffp_arg_flags_alpha_rep_then_comp
@@ -108,6 +111,8 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.Opt.swizzle_writeMaskMerge_forwarding_sound
 #print axioms Dxmt9Semantics.Opt.writeMaskMerge_reductions_exact
 #print axioms Dxmt9Semantics.Opt.sampleTex_demanded_mask_sound
+#print axioms Dxmt9Semantics.Opt.sampleTex_sm1_pre_abi_always_demands_xyz
+#print axioms Dxmt9Semantics.Opt.buggy_pre_abi_sm1_assuming_2d_drops_z_refuted
 #print axioms Dxmt9Semantics.Opt.lb_transfer_functions_sound
 #print axioms Dxmt9Semantics.Opt.buggy_unconditional_sqrt_lb_refuted
 #print axioms Dxmt9Semantics.Opt.opt_unary_and_minmax_sound
@@ -250,6 +255,10 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ShaderAluParity.buggy_msl_sign_nan_diverges_refuted
 #print axioms Dxmt9Semantics.ShaderAluParity.address_round_mode_vs1_floor_vs2_round
 #print axioms Dxmt9Semantics.ShaderAluParity.buggy_vs1_mov_a0_using_round_refuted
+#print axioms Dxmt9Semantics.ShaderAluParity.expp_sm1_four_component_and_frac_y_bounds
+#print axioms Dxmt9Semantics.ShaderAluParity.buggy_sm1_expp_as_scalar_exp2_refuted
+#print axioms Dxmt9Semantics.ShaderAluParity.shader_output_saturate_policy_exact
+#print axioms Dxmt9Semantics.ShaderAluParity.buggy_vs_output_saturation_omission_and_sm3_clamp_refuted
 
 -- F-CORE-1: D3D9 Resource Creation Pool, Usage, Mip-Levels & Shared-Handle Semantics
 #print axioms Dxmt9Semantics.ResourceCreate.full_mip_level_count_positive_and_monotone
@@ -340,6 +349,8 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.WsiLifecycle.wsi_extescape_forbids_zero_hwnd_or_layer
 #print axioms Dxmt9Semantics.WsiLifecycle.wsi_wine_release_preconditions_exact
 #print axioms Dxmt9Semantics.WsiLifecycle.wsi_legacy_host_view_claim_final_only
+#print axioms Dxmt9Semantics.WsiLifecycle.swapchain_present_routes_both_primary_and_additional_to_directwire
+#print axioms Dxmt9Semantics.WsiLifecycle.buggy_additional_swapchain_drops_to_legacy_fallback_refuted
 
 -- F-CFG-1: Runtime Configuration Five-Tier Precedence Monoid & Namespace Isolation
 #print axioms Dxmt9Semantics.ConfigPrecedence.merge_layer_monoid_and_idempotent

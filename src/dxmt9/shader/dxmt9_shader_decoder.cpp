@@ -1,7 +1,9 @@
+// @formal-binding: domain=shader lean=Dxmt9Semantics.D3dbcSemantics
 #include "dxmt9_shader_decoder.hpp"
 
 #include "dxmt9_d3d9_bytecode.hpp"
 #include "dxmt9_draw_shader.hpp"
+#include "generated/d3d9_shader_validate_tables.generated.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "dxmt9/assert.hpp"
 
@@ -489,84 +491,7 @@ std::string opcodeName(u32 opcode) {
 }
 
 std::optional<u32> fixedOperandCountIfKnown(u32 opcode) noexcept {
-  switch (opcode) {
-    case kD3DSIO_NOP:
-    case kD3DSIO_PHASE:
-      return 0;
-    case kD3DSIO_ELSE:
-    case kD3DSIO_ENDIF:
-    case kD3DSIO_ENDLOOP:
-    case kD3DSIO_ENDREP:
-    case kD3DSIO_RET:
-    case kD3DSIO_BREAK:
-      return 0;
-    case kD3DSIO_MOV:
-    case kD3DSIO_DCL:
-    case kD3DSIO_DEFB:
-    case kD3DSIO_RCP:
-    case kD3DSIO_RSQ:
-    case kD3DSIO_FRC:
-    case kD3DSIO_DSX:
-    case kD3DSIO_DSY:
-    case kD3DSIO_SETP:
-    case kD3DSIO_BREAKP:
-    case kD3DSIO_MOVA:
-    case kD3DSIO_LOG:
-    case kD3DSIO_LOGP:
-    case kD3DSIO_EXP:
-    case kD3DSIO_EXPP:
-    case kD3DSIO_LIT:
-    case kD3DSIO_SGN:
-    case kD3DSIO_ABS:
-    case kD3DSIO_NRM:
-      return 2;
-    case kD3DSIO_LABEL:
-    case kD3DSIO_CALL:
-    case kD3DSIO_IF:
-    case kD3DSIO_TEXKILL:
-      return 1;
-    case kD3DSIO_IFC:
-    case kD3DSIO_BREAKC:
-    case kD3DSIO_CALLNZ:
-      // IFC/BREAKC store the comparison mode in instruction.controls.
-      // CALLNZ stores a literal label token followed by a condition source.
-      return 2;
-    case kD3DSIO_ADD:
-    case kD3DSIO_SUB:
-    case kD3DSIO_MUL:
-    case kD3DSIO_DP3:
-    case kD3DSIO_DP4:
-    case kD3DSIO_DST:
-    case kD3DSIO_MIN:
-    case kD3DSIO_MAX:
-    case kD3DSIO_POW:
-    case kD3DSIO_CRS:
-    case kD3DSIO_TEXLDL:
-    case kD3DSIO_SLT:
-    case kD3DSIO_SGE:
-    case kD3DSIO_M4x4:
-    case kD3DSIO_M4x3:
-    case kD3DSIO_M3x4:
-    case kD3DSIO_M3x3:
-    case kD3DSIO_M3x2:
-      return 3;
-    case kD3DSIO_TEXLDD:
-      return 5;
-    case kD3DSIO_MAD:
-    case kD3DSIO_LRP:
-    case kD3DSIO_CND:
-    case kD3DSIO_CMP:
-    case kD3DSIO_DP2ADD:
-      return 4;
-    case kD3DSIO_DEF:
-    case kD3DSIO_DEFI:
-      return 5;
-    case kD3DSIO_COMMENT:
-    case kD3DSIO_END:
-      return 0;
-    default:
-      return std::nullopt;
-  }
+  return ::dxmt9::d3d9::generated::d3dbcFixedOperandCount(opcode);
 }
 
 bool opcodeWritesFirstOperand(u32 opcode) {
@@ -851,39 +776,8 @@ bool isLegacyTextureSampleOpcode(u32 opcode) {
 }
 
 std::optional<u32> legacyPixelOperandCount(u32 opcode, u32 major, u32 minor, D3DShaderStage stage) {
-  if (stage != D3DShaderStage::Pixel || major != 1u) {
-    return std::nullopt;
-  }
-
-  switch (opcode) {
-    case kD3DSIO_TEXCOORD:
-      return minor >= 4u ? 2u : 1u;
-    case kD3DSIO_TEX:
-      return minor >= 4u ? 2u : 1u;
-    case kD3DSIO_TEXDEPTH:
-      return 1u;
-    case kD3DSIO_TEXBEM:
-    case kD3DSIO_TEXBEML:
-    case kD3DSIO_TEXREG2AR:
-    case kD3DSIO_TEXREG2GB:
-    case kD3DSIO_TEXM3x2PAD:
-    case kD3DSIO_TEXM3x2TEX:
-    case kD3DSIO_TEXM3x3PAD:
-    case kD3DSIO_TEXM3x3TEX:
-    case kD3DSIO_TEXM3x3DIFF:
-    case kD3DSIO_TEXM3x3VSPEC:
-    case kD3DSIO_TEXREG2RGB:
-    case kD3DSIO_TEXDP3TEX:
-    case kD3DSIO_TEXM3x2DEPTH:
-    case kD3DSIO_TEXDP3:
-    case kD3DSIO_TEXM3x3:
-      return 2u;
-    case kD3DSIO_TEXM3x3SPEC:
-    case kD3DSIO_BEM:
-      return 3u;
-    default:
-      return std::nullopt;
-  }
+  return ::dxmt9::d3d9::generated::d3dbcLegacyPixelOperandCount(
+      opcode, stage == D3DShaderStage::Vertex, major, minor);
 }
 
 u32 legacyTextureStageIndex(const D3DDecodedInstruction& instruction) {
@@ -1220,38 +1114,13 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
       continue;
     }
 
-    u32 operandCount = 0;
     const u32 encodedInstLen = (token >> 24) & 0xfu;
-    if (const auto legacyCount =
-            legacyPixelOperandCount(opcode, module.major, module.minor, module.stage)) {
-      operandCount = *legacyCount;
-    } else if (module.major >= 2u && encodedInstLen > 0u &&
-               (opcode == kD3DSIO_SETP || opcode == kD3DSIO_BREAKP || opcode == kD3DSIO_SGN)) {
-      // Real SM 2.0/3.0 bytecode encodes SETP=3, BREAKP=1, SGN=4 in
-      // D3DSI_INSTLENGTH, whereas synthetic unit tests may encode 2.
-      operandCount = encodedInstLen;
-    } else if (const auto fixedCount = fixedOperandCountIfKnown(opcode)) {
-      operandCount = *fixedCount;
-    } else {
-      operandCount = encodedInstLen;
-      if (operandCount == 0) {
-        switch (opcode) {
-          case kD3DSIO_NOP:
-          case kD3DSIO_ELSE:
-          case kD3DSIO_ENDIF:
-          case kD3DSIO_ENDLOOP:
-          case kD3DSIO_ENDREP:
-          case kD3DSIO_RET:
-          case kD3DSIO_BREAK:
-          case kD3DSIO_PHASE:
-          case kD3DSIO_COMMENT:
-          case kD3DSIO_END:
-            break;
-          default:
-            return std::unexpected(DecoderRejectReason::InvalidOpcode);
-        }
-      }
+    const auto resolvedOperandCount = ::dxmt9::d3d9::generated::d3dbcResolveLogicalOperandCount(
+        opcode, module.stage == D3DShaderStage::Vertex, module.major, module.minor, encodedInstLen);
+    if (!resolvedOperandCount) {
+      return std::unexpected(DecoderRejectReason::InvalidOpcode);
     }
+    const u32 operandCount = *resolvedOperandCount;
     D3DDecodedInstruction instruction;
     instruction.opcode = opcode;
     instruction.controls = (token >> 16) & 0xffu;
@@ -1259,27 +1128,6 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
     instruction.coissue = (token & 0x40000000u) != 0;
     instruction.operands.reserve(operandCount);
     instruction.relAddrTokens.assign(operandCount, 0u);
-    auto operandIsRegister = [](u32 op, u32 i) {
-      switch (op) {
-        case kD3DSIO_DEF:
-        case kD3DSIO_DEFI:
-          return i == 0;  // [dst, f32 x4] / [dst, i32 x4]
-        case kD3DSIO_DEFB:
-          return i == 0;  // [dst, bool]
-        case kD3DSIO_LOOP:
-        case kD3DSIO_REP:
-          return true;  // LOOP [aL, i#] / REP [i#] register operands.
-        case kD3DSIO_LABEL:
-        case kD3DSIO_CALL:
-          return false;  // label index only
-        case kD3DSIO_CALLNZ:
-          return i != 0;  // label index, then predicate src
-        case kD3DSIO_DCL:
-          return i != 0;  // semantic/texture-type usage token, then register dst
-        default:
-          return true;
-      }
-    };
     for (u32 i = 0; i < operandCount; ++i) {
       if (offset + sizeof(u32) > bytes.size()) {
         return std::unexpected(DecoderRejectReason::Truncated);
@@ -1287,7 +1135,7 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
       const u32 operandToken = readWord(offset);
       offset += sizeof(u32);
       instruction.operands.push_back(operandToken);
-      if (operandIsRegister(opcode, i)) {
+      if (::dxmt9::d3d9::generated::d3dbcOperandIsRegister(opcode, i)) {
         // Validate register kind eagerly via std::expected so TEMPFLOAT16 /
         // LABEL safe-rejects without throwing. See specs/d3d9.plan.md §3 P1-2.
         if (const auto kind = tryDecodeRegisterKind(decodeRegisterType(operandToken), module.stage);
@@ -1295,10 +1143,10 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
           return std::unexpected(kind.error());
         }
         if (tokenHasRelativeAddressing(operandToken)) {
-          // D3DBC spec: vs_1_1 relative addressing implicitly uses a0.x with
-          // NO extra relative-address DWORD in the token stream. SM 2.0+
-          // emits an explicit rel-addr token following the operand.
-          if (module.major >= 2u) {
+          // D3DBC spec (D3dbcSemantics.lean, R-VERIF-26.5): vs_1_1 relative
+          // addressing implicitly uses a0.x with NO extra relative-address DWORD
+          // in the token stream. SM 2.0+ emits an explicit rel-addr token.
+          if (::dxmt9::d3d9::generated::d3dbcHasExplicitRelAddrToken(module.major)) {
             if (offset + sizeof(u32) > bytes.size()) {
               return std::unexpected(DecoderRejectReason::Truncated);
             }
@@ -1306,10 +1154,7 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
             offset += sizeof(u32);
             instruction.relAddrTokens[i] = relAddrToken;
           } else {
-            // Canonical a0.x register token (bit 31 set, D3DSPR_ADDR=3 in
-            // bits [30:28], reg 0, swizzle .xxxx=0).
-            constexpr u32 kImplicitVs11AddrXToken = 0xb0000000u;
-            instruction.relAddrTokens[i] = kImplicitVs11AddrXToken;
+            instruction.relAddrTokens[i] = ::dxmt9::d3d9::generated::kD3dbcImplicitVs11AddrXToken;
           }
         }
       }

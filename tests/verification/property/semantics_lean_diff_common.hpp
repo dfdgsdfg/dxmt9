@@ -224,5 +224,7 @@ void testSkinningRectPresentAndTransformDifferential(const std::string& oraclePa
 void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath,
                                                    std::uint64_t& totalQueries);
 void testTbdrPassKernelDifferential(const std::string& oraclePath, std::uint64_t& totalQueries);
+void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
+                                                 std::uint64_t& totalQueries);
 
 }  // namespace dxmt9::semantics_diff

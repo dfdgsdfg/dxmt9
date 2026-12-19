@@ -1,3 +1,4 @@
+// @formal-binding: domain=shader lean=Dxmt9Semantics.ShaderAluParitySemantics
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_shader_ssa_internal.hpp"
@@ -1145,7 +1146,8 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       //   x = 2^floor(s), y = s - floor(s), z = 2^s, w = 1.0
       // (used by SM 1.x shaders to compute frac(s) via expp dst.y, src.xxxx).
       // From SM 2.0 onward EXPP is partial-precision scalar exp2(s).
-      if (decoded.major < 2u) {
+      if (shaders::generated::resolveExppLoweringMode(decoded.major) ==
+          shaders::generated::ExppLoweringMode::Sm1FourComponent) {
         ValueId s = b.emitValue(ValueType::f32Ty(1u),
                                 ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
         ValueId fl = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Floor, s}, hint);
@@ -1875,15 +1877,11 @@ void emitReturnOutputs(SsaBuilder& b, const ShaderIR& decoded) {
           b.constFloat4(0.0f, 0.0f, 0.0f, (out.semantic == OutputSemantic::Position) ? 1.0f : 0.0f);
     }
 
-    // D3D9 SM 1.x / 2.x vertex shaders clamp dedicated oD0 (Color) and oD1
-    // (SecondaryColor) outputs to [0, 1] before interpolation. SM 3.0 generic
-    // o# outputs are unclamped float4s.
-    if (b.mod.stage == D3DShaderStage::Vertex && decoded.major < 3u &&
-        (out.semantic == OutputSemantic::Color || out.semantic == OutputSemantic::SecondaryColor)) {
-      regVal = b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, regVal});
-    }
-    if (b.mod.stage == D3DShaderStage::Pixel && decoded.major == 1u &&
-        out.semantic == OutputSemantic::Color) {
+    // D3D9 SM-version-dependent output saturation policy proved in
+    // ShaderAluParitySemantics.lean (`shouldSaturateShaderOutput`).
+    if (shaders::generated::shouldSaturateShaderOutput(
+            b.mod.stage == D3DShaderStage::Vertex, decoded.major,
+            static_cast<std::uint8_t>(out.semantic))) {
       regVal = b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, regVal});
     }
     if (out.type.lanes == 1u) {

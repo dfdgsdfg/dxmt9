@@ -216,6 +216,21 @@ enum class WsiAdapterKind : std::uint8_t {
          !releaseAttempted;
 }
 
+// F-WSI-1.3: Primary & additional SwapChain Present DirectWire routing.
+enum class SwapChainPresentRoute : std::uint8_t {
+  DirectWirePrimary = 0u,
+  DirectWireAdditional = 1u,
+  LegacyUnixFallback = 2u,
+};
+
+[[nodiscard]] inline constexpr SwapChainPresentRoute resolveSwapChainPresentRoute(
+    bool isPrimary, bool hasRecorderContext, bool hasDirtyRegion, bool hasBackBuffer0) noexcept {
+  if (!hasRecorderContext || hasDirtyRegion) return SwapChainPresentRoute::LegacyUnixFallback;
+  if (isPrimary) return SwapChainPresentRoute::DirectWirePrimary;
+  if (hasBackBuffer0) return SwapChainPresentRoute::DirectWireAdditional;
+  return SwapChainPresentRoute::LegacyUnixFallback;
+}
+
 // F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution.
 [[nodiscard]] inline constexpr std::uint32_t poolDefaultResetContribution(
     std::uint32_t poolOrd, bool isImplicitContainerChild) noexcept {

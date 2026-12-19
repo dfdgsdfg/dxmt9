@@ -197,6 +197,63 @@ theorem sampleTex_demanded_mask_sound (is3d mayCompareZ needsW : Bool) :
     (((m &&& 0x8) != 0) = needsW) := by
   cases is3d <;> cases mayCompareZ <;> cases needsW <;> decide
 
+/-- SM 1.x pixel shaders carry no `DCL` sampler dimensionality tokens, so any
+    stage may bind a Cube or Volume texture at draw time until ABI lowering
+    resolves concrete sampler types. -/
+def isSm1UnresolvedSampler (isPixelStage : Bool) (shaderMajor : Nat)
+    (hasAbiContract : Bool) : Bool :=
+  !hasAbiContract && isPixelStage && shaderMajor == 1
+
+/-- Effective 3D coordinate demand predicate over raw `core::TextureType`
+    ordinals (`0=TwoD, 1=Cube, 2=Volume, 3=Array2D`), eliminating the C++ caller
+    boundary assumption leak that dropped `.z` on pre-ABI `ps_1_x` cubemaps. -/
+def effectiveSampleTexIs3d (isPixelStage : Bool) (shaderMajor : Nat)
+    (hasAbiContract : Bool) (declaredTexType : Nat) : Bool :=
+  isSm1UnresolvedSampler isPixelStage shaderMajor hasAbiContract ||
+  declaredTexType == 1 || declaredTexType == 2
+
+def sampleTexDemandedCoordMaskEx (isPixelStage : Bool) (shaderMajor : Nat)
+    (hasAbiContract : Bool) (declaredTexType : Nat) (mayCompareZ needsW : Bool) : Nat :=
+  sampleTexDemandedCoordMask
+    (effectiveSampleTexIs3d isPixelStage shaderMajor hasAbiContract declaredTexType)
+    mayCompareZ needsW
+
+def sampleTexDemandedDerivMaskEx (isPixelStage : Bool) (shaderMajor : Nat)
+    (hasAbiContract : Bool) (declaredTexType : Nat) : Nat :=
+  if effectiveSampleTexIs3d isPixelStage shaderMajor hasAbiContract declaredTexType then
+    0x7
+  else
+    0x3
+
+/-- **R-VERIF-28.1 (4)**: Pre-ABI SM 1.x pixel samples ALWAYS demand `.xyz`
+    (`0x7`) for both coordinates and derivatives regardless of `declaredTexType`
+    (preventing dead-lane elimination of cubemap `.z` in `ps_1_4`). -/
+theorem sampleTex_sm1_pre_abi_always_demands_xyz (declaredTexType : Nat)
+    (mayCompareZ needsW : Bool) :
+    effectiveSampleTexIs3d true 1 false declaredTexType = true ∧
+    (sampleTexDemandedCoordMaskEx true 1 false declaredTexType mayCompareZ needsW &&& 0x7) = 0x7 ∧
+    sampleTexDemandedDerivMaskEx true 1 false declaredTexType = 0x7 := by
+  have hEff : effectiveSampleTexIs3d true 1 false declaredTexType = true := by
+    simp [effectiveSampleTexIs3d, isSm1UnresolvedSampler]
+  refine ⟨hEff, ?_, ?_⟩
+  · unfold sampleTexDemandedCoordMaskEx
+    rw [hEff]
+    cases mayCompareZ <;> cases needsW <;> decide
+  · unfold sampleTexDemandedDerivMaskEx
+    rw [hEff]
+    rfl
+
+/-- **R-VERIF-28.1 (5)** Negative control refuting the pre-fix caller that
+    flattened `is3d := (declaredTexType == 1 || declaredTexType == 2)` without
+    checking `isSm1UnresolvedSampler`: on `ps_1_4` pre-ABI with default `TwoD`
+    (`0`), it returned `0x3` (dropping `.z`), whereas `sampleTexDemandedCoordMaskEx`
+    returns `0x7`. -/
+theorem buggy_pre_abi_sm1_assuming_2d_drops_z_refuted :
+    sampleTexDemandedCoordMask false false false = 0x3 ∧
+    sampleTexDemandedCoordMaskEx true 1 false 0 false false = 0x7 ∧
+    sampleTexDemandedDerivMaskEx true 1 false 0 = 0x7 := by
+  decide
+
 -- ============================================================================
 -- 2. Lower-Bound Abstract Interpretation Soundness (`R-VERIF-28.2`)
 -- ============================================================================

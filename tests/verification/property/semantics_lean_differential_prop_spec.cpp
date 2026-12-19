@@ -33,6 +33,7 @@ int main(int argc, char** argv) {
   testSkinningRectPresentAndTransformDifferential(oraclePath, totalQueries);
   testAluResourceBlendAndDrawBoundsDifferential(oraclePath, totalQueries);
   testTbdrPassKernelDifferential(oraclePath, totalQueries);
+  testSm1FramingAndSwapChainRouteDifferential(oraclePath, totalQueries);
 
   std::printf("semantics_lean_differential_prop_spec: PASS (%" PRIu64
               " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..40 + "

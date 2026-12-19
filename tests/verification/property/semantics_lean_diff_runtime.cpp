@@ -898,4 +898,146 @@ void testTbdrPassKernelDifferential(const std::string& oraclePath, std::uint64_t
   }
 }
 
+void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
+                                                 std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+
+  // 1. OPT_SAMPLE_EX: exhaustive over stage x major(1..3) x hasAbi x texType(0..3) x cmp x needsW
+  struct OptExCase {
+    unsigned isPx, major, hasAbi, tt, mayCmp, needsW;
+  };
+  std::vector<OptExCase> optCases;
+  for (unsigned isPx = 0u; isPx < 2u; ++isPx) {
+    for (unsigned major = 1u; major <= 3u; ++major) {
+      for (unsigned hasAbi = 0u; hasAbi < 2u; ++hasAbi) {
+        for (unsigned tt = 0u; tt < 4u; ++tt) {
+          for (unsigned cmp = 0u; cmp < 2u; ++cmp) {
+            for (unsigned nw = 0u; nw < 2u; ++nw) {
+              optCases.push_back({isPx, major, hasAbi, tt, cmp, nw});
+              cmds.push_back("OPT_SAMPLE_EX " + std::to_string(isPx) + " " +
+                             std::to_string(major) + " " + std::to_string(hasAbi) + " " +
+                             std::to_string(tt) + " " + std::to_string(cmp) + " " +
+                             std::to_string(nw));
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 2. SM_EXPP_OUTSAT: exhaustive over stage x major(1..3) x OutputSemantic(0..9)
+  struct ExppSatCase {
+    unsigned isVs, major, sem;
+  };
+  std::vector<ExppSatCase> exppCases;
+  for (unsigned isVs = 0u; isVs < 2u; ++isVs) {
+    for (unsigned major = 1u; major <= 3u; ++major) {
+      for (unsigned sem = 0u; sem <= 9u; ++sem) {
+        exppCases.push_back({isVs, major, sem});
+        cmds.push_back("SM_EXPP_OUTSAT " + std::to_string(isVs) + " " + std::to_string(major) +
+                       " " + std::to_string(sem));
+      }
+    }
+  }
+
+  // 3. D3DBC_FRAME: representative opcodes across VS/PS, SM 1.1..3.0, instLen 0..5, opIdx 0..2
+  struct FrameCase {
+    std::uint32_t op, isVs, major, minor, instLen, opIdx;
+  };
+  const std::vector<std::uint32_t> probeOps{
+      0u,  1u,  4u,  25u, 26u, 27u, 30u, 31u, 34u, 37u, 38u, 47u,   48u,
+      64u, 65u, 66u, 67u, 76u, 78u, 81u, 87u, 89u, 93u, 94u, 95u,   96u,
+      0xfffdu, 0xfffeu, 0xffffu, 0x1234u,
+  };
+  const std::vector<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> stages{
+      {1u, 1u, 1u}, {0u, 1u, 1u}, {0u, 1u, 4u}, {1u, 2u, 0u}, {0u, 2u, 0u}, {0u, 3u, 0u},
+  };
+  std::vector<FrameCase> frameCases;
+  for (std::uint32_t op : probeOps) {
+    for (const auto& [isVs, maj, min] : stages) {
+      for (std::uint32_t ilen : {0u, 2u, 3u, 5u}) {
+        const std::uint32_t opIdx = (op + maj + ilen) % 3u;
+        frameCases.push_back({op, isVs, maj, min, ilen, opIdx});
+        cmds.push_back("D3DBC_FRAME " + std::to_string(op) + " " + std::to_string(isVs) + " " +
+                       std::to_string(maj) + " " + std::to_string(min) + " " +
+                       std::to_string(ilen) + " " + std::to_string(opIdx));
+      }
+    }
+  }
+
+  // 4. SC_PRESENT_ROUTE: exhaustive 16 boolean combinations
+  struct ScRouteCase {
+    unsigned isPrim, hasRec, hasDirty, hasBb0;
+  };
+  std::vector<ScRouteCase> scCases;
+  for (unsigned m = 0u; m < 16u; ++m) {
+    const unsigned pr = (m >> 0u) & 1u;
+    const unsigned rec = (m >> 1u) & 1u;
+    const unsigned drt = (m >> 2u) & 1u;
+    const unsigned bb0 = (m >> 3u) & 1u;
+    scCases.push_back({pr, rec, drt, bb0});
+    cmds.push_back("SC_PRESENT_ROUTE " + std::to_string(pr) + " " + std::to_string(rec) + " " +
+                   std::to_string(drt) + " " + std::to_string(bb0));
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (const auto& c : optCases) {
+    unsigned eIs3d = 99u, eCm = 99u, eDm = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eIs3d, &eCm, &eDm), 3);
+    CHECK_EQ(ir::generated::effectiveSampleTexIs3d(c.isPx != 0u, c.major, c.hasAbi != 0u, c.tt)
+                 ? 1u
+                 : 0u,
+             eIs3d);
+    CHECK_EQ(static_cast<unsigned>(ir::generated::sampleTexDemandedCoordMaskEx(
+                 c.isPx != 0u, c.major, c.hasAbi != 0u, c.tt, c.mayCmp != 0u, c.needsW != 0u)),
+             eCm);
+    CHECK_EQ(static_cast<unsigned>(ir::generated::sampleTexDemandedDerivMaskEx(
+                 c.isPx != 0u, c.major, c.hasAbi != 0u, c.tt)),
+             eDm);
+  }
+
+  for (const auto& c : exppCases) {
+    unsigned eMode = 99u, eSat = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &eMode, &eSat), 2);
+    CHECK_EQ(static_cast<unsigned>(shaders::generated::resolveExppLoweringMode(c.major)), eMode);
+    CHECK_EQ(shaders::generated::shouldSaturateShaderOutput(
+                 c.isVs != 0u, c.major, static_cast<std::uint8_t>(c.sem))
+                 ? 1u
+                 : 0u,
+             eSat);
+  }
+
+  for (const auto& c : frameCases) {
+    unsigned eF = 999u, eL = 999u, eR = 999u, eS = 999u, eHr = 99u, eIr = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u", &eF, &eL, &eR, &eS, &eHr,
+                         &eIr),
+             6);
+    CHECK_EQ(d3d9::generated::d3dbcFixedOperandCount(c.op).value_or(255u), eF);
+    CHECK_EQ(d3d9::generated::d3dbcLegacyPixelOperandCount(c.op, c.isVs != 0u, c.major, c.minor)
+                 .value_or(255u),
+             eL);
+    CHECK_EQ(d3d9::generated::d3dbcResolveLogicalOperandCount(c.op, c.isVs != 0u, c.major, c.minor,
+                                                              c.instLen)
+                 .value_or(255u),
+             eR);
+    CHECK_EQ(d3d9::generated::d3dbcResolveStreamSkipWords(c.op, c.isVs != 0u, c.major, c.minor,
+                                                          c.instLen),
+             eS);
+    CHECK_EQ(d3d9::generated::d3dbcHasExplicitRelAddrToken(c.major) ? 1u : 0u, eHr);
+    CHECK_EQ(d3d9::generated::d3dbcOperandIsRegister(c.op, c.opIdx) ? 1u : 0u, eIr);
+  }
+
+  for (const auto& c : scCases) {
+    unsigned eRt = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &eRt), 1);
+    CHECK_EQ(static_cast<unsigned>(d3d9::generated::resolveSwapChainPresentRoute(
+                 c.isPrim != 0u, c.hasRec != 0u, c.hasDirty != 0u, c.hasBb0 != 0u)),
+             eRt);
+  }
+
+  CHECK_EQ(idx, responses.size());
+}
+
 }  // namespace dxmt9::semantics_diff

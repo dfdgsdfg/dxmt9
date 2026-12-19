@@ -228,6 +228,55 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{bool01 co} {dm} {bool01 fl} {bool01 br.waitNeeded} {bool01 br.needsDeviceVisibility}"
         | _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
+    | "OPT_SAMPLE_EX" =>
+      -- OPT_SAMPLE_EX <isPx01> <major> <hasAbi01> <declTt> <mayCmp01> <needsW01>
+      --   -> <effIs3d01> <coordMask> <derivMask>
+      if toks.size == 7 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat? with
+        | some px, some maj, some abi, some tt, some cmp, some nw =>
+          let is3d := effectiveSampleTexIs3d (px != 0) maj (abi != 0) tt
+          let cm := sampleTexDemandedCoordMaskEx (px != 0) maj (abi != 0) tt (cmp != 0) (nw != 0)
+          let dm := sampleTexDemandedDerivMaskEx (px != 0) maj (abi != 0) tt
+          s!"{bool01 is3d} {cm} {dm}"
+        | _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "SM_EXPP_OUTSAT" =>
+      -- SM_EXPP_OUTSAT <isVs01> <major> <semOrd> -> <exppModeId> <sat01>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?,
+              toks[3]!.toNat? >>= ShaderOutputSemantic.ofNat? with
+        | some vs, some maj, some sem =>
+          let mode := resolveExppLoweringMode maj
+          let sat := shouldSaturateShaderOutput (vs != 0) maj sem
+          s!"{mode.toNat} {bool01 sat}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "D3DBC_FRAME" =>
+      -- D3DBC_FRAME <opcode> <isVs01> <major> <minor> <instLen> <opIdx>
+      --   -> <fixedOr255> <legacyOr255> <logicalOr255> <streamSkip> <hasRel01> <isReg01>
+      if toks.size == 7 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat? with
+        | some op, some vs, some maj, some min, some ilen, some oidx =>
+          let f := (d3dbcFixedOperandCount op).getD 255
+          let l := (d3dbcLegacyPixelOperandCount op (vs != 0) maj min).getD 255
+          let r := (d3dbcResolveLogicalOperandCount op (vs != 0) maj min ilen).getD 255
+          let s := d3dbcResolveStreamSkipWords op (vs != 0) maj min ilen
+          let hr := d3dbcHasExplicitRelAddrToken maj
+          let ir := d3dbcOperandIsRegister op oidx
+          s!"{f} {l} {r} {s} {bool01 hr} {bool01 ir}"
+        | _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "SC_PRESENT_ROUTE" =>
+      -- SC_PRESENT_ROUTE <isPrim01> <hasRec01> <hasDirty01> <hasBb0> -> <routeId>
+      if toks.size == 5 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat? with
+        | some pr, some rec, some drt, some bb0 =>
+          let rt := resolveSwapChainPresentRoute (pr != 0) (rec != 0) (drt != 0) (bb0 != 0)
+          s!"{rt.toNat}"
+        | _, _, _, _ => "ERR"
+      else "ERR"
     | _ => "__DXMT9_UNHANDLED__"
   if res == "__DXMT9_UNHANDLED__" then none else some res
 
