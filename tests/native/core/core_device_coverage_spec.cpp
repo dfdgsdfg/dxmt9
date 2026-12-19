@@ -35,7 +35,7 @@ void testRasterStateCoverage() {
 
   const auto fixup = halfPixelFixup(Viewport{0, 0, 16, 16, 0.0f, 1.0f});
   checkNear(fixup[0], 1.0f / 16.0f, 1.0e-6f, "raster half-pixel x");
-  checkNear(fixup[1], 1.0f / 16.0f, 1.0e-6f, "raster half-pixel y");
+  checkNear(fixup[1], -1.0f / 16.0f, 1.0e-6f, "raster half-pixel y");
 
   DeviceState state;
   state.reset();

@@ -571,7 +571,7 @@ void testHelpers() {
   const Viewport viewport{0, 0, 800, 600, 0.0f, 1.0f};
   const auto fixup = halfPixelFixup(viewport);
   checkNear(fixup[0], 1.0f / 800.0f, 1.0e-6f, "half-pixel X fixup");
-  checkNear(fixup[1], 1.0f / 600.0f, 1.0e-6f, "half-pixel Y fixup");
+  checkNear(fixup[1], -1.0f / 600.0f, 1.0e-6f, "half-pixel Y fixup");
 
   const auto zeroFixup = halfPixelFixup(Viewport{});
   checkEq(zeroFixup[0], 0.0f, "zero viewport X fixup");

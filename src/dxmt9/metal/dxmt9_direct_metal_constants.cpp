@@ -172,9 +172,10 @@ state::ProgVsFixupConsts progVsFixupConstants(const DirectEncodeState& s) {
       out.clipPlanes[i] = s.clipPlanes[i];
     }
   }
-  out.halfPixelFixup = s.viewport.width && s.viewport.height
-                           ? std::array<float, 2>{1.0f / s.viewport.width, 1.0f / s.viewport.height}
-                           : std::array<float, 2>{};
+  out.halfPixelFixup =
+      s.viewport.width && s.viewport.height
+          ? std::array<float, 2>{1.0f / s.viewport.width, -1.0f / s.viewport.height}
+          : std::array<float, 2>{};
   auto f = [&](u32 key) { return std::bit_cast<float>(s.renderStates[key]); };
   const u32 rawPointSize = s.renderStates[RS_POINTSIZE];
   out.pointSize = isPointSizeSpecialToken(rawPointSize) ? 1.0f : std::bit_cast<float>(rawPointSize);
@@ -284,9 +285,10 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
         }
     }
   }
-  out.halfPixelFixup = s.viewport.width && s.viewport.height
-                           ? std::array<float, 2>{1.0f / s.viewport.width, 1.0f / s.viewport.height}
-                           : std::array<float, 2>{};
+  out.halfPixelFixup =
+      s.viewport.width && s.viewport.height
+          ? std::array<float, 2>{1.0f / s.viewport.width, -1.0f / s.viewport.height}
+          : std::array<float, 2>{};
   out.viewportOrigin = {float(s.viewport.x), float(s.viewport.y)};
   out.viewportSize = {float(std::max(1u, s.viewport.width)),
                       float(std::max(1u, s.viewport.height))};

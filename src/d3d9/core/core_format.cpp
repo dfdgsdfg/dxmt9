@@ -690,7 +690,7 @@ std::array<f32, 2> halfPixelFixup(const Viewport& viewport) {
   if (viewport.width == 0 || viewport.height == 0) {
     return {0.0f, 0.0f};
   }
-  return {1.0f / static_cast<f32>(viewport.width), 1.0f / static_cast<f32>(viewport.height)};
+  return {1.0f / static_cast<f32>(viewport.width), -1.0f / static_cast<f32>(viewport.height)};
 }
 
 }  // namespace dxmt9::core
