@@ -42,7 +42,7 @@ flow, struct layouts, or multi-branch capability checks require decompilation.
    [gputrace](../gputrace/SKILL.md) / [cputrace](../cputrace/SKILL.md).
 4. **Lock findings into dxmt9 tests.** Convert confirmed bugs or missing paths
    into minimal native unit tests or Metal 4 GPU oracle regression tests under
-   `tests/native/`. Follow [rendering correctness rules](../../rules/rendering_correctness.rules.md)
+   `tests/native/`. Follow [rendering verification rules](../../rules/verification_rendering.rules.md)
    for stateful rendering changes.
 5. **Respect license and provenance boundaries.** Target disassembly and
    decompiled pseudocode are behavioral evidence only — never copy proprietary

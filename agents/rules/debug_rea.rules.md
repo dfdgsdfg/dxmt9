@@ -142,7 +142,7 @@ version rather than assuming that upstream main matches the package.
   its CPU/GPU cost; REA process capture does not replace the Wine harness.
 - Turn behavioral findings into focused repros or conformance assertions.
   Rendering optimizations still require
-  [rendering_correctness.rules.md](rendering_correctness.rules.md) evidence.
+  [verification_rendering.rules.md](verification_rendering.rules.md) evidence.
   Preserve the [license/reference policy](codebase_conventions.rules.md):
   target pseudocode is evidence, not MIT-compatible implementation source.
 

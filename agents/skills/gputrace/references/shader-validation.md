@@ -42,6 +42,6 @@ Xcode inspection or an explicit limitation, not inferred buffer values.
 For screenshots, prefer existing workload oracle/readback support. Do not add
 production readback or alter `framebufferOnly` merely to inspect a supplied
 capture. A screenshot can locate visual corruption; exact correctness claims
-need the [rendering evidence workflow](../../../rules/rendering_correctness.rules.md).
+need the [rendering evidence workflow](../../../rules/verification_rendering.rules.md).
 For HUD diagnostics, scope `MTL_HUD_ENABLED` / `MTL_HUD_LOGGING_ENABLED` to the
 workload rather than changing the user's global launch environment.

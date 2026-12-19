@@ -218,7 +218,7 @@ license provenance. [Upstream license statement][readme].
 - [DXMT](dxmt.md): direct D3D10/11-to-Metal comparison.
 - [Metal render-pass lifecycle](metal-render-pass-lifecycle.md): encoding
   ownership and pass-continuation distinctions.
-- [Rendering correctness rules](../../agents/rules/rendering_correctness.rules.md):
+- [Rendering verification rules](../../agents/rules/verification_rendering.rules.md):
   evidence required before adopting stateful rendering optimizations.
 
 [repo]: https://github.com/metalsharp/WineMetalGL

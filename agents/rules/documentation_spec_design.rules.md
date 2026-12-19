@@ -104,7 +104,7 @@ assertion and exclusions. For generated cases include coverage and replay.
 | Benchmarks (`dxmt9-bench`) | Bridge-op budget, batching, throughput, frame timing |
 
 - Prefer deterministic unit or fake-backend evidence before sleep/timing-sensitive runtime evidence.
-- Each owning domain spec owns its domain formal verification contract (`R-VERIF-41.1`, [formal_verification.rules.md](formal_verification.rules.md)): proof obligations, `formal/` model mapping, `src/*/generated/` table anchors, and explicit exclusions. Do not add new domain formal chapters under `specs/verification/`.
+- Each owning domain spec owns its domain formal verification contract (`R-VERIF-41.1`, [formal.rules.md](formal.rules.md), [verification.rules.md](verification.rules.md)): proof obligations, `formal/` model mapping, `src/*/generated/` table anchors, and explicit exclusions. Do not add new domain formal chapters under `specs/verification/`.
 - Stateful rendering optimizations **MUST** classify their layers against `specs/verification/requirements.md` `R-VERIF-1.5`–`1.8` (semantic, bounded refinement, model/code binding, GPU oracle, wild, perf); put missing layers in `specs/<topic>/gap.md` instead of treating a wild run as proof.
 
 ## Benchmarks

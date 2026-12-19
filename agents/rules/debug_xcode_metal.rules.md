@@ -55,7 +55,7 @@ Use [gputrace](../skills/gputrace/SKILL.md) for execution. This rule owns
 - GT1's recorded visual alignment anchor is `v0.0.3`; older `v0.0.1` images
   are historical triage. Exact pixel claims require the same frame/input or a
   draw/window proof, not equal capture delay. Follow
-  [rendering correctness rules](rendering_correctness.rules.md).
+  [rendering verification rules](verification_rendering.rules.md).
 
 ## Exported counters and claim boundaries
 

@@ -46,7 +46,7 @@ pass planning CPU costs from game FPS.
 ## Qualification Rules
 
 - Performance claims require observer-OFF runs under matched build/cache/scene
-  conditions (`agents/rules/rendering_correctness.rules.md`,
+  conditions (`agents/rules/verification_rendering.rules.md`,
   `agents/rules/trace_perfetto.rules.md`).
 - S.T.A.L.K.E.R. CoP benchmark runs default to unrestricted engine threads and
   unmodified preset `snd_targets` (32 voices) with OpenAL Soft (`wasapi`,

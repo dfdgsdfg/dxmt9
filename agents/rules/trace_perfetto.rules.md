@@ -86,7 +86,7 @@ Trace closure smoke tests and short-fixture dwell time do not measure throughput
 or observer overhead. Performance claims require matched observer-off/on runs,
 the same workload/output correctness, declared measurement windows and budgets,
 and source-appropriate metrics. Preserve rendering qualification under
-[rendering correctness rules](rendering_correctness.rules.md).
+[rendering verification rules](verification_rendering.rules.md).
 
 Keep bulk captures in ignored experiment output directories. Record durable
 conclusions with concrete evidence links in the owning `docs/performance/`

@@ -21,9 +21,9 @@ touching that surface — they encode hard-won constraints, not suggestions:
 | `agents/rules/debug_xcode_metal.rules.md` | Xcode Metal Debugger: capture-layer, resource, validation and replay-counter constraints. Workflow: `agents/skills/gputrace/SKILL.md`. |
 | `agents/rules/experiment_3dmark.rules.md` | Running and qualifying 3DMark05/06 scene, CPU, HDR, and result-artifact lanes. |
 | `agents/rules/experiment_sfiv.rules.md` | Running and qualifying the Street Fighter IV benchmark lane. |
-| `agents/rules/test.rules.md` | Selecting unit, property, fuzz and temporal checks, reproducing failures and hunting performance bottlenecks. For renderer-guided inputs use `agents/skills/workload-hunt/SKILL.md`. |
-| `agents/rules/formal_verification.rules.md` | First-class formal verification topology (`R-VERIF-41`): `specs/ -> formal/ -> src/ -> tests/`, `generator` ↔ `generated` symmetry, meta-spec vs. domain formal ownership, `@formal-binding`, thin `.mise.toml` + `scripts/verify/` orchestration. |
-| `agents/rules/rendering_correctness.rules.md` | Stateful rendering optimizations: formal/refinement-first evidence, model-code binding, GPU oracle, and promotion order. |
+| `agents/rules/formal.rules.md` (`formal_proven`, `formal_temporal`) | First-class formal modeling (`R-VERIF-41`): `specs/ -> formal/ -> src/ -> tests/`, `generator` ↔ `generated`, Lean 4 theorem proving/reflection, TLA+/TLC temporal models. |
+| `agents/rules/verification.rules.md` (`verification_rendering`, `verification_shader`) | Formal-bound verification (`@formal-binding`, differential oracles, Ephyra fuzzing, cost/temporal hunting), stateful rendering promotion gates, and shader/AGX/AIR verification. |
+| `agents/rules/test.rules.md` | Traditional unit, GPU, conformance, integration tests and profiler-first performance triage. |
 | `agents/rules/test_wild.rules.md` | Running against real D3D9 binaries under Wine (runtime selection — must use Sikarugir/symbol-exposing `winemac.so`). |
 | `agents/rules/debug_rea.rules.md` | Inspecting target app binaries to understand D3D9 usage, control flow, and compatibility assumptions; provider setup and evidence workflow. Workflow: `agents/skills/binprobe/SKILL.md`. |
 | `agents/rules/trace_perfetto.rules.md` | Capturing or interpreting Perfetto performance traces; evidence qualification and platform limits. Workflows: `agents/skills/cputrace/SKILL.md` and `agents/skills/gputrace/SKILL.md`. |

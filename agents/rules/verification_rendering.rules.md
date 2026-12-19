@@ -1,0 +1,118 @@
+---
+description: Evidence-first correctness workflow and promotion gates for stateful rendering performance lanes
+paths:
+  - "src/dxmt9/metal/**"
+  - "src/dxmt9/resources/**"
+  - "src/dxmt9/pipeline/**"
+  - "src/dxmt9/present/**"
+  - "src/d3d9/{pe,provider,wire}/**"
+  - "tests/native/{pe,bridge,metal,resources,present}/**"
+  - "specs/backend/**"
+globs: "{src/dxmt9/{metal,resources,pipeline,present}/**,src/d3d9/{pe,provider,wire}/**,tests/native/{pe,bridge,metal,resources,present}/**,specs/backend/**}"
+alwaysApply: false
+---
+
+# Rendering Verification & Promotion Gates (`verification_rendering.rules.md`)
+
+Stateful rendering optimizations can pass API validation and short native tests
+while emitting wrong pixels only after a rare state sequence. Treat formal or
+exhaustive refinement as the first correctness layer, and use long wild runs as
+discovery/final integration evidence.
+
+This rule applies the [formal modeling rules](formal.rules.md)
+([Lean 4](formal_proven.rules.md), [TLA+](formal_temporal.rules.md)) and
+[formal-bound verification rules](verification.rules.md) to stateful rendering
+lanes. For shader-specific verification, see
+[verification_shader.rules.md](verification_shader.rules.md); for traditional
+tests and profiling, see [test.rules.md](test.rules.md).
+
+Normative contracts:
+`specs/verification/requirements.md` (`R-VERIF-1.5`–`1.8`, `R-VERIF-6.4`),
+`specs/verification/ring-proofs/requirements.md` (`R-VERIF-10.1`–`10.9`),
+`specs/verification/formal-proofs/requirements.md` (`R-VERIF-11.1`–`17.2`), and
+`specs/verification/semantic-proofs/requirements.md` (`R-VERIF-18.1`–`40.2`).
+
+## When the Formal Layer Is Required
+
+Apply unbounded Lean 4 ([formal_proven.rules.md](formal_proven.rules.md)) for
+parametric invariants, arithmetic bounds, and arbitrary-length trace
+refinement, and bounded TLA+ ([formal_temporal.rules.md](formal_temporal.rules.md))
+for concurrency, interleavings, wakeups, and liveness when a lane changes:
+
+- **Rings (`R-VERIF-10`, active gate):** Shared Command Ring, Shared Upload Ring
+  + consumer tracker, UMA Constant & UP Ring, Metal Shared Bump Ring policy /
+  reuse buckets, or Dynamic Buffer Rename & Packed Direct Ring;
+- **Tier 1 rendering state & passes (`R-VERIF-11`–`12`):** draw-time
+  binding/state shadow, Direct PSO memo, constant dirty-mask / chunk-cut
+  settlement, pass load/store/clear elision, cross-chunk render graph, TBDR
+  hoisting, subpass fusion, or explicit Metal 4 barriers;
+- **Tier 2 lifetime, queries & wire validation (`R-VERIF-13`–`15`):**
+  sequence-ID / replay-waterline resource retirement, generation-tagged slot
+  tables, warm pin cache, query lifecycle / replay receipts / stall-kick, or
+  V2 wire chunk validation;
+- **Tier 3 shader policy tables (`R-VERIF-16`):** AIR sampler cache-axis
+  projection, direct VS constant-bank slot/upload decisions, dual-backend
+  key isolation, or `ps_3_0+` FFP fog/alpha gating;
+- **API semantic translation (`R-VERIF-18`–`40`):** coordinates / half-pixel /
+  `POSITIONT` / `VPOS` / cull / depth-bias, format / swizzle / blend / stencil /
+  compare / write-mask / `D3DLOCK_*`, present params, or transform matrices
+  (raw D3D9 bitmasks/enums, single PE↔Unix pure decoder, zero-drift generated
+  headers);
+- worker/coordinator interleavings, wakeups, joins, or failure boundaries.
+
+Other pure value helpers outside these scopes may use unit/property tests.
+Record the reason when formal refinement is not applicable; do not silently omit
+it because a wild test is convenient.
+
+## Required Evidence Order
+
+1. State the serial/reference semantics and observable invariants in the owning
+   domain spec (`R-VERIF-41.1`).
+2. Prove unbounded safety/refinement in Lean 4 and bounded concurrency,
+   wakeups, liveness, and named negative controls in TLA+ (`TLC`).
+3. Bind model transitions to C++ through shared pure headers, zero-drift
+   `*.generated.hpp` reflection headers, executable Lean differential specs, and
+   seeded fuzzing ([verification.rules.md](verification.rules.md)).
+4. Add a deterministic GPU oracle (`*_gpu_spec.mm`, `shader_runner_dxmt9`) when
+   correctness depends on concrete shader layout, buffer bytes, attachments,
+   floating point, or pixels.
+5. Run supervised wild correctness tests ([test_wild.rules.md](test_wild.rules.md)),
+   then measure clean observer-off performance/locality.
+
+## Promotion and Failure Rules
+
+- Keep a lane default-off while an applicable evidence layer is missing.
+- A reproducible wrong pixel blocks promotion even when Metal validation and
+  `gpu_command_buffer_errors` are clean.
+- Reduce every wild counterexample into the earliest deterministic layer that
+  can express it before repeating long runs.
+- State model exclusions explicitly (weak hardware memory ordering, Metal
+  driver behavior, shader ABI bytes, resource contents, floating point, final
+  pixels).
+- For any change to the five ring families (`R-VERIF-10`),
+  `dxmt9-verify-lean-rings` (core-only axioms, zero `sorryAx`) and
+  `dxmt9-ring-lean-differential-spec` MUST pass alongside the matching TLA+ and
+  Ephyra `ring-proof` checks before promotion.
+- Runtime assertions, mismatch counters, and liveness watchdogs are cheap
+  production monitors, not substitutes for refinement or GPU readback.
+- Update the owning `specs/<topic>/gap.md` when any required model,
+  code-binding pin, GPU oracle, or wild promotion evidence is missing.
+
+## Review Checklist
+
+- Can the optimization be described as a refinement of the serial stream?
+- Does every fallback happen before visible side effects, or fail-stop after?
+- Are cached/bound generations correct at every emitted draw, not only at the
+  first draw of a pass or child?
+- Are model actions tied to production predicates and code owners
+  (`@formal-binding`)?
+- Do API-boundary models start from raw D3D9 bitmasks/enums (covering combined
+  or undocumented flag subsets) rather than pre-decoded booleans, with PE and
+  Unix sharing a single pure decoder?
+- Does the GPU fixture prove the changed path executed and compare a meaningful
+  output, rather than only checking for non-black output or API errors?
+- Is the wild run the final evidence layer rather than the only oracle?
+
+See [debug_xcode_metal.rules.md](debug_xcode_metal.rules.md) for
+capture/readback operations and [test_wild.rules.md](test_wild.rules.md) for
+supervised integration runs.
