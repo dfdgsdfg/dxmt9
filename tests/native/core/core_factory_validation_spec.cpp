@@ -22,7 +22,9 @@
 // GetAdapterLUID.
 
 #include "core_spec_fixtures.hpp"
+#include "wire/d3d9_sdk_version.hpp"
 
+#include <array>
 #include <memory>
 
 using namespace dxmt9::core;
@@ -264,6 +266,47 @@ void testWineFullscreenTarget() {
   checkEq(device->reset(pp), D3D_OK, "reset accepts a Wine-only size");
 }
 
+void testSdkVersionValidation() {
+  using namespace dxmt9::com;
+
+  // Accepted SDK versions:
+  //   - 32 (D3D_SDK_VERSION, DX9.0c)
+  //   - 0x80000020 (D3D_SDK_VERSION | 0x80000000: D3D_DEBUG_INFO / SDL2 2.0.x)
+  //   - 31 (D3D9b_SDK_VERSION, DX9.0 / 9.0b)
+  //   - 0x8000001f (D3D9b_SDK_VERSION | 0x80000000)
+  constexpr std::array<u32, 4> kAccepted = {
+      kD3d9SdkVersion,
+      kD3d9SdkVersion | kD3d9SdkVersionFlagMask,
+      kD3d9bSdkVersion,
+      kD3d9bSdkVersion | kD3d9SdkVersionFlagMask,
+  };
+  for (u32 version : kAccepted) {
+    check(isSupportedD3d9SdkVersion(version), "isSupportedD3d9SdkVersion accepts valid version");
+    auto* d3d = Direct3DCreate9(version);
+    check(d3d != nullptr, "Direct3DCreate9 accepts valid sdkVersion");
+    if (d3d) {
+      checkEq(d3d->Release(), 0u, "Direct3DCreate9 release");
+    }
+    auto* d3dEx = Direct3DCreate9Ex(version);
+    check(d3dEx != nullptr, "Direct3DCreate9Ex accepts valid sdkVersion");
+    if (d3dEx) {
+      checkEq(d3dEx->Release(), 0u, "Direct3DCreate9Ex release");
+    }
+  }
+
+  // Rejected SDK versions: zero, out-of-range base versions, unexpected high bits.
+  constexpr std::array<u32, 6> kRejected = {
+      0u, 30u, 33u, kD3d9SdkVersionFlagMask, 0x40000020u, 0xffffffffu,
+  };
+  for (u32 version : kRejected) {
+    check(!isSupportedD3d9SdkVersion(version),
+          "isSupportedD3d9SdkVersion rejects unsupported version");
+    check(Direct3DCreate9(version) == nullptr, "Direct3DCreate9 rejects unsupported sdkVersion");
+    check(Direct3DCreate9Ex(version) == nullptr,
+          "Direct3DCreate9Ex rejects unsupported sdkVersion");
+  }
+}
+
 void testFactoryNoThrowBoundsQueries() {
   Factory factory(BackendLimits{});
   const size_t count = factory.adapterCount();
@@ -289,6 +332,7 @@ int main() {
     testExFactoryValidation();
     testCreateDeviceExModeValidation();
     testWineFullscreenTarget();
+    testSdkVersionValidation();
     testFactoryNoThrowBoundsQueries();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';

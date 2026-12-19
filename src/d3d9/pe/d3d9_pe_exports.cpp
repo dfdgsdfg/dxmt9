@@ -10,6 +10,7 @@
 #include "dxmt9/device_c.h"
 #include "dxmt9_version.generated.h"
 #include "log/log.hpp"
+#include "wire/d3d9_sdk_version.hpp"
 
 #include <atomic>
 #include <cstdarg>
@@ -95,7 +96,8 @@ void initPeRuntimeOnce() noexcept {
 }  // namespace
 
 extern "C" IDirect3D9* WINAPI dxmt9_pe_create9(UINT sdkVersion) {
-  if (sdkVersion != D3D_SDK_VERSION) {
+  if (!dxmt9::core::isSupportedD3d9SdkVersion(sdkVersion)) {
+    dxmt9PeDebugLog("create9: unsupported sdkVersion=0x%08x", static_cast<unsigned>(sdkVersion));
     return nullptr;
   }
 
@@ -118,7 +120,8 @@ extern "C" HRESULT WINAPI dxmt9_pe_create9_ex(UINT sdkVersion, IDirect3D9Ex** pp
     return E_POINTER;
   }
   *ppD3D = nullptr;
-  if (sdkVersion != D3D_SDK_VERSION) {
+  if (!dxmt9::core::isSupportedD3d9SdkVersion(sdkVersion)) {
+    dxmt9PeDebugLog("create9_ex: unsupported sdkVersion=0x%08x", static_cast<unsigned>(sdkVersion));
     return D3DERR_INVALIDCALL;
   }
 

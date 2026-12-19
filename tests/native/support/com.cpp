@@ -2,6 +2,7 @@
 
 #include "core/core_private.hpp"
 #include "metal/dxmt9_device.hpp"
+#include "wire/d3d9_sdk_version.hpp"
 
 #include <algorithm>
 
@@ -414,14 +415,14 @@ private:
 }  // namespace
 
 IDirect3D9* Direct3DCreate9(u32 sdkVersion, std::unique_ptr<dxmt9::Device> device) {
-  if (sdkVersion != D3D_SDK_VERSION || !device) {
+  if (!core::isSupportedD3d9SdkVersion(sdkVersion) || !device) {
     return nullptr;
   }
   return new Direct3D9Impl(std::shared_ptr<dxmt9::Device>(std::move(device)), false);
 }
 
 IDirect3D9Ex* Direct3DCreate9Ex(u32 sdkVersion, std::unique_ptr<dxmt9::Device> device) {
-  if (sdkVersion != D3D_SDK_VERSION || !device) {
+  if (!core::isSupportedD3d9SdkVersion(sdkVersion) || !device) {
     return nullptr;
   }
   return new Direct3D9Impl(std::shared_ptr<dxmt9::Device>(std::move(device)), true);
@@ -437,22 +438,22 @@ std::shared_ptr<dxmt9::Device> makeStubDxmt9Device(BackendLimits limits,
 namespace dxmt9::com {
 
 IDirect3D9* Direct3DCreate9(u32 sdkVersion) {
-  if (sdkVersion != D3D_SDK_VERSION) return nullptr;
+  if (!core::isSupportedD3d9SdkVersion(sdkVersion)) return nullptr;
   return new Direct3D9Impl(core::makeStubDxmt9Device({}, nullptr), false);
 }
 
 IDirect3D9Ex* Direct3DCreate9Ex(u32 sdkVersion) {
-  if (sdkVersion != D3D_SDK_VERSION) return nullptr;
+  if (!core::isSupportedD3d9SdkVersion(sdkVersion)) return nullptr;
   return new Direct3D9Impl(core::makeStubDxmt9Device({}, nullptr), true);
 }
 
 IDirect3D9* Direct3DCreate9(u32 sdkVersion, std::shared_ptr<core::BackendDevice> backend) {
-  if (sdkVersion != D3D_SDK_VERSION) return nullptr;
+  if (!core::isSupportedD3d9SdkVersion(sdkVersion)) return nullptr;
   return new Direct3D9Impl(core::makeStubDxmt9Device({}, std::move(backend)), false);
 }
 
 IDirect3D9Ex* Direct3DCreate9Ex(u32 sdkVersion, std::shared_ptr<core::BackendDevice> backend) {
-  if (sdkVersion != D3D_SDK_VERSION) return nullptr;
+  if (!core::isSupportedD3d9SdkVersion(sdkVersion)) return nullptr;
   return new Direct3D9Impl(core::makeStubDxmt9Device({}, std::move(backend)), true);
 }
 
