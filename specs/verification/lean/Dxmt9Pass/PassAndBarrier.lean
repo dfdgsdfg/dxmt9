@@ -274,4 +274,111 @@ theorem inOrder_split_preserves_cursor_order (pref suff : List Nat)
           exact hMono.2
       exact ih htail p hmem s hs
 
+/-! ### Fullscreen Opaque Overwrite No-Op Render-State Predicates (R-VERIF-12.5) -/
+
+/-- D3D9 comparison function code `8` = `D3DCMP_ALWAYS`. -/
+def d3dCmpAlways : Nat := 8
+
+/-- D3D9 blend factor / op codes (`D3DBLEND_ZERO = 1`, `D3DBLEND_ONE = 2`, `D3DBLENDOP_ADD = 1`). -/
+def d3dBlendZero : Nat := 1
+def d3dBlendOne : Nat := 2
+def d3dBlendOpAdd : Nat := 1
+
+/-- Exact mirror of `alphaTestIsAlwaysPass` in `src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp`. -/
+def alphaTestIsAlwaysPass (alphaEnable alphaFunc : Nat) : Bool :=
+  alphaEnable == 0 || alphaFunc == d3dCmpAlways
+
+/-- Exact mirror of `stencilTestIsAlwaysPass` in `src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp`. -/
+def stencilTestIsAlwaysPass (stencilEnable stencilFunc twoSidedEnable ccwFunc : Nat) : Bool :=
+  stencilEnable == 0 ||
+    (stencilFunc == d3dCmpAlways && (twoSidedEnable == 0 || ccwFunc == d3dCmpAlways))
+
+/-- Exact mirror of `blendIsOpaqueOverwrite` in `src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp`. -/
+def blendIsOpaqueOverwrite (blendEnable srcRgb dstRgb opRgb sepAlpha srcA dstA opA : Nat) : Bool :=
+  blendEnable == 0 ||
+    (srcRgb == d3dBlendOne && dstRgb == d3dBlendZero && opRgb == d3dBlendOpAdd &&
+      (sepAlpha == 0 || (srcA == d3dBlendOne && dstA == d3dBlendZero && opA == d3dBlendOpAdd)))
+
+/-- Abstract D3D9 comparison evaluation: `D3DCMP_ALWAYS` (`8`) passes unconditionally. -/
+def evalD3dCmp (func : Nat) (lhs rhs : Nat) : Bool :=
+  match func with
+  | 1 => false            -- NEVER
+  | 2 => lhs < rhs        -- LESS
+  | 3 => lhs == rhs       -- EQUAL
+  | 4 => lhs ≤ rhs        -- LESSEQUAL
+  | 5 => lhs > rhs        -- GREATER
+  | 6 => lhs != rhs       -- NOTEQUAL
+  | 7 => lhs ≥ rhs        -- GREATEREQUAL
+  | 8 => true             -- ALWAYS
+  | _ => false
+
+/-- Abstract D3D9 blend channel evaluation (`ONE * src + ZERO * dst = src`). -/
+def evalBlendChannel (enable srcFac dstFac op srcVal dstVal : Nat) : Nat :=
+  if enable == 0 then srcVal
+  else if srcFac == d3dBlendOne && dstFac == d3dBlendZero && op == d3dBlendOpAdd then srcVal
+  else srcVal + dstVal
+
+theorem alphaTestIsAlwaysPass_sound (enable func fragA refA : Nat)
+    (h : alphaTestIsAlwaysPass enable func = true) :
+    (enable == 0 || evalD3dCmp func fragA refA) = true := by
+  unfold alphaTestIsAlwaysPass at h
+  cases hEn : (enable == 0) with
+  | true => simp
+  | false =>
+    simp [hEn] at h
+    simp [h, d3dCmpAlways, evalD3dCmp]
+
+theorem stencilTestIsAlwaysPass_sound (enable frontFunc twoSided ccwFunc isBack refS bufS : Nat)
+    (h : stencilTestIsAlwaysPass enable frontFunc twoSided ccwFunc = true) :
+    let effFunc := if twoSided != 0 && isBack != 0 then ccwFunc else frontFunc
+    (enable == 0 || evalD3dCmp effFunc refS bufS) = true := by
+  unfold stencilTestIsAlwaysPass at h
+  cases hEn : (enable == 0) with
+  | true => simp
+  | false =>
+    simp [hEn] at h
+    rcases h with ⟨hFront, hBack⟩
+    dsimp only
+    cases twoSided with
+    | zero =>
+      simp [hFront, d3dCmpAlways, evalD3dCmp]
+    | succ k =>
+      have hCcw : ccwFunc = d3dCmpAlways := by
+        simpa using hBack
+      cases isBack with
+      | zero => simp [hFront, d3dCmpAlways, evalD3dCmp]
+      | succ m => simp [hCcw, d3dCmpAlways, evalD3dCmp]
+
+theorem blendIsOpaqueOverwrite_sound
+    (enable srcRgb dstRgb opRgb sepA srcA dstA opA sRgb dRgb sA dA : Nat)
+    (h : blendIsOpaqueOverwrite enable srcRgb dstRgb opRgb sepA srcA dstA opA = true) :
+    evalBlendChannel enable srcRgb dstRgb opRgb sRgb dRgb = sRgb ∧
+    evalBlendChannel enable (if sepA != 0 then srcA else srcRgb)
+      (if sepA != 0 then dstA else dstRgb) (if sepA != 0 then opA else opRgb) sA dA = sA := by
+  unfold blendIsOpaqueOverwrite at h
+  cases hEn : (enable == 0) with
+  | true =>
+    simp [evalBlendChannel, hEn]
+  | false =>
+    simp [hEn] at h
+    rcases h with ⟨⟨⟨hSr, hDr⟩, hOr⟩, hSep⟩
+    constructor
+    · simp [evalBlendChannel, hEn, hSr, hDr, hOr]
+    · cases sepA with
+      | zero =>
+        simp [evalBlendChannel, hEn, hSr, hDr, hOr]
+      | succ k =>
+        have hAlpha : srcA = d3dBlendOne ∧ dstA = d3dBlendZero ∧ opA = d3dBlendOpAdd := by
+          simpa [and_assoc] using hSep
+        rcases hAlpha with ⟨hSa, hDa, hOa⟩
+        simp [evalBlendChannel, hEn, hSa, hDa, hOa]
+
+theorem dontCare_store_refines_before_fullscreen_overwrite (mem v2 : Nat) (p1 : AbstractPass) :
+    let p2 : AbstractPass :=
+      { loadAct := .dontCare, readsBeforeWrite := false, writeVal := some v2, storeAct := .store }
+    let (_, m1a) := evalPass mem { p1 with storeAct := .dontCare }
+    let (_, m1b) := evalPass mem { p1 with storeAct := .store }
+    evalPass m1a p2 = evalPass m1b p2 := by
+  simp [evalPass]
+
 end Dxmt9Pass

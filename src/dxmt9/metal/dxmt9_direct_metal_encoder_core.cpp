@@ -917,6 +917,7 @@ struct DirectMetalEncoder::ChunkSession {
           } else {
             MultiSubpassFusionPlan bestPlan{};
             std::uint8_t bestLen = 0u;
+            bool bestHasInvertedTail = false;
             std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> bestClears{};
             std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
                 bestSamplers{};
@@ -1170,6 +1171,7 @@ struct DirectMetalEncoder::ChunkSession {
                 if (candPlan.eligible && verifyMultiSubpassFusionPlan(req, candPlan)) {
                   bestPlan = candPlan;
                   bestLen = len;
+                  bestHasInvertedTail = hasInvertedTail;
                   bestClears = curClears;
                   bestSamplers = curSamplers;
                   for (std::uint8_t s = 0u; s < 4u; ++s) {
@@ -1209,7 +1211,7 @@ struct DirectMetalEncoder::ChunkSession {
                   mergedHints.passUsesStencil = mergedHints.passUsesStencil || ev.usesStencil;
                   mergedHints.passWritesDepth = mergedHints.passWritesDepth || ev.writesDepth;
                   mergedHints.passWritesStencil = mergedHints.passWritesStencil || ev.writesStencil;
-                  mergedHints.dsDiscardMask = ev.hints.dsDiscardMask;
+                  mergedHints.dsDiscardMask = bestHasInvertedTail ? 0u : ev.hints.dsDiscardMask;
                 }
                 mergedHints.readsAllTextures = mergedHints.readsAllTextures || ev.readsAllTextures;
                 mergedHints.hasVertexSampledTex =
@@ -1350,6 +1352,10 @@ struct DirectMetalEncoder::ChunkSession {
                     state_.openRts = logicalRts;
                     cachedOpenRtsMatch = (state_.openRts == state_.renderTargets);
                     state_.drawPredicatesDirty = true;
+                    // Force DepthStencil & Pipeline re-validation across subpass boundaries
+                    // (e.g. when switching between a DS==null stage and a DS!=null stage).
+                    state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::DepthStencil |
+                                          DirectDirtyMask::Pipeline;
                   }
                   for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex;
                        ++r) {

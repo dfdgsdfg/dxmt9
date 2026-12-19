@@ -1840,12 +1840,21 @@ bool MetalDirectBackendOps::advanceFusedSubpass(
   beginStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*FusedSubpass=*/4u);
   activeRts_ = logicalRts;
   activeColorFormats_ = {};
+  ActivePassWriteTextures stageWrites{};
   for (std::uint8_t l = 0u; l < 4u; ++l) {
     const std::uint8_t phys = plan.logicalToPhysical[subpassIndex][l];
     if (phys < plan.physicalColorCount) {
       activeColorFormats_[l] = activePhysicalColorFormats_[phys];
+      if (stageWrites.count < stageWrites.owningTextures.size()) {
+        stageWrites.owningTextures[stageWrites.count++] = plan.physicalOwningIds[phys];
+      }
     }
   }
+  if (activeDs_ && stageWrites.count < stageWrites.owningTextures.size()) {
+    stageWrites.owningTextures[stageWrites.count++] = resolveOwningTextureId(activeDs_);
+  }
+  activeWriteTextures_ = stageWrites;
+  passTexRevalidateMask_ |= suppressedAliasTexMask_ | boundWritableTexMask_;
   activeSubpassFusedTileSamplers_.fill(0xffu);
   activeSubpassFusedTileLogicalSlots_.fill(0xffu);
   activeSubpassFusedTileFormats_ = {};

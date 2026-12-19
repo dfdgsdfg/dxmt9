@@ -1947,6 +1947,99 @@ SceneOutput runScene24UmaConstSubpassFusion(PassLoweringMode mode, bool misalign
   return {f.readback(f.backbuffer), f.stats()};
 }
 
+// Scene 25: Fullscreen opaque overwrite with X-Ray-style POSITIONT subpixel
+// epsilon (`+1e-5f`) and no-op render states (ALWAYS alpha/stencil, ONE/ZERO/ADD
+// blend), plus negative fail-closed controls (inset > subpixel snap, non-identity
+// separate alpha blend, two-sided stencil with CCW != ALWAYS).
+enum class Scene25Case {
+  PositiveXrayEpsAndNoOpRs,
+  NegativeInsetBeyondSubpixel,
+  NegativeSeparateAlphaBlend,
+  NegativeTwoSidedCcwStencil,
+};
+
+SceneOutput runScene25FullscreenOverwriteSubpixelAndNoOpRs(PassLoweringMode mode,
+                                                           Scene25Case kind) {
+  ModeFixture f(mode);
+  const auto rt = f.createRtTexture();
+  // Chunk 1: pre-fill RT with bright magenta so any missed pixel (e.g. (0, 0))
+  // immediately exposes a LoadActionDontCare mismatch vs Conservative Load.
+  {
+    Wire w1;
+    emitBindTargets(w1, rt.surf, nullptr,
+                    {{core::RS_CULL_MODE, 1u},
+                     {core::RS_LIGHTING, 0u},
+                     {core::RS_Z_ENABLE, 0u},
+                     {core::RS_STENCIL_ENABLE, 0u},
+                     {core::RS_ALPHABLEND_ENABLE, 0u},
+                     {core::RS_ALPHA_TEST_ENABLE, 0u},
+                     {core::RS_SRGB_WRITE_ENABLE, 0u}});
+    emitClear(w1, 1u, 0xffff00ffu);
+    emitDrawQuad(w1, 0, 0, 8, 8, 0.5f, 0xffff00ffu);
+    f.submit(w1);
+  }
+  // Chunk 2: overwrite RT WITHOUT Clear, using a POSITIONT 2-triangle quad matching
+  // X-Ray Engine's layout [(eps,H+eps),(eps,eps),(W+eps,H+eps),(W+eps,eps),(W+eps,H+eps),(eps,eps)].
+  {
+    const float eps = (kind == Scene25Case::NegativeInsetBeyondSubpixel) ? 0.05f : 1.0e-5f;
+    const float w = static_cast<float>(kSize);
+    const float h = static_cast<float>(kSize);
+    const std::uint32_t solidGreen = 0x8020c040u;
+    const std::array<Vertex, 6> verts{{
+        {eps, h + eps, 0.5f, 1.0f, solidGreen},
+        {eps, eps, 0.5f, 1.0f, solidGreen},
+        {w + eps, h + eps, 0.5f, 1.0f, solidGreen},
+        {w + eps, eps, 0.5f, 1.0f, solidGreen},
+        {w + eps, h + eps, 0.5f, 1.0f, solidGreen},
+        {eps, eps, 0.5f, 1.0f, solidGreen},
+    }};
+    std::vector<D9CCommandChunkWireRenderState> rs = {
+        {core::RS_CULL_MODE, 3u},  // D3DCULL_CCW (matches CW X-Ray quad)
+        {core::RS_FILL_MODE, 3u},  // D3DFILL_SOLID
+        {core::RS_COLOR_WRITE_ENABLE, 0xfu},
+        {core::RS_CLIP_PLANE_ENABLE, 0u},
+        {core::RS_SCISSOR_TEST_ENABLE, 0u},
+        {core::RS_LIGHTING, 0u},
+        {core::RS_Z_ENABLE, 1u},
+        {core::RS_Z_FUNC, 8u},  // D3DCMP_ALWAYS
+        {core::RS_Z_WRITE_ENABLE, 0u},
+        {core::RS_ALPHA_TEST_ENABLE, 1u},
+        {core::RS_ALPHA_FUNC, 8u},  // D3DCMP_ALWAYS
+        {core::RS_STENCIL_ENABLE, 1u},
+        {core::RS_STENCIL_FUNC, 8u},  // D3DCMP_ALWAYS
+        {core::RS_TWO_SIDED_STENCIL_MODE,
+         (kind == Scene25Case::NegativeTwoSidedCcwStencil) ? 1u : 0u},
+        {core::RS_STENCIL_CCW_FUNC,
+         (kind == Scene25Case::NegativeTwoSidedCcwStencil) ? 3u /* EQUAL */ : 8u},
+        {core::RS_ALPHABLEND_ENABLE, 1u},
+        {core::RS_SRC_BLEND, 2u},   // ONE
+        {core::RS_DEST_BLEND, 1u},  // ZERO
+        {core::RS_BLEND_OP, 1u},    // ADD
+        {core::RS_SEPARATE_ALPHA_BLEND_ENABLE,
+         (kind == Scene25Case::NegativeSeparateAlphaBlend) ? 1u : 0u},
+        {core::RS_SRC_BLEND_ALPHA,
+         (kind == Scene25Case::NegativeSeparateAlphaBlend) ? 5u /* SRCALPHA */ : 2u},
+        {core::RS_DEST_BLEND_ALPHA,
+         (kind == Scene25Case::NegativeSeparateAlphaBlend) ? 6u /* INVSRCALPHA */ : 1u},
+        {core::RS_BLEND_OP_ALPHA, 1u},
+        {core::RS_SRGB_WRITE_ENABLE, 0u},
+    };
+    Wire w2;
+    emitBindTargets(w2, rt.surf, nullptr, rs);
+    D9CCommandChunkWireDrawHeader dh{};
+    dh.primitiveType = 4u;  // D3DPT_TRIANGLELIST
+    dh.primitiveCount = 2u;
+    dh.stride = sizeof(Vertex);
+    Section up = arraySection(D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, verts);
+    up.elementSize = 1;
+    up.count = static_cast<unsigned>(up.bytes.size());
+    w2.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, makeStatePayload(dh, {up}));
+    emitStretchRect(w2, rt.surf, f.backbuffer);
+    f.submit(w2);
+  }
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
 int main() {
   setenv("DXMT9_METAL_OCCLUSION", "1", 1);
   verifyResolver();
@@ -2260,6 +2353,46 @@ int main() {
           "TBDR failed closed when live UMA PS constant holds misaligned UV bias");
   }
 
-  std::printf("PASS: pass_lowering_differential_oracle_spec (24 Metal 4 GPU scenes + resolver)\n");
+  {
+    const auto consA = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Conservative, Scene25Case::PositiveXrayEpsAndNoOpRs);
+    const auto tbdrA = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Tbdr, Scene25Case::PositiveXrayEpsAndNoOpRs);
+    checkExactParity("scene25a-fullscreen-overwrite-xray-eps-noop-rs", consA, tbdrA);
+    check(tbdrA.stats.fullscreenOverwriteDontCareLoads >= 1u,
+          "TBDR applied DontCare load on X-Ray +1e-5 POSITIONT quad with no-op RS");
+    // Verify top-left pixel (0, 0) actually rasterized solidGreen (BGRA: 0x40, 0xc0, 0x20, 0x80),
+    // NOT leftover magenta (0xff, 0x00, 0xff, 0xff)!
+    check(consA.pixels[0] == 0x40 && consA.pixels[1] == 0xc0 && consA.pixels[2] == 0x20,
+          "Apple Silicon hardware rasterizer snapped (0.5+1e-5) and covered pixel (0, 0)");
+
+    const auto consB = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Conservative, Scene25Case::NegativeInsetBeyondSubpixel);
+    const auto tbdrB = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Tbdr, Scene25Case::NegativeInsetBeyondSubpixel);
+    checkExactParity("scene25b-fullscreen-overwrite-fail-closed-inset", consB, tbdrB);
+    check(tbdrB.stats.fullscreenOverwriteDontCareLoads == 0u,
+          "TBDR failed closed on 0.05px inset quad");
+    check(consB.pixels[0] == 0xff && consB.pixels[1] == 0x00 && consB.pixels[2] == 0xff,
+          "0.05px inset quad genuinely misses pixel (0, 0) and preserves magenta");
+
+    const auto consC = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Conservative, Scene25Case::NegativeSeparateAlphaBlend);
+    const auto tbdrC = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Tbdr, Scene25Case::NegativeSeparateAlphaBlend);
+    checkExactParity("scene25c-fullscreen-overwrite-fail-closed-sep-alpha", consC, tbdrC);
+    check(tbdrC.stats.fullscreenOverwriteDontCareLoads == 0u,
+          "TBDR failed closed on non-identity separate alpha blend");
+
+    const auto consD = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Conservative, Scene25Case::NegativeTwoSidedCcwStencil);
+    const auto tbdrD = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Tbdr, Scene25Case::NegativeTwoSidedCcwStencil);
+    checkExactParity("scene25d-fullscreen-overwrite-fail-closed-twosided-stencil", consD, tbdrD);
+    check(tbdrD.stats.fullscreenOverwriteDontCareLoads == 0u,
+          "TBDR failed closed on two-sided stencil with CCW != ALWAYS");
+  }
+
+  std::printf("PASS: pass_lowering_differential_oracle_spec (25 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

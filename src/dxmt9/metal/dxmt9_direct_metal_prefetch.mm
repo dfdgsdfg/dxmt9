@@ -828,7 +828,10 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
   // with no alpha-test, stencil rejection, or depth-compare rejection.
   // Alpha blend blocks Color overwrite (bits 0..3) but NOT Depth overwrite (bit 4).
   const std::uint32_t cullMode = s.renderStates[RS_CULL_MODE];
-  if (s.renderStates[RS_ALPHA_TEST_ENABLE] != 0u || s.renderStates[RS_STENCIL_ENABLE] != 0u ||
+  if (!alphaTestIsAlwaysPass(s.renderStates[RS_ALPHA_TEST_ENABLE], s.renderStates[RS_ALPHA_FUNC]) ||
+      !stencilTestIsAlwaysPass(s.renderStates[RS_STENCIL_ENABLE], s.renderStates[RS_STENCIL_FUNC],
+                               s.renderStates[RS_TWO_SIDED_STENCIL_MODE],
+                               s.renderStates[RS_STENCIL_CCW_FUNC]) ||
       s.renderStates[RS_CLIP_PLANE_ENABLE] != 0u ||
       s.renderStates[RS_FILL_MODE] != 3u /* D3DFILL_SOLID */ ||
       (cullMode != 1u /* NONE */ && cullMode != 2u /* CW */ && cullMode != 3u /* CCW */)) {
@@ -858,7 +861,11 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
   }
 
   // Determine common RT dimensions & candidate RT/Depth mask (bits 0..3 = RT0..3, bit 4 = Depth).
-  const bool alphaBlendOff = (s.renderStates[RS_ALPHABLEND_ENABLE] == 0u);
+  const bool alphaBlendOff = blendIsOpaqueOverwrite(
+      s.renderStates[RS_ALPHABLEND_ENABLE], s.renderStates[RS_SRC_BLEND],
+      s.renderStates[RS_DEST_BLEND], s.renderStates[RS_BLEND_OP],
+      s.renderStates[RS_SEPARATE_ALPHA_BLEND_ENABLE], s.renderStates[RS_SRC_BLEND_ALPHA],
+      s.renderStates[RS_DEST_BLEND_ALPHA], s.renderStates[RS_BLEND_OP_ALPHA]);
   std::uint32_t rtW = 0u, rtH = 0u;
   std::uint8_t candidateMask = 0u;
   constexpr std::array<std::uint32_t, 4> kColorWriteRs = {
