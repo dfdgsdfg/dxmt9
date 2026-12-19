@@ -37,6 +37,9 @@ lean_lib Dxmt9Reduction where
 @[default_target]
 lean_lib Dxmt9Formal where
 
+@[default_target]
+lean_lib Dxmt9Semantics where
+
 lean_exe «dxmt9-ring-lean-oracle» where
   root := `Dxmt9Rings.OracleMain
 
@@ -45,3 +48,6 @@ lean_exe «dxmt9-state-lean-oracle» where
 
 lean_exe «dxmt9-formal-lean-oracle» where
   root := `Dxmt9Formal.OracleMain
+
+lean_exe «dxmt9-semantics-lean-oracle» where
+  root := `Dxmt9Semantics.OracleMain

@@ -271,6 +271,33 @@ test('dxmt9-formal-lean-differential-spec', formal_lean_differential_prop_spec,
      env: dxmt9_native_test_env,
      suite: ['verification', 'metal', 'cpu'],)
 
+semantics_lean_differential_prop_spec = executable(
+  'dxmt9-semantics-lean-differential-spec',
+  'semantics_lean_differential_prop_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-semantics-lean-differential-spec', semantics_lean_differential_prop_spec,
+     args: [join_paths(meson.project_source_root(),
+                       'specs/verification/lean/.lake/build/bin/dxmt9-semantics-lean-oracle')],
+     env: dxmt9_native_test_env,
+     suite: ['verification', 'metal', 'cpu'],)
+
+semantics_metal_gpu_oracle_spec = executable(
+  'dxmt9-semantics-metal-gpu-oracle-spec',
+  'semantics_metal_oracle_gpu_spec.mm',
+  objcpp_args: ['-fobjc-arc'],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep,
+    dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-semantics-metal-gpu-oracle-spec', semantics_metal_gpu_oracle_spec,
+     env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
+     is_parallel: false, timeout: 60,
+     suite: ['verification', 'metal', 'gpu'],)
+
 cross_chunk_render_graph_prop_spec = executable(
   'dxmt9-cross-chunk-render-graph-prop-spec',
   'cross_chunk_render_graph_prop_spec.cpp',

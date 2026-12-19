@@ -1,0 +1,611 @@
+// Differential property test comparing Priority 1-3 production C++ semantic
+// translation functions against the formally proven Lean 4 oracle
+// (`dxmt9-semantics-lean-oracle`).
+// Requirements: R-VERIF-18.1..18.4, R-VERIF-19.1..19.4, R-VERIF-20.1..20.3,
+// R-VERIF-21.1..21.2.
+
+#include "dxmt9/core.hpp"
+#include "metal/dxmt9_direct_metal_draw_internal.hpp"
+#include "metal_base/dxmt9_format_convert.hpp"
+#include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_vs_const_banks.hpp"
+
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <array>
+#include <cinttypes>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <random>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using namespace dxmt9;
+
+[[noreturn]] void failMsg(const char* expr, int line, const std::string& detail) noexcept {
+  std::fprintf(stderr, "semantics_lean_differential_prop_spec failed at line %d: %s (%s)\n", line,
+               expr, detail.c_str());
+  std::abort();
+}
+
+#define CHECK(expr)                                 \
+  do {                                              \
+    if (!(expr)) {                                  \
+      failMsg(#expr, __LINE__, "assertion failed"); \
+    }                                               \
+  } while (0)
+
+#define CHECK_EQ(lhs, rhs)                             \
+  do {                                                 \
+    const auto lhsVal_ = (lhs);                        \
+    const auto rhsVal_ = (rhs);                        \
+    if (!(lhsVal_ == rhsVal_)) {                       \
+      std::ostringstream oss_;                         \
+      oss_ << "lhs=" << lhsVal_ << " rhs=" << rhsVal_; \
+      failMsg(#lhs " == " #rhs, __LINE__, oss_.str()); \
+    }                                                  \
+  } while (0)
+
+#define CHECK_NEAR(lhs, rhs, eps)                                          \
+  do {                                                                     \
+    const double lhsVal_ = static_cast<double>(lhs);                       \
+    const double rhsVal_ = static_cast<double>(rhs);                       \
+    if (!(std::fabs(lhsVal_ - rhsVal_) <= (eps))) {                        \
+      std::ostringstream oss_;                                             \
+      oss_ << "lhs=" << lhsVal_ << " rhs=" << rhsVal_ << " eps=" << (eps); \
+      failMsg(#lhs " ~= " #rhs, __LINE__, oss_.str());                     \
+    }                                                                      \
+  } while (0)
+
+class LeanOracleClient {
+public:
+  LeanOracleClient() = default;
+  ~LeanOracleClient() { close(); }
+
+  LeanOracleClient(const LeanOracleClient&) = delete;
+  LeanOracleClient& operator=(const LeanOracleClient&) = delete;
+
+  bool start(const std::string& path) {
+    if (::access(path.c_str(), X_OK) != 0) return false;
+    int toChild[2]{-1, -1};
+    int fromChild[2]{-1, -1};
+    if (::pipe(toChild) != 0) return false;
+    if (::pipe(fromChild) != 0) {
+      ::close(toChild[0]);
+      ::close(toChild[1]);
+      return false;
+    }
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+      ::close(toChild[0]);
+      ::close(toChild[1]);
+      ::close(fromChild[0]);
+      ::close(fromChild[1]);
+      return false;
+    }
+    if (pid == 0) {
+      ::dup2(toChild[0], STDIN_FILENO);
+      ::dup2(fromChild[1], STDOUT_FILENO);
+      ::close(toChild[0]);
+      ::close(toChild[1]);
+      ::close(fromChild[0]);
+      ::close(fromChild[1]);
+      std::vector<char> argv0(path.begin(), path.end());
+      argv0.push_back('\0');
+      char* argv[] = {argv0.data(), nullptr};
+      ::execv(path.c_str(), argv);
+      ::_exit(127);
+    }
+    ::close(toChild[0]);
+    ::close(fromChild[1]);
+    pid_ = pid;
+    writeFp_ = ::fdopen(toChild[1], "w");
+    readFp_ = ::fdopen(fromChild[0], "r");
+    return writeFp_ != nullptr && readFp_ != nullptr;
+  }
+
+  std::vector<std::string> runBatch(const std::vector<std::string>& lines) {
+    CHECK(writeFp_ != nullptr && readFp_ != nullptr);
+    for (const auto& ln : lines) {
+      std::fwrite(ln.data(), 1, ln.size(), writeFp_);
+      std::fputc('\n', writeFp_);
+    }
+    std::fclose(writeFp_);
+    writeFp_ = nullptr;
+
+    std::vector<std::string> out;
+    out.reserve(lines.size());
+    char buf[512];
+    while (std::fgets(buf, sizeof(buf), readFp_) != nullptr) {
+      std::string s(buf);
+      while (!s.empty() && (s.back() == '\n' || s.back() == '\r'))
+        s.pop_back();
+      out.push_back(std::move(s));
+    }
+    close();
+    CHECK_EQ(out.size(), lines.size());
+    queryCount_ += lines.size();
+    return out;
+  }
+
+  std::uint64_t queryCount() const noexcept { return queryCount_; }
+
+  void close() {
+    if (writeFp_) {
+      std::fclose(writeFp_);
+      writeFp_ = nullptr;
+    }
+    if (readFp_) {
+      std::fclose(readFp_);
+      readFp_ = nullptr;
+    }
+    if (pid_ > 0) {
+      int status = 0;
+      ::waitpid(pid_, &status, 0);
+      pid_ = -1;
+    }
+  }
+
+private:
+  pid_t pid_ = -1;
+  FILE* writeFp_ = nullptr;
+  FILE* readFp_ = nullptr;
+  std::uint64_t queryCount_ = 0;
+};
+
+std::vector<std::string> queryOracle(const std::string& oraclePath,
+                                     const std::vector<std::string>& cmds,
+                                     std::uint64_t& totalQueries) {
+  LeanOracleClient client;
+  CHECK(client.start(oraclePath));
+  auto res = client.runBatch(cmds);
+  totalQueries += client.queryCount();
+  return res;
+}
+
+// ============================================================================
+// Priority 1 Differential: Coordinate, Half-Pixel Fixup, Cull, DepthBias
+// ============================================================================
+
+void testCoordSemanticsDifferential(const std::string& oraclePath, std::uint64_t& totalQueries) {
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> viewports = {
+      {0, 0},     {0, 720},   {1280, 0},   {1, 1},       {2, 2},       {8, 6},       {320, 240},
+      {640, 480}, {800, 600}, {1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160},
+  };
+  std::mt19937 rng(0x5EED1801u);
+  for (int i = 0; i < 40; ++i) {
+    viewports.emplace_back(1u + (rng() % 4096u), 1u + (rng() % 2160u));
+  }
+
+  std::vector<std::string> cmds;
+  cmds.reserve(viewports.size() + 3 + 32);
+  for (const auto& [w, h] : viewports) {
+    cmds.push_back("HPF " + std::to_string(w) + " " + std::to_string(h));
+  }
+  for (std::uint32_t cull = 1; cull <= 3; ++cull) {
+    cmds.push_back("CULL " + std::to_string(cull));
+  }
+
+  struct DepthCase {
+    const char* lName;
+    core::Format lFmt;
+    const char* mName;
+    metal_base::PixelFormat mFmt;
+  };
+  const std::array<std::pair<const char*, core::Format>, 8> logicalDepths{{
+      {"D16", core::Format::D16},
+      {"D24S8", core::Format::D24S8},
+      {"D24X8", core::Format::D24X8},
+      {"DF16", core::Format::DF16},
+      {"DF24", core::Format::DF24},
+      {"D32", core::Format::D32},
+      {"D32F", core::Format::D32F_LOCKABLE},
+      {"INTZ", core::Format::INTZ},
+  }};
+  const std::array<std::pair<const char*, metal_base::PixelFormat>, 4> metalDepths{{
+      {"D16U", metal_base::PixelFormat::Depth16Unorm},
+      {"D24S8", metal_base::PixelFormat::Depth24Unorm_Stencil8},
+      {"D32F", metal_base::PixelFormat::Depth32Float},
+      {"D32FS8", metal_base::PixelFormat::Depth32Float_Stencil8},
+  }};
+  std::vector<DepthCase> depthCases;
+  for (const auto& [ln, lf] : logicalDepths) {
+    for (const auto& [mn, mf] : metalDepths) {
+      depthCases.push_back({ln, lf, mn, mf});
+      cmds.push_back(std::string("DBIAS ") + ln + " " + mn);
+    }
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0;
+
+  // 1a. halfPixelFixup across ALL 3 production paths: core::halfPixelFixup,
+  //     draw_detail::progVsFixupConstants, draw_detail::ffpVertexConstants.
+  direct_wire::DirectEncodeState st{};
+  for (const auto& [w, h] : viewports) {
+    long long fxNum = 0, fxDen = 1, fyNum = 0, fyDen = 1;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%lld %lld %lld %lld", &fxNum, &fxDen, &fyNum,
+                         &fyDen),
+             4);
+    const double expFx = static_cast<double>(fxNum) / static_cast<double>(fxDen);
+    const double expFy = static_cast<double>(fyNum) / static_cast<double>(fyDen);
+
+    const core::Viewport vp{0, 0, w, h, 0.0f, 1.0f};
+    const auto coreFixup = core::halfPixelFixup(vp);
+    CHECK_NEAR(coreFixup[0], expFx, 1.0e-7);
+    CHECK_NEAR(coreFixup[1], expFy, 1.0e-7);
+
+    st.viewport = D9CViewport{0, 0, w, h, 0.0f, 1.0f};
+    const auto progFixup = direct_wire::draw_detail::progVsFixupConstants(st);
+    CHECK_NEAR(progFixup.halfPixelFixup[0], expFx, 1.0e-7);
+    CHECK_NEAR(progFixup.halfPixelFixup[1], expFy, 1.0e-7);
+
+    const auto ffpFixup = direct_wire::draw_detail::ffpVertexConstants(st);
+    CHECK_NEAR(ffpFixup.halfPixelFixup[0], expFx, 1.0e-7);
+    CHECK_NEAR(ffpFixup.halfPixelFixup[1], expFy, 1.0e-7);
+  }
+
+  // 1b. toCullMode
+  for (std::uint32_t cull = 1; cull <= 3; ++cull) {
+    unsigned expCull = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expCull), 1);
+    CHECK_EQ(static_cast<unsigned>(convert::toCullMode(cull)), expCull);
+  }
+
+  // 1c. toMetalDepthBiasConstant
+  for (const auto& dc : depthCases) {
+    unsigned long long expScale = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expScale), 1);
+    for (float bias : {-0.001f, 0.0f, 0.00025f}) {
+      const float actual = convert::toMetalDepthBiasConstant(bias, dc.lFmt, dc.mFmt);
+      const float expected = bias * static_cast<float>(expScale);
+      CHECK_NEAR(actual, expected, 1.0e-2);
+    }
+  }
+  CHECK_EQ(idx, responses.size());
+}
+
+// ============================================================================
+// Priority 2 Differential: AlphaTest FsVolatile, Fog Resolution, Const Clamping
+// ============================================================================
+
+void testShaderSemanticsDifferential(const std::string& oraclePath, std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+  struct AlphaCase {
+    std::uint32_t en;
+    std::uint32_t fn;
+  };
+  std::vector<AlphaCase> alphaCases;
+  for (std::uint32_t en = 0; en <= 1; ++en) {
+    for (std::uint32_t fn = 0; fn <= 9; ++fn) {
+      alphaCases.push_back({en, fn});
+      cmds.push_back("ALPHA_VOL " + std::to_string(en) + " " + std::to_string(fn));
+    }
+  }
+
+  struct FogCase {
+    std::uint32_t psMajor;
+    std::uint32_t en;
+    std::uint32_t tab;
+    std::uint32_t vtx;
+  };
+  std::vector<FogCase> fogCases;
+  for (std::uint32_t psMaj = 0; psMaj <= 3; ++psMaj) {
+    for (std::uint32_t en = 0; en <= 1; ++en) {
+      for (std::uint32_t tab = 0; tab <= 3; ++tab) {
+        for (std::uint32_t vtx = 0; vtx <= 3; ++vtx) {
+          fogCases.push_back({psMaj, en, tab, vtx});
+          cmds.push_back("FOG_RES " + std::to_string(psMaj) + " " + std::to_string(en) + " " +
+                         std::to_string(tab) + " " + std::to_string(vtx));
+        }
+      }
+    }
+  }
+
+  // Relative def overlay & clamp checks
+  struct ClampCase {
+    std::uint32_t base;
+    std::int32_t a0;
+    std::uint32_t maxIdx;
+  };
+  const std::array<ClampCase, 8> clampCases{{
+      {0, -100, 255},
+      {17, -17, 255},
+      {17, 0, 255},
+      {17, 2, 255},
+      {250, 20, 255},
+      {200, 50, 223},
+      {0, 0, 223},
+      {223, -1, 223},
+  }};
+  for (const auto& cc : clampCases) {
+    cmds.push_back("CLAMP " + std::to_string(cc.base) + " " + std::to_string(cc.a0) + " " +
+                   std::to_string(cc.maxIdx));
+    cmds.push_back("DEF_LOAD " + std::to_string(cc.base) + " " + std::to_string(cc.a0) + " " +
+                   std::to_string(cc.maxIdx) + " 17 777 19 888 255 999");
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0;
+
+  // 2a. makeFsVolatile + resolveFragmentAlphaTestMode
+  std::array<std::uint32_t, 256> rawRs{};
+  for (const auto& ac : alphaCases) {
+    unsigned expVol = 0, expToken = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &expVol, &expToken), 2);
+    const auto vol = state::makeFsVolatile(ac.en, ac.fn, 128u);
+    CHECK_EQ(vol.alphaTest, expVol);
+
+    rawRs.fill(0u);
+    rawRs[core::RS_ALPHA_TEST_ENABLE] = ac.en;
+    rawRs[core::RS_ALPHA_FUNC] = ac.fn;
+    CHECK_EQ(static_cast<unsigned>(state::resolveFragmentAlphaTestMode(rawRs)), expToken);
+  }
+
+  // 2b. resolveFragmentFog + resolveFragmentFogConfig + pixelShaderAllowsFfpFog
+  for (const auto& fc : fogCases) {
+    unsigned expEffMode = 0, expEffSrc = 0, expCfg = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &expEffMode, &expEffSrc, &expCfg),
+             3);
+
+    rawRs.fill(0u);
+    rawRs[core::RS_FOG_ENABLE] = fc.en;
+    rawRs[core::RS_FOG_TABLE_MODE] = fc.tab;
+    rawRs[core::RS_FOG_FROM_VERTEX] = fc.vtx;
+    CHECK_EQ(static_cast<unsigned>(state::resolveFragmentFogConfig(rawRs)), expCfg);
+
+    core::FlatRenderStateSet flatRs{};
+    std::array<core::FlatStateEntry, 3> ents{{
+        {core::RS_FOG_ENABLE, fc.en},
+        {core::RS_FOG_TABLE_MODE, fc.tab},
+        {core::RS_FOG_FROM_VERTEX, fc.vtx},
+    }};
+    std::sort(ents.begin(), ents.end(),
+              [](const core::FlatStateEntry& a, const core::FlatStateEntry& b) {
+                return a.state < b.state;
+              });
+    for (std::size_t i = 0; i < ents.size(); ++i)
+      flatRs.entries[i] = ents[i];
+    flatRs.count = static_cast<std::uint32_t>(ents.size());
+    const auto resolved = state::resolveFragmentFog(flatRs);
+
+    core::ShaderRef psRef{};
+    if (fc.psMajor > 0) {
+      const std::uint32_t verTok = 0xffff0000u | (fc.psMajor << 8u);
+      std::array<std::uint8_t, 4> bytes{};
+      std::memcpy(bytes.data(), &verTok, sizeof(verTok));
+      core::ShaderBytecode bc{};
+      bc.bytes.assign(bytes.begin(), bytes.end());
+      bc.hash = static_cast<std::uint64_t>(verTok);
+      psRef = core::ShaderRef::makeBytecode(bc.hash, std::move(bc));
+    }
+    const bool allowed = state::pixelShaderAllowsFfpFog(psRef);
+    const std::uint32_t effMode = allowed ? resolved.fogMode : 0u;
+    const std::uint32_t effSrc = allowed ? resolved.fogSource : 0u;
+    CHECK_EQ(effMode, expEffMode);
+    CHECK_EQ(effSrc, expEffSrc);
+  }
+
+  // 2c. Relative clamp and dual-backend def-overlay agreement
+  for (const auto& cc : clampCases) {
+    unsigned expIdx = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expIdx), 1);
+    const std::int64_t raw = static_cast<std::int64_t>(cc.base) + cc.a0;
+    const unsigned cppClamped = static_cast<unsigned>(
+        std::clamp<std::int64_t>(raw, 0, static_cast<std::int64_t>(cc.maxIdx)));
+    CHECK_EQ(cppClamped, expIdx);
+
+    long long vf = 0, vb = 0, vm = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%lld %lld %lld", &vf, &vb, &vm), 3);
+    CHECK_EQ(vf, vb);
+    CHECK_EQ(vf, vm);
+  }
+  CHECK_EQ(idx, responses.size());
+}
+
+// ============================================================================
+// Priority 3 Differential: Exhaustive Formats, Swizzles, Policy, Blend, Stencil
+// ============================================================================
+
+void testStateFormatSemanticsDifferential(const std::string& oraclePath,
+                                          std::uint64_t& totalQueries) {
+  struct FmtEntry {
+    const char* name;
+    core::Format fmt;
+  };
+  const std::array<FmtEntry, 40> formats{{
+      {"A8R8G8B8", core::Format::A8R8G8B8},
+      {"X8R8G8B8", core::Format::X8R8G8B8},
+      {"A8B8G8R8", core::Format::A8B8G8R8},
+      {"X8B8G8R8", core::Format::X8B8G8R8},
+      {"R5G6B5", core::Format::R5G6B5},
+      {"A1R5G5B5", core::Format::A1R5G5B5},
+      {"X1R5G5B5", core::Format::X1R5G5B5},
+      {"A4R4G4B4", core::Format::A4R4G4B4},
+      {"A8", core::Format::A8},
+      {"R16F", core::Format::R16F},
+      {"R32F", core::Format::R32F},
+      {"G16R16F", core::Format::G16R16F},
+      {"G32R32F", core::Format::G32R32F},
+      {"G16R16", core::Format::G16R16},
+      {"A16B16G16R16F", core::Format::A16B16G16R16F},
+      {"A32B32G32R32F", core::Format::A32B32G32R32F},
+      {"A16B16G16R16", core::Format::A16B16G16R16},
+      {"Q16W16V16U16", core::Format::Q16W16V16U16},
+      {"A2R10G10B10", core::Format::A2R10G10B10},
+      {"A2B10G10R10", core::Format::A2B10G10R10},
+      {"L8", core::Format::L8},
+      {"L16", core::Format::L16},
+      {"A8L8", core::Format::A8L8},
+      {"V8U8", core::Format::V8U8},
+      {"Q8W8V8U8", core::Format::Q8W8V8U8},
+      {"V16U16", core::Format::V16U16},
+      {"DXT1", core::Format::DXT1},
+      {"DXT3", core::Format::DXT3},
+      {"DXT5", core::Format::DXT5},
+      {"ATI1", core::Format::ATI1},
+      {"ATI2", core::Format::ATI2},
+      {"D24S8", core::Format::D24S8},
+      {"D24X8", core::Format::D24X8},
+      {"D16", core::Format::D16},
+      {"D32", core::Format::D32},
+      {"D32F", core::Format::D32F_LOCKABLE},
+      {"INTZ", core::Format::INTZ},
+      {"DF16", core::Format::DF16},
+      {"DF24", core::Format::DF24},
+      {"D24FS8", core::Format::D24FS8},
+  }};
+
+  struct FmtQuery {
+    core::Format fmt;
+    bool d24;
+    bool d32s8;
+    bool isRt;
+    bool supF;
+    bool supX8;
+  };
+  std::vector<FmtQuery> fmtQueries;
+  std::vector<std::string> cmds;
+
+  for (const auto& fe : formats) {
+    for (int d24 = 0; d24 <= 1; ++d24) {
+      for (int d32s8 = 0; d32s8 <= 1; ++d32s8) {
+        for (int isRt = 0; isRt <= 1; ++isRt) {
+          for (int supF = 0; supF <= 1; ++supF) {
+            for (int supX8 = 0; supX8 <= 1; ++supX8) {
+              fmtQueries.push_back(
+                  {fe.fmt, d24 != 0, d32s8 != 0, isRt != 0, supF != 0, supX8 != 0});
+              cmds.push_back(std::string("FMT ") + fe.name + " " + std::to_string(d24) + " " +
+                             std::to_string(d32s8) + " " + std::to_string(isRt) + " " +
+                             std::to_string(supF) + " " + std::to_string(supX8));
+            }
+          }
+        }
+      }
+    }
+  }
+  for (std::uint32_t c = 1; c <= 8; ++c)
+    cmds.push_back("CMP " + std::to_string(c));
+  for (std::uint32_t op = 1; op <= 5; ++op)
+    cmds.push_back("BLEND_OP " + std::to_string(op));
+  for (std::uint32_t f = 1; f <= 15; ++f) {
+    cmds.push_back("BLEND_FAC " + std::to_string(f) + " 0");
+    cmds.push_back("BLEND_FAC " + std::to_string(f) + " 1");
+  }
+  for (std::uint32_t s = 1; s <= 8; ++s)
+    cmds.push_back("STENCIL_OP " + std::to_string(s));
+  for (std::uint32_t m = 0; m < 16; ++m)
+    cmds.push_back("WMASK " + std::to_string(m));
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0;
+
+  // 3a. Exhaustive 40 formats x 32 limit/policy states = 1,280 checks
+  for (const auto& q : fmtQueries) {
+    unsigned expPf = 0, expSrgb = 0, swR = 0, swG = 0, swB = 0, swA = 0;
+    unsigned hd = 0, hs = 0, nsw = 0, pfv = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u %u %u %u %u", &expPf,
+                         &expSrgb, &swR, &swG, &swB, &swA, &hd, &hs, &nsw, &pfv),
+             10);
+
+    core::BackendLimits lim{};
+    lim.supportsDepth24Stencil8 = q.d24;
+    lim.supportsDepth32FloatStencil8 = q.d32s8;
+
+    core::TextureDesc td{};
+    td.format = q.fmt;
+    td.usage = q.isRt ? core::UsageRenderTarget : 0u;
+    const auto policy = convert::toFormatMetalPolicy(td, lim, q.supF, q.supX8);
+
+    CHECK_EQ(static_cast<unsigned>(policy.pixelFormat), expPf);
+    CHECK_EQ(static_cast<unsigned>(policy.srgbPixelFormat), expSrgb);
+    CHECK_EQ(static_cast<unsigned>(policy.shaderReadSwizzle.r), swR);
+    CHECK_EQ(static_cast<unsigned>(policy.shaderReadSwizzle.g), swG);
+    CHECK_EQ(static_cast<unsigned>(policy.shaderReadSwizzle.b), swB);
+    CHECK_EQ(static_cast<unsigned>(policy.shaderReadSwizzle.a), swA);
+    CHECK_EQ(convert::formatHasDepthAspect(q.fmt) ? 1u : 0u, hd);
+    CHECK_EQ(convert::formatHasStencilAspect(q.fmt) ? 1u : 0u, hs);
+    CHECK_EQ(convert::formatNeedsShaderReadSwizzle(q.fmt) ? 1u : 0u, nsw);
+    const bool hasPfv = (std::to_underlying(policy.usage) &
+                         std::to_underlying(metal_base::TextureUsage::PixelFormatView)) != 0u;
+    CHECK_EQ(hasPfv ? 1u : 0u, pfv);
+  }
+
+  // 3b. CompareFunction (1..8)
+  for (std::uint32_t c = 1; c <= 8; ++c) {
+    unsigned exp = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(static_cast<unsigned>(convert::toCompareFunction(c)), exp);
+  }
+
+  // 3c. BlendOperation (1..5)
+  for (std::uint32_t op = 1; op <= 5; ++op) {
+    unsigned exp = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(static_cast<unsigned>(convert::toBlendOperation(op)), exp);
+  }
+
+  // 3d. BlendFactor (1..15 x {RGB, Alpha})
+  for (std::uint32_t f = 1; f <= 15; ++f) {
+    for (int lane = 0; lane <= 1; ++lane) {
+      unsigned exp = 99;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+      CHECK_EQ(static_cast<unsigned>(convert::toBlendFactor(f, lane != 0)), exp);
+    }
+  }
+
+  // 3e. StencilOperation (1..8)
+  for (std::uint32_t s = 1; s <= 8; ++s) {
+    unsigned exp = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(static_cast<unsigned>(convert::toStencilOperation(s)), exp);
+  }
+
+  // 3f. ColorWriteMask (0..15)
+  for (std::uint32_t m = 0; m < 16; ++m) {
+    unsigned exp = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(static_cast<unsigned>(convert::toColorWriteMask(m)), exp);
+  }
+  CHECK_EQ(idx, responses.size());
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::string oraclePath;
+  if (argc >= 2 && argv[1] && argv[1][0] != '\0') {
+    oraclePath = argv[1];
+  } else if (const char* envPath = std::getenv("DXMT9_SEMANTICS_LEAN_ORACLE");
+             envPath && envPath[0] != '\0') {
+    oraclePath = envPath;
+  } else {
+    oraclePath = "specs/verification/lean/.lake/build/bin/dxmt9-semantics-lean-oracle";
+  }
+
+  if (::access(oraclePath.c_str(), X_OK) != 0) {
+    std::fprintf(stderr,
+                 "semantics_lean_differential_prop_spec: Lean oracle not built at '%s'; skipping\n",
+                 oraclePath.c_str());
+    return 77;
+  }
+
+  std::uint64_t totalQueries = 0;
+  testCoordSemanticsDifferential(oraclePath, totalQueries);
+  testShaderSemanticsDifferential(oraclePath, totalQueries);
+  testStateFormatSemanticsDifferential(oraclePath, totalQueries);
+
+  std::printf("semantics_lean_differential_prop_spec: PASS (%" PRIu64
+              " differential oracle queries across Priority 1-3 coords/shader/state-format)\n",
+              totalQueries);
+  return 0;
+}

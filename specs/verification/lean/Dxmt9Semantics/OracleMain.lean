@@ -1,0 +1,362 @@
+import Dxmt9Semantics
+
+/-!
+# Executable Lean 4 Differential Oracle (`dxmt9-semantics-lean-oracle`, R-VERIF-18..21)
+
+Line-oriented stdin/stdout oracle exporting all Priority 1–3 proved semantic
+translation functions for direct C++ differential verification
+(`dxmt9-semantics-lean-differential-spec`).
+-/
+
+open Dxmt9Semantics.Coord
+open Dxmt9Semantics.Shader
+open Dxmt9Semantics.StateFormat
+
+private def bool01 (b : Bool) : String := if b then "1" else "0"
+
+private def swizzleId : MetalSwizzle → Nat
+  | .zero => 0
+  | .one => 1
+  | .red => 2
+  | .green => 3
+  | .blue => 4
+  | .alpha => 5
+
+private def metalPixelFormatId : MetalPixelFormat → Nat
+  | .a8Unorm => 1
+  | .r8Unorm => 10
+  | .r8UnormSrgb => 11
+  | .r16Unorm => 20
+  | .r16Float => 25
+  | .rg8Unorm => 30
+  | .rg8UnormSrgb => 31
+  | .rg8Snorm => 32
+  | .b5g6r5Unorm => 40
+  | .abgr4Unorm => 42
+  | .bgr5a1Unorm => 43
+  | .r32Float => 55
+  | .rg16Unorm => 60
+  | .rg16Snorm => 62
+  | .rg16Float => 65
+  | .rgba8Unorm => 70
+  | .rgba8UnormSrgb => 71
+  | .rgba8Snorm => 72
+  | .bgra8Unorm => 80
+  | .bgra8UnormSrgb => 81
+  | .rgb10a2Unorm => 90
+  | .bgr10a2Unorm => 94
+  | .rg32Float => 105
+  | .rgba16Unorm => 110
+  | .rgba16Snorm => 112
+  | .rgba16Float => 115
+  | .rgba32Float => 125
+  | .bc1Rgba => 130
+  | .bc1RgbaSrgb => 131
+  | .bc2Rgba => 132
+  | .bc2RgbaSrgb => 133
+  | .bc3Rgba => 134
+  | .bc3RgbaSrgb => 135
+  | .bc4RUnorm => 140
+  | .bc5RgUnorm => 142
+  | .depth16Unorm => 250
+  | .depth32Float => 252
+  | .depth24UnormStencil8 => 255
+  | .depth32FloatStencil8 => 260
+
+private def parseD3dFormat? : String → Option D3dFormat
+  | "A8R8G8B8" => some .a8r8g8b8
+  | "X8R8G8B8" => some .x8r8g8b8
+  | "A8B8G8R8" => some .a8b8g8r8
+  | "X8B8G8R8" => some .x8b8g8r8
+  | "R5G6B5" => some .r5g6b5
+  | "A1R5G5B5" => some .a1r5g5b5
+  | "X1R5G5B5" => some .x1r5g5b5
+  | "A4R4G4B4" => some .a4r4g4b4
+  | "A8" => some .a8
+  | "R16F" => some .r16f
+  | "R32F" => some .r32f
+  | "G16R16F" => some .g16r16f
+  | "G32R32F" => some .g32r32f
+  | "G16R16" => some .g16r16
+  | "A16B16G16R16F" => some .a16b16g16r16f
+  | "A32B32G32R32F" => some .a32b32g32r32f
+  | "A16B16G16R16" => some .a16b16g16r16
+  | "Q16W16V16U16" => some .q16w16v16u16
+  | "A2R10G10B10" => some .a2r10g10b10
+  | "A2B10G10R10" => some .a2b10g10r10
+  | "L8" => some .l8
+  | "L16" => some .l16
+  | "A8L8" => some .a8l8
+  | "V8U8" => some .v8u8
+  | "Q8W8V8U8" => some .q8w8v8u8
+  | "V16U16" => some .v16u16
+  | "DXT1" => some .dxt1
+  | "DXT3" => some .dxt3
+  | "DXT5" => some .dxt5
+  | "ATI1" => some .ati1
+  | "ATI2" => some .ati2
+  | "D24S8" => some .d24s8
+  | "D24X8" => some .d24x8
+  | "D16" => some .d16
+  | "D32" => some .d32
+  | "D32F" => some .d32f
+  | "INTZ" => some .intz
+  | "DF16" => some .df16
+  | "DF24" => some .df24
+  | "D24FS8" => some .d24fs8
+  | _ => none
+
+private def parseLogicalDepth? : String → Option LogicalDepthFmt
+  | "D16" => some .d16
+  | "D24S8" => some .d24s8
+  | "D24X8" => some .d24x8
+  | "DF16" => some .df16
+  | "DF24" => some .df24
+  | "D32" => some .d32
+  | "D32F" => some .d32f
+  | "INTZ" => some .intz
+  | _ => none
+
+private def parseMetalDepth? : String → Option MetalDepthFmt
+  | "D16U" => some .depth16Unorm
+  | "D24S8" => some .depth24UnormStencil8
+  | "D32F" => some .depth32Float
+  | "D32FS8" => some .depth32FloatStencil8
+  | _ => none
+
+private def parseD3dCompare? : Nat → Option D3dCompare
+  | 1 => some .never
+  | 2 => some .less
+  | 3 => some .equal
+  | 4 => some .lessEqual
+  | 5 => some .greater
+  | 6 => some .notEqual
+  | 7 => some .greaterEqual
+  | 8 => some .always
+  | _ => none
+
+private def metalCompareId : MetalCompare → Nat
+  | .never => 0
+  | .less => 1
+  | .equal => 2
+  | .lessEqual => 3
+  | .greater => 4
+  | .notEqual => 5
+  | .greaterEqual => 6
+  | .always => 7
+
+private def parseD3dBlendOp? : Nat → Option D3dBlendOp
+  | 1 => some .add
+  | 2 => some .subtract
+  | 3 => some .revSubtract
+  | 4 => some .min
+  | 5 => some .max
+  | _ => none
+
+private def metalBlendOpId : MetalBlendOp → Nat
+  | .add => 0
+  | .subtract => 1
+  | .reverseSubtract => 2
+  | .min => 3
+  | .max => 4
+
+private def parseD3dBlendFactor? : Nat → Option D3dBlendFactor
+  | 1 => some .zero
+  | 2 => some .one
+  | 3 => some .srcColor
+  | 4 => some .invSrcColor
+  | 5 => some .srcAlpha
+  | 6 => some .invSrcAlpha
+  | 7 => some .destAlpha
+  | 8 => some .invDestAlpha
+  | 9 => some .destColor
+  | 10 => some .invDestColor
+  | 11 => some .srcAlphaSat
+  | 12 => some .bothSrcAlpha
+  | 13 => some .bothInvSrcAlpha
+  | 14 => some .blendFactor
+  | 15 => some .invBlendFactor
+  | _ => none
+
+private def metalBlendFactorId : MetalBlendFactor → Nat
+  | .zero => 0
+  | .one => 1
+  | .sourceColor => 2
+  | .oneMinusSourceColor => 3
+  | .sourceAlpha => 4
+  | .oneMinusSourceAlpha => 5
+  | .destinationColor => 6
+  | .oneMinusDestinationColor => 7
+  | .destinationAlpha => 8
+  | .oneMinusDestinationAlpha => 9
+  | .sourceAlphaSaturated => 10
+  | .blendColor => 11
+  | .oneMinusBlendColor => 12
+  | .blendAlpha => 13
+  | .oneMinusBlendAlpha => 14
+
+private def parseD3dStencilOp? : Nat → Option D3dStencilOp
+  | 1 => some .keep
+  | 2 => some .zero
+  | 3 => some .replace
+  | 4 => some .incrSat
+  | 5 => some .decrSat
+  | 6 => some .invert
+  | 7 => some .incr
+  | 8 => some .decr
+  | _ => none
+
+private def metalStencilOpId : MetalStencilOp → Nat
+  | .keep => 0
+  | .zero => 1
+  | .replace => 2
+  | .incrementClamp => 3
+  | .decrementClamp => 4
+  | .invert => 5
+  | .incrementWrap => 6
+  | .decrementWrap => 7
+
+private def parseD3dCull? : Nat → Option D3dCullMode
+  | 1 => some .none
+  | 2 => some .cw
+  | 3 => some .ccw
+  | _ => none
+
+private def metalCullId : MetalCullMode → Nat
+  | .none => 0
+  | .front => 1
+  | .back => 2
+
+private def parseDefPairs (toks : Array String) (idx : Nat) : List (Nat × Int) :=
+  if _ : idx + 1 < toks.size then
+    match toks[idx]!.toNat?, toks[idx + 1]!.toInt? with
+    | some k, some v => (k, v) :: parseDefPairs toks (idx + 2)
+    | _, _ => []
+  else []
+termination_by toks.size - idx
+
+private def handleLine (line : String) : String :=
+  let toks := (line.trimAscii.toString.splitOn " ").filter (· ≠ "") |>.toArray
+  if toks.isEmpty then ""
+  else
+    match toks[0]! with
+    | "HPF" =>
+      -- HPF <W> <H> -> <fxNum> <fxDen> <fyNum> <fyDen>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some w, some h =>
+          if hw : 0 < w then
+            if hh : 0 < h then
+              let vp : Viewport := ⟨0, 0, w, h, hw, hh⟩
+              let (fx, fy) := halfPixelFixup vp
+              s!"{fx.num} {fx.den} {fy.num} {fy.den}"
+            else "0 1 0 1"
+          else "0 1 0 1"
+        | _, _ => "ERR"
+      else "ERR"
+    | "CULL" =>
+      if toks.size == 2 then
+        match toks[1]!.toNat? >>= parseD3dCull? with
+        | some c => s!"{metalCullId (toMetalCullMode c)}"
+        | none => "ERR"
+      else "ERR"
+    | "DBIAS" =>
+      if toks.size == 3 then
+        match parseLogicalDepth? toks[1]!, parseMetalDepth? toks[2]! with
+        | some l, some m => s!"{depthBiasScale l m}"
+        | _, _ => "ERR"
+      else "ERR"
+    | "CLAMP" =>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toInt?, toks[3]!.toNat? with
+        | some base, some a0, some maxIdx => s!"{clampConstIdx base a0 maxIdx}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "DEF_LOAD" =>
+      -- DEF_LOAD <base> <a0> <maxIdx> <k0> <v0> ...
+      if toks.size ≥ 4 then
+        match toks[1]!.toNat?, toks[2]!.toInt?, toks[3]!.toNat? with
+        | some base, some a0, some maxIdx =>
+          let defs := parseDefPairs toks 4
+          let host : Nat → Int := fun i => 1000 + (i : Int)
+          let vf := lowerConstAirFlatRelative host defs base a0 maxIdx
+          let vb := lowerConstAirBankedRelative host defs base a0 maxIdx
+          let vm := lowerConstMsl host defs base (some a0) maxIdx
+          s!"{vf} {vb} {vm}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "ALPHA_VOL" =>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some en, some fn =>
+          let b := en != 0
+          s!"{makeFsVolatileAlphaTest b fn} {resolveFragmentAlphaTestMode b fn}"
+        | _, _ => "ERR"
+      else "ERR"
+    | "FOG_RES" =>
+      if toks.size == 5 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat? with
+        | some psMaj, some en, some tab, some vtx =>
+          let fog := resolveEffectiveFfpFog psMaj (en != 0) tab vtx
+          let rawFog := resolveFragmentFog (en != 0) tab vtx
+          s!"{fog.1} {fog.2} {encodeFogConfig rawFog}"
+        | _, _, _, _ => "ERR"
+      else "ERR"
+    | "FMT" =>
+      -- FMT <name> <d24> <d32s8> <isRt> <supF> <supX8>
+      if toks.size == 7 then
+        match parseD3dFormat? toks[1]!, toks[2]!.toNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat? with
+        | some fmt, some d24, some d32s8, some isRt, some supF, some supX8 =>
+          let pf := toMetalPixelFormat (d24 != 0) (d32s8 != 0) fmt
+          let srgb := toSrgbPixelFormat pf
+          let sw := toShaderReadSwizzle fmt
+          let hd := formatHasDepthAspect fmt
+          let hs := formatHasStencilAspect fmt
+          let nsw := formatNeedsSwizzle fmt
+          let pfv := policyHasPixelFormatView fmt (d24 != 0) (d32s8 != 0)
+                       (isRt != 0) (supF != 0) (supX8 != 0)
+          s!"{metalPixelFormatId pf} {metalPixelFormatId srgb} {swizzleId sw.r} {swizzleId sw.g} {swizzleId sw.b} {swizzleId sw.a} {bool01 hd} {bool01 hs} {bool01 nsw} {bool01 pfv}"
+        | _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "CMP" =>
+      if toks.size == 2 then
+        match toks[1]!.toNat? >>= parseD3dCompare? with
+        | some c => s!"{metalCompareId (toMetalCompare c)}"
+        | none => "ERR"
+      else "ERR"
+    | "BLEND_OP" =>
+      if toks.size == 2 then
+        match toks[1]!.toNat? >>= parseD3dBlendOp? with
+        | some op => s!"{metalBlendOpId (toMetalBlendOp op)}"
+        | none => "ERR"
+      else "ERR"
+    | "BLEND_FAC" =>
+      if toks.size == 3 then
+        match toks[1]!.toNat? >>= parseD3dBlendFactor?, toks[2]!.toNat? with
+        | some fac, some lane => s!"{metalBlendFactorId (toMetalBlendFactor fac (lane != 0))}"
+        | _, _ => "ERR"
+      else "ERR"
+    | "STENCIL_OP" =>
+      if toks.size == 2 then
+        match toks[1]!.toNat? >>= parseD3dStencilOp? with
+        | some op => s!"{metalStencilOpId (toMetalStencilOp op)}"
+        | none => "ERR"
+      else "ERR"
+    | "WMASK" =>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some m => s!"{toMetalColorWriteMask m}"
+        | none => "ERR"
+      else "ERR"
+    | _ => "ERR"
+
+def main : IO Unit := do
+  let stdin ← IO.getStdin
+  let stdout ← IO.getStdout
+  let content ← stdin.readToEnd
+  for line in content.splitOn "\n" do
+    let resp := handleLine line
+    if !resp.isEmpty then
+      stdout.putStrLn resp
+  stdout.flush

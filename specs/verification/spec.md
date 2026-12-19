@@ -416,7 +416,7 @@ Traceability: `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12`.
 
 Traceability: `R-VERIF-10.1`–`10.9` (rings, implemented),
 `R-VERIF-11.1`–`17.2` (Tier 1–3 stateful and shader-policy subsystems, implemented),
-`R-VERIF-18.1`–`21.3` (D3D9 -> Transform -> Metal API semantic translation soundness, specified).
+`R-VERIF-18.1`–`21.3` (D3D9 -> Transform -> Metal API semantic translation soundness, implemented).
 
 - **Rings (`R-VERIF-10`, active):** See
   [ring-proofs/requirements.md](ring-proofs/requirements.md),
@@ -436,7 +436,7 @@ Traceability: `R-VERIF-10.1`–`10.9` (rings, implemented),
   Lifecycle & Replay Receipts (`R-VERIF-14`), PE↔Unix V2 Chunk Validation
   (`R-VERIF-15`), and Shader Cache Axes / Direct Constant Banks / Backend & FFP
   Gating (`R-VERIF-16`).
-- **API semantic translation soundness (`R-VERIF-18`–`21`, specified):**
+- **API semantic translation soundness (`R-VERIF-18`–`21`, active):**
   See [semantic-proofs/requirements.md](semantic-proofs/requirements.md),
   [semantic-proofs/spec.md](semantic-proofs/spec.md), and
   [semantic-proofs/gap.md](semantic-proofs/gap.md) for the independent

@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Verify the pure Lean 4 API semantic translation proof package (R-VERIF-18..21):
+#  1. Exits 77 (Meson SKIP) when `lake` is not installed on the host.
+#  2. Static-scans all Dxmt9Semantics proof modules for forbidden `sorry`/`admit`/`axiom`.
+#  3. Builds `Dxmt9Semantics` and `dxmt9-semantics-lean-oracle` with `-DwarningAsError=true`.
+#  4. Audits `#print axioms` output across `Dxmt9Semantics/AxiomAudit.lean` (>= 35 theorems)
+#     for zero `sorryAx` and core-only axioms (`propext`, `Classical.choice`, `Quot.sound`).
+#  5. Smoke-tests the executable differential oracle.
+
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+lean_dir="$repo_root/specs/verification/lean"
+
+if ! command -v lake >/dev/null 2>&1; then
+  if [[ -x "${HOME:-}/.elan/bin/lake" ]]; then
+    export PATH="${HOME}/.elan/bin:${PATH}"
+  else
+    echo "verify_lean_semantics: lake/lean4 toolchain not installed; skipping (exit 77)" >&2
+    exit 77
+  fi
+fi
+
+required_files=(
+  "lean-toolchain"
+  "lakefile.lean"
+  "Dxmt9Semantics.lean"
+  "Dxmt9Semantics/Rat.lean"
+  "Dxmt9Semantics/CoordSemantics.lean"
+  "Dxmt9Semantics/ShaderSemantics.lean"
+  "Dxmt9Semantics/StateFormatSemantics.lean"
+  "Dxmt9Semantics/AxiomAudit.lean"
+  "Dxmt9Semantics/OracleMain.lean"
+)
+for rel in "${required_files[@]}"; do
+  if [[ ! -f "$lean_dir/$rel" ]]; then
+    echo "verify_lean_semantics: missing required Lean file: $lean_dir/$rel" >&2
+    exit 1
+  fi
+done
+
+proof_modules=(
+  "Dxmt9Semantics/Rat.lean"
+  "Dxmt9Semantics/CoordSemantics.lean"
+  "Dxmt9Semantics/ShaderSemantics.lean"
+  "Dxmt9Semantics/StateFormatSemantics.lean"
+)
+for rel in "${proof_modules[@]}"; do
+  mod_path="$lean_dir/$rel"
+  if grep -En '(^|[^[:alnum:]_])(sorry|admit)([^[:alnum:]_]|$)' "$mod_path" >/dev/null 2>&1; then
+    echo "verify_lean_semantics: forbidden sorry/admit token in $mod_path" >&2
+    exit 1
+  fi
+  if grep -En '^[[:space:]]*axiom[[:space:]]+' "$mod_path" >/dev/null 2>&1; then
+    echo "verify_lean_semantics: forbidden custom axiom declaration in $mod_path" >&2
+    exit 1
+  fi
+done
+
+pushd "$lean_dir" >/dev/null
+lake build Dxmt9Semantics
+lake build dxmt9-semantics-lean-oracle
+sem_audit_output="$(lake env lean Dxmt9Semantics/AxiomAudit.lean 2>&1)"
+popd >/dev/null
+
+"$repo_root/scripts/run_python.sh" - "$sem_audit_output" <<'PY'
+import re
+import sys
+
+allowed = {"propext", "Classical.choice", "Quot.sound"}
+text = sys.argv[1]
+collapsed = re.sub(r",\n\s+", ", ", text)
+lines = [ln.strip() for ln in collapsed.splitlines() if ln.strip()]
+count = 0
+for ln in lines:
+    if "does not depend on any axioms" in ln:
+        count += 1
+        continue
+    m = re.match(r"^'([^']+)' depends on axioms: \[([^\]]+)\]$", ln)
+    if not m:
+        print(f"verify_lean_semantics: unexpected axiom line: {ln}", file=sys.stderr)
+        sys.exit(1)
+    thm, raw = m.group(1), m.group(2)
+    axioms = {a.strip() for a in raw.split(",") if a.strip()}
+    bad = axioms - allowed
+    if bad:
+        print(f"verify_lean_semantics: forbidden axioms {sorted(bad)} in {thm}", file=sys.stderr)
+        sys.exit(1)
+    count += 1
+if count < 35:
+    print(f"verify_lean_semantics: expected >= 35 audited theorems, got {count}", file=sys.stderr)
+    sys.exit(1)
+print(f"verify_lean_semantics: PASS ({count} core-only theorems)")
+PY
+
+oracle_bin="$lean_dir/.lake/build/bin/dxmt9-semantics-lean-oracle"
+smoke_out="$("$oracle_bin" <<'EOF'
+HPF 1280 720
+CULL 2
+CULL 3
+DBIAS DF24 D32F
+DEF_LOAD 17 2 255 19 42
+ALPHA_VOL 1 7
+FOG_RES 3 1 1 2
+FMT X8R8G8B8 0 1 0 1 0
+WMASK 1
+WMASK 8
+EOF
+)"
+expected_out="$(cat <<'EOF'
+1 1280 -1 720
+1
+2
+16777216
+42 42 42
+7 7
+0 0 1
+80 81 2 3 4 1 0 0 1 1
+8
+1
+EOF
+)"
+if [[ "$smoke_out" != "$expected_out" ]]; then
+  echo "verify_lean_semantics: oracle smoke mismatch!" >&2
+  echo "--- expected ---" >&2
+  printf '%s\n' "$expected_out" >&2
+  echo "--- got ---" >&2
+  printf '%s\n' "$smoke_out" >&2
+  exit 1
+fi
+echo "verify_lean_semantics: oracle smoke PASS"
