@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace dxmt9::shaders::generated {
 
@@ -62,6 +63,70 @@ inline constexpr std::array<std::array<std::uint8_t, 16>, 2> kTexkillMaskTable =
 [[nodiscard]] inline constexpr std::uint8_t effectiveTexkillMask(
     std::uint32_t shaderMajor, std::uint32_t rawWriteMask) noexcept {
   return kTexkillMaskTable[shaderMajor >= 2u ? 1u : 0u][rawWriteMask & 0xfu];
+}
+
+// Proved D3D9 FVF position & texcoord decoders (FvfTopologySemantics.lean, R-VERIF-30.1).
+enum class FvfPositionKind : std::uint8_t {
+  Xyz = 1u,
+  XyzRhw = 2u,
+  Xyzw = 3u,
+  XyzB1 = 4u,
+  XyzB2 = 5u,
+  XyzB3 = 6u,
+  XyzB4 = 7u,
+  XyzB5 = 8u,
+};
+
+struct FvfPositionInfo {
+  FvfPositionKind kind;
+  std::uint8_t declType;
+  std::uint8_t usage;
+  std::uint8_t byteSize;
+  std::uint8_t betaCount;
+  bool pretransformed;
+  bool hasW;
+};
+
+[[nodiscard]] inline constexpr std::optional<FvfPositionInfo> lookupFvfPosition(
+    std::uint32_t rawFvf) noexcept {
+  switch (rawFvf & 0x400eu) {
+    case 0x0002u:
+      return FvfPositionInfo{FvfPositionKind::Xyz, 2u, 0u, 12u, 0u, false, false};
+    case 0x0004u:
+      return FvfPositionInfo{FvfPositionKind::XyzRhw, 3u, 9u, 16u, 0u, true, true};
+    case 0x4002u:
+      return FvfPositionInfo{FvfPositionKind::Xyzw, 3u, 0u, 16u, 0u, false, true};
+    case 0x0006u:
+      return FvfPositionInfo{FvfPositionKind::XyzB1, 2u, 0u, 12u, 1u, false, false};
+    case 0x0008u:
+      return FvfPositionInfo{FvfPositionKind::XyzB2, 2u, 0u, 12u, 2u, false, false};
+    case 0x000au:
+      return FvfPositionInfo{FvfPositionKind::XyzB3, 2u, 0u, 12u, 3u, false, false};
+    case 0x000cu:
+      return FvfPositionInfo{FvfPositionKind::XyzB4, 2u, 0u, 12u, 4u, false, false};
+    case 0x000eu:
+      return FvfPositionInfo{FvfPositionKind::XyzB5, 2u, 0u, 12u, 5u, false, false};
+    default:
+      return std::nullopt;
+  }
+}
+
+struct FvfTexcoordFormat {
+  std::uint8_t declType;
+  std::uint8_t components;
+  std::uint8_t byteSize;
+};
+
+inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
+    {1u, 2u, 8u},
+    {2u, 3u, 12u},
+    {3u, 4u, 16u},
+    {0u, 1u, 4u},
+}};
+
+[[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat(
+    std::uint32_t rawFvf, std::uint32_t texStage) noexcept {
+  return kFvfTexcoordFormatTable[(rawFvf >> (16u + texStage * 2u)) & 0x3u];
 }
 
 }  // namespace dxmt9::shaders::generated

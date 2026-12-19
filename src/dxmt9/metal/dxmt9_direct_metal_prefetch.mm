@@ -12,6 +12,7 @@
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_shader_semantics_tables.generated.hpp"
 #include "shader/dxmt9_shader_sources.hpp"
 #include "shader/dxmt9_shader_varying_linkage.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
@@ -775,39 +776,31 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       }
     }
   } else if (s.fvf != 0u) {
-    const std::uint32_t posMask = s.fvf & 0x000eu;
-    std::uint32_t off = 0u;
-    if (posMask == 0x0004u) {  // D3DFVF_XYZRHW
-      foundPos = true;
-      posIsPretransformed = true;
-      posHasW = true;
-      posOffset = 0u;
-      off = 16u;
-    } else if (posMask == 0x0002u) {  // D3DFVF_XYZ
-      foundPos = true;
-      posIsPretransformed = false;
-      posHasW = false;
-      posOffset = 0u;
-      off = 12u;
-    } else {
+    // R-VERIF-30.1 (fvf_position_mask_distinguishes_xyzw_from_xyz): use exact
+    // 0x400E mask so D3DFVF_XYZW (0x4002) is never misclassified as D3DFVF_XYZ.
+    const auto posInfo = shaders::generated::lookupFvfPosition(s.fvf);
+    if (!posInfo || (posInfo->kind != shaders::generated::FvfPositionKind::Xyz &&
+                     posInfo->kind != shaders::generated::FvfPositionKind::XyzRhw &&
+                     posInfo->kind != shaders::generated::FvfPositionKind::Xyzw)) {
       return reject(SubpassFusionDiagReason::RejectVertexData);
     }
+    foundPos = true;
+    posIsPretransformed = posInfo->pretransformed;
+    posHasW = posInfo->hasW;
+    posOffset = 0u;
+    std::uint32_t off = posInfo->byteSize;
     if ((s.fvf & 0x0010u) != 0u) off += 12u;  // D3DFVF_NORMAL
     if ((s.fvf & 0x0020u) != 0u) off += 4u;   // D3DFVF_PSIZE
     if ((s.fvf & 0x0040u) != 0u) off += 4u;   // D3DFVF_DIFFUSE
     if ((s.fvf & 0x0080u) != 0u) off += 4u;   // D3DFVF_SPECULAR
     const std::uint32_t texCount = (s.fvf >> 8u) & 0xfu;
     for (std::uint32_t t = 0u; t < texCount && t < 8u; ++t) {
-      const std::uint32_t fmtBits = (s.fvf >> (16u + t * 2u)) & 0x3u;
-      const std::uint32_t comps = (fmtBits == 0u)   ? 2u
-                                  : (fmtBits == 1u) ? 3u
-                                  : (fmtBits == 2u) ? 4u
-                                                    : 1u;
-      if (comps >= 2u) {
+      const auto tcFmt = shaders::generated::lookupFvfTexcoordFormat(s.fvf, t);
+      if (tcFmt.components >= 2u) {
         uvOffsets[t] = static_cast<std::int32_t>(off);
-        uvComps[t] = static_cast<std::uint8_t>(comps);
+        uvComps[t] = tcFmt.components;
       }
-      off += comps * 4u;
+      off += tcFmt.byteSize;
     }
   }
 
@@ -1105,16 +1098,13 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
       }
     }
   } else if (s.fvf != 0u) {
-    const std::uint32_t posMask = s.fvf & 0x000eu;
-    if (posMask == 0x0004u /* D3DFVF_XYZRHW */) {
+    if (const auto posInfo = shaders::generated::lookupFvfPosition(s.fvf);
+        posInfo && (posInfo->kind == shaders::generated::FvfPositionKind::Xyz ||
+                    posInfo->kind == shaders::generated::FvfPositionKind::XyzRhw ||
+                    posInfo->kind == shaders::generated::FvfPositionKind::Xyzw)) {
       foundPos = true;
-      posIsPretransformed = true;
-      posHasW = true;
-      posOffset = 0u;
-    } else if (posMask == 0x0002u /* D3DFVF_XYZ */) {
-      foundPos = true;
-      posIsPretransformed = false;
-      posHasW = false;
+      posIsPretransformed = posInfo->pretransformed;
+      posHasW = posInfo->hasW;
       posOffset = 0u;
     }
   }

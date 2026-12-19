@@ -1,4 +1,5 @@
 #include "d3d9_pe_process_vertices_internal.hpp"
+#include "wire/d3d9_fvf_topology_tables.generated.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,33 +19,14 @@ static void processVerticesDebugLog(const char* fmt, ...) {
 
 bool describeProcessFvf(DWORD fvf, FvfProcessLayout& layout) {
   layout = {};
-  switch (fvf & D3DFVF_POSITION_MASK) {
-    case D3DFVF_XYZ:
-      layout.positionOffset = 0u;
-      layout.positionType = D3DDECLTYPE_FLOAT3;
-      layout.positionBytes = 12u;
-      break;
-    case D3DFVF_XYZB1:
-    case D3DFVF_XYZB2:
-    case D3DFVF_XYZB3:
-    case D3DFVF_XYZB4:
-    case D3DFVF_XYZB5:
-      layout.positionOffset = 0u;
-      layout.positionType = D3DDECLTYPE_FLOAT3;
-      layout.positionBytes = 12u;
-      break;
-    case D3DFVF_XYZRHW:
-    case D3DFVF_XYZW:
-      layout.positionOffset = 0u;
-      layout.positionType = D3DDECLTYPE_FLOAT4;
-      layout.positionBytes = 16u;
-      break;
-    default:
-      return false;
-  }
+  const auto posInfo = dxmt9::d3d9::generated::lookupFvfPosition(fvf);
+  if (!posInfo) return false;
+  layout.positionOffset = 0u;
+  layout.positionType = posInfo->declType;
+  layout.positionBytes = posInfo->byteSize;
   UINT offset = layout.positionBytes;
-  if (processFvfXyzbPosition(fvf & D3DFVF_POSITION_MASK)) {
-    const UINT betaCount = ((fvf & D3DFVF_POSITION_MASK) - D3DFVF_XYZB1) / 2u + 1u;
+  if (posInfo->betaCount > 0u) {
+    const UINT betaCount = posInfo->betaCount;
     const bool lastBetaUbyte4 = (fvf & D3DFVF_LASTBETA_UBYTE4) != 0;
     const bool lastBetaD3dcolor = (fvf & D3DFVF_LASTBETA_D3DCOLOR) != 0;
     if (lastBetaUbyte4 && lastBetaD3dcolor) return false;
@@ -103,13 +85,11 @@ bool describeProcessFvf(DWORD fvf, FvfProcessLayout& layout) {
   layout.texCount = (fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
   if (layout.texCount > 8u) return false;
   for (UINT i = 0; i < layout.texCount; ++i) {
+    const auto tcFmt = dxmt9::d3d9::generated::lookupFvfTexcoordFormat(fvf, i);
     layout.texOffset[i] = offset;
-    layout.texBytes[i] = fvfTexcoordBytes(fvf, i);
-    layout.texType[i] = layout.texBytes[i] == 4u    ? D3DDECLTYPE_FLOAT1
-                        : layout.texBytes[i] == 12u ? D3DDECLTYPE_FLOAT3
-                        : layout.texBytes[i] == 16u ? D3DDECLTYPE_FLOAT4
-                                                    : D3DDECLTYPE_FLOAT2;
-    offset += layout.texBytes[i];
+    layout.texBytes[i] = tcFmt.byteSize;
+    layout.texType[i] = tcFmt.declType;
+    offset += tcFmt.byteSize;
   }
   layout.stride = offset;
   layout.streamStride[0] = offset;

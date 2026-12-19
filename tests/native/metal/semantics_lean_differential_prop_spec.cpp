@@ -16,6 +16,7 @@
 #include "shader/dxmt9_shader_varying_linkage.hpp"
 #include "shader/dxmt9_vertex_descriptor.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
+#include "wire/d3d9_fvf_topology_tables.generated.hpp"
 #include "wire/d3d9_lock_flags.hpp"
 #include "wire/d3d9_resource_copy_tables.generated.hpp"
 
@@ -1074,6 +1075,69 @@ void testStateBlockSemanticsDifferential(const std::string& oraclePath,
   CHECK_EQ(idx, responses.size());
 }
 
+// ============================================================================
+// R-VERIF-30 Differential: FVF Decoding & Primitive Topology Vertex Counts
+// ============================================================================
+
+void testFvfTopologySemanticsDifferential(const std::string& oraclePath,
+                                          std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+  const std::vector<std::uint32_t> fvfPosCases{
+      0x0000u, 0x0002u, 0x0004u, 0x4002u, 0x4004u, 0x0006u,
+      0x0008u, 0x000au, 0x000cu, 0x000eu, 0x4006u, 0x4012u,
+  };
+  for (std::uint32_t fvf : fvfPosCases) {
+    cmds.push_back("FVF_POS " + std::to_string(fvf));
+  }
+
+  struct PrimCase {
+    std::uint32_t pt;
+    std::uint32_t n;
+  };
+  std::vector<PrimCase> primCases;
+  for (std::uint32_t pt = 0u; pt <= 7u; ++pt) {
+    for (std::uint32_t n : {0u, 1u, 2u, 5u, 1000u}) {
+      primCases.push_back({pt, n});
+      cmds.push_back("PRIM_VCOUNT " + std::to_string(pt) + " " + std::to_string(n));
+    }
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (std::uint32_t fvf : fvfPosCases) {
+    unsigned eValid = 99, eDt = 99, eUse = 99, eBytes = 99, eBeta = 99, ePre = 99, eW = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u %u", &eValid, &eDt, &eUse,
+                         &eBytes, &eBeta, &ePre, &eW),
+             7);
+    const auto pePos = dxmt9::d3d9::generated::lookupFvfPosition(fvf);
+    const auto shPos = shaders::generated::lookupFvfPosition(fvf);
+    CHECK_EQ(pePos.has_value() ? 1u : 0u, eValid);
+    CHECK_EQ(shPos.has_value() ? 1u : 0u, eValid);
+    if (pePos && shPos) {
+      CHECK_EQ(static_cast<unsigned>(pePos->declType), eDt);
+      CHECK_EQ(static_cast<unsigned>(pePos->usage), eUse);
+      CHECK_EQ(static_cast<unsigned>(pePos->byteSize), eBytes);
+      CHECK_EQ(static_cast<unsigned>(pePos->betaCount), eBeta);
+      CHECK_EQ(pePos->pretransformed ? 1u : 0u, ePre);
+      CHECK_EQ(pePos->hasW ? 1u : 0u, eW);
+      CHECK_EQ(static_cast<unsigned>(shPos->byteSize), eBytes);
+      CHECK_EQ(shPos->hasW ? 1u : 0u, eW);
+    }
+  }
+
+  for (const auto& pc : primCases) {
+    unsigned eValid = 99, eCount = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &eValid, &eCount), 2);
+    const auto got = dxmt9::d3d9::generated::checkedPrimitiveVertexCount(pc.pt, pc.n);
+    CHECK_EQ(got.has_value() ? 1u : 0u, eValid);
+    if (got) {
+      CHECK_EQ(*got, eCount);
+    }
+  }
+  CHECK_EQ(idx, responses.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1101,10 +1165,11 @@ int main(int argc, char** argv) {
   testPhaseBSemanticsDifferential(oraclePath, totalQueries);
   testOptSemanticsDifferential(oraclePath, totalQueries);
   testStateBlockSemanticsDifferential(oraclePath, totalQueries);
+  testFvfTopologySemanticsDifferential(oraclePath, totalQueries);
 
   std::printf(
       "semantics_lean_differential_prop_spec: PASS (%" PRIu64
-      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..29 domains)\n",
+      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..30 domains)\n",
       totalQueries);
   return 0;
 }

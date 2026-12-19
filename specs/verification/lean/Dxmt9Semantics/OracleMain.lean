@@ -18,6 +18,7 @@ open Dxmt9Semantics.D3dbc
 open Dxmt9Semantics.Ffp
 open Dxmt9Semantics.Opt
 open Dxmt9Semantics.StateBlock
+open Dxmt9Semantics.FvfTopology
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -608,6 +609,35 @@ private def handleLine (line : String) : String :=
       if toks.size == 3 then
         match toks[1]!.toNat?, toks[2]!.toNat? with
         | some sm, some k => s!"{defaultSamplerStateValue sm k}"
+        | _, _ => "ERR"
+      else "ERR"
+    | "FVF_POS" =>
+      -- FVF_POS <rawFvf> -> <valid01> <declType> <usage> <byteSize> <betaCount> <pretrans01> <hasW01>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some fvf =>
+          let pk := classifyFvfPosition fvf
+          if pk == .none then "0 0 0 0 0 0 0"
+          else s!"1 {fvfPositionDeclType pk} {fvfPositionUsage pk} {fvfPositionByteSize pk} {fvfPositionBetaCount pk} {bool01 (fvfPositionPretransformed pk)} {bool01 (fvfPositionHasW pk)}"
+        | none => "ERR"
+      else "ERR"
+    | "FVF_STRIDE" =>
+      -- FVF_STRIDE <rawFvf> -> <elemCount> <stride>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some fvf =>
+          let (elems, stride) := decodeFvfLayout fvf
+          s!"{elems.length} {stride}"
+        | none => "ERR"
+      else "ERR"
+    | "PRIM_VCOUNT" =>
+      -- PRIM_VCOUNT <ptId> <primCount> -> <valid01> <vcount>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some ptId, some n =>
+          match d3dPrimitiveTypeOfNat? ptId with
+          | some pt => s!"1 {primitiveVertexCount pt n}"
+          | none => "0 0"
         | _, _ => "ERR"
       else "ERR"
     | _ => "ERR"

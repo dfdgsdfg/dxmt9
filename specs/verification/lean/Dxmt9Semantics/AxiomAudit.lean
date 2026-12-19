@@ -129,3 +129,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.StateBlock.stateBlock_default_state_invariants
 #print axioms Dxmt9Semantics.StateBlock.stateBlock_capture_apply_laws
 #print axioms Dxmt9Semantics.StateBlock.buggy_pre_fix_stateblock_omissions_refuted
+
+-- R-VERIF-30: FVF-to-VertexDeclaration Synthesis & Primitive Topology Algebra
+#print axioms Dxmt9Semantics.FvfTopology.fvf_position_mask_distinguishes_xyzw_from_xyz
+#print axioms Dxmt9Semantics.FvfTopology.fvf_texcoord_format_table_exact
+#print axioms Dxmt9Semantics.FvfTopology.fvf_elements_contiguous_and_aligned
+#print axioms Dxmt9Semantics.FvfTopology.fvf_xyzb_total_bytes_exact
+#print axioms Dxmt9Semantics.FvfTopology.fvf_stride_and_xyzw_shift_exact
+#print axioms Dxmt9Semantics.FvfTopology.primitive_vertex_count_zero_is_zero
+#print axioms Dxmt9Semantics.FvfTopology.primitive_vertex_count_monotone_and_exact
+#print axioms Dxmt9Semantics.FvfTopology.triangle_fan_expansion_bounds_and_distinct

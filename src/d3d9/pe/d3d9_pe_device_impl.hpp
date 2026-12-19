@@ -78,6 +78,7 @@
 #include "dxmt9/assert.hpp"
 #include "d3d9_pe_recorder_lock.hpp"
 #include "dxmt9/thread_ownership.hpp"
+#include "wire/d3d9_fvf_topology_tables.generated.hpp"
 #include "wire/d3d9_raster_status.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
@@ -351,42 +352,33 @@ constexpr size_t kShaderBoundedScan = 1u << 16;
 inline void fvfToVertexElements(DWORD fvf, std::vector<D3DVERTEXELEMENT9>& out) {
   out.clear();
   uint16_t offset = 0;
-  const DWORD posMask = fvf & D3DFVF_POSITION_MASK;
-  if (posMask == D3DFVF_XYZ) {
-    out.push_back({0, offset, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0});
-    offset += 12;
-  } else if (posMask == D3DFVF_XYZRHW) {
-    out.push_back(
-        {0, offset, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITIONT, 0});
-    offset += 16;
-  } else if (posMask == D3DFVF_XYZW) {
-    out.push_back({0, offset, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0});
-    offset += 16;
-  } else if (posMask == D3DFVF_XYZB1 || posMask == D3DFVF_XYZB2 || posMask == D3DFVF_XYZB3 ||
-             posMask == D3DFVF_XYZB4 || posMask == D3DFVF_XYZB5) {
-    out.push_back({0, offset, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0});
-    offset += 12;
-    const uint32_t blend = (posMask - D3DFVF_XYZB1) / 2u + 1u;
-    const bool lastBetaUbyte4 = (fvf & D3DFVF_LASTBETA_UBYTE4) != 0;
-    const bool lastBetaD3dcolor = (fvf & D3DFVF_LASTBETA_D3DCOLOR) != 0;
-    const uint32_t weightCount = (lastBetaUbyte4 || lastBetaD3dcolor) ? blend - 1u : blend;
-    if (weightCount >= 1) {
-      const uint8_t blendType =
-          weightCount == 1
-              ? D3DDECLTYPE_FLOAT1
-              : (weightCount == 2 ? D3DDECLTYPE_FLOAT2
-                                  : (weightCount == 3 ? D3DDECLTYPE_FLOAT3 : D3DDECLTYPE_FLOAT4));
-      out.push_back({0, offset, blendType, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDWEIGHT, 0});
-      offset += vertexElementTypeSize(blendType);
-    }
-    if (lastBetaUbyte4 || lastBetaD3dcolor) {
-      out.push_back(
-          {0, offset,
-           static_cast<uint8_t>(lastBetaD3dcolor ? D3DDECLTYPE_D3DCOLOR : D3DDECLTYPE_UBYTE4),
-           D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDINDICES, 0});
-      offset += 4;
-    } else if (blend > 4u) {
-      offset += 4;
+  // Proved FVF position & texcoord decoders (FvfTopologySemantics.lean, R-VERIF-30.1).
+  if (const auto posInfo = dxmt9::d3d9::generated::lookupFvfPosition(fvf)) {
+    out.push_back({0, offset, posInfo->declType, D3DDECLMETHOD_DEFAULT, posInfo->usage, 0});
+    offset += posInfo->byteSize;
+    if (posInfo->betaCount > 0u) {
+      const uint32_t blend = posInfo->betaCount;
+      const bool lastBetaUbyte4 = (fvf & D3DFVF_LASTBETA_UBYTE4) != 0;
+      const bool lastBetaD3dcolor = (fvf & D3DFVF_LASTBETA_D3DCOLOR) != 0;
+      const bool hasBlendIdx = (blend == 5u) || lastBetaUbyte4 || lastBetaD3dcolor;
+      const uint32_t weightCount = hasBlendIdx ? blend - 1u : blend;
+      if (weightCount >= 1u) {
+        const uint8_t blendType =
+            weightCount == 1u
+                ? D3DDECLTYPE_FLOAT1
+                : (weightCount == 2u
+                       ? D3DDECLTYPE_FLOAT2
+                       : (weightCount == 3u ? D3DDECLTYPE_FLOAT3 : D3DDECLTYPE_FLOAT4));
+        out.push_back({0, offset, blendType, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDWEIGHT, 0});
+        offset += vertexElementTypeSize(blendType);
+      }
+      if (hasBlendIdx) {
+        const uint8_t idxType =
+            lastBetaUbyte4 ? D3DDECLTYPE_UBYTE4
+                           : (lastBetaD3dcolor ? D3DDECLTYPE_D3DCOLOR : D3DDECLTYPE_FLOAT1);
+        out.push_back({0, offset, idxType, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDINDICES, 0});
+        offset += 4;
+      }
     }
   }
   if (fvf & D3DFVF_NORMAL) {
@@ -407,26 +399,10 @@ inline void fvfToVertexElements(DWORD fvf, std::vector<D3DVERTEXELEMENT9>& out) 
   }
   const uint32_t texCount = (fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
   for (uint32_t i = 0; i < texCount && i < 8; ++i) {
-    const uint32_t shift = i * 2u + 16u;
-    const uint32_t sizeBits = (fvf >> shift) & 0x3u;
-    /* TEXTUREFORMAT mapping:
-         *   FORMAT2 (0) -> FLOAT2, FORMAT3 (1) -> FLOAT3,
-         *   FORMAT4 (2) -> FLOAT4, FORMAT1 (3) -> FLOAT1. */
-    uint8_t type = D3DDECLTYPE_FLOAT2;
-    uint16_t size = 8;
-    if (sizeBits == 1) {
-      type = D3DDECLTYPE_FLOAT3;
-      size = 12;
-    } else if (sizeBits == 2) {
-      type = D3DDECLTYPE_FLOAT4;
-      size = 16;
-    } else if (sizeBits == 3) {
-      type = D3DDECLTYPE_FLOAT1;
-      size = 4;
-    }
-    out.push_back(
-        {0, offset, type, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, static_cast<uint8_t>(i)});
-    offset += size;
+    const auto tcFmt = dxmt9::d3d9::generated::lookupFvfTexcoordFormat(fvf, i);
+    out.push_back({0, offset, tcFmt.declType, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD,
+                   static_cast<uint8_t>(i)});
+    offset += tcFmt.byteSize;
   }
   /* If no recognized position bit was set, emit a minimum (no-op) decl
      * so the resulting object is still well-formed. */

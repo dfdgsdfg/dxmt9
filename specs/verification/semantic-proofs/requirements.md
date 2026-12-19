@@ -519,3 +519,38 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/StateBlockSemantics.lean`,
   exact restoration on masked keys, strict isolation on unmasked keys,
   idempotence, and right-biased sequential composition
   (`stateBlock_capture_apply_laws`, `buggy_pre_fix_stateblock_omissions_refuted`).
+
+---
+
+## 30. D3D9 FVF-to-VertexDeclaration Synthesis & Primitive Topology Algebra (`FvfTopologySemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/FvfTopologySemantics.lean`,
+`src/d3d9/wire/d3d9_fvf_topology_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device_impl.hpp`,
+`src/d3d9/pe/d3d9_pe_process_vertices.cpp`,
+`src/d3d9/pe/d3d9_pe_device.cpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_prefetch.mm`.
+
+- **R-VERIF-30.1 (Canonical FVF position mask, blend weights/indices, texcoords, and stride alignment)**:
+  1. FVF position decoding MUST mask with the full `D3DFVF_POSITION_MASK = 0x400E`
+     (never `0x000E`), distinguishing `D3DFVF_XYZW (0x4002)` (`FLOAT4`, 16B, `hasW=true`)
+     from `D3DFVF_XYZ (0x0002)` (`FLOAT3`, 12B, `hasW=false`)
+     (`fvf_position_mask_distinguishes_xyzw_from_xyz`).
+  2. All 4 2-bit `D3DFVF_TEXTUREFORMAT*` codes (`0->FLOAT2`, `1->FLOAT3`,
+     `2->FLOAT4`, `3->FLOAT1`) MUST decode identically across PE and Unix/Metal
+     (`fvf_texcoord_format_table_exact`).
+  3. For every 32-bit FVF word, `decodeFvfLayout` MUST emit a contiguous,
+     non-overlapping, 4-byte-aligned element sequence whose end offset equals
+     `fvfVertexStride`, with `XYZB1..5` contributing `12 + 4 * betaCount` bytes
+     and `XYZB5` always emitting `BLENDINDICES` (`fvf_elements_contiguous_and_aligned`,
+     `fvf_xyzb_total_bytes_exact`, `fvf_stride_and_xyzw_shift_exact`).
+- **R-VERIF-30.2 (Primitive topology vertex count & `TRIANGLEFAN` expansion)**:
+  1. `primitiveVertexCount` MUST return `0` when `primitiveCount = 0` across all
+     6 D3D9 primitive types (including `LINESTRIP`, `TRIANGLESTRIP`, `TRIANGLEFAN`),
+     be strictly positive and monotone for `primitiveCount > 0`, and reject
+     invalid topologies or 32-bit overflow via `std::optional`
+     (`primitive_vertex_count_zero_is_zero`, `primitive_vertex_count_monotone_and_exact`).
+  2. `D3DPT_TRIANGLEFAN -> D3DPT_TRIANGLELIST` expansion MUST emit `n` triangles
+     `(0, i+1, i+2)` with strictly distinct in-bounds indices `< n + 2`
+     (`triangle_fan_expansion_bounds_and_distinct`).

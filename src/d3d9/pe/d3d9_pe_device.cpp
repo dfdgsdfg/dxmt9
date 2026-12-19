@@ -1357,22 +1357,12 @@ bool D3D9DeviceImpl::buildSparseStatePlanForRecord(
       recorderState_.peSparsePayloads, params, inlineConstDelta, plan);
 }
 
+// Proved D3D9 primitive topology vertex count (FvfTopologySemantics.lean, R-VERIF-30.2):
+// returns 0 for primitiveCount == 0 across all topologies and fails closed on overflow.
 UINT D3D9DeviceImpl::primitiveVertexCount(D3DPRIMITIVETYPE type, UINT primitiveCount) {
-  switch (type) {
-    case D3DPT_POINTLIST:
-      return primitiveCount;
-    case D3DPT_LINELIST:
-      return primitiveCount * 2u;
-    case D3DPT_LINESTRIP:
-      return primitiveCount + 1u;
-    case D3DPT_TRIANGLELIST:
-      return primitiveCount * 3u;
-    case D3DPT_TRIANGLESTRIP:
-    case D3DPT_TRIANGLEFAN:
-      return primitiveCount + 2u;
-    default:
-      return 0;
-  }
+  return dxmt9::d3d9::generated::checkedPrimitiveVertexCount(static_cast<std::uint32_t>(type),
+                                                             primitiveCount)
+      .value_or(0u);
 }
 
 bool D3D9DeviceImpl::checkedByteCount(UINT count, UINT stride, std::uint32_t& bytes) {
