@@ -30,6 +30,23 @@ void testDepthStencilKeyDisablesDepthCompare() {
   check(key.depthEnable, "ZENABLE=1 enables depth");
   check(key.depthWrite, "ZENABLE=1 keeps depth writes");
   checkEq(key.depthFunc, static_cast<u32>(CompareFunc::LessEqual), "ZENABLE=1 preserves ZFUNC");
+
+  // R-VERIF-33.1: TWOSIDEDSTENCILMODE applies CCW_STENCIL* ONLY when CULLMODE == NONE (1).
+  desc.rs.values[RS_STENCIL_ENABLE] = 1u;
+  desc.rs.values[RS_TWO_SIDED_STENCIL_MODE] = 1u;
+  desc.rs.values[RS_STENCIL_PASS] = static_cast<u32>(StencilOp::Replace);
+  desc.rs.values[RS_STENCIL_CCW_PASS] = static_cast<u32>(StencilOp::Zero);
+  desc.rs.values[RS_CULL_MODE] = static_cast<u32>(CullMode::Cw);
+  hot = makeFlatDrawStateRecord(desc);
+  key = dxmt9::pipeline::makeDepthStencilKey(FlatDrawStateView{.hot = &hot});
+  checkEq(key.back.passOperation, static_cast<u32>(StencilOp::Replace),
+          "TWOSIDEDSTENCILMODE with CULLMODE=CW ignores CCW_STENCIL_PASS");
+
+  desc.rs.values[RS_CULL_MODE] = static_cast<u32>(CullMode::None);
+  hot = makeFlatDrawStateRecord(desc);
+  key = dxmt9::pipeline::makeDepthStencilKey(FlatDrawStateView{.hot = &hot});
+  checkEq(key.back.passOperation, static_cast<u32>(StencilOp::Zero),
+          "TWOSIDEDSTENCILMODE with CULLMODE=NONE uses CCW_STENCIL_PASS");
 }
 
 void testFfpKeys() {

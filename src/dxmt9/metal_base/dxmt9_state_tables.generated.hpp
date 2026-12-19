@@ -466,4 +466,43 @@ struct UpdateTextureMipPlan {
   return std::nullopt;
 }
 
+// Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers
+// (DepthStencilSemantics.lean, R-VERIF-33).
+[[nodiscard]] inline constexpr bool effectiveTwoSidedStencil(
+    bool twoSided, std::uint32_t cullMode) noexcept {
+  return twoSided && cullMode == 1u /* D3DCULL_NONE */;
+}
+
+[[nodiscard]] inline constexpr bool stencilOpIsMutating(std::uint32_t rawOp) noexcept {
+  return rawOp >= 2u && rawOp <= 8u;
+}
+
+[[nodiscard]] inline constexpr bool drawWritesStencilState(
+    bool stencilEnable, std::uint32_t stencilWriteMask, std::uint32_t failOp,
+    std::uint32_t zFailOp, std::uint32_t passOp, bool twoSided, std::uint32_t cullMode,
+    std::uint32_t ccwFailOp, std::uint32_t ccwZFailOp, std::uint32_t ccwPassOp) noexcept {
+  if (!stencilEnable || (stencilWriteMask & 0xffu) == 0u) return false;
+  if (stencilOpIsMutating(failOp) || stencilOpIsMutating(zFailOp) ||
+      stencilOpIsMutating(passOp)) {
+    return true;
+  }
+  return effectiveTwoSidedStencil(twoSided, cullMode) &&
+         (stencilOpIsMutating(ccwFailOp) || stencilOpIsMutating(ccwZFailOp) ||
+          stencilOpIsMutating(ccwPassOp));
+}
+
+[[nodiscard]] inline constexpr bool stencilTestIsAlwaysPass(
+    bool stencilEnable, std::uint32_t stencilFunc, bool twoSided, std::uint32_t cullMode,
+    std::uint32_t ccwFunc) noexcept {
+  if (!stencilEnable) return true;
+  if (stencilFunc >= 1u && stencilFunc <= 7u) return false;
+  if (!effectiveTwoSidedStencil(twoSided, cullMode)) return true;
+  return !(ccwFunc >= 1u && ccwFunc <= 7u);
+}
+
+[[nodiscard]] inline constexpr bool depthCanWrite(
+    bool hasDepth, bool zEnable, bool zWriteEnable) noexcept {
+  return hasDepth && zEnable && zWriteEnable;
+}
+
 }  // namespace dxmt9::convert::generated

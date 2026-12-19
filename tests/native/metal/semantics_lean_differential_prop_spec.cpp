@@ -17,6 +17,7 @@
 #include "shader/dxmt9_shader_varying_linkage.hpp"
 #include "shader/dxmt9_vertex_descriptor.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
+#include "wire/d3d9_format_layout_tables.generated.hpp"
 #include "wire/d3d9_fvf_topology_tables.generated.hpp"
 #include "wire/d3d9_lock_flags.hpp"
 #include "wire/d3d9_resource_copy_tables.generated.hpp"
@@ -1318,6 +1319,190 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
   CHECK_EQ(idx, responses.size());
 }
 
+// ============================================================================
+// R-VERIF-33..36 Differential: Depth/Stencil, Format Layout/Caps & Shader CF
+// ============================================================================
+
+void testDepthStencilFormatAndControlFlowDifferential(const std::string& oraclePath,
+                                                      std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+
+  // R-VERIF-33: DS_TWOSIDED (2 x 5 = 10)
+  for (unsigned ts = 0u; ts < 2u; ++ts) {
+    for (unsigned cm = 0u; cm <= 4u; ++cm) {
+      cmds.push_back("DS_TWOSIDED " + std::to_string(ts) + " " + std::to_string(cm));
+    }
+  }
+  // R-VERIF-33: DS_STENCIL_WRITE (key edge cases including op=0 Keep, cullMode=2 CW, wm=0)
+  struct StencilWriteCase {
+    unsigned en, wm, f, zf, p, ts, cull, cf, czf, cp;
+  };
+  const std::vector<StencilWriteCase> swCases{
+      {0u, 255u, 3u, 3u, 3u, 1u, 1u, 3u, 3u, 3u},
+      {1u, 0u, 3u, 3u, 3u, 1u, 1u, 3u, 3u, 3u},
+      {1u, 256u, 3u, 3u, 3u, 1u, 1u, 3u, 3u, 3u},
+      {1u, 255u, 1u, 1u, 1u, 0u, 1u, 3u, 3u, 3u},
+      {1u, 255u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 3u},
+      {1u, 255u, 1u, 1u, 1u, 1u, 2u, 1u, 1u, 3u},  // CW cull ignores CCW_STENCIL*!
+      {1u, 255u, 1u, 1u, 1u, 1u, 3u, 1u, 1u, 3u},  // CCW cull ignores CCW_STENCIL*!
+      {1u, 255u, 0u, 0u, 0u, 0u, 1u, 0u, 0u, 0u},  // invalid op 0 -> Keep (non-mutating)!
+      {1u, 255u, 1u, 1u, 8u, 0u, 2u, 1u, 1u, 1u},
+      {1u, 1u, 1u, 2u, 1u, 0u, 3u, 1u, 1u, 1u},
+  };
+  for (const auto& c : swCases) {
+    cmds.push_back("DS_STENCIL_WRITE " + std::to_string(c.en) + " " + std::to_string(c.wm) + " " +
+                   std::to_string(c.f) + " " + std::to_string(c.zf) + " " + std::to_string(c.p) +
+                   " " + std::to_string(c.ts) + " " + std::to_string(c.cull) + " " +
+                   std::to_string(c.cf) + " " + std::to_string(c.czf) + " " + std::to_string(c.cp));
+  }
+  // R-VERIF-33: DS_STENCIL_PASS
+  struct StencilPassCase {
+    unsigned en, fn, ts, cull, cfn;
+  };
+  const std::vector<StencilPassCase> spCases{
+      {0u, 1u, 1u, 1u, 1u}, {1u, 8u, 0u, 1u, 1u}, {1u, 8u, 1u, 1u, 8u},
+      {1u, 8u, 1u, 1u, 4u}, {1u, 8u, 1u, 2u, 4u}, {1u, 4u, 0u, 1u, 8u},
+  };
+  for (const auto& c : spCases) {
+    cmds.push_back("DS_STENCIL_PASS " + std::to_string(c.en) + " " + std::to_string(c.fn) + " " +
+                   std::to_string(c.ts) + " " + std::to_string(c.cull) + " " +
+                   std::to_string(c.cfn));
+  }
+
+  // R-VERIF-34: FMT_UMA_LAYOUT + FMT_SUBRECT_OFF
+  struct UmaCase {
+    std::uint32_t fmt, w, h;
+  };
+  const std::vector<UmaCase> umaCases{
+      {21u, 64u, 32u},        {22u, 13u, 7u},       {33u, 16u, 16u},        {23u, 17u, 9u},
+      {24u, 16u, 16u},        {28u, 5u, 5u},        {113u, 8u, 4u},         {116u, 4u, 4u},
+      {827611204u, 16u, 16u}, {827611204u, 5u, 5u}, {894720068u, 17u, 13u}, {826889281u, 8u, 8u},
+      {843666497u, 12u, 12u}, {75u, 64u, 64u},      {21u, 0u, 16u},         {99999u, 16u, 16u},
+  };
+  for (const auto& c : umaCases) {
+    cmds.push_back("FMT_UMA_LAYOUT " + std::to_string(c.fmt) + " " + std::to_string(c.w) + " " +
+                   std::to_string(c.h));
+  }
+  struct SubrectCase {
+    std::uint32_t fmt, w, h, left, top;
+  };
+  const std::vector<SubrectCase> subCases{
+      {21u, 64u, 32u, 0u, 0u},          {21u, 64u, 32u, 7u, 5u}, {827611204u, 16u, 16u, 4u, 8u},
+      {894720068u, 17u, 13u, 16u, 12u}, {116u, 8u, 8u, 7u, 7u},  {28u, 10u, 10u, 9u, 9u},
+  };
+  for (const auto& c : subCases) {
+    cmds.push_back("FMT_SUBRECT_OFF " + std::to_string(c.fmt) + " " + std::to_string(c.w) + " " +
+                   std::to_string(c.h) + " " + std::to_string(c.left) + " " +
+                   std::to_string(c.top));
+  }
+
+  // R-VERIF-35: FMT_DEPTH_TEX & FMT_AUTOGEN_Q
+  const std::vector<std::uint32_t> depthTexFmts{70u, 71u, 73u, 75u, 77u, 79u, 80u, 82u, 83u, 84u};
+  for (std::uint32_t f : depthTexFmts) {
+    cmds.push_back("FMT_DEPTH_TEX " + std::to_string(f));
+  }
+  for (unsigned dyn = 0u; dyn < 2u; ++dyn) {
+    for (unsigned rt = 1u; rt <= 7u; ++rt) {
+      cmds.push_back("FMT_AUTOGEN_Q " + std::to_string(dyn) + " " + std::to_string(rt));
+    }
+  }
+
+  // R-VERIF-36: SH_LOOP_CLAMP & SH_CMP_FCMP
+  const std::vector<std::int32_t> loopCounts{-100, -1, 0, 1, 42, 255, 256, 100000};
+  for (std::int32_t rc : loopCounts) {
+    cmds.push_back("SH_LOOP_CLAMP " + std::to_string(rc));
+  }
+  for (unsigned ctrl = 0u; ctrl < 16u; ++ctrl) {
+    cmds.push_back("SH_CMP_FCMP " + std::to_string(ctrl));
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (unsigned ts = 0u; ts < 2u; ++ts) {
+    for (unsigned cm = 0u; cm <= 4u; ++cm) {
+      unsigned exp = 99u;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+      CHECK_EQ(convert::generated::effectiveTwoSidedStencil(ts != 0u, cm) ? 1u : 0u, exp);
+    }
+  }
+  for (const auto& c : swCases) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(convert::generated::drawWritesStencilState(c.en != 0u, c.wm, c.f, c.zf, c.p,
+                                                        c.ts != 0u, c.cull, c.cf, c.czf, c.cp)
+                 ? 1u
+                 : 0u,
+             exp);
+    CHECK_EQ(direct_wire::drawWritesStencilState(c.en != 0u, c.wm, c.f, c.zf, c.p, c.ts != 0u, c.cf,
+                                                 c.czf, c.cp, c.cull)
+                 ? 1u
+                 : 0u,
+             exp);
+  }
+  for (const auto& c : spCases) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(
+        convert::generated::stencilTestIsAlwaysPass(c.en != 0u, c.fn, c.ts != 0u, c.cull, c.cfn)
+            ? 1u
+            : 0u,
+        exp);
+  }
+  for (const auto& c : umaCases) {
+    unsigned eValid = 99u, ePitch = 0u, eBytes = 0u, eX8 = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eValid, &ePitch, &eBytes, &eX8),
+             4);
+    const auto got = dxmt9::d3d9::generated::computeDirectUmaUploadLayout(c.fmt, c.w, c.h);
+    CHECK_EQ(got.has_value() ? 1u : 0u, eValid);
+    if (got) {
+      CHECK_EQ(got->rowPitch, ePitch);
+      CHECK_EQ(got->byteSize, eBytes);
+      CHECK_EQ(got->needsX8AlphaFill ? 1u : 0u, eX8);
+    }
+  }
+  for (const auto& c : subCases) {
+    unsigned eValid = 99u;
+    unsigned long long eOff = 0ull, eSz = 0ull;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %llu %llu", &eValid, &eOff, &eSz), 3);
+    const auto info = dxmt9::d3d9::generated::lookupD3d9FormatLayout(c.fmt);
+    CHECK_EQ(info.has_value() ? 1u : 0u, eValid);
+    if (info) {
+      const auto pitch =
+          static_cast<std::uint32_t>(dxmt9::d3d9::generated::formatRowPitch64(*info, c.w));
+      const auto rows = dxmt9::d3d9::generated::formatRowCount64(*info, c.h);
+      const auto off = dxmt9::d3d9::generated::computeLockSubrectOffset(
+          info->blockWidth, info->blockHeight, info->blockBytes, c.w, c.h, pitch, c.left, c.top);
+      CHECK_EQ(off, static_cast<std::uint64_t>(eOff));
+      CHECK_EQ(static_cast<std::uint64_t>(pitch) * rows, static_cast<std::uint64_t>(eSz));
+    }
+  }
+  for (std::uint32_t f : depthTexFmts) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(dxmt9::d3d9::generated::isDepthAsTextureAllowed(f) ? 1u : 0u, exp);
+  }
+  for (unsigned dyn = 0u; dyn < 2u; ++dyn) {
+    for (unsigned rt = 1u; rt <= 7u; ++rt) {
+      unsigned exp = 99u;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+      CHECK_EQ(dxmt9::d3d9::generated::isAutogenQueryAllowed(dyn != 0u, rt) ? 1u : 0u, exp);
+    }
+  }
+  for (std::int32_t rc : loopCounts) {
+    unsigned exp = 999999u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(static_cast<unsigned>(shaders::generated::clampD3d9LoopCount(rc)), exp);
+  }
+  for (unsigned ctrl = 0u; ctrl < 16u; ++ctrl) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(shaders::generated::d3dCompareControlToLlvmFcmp(ctrl), exp);
+  }
+
+  CHECK_EQ(idx, responses.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1347,10 +1532,11 @@ int main(int argc, char** argv) {
   testStateBlockSemanticsDifferential(oraclePath, totalQueries);
   testFvfTopologySemanticsDifferential(oraclePath, totalQueries);
   testAirCacheAndFfpLightingDifferential(oraclePath, totalQueries);
+  testDepthStencilFormatAndControlFlowDifferential(oraclePath, totalQueries);
 
   std::printf(
       "semantics_lean_differential_prop_spec: PASS (%" PRIu64
-      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..32 domains)\n",
+      " differential oracle queries across Priority 1-3 + Phase B + R-VERIF-28..36 domains)\n",
       totalQueries);
   return 0;
 }

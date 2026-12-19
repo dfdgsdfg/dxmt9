@@ -212,4 +212,27 @@ using FfpFogSelection = std::variant<FfpFogDisabled, FfpTableFog, FfpVertexFog>;
   return FfpFogDisabled{};
 }
 
+// Proved D3D9 shader loop-count clamp & IFC/BREAKC LLVM fcmp mapping
+// (ShaderControlFlowSemantics.lean, R-VERIF-36).
+inline constexpr std::int32_t kMaxD3d9LoopIterations = 255;
+
+[[nodiscard]] inline constexpr std::int32_t clampD3d9LoopCount(
+    std::int32_t rawCount) noexcept {
+  if (rawCount <= 0) return 0;
+  if (rawCount >= kMaxD3d9LoopIterations) return kMaxD3d9LoopIterations;
+  return rawCount;
+}
+
+// LLVM CmpInst::Predicate codes for D3D9 IFC/BREAKC controls 1..6 (0/other -> OEQ=1).
+// Note: BinaryKind::Ne (control 5) maps to FCMP_UNE (14), NOT FCMP_ONE (6),
+// matching IEEE-754/MSL `!=` semantics on NaN (R-VERIF-36.3).
+inline constexpr std::array<std::uint8_t, 16> kD3dCompareControlToLlvmFcmp = {{
+    1u, 2u, 1u, 3u, 4u, 14u, 5u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u
+}};
+
+[[nodiscard]] inline constexpr std::uint32_t d3dCompareControlToLlvmFcmp(
+    std::uint32_t rawControl) noexcept {
+  return kD3dCompareControlToLlvmFcmp[rawControl & 0xfu];
+}
+
 }  // namespace dxmt9::shaders::generated

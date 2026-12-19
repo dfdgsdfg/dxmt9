@@ -442,7 +442,7 @@ bool formatSupportsUsage(Format format, u32 usage, const BackendLimits& limits) 
     // informational capability bit. Reject formats for which a generated,
     // filterable color pyramid is not a valid backend representation.
     if (info->backendFormat == BackendPixelFormat::Unknown || info->depthStencil ||
-        info->compressed) {
+        info->compressed || format == Format::NullRt) {
       return false;
     }
     switch (format) {
@@ -467,10 +467,7 @@ bool formatSupportsUsage(Format format, u32 usage, const BackendLimits& limits) 
 
   if ((usage & UsageDepthStencil) != 0) {
     if (!info->depthStencil) {
-      return format == Format::D24S8 || format == Format::D24X8 || format == Format::D16 ||
-             format == Format::D32 || format == Format::D32F_LOCKABLE ||
-             format == Format::D32_LOCKABLE || format == Format::D16_LOCKABLE ||
-             format == Format::D24FS8;
+      return false;
     }
     if (format == Format::D24FS8 && !limits.supportsDepth32FloatStencil8) {
       return false;
@@ -478,7 +475,7 @@ bool formatSupportsUsage(Format format, u32 usage, const BackendLimits& limits) 
   }
 
   if ((usage & UsageQueryPostPixelShaderBlending) != 0) {
-    if (!info->renderTarget || info->depthStencil || info->compressed) {
+    if (!info->renderTarget || info->depthStencil || info->compressed || format == Format::NullRt) {
       return false;
     }
     switch (format) {

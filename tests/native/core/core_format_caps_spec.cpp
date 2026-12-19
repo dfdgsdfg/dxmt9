@@ -539,9 +539,14 @@ void testFourccPseudoFormatClassification() {
   limits.supportsDepth32FloatStencil8 = true;
   Factory factory(limits);
 
-  // R-FORMAT-12: CheckDeviceFormat(NULL, RENDERTARGET) -> D3D_OK.
+  // R-FORMAT-12: CheckDeviceFormat(NULL, RENDERTARGET) -> D3D_OK,
+  // R-VERIF-35.2: NULL sentinel must reject AutoGenMipmap and PostPixelShaderBlending.
   checkEq(factory.checkDeviceFormat(0, Format::NullRt, UsageRenderTarget), D3D_OK,
           "NULL render-target usage supported");
+  checkEq(factory.checkDeviceFormat(0, Format::NullRt, UsageAutoGenMipmap), D3DERR_NOTAVAILABLE,
+          "NULL sentinel must reject AutoGenMipmap");
+  checkEq(factory.checkDeviceFormat(0, Format::NullRt, UsageQueryPostPixelShaderBlending),
+          D3DERR_NOTAVAILABLE, "NULL sentinel must reject PostPixelShaderBlending");
 
   // R-FORMAT-11: CheckDeviceFormat(RESZ) -> D3DERR_NOTAVAILABLE. RESZ is a
   // write-only MSAA-depth-resolve trigger (the D3DRS_POINTSIZE sentinel), NOT

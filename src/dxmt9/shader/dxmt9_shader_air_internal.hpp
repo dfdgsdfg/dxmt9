@@ -109,6 +109,7 @@ inline constexpr u32 kFcmpOge = 3u;
 inline constexpr u32 kFcmpOlt = 4u;
 inline constexpr u32 kFcmpOle = 5u;
 inline constexpr u32 kFcmpOne = 6u;
+inline constexpr u32 kFcmpUne = 14u;
 
 inline constexpr u32 kIcmpEq = 32u;
 inline constexpr u32 kIcmpNe = 33u;

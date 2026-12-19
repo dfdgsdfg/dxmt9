@@ -317,7 +317,8 @@ struct DirectMetalEncoder::ChunkSession {
               state_.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
               state_.renderStates[core::RS_STENCIL_CCW_FAIL],
               state_.renderStates[core::RS_STENCIL_CCW_ZFAIL],
-              state_.renderStates[core::RS_STENCIL_CCW_PASS]);
+              state_.renderStates[core::RS_STENCIL_CCW_PASS],
+              state_.renderStates[core::RS_CULL_MODE]);
           cachedOpenRtsMatch = state_.passOpen && (state_.openRts == state_.renderTargets);
           state_.drawPredicatesDirty = false;
         }
@@ -1410,7 +1411,8 @@ struct DirectMetalEncoder::ChunkSession {
                             state_.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
                             state_.renderStates[core::RS_STENCIL_CCW_FAIL],
                             state_.renderStates[core::RS_STENCIL_CCW_ZFAIL],
-                            state_.renderStates[core::RS_STENCIL_CCW_PASS]);
+                            state_.renderStates[core::RS_STENCIL_CCW_PASS],
+                            state_.renderStates[core::RS_CULL_MODE]);
                         if (isDeadDrawState(tbdr, fusedRtMask,
                                             static_cast<bool>(state_.depthStencil), fusedColorMask,
                                             state_.renderStates[core::RS_Z_ENABLE] != 0u,

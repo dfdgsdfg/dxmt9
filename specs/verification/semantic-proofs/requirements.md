@@ -625,3 +625,110 @@ Traceability: `specs/verification/lean/Dxmt9Semantics/FfpLightingSemantics.lean`
      and `1` inside inner cone (`ffp_spot_cone_bounds`), and specular half-vector
      normalization MUST guard zero-length sums `L + E = 0` identically across MSL and
      Direct AIR (`ffp_safe_half_vector_nonzero`).
+
+---
+
+## 33. Depth/Stencil, Two-Sided Stencil & Write-Predicate Soundness (`DepthStencilSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/DepthStencilSemantics.lean`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/dxmt9/pipeline/dxmt9_pipeline_key.cpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_draw.mm`,
+`src/dxmt9/metal/dxmt9_direct_wire_predicates.hpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp`,
+`src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp`,
+`src/dxmt9/metal/dxmt9_direct_metal_prefetch.mm`.
+
+- **R-VERIF-33.1 (Two-sided stencil `D3DCULL_NONE` gate)**:
+  `D3DRS_TWOSIDEDSTENCILMODE` MUST activate CCW stencil operations iff
+  `twoSided && cullMode == D3DCULL_NONE (1)` (`effective_two_sided_stencil_requires_cull_none`,
+  `buggy_twosided_stencil_ignores_cull_mode_refuted`).
+- **R-VERIF-33.2 (Depth/stencil operational equivalence)**:
+  When `hasDepth = false` or `D3DRS_ZENABLE = 0`, Metal MUST force `depthWrite = false`
+  and `depthCompare = Always`; `translateDepthStencil` MUST preserve D3D9 depth/stencil
+  test and write outcomes across CW and CCW faces under `MTLWindingClockwise`
+  (`depth_disabled_forces_no_write_and_always_compare`,
+  `depth_stencil_translation_preserves_d3d9`).
+- **R-VERIF-33.3 (Write-effect and always-pass predicate soundness)**:
+  `drawWritesStencilState` (treating invalid op `0` as non-mutating `Keep`, gating CCW
+  ops on `effectiveTwoSidedStencil`, and truncating masks to 8 bits),
+  `stencilTestIsAlwaysPass`, and `depthCanWrite` MUST be sound over all 8-bit stencil
+  states (`stencil_can_write_sound`, `stencil_always_pass_sound`,
+  `invalid_stencil_op_zero_is_keep_and_depth_write_exact`, `stencil_mask_truncation_8bit`).
+
+---
+
+## 34. Texture/Surface Byte Layout, Mip Halving & Sub-Rect Bounds (`FormatLayoutSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/FormatLayoutSemantics.lean`,
+`src/d3d9/wire/d3d9_format_layout_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_device_child_surface_internal.hpp`,
+`src/d3d9/provider/device_c_resources_texture.cpp`,
+`src/d3d9/core/core_texture.cpp`,
+`src/d3d9/core/core_surface.cpp`.
+
+- **R-VERIF-34.1 (Single PE↔Core format layout table & mip halving)**:
+  All D3D9 format block widths/heights/bytes, compressed flags, UMA direct-upload
+  eligibility, and X8 alpha-fill requirements MUST derive from the single reflected
+  `lookupD3d9FormatLayout` / `computeDirectUmaUploadLayout` table; `mipDimension`
+  MUST remain `≥ 1` and monotonically non-increasing (`mip_dim_positive_and_monotone`,
+  `compressed_block_geometry_exact`, `uma_direct_upload_layout_agrees_with_core`).
+- **R-VERIF-34.2 (Pitch, compressed volume slice pitch & sub-rect bounds)**:
+  `formatRowPitch` MUST be positive and divisible by `blockBytes`; compressed volume
+  slice pitch MUST equal `rowPitch * formatRowCount` (never `rowPitch * height`); and
+  `computeLockSubrectOffset` MUST stay strictly in-bounds (`offset + blockBytes ≤ sliceBytes`)
+  (`format_row_pitch_divisible_and_positive`, `format_slice_bytes_exact_and_positive`,
+  `compressed_volume_slice_pitch_uses_row_count`, `lock_subrect_offset_in_bounds`,
+  `lock_subrect_full_rect_zero_offset`).
+
+---
+
+## 35. Format Capabilities, `CheckDeviceFormat` & MSAA Soundness (`FormatCapsSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/FormatCapsSemantics.lean`,
+`src/d3d9/wire/d3d9_format_layout_tables.generated.hpp`,
+`src/d3d9/core/core_format.cpp`,
+`src/d3d9/pe/d3d9_pe_factory.cpp`.
+
+- **R-VERIF-35.1 (Cross-layer RT/DS capability vs Metal pixel format soundness)**:
+  Every format passing `UsageRenderTarget` MUST be `NullRt` or map to a valid non-depth
+  Metal color format; every format passing `UsageDepthStencil` MUST map to a Metal format
+  with `formatHasDepthAspect = true` (`check_format_rt_implies_valid_metal_color`,
+  `check_format_ds_implies_metal_depth_aspect`).
+- **R-VERIF-35.2 (`AutoGenMipmap`, `PostPixelShaderBlending` & unsupported format invariants)**:
+  `UsageAutoGenMipmap` MUST reject depth-stencil, compressed, 32-bit float
+  (`R32F`/`G32R32F`/`A32B32G32R32F`), `NullRt`, and `Unknown`-backend formats;
+  `UsageQueryPostPixelShaderBlending` MUST reject `G32R32F`, `A32B32G32R32F`, and
+  `NullRt`; unsupported formats MUST always fail (`check_format_autogen_excludes_ds_compressed_f32_null`,
+  `check_format_post_ps_blend_excludes_g32_a32_null`, `check_format_unsupported_always_rejected`).
+- **R-VERIF-35.3 (Vendor DF16/DF24, depth-as-texture, AUTOGEN & MSAA policies)**:
+  `DF16`/`DF24` MUST be gated by `supportDFFormats && !isNvidia`, PE `CheckDeviceFormat`
+  depth-as-texture and `AUTOGEN` policies MUST reflect the proved gates, and MSAA (`> 1`)
+  MUST require supported sample counts (`∈ {2, 4, 8}`) and RT or DS support
+  (`check_format_df_nvidia_policy_exact`, `check_format_depth_as_texture_and_autogen_policy`,
+  `check_msaa_requires_rt_or_ds_and_supported_count`).
+
+---
+
+## 36. Shader Control Flow, `defi`/`defb` Constants & `IFC`/`BREAKC` Parity (`ShaderControlFlowSemantics`)
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/ShaderControlFlowSemantics.lean`,
+`src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_shader_ssa_lower.cpp`,
+`src/dxmt9/shader/dxmt9_shader_air_internal.hpp`,
+`src/dxmt9/shader/dxmt9_shader_air_ops.cpp`.
+
+- **R-VERIF-36.1 (`LOOP`/`REP` bounded iteration clamping & `aL` recurrence)**:
+  `LOOP`/`REP` iteration counts MUST be clamped to `[0, 255]`, guaranteeing termination
+  in at most 255 steps with exact `aL = init + iter * step`
+  (`loop_count_clamp_bounds`, `loop_al_recurrence_exact`,
+  `loop_execution_terminates_exact_iterations`).
+- **R-VERIF-36.2 (`defi`/`defb` static overlay & 16-bit bool mask round-trip)**:
+  `defi`/`defb` MUST override runtime integer/bool registers while preserving runtime
+  reads on non-`def` indices, and `b0..b15` bitmask packing MUST round-trip identically
+  (`defi_defb_static_overlay_precedence`, `bool_const_bitmask_roundtrip`).
+- **R-VERIF-36.3 (`IFC`/`BREAKC` MSL↔Direct AIR `ExtVal` parity including `NaN`)**:
+  All 6 D3D9 comparison controls (`Gt, Eq, Ge, Lt, Ne, Le`) MUST produce identical
+  outcomes in MSL and Direct AIR over `ExtVal` including `NaN`: `BinaryKind::Ne` MUST
+  emit LLVM `FCMP_UNE (14)` rather than `FCMP_ONE (6)` (`ifc_compare_msl_air_extval_parity`,
+  `buggy_fcmp_one_diverges_from_msl_ne_on_nan_refuted`, `compare_control_complement_laws`).

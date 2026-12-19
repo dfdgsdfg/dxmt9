@@ -1,5 +1,7 @@
 #pragma once
 
+#include "metal_base/dxmt9_state_tables.generated.hpp"
+
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -247,20 +249,19 @@ constexpr bool hasActivePassRawHazard(const ActivePassWriteTextures& writes,
   return false;
 }
 
-// PassElisionRulesRefinement: shared pure predicates bound to ChunkPassDag,
-// DirectMetalEncoder, and MetalDirectBackendOps.
+// PassElisionRulesRefinement + DepthStencilSemantics (R-VERIF-33): shared pure
+// predicates bound to ChunkPassDag, DirectMetalEncoder, and MetalDirectBackendOps.
+// Default cullMode = 1u (D3DCULL_NONE) preserves conservative soundness for callers
+// that do not track RS_CULL_MODE.
 constexpr bool drawWritesStencilState(bool stencilEnable, std::uint32_t stencilWriteMask,
                                       std::uint32_t failOp, std::uint32_t zFailOp,
                                       std::uint32_t passOp, bool twoSidedStencil,
                                       std::uint32_t ccwFailOp, std::uint32_t ccwZFailOp,
-                                      std::uint32_t ccwPassOp) noexcept {
-  if (!stencilEnable || (stencilWriteMask & 0xffu) == 0u) return false;
-  constexpr std::uint32_t kKeep = 1u;  // D3DSTENCILOP_KEEP
-  if (failOp != kKeep || zFailOp != kKeep || passOp != kKeep) return true;
-  if (twoSidedStencil && (ccwFailOp != kKeep || ccwZFailOp != kKeep || ccwPassOp != kKeep)) {
-    return true;
-  }
-  return false;
+                                      std::uint32_t ccwPassOp,
+                                      std::uint32_t cullMode = 1u) noexcept {
+  return convert::generated::drawWritesStencilState(stencilEnable, stencilWriteMask, failOp,
+                                                    zFailOp, passOp, twoSidedStencil, cullMode,
+                                                    ccwFailOp, ccwZFailOp, ccwPassOp);
 }
 
 constexpr std::uint8_t computeDrawColorWriteMask(std::uint8_t boundRtMask, std::uint32_t cwe0,

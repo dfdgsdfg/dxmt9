@@ -2075,9 +2075,14 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       const auto countReg = decodeRegisterRef(inst.operands[countTokIdx], decoded.stage);
       ValueId rawCount = b.readConstIntScalar(countReg.index, 0u);
       ValueId zeroI = b.constInt(0);
+      ValueId maxI = b.constInt(shaders::generated::kMaxD3d9LoopIterations);
       ValueId isNeg = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, rawCount, zeroI});
-      ValueId countVal =
+      ValueId nonNegCount =
           b.emitValue(ValueType::i32Ty(1u), TernaryOp{TernaryKind::Select, isNeg, zeroI, rawCount});
+      ValueId isOver =
+          b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, nonNegCount, maxI});
+      ValueId countVal = b.emitValue(ValueType::i32Ty(1u),
+                                     TernaryOp{TernaryKind::Select, isOver, maxI, nonNegCount});
       ValueId initAL{};
       ValueId stepAL{};
       if (isLoop) {

@@ -52,7 +52,7 @@ def makeAirSamplerCacheAxes (ctx : AirSamplerContext)
     bitNot16 ctx.shadowCompareMask &&& bitNot16 ctx.fetch4SamplerMask &&& decl16
   let fetch4 := ctx.fetch4SamplerMask &&& decl16
   let x8 := ctx.x8AlphaOneTextureMask &&& sampled16
-  let depth := ctx.sampledDepthTextureMask &&& sampled16
+  let depth := (ctx.sampledDepthTextureMask ||| ctx.shadowCompareMask) &&& sampled16
   let shadow := ctx.shadowCompareMask &&& sampled16
   let legacy := fun s =>
     if pixelShaderModel1 && s < 16 && ((decl16 >>> s) &&& 1) != 0 then
@@ -92,10 +92,13 @@ theorem airCacheAxes_halfSampleSafe_disjoint (ctx : AirSamplerContext)
   unfold makeAirSamplerCacheAxes
   dsimp only
   refine ⟨?_, ?_, ?_, ?_⟩
-  · have h := bitNot16_and_self_false ctx.sampledDepthTextureMask i hi
-    simp only [Nat.testBit_and]
+  · have h1 := bitNot16_and_self_false ctx.sampledDepthTextureMask i hi
+    have h2 := bitNot16_and_self_false ctx.shadowCompareMask i hi
+    simp only [Nat.testBit_and, Nat.testBit_or]
     cases hb1 : (bitNot16 ctx.sampledDepthTextureMask).testBit i <;>
-      cases hb2 : ctx.sampledDepthTextureMask.testBit i <;> simp_all
+      cases hb2 : ctx.sampledDepthTextureMask.testBit i <;>
+      cases hb3 : (bitNot16 ctx.shadowCompareMask).testBit i <;>
+      cases hb4 : ctx.shadowCompareMask.testBit i <;> simp_all
   · have h := bitNot16_and_self_false ctx.shadowCompareMask i hi
     simp only [Nat.testBit_and]
     cases hb1 : (bitNot16 ctx.shadowCompareMask).testBit i <;>

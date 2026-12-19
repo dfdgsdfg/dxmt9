@@ -17,6 +17,7 @@
 #include "com/com_private_data.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
+#include "wire/d3d9_format_layout_tables.generated.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -436,69 +437,12 @@ inline bool computeDirectUmaUploadLayout(D3DFORMAT format, UINT width, UINT heig
                                          std::uint32_t& outPitch, std::uint32_t& outByteSize,
                                          bool& outNeedsX8AlphaFill) noexcept {
   outNeedsX8AlphaFill = false;
-  if (width == 0u || height == 0u) return false;
-  std::uint64_t pitch = 0u;
-  std::uint64_t rows = height;
-  switch (static_cast<std::uint32_t>(format)) {
-    case D3DFMT_A8:
-    case D3DFMT_L8:
-      pitch = width;
-      break;
-    case D3DFMT_R16F:
-    case D3DFMT_A8L8:
-    case D3DFMT_L16:
-    case D3DFMT_V8U8:
-    case D3DFMT_R5G6B5:
-    case D3DFMT_A1R5G5B5:
-    case D3DFMT_A4R4G4B4:
-      pitch = static_cast<std::uint64_t>(width) * 2u;
-      break;
-    case D3DFMT_X8R8G8B8:
-    case D3DFMT_X8B8G8R8:
-      outNeedsX8AlphaFill = true;
-      pitch = static_cast<std::uint64_t>(width) * 4u;
-      break;
-    case D3DFMT_A8R8G8B8:
-    case D3DFMT_A8B8G8R8:
-    case D3DFMT_A2R10G10B10:
-    case D3DFMT_A2B10G10R10:
-    case D3DFMT_G16R16:
-    case D3DFMT_G16R16F:
-    case D3DFMT_R32F:
-    case D3DFMT_Q8W8V8U8:
-    case D3DFMT_V16U16:
-      pitch = static_cast<std::uint64_t>(width) * 4u;
-      break;
-    case D3DFMT_A16B16G16R16:
-    case D3DFMT_A16B16G16R16F:
-    case D3DFMT_G32R32F:
-      pitch = static_cast<std::uint64_t>(width) * 8u;
-      break;
-    case D3DFMT_A32B32G32R32F:
-      pitch = static_cast<std::uint64_t>(width) * 16u;
-      break;
-    case D3DFMT_DXT1:
-    case 0x31495441u:  // ATI1
-      pitch = static_cast<std::uint64_t>((width + 3u) / 4u) * 8u;
-      rows = (height + 3u) / 4u;
-      break;
-    case D3DFMT_DXT2:
-    case D3DFMT_DXT3:
-    case D3DFMT_DXT4:
-    case D3DFMT_DXT5:
-    case 0x32495441u:  // ATI2
-      pitch = static_cast<std::uint64_t>((width + 3u) / 4u) * 16u;
-      rows = (height + 3u) / 4u;
-      break;
-    default:
-      return false;
-  }
-  const std::uint64_t total = pitch * rows;
-  if (pitch == 0u || total == 0u || pitch > 0x7fffffffu || total > 0xffffffffu) {
-    return false;
-  }
-  outPitch = static_cast<std::uint32_t>(pitch);
-  outByteSize = static_cast<std::uint32_t>(total);
+  const auto layout = dxmt9::d3d9::generated::computeDirectUmaUploadLayout(
+      static_cast<std::uint32_t>(format), width, height);
+  if (!layout) return false;
+  outPitch = layout->rowPitch;
+  outByteSize = layout->byteSize;
+  outNeedsX8AlphaFill = layout->needsX8AlphaFill;
   return true;
 }
 

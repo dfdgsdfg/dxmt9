@@ -6,6 +6,7 @@
 #include "dxmt9_shader_backend_adt.hpp"
 #include "log/log.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
+#include "metal_base/dxmt9_state_tables.generated.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "perf/dxmt9_pso_cache_diagnostics.hpp"
@@ -732,7 +733,9 @@ DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
       core::flatStateOr(rs, core::RS_STENCIL_PASS, static_cast<u32>(core::StencilOp::Keep));
   key.front.readMask = core::flatStateOr(rs, core::RS_STENCIL_MASK, 0xffu);
   key.front.writeMask = core::flatStateOr(rs, core::RS_STENCIL_WRITEMASK, 0xffu);
-  const bool twoSided = core::flatStateOr(rs, core::RS_TWO_SIDED_STENCIL_MODE, 0u) != 0;
+  const bool twoSided = convert::generated::effectiveTwoSidedStencil(
+      core::flatStateOr(rs, core::RS_TWO_SIDED_STENCIL_MODE, 0u) != 0,
+      core::flatStateOr(rs, core::RS_CULL_MODE, static_cast<u32>(core::CullMode::Ccw)));
   if (twoSided) {
     key.back.compareFunction =
         core::flatStateOr(rs, core::RS_STENCIL_CCW_FUNC, key.front.compareFunction);

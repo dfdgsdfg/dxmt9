@@ -29,6 +29,10 @@ open Dxmt9Semantics.StateBlock
 open Dxmt9Semantics.FvfTopology
 open Dxmt9Semantics.AirCacheFp16
 open Dxmt9Semantics.FfpLighting
+open Dxmt9Semantics.DepthStencil
+open Dxmt9Semantics.FormatLayout
+open Dxmt9Semantics.FormatCaps
+open Dxmt9Semantics.ShaderControlFlow
 
 private def joinLines (lines : List String) : String :=
   String.intercalate "\n" lines ++ "\n"
@@ -687,6 +691,45 @@ private def emitStateTablesHeader : String :=
     , "  return std::nullopt;"
     , "}"
     , ""
+    , "// Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers"
+    , "// (DepthStencilSemantics.lean, R-VERIF-33)."
+    , "[[nodiscard]] inline constexpr bool effectiveTwoSidedStencil("
+    , "    bool twoSided, std::uint32_t cullMode) noexcept {"
+    , "  return twoSided && cullMode == 1u /* D3DCULL_NONE */;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool stencilOpIsMutating(std::uint32_t rawOp) noexcept {"
+    , "  return rawOp >= 2u && rawOp <= 8u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool drawWritesStencilState("
+    , "    bool stencilEnable, std::uint32_t stencilWriteMask, std::uint32_t failOp,"
+    , "    std::uint32_t zFailOp, std::uint32_t passOp, bool twoSided, std::uint32_t cullMode,"
+    , "    std::uint32_t ccwFailOp, std::uint32_t ccwZFailOp, std::uint32_t ccwPassOp) noexcept {"
+    , "  if (!stencilEnable || (stencilWriteMask & 0xffu) == 0u) return false;"
+    , "  if (stencilOpIsMutating(failOp) || stencilOpIsMutating(zFailOp) ||"
+    , "      stencilOpIsMutating(passOp)) {"
+    , "    return true;"
+    , "  }"
+    , "  return effectiveTwoSidedStencil(twoSided, cullMode) &&"
+    , "         (stencilOpIsMutating(ccwFailOp) || stencilOpIsMutating(ccwZFailOp) ||"
+    , "          stencilOpIsMutating(ccwPassOp));"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool stencilTestIsAlwaysPass("
+    , "    bool stencilEnable, std::uint32_t stencilFunc, bool twoSided, std::uint32_t cullMode,"
+    , "    std::uint32_t ccwFunc) noexcept {"
+    , "  if (!stencilEnable) return true;"
+    , "  if (stencilFunc >= 1u && stencilFunc <= 7u) return false;"
+    , "  if (!effectiveTwoSidedStencil(twoSided, cullMode)) return true;"
+    , "  return !(ccwFunc >= 1u && ccwFunc <= 7u);"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool depthCanWrite("
+    , "    bool hasDepth, bool zEnable, bool zWriteEnable) noexcept {"
+    , "  return hasDepth && zEnable && zWriteEnable;"
+    , "}"
+    , ""
     , "}  // namespace dxmt9::convert::generated"
     ]
 
@@ -1149,6 +1192,29 @@ private def emitShaderSemanticsHeader : String :=
     , "  return FfpFogDisabled{};"
     , "}"
     , ""
+    , "// Proved D3D9 shader loop-count clamp & IFC/BREAKC LLVM fcmp mapping"
+    , "// (ShaderControlFlowSemantics.lean, R-VERIF-36)."
+    , "inline constexpr std::int32_t kMaxD3d9LoopIterations = 255;"
+    , ""
+    , "[[nodiscard]] inline constexpr std::int32_t clampD3d9LoopCount("
+    , "    std::int32_t rawCount) noexcept {"
+    , "  if (rawCount <= 0) return 0;"
+    , "  if (rawCount >= kMaxD3d9LoopIterations) return kMaxD3d9LoopIterations;"
+    , "  return rawCount;"
+    , "}"
+    , ""
+    , "// LLVM CmpInst::Predicate codes for D3D9 IFC/BREAKC controls 1..6 (0/other -> OEQ=1)."
+    , "// Note: BinaryKind::Ne (control 5) maps to FCMP_UNE (14), NOT FCMP_ONE (6),"
+    , "// matching IEEE-754/MSL `!=` semantics on NaN (R-VERIF-36.3)."
+    , "inline constexpr std::array<std::uint8_t, 16> kD3dCompareControlToLlvmFcmp = {{"
+    , "    1u, 2u, 1u, 3u, 4u, 14u, 5u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u"
+    , "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t d3dCompareControlToLlvmFcmp("
+    , "    std::uint32_t rawControl) noexcept {"
+    , "  return kD3dCompareControlToLlvmFcmp[rawControl & 0xfu];"
+    , "}"
+    , ""
     , "}  // namespace dxmt9::shaders::generated"
     ]
 
@@ -1493,6 +1559,129 @@ private def emitFvfTopologyTablesHeader : String :=
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 
+-- ============================================================================
+-- Target 9: `src/d3d9/wire/d3d9_format_layout_tables.generated.hpp`
+-- ============================================================================
+
+private def emitFormatLayoutTablesHeader : String :=
+  let allD3dFmts : List Nat :=
+    [ 20, 21, 22, 23, 24, 25, 26, 28, 31, 32, 33, 34, 35, 36, 40, 41
+    , 50, 51, 60, 63, 64, 70, 71, 75, 77, 80, 81, 82, 83, 84, 85
+    , 101, 102, 110, 111, 112, 113, 114, 115, 116
+    , 826889281, 827611204, 843666497, 844388420, 861165636, 875710020
+    , 877942852, 894720068, 909198916, 1280070990, 1515474505
+    ]
+  let switchCases : List String :=
+    allD3dFmts.filterMap fun f =>
+      match lookupD3d9FormatLayout f with
+      | some info =>
+        let cStr := if info.compressed then "true" else "false"
+        let uStr := if info.umaDirectUpload then "true" else "false"
+        let xStr := if info.needsX8AlphaFill then "true" else "false"
+        some s!"    case {f}u:\n      return FormatLayoutInfo\{{info.blockWidth}u, {info.blockHeight}u, {info.blockBytes}u, {cStr}, {uStr}, {xStr}};"
+      | none => none
+  joinLines <|
+    banner "specs/verification/lean/Dxmt9Semantics/{FormatLayout,FormatCaps}Semantics.lean (R-VERIF-34, R-VERIF-35)" ++
+    [ ""
+    , "#include <algorithm>"
+    , "#include <cstdint>"
+    , "#include <optional>"
+    , ""
+    , "namespace dxmt9::d3d9::generated {"
+    , ""
+    , "struct FormatLayoutInfo {"
+    , "  std::uint8_t blockWidth;"
+    , "  std::uint8_t blockHeight;"
+    , "  std::uint8_t blockBytes;"
+    , "  bool compressed;"
+    , "  bool umaDirectUpload;"
+    , "  bool needsX8AlphaFill;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::optional<FormatLayoutInfo> lookupD3d9FormatLayout("
+    , "    std::uint32_t d3dFmt) noexcept {"
+    , "  switch (d3dFmt) {"
+    ] ++ switchCases ++
+    [ "    default:"
+    , "      return std::nullopt;"
+    , "  }"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t mipDimension("
+    , "    std::uint32_t dim, std::uint32_t level) noexcept {"
+    , "  const std::uint32_t shifted = level >= 32u ? 0u : (dim >> level);"
+    , "  return shifted == 0u ? 1u : shifted;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint64_t formatRowPitch64("
+    , "    const FormatLayoutInfo& info, std::uint32_t width) noexcept {"
+    , "  if (width == 0u || info.blockWidth == 0u || info.blockBytes == 0u) return 0u;"
+    , "  const std::uint64_t cols ="
+    , "      (static_cast<std::uint64_t>(width) + info.blockWidth - 1u) / info.blockWidth;"
+    , "  return cols * info.blockBytes;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint64_t formatRowCount64("
+    , "    const FormatLayoutInfo& info, std::uint32_t height) noexcept {"
+    , "  if (height == 0u || info.blockHeight == 0u || info.blockBytes == 0u) return 0u;"
+    , "  return (static_cast<std::uint64_t>(height) + info.blockHeight - 1u) / info.blockHeight;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint64_t computeLockSubrectOffset("
+    , "    std::uint32_t blockWidth, std::uint32_t blockHeight, std::uint32_t blockBytes,"
+    , "    std::uint32_t width, std::uint32_t height, std::uint32_t pitch,"
+    , "    std::uint32_t left, std::uint32_t top) noexcept {"
+    , "  if (width == 0u || height == 0u || blockWidth == 0u || blockHeight == 0u) return 0u;"
+    , "  const std::uint32_t bx = std::min(left, width - 1u) / blockWidth;"
+    , "  const std::uint32_t by = std::min(top, height - 1u) / blockHeight;"
+    , "  return static_cast<std::uint64_t>(by) * pitch +"
+    , "         static_cast<std::uint64_t>(bx) * blockBytes;"
+    , "}"
+    , ""
+    , "struct UmaUploadLayout {"
+    , "  std::uint32_t rowPitch;"
+    , "  std::uint32_t byteSize;"
+    , "  bool needsX8AlphaFill;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::optional<UmaUploadLayout> computeDirectUmaUploadLayout("
+    , "    std::uint32_t d3dFmt, std::uint32_t width, std::uint32_t height) noexcept {"
+    , "  if (width == 0u || height == 0u) return std::nullopt;"
+    , "  const auto info = lookupD3d9FormatLayout(d3dFmt);"
+    , "  if (!info || !info->umaDirectUpload) return std::nullopt;"
+    , "  const std::uint64_t pitch = formatRowPitch64(*info, width);"
+    , "  const std::uint64_t rows = formatRowCount64(*info, height);"
+    , "  const std::uint64_t total = pitch * rows;"
+    , "  if (pitch == 0u || total == 0u || pitch > 0x7fffffffu || total > 0xffffffffu) {"
+    , "    return std::nullopt;"
+    , "  }"
+    , "  return UmaUploadLayout{static_cast<std::uint32_t>(pitch),"
+    , "                         static_cast<std::uint32_t>(total), info->needsX8AlphaFill};"
+    , "}"
+    , ""
+    , "// Proved PE CheckDeviceFormat capability gates (FormatCapsSemantics.lean, R-VERIF-35.3)."
+    , "[[nodiscard]] inline constexpr bool isDepthAsTextureAllowed(std::uint32_t d3dFmt) noexcept {"
+    , "  switch (d3dFmt) {"
+    , "    case 70u:  // D3DFMT_D16_LOCKABLE"
+    , "    case 71u:  // D3DFMT_D32"
+    , "    case 73u:  // D3DFMT_D15S1"
+    , "    case 79u:  // D3DFMT_D24X4S4"
+    , "    case 82u:  // D3DFMT_D32F_LOCKABLE"
+    , "    case 84u:  // D3DFMT_D32_LOCKABLE"
+    , "      return false;"
+    , "    default:"
+    , "      return true;"
+    , "  }"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isAutogenQueryAllowed("
+    , "    bool usageDynamic, std::uint32_t d3dRtype) noexcept {"
+    , "  return !usageDynamic && (d3dRtype == 3u /* TEXTURE */ || d3dRtype == 5u /* CUBETEXTURE */);"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::d3d9::generated"
+    ]
+
 def main (args : List String) : IO UInt32 := do
   let stdout ← IO.getStdout
   let stderr ← IO.getStderr
@@ -1521,6 +1710,9 @@ def main (args : List String) : IO UInt32 := do
   | ["fvf_topology"] =>
     stdout.putStr emitFvfTopologyTablesHeader
     return 0
+  | ["format_layout"] =>
+    stdout.putStr emitFormatLayoutTablesHeader
+    return 0
   | _ =>
-    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology>"
+    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout>"
     return 2

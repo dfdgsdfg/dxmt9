@@ -2,6 +2,7 @@
 #include "core_resources_internal.hpp"
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_device.hpp"
+#include "wire/d3d9_format_layout_tables.generated.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -107,20 +108,10 @@ LockedRegion Surface::lockRect(const Rect* rect, u32 flags) {
   }
   const u32 left = rect ? std::max(0, rect->left) : 0;
   const u32 top = rect ? std::max(0, rect->top) : 0;
-  if (isCompressedFormat(desc_.format)) {
-    const u32 blockWidth = formatBlockWidth(desc_.format);
-    const u32 blockHeight = formatBlockHeight(desc_.format);
-    const u32 blockBytes = formatBlockBytes(desc_.format);
-    const u32 blockX = std::min(left, desc_.width - 1u) / blockWidth;
-    const u32 blockY = std::min(top, desc_.height - 1u) / blockHeight;
-    return {standaloneBytes_.data() + static_cast<size_t>(blockY) * standalonePitch_ +
-                static_cast<size_t>(blockX) * blockBytes,
-            standalonePitch_};
-  }
-  const u32 bpp = bytesPerPixel(desc_.format);
-  return {standaloneBytes_.data() + static_cast<size_t>(top) * standalonePitch_ +
-              static_cast<size_t>(left) * bpp,
-          standalonePitch_};
+  const std::uint64_t byteOffset = dxmt9::d3d9::generated::computeLockSubrectOffset(
+      formatBlockWidth(desc_.format), formatBlockHeight(desc_.format),
+      formatBlockBytes(desc_.format), desc_.width, desc_.height, standalonePitch_, left, top);
+  return {standaloneBytes_.data() + static_cast<size_t>(byteOffset), standalonePitch_};
 }
 
 void Surface::unlockRect() {

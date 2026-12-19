@@ -877,7 +877,7 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
   if (!alphaTestIsAlwaysPass(s.renderStates[RS_ALPHA_TEST_ENABLE], s.renderStates[RS_ALPHA_FUNC]) ||
       !stencilTestIsAlwaysPass(s.renderStates[RS_STENCIL_ENABLE], s.renderStates[RS_STENCIL_FUNC],
                                s.renderStates[RS_TWO_SIDED_STENCIL_MODE],
-                               s.renderStates[RS_STENCIL_CCW_FUNC]) ||
+                               s.renderStates[RS_STENCIL_CCW_FUNC], cullMode) ||
       s.renderStates[RS_CLIP_PLANE_ENABLE] != 0u ||
       s.renderStates[RS_FILL_MODE] != 3u /* D3DFILL_SOLID */ ||
       (cullMode != 1u /* NONE */ && cullMode != 2u /* CW */ && cullMode != 3u /* CCW */)) {

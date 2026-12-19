@@ -1752,7 +1752,9 @@ void AirEmitState::emitBody() {
                           fp = kFcmpOeq;
                           break;
                         case BinaryKind::Ne:
-                          fp = kFcmpOne;
+                          // R-VERIF-36.3: IEEE-754 / MSL `!=` is UNORDERED (NaN != x is true),
+                          // which maps to LLVM FCMP_UNE (14), NOT FCMP_ONE (6).
+                          fp = kFcmpUne;
                           break;
                         case BinaryKind::Gt:
                           fp = kFcmpOgt;

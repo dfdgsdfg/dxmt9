@@ -2504,7 +2504,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           s.renderStates[RS_STENCIL_FAIL], s.renderStates[RS_STENCIL_ZFAIL],
           s.renderStates[RS_STENCIL_PASS], s.renderStates[RS_TWO_SIDED_STENCIL_MODE] != 0u,
           s.renderStates[RS_STENCIL_CCW_FAIL], s.renderStates[RS_STENCIL_CCW_ZFAIL],
-          s.renderStates[RS_STENCIL_CCW_PASS])) {
+          s.renderStates[RS_STENCIL_CCW_PASS], s.renderStates[RS_CULL_MODE])) {
     activePassWroteStencil_ = true;
   }
   if (deferredOcclusionScope_ && !armDeferredOcclusionScopeForDraw()) {
@@ -2652,7 +2652,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   front.readMask = r[RS_STENCIL_MASK];
   front.writeMask = r[RS_STENCIL_WRITEMASK];
   depthKey.back = front;
-  if (r[RS_TWO_SIDED_STENCIL_MODE]) {
+  if (convert::generated::effectiveTwoSidedStencil(r[RS_TWO_SIDED_STENCIL_MODE] != 0u,
+                                                   r[RS_CULL_MODE])) {
     depthKey.back.compareFunction = r[RS_STENCIL_CCW_FUNC];
     depthKey.back.failureOperation = r[RS_STENCIL_CCW_FAIL];
     depthKey.back.depthFailureOperation = r[RS_STENCIL_CCW_ZFAIL];

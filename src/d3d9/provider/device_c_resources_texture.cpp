@@ -135,7 +135,9 @@ void tryPromoteTextureLevelLow4GBIfEligible(dxmt9::core::Texture& tex, uint32_t 
   const uint32_t rowPitch = dxmt9::core::formatRowPitch(desc.format, levelWidth);
   const uint32_t blockHeight = dxmt9::core::formatBlockHeight(desc.format);
   const size_t perSliceMinCap = computeShadowBytesUpperBound(rowPitch, levelHeight, blockHeight);
-  const size_t shadowSlicePitch = static_cast<size_t>(rowPitch) * static_cast<size_t>(levelHeight);
+  const size_t shadowSlicePitch =
+      static_cast<size_t>(rowPitch) *
+      static_cast<size_t>(dxmt9::core::formatRowCount(desc.format, levelHeight));
   const size_t minCap =
       computeShadowVolumeBytesUpperBound(perSliceMinCap, shadowSlicePitch, levelDepth);
   (void)tex.tryPromoteLevelToLow4GB(level, minCap, (flags & kD3DLockDiscard) == 0u);

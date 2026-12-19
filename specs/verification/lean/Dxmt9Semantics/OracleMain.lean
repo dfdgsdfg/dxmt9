@@ -21,6 +21,10 @@ open Dxmt9Semantics.StateBlock
 open Dxmt9Semantics.FvfTopology
 open Dxmt9Semantics.AirCacheFp16
 open Dxmt9Semantics.FfpLighting
+open Dxmt9Semantics.DepthStencil
+open Dxmt9Semantics.FormatLayout
+open Dxmt9Semantics.FormatCaps
+open Dxmt9Semantics.ShaderControlFlow
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -688,6 +692,83 @@ private def handleLine (line : String) : String :=
           let sel := resolveFfpFogSelection (en != 0) tm vm
           s!"{ffpFogSelectionModeNat sel} {ffpFogSelectionSourceNat sel}"
         | _, _, _ => "ERR"
+      else "ERR"
+    | "DS_TWOSIDED" =>
+      -- DS_TWOSIDED <twoSided01> <cullMode> -> <active01>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some ts, some cm => bool01 (effectiveTwoSidedStencil (ts != 0) cm)
+        | _, _ => "ERR"
+      else "ERR"
+    | "DS_STENCIL_WRITE" =>
+      -- DS_STENCIL_WRITE <en> <wm> <f> <zf> <p> <ts> <cull> <cf> <czf> <cp> -> <writes01>
+      if toks.size == 11 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat?, toks[10]!.toNat? with
+        | some en, some wm, some f, some zf, some p, some ts, some cull, some cf, some czf, some cp =>
+          bool01 (drawWritesStencilState (en != 0) wm f zf p (ts != 0) cull cf czf cp)
+        | _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "DS_STENCIL_PASS" =>
+      -- DS_STENCIL_PASS <en> <func> <ts> <cull> <ccwFunc> -> <always01>
+      if toks.size == 6 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?, toks[5]!.toNat? with
+        | some en, some fn, some ts, some cull, some cfn =>
+          bool01 (stencilTestIsAlwaysPass (en != 0) fn (ts != 0) cull cfn)
+        | _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "FMT_UMA_LAYOUT" =>
+      -- FMT_UMA_LAYOUT <d3dFmt> <w> <h> -> <valid01> <pitch> <bytes> <x8Fill01>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? with
+        | some fmt, some w, some h =>
+          match computeDirectUmaUploadLayout fmt w h with
+          | some u => s!"1 {u.rowPitch} {u.byteSize} {bool01 u.needsX8AlphaFill}"
+          | none => "0 0 0 0"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "FMT_SUBRECT_OFF" =>
+      -- FMT_SUBRECT_OFF <d3dFmt> <w> <h> <left> <top> -> <valid01> <offset> <sliceBytes>
+      if toks.size == 6 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?, toks[5]!.toNat? with
+        | some fmt, some w, some h, some l, some t =>
+          match lookupD3d9FormatLayout fmt with
+          | some info =>
+            let p := formatRowPitch info w
+            let off := lockSubrectByteOffset info w h p l t
+            let sz := formatSliceBytes info w h
+            s!"1 {off} {sz}"
+          | none => "0 0 0"
+        | _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "FMT_DEPTH_TEX" =>
+      -- FMT_DEPTH_TEX <d3dFmt> -> <allowed01>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some fmt => bool01 (isDepthAsTextureAllowed fmt)
+        | none => "ERR"
+      else "ERR"
+    | "FMT_AUTOGEN_Q" =>
+      -- FMT_AUTOGEN_Q <dyn01> <rtype> -> <allowed01>
+      if toks.size == 3 then
+        match toks[1]!.toNat?, toks[2]!.toNat? with
+        | some dyn, some rt => bool01 (isAutogenQueryAllowed (dyn != 0) rt)
+        | _, _ => "ERR"
+      else "ERR"
+    | "SH_LOOP_CLAMP" =>
+      -- SH_LOOP_CLAMP <rawCountInt> -> <clampedNat>
+      if toks.size == 2 then
+        match toks[1]!.toInt? with
+        | some raw => s!"{clampD3d9LoopCount raw}"
+        | none => "ERR"
+      else "ERR"
+    | "SH_CMP_FCMP" =>
+      -- SH_CMP_FCMP <rawControl> -> <llvmFcmpCode>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some ctrl => s!"{llvmFcmpCode (toLlvmFcmp (decodeD3dCmpCtrl ctrl))}"
+        | none => "ERR"
       else "ERR"
     | _ => "ERR"
 

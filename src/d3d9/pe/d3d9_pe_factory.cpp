@@ -14,6 +14,7 @@
 #include "d3d9_pe_display_modes.hpp"
 #include "d3d9_pe_wsi.hpp"
 #include "config/runtime_config.hpp"
+#include "wire/d3d9_format_layout_tables.generated.hpp"
 #include "wire/d3d9_format_pairs.hpp"
 #include "log/log.hpp"
 
@@ -646,8 +647,8 @@ public:
     // volume texture creation is rejected by the matching PE creation
     // validator as well.
     if ((usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
-      if ((usage & D3DUSAGE_DYNAMIC) != 0u ||
-          (rtype != D3DRTYPE_TEXTURE && rtype != D3DRTYPE_CUBETEXTURE)) {
+      if (!dxmt9::d3d9::generated::isAutogenQueryAllowed((usage & D3DUSAGE_DYNAMIC) != 0u,
+                                                         static_cast<std::uint32_t>(rtype))) {
         dxmt9FactoryDebugLog(
             "CheckDeviceFormat -> unsupported AUTOGEN usage/rtype usage=0x%x rtype=%u",
             (unsigned)usage, (unsigned)rtype);
@@ -659,8 +660,7 @@ public:
      * D32 and unsupported/lockable-only depth formats report NOTAVAILABLE for
      * D3DRTYPE_TEXTURE + D3DUSAGE_DEPTHSTENCIL, matching Windows D3D9 GPUs / DXVK. */
     if (rtype == D3DRTYPE_TEXTURE && (usage & D3DUSAGE_DEPTHSTENCIL) &&
-        (fmt == D3DFMT_D32 || fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 ||
-         fmt == D3DFMT_D32F_LOCKABLE || fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE)) {
+        !dxmt9::d3d9::generated::isDepthAsTextureAllowed(static_cast<std::uint32_t>(fmt))) {
       dxmt9FactoryDebugLog("CheckDeviceFormat -> depth-as-texture NOTAVAILABLE fmt=%u",
                            (unsigned)fmt);
       return D3DERR_NOTAVAILABLE;

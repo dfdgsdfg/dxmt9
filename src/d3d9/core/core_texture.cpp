@@ -3,6 +3,7 @@
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
+#include "wire/d3d9_format_layout_tables.generated.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -178,20 +179,10 @@ LockedRegion Texture::lockRect(u32 subresource, const Rect* rect, u32 flags) {
   }
   const u32 left = rect ? std::max(0, rect->left) : 0;
   const u32 top = rect ? std::max(0, rect->top) : 0;
-  if (isCompressedFormat(desc_.format)) {
-    const u32 blockWidth = formatBlockWidth(desc_.format);
-    const u32 blockHeight = formatBlockHeight(desc_.format);
-    const u32 blockBytes = formatBlockBytes(desc_.format);
-    const u32 blockX = std::min(left, storage.width - 1u) / blockWidth;
-    const u32 blockY = std::min(top, storage.height - 1u) / blockHeight;
-    return {storage.bytes.data() + static_cast<size_t>(blockY) * storage.pitch +
-                static_cast<size_t>(blockX) * blockBytes,
-            storage.pitch};
-  }
-  const u32 bpp = bytesPerPixel(desc_.format);
-  return {storage.bytes.data() + static_cast<size_t>(top) * storage.pitch +
-              static_cast<size_t>(left) * bpp,
-          storage.pitch};
+  const std::uint64_t byteOffset = dxmt9::d3d9::generated::computeLockSubrectOffset(
+      formatBlockWidth(desc_.format), formatBlockHeight(desc_.format),
+      formatBlockBytes(desc_.format), storage.width, storage.height, storage.pitch, left, top);
+  return {storage.bytes.data() + static_cast<size_t>(byteOffset), storage.pitch};
 }
 
 LockedRegion Texture::lockRectDeferredBacking(u32 subresource, u32 flags) {

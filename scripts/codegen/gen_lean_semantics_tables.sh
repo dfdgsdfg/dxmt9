@@ -39,6 +39,7 @@ targets=(
   "resource_copy:src/d3d9/wire/d3d9_resource_copy_tables.generated.hpp"
   "stateblock_tables:src/d3d9/wire/d3d9_stateblock_tables.generated.hpp"
   "fvf_topology:src/d3d9/wire/d3d9_fvf_topology_tables.generated.hpp"
+  "format_layout:src/d3d9/wire/d3d9_format_layout_tables.generated.hpp"
   "state_tables:src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp"
   "sm3_varying:src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp"
   "shader_semantics:src/dxmt9/shader/dxmt9_shader_semantics_tables.generated.hpp"

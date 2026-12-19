@@ -12,3 +12,7 @@ import Dxmt9Semantics.StateBlockSemantics
 import Dxmt9Semantics.FvfTopologySemantics
 import Dxmt9Semantics.AirCacheFp16Semantics
 import Dxmt9Semantics.FfpLightingSemantics
+import Dxmt9Semantics.DepthStencilSemantics
+import Dxmt9Semantics.FormatLayoutSemantics
+import Dxmt9Semantics.FormatCapsSemantics
+import Dxmt9Semantics.ShaderControlFlowSemantics

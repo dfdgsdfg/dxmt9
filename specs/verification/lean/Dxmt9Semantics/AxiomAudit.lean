@@ -160,3 +160,43 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.FfpLighting.ffp_fog_precedence_exact
 #print axioms Dxmt9Semantics.FfpLighting.ffp_spot_cone_bounds
 #print axioms Dxmt9Semantics.FfpLighting.ffp_safe_half_vector_nonzero
+
+-- R-VERIF-33: Depth/Stencil, Two-Sided Stencil & Write-Predicate Soundness
+#print axioms Dxmt9Semantics.DepthStencil.effective_two_sided_stencil_requires_cull_none
+#print axioms Dxmt9Semantics.DepthStencil.buggy_twosided_stencil_ignores_cull_mode_refuted
+#print axioms Dxmt9Semantics.DepthStencil.depth_disabled_forces_no_write_and_always_compare
+#print axioms Dxmt9Semantics.DepthStencil.depth_stencil_translation_preserves_d3d9
+#print axioms Dxmt9Semantics.DepthStencil.stencil_can_write_sound
+#print axioms Dxmt9Semantics.DepthStencil.stencil_always_pass_sound
+#print axioms Dxmt9Semantics.DepthStencil.invalid_stencil_op_zero_is_keep_and_depth_write_exact
+#print axioms Dxmt9Semantics.DepthStencil.stencil_mask_truncation_8bit
+
+-- R-VERIF-34: D3D9 Texture/Surface Byte Layout, Mip Halving & Sub-Rect Bounds
+#print axioms Dxmt9Semantics.FormatLayout.mip_dim_positive_and_monotone
+#print axioms Dxmt9Semantics.FormatLayout.compressed_block_geometry_exact
+#print axioms Dxmt9Semantics.FormatLayout.format_row_pitch_divisible_and_positive
+#print axioms Dxmt9Semantics.FormatLayout.format_slice_bytes_exact_and_positive
+#print axioms Dxmt9Semantics.FormatLayout.compressed_volume_slice_pitch_uses_row_count
+#print axioms Dxmt9Semantics.FormatLayout.lock_subrect_offset_in_bounds
+#print axioms Dxmt9Semantics.FormatLayout.lock_subrect_full_rect_zero_offset
+#print axioms Dxmt9Semantics.FormatLayout.uma_direct_upload_layout_agrees_with_core
+
+-- R-VERIF-35: D3D9 Format Capabilities, CheckDeviceFormat & MSAA Soundness
+#print axioms Dxmt9Semantics.FormatCaps.check_format_rt_implies_valid_metal_color
+#print axioms Dxmt9Semantics.FormatCaps.check_format_ds_implies_metal_depth_aspect
+#print axioms Dxmt9Semantics.FormatCaps.check_format_autogen_excludes_ds_compressed_f32_null
+#print axioms Dxmt9Semantics.FormatCaps.check_format_post_ps_blend_excludes_g32_a32_null
+#print axioms Dxmt9Semantics.FormatCaps.check_format_unsupported_always_rejected
+#print axioms Dxmt9Semantics.FormatCaps.check_format_df_nvidia_policy_exact
+#print axioms Dxmt9Semantics.FormatCaps.check_format_depth_as_texture_and_autogen_policy
+#print axioms Dxmt9Semantics.FormatCaps.check_msaa_requires_rt_or_ds_and_supported_count
+
+-- R-VERIF-36: D3D9 Shader Control Flow, defi/defb & IFC/BREAKC Parity
+#print axioms Dxmt9Semantics.ShaderControlFlow.loop_count_clamp_bounds
+#print axioms Dxmt9Semantics.ShaderControlFlow.loop_al_recurrence_exact
+#print axioms Dxmt9Semantics.ShaderControlFlow.loop_execution_terminates_exact_iterations
+#print axioms Dxmt9Semantics.ShaderControlFlow.defi_defb_static_overlay_precedence
+#print axioms Dxmt9Semantics.ShaderControlFlow.bool_const_bitmask_roundtrip
+#print axioms Dxmt9Semantics.ShaderControlFlow.ifc_compare_msl_air_extval_parity
+#print axioms Dxmt9Semantics.ShaderControlFlow.buggy_fcmp_one_diverges_from_msl_ne_on_nan_refuted
+#print axioms Dxmt9Semantics.ShaderControlFlow.compare_control_complement_laws
