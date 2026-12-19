@@ -388,6 +388,15 @@ Spec ==
   /\ WF_vars(PresentComplete)
   /\ WF_vars(CommitPendingPresent)
 
+ProgressSpec == Spec
+
+StalledPresentCompleteSpec ==
+  Init
+  /\ [][Next]_vars
+  /\ WF_vars(EncodeChunk)
+  /\ WF_vars(CommandComplete)
+  /\ WF_vars(CommitPendingPresent)
+
 (* ================================================================
    Type invariant
    ================================================================ *)

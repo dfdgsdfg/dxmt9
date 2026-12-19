@@ -221,6 +221,7 @@ Encode == ApplyMutation \/ Dequeue \/ SubmitPrefix \/ SubmitTail \/ EncodeFailur
 Finish == (\E c \in Chunks : GpuStep(c) \/ CompleteTail(c) \/ Retire(c))
           \/ FenceCompletes \/ FailureRelease
 ProgressSpec == Spec /\ WF_vars(Ingress) /\ WF_vars(Encode) /\ WF_vars(Finish)
+StalledFinishSpec == Spec /\ WF_vars(Ingress) /\ WF_vars(Encode)
 EventuallySettled == \A c \in Chunks : s.chunks[c].seqId > 0 ~> ~s.chunks[c].retained
 FailureEventuallyStops == s.stopped ~> s.failStop
 PresentEventuallySettles == \A c \in Chunks : s.chunks[c].presentOrdinal > 0 ~>

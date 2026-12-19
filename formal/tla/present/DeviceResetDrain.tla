@@ -158,4 +158,18 @@ NoStaleEpochDrawAdmitted ==
 IdleHasLiveBacking ==
   resetPhase = "Idle" => backingAlive
 
+FairSpec ==
+  /\ Spec
+  /\ WF_vars(GpuComplete)
+  /\ WF_vars(ReclaimOldBacking)
+  /\ WF_vars(PublishResetEpoch)
+
+StalledDrainSpec ==
+  /\ Spec
+  /\ WF_vars(ReclaimOldBacking)
+  /\ WF_vars(PublishResetEpoch)
+
+ResetEventuallyCompletes ==
+  (resetPhase = "Draining") ~> (resetPhase = "Idle")
+
 ====

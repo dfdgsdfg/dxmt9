@@ -241,4 +241,20 @@ Safety ==
   /\ NoLostWakeup
   /\ NoLostFlushWakeup
   /\ NoBarrierBypass
+
+FairSpec ==
+  /\ Spec
+  /\ WF_vars(WorkerIngest)
+  /\ WF_vars(WorkerSyncFlush)
+  /\ WF_vars(WorkerArmSleep)
+  /\ WF_vars(WorkerRecheckOrSleep)
+  /\ WF_vars(WorkerWake)
+  /\ WF_vars(GpuRetire)
+
+PublishedEventuallyIngested ==
+  \A n \in 1..MaxSeq : (producerSeq >= n) ~> (consumerSeq >= n)
+
+FlushEventuallyAcked ==
+  \A n \in 1..MaxSeq :
+    (deferredOpen /\ requestedFlushSeq >= n) ~> (~deferredOpen \/ ackFlushSeq >= n)
 ====

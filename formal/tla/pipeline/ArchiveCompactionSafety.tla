@@ -171,4 +171,14 @@ CompactedBaseRetainsAllSessionPipelines ==
 DeltaReclaimedOnlyOnValidCompaction ==
   (deltaCount = 0) => (baseState = "valid_full" /\ capturedCount >= MinCapturedForCommit)
 
+FairSpec ==
+  /\ Spec
+  /\ WF_vars(ShutdownCommit)
+  /\ WF_vars(FinishInPlaceBaseWrite)
+
+StalledShutdownSpec == Spec
+
+SessionEventuallyCommits ==
+  <>sessionEnded
+
 ====

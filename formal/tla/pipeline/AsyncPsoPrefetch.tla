@@ -218,4 +218,19 @@ QuiescentShutdown ==
 ReadyImpliesPublished ==
   \A k \in Keys : state[k] = "Ready" => compiledKey[k] = k
 
+FairSpec ==
+  /\ Spec
+  /\ (\A w \in 1..MaxWorkers : WF_vars(WorkerStart(w)) /\ WF_vars(WorkerComplete(w)))
+  /\ WF_vars(Destroy)
+
+StalledWorkerSpec ==
+  /\ Spec
+  /\ WF_vars(Destroy)
+
+UrgentEventuallyReady ==
+  \A k \in Keys : (state[k] = "QueuedUrgent") ~> (state[k] = "Ready")
+
+ShutdownEventuallyDestroys ==
+  shutdown ~> destroyed
+
 ====

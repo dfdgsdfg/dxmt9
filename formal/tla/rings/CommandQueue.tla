@@ -277,6 +277,15 @@ Spec ==
   /\ WF_vars(EncodeFinalCommit)
   /\ WF_vars(FinishComplete)
 
+ProgressSpec == Spec
+
+StalledFinishSpec ==
+  Init
+  /\ [][Next]_vars
+  /\ WF_vars(EncodeBegin)
+  /\ WF_vars(EncodeMidChunkCommit)
+  /\ WF_vars(EncodeFinalCommit)
+
 (* ================================================================
    Type invariant
    ================================================================ *)

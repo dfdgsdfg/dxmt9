@@ -3,9 +3,9 @@
 
 [counts]
 safety = 104
-progress = 5
-counterexample = 309
-total = 418
+progress = 11
+counterexample = 316
+total = 431
 
 [generated]
 dir = "generated"
@@ -458,6 +458,78 @@ config = "QueryReplayReceipt.progress.cfg"
 model = "PeQuerySubmissionHints"
 domain = "queries"
 config = "PeQuerySubmissionHints.progress.cfg"
+
+[[progress]]
+model = "CommandQueue"
+domain = "rings"
+config = "CommandQueue.progress.cfg"
+
+[[progress]]
+model = "SharedCommandRingDoorbell"
+domain = "rings"
+config = "SharedCommandRingDoorbell.progress.cfg"
+
+[[progress]]
+model = "DeviceResetDrain"
+domain = "present"
+config = "DeviceResetDrain.progress.cfg"
+
+[[progress]]
+model = "PresentFrameLatency"
+domain = "present"
+config = "PresentFrameLatency.progress.cfg"
+
+[[progress]]
+model = "AsyncPsoPrefetch"
+domain = "pipeline"
+config = "AsyncPsoPrefetch.progress.cfg"
+
+[[progress]]
+model = "ArchiveCompactionSafety"
+domain = "pipeline"
+config = "ArchiveCompactionSafety.progress.cfg"
+
+[[counterexample]]
+model = "CommandQueue"
+domain = "rings"
+suffix = ".stalled-finish.counterexample"
+expected = "Temporal propert(ies were|y PendingEventuallyFree was) violated"
+
+[[counterexample]]
+model = "SharedCommandRingDoorbell"
+domain = "rings"
+suffix = ".lost-wakeup-liveness.counterexample"
+expected = "Temporal propert(ies were|y PublishedEventuallyIngested was) violated"
+
+[[counterexample]]
+model = "DeviceResetDrain"
+domain = "present"
+suffix = ".stalled-gpu-drain.counterexample"
+expected = "Temporal propert(ies were|y ResetEventuallyCompletes was) violated"
+
+[[counterexample]]
+model = "PresentFrameLatency"
+domain = "present"
+suffix = ".stalled-present-complete.counterexample"
+expected = "Temporal propert(ies were|y SubmittedPresentsEventuallyComplete was) violated"
+
+[[counterexample]]
+model = "AsyncPsoPrefetch"
+domain = "pipeline"
+suffix = ".stalled-worker.counterexample"
+expected = "Temporal propert(ies were|y UrgentEventuallyReady was) violated"
+
+[[counterexample]]
+model = "ArchiveCompactionSafety"
+domain = "pipeline"
+suffix = ".stalled-shutdown.counterexample"
+expected = "Temporal propert(ies were|y SessionEventuallyCommits was) violated"
+
+[[counterexample]]
+model = "DirectWireEncodeLifecycle"
+domain = "direct_wire"
+suffix = ".stalled-drain.counterexample"
+expected = "Temporal propert(ies were|y EventuallySettled was) violated"
 
 [[counterexample]]
 model = "DirectBindingShadowRefinement"
