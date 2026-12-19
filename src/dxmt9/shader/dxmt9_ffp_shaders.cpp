@@ -271,7 +271,7 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key, bool
   }
   shader << "  out.color = saturate(float4(dxmt9_diffuseAccum, dxmt9_materialDiffuse.a));\n";
   if (key.specularEnabled) {
-    shader << "  out.secondaryColor = float4(dxmt9_specularAccum, 0.0f);\n";
+    shader << "  out.secondaryColor = saturate(float4(dxmt9_specularAccum, 0.0f));\n";
   }
 }
 
@@ -286,6 +286,7 @@ void emitFfpTextureOpHelper(std::ostringstream& out) {
   out << "    case 14u: return mix(arg2, arg1, tfactor.a);\n";
   out << "    case 15u: return saturate(arg1 + arg2 * (1.0f - texture.a));\n";
   out << "    case 16u: return mix(arg2, arg1, current.a);\n";
+  out << "    case 17u: return arg1;\n";
   out << "    case 18u: return saturate(arg1 + arg2 * arg1.a);\n";
   out << "    case 19u: return saturate(arg1 * arg2 + float4(arg1.a));\n";
   out << "    case 20u: return saturate(arg1 + arg2 * (1.0f - arg1.a));\n";
@@ -735,11 +736,24 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
            "ffpVs.ffpNormalMatrix[2].z), inNormal));\n";
     const auto blendPlan = shaders::generated::resolveVertexBlendPlan(
         key.vertexBlend, key.indexedVertexBlend, layout->hasBlendWeight, layout->hasBlendIndices);
-    const bool emitVertexBlend =
-        !std::holds_alternative<shaders::generated::VertexBlendDisabled>(blendPlan);
-    const bool rigidIndexed0 =
-        std::holds_alternative<shaders::generated::VertexBlendIndexedRigid>(blendPlan);
-    const u32 activeWeightCount = rigidIndexed0 ? 0u : std::min<u32>(key.vertexBlend, 3u);
+    bool emitVertexBlend = false;
+    bool rigidIndexed0 = false;
+    bool indexedBlend = false;
+    u32 activeWeightCount = 0u;
+    std::visit(
+        [&](const auto& plan) {
+          using T = std::decay_t<decltype(plan)>;
+          if constexpr (std::is_same_v<T, shaders::generated::VertexBlendIndexedRigid>) {
+            emitVertexBlend = true;
+            rigidIndexed0 = true;
+            indexedBlend = true;
+          } else if constexpr (std::is_same_v<T, shaders::generated::VertexBlendWeighted>) {
+            emitVertexBlend = true;
+            activeWeightCount = plan.weightCount;
+            indexedBlend = plan.indexed;
+          }
+        },
+        blendPlan);
     out << "  float4 clip;\n";
     out << "  float4 blendedClip = float4(0.0f);\n";
     if (emitVertexBlend) {
@@ -759,7 +773,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
             out << "  blendWeights = stageIn.aBlendWeight;\n";
           }
         }
-        if (key.indexedVertexBlend && layout->hasBlendIndices) {
+        if (indexedBlend) {
           out << "  blendMatrixIndices = uint4(stageIn.aBlendIndices);\n";
         }
       } else {
@@ -778,7 +792,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
                 << "u);\n";
           }
         }
-        if (key.indexedVertexBlend && layout->hasBlendIndices) {
+        if (indexedBlend) {
           out << "  float4 rawBlendIndices = dxmt9_load_u8x4(stream0, base + "
               << layout->blendIndicesOffset << "u);\n";
           out << "  blendMatrixIndices = uint4(uint(rawBlendIndices.x), uint(rawBlendIndices.y),\n";
@@ -794,7 +808,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  matrixWeight[" << activeWeightCount
           << "] = max(0.0f, 1.0f - (matrixWeight.x + matrixWeight.y + matrixWeight.z));\n";
       for (u32 matrix = 0; matrix <= activeWeightCount; ++matrix) {
-        if (key.indexedVertexBlend && layout->hasBlendIndices) {
+        if (indexedBlend) {
           out << "  uint blendMatrix" << matrix << " = min(blendMatrixIndices[" << matrix
               << "], 3u);\n";
         } else {
@@ -1293,6 +1307,12 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       } else {
         out << "  float4 texColor" << stage << " = float4(1.0f);\n";
       }
+      if (stage > 0u && key.stages[stage - 1u].colorOp == 17u) {
+        out << "  texColor" << stage << ".rgb *= current.rgb;\n";
+      }
+      if (stage > 0u && key.stages[stage - 1u].alphaOp == 17u) {
+        out << "  texColor" << stage << ".a *= current.a;\n";
+      }
       out << "  float4 colorArg1_" << stage << " = dxmt9_select_texture_arg(" << stageKey.colorArg1
           << "u, current, diffuse, specular, texColor" << stage << ", tfactor, temp, "
           << "ffpPs.stageConstants[" << stage << "]);\n";
@@ -1318,9 +1338,10 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       out << "  stageResult" << stage << ".a = dxmt9_apply_ffp_texture_op(" << stageKey.alphaOp
           << "u, alphaArg1_" << stage << ", alphaArg2_" << stage << ", alphaArg0_" << stage
           << ", current, diffuse, texColor" << stage << ", tfactor).a;\n";
-      out << "  current = stageResult" << stage << ";\n";
       if (stageKey.resultArg == 5u) {
         out << "  temp = stageResult" << stage << ";\n";
+      } else {
+        out << "  current = stageResult" << stage << ";\n";
       }
     }
     out << "  color = current;\n";

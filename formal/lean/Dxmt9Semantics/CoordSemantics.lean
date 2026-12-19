@@ -296,10 +296,12 @@ inductive MetalDepthFmt where
   | depth16Unorm | depth24UnormStencil8 | depth32Float | depth32FloatStencil8
   deriving DecidableEq, Repr
 
-/-- Production `toMetalDepthBiasConstant` scale factor (`dxmt9_format_convert.cpp`). -/
+/-- Production `toMetalDepthBiasConstant` scale factor (`dxmt9_format_convert.cpp`).
+    Fixed-point 24/32-bit D3D9 depth formats (`DF24`, `D24X8`, `D24S8`, `D32`, `INTZ`)
+    all scale by `2^24` even when Apple Silicon backs them with `Depth32Float`. -/
 def depthBiasScale (logical : LogicalDepthFmt) (metal : MetalDepthFmt) : Nat :=
   match logical with
-  | .df24 | .d24x8 | .d24s8 | .d32 => 16777216
+  | .df24 | .d24x8 | .d24s8 | .d32 | .intz => 16777216
   | _ =>
     match metal with
     | .depth16Unorm => 65536
@@ -333,7 +335,8 @@ theorem fixed24_depth_bias_uses_24bit_scale (metal : MetalDepthFmt) :
     depthBiasScale .df24 metal = 16777216 ∧
     depthBiasScale .d24x8 metal = 16777216 ∧
     depthBiasScale .d24s8 metal = 16777216 ∧
-    depthBiasScale .d32 metal = 16777216 := by
+    depthBiasScale .d32 metal = 16777216 ∧
+    depthBiasScale .intz metal = 16777216 := by
   cases metal <;> decide
 
 end Dxmt9Semantics.Coord

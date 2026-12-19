@@ -6,6 +6,7 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
@@ -47,16 +48,13 @@ bool submitMetal4AndWait(CommandQueue& queue, metal4::Metal4ActiveRecording& rec
 
 std::optional<metal_base::ScissorRect> clipClearRect(const core::Rect& rect, u32 width,
                                                      u32 height) noexcept {
-  const auto left = std::max<std::int64_t>(0, rect.left);
-  const auto top = std::max<std::int64_t>(0, rect.top);
-  const auto right = std::min<std::int64_t>(static_cast<std::int64_t>(width), rect.right);
-  const auto bottom = std::min<std::int64_t>(static_cast<std::int64_t>(height), rect.bottom);
-  if (right <= left || bottom <= top) {
+  const auto clipped = convert::generated::computeClearClipRect(
+      0, 0, static_cast<std::int64_t>(width), static_cast<std::int64_t>(height),
+      /*hasClearRect=*/true, rect.left, rect.top, rect.right, rect.bottom, width, height);
+  if (!clipped) {
     return std::nullopt;
   }
-  return metal_base::ScissorRect{static_cast<std::uint64_t>(left), static_cast<std::uint64_t>(top),
-                                 static_cast<std::uint64_t>(right - left),
-                                 static_cast<std::uint64_t>(bottom - top)};
+  return metal_base::ScissorRect{clipped->x, clipped->y, clipped->width, clipped->height};
 }
 
 bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::MtlDeviceHandle device,

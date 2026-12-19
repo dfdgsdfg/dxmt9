@@ -1189,7 +1189,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     const bool stencilChanged = !hasBoundDepthState_ || stencilRef != lastStencilRef_;
     if (!stencilOn) [[likely]] {
       const bool depthEnable = !forceVis && hasDepthFmt && r[RS_Z_ENABLE] != 0u;
-      const bool depthWrite = depthEnable && r[RS_Z_WRITE_ENABLE] != 0u;
+      const bool depthWrite = convert::generated::depthCanWrite(
+          !forceVis && hasDepthFmt, r[RS_Z_ENABLE] != 0u, r[RS_Z_WRITE_ENABLE] != 0u);
       const u32 rawFunc = depthEnable ? r[RS_Z_FUNC] : static_cast<u32>(CompareFunc::Always);
       const u32 canonFunc =
           (rawFunc >= 1u && rawFunc <= 8u) ? rawFunc : static_cast<u32>(CompareFunc::Always);
@@ -1262,12 +1263,17 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     clean(s, DirectDirtyMask::CullRasterizer);
   }
   if (has(dirty, DirectDirtyMask::Viewport)) {
-    const metal_base::Viewport vp{double(s.viewport.x),     double(s.viewport.y),
-                                  double(s.viewport.width), double(s.viewport.height),
-                                  s.viewport.minZ,          s.viewport.maxZ};
-    if (bindingShadow_.decideViewportBind(vp.originX, vp.originY, vp.width, vp.height, vp.znear,
-                                          vp.zfar)) {
-      encoder.setViewport(vp);
+    const double vpW = double(s.viewport.width);
+    const double vpH = double(s.viewport.height);
+    if (vpW > 0.0 && vpH > 0.0) {
+      const double zNear = std::clamp<double>(s.viewport.minZ, 0.0, 1.0);
+      const double zFar = std::clamp<double>(s.viewport.maxZ, 0.0, 1.0);
+      const metal_base::Viewport vp{
+          double(s.viewport.x), double(s.viewport.y), vpW, vpH, zNear, zFar};
+      if (bindingShadow_.decideViewportBind(vp.originX, vp.originY, vp.width, vp.height, vp.znear,
+                                            vp.zfar)) {
+        encoder.setViewport(vp);
+      }
     }
     clean(s, DirectDirtyMask::Viewport);
   }
@@ -2640,7 +2646,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const auto& r = s.renderStates;
   pipeline::DepthStencilKey depthKey;
   depthKey.depthEnable = hasDepthFmt && r[RS_Z_ENABLE] != 0u;
-  depthKey.depthWrite = depthKey.depthEnable && r[RS_Z_WRITE_ENABLE] != 0u;
+  depthKey.depthWrite = convert::generated::depthCanWrite(hasDepthFmt, r[RS_Z_ENABLE] != 0u,
+                                                          r[RS_Z_WRITE_ENABLE] != 0u);
   depthKey.depthFunc = depthKey.depthEnable ? r[RS_Z_FUNC] : static_cast<u32>(CompareFunc::Always);
   auto& front = depthKey.front;
   front.enabled = true;

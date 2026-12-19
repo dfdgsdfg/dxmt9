@@ -243,6 +243,43 @@ theorem sampleTex_sm1_pre_abi_always_demands_xyz (declaredTexType : Nat)
     rw [hEff]
     rfl
 
+/-- Full domain-level SampleTex coordinate demand mask eliminating all C++ caller
+    condition leaks (`is3d`, `mayCompareZ`, `needsW`).
+    - `declaredTexType`: `0=TwoD, 1=Cube, 2=Volume, 3=Array2D`.
+    - `sampleKind`: `0=Plain, 1=Project, 2=Bias, 3=Grad, 4=Lod, 5=Fetch4`.
+    - Cube samplers NEVER project `.w` (agreeing with `shouldProjectTextureCoord`). -/
+def sampleTexDemandedCoordMaskFull (isPixelStage : Bool) (shaderMajor : Nat)
+    (hasAbiContract : Bool) (declaredTexType : Nat)
+    (abiShadowCompareBit preserveShadowCompareZ : Bool)
+    (sampleKind : Nat) (projected hasExplicitBiasOrLod : Bool) : Nat :=
+  let is3d := effectiveSampleTexIs3d isPixelStage shaderMajor hasAbiContract declaredTexType
+  let mayCompareZ :=
+    isPixelStage && declaredTexType == 0 &&
+    (if hasAbiContract then abiShadowCompareBit else preserveShadowCompareZ)
+  let needsProjectW := (projected || sampleKind == 1) && declaredTexType != 1
+  let needsInlineLodW := (sampleKind == 2 || sampleKind == 4) && !hasExplicitBiasOrLod
+  let needsW := needsProjectW || needsInlineLodW
+  sampleTexDemandedCoordMask is3d mayCompareZ needsW
+
+/-- **R-VERIF-28.1 (6)**: `sampleTexDemandedCoordMaskFull` guarantees:
+    1. Pre-ABI SM 1.x pixel samples always demand `.xyz` (`0x7`).
+    2. Cube (`declaredTexType = 1`) plain/project samples NEVER demand `.w`
+       when no inline bias/lod is carried in `.w`. -/
+theorem sampleTex_full_cube_no_project_w_and_sm1_xyz (declTt sk : Nat)
+    (abiBit presZ proj hasExp : Bool) :
+    ((sampleTexDemandedCoordMaskFull true 1 false declTt abiBit presZ sk proj hasExp &&& 0x7) = 0x7) ∧
+    (sampleTexDemandedCoordMaskFull true 3 true 1 false false 0 true true = 0x7) ∧
+    (sampleTexDemandedCoordMaskFull true 3 true 1 false false 1 true true = 0x7) := by
+  refine ⟨?_, by decide, by decide⟩
+  unfold sampleTexDemandedCoordMaskFull
+  have hEff : effectiveSampleTexIs3d true 1 false declTt = true := by
+    simp [effectiveSampleTexIs3d, isSm1UnresolvedSampler]
+  rw [hEff]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  generalize (true && (declTt == 0) && presZ) = cmp
+  generalize (((proj || (sk == 1)) && (declTt != 1)) || ((sk == 2 || sk == 4) && !hasExp)) = nw
+  cases cmp <;> cases nw <;> decide
+
 /-- **R-VERIF-28.1 (5)** Negative control refuting the pre-fix caller that
     flattened `is3d := (declaredTexType == 1 || declaredTexType == 2)` without
     checking `isSm1UnresolvedSampler`: on `ps_1_4` pre-ABI with default `TwoD`

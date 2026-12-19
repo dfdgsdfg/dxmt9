@@ -113,6 +113,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.Opt.writeMaskMerge_reductions_exact
 #print axioms Dxmt9Semantics.Opt.sampleTex_demanded_mask_sound
 #print axioms Dxmt9Semantics.Opt.sampleTex_sm1_pre_abi_always_demands_xyz
+#print axioms Dxmt9Semantics.Opt.sampleTex_full_cube_no_project_w_and_sm1_xyz
 #print axioms Dxmt9Semantics.Opt.buggy_pre_abi_sm1_assuming_2d_drops_z_refuted
 #print axioms Dxmt9Semantics.Opt.lb_transfer_functions_sound
 #print axioms Dxmt9Semantics.Opt.buggy_unconditional_sqrt_lb_refuted

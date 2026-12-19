@@ -1,4 +1,5 @@
 #include "d3d9_pe_process_vertices_internal.hpp"
+#include "wire/generated/d3d9_shader_validate_tables.generated.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -36,90 +37,13 @@ UINT shaderSwizzle(DWORD token) {
 }
 
 UINT simpleProcessShaderOperandCount(UINT opcode, DWORD token) {
-  switch (opcode) {
-    case D3DSIO_NOP:
-    case D3DSIO_RET:
-    case D3DSIO_PHASE:
-    case D3DSIO_ELSE:
-    case D3DSIO_ENDIF:
-    case D3DSIO_ENDLOOP:
-    case D3DSIO_ENDREP:
-    case D3DSIO_BREAK:
-      return 0;
-    case D3DSIO_MOV:
-    case D3DSIO_MOVA:
-    case D3DSIO_RCP:
-    case D3DSIO_RSQ:
-    case D3DSIO_FRC:
-    case D3DSIO_ABS:
-    case D3DSIO_EXP:
-    case D3DSIO_LOG:
-    case D3DSIO_LIT:
-    case D3DSIO_EXPP:
-    case D3DSIO_LOGP:
-    case D3DSIO_SGN:
-    case D3DSIO_SINCOS:
-    case D3DSIO_NRM:
-    case D3DSIO_SETP:
-    case D3DSIO_BREAKP:
-      return 2;
-    case D3DSIO_MAD:
-    case D3DSIO_LRP:
-      return 4;
-    case D3DSIO_ADD:
-    case D3DSIO_SUB:
-    case D3DSIO_MUL:
-    case D3DSIO_DP3:
-    case D3DSIO_DP4:
-    case D3DSIO_SLT:
-    case D3DSIO_SGE:
-    case D3DSIO_MIN:
-    case D3DSIO_MAX:
-    case D3DSIO_POW:
-    case D3DSIO_CRS:
-    case D3DSIO_DST:
-    case D3DSIO_M4x4:
-    case D3DSIO_M4x3:
-    case D3DSIO_M3x4:
-    case D3DSIO_M3x3:
-    case D3DSIO_M3x2:
-      return 3;
-    case D3DSIO_DCL:
-      return 2;
-    case D3DSIO_IF:
-    case D3DSIO_REP:
-    case D3DSIO_LABEL:
-    case D3DSIO_CALL:
-      return 1;
-    case D3DSIO_IFC:
-    case D3DSIO_BREAKC:
-    case D3DSIO_CALLNZ:
-      return 2;
-    case D3DSIO_LOOP:
-      return (token >> D3DSI_INSTLENGTH_SHIFT) & 0xfu;
-    case D3DSIO_DEF:
-    case D3DSIO_DEFI:
-      return 5;
-    default:
-      return (token >> D3DSI_INSTLENGTH_SHIFT) & 0xfu;
+  const UINT encodedInstLen = (token >> D3DSI_INSTLENGTH_SHIFT) & 0xfu;
+  if (const auto count = ::dxmt9::d3d9::generated::d3dbcResolveLogicalOperandCountEx(
+          opcode, /*isVertex=*/true, /*major=*/3u, /*minor=*/0u, encodedInstLen,
+          /*predicated=*/false)) {
+    return *count;
   }
-}
-
-static bool simpleProcessShaderOperandCarriesRelAddr(UINT opcode, UINT operandIndex) {
-  switch (opcode) {
-    case D3DSIO_DEF:
-    case D3DSIO_DEFI:
-      return operandIndex == 0u;
-    case D3DSIO_DCL:
-      return operandIndex == 1u;
-    case D3DSIO_LABEL:
-    case D3DSIO_CALL:
-      return false;
-    case D3DSIO_CALLNZ:
-      return operandIndex == 1u;
-    default:
-      return true;
-  }
+  return encodedInstLen;
 }
 
 bool simpleProcessShaderTokenHasRelAddr(DWORD token) {
@@ -129,13 +53,21 @@ bool simpleProcessShaderTokenHasRelAddr(DWORD token) {
 bool simpleProcessShaderReadOperands(const std::vector<DWORD>& words, size_t& index, UINT opcode,
                                      DWORD token, SimpleProcessShaderOperands& out) {
   out = {};
-  out.count = simpleProcessShaderOperandCount(opcode, token);
+  const DWORD versionTok = words.empty() ? 0xfffe0300u : words[0];
+  const bool isVertex = (versionTok & 0xffff0000u) == 0xfffe0000u;
+  const UINT major = (versionTok >> 8u) & 0xffu;
+  const UINT minor = versionTok & 0xffu;
+  const UINT encodedInstLen = (token >> D3DSI_INSTLENGTH_SHIFT) & 0xfu;
+  const auto resolved = ::dxmt9::d3d9::generated::d3dbcResolveLogicalOperandCountEx(
+      opcode, isVertex, major, minor, encodedInstLen, /*predicated=*/false);
+  out.count = resolved ? *resolved : encodedInstLen;
   if (out.count > out.operands.size()) return false;
   if (out.count > words.size() - index) return false;
+  const bool hasExplicitRelAddr = ::dxmt9::d3d9::generated::d3dbcHasExplicitRelAddrToken(major);
   for (UINT i = 0; i < out.count; ++i) {
     const DWORD operand = words[index++];
     out.operands[i] = operand;
-    if (!simpleProcessShaderOperandCarriesRelAddr(opcode, i) ||
+    if (!hasExplicitRelAddr || !::dxmt9::d3d9::generated::d3dbcOperandIsRegister(opcode, i) ||
         !simpleProcessShaderTokenHasRelAddr(operand)) {
       continue;
     }
@@ -338,7 +270,10 @@ bool simpleVsRelAddrOffset(const SimpleVsRegisters& regs, UINT major, DWORD toke
   const auto* reg = simpleVsRegisterConst(regs, major, type, shaderRegIndex(token));
   if (!reg) return false;
   const UINT component = shaderSwizzle(token) & 0x3u;
-  offset = static_cast<int32_t>(std::lround((*reg)[component]));
+  // Matches Lean ShaderAluParitySemantics.resolveAddressRoundMode:
+  // SM 1.x uses floor (truncation toward -inf), SM 2.0+ uses round-to-nearest.
+  offset = major < 2u ? static_cast<int32_t>(std::floor((*reg)[component]))
+                      : static_cast<int32_t>(std::lround((*reg)[component]));
   return true;
 }
 

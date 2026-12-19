@@ -220,12 +220,25 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
       auto* predicate =
           simpleVsRegister(regs, io.major, D3DSPR_PREDICATE, shaderRegIndex(operands[0]));
       if (!predicate) return SimpleVsExecResult::Fail;
-      float value[4]{};
-      if (!simpleVsReadSource(regs, io.major, operands[1], value, relAddrOperands[1])) {
+      float lhs[4]{};
+      if (!simpleVsReadSource(regs, io.major, operands[1], lhs, relAddrOperands[1])) {
         return SimpleVsExecResult::Fail;
       }
-      (*predicate)[0] = value[0] != 0.0f ? 1.0f : 0.0f;
-      (*predicate)[1] = (*predicate)[2] = (*predicate)[3] = (*predicate)[0];
+      if (operandCount >= 3u) {
+        float rhs[4]{};
+        if (!simpleVsReadSource(regs, io.major, operands[2], rhs, relAddrOperands[2])) {
+          return SimpleVsExecResult::Fail;
+        }
+        const UINT mask = shaderWriteMask(operands[0]);
+        for (UINT c = 0u; c < 4u; ++c) {
+          if (mask & (1u << c)) {
+            (*predicate)[c] = simpleVsIfcCompare(token, lhs[c], rhs[c]) ? 1.0f : 0.0f;
+          }
+        }
+      } else {
+        (*predicate)[0] = lhs[0] != 0.0f ? 1.0f : 0.0f;
+        (*predicate)[1] = (*predicate)[2] = (*predicate)[3] = (*predicate)[0];
+      }
       continue;
     }
     if (opcode == D3DSIO_REP || opcode == D3DSIO_LOOP) {
@@ -412,15 +425,29 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
         }
         break;
       case D3DSIO_SINCOS:
-        out[0] = std::sin(a[0]);
-        out[1] = std::cos(a[0]);
+        // D3D9 SINCOS spec: dst.x = cos(src0.x), dst.y = sin(src0.x).
+        out[0] = std::cos(a[0]);
+        out[1] = std::sin(a[0]);
         out[2] = 0.0f;
         out[3] = 0.0f;
         break;
       case D3DSIO_EXP:
-      case D3DSIO_EXPP:
         for (UINT i = 0; i < 4; ++i)
           out[i] = std::exp2(a[i]);
+        break;
+      case D3DSIO_EXPP:
+        if (io.major < 2u) {
+          // Matches Lean ShaderAluParitySemantics.ExppLoweringMode::Sm1FourComponent.
+          const float s = a[0];
+          const float fl = std::floor(s);
+          out[0] = std::exp2(fl);
+          out[1] = s - fl;
+          out[2] = std::exp2(s);
+          out[3] = 1.0f;
+        } else {
+          for (UINT i = 0; i < 4; ++i)
+            out[i] = std::exp2(a[i]);
+        }
         break;
       case D3DSIO_LOG:
       case D3DSIO_LOGP:
@@ -433,7 +460,8 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
         const float w = std::max(-128.0f, std::min(128.0f, a[3]));
         out[0] = 1.0f;
         out[1] = std::max(x, 0.0f);
-        out[2] = x > 0.0f ? std::pow(std::max(y, 0.0f), w) : 0.0f;
+        // Matches Lean semD3d9LitSpecularActive: (x > 0 && y > 0) guards 0^0 -> 0.
+        out[2] = (x > 0.0f && y > 0.0f) ? std::pow(y, w) : 0.0f;
         out[3] = 1.0f;
         break;
       }
@@ -521,7 +549,7 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
         out[0] = a[0] * invLen;
         out[1] = a[1] * invLen;
         out[2] = a[2] * invLen;
-        out[3] = 1.0f;
+        out[3] = a[3] * invLen;
         break;
       }
       case D3DSIO_M4x4: {

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+
 // Resource pool — per-backend storage for buffer/texture/surface records
 // keyed by opaque Handle. Lifted out of backend_metal.mm so the pool has a
 // named home matching dxmt's per-resource-type managers.
@@ -440,10 +442,8 @@ constexpr std::uint8_t computeDirectTextureShape(core::TextureType type,
                                                  core::Format format) noexcept {
   using core::Format;
   const bool rawDepth = format == Format::INTZ || format == Format::DF16 || format == Format::DF24;
-  const bool shadowDepth = format == Format::D24S8 || format == Format::D24X8 ||
-                           format == Format::D16 || format == Format::D32 ||
-                           format == Format::D24FS8;
-  const bool depth = rawDepth || shadowDepth;
+  const bool depth = convert::generated::lookupFormatHasDepthAspect(format);
+  const bool shadowDepth = depth && !rawDepth;
   const bool fetch4 = rawDepth || format == Format::R16F || format == Format::R32F ||
                       format == Format::A8 || format == Format::L8 || format == Format::L16;
   const bool halfSafe =

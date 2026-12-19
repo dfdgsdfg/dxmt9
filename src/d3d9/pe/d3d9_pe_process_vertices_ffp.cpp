@@ -96,7 +96,8 @@ ProcessFixedFunctionLightingColors processFixedFunctionLightingColors(
     const float diffuse = ndotl * attenuation;
     addColorProduct(lit, material.diffuse, light.diffuse, diffuse);
     if (specularEnabled && ndotl > 0.0f) {
-      float halfVec[3]{toLight[0], toLight[1], toLight[2] + 1.0f};
+      // D3D9 LH camera-space infinite viewer eye vector is (0, 0, -1), matching GPU FFP.
+      float halfVec[3]{toLight[0], toLight[1], toLight[2] - 1.0f};
       if (normalize3(halfVec)) {
         const float shininess = std::max(material.power, 1.0f);
         const float factor =

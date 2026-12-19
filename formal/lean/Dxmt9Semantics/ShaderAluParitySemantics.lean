@@ -382,14 +382,15 @@ def ShaderOutputSemantic.ofNat? : Nat → Option ShaderOutputSemantic
   | _ => none
 
 /-- D3D9 SM-version-dependent output saturation policy:
-    - Vertex SM 1.x / 2.x (`major < 3`): dedicated `oD0` (`color`) and `oD1`
-      (`secondaryColor`) clamp to `[0, 1]` before rasterizer interpolation.
+    - Vertex SM 1.x / 2.x (`major < 3`): dedicated `oD0` (`color`), `oD1`
+      (`secondaryColor`), and `oFog` (`fog`) clamp to `[0, 1]` before rasterizer
+      interpolation.
     - Vertex SM 3.0 (`major >= 3`): generic `o#` outputs are unclamped float4s.
     - Pixel SM 1.x (`major == 1`): `r0` (`color`) output clamps to `[0, 1]`. -/
 def shouldSaturateShaderOutput (isVertex : Bool) (shaderMajor : Nat)
     (sem : ShaderOutputSemantic) : Bool :=
   if isVertex then
-    shaderMajor < 3 && (sem == .color || sem == .secondaryColor)
+    shaderMajor < 3 && (sem == .color || sem == .secondaryColor || sem == .fog)
   else
     shaderMajor == 1 && sem == .color
 
@@ -398,8 +399,10 @@ def shouldSaturateShaderOutput (isVertex : Bool) (shaderMajor : Nat)
 theorem shader_output_saturate_policy_exact (sem : ShaderOutputSemantic) :
     (shouldSaturateShaderOutput true 1 .color = true) ∧
     (shouldSaturateShaderOutput true 1 .secondaryColor = true) ∧
+    (shouldSaturateShaderOutput true 1 .fog = true) ∧
     (shouldSaturateShaderOutput true 2 .color = true) ∧
     (shouldSaturateShaderOutput true 2 .secondaryColor = true) ∧
+    (shouldSaturateShaderOutput true 2 .fog = true) ∧
     (shouldSaturateShaderOutput true 3 sem = false) ∧
     (shouldSaturateShaderOutput false 1 .color = true) ∧
     (shouldSaturateShaderOutput false 2 sem = false) ∧

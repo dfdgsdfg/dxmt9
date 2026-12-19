@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9_chunk_pass_dag.hpp"
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 
 #include <array>
 #include <cmath>
@@ -877,16 +878,14 @@ inline constexpr bool alphaTestIsAlwaysPass(std::uint32_t alphaTestEnable,
   return alphaTestEnable == 0u || alphaFunc == 8u /* D3DCMP_ALWAYS */;
 }
 
-// Exact mirror of Lean `Dxmt9Pass.stencilTestIsAlwaysPass` (R-VERIF-12.5)
-// refined by `DepthStencilSemantics.stencilTestIsAlwaysPass` (R-VERIF-33.3).
+// Delegates directly to Lean-generated `DepthStencilSemantics.stencilTestIsAlwaysPass`
+// (R-VERIF-12.5 / R-VERIF-33.3).
 inline constexpr bool stencilTestIsAlwaysPass(std::uint32_t stencilEnable,
                                               std::uint32_t stencilFunc,
                                               std::uint32_t twoSidedEnable, std::uint32_t ccwFunc,
                                               std::uint32_t cullMode = 1u) noexcept {
-  if (stencilEnable == 0u) return true;
-  if (stencilFunc != 8u /* D3DCMP_ALWAYS */) return false;
-  if (twoSidedEnable == 0u || cullMode != 1u /* D3DCULL_NONE */) return true;
-  return ccwFunc == 8u /* D3DCMP_ALWAYS */;
+  return convert::generated::stencilTestIsAlwaysPass(stencilEnable != 0u, stencilFunc,
+                                                     twoSidedEnable != 0u, cullMode, ccwFunc);
 }
 
 // Exact mirror of Lean `Dxmt9Pass.blendIsOpaqueOverwrite` (R-VERIF-12.5).

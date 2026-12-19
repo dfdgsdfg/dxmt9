@@ -68,12 +68,12 @@ PixelFormat toPixelFormat(Format format, const core::BackendLimits& limits, bool
 
 float toMetalDepthBiasConstant(float normalizedBias, Format logicalDepthFormat,
                                PixelFormat metalDepthFormat) {
-  // DF24/D24X8/D24S8/D32 are fixed-point D3D9 depth formats even when Apple Silicon
-  // backs them with Depth32Float / Depth32Float_Stencil8. Applications choose
-  // their normalized bias against 24-bit fixed precision (while float D32F_LOCKABLE
-  // uses Depth32Float's 2^23 scale), so using 2^23 on fixed depth halves the bias.
+  // DF24/D24X8/D24S8/D32/INTZ are fixed-point D3D9 depth formats even when Apple Silicon
+  // backs them with Depth32Float / Depth32Float_Stencil8.
+  // Matches Lean `CoordSemantics.depthBiasScale` (R-VERIF-18.4).
   if (logicalDepthFormat == Format::DF24 || logicalDepthFormat == Format::D24X8 ||
-      logicalDepthFormat == Format::D24S8 || logicalDepthFormat == Format::D32) {
+      logicalDepthFormat == Format::D24S8 || logicalDepthFormat == Format::D32 ||
+      logicalDepthFormat == Format::INTZ) {
     return normalizedBias * 16777216.0f;
   }
 

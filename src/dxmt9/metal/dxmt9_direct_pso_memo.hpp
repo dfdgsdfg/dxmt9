@@ -4,6 +4,7 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9_direct_encode_state.hpp"
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
@@ -170,31 +171,29 @@ struct DirectPsoInputs {
       flags |= (4u << 4u);
     }
     if (rs[core::RS_ALPHABLEND_ENABLE] != 0u) {
+      const auto resolved = convert::generated::resolveBlendKey(
+          1u, /*blendEnabled=*/true, rs[core::RS_SEPARATE_ALPHA_BLEND_ENABLE] != 0u,
+          rs[core::RS_BLEND_OP], rs[core::RS_BLEND_OP_ALPHA], rs[core::RS_SRC_BLEND],
+          rs[core::RS_DEST_BLEND], rs[core::RS_SRC_BLEND_ALPHA], rs[core::RS_DEST_BLEND_ALPHA],
+          0xfu);
       flags |= kFlagBlendEnable;
-      blendOpsAndFactors[0] = rs[core::RS_BLEND_OP];
-      blendOpsAndFactors[2] = rs[core::RS_SRC_BLEND];
-      blendOpsAndFactors[3] = rs[core::RS_DEST_BLEND];
-      if (rs[core::RS_SEPARATE_ALPHA_BLEND_ENABLE] != 0u) {
-        blendOpsAndFactors[1] = rs[core::RS_BLEND_OP_ALPHA];
-        blendOpsAndFactors[4] = rs[core::RS_SRC_BLEND_ALPHA];
-        blendOpsAndFactors[5] = rs[core::RS_DEST_BLEND_ALPHA];
-      } else {
-        blendOpsAndFactors[1] = blendOpsAndFactors[0];
-        blendOpsAndFactors[4] = blendOpsAndFactors[2];
-        blendOpsAndFactors[5] = blendOpsAndFactors[3];
-      }
+      blendOpsAndFactors[0] = resolved.rgbBlendOperation;
+      blendOpsAndFactors[1] = resolved.alphaBlendOperation;
+      blendOpsAndFactors[2] = resolved.sourceRGBBlendFactor;
+      blendOpsAndFactors[3] = resolved.destinationRGBBlendFactor;
+      blendOpsAndFactors[4] = resolved.sourceAlphaBlendFactor;
+      blendOpsAndFactors[5] = resolved.destinationAlphaBlendFactor;
     }
-    if (core::isAlphaToCoverageEnabled(rs[core::RS_ADAPTIVETESS_Y], rs[core::RS_POINTSIZE])) {
+    if (convert::generated::alphaToCoverageEnabled(rs[core::RS_ADAPTIVETESS_Y],
+                                                   rs[core::RS_POINTSIZE])) {
       flags |= (1u << 8u);
     }
-    if (context.sampleCount > 1u) {
-      const std::uint32_t allBits =
-          context.sampleCount >= 32u ? 0xffffffffu : ((1u << context.sampleCount) - 1u);
-      if ((rs[core::RS_MULTISAMPLE_MASK] & allBits) != allBits) {
-        flags |= (1u << 9u);
-      }
+    if (convert::generated::multisampleMaskActive(context.sampleCount,
+                                                  rs[core::RS_MULTISAMPLE_MASK])) {
+      flags |= (1u << 9u);
     }
-    if (context.point && rs[core::RS_POINT_SPRITE_ENABLE] != 0u) {
+    if (shaders::generated::pointSpriteActive(context.point,
+                                              rs[core::RS_POINT_SPRITE_ENABLE] != 0u)) {
       flags |= (1u << 10u);
     }
     clipMask = rs[core::RS_CLIPPING] != 0u ? rs[core::RS_CLIP_PLANE_ENABLE] : 0u;
@@ -205,7 +204,7 @@ struct DirectPsoInputs {
         core::RS_COLOR_WRITE_ENABLE3,
     };
     for (std::size_t i = 0u; i < core::kMaxRenderTargets; ++i) {
-      colorWrite[i] = context.formats[i] != 0u ? rs[kColorWriteSlots[i]] : 0u;
+      colorWrite[i] = context.formats[i] != 0u ? (rs[kColorWriteSlots[i]] & 0xfu) : 0u;
     }
     if (!context.stageIn) {
       for (std::size_t i = 0; i < strides.size(); ++i) {

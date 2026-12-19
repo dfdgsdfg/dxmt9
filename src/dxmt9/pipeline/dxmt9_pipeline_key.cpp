@@ -583,7 +583,7 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   // it (the getOrBuildDrawPipeline build site sets info.alpha_to_coverage_enabled).
   const u32 adaptiveTessY = core::flatStateOr(hot.renderStates, core::RS_ADAPTIVETESS_Y, 0u);
   const u32 pointSize = core::flatStateOr(hot.renderStates, core::RS_POINTSIZE, 0u);
-  key.alphaToCoverage = core::isAlphaToCoverageEnabled(adaptiveTessY, pointSize);
+  key.alphaToCoverage = convert::generated::alphaToCoverageEnabled(adaptiveTessY, pointSize);
   // gap_d3d9 B.3: PSO-variant gate for D3DSAMP_MIPMAPLODBIAS. Set from the
   // single predicate so bias-on and bias-off draws hash to distinct PSOs and
   // the slot-4 SamplerLodBias param + bias() sampling are emitted only when a
@@ -640,7 +640,7 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.fogConfig = fogAllowed ? state::resolveFragmentFogConfig(input.renderStates) : 0u;
   const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
   const u32 pointSize = stateOr(core::RS_POINTSIZE, 0u);
-  key.alphaToCoverage = core::isAlphaToCoverageEnabled(adaptiveTessY, pointSize);
+  key.alphaToCoverage = convert::generated::alphaToCoverageEnabled(adaptiveTessY, pointSize);
   bool lodBiasNonzero = false;
   if (input.samplerStates) {
     u32 m = input.psUsedSamplerMask & 0xffffu;

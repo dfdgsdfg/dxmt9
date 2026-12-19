@@ -3662,8 +3662,22 @@ void testPs14TexcrdTexldTexdepthLoweringContract() {
   checkContains(source, "tex1.sample(samp1,",
                 "ps_1_4 TEXLD samples destination stage with explicit source coords (no LOD bias "
                 "when variant flag clear)");
-  checkContains(source, "min(", "ps_1_4 TEXDEPTH clamps denominator with min(y, 1.0f)");
   checkContains(source, "result.depth =", "ps_1_4 TEXDEPTH writes fragment depth");
+  using namespace dxmt9::d3d9bc;
+  const std::vector<u32> dynTexdepth{
+      makeVersionToken(false, 1u, 4u),
+      makeInstructionToken(kD3DSIO_TEXCOORD, 0),
+      makeDstToken(kD3DSPR_TEMP, 5),
+      makeSrcToken(kD3DSPR_ADDR, 0),
+      makeInstructionToken(kD3DSIO_TEXDEPTH, 0),
+      makeSrcToken(kD3DSPR_TEMP, 5),
+      makeInstructionToken(kD3DSIO_MOV, 0),
+      makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 5),
+      kD3DSIO_END,
+  };
+  const auto dynSource = translatePixel(dynTexdepth);
+  checkContains(dynSource, "select(", "ps_1_4 dynamic TEXDEPTH guards zero denominator via select");
 }
 
 void testPs13LegacyTextureFamilyLoweringContract() {

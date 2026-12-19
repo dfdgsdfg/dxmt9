@@ -45,6 +45,20 @@ inline constexpr std::array<std::array<std::array<std::uint8_t, 2>, 2>, 2>
       mayCompareZ, needsW);
 }
 
+[[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMaskFull(
+    bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract,
+    std::uint32_t declaredTexType, bool abiShadowCompareBit, bool preserveShadowCompareZ,
+    std::uint32_t sampleKind, bool projected, bool hasExplicitBiasOrLod) noexcept {
+  const bool is3d =
+      effectiveSampleTexIs3d(isPixelStage, shaderMajor, hasAbiContract, declaredTexType);
+  const bool mayCompareZ =
+      isPixelStage && declaredTexType == 0u &&
+      (hasAbiContract ? abiShadowCompareBit : preserveShadowCompareZ);
+  const bool needsProjectW = (projected || sampleKind == 1u) && declaredTexType != 1u;
+  const bool needsInlineLodW = (sampleKind == 2u || sampleKind == 4u) && !hasExplicitBiasOrLod;
+  return sampleTexDemandedCoordMask(is3d, mayCompareZ, needsProjectW || needsInlineLodW);
+}
+
 [[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedDerivMaskEx(
     bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract,
     std::uint32_t declaredTexType) noexcept {

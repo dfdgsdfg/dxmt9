@@ -134,8 +134,8 @@ void testVisualDerivedFfpCoverage() {
                 "lighting material diffuse source follows render state");
   checkContains(lightingSource, "ffpVs.lightDiffuse[0].rgb * dxmt9_ndotl0",
                 "lighting source applies directional diffuse");
-  checkContains(lightingSource, "out.secondaryColor = float4(dxmt9_specularAccum, 0.0f)",
-                "lighting source exports specular term");
+  checkContains(lightingSource, "out.secondaryColor = saturate(float4(dxmt9_specularAccum, 0.0f))",
+                "lighting source exports saturated specular term");
   dxmt9_winemetal_destroy_shader(lightingHandle);
 
   // behavioral oracle: Wine visual.c:fog_test

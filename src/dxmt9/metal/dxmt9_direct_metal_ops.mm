@@ -786,7 +786,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     stretch.destination = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
     stretch.sourceRect = from;
     stretch.destinationRect = to;
-    stretch.linear = w.filter == 2;
+    // D3DTEXF_LINEAR=2, ANISOTROPIC=3, PYRAMIDALQUAD=6, GAUSSIANQUAD=7 map to linear filtering.
+    stretch.linear = (w.filter == 2u || w.filter == 3u || w.filter == 6u || w.filter == 7u);
     stretch.sourceSampleCount = std::max(1u, core::sampleCount(src->desc.multiSampleType));
     stretch.destinationSampleCount = std::max(1u, core::sampleCount(dst->desc.multiSampleType));
     if (stretch.sourceSampleCount > 1 && !src->resolveTexture)

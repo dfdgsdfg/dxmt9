@@ -1561,7 +1561,7 @@ void AirEmitState::emitBody() {
                     break;
                   case UnaryKind::Round:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_rint" + suffix], true, {s});
+                        emitCall(bbIdx, intrinsicFnIndices["air.fast_round" + suffix], true, {s});
                     break;
                   case UnaryKind::Saturate:
                     irValToLlvmVal[instIdx] =
@@ -1596,8 +1596,8 @@ void AirEmitState::emitBody() {
                   case UnaryKind::FloatToInt: {
                     const u32 srcLanes = mod.instructions[u.src.id].type.lanes;
                     const std::string srcSuffix = srcLanes == 1u ? ".f32" : ".v4f32";
-                    const u32 rounded =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_rint" + srcSuffix], true, {s});
+                    const u32 rounded = emitCall(
+                        bbIdx, intrinsicFnIndices["air.fast_round" + srcSuffix], true, {s});
                     irValToLlvmVal[instIdx] =
                         emitInstr(bbIdx, kFuncInstCast, true, {rounded, irTy, kCastFpToSi},
                                   {true, false, false});
@@ -1761,31 +1761,32 @@ void AirEmitState::emitBody() {
                   case BinaryKind::Le: {
                     const bool isFloat = mod.instructions[bin.lhs.id].type.isFloat();
                     if (isFloat) {
-                      u32 fp = kFcmpOeq;
+                      // R-VERIF-36.3: Single-source LLVM FCMP predicate table from Lean
+                      // `ShaderSemantics.d3dCompareControlToLlvmFcmp` (maps Ne/5 -> FCMP_UNE=14).
+                      u32 d3dCmpControl = 2u;
                       switch (bin.op) {
-                        case BinaryKind::Eq:
-                          fp = kFcmpOeq;
-                          break;
-                        case BinaryKind::Ne:
-                          // R-VERIF-36.3: IEEE-754 / MSL `!=` is UNORDERED (NaN != x is true),
-                          // which maps to LLVM FCMP_UNE (14), NOT FCMP_ONE (6).
-                          fp = kFcmpUne;
-                          break;
                         case BinaryKind::Gt:
-                          fp = kFcmpOgt;
+                          d3dCmpControl = 1u;
+                          break;
+                        case BinaryKind::Eq:
+                          d3dCmpControl = 2u;
                           break;
                         case BinaryKind::Ge:
-                          fp = kFcmpOge;
+                          d3dCmpControl = 3u;
                           break;
                         case BinaryKind::Lt:
-                          fp = kFcmpOlt;
+                          d3dCmpControl = 4u;
+                          break;
+                        case BinaryKind::Ne:
+                          d3dCmpControl = 5u;
                           break;
                         case BinaryKind::Le:
-                          fp = kFcmpOle;
+                          d3dCmpControl = 6u;
                           break;
                         default:
                           break;
                       }
+                      const u32 fp = shaders::generated::d3dCompareControlToLlvmFcmp(d3dCmpControl);
                       irValToLlvmVal[instIdx] = emitFcmp(bbIdx, fp, a, rhs);
                     } else {
                       const bool isUnsigned =

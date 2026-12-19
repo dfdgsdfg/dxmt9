@@ -276,7 +276,7 @@ constexpr bool isDeadDrawState(bool tbdr, std::uint8_t boundRtMask, bool hasDept
   if (!tbdr || hasActiveOcclusionQuery) return false;
   if (boundRtMask == 0u && !hasDepthStencil) return false;
   if (drawColorWriteMask != 0u) return false;
-  if (hasDepthStencil && zEnable && zWriteEnable) return false;
+  if (convert::generated::depthCanWrite(hasDepthStencil, zEnable, zWriteEnable)) return false;
   if (hasDepthStencil && writesStencil) return false;
   return true;
 }

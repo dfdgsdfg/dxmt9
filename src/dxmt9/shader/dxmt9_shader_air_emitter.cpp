@@ -717,7 +717,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                   getOrDeclareIntrinsic("air.fast_floor" + suffix, irTy, {irTy});
                   break;
                 case UnaryKind::Round:
-                  getOrDeclareIntrinsic("air.fast_rint" + suffix, irTy, {irTy});
+                  getOrDeclareIntrinsic("air.fast_round" + suffix, irTy, {irTy});
                   break;
                 case UnaryKind::Saturate:
                   getOrDeclareIntrinsic("air.saturate" + suffix, irTy, {irTy});
@@ -732,7 +732,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                   const u32 srcLanes = mod.instructions[u.src.id].type.lanes;
                   const u32 srcF32Ty = b.getVectorTy(b.f32Ty, srcLanes);
                   const std::string srcSuffix = srcLanes == 1u ? ".f32" : ".v4f32";
-                  getOrDeclareIntrinsic("air.fast_rint" + srcSuffix, srcF32Ty, {srcF32Ty});
+                  getOrDeclareIntrinsic("air.fast_round" + srcSuffix, srcF32Ty, {srcF32Ty});
                   break;
                 }
                 case UnaryKind::Sgn:

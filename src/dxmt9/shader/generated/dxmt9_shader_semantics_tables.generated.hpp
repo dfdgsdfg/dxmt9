@@ -322,11 +322,12 @@ enum class ExppLoweringMode : std::uint8_t {
 
 // Proved D3D9 SM-version-dependent shader output [0, 1] saturation policy
 // (ShaderAluParitySemantics.lean). outputSemanticOrd matches dxmt9::ir::OutputSemantic
-// (1=Color, 4=SecondaryColor).
+// (1=Color, 4=SecondaryColor, 5=Fog).
 [[nodiscard]] inline constexpr bool shouldSaturateShaderOutput(
     bool isVertex, std::uint32_t shaderMajor, std::uint8_t outputSemanticOrd) noexcept {
   if (isVertex) {
-    return shaderMajor < 3u && (outputSemanticOrd == 1u || outputSemanticOrd == 4u);
+    return shaderMajor < 3u &&
+           (outputSemanticOrd == 1u || outputSemanticOrd == 4u || outputSemanticOrd == 5u);
   }
   return shaderMajor == 1u && outputSemanticOrd == 1u;
 }

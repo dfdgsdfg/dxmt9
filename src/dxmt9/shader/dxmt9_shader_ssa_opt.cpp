@@ -69,24 +69,15 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveSha
       tt = mod.samplers[st.sampler.id].textureType;
       samplerIndex = mod.samplers[st.sampler.id].index;
     }
-    // D3D9 pixel-shader 2D samples can bind hardware shadow-compare depth textures
-    // (D24X8/D24S8/D16/D32/D24FS8) at draw time where lane `.z` carries the
-    // shadow-compare reference depth (e.g. `tex2Dproj` / `tex2Dlod` in HWDST/PCF).
-    // Preserve lane `.z` unless ABI lowering has already proven the sampler is not
-    // shadow-compare. SM 1.x pre-ABI unresolved sampler dimensionality is proved
-    // directly in Lean `OptSemantics::sampleTexDemandedCoordMaskEx`.
     const bool isPixelStage = mod.stage == D3DShaderStage::Pixel;
-    const bool mayCompareZ =
-        isPixelStage && (tt == core::TextureType::TwoD) &&
-        ((mod.abiContract.has_value() && samplerIndex < 16u &&
-          ((mod.abiContract->shadowCompareUsedMask & (1u << samplerIndex)) != 0u)) ||
-         (!mod.abiContract.has_value() && preserveShadowCompareZ));
-    const bool needsW =
-        st.projected || st.kind == SampleKind::Project ||
-        ((st.kind == SampleKind::Bias || st.kind == SampleKind::Lod) && !st.biasOrLod.has_value());
-    return generated::sampleTexDemandedCoordMaskEx(
-        isPixelStage, mod.major, mod.abiContract.has_value(), static_cast<std::uint32_t>(tt),
-        mayCompareZ, needsW);
+    const bool hasAbi = mod.abiContract.has_value();
+    const bool abiShadowBit =
+        hasAbi && samplerIndex < 16u &&
+        ((mod.abiContract->shadowCompareUsedMask & (1u << samplerIndex)) != 0u);
+    return generated::sampleTexDemandedCoordMaskFull(
+        isPixelStage, mod.major, hasAbi, static_cast<std::uint32_t>(tt), abiShadowBit,
+        preserveShadowCompareZ, static_cast<std::uint32_t>(st.kind), st.projected,
+        st.biasOrLod.has_value());
   };
   auto sampleDerivMask = [&](const SampleTex& st) noexcept -> u8 {
     core::TextureType tt = core::TextureType::TwoD;

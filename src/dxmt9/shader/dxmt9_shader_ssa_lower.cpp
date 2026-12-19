@@ -1342,11 +1342,7 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dp}, hint);
       ValueId r4 = b.splat4(r);
       ValueId scaled = b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, s, r4}, hint);
-      ValueId zero = b.constFloat(0.0f);
-      ValueId x = b.emitValue(ValueType::f32Ty(1u), ExtractLane{scaled, 0u}, hint);
-      ValueId y = b.emitValue(ValueType::f32Ty(1u), ExtractLane{scaled, 1u}, hint);
-      ValueId z = b.emitValue(ValueType::f32Ty(1u), ExtractLane{scaled, 2u}, hint);
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), ConstructVec{{x, y, z, zero}, 4u}, hint));
+      emitFinalWrite(scaled);
       return;
     }
 
@@ -1740,16 +1736,17 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
                           hint);
       }
       ValueId nVec = normalizeVec3(texm);
-      ValueId iVec = normalizeVec3(eye);
-      // reflect(I, N) = I - 2 * dot(I.xyz, N.xyz) * N
-      ValueId ndoti =
-          b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, iVec, nVec}, hint);
+      ValueId eVec = normalizeVec3(eye);
+      // D3D9 TEXM3x3SPEC / TEXM3x3VSPEC: eye vector E points toward eye, so
+      // reflection vector R = 2 * dot(N, E) * N - E.
+      ValueId ndote =
+          b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, eVec, nVec}, hint);
       ValueId twoDot = b.emitValue(ValueType::f32Ty(1u),
-                                   BinaryOp{BinaryKind::Mul, b.constFloat(2.0f), ndoti}, hint);
+                                   BinaryOp{BinaryKind::Mul, b.constFloat(2.0f), ndote}, hint);
       ValueId scaledN = b.emitValue(ValueType::f32Ty(4u),
                                     BinaryOp{BinaryKind::Mul, b.splat4(twoDot), nVec}, hint);
       ValueId refl =
-          b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, iVec, scaledN}, hint);
+          b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, scaledN, eVec}, hint);
       ValueId rx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{refl, 0u}, hint);
       ValueId ry = b.emitValue(ValueType::f32Ty(1u), ExtractLane{refl, 1u}, hint);
       ValueId rz = b.emitValue(ValueType::f32Ty(1u), ExtractLane{refl, 2u}, hint);
@@ -1769,10 +1766,13 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       ValueId src = b.readSrc(inst, 0u, hint);
       ValueId sx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{src, 0u}, hint);
       ValueId sy = b.emitValue(ValueType::f32Ty(1u), ExtractLane{src, 1u}, hint);
-      ValueId denom = b.emitValue(ValueType::f32Ty(1u),
-                                  BinaryOp{BinaryKind::Min, sy, b.constFloat(1.0f)}, hint);
-      ValueId ratio = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, sx, denom}, hint);
-      writeDepthClamped(ratio);
+      ValueId isZero = b.emitValue(ValueType::boolTy(1u),
+                                   BinaryOp{BinaryKind::Eq, sy, b.constFloat(0.0f)}, hint);
+      ValueId ratio = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, sx, sy}, hint);
+      ValueId depthVal =
+          b.emitValue(ValueType::f32Ty(1u),
+                      TernaryOp{TernaryKind::Select, isZero, b.constFloat(1.0f), ratio}, hint);
+      writeDepthClamped(depthVal);
       return;
     }
 

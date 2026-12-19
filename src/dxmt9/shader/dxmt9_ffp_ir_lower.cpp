@@ -469,6 +469,8 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       }
       case 16u:  // BlendCurrentAlpha
         return b.mix4(arg2, arg1, b.splat4(b.lane(cur, 3u)));
+      case 17u:  // Premodulate (outputs arg1; modulates next stage's texture)
+        return arg1;
       case 18u:  // ModulateAlphaAddColor: sat(arg1 + arg1.a * arg2)
         return b.sat4(b.mad4(arg2, b.splat4(b.lane(arg1, 3u)), arg1));
       case 19u:  // ModulateColorAddAlpha: sat(arg1 * arg2 + arg1.a)
@@ -564,6 +566,12 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       } else {
         texColor = b.cF4Splat(1.0f);
       }
+      if (st > 0u && key.stages[st - 1u].colorOp == 17u) {
+        texColor = b.merge4(texColor, b.mul4(texColor, current), 0x7u);
+      }
+      if (st > 0u && key.stages[st - 1u].alphaOp == 17u) {
+        texColor = b.merge4(texColor, b.mul4(texColor, current), 0x8u);
+      }
       texColors[st] = texColor;
 
       const ValueId cArg1 = selectArg(sk.colorArg1, current, texColor, st);
@@ -577,9 +585,10 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       const ValueId alphaRes = applyTextureOp(sk.alphaOp, aArg1, aArg2, aArg0, current, texColor);
       stageRes = b.merge4(stageRes, alphaRes, 0x8u);
 
-      current = stageRes;
       if (sk.resultArg == 5u) {
         temp = stageRes;
+      } else {
+        current = stageRes;
       }
     }
     color = current;
@@ -836,11 +845,24 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
 
     const auto blendPlan = shaders::generated::resolveVertexBlendPlan(
         key.vertexBlend, key.indexedVertexBlend, layout->hasBlendWeight, layout->hasBlendIndices);
-    const bool emitVertexBlend =
-        !std::holds_alternative<shaders::generated::VertexBlendDisabled>(blendPlan);
-    const bool rigidIndexed0 =
-        std::holds_alternative<shaders::generated::VertexBlendIndexedRigid>(blendPlan);
-    const u32 activeWeightCount = rigidIndexed0 ? 0u : std::min<u32>(key.vertexBlend, 3u);
+    bool emitVertexBlend = false;
+    bool rigidIndexed0 = false;
+    bool indexedBlend = false;
+    u32 activeWeightCount = 0u;
+    std::visit(
+        [&](const auto& plan) {
+          using T = std::decay_t<decltype(plan)>;
+          if constexpr (std::is_same_v<T, shaders::generated::VertexBlendIndexedRigid>) {
+            emitVertexBlend = true;
+            rigidIndexed0 = true;
+            indexedBlend = true;
+          } else if constexpr (std::is_same_v<T, shaders::generated::VertexBlendWeighted>) {
+            emitVertexBlend = true;
+            activeWeightCount = plan.weightCount;
+            indexedBlend = plan.indexed;
+          }
+        },
+        blendPlan);
 
     ValueId clipPos{};
     ValueId cameraNormal{};
@@ -862,7 +884,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
         w[activeWeightCount] = b.max1(b.cF(0.0f), b.sub1(b.cF(1.0f), wSum));
       }
 
-      const bool indexed = rigidIndexed0 || (key.indexedVertexBlend && layout->hasBlendIndices);
+      const bool indexed = indexedBlend;
       ValueId rawIndices{};
       if (indexed) {
         rawIndices = registerAttr(6u, static_cast<u16>(layout->blendIndicesOffset),
@@ -1109,7 +1131,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
 
     finalDiffuse = b.sat4(b.merge4(diffAccum, matDiffuse, 0x8u));
     if (key.specularEnabled) {
-      finalSpecular = b.merge4(specAccum, b.cF4Splat(0.0f), 0x8u);
+      finalSpecular = b.sat4(b.merge4(specAccum, b.cF4Splat(0.0f), 0x8u));
     }
   }
 
