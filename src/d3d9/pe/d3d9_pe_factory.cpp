@@ -708,17 +708,22 @@ public:
     return hr;
   }
 
-  HRESULT STDMETHODCALLTYPE CheckDepthStencilMatch(UINT, D3DDEVTYPE deviceType,
+  HRESULT STDMETHODCALLTYPE CheckDepthStencilMatch(UINT adapter, D3DDEVTYPE deviceType,
                                                    D3DFORMAT adapterFmt, D3DFORMAT rtFmt,
                                                    D3DFORMAT dsFmt) noexcept override {
-    if (!isSupportedDeviceType(deviceType)) {
+    // F-CAPS-1.1 / F-CAPS-1.3: uniform (adapter, deviceType) gate + reflected DS pair table.
+    const auto gate = dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(
+        adapter, adapterCount(), static_cast<std::uint32_t>(deviceType));
+    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall) {
+      dxmt9FactoryDebugLog("CheckDepthStencilMatch -> invalid adapter=%u devType=%u", adapter,
+                           (unsigned)deviceType);
+      return D3DERR_INVALIDCALL;
+    }
+    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::NotAvailable) {
       dxmt9FactoryDebugLog("CheckDepthStencilMatch -> unsupported devType=%u",
                            (unsigned)deviceType);
       return D3DERR_NOTAVAILABLE;
     }
-    /* Real bit-depth match (Wine `depth_stencil_match` in
-         * `dlls/wined3d/directx.c`). 32-bit RTs pair with D24S8/D24X8/D32,
-         * 16-bit RTs pair with D16, anything else is rejected. */
     const bool ok = dxmt9::core::dxmt9FormatPair_isDepthStencilCompatible(
         (uint32_t)adapterFmt, (uint32_t)rtFmt, (uint32_t)dsFmt);
     const HRESULT hr = ok ? S_OK : D3DERR_NOTAVAILABLE;
@@ -730,18 +735,15 @@ public:
   HRESULT STDMETHODCALLTYPE CheckDeviceFormatConversion(UINT adapter, D3DDEVTYPE deviceType,
                                                         D3DFORMAT srcFmt,
                                                         D3DFORMAT dstFmt) noexcept override {
-    /* Adapter ordinal is validated first: an out-of-range adapter is a
-         * caller error (D3DERR_INVALIDCALL), matching the precedence the
-         * sibling Check* methods use. The Wine oracle
-         * (test_check_device_format_conversion_matrix) only exercises
-         * D3DADAPTER_DEFAULT, so the format-pair matrix below is the
-         * primary contract; this guard is the standard adapter-bounds
-         * parity shared with CheckDeviceType / CheckDeviceFormat. */
-    if (adapter >= adapterCount()) {
-      dxmt9FactoryDebugLog("CheckDeviceFormatConversion -> invalid adapter=%u", adapter);
+    // F-CAPS-1.1 / F-CAPS-1.3: uniform (adapter, deviceType) gate + reflected conversion table.
+    const auto gate = dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(
+        adapter, adapterCount(), static_cast<std::uint32_t>(deviceType));
+    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall) {
+      dxmt9FactoryDebugLog("CheckDeviceFormatConversion -> invalid adapter=%u devType=%u", adapter,
+                           (unsigned)deviceType);
       return D3DERR_INVALIDCALL;
     }
-    if (!isSupportedDeviceType(deviceType)) {
+    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::NotAvailable) {
       dxmt9FactoryDebugLog("CheckDeviceFormatConversion -> unsupported devType=%u",
                            (unsigned)deviceType);
       return D3DERR_NOTAVAILABLE;
@@ -757,7 +759,14 @@ public:
                                           D3DCAPS9* pCaps) noexcept override {
     if (!pCaps) return D3DERR_INVALIDCALL;
     dxmt9FactoryDebugLog("GetDeviceCaps adapter=%u devType=%u", adapter, (unsigned)deviceType);
-    if (!isSupportedDeviceType(deviceType)) {
+    const auto gate = dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(
+        adapter, adapterCount(), static_cast<std::uint32_t>(deviceType));
+    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall) {
+      dxmt9FactoryDebugLog("GetDeviceCaps -> invalid adapter=%u devType=%u", adapter,
+                           (unsigned)deviceType);
+      return D3DERR_INVALIDCALL;
+    }
+    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::NotAvailable) {
       dxmt9FactoryDebugLog("GetDeviceCaps -> unsupported devType=%u", (unsigned)deviceType);
       return D3DERR_NOTAVAILABLE;
     }

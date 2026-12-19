@@ -2,6 +2,7 @@
 #include "dxmt9/core.hpp"
 #include "config/runtime_config.hpp"
 #include "log/log.hpp"
+#include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -565,25 +566,13 @@ std::vector<DisplayMode> filterModesByAspectRatio(const std::vector<DisplayMode>
 }
 
 void applyShaderModelCap(DeviceCaps& caps, std::uint8_t shaderModel) noexcept {
-  switch (shaderModel) {
-    case 0u:
-      caps.vertexShaderVersion = 0u;
-      caps.pixelShaderVersion = 0u;
-      caps.vs20Caps = 0u;
-      caps.ps20Caps = 0u;
-      break;
-    case 1u:
-      caps.vertexShaderVersion = 0xfffe0101u;
-      caps.pixelShaderVersion = 0xffff0104u;
-      caps.vs20Caps = 0u;
-      caps.ps20Caps = 0u;
-      break;
-    case 2u:
-      caps.vertexShaderVersion = 0xfffe0200u;
-      caps.pixelShaderVersion = 0xffff0200u;
-      break;
-    default:
-      break;
+  // F-CAPS-1.2: Lean-reflected d3d9.shaderModel cap projection.
+  const auto sm = dxmt9::d3d9::generated::resolveShaderModelCaps(shaderModel);
+  if (shaderModel < 3u) {
+    caps.vertexShaderVersion = sm.vsVersion;
+    caps.pixelShaderVersion = sm.psVersion;
+    if (!sm.supportsVs20) caps.vs20Caps = 0u;
+    if (!sm.supportsPs20) caps.ps20Caps = 0u;
   }
 }
 

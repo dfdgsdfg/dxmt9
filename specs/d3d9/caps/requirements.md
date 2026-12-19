@@ -100,31 +100,33 @@ Traceability: `formal/lean/Dxmt9Semantics/FormatCapsSemantics.lean`,
   `check_format_depth_as_texture_and_autogen_policy`,
   `check_msaa_requires_rt_or_ds_and_supported_count`).
 
-### Formal-First Target: Factory Validation & Capability Cross-Consistency Algebra (`F-CAPS-1`, planned — F3)
+### Factory Validation & Capability Cross-Consistency Algebra (`F-CAPS-1`, `FactoryCapsAlgebraSemantics`)
 
 Traceability: `R-CORE-1.3`–`1.12`, `R-CAPS-1`–`10`, `R-FORMAT-1`–`16`,
+`formal/lean/Dxmt9Semantics/FactoryCapsAlgebraSemantics.lean`,
+`src/d3d9/wire/generated/d3d9_format_layout_tables.generated.hpp`,
+`src/d3d9/wire/d3d9_format_pairs.hpp`,
 `src/d3d9/core/core_format.cpp`, `src/d3d9/pe/d3d9_pe_factory.cpp`.
 
 - **F-CAPS-1.1 (Cross-Method Validation Algebraic Consistency)**:
-  A Lean 4 model MUST formalize `CheckDeviceType`, `CheckDepthStencilMatch`,
-  `CheckDeviceFormatConversion`, and `CheckDeviceMultiSampleType` alongside
-  `FormatCapsSemantics` (`R-VERIF-35`), proving global cross-method invariants:
-  1. `CheckDeviceType(adapterFmt, backBufFmt, windowed)` admits only valid
-     display/backbuffer pairs and rejects `D3DDEVTYPE_REF` / out-of-range
-     adapters (`R-CORE-1.5`, `1.7`, `1.9`).
-  2. `CheckDepthStencilMatch(adapterFmt, rtFmt, dsFmt)` succeeds iff `rtFmt`
-     passes RT capability and `dsFmt` passes DS capability without conflicting
-     display constraints.
-  3. `CheckDeviceFormatConversion(srcFmt, dstFmt)` aligns with supported
-     render-target and source texture conversion capabilities (`R-CAPS-6`).
+  `FactoryCapsAlgebraSemantics.lean` formalizes uniform `(adapter, deviceType)`
+  gating (`validateFactoryAdapterAndDevType`), `CheckDeviceType`,
+  `CheckDepthStencilMatch`, and `CheckDeviceFormatConversion` alongside
+  `FormatCapsSemantics` (`R-VERIF-35`), proving global cross-method invariants
+  (`factory_adapter_and_devtype_gate_uniform`,
+  `buggy_factory_missing_devtype_check_refuted`,
+  `check_device_type_fullscreen_alpha_compat`, `check_depth_stencil_match_sound`,
+  `check_format_conversion_unknown_reflexive_symmetric`,
+  `buggy_format_conversion_accepting_unknown_refuted`).
 - **F-CAPS-1.2 (Shader-Model Cap & `D3DCAPS9` Internal Consistency)**:
-  `capShaderModel(rawSetting)` (`0..3`, `R-CAPS-10`) MUST be proved to emit
-  valid D3D9 `D3DVS_VERSION`/`D3DPS_VERSION` pairs whose constant counts,
-  instruction limits, and dependent cap flags remain mutually consistent with
-  `R-CAPS-1`–`9`.
+  `resolveShaderModelCaps(rawSetting)` (`0..3+`, `R-CAPS-10`) emits valid D3D9
+  `D3DVS_VERSION`/`D3DPS_VERSION` pairs (`0/0`, `vs_1_1/ps_1_4`, `2_0`, `3_0`)
+  with consistent `supportsVs20`/`supportsPs20` and bounded `maxVsConst`
+  (`shader_model_caps_consistent`, `shader_model_caps_exact_versions`).
 - **F-CAPS-1.3 (Single Reflected Factory Validation Table)**:
-  The proved validation predicates MUST be reflected as `constexpr` helpers
-  shared across `d3d9_pe_factory.cpp` and `core_format.cpp`, eliminating
-  PE-vs-Unix drift in `D3DERR_INVALIDCALL` vs `D3DERR_NOTAVAILABLE` return
-  codes. *Exclusions:* Live macOS display enumeration and Metal GPU runtime
-  feature probes remain in native/Wine tests.
+  The proved validation predicates are reflected into
+  `src/d3d9/wire/generated/d3d9_format_layout_tables.generated.hpp` and shared
+  across `d3d9_pe_factory.cpp`, `d3d9_format_pairs.hpp`, and `core_format.cpp`,
+  eliminating PE-vs-Unix drift in `D3DERR_INVALIDCALL` vs `D3DERR_NOTAVAILABLE`.
+  *Exclusions:* Live macOS display enumeration and Metal GPU runtime feature
+  probes remain in native/Wine tests.

@@ -19,6 +19,7 @@
 #include "shader/dxmt9_vertex_descriptor.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
+#include "wire/d3d9_format_pairs.hpp"
 #include "wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 #include "wire/d3d9_lock_flags.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
@@ -1915,6 +1916,28 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
+  // F-CAPS-1: FAC_CAPS (2 adapters * 5 devTypes * 6 format pairs = 60 differential queries)
+  struct FacCapsCase {
+    unsigned ad, cnt, dt, af, bf, wn, rt, ds, sm;
+  };
+  std::vector<FacCapsCase> facCases;
+  for (const unsigned ad : {0u, 1u}) {
+    for (const unsigned dt : {0u, 1u, 2u, 3u, 5u}) {
+      for (const auto& pair : std::array<std::pair<unsigned, unsigned>, 6>{
+               {{22u, 21u}, {22u, 22u}, {21u, 23u}, {0u, 0u}, {75u, 22u}, {23u, 23u}}}) {
+        const unsigned wn = (ad + dt + pair.first) & 1u;
+        const unsigned rt = (pair.first == 0u) ? 0x4C4C554Eu : pair.first;
+        const unsigned ds = (dt & 1u) ? 75u : 80u;
+        const unsigned sm = (dt + pair.second) % 5u;
+        facCases.push_back({ad, 1u, dt, pair.first, pair.second, wn, rt, ds, sm});
+        cmds.push_back("FAC_CAPS " + std::to_string(ad) + " 1 " + std::to_string(dt) + " " +
+                       std::to_string(pair.first) + " " + std::to_string(pair.second) + " " +
+                       std::to_string(wn) + " " + std::to_string(rt) + " " + std::to_string(ds) +
+                       " " + std::to_string(sm));
+      }
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2047,6 +2070,34 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                                                                  c.gfl, c.gr != 0u);
     CHECK_EQ(static_cast<unsigned>(gd.outcome), eGout);
     CHECK_EQ(gd.copyBytes, eCpy);
+  }
+  for (const auto& c : facCases) {
+    unsigned eG = 99u, eCdt = 99u, eCds = 99u, eCcv = 99u, eVs20 = 99u, ePs20 = 99u;
+    std::uint32_t eVs = 0u, ePs = 0u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %" SCNu32 " %" SCNu32 " %u %u", &eG,
+                         &eCdt, &eCds, &eCcv, &eVs, &ePs, &eVs20, &ePs20),
+             8);
+    CHECK_EQ(static_cast<unsigned>(
+                 dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(c.ad, c.cnt, c.dt)),
+             eG);
+    CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::checkDeviceTypePair(
+                 c.ad, c.cnt, c.dt, c.af, c.bf, c.wn != 0u)),
+             eCdt);
+    CHECK_EQ(static_cast<unsigned>(
+                 dxmt9::d3d9::generated::checkDepthStencilMatch(c.ad, c.cnt, c.dt, c.rt, c.ds)),
+             eCds);
+    CHECK_EQ(static_cast<unsigned>(
+                 dxmt9::d3d9::generated::checkFormatConversion(c.ad, c.cnt, c.dt, c.af, c.bf)),
+             eCcv);
+    if (eG == 0u) {
+      CHECK_EQ(core::dxmt9FormatPair_isDepthStencilCompatible(c.af, c.rt, c.ds) ? 0u : 2u, eCds);
+      CHECK_EQ(core::dxmt9FormatPair_canConvert(c.af, c.bf) ? 0u : 2u, eCcv);
+    }
+    const auto sm = dxmt9::d3d9::generated::resolveShaderModelCaps(c.sm);
+    CHECK_EQ(sm.vsVersion, eVs);
+    CHECK_EQ(sm.psVersion, ePs);
+    CHECK_EQ(sm.supportsVs20 ? 1u : 0u, eVs20);
+    CHECK_EQ(sm.supportsPs20 ? 1u : 0u, ePs20);
   }
 
   CHECK_EQ(idx, responses.size());

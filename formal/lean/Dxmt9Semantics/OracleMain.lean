@@ -35,6 +35,7 @@ open Dxmt9Semantics.BlendMrtPso
 open Dxmt9Semantics.DrawIndexedBounds
 open Dxmt9Semantics.DeviceLifecycle
 open Dxmt9Semantics.QueryApi
+open Dxmt9Semantics.FactoryCapsAlgebra
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -988,6 +989,22 @@ private def handleLine (line : String) : String :=
           let (gout, cpy) := classifyQueryGetData ph (pdn != 0) sz dsz gfl (gr != 0)
           s!"{dsz} {iout.toNat} {nph.toNat} {gout.toNat} {cpy}"
         | _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "FAC_CAPS" =>
+      -- FAC_CAPS <adapter> <cnt> <devType> <aFmt> <bFmt> <win01> <rtFmt> <dsFmt> <sm>
+      --   -> <gateId> <devTypeId> <dsMatchId> <convId> <vsVer> <psVer> <vs20> <ps20>
+      if toks.size == 10 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat? with
+        | some ad, some cnt, some dt, some af, some bf, some wn, some rt, some ds, some sm =>
+          let g := validateFactoryAdapterAndDevType ad cnt dt
+          let cdt := checkDeviceTypePair ad cnt dt af bf (wn != 0)
+          let cds := checkDepthStencilMatch ad cnt dt rt ds
+          let ccv := checkFormatConversion ad cnt dt af bf
+          let caps := resolveShaderModelCaps sm
+          s!"{g.toNat} {cdt.toNat} {cds.toNat} {ccv.toNat} {caps.vsVersion} {caps.psVersion} {bool01 caps.supportsVs20} {bool01 caps.supportsPs20}"
+        | _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"
 
