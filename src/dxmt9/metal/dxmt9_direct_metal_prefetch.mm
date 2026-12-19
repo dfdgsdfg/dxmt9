@@ -433,7 +433,8 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       earlierWrittenOwningIds.empty()) {
     return reject(SubpassFusionDiagReason::RejectSurfaceIneligible);
   }
-  if (!s.pixelShader) {
+  const bool isFfpPs = !s.pixelShader;
+  if (isFfpPs && debugFragmentModeEnabled_) {
     return reject(SubpassFusionDiagReason::RejectNoPs);
   }
   if (debug::forcePixelVFlip() || debug::forceTextureWhite() ||
@@ -463,14 +464,18 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     queue_.copyDirectAdapters(adapter, qTmp, pTmp);
     cachedDrawAdapter_ = adapter;
   }
-  if (!adapter.resolvePixelShader) return reject(SubpassFusionDiagReason::RejectNoPs);
 
+  const CachedShaderUsage* psUsagePtr = nullptr;
   ShaderRef psRef{};
-  if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) {
-    return reject(SubpassFusionDiagReason::RejectNoPs);
+  std::uint32_t genAfterPs = 0u;
+  if (!isFfpPs) {
+    if (!adapter.resolvePixelShader) return reject(SubpassFusionDiagReason::RejectNoPs);
+    if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) {
+      return reject(SubpassFusionDiagReason::RejectNoPs);
+    }
+    psUsagePtr = &resolveShaderUsage(psRef, false);
+    genAfterPs = shaderUsageCache_.generation();
   }
-  const CachedShaderUsage* psUsagePtr = &resolveShaderUsage(psRef, false);
-  const std::uint32_t genAfterPs = shaderUsageCache_.generation();
 
   const CachedShaderUsage* vsUsagePtr = nullptr;
   bool hasResolvedVs = false;
@@ -482,7 +487,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
     }
     vsUsagePtr = &resolveShaderUsage(vsRef, true);
-    if (shaderUsageCache_.generation() != genAfterPs) {
+    if (!isFfpPs && shaderUsageCache_.generation() != genAfterPs) {
       psUsagePtr = &resolveShaderUsage(psRef, false);
     }
     hasResolvedVs = true;
@@ -521,68 +526,115 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   bool needsTexcoordGeometryProof = false;
   const std::span<const float> psConstF(&s.psConstF[0][0], s.psConstF.size() * 4u);
 
-  const std::uint32_t psSamp = psUsagePtr->samplerMask & 0xffffu;
-  for (std::uint32_t stage = 0u; stage < kMaxFragmentSamplers; ++stage) {
-    if ((psSamp & (1u << stage)) == 0u) continue;
-    const core::Handle texH = s.textures[stage];
-    if (!texH) continue;
-    const std::uint64_t owningId = resolveSampledTextureOwningId(texH);
-    if (!isEarlierWritten(owningId)) continue;
-
-    // This sampler reads an earlier subpass RT -> MUST satisfy strict 1:1 tile-read proof.
-    const auto& proof = psUsagePtr->psTileCoordProofs[stage];
-    if (!proof.isValid()) return reject(SubpassFusionDiagReason::RejectPsCoord);
+  auto validateTileSamplerResource = [&](std::uint32_t stage,
+                                         std::uint64_t owningId) -> SubpassFusionDiagReason {
     if (s.samplerStates[stage][SAMP_SRGB_TEXTURE] != 0u) {
-      return reject(SubpassFusionDiagReason::RejectSrgb);
+      return SubpassFusionDiagReason::RejectSrgb;
     }
     if (s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4) {
-      return reject(SubpassFusionDiagReason::RejectTexFormat);
+      return SubpassFusionDiagReason::RejectTexFormat;
     }
-    const auto* texRec = findCachedTexture(texH.value);
-    if (!texRec || !texRec->texture) return reject(SubpassFusionDiagReason::RejectTexFormat);
+    const auto* texRec = findCachedTexture(s.textures[stage].value);
+    if (!texRec || !texRec->texture) return SubpassFusionDiagReason::RejectTexFormat;
     if (texRec->desc.type != TextureType::TwoD || texRec->desc.width != rtWidth ||
         texRec->desc.height != rtHeight || texRec->desc.levels > 1u) {
-      return reject(SubpassFusionDiagReason::RejectTexFormat);
+      return SubpassFusionDiagReason::RejectTexFormat;
     }
     if ((texRec->desc.usage & core::UsageDepthStencil) != 0u) {
-      return reject(SubpassFusionDiagReason::RejectTexFormat);
+      return SubpassFusionDiagReason::RejectTexFormat;
     }
     if (texRec->desc.format == Format::X8R8G8B8 || texRec->desc.format == Format::X8B8G8R8) {
-      return reject(SubpassFusionDiagReason::RejectTexFormat);
+      return SubpassFusionDiagReason::RejectTexFormat;
     }
     for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
       if (out.tileInputOwningIds[r] == owningId) {
-        return reject(SubpassFusionDiagReason::RejectPlannerOther);
+        return SubpassFusionDiagReason::RejectPlannerOther;
       }
     }
     if (out.tileInputCount >= kMaxTileReadsPerSubpass) {
-      return reject(SubpassFusionDiagReason::RejectPlannerOther);
+      return SubpassFusionDiagReason::RejectPlannerOther;
     }
-    const std::uint8_t slot = out.tileInputCount;
-    if (proof.isVPos()) {
-      const bool pointFilter = (s.samplerStates[stage][SAMP_MIN_FILTER] <= 1u &&
-                                s.samplerStates[stage][SAMP_MAG_FILTER] <= 1u);
-      if (!evaluatePsVPosPixelAligned1To1(proof, psConstF, rtWidth, rtHeight, pointFilter)) {
+    return SubpassFusionDiagReason::None;
+  };
+
+  if (isFfpPs) {
+    const bool pointSprite = (s.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);
+    for (std::uint32_t stage = 0u; stage < kMaxTextureStages; ++stage) {
+      const std::uint32_t colorOp = s.textureStageStates[stage][TSS_COLOR_OP];
+      if (colorOp == static_cast<std::uint32_t>(TextureOp::Disable)) {
+        break;
+      }
+      const core::Handle texH = s.textures[stage];
+      if (!texH) continue;
+      const std::uint64_t owningId = resolveSampledTextureOwningId(texH);
+      if (!isEarlierWritten(owningId)) continue;
+
+      const auto tcIdx =
+          ffpStageTileInputTexcoordIndex(colorOp, s.textureStageStates[stage][TSS_TEXCOORD_INDEX],
+                                         s.textureStageStates[stage][TSS_TEXTURE_TRANSFORM_FLAGS],
+                                         pointSprite, hasResolvedVs, stage);
+      if (!tcIdx.has_value()) {
         return reject(SubpassFusionDiagReason::RejectPsCoord);
       }
-      requiredInputs[slot].isTexcoord = false;
-    } else {
-      float su = 1.0f, bu = 0.0f, sv = 1.0f, bv = 0.0f;
-      if (!evaluatePsTexcoordAffine(proof, psConstF, su, bu, sv, bv)) {
-        return reject(SubpassFusionDiagReason::RejectPsCoord);
+      if (const auto resErr = validateTileSamplerResource(stage, owningId);
+          resErr != SubpassFusionDiagReason::None) {
+        return reject(resErr);
       }
+      const std::uint8_t slot = out.tileInputCount;
       requiredInputs[slot].isTexcoord = true;
-      requiredInputs[slot].isZW = (proof.kind == PsSamplerTileCoordProof::Kind::TexcoordZW);
-      requiredInputs[slot].tcIdx = static_cast<std::int8_t>(proof.tcIndex);
-      requiredInputs[slot].scaleU = su;
-      requiredInputs[slot].biasU = bu;
-      requiredInputs[slot].scaleV = sv;
-      requiredInputs[slot].biasV = bv;
+      requiredInputs[slot].isZW = false;
+      requiredInputs[slot].tcIdx = *tcIdx;
+      requiredInputs[slot].scaleU = 1.0f;
+      requiredInputs[slot].biasU = 0.0f;
+      requiredInputs[slot].scaleV = 1.0f;
+      requiredInputs[slot].biasV = 0.0f;
       needsTexcoordGeometryProof = true;
+      out.tileInputSamplers[slot] = static_cast<std::uint8_t>(stage);
+      out.tileInputOwningIds[slot] = owningId;
+      ++out.tileInputCount;
     }
-    out.tileInputSamplers[slot] = static_cast<std::uint8_t>(stage);
-    out.tileInputOwningIds[slot] = owningId;
-    ++out.tileInputCount;
+  } else {
+    const std::uint32_t psSamp = psUsagePtr->samplerMask & 0xffffu;
+    for (std::uint32_t stage = 0u; stage < kMaxFragmentSamplers; ++stage) {
+      if ((psSamp & (1u << stage)) == 0u) continue;
+      const core::Handle texH = s.textures[stage];
+      if (!texH) continue;
+      const std::uint64_t owningId = resolveSampledTextureOwningId(texH);
+      if (!isEarlierWritten(owningId)) continue;
+
+      // This sampler reads an earlier subpass RT -> MUST satisfy strict 1:1 tile-read proof.
+      const auto& proof = psUsagePtr->psTileCoordProofs[stage];
+      if (!proof.isValid()) return reject(SubpassFusionDiagReason::RejectPsCoord);
+      if (const auto resErr = validateTileSamplerResource(stage, owningId);
+          resErr != SubpassFusionDiagReason::None) {
+        return reject(resErr);
+      }
+      const std::uint8_t slot = out.tileInputCount;
+      if (proof.isVPos()) {
+        const bool pointFilter = (s.samplerStates[stage][SAMP_MIN_FILTER] <= 1u &&
+                                  s.samplerStates[stage][SAMP_MAG_FILTER] <= 1u);
+        if (!evaluatePsVPosPixelAligned1To1(proof, psConstF, rtWidth, rtHeight, pointFilter)) {
+          return reject(SubpassFusionDiagReason::RejectPsCoord);
+        }
+        requiredInputs[slot].isTexcoord = false;
+      } else {
+        float su = 1.0f, bu = 0.0f, sv = 1.0f, bv = 0.0f;
+        if (!evaluatePsTexcoordAffine(proof, psConstF, su, bu, sv, bv)) {
+          return reject(SubpassFusionDiagReason::RejectPsCoord);
+        }
+        requiredInputs[slot].isTexcoord = true;
+        requiredInputs[slot].isZW = (proof.kind == PsSamplerTileCoordProof::Kind::TexcoordZW);
+        requiredInputs[slot].tcIdx = static_cast<std::int8_t>(proof.tcIndex);
+        requiredInputs[slot].scaleU = su;
+        requiredInputs[slot].biasU = bu;
+        requiredInputs[slot].scaleV = sv;
+        requiredInputs[slot].biasV = bv;
+        needsTexcoordGeometryProof = true;
+      }
+      out.tileInputSamplers[slot] = static_cast<std::uint8_t>(stage);
+      out.tileInputOwningIds[slot] = owningId;
+      ++out.tileInputCount;
+    }
   }
 
   if (out.tileInputCount == 0u) return reject(SubpassFusionDiagReason::RejectSurfaceIneligible);

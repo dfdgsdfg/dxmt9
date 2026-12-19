@@ -444,9 +444,18 @@ void checkExactParity(const char* name, const SceneOutput& conservative, const S
     }
     std::fprintf(
         stderr,
-        "[FAIL] %s pixel mismatch: %zu byte diffs (first at byte %zu: cons=0x%02x tbdr=0x%02x)\n",
+        "[FAIL] %s pixel mismatch: %zu byte diffs (first at byte %zu: cons=0x%02x tbdr=0x%02x; "
+        "px0 cons=%02x,%02x,%02x,%02x tbdr=%02x,%02x,%02x,%02x; "
+        "cons_passes=%llu tbdr_passes=%llu fused=%llu elided=%llu)\n",
         name, diffCount, firstDiff, unsigned(conservative.pixels[firstDiff]),
-        unsigned(tbdr.pixels[firstDiff]));
+        unsigned(tbdr.pixels[firstDiff]), unsigned(conservative.pixels[0]),
+        unsigned(conservative.pixels[1]), unsigned(conservative.pixels[2]),
+        unsigned(conservative.pixels[3]), unsigned(tbdr.pixels[0]), unsigned(tbdr.pixels[1]),
+        unsigned(tbdr.pixels[2]), unsigned(tbdr.pixels[3]),
+        static_cast<unsigned long long>(conservative.stats.openedPasses),
+        static_cast<unsigned long long>(tbdr.stats.openedPasses),
+        static_cast<unsigned long long>(tbdr.stats.fusedSubpasses),
+        static_cast<unsigned long long>(tbdr.stats.elidedSubpassStores));
     throw std::runtime_error(std::string(name) + " pixel mismatch");
   }
   check(conservative.stats.discardedColorStores == 0u, "conservative discardedColorStores == 0");
@@ -1595,6 +1604,26 @@ void verifyResolver() {
   check(resolvePassLoweringMode("0") == PassLoweringMode::Conservative, "0 -> Conservative");
   check(resolvePassLoweringMode("off") == PassLoweringMode::Conservative, "off -> Conservative");
   check(resolvePassLoweringMode("imr") == PassLoweringMode::Conservative, "imr -> Conservative");
+
+  using dxmt9::direct_wire::ffpStageTileInputTexcoordIndex;
+  check(
+      ffpStageTileInputTexcoordIndex(4u, 2u, 0u, false, false, 0u) == std::optional<std::int8_t>{2},
+      "FFP stage with FFP VS uses TSS_TEXCOORD_INDEX & 7");
+  check(
+      ffpStageTileInputTexcoordIndex(4u, 2u, 0u, false, true, 1u) == std::optional<std::int8_t>{1},
+      "FFP stage with programmable VS reads VSOut::texcoord[stage]");
+  check(!ffpStageTileInputTexcoordIndex(1u, 0u, 0u, false, false, 0u).has_value(),
+        "D3DTOP_DISABLE rejected");
+  check(!ffpStageTileInputTexcoordIndex(22u, 0u, 0u, false, false, 0u).has_value(),
+        "D3DTOP_BUMPENVMAP rejected");
+  check(!ffpStageTileInputTexcoordIndex(23u, 0u, 0u, false, false, 0u).has_value(),
+        "D3DTOP_BUMPENVMAPLUMINANCE rejected");
+  check(!ffpStageTileInputTexcoordIndex(4u, 0u, 2u, false, false, 0u).has_value(),
+        "TSS_TEXTURE_TRANSFORM_FLAGS != 0 rejected for FFP VS");
+  check(!ffpStageTileInputTexcoordIndex(4u, 0x00010000u, 0u, false, false, 0u).has_value(),
+        "TSS_TEXCOORD_INDEX texgen rejected for FFP VS");
+  check(!ffpStageTileInputTexcoordIndex(4u, 0u, 0u, true, false, 0u).has_value(),
+        "RS_POINT_SPRITE_ENABLE rejected");
 }
 
 }  // namespace
@@ -2040,6 +2069,68 @@ SceneOutput runScene25FullscreenOverwriteSubpixelAndNoOpRs(PassLoweringMode mode
   return {f.readback(f.backbuffer), f.stats()};
 }
 
+enum class Scene26Case {
+  PositiveFfpModulate,
+  NegativeTexTransform,
+  NegativeBumpEnvMap,
+};
+
+// Scene 26: FFP (`ps = nullptr`) 1-stage TBDR subpass fusion (positive) and
+// fail-closed controls (TSS_TEXTURE_TRANSFORM_FLAGS != 0 and D3DTOP_BUMPENVMAP).
+SceneOutput runScene26FfpSubpassFusion(PassLoweringMode mode, Scene26Case kind) {
+  ModeFixture f(mode);
+  const auto inter = f.createRtTexture();
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_ALPHABLEND_ENABLE, 0u},
+      {core::RS_POINT_SPRITE_ENABLE, 0u},
+  };
+  Wire w;
+  // Pass 0 (Producer): clear inter RT dark blue, draw warm left half.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff2060c0u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xffe08040u);
+
+  // Pass 1 (Consumer): FFP (`ps = nullptr`) sampling inter.tex on stage 0.
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, nullptr, 0x144u, baseRs);
+  {
+    const std::uint32_t colorOp0 =
+        (kind == Scene26Case::NegativeBumpEnvMap) ? 22u /* D3DTOP_BUMPENVMAP */ : 4u /* MODULATE */;
+    const std::uint32_t texXform0 =
+        (kind == Scene26Case::NegativeTexTransform) ? 2u /* D3DTTFF_COUNT2 */ : 0u;
+    const std::array<D9CDrawPacketTextureStageState, 8> tss{{
+        {0u, core::TSS_COLOR_OP, colorOp0},
+        {0u, core::TSS_COLOR_ARG1, 2u /* D3DTA_TEXTURE */},
+        {0u, core::TSS_COLOR_ARG2, 0u /* D3DTA_DIFFUSE */},
+        {0u, core::TSS_ALPHA_OP, 2u /* D3DTOP_SELECTARG1 */},
+        {0u, core::TSS_ALPHA_ARG1, 2u /* D3DTA_TEXTURE */},
+        {0u, core::TSS_TEXCOORD_INDEX, 0u},
+        {0u, core::TSS_TEXTURE_TRANSFORM_FLAGS, texXform0},
+        {1u, core::TSS_COLOR_OP, 1u /* D3DTOP_DISABLE */},
+    }};
+    w.record(
+        D9C_COMMAND_RECORD_APPLY_STATE,
+        makeStatePayload({}, {arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE, tss)}));
+  }
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuadUv(w, 0.5f, 0xffc080ffu);
+
+  // Overwrite inter unread in the same chunk so TBDR can prove inter is transient
+  // and elide its intermediate store when fused.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
 int main() {
   setenv("DXMT9_METAL_OCCLUSION", "1", 1);
   verifyResolver();
@@ -2393,6 +2484,42 @@ int main() {
           "TBDR failed closed on two-sided stencil with CCW != ALWAYS");
   }
 
-  std::printf("PASS: pass_lowering_differential_oracle_spec (25 Metal 4 GPU scenes + resolver)\n");
+  {
+    const auto consPos = runScene26FfpSubpassFusion(PassLoweringMode::Conservative,
+                                                    Scene26Case::PositiveFfpModulate);
+    const auto tbdrPos =
+        runScene26FfpSubpassFusion(PassLoweringMode::Tbdr, Scene26Case::PositiveFfpModulate);
+    checkExactParity("scene26a-ffp-subpass-fusion-positive", consPos, tbdrPos);
+    check(tbdrPos.stats.fusedSubpasses == 1u,
+          "TBDR fused 1:1 FFP (ps=nullptr) consumer subpass into 1 Metal 4 pass");
+    check(tbdrPos.stats.elidedSubpassStores == 1u,
+          "TBDR elided intermediate RT store on FFP fused subpass");
+    check(tbdrPos.stats.openedPasses < consPos.stats.openedPasses,
+          "TBDR opened strictly fewer passes on FFP subpass fusion");
+    const std::size_t leftOff = (4 * kSize + 4) * 4;
+    const std::size_t rightOff = (4 * kSize + (kSize - 4)) * 4;
+    check(consPos.pixels[leftOff + 0] != consPos.pixels[rightOff + 0] ||
+              consPos.pixels[leftOff + 2] != consPos.pixels[rightOff + 2],
+          "scene26a FFP fused subpass preserved distinct left/right modulated pixels");
+
+    const auto consNegXform = runScene26FfpSubpassFusion(PassLoweringMode::Conservative,
+                                                         Scene26Case::NegativeTexTransform);
+    const auto tbdrNegXform =
+        runScene26FfpSubpassFusion(PassLoweringMode::Tbdr, Scene26Case::NegativeTexTransform);
+    checkExactParity("scene26b-ffp-subpass-fusion-fail-closed-tex-transform", consNegXform,
+                     tbdrNegXform);
+    check(tbdrNegXform.stats.fusedSubpasses == 0u,
+          "TBDR failed closed on FFP TSS_TEXTURE_TRANSFORM_FLAGS != 0");
+
+    const auto consNegBump =
+        runScene26FfpSubpassFusion(PassLoweringMode::Conservative, Scene26Case::NegativeBumpEnvMap);
+    const auto tbdrNegBump =
+        runScene26FfpSubpassFusion(PassLoweringMode::Tbdr, Scene26Case::NegativeBumpEnvMap);
+    checkExactParity("scene26c-ffp-subpass-fusion-fail-closed-bumpenvmap", consNegBump,
+                     tbdrNegBump);
+    check(tbdrNegBump.stats.fusedSubpasses == 0u, "TBDR failed closed on FFP D3DTOP_BUMPENVMAP");
+  }
+
+  std::printf("PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }
