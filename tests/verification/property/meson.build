@@ -35,7 +35,12 @@ test('dxmt9-formal-lean-differential-spec', formal_lean_differential_prop_spec,
 
 semantics_lean_differential_prop_spec = executable(
   'dxmt9-semantics-lean-differential-spec',
-  'semantics_lean_differential_prop_spec.cpp',
+  [
+    'semantics_lean_differential_prop_spec.cpp',
+    'semantics_lean_diff_core_format.cpp',
+    'semantics_lean_diff_shader_ffp.cpp',
+    'semantics_lean_diff_runtime.cpp',
+  ],
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,

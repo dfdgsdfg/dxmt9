@@ -151,7 +151,16 @@ required_files = [
   "Dxmt9Semantics/TracingHresultSemantics.lean",
   "Dxmt9Semantics/TbdrPassKernelSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
+  "Dxmt9Semantics/Oracle/Common.lean",
+  "Dxmt9Semantics/Oracle/CorePart.lean",
+  "Dxmt9Semantics/Oracle/ShaderAndStatePart.lean",
+  "Dxmt9Semantics/Oracle/RuntimePart.lean",
   "Dxmt9Semantics/OracleMain.lean",
+  "Dxmt9Semantics/Codegen/Common.lean",
+  "Dxmt9Semantics/Codegen/Wire.lean",
+  "Dxmt9Semantics/Codegen/Metal.lean",
+  "Dxmt9Semantics/Codegen/Shader.lean",
+  "Dxmt9Semantics/Codegen/Config.lean",
   "Dxmt9Semantics/CodegenMain.lean",
 ]
 proof_modules = [

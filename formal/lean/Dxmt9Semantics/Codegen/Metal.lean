@@ -1,0 +1,1070 @@
+import Dxmt9Semantics
+import Dxmt9Semantics.Codegen.Common
+
+open Dxmt9Semantics.Coord
+open Dxmt9Semantics.Shader
+open Dxmt9Semantics.StateFormat
+open Dxmt9Semantics.Vertex
+open Dxmt9Semantics.Sampler
+open Dxmt9Semantics.ResourceCopy
+open Dxmt9Semantics.D3dbc
+open Dxmt9Semantics.Ffp
+open Dxmt9Semantics.Opt
+open Dxmt9Semantics.StateBlock
+open Dxmt9Semantics.FvfTopology
+open Dxmt9Semantics.AirCacheFp16
+open Dxmt9Semantics.FfpLighting
+open Dxmt9Semantics.DepthStencil
+open Dxmt9Semantics.FormatLayout
+open Dxmt9Semantics.FormatCaps
+open Dxmt9Semantics.ShaderControlFlow
+open Dxmt9Semantics.FfpSkinningPoint
+open Dxmt9Semantics.RectBlitClear
+open Dxmt9Semantics.PresentParams
+open Dxmt9Semantics.TransformMatrix
+open Dxmt9Semantics.ShaderAluParity
+open Dxmt9Semantics.ResourceCreate
+open Dxmt9Semantics.BlendMrtPso
+open Dxmt9Semantics.DrawIndexedBounds
+open Dxmt9Semantics.QueryApi
+open Dxmt9Semantics.D3dbcTexSample
+open Dxmt9Semantics.TexturePolicyPresent
+open Dxmt9Semantics.WsiLifecycle
+open Dxmt9Semantics.ConfigPrecedence
+open Dxmt9Semantics.PsoCacheNonInterference
+open Dxmt9Semantics.ComOwnershipVram
+open Dxmt9Semantics.FlatOpcodeCodec
+open Dxmt9Semantics.CrossPathRefinement
+open Dxmt9Semantics.TracingHresult
+open Dxmt9Semantics.TbdrPassKernel
+
+namespace Dxmt9Semantics.Codegen
+
+-- ============================================================================
+-- Target 2: `src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp`
+-- ============================================================================
+
+private def cppCompare : MetalCompare → String
+  | .never => "metal_base::CompareFunction::Never"
+  | .less => "metal_base::CompareFunction::Less"
+  | .equal => "metal_base::CompareFunction::Equal"
+  | .lessEqual => "metal_base::CompareFunction::LessEqual"
+  | .greater => "metal_base::CompareFunction::Greater"
+  | .notEqual => "metal_base::CompareFunction::NotEqual"
+  | .greaterEqual => "metal_base::CompareFunction::GreaterEqual"
+  | .always => "metal_base::CompareFunction::Always"
+
+private def d3dCompareOfNat? : Nat → Option D3dCompare
+  | 1 => some .never
+  | 2 => some .less
+  | 3 => some .equal
+  | 4 => some .lessEqual
+  | 5 => some .greater
+  | 6 => some .notEqual
+  | 7 => some .greaterEqual
+  | 8 => some .always
+  | _ => none
+
+private def cppBlendOp : MetalBlendOp → String
+  | .add => "metal_base::BlendOperation::Add"
+  | .subtract => "metal_base::BlendOperation::Subtract"
+  | .reverseSubtract => "metal_base::BlendOperation::ReverseSubtract"
+  | .min => "metal_base::BlendOperation::Min"
+  | .max => "metal_base::BlendOperation::Max"
+
+private def d3dBlendOpOfNat? : Nat → Option D3dBlendOp
+  | 1 => some .add
+  | 2 => some .subtract
+  | 3 => some .revSubtract
+  | 4 => some .min
+  | 5 => some .max
+  | _ => none
+
+private def cppBlendFactor : MetalBlendFactor → String
+  | .zero => "metal_base::BlendFactor::Zero"
+  | .one => "metal_base::BlendFactor::One"
+  | .sourceColor => "metal_base::BlendFactor::SourceColor"
+  | .oneMinusSourceColor => "metal_base::BlendFactor::OneMinusSourceColor"
+  | .sourceAlpha => "metal_base::BlendFactor::SourceAlpha"
+  | .oneMinusSourceAlpha => "metal_base::BlendFactor::OneMinusSourceAlpha"
+  | .destinationColor => "metal_base::BlendFactor::DestinationColor"
+  | .oneMinusDestinationColor => "metal_base::BlendFactor::OneMinusDestinationColor"
+  | .destinationAlpha => "metal_base::BlendFactor::DestinationAlpha"
+  | .oneMinusDestinationAlpha => "metal_base::BlendFactor::OneMinusDestinationAlpha"
+  | .sourceAlphaSaturated => "metal_base::BlendFactor::SourceAlphaSaturated"
+  | .blendColor => "metal_base::BlendFactor::BlendColor"
+  | .oneMinusBlendColor => "metal_base::BlendFactor::OneMinusBlendColor"
+  | .blendAlpha => "metal_base::BlendFactor::BlendAlpha"
+  | .oneMinusBlendAlpha => "metal_base::BlendFactor::OneMinusBlendAlpha"
+
+private def d3dBlendFactorOfNat? : Nat → Option D3dBlendFactor
+  | 1 => some .zero
+  | 2 => some .one
+  | 3 => some .srcColor
+  | 4 => some .invSrcColor
+  | 5 => some .srcAlpha
+  | 6 => some .invSrcAlpha
+  | 7 => some .destAlpha
+  | 8 => some .invDestAlpha
+  | 9 => some .destColor
+  | 10 => some .invDestColor
+  | 11 => some .srcAlphaSat
+  | 12 => some .bothSrcAlpha
+  | 13 => some .bothInvSrcAlpha
+  | 14 => some .blendFactor
+  | 15 => some .invBlendFactor
+  | _ => none
+
+private def d3dBlendFactorNat : D3dBlendFactor → Nat
+  | .zero => 1
+  | .one => 2
+  | .srcColor => 3
+  | .invSrcColor => 4
+  | .srcAlpha => 5
+  | .invSrcAlpha => 6
+  | .destAlpha => 7
+  | .invDestAlpha => 8
+  | .destColor => 9
+  | .invDestColor => 10
+  | .srcAlphaSat => 11
+  | .bothSrcAlpha => 12
+  | .bothInvSrcAlpha => 13
+  | .blendFactor => 14
+  | .invBlendFactor => 15
+
+private def cppCull : MetalCullMode → String
+  | .none => "metal_base::CullMode::None"
+  | .front => "metal_base::CullMode::Front"
+  | .back => "metal_base::CullMode::Back"
+
+private def d3dCullOfNat? : Nat → Option D3dCullMode
+  | 1 => some .none
+  | 2 => some .cw
+  | 3 => some .ccw
+  | _ => none
+
+private def cppStencilOp : MetalStencilOp → String
+  | .keep => "metal_base::StencilOperation::Keep"
+  | .zero => "metal_base::StencilOperation::Zero"
+  | .replace => "metal_base::StencilOperation::Replace"
+  | .incrementClamp => "metal_base::StencilOperation::IncrementClamp"
+  | .decrementClamp => "metal_base::StencilOperation::DecrementClamp"
+  | .invert => "metal_base::StencilOperation::Invert"
+  | .incrementWrap => "metal_base::StencilOperation::IncrementWrap"
+  | .decrementWrap => "metal_base::StencilOperation::DecrementWrap"
+
+private def d3dStencilOpOfNat? : Nat → Option D3dStencilOp
+  | 1 => some .keep
+  | 2 => some .zero
+  | 3 => some .replace
+  | 4 => some .incrSat
+  | 5 => some .decrSat
+  | 6 => some .invert
+  | 7 => some .incr
+  | 8 => some .decr
+  | _ => none
+
+private def cppSwizzle : MetalSwizzle → String
+  | .zero => "metal_base::TextureSwizzle::Zero"
+  | .one => "metal_base::TextureSwizzle::One"
+  | .red => "metal_base::TextureSwizzle::Red"
+  | .green => "metal_base::TextureSwizzle::Green"
+  | .blue => "metal_base::TextureSwizzle::Blue"
+  | .alpha => "metal_base::TextureSwizzle::Alpha"
+
+private def cppPixelFormat : MetalPixelFormat → String
+  | .bgra8Unorm => "metal_base::PixelFormat::BGRA8Unorm"
+  | .bgra8UnormSrgb => "metal_base::PixelFormat::BGRA8Unorm_sRGB"
+  | .bgrx8Unorm => "metal_base::PixelFormat::BGRX8Unorm"
+  | .bgrx8UnormSrgb => "metal_base::PixelFormat::BGRX8Unorm_sRGB"
+  | .rgba8Unorm => "metal_base::PixelFormat::RGBA8Unorm"
+  | .rgba8UnormSrgb => "metal_base::PixelFormat::RGBA8Unorm_sRGB"
+  | .b5g6r5Unorm => "metal_base::PixelFormat::B5G6R5Unorm"
+  | .bgr5a1Unorm => "metal_base::PixelFormat::BGR5A1Unorm"
+  | .abgr4Unorm => "metal_base::PixelFormat::ABGR4Unorm"
+  | .a8Unorm => "metal_base::PixelFormat::A8Unorm"
+  | .r8Unorm => "metal_base::PixelFormat::R8Unorm"
+  | .r8UnormSrgb => "metal_base::PixelFormat::R8Unorm_sRGB"
+  | .r16Unorm => "metal_base::PixelFormat::R16Unorm"
+  | .r16Float => "metal_base::PixelFormat::R16Float"
+  | .r32Float => "metal_base::PixelFormat::R32Float"
+  | .rg8Unorm => "metal_base::PixelFormat::RG8Unorm"
+  | .rg8UnormSrgb => "metal_base::PixelFormat::RG8Unorm_sRGB"
+  | .rg8Snorm => "metal_base::PixelFormat::RG8Snorm"
+  | .rg16Unorm => "metal_base::PixelFormat::RG16Unorm"
+  | .rg16Snorm => "metal_base::PixelFormat::RG16Snorm"
+  | .rg16Float => "metal_base::PixelFormat::RG16Float"
+  | .rg32Float => "metal_base::PixelFormat::RG32Float"
+  | .rgba8Snorm => "metal_base::PixelFormat::RGBA8Snorm"
+  | .rgba16Unorm => "metal_base::PixelFormat::RGBA16Unorm"
+  | .rgba16Snorm => "metal_base::PixelFormat::RGBA16Snorm"
+  | .rgba16Float => "metal_base::PixelFormat::RGBA16Float"
+  | .rgba32Float => "metal_base::PixelFormat::RGBA32Float"
+  | .rgb10a2Unorm => "metal_base::PixelFormat::RGB10A2Unorm"
+  | .bgr10a2Unorm => "metal_base::PixelFormat::BGR10A2Unorm"
+  | .bc1Rgba => "metal_base::PixelFormat::BC1_RGBA"
+  | .bc1RgbaSrgb => "metal_base::PixelFormat::BC1_RGBA_sRGB"
+  | .bc2Rgba => "metal_base::PixelFormat::BC2_RGBA"
+  | .bc2RgbaSrgb => "metal_base::PixelFormat::BC2_RGBA_sRGB"
+  | .bc3Rgba => "metal_base::PixelFormat::BC3_RGBA"
+  | .bc3RgbaSrgb => "metal_base::PixelFormat::BC3_RGBA_sRGB"
+  | .bc4RUnorm => "metal_base::PixelFormat::BC4_RUnorm"
+  | .bc5RgUnorm => "metal_base::PixelFormat::BC5_RGUnorm"
+  | .depth16Unorm => "metal_base::PixelFormat::Depth16Unorm"
+  | .depth24UnormStencil8 => "metal_base::PixelFormat::Depth24Unorm_Stencil8"
+  | .depth32Float => "metal_base::PixelFormat::Depth32Float"
+  | .depth32FloatStencil8 => "metal_base::PixelFormat::Depth32Float_Stencil8"
+
+private def allMetalPixelFormats : List MetalPixelFormat :=
+  [ .bgra8Unorm, .bgra8UnormSrgb, .bgrx8Unorm, .bgrx8UnormSrgb
+  , .rgba8Unorm, .rgba8UnormSrgb
+  , .b5g6r5Unorm, .bgr5a1Unorm, .abgr4Unorm, .a8Unorm
+  , .r8Unorm, .r8UnormSrgb, .r16Unorm, .r16Float, .r32Float
+  , .rg8Unorm, .rg8UnormSrgb, .rg8Snorm, .rg16Unorm, .rg16Snorm, .rg16Float, .rg32Float
+  , .rgba8Snorm, .rgba16Unorm, .rgba16Snorm, .rgba16Float, .rgba32Float
+  , .rgb10a2Unorm, .bgr10a2Unorm
+  , .bc1Rgba, .bc1RgbaSrgb, .bc2Rgba, .bc2RgbaSrgb, .bc3Rgba, .bc3RgbaSrgb
+  , .bc4RUnorm, .bc5RgUnorm
+  , .depth16Unorm, .depth24UnormStencil8, .depth32Float, .depth32FloatStencil8
+  ]
+
+/-- Every supported `core::Format` enumerator bound to its proved Lean `D3dFormat`
+    (including exact aliases `DXT2=dxt3`, `DXT4=dxt5`, `BC4=ati1`, `BC5=ati2`,
+    `D16_LOCKABLE=d16`, `D32_LOCKABLE=d32`). -/
+private def cppCoreFormats : List (String × D3dFormat) :=
+  [ ("A8R8G8B8", .a8r8g8b8)
+  , ("X8R8G8B8", .x8r8g8b8)
+  , ("A8B8G8R8", .a8b8g8r8)
+  , ("X8B8G8R8", .x8b8g8r8)
+  , ("R5G6B5", .r5g6b5)
+  , ("A1R5G5B5", .a1r5g5b5)
+  , ("X1R5G5B5", .x1r5g5b5)
+  , ("A4R4G4B4", .a4r4g4b4)
+  , ("A8", .a8)
+  , ("A16B16G16R16F", .a16b16g16r16f)
+  , ("A32B32G32R32F", .a32b32g32r32f)
+  , ("G16R16F", .g16r16f)
+  , ("R16F", .r16f)
+  , ("G32R32F", .g32r32f)
+  , ("R32F", .r32f)
+  , ("A16B16G16R16", .a16b16g16r16)
+  , ("Q16W16V16U16", .q16w16v16u16)
+  , ("G16R16", .g16r16)
+  , ("A2R10G10B10", .a2r10g10b10)
+  , ("A2B10G10R10", .a2b10g10r10)
+  , ("L8", .l8)
+  , ("L16", .l16)
+  , ("A8L8", .a8l8)
+  , ("V8U8", .v8u8)
+  , ("Q8W8V8U8", .q8w8v8u8)
+  , ("V16U16", .v16u16)
+  , ("DXT1", .dxt1)
+  , ("DXT2", .dxt3)
+  , ("DXT3", .dxt3)
+  , ("DXT4", .dxt5)
+  , ("DXT5", .dxt5)
+  , ("ATI1", .ati1)
+  , ("BC4", .ati1)
+  , ("ATI2", .ati2)
+  , ("BC5", .ati2)
+  , ("D24S8", .d24s8)
+  , ("D24X8", .d24x8)
+  , ("D16", .d16)
+  , ("D16_LOCKABLE", .d16)
+  , ("DF16", .df16)
+  , ("D32", .d32)
+  , ("D32F_LOCKABLE", .d32f)
+  , ("D32_LOCKABLE", .d32)
+  , ("INTZ", .intz)
+  , ("DF24", .df24)
+  , ("D24FS8", .d24fs8)
+  ]
+
+private def emitPixelFormatCase (name : String) (f : D3dFormat) : List String :=
+  let pfTT := toMetalPixelFormat true true f
+  let pfTF := toMetalPixelFormat true false f
+  let pfFT := toMetalPixelFormat false true f
+  let pfFF := toMetalPixelFormat false false f
+  if pfTT == pfTF && pfTT == pfFT && pfTT == pfFF then
+    [ s!"    case core::Format::{name}:"
+    , s!"      return {cppPixelFormat pfTT};"
+    ]
+  else if pfTT == pfTF && pfFT == pfFF then
+    [ s!"    case core::Format::{name}:"
+    , s!"      return supportsDepth24Stencil8 ? {cppPixelFormat pfTT}"
+    , s!"                                     : {cppPixelFormat pfFT};"
+    ]
+  else
+    [ s!"    case core::Format::{name}:"
+    , s!"      if (supportsDepth24Stencil8) return {cppPixelFormat pfTT};"
+    , s!"      return supportsDepth32FloatStencil8 ? {cppPixelFormat pfFT}"
+    , s!"                                          : {cppPixelFormat pfFF};"
+    ]
+
+def emitStateTablesHeader : String :=
+  let compareRows : List String :=
+    (List.range 9).map fun i =>
+      let v := match d3dCompareOfNat? i with
+        | some c => toMetalCompare c
+        | none => .always
+      s!"    {cppCompare v},"
+  let blendOpRows : List String :=
+    (List.range 6).map fun i =>
+      let v := match d3dBlendOpOfNat? i with
+        | some op => toMetalBlendOp op
+        | none => .add
+      s!"    {cppBlendOp v},"
+  let blendFactorRows : List String :=
+    (List.range 16).map fun i =>
+      let (rgb, alpha) := match d3dBlendFactorOfNat? i with
+        | some f => (toMetalBlendFactor f false, toMetalBlendFactor f true)
+        | none => (.one, .one)
+      s!"    \{\{{cppBlendFactor rgb}, {cppBlendFactor alpha}}},"
+  let legacyBothRows : List String :=
+    (List.range 16).map fun i =>
+      match d3dBlendFactorOfNat? i with
+      | some f =>
+        let (s0, d0) := resolveLegacyBothBlendPair f .zero
+        let (_, d1) := resolveLegacyBothBlendPair f .one
+        if d0 == d1 then
+          s!"    \{{d3dBlendFactorNat s0}u, {d3dBlendFactorNat d0}u, true},"
+        else
+          s!"    \{{i}u, 0u, false},"
+      | none =>
+        s!"    \{{i}u, 0u, false},"
+  let cullRows : List String :=
+    (List.range 4).map fun i =>
+      let v := match d3dCullOfNat? i with
+        | some c => toMetalCullMode c
+        | none => .none
+      s!"    {cppCull v},"
+  let stencilRows : List String :=
+    (List.range 9).map fun i =>
+      let v := match d3dStencilOpOfNat? i with
+        | some op => toMetalStencilOp op
+        | none => .keep
+      s!"    {cppStencilOp v},"
+  let writeMaskRows : List String :=
+    (List.range 16).map fun i =>
+      s!"    {toMetalColorWriteMask i}u,"
+  let pixelFmtCases : List String :=
+    (cppCoreFormats.map fun (n, f) => emitPixelFormatCase n f).flatten
+  let srgbCases : List String :=
+    (allMetalPixelFormats.filterMap fun pf =>
+      let srgb := toSrgbPixelFormat pf
+      if srgb != pf then
+        some [ s!"    case {cppPixelFormat pf}:"
+             , s!"      return {cppPixelFormat srgb};" ]
+      else none).flatten
+  let swizzleCases : List String :=
+    (cppCoreFormats.filterMap fun (n, f) =>
+      if formatNeedsSwizzle f then
+        let sw := toShaderReadSwizzle f
+        some [ s!"    case core::Format::{n}:"
+             , s!"      return metal_base::TextureSwizzleChannels\{{cppSwizzle sw.r}, {cppSwizzle sw.g},"
+             , s!"                                                {cppSwizzle sw.b}, {cppSwizzle sw.a}};" ]
+      else none).flatten
+  let depthCases : List String :=
+    cppCoreFormats.filterMap fun (n, f) =>
+      if formatHasDepthAspect f then some s!"    case core::Format::{n}:" else none
+  let stencilCases : List String :=
+    cppCoreFormats.filterMap fun (n, f) =>
+      if formatHasStencilAspect f then some s!"    case core::Format::{n}:" else none
+  let supFloatCases : List String :=
+    cppCoreFormats.filterMap fun (n, f) =>
+      if suppressibleFloatRt f then some s!"    case core::Format::{n}:" else none
+  let supX8Cases : List String :=
+    cppCoreFormats.filterMap fun (n, f) =>
+      if suppressibleX8Rt f then some s!"    case core::Format::{n}:" else none
+  joinLines <|
+    banner "formal/lean/Dxmt9Semantics/{CoordSemantics,StateFormatSemantics}.lean (R-VERIF-18.3, R-VERIF-20.1..20.3)" ++
+    [ ""
+    , "#include \"dxmt9/core_constants.hpp\""
+    , "#include \"metal_base/dxmt9_metal_types.hpp\""
+    , ""
+    , "#include <algorithm>"
+    , "#include <array>"
+    , "#include <cstdint>"
+    , "#include <optional>"
+    , ""
+    , "namespace dxmt9::convert::generated {"
+    , ""
+    , "inline constexpr std::array<metal_base::CompareFunction, 9> kCompareFunctionTable = {{"
+    ] ++ compareRows ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<metal_base::BlendOperation, 6> kBlendOperationTable = {{"
+    ] ++ blendOpRows ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<std::array<metal_base::BlendFactor, 2>, 16> kBlendFactorTable = {{"
+    ] ++ blendFactorRows ++
+    [ "}};"
+    , ""
+    , "struct LegacyBothBlendPair {"
+    , "  std::uint32_t src;"
+    , "  std::uint32_t dst;"
+    , "};"
+    , ""
+    , "struct LegacyBothBlendPairEntry {"
+    , "  std::uint32_t src;"
+    , "  std::uint32_t dst;"
+    , "  bool overridesDst;"
+    , "};"
+    , ""
+    , "inline constexpr std::array<LegacyBothBlendPairEntry, 16> kLegacyBothBlendPairTable = {{"
+    ] ++ legacyBothRows ++
+    [ "}};"
+    , ""
+    , "// Tier-2 ADT lookup over the compact Tier-1 LUT: returns std::nullopt unless"
+    , "// `src` is D3DBLEND_BOTHSRCALPHA or D3DBLEND_BOTHINVSRCALPHA."
+    , "[[nodiscard]] inline constexpr std::optional<LegacyBothBlendPair> lookupLegacyBothBlendPair("
+    , "    std::uint32_t src) noexcept {"
+    , "  if (src >= kLegacyBothBlendPairTable.size()) return std::nullopt;"
+    , "  const auto& entry = kLegacyBothBlendPairTable[src];"
+    , "  if (!entry.overridesDst) return std::nullopt;"
+    , "  return LegacyBothBlendPair{entry.src, entry.dst};"
+    , "}"
+    , ""
+    , "inline constexpr std::array<metal_base::CullMode, 4> kCullModeTable = {{"
+    ] ++ cullRows ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<metal_base::StencilOperation, 9> kStencilOperationTable = {{"
+    ] ++ stencilRows ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{"
+    ] ++ writeMaskRows ++
+    [ "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr metal_base::PixelFormat lookupMetalPixelFormat("
+    , "    core::Format format, bool supportsDepth24Stencil8,"
+    , "    bool supportsDepth32FloatStencil8) noexcept {"
+    , "  switch (format) {"
+    ] ++ pixelFmtCases ++
+    [ "    default:"
+    , "      return metal_base::PixelFormat::BGRA8Unorm;"
+    , "  }"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr metal_base::PixelFormat lookupSrgbPixelFormat("
+    , "    metal_base::PixelFormat format) noexcept {"
+    , "  switch (format) {"
+    ] ++ srgbCases ++
+    [ "    default:"
+    , "      return format;"
+    , "  }"
+    , "}"
+    , ""
+    , "// Tier-2 ADT lookup: returns std::nullopt when format requires identity swizzle."
+    , "[[nodiscard]] inline constexpr std::optional<metal_base::TextureSwizzleChannels>"
+    , "lookupShaderReadSwizzle(core::Format format) noexcept {"
+    , "  switch (format) {"
+    ] ++ swizzleCases ++
+    [ "    default:"
+    , "      return std::nullopt;"
+    , "  }"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool lookupFormatHasDepthAspect(core::Format format) noexcept {"
+    , "  switch (format) {"
+    ] ++ depthCases ++
+    [ "      return true;"
+    , "    default:"
+    , "      return false;"
+    , "  }"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool lookupFormatHasStencilAspect(core::Format format) noexcept {"
+    , "  switch (format) {"
+    ] ++ stencilCases ++
+    [ "      return true;"
+    , "    default:"
+    , "      return false;"
+    , "  }"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool lookupSuppressibleFloatRtFormat("
+    , "    core::Format format) noexcept {"
+    , "  switch (format) {"
+    ] ++ supFloatCases ++
+    [ "      return true;"
+    , "    default:"
+    , "      return false;"
+    , "  }"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool lookupSuppressibleX8RtFormat("
+    , "    core::Format format) noexcept {"
+    , "  switch (format) {"
+    ] ++ supX8Cases ++
+    [ "      return true;"
+    , "    default:"
+    , "      return false;"
+    , "  }"
+    , "}"
+    , ""
+    , "// Sampler state tables reflected from SamplerSemantics.lean (R-VERIF-24)."
+    , "inline constexpr std::array<metal_base::SamplerAddressMode, 6> kSamplerAddressModeTable = {{"
+    ] ++ ((List.range 6).map fun i =>
+      let m := toMetalSamplerAddressNat i
+      let s := match m with
+        | .clampToEdge => "metal_base::SamplerAddressMode::ClampToEdge"
+        | .mirrorClampToEdge => "metal_base::SamplerAddressMode::MirrorClampToEdge"
+        | .repeat => "metal_base::SamplerAddressMode::Repeat"
+        | .mirrorRepeat => "metal_base::SamplerAddressMode::MirrorRepeat"
+        | .clampToBorderColor => "metal_base::SamplerAddressMode::ClampToBorderColor"
+      s!"    {s},") ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<metal_base::SamplerMinMagFilter, 8> kSamplerMinMagFilterTable = {{"
+    ] ++ ((List.range 8).map fun i =>
+      let s := match toMetalMinMagFilter i with
+        | .nearest => "metal_base::SamplerMinMagFilter::Nearest"
+        | .linear => "metal_base::SamplerMinMagFilter::Linear"
+      s!"    {s},") ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTable = {{"
+    ] ++ ((List.range 8).map fun i =>
+      let s := match toMetalMipFilter i with
+        | .notMipmapped => "metal_base::SamplerMipFilter::NotMipmapped"
+        | .nearest => "metal_base::SamplerMipFilter::Nearest"
+        | .linear => "metal_base::SamplerMipFilter::Linear"
+      s!"    {s},") ++
+    [ "}};"
+    , ""
+    , "[[nodiscard]] inline constexpr metal_base::SamplerBorderColor lookupSamplerBorderColor("
+    , "    std::uint32_t argb) noexcept {"
+    , "  if (argb == 0xffffffffu) return metal_base::SamplerBorderColor::OpaqueWhite;"
+    , "  return ((argb >> 24u) & 0xffu) == 0u ? metal_base::SamplerBorderColor::TransparentBlack"
+    , "                                     : metal_base::SamplerBorderColor::OpaqueBlack;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t lookupEffectiveAnisotropy("
+    , "    std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t rawMaxAniso,"
+    , "    bool depthCompare) noexcept {"
+    , "  if (depthCompare) return 1u;"
+    , "  if (minFilter == 3u || magFilter == 3u) {"
+    , "    if (rawMaxAniso < 1u) return 1u;"
+    , "    if (rawMaxAniso > 16u) return 16u;"
+    , "    return rawMaxAniso;"
+    , "  }"
+    , "  return 1u;"
+    , "}"
+    , ""
+    , "// UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1)."
+    , "inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>"
+    , "    kPoolStorageModeTable = {{"
+    ] ++ ((List.range 4).map fun pIdx =>
+      let p := (d3dPoolOfNat? pIdx).getD .default
+      let f0 := match toMetalStorageMode p false with
+        | .shared => "metal_base::ResourceOptions::StorageModeShared"
+        | .gpuPrivate => "metal_base::ResourceOptions::StorageModePrivate"
+      let f1 := match toMetalStorageMode p true with
+        | .shared => "metal_base::ResourceOptions::StorageModeShared"
+        | .gpuPrivate => "metal_base::ResourceOptions::StorageModePrivate"
+      s!"    \{\{{f0}, {f1}}},") ++
+    [ "}};"
+    , ""
+    , "struct UpdateTextureMipPlan {"
+    , "  std::uint32_t srcBase = 0u;"
+    , "  std::uint32_t dstBase = 0u;"
+    , "  std::uint32_t copyLevels = 0u;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t mipDimClamped("
+    , "    std::uint32_t base, std::uint32_t level) noexcept {"
+    , "  if (level >= 32u) return 1u;"
+    , "  const std::uint32_t v = base >> level;"
+    , "  return v > 0u ? v : 1u;"
+    , "}"
+    , ""
+    , "// Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3)."
+    , "// Returns std::nullopt when no valid matching sub-level exists."
+    , "[[nodiscard]] inline constexpr std::optional<UpdateTextureMipPlan> resolveUpdateTextureMipPlan("
+    , "    std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,"
+    , "    std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,"
+    , "    std::uint32_t dstLevels) noexcept {"
+    , "  if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||"
+    , "      srcLevels == 0u || dstLevels == 0u) {"
+    , "    return std::nullopt;"
+    , "  }"
+    , "  if (srcW == dstW && srcH == dstH && srcD == dstD) {"
+    , "    return UpdateTextureMipPlan{0u, 0u, std::min(srcLevels, dstLevels)};"
+    , "  }"
+    , "  if (srcW <= dstW && srcH <= dstH && srcD <= dstD) {"
+    , "    for (std::uint32_t lvl = 0u; lvl < dstLevels; ++lvl) {"
+    , "      if (mipDimClamped(dstW, lvl) == srcW && mipDimClamped(dstH, lvl) == srcH &&"
+    , "          mipDimClamped(dstD, lvl) == srcD) {"
+    , "        const std::uint32_t count = std::min(srcLevels, dstLevels - lvl);"
+    , "        if (count > 0u) return UpdateTextureMipPlan{0u, lvl, count};"
+    , "        return std::nullopt;"
+    , "      }"
+    , "    }"
+    , "    return std::nullopt;"
+    , "  }"
+    , "  if (dstW <= srcW && dstH <= srcH && dstD <= srcD) {"
+    , "    for (std::uint32_t lvl = 0u; lvl < srcLevels; ++lvl) {"
+    , "      if (mipDimClamped(srcW, lvl) == dstW && mipDimClamped(srcH, lvl) == dstH &&"
+    , "          mipDimClamped(srcD, lvl) == dstD) {"
+    , "        const std::uint32_t count = std::min(srcLevels - lvl, dstLevels);"
+    , "        if (count > 0u) return UpdateTextureMipPlan{lvl, 0u, count};"
+    , "        return std::nullopt;"
+    , "      }"
+    , "    }"
+    , "    return std::nullopt;"
+    , "  }"
+    , "  return std::nullopt;"
+    , "}"
+    , ""
+    , "// Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers"
+    , "// (DepthStencilSemantics.lean, R-VERIF-33)."
+    , "[[nodiscard]] inline constexpr bool effectiveTwoSidedStencil("
+    , "    bool twoSided, std::uint32_t cullMode) noexcept {"
+    , "  return twoSided && cullMode == 1u /* D3DCULL_NONE */;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool stencilOpIsMutating(std::uint32_t rawOp) noexcept {"
+    , "  return rawOp >= 2u && rawOp <= 8u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool drawWritesStencilState("
+    , "    bool stencilEnable, std::uint32_t stencilWriteMask, std::uint32_t failOp,"
+    , "    std::uint32_t zFailOp, std::uint32_t passOp, bool twoSided, std::uint32_t cullMode,"
+    , "    std::uint32_t ccwFailOp, std::uint32_t ccwZFailOp, std::uint32_t ccwPassOp) noexcept {"
+    , "  if (!stencilEnable || (stencilWriteMask & 0xffu) == 0u) return false;"
+    , "  if (stencilOpIsMutating(failOp) || stencilOpIsMutating(zFailOp) ||"
+    , "      stencilOpIsMutating(passOp)) {"
+    , "    return true;"
+    , "  }"
+    , "  return effectiveTwoSidedStencil(twoSided, cullMode) &&"
+    , "         (stencilOpIsMutating(ccwFailOp) || stencilOpIsMutating(ccwZFailOp) ||"
+    , "          stencilOpIsMutating(ccwPassOp));"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool stencilTestIsAlwaysPass("
+    , "    bool stencilEnable, std::uint32_t stencilFunc, bool twoSided, std::uint32_t cullMode,"
+    , "    std::uint32_t ccwFunc) noexcept {"
+    , "  if (!stencilEnable) return true;"
+    , "  if (stencilFunc >= 1u && stencilFunc <= 7u) return false;"
+    , "  if (!effectiveTwoSidedStencil(twoSided, cullMode)) return true;"
+    , "  return !(ccwFunc >= 1u && ccwFunc <= 7u);"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool depthCanWrite("
+    , "    bool hasDepth, bool zEnable, bool zWriteEnable) noexcept {"
+    , "  return hasDepth && zEnable && zWriteEnable;"
+    , "}"
+    , ""
+    , "// Proved Metal Scissor/Clear rect clamping & StretchRect path classifier"
+    , "// (RectBlitClearSemantics.lean, R-VERIF-38)."
+    , "struct MetalScissorRect {"
+    , "  std::uint64_t x;"
+    , "  std::uint64_t y;"
+    , "  std::uint64_t width;"
+    , "  std::uint64_t height;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr MetalScissorRect clampMetalScissorRect("
+    , "    bool scissorEnabled, std::int64_t left, std::int64_t top, std::int64_t right,"
+    , "    std::int64_t bottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {"
+    , "  if (!scissorEnabled) {"
+    , "    return MetalScissorRect{0u, 0u, rtW, rtH};"
+    , "  }"
+    , "  const std::int64_t wI = static_cast<std::int64_t>(rtW);"
+    , "  const std::int64_t hI = static_cast<std::int64_t>(rtH);"
+    , "  const std::int64_t l = std::clamp<std::int64_t>(left, 0, wI);"
+    , "  const std::int64_t t = std::clamp<std::int64_t>(top, 0, hI);"
+    , "  const std::int64_t r = std::clamp<std::int64_t>(right, l, wI);"
+    , "  const std::int64_t b = std::clamp<std::int64_t>(bottom, t, hI);"
+    , "  return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),"
+    , "                          static_cast<std::uint64_t>(r - l),"
+    , "                          static_cast<std::uint64_t>(b - t)};"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::optional<MetalScissorRect> computeClearClipRect("
+    , "    std::int64_t vpLeft, std::int64_t vpTop, std::int64_t vpRight, std::int64_t vpBottom,"
+    , "    bool hasClearRect, std::int64_t crLeft, std::int64_t crTop, std::int64_t crRight,"
+    , "    std::int64_t crBottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {"
+    , "  std::int64_t l = vpLeft;"
+    , "  std::int64_t t = vpTop;"
+    , "  std::int64_t r = vpRight;"
+    , "  std::int64_t b = vpBottom;"
+    , "  if (hasClearRect) {"
+    , "    l = std::max(l, crLeft);"
+    , "    t = std::max(t, crTop);"
+    , "    r = std::min(r, crRight);"
+    , "    b = std::min(b, crBottom);"
+    , "  }"
+    , "  l = std::max<std::int64_t>(0, l);"
+    , "  t = std::max<std::int64_t>(0, t);"
+    , "  r = std::min<std::int64_t>(static_cast<std::int64_t>(rtW), r);"
+    , "  b = std::min<std::int64_t>(static_cast<std::int64_t>(rtH), b);"
+    , "  if (r <= l || b <= t) return std::nullopt;"
+    , "  return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),"
+    , "                          static_cast<std::uint64_t>(r - l),"
+    , "                          static_cast<std::uint64_t>(b - t)};"
+    , "}"
+    , ""
+    , "enum class StretchRectPath : std::uint8_t {"
+    , "  BlitFastPath = 0u,"
+    , "  RenderPassFallback = 1u,"
+    , "  Invalid = 2u,"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr StretchRectPath classifyStretchRectPath("
+    , "    bool srcDepth, bool dstDepth, bool formatBlitCompat, std::uint32_t srcW,"
+    , "    std::uint32_t srcH, std::uint32_t dstW, std::uint32_t dstH, bool srcHasResolve,"
+    , "    bool dstHasResolve, std::uint32_t srcSamples, std::uint32_t dstSamples) noexcept {"
+    , "  if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u) return StretchRectPath::Invalid;"
+    , "  if (formatBlitCompat && srcW == dstW && srcH == dstH && !srcHasResolve &&"
+    , "      !dstHasResolve && srcSamples <= 1u && dstSamples <= 1u) {"
+    , "    return StretchRectPath::BlitFastPath;"
+    , "  }"
+    , "  if (srcDepth || dstDepth) return StretchRectPath::Invalid;"
+    , "  if (srcSamples > 1u && !srcHasResolve) return StretchRectPath::Invalid;"
+    , "  return StretchRectPath::RenderPassFallback;"
+    , "}"
+    , ""
+    , "// ============================================================================"
+    , "// F-BACK-1.1..1.3: MRT Blend, MULTISAMPLEMASK & AlphaToCoverage Canonicalization"
+    , "// ============================================================================"
+    , ""
+    , "struct CanonicalBlendKey {"
+    , "  std::uint32_t pixelFormat = 0u;"
+    , "  bool blendingEnabled = false;"
+    , "  std::uint32_t rgbBlendOperation = 1u;"
+    , "  std::uint32_t alphaBlendOperation = 1u;"
+    , "  std::uint32_t sourceRGBBlendFactor = 2u;"
+    , "  std::uint32_t destinationRGBBlendFactor = 1u;"
+    , "  std::uint32_t sourceAlphaBlendFactor = 2u;"
+    , "  std::uint32_t destinationAlphaBlendFactor = 1u;"
+    , "  std::uint32_t colorWriteMask = 0xfu;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKey("
+    , "    CanonicalBlendKey key) noexcept {"
+    , "  if (key.pixelFormat == 0u) return CanonicalBlendKey{};"
+    , "  key.colorWriteMask &= 0xfu;"
+    , "  if (!key.blendingEnabled) {"
+    , "    key.rgbBlendOperation = 1u;"
+    , "    key.alphaBlendOperation = 1u;"
+    , "    key.sourceRGBBlendFactor = 2u;"
+    , "    key.destinationRGBBlendFactor = 1u;"
+    , "    key.sourceAlphaBlendFactor = 2u;"
+    , "    key.destinationAlphaBlendFactor = 1u;"
+    , "  }"
+    , "  return key;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr LegacyBothBlendPair resolveLegacyBothPair("
+    , "    std::uint32_t rawSrc, std::uint32_t rawDst) noexcept {"
+    , "  if (rawSrc < kLegacyBothBlendPairTable.size() &&"
+    , "      kLegacyBothBlendPairTable[rawSrc].overridesDst) {"
+    , "    return LegacyBothBlendPair{kLegacyBothBlendPairTable[rawSrc].src,"
+    , "                               kLegacyBothBlendPairTable[rawSrc].dst};"
+    , "  }"
+    , "  return LegacyBothBlendPair{rawSrc, rawDst};"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr CanonicalBlendKey resolveBlendKey("
+    , "    std::uint32_t pixelFormat, bool blendEnabled, bool separateAlpha,"
+    , "    std::uint32_t rawRgbOp, std::uint32_t rawAlphaOp, std::uint32_t rawSrcRgb,"
+    , "    std::uint32_t rawDstRgb, std::uint32_t rawSrcAlpha, std::uint32_t rawDstAlpha,"
+    , "    std::uint32_t rawWriteMask) noexcept {"
+    , "  if (pixelFormat == 0u) return CanonicalBlendKey{};"
+    , "  if (!blendEnabled) {"
+    , "    return CanonicalBlendKey{pixelFormat, false, 1u, 1u, 2u, 1u, 2u, 1u, rawWriteMask & 0xfu};"
+    , "  }"
+    , "  const auto rgbPair = resolveLegacyBothPair(rawSrcRgb, rawDstRgb);"
+    , "  const std::uint32_t alphaOp = separateAlpha ? rawAlphaOp : rawRgbOp;"
+    , "  const auto alphaPair ="
+    , "      separateAlpha ? resolveLegacyBothPair(rawSrcAlpha, rawDstAlpha) : rgbPair;"
+    , "  return CanonicalBlendKey{pixelFormat,     true,          rawRgbOp,      alphaOp,"
+    , "                           rgbPair.src,     rgbPair.dst,   alphaPair.src, alphaPair.dst,"
+    , "                           rawWriteMask & 0xfu};"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool multisampleMaskActive("
+    , "    std::uint32_t sampleCount, std::uint32_t rawMask) noexcept {"
+    , "  if (sampleCount <= 1u) return false;"
+    , "  const std::uint32_t allBits ="
+    , "      sampleCount >= 32u ? 0xffffffffu : ((1u << sampleCount) - 1u);"
+    , "  return (rawMask & allBits) != allBits;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool alphaToCoverageEnabled("
+    , "    std::uint32_t adaptiveTessY, std::uint32_t pointSize) noexcept {"
+    , "  return adaptiveTessY == 0x434F5441u || adaptiveTessY == 0x314D3241u ||"
+    , "         pointSize == 0x314D3241u;"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::convert::generated"
+    ]
+
+-- ============================================================================
+-- Target 2b: `src/dxmt9/metal/generated/dxmt9_tbdr_pass_tables.generated.hpp`
+-- ============================================================================
+
+def emitTbdrPassTablesHeader : String :=
+  joinLines <|
+    banner "Dxmt9Semantics.{DrawIndexedBounds,CrossPathRefinement,TbdrPassKernel}Semantics" ++
+    [ ""
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::direct_wire::generated {"
+    , ""
+    , "// ============================================================================"
+    , "// F-BACK-2.1..2.4: Indexed Draw Bounds, BaseVertex, StageIn & Stream Frequency"
+    , "// ============================================================================"
+    , ""
+    , "[[nodiscard]] inline constexpr bool indexedTrianglesFit("
+    , "    std::uint32_t primitives, std::uint32_t first, std::uint64_t ibBytes,"
+    , "    bool wide) noexcept {"
+    , "  const std::uint64_t count = std::uint64_t{3u} * primitives;"
+    , "  return count != 0u && count <= 0xffffffffull &&"
+    , "         (std::uint64_t{first} + count) * (wide ? 4u : 2u) <= ibBytes;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t resolveDrawInstanceCount("
+    , "    bool indexed, std::uint32_t stream0Freq) noexcept {"
+    , "  if (indexed && (stream0Freq & 0x40000000u) != 0u) {"
+    , "    const std::uint32_t n = stream0Freq & 0x3fffffffu;"
+    , "    return n > 1u ? n : 1u;"
+    , "  }"
+    , "  return 1u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool stageInAllowedForDraw("
+    , "    bool indexed, std::int32_t baseVertex, std::uint32_t stream0Freq) noexcept {"
+    , "  return !(indexed && baseVertex < 0) && (stream0Freq & 0x80000000u) == 0u;"
+    , "}"
+    , ""
+    , "// ============================================================================"
+    , "// F-BACK-5.2: Mid-Chunk Multi-CB Split Policy & Repeat-Indexed Gating"
+    , "// ============================================================================"
+    , ""
+    , "// Policy ordinals match MidChunkCommitPolicy: 0=Off, 1=PerRenderPass, 2=PerNRecords."
+    , "[[nodiscard]] inline constexpr bool shouldSplitMidChunkSubCb("
+    , "    std::uint8_t policyOrd, bool moreRecords, bool passBoundary,"
+    , "    std::uint32_t committedSubCbs, std::uint32_t recordsInWindow,"
+    , "    std::uint32_t cap) noexcept {"
+    , "  if (!moreRecords || policyOrd == 0u) return false;"
+    , "  if (policyOrd == 1u) return passBoundary && committedSubCbs < cap;"
+    , "  if (policyOrd == 2u) return cap > 0u && recordsInWindow >= cap;"
+    , "  return false;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool repeatIndexedAllowedForMidChunkPolicy("
+    , "    std::uint8_t policyOrd) noexcept {"
+    , "  return policyOrd == 0u;"
+    , "}"
+    , ""
+    , "// ============================================================================"
+    , "// R-VERIF-12 / R-BACK-46: TBDR Pass-Coalescing, Store-Elision & Barrier Sync"
+    , "// ============================================================================"
+    , ""
+    , "struct TbdrBarrierSyncDecision {"
+    , "  bool waitNeeded = false;"
+    , "  bool needsDeviceVisibility = false;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr bool canCoalescePendingClear("
+    , "    std::uint32_t rectCount, bool scissorEnabled, bool scissorCoversAttachment,"
+    , "    bool viewportCoversAttachment, std::uint8_t requestedAspects,"
+    , "    std::uint8_t backingPresentAspects, bool activePassOpen,"
+    , "    bool preservesUnclearedAspects) noexcept {"
+    , "  return rectCount == 0u && (!scissorEnabled || scissorCoversAttachment) &&"
+    , "         viewportCoversAttachment && requestedAspects != 0u &&"
+    , "         (requestedAspects & static_cast<std::uint8_t>(~7u)) == 0u &&"
+    , "         (requestedAspects & backingPresentAspects) == requestedAspects &&"
+    , "         !activePassOpen && preservesUnclearedAspects;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint8_t computePassCloseDiscardAspects("
+    , "    bool sameNonNullDs, bool viewportCoversAttachment, bool scissorEnabled,"
+    , "    bool scissorCoversAttachment, bool preservesUnclearedAspects,"
+    , "    std::uint8_t requestedAspects, std::uint8_t backingPresentAspects,"
+    , "    std::uint32_t clearRectCount) noexcept {"
+    , "  if (!sameNonNullDs || clearRectCount != 0u || !viewportCoversAttachment ||"
+    , "      (scissorEnabled && !scissorCoversAttachment) || !preservesUnclearedAspects) {"
+    , "    return 0u;"
+    , "  }"
+    , "  return static_cast<std::uint8_t>((requestedAspects & backingPresentAspects) & 6u);"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool mustFlushPendingClearBefore("
+    , "    std::uint8_t reasonCode, bool hasPendingClear, bool preservedAttachment) noexcept {"
+    , "  if (!hasPendingClear) return false;"
+    , "  if (reasonCode == 0u || reasonCode == 1u) return false;"
+    , "  if (reasonCode == 8u) return preservedAttachment;"
+    , "  return true;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr TbdrBarrierSyncDecision decideTbdrBarrierSync("
+    , "    std::uint64_t hazardEpoch, std::uint64_t waitedEpoch, bool isWriteHazard) noexcept {"
+    , "  const bool waitNeeded = hazardEpoch > waitedEpoch;"
+    , "  return {waitNeeded, waitNeeded && isWriteHazard};"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::direct_wire::generated"
+    ]
+
+-- ============================================================================
+-- Target 2c: `src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp`
+-- ============================================================================
+
+def emitPipelinePolicyTablesHeader : String :=
+  joinLines <|
+    banner "Dxmt9Semantics.{TexturePolicyPresent,PsoCacheNonInterference}Semantics" ++
+    [ ""
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::pipeline::generated {"
+    , ""
+    , "// ============================================================================"
+    , "// F-BACK-3.1, 3.3, 3.4: Texture Usage Lattice, Present Pacing ADT & MTLHeap"
+    , "// ============================================================================"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t promoteTextureUsageMask("
+    , "    std::uint32_t curMask, std::uint32_t reqMask) noexcept {"
+    , "  return (curMask | reqMask) & 21u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isTextureFeedbackLoop("
+    , "    std::uint64_t rtTexId, std::uint64_t sampledTexId,"
+    , "    bool rtBound, bool sampledBound) noexcept {"
+    , "  return rtBound && sampledBound && rtTexId != 0u && rtTexId == sampledTexId;"
+    , "}"
+    , ""
+    , "enum class PresentPacingModeKind : std::uint8_t {"
+    , "  Headless = 0u,"
+    , "  ImmediateUnlocked = 1u,"
+    , "  DisplaySynced = 2u,"
+    , "  PacedDuration = 3u,"
+    , "};"
+    , ""
+    , "struct PresentPacingModeResult {"
+    , "  PresentPacingModeKind kind = PresentPacingModeKind::ImmediateUnlocked;"
+    , "  std::uint32_t effectiveInterval = 0u;"
+    , "};"
+    , ""
+    , "// App interval ordinals match core::PresentInterval: 0=Immediate, 1=Default, 2=Two."
+    , "[[nodiscard]] inline constexpr std::uint32_t resolveEffectivePresentInterval("
+    , "    std::uint32_t appIntervalOrd, std::int32_t overrideInterval, bool disableVsync) noexcept {"
+    , "  if (disableVsync || overrideInterval == 0) return 0u;"
+    , "  if (overrideInterval >= 1 && overrideInterval <= 4) {"
+    , "    return static_cast<std::uint32_t>(overrideInterval);"
+    , "  }"
+    , "  if (appIntervalOrd == 0u) return 0u;"
+    , "  if (appIntervalOrd == 2u) return 2u;"
+    , "  return 1u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr PresentPacingModeResult resolvePresentPacingMode("
+    , "    std::uint32_t appIntervalOrd, std::int32_t overrideInterval,"
+    , "    bool disableVsync, bool layerDisplaySync, bool headless) noexcept {"
+    , "  if (headless) return PresentPacingModeResult{PresentPacingModeKind::Headless, 0u};"
+    , "  const std::uint32_t eff ="
+    , "      resolveEffectivePresentInterval(appIntervalOrd, overrideInterval, disableVsync);"
+    , "  if (eff == 0u) return PresentPacingModeResult{PresentPacingModeKind::ImmediateUnlocked, 0u};"
+    , "  if (layerDisplaySync) {"
+    , "    return PresentPacingModeResult{PresentPacingModeKind::DisplaySynced, eff};"
+    , "  }"
+    , "  return PresentPacingModeResult{PresentPacingModeKind::PacedDuration, eff};"
+    , "}"
+    , ""
+    , "inline constexpr std::uint64_t kHeapEligibilityMaxBytes = 65536ull;"
+    , "inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;"
+    , ""
+    , "[[nodiscard]] inline constexpr bool usageBlocksHeapAllocation(std::uint32_t usage) noexcept {"
+    , "  return (usage & 0x1u) != 0u || (usage & 0x2u) != 0u || (usage & 0x200u) != 0u;"
+    , "}"
+    , ""
+    , "// Returns HeapFamily ordinal (0=PrivateTexture, 1=SharedTextureUm), or 0xFFu for direct."
+    , "[[nodiscard]] inline constexpr std::uint8_t classifyTextureHeapFamily("
+    , "    std::uint64_t footprintBytes, std::uint32_t poolOrd, std::uint32_t usage) noexcept {"
+    , "  if (footprintBytes == 0u || footprintBytes > kHeapEligibilityMaxBytes ||"
+    , "      usageBlocksHeapAllocation(usage)) {"
+    , "    return 0xFFu;"
+    , "  }"
+    , "  if (poolOrd == 0u) return 0u;"
+    , "  if (poolOrd == 1u) return 1u;"
+    , "  return 0xFFu;"
+    , "}"
+    , ""
+    , "// Returns HeapFamily ordinal (2=SharedBuffer), or 0xFFu for direct."
+    , "[[nodiscard]] inline constexpr std::uint8_t classifyBufferHeapFamily("
+    , "    std::uint64_t footprintBytes, std::uint32_t poolOrd, std::uint32_t usage) noexcept {"
+    , "  if (footprintBytes == 0u || footprintBytes > kHeapEligibilityMaxBytes ||"
+    , "      usageBlocksHeapAllocation(usage)) {"
+    , "    return 0xFFu;"
+    , "  }"
+    , "  if (poolOrd == 0u) return 2u;"
+    , "  if (poolOrd == 1u && footprintBytes <= kManagedHeapBufferMaxBytes) return 2u;"
+    , "  return 0xFFu;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool heapEligibleForReclaim("
+    , "    std::uint32_t liveMembers, std::uint64_t lastUsedSeq, std::uint64_t completedSeq) noexcept {"
+    , "  return liveMembers == 0u && lastUsedSeq <= completedSeq;"
+    , "}"
+    , ""
+    , "// ============================================================================"
+    , "// F-BACK-4.1..4.2 & F-REC-1.1: Archive Admission & Snapshot Cache Non-Interference"
+    , "// ============================================================================"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isProductionArchiveEligible("
+    , "    bool trimUnusedVaryings, bool forceFullscreenVertex, bool flipTranslatedVertexY,"
+    , "    bool forceFragmentShaderColor, bool disableAlphaTest, bool disableFog,"
+    , "    bool forceTextureWhite, bool forceSampledDepthWhite, bool hasFragmentMode,"
+    , "    bool forcePixelVFlip, bool debugFfpUv, bool debugFfpTexture,"
+    , "    bool debugFfpAlpha) noexcept {"
+    , "  return trimUnusedVaryings && !forceFullscreenVertex && !flipTranslatedVertexY &&"
+    , "         !forceFragmentShaderColor && !disableAlphaTest && !disableFog &&"
+    , "         !forceTextureWhite && !forceSampledDepthWhite && !hasFragmentMode &&"
+    , "         !forcePixelVFlip && !debugFfpUv && !debugFfpTexture && !debugFfpAlpha;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t archiveBackendNamespace(bool airBackend) noexcept {"
+    , "  return airBackend ? 1u : 0u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool snapshotCacheEntryValid("
+    , "    std::uint64_t entryEpoch, std::uint64_t curEpoch, std::uint64_t entryHash,"
+    , "    std::uint64_t curHash, bool dirty) noexcept {"
+    , "  return !dirty && entryEpoch == curEpoch && entryHash == curHash;"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::pipeline::generated"
+    ]
+
+
+-- ============================================================================
+-- Target 14: `src/dxmt9/tracing/generated/dxmt9_tracing_policy_tables.generated.hpp`
+-- ============================================================================
+
+def emitTracingPolicyTablesHeader : String :=
+  joinLines <|
+    banner "Dxmt9Semantics.TracingHresultSemantics (F-TRACE-1.2..1.3)" ++
+    [ ""
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::tracing::generated {"
+    , ""
+    , "[[nodiscard]] inline constexpr bool checkCausalBracket("
+    , "    std::int64_t tsA, std::int64_t tsB, std::int64_t bracketUncertainty) noexcept {"
+    , "  return tsA <= tsB + bracketUncertainty;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool canEvictTraceArtifact("
+    , "    std::uint32_t refCount, bool liveOwner) noexcept {"
+    , "  return refCount == 0u && !liveOwner;"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::tracing::generated"
+    ]
+
+end Dxmt9Semantics.Codegen

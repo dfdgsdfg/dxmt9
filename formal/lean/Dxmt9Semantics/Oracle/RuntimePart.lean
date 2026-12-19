@@ -1,0 +1,234 @@
+import Dxmt9Semantics
+import Dxmt9Semantics.Oracle.Common
+
+open Dxmt9Semantics.Coord
+open Dxmt9Semantics.Shader
+open Dxmt9Semantics.StateFormat
+open Dxmt9Semantics.Vertex
+open Dxmt9Semantics.Sampler
+open Dxmt9Semantics.ResourceCopy
+open Dxmt9Semantics.D3dbc
+open Dxmt9Semantics.Ffp
+open Dxmt9Semantics.Opt
+open Dxmt9Semantics.StateBlock
+open Dxmt9Semantics.FvfTopology
+open Dxmt9Semantics.AirCacheFp16
+open Dxmt9Semantics.FfpLighting
+open Dxmt9Semantics.DepthStencil
+open Dxmt9Semantics.FormatLayout
+open Dxmt9Semantics.FormatCaps
+open Dxmt9Semantics.ShaderControlFlow
+open Dxmt9Semantics.FfpSkinningPoint
+open Dxmt9Semantics.RectBlitClear
+open Dxmt9Semantics.PresentParams
+open Dxmt9Semantics.TransformMatrix
+open Dxmt9Semantics.ShaderAluParity
+open Dxmt9Semantics.ResourceCreate
+open Dxmt9Semantics.BlendMrtPso
+open Dxmt9Semantics.DrawIndexedBounds
+open Dxmt9Semantics.DeviceLifecycle
+open Dxmt9Semantics.QueryApi
+open Dxmt9Semantics.FactoryCapsAlgebra
+open Dxmt9Semantics.D3dbcTexSample
+open Dxmt9Semantics.TexturePolicyPresent
+open Dxmt9Semantics.WsiLifecycle
+open Dxmt9Semantics.ConfigPrecedence
+open Dxmt9Semantics.PsoCacheNonInterference
+open Dxmt9Semantics.ComOwnershipVram
+open Dxmt9Semantics.FlatOpcodeCodec
+open Dxmt9Semantics.CrossPathRefinement
+open Dxmt9Semantics.TracingHresult
+open Dxmt9Semantics.TbdrPassKernel
+
+namespace Dxmt9Semantics.Oracle
+
+def handleRuntimePart? (toks : Array String) : Option String :=
+  let res : String :=
+    match toks[0]! with
+    | "D3DBC_TEX" =>
+      -- D3DBC_TEX <hdrTok> <isVs01> <sKind> <proj01> <dimId> <isPx01> <opId> <major> <ctrl>
+      --   -> <hdrOk01> <doProj01> <lanes> <stageOk01> <ctrlKindOr255> <dsxPol> <dsyPol>
+      if toks.size == 10 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? >>= SampleKind.ofNat?,
+              toks[4]!.toNat?, toks[5]!.toNat? >>= TexDim.ofNat?, toks[6]!.toNat?,
+              toks[7]!.toNat? >>= TexOpKind.ofNat?, toks[8]!.toNat?, toks[9]!.toNat? with
+        | some hdr, some vs, some sk, some prj, some dm, some px, some opk, some maj, some ctl =>
+          let hdrOk := validateD3dbcVersionHeader hdr (vs != 0)
+          let doProj := shouldProjectTextureCoord sk (prj != 0) dm
+          let lanes := sampleCoordLaneCount dm
+          let stOk := stageAllowsTexOp (px != 0) opk
+          let cKind := match resolveTexControls maj ctl with
+            | some k => k.toNat
+            | none => 255
+          s!"{bool01 hdrOk} {bool01 doProj} {lanes} {bool01 stOk} {cKind} {mslDerivativePolarity.1} {airDerivativePolarity.2}"
+        | _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "TEX_HEAP_PRES" =>
+      -- TEX_HEAP_PRES <curU> <reqU> <appInt> <ovInt> <dv01> <lds01> <hl01> <fp> <pool> <usage> <live> <lSeq> <cSeq>
+      --   -> <promMask> <effInt> <modeTag> <texFamOr255> <bufFamOr255> <reclaim01>
+      if toks.size == 14 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? >>= AppPresentInterval.ofNat?,
+              toks[4]!.toInt?, toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?,
+              toks[8]!.toNat?, toks[9]!.toNat?, toks[10]!.toNat?,
+              toks[11]!.toNat?, toks[12]!.toNat?, toks[13]!.toNat? with
+        | some cu, some ru, some ai, some ov, some dv, some lds, some hl,
+          some fp, some pl, some us, some lv, some ls, some cs =>
+          let pm := (promoteUsage (TextureUsageBits.ofMask cu) (TextureUsageBits.ofMask ru)).toMask
+          let eff := resolveEffectivePresentInterval ai ov (dv != 0)
+          let pmMode := resolvePresentPacingMode ai ov (dv != 0) (lds != 0) (hl != 0)
+          let tf := match classifyTextureHeap fp pl us with | some f => f.toNat | none => 255
+          let bf := match classifyBufferHeap fp pl us with | some f => f.toNat | none => 255
+          let rc := heapEligibleForReclaim lv ls cs
+          s!"{pm} {eff} {pmMode.tagNat} {tf} {bf} {bool01 rc}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "WSI_LIFE" =>
+      -- WSI_LIFE <ux01> <ow01> <es01> <lg01> <ul01> <hl01> <prot> <hwnd> <sTok> <lTok> <dc01> <q01> <ra01> <claims>
+      --   -> <adapterId> <curProt> <adopt01> <restore01> <canRel01> <clValid01> <clRem> <clRelHost01>
+      if toks.size == 15 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat?, toks[10]!.toNat?, toks[11]!.toNat?, toks[12]!.toNat?,
+              toks[13]!.toNat?, toks[14]!.toNat? with
+        | some ux, some ow, some es, some lg, some ul, some hl,
+          some pr, some hw, some st, some lt, some dc, some q, some ra, some cl =>
+          let ad := selectWsiAdapter ⟨ux != 0, ow != 0, es != 0, lg != 0, ul != 0⟩ (hl != 0)
+          let cp := selectCurrentSurfaceProtocol (es != 0) (lg != 0)
+          let adOk := validWsiAdoptionCandidate pr hw st lt (ra != 0)
+          let rsOk := validWsiPresenterRestore pr hw lt
+          let relOk := canAttemptWsiWineRelease pr st (dc != 0) (q != 0) (ra != 0)
+          let (cv, crem, crh) := releaseLegacyHostViewClaim cl
+          s!"{ad.toNat} {cp} {bool01 adOk} {bool01 rsOk} {bool01 relOk} {bool01 cv} {crem} {bool01 crh}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "CFG_PREC" =>
+      -- CFG_PREC <keyStr> <piInt> <fps> <lat> <sm> <biHas> <biV> <cgHas> <cgV> <caHas> <caV> <inHas> <inV> <evHas> <evV>
+      --   -> <nsId> <acc01> <piOk01> <fpsOk01> <latOk01> <smOk01> <resolved>
+      if toks.size == 16 then
+        let keyStr := toks[1]!
+        match toks[2]!.toInt?, toks[3]!.toNat?, toks[4]!.toNat?, toks[5]!.toNat?,
+              toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?, toks[9]!.toNat?,
+              toks[10]!.toNat?, toks[11]!.toNat?, toks[12]!.toNat?, toks[13]!.toNat?,
+              toks[14]!.toNat?, toks[15]!.toNat? with
+        | some pi, some fps, some lat, some sm,
+          some bh, some bv, some gh, some gv, some ah, some av, some ih, some iv, some eh, some ev =>
+          let ns := classifyKeyNamespace keyStr
+          let acc := isAcceptedNamespace ns
+          let optOf (h v : Nat) : Option Nat := if h != 0 then some v else none
+          let res := resolveFiveTiers (fun _ : Unit => 99)
+            (fun _ => optOf bh bv) (fun _ => optOf gh gv) (fun _ => optOf ah av)
+            (fun _ => optOf ih iv) (fun _ => optOf eh ev) ()
+          s!"{ns.toNat} {bool01 acc} {bool01 (validatePresentInterval pi).isSome} {bool01 (validateMaxFrameRate fps).isSome} {bool01 (validateMaxFrameLatency lat).isSome} {bool01 (validateShaderModel sm).isSome} {res}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "PSO_ARCH_CACHE" =>
+      -- PSO_ARCH_CACHE <flagMask13> <air01> <eEp> <cEp> <eH> <cH> <dirty01>
+      --   -> <archElig01> <archNs> <snapValid01>
+      if toks.size == 8 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat? with
+        | some fm, some air, some eEp, some cEp, some eH, some cH, some drt =>
+          let fl : DebugEnvFlags :=
+            { trimUnusedVaryings := (fm &&& 1) != 0
+            , forceFullscreenVertex := (fm &&& 2) != 0
+            , flipTranslatedVertexY := (fm &&& 4) != 0
+            , forceFragmentShaderColor := (fm &&& 8) != 0
+            , disableAlphaTest := (fm &&& 16) != 0
+            , disableFog := (fm &&& 32) != 0
+            , forceTextureWhite := (fm &&& 64) != 0
+            , forceSampledDepthWhite := (fm &&& 128) != 0
+            , hasFragmentMode := (fm &&& 256) != 0
+            , forcePixelVFlip := (fm &&& 512) != 0
+            , debugFfpUv := (fm &&& 1024) != 0
+            , debugFfpTexture := (fm &&& 2048) != 0
+            , debugFfpAlpha := (fm &&& 4096) != 0
+            }
+          let elig := isProductionArchiveEligible fl (air != 0)
+          let ns := archiveBackendNamespace (air != 0)
+          let sv := snapshotCacheEntryValid eEp cEp eH cH (drt != 0)
+          s!"{bool01 elig} {ns} {bool01 sv}"
+        | _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "COM_VRAM" =>
+      -- COM_VRAM <packed> <actId> <pool> <imp01> <mib> <usedBytes>
+      --   -> <next> <ext> <acqP01> <relP01> <dest01> <val01> <pdDelta> <availBytes>
+      if toks.size == 7 then
+        match toks[1]!.toNat?, toks[2]!.toNat? >>= CachedComAction.ofNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat? with
+        | some pk, some act, some pl, some imp, some mib, some ub =>
+          let tr := planCachedComTransition pk act
+          let pd := poolDefaultResetContribution pl (imp != 0)
+          let av := computeAvailableTextureMem mib ub
+          s!"{tr.next} {tr.externalRefs} {bool01 tr.acquireParents} {bool01 tr.releaseParents} {bool01 tr.destroy} {bool01 tr.valid} {pd} {av}"
+        | _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "FLAT_CODEC" =>
+      -- FLAT_CODEC <op> <pBytes> <remBytes> <curB> <capB> <fe> <le> <fs> <ls>
+      --   -> <frameBytes> <hdrOk01> <wrap01> <prodImp01>
+      if toks.size == 10 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat? with
+        | some op, some pb, some rb, some cb, some cap, some fe, some le, some fs, some ls =>
+          let fb := totalFrameBytes pb
+          let hOk := isValidOpcode op && pb % 4 == 0 && fb ≤ rb
+          let wr := ringTailNeedsWrap cb fb cap
+          let pi := producerIdentityImportable fe le fs ls
+          s!"{fb} {bool01 hOk} {bool01 wr} {bool01 pi}"
+        | _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "CROSS_REFINE" =>
+      -- CROSS_REFINE <upKind> <adm01> <pol> <more01> <pb01> <subCbs> <recs> <cap>
+      --   -> <clrS0> <clrIb> <split01> <repIdx01>
+      if toks.size == 9 then
+        match toks[1]!.toNat? >>= UpDrawKind.ofNat?, toks[2]!.toNat?,
+              toks[3]!.toNat? >>= MidChunkPolicy.ofNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat? with
+        | some uk, some adm, some pol, some mr, some pb, some sub, some rec, some cap =>
+          let cs0 := upPostDrawClearsStream0 uk (adm != 0)
+          let cib := upPostDrawClearsIndexBuffer uk (adm != 0)
+          let spl := shouldSplitSubCb pol (mr != 0) (pb != 0) sub rec cap
+          let rep := repeatIndexedAllowedForPolicy pol
+          s!"{bool01 cs0} {bool01 cib} {bool01 spl} {bool01 rep}"
+        | _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "TRACE_HR" =>
+      -- TRACE_HR <tsA> <tsB> <unc> <refCnt> <liveOwn01> <rawHr>
+      --   -> <causal01> <evict01> <statusId> <roundHr> <succ01>
+      if toks.size == 7 then
+        match toks[1]!.toInt?, toks[2]!.toInt?, toks[3]!.toInt?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat? with
+        | some ta, some tb, some un, some rc, some lo, some rhr =>
+          let ca := checkCausalBracket ta tb un
+          let ev := canEvictArtifact ⟨0, rc, lo != 0, false⟩
+          let st := decodeBridgeHresult rhr
+          let hr := statusToHresult st
+          let ok := hresultSucceeded hr
+          s!"{bool01 ca} {bool01 ev} {st.toNat} {hr} {bool01 ok}"
+        | _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "TBDR_PASS" =>
+      -- TBDR_PASS <rects> <scEn01> <scCov01> <vpCov01> <req> <back> <open01> <pres01> <sameDs01> <reason> <hasPend01> <presAtt01> <hzEp> <wtEp> <isW01>
+      --   -> <coalesce01> <discardMask> <flush01> <wait01> <vis01>
+      if toks.size == 16 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat?, toks[10]!.toNat? >>= PendingClearFlushReason.ofNat?,
+              toks[11]!.toNat?, toks[12]!.toNat?, toks[13]!.toNat?, toks[14]!.toNat?,
+              toks[15]!.toNat? with
+        | some rects, some scEn, some scCov, some vpCov, some req, some back,
+          some act, some pres, some sameDs, some rsn, some hasP, some presA,
+          some hz, some wt, some isW =>
+          let co := canCoalescePendingClear rects (scEn != 0) (scCov != 0) (vpCov != 0)
+                      req back (act != 0) (pres != 0)
+          let dm := computePassCloseDiscardAspects (sameDs != 0) (vpCov != 0) (scEn != 0)
+                      (scCov != 0) (pres != 0) req back rects
+          let fl := mustFlushPendingClearBefore rsn (hasP != 0) (presA != 0)
+          let br := decideTbdrBarrierSync hz wt (isW != 0)
+          s!"{bool01 co} {dm} {bool01 fl} {bool01 br.waitNeeded} {bool01 br.needsDeviceVisibility}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | _ => "__DXMT9_UNHANDLED__"
+  if res == "__DXMT9_UNHANDLED__" then none else some res
+
+end Dxmt9Semantics.Oracle

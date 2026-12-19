@@ -1,0 +1,901 @@
+#include "semantics_lean_diff_common.hpp"
+
+namespace dxmt9::semantics_diff {
+
+void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath,
+                                                   std::uint64_t& totalQueries) {
+  std::vector<std::string> cmds;
+
+  // F-SHADER-1: ALU_ADDR_ROUND & ALU_POW_GUARD
+  for (unsigned maj = 0u; maj <= 4u; ++maj) {
+    cmds.push_back("ALU_ADDR_ROUND " + std::to_string(maj));
+  }
+  for (unsigned h = 0u; h < 2u; ++h) {
+    for (unsigned nz = 0u; nz < 2u; ++nz) {
+      cmds.push_back("ALU_POW_GUARD " + std::to_string(h) + " " + std::to_string(nz));
+    }
+  }
+
+  // F-CORE-1: RES_MIP_CNT, RES_AUTOGEN, RES_POOL_USAGE, RES_SHARED
+  struct MipCase {
+    std::uint32_t lv, us, w, h, d;
+  };
+  const std::vector<MipCase> mipCases{
+      {0u, 0u, 64u, 64u, 1u},   {0u, 0x400u, 64u, 64u, 1u}, {1u, 0u, 64u, 64u, 1u},
+      {7u, 0u, 64u, 64u, 1u},   {8u, 0u, 64u, 64u, 1u},     {0u, 0u, 0u, 64u, 1u},
+      {0u, 0u, 128u, 32u, 16u}, {3u, 0u, 1u, 1u, 1u},
+  };
+  for (const auto& c : mipCases) {
+    cmds.push_back("RES_MIP_CNT " + std::to_string(c.lv) + " " + std::to_string(c.us) + " " +
+                   std::to_string(c.w) + " " + std::to_string(c.h) + " " + std::to_string(c.d));
+  }
+  struct AutoCase {
+    std::uint32_t us, pl, lv;
+    unsigned iv;
+  };
+  const std::vector<AutoCase> autoCases{
+      {0u, 2u, 4u, 1u},     {0x400u, 0u, 0u, 0u}, {0x400u, 0u, 1u, 0u}, {0x400u, 0u, 2u, 0u},
+      {0x400u, 1u, 0u, 0u}, {0x400u, 2u, 0u, 0u}, {0x400u, 3u, 0u, 0u}, {0x400u, 0u, 1u, 1u},
+  };
+  for (const auto& c : autoCases) {
+    cmds.push_back("RES_AUTOGEN " + std::to_string(c.us) + " " + std::to_string(c.pl) + " " +
+                   std::to_string(c.lv) + " " + std::to_string(c.iv));
+  }
+  const std::vector<std::uint32_t> poolUsages{0u, 1u, 2u, 0x200u, 0x201u};
+  for (unsigned kind = 0u; kind < 8u; ++kind) {
+    for (unsigned ext = 0u; ext < 2u; ++ext) {
+      for (unsigned pool = 0u; pool <= 4u; ++pool) {
+        for (std::uint32_t us : poolUsages) {
+          cmds.push_back("RES_POOL_USAGE " + std::to_string(kind) + " " + std::to_string(ext) +
+                         " " + std::to_string(pool) + " " + std::to_string(us));
+        }
+      }
+    }
+  }
+  struct ShCase {
+    unsigned kind, ext, hh, pool, lv;
+  };
+  const std::vector<ShCase> shCases{
+      {0u, 0u, 0u, 0u, 1u}, {0u, 0u, 1u, 0u, 1u}, {0u, 1u, 1u, 0u, 1u}, {0u, 1u, 1u, 2u, 1u},
+      {0u, 1u, 1u, 2u, 0u}, {0u, 1u, 1u, 2u, 2u}, {1u, 1u, 1u, 2u, 1u}, {2u, 1u, 1u, 2u, 1u},
+      {3u, 1u, 1u, 0u, 1u}, {3u, 1u, 1u, 2u, 1u}, {4u, 0u, 1u, 0u, 1u}, {4u, 1u, 1u, 1u, 1u},
+      {5u, 1u, 1u, 2u, 1u}, {5u, 1u, 1u, 3u, 1u}, {6u, 1u, 1u, 0u, 1u}, {7u, 0u, 1u, 0u, 1u},
+  };
+  for (const auto& c : shCases) {
+    cmds.push_back("RES_SHARED " + std::to_string(c.kind) + " " + std::to_string(c.ext) + " " +
+                   std::to_string(c.hh) + " " + std::to_string(c.pool) + " " +
+                   std::to_string(c.lv));
+  }
+
+  // F-BACK-1: BLEND_KEY & MS_MASK_A2C
+  struct BlendCase {
+    std::uint32_t fmt, bl, sep, ro, ao, sr, dr, sa, da, wm;
+  };
+  const std::vector<BlendCase> blendCases{
+      {0u, 1u, 1u, 2u, 3u, 5u, 6u, 7u, 8u, 0xffffffffu},
+      {80u, 0u, 1u, 2u, 3u, 5u, 6u, 7u, 8u, 0xffffffffu},
+      {80u, 1u, 0u, 1u, 3u, 12u, 1u, 2u, 1u, 0xfu},
+      {80u, 1u, 1u, 1u, 2u, 12u, 1u, 2u, 1u, 0xffffffffu},
+      {80u, 1u, 1u, 1u, 2u, 5u, 6u, 13u, 1u, 0x35u},
+  };
+  for (const auto& c : blendCases) {
+    cmds.push_back("BLEND_KEY " + std::to_string(c.fmt) + " " + std::to_string(c.bl) + " " +
+                   std::to_string(c.sep) + " " + std::to_string(c.ro) + " " + std::to_string(c.ao) +
+                   " " + std::to_string(c.sr) + " " + std::to_string(c.dr) + " " +
+                   std::to_string(c.sa) + " " + std::to_string(c.da) + " " + std::to_string(c.wm));
+  }
+  struct MsA2cCase {
+    std::uint32_t sc, rm, ty, ps;
+  };
+  const std::vector<MsA2cCase> msCases{
+      {1u, 0u, 0u, 0u},
+      {4u, 0x5u, core::kFourCcAtoc, 0u},
+      {4u, 0xfu, core::kFourCcA2M1, 0u},
+      {4u, 0x1fu, 0u, core::kFourCcA2M1},
+      {8u, 0x7fu, core::kFourCcA2M0, core::kFourCcA2M0},
+      {32u, 0xffffffffu, 0u, 0u},
+      {32u, 0xfffffffeu, 0u, 0u},
+  };
+  for (const auto& c : msCases) {
+    cmds.push_back("MS_MASK_A2C " + std::to_string(c.sc) + " " + std::to_string(c.rm) + " " +
+                   std::to_string(c.ty) + " " + std::to_string(c.ps));
+  }
+
+  // F-BACK-2: DRAW_BOUNDS
+  struct DrawCase {
+    std::uint32_t pr, fi;
+    std::uint64_t ib;
+    unsigned wd, ix;
+    std::int32_t bv;
+    std::uint32_t fr;
+  };
+  const std::vector<DrawCase> drawCases{
+      {0u, 0u, 64u, 0u, 1u, 0, 1u},           {2u, 0u, 12u, 0u, 0u, -4, 0x40000008u},
+      {2u, 0u, 12u, 0u, 1u, -4, 0x40000008u}, {2u, 0u, 24u, 1u, 1u, 10, 0x40000000u},
+      {2u, 1u, 24u, 1u, 1u, 0, 0x80000002u},  {2u, 1u, 28u, 1u, 1u, 0, 1u},
+  };
+  for (const auto& c : drawCases) {
+    cmds.push_back("DRAW_BOUNDS " + std::to_string(c.pr) + " " + std::to_string(c.fi) + " " +
+                   std::to_string(c.ib) + " " + std::to_string(c.wd) + " " + std::to_string(c.ix) +
+                   " " + std::to_string(c.bv) + " " + std::to_string(c.fr));
+  }
+
+  // F-CORE-2: DEV_LIFE (exhaustive 2 * 3 * 2 * 2 * 2 * 3 = 144 tuples)
+  struct DevLifeCase {
+    unsigned ex, ph, oc, ins, isb, pdc;
+  };
+  std::vector<DevLifeCase> lifeCases;
+  for (unsigned ex = 0u; ex < 2u; ++ex) {
+    for (unsigned ph = 0u; ph < 3u; ++ph) {
+      for (unsigned oc = 0u; oc < 2u; ++oc) {
+        for (unsigned ins = 0u; ins < 2u; ++ins) {
+          for (unsigned isb = 0u; isb < 2u; ++isb) {
+            for (const unsigned pdc : {0u, 1u, 3u}) {
+              lifeCases.push_back({ex, ph, oc, ins, isb, pdc});
+              cmds.push_back("DEV_LIFE " + std::to_string(ex) + " " + std::to_string(ph) + " " +
+                             std::to_string(oc) + " " + std::to_string(ins) + " " +
+                             std::to_string(isb) + " " + std::to_string(pdc));
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // F-QUERY-1: QRY_API (10 types * 3 phases * 5 issue-flag shapes = 150 differential queries)
+  struct QryApiCase {
+    unsigned qt, ph, ifl, pdn, sz, gfl, gr;
+  };
+  std::vector<QryApiCase> qryCases;
+  for (const unsigned qt : {0u, 4u, 5u, 8u, 9u, 10u, 11u, 12u, 13u, 99u}) {
+    for (unsigned ph = 0u; ph < 3u; ++ph) {
+      for (const unsigned ifl : {0u, 1u, 2u, 3u, 4u}) {
+        const unsigned pdn = (qt + ph + ifl) & 1u;
+        const unsigned sz = (ifl == 0u) ? 0u : ((ifl == 1u) ? 2u : 16u);
+        const unsigned gfl = (ifl >= 3u) ? 2u : (ifl & 1u);
+        const unsigned gr = (ph + ifl) & 1u;
+        qryCases.push_back({qt, ph, ifl, pdn, sz, gfl, gr});
+        cmds.push_back("QRY_API " + std::to_string(qt) + " " + std::to_string(ph) + " " +
+                       std::to_string(ifl) + " " + std::to_string(pdn) + " " + std::to_string(sz) +
+                       " " + std::to_string(gfl) + " " + std::to_string(gr));
+      }
+    }
+  }
+
+  // F-CAPS-1: FAC_CAPS (2 adapters * 5 devTypes * 6 format pairs = 60 differential queries)
+  struct FacCapsCase {
+    unsigned ad, cnt, dt, af, bf, wn, rt, ds, sm;
+  };
+  std::vector<FacCapsCase> facCases;
+  for (const unsigned ad : {0u, 1u}) {
+    for (const unsigned dt : {0u, 1u, 2u, 3u, 5u}) {
+      for (const auto& pair : std::array<std::pair<unsigned, unsigned>, 6>{
+               {{22u, 21u}, {22u, 22u}, {21u, 23u}, {0u, 0u}, {75u, 22u}, {23u, 23u}}}) {
+        const unsigned wn = (ad + dt + pair.first) & 1u;
+        const unsigned rt = (pair.first == 0u) ? 0x4C4C554Eu : pair.first;
+        const unsigned ds = (dt & 1u) ? 75u : 80u;
+        const unsigned sm = (dt + pair.second) % 5u;
+        facCases.push_back({ad, 1u, dt, pair.first, pair.second, wn, rt, ds, sm});
+        cmds.push_back("FAC_CAPS " + std::to_string(ad) + " 1 " + std::to_string(dt) + " " +
+                       std::to_string(pair.first) + " " + std::to_string(pair.second) + " " +
+                       std::to_string(wn) + " " + std::to_string(rt) + " " + std::to_string(ds) +
+                       " " + std::to_string(sm));
+      }
+    }
+  }
+
+  // F-SHADER-2: D3DBC_TEX (6 SampleKinds * 2 projected * 4 TexDims = 48 exhaustive tuples)
+  struct D3dbcTexCase {
+    std::uint32_t hdr;
+    unsigned isVs, sk, prj, dim, isPx, opk, maj, ctl;
+  };
+  std::vector<D3dbcTexCase> d3dbcTexCases;
+  const std::array<std::uint32_t, 6> hdrs{0xFFFE0101u, 0xFFFE0300u, 0xFFFF0200u,
+                                          0xFFFF0000u, 0xFFFE0400u, 0x12340200u};
+  for (unsigned sk = 0u; sk < 6u; ++sk) {
+    for (unsigned prj = 0u; prj < 2u; ++prj) {
+      for (unsigned dim = 0u; dim < 4u; ++dim) {
+        const std::uint32_t hdr = hdrs[sk];
+        const unsigned isVs = (sk + prj) & 1u;
+        const unsigned isPx = (dim + prj) & 1u;
+        const unsigned opk = (sk + dim) % 3u;
+        const unsigned maj = 1u + ((sk + prj) % 3u);
+        const unsigned ctl = (dim + prj) % 4u;
+        d3dbcTexCases.push_back({hdr, isVs, sk, prj, dim, isPx, opk, maj, ctl});
+        cmds.push_back("D3DBC_TEX " + std::to_string(hdr) + " " + std::to_string(isVs) + " " +
+                       std::to_string(sk) + " " + std::to_string(prj) + " " + std::to_string(dim) +
+                       " " + std::to_string(isPx) + " " + std::to_string(opk) + " " +
+                       std::to_string(maj) + " " + std::to_string(ctl));
+      }
+    }
+  }
+
+  // F-BACK-3: TEX_HEAP_PRES (60 differential tuples covering usage lattice, present ADT, heap tiers)
+  struct TexHeapPresCase {
+    unsigned curU, reqU, appInt;
+    int ovInt;
+    unsigned dv, lds, hl;
+    std::uint64_t fp;
+    unsigned pool, usage, live;
+    std::uint64_t lSeq, cSeq;
+  };
+  std::vector<TexHeapPresCase> thpCases;
+  const std::array<unsigned, 5> usages{0u, 1u, 4u, 16u, 21u};
+  const std::array<std::uint64_t, 4> fps{0u, 4096u, 32768u, 131072u};
+  for (unsigned ai = 0u; ai < 3u; ++ai) {
+    for (unsigned uIdx = 0u; uIdx < 5u; ++uIdx) {
+      for (unsigned fIdx = 0u; fIdx < 4u; ++fIdx) {
+        const unsigned curU = usages[uIdx];
+        const unsigned reqU = usages[(uIdx + fIdx + 1u) % 5u];
+        const int ovInt = static_cast<int>((ai + fIdx) % 4u) - 1;  // -1, 0, 1, 2
+        const unsigned dv = (uIdx == 4u) ? 1u : 0u;
+        const unsigned lds = (ai + uIdx) & 1u;
+        const unsigned hl = (fIdx == 3u && ai == 2u) ? 1u : 0u;
+        const unsigned pool = (uIdx + fIdx) % 4u;
+        const unsigned heapUsage = (uIdx == 3u) ? 0x200u : ((uIdx == 2u) ? 0x1u : 0u);
+        const unsigned live = (fIdx == 0u) ? 1u : 0u;
+        const std::uint64_t lSeq = 2u + fIdx;
+        const std::uint64_t cSeq = 3u + ai;
+        thpCases.push_back(
+            {curU, reqU, ai, ovInt, dv, lds, hl, fps[fIdx], pool, heapUsage, live, lSeq, cSeq});
+        cmds.push_back("TEX_HEAP_PRES " + std::to_string(curU) + " " + std::to_string(reqU) + " " +
+                       std::to_string(ai) + " " + std::to_string(ovInt) + " " + std::to_string(dv) +
+                       " " + std::to_string(lds) + " " + std::to_string(hl) + " " +
+                       std::to_string(fps[fIdx]) + " " + std::to_string(pool) + " " +
+                       std::to_string(heapUsage) + " " + std::to_string(live) + " " +
+                       std::to_string(lSeq) + " " + std::to_string(cSeq));
+      }
+    }
+  }
+
+  // F-WSI-1: WSI_LIFE (64 tuples covering all 2^5 adapter caps/headless + protocol/release states)
+  struct WsiLifeCase {
+    unsigned ux, ow, es, lg, ul, hl, prot;
+    std::uint64_t hwnd, sTok, lTok;
+    unsigned dc, q, ra, claims;
+  };
+  std::vector<WsiLifeCase> wsiCases;
+  for (unsigned mask = 0u; mask < 64u; ++mask) {
+    const unsigned ux = (mask >> 0) & 1u;
+    const unsigned ow = (mask >> 1) & 1u;
+    const unsigned es = (mask >> 2) & 1u;
+    const unsigned lg = (mask >> 3) & 1u;
+    const unsigned ul = (mask >> 4) & 1u;
+    const unsigned hl = (mask >> 5) & 1u;
+    const unsigned prot = mask % 4u;
+    const std::uint64_t hwnd = (mask % 5u == 0u) ? 0u : 0x100u;
+    const std::uint64_t sTok = ((mask / 2u) % 3u == 0u) ? 0u : 0x200u;
+    const std::uint64_t lTok = ((mask / 4u) % 3u == 0u) ? 0u : 0x300u;
+    const unsigned dc = (mask >> 1) & 1u;
+    const unsigned q = (mask >> 2) & 1u;
+    const unsigned ra = (mask >> 3) & 1u;
+    const unsigned claims = mask % 4u;
+    wsiCases.push_back({ux, ow, es, lg, ul, hl, prot, hwnd, sTok, lTok, dc, q, ra, claims});
+    cmds.push_back("WSI_LIFE " + std::to_string(ux) + " " + std::to_string(ow) + " " +
+                   std::to_string(es) + " " + std::to_string(lg) + " " + std::to_string(ul) + " " +
+                   std::to_string(hl) + " " + std::to_string(prot) + " " + std::to_string(hwnd) +
+                   " " + std::to_string(sTok) + " " + std::to_string(lTok) + " " +
+                   std::to_string(dc) + " " + std::to_string(q) + " " + std::to_string(ra) + " " +
+                   std::to_string(claims));
+  }
+
+  // F-CFG-1: CFG_PREC (32 exhaustive tier masks * namespaces/bounds = 32 differential queries)
+  struct CfgPrecCase {
+    std::string key;
+    int pi;
+    unsigned fps, lat, sm, mask;
+  };
+  std::vector<CfgPrecCase> cfgCases;
+  const std::array<std::string, 4> cfgKeys{"d3d9.presentinterval", "dxmt9.borderless", "dxmt.hud",
+                                           "unknown.key"};
+  const std::array<int, 4> cfgPis{-2, -1, 4, 5};
+  for (unsigned mask = 0u; mask < 32u; ++mask) {
+    const std::string& key = cfgKeys[mask & 3u];
+    const int pi = cfgPis[(mask >> 2) & 3u];
+    const unsigned fps = (mask & 1u) ? 10000u : 10001u;
+    const unsigned lat = (mask & 2u) ? 16u : 17u;
+    const unsigned sm = mask % 5u;
+    cfgCases.push_back({key, pi, fps, lat, sm, mask});
+    const unsigned bh = (mask >> 0) & 1u;
+    const unsigned gh = (mask >> 1) & 1u;
+    const unsigned ah = (mask >> 2) & 1u;
+    const unsigned ih = (mask >> 3) & 1u;
+    const unsigned eh = (mask >> 4) & 1u;
+    cmds.push_back("CFG_PREC " + key + " " + std::to_string(pi) + " " + std::to_string(fps) + " " +
+                   std::to_string(lat) + " " + std::to_string(sm) + " " + std::to_string(bh) +
+                   " 10 " + std::to_string(gh) + " 20 " + std::to_string(ah) + " 30 " +
+                   std::to_string(ih) + " 40 " + std::to_string(eh) + " 50");
+  }
+
+  // F-BACK-4 & F-REC-1.1: PSO_ARCH_CACHE (32 tuples: clean + every single-bit diagnostic override *
+  // MSL/AIR + snapshot cache epoch/hash/dirty matrix)
+  struct PsoArchCacheCase {
+    unsigned fm, air, eEp, cEp, eH, cH, dirty;
+  };
+  std::vector<PsoArchCacheCase> pacCases;
+  for (unsigned i = 0u; i < 16u; ++i) {
+    const unsigned fm = (i == 0u) ? 1u : ((i == 1u) ? 0u : (1u | (1u << (i - 1u))));
+    for (unsigned air = 0u; air < 2u; ++air) {
+      const unsigned eEp = 5u;
+      const unsigned cEp = (i & 1u) ? 6u : 5u;
+      const unsigned eH = 100u + i;
+      const unsigned cH = (i & 2u) ? (101u + i) : eH;
+      const unsigned dirty = (i & 4u) ? 1u : 0u;
+      pacCases.push_back({fm, air, eEp, cEp, eH, cH, dirty});
+      cmds.push_back("PSO_ARCH_CACHE " + std::to_string(fm) + " " + std::to_string(air) + " " +
+                     std::to_string(eEp) + " " + std::to_string(cEp) + " " + std::to_string(eH) +
+                     " " + std::to_string(cH) + " " + std::to_string(dirty));
+    }
+  }
+
+  // F-CORE-3: COM_VRAM (12 packed states * 4 actions = 48 differential queries)
+  struct ComVramCase {
+    std::uint32_t packed;
+    unsigned act, pool, imp;
+    std::uint32_t mib;
+    std::uint64_t used;
+  };
+  std::vector<ComVramCase> comVramCases;
+  const std::array<std::uint32_t, 6> packedVals{0u, 1u, 2u, 0x7FFFFFFFu, 0x80000000u, 0x80000001u};
+  const std::array<std::uint32_t, 6> mibVals{0u, 32u, 64u, 2048u, 4095u, 8192u};
+  for (std::size_t pi = 0u; pi < packedVals.size(); ++pi) {
+    for (unsigned act = 0u; act < 4u; ++act) {
+      for (unsigned imp = 0u; imp < 2u; ++imp) {
+        const unsigned pool = static_cast<unsigned>((pi + act) % 4u);
+        const std::uint32_t mib = mibVals[(pi + act + imp) % mibVals.size()];
+        const std::uint64_t used =
+            (imp == 0u) ? (static_cast<std::uint64_t>(act) * 33554432ull) : 5000000000ull;
+        comVramCases.push_back({packedVals[pi], act, pool, imp, mib, used});
+        cmds.push_back("COM_VRAM " + std::to_string(packedVals[pi]) + " " + std::to_string(act) +
+                       " " + std::to_string(pool) + " " + std::to_string(imp) + " " +
+                       std::to_string(mib) + " " + std::to_string(used));
+      }
+    }
+  }
+
+  // F-BACK-5.1: FLAT_CODEC (32 tuples covering opcodes 0..24, 4B/8B alignment, OP_WRAP, producer
+  // identity)
+  struct FlatCodecCase {
+    unsigned op, pb, rb, cb, cap, fe, le, fs, ls;
+  };
+  std::vector<FlatCodecCase> flatCodecCases;
+  const std::array<unsigned, 8> ops{0u, 1u, 5u, 12u, 22u, 23u, 24u, 0xFFFFu};
+  const std::array<unsigned, 4> pbs{0u, 2u, 4u, 8u};
+  for (std::size_t oi = 0u; oi < ops.size(); ++oi) {
+    for (std::size_t pi = 0u; pi < pbs.size(); ++pi) {
+      const unsigned op = ops[oi];
+      const unsigned pb = pbs[pi];
+      const unsigned rb = (pi & 1u) ? 16u : 32u;
+      const unsigned cb = (oi & 1u) ? 96u : 112u;
+      const unsigned cap = 128u;
+      const unsigned fe = (oi == 0u) ? 0u : 1u;
+      const unsigned le = (oi == 0u) ? 0u : ((pi == 1u) ? 0u : 5u);
+      const unsigned fs = (oi == 0u) ? 0u : 2u;
+      const unsigned ls = (oi == 0u) ? 0u : ((pi == 3u) ? 1u : 6u);
+      flatCodecCases.push_back({op, pb, rb, cb, cap, fe, le, fs, ls});
+      cmds.push_back("FLAT_CODEC " + std::to_string(op) + " " + std::to_string(pb) + " " +
+                     std::to_string(rb) + " " + std::to_string(cb) + " " + std::to_string(cap) +
+                     " " + std::to_string(fe) + " " + std::to_string(le) + " " +
+                     std::to_string(fs) + " " + std::to_string(ls));
+    }
+  }
+
+  // F-REC-1.2 & F-BACK-5.2: CROSS_REFINE (36 tuples: 3 UpKinds * 2 admitted * 3 policies * 2
+  // passBoundary)
+  struct CrossRefineCase {
+    unsigned uk, adm, pol, mr, pb, sub, rec, cap;
+  };
+  std::vector<CrossRefineCase> crCases;
+  for (unsigned uk = 0u; uk < 3u; ++uk) {
+    for (unsigned adm = 0u; adm < 2u; ++adm) {
+      for (unsigned pol = 0u; pol < 3u; ++pol) {
+        for (unsigned pb = 0u; pb < 2u; ++pb) {
+          const unsigned mr = (uk + pb) & 1u;
+          const unsigned sub = uk;
+          const unsigned rec = 2u + adm + pb;
+          const unsigned cap = (adm == 0u) ? 0u : 2u;
+          crCases.push_back({uk, adm, pol, mr, pb, sub, rec, cap});
+          cmds.push_back("CROSS_REFINE " + std::to_string(uk) + " " + std::to_string(adm) + " " +
+                         std::to_string(pol) + " " + std::to_string(mr) + " " + std::to_string(pb) +
+                         " " + std::to_string(sub) + " " + std::to_string(rec) + " " +
+                         std::to_string(cap));
+        }
+      }
+    }
+  }
+
+  // F-TRACE-1 & F-CORE-4.2: TRACE_HR (16 tuples covering all 12 known HRESULTs + unknown wire
+  // codes + causal bracket + retention eviction)
+  struct TraceHrCase {
+    std::int64_t tsA, tsB, unc;
+    unsigned rc, lo;
+    std::uint32_t rawHr;
+  };
+  const std::vector<TraceHrCase> traceHrCases{
+      {100, 105, 10, 0u, 0u, static_cast<std::uint32_t>(core::D3D_OK)},
+      {100, 100, 0, 1u, 0u, static_cast<std::uint32_t>(core::S_FALSE)},
+      {110, 105, 5, 0u, 1u, static_cast<std::uint32_t>(core::S_PRESENT_OCCLUDED)},
+      {111, 105, 5, 1u, 1u, static_cast<std::uint32_t>(core::D3DERR_INVALIDCALL)},
+      {50, 40, 10, 0u, 0u, static_cast<std::uint32_t>(core::D3DERR_NOTAVAILABLE)},
+      {51, 40, 10, 2u, 0u, static_cast<std::uint32_t>(core::D3DERR_DEVICELOST)},
+      {0, 0, 0, 0u, 0u, static_cast<std::uint32_t>(core::D3DERR_DEVICENOTRESET)},
+      {10, 5, 0, 0u, 1u, static_cast<std::uint32_t>(core::D3DERR_NOTFOUND)},
+      {100, 200, 1000, 0u, 0u, 0x8876017Cu},
+      {200, 100, 50, 3u, 0u, static_cast<std::uint32_t>(core::E_OUTOFMEMORY)},
+      {1000, 1000, 1000, 0u, 0u, static_cast<std::uint32_t>(core::E_NOTIMPL)},
+      {1001, 1000, 0, 0u, 1u, 0x80004005u},
+      {500, 500, 10, 0u, 0u, 0x0000DEADu},
+      {500, 400, 10, 1u, 0u, 0x00000002u},
+      {0, 10, 0, 0u, 0u, 0xFFFFFFFFu},
+      {20, 10, 10, 0u, 0u, 0x12345678u},
+  };
+  for (const auto& c : traceHrCases) {
+    cmds.push_back("TRACE_HR " + std::to_string(c.tsA) + " " + std::to_string(c.tsB) + " " +
+                   std::to_string(c.unc) + " " + std::to_string(c.rc) + " " + std::to_string(c.lo) +
+                   " " + std::to_string(c.rawHr));
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  std::size_t idx = 0u;
+
+  for (unsigned maj = 0u; maj <= 4u; ++maj) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(static_cast<unsigned>(shaders::generated::resolveAddressRoundMode(maj)), exp);
+  }
+  for (unsigned h = 0u; h < 2u; ++h) {
+    for (unsigned nz = 0u; nz < 2u; ++nz) {
+      unsigned exp = 99u;
+      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+      CHECK_EQ(shaders::generated::powExponentNeedsZeroGuard(h != 0u, nz != 0u) ? 1u : 0u, exp);
+    }
+  }
+  for (const auto& c : mipCases) {
+    unsigned eFull = 0u, eSeed = 0u, eValid = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eFull, &eSeed, &eValid), 3);
+    const std::uint32_t mn = std::min(c.w, std::min(c.h, c.d));
+    const std::uint32_t mx = std::max(c.w, std::max(c.h, c.d));
+    CHECK_EQ(dxmt9::d3d9::generated::fullMipLevelCount(mx), eFull);
+    CHECK_EQ(dxmt9::d3d9::generated::seedTextureLevelCount(c.lv, c.us, c.w, c.h, c.d), eSeed);
+    CHECK_EQ(dxmt9::d3d9::generated::validateTextureLevels(mn, mx, c.lv) ? 1u : 0u, eValid);
+  }
+  for (const auto& c : autoCases) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(dxmt9::d3d9::generated::validateAutogenTexture(c.us, c.pl, c.lv, c.iv != 0u) ? 1u : 0u,
+             exp);
+  }
+  for (unsigned kind = 0u; kind < 8u; ++kind) {
+    for (unsigned ext = 0u; ext < 2u; ++ext) {
+      for (unsigned pool = 0u; pool <= 4u; ++pool) {
+        for (std::uint32_t us : poolUsages) {
+          unsigned exp = 99u;
+          CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+          CHECK_EQ(dxmt9::d3d9::generated::validateResourcePoolAndUsage(
+                       static_cast<dxmt9::d3d9::generated::ResourceKind>(kind), ext != 0u, pool, us)
+                       ? 1u
+                       : 0u,
+                   exp);
+        }
+      }
+    }
+  }
+  for (const auto& c : shCases) {
+    unsigned exp = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &exp), 1);
+    CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::validateSharedHandle(
+                 static_cast<dxmt9::d3d9::generated::ResourceKind>(c.kind), c.ext != 0u, c.hh != 0u,
+                 c.pool, c.lv)),
+             exp);
+  }
+  for (const auto& c : blendCases) {
+    unsigned eFmt = 0u, eBl = 0u, eRo = 0u, eAo = 0u, eSr = 0u, eDr = 0u, eSa = 0u, eDa = 0u,
+             eWm = 0u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u %u %u %u", &eFmt, &eBl, &eRo,
+                         &eAo, &eSr, &eDr, &eSa, &eDa, &eWm),
+             9);
+    const auto g = convert::generated::resolveBlendKey(c.fmt, c.bl != 0u, c.sep != 0u, c.ro, c.ao,
+                                                       c.sr, c.dr, c.sa, c.da, c.wm);
+    CHECK_EQ(g.pixelFormat, eFmt);
+    CHECK_EQ(g.blendingEnabled ? 1u : 0u, eBl);
+    CHECK_EQ(g.rgbBlendOperation, eRo);
+    CHECK_EQ(g.alphaBlendOperation, eAo);
+    CHECK_EQ(g.sourceRGBBlendFactor, eSr);
+    CHECK_EQ(g.destinationRGBBlendFactor, eDr);
+    CHECK_EQ(g.sourceAlphaBlendFactor, eSa);
+    CHECK_EQ(g.destinationAlphaBlendFactor, eDa);
+    CHECK_EQ(g.colorWriteMask, eWm);
+    // Also verify production pipeline::detail::canonicalizeBlendAttachmentKey idempotence & mask.
+    pipeline::BlendAttachmentKey prod{};
+    prod.pixelFormat = g.pixelFormat;
+    prod.blendingEnabled = g.blendingEnabled;
+    prod.rgbBlendOperation = g.rgbBlendOperation;
+    prod.alphaBlendOperation = g.alphaBlendOperation;
+    prod.sourceRGBBlendFactor = g.sourceRGBBlendFactor;
+    prod.destinationRGBBlendFactor = g.destinationRGBBlendFactor;
+    prod.sourceAlphaBlendFactor = g.sourceAlphaBlendFactor;
+    prod.destinationAlphaBlendFactor = g.destinationAlphaBlendFactor;
+    prod.colorWriteMask = c.wm;
+    const auto canon = pipeline::detail::canonicalizeBlendAttachmentKey(prod);
+    CHECK_EQ(canon.colorWriteMask, eWm);
+  }
+  for (const auto& c : msCases) {
+    unsigned eMs = 99u, eA2c = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &eMs, &eA2c), 2);
+    CHECK_EQ(convert::generated::multisampleMaskActive(c.sc, c.rm) ? 1u : 0u, eMs);
+    CHECK_EQ(convert::generated::alphaToCoverageEnabled(c.ty, c.ps) ? 1u : 0u, eA2c);
+    CHECK_EQ(core::isAlphaToCoverageEnabled(c.ty, c.ps) ? 1u : 0u, eA2c);
+  }
+  for (const auto& c : drawCases) {
+    unsigned eFit = 99u, eInst = 0u, eStg = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eFit, &eInst, &eStg), 3);
+    CHECK_EQ(direct_wire::indexedTrianglesFit(c.pr, c.fi, c.ib, c.wd != 0u) ? 1u : 0u, eFit);
+    CHECK_EQ(direct_wire::generated::resolveDrawInstanceCount(c.ix != 0u, c.fr), eInst);
+    CHECK_EQ(direct_wire::generated::stageInAllowedForDraw(c.ix != 0u, c.bv, c.fr) ? 1u : 0u, eStg);
+  }
+  for (const auto& c : lifeCases) {
+    unsigned eCoop = 99u, eSt = 99u, eShr = 99u, eNins = 99u, ePblk = 99u, eFnr = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u", &eCoop, &eSt, &eShr, &eNins,
+                         &ePblk, &eFnr),
+             6);
+    const auto phase = static_cast<dxmt9::d3d9::generated::DevicePhase>(c.ph);
+    const bool isEx = c.ex != 0u;
+    CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::queryCooperativeLevel(isEx, phase)),
+             eCoop);
+    CHECK_EQ(
+        static_cast<unsigned>(dxmt9::d3d9::generated::queryCheckDeviceState(phase, c.oc != 0u)),
+        eSt);
+    const auto step =
+        dxmt9::d3d9::generated::stepSceneToggle(isEx, phase, c.ins != 0u, c.isb != 0u);
+    CHECK_EQ(static_cast<unsigned>(step.outcome), eShr);
+    CHECK_EQ(step.inScene ? 1u : 0u, eNins);
+    CHECK_EQ(dxmt9::d3d9::generated::resetPoolDefaultBlocked(isEx, c.pdc) ? 1u : 0u, ePblk);
+    CHECK_EQ(dxmt9::d3d9::generated::resetFailureEntersNotReset(isEx) ? 1u : 0u, eFnr);
+  }
+  for (const auto& c : qryCases) {
+    unsigned eDsz = 99u, eIout = 99u, eNph = 99u, eGout = 99u, eCpy = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u", &eDsz, &eIout, &eNph, &eGout,
+                         &eCpy),
+             5);
+    const std::uint32_t dsz = dxmt9::d3d9::generated::queryDataSize(c.qt);
+    CHECK_EQ(dsz, eDsz);
+    const auto phase = static_cast<dxmt9::d3d9::generated::QueryApiPhase>(c.ph);
+    const auto step = dxmt9::d3d9::generated::stepQueryApi(c.qt, phase, c.ifl);
+    CHECK_EQ(static_cast<unsigned>(step.outcome), eIout);
+    CHECK_EQ(static_cast<unsigned>(step.nextPhase), eNph);
+    const auto gd = dxmt9::d3d9::generated::classifyQueryGetData(phase, c.pdn != 0u, c.sz, dsz,
+                                                                 c.gfl, c.gr != 0u);
+    CHECK_EQ(static_cast<unsigned>(gd.outcome), eGout);
+    CHECK_EQ(gd.copyBytes, eCpy);
+  }
+  for (const auto& c : facCases) {
+    unsigned eG = 99u, eCdt = 99u, eCds = 99u, eCcv = 99u, eVs20 = 99u, ePs20 = 99u;
+    std::uint32_t eVs = 0u, ePs = 0u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %" SCNu32 " %" SCNu32 " %u %u", &eG,
+                         &eCdt, &eCds, &eCcv, &eVs, &ePs, &eVs20, &ePs20),
+             8);
+    CHECK_EQ(static_cast<unsigned>(
+                 dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(c.ad, c.cnt, c.dt)),
+             eG);
+    CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::checkDeviceTypePair(
+                 c.ad, c.cnt, c.dt, c.af, c.bf, c.wn != 0u)),
+             eCdt);
+    CHECK_EQ(static_cast<unsigned>(
+                 dxmt9::d3d9::generated::checkDepthStencilMatch(c.ad, c.cnt, c.dt, c.rt, c.ds)),
+             eCds);
+    CHECK_EQ(static_cast<unsigned>(
+                 dxmt9::d3d9::generated::checkFormatConversion(c.ad, c.cnt, c.dt, c.af, c.bf)),
+             eCcv);
+    if (eG == 0u) {
+      CHECK_EQ(core::dxmt9FormatPair_isDepthStencilCompatible(c.af, c.rt, c.ds) ? 0u : 2u, eCds);
+      CHECK_EQ(core::dxmt9FormatPair_canConvert(c.af, c.bf) ? 0u : 2u, eCcv);
+    }
+    const auto sm = dxmt9::d3d9::generated::resolveShaderModelCaps(c.sm);
+    CHECK_EQ(sm.vsVersion, eVs);
+    CHECK_EQ(sm.psVersion, ePs);
+    CHECK_EQ(sm.supportsVs20 ? 1u : 0u, eVs20);
+    CHECK_EQ(sm.supportsPs20 ? 1u : 0u, ePs20);
+  }
+  for (const auto& c : d3dbcTexCases) {
+    unsigned eHdr = 99u, eProj = 99u, eLanes = 99u, eStage = 99u, eCtrl = 99u;
+    int eDsx = 0, eDsy = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %d %d", &eHdr, &eProj, &eLanes,
+                         &eStage, &eCtrl, &eDsx, &eDsy),
+             7);
+    CHECK_EQ(dxmt9::d3d9::generated::validateD3dbcVersionHeader(c.hdr, c.isVs != 0u) ? 1u : 0u,
+             eHdr);
+    CHECK_EQ(shaders::generated::shouldProjectTextureCoord(c.sk == 1u, c.prj != 0u, c.dim == 1u)
+                 ? 1u
+                 : 0u,
+             eProj);
+    CHECK_EQ(shaders::generated::sampleCoordLaneCount(c.dim), eLanes);
+    CHECK_EQ(shaders::generated::stageAllowsTexOp(c.isPx != 0u, c.opk) ? 1u : 0u, eStage);
+    CHECK_EQ(static_cast<unsigned>(shaders::generated::resolveTexControlsOrdinal(c.maj, c.ctl)),
+             eCtrl);
+    CHECK_EQ(shaders::generated::kDsxScreenPolarity, eDsx);
+    CHECK_EQ(shaders::generated::kDsyScreenPolarity, eDsy);
+  }
+  // F-SHADER-2.1 comment-skipping scan negative control (S.T.A.L.K.E.R. CoP DBUG payload).
+  {
+    const std::array<std::uint32_t, 7> stream{0xFFFE0300u, (2u << 16) | 0xFFFEu, 0xFFFFFFFFu,
+                                              0x0000FFFFu, 0x00000001u,          0x0000FFFFu,
+                                              0x00000000u};
+    std::size_t endWords = 0u;
+    CHECK_EQ(static_cast<unsigned>(
+                 dxmt9::d3d9::scanShaderBytecodeForEnd(stream.data(), stream.size(), &endWords)),
+             static_cast<unsigned>(dxmt9::d3d9::ShaderBytecodeScanResult::EndFound));
+    CHECK_EQ(endWords, 6u);
+  }
+  for (const auto& c : thpCases) {
+    unsigned ePm = 99u, eEff = 99u, eMode = 99u, eTf = 99u, eBf = 99u, eRc = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u", &ePm, &eEff, &eMode, &eTf,
+                         &eBf, &eRc),
+             6);
+    CHECK_EQ(pipeline::generated::promoteTextureUsageMask(c.curU, c.reqU), ePm);
+    CHECK_EQ(pipeline::generated::resolveEffectivePresentInterval(c.appInt, c.ovInt, c.dv != 0u),
+             eEff);
+    const auto mode = pipeline::generated::resolvePresentPacingMode(c.appInt, c.ovInt, c.dv != 0u,
+                                                                    c.lds != 0u, c.hl != 0u);
+    CHECK_EQ(static_cast<unsigned>(mode.kind), eMode);
+    if (c.hl == 0u) {
+      const auto pacing =
+          resolvePresentPacing(static_cast<core::PresentInterval>(c.appInt), c.ovInt, c.dv != 0u,
+                               c.lds != 0u, 0u, util::FrameLimiterMode::Auto, 60.0);
+      CHECK_EQ(pacing.displaySyncEnabled ? 1u : 0u, (eMode == 2u) ? 1u : 0u);
+    }
+    CHECK_EQ(static_cast<unsigned>(
+                 pipeline::generated::classifyTextureHeapFamily(c.fp, c.pool, c.usage)),
+             eTf);
+    CHECK_EQ(
+        static_cast<unsigned>(pipeline::generated::classifyBufferHeapFamily(c.fp, c.pool, c.usage)),
+        eBf);
+    CHECK_EQ(pipeline::generated::heapEligibleForReclaim(c.live, c.lSeq, c.cSeq) ? 1u : 0u, eRc);
+  }
+  for (const auto& c : wsiCases) {
+    unsigned eAd = 99u, eCp = 99u, eAdopt = 99u, eRest = 99u, eRel = 99u;
+    unsigned eCv = 99u, eCrem = 99u, eCrh = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u %u %u", &eAd, &eCp, &eAdopt,
+                         &eRest, &eRel, &eCv, &eCrem, &eCrh),
+             8);
+    CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::selectWsiAdapter(
+                 c.ux != 0u, c.ow != 0u, c.es != 0u, c.lg != 0u, c.hl != 0u)),
+             eAd);
+    CHECK_EQ(dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(c.es != 0u, c.lg != 0u), eCp);
+    CHECK_EQ(static_cast<unsigned>(dxmt9::wsi::selectSurfaceProtocol(c.es != 0u, c.lg != 0u)), eCp);
+    dxmt9::wsi::SurfaceBindingState bs{};
+    bs.protocol = static_cast<dxmt9::wsi::SurfaceProtocol>(c.prot);
+    bs.hwnd = c.hwnd;
+    bs.surfaceToken = c.sTok;
+    bs.layerToken = c.lTok;
+    bs.releaseAttempted = c.ra != 0u;
+    CHECK_EQ(dxmt9::d3d9::generated::validWsiAdoptionCandidate(c.prot, c.hwnd, c.sTok, c.lTok,
+                                                               c.ra != 0u)
+                 ? 1u
+                 : 0u,
+             eAdopt);
+    CHECK_EQ(dxmt9::wsi::validAdoptionCandidate(bs) ? 1u : 0u, eAdopt);
+    CHECK_EQ(dxmt9::d3d9::generated::validWsiPresenterRestore(c.prot, c.hwnd, c.lTok) ? 1u : 0u,
+             eRest);
+    CHECK_EQ(dxmt9::wsi::validPresenterRestoreBinding(bs.protocol, c.hwnd, c.lTok) ? 1u : 0u,
+             eRest);
+    CHECK_EQ(dxmt9::d3d9::generated::canAttemptWsiWineRelease(c.prot, c.sTok, c.dc != 0u, c.q != 0u,
+                                                              c.ra != 0u)
+                 ? 1u
+                 : 0u,
+             eRel);
+    CHECK_EQ(dxmt9::wsi::canAttemptWineRelease(bs, c.dc != 0u, c.q != 0u) ? 1u : 0u, eRel);
+    const auto cl = dxmt9::wsi::releaseLegacyHostViewClaim(c.claims);
+    CHECK_EQ(cl.valid ? 1u : 0u, eCv);
+    CHECK_EQ(static_cast<unsigned>(cl.remainingClaims), eCrem);
+    CHECK_EQ(cl.releaseHostView ? 1u : 0u, eCrh);
+  }
+  for (const auto& c : cfgCases) {
+    unsigned eNs = 99u, eAcc = 99u, ePi = 99u, eFps = 99u, eLat = 99u, eSm = 99u, eRes = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u %u", &eNs, &eAcc, &ePi, &eFps,
+                         &eLat, &eSm, &eRes),
+             7);
+    const auto ns = util::generated::classifyConfigKeyNamespace(c.key);
+    CHECK_EQ(static_cast<unsigned>(ns), eNs);
+    CHECK_EQ(util::generated::isAcceptedConfigNamespace(ns) ? 1u : 0u, eAcc);
+    CHECK_EQ(util::generated::isValidPresentInterval(c.pi) ? 1u : 0u, ePi);
+    CHECK_EQ(util::generated::isValidMaxFrameRate(c.fps) ? 1u : 0u, eFps);
+    CHECK_EQ(util::generated::isValidMaxFrameLatency(c.lat) ? 1u : 0u, eLat);
+    CHECK_EQ(util::generated::isValidShaderModel(c.sm) ? 1u : 0u, eSm);
+    auto opt = [](bool has, unsigned v) -> std::optional<unsigned> {
+      return has ? std::optional<unsigned>(v) : std::nullopt;
+    };
+    const unsigned resolved = util::generated::resolveFiveTierOption<unsigned>(
+        99u, opt((c.mask & 1u) != 0u, 10u), opt((c.mask & 2u) != 0u, 20u),
+        opt((c.mask & 4u) != 0u, 30u), opt((c.mask & 8u) != 0u, 40u),
+        opt((c.mask & 16u) != 0u, 50u));
+    CHECK_EQ(resolved, eRes);
+  }
+  // F-CFG-1 end-to-end check against parseRuntimeConfig: malformed inline entry preserves lower
+  // tier, and dxmt.* key is cleanly rejected without mutating sibling keys.
+  {
+    std::vector<std::string> warns;
+    const auto cfg = util::parseRuntimeConfig(
+        "d3d9.presentInterval = 2\ndxmt.hud = false\n",
+        "d3d9.presentInterval = 99; d3d9.maxFrameLatency = 4", "game.exe",
+        [](std::string_view) { return std::nullopt; }, &warns);
+    CHECK_EQ(cfg.presentInterval, 2);
+    CHECK_EQ(cfg.maxFrameLatency, 4u);
+    CHECK_EQ(cfg.hud, true);
+    CHECK_EQ(warns.size() >= 2u, true);
+  }
+  for (const auto& c : pacCases) {
+    unsigned eElig = 99u, eNs = 99u, eSv = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eElig, &eNs, &eSv), 3);
+    const bool elig = pipeline::generated::isProductionArchiveEligible(
+        (c.fm & 1u) != 0u, (c.fm & 2u) != 0u, (c.fm & 4u) != 0u, (c.fm & 8u) != 0u,
+        (c.fm & 16u) != 0u, (c.fm & 32u) != 0u, (c.fm & 64u) != 0u, (c.fm & 128u) != 0u,
+        (c.fm & 256u) != 0u, (c.fm & 512u) != 0u, (c.fm & 1024u) != 0u, (c.fm & 2048u) != 0u,
+        (c.fm & 4096u) != 0u);
+    CHECK_EQ(elig ? 1u : 0u, eElig);
+    CHECK_EQ(pipeline::generated::archiveBackendNamespace(c.air != 0u), eNs);
+    CHECK_EQ(pipeline::generated::snapshotCacheEntryValid(c.eEp, c.cEp, c.eH, c.cH, c.dirty != 0u)
+                 ? 1u
+                 : 0u,
+             eSv);
+    // Verify makeShaderSourceDebugEnvKey separates MSL vs Direct AIR and every diagnostic override.
+    const std::uint64_t defKey = pipeline::makeShaderSourceDebugEnvKey(
+        true, false, false, false, false, false, false, false, std::string_view{}, false, false,
+        false, false, c.air != 0u);
+    const std::uint64_t curKey = pipeline::makeShaderSourceDebugEnvKey(
+        (c.fm & 1u) != 0u, (c.fm & 2u) != 0u, (c.fm & 4u) != 0u, (c.fm & 8u) != 0u,
+        (c.fm & 16u) != 0u, (c.fm & 32u) != 0u, (c.fm & 64u) != 0u, (c.fm & 128u) != 0u,
+        (c.fm & 256u) != 0u ? std::string_view{"diag"} : std::string_view{}, (c.fm & 512u) != 0u,
+        (c.fm & 1024u) != 0u, (c.fm & 2048u) != 0u, (c.fm & 4096u) != 0u, c.air != 0u);
+    CHECK_EQ((curKey == defKey) ? 1u : 0u, eElig);
+  }
+  for (const auto& c : comVramCases) {
+    std::uint32_t eNext = 0u, eExt = 0u, eAvail = 0u;
+    unsigned eAcqP = 99u, eRelP = 99u, eDest = 99u, eVal = 99u, ePd = 99u;
+    CHECK_EQ(
+        std::sscanf(responses[idx++].c_str(), "%" SCNu32 " %" SCNu32 " %u %u %u %u %u %" SCNu32,
+                    &eNext, &eExt, &eAcqP, &eRelP, &eDest, &eVal, &ePd, &eAvail),
+        8);
+    const auto tr = dxmt9::d3d9::pe::planCachedComTransition(
+        c.packed, static_cast<dxmt9::d3d9::pe::CachedComAction>(c.act));
+    CHECK_EQ(tr.next, eNext);
+    CHECK_EQ(tr.externalRefs, eExt);
+    CHECK_EQ(tr.acquireParents ? 1u : 0u, eAcqP);
+    CHECK_EQ(tr.releaseParents ? 1u : 0u, eRelP);
+    CHECK_EQ(tr.destroy ? 1u : 0u, eDest);
+    CHECK_EQ(tr.valid ? 1u : 0u, eVal);
+    CHECK_EQ(dxmt9::d3d9::generated::poolDefaultResetContribution(c.pool, c.imp != 0u), ePd);
+    CHECK_EQ(util::computeAvailableTextureMem(c.mib, c.used), eAvail);
+  }
+  for (const auto& c : flatCodecCases) {
+    std::uint64_t eFb = 0u;
+    unsigned eHdr = 99u, eWrap = 99u, ePi = 99u;
+    CHECK_EQ(
+        std::sscanf(responses[idx++].c_str(), "%" SCNu64 " %u %u %u", &eFb, &eHdr, &eWrap, &ePi),
+        4);
+    const std::uint64_t fb = dxmt9::d3d9::generated::flatPacketFrameBytes(c.pb);
+    CHECK_EQ(fb, eFb);
+    CHECK_EQ(fb % 8u, 0u);
+    CHECK_EQ(dxmt9::d3d9::generated::validateFlatRecordHeader(c.op, c.pb, c.rb) ? 1u : 0u, eHdr);
+    CHECK_EQ(dxmt9::d3d9::generated::ringTailNeedsWrap(c.cb, fb, c.cap) ? 1u : 0u, eWrap);
+    D9CCommandChunkProducerIdentity pid{c.fe, c.le, c.fs, c.ls};
+    CHECK_EQ(dxmt9::d3d9::commandChunkProducerIdentityImportable(pid) ? 1u : 0u, ePi);
+  }
+  for (const auto& c : crCases) {
+    unsigned eS0 = 99u, eIb = 99u, eSpl = 99u, eRep = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eS0, &eIb, &eSpl, &eRep), 4);
+    CHECK_EQ(dxmt9::d3d9::generated::upPostDrawClearsStream0(static_cast<std::uint8_t>(c.uk),
+                                                             c.adm != 0u)
+                 ? 1u
+                 : 0u,
+             eS0);
+    CHECK_EQ(dxmt9::d3d9::generated::upPostDrawClearsIndexBuffer(static_cast<std::uint8_t>(c.uk),
+                                                                 c.adm != 0u)
+                 ? 1u
+                 : 0u,
+             eIb);
+    CHECK_EQ(direct_wire::generated::shouldSplitMidChunkSubCb(
+                 static_cast<std::uint8_t>(c.pol), c.mr != 0u, c.pb != 0u, c.sub, c.rec, c.cap)
+                 ? 1u
+                 : 0u,
+             eSpl);
+    CHECK_EQ(direct_wire::generated::repeatIndexedAllowedForMidChunkPolicy(
+                 static_cast<std::uint8_t>(c.pol))
+                 ? 1u
+                 : 0u,
+             eRep);
+  }
+  for (const auto& c : traceHrCases) {
+    unsigned eCa = 99u, eEv = 99u, eSt = 99u, eOk = 99u;
+    std::uint32_t eHr = 0u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %" SCNu32 " %u", &eCa, &eEv, &eSt,
+                         &eHr, &eOk),
+             5);
+    CHECK_EQ(dxmt9::tracing::generated::checkCausalBracket(c.tsA, c.tsB, c.unc) ? 1u : 0u, eCa);
+    CHECK_EQ(dxmt9::tracing::generated::canEvictTraceArtifact(c.rc, c.lo != 0u) ? 1u : 0u, eEv);
+    const auto st = dxmt9::d3d9::generated::decodeBridgeHresultFailClosed(c.rawHr);
+    CHECK_EQ(static_cast<unsigned>(st), eSt);
+    const std::uint32_t roundHr = dxmt9::d3d9::generated::wireStatusToHresult(st);
+    CHECK_EQ(roundHr, eHr);
+    CHECK_EQ(dxmt9::d3d9::generated::wireHresultSucceeded(roundHr) ? 1u : 0u, eOk);
+  }
+
+  CHECK_EQ(idx, responses.size());
+}
+
+void testTbdrPassKernelDifferential(const std::string& oraclePath, std::uint64_t& totalQueries) {
+  struct Case {
+    std::uint32_t rects;
+    std::uint32_t scEn;
+    std::uint32_t scCov;
+    std::uint32_t vpCov;
+    std::uint32_t req;
+    std::uint32_t back;
+    std::uint32_t act;
+    std::uint32_t pres;
+    std::uint32_t sameDs;
+    std::uint32_t reason;
+    std::uint32_t hasP;
+    std::uint32_t presA;
+    std::uint32_t hz;
+    std::uint32_t wt;
+    std::uint32_t isW;
+  };
+  std::vector<Case> cases;
+  for (std::uint32_t rsn = 0u; rsn <= 8u; ++rsn) {
+    for (std::uint32_t mask = 0u; mask < 16u; ++mask) {
+      cases.push_back({
+          (mask & 1u),
+          (mask >> 1u) & 1u,
+          (mask >> 2u) & 1u,
+          1u,
+          static_cast<std::uint32_t>(1u + (rsn % 7u)),
+          static_cast<std::uint32_t>((mask & 8u) ? 7u : 5u),
+          (mask >> 3u) & 1u,
+          1u,
+          (rsn % 2u),
+          rsn,
+          (mask & 2u) ? 1u : 0u,
+          (mask & 4u) ? 1u : 0u,
+          static_cast<std::uint32_t>(rsn + 2u),
+          static_cast<std::uint32_t>((mask & 1u) ? (rsn + 3u) : rsn),
+          (mask & 8u) ? 1u : 0u,
+      });
+    }
+  }
+
+  std::vector<std::string> cmds;
+  cmds.reserve(cases.size());
+  for (const auto& c : cases) {
+    char buf[192];
+    std::snprintf(buf, sizeof(buf), "TBDR_PASS %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u",
+                  c.rects, c.scEn, c.scCov, c.vpCov, c.req, c.back, c.act, c.pres, c.sameDs,
+                  c.reason, c.hasP, c.presA, c.hz, c.wt, c.isW);
+    cmds.emplace_back(buf);
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  CHECK_EQ(responses.size(), cases.size());
+
+  for (std::size_t i = 0u; i < cases.size(); ++i) {
+    const auto& c = cases[i];
+    unsigned eCo = 0u, eDm = 0u, eFl = 0u, eWt = 0u, eVis = 0u;
+    CHECK_EQ(std::sscanf(responses[i].c_str(), "%u %u %u %u %u", &eCo, &eDm, &eFl, &eWt, &eVis), 5);
+    const bool gotCo = dxmt9::direct_wire::generated::canCoalescePendingClear(
+        c.rects, c.scEn != 0u, c.scCov != 0u, c.vpCov != 0u, static_cast<std::uint8_t>(c.req),
+        static_cast<std::uint8_t>(c.back), c.act != 0u, c.pres != 0u);
+    const std::uint8_t gotDm = dxmt9::direct_wire::generated::computePassCloseDiscardAspects(
+        c.sameDs != 0u, c.vpCov != 0u, c.scEn != 0u, c.scCov != 0u, c.pres != 0u,
+        static_cast<std::uint8_t>(c.req), static_cast<std::uint8_t>(c.back), c.rects);
+    const bool gotFl = dxmt9::direct_wire::generated::mustFlushPendingClearBefore(
+        static_cast<std::uint8_t>(c.reason), c.hasP != 0u, c.presA != 0u);
+    const auto gotBr =
+        dxmt9::direct_wire::generated::decideTbdrBarrierSync(c.hz, c.wt, c.isW != 0u);
+    CHECK_EQ(gotCo ? 1u : 0u, eCo);
+    CHECK_EQ(static_cast<unsigned>(gotDm), eDm);
+    CHECK_EQ(gotFl ? 1u : 0u, eFl);
+    CHECK_EQ(gotBr.waitNeeded ? 1u : 0u, eWt);
+    CHECK_EQ(gotBr.needsDeviceVisibility ? 1u : 0u, eVis);
+  }
+}
+
+}  // namespace dxmt9::semantics_diff
