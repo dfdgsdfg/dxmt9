@@ -73,21 +73,6 @@ bool isSanitizeNonFiniteDebugMode() noexcept {
   return util::getenvEquals("DXMT9_DEBUG_FRAGMENT_MODE", "sanitize_nonfinite");
 }
 
-VsOutLayoutContract toContractLayout(const shaders::VSOutLayout& layout) noexcept {
-  static_assert(std::tuple_size_v<decltype(layout.texcoordWidth)> ==
-                std::tuple_size_v<decltype(VsOutLayoutContract::texcoordWidth)>);
-  VsOutLayoutContract c;
-  c.texcoordMask = layout.texcoordMask;
-  c.texcoordWidth = layout.texcoordWidth;
-  c.color = layout.color;
-  c.secondaryColor = layout.secondaryColor;
-  c.fogFactor = layout.fogFactor;
-  c.pointSize = layout.pointSize;
-  c.extraVaryingCount = layout.extraVaryingCount;
-  c.extraVaryings = layout.extraVaryings;
-  return c;
-}
-
 struct AbiBuilder {
   IrModule& mod;
   std::vector<u32>& outBlockInsts;
@@ -794,7 +779,7 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
   abi.bindingMode = BindingMode::DirectSlots;
   abi.useFunctionConstants = ctx.useFunctionConstants;
   abi.fcFogEligible = false;
-  abi.vsOutLayout = toContractLayout(ctx.vsOutLayout);
+  abi.vsOutLayout = ctx.vsOutLayout;
   abi.halfColorOutputMask = ctx.halfColorOutputMask;
   abi.halfSampleSafeMask = static_cast<u16>(ctx.halfSampleSafeMask & ~ctx.sampledDepthTextureMask &
                                             ~ctx.shadowCompareMask & ~ctx.fetch4SamplerMask);
@@ -1002,9 +987,8 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
             in.semantic == InputSemantic::PointCoord || in.usage > shaders::kMaxD3dDeclUsage) {
           continue;
         }
-        const auto resolved = shaders::resolveSm3VaryingSlot(abi.vsOutLayout.toShaderLayout(),
-                                                             static_cast<u8>(in.usage),
-                                                             static_cast<u8>(in.usageIndex));
+        const auto resolved = shaders::resolveSm3VaryingSlot(
+            abi.vsOutLayout, static_cast<u8>(in.usage), static_cast<u8>(in.usageIndex));
         if (resolved.extraSlot >= 0) {
           abi.centroidExtraVaryingMask |= (1u << static_cast<u32>(resolved.extraSlot));
         } else if (resolved.kind == shaders::ResolvedVaryingKind::LocnFloat4 ||

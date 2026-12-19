@@ -525,41 +525,7 @@ struct VertexInputAbiBinding {
   u8 usageIndex = 0;
 };
 
-struct VsOutLayoutContract {
-  u32 texcoordMask = 0xffu;
-  std::array<u8, 16> texcoordWidth{4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u};
-  bool color = true;
-  bool secondaryColor = true;
-  bool fogFactor = true;
-  bool pointSize = true;
-  u8 extraVaryingCount = 0u;
-  std::array<shaders::ExtraVaryingSemantic, shaders::kMaxVsOutExtraVaryings> extraVaryings{};
-
-  int findExtraVaryingSlot(u8 usage, u8 usageIndex) const noexcept {
-    const std::size_t count = extraVaryingCount < shaders::kMaxVsOutExtraVaryings
-                                  ? extraVaryingCount
-                                  : shaders::kMaxVsOutExtraVaryings;
-    for (std::size_t i = 0u; i < count; ++i) {
-      if (extraVaryings[i].usage == usage && extraVaryings[i].usageIndex == usageIndex) {
-        return static_cast<int>(i);
-      }
-    }
-    return -1;
-  }
-
-  constexpr shaders::VSOutLayout toShaderLayout() const noexcept {
-    shaders::VSOutLayout l{};
-    l.texcoordMask = texcoordMask;
-    l.texcoordWidth = texcoordWidth;
-    l.color = color;
-    l.secondaryColor = secondaryColor;
-    l.fogFactor = fogFactor;
-    l.pointSize = pointSize;
-    l.extraVaryingCount = extraVaryingCount;
-    l.extraVaryings = extraVaryings;
-    return l;
-  }
-};
+using VsOutLayoutContract = shaders::VSOutLayout;
 
 struct IrAbiContract {
   BindingMode bindingMode = BindingMode::DirectSlots;

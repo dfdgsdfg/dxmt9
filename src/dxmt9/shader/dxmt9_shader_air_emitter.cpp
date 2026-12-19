@@ -388,8 +388,8 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
       if (in.usage > shaders::kMaxD3dDeclUsage) {
         return {PsInputBindingKind::ConstZero, 0u};
       }
-      const auto resolved = shaders::resolveSm3VaryingSlot(
-          layout.toShaderLayout(), static_cast<u8>(in.usage), static_cast<u8>(in.usageIndex));
+      const auto resolved = shaders::resolveSm3VaryingSlot(layout, static_cast<u8>(in.usage),
+                                                           static_cast<u8>(in.usageIndex));
       switch (resolved.kind) {
         case shaders::ResolvedVaryingKind::SystemPosition:
           return {PsInputBindingKind::VPos, 0u};

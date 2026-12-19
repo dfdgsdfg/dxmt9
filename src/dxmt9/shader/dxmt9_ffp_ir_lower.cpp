@@ -298,14 +298,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
 
   IrAbiContract abi{};
   abi.bindingMode = BindingMode::DirectSlots;
-  abi.vsOutLayout = VsOutLayoutContract{
-      .texcoordMask = context.vsOutLayout.texcoordMask,
-      .texcoordWidth = context.vsOutLayout.texcoordWidth,
-      .color = context.vsOutLayout.color,
-      .secondaryColor = context.vsOutLayout.secondaryColor,
-      .fogFactor = context.vsOutLayout.fogFactor,
-      .pointSize = context.vsOutLayout.pointSize,
-  };
+  abi.vsOutLayout = context.vsOutLayout;
   abi.sampledDepthUsedMask = static_cast<u16>(context.sampledDepthTextureMask);
   abi.shadowCompareUsedMask = context.shadowCompareMask;
   abi.fetch4SamplerMask = static_cast<u16>(context.fetch4SamplerMask);
@@ -676,14 +669,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   IrAbiContract abi{};
   abi.bindingMode = BindingMode::DirectSlots;
   abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
-  abi.vsOutLayout = VsOutLayoutContract{
-      .texcoordMask = context.vsOutLayout.texcoordMask,
-      .texcoordWidth = context.vsOutLayout.texcoordWidth,
-      .color = context.vsOutLayout.color,
-      .secondaryColor = context.vsOutLayout.secondaryColor,
-      .fogFactor = context.vsOutLayout.fogFactor,
-      .pointSize = context.vsOutLayout.pointSize,
-  };
+  abi.vsOutLayout = context.vsOutLayout;
   abi.vertexStreamMask = useStageIn ? 0u : 1u;
   abi.vertexStreamStrides[0] = layout->stride;
   abi.vertexDefaultStride = layout->stride;

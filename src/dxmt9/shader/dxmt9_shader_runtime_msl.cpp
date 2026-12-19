@@ -74,19 +74,6 @@ std::string textureTypeName(core::TextureType tt, bool depth, bool useHalf = fal
   }
 }
 
-shaders::VSOutLayout toShaderVsOutLayout(const VsOutLayoutContract& c) noexcept {
-  shaders::VSOutLayout l;
-  l.texcoordMask = c.texcoordMask;
-  l.texcoordWidth = c.texcoordWidth;
-  l.color = c.color;
-  l.secondaryColor = c.secondaryColor;
-  l.fogFactor = c.fogFactor;
-  l.pointSize = c.pointSize;
-  l.extraVaryingCount = c.extraVaryingCount;
-  l.extraVaryings = c.extraVaryings;
-  return l;
-}
-
 core::TextureType textureTypeForStage(const IrModule& mod, u32 stage) noexcept {
   for (const auto& s : mod.samplers) {
     if (s.index == stage) return s.textureType;
@@ -153,9 +140,8 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
     if (inDecl.usage > shaders::kMaxD3dDeclUsage) {
       return "float4(0.0f)";
     }
-    const auto resolved = shaders::resolveSm3VaryingSlot(abi.vsOutLayout.toShaderLayout(),
-                                                         static_cast<u8>(inDecl.usage),
-                                                         static_cast<u8>(inDecl.usageIndex));
+    const auto resolved = shaders::resolveSm3VaryingSlot(
+        abi.vsOutLayout, static_cast<u8>(inDecl.usage), static_cast<u8>(inDecl.usageIndex));
     switch (resolved.kind) {
       case shaders::ResolvedVaryingKind::SystemPosition:
         return "float4(in.position.xy - float2(0.5f), in.position.zw)";
@@ -353,7 +339,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
   std::ostringstream out;
   shaders::ShaderPreludeOptions preludeOpts;
   preludeOpts.withClipDistances = (abi.clipPlaneMask != 0u);
-  preludeOpts.vsOutLayout = toShaderVsOutLayout(abi.vsOutLayout);
+  preludeOpts.vsOutLayout = abi.vsOutLayout;
   preludeOpts.centroidColor = abi.centroidColor;
   preludeOpts.centroidSecondaryColor = abi.centroidSecondaryColor;
   preludeOpts.centroidTexcoordMask = abi.centroidTexcoordMask;
