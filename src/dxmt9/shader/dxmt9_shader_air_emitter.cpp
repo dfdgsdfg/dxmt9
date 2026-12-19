@@ -253,6 +253,9 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
         }
       } else {
         usesConsts = true;
+        if (cf->relAddr.has_value()) {
+          hasDynamicBankLoad = true;
+        }
       }
     } else if (std::holds_alternative<LoadConstInt>(inst.payload)) {
       usesConsts = true;

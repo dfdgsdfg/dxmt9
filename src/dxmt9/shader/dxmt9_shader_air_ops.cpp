@@ -1272,9 +1272,16 @@ void AirEmitState::emitBody() {
                 const u32 gepVal =
                     emitInstr(bbIdx, kFuncInstGep, true, {1u, f32x4Ty, ptrParam, idxAbs},
                               {false, false, true, true});
-                irValToLlvmVal[instIdx] =
+                u32 acc =
                     emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, f32x4Ty, 5u /* align 16 */, 0u},
                               {true, false, false, false});
+                if (x.relAddr.has_value()) {
+                  for (const auto& [kConst, vConst] : defFloatDynConsts) {
+                    const u32 eq = emitIcmp(bbIdx, kIcmpEq, idxAbs, b.constValueId(kConst));
+                    acc = emitSelect(bbIdx, eq, b.constValueId(vConst), acc);
+                  }
+                }
+                irValToLlvmVal[instIdx] = acc;
               },
               [&](const LoadFunctionConstant& lfc) {
                 const u32 gvIdx =

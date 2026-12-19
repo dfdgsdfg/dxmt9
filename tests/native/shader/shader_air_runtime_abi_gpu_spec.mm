@@ -3866,6 +3866,150 @@ void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,
   std::cout << "  SM3.0 TEXCOORD8 & Sampler s11 LOD Bias Direct AIR vs MSL GPU Oracle: PASS\n";
 }
 
+void testFlatConstRelativeDefOverlayDualBackendGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  // Regression for UE3/SpeedTree VS shaders that index a `def c17..c20` table via
+  // `c17[a0.x]` on the flat `VsConsts` buffer path (`!usesVsBankedFloat`). Both MSL
+  // and Direct AIR must overlay `def` constants onto dynamic loads rather than reading
+  // poison/uninitialized data from `vsFloatConst[17..20]`.
+  const auto fbits = [](float v) -> u32 { return std::bit_cast<u32>(v); };
+  const std::vector<u32> vsWords{
+      makeVersionToken(true, 3u, 0u),
+      makeInst(kD3DSIO_DEF, 5u),
+      makeDst(kD3DSPR_CONST, 17u),
+      fbits(0.25f),
+      fbits(0.75f),
+      fbits(0.50f),
+      fbits(1.0f),
+      makeInst(kD3DSIO_DEF, 5u),
+      makeDst(kD3DSPR_CONST, 18u),
+      fbits(0.80f),
+      fbits(0.20f),
+      fbits(0.40f),
+      fbits(1.0f),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOVA, 2u),
+      makeDst(kD3DSPR_ADDR, 0u, 0x1u),
+      makeSrc(kD3DSPR_INPUT, 1u, 0x00u),
+      makeInst(kD3DSIO_MOV, 3u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_CONST, 17u, 0xe4u, 0u, true),
+      makeSrc(kD3DSPR_ADDR, 0u, 0x00u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  const std::vector<u32> psWords{
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_END, 0u),
+  };
+
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ctx.vertexShader = makeShaderRef(0x5f200001u, vsWords);
+  ctx.pixelShader = makeShaderRef(0x5f200002u, psWords);
+  ctx.useStageInVertexFetch = true;
+  ctx.vsOutLayout.color = true;
+  ctx.vertexDecl.elements = {
+      {0u, offsetof(Vertex, pos), 3u, 0u, 0u, 0u},
+      {0u, offsetof(Vertex, color), 3u, 0u, 10u, 0u},
+  };
+  ctx.vertexDecl.streams[0].stride = sizeof(Vertex);
+  ctx.vertexDescriptor.attributes[0] = dxmt9::shaders::VertexAttributeDesc{
+      0u, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, offsetof(Vertex, pos)};
+  ctx.vertexDescriptor.attributes[1] = dxmt9::shaders::VertexAttributeDesc{
+      1u, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, offsetof(Vertex, color)};
+  ctx.vertexDescriptor.attributeCount = 2u;
+  ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+      1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+  ctx.vertexDescriptor.layoutCount = 1u;
+
+  // v1.x = 1.0f selects c17[1] == def c18 == (0.80, 0.20, 0.40, 1.0).
+  const Vertex tri[3] = {
+      {{-1.0f, 1.0f, 0.5f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}, {}},
+      {{3.0f, 1.0f, 0.5f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}, {}},
+      {{-1.0f, -3.0f, 0.5f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}, {}},
+  };
+  id<MTLBuffer> vb = [dev newBufferWithBytes:tri
+                                      length:sizeof(tri)
+                                     options:MTLResourceStorageModeShared];
+  // Poison flat VsConsts buffer slots [17..18] so reading flat memory instead of
+  // `def` constants fails loudly.
+  std::vector<float> flatVs(256u * 4u + 64u, 0.05f);
+  id<MTLBuffer> vsBuf = [dev newBufferWithBytes:flatVs.data()
+                                         length:flatVs.size() * sizeof(float)
+                                        options:MTLResourceStorageModeShared];
+  HostProgVsFixup ffpVs{};
+  HostFfpPsConsts ffpPs{};
+  HostDrawVolatile dv{};
+  HostFsVolatile fsv{};
+
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::pipeline::Cache cache{};
+  dxmt9::pipeline::ShaderVariantKey keyMsl{};
+  keyMsl.hash = 0x5f200101u;
+  keyMsl.useStageInVertexFetch = true;
+  keyMsl.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
+  keyMsl.vsOutLayoutKey = dxmt9::shaders::vsoutLayoutKey(ctx.vsOutLayout);
+  keyMsl.airBackend = false;
+
+  dxmt9::pipeline::ShaderVariantKey keyAir = keyMsl;
+  keyAir.hash = 0x5f200102u;
+  keyAir.airBackend = true;
+
+  auto mslH = cache.getOrBuildDrawPipeline(mtlDev, keyMsl, ctx, nullptr).get();
+  auto airH = cache.getOrBuildDrawPipeline(mtlDev, keyAir, ctx, nullptr).get();
+  check(bool(mslH) && bool(airH), "flat relative def overlay PSO build failed");
+
+  auto runDraw = [&](dxmt9::metal_base::MtlRenderPipelineHandle psoH) {
+    id<MTLRenderPipelineState> pso =
+        (__bridge id<MTLRenderPipelineState>)reinterpret_cast<void*>(psoH.handle);
+    id<MTLTexture> rt = makeColorTarget(dev, MTLPixelFormatRGBA8Unorm);
+    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = rt;
+    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vsBuf offset:0 atIndex:0];
+    [enc setVertexBuffer:vb offset:0 atIndex:1];
+    [enc setVertexBytes:&ffpVs length:sizeof(ffpVs) atIndex:3];
+    [enc setVertexBytes:&dv length:sizeof(dv) atIndex:5];
+    [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:3];
+    [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    std::array<u8, 4> px{};
+    [rt getBytes:px.data()
+        bytesPerRow:kRtSize * 4
+         fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+        mipmapLevel:0];
+    return px;
+  };
+
+  const auto mslPx = runDraw(mslH);
+  const auto airPx = runDraw(airH);
+  check(mslPx[0] >= 202u && mslPx[0] <= 206u && mslPx[1] >= 49u && mslPx[1] <= 53u &&
+            mslPx[2] >= 100u && mslPx[2] <= 104u,
+        "MSL flat relative def overlay rendered wrong color");
+  check(mslPx == airPx, "Direct AIR vs MSL flat relative def overlay GPU parity mismatch");
+  std::cout << "  Flat-Buffer Relative `def` Constant Overlay Direct AIR vs MSL GPU Oracle: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -3889,6 +4033,7 @@ int main() {
       testMetal4DeltaArchiveCompactionAndAtomicSwap(dev);
       testFfpDirectAirVsMslGpuParity(dev, q);
       testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(dev, q);
+      testFlatConstRelativeDefOverlayDualBackendGpuParity(dev, q);
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";
