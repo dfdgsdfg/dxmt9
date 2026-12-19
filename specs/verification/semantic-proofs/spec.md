@@ -10,8 +10,9 @@ tags: [specs, verification, semantic-proofs, lean4, metal, d3d9, spec]
 ## Overview
 
 This specification defines the **Source API (`Sem_D3D9`) → Transform (`Translate`)
-→ Target API (`Sem_Metal`)** formal verification architecture fulfilling
-[requirements.md](requirements.md) (`R-VERIF-18`–`21`).
+→ Target API (`Sem_Metal`)** formal verification and **Lean-first `constexpr`
+reflection** architecture fulfilling [requirements.md](requirements.md)
+(`R-VERIF-18`–`22`).
 
 While [ring-proofs](../ring-proofs/spec.md) (`R-VERIF-10`) and
 [formal-proofs](../formal-proofs/spec.md) (`R-VERIF-11`–`17`) prove stateful
@@ -33,8 +34,10 @@ flowchart LR
   TRANS --> SEM_MTL["Independent Metal Semantics<br/>Sem_Metal (Lean Spec Axioms)"]
   SEM_D3D -->|"Lift (exact pixel/channel/value map)"| EQ{"Lean 4 Theorem<br/>Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))"}
   SEM_MTL --> EQ
-  TRANS <-->|"dxmt9-semantics-lean-oracle<br/>dxmt9-semantics-lean-differential-spec"| CPP["Production C++ Owners<br/>core_format.cpp, dxmt9_direct_metal_constants.cpp,<br/>dxmt9_format_convert.cpp, dxmt9_draw_state.hpp"]
-  SEM_MTL <-->|"Hardware Axiom Grounding<br/>dxmt9-semantics-metal-gpu-oracle-spec"| GPU["Apple Silicon Metal GPU<br/>Actual Rasterizer, MSL & Direct AIR"]
+  TRANS <-->|"Tier 2: dxmt9-semantics-lean-oracle<br/>dxmt9-semantics-lean-differential-spec"| CPP["Production C++ Owners<br/>core_format.cpp, dxmt9_direct_metal_constants.cpp,<br/>dxmt9_format_convert.cpp, dxmt9_draw_state.hpp"]
+  TRANS -->|"Tier 1: dxmt9-semantics-codegen<br/>constexpr *.generated.hpp (zero-drift gate)"| GEN["Generated C++23 constexpr Tables<br/>d3d9_lock_flags_tables.generated.hpp<br/>dxmt9_state_tables.generated.hpp<br/>dxmt9_sm3_varying_tables.generated.hpp"]
+  GEN --> CPP
+  SEM_MTL <-->|"Tier 3: Hardware Axiom Grounding<br/>dxmt9-semantics-metal-gpu-oracle-spec"| GPU["Apple Silicon Metal GPU<br/>Actual Rasterizer, MSL & Direct AIR"]
 ```
 
 ### Why Three Non-Substitutable Layers Are Required
@@ -63,6 +66,7 @@ flowchart LR
 | **Priority 2** | `R-VERIF-19` | `ShaderSemantics.lean` | `src/dxmt9/shader/dxmt9_shader_varying_linkage.hpp`, `src/dxmt9/shader/dxmt9_shader_air_emitter.cpp`, `src/dxmt9/shader/dxmt9_shader_air_ops.cpp`, `src/dxmt9/shader/dxmt9_shader_runtime_abi.cpp`, `src/dxmt9/shader/dxmt9_shader_runtime_msl.cpp`, `src/dxmt9/shader/dxmt9_shader_ssa_msl.cpp`, `src/dxmt9/shader/dxmt9_draw_state.hpp` (`makeFsVolatile`, `resolveFfpFogActive`), `src/dxmt9/shader/dxmt9_vs_const_banks.hpp` | `dxmt9-shader-air-runtime-abi-spec` (flat & banked relative `def` overlay parity, SM3.0 `COLOR1+COLOR2+TANGENT0` GPU parity), `dxmt9_mul(0, NaN/Inf)` & `cmp` GPU parity, alpha-test discard probes |
 | **Priority 3** | `R-VERIF-20` | `StateFormatSemantics.lean` | `src/dxmt9/metal_base/dxmt9_format_convert.{hpp,cpp}` (`toPixelFormat`, `toSrgbPixelFormat`, `toShaderReadSwizzle`, `formatHasDepthAspect`, `formatHasStencilAspect`, `toFormatMetalPolicy`, `toCompareFunction`, `toBlendOperation`, `toBlendFactor`, `resolveLegacyBothBlendPair`, `toStencilOperation`, `toCullMode`, `toColorWriteMask`), `src/d3d9/wire/d3d9_lock_flags.hpp` (`normalizeD3d9LockFlags`, `classifyD3d9BufferLock`), `src/d3d9/pe/d3d9_pe_buffer_hazard.hpp`, `src/d3d9/provider/device_c_resources.cpp` (`lockFlagsToCore`), `src/d3d9/core/core_buffer.cpp` | `X8R8G8B8`/`X1R5G5B5` alpha-one, `L8`/`A8L8` swizzle, `D3DCULL_CW`/`CCW`, blend/compare readback, `dxmt9-discard-range-upload-spec` & `dxmt9-pe-buffer-lock-order-spec` (`0x3000` / `0x2010`) |
 | **Audit & Oracle** | `R-VERIF-21` | `AxiomAudit.lean`, `OracleMain.lean`, `../Dxmt9Semantics.lean` | `scripts/check/verify_lean_semantics.sh`, `tests/native/metal/semantics_lean_differential_prop_spec.cpp`, `tests/native/metal/semantics_metal_oracle_gpu_spec.mm` | `dxmt9-verify-lean-semantics`, `dxmt9-semantics-lean-differential-spec`, `dxmt9-semantics-metal-gpu-oracle-spec` |
+| **Reflection Codegen** | `R-VERIF-22` | `CodegenMain.lean` (`dxmt9-semantics-codegen`) | `scripts/codegen/gen_lean_semantics_tables.sh`, `src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp`, `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`, `src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp` | `gen_lean_semantics_tables.sh --check` inside `dxmt9-verify-lean-semantics` + zero-overhead `constexpr` consumption in PE (`d3d9.dll`) and Unix (`winemetal_dxmt9.so`) |
 
 ---
 
@@ -93,12 +97,42 @@ explicit extended IEEE value ADT (`ExtVal := zero | finite (v : Rat2) (nonzero) 
 
 ---
 
+## Lean-First Reflection Codegen Contract (`R-VERIF-22`)
+
+For finite total D3D9→Metal semantic decision tables, hand-maintaining a second
+copy in C++ creates unnecessary divergence risk even when a differential test
+exists. Instead, `dxmt9-semantics-codegen` evaluates the **proved** Lean 4
+functions directly and emits checked-in `*.generated.hpp` headers:
+
+| Generated Header | Owning Domain | Proved Lean 4 Functions Reflected | Consumer(s) |
+|---|---|---|---|
+| `src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp` | Shared PE/Unix wire (`<array>`, `<cstdint>` only) | `normalizeD3d9LockFlags`, `classifyD3d9BufferLock`, `d3d9BufferLockRequiresHazardFlush`, `lockFlagsToCore` over `Fin 16` | `src/d3d9/wire/d3d9_lock_flags.hpp` (PE COM, PE hazard policy, Unix provider, Core buffers) |
+| `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp` | `metal_base` leaf (`core_constants.hpp`, `dxmt9_metal_types.hpp`) | `toMetalCullMode`, `toMetalCompare`, `toMetalBlendOp`, `toMetalBlendFactor` (`15 × 2`), `resolveLegacyBothBlendPair`, `toMetalStencilOp`, `toMetalColorWriteMask` (`Fin 16`), `toSrgbPixelFormat`, `toShaderReadSwizzle`, `formatNeedsSwizzle`, `formatHasDepthAspect`, `formatHasStencilAspect` | `src/dxmt9/metal_base/dxmt9_format_convert.{hpp,cpp}` |
+| `src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp` | Pure C++ shader (`<array>`, `<cstdint>` only) | `classifySm3Varying` (`Fin 14 × Fin 16`), `texcoordLocn` (`Fin 16`), `extraVaryingLocn` (`Fin 10`), `resolveFragmentAlphaTestMode` (`Fin 2 × Fin 10`) | `src/dxmt9/shader/dxmt9_shader_varying_linkage.hpp`, `src/dxmt9/shader/dxmt9_draw_state.cpp` |
+
+### Why Checked-In `*.generated.hpp` + Drift Gate (Rather Than Build-Time Lean Invocation)
+
+1. Cross-compilation targets (`build-win32-x86-builtin`, `build-win32-x64-builtin`,
+   `build-x86_64-builtin`, `build-arm64-builtin`) and contributor machines
+   without `lake` installed compile directly with zero toolchain friction.
+2. `scripts/check/verify_lean_semantics.sh` builds `dxmt9-semantics-codegen`
+   and runs `scripts/codegen/gen_lean_semantics_tables.sh --check`, turning any
+   hand-edit or stale header into a hard verification failure.
+3. Every emitted table is `inline constexpr` / `constexpr noexcept`, guaranteeing
+   zero runtime overhead and zero Lean runtime dependency in all shipped binaries.
+
+---
+
 ## Verification Entry Points
 
+- `scripts/codegen/gen_lean_semantics_tables.sh` (`--check` to verify zero drift):
+  regenerates or drift-checks all Lean-first `*.generated.hpp` C++23 reflection
+  headers directly from `dxmt9-semantics-codegen`.
 - `scripts/check/verify_lean_semantics.sh` (`dxmt9-verify-lean-semantics`):
-  static `sorry`/`admit`/`axiom` scan, `lake build Dxmt9Semantics dxmt9-semantics-lean-oracle`
-  with `-DwarningAsError=true`, core-only `#print axioms` audit, and oracle smoke
-  test (exits `77` when `lake` is absent).
+  static `sorry`/`admit`/`axiom` scan, `lake build Dxmt9Semantics dxmt9-semantics-lean-oracle dxmt9-semantics-codegen`
+  with `-DwarningAsError=true`, core-only `#print axioms` audit, oracle smoke
+  test, and `gen_lean_semantics_tables.sh --check` drift verification (exits
+  `77` when `lake` is absent).
 - `dxmt9-semantics-lean-differential-spec`: drives `dxmt9-semantics-lean-oracle`
   side-by-side with production C++ translation functions across all Priority 1–3
   domains.

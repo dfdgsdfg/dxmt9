@@ -43,6 +43,8 @@ private def metalPixelFormatId : MetalPixelFormat → Nat
   | .rgba8Snorm => 72
   | .bgra8Unorm => 80
   | .bgra8UnormSrgb => 81
+  | .bgrx8Unorm => 8388688
+  | .bgrx8UnormSrgb => 8388689
   | .rgb10a2Unorm => 90
   | .bgr10a2Unorm => 94
   | .rg32Float => 105

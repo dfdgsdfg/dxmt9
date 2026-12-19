@@ -41,6 +41,7 @@ inductive D3dFormat where
 
 inductive MetalPixelFormat where
   | bgra8Unorm | bgra8UnormSrgb
+  | bgrx8Unorm | bgrx8UnormSrgb
   | rgba8Unorm | rgba8UnormSrgb
   | b5g6r5Unorm | bgr5a1Unorm | abgr4Unorm
   | a8Unorm
@@ -118,7 +119,7 @@ def semMetalRawRgba : MetalPixelFormat → RgbaSem
   | .rgb10a2Unorm | .bgr10a2Unorm
   | .bc1Rgba | .bc1RgbaSrgb | .bc2Rgba | .bc2RgbaSrgb | .bc3Rgba | .bc3RgbaSrgb =>
     { r := .r, g := .g, b := .b, a := .a }
-  | .b5g6r5Unorm =>
+  | .b5g6r5Unorm | .bgrx8Unorm | .bgrx8UnormSrgb =>
     { r := .r, g := .g, b := .b, a := .one }
   | .a8Unorm =>
     { r := .zero, g := .zero, b := .zero, a := .a }
@@ -512,13 +513,14 @@ def toSrgbPixelFormat : MetalPixelFormat → MetalPixelFormat
   | .rg8Unorm => .rg8UnormSrgb
   | .rgba8Unorm => .rgba8UnormSrgb
   | .bgra8Unorm => .bgra8UnormSrgb
+  | .bgrx8Unorm => .bgrx8UnormSrgb
   | .bc1Rgba => .bc1RgbaSrgb
   | .bc2Rgba => .bc2RgbaSrgb
   | .bc3Rgba => .bc3RgbaSrgb
   | other => other
 
 def isSrgbCapableBase : MetalPixelFormat → Bool
-  | .r8Unorm | .rg8Unorm | .rgba8Unorm | .bgra8Unorm
+  | .r8Unorm | .rg8Unorm | .rgba8Unorm | .bgra8Unorm | .bgrx8Unorm
   | .bc1Rgba | .bc2Rgba | .bc3Rgba => true
   | _ => false
 

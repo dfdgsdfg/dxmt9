@@ -21,7 +21,7 @@ discovery/final integration evidence. The normative contract is
 `specs/verification/requirements.md` (`R-VERIF-1.5`–`1.8`, `R-VERIF-6.4`),
 `specs/verification/ring-proofs/requirements.md` (`R-VERIF-10.1`–`10.9`),
 `specs/verification/formal-proofs/requirements.md` (`R-VERIF-11.1`–`17.2`), and
-`specs/verification/semantic-proofs/requirements.md` (`R-VERIF-18.1`–`21.3`).
+`specs/verification/semantic-proofs/requirements.md` (`R-VERIF-18.1`–`22.4`).
 Use [test selection and replay](test.rules.md) for generated cases and
 temporal controls. A high-cost input can motivate a change before this
 sequence begins. Promotion still requires the applicable layers below.
@@ -47,17 +47,21 @@ bounds, and arbitrary-length trace refinement when a lane changes any of these:
 - **Tier 3 shader policy tables (`R-VERIF-16`):** AIR sampler cache-axis
   projection, direct VS constant-bank slot/upload decisions, dual-backend
   key isolation, or `ps_3_0+` FFP fog/alpha gating;
-- **API semantic translation (`R-VERIF-18`–`21`):** D3D9-to-Metal coordinate /
+- **API semantic translation (`R-VERIF-18`–`22`):** D3D9-to-Metal coordinate /
   half-pixel / `POSITIONT` / `VPOS` / cull / depth-bias transforms, shader
-  `def`-overlay / address-clamp / ALU / `FsVolatile` / FFP fog lowering, or
-  format / swizzle / blend / stencil / compare / write-mask / `D3DLOCK_*`
-  bitmask-precedence tables — prove
+  `def`-overlay / address-clamp / ALU / `FsVolatile` / FFP fog / SM3.0 varying
+  lowering, or format / swizzle / blend / stencil / compare / write-mask /
+  `D3DLOCK_*` bitmask-precedence tables — prove
   `Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))` against independent source and
-  target API models instead of self-testing the C++ formula. Always model from
-  raw D3D9 `DWORD` bitmasks and enum values (including combined/undocumented
-  flag combinations such as `D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE`), never
-  from pre-decoded booleans that hide PE↔Unix decoding drift; route PE and Unix
-  through one shared pure decoder header under `src/d3d9/wire/`;
+  target API models instead of self-testing the C++ formula. For finite total
+  lookup tables (`R-VERIF-22`), make Lean 4 the single source of truth via
+  `dxmt9-semantics-codegen` (`scripts/codegen/gen_lean_semantics_tables.sh`)
+  emitting zero-overhead `constexpr` `*.generated.hpp` headers verified for
+  zero drift by `verify_lean_semantics.sh`. Always model from raw D3D9 `DWORD`
+  bitmasks and enum values (including combined/undocumented flag combinations
+  such as `D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE`), never from pre-decoded
+  booleans that hide PE↔Unix decoding drift; route PE and Unix through one
+  shared pure decoder header under `src/d3d9/wire/`;
 - worker/coordinator interleavings, wakeups, joins, or failure boundaries.
 
 Other pure value helpers outside `R-VERIF-18`–`20` may use unit/property tests.

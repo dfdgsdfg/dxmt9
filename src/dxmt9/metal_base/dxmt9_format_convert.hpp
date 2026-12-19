@@ -7,6 +7,7 @@
 
 #include "dxmt9/core.hpp"
 #include "dxmt9_objc_handle.hpp"
+#include "dxmt9_state_tables.generated.hpp"
 
 #include <cstdint>
 
@@ -88,13 +89,14 @@ metal_base::BlendOperation toBlendOperation(u32 value);
 metal_base::BlendFactor toBlendFactor(u32 value, bool alphaLane = false);
 // D3D9 legacy pair rule: D3DBLEND_BOTHSRCALPHA forces (SrcAlpha, InvSrcAlpha)
 // and D3DBLEND_BOTHINVSRCALPHA forces (InvSrcAlpha, SrcAlpha) regardless of dst.
+// Reflected from Lean 4 (`StateFormatSemantics.lean`, R-VERIF-20.2 / R-VERIF-22).
 inline constexpr void resolveLegacyBothBlendPair(u32& src, u32& dst) noexcept {
-  if (src == static_cast<u32>(core::BlendFactor::BothSrcAlpha)) {
-    src = static_cast<u32>(core::BlendFactor::SrcAlpha);
-    dst = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
-  } else if (src == static_cast<u32>(core::BlendFactor::BothInvSrcAlpha)) {
-    src = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
-    dst = static_cast<u32>(core::BlendFactor::SrcAlpha);
+  if (src < generated::kLegacyBothBlendPairTable.size()) {
+    const auto& entry = generated::kLegacyBothBlendPairTable[src];
+    if (entry.overridesDst) {
+      src = entry.src;
+      dst = entry.dst;
+    }
   }
 }
 metal_base::CullMode toCullMode(u32 value);

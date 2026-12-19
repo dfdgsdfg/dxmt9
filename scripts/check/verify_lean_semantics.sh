@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Verify the pure Lean 4 API semantic translation proof package (R-VERIF-18..21):
+# Verify the pure Lean 4 API semantic translation proof package (R-VERIF-18..22):
 #  1. Exits 77 (Meson SKIP) when `lake` is not installed on the host.
 #  2. Static-scans all Dxmt9Semantics proof modules for forbidden `sorry`/`admit`/`axiom`.
-#  3. Builds `Dxmt9Semantics` and `dxmt9-semantics-lean-oracle` with `-DwarningAsError=true`.
-#  4. Audits `#print axioms` output across `Dxmt9Semantics/AxiomAudit.lean` (>= 35 theorems)
+#  3. Builds `Dxmt9Semantics`, `dxmt9-semantics-lean-oracle`, and `dxmt9-semantics-codegen`
+#     with `-DwarningAsError=true`.
+#  4. Audits `#print axioms` output across `Dxmt9Semantics/AxiomAudit.lean` (>= 50 theorems)
 #     for zero `sorryAx` and core-only axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #  5. Smoke-tests the executable differential oracle.
+#  6. Runs `scripts/codegen/gen_lean_semantics_tables.sh --check` to reject any drift
+#     in checked-in `*.generated.hpp` C++23 constexpr reflection headers.
 
 set -euo pipefail
 
@@ -31,6 +34,7 @@ required_files=(
   "Dxmt9Semantics/StateFormatSemantics.lean"
   "Dxmt9Semantics/AxiomAudit.lean"
   "Dxmt9Semantics/OracleMain.lean"
+  "Dxmt9Semantics/CodegenMain.lean"
 )
 for rel in "${required_files[@]}"; do
   if [[ ! -f "$lean_dir/$rel" ]]; then
@@ -60,6 +64,7 @@ done
 pushd "$lean_dir" >/dev/null
 lake build Dxmt9Semantics
 lake build dxmt9-semantics-lean-oracle
+lake build dxmt9-semantics-codegen
 sem_audit_output="$(lake env lean Dxmt9Semantics/AxiomAudit.lean 2>&1)"
 popd >/dev/null
 
@@ -133,3 +138,6 @@ if [[ "$smoke_out" != "$expected_out" ]]; then
   exit 1
 fi
 echo "verify_lean_semantics: oracle smoke PASS"
+
+bash "$repo_root/scripts/codegen/gen_lean_semantics_tables.sh" --check
+echo "verify_lean_semantics: constexpr reflection codegen drift check PASS"

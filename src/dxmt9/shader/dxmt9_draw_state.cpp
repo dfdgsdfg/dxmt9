@@ -1,4 +1,5 @@
 #include "dxmt9_draw_state.hpp"
+#include "dxmt9_sm3_varying_tables.generated.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 
 #include <algorithm>
@@ -77,13 +78,17 @@ bool fragmentFogCouldApply(std::span<const u32> rawRenderStates) {
 
 namespace {
 constexpr std::uint8_t encodeAlphaTestMode(bool enabled, u32 func) noexcept {
-  if (!enabled) return 0u;
-  return (func >= 1u && func <= 7u) ? static_cast<std::uint8_t>(func) : 0u;
+  const std::size_t enIdx = enabled ? 1u : 0u;
+  return func < shaders::generated::kAlphaTestModeTable[enIdx].size()
+             ? shaders::generated::kAlphaTestModeTable[enIdx][func]
+             : 0u;
 }
 constexpr std::uint8_t encodeFogConfig(ResolvedFragmentFog fog) noexcept {
+  const std::size_t srcIdx = fog.fogSource != 0u ? 1u : 0u;
   if (fog.fogMode == static_cast<u32>(FogMode::None)) return 0u;
-  if (fog.fogSource != 0u) return 4u;
-  return (fog.fogMode >= 1u && fog.fogMode <= 3u) ? static_cast<std::uint8_t>(fog.fogMode) : 0u;
+  return fog.fogMode < shaders::generated::kFogConfigTable.size()
+             ? shaders::generated::kFogConfigTable[fog.fogMode][srcIdx]
+             : (srcIdx != 0u ? 4u : 0u);
 }
 }  // namespace
 

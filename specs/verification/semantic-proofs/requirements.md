@@ -1,8 +1,8 @@
 ---
 type: "Spec Requirements"
 title: "API Semantic Translation Verification Requirements (D3D9 -> Transform -> Metal)"
-description: "Source-API to Transform to Target-API commutative-diagram proofs in Lean 4, C++ differential oracle binding, and Metal GPU hardware grounding for coordinate/rasterization semantics (Priority 1), shader constant/ALU lowering semantics (Priority 2), and state/format/swizzle translation semantics (Priority 3)."
-tags: [specs, verification, semantic-proofs, lean4, metal, d3d9, requirements]
+description: "Source-API to Transform to Target-API commutative-diagram proofs in Lean 4, Lean-first C++ constexpr reflection codegen, C++ differential oracle binding, and Metal GPU hardware grounding for coordinate/rasterization semantics (Priority 1), shader constant/ALU/varying lowering semantics (Priority 2), state/format/swizzle/lock-flag translation semantics (Priority 3), and verified table reflection (R-VERIF-22)."
+tags: [specs, verification, semantic-proofs, lean4, metal, d3d9, codegen, requirements]
 ---
 
 # API Semantic Translation Verification Requirements (D3D9 -> Transform -> Metal)
@@ -283,3 +283,59 @@ hardware to ground the `Sem_Metal` axioms:
 3. **State & format grounding**: verify GPU pixel readback for `X8R8G8B8`
    alpha-one swizzle, `L8`/`A8L8` channel broadcast, `D3DCULL_CW`/`CCW`
    polarity, and `FsVolatile` alpha-test discard thresholds.
+
+---
+
+## 22. Lean-First Verified `constexpr` Reflection Architecture
+
+Traceability: `specs/verification/lean/Dxmt9Semantics/CodegenMain.lean`,
+`scripts/codegen/gen_lean_semantics_tables.sh`,
+`scripts/check/verify_lean_semantics.sh`,
+`src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp`,
+`src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp`.
+
+**R-VERIF-22.1 (Single source of truth for finite total semantic tables)**
+Every proved finite total D3D9→Metal lookup table or classification function in
+`Dxmt9Semantics` — including `D3DLOCK_*` `Fin 16` precedence tables
+(`R-VERIF-20.4`), compare/blend-op/blend-factor/legacy-both-pair/cull/stencil/
+color-write-mask/swizzle/aspect/sRGB tables (`R-VERIF-18.3`, `R-VERIF-20.1`–`20.3`),
+and `Fin 14 × Fin 16` SM3.0 varying classification tables (`R-VERIF-19.5`) — MUST
+be generated directly from the proved Lean 4 definitions by
+`dxmt9-semantics-codegen` into checked-in deterministic `*.generated.hpp`
+reflection headers rather than hand-duplicated in C++.
+
+**R-VERIF-22.2 (Zero-overhead, zero-runtime-dependency PE/Unix compatibility)**
+Generated `*.generated.hpp` reflection headers MUST:
+1. Contain only pure C++20/23 `constexpr` tables and `constexpr noexcept` lookup
+   helpers using standard headers (`<array>`, `<cstdint>`) and the owning
+   domain's leaf type headers (never Objective-C, Metal frameworks, `<windows.h>`,
+   or any Lean runtime/FFI library).
+2. Respect all domain-boundary and style rules enforced by
+   `scripts/check/audit_code_style.py` (`#pragma once`, 2-space indentation,
+   LF endings, zero trailing whitespace, domain-local include rules) so both PE
+   (`d3d9.dll` x86/x64) and Unix (`winemetal_dxmt9.so` arm64/x86_64) build
+   without invoking Lean at compile time.
+3. Use frozen ABI-stable `std::array` indices for Microsoft D3D9 wire ordinals
+   and bitmasks (`D3DCMPFUNC`, `D3DBLEND`, `D3DCULL`, `D3DSTENCILOP`,
+   `D3DLOCK_*`, `D3DDECLUSAGE`), and symbolic C++ enum labels (`core::Format::*`,
+   `metal_base::PixelFormat::*`) for internal enums whose ordinal layout may evolve.
+
+**R-VERIF-22.3 (Zero-drift regeneration and CI gate)**
+`scripts/codegen/gen_lean_semantics_tables.sh` MUST support both regeneration
+(default) and byte-exact verification (`--check`). `scripts/check/verify_lean_semantics.sh`
+(`dxmt9-verify-lean-semantics`) MUST build `dxmt9-semantics-codegen` and execute
+`gen_lean_semantics_tables.sh --check` on every verification run, failing
+immediately if any checked-in `*.generated.hpp` header drifts from the proved
+Lean 4 definitions.
+
+**R-VERIF-22.4 (Three-tier formalization scope boundary)**
+Verification MUST separate concerns across three non-overlapping tiers:
+1. **Tier 1 (Lean-first `constexpr` reflection)**: finite total decision tables
+   and classifications emitted into `*.generated.hpp` headers.
+2. **Tier 2 (Lean spec + executable differential oracle)**: unbounded, rational,
+   or structured pure algorithms (`halfPixelFixup`, `def`-overlay folds,
+   `VSOutLayout` extra-slot management, ring/pass/lifetime models) checked via
+   `dxmt9-semantics-lean-oracle` + `dxmt9-semantics-lean-differential-spec`.
+3. **Tier 3 (Metal GPU hardware grounding)**: real Apple Silicon execution
+   (`dxmt9-semantics-metal-gpu-oracle-spec`) grounding `Sem_Metal` axioms.

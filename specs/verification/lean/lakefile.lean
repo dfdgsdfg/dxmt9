@@ -51,3 +51,6 @@ lean_exe «dxmt9-formal-lean-oracle» where
 
 lean_exe «dxmt9-semantics-lean-oracle» where
   root := `Dxmt9Semantics.OracleMain
+
+lean_exe «dxmt9-semantics-codegen» where
+  root := `Dxmt9Semantics.CodegenMain

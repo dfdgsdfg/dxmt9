@@ -32,3 +32,12 @@ agree on it; never edit generated build outputs.
   producer transition table for TLC model alignment.
 - `gen_pe_composed_tables.py` — generates or checks the TLA translations of the
   production recorder-settlement and StateBlock repeated-value tables.
+
+## Lean 4 Semantic Reflection Generators (`verify_lean_semantics.sh`)
+
+- `gen_lean_semantics_tables.sh` — invokes `dxmt9-semantics-codegen`
+  (`specs/verification/lean/Dxmt9Semantics/CodegenMain.lean`) to regenerate or
+  drift-check (`--check`) the checked-in C++23 `constexpr` reflection headers
+  (`src/d3d9/wire/d3d9_lock_flags_tables.generated.hpp`,
+  `src/dxmt9/metal_base/dxmt9_state_tables.generated.hpp`,
+  `src/dxmt9/shader/dxmt9_sm3_varying_tables.generated.hpp`).

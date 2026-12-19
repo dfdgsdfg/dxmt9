@@ -16,6 +16,7 @@
 //     high TEXCOORD8..15 and extra SM3.0 varyings).
 
 #include "dxmt9_shader_sources.hpp"
+#include "dxmt9_sm3_varying_tables.generated.hpp"
 
 #include <cstdint>
 
@@ -43,23 +44,10 @@ enum class Sm3VaryingKind : std::uint8_t {
 };
 
 constexpr Sm3VaryingKind classifySm3Varying(std::uint8_t usage, std::uint8_t usageIndex) noexcept {
-  switch (usage) {
-    case 0u:  // D3DDECLUSAGE_POSITION
-    case 9u:  // D3DDECLUSAGE_POSITIONT
-      return usageIndex == 0u ? Sm3VaryingKind::Position0 : Sm3VaryingKind::Extra;
-    case 4u:  // D3DDECLUSAGE_PSIZE
-      return usageIndex == 0u ? Sm3VaryingKind::PointSize0 : Sm3VaryingKind::Extra;
-    case 5u:  // D3DDECLUSAGE_TEXCOORD
-      return usageIndex < kMaxVsOutTexcoords ? Sm3VaryingKind::Texcoord : Sm3VaryingKind::Extra;
-    case 10u:  // D3DDECLUSAGE_COLOR
-      if (usageIndex == 0u) return Sm3VaryingKind::Color0;
-      if (usageIndex == 1u) return Sm3VaryingKind::Color1;
-      return Sm3VaryingKind::Extra;
-    case 11u:  // D3DDECLUSAGE_FOG
-      return usageIndex == 0u ? Sm3VaryingKind::Fog0 : Sm3VaryingKind::Extra;
-    default:
-      return Sm3VaryingKind::Extra;
+  if (usage < generated::kSm3MaxUsageCount && usageIndex < generated::kSm3MaxUsageIndexCount) {
+    return static_cast<Sm3VaryingKind>(generated::kSm3VaryingKindTable[usage][usageIndex]);
   }
+  return Sm3VaryingKind::Extra;
 }
 
 constexpr bool isSm3Interpolator(std::uint8_t usage, std::uint8_t usageIndex) noexcept {

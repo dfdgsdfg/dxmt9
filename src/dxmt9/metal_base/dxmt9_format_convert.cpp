@@ -3,15 +3,10 @@
 
 namespace dxmt9::convert {
 
-using core::BlendFactor;
-using core::BlendOp;
-using core::CompareFunc;
-using core::CullMode;
 using core::Format;
 using core::IndexType;
 using core::Pool;
 using core::PrimitiveType;
-using core::StencilOp;
 using core::SurfaceDesc;
 using core::TextureDesc;
 using core::TextureType;
@@ -19,7 +14,6 @@ using core::UsageDepthStencil;
 using core::UsageDynamic;
 using core::UsageRenderTarget;
 using metal_base::BlendOperation;
-using metal_base::ColorWriteMask;
 using metal_base::CompareFunction;
 using metal_base::PixelFormat;
 using metal_base::ResourceOptions;
@@ -33,39 +27,6 @@ namespace {
 constexpr TextureSwizzleChannels kIdentitySwizzle{TextureSwizzle::Red, TextureSwizzle::Green,
                                                   TextureSwizzle::Blue, TextureSwizzle::Alpha};
 
-struct ShaderReadSwizzlePolicy {
-  bool needsSwizzle = false;
-  TextureSwizzleChannels swizzle = kIdentitySwizzle;
-};
-
-ShaderReadSwizzlePolicy shaderReadSwizzlePolicy(Format format) {
-  switch (format) {
-    case Format::X8R8G8B8:
-    case Format::X8B8G8R8:
-    case Format::X1R5G5B5:
-      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::Green,
-                                           TextureSwizzle::Blue, TextureSwizzle::One}};
-    case Format::R16F:
-    case Format::R32F:
-      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::One,
-                                           TextureSwizzle::One, TextureSwizzle::One}};
-    case Format::G16R16F:
-    case Format::G32R32F:
-    case Format::G16R16:
-      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::Green,
-                                           TextureSwizzle::One, TextureSwizzle::One}};
-    case Format::L8:
-    case Format::L16:
-      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::Red,
-                                           TextureSwizzle::Red, TextureSwizzle::One}};
-    case Format::A8L8:
-      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::Red,
-                                           TextureSwizzle::Red, TextureSwizzle::Green}};
-    default:
-      return {};
-  }
-}
-
 bool isRenderTargetTexture(const TextureDesc& desc) {
   return (desc.usage & UsageRenderTarget) != 0 || (desc.usage & UsageDepthStencil) != 0;
 }
@@ -76,13 +37,10 @@ bool suppressesTexturePixelFormatViews(const TextureDesc& desc,
   if (!isRenderTargetTexture(desc)) {
     return false;
   }
-  const bool suppressibleFloatRtFormat =
-      desc.format == Format::R32F || desc.format == Format::R16F ||
-      desc.format == Format::G16R16F || desc.format == Format::G32R32F;
-  const bool suppressibleX8RtFormat =
-      desc.format == Format::X8R8G8B8 || desc.format == Format::X8B8G8R8;
-  return (suppressRenderTargetPixelFormatView && suppressibleFloatRtFormat) ||
-         (suppressX8RenderTargetPixelFormatView && suppressibleX8RtFormat);
+  return (suppressRenderTargetPixelFormatView &&
+          generated::lookupSuppressibleFloatRtFormat(desc.format)) ||
+         (suppressX8RenderTargetPixelFormatView &&
+          generated::lookupSuppressibleX8RtFormat(desc.format));
 }
 
 TextureUsage textureUsageWithPixelFormatView(TextureUsage usage, bool needsPixelFormatView) {
@@ -95,126 +53,12 @@ TextureUsage textureUsageWithPixelFormatView(TextureUsage usage, bool needsPixel
 }  // namespace
 
 PixelFormat toPixelFormat(Format format, const core::BackendLimits& limits) {
-  switch (format) {
-    case Format::A8R8G8B8:
-    case Format::X8R8G8B8:
-      return PixelFormat::BGRA8Unorm;
-    case Format::A8B8G8R8:
-    case Format::X8B8G8R8:
-      return PixelFormat::RGBA8Unorm;
-    case Format::R5G6B5:
-      return PixelFormat::B5G6R5Unorm;
-    case Format::A1R5G5B5:
-    case Format::X1R5G5B5:
-      return PixelFormat::BGR5A1Unorm;
-    case Format::A4R4G4B4:
-      return PixelFormat::ABGR4Unorm;
-    case Format::A8:
-      return PixelFormat::A8Unorm;
-    case Format::A16B16G16R16F:
-      return PixelFormat::RGBA16Float;
-    case Format::A32B32G32R32F:
-      return PixelFormat::RGBA32Float;
-    case Format::G16R16F:
-      return PixelFormat::RG16Float;
-    case Format::R16F:
-      return PixelFormat::R16Float;
-    case Format::G32R32F:
-      return PixelFormat::RG32Float;
-    case Format::R32F:
-      return PixelFormat::R32Float;
-    case Format::A16B16G16R16:
-      return PixelFormat::RGBA16Unorm;
-    case Format::Q16W16V16U16:
-      // Signed twin of A16B16G16R16: 4x16-bit signed normalized.
-      return PixelFormat::RGBA16Snorm;
-    case Format::G16R16:
-      return PixelFormat::RG16Unorm;
-    case Format::A2R10G10B10:
-      return PixelFormat::RGB10A2Unorm;
-    case Format::A2B10G10R10:
-      return PixelFormat::BGR10A2Unorm;
-    case Format::L8:
-      return PixelFormat::R8Unorm;
-    case Format::L16:
-      return PixelFormat::R16Unorm;
-    case Format::A8L8:
-      return PixelFormat::RG8Unorm;
-    case Format::V8U8:
-      return PixelFormat::RG8Snorm;
-    case Format::Q8W8V8U8:
-      return PixelFormat::RGBA8Snorm;
-    case Format::V16U16:
-      return PixelFormat::RG16Snorm;
-    case Format::DXT1:
-      return PixelFormat::BC1_RGBA;
-    case Format::DXT2:
-    case Format::DXT3:
-      return PixelFormat::BC2_RGBA;
-    case Format::DXT4:
-    case Format::DXT5:
-      return PixelFormat::BC3_RGBA;
-    case Format::ATI1:
-    case Format::BC4:
-      return PixelFormat::BC4_RUnorm;
-    case Format::ATI2:
-    case Format::BC5:
-      return PixelFormat::BC5_RGUnorm;
-    case Format::D24S8:
-      if (limits.supportsDepth24Stencil8) {
-        return PixelFormat::Depth24Unorm_Stencil8;
-      }
-      return limits.supportsDepth32FloatStencil8 ? PixelFormat::Depth32Float_Stencil8
-                                                 : PixelFormat::Depth32Float;
-    case Format::D24X8:
-      // D24X8 has no stencil aspect (X8 is unused padding). On Apple Silicon
-      // (supportsDepth24Stencil8 == false), back it with 4-byte Depth32Float
-      // rather than 8-byte Depth32Float_Stencil8 (matching D9VK) to halve
-      // shadow-map VRAM and read/write bandwidth.
-      return limits.supportsDepth24Stencil8 ? PixelFormat::Depth24Unorm_Stencil8
-                                            : PixelFormat::Depth32Float;
-    case Format::D16:
-    case Format::D16_LOCKABLE:
-    case Format::DF16:
-      return PixelFormat::Depth16Unorm;
-    case Format::D32:
-    case Format::D32F_LOCKABLE:
-    case Format::D32_LOCKABLE:
-    case Format::INTZ:
-    case Format::DF24:
-      // INTZ/DF16/DF24: vendor depth-as-color sampler formats. Backed by Depth32Float
-      // on Metal; shader samples receive the depth value in .r. Texture
-      // usage must include both ShaderRead and RenderTarget — handled
-      // by toTextureUsage() via the UsageDepthStencil branch.
-      return PixelFormat::Depth32Float;
-    case Format::D24FS8:
-      return PixelFormat::Depth32Float_Stencil8;
-    default:
-      return PixelFormat::BGRA8Unorm;
-  }
+  return generated::lookupMetalPixelFormat(format, limits.supportsDepth24Stencil8,
+                                           limits.supportsDepth32FloatStencil8);
 }
 
 PixelFormat toSrgbPixelFormat(PixelFormat format) {
-  switch (format) {
-    case PixelFormat::R8Unorm:
-      return PixelFormat::R8Unorm_sRGB;
-    case PixelFormat::RG8Unorm:
-      return PixelFormat::RG8Unorm_sRGB;
-    case PixelFormat::RGBA8Unorm:
-      return PixelFormat::RGBA8Unorm_sRGB;
-    case PixelFormat::BGRA8Unorm:
-      return PixelFormat::BGRA8Unorm_sRGB;
-    case PixelFormat::BGRX8Unorm:
-      return PixelFormat::BGRX8Unorm_sRGB;
-    case PixelFormat::BC1_RGBA:
-      return PixelFormat::BC1_RGBA_sRGB;
-    case PixelFormat::BC2_RGBA:
-      return PixelFormat::BC2_RGBA_sRGB;
-    case PixelFormat::BC3_RGBA:
-      return PixelFormat::BC3_RGBA_sRGB;
-    default:
-      return format;
-  }
+  return generated::lookupSrgbPixelFormat(format);
 }
 
 PixelFormat toPixelFormat(Format format, const core::BackendLimits& limits, bool srgb) {
@@ -255,32 +99,11 @@ float toMetalDepthBiasConstant(float normalizedBias, Format logicalDepthFormat,
 }
 
 bool formatHasStencilAspect(Format format) {
-  switch (format) {
-    case Format::D24S8:
-    case Format::D24FS8:
-      return true;
-    default:
-      return false;
-  }
+  return generated::lookupFormatHasStencilAspect(format);
 }
 
 bool formatHasDepthAspect(Format format) {
-  switch (format) {
-    case Format::D24S8:
-    case Format::D24X8:
-    case Format::D16:
-    case Format::D32:
-    case Format::D32F_LOCKABLE:
-    case Format::D32_LOCKABLE:
-    case Format::D16_LOCKABLE:
-    case Format::D24FS8:
-    case Format::INTZ:
-    case Format::DF16:
-    case Format::DF24:
-      return true;
-    default:
-      return false;
-  }
+  return generated::lookupFormatHasDepthAspect(format);
 }
 
 metal_base::TextureType toTextureType(TextureType type, bool multisample) {
@@ -300,7 +123,7 @@ metal_base::TextureType toTextureType(TextureType type, bool multisample) {
 }
 
 bool formatNeedsShaderReadSwizzle(Format format) {
-  return shaderReadSwizzlePolicy(format).needsSwizzle;
+  return generated::lookupShaderReadSwizzle(format).needsSwizzle;
 }
 
 bool suppressRenderTargetPixelFormatViewEnabled() {
@@ -333,7 +156,7 @@ bool textureNeedsShaderReadView(const TextureDesc& desc) {
 }
 
 TextureSwizzleChannels toShaderReadSwizzle(Format format) {
-  return shaderReadSwizzlePolicy(format).swizzle;
+  return generated::lookupShaderReadSwizzle(format).swizzle;
 }
 
 std::uint16_t toShaderReadViewSliceCount(TextureType type) {
@@ -366,7 +189,7 @@ FormatMetalPolicy toFormatMetalPolicy(const TextureDesc& desc, const core::Backe
   FormatMetalPolicy policy{};
   policy.pixelFormat = toPixelFormat(desc.format, limits);
   policy.srgbPixelFormat = toSrgbPixelFormat(policy.pixelFormat);
-  const auto swizzlePolicy = shaderReadSwizzlePolicy(desc.format);
+  const auto swizzlePolicy = generated::lookupShaderReadSwizzle(desc.format);
   policy.shaderReadSwizzle = swizzlePolicy.swizzle;
 
   const bool suppressPixelFormatViews = suppressesTexturePixelFormatViews(
@@ -452,128 +275,33 @@ metal_base::IndexType toIndexType(IndexType type) {
 }
 
 CompareFunction toCompareFunction(u32 value) {
-  switch (static_cast<CompareFunc>(value)) {
-    case CompareFunc::Never:
-      return CompareFunction::Never;
-    case CompareFunc::Less:
-      return CompareFunction::Less;
-    case CompareFunc::Equal:
-      return CompareFunction::Equal;
-    case CompareFunc::LessEqual:
-      return CompareFunction::LessEqual;
-    case CompareFunc::Greater:
-      return CompareFunction::Greater;
-    case CompareFunc::NotEqual:
-      return CompareFunction::NotEqual;
-    case CompareFunc::GreaterEqual:
-      return CompareFunction::GreaterEqual;
-    case CompareFunc::Always:
-      return CompareFunction::Always;
-  }
-  return CompareFunction::Always;
+  return value < generated::kCompareFunctionTable.size() ? generated::kCompareFunctionTable[value]
+                                                         : generated::kCompareFunctionTable[0];
 }
 
 BlendOperation toBlendOperation(u32 value) {
-  switch (static_cast<BlendOp>(value)) {
-    case BlendOp::Add:
-      return BlendOperation::Add;
-    case BlendOp::Subtract:
-      return BlendOperation::Subtract;
-    case BlendOp::RevSubtract:
-      return BlendOperation::ReverseSubtract;
-    case BlendOp::Min:
-      return BlendOperation::Min;
-    case BlendOp::Max:
-      return BlendOperation::Max;
-  }
-  return BlendOperation::Add;
+  return value < generated::kBlendOperationTable.size() ? generated::kBlendOperationTable[value]
+                                                        : generated::kBlendOperationTable[0];
 }
 
 metal_base::BlendFactor toBlendFactor(u32 value, bool alphaLane) {
-  switch (static_cast<BlendFactor>(value)) {
-    case BlendFactor::Zero:
-      return metal_base::BlendFactor::Zero;
-    case BlendFactor::One:
-      return metal_base::BlendFactor::One;
-    case BlendFactor::SrcColor:
-      return metal_base::BlendFactor::SourceColor;
-    case BlendFactor::InvSrcColor:
-      return metal_base::BlendFactor::OneMinusSourceColor;
-    case BlendFactor::SrcAlpha:
-      return metal_base::BlendFactor::SourceAlpha;
-    case BlendFactor::InvSrcAlpha:
-      return metal_base::BlendFactor::OneMinusSourceAlpha;
-    case BlendFactor::DestAlpha:
-      return metal_base::BlendFactor::DestinationAlpha;
-    case BlendFactor::InvDestAlpha:
-      return metal_base::BlendFactor::OneMinusDestinationAlpha;
-    case BlendFactor::DestColor:
-      return metal_base::BlendFactor::DestinationColor;
-    case BlendFactor::InvDestColor:
-      return metal_base::BlendFactor::OneMinusDestinationColor;
-    case BlendFactor::SrcAlphaSat:
-      // D3DBLEND_SRCALPHASAT is (f, f, f, 1), where
-      // f = min(src.a, 1 - dst.a). Metal's SourceAlphaSaturated factor is
-      // valid for the RGB lanes; the alpha lane must use One to preserve
-      // D3D9 destination-alpha feedback for repeated additive light passes.
-      return alphaLane ? metal_base::BlendFactor::One
-                       : metal_base::BlendFactor::SourceAlphaSaturated;
-    case BlendFactor::BothSrcAlpha:
-      return metal_base::BlendFactor::SourceAlpha;
-    case BlendFactor::BothInvSrcAlpha:
-      return metal_base::BlendFactor::OneMinusSourceAlpha;
-    case BlendFactor::BlendFactor:
-      return alphaLane ? metal_base::BlendFactor::BlendAlpha : metal_base::BlendFactor::BlendColor;
-    case BlendFactor::InvBlendFactor:
-      return alphaLane ? metal_base::BlendFactor::OneMinusBlendAlpha
-                       : metal_base::BlendFactor::OneMinusBlendColor;
-  }
-  return metal_base::BlendFactor::One;
+  const std::size_t lane = alphaLane ? 1u : 0u;
+  return value < generated::kBlendFactorTable.size() ? generated::kBlendFactorTable[value][lane]
+                                                     : generated::kBlendFactorTable[0][lane];
 }
 
 metal_base::CullMode toCullMode(u32 value) {
-  switch (static_cast<CullMode>(value)) {
-    case CullMode::None:
-      return metal_base::CullMode::None;
-    // The draw encoder sets front-facing winding to clockwise to match D3D9.
-    // Therefore D3DCULL_CW culls front faces and D3DCULL_CCW culls back faces.
-    case CullMode::Cw:
-      return metal_base::CullMode::Front;
-    case CullMode::Ccw:
-      return metal_base::CullMode::Back;
-  }
-  return metal_base::CullMode::None;
+  return value < generated::kCullModeTable.size() ? generated::kCullModeTable[value]
+                                                  : generated::kCullModeTable[0];
 }
 
 StencilOperation toStencilOperation(u32 value) {
-  switch (static_cast<StencilOp>(value)) {
-    case StencilOp::Keep:
-      return StencilOperation::Keep;
-    case StencilOp::Zero:
-      return StencilOperation::Zero;
-    case StencilOp::Replace:
-      return StencilOperation::Replace;
-    case StencilOp::IncrSat:
-      return StencilOperation::IncrementClamp;
-    case StencilOp::DecrSat:
-      return StencilOperation::DecrementClamp;
-    case StencilOp::Invert:
-      return StencilOperation::Invert;
-    case StencilOp::Incr:
-      return StencilOperation::IncrementWrap;
-    case StencilOp::Decr:
-      return StencilOperation::DecrementWrap;
-  }
-  return StencilOperation::Keep;
+  return value < generated::kStencilOperationTable.size() ? generated::kStencilOperationTable[value]
+                                                          : generated::kStencilOperationTable[0];
 }
 
 std::uint8_t toColorWriteMask(u32 value) {
-  std::uint8_t mask = 0;
-  if ((value & 0x1u) != 0) mask |= std::to_underlying(ColorWriteMask::Red);
-  if ((value & 0x2u) != 0) mask |= std::to_underlying(ColorWriteMask::Green);
-  if ((value & 0x4u) != 0) mask |= std::to_underlying(ColorWriteMask::Blue);
-  if ((value & 0x8u) != 0) mask |= std::to_underlying(ColorWriteMask::Alpha);
-  return mask;
+  return generated::kColorWriteMaskTable[value & 0xFu];
 }
 
 }  // namespace dxmt9::convert

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "d3d9_lock_flags_tables.generated.hpp"
+
 #include <cstdint>
 
 namespace dxmt9::d3d9 {
@@ -25,15 +27,11 @@ enum class BufferLockIntent : std::uint8_t {
 
 // D3D9 driver/conformance semantics (Wine visual.c:25020, DXVK d3d9_device.cpp):
 // D3DLOCK_NOOVERWRITE and D3DLOCK_READONLY both dominate D3DLOCK_DISCARD.
-// When combined (e.g. D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE = 0x3000 as used
-// by Unigine dynamic particle/cloud vertex buffers), D3DLOCK_DISCARD is
-// ignored so existing sub-allocated buffer ranges and read-only snapshots are
-// never discarded or reset to offset 0.
+// Precedence tables are generated directly from the proved Lean 4 model in
+// `specs/verification/lean/Dxmt9Semantics/StateFormatSemantics.lean` (R-VERIF-22).
 [[nodiscard]] constexpr std::uint32_t normalizeD3d9LockFlags(std::uint32_t rawFlags) noexcept {
-  if ((rawFlags & (kD3DLockNoOverwrite | kD3DLockReadOnly)) != 0u) {
-    rawFlags &= ~kD3DLockDiscard;
-  }
-  return rawFlags;
+  const auto& entry = generated::kD3d9LockFlagTable[generated::d3d9LockFlagTableIndex(rawFlags)];
+  return rawFlags & ~entry.clearMask;
 }
 
 // Equivalent normalization for core::Usage* lock bitmasks (UsageDiscard,
@@ -41,7 +39,10 @@ enum class BufferLockIntent : std::uint8_t {
 [[nodiscard]] constexpr std::uint32_t normalizeCoreLockFlags(
     std::uint32_t coreFlags, std::uint32_t usageDiscardBit, std::uint32_t usageNoOverwriteBit,
     std::uint32_t usageReadOnlyBit) noexcept {
-  if ((coreFlags & (usageNoOverwriteBit | usageReadOnlyBit)) != 0u) {
+  const std::uint32_t key = ((coreFlags & usageReadOnlyBit) != 0u ? 1u : 0u) |
+                            ((coreFlags & usageNoOverwriteBit) != 0u ? 2u : 0u) |
+                            ((coreFlags & usageDiscardBit) != 0u ? 4u : 0u);
+  if (generated::kD3d9LockFlagTable[key].clearMask != 0u) {
     coreFlags &= ~usageDiscardBit;
   }
   return coreFlags;
@@ -50,37 +51,28 @@ enum class BufferLockIntent : std::uint8_t {
 [[nodiscard]] constexpr std::uint32_t d3d9LockFlagsToCoreMask(
     std::uint32_t rawFlags, std::uint32_t usageDiscardBit, std::uint32_t usageNoOverwriteBit,
     std::uint32_t usageReadOnlyBit) noexcept {
-  const std::uint32_t flags = normalizeD3d9LockFlags(rawFlags);
+  const auto& entry = generated::kD3d9LockFlagTable[generated::d3d9LockFlagTableIndex(rawFlags)];
   std::uint32_t out = 0u;
-  if ((flags & kD3DLockDiscard) != 0u) {
+  if (entry.coreDiscard) {
     out |= usageDiscardBit;
   }
-  if ((flags & kD3DLockNoOverwrite) != 0u) {
+  if (entry.coreNoOverwrite) {
     out |= usageNoOverwriteBit;
   }
-  if ((flags & kD3DLockReadOnly) != 0u) {
+  if (entry.coreReadOnly) {
     out |= usageReadOnlyBit;
   }
   return out;
 }
 
 [[nodiscard]] constexpr BufferLockIntent classifyD3d9BufferLock(std::uint32_t rawFlags) noexcept {
-  const std::uint32_t flags = normalizeD3d9LockFlags(rawFlags);
-  if ((flags & kD3DLockReadOnly) != 0u) {
-    return BufferLockIntent::ReadOnly;
-  }
-  if ((flags & kD3DLockNoOverwrite) != 0u) {
-    return BufferLockIntent::NoOverwrite;
-  }
-  if ((flags & kD3DLockDiscard) != 0u) {
-    return BufferLockIntent::Discard;
-  }
-  return BufferLockIntent::SyncWrite;
+  const auto& entry = generated::kD3d9LockFlagTable[generated::d3d9LockFlagTableIndex(rawFlags)];
+  return static_cast<BufferLockIntent>(entry.intent);
 }
 
 [[nodiscard]] constexpr bool d3d9BufferLockRequiresHazardFlush(std::uint32_t rawFlags) noexcept {
-  const BufferLockIntent intent = classifyD3d9BufferLock(rawFlags);
-  return intent == BufferLockIntent::Discard || intent == BufferLockIntent::SyncWrite;
+  return generated::kD3d9LockFlagTable[generated::d3d9LockFlagTableIndex(rawFlags)]
+      .requiresHazardFlush;
 }
 
 }  // namespace dxmt9::d3d9

@@ -4,6 +4,8 @@
 // backend_metal.mm's anonymous namespace so PipelineCache + Presenter + any
 // other consumer can call them without pulling in the full backend TU.
 
+#include "dxmt9_sm3_varying_tables.generated.hpp"
+
 #include <array>
 #include <compare>
 #include <cstdint>
@@ -66,11 +68,14 @@ inline constexpr std::size_t kMaxVsOutExtraVaryings = 10u;
 // 12..19=texcoord8..15, 20..29=extraVarying0..9 (SM3 COLOR2..15, NORMAL,
 // TANGENT, BINORMAL, POSITION1+, etc.).
 constexpr std::uint32_t texcoordLocationIndex(std::uint32_t tcIdx) noexcept {
-  return tcIdx < 8u ? (2u + tcIdx) : (12u + (tcIdx - 8u));
+  return tcIdx < generated::kTexcoordLocationTable.size() ? generated::kTexcoordLocationTable[tcIdx]
+                                                          : (12u + (tcIdx - 8u));
 }
 
 constexpr std::uint32_t extraVaryingLocationIndex(std::uint32_t extraIdx) noexcept {
-  return 20u + extraIdx;
+  return extraIdx < generated::kExtraVaryingLocationTable.size()
+             ? generated::kExtraVaryingLocationTable[extraIdx]
+             : (20u + extraIdx);
 }
 
 struct ExtraVaryingSemantic {
