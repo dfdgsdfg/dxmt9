@@ -1,10 +1,10 @@
 # dxmt9 Environment Variables — Encoder / state debug
 
-Part of the [`environment_variables.rules.md`](environment_variables.rules.md)
+Part of the [`index.md`](index.md)
 index (force-state knobs for triaging and shader/argbuf routing). A flag is
 "set" when its value is a non-empty string that is not `0`, unless documented
 otherwise. See the index for global notes, and
-[GT1 probe workflow](../skills/gputrace/references/gt1-probes.md) for the
+[GT1 probe workflow](../../agents/skills/gputrace/references/gt1-probes.md) for the
 probe-class → flag → `docs/performance/` mapping.
 
 ## Encoder / state debug

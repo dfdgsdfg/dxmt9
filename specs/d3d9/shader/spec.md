@@ -375,7 +375,7 @@ The pass walks every VS instruction that writes an `oT*`, `oD*`, `oFog`, or
 field is emitted only when both sides reference it.
 
 `DXMT9_TRIM_UNUSED_VARYINGS` defaults to enabled (`1`; set `0` to opt out,
-matching `agents/rules/environment_variables_encoder.rules.md`).
+matching `docs/env/encoder.md`).
 `minimalVSOutLayout` and `positionOnlyVSOutLayout` remain pure layout helpers;
 the latter is also used by the fragmentless depth-only route.
 
@@ -505,7 +505,7 @@ cacheKey = hash64(
 Every term that changes emitted MSL bytes must contribute. New optional
 toggles must extend the key; new env vars that change emit must register a
 bit. The audit gate `scripts/check/audit_perf_counter_callsites.py`'s sibling
-for env vars is `agents/rules/environment_variables.rules.md` documentation
+for env vars is `docs/env/index.md` documentation
 (R-CORE-SHADER-7.4).
 
 ### 7.2 Archive Lifecycle

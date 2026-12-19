@@ -341,7 +341,7 @@ old binaries are not loaded after a driver upgrade.
 
 dxmt9's `MTLBinaryArchive` plays the same role with similar lifecycle
 (`DXMT9_PREWARM`, `DXMT9_DISABLE_SHADER_ARCHIVE` env knobs in
-`agents/rules/environment_variables.rules.md`). The hash composition
+`docs/env/index.md`). The hash composition
 described in `specs/d3d9/shader/spec.md` §7 follows the same logic:
 any change to the emitted code must change the key.
 

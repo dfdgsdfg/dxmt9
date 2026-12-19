@@ -260,7 +260,7 @@ path is the one that ships, so it is the one the design is judged on.
 - Prefer a pull/sampling observer that reads the hot path from outside over an
   inline scaffold that rides inside it. `DXMT9_PE_THREAD_SAMPLER`
   (`src/d3d9/d3d9_pe_thread_sampler.hpp`, documented in
-  [environment_variables_bridge.rules.md](environment_variables_bridge.rules.md))
+  [docs/env/bridge.md](../../docs/env/bridge.md))
   is the exemplar: one sampler thread reads the game thread's PC and costs the
   measured path nothing when unset.
 - An inline scope that must stay inline documents its measured cost, or hides
@@ -273,11 +273,11 @@ Measured incidents, three shapes of the same mistake:
 |---|---|
 | **PE call-token contract** | `D3D9PePresentCallToken`, ~96 bytes of ordinal / timestamps / a 12-entry caller stack, returned **by value** from the entry note at 118 D3D9 call sites (88 device entry points, 30 child wrappers) and named in the child recorder's virtual interface — for logs only `DXMT9_PE_RECORDER_STATS` reads. |
 | **Per-draw debug groups** | A string format, a bridged string allocation, and a push/pop per draw (`2.7 ms/present` on GT2); keep per-draw debug groups out of the hot draw encoder. |
-| **Ungated `PerfScope` family** | `4.64 ms/present` (`11.5%` of the frame) against the encode stage wall, after an A/B against frame wall had priced it at `0.3%` — see [environment_variables_perf.rules.md](environment_variables_perf.rules.md). |
+| **Ungated `PerfScope` family** | `4.64 ms/present` (`11.5%` of the frame) against the encode stage wall, after an A/B against frame wall had priced it at `0.3%` — see [docs/env/perf.md](../../docs/env/perf.md). |
 
 How to price one of these is a separate question with its own rules:
 [debug_xcode_metal.rules.md](debug_xcode_metal.rules.md) and
-[environment_variables_perf.rules.md](environment_variables_perf.rules.md). This
+[docs/env/perf.md](../../docs/env/perf.md). This
 section is only about the structural rule — keep diagnostics out of hot-path
 type contracts, so the question of cost never reaches the call site.
 

@@ -1,6 +1,6 @@
 # dxmt9 Environment Variables — Cross-process / Wine / Apple-side
 
-Part of the [`environment_variables.rules.md`](environment_variables.rules.md)
+Part of the [`index.md`](index.md)
 index (Wine, PE/unix bridge, repository experiment harnesses, and macOS / Metal
 toolchain knobs). A flag is "set" when its value is a non-empty string that is
 not `0`, unless documented otherwise. See the index for global notes.
@@ -12,7 +12,7 @@ harnesses:
 
 | Var | Purpose |
 |---|---|
-| `DXMT9_SFIV_LAUNCH` | SFIV launcher only. `auto` (default) starts the benchmark from the title menu using `tool-winctl`. Use `menu` for manual selection or `direct` for historical short runs with `-benchmark`. See [SFIV](experiment_sfiv.rules.md#result-screen-check). |
+| `DXMT9_SFIV_LAUNCH` | SFIV launcher only. `auto` (default) starts the benchmark from the title menu using `tool-winctl`. Use `menu` for manual selection or `direct` for historical short runs with `-benchmark`. See [SFIV](../../agents/rules/experiment_sfiv.rules.md#result-screen-check). |
 | `DXMT9_STKCOP_SND_TARGETS` | STALKER harness-only audio source cap, integer 4–32. Unset preserves preset. Changes audio quality; label controlled comparisons separately. Launcher locks/restores shared configs and records requested/post-run files; actual allocation requires diagnostic verification. |
 | `DXMT9_WINEMETAL_SO` | Explicit `winemetal_dxmt9.so` provider path for app-local bridge loading |
 | `DXMT9_ALLOW_RUNTIME_PROVIDER_FALLBACK` | Allow legacy runtime-by-name provider fallback |

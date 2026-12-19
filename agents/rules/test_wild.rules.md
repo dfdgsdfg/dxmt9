@@ -142,7 +142,7 @@ Before reporting a dxmt9 regression from a wild run, confirm:
 
 ## Related
 
-- `agents/rules/environment_variables.rules.md` — `DXMT*` runtime knobs.
+- `docs/env/index.md` — `DXMT*` runtime knobs.
 - `agents/rules/debug_xcode_metal.rules.md` — capture / counter / signpost
   workflow that assumes a clean Wine baseline.
 - `experiments/README.md` — per-app wild-run conventions and the

@@ -13,7 +13,7 @@
 // only when the app passed D3DCREATE_MULTITHREADED in CreateDevice's
 // BehaviorFlags; without it the app promises single-threaded access and
 // dxmt9 must not pay a recursive-mutex lock/unlock on every PE recorder
-// append (see agents/rules/environment_variables_bridge.rules.md,
+// append (see docs/env/bridge.md,
 // DXMT9_PE_FORCE_RECORDER_LOCK — the rollback/insurance lane for apps that
 // violate that contract despite not passing the flag).
 //

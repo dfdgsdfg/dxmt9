@@ -56,7 +56,7 @@ spec; whether the artifact carrying that number or pixel is
 interpretable by its declared consumer, and fails loudly when it is
 not, is in scope.
 
-**R-HARN-1.3** `agents/rules/environment_variables_*.rules.md` remains
+**R-HARN-1.3** `docs/env/*.md` remains
 the catalogue of every `DXMT*`/`DXMT9*` knob a harness may set or
 read. This spec and its domain subdirectories are the contract layer
 over that catalogue — which domain owns each contract-relevant

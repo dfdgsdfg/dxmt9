@@ -102,4 +102,4 @@ in vertex shaders dropped `VS Buffer Device Memory Bytes Written` from
 - `agents/rules/verification_shader.rules.md` — layered shader verification,
   offline AGX disassembly, D3DBC batch gate, and MSL↔Direct AIR parity.
 - `agents/rules/debug_xcode_metal.rules.md` — counter export discipline.
-- `agents/rules/environment_variables_encoder.rules.md` — the trim knobs.
+- `docs/env/encoder.md` — the trim knobs.

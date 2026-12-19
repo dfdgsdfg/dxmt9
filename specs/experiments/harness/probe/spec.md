@@ -271,13 +271,13 @@ above.
 | `DXMT9_3DMARK05_RESULT_FILE` | `--result-file` value, default `dxmt9_gt1.3dr` (`:4204`). |
 | `DXMT9_3DMARK05_LOG` | `$output_dir/3dmark05-direct.log` (`:4205`). |
 | `DXMT9_3DMARK05_DIRECT` | `1` (`:4199`) — **dual-owner deviation** (R-HARN-PROBE-6.3): also set by the `runner`-domain `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh:15`, on a mutually exclusive invocation path. Neither domain owns this variable alone. |
-| `DXMT9_DISABLE_AUTO_EXPAND_INDEXED` | `1` (`:4203`) — compiled-in default with **no wrapper flag**, unconditionally set in the same `env_args` initializer as the seven variables above and the `DXMT9_OFFLOAD_COMMIT_REPLAY` pair (R-HARN-PROBE-6.4's "compiled-in default the script itself pins for recipe determinism" class). Unlike `DXMT9_OFFLOAD_COMMIT_REPLAY=${DXMT9_OFFLOAD_COMMIT_REPLAY:-1}` two lines below it, this assignment has no `${...:-}` fallback, so a caller's pre-set environment value cannot override it. Per `agents/rules/environment_variables_encoder.rules.md`, the variable "disable[s] compatibility heuristic that auto-expands selected indexed draws" and its engine default is `0`; this domain pins it to `1` for every run it launches, so every 3DMark05 perf number this probe produces is measured with that heuristic off against an engine default of on, a fact no other document previously recorded. |
+| `DXMT9_DISABLE_AUTO_EXPAND_INDEXED` | `1` (`:4203`) — compiled-in default with **no wrapper flag**, unconditionally set in the same `env_args` initializer as the seven variables above and the `DXMT9_OFFLOAD_COMMIT_REPLAY` pair (R-HARN-PROBE-6.4's "compiled-in default the script itself pins for recipe determinism" class). Unlike `DXMT9_OFFLOAD_COMMIT_REPLAY=${DXMT9_OFFLOAD_COMMIT_REPLAY:-1}` two lines below it, this assignment has no `${...:-}` fallback, so a caller's pre-set environment value cannot override it. Per `docs/env/encoder.md`, the variable "disable[s] compatibility heuristic that auto-expands selected indexed draws" and its engine default is `0`; this domain pins it to `1` for every run it launches, so every 3DMark05 perf number this probe produces is measured with that heuristic off against an engine default of on, a fact no other document previously recorded. |
 | `DXMT9_CAPTURE_FRAMES` / `DXMT9_CAPTURE_RANGE` | `--capture-frames`/`--capture-range` values, when given. |
 | `DXMT9_METAL_CAPTURE_FRAME` / `_PATH` / `_DESTINATION` | Gputrace capture target frame, `$capture_path`, and `--metal-capture-destination`, when gputrace capture is on. |
 | every other flag-forwarded `DXMT9_*` variable in §7 | Forwarded verbatim from the matching `--flag`; see §7 for the mapping. |
 
 `DXMT9_3DMARK05_WINE_ROOT` and `DXMT9_3DMARK05_WINESERVER` are not
-documented in any `agents/rules/environment_variables_*.rules.md`
+documented in any `docs/env/*.md`
 file today (verified: `rg` over `agents/rules/` finds neither name).
 They exist only in `scripts/perf/run_3dmark05_perf_probe.sh` and are
 read with inline bash defaults
@@ -285,11 +285,11 @@ read with inline bash defaults
 `${DXMT9_3DMARK05_WINESERVER:-"$wine_root/bin/wineserver"}`) in
 `experiments/launchers/app-d3d9-3dmark05.sh:182,184`.
 `DXMT9_3DMARK05_PREFIX`, `_RESULT_FILE`, and `_LOG` are documented in
-`agents/rules/environment_variables_perf.rules.md`;
+`docs/env/perf.md`;
 `DXMT9_3DMARK05_DIRECT` is documented in
-`agents/rules/environment_variables_wine.rules.md`;
+`docs/env/wine.md`;
 `DXMT9_DISABLE_AUTO_EXPAND_INDEXED` is documented in
-`agents/rules/environment_variables_encoder.rules.md`.
+`docs/env/encoder.md`.
 
 `DXMT9_EXPERIMENT_WINE_DLLOVERRIDES` and other `DXMT9_EXPERIMENT_*`
 variables not listed above remain owned by the `runner` domain per
@@ -323,7 +323,7 @@ below); §7.2b names 13 flags verified individually to set no
 environment variable at all; §7.3 states the mechanical naming rule
 that accounts for the remaining diagnostic-probe flags without
 re-deriving each row's semantics, which already live in
-`agents/rules/environment_variables_encoder.rules.md`,
+`docs/env/encoder.md`,
 `_capture.rules.md`, `_renderer.rules.md`, `_present.rules.md`, and
 `_perf.rules.md`.
 
@@ -493,7 +493,7 @@ sets `DXMT9_FORCE_TEXTURE_WHITE`, and `--force-visible` sets
 `--probe-*`, `--split-large-indexed-draws*`, `--optimize-*`,
 `--index-cache-candidate-*`, `--trim-*`, and row/class/texture-scoped
 sub-flag families documented per-variable in
-`agents/rules/environment_variables_encoder.rules.md`.
+`docs/env/encoder.md`.
 
 This rule's scope is now explicitly bounded: §7.2b is the complete set
 of exceptions found by the check described there, run on 2026-07-27.

@@ -182,7 +182,7 @@ from the layer's `nextDrawable` only inside the present encoder
 source.
 
 The `DXMT9_LAYER_FRAMEBUFFER_ONLY` environment knob (see
-`agents/rules/environment_variables.rules.md`) toggles
+`docs/env/index.md`) toggles
 `CAMetalLayer.framebufferOnly` between `false` (default) and `true`. The
 property describes the **drawable** backing, not the backbuffer texture.
 

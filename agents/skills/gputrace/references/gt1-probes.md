@@ -144,5 +144,5 @@ wrapper exposes additional scoped `-row/-rows/-class/-classes` variants and
 `--help`).
 
 See also: `docs/performance/overview.md` and
-`agents/rules/environment_variables.rules.md` (every `DXMT*`/`DXMT9*` knob
+`docs/env/index.md` (every `DXMT*`/`DXMT9*` knob
 these flags set).

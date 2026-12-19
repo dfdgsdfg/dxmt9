@@ -165,7 +165,7 @@ replay.
 `analysis/geometry/*.bin` plus a sidecar `.meta` file per payload,
 written by the `probe`-domain dump path
 (`DXMT9_DUMP_INDEXED_GEOMETRY_DIR` and related knobs, documented in
-`agents/rules/environment_variables_capture.rules.md`). The `.meta`
+`docs/env/capture.md`). The `.meta`
 file is a flat `key=value` text format; confirmed fields relevant to
 this boundary, taken verbatim from
 `traces/app-d3d9-3dmark05-vertexremap-dump-r1/analysis/geometry/seq60-enc0-draw32159-slot117.meta`:
@@ -389,7 +389,7 @@ in that artifact's `env_snapshot` (§3) with its resolved value —
 not its unresolved/unset state, and not merely its name. A downstream
 consumer reads `env_snapshot` to know which contract shape the
 artifact was produced under, mirroring how
-`agents/rules/environment_variables_*.rules.md` already documents
+`docs/env/*.md` already documents
 each variable's default and resolution but does not, today, record
 what was *actually resolved* for one specific artifact.
 
@@ -397,10 +397,10 @@ what was *actually resolved* for one specific artifact.
 resolved value is never silently defaulted; it is recorded in
 `env_snapshot` whether it came from the caller's explicit env, from
 `DXMT9_EXPERIMENT_PROFILE`'s profile substitution (see
-`agents/rules/environment_variables_wine.rules.md`), or from the
+`docs/env/wine.md`), or from the
 engine's own compiled-in default (as `DXMT9_OFFLOAD_COMMIT_REPLAY`
 and `DXMT9_OPTIMIZE_OPAQUE_DEPTH_INDEX_CACHE` are today, per
-`agents/rules/environment_variables_bridge.rules.md`). Per R-HARN-2.4,
+`docs/env/bridge.md`). Per R-HARN-2.4,
 recording only that "a value was in effect" without recording *which*
 source resolved it would itself be a silent degradation of the
 provenance the envelope exists to provide.

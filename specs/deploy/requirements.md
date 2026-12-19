@@ -353,7 +353,7 @@ clearing (`install.sh --clear-cache` / `DXMT9_CLEAR_SHADER_CACHE=1`, noting not
 to leave `dxmt9.clearShaderCache = True` enabled permanently in `dxmt9.conf`),
 `DXMT9_LOG_LEVEL` / `DXMT9_LOG_PATH`, and common Wine troubleshooting — kept
 separate from internal developer / diagnostic flags in
-`agents/rules/environment_variables*.rules.md`.
+`docs/env/*.md`.
 
 ---
 

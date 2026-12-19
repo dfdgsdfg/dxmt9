@@ -19,7 +19,7 @@ use `run_apps/`. Meson tests exercise the offline search helpers.
   `--first` and `--last` Present ordinals and an `--out` JSON file.
   The default window is 13,861 through 17,880. The report keeps overlapping
   worker and producer times separate. See the
-  [sampling contract](../../agents/rules/environment_variables_perf.rules.md#per-present-work-samples).
+  [sampling contract](../../docs/env/perf.md#per-present-work-samples).
 - `run_dx9_builtin_oracle_suite.sh` — runs the builtin lane against the
   manifest and compares with oracle outputs.
 - `run_dx9_fast_sanity_suite.sh` — fast-sanity suite runner that drives

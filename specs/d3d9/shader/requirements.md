@@ -499,7 +499,7 @@ The consumer contract for any specific perf env var (for example
 spec and MUST NOT be redefined here.
 
 **R-CORE-SHADER-7.4** All translator-owned environment variables must appear in
-`agents/rules/environment_variables.rules.md` with documented default,
+`docs/env/index.md` with documented default,
 scope, and intended use. A new translator env var that does not appear in
 that file must fail review.
 
@@ -699,7 +699,7 @@ shaders must load cleanly via `MTLDevice newLibraryWithData:` and build valid
 D3DBC shaders (`DXMT9_SHADER_AIR_BACKEND`, default `1`; set `0` to opt out to
 MSL) with automatic fail-closed MSL fallback for FFP, debug overrides, or
 unsupported IR. `DXMT9_SHADER_AIR_BACKEND` must be documented in
-`agents/rules/environment_variables_encoder.rules.md`.
+`docs/env/encoder.md`.
 
 **R-CORE-SHADER-10.6** Any runtime or archive cache consuming AIR-emitted
 libraries must isolate AIR cache keys from MSL cache keys so artifacts never

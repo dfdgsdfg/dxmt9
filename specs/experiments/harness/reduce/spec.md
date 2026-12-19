@@ -169,7 +169,7 @@ domain's `summarize_3dmark05_perf.py` can parse
 `3dmark05-perf-argbuf-payload-delta-sources.csv` (§5, §6), but nothing
 in the standard probe recipe (`agents/rules/debug_xcode_metal.rules.md`
 §9) ever sets the one variable
-(`agents/rules/environment_variables_perf.rules.md`'s
+(`docs/env/perf.md`'s
 `DXMT9_PERF_ARGBUF_PAYLOAD_DELTA_SOURCE` row) that would make dxmt9
 emit those lines; a caller who wants this family populated must set
 that variable directly in the launched process's environment,

@@ -182,7 +182,7 @@ script and reading the constant's length rather than by hand-counting
 prose. A future column addition or removal must update both the
 script's constant and this domain's `spec.md` count together.
 Instantiates R-HARN-1.3 (this domain's own descriptive obligation,
-mirrored from `agents/rules/environment_variables_*.rules.md`'s
+mirrored from `docs/env/*.md`'s
 "descriptive, not a behavioral spec" boundary applied to column
 lists instead of env vars).
 

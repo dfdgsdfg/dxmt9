@@ -81,7 +81,7 @@ the path in band — and separately invokes
 directory. `3DMark05_dxmt9.log` specifically is the dxmt9 runtime's
 own default-named log file: the probe wrapper points `DXMT9_LOG_PATH`
 at the output directory (a `probe`-domain env choice; see
-`agents/rules/environment_variables_logging.rules.md`), which is a
+`docs/env/logging.md`), which is a
 different file from this domain's own `dxmt9.log` (the captured
 launcher-subprocess stdout+stderr).
 
@@ -215,13 +215,13 @@ name per variable rather than paper over:
 
 Catalogue pointer, corrected per variable: `DXMT9_3DMARK05_DIRECT` and
 `DXMT9_3DMARK05_LOG` are documented in
-`agents/rules/environment_variables_wine.rules.md`;
+`docs/env/wine.md`;
 `DXMT9_3DMARK05_DIRECT_TIMEOUT`, `_PREFIX`, `_RESULT_FILE`,
 `_KILL_SERVER_ON_EXIT`, `_ALLOW_UNSUPERVISED`, `_REQUIRE_UNLOCKED`,
 and `_LAUNCHER_TIMEOUT` are in
-`agents/rules/environment_variables_perf.rules.md`.
+`docs/env/perf.md`.
 `DXMT9_3DMARK05_WINE_ROOT` and `DXMT9_3DMARK05_WINESERVER` are not
-documented in any `agents/rules/environment_variables_*.rules.md`
+documented in any `docs/env/*.md`
 file today — they exist only in
 `scripts/perf/run_3dmark05_perf_probe.sh` and
 `experiments/launchers/app-d3d9-3dmark05.sh` source.

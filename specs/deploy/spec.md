@@ -564,7 +564,7 @@ table contract validated for the packaged `d3d9.dll`, including factory entries,
   tag/short SHA into a generated header consumed by PE, unix, HUD, and
   `manifest.json`. User-facing knobs live in `docs/configuration.md` (linked
   from `README.md`), keeping internal debug flags isolated in
-  `agents/rules/environment_variables*.rules.md`.
+  `docs/env/*.md`.
 
 ---
 

@@ -424,7 +424,7 @@ scripts/perf/analyze_xcode_replay_variance.py` returns no match
 across all six files on 2026-07-27 — this domain reads and sets no
 `DXMT9_*` environment variable. A `DXMT9_3DMARK05_MAX_CONST_UPLOAD_BREAK_COUNT_RATIO`-
 shaped variable documented in
-`agents/rules/environment_variables_perf.rules.md` and forwarded as
+`docs/env/perf.md` and forwarded as
 this domain's own `--max-const-upload-break-count-ratio` flag is read
 and resolved entirely by the `probe`/`join` wrapper scripts before this
 domain's script ever starts, per R-HARN-GATE-6.2.

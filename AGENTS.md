@@ -17,7 +17,7 @@ touching that surface — they encode hard-won constraints, not suggestions:
 |---|---|
 | `agents/rules/codebase_conventions.rules.md` (`codebase_shader`) | Any implementation change — PE/unix/Metal boundary, hot-path DOD shape, emitted MSL/AIR/AGX shader hot-path rules, span ownership, formatting. |
 | `agents/rules/build.rules.md` | Driving builds — build-dir naming contract, install_name fixup gotcha, ABI lockstep; full guide in `docs/build.md`. |
-| `agents/rules/environment_variables.rules.md` | Any `DXMT*` / `DXMT9*` runtime knob (master list). |
+| `docs/env/index.md` | Any `DXMT*` / `DXMT9*` runtime knob (master list). |
 | `agents/rules/debug_xcode_metal.rules.md` | Xcode Metal Debugger: capture-layer, resource, validation and replay-counter constraints. Workflow: `agents/skills/gputrace/SKILL.md`. |
 | `agents/rules/experiment_3dmark.rules.md` | Running and qualifying 3DMark05/06 scene, CPU, HDR, and result-artifact lanes. |
 | `agents/rules/experiment_sfiv.rules.md` | Running and qualifying the Street Fighter IV benchmark lane. |

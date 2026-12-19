@@ -1,10 +1,10 @@
 # dxmt9 Environment Variables — Perf counters
 
-Part of the [`environment_variables.rules.md`](environment_variables.rules.md)
+Part of the [`index.md`](index.md)
 index (counter system, per-frame snapshot, and 3DMark05 GT1 perf-probe knobs).
 A flag is "set" when its value is a non-empty string that is not `0`, unless
 documented otherwise. See the index for global notes, and
-[GT1 probe workflow](../skills/gputrace/references/gt1-probes.md) for the 3DMark05 GT1
+[GT1 probe workflow](../../agents/skills/gputrace/references/gt1-probes.md) for the 3DMark05 GT1
 perf-probe toolkit.
 
 ## Perf counters

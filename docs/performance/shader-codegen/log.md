@@ -133,7 +133,7 @@ python3 scripts/perf/analyze_metal_shader_codegen.py \
 ```
 
 The original commands and measurements above remain historical evidence. See
-`agents/rules/environment_variables.rules.md` for live env-var meanings and
+`docs/env/index.md` for live env-var meanings and
 `agents/rules/debug_xcode_metal.rules.md` for the full workflow.
 
 ## Cross-references

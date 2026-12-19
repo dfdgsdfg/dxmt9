@@ -1,6 +1,6 @@
 # dxmt9 Environment Variables — Pipeline cache
 
-Part of the [`environment_variables.rules.md`](environment_variables.rules.md)
+Part of the [`index.md`](index.md)
 index (archive prewarm and cache-root controls). A flag is "set" when its value
 is a non-empty string that is not `0`, unless documented otherwise. See the
 index for global notes.

@@ -1,6 +1,6 @@
 # dxmt9 Environment Variables — Adapter spoofing / Compatibility
 
-Part of the [`environment_variables.rules.md`](environment_variables.rules.md)
+Part of the [`index.md`](index.md)
 index (D3D9 driver ID overrides and opt-out / opt-in flags for known-issue
 surfaces). A flag is "set" when its value is a non-empty string that is not `0`,
 unless documented otherwise. See the index for global notes.

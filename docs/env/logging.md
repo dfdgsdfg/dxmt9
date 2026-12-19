@@ -1,6 +1,6 @@
 # dxmt9 Environment Variables — Logging / Tracing
 
-Part of the [`environment_variables.rules.md`](environment_variables.rules.md)
+Part of the [`index.md`](index.md)
 index (log level, log path, trace switches). A flag is "set" when its value is
 a non-empty string that is not `0`, unless documented otherwise. See the index
 for global notes.
@@ -36,4 +36,4 @@ The default overview emits bounded queue-depth counters without enabling
 `DXMT9_TRACE_QUEUE` text output. Explicit queue/progress logs remain available
 for hang diagnostics. Traced experiment attempts index legacy CPU/wait files
 and structured workload-log fields in `observations.sqlite`; see the
-[capture and SQL workflow](../skills/cputrace/references/perfetto.md).
+[capture and SQL workflow](../../agents/skills/cputrace/references/perfetto.md).
