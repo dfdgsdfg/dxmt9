@@ -16,7 +16,7 @@ Select the target matching the question. Use query, stream and pass together
 for a general CoP hunt. The saved inputs run without the game,
 REA, a capture, Wine or a GPU.
 
-The [CoP](../../../tests/verification/generators/profiles/PROVENANCE.json) and [benchmark](../../../tests/verification/generators/profiles/BENCHMARKS.json)
+The [CoP](../../../tests/verification/seeds/profiles/PROVENANCE.json) and [benchmark](../../../tests/verification/seeds/profiles/BENCHMARKS.json)
 manifests link each profile to
 the reviewed module, procedure VAs and RVAs, tool settings, archived evidence
 hashes, generator and optional calibration run. The runner checks bundled
@@ -25,12 +25,12 @@ copies under `tests/verification/fuzz/out/` so they do not inherit that attribut
 
 | Target | Evidence and question |
 |---|---|
-| [query](../../../tests/verification/generators/profiles/cop-day.json) | CoP Day capture and R2 retry loop. Does a grouped publication add a second request while the result is pending? |
-| [stream](../../../tests/verification/generators/profiles/cop-stream.json) | Static R2 lock rules. Do delayed retirements force chunk seals or new backings at a wrap? |
-| [pass](../../../tests/verification/generators/profiles/cop-pass.json) | Static R2 attachment and clear branches. Does a chunk cut force a pass restart or prevent depth/stencil discard? |
-| [sfiv](../../../tests/verification/generators/profiles/sfiv.json) | Do UP slices replace stream zero correctly when a normal stream returns or an encoder restarts? |
-| [3dmark05](../../../tests/verification/generators/profiles/3dmark05.json) | Do offset changes and repeated indexed bindings use the right stream slot across a pass restart? |
-| [3dmark06](../../../tests/verification/generators/profiles/3dmark06.json) | Does a color-only clear preserve depth and stencil? Can a color and depth clear discard just depth before a chunk cut? |
+| [query](../../../tests/verification/seeds/profiles/cop-day.json) | CoP Day capture and R2 retry loop. Does a grouped publication add a second request while the result is pending? |
+| [stream](../../../tests/verification/seeds/profiles/cop-stream.json) | Static R2 lock rules. Do delayed retirements force chunk seals or new backings at a wrap? |
+| [pass](../../../tests/verification/seeds/profiles/cop-pass.json) | Static R2 attachment and clear branches. Does a chunk cut force a pass restart or prevent depth/stencil discard? |
+| [sfiv](../../../tests/verification/seeds/profiles/sfiv.json) | Do UP slices replace stream zero correctly when a normal stream returns or an encoder restarts? |
+| [3dmark05](../../../tests/verification/seeds/profiles/3dmark05.json) | Do offset changes and repeated indexed bindings use the right stream slot across a pass restart? |
+| [3dmark06](../../../tests/verification/seeds/profiles/3dmark06.json) | Does a color-only clear preserve depth and stencil? Can a color and depth clear discard just depth before a chunk cut? |
 
 ```sh
 mkdir -p tests/verification/fuzz/out
@@ -45,7 +45,7 @@ for target in sfiv 3dmark05 3dmark06 query stream pass; do
   esac
   bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
     --target "$target" --seed 12345 --cases 1024 \
-    --workload-profile "tests/verification/generators/profiles/$name.json" \
+    --workload-profile "tests/verification/seeds/profiles/$name.json" \
     --out "$work/$target"
   bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
     --replay "$work/$target/report.json"
@@ -72,7 +72,7 @@ legitimately retain stores across cuts. Replay checks each retained row.
 
 ## Review the benchmark executables
 
-Match the catalogue executable and SHA-256 in [BENCHMARKS.json](../../../tests/verification/generators/profiles/BENCHMARKS.json).
+Match the catalogue executable and SHA-256 in [BENCHMARKS.json](../../../tests/verification/seeds/profiles/BENCHMARKS.json).
 Use [binprobe](../binprobe/SKILL.md) to review x86 device dispatch and argument
 order at the recorded VAs. These profiles carry no measured frequencies.
 
@@ -120,8 +120,8 @@ the R2 DLL, thirteen complete records under `experiments/output/rea/` and
 the CoP probe and diagnostic JSON under `experiments/output/<run>/`.
 
 ```sh
-bash scripts/run_python.sh tests/verification/generators/workload_provenance.py --check-index
-bash scripts/run_python.sh tests/verification/generators/workload_provenance.py --verify-local
+bash scripts/run_python.sh tests/verification/seeds/workload_provenance.py --check-index
+bash scripts/run_python.sh tests/verification/seeds/workload_provenance.py --verify-local
 ```
 
 The archive hashes identify a specific analysis. A different checkpoint,
@@ -155,7 +155,7 @@ the query profile and verifies the static sources by identity and hash.
    or infers timing. Use a new scratch directory as above.
 
 ```sh
-bash scripts/run_python.sh tests/verification/generators/query_profile.py \
+bash scripts/run_python.sh tests/verification/seeds/query_profile.py \
   --renderer "$renderer" --reviewed-flush-loop "$evidence" --out "$work/static.json"
 ```
 

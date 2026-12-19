@@ -28,7 +28,7 @@ thin cross-layer orchestration.
 | What you are building | Placement | Input class / oracle |
 |---|---|---|
 | Single-domain pure header / predicate PBT | `tests/native/<domain>/*_prop_spec.cpp` | Bounded enumeration or domain invariants (no Cargo, no Lean oracle) |
-| Shared trace/schedule/mutation generator, shrinker, `dxmt9-v1` replay, workload profile | `tests/verification/generators/` | Derived from `formal/` action alphabets & `Dxmt9Reduction`; separates valid vs. malformed |
+| Shared trace/schedule/mutation seed builder, shrinker, `dxmt9-v1` replay, workload profile | `tests/verification/seeds/` | Derived from `formal/` action alphabets & `Dxmt9Reduction`; separates valid vs. malformed |
 | Valid-grammar Lean oracle ↔ C++ differential, cross-domain C ABI PBT, TLC counterexample projection, opt-in Ephyra + lightweight Z3 IR/key checks | `tests/verification/property/` | Valid histories/IR only, checked against executable Lean oracles, serial reference, or optional lightweight Z3 (zero LLVM/Alive2) |
 | Malformed / adversarial mutation fuzzer (truncation, overlap, overflow, bad handles) | `tests/verification/fuzz/` | Invalid inputs checking pre-effect rejection, sanitizer/memory safety, promoted `seeds/` |
 | Legal high-cost sequence or delayed-schedule search | `tests/verification/hunt/` | Valid workloads ranked by work-unit cost or paired excess after oracle check |
@@ -39,7 +39,7 @@ thin cross-layer orchestration.
   delegating to `formal/`, `tests/`, and `experiments/` (no second top-level
   `harness/` directory).
 
-## 1. Property & Input Generators (`tests/verification/generators/`)
+## 1. Verification Seeds & Workload Profiles (`tests/verification/seeds/`)
 
 - Keep valid-grammar generators strictly separate from malformed-input
   mutators so property/oracle failures are never confused with parser rejects.
@@ -52,7 +52,7 @@ thin cross-layer orchestration.
   reaches the required alias, wrap, rejection, or completion is incomplete even
   when every assertion passes.
 - Keep workload profiles and capture provenance (`PROVENANCE.json`,
-  `BENCHMARKS.json`) with generators/hunt and run
+  `BENCHMARKS.json`) with `seeds/`/`hunt/` and run
   `workload_provenance.py --check-index` before committing.
 
 ## 2. Formal-Bound Property & Differential (`tests/verification/property/`)

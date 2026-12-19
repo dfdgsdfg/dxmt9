@@ -11,8 +11,8 @@
     "reproducibility": "reviewed-behavior"
   },
   "generators": {
-    "tests/verification/generators/benchmark_workloads.py": "5f58c68c1eb6429b3e819b8423766841152f00f15c613e1aecb455a5560e9c48",
-    "tests/verification/generators/cop_workloads.py": "c955935344b43a0a38dfa92c9dcf74d45740b8a96f51cf7f00cd65e09ca6fb84"
+    "tests/verification/seeds/benchmark_workloads.py": "5f58c68c1eb6429b3e819b8423766841152f00f15c613e1aecb455a5560e9c48",
+    "tests/verification/seeds/cop_workloads.py": "c955935344b43a0a38dfa92c9dcf74d45740b8a96f51cf7f00cd65e09ca6fb84"
   },
   "profiles": {
     "sfiv": {

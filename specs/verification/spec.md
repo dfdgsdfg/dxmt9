@@ -51,7 +51,7 @@ flowchart TD
 |---|---|---|---|
 | Formal-to-code reflection (Lean 4 → C++23 `constexpr`) | `formal/generator/` + `formal/lean/Generator/` | `src/d3d9/wire/generated/`, `src/dxmt9/metal_base/generated/`, `src/dxmt9/shader/generated/` | `src/` MUST NOT depend on `tests/`; layer-scoped `generated/` preserves PE/Unix/Metal include boundaries |
 | Transitional C++ → TLA+ tables | `formal/generator/` | `formal/tla/generated/` | Reverse-extracted helpers stay isolated until replaced by formal-first generation |
-| Verification input generation, shrinking & replay | `tests/verification/generators/` | Runtime valid/malformed cases, `dxmt9-v1` replay traces, scenario-hit matrices, workload profiles | Pure test-input generators never enter production binaries |
+| Verification seeds & workload profiles | `tests/verification/seeds/` | Reviewed `profiles/`, runtime valid/schedule seed builders, `dxmt9-v1` replay traces, scenario-hit matrices | Pure verification seeds never enter production binaries (distinct from `formal/generator/`) |
 | Executable Lean oracle vs. property/differential driver | Oracle: `formal/lean/Oracles/`; Driver: `tests/verification/property/` | `dxmt9-*-lean-oracle` binaries consumed by C++ differential specs and valid-grammar C ABI PBT | Oracles import Lean proofs directly; drivers live with test code |
 | Adversarial fuzzing & cost/temporal hunting | `tests/verification/fuzz/`, `tests/verification/hunt/` | Crash/rejection findings, cost/schedule witnesses, promoted `seeds/` | Keeps malformed-input fuzzing separate from valid-grammar PBT and worst-case search |
 | Wine bridge C ABI codegen | `scripts/codegen/` (`include/dxmt9/device_c.h`) | `build*/dxmt9_*bridge*.generated.*` | C ABI contract codegen, distinct from formal proofs |
@@ -62,7 +62,7 @@ flowchart TD
 |---|---|---|---|---|
 | **Proven** (`formal/lean/`) | Symbolic / unbounded | Core-only Lean 4 theorems (`Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))`) | `Dxmt9/`, `Oracles/`, `Generator/` → `src/*/generated/` | Mathematical invariants & finite total reflection tables |
 | **Temporal** (`formal/tla/`) | Bounded interleavings | TLC safety, weak-fair progress, named negative controls | `tla/<domain>/`, `tla/generated/` | Concurrency, wakeups, seq-ID waterlines, liveness |
-| **Generators** (`tests/verification/generators/`) | Formal action alphabets, mutations, workload templates | Valid vs. malformed separation, `require_hits!` coverage, reduction preservation | Generators, `Dxmt9Reduction`-aligned shrinkers, `dxmt9-v1` replay, workload profiles | Shared test-input synthesis (never inside `formal/generator/` or `src/`) |
+| **Seeds** (`tests/verification/seeds/`) | Reviewed app profiles & formal action alphabets | Valid vs. malformed separation, `require_hits!` coverage, provenance SHA-256 pins | `profiles/` (`PROVENANCE.json`, `BENCHMARKS.json`), seed/schedule builders, `workload_shape.py` | Verification input seeds & profiles (never inside `formal/generator/` or `src/`; `fuzz/seeds/` stays `MANIFEST.toml`-bound promoted counterexamples) |
 | **Property** (`tests/verification/property/`) vs. domain PBT | Valid-grammar states & histories | Executable Lean oracle, serial reference, `@formal-binding` invariants, optional lightweight Z3 | Differential specs, valid-grammar C ABI PBT (`direct_state`, `direct_encoder`, `pass_store_elision`, `query_lifecycle`), TLC projection replays, opt-in Ephyra + lightweight Z3 IR/key checks | Single-domain pure header → `tests/native/<domain>/*_prop_spec.cpp`; Lean oracle / cross-domain C ABI → `tests/verification/property/` |
 | **Fuzz** (`tests/verification/fuzz/`) | Malformed / adversarial bytes & handles | Pre-effect rejection, zero published side effects, memory/sanitizer safety | Mutation fuzzers (`v2_validator`), coverage feedback, promoted `seeds/`, `MANIFEST.toml` | Invalid inputs, crash/UB resistance, graduation receipts |
 | **Hunt** (`tests/verification/hunt/`) | Legal, high-cost histories & delayed schedules | Semantic oracle + paired cost delta / work-unit bounds | Cost/temporal search drivers, capture shape comparison, stress seeds | Worst-case valid amplification candidates for clean `dxmt9-bench` timing |
@@ -125,7 +125,7 @@ the current staging paths:
 | `src/dxmt9/{metal_base,shader}/*.generated.hpp` | `src/dxmt9/{metal_base,shader}/generated/*.generated.hpp` |
 | `tests/native/metal/*_lean_differential_prop_spec.cpp` | `tests/verification/property/` |
 | `tests/ephyra/` | `tests/verification/fuzz/` (opt-in Ephyra Cargo crate, C ABI adapters, `MANIFEST.toml`, `seeds/`) |
-| `scripts/run_suites/hunt_{ephyra,temporal}.py`, `agents/skills/workload-hunt/assets/` | `tests/verification/hunt/` (drivers/monitors) and `tests/verification/generators/` (+ `profiles/`) |
+| `scripts/run_suites/hunt_{ephyra,temporal}.py`, `agents/skills/workload-hunt/assets/` | `tests/verification/hunt/` (drivers/monitors) and `tests/verification/seeds/` (+ `profiles/`) |
 | *(none — ad-hoc commands)* | `.mise.toml` (`verify:*`) + `scripts/verify/` |
 
 ## Temporal evidence

@@ -492,10 +492,10 @@ formal-bound verification and test-input generation:
   oracle specs (`*_gpu_spec.mm`).
 - `tests/verification/` splits cross-cutting formal-bound verification into
   four non-overlapping pillars:
-  - `tests/verification/generators/` — formal-derived property, trace,
-    schedule, and mutation input generators; deterministic shrinkers aligned
-    with `Dxmt9Reduction`; canonical `dxmt9-v1` replay format; scenario-hit
-    coverage matrices (`require_hits!`); and workload profiles/provenance.
+  - `tests/verification/seeds/` — reviewed workload profiles/provenance
+    (`profiles/`), formal-derived trace/schedule seed builders, deterministic
+    shrinkers aligned with `Dxmt9Reduction`, canonical `dxmt9-v1` replay
+    format, and scenario-hit coverage matrices (`require_hits!`).
   - `tests/verification/property/` — valid-grammar formal-bound verification:
     Lean executable oracle ↔ C++ differential specs, cross-domain C ABI
     model-bound PBT (e.g., `direct_state`, `direct_encoder`,

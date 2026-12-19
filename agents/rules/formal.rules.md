@@ -68,7 +68,7 @@ reverse-include across layers):
 | `formal/` | `MANIFEST.toml` (SSOT), `lean/{Dxmt9,Oracles,Generator}/`, `tla/{<domain>/,generated/}`, `generator/`, `prove.py` | Runtime DLL/SO linkage, test-input fuzz generators |
 | `src/*/generated/` | Checked-in Lean-generated C++23 `constexpr` headers scoped to their boundary (`src/d3d9/wire/generated/`, `src/dxmt9/metal_base/generated/`, `src/dxmt9/shader/generated/`) | Hand-edits, Objective-C/Metal/Lean runtime deps (`wire/generated/` must remain PE-safe) |
 | `tests/native/<domain>/` | Domain-scoped unit tests, domain PBT (`*_prop_spec.cpp`), and domain GPU oracles (`*_gpu_spec.mm`) mirroring `src/` 1:1 | Cross-cutting fuzz/hunt input generators |
-| `tests/verification/` | Cross-cutting `generators/` (input/schedule/mutation synthesis, shrinkers, replay, profiles), `property/` (valid-grammar Lean↔C++ differential, C ABI PBT, TLC replay), `fuzz/` (malformed/adversarial mutation + `seeds/`), and `hunt/` (cost/temporal search) | Production code generators (`src/` must never depend on `tests/`) |
+| `tests/verification/` | Cross-cutting `seeds/` (workload profiles & seed/schedule builders), `property/` (valid-grammar Lean↔C++ differential, C ABI PBT, TLC replay), `fuzz/` (malformed/adversarial mutation + promoted `fuzz/seeds/`), and `hunt/` (cost/temporal search) | Production code generators (`src/` must never depend on `tests/`) |
 | `experiments/` | Wild app catalogue (`CATALOGUE.toml`) and the existing 8-stage experiment harness (`specs/experiments/harness/`) | Unit/differential test ownership |
 | `.mise.toml` + `scripts/verify/` | Thin orchestration facade (`verify:*`) reading `formal/MANIFEST.toml` and delegating to `formal/`, `tests/`, `experiments/` | Duplicated runner logic or a second top-level `harness/` directory |
 
@@ -81,9 +81,10 @@ Keep generator classes strictly separated:
   and transitional C++→TLA+ helper tables in `formal/tla/generated/*.tla`.
   Never hand-edit `generated/` outputs; always regenerate and pass byte-exact
   `--check` drift verification.
-- **Test-input generation (`tests/verification/generators/`)**: produces
-  runtime valid/malformed inputs, `dxmt9-v1` replay traces, workload profiles,
-  and shrunk witnesses consumed by `property/`, `fuzz/`, and `hunt/`.
+- **Verification seeds & workload profiles (`tests/verification/seeds/`)**:
+  holds reviewed app profiles, provenance manifests, and seed/schedule builders
+  consumed by `property/`, `fuzz/`, and `hunt/` (distinct from
+  `formal/generator/` production reflection).
 - **Wine bridge ABI codegen (`scripts/codegen/`)**: reserved strictly for
   `include/dxmt9/device_c.h` → build-tree `dxmt9_*bridge*.generated.*`.
 

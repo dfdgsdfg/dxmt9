@@ -45,15 +45,15 @@ experiments/output/*
 ghidra-checkpoint/
 *.pe
 # Only reviewed workload profiles and their provenance belong in this directory.
-/tests/verification/generators/profiles/*
-!/tests/verification/generators/profiles/cop-day.json
-!/tests/verification/generators/profiles/cop-stream.json
-!/tests/verification/generators/profiles/cop-pass.json
-!/tests/verification/generators/profiles/PROVENANCE.json
-!/tests/verification/generators/profiles/BENCHMARKS.json
-!/tests/verification/generators/profiles/sfiv.json
-!/tests/verification/generators/profiles/3dmark05.json
-!/tests/verification/generators/profiles/3dmark06.json
+/tests/verification/seeds/profiles/*
+!/tests/verification/seeds/profiles/cop-day.json
+!/tests/verification/seeds/profiles/cop-stream.json
+!/tests/verification/seeds/profiles/cop-pass.json
+!/tests/verification/seeds/profiles/PROVENANCE.json
+!/tests/verification/seeds/profiles/BENCHMARKS.json
+!/tests/verification/seeds/profiles/sfiv.json
+!/tests/verification/seeds/profiles/3dmark05.json
+!/tests/verification/seeds/profiles/3dmark06.json
 # Generated Render Tape bundles are large and reproducible. Curated fixtures
 # live under experiments/render-tapes/curated/ and are added deliberately with
 # `git add -f`; already tracked fixtures remain visible regardless of this rule.

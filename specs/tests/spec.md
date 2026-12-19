@@ -920,7 +920,7 @@ Boundary ownership:
 | `tests/native/observability/` | Perfetto tracing, query observers, and perf counter specs | session lifecycle, GPU retirement, snapshot/diagnostic stores |
 | `tests/native/support/` & `smoke/` | Shared fixtures (no `main()`) / smoke bootstrap | reusable test helpers and `dxmt9-smoke` |
 | `tests/scripts/` | Python unit specs (`test_*.py`) + static/manifest audit wiring | runner, perf/tracing/retention analyzer, PE ABI/codegen/style audit specs |
-| `tests/verification/` | Cross-cutting formal-bound verification (`generators/`, `property/`, `fuzz/`, `hunt/`) | Lean differential specs, workload profiles, opt-in Ephyra Cargo crate/C ABI adapters, and cost/temporal search |
+| `tests/verification/` | Cross-cutting formal-bound verification (`seeds/`, `property/`, `fuzz/`, `hunt/`) | Lean differential specs, workload profiles & seed builders, opt-in Ephyra Cargo crate/C ABI adapters, and cost/temporal search |
 | `tests/shader_runner/` | Native macOS runtime readback harness | `.shader_test` corpus, dxmt9-local extended probes, framebuffer readback evidence |
 | `tests/conformance/d3d9/` | Windows PE binaries under Wine | Wine-oracle D3D9 ABI, HRESULT, COM lifetime, state-machine compatibility |
 | `tests/integration/{wsi_present,tracing}/` | Wine + WSI / live Perfetto trace smoke (`-I` via build flags, no `../` includes) | HWND-to-Metal-layer presentation & closed-window tracing capture |
@@ -938,10 +938,10 @@ Under the first-class formal verification topology (`R-VERIF-41`,
   (`*_prop_spec.cpp`), and domain GPU oracle specs (`*_gpu_spec.mm`).
 - Cross-cutting formal-bound verification and test-input generation split into
   four pillars under `tests/verification/`:
-  - `tests/verification/generators/` — formal-derived property, trace,
-    schedule, and mutation input generators; `Dxmt9Reduction`-aligned
-    shrinkers; canonical `dxmt9-v1` replay format; scenario-hit coverage
-    matrices; and reviewed workload profiles/provenance (`profiles/`),
+  - `tests/verification/seeds/` — reviewed workload profiles/provenance
+    (`profiles/`), workload/schedule seed builders, `Dxmt9Reduction`-aligned
+    shrinkers, canonical `dxmt9-v1` replay format, and scenario-hit coverage
+    matrices,
   - `tests/verification/property/` — valid-grammar Lean oracle ↔ C++
     differential specs, cross-domain C ABI model-bound PBT, and TLC
     counterexample projection/replay,

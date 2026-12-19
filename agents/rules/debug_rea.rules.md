@@ -169,11 +169,11 @@ static hypothesis to a measured result or commit target executables, provider
 databases, or bulk decompiler output into source documentation.
 
 For [workload-hunt](../skills/workload-hunt/SKILL.md), retain only reviewed
-D3D9 behavior, aggregate counts and the [CoP](../../tests/verification/generators/profiles/PROVENANCE.json)
-and [benchmark](../../tests/verification/generators/profiles/BENCHMARKS.json) provenance manifests
+D3D9 behavior, aggregate counts and the [CoP](../../tests/verification/seeds/profiles/PROVENANCE.json)
+and [benchmark](../../tests/verification/seeds/profiles/BENCHMARKS.json) provenance manifests
 in Git. Keep raw REA records, text excerpts, snapshots, local paths, Ghidra
 projects and game captures in ignored storage. Before committing, run
-`bash scripts/run_python.sh tests/verification/generators/workload_provenance.py --check-index`.
+`bash scripts/run_python.sh tests/verification/seeds/workload_provenance.py --check-index`.
 Treat a changed decompilation as new evidence requiring behavioral review.
 An archive hash identifies the original export and can change on reanalysis.
 

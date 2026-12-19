@@ -126,7 +126,7 @@ without Wine or GPU overhead, `scripts/perf/generate_pbt_bench_corpus.py`
 searches bounded domain motifs (seed `20261218`, 64 cases/workload, tiled to
 512 draws/chunk) and commits 14 canonical V2 seeds under `benchmarks/seeds/pbt/`,
 combining 8 synthetic primitive workloads with 6 app-profile workloads derived
-from reviewed profiles in `tests/verification/generators/profiles/`:
+from reviewed profiles in `tests/verification/seeds/profiles/`:
 
 | Seed | Draws | Primary stress target |
 |---|---:|---|
@@ -213,7 +213,7 @@ discovery and validation live under `tests/verification/`:
 - `scripts/check/check_bench_seeds.py` checks promoted V2 discovery seeds
   against `dxmt9-bench`.
 - `benchmarks/seeds/pbt/` stores reproducible 512-draw workloads built from
-  `tests/verification/generators/profiles/` via
+  `tests/verification/seeds/profiles/` via
   `scripts/perf/generate_pbt_bench_corpus.py`.
 - Common `.mise.toml` entry points: `bench:build`, `bench:check-seeds`,
   `bench:cpu`, and `bench:gpu`.

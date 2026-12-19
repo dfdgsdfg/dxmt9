@@ -362,7 +362,7 @@ for target in pass 3dmark06; do
   if [ "$target" = pass ]; then profile=cop-pass; fi
   scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
     --target "$target" --seed 12345 --cases 1024 --queued-encoder \
-    --workload-profile "tests/verification/generators/profiles/$profile.json" \
+    --workload-profile "tests/verification/seeds/profiles/$profile.json" \
     --out "$work/$target" || exit 1
   scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
     --replay "$work/$target/report.json" || exit 1
@@ -429,9 +429,9 @@ Replay checks the embedded profile digest, regenerates
 the projected and perturbed inputs and verifies their paired counters.
 Unprofiled hunts need no game data.
 
-The [CoP provenance manifest](../generators/profiles/PROVENANCE.json)
+The [CoP provenance manifest](../seeds/profiles/PROVENANCE.json)
 pins the three portable profile files, their generators and the five reviewed
-procedures. The [benchmark manifest](../generators/profiles/BENCHMARKS.json)
+procedures. The [benchmark manifest](../seeds/profiles/BENCHMARKS.json)
 records seven decompilations and one instruction range across three executables.
 Bundled campaigns save a `workload_provenance` reference. The
 manifest hashes exact file bytes while `workload_sha256` hashes canonical
@@ -440,7 +440,7 @@ tests check profile drift and inspect the Git index for misplaced raw
 artifacts. See [evidence checks](../../../agents/skills/workload-hunt/SKILL.md#check-or-refresh-evidence)
 for the optional private archive verification.
 
-The [benchmark generator](../generators/benchmark_workloads.py)
+The [benchmark generator](../seeds/benchmark_workloads.py)
 accepts 1–16 patterns of 4–8 actions, covering all action kinds for that title.
 Order, resource IDs, offsets, draw counts and cuts are synthetic. Each
 perturbation inserts one `+cut` before an action. The eager lane ignores
@@ -489,7 +489,7 @@ The action mix cannot establish relative timing.
 mkdir -p tests/verification/fuzz/out
 bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
   --target sfiv --seed 12345 --cases 128 \
-  --workload-profile tests/verification/generators/profiles/sfiv.json \
+  --workload-profile tests/verification/seeds/profiles/sfiv.json \
   --shape-capture experiments/output/benchmarks-h041-1216-ec8fc215/sfiv.json \
   --shape-guide --out tests/verification/fuzz/out/sfiv-shape
 bash scripts/run_python.sh tests/verification/hunt/hunt_temporal.py \
@@ -507,7 +507,7 @@ with the matching target and profile, omitting `--shape-guide`. CoP captures
 can be compared with `query`, `stream` or `pass` projections. Aggregate query,
 lock and render counters are surfaced while unmeasured histories stay unknown.
 
-The [R2 generator](../generators/cop_workloads.py) accepts 4–8
+The [R2 generator](../seeds/cop_workloads.py) accepts 4–8
 actions per pattern. These templates exercise reviewed control flow with
 synthetic sizes, ordering and handoffs. They have no measured weights.
 
@@ -527,7 +527,7 @@ synthetic sizes, ordering and handoffs. They have no measured weights.
   Subtract eager discards to count retained aspects in this model.
   The report's `eager` lane has no cuts and `scheduled` honors them.
 
-The [profile builder](../generators/query_profile.py) represents
+The [profile builder](../seeds/query_profile.py) represents
 an occlusion GetData FLUSH loop as weights indexed by pending calls before
 success. A null `capture` marks synthetic weights. For the CoP probe, filter
 by issue frame, track the last two ENDs per object, generation and epoch

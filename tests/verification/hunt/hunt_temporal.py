@@ -15,7 +15,7 @@ import tomllib
 
 HUNT_DIR = Path(__file__).resolve().parent
 ROOT = HUNT_DIR.parents[2]
-GEN_DIR = ROOT / "tests/verification/generators"
+GEN_DIR = ROOT / "tests/verification/seeds"
 for _p in (GEN_DIR, HUNT_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))

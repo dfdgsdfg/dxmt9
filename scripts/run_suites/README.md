@@ -4,8 +4,8 @@ Offline discovery and multi-app regression suites. The application runners
 use `run_apps/`. Meson tests exercise the offline search helpers.
 
 - Formal-bound hunt drivers (`hunt_temporal.py`, `hunt_ephyra.py`,
-  `query_monitor.py`, `queued_pass_cost.py`) and workload generators/profiles
-  now live under `tests/verification/{hunt,generators}/` (see
+  `query_monitor.py`, `queued_pass_cost.py`) and workload seed builders/profiles
+  now live under `tests/verification/{hunt,seeds}/` (see
   [tests/verification/README.md](../../tests/verification/README.md) and
   [fuzz/README.md](../../tests/verification/fuzz/README.md)).
 
