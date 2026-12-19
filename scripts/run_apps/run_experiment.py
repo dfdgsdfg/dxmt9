@@ -702,6 +702,8 @@ def scan_log_for_failures(log_path: Path) -> list[str]:
         failures.append("SFIV menu start was not sent")
     if "[tlr] launch=auto" in content and "[tlr] menu-start=sent" not in content:
         failures.append("TLR benchmark start was not sent")
+    if "[heaven] launch=auto" in content and "[heaven] phoronix=running" not in content:
+        failures.append("Heaven benchmark start was not confirmed")
     if "[3dmark06-result] status=fail" in content:
         failures.append("3DMark06 score save failed")
     return failures

@@ -30,6 +30,21 @@ class ExperimentCounterTests(unittest.TestCase):
             log.write_text("[tlr] launch=auto resolution=1280x720\n[tlr] menu-start=sent xy=150,350\n")
             self.assertEqual(run_experiment.scan_log_for_failures(log), [])
 
+    def test_heaven_autorun_requires_phoronix_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "dxmt9.log"
+            for mode in ("demo", "auto"):
+                log.write_text(f"[heaven] launch={mode} quality=high resolution=1280x720\n")
+                self.assertEqual(
+                    run_experiment.scan_log_for_failures(log),
+                    ["Heaven benchmark start was not confirmed"] if mode == "auto" else [],
+                )
+            log.write_text(
+                "[heaven] launch=auto quality=high resolution=1280x720\n"
+                "[heaven] phoronix=running\n"
+            )
+            self.assertEqual(run_experiment.scan_log_for_failures(log), [])
+
     def test_wine_debugger_fault_is_not_an_idle_result_window(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "dxmt9.log"

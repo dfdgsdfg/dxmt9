@@ -13,9 +13,11 @@ TITLES = {
     "app-d3d9-sfiv-benchmark": "sfiv",
     "app-d3d9-stkcop-bench": "stkcop",
     "app-d3d9-tlr-benchmark": "tlr",
+    "app-d3d9-heaven-benchmark": "heaven",
 }
 _PRESENT_SIZE = re.compile(r"\b(present_src|present_dst|present_source_size)=(\d+x\d+)\b")
 _TLR_LAUNCH = re.compile(r"^\[tlr\] launch=(\w+) resolution=(\d+x\d+)\b")
+_HEAVEN_LAUNCH = re.compile(r"^\[heaven\] launch=(\w+) quality=(\w+) resolution=(\d+x\d+)\b")
 _LUA_TYPES = re.compile(r"\[stkcop\] profiler hook skipped, jit=(\w+), debug=(\w+)")
 _COP_COMPILED_SHADER = re.compile(r"^compiling shader (\S+)$")
 COP_REQUIRED_SHADERS = (
@@ -44,6 +46,10 @@ def benchmark_conditions(
     tlr_launch = ""
     tlr_resolution = "1280x720"
     tlr_eula = tlr_started = False
+    heaven_launch = ""
+    heaven_quality = "high"
+    heaven_resolution = "1280x720"
+    heaven_phoronix = False
     sync = set()
     requested = (artifacts or {}).get("requested", {}).get("value", "")
     gui_target = re.fullmatch(r"[Cc]:\\([A-Za-z0-9][A-Za-z0-9._-]*\.3dr)", requested)
@@ -65,6 +71,11 @@ def benchmark_conditions(
                     tlr_launch, tlr_resolution = tlr_match.groups()
                 tlr_eula |= line.startswith("[tlr] eula=accepted")
                 tlr_started |= line.startswith("[tlr] menu-start=sent")
+            if title == "heaven":
+                heaven_match = _HEAVEN_LAUNCH.match(line.strip())
+                if heaven_match:
+                    heaven_launch, heaven_quality, heaven_resolution = heaven_match.groups()
+                heaven_phoronix |= line.startswith("[heaven] phoronix=running")
             if autorun:
                 resolution_checked |= line.startswith(
                     "[3dmark06-resolution] source=visible-main-window requested=1280x800 "
@@ -132,4 +143,12 @@ def benchmark_conditions(
         for key, seen in sizes.items():
             if tlr_resolution not in seen:
                 errors.append(f"{key} never reached {tlr_resolution}")
+    if title == "heaven":
+        conditions.update(quality=heaven_quality, phoronix_running=heaven_phoronix,
+                          requested_resolution=heaven_resolution)
+        if heaven_launch == "auto" and not heaven_phoronix:
+            errors.append("Heaven auto run did not confirm phoronix=running")
+        for key, seen in sizes.items():
+            if heaven_resolution not in seen:
+                errors.append(f"{key} never reached {heaven_resolution}")
     return conditions

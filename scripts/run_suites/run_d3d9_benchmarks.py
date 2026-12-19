@@ -35,6 +35,7 @@ MARK06 = "app-d3d9-3dmark06"
 SFIV = "app-d3d9-sfiv-benchmark"
 COP = "app-d3d9-stkcop-bench"
 TLR = "app-d3d9-tlr-benchmark"
+HEAVEN = "app-d3d9-heaven-benchmark"
 COP_SCENES = {
     "day": "dayBenchmark.test", "night": "NightBenchmark.test",
     "rain": "RainBenchmark.test", "sunshafts": "SunShaftsBenchmark.test",
@@ -101,6 +102,8 @@ class Scene:
             return "sfiv"
         if self.app == TLR:
             return "tlr"
+        if self.app == HEAVEN:
+            return "heaven"
         return {MARK05: "05", MARK06: "06", COP: "cop"}[self.app] + "-" + self.lane
 
     def plan(self, tag: str, fex_l1: str = "fixed") -> dict:
@@ -109,7 +112,7 @@ class Scene:
         env = {
             "DXMT9_EXPERIMENT_PROFILE": "perf", "DXMT9_LOG_LEVEL": "info",
             "WINEDEBUG": "-all", "WINEESYNC": "0", "WINEMSYNC": "1" if self.app == SFIV else "0",
-            "DXMT9_PERF_FRAME_SAMPLING": "1" if self.app in (SFIV, TLR) else "0",
+            "DXMT9_PERF_FRAME_SAMPLING": "1" if self.app in (SFIV, TLR, HEAVEN) else "0",
             FEX_L1_REQUEST_ENV: fex_l1,
         }
         if fex_control["effective_launch_env_value"] is not None:
@@ -126,6 +129,11 @@ class Scene:
         elif self.app == TLR:
             width, height = self.resolution.split("x", 1)
             env.update(DXMT9_TLR_LAUNCH="auto", DXMT9_TLR_RES_X=width, DXMT9_TLR_RES_Y=height,
+                       DXMT9_DISABLE_VSYNC="1")
+        elif self.app == HEAVEN:
+            width, height = self.resolution.split("x", 1)
+            env.update(DXMT9_HEAVEN_LAUNCH="auto", DXMT9_HEAVEN_QUALITY="high",
+                       DXMT9_HEAVEN_RES_X=width, DXMT9_HEAVEN_RES_Y=height,
                        DXMT9_DISABLE_VSYNC="1")
         else:
             env.update(DXMT9_STKCOP_LANE=self.lane, DXMT9_STKCOP_PRESET="high",
@@ -149,6 +157,7 @@ SCENES = (
     Scene(SFIV, "auto", "1280x800", 285, 45),
     *(Scene(COP, lane, "1280x720", 105, 420) for lane in COP_SCENES),
     Scene(TLR, "auto", "1280x720", 265, 45),
+    Scene(HEAVEN, "auto", "1280x720", 270, 60),
 )
 
 
@@ -204,6 +213,10 @@ def check_app(app: runner.ExperimentApp, wine: WineEntry) -> dict:
         require((payload / "RushGame/CookedPC/BM0/BM0_0000_MP0.tlr").is_file(),
                 "missing TLR benchmark map package")
         native = ["d3dx9_35.dll", "xinput1_3.dll"]
+    elif app.name == HEAVEN:
+        require((payload / "data/heaven.ung").is_file(),
+                "missing Unigine Heaven data archive")
+        native = ["d3dx9_42.dll", "d3dcompiler_42.dll", "msvcr100.dll", "msvcp100.dll"]
     else:
         root = payload / "app"
         require(not (root / ".dxmt9-experiment-config-lock").exists(), f"busy CoP install: {root}")
@@ -224,6 +237,8 @@ def check_app(app: runner.ExperimentApp, wine: WineEntry) -> dict:
             dll = payload / "redist" / name
         elif app.name == TLR:
             dll = payload / "Binaries" / name
+        elif app.name == HEAVEN:
+            dll = payload / "bin" / name
         else:
             dll = wow64 / name
         digest = checked_binary(dll, "x86")
@@ -346,6 +361,29 @@ def tlr_samples(log: str) -> dict:
             "score_screen": "inspect actual.png for the game-reported Average FPS"}
 
 
+def heaven_samples(log: str, heaven_log: Path | None = None) -> dict:
+    # Measure post-load frame intervals after Unigine reports "Phoronix running".
+    _, sep, after = log.partition("[heaven] phoronix=running")
+    require(bool(sep), "missing Heaven phoronix=running marker")
+    times = [float(t) for t in re.findall(r"\[dxmt9-perf-frame frame=\d+ wall_ms=([\d.]+)", after)
+             if float(t) > 0]
+    wall = sum(times)
+    require(times and math.isfinite(wall), "missing Heaven frame samples")
+    out: dict = {
+        "source": "dxmt9.log (positive intervals after phoronix=running)",
+        "sampled_fps": len(times) * 1000 / wall, "samples": len(times), "wall_ms": wall,
+    }
+    if heaven_log is not None and heaven_log.is_file():
+        text = heaven_log.read_text(errors="replace")
+        fps_match = re.search(r"\bFPS:\s*([\d.]+)", text)
+        score_match = re.search(r"\bScore:\s*([\d.]+)", text)
+        if fps_match:
+            out["official_fps"] = float(fps_match.group(1))
+        if score_match:
+            out["official_score"] = float(score_match.group(1))
+    return out
+
+
 def read_result(scene: Scene, path: Path, ready: dict) -> dict:
     result = json.loads((path / "result.json").read_text())
     require(result["status"] == "pass" and not result["failures"], str(result["failures"]))
@@ -399,6 +437,10 @@ def read_result(scene: Scene, path: Path, ready: dict) -> dict:
         require("[tlr] launch=auto" in log and "[tlr] eula=accepted" in log and
                 "[tlr] menu-start=sent" in log, "missing TLR EULA or menu start")
         measurement = tlr_samples(log)
+    elif scene.app == HEAVEN:
+        require("[heaven] launch=auto" in log and "[heaven] phoronix=running" in log,
+                "missing Heaven auto launch or phoronix=running marker")
+        measurement = heaven_samples(log, path / "heaven_log.html")
     else:
         require("[sfiv] launch=auto" in log and "[sfiv] menu-enter=sent" in log, "missing SFIV menu start")
         measurement = sfiv_samples(log)

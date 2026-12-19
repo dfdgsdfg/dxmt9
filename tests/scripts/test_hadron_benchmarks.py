@@ -353,11 +353,11 @@ echo '{"thermal_state":1, "CPU Sensor":67.5, "GPU Sensor":34}'
         inputs.assert_not_called()
         run.assert_not_called()
         plan = json.loads(buf.getvalue())
-        self.assertEqual(len(plan), 13)
-        self.assertEqual(len({p["output"] for p in plan}), 13)
+        self.assertEqual(len(plan), 14)
+        self.assertEqual(len({p["output"] for p in plan}), 14)
         self.assertEqual([p["scene"] for p in plan], [
             "05-gt1", "05-gt2", "05-gt3", "06-gt1", "06-gt2", "06-hdr1", "06-hdr2",
-            "sfiv", "cop-day", "cop-night", "cop-rain", "cop-sunshafts", "tlr",
+            "sfiv", "cop-day", "cop-night", "cop-rain", "cop-sunshafts", "tlr", "heaven",
         ])
         for point in plan:
             cmd, env = point["cmd"], point["env"]
@@ -380,6 +380,13 @@ echo '{"thermal_state":1, "CPU Sensor":67.5, "GPU Sensor":34}'
                 self.assertEqual(point["resolution"], "1280x720")
                 self.assertEqual(env["DXMT9_TLR_LAUNCH"], "auto")
                 self.assertEqual((env["DXMT9_TLR_RES_X"], env["DXMT9_TLR_RES_Y"]), ("1280", "720"))
+                self.assertEqual(env["DXMT9_DISABLE_VSYNC"], "1")
+                self.assertEqual(env["DXMT9_PERF_FRAME_SAMPLING"], "1")
+            elif cmd[3] == suite.HEAVEN:
+                self.assertEqual(point["resolution"], "1280x720")
+                self.assertEqual(env["DXMT9_HEAVEN_LAUNCH"], "auto")
+                self.assertEqual(env["DXMT9_HEAVEN_QUALITY"], "high")
+                self.assertEqual((env["DXMT9_HEAVEN_RES_X"], env["DXMT9_HEAVEN_RES_Y"]), ("1280", "720"))
                 self.assertEqual(env["DXMT9_DISABLE_VSYNC"], "1")
                 self.assertEqual(env["DXMT9_PERF_FRAME_SAMPLING"], "1")
 
@@ -555,6 +562,37 @@ echo '{"thermal_state":1, "CPU Sensor":67.5, "GPU Sensor":34}'
             )
             bad = benchmark_conditions(suite.TLR, log, {}, None)
             self.assertTrue(any("menu-start=sent" in err for err in bad["errors"]))
+            self.assertTrue(any("present_src" in err for err in bad["errors"]))
+
+    def test_heaven_conditions_and_post_load_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "dxmt9.log"
+            hlog = Path(tmp) / "heaven_log.html"
+            log.write_text(
+                "[heaven] launch=auto quality=high resolution=1280x720\n"
+                "[heaven] args=-nojit -project_name Heaven -video_app direct3d9\n"
+                "[dxmt9-perf-frame frame=1 wall_ms=500]\n"
+                "[heaven] phoronix=running\n"
+                "[dxmt9-perf] present_src=1280x720 present_dst=1280x720\n"
+                "[dxmt9-perf-frame frame=2 wall_ms=25]\n"
+                "[dxmt9-perf-frame frame=3 wall_ms=25]\n"
+            )
+            hlog.write_text("<div>FPS: 34.5</div><div>Score: 869</div>")
+            cond = benchmark_conditions(suite.HEAVEN, log, {}, None)
+            self.assertEqual(cond["errors"], [])
+            self.assertTrue(cond["phoronix_running"])
+            self.assertEqual(cond["quality"], "high")
+            result = suite.heaven_samples(log.read_text(), hlog)
+            self.assertEqual((result["samples"], result["wall_ms"], result["sampled_fps"]), (2, 50, 40))
+            self.assertEqual((result["official_fps"], result["official_score"]), (34.5, 869.0))
+
+            log.write_text(
+                "[heaven] launch=auto quality=high resolution=1280x720\n"
+                "[heaven] args=-nojit -project_name Heaven -video_app direct3d9\n"
+                "[dxmt9-perf] present_src=800x600 present_dst=1280x720\n"
+            )
+            bad = benchmark_conditions(suite.HEAVEN, log, {}, None)
+            self.assertTrue(any("phoronix=running" in err for err in bad["errors"]))
             self.assertTrue(any("present_src" in err for err in bad["errors"]))
 
 

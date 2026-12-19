@@ -686,6 +686,30 @@ install_drive_letter = "d"
 launcher_env = { WINEESYNC = "0" }
 
 [[app]]
+name = "app-d3d9-heaven-benchmark"
+source = "https://benchmark.unigine.com/heaven (Unigine Heaven Benchmark 4.0 Basic Edition, free standalone Unigine D3D9 benchmark)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-heaven-benchmark/bin/Heaven.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3dx9_42,d3dcompiler_42,msvcr100,msvcp100=n,b"
+launcher = "experiments/launchers/app-d3d9-heaven-benchmark.sh"
+reference = "experiments/references/app-d3d9-heaven-benchmark.png"
+features = ["freeware", "benchmark", "d3d9", "scene", "sm3", "hdr", "unigine"]
+status = "exploratory"
+requires_wine = true
+window_title = "Unigine Heaven Benchmark"
+capture_delay_sec = 270.0
+run_timeout_sec = 60
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0" }
+
+[[app]]
 name = "perf-d3d9-present-loop"
 source = "repo-local"
 license = "mit"
