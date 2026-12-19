@@ -892,6 +892,21 @@ private def emitStateTablesHeader : String :=
     , "         pointSize == 0x314D3241u;"
     , "}"
     , ""
+    , "}  // namespace dxmt9::convert::generated"
+    ]
+
+-- ============================================================================
+-- Target 2b: `src/dxmt9/metal/generated/dxmt9_tbdr_pass_tables.generated.hpp`
+-- ============================================================================
+
+private def emitTbdrPassTablesHeader : String :=
+  joinLines <|
+    banner "Dxmt9Semantics.{DrawIndexedBounds,CrossPathRefinement,TbdrPassKernel}Semantics" ++
+    [ ""
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::direct_wire::generated {"
+    , ""
     , "// ============================================================================"
     , "// F-BACK-2.1..2.4: Indexed Draw Bounds, BaseVertex, StageIn & Stream Frequency"
     , "// ============================================================================"
@@ -917,6 +932,88 @@ private def emitStateTablesHeader : String :=
     , "    bool indexed, std::int32_t baseVertex, std::uint32_t stream0Freq) noexcept {"
     , "  return !(indexed && baseVertex < 0) && (stream0Freq & 0x80000000u) == 0u;"
     , "}"
+    , ""
+    , "// ============================================================================"
+    , "// F-BACK-5.2: Mid-Chunk Multi-CB Split Policy & Repeat-Indexed Gating"
+    , "// ============================================================================"
+    , ""
+    , "// Policy ordinals match MidChunkCommitPolicy: 0=Off, 1=PerRenderPass, 2=PerNRecords."
+    , "[[nodiscard]] inline constexpr bool shouldSplitMidChunkSubCb("
+    , "    std::uint8_t policyOrd, bool moreRecords, bool passBoundary,"
+    , "    std::uint32_t committedSubCbs, std::uint32_t recordsInWindow,"
+    , "    std::uint32_t cap) noexcept {"
+    , "  if (!moreRecords || policyOrd == 0u) return false;"
+    , "  if (policyOrd == 1u) return passBoundary && committedSubCbs < cap;"
+    , "  if (policyOrd == 2u) return cap > 0u && recordsInWindow >= cap;"
+    , "  return false;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool repeatIndexedAllowedForMidChunkPolicy("
+    , "    std::uint8_t policyOrd) noexcept {"
+    , "  return policyOrd == 0u;"
+    , "}"
+    , ""
+    , "// ============================================================================"
+    , "// R-VERIF-12 / R-BACK-46: TBDR Pass-Coalescing, Store-Elision & Barrier Sync"
+    , "// ============================================================================"
+    , ""
+    , "struct TbdrBarrierSyncDecision {"
+    , "  bool waitNeeded = false;"
+    , "  bool needsDeviceVisibility = false;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr bool canCoalescePendingClear("
+    , "    std::uint32_t rectCount, bool scissorEnabled, bool scissorCoversAttachment,"
+    , "    bool viewportCoversAttachment, std::uint8_t requestedAspects,"
+    , "    std::uint8_t backingPresentAspects, bool activePassOpen,"
+    , "    bool preservesUnclearedAspects) noexcept {"
+    , "  return rectCount == 0u && (!scissorEnabled || scissorCoversAttachment) &&"
+    , "         viewportCoversAttachment && requestedAspects != 0u &&"
+    , "         (requestedAspects & static_cast<std::uint8_t>(~7u)) == 0u &&"
+    , "         (requestedAspects & backingPresentAspects) == requestedAspects &&"
+    , "         !activePassOpen && preservesUnclearedAspects;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint8_t computePassCloseDiscardAspects("
+    , "    bool sameNonNullDs, bool viewportCoversAttachment, bool scissorEnabled,"
+    , "    bool scissorCoversAttachment, bool preservesUnclearedAspects,"
+    , "    std::uint8_t requestedAspects, std::uint8_t backingPresentAspects,"
+    , "    std::uint32_t clearRectCount) noexcept {"
+    , "  if (!sameNonNullDs || clearRectCount != 0u || !viewportCoversAttachment ||"
+    , "      (scissorEnabled && !scissorCoversAttachment) || !preservesUnclearedAspects) {"
+    , "    return 0u;"
+    , "  }"
+    , "  return static_cast<std::uint8_t>((requestedAspects & backingPresentAspects) & 6u);"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool mustFlushPendingClearBefore("
+    , "    std::uint8_t reasonCode, bool hasPendingClear, bool preservedAttachment) noexcept {"
+    , "  if (!hasPendingClear) return false;"
+    , "  if (reasonCode == 0u || reasonCode == 1u) return false;"
+    , "  if (reasonCode == 8u) return preservedAttachment;"
+    , "  return true;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr TbdrBarrierSyncDecision decideTbdrBarrierSync("
+    , "    std::uint64_t hazardEpoch, std::uint64_t waitedEpoch, bool isWriteHazard) noexcept {"
+    , "  const bool waitNeeded = hazardEpoch > waitedEpoch;"
+    , "  return {waitNeeded, waitNeeded && isWriteHazard};"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::direct_wire::generated"
+    ]
+
+-- ============================================================================
+-- Target 2c: `src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp`
+-- ============================================================================
+
+private def emitPipelinePolicyTablesHeader : String :=
+  joinLines <|
+    banner "Dxmt9Semantics.{TexturePolicyPresent,PsoCacheNonInterference}Semantics" ++
+    [ ""
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::pipeline::generated {"
     , ""
     , "// ============================================================================"
     , "// F-BACK-3.1, 3.3, 3.4: Texture Usage Lattice, Present Pacing ADT & MTLHeap"
@@ -1032,72 +1129,7 @@ private def emitStateTablesHeader : String :=
     , "  return !dirty && entryEpoch == curEpoch && entryHash == curHash;"
     , "}"
     , ""
-    , "// ============================================================================"
-    , "// F-BACK-5.2: Mid-Chunk Multi-CB Split Policy & Repeat-Indexed Gating"
-    , "// ============================================================================"
-    , ""
-    , "// Policy ordinals match MidChunkCommitPolicy: 0=Off, 1=PerRenderPass, 2=PerNRecords."
-    , "[[nodiscard]] inline constexpr bool shouldSplitMidChunkSubCb("
-    , "    std::uint8_t policyOrd, bool moreRecords, bool passBoundary,"
-    , "    std::uint32_t committedSubCbs, std::uint32_t recordsInWindow,"
-    , "    std::uint32_t cap) noexcept {"
-    , "  if (!moreRecords || policyOrd == 0u) return false;"
-    , "  if (policyOrd == 1u) return passBoundary && committedSubCbs < cap;"
-    , "  if (policyOrd == 2u) return cap > 0u && recordsInWindow >= cap;"
-    , "  return false;"
-    , "}"
-    , ""
-    , "[[nodiscard]] inline constexpr bool repeatIndexedAllowedForMidChunkPolicy("
-    , "    std::uint8_t policyOrd) noexcept {"
-    , "  return policyOrd == 0u;"
-    , "}"
-    , ""
-    , "// TBDR Pass-Coalescing, Store-Elision & Barrier Sync Kernel (TbdrPassKernelSemantics.lean)"
-    , "struct TbdrBarrierSyncDecision {"
-    , "  bool waitNeeded = false;"
-    , "  bool needsDeviceVisibility = false;"
-    , "};"
-    , ""
-    , "constexpr bool canCoalescePendingClear("
-    , "    std::uint32_t rectCount, bool scissorEnabled, bool scissorCoversAttachment,"
-    , "    bool viewportCoversAttachment, std::uint8_t requestedAspects,"
-    , "    std::uint8_t backingPresentAspects, bool activePassOpen,"
-    , "    bool preservesUnclearedAspects) noexcept {"
-    , "  return rectCount == 0u && (!scissorEnabled || scissorCoversAttachment) &&"
-    , "         viewportCoversAttachment && requestedAspects != 0u &&"
-    , "         (requestedAspects & static_cast<std::uint8_t>(~7u)) == 0u &&"
-    , "         (requestedAspects & backingPresentAspects) == requestedAspects &&"
-    , "         !activePassOpen && preservesUnclearedAspects;"
-    , "}"
-    , ""
-    , "constexpr std::uint8_t computePassCloseDiscardAspects("
-    , "    bool sameNonNullDs, bool viewportCoversAttachment, bool scissorEnabled,"
-    , "    bool scissorCoversAttachment, bool preservesUnclearedAspects,"
-    , "    std::uint8_t requestedAspects, std::uint8_t backingPresentAspects,"
-    , "    std::uint32_t clearRectCount) noexcept {"
-    , "  if (!sameNonNullDs || clearRectCount != 0u || !viewportCoversAttachment ||"
-    , "      (scissorEnabled && !scissorCoversAttachment) || !preservesUnclearedAspects) {"
-    , "    return 0u;"
-    , "  }"
-    , "  return static_cast<std::uint8_t>((requestedAspects & backingPresentAspects) & 6u);"
-    , "}"
-    , ""
-    , "constexpr bool mustFlushPendingClearBefore(std::uint8_t reasonCode, bool hasPendingClear,"
-    , "                                           bool preservedAttachment) noexcept {"
-    , "  if (!hasPendingClear) return false;"
-    , "  if (reasonCode == 0u || reasonCode == 1u) return false;"
-    , "  if (reasonCode == 8u) return preservedAttachment;"
-    , "  return true;"
-    , "}"
-    , ""
-    , "constexpr TbdrBarrierSyncDecision decideTbdrBarrierSync(std::uint64_t hazardEpoch,"
-    , "                                                        std::uint64_t waitedEpoch,"
-    , "                                                        bool isWriteHazard) noexcept {"
-    , "  const bool waitNeeded = hazardEpoch > waitedEpoch;"
-    , "  return {waitNeeded, waitNeeded && isWriteHazard};"
-    , "}"
-    , ""
-    , "}  // namespace dxmt9::convert::generated"
+    , "}  // namespace dxmt9::pipeline::generated"
     ]
 
 -- ============================================================================
@@ -2671,18 +2703,8 @@ private def emitPresentParamsTablesHeader : String :=
     , "}"
     , ""
     , "// ============================================================================"
-    , "// F-TRACE-1.2..1.3 & F-CORE-4.2: Causality, Retention & Fail-Closed HRESULT"
+    , "// F-CORE-4.2: Wire Fail-Closed HRESULT Codec"
     , "// ============================================================================"
-    , ""
-    , "[[nodiscard]] inline constexpr bool checkCausalBracket("
-    , "    std::int64_t tsA, std::int64_t tsB, std::int64_t bracketUncertainty) noexcept {"
-    , "  return tsA <= tsB + bracketUncertainty;"
-    , "}"
-    , ""
-    , "[[nodiscard]] inline constexpr bool canEvictTraceArtifact("
-    , "    std::uint32_t refCount, bool liveOwner) noexcept {"
-    , "  return refCount == 0u && !liveOwner;"
-    , "}"
     , ""
     , "enum class Dxmt9WireStatus : std::uint8_t {"
     , "  Ok = 0u,"
@@ -3036,6 +3058,31 @@ private def emitConfigPolicyTablesHeader : String :=
     , "}  // namespace dxmt9::util::generated"
     ]
 
+-- ============================================================================
+-- Target 14: `src/dxmt9/tracing/generated/dxmt9_tracing_policy_tables.generated.hpp`
+-- ============================================================================
+
+private def emitTracingPolicyTablesHeader : String :=
+  joinLines <|
+    banner "Dxmt9Semantics.TracingHresultSemantics (F-TRACE-1.2..1.3)" ++
+    [ ""
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::tracing::generated {"
+    , ""
+    , "[[nodiscard]] inline constexpr bool checkCausalBracket("
+    , "    std::int64_t tsA, std::int64_t tsB, std::int64_t bracketUncertainty) noexcept {"
+    , "  return tsA <= tsB + bracketUncertainty;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool canEvictTraceArtifact("
+    , "    std::uint32_t refCount, bool liveOwner) noexcept {"
+    , "  return refCount == 0u && !liveOwner;"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::tracing::generated"
+    ]
+
 def main (args : List String) : IO UInt32 := do
   let stdout ← IO.getStdout
   let stderr ← IO.getStderr
@@ -3045,6 +3092,15 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["state_tables"] =>
     stdout.putStr emitStateTablesHeader
+    return 0
+  | ["tbdr_pass_tables"] =>
+    stdout.putStr emitTbdrPassTablesHeader
+    return 0
+  | ["pipeline_policy_tables"] =>
+    stdout.putStr emitPipelinePolicyTablesHeader
+    return 0
+  | ["tracing_policy_tables"] =>
+    stdout.putStr emitTracingPolicyTablesHeader
     return 0
   | ["sm3_varying"] =>
     stdout.putStr emitSm3VaryingHeader

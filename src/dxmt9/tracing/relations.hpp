@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9_trace.hpp"
+#include "generated/dxmt9_tracing_policy_tables.generated.hpp"
 
 #include <cstdint>
 #include <span>

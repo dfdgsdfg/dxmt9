@@ -2,7 +2,7 @@
 
 // @formal-binding: domain=pass_lowering lean=Dxmt9Pass.PassAndBarrier tla=formal/tla/direct_wire/TbdrBarrierLiveness.tla
 
-#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+#include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -820,7 +820,7 @@ private:
       const std::uint8_t pBit = static_cast<std::uint8_t>(1u << p);
       if ((prodMask & pBit) == 0u) continue;
       const auto sync =
-          dxmt9::convert::generated::decideTbdrBarrierSync(eventEpoch, waited_[c][p], needsVis);
+          dxmt9::direct_wire::generated::decideTbdrBarrierSync(eventEpoch, waited_[c][p], needsVis);
       if (sync.waitNeeded) {
         plan.waitNeeded = true;
         if (sync.needsDeviceVisibility) {

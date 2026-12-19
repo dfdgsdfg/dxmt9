@@ -5,7 +5,7 @@
 
 #include "dxmt9/assert.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
-#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>
@@ -73,7 +73,7 @@ std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core:
   if (!initialized_.load(std::memory_order_acquire)) {
     return std::nullopt;
   }
-  const std::uint8_t fam = convert::generated::classifyTextureHeapFamily(
+  const std::uint8_t fam = pipeline::generated::classifyTextureHeapFamily(
       footprintBytes, static_cast<std::uint32_t>(pool), usage);
   if (fam == 0xFFu) {
     return std::nullopt;
@@ -86,7 +86,7 @@ std::optional<HeapFamily> HeapManager::classifyBuffer(u64 footprintBytes, core::
   if (!initialized_.load(std::memory_order_acquire)) {
     return std::nullopt;
   }
-  const std::uint8_t fam = convert::generated::classifyBufferHeapFamily(
+  const std::uint8_t fam = pipeline::generated::classifyBufferHeapFamily(
       footprintBytes, static_cast<std::uint32_t>(pool), usage);
   if (fam == 0xFFu) {
     return std::nullopt;
@@ -332,8 +332,8 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
       // freshly destroyed member might still be in flight on the GPU
       // (member's seqId propagated to instance->lastUsedSeqId via
       // releaseHeapMember).
-      if (convert::generated::heapEligibleForReclaim(it->liveMembers, it->lastUsedSeqId,
-                                                     completedSeqId)) {
+      if (pipeline::generated::heapEligibleForReclaim(it->liveMembers, it->lastUsedSeqId,
+                                                      completedSeqId)) {
         if (it->heap) {
           if (sharedResidency_ && sharedResidency_->active()) {
             sharedResidency_->removeAllocation(it->heap.handle);

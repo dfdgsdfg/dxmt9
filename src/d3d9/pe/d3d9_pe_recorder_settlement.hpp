@@ -52,7 +52,7 @@ constexpr bool settlementBool(const char* value) noexcept {
                         settlementBool(#retry_),           settlementBool(#rollback_),           \
                         settlementBool(#poison_)},
 inline constexpr auto kRecorderSettlementTable = std::array{
-#include "d3d9_pe_recorder_settlement_table.inc"
+#include "generated/d3d9_pe_recorder_settlement_table.generated.inc"
 };
 #undef DXMT9_PE_RECORDER_SETTLEMENT_ROW
 

@@ -6,6 +6,7 @@
 #include "dxmt9_shader_backend_adt.hpp"
 #include "log/log.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
+#include "generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
@@ -122,7 +123,7 @@ bool shaderSourceDebugEnvIsDefault() noexcept {
   // ShaderVariantKey::airBackend in the MTL4Archive; enabling
   // DXMT9_SHADER_AIR_BACKEND=1 must not poison archive persistence (F-BACK-4.2).
   const std::string fragmentMode = util::getenvString("DXMT9_DEBUG_FRAGMENT_MODE");
-  return convert::generated::isProductionArchiveEligible(
+  return pipeline::generated::isProductionArchiveEligible(
       /*trimUnusedVaryings=*/shaders::vsoutTrimEnabled(),
       /*forceFullscreenVertex=*/util::getenvFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX"),
       /*flipTranslatedVertexY=*/util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y"),

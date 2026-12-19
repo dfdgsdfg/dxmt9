@@ -2,6 +2,7 @@
 
 // @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.TbdrPassKernelSemantics tla=formal/tla/direct_wire/PassStoreElisionRefinement.tla
 
+#include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 
 #include <array>
@@ -168,7 +169,7 @@ enum class IndexedRepeatResult : std::uint8_t { Declined, Encoded, Failed };
 
 [[nodiscard]] constexpr bool indexedTrianglesFit(std::uint32_t primitives, std::uint32_t first,
                                                  std::uint64_t size, bool wide) noexcept {
-  return dxmt9::convert::generated::indexedTrianglesFit(primitives, first, size, wide);
+  return dxmt9::direct_wire::generated::indexedTrianglesFit(primitives, first, size, wide);
 }
 
 enum class DirectClearAspect : std::uint8_t { Color = 1, Depth = 2, Stencil = 4 };
@@ -188,7 +189,7 @@ struct PendingClearEligibilityInput {
 };
 // FullClear / PendingClearRefinement; caller must end the active pass FIRST.
 constexpr bool canCoalescePendingClear(const PendingClearEligibilityInput& f) noexcept {
-  return dxmt9::convert::generated::canCoalescePendingClear(
+  return dxmt9::direct_wire::generated::canCoalescePendingClear(
       f.rectCount, f.scissorEnabled, f.scissorCoversAttachment, f.viewportCoversAttachment,
       f.requestedAspects, f.backingPresentAspects, f.activePassOpen, f.preservesUnclearedAspects);
 }
@@ -200,7 +201,7 @@ constexpr std::uint8_t computePassCloseDiscardAspects(std::uint64_t openDsHandle
                                                       std::uint64_t boundDsHandle,
                                                       const PendingClearEligibilityInput& f,
                                                       std::uint32_t clearRectCount) noexcept {
-  return dxmt9::convert::generated::computePassCloseDiscardAspects(
+  return dxmt9::direct_wire::generated::computePassCloseDiscardAspects(
       openDsHandle != 0u && openDsHandle == boundDsHandle, f.viewportCoversAttachment,
       f.scissorEnabled, f.scissorCoversAttachment, f.preservesUnclearedAspects, f.requestedAspects,
       f.backingPresentAspects, clearRectCount);
@@ -221,7 +222,7 @@ enum class PendingClearFlushReason : std::uint8_t {
 // intent only when attachment preservation is explicitly not required.
 constexpr bool mustFlushPendingClearBefore(PendingClearFlushReason reason, bool hasPendingClear,
                                            bool preservedAttachment) noexcept {
-  return dxmt9::convert::generated::mustFlushPendingClearBefore(
+  return dxmt9::direct_wire::generated::mustFlushPendingClearBefore(
       static_cast<std::uint8_t>(reason), hasPendingClear, preservedAttachment);
 }
 

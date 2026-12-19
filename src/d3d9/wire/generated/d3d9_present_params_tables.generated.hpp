@@ -224,18 +224,8 @@ enum class WsiAdapterKind : std::uint8_t {
 }
 
 // ============================================================================
-// F-TRACE-1.2..1.3 & F-CORE-4.2: Causality, Retention & Fail-Closed HRESULT
+// F-CORE-4.2: Wire Fail-Closed HRESULT Codec
 // ============================================================================
-
-[[nodiscard]] inline constexpr bool checkCausalBracket(
-    std::int64_t tsA, std::int64_t tsB, std::int64_t bracketUncertainty) noexcept {
-  return tsA <= tsB + bracketUncertainty;
-}
-
-[[nodiscard]] inline constexpr bool canEvictTraceArtifact(
-    std::uint32_t refCount, bool liveOwner) noexcept {
-  return refCount == 0u && !liveOwner;
-}
 
 enum class Dxmt9WireStatus : std::uint8_t {
   Ok = 0u,

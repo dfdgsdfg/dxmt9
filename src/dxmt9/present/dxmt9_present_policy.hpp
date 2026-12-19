@@ -9,7 +9,7 @@
 #include "dxmt9/core_snapshots.hpp"
 #include "config/config.hpp"
 #include "config/runtime_config.hpp"
-#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -81,7 +81,7 @@ inline PresentPacingDecision resolvePresentPacing(core::PresentInterval appInter
                                                   double refreshHz) noexcept {
   const double safeHz = (refreshHz >= 24.0 && refreshHz <= 480.0) ? refreshHz : 60.0;
   const std::int32_t effectiveInterval =
-      static_cast<std::int32_t>(convert::generated::resolveEffectivePresentInterval(
+      static_cast<std::int32_t>(pipeline::generated::resolveEffectivePresentInterval(
           static_cast<std::uint32_t>(appInterval), configPresentInterval, disableVsyncEnv));
 
   PresentPacingDecision out{};

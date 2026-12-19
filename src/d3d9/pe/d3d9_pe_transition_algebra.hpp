@@ -142,7 +142,7 @@ constexpr SemanticRule tableSemantic(std::string_view value) noexcept {
                      .semanticTransition = tableSemantic(#semantic_)},
 #define DXMT9_PE_APPEND_ROW(...) /* not a state row */
 inline constexpr auto kStateWriteTable = std::array{
-#include "d3d9_pe_transition_table.inc"
+#include "generated/d3d9_pe_transition_table.generated.inc"
 };
 #undef DXMT9_PE_APPEND_ROW
 #undef DXMT9_PE_STATE_WRITE_ROW
@@ -170,7 +170,7 @@ struct AppendTableRow {
                  .recordDurable = tableBool(#durable_),                                       \
                  .valid = tableBool(#valid_)},
 inline constexpr auto kAppendTable = std::array{
-#include "d3d9_pe_transition_table.inc"
+#include "generated/d3d9_pe_transition_table.generated.inc"
 };
 #undef DXMT9_PE_APPEND_ROW
 #undef DXMT9_PE_STATE_WRITE_ROW

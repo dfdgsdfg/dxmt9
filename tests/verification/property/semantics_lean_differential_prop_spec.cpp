@@ -9,9 +9,12 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "metal/dxmt9_direct_metal_draw_internal.hpp"
+#include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "present/dxmt9_present_policy.hpp"
+#include "tracing/generated/dxmt9_tracing_policy_tables.generated.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
 #include "pe/d3d9_pe_cached_com_lifetime.hpp"
 #include "pe/d3d9_pe_default_state.hpp"
@@ -2292,8 +2295,8 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     unsigned eFit = 99u, eInst = 0u, eStg = 99u;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eFit, &eInst, &eStg), 3);
     CHECK_EQ(direct_wire::indexedTrianglesFit(c.pr, c.fi, c.ib, c.wd != 0u) ? 1u : 0u, eFit);
-    CHECK_EQ(convert::generated::resolveDrawInstanceCount(c.ix != 0u, c.fr), eInst);
-    CHECK_EQ(convert::generated::stageInAllowedForDraw(c.ix != 0u, c.bv, c.fr) ? 1u : 0u, eStg);
+    CHECK_EQ(direct_wire::generated::resolveDrawInstanceCount(c.ix != 0u, c.fr), eInst);
+    CHECK_EQ(direct_wire::generated::stageInAllowedForDraw(c.ix != 0u, c.bv, c.fr) ? 1u : 0u, eStg);
   }
   for (const auto& c : lifeCases) {
     unsigned eCoop = 99u, eSt = 99u, eShr = 99u, eNins = 99u, ePblk = 99u, eFnr = 99u;
@@ -2393,11 +2396,11 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %u", &ePm, &eEff, &eMode, &eTf,
                          &eBf, &eRc),
              6);
-    CHECK_EQ(convert::generated::promoteTextureUsageMask(c.curU, c.reqU), ePm);
-    CHECK_EQ(convert::generated::resolveEffectivePresentInterval(c.appInt, c.ovInt, c.dv != 0u),
+    CHECK_EQ(pipeline::generated::promoteTextureUsageMask(c.curU, c.reqU), ePm);
+    CHECK_EQ(pipeline::generated::resolveEffectivePresentInterval(c.appInt, c.ovInt, c.dv != 0u),
              eEff);
-    const auto mode = convert::generated::resolvePresentPacingMode(c.appInt, c.ovInt, c.dv != 0u,
-                                                                   c.lds != 0u, c.hl != 0u);
+    const auto mode = pipeline::generated::resolvePresentPacingMode(c.appInt, c.ovInt, c.dv != 0u,
+                                                                    c.lds != 0u, c.hl != 0u);
     CHECK_EQ(static_cast<unsigned>(mode.kind), eMode);
     if (c.hl == 0u) {
       const auto pacing =
@@ -2405,13 +2408,13 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                                c.lds != 0u, 0u, util::FrameLimiterMode::Auto, 60.0);
       CHECK_EQ(pacing.displaySyncEnabled ? 1u : 0u, (eMode == 2u) ? 1u : 0u);
     }
+    CHECK_EQ(static_cast<unsigned>(
+                 pipeline::generated::classifyTextureHeapFamily(c.fp, c.pool, c.usage)),
+             eTf);
     CHECK_EQ(
-        static_cast<unsigned>(convert::generated::classifyTextureHeapFamily(c.fp, c.pool, c.usage)),
-        eTf);
-    CHECK_EQ(
-        static_cast<unsigned>(convert::generated::classifyBufferHeapFamily(c.fp, c.pool, c.usage)),
+        static_cast<unsigned>(pipeline::generated::classifyBufferHeapFamily(c.fp, c.pool, c.usage)),
         eBf);
-    CHECK_EQ(convert::generated::heapEligibleForReclaim(c.live, c.lSeq, c.cSeq) ? 1u : 0u, eRc);
+    CHECK_EQ(pipeline::generated::heapEligibleForReclaim(c.live, c.lSeq, c.cSeq) ? 1u : 0u, eRc);
   }
   for (const auto& c : wsiCases) {
     unsigned eAd = 99u, eCp = 99u, eAdopt = 99u, eRest = 99u, eRel = 99u;
@@ -2488,14 +2491,14 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
   for (const auto& c : pacCases) {
     unsigned eElig = 99u, eNs = 99u, eSv = 99u;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u", &eElig, &eNs, &eSv), 3);
-    const bool elig = convert::generated::isProductionArchiveEligible(
+    const bool elig = pipeline::generated::isProductionArchiveEligible(
         (c.fm & 1u) != 0u, (c.fm & 2u) != 0u, (c.fm & 4u) != 0u, (c.fm & 8u) != 0u,
         (c.fm & 16u) != 0u, (c.fm & 32u) != 0u, (c.fm & 64u) != 0u, (c.fm & 128u) != 0u,
         (c.fm & 256u) != 0u, (c.fm & 512u) != 0u, (c.fm & 1024u) != 0u, (c.fm & 2048u) != 0u,
         (c.fm & 4096u) != 0u);
     CHECK_EQ(elig ? 1u : 0u, eElig);
-    CHECK_EQ(convert::generated::archiveBackendNamespace(c.air != 0u), eNs);
-    CHECK_EQ(convert::generated::snapshotCacheEntryValid(c.eEp, c.cEp, c.eH, c.cH, c.dirty != 0u)
+    CHECK_EQ(pipeline::generated::archiveBackendNamespace(c.air != 0u), eNs);
+    CHECK_EQ(pipeline::generated::snapshotCacheEntryValid(c.eEp, c.cEp, c.eH, c.cH, c.dirty != 0u)
                  ? 1u
                  : 0u,
              eSv);
@@ -2555,16 +2558,16 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                  ? 1u
                  : 0u,
              eIb);
-    CHECK_EQ(convert::generated::shouldSplitMidChunkSubCb(
+    CHECK_EQ(direct_wire::generated::shouldSplitMidChunkSubCb(
                  static_cast<std::uint8_t>(c.pol), c.mr != 0u, c.pb != 0u, c.sub, c.rec, c.cap)
                  ? 1u
                  : 0u,
              eSpl);
-    CHECK_EQ(
-        convert::generated::repeatIndexedAllowedForMidChunkPolicy(static_cast<std::uint8_t>(c.pol))
-            ? 1u
-            : 0u,
-        eRep);
+    CHECK_EQ(direct_wire::generated::repeatIndexedAllowedForMidChunkPolicy(
+                 static_cast<std::uint8_t>(c.pol))
+                 ? 1u
+                 : 0u,
+             eRep);
   }
   for (const auto& c : traceHrCases) {
     unsigned eCa = 99u, eEv = 99u, eSt = 99u, eOk = 99u;
@@ -2572,8 +2575,8 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %" SCNu32 " %u", &eCa, &eEv, &eSt,
                          &eHr, &eOk),
              5);
-    CHECK_EQ(dxmt9::d3d9::generated::checkCausalBracket(c.tsA, c.tsB, c.unc) ? 1u : 0u, eCa);
-    CHECK_EQ(dxmt9::d3d9::generated::canEvictTraceArtifact(c.rc, c.lo != 0u) ? 1u : 0u, eEv);
+    CHECK_EQ(dxmt9::tracing::generated::checkCausalBracket(c.tsA, c.tsB, c.unc) ? 1u : 0u, eCa);
+    CHECK_EQ(dxmt9::tracing::generated::canEvictTraceArtifact(c.rc, c.lo != 0u) ? 1u : 0u, eEv);
     const auto st = dxmt9::d3d9::generated::decodeBridgeHresultFailClosed(c.rawHr);
     CHECK_EQ(static_cast<unsigned>(st), eSt);
     const std::uint32_t roundHr = dxmt9::d3d9::generated::wireStatusToHresult(st);
@@ -2642,15 +2645,16 @@ void testTbdrPassKernelDifferential(const std::string& oraclePath, std::uint64_t
     const auto& c = cases[i];
     unsigned eCo = 0u, eDm = 0u, eFl = 0u, eWt = 0u, eVis = 0u;
     CHECK_EQ(std::sscanf(responses[i].c_str(), "%u %u %u %u %u", &eCo, &eDm, &eFl, &eWt, &eVis), 5);
-    const bool gotCo = dxmt9::convert::generated::canCoalescePendingClear(
+    const bool gotCo = dxmt9::direct_wire::generated::canCoalescePendingClear(
         c.rects, c.scEn != 0u, c.scCov != 0u, c.vpCov != 0u, static_cast<std::uint8_t>(c.req),
         static_cast<std::uint8_t>(c.back), c.act != 0u, c.pres != 0u);
-    const std::uint8_t gotDm = dxmt9::convert::generated::computePassCloseDiscardAspects(
+    const std::uint8_t gotDm = dxmt9::direct_wire::generated::computePassCloseDiscardAspects(
         c.sameDs != 0u, c.vpCov != 0u, c.scEn != 0u, c.scCov != 0u, c.pres != 0u,
         static_cast<std::uint8_t>(c.req), static_cast<std::uint8_t>(c.back), c.rects);
-    const bool gotFl = dxmt9::convert::generated::mustFlushPendingClearBefore(
+    const bool gotFl = dxmt9::direct_wire::generated::mustFlushPendingClearBefore(
         static_cast<std::uint8_t>(c.reason), c.hasP != 0u, c.presA != 0u);
-    const auto gotBr = dxmt9::convert::generated::decideTbdrBarrierSync(c.hz, c.wt, c.isW != 0u);
+    const auto gotBr =
+        dxmt9::direct_wire::generated::decideTbdrBarrierSync(c.hz, c.wt, c.isW != 0u);
     CHECK_EQ(gotCo ? 1u : 0u, eCo);
     CHECK_EQ(static_cast<unsigned>(gotDm), eDm);
     CHECK_EQ(gotFl ? 1u : 0u, eFl);

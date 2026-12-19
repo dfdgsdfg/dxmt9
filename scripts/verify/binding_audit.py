@@ -125,14 +125,26 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             if rel not in registered_lean_files:
                 errors.append(f"unregistered Lean file on disk: {lean_dir}/{rel}")
 
+    registered_gen_incs: set[str] = set()
     for entry in manifest.get("tla_generated_table", []):
         if not (repo_root / entry["generator"]).is_file():
             errors.append(f"missing TLA generator script: {entry['generator']}")
         if not (repo_root / entry["target"]).is_file():
             errors.append(f"missing generated TLA table: {entry['target']}")
+        cpp_target = entry.get("cpp_target", "")
+        if cpp_target:
+            registered_gen_incs.add(cpp_target)
+            if not (repo_root / cpp_target).is_file():
+                errors.append(f"missing generated C++ table: {cpp_target}")
         for src_rel in entry.get("sources", []):
             if not (repo_root / src_rel).is_file():
                 errors.append(f"TLA table {entry['target']} references missing source: {src_rel}")
+
+    if src_root.is_dir():
+        for gen_inc in sorted(src_root.rglob("*.generated.inc")):
+            rel = gen_inc.relative_to(repo_root).as_posix()
+            if rel not in registered_gen_incs:
+                errors.append(f"unregistered generated .inc on disk: {rel}")
 
     # 2. TLA domains & models exist
     tla_domains = {m["domain"] for m in tla_manifest.get("model", [])}
@@ -209,6 +221,12 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
         if hdr_name not in included_basenames:
             errors.append(
                 f"generated header {entry['target']} is not #include'd by any non-generated file in src/"
+            )
+    for cpp_rel in sorted(registered_gen_incs):
+        inc_name = Path(cpp_rel).name
+        if inc_name not in included_basenames:
+            errors.append(
+                f"generated C++ table {cpp_rel} is not #include'd by any non-generated file in src/"
             )
 
     # 6. 2-Tier F-<DOMAIN>-<N>.<M> obligation enforcement (active -> manifest+binding; planned -> domain gap.md).

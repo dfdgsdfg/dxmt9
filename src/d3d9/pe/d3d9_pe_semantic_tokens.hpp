@@ -16,7 +16,7 @@ namespace dxmt9::d3d9::pe {
 // formal/specs/pe_tables.toml alongside PeRecorderSemanticProjectionTable.tla.
 enum class PeSemanticProducerKind : std::uint8_t {
 #define DXMT9_PE_SEMANTIC_PRODUCER_ENTRY(Name, RecordType, Category) Name,
-#include "d3d9_pe_semantic_producer_table.inc"
+#include "generated/d3d9_pe_semantic_producer_table.generated.inc"
 #undef DXMT9_PE_SEMANTIC_PRODUCER_ENTRY
   Count,
 };
@@ -43,7 +43,7 @@ inline constexpr auto kPeSemanticProducerPolicyTable = std::array{
 #define DXMT9_PE_SEMANTIC_PRODUCER_ENTRY(Name, RecordType, Category)                              \
   PeSemanticProducerPolicyRow{PeSemanticProducerKind::Name, PeSemanticProducerCategory::Category, \
                               RecordType},
-#include "d3d9_pe_semantic_producer_table.inc"
+#include "generated/d3d9_pe_semantic_producer_table.generated.inc"
 #undef DXMT9_PE_SEMANTIC_PRODUCER_ENTRY
 };
 static_assert(kPeSemanticProducerPolicyTable.size() ==

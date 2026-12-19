@@ -314,32 +314,32 @@ def generate_all(spec_path: Path = SPEC_PATH) -> dict[Path, str]:
     specs = [
         (
             _emit_recorder_transition,
-            REPO_ROOT / "src/d3d9/pe/d3d9_pe_transition_table.inc",
+            REPO_ROOT / "src/d3d9/pe/generated/d3d9_pe_transition_table.generated.inc",
             REPO_ROOT / "formal/tla/generated/PeRecorderTransitionTable.tla",
         ),
         (
             _emit_recorder_settlement,
-            REPO_ROOT / "src/d3d9/pe/d3d9_pe_recorder_settlement_table.inc",
+            REPO_ROOT / "src/d3d9/pe/generated/d3d9_pe_recorder_settlement_table.generated.inc",
             REPO_ROOT / "formal/tla/generated/PeRecorderSettlementTable.tla",
         ),
         (
             _emit_stateblock_transition,
-            REPO_ROOT / "src/d3d9/pe/d3d9_pe_stateblock_transition_table.inc",
+            REPO_ROOT / "src/d3d9/pe/generated/d3d9_pe_stateblock_transition_table.generated.inc",
             REPO_ROOT / "formal/tla/generated/PeStateBlockTransitionTable.tla",
         ),
         (
             _emit_stateblock_value,
-            REPO_ROOT / "src/d3d9/pe/d3d9_pe_stateblock_value_table.inc",
+            REPO_ROOT / "src/d3d9/pe/generated/d3d9_pe_stateblock_value_table.generated.inc",
             REPO_ROOT / "formal/tla/generated/PeStateBlockValueTable.tla",
         ),
         (
             _emit_semantic_producer,
-            REPO_ROOT / "src/d3d9/pe/d3d9_pe_semantic_producer_table.inc",
+            REPO_ROOT / "src/d3d9/pe/generated/d3d9_pe_semantic_producer_table.generated.inc",
             REPO_ROOT / "formal/tla/generated/PeRecorderSemanticProjectionTable.tla",
         ),
         (
             _emit_commit_transition,
-            REPO_ROOT / "src/d3d9/pe/d3d9_pe_commit_transition_table.inc",
+            REPO_ROOT / "src/d3d9/pe/generated/d3d9_pe_commit_transition_table.generated.inc",
             REPO_ROOT / "formal/tla/generated/PeRecorderCommitTable.tla",
         ),
     ]

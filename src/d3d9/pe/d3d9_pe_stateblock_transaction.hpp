@@ -149,7 +149,7 @@ struct PeStateBlockTransitionRow {
                             PeStateBlockStagedRefEffect::staged_,                              \
                             PeStateBlockCaptureEffect::capture_},
 inline constexpr auto kPeStateBlockTransitionTable = std::array{
-#include "d3d9_pe_stateblock_transition_table.inc"
+#include "generated/d3d9_pe_stateblock_transition_table.generated.inc"
 };
 #undef DXMT9_PE_STATEBLOCK_ROW
 

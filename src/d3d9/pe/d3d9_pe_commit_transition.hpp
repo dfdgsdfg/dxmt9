@@ -212,7 +212,7 @@ inline constexpr RecorderCommitTableRow kRecorderCommitTable[] = {
   detail::makeCommitRow(DXMT9_PE_COMMIT_PHASE_##Phase, RecorderCommitEvent::Event, \
                         RecorderCommitPhase::Next, RecorderCommitAction::Action,   \
                         RecorderCommitGuard::Guard),
-#include "d3d9_pe_commit_transition_table.inc"
+#include "generated/d3d9_pe_commit_transition_table.generated.inc"
 #undef DXMT9_PE_COMMIT_ROW
 #undef DXMT9_PE_COMMIT_PHASE_Discarded
 #undef DXMT9_PE_COMMIT_PHASE_Poisoned

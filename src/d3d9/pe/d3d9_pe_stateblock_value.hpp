@@ -54,7 +54,7 @@ constexpr bool peStateBlockValueBool(const char* value) noexcept {
                        peStateBlockValueBool(#preserve_), peStateBlockValueBool(#refresh_),    \
                        peStateBlockValueBool(#publish_),  peStateBlockValueBool(#poison_)},
 inline constexpr auto kPeStateBlockValueTable = std::array{
-#include "d3d9_pe_stateblock_value_table.inc"
+#include "generated/d3d9_pe_stateblock_value_table.generated.inc"
 };
 #undef DXMT9_PE_STATEBLOCK_VALUE_ROW
 

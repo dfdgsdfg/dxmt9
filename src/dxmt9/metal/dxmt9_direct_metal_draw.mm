@@ -900,7 +900,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       cachedStreamFrequencies_[i] = s.streams[i].frequency;
     }
     cachedInstances_ =
-        convert::generated::resolveDrawInstanceCount(true, cachedStreamFrequencies_[0]);
+        direct_wire::generated::resolveDrawInstanceCount(true, cachedStreamFrequencies_[0]);
     cachedStreamFreqValid_ = true;
     s.streamFreqDirty = false;
   }
@@ -2490,7 +2490,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     clean(s, DirectDirtyMask::DrawVolatile);
   }
   const u32 instances =
-      convert::generated::resolveDrawInstanceCount(indexed, cachedStreamFrequencies_[0]);
+      direct_wire::generated::resolveDrawInstanceCount(indexed, cachedStreamFrequencies_[0]);
   const std::int32_t hwBaseVertex = useStageIn ? (shiftedBaseVertexToStreams ? 0 : base) : 0;
   const u32 hwVertexStart =
       useStageIn ? (shiftedStartVertexToStreams ? 0u : static_cast<u32>(draw.startVertex)) : 0u;

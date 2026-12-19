@@ -2,7 +2,7 @@
 #include "dxmt9_pass_store_elision.hpp"
 #include "dxmt9_tbdr_subpass_fusion.hpp"
 #include "d3d9_uma_const_ring.hpp"
-#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+#include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 
 #include <bit>
 #include <cstdlib>
@@ -172,7 +172,7 @@ struct DirectMetalEncoder::ChunkSession {
   }
 
   bool split(bool more, bool passBoundary) {
-    if (__builtin_expect(!convert::generated::shouldSplitMidChunkSubCb(
+    if (__builtin_expect(!direct_wire::generated::shouldSplitMidChunkSubCb(
                              static_cast<std::uint8_t>(options.midChunkPolicy), more, passBoundary,
                              result.committedSubCbs, recordsInWindow, options.midChunkCap),
                          1)) {
@@ -1627,7 +1627,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       .options = options,
       .countersEnabled = options.countersEnabled,
       .tbdr = (options.passLoweringMode == PassLoweringMode::Tbdr),
-      .repeatIndexed = convert::generated::repeatIndexedAllowedForMidChunkPolicy(
+      .repeatIndexed = direct_wire::generated::repeatIndexedAllowedForMidChunkPolicy(
           static_cast<std::uint8_t>(options.midChunkPolicy)),
   };
   return session.run();
