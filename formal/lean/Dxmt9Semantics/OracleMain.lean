@@ -36,6 +36,7 @@ open Dxmt9Semantics.DrawIndexedBounds
 open Dxmt9Semantics.DeviceLifecycle
 open Dxmt9Semantics.QueryApi
 open Dxmt9Semantics.FactoryCapsAlgebra
+open Dxmt9Semantics.D3dbcTexSample
 
 private def bool01 (b : Bool) : String := if b then "1" else "0"
 
@@ -1004,6 +1005,24 @@ private def handleLine (line : String) : String :=
           let ccv := checkFormatConversion ad cnt dt af bf
           let caps := resolveShaderModelCaps sm
           s!"{g.toNat} {cdt.toNat} {cds.toNat} {ccv.toNat} {caps.vsVersion} {caps.psVersion} {bool01 caps.supportsVs20} {bool01 caps.supportsPs20}"
+        | _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "D3DBC_TEX" =>
+      -- D3DBC_TEX <hdrTok> <isVs01> <sKind> <proj01> <dimId> <isPx01> <opId> <major> <ctrl>
+      --   -> <hdrOk01> <doProj01> <lanes> <stageOk01> <ctrlKindOr255> <dsxPol> <dsyPol>
+      if toks.size == 10 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? >>= SampleKind.ofNat?,
+              toks[4]!.toNat?, toks[5]!.toNat? >>= TexDim.ofNat?, toks[6]!.toNat?,
+              toks[7]!.toNat? >>= TexOpKind.ofNat?, toks[8]!.toNat?, toks[9]!.toNat? with
+        | some hdr, some vs, some sk, some prj, some dm, some px, some opk, some maj, some ctl =>
+          let hdrOk := validateD3dbcVersionHeader hdr (vs != 0)
+          let doProj := shouldProjectTextureCoord sk (prj != 0) dm
+          let lanes := sampleCoordLaneCount dm
+          let stOk := stageAllowsTexOp (px != 0) opk
+          let cKind := match resolveTexControls maj ctl with
+            | some k => k.toNat
+            | none => 255
+          s!"{bool01 hdrOk} {bool01 doProj} {lanes} {bool01 stOk} {cKind} {mslDerivativePolarity.1} {airDerivativePolarity.2}"
         | _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | _ => "ERR"

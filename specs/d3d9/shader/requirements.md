@@ -984,11 +984,14 @@ Traceability: `R-CORE-SHADER-9.*`, `R-CORE-SHADER-10.*`,
   triggers (`A2M1`/`A2M0`/`INST`/`CENT`/`RESZ=0x7fa05000`), and point-size clamp
   bounds (`R-VERIF-37.1`–`37.2`).
 
-### 14.5 Formal-First Target: D3DBC Structural Validator & Texture Sampling/Derivative Semantics (`F-SHADER-2`, planned — F4)
+### 14.5 D3DBC Structural Validator & Texture Sampling/Derivative Semantics (`F-SHADER-2`, implemented — F4)
 
 Traceability: `R-CORE-6.*`, `R-CORE-SHADER-9.*`–`13.*`,
-`src/d3d9/pe/d3d9_pe_device_com_shader_validators.inc.hpp`,
-`src/dxmt9/shader/dxmt9_shader_{decoder,ssa_lower,ssa_msl,runtime_msl,air_ops}.cpp`.
+`formal/lean/Dxmt9Semantics/D3dbcTexSampleSemantics.lean` (8 core-only theorems),
+`src/d3d9/wire/generated/d3d9_shader_validate_tables.generated.hpp`,
+`src/dxmt9/shader/generated/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/d3d9/pe/d3d9_pe_{shader_bytecode_scan.hpp,device_com_shader_validators.inc.hpp}`,
+`src/dxmt9/shader/dxmt9_shader_{ssa_lower,ssa_msl,runtime_msl,air_ops}.cpp`.
 
 - **F-SHADER-2.1 (D3DBC Bytecode Structural Validator Soundness)**:
   The D3DBC structural validator (version token stage/major/minor, SM1 vs SM2+

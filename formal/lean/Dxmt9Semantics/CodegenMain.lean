@@ -42,6 +42,7 @@ open Dxmt9Semantics.ResourceCreate
 open Dxmt9Semantics.BlendMrtPso
 open Dxmt9Semantics.DrawIndexedBounds
 open Dxmt9Semantics.QueryApi
+open Dxmt9Semantics.D3dbcTexSample
 
 private def joinLines (lines : List String) : String :=
   String.intercalate "\n" lines ++ "\n"
@@ -1572,6 +1573,41 @@ private def emitShaderSemanticsHeader : String :=
     , "  return !rhsIsHalf && !rhsIsNonZeroConst;"
     , "}"
     , ""
+    , "// ============================================================================"
+    , "// F-SHADER-2.2..2.3: Texture Sampling Projection, Controls & DSX/DSY Polarity"
+    , "// ============================================================================"
+    , ""
+    , "inline constexpr int kDsxScreenPolarity = 1;"
+    , "inline constexpr int kDsyScreenPolarity = 1;"
+    , ""
+    , "// Unified projective-divide predicate across Standalone SSA-MSL, Runtime-MSL,"
+    , "// and Direct AIR (D3dbcTexSampleSemantics.lean, F-SHADER-2.2)."
+    , "[[nodiscard]] inline constexpr bool shouldProjectTextureCoord("
+    , "    bool isProjectKind, bool projectedFlag, bool isCube) noexcept {"
+    , "  return (projectedFlag || isProjectKind) && !isCube;"
+    , "}"
+    , ""
+    , "// Coordinate lane count for core::TextureType ordinals: 0=TwoD, 1=Cube, 2=Volume, 3=Array2D."
+    , "[[nodiscard]] inline constexpr std::uint32_t sampleCoordLaneCount("
+    , "    std::uint32_t coreTextureType) noexcept {"
+    , "  return (coreTextureType == 0u || coreTextureType == 3u) ? 2u : 3u;"
+    , "}"
+    , ""
+    , "// Stage gating for D3DBC texture opcodes: 0=TEX, 1=TEXLDL, 2=TEXLDD."
+    , "[[nodiscard]] inline constexpr bool stageAllowsTexOp("
+    , "    bool isPixelStage, std::uint32_t texOpOrdinal) noexcept {"
+    , "  return isPixelStage || texOpOrdinal == 1u;"
+    , "}"
+    , ""
+    , "// SM2+ TEX instruction-control decoder (R-CORE-SHADER-2.16 / F-SHADER-2.2)."
+    , "// Returns SampleKind ordinal (0=Plain, 1=Project, 2=Bias), or 0xFFu on fail-closed reject."
+    , "[[nodiscard]] inline constexpr std::uint8_t resolveTexControlsOrdinal("
+    , "    std::uint32_t shaderMajor, std::uint32_t controls) noexcept {"
+    , "  if (shaderMajor < 2u) return 0u;"
+    , "  if (controls <= 2u) return static_cast<std::uint8_t>(controls);"
+    , "  return 0xFFu;"
+    , "}"
+    , ""
     , "}  // namespace dxmt9::shaders::generated"
     ]
 
@@ -2436,6 +2472,92 @@ def emitQueryApiTablesHeader : String :=
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 
+-- ============================================================================
+-- Target 12: `src/d3d9/wire/generated/d3d9_shader_validate_tables.generated.hpp`
+-- ============================================================================
+
+private def emitShaderValidateTablesHeader : String :=
+  joinLines <|
+    banner "formal/lean/Dxmt9Semantics/D3dbcTexSampleSemantics.lean (F-SHADER-2.1)" ++
+    [ ""
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::d3d9::generated {"
+    , ""
+    , "inline constexpr std::uint32_t kD3dbcHeaderVS = 0xFFFEu;"
+    , "inline constexpr std::uint32_t kD3dbcHeaderPS = 0xFFFFu;"
+    , "inline constexpr std::uint32_t kD3dbcMaxMajor = 3u;"
+    , "inline constexpr std::uint32_t kD3dbcTokenEnd = 0x0000FFFFu;"
+    , "inline constexpr std::uint32_t kD3dbcTokenCommentOpcode = 0xFFFEu;"
+    , "inline constexpr std::uint32_t kD3dbcTokenRunawaySentinel = 0xFFFFFFFFu;"
+    , ""
+    , "enum class D3dbcTokenClass : std::uint8_t {"
+    , "  EndToken = 0u,"
+    , "  Comment = 1u,"
+    , "  RunawaySentinel = 2u,"
+    , "  Regular = 3u,"
+    , "};"
+    , ""
+    , "struct D3dbcClassifiedToken {"
+    , "  D3dbcTokenClass kind = D3dbcTokenClass::Regular;"
+    , "  std::uint32_t commentPayloadWords = 0u;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr bool validateD3dbcVersionHeader("
+    , "    std::uint32_t token, bool expectVertex) noexcept {"
+    , "  const std::uint32_t stageHi = token >> 16;"
+    , "  const std::uint32_t expectedStage = expectVertex ? kD3dbcHeaderVS : kD3dbcHeaderPS;"
+    , "  const std::uint32_t major = (token >> 8) & 0xFFu;"
+    , "  return stageHi == expectedStage && major >= 1u && major <= kD3dbcMaxMajor;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr D3dbcClassifiedToken classifyD3dbcToken("
+    , "    std::uint32_t word) noexcept {"
+    , "  if (word == kD3dbcTokenEnd) {"
+    , "    return D3dbcClassifiedToken{D3dbcTokenClass::EndToken, 0u};"
+    , "  }"
+    , "  if ((word & 0xFFFFu) == kD3dbcTokenCommentOpcode) {"
+    , "    return D3dbcClassifiedToken{D3dbcTokenClass::Comment, (word >> 16) & 0x7FFFu};"
+    , "  }"
+    , "  if (word == kD3dbcTokenRunawaySentinel) {"
+    , "    return D3dbcClassifiedToken{D3dbcTokenClass::RunawaySentinel, 0u};"
+    , "  }"
+    , "  return D3dbcClassifiedToken{D3dbcTokenClass::Regular, 0u};"
+    , "}"
+    , ""
+    , "enum class D3dbcStrictRegKind : std::uint8_t {"
+    , "  Temp = 0u,"
+    , "  ConstFloat = 1u,"
+    , "  ConstInt = 2u,"
+    , "  ConstBool = 3u,"
+    , "  Sampler = 4u,"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t strictRegMaxCount("
+    , "    D3dbcStrictRegKind kind) noexcept {"
+    , "  switch (kind) {"
+    , "    case D3dbcStrictRegKind::Temp:"
+    , "      return 32u;"
+    , "    case D3dbcStrictRegKind::ConstFloat:"
+    , "      return 256u;"
+    , "    case D3dbcStrictRegKind::ConstInt:"
+    , "      return 16u;"
+    , "    case D3dbcStrictRegKind::ConstBool:"
+    , "      return 16u;"
+    , "    case D3dbcStrictRegKind::Sampler:"
+    , "      return 16u;"
+    , "  }"
+    , "  return 0u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool validateStrictRegIndex("
+    , "    D3dbcStrictRegKind kind, std::uint32_t index) noexcept {"
+    , "  return index < strictRegMaxCount(kind);"
+    , "}"
+    , ""
+    , "}  // namespace dxmt9::d3d9::generated"
+    ]
+
 def main (args : List String) : IO UInt32 := do
   let stdout ← IO.getStdout
   let stderr ← IO.getStderr
@@ -2473,6 +2595,9 @@ def main (args : List String) : IO UInt32 := do
   | ["query_api"] =>
     stdout.putStr emitQueryApiTablesHeader
     return 0
+  | ["shader_validate"] =>
+    stdout.putStr emitShaderValidateTablesHeader
+    return 0
   | _ =>
-    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout|present_params|query_api>"
+    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout|present_params|query_api|shader_validate>"
     return 2

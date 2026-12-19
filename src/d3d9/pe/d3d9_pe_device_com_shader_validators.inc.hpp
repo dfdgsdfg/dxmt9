@@ -1,11 +1,9 @@
 [[nodiscard]] inline HRESULT validateShaderBytecodeForStage(const DWORD* code, bool vertexStage) {
   if (!code) return D3DERR_INVALIDCALL;
-  const uint32_t token = static_cast<uint32_t>(code[0]);
-  const uint32_t stageHi = token >> 16;
-  const uint32_t expectedStage = vertexStage ? kShaderHeaderVS : kShaderHeaderPS;
-  if (stageHi != expectedStage) return D3DERR_INVALIDCALL;
-  const uint32_t major = (token >> 8) & 0xffu;
-  if (major == 0u || major > kShaderMaxMajor) return D3DERR_INVALIDCALL;
+  if (!dxmt9::d3d9::generated::validateD3dbcVersionHeader(static_cast<uint32_t>(code[0]),
+                                                          vertexStage)) {
+    return D3DERR_INVALIDCALL;
+  }
   /* Minimal "is there an END token within a sane window?" check. The
      * full token walker lives in computeShaderBytecodeWordCount on the C
      * side; we only need to reject truncated bytecode where the END

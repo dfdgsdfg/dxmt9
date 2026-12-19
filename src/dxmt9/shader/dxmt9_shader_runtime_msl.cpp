@@ -1228,13 +1228,14 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
               const std::string tex = "tex" + std::to_string(stage);
               const std::string samp = "samp" + std::to_string(stage);
               std::string coordExpr = castExpr(x.coord, ScalarType::Float32);
-              const bool doProj = (x.projected || x.kind == SampleKind::Project) &&
-                                  sDecl.textureType != core::TextureType::Cube;
+              const bool doProj = shaders::generated::shouldProjectTextureCoord(
+                  x.kind == SampleKind::Project, x.projected,
+                  sDecl.textureType == core::TextureType::Cube);
               if (doProj) {
                 coordExpr = "dxmt9_project_coord(" + coordExpr + ")";
               }
-              const bool is2D = sDecl.textureType == core::TextureType::TwoD ||
-                                sDecl.textureType == core::TextureType::Array2D;
+              const bool is2D = shaders::generated::sampleCoordLaneCount(
+                                    static_cast<u32>(sDecl.textureType)) == 2u;
               std::string coordArg;
               if (!is2D) {
                 coordArg = "(" + coordExpr + ").xyz";

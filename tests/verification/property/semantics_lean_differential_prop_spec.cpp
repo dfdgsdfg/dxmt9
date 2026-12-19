@@ -10,6 +10,7 @@
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
 #include "pe/d3d9_pe_default_state.hpp"
+#include "pe/d3d9_pe_shader_bytecode_scan.hpp"
 #include "pe/d3d9_pe_state_views.hpp"
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/generated/dxmt9_opt_tables.generated.hpp"
@@ -25,6 +26,7 @@
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 #include "wire/generated/d3d9_query_api_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
+#include "wire/generated/d3d9_shader_validate_tables.generated.hpp"
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1938,6 +1940,32 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     }
   }
 
+  // F-SHADER-2: D3DBC_TEX (6 SampleKinds * 2 projected * 4 TexDims = 48 exhaustive tuples)
+  struct D3dbcTexCase {
+    std::uint32_t hdr;
+    unsigned isVs, sk, prj, dim, isPx, opk, maj, ctl;
+  };
+  std::vector<D3dbcTexCase> d3dbcTexCases;
+  const std::array<std::uint32_t, 6> hdrs{0xFFFE0101u, 0xFFFE0300u, 0xFFFF0200u,
+                                          0xFFFF0000u, 0xFFFE0400u, 0x12340200u};
+  for (unsigned sk = 0u; sk < 6u; ++sk) {
+    for (unsigned prj = 0u; prj < 2u; ++prj) {
+      for (unsigned dim = 0u; dim < 4u; ++dim) {
+        const std::uint32_t hdr = hdrs[sk];
+        const unsigned isVs = (sk + prj) & 1u;
+        const unsigned isPx = (dim + prj) & 1u;
+        const unsigned opk = (sk + dim) % 3u;
+        const unsigned maj = 1u + ((sk + prj) % 3u);
+        const unsigned ctl = (dim + prj) % 4u;
+        d3dbcTexCases.push_back({hdr, isVs, sk, prj, dim, isPx, opk, maj, ctl});
+        cmds.push_back("D3DBC_TEX " + std::to_string(hdr) + " " + std::to_string(isVs) + " " +
+                       std::to_string(sk) + " " + std::to_string(prj) + " " + std::to_string(dim) +
+                       " " + std::to_string(isPx) + " " + std::to_string(opk) + " " +
+                       std::to_string(maj) + " " + std::to_string(ctl));
+      }
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -2098,6 +2126,36 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(sm.psVersion, ePs);
     CHECK_EQ(sm.supportsVs20 ? 1u : 0u, eVs20);
     CHECK_EQ(sm.supportsPs20 ? 1u : 0u, ePs20);
+  }
+  for (const auto& c : d3dbcTexCases) {
+    unsigned eHdr = 99u, eProj = 99u, eLanes = 99u, eStage = 99u, eCtrl = 99u;
+    int eDsx = 0, eDsy = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u %u %d %d", &eHdr, &eProj, &eLanes,
+                         &eStage, &eCtrl, &eDsx, &eDsy),
+             7);
+    CHECK_EQ(dxmt9::d3d9::generated::validateD3dbcVersionHeader(c.hdr, c.isVs != 0u) ? 1u : 0u,
+             eHdr);
+    CHECK_EQ(shaders::generated::shouldProjectTextureCoord(c.sk == 1u, c.prj != 0u, c.dim == 1u)
+                 ? 1u
+                 : 0u,
+             eProj);
+    CHECK_EQ(shaders::generated::sampleCoordLaneCount(c.dim), eLanes);
+    CHECK_EQ(shaders::generated::stageAllowsTexOp(c.isPx != 0u, c.opk) ? 1u : 0u, eStage);
+    CHECK_EQ(static_cast<unsigned>(shaders::generated::resolveTexControlsOrdinal(c.maj, c.ctl)),
+             eCtrl);
+    CHECK_EQ(shaders::generated::kDsxScreenPolarity, eDsx);
+    CHECK_EQ(shaders::generated::kDsyScreenPolarity, eDsy);
+  }
+  // F-SHADER-2.1 comment-skipping scan negative control (S.T.A.L.K.E.R. CoP DBUG payload).
+  {
+    const std::array<std::uint32_t, 7> stream{0xFFFE0300u, (2u << 16) | 0xFFFEu, 0xFFFFFFFFu,
+                                              0x0000FFFFu, 0x00000001u,          0x0000FFFFu,
+                                              0x00000000u};
+    std::size_t endWords = 0u;
+    CHECK_EQ(static_cast<unsigned>(
+                 dxmt9::d3d9::scanShaderBytecodeForEnd(stream.data(), stream.size(), &endWords)),
+             static_cast<unsigned>(dxmt9::d3d9::ShaderBytecodeScanResult::EndFound));
+    CHECK_EQ(endWords, 6u);
   }
 
   CHECK_EQ(idx, responses.size());

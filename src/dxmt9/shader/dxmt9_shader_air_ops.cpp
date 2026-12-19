@@ -2,6 +2,7 @@
 
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_vs_const_banks.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "util_overloaded.hpp"
 
 #include <algorithm>
@@ -2013,10 +2014,11 @@ void AirEmitState::emitBody() {
                 const u32 texArg = paramBaseValId + texParamIndices[st.sampler.id];
                 const u32 smpArg = paramBaseValId + smpParamIndices[st.sampler.id];
                 const u32 needLanes =
-                    (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) ? 2u : 3u;
+                    shaders::generated::sampleCoordLaneCount(static_cast<u32>(tt));
                 const u8 needMask = (needLanes == 2u) ? 0x3u : 0x7u;
                 const u32 origCoordLanes = mod.instructions[st.coord.id].type.lanes;
-                const bool isProjected = (st.projected || st.kind == SampleKind::Project);
+                const bool isProjected = shaders::generated::shouldProjectTextureCoord(
+                    st.kind == SampleKind::Project, st.projected, false);
                 u32 coordVec = kInvalidId;
                 u32 shadowRawRef = b.constValueId(cZeroF32);
                 if (isShadowCompareSampler(sd)) {
@@ -2037,7 +2039,9 @@ void AirEmitState::emitBody() {
                   }
                 } else {
                   coordVec = getValForMask(bbIdx, st.coord.id, needMask);
-                  if (isProjected && tt != core::TextureType::Cube) {
+                  if (shaders::generated::shouldProjectTextureCoord(
+                          st.kind == SampleKind::Project, st.projected,
+                          tt == core::TextureType::Cube)) {
                     const u32 w = getValForMask(bbIdx, st.coord.id, 0x8u);
                     const u32 wVec = emitSplatFloat(bbIdx, w, static_cast<u8>(needLanes));
                     coordVec = emitBinop(bbIdx, kBinopFDiv, coordVec, wVec, true);

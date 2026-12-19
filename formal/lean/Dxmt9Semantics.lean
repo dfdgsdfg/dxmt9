@@ -27,3 +27,4 @@ import Dxmt9Semantics.DrawIndexedBoundsSemantics
 import Dxmt9Semantics.DeviceLifecycleSemantics
 import Dxmt9Semantics.QueryApiSemantics
 import Dxmt9Semantics.FactoryCapsAlgebraSemantics
+import Dxmt9Semantics.D3dbcTexSampleSemantics

@@ -581,13 +581,14 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
             [&](const SampleTex& x) {
               const auto& sDecl = mod.samplers[x.sampler.id];
               std::string coordExpr = castExpr(x.coord, ScalarType::Float32);
-              if (x.kind == SampleKind::Project && sDecl.textureType != core::TextureType::Cube) {
+              if (shaders::generated::shouldProjectTextureCoord(
+                      x.kind == SampleKind::Project, x.projected,
+                      sDecl.textureType == core::TextureType::Cube)) {
                 coordExpr = "((" + coordExpr + ") / (" + coordExpr + ").w)";
               }
-              std::string coordArg = (sDecl.textureType == core::TextureType::TwoD ||
-                                      sDecl.textureType == core::TextureType::Array2D)
-                                         ? "(" + coordExpr + ").xy"
-                                         : "(" + coordExpr + ").xyz";
+              const bool is2D = shaders::generated::sampleCoordLaneCount(
+                                    static_cast<u32>(sDecl.textureType)) == 2u;
+              std::string coordArg = is2D ? "(" + coordExpr + ").xy" : "(" + coordExpr + ").xyz";
               std::string sampleCall = "tex" + std::to_string(sDecl.index) + ".sample(smp" +
                                        std::to_string(sDecl.index) + ", " + coordArg;
               if (x.kind == SampleKind::Bias && x.biasOrLod) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "wire/generated/d3d9_shader_validate_tables.generated.hpp"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -34,21 +36,22 @@ inline ShaderBytecodeScanResult scanShaderBytecodeForEnd(const std::uint32_t* co
                                                          std::size_t boundWords,
                                                          std::size_t* endWordCount = nullptr) {
   for (std::size_t i = 1; i < boundWords;) {
-    const std::uint32_t t = code[i];
-    if (t == 0x0000FFFFu) {
-      if (endWordCount) {
-        *endWordCount = i + 1u;
-      }
-      return ShaderBytecodeScanResult::EndFound;
+    const auto tok = generated::classifyD3dbcToken(code[i]);
+    switch (tok.kind) {
+      case generated::D3dbcTokenClass::EndToken:
+        if (endWordCount) {
+          *endWordCount = i + 1u;
+        }
+        return ShaderBytecodeScanResult::EndFound;
+      case generated::D3dbcTokenClass::Comment:
+        i += 1u + static_cast<std::size_t>(tok.commentPayloadWords);
+        continue;
+      case generated::D3dbcTokenClass::RunawaySentinel:
+        return ShaderBytecodeScanResult::RunawaySentinel;
+      case generated::D3dbcTokenClass::Regular:
+        ++i;
+        break;
     }
-    if ((t & 0xFFFFu) == 0xFFFEu) {
-      i += 1u + ((t >> 16) & 0x7FFFu);
-      continue;
-    }
-    if (t == 0xFFFFFFFFu) {
-      return ShaderBytecodeScanResult::RunawaySentinel;
-    }
-    ++i;
   }
   return ShaderBytecodeScanResult::MissingEnd;
 }

@@ -1704,7 +1704,8 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
     case kD3DSIO_TEX:
     case kD3DSIO_TEXLDL:
     case kD3DSIO_TEXLDD: {
-      if (decoded.stage != D3DShaderStage::Pixel && op != kD3DSIO_TEXLDL) {
+      const u32 texOpOrd = (op == kD3DSIO_TEX) ? 0u : ((op == kD3DSIO_TEXLDL) ? 1u : 2u);
+      if (!shaders::generated::stageAllowsTexOp(decoded.stage == D3DShaderStage::Pixel, texOpOrd)) {
         b.mod.hasUnsupportedLowering = true;
         b.mod.diagnostic = "non-TEXLDL texture sample in vertex shader";
         return;
@@ -1745,17 +1746,19 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       if (op == kD3DSIO_TEX) {
         SampleKind kind = SampleKind::Plain;
         std::optional<ValueId> bias;
-        if (decoded.major >= 2u) {
-          if (inst.controls == kD3DSI_TEXLD_PROJECT) {
-            kind = SampleKind::Project;
-          } else if (inst.controls == kD3DSI_TEXLD_BIAS) {
-            kind = SampleKind::Bias;
-            bias = b.emitValue(ValueType::f32Ty(1u), ExtractLane{coord, 3u}, hint);
-          } else if (inst.controls != 0u) {
-            b.mod.hasUnsupportedLowering = true;
-            b.mod.diagnostic = "unsupported TEX instruction controls";
-            return;
-          }
+        const std::uint8_t ctrlOrd =
+            shaders::generated::resolveTexControlsOrdinal(decoded.major, inst.controls);
+        if (ctrlOrd == 0u) {
+          kind = SampleKind::Plain;
+        } else if (ctrlOrd == 1u) {
+          kind = SampleKind::Project;
+        } else if (ctrlOrd == 2u) {
+          kind = SampleKind::Bias;
+          bias = b.emitValue(ValueType::f32Ty(1u), ExtractLane{coord, 3u}, hint);
+        } else {
+          b.mod.hasUnsupportedLowering = true;
+          b.mod.diagnostic = "unsupported TEX instruction controls";
+          return;
         }
         emitFinalWrite(sampleTextureStage(sampIdx, coord, kind, bias, std::nullopt, std::nullopt));
       } else if (op == kD3DSIO_TEXLDL) {

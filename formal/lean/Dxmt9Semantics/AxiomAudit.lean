@@ -310,3 +310,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.FactoryCapsAlgebra.buggy_format_conversion_accepting_unknown_refuted
 #print axioms Dxmt9Semantics.FactoryCapsAlgebra.shader_model_caps_consistent
 #print axioms Dxmt9Semantics.FactoryCapsAlgebra.shader_model_caps_exact_versions
+
+-- F-SHADER-2: D3DBC Structural Validator & Texture Sampling / Derivative Parity
+#print axioms Dxmt9Semantics.D3dbcTexSample.d3dbc_header_exact_stage_and_major
+#print axioms Dxmt9Semantics.D3dbcTexSample.comment_skip_scan_handles_debug_payload_and_refutes_raw_scan
+#print axioms Dxmt9Semantics.D3dbcTexSample.cf_stack_balanced_blocks_preserve_outer
+#print axioms Dxmt9Semantics.D3dbcTexSample.cf_stack_rejects_malformed_blocks
+#print axioms Dxmt9Semantics.D3dbcTexSample.tex_project_cube_never_and_dims_bounded
+#print axioms Dxmt9Semantics.D3dbcTexSample.buggy_ssa_msl_omits_projected_flag_refuted
+#print axioms Dxmt9Semantics.D3dbcTexSample.texbem_identity_and_texbeml_luminance_bounded
+#print axioms Dxmt9Semantics.D3dbcTexSample.dsx_dsy_polarity_matches_coord_semantics

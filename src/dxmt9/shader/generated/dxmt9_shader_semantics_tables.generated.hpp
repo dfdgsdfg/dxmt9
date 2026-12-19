@@ -300,4 +300,39 @@ enum class AddressRoundMode : std::uint8_t {
   return !rhsIsHalf && !rhsIsNonZeroConst;
 }
 
+// ============================================================================
+// F-SHADER-2.2..2.3: Texture Sampling Projection, Controls & DSX/DSY Polarity
+// ============================================================================
+
+inline constexpr int kDsxScreenPolarity = 1;
+inline constexpr int kDsyScreenPolarity = 1;
+
+// Unified projective-divide predicate across Standalone SSA-MSL, Runtime-MSL,
+// and Direct AIR (D3dbcTexSampleSemantics.lean, F-SHADER-2.2).
+[[nodiscard]] inline constexpr bool shouldProjectTextureCoord(
+    bool isProjectKind, bool projectedFlag, bool isCube) noexcept {
+  return (projectedFlag || isProjectKind) && !isCube;
+}
+
+// Coordinate lane count for core::TextureType ordinals: 0=TwoD, 1=Cube, 2=Volume, 3=Array2D.
+[[nodiscard]] inline constexpr std::uint32_t sampleCoordLaneCount(
+    std::uint32_t coreTextureType) noexcept {
+  return (coreTextureType == 0u || coreTextureType == 3u) ? 2u : 3u;
+}
+
+// Stage gating for D3DBC texture opcodes: 0=TEX, 1=TEXLDL, 2=TEXLDD.
+[[nodiscard]] inline constexpr bool stageAllowsTexOp(
+    bool isPixelStage, std::uint32_t texOpOrdinal) noexcept {
+  return isPixelStage || texOpOrdinal == 1u;
+}
+
+// SM2+ TEX instruction-control decoder (R-CORE-SHADER-2.16 / F-SHADER-2.2).
+// Returns SampleKind ordinal (0=Plain, 1=Project, 2=Bias), or 0xFFu on fail-closed reject.
+[[nodiscard]] inline constexpr std::uint8_t resolveTexControlsOrdinal(
+    std::uint32_t shaderMajor, std::uint32_t controls) noexcept {
+  if (shaderMajor < 2u) return 0u;
+  if (controls <= 2u) return static_cast<std::uint8_t>(controls);
+  return 0xFFu;
+}
+
 }  // namespace dxmt9::shaders::generated
