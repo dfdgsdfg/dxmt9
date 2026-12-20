@@ -33,11 +33,15 @@ import Dxmt9Formal
 #print axioms Dxmt9Lifetime.warmPin_eviction_safe
 #print axioms Dxmt9Lifetime.slotFree_invalidates_old_gen
 
--- Tier 2b (R-VERIF-14): Query Lifecycle & Replay Receipt
+-- Tier 2b (R-VERIF-14): Query Lifecycle, Replay Receipt & PE Stall Hints
 #print axioms Dxmt9Query.classifyReplayReceipt_ready_iff
 #print axioms Dxmt9Query.classifyReplayReceipt_terminal_failed
 #print axioms Dxmt9Query.classifyReplayReceipt_superseded_of_newer_issue
 #print axioms Dxmt9Query.sumSamples_append
+#print axioms Dxmt9Query.peQueryStall_disabled_never_hints
+#print axioms Dxmt9Query.peQueryStall_epochChange_never_hints
+#print axioms Dxmt9Query.peQueryStall_notePending_preserves_older_bits
+#print axioms Dxmt9Query.peOcclusionBudget_spent_blocks_rearm
 
 -- Tier 2c (R-VERIF-15): PE↔Unix V2 Chunk Validator Geometry
 #print axioms Dxmt9Wire.validateChunkGeometry_sound

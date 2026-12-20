@@ -91,60 +91,151 @@ private def reachesDepthThenPops (bugDepth : Nat) (ops : List Nat) : Bool :=
         go d hit rest
   go 0 false ops
 
-private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
-    Dxmt9Lifetime.WaterlineState × Option String :=
+private structure OracleState where
+  wl : Dxmt9Lifetime.WaterlineState := {}
+  stall : Dxmt9Query.PeQueryStallState := {}
+  budget : Dxmt9Query.PeOcclusionHintBudgetState := {}
+
+private def subpassGateToNat : Dxmt9Pass.SubpassReplayGate → Nat
+  | .allow => 0
+  | .blockedQuery => 1
+  | .blockedUmaNoRing => 2
+
+private def handleLine (st : OracleState) (line : String) :
+    OracleState × Option String :=
   let toks := (line.trimAscii.toString.splitOn " ").filter (· ≠ "") |>.toArray
   if toks.isEmpty then
-    (wl, some "")
+    (st, some "")
   else
     match toks[0]! with
-    | "quit" => (wl, none)
-    | "ping" => (wl, some "pong")
-    -- Tier 1b: TBDR subresource mask
+    | "quit" => (st, none)
+    | "ping" => (st, some "pong")
+    -- Tier 1b: TBDR subresource mask & subpass/overwrite predicates
     | "tbdr_subres" =>
       if toks.size == 3 then
         match parseNat? toks[1]!, parseNat? toks[2]! with
-        | some mip, some sl => (wl, some s!"{Dxmt9Pass.subresourceMask mip sl}")
-        | _, _ => (wl, some "error bad_args")
-      else (wl, some "error bad_args")
+        | some mip, some sl => (st, some s!"{Dxmt9Pass.subresourceMask mip sl}")
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_replay_gate" =>
+      if toks.size == 4 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]! with
+        | some hq, some hu, some hr =>
+          let g := Dxmt9Pass.evalSubpassReplayGate (hq != 0) (hu != 0) (hr != 0)
+          (st, some s!"{subpassGateToNat g} {bool01 (Dxmt9Pass.allowIslandHoist (hu != 0))}")
+        | _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_alpha_always" =>
+      if toks.size == 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some en, some fn => (st, some (bool01 (Dxmt9Pass.alphaTestIsAlwaysPass en fn)))
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_stencil_always" =>
+      if toks.size == 5 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]! with
+        | some en, some fn, some ts, some ccw =>
+          (st, some (bool01 (Dxmt9Pass.stencilTestIsAlwaysPass en fn ts ccw)))
+        | _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_blend_opaque" =>
+      if toks.size == 9 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,
+              parseNat? toks[5]!, parseNat? toks[6]!, parseNat? toks[7]!, parseNat? toks[8]! with
+        | some en, some sr, some dr, some or_, some sep, some sa, some da, some oa =>
+          (st, some (bool01 (Dxmt9Pass.blendIsOpaqueOverwrite en sr dr or_ sep sa da oa)))
+        | _, _, _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     -- Tier 2a: mark/reclaim + stateful ReplayWaterlineTracker
     | "life_reclaim" =>
       if toks.size == 4 then
         match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]! with
         | some dp, some lu, some comp =>
-          (wl, some (bool01 (Dxmt9Lifetime.canReclaimRecord (dp != 0) lu comp)))
-        | _, _, _ => (wl, some "error bad_args")
-      else (wl, some "error bad_args")
+          (st, some (bool01 (Dxmt9Lifetime.canReclaimRecord (dp != 0) lu comp)))
+        | _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     | "life_stamp" =>
       if toks.size == 3 then
         match parseNat? toks[1]!, parseNat? toks[2]! with
-        | some cur, some st => (wl, some s!"{Dxmt9Lifetime.markStampUpper cur st}")
-        | _, _ => (wl, some "error bad_args")
-      else (wl, some "error bad_args")
-    | "wl_reset" => ({}, some "0")
+        | some cur, some stVal => (st, some s!"{Dxmt9Lifetime.markStampUpper cur stVal}")
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "wl_reset" => ({ st with wl := {} }, some "0")
     | "wl_begin" =>
-      let (wl', tok) := Dxmt9Lifetime.beginToken wl
-      (wl', some s!"{tok} {wl'.completedWaterline}")
+      let (wl', tok) := Dxmt9Lifetime.beginToken st.wl
+      ({ st with wl := wl' }, some s!"{tok} {wl'.completedWaterline}")
     | "wl_end" =>
       match toks[1]? >>= parseNat? with
       | some tok =>
-        let wl' := Dxmt9Lifetime.endToken wl tok
-        (wl', some s!"{wl'.completedWaterline}")
-      | none => (wl, some "error bad_args")
+        let wl' := Dxmt9Lifetime.endToken st.wl tok
+        ({ st with wl := wl' }, some s!"{wl'.completedWaterline}")
+      | none => (st, some "error bad_args")
     | "wl_resident" =>
       match toks[1]? >>= parseNat? with
-      | some seq => (wl, some (bool01 (Dxmt9Lifetime.isResident wl seq)))
-      | none => (wl, some "error bad_args")
-    -- Tier 2b: Query replay receipt
+      | some seq => (st, some (bool01 (Dxmt9Lifetime.isResident st.wl seq)))
+      | none => (st, some "error bad_args")
+    -- Tier 2b: Query replay receipt, PE stall tracker & occlusion hint budget
     | "qry_receipt" =>
       if toks.size == 5 then
         match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]! with
         | some cap, some adm, some rep, some term =>
-          let st := Dxmt9Query.classifyReplayReceipt cap adm rep (term != 0)
-          (wl, some s!"{st.toNat}")
-        | _, _, _, _ => (wl, some "error bad_args")
-      else (wl, some "error bad_args")
-    -- Tier 2c: Wire V2 chunk geometry
+          let r := Dxmt9Query.classifyReplayReceipt cap adm rep (term != 0)
+          (st, some s!"{r.toNat}")
+        | _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "qry_stall_reset" =>
+      match toks[1]? >>= parseNat? with
+      | some pol =>
+        ({ st with stall := { policy := Dxmt9Query.PeQueryStallPolicy.fromNat pol } }, some "ok")
+      | none => (st, some "error bad_args")
+    | "qry_stall_end" =>
+      match toks[1]? >>= parseNat? with
+      | some ec =>
+        let (stall', hint) := Dxmt9Query.peQueryStallOnEnd st.stall (ec != 0)
+        ({ st with stall := stall' }, some (bool01 hint))
+      | none => (st, some "error bad_args")
+    | "qry_stall_pending" =>
+      if toks.size == 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some fl, some ce =>
+          let stall' := Dxmt9Query.peQueryStallNotePending st.stall (fl != 0) (ce != 0)
+          ({ st with stall := stall' }, some "ok")
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "qry_budget_reset" => ({ st with budget := {} }, some "ok")
+    | "qry_budget_end" =>
+      if toks.size == 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some owns, some ep =>
+          let (b', ok) := Dxmt9Query.peOcclusionBudgetOnQualifiedEnd st.budget (owns != 0) ep
+          ({ st with budget := b' },
+           some s!"{bool01 ok} {bool01 (Dxmt9Query.peOcclusionBudgetGroupPending b')} {bool01 (Dxmt9Query.peOcclusionBudgetReadyForDraw b')}")
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "qry_budget_boundary" =>
+      match toks[1]? >>= parseNat? with
+      | some isB =>
+        let b' := Dxmt9Query.peOcclusionBudgetOnBoundary st.budget (isB != 0)
+        ({ st with budget := b' },
+         some s!"{bool01 (Dxmt9Query.peOcclusionBudgetGroupPending b')} {bool01 (Dxmt9Query.peOcclusionBudgetReadyForDraw b')}")
+      | none => (st, some "error bad_args")
+    | "qry_budget_draw" =>
+      if toks.size == 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some live, some ep =>
+          let (b', cut) := Dxmt9Query.peOcclusionBudgetBeforeDraw st.budget (live != 0) ep
+          ({ st with budget := b' },
+           some s!"{bool01 cut} {bool01 (Dxmt9Query.peOcclusionBudgetGroupPending b')} {bool01 (Dxmt9Query.peOcclusionBudgetReadyForDraw b')}")
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "qry_budget_close" =>
+      match toks[1]? >>= parseNat? with
+      | some pub =>
+        let b' := Dxmt9Query.peOcclusionBudgetOnWriterClosed st.budget (pub != 0)
+        ({ st with budget := b' },
+         some s!"{bool01 (Dxmt9Query.peOcclusionBudgetGroupPending b')} {bool01 (Dxmt9Query.peOcclusionBudgetReadyForDraw b')}")
+      | none => (st, some "error bad_args")
+    -- Tier 2c: Wire V2 chunk geometry, record slice & section slice
     | "wire_geom" =>
       if toks.size == 12 then
         match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,
@@ -156,9 +247,38 @@ private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
             { version := ver, headerBytes := hdrB, recordStride := recS, handleStride := hdlS
             , recordTableOffset := rtOff, recordCount := rCnt, handleTableOffset := htOff
             , handleCount := hCnt, payloadArenaOffset := paOff, payloadArenaBytes := paB }
-          (wl, some (bool01 (Dxmt9Wire.validateChunkGeometry blobSz hdr)))
-        | _, _, _, _, _, _, _, _, _, _, _ => (wl, some "error bad_args")
-      else (wl, some "error bad_args")
+          (st, some (bool01 (Dxmt9Wire.validateChunkGeometry blobSz hdr)))
+        | _, _, _, _, _, _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "wire_rec_slice" =>
+      if toks.size == 7 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,
+              parseNat? toks[5]!, parseNat? toks[6]! with
+        | some paB, some hCnt, some pOff, some pSz, some fH, some hc =>
+          let hdr : Dxmt9Wire.ChunkHeader :=
+            { version := Dxmt9Wire.kChunkVersion, headerBytes := Dxmt9Wire.kHeaderBytes
+            , recordStride := Dxmt9Wire.kRecordStride, handleStride := Dxmt9Wire.kHandleStride
+            , recordTableOffset := Dxmt9Wire.kHeaderBytes, recordCount := 1
+            , handleTableOffset := Dxmt9Wire.kHeaderBytes + Dxmt9Wire.kRecordStride
+            , handleCount := hCnt
+            , payloadArenaOffset := Dxmt9Wire.kHeaderBytes + Dxmt9Wire.kRecordStride + hCnt * Dxmt9Wire.kHandleStride
+            , payloadArenaBytes := paB }
+          let rec_ : Dxmt9Wire.RecordSlice :=
+            { payloadOffset := pOff, payloadSize := pSz, firstHandle := fH, handleCount := hc }
+          (st, some (bool01 (Dxmt9Wire.validateRecordSlice hdr rec_)))
+        | _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "wire_sec_slice" =>
+      if toks.size == 9 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,
+              parseNat? toks[5]!, parseNat? toks[6]!, parseNat? toks[7]!, parseNat? toks[8]! with
+        | some recPaySz, some secTabOff, some secCnt, some secPayOff,
+          some elemSz, some cnt, some payOff, some byteSz =>
+          let sec : Dxmt9Wire.SectionDesc :=
+            { elementSize := elemSz, count := cnt, payloadOffset := payOff, byteSize := byteSz }
+          (st, some (bool01 (Dxmt9Wire.validateSectionSlice recPaySz secTabOff secCnt secPayOff sec)))
+        | _, _, _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     -- Tier 3: AIR sampler cache axes & VS direct constant banks
     | "air_axes" =>
       if toks.size == 11 then
@@ -173,9 +293,9 @@ private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
             , shadowCompareMask := shM, unboundTextureFallback := unb != 0
             , textureTypes := fun s => (s % 4) + 1 }
           let ax := Dxmt9ShaderPolicy.makeAirSamplerCacheAxes ctx samp decl (ps1 != 0)
-          (wl, some s!"{ax.sampledSamplers} {ax.declaredSamplers} {ax.boundTextureMask} {ax.halfSampleSafeMask} {ax.fetch4SamplerMask} {ax.x8AlphaOneTextureMask} {ax.sampledDepthTextureMask} {ax.shadowCompareMask} {bool01 ax.unboundTextureFallback}")
-        | _, _, _, _, _, _, _, _, _, _ => (wl, some "error bad_args")
-      else (wl, some "error bad_args")
+          (st, some s!"{ax.sampledSamplers} {ax.declaredSamplers} {ax.boundTextureMask} {ax.halfSampleSafeMask} {ax.fetch4SamplerMask} {ax.x8AlphaOneTextureMask} {ax.sampledDepthTextureMask} {ax.shadowCompareMask} {bool01 ax.unboundTextureFallback}")
+        | _, _, _, _, _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     | "vs_bank_reg" =>
       match toks[1]? >>= parseNat? with
       | some reg =>
@@ -184,8 +304,8 @@ private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
         let rc := Dxmt9ShaderPolicy.vsDirectBankRegCount b
         let loc := Dxmt9ShaderPolicy.vsDirectBankLocalOffset reg
         let slot := Dxmt9ShaderPolicy.vsDirectBankMetalSlot b
-        (wl, some s!"{b} {sr} {rc} {loc} {slot}")
-      | none => (wl, some "error bad_args")
+        (st, some s!"{b} {sr} {rc} {loc} {slot}")
+      | none => (st, some "error bad_args")
     | "vs_bank_upload" =>
       if toks.size == 7 then
         match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
@@ -193,9 +313,9 @@ private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
         | some usedM, some staleM, some idx, some ever, some val, some upB =>
           let d := Dxmt9ShaderPolicy.decideVsBankUpload usedM staleM (idx != 0) (ever != 0)
             (val != 0) upB
-          (wl, some s!"{bool01 d.useDummy} {bool01 d.needUpload} {d.floatCount} {d.uploadBytes}")
-        | _, _, _, _, _, _ => (wl, some "error bad_args")
-      else (wl, some "error bad_args")
+          (st, some s!"{bool01 d.useDummy} {bool01 d.needUpload} {d.floatCount} {d.uploadBytes}")
+        | _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     -- Part A: Safe multi-pass reduction (store elision, clear fusion, blit hoist)
     | "pass_reduce" =>
       if toks.size >= 3 then
@@ -209,9 +329,9 @@ private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
           let mRed := Dxmt9Reduction.PassReduction.evalPlan undef initMem red
           let allLiveEq := [0, 1, 2, 3].all fun a => !liveOut a || mRed a == mOrig a
           let dcCnt := countDontCareStores red
-          (wl, some s!"{red.length} {dcCnt} {bool01 allLiveEq} {mRed 0} {mRed 1} {mRed 2} {mRed 3}")
-        | _, _ => (wl, some "error bad_args")
-      else (wl, some "error bad_args")
+          (st, some s!"{red.length} {dcCnt} {bool01 allLiveEq} {mRed 0} {mRed 1} {mRed 2} {mRed 3}")
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     -- Part A: Safe constant-write coalescing
     | "const_coalesce" =>
       let ws := parseConstWrites toks 1
@@ -220,7 +340,7 @@ private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
       let rOrig := Dxmt9Reduction.TraceReduction.evalConstWrites rf0 ws
       let rRed := Dxmt9Reduction.TraceReduction.evalConstWrites rf0 red
       let eq8 := [0, 1, 2, 3, 4, 5, 6, 7].all fun i => rRed i == rOrig i
-      (wl, some s!"{red.length} {bool01 eq8} {rRed 0} {rRed 1} {rRed 2} {rRed 3} {rRed 4} {rRed 5} {rRed 6} {rRed 7}")
+      (st, some s!"{red.length} {bool01 eq8} {rRed 0} {rRed 1} {rRed 2} {rRed 3} {rRed 4} {rRed 5} {rRed 6} {rRed 7}")
     -- Part B: Safe 1-minimal counterexample shrinker (well-founded, zero fuel)
     | "shrink_witness" =>
       if toks.size >= 3 then
@@ -234,20 +354,20 @@ private def handleLine (wl : Dxmt9Lifetime.WaterlineState) (line : String) :
           let stillFail := fails shrunk
           let oneMin := (List.range shrunk.length).all fun i =>
             !(Dxmt9Reduction.Shrinker.isWitness step 0 fails (Dxmt9Reduction.Shrinker.deleteAt shrunk i))
-          (wl, some s!"{shrunk.length} {bool01 valid} {bool01 stillFail} {bool01 oneMin}")
-        | _, _ => (wl, some "error bad_args")
-      else (wl, some "error bad_args")
-    | _ => (wl, some "error unknown_cmd")
+          (st, some s!"{shrunk.length} {bool01 valid} {bool01 stillFail} {bool01 oneMin}")
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | _ => (st, some "error unknown_cmd")
 
 def main : IO Unit := do
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout
-  let mut wl : Dxmt9Lifetime.WaterlineState := {}
+  let mut st : OracleState := {}
   repeat do
     let line ← stdin.getLine
     if line.isEmpty then break
-    let (wl', respOpt) := handleLine wl line
-    wl := wl'
+    let (st', respOpt) := handleLine st line
+    st := st'
     match respOpt with
     | none => break
     | some "" => pure ()

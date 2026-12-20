@@ -89,4 +89,143 @@ theorem sumSamples_append (xs ys : List Nat) :
   unfold sumSamples
   rw [List.foldl_append, foldl_add_shift]
 
+/-! ### PE Query Stall Tracker & Occlusion Hint Budget (`src/d3d9/pe/d3d9_pe_query_stall.hpp`) -/
+
+inductive PeQueryStallPolicy where
+  | disabled
+  | eventAdaptive
+  | occlusionRecent
+  deriving Repr, DecidableEq, BEq
+
+def PeQueryStallPolicy.fromNat : Nat → PeQueryStallPolicy
+  | 1 => .eventAdaptive
+  | 2 => .occlusionRecent
+  | _ => .disabled
+
+def kEventStallThreshold : Nat := 16
+def kMask64 : Nat := 0xffffffffffffffff
+
+def popcountBits : Nat → Nat → Nat
+  | 0, _ => 0
+  | n + 1, x => (x &&& 1) + popcountBits n (x >>> 1)
+
+def popcount32 (x : Nat) : Nat :=
+  popcountBits 32 x
+
+structure PeQueryStallState where
+  policy : PeQueryStallPolicy := .disabled
+  stallMask : Nat := 0
+  latched : Bool := false
+  deriving Repr, DecidableEq, BEq
+
+/-- Exact mirror of `dxmt9::d3d9::pe::PeQueryStallTracker::onEnd`. -/
+def peQueryStallOnEnd (s : PeQueryStallState) (epochChanged : Bool) :
+    PeQueryStallState × Bool :=
+  if s.policy == .disabled then
+    (s, false)
+  else
+    let mask0 := if epochChanged then 0 else s.stallMask
+    let latched0 := if epochChanged then false else s.latched
+    let (latched1, hint) :=
+      if s.policy == .occlusionRecent then
+        (latched0, (mask0 &&& 3) != 0)
+      else
+        let qualified := latched0 || decide (popcount32 mask0 ≥ kEventStallThreshold)
+        (qualified, qualified && (mask0 != 0))
+    let mask1 := (mask0 <<< 1) &&& kMask64
+    ({ s with stallMask := mask1, latched := latched1 }, hint)
+
+/-- Exact mirror of `dxmt9::d3d9::pe::PeQueryStallTracker::notePending`. -/
+def peQueryStallNotePending (s : PeQueryStallState) (flush currentEnd : Bool) :
+    PeQueryStallState :=
+  if flush && currentEnd && ((s.stallMask &&& 1) == 0) && (s.policy != .disabled) then
+    { s with stallMask := s.stallMask ||| 1 }
+  else
+    s
+
+theorem peQueryStall_disabled_never_hints (s : PeQueryStallState) (epochChanged : Bool)
+    (hDis : s.policy = .disabled) :
+    (peQueryStallOnEnd s epochChanged).2 = false := by
+  unfold peQueryStallOnEnd
+  rw [hDis]
+  rfl
+
+theorem peQueryStall_epochChange_never_hints (s : PeQueryStallState) :
+    (peQueryStallOnEnd s true).2 = false := by
+  unfold peQueryStallOnEnd
+  cases hp : s.policy <;> simp <;> split <;> simp <;> split <;> simp
+
+theorem peQueryStall_notePending_preserves_older_bits (s : PeQueryStallState)
+    (flush currentEnd : Bool) :
+    (peQueryStallNotePending s flush currentEnd).stallMask >>> 1 = s.stallMask >>> 1 := by
+  unfold peQueryStallNotePending
+  split
+  · change (s.stallMask ||| 1) >>> 1 = s.stallMask >>> 1
+    apply Nat.eq_of_testBit_eq
+    intro i
+    have h1 : Nat.testBit 1 (i + 1) = false := by
+      rw [Nat.testBit_succ]
+      simp
+    simp [Nat.testBit_shiftRight, Nat.testBit_or, Nat.add_comm, h1]
+  · rfl
+
+inductive PeOcclusionBudgetPhase where
+  | open_
+  | afterEnd
+  | afterBegin
+  | spent
+  deriving Repr, DecidableEq, BEq
+
+structure PeOcclusionHintBudgetState where
+  phase : PeOcclusionBudgetPhase := .open_
+  epoch : Nat := 0
+  deriving Repr, DecidableEq, BEq
+
+def peOcclusionBudgetGroupPending (s : PeOcclusionHintBudgetState) : Bool :=
+  s.phase == .afterBegin || s.phase == .afterEnd
+
+def peOcclusionBudgetReadyForDraw (s : PeOcclusionHintBudgetState) : Bool :=
+  s.phase == .afterEnd
+
+/-- Exact mirror of `dxmt9::d3d9::pe::PeOcclusionHintBudget::onQualifiedEnd`. -/
+def peOcclusionBudgetOnQualifiedEnd (s : PeOcclusionHintBudgetState) (ownsEnd : Bool) (epoch : Nat) :
+    PeOcclusionHintBudgetState × Bool :=
+  if !ownsEnd || s.phase == .spent then
+    (s, false)
+  else
+    ({ phase := .afterEnd, epoch := epoch }, true)
+
+/-- Exact mirror of `dxmt9::d3d9::pe::PeOcclusionHintBudget::onOcclusionBoundary`. -/
+def peOcclusionBudgetOnBoundary (s : PeOcclusionHintBudgetState) (isBegin : Bool) :
+    PeOcclusionHintBudgetState :=
+  if s.phase == .afterEnd || s.phase == .afterBegin then
+    { s with phase := if isBegin then .afterBegin else .afterEnd }
+  else
+    s
+
+/-- Exact mirror of `dxmt9::d3d9::pe::PeOcclusionHintBudget::beforeDraw`. -/
+def peOcclusionBudgetBeforeDraw (s : PeOcclusionHintBudgetState) (live : Bool) (epoch : Nat) :
+    PeOcclusionHintBudgetState × Bool :=
+  if !peOcclusionBudgetReadyForDraw s then
+    (s, false)
+  else if !live || s.epoch != epoch then
+    ({ s with phase := .open_ }, false)
+  else
+    ({ s with phase := .spent }, true)
+
+/-- Exact mirror of `dxmt9::d3d9::pe::PeOcclusionHintBudget::onWriterClosed`. -/
+def peOcclusionBudgetOnWriterClosed (s : PeOcclusionHintBudgetState) (publishedPresent : Bool) :
+    PeOcclusionHintBudgetState :=
+  if publishedPresent || s.phase != .spent then
+    { s with phase := .open_ }
+  else
+    s
+
+theorem peOcclusionBudget_spent_blocks_rearm (s : PeOcclusionHintBudgetState)
+    (ownsEnd : Bool) (epoch : Nat) (hSpent : s.phase = .spent) :
+    peOcclusionBudgetOnQualifiedEnd s ownsEnd epoch = (s, false) := by
+  unfold peOcclusionBudgetOnQualifiedEnd
+  rw [hSpent]
+  cases ownsEnd <;> rfl
+
 end Dxmt9Query

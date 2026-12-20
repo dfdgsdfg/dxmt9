@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Core Family Tri-Oracle Replay: TLA+ counterexample <-> Lean 4 oracle <-> C++ differential spec.
 
-Covers 12 representative core models across 6 protocol families:
+Covers 13 representative core models across 6 protocol families:
   - Rings: SharedCommandRingDoorbell, SharedUploadRing, UmaConstRingDirectBind,
            DynamicBufferStagedRingRefinement
   - DirectWire State/PSO: DirectWireStateRefinement, DirectBindingShadowRefinement, DirectPsoMemo
   - Pass/TBDR: PassStoreElisionRefinement, ChunkPassDagRefinement
   - Lifetime: ProducerMarkReclaim
-  - Queries: QueryReplayReceipt
+  - Queries: QueryReplayReceipt, PeQuerySubmissionHints
   - Present/Lifecycle: DeviceResetDrain
 
 Modes:
@@ -233,10 +233,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         safe_queries=(
             ("tbdr_subres 0 0", "1"),
             ("tbdr_subres 1 0", "2"),
+            ("pass_replay_gate 0 1 1", "0 0"),
         ),
         mutant_queries=(
             # Distinct subresources map to distinct non-overlapping bits (1 vs 2)
             ("tbdr_subres 2 0", "4"),
+            # Query-bearing islands always block subpass replay (1)
+            ("pass_replay_gate 1 0 1", "1 1"),
         ),
         tla_safe_trace=("RenderRT", "SampleRT", "StoreKeep"),
         tla_mutant_trace=("RenderRT", "IgnoreInterveningSample", "StoreDontCare"),
@@ -281,6 +284,35 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ),
         tla_safe_trace=("IssueEnd", "Admit", "ReplayComplete", "ReadReady"),
         tla_mutant_trace=("IssueEnd", "Admit", "ReadWithoutCompletion"),
+    ),
+    TriOracleCase(
+        family="queries",
+        model="PeQuerySubmissionHints",
+        domain="queries",
+        counterexample_suffix=".stale-epoch.counterexample",
+        ephyra_driver="query_lifecycle",
+        lean_oracle="formal",
+        cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
+        safe_queries=(
+            ("qry_stall_reset 2", "ok"),
+            ("qry_stall_pending 1 1", "ok"),
+            ("qry_stall_end 0", "1"),
+            ("qry_budget_reset", "ok"),
+            ("qry_budget_end 1 7", "1 1 1"),
+            ("qry_budget_draw 1 7", "1 0 0"),
+        ),
+        mutant_queries=(
+            # Epoch change must suppress hint (0) even after pending flush
+            ("qry_stall_reset 2", "ok"),
+            ("qry_stall_pending 1 1", "ok"),
+            ("qry_stall_end 1", "0"),
+            # Stale epoch on budget beforeDraw must reject cut (0) and reset phase
+            ("qry_budget_reset", "ok"),
+            ("qry_budget_end 1 7", "1 1 1"),
+            ("qry_budget_draw 1 8", "0 0 0"),
+        ),
+        tla_safe_trace=("NotePending", "AdmitEnd", "ArmBudget", "DrawCut"),
+        tla_mutant_trace=("NotePending", "EpochChange", "EmitStaleHint"),
     ),
     TriOracleCase(
         family="present",

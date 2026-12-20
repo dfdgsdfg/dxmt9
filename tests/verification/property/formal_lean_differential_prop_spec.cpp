@@ -4,8 +4,14 @@
 // Requirements: R-VERIF-12.1, R-VERIF-13.1, R-VERIF-13.2, R-VERIF-14.1,
 // R-VERIF-15.1, R-VERIF-16.1, R-VERIF-16.2, R-VERIF-17.1.
 
+#include "metal/dxmt9_chunk_pass_dag.hpp"
+#include "metal/dxmt9_direct_encode_state.hpp"
+#include "metal/dxmt9_direct_metal_encoder.hpp"
+#include "metal/dxmt9_direct_wire_storage.hpp"
 #include "metal/dxmt9_query_replay_receipt.hpp"
 #include "metal/dxmt9_tbdr_barrier_tracker.hpp"
+#include "metal/dxmt9_tbdr_subpass_fusion.hpp"
+#include "pe/d3d9_pe_query_stall.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 #include "resources/dxmt9_mark_reclaim_predicates.hpp"
 #include "resources/dxmt9_replay_waterline.hpp"
@@ -678,6 +684,740 @@ void testSafeReductionsDifferential(LeanOracleClient& oracle) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 7. Tier 2b: Real PE Query Stall Tracker & Occlusion Hint Budget Replay
+// ---------------------------------------------------------------------------
+void testQueryStallAndBudgetDifferential(LeanOracleClient& oracle) {
+  using namespace dxmt9::d3d9::pe;
+  std::mt19937_64 rng(0x57A11B0DuLL);
+
+  const std::array<PeQueryStallPolicy, 3> policies{
+      PeQueryStallPolicy::Disabled,
+      PeQueryStallPolicy::EventAdaptive,
+      PeQueryStallPolicy::OcclusionRecent,
+  };
+
+  for (std::uint32_t polIdx = 0u; polIdx < 3u; ++polIdx) {
+    PeQueryStallTracker tracker(policies[polIdx]);
+    CHECK_EQ(oracle.query("qry_stall_reset " + std::to_string(polIdx)), "ok");
+
+    // Directed warm-up: cross kEventThreshold=16, go dormant across 65 quiet ends,
+    // wake immediately on 1 pending poll, then reset on epoch change.
+    for (int i = 0; i < 20; ++i) {
+      const bool hint = tracker.onEnd(false);
+      CHECK_EQ(oracle.query("qry_stall_end 0"), bool01(hint));
+      tracker.notePending(true, true);
+      CHECK_EQ(oracle.query("qry_stall_pending 1 1"), "ok");
+      tracker.notePending(true, true);
+      CHECK_EQ(oracle.query("qry_stall_pending 1 1"), "ok");
+    }
+    for (int i = 0; i < 65; ++i) {
+      const bool hint = tracker.onEnd(false);
+      CHECK_EQ(oracle.query("qry_stall_end 0"), bool01(hint));
+    }
+    tracker.notePending(true, true);
+    CHECK_EQ(oracle.query("qry_stall_pending 1 1"), "ok");
+    {
+      const bool hint = tracker.onEnd(false);
+      CHECK_EQ(oracle.query("qry_stall_end 0"), bool01(hint));
+      if (policies[polIdx] == PeQueryStallPolicy::EventAdaptive) {
+        CHECK(hint);
+      }
+    }
+    {
+      const bool hint = tracker.onEnd(true);
+      CHECK(!hint);
+      CHECK_EQ(oracle.query("qry_stall_end 1"), "0");
+    }
+
+    for (int step = 0; step < 150; ++step) {
+      if ((rng() % 10u) < 5u) {
+        const bool epochChanged = (rng() % 12u) == 0u;
+        const bool hint = tracker.onEnd(epochChanged);
+        CHECK_EQ(oracle.query("qry_stall_end " + bool01(epochChanged)), bool01(hint));
+      } else {
+        const bool flush = (rng() % 4u) != 0u;
+        const bool currentEnd = (rng() % 4u) != 0u;
+        tracker.notePending(flush, currentEnd);
+        CHECK_EQ(oracle.query("qry_stall_pending " + bool01(flush) + " " + bool01(currentEnd)),
+                 "ok");
+      }
+    }
+  }
+
+  PeOcclusionHintBudget budget;
+  CHECK_EQ(oracle.query("qry_budget_reset"), "ok");
+  for (int step = 0; step < 250; ++step) {
+    const std::uint32_t op = static_cast<std::uint32_t>(rng() % 4u);
+    if (op == 0u) {
+      const bool owns = (rng() % 5u) != 0u;
+      const std::uint32_t ep = static_cast<std::uint32_t>(rng() % 4u);
+      const bool ok = budget.onQualifiedEnd(owns, ep);
+      const std::string local =
+          bool01(ok) + " " + bool01(budget.groupPending()) + " " + bool01(budget.readyForDraw());
+      CHECK_EQ(oracle.query("qry_budget_end " + bool01(owns) + " " + std::to_string(ep)), local);
+    } else if (op == 1u) {
+      const bool isBegin = (rng() & 1u) != 0u;
+      budget.onOcclusionBoundary(isBegin);
+      const std::string local = bool01(budget.groupPending()) + " " + bool01(budget.readyForDraw());
+      CHECK_EQ(oracle.query("qry_budget_boundary " + bool01(isBegin)), local);
+    } else if (op == 2u) {
+      const bool live = (rng() % 4u) != 0u;
+      const std::uint32_t ep = static_cast<std::uint32_t>(rng() % 4u);
+      const bool cut = budget.beforeDraw(live, ep);
+      const std::string local =
+          bool01(cut) + " " + bool01(budget.groupPending()) + " " + bool01(budget.readyForDraw());
+      CHECK_EQ(oracle.query("qry_budget_draw " + bool01(live) + " " + std::to_string(ep)), local);
+    } else {
+      const bool pub = (rng() & 1u) != 0u;
+      budget.onWriterClosed(pub);
+      const std::string local = bool01(budget.groupPending()) + " " + bool01(budget.readyForDraw());
+      CHECK_EQ(oracle.query("qry_budget_close " + bool01(pub)), local);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Tier 2c: Full V2 Record-Body & Draw-Section Differential Replay
+// ---------------------------------------------------------------------------
+void testWireRecordAndSectionBodyDifferential(LeanOracleClient& oracle) {
+  using namespace dxmt9::d3d9;
+  std::mt19937_64 rng(0xB0D7C404uLL);
+
+  auto alignUp = [](std::size_t value, std::size_t alignment) {
+    return (value + alignment - 1u) & ~(alignment - 1u);
+  };
+  auto bytesOf = [](const auto& value) {
+    std::vector<std::byte> out(sizeof(value));
+    std::memcpy(out.data(), &value, sizeof(value));
+    return out;
+  };
+
+  struct SecSpec {
+    std::uint16_t kind = 0u;
+    std::uint32_t count = 0u;
+    std::vector<std::byte> bytes;
+  };
+  auto buildDrawPayload = [&](D9CCommandChunkWireDrawHeader draw,
+                              const std::vector<SecSpec>& secs) {
+    draw.sectionCount = static_cast<std::uint32_t>(secs.size());
+    draw.sectionTableOffset = sizeof(draw);
+    draw.sectionPayloadOffset = static_cast<std::uint32_t>(
+        alignUp(sizeof(draw) + secs.size() * sizeof(D9CCommandChunkWireSectionDesc), 4u));
+    std::vector<std::byte> payload(draw.sectionPayloadOffset);
+    std::vector<D9CCommandChunkWireSectionDesc> descs;
+    for (const auto& s : secs) {
+      const auto* rule = sectionRule(s.kind);
+      CHECK(rule != nullptr);
+      payload.resize(alignUp(payload.size(), rule->payloadAlignment));
+      descs.push_back(D9CCommandChunkWireSectionDesc{
+          .kind = s.kind,
+          .elementSize = rule->elementSize,
+          .count = s.count,
+          .payloadOffset = static_cast<std::uint32_t>(payload.size()),
+          .byteSize = static_cast<std::uint32_t>(s.bytes.size()),
+      });
+      payload.insert(payload.end(), s.bytes.begin(), s.bytes.end());
+    }
+    std::memcpy(payload.data(), &draw, sizeof(draw));
+    if (!descs.empty()) {
+      std::memcpy(payload.data() + draw.sectionTableOffset, descs.data(),
+                  descs.size() * sizeof(descs[0]));
+    }
+    return payload;
+  };
+
+  struct RecSpec {
+    std::uint32_t type = 0u;
+    std::vector<std::byte> payload;
+    std::vector<D9CCommandChunkWireHandleEntry> handles;
+  };
+  auto buildCanonicalChunk = [&](const std::vector<RecSpec>& specs, CommandChunkEnvelope& envOut) {
+    std::vector<D9CCommandChunkWireRecordHeader> recs;
+    std::vector<D9CCommandChunkWireHandleEntry> hdls;
+    std::vector<std::byte> arena;
+    for (const auto& s : specs) {
+      const auto* rule = recordRule(s.type);
+      CHECK(rule != nullptr);
+      arena.resize(alignUp(arena.size(), rule->payloadAlignment));
+      recs.push_back(D9CCommandChunkWireRecordHeader{
+          .type = s.type,
+          .flags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+          .payloadOffset = static_cast<std::uint32_t>(arena.size()),
+          .payloadSize = static_cast<std::uint32_t>(s.payload.size()),
+          .firstHandle = static_cast<std::uint32_t>(hdls.size()),
+          .handleCount = static_cast<std::uint32_t>(s.handles.size()),
+          .reserved0 = 0u,
+          .reserved1 = 0u,
+      });
+      arena.insert(arena.end(), s.payload.begin(), s.payload.end());
+      hdls.insert(hdls.end(), s.handles.begin(), s.handles.end());
+    }
+    D9CCommandChunkWireHeader hdr{
+        .version = D9C_COMMAND_CHUNK_WIRE_VERSION,
+        .headerSize = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
+        .recordHeaderSize = D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE,
+        .handleEntrySize = D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE,
+        .recordTableOffset = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
+        .recordCount = static_cast<std::uint32_t>(recs.size()),
+        .handleTableOffset = 0u,
+        .handleCount = static_cast<std::uint32_t>(hdls.size()),
+        .payloadArenaOffset = 0u,
+        .payloadArenaSize = static_cast<std::uint32_t>(arena.size()),
+        .reserved0 = 0u,
+        .reserved1 = 0u,
+    };
+    hdr.handleTableOffset = static_cast<std::uint32_t>(
+        alignUp(hdr.recordTableOffset + recs.size() * sizeof(recs[0]), 8u));
+    hdr.payloadArenaOffset = static_cast<std::uint32_t>(
+        alignUp(hdr.handleTableOffset + hdls.size() * sizeof(hdls[0]), 8u));
+    std::vector<std::byte> blob(hdr.payloadArenaOffset + arena.size());
+    std::memcpy(blob.data(), &hdr, sizeof(hdr));
+    if (!recs.empty()) {
+      std::memcpy(blob.data() + hdr.recordTableOffset, recs.data(), recs.size() * sizeof(recs[0]));
+    }
+    if (!hdls.empty()) {
+      std::memcpy(blob.data() + hdr.handleTableOffset, hdls.data(), hdls.size() * sizeof(hdls[0]));
+    }
+    if (!arena.empty()) {
+      std::memcpy(blob.data() + hdr.payloadArenaOffset, arena.data(), arena.size());
+    }
+    envOut = CommandChunkEnvelope{
+        .version = D9C_COMMAND_CHUNK_VERSION,
+        .recordCount = hdr.recordCount,
+        .handleCount = hdr.handleCount,
+    };
+    return blob;
+  };
+
+  // Canonical multi-record, multi-section chunk:
+  // Rec 0: APPLY_STATE (RENDER_STATE + RENDER_TARGET)
+  // Rec 1: CLEAR
+  // Rec 2: DRAW_PRIMITIVE (RENDER_STATE + TEXTURE + VIEWPORT)
+  // Rec 3: QUERY_ISSUE
+  // Rec 4: PRESENT
+  D9CCommandChunkWireDrawHeader applyHdr{};
+  const auto applyPayload = buildDrawPayload(
+      applyHdr, {
+                    SecSpec{D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, 1u,
+                            bytesOf(D9CCommandChunkWireRenderState{7u, 1u})},
+                    SecSpec{D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, 1u,
+                            bytesOf(D9CCommandChunkWireRenderTargetBinding{0u, 1u, 0u, 0u})},
+                });
+  const auto clearPayload = bytesOf(D9CCommandChunkWireClear{
+      1u, 0xff112233u, 1.0f, 0u, 0u, static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireClear))});
+  D9CCommandChunkWireDrawHeader drawHdr{};
+  drawHdr.primitiveType = 4u;
+  drawHdr.primitiveCount = 1u;
+  const auto drawPayload = buildDrawPayload(
+      drawHdr, {
+                   SecSpec{D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, 1u,
+                           bytesOf(D9CCommandChunkWireRenderState{27u, 0u})},
+                   SecSpec{D9C_COMMAND_CHUNK_SECTION_TEXTURE, 1u,
+                           bytesOf(D9CCommandChunkWireTextureBinding{0u, 1u, 1u, 0u})},
+                   SecSpec{D9C_COMMAND_CHUNK_SECTION_VIEWPORT, 1u,
+                           bytesOf(D9CViewport{0u, 0u, 640u, 480u, 0.0f, 1.0f})},
+               });
+  const auto queryPayload = bytesOf(D9CCommandChunkWireQueryIssue{2u, 1u});
+  D9CCommandChunkWirePresent pres{};
+  pres.sourceHandleIndex = 3u;
+  const auto presPayload = bytesOf(pres);
+
+  CommandChunkEnvelope baseEnv{};
+  const auto baseBlob = buildCanonicalChunk(
+      {
+          RecSpec{D9C_COMMAND_RECORD_APPLY_STATE,
+                  applyPayload,
+                  {{D9C_CHUNK_HANDLE_KIND_SURFACE, 1u, 100u}}},
+          RecSpec{D9C_COMMAND_RECORD_CLEAR, clearPayload, {}},
+          RecSpec{D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                  drawPayload,
+                  {{D9C_CHUNK_HANDLE_KIND_TEXTURE, 1u, 200u}}},
+          RecSpec{D9C_COMMAND_RECORD_QUERY_ISSUE,
+                  queryPayload,
+                  {{D9C_CHUNK_HANDLE_KIND_QUERY, 1u, 300u}}},
+          RecSpec{
+              D9C_COMMAND_RECORD_PRESENT, presPayload, {{D9C_CHUNK_HANDLE_KIND_SURFACE, 1u, 100u}}},
+      },
+      baseEnv);
+
+  // 1. Baseline canonical chunk must pass BOTH C++ validateCommandChunk/importPrevalidated AND
+  //    Lean wire_geom + wire_rec_slice (all 5 records) + wire_sec_slice (all 5 sections).
+  ImportedChunkView imported{};
+  const auto baseRes = validateCommandChunk(baseBlob, baseEnv, &imported);
+  CHECK_EQ(static_cast<int>(baseRes.status), static_cast<int>(CommandChunkValidationStatus::Valid));
+  ImportedChunkView preImported{};
+  CHECK(importPrevalidatedCommandChunk(baseBlob, baseEnv, preImported));
+  CHECK_EQ(imported.records.size(), 5u);
+
+  const auto& baseHdr = imported.header;
+  CHECK_EQ(oracle.query("wire_geom " + std::to_string(baseBlob.size()) + " " +
+                        std::to_string(baseHdr.version) + " " + std::to_string(baseHdr.headerSize) +
+                        " " + std::to_string(baseHdr.recordHeaderSize) + " " +
+                        std::to_string(baseHdr.handleEntrySize) + " " +
+                        std::to_string(baseHdr.recordTableOffset) + " " +
+                        std::to_string(baseHdr.recordCount) + " " +
+                        std::to_string(baseHdr.handleTableOffset) + " " +
+                        std::to_string(baseHdr.handleCount) + " " +
+                        std::to_string(baseHdr.payloadArenaOffset) + " " +
+                        std::to_string(baseHdr.payloadArenaSize)),
+           "1");
+  for (std::size_t ri = 0u; ri < imported.records.size(); ++ri) {
+    const auto rec = imported.record(ri);
+    CHECK_EQ(oracle.query("wire_rec_slice " + std::to_string(baseHdr.payloadArenaSize) + " " +
+                          std::to_string(baseHdr.handleCount) + " " +
+                          std::to_string(rec.header.payloadOffset) + " " +
+                          std::to_string(rec.header.payloadSize) + " " +
+                          std::to_string(rec.header.firstHandle) + " " +
+                          std::to_string(rec.header.handleCount)),
+             "1");
+    if (rec.sparseState()) {
+      for (std::size_t si = 0u; si < rec.sections.size(); ++si) {
+        const auto& sec = rec.sections[si];
+        CHECK_EQ(
+            oracle.query("wire_sec_slice " + std::to_string(rec.header.payloadSize) + " " +
+                         std::to_string(rec.drawHeader.sectionTableOffset) + " " +
+                         std::to_string(rec.drawHeader.sectionCount) + " " +
+                         std::to_string(rec.drawHeader.sectionPayloadOffset) + " " +
+                         std::to_string(sec.elementSize) + " " + std::to_string(sec.count) + " " +
+                         std::to_string(sec.payloadOffset) + " " + std::to_string(sec.byteSize)),
+            "1");
+      }
+    }
+  }
+
+  // 2. Randomized record-slice mutations on real V2 chunk: whenever Lean wire_rec_slice rejects,
+  //    real validateCommandChunk MUST reject (fail-closed).
+  for (int mut = 0; mut < 120; ++mut) {
+    auto blob = baseBlob;
+    auto* hdr = reinterpret_cast<D9CCommandChunkWireHeader*>(blob.data());
+    auto* recs =
+        reinterpret_cast<D9CCommandChunkWireRecordHeader*>(blob.data() + hdr->recordTableOffset);
+    const std::size_t ri = static_cast<std::size_t>(rng() % hdr->recordCount);
+    auto& r = recs[ri];
+    switch (mut % 6) {
+      case 0:
+        r.payloadOffset += static_cast<std::uint32_t>(1u + (rng() % 3u));  // unaligned
+        break;
+      case 1:
+        r.payloadOffset = hdr->payloadArenaSize + static_cast<std::uint32_t>(rng() % 64u);
+        break;
+      case 2:
+        r.payloadSize = hdr->payloadArenaSize - r.payloadOffset +
+                        static_cast<std::uint32_t>(1u + (rng() % 64u));
+        break;
+      case 3:
+        r.firstHandle = hdr->handleCount + static_cast<std::uint32_t>(rng() % 4u);
+        r.handleCount = 1u;
+        break;
+      case 4:
+        r.handleCount = hdr->handleCount + 1u;
+        break;
+      case 5:
+        r.payloadSize = 0xffffffffu - static_cast<std::uint32_t>(rng() % 16u);  // wrap attempt
+        break;
+    }
+    const std::string leanOk =
+        oracle.query("wire_rec_slice " + std::to_string(hdr->payloadArenaSize) + " " +
+                     std::to_string(hdr->handleCount) + " " + std::to_string(r.payloadOffset) +
+                     " " + std::to_string(r.payloadSize) + " " + std::to_string(r.firstHandle) +
+                     " " + std::to_string(r.handleCount));
+    const auto cppRes = validateCommandChunk(blob, baseEnv);
+    if (leanOk == "0") {
+      CHECK(!cppRes.valid());
+    }
+  }
+
+  // 3. Randomized draw-section mutations on real Rec 2 (DRAW_PRIMITIVE): whenever Lean
+  //    wire_sec_slice rejects, real validateCommandChunk MUST reject (fail-closed).
+  for (int mut = 0; mut < 150; ++mut) {
+    auto blob = baseBlob;
+    const auto* hdr = reinterpret_cast<const D9CCommandChunkWireHeader*>(blob.data());
+    const auto* recs = reinterpret_cast<const D9CCommandChunkWireRecordHeader*>(
+        blob.data() + hdr->recordTableOffset);
+    const auto& r = recs[2];  // DRAW_PRIMITIVE with 3 sections
+    auto* draw = reinterpret_cast<D9CCommandChunkWireDrawHeader*>(
+        blob.data() + hdr->payloadArenaOffset + r.payloadOffset);
+    auto* secs = reinterpret_cast<D9CCommandChunkWireSectionDesc*>(
+        blob.data() + hdr->payloadArenaOffset + r.payloadOffset + draw->sectionTableOffset);
+    const std::size_t si = static_cast<std::size_t>(rng() % draw->sectionCount);
+    auto& sec = secs[si];
+
+    switch (mut % 10) {
+      case 0:
+        draw->sectionCount = 17u + static_cast<std::uint32_t>(rng() % 8u);
+        break;
+      case 1:
+        draw->sectionTableOffset = static_cast<std::uint32_t>(rng() % 56u);
+        break;
+      case 2:
+        draw->sectionTableOffset = 57u;  // unaligned
+        break;
+      case 3:
+        draw->sectionPayloadOffset = draw->sectionTableOffset + 4u;  // overlaps section table
+        break;
+      case 4:
+        draw->sectionPayloadOffset = r.payloadSize + 4u;  // past record end
+        break;
+      case 5:
+        sec.elementSize = 0u;
+        break;
+      case 6:
+        sec.count = 0u;
+        break;
+      case 7:
+        sec.byteSize = sec.count * sec.elementSize + 4u;  // byteSize != count * elementSize
+        break;
+      case 8:
+        sec.payloadOffset = draw->sectionTableOffset;  // before sectionPayloadOffset
+        break;
+      case 9:
+        sec.payloadOffset = r.payloadSize;
+        sec.byteSize = sec.count * sec.elementSize;  // extends past recordPayloadSize
+        break;
+    }
+    const std::string leanOk = oracle.query(
+        "wire_sec_slice " + std::to_string(r.payloadSize) + " " +
+        std::to_string(draw->sectionTableOffset) + " " + std::to_string(draw->sectionCount) + " " +
+        std::to_string(draw->sectionPayloadOffset) + " " + std::to_string(sec.elementSize) + " " +
+        std::to_string(sec.count) + " " + std::to_string(sec.payloadOffset) + " " +
+        std::to_string(sec.byteSize));
+    const auto cppRes = validateCommandChunk(blob, baseEnv);
+    if (leanOk == "0") {
+      CHECK(!cppRes.valid());
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 9. Tier 1b: Real C++ ChunkPassDag Struct & TBDR Subpass Fusion Replay
+// ---------------------------------------------------------------------------
+void testChunkPassDagAndFusionDifferential(LeanOracleClient& oracle) {
+  using namespace dxmt9;
+  using namespace dxmt9::direct_wire;
+  std::mt19937_64 rng(0xDA9F0510uLL);
+
+  auto bytesOf = [](const auto& v) {
+    std::vector<std::byte> out(sizeof(v));
+    std::memcpy(out.data(), &v, sizeof(v));
+    return out;
+  };
+  struct DagSec {
+    unsigned kind;
+    unsigned width;
+    unsigned count;
+    std::vector<std::byte> data;
+  };
+  auto drawPkt = [&](std::vector<DagSec> secs = {}) {
+    std::sort(secs.begin(), secs.end(),
+              [](const DagSec& a, const DagSec& b) { return a.kind < b.kind; });
+    D9CCommandChunkWireDrawHeader h{};
+    h.primitiveType = 4u;
+    h.primitiveCount = 1u;
+    h.sectionCount = static_cast<std::uint32_t>(secs.size());
+    h.sectionTableOffset = sizeof(h);
+    h.sectionPayloadOffset = sizeof(h) + static_cast<std::uint32_t>(
+                                             secs.size() * sizeof(D9CCommandChunkWireSectionDesc));
+    auto out = bytesOf(h);
+    out.resize(h.sectionPayloadOffset);
+    for (std::size_t i = 0u; i < secs.size(); ++i) {
+      while (out.size() % 4u != 0u)
+        out.push_back(std::byte{});
+      D9CCommandChunkWireSectionDesc d{static_cast<std::uint16_t>(secs[i].kind),
+                                       static_cast<std::uint16_t>(secs[i].width), secs[i].count,
+                                       static_cast<std::uint32_t>(out.size()),
+                                       static_cast<std::uint32_t>(secs[i].data.size())};
+      std::memcpy(out.data() + h.sectionTableOffset + i * sizeof(d), &d, sizeof(d));
+      out.insert(out.end(), secs[i].data.begin(), secs[i].data.end());
+    }
+    return out;
+  };
+
+  // Handle table:
+  // 0: RT0 (handle=2, owner=10), 1: RT0_tex (handle=3, owner=10)
+  // 2: RT1 (handle=4, owner=20), 3: RT1_tex (handle=5, owner=20)
+  // 4: DS0 (handle=6, owner=30)
+  struct OpStep {
+    bool isClear = false;
+    std::uint32_t rt = 0u;          // 0 or 1
+    std::uint32_t sampledRt = 99u;  // 0, 1, or 99 (none)
+  };
+
+  auto runDagTrial = [&](const std::vector<OpStep>& ops, bool trailingDiscardPresent,
+                         bool& anyDagDiscardOut, std::size_t& leanDcStoresOut) {
+    DirectWireSlabPool pool{1u};
+    std::vector<DirectWireHandleRef> handles;
+    for (std::uint64_t hv : {2u, 3u, 4u, 5u, 6u}) {
+      DirectWireHandleRef ref;
+      ref.handle = core::Handle{hv};
+      handles.push_back(std::move(ref));
+    }
+    std::vector<D9CCommandChunkWireRecordHeader> records;
+    std::vector<std::byte> arena;
+    auto pushRec = [&](std::uint32_t type, const std::vector<std::byte>& payload) {
+      while (arena.size() % 8u != 0u)
+        arena.push_back(std::byte{});
+      records.push_back({type, 0u, static_cast<std::uint32_t>(arena.size()),
+                         static_cast<std::uint32_t>(payload.size()), 0u, 0u, 0u, 0u});
+      arena.insert(arena.end(), payload.begin(), payload.end());
+    };
+
+    std::uint32_t activeRt = 0u;
+    std::ostringstream leanQuery;
+    // Both RT0 and RT1 color are live at chunk end (Present reads RT0 before discarding).
+    const std::uint32_t liveMask = 3u;
+    leanQuery << "pass_reduce " << liveMask << " 777";
+
+    std::uint32_t opTag = 1u;
+    for (const auto& step : ops) {
+      if (step.rt != activeRt) {
+        const std::uint32_t rtHandleIdx = (step.rt == 0u) ? 0u : 2u;
+        pushRec(
+            D9C_COMMAND_RECORD_APPLY_STATE,
+            drawPkt({{D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
+                      sizeof(D9CCommandChunkWireRenderTargetBinding), 1u,
+                      bytesOf(D9CCommandChunkWireRenderTargetBinding{0u, 1u, rtHandleIdx, 0u})}}));
+        activeRt = step.rt;
+      }
+      if (step.isClear) {
+        pushRec(D9C_COMMAND_RECORD_CLEAR,
+                bytesOf(D9CCommandChunkWireClear{1u, 0x11223344u, 1.0f, 0u, 0u, 0u}));
+        leanQuery << " C " << step.rt << " " << (opTag % 17u);
+      } else {
+        if (step.sampledRt != 99u) {
+          const std::uint32_t texHandleIdx = (step.sampledRt == 0u) ? 1u : 3u;
+          pushRec(
+              D9C_COMMAND_RECORD_APPLY_STATE,
+              drawPkt(
+                  {{D9C_COMMAND_CHUNK_SECTION_TEXTURE, sizeof(D9CCommandChunkWireTextureBinding),
+                    1u, bytesOf(D9CCommandChunkWireTextureBinding{0u, 1u, texHandleIdx, 0u})}}));
+        } else {
+          pushRec(D9C_COMMAND_RECORD_APPLY_STATE,
+                  drawPkt({{D9C_COMMAND_CHUNK_SECTION_TEXTURE,
+                            sizeof(D9CCommandChunkWireTextureBinding), 1u,
+                            bytesOf(D9CCommandChunkWireTextureBinding{
+                                0u, 0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0u})}}));
+        }
+        pushRec(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, drawPkt());
+        leanQuery << " R " << step.rt << " 0 0 " << (opTag % 5u) << " " << step.sampledRt;
+      }
+      ++opTag;
+    }
+    if (trailingDiscardPresent) {
+      D9CCommandChunkWirePresent pres{};
+      pres.sourceHandleIndex = 0u;  // RT0
+      pres.flags = 0u;
+      pushRec(D9C_COMMAND_RECORD_PRESENT, bytesOf(pres));
+    }
+
+    D9CCommandChunkWireHeader hdr{
+        D9C_COMMAND_CHUNK_WIRE_VERSION,
+        D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
+        D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE,
+        D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE,
+        D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
+        static_cast<std::uint32_t>(records.size()),
+        0u,
+        0u,
+        static_cast<std::uint32_t>(D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE +
+                                   records.size() * D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE),
+        static_cast<std::uint32_t>(arena.size()),
+        0u,
+        0u,
+    };
+    auto slabOpt = pool.tryAcquire(hdr.payloadArenaOffset + arena.size());
+    CHECK(slabOpt.has_value());
+    auto slab = std::move(*slabOpt);
+    std::memcpy(slab.data(), &hdr, sizeof(hdr));
+    std::memcpy(slab.data() + hdr.recordTableOffset, records.data(),
+                records.size() * sizeof(records[0]));
+    if (!arena.empty()) {
+      std::memcpy(slab.data() + hdr.payloadArenaOffset, arena.data(), arena.size());
+    }
+
+    DirectEncodeState initState{};
+    initState.renderTargets[0] = core::Handle{2u};
+    initState.depthStencil = core::Handle{6u};
+
+    auto resolveOwner = [](core::Handle h) noexcept -> std::uint64_t {
+      switch (h.value) {
+        case 2u:
+        case 3u:
+          return 10u;
+        case 4u:
+        case 5u:
+          return 20u;
+        case 6u:
+          return 30u;
+        default:
+          return 0u;
+      }
+    };
+    auto resolveSampledMask = [](core::Handle, core::Handle,
+                                 std::uint32_t) noexcept -> std::uint32_t { return 1u; };
+    auto resolveClearFacts = [](const std::array<core::Handle, 4>& rts, core::Handle ds,
+                                std::uint32_t flags, const std::optional<D9CViewport>&,
+                                const std::optional<D9CRect>&,
+                                bool scissorEnabled) noexcept -> PendingClearEligibilityInput {
+      PendingClearEligibilityInput f{};
+      f.rectCount = 0u;
+      f.scissorEnabled = scissorEnabled;
+      f.scissorCoversAttachment = true;
+      f.viewportCoversAttachment = true;
+      f.requestedAspects = static_cast<std::uint8_t>(flags & 7u);
+      if (rts[0]) f.backingPresentAspects |= 1u;
+      if (ds) f.backingPresentAspects |= (2u | 4u);
+      f.preservesUnclearedAspects = true;
+      return f;
+    };
+    auto resolveDiscardable = [](core::Handle h) noexcept -> std::uint8_t {
+      return (h.value == 2u) ? 1u : 0u;  // RT0 backbuffer discardable on present
+    };
+
+    ChunkPassDag dag;
+    const bool built = dag.build(
+        std::span<const std::byte>(slab.data(), hdr.payloadArenaOffset + arena.size()), handles,
+        hdr.recordCount, initState, /*omitUnusedDsPass=*/true, /*perNRecordsEnabled=*/false,
+        /*perNMidChunkCap=*/0u, /*chunkEndCanDefer=*/false, resolveOwner, resolveOwner,
+        resolveSampledMask, resolveClearFacts, {}, nullptr, resolveDiscardable);
+    CHECK(built && dag.valid());
+
+    // Query Lean pass_reduce on the exact same abstract plan.
+    const std::string ans = oracle.query(leanQuery.str());
+    std::istringstream iss(ans);
+    std::size_t redLen = 0u;
+    std::size_t dcStores = 0u;
+    int allLiveEq = 0;
+    std::uint64_t m0 = 0u, m1 = 0u, m2 = 0u, m3 = 0u;
+    CHECK(static_cast<bool>(iss >> redLen >> dcStores >> allLiveEq >> m0 >> m1 >> m2 >> m3));
+    CHECK_EQ(allLiveEq, 1);
+
+    // Soundness check: if real ChunkPassDag discards color on ANY pass event, its RT must NOT be
+    // live after that pass (checked via dag.isColorLiveAfterEvent and Lean's dcStores).
+    anyDagDiscardOut = false;
+    for (std::uint32_t ei = 0u; ei < dag.eventCount(); ++ei) {
+      const auto& ev = dag.events()[ei];
+      if (ev.kind != ChunkPassDag::EventKind::Pass) continue;
+      CHECK(ev.hints.valid);
+      if ((ev.hints.colorDiscardMask & 1u) != 0u) {
+        anyDagDiscardOut = true;
+        const std::uint64_t owner = ev.rtOwningTex[0];
+        CHECK(!dag.isColorLiveAfterEvent(ei, owner));
+      }
+    }
+    // Whenever ChunkPassDag proves at least one pass's color store dead, Lean pass_reduce must
+    // also prove a store/clear reduction (dcStores > 0 or redLen < ops.size()).
+    if (anyDagDiscardOut) {
+      CHECK(dcStores > 0u || redLen < ops.size());
+    }
+    leanDcStoresOut = dcStores;
+
+    CHECK(slab.finishDecode());
+    CHECK(pool.release(std::move(slab)));
+  };
+
+  // Directed canonical scenarios:
+  // (a) Draw(RT0) -> Clear(RT0) -> Draw(RT0): dead store elided by BOTH ChunkPassDag & Lean.
+  {
+    bool dagDiscarded = false;
+    std::size_t leanDc = 0u;
+    runDagTrial({{false, 0u, 99u}, {true, 0u, 99u}, {false, 0u, 99u}}, false, dagDiscarded, leanDc);
+    CHECK(dagDiscarded);
+    CHECK(leanDc >= 1u);
+  }
+  // (b) Draw(RT0) -> Draw(RT1, samples RT0) -> Clear(RT0) -> Draw(RT0): RAW hazard keeps RT0 live!
+  {
+    bool dagDiscarded = false;
+    std::size_t leanDc = 0u;
+    runDagTrial({{false, 0u, 99u}, {false, 1u, 0u}, {true, 0u, 99u}, {false, 0u, 99u}}, false,
+                dagDiscarded, leanDc);
+    CHECK(!dagDiscarded);
+    CHECK_EQ(leanDc, 0u);
+  }
+  // (c) Draw(RT0) -> Clear(RT0) -> Present(RT0): dead color store on Pass 0 elided by BOTH,
+  //     while Present still reads the cleared RT0 color.
+  {
+    bool dagDiscarded = false;
+    std::size_t leanDc = 0u;
+    runDagTrial({{false, 0u, 99u}, {true, 0u, 99u}}, true, dagDiscarded, leanDc);
+    CHECK(dagDiscarded);
+    CHECK(leanDc >= 1u);
+  }
+
+  // 120 randomized multi-pass chunks replayed through real ChunkPassDag::build vs Lean pass_reduce.
+  std::uint32_t totalDagDiscards = 0u;
+  for (int trial = 0; trial < 120; ++trial) {
+    const std::size_t nOps = static_cast<std::size_t>(2u + (rng() % 5u));
+    std::vector<OpStep> ops;
+    ops.reserve(nOps);
+    for (std::size_t k = 0u; k < nOps; ++k) {
+      const bool isClr = (rng() % 3u) == 0u;
+      const std::uint32_t rt = static_cast<std::uint32_t>(rng() & 1u);
+      std::uint32_t samp = 99u;
+      if (!isClr && (rng() % 3u) == 0u) {
+        samp = 1u - rt;  // sample the other RT to create cross-pass RAW hazards
+      }
+      ops.push_back(OpStep{isClr, rt, samp});
+    }
+    const bool withPresent = (rng() % 3u) == 0u;
+    bool dagDiscarded = false;
+    std::size_t leanDc = 0u;
+    runDagTrial(ops, withPresent, dagDiscarded, leanDc);
+    if (dagDiscarded) ++totalDagDiscards;
+  }
+  CHECK(totalDagDiscards > 0u);
+
+  // Part B: Real C++ subpassReplayBlocker & fullscreen-overwrite predicates vs Lean Dxmt9Pass.
+  for (int hq = 0; hq <= 1; ++hq) {
+    for (int hu = 0; hu <= 1; ++hu) {
+      for (int hr = 0; hr <= 1; ++hr) {
+        std::array<ChunkPassDag::DagEvent, 2> island{};
+        island[0].kind = ChunkPassDag::EventKind::Pass;
+        island[1].kind = ChunkPassDag::EventKind::Pass;
+        island[0].hasPrefixQuery = (hq != 0);
+        island[1].hasUmaConstBank = (hu != 0);
+        const auto reason = subpassReplayBlocker(island, hr != 0);
+        const std::uint32_t gateCode =
+            (reason == SubpassFusionDiagReason::PreflightQueryIslands)
+                ? 1u
+                : ((reason == SubpassFusionDiagReason::PreflightUmaConstIslands) ? 2u : 0u);
+        const bool allowHoist = !islandHasUmaConstBank(island);
+        CHECK_EQ(oracle.query("pass_replay_gate " + std::to_string(hq) + " " + std::to_string(hu) +
+                              " " + std::to_string(hr)),
+                 std::to_string(gateCode) + " " + bool01(allowHoist));
+      }
+    }
+  }
+  for (int i = 0; i < 100; ++i) {
+    const std::uint32_t aEn = static_cast<std::uint32_t>(rng() % 2u);
+    const std::uint32_t aFn = static_cast<std::uint32_t>(1u + (rng() % 8u));
+    CHECK_EQ(oracle.query("pass_alpha_always " + std::to_string(aEn) + " " + std::to_string(aFn)),
+             bool01(alphaTestIsAlwaysPass(aEn, aFn)));
+
+    const std::uint32_t sEn = static_cast<std::uint32_t>(rng() % 2u);
+    const std::uint32_t sFn = static_cast<std::uint32_t>(1u + (rng() % 8u));
+    const std::uint32_t ts = static_cast<std::uint32_t>(rng() % 2u);
+    const std::uint32_t ccw = static_cast<std::uint32_t>(1u + (rng() % 8u));
+    CHECK_EQ(oracle.query("pass_stencil_always " + std::to_string(sEn) + " " + std::to_string(sFn) +
+                          " " + std::to_string(ts) + " " + std::to_string(ccw)),
+             bool01(stencilTestIsAlwaysPass(sEn, sFn, ts, ccw)));
+
+    const std::uint32_t bEn = static_cast<std::uint32_t>(rng() % 2u);
+    const std::uint32_t sr = static_cast<std::uint32_t>(1u + (rng() % 4u));
+    const std::uint32_t dr = static_cast<std::uint32_t>(1u + (rng() % 4u));
+    const std::uint32_t opR = static_cast<std::uint32_t>(1u + (rng() % 3u));
+    const std::uint32_t sep = static_cast<std::uint32_t>(rng() % 2u);
+    const std::uint32_t sa = static_cast<std::uint32_t>(1u + (rng() % 4u));
+    const std::uint32_t da = static_cast<std::uint32_t>(1u + (rng() % 4u));
+    const std::uint32_t opA = static_cast<std::uint32_t>(1u + (rng() % 3u));
+    CHECK_EQ(oracle.query("pass_blend_opaque " + std::to_string(bEn) + " " + std::to_string(sr) +
+                          " " + std::to_string(dr) + " " + std::to_string(opR) + " " +
+                          std::to_string(sep) + " " + std::to_string(sa) + " " +
+                          std::to_string(da) + " " + std::to_string(opA)),
+             bool01(blendIsOpaqueOverwrite(bEn, sr, dr, opR, sep, sa, da, opA)));
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -702,13 +1442,17 @@ int main(int argc, char** argv) {
   testTbdrSubresourceMaskDifferential(oracle);
   testLifetimeDifferential(oracle);
   testQueryReceiptDifferential(oracle);
+  testQueryStallAndBudgetDifferential(oracle);
   testWireChunkGeometryDifferential(oracle);
+  testWireRecordAndSectionBodyDifferential(oracle);
+  testChunkPassDagAndFusionDifferential(oracle);
   testShaderPolicyDifferential(oracle);
   testSafeReductionsDifferential(oracle);
 
   oracle.close();
-  std::printf("formal_lean_differential_prop_spec: PASS (%" PRIu64
-              " differential oracle queries across Tier 1b-3 pass/lifetime/query/wire/shader)\n",
-              oracle.queryCount());
+  std::printf(
+      "formal_lean_differential_prop_spec: PASS (%" PRIu64
+      " differential oracle queries across Tier 1b-3 pass/dag/lifetime/query/wire/shader)\n",
+      oracle.queryCount());
   return 0;
 }

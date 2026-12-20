@@ -26,6 +26,7 @@ formal_lean_differential_prop_spec = executable(
   'dxmt9-formal-lean-differential-spec',
   ['formal_lean_differential_prop_spec.cpp', dxmt9_chunk_validate_src],
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: [dxmt9_util_dep, dxmt9_direct_wire_cpu_test_dep],
 )
 test('dxmt9-formal-lean-differential-spec', formal_lean_differential_prop_spec,
      args: [join_paths(meson.project_source_root(),
