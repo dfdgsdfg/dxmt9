@@ -157,6 +157,7 @@ required_files = [
   "Dxmt9Semantics/Oracle/RuntimePart.lean",
   "Dxmt9Semantics/OracleMain.lean",
   "Dxmt9Semantics/Codegen/Common.lean",
+  "Dxmt9Semantics/Codegen/CppExtract.lean",
   "Dxmt9Semantics/Codegen/Wire.lean",
   "Dxmt9Semantics/Codegen/Metal.lean",
   "Dxmt9Semantics/Codegen/Shader.lean",

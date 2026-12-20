@@ -1,5 +1,6 @@
 import Dxmt9Semantics
 import Dxmt9Semantics.Codegen.Common
+import Dxmt9Semantics.Codegen.CppExtract
 
 open Dxmt9Semantics.Coord
 open Dxmt9Semantics.Shader
@@ -744,11 +745,8 @@ def emitStateTablesHeader : String :=
     , "  std::uint32_t colorWriteMask = 0xfu;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr bool metalPixelFormatIsBlendable("
-    , "    std::uint32_t pixelFormat) noexcept {"
-    , "  return pixelFormat != 0u && pixelFormat != 1u && pixelFormat != 105u &&"
-    , "         pixelFormat != 125u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.BlendMrtPso.metalPixelFormatIsBlendable
+        as "metalPixelFormatIsBlendable" (pixelFormat : "std::uint32_t") -> "bool"
     , ""
     , "[[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKey("
     , "    CanonicalBlendKey key) noexcept {"
@@ -794,19 +792,11 @@ def emitStateTablesHeader : String :=
     , "                           rawWriteMask & 0xfu};"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr bool multisampleMaskActive("
-    , "    std::uint32_t sampleCount, std::uint32_t rawMask) noexcept {"
-    , "  if (sampleCount <= 1u) return false;"
-    , "  const std::uint32_t allBits ="
-    , "      sampleCount >= 32u ? 0xffffffffu : ((1u << sampleCount) - 1u);"
-    , "  return (rawMask & allBits) != allBits;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.msMaskActive
+        as "multisampleMaskActive" (sampleCount : "std::uint32_t", rawMask : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool alphaToCoverageEnabled("
-    , "    std::uint32_t adaptiveTessY, std::uint32_t pointSize) noexcept {"
-    , "  return adaptiveTessY == 0x434F5441u || adaptiveTessY == 0x314D3241u ||"
-    , "         pointSize == 0x314D3241u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.a2cActive
+        as "alphaToCoverageEnabled" (adaptiveTessY : "std::uint32_t", pointSize : "std::uint32_t") -> "bool"
     , ""
     , "}  // namespace dxmt9::convert::generated"
     ]
@@ -827,47 +817,33 @@ def emitTbdrPassTablesHeader : String :=
     , "// F-BACK-2.1..2.4: Indexed Draw Bounds, BaseVertex, StageIn & Stream Frequency"
     , "// ============================================================================"
     , ""
-    , "[[nodiscard]] inline constexpr bool indexedTrianglesFit("
-    , "    std::uint32_t primitives, std::uint32_t first, std::uint64_t ibBytes,"
-    , "    bool wide) noexcept {"
-    , "  const std::uint64_t count = std::uint64_t{3u} * primitives;"
-    , "  return count != 0u && count <= 0xffffffffull &&"
-    , "         (std::uint64_t{first} + count) * (wide ? 4u : 2u) <= ibBytes;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DrawIndexedBounds.indexedTrianglesFit
+        as "indexedTrianglesFit"
+        (primitives : "std::uint32_t", first : "std::uint32_t",
+         ibBytes : "std::uint64_t", wide : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t resolveDrawInstanceCount("
-    , "    bool indexed, std::uint32_t stream0Freq) noexcept {"
-    , "  if (indexed && (stream0Freq & 0x40000000u) != 0u) {"
-    , "    const std::uint32_t n = stream0Freq & 0x3fffffffu;"
-    , "    return n > 1u ? n : 1u;"
-    , "  }"
-    , "  return 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DrawIndexedBounds.resolveDrawInstanceCount
+        as "resolveDrawInstanceCount"
+        (indexed : "bool", stream0Freq : "std::uint32_t") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr bool stageInAllowedForDraw("
-    , "    bool indexed, std::int32_t baseVertex, std::uint32_t stream0Freq) noexcept {"
-    , "  return !(indexed && baseVertex < 0) && (stream0Freq & 0x80000000u) == 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DrawIndexedBounds.stageInAllowedForDraw
+        as "stageInAllowedForDraw"
+        (indexed : "bool", baseVertex : "std::int32_t", stream0Freq : "std::uint32_t") -> "bool"
     , ""
     , "// ============================================================================"
     , "// F-BACK-5.2: Mid-Chunk Multi-CB Split Policy & Repeat-Indexed Gating"
     , "// ============================================================================"
     , ""
     , "// Policy ordinals match MidChunkCommitPolicy: 0=Off, 1=PerRenderPass, 2=PerNRecords."
-    , "[[nodiscard]] inline constexpr bool shouldSplitMidChunkSubCb("
-    , "    std::uint8_t policyOrd, bool moreRecords, bool passBoundary,"
-    , "    std::uint32_t committedSubCbs, std::uint32_t recordsInWindow,"
-    , "    std::uint32_t cap) noexcept {"
-    , "  if (!moreRecords || policyOrd == 0u) return false;"
-    , "  if (policyOrd == 1u) return passBoundary && committedSubCbs < cap;"
-    , "  if (policyOrd == 2u) return cap > 0u && recordsInWindow >= cap;"
-    , "  return false;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.CrossPathRefinement.shouldSplitSubCbOrd
+        as "shouldSplitMidChunkSubCb"
+        (policyOrd : "std::uint8_t", moreRecords : "bool", passBoundary : "bool",
+         committedSubCbs : "std::uint32_t", recordsInWindow : "std::uint32_t",
+         cap : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool repeatIndexedAllowedForMidChunkPolicy("
-    , "    std::uint8_t policyOrd) noexcept {"
-    , "  return policyOrd == 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.CrossPathRefinement.repeatIndexedAllowedForPolicyOrd
+        as "repeatIndexedAllowedForMidChunkPolicy"
+        (policyOrd : "std::uint8_t") -> "bool"
     , ""
     , "// ============================================================================"
     , "// R-VERIF-12 / R-BACK-46: TBDR Pass-Coalescing, Store-Elision & Barrier Sync"
@@ -878,43 +854,30 @@ def emitTbdrPassTablesHeader : String :=
     , "  bool needsDeviceVisibility = false;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr bool canCoalescePendingClear("
-    , "    std::uint32_t rectCount, bool scissorEnabled, bool scissorCoversAttachment,"
-    , "    bool viewportCoversAttachment, std::uint8_t requestedAspects,"
-    , "    std::uint8_t backingPresentAspects, bool activePassOpen,"
-    , "    bool preservesUnclearedAspects) noexcept {"
-    , "  return rectCount == 0u && (!scissorEnabled || scissorCoversAttachment) &&"
-    , "         viewportCoversAttachment && requestedAspects != 0u &&"
-    , "         (requestedAspects & static_cast<std::uint8_t>(~7u)) == 0u &&"
-    , "         (requestedAspects & backingPresentAspects) == requestedAspects &&"
-    , "         !activePassOpen && preservesUnclearedAspects;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.canCoalescePendingClear
+        as "canCoalescePendingClear"
+        (rectCount : "std::uint32_t", scissorEnabled : "bool",
+         scissorCoversAttachment : "bool", viewportCoversAttachment : "bool",
+         requestedAspects : "std::uint8_t", backingPresentAspects : "std::uint8_t",
+         activePassOpen : "bool", preservesUnclearedAspects : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint8_t computePassCloseDiscardAspects("
-    , "    bool sameNonNullDs, bool viewportCoversAttachment, bool scissorEnabled,"
-    , "    bool scissorCoversAttachment, bool preservesUnclearedAspects,"
-    , "    std::uint8_t requestedAspects, std::uint8_t backingPresentAspects,"
-    , "    std::uint32_t clearRectCount) noexcept {"
-    , "  if (!sameNonNullDs || clearRectCount != 0u || !viewportCoversAttachment ||"
-    , "      (scissorEnabled && !scissorCoversAttachment) || !preservesUnclearedAspects) {"
-    , "    return 0u;"
-    , "  }"
-    , "  return static_cast<std::uint8_t>((requestedAspects & backingPresentAspects) & 6u);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.computePassCloseDiscardAspects
+        as "computePassCloseDiscardAspects"
+        (sameNonNullDs : "bool", viewportCoversAttachment : "bool", scissorEnabled : "bool",
+         scissorCoversAttachment : "bool", preservesUnclearedAspects : "bool",
+         requestedAspects : "std::uint8_t", backingPresentAspects : "std::uint8_t",
+         clearRectCount : "std::uint32_t") -> "std::uint8_t"
     , ""
-    , "[[nodiscard]] inline constexpr bool mustFlushPendingClearBefore("
-    , "    std::uint8_t reasonCode, bool hasPendingClear, bool preservedAttachment) noexcept {"
-    , "  if (!hasPendingClear) return false;"
-    , "  if (reasonCode == 0u || reasonCode == 1u) return false;"
-    , "  if (reasonCode == 8u) return preservedAttachment;"
-    , "  return true;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.mustFlushPendingClearBeforeOrd
+        as "mustFlushPendingClearBefore"
+        (reasonCode : "std::uint8_t", hasPendingClear : "bool",
+         preservedAttachment : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr TbdrBarrierSyncDecision decideTbdrBarrierSync("
-    , "    std::uint64_t hazardEpoch, std::uint64_t waitedEpoch, bool isWriteHazard) noexcept {"
-    , "  const bool waitNeeded = hazardEpoch > waitedEpoch;"
-    , "  return {waitNeeded, waitNeeded && isWriteHazard};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.decideTbdrBarrierSync
+        as "decideTbdrBarrierSync"
+        (hazardEpoch : "std::uint64_t", waitedEpoch : "std::uint64_t",
+         isWriteHazard : "bool") -> "TbdrBarrierSyncDecision"
+        structs (Dxmt9Semantics.TbdrPassKernel.TbdrBarrierDecision.mk => "TbdrBarrierSyncDecision")
     , ""
     , "}  // namespace dxmt9::direct_wire::generated"
     ]
@@ -935,16 +898,14 @@ def emitPipelinePolicyTablesHeader : String :=
     , "// F-BACK-3.1, 3.3, 3.4: Texture Usage Lattice, Present Pacing ADT & MTLHeap"
     , "// ============================================================================"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t promoteTextureUsageMask("
-    , "    std::uint32_t curMask, std::uint32_t reqMask) noexcept {"
-    , "  return (curMask | reqMask) & 21u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.promoteTextureUsageMask
+        as "promoteTextureUsageMask"
+        (curMask : "std::uint32_t", reqMask : "std::uint32_t") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr bool isTextureFeedbackLoop("
-    , "    std::uint64_t rtTexId, std::uint64_t sampledTexId,"
-    , "    bool rtBound, bool sampledBound) noexcept {"
-    , "  return rtBound && sampledBound && rtTexId != 0u && rtTexId == sampledTexId;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.isTextureFeedbackLoop
+        as "isTextureFeedbackLoop"
+        (rtTexId : "std::uint64_t", sampledTexId : "std::uint64_t",
+         rtBound : "bool", sampledBound : "bool") -> "bool"
     , ""
     , "enum class PresentPacingModeKind : std::uint8_t {"
     , "  Headless = 0u,"
@@ -959,91 +920,70 @@ def emitPipelinePolicyTablesHeader : String :=
     , "};"
     , ""
     , "// App interval ordinals match core::PresentInterval: 0=Immediate, 1=Default, 2=Two."
-    , "[[nodiscard]] inline constexpr std::uint32_t resolveEffectivePresentInterval("
-    , "    std::uint32_t appIntervalOrd, std::int32_t overrideInterval, bool disableVsync) noexcept {"
-    , "  if (disableVsync || overrideInterval == 0) return 0u;"
-    , "  if (overrideInterval >= 1 && overrideInterval <= 4) {"
-    , "    return static_cast<std::uint32_t>(overrideInterval);"
-    , "  }"
-    , "  if (appIntervalOrd == 0u) return 0u;"
-    , "  if (appIntervalOrd == 2u) return 2u;"
-    , "  return 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.resolveEffectivePresentIntervalOrd
+        as "resolveEffectivePresentInterval"
+        (appIntervalOrd : "std::uint32_t", overrideInterval : "std::int32_t",
+         disableVsync : "bool") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr PresentPacingModeResult resolvePresentPacingMode("
-    , "    std::uint32_t appIntervalOrd, std::int32_t overrideInterval,"
-    , "    bool disableVsync, bool layerDisplaySync, bool headless) noexcept {"
-    , "  if (headless) return PresentPacingModeResult{PresentPacingModeKind::Headless, 0u};"
-    , "  const std::uint32_t eff ="
-    , "      resolveEffectivePresentInterval(appIntervalOrd, overrideInterval, disableVsync);"
-    , "  if (eff == 0u) return PresentPacingModeResult{PresentPacingModeKind::ImmediateUnlocked, 0u};"
-    , "  if (layerDisplaySync) {"
-    , "    return PresentPacingModeResult{PresentPacingModeKind::DisplaySynced, eff};"
-    , "  }"
-    , "  return PresentPacingModeResult{PresentPacingModeKind::PacedDuration, eff};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.resolvePresentPacingModeOrd
+        as "resolvePresentPacingMode"
+        (appIntervalOrd : "std::uint32_t", overrideInterval : "std::int32_t",
+         disableVsync : "bool", layerDisplaySync : "bool",
+         headless : "bool") -> "PresentPacingModeResult"
+        using (Dxmt9Semantics.TexturePolicyPresent.resolveEffectivePresentIntervalOrd => "resolveEffectivePresentInterval")
+        ctors (Dxmt9Semantics.TexturePolicyPresent.PresentPacingModeKind.headless => "PresentPacingModeKind::Headless",
+               Dxmt9Semantics.TexturePolicyPresent.PresentPacingModeKind.immediateUnlocked => "PresentPacingModeKind::ImmediateUnlocked",
+               Dxmt9Semantics.TexturePolicyPresent.PresentPacingModeKind.displaySynced => "PresentPacingModeKind::DisplaySynced",
+               Dxmt9Semantics.TexturePolicyPresent.PresentPacingModeKind.pacedDuration => "PresentPacingModeKind::PacedDuration")
+        structs (Dxmt9Semantics.TexturePolicyPresent.PresentPacingModeResult.mk => "PresentPacingModeResult")
     , ""
-    , "inline constexpr std::uint64_t kHeapEligibilityMaxBytes = 65536ull;"
-    , "inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;"
+    , s!"inline constexpr std::uint64_t kHeapEligibilityMaxBytes = {kHeapEligibilityFootprintBytes}ull;"
+    , s!"inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = {kManagedHeapBufferMaxBytes}ull;"
     , ""
-    , "[[nodiscard]] inline constexpr bool usageBlocksHeapAllocation(std::uint32_t usage) noexcept {"
-    , "  return (usage & 0x1u) != 0u || (usage & 0x2u) != 0u || (usage & 0x200u) != 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.usageBlocksHeap
+        as "usageBlocksHeapAllocation" (usage : "std::uint32_t") -> "bool"
     , ""
     , "// Returns HeapFamily ordinal (0=PrivateTexture, 1=SharedTextureUm), or 0xFFu for direct."
-    , "[[nodiscard]] inline constexpr std::uint8_t classifyTextureHeapFamily("
-    , "    std::uint64_t footprintBytes, std::uint32_t poolOrd, std::uint32_t usage) noexcept {"
-    , "  if (footprintBytes == 0u || footprintBytes > kHeapEligibilityMaxBytes ||"
-    , "      usageBlocksHeapAllocation(usage)) {"
-    , "    return 0xFFu;"
-    , "  }"
-    , "  if (poolOrd == 0u) return 0u;"
-    , "  if (poolOrd == 1u) return 1u;"
-    , "  return 0xFFu;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.classifyTextureHeapOrd
+        as "classifyTextureHeapFamily"
+        (footprintBytes : "std::uint64_t", poolOrd : "std::uint32_t",
+         usage : "std::uint32_t") -> "std::uint8_t"
+        using (Dxmt9Semantics.TexturePolicyPresent.usageBlocksHeap => "usageBlocksHeapAllocation")
     , ""
     , "// Returns HeapFamily ordinal (2=SharedBuffer), or 0xFFu for direct."
-    , "[[nodiscard]] inline constexpr std::uint8_t classifyBufferHeapFamily("
-    , "    std::uint64_t footprintBytes, std::uint32_t poolOrd, std::uint32_t usage) noexcept {"
-    , "  if (footprintBytes == 0u || footprintBytes > kHeapEligibilityMaxBytes ||"
-    , "      usageBlocksHeapAllocation(usage)) {"
-    , "    return 0xFFu;"
-    , "  }"
-    , "  if (poolOrd == 0u) return 2u;"
-    , "  if (poolOrd == 1u && footprintBytes <= kManagedHeapBufferMaxBytes) return 2u;"
-    , "  return 0xFFu;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.classifyBufferHeapOrd
+        as "classifyBufferHeapFamily"
+        (footprintBytes : "std::uint64_t", poolOrd : "std::uint32_t",
+         usage : "std::uint32_t") -> "std::uint8_t"
+        using (Dxmt9Semantics.TexturePolicyPresent.usageBlocksHeap => "usageBlocksHeapAllocation")
     , ""
-    , "[[nodiscard]] inline constexpr bool heapEligibleForReclaim("
-    , "    std::uint32_t liveMembers, std::uint64_t lastUsedSeq, std::uint64_t completedSeq) noexcept {"
-    , "  return liveMembers == 0u && lastUsedSeq <= completedSeq;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.heapEligibleForReclaim
+        as "heapEligibleForReclaim"
+        (liveMembers : "std::uint32_t", lastUsedSeq : "std::uint64_t",
+         completedSeq : "std::uint64_t") -> "bool"
     , ""
     , "// ============================================================================"
     , "// F-BACK-4.1..4.2 & F-REC-1.1: Archive Admission & Snapshot Cache Non-Interference"
     , "// ============================================================================"
     , ""
-    , "[[nodiscard]] inline constexpr bool isProductionArchiveEligible("
-    , "    bool trimUnusedVaryings, bool forceFullscreenVertex, bool flipTranslatedVertexY,"
-    , "    bool forceFragmentShaderColor, bool disableAlphaTest, bool disableFog,"
-    , "    bool forceTextureWhite, bool forceSampledDepthWhite, bool hasFragmentMode,"
-    , "    bool forcePixelVFlip, bool debugFfpUv, bool debugFfpTexture,"
-    , "    bool debugFfpAlpha) noexcept {"
-    , "  return trimUnusedVaryings && !forceFullscreenVertex && !flipTranslatedVertexY &&"
-    , "         !forceFragmentShaderColor && !disableAlphaTest && !disableFog &&"
-    , "         !forceTextureWhite && !forceSampledDepthWhite && !hasFragmentMode &&"
-    , "         !forcePixelVFlip && !debugFfpUv && !debugFfpTexture && !debugFfpAlpha;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.isProductionArchiveEligibleFlat
+        as "isProductionArchiveEligible"
+        (trimUnusedVaryings : "bool", forceFullscreenVertex : "bool",
+         flipTranslatedVertexY : "bool", forceFragmentShaderColor : "bool",
+         disableAlphaTest : "bool", disableFog : "bool",
+         forceTextureWhite : "bool", forceSampledDepthWhite : "bool",
+         hasFragmentMode : "bool", forcePixelVFlip : "bool",
+         debugFfpUv : "bool", debugFfpTexture : "bool",
+         debugFfpAlpha : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t archiveBackendNamespace(bool airBackend) noexcept {"
-    , "  return airBackend ? 1u : 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.archiveBackendNamespace
+        as "archiveBackendNamespace" (airBackend : "bool") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr bool snapshotCacheEntryValid("
-    , "    std::uint64_t entryEpoch, std::uint64_t curEpoch, std::uint64_t entryHash,"
-    , "    std::uint64_t curHash, bool dirty) noexcept {"
-    , "  return !dirty && entryEpoch == curEpoch && entryHash == curHash;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.snapshotCacheEntryValid
+        as "snapshotCacheEntryValid"
+        (entryEpoch : "std::uint64_t", curEpoch : "std::uint64_t",
+         entryHash : "std::uint64_t", curHash : "std::uint64_t",
+         dirty : "bool") -> "bool"
     , ""
     , "}  // namespace dxmt9::pipeline::generated"
     ]
@@ -1061,15 +1001,14 @@ def emitTracingPolicyTablesHeader : String :=
     , ""
     , "namespace dxmt9::tracing::generated {"
     , ""
-    , "[[nodiscard]] inline constexpr bool checkCausalBracket("
-    , "    std::int64_t tsA, std::int64_t tsB, std::int64_t bracketUncertainty) noexcept {"
-    , "  return tsA <= tsB + bracketUncertainty;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.checkCausalBracket
+        as "checkCausalBracket"
+        (tsA : "std::int64_t", tsB : "std::int64_t",
+         bracketUncertainty : "std::int64_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool canEvictTraceArtifact("
-    , "    std::uint32_t refCount, bool liveOwner) noexcept {"
-    , "  return refCount == 0u && !liveOwner;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.canEvictTraceArtifact
+        as "canEvictTraceArtifact"
+        (refCount : "std::uint32_t", liveOwner : "bool") -> "bool"
     , ""
     , "}  // namespace dxmt9::tracing::generated"
     ]

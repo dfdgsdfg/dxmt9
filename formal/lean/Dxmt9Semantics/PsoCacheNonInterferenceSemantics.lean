@@ -191,6 +191,27 @@ def isProductionArchiveEligible (flags : DebugEnvFlags) (_airBackend : Bool) : B
   !flags.debugFfpTexture &&
   !flags.debugFfpAlpha
 
+def isProductionArchiveEligibleFlat
+    (trimUnusedVaryings forceFullscreenVertex flipTranslatedVertexY
+     forceFragmentShaderColor disableAlphaTest disableFog
+     forceTextureWhite forceSampledDepthWhite hasFragmentMode
+     forcePixelVFlip debugFfpUv debugFfpTexture debugFfpAlpha : Bool) : Bool :=
+  isProductionArchiveEligible
+    { trimUnusedVaryings := trimUnusedVaryings
+    , forceFullscreenVertex := forceFullscreenVertex
+    , flipTranslatedVertexY := flipTranslatedVertexY
+    , forceFragmentShaderColor := forceFragmentShaderColor
+    , disableAlphaTest := disableAlphaTest
+    , disableFog := disableFog
+    , forceTextureWhite := forceTextureWhite
+    , forceSampledDepthWhite := forceSampledDepthWhite
+    , hasFragmentMode := hasFragmentMode
+    , forcePixelVFlip := forcePixelVFlip
+    , debugFfpUv := debugFfpUv
+    , debugFfpTexture := debugFfpTexture
+    , debugFfpAlpha := debugFfpAlpha
+    } false
+
 def archiveBackendNamespace (airBackend : Bool) : Nat :=
   if airBackend then 1 else 0
 

@@ -152,13 +152,14 @@ struct SceneStepResult {
                  : SceneStepResult{LifecycleOutcome::InvalidCall, false};
 }
 
-[[nodiscard]] inline constexpr bool resetPoolDefaultBlocked(
-    bool isEx, std::uint64_t poolDefaultCount) noexcept {
-  return !isEx && poolDefaultCount > 0u;
+// @lean-extracted: Dxmt9Semantics.DeviceLifecycle.resetPoolDefaultBlocked
+[[nodiscard]] inline constexpr bool resetPoolDefaultBlocked(bool isEx, std::uint64_t poolDefaultCount) noexcept {
+  return (((!(isEx))) && (((poolDefaultCount) > (0ull))));
 }
 
+// @lean-extracted: Dxmt9Semantics.DeviceLifecycle.resetFailureEntersNotReset
 [[nodiscard]] inline constexpr bool resetFailureEntersNotReset(bool isEx) noexcept {
-  return !isEx;
+  return (!(isEx));
 }
 
 // ============================================================================
@@ -223,19 +224,35 @@ enum class SwapChainPresentRoute : std::uint8_t {
   LegacyUnixFallback = 2u,
 };
 
-[[nodiscard]] inline constexpr SwapChainPresentRoute resolveSwapChainPresentRoute(
-    bool isPrimary, bool hasRecorderContext, bool hasDirtyRegion, bool hasBackBuffer0) noexcept {
-  if (!hasRecorderContext || hasDirtyRegion) return SwapChainPresentRoute::LegacyUnixFallback;
-  if (isPrimary) return SwapChainPresentRoute::DirectWirePrimary;
-  if (hasBackBuffer0) return SwapChainPresentRoute::DirectWireAdditional;
-  return SwapChainPresentRoute::LegacyUnixFallback;
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.resolveSwapChainPresentRoute
+[[nodiscard]] inline constexpr SwapChainPresentRoute resolveSwapChainPresentRoute(bool isPrimary, bool hasRecorderContext, bool hasDirtyRegion, bool hasBackBuffer0) noexcept {
+  if (((!(hasRecorderContext))) || (hasDirtyRegion)) {
+    return SwapChainPresentRoute::LegacyUnixFallback;
+  } else {
+    if (isPrimary) {
+      return SwapChainPresentRoute::DirectWirePrimary;
+    } else {
+      if (hasBackBuffer0) {
+        return SwapChainPresentRoute::DirectWireAdditional;
+      } else {
+        return SwapChainPresentRoute::LegacyUnixFallback;
+      }
+    }
+  }
 }
 
 // F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution.
-[[nodiscard]] inline constexpr std::uint32_t poolDefaultResetContribution(
-    std::uint32_t poolOrd, bool isImplicitContainerChild) noexcept {
-  if (isImplicitContainerChild) return 0u;
-  return poolOrd == 0u ? 1u : 0u;
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.poolDefaultResetContribution
+[[nodiscard]] inline constexpr std::uint32_t poolDefaultResetContribution(std::uint32_t poolOrd, bool isImplicitContainerChild) noexcept {
+  if (isImplicitContainerChild) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    if ((poolOrd) == (0u)) {
+      return static_cast<std::uint32_t>(1u);
+    } else {
+      return static_cast<std::uint32_t>(0u);
+    }
+  }
 }
 
 // ============================================================================
@@ -257,67 +274,88 @@ enum class Dxmt9WireStatus : std::uint8_t {
   GenericFail = 11u,
 };
 
+// @lean-extracted: Dxmt9Semantics.TracingHresult.statusToHresult
 [[nodiscard]] inline constexpr std::uint32_t wireStatusToHresult(Dxmt9WireStatus s) noexcept {
   switch (s) {
     case Dxmt9WireStatus::Ok:
-      return 0x00000000u;
+      return static_cast<std::uint32_t>(0u);
     case Dxmt9WireStatus::FalsePending:
-      return 0x00000001u;
+      return static_cast<std::uint32_t>(1u);
     case Dxmt9WireStatus::PresentOccluded:
-      return 0x08760878u;
+      return static_cast<std::uint32_t>(141953144u);
     case Dxmt9WireStatus::InvalidCall:
-      return 0x8876086Cu;
+      return static_cast<std::uint32_t>(2289436780u);
     case Dxmt9WireStatus::NotAvailable:
-      return 0x8876086Au;
+      return static_cast<std::uint32_t>(2289436778u);
     case Dxmt9WireStatus::DeviceLost:
-      return 0x88760868u;
+      return static_cast<std::uint32_t>(2289436776u);
     case Dxmt9WireStatus::DeviceNotReset:
-      return 0x88760869u;
+      return static_cast<std::uint32_t>(2289436777u);
     case Dxmt9WireStatus::NotFound:
-      return 0x88760866u;
+      return static_cast<std::uint32_t>(2289436774u);
     case Dxmt9WireStatus::OutOfVideoMemory:
-      return 0x8876017Cu;
+      return static_cast<std::uint32_t>(2289435004u);
     case Dxmt9WireStatus::OutOfMemory:
-      return 0x8007000Eu;
+      return static_cast<std::uint32_t>(2147942414u);
     case Dxmt9WireStatus::NotImpl:
-      return 0x80004001u;
+      return static_cast<std::uint32_t>(2147500033u);
     case Dxmt9WireStatus::GenericFail:
-      return 0x80004005u;
-  }
-  return 0x80004005u;
-}
-
-[[nodiscard]] inline constexpr bool wireHresultSucceeded(std::uint32_t hr) noexcept {
-  return (hr & 0x80000000u) == 0u;
-}
-
-[[nodiscard]] inline constexpr Dxmt9WireStatus decodeBridgeHresultFailClosed(
-    std::uint32_t rawHr) noexcept {
-  switch (rawHr) {
-    case 0x00000000u:
-      return Dxmt9WireStatus::Ok;
-    case 0x00000001u:
-      return Dxmt9WireStatus::FalsePending;
-    case 0x08760878u:
-      return Dxmt9WireStatus::PresentOccluded;
-    case 0x8876086Cu:
-      return Dxmt9WireStatus::InvalidCall;
-    case 0x8876086Au:
-      return Dxmt9WireStatus::NotAvailable;
-    case 0x88760868u:
-      return Dxmt9WireStatus::DeviceLost;
-    case 0x88760869u:
-      return Dxmt9WireStatus::DeviceNotReset;
-    case 0x88760866u:
-      return Dxmt9WireStatus::NotFound;
-    case 0x8876017Cu:
-      return Dxmt9WireStatus::OutOfVideoMemory;
-    case 0x8007000Eu:
-      return Dxmt9WireStatus::OutOfMemory;
-    case 0x80004001u:
-      return Dxmt9WireStatus::NotImpl;
     default:
-      return Dxmt9WireStatus::GenericFail;
+      return static_cast<std::uint32_t>(2147500037u);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TracingHresult.hresultSucceeded
+[[nodiscard]] inline constexpr bool wireHresultSucceeded(std::uint32_t hr) noexcept {
+  return ((((hr) & (2147483648u))) == (0u));
+}
+
+// @lean-extracted: Dxmt9Semantics.TracingHresult.decodeBridgeHresult
+[[nodiscard]] inline constexpr Dxmt9WireStatus decodeBridgeHresultFailClosed(std::uint32_t rawHr) noexcept {
+  if ((rawHr) == (0u)) {
+    return Dxmt9WireStatus::Ok;
+  } else {
+    if ((rawHr) == (1u)) {
+      return Dxmt9WireStatus::FalsePending;
+    } else {
+      if ((rawHr) == (141953144u)) {
+        return Dxmt9WireStatus::PresentOccluded;
+      } else {
+        if ((rawHr) == (2289436780u)) {
+          return Dxmt9WireStatus::InvalidCall;
+        } else {
+          if ((rawHr) == (2289436778u)) {
+            return Dxmt9WireStatus::NotAvailable;
+          } else {
+            if ((rawHr) == (2289436776u)) {
+              return Dxmt9WireStatus::DeviceLost;
+            } else {
+              if ((rawHr) == (2289436777u)) {
+                return Dxmt9WireStatus::DeviceNotReset;
+              } else {
+                if ((rawHr) == (2289436774u)) {
+                  return Dxmt9WireStatus::NotFound;
+                } else {
+                  if ((rawHr) == (2289435004u)) {
+                    return Dxmt9WireStatus::OutOfVideoMemory;
+                  } else {
+                    if ((rawHr) == (2147942414u)) {
+                      return Dxmt9WireStatus::OutOfMemory;
+                    } else {
+                      if ((rawHr) == (2147500033u)) {
+                        return Dxmt9WireStatus::NotImpl;
+                      } else {
+                        return Dxmt9WireStatus::GenericFail;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 

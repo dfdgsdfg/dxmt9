@@ -12,26 +12,25 @@ namespace dxmt9::direct_wire::generated {
 // F-BACK-2.1..2.4: Indexed Draw Bounds, BaseVertex, StageIn & Stream Frequency
 // ============================================================================
 
-[[nodiscard]] inline constexpr bool indexedTrianglesFit(
-    std::uint32_t primitives, std::uint32_t first, std::uint64_t ibBytes,
-    bool wide) noexcept {
-  const std::uint64_t count = std::uint64_t{3u} * primitives;
-  return count != 0u && count <= 0xffffffffull &&
-         (std::uint64_t{first} + count) * (wide ? 4u : 2u) <= ibBytes;
+// @lean-extracted: Dxmt9Semantics.DrawIndexedBounds.indexedTrianglesFit
+[[nodiscard]] inline constexpr bool indexedTrianglesFit(std::uint32_t primitives, std::uint32_t first, std::uint64_t ibBytes, bool wide) noexcept {
+  const auto count_0 = ((3ull) * (primitives));
+  const auto elemBytes_1 = ((wide) ? (4ull) : (2ull));
+  return ((((((count_0) != (0ull))) && (((count_0) <= (4294967295ull))))) && (((((((first) + (count_0))) * (elemBytes_1))) <= (ibBytes))));
 }
 
-[[nodiscard]] inline constexpr std::uint32_t resolveDrawInstanceCount(
-    bool indexed, std::uint32_t stream0Freq) noexcept {
-  if (indexed && (stream0Freq & 0x40000000u) != 0u) {
-    const std::uint32_t n = stream0Freq & 0x3fffffffu;
-    return n > 1u ? n : 1u;
+// @lean-extracted: Dxmt9Semantics.DrawIndexedBounds.resolveDrawInstanceCount
+[[nodiscard]] inline constexpr std::uint32_t resolveDrawInstanceCount(bool indexed, std::uint32_t stream0Freq) noexcept {
+  if ((indexed) && (((((stream0Freq) & (1073741824u))) != (0u)))) {
+    return static_cast<std::uint32_t>(((1u) > (((stream0Freq) & (1073741823u))) ? (1u) : (((stream0Freq) & (1073741823u)))));
+  } else {
+    return static_cast<std::uint32_t>(1u);
   }
-  return 1u;
 }
 
-[[nodiscard]] inline constexpr bool stageInAllowedForDraw(
-    bool indexed, std::int32_t baseVertex, std::uint32_t stream0Freq) noexcept {
-  return !(indexed && baseVertex < 0) && (stream0Freq & 0x80000000u) == 0u;
+// @lean-extracted: Dxmt9Semantics.DrawIndexedBounds.stageInAllowedForDraw
+[[nodiscard]] inline constexpr bool stageInAllowedForDraw(bool indexed, std::int32_t baseVertex, std::uint32_t stream0Freq) noexcept {
+  return (((!(((indexed) && (((baseVertex) < (0ll))))))) && (((((stream0Freq) & (2147483648u))) == (0u))));
 }
 
 // ============================================================================
@@ -39,19 +38,26 @@ namespace dxmt9::direct_wire::generated {
 // ============================================================================
 
 // Policy ordinals match MidChunkCommitPolicy: 0=Off, 1=PerRenderPass, 2=PerNRecords.
-[[nodiscard]] inline constexpr bool shouldSplitMidChunkSubCb(
-    std::uint8_t policyOrd, bool moreRecords, bool passBoundary,
-    std::uint32_t committedSubCbs, std::uint32_t recordsInWindow,
-    std::uint32_t cap) noexcept {
-  if (!moreRecords || policyOrd == 0u) return false;
-  if (policyOrd == 1u) return passBoundary && committedSubCbs < cap;
-  if (policyOrd == 2u) return cap > 0u && recordsInWindow >= cap;
-  return false;
+// @lean-extracted: Dxmt9Semantics.CrossPathRefinement.shouldSplitSubCbOrd
+[[nodiscard]] inline constexpr bool shouldSplitMidChunkSubCb(std::uint8_t policyOrd, bool moreRecords, bool passBoundary, std::uint32_t committedSubCbs, std::uint32_t recordsInWindow, std::uint32_t cap) noexcept {
+  if (((!(moreRecords))) || (((policyOrd) == (0u)))) {
+    return false;
+  } else {
+    if ((policyOrd) == (1u)) {
+      return ((passBoundary) && (((committedSubCbs) < (cap))));
+    } else {
+      if ((policyOrd) == (2u)) {
+        return ((((cap) > (0u))) && (((recordsInWindow) >= (cap))));
+      } else {
+        return false;
+      }
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr bool repeatIndexedAllowedForMidChunkPolicy(
-    std::uint8_t policyOrd) noexcept {
-  return policyOrd == 0u;
+// @lean-extracted: Dxmt9Semantics.CrossPathRefinement.repeatIndexedAllowedForPolicyOrd
+[[nodiscard]] inline constexpr bool repeatIndexedAllowedForMidChunkPolicy(std::uint8_t policyOrd) noexcept {
+  return ((policyOrd) == (0u));
 }
 
 // ============================================================================
@@ -63,42 +69,41 @@ struct TbdrBarrierSyncDecision {
   bool needsDeviceVisibility = false;
 };
 
-[[nodiscard]] inline constexpr bool canCoalescePendingClear(
-    std::uint32_t rectCount, bool scissorEnabled, bool scissorCoversAttachment,
-    bool viewportCoversAttachment, std::uint8_t requestedAspects,
-    std::uint8_t backingPresentAspects, bool activePassOpen,
-    bool preservesUnclearedAspects) noexcept {
-  return rectCount == 0u && (!scissorEnabled || scissorCoversAttachment) &&
-         viewportCoversAttachment && requestedAspects != 0u &&
-         (requestedAspects & static_cast<std::uint8_t>(~7u)) == 0u &&
-         (requestedAspects & backingPresentAspects) == requestedAspects &&
-         !activePassOpen && preservesUnclearedAspects;
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.canCoalescePendingClear
+[[nodiscard]] inline constexpr bool canCoalescePendingClear(std::uint32_t rectCount, bool scissorEnabled, bool scissorCoversAttachment, bool viewportCoversAttachment, std::uint8_t requestedAspects, std::uint8_t backingPresentAspects, bool activePassOpen, bool preservesUnclearedAspects) noexcept {
+  return ((((((((((((((((rectCount) == (0u))) && ((((!(scissorEnabled))) || (scissorCoversAttachment))))) && (viewportCoversAttachment))) && (((requestedAspects) != (0u))))) && (((requestedAspects) <= (7u))))) && (((((requestedAspects) & (backingPresentAspects))) == (requestedAspects))))) && ((!(activePassOpen))))) && (preservesUnclearedAspects));
 }
 
-[[nodiscard]] inline constexpr std::uint8_t computePassCloseDiscardAspects(
-    bool sameNonNullDs, bool viewportCoversAttachment, bool scissorEnabled,
-    bool scissorCoversAttachment, bool preservesUnclearedAspects,
-    std::uint8_t requestedAspects, std::uint8_t backingPresentAspects,
-    std::uint32_t clearRectCount) noexcept {
-  if (!sameNonNullDs || clearRectCount != 0u || !viewportCoversAttachment ||
-      (scissorEnabled && !scissorCoversAttachment) || !preservesUnclearedAspects) {
-    return 0u;
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.computePassCloseDiscardAspects
+[[nodiscard]] inline constexpr std::uint8_t computePassCloseDiscardAspects(bool sameNonNullDs, bool viewportCoversAttachment, bool scissorEnabled, bool scissorCoversAttachment, bool preservesUnclearedAspects, std::uint8_t requestedAspects, std::uint8_t backingPresentAspects, std::uint32_t clearRectCount) noexcept {
+  if (((((((((!(sameNonNullDs))) || (((clearRectCount) != (0u))))) || ((!(viewportCoversAttachment))))) || (((scissorEnabled) && ((!(scissorCoversAttachment))))))) || ((!(preservesUnclearedAspects)))) {
+    return static_cast<std::uint8_t>(0u);
+  } else {
+    return static_cast<std::uint8_t>(((((requestedAspects) & (backingPresentAspects))) & (6u)));
   }
-  return static_cast<std::uint8_t>((requestedAspects & backingPresentAspects) & 6u);
 }
 
-[[nodiscard]] inline constexpr bool mustFlushPendingClearBefore(
-    std::uint8_t reasonCode, bool hasPendingClear, bool preservedAttachment) noexcept {
-  if (!hasPendingClear) return false;
-  if (reasonCode == 0u || reasonCode == 1u) return false;
-  if (reasonCode == 8u) return preservedAttachment;
-  return true;
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.mustFlushPendingClearBeforeOrd
+[[nodiscard]] inline constexpr bool mustFlushPendingClearBefore(std::uint8_t reasonCode, bool hasPendingClear, bool preservedAttachment) noexcept {
+  if (!(hasPendingClear)) {
+    return false;
+  } else {
+    if ((((reasonCode) == (0u))) || (((reasonCode) == (1u)))) {
+      return false;
+    } else {
+      if ((reasonCode) == (8u)) {
+        return preservedAttachment;
+      } else {
+        return true;
+      }
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr TbdrBarrierSyncDecision decideTbdrBarrierSync(
-    std::uint64_t hazardEpoch, std::uint64_t waitedEpoch, bool isWriteHazard) noexcept {
-  const bool waitNeeded = hazardEpoch > waitedEpoch;
-  return {waitNeeded, waitNeeded && isWriteHazard};
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.decideTbdrBarrierSync
+[[nodiscard]] inline constexpr TbdrBarrierSyncDecision decideTbdrBarrierSync(std::uint64_t hazardEpoch, std::uint64_t waitedEpoch, bool isWriteHazard) noexcept {
+  const auto wait_0 = ((hazardEpoch) > (waitedEpoch));
+  return TbdrBarrierSyncDecision{wait_0, ((wait_0) && (isWriteHazard))};
 }
 
 }  // namespace dxmt9::direct_wire::generated

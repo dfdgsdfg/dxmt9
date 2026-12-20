@@ -684,6 +684,61 @@ void testDisjointSubresourceMipSliceBarrierElision() {
           "render pass sampling multi-mip uploaded texture must wait Blit->Fragment");
 }
 
+void testPresentBlitFallbackAndNilDrawableWatermarkPreservation() {
+  // Regression for A7-P1-M1:
+  // 1) Peeking both Blit and RenderPass plans (`advanceWatermarks=false`) when
+  //    Blit already waited past backbuffer B's epoch but Fragment did NOT must
+  //    still produce a Fragment->Fragment RAW barrier on PresentBlit4->Present4
+  //    fallback, without advancing Blit watermarks.
+  // 2) Skipping present on a nil drawable without calling commitBarrierPlan must
+  //    leave all watermarks intact so a subsequent real Blit still waits.
+  CbHazardTracker t;
+  const std::array<std::uint64_t, 1> backbuf{7001u};
+  const std::array<std::uint64_t, 1> auxRt{7002u};
+
+  // Epoch 1: render pass writes backbuf (Fragment).
+  (void)t.planRenderPass(backbuf, {}, false, false);
+  (void)t.recordRenderPass(backbuf, {}, false, false);
+
+  // Epoch 2: an earlier blit reads backbuf -> advances Blit's waitedDeviceVis_[Blit][Fragment],
+  // while Fragment has NOT waited past epoch 1.
+  const auto earlyBlit = t.planBlit(7001u, 0u);
+  require(earlyBlit.waitNeeded && earlyBlit.needsDeviceVisibility,
+          "early blit reading backbuf must synchronize Fragment->Blit");
+  (void)t.recordBlit(7001u, 0u);
+
+  // Peek both plans for Present on backbuf: Blit needs nothing, RenderPass NEEDS Fragment->Fragment!
+  const auto peekBlit =
+      t.planBlit(7001u, 0u, true, CbHazardTracker::kAllSubresourcesMask,
+                 CbHazardTracker::kAllSubresourcesMask, /*advanceWatermarks=*/false);
+  const auto peekRender =
+      t.planRenderPass({}, backbuf, false, false, {}, /*advanceWatermarks=*/false);
+  require(!peekBlit.waitNeeded, "Blit stage already waited past epoch 1");
+  require(peekRender.waitNeeded && peekRender.needsDeviceVisibility &&
+              (peekRender.producerStages & cb_stage::Fragment) != 0u,
+          "Present4 fallback MUST still require Fragment->Fragment RAW barrier");
+
+  // Commit only RenderPass fallback (not Blit), then render auxRt in epoch 4.
+  t.commitBarrierPlan(peekRender);
+  (void)t.recordRenderPass({}, backbuf, false, false);
+  (void)t.planRenderPass(auxRt, {}, false, false);
+  (void)t.recordRenderPass(auxRt, {}, false, false);
+
+  // Peek Blit for a nil-drawable skipped present on auxRt (do NOT commit!).
+  const auto skippedBlitPeek =
+      t.planBlit(7002u, 0u, true, CbHazardTracker::kAllSubresourcesMask,
+                 CbHazardTracker::kAllSubresourcesMask, /*advanceWatermarks=*/false);
+  require(skippedBlitPeek.waitNeeded && skippedBlitPeek.needsDeviceVisibility,
+          "unwaited auxRt peek must require Fragment->Blit");
+
+  // Because the nil-drawable present never encoded or committed, a subsequent real
+  // blit reading auxRt MUST STILL get its Fragment->Blit barrier!
+  const auto realBlitAfterSkip = t.planBlit(7002u, 0u);
+  require(realBlitAfterSkip.waitNeeded && realBlitAfterSkip.needsDeviceVisibility &&
+              (realBlitAfterSkip.producerStages & cb_stage::Fragment) != 0u,
+          "skipped nil-drawable present must not corrupt Blit watermarks");
+}
+
 }  // namespace
 
 int main() {
@@ -701,6 +756,7 @@ int main() {
   testFencePoolVisibilityAndDistinctConsumers();
   testCoalescedComputeAndExternalPresentNoFence();
   testDisjointSubresourceMipSliceBarrierElision();
+  testPresentBlitFallbackAndNilDrawableWatermarkPreservation();
   std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
   return 0;
 }

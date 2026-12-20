@@ -80,6 +80,9 @@ structure ArtifactRecord where
 def canEvictArtifact (a : ArtifactRecord) : Bool :=
   a.refCount == 0 && !a.liveOwner
 
+def canEvictTraceArtifact (refCount : Nat) (liveOwner : Bool) : Bool :=
+  canEvictArtifact { digest := 0, refCount := refCount, liveOwner := liveOwner, archived := false }
+
 def buggyCanEvictIgnoringRefs (a : ArtifactRecord) : Bool :=
   !a.liveOwner
 

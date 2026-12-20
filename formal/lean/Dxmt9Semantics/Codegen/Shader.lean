@@ -1,5 +1,6 @@
 import Dxmt9Semantics
 import Dxmt9Semantics.Codegen.Common
+import Dxmt9Semantics.Codegen.CppExtract
 
 open Dxmt9Semantics.Coord
 open Dxmt9Semantics.Shader
@@ -363,10 +364,8 @@ def emitShaderSemanticsHeader : String :=
     , "  return MaterialSource::Material;"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr bool ffpLightingActive("
-    , "    bool preTransformed, bool lightingEnabled) noexcept {"
-    , "  return !preTransformed && lightingEnabled;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpLighting.ffpLightingActive
+        as "ffpLightingActive" (preTransformed : "bool", lightingEnabled : "bool") -> "bool"
     , ""
     , "// Proved D3D9 D3DLIGHTTYPE ordinals (FfpLightingSemantics.lean, R-VERIF-32.1)."
     , "enum class FfpLightKind : std::uint8_t {"
@@ -375,10 +374,9 @@ def emitShaderSemanticsHeader : String :=
     , "  Directional = 3u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr bool ffpClipPlanesEnabled("
-    , "    std::uint32_t keyClipMask, std::uint32_t ctxClipMask) noexcept {"
-    , "  return (keyClipMask | ctxClipMask) != 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpLighting.ffpClipPlanesEnabled
+        as "ffpClipPlanesEnabled"
+        (keyClipMask : "std::uint32_t", ctxClipMask : "std::uint32_t") -> "bool"
     , ""
     , "enum class FfpFogKind : std::uint8_t {"
     , "  None = 0u,"
@@ -412,12 +410,8 @@ def emitShaderSemanticsHeader : String :=
     , "// (ShaderControlFlowSemantics.lean, R-VERIF-36)."
     , "inline constexpr std::int32_t kMaxD3d9LoopIterations = 255;"
     , ""
-    , "[[nodiscard]] inline constexpr std::int32_t clampD3d9LoopCount("
-    , "    std::int32_t rawCount) noexcept {"
-    , "  if (rawCount <= 0) return 0;"
-    , "  if (rawCount >= kMaxD3d9LoopIterations) return kMaxD3d9LoopIterations;"
-    , "  return rawCount;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderControlFlow.clampD3d9LoopCount
+        as "clampD3d9LoopCount" (rawCount : "std::int32_t") -> "std::int32_t"
     , ""
     , "// LLVM CmpInst::Predicate codes for D3D9 IFC/BREAKC controls 1..6 (0/other -> OEQ=1)."
     , "// Note: BinaryKind::Ne (control 5) maps to FCMP_UNE (14), NOT FCMP_ONE (6),"
@@ -456,26 +450,17 @@ def emitShaderSemanticsHeader : String :=
     , "  return VertexBlendDisabled{};"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t blendMatrixUploadCount("
-    , "    std::uint32_t rawVertexBlend, bool indexedBlendEnable) noexcept {"
-    , "  if (rawVertexBlend == 0u) return 1u;"
-    , "  if (indexedBlendEnable &&"
-    , "      (rawVertexBlend == 256u || (rawVertexBlend >= 1u && rawVertexBlend <= 3u))) {"
-    , "    return 4u;"
-    , "  }"
-    , "  if (rawVertexBlend >= 1u && rawVertexBlend <= 3u) return rawVertexBlend + 1u;"
-    , "  return 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpSkinningPoint.blendMatrixUploadCount
+        as "blendMatrixUploadCount"
+        (rawVertexBlend : "std::uint32_t", indexedBlendEnable : "bool") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr bool pointSpriteActive("
-    , "    bool isPointPrimitive, bool pointSpriteEnable) noexcept {"
-    , "  return isPointPrimitive && pointSpriteEnable;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpSkinningPoint.pointSpriteActive
+        as "pointSpriteActive"
+        (isPointPrimitive : "bool", pointSpriteEnable : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool pointScaleActive("
-    , "    bool preTransformed, bool pointScaleEnable) noexcept {"
-    , "  return !preTransformed && pointScaleEnable;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpSkinningPoint.pointScaleActive
+        as "pointScaleActive"
+        (preTransformed : "bool", pointScaleEnable : "bool") -> "bool"
     , ""
     , "// ============================================================================"
     , "// F-SHADER-1.1..1.4: Shader ALU & Address-Rounding Dual-Backend Parity"
@@ -486,15 +471,14 @@ def emitShaderSemanticsHeader : String :=
     , "  RoundNearest = 1u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr AddressRoundMode resolveAddressRoundMode("
-    , "    std::uint32_t shaderMajor) noexcept {"
-    , "  return shaderMajor < 2u ? AddressRoundMode::Floor : AddressRoundMode::RoundNearest;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderAluParity.resolveAddressRoundMode
+        as "resolveAddressRoundMode" (shaderMajor : "std::uint32_t") -> "AddressRoundMode"
+        ctors (Dxmt9Semantics.ShaderAluParity.AddressRoundMode.floor => "AddressRoundMode::Floor",
+               Dxmt9Semantics.ShaderAluParity.AddressRoundMode.roundNearest => "AddressRoundMode::RoundNearest")
     , ""
-    , "[[nodiscard]] inline constexpr bool powExponentNeedsZeroGuard("
-    , "    bool rhsIsHalf, bool rhsIsNonZeroConst) noexcept {"
-    , "  return !rhsIsHalf && !rhsIsNonZeroConst;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderAluParity.powExponentNeedsZeroGuard
+        as "powExponentNeedsZeroGuard"
+        (rhsIsHalf : "bool", rhsIsNonZeroConst : "bool") -> "bool"
     , ""
     , "// Proved SM-version-dependent EXPP lowering mode (ShaderAluParitySemantics.lean)."
     , "// SM 1.x (major < 2): 4-component [2^floor(s), s - floor(s), 2^s, 1.0]."
@@ -504,10 +488,10 @@ def emitShaderSemanticsHeader : String :=
     , "  Sm2ScalarExp2 = 1u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr ExppLoweringMode resolveExppLoweringMode("
-    , "    std::uint32_t shaderMajor) noexcept {"
-    , "  return shaderMajor < 2u ? ExppLoweringMode::Sm1FourComponent : ExppLoweringMode::Sm2ScalarExp2;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderAluParity.resolveExppLoweringMode
+        as "resolveExppLoweringMode" (shaderMajor : "std::uint32_t") -> "ExppLoweringMode"
+        ctors (Dxmt9Semantics.ShaderAluParity.ExppLoweringMode.sm1FourComponent => "ExppLoweringMode::Sm1FourComponent",
+               Dxmt9Semantics.ShaderAluParity.ExppLoweringMode.sm2ScalarExp2 => "ExppLoweringMode::Sm2ScalarExp2")
     , ""
     , "// Proved D3D9 SM-version-dependent shader output [0, 1] saturation policy"
     , "// (ShaderAluParitySemantics.lean). outputSemanticOrd matches dxmt9::ir::OutputSemantic"
@@ -599,17 +583,15 @@ def emitOptTablesHeader : String :=
     , "// Proved SM 1.x pre-ABI unresolved-sampler-aware coordinate/derivative demand masks"
     , "// (OptSemantics.lean, R-VERIF-28.1). declaredTexType uses core::TextureType ordinals"
     , "// (0=TwoD, 1=Cube, 2=Volume, 3=Array2D)."
-    , "[[nodiscard]] inline constexpr bool isSm1UnresolvedSampler("
-    , "    bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract) noexcept {"
-    , "  return !hasAbiContract && isPixelStage && shaderMajor == 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.isSm1UnresolvedSampler
+        as "isSm1UnresolvedSampler"
+        (isPixelStage : "bool", shaderMajor : "std::uint32_t", hasAbiContract : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool effectiveSampleTexIs3d("
-    , "    bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract,"
-    , "    std::uint32_t declaredTexType) noexcept {"
-    , "  return isSm1UnresolvedSampler(isPixelStage, shaderMajor, hasAbiContract) ||"
-    , "         declaredTexType == 1u || declaredTexType == 2u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.effectiveSampleTexIs3d
+        as "effectiveSampleTexIs3d"
+        (isPixelStage : "bool", shaderMajor : "std::uint32_t",
+         hasAbiContract : "bool", declaredTexType : "std::uint32_t") -> "bool"
+        using (Dxmt9Semantics.Opt.isSm1UnresolvedSampler => "isSm1UnresolvedSampler")
     , ""
     , "[[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMaskEx("
     , "    bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract,"

@@ -1247,6 +1247,127 @@ void runRandomSsaIrOptDifferentialFuzzTests() {
         "expected every SSA optimizer pass family to fire across the 1200-module fuzz campaign");
 }
 
+void runAudit7BreakNodeAndCmpReallocInvariants() {
+  // 1) verifyIr negative control: out-of-sync BreakNode::cond must be rejected (A7-P0-S2).
+  {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs.push_back(out0);
+
+    BasicBlock b0{BlockId{0u}, "cond", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "break_do", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "break_cont", {}, Return{}};
+    BasicBlock b3{BlockId{3u}, "exit", {}, Return{}};
+    IrInstruction c0{ValueId{0u}, ValueType::boolTy(1u), PrecisionHint::Full, false,
+                     ConstBool{true}};
+    IrInstruction c1{ValueId{1u}, ValueType::boolTy(1u), PrecisionHint::Full, false,
+                     ConstBool{false}};
+    IrInstruction col{ValueId{2u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
+                      ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}}};
+    IrInstruction st{ValueId{}, ValueType::voidTy(), PrecisionHint::Full, false,
+                     StoreOutput{OutputId{0u}, ValueId{2u}}};
+    mod.instructions = {c0, c1, col, st};
+    b0.instIndices = {0u, 1u};
+    b0.terminator = CondBranch{ValueId{0u}, BlockId{1u}, BlockId{2u}};
+    b1.terminator = Branch{BlockId{3u}};
+    b2.terminator = Branch{BlockId{3u}};
+    b3.instIndices = {2u, 3u};
+    b3.terminator = Return{};
+    mod.blocks = {b0, b1, b2, b3};
+    // Mismatched BreakNode::cond (c1 != CondBranch::cond c0) MUST be rejected by verifyIr.
+    mod.structuredBody = {
+        BlockNode{BlockId{0u}},
+        BreakNode{BlockId{1u}, BlockId{3u}, ValueId{1u}, BlockId{0u}},
+        BlockNode{BlockId{2u}},
+        BlockNode{BlockId{3u}},
+    };
+    check(!verifyIr(mod).has_value(),
+          "verifyIr must reject BreakNode::cond out of sync with CondBranch");
+
+    // Synchronize BreakNode::cond -> verifyIr passes, and optimizeSsaIr folds the
+    // constant-true conditional break into BlockNode + unconditional BreakNode
+    // without leaving a dead/invalidated ValueId in BreakNode::cond!
+    std::get<BreakNode>(mod.structuredBody[1]).cond = ValueId{0u};
+    check(verifyIr(mod).has_value(), "synchronized BreakNode must pass verifyIr");
+    optimizeSsaIr(mod);
+    check(verifyIr(mod).has_value(),
+          "folded constant-true BreakNode must still pass verifyIr after optimizeSsaIr");
+    dxmt9::drawshader::ShaderSourceContext breakCtx{};
+    lowerRuntimeAbi(mod, nullptr, breakCtx);
+    const auto msl = tryEmitRuntimeMsl(mod).value();
+    checkNotContains(msl, "v4294967295",
+                     "folded BreakNode must never emit invalidated kInvalidId");
+  }
+
+  // 2) CMP-to-Select `(k - x) >= 0` with forced vector reallocation (A7-P0-S1)
+  //    plus vector Rcp/Pow MSL select literal typing (A7-P1-S2).
+  {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    InputDecl in0{};
+    in0.id = InputId{0u};
+    in0.registerIndex = 0u;
+    in0.locationIndex = 0u;
+    in0.semantic = InputSemantic::Texcoord;
+    in0.usage = 5u;
+    in0.usageIndex = 0u;
+    in0.type = ValueType::f32Ty(4u);
+    mod.inputs = {in0};
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs.push_back(out0);
+
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto addInst = [&](ValueType ty, InstPayload payload) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      IrInstruction ins{};
+      ins.result = ty.isVoid() ? ValueId{} : ValueId{id};
+      ins.type = ty;
+      ins.payload = std::move(payload);
+      mod.instructions.push_back(std::move(ins));
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId x = addInst(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId k = addInst(ValueType::f32Ty(4u), ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}});
+    const ValueId a = addInst(ValueType::f32Ty(4u), ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}});
+    const ValueId b = addInst(ValueType::f32Ty(4u), ConstFloat4{{0.0f, 1.0f, 0.0f, 1.0f}});
+    const ValueId subKx = addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, k, x});
+    const ValueId cmpSel =
+        addInst(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, subKx, a, b});
+    const ValueId vecRcp = addInst(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Rcp, x});
+    const ValueId vecPow = addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, vecRcp, x});
+    const ValueId combined =
+        addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, cmpSel, vecPow});
+    (void)addInst(ValueType::voidTy(), StoreOutput{OutputId{0u}, combined});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+    // Force `size() == capacity()` so `makeConst` triggers vector reallocation (A7-P0-S1).
+    mod.instructions.shrink_to_fit();
+
+    optimizeSsaIr(mod);
+    check(verifyIr(mod).has_value(), "CMP (k-x) >= 0 reallocation rewrite must pass verifyIr");
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vsOutLayout.texcoordMask = 0x1u;
+    lowerRuntimeAbi(mod, nullptr, ctx);
+    const auto rtMsl = tryEmitRuntimeMsl(mod).value();
+    checkContains(rtMsl, "float4(3.402823466e+38f)",
+                  "runtime MSL vector Rcp select must wrap fallback literal in float4(...)");
+    checkContains(rtMsl, "float4(1.0f)",
+                  "runtime MSL vector Pow select must wrap fallback literal in float4(...)");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1260,6 +1381,7 @@ int main() {
     runRcpSqrtAndLowerBoundTests();
     runSincosCmpSwizzleAndIntFoldTests();
     runRandomSsaIrOptDifferentialFuzzTests();
+    runAudit7BreakNodeAndCmpReallocInvariants();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

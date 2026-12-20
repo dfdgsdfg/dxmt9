@@ -250,26 +250,41 @@ enum class D3dbcStrictRegKind : std::uint8_t {
   }
 }
 
-[[nodiscard]] inline constexpr bool d3dbcHasExplicitRelAddrToken(
-    std::uint32_t major) noexcept {
-  return major >= 2u;
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcHasExplicitRelAddrToken
+[[nodiscard]] inline constexpr bool d3dbcHasExplicitRelAddrToken(std::uint32_t major) noexcept {
+  return ((major) >= (2u));
 }
 
-[[nodiscard]] inline constexpr bool d3dbcOperandIsRegister(
-    std::uint32_t opcode, std::uint32_t operandIdx) noexcept {
-  switch (opcode) {
-    case 81u:
-    case 48u:
-    case 47u:
-      return operandIdx == 0u;
-    case 30u:
-    case 25u:
-      return false;
-    case 26u:
-    case 31u:
-      return operandIdx != 0u;
-    default:
-      return true;
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcOperandIsRegister
+[[nodiscard]] inline constexpr bool d3dbcOperandIsRegister(std::uint32_t opcode, std::uint32_t operandIdx) noexcept {
+  if ((opcode) == (81u)) {
+    return ((operandIdx) == (0u));
+  } else {
+    if ((opcode) == (48u)) {
+      return ((operandIdx) == (0u));
+    } else {
+      if ((opcode) == (47u)) {
+        return ((operandIdx) == (0u));
+      } else {
+        if ((opcode) == (30u)) {
+          return false;
+        } else {
+          if ((opcode) == (25u)) {
+            return false;
+          } else {
+            if ((opcode) == (26u)) {
+              return ((operandIdx) != (0u));
+            } else {
+              if ((opcode) == (31u)) {
+                return ((operandIdx) != (0u));
+              } else {
+                return true;
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -304,9 +319,9 @@ enum class D3dbcStrictRegKind : std::uint8_t {
   return base;
 }
 
-[[nodiscard]] inline constexpr bool d3dbcUsesSm2WordBudget(
-    std::uint32_t major, std::uint32_t encodedInstLen) noexcept {
-  return major >= 2u && encodedInstLen > 0u;
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcUsesSm2WordBudget
+[[nodiscard]] inline constexpr bool d3dbcUsesSm2WordBudget(std::uint32_t major, std::uint32_t encodedInstLen) noexcept {
+  return ((((major) >= (2u))) && (((encodedInstLen) > (0u))));
 }
 
 [[nodiscard]] inline constexpr std::uint32_t d3dbcResolveStreamSkipWords(

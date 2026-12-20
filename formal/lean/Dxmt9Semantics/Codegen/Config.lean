@@ -1,5 +1,6 @@
 import Dxmt9Semantics
 import Dxmt9Semantics.Codegen.Common
+import Dxmt9Semantics.Codegen.CppExtract
 
 open Dxmt9Semantics.Coord
 open Dxmt9Semantics.Shader
@@ -69,25 +70,24 @@ def emitConfigPolicyTablesHeader : String :=
     , "  return ConfigKeyNamespace::Unknown;"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr bool isAcceptedConfigNamespace(ConfigKeyNamespace ns) noexcept {"
-    , "  return ns == ConfigKeyNamespace::D3d9 || ns == ConfigKeyNamespace::Dxmt9;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.isAcceptedNamespace
+        as "isAcceptedConfigNamespace" (ns : "ConfigKeyNamespace") -> "bool"
+        ctors (Dxmt9Semantics.ConfigPrecedence.KeyNamespace.d3d9 => "ConfigKeyNamespace::D3d9",
+               Dxmt9Semantics.ConfigPrecedence.KeyNamespace.dxmt9 => "ConfigKeyNamespace::Dxmt9",
+               Dxmt9Semantics.ConfigPrecedence.KeyNamespace.dxmtExcluded => "ConfigKeyNamespace::DxmtExcluded",
+               Dxmt9Semantics.ConfigPrecedence.KeyNamespace.unknown => "ConfigKeyNamespace::Unknown")
     , ""
-    , "[[nodiscard]] inline constexpr bool isValidPresentInterval(std::int64_t value) noexcept {"
-    , "  return value >= -1 && value <= 4;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.isValidPresentInterval
+        as "isValidPresentInterval" (value : "std::int64_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool isValidMaxFrameRate(std::uint64_t value) noexcept {"
-    , "  return value <= 10000u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.isValidMaxFrameRate
+        as "isValidMaxFrameRate" (value : "std::uint64_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool isValidMaxFrameLatency(std::uint64_t value) noexcept {"
-    , "  return value <= 16u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.isValidMaxFrameLatency
+        as "isValidMaxFrameLatency" (value : "std::uint64_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool isValidShaderModel(std::uint64_t value) noexcept {"
-    , "  return value <= 3u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.isValidShaderModel
+        as "isValidShaderModel" (value : "std::uint64_t") -> "bool"
     , ""
     , "template <typename T>"
     , "[[nodiscard]] inline constexpr T resolveFiveTierOption("
@@ -106,20 +106,13 @@ def emitConfigPolicyTablesHeader : String :=
     , "// F-CORE-3.3: GetAvailableTextureMem Monotone Non-Wrapping VRAM Conservation"
     , "// ============================================================================"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t clampAvailableVramMiB("
-    , "    std::uint32_t maxAvailableMemoryMiB) noexcept {"
-    , "  if (maxAvailableMemoryMiB < 64u) return 64u;"
-    , "  if (maxAvailableMemoryMiB > 4095u) return 4095u;"
-    , "  return maxAvailableMemoryMiB;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.clampVramMiB
+        as "clampAvailableVramMiB" (maxAvailableMemoryMiB : "std::uint32_t") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t computeAvailableTextureMem("
-    , "    std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes) noexcept {"
-    , "  const std::uint64_t ceiling ="
-    , "      static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * 1048576ull;"
-    , "  if (usedBytes >= ceiling) return 0u;"
-    , "  return static_cast<std::uint32_t>(ceiling - usedBytes);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.computeAvailableTextureMem
+        as "computeAvailableTextureMem"
+        (maxAvailableMemoryMiB : "std::uint32_t", usedBytes : "std::uint64_t") -> "std::uint32_t"
+        using (Dxmt9Semantics.ComOwnershipVram.clampVramMiB => "clampAvailableVramMiB")
     , ""
     , "}  // namespace dxmt9::util::generated"
     ]

@@ -46,6 +46,10 @@ def promoteUsage (cur req : TextureUsageBits) : TextureUsageBits :=
   , pixelFormatView := cur.pixelFormatView || req.pixelFormatView
   }
 
+/-- Mask-level form of `promoteUsage` for direct C++23 `constexpr` extraction (`F-BACK-3.1`). -/
+def promoteTextureUsageMask (curMask reqMask : Nat) : Nat :=
+  (curMask ||| reqMask) &&& 21
+
 /-- Non-monotone replacement (negative control: drops existing capability bits). -/
 def buggyReplaceUsage (_cur req : TextureUsageBits) : TextureUsageBits := req
 
@@ -89,6 +93,44 @@ def resolveEffectivePresentInterval (app : AppPresentInterval)
     | .immediate => 0
     | .defaultOne => 1
     | .two => 2
+
+def resolveEffectivePresentIntervalOrd (appIntervalOrd : Nat)
+    (overrideInterval : Int) (disableVsync : Bool) : Nat :=
+  if disableVsync || overrideInterval == 0 then
+    0
+  else if overrideInterval ≥ 1 && overrideInterval ≤ 4 then
+    overrideInterval.toNat
+  else if appIntervalOrd == 0 then
+    0
+  else if appIntervalOrd == 2 then
+    2
+  else
+    1
+
+inductive PresentPacingModeKind where
+  | headless
+  | immediateUnlocked
+  | displaySynced
+  | pacedDuration
+  deriving DecidableEq, Repr
+
+structure PresentPacingModeResult where
+  kind : PresentPacingModeKind
+  effectiveInterval : Nat
+  deriving DecidableEq, Repr
+
+def resolvePresentPacingModeOrd (appIntervalOrd : Nat) (overrideInterval : Int)
+    (disableVsync layerDisplaySync headless : Bool) : PresentPacingModeResult :=
+  if headless then
+    { kind := .headless, effectiveInterval := 0 }
+  else
+    let eff := resolveEffectivePresentIntervalOrd appIntervalOrd overrideInterval disableVsync
+    if eff == 0 then
+      { kind := .immediateUnlocked, effectiveInterval := 0 }
+    else if layerDisplaySync then
+      { kind := .displaySynced, effectiveInterval := eff }
+    else
+      { kind := .pacedDuration, effectiveInterval := eff }
 
 /-- Closed Present pacing ADT (`F-BACK-3.3`). -/
 inductive PresentPacingMode where
@@ -169,6 +211,11 @@ def classifyTextureHeap (footprint pool usage : Nat) : Option HeapFamily :=
   else
     none
 
+def classifyTextureHeapOrd (footprint pool usage : Nat) : Nat :=
+  match classifyTextureHeap footprint pool usage with
+  | some f => f.toNat
+  | none => 0xFF
+
 /-- Matches `HeapManager::classifyBuffer` (`pool`: 0=Default, 1=Managed, 2=SystemMem, 3=Scratch). -/
 def classifyBufferHeap (footprint pool usage : Nat) : Option HeapFamily :=
   if footprint == 0 || footprint > kHeapEligibilityFootprintBytes || usageBlocksHeap usage then
@@ -179,6 +226,11 @@ def classifyBufferHeap (footprint pool usage : Nat) : Option HeapFamily :=
     some .sharedBuffer
   else
     none
+
+def classifyBufferHeapOrd (footprint pool usage : Nat) : Nat :=
+  match classifyBufferHeap footprint pool usage with
+  | some f => f.toNat
+  | none => 0xFF
 
 /-- Matches `HeapManager::retireFreedHeaps` (`liveMembers == 0 && lastUsedSeq <= completedSeq`). -/
 def heapEligibleForReclaim (liveMembers lastUsedSeq completedSeq : Nat) : Bool :=

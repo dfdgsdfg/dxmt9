@@ -25,16 +25,14 @@ inline constexpr std::array<std::array<std::array<std::uint8_t, 2>, 2>, 2>
 // Proved SM 1.x pre-ABI unresolved-sampler-aware coordinate/derivative demand masks
 // (OptSemantics.lean, R-VERIF-28.1). declaredTexType uses core::TextureType ordinals
 // (0=TwoD, 1=Cube, 2=Volume, 3=Array2D).
-[[nodiscard]] inline constexpr bool isSm1UnresolvedSampler(
-    bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract) noexcept {
-  return !hasAbiContract && isPixelStage && shaderMajor == 1u;
+// @lean-extracted: Dxmt9Semantics.Opt.isSm1UnresolvedSampler
+[[nodiscard]] inline constexpr bool isSm1UnresolvedSampler(bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract) noexcept {
+  return (((((!(hasAbiContract))) && (isPixelStage))) && (((shaderMajor) == (1u))));
 }
 
-[[nodiscard]] inline constexpr bool effectiveSampleTexIs3d(
-    bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract,
-    std::uint32_t declaredTexType) noexcept {
-  return isSm1UnresolvedSampler(isPixelStage, shaderMajor, hasAbiContract) ||
-         declaredTexType == 1u || declaredTexType == 2u;
+// @lean-extracted: Dxmt9Semantics.Opt.effectiveSampleTexIs3d
+[[nodiscard]] inline constexpr bool effectiveSampleTexIs3d(bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract, std::uint32_t declaredTexType) noexcept {
+  return ((((isSm1UnresolvedSampler(isPixelStage, shaderMajor, hasAbiContract)) || (((declaredTexType) == (1u))))) || (((declaredTexType) == (2u))));
 }
 
 [[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMaskEx(

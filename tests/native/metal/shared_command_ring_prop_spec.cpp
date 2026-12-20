@@ -666,6 +666,76 @@ void testZeroCrossingFlushAndCompletedPresentOrdinal() {
   std::printf("shared_command_ring_prop_spec (zero-crossing flush & present ordinal): PASSED\n");
 }
 
+void testPreserveSlabOnQueueRejectAndRetry() {
+  // Regression for A7-P0-D2: non-blocking QueueRejected must keep the adopted
+  // ring slab alive (slot state == 2) so PE cannot reuse the slot, and a
+  // subsequent retry must admit the preserved chunk without re-adoption.
+  auto mem = std::make_shared<SharedRingMem>();
+  mem->header.slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
+  mem->header.slotCapacity = mem->slotCapacity;
+  mem->arena.resize(static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
+
+  DirectEncodeQueue queue(/*maxItems=*/1u, /*maxBytes=*/1024u * 1024u);
+
+  // Fill the single queue slot with chunk 0.
+  std::byte* slot0 = mem->arena.data();
+  std::memset(slot0, 0x11, 64u);
+  __atomic_store_n(&mem->header.slots[0].state, 2u, __ATOMIC_RELEASE);
+  ValidatedWireChunk chunk0;
+  chunk0.slab = DirectWireSlab::adoptExternal(slot0, 64u, mem->slotCapacity, 0u,
+                                              &releaseRingSlotCas, mem.get());
+  require(queue.enqueueWireChunkPreserve(chunk0, false), "first chunk must admit");
+
+  // Second chunk hits non-blocking QueueRejected: slab must stay owned (state == 2).
+  std::byte* slot1 = mem->arena.data() + mem->slotCapacity;
+  std::memset(slot1, 0x22, 64u);
+  __atomic_store_n(&mem->header.slots[1].state, 2u, __ATOMIC_RELEASE);
+  ValidatedWireChunk chunk1;
+  chunk1.slab = DirectWireSlab::adoptExternal(slot1, 64u, mem->slotCapacity, 1u,
+                                              &releaseRingSlotCas, mem.get());
+  require(!queue.enqueueWireChunkPreserve(chunk1, false),
+          "second chunk must reject while queue is full");
+  require(!chunk1.slab.empty(), "rejected chunk must preserve adopted slab");
+  require(__atomic_load_n(&mem->header.slots[1].state, __ATOMIC_ACQUIRE) == 2u,
+          "rejected chunk must NOT prematurely release ring slot state to 0");
+
+  // Drain chunk 0 to free room, then retry chunk 1 directly.
+  DirectQueueItem item;
+  require(queue.dequeueNext(item, false), "dequeue chunk 0");
+  auto* w0 = std::get_if<ValidatedWireChunk>(&item.payload);
+  require(w0 != nullptr, "expected chunk 0");
+  DirectWireCompletionRecord rec0;
+  require(w0->splitForCompletion(rec0), "split chunk 0");
+  const std::uint64_t seq0 = rec0.chunkSeqId;
+  require(queue.recordPendingCompletion(std::move(rec0)), "record chunk 0 completion");
+  require(queue.markItemEncoded(item.fifoOrdinal), "mark chunk 0 encoded");
+
+  require(queue.enqueueWireChunkPreserve(chunk1, false),
+          "retrying preserved chunk after room frees must succeed");
+  require(chunk1.slab.empty(), "accepted retry must transfer slab ownership");
+  require(__atomic_load_n(&mem->header.slots[1].state, __ATOMIC_ACQUIRE) == 2u,
+          "admitted chunk 1 must remain protected until GPU retire");
+
+  require(queue.dequeueNext(item, false), "dequeue chunk 1");
+  auto* w1 = std::get_if<ValidatedWireChunk>(&item.payload);
+  require(w1 != nullptr && w1->slab.data()[0] == std::byte{0x22}, "chunk 1 payload intact");
+  require(__atomic_load_n(&mem->header.slots[1].state, __ATOMIC_ACQUIRE) == 2u,
+          "slot 1 still protected while chunk 1 is being decoded");
+  DirectWireCompletionRecord rec1;
+  require(w1->splitForCompletion(rec1), "split chunk 1");
+  const std::uint64_t seq1 = rec1.chunkSeqId;
+  require(queue.recordPendingCompletion(std::move(rec1)), "record chunk 1 completion");
+  require(queue.markItemEncoded(item.fifoOrdinal), "mark chunk 1 encoded");
+  require(queue.advanceWaterlineAndRetire(seq0, 0u), "retire chunk 0");
+  require(__atomic_load_n(&mem->header.slots[0].state, __ATOMIC_ACQUIRE) == 0u,
+          "slot 0 released after decode/retire");
+  require(queue.advanceWaterlineAndRetire(seq1, 0u), "retire chunk 1");
+  require(__atomic_load_n(&mem->header.slots[1].state, __ATOMIC_ACQUIRE) == 0u,
+          "slot 1 released after decode/retire");
+  queue.requestShutdown();
+  std::printf("shared_command_ring_prop_spec (preserve slab on QueueRejected retry): PASSED\n");
+}
+
 }  // namespace
 
 int main() {
@@ -675,5 +745,6 @@ int main() {
   testSpscStressAndFallback();
   testEventlessDoorbellAndDekkerStress();
   testZeroCrossingFlushAndCompletedPresentOrdinal();
+  testPreserveSlabOnQueueRejectAndRetry();
   return 0;
 }

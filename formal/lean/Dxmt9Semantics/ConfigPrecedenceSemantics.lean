@@ -117,6 +117,11 @@ def validateMaxFrameLatency (v : Nat) : Option Nat :=
 def validateShaderModel (v : Nat) : Option Nat :=
   if v ≤ 3 then some v else none
 
+def isValidPresentInterval (v : Int) : Bool := (validatePresentInterval v).isSome
+def isValidMaxFrameRate (v : Nat) : Bool := (validateMaxFrameRate v).isSome
+def isValidMaxFrameLatency (v : Nat) : Bool := (validateMaxFrameLatency v).isSome
+def isValidShaderModel (v : Nat) : Bool := (validateShaderModel v).isSome
+
 /-- Write-once cold snapshot publication (`R-CFG-1.3`): once published, further
     publish attempts leave the frozen snapshot immutable. -/
 def publishColdSnapshot {S : Type} (current : Option S) (candidate : S) : Option S :=

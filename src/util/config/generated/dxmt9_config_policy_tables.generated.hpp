@@ -25,24 +25,39 @@ enum class ConfigKeyNamespace : std::uint8_t {
   return ConfigKeyNamespace::Unknown;
 }
 
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.isAcceptedNamespace
 [[nodiscard]] inline constexpr bool isAcceptedConfigNamespace(ConfigKeyNamespace ns) noexcept {
-  return ns == ConfigKeyNamespace::D3d9 || ns == ConfigKeyNamespace::Dxmt9;
+  switch (ns) {
+    case ConfigKeyNamespace::D3d9:
+      return true;
+    case ConfigKeyNamespace::Dxmt9:
+      return true;
+    case ConfigKeyNamespace::DxmtExcluded:
+      return false;
+    case ConfigKeyNamespace::Unknown:
+    default:
+      return false;
+  }
 }
 
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.isValidPresentInterval
 [[nodiscard]] inline constexpr bool isValidPresentInterval(std::int64_t value) noexcept {
-  return value >= -1 && value <= 4;
+  return (((((-1ll)) <= (value))) && (((value) <= (4ll))));
 }
 
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.isValidMaxFrameRate
 [[nodiscard]] inline constexpr bool isValidMaxFrameRate(std::uint64_t value) noexcept {
-  return value <= 10000u;
+  return ((value) <= (10000ull));
 }
 
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.isValidMaxFrameLatency
 [[nodiscard]] inline constexpr bool isValidMaxFrameLatency(std::uint64_t value) noexcept {
-  return value <= 16u;
+  return ((value) <= (16ull));
 }
 
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.isValidShaderModel
 [[nodiscard]] inline constexpr bool isValidShaderModel(std::uint64_t value) noexcept {
-  return value <= 3u;
+  return ((value) <= (3ull));
 }
 
 template <typename T>
@@ -62,19 +77,14 @@ template <typename T>
 // F-CORE-3.3: GetAvailableTextureMem Monotone Non-Wrapping VRAM Conservation
 // ============================================================================
 
-[[nodiscard]] inline constexpr std::uint32_t clampAvailableVramMiB(
-    std::uint32_t maxAvailableMemoryMiB) noexcept {
-  if (maxAvailableMemoryMiB < 64u) return 64u;
-  if (maxAvailableMemoryMiB > 4095u) return 4095u;
-  return maxAvailableMemoryMiB;
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.clampVramMiB
+[[nodiscard]] inline constexpr std::uint32_t clampAvailableVramMiB(std::uint32_t maxAvailableMemoryMiB) noexcept {
+  return static_cast<std::uint32_t>(((64u) > (((maxAvailableMemoryMiB) < (4095u) ? (maxAvailableMemoryMiB) : (4095u))) ? (64u) : (((maxAvailableMemoryMiB) < (4095u) ? (maxAvailableMemoryMiB) : (4095u)))));
 }
 
-[[nodiscard]] inline constexpr std::uint32_t computeAvailableTextureMem(
-    std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes) noexcept {
-  const std::uint64_t ceiling =
-      static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * 1048576ull;
-  if (usedBytes >= ceiling) return 0u;
-  return static_cast<std::uint32_t>(ceiling - usedBytes);
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.computeAvailableTextureMem
+[[nodiscard]] inline constexpr std::uint32_t computeAvailableTextureMem(std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes) noexcept {
+  return static_cast<std::uint32_t>(((((clampAvailableVramMiB(maxAvailableMemoryMiB)) * (1048576ull))) > (usedBytes) ? ((((clampAvailableVramMiB(maxAvailableMemoryMiB)) * (1048576ull))) - (usedBytes)) : 0ull));
 }
 
 }  // namespace dxmt9::util::generated

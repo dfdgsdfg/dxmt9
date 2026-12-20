@@ -135,9 +135,23 @@ def shouldSplitSubCb (policy : MidChunkPolicy) (moreRecords passBoundary : Bool)
     | .perRenderPass => passBoundary && committedSubCbs < cap
     | .perNRecords => cap > 0 && recordsInWindow ≥ cap
 
+def shouldSplitSubCbOrd (policyOrd : Nat) (moreRecords passBoundary : Bool)
+    (committedSubCbs recordsInWindow cap : Nat) : Bool :=
+  if !moreRecords || policyOrd == 0 then
+    false
+  else if policyOrd == 1 then
+    passBoundary && committedSubCbs < cap
+  else if policyOrd == 2 then
+    cap > 0 && recordsInWindow ≥ cap
+  else
+    false
+
 /-- Exact match to `repeatIndexed = (options.midChunkPolicy == MidChunkCommitPolicy::Off)`. -/
 def repeatIndexedAllowedForPolicy (policy : MidChunkPolicy) : Bool :=
   policy == .off
+
+def repeatIndexedAllowedForPolicyOrd (policyOrd : Nat) : Bool :=
+  policyOrd == 0
 
 /-- Chunk completion readiness across `K` sub-CBs sharing one `seqId`:
     only legal once all `K` sub-CBs complete (not at `k < K`). -/

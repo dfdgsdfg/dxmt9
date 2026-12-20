@@ -591,10 +591,9 @@ struct CanonicalBlendKey {
   std::uint32_t colorWriteMask = 0xfu;
 };
 
-[[nodiscard]] inline constexpr bool metalPixelFormatIsBlendable(
-    std::uint32_t pixelFormat) noexcept {
-  return pixelFormat != 0u && pixelFormat != 1u && pixelFormat != 105u &&
-         pixelFormat != 125u;
+// @lean-extracted: Dxmt9Semantics.BlendMrtPso.metalPixelFormatIsBlendable
+[[nodiscard]] inline constexpr bool metalPixelFormatIsBlendable(std::uint32_t pixelFormat) noexcept {
+  return ((((((((pixelFormat) != (0u))) && (((pixelFormat) != (1u))))) && (((pixelFormat) != (105u))))) && (((pixelFormat) != (125u))));
 }
 
 [[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKey(
@@ -641,18 +640,20 @@ struct CanonicalBlendKey {
                            rawWriteMask & 0xfu};
 }
 
-[[nodiscard]] inline constexpr bool multisampleMaskActive(
-    std::uint32_t sampleCount, std::uint32_t rawMask) noexcept {
-  if (sampleCount <= 1u) return false;
-  const std::uint32_t allBits =
-      sampleCount >= 32u ? 0xffffffffu : ((1u << sampleCount) - 1u);
-  return (rawMask & allBits) != allBits;
+// @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.msMaskActive
+[[nodiscard]] inline constexpr bool multisampleMaskActive(std::uint32_t sampleCount, std::uint32_t rawMask) noexcept {
+  const auto csc_0 = ((((sampleCount) == (0u))) ? (1u) : (sampleCount));
+  if ((csc_0) <= (1u)) {
+    return false;
+  } else {
+    const auto allBits_1 = ((((csc_0) >= (32u))) ? (4294967295u) : (((((1u) << (csc_0))) > (1u) ? ((((1u) << (csc_0))) - (1u)) : 0u)));
+    return ((((rawMask) & (allBits_1))) != (allBits_1));
+  }
 }
 
-[[nodiscard]] inline constexpr bool alphaToCoverageEnabled(
-    std::uint32_t adaptiveTessY, std::uint32_t pointSize) noexcept {
-  return adaptiveTessY == 0x434F5441u || adaptiveTessY == 0x314D3241u ||
-         pointSize == 0x314D3241u;
+// @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.a2cActive
+[[nodiscard]] inline constexpr bool alphaToCoverageEnabled(std::uint32_t adaptiveTessY, std::uint32_t pointSize) noexcept {
+  return ((((((adaptiveTessY) == (1129272385u))) || (((adaptiveTessY) == (827142721u))))) || (((pointSize) == (827142721u))));
 }
 
 }  // namespace dxmt9::convert::generated

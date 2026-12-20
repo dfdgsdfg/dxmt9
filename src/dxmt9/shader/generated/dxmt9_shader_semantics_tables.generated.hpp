@@ -174,9 +174,9 @@ enum class MaterialSource : std::uint8_t {
   return MaterialSource::Material;
 }
 
-[[nodiscard]] inline constexpr bool ffpLightingActive(
-    bool preTransformed, bool lightingEnabled) noexcept {
-  return !preTransformed && lightingEnabled;
+// @lean-extracted: Dxmt9Semantics.FfpLighting.ffpLightingActive
+[[nodiscard]] inline constexpr bool ffpLightingActive(bool preTransformed, bool lightingEnabled) noexcept {
+  return (((!(preTransformed))) && (lightingEnabled));
 }
 
 // Proved D3D9 D3DLIGHTTYPE ordinals (FfpLightingSemantics.lean, R-VERIF-32.1).
@@ -186,9 +186,9 @@ enum class FfpLightKind : std::uint8_t {
   Directional = 3u,
 };
 
-[[nodiscard]] inline constexpr bool ffpClipPlanesEnabled(
-    std::uint32_t keyClipMask, std::uint32_t ctxClipMask) noexcept {
-  return (keyClipMask | ctxClipMask) != 0u;
+// @lean-extracted: Dxmt9Semantics.FfpLighting.ffpClipPlanesEnabled
+[[nodiscard]] inline constexpr bool ffpClipPlanesEnabled(std::uint32_t keyClipMask, std::uint32_t ctxClipMask) noexcept {
+  return ((((keyClipMask) | (ctxClipMask))) != (0u));
 }
 
 enum class FfpFogKind : std::uint8_t {
@@ -223,11 +223,13 @@ using FfpFogSelection = std::variant<FfpFogDisabled, FfpTableFog, FfpVertexFog>;
 // (ShaderControlFlowSemantics.lean, R-VERIF-36).
 inline constexpr std::int32_t kMaxD3d9LoopIterations = 255;
 
-[[nodiscard]] inline constexpr std::int32_t clampD3d9LoopCount(
-    std::int32_t rawCount) noexcept {
-  if (rawCount <= 0) return 0;
-  if (rawCount >= kMaxD3d9LoopIterations) return kMaxD3d9LoopIterations;
-  return rawCount;
+// @lean-extracted: Dxmt9Semantics.ShaderControlFlow.clampD3d9LoopCount
+[[nodiscard]] inline constexpr std::int32_t clampD3d9LoopCount(std::int32_t rawCount) noexcept {
+  if ((rawCount) <= (0ll)) {
+    return static_cast<std::int32_t>(0ll);
+  } else {
+    return static_cast<std::int32_t>(((((rawCount) < 0ll ? 0u : static_cast<std::uint32_t>(rawCount))) < (255u) ? (((rawCount) < 0ll ? 0u : static_cast<std::uint32_t>(rawCount))) : (255u)));
+  }
 }
 
 // LLVM CmpInst::Predicate codes for D3D9 IFC/BREAKC controls 1..6 (0/other -> OEQ=1).
@@ -267,25 +269,31 @@ using VertexBlendPlan =
   return VertexBlendDisabled{};
 }
 
-[[nodiscard]] inline constexpr std::uint32_t blendMatrixUploadCount(
-    std::uint32_t rawVertexBlend, bool indexedBlendEnable) noexcept {
-  if (rawVertexBlend == 0u) return 1u;
-  if (indexedBlendEnable &&
-      (rawVertexBlend == 256u || (rawVertexBlend >= 1u && rawVertexBlend <= 3u))) {
-    return 4u;
+// @lean-extracted: Dxmt9Semantics.FfpSkinningPoint.blendMatrixUploadCount
+[[nodiscard]] inline constexpr std::uint32_t blendMatrixUploadCount(std::uint32_t rawVertexBlend, bool indexedBlendEnable) noexcept {
+  if ((rawVertexBlend) == (0u)) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    if ((indexedBlendEnable) && (((((rawVertexBlend) == (256u))) || (((((1u) <= (rawVertexBlend))) && (((rawVertexBlend) <= (3u)))))))) {
+      return static_cast<std::uint32_t>(4u);
+    } else {
+      if ((((1u) <= (rawVertexBlend))) && (((rawVertexBlend) <= (3u)))) {
+        return static_cast<std::uint32_t>(((rawVertexBlend) + (1u)));
+      } else {
+        return static_cast<std::uint32_t>(1u);
+      }
+    }
   }
-  if (rawVertexBlend >= 1u && rawVertexBlend <= 3u) return rawVertexBlend + 1u;
-  return 1u;
 }
 
-[[nodiscard]] inline constexpr bool pointSpriteActive(
-    bool isPointPrimitive, bool pointSpriteEnable) noexcept {
-  return isPointPrimitive && pointSpriteEnable;
+// @lean-extracted: Dxmt9Semantics.FfpSkinningPoint.pointSpriteActive
+[[nodiscard]] inline constexpr bool pointSpriteActive(bool isPointPrimitive, bool pointSpriteEnable) noexcept {
+  return ((isPointPrimitive) && (pointSpriteEnable));
 }
 
-[[nodiscard]] inline constexpr bool pointScaleActive(
-    bool preTransformed, bool pointScaleEnable) noexcept {
-  return !preTransformed && pointScaleEnable;
+// @lean-extracted: Dxmt9Semantics.FfpSkinningPoint.pointScaleActive
+[[nodiscard]] inline constexpr bool pointScaleActive(bool preTransformed, bool pointScaleEnable) noexcept {
+  return (((!(preTransformed))) && (pointScaleEnable));
 }
 
 // ============================================================================
@@ -297,14 +305,18 @@ enum class AddressRoundMode : std::uint8_t {
   RoundNearest = 1u,
 };
 
-[[nodiscard]] inline constexpr AddressRoundMode resolveAddressRoundMode(
-    std::uint32_t shaderMajor) noexcept {
-  return shaderMajor < 2u ? AddressRoundMode::Floor : AddressRoundMode::RoundNearest;
+// @lean-extracted: Dxmt9Semantics.ShaderAluParity.resolveAddressRoundMode
+[[nodiscard]] inline constexpr AddressRoundMode resolveAddressRoundMode(std::uint32_t shaderMajor) noexcept {
+  if ((shaderMajor) < (2u)) {
+    return AddressRoundMode::Floor;
+  } else {
+    return AddressRoundMode::RoundNearest;
+  }
 }
 
-[[nodiscard]] inline constexpr bool powExponentNeedsZeroGuard(
-    bool rhsIsHalf, bool rhsIsNonZeroConst) noexcept {
-  return !rhsIsHalf && !rhsIsNonZeroConst;
+// @lean-extracted: Dxmt9Semantics.ShaderAluParity.powExponentNeedsZeroGuard
+[[nodiscard]] inline constexpr bool powExponentNeedsZeroGuard(bool rhsIsHalf, bool rhsIsNonZeroConst) noexcept {
+  return (((!(rhsIsHalf))) && ((!(rhsIsNonZeroConst))));
 }
 
 // Proved SM-version-dependent EXPP lowering mode (ShaderAluParitySemantics.lean).
@@ -315,9 +327,13 @@ enum class ExppLoweringMode : std::uint8_t {
   Sm2ScalarExp2 = 1u,
 };
 
-[[nodiscard]] inline constexpr ExppLoweringMode resolveExppLoweringMode(
-    std::uint32_t shaderMajor) noexcept {
-  return shaderMajor < 2u ? ExppLoweringMode::Sm1FourComponent : ExppLoweringMode::Sm2ScalarExp2;
+// @lean-extracted: Dxmt9Semantics.ShaderAluParity.resolveExppLoweringMode
+[[nodiscard]] inline constexpr ExppLoweringMode resolveExppLoweringMode(std::uint32_t shaderMajor) noexcept {
+  if ((shaderMajor) < (2u)) {
+    return ExppLoweringMode::Sm1FourComponent;
+  } else {
+    return ExppLoweringMode::Sm2ScalarExp2;
+  }
 }
 
 // Proved D3D9 SM-version-dependent shader output [0, 1] saturation policy

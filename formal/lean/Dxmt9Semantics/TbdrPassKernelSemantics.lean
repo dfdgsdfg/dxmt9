@@ -79,6 +79,17 @@ def mustFlushPendingClearBefore
     | .chunkEnd => preservedAttachment
     | _ => true
 
+def mustFlushPendingClearBeforeOrd
+    (reasonCode : Nat) (hasPendingClear preservedAttachment : Bool) : Bool :=
+  if !hasPendingClear then
+    false
+  else if reasonCode == 0 || reasonCode == 1 then
+    false
+  else if reasonCode == 8 then
+    preservedAttachment
+  else
+    true
+
 structure TbdrBarrierDecision where
   waitNeeded : Bool
   needsDeviceVisibility : Bool

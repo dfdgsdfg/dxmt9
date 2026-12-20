@@ -8,14 +8,14 @@
 
 namespace dxmt9::tracing::generated {
 
-[[nodiscard]] inline constexpr bool checkCausalBracket(
-    std::int64_t tsA, std::int64_t tsB, std::int64_t bracketUncertainty) noexcept {
-  return tsA <= tsB + bracketUncertainty;
+// @lean-extracted: Dxmt9Semantics.TracingHresult.checkCausalBracket
+[[nodiscard]] inline constexpr bool checkCausalBracket(std::int64_t tsA, std::int64_t tsB, std::int64_t bracketUncertainty) noexcept {
+  return ((tsA) <= (((tsB) + (bracketUncertainty))));
 }
 
-[[nodiscard]] inline constexpr bool canEvictTraceArtifact(
-    std::uint32_t refCount, bool liveOwner) noexcept {
-  return refCount == 0u && !liveOwner;
+// @lean-extracted: Dxmt9Semantics.TracingHresult.canEvictTraceArtifact
+[[nodiscard]] inline constexpr bool canEvictTraceArtifact(std::uint32_t refCount, bool liveOwner) noexcept {
+  return ((((refCount) == (0u))) && ((!(liveOwner))));
 }
 
 }  // namespace dxmt9::tracing::generated

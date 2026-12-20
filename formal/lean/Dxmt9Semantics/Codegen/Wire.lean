@@ -1,5 +1,6 @@
 import Dxmt9Semantics
 import Dxmt9Semantics.Codegen.Common
+import Dxmt9Semantics.Codegen.CppExtract
 
 open Dxmt9Semantics.Coord
 open Dxmt9Semantics.Shader
@@ -1033,14 +1034,12 @@ def emitPresentParamsTablesHeader : String :=
     , "                 : SceneStepResult{LifecycleOutcome::InvalidCall, false};"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr bool resetPoolDefaultBlocked("
-    , "    bool isEx, std::uint64_t poolDefaultCount) noexcept {"
-    , "  return !isEx && poolDefaultCount > 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.resetPoolDefaultBlocked
+        as "resetPoolDefaultBlocked"
+        (isEx : "bool", poolDefaultCount : "std::uint64_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool resetFailureEntersNotReset(bool isEx) noexcept {"
-    , "  return !isEx;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.resetFailureEntersNotReset
+        as "resetFailureEntersNotReset" (isEx : "bool") -> "bool"
     , ""
     , "// ============================================================================"
     , "// F-WSI-1.1..1.2: WSI Adapter Selection Priority & Surface Lifecycle FSM"
@@ -1104,20 +1103,18 @@ def emitPresentParamsTablesHeader : String :=
     , "  LegacyUnixFallback = 2u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr SwapChainPresentRoute resolveSwapChainPresentRoute("
-    , "    bool isPrimary, bool hasRecorderContext, bool hasDirtyRegion, bool hasBackBuffer0) noexcept {"
-    , "  if (!hasRecorderContext || hasDirtyRegion) return SwapChainPresentRoute::LegacyUnixFallback;"
-    , "  if (isPrimary) return SwapChainPresentRoute::DirectWirePrimary;"
-    , "  if (hasBackBuffer0) return SwapChainPresentRoute::DirectWireAdditional;"
-    , "  return SwapChainPresentRoute::LegacyUnixFallback;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.resolveSwapChainPresentRoute
+        as "resolveSwapChainPresentRoute"
+        (isPrimary : "bool", hasRecorderContext : "bool",
+         hasDirtyRegion : "bool", hasBackBuffer0 : "bool") -> "SwapChainPresentRoute"
+        ctors (Dxmt9Semantics.WsiLifecycle.SwapChainPresentRoute.directWirePrimary => "SwapChainPresentRoute::DirectWirePrimary",
+               Dxmt9Semantics.WsiLifecycle.SwapChainPresentRoute.directWireAdditional => "SwapChainPresentRoute::DirectWireAdditional",
+               Dxmt9Semantics.WsiLifecycle.SwapChainPresentRoute.legacyUnixFallback => "SwapChainPresentRoute::LegacyUnixFallback")
     , ""
     , "// F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution."
-    , "[[nodiscard]] inline constexpr std::uint32_t poolDefaultResetContribution("
-    , "    std::uint32_t poolOrd, bool isImplicitContainerChild) noexcept {"
-    , "  if (isImplicitContainerChild) return 0u;"
-    , "  return poolOrd == 0u ? 1u : 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.poolDefaultResetContribution
+        as "poolDefaultResetContribution"
+        (poolOrd : "std::uint32_t", isImplicitContainerChild : "bool") -> "std::uint32_t"
     , ""
     , "// ============================================================================"
     , "// F-CORE-4.2: Wire Fail-Closed HRESULT Codec"
@@ -1138,69 +1135,38 @@ def emitPresentParamsTablesHeader : String :=
     , "  GenericFail = 11u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t wireStatusToHresult(Dxmt9WireStatus s) noexcept {"
-    , "  switch (s) {"
-    , "    case Dxmt9WireStatus::Ok:"
-    , "      return 0x00000000u;"
-    , "    case Dxmt9WireStatus::FalsePending:"
-    , "      return 0x00000001u;"
-    , "    case Dxmt9WireStatus::PresentOccluded:"
-    , "      return 0x08760878u;"
-    , "    case Dxmt9WireStatus::InvalidCall:"
-    , "      return 0x8876086Cu;"
-    , "    case Dxmt9WireStatus::NotAvailable:"
-    , "      return 0x8876086Au;"
-    , "    case Dxmt9WireStatus::DeviceLost:"
-    , "      return 0x88760868u;"
-    , "    case Dxmt9WireStatus::DeviceNotReset:"
-    , "      return 0x88760869u;"
-    , "    case Dxmt9WireStatus::NotFound:"
-    , "      return 0x88760866u;"
-    , "    case Dxmt9WireStatus::OutOfVideoMemory:"
-    , "      return 0x8876017Cu;"
-    , "    case Dxmt9WireStatus::OutOfMemory:"
-    , "      return 0x8007000Eu;"
-    , "    case Dxmt9WireStatus::NotImpl:"
-    , "      return 0x80004001u;"
-    , "    case Dxmt9WireStatus::GenericFail:"
-    , "      return 0x80004005u;"
-    , "  }"
-    , "  return 0x80004005u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.statusToHresult
+        as "wireStatusToHresult" (s : "Dxmt9WireStatus") -> "std::uint32_t"
+        ctors (Dxmt9Semantics.TracingHresult.Dxmt9Status.ok => "Dxmt9WireStatus::Ok",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.falsePending => "Dxmt9WireStatus::FalsePending",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.presentOccluded => "Dxmt9WireStatus::PresentOccluded",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.invalidCall => "Dxmt9WireStatus::InvalidCall",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.notAvailable => "Dxmt9WireStatus::NotAvailable",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.deviceLost => "Dxmt9WireStatus::DeviceLost",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.deviceNotReset => "Dxmt9WireStatus::DeviceNotReset",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.notFound => "Dxmt9WireStatus::NotFound",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.outOfVideoMemory => "Dxmt9WireStatus::OutOfVideoMemory",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.outOfMemory => "Dxmt9WireStatus::OutOfMemory",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.notImpl => "Dxmt9WireStatus::NotImpl",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.genericFail => "Dxmt9WireStatus::GenericFail")
     , ""
-    , "[[nodiscard]] inline constexpr bool wireHresultSucceeded(std::uint32_t hr) noexcept {"
-    , "  return (hr & 0x80000000u) == 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.hresultSucceeded
+        as "wireHresultSucceeded" (hr : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr Dxmt9WireStatus decodeBridgeHresultFailClosed("
-    , "    std::uint32_t rawHr) noexcept {"
-    , "  switch (rawHr) {"
-    , "    case 0x00000000u:"
-    , "      return Dxmt9WireStatus::Ok;"
-    , "    case 0x00000001u:"
-    , "      return Dxmt9WireStatus::FalsePending;"
-    , "    case 0x08760878u:"
-    , "      return Dxmt9WireStatus::PresentOccluded;"
-    , "    case 0x8876086Cu:"
-    , "      return Dxmt9WireStatus::InvalidCall;"
-    , "    case 0x8876086Au:"
-    , "      return Dxmt9WireStatus::NotAvailable;"
-    , "    case 0x88760868u:"
-    , "      return Dxmt9WireStatus::DeviceLost;"
-    , "    case 0x88760869u:"
-    , "      return Dxmt9WireStatus::DeviceNotReset;"
-    , "    case 0x88760866u:"
-    , "      return Dxmt9WireStatus::NotFound;"
-    , "    case 0x8876017Cu:"
-    , "      return Dxmt9WireStatus::OutOfVideoMemory;"
-    , "    case 0x8007000Eu:"
-    , "      return Dxmt9WireStatus::OutOfMemory;"
-    , "    case 0x80004001u:"
-    , "      return Dxmt9WireStatus::NotImpl;"
-    , "    default:"
-    , "      return Dxmt9WireStatus::GenericFail;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.decodeBridgeHresult
+        as "decodeBridgeHresultFailClosed" (rawHr : "std::uint32_t") -> "Dxmt9WireStatus"
+        ctors (Dxmt9Semantics.TracingHresult.Dxmt9Status.ok => "Dxmt9WireStatus::Ok",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.falsePending => "Dxmt9WireStatus::FalsePending",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.presentOccluded => "Dxmt9WireStatus::PresentOccluded",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.invalidCall => "Dxmt9WireStatus::InvalidCall",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.notAvailable => "Dxmt9WireStatus::NotAvailable",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.deviceLost => "Dxmt9WireStatus::DeviceLost",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.deviceNotReset => "Dxmt9WireStatus::DeviceNotReset",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.notFound => "Dxmt9WireStatus::NotFound",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.outOfVideoMemory => "Dxmt9WireStatus::OutOfVideoMemory",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.outOfMemory => "Dxmt9WireStatus::OutOfMemory",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.notImpl => "Dxmt9WireStatus::NotImpl",
+               Dxmt9Semantics.TracingHresult.Dxmt9Status.genericFail => "Dxmt9WireStatus::GenericFail")
     , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
@@ -1441,28 +1407,12 @@ def emitShaderValidateTablesHeader : String :=
     , "  }"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr bool d3dbcHasExplicitRelAddrToken("
-    , "    std::uint32_t major) noexcept {"
-    , "  return major >= 2u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcHasExplicitRelAddrToken
+        as "d3dbcHasExplicitRelAddrToken" (major : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool d3dbcOperandIsRegister("
-    , "    std::uint32_t opcode, std::uint32_t operandIdx) noexcept {"
-    , "  switch (opcode) {"
-    , "    case 81u:"
-    , "    case 48u:"
-    , "    case 47u:"
-    , "      return operandIdx == 0u;"
-    , "    case 30u:"
-    , "    case 25u:"
-    , "      return false;"
-    , "    case 26u:"
-    , "    case 31u:"
-    , "      return operandIdx != 0u;"
-    , "    default:"
-    , "      return true;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcOperandIsRegister
+        as "d3dbcOperandIsRegister"
+        (opcode : "std::uint32_t", operandIdx : "std::uint32_t") -> "bool"
     , ""
     , "[[nodiscard]] inline constexpr std::optional<std::uint32_t> d3dbcResolveLogicalOperandCount("
     , "    std::uint32_t opcode, bool isVertex, std::uint32_t major, std::uint32_t minor,"
@@ -1495,10 +1445,9 @@ def emitShaderValidateTablesHeader : String :=
     , "  return base;"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr bool d3dbcUsesSm2WordBudget("
-    , "    std::uint32_t major, std::uint32_t encodedInstLen) noexcept {"
-    , "  return major >= 2u && encodedInstLen > 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcUsesSm2WordBudget
+        as "d3dbcUsesSm2WordBudget"
+        (major : "std::uint32_t", encodedInstLen : "std::uint32_t") -> "bool"
     , ""
     , "[[nodiscard]] inline constexpr std::uint32_t d3dbcResolveStreamSkipWords("
     , "    std::uint32_t opcode, bool isVertex, std::uint32_t major, std::uint32_t minor,"

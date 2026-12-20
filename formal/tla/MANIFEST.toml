@@ -1168,6 +1168,12 @@ suffix = ".overwrite-submitted-slot.counterexample"
 expected = "Invariant NoOverwriteBeforeDecode is violated"
 
 [[counterexample]]
+model = "SharedCommandRing"
+domain = "rings"
+suffix = ".retry-drops-slab.counterexample"
+expected = "Invariant NoOverwriteBeforeDecode is violated"
+
+[[counterexample]]
 model = "SharedCommandRingDoorbell"
 domain = "rings"
 suffix = ".no-dekker-recheck.counterexample"

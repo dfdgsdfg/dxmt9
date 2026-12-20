@@ -257,6 +257,32 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
                         f"generated function {entry['target']}::{fn_name} has 0 callers in src/"
                     )
 
+    # 5c. Audit `// @lean-extracted: <LeanConst>` kernel-extracted functions in generated headers.
+    lean_extract_re = re.compile(r"^//\s*@lean-extracted:\s*([A-Za-z0-9_.]+)\s*$", re.MULTILINE)
+    lean_sem_dir = repo_root / lean_dir / "Dxmt9Semantics"
+    lean_def_corpus = ""
+    if lean_sem_dir.is_dir():
+        lean_def_corpus = "\n".join(
+            p.read_text(encoding="utf-8", errors="ignore")
+            for p in sorted(lean_sem_dir.glob("*.lean"))
+        )
+    lean_extracted_count = 0
+    for entry in manifest.get("generated_header", []):
+        hdr_path = repo_root / entry["target"]
+        if not hdr_path.is_file():
+            continue
+        hdr_text = hdr_path.read_text(encoding="utf-8", errors="ignore")
+        for full_name in lean_extract_re.findall(hdr_text):
+            lean_extracted_count += 1
+            short_name = full_name.rsplit(".", 1)[-1]
+            if not re.search(rf"^\s*(?:private\s+)?def\s+{re.escape(short_name)}\b", lean_def_corpus, re.MULTILINE):
+                errors.append(
+                    f"generated header {entry['target']} cites @lean-extracted '{full_name}' "
+                    f"whose def '{short_name}' was not found in formal/lean/Dxmt9Semantics/"
+                )
+    if lean_extracted_count == 0:
+        errors.append("no @lean-extracted kernel-compiled functions found across generated headers")
+
     # 6. 2-Tier F-<DOMAIN>-<N>.<M> obligation enforcement (active -> manifest+binding; planned -> domain gap.md).
     spec_obligations = scan_spec_formal_obligations(repo_root)
     manifest_f_reqs: set[str] = set()
@@ -299,11 +325,18 @@ def main() -> int:
         return 1
     manifest = load_formal_manifest(DEFAULT_REPO_ROOT)
     anchors = scan_formal_bindings(DEFAULT_REPO_ROOT)
+    lean_extract_re = re.compile(r"^//\s*@lean-extracted:\s*([A-Za-z0-9_.]+)\s*$", re.MULTILINE)
+    extracted_total = 0
+    for entry in manifest.get("generated_header", []):
+        hdr_path = DEFAULT_REPO_ROOT / entry["target"]
+        if hdr_path.is_file():
+            extracted_total += len(lean_extract_re.findall(hdr_path.read_text(encoding="utf-8", errors="ignore")))
     print(
         f"formal binding audit ok: {len(manifest['domain'])} domains, "
         f"{len(manifest['generated_header'])} generated headers, "
         f"{len(manifest['tla_generated_table'])} TLA tables, "
-        f"{len(anchors)} @formal-binding anchors"
+        f"{len(anchors)} @formal-binding anchors, "
+        f"{extracted_total} @lean-extracted functions"
     )
     return 0
 
