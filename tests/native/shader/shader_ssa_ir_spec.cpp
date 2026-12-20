@@ -1324,7 +1324,7 @@ void testPs30RelativeInputReadLowersToSelectChain() {
   // FFXIV ARR regression: ps_3_0 loop indexing v0[aL] must lower to a valid
   // pure-SSA select chain over declared inputs (and verify/emit cleanly).
   constexpr u32 kRelBit = 1u << 13;
-  const u32 dclTex0 = 5u;             // D3DDECLUSAGE_TEXCOORD = 5, index 0
+  const u32 dclTex0 = 5u;  // D3DDECLUSAGE_TEXCOORD = 5, index 0
   const u32 dclTex1 = 5u | (1u << 16);
   const std::vector<u32> words = {
       makeVersionToken(false, 3u, 0u),
@@ -1424,8 +1424,7 @@ void testVs11ExppFourComponentDecomposition() {
   const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
       makeShaderRef(0x9415u, words), true, DrawDesc{});
   const IrModule ir = lowerD3dbcToSsaIr(decoded);
-  check(!ir.hasUnsupportedLowering,
-        "vs_1_1 EXPP must lower cleanly: " + ir.diagnostic);
+  check(!ir.hasUnsupportedLowering, "vs_1_1 EXPP must lower cleanly: " + ir.diagnostic);
   check(verifyIr(ir).has_value(), "vs_1_1 EXPP IR must verify");
 
   auto evalFor = [&](float s) {
@@ -1442,8 +1441,7 @@ void testVs11ExppFourComponentDecomposition() {
     const auto& p = preOut.outputs.at(0u);
     const auto& o = optOut.outputs.at(0u);
     for (u32 c = 0; c < 4u; ++c) {
-      check(std::fabs(p[c] - o[c]) < 1e-5f,
-            "vs_1_1 EXPP post-opt output diverged from pre-opt");
+      check(std::fabs(p[c] - o[c]) < 1e-5f, "vs_1_1 EXPP post-opt output diverged from pre-opt");
     }
     return o;
   };
@@ -1487,8 +1485,8 @@ void testSm1PixelLivenessPreservesCubeZAndTexm3x3Row3() {
     };
     const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x9416u, words), false, DrawDesc{});
-    const auto layout =
-        dxmt9::translator::collectTranslatedFragmentVaryingLiveness(decoded, /*includeFogTail=*/false);
+    const auto layout = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(
+        decoded, /*includeFogTail=*/false);
     check((layout.texcoordMask & 0x3u) == 0x3u, "ps_1_1 TEX t0/t1 must both be live");
     check(layout.texcoordWidth[0] >= 3u && layout.texcoordWidth[1] >= 3u,
           "ps_1_1 TEX must preserve .xyz width >= 3 for draw-time Cube/Volume bindings");
@@ -1516,8 +1514,8 @@ void testSm1PixelLivenessPreservesCubeZAndTexm3x3Row3() {
     };
     const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x9417u, words), false, DrawDesc{});
-    const auto layout =
-        dxmt9::translator::collectTranslatedFragmentVaryingLiveness(decoded, /*includeFogTail=*/false);
+    const auto layout = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(
+        decoded, /*includeFogTail=*/false);
     check((layout.texcoordMask & 0xfu) == 0xfu,
           "ps_1_1 TEXM3x3TEX must keep t0..t3 (including row 3 t3!) live");
     check(layout.texcoordWidth[1] >= 3u && layout.texcoordWidth[2] >= 3u &&
@@ -1532,20 +1530,11 @@ void testVsSm12ColorOutputsSaturatedWhileSm3Unclamped() {
   // [0, 1] before pixel shader interpolation.
   {
     const std::vector<u32> words = {
-        makeVersionToken(true, 1u, 1u),
-        kD3DSIO_DCL,
-        0x80000000u,
-        makeDst(kD3DSPR_INPUT, 0u),
-        kD3DSIO_MOV,
-        makeDst(kD3DSPR_RASTOUT, 0u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        kD3DSIO_MOV,
-        makeDst(kD3DSPR_ATTROUT, 0u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        kD3DSIO_MOV,
-        makeDst(kD3DSPR_ATTROUT, 1u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        kD3DSIO_END,
+        makeVersionToken(true, 1u, 1u), kD3DSIO_DCL, 0x80000000u,
+        makeDst(kD3DSPR_INPUT, 0u),     kD3DSIO_MOV, makeDst(kD3DSPR_RASTOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),     kD3DSIO_MOV, makeDst(kD3DSPR_ATTROUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),     kD3DSIO_MOV, makeDst(kD3DSPR_ATTROUT, 1u),
+        makeSrc(kD3DSPR_INPUT, 0u),     kD3DSIO_END,
     };
     const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x9418u, words), true, DrawDesc{});

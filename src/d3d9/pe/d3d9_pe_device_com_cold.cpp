@@ -686,32 +686,33 @@ HRESULT D3D9DeviceImpl::resolveImplicitDeclForFvf(DWORD fvf,
       tmp[i].usageIndex = elements[i].UsageIndex;
     }
     D9CWireObjectIdentity wireId{};
-    const auto result = dxmt9::d3d9::pe::createImplicitFvfDeclTransaction<
-        D9CVertexDecl*, IDirect3DVertexDeclaration9*>(
-        [&]() { return dxmt9c_device_create_vertex_declaration(dev_, tmp, &wireId); },
-        [](D9CVertexDecl* decl) noexcept { dxmt9c_vdecl_release(decl); },
-        [&](D9CVertexDecl* decl) {
-          IDirect3DVertexDeclaration9* wrapper =
-              CreatePeVertexDecl(decl, this, shaderDeclarationContext(), &wireId);
-          if (wrapper) {
-            // Create must precede any failure cleanup because
-            // the wrapper destructor emits ObjectDestroy.
-            D3D9PeValidatedDeclaration validated{};
-            if (SUCCEEDED(D3D9PeValidateVertexDecl(wrapper, static_cast<IDirect3DDevice9*>(this),
-                                                   &validated))) {
-            }
-          }
-          return wrapper;
-        },
-        [](IDirect3DVertexDeclaration9* decl) noexcept { decl->Release(); },
-        [&](IDirect3DVertexDeclaration9* decl) {
-          if (!fvfDeclCache_.emplace(fvf, decl).second) return false;
-          // Hold only a private allocation ref in fvfDeclCache_ and drop the
-          // initial public ref so cached implicit decls never retain device_.
-          D3D9PeAcquirePrivateVertexDecl(decl);
-          decl->Release();
-          return true;
-        });
+    const auto result =
+        dxmt9::d3d9::pe::createImplicitFvfDeclTransaction<D9CVertexDecl*,
+                                                          IDirect3DVertexDeclaration9*>(
+            [&]() { return dxmt9c_device_create_vertex_declaration(dev_, tmp, &wireId); },
+            [](D9CVertexDecl* decl) noexcept { dxmt9c_vdecl_release(decl); },
+            [&](D9CVertexDecl* decl) {
+              IDirect3DVertexDeclaration9* wrapper =
+                  CreatePeVertexDecl(decl, this, shaderDeclarationContext(), &wireId);
+              if (wrapper) {
+                // Create must precede any failure cleanup because
+                // the wrapper destructor emits ObjectDestroy.
+                D3D9PeValidatedDeclaration validated{};
+                if (SUCCEEDED(D3D9PeValidateVertexDecl(
+                        wrapper, static_cast<IDirect3DDevice9*>(this), &validated))) {
+                }
+              }
+              return wrapper;
+            },
+            [](IDirect3DVertexDeclaration9* decl) noexcept { decl->Release(); },
+            [&](IDirect3DVertexDeclaration9* decl) {
+              if (!fvfDeclCache_.emplace(fvf, decl).second) return false;
+              // Hold only a private allocation ref in fvfDeclCache_ and drop the
+              // initial public ref so cached implicit decls never retain device_.
+              D3D9PeAcquirePrivateVertexDecl(decl);
+              decl->Release();
+              return true;
+            });
     if (!result) {
       return result.failure == dxmt9::d3d9::pe::ImplicitFvfDeclFailure::Backend ? D3DERR_INVALIDCALL
                                                                                 : E_OUTOFMEMORY;

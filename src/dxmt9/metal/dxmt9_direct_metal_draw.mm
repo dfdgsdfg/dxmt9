@@ -653,11 +653,10 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
       s.viewport.width == 0u || s.viewport.height == 0u || !cachedStageInUse_ ||
       !cachedStageInIndexed_ || cachedStageInUp_ || cachedStageInBaseVertexNeg_ ||
       draw.baseVertex < 0 || !hasBoundVolatile_ || !cachedStreamFreqValid_ || s.streamFreqDirty ||
-      !cachedIbViewValid_ ||
-      !s.indexBuffer || cachedIbHandle_ != s.indexBuffer || !cachedIbBuffer_.handle ||
-      !cachedIbGpuAddr_ || !inStreamBufferOverrides_.empty() || deferredOcclusionScope_ ||
-      activePassVisibilityCounting_ || tableTexInvalidated_ || tableBufInvalidated_ ||
-      bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
+      !cachedIbViewValid_ || !s.indexBuffer || cachedIbHandle_ != s.indexBuffer ||
+      !cachedIbBuffer_.handle || !cachedIbGpuAddr_ || !inStreamBufferOverrides_.empty() ||
+      deferredOcclusionScope_ || activePassVisibilityCounting_ || tableTexInvalidated_ ||
+      tableBufInvalidated_ || bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
       (s.dirtyStreamMask & cachedConsumedStreams_) || (dirty & allowed) != dirty) {
     if (countersEnabled_) {
       if (!cachedStageInValid_ || !cachedStageInUse_)
@@ -1114,7 +1113,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     std::uint64_t sh = 14695981039346656037ull;
     for (u32 m = cachedConsumedStreams_ & ~1u; m != 0u; m &= m - 1u) {
       const unsigned i = static_cast<unsigned>(std::countr_zero(m));
-      sh ^= (static_cast<std::uint64_t>(i) << 32u) | static_cast<std::uint64_t>(s.streams[i].stride);
+      sh ^=
+          (static_cast<std::uint64_t>(i) << 32u) | static_cast<std::uint64_t>(s.streams[i].stride);
       sh *= 1099511628211ull;
     }
     rawPullStridesHash = sh;

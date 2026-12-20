@@ -167,8 +167,7 @@ public:
         container != nullptr, delegatesRefcountToContainer);
     delegatesRefcountToContainer_ =
         dxmt9::d3d9::generated::comSubresourceDelegatesRefcount(ownershipKind);
-    containerIsDevice_ =
-        container_ != nullptr && container_ == static_cast<IUnknown*>(device_);
+    containerIsDevice_ = container_ != nullptr && container_ == static_cast<IUnknown*>(device_);
     holdsSwapChainPrivateRef_ =
         dxmt9::d3d9::generated::surfaceHoldsSwapChainPrivateRef(ownershipKind, containerIsDevice_);
     const bool tracksImplicitDefaultPool =

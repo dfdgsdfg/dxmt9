@@ -126,9 +126,8 @@ public:
   bool tryReleasePrivateNonTerminal() noexcept {
     auto packed = state_.load(std::memory_order_acquire);
     for (;;) {
-      const auto planned = planDualComTransition(unpackDualPublic(packed),
-                                                 unpackDualPrivate(packed),
-                                                 DualComAction::ReleasePrivate);
+      const auto planned = planDualComTransition(
+          unpackDualPublic(packed), unpackDualPrivate(packed), DualComAction::ReleasePrivate);
       if (!planned.valid) std::abort();
       if (planned.destroy) return false;
       const auto nextPacked = packDualComState(planned.nextPublic, planned.nextPrivate);

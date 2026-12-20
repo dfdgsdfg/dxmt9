@@ -1044,7 +1044,8 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                 outerSwz = *swz;
                 condBase = swz->src;
               }
-              if (const auto* cbinPtr = std::get_if<BinaryOp>(&mod.instructions[condBase.id].payload);
+              if (const auto* cbinPtr =
+                      std::get_if<BinaryOp>(&mod.instructions[condBase.id].payload);
                   cbinPtr && (cbinPtr->op == BinaryKind::Add || cbinPtr->op == BinaryKind::Sub) &&
                   mod.instructions[cbinPtr->lhs.id].type == instSnap.type &&
                   mod.instructions[cbinPtr->rhs.id].type == instSnap.type) {
@@ -1537,10 +1538,8 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
         }
         self(self, ln->body);
       } else if (auto* bn = std::get_if<BreakNode>(&node)) {
-        if (bn->cond.has_value() && bn->condBlock.valid() &&
-            bn->condBlock.id < mod.blocks.size()) {
-          if (const auto* cbr =
-                  std::get_if<CondBranch>(&mod.blocks[bn->condBlock.id].terminator)) {
+        if (bn->cond.has_value() && bn->condBlock.valid() && bn->condBlock.id < mod.blocks.size()) {
+          if (const auto* cbr = std::get_if<CondBranch>(&mod.blocks[bn->condBlock.id].terminator)) {
             *bn->cond = cbr->cond;
           }
         }
@@ -1644,7 +1643,8 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                 // Folded constant-true conditional break: emit `BlockNode{fromBlock}` so its
                 // `Branch{exitBlock}` emits the break-edge phi copies, then an unconditional break.
                 outNodes.push_back(BlockNode{bn->fromBlock});
-                outNodes.push_back(BreakNode{bn->fromBlock, bn->exitBlock, std::nullopt, BlockId{}});
+                outNodes.push_back(
+                    BreakNode{bn->fromBlock, bn->exitBlock, std::nullopt, BlockId{}});
                 continue;
               }
             }

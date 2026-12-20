@@ -142,15 +142,14 @@ std::uint8_t toColorWriteMask(u32 value);
     std::int32_t overrideAniso) noexcept {
   const bool hasOverride = overrideAniso >= 0;
   const std::uint32_t overrideLevel = hasOverride ? static_cast<std::uint32_t>(overrideAniso) : 0u;
-  return generated::resolveEffectiveAnisotropyWithOverride(minFilter, magFilter, rawMaxAniso,
-                                                           depthCompare, isFetch4, hasOverride,
-                                                           overrideLevel);
+  return generated::resolveEffectiveAnisotropyWithOverride(
+      minFilter, magFilter, rawMaxAniso, depthCompare, isFetch4, hasOverride, overrideLevel);
 }
 
 // R-BACK-3.24: global mipmap LOD bias + optional negative-bias clamp while
 // preserving ATI Fetch4 sentinel DWORDs (`GET4` / `GET1`) at 0.0f.
-[[nodiscard]] inline constexpr float computeEffectiveSamplerLodBias(
-    u32 rawBias, float globalBias, bool clampNegative) noexcept {
+[[nodiscard]] inline constexpr float computeEffectiveSamplerLodBias(u32 rawBias, float globalBias,
+                                                                    bool clampNegative) noexcept {
   if (generated::isFetch4Sentinel(rawBias)) {
     return 0.0f;
   }

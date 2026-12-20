@@ -867,16 +867,14 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
   };
   auto requireDiffuseRead = [&]() -> bool {
     if (!srcLayout.diffuse) return false;
-    srcReadBytes[srcLayout.diffuseStream] =
-        std::max(srcReadBytes[srcLayout.diffuseStream],
-                 srcLayout.diffuseOffset + srcLayout.diffuseBytes);
+    srcReadBytes[srcLayout.diffuseStream] = std::max(
+        srcReadBytes[srcLayout.diffuseStream], srcLayout.diffuseOffset + srcLayout.diffuseBytes);
     return true;
   };
   auto requireSpecularRead = [&]() -> bool {
     if (!srcLayout.specular) return false;
-    srcReadBytes[srcLayout.specularStream] =
-        std::max(srcReadBytes[srcLayout.specularStream],
-                 srcLayout.specularOffset + srcLayout.specularBytes);
+    srcReadBytes[srcLayout.specularStream] = std::max(
+        srcReadBytes[srcLayout.specularStream], srcLayout.specularOffset + srcLayout.specularBytes);
     return true;
   };
   auto requireMaterialColorRead = [&](DWORD source) -> bool {

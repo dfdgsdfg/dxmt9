@@ -575,13 +575,12 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     }
     const std::uint32_t factorMilli = d3d9::generated::clampMetalFxSpatialFactorMilli(
         static_cast<std::uint32_t>(std::lround(rtCfg.metalFxSpatialFactor * 1000.0f)));
-    const std::uint32_t layerWidth =
-        metalFxSupported ? d3d9::generated::computeMetalFxScaledDim(params.width, factorMilli, 8192u)
-                         : params.width;
-    const std::uint32_t layerHeight =
-        metalFxSupported
-            ? d3d9::generated::computeMetalFxScaledDim(params.height, factorMilli, 8192u)
-            : params.height;
+    const std::uint32_t layerWidth = metalFxSupported ? d3d9::generated::computeMetalFxScaledDim(
+                                                            params.width, factorMilli, 8192u)
+                                                      : params.width;
+    const std::uint32_t layerHeight = metalFxSupported ? d3d9::generated::computeMetalFxScaledDim(
+                                                             params.height, factorMilli, 8192u)
+                                                       : params.height;
     const AcquireParams acquireParams{
         .width = layerWidth,
         .height = layerHeight,
@@ -729,10 +728,10 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       const std::uint32_t srcH =
           sourceMtlTex ? static_cast<std::uint32_t>([sourceMtlTex height]) : 0u;
       if (sourceMtlTex && drawableMtlTex &&
-          d3d9::generated::metalFxSpatialEligible(
-              rtCfg.metalFxSpatial, metalFxSupported, srcW, srcH,
-              static_cast<std::uint32_t>(targetWidth), static_cast<std::uint32_t>(targetHeight),
-              applyGamma)) {
+          d3d9::generated::metalFxSpatialEligible(rtCfg.metalFxSpatial, metalFxSupported, srcW,
+                                                  srcH, static_cast<std::uint32_t>(targetWidth),
+                                                  static_cast<std::uint32_t>(targetHeight),
+                                                  applyGamma)) {
         const MTLPixelFormat srcFmt = [sourceMtlTex pixelFormat];
         const MTLPixelFormat dstFmt = [drawableMtlTex pixelFormat];
         const bool perceptual =
@@ -756,21 +755,21 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           metalFxScaler_.reset();
           Class descClass = loadMetalFxSpatialDescriptorClass();
           if (descClass) {
-            auto fxDesc = metal_direct::adoptObjC<MTLFXSpatialScalerDescriptor*>(
-                [[descClass alloc] init]);
+            auto fxDesc =
+                metal_direct::adoptObjC<MTLFXSpatialScalerDescriptor*>([[descClass alloc] init]);
             fxDesc.get().colorTextureFormat = srcFmt;
             fxDesc.get().outputTextureFormat = dstFmt;
             fxDesc.get().inputWidth = srcW;
             fxDesc.get().inputHeight = srcH;
             fxDesc.get().outputWidth = targetWidth;
             fxDesc.get().outputHeight = targetHeight;
-            fxDesc.get().colorProcessingMode =
-                perceptual ? MTLFXSpatialScalerColorProcessingModePerceptual
-                           : MTLFXSpatialScalerColorProcessingModeLinear;
-            id<MTL4FXSpatialScaler> scaler = [fxDesc.get()
-                newSpatialScalerWithDevice:mtlDevice
-                                  compiler:metal_direct::objcGet<id<MTL4Compiler>>(
-                                               metalFxCompiler_)];
+            fxDesc.get().colorProcessingMode = perceptual
+                                                   ? MTLFXSpatialScalerColorProcessingModePerceptual
+                                                   : MTLFXSpatialScalerColorProcessingModeLinear;
+            id<MTL4FXSpatialScaler> scaler =
+                [fxDesc.get() newSpatialScalerWithDevice:mtlDevice
+                                                compiler:metal_direct::objcGet<id<MTL4Compiler>>(
+                                                             metalFxCompiler_)];
             if (scaler) {
               metalFxScaler_ =
                   metal_direct::adoptRetainedObjC<metal_base::Mtl4FxSpatialScalerTag>(scaler);
@@ -795,9 +794,9 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
             if (id<MTL4ComputeCommandEncoder> barrierEnc = [cb computeCommandEncoder]) {
               for (std::uint8_t fi = 0u; fi < sync.render.fenceCount; ++fi) {
                 if (sync.render.waitFences[fi]) {
-                  [barrierEnc
-                      waitForFence:metal_direct::objcCast<id<MTLFence>>(sync.render.waitFences[fi])
-                      beforeEncoderStages:MTLStageDispatch];
+                  [barrierEnc waitForFence:metal_direct::objcCast<id<MTLFence>>(
+                                               sync.render.waitFences[fi])
+                       beforeEncoderStages:MTLStageDispatch];
                 }
               }
               if (sync.render.needsBarrier) {
@@ -833,8 +832,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                      "dxmt9.metalFxSpatial scaler unavailable for %ux%u -> %llux%llu (fmt %u->%u); "
                      "falling back to unscaled presentation",
                      srcW, srcH, static_cast<unsigned long long>(targetWidth),
-                     static_cast<unsigned long long>(targetHeight),
-                     static_cast<unsigned>(srcFmt), static_cast<unsigned>(dstFmt));
+                     static_cast<unsigned long long>(targetHeight), static_cast<unsigned>(srcFmt),
+                     static_cast<unsigned>(dstFmt));
         }
       }
       if (!encodedPrimary && sync.allowBlit && !output_ && !layerFramebufferOnlyEnabled() &&
@@ -849,11 +848,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
             }
           }
           if (sync.blit.needsBarrier) {
-            [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
-                             beforeStages:MTLStageBlit
-                        visibilityOptions:sync.blit.needsDeviceVisibility
-                                              ? MTL4VisibilityOptionDevice
-                                              : MTL4VisibilityOptionNone];
+            [comp
+                barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
+                           beforeStages:MTLStageBlit
+                      visibilityOptions:sync.blit.needsDeviceVisibility ? MTL4VisibilityOptionDevice
+                                                                        : MTL4VisibilityOptionNone];
           }
           [comp setLabel:@"PresentBlit4"];
           [comp copyFromTexture:sourceMtlTex
@@ -979,8 +978,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           if (!renderSyncConsumed) {
             for (std::uint8_t fi = 0u; fi < sync.render.fenceCount; ++fi) {
               if (sync.render.waitFences[fi]) {
-                [mirrorEnc
-                    waitForFence:metal_direct::objcCast<id<MTLFence>>(sync.render.waitFences[fi])
+                [mirrorEnc waitForFence:metal_direct::objcCast<id<MTLFence>>(
+                                            sync.render.waitFences[fi])
                     beforeEncoderStages:MTLStageFragment];
               }
             }

@@ -101,15 +101,15 @@ void testHudFormattingAndThrottle() {
   // R-BACK-6.15: MetalFX Spatial target scaling and fallback eligibility.
   check(dxmt9::d3d9::generated::computeMetalFxScaledDim(1280u, 2000u, 4096u) == 2560u,
         "2.0x spatial factor scales 1280 -> 2560");
-  check(dxmt9::d3d9::generated::metalFxSpatialEligible(true, true, 1280u, 720u, 2560u, 1440u,
-                                                       false),
-        "upscaling with HW support and identity gamma is eligible");
-  check(!dxmt9::d3d9::generated::metalFxSpatialEligible(true, true, 1280u, 720u, 1280u, 720u,
-                                                        false),
-        "1:1 non-upscaling target falls back cleanly");
-  check(!dxmt9::d3d9::generated::metalFxSpatialEligible(true, true, 1280u, 720u, 2560u, 1440u,
-                                                        true),
-        "non-identity gamma ramp falls back cleanly");
+  check(
+      dxmt9::d3d9::generated::metalFxSpatialEligible(true, true, 1280u, 720u, 2560u, 1440u, false),
+      "upscaling with HW support and identity gamma is eligible");
+  check(
+      !dxmt9::d3d9::generated::metalFxSpatialEligible(true, true, 1280u, 720u, 1280u, 720u, false),
+      "1:1 non-upscaling target falls back cleanly");
+  check(
+      !dxmt9::d3d9::generated::metalFxSpatialEligible(true, true, 1280u, 720u, 2560u, 1440u, true),
+      "non-identity gamma ramp falls back cleanly");
 
   dxmt9::HudFrameMetrics m{};
   m.frames = 10;

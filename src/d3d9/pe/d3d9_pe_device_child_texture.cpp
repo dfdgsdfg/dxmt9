@@ -404,9 +404,9 @@ public:
               }
             }
             bool levelMissing = false;
-            const auto* entry = resolveCachedLevelSurface(
-                t_, levelSurfaces_, level, levelMissing, level0DescValid_ ? &level0Desc_ : nullptr,
-                levelCount_, level);
+            const auto* entry = resolveCachedLevelSurface(t_, levelSurfaces_, level, levelMissing,
+                                                          level0DescValid_ ? &level0Desc_ : nullptr,
+                                                          levelCount_, level);
             if (entry) {
               const PeBorrowedSurfaceHandle borrowed{&entry->wire, &entry->desc, entry->descValid};
               return dxmt9::d3d9::pe::surface_child_detail::createPeChildLevelSurface(
@@ -883,19 +883,17 @@ public:
               if (deriveTextureLevelDesc(true, level0Desc_, levelCount_, level, &derived)) {
                 derived.resourceType = D3DRTYPE_SURFACE;
                 derived.depth = 1u;
-                const PeLazyLevelSurfaceSource lazySource{t_,          &levelSurfaces_,
-                                                          &level0Desc_, idx,
-                                                          levelCount_, level,
-                                                          derived};
+                const PeLazyLevelSurfaceSource lazySource{
+                    t_, &levelSurfaces_, &level0Desc_, idx, levelCount_, level, derived};
                 return dxmt9::d3d9::pe::surface_child_detail::createPeChildLevelSurface(
                     nullptr, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true,
                     nullptr, 0, &wireObject_, idx, nullptr, nullptr, &lazySource);
               }
             }
             bool levelMissing = false;
-            const auto* entry = resolveCachedLevelSurface(
-                t_, levelSurfaces_, idx, levelMissing, level0DescValid_ ? &level0Desc_ : nullptr,
-                levelCount_, level);
+            const auto* entry = resolveCachedLevelSurface(t_, levelSurfaces_, idx, levelMissing,
+                                                          level0DescValid_ ? &level0Desc_ : nullptr,
+                                                          levelCount_, level);
             if (entry) {
               const PeBorrowedSurfaceHandle borrowed{&entry->wire, &entry->desc, entry->descValid};
               return dxmt9::d3d9::pe::surface_child_detail::createPeChildLevelSurface(

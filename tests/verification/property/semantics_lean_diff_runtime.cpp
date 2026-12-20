@@ -999,9 +999,9 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
   };
   std::vector<FfpMstreamCase> ffpMstreamCases;
   const unsigned testStreams[] = {0u, 1u, 2u, 7u, 15u, 16u};
-  const std::pair<unsigned, unsigned> testUsages[] = {{0u, 0u},  {9u, 0u},  {3u, 0u}, {10u, 0u},
-                                                      {10u, 1u}, {4u, 0u},  {1u, 0u}, {2u, 0u},
-                                                      {5u, 0u},  {5u, 7u},  {5u, 8u}, {13u, 0u}};
+  const std::pair<unsigned, unsigned> testUsages[] = {{0u, 0u},  {9u, 0u}, {3u, 0u}, {10u, 0u},
+                                                      {10u, 1u}, {4u, 0u}, {1u, 0u}, {2u, 0u},
+                                                      {5u, 0u},  {5u, 7u}, {5u, 8u}, {13u, 0u}};
   const unsigned testTypes[] = {0u, 1u, 2u, 3u, 4u, 5u, 6u};
   for (unsigned st : testStreams) {
     for (const auto& [us, ui] : testUsages) {
@@ -1010,7 +1010,7 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
         const unsigned nn = (dt & 1u) ? bit : 0x7u;
         const unsigned vo = (dt & 2u) ? bit : 0x7u;
         const unsigned strd = (dt == 6u) ? 6u : ((dt == 0u) ? 0u : 12u);
-        const unsigned frq = (st == 1u && dt == 4u) ? 0x80000000u
+        const unsigned frq = (st == 1u && dt == 4u)   ? 0x80000000u
                              : (st == 2u && dt == 1u) ? 0x80000002u
                                                       : 1u;
         ffpMstreamCases.push_back({st, us, ui, dt, nn, vo, strd, frq});
@@ -1073,11 +1073,11 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     unsigned en, hw, sw, sh, milli, maxDim, gm;
   };
   const std::vector<MetalFxCase> metalFxCases{
-      {0u, 1u, 1280u, 720u, 2000u, 4096u, 0u},  {1u, 0u, 1280u, 720u, 2000u, 4096u, 0u},
-      {1u, 1u, 1280u, 720u, 500u, 4096u, 0u},   {1u, 1u, 1280u, 720u, 1000u, 4096u, 0u},
-      {1u, 1u, 1280u, 720u, 1500u, 4096u, 0u},  {1u, 1u, 1280u, 720u, 2000u, 4096u, 0u},
-      {1u, 1u, 1280u, 720u, 5000u, 4096u, 0u},  {1u, 1u, 1280u, 720u, 2000u, 4096u, 1u},
-      {1u, 1u, 0u, 720u, 2000u, 4096u, 0u},     {1u, 1u, 3840u, 2160u, 2000u, 3840u, 0u},
+      {0u, 1u, 1280u, 720u, 2000u, 4096u, 0u}, {1u, 0u, 1280u, 720u, 2000u, 4096u, 0u},
+      {1u, 1u, 1280u, 720u, 500u, 4096u, 0u},  {1u, 1u, 1280u, 720u, 1000u, 4096u, 0u},
+      {1u, 1u, 1280u, 720u, 1500u, 4096u, 0u}, {1u, 1u, 1280u, 720u, 2000u, 4096u, 0u},
+      {1u, 1u, 1280u, 720u, 5000u, 4096u, 0u}, {1u, 1u, 1280u, 720u, 2000u, 4096u, 1u},
+      {1u, 1u, 0u, 720u, 2000u, 4096u, 0u},    {1u, 1u, 3840u, 2160u, 2000u, 3840u, 0u},
   };
   for (const auto& c : metalFxCases) {
     cmds.push_back("METALFX_SPATIAL " + std::to_string(c.en) + " " + std::to_string(c.hw) + " " +
@@ -1157,15 +1157,16 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
   for (const auto& c : ffpMstreamCases) {
     unsigned eAc = 99u, eSlot = 99u, eCp = 99u, eElig = 99u;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eAc, &eSlot, &eCp, &eElig), 4);
-    CHECK_EQ(shaders::generated::classifyFfpDeclAttribute(c.stream, c.usage, c.usageIdx, c.declType),
-             eAc);
+    CHECK_EQ(
+        shaders::generated::classifyFfpDeclAttribute(c.stream, c.usage, c.usageIdx, c.declType),
+        eAc);
     CHECK_EQ(shaders::generated::ffpStreamBufferSlot(c.stream), eSlot);
     CHECK_EQ(shaders::generated::ffpDeclTypeComponents(c.declType), eCp);
-    CHECK_EQ(shaders::generated::ffpStageInStreamEligible(c.stream, c.nnMask, c.voMask, c.stride,
-                                                          c.freq)
-                 ? 1u
-                 : 0u,
-             eElig);
+    CHECK_EQ(
+        shaders::generated::ffpStageInStreamEligible(c.stream, c.nnMask, c.voMask, c.stride, c.freq)
+            ? 1u
+            : 0u,
+        eElig);
   }
 
   for (const auto& c : comDualCases) {

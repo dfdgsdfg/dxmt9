@@ -557,8 +557,7 @@ private:
           convert::toSamplerBorderColor(states[core::SAMP_BORDER_COLOR]));
     }
     const std::uint64_t cmp = depthCompare ? 1ull : 0ull;
-    const bool isFetch4 =
-        convert::generated::isFetch4Sentinel(states[core::SAMP_MIPMAP_LOD_BIAS]);
+    const bool isFetch4 = convert::generated::isFetch4Sentinel(states[core::SAMP_MIPMAP_LOD_BIAS]);
     const std::uint64_t aniso = convert::toEffectiveMaxAnisotropyWithOverride(
         rawMin, rawMag, states[core::SAMP_MAX_ANISOTROPY], depthCompare, isFetch4, overrideAniso);
     const std::uint32_t effLod = (mipMode == metal_base::SamplerMipFilter::NotMipmapped)

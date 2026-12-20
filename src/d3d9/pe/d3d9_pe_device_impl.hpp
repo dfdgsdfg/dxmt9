@@ -547,7 +547,6 @@ public:
   }
 
 private:
-
   /* bound resource tracking (AddRef'd) */
   IDirect3DBaseTexture9* textures_[D9C_DRAW_PACKET_MAX_TEXTURES] = {};
   IDirect3DVertexShader9* vs_ = nullptr;
@@ -1807,10 +1806,9 @@ public:
                      pBuf, dxmt9::d3d9::pe::peVertexBufferVtable,
                      static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
         recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-          dxmt9::d3d9::pe::swapHotChildRef(streamSrc_[stream], pBuf, hdr,
-                                           dxmt9::d3d9::pe::peVertexBufferVtable,
-                                           D3D9PeAcquirePrivateVertexBuffer,
-                                           D3D9PeReleasePrivateVertexBuffer);
+          dxmt9::d3d9::pe::swapHotChildRef(
+              streamSrc_[stream], pBuf, hdr, dxmt9::d3d9::pe::peVertexBufferVtable,
+              D3D9PeAcquirePrivateVertexBuffer, D3D9PeReleasePrivateVertexBuffer);
           binding.buffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
           binding.offset = offset;
           binding.stride = stride;

@@ -830,8 +830,7 @@ void testMultiStreamFixedFunctionDeclaration() {
   const auto extPullSrc = dxmt9::ffp::makeFfpVertexSource(key, extPullCtx);
   checkContains(extPullSrc, "dxmt9_load_u8x4_unorm(stream1, base1 + 0u)",
                 "pull decodes UBYTE4N COLOR0");
-  checkContains(extPullSrc, "dxmt9_load_dec3n(stream1, base1 + 4u)",
-                "pull decodes DEC3N NORMAL");
+  checkContains(extPullSrc, "dxmt9_load_dec3n(stream1, base1 + 4u)", "pull decodes DEC3N NORMAL");
   checkContains(extPullSrc, "dxmt9_load_f16x2(stream2, base2 + 0u)",
                 "pull decodes FLOAT16_2 TEXCOORD0");
 
@@ -840,7 +839,8 @@ void testMultiStreamFixedFunctionDeclaration() {
   extDescStride2.vertexDecl.streams[1].stride = 16u;
   const auto extLayout2 = dxmt9::ffp::decodeFixedFunctionVertexLayout(extDescStride2.vertexDecl);
   check(extLayout2.has_value(), "stride-changed multi-stream FFP decodes");
-  check(extLayout->hash != extLayout2->hash, "RawBufferPull FFP hash tracks non-zero stream stride");
+  check(extLayout->hash != extLayout2->hash,
+        "RawBufferPull FFP hash tracks non-zero stream stride");
   checkEq(dxmt9::ffp::hashFixedFunctionLayoutForStageIn(*extLayout),
           dxmt9::ffp::hashFixedFunctionLayoutForStageIn(*extLayout2),
           "StageIn FFP hash deduplicates across dynamic runtime strides");

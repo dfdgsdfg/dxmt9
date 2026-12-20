@@ -598,10 +598,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetIndices(IDirect3DIndexBuffer9* pIBu
             pIBuf, dxmt9::d3d9::pe::peIndexBufferVtable, static_cast<IDirect3DDevice9*>(this),
             D9C_CHUNK_HANDLE_KIND_BUFFER)) {
       recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
-        dxmt9::d3d9::pe::swapHotChildRef(indexBuf_, pIBuf, hdr,
-                                         dxmt9::d3d9::pe::peIndexBufferVtable,
-                                         D3D9PeAcquirePrivateIndexBuffer,
-                                         D3D9PeReleasePrivateIndexBuffer);
+        dxmt9::d3d9::pe::swapHotChildRef(
+            indexBuf_, pIBuf, hdr, dxmt9::d3d9::pe::peIndexBufferVtable,
+            D3D9PeAcquirePrivateIndexBuffer, D3D9PeReleasePrivateIndexBuffer);
         recorderState_.peBindingView.indexBuffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
         if (semanticRecorderState_) {
           semanticRecorderState_->chunkRetainedIndexBuffer = false;
@@ -781,9 +780,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
         return D3DERR_INVALIDCALL;
       }
       if (semanticRecorderState_) {
-        if (IDirect3DSurface9* cached = CreatePeSurface(
-                s, this, static_cast<IDirect3DDevice9*>(this), surfaceTextureContext(), false,
-                nullptr, 0, nullptr, &wireId)) {
+        if (IDirect3DSurface9* cached =
+                CreatePeSurface(s, this, static_cast<IDirect3DDevice9*>(this),
+                                surfaceTextureContext(), false, nullptr, 0, nullptr, &wireId)) {
           D3D9PeBackBufferCacheCredit::acquire(cached);
           semanticRecorderState_->implicitDepthStencilSurface = cached;
           cached->Release();

@@ -910,8 +910,8 @@ DirectWireIngressStatus submitPreservedChunk(
     if (chunkHasReadback && lastReadbackSeqOut && admittedSeq != 0u) {
       auto cur = lastReadbackSeqOut->load(std::memory_order_relaxed);
       while (cur < admittedSeq &&
-             !lastReadbackSeqOut->compare_exchange_weak(
-                 cur, admittedSeq, std::memory_order_release, std::memory_order_relaxed)) {
+             !lastReadbackSeqOut->compare_exchange_weak(cur, admittedSeq, std::memory_order_release,
+                                                        std::memory_order_relaxed)) {
       }
     }
     if (tracing::enabled() && traceWork != 0u) {
@@ -1155,9 +1155,8 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     }
   };
   auto dropDeferredOnFailStop = [&]() noexcept {
-    if (auto deferred =
-            std::static_pointer_cast<DeferredSharedCommandIngestState>(
-                std::move(device->deferredSharedCommandIngest))) {
+    if (auto deferred = std::static_pointer_cast<DeferredSharedCommandIngestState>(
+            std::move(device->deferredSharedCommandIngest))) {
       if (!deferred->touchedWarmSlots.empty()) {
         device->warmPinCache.finishCapture(deferred->touchedWarmSlots, 0u, false);
         deferred->touchedWarmSlots.clear();
@@ -1187,10 +1186,10 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       }
       std::uint64_t slotPresentOrdinal = 0u;
       std::uint64_t observedPresentOrd = 0u;
-      const auto retryStatus = submitPreservedChunk(
-          deferred->owned, deferred->queryIssues, deferred->touchedWarmSlots, 0u, queue, waitIfFull,
-          &slotPresentOrdinal, &device->warmPinCache, &observedPresentOrd,
-          &device->lastAdmittedReadbackSeqId);
+      const auto retryStatus =
+          submitPreservedChunk(deferred->owned, deferred->queryIssues, deferred->touchedWarmSlots,
+                               0u, queue, waitIfFull, &slotPresentOrdinal, &device->warmPinCache,
+                               &observedPresentOrd, &device->lastAdmittedReadbackSeqId);
       if (retryStatus != DirectWireIngressStatus::Accepted) {
         if (retryStatus == DirectWireIngressStatus::QueueRejected && !waitIfFull &&
             !queue.isStoppedOrFailStoppedFast()) {

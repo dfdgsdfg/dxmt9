@@ -730,8 +730,7 @@ public:
       return hr;
     }
     if (context_ && valuePlan.publishLive()) {
-      const HRESULT commitHr =
-          context_->CommitStateBlockApplyForChild(saved_, captureDisposition_);
+      const HRESULT commitHr = context_->CommitStateBlockApplyForChild(saved_, captureDisposition_);
       if (FAILED(commitHr)) {
         dxmt9DeviceDebugLog("stateblock_apply -> hr=0x%08x", (unsigned)commitHr);
         return commitHr;
@@ -809,7 +808,8 @@ public:
         context_(recorder),
         extended_(extended),
         isPrimary_(isPrimary),
-        tracksResetPoolDefault_(dxmt9::d3d9::generated::swapChainTracksResetPoolDefault(isPrimary)) {
+        tracksResetPoolDefault_(
+            dxmt9::d3d9::generated::swapChainTracksResetPoolDefault(isPrimary)) {
     if (device_) device_->AddRef();
     if (tracksResetPoolDefault_ && context_) {
       if (auto* surfCtx = context_->surfaceTextureContextForChild()) {

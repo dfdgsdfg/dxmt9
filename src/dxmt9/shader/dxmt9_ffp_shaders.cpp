@@ -498,7 +498,8 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
       }
     }
     for (u32 st = 0; st < core::kMaxStreams; ++st) {
-      layout.streamStrides[st] = decl.streams[st].stride ? decl.streams[st].stride : computedStrides[st];
+      layout.streamStrides[st] =
+          decl.streams[st].stride ? decl.streams[st].stride : computedStrides[st];
     }
     layout.stride = layout.streamStrides[0];
     if (layout.valid) {
@@ -543,8 +544,8 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
     if (lastBetaIsIndices) {
       layout.hasBlendIndices = true;
       layout.blendIndicesIsD3dColor = ((fvf & 0x8000u) != 0u) && ((fvf & 0x1000u) == 0u);
-      layout.blendIndicesType = static_cast<u8>(
-          layout.blendIndicesIsD3dColor ? kD3DDeclTypeD3DColor : kD3DDeclTypeUByte4);
+      layout.blendIndicesType = static_cast<u8>(layout.blendIndicesIsD3dColor ? kD3DDeclTypeD3DColor
+                                                                              : kD3DDeclTypeUByte4);
       layout.blendIndicesOffset = offset + weightCount * 4u;
     }
     offset += static_cast<u32>(posInfo->betaCount) * 4u;
@@ -725,10 +726,9 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
           << " aBlendWeight [[attribute(5)]];\n";
     }
     if (layout->hasBlendIndices) {
-      const u8 biDescType =
-          (layout->blendIndicesType == static_cast<u8>(kD3DDeclTypeD3DColor))
-              ? static_cast<u8>(kD3DDeclTypeUByte4)
-              : layout->blendIndicesType;
+      const u8 biDescType = (layout->blendIndicesType == static_cast<u8>(kD3DDeclTypeD3DColor))
+                                ? static_cast<u8>(kD3DDeclTypeUByte4)
+                                : layout->blendIndicesType;
       out << "  " << shaders::vertexFormatInfo(biDescType).mslType
           << " aBlendIndices [[attribute(6)]];\n";
     }
@@ -766,7 +766,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
            << layout->stride << "u;\n";
     shader << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
     if ((pullStreamMask & 1u) != 0u) {
-      shader << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
+      shader
+          << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
       shader << "  (void)base;\n";
     } else {
       shader << "  (void)stride;\n";
@@ -807,10 +808,9 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  out.position = float4(ndc * clipW, inPosition.z * clipW, clipW);\n";
     if (shaders::vsoutEmitColor(context.vsOutLayout) && layout->hasDiffuse) {
       out << "  out.color = "
-          << (useStageIn
-                  ? shaders::emitStageInToFloat4Expr(layout->diffuseType, "stageIn.aDiffuse")
-                  : rawPullFloat4Expr(layout->diffuseType, layout->diffuseStream,
-                                      layout->diffuseOffset))
+          << (useStageIn ? shaders::emitStageInToFloat4Expr(layout->diffuseType, "stageIn.aDiffuse")
+                         : rawPullFloat4Expr(layout->diffuseType, layout->diffuseStream,
+                                             layout->diffuseOffset))
           << ";\n";
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
       out << "  out.color = float4(1.0);\n";
@@ -1091,10 +1091,9 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  out.position.xy += ffpVs.halfPixelFixup * out.position.w;\n";
     if (shaders::vsoutEmitColor(context.vsOutLayout) && layout->hasDiffuse) {
       out << "  out.color = "
-          << (useStageIn
-                  ? shaders::emitStageInToFloat4Expr(layout->diffuseType, "stageIn.aDiffuse")
-                  : rawPullFloat4Expr(layout->diffuseType, layout->diffuseStream,
-                                      layout->diffuseOffset))
+          << (useStageIn ? shaders::emitStageInToFloat4Expr(layout->diffuseType, "stageIn.aDiffuse")
+                         : rawPullFloat4Expr(layout->diffuseType, layout->diffuseStream,
+                                             layout->diffuseOffset))
           << ";\n";
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
       out << "  out.color = float4(1.0);\n";
@@ -1190,10 +1189,10 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       shaders::vsoutEmitColor(context.vsOutLayout)
           ? std::string("out.color")
           : ((layout && !layout->preTransformed && layout->hasDiffuse)
-                 ? (useStageIn ? shaders::emitStageInToFloat4Expr(layout->diffuseType,
-                                                                  "stageIn.aDiffuse")
-                               : rawPullFloat4Expr(layout->diffuseType, layout->diffuseStream,
-                                                   layout->diffuseOffset))
+                 ? (useStageIn
+                        ? shaders::emitStageInToFloat4Expr(layout->diffuseType, "stageIn.aDiffuse")
+                        : rawPullFloat4Expr(layout->diffuseType, layout->diffuseStream,
+                                            layout->diffuseOffset))
                  : std::string("float4(1.0)"));
   const std::string lightingSpecularExpr =
       shaders::vsoutEmitSecondaryColor(context.vsOutLayout)

@@ -1301,8 +1301,7 @@ void runAudit7BreakNodeAndCmpReallocInvariants() {
     dxmt9::drawshader::ShaderSourceContext breakCtx{};
     lowerRuntimeAbi(mod, nullptr, breakCtx);
     const auto msl = tryEmitRuntimeMsl(mod).value();
-    checkNotContains(msl, "v4294967295",
-                     "folded BreakNode must never emit invalidated kInvalidId");
+    checkNotContains(msl, "v4294967295", "folded BreakNode must never emit invalidated kInvalidId");
   }
 
   // 2) CMP-to-Select `(k - x) >= 0` with forced vector reallocation (A7-P0-S1)
@@ -1343,8 +1342,7 @@ void runAudit7BreakNodeAndCmpReallocInvariants() {
     const ValueId a = addInst(ValueType::f32Ty(4u), ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}});
     const ValueId b = addInst(ValueType::f32Ty(4u), ConstFloat4{{0.0f, 1.0f, 0.0f, 1.0f}});
     const ValueId subKx = addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, k, x});
-    const ValueId cmpSel =
-        addInst(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, subKx, a, b});
+    const ValueId cmpSel = addInst(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, subKx, a, b});
     const ValueId vecRcp = addInst(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Rcp, x});
     const ValueId vecPow = addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, vecRcp, x});
     const ValueId combined =

@@ -728,10 +728,9 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     if (useStageIn) {
       return b.emit(ValueType::f32Ty(4u), LoadInput{inId});
     }
-    const u32 stStride =
-        stream < core::kMaxStreams && layout->streamStrides[stream] != 0u
-            ? layout->streamStrides[stream]
-            : layout->stride;
+    const u32 stStride = stream < core::kMaxStreams && layout->streamStrides[stream] != 0u
+                             ? layout->streamStrides[stream]
+                             : layout->stride;
     return b.emit(ValueType::f32Ty(4u), LoadVertexStream{static_cast<u8>(stream), offset, d3dType,
                                                          static_cast<u16>(stStride), inId});
   };
@@ -785,24 +784,21 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   };
 
   // Load diffuse / specular / pointSize / texcoords on demand, caching each attribute once.
-  const u8 posType =
-      layout->positionType <= 16u
-          ? layout->positionType
-          : static_cast<u8>(layout->positionComponents == 4u ? ffp::kD3DDeclTypeFloat4
-                                                             : ffp::kD3DDeclTypeFloat3);
+  const u8 posType = layout->positionType <= 16u ? layout->positionType
+                                                 : static_cast<u8>(layout->positionComponents == 4u
+                                                                       ? ffp::kD3DDeclTypeFloat4
+                                                                       : ffp::kD3DDeclTypeFloat3);
   ValueId rawPos =
       registerAttr(0u, layout->positionStream, static_cast<u16>(layout->positionOffset), posType);
 
-  ValueId diffuseVal =
-      layout->hasDiffuse
-          ? registerAttr(2u, layout->diffuseStream, static_cast<u16>(layout->diffuseOffset),
-                         layout->diffuseType)
-          : b.cF4Splat(1.0f);
-  ValueId specularVal =
-      layout->hasSpecular
-          ? registerAttr(3u, layout->specularStream, static_cast<u16>(layout->specularOffset),
-                         layout->specularType)
-          : b.cF4Splat(0.0f);
+  ValueId diffuseVal = layout->hasDiffuse ? registerAttr(2u, layout->diffuseStream,
+                                                         static_cast<u16>(layout->diffuseOffset),
+                                                         layout->diffuseType)
+                                          : b.cF4Splat(1.0f);
+  ValueId specularVal = layout->hasSpecular ? registerAttr(3u, layout->specularStream,
+                                                           static_cast<u16>(layout->specularOffset),
+                                                           layout->specularType)
+                                            : b.cF4Splat(0.0f);
 
   std::array<ValueId, kMaxTextureStages> loadedTexAttrs{};
   auto loadVertexTexcoord = [&](u32 tcIdx) -> ValueId {
@@ -858,8 +854,8 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     const ValueId inPosition = b.merge4(rawPos, b.cF4Splat(1.0f), 0x8u);
     const ValueId inNormal =
         layout->hasNormal
-            ? b.merge4(registerAttr(1u, layout->normalStream, static_cast<u16>(layout->normalOffset),
-                                    layout->normalType),
+            ? b.merge4(registerAttr(1u, layout->normalStream,
+                                    static_cast<u16>(layout->normalOffset), layout->normalType),
                        b.cF4Splat(0.0f), 0x8u)
             : b.cF4Splat(0.0f);
 
@@ -910,10 +906,9 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
       const bool indexed = indexedBlend;
       ValueId rawIndices{};
       if (indexed) {
-        const u8 biType =
-            (layout->blendIndicesType == static_cast<u8>(ffp::kD3DDeclTypeD3DColor))
-                ? static_cast<u8>(ffp::kD3DDeclTypeUByte4)
-                : layout->blendIndicesType;
+        const u8 biType = (layout->blendIndicesType == static_cast<u8>(ffp::kD3DDeclTypeD3DColor))
+                              ? static_cast<u8>(ffp::kD3DDeclTypeUByte4)
+                              : layout->blendIndicesType;
         rawIndices = registerAttr(6u, layout->blendIndicesStream,
                                   static_cast<u16>(layout->blendIndicesOffset), biType);
       }
@@ -1183,12 +1178,12 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
 
   // Point size + distance attenuation + clamp.
   if (outPointSize.valid()) {
-    ValueId psize = layout->hasPointSize
-                        ? b.lane(registerAttr(4u, layout->pointSizeStream,
-                                              static_cast<u16>(layout->pointSizeOffset),
-                                              layout->pointSizeType),
-                                 0u)
-                        : b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSize));
+    ValueId psize =
+        layout->hasPointSize
+            ? b.lane(registerAttr(4u, layout->pointSizeStream,
+                                  static_cast<u16>(layout->pointSizeOffset), layout->pointSizeType),
+                     0u)
+            : b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSize));
     if (shaders::generated::pointScaleActive(layout->preTransformed, key.pointScaleEnable)) {
       const ValueId pDist = b.length3(cameraPos);
       const ValueId scaleA = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleA));

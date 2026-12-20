@@ -301,8 +301,7 @@ std::expected<DrawShaderArtifact, std::string> makeDrawShaderArtifact(
 
   return std::visit(
       util::Overloaded{
-          [&](const ShaderRef::BytecodePayload&)
-              -> std::expected<DrawShaderArtifact, std::string> {
+          [&](const ShaderRef::BytecodePayload&) -> std::expected<DrawShaderArtifact, std::string> {
             auto source = translator::makeTranslatedFragmentSource(context.pixelShader, context);
             if (!source) {
               return std::unexpected(std::move(source.error()));

@@ -1091,7 +1091,8 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpTransformBoundVertices(UINT startVertex, U
   for (UINT st = 0u; st < D9C_DRAW_PACKET_MAX_STREAMS; ++st) {
     if (srcLayout.streamStride[st] == 0u) continue;
     anyActiveStream = true;
-    if (!streamSrc_[st] || recorderState_.peBindingView.streams[st].stride < srcLayout.streamStride[st]) {
+    if (!streamSrc_[st] ||
+        recorderState_.peBindingView.streams[st].stride < srcLayout.streamStride[st]) {
       return S_FALSE;
     }
   }

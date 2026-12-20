@@ -199,9 +199,8 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
     if (stStride == 0u) stStride = layout.streamStrides[stream];
     if (stStride == 0u && stream == 0u) stStride = layout.stride;
     const u32 freq = streamFacts.frequencies[stream];
-    if (!shaders::generated::ffpStageInStreamEligible(stream, streamFacts.nonNullMask,
-                                                      streamFacts.validOffsetMask, stStride,
-                                                      freq)) {
+    if (!shaders::generated::ffpStageInStreamEligible(
+            stream, streamFacts.nonNullMask, streamFacts.validOffsetMask, stStride, freq)) {
       return false;
     }
     u8 stepFunc = shaders::kVertexStepPerVertex;
@@ -214,20 +213,19 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
     return out.addAttributeAndLayout(attrIdx, bufSlot, d3dType, offset, stStride, stepFunc,
                                      stepRate);
   };
-  const u8 posType =
-      layout.positionType <= 16u
-          ? layout.positionType
-          : static_cast<u8>(layout.positionComponents == 4u ? kD3DDeclTypeFloat4
-                                                            : kD3DDeclTypeFloat3);
+  const u8 posType = layout.positionType <= 16u
+                         ? layout.positionType
+                         : static_cast<u8>(layout.positionComponents == 4u ? kD3DDeclTypeFloat4
+                                                                           : kD3DDeclTypeFloat3);
   if (!addAttr(0u, layout.positionStream, posType, layout.positionOffset)) {
     return false;
   }
-  if (layout.hasNormal && !addAttr(1u, layout.normalStream, layout.normalType,
-                                   layout.normalOffset)) {
+  if (layout.hasNormal &&
+      !addAttr(1u, layout.normalStream, layout.normalType, layout.normalOffset)) {
     return false;
   }
-  if (layout.hasDiffuse && !addAttr(2u, layout.diffuseStream, layout.diffuseType,
-                                    layout.diffuseOffset)) {
+  if (layout.hasDiffuse &&
+      !addAttr(2u, layout.diffuseStream, layout.diffuseType, layout.diffuseOffset)) {
     return false;
   }
   if (layout.hasSpecular &&
@@ -252,10 +250,9 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
   }
   if (layout.hasBlendIndices) {
     // Preserve raw 8-bit integer indices for UBYTE4 and D3DCOLOR (swizzled in shader).
-    const u8 biType =
-        (layout.blendIndicesType == static_cast<u8>(kD3DDeclTypeD3DColor))
-            ? static_cast<u8>(kD3DDeclTypeUByte4)
-            : layout.blendIndicesType;
+    const u8 biType = (layout.blendIndicesType == static_cast<u8>(kD3DDeclTypeD3DColor))
+                          ? static_cast<u8>(kD3DDeclTypeUByte4)
+                          : layout.blendIndicesType;
     if (!addAttr(6u, layout.blendIndicesStream, biType, layout.blendIndicesOffset)) {
       return false;
     }
@@ -268,10 +265,9 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
     if (comps == 0u || comps > 4u) {
       return false;
     }
-    const u8 tcType =
-        layout.texcoordType[st] <= 16u
-            ? layout.texcoordType[st]
-            : static_cast<u8>(kD3DDeclTypeFloat1 + (comps - 1u));
+    const u8 tcType = layout.texcoordType[st] <= 16u
+                          ? layout.texcoordType[st]
+                          : static_cast<u8>(kD3DDeclTypeFloat1 + (comps - 1u));
     if (!addAttr(static_cast<u8>(7u + st), layout.texcoordStream[st], tcType,
                  layout.texcoordOffset[st])) {
       return false;

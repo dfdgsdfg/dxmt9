@@ -1396,10 +1396,10 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             pfDecl.streams[i].stride = currentState.streams[i].stride;
           }
           const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(pfDecl);
-          declHash = fixedLayout
-                         ? (prefetchUseStageIn ? ffp::hashFixedFunctionLayoutForStageIn(*fixedLayout)
-                                               : fixedLayout->hash)
-                         : ffp::hashVertexDeclaration(pfDecl);
+          declHash = fixedLayout ? (prefetchUseStageIn
+                                        ? ffp::hashFixedFunctionLayoutForStageIn(*fixedLayout)
+                                        : fixedLayout->hash)
+                                 : ffp::hashVertexDeclaration(pfDecl);
         }
         const auto clipMask = currentState.renderStates[RS_CLIPPING]
                                   ? currentState.renderStates[RS_CLIP_PLANE_ENABLE]
