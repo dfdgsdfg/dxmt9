@@ -338,8 +338,11 @@ private:
   // release against a live `Pool::replayWaterline_` on teardown.
   direct_wire::DirectWireSlabPool directWireSlabPool_;
   direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
-  pipeline::Cache pipelineCache_;
+  // `shaderArchive_` must outlive `pipelineCache_` so `Cache::shutdown()` drains
+  // all async PSO compile/prefetch workers before `Archive::~Archive()` tears
+  // down delta `MTL4Archive` registrations and flushes archive serialization.
   shaders::Archive shaderArchive_;
+  pipeline::Cache pipelineCache_;
   std::unique_ptr<resources::Initializer> initializer_;
   std::thread directEncodeThread_;
 

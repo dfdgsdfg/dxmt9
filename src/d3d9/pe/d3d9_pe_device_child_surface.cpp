@@ -363,7 +363,7 @@ public:
       // they are not "texture-derived" so they keep their own lock
       // contract (the backbuffer swap-chain gate above already covers
       // its case). Ex devices relax the gate.
-      if (ownerIsTexture2D_ && !defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
+      if (textureAlias_ && !defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
         return D3DERR_INVALIDCALL;
       }
     }

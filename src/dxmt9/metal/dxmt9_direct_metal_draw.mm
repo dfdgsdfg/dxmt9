@@ -2098,7 +2098,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             if (isWritableAttachment) {
               const std::uint8_t readAspect =
                   (t->desc.usage & core::UsageDepthStencil) != 0u ? 2u : 1u;
-              crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, readAspect);
+              if (hasActivePassRawHazard(activeWriteTextures_, texOwningId)) {
+                crossFrameLedger_.noteFeedbackOrHazardRead(texOwningId, readAspect);
+              } else {
+                crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, readAspect);
+              }
             }
             passDeferredTexHazardMask_ &= ~bit;
           } else if (isWritableAttachment) {
@@ -2215,7 +2219,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           const auto* deferredTex = findCachedTexture(texOwningId);
           const std::uint8_t readAspect =
               (deferredTex && (deferredTex->desc.usage & core::UsageDepthStencil) != 0u) ? 2u : 1u;
-          crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, readAspect);
+          if (hasActivePassRawHazard(activeWriteTextures_, texOwningId)) {
+            crossFrameLedger_.noteFeedbackOrHazardRead(texOwningId, readAspect);
+          } else {
+            crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, readAspect);
+          }
         }
       }
     }

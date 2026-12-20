@@ -1183,6 +1183,9 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
       instruction.operands.reserve(encodedInstLen);
       instruction.relAddrTokens.reserve(encodedInstLen);
       while (offset < instEnd) {
+        if (offset + sizeof(u32) > bytes.size()) {
+          return std::unexpected(DecoderRejectReason::Truncated);
+        }
         const size_t beforeOff = offset;
         const u32 operandToken = readWord(offset);
         offset += sizeof(u32);
@@ -1196,7 +1199,11 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
           return std::unexpected(ok.error());
         }
         if (extendForSyntheticRelAddr && (offset - beforeOff) > sizeof(u32)) {
-          instEnd += (offset - beforeOff) - sizeof(u32);
+          const size_t extra = (offset - beforeOff) - sizeof(u32);
+          if (extra > bytes.size() - instEnd) {
+            return std::unexpected(DecoderRejectReason::Truncated);
+          }
+          instEnd += extra;
         }
       }
     } else {

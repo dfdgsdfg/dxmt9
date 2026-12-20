@@ -803,7 +803,8 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                          out << indent << "  break;\n";
                          out << indent << "}\n";
                        } else {
-                         emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent);
+                         // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
+                         // already emitted the edge phi copies in this scope.
                          out << indent << "break;\n";
                        }
                      },
@@ -817,8 +818,9 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                        callFrames.pop_back();
                        out << indent << "} while (false);\n";
                      },
-                     [&](const CallRetNode& crn) {
-                       emitEdgePhiCopies(crn.fromBlock.id, crn.exitBlock.id, indent);
+                     [&](const CallRetNode&) {
+                       // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
+                       // already emitted the edge phi copies in this scope.
                        if (!callFrames.empty()) {
                          if (callFrames.back().loopDepth > 0u) {
                            out << indent << callFrames.back().retFlag << " = true;\n";

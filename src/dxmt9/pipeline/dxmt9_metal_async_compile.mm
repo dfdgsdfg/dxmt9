@@ -285,15 +285,17 @@ std::pair<std::uint32_t, std::string> pickFreshSessionDeltaSlot(const std::strin
 }
 
 API_AVAILABLE(macos(26.0))
-std::vector<id<MTL4Archive>> lookupDeltaArchives(id<MTL4Archive> base) {
+std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> lookupDeltaArchives(id<MTL4Archive> base) {
   if (!base) return {};
   std::lock_guard lock(deltaArchiveMutex());
   if (auto it = deltaArchiveMap().find(metal_direct::objcConstRawPtr(base));
       it != deltaArchiveMap().end()) {
-    std::vector<id<MTL4Archive>> out;
+    std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> out;
     out.reserve(it->second.deltas.size());
     for (const auto& entry : it->second.deltas) {
-      out.push_back(entry.get());
+      if (entry.get()) {
+        out.push_back(metal_direct::ScopedObjC<id<MTL4Archive>>::retain(entry.get()));
+      }
     }
     return out;
   }
@@ -493,7 +495,8 @@ id<MTLRenderPipelineState> tryLookupMetal4Archive(metal_base::MtlArchiveRef arch
     return pso;
   }
   const auto deltas = lookupDeltaArchives(base);
-  for (id<MTL4Archive> delta : deltas) {
+  for (const auto& deltaRef : deltas) {
+    id<MTL4Archive> delta = deltaRef.get();
     if (!delta) continue;
     NSError* deltaErr = nil;
     pso = [delta newRenderPipelineStateWithDescriptor:desc error:&deltaErr];
@@ -520,8 +523,8 @@ metal_direct::ScopedObjC<MTL4CompilerTaskOptions*> makeTaskOptionsForArchive(
     NSMutableArray<id<MTL4Archive>>* archives =
         [NSMutableArray arrayWithCapacity:1u + deltas.size()];
     [archives addObject:base];
-    for (id<MTL4Archive> delta : deltas) {
-      if (delta) [archives addObject:delta];
+    for (const auto& deltaRef : deltas) {
+      if (deltaRef.get()) [archives addObject:deltaRef.get()];
     }
     opts.get().lookupArchives = archives;
   } else {

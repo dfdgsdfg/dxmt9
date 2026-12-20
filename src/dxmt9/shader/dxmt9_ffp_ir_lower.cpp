@@ -592,10 +592,10 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       }
     }
     color = current;
-    if (key.specularEnabled) {
-      const ValueId added = b.sat4(b.add4(color, getSpecular()));
-      color = b.merge4(color, added, 0x7u);
-    }
+  }
+  if (key.specularEnabled) {
+    const ValueId added = b.sat4(b.add4(color, getSpecular()));
+    color = b.merge4(color, added, 0x7u);
   }
 
   // Alpha test tail.

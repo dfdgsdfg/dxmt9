@@ -1499,10 +1499,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
         const auto& u = std::get<UnaryOp>(sinInst.payload);
         const ScalarType dstScalar = effScalar(sinIdx);
         const std::string dstTypeStr = effTypeName(sinIdx);
-        out << indent << dstTypeStr << " " << vname(mod.instructions[cosIdx].result) << ";\n";
-        out << indent << dstTypeStr << " " << vname(sinInst.result) << " = sincos("
-            << castExpr(u.src, dstScalar) << ", " << vname(mod.instructions[cosIdx].result)
-            << ");\n";
+        if (predeclaredInst[cosIdx] == 0u) {
+          out << indent << dstTypeStr << " " << vname(mod.instructions[cosIdx].result) << ";\n";
+        }
+        out << indent << (predeclaredInst[sinIdx] != 0u ? std::string() : (dstTypeStr + " "))
+            << vname(sinInst.result) << " = sincos(" << castExpr(u.src, dstScalar) << ", "
+            << vname(mod.instructions[cosIdx].result) << ");\n";
         continue;
       }
       emitInst(idx, indent);
@@ -1567,7 +1569,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                          out << indent << "  break;\n";
                          out << indent << "}\n";
                        } else {
-                         emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent);
+                         // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
+                         // already emitted the edge phi copies in this scope.
                          out << indent << "break;\n";
                        }
                      },
@@ -1581,8 +1584,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                        callFrames.pop_back();
                        out << indent << "} while (false);\n";
                      },
-                     [&](const CallRetNode& crn) {
-                       emitEdgePhiCopies(crn.fromBlock.id, crn.exitBlock.id, indent);
+                     [&](const CallRetNode&) {
+                       // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
+                       // already emitted the edge phi copies in this scope.
                        if (!callFrames.empty()) {
                          if (callFrames.back().loopDepth > 0u) {
                            out << indent << callFrames.back().retFlag << " = true;\n";

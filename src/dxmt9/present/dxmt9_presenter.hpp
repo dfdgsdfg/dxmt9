@@ -218,6 +218,7 @@ public:
   struct Metal4PresentSync {
     bool needsBarrier = false;
     bool needsDeviceVisibility = false;
+    bool allowBlit = false;
     std::uint8_t fenceCount = 0u;
     std::array<void*, 8> waitFences{};
     void* updateFence = nullptr;
@@ -263,6 +264,7 @@ public:
   Presenter(const Presenter&) = delete;
   Presenter& operator=(const Presenter&) = delete;
 
+  bool hasOffscreenOutput() const noexcept { return static_cast<bool>(output_); }
   bool valid() const noexcept { return output_ || acquisition_.valid(); }
   uint64_t hwnd() const noexcept { return hwnd_; }
   metal_base::MtlLayerRef layer() const noexcept { return layer_; }
@@ -356,6 +358,9 @@ private:
 // on `present.presentId`); a null pointer means the swapchain either
 // never had a layer (test path) or was destroyed between submission and
 // encode — both fall through to a skipped present.
+bool canAttemptPresentBlitMetal4(resources::Pool& pool, Presenter* presenter,
+                                 const core::SwapDesc& present, core::Handle sourceHandle) noexcept;
+
 bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
                          metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool,
                          Presenter* presenter, const core::SwapDesc& present,

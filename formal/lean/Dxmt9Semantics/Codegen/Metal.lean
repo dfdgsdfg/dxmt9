@@ -746,7 +746,7 @@ def emitStateTablesHeader : String :=
     , ""
     , "[[nodiscard]] inline constexpr bool metalPixelFormatIsBlendable("
     , "    std::uint32_t pixelFormat) noexcept {"
-    , "  return pixelFormat != 0u && pixelFormat != 55u && pixelFormat != 105u &&"
+    , "  return pixelFormat != 0u && pixelFormat != 1u && pixelFormat != 105u &&"
     , "         pixelFormat != 125u;"
     , "}"
     , ""

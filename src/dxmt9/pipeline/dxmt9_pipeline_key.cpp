@@ -257,10 +257,11 @@ std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeysI
   for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
     const u32 rawWriteMask = forceVisibleDraw ? 0xfu : stateOr(kColorWriteSlots[i], 0xfu);
     const auto resolved = convert::generated::resolveBlendKey(
-        1u /* placeholder format; caller stamps real pixelFormat and canonicalizes */, blendEnabled,
-        separateAlphaBlend, rgbBlendOperation, alphaBlendOperation, sourceRGBBlendFactor,
-        destinationRGBBlendFactor, sourceAlphaBlendFactor, destinationAlphaBlendFactor,
-        rawWriteMask);
+        80u /* BGRA8Unorm blendable placeholder; caller stamps real pixelFormat and canonicalizes */
+        ,
+        blendEnabled, separateAlphaBlend, rgbBlendOperation, alphaBlendOperation,
+        sourceRGBBlendFactor, destinationRGBBlendFactor, sourceAlphaBlendFactor,
+        destinationAlphaBlendFactor, rawWriteMask);
     auto& blend = blendAttachments[i];
     blend.blendingEnabled = resolved.blendingEnabled;
     blend.rgbBlendOperation = resolved.rgbBlendOperation;

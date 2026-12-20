@@ -1532,9 +1532,14 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
     if (!s || !s->texture || !s->desc.depthStencil) return false;
     const auto dsSamples = std::max(1u, core::sampleCount(s->desc.multiSampleType));
     if (dsSamples != 1u || s->desc.width < width || s->desc.height < height) return false;
-    const PendingClearState* dsClear =
-        (stageClears[0].has_value() && stageClears[0]->depthStencil == sharedDs) ? &*stageClears[0]
-                                                                                 : nullptr;
+    const PendingClearState* dsClear = nullptr;
+    for (std::uint8_t sp = 0u; sp < plan.stageCount; ++sp) {
+      if (stageClears[sp].has_value() && stageClears[sp]->depthStencil == sharedDs &&
+          (stageClears[sp]->aspects & 6u) != 0u) {
+        dsClear = &*stageClears[sp];
+        break;
+      }
+    }
     if (dsClear) {
       dsClearDepthVal = std::isfinite(dsClear->z)
                             ? std::clamp<double>(static_cast<double>(dsClear->z), 0.0, 1.0)

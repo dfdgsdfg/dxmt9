@@ -181,7 +181,7 @@ struct DirectPsoInputs {
       }
       if (anyBlendable) {
         const auto resolved = convert::generated::resolveBlendKey(
-            1u, /*blendEnabled=*/true, rs[core::RS_SEPARATE_ALPHA_BLEND_ENABLE] != 0u,
+            80u, /*blendEnabled=*/true, rs[core::RS_SEPARATE_ALPHA_BLEND_ENABLE] != 0u,
             rs[core::RS_BLEND_OP], rs[core::RS_BLEND_OP_ALPHA], rs[core::RS_SRC_BLEND],
             rs[core::RS_DEST_BLEND], rs[core::RS_SRC_BLEND_ALPHA], rs[core::RS_DEST_BLEND_ALPHA],
             0xfu);

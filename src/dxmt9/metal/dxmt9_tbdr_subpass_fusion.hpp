@@ -295,6 +295,7 @@ struct MultiSubpassStageInput {
   std::array<SubpassSurfaceMeta, 4> rts{};
   std::array<std::uint64_t, kMaxTileReadsPerSubpass> tileReadOwningIds{};
   std::uint8_t tileReadCount = 0u;
+  std::uint8_t clearAspects = 0u;
   bool readsOnlyPixelAligned1To1 = false;
   bool usesVertexSampleOnFused = false;
 };
@@ -427,6 +428,10 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
         refDsOwningTex = dsOwn;
       } else if (ev.dsHandle != refDs) {
         return MultiSubpassFusionPlan{};
+      } else if ((st.clearAspects & 6u) != 0u) {
+        // Cannot mid-pass clear a depth/stencil attachment already used by an
+        // earlier subpass in the same fused Metal render pass.
+        return MultiSubpassFusionPlan{};
       }
     }
     if (st.tileReadCount > kMaxTileReadsPerSubpass) {
@@ -486,6 +491,12 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
       }
       const std::uint8_t phys = assignPhysical(ev.rtHandles[s], owning, st.rts[s]);
       if (phys == kInvalidPhysicalAttachment) {
+        return MultiSubpassFusionPlan{};
+      }
+      // Cannot mid-pass clear a color attachment already written by an earlier
+      // subpass (e.g. ping-pong RT0 -> RT1 -> Clear(RT0)+RT0).
+      if ((st.clearAspects & 1u) != 0u &&
+          (writtenByEarlierMask & static_cast<std::uint8_t>(1u << phys)) != 0u) {
         return MultiSubpassFusionPlan{};
       }
       plan.logicalToPhysical[sp][s] = phys;
@@ -581,18 +592,30 @@ inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
         sharedDsOwningId = dsOwn;
       } else if (sharedDsOwningId != dsOwn) {
         return false;
+      } else if ((req.stages[sp].clearAspects & 6u) != 0u) {
+        return false;
       }
     }
   }
+  std::uint8_t earlierWrittenVerifyMask = 0u;
   for (std::uint8_t sp = 0u; sp < plan.stageCount; ++sp) {
     std::uint8_t seenPhys = 0u;
+    std::uint8_t stageOutPhys = 0u;
     for (std::uint8_t l = 0u; l < kMaxPhysicalColorAttachments; ++l) {
       const std::uint8_t phys = plan.logicalToPhysical[sp][l];
       if (phys == kInvalidPhysicalAttachment) continue;
       if (phys >= plan.physicalColorCount) return false;
       if ((seenPhys & static_cast<std::uint8_t>(1u << phys)) != 0u) return false;
       seenPhys |= static_cast<std::uint8_t>(1u << phys);
+      if (l < 4u) {
+        if ((req.stages[sp].clearAspects & 1u) != 0u &&
+            (earlierWrittenVerifyMask & static_cast<std::uint8_t>(1u << phys)) != 0u) {
+          return false;
+        }
+        stageOutPhys |= static_cast<std::uint8_t>(1u << phys);
+      }
     }
+    earlierWrittenVerifyMask |= stageOutPhys;
     // Verify no subpass samples ANY physical attachment (or shared DS) as an external
     // texture (every reference to a physical color attachment MUST go through
     // `tileReadOwningIds`).

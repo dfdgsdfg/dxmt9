@@ -59,10 +59,11 @@ def emptyBlendKey : BlendKey :=
     colorWriteMask := 0xf }
 
 /-- Metal Apple Silicon blendability predicate on raw `MTLPixelFormat` numeric IDs.
-    Float32 color formats (`R32Float=55`, `RG32Float=105`, `RGBA32Float=125`) are
-    not blendable on Apple GPU families; enabling blend on them fails PSO creation. -/
+    Matches `FormatCapsSemantics.lean`: `A8Unorm=1`, `RG32Float=105`, and
+    `RGBA32Float=125` are not blendable on Apple GPU families (`R32Float=55` IS
+    blendable on Apple7+/Mac2 and advertised with `postPsBlend := true`). -/
 def metalPixelFormatIsBlendable (pixelFormat : Nat) : Bool :=
-  pixelFormat != 0 && pixelFormat != 55 && pixelFormat != 105 && pixelFormat != 125
+  pixelFormat != 0 && pixelFormat != 1 && pixelFormat != 105 && pixelFormat != 125
 
 /-- Canonicalize a `BlendKey` for Metal PSO caching:
     - Unattached RT (`pixelFormat = 0`) collapses to `emptyBlendKey`.
@@ -239,14 +240,16 @@ theorem alpha_to_coverage_fourcc_policy_exact :
     alphaToCoverageEnabled 0 0 = false := by
   decide
 
-/-- **Theorem 9 (`F-BACK-1.2`)**: Non-blendable Apple Silicon Float32 formats
-    (`R32Float=55`, `RG32Float=105`, `RGBA32Float=125`) always force
-    `blendEnabled = false` in `resolveBlendKey` even when `D3DRS_ALPHABLENDENABLE`
-    is set (e.g. MRT pairing a blendable RT0 with a Float32 RT1). -/
+/-- **Theorem 9 (`F-BACK-1.2`)**: Non-blendable Apple Silicon formats
+    (`A8Unorm=1`, `RG32Float=105`, `RGBA32Float=125`) always force
+    `blendEnabled = false` in `resolveBlendKey`, while blendable `R32Float=55`
+    and `BGRA8Unorm=80` preserve `blendEnabled = true` (aligned with
+    `FormatCapsSemantics.lean`). -/
 theorem resolve_blend_key_disables_float32_blend :
-    (resolveBlendKey 55 true false 1 1 5 6 5 6 0xf).blendEnabled = false ∧
+    (resolveBlendKey 1 true false 1 1 5 6 5 6 0xf).blendEnabled = false ∧
     (resolveBlendKey 105 true false 1 1 5 6 5 6 0xf).blendEnabled = false ∧
     (resolveBlendKey 125 true false 1 1 5 6 5 6 0xf).blendEnabled = false ∧
+    (resolveBlendKey 55 true false 1 1 5 6 5 6 0xf).blendEnabled = true ∧
     (resolveBlendKey 80 true false 1 1 5 6 5 6 0xf).blendEnabled = true := by
   decide
 

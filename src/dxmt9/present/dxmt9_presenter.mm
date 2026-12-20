@@ -677,9 +677,9 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       bool encodedPrimary = false;
       bool syncConsumed = (!sync.needsBarrier && sync.fenceCount == 0u);
       id<MTLTexture> sourceMtlTex = metal_direct::mtlTexture(params.source);
-      if (!output_ && !layerFramebufferOnlyEnabled() && !applyGamma && !params.opaqueAlpha &&
-          sourceMtlTex && drawableMtlTex && [sourceMtlTex width] == targetWidth &&
-          [sourceMtlTex height] == targetHeight &&
+      if (sync.allowBlit && !output_ && !layerFramebufferOnlyEnabled() && !applyGamma &&
+          !params.opaqueAlpha && sourceMtlTex && drawableMtlTex &&
+          [sourceMtlTex width] == targetWidth && [sourceMtlTex height] == targetHeight &&
           [sourceMtlTex pixelFormat] == [drawableMtlTex pixelFormat]) {
         if (id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder]) {
           if (!syncConsumed) {
@@ -753,11 +753,12 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                   beforeEncoderStages:MTLStageFragment];
             }
           }
-          if (sync.needsBarrier) {
+          if (sync.needsBarrier || sync.allowBlit) {
             [enc barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
                             beforeStages:MTLStageFragment
-                       visibilityOptions:sync.needsDeviceVisibility ? MTL4VisibilityOptionDevice
-                                                                    : MTL4VisibilityOptionNone];
+                       visibilityOptions:(sync.needsDeviceVisibility || sync.allowBlit)
+                                             ? MTL4VisibilityOptionDevice
+                                             : MTL4VisibilityOptionNone];
           }
           syncConsumed = true;
         }
@@ -862,6 +863,22 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     return result;
   }
   return result;
+}
+
+bool canAttemptPresentBlitMetal4(resources::Pool& pool, Presenter* presenter,
+                                 const core::SwapDesc& present,
+                                 core::Handle sourceHandle) noexcept {
+  if (!presenter || presenter->hasOffscreenOutput() || layerFramebufferOnlyEnabled() ||
+      !present.gammaRampIsIdentity) {
+    return false;
+  }
+  const auto* source = pool.findSurface(sourceHandle.value);
+  if (!source || !source->texture) {
+    return false;
+  }
+  const bool opaqueAlpha = source->desc.format == core::Format::X8R8G8B8 ||
+                           source->desc.format == core::Format::X8B8G8R8;
+  return !opaqueAlpha;
 }
 
 bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,

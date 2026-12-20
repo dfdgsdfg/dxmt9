@@ -971,6 +971,7 @@ struct DirectMetalEncoder::ChunkSession {
               for (auto& row : curSamplers)
                 row.fill(0xffu);
               curClears[0] = segInfo[orig0].clear;
+              req.stages[0].clearAspects = curClears[0].has_value() ? curClears[0]->aspects : 0u;
               core::Handle chainDs = core::Handle{ev0.dsHandle};
 
               const std::uint8_t maxLen = static_cast<std::uint8_t>(
@@ -1144,6 +1145,8 @@ struct DirectMetalEncoder::ChunkSession {
                 req.stages[sp].usesVertexSampleOnFused = false;
                 curSamplers[sp] = stageCheck.tileInputSamplers;
                 curClears[sp] = segInfo[candOrig].clear;
+                req.stages[sp].clearAspects =
+                    curClears[sp].has_value() ? curClears[sp]->aspects : 0u;
                 req.stageCount = len;
 
                 // Compute exact post-chain color liveness from ChunkPassDag using the

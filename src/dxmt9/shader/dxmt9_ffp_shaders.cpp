@@ -1359,9 +1359,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       }
     }
     out << "  color = current;\n";
-    if (key.specularEnabled) {
-      out << "  color.rgb = saturate(color.rgb + specular.rgb);\n";
-    }
+  }
+  if (key.specularEnabled) {
+    out << "  color.rgb = saturate(color.rgb + specular.rgb);\n";
   }
   // H228 — single-variant alpha test (gates hoisted above the entry-point
   // signature so the FsVolatile param and the tail stay in lockstep):

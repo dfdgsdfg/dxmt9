@@ -510,7 +510,8 @@ u64 hashShaderBytecodeIdentity(const core::ShaderRef& ref) noexcept {
   }
   if (const auto* pk = ref.pixelKey()) {
     m(pk->hash != 0u ? pk->hash : ref.hash);
-    m(static_cast<u64>(pk->fogMode) | (static_cast<u64>(pk->pointSpriteEnable) << 8u));
+    m(static_cast<u64>(pk->fogMode) | (static_cast<u64>(pk->pointSpriteEnable) << 8u) |
+      (static_cast<u64>(pk->specularEnabled) << 9u));
     for (const auto& st : pk->stages) {
       m(st.colorOp);
       m(st.colorArg1);

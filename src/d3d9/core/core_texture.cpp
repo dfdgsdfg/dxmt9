@@ -132,7 +132,9 @@ void Texture::ensureLevelHydrated(u32 subresource, bool discardContents) const {
   const auto& storage = levels_[subresource];
   if (storage.bytes.empty() && storage.expectedByteSize != 0u) {
     storage.bytes.resize(storage.expectedByteSize, 0u);
-    if (storage.cpuMirrorReleased && !discardContents && backend_ && handle_) {
+  }
+  if (storage.cpuMirrorReleased) {
+    if (!discardContents && !storage.bytes.empty() && backend_ && handle_) {
       (void)backend_->readbackManagedTextureLevel(handle_, subresource, storage.width,
                                                   storage.height, storage.depth, storage.pitch,
                                                   storage.slicePitch, storage.bytes.span());
@@ -521,8 +523,11 @@ void Texture::markExternalGpuUpload(u32 subresource) {
     return;
   }
   auto& storage = levels_[subresource];
-  if (desc_.pool == Pool::Managed && !storage.bytes.isLow4GBPromoted()) {
-    storage.bytes.releaseHeap();
+  if (desc_.pool == Pool::Managed ||
+      (desc_.pool == Pool::Default && (desc_.usage & UsageDynamic) != 0u)) {
+    if (!storage.bytes.isLow4GBPromoted()) {
+      storage.bytes.releaseHeap();
+    }
     storage.cpuMirrorReleased = true;
   }
 }

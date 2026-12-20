@@ -2112,6 +2112,10 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
 
     if (inst.opcode == kDXMT9_INTERNAL_CALL_BEGIN) {
       ++cur.pc;
+      std::optional<ValueId> savedOuterAL;
+      if (auto it = b.currentRegs.find({D3DRegisterKind::Loop, 0u}); it != b.currentRegs.end()) {
+        savedOuterAL = it->second;
+      }
       const u32 callId = b.nextCallId++;
       const BlockId entry = b.activeBlock;
       const BlockId callBody = b.createBlock("call_body");
@@ -2152,6 +2156,13 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         edges.push_back({re.predBlock, re.regs});
       }
       b.mergePredStatesIntoBlock(callExit, edges);
+      // Restore caller's `aL` so an early RET from an inner LOOP inside the
+      // subroutine cannot clobber the enclosing caller LOOP's `aL`.
+      if (savedOuterAL.has_value()) {
+        b.currentRegs[{D3DRegisterKind::Loop, 0u}] = *savedOuterAL;
+      } else {
+        b.currentRegs.erase({D3DRegisterKind::Loop, 0u});
+      }
       b.setInsertBlock(callExit);
       res.nodes.push_back(CallNode{callId, std::move(callRes.nodes), callExit});
       res.nodes.push_back(BlockNode{callExit});

@@ -1222,12 +1222,20 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       return self->constRing_.gpuAddress + off;
     };
     const Presenter::UploadBytesCallback uploadBytes{uploadPresentGammaBytes, this};
+    Presenter* presenter = queue_.lookupPresenter(desc.presentId);
     const std::uint64_t presentSrcOwningId =
         desc.sourceSurface ? resolveOwningTextureId(desc.sourceSurface) : 0u;
+    const bool planForBlit =
+        presentSrcOwningId != 0u &&
+        canAttemptPresentBlitMetal4(queue_.pool(), presenter, desc, desc.sourceSurface);
     Presenter::Metal4PresentSync presentSync{};
+    presentSync.allowBlit = planForBlit;
     if (presentSrcOwningId != 0u) {
-      const auto presPlan = cbHazardTracker_.planRenderPass(
-          {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
+      const auto presPlan =
+          planForBlit
+              ? cbHazardTracker_.planBlit(presentSrcOwningId, 0u)
+              : cbHazardTracker_.planRenderPass(
+                    {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
       presentSync.needsBarrier = presPlan.waitNeeded;
       presentSync.needsDeviceVisibility = presPlan.needsDeviceVisibility;
       for (std::uint8_t fi = 0u; fi < presPlan.fenceWaitCount && fi < presentSync.waitFences.size();
@@ -1251,8 +1259,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       presentSync.needsBarrier = cbHazardTracker_.anyFenceUpdated();
       presentSync.needsDeviceVisibility = presentSync.needsBarrier;
     }
-    encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
-                        desc, desc.sourceSurface, seq, presentSync, uploadBytes, presentOut);
+    encodePresentMetal4(activeMetal4_, m4, queue_.pool(), presenter, desc, desc.sourceSurface, seq,
+                        presentSync, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u) {
       crossFrameLedger_.noteReadOrLoad(presentSrcOwningId, 1u);
       if (presentOut.usedBlit) {
