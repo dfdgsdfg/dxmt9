@@ -100,15 +100,15 @@ By default, `dxmt9` reports an NVIDIA profile (`0x10de` / `0x06c0`) and a
 | `dxmt9.hud` | `True` / `False` | `True` | Shows custom `dxmt9 <version> (Metal4/...)` status labels inside Metal HUD when `MTL_HUD_ENABLED=1`. |
 | `dxmt9.hudDetail` | `minimal` / `full` | `minimal` | `full` adds live draw-call, render-pass, command-buffer, GPU time, and present-wait metrics inside Metal HUD. |
 
-## Planned Image Quality & Upscaling Knobs
+## Image Quality & Upscaling
 
-The image-quality items below are specified in
-[`specs/backend/requirements.md`](../specs/backend/requirements.md) and are
-**not yet implemented** in the runtime:
-
-- `dxmt9.metalFxSpatial` / `dxmt9.metalFxSpatialFactor` (`DXMT9_METALFX_SPATIAL`) — MetalFX Spatial swapchain upscaling
-- `d3d9.samplerAnisotropy` — forced anisotropic filtering override
-- `d3d9.samplerLodBias` / `d3d9.clampNegativeLodBias` — global mipmap LOD bias
+| Key / Variable | Values / Format | Default | Purpose |
+|---|---|---|---|
+| `dxmt9.metalFxSpatial` / `DXMT9_METALFX_SPATIAL` | `True` / `False` | `False` | Enables Metal 4 `MTL4FXSpatialScaler` swapchain upscaling (falls back cleanly to unscaled present when unsupported). |
+| `dxmt9.metalFxSpatialFactor` / `DXMT9_METALFX_SPATIAL_FACTOR` | float (`1.0`..`4.0`) | `2.0` | Target spatial upscale factor when `dxmt9.metalFxSpatial` is enabled. |
+| `d3d9.samplerAnisotropy` | integer (`-1`, `0..16`) | `-1` | Overrides max anisotropic filtering (`-1` = application default, `0` = force `1`, `1..16` = force level; preserves `POINT`/`PCF`/`Fetch4` samplers). |
+| `d3d9.samplerLodBias` | finite float | `0.0` | Adds a global mipmap LOD bias offset (skips `GET4`/`GET1` samplers). |
+| `d3d9.clampNegativeLodBias` | `True` / `False` | `False` | Clamps negative effective mipmap LOD bias values to `0.0`. |
 
 See [Troubleshooting](troubleshooting.md) for common runtime issues and
 [Building from source](build.md) for Wine installation details.

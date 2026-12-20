@@ -165,7 +165,7 @@ Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and Gam
 
 ### C.6 D3DFORMAT — FOURCC vendor pseudo (`INTZ`, `DF16`, etc.)
 
-`INTZ`, `DF16`, `DF24`, `RESZ`, `NULL`, `ATOC`, `GET4` (unadvertised runtime gather), `GET1`, `ATI1`, `ATI2` are implemented and verified (`RESZ`/`NULL` central `formatTable()` classification still audited per `gap.md`). Non-implemented (`R2VB` is explicitly unsupported alongside `RAWZ` and `NVDB` per [formats spec](formats/spec.md)):
+`INTZ`, `DF16`, `DF24`, `RESZ`, `NULL`, `ATOC`, `GET4` (unadvertised runtime gather), `GET1`, `ATI1`, `ATI2` are implemented and verified. Non-implemented (`R2VB` is explicitly unsupported alongside `RAWZ` and `NVDB` per [formats spec](formats/spec.md)):
 
 | Format | Code | Status | Notes |
 |---|---|---|---|
@@ -252,7 +252,7 @@ All 3 methods implemented and tested (`✅`).
 | `SetConvolutionMonoKernel` / `ComposeRects` | 🚫 | Returns `E_NOTIMPL`. |
 | `GetGPUThreadPriority` / `SetGPUThreadPriority` | 🟡 | Returns `*p = 0` + `S_OK` / `S_OK`. |
 | `CheckResourceResidency` | 🟡 | Returns `S_OK`. |
-| Shared handle creation (`D3DPOOL_DEFAULT` across processes) | ⚠️ | Same-process opaque tokens work; real cross-process Win32/IOSurface handles pending. |
+| Shared handle creation (`D3DPOOL_DEFAULT` across processes) | ⚠️ | Same-process opaque tokens and macOS `IOSurface` 2D cross-process shared textures work; Win32/D3DKMT handle duplication (e.g. DXMT D3D11 interop) remains open. |
 
 ### D.6 IDirect3DResource9 (8 methods)
 
