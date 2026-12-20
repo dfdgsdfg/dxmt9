@@ -395,6 +395,77 @@ using VertexBlendPlan =
   return (((!(preTransformed))) && (pointScaleEnable));
 }
 
+// Proved FFP EMBM stage coupling, FFP sampler dimensionality, and PS projected
+// divisor lane (FfpSemantics.lean, R-VERIF-27.4).
+enum class FfpStageBumpMode : std::uint8_t {
+  None = 0u,
+  BumpEnvMap = 1u,
+  BumpEnvMapLuminance = 2u,
+};
+
+// @lean-extracted: Dxmt9Semantics.Ffp.resolveFfpStageBumpMode
+[[nodiscard]] inline constexpr FfpStageBumpMode resolveFfpStageBumpMode(std::uint32_t stage, std::uint32_t prevColorOp) noexcept {
+  if ((stage) == (0u)) {
+    return FfpStageBumpMode::None;
+  } else {
+    if ((prevColorOp) == (22u)) {
+      return FfpStageBumpMode::BumpEnvMap;
+    } else {
+      if ((prevColorOp) == (23u)) {
+        return FfpStageBumpMode::BumpEnvMapLuminance;
+      } else {
+        return FfpStageBumpMode::None;
+      }
+    }
+  }
+}
+
+enum class FfpSamplerKind : std::uint8_t {
+  Tex2D = 0u,
+  TexCube = 1u,
+  Tex3D = 2u,
+};
+
+// @lean-extracted: Dxmt9Semantics.Ffp.resolveFfpSamplerKind
+[[nodiscard]] inline constexpr FfpSamplerKind resolveFfpSamplerKind(std::uint32_t rawTexType) noexcept {
+  if ((rawTexType) == (1u)) {
+    return FfpSamplerKind::TexCube;
+  } else {
+    if ((rawTexType) == (2u)) {
+      return FfpSamplerKind::Tex3D;
+    } else {
+      return FfpSamplerKind::Tex2D;
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.Ffp.ffpPsProjDivisorLane
+[[nodiscard]] inline constexpr std::uint32_t ffpPsProjDivisorLane(std::uint32_t rawFlags, std::uint32_t rawTexType) noexcept {
+  const auto count_0 = ((rawFlags) & (255u));
+  const auto projected_1 = ((((rawFlags) & (256u))) != (0u));
+  if ((rawTexType) == (1u)) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    if (!(projected_1)) {
+      return static_cast<std::uint32_t>(0u);
+    } else {
+      if ((count_0) < (2u)) {
+        return static_cast<std::uint32_t>(0u);
+      } else {
+        if ((count_0) == (2u)) {
+          return static_cast<std::uint32_t>(1u);
+        } else {
+          if ((count_0) == (3u)) {
+            return static_cast<std::uint32_t>(2u);
+          } else {
+            return static_cast<std::uint32_t>(3u);
+          }
+        }
+      }
+    }
+  }
+}
+
 // ============================================================================
 // F-SHADER-1.1..1.4: Shader ALU & Address-Rounding Dual-Backend Parity
 // ============================================================================

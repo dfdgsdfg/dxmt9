@@ -3242,12 +3242,13 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   dxmt9::pipeline::Cache cache{};
   u64 nextHash = 0xff000000u;
 
-  auto runFfpPair = [&](const char* label, const dxmt9::drawshader::ShaderSourceContext& ctx,
-                        const void* vbData, size_t vbBytes, u32 vertCount,
-                        const dxmt9::state::FfpVsConsts& ffpVs,
-                        const dxmt9::state::FfpPsConsts& ffpPs, const HostFsVolatile& fsv,
-                        u8 alphaTestFunc = 0u, u8 fogConfig = 0u,
-                        MTLPrimitiveType primType = MTLPrimitiveTypeTriangle) {
+  auto runFfpPair =
+      [&](const char* label, const dxmt9::drawshader::ShaderSourceContext& ctx, const void* vbData,
+          size_t vbBytes, u32 vertCount, const dxmt9::state::FfpVsConsts& ffpVs,
+          const dxmt9::state::FfpPsConsts& ffpPs, const HostFsVolatile& fsv, u8 alphaTestFunc = 0u,
+          u8 fogConfig = 0u, MTLPrimitiveType primType = MTLPrimitiveTypeTriangle,
+          id<MTLTexture> overrideTex0 = nil,
+          id<MTLTexture> overrideTex1 = nil) -> std::array<u8, 16 * 16 * 4> {
     dxmt9::pipeline::ShaderVariantKey keyMsl{};
     keyMsl.hash = ++nextHash;
     keyMsl.useStageInVertexFetch = ctx.useStageInVertexFetch;
@@ -3300,9 +3301,9 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
       [enc setFragmentBuffer:psBuf offset:0 atIndex:0];
       [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:3];
       [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
-      [enc setFragmentTexture:tex0 atIndex:0];
+      [enc setFragmentTexture:(overrideTex0 ? overrideTex0 : tex0) atIndex:0];
       [enc setFragmentSamplerState:smp atIndex:0];
-      [enc setFragmentTexture:tex1 atIndex:1];
+      [enc setFragmentTexture:(overrideTex1 ? overrideTex1 : tex1) atIndex:1];
       [enc setFragmentSamplerState:smp atIndex:1];
       [enc drawPrimitives:primType vertexStart:0 vertexCount:vertCount];
       [enc endEncoding];
@@ -3326,6 +3327,7 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
                 " byte=" + std::to_string(i) + " air=" + std::to_string(airPx[i]) +
                 " msl=" + std::to_string(mslPx[i]));
     }
+    return airPx;
   };
 
   // Case 1: PreTransformed POSITIONT + 3-stage TSS (Modulate2X, MultiplyAdd->TEMP, Lerp) + FC Fog/Alpha.
@@ -3432,6 +3434,7 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     pk.stages[0].colorArg2 = 0u;  // DIFFUSE
     pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
     pk.stages[0].alphaArg1 = 0u;
+    pk.stages[0].texTransformFlags = 0x103u;
     pk.stages[1].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Add);
     pk.stages[1].colorArg1 = 1u;  // CURRENT
     pk.stages[1].colorArg2 = 4u;  // SPECULAR
@@ -3474,7 +3477,7 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     ffpVs.lightSpotCone[2] = {0.9f, 0.5f, 1.0f, 0.0f};
     ffpVs.lightDiffuse[2] = {0.2f, 0.3f, 0.9f, 1.0f};
     ffpVs.ffpTextureTransforms[0] = {
-        {{0.8f, 0, 0, 0.1f}, {0, 0.8f, 0, 0.1f}, {0, 0, 0, 1.2f}, {0, 0, 0, 1}}};
+        {{0.8f, 0, 0, 0}, {0, 0.8f, 0, 0}, {0.1f, 0.1f, 1.2f, 0}, {0, 0, 0, 1}}};
     ffpVs.clipPlanes[0] = {1.0f, 0.0f, 0.0f, 0.5f};  // clips x < -0.5
     ffpVs.clipPlaneMask = 1u;
 
@@ -3504,13 +3507,15 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 
     dxmt9::core::FfpPixelKey pk{};
     pk.hash = 0x2004u;
-    pk.stages[0].colorOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].colorOp = 23u;  // D3DTOP_BUMPENVMAPLUMINANCE (perturbs stage 1)
     pk.stages[0].colorArg1 = 2u;
     pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
     pk.stages[0].alphaArg1 = 2u;
-    pk.stages[1].colorOp = 23u;  // BUMPENVMAPLUMINANCE
+    pk.stages[1].colorOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[1].colorArg1 = 2u;
     pk.stages[1].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
     pk.stages[1].alphaArg1 = 2u;
+    pk.stages[2].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Disable);
 
     dxmt9::drawshader::ShaderSourceContext ctx{};
     ctx.vertexShader = dxmt9::core::ShaderRef::makeFfpVertex(vk.hash, vk);
@@ -3541,8 +3546,8 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
       ffpVs.ffpBlendNormalMatrix[m] = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     }
     dxmt9::state::FfpPsConsts ffpPs{};
-    ffpPs.bumpEnvMat[1] = {0.25f, 0.0f, 0.0f, 0.25f};
-    ffpPs.bumpEnvLum[1] = {0.8f, 0.2f};
+    ffpPs.bumpEnvMat[0] = {0.25f, 0.0f, 0.0f, 0.25f};
+    ffpPs.bumpEnvLum[0] = {0.8f, 0.2f};
     HostFsVolatile fsv{};
     runFfpPair("ffp_indexed_skinning_bumpenvlum", ctx, verts, sizeof(verts), 3u, ffpVs, ffpPs, fsv);
   }
@@ -3592,8 +3597,240 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
                MTLPrimitiveTypePoint);
   }
 
+  // Case 5: FFP Row-Vector 2D Texture Translation (`D3DTS_TEXTURE0` M._31 = 0.5, D3DTTFF_COUNT2).
+  // Verifies BOTH MSL and Direct AIR apply row-vector `coord * M` (not transposed `M * coord`).
+  {
+    struct UvV {
+      float pos[3];
+      float uv[2];
+    };
+    const UvV verts[3] = {
+        {{-1.f, -1.f, 0.5f}, {0.25f, 0.25f}},
+        {{3.f, -1.f, 0.5f}, {0.25f, 0.25f}},
+        {{-1.f, 3.f, 0.5f}, {0.25f, 0.25f}},
+    };
+    MTLTextureDescriptor* qDesc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                           width:2
+                                                          height:2
+                                                       mipmapped:NO];
+    qDesc.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> lrTex = [dev newTextureWithDescriptor:qDesc];
+    // Left column (u < 0.5) = RED, right column (u >= 0.5) = GREEN.
+    const u8 lrBytes[2 * 2 * 4] = {
+        255, 0, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255,
+    };
+    [lrTex replaceRegion:MTLRegionMake2D(0, 0, 2, 2) mipmapLevel:0 withBytes:lrBytes bytesPerRow:8];
+
+    dxmt9::core::FfpVertexKey vk{};
+    vk.hash = 0x1006u;
+    vk.texTransformFlags[0] = 2u;  // D3DTTFF_COUNT2
+    dxmt9::core::FfpPixelKey pk{};
+    pk.hash = 0x2006u;
+    pk.stages[0].colorOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].colorArg1 = 2u;  // TEXTURE
+    pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].alphaArg1 = 2u;
+    pk.stages[0].texTransformFlags = 2u;
+    pk.stages[1].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Disable);
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = dxmt9::core::ShaderRef::makeFfpVertex(vk.hash, vk);
+    ctx.pixelShader = dxmt9::core::ShaderRef::makeFfpPixel(pk.hash, pk);
+    ctx.useStageInVertexFetch = true;
+    ctx.textures[0] = true;
+    ctx.vertexDecl.fvf = dxmt9::ffp::kFvfXyz | (1u << dxmt9::ffp::kFvfTexCountShift);
+    ctx.vertexDecl.streams[0].stride = sizeof(UvV);
+    const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(ctx.vertexDecl);
+    ctx.vertexDescriptor =
+        dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, sizeof(UvV), true, true).value();
+
+    dxmt9::state::FfpVsConsts ffpVs{};
+    ffpVs.ffpWorldViewProj = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    ffpVs.ffpWorldView = ffpVs.ffpWorldViewProj;
+    ffpVs.ffpNormalMatrix = ffpVs.ffpWorldViewProj;
+    // D3D9 row-major 2D translation matrix: row 2 = (tx=0.5, ty=0.0, 1.0, 0.0).
+    ffpVs.ffpTextureTransforms[0] = {
+        {{1.f, 0.f, 0.f, 0.f}, {0.f, 1.f, 0.f, 0.f}, {0.5f, 0.f, 1.f, 0.f}, {0.f, 0.f, 0.f, 1.f}}};
+    dxmt9::state::FfpPsConsts ffpPs{};
+    HostFsVolatile fsv{};
+    const auto px = runFfpPair("ffp_row_vector_tex_translation", ctx, verts, sizeof(verts), 3u,
+                               ffpVs, ffpPs, fsv, 0u, 0u, MTLPrimitiveTypeTriangle, lrTex);
+    const size_t mid = (8u * 16u + 8u) * 4u;
+    check(px[mid + 0u] <= 15u && px[mid + 1u] >= 240u && px[mid + 2u] <= 15u,
+          "FFP row-vector D3DTS_TEXTURE0 translation must shift UV from RED to GREEN (got rgba=" +
+              std::to_string(px[mid + 0u]) + "," + std::to_string(px[mid + 1u]) + "," +
+              std::to_string(px[mid + 2u]) + "," + std::to_string(px[mid + 3u]) + ")");
+  }
+
+  // Case 6: FFP EMBM (Stage 0 D3DTOP_BUMPENVMAP with signed RG8Snorm V8U8 + asymmetric BUMPENVMAT
+  // perturbing Stage 1 MODULATE(TEXTURE, CURRENT)). Verifies stage direction, no -0.5 shift,
+  // and `current` preservation (3DMark2001 SE EMBM & Dragothic ocean regression).
+  {
+    struct EmbV {
+      float pos[3];
+      float uv0[2];
+      float uv1[2];
+    };
+    const EmbV verts[3] = {
+        {{-1.f, -1.f, 0.5f}, {0.5f, 0.5f}, {0.25f, 0.25f}},
+        {{3.f, -1.f, 0.5f}, {0.5f, 0.5f}, {0.25f, 0.25f}},
+        {{-1.f, 3.f, 0.5f}, {0.5f, 0.5f}, {0.25f, 0.25f}},
+    };
+    MTLTextureDescriptor* bumpDesc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG8Snorm
+                                                           width:2
+                                                          height:2
+                                                       mipmapped:NO];
+    bumpDesc.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> bumpTex = [dev newTextureWithDescriptor:bumpDesc];
+    // Signed V8U8: du = +1.0 (127), dv = 0.0 (0).
+    const int8_t bumpBytes[2 * 2 * 2] = {127, 0, 127, 0, 127, 0, 127, 0};
+    [bumpTex replaceRegion:MTLRegionMake2D(0, 0, 2, 2)
+               mipmapLevel:0
+                 withBytes:bumpBytes
+               bytesPerRow:4];
+
+    MTLTextureDescriptor* envDesc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                           width:2
+                                                          height:2
+                                                       mipmapped:NO];
+    envDesc.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> envTex = [dev newTextureWithDescriptor:envDesc];
+    // Top row (v < 0.5) = BLUE, bottom row (v >= 0.5) = YELLOW.
+    const u8 envBytes[2 * 2 * 4] = {
+        0, 0, 255, 255, 0, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255,
+    };
+    [envTex replaceRegion:MTLRegionMake2D(0, 0, 2, 2)
+              mipmapLevel:0
+                withBytes:envBytes
+              bytesPerRow:8];
+
+    dxmt9::core::FfpVertexKey vk{};
+    vk.hash = 0x1007u;
+    vk.texCoordGen[0] = 0u;
+    vk.texCoordGen[1] = 1u;
+    dxmt9::core::FfpPixelKey pk{};
+    pk.hash = 0x2007u;
+    pk.stages[0].colorOp = 22u;  // D3DTOP_BUMPENVMAP
+    pk.stages[0].colorArg1 = 2u;
+    pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].alphaArg1 = 2u;
+    pk.stages[1].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Modulate);
+    pk.stages[1].colorArg1 = 2u;  // TEXTURE (perturbed envTex)
+    pk.stages[1].colorArg2 = 1u;  // CURRENT (must remain white diffuse, not raw bumpTex!)
+    pk.stages[1].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[1].alphaArg1 = 2u;
+    pk.stages[2].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Disable);
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = dxmt9::core::ShaderRef::makeFfpVertex(vk.hash, vk);
+    ctx.pixelShader = dxmt9::core::ShaderRef::makeFfpPixel(pk.hash, pk);
+    ctx.useStageInVertexFetch = true;
+    ctx.textures[0] = true;
+    ctx.textures[1] = true;
+    ctx.vertexDecl.fvf = dxmt9::ffp::kFvfXyz | (2u << dxmt9::ffp::kFvfTexCountShift);
+    ctx.vertexDecl.streams[0].stride = sizeof(EmbV);
+    const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(ctx.vertexDecl);
+    ctx.vertexDescriptor =
+        dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, sizeof(EmbV), true, true).value();
+
+    dxmt9::state::FfpVsConsts ffpVs{};
+    ffpVs.ffpWorldViewProj = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    ffpVs.ffpWorldView = ffpVs.ffpWorldViewProj;
+    ffpVs.ffpNormalMatrix = ffpVs.ffpWorldViewProj;
+    dxmt9::state::FfpPsConsts ffpPs{};
+    // Asymmetric matrix {M00=0, M01=0.5, M10=-0.5, M11=0}: with du=+1, dv=0 -> du'=0, dv'=+0.5.
+    ffpPs.bumpEnvMat[0] = {0.0f, 0.5f, -0.5f, 0.0f};
+    HostFsVolatile fsv{};
+    const auto px =
+        runFfpPair("ffp_embm_stage0_v8u8_asymmetric", ctx, verts, sizeof(verts), 3u, ffpVs, ffpPs,
+                   fsv, 0u, 0u, MTLPrimitiveTypeTriangle, bumpTex, envTex);
+    const size_t mid = (8u * 16u + 8u) * 4u;
+    check(px[mid + 0u] >= 240u && px[mid + 1u] >= 240u && px[mid + 2u] <= 15u,
+          "FFP Stage-0 EMBM with V8U8 must perturb Stage-1 UV from BLUE to YELLOW and preserve "
+          "CURRENT");
+  }
+
+  // Case 7: FFP CubeMap sampling (`TextureType::Cube` + `CAMERASPACEREFLECTIONVECTOR`).
+  // Verifies BOTH MSL (`texturecube<float>`) and Direct AIR sample the exact reflected cube face.
+  {
+    struct CubeV {
+      float pos[3];
+      float norm[3];
+    };
+    const CubeV verts[3] = {
+        {{-1.f, -1.f, 0.5f}, {0.f, 0.f, -1.f}},
+        {{3.f, -1.f, 0.5f}, {0.f, 0.f, -1.f}},
+        {{-1.f, 3.f, 0.5f}, {0.f, 0.f, -1.f}},
+    };
+    MTLTextureDescriptor* cubeDesc =
+        [MTLTextureDescriptor textureCubeDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                              size:2
+                                                         mipmapped:NO];
+    cubeDesc.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> cubeTex = [dev newTextureWithDescriptor:cubeDesc];
+    // Face 4 (+Z) = CYAN, Face 5 (-Z) = MAGENTA, other faces = BLACK.
+    const u8 faceColors[6][4] = {
+        {0, 0, 0, 255}, {0, 0, 0, 255},     {0, 0, 0, 255},
+        {0, 0, 0, 255}, {0, 255, 255, 255}, {255, 0, 255, 255},
+    };
+    for (NSUInteger f = 0; f < 6; ++f) {
+      u8 sliceBytes[2 * 2 * 4];
+      for (int p = 0; p < 4; ++p) {
+        std::memcpy(&sliceBytes[p * 4], faceColors[f], 4);
+      }
+      [cubeTex replaceRegion:MTLRegionMake2D(0, 0, 2, 2)
+                 mipmapLevel:0
+                       slice:f
+                   withBytes:sliceBytes
+                 bytesPerRow:8
+               bytesPerImage:16];
+    }
+
+    dxmt9::core::FfpVertexKey vk{};
+    vk.hash = 0x1008u;
+    vk.localViewer = false;
+    vk.texCoordGen[0] = 0x00030000u;  // D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR
+    dxmt9::core::FfpPixelKey pk{};
+    pk.hash = 0x2008u;
+    pk.stages[0].colorOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].colorArg1 = 2u;
+    pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].alphaArg1 = 2u;
+    pk.stages[0].texType = static_cast<u32>(dxmt9::core::TextureType::Cube);
+    pk.stages[1].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Disable);
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = dxmt9::core::ShaderRef::makeFfpVertex(vk.hash, vk);
+    ctx.pixelShader = dxmt9::core::ShaderRef::makeFfpPixel(pk.hash, pk);
+    ctx.useStageInVertexFetch = true;
+    ctx.textures[0] = true;
+    ctx.textureTypes[0] = dxmt9::core::TextureType::Cube;
+    ctx.vertexDecl.fvf = dxmt9::ffp::kFvfXyz | dxmt9::ffp::kFvfNormal;
+    ctx.vertexDecl.streams[0].stride = sizeof(CubeV);
+    const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(ctx.vertexDecl);
+    ctx.vertexDescriptor =
+        dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, sizeof(CubeV), true, true).value();
+
+    dxmt9::state::FfpVsConsts ffpVs{};
+    ffpVs.ffpWorldViewProj = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    // Place camera-space vertices at z = +2 (in front of left-handed D3D9 camera).
+    ffpVs.ffpWorldView = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 1}}};
+    ffpVs.ffpNormalMatrix = ffpVs.ffpWorldViewProj;
+    dxmt9::state::FfpPsConsts ffpPs{};
+    HostFsVolatile fsv{};
+    const auto px = runFfpPair("ffp_cubemap_camera_space_reflection", ctx, verts, sizeof(verts), 3u,
+                               ffpVs, ffpPs, fsv, 0u, 0u, MTLPrimitiveTypeTriangle, cubeTex);
+    const size_t mid = (8u * 16u + 8u) * 4u;
+    // Incident ray I = (0,0,+1), N = (0,0,-1) -> R = reflect(I, N) = (0,0,-1) -> -Z face (MAGENTA).
+    check(px[mid + 0u] >= 240u && px[mid + 1u] <= 15u && px[mid + 2u] >= 240u,
+          "FFP CubeMap CAMERASPACEREFLECTIONVECTOR must sample -Z face (MAGENTA)");
+  }
+
   std::cout << "  FFP Direct AIR vs FFP MSL Differential GPU Oracle (TSS, Lighting, Skinning, "
-               "TexGen, BumpEnv, PointSprite): PASS\n";
+               "TexGen, BumpEnv, RowVecTexTransform, CubeMap, PointSprite): PASS\n";
 }
 
 void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,

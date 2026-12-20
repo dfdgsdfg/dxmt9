@@ -92,8 +92,10 @@ FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
     if (const auto* texture = pool.findTexture(s.textures[i].value, texCache))
       v.texType = static_cast<u32>(texture->desc.type);
     v.texCoordIndex = t[TSS_TEXCOORD_INDEX];
-    for (auto n : {v.colorOp, v.colorArg1, v.colorArg2, v.colorArg0, v.alphaOp, v.alphaArg1,
-                   v.alphaArg2, v.alphaArg0, v.resultArg, v.texType, v.texCoordIndex})
+    v.texTransformFlags = t[TSS_TEXTURE_TRANSFORM_FLAGS];
+    for (auto n :
+         {v.colorOp, v.colorArg1, v.colorArg2, v.colorArg0, v.alphaOp, v.alphaArg1, v.alphaArg2,
+          v.alphaArg0, v.resultArg, v.texType, v.texCoordIndex, v.texTransformFlags})
       h = mix(h, n);
   }
   const auto& r = s.renderStates;

@@ -483,6 +483,39 @@ def emitShaderSemanticsHeader : String :=
         as "pointScaleActive"
         (preTransformed : "bool", pointScaleEnable : "bool") -> "bool"
     , ""
+    , "// Proved FFP EMBM stage coupling, FFP sampler dimensionality, and PS projected"
+    , "// divisor lane (FfpSemantics.lean, R-VERIF-27.4)."
+    , "enum class FfpStageBumpMode : std::uint8_t {"
+    , "  None = 0u,"
+    , "  BumpEnvMap = 1u,"
+    , "  BumpEnvMapLuminance = 2u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Ffp.resolveFfpStageBumpMode
+        as "resolveFfpStageBumpMode"
+        (stage : "std::uint32_t", prevColorOp : "std::uint32_t") -> "FfpStageBumpMode"
+        ctors (Dxmt9Semantics.Ffp.FfpStageBumpMode.none => "FfpStageBumpMode::None",
+               Dxmt9Semantics.Ffp.FfpStageBumpMode.bumpEnvMap => "FfpStageBumpMode::BumpEnvMap",
+               Dxmt9Semantics.Ffp.FfpStageBumpMode.bumpEnvMapLuminance =>
+                 "FfpStageBumpMode::BumpEnvMapLuminance")
+    , ""
+    , "enum class FfpSamplerKind : std::uint8_t {"
+    , "  Tex2D = 0u,"
+    , "  TexCube = 1u,"
+    , "  Tex3D = 2u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Ffp.resolveFfpSamplerKind
+        as "resolveFfpSamplerKind"
+        (rawTexType : "std::uint32_t") -> "FfpSamplerKind"
+        ctors (Dxmt9Semantics.Ffp.FfpSamplerKind.tex2D => "FfpSamplerKind::Tex2D",
+               Dxmt9Semantics.Ffp.FfpSamplerKind.texCube => "FfpSamplerKind::TexCube",
+               Dxmt9Semantics.Ffp.FfpSamplerKind.tex3D => "FfpSamplerKind::Tex3D")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Ffp.ffpPsProjDivisorLane
+        as "ffpPsProjDivisorLane"
+        (rawFlags : "std::uint32_t", rawTexType : "std::uint32_t") -> "std::uint32_t"
+    , ""
     , "// ============================================================================"
     , "// F-SHADER-1.1..1.4: Shader ALU & Address-Rounding Dual-Backend Parity"
     , "// ============================================================================"

@@ -452,6 +452,9 @@ struct SsaBuilder {
                       kD3DDeclUsageTexcoord, rk.index, false);
       return emitValue(ValueType::f32Ty(4u), LoadInput{inId});
     }
+    if (mod.stage == D3DShaderStage::Vertex && rk.kind == D3DRegisterKind::AttrOut) {
+      return constFloat4(0.0f, 0.0f, 0.0f, 1.0f);
+    }
     return constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
   }
 

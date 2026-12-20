@@ -2232,21 +2232,18 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetLight(DWORD idx, const D3DLIGHT9* p
   cl.theta = pL->Theta;
   cl.phi = pL->Phi;
   if (recorderState_.stateBlockTransaction.isRecording()) {
-    if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) return D3DERR_INVALIDCALL;
-    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-      writer.lights().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lights>(idx), cl);
-    });
-    return S_OK;
-  }
-  if (idx < D9C_DRAW_PACKET_MAX_LIGHTS) {
-    if ((recorderState_.peState.pendingLightSlotMask() & (1u << idx)) == 0 &&
-        std::memcmp(&recorderState_.peState.lightShadow()[idx], &cl, sizeof(D9CLight)) == 0) {
-      return S_OK;
+    if (idx < D9C_DRAW_PACKET_MAX_LIGHTS) {
+      recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+        writer.lights().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lights>(idx), cl);
+      });
     }
-    recorderState_.peState.transition().setLight(idx, cl);
     return S_OK;
   }
-  return D3DERR_INVALIDCALL;
+  const auto res = semanticRecorderState_->lightBank_.setLight(static_cast<std::uint32_t>(idx), cl);
+  if (res.hwDirty) {
+    recorderState_.peState.transition().setLight(res.hwSlot, cl);
+  }
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::LightEnable(DWORD idx, BOOL en) noexcept {
@@ -2258,25 +2255,28 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::LightEnable(DWORD idx, BOOL en) noexce
   dxmt9DeviceDebugLog("device_light_enable device=%p idx=%u enable=%u", this, (unsigned)idx,
                       (unsigned)en);
   if (recorderState_.stateBlockTransaction.isRecording()) {
-    if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) return D3DERR_INVALIDCALL;
-    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-      writer.lightEnables().set(
-          stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lightEnables>(idx), en ? 1u : 0u);
-    });
-    return S_OK;
-  }
-  if (idx < D9C_DRAW_PACKET_MAX_LIGHTS) {
-    const DWORD bit = 1u << idx;
-    const bool wantEnabled = en != 0;
-    const bool shadowEnabled = (recorderState_.peState.lightEnableShadow() & bit) != 0;
-    if ((recorderState_.peState.pendingLightEnableValidMask() & bit) == 0 &&
-        wantEnabled == shadowEnabled) {
-      return S_OK;
+    if (idx < D9C_DRAW_PACKET_MAX_LIGHTS) {
+      recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+        writer.lightEnables().set(
+            stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lightEnables>(idx), en ? 1u : 0u);
+      });
     }
-    recorderState_.peState.transition().setLightEnable(idx, wantEnabled);
     return S_OK;
   }
-  return D3DERR_INVALIDCALL;
+  const auto res =
+      semanticRecorderState_->lightBank_.setLightEnable(static_cast<std::uint32_t>(idx), en != 0);
+  switch (res.op) {
+    case dxmt9::d3d9::pe::PeLightBank::LightEnableOp::BindSlot:
+      recorderState_.peState.transition().setLight(res.hwSlot, res.light);
+      recorderState_.peState.transition().setLightEnable(res.hwSlot, true);
+      break;
+    case dxmt9::d3d9::pe::PeLightBank::LightEnableOp::UnbindSlot:
+      recorderState_.peState.transition().setLightEnable(res.hwSlot, false);
+      break;
+    case dxmt9::d3d9::pe::PeLightBank::LightEnableOp::Noop:
+      break;
+  }
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetClipPlane(DWORD idx, const float* pPlane) noexcept {

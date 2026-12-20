@@ -212,8 +212,8 @@ def semD3d9TexOpKind : D3dTexOp → FfpOpImplKind
   | .modulateColorAddAlpha   => .modColorAddAlpha
   | .modulateInvAlphaAddColor => .modInvAlphaAddColor
   | .modulateInvColorAddAlpha => .modInvColorAddAlpha
-  | .bumpEnvMap              => .passthroughTex
-  | .bumpEnvMapLuminance     => .passthroughTex
+  | .bumpEnvMap              => .current
+  | .bumpEnvMapLuminance     => .current
   | .dotProduct3             => .dot3Sat
   | .multiplyAdd             => .mulAddArg0Sat
   | .lerp                    => .lerpArg0
@@ -237,6 +237,103 @@ theorem ffp_six_new_ops_distinct_from_arg1_fallback :
     semD3d9TexOpKind .modulateInvAlphaAddColor ≠ .arg1 ∧
     semD3d9TexOpKind .modulateInvColorAddAlpha ≠ .arg1 := by
   decide
+
+-- ============================================================================
+-- FFP EMBM Stage Coupling, FFP Sampler Type & Row-Vector TexTransform (`R-VERIF-27.4`)
+-- ============================================================================
+
+/-- Closed 3-way ADT for whether stage `s` samples with bump-env perturbation
+    driven by the PREVIOUS stage `s - 1` (`D3DTOP_BUMPENVMAP = 22` or
+    `D3DTOP_BUMPENVMAPLUMINANCE = 23`). -/
+inductive FfpStageBumpMode where
+  | none
+  | bumpEnvMap
+  | bumpEnvMapLuminance
+  deriving DecidableEq, Repr
+
+/-- Exact D3D9 FFP EMBM stage-coupling predicate (`R-VERIF-27.4`):
+    In D3D9, stage `s - 1` (e.g. Stage 0) carries `COLOROP = D3DTOP_BUMPENVMAP/LUMINANCE`,
+    the bump map texture (`V8U8`/`Q8W8V8U8`), and `BUMPENVMAT`/`BUMPENVLSCALE`/`OFFSET`;
+    stage `s` (e.g. Stage 1) reads `texColor[s - 1]` and `bumpEnvMat[s - 1]` to perturb
+    its own UV lookup. Stage 0 is never perturbed. -/
+def resolveFfpStageBumpMode (stage prevColorOp : Nat) : FfpStageBumpMode :=
+  if stage == 0 then .none
+  else if prevColorOp == 22 then .bumpEnvMap
+  else if prevColorOp == 23 then .bumpEnvMapLuminance
+  else .none
+
+/-- Closed 3-way ADT for FFP pixel-shader Metal sampler dimensionality, matching
+    `core::TextureType` (`0 = TwoD`, `1 = Cube`, `2 = Volume`). -/
+inductive FfpSamplerKind where
+  | tex2D
+  | texCube
+  | tex3D
+  deriving DecidableEq, Repr
+
+def resolveFfpSamplerKind (rawTexType : Nat) : FfpSamplerKind :=
+  if rawTexType == 1 then .texCube
+  else if rawTexType == 2 then .tex3D
+  else .tex2D
+
+/-- Exact D3D9 FFP `D3DTSS_TEXTURETRANSFORMFLAGS` projected divisor lane for PS
+    perspective-correct divide (`0 = no projection`, `1 = y (COUNT2)`, `2 = z (COUNT3)`,
+    `3 = w (COUNT4)`). Cube textures never project. -/
+def ffpPsProjDivisorLane (rawFlags rawTexType : Nat) : Nat :=
+  let count := rawFlags &&& 0xff
+  let projected := (rawFlags &&& 0x100) != 0
+  if rawTexType == 1 then 0
+  else if !projected then 0
+  else if count < 2 then 0
+  else if count == 2 then 1
+  else if count == 3 then 2
+  else 3
+
+/-- **R-VERIF-27.4 (1)**: Stage 0 is never EMBM-perturbed; Stage `s > 0` is perturbed
+    by Stage `s - 1` iff `prevColorOp ∈ {22, 23}`; and EMBM ops preserve `current`
+    (never overwrite `current` with raw bump texels). -/
+theorem ffp_embm_stage_coupling_sound (stage prevColorOp : Nat) :
+    resolveFfpStageBumpMode 0 prevColorOp = .none ∧
+    resolveFfpStageBumpMode (stage + 1) 22 = .bumpEnvMap ∧
+    resolveFfpStageBumpMode (stage + 1) 23 = .bumpEnvMapLuminance ∧
+    semD3d9TexOpKind .bumpEnvMap = .current ∧
+    semD3d9TexOpKind .bumpEnvMapLuminance = .current := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **R-VERIF-27.4 (2)**: FFP sampler kind maps `TwoD (0) → tex2D`, `Cube (1) → texCube`,
+    `Volume (2) → tex3D`; and PS projected divisor lane is always `< 4` and `0` for cubes. -/
+theorem ffp_sampler_kind_and_proj_divisor_sound (rawFlags rawTexType : Nat) :
+    resolveFfpSamplerKind 0 = .tex2D ∧
+    resolveFfpSamplerKind 1 = .texCube ∧
+    resolveFfpSamplerKind 2 = .tex3D ∧
+    ffpPsProjDivisorLane rawFlags 1 = 0 ∧
+    ffpPsProjDivisorLane rawFlags rawTexType < 4 := by
+  refine ⟨rfl, rfl, rfl, ?_, ?_⟩
+  · simp [ffpPsProjDivisorLane]
+  · unfold ffpPsProjDivisorLane
+    dsimp only
+    split <;> try omega
+    split <;> try omega
+    split <;> try omega
+    split <;> try omega
+    split <;> omega
+
+/-- **R-VERIF-27.4 (3)**: Row-vector texture transform `coord * M` for a D3D9 2D
+    translation matrix (`M._31 = tx, M._32 = ty`, `coord = (u, v, 1, 1)`) yields
+    `(u + tx, v + ty)`, whereas the pre-fix transposed `M * coord` drops `(tx, ty)`. -/
+theorem ffp_tex_transform_row_vector_translation (u v tx ty : Int) :
+    let coord := (u, v, (1 : Int), (1 : Int))
+    -- Row-major D3D9 2D translation matrix: row2 = (tx, ty, 1, 0)
+    -- Column 0 = (1, 0, tx, 0), Column 1 = (0, 1, ty, 0)
+    let rowVecU := coord.1 * 1 + coord.2.1 * 0 + coord.2.2.1 * tx + coord.2.2.2 * 0
+    let rowVecV := coord.1 * 0 + coord.2.1 * 1 + coord.2.2.1 * ty + coord.2.2.2 * 0
+    -- Pre-fix transposed dot with row0 = (1, 0, 0, 0), row1 = (0, 1, 0, 0)
+    let buggyTransposedU := coord.1 * 1 + coord.2.1 * 0 + coord.2.2.1 * 0 + coord.2.2.2 * 0
+    let buggyTransposedV := coord.1 * 0 + coord.2.1 * 1 + coord.2.2.1 * 0 + coord.2.2.2 * 0
+    rowVecU = u + tx ∧ rowVecV = v + ty ∧
+    (tx ≠ 0 → buggyTransposedU ≠ rowVecU) ∧
+    (ty ≠ 0 → buggyTransposedV ≠ rowVecV) := by
+  dsimp only
+  omega
 
 -- ============================================================================
 -- `TCI_*`, `TTFF_*` Projected Divisor, & `D3DMCS_*` (`R-VERIF-27.3`)

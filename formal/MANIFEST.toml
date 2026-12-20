@@ -657,6 +657,7 @@ lean_modules = [
   "Dxmt9Wire.ChunkValidateV2",
   "Dxmt9Semantics.StateBlockSemantics",
   "Dxmt9Semantics.ComOwnershipVramSemantics",
+  "Dxmt9Semantics.FfpLightingSemantics",
 ]
 tla_domain = "pe"
 generated_headers = ["src/d3d9/wire/generated/d3d9_stateblock_tables.generated.hpp"]
@@ -665,6 +666,7 @@ bound_sources = [
   "src/d3d9/pe/d3d9_pe_state_views.hpp",
   "src/d3d9/pe/d3d9_pe_device_child_surface.cpp",
   "src/d3d9/pe/d3d9_pe_dual_com_lifetime.hpp",
+  "src/d3d9/pe/d3d9_pe_light_bank.hpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = []

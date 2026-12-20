@@ -1,5 +1,6 @@
 #pragma once
 
+#include "d3d9_pe_light_bank.hpp"
 #include "d3d9_pe_semantic_owner.hpp"
 #include "d3d9_pe_query_stall.hpp"
 #include "d3d9_pe_shader_const_meta.hpp"
@@ -182,6 +183,7 @@ struct PeProductionSemanticRecorderState {
   }
 
   PeProductionSemanticBatchOwner owner{};
+  dxmt9::d3d9::pe::PeLightBank lightBank_{};
   std::atomic<std::uint32_t> primaryPresentCount{0};
   std::atomic<std::int64_t> primaryPresentQpc{0};
   // Written once by an arm adapter and borrowed immutably by the append.

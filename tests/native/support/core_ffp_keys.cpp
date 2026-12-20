@@ -326,6 +326,7 @@ u64 hashFfpPixelKey(const FfpPixelKey& key) {
     hash = hashCombine(hash, stage.resultArg);
     hash = hashCombine(hash, stage.texType);
     hash = hashCombine(hash, stage.texCoordIndex);
+    hash = hashCombine(hash, stage.texTransformFlags);
   }
   hash = hashCombine(hash, static_cast<u64>(key.fogMode));
   hash = hashCombine(hash, static_cast<u64>(key.alphaTestEnable));
@@ -526,6 +527,8 @@ FfpPixelKey makeFfpPixelKey(const DeviceState& state) {
     out.resultArg = map.contains(TSS_RESULT_ARG) ? map.at(TSS_RESULT_ARG) : 0;
     out.texType = map.contains(TSS_TEXTURE_TYPE) ? map.at(TSS_TEXTURE_TYPE) : 0;
     out.texCoordIndex = map.contains(TSS_TEXCOORD_INDEX) ? map.at(TSS_TEXCOORD_INDEX) : 0;
+    out.texTransformFlags =
+        map.contains(TSS_TEXTURE_TRANSFORM_FLAGS) ? map.at(TSS_TEXTURE_TRANSFORM_FLAGS) : 0;
   }
   const auto tableFogMode = static_cast<FogMode>(state.renderStates.contains(RS_FOG_TABLE_MODE)
                                                      ? state.renderStates.at(RS_FOG_TABLE_MODE)

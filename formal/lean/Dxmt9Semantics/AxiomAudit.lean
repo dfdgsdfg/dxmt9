@@ -110,6 +110,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.Ffp.ffp_arg_flags_alpha_rep_then_comp
 #print axioms Dxmt9Semantics.Ffp.ffp_all_26_texops_sound
 #print axioms Dxmt9Semantics.Ffp.ffp_six_new_ops_distinct_from_arg1_fallback
+#print axioms Dxmt9Semantics.Ffp.ffp_embm_stage_coupling_sound
+#print axioms Dxmt9Semantics.Ffp.ffp_sampler_kind_and_proj_divisor_sound
+#print axioms Dxmt9Semantics.Ffp.ffp_tex_transform_row_vector_translation
 #print axioms Dxmt9Semantics.Ffp.ffp_ttff_divisor_in_bounds
 #print axioms Dxmt9Semantics.Ffp.ffp_material_source_exhaustive
 
@@ -175,6 +178,10 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.FfpLighting.ffp_fog_precedence_exact
 #print axioms Dxmt9Semantics.FfpLighting.ffp_spot_cone_bounds
 #print axioms Dxmt9Semantics.FfpLighting.ffp_safe_half_vector_nonzero
+#print axioms Dxmt9Semantics.FfpLighting.planLightEnable_preserves_nodup
+#print axioms Dxmt9Semantics.FfpLighting.planLightEnable_enable_binds_free
+#print axioms Dxmt9Semantics.FfpLighting.planLightEnable_disable_unbinds
+#print axioms Dxmt9Semantics.FfpLighting.planLightEnable_high_index_witness
 
 -- R-VERIF-33: Depth/Stencil, Two-Sided Stencil & Write-Predicate Soundness
 #print axioms Dxmt9Semantics.DepthStencil.effective_two_sided_stencil_requires_cull_none

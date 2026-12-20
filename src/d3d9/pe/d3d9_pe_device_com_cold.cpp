@@ -387,14 +387,14 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
           for (std::uint32_t idx = 0; idx < D9C_DRAW_PACKET_MAX_LIGHTS; ++idx)
             categoryWriter.lights().set(
                 stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lights>(idx),
-                recorderState_.peState.lightShadow()[idx]);
+                semanticRecorderState_->lightBank_.getLightOrZero(idx));
         }
         if (stateBlockCaptureCategorySelected(effectiveDisposition,
                                               StateBlockCaptureCategory::LightEnable)) {
           for (std::uint32_t idx = 0; idx < D9C_DRAW_PACKET_MAX_LIGHTS; ++idx)
             categoryWriter.lightEnables().set(
                 stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lightEnables>(idx),
-                (recorderState_.peState.lightEnableShadow() & (1u << idx)) != 0u);
+                semanticRecorderState_->lightBank_.isEnabled(idx) ? 1u : 0u);
         }
       }
       out.copyCategoriesFrom(categorySource);
@@ -557,12 +557,13 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
       refreshed.lights().forEach([&](std::size_t idx, const D9CLight&) {
         refreshedWriter.lights().set(
             stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lights>(idx),
-            recorderState_.peState.lightShadow()[idx]);
+            semanticRecorderState_->lightBank_.getLightOrZero(static_cast<std::uint32_t>(idx)));
       });
       refreshed.lightEnables().forEach([&](std::size_t idx, std::uint32_t) {
         refreshedWriter.lightEnables().set(
             stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lightEnables>(idx),
-            (recorderState_.peState.lightEnableShadow() & (1u << idx)) != 0u);
+            semanticRecorderState_->lightBank_.isEnabled(static_cast<std::uint32_t>(idx)) ? 1u
+                                                                                          : 0u);
       });
       refreshedWriter.constants() = outWriter.constants();
       out.copyCategoriesFrom(refreshed);
@@ -1302,30 +1303,44 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       });
     } else if constexpr (category == Category::lights) {
       values.forEach([&](std::size_t idx, const D9CLight& value) {
-        recorderState_.peState.maintenance().lightShadow()[idx] = value;
-        if (replayThroughPe) {
-          recorderState_.peState.maintenance().pendingLightSlotMask() |= 1u << idx;
-        } else {
-          recorderState_.peState.maintenance().pendingLightSlotMask() &= ~(1u << idx);
+        const auto res =
+            semanticRecorderState_->lightBank_.setLight(static_cast<std::uint32_t>(idx), value);
+        if (res.hwDirty) {
+          recorderState_.peState.maintenance().lightShadow()[res.hwSlot] = value;
+          if (replayThroughPe) {
+            recorderState_.peState.maintenance().pendingLightSlotMask() |= 1u << res.hwSlot;
+          } else {
+            recorderState_.peState.maintenance().pendingLightSlotMask() &= ~(1u << res.hwSlot);
+          }
         }
       });
     } else if constexpr (category == Category::lightEnables) {
       values.forEach([&](std::size_t idx, std::uint32_t value) {
-        const std::uint32_t bit = 1u << idx;
-        if (value)
+        const auto res = semanticRecorderState_->lightBank_.setLightEnable(
+            static_cast<std::uint32_t>(idx), value != 0u);
+        if (res.op == dxmt9::d3d9::pe::PeLightBank::LightEnableOp::BindSlot) {
+          const std::uint32_t bit = 1u << res.hwSlot;
+          recorderState_.peState.maintenance().lightShadow()[res.hwSlot] = res.light;
           recorderState_.peState.maintenance().lightEnableShadow() |= bit;
-        else
-          recorderState_.peState.maintenance().lightEnableShadow() &= ~bit;
-        if (replayThroughPe) {
-          recorderState_.peState.maintenance().pendingLightEnableValidMask() |= bit;
-          if (value) {
+          if (replayThroughPe) {
+            recorderState_.peState.maintenance().pendingLightSlotMask() |= bit;
+            recorderState_.peState.maintenance().pendingLightEnableValidMask() |= bit;
             recorderState_.peState.maintenance().pendingLightEnableMask() |= bit;
           } else {
+            recorderState_.peState.maintenance().pendingLightSlotMask() &= ~bit;
+            recorderState_.peState.maintenance().pendingLightEnableValidMask() &= ~bit;
             recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
           }
-        } else {
-          recorderState_.peState.maintenance().pendingLightEnableValidMask() &= ~bit;
-          recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
+        } else if (res.op == dxmt9::d3d9::pe::PeLightBank::LightEnableOp::UnbindSlot) {
+          const std::uint32_t bit = 1u << res.hwSlot;
+          recorderState_.peState.maintenance().lightEnableShadow() &= ~bit;
+          if (replayThroughPe) {
+            recorderState_.peState.maintenance().pendingLightEnableValidMask() |= bit;
+            recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
+          } else {
+            recorderState_.peState.maintenance().pendingLightEnableValidMask() &= ~bit;
+            recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
+          }
         }
       });
     } else {

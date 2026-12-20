@@ -522,7 +522,9 @@ u64 hashShaderBytecodeIdentity(const core::ShaderRef& ref) noexcept {
       m(st.alphaArg2);
       m(st.alphaArg0);
       m(st.resultArg);
+      m(st.texType);
       m(st.texCoordIndex);
+      m(st.texTransformFlags);
     }
     return h ? h : 1u;
   }

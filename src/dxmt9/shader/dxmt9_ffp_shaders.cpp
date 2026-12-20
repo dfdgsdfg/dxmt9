@@ -373,14 +373,11 @@ void emitFfpTextureOpHelper(std::ostringstream& out) {
   out << "    case 19u: return saturate(arg1 * arg2 + float4(arg1.a));\n";
   out << "    case 20u: return saturate(arg1 + arg2 * (1.0f - arg1.a));\n";
   out << "    case 21u: return saturate((float4(1.0f) - arg1) * arg2 + float4(arg1.a));\n";
-  // D3DTOP_BUMPENVMAP (22) and D3DTOP_BUMPENVMAPLUMINANCE (23): the
-  // perturbation + luminance scale has already been baked into the
-  // stage's `texColor` (and therefore into `texture` here) by the
-  // FFP shader generator's per-stage prelude. The texop itself just
-  // returns the (already-perturbed, optionally-scaled) sample so
-  // chained stages can read it via `current` or `D3DTA_TEXTURE`.
-  out << "    case 22u: return texture;\n";
-  out << "    case 23u: return texture;\n";
+  // D3DTOP_BUMPENVMAP (22) and D3DTOP_BUMPENVMAPLUMINANCE (23): in D3D9 FFP,
+  // a bump-env stage samples the bump map for stage + 1 and leaves `current`
+  // unchanged (FfpSemantics.lean, R-VERIF-27.4).
+  out << "    case 22u: return current;\n";
+  out << "    case 23u: return current;\n";
   // D3DTOP_MULTIPLYADD (25): saturate(arg1 * arg2 + arg0) — the third
   // explicit argument (D3DTSS_COLORARG0 / ALPHAARG0) is the accumulate
   // term, not the prior-stage `current`. Matches wined3d ffp_hlsl.c
@@ -663,20 +660,18 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       } else if (texCoordGen == kTciCameraSpaceNormal && !(layout && layout->preTransformed)) {
         shader << "  dxmt9_texcoord" << stage << " = float4(dxmt9_lightingNormal, 1.0f);\n";
       } else if (texCoordGen == kTciCameraSpaceReflection && !(layout && layout->preTransformed)) {
-        if (key.localViewer) {
-          shader << "  float3 dxmt9_eye" << stage << " = normalize(-dxmt9_cameraPosition.xyz);\n";
-          shader << "  if (all(fabs(dxmt9_cameraPosition.xyz) < float3(1.0e-8f))) "
-                 << "dxmt9_eye" << stage << " = float3(0.0f, 0.0f, 1.0f);\n";
-        } else {
-          shader << "  float3 dxmt9_eye" << stage << " = float3(0.0f, 0.0f, 1.0f);\n";
-        }
-        shader << "  dxmt9_texcoord" << stage << " = float4(reflect(-dxmt9_eye" << stage
+        // D3D9 SDK & DXVK: incident ray I = normalize(cameraPos.xyz) from eye (0,0,0)
+        // to camera-space vertex (fallback +Z when at origin); R = reflect(I, N).
+        shader << "  float3 dxmt9_inc" << stage << " = normalize(dxmt9_cameraPosition.xyz);\n";
+        shader << "  if (all(fabs(dxmt9_cameraPosition.xyz) < float3(1.0e-8f))) "
+               << "dxmt9_inc" << stage << " = float3(0.0f, 0.0f, 1.0f);\n";
+        shader << "  dxmt9_texcoord" << stage << " = float4(reflect(dxmt9_inc" << stage
                << ", dxmt9_lightingNormal), 1.0f);\n";
       } else if (texCoordGen == kTciSphereMap && !(layout && layout->preTransformed)) {
-        shader << "  float3 dxmt9_eye" << stage << " = normalize(-dxmt9_cameraPosition.xyz);\n";
+        shader << "  float3 dxmt9_inc" << stage << " = normalize(dxmt9_cameraPosition.xyz);\n";
         shader << "  if (all(fabs(dxmt9_cameraPosition.xyz) < float3(1.0e-8f))) "
-               << "dxmt9_eye" << stage << " = float3(0.0f, 0.0f, 1.0f);\n";
-        shader << "  float3 dxmt9_reflect" << stage << " = reflect(-dxmt9_eye" << stage
+               << "dxmt9_inc" << stage << " = float3(0.0f, 0.0f, 1.0f);\n";
+        shader << "  float3 dxmt9_reflect" << stage << " = reflect(dxmt9_inc" << stage
                << ", dxmt9_lightingNormal);\n";
         shader << "  float dxmt9_sphereM" << stage << " = 2.0f * sqrt(dot(dxmt9_reflect" << stage
                << ".xy, dxmt9_reflect" << stage << ".xy) + (dxmt9_reflect" << stage
@@ -691,9 +686,9 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       }
       const std::uint8_t tcW = shaders::vsoutTexcoordWidth(context.vsOutLayout, stage);
       shader << "  out.texcoord" << stage << " = "
-             << "float4(dxmt9_apply_texture_transform(dxmt9_texcoord" << stage << ", ffpVs, "
-             << stage << "u, " << key.texTransformFlags[stage] << "u), dxmt9_texcoord" << stage
-             << ".zw)" << shaders::vsoutTexcoordSwizzle(tcW) << ";\n";
+             << "dxmt9_apply_texture_transform(dxmt9_texcoord" << stage << ", ffpVs, " << stage
+             << "u, " << key.texTransformFlags[stage] << "u)" << shaders::vsoutTexcoordSwizzle(tcW)
+             << ";\n";
     }
   };
   shaders::ShaderPreludeOptions preludeOptions{};
@@ -1370,9 +1365,14 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       }
       out << ", ";
       const bool depthTexture = (context.sampledDepthTextureMask & (1u << stage)) != 0u;
-      out << (depthTexture ? "depth2d<float> tex" : "texture2d<float> tex") << stage
-          << " [[texture(" << stage << ")]], sampler samp" << stage << " [[sampler(" << stage
-          << ")]]";
+      const auto samplerKind = shaders::generated::resolveFfpSamplerKind(key.stages[stage].texType);
+      const char* mslTexType =
+          depthTexture                                                 ? "depth2d<float> tex"
+          : samplerKind == shaders::generated::FfpSamplerKind::TexCube ? "texturecube<float> tex"
+          : samplerKind == shaders::generated::FfpSamplerKind::Tex3D   ? "texture3d<float> tex"
+                                                                       : "texture2d<float> tex";
+      out << mslTexType << stage << " [[texture(" << stage << ")]], sampler samp" << stage
+          << " [[sampler(" << stage << ")]]";
     }
     if (emitLodBias) {
       out << ", constant SamplerLodBias& samplerLodBias [[buffer(4)]]";
@@ -1411,18 +1411,6 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   out << "  float4 specular = in.secondaryColor;\n";
   out << "  float4 tfactor = ffpPs.textureFactor;\n";
   out << "  float4 temp = float4(0.0);\n";
-  // POINTSPRITEENABLE: every active stage's UV source becomes the
-  // auto-generated [[point_coord]] regardless of TSS_TEXCOORD_INDEX.
-  // Wine's `state_pointsprite` mirrors the same override at the fixed
-  // function pixel pipeline.
-  const auto sampleCoord = [&](u32 coordIndex) -> std::string {
-    if (key.pointSpriteEnable) {
-      return "float2(dxmt9_pointCoord)";
-    }
-    std::ostringstream s;
-    s << "dxmt9_select_texcoord(in, " << coordIndex << "u).xy";
-    return s.str();
-  };
   const auto sampleExpr = [&](size_t stage, std::string coord) {
     if (const auto tileSlot = fusedTileSlotForStage(stage); tileSlot.has_value()) {
       std::string sample = "dxmt9_tile_color_in_" + std::to_string(static_cast<u32>(*tileSlot));
@@ -1475,47 +1463,63 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       // selected input slot when TTFF=DISABLE (the 14 non-matrix probe
       // cases that were already passing).
       const u32 coordIndex = static_cast<u32>(stage);
-      // Wine fixed_function_bumpmap_test (D3DTOP_BUMPENVMAP = 22,
-      // D3DTOP_BUMPENVMAPLUMINANCE = 23): when this stage's colorOp is
-      // a bump-env op, the *current* stage's texture is sampled at
-      // coords perturbed by the PREVIOUS stage's RG output via
-      // BUMPENVMAT, then optionally scaled by the bump luminance
-      // formula for op 23. The perturbed sample replaces the standard
-      // texCoord lookup before any texop dispatch runs.
-      const bool isBumpEnv = stageKey.colorOp == 22u;
-      const bool isBumpEnvLum = stageKey.colorOp == 23u;
+      const auto samplerKind = shaders::generated::resolveFfpSamplerKind(stageKey.texType);
+      const bool is3dCoord = samplerKind != shaders::generated::FfpSamplerKind::Tex2D;
+      const u32 prevColorOp = stage > 0u ? key.stages[stage - 1u].colorOp : 0u;
+      const auto bumpMode =
+          shaders::generated::resolveFfpStageBumpMode(static_cast<u32>(stage), prevColorOp);
+      const u32 projLane =
+          shaders::generated::ffpPsProjDivisorLane(stageKey.texTransformFlags, stageKey.texType);
       if (hasTexture) {
-        if ((isBumpEnv || isBumpEnvLum) && stage > 0u) {
-          // BUMPENVMAP perturbs the stage's own texcoord by the prior
-          // stage's RG output via BUMPENVMAT — independent of point-sprite
-          // mode. With point sprites the base UV would normally come from
-          // `[[point_coord]]`; bump-env is stage-specific and rarely
-          // combined with sprites, so we keep the per-vertex texcoord
-          // here. (Wine wined3d does the same.)
-          const auto bumpStage = std::to_string(stage - 1u);
-          const auto s = std::to_string(stage);
-          out << "  float2 baseUV" << stage << " = dxmt9_select_texcoord(in, " << coordIndex
-              << "u).xy;\n";
-          out << "  float2 bumpDelta" << stage << " = float2(ffpPs.bumpEnvMat[" << s
-              << "].x * (texColor" << bumpStage << ".r - 0.5f) + ffpPs.bumpEnvMat[" << s
-              << "].z * (texColor" << bumpStage << ".g - 0.5f), ffpPs.bumpEnvMat[" << s
-              << "].y * (texColor" << bumpStage << ".r - 0.5f) + ffpPs.bumpEnvMat[" << s
-              << "].w * (texColor" << bumpStage << ".g - 0.5f));\n";
+        const std::string s = std::to_string(stage);
+        if (key.pointSpriteEnable && bumpMode == shaders::generated::FfpStageBumpMode::None &&
+            !is3dCoord) {
           out << "  float4 texColor" << stage << " = "
-              << sampleExpr(stage, std::string("baseUV") + std::to_string(stage) + " + bumpDelta" +
-                                       std::to_string(stage))
-              << ";\n";
-          if (isBumpEnvLum) {
+              << sampleExpr(stage, "float2(dxmt9_pointCoord)") << ";\n";
+        } else {
+          out << "  float4 stageCoord" << stage << " = dxmt9_select_texcoord(in, " << coordIndex
+              << "u);\n";
+          if (projLane != 0u) {
+            const char* laneName = projLane == 1u ? "y" : (projLane == 2u ? "z" : "w");
+            out << "  float stageProjQ" << stage << " = stageCoord" << stage << "." << laneName
+                << ";\n";
+            out << "  if (fabs(stageProjQ" << stage << ") > 1.0e-8f) {\n";
+            out << "    stageCoord" << stage << ".xyz /= stageProjQ" << stage << ";\n";
+            out << "  } else {\n";
+            out << "    stageCoord" << stage << ".xyz = float3(0.0f);\n";
+            out << "  }\n";
+          }
+          if (bumpMode != shaders::generated::FfpStageBumpMode::None) {
+            // D3D9 FFP EMBM (FfpSemantics.lean, R-VERIF-27.4): stage S-1 holds
+            // D3DTOP_BUMPENVMAP / BUMPENVMAPLUMINANCE, signed bump map V8U8 /
+            // Q8W8V8U8 (RG8Snorm / RGBA8Snorm, already in [-1, 1]), and
+            // BUMPENVMAT / BUMPENVLSCALE / BUMPENVLOFFSET. Stage S perturbs its
+            // own sample coord by [M00*du + M10*dv, M01*du + M11*dv].
+            const std::string bumpStage = std::to_string(stage - 1u);
+            out << "  float2 bumpDelta" << stage << " = float2(ffpPs.bumpEnvMat[" << bumpStage
+                << "].x * texColor" << bumpStage << ".r + ffpPs.bumpEnvMat[" << bumpStage
+                << "].z * texColor" << bumpStage << ".g, ffpPs.bumpEnvMat[" << bumpStage
+                << "].y * texColor" << bumpStage << ".r + ffpPs.bumpEnvMat[" << bumpStage
+                << "].w * texColor" << bumpStage << ".g);\n";
+            out << "  stageCoord" << stage << ".xy += bumpDelta" << stage << ";\n";
+          }
+          const std::string coordExpr = "stageCoord" + s + (is3dCoord ? ".xyz" : ".xy");
+          out << "  float4 texColor" << stage << " = " << sampleExpr(stage, coordExpr) << ";\n";
+          if (bumpMode == shaders::generated::FfpStageBumpMode::BumpEnvMapLuminance) {
+            const std::string bumpStage = std::to_string(stage - 1u);
             out << "  float bumpLum" << stage << " = saturate(texColor" << bumpStage
-                << ".b * ffpPs.bumpEnvLum[" << s << "].x + ffpPs.bumpEnvLum[" << s << "].y);\n";
+                << ".b * ffpPs.bumpEnvLum[" << bumpStage << "].x + ffpPs.bumpEnvLum[" << bumpStage
+                << "].y);\n";
             out << "  texColor" << stage << ".rgb *= bumpLum" << stage << ";\n";
           }
-        } else {
-          out << "  float4 texColor" << stage << " = " << sampleExpr(stage, sampleCoord(coordIndex))
-              << ";\n";
         }
       } else {
         out << "  float4 texColor" << stage << " = float4(1.0f);\n";
+      }
+      if (stageKey.colorOp == 22u || stageKey.colorOp == 23u) {
+        // Bump-env stage only supplies texColor<stage> for stage + 1;
+        // `current` and `temp` remain unchanged (D3D9 spec / FfpSemantics.lean).
+        continue;
       }
       if (stage > 0u && key.stages[stage - 1u].colorOp == 17u) {
         out << "  texColor" << stage << ".rgb *= current.rgb;\n";

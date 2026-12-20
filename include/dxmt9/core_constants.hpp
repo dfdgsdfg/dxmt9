@@ -919,6 +919,7 @@ struct FfpPixelStage {
   u32 resultArg = 0;
   u32 texType = 0;
   u32 texCoordIndex = 0;
+  u32 texTransformFlags = 0;
 
   friend constexpr bool operator==(const FfpPixelStage&, const FfpPixelStage&) = default;
 };

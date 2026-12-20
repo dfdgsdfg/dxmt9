@@ -5,6 +5,7 @@
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_translator.hpp"
 #include "dxmt9_shader_varying_linkage.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "config/config.hpp"
 #include "util_overloaded.hpp"
 
@@ -151,8 +152,11 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(const core::FfpPixelKey& key,
     if ((textureMask & (1u << stage)) == 0u) {
       continue;
     }
-    if (!key.pointSpriteEnable ||
-        ((stageKey.colorOp == 22u || stageKey.colorOp == 23u) && stage > 0u)) {
+    const u32 prevColorOp = stage > 0u ? key.stages[stage - 1u].colorOp : 0u;
+    const bool bumpPerturbed =
+        shaders::generated::resolveFfpStageBumpMode(static_cast<u32>(stage), prevColorOp) !=
+        shaders::generated::FfpStageBumpMode::None;
+    if (!key.pointSpriteEnable || bumpPerturbed) {
       keepTexcoord(layout, static_cast<std::uint32_t>(stage));
     }
   }

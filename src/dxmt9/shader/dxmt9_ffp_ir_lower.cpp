@@ -351,11 +351,16 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
     inPointCoordId = b.addInput(0u, 0u, InputSemantic::PointCoord, 0u, 0u, ValueType::f32Ty(2u));
   }
 
-  // Samplers for active textured stages.
+  // Samplers for active textured stages (preserving TwoD / Cube / Volume per FfpSemantics.lean).
   std::array<SamplerId, kMaxTextureStages> samplerIds{};
   for (u32 st = 0u; st < kMaxTextureStages; ++st) {
     if (stageEnabled[st] && context.textures[st]) {
-      samplerIds[st] = b.addSampler(st, core::TextureType::TwoD);
+      const auto skind = shaders::generated::resolveFfpSamplerKind(key.stages[st].texType);
+      const core::TextureType texTy =
+          skind == shaders::generated::FfpSamplerKind::TexCube ? core::TextureType::Cube
+          : skind == shaders::generated::FfpSamplerKind::Tex3D ? core::TextureType::Volume
+                                                               : core::TextureType::TwoD;
+      samplerIds[st] = b.addSampler(st, texTy);
     }
   }
 
@@ -485,7 +490,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       }
       case 22u:  // BumpEnvMap
       case 23u:  // BumpEnvMapLuminance
-        return tex;
+        return cur;
       case 24u: {  // DotProduct3
         const ValueId a1 = b.sub4(b.mul4(arg1, b.cF4Splat(2.0f)), b.cF4Splat(1.0f));
         const ValueId a2 = b.sub4(b.mul4(arg2, b.cF4Splat(2.0f)), b.cF4Splat(1.0f));
@@ -531,37 +536,55 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       }
       const auto& sk = key.stages[st];
       const bool hasTexture = context.textures[st];
-      const bool isBumpEnv = sk.colorOp == 22u;
-      const bool isBumpEnvLum = sk.colorOp == 23u;
+      const auto samplerKind = shaders::generated::resolveFfpSamplerKind(sk.texType);
+      const bool is3dCoord = samplerKind != shaders::generated::FfpSamplerKind::Tex2D;
+      const u32 prevColorOp = st > 0u ? key.stages[st - 1u].colorOp : 0u;
+      const auto bumpMode = shaders::generated::resolveFfpStageBumpMode(st, prevColorOp);
+      const u32 projLane =
+          shaders::generated::ffpPsProjDivisorLane(sk.texTransformFlags, sk.texType);
 
       ValueId texColor{};
       if (hasTexture) {
-        if ((isBumpEnv || isBumpEnvLum) && st > 0u && texColors[st - 1u].valid()) {
-          const ValueId prevTex = texColors[st - 1u];
-          const ValueId baseUv = b.emit(ValueType::f32Ty(4u), LoadInput{inTexcoordIds[st]});
-          const ValueId mat =
-              b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsBumpEnvMat,
-                      ValueType::f32Ty(4u), static_cast<u16>(st));
-          const ValueId dr = b.sub1(b.lane(prevTex, 0u), b.cF(0.5f));
-          const ValueId dg = b.sub1(b.lane(prevTex, 1u), b.cF(0.5f));
-          const ValueId du = b.add1(b.mul1(b.lane(mat, 0u), dr), b.mul1(b.lane(mat, 2u), dg));
-          const ValueId dv = b.add1(b.mul1(b.lane(mat, 1u), dr), b.mul1(b.lane(mat, 3u), dg));
-          const ValueId perturbed = b.mk4(b.add1(b.lane(baseUv, 0u), du),
-                                          b.add1(b.lane(baseUv, 1u), dv), b.cF(0.0f), b.cF(1.0f));
-          texColor = emitStageSample(st, perturbed);
-          if (isBumpEnvLum) {
+        if (key.pointSpriteEnable && bumpMode == shaders::generated::FfpStageBumpMode::None &&
+            !is3dCoord) {
+          texColor = emitStageSample(st, pointCoord4);
+        } else {
+          ValueId coord = b.emit(ValueType::f32Ty(4u), LoadInput{inTexcoordIds[st]});
+          if (projLane != 0u) {
+            const ValueId q = b.lane(coord, projLane);
+            const ValueId qValid = b.cmp1(BinaryKind::Gt, b.abs1(q), b.cF(1.0e-8f));
+            const ValueId safeQ = b.sel1(qValid, q, b.cF(1.0f));
+            const ValueId px = b.sel1(qValid, b.div1(b.lane(coord, 0u), safeQ), b.cF(0.0f));
+            const ValueId py = b.sel1(qValid, b.div1(b.lane(coord, 1u), safeQ), b.cF(0.0f));
+            const ValueId pz = b.sel1(qValid, b.div1(b.lane(coord, 2u), safeQ), b.cF(0.0f));
+            coord = b.mk4(px, py, pz, b.lane(coord, 3u));
+          }
+          if (bumpMode != shaders::generated::FfpStageBumpMode::None &&
+              texColors[st - 1u].valid()) {
+            const u32 bumpStage = st - 1u;
+            const ValueId prevTex = texColors[bumpStage];
+            const ValueId mat =
+                b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsBumpEnvMat,
+                        ValueType::f32Ty(4u), static_cast<u16>(bumpStage));
+            const ValueId dr = b.lane(prevTex, 0u);
+            const ValueId dg = b.lane(prevTex, 1u);
+            const ValueId du = b.add1(b.mul1(b.lane(mat, 0u), dr), b.mul1(b.lane(mat, 2u), dg));
+            const ValueId dv = b.add1(b.mul1(b.lane(mat, 1u), dr), b.mul1(b.lane(mat, 3u), dg));
+            coord = b.mk4(b.add1(b.lane(coord, 0u), du), b.add1(b.lane(coord, 1u), dv),
+                          b.lane(coord, 2u), b.lane(coord, 3u));
+          }
+          texColor = emitStageSample(st, coord);
+          if (bumpMode == shaders::generated::FfpStageBumpMode::BumpEnvMapLuminance &&
+              texColors[st - 1u].valid()) {
+            const u32 bumpStage = st - 1u;
+            const ValueId prevTex = texColors[bumpStage];
             const ValueId lumParam =
                 b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsBumpEnvLum,
-                        ValueType::f32Ty(4u), static_cast<u16>(st));
+                        ValueType::f32Ty(4u), static_cast<u16>(bumpStage));
             const ValueId lum = b.sat1(
                 b.add1(b.mul1(b.lane(prevTex, 2u), b.lane(lumParam, 0u)), b.lane(lumParam, 1u)));
             texColor = b.merge4(texColor, b.mul4(texColor, b.splat4(lum)), 0x7u);
           }
-        } else {
-          const ValueId coord = key.pointSpriteEnable
-                                    ? pointCoord4
-                                    : b.emit(ValueType::f32Ty(4u), LoadInput{inTexcoordIds[st]});
-          texColor = emitStageSample(st, coord);
         }
       } else {
         texColor = b.cF4Splat(1.0f);
@@ -573,6 +596,9 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
         texColor = b.merge4(texColor, b.mul4(texColor, current), 0x8u);
       }
       texColors[st] = texColor;
+      if (sk.colorOp == 22u || sk.colorOp == 23u) {
+        continue;
+      }
 
       const ValueId cArg1 = selectArg(sk.colorArg1, current, texColor, st);
       const ValueId cArg2 = selectArg(sk.colorArg2, current, texColor, st);
@@ -999,15 +1025,12 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
       } else if (tcGen == kTciCameraSpaceNormal) {
         tc = b.merge4(lightingNormal, b.cF4Splat(1.0f), 0x8u);
       } else if (tcGen == kTciCameraSpaceReflection || tcGen == kTciSphereMap) {
-        const bool useLocalEye = (tcGen == kTciSphereMap) || key.localViewer;
-        ValueId eye = b.cF4(0.0f, 0.0f, 1.0f, 0.0f);
-        if (useLocalEye) {
-          eye = b.safeNormalize3(b.neg4(cameraPos), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
-        }
-        // reflect(-eye, N) = (-eye) - 2 * dot(N, -eye) * N = 2 * dot(N, eye) * N - eye
-        const ValueId ndote = b.dp3(lightingNormal, eye);
+        // D3D9 SDK & DXVK: incident ray I = normalize(cameraPos.xyz) (fallback +Z);
+        // reflect(I, N) = I - 2 * dot(N, I) * N.
+        const ValueId inc = b.safeNormalize3(cameraPos, b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+        const ValueId ndoti = b.dp3(lightingNormal, inc);
         const ValueId refl =
-            b.sub4(b.mul4(lightingNormal, b.splat4(b.mul1(b.cF(2.0f), ndote))), eye);
+            b.sub4(inc, b.mul4(lightingNormal, b.splat4(b.mul1(b.cF(2.0f), ndoti))));
         if (tcGen == kTciCameraSpaceReflection) {
           tc = b.merge4(refl, b.cF4Splat(1.0f), 0x8u);
         } else {
@@ -1029,7 +1052,8 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
       }
     }
 
-    // Apply per-stage texture transform matrix matching `dxmt9_apply_texture_transform`.
+    // Apply per-stage texture transform matrix: D3D9 row-vector multiply `tc * M`
+    // (FfpSemantics.lean, R-VERIF-27.4). Projection runs per-pixel in FS.
     const u32 flags = key.texTransformFlags[st];
     const u32 count = flags & 0xffu;
     if (count > 0u) {
@@ -1038,22 +1062,20 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
       const ValueId r1 = b.loadFfpVsF4(baseOff + 16u);
       const ValueId r2 = b.loadFfpVsF4(baseOff + 32u);
       const ValueId r3 = b.loadFfpVsF4(baseOff + 48u);
-      ValueId tx = b.dp4(r0, tc);
-      ValueId ty = b.dp4(r1, tc);
-      const ValueId tz = b.dp4(r2, tc);
-      const ValueId tw = b.dp4(r3, tc);
-      if ((flags & 0x100u) != 0u && count >= 2u) {
-        const u32 divIdx = std::min<u32>(count - 1u, 3u);
-        const ValueId q = (divIdx == 1u) ? ty : ((divIdx == 2u) ? tz : tw);
-        const ValueId qValid = b.cmp1(BinaryKind::Gt, b.abs1(q), b.cF(1.0e-8f));
-        const ValueId safeQ = b.sel1(qValid, q, b.cF(1.0f));
-        tx = b.sel1(qValid, b.div1(tx, safeQ), b.cF(0.0f));
-        ty = b.sel1(qValid, b.div1(ty, safeQ), b.cF(0.0f));
-      }
+      ValueId transformed = b.mul4(b.splat4(b.lane(tc, 0u)), r0);
+      transformed = b.mad4(b.splat4(b.lane(tc, 1u)), r1, transformed);
+      transformed = b.mad4(b.splat4(b.lane(tc, 2u)), r2, transformed);
+      transformed = b.mad4(b.splat4(b.lane(tc, 3u)), r3, transformed);
       if (count == 1u) {
-        ty = b.cF(0.0f);
+        tc = b.mk4(b.lane(transformed, 0u), b.cF(0.0f), b.cF(0.0f), b.cF(1.0f));
+      } else if (count == 2u) {
+        tc = b.mk4(b.lane(transformed, 0u), b.lane(transformed, 1u), b.cF(0.0f), b.cF(1.0f));
+      } else if (count == 3u) {
+        tc = b.mk4(b.lane(transformed, 0u), b.lane(transformed, 1u), b.lane(transformed, 2u),
+                   b.cF(1.0f));
+      } else {
+        tc = transformed;
       }
-      tc = b.mk4(tx, ty, b.lane(tc, 2u), b.lane(tc, 3u));
     }
     b.emitVoid(StoreOutput{outTexcoords[st], tc});
   }

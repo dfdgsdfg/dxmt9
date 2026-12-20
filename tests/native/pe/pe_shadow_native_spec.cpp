@@ -7,6 +7,7 @@
 // The header declares everything at global scope -- there is no namespace to
 // alias here.
 
+#include "pe/d3d9_pe_light_bank.hpp"
 #include "pe/d3d9_pe_state_shadow.hpp"
 
 #include <cstdint>
@@ -299,6 +300,65 @@ void scalarWriterAbaRetryPreservesLatestValue() {
         "accepted consume clears only the represented scalar pending bit");
 }
 
+void lightBankProjectsArbitraryIndicesOntoActiveHardwareSlots() {
+  using dxmt9::d3d9::pe::PeLightBank;
+  PeLightBank bank{};
+
+  // 3DMark2001 SE regression (P_VirtualLight::m_index monotonic across scenes):
+  // arbitrary DWORD light indices >= 8 must bind onto hardware slots 0..7.
+  D9CLight l42{};
+  l42.type = 3u;  // D3DLIGHT_DIRECTIONAL
+  l42.diffuse = {0.8f, 0.4f, 0.2f, 1.0f};
+  l42.direction[2] = 1.0f;
+  const auto set42 = bank.setLight(42u, l42);
+  check(!set42.hwDirty, "SetLight on disabled high index does not dirty hardware slot");
+  D9CLight readBack{};
+  check(bank.getLight(42u, readBack) && readBack.type == 3u && readBack.diffuse.r == 0.8f,
+        "GetLight round-trips arbitrary index 42");
+  check(!bank.isEnabled(42u), "index 42 starts disabled");
+
+  const auto en42 = bank.setLightEnable(42u, true);
+  check(en42.op == PeLightBank::LightEnableOp::BindSlot && en42.hwSlot == 0u &&
+            en42.light.diffuse.r == 0.8f,
+        "LightEnable(42, true) binds to hardware slot 0 with stored light");
+  check(bank.isEnabled(42u), "index 42 is enabled after bind");
+
+  // Updating an active high-index light dirties its bound hardware slot.
+  l42.diffuse.g = 0.9f;
+  const auto update42 = bank.setLight(42u, l42);
+  check(update42.hwDirty && update42.hwSlot == 0u,
+        "SetLight on active high index dirties bound hardware slot 0");
+
+  // LightEnable on an unset high index synthesizes the D3D9 default directional light.
+  const auto en1000 = bank.setLightEnable(1000u, true);
+  check(en1000.op == PeLightBank::LightEnableOp::BindSlot && en1000.hwSlot == 1u &&
+            en1000.light.type == 3u && en1000.light.diffuse.r == 1.0f &&
+            en1000.light.direction[2] == 1.0f,
+        "LightEnable on unset index 1000 creates default directional light on slot 1");
+
+  // Fill remaining 6 hardware slots with high indices (total 8 active).
+  for (std::uint32_t k = 0u; k < 6u; ++k) {
+    const auto res = bank.setLightEnable(2000u + k, true);
+    check(res.op == PeLightBank::LightEnableOp::BindSlot && res.hwSlot == 2u + k,
+          "high indices fill remaining hardware slots 2..7");
+  }
+
+  // 9th simultaneous active light is ignored without evicting slots 0..7.
+  const auto en9th = bank.setLightEnable(9999u, true);
+  check(en9th.op == PeLightBank::LightEnableOp::Noop && !bank.isEnabled(9999u),
+        "9th simultaneous active light preserves existing 8 active slots");
+
+  // Disabling index 1000 frees hardware slot 1, allowing index 9999 to bind there.
+  const auto dis1000 = bank.setLightEnable(1000u, false);
+  check(dis1000.op == PeLightBank::LightEnableOp::UnbindSlot && dis1000.hwSlot == 1u &&
+            !bank.isEnabled(1000u),
+        "LightEnable(1000, false) unbinds exact hardware slot 1");
+  const auto rebind = bank.setLightEnable(9999u, true);
+  check(rebind.op == PeLightBank::LightEnableOp::BindSlot && rebind.hwSlot == 1u &&
+            bank.isEnabled(9999u),
+        "newly enabled high index reuses freed hardware slot 1");
+}
+
 int main() {
   try {
     transformSlotsMatchD3DConstants();
@@ -308,6 +368,7 @@ int main() {
     allTypedBatchAdaptersAreExact();
     malformedAcceptedBatchIsFailClosedAndNonConsuming();
     scalarWriterAbaRetryPreservesLatestValue();
+    lightBankProjectsArbitraryIndicesOntoActiveHardwareSlots();
   } catch (const TestFailure& failure) {
     std::cerr << "pe_shadow_native_spec FAILED: " << failure.what() << "\n";
     return 1;

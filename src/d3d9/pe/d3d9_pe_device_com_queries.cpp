@@ -159,12 +159,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaterial(D3DMATERIAL9* pM) noexcept
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLight(DWORD idx, D3DLIGHT9* pL) noexcept {
   dxmt9DeviceDebugLog("device_get_light device=%p idx=%u", this, (unsigned)idx);
   if (!pL) return D3DERR_INVALIDCALL;
-  if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) {
-    // Unset slot — Wine returns INVALIDCALL for never-Set indices.
-    return D3DERR_INVALIDCALL;
-  }
-  const D9CLight& cl = recorderState_.peState.lightShadow()[idx];
-  if (cl.type == 0u) {
+  D9CLight cl{};
+  if (!semanticRecorderState_->lightBank_.getLight(static_cast<std::uint32_t>(idx), cl)) {
     return D3DERR_INVALIDCALL;
   }
   pL->Type = (D3DLIGHTTYPE)cl.type;
@@ -190,18 +186,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLight(DWORD idx, D3DLIGHT9* pL) noe
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLightEnable(DWORD idx, BOOL* pEn) noexcept {
   dxmt9DeviceDebugLog("device_get_light_enable device=%p idx=%u", this, (unsigned)idx);
   if (!pEn) return D3DERR_INVALIDCALL;
-  // Phase 12: LightEnable shadow is the source of truth for
-  // idx < D9C_DRAW_PACKET_MAX_LIGHTS (the setter writes into
-  // recorderState_.peState.lightEnableShadow exclusively in the recorder-active
-  // path). High indices fall through to the legacy unix-call —
-  // mirror the boundary so idx out of shadow range stays FALSE
-  // by default (no easy bridge read here without an extra ABI).
-  if (idx < D9C_DRAW_PACKET_MAX_LIGHTS) {
-    const DWORD bit = 1u << idx;
-    *pEn = (recorderState_.peState.lightEnableShadow() & bit) ? TRUE : FALSE;
-  } else {
-    *pEn = FALSE;
-  }
+  *pEn =
+      semanticRecorderState_->lightBank_.isEnabled(static_cast<std::uint32_t>(idx)) ? TRUE : FALSE;
   return S_OK;
 }
 

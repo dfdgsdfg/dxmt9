@@ -469,4 +469,307 @@ theorem ffp_safe_half_vector_nonzero (l e : Vec3Int) :
     rw [hZero]
     rfl
 
+-- ============================================================================
+-- 5. Arbitrary DWORD Light Index → 8 Active Hardware Slots Projection (R-VERIF-32.5)
+-- ============================================================================
+
+/-- Hardware active-light slot table (`kMaxActiveLights = 8`).
+    Each hardware slot `hw ∈ Fin 8` holds either `none` (inactive) or
+    `some logicalIdx` for an arbitrary D3D9 `DWORD` light index (`logicalIdx : Nat`,
+    including `logicalIdx ≥ 8` such as 3DMark2001 SE's global monotonic light IDs). -/
+abbrev ActiveLightSlots := Fin 8 → Option Nat
+
+/-- Well-formedness invariant: no logical light index is bound to two distinct
+    hardware slots simultaneously. -/
+def NoDupActiveSlots (slots : ActiveLightSlots) : Prop :=
+  ∀ i j : Fin 8, ∀ idx : Nat, slots i = some idx → slots j = some idx → i = j
+
+/-- Lowest hardware slot currently bound to `logicalIdx`, if any. -/
+def findActiveLightSlotAux (slots : ActiveLightSlots) (logicalIdx : Nat) : Nat → Option (Fin 8)
+  | 0 => none
+  | n + 1 =>
+    match findActiveLightSlotAux slots logicalIdx n with
+    | some hw => some hw
+    | none =>
+      if h : n < 8 then
+        if slots ⟨n, h⟩ == some logicalIdx then some ⟨n, h⟩ else none
+      else none
+
+def findActiveLightSlot (slots : ActiveLightSlots) (logicalIdx : Nat) : Option (Fin 8) :=
+  findActiveLightSlotAux slots logicalIdx 8
+
+/-- Lowest unoccupied hardware slot, if any. -/
+def findFreeActiveLightSlotAux (slots : ActiveLightSlots) : Nat → Option (Fin 8)
+  | 0 => none
+  | n + 1 =>
+    match findFreeActiveLightSlotAux slots n with
+    | some hw => some hw
+    | none =>
+      if h : n < 8 then
+        if slots ⟨n, h⟩ == none then some ⟨n, h⟩ else none
+      else none
+
+def findFreeActiveLightSlot (slots : ActiveLightSlots) : Option (Fin 8) :=
+  findFreeActiveLightSlotAux slots 8
+
+/-- Closed 3-way ADT for the hardware slot transition of `LightEnable(logicalIdx, enable)`. -/
+inductive LightEnableAction where
+  | noop
+  | bindSlot (hw : Fin 8)
+  | unbindSlot (hw : Fin 8)
+  deriving DecidableEq, Repr
+
+/-- Exact D3D9 `LightEnable(logicalIdx, enable)` slot-allocation decision:
+    - Enabling an already-bound light → `.noop`.
+    - Enabling an unbound light when a free hardware slot exists → `.bindSlot hw`.
+    - Enabling an unbound light when all 8 active slots are occupied → `.noop`
+      (preserves existing active lights per D3D9/DXVK behavior).
+    - Disabling a bound light → `.unbindSlot hw`.
+    - Disabling an unbound light → `.noop`. -/
+def planLightEnable (slots : ActiveLightSlots) (logicalIdx : Nat) (enable : Bool) :
+    LightEnableAction :=
+  if enable then
+    match findActiveLightSlot slots logicalIdx with
+    | some _ => .noop
+    | none =>
+      match findFreeActiveLightSlot slots with
+      | some hw => .bindSlot hw
+      | none => .noop
+  else
+    match findActiveLightSlot slots logicalIdx with
+    | some hw => .unbindSlot hw
+    | none => .noop
+
+def applyLightEnablePlan (slots : ActiveLightSlots) (logicalIdx : Nat)
+    (action : LightEnableAction) : ActiveLightSlots :=
+  match action with
+  | .noop => slots
+  | .bindSlot hw => fun i => if i = hw then some logicalIdx else slots i
+  | .unbindSlot hw => fun i => if i = hw then none else slots i
+
+private theorem findActiveLightSlotAux_some_spec (slots : ActiveLightSlots) (idx : Nat) :
+    ∀ k hw, findActiveLightSlotAux slots idx k = some hw → slots hw = some idx := by
+  intro k
+  induction k with
+  | zero => intro hw h; cases h
+  | succ n ih =>
+    intro hw h
+    unfold findActiveLightSlotAux at h
+    cases hrec : findActiveLightSlotAux slots idx n with
+    | some hw0 =>
+      simp only [hrec] at h
+      cases h
+      exact ih hw hrec
+    | none =>
+      simp only [hrec] at h
+      by_cases hnlt : n < 8
+      · simp only [hnlt, ↓reduceDIte] at h
+        by_cases hbeq : (slots ⟨n, hnlt⟩ == some idx) = true
+        · simp only [hbeq, ↓reduceIte, Option.some.injEq] at h
+          subst h
+          exact eq_of_beq hbeq
+        · simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at h
+          cases h
+      · simp only [hnlt, ↓reduceDIte] at h
+        cases h
+
+private theorem findActiveLightSlotAux_none_spec (slots : ActiveLightSlots) (idx : Nat) :
+    ∀ k, findActiveLightSlotAux slots idx k = none →
+      ∀ i : Fin 8, i.val < k → slots i ≠ some idx := by
+  intro k
+  induction k with
+  | zero => intro _ i hi; omega
+  | succ n ih =>
+    intro h i hi
+    unfold findActiveLightSlotAux at h
+    cases hrec : findActiveLightSlotAux slots idx n with
+    | some hw0 => simp only [hrec] at h; cases h
+    | none =>
+      simp only [hrec] at h
+      by_cases hilt : i.val < n
+      · exact ih hrec i hilt
+      · have hieq : i.val = n := by omega
+        have hnlt : n < 8 := by omega
+        simp only [hnlt, ↓reduceDIte] at h
+        have hiFin : i = ⟨n, hnlt⟩ := Fin.ext hieq
+        rw [hiFin]
+        intro hsome
+        have hbeq : (slots ⟨n, hnlt⟩ == some idx) = true := by simp [hsome]
+        simp only [hbeq, ↓reduceIte] at h
+        cases h
+
+private theorem findFreeActiveLightSlotAux_some_spec (slots : ActiveLightSlots) :
+    ∀ k hw, findFreeActiveLightSlotAux slots k = some hw → slots hw = none := by
+  intro k
+  induction k with
+  | zero => intro hw h; cases h
+  | succ n ih =>
+    intro hw h
+    unfold findFreeActiveLightSlotAux at h
+    cases hrec : findFreeActiveLightSlotAux slots n with
+    | some hw0 =>
+      simp only [hrec] at h
+      cases h
+      exact ih hw hrec
+    | none =>
+      simp only [hrec] at h
+      by_cases hnlt : n < 8
+      · simp only [hnlt, ↓reduceDIte] at h
+        by_cases hbeq : (slots ⟨n, hnlt⟩ == none) = true
+        · simp only [hbeq, ↓reduceIte, Option.some.injEq] at h
+          subst h
+          exact eq_of_beq hbeq
+        · simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at h
+          cases h
+      · simp only [hnlt, ↓reduceDIte] at h
+        cases h
+
+private theorem findFreeActiveLightSlotAux_none_spec (slots : ActiveLightSlots) :
+    ∀ k, findFreeActiveLightSlotAux slots k = none →
+      ∀ i : Fin 8, i.val < k → slots i ≠ none := by
+  intro k
+  induction k with
+  | zero => intro _ i hi; omega
+  | succ n ih =>
+    intro h i hi
+    unfold findFreeActiveLightSlotAux at h
+    cases hrec : findFreeActiveLightSlotAux slots n with
+    | some hw0 => simp only [hrec] at h; cases h
+    | none =>
+      simp only [hrec] at h
+      by_cases hilt : i.val < n
+      · exact ih hrec i hilt
+      · have hieq : i.val = n := by omega
+        have hnlt : n < 8 := by omega
+        simp only [hnlt, ↓reduceDIte] at h
+        have hiFin : i = ⟨n, hnlt⟩ := Fin.ext hieq
+        rw [hiFin]
+        intro hnone
+        have hbeq : (slots ⟨n, hnlt⟩ == none) = true := by simp [hnone]
+        simp only [hbeq, ↓reduceIte] at h
+        cases h
+
+theorem findActiveLightSlot_some_iff (slots : ActiveLightSlots) (idx : Nat) (hw : Fin 8)
+    (hnd : NoDupActiveSlots slots) :
+    findActiveLightSlot slots idx = some hw ↔ slots hw = some idx := by
+  constructor
+  · exact findActiveLightSlotAux_some_spec slots idx 8 hw
+  · intro hslot
+    cases hfind : findActiveLightSlot slots idx with
+    | none =>
+      exfalso
+      exact findActiveLightSlotAux_none_spec slots idx 8 hfind hw hw.isLt hslot
+    | some hw' =>
+      have hslot' := findActiveLightSlotAux_some_spec slots idx 8 hw' hfind
+      have heq := hnd hw' hw idx hslot' hslot
+      rw [heq]
+
+/-- **R-VERIF-32.5 (1)**: `planLightEnable` preserves `NoDupActiveSlots` for ALL
+    arbitrary `logicalIdx : Nat` (including `logicalIdx ≥ 8`) and both `enable` values. -/
+theorem planLightEnable_preserves_nodup (slots : ActiveLightSlots) (logicalIdx : Nat)
+    (enable : Bool) (hnd : NoDupActiveSlots slots) :
+    NoDupActiveSlots (applyLightEnablePlan slots logicalIdx
+      (planLightEnable slots logicalIdx enable)) := by
+  unfold planLightEnable
+  cases enable
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    cases hfind : findActiveLightSlot slots logicalIdx with
+    | none => exact hnd
+    | some hw =>
+      intro i j idx hi hj
+      dsimp only [applyLightEnablePlan] at hi hj
+      by_cases hihw : i = hw
+      · subst hihw; simp at hi
+      · by_cases hjhw : j = hw
+        · subst hjhw; simp at hj
+        · simp only [hihw, hjhw, ↓reduceIte] at hi hj
+          exact hnd i j idx hi hj
+  · simp only [↓reduceIte]
+    cases hfind : findActiveLightSlot slots logicalIdx with
+    | some _ => exact hnd
+    | none =>
+      have hAbsent : ∀ k : Fin 8, slots k ≠ some logicalIdx :=
+        fun k => findActiveLightSlotAux_none_spec slots logicalIdx 8 hfind k k.isLt
+      cases hfree : findFreeActiveLightSlot slots with
+      | none => exact hnd
+      | some hw =>
+        intro i j idx hi hj
+        dsimp only [applyLightEnablePlan] at hi hj
+        by_cases hihw : i = hw
+        · subst hihw
+          simp only [↓reduceIte] at hi
+          cases hi
+          by_cases hjhw : j = i
+          · exact hjhw.symm
+          · simp only [hjhw, ↓reduceIte] at hj
+            exact absurd hj (hAbsent j)
+        · by_cases hjhw : j = hw
+          · subst hjhw
+            simp only [↓reduceIte] at hj
+            cases hj
+            simp only [hihw, ↓reduceIte] at hi
+            exact absurd hi (hAbsent i)
+          · simp only [hihw, hjhw, ↓reduceIte] at hi hj
+            exact hnd i j idx hi hj
+
+/-- **R-VERIF-32.5 (2)**: Enabling an unbound arbitrary `logicalIdx` when any free slot
+    exists binds it to an unoccupied hardware slot `hw < 8` and makes it active there. -/
+theorem planLightEnable_enable_binds_free (slots : ActiveLightSlots) (logicalIdx : Nat)
+    (hnd : NoDupActiveSlots slots)
+    (hAbsent : findActiveLightSlot slots logicalIdx = none)
+    (hwFree : Fin 8) (hFree : slots hwFree = none) :
+    ∃ hw : Fin 8,
+      planLightEnable slots logicalIdx true = .bindSlot hw ∧
+      slots hw = none ∧
+      findActiveLightSlot (applyLightEnablePlan slots logicalIdx (.bindSlot hw)) logicalIdx =
+        some hw := by
+  cases hfree : findFreeActiveLightSlot slots with
+  | none =>
+    exfalso
+    exact findFreeActiveLightSlotAux_none_spec slots 8 hfree hwFree hwFree.isLt hFree
+  | some hw =>
+    have hhwNone : slots hw = none := findFreeActiveLightSlotAux_some_spec slots 8 hw hfree
+    refine ⟨hw, ?_, hhwNone, ?_⟩
+    · simp [planLightEnable, hAbsent, hfree]
+    · have hnd' := planLightEnable_preserves_nodup slots logicalIdx true hnd
+      have hplan : planLightEnable slots logicalIdx true = .bindSlot hw := by
+        simp [planLightEnable, hAbsent, hfree]
+      rw [hplan] at hnd'
+      rw [findActiveLightSlot_some_iff _ _ _ hnd']
+      simp [applyLightEnablePlan]
+
+/-- **R-VERIF-32.5 (3)**: Disabling a currently bound light releases its exact hardware
+    slot `hw` and leaves it absent from all 8 active hardware slots. -/
+theorem planLightEnable_disable_unbinds (slots : ActiveLightSlots) (logicalIdx : Nat)
+    (hw : Fin 8) (hnd : NoDupActiveSlots slots) (hBound : slots hw = some logicalIdx) :
+    planLightEnable slots logicalIdx false = .unbindSlot hw ∧
+    applyLightEnablePlan slots logicalIdx (.unbindSlot hw) hw = none ∧
+    findActiveLightSlot (applyLightEnablePlan slots logicalIdx (.unbindSlot hw)) logicalIdx =
+      none := by
+  have hfind : findActiveLightSlot slots logicalIdx = some hw :=
+    (findActiveLightSlot_some_iff slots logicalIdx hw hnd).mpr hBound
+  have hplan : planLightEnable slots logicalIdx false = .unbindSlot hw := by
+    simp [planLightEnable, hfind]
+  refine ⟨hplan, ?_, ?_⟩
+  · simp [applyLightEnablePlan]
+  · cases hpost : findActiveLightSlot
+        (applyLightEnablePlan slots logicalIdx (.unbindSlot hw)) logicalIdx with
+    | none => rfl
+    | some hw' =>
+      exfalso
+      have hslot' := findActiveLightSlotAux_some_spec _ logicalIdx 8 hw' hpost
+      dsimp only [applyLightEnablePlan] at hslot'
+      by_cases heq : hw' = hw
+      · simp [heq] at hslot'
+      · simp only [heq, ↓reduceIte] at hslot'
+        exact heq (hnd hw' hw logicalIdx hslot' hBound)
+
+/-- **R-VERIF-32.5 (4)**: High-index witness (`logicalIdx = 42`, modeling 3DMark2001 SE's
+    monotonic `P_VirtualLight::m_index` across scenes): binds cleanly to hardware slot 0
+    on an empty table, refuting pre-fix `if (idx >= 8) return D3DERR_INVALIDCALL`. -/
+theorem planLightEnable_high_index_witness :
+    planLightEnable (fun _ => none) 42 true = .bindSlot ⟨0, by decide⟩ ∧
+    applyLightEnablePlan (fun _ => none) 42 (.bindSlot ⟨0, by decide⟩) ⟨0, by decide⟩ = some 42 := by
+  decide
+
 end Dxmt9Semantics.FfpLighting

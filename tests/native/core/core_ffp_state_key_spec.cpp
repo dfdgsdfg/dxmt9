@@ -191,7 +191,7 @@ void testVisualDerivedFfpCoverage() {
   generatedTexcoordKey.texCoordGen[0] = 0x00030000u;
   const auto reflectionSource =
       dxmt9::ffp::makeFfpVertexSource(generatedTexcoordKey, generatedContext);
-  checkContains(reflectionSource, "reflect(-dxmt9_eye0, dxmt9_lightingNormal)",
+  checkContains(reflectionSource, "reflect(dxmt9_inc0, dxmt9_lightingNormal)",
                 "generated reflection source uses the effective camera-space normal");
   generatedTexcoordKey.texCoordGen[0] = 0x00040000u;
   const auto sphereSource = dxmt9::ffp::makeFfpVertexSource(generatedTexcoordKey, generatedContext);
@@ -412,15 +412,16 @@ void testFfpVertexCoordinateAndLightingContracts() {
   reflectionKey.specularEnabled = false;
   reflectionKey.texCoordGen[0] = 0x00030000u;
   const auto localReflectionSource = dxmt9::ffp::makeFfpVertexSource(reflectionKey, xyzContext);
-  checkContains(localReflectionSource, "float3 dxmt9_eye0 = normalize(-dxmt9_cameraPosition.xyz);",
-                "LOCALVIEWER=true reflection uses vertex-to-eye direction");
+  checkContains(localReflectionSource, "float3 dxmt9_inc0 = normalize(dxmt9_cameraPosition.xyz);",
+                "CAMERASPACEREFLECTIONVECTOR uses camera-to-vertex incident direction");
+  checkContains(localReflectionSource, "reflect(dxmt9_inc0, dxmt9_lightingNormal)",
+                "CAMERASPACEREFLECTIONVECTOR reflects incident ray across effective normal");
   reflectionKey.localViewer = false;
   const auto orthogonalReflectionSource =
       dxmt9::ffp::makeFfpVertexSource(reflectionKey, xyzContext);
-  checkContains(orthogonalReflectionSource, "float3 dxmt9_eye0 = float3(0.0f, 0.0f, 1.0f);",
-                "LOCALVIEWER=false reflection uses the infinite viewpoint");
-  checkNotContains(orthogonalReflectionSource, "normalize(-dxmt9_cameraPosition.xyz)",
-                   "LOCALVIEWER=false reflection is camera-position independent");
+  checkContains(
+      orthogonalReflectionSource, "float3 dxmt9_inc0 = normalize(dxmt9_cameraPosition.xyz);",
+      "CAMERASPACEREFLECTIONVECTOR uses camera-space position even with LOCALVIEWER=false");
 
   DrawDesc blendDesc{};
   blendDesc.vertexDecl.fvf = dxmt9::ffp::kFvfXyzB2 | dxmt9::ffp::kFvfNormal;
