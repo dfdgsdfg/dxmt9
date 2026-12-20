@@ -50,6 +50,93 @@ inline constexpr std::array<VertexDeclFormatEntry, 17> kVertexDeclFormatTable = 
   return streamIndex == 0u || (rawFrequency & 0x80000000u) == 0u;
 }
 
+// Proved multi-stream FFP vertex declaration classification, buffer slot mapping,
+// and StageIn stream eligibility (VertexSemantics.lean, R-VERIF-23.5).
+// @lean-extracted: Dxmt9Semantics.Vertex.ffpStreamBufferSlot
+[[nodiscard]] inline constexpr std::uint32_t ffpStreamBufferSlot(std::uint32_t stream) noexcept {
+  if ((stream) == (0u)) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    return static_cast<std::uint32_t>(((5u) + (stream)));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.Vertex.ffpFloatDeclComponents
+[[nodiscard]] inline constexpr std::uint32_t ffpFloatDeclComponents(std::uint32_t declType) noexcept {
+  if ((declType) <= (3u)) {
+    return static_cast<std::uint32_t>(((declType) + (1u)));
+  } else {
+    return static_cast<std::uint32_t>(0u);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.Vertex.classifyFfpDeclAttribute
+[[nodiscard]] inline constexpr std::uint32_t classifyFfpDeclAttribute(std::uint32_t stream, std::uint32_t usage, std::uint32_t usageIndex, std::uint32_t declType) noexcept {
+  if ((stream) >= (16u)) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    if ((((((usage) == (9u))) && (((usageIndex) == (0u))))) && (((declType) == (3u)))) {
+      return static_cast<std::uint32_t>(1u);
+    } else {
+      if ((((((usage) == (0u))) && (((usageIndex) == (0u))))) && (((((declType) == (2u))) || (((declType) == (3u)))))) {
+        return static_cast<std::uint32_t>(2u);
+      } else {
+        if ((((((usage) == (3u))) && (((usageIndex) == (0u))))) && (((((declType) == (2u))) || (((declType) == (3u)))))) {
+          return static_cast<std::uint32_t>(3u);
+        } else {
+          if ((((((usage) == (10u))) && (((usageIndex) == (0u))))) && (((declType) == (4u)))) {
+            return static_cast<std::uint32_t>(4u);
+          } else {
+            if ((((((usage) == (10u))) && (((usageIndex) == (1u))))) && (((declType) == (4u)))) {
+              return static_cast<std::uint32_t>(5u);
+            } else {
+              if ((((((usage) == (4u))) && (((usageIndex) == (0u))))) && (((declType) == (0u)))) {
+                return static_cast<std::uint32_t>(6u);
+              } else {
+                if ((((((usage) == (1u))) && (((usageIndex) == (0u))))) && (((declType) <= (3u)))) {
+                  return static_cast<std::uint32_t>(7u);
+                } else {
+                  if ((((((usage) == (2u))) && (((usageIndex) == (0u))))) && (((((declType) == (4u))) || (((declType) == (5u)))))) {
+                    return static_cast<std::uint32_t>(8u);
+                  } else {
+                    if ((((((usage) == (5u))) && (((usageIndex) < (8u))))) && (((declType) <= (3u)))) {
+                      return static_cast<std::uint32_t>(((9u) + (usageIndex)));
+                    } else {
+                      return static_cast<std::uint32_t>(0u);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.Vertex.ffpStageInStreamEligible
+[[nodiscard]] inline constexpr bool ffpStageInStreamEligible(std::uint32_t stream, std::uint32_t nonNullMask, std::uint32_t validOffsetMask, std::uint32_t stride, std::uint32_t rawFreq) noexcept {
+  if ((stream) >= (16u)) {
+    return false;
+  } else {
+    const auto bit_0 = ((1u) << (stream));
+    if ((((((nonNullMask) & (bit_0))) == (0u))) || (((((validOffsetMask) & (bit_0))) == (0u)))) {
+      return false;
+    } else {
+      if ((((stride) == (0u))) || (((((4u) == 0u ? (stride) : ((stride) % (4u)))) != (0u)))) {
+        return false;
+      } else {
+        if ((((stream) != (0u))) && (((((rawFreq) & (2147483648u))) != (0u)))) {
+          return ((((rawFreq) & (1073741823u))) != (0u));
+        } else {
+          return true;
+        }
+      }
+    }
+  }
+}
+
 // Proved ps_1_x 4-bit resultShift scale table (Fin 16, R-VERIF-26.2).
 inline constexpr std::array<float, 16> kPs1ResultShiftScaleTable = {{
     1.0f, 2.0f, 4.0f, 8.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.125f, 0.25f, 0.5f

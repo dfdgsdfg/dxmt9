@@ -179,32 +179,27 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
   }
   out.attributeCount = 0u;
   out.layoutCount = 0u;
-  const auto slotForStream = [](u32 stream) noexcept -> u8 {
-    return static_cast<u8>(stream == 0u ? 1u : 5u + stream);
-  };
+  // @formal-binding: domain=shader lean=Dxmt9Semantics.VertexSemantics
   const auto addAttr = [&](u8 attrIdx, u32 stream, u8 d3dType, u32 offset) noexcept -> bool {
     if (stream >= core::kMaxStreams) return false;
-    if ((streamFacts.nonNullMask & (1u << stream)) == 0u ||
-        (streamFacts.validOffsetMask & (1u << stream)) == 0u) {
-      return false;
-    }
     u32 stStride = streamFacts.strides[stream];
     if (stStride == 0u) stStride = layout.streamStrides[stream];
     if (stStride == 0u && stream == 0u) stStride = layout.stride;
-    if (stStride == 0u || (stStride % 4u) != 0u) {
+    const u32 freq = streamFacts.frequencies[stream];
+    if (!shaders::generated::ffpStageInStreamEligible(stream, streamFacts.nonNullMask,
+                                                      streamFacts.validOffsetMask, stStride,
+                                                      freq)) {
       return false;
     }
     u8 stepFunc = shaders::kVertexStepPerVertex;
     u32 stepRate = 1u;
-    const u32 freq = streamFacts.frequencies[stream];
-    if (stream != 0u && (freq & 0x80000000u) != 0u) {
-      const u32 div = freq & 0x3fffffffu;
-      if (div == 0u) return false;
+    if (!shaders::streamIsPerVertexStep(stream, freq)) {
       stepFunc = shaders::kVertexStepPerInstance;
-      stepRate = div;
+      stepRate = freq & 0x3fffffffu;
     }
-    return out.addAttributeAndLayout(attrIdx, slotForStream(stream), d3dType, offset, stStride,
-                                     stepFunc, stepRate);
+    const u8 bufSlot = static_cast<u8>(shaders::generated::ffpStreamBufferSlot(stream));
+    return out.addAttributeAndLayout(attrIdx, bufSlot, d3dType, offset, stStride, stepFunc,
+                                     stepRate);
   };
   const u8 posType =
       static_cast<u8>(layout.positionComponents == 4u ? kD3DDeclTypeFloat4 : kD3DDeclTypeFloat3);

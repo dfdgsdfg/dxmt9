@@ -95,6 +95,60 @@ def poolDefaultResetContribution (pool : Nat) (isImplicitContainerChild : Bool) 
   else 0
 
 -- ============================================================================
+-- F-CORE-3.1 (cont.): Container-Delegated Texture Subresource COM Contract
+-- ============================================================================
+
+/-- Ownership classes for D3D9 surface/volume COM wrappers:
+    - `0` (`standalone`): explicit CreateRenderTarget / CreateDepthStencilSurface /
+      CreateOffscreenPlainSurface.
+    - `1` (`cachedBackBuffer`): swapchain backbuffer holding a private cache credit.
+    - `2` (`delegatedTextureSubresource`): canonical GetSurfaceLevel /
+      GetCubeMapSurface / GetVolumeLevel wrapper owned by its parent texture whose
+      AddRef/Release delegate directly to the container. -/
+def classifySurfaceComOwnership (hasContainer : Bool) (containerIsTexture : Bool) : Nat :=
+  if hasContainer then
+    if containerIsTexture then 2 else 1
+  else 0
+
+def comSubresourceDelegatesRefcount (ownershipKind : Nat) : Bool :=
+  ownershipKind == 2
+
+def comSubresourceHoldsDeviceRef (ownershipKind : Nat) : Bool :=
+  ownershipKind != 2
+
+def comSubresourceTracksDefaultPool (ownershipKind : Nat) (pool : Nat) : Bool :=
+  ownershipKind == 0 && pool == 0
+
+/-- State of a container texture and one canonical container-owned subresource
+    wrapper (`GetSurfaceLevel` / `GetCubeMapSurface` / `GetVolumeLevel`). -/
+structure DelegatedSubresourceState where
+  containerRefs : Nat
+  subresourceAlive : Bool
+  deriving DecidableEq, Repr
+
+inductive DelegatedSubresourceAction where
+  | getSubresource
+  | subresourceAddRef
+  | subresourceRelease
+  | containerRelease
+  deriving DecidableEq, Repr
+
+/-- Exact transition semantics for container-owned delegated subresources:
+    all AddRef/Release operations mutate `containerRefs`, and `subresourceAlive`
+    remains `true` as long as `containerRefs > 0` (destroyed iff container hits 0). -/
+def stepDelegatedSubresource (s : DelegatedSubresourceState)
+    (act : DelegatedSubresourceAction) : DelegatedSubresourceState × Bool :=
+  if !s.subresourceAlive || s.containerRefs == 0 then
+    (s, false)
+  else
+    match act with
+    | .getSubresource | .subresourceAddRef =>
+      (⟨s.containerRefs + 1, true⟩, true)
+    | .subresourceRelease | .containerRelease =>
+      let nextRefs := s.containerRefs - 1
+      (⟨nextRefs, nextRefs != 0⟩, true)
+
+-- ============================================================================
 -- F-CORE-3.3: `GetAvailableTextureMem` Monotone VRAM Accounting Conservation
 -- ============================================================================
 
@@ -213,6 +267,50 @@ theorem vram_balanced_alloc_free_conservation (mib live a b : Nat) :
 theorem buggy_unclamped_4096mib_wraps_u32_refuted :
     computeAvailableTextureMem 4096 0 = 4293918720 ∧
     buggyUnclampedVramU32 4096 = 0 := by
+  decide
+
+/-- Theorem 9 (`F-CORE-3.1`): A delegated texture subresource (`GetSurfaceLevel` /
+    `GetCubeMapSurface` / `GetVolumeLevel`) acquired while the parent texture has
+    `containerRefs = c + 1` survives `subresourceRelease` (`subresourceAlive = true`),
+    so a subsequent `subresourceAddRef` (e.g. `SetRenderTarget` after `Release` via
+    `d3d8to9`) succeeds cleanly and preserves exact refcount conservation. -/
+theorem delegated_subresource_survives_release_while_container_live (c : Nat) :
+    let s0 : DelegatedSubresourceState := ⟨c + 1, true⟩
+    let (s1, ok1) := stepDelegatedSubresource s0 .getSubresource
+    let (s2, ok2) := stepDelegatedSubresource s1 .subresourceRelease
+    let (s3, ok3) := stepDelegatedSubresource s2 .subresourceAddRef
+    ok1 = true ∧ ok2 = true ∧ ok3 = true ∧
+    s2.subresourceAlive = true ∧ s2.containerRefs = c + 1 ∧
+    s3.subresourceAlive = true ∧ s3.containerRefs = c + 2 := by
+  dsimp only [stepDelegatedSubresource]
+  simp
+
+/-- Theorem 10 (`F-CORE-3.1`): Texture subresources (`hasContainer = true`,
+    `containerIsTexture = true`) delegate refcount to their parent texture and
+    never hold extra device refs or double-count `poolDefaultCount` (Wine
+    `dlls/d3d9/tests/device.c:1708-1749`). -/
+theorem delegated_subresource_zero_device_and_pool_double_count (pool : Nat) :
+    let kind := classifySurfaceComOwnership true true
+    comSubresourceDelegatesRefcount kind = true ∧
+    comSubresourceHoldsDeviceRef kind = false ∧
+    comSubresourceTracksDefaultPool kind pool = false ∧
+    comSubresourceTracksDefaultPool (classifySurfaceComOwnership false false) 0 = true := by
+  simp [classifySurfaceComOwnership, comSubresourceDelegatesRefcount,
+        comSubresourceHoldsDeviceRef, comSubresourceTracksDefaultPool]
+
+/-- Theorem 11 (`F-CORE-3.1` negative control): Refutes the pre-fix FFXI Bench 3
+    bug where `GetSurfaceLevel` returned a fresh independent `CachedComLifetime`
+    (`packed = 1`): releasing that wrapper transitions `1 -> 0` (`destroy = true`)
+    while the parent texture is still alive, so a subsequent `AddRef` fails
+    (`valid = false` -> `std::abort()`), whereas delegated ownership succeeds. -/
+theorem buggy_independent_subresource_uaf_after_release_refuted :
+    let tRel := planCachedComTransition 1 .releaseExternal
+    let tAdd := planCachedComTransition tRel.next .acquireExternal
+    let (s1, ok1) := stepDelegatedSubresource ⟨1, true⟩ .getSubresource
+    let (s2, ok2) := stepDelegatedSubresource s1 .subresourceRelease
+    let (_, ok3) := stepDelegatedSubresource s2 .subresourceAddRef
+    tRel.destroy = true ∧ tAdd.valid = false ∧
+    ok1 = true ∧ ok2 = true ∧ ok3 = true ∧ s2.subresourceAlive = true := by
   decide
 
 end Dxmt9Semantics.ComOwnershipVram

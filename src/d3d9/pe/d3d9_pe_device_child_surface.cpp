@@ -3,6 +3,7 @@
 
 #include "d3d9_pe_device_child_surface_internal.hpp"
 #include "wire/d3d9_lock_flags.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
 namespace {
 std::atomic<const void*> surfaceVtable{nullptr};
@@ -130,11 +131,15 @@ public:
         lazyLevelCount_(lazySource ? lazySource->levelCount : 0u),
         lazyMipLevel_(lazySource ? lazySource->mipLevel : 0u),
         parentSubresourceIndex_(lazySource ? lazySource->subresourceIndex : parentSubresourceIndex),
-        umaWritten_(parentTexture != nullptr),
-        delegatesRefcountToContainer_(delegatesRefcountToContainer && container != nullptr) {
+        umaWritten_(parentTexture != nullptr) {
+    // @formal-binding: domain=pe lean=Dxmt9Semantics.ComOwnershipVramSemantics
+    const std::uint32_t ownershipKind = dxmt9::d3d9::generated::classifySurfaceComOwnership(
+        container != nullptr, delegatesRefcountToContainer);
+    delegatesRefcountToContainer_ =
+        dxmt9::d3d9::generated::comSubresourceDelegatesRefcount(ownershipKind);
     publishVtable(surfaceVtable, static_cast<IDirect3DSurface9*>(this));
     if (device_) {
-      if (!delegatesRefcountToContainer_) device_->AddRef();
+      if (dxmt9::d3d9::generated::comSubresourceHoldsDeviceRef(ownershipKind)) device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
     }
     if (lazySource) {
@@ -180,10 +185,10 @@ public:
         }
       }
     }
-    if (!delegatesRefcountToContainer_) {
-      trackDefaultPoolResource(context_, defaultPoolTracked_,
-                               trackDefaultPool && surfaceIsDefaultPool(desc_, descValid_));
-    }
+    trackDefaultPoolResource(
+        context_, defaultPoolTracked_,
+        trackDefaultPool && descValid_ &&
+            dxmt9::d3d9::generated::comSubresourceTracksDefaultPool(ownershipKind, desc_.pool));
   }
 
   bool peLocked() const { return locked_; }

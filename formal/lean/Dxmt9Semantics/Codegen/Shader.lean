@@ -241,6 +241,27 @@ def emitShaderSemanticsHeader : String :=
     , "  return streamIndex == 0u || (rawFrequency & 0x80000000u) == 0u;"
     , "}"
     , ""
+    , "// Proved multi-stream FFP vertex declaration classification, buffer slot mapping,"
+    , "// and StageIn stream eligibility (VertexSemantics.lean, R-VERIF-23.5)."
+    , dxmt9_cpp_fn% Dxmt9Semantics.Vertex.ffpStreamBufferSlot
+        as "ffpStreamBufferSlot"
+        (stream : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Vertex.ffpFloatDeclComponents
+        as "ffpFloatDeclComponents"
+        (declType : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Vertex.classifyFfpDeclAttribute
+        as "classifyFfpDeclAttribute"
+        (stream : "std::uint32_t", usage : "std::uint32_t",
+         usageIndex : "std::uint32_t", declType : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Vertex.ffpStageInStreamEligible
+        as "ffpStageInStreamEligible"
+        (stream : "std::uint32_t", nonNullMask : "std::uint32_t",
+         validOffsetMask : "std::uint32_t", stride : "std::uint32_t",
+         rawFreq : "std::uint32_t") -> "bool"
+    , ""
     , "// Proved ps_1_x 4-bit resultShift scale table (Fin 16, R-VERIF-26.2)."
     , "inline constexpr std::array<float, 16> kPs1ResultShiftScaleTable = {{"
     , s!"    {shiftVals}"

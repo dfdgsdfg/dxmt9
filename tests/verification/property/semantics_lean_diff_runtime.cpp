@@ -978,6 +978,50 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
                    std::to_string(drt) + " " + std::to_string(bb0));
   }
 
+  // 5. COM_SUBRES: exhaustive (hasContainer, containerIsTexture, pool) matrix
+  struct ComSubresCase {
+    unsigned hasCont, isTex, pool;
+  };
+  std::vector<ComSubresCase> comSubresCases;
+  for (unsigned hc = 0u; hc < 2u; ++hc) {
+    for (unsigned it = 0u; it < 2u; ++it) {
+      for (unsigned pl : {0u, 1u, 2u, 3u}) {
+        comSubresCases.push_back({hc, it, pl});
+        cmds.push_back("COM_SUBRES " + std::to_string(hc) + " " + std::to_string(it) + " " +
+                       std::to_string(pl));
+      }
+    }
+  }
+
+  // 6. FFP_MSTREAM: multi-stream FFP decl classification, slot mapping & StageIn eligibility
+  struct FfpMstreamCase {
+    unsigned stream, usage, usageIdx, declType, nnMask, voMask, stride, freq;
+  };
+  std::vector<FfpMstreamCase> ffpMstreamCases;
+  const unsigned testStreams[] = {0u, 1u, 2u, 7u, 15u, 16u};
+  const std::pair<unsigned, unsigned> testUsages[] = {{0u, 0u},  {9u, 0u},  {3u, 0u}, {10u, 0u},
+                                                      {10u, 1u}, {4u, 0u},  {1u, 0u}, {2u, 0u},
+                                                      {5u, 0u},  {5u, 7u},  {5u, 8u}, {13u, 0u}};
+  const unsigned testTypes[] = {0u, 1u, 2u, 3u, 4u, 5u, 6u};
+  for (unsigned st : testStreams) {
+    for (const auto& [us, ui] : testUsages) {
+      for (unsigned dt : testTypes) {
+        const unsigned bit = st < 16u ? (1u << st) : 0u;
+        const unsigned nn = (dt & 1u) ? bit : 0x7u;
+        const unsigned vo = (dt & 2u) ? bit : 0x7u;
+        const unsigned strd = (dt == 6u) ? 6u : ((dt == 0u) ? 0u : 12u);
+        const unsigned frq = (st == 1u && dt == 4u) ? 0x80000000u
+                             : (st == 2u && dt == 1u) ? 0x80000002u
+                                                      : 1u;
+        ffpMstreamCases.push_back({st, us, ui, dt, nn, vo, strd, frq});
+        cmds.push_back("FFP_MSTREAM " + std::to_string(st) + " " + std::to_string(us) + " " +
+                       std::to_string(ui) + " " + std::to_string(dt) + " " + std::to_string(nn) +
+                       " " + std::to_string(vo) + " " + std::to_string(strd) + " " +
+                       std::to_string(frq));
+      }
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -1033,6 +1077,31 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK_EQ(static_cast<unsigned>(d3d9::generated::resolveSwapChainPresentRoute(
                  c.isPrim != 0u, c.hasRec != 0u, c.hasDirty != 0u, c.hasBb0 != 0u)),
              eRt);
+  }
+
+  for (const auto& c : comSubresCases) {
+    unsigned eKind = 99u, eDel = 99u, eDev = 99u, ePd = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eKind, &eDel, &eDev, &ePd), 4);
+    const unsigned kind =
+        d3d9::generated::classifySurfaceComOwnership(c.hasCont != 0u, c.isTex != 0u);
+    CHECK_EQ(kind, eKind);
+    CHECK_EQ(d3d9::generated::comSubresourceDelegatesRefcount(kind) ? 1u : 0u, eDel);
+    CHECK_EQ(d3d9::generated::comSubresourceHoldsDeviceRef(kind) ? 1u : 0u, eDev);
+    CHECK_EQ(d3d9::generated::comSubresourceTracksDefaultPool(kind, c.pool) ? 1u : 0u, ePd);
+  }
+
+  for (const auto& c : ffpMstreamCases) {
+    unsigned eAc = 99u, eSlot = 99u, eCp = 99u, eElig = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eAc, &eSlot, &eCp, &eElig), 4);
+    CHECK_EQ(shaders::generated::classifyFfpDeclAttribute(c.stream, c.usage, c.usageIdx, c.declType),
+             eAc);
+    CHECK_EQ(shaders::generated::ffpStreamBufferSlot(c.stream), eSlot);
+    CHECK_EQ(shaders::generated::ffpFloatDeclComponents(c.declType), eCp);
+    CHECK_EQ(shaders::generated::ffpStageInStreamEligible(c.stream, c.nnMask, c.voMask, c.stride,
+                                                          c.freq)
+                 ? 1u
+                 : 0u,
+             eElig);
   }
 
   CHECK_EQ(idx, responses.size());

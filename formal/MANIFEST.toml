@@ -660,7 +660,11 @@ lean_modules = [
 ]
 tla_domain = "pe"
 generated_headers = ["src/d3d9/wire/generated/d3d9_stateblock_tables.generated.hpp"]
-bound_sources = ["src/d3d9/pe/d3d9_pe_default_state.hpp", "src/d3d9/pe/d3d9_pe_state_views.hpp"]
+bound_sources = [
+  "src/d3d9/pe/d3d9_pe_default_state.hpp",
+  "src/d3d9/pe/d3d9_pe_state_views.hpp",
+  "src/d3d9/pe/d3d9_pe_device_child_surface.cpp",
+]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = []
 exclusions = ["COM per-slot AddRef/Release multiplicity (covered by native fake-COM fixtures)"]
@@ -732,6 +736,8 @@ bound_sources = [
   "src/dxmt9/shader/dxmt9_shader_decoder.cpp",
   "src/dxmt9/shader/dxmt9_shader_ssa_lower.cpp",
   "src/dxmt9/shader/dxmt9_shader_ssa_opt.cpp",
+  "src/dxmt9/shader/dxmt9_ffp_shaders.hpp",
+  "src/dxmt9/shader/dxmt9_ffp_shaders.cpp",
   "src/d3d9/provider/device_c_shader_dump.cpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]

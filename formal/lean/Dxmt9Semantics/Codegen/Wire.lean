@@ -1116,6 +1116,24 @@ def emitPresentParamsTablesHeader : String :=
         as "poolDefaultResetContribution"
         (poolOrd : "std::uint32_t", isImplicitContainerChild : "bool") -> "std::uint32_t"
     , ""
+    , "// F-CORE-3.1: D3D9 surface/subresource COM ownership classification and delegated"
+    , "// container-subresource refcount/device/default-pool policy."
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.classifySurfaceComOwnership
+        as "classifySurfaceComOwnership"
+        (hasContainer : "bool", containerIsTexture : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.comSubresourceDelegatesRefcount
+        as "comSubresourceDelegatesRefcount"
+        (ownershipKind : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.comSubresourceHoldsDeviceRef
+        as "comSubresourceHoldsDeviceRef"
+        (ownershipKind : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.comSubresourceTracksDefaultPool
+        as "comSubresourceTracksDefaultPool"
+        (ownershipKind : "std::uint32_t", poolOrd : "std::uint32_t") -> "bool"
+    , ""
     , "// ============================================================================"
     , "// F-CORE-4.2: Wire Fail-Closed HRESULT Codec"
     , "// ============================================================================"

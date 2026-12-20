@@ -68,6 +68,10 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.Vertex.stream_step_preserves_d3d9
 #print axioms Dxmt9Semantics.Vertex.draw_instance_count_sound
 #print axioms Dxmt9Semantics.Vertex.buggy_indexed_bit_inverts_stream_stepping
+#print axioms Dxmt9Semantics.Vertex.ffp_stream_buffer_slot_injective_and_disjoint
+#print axioms Dxmt9Semantics.Vertex.ffp_decl_classify_stream_invariant
+#print axioms Dxmt9Semantics.Vertex.ffp_stage_in_stream_eligible_sound
+#print axioms Dxmt9Semantics.Vertex.buggy_stream0_only_ffp_drops_multistream_refuted
 
 -- Phase B.2 (R-VERIF-24): Sampler State Translation & Cache-Key Soundness
 #print axioms Dxmt9Semantics.Sampler.sampler_address_preserves_d3d9
@@ -386,6 +390,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ComOwnershipVram.vram_non_wrapping_antitone_and_ceiling
 #print axioms Dxmt9Semantics.ComOwnershipVram.vram_balanced_alloc_free_conservation
 #print axioms Dxmt9Semantics.ComOwnershipVram.buggy_unclamped_4096mib_wraps_u32_refuted
+#print axioms Dxmt9Semantics.ComOwnershipVram.delegated_subresource_survives_release_while_container_live
+#print axioms Dxmt9Semantics.ComOwnershipVram.delegated_subresource_zero_device_and_pool_double_count
+#print axioms Dxmt9Semantics.ComOwnershipVram.buggy_independent_subresource_uaf_after_release_refuted
 
 -- F-BACK-5.1: Shared-Ring Flat Opcode Codec Round-Trip, OP_WRAP & WoW64 Framing
 #print axioms Dxmt9Semantics.FlatOpcodeCodec.align_up_8_multiple_bounded_idempotent

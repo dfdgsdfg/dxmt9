@@ -224,7 +224,7 @@ inline bool buildProgrammableVertexDescriptorSpecInto(const core::VertexDeclSnap
   out.attributeCount = 0u;
   out.layoutCount = 0u;
   const auto slotForStream = [](std::uint32_t stream) noexcept -> std::uint8_t {
-    return static_cast<std::uint8_t>(stream == 0u ? 1u : 5u + stream);
+    return static_cast<std::uint8_t>(generated::ffpStreamBufferSlot(stream));
   };
   std::uint32_t activeMask = vsSem.indexedInputRead
                                  ? static_cast<std::uint32_t>(vsSem.dclMask)

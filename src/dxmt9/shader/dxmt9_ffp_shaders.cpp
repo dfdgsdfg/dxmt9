@@ -102,21 +102,6 @@ u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
   return hash;
 }
 
-u32 floatDeclTypeComponents(u32 type) {
-  switch (type) {
-    case kD3DDeclTypeFloat1:
-      return 1;
-    case kD3DDeclTypeFloat2:
-      return 2;
-    case kD3DDeclTypeFloat3:
-      return 3;
-    case kD3DDeclTypeFloat4:
-      return 4;
-    default:
-      return 0;
-  }
-}
-
 std::string streamBufferVar(u32 stream) {
   return "stream" + std::to_string(stream);
 }
@@ -364,70 +349,75 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
       }
       const u32 st = element.stream;
       computedStrides[st] = std::max(computedStrides[st], static_cast<u32>(element.offset + size));
-      if (element.usage == kD3DDeclUsagePositionT && element.usageIndex == 0 &&
-          element.type == kD3DDeclTypeFloat4) {
-        layout.valid = true;
-        layout.preTransformed = true;
-        layout.positionComponents = 4;
-        layout.positionStream = st;
-        layout.positionOffset = element.offset;
-        layout.streamMask |= (1u << st);
-      } else if (element.usage == kD3DDeclUsagePosition && element.usageIndex == 0 &&
-                 (element.type == kD3DDeclTypeFloat3 || element.type == kD3DDeclTypeFloat4)) {
-        layout.valid = true;
-        layout.preTransformed = false;
-        layout.positionComponents = element.type == kD3DDeclTypeFloat4 ? 4u : 3u;
-        layout.positionStream = st;
-        layout.positionOffset = element.offset;
-        layout.streamMask |= (1u << st);
-      } else if (element.usage == kD3DDeclUsageColor && element.usageIndex == 0 &&
-                 element.type == kD3DDeclTypeD3DColor) {
-        layout.hasDiffuse = true;
-        layout.diffuseStream = st;
-        layout.diffuseOffset = element.offset;
-        layout.streamMask |= (1u << st);
-      } else if (element.usage == kD3DDeclUsageColor && element.usageIndex == 1 &&
-                 element.type == kD3DDeclTypeD3DColor) {
-        layout.hasSpecular = true;
-        layout.specularStream = st;
-        layout.specularOffset = element.offset;
-        layout.streamMask |= (1u << st);
-      } else if (element.usage == kD3DDeclUsageNormal && element.usageIndex == 0 &&
-                 (element.type == kD3DDeclTypeFloat3 || element.type == kD3DDeclTypeFloat4)) {
-        layout.hasNormal = true;
-        layout.normalStream = st;
-        layout.normalOffset = element.offset;
-        layout.streamMask |= (1u << st);
-      } else if (element.usage == kD3DDeclUsagePSize && element.usageIndex == 0 &&
-                 element.type == kD3DDeclTypeFloat1) {
-        layout.hasPointSize = true;
-        layout.pointSizeStream = st;
-        layout.pointSizeOffset = element.offset;
-        layout.streamMask |= (1u << st);
-      } else if (element.usage == kD3DDeclUsageBlendWeight && element.usageIndex == 0 &&
-                 element.type <= kD3DDeclTypeFloat4) {
-        layout.hasBlendWeight = true;
-        layout.blendWeightStream = st;
-        layout.blendWeightOffset = element.offset;
-        layout.blendWeightComponents = element.type + 1u;
-        layout.streamMask |= (1u << st);
-      } else if (element.usage == kD3DDeclUsageBlendIndices && element.usageIndex == 0 &&
-                 (element.type == kD3DDeclTypeUByte4 || element.type == kD3DDeclTypeD3DColor)) {
-        layout.hasBlendIndices = true;
-        layout.blendIndicesIsD3dColor = (element.type == kD3DDeclTypeD3DColor);
-        layout.blendIndicesStream = st;
-        layout.blendIndicesOffset = element.offset;
-        layout.streamMask |= (1u << st);
-      } else if (element.usage == kD3DDeclUsageTexcoord && element.usageIndex < kMaxTextureStages) {
-        const u32 components = floatDeclTypeComponents(element.type);
-        if (components == 0) {
-          continue;
-        }
-        layout.hasTexcoord[element.usageIndex] = true;
-        layout.texcoordComponents[element.usageIndex] = components;
-        layout.texcoordStream[element.usageIndex] = st;
-        layout.texcoordOffset[element.usageIndex] = element.offset;
-        layout.streamMask |= (1u << st);
+      // @formal-binding: domain=shader lean=Dxmt9Semantics.VertexSemantics
+      const u32 attrClass = shaders::generated::classifyFfpDeclAttribute(
+          st, element.usage, element.usageIndex, element.type);
+      switch (attrClass) {
+        case 1u:
+          layout.valid = true;
+          layout.preTransformed = true;
+          layout.positionComponents = 4u;
+          layout.positionStream = st;
+          layout.positionOffset = element.offset;
+          layout.streamMask |= (1u << st);
+          break;
+        case 2u:
+          layout.valid = true;
+          layout.preTransformed = false;
+          layout.positionComponents = shaders::generated::ffpFloatDeclComponents(element.type);
+          layout.positionStream = st;
+          layout.positionOffset = element.offset;
+          layout.streamMask |= (1u << st);
+          break;
+        case 3u:
+          layout.hasNormal = true;
+          layout.normalStream = st;
+          layout.normalOffset = element.offset;
+          layout.streamMask |= (1u << st);
+          break;
+        case 4u:
+          layout.hasDiffuse = true;
+          layout.diffuseStream = st;
+          layout.diffuseOffset = element.offset;
+          layout.streamMask |= (1u << st);
+          break;
+        case 5u:
+          layout.hasSpecular = true;
+          layout.specularStream = st;
+          layout.specularOffset = element.offset;
+          layout.streamMask |= (1u << st);
+          break;
+        case 6u:
+          layout.hasPointSize = true;
+          layout.pointSizeStream = st;
+          layout.pointSizeOffset = element.offset;
+          layout.streamMask |= (1u << st);
+          break;
+        case 7u:
+          layout.hasBlendWeight = true;
+          layout.blendWeightStream = st;
+          layout.blendWeightOffset = element.offset;
+          layout.blendWeightComponents = shaders::generated::ffpFloatDeclComponents(element.type);
+          layout.streamMask |= (1u << st);
+          break;
+        case 8u:
+          layout.hasBlendIndices = true;
+          layout.blendIndicesIsD3dColor = (element.type == kD3DDeclTypeD3DColor);
+          layout.blendIndicesStream = st;
+          layout.blendIndicesOffset = element.offset;
+          layout.streamMask |= (1u << st);
+          break;
+        default:
+          if (attrClass >= 9u && attrClass < 9u + kMaxTextureStages) {
+            const u32 tcIdx = attrClass - 9u;
+            layout.hasTexcoord[tcIdx] = true;
+            layout.texcoordComponents[tcIdx] =
+                shaders::generated::ffpFloatDeclComponents(element.type);
+            layout.texcoordStream[tcIdx] = st;
+            layout.texcoordOffset[tcIdx] = element.offset;
+            layout.streamMask |= (1u << st);
+          }
+          break;
       }
     }
     for (u32 st = 0; st < core::kMaxStreams; ++st) {
@@ -1591,7 +1581,7 @@ u32 computeVertexDeclStride(const VertexDeclSnapshot& decl) {
 }
 
 u32 vertexShaderStreamBufferSlot(u32 stream) {
-  return stream == 0 ? 1u : 5u + stream;
+  return shaders::generated::ffpStreamBufferSlot(stream);
 }
 
 u64 hashVertexDeclaration(const VertexDeclSnapshot& decl) {

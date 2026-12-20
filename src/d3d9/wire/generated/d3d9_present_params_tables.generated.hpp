@@ -255,6 +255,36 @@ enum class SwapChainPresentRoute : std::uint8_t {
   }
 }
 
+// F-CORE-3.1: D3D9 surface/subresource COM ownership classification and delegated
+// container-subresource refcount/device/default-pool policy.
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.classifySurfaceComOwnership
+[[nodiscard]] inline constexpr std::uint32_t classifySurfaceComOwnership(bool hasContainer, bool containerIsTexture) noexcept {
+  if (hasContainer) {
+    if (containerIsTexture) {
+      return static_cast<std::uint32_t>(2u);
+    } else {
+      return static_cast<std::uint32_t>(1u);
+    }
+  } else {
+    return static_cast<std::uint32_t>(0u);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.comSubresourceDelegatesRefcount
+[[nodiscard]] inline constexpr bool comSubresourceDelegatesRefcount(std::uint32_t ownershipKind) noexcept {
+  return ((ownershipKind) == (2u));
+}
+
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.comSubresourceHoldsDeviceRef
+[[nodiscard]] inline constexpr bool comSubresourceHoldsDeviceRef(std::uint32_t ownershipKind) noexcept {
+  return ((ownershipKind) != (2u));
+}
+
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.comSubresourceTracksDefaultPool
+[[nodiscard]] inline constexpr bool comSubresourceTracksDefaultPool(std::uint32_t ownershipKind, std::uint32_t poolOrd) noexcept {
+  return ((((ownershipKind) == (0u))) && (((poolOrd) == (0u))));
+}
+
 // ============================================================================
 // F-CORE-4.2: Wire Fail-Closed HRESULT Codec
 // ============================================================================

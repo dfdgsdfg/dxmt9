@@ -277,6 +277,30 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{rt.toNat}"
         | _, _, _, _ => "ERR"
       else "ERR"
+    | "COM_SUBRES" =>
+      -- COM_SUBRES <hasCont01> <isTex01> <pool>
+      --   -> <kind> <del01> <devRef01> <trackPd01>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? with
+        | some hc, some it, some pl =>
+          let k := classifySurfaceComOwnership (hc != 0) (it != 0)
+          s!"{k} {bool01 (comSubresourceDelegatesRefcount k)} {bool01 (comSubresourceHoldsDeviceRef k)} {bool01 (comSubresourceTracksDefaultPool k pl)}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "FFP_MSTREAM" =>
+      -- FFP_MSTREAM <stream> <usage> <usageIdx> <declType> <nnMask> <voMask> <stride> <freq>
+      --   -> <attrClass> <slot> <comps> <elig01>
+      if toks.size == 9 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat? with
+        | some st, some us, some ui, some dt, some nn, some vo, some strd, some frq =>
+          let ac := classifyFfpDeclAttribute st us ui dt
+          let sl := ffpStreamBufferSlot st
+          let cp := ffpFloatDeclComponents dt
+          let el := ffpStageInStreamEligible st nn vo strd frq
+          s!"{ac} {sl} {cp} {bool01 el}"
+        | _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
     | _ => "__DXMT9_UNHANDLED__"
   if res == "__DXMT9_UNHANDLED__" then none else some res
 
