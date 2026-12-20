@@ -5,6 +5,56 @@ All notable changes to **dxmt9** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-21
+
+### Fixed
+- **DirectWire queue rejection cleanup**: `DirectEncodeQueue::enqueueWireChunk`
+  now moves rvalue chunks into a local owner before delegating to
+  `enqueueWireChunkPreserve`, ensuring rejected chunks immediately release
+  handles and slabs while preserving deferred shared-ring retry semantics.
+- **FFP vertex-color fallback (`629596e8`)**: Fall back `D3DMCS_COLOR1` /
+  `D3DMCS_COLOR2` to `D3DMCS_MATERIAL` when vertex colors are absent (Lean 4
+  verified).
+- **`D3DPOOL_DEFAULT` VRAM budget & `D3DPOOL_MANAGED` mirrors (`30a7042d`)**:
+  Enforce `F-CORE-3.3` DEFAULT-pool VRAM budget checks and preserve repeated
+  MANAGED-pool mirrors.
+- **Test & formal-binding alignment**: Updated bridge opcode count checks
+  (`97 -> 98`), YUV StretchRect format assertions, live `src/` callers for
+  `resetPoolDefaultBlocked` and `resolveAppProfilePriority`,
+  `formal/MANIFEST.toml` registration for `dxmt9_async_present_ring.hpp` and
+  active formal obligations (`F-BACK-6.*`, `F-BACK-7.1`, `F-CFG-1.3..1.4`,
+  `F-CORE-5.1..5.3`, `F-QUERY-1.4`), and `clang-format` cleanup across 26 files.
+
+### Added
+- **DXVK-aligned D3D9 options, Steam-optional app profiles & opt-in workarounds
+  (`0d2bfb26`)**:
+  - Added DXVK-aligned D3D9 configuration options (`floatEmulation=Strict` with
+    MSL/Direct AIR cache isolation and `MTLMathModeSafe`, `lenientClear`,
+    `countLosableResources`, `deviceLossOnFocusLoss`, `allowDiscard`,
+    `allowDirectBufferMapping`, `modeCountCompatibility`, `textureMemory`,
+    `extraFrontbuffer`).
+  - Added zero-regex, Steam-optional multi-signal app detection
+    (`dxmt9.appProfile` > optional Steam AppID > exe basename > `-game` cmdline
+    > directory markers > parent dir fallback), `[profile:<id>]` INI sections,
+    and built-in game profiles.
+  - Added opt-in legacy compatibility workarounds (`ignoreLockBounds`,
+    `drawTimeUpload`, `aliasSameSizeDepth`, `queryEventImmediate`,
+    `queryFlushImmediate`, `maxDisplayResolutions`), all defaulting to OFF.
+- **Rendering, video & display features (`1618662a`, `043ae482`)**:
+  - FFP flat shading (`D3DRS_SHADEMODE`).
+  - YUV StretchRect decoding (`YV12`, `NV12`, `YUY2`, `UYVY`).
+  - HDR output, ProMotion clock-rate pacing, and DXMT shared texture interop.
+  - Opt-in decoupled latest-frame async presenter and low-latency JIT pacer.
+- **Third-party notices (`2a982301`)**: Added `THIRD_PARTY_NOTICES.md` with
+  upstream license notices and non-affiliation disclaimers.
+
+### Changed
+- **Experiments cleanup (`cea89437`)**: Pruned obsolete `experiments/`
+  harnesses, legacy samples, synthetic perf probes, and stale suites; relocated
+  `conf-d3d9-triangle` to `tests/integration/d3d9_triangle/` and `tool-winctl`
+  to `tools/winctl/`; retired dangling gitignored `experiments/output/`
+  evidence references from `tests/conformance/d3d9/MANIFEST.toml`.
+
 ## [0.1.0] - 2026-12-20
 
 ### Licensing & Wine Ecosystem Alignment
