@@ -200,8 +200,10 @@ void testFormatAndCaps() {
   check((dxmt9::d3d9::devicec::checkDeviceFormatUsageFromD3D(0x00080000u) &
          UsageQueryPostPixelShaderBlending) != 0u,
         "D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING reaches CheckDeviceFormat core usage");
-  checkEq(factory.checkDeviceFormat(0, Format::A2B10G10R10, UsageTexture), D3DERR_NOTAVAILABLE,
-          "A2B10G10R10 support gate");
+  checkEq(factory.checkDeviceFormat(0, Format::A2R10G10B10, UsageTexture), D3DERR_NOTAVAILABLE,
+          "A2R10G10B10 BGR10A2 support gate");
+  checkEq(factory.checkDeviceFormat(0, Format::A2B10G10R10, UsageTexture), D3D_OK,
+          "A2B10G10R10 maps to required RGB10A2Unorm");
   checkEq(factory.checkDeviceFormat(1, Format::A8R8G8B8, UsageTexture), D3DERR_INVALIDCALL,
           "invalid adapter index");
   checkEq(factory.checkDeviceMultiSampleType(0, Format::A8R8G8B8, MultiSampleType::Four), D3D_OK,

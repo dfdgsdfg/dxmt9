@@ -109,7 +109,9 @@ void testFormatTableCoverageAndClassifierPolicy() {
             false);
   checkInfo(Format::P8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 1u, false, false,
             false);
-  checkInfo(Format::A2B10G10R10, BackendPixelFormat::BGR10A2Unorm, FormatClass::Optional, 4u, true,
+  checkInfo(Format::A2R10G10B10, BackendPixelFormat::BGR10A2Unorm, FormatClass::Optional, 4u, true,
+            false, false);
+  checkInfo(Format::A2B10G10R10, BackendPixelFormat::RGB10A2Unorm, FormatClass::Required, 4u, true,
             false, false);
   checkInfo(Format::D24S8, BackendPixelFormat::Depth24Unorm_Stencil8, FormatClass::Required, 4u,
             false, true, false);

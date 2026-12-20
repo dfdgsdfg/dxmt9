@@ -173,9 +173,9 @@ inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{
     case core::Format::G16R16:
       return metal_base::PixelFormat::RG16Unorm;
     case core::Format::A2R10G10B10:
-      return metal_base::PixelFormat::RGB10A2Unorm;
-    case core::Format::A2B10G10R10:
       return metal_base::PixelFormat::BGR10A2Unorm;
+    case core::Format::A2B10G10R10:
+      return metal_base::PixelFormat::RGB10A2Unorm;
     case core::Format::L8:
       return metal_base::PixelFormat::R8Unorm;
     case core::Format::L16:
@@ -297,6 +297,12 @@ lookupShaderReadSwizzle(core::Format format) noexcept {
     case core::Format::A8L8:
       return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
                                                 metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green};
+    case core::Format::ATI2:
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Green, metal_base::TextureSwizzle::Red,
+                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
+    case core::Format::BC5:
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Green, metal_base::TextureSwizzle::Red,
+                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     default:
       return std::nullopt;
   }

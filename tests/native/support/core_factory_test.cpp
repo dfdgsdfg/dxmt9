@@ -2,6 +2,7 @@
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_device.hpp"
 
+#include <atomic>
 #include <memory>
 #include <utility>
 
@@ -14,15 +15,19 @@ namespace dxmt9::core {
 namespace {
 
 struct NullBackendDevice final : BackendDevice {
-  BufferHandle createBuffer(const BufferDesc&) override { return Handle{++next_}; }
-  TextureHandle createTexture(const TextureDesc&) override { return Handle{++next_}; }
+  BufferHandle createBuffer(const BufferDesc&) override {
+    return Handle{next_.fetch_add(1, std::memory_order_relaxed) + 1};
+  }
+  TextureHandle createTexture(const TextureDesc&) override {
+    return Handle{next_.fetch_add(1, std::memory_order_relaxed) + 1};
+  }
   void destroyBuffer(BufferHandle) override {}
   void destroyTexture(TextureHandle) override {}
   void submitClear(const ClearDesc&) override {}
   void present(const SwapDesc&) override {}
 
 private:
-  u64 next_ = 1000;
+  std::atomic<u64> next_{1000};
 };
 
 class StubDxmt9Device final : public dxmt9::Device {

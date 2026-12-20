@@ -183,6 +183,7 @@ D3D9DeviceImpl::GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* pParams) no
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetCursorProperties(UINT x, UINT y,
                                                               IDirect3DSurface9* surface) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_set_cursor_properties device=%p x=%u y=%u surface=%p", this, x, y,
                       surface);
   if (!surface) {
@@ -211,6 +212,7 @@ void STDMETHODCALLTYPE D3D9DeviceImpl::SetCursorPosition(int x, int y, DWORD fla
 }
 
 BOOL STDMETHODCALLTYPE D3D9DeviceImpl::ShowCursor(BOOL show) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_show_cursor device=%p show=%u", this, (unsigned)show);
   if (!cursorSurfaceSet_) {
     return FALSE;
@@ -222,6 +224,7 @@ BOOL STDMETHODCALLTYPE D3D9DeviceImpl::ShowCursor(BOOL show) noexcept {
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
     D3DPRESENT_PARAMETERS* pPP, IDirect3DSwapChain9** ppSC) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pPP || !ppSC) return D3DERR_INVALIDCALL;
   *ppSC = nullptr;
   // D3D9 spec: additional swap chains must be windowed.
@@ -566,6 +569,7 @@ void STDMETHODCALLTYPE D3D9DeviceImpl::SetGammaRamp(UINT swapChain, DWORD flags,
 }
 
 void STDMETHODCALLTYPE D3D9DeviceImpl::GetGammaRamp(UINT swapChain, D3DGAMMARAMP* p) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_get_gamma_ramp device=%p swapChain=%u out=%p", this, swapChain,
                       static_cast<void*>(p));
   if (!p) return;
@@ -1222,6 +1226,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderTargetData(IDirect3DSurface9*
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetFrontBufferData(UINT sc,
                                                              IDirect3DSurface9* surface) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_get_front_buffer_data device=%p sc=%u surface=%p", this, sc, surface);
   if (!surface) return D3DERR_INVALIDCALL;
   IDirect3DSwapChain9* swapchain = nullptr;

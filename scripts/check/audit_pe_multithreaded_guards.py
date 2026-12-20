@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Static structural audit for F-REC-1.3 (D3DCREATE_MULTITHREADED serialization).
+
+Ensures that every non-exempt PE IDirect3DDevice9Ex and child COM method in
+`src/d3d9/pe/d3d9_pe_device*.cpp` holds a recorder guard (`PeRecorderGuard` or
+`D3D9PeChildOperationGuard`) or delegates directly to an explicitly verified
+guarded helper, and that `include/dxmt9/core_objects.hpp` maintains Unix
+CoreDevice registry serialization (`resourceRegistryMutex_` + atomic `nextHandle_`).
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import sys
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+PE_DIR = REPO_ROOT / "src" / "d3d9" / "pe"
+CORE_OBJECTS = REPO_ROOT / "include" / "dxmt9" / "core_objects.hpp"
+
+# Methods that are verified thin wrappers delegating to a guarded internal helper
+# or guarded sibling COM entry point.
+VERIFIED_DELEGATES: dict[str, tuple[str, str]] = {
+    "D3D9DeviceImpl::DrawPrimitive": ("drawPrimitiveCore(", "src/d3d9/pe/d3d9_pe_device.cpp"),
+    "D3D9DeviceImpl::PresentEx": ("presentRecordedChunk(", "src/d3d9/pe/d3d9_pe_device.cpp"),
+    "Present": ("presentRecordedChunk(", "src/d3d9/pe/d3d9_pe_device_impl.hpp"),
+    "D3D9DeviceImpl::CreateRenderTargetEx": (
+        "CreateRenderTarget(",
+        "src/d3d9/pe/d3d9_pe_device_com_resources.cpp",
+    ),
+    "D3D9DeviceImpl::CreateOffscreenPlainSurfaceEx": (
+        "CreateOffscreenPlainSurface(",
+        "src/d3d9/pe/d3d9_pe_device_com_resources.cpp",
+    ),
+    "D3D9DeviceImpl::CreateDepthStencilSurfaceEx": (
+        "CreateDepthStencilSurface(",
+        "src/d3d9/pe/d3d9_pe_device_com_resources.cpp",
+    ),
+    "D3D9DeviceImpl::GetDisplayModeEx": (
+        "GetDisplayMode(",
+        "src/d3d9/pe/d3d9_pe_device_com_resources.cpp",
+    ),
+    "Lock": ("lockPeBuffer(", "src/d3d9/pe/d3d9_pe_device_child_buffer.cpp"),
+    "Unlock": ("unlockPeBuffer(", "src/d3d9/pe/d3d9_pe_device_child_buffer.cpp"),
+}
+
+# Strictly justified stateless / COM-identity / atomic-only / immutable-metadata
+# exemptions that never mutate recorder state or cross-thread Unix resource maps.
+EXEMPT_METHODS: set[str] = {
+    # IUnknown / COM identity
+    "AddRef",
+    "Release",
+    "QueryInterface",
+    "D3D9DeviceImpl::QueryInterface",
+    "GetDevice",
+    "D3D9DeviceImpl::GetDirect3D",
+    "D3D9DeviceImpl::GetDeviceCaps",
+    "D3D9DeviceImpl::GetCreationParameters",
+    "D3D9DeviceImpl::GetNumberOfSwapChains",
+    # Atomic-only vidmem shadow
+    "D3D9DeviceImpl::GetAvailableTextureMem",
+    # Immutable child metadata
+    "GetType",
+    "GetLevelCount",
+    "GetLevelDesc",
+    "GetDesc",
+    "GetContainer",
+    "GetDeclaration",
+    "GetFunction",
+    "GetDataSize",
+    # Per-object private data / priority store
+    "SetPrivateData",
+    "GetPrivateData",
+    "FreePrivateData",
+    "SetPriority",
+    "GetPriority",
+    # Pure stateless no-op / constant stubs
+    "PreLoad",
+    "AddDirtyRect",
+    "AddDirtyBox",
+    "D3D9DeviceImpl::EvictManagedResources",
+    "D3D9DeviceImpl::SetDialogBoxMode",
+    "D3D9DeviceImpl::SetCursorPosition",
+    "D3D9DeviceImpl::ValidateDevice",
+    "D3D9DeviceImpl::SetClipStatus",
+    "D3D9DeviceImpl::GetClipStatus",
+    "D3D9DeviceImpl::GetNPatchMode",
+    "D3D9DeviceImpl::DrawRectPatch",
+    "D3D9DeviceImpl::DrawTriPatch",
+    "D3D9DeviceImpl::DeletePatch",
+    "D3D9DeviceImpl::SetConvolutionMonoKernel",
+    "D3D9DeviceImpl::ComposeRects",
+    "D3D9DeviceImpl::GetGPUThreadPriority",
+    "D3D9DeviceImpl::SetGPUThreadPriority",
+    "D3D9DeviceImpl::CheckResourceResidency",
+}
+
+GUARD_TOKENS = (
+    "PeRecorderGuard",
+    "D3D9PeChildOperationGuard",
+    "recorderLock(",
+)
+
+METHOD_RE = re.compile(
+    r"STDMETHODCALLTYPE\s+([A-Za-z0-9_:]+)\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?\{",
+    re.S,
+)
+
+
+def extract_body(text: str, brace_end: int) -> str:
+    depth = 1
+    i = brace_end
+    n = len(text)
+    while i < n and depth > 0:
+        c = text[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return text[brace_end : i - 1]
+
+
+def verify_buffer_helpers(errors: list[str]) -> None:
+    checks = [
+        (PE_DIR / "d3d9_pe_device_child_buffer.cpp", "lockPeBuffer("),
+        (PE_DIR / "d3d9_pe_device_child_buffer.cpp", "unlockPeBuffer("),
+        (PE_DIR / "d3d9_pe_device_impl.hpp", "HRESULT drawPrimitiveCore("),
+        (PE_DIR / "d3d9_pe_device_impl.hpp", "HRESULT presentRecordedChunk("),
+    ]
+    for path, signature in checks:
+        text = path.read_text(encoding="utf-8")
+        idx = text.find(signature)
+        if idx == -1:
+            errors.append(f"missing helper {signature!r} in {path.relative_to(REPO_ROOT)}")
+            continue
+        brace = text.find("{", idx)
+        body = extract_body(text, brace + 1)
+        if not any(tok in body for tok in GUARD_TOKENS):
+            errors.append(
+                f"helper {signature!r} in {path.relative_to(REPO_ROOT)} lacks recorder guard"
+            )
+
+
+def verify_core_device_registry(errors: list[str]) -> None:
+    text = CORE_OBJECTS.read_text(encoding="utf-8")
+    if "resourceRegistryMutex_" not in text:
+        errors.append("include/dxmt9/core_objects.hpp missing resourceRegistryMutex_")
+    if "std::atomic<u64> nextHandle_" not in text:
+        errors.append("include/dxmt9/core_objects.hpp missing std::atomic<u64> nextHandle_")
+
+
+def main() -> int:
+    errors: list[str] = []
+    guarded_count = 0
+    delegated_count = 0
+    exempt_count = 0
+
+    verify_buffer_helpers(errors)
+    verify_core_device_registry(errors)
+
+    target_files = sorted(PE_DIR.glob("d3d9_pe_device*.cpp")) + [
+        PE_DIR / "d3d9_pe_device_impl.hpp",
+    ]
+    for path in target_files:
+        text = path.read_text(encoding="utf-8")
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        for match in METHOD_RE.finditer(text):
+            name = match.group(1)
+            body = extract_body(text, match.end())
+            line = text[: match.start()].count("\n") + 1
+            if any(tok in body for tok in GUARD_TOKENS):
+                guarded_count += 1
+                continue
+            if name in VERIFIED_DELEGATES:
+                callee, expected_rel = VERIFIED_DELEGATES[name]
+                if rel == expected_rel and callee in body:
+                    delegated_count += 1
+                    continue
+                errors.append(
+                    f"{rel}:{line}: {name} expected to delegate to {callee!r} (F-REC-1.3)"
+                )
+                continue
+            if name in EXEMPT_METHODS:
+                exempt_count += 1
+                continue
+            errors.append(
+                f"{rel}:{line}: {name} missing PeRecorderGuard / D3D9PeChildOperationGuard (F-REC-1.3)"
+            )
+
+    if errors:
+        print("audit_pe_multithreaded_guards: FAIL", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
+    print(
+        f"audit_pe_multithreaded_guards: PASS "
+        f"(guarded={guarded_count}, delegated={delegated_count}, exempt={exempt_count})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

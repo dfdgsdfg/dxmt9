@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pe tla=formal/tla/pe/PeMultithreadedSerialization.tla
+
 /* src/d3d9/pe/d3d9_pe_device_impl.hpp — PE-side IDirect3DDevice9Ex and recorder glue.
  * All methods delegate to the dxmt9c_* C API from dxmt9/device_c.h.
  *
@@ -1929,6 +1931,8 @@ public:
   /* ── draw calls ── */
   __attribute__((always_inline)) HRESULT drawPrimitiveCore(D3DPRIMITIVETYPE type, UINT startVertex,
                                                            UINT count) noexcept {
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
     if (__builtin_expect(
             !deviceNotReset_ && !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(), 1)) {
       if (__builtin_expect(recorderState_.peState.pendingRenderStatesTyped().size() >
@@ -2011,6 +2015,8 @@ public:
   HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT baseVertex,
                                                  UINT minVertex, UINT numVertices, UINT startIndex,
                                                  UINT count) noexcept override {
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
     if (__builtin_expect(
             !deviceNotReset_ && !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(), 1)) {
       if (__builtin_expect(recorderState_.peState.pendingRenderStatesTyped().size() >

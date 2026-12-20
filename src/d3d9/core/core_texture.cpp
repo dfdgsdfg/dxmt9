@@ -1,3 +1,5 @@
+// @formal-binding: domain=pe tla=formal/tla/pe/PeMultithreadedSerialization.tla
+
 #include "core_format_utils.hpp"
 #include "core_resources_internal.hpp"
 #include "dxmt9/core.hpp"

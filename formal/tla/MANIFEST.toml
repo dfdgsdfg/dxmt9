@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 104
-progress = 11
-counterexample = 316
-total = 431
+safety = 105
+progress = 12
+counterexample = 320
+total = 437
 
 [generated]
 dir = "generated"
@@ -431,6 +431,10 @@ name = "ComContainerLifetime"
 domain = "pe"
 
 [[model]]
+name = "PeMultithreadedSerialization"
+domain = "pe"
+
+[[model]]
 name = "MidChunkMultiCbSplit"
 domain = "direct_wire"
 
@@ -488,6 +492,11 @@ config = "AsyncPsoPrefetch.progress.cfg"
 model = "ArchiveCompactionSafety"
 domain = "pipeline"
 config = "ArchiveCompactionSafety.progress.cfg"
+
+[[progress]]
+model = "PeMultithreadedSerialization"
+domain = "pe"
+config = "PeMultithreadedSerialization.progress.cfg"
 
 [[counterexample]]
 model = "CommandQueue"
@@ -590,6 +599,24 @@ model = "ComContainerLifetime"
 domain = "pe"
 suffix = ".orphaned-child-destroy.counterexample"
 expected = "Invariant NoDanglingParentPointer is violated"
+
+[[counterexample]]
+model = "PeMultithreadedSerialization"
+domain = "pe"
+suffix = ".omit-create-guard.counterexample"
+expected = "Invariant NoConcurrentRecorderAccess is violated"
+
+[[counterexample]]
+model = "PeMultithreadedSerialization"
+domain = "pe"
+suffix = ".omit-child-guard.counterexample"
+expected = "Invariant NoConcurrentRecorderAccess is violated"
+
+[[counterexample]]
+model = "PeMultithreadedSerialization"
+domain = "pe"
+suffix = ".omit-registry-lock.counterexample"
+expected = "Invariant NoConcurrentRegistryMutation is violated"
 
 [[counterexample]]
 model = "MidChunkMultiCbSplit"

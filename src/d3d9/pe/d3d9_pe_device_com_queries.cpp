@@ -102,6 +102,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDepthStencilSurface(IDirect3DSurfac
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTransform(D3DTRANSFORMSTATETYPE state,
                                                        D3DMATRIX* pM) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pM) return D3DERR_INVALIDCALL;
   dxmt9DeviceDebugLog("device_get_transform device=%p state=%u", this, (unsigned)state);
   const uint32_t stateKey = static_cast<uint32_t>(state);
@@ -123,6 +124,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTransform(D3DTRANSFORMSTATETYPE sta
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetViewport(D3DVIEWPORT9* pVP) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pVP) return D3DERR_INVALIDCALL;
   const D9CViewport& vp = recorderState_.peState.viewportShadow();
   pVP->X = vp.x;
@@ -137,6 +139,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetViewport(D3DVIEWPORT9* pVP) noexcep
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetScissorRect(RECT* pR) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pR) return D3DERR_INVALIDCALL;
   const D9CRect& cr = recorderState_.peState.scissorShadow();
   pR->left = cr.left;
@@ -147,6 +150,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetScissorRect(RECT* pR) noexcept {
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaterial(D3DMATERIAL9* pM) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pM) return D3DERR_INVALIDCALL;
   dxmt9DeviceDebugLog("device_get_material device=%p", this);
   // PE-shadow is the source of truth: SetMaterial only writes the
@@ -157,6 +161,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaterial(D3DMATERIAL9* pM) noexcept
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLight(DWORD idx, D3DLIGHT9* pL) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_get_light device=%p idx=%u", this, (unsigned)idx);
   if (!pL) return D3DERR_INVALIDCALL;
   D9CLight cl{};
@@ -184,6 +189,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLight(DWORD idx, D3DLIGHT9* pL) noe
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLightEnable(DWORD idx, BOOL* pEn) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_get_light_enable device=%p idx=%u", this, (unsigned)idx);
   if (!pEn) return D3DERR_INVALIDCALL;
   *pEn =
@@ -192,6 +198,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLightEnable(DWORD idx, BOOL* pEn) n
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetClipPlane(DWORD idx, float* pPlane) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_get_clip_plane device=%p idx=%u", this, (unsigned)idx);
   if (!pPlane) return D3DERR_INVALIDCALL;
   if (idx >= 6) return D3DERR_INVALIDCALL;
@@ -228,6 +235,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetClipStatus(D3DCLIPSTATUS9* p) noexc
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderState(D3DRENDERSTATETYPE state,
                                                          DWORD* pValue) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pValue) return D3DERR_INVALIDCALL;
   uint32_t shadowValue = 0;
   if (recorderState_.peState.renderStateShadowTyped().get(
@@ -333,6 +341,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndStateBlock(IDirect3DStateBlock9** p
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTextureStageState(DWORD stage,
                                                                D3DTEXTURESTAGESTATETYPE type,
                                                                DWORD* pValue) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pValue) return D3DERR_INVALIDCALL;
   if (stage >= kFragmentBlendStageCount) return D3DERR_INVALIDCALL;
   if (!isValidTextureStageStateType(type)) return D3DERR_INVALIDCALL;
@@ -349,6 +358,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTextureStageState(DWORD stage,
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type,
                                                           DWORD* pValue) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pValue) return D3DERR_INVALIDCALL;
   SamplerIndex samplerIndexKeyVal{};
   if (!samplerIndexKey(sampler, samplerIndexKeyVal)) {
@@ -418,6 +428,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPaletteEntries(UINT palette,
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPaletteEntries(UINT palette,
                                                             PALETTEENTRY* out) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_get_palette_entries device=%p palette=%u out=%p", this, palette,
                       static_cast<void*>(out));
   if (!out) return D3DERR_INVALIDCALL;
@@ -441,6 +452,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetCurrentTexturePalette(UINT palette)
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetCurrentTexturePalette(UINT* p) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_get_current_texture_palette device=%p out=%p", this,
                       static_cast<void*>(p));
   if (!p) return D3DERR_INVALIDCALL;
@@ -459,6 +471,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSoftwareVertexProcessing(BOOL enabl
 }
 
 BOOL STDMETHODCALLTYPE D3D9DeviceImpl::GetSoftwareVertexProcessing() noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_get_software_vertex_processing device=%p", this);
   return softwareVertexProcessing_;
 }
@@ -499,6 +512,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTexture(DWORD stage,
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetFVF(DWORD* pFVF) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pFVF) return D3DERR_INVALIDCALL;
   *pFVF = fvf_;
   return S_OK;
@@ -610,6 +624,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShader(IDirect3DVertexShader9
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantF(UINT start, float* pData,
                                                                    UINT count) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT hr = validateConstRange(start, count, pData, kVsConstFMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.vsConstF, start, pData, count, sizeof(float) * 4);
@@ -618,6 +633,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantF(UINT start, f
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantI(UINT start, INT* pData,
                                                                    UINT count) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT hr = validateConstRange(start, count, pData, kVsConstIMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.vsConstI, start, pData, count, sizeof(int32_t) * 4);
@@ -626,6 +642,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantI(UINT start, I
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantB(UINT start, BOOL* pData,
                                                                    UINT count) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT hr = validateConstRange(start, count, pData, kVsConstBMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.vsConstB, start, pData, count, sizeof(uint32_t));
@@ -648,6 +665,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetStreamSource(UINT stream,
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetStreamSourceFreq(UINT stream, UINT* pFreq) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pFreq) return D3DERR_INVALIDCALL;
   if (stream >= 16) return D3DERR_INVALIDCALL;
   const UINT freq = recorderState_.peBindingView.streamFrequencies[stream];
@@ -714,6 +732,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShader(IDirect3DPixelShader9**
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantF(UINT start, float* pData,
                                                                   UINT count) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT hr = validateConstRange(start, count, pData, kPsConstFMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.psConstF, start, pData, count, sizeof(float) * 4);
@@ -722,6 +741,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantF(UINT start, fl
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantI(UINT start, INT* pData,
                                                                   UINT count) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT hr = validateConstRange(start, count, pData, kPsConstIMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.psConstI, start, pData, count, sizeof(int32_t) * 4);
@@ -730,6 +750,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantI(UINT start, IN
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantB(UINT start, BOOL* pData,
                                                                   UINT count) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT hr = validateConstRange(start, count, pData, kPsConstBMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.psConstB, start, pData, count, sizeof(uint32_t));
@@ -753,6 +774,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DeletePatch(UINT) noexcept {
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateQuery(D3DQUERYTYPE type,
                                                       IDirect3DQuery9** ppQ) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   // Query-type support gate. Unsupported / out-of-range types return
   // D3DERR_NOTAVAILABLE and must leave *ppQ untouched (the oracle probes
   // with a 0xdeadbeef sentinel); the support-probe form
@@ -834,6 +856,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetMaximumFrameLatency(UINT maxLatency
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaximumFrameLatency(UINT* p) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!p) return D3DERR_INVALIDCALL;
   // PE-shadow: return value previously set or the default of 3.
   *p = maxFrameLatencyShadow_;
@@ -841,5 +864,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaximumFrameLatency(UINT* p) noexce
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CheckDeviceState(HWND wnd) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   return hr32(dxmt9c_device_check_device_state(dev_, (uint64_t)(uintptr_t)wnd));
 }

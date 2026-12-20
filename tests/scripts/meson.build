@@ -20,6 +20,10 @@ test('dxmt9-d3d9-pe-process-vertices-split-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_d3d9_pe_process_vertices_split.py')],
      suite: ['pe', 'audits', 'scripts'])
 
+test('dxmt9-pe-multithreaded-guard-audit', python3,
+     args: [join_paths(meson.project_source_root(), 'scripts/check/audit_pe_multithreaded_guards.py')],
+     suite: ['pe', 'audits', 'scripts'])
+
 test('dxmt9-code-style-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_code_style.py')],
      suite: ['audits', 'scripts'])

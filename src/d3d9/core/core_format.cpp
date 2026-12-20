@@ -79,9 +79,12 @@ const std::vector<FormatEntry>& formatEntries() {
         false, false, true}},
       {{Format::G16R16, BackendPixelFormat::RG16Unorm, FormatClass::Required, 4, true, false, false,
         true}},
-      {{Format::A2R10G10B10, BackendPixelFormat::RGB10A2Unorm, FormatClass::Required, 4, true,
+      // D3D9 MSB->LSB bit packing:
+      //   A2R10G10B10 = [31:30]=A [29:20]=R [19:10]=G [9:0]=B -> Metal BGR10A2Unorm
+      //   A2B10G10R10 = [31:30]=A [29:20]=B [19:10]=G [9:0]=R -> Metal RGB10A2Unorm
+      {{Format::A2R10G10B10, BackendPixelFormat::BGR10A2Unorm, FormatClass::Optional, 4, true,
         false, false, true}},
-      {{Format::A2B10G10R10, BackendPixelFormat::BGR10A2Unorm, FormatClass::Optional, 4, true,
+      {{Format::A2B10G10R10, BackendPixelFormat::RGB10A2Unorm, FormatClass::Required, 4, true,
         false, false, true}},
       {{Format::L8, BackendPixelFormat::R8Unorm, FormatClass::Required, 1, false, false, false,
         true}},
@@ -457,7 +460,7 @@ bool formatSupportsUsage(Format format, u32 usage, const BackendLimits& limits) 
     }
   }
 
-  if (format == Format::A2B10G10R10 && !limits.supportsBgr10A2) {
+  if (format == Format::A2R10G10B10 && !limits.supportsBgr10A2) {
     return false;
   }
 
@@ -490,7 +493,7 @@ bool formatSupportsUsage(Format format, u32 usage, const BackendLimits& limits) 
   }
 
   if (info->support == FormatClass::Optional) {
-    if (format == Format::A2B10G10R10) {
+    if (format == Format::A2R10G10B10) {
       return limits.supportsBgr10A2;
     }
     if (format == Format::D24FS8) {

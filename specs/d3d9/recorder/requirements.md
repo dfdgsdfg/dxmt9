@@ -1394,3 +1394,34 @@ Traceability: `R-CORE-11.19`, `R-CORE-REC-7.72`,
   3. Implicit post-UP resets never enter a currently recording `StateBlock`
      selection (`PeStateBlockRecorded`). *Exclusions:* Concrete pointer
      dereferencing and GPU DMA timing remain in native/GPU specs.
+
+### Multithreaded Caller Serialization (`F-REC-1.3`, implemented)
+
+Traceability: `R-CORE-REC-5.1`, `R-BACK-45.16`,
+`formal/tla/pe/PeMultithreadedSerialization.tla`,
+`src/d3d9/pe/d3d9_pe_device_impl.hpp`,
+`include/dxmt9/core_objects.hpp`,
+`scripts/check/audit_pe_multithreaded_guards.py`.
+
+- **F-REC-1.3 (`D3DCREATE_MULTITHREADED` PE/Child/Core Entry Serialization)**:
+  A bounded TLA+ safety and weak-fairness liveness model MUST formalize
+  concurrent application threads (e.g. render thread + resource-loading worker
+  thread) interleaving PE device operations (`Draw*`/`Set*`/`Reset`/`Present`),
+  PE resource creation (`Create*`), PE child resource operations
+  (`Lock*`/`Unlock*`/`GetSurfaceLevel`/`GetCubeMapSurface`/`GetVolumeLevel`/
+  `GenerateMipSubLevels`/`AddDirty*`/`SetLOD`/`Issue`/`GetData`/swapchain
+  `Present`), and Unix `CoreDevice` resource registry mutations, proving:
+  1. `NoConcurrentRecorderAccess`: at most one thread enters the PE recorder
+     and SPSC ring producer at any state (`PeRecorderGuard` /
+     `D3D9PeChildOperationGuard`).
+  2. `NoConcurrentRegistryMutation`: at most one thread mutates or traverses
+     `CoreDevice`'s resource maps at any state (`resourceRegistryMutex_` +
+     atomic `nextHandle_`).
+  3. `LockHierarchyPreserved` & `AllOpsEventuallyComplete`: lock order strictly
+     follows `recorderMutex -> resourceRegistryMutex_` with zero ABBA deadlock
+     or starvation under weak fairness.
+  4. Negative controls (`.omit-create-guard`, `.omit-child-guard`,
+     `.omit-registry-lock`) MUST fail their corresponding safety invariants,
+     and a static Meson audit (`dxmt9-pe-multithreaded-guard-audit`) MUST
+     verify that every non-exempt PE device and child COM entry point holds a
+     recorder guard.

@@ -539,8 +539,8 @@ fragment float4 fs_const() {
   id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
   check(lib != nil, "failed to compile format/swizzle grounding shader");
 
-  auto sampleSwizzled = [&](core::Format d3dFmt, const void* rawBytes,
-                            NSUInteger bytesPerRow) -> std::array<float, 4> {
+  auto sampleSwizzled = [&](core::Format d3dFmt, const void* rawBytes, NSUInteger bytesPerRow,
+                            NSUInteger texW = 2, NSUInteger texH = 2) -> std::array<float, 4> {
     core::TextureDesc td{};
     td.format = d3dFmt;
     td.usage = 0u;
@@ -548,14 +548,14 @@ fragment float4 fs_const() {
 
     MTLTextureDescriptor* desc = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:static_cast<MTLPixelFormat>(policy.pixelFormat)
-                                     width:2
-                                    height:2
+                                     width:texW
+                                    height:texH
                                  mipmapped:NO];
     desc.storageMode = MTLStorageModeShared;
     desc.usage = static_cast<MTLTextureUsage>(policy.usage);
     id<MTLTexture> baseTex = [dev newTextureWithDescriptor:desc];
     check(baseTex != nil, "failed to create swizzle test backing texture");
-    [baseTex replaceRegion:MTLRegionMake2D(0, 0, 2, 2)
+    [baseTex replaceRegion:MTLRegionMake2D(0, 0, texW, texH)
                mipmapLevel:0
                  withBytes:rawBytes
                bytesPerRow:bytesPerRow];
@@ -627,6 +627,32 @@ fragment float4 fs_const() {
   check(std::fabs(pxA8L8[0] - 0.4f) < 0.01f && std::fabs(pxA8L8[1] - 0.4f) < 0.01f &&
             std::fabs(pxA8L8[2] - 0.4f) < 0.01f && std::fabs(pxA8L8[3] - 0.8f) < 0.01f,
         "A8L8 GPU readback failed to map (L,L,L,A)");
+
+  // 3c'. ATI2 (3Dc): BC5 block 0 = 51(0.2, Y), block 1 = 204(0.8, X) -> MUST read (0.8, 0.2, 1, 1)
+  const std::uint8_t ati2Block[16] = {
+      51,  51,  0, 0, 0, 0, 0, 0,  // BC5 block 0 (3Dc Y -> green)
+      204, 204, 0, 0, 0, 0, 0, 0,  // BC5 block 1 (3Dc X -> red)
+  };
+  const auto pxAti2 = sampleSwizzled(core::Format::ATI2, ati2Block, 16, 4, 4);
+  check(std::fabs(pxAti2[0] - 0.8f) < 0.01f && std::fabs(pxAti2[1] - 0.2f) < 0.01f &&
+            std::fabs(pxAti2[2] - 1.0f) < 1.0e-5f && std::fabs(pxAti2[3] - 1.0f) < 1.0e-5f,
+        "ATI2 3Dc GPU readback failed to swizzle BC5 (G, R, 1, 1)");
+
+  // 3c''. A2B10G10R10: D3D9 [31:30]=A(1=1/3), [29:20]=B(204~0.2), [19:10]=G(512~0.5), [9:0]=R(1023=1.0)
+  const std::uint32_t a2b10Val = (1u << 30u) | (204u << 20u) | (512u << 10u) | 1023u;
+  const std::uint32_t a2b10Bytes[4] = {a2b10Val, a2b10Val, a2b10Val, a2b10Val};
+  const auto pxA2B10 = sampleSwizzled(core::Format::A2B10G10R10, a2b10Bytes, 8);
+  check(std::fabs(pxA2B10[0] - 1.0f) < 0.01f && std::fabs(pxA2B10[1] - 0.5f) < 0.01f &&
+            std::fabs(pxA2B10[2] - 0.2f) < 0.01f && std::fabs(pxA2B10[3] - (1.0f / 3.0f)) < 0.01f,
+        "A2B10G10R10 GPU readback failed RGB10A2 (R in LSB) bit layout");
+
+  // 3c'''. A2R10G10B10: D3D9 [31:30]=A(2=2/3), [29:20]=R(1023=1.0), [19:10]=G(512~0.5), [9:0]=B(204~0.2)
+  const std::uint32_t a2r10Val = (2u << 30u) | (1023u << 20u) | (512u << 10u) | 204u;
+  const std::uint32_t a2r10Bytes[4] = {a2r10Val, a2r10Val, a2r10Val, a2r10Val};
+  const auto pxA2R10 = sampleSwizzled(core::Format::A2R10G10B10, a2r10Bytes, 8);
+  check(std::fabs(pxA2R10[0] - 1.0f) < 0.01f && std::fabs(pxA2R10[1] - 0.5f) < 0.01f &&
+            std::fabs(pxA2R10[2] - 0.2f) < 0.01f && std::fabs(pxA2R10[3] - (2.0f / 3.0f)) < 0.01f,
+        "A2R10G10B10 GPU readback failed BGR10A2 (B in LSB) bit layout");
 
   // 3d. ColorWriteMask: D3D9 mask 0x5 (R=1 | B=4) -> production `toColorWriteMask(0x5)`
   MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];

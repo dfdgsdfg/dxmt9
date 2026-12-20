@@ -892,6 +892,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE Present(const RECT* src, const RECT* dst, HWND wnd,
                                     const RGNDATA* dirty, DWORD flags) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     dxmt9DeviceDebugLog("swapchain_present sc=%p wnd=%p flags=0x%x src=%s dst=%s dirty=%p", this,
                         wnd, (unsigned)flags, src ? "<custom>" : "<full>",
                         dst ? "<custom>" : "<full>", dirty);
@@ -923,6 +924,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE GetFrontBufferData(IDirect3DSurface9* destination) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!destination || !device_) return D3DERR_INVALIDCALL;
 
     D3DSURFACE_DESC destinationDesc{};
@@ -1076,6 +1078,7 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetRasterStatus(D3DRASTER_STATUS* p) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!p) return S_OK;
     // Synthesize a monotonically-advancing ScanLine so apps that VBlank-poll do
     // not spin forever. dxmt9 has no real per-line vblank signal from Metal;
@@ -1094,6 +1097,7 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetDisplayMode(D3DDISPLAYMODE* p) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!p) return D3DERR_INVALIDCALL;
     dxmt9DeviceDebugLog("swapchain_get_display_mode sc=%p", this);
     D9CPresentParams cpp{};
@@ -1121,6 +1125,7 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetPresentParameters(D3DPRESENT_PARAMETERS* pPP) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!pPP) return D3DERR_INVALIDCALL;
     D9CPresentParams cpp{};
     HRESULT hr = getPresentParamsCached(cpp);
@@ -1144,6 +1149,7 @@ public:
   }
 
   HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* pLastPresentCount) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!pLastPresentCount) return D3DERR_INVALIDCALL;
     UINT count = 0u;
     LARGE_INTEGER qpc{};
@@ -1154,6 +1160,7 @@ public:
 
   HRESULT STDMETHODCALLTYPE
   GetPresentStats(D3DPRESENTSTATS* pPresentationStatistics) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!pPresentationStatistics) return D3DERR_INVALIDCALL;
     UINT count = 0u;
     LARGE_INTEGER qpc{};
@@ -1169,6 +1176,7 @@ public:
 
   HRESULT STDMETHODCALLTYPE GetDisplayModeEx(D3DDISPLAYMODEEX* pMode,
                                              D3DDISPLAYROTATION* pRotation) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!pMode) return D3DERR_INVALIDCALL;
     if (pMode->Size != sizeof(D3DDISPLAYMODEEX)) return D3DERR_INVALIDCALL;
     D3DDISPLAYMODE mode{};

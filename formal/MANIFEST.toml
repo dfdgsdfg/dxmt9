@@ -652,7 +652,7 @@ exclusions = ["Metal archive binary format internals", "cold compile wall-clock 
 [[domain]]
 name = "pe"
 spec = "specs/d3d9/recorder/requirements.md"
-requirements = ["R-VERIF-15", "R-VERIF-29", "F-REC-1.1", "F-CORE-3.1", "F-CORE-3.2", "F-CORE-3.3"]
+requirements = ["R-VERIF-15", "R-VERIF-29", "F-REC-1.1", "F-REC-1.2", "F-REC-1.3", "F-CORE-3.1", "F-CORE-3.2", "F-CORE-3.3"]
 lean_modules = [
   "Dxmt9Wire.ChunkValidateV2",
   "Dxmt9Semantics.StateBlockSemantics",
@@ -665,8 +665,10 @@ bound_sources = [
   "src/d3d9/pe/d3d9_pe_default_state.hpp",
   "src/d3d9/pe/d3d9_pe_state_views.hpp",
   "src/d3d9/pe/d3d9_pe_device_child_surface.cpp",
+  "src/d3d9/pe/d3d9_pe_device_impl.hpp",
   "src/d3d9/pe/d3d9_pe_dual_com_lifetime.hpp",
   "src/d3d9/pe/d3d9_pe_light_bank.hpp",
+  "src/d3d9/core/core_texture.cpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = []

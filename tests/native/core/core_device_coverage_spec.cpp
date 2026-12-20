@@ -1,7 +1,11 @@
 #include "core_spec_fixtures.hpp"
 #include "core_state_fixture.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <cstring>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -171,10 +175,19 @@ void testMultithreadedResourceRegistrySafety() {
 
   constexpr int kThreads = 6;
   constexpr int kPerThread = 96;
+  std::vector<std::vector<u64>> texHandlesPerThread(kThreads);
+  std::vector<std::vector<u64>> bufHandlesPerThread(kThreads);
+  std::vector<std::vector<u64>> surfHandlesPerThread(kThreads);
   std::vector<std::thread> workers;
   workers.reserve(kThreads);
   for (int t = 0; t < kThreads; ++t) {
-    workers.emplace_back([&]() {
+    workers.emplace_back([&, t]() {
+      auto& seenTex = texHandlesPerThread[t];
+      auto& seenBuf = bufHandlesPerThread[t];
+      auto& seenSurf = surfHandlesPerThread[t];
+      seenTex.reserve(kPerThread);
+      seenBuf.reserve(kPerThread);
+      seenSurf.reserve(kPerThread);
       for (int i = 0; i < kPerThread; ++i) {
         auto tex = device->createTexture(
             {16, 16, 1, 1, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
@@ -189,12 +202,72 @@ void testMultithreadedResourceRegistrySafety() {
               "multithreaded resource creation succeeds");
         check(tex->handle().value != 0 && buf->handle().value != 0 && surf->handle().value != 0,
               "multithreaded fallback handles are non-zero");
+        seenTex.push_back(tex->handle().value);
+        seenBuf.push_back(buf->handle().value);
+        seenSurf.push_back(surf->handle().value);
       }
     });
   }
   for (auto& worker : workers) {
     worker.join();
   }
+  // F-REC-1.3: verify every concurrently created resource received a unique
+  // handle within its own handle kind namespace.
+  auto assertUnique = [](const std::vector<std::vector<u64>>& perThread, const char* label) {
+    std::vector<u64> all;
+    for (const auto& v : perThread) {
+      all.insert(all.end(), v.begin(), v.end());
+    }
+    std::sort(all.begin(), all.end());
+    check(std::adjacent_find(all.begin(), all.end()) == all.end(), label);
+  };
+  assertUnique(texHandlesPerThread, "multithreaded texture handle allocation must never collide");
+  assertUnique(bufHandlesPerThread, "multithreaded buffer handle allocation must never collide");
+  assertUnique(surfHandlesPerThread, "multithreaded surface handle allocation must never collide");
+
+  // F-REC-1.3 lock hierarchy: exercise concurrent render thread (state/draw)
+  // and loader threads (createTexture + lockRect/unlockRect + createBuffer + lock/unlock)
+  // under a shared recursive entry mutex mirroring D3DCREATE_MULTITHREADED.
+  std::recursive_mutex peEntryMutex;
+  std::atomic<bool> stopRender{false};
+  std::thread renderThread([&]() {
+    u32 iter = 0u;
+    while (!stopRender.load(std::memory_order_acquire) || iter < 64u) {
+      std::lock_guard<std::recursive_mutex> guard(peEntryMutex);
+      auto sc = device->swapChain(0);
+      auto bb = sc ? sc->backBuffer() : nullptr;
+      auto q = device->createQuery(QueryType::Event);
+      check(bb != nullptr && q != nullptr, "render thread swapChain/backBuffer/query succeed");
+      ++iter;
+    }
+  });
+  std::vector<std::thread> loaders;
+  for (int l = 0; l < 3; ++l) {
+    loaders.emplace_back([&, l]() {
+      for (int i = 0; i < 48; ++i) {
+        std::lock_guard<std::recursive_mutex> guard(peEntryMutex);
+        auto tex = device->createTexture(
+            {8, 8, 1, 1, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
+        check(tex != nullptr, "loader createTexture succeeds under D3DCREATE_MULTITHREADED");
+        const LockedRegion locked = tex->lockRect(0, nullptr, 0);
+        check(locked.data != nullptr && locked.pitch >= 32, "loader lockRect valid pitch/bits");
+        std::memset(locked.data, static_cast<int>(l + i), 32);
+        tex->unlockRect(0);
+
+        auto buf = device->createBuffer(BufferDesc{64, Pool::Managed, 0});
+        check(buf != nullptr, "loader createBuffer succeeds");
+        const LockedRegion mapped = buf->lock(0, 64, 0);
+        check(mapped.data != nullptr, "loader buffer lock mapped non-null");
+        std::memset(mapped.data, static_cast<int>(i), 64);
+        buf->unlock();
+      }
+    });
+  }
+  for (auto& loader : loaders) {
+    loader.join();
+  }
+  stopRender.store(true, std::memory_order_release);
+  renderThread.join();
 }
 
 }  // namespace

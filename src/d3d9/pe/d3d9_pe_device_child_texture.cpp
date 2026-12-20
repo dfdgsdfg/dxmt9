@@ -312,17 +312,21 @@ public:
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_TEXTURE; }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return setTextureLod(context_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
                          lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) ? lod_ : 0;
   }
   DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override { return levelCount_; }
   HRESULT STDMETHODCALLTYPE SetAutoGenFilterType(D3DTEXTUREFILTERTYPE filter) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return setAutoGenFilter(autoGenFilter_, filter);
   }
   D3DTEXTUREFILTERTYPE STDMETHODCALLTYPE GetAutoGenFilterType() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return autoGenFilter_;
   }
   void STDMETHODCALLTYPE GenerateMipSubLevels() noexcept override {
@@ -804,17 +808,21 @@ public:
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_CUBETEXTURE; }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return setTextureLod(context_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
                          lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) ? lod_ : 0;
   }
   DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override { return levelCount_; }
   HRESULT STDMETHODCALLTYPE SetAutoGenFilterType(D3DTEXTUREFILTERTYPE filter) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return setAutoGenFilter(autoGenFilter_, filter);
   }
   D3DTEXTUREFILTERTYPE STDMETHODCALLTYPE GetAutoGenFilterType() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return autoGenFilter_;
   }
   void STDMETHODCALLTYPE GenerateMipSubLevels() noexcept override {
@@ -1321,17 +1329,21 @@ public:
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_VOLUMETEXTURE; }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return setTextureLod(context_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
                          lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) ? lod_ : 0;
   }
   DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override { return levelCount_; }
   HRESULT STDMETHODCALLTYPE SetAutoGenFilterType(D3DTEXTUREFILTERTYPE filter) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return setAutoGenFilter(autoGenFilter_, filter);
   }
   D3DTEXTUREFILTERTYPE STDMETHODCALLTYPE GetAutoGenFilterType() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     return autoGenFilter_;
   }
   void STDMETHODCALLTYPE GenerateMipSubLevels() noexcept override {
@@ -1367,6 +1379,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE GetVolumeLevel(UINT level,
                                            IDirect3DVolume9** ppVolume) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!ppVolume) return D3DERR_INVALIDCALL;
     *ppVolume = nullptr;
     if (level >= levelCount_) return D3DERR_INVALIDCALL;

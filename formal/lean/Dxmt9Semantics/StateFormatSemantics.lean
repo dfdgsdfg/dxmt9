@@ -90,8 +90,12 @@ def semD3d9FormatRgba : D3dFormat → RgbaSem
     { r := .r, g := .r, b := .r, a := .one }
   | .a8l8 =>
     { r := .r, g := .r, b := .r, a := .g }
-  | .v8u8 | .v16u16 | .ati2 =>
+  | .v8u8 | .v16u16 =>
     { r := .r, g := .g, b := .zero, a := .one }
+  | .ati2 =>
+    -- D3D9 3Dc / ATI2N stores Y (green) in BC5 block 0 and X (red) in block 1;
+    -- D3D9 hardware returns (G, R, 1, 1) when sampling ATI2.
+    { r := .g, g := .r, b := .one, a := .one }
   | .ati1 =>
     { r := .r, g := .zero, b := .zero, a := .one }
   | .d24s8 | .d24x8 | .d16 | .d32 | .d32f | .intz | .df16 | .df24 | .d24fs8 =>
@@ -165,8 +169,11 @@ def toMetalPixelFormat (supportsD24S8 supportsD32FS8 : Bool) : D3dFormat → Met
   | .a32b32g32r32f => .rgba32Float
   | .a16b16g16r16 => .rgba16Unorm
   | .q16w16v16u16 => .rgba16Snorm
-  | .a2r10g10b10 => .rgb10a2Unorm
-  | .a2b10g10r10 => .bgr10a2Unorm
+  -- D3D9 MSB->LSB bit packing:
+  --   A2R10G10B10 = [31:30]=A [29:20]=R [19:10]=G [9:0]=B -> Metal BGR10A2Unorm (B in LSB)
+  --   A2B10G10R10 = [31:30]=A [29:20]=B [19:10]=G [9:0]=R -> Metal RGB10A2Unorm (R in LSB)
+  | .a2r10g10b10 => .bgr10a2Unorm
+  | .a2b10g10r10 => .rgb10a2Unorm
   | .l8 => .r8Unorm
   | .l16 => .r16Unorm
   | .a8l8 => .rg8Unorm
@@ -194,6 +201,7 @@ def toShaderReadSwizzle : D3dFormat → SwizzleChannels
   | .g16r16f | .g32r32f | .g16r16 => { r := .red, g := .green, b := .one, a := .one }
   | .l8 | .l16 => { r := .red, g := .red, b := .red, a := .one }
   | .a8l8 => { r := .red, g := .red, b := .red, a := .green }
+  | .ati2 => { r := .green, g := .red, b := .one, a := .one }
   | _ => idSwizzle
 
 def formatNeedsSwizzle (f : D3dFormat) : Bool :=
@@ -229,6 +237,37 @@ theorem x1r5g5b5_forces_alpha_one (d24 d32s8 : Bool) :
     (semMetalSampleRgba (toMetalPixelFormat d24 d32s8 .x1r5g5b5)
                         (toShaderReadSwizzle .x1r5g5b5)).a = .one := by
   cases d24 <;> cases d32s8 <;> decide
+
+theorem ati2_3dc_swizzle_sound (d24 d32s8 : Bool) :
+    semMetalSampleRgba (toMetalPixelFormat d24 d32s8 .ati2)
+                       (toShaderReadSwizzle .ati2) =
+      { r := .g, g := .r, b := .one, a := .one } := by
+  cases d24 <;> cases d32s8 <;> decide
+
+/-- Independent 32-bit packed 2:10:10:10 bit-order model: distinguishes
+    whether bits `[9:0]` carry red (`rgb10a2_rLsb`) or blue (`bgr10a2_bLsb`). -/
+inductive Packed10BitOrder where
+  | rgb10a2_rLsb
+  | bgr10a2_bLsb
+  deriving DecidableEq, Repr
+
+def semD3d9Packed10BitOrder : D3dFormat → Option Packed10BitOrder
+  | .a2b10g10r10 => some .rgb10a2_rLsb
+  | .a2r10g10b10 => some .bgr10a2_bLsb
+  | _ => none
+
+def semMetalPacked10BitOrder : MetalPixelFormat → Option Packed10BitOrder
+  | .rgb10a2Unorm => some .rgb10a2_rLsb
+  | .bgr10a2Unorm => some .bgr10a2_bLsb
+  | _ => none
+
+/-- **R-VERIF-20.1 (packed 10-bit order)**: `toMetalPixelFormat` preserves
+    exact 32-bit LSB-to-MSB channel bit placement for both `D3DFMT_A2B10G10R10`
+    (`RGB10A2Unorm`) and `D3DFMT_A2R10G10B10` (`BGR10A2Unorm`). -/
+theorem packed_10bit_layout_preserves_d3d9 (f : D3dFormat) (d24 d32s8 : Bool) :
+    semMetalPacked10BitOrder (toMetalPixelFormat d24 d32s8 f) =
+      semD3d9Packed10BitOrder f := by
+  cases f <;> cases d24 <;> cases d32s8 <;> rfl
 
 theorem format_aspects_sound (f : D3dFormat) :
     formatHasDepthAspect f = semD3d9HasDepth f ∧

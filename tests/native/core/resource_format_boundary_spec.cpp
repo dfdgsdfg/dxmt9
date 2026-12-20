@@ -376,8 +376,8 @@ void testComponentOrderAlphaAndSrgbCompatibility() {
        "X8B8G8R8"},
       {kD3DFmtA2B10G10R10,
        Format::A2B10G10R10,
-       dxmt9::metal_base::PixelFormat::BGR10A2Unorm,
-       dxmt9::metal_base::PixelFormat::BGR10A2Unorm,
+       dxmt9::metal_base::PixelFormat::RGB10A2Unorm,
+       dxmt9::metal_base::PixelFormat::RGB10A2Unorm,
        {0xffu, 0x03u, 0x08u, 0x40u},
        "A2B10G10R10"},
   }};
@@ -412,8 +412,15 @@ void testComponentOrderAlphaAndSrgbCompatibility() {
   checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtA2R10G10B10), Format::A2R10G10B10,
           "A2R10G10B10 D3DFORMAT maps to core");
   checkEq(dxmt9::convert::toPixelFormat(Format::A2R10G10B10, defaultLimits()),
-          dxmt9::metal_base::PixelFormat::RGB10A2Unorm,
-          "A2R10G10B10 keeps RGB10A2 channel order for Metal");
+          dxmt9::metal_base::PixelFormat::BGR10A2Unorm,
+          "A2R10G10B10 keeps BGR10A2 channel order (B in LSB) for Metal");
+  const auto ati2Swizzle = dxmt9::convert::toShaderReadSwizzle(Format::ATI2);
+  checkEq(ati2Swizzle.r, dxmt9::metal_base::TextureSwizzle::Green,
+          "ATI2 3Dc swaps block 1 (X) into red");
+  checkEq(ati2Swizzle.g, dxmt9::metal_base::TextureSwizzle::Red,
+          "ATI2 3Dc swaps block 0 (Y) into green");
+  checkEq(ati2Swizzle.b, dxmt9::metal_base::TextureSwizzle::One, "ATI2 3Dc forces blue to 1.0");
+  checkEq(ati2Swizzle.a, dxmt9::metal_base::TextureSwizzle::One, "ATI2 3Dc forces alpha to 1.0");
 }
 
 void testLuminanceDefaultChannelPolicy() {
