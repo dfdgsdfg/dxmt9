@@ -1,6 +1,7 @@
 #include "seed_loader.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 #include "direct_wire_reference.hpp"
+#include "metal/dxmt9_direct_pso_memo.hpp"
 
 #include <mach/mach_time.h>
 #include <cstdlib>
@@ -287,6 +288,158 @@ PassLoweringMode parsePassLowering(const std::string& value) {
   if (value == "conservative") return PassLoweringMode::Conservative;
   throw std::runtime_error("invalid pass-lowering mode: " + value);
 }
+
+// Synthesize a canonical 1,000-draw V2 seed for R-BENCH-2.1 draw-call throughput.
+bench::Seed makeSyntheticDraw1000Seed() {
+  constexpr std::uint32_t kDraws = 1000u;
+  D9CCommandChunkWireDrawHeader drawHdr{};
+  drawHdr.primitiveType = 4u;
+  drawHdr.primitiveCount = 1u;
+  drawHdr.sectionCount = 1u;
+  drawHdr.sectionTableOffset = sizeof(drawHdr);
+  drawHdr.sectionPayloadOffset = sizeof(drawHdr) + sizeof(D9CCommandChunkWireSectionDesc);
+  std::vector<std::byte> drawPayload(drawHdr.sectionPayloadOffset +
+                                     sizeof(D9CCommandChunkWireRenderState));
+  std::memcpy(drawPayload.data(), &drawHdr, sizeof(drawHdr));
+  D9CCommandChunkWireSectionDesc secDesc{
+      D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, sizeof(D9CCommandChunkWireRenderState), 1u,
+      drawHdr.sectionPayloadOffset,           sizeof(D9CCommandChunkWireRenderState),
+  };
+  std::memcpy(drawPayload.data() + drawHdr.sectionTableOffset, &secDesc, sizeof(secDesc));
+
+  std::vector<D9CCommandChunkWireRecordHeader> recs;
+  recs.reserve(kDraws);
+  std::vector<std::byte> arena;
+  arena.reserve(kDraws * drawPayload.size());
+  for (std::uint32_t i = 0u; i < kDraws; ++i) {
+    D9CCommandChunkWireRenderState rs{7u /*RS_Z_ENABLE*/, i & 1u};
+    std::memcpy(drawPayload.data() + drawHdr.sectionPayloadOffset, &rs, sizeof(rs));
+    recs.push_back(D9CCommandChunkWireRecordHeader{
+        D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+        D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+        static_cast<std::uint32_t>(arena.size()),
+        static_cast<std::uint32_t>(drawPayload.size()),
+        0u,
+        0u,
+        0u,
+        0u,
+    });
+    arena.insert(arena.end(), drawPayload.begin(), drawPayload.end());
+  }
+
+  D9CCommandChunkWireHeader hdr{
+      D9C_COMMAND_CHUNK_WIRE_VERSION,
+      D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
+      D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE,
+      D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE,
+      D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
+      kDraws,
+      static_cast<std::uint32_t>(D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE +
+                                 kDraws * D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE),
+      0u,
+      static_cast<std::uint32_t>(D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE +
+                                 kDraws * D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE),
+      static_cast<std::uint32_t>(arena.size()),
+      0u,
+      0u,
+  };
+  bench::Seed seed{};
+  seed.seed_id = "synthetic_draw_1000";
+  seed.sha256 = "synthetic-v2-draw-1000";
+  seed.campaign_id = "synthetic";
+  seed.source = "dxmt9-bench";
+  seed.workload_class = "draw-1000-matrix";
+  seed.path = "synthetic://draw_1000";
+  seed.record_count = kDraws;
+  seed.draw_count = kDraws;
+  seed.bytes.resize(hdr.payloadArenaOffset + arena.size());
+  std::memcpy(seed.bytes.data(), &hdr, sizeof(hdr));
+  std::memcpy(seed.bytes.data() + hdr.recordTableOffset, recs.data(),
+              recs.size() * sizeof(recs[0]));
+  std::memcpy(seed.bytes.data() + hdr.payloadArenaOffset, arena.data(), arena.size());
+  return seed;
+}
+
+// Run R-BENCH-2.2 PSO memo lookup hit/miss benchmark (75% hit / 25% miss across 1024 keys).
+int runPsoMemoBenchmark(std::ostream& out, const mach_timebase_info_data_t& timebase,
+                        std::size_t warmup, std::size_t iters, std::size_t rounds,
+                        std::size_t batch) {
+  constexpr std::size_t kLookupsPerIter = 1024u;
+  constexpr std::size_t kResidentKeys = 192u;
+  DirectPsoMemo memo;
+  std::array<DirectPsoInputs, kLookupsPerIter> keys{};
+  for (std::size_t i = 0u; i < kResidentKeys; ++i) {
+    DirectPsoInputs key{};
+    key.vs = core::Handle{100u + (i & 31u)};
+    key.ps = core::Handle{200u + (i >> 5u)};
+    key.context.formats[0] = 21u;
+    key.context.stageIn = true;
+    key.colorWrite[0] = 0xfu;
+    DirectPsoReady val{};
+    val.handle = 0x1000u + i;
+    memo.insert(key, val);
+  }
+  for (std::size_t i = 0u; i < kLookupsPerIter; ++i) {
+    DirectPsoInputs key{};
+    if ((i & 3u) != 3u) {
+      const std::size_t idx = i % kResidentKeys;
+      key.vs = core::Handle{100u + (idx & 31u)};
+      key.ps = core::Handle{200u + (idx >> 5u)};
+    } else {
+      key.vs = core::Handle{9000u + i};
+      key.ps = core::Handle{9500u + (i & 63u)};
+    }
+    key.context.formats[0] = 21u;
+    key.context.stageIn = true;
+    key.colorWrite[0] = 0xfu;
+    keys[i] = key;
+  }
+
+  auto runOnce = [&]() noexcept {
+    std::uint64_t hits = 0u;
+    for (const auto& k : keys) {
+      if (const auto* found = memo.find(k)) {
+        hits += found->handle;
+      }
+    }
+    consumed = hits;
+  };
+  for (std::size_t i = 0u; i < warmup + 1u; ++i)
+    runOnce();
+  allocations = 0u;
+  countAllocations = true;
+  runOnce();
+  countAllocations = false;
+  const std::size_t warmAllocs = allocations;
+  require(warmAllocs == 0u, "post-warmup pso_memo allocation");
+
+  std::vector<double> samples(iters);
+  for (std::size_t round = 0u; round < rounds; ++round) {
+    for (std::size_t i = 0u; i < iters; ++i) {
+      const auto start = mach_absolute_time();
+      for (std::size_t b = 0u; b < batch; ++b)
+        runOnce();
+      const auto end = mach_absolute_time();
+      samples[i] = double(end - start) * timebase.numer / timebase.denom;
+      require(samples[i] > 0, "nonpositive timer sample");
+    }
+    const double totalLookups = double(kLookupsPerIter) * double(batch);
+    for (std::size_t i = 0u; i < iters; ++i) {
+      const double ns = samples[i];
+      out << "{\"scenario\":\"pso_memo_hit_miss\",\"lane\":\"direct-wire\","
+             "\"qualification\":\"observer-off-native-cpu\",\"seed_id\":\"synthetic_pso_memo_"
+             "1024\","
+             "\"round\":"
+          << round << ",\"sample\":" << i << ",\"iterations\":" << batch << ",\"elapsed_ns\":" << ns
+          << ",\"lookup_count\":" << kLookupsPerIter
+          << ",\"lookups_per_sec\":" << totalLookups * 1e9 / ns
+          << ",\"ns_per_lookup\":" << ns / totalLookups << ",\"post_warmup_allocs\":" << warmAllocs
+          << "}\n";
+    }
+  }
+  require(bool(out), "output failed");
+  return 0;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -299,15 +452,16 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
       const std::string flag = argv[i];
       if (flag == "--help") {
-        std::cout << "dxmt9-bench [--lane direct-wire|serial|both] [--scenario "
-                     "v2_validate|direct_state_apply|direct_encode_chunk]\n"
-                     "  [--manifest PATH] [--seed ID|PATH] [--batch N] [--warmup N] [--iters N] "
-                     "[--rounds N]\n"
-                     "  [--policy off|per-pass|per-n] [--policy-cap N] [--pass-lowering "
-                     "tbdr|conservative]\n"
-                     "  [--compare none|lowering|commit-policy] [--output JSONL]\n"
-                     "serial is diagnostic SerialReferenceOracle, NOT SerialFinalSlotThread. "
-                     "both/--compare runs ABBA rounds.\n";
+        std::cout
+            << "dxmt9-bench [--lane direct-wire|serial|both] [--scenario "
+               "v2_validate|direct_state_apply|direct_encode_chunk|draw_1000|pso_memo_hit_miss]\n"
+               "  [--manifest PATH] [--seed ID|PATH] [--batch N] [--warmup N] [--iters N] "
+               "[--rounds N]\n"
+               "  [--policy off|per-pass|per-n] [--policy-cap N] [--pass-lowering "
+               "tbdr|conservative]\n"
+               "  [--compare none|lowering|commit-policy] [--output JSONL]\n"
+               "serial is diagnostic SerialReferenceOracle, NOT SerialFinalSlotThread. "
+               "both/--compare runs ABBA rounds.\n";
         return 0;
       }
       require(i + 1 < argc, "missing option value");
@@ -345,13 +499,17 @@ int main(int argc, char** argv) {
     }
     require(lane == "serial" || lane == "direct-wire" || lane == "both", "invalid lane");
     require(scenario == "v2_validate" || scenario == "direct_state_apply" ||
-                scenario == "direct_encode_chunk",
+                scenario == "direct_encode_chunk" || scenario == "draw_1000" ||
+                scenario == "pso_memo_hit_miss",
             "invalid scenario");
     require(compare == "none" || compare == "lowering" || compare == "commit-policy",
             "invalid compare mode");
     const auto basePolicy = parsePolicy(policy);
     const auto baseLowering = parsePassLowering(passLowering);
     if (!policyCapExplicit) policyCap = (policy == "per-n" || policy == "per-pass") ? 256u : 0u;
+    if (scenario == "pso_memo_hit_miss" && !laneExplicit) {
+      lane = "direct-wire";
+    }
     if (compare != "none") {
       require(!laneExplicit || lane == "direct-wire",
               "--compare cannot be combined with --lane serial or --lane both");
@@ -397,15 +555,22 @@ int main(int argc, char** argv) {
     }
     std::ostream& out = output.empty() ? std::cout : file;
     out << std::setprecision(12);
-    for (auto& seed : bench::loadSeeds(manifest, selection)) {
+    if (scenario == "pso_memo_hit_miss") {
+      return runPsoMemoBenchmark(out, timebase, warmup, iters, rounds, batch);
+    }
+    std::vector<bench::Seed> seeds = (scenario == "draw_1000")
+                                         ? std::vector<bench::Seed>{makeSyntheticDraw1000Seed()}
+                                         : bench::loadSeeds(manifest, selection);
+    const std::string execScenario = (scenario == "draw_1000") ? "direct_encode_chunk" : scenario;
+    for (auto& seed : seeds) {
       require(seed.bytes.size() >= sizeof(D9CCommandChunkWireHeader), "short seed");
       Runner runner(std::move(seed), laneConfigs);
       for (std::size_t li = 0; li < runner.laneCount; ++li) {
         for (std::size_t i = 0; i < warmup + 1; ++i)
-          runner.execute(scenario, li);
+          runner.execute(execScenario, li);
         allocations = 0;
         countAllocations = true;
-        runner.execute(scenario, li);
+        runner.execute(execScenario, li);
         countAllocations = false;
         runner.warmAllocs[li] = allocations;
         require(runner.lanes[li].isSerial || allocations == 0, "post-warmup direct allocation");
@@ -420,13 +585,13 @@ int main(int argc, char** argv) {
                                        : runner.counters[li];
         const char* qualification =
             (compare != "none") ? "observer-off-native-cpu-policy-abba"
-                                : ((activeLane.isSerial && scenario == "direct_encode_chunk")
+                                : ((activeLane.isSerial && execScenario == "direct_encode_chunk")
                                        ? "diagnostic-unqualified-oracle"
                                        : "observer-off-native-cpu");
         for (std::size_t i = 0; i < iters; ++i) {
           const auto start = mach_absolute_time();
           for (std::size_t b = 0; b < batch; ++b)
-            runner.execute(scenario, li);
+            runner.execute(execScenario, li);
           const auto end = mach_absolute_time();
           samples[i] = double(end - start) * timebase.numer / timebase.denom;
           require(samples[i] > 0, "nonpositive timer sample");

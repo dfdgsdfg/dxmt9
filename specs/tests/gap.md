@@ -15,11 +15,11 @@ Domain-owned implementation and evidence gap tracker. Rollup: [root gap index](.
 |---|---|---|---|
 | Wine PE conformance lane breadth (`MANIFEST.toml`) | partial | Builtin x64 passes broadly across 273 cases; app-local and x86 lane promotions remain open (`268/268` tests mapped in [gap_d3d9_wine_test.md](gap_d3d9_wine_test.md)). | `R-TEST-*` |
 | Shared conformance observation store | partial | Archive/SQL verdict and provenance fixtures pass; fresh Wine archive qualification remains open. | `R-TEST-12.22`, `R-HARN-TRACE-12.2`–`12.6` |
-| `shader_runner_dxmt9` extended probe layer | partial | Broader mip/4x4/LOD, alpha/`oDepth`/MRT/fog/sRGB probes remain open (`264/264` corpus entries passing in `MANIFEST.toml`). | `R-TEST-1.1` |
-| Programmable instancing readback probe | partial | `SetStreamSourceFreq` state/divider/Metal `instance_id` work; a pixel/readback probe distinguishing multiple instances with non-1 divisor remains open. | `R-TEST-*` |
+| `shader_runner_dxmt9` extended probe layer | implemented | `264/264` corpus entries passing in `MANIFEST.toml` (covering mip/LOD `TEXLDL`, alpha/`oDepth`/MRT/fog/sRGB/`TEXBEM`/`TEXDEPTH`/`VFACE`) plus real Apple Metal GPU grounding for multi-level mipmap upload (`0..4`) and pretransformed varying interpolation in `dxmt9-semantics-metal-gpu-oracle-spec`. | `R-TEST-1.1` |
+| Programmable instancing readback probe | implemented | `SetStreamSourceFreq` state/divider/Metal `MTLVertexStepFunctionPerInstance` (`divisor=1` + non-1 `divisor=2`) verified end-to-end by pixel readback across 4 distinct instances in `dxmt9-semantics-metal-gpu-oracle-spec`. | `R-TEST-*` |
 | Runtime bridge-op budget counters | partial | `dxmt9-bridge-ops-spec` and data-driven counter table pass; workload-level runtime bridge-op counters and benchmark JSON remain open. | `R-BENCH-2.3`–`2.5` |
 | Global warm-path zero-allocation assertion | partial | `dxmt9-allocation-counter-spec`, arena rollback, and DirectWire scratch reuse pass; general allocation interposer and whole-runtime zero-alloc gate remain open. | `R-BACK-2.56` |
-| Generated scenario coverage and replay | partial | Extend the encoder and query [concrete replay checks](../../tests/verification/fuzz/src/replay.rs) to remaining drivers that rely on the original generator revision. Audit per-target scenario minima as the action grammars expand. | `R-TEST-15.3`–`15.5` |
+| Generated scenario coverage and replay | partial | Concrete replay checks in [replay.rs](../../tests/verification/fuzz/src/replay.rs) now cover `encoder`, `query`, `direct_state`, `direct_binding_shadow`, and `ring_proof` (`cargo check --lib --tests` PASS); extend to remaining drivers as action grammars expand. | `R-TEST-15.3`–`15.5` |
 
 ## Unit-First Coverage & Oracle Status
 

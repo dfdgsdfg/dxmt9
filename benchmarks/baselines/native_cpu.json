@@ -1,0 +1,27 @@
+{
+  "schema": "dxmt9.bench_baseline.v1",
+  "qualification": "observer-off-native-cpu",
+  "scenarios": {
+    "draw_1000": {
+      "samples": 200,
+      "median_elapsed_ns": 31041.67,
+      "p95_elapsed_ns": 32875,
+      "post_warmup_allocs": 0,
+      "median_ns_per_draw": 31.04
+    },
+    "pso_memo_hit_miss": {
+      "samples": 200,
+      "median_elapsed_ns": 5708.33,
+      "p95_elapsed_ns": 5833.33,
+      "post_warmup_allocs": 0,
+      "median_ns_per_lookup": 5.57
+    },
+    "direct_encode_chunk": {
+      "samples": 1000,
+      "median_elapsed_ns": 9958.33,
+      "p95_elapsed_ns": 15458.33,
+      "post_warmup_allocs": 0,
+      "median_ns_per_draw": 103.73
+    }
+  }
+}

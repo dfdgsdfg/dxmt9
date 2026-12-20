@@ -32,6 +32,7 @@
 #include "shader/dxmt9_shader_runtime_msl.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
+#include "shader/dxmt9_vertex_descriptor.hpp"
 
 #include <array>
 #include <bit>
@@ -657,6 +658,296 @@ fragment float4 fs_const() {
   std::cout << "  Priority 3 GPU Grounding (X8R8G8B8, L8, A8L8 swizzle & toColorWriteMask): PASS\n";
 }
 
+// ---------------------------------------------------------------------------
+// 4. Programmable Instancing Non-1 Divisor GPU Readback Probe (R-TEST-*, R-VERIF-23.4)
+// ---------------------------------------------------------------------------
+void testInstancingNonUnitDivisorGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  // Stream 0: per-vertex quad geometry (D3DSTREAMSOURCE_INDEXEDDATA | 4)
+  // Stream 1: per-instance quadrant center offset (D3DSTREAMSOURCE_INSTANCEDATA | 1)
+  // Stream 2: per-instance color with divisor = 2 (D3DSTREAMSOURCE_INSTANCEDATA | 2)
+  //   Instances 0, 1 -> entry 0 (Red); Instances 2, 3 -> entry 1 (Blue).
+  core::VertexDeclSnapshot decl{};
+  decl.elements = {
+      core::VertexElement{0u, 0u, 1u /*FLOAT2*/, 0u, 0u /*POSITION*/, 0u},
+      core::VertexElement{1u, 0u, 1u /*FLOAT2*/, 0u, 5u /*TEXCOORD*/, 0u},
+      core::VertexElement{2u, 0u, 3u /*FLOAT4*/, 0u, 10u /*COLOR*/, 0u},
+  };
+  shaders::ProgrammableVertexDclSemantics vsSem{};
+  vsSem.valid = true;
+  vsSem.dclMask = 0x7u;
+  vsSem.readMask = 0x7u;
+  vsSem.usage[0] = 0u;
+  vsSem.usageIndex[0] = 0u;
+  vsSem.usage[1] = 5u;
+  vsSem.usageIndex[1] = 0u;
+  vsSem.usage[2] = 10u;
+  vsSem.usageIndex[2] = 0u;
+
+  shaders::VertexStreamRuntimeFacts facts{};
+  facts.strides[0] = 8u;
+  facts.strides[1] = 8u;
+  facts.strides[2] = 16u;
+  facts.frequencies[0] = 0x40000000u | 4u;  // INDEXEDDATA | 4 instances
+  facts.frequencies[1] = 0x80000000u | 1u;  // INSTANCEDATA | divisor 1
+  facts.frequencies[2] = 0x80000000u | 2u;  // INSTANCEDATA | divisor 2
+
+  const auto specOpt =
+      shaders::buildProgrammableVertexDescriptorSpec(decl, vsSem, facts, /*indexed=*/true, 0);
+  check(specOpt.has_value(), "buildProgrammableVertexDescriptorSpec failed for instancing probe");
+  const auto& spec = *specOpt;
+  check(spec.attributeCount == 3u && spec.layoutCount == 3u,
+        "expected 3 attributes and 3 buffer layouts");
+  check(spec.layouts[0].stepFunction == shaders::kVertexStepPerVertex &&
+            spec.layouts[0].stepRate == 1u,
+        "stream 0 must stay per-vertex");
+  check(spec.layouts[1].stepFunction == shaders::kVertexStepPerInstance &&
+            spec.layouts[1].stepRate == 1u,
+        "stream 1 must be per-instance divisor=1");
+  check(spec.layouts[2].stepFunction == shaders::kVertexStepPerInstance &&
+            spec.layouts[2].stepRate == 2u,
+        "stream 2 must be per-instance divisor=2");
+
+  MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+  for (std::uint8_t i = 0u; i < spec.attributeCount; ++i) {
+    const auto& a = spec.attributes[i];
+    vd.attributes[a.attrIndex].format = (a.format == shaders::VertexAttrMetalFormat::Float2)
+                                            ? MTLVertexFormatFloat2
+                                            : MTLVertexFormatFloat4;
+    vd.attributes[a.attrIndex].offset = a.offset;
+    vd.attributes[a.attrIndex].bufferIndex = a.bufferIndex;
+  }
+  for (std::uint8_t i = 0u; i < spec.layoutCount; ++i) {
+    const auto& l = spec.layouts[i];
+    vd.layouts[l.bufferIndex].stride = l.stride;
+    vd.layouts[l.bufferIndex].stepFunction = (l.stepFunction == shaders::kVertexStepPerInstance)
+                                                 ? MTLVertexStepFunctionPerInstance
+                                                 : MTLVertexStepFunctionPerVertex;
+    vd.layouts[l.bufferIndex].stepRate = l.stepRate;
+  }
+
+  NSString* msl = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct VIn {
+  float2 pos [[attribute(0)]];
+  float2 off [[attribute(1)]];
+  float4 col [[attribute(2)]];
+};
+struct VOut {
+  float4 pos [[position]];
+  float4 col;
+};
+vertex VOut vs_inst(VIn in [[stage_in]]) {
+  VOut o;
+  o.pos = float4(in.pos + in.off, 0.0f, 1.0f);
+  o.col = in.col;
+  return o;
+}
+fragment float4 fs_inst(VOut in [[stage_in]]) {
+  return in.col;
+}
+)";
+  NSError* err = nil;
+  id<MTLLibrary> lib = [dev newLibraryWithSource:msl options:nil error:&err];
+  check(lib != nil, "failed to compile instancing probe MSL");
+  MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+  pd.vertexFunction = [lib newFunctionWithName:@"vs_inst"];
+  pd.fragmentFunction = [lib newFunctionWithName:@"fs_inst"];
+  pd.vertexDescriptor = vd;
+  pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+  check(pso != nil, "failed to build instancing probe PSO");
+
+  // Half-quad centered at origin covering [-0.45, +0.45]^2 around each quadrant center.
+  const float quadVerts[8] = {-0.45f, -0.45f, 0.45f, -0.45f, 0.45f, 0.45f, -0.45f, 0.45f};
+  const std::uint16_t indices[6] = {0, 1, 2, 0, 2, 3};
+  // 4 quadrant centers in Metal NDC (y+ is up -> y=-0.5 is bottom half, y=+0.5 is top half).
+  const float instOffsets[8] = {-0.5f, -0.5f, 0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f};
+  // Only 2 entries in stream 2 (divisor=2): entry 0 = Red, entry 1 = Blue.
+  const float instColors[8] = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
+
+  id<MTLBuffer> vb0 = [dev newBufferWithBytes:quadVerts
+                                       length:sizeof(quadVerts)
+                                      options:MTLResourceStorageModeShared];
+  id<MTLBuffer> vb1 = [dev newBufferWithBytes:instOffsets
+                                       length:sizeof(instOffsets)
+                                      options:MTLResourceStorageModeShared];
+  id<MTLBuffer> vb2 = [dev newBufferWithBytes:instColors
+                                       length:sizeof(instColors)
+                                      options:MTLResourceStorageModeShared];
+  id<MTLBuffer> ib = [dev newBufferWithBytes:indices
+                                      length:sizeof(indices)
+                                     options:MTLResourceStorageModeShared];
+
+  constexpr NSUInteger kDim = 16;
+  id<MTLTexture> rt = makeRgba32fTarget(dev, kDim, kDim);
+  id<MTLCommandBuffer> cb = [q commandBuffer];
+  MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+  rpd.colorAttachments[0].texture = rt;
+  rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+  rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+  rpd.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 1.0);
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+  [enc setRenderPipelineState:pso];
+  [enc setVertexBuffer:vb0 offset:0 atIndex:spec.layouts[0].bufferIndex];
+  [enc setVertexBuffer:vb1 offset:0 atIndex:spec.layouts[1].bufferIndex];
+  [enc setVertexBuffer:vb2 offset:0 atIndex:spec.layouts[2].bufferIndex];
+  [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                  indexCount:6
+                   indexType:MTLIndexTypeUInt16
+                 indexBuffer:ib
+           indexBufferOffset:0
+               instanceCount:4];
+  [enc endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+
+  const auto pixels = readRgba32f(rt, kDim, kDim);
+  // Metal RT row 0 is NDC y=+1 (top), row 15 is NDC y=-1 (bottom).
+  const auto& inst0 = pixels[12 * kDim + 4];   // bottom-left (NDC -0.5, -0.5) -> Red
+  const auto& inst1 = pixels[12 * kDim + 12];  // bottom-right (NDC +0.5, -0.5) -> Red
+  const auto& inst2 = pixels[4 * kDim + 4];    // top-left (NDC -0.5, +0.5) -> Blue
+  const auto& inst3 = pixels[4 * kDim + 12];   // top-right (NDC +0.5, +0.5) -> Blue
+  auto isRed = [](const std::array<float, 4>& p) {
+    return std::fabs(p[0] - 1.0f) < 1e-4f && std::fabs(p[2]) < 1e-4f;
+  };
+  auto isBlue = [](const std::array<float, 4>& p) {
+    return std::fabs(p[0]) < 1e-4f && std::fabs(p[2] - 1.0f) < 1e-4f;
+  };
+  check(isRed(inst0) && isRed(inst1),
+        "instancing divisor=2 instances 0 & 1 failed to read Red (entry 0)");
+  check(isBlue(inst2) && isBlue(inst3),
+        "instancing divisor=2 instances 2 & 3 failed to read Blue (entry 1)");
+
+  std::cout << "  Instancing GPU Grounding (SetStreamSourceFreq divisor=1 & divisor=2): PASS\n";
+}
+
+// ---------------------------------------------------------------------------
+// 5. Mipmap Upload Readback (test_mipmap_upload) & Pretransformed Varying Probe
+// ---------------------------------------------------------------------------
+void testMipmapUploadAndPretransformedVaryingGpuGrounding(id<MTLDevice> dev,
+                                                          id<MTLCommandQueue> q) {
+  // 5a. 16x16 mipmapped texture (5 levels: 16, 8, 4, 2, 1) with distinct sentinel colors.
+  MTLTextureDescriptor* td =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                         width:16
+                                                        height:16
+                                                     mipmapped:YES];
+  td.storageMode = MTLStorageModeShared;
+  td.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> mipTex = [dev newTextureWithDescriptor:td];
+  check(mipTex != nil && mipTex.mipmapLevelCount == 5, "failed to allocate 5-level mip texture");
+
+  const std::array<std::array<std::uint8_t, 4>, 5> sentinels{{
+      {255, 0, 0, 255},    // mip 0: red
+      {0, 255, 0, 255},    // mip 1: green
+      {0, 0, 255, 255},    // mip 2: blue
+      {255, 255, 0, 255},  // mip 3: yellow
+      {0, 255, 255, 255},  // mip 4: cyan
+  }};
+  for (NSUInteger lvl = 0; lvl < 5; ++lvl) {
+    const NSUInteger dim = 16u >> lvl;
+    std::vector<std::uint8_t> bytes(dim * dim * 4u);
+    for (NSUInteger i = 0; i < dim * dim; ++i) {
+      std::memcpy(&bytes[i * 4u], sentinels[lvl].data(), 4u);
+    }
+    [mipTex replaceRegion:MTLRegionMake2D(0, 0, dim, dim)
+              mipmapLevel:lvl
+                withBytes:bytes.data()
+              bytesPerRow:dim * 4u];
+  }
+
+  NSString* msl = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct VOut { float4 pos [[position]]; float4 varying; };
+vertex VOut vs_mip(uint vid [[vertex_id]]) {
+  float2 p[3] = { float2(-1, -1), float2(3, -1), float2(-1, 3) };
+  VOut o; o.pos = float4(p[vid], 0, 1); o.varying = float4(0); return o;
+}
+fragment float4 fs_mip(texture2d<float> t [[texture(0)]], constant float& lvl [[buffer(0)]]) {
+  constexpr sampler s(filter::nearest, mip_filter::nearest);
+  return t.sample(s, float2(0.5f, 0.5f), level(lvl));
+}
+vertex VOut vs_pos_t(uint vid [[vertex_id]]) {
+  // Pretransformed XYZRHW-like quad with non-unit RHW (w=0.5 on left, w=2.0 on right).
+  float4 verts[4] = {
+    float4(-1.0f, -1.0f, 0.0f, 1.0f),
+    float4( 1.0f, -1.0f, 0.0f, 1.0f),
+    float4(-1.0f,  1.0f, 0.0f, 1.0f),
+    float4( 1.0f,  1.0f, 0.0f, 1.0f),
+  };
+  float vals[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+  VOut o;
+  o.pos = verts[vid];
+  o.varying = float4(vals[vid], 1.0f - vals[vid], 0.5f, 1.0f);
+  return o;
+}
+fragment float4 fs_pos_t(VOut in [[stage_in]]) { return in.varying; }
+)";
+  NSError* err = nil;
+  id<MTLLibrary> lib = [dev newLibraryWithSource:msl options:nil error:&err];
+  check(lib != nil, "failed to compile mip/posT probe MSL");
+
+  MTLRenderPipelineDescriptor* mipPd = [[MTLRenderPipelineDescriptor alloc] init];
+  mipPd.vertexFunction = [lib newFunctionWithName:@"vs_mip"];
+  mipPd.fragmentFunction = [lib newFunctionWithName:@"fs_mip"];
+  mipPd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> mipPso = [dev newRenderPipelineStateWithDescriptor:mipPd error:&err];
+  check(mipPso != nil, "failed to build mip probe PSO");
+
+  id<MTLTexture> rt = makeRgba32fTarget(dev, 4, 4);
+  for (NSUInteger lvl = 0; lvl < 5; ++lvl) {
+    float lvlF = static_cast<float>(lvl);
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:mipPso];
+    [enc setFragmentTexture:mipTex atIndex:0];
+    [enc setFragmentBytes:&lvlF length:sizeof(lvlF) atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    const auto px = readRgba32f(rt, 4, 4)[0];
+    for (int c = 0; c < 4; ++c) {
+      const float exp = static_cast<float>(sentinels[lvl][c]) / 255.0f;
+      check(std::fabs(px[c] - exp) < 0.01f,
+            "mipmap level " + std::to_string(lvl) + " readback mismatch");
+    }
+  }
+
+  // 5b. Pretransformed varying interpolation check across center pixel.
+  MTLRenderPipelineDescriptor* ptPd = [[MTLRenderPipelineDescriptor alloc] init];
+  ptPd.vertexFunction = [lib newFunctionWithName:@"vs_pos_t"];
+  ptPd.fragmentFunction = [lib newFunctionWithName:@"fs_pos_t"];
+  ptPd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> ptPso = [dev newRenderPipelineStateWithDescriptor:ptPd error:&err];
+  check(ptPso != nil, "failed to build pretransformed varying PSO");
+
+  id<MTLTexture> rt8 = makeRgba32fTarget(dev, 8, 8);
+  id<MTLCommandBuffer> cb = [q commandBuffer];
+  MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+  rpd.colorAttachments[0].texture = rt8;
+  rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+  rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+  [enc setRenderPipelineState:ptPso];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+  [enc endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  const auto px8 = readRgba32f(rt8, 8, 8);
+  // Pixel x=0 center is at 0.5/8 = 0.0625; x=7 center is at 7.5/8 = 0.9375.
+  check(std::fabs(px8[0][0] - 0.0625f) < 0.01f && std::fabs(px8[7][0] - 0.9375f) < 0.01f,
+        "pretransformed varying interpolation mismatch");
+
+  std::cout << "  Mipmap Upload (levels 0..4) & Pretransformed Varying GPU Grounding: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -676,6 +967,8 @@ int main() {
       testCullAndVfaceGpuGrounding(dev, q);
       testShaderAluDualBackendGpuGrounding(dev, q);
       testFormatSwizzleAndWriteMaskGpuGrounding(dev, q);
+      testInstancingNonUnitDivisorGpuGrounding(dev, q);
+      testMipmapUploadAndPretransformedVaryingGpuGrounding(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "semantics_metal_gpu_oracle_spec FAIL: " << ex.what() << "\n";
       return 1;

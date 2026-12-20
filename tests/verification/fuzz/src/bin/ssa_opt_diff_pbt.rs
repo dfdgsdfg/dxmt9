@@ -58,7 +58,7 @@ fn main() {
             let op_count = 6 + (next_seed(&mut rng) % 24) as u32;
             let pass_pick = (next_seed(&mut rng) % 8) as u32;
             let pass_mask = if pass_pick < 5 {
-                0x1fu
+                0x1fu32
             } else {
                 1u32 + ((next_seed(&mut rng) % 31) as u32)
             };
