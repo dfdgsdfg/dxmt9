@@ -26,9 +26,9 @@ HRESULT D3D9PeStateBlockContext::PrepareStateBlockApplyForChild(
     const D3D9StateBlockShadow& shadow) noexcept {
   return device ? device->PrepareStateBlockApplyForChild(shadow) : E_FAIL;
 }
-void D3D9PeStateBlockContext::CommitStateBlockApplyForChild(
+HRESULT D3D9PeStateBlockContext::CommitStateBlockApplyForChild(
     const D3D9StateBlockShadow& shadow, StateBlockCaptureDisposition disposition) noexcept {
-  if (device) device->CommitStateBlockApplyForChild(shadow, disposition);
+  return device ? device->CommitStateBlockApplyForChild(shadow, disposition) : S_OK;
 }
 void D3D9PeStateBlockContext::DiscardPreparedStateBlockApplyForChild() noexcept {
   if (device) device->DiscardPreparedStateBlockApplyForChild();

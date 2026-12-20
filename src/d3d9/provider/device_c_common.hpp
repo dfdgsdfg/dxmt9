@@ -255,6 +255,11 @@ struct D9CDevice {
   std::shared_ptr<D9CSharedUploadRingStorage> sharedUploadRing;
   std::shared_ptr<D9CSharedConstRingStorage> sharedConstRing;
   std::shared_ptr<D9CSharedCommandRingStorage> sharedCommandRing;
+  // Single-consumer deferred retry slot when non-blocking SharedCommandRing
+  // ingestion hits concurrent queue saturation after capture (A7-P0-D2).
+  // Keeps the adopted slab alive (state=2) and avoids re-running non-idempotent
+  // capture side effects until the encode worker frees a queue slot.
+  std::shared_ptr<void> deferredSharedCommandIngest;
   // Cold waiter synchronization for PE-thread barriers waiting on the sole
   // encode-worker consumer to advance `sharedCommandRing->header->consumerSeq`.
   // Never touched on steady-state worker ingestion unless `sharedCommandIngestWaiters != 0`.

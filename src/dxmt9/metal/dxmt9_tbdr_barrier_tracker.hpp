@@ -203,7 +203,8 @@ public:
   CbBarrierPlan planRenderPass(std::span<const std::uint64_t> writeIds,
                                std::span<const std::uint64_t> sampledIds, bool sampledUnknown,
                                bool hasVertexSampledTex,
-                               std::span<const std::uint64_t> writeSubMasks = {}) noexcept {
+                               std::span<const std::uint64_t> writeSubMasks = {},
+                               bool advanceWatermarks = true) noexcept {
     CbBarrierPlan plan{};
     if (!anyFenceUpdated_ || currentEpoch_ == 0u) {
       return plan;
@@ -268,7 +269,9 @@ public:
                   /*needsVis=*/true);
     }
 
-    advanceWaitedStages(plan);
+    if (advanceWatermarks) {
+      advanceWaitedStages(plan);
+    }
     return plan;
   }
 
@@ -297,7 +300,8 @@ public:
   CbBarrierPlan planBlit(std::uint64_t readId, std::uint64_t writeId,
                          bool writeEverReadByGpu = true,
                          std::uint64_t readSubMask = kAllSubresourcesMask,
-                         std::uint64_t writeSubMask = kAllSubresourcesMask) noexcept {
+                         std::uint64_t writeSubMask = kAllSubresourcesMask,
+                         bool advanceWatermarks = true) noexcept {
     CbBarrierPlan plan{};
     if (!anyFenceUpdated_ || currentEpoch_ == 0u) {
       return plan;
@@ -334,9 +338,15 @@ public:
                     lastRenderReadEpoch_, /*needsVis=*/false);
       }
     }
-    advanceWaitedStages(plan);
+    if (advanceWatermarks) {
+      advanceWaitedStages(plan);
+    }
     return plan;
   }
+
+  // Commit watermarks for a previously peeked (`advanceWatermarks=false`) plan
+  // once the corresponding pass/blit actually encoded (A7-P1-M1).
+  void commitBarrierPlan(const CbBarrierPlan& plan) noexcept { advanceWaitedStages(plan); }
 
   static constexpr std::uint64_t kBufferHazardIdTag = 1ull << 63;
 

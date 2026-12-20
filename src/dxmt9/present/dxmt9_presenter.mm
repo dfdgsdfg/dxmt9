@@ -675,27 +675,25 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       const auto targetHeight = drawableHeight ? drawableHeight : fallbackHeight;
 
       bool encodedPrimary = false;
-      bool syncConsumed = (!sync.needsBarrier && sync.fenceCount == 0u);
+      bool renderSyncConsumed = (!sync.render.needsBarrier && sync.render.fenceCount == 0u);
       id<MTLTexture> sourceMtlTex = metal_direct::mtlTexture(params.source);
       if (sync.allowBlit && !output_ && !layerFramebufferOnlyEnabled() && !applyGamma &&
           !params.opaqueAlpha && sourceMtlTex && drawableMtlTex &&
           [sourceMtlTex width] == targetWidth && [sourceMtlTex height] == targetHeight &&
           [sourceMtlTex pixelFormat] == [drawableMtlTex pixelFormat]) {
         if (id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder]) {
-          if (!syncConsumed) {
-            for (std::uint8_t fi = 0u; fi < sync.fenceCount; ++fi) {
-              if (sync.waitFences[fi]) {
-                [comp waitForFence:metal_direct::objcCast<id<MTLFence>>(sync.waitFences[fi])
-                    beforeEncoderStages:MTLStageBlit];
-              }
+          for (std::uint8_t fi = 0u; fi < sync.blit.fenceCount; ++fi) {
+            if (sync.blit.waitFences[fi]) {
+              [comp waitForFence:metal_direct::objcCast<id<MTLFence>>(sync.blit.waitFences[fi])
+                  beforeEncoderStages:MTLStageBlit];
             }
-            if (sync.needsBarrier) {
-              [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
-                               beforeStages:MTLStageBlit
-                          visibilityOptions:sync.needsDeviceVisibility ? MTL4VisibilityOptionDevice
-                                                                       : MTL4VisibilityOptionNone];
-            }
-            syncConsumed = true;
+          }
+          if (sync.blit.needsBarrier) {
+            [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
+                             beforeStages:MTLStageBlit
+                        visibilityOptions:sync.blit.needsDeviceVisibility
+                                              ? MTL4VisibilityOptionDevice
+                                              : MTL4VisibilityOptionNone];
           }
           [comp setLabel:@"PresentBlit4"];
           [comp copyFromTexture:sourceMtlTex
@@ -714,6 +712,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           }
           [comp endEncoding];
           encodedPrimary = true;
+          outPresent.encoded = true;
           outPresent.usedBlit = true;
         }
       }
@@ -746,22 +745,23 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           presentimpl::traceEvent("encoder.nil", params.seqId, hwnd_);
           return result;
         }
-        if (!syncConsumed) {
-          for (std::uint8_t fi = 0u; fi < sync.fenceCount; ++fi) {
-            if (sync.waitFences[fi]) {
-              [enc waitForFence:metal_direct::objcCast<id<MTLFence>>(sync.waitFences[fi])
+        if (!renderSyncConsumed) {
+          for (std::uint8_t fi = 0u; fi < sync.render.fenceCount; ++fi) {
+            if (sync.render.waitFences[fi]) {
+              [enc waitForFence:metal_direct::objcCast<id<MTLFence>>(sync.render.waitFences[fi])
                   beforeEncoderStages:MTLStageFragment];
             }
           }
-          if (sync.needsBarrier || sync.allowBlit) {
+          if (sync.render.needsBarrier) {
             [enc barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
                             beforeStages:MTLStageFragment
-                       visibilityOptions:(sync.needsDeviceVisibility || sync.allowBlit)
+                       visibilityOptions:sync.render.needsDeviceVisibility
                                              ? MTL4VisibilityOptionDevice
                                              : MTL4VisibilityOptionNone];
           }
-          syncConsumed = true;
+          renderSyncConsumed = true;
         }
+        outPresent.encoded = true;
         [enc setLabel:@"Present4"];
         [enc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
         [enc setRenderPipelineState:metal_direct::mtlRenderPipeline(
@@ -816,6 +816,24 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           mirrorTicket->cancel();
           presentimpl::traceEvent("mirror.encoder.nil", params.seqId, hwnd_);
         } else {
+          if (!renderSyncConsumed) {
+            for (std::uint8_t fi = 0u; fi < sync.render.fenceCount; ++fi) {
+              if (sync.render.waitFences[fi]) {
+                [mirrorEnc
+                    waitForFence:metal_direct::objcCast<id<MTLFence>>(sync.render.waitFences[fi])
+                    beforeEncoderStages:MTLStageFragment];
+              }
+            }
+            if (sync.render.needsBarrier) {
+              [mirrorEnc barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
+                                    beforeStages:MTLStageFragment
+                               visibilityOptions:sync.render.needsDeviceVisibility
+                                                     ? MTL4VisibilityOptionDevice
+                                                     : MTL4VisibilityOptionNone];
+            }
+            renderSyncConsumed = true;
+          }
+          outPresent.usedMirrorRender = true;
           [mirrorEnc
               setLabel:[NSString stringWithFormat:@"PresentMirror4[seq=%llu]",
                                                   static_cast<unsigned long long>(params.seqId)]];

@@ -53,7 +53,7 @@ const std::vector<FormatEntry>& formatEntries() {
         false, true}},
       {{Format::A4R4G4B4, BackendPixelFormat::ABGR4Unorm, FormatClass::Required, 2, true, false,
         false, true}},
-      {{Format::A8, BackendPixelFormat::A8Unorm, FormatClass::Required, 1, true, false, false,
+      {{Format::A8, BackendPixelFormat::A8Unorm, FormatClass::Required, 1, false, false, false,
         true}},
       {{Format::R8G8B8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 3, false, false,
         false, true}},
@@ -447,6 +447,7 @@ bool formatSupportsUsage(Format format, u32 usage, const BackendLimits& limits) 
       return false;
     }
     switch (format) {
+      case Format::A8:
       case Format::R32F:
       case Format::G32R32F:
       case Format::A32B32G32R32F:

@@ -106,6 +106,13 @@ public:
                         std::uint64_t* outPresentOrdinal = nullptr,
                         std::uint64_t* outFifoOrdinal = nullptr,
                         std::uint64_t* outChunkSeqId = nullptr);
+  // Preserves `chunk` intact when rejected (e.g. non-blocking full queue), so
+  // callers owning adopted shared-ring slabs can retry without releasing slot
+  // ownership or re-running capture side effects (A7-P0-D2).
+  bool enqueueWireChunkPreserve(ValidatedWireChunk& chunk, bool waitIfFull,
+                                std::uint64_t* outPresentOrdinal = nullptr,
+                                std::uint64_t* outFifoOrdinal = nullptr,
+                                std::uint64_t* outChunkSeqId = nullptr);
   void setSharedProgress(D9CSharedQueueProgress* ptr, std::shared_ptr<void> lifetimeOwner) noexcept;
   void bumpSharedProgressEpoch() noexcept;
   std::uint32_t sharedProgressEpochFast() const noexcept {
@@ -181,7 +188,7 @@ public:
   }
 
 private:
-  bool enqueue(DirectQueueItem&& item, bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr,
+  bool enqueue(DirectQueueItem& item, bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr,
                std::uint64_t* outFifoOrdinal = nullptr, std::uint64_t* outChunkSeqId = nullptr);
   bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
   void syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept;

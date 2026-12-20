@@ -89,6 +89,11 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
 
 bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
   if (!texture || !texture->device) return true;
+  // Wait for any asynchronously flushed SharedCommandRing slots (e.g. UMA upload
+  // flushed via PeRecorderFlushReason::Child) BEFORE inspecting
+  // `everAdmittedToDirectWire`, so the worker cannot concurrently call
+  // `markExternalGpuUpload()->releaseHeap()` while LockRect runs (A7-P0-D1).
+  if (waitForSharedCommandRingIngested(texture->device) != core::D3D_OK) return false;
   if (directQueueTerminal(texture->device)) return false;
   if (!texture->obj) return true;
   const auto& desc = texture->obj->desc();
@@ -96,8 +101,6 @@ bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
   if (!isRtOrDs && !texture->everAdmittedToDirectWire.load(std::memory_order_acquire)) {
     return true;
   }
-  if (waitForSharedCommandRingIngested(texture->device) != core::D3D_OK) return false;
-  if (directQueueTerminal(texture->device)) return false;
   if (isRtOrDs) {
     return drainDirectQueue(texture->device);
   }
@@ -106,6 +109,7 @@ bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
 
 bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) {
   if (!texture || !texture->device) return true;
+  if (waitForSharedCommandRingIngested(texture->device) != core::D3D_OK) return false;
   if (directQueueTerminal(texture->device)) return false;
   if (!texture->obj) return true;
   if (texture->isLevelReadOnlyLocked(level)) {
@@ -114,8 +118,6 @@ bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) 
   if (!texture->everAdmittedToDirectWire.load(std::memory_order_acquire)) {
     return true;
   }
-  if (waitForSharedCommandRingIngested(texture->device) != core::D3D_OK) return false;
-  if (directQueueTerminal(texture->device)) return false;
   const auto upper = texture->device->dev().upperDevice();
   if (!texture->device->directWireEnabled || !upper || !upper->directEncodeQueue()) {
     return drainDirectQueue(texture->device);

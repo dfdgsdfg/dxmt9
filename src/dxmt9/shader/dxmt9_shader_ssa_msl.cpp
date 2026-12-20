@@ -352,16 +352,20 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                 case UnaryKind::Abs:
                   expr = "abs(" + s + ")";
                   break;
-                case UnaryKind::Rcp:
-                  if (dstScalar == ScalarType::Float16) {
-                    expr = "select(clamp(1.0h / (" + s + "), -65504.0h, 65504.0h), 65504.0h, (" +
-                           s + ") == 0.0h)";
-                  } else {
-                    expr = "select(clamp(1.0f / (" + s +
-                           "), -3.402823466e+38f, 3.402823466e+38f), 3.402823466e+38f, (" + s +
-                           ") == 0.0f)";
-                  }
+                case UnaryKind::Rcp: {
+                  const char* oneLit = (dstScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
+                  const char* zeroLit = (dstScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
+                  const char* maxLit =
+                      (dstScalar == ScalarType::Float16) ? "65504.0h" : "3.402823466e+38f";
+                  const char* negMaxLit =
+                      (dstScalar == ScalarType::Float16) ? "-65504.0h" : "-3.402823466e+38f";
+                  const std::string ty = scalarTypeMslName(dstScalar, inst.type.lanes);
+                  const std::string maxVal =
+                      (inst.type.lanes > 1u) ? (ty + "(" + maxLit + ")") : std::string(maxLit);
+                  expr = std::string("select(clamp(") + oneLit + " / (" + s + "), " + negMaxLit +
+                         ", " + maxLit + "), " + maxVal + ", (" + s + ") == " + zeroLit + ")";
                   break;
+                }
                 case UnaryKind::Rsq:
                   expr = "rsqrt(" + s + ")";
                   break;
@@ -504,7 +508,10 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                                                                            rhsIsNonZeroConst)) {
                     const char* zeroLit = (opScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
                     const char* oneLit = (opScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
-                    expr = "select(pow(" + a + ", " + b + "), " + oneLit + ", (" + b +
+                    const std::string ty = scalarTypeMslName(opScalar, inst.type.lanes);
+                    const std::string oneVal =
+                        (inst.type.lanes > 1u) ? (ty + "(" + oneLit + ")") : std::string(oneLit);
+                    expr = "select(pow(" + a + ", " + b + "), " + oneVal + ", (" + b +
                            ") == " + zeroLit + ")";
                   } else {
                     expr = "pow(" + a + ", " + b + ")";

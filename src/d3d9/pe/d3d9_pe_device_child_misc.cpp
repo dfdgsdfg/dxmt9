@@ -715,8 +715,14 @@ public:
       dxmt9DeviceDebugLog("stateblock_apply -> hr=0x%08x", (unsigned)hr);
       return hr;
     }
-    if (context_ && valuePlan.publishLive())
-      context_->CommitStateBlockApplyForChild(saved_, captureDisposition_);
+    if (context_ && valuePlan.publishLive()) {
+      const HRESULT commitHr =
+          context_->CommitStateBlockApplyForChild(saved_, captureDisposition_);
+      if (FAILED(commitHr)) {
+        dxmt9DeviceDebugLog("stateblock_apply -> hr=0x%08x", (unsigned)commitHr);
+        return commitHr;
+      }
+    }
     dxmt9DeviceDebugLog("stateblock_apply -> hr=0x%08x", (unsigned)hr);
     return hr;
   }

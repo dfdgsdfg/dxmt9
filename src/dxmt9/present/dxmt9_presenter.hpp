@@ -215,19 +215,26 @@ public:
     bool encoded = false;   // render encoder was opened + committed
   };
 
-  struct Metal4PresentSync {
+  struct Metal4PresentStageSync {
     bool needsBarrier = false;
     bool needsDeviceVisibility = false;
-    bool allowBlit = false;
     std::uint8_t fenceCount = 0u;
     std::array<void*, 8> waitFences{};
+  };
+
+  struct Metal4PresentSync {
+    bool allowBlit = false;
+    Metal4PresentStageSync blit{};
+    Metal4PresentStageSync render{};
     void* updateFence = nullptr;
   };
 
   struct Metal4PresentOutput {
     metal_base::MtlDrawableHandle drawable{};
     double minPresentDuration = 0.0;
+    bool encoded = false;
     bool usedBlit = false;
+    bool usedMirrorRender = false;
     bool fenceUpdated = false;
   };
 

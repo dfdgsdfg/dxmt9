@@ -116,12 +116,23 @@ bool DirectEncodeQueue::enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIf
                                          std::uint64_t* outPresentOrdinal,
                                          std::uint64_t* outFifoOrdinal,
                                          std::uint64_t* outChunkSeqId) {
+  return enqueueWireChunkPreserve(chunk, waitIfFull, outPresentOrdinal, outFifoOrdinal,
+                                  outChunkSeqId);
+}
+
+bool DirectEncodeQueue::enqueueWireChunkPreserve(ValidatedWireChunk& chunk, bool waitIfFull,
+                                                 std::uint64_t* outPresentOrdinal,
+                                                 std::uint64_t* outFifoOrdinal,
+                                                 std::uint64_t* outChunkSeqId) {
+  if (chunk.slab.empty() || chunk.chunkSeqId != 0 || chunk.presentOrdinal != 0) return false;
   DirectQueueItem item;
   item.chargedBytes = chunk.slab.size();
   item.payload = std::move(chunk);
-  const auto& wire = std::get<ValidatedWireChunk>(item.payload);
-  if (wire.slab.empty() || wire.chunkSeqId != 0 || wire.presentOrdinal != 0) return false;
-  return enqueue(std::move(item), waitIfFull, outPresentOrdinal, outFifoOrdinal, outChunkSeqId);
+  if (enqueue(item, waitIfFull, outPresentOrdinal, outFifoOrdinal, outChunkSeqId)) {
+    return true;
+  }
+  chunk = std::move(std::get<ValidatedWireChunk>(item.payload));
+  return false;
 }
 
 void DirectEncodeQueue::setSharedProgress(D9CSharedQueueProgress* ptr,
@@ -165,7 +176,7 @@ bool DirectEncodeQueue::enqueueBufferUpload(DirectBufferUploadTask&& task, bool 
     item.chargedBytes = maxBytes_;
   }
   item.payload = std::move(task);
-  return enqueue(std::move(item), waitIfFull);
+  return enqueue(item, waitIfFull);
 }
 
 bool DirectEncodeQueue::enqueueTextureUpload(DirectTextureUploadTask&& task, bool waitIfFull) {
@@ -176,7 +187,7 @@ bool DirectEncodeQueue::enqueueTextureUpload(DirectTextureUploadTask&& task, boo
   const std::size_t minCharge = std::min<std::size_t>(64u, maxBytes_);
   item.chargedBytes = std::clamp<std::size_t>(task.uploadBytes, minCharge, maxBytes_);
   item.payload = std::move(task);
-  return enqueue(std::move(item), waitIfFull);
+  return enqueue(item, waitIfFull);
 }
 
 bool DirectEncodeQueue::enqueueBufferPatch(DirectBufferPatchTask&& task, bool waitIfFull) {
@@ -186,7 +197,7 @@ bool DirectEncodeQueue::enqueueBufferPatch(DirectBufferPatchTask&& task, bool wa
   DirectQueueItem item;
   item.chargedBytes = std::clamp<std::size_t>(task.bytes.size(), 64u, maxBytes_);
   item.payload = std::move(task);
-  return enqueue(std::move(item), waitIfFull);
+  return enqueue(item, waitIfFull);
 }
 
 bool DirectEncodeQueue::isStoppedOrFailStopped() const {
@@ -388,7 +399,7 @@ void DirectEncodeQueue::notifyConsumer() noexcept {
   consumerCv_.notify_one();
 }
 
-bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
+bool DirectEncodeQueue::enqueue(DirectQueueItem& item, bool waitIfFull,
                                 std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal,
                                 std::uint64_t* outChunkSeqId) {
   if (item.chargedBytes == 0 || item.chargedBytes > maxBytes_ || effectiveMaxItems_ == 0u) {

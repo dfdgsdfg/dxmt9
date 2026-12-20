@@ -871,13 +871,109 @@ std::span<const std::byte> directSpan(const D9CWireHandle& token, std::uint32_t 
   const auto* ptr = reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(address));
   return ptr ? std::span<const std::byte>(ptr, size) : std::span<const std::byte>{};
 }
+
+struct DeferredSharedCommandIngestState {
+  std::uint64_t seqToken = 0u;
+  std::uint32_t wireBytes = 0u;
+  direct_wire::ValidatedWireChunk owned;
+  QueryIssueBatch queryIssues;
+  std::vector<std::uint32_t> touchedWarmSlots;
+};
+
+DirectWireIngressStatus submitPreservedChunk(
+    direct_wire::ValidatedWireChunk& owned, const QueryIssueBatch& queryIssues,
+    const std::vector<std::uint32_t>& touchedWarmSlots, std::uint64_t traceWork,
+    direct_wire::DirectEncodeQueue& queue, bool waitIfFull, std::uint64_t* outPresentOrdinal,
+    DirectWireWarmPinCache* warmPinCache, std::uint64_t* outPresentOrdInternal,
+    std::atomic<std::uint64_t>* lastReadbackSeqOut) noexcept {
+  for (const auto& [state, count] : queryIssues) {
+    state->admittedIssueCount.fetch_add(count, std::memory_order_release);
+  }
+  const bool chunkHasReadback = owned.hasReadback;
+  std::uint64_t admittedOrdinal = 0;
+  std::uint64_t admittedSeq = 0;
+  std::uint64_t localPresentOrdinal = 0u;
+  DirectWireIngressStatus status = DirectWireIngressStatus::QueueRejected;
+  try {
+    status = queue.enqueueWireChunkPreserve(
+                 owned, waitIfFull, outPresentOrdinal ? outPresentOrdinal : &localPresentOrdinal,
+                 &admittedOrdinal, &admittedSeq)
+                 ? DirectWireIngressStatus::Accepted
+                 : DirectWireIngressStatus::QueueRejected;
+  } catch (...) {
+    status = DirectWireIngressStatus::AllocationFailed;
+  }
+  if (outPresentOrdInternal) {
+    *outPresentOrdInternal = outPresentOrdinal ? *outPresentOrdinal : localPresentOrdinal;
+  }
+  if (status == DirectWireIngressStatus::Accepted) {
+    if (chunkHasReadback && lastReadbackSeqOut && admittedSeq != 0u) {
+      auto cur = lastReadbackSeqOut->load(std::memory_order_relaxed);
+      while (cur < admittedSeq &&
+             !lastReadbackSeqOut->compare_exchange_weak(
+                 cur, admittedSeq, std::memory_order_release, std::memory_order_relaxed)) {
+      }
+    }
+    if (tracing::enabled() && traceWork != 0u) {
+      const auto owner = tracing::owner_id(&queue);
+      tracing::observe(tracing::Category::Replay, tracing::EventId::ReplayPublish, owner, traceWork,
+                       admittedSeq, tracing::Phase::Instant, owner);
+    }
+    if (warmPinCache && !touchedWarmSlots.empty()) {
+      warmPinCache->finishCapture(touchedWarmSlots, admittedSeq, true);
+    }
+    for (const auto& [state, _] : queryIssues) {
+      auto cur = state->admittedMaxOrdinal.load(std::memory_order_relaxed);
+      while (cur < admittedOrdinal &&
+             !state->admittedMaxOrdinal.compare_exchange_weak(
+                 cur, admittedOrdinal, std::memory_order_release, std::memory_order_relaxed)) {
+      }
+      auto curSeq = state->admittedMaxSeq.load(std::memory_order_relaxed);
+      while (curSeq < admittedSeq &&
+             !state->admittedMaxSeq.compare_exchange_weak(
+                 curSeq, admittedSeq, std::memory_order_release, std::memory_order_relaxed)) {
+      }
+    }
+  } else {
+    for (const auto& [state, count] : queryIssues) {
+      state->admittedIssueCount.fetch_sub(count, std::memory_order_release);
+    }
+  }
+  return status;
+}
+
+void logIngressFailure(DirectWireIngressStatus status, std::size_t wireBytes,
+                       const direct_wire::DirectWireSlabPool* pool,
+                       const direct_wire::DirectEncodeQueue& queue) noexcept {
+  const auto p = queue.progress();
+  const std::size_t poolInUse = pool ? pool->inUseCount() : 0u;
+  const std::size_t poolSlots = pool ? pool->slotCount() : 0u;
+  util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+             "ingress status=%u wireBytes=%zu poolInUse=%zu poolSlots=%zu "
+             "queuedItems=%zu queuedBytes=%zu pendingCompletions=%zu "
+             "admitted=%llu encoded=%llu seq=%llu present=%llu completed=%llu "
+             "presentCompleted=%llu stopped=%u failStop=%u",
+             static_cast<unsigned>(status), wireBytes, poolInUse, poolSlots, p.queuedItems,
+             p.queuedBytes, p.pendingCompletions,
+             static_cast<unsigned long long>(p.lastAdmittedOrdinal),
+             static_cast<unsigned long long>(p.encodedOrdinal),
+             static_cast<unsigned long long>(p.lastAdmittedSeqId),
+             static_cast<unsigned long long>(p.lastPresentOrdinal),
+             static_cast<unsigned long long>(p.completedSeqId),
+             static_cast<unsigned long long>(p.presentCompletedSeqId),
+             static_cast<unsigned>(p.stopped), static_cast<unsigned>(p.failStop));
+}
+
 template <typename Prepare>
 std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPool* pool,
                             direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
                             std::uint64_t* outPresentOrdinal, Prepare prepare,
                             DirectWireWarmPinCache* warmPinCache = nullptr,
                             std::uint64_t* outPresentOrdInternal = nullptr,
-                            std::atomic<std::uint64_t>* lastReadbackSeqOut = nullptr) noexcept {
+                            std::atomic<std::uint64_t>* lastReadbackSeqOut = nullptr,
+                            DirectWireIngressStatus* outStatus = nullptr,
+                            std::shared_ptr<void>* outDeferredOnQueueReject = nullptr,
+                            std::uint64_t deferredSeqToken = 0u) noexcept {
   tracing::TraceScope replay;
   std::uint64_t traceWork = 0u;
   if (tracing::enabled()) {
@@ -936,72 +1032,39 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
     pool->waitForFreeSlot(std::chrono::milliseconds(1));
   }
   if (status == DirectWireIngressStatus::Accepted) {
-    for (const auto& [state, count] : queryIssues) {
-      state->admittedIssueCount.fetch_add(count, std::memory_order_release);
-    }
-    const bool chunkHasReadback = owned.hasReadback;
-    std::uint64_t admittedOrdinal = 0;
-    std::uint64_t admittedSeq = 0;
-    std::uint64_t localPresentOrdinal = 0u;
-    status = submitDirectWireChunk(std::move(owned), queue, waitIfFull,
-                                   outPresentOrdinal ? outPresentOrdinal : &localPresentOrdinal,
-                                   &admittedOrdinal, &admittedSeq);
-    if (outPresentOrdInternal) {
-      *outPresentOrdInternal = outPresentOrdinal ? *outPresentOrdinal : localPresentOrdinal;
-    }
+    status = submitPreservedChunk(owned, queryIssues, touchedWarmSlots, traceWork, queue,
+                                  waitIfFull, outPresentOrdinal, warmPinCache,
+                                  outPresentOrdInternal, lastReadbackSeqOut);
     if (status == DirectWireIngressStatus::Accepted) {
-      if (chunkHasReadback && lastReadbackSeqOut && admittedSeq != 0u) {
-        auto cur = lastReadbackSeqOut->load(std::memory_order_relaxed);
-        while (cur < admittedSeq &&
-               !lastReadbackSeqOut->compare_exchange_weak(
-                   cur, admittedSeq, std::memory_order_release, std::memory_order_relaxed)) {
-        }
-      }
-      if (tracing::enabled() && traceWork != 0u) {
-        const auto owner = tracing::owner_id(&queue);
-        tracing::observe(tracing::Category::Replay, tracing::EventId::ReplayPublish, owner,
-                         traceWork, admittedSeq, tracing::Phase::Instant, owner);
-      }
-      queryBatchScope.admittedSeq = admittedSeq;
       queryBatchScope.accepted = true;
-      queryBatchScope.finishNow();
-      for (const auto& [state, _] : queryIssues) {
-        auto cur = state->admittedMaxOrdinal.load(std::memory_order_relaxed);
-        while (cur < admittedOrdinal &&
-               !state->admittedMaxOrdinal.compare_exchange_weak(
-                   cur, admittedOrdinal, std::memory_order_release, std::memory_order_relaxed)) {
-        }
-        auto curSeq = state->admittedMaxSeq.load(std::memory_order_relaxed);
-        while (curSeq < admittedSeq &&
-               !state->admittedMaxSeq.compare_exchange_weak(
-                   curSeq, admittedSeq, std::memory_order_release, std::memory_order_relaxed)) {
-        }
-      }
-    } else {
-      for (const auto& [state, count] : queryIssues) {
-        state->admittedIssueCount.fetch_sub(count, std::memory_order_release);
+      touchedWarmSlots.clear();
+    } else if (status == DirectWireIngressStatus::QueueRejected && !waitIfFull &&
+               outDeferredOnQueueReject != nullptr && !queue.isStoppedOrFailStoppedFast()) {
+      // Preserve the captured chunk + adopted slab (keeping slot state=2) and
+      // defer warm-pin finish until the retry submits or fail-stops (A7-P0-D2).
+      try {
+        auto deferred = std::make_shared<DeferredSharedCommandIngestState>();
+        deferred->seqToken = deferredSeqToken;
+        deferred->wireBytes = static_cast<std::uint32_t>(wireBytes);
+        deferred->owned = std::move(owned);
+        deferred->queryIssues = std::move(queryIssues);
+        deferred->touchedWarmSlots = std::move(touchedWarmSlots);
+        *outDeferredOnQueueReject = std::move(deferred);
+        queryIssues.clear();
+        touchedWarmSlots.clear();
+      } catch (...) {
+        status = DirectWireIngressStatus::AllocationFailed;
       }
     }
   }
   queryBatchScope.finishNow();
-  if (status != DirectWireIngressStatus::Accepted) {
-    const auto p = queue.progress();
-    const std::size_t poolInUse = pool ? pool->inUseCount() : 0u;
-    const std::size_t poolSlots = pool ? pool->slotCount() : 0u;
-    util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-               "ingress status=%u wireBytes=%zu poolInUse=%zu poolSlots=%zu "
-               "queuedItems=%zu queuedBytes=%zu pendingCompletions=%zu "
-               "admitted=%llu encoded=%llu seq=%llu present=%llu completed=%llu "
-               "presentCompleted=%llu stopped=%u failStop=%u",
-               static_cast<unsigned>(status), wireBytes, poolInUse, poolSlots, p.queuedItems,
-               p.queuedBytes, p.pendingCompletions,
-               static_cast<unsigned long long>(p.lastAdmittedOrdinal),
-               static_cast<unsigned long long>(p.encodedOrdinal),
-               static_cast<unsigned long long>(p.lastAdmittedSeqId),
-               static_cast<unsigned long long>(p.lastPresentOrdinal),
-               static_cast<unsigned long long>(p.completedSeqId),
-               static_cast<unsigned long long>(p.presentCompletedSeqId),
-               static_cast<unsigned>(p.stopped), static_cast<unsigned>(p.failStop));
+  if (outStatus) {
+    *outStatus = status;
+  }
+  if (status != DirectWireIngressStatus::Accepted &&
+      !(status == DirectWireIngressStatus::QueueRejected && outDeferredOnQueueReject != nullptr &&
+        *outDeferredOnQueueReject != nullptr)) {
+    logIngressFailure(status, wireBytes, pool, queue);
   }
   return directResult(status);
 }
@@ -1091,11 +1154,69 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       device->sharedCommandIngestWaitCv.notify_all();
     }
   };
+  auto dropDeferredOnFailStop = [&]() noexcept {
+    if (auto deferred =
+            std::static_pointer_cast<DeferredSharedCommandIngestState>(
+                std::move(device->deferredSharedCommandIngest))) {
+      if (!deferred->touchedWarmSlots.empty()) {
+        device->warmPinCache.finishCapture(deferred->touchedWarmSlots, 0u, false);
+        deferred->touchedWarmSlots.clear();
+      }
+    }
+  };
   for (;;) {
     if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
         queue.isStoppedOrFailStoppedFast()) {
+      dropDeferredOnFailStop();
       notifyIngestWaiters();
       return core::D3DERR_DEVICELOST;
+    }
+    if (device->deferredSharedCommandIngest) {
+      auto deferred = std::static_pointer_cast<DeferredSharedCommandIngestState>(
+          device->deferredSharedCommandIngest);
+      if (!queue.hasAdmissionRoom(deferred->wireBytes)) {
+        if (!waitIfFull) break;
+        if (!queue.waitAdmission(deferred->wireBytes)) {
+          dropDeferredOnFailStop();
+          __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+          queue.enterFailStop();
+          notifyIngestWaiters();
+          return core::D3DERR_DEVICELOST;
+        }
+        continue;
+      }
+      std::uint64_t slotPresentOrdinal = 0u;
+      std::uint64_t observedPresentOrd = 0u;
+      const auto retryStatus = submitPreservedChunk(
+          deferred->owned, deferred->queryIssues, deferred->touchedWarmSlots, 0u, queue, waitIfFull,
+          &slotPresentOrdinal, &device->warmPinCache, &observedPresentOrd,
+          &device->lastAdmittedReadbackSeqId);
+      if (retryStatus != DirectWireIngressStatus::Accepted) {
+        if (retryStatus == DirectWireIngressStatus::QueueRejected && !waitIfFull &&
+            !queue.isStoppedOrFailStoppedFast()) {
+          break;
+        }
+        logIngressFailure(retryStatus, deferred->wireBytes, nullptr, queue);
+        dropDeferredOnFailStop();
+        __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+        queue.enterFailStop();
+        notifyIngestWaiters();
+        return directResult(retryStatus);
+      }
+      const std::uint64_t completedToken = deferred->seqToken;
+      device->deferredSharedCommandIngest.reset();
+      __atomic_store_n(&hdr->consumerSeq, completedToken, __ATOMIC_SEQ_CST);
+      notifyIngestWaiters();
+      if (observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
+        device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
+      }
+      if (outPresentOrdinal && slotPresentOrdinal != 0u) {
+        *outPresentOrdinal = slotPresentOrdinal;
+      }
+      if (outIngestedCount) {
+        ++(*outIngestedCount);
+      }
+      continue;
     }
     const std::uint64_t cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
     const std::uint64_t prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
@@ -1171,7 +1292,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       }
     }
     std::uint64_t observedPresentOrd = 0u;
-    bool retryRoom = false;
+    DirectWireIngressStatus commitStatus = DirectWireIngressStatus::Accepted;
     __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
     const auto hr = commitPrepared(
         wireBytes, nullptr, queue, waitIfFull, &slotPresentOrdinal,
@@ -1186,14 +1307,17 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
           owned.producerSeq = cons + 1u;
           return status;
         },
-        &device->warmPinCache, &observedPresentOrd, &device->lastAdmittedReadbackSeqId);
+        &device->warmPinCache, &observedPresentOrd, &device->lastAdmittedReadbackSeqId,
+        &commitStatus, &device->deferredSharedCommandIngest, cons + 1u);
     if (hr != core::D3D_OK) {
-      if (!waitIfFull && !queue.isStoppedOrFailStoppedFast()) {
-        // Queue filled concurrently with a non-chunk upload; restore state=1 and retry later.
-        __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
-        retryRoom = true;
+      if (commitStatus == DirectWireIngressStatus::QueueRejected && !waitIfFull &&
+          device->deferredSharedCommandIngest != nullptr && !queue.isStoppedOrFailStoppedFast()) {
+        // Chunk + adopted slab are preserved in `deferredSharedCommandIngest`
+        // with `slotMeta.state == 2u`; retry on the next worker poll without
+        // releasing the ring slot or re-running capture side effects (A7-P0-D2).
+        break;
       }
-      if (retryRoom) break;
+      dropDeferredOnFailStop();
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
       notifyIngestWaiters();

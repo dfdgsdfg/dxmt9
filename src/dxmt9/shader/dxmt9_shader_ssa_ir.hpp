@@ -483,6 +483,7 @@ struct BreakNode {
   BlockId fromBlock{};
   BlockId exitBlock{};
   std::optional<ValueId> cond;
+  BlockId condBlock{};
 };
 
 struct CallNode {

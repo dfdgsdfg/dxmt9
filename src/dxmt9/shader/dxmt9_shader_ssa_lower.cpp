@@ -2403,7 +2403,7 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       scope.breakEdges.push_back(
           {breakDoBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
       b.setInsertBlock(breakContBlock);
-      res.nodes.push_back(BreakNode{breakDoBlock, scope.exitBlock, cond});
+      res.nodes.push_back(BreakNode{breakDoBlock, scope.exitBlock, cond, condBlock});
       res.nodes.push_back(BlockNode{breakContBlock});
       continue;
     }

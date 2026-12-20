@@ -123,13 +123,19 @@ std::string materialSourceExpr(u32 mode, const char* materialField) {
   return std::string("ffpVs.") + materialField;
 }
 
-void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key, bool preTransformed) {
-  if (!shaders::generated::ffpLightingActive(preTransformed, key.lightingEnabled)) {
+void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key,
+                       const shaders::VSOutLayout& vsOutLayout, bool preTransformed,
+                       const std::string& vertexDiffuseExpr,
+                       const std::string& vertexSpecularExpr) {
+  const bool emitColor = shaders::vsoutEmitColor(vsOutLayout);
+  const bool emitSecondaryColor = shaders::vsoutEmitSecondaryColor(vsOutLayout);
+  if (!shaders::generated::ffpLightingActive(preTransformed, key.lightingEnabled) ||
+      (!emitColor && !emitSecondaryColor)) {
     return;
   }
 
-  shader << "  float4 dxmt9_vertexDiffuse = out.color;\n";
-  shader << "  float4 dxmt9_vertexSpecular = out.secondaryColor;\n";
+  shader << "  float4 dxmt9_vertexDiffuse = " << vertexDiffuseExpr << ";\n";
+  shader << "  float4 dxmt9_vertexSpecular = " << vertexSpecularExpr << ";\n";
   shader << "  float4 dxmt9_materialEmissive = "
          << materialSourceExpr(key.colorMaterialMode[0], "materialEmissive") << ";\n";
   shader << "  float4 dxmt9_materialAmbient = "
@@ -261,8 +267,10 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key, bool
       }
     }
   }
-  shader << "  out.color = saturate(float4(dxmt9_diffuseAccum, dxmt9_materialDiffuse.a));\n";
-  if (key.specularEnabled) {
+  if (emitColor) {
+    shader << "  out.color = saturate(float4(dxmt9_diffuseAccum, dxmt9_materialDiffuse.a));\n";
+  }
+  if (key.specularEnabled && emitSecondaryColor) {
     shader << "  out.secondaryColor = saturate(float4(dxmt9_specularAccum, 0.0f));\n";
   }
 }
@@ -1008,7 +1016,24 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  out.pointSize = clamp(ffpVs.pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
     }
   }
-  emitLightingBlock(out, key, layout && layout->preTransformed);
+  const std::string lightingDiffuseExpr =
+      shaders::vsoutEmitColor(context.vsOutLayout)
+          ? std::string("out.color")
+          : ((layout && !layout->preTransformed && layout->hasDiffuse)
+                 ? (useStageIn ? std::string("stageIn.aDiffuse")
+                               : ("dxmt9_load_d3dcolor(stream0, base + " +
+                                  std::to_string(layout->diffuseOffset) + "u)"))
+                 : std::string("float4(1.0)"));
+  const std::string lightingSpecularExpr =
+      shaders::vsoutEmitSecondaryColor(context.vsOutLayout)
+          ? std::string("out.secondaryColor")
+          : ((layout && !layout->preTransformed && layout->hasSpecular)
+                 ? (useStageIn ? std::string("stageIn.aSpecular")
+                               : ("dxmt9_load_d3dcolor(stream0, base + " +
+                                  std::to_string(layout->specularOffset) + "u)"))
+                 : std::string("float4(0.0)"));
+  emitLightingBlock(out, key, context.vsOutLayout, layout && layout->preTransformed,
+                    lightingDiffuseExpr, lightingSpecularExpr);
   if (shaders::generated::ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask)) {
     // Apple Metal limits us to a single `[[clip_distance]]` per VS
     // output (see comment in `dxmt9_shader_sources.cpp`). Collapse the

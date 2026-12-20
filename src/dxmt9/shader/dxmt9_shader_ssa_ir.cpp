@@ -1184,6 +1184,12 @@ VerifyResult verifyIr(const IrModule& mod) {
         if (!ln->header.valid() || ln->header.id >= numBlocks) {
           return reject("LoopNode header out of range");
         }
+        if (const auto* cbr = std::get_if<CondBranch>(&mod.blocks[ln->header.id].terminator)) {
+          if (!ln->continueCond.valid() || ln->continueCond.id >= numInsts ||
+              ln->continueCond != cbr->cond) {
+            return reject("LoopNode continueCond out of sync with CondBranch", ln->header.id);
+          }
+        }
         if (auto r = self(self, ln->body); !r) return r;
       } else if (const auto* cn = std::get_if<CallNode>(&node)) {
         if (auto r = self(self, cn->body); !r) return r;
@@ -1191,6 +1197,19 @@ VerifyResult verifyIr(const IrModule& mod) {
         if (!bn->fromBlock.valid() || bn->fromBlock.id >= numBlocks || !bn->exitBlock.valid() ||
             bn->exitBlock.id >= numBlocks) {
           return reject("BreakNode block out of range");
+        }
+        if (bn->cond.has_value()) {
+          if (!bn->condBlock.valid() || bn->condBlock.id >= numBlocks) {
+            return reject("Conditional BreakNode condBlock out of range");
+          }
+          const auto* cbr = std::get_if<CondBranch>(&mod.blocks[bn->condBlock.id].terminator);
+          if (!cbr) {
+            return reject("Conditional BreakNode condBlock terminator must be CondBranch",
+                          bn->condBlock.id);
+          }
+          if (!bn->cond->valid() || bn->cond->id >= numInsts || *bn->cond != cbr->cond) {
+            return reject("BreakNode condition out of sync with CondBranch", bn->condBlock.id);
+          }
         }
       }
     }

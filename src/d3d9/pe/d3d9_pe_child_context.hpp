@@ -22,8 +22,8 @@ struct D3D9PeStateBlockContext {
   bool IsChunkRecorderEnabledForChild() const noexcept;
   HRESULT EnsureStateBlockApplyCapacityForChild(const D3D9StateBlockShadow&) noexcept;
   HRESULT PrepareStateBlockApplyForChild(const D3D9StateBlockShadow&) noexcept;
-  void CommitStateBlockApplyForChild(const D3D9StateBlockShadow&,
-                                     StateBlockCaptureDisposition) noexcept;
+  HRESULT CommitStateBlockApplyForChild(const D3D9StateBlockShadow&,
+                                        StateBlockCaptureDisposition) noexcept;
   void DiscardPreparedStateBlockApplyForChild() noexcept;
   void PoisonStateBlockRecorderForChild() noexcept;
   HRESULT CaptureStateBlockShadowForChild(D3D9StateBlockShadow&,

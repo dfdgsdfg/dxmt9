@@ -1685,8 +1685,8 @@ public:
 
   HRESULT PrepareStateBlockApplyForChild(const D3D9StateBlockShadow& shadow) noexcept;
 
-  void CommitStateBlockApplyForChild(const D3D9StateBlockShadow& shadow,
-                                     StateBlockCaptureDisposition disposition) noexcept;
+  HRESULT CommitStateBlockApplyForChild(const D3D9StateBlockShadow& shadow,
+                                        StateBlockCaptureDisposition disposition) noexcept;
 
   HRESULT STDMETHODCALLTYPE SetFVF(DWORD fvf) noexcept override;
   HRESULT STDMETHODCALLTYPE GetFVF(DWORD* pFVF) noexcept override;

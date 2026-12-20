@@ -1230,24 +1230,38 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         canAttemptPresentBlitMetal4(queue_.pool(), presenter, desc, desc.sourceSurface);
     Presenter::Metal4PresentSync presentSync{};
     presentSync.allowBlit = planForBlit;
-    if (presentSrcOwningId != 0u) {
-      const auto presPlan =
-          planForBlit
-              ? cbHazardTracker_.planBlit(presentSrcOwningId, 0u)
-              : cbHazardTracker_.planRenderPass(
-                    {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
-      presentSync.needsBarrier = presPlan.waitNeeded;
-      presentSync.needsDeviceVisibility = presPlan.needsDeviceVisibility;
-      for (std::uint8_t fi = 0u; fi < presPlan.fenceWaitCount && fi < presentSync.waitFences.size();
-           ++fi) {
-        const std::uint8_t slot = presPlan.fenceWaits[fi].fenceSlot;
+    CbBarrierPlan blitPlan{};
+    CbBarrierPlan renderPlan{};
+    auto populateStageSync = [&](const CbBarrierPlan& plan,
+                                 Presenter::Metal4PresentStageSync& dst) noexcept {
+      dst.needsBarrier = plan.waitNeeded;
+      dst.needsDeviceVisibility = plan.needsDeviceVisibility;
+      for (std::uint8_t fi = 0u; fi < plan.fenceWaitCount && fi < dst.waitFences.size(); ++fi) {
+        const std::uint8_t slot = plan.fenceWaits[fi].fenceSlot;
         if (slot < fencePool_.size() && fencePool_[slot]) {
-          presentSync.waitFences[presentSync.fenceCount++] = fencePool_[slot].get();
+          dst.waitFences[dst.fenceCount++] = fencePool_[slot].get();
         } else {
-          presentSync.needsBarrier = true;
-          presentSync.needsDeviceVisibility = true;
+          dst.needsBarrier = true;
+          dst.needsDeviceVisibility = true;
         }
       }
+    };
+    if (presentSrcOwningId != 0u) {
+      // Peek BOTH Blit and RenderPass barrier plans without mutating tracker
+      // watermarks up front; commit only the path that actually encoded so
+      // PresentBlit4 -> Present4 fallback or nil-drawable skips never drop
+      // barriers or corrupt cross-stage watermarks (A7-P1-M1).
+      if (planForBlit) {
+        blitPlan = cbHazardTracker_.planBlit(presentSrcOwningId, 0u, true,
+                                             CbHazardTracker::kAllSubresourcesMask,
+                                             CbHazardTracker::kAllSubresourcesMask,
+                                             /*advanceWatermarks=*/false);
+        populateStageSync(blitPlan, presentSync.blit);
+      }
+      renderPlan = cbHazardTracker_.planRenderPass(
+          {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false, {},
+          /*advanceWatermarks=*/false);
+      populateStageSync(renderPlan, presentSync.render);
       if (cbHazardTracker_.fencePoolEnabled()) {
         const std::uint8_t nextSlot = static_cast<std::uint8_t>(
             (cbHazardTracker_.currentEpoch() + 1u) & (CbHazardTracker::kFencePoolSize - 1u));
@@ -1256,16 +1270,28 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         }
       }
     } else {
-      presentSync.needsBarrier = cbHazardTracker_.anyFenceUpdated();
-      presentSync.needsDeviceVisibility = presentSync.needsBarrier;
+      const bool anyFence = cbHazardTracker_.anyFenceUpdated();
+      presentSync.blit.needsBarrier = anyFence;
+      presentSync.blit.needsDeviceVisibility = anyFence;
+      presentSync.render.needsBarrier = anyFence;
+      presentSync.render.needsDeviceVisibility = anyFence;
     }
-    encodePresentMetal4(activeMetal4_, m4, queue_.pool(), presenter, desc, desc.sourceSurface, seq,
-                        presentSync, uploadBytes, presentOut);
-    if (presentSrcOwningId != 0u) {
+    const bool presentEncoded =
+        encodePresentMetal4(activeMetal4_, m4, queue_.pool(), presenter, desc, desc.sourceSurface,
+                            seq, presentSync, uploadBytes, presentOut);
+    if (presentSrcOwningId != 0u && (presentEncoded || presentOut.encoded)) {
       crossFrameLedger_.noteReadOrLoad(presentSrcOwningId, 1u);
       if (presentOut.usedBlit) {
+        cbHazardTracker_.commitBarrierPlan(blitPlan);
         cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/presentOut.fenceUpdated);
+        if (presentOut.usedMirrorRender) {
+          cbHazardTracker_.commitBarrierPlan(renderPlan);
+          cbHazardTracker_.recordRenderPass(
+              {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false,
+              /*emitFence=*/false);
+        }
       } else {
+        cbHazardTracker_.commitBarrierPlan(renderPlan);
         cbHazardTracker_.recordRenderPass(
             {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false,
             /*emitFence=*/presentOut.fenceUpdated);

@@ -1044,10 +1044,13 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                 outerSwz = *swz;
                 condBase = swz->src;
               }
-              if (const auto* cbin = std::get_if<BinaryOp>(&mod.instructions[condBase.id].payload);
-                  cbin && (cbin->op == BinaryKind::Add || cbin->op == BinaryKind::Sub) &&
-                  mod.instructions[cbin->lhs.id].type == instSnap.type &&
-                  mod.instructions[cbin->rhs.id].type == instSnap.type) {
+              if (const auto* cbinPtr = std::get_if<BinaryOp>(&mod.instructions[condBase.id].payload);
+                  cbinPtr && (cbinPtr->op == BinaryKind::Add || cbinPtr->op == BinaryKind::Sub) &&
+                  mod.instructions[cbinPtr->lhs.id].type == instSnap.type &&
+                  mod.instructions[cbinPtr->rhs.id].type == instSnap.type) {
+                // Copy by value before `makeConst`/`wrapVar` call `appendNewInst` and may
+                // reallocate `mod.instructions` (A7-P0-S1).
+                const BinaryOp cbin = *cbinPtr;
                 const u8 lanes = instSnap.type.lanes;
                 auto makeConst = [&](std::array<float, 4> vals, bool negate) -> ValueId {
                   std::array<float, 4> out{};
@@ -1077,37 +1080,37 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
 
                 ValueId geLhs{};
                 ValueId geRhs{};
-                if (cbin->op == BinaryKind::Add) {
-                  if (auto rk = isSafeCmpConst(cbin->rhs, lanes)) {
-                    if (auto nx = tryUnwrapNeg(cbin->lhs)) {
+                if (cbin.op == BinaryKind::Add) {
+                  if (auto rk = isSafeCmpConst(cbin.rhs, lanes)) {
+                    if (auto nx = tryUnwrapNeg(cbin.lhs)) {
                       // (-x + k) >= 0  <=>  k >= x
                       geLhs = makeConst(*rk, false);
                       geRhs = wrapVar(*nx);
                     } else {
                       // (x + k) >= 0   <=>  x >= -k
-                      geLhs = wrapVar(cbin->lhs);
+                      geLhs = wrapVar(cbin.lhs);
                       geRhs = makeConst(*rk, true);
                     }
-                  } else if (auto lk = isSafeCmpConst(cbin->lhs, lanes)) {
-                    if (auto nx = tryUnwrapNeg(cbin->rhs)) {
+                  } else if (auto lk = isSafeCmpConst(cbin.lhs, lanes)) {
+                    if (auto nx = tryUnwrapNeg(cbin.rhs)) {
                       // (k + -x) >= 0  <=>  k >= x
                       geLhs = makeConst(*lk, false);
                       geRhs = wrapVar(*nx);
                     } else {
                       // (k + x) >= 0   <=>  x >= -k
-                      geLhs = wrapVar(cbin->rhs);
+                      geLhs = wrapVar(cbin.rhs);
                       geRhs = makeConst(*lk, true);
                     }
                   }
-                } else if (cbin->op == BinaryKind::Sub) {
-                  if (auto rk = isSafeCmpConst(cbin->rhs, lanes)) {
+                } else if (cbin.op == BinaryKind::Sub) {
+                  if (auto rk = isSafeCmpConst(cbin.rhs, lanes)) {
                     // (x - k) >= 0  <=>  x >= k
-                    geLhs = wrapVar(cbin->lhs);
+                    geLhs = wrapVar(cbin.lhs);
                     geRhs = makeConst(*rk, false);
-                  } else if (auto lk = isSafeCmpConst(cbin->lhs, lanes)) {
+                  } else if (auto lk = isSafeCmpConst(cbin.lhs, lanes)) {
                     // (k - x) >= 0  <=>  k >= x
                     geLhs = makeConst(*lk, false);
-                    geRhs = wrapVar(cbin->rhs);
+                    geRhs = wrapVar(cbin.rhs);
                   }
                 }
                 if (geLhs.valid() && geRhs.valid()) {
@@ -1533,6 +1536,14 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
           }
         }
         self(self, ln->body);
+      } else if (auto* bn = std::get_if<BreakNode>(&node)) {
+        if (bn->cond.has_value() && bn->condBlock.valid() &&
+            bn->condBlock.id < mod.blocks.size()) {
+          if (const auto* cbr =
+                  std::get_if<CondBranch>(&mod.blocks[bn->condBlock.id].terminator)) {
+            *bn->cond = cbr->cond;
+          }
+        }
       } else if (auto* cn = std::get_if<CallNode>(&node)) {
         self(self, cn->body);
       }
@@ -1602,13 +1613,40 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
               }
             }
           } else if (auto* ln = std::get_if<LoopNode>(&node)) {
+            if (ln->header.valid() && ln->header.id < cfg.reachable.size() &&
+                !cfg.reachable[ln->header.id]) {
+              continue;
+            }
             self(self, ln->body);
           } else if (auto* cn = std::get_if<CallNode>(&node)) {
             self(self, cn->body);
+            if (cn->body.empty()) {
+              continue;
+            }
+          } else if (auto* crn = std::get_if<CallRetNode>(&node)) {
+            if (crn->fromBlock.valid() && crn->fromBlock.id < cfg.reachable.size() &&
+                !cfg.reachable[crn->fromBlock.id]) {
+              continue;
+            }
+          } else if (auto* rn = std::get_if<ReturnNode>(&node)) {
+            if (rn->fromBlock.valid() && rn->fromBlock.id < cfg.reachable.size() &&
+                !cfg.reachable[rn->fromBlock.id]) {
+              continue;
+            }
           } else if (auto* bn = std::get_if<BreakNode>(&node)) {
             if (bn->fromBlock.valid() && bn->fromBlock.id < cfg.reachable.size() &&
                 !cfg.reachable[bn->fromBlock.id]) {
               continue;
+            }
+            if (bn->cond.has_value() && bn->condBlock.valid()) {
+              if (auto dit = foldedIfDecision.find(bn->condBlock.id);
+                  dit != foldedIfDecision.end() && dit->second) {
+                // Folded constant-true conditional break: emit `BlockNode{fromBlock}` so its
+                // `Branch{exitBlock}` emits the break-edge phi copies, then an unconditional break.
+                outNodes.push_back(BlockNode{bn->fromBlock});
+                outNodes.push_back(BreakNode{bn->fromBlock, bn->exitBlock, std::nullopt, BlockId{}});
+                continue;
+              }
             }
           }
           outNodes.push_back(std::move(node));
@@ -1936,6 +1974,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
       }
     }
   }
+  syncStructuredIfConds(syncStructuredIfConds, mod.structuredBody);
 
   // Pass 4: Worklist DCE from side-effecting roots.
   if (opts.enableDce) {

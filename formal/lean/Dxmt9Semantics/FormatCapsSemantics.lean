@@ -78,11 +78,15 @@ def lookupFormatCaps : CoreFormat → FormatCapsEntry
   -- Color render targets supporting AutoGenMipmap & PostPSBlend
   | .metal .a8r8g8b8 | .metal .x8r8g8b8 | .metal .a8b8g8r8 | .metal .x8b8g8r8
   | .metal .r5g6b5 | .metal .a1r5g5b5 | .metal .x1r5g5b5 | .metal .a4r4g4b4
-  | .metal .a8 | .metal .a16b16g16r16f | .metal .g16r16f | .metal .r16f
+  | .metal .a16b16g16r16f | .metal .g16r16f | .metal .r16f
   | .metal .a16b16g16r16 | .metal .q16w16v16u16 | .metal .g16r16
   | .metal .a2r10g10b10 | .metal .v8u8 | .metal .q8w8v8u8 | .metal .v16u16 =>
     { support := .required, hasBackend := true, renderTarget := true,
       depthStencil := false, compressed := false, autoGenMipmap := true, postPsBlend := true }
+  -- A8Unorm is filter-only on Metal (not color-renderable, not blendable, no blit mipgen; A7-P1-M2)
+  | .metal .a8 =>
+    { support := .required, hasBackend := true, renderTarget := false,
+      depthStencil := false, compressed := false, autoGenMipmap := false, postPsBlend := false }
   | .metal .a2b10g10r10 =>
     { support := .optional, hasBackend := true, renderTarget := true,
       depthStencil := false, compressed := false, autoGenMipmap := true, postPsBlend := true }

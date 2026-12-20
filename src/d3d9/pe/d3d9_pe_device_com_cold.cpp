@@ -905,9 +905,9 @@ HRESULT D3D9DeviceImpl::PrepareStateBlockApplyForChild(
   return categoryHr;
 }
 
-void D3D9DeviceImpl::CommitStateBlockApplyForChild(
+HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
     const D3D9StateBlockShadow& shadow, StateBlockCaptureDisposition disposition) noexcept {
-  if (recorderState_.stateBlockTransaction.isPoisoned()) return;
+  if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
   const auto snapshot = shadow.snapshot();
   const bool replayThroughPe =
       stateBlockApplyPublication(disposition) == StateBlockApplyPublication::PeReplayRequired;
@@ -1317,7 +1317,7 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
   });
   if (!commitPublicationValid) {
     poisonStateBlockTransaction();
-    return;
+    return D3DERR_DEVICELOST;
   }
   if (snapshot.hasVdecl() && !snapshot.categories().vertexDeclaration().contains(0u)) {
     vdecl_ = snapshot.vdecl();
@@ -1326,7 +1326,7 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
           return D3D9PeValidateVertexDecl(vdecl_, static_cast<IDirect3DDevice9*>(this), &validated);
         })) {
       poisonStateBlockTransaction();
-      return;
+      return D3DERR_DEVICELOST;
     }
     recorderState_.peBindingView.vdecl = validated.wire();
     recorderState_.peState.maintenance().pendingVdecl() = replayThroughPe;
@@ -1348,9 +1348,15 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
       (recorderState_.peState.pendingRenderStatesTyped().size() >
            D9C_DRAW_PACKET_MAX_RENDER_STATES ||
        recorderState_.peState.pendingTssTyped().size() > D9C_DRAW_PACKET_MAX_TSS ||
-       recorderState_.peState.pendingSamplerStatesTyped().size() > D9C_DRAW_PACKET_MAX_SAMPLER)) {
-    (void)drainOversizedPendingStateAsApplyStateRecords();
+       recorderState_.peState.pendingSamplerStatesTyped().size() > D9C_DRAW_PACKET_MAX_SAMPLER ||
+       recorderState_.peState.pendingTransformsTyped().size() > D9C_DRAW_PACKET_MAX_TRANSFORMS)) {
+    const HRESULT drainHr = drainOversizedPendingStateAsApplyStateRecords();
+    if (FAILED(drainHr)) {
+      PoisonStateBlockRecorderForChild();
+      return drainHr;
+    }
   }
+  return S_OK;
 }
 
 [[nodiscard]] HRESULT D3D9DeviceImpl::validateConstRange(UINT start, UINT count, const void* pData,
