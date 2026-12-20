@@ -866,6 +866,10 @@ private:
     std::vector<std::shared_ptr<void>> completionTokens;
     D9CSharedConstRingHeader* umaConstRingHeader = nullptr;
     std::uint64_t umaConstRingReleaseCursor = 0u;
+    std::shared_ptr<AsyncLatestFrameRingState> asyncPresentRing{};
+    std::size_t asyncPresentSlot = AsyncLatestFrameRingState::kInvalidSlot;
+    std::uint64_t asyncPresentSerial = 0u;
+    std::uint64_t asyncPresentGeneration = 0u;
   };
   void retireUmaConstRingAtCbCommit(CbCompletionPayload* payload) noexcept;
   static constexpr std::size_t kCbCompletionPoolSize = 64u;

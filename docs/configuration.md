@@ -55,6 +55,8 @@ DXMT9_CLEAR_SHADER_CACHE=1 wine Game.exe
 | `dxmt9.hdr` / `DXMT9_HDR` | `True` / `False` (`0` / `1`) | `False` | Enables EDR/HDR output (`RGBA16Float`, `kCGColorSpaceExtendedLinearSRGB`, `CAEDRMetadata`) on EDR-capable displays; falls back to SDR otherwise. |
 | `dxmt9.hdrPaperWhiteNits` / `DXMT9_HDR_PAPER_WHITE_NITS` | float nits (`80..1000`) | `200` | SDR paper-white luminance target used for EDR optical output scaling. |
 | `dxmt9.hdrMaxNits` / `DXMT9_HDR_MAX_NITS` | float nits (`203..10000`) | `1000` | Peak luminance reported in HDR10 `CAEDRMetadata`. |
+| `dxmt9.asyncPresent` / `DXMT9_ASYNC_PRESENT` | `True` / `False` (`0` / `1`) | `False` | Opt-in HedgehogWSI-style decoupled 5-slot latest-frame presenter for uncapped `ImmediateUnlocked` presents (no frame cap/clock/capture/mirror). |
+| `dxmt9.lowLatencyPacer` / `DXMT9_LOW_LATENCY_PACER` | `off` / `vsync_jit` / `ema` | `off` | Opt-in closed-loop pre-acquire frame pacer (`vsync_jit` shifts residual VSync blocking wait before acquire; `ema` paces CPU ahead of GPU execution). |
 | `d3d9.maxFrameLatency` / `DXMT9_MAX_FRAME_LATENCY` | integer (`0` = default, `1..16`) | `0` (`4` engine default; `1` effective for Immediate) | Limits in-flight presented frames. |
 | `DXMT9_PRESENT_REFRESH_HZ` | positive number (Hz) | display mode | Overrides detected display refresh rate for pacing calculations. |
 | `d3d9.handleAltTab` | `True` / `False` | `False` | Opt-in focus-loss pause/restore for exclusive fullscreen windows (`Cmd+Tab` / `Alt+Tab`). |

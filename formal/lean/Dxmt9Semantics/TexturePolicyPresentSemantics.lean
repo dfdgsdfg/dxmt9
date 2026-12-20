@@ -430,4 +430,92 @@ theorem heap_texture_storage_mode_sound (fp pool usage : Nat) (fam : HeapFamily)
         exact ⟨hdyn, Or.inr ⟨by simpa using hp1, hfam.symm⟩⟩
       · cases h
 
+-- ============================================================================
+-- F-BACK-6.1: Decoupled Latest-Frame Async Eligibility & VSync JIT Pacer
+-- ============================================================================
+
+/-- Strict eligibility gate for HedgehogWSI-inspired decoupled latest-frame
+    async presentation (`R-BACK-6.17`). Only uncapped `ImmediateUnlocked`
+    presents without frame caps, clock pacing, headless outputs, Metal capture,
+    or mirror reservations may activate the async ring. -/
+def asyncPresentEligible (asyncEnabled isImmediate hasFrameLimit hasClockHz
+    isHeadless hasCapture hasMirror : Bool) : Bool :=
+  asyncEnabled && isImmediate && !hasFrameLimit && !hasClockHz &&
+  !isHeadless && !hasCapture && !hasMirror
+
+/-- Theorem 10 (`F-BACK-6.1`): `asyncPresentEligible` never bypasses paced,
+    frame-limited, clock-paced, headless, capture, or mirror paths. -/
+theorem async_present_never_bypasses_paced
+    (asyncEnabled isImmediate hasFrameLimit hasClockHz isHeadless hasCapture hasMirror : Bool)
+    (h : asyncPresentEligible asyncEnabled isImmediate hasFrameLimit hasClockHz
+           isHeadless hasCapture hasMirror = true) :
+    asyncEnabled = true ∧ isImmediate = true ∧ hasFrameLimit = false ∧
+    hasClockHz = false ∧ isHeadless = false ∧ hasCapture = false ∧ hasMirror = false := by
+  unfold asyncPresentEligible at h
+  cases asyncEnabled <;> cases isImmediate <;> cases hasFrameLimit <;>
+    cases hasClockHz <;> cases isHeadless <;> cases hasCapture <;> cases hasMirror <;>
+    simp at h ⊢
+
+/-- Closed-loop VSync JIT pre-acquire pacer step (`R-BACK-6.18`).
+    All timestamps/durations are in nanoseconds; uses saturating Nat subtraction. -/
+def stepJitPacerDelayNs (curDelayNs observedBlockNs targetNs incThreshNs
+    lowGuardNs maxStepUpNs maxDelayNs : Nat) (isFifo dropped resetFlag : Bool) : Nat :=
+  if resetFlag || dropped || !isFifo then
+    0
+  else if observedBlockNs < lowGuardNs then
+    let dropAmt := lowGuardNs - observedBlockNs
+    min (curDelayNs - dropAmt * 2) maxDelayNs
+  else if observedBlockNs > incThreshNs then
+    let delta := min (observedBlockNs - targetNs) maxStepUpNs
+    min (curDelayNs + delta) maxDelayNs
+  else
+    min curDelayNs maxDelayNs
+
+/-- Theorem 11 (`F-BACK-6.1`): JIT pacer output is always bounded by `maxDelayNs`. -/
+theorem jit_pacer_delay_bounded
+    (cur obs target incThresh lowGuard maxStepUp maxDelay : Nat)
+    (isFifo dropped resetFlag : Bool) :
+    stepJitPacerDelayNs cur obs target incThresh lowGuard maxStepUp maxDelay
+      isFifo dropped resetFlag ≤ maxDelay := by
+  unfold stepJitPacerDelayNs
+  split
+  · omega
+  · split
+    · exact Nat.min_le_right _ _
+    · split
+      · exact Nat.min_le_right _ _
+      · exact Nat.min_le_right _ _
+
+/-- Theorem 12 (`F-BACK-6.1`): Reset, dropped/occluded frame, or non-FIFO mode
+    immediately clears JIT delay to `0`. -/
+theorem jit_pacer_reset_or_non_fifo_zero
+    (cur obs target incThresh lowGuard maxStepUp maxDelay : Nat)
+    (isFifo dropped resetFlag : Bool)
+    (h : resetFlag = true ∨ dropped = true ∨ isFifo = false) :
+    stepJitPacerDelayNs cur obs target incThresh lowGuard maxStepUp maxDelay
+      isFifo dropped resetFlag = 0 := by
+  unfold stepJitPacerDelayNs
+  have hcond : (resetFlag || dropped || !isFifo) = true := by
+    rcases h with hr | hd | hn
+    · simp [hr]
+    · simp [hd]
+    · simp [hn]
+  simp [hcond]
+
+/-- Theorem 13 (`F-BACK-6.1`): Single-frame JIT delay increase never exceeds
+    `maxStepUpNs` when starting within `maxDelayNs`. -/
+theorem jit_pacer_step_up_bounded
+    (cur obs target incThresh lowGuard maxStepUp maxDelay : Nat)
+    (isFifo dropped resetFlag : Bool) (_hcur : cur ≤ maxDelay) :
+    stepJitPacerDelayNs cur obs target incThresh lowGuard maxStepUp maxDelay
+      isFifo dropped resetFlag ≤ cur + maxStepUp := by
+  unfold stepJitPacerDelayNs
+  split
+  · omega
+  · split
+    · refine Nat.le_trans (Nat.min_le_left _ _) ?_; omega
+    · split
+      · refine Nat.le_trans (Nat.min_le_left _ _) ?_; omega
+      · refine Nat.le_trans (Nat.min_le_left _ _) ?_; omega
+
 end Dxmt9Semantics.TexturePolicyPresent

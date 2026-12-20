@@ -289,6 +289,41 @@ void testHdrAndClockPacingConfig() {
       "", "game.exe", nullptr, &boundsWarnings);
   check(boundsCfg.hdrPaperWhiteNits == 80.0f && boundsCfg.hdrMaxNits == 10000.0f,
         "HDR nits must clamp to [80, 1000] / [203, 10000]");
+
+  // HedgehogWSI-inspired opt-in asyncPresent & lowLatencyPacer config keys.
+  const auto defCfg = dxmt9::util::parseRuntimeConfig("", "", "game.exe", nullptr, nullptr);
+  check(!defCfg.asyncPresent &&
+            defCfg.lowLatencyPacer ==
+                static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::Off),
+        "asyncPresent and lowLatencyPacer must default to off");
+
+  std::vector<std::string> asyncWarnings;
+  const auto asyncCfg = dxmt9::util::parseRuntimeConfig(
+      "dxmt9.asyncPresent = True\n"
+      "dxmt9.lowLatencyPacer = vsync_jit\n",
+      "", "game.exe", nullptr, &asyncWarnings);
+  check(asyncWarnings.empty(), "valid asyncPresent/lowLatencyPacer must emit no warnings");
+  check(asyncCfg.asyncPresent &&
+            asyncCfg.lowLatencyPacer ==
+                static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::VsyncJit),
+        "asyncPresent=True and lowLatencyPacer=vsync_jit must parse accurately");
+
+  std::vector<std::string> asyncEnvWarnings;
+  const auto asyncEnvCfg = dxmt9::util::parseRuntimeConfig(
+      "dxmt9.asyncPresent = False\n"
+      "dxmt9.lowLatencyPacer = invalid_mode\n",
+      "", "game.exe",
+      [](std::string_view key) -> std::optional<std::string> {
+        if (key == "DXMT9_ASYNC_PRESENT") return "1";
+        if (key == "DXMT9_LOW_LATENCY_PACER") return "ema";
+        return std::nullopt;
+      },
+      &asyncEnvWarnings);
+  check(asyncEnvCfg.asyncPresent &&
+            asyncEnvCfg.lowLatencyPacer ==
+                static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::Ema),
+        "DXMT9_ASYNC_PRESENT / DXMT9_LOW_LATENCY_PACER env vars must override ini");
+  check(asyncEnvWarnings.size() == 1u, "invalid lowLatencyPacer ini value must warn");
 }
 
 }  // namespace

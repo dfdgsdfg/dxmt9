@@ -128,6 +128,11 @@ extern "C" int32_t dxmt9c_set_runtime_config(const D9CRuntimeConfig* config) {
   resolved.clampNegativeLodBias = config->clampNegativeLodBias != 0u;
   resolved.metalFxSpatial = config->metalFxSpatial != 0u;
   resolved.hdr = config->hdr != 0u;
+  resolved.asyncPresent = config->asyncPresent != 0u;
+  resolved.lowLatencyPacer =
+      config->lowLatencyPacer <= static_cast<uint8_t>(dxmt9::util::LowLatencyPacerMode::Ema)
+          ? config->lowLatencyPacer
+          : static_cast<uint8_t>(dxmt9::util::LowLatencyPacerMode::Off);
   std::memcpy(resolved.customDeviceDesc, config->customDeviceDesc,
               sizeof(resolved.customDeviceDesc) - 1u);
   std::memcpy(resolved.customDriver, config->customDriver, sizeof(resolved.customDriver) - 1u);

@@ -8,6 +8,7 @@
 // destructor. The present pipeline + sampler are owned here too — dxmt's
 // "fatter" Presenter shape.
 
+#include "dxmt9_async_present_ring.hpp"
 #include "dxmt9_present_policy.hpp"
 #include "dxmt9_hud.hpp"
 #include "dxmt9_presenter_macdrv.hpp"
@@ -243,6 +244,11 @@ public:
     bool usedMetalFx = false;
     bool usedMirrorRender = false;
     bool fenceUpdated = false;
+    std::shared_ptr<AsyncLatestFrameRingState> asyncRing{};
+    std::size_t asyncSlot = AsyncLatestFrameRingState::kInvalidSlot;
+    std::uint64_t asyncSerial = 0u;
+    std::uint64_t asyncGeneration = 0u;
+    bool usedAsyncLatestFrame = false;
   };
 
   struct DisplayCaps {
@@ -312,6 +318,11 @@ private:
   std::shared_future<metal_base::MtlRenderPipelineHandle>& pipelineFor(bool opaqueAlpha,
                                                                        bool applyGamma);
   void configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly = false);
+  bool ensureAsyncPresentResources(uint32_t width, uint32_t height,
+                                   metal_base::PixelFormat pixelFormat,
+                                   metal4::Metal4LayerResidencyTarget& m4ctx);
+  void runAsyncPresentLoop();
+  void shutdownAsyncPresenter();
   metal_base::MtlDrawableHandle takeOrWaitForPrefetchedDrawable();
   void discardPrefetchedDrawable();
   void runPreAcquireLoop();
@@ -374,6 +385,17 @@ private:
   HudOverlay hud_{};
   std::uint64_t lastPresentSteadyNs_ = 0;
   PresentClockScheduler clockScheduler_{};
+  LowLatencyFramePacer lowLatencyPacer_{};
+  std::shared_ptr<AsyncLatestFrameRingState> asyncRing_{};
+  std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount>
+      asyncSlotTextures_{};
+  uint32_t asyncSlotWidth_ = 0u;
+  uint32_t asyncSlotHeight_ = 0u;
+  uint32_t asyncSlotFormat_ = 0u;
+  metal_base::RetainedObjC<metal_base::MtlCommandQueueTag> asyncPresentQueue_{};
+  metal4::Metal4LayerResidencyTarget* asyncResidencyOwner_ = nullptr;
+  std::thread asyncPresentThread_{};
+  bool asyncThreadStarted_ = false;
   bool hdrWarnedOnce_ = false;
   // R-BACK-6.15: lazily allocated Metal 4 MetalFX Spatial scaler cache.
   metal_base::RetainedObjC<metal_base::Mtl4CompilerTag> metalFxCompiler_{};

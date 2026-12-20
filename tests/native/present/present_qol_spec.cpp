@@ -1,3 +1,4 @@
+#include "present/dxmt9_async_present_ring.hpp"
 #include "present/dxmt9_hud.hpp"
 #include "present/dxmt9_present_policy.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
@@ -188,6 +189,117 @@ void testHudFormattingAndThrottle() {
         "HUD refresh after interval must run");
 }
 
+void testAsyncLatestFrameRingAndJitPacer() {
+  using dxmt9::AsyncLatestFrameRingState;
+  using dxmt9::LowLatencyFramePacer;
+  using dxmt9::util::LowLatencyPacerMode;
+  using dxmt9::pipeline::generated::asyncPresentEligible;
+
+  // Strict Lean-proved async eligibility gate (R-BACK-6.17).
+  check(asyncPresentEligible(true, true, false, false, false, false, false),
+        "opted-in uncapped immediate present must be eligible");
+  check(!asyncPresentEligible(false, true, false, false, false, false, false),
+        "default off must never activate async present");
+  check(!asyncPresentEligible(true, false, false, false, false, false, false),
+        "VSync/paced present must never activate async present");
+  check(!asyncPresentEligible(true, true, true, false, false, false, false),
+        "frame-limited present must never activate async present");
+  check(!asyncPresentEligible(true, true, false, true, false, false, false),
+        "clock-paced present must never activate async present");
+  check(!asyncPresentEligible(true, true, false, false, true, false, false),
+        "headless present must never activate async present");
+  check(!asyncPresentEligible(true, true, false, false, false, true, false),
+        "capture session must never activate async present");
+  check(!asyncPresentEligible(true, true, false, false, false, false, true),
+        "mirror reservation must never activate async present");
+
+  AsyncLatestFrameRingState ring;
+  std::uint64_t s1 = 0, g1 = 0, s2 = 0, g2 = 0;
+  const auto slot1 = ring.acquireFreeSlot(s1, g1);
+  const auto slot2 = ring.acquireFreeSlot(s2, g2);
+  check(slot1.has_value() && slot2.has_value() && s2 > s1 && g1 == g2,
+        "acquireFreeSlot must yield distinct slots with monotonic serials");
+  ring.markSubmitted(*slot1);
+  ring.markSubmitted(*slot2);
+
+  // TLC-caught regression guard: if frame 2 completes AND is latched before
+  // frame 1 completes late, frame 1 MUST be discarded (no backward frame jump!).
+  ring.completeSubmitted(*slot2, s2, g2, true);
+  std::uint64_t ls = 0, lg = 0;
+  const auto latched = ring.claimFreshestReady(ls, lg);
+  check(latched.has_value() && *latched == *slot2 && ls == s2,
+        "presenter must latch frame 2");
+  ring.completeSubmitted(*slot1, s1, g1, true);
+  ring.finishPresenting(*latched);
+  std::uint64_t ls2 = 0, lg2 = 0;
+  check(!ring.claimFreshestReady(ls2, lg2).has_value(),
+        "late frame 1 must be discarded after frame 2 published");
+  check(ring.presentedCount() == 1u, "presentedCount must equal 1");
+
+  // Supersession test: frame 4 supersedes frame 3 before latch.
+  std::uint64_t s3 = 0, g3 = 0, s4 = 0, g4 = 0;
+  const auto slot3 = ring.acquireFreeSlot(s3, g3);
+  const auto slot4 = ring.acquireFreeSlot(s4, g4);
+  ring.markSubmitted(*slot3);
+  ring.markSubmitted(*slot4);
+  ring.completeSubmitted(*slot3, s3, g3, true);
+  ring.completeSubmitted(*slot4, s4, g4, true);
+  check(ring.supersededCount() == 1u, "frame 4 must supersede frame 3");
+  const auto latched4 = ring.claimFreshestReady(ls, lg);
+  check(latched4.has_value() && ls == s4, "late-latch must return frame 4");
+  ring.finishPresenting(*latched4);
+
+  // Resize generation bump retires stale ready slot.
+  std::uint64_t s5 = 0, g5 = 0;
+  const auto slot5 = ring.acquireFreeSlot(s5, g5);
+  ring.markSubmitted(*slot5);
+  ring.completeSubmitted(*slot5, s5, g5, true);
+  ring.bumpGenerationAndRetireReady();
+  check(!ring.claimFreshestReady(ls, lg).has_value(),
+        "generation bump must retire ready slot from old generation");
+
+  // All-busy skip: filling all 5 slots causes 6th acquire to return nullopt cleanly.
+  std::array<std::size_t, AsyncLatestFrameRingState::kSlotCount> held{};
+  for (std::size_t i = 0; i < AsyncLatestFrameRingState::kSlotCount; ++i) {
+    std::uint64_t sx = 0, gx = 0;
+    const auto opt = ring.acquireFreeSlot(sx, gx);
+    check(opt.has_value(), "expected free slot while filling ring");
+    held[i] = *opt;
+  }
+  std::uint64_t sx = 0, gx = 0;
+  check(!ring.acquireFreeSlot(sx, gx).has_value() && ring.skippedBusyCount() == 1u,
+        "full ring must skip cleanly without blocking");
+  for (std::size_t slot : held) {
+    ring.cancelAcquired(slot);
+  }
+  ring.requestStop();
+
+  // Closed-loop VSync JIT & EMA pacer tests (R-BACK-6.18).
+  LowLatencyFramePacer pacer;
+  pacer.configure(LowLatencyPacerMode::VsyncJit);
+  pacer.observeFrame(5'000'000ull, 0u, 0u, 0u, /*isFifo=*/true, /*dropped=*/false);
+  const auto d1 = pacer.recommendedDelayNs();
+  check(d1 == LowLatencyFramePacer::kMaxStepUpNs,
+        "first 5ms wait must step up by clamped maxStepUp (1.5ms)");
+  for (int i = 0; i < 20; ++i) {
+    pacer.observeFrame(12'000'000ull, 0u, 0u, 0u, /*isFifo=*/true, /*dropped=*/false);
+  }
+  check(pacer.recommendedDelayNs() == LowLatencyFramePacer::kMaxDelayNs,
+        "JIT delay must clamp at hard ceiling (15ms)");
+  pacer.observeFrame(200'000ull, 0u, 0u, 0u, /*isFifo=*/true, /*dropped=*/false);
+  check(pacer.recommendedDelayNs() < LowLatencyFramePacer::kMaxDelayNs,
+        "wait below lowGuard (1.2ms) must back off aggressively");
+  pacer.observeFrame(5'000'000ull, 0u, 0u, 0u, /*isFifo=*/true, /*dropped=*/true);
+  check(pacer.recommendedDelayNs() == 0u, "dropped frame must reset JIT delay to 0");
+  pacer.observeFrame(5'000'000ull, 0u, 0u, 0u, /*isFifo=*/false, /*dropped=*/false);
+  check(pacer.recommendedDelayNs() == 0u, "non-FIFO mode must hold JIT delay at 0");
+
+  pacer.configure(LowLatencyPacerMode::Ema);
+  pacer.observeFrame(0u, 0u, 1'000'000ull, 6'000'000ull, false, false);
+  check(pacer.recommendedDelayNs() == 5'000'000ull,
+        "EMA mode must pace CPU by gpuExec - cpuBuild");
+}
+
 }  // namespace
 
 int main() {
@@ -196,6 +308,7 @@ int main() {
     testClockScheduler();
     testFrameDeadline();
     testHudFormattingAndThrottle();
+    testAsyncLatestFrameRingAndJitPacer();
   } catch (const std::exception& ex) {
     std::cerr << "FAIL: " << ex.what() << '\n';
     return 1;

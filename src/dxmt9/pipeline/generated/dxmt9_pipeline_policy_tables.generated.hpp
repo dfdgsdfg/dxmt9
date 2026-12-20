@@ -98,6 +98,30 @@ struct PresentPacingModeResult {
   }
 }
 
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.asyncPresentEligible
+[[nodiscard]] inline constexpr bool asyncPresentEligible(bool asyncEnabled, bool isImmediate, bool hasFrameLimit, bool hasClockHz, bool isHeadless, bool hasCapture, bool hasMirror) noexcept {
+  return ((((((((((((asyncEnabled) && (isImmediate))) && ((!(hasFrameLimit))))) && ((!(hasClockHz))))) && ((!(isHeadless))))) && ((!(hasCapture))))) && ((!(hasMirror))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.stepJitPacerDelayNs
+[[nodiscard]] inline constexpr std::uint64_t stepJitPacerDelayNs(std::uint64_t curDelayNs, std::uint64_t observedBlockNs, std::uint64_t targetNs, std::uint64_t incThreshNs, std::uint64_t lowGuardNs, std::uint64_t maxStepUpNs, std::uint64_t maxDelayNs, bool isFifo, bool dropped, bool resetFlag) noexcept {
+  if ((((resetFlag) || (dropped))) || ((!(isFifo)))) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    if ((observedBlockNs) < (lowGuardNs)) {
+      const auto dropAmt_0 = ((lowGuardNs) > (observedBlockNs) ? ((lowGuardNs) - (observedBlockNs)) : 0ull);
+      return static_cast<std::uint64_t>(((((curDelayNs) > (((dropAmt_0) * (2ull))) ? ((curDelayNs) - (((dropAmt_0) * (2ull)))) : 0ull)) < (maxDelayNs) ? (((curDelayNs) > (((dropAmt_0) * (2ull))) ? ((curDelayNs) - (((dropAmt_0) * (2ull)))) : 0ull)) : (maxDelayNs)));
+    } else {
+      if ((observedBlockNs) > (incThreshNs)) {
+        const auto delta_0 = ((((observedBlockNs) > (targetNs) ? ((observedBlockNs) - (targetNs)) : 0ull)) < (maxStepUpNs) ? (((observedBlockNs) > (targetNs) ? ((observedBlockNs) - (targetNs)) : 0ull)) : (maxStepUpNs));
+        return static_cast<std::uint64_t>(((((curDelayNs) + (delta_0))) < (maxDelayNs) ? (((curDelayNs) + (delta_0))) : (maxDelayNs)));
+      } else {
+        return static_cast<std::uint64_t>(((curDelayNs) < (maxDelayNs) ? (curDelayNs) : (maxDelayNs)));
+      }
+    }
+  }
+}
+
 inline constexpr std::uint64_t kHeapEligibilityMaxBytes = 65536ull;
 inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 

@@ -13,6 +13,7 @@ namespace dxmt9::metal_base {
 
 struct ObjcBlockTag {};
 struct MtlDeviceTag {};
+struct MtlCommandQueueTag {};
 struct Mtl4CommandQueueTag {};
 struct Mtl4CommandAllocatorTag {};
 struct Mtl4CommandBufferTag {};

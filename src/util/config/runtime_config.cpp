@@ -465,6 +465,32 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
     cfg.presentClockHz = *parsed;
     return true;
   }
+  if (key == "dxmt9.asyncpresent") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid dxmt9.asyncPresent value '" + val + "'");
+      return false;
+    }
+    cfg.asyncPresent = *parsed;
+    return true;
+  }
+  if (key == "dxmt9.lowlatencypacer") {
+    const std::string lower = str::toLowerAscii(val);
+    if (lower == "off" || lower == "0" || lower == "false") {
+      cfg.lowLatencyPacer = static_cast<std::uint8_t>(LowLatencyPacerMode::Off);
+      return true;
+    }
+    if (lower == "vsync_jit" || lower == "jit") {
+      cfg.lowLatencyPacer = static_cast<std::uint8_t>(LowLatencyPacerMode::VsyncJit);
+      return true;
+    }
+    if (lower == "ema") {
+      cfg.lowLatencyPacer = static_cast<std::uint8_t>(LowLatencyPacerMode::Ema);
+      return true;
+    }
+    pushWarning(warnings, "invalid dxmt9.lowLatencyPacer value '" + val + "'");
+    return false;
+  }
 
   pushWarning(warnings, "unknown config key '" + std::string(trimAscii(rawKey)) + "'");
   return false;
@@ -752,6 +778,12 @@ RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inli
   }
   if (const auto val = lookupNonEmpty("DXMT9_PRESENT_CLOCK_HZ")) {
     applyKeyValue(cfg, "dxmt9.presentClockHz", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_ASYNC_PRESENT")) {
+    applyKeyValue(cfg, "dxmt9.asyncPresent", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_LOW_LATENCY_PACER")) {
+    applyKeyValue(cfg, "dxmt9.lowLatencyPacer", *val, warnings);
   }
 
   return cfg;

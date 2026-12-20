@@ -21,6 +21,12 @@ enum class HudDetailMode : std::uint8_t {
   Full = 1,
 };
 
+enum class LowLatencyPacerMode : std::uint8_t {
+  Off = 0,
+  VsyncJit = 1,
+  Ema = 2,
+};
+
 struct RuntimeConfig {
   std::uint32_t structSize = 0;
   std::int32_t presentInterval = -1;
@@ -54,6 +60,8 @@ struct RuntimeConfig {
   float hdrPaperWhiteNits = 200.0f;
   float hdrMaxNits = 1000.0f;
   float presentClockHz = 0.0f;
+  bool asyncPresent = false;
+  std::uint8_t lowLatencyPacer = static_cast<std::uint8_t>(LowLatencyPacerMode::Off);
   char customDeviceDesc[128]{};
   char customDriver[128]{};
   char forceAspectRatio[32]{};

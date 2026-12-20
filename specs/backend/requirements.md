@@ -720,6 +720,55 @@ HUD updates must be rate-limited (at most once per 250–500 ms on the
 present/finish boundary), skipped completely when disabled, and removed cleanly
 on presenter or device teardown.
 
+**R-BACK-6.17** *(Opt-in decoupled latest-frame asynchronous presentation.)*
+`dxmt9.asyncPresent` (boolean, default `False`; env alias
+`DXMT9_ASYNC_PRESENT=1|true|yes`) must enable a HedgehogWSI-inspired decoupled
+latest-completed-frame presenter strictly for eligible uncapped
+`ImmediateUnlocked` presents:
+- Eligibility gate: `dxmt9.asyncPresent == True`, `SyncInterval == 0` (or
+  `DXMT9_DISABLE_VSYNC=1`), `maxFrameRate == 0`, `presentClockHz < 24`,
+  non-headless, no active Metal GPU capture (`DXMT9_METAL_CAPTURE_DESTINATION`),
+  and no pending present-mirror reservation. Paced, VSync, frame-limited,
+  clock-paced, capture, and mirror presents must remain on the synchronous
+  presenter path (`R-BACK-6.11`–`6.14`).
+- Bounded ring & ownership: `Presenter` owns a bounded 5-slot private Metal
+  texture ring (`Free -> Acquired -> Submitted -> ReadyLatest -> Presenting ->
+  Free`) synchronized by a short mutex + condition variable (explicitly **not**
+  wait-free). All-busy slots must skip producer encoding cleanly rather than
+  moving a `CAMetalLayer.nextDrawable()` stall onto the producer thread.
+- GPU completion & supersession: A slot becomes `ReadyLatest` only after its
+  owning Metal 4 command buffer finishes successfully via
+  `MTL4CommitFeedback` (`ok == true`). Monotonic serial ordering prevents an
+  older completion from overwriting a newer `ReadyLatest` slot; superseded
+  ready slots immediately return to `Free`. Failed command buffers retire the
+  slot straight to `Free`.
+- Single drawable owner & post-`nextDrawable` late-latch: Exactly one
+  presenter thread (`QOS_CLASS_USER_INTERACTIVE`) calls
+  `[CAMetalLayer nextDrawable]` (with `allowsNextDrawableTimeout = YES` inside
+  `@autoreleasepool`) **before** calling `claimFreshestReady()`, then blits the
+  latched texture to the drawable on an independent `MTLCommandQueue`. Slots
+  never return to `Free` until the presentation blit command buffer completes.
+- Generation-tagged barriers & teardown: Layer-property/size changes, mode
+  transitions, and teardown increment `generation`, retire stale ready slots,
+  and wait for any in-flight `Presenting` slot to finish before mutating or
+  releasing layer/ring resources. Callback ownership uses
+  `std::shared_ptr<AsyncLatestFrameRingState>` so in-flight GPU completion
+  callbacks remain safe if `Presenter` tears down concurrently.
+
+**R-BACK-6.18** *(Opt-in closed-loop low-latency frame pacer.)*
+`dxmt9.lowLatencyPacer` (`off | vsync_jit | ema`, default `off`; env alias
+`DXMT9_LOW_LATENCY_PACER`) must provide an opt-in pre-acquire pacing controller:
+- `vsync_jit`: Active only on synchronized/FIFO presents (`DisplaySynced` or
+  `PacedDuration`, never `ImmediateUnlocked`). Uses a bounded closed-loop
+  servo driven by observed residual blocking wait
+  (`max(acquireWaitNs, submitBlockNs)`), targeting `2.0 ms`, stepping up at
+  `> 2.25 ms` (bounded by `maxStepUp = 1.50 ms`), backing off aggressively
+  below `1.20 ms`, and hard-capped at `15.0 ms`. Resets to `0` on resize,
+  mode change, dropped/occluded drawable (`nextDrawable == nil`), or teardown.
+- `ema`: Paces CPU frame submission using `EMA(gpuExecNs - cpuBuildNs)` clamped
+  to `[0, 15.0 ms]`.
+- `off` (default): Zero added sleep and zero behavioral change.
+
 ---
 
 ## 7. Thread Safety
@@ -1069,3 +1118,35 @@ Traceability: `R-BACK-3.3`, `R-BACK-3.11`–`3.12`, `R-BACK-3.15`, `R-BACK-13.3`
   partitions `Msl` vs `DirectAir` archive namespaces so diagnostic or fallback
   runs can never pollute clean production keys. *Exclusions:* Metal driver
   binary archive internal hashing and disk I/O errors remain in native/GPU tests.
+
+### 15.7 Decoupled Latest-Frame Async Presenter & Low-Latency JIT Pacer (`F-BACK-6`, HedgehogWSI-inspired opt-in)
+
+Traceability: `R-BACK-6.17`–`6.18`,
+`formal/lean/Dxmt9Semantics/TexturePolicyPresentSemantics.lean` (4 additional core-only theorems),
+`formal/tla/present/AsyncLatestFrameRing.tla` (safety + weak-fair liveness + 3 named negative controls),
+`src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp`,
+`src/dxmt9/present/dxmt9_async_present_ring.hpp`,
+`src/dxmt9/present/dxmt9_presenter.mm`.
+
+- **F-BACK-6.1 (Async Eligibility & JIT Pacer Bounds — Lean 4)**:
+  `asyncPresentEligible` MUST prove that async latest-frame presentation can
+  never activate unless explicitly opted in, `ImmediateUnlocked`, uncapped,
+  non-clock-paced, non-headless, uncaptured, and unmirrored.
+  `stepJitPacerDelayNs` MUST prove bounded delay (`<= maxDelayNs`), immediate
+  zeroing on reset/drop/non-FIFO, and bounded per-frame step-up
+  (`<= curDelayNs + maxStepUpNs`).
+- **F-BACK-6.2 (Latest-Frame Ring Concurrency & Supersession — TLA+ / TLC)**:
+  `AsyncLatestFrameRing.tla` MUST verify `SinglePresentingSlot`,
+  `SingleReadySlot`, `NoRecycleWhilePresenting`, `LatestSerialMonotone`,
+  `GenerationMismatchNeverPresented`, and weak-fair liveness
+  (`SubmittedEventuallyResolves`, `PresentingEventuallyFinishes`,
+  `ReadyEventuallyConsumedOrRetired`), paired with 3 named negative controls
+  (`.recycle-while-presenting`, `.stale-serial-overwrite`,
+  `.present-stale-generation`).
+- **F-BACK-6.3 (Zero-Drift Reflection & Hardware Grounding)**:
+  `asyncPresentEligible` and `stepJitPacerDelayNs` are reflected into
+  `dxmt9_pipeline_policy_tables.generated.hpp` with byte-exact `--check`
+  verification and bound in `dxmt9_async_present_ring.hpp` +
+  `dxmt9_presenter.mm`. *Exclusions:* Wine `winemac.drv` raw mouse input
+  coalescing, WindowServer scanout jitter, and physical photodiode latency
+  remain outside scope.

@@ -50,3 +50,10 @@ Append accepted decisions only. Newest at the bottom. See [gap](gap.md) for acti
 - Decision: Partition `D3D9DeviceImpl` hot/cold state by moving ~76 KiB of cold tables (`StateBlockRecorded`, transforms, sparse scratch) to lazy heap storage, hoist env checks into process-wide cached globals (`d3d9_pe_hot_knobs.hpp`), compress dirty scans into single-word category/constant summaries, and bind hot COM resources via vtable-guarded inline `PeHotChildHeader` headers with lock-free atomic refcounts.
 - Consequences: Shrinks PE device footprint by >80% and removes virtual calls/guard locks from hot setters; hot COM struct changes must keep [pe_device_abi_manifest.toml](../../scripts/check/pe_device_abi_manifest.toml) synchronized.
 - References: [d3d9/recorder/spec](../d3d9/recorder/spec.md)
+
+## [2026-12-20] decision | Adopt opt-in HedgehogWSI-style decoupled latest-frame presenter and closed-loop JIT pacer
+
+- Context: Under uncapped `ImmediateUnlocked` presentation, `[CAMetalLayer nextDrawable]` can stall the producer thread on Core Animation's 3-drawable pool; under VSync FIFO, post-input blocking wait adds avoidable input latency.
+- Decision: Add strictly opt-in `dxmt9.asyncPresent` (5-slot private Metal texture ring, mutex/CV — explicitly not wait-free, single presenter thread acquiring `nextDrawable` before `claimFreshestReady()`, independent blit `MTLCommandQueue`, `std::shared_ptr<AsyncLatestFrameRingState>` callback ownership) and `dxmt9.lowLatencyPacer = off | vsync_jit | ema` (closed-loop residual-wait servo), keeping both OFF by default so macOS Direct-to-Display (`framebufferOnly`), HDR/EDR, ProMotion VRR, and Wine `CAMetalLayer` behavior remain unchanged unless opted in. Raw mouse input coalescing (`winemac.drv`) is explicitly excluded from `d3d9.dll` scope.
+- Consequences: Verified formally via Lean 4 (`TexturePolicyPresentSemantics.lean`) and TLA+ (`AsyncLatestFrameRing.tla` + 3 named negative controls) before implementation.
+- References: [requirements.md](requirements.md) (`R-BACK-6.17`–`6.18`, `F-BACK-6.1`–`6.3`), [spec.md](spec.md)

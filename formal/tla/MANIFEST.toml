@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 105
-progress = 12
-counterexample = 320
-total = 437
+safety = 106
+progress = 13
+counterexample = 323
+total = 442
 
 [generated]
 dir = "generated"
@@ -116,6 +116,10 @@ domain = "pe"
 
 [[model]]
 name = "PresentFrameLatency"
+domain = "present"
+
+[[model]]
+name = "AsyncLatestFrameRing"
 domain = "present"
 
 [[model]]
@@ -484,6 +488,11 @@ domain = "present"
 config = "PresentFrameLatency.progress.cfg"
 
 [[progress]]
+model = "AsyncLatestFrameRing"
+domain = "present"
+config = "AsyncLatestFrameRing.progress.cfg"
+
+[[progress]]
 model = "AsyncPsoPrefetch"
 domain = "pipeline"
 config = "AsyncPsoPrefetch.progress.cfg"
@@ -521,6 +530,24 @@ model = "PresentFrameLatency"
 domain = "present"
 suffix = ".stalled-present-complete.counterexample"
 expected = "Temporal propert(ies were|y SubmittedPresentsEventuallyComplete was) violated"
+
+[[counterexample]]
+model = "AsyncLatestFrameRing"
+domain = "present"
+suffix = ".recycle-while-presenting.counterexample"
+expected = "Invariant NoRecycleWhilePresenting is violated"
+
+[[counterexample]]
+model = "AsyncLatestFrameRing"
+domain = "present"
+suffix = ".stale-serial-overwrite.counterexample"
+expected = "Invariant LatestSerialMonotone is violated"
+
+[[counterexample]]
+model = "AsyncLatestFrameRing"
+domain = "present"
+suffix = ".present-stale-generation.counterexample"
+expected = "Invariant GenerationMismatchNeverPresented is violated"
 
 [[counterexample]]
 model = "AsyncPsoPrefetch"

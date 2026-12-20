@@ -88,6 +88,14 @@ an immutable POD `Dxmt9RuntimeConfig` snapshot (`R-CFG-1.3`) with zero hot-path
   (dynamic SPI lookup, 250–500 ms rate limit, `CounterSnapshot` +
   `MTL4CommitFeedback` metrics in `full` mode without requiring a Perfetto SDK
   build).
+- **Opt-in decoupled latest-frame presenter & low-latency pacer (`R-BACK-6.17`–`6.18`):**
+  `src/dxmt9/present/dxmt9_async_present_ring.hpp` and `dxmt9_presenter.mm`
+  implement HedgehogWSI-inspired opt-in `dxmt9.asyncPresent` (5-slot private
+  ring, single `QOS_CLASS_USER_INTERACTIVE` presenter thread, post-`nextDrawable`
+  late-latch, independent `MTLCommandQueue` blit, strict `ImmediateUnlocked`
+  gating) and `dxmt9.lowLatencyPacer` (`off | vsync_jit | ema`, closed-loop
+  residual-wait servo). Both default off and preserve synchronous/Direct-to-Display
+  behavior unless opted in.
 
 ```mermaid
 sequenceDiagram
@@ -157,3 +165,4 @@ C++ memory ordering, or end-to-end performance.
 | `F-BACK-1.1`–`1.3` | `BlendMrtPsoSemantics.lean` (8 theorems), `DrawPsoIdentity.tla`, `PsoSlotPublication.tla`, `AsyncPsoPrefetch.tla` | `dxmt9_state_tables.generated.hpp` → `dxmt9_pipeline_key.cpp`, `core_constants.hpp` | `BLEND_KEY`/`MS_MASK_A2C` differential oracle; hardware Metal blend-unit float rounding outside Lean scope |
 | `F-BACK-3.1`–`3.4` *(F5, planned)* | Planned: Lean 4 `TexturePolicyPresentSemantics.lean` + TLA+ `TextureMigrationAndHeapReclaim.tla` | Target: `dxmt9_state_tables.generated.hpp` → `dxmt9_resource_pool_texture.mm`, `dxmt9_heap_manager.mm`, `dxmt9_presenter.mm` | Monotone usage-promotion lattice, in-flight migration safety, total Present pacing ADT, and heap reclamation waterline. |
 | `F-BACK-4.1`–`4.2` *(F8a, planned)* | Planned: Lean 4 `PsoKeyArchiveNonInterference.lean` | Target: shared canonical key helper → `dxmt9_pipeline_key.cpp`, `dxmt9_pipeline_cache.mm` | Dual-path PSO key equivalence/non-interference and diagnostic-variant/backend archive isolation. |
+| `F-BACK-6.1`–`6.3` *(implemented)* | Lean 4 `TexturePolicyPresentSemantics.lean` (`asyncPresentEligible`, `stepJitPacerDelayNs`) + TLA+ `AsyncLatestFrameRing.tla` (safety + progress + 3 negative controls) | `dxmt9_pipeline_policy_tables.generated.hpp` → `dxmt9_async_present_ring.hpp`, `dxmt9_presenter.mm`, `dxmt9_direct_metal_encoder.mm` | Strict `ImmediateUnlocked` gating, bounded JIT servo, single drawable owner, late-latch supersession, generation-safe resize/teardown; raw mouse input (`winemac.drv`) and photodiode timing outside scope. |

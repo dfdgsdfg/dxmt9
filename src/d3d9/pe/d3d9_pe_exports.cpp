@@ -94,6 +94,8 @@ void initPeRuntimeOnce() noexcept {
     wire.clampNegativeLodBias = cfg.clampNegativeLodBias ? 1u : 0u;
     wire.metalFxSpatial = cfg.metalFxSpatial ? 1u : 0u;
     wire.hdr = cfg.hdr ? 1u : 0u;
+    wire.asyncPresent = cfg.asyncPresent ? 1u : 0u;
+    wire.lowLatencyPacer = cfg.lowLatencyPacer;
     std::memcpy(wire.customDeviceDesc, cfg.customDeviceDesc, sizeof(wire.customDeviceDesc));
     std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
     std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));

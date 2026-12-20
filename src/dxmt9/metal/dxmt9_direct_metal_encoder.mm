@@ -850,6 +850,10 @@ void MetalDirectBackendOps::releaseCbCompletionPayload(CbCompletionPayload* p) n
   p->completionTokens.clear();
   p->umaConstRingHeader = nullptr;
   p->umaConstRingReleaseCursor = 0u;
+  p->asyncPresentRing.reset();
+  p->asyncPresentSlot = AsyncLatestFrameRingState::kInvalidSlot;
+  p->asyncPresentSerial = 0u;
+  p->asyncPresentGeneration = 0u;
   p->owner = nullptr;
   p->queue = nullptr;
   p->gpuTraceGeneration = 0u;
@@ -943,8 +947,15 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
   }
   const bool prefixLatchOk = (kind != CbCompletionKind::TailChunk) || !p->prefixFailed ||
                              !p->prefixFailed->failed.load(std::memory_order_acquire);
+  auto asyncRing = std::move(p->asyncPresentRing);
+  const std::size_t asyncSlot = p->asyncPresentSlot;
+  const std::uint64_t asyncSerial = p->asyncPresentSerial;
+  const std::uint64_t asyncGeneration = p->asyncPresentGeneration;
   MetalDirectBackendOps* owner = p->owner;
   owner->releaseCbCompletionPayload(p);
+  if (asyncRing) {
+    asyncRing->completeSubmitted(asyncSlot, asyncSerial, asyncGeneration, ok && prefixLatchOk);
+  }
   if (gpuTraceGeneration != 0u) {
     tracing::end_gpu_command_buffer(gpuTraceGeneration, queueOwner, seq, cbTraceId, gpuStart,
                                     gpuEnd, ok);
@@ -1108,6 +1119,11 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
                                   &MetalDirectBackendOps::onCbCompleted, payload},
                               kNullObjHandle, 0u, /*serializeWithPrevious=*/false);
   if (lastCommittedMetal4Seq_ == 0u) {
+    if (payload->asyncPresentRing) {
+      payload->asyncPresentRing->completeSubmitted(
+          payload->asyncPresentSlot, payload->asyncPresentSerial, payload->asyncPresentGeneration,
+          /*ok=*/false);
+    }
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);
   }
@@ -1344,6 +1360,12 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   payload->seq = seq;
   payload->present = present;
   payload->ordinal = ordinal;
+  if (presentOut.usedAsyncLatestFrame && presentOut.asyncRing) {
+    payload->asyncPresentRing = std::move(presentOut.asyncRing);
+    payload->asyncPresentSlot = presentOut.asyncSlot;
+    payload->asyncPresentSerial = presentOut.asyncSerial;
+    payload->asyncPresentGeneration = presentOut.asyncGeneration;
+  }
   prepareGpuTrace(payload, seq);
   retireUmaConstRingAtCbCommit(payload);
   retireCbRingSpans(seq, true, false);
@@ -1352,6 +1374,11 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     if (pendingCommitBatchCount_ >= kMaxBatchedSubCbs) {
       if (!flushPendingCommitBatch()) {
         m4->abortCommandBuffer(activeMetal4_);
+        if (payload->asyncPresentRing) {
+          payload->asyncPresentRing->completeSubmitted(
+              payload->asyncPresentSlot, payload->asyncPresentSerial,
+              payload->asyncPresentGeneration, /*ok=*/false);
+        }
         abandonGpuTrace(payload);
         releaseCbCompletionPayload(payload);
         return logDirectWireFailure(seq);
@@ -1368,6 +1395,11 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   }
   if (pendingCommitBatchCount_ > 0u && !flushPendingCommitBatch()) {
     m4->abortCommandBuffer(activeMetal4_);
+    if (payload->asyncPresentRing) {
+      payload->asyncPresentRing->completeSubmitted(
+          payload->asyncPresentSlot, payload->asyncPresentSerial, payload->asyncPresentGeneration,
+          /*ok=*/false);
+    }
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);
     return logDirectWireFailure(seq);
@@ -1380,6 +1412,11 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
                                                       payload},
       kNullObjHandle, 0u, /*serializeWithPrevious=*/false, presentOut.presentAtTime);
   if (lastCommittedMetal4Seq_ == 0u) {
+    if (payload->asyncPresentRing) {
+      payload->asyncPresentRing->completeSubmitted(
+          payload->asyncPresentSlot, payload->asyncPresentSerial, payload->asyncPresentGeneration,
+          /*ok=*/false);
+    }
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);
   }

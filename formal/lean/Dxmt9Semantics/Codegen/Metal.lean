@@ -952,6 +952,20 @@ def emitPipelinePolicyTablesHeader : String :=
          periodNs : "std::uint64_t", leadMarginNs : "std::uint64_t",
          maxBacklogFrames : "std::uint32_t") -> "std::uint64_t"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.asyncPresentEligible
+        as "asyncPresentEligible"
+        (asyncEnabled : "bool", isImmediate : "bool", hasFrameLimit : "bool",
+         hasClockHz : "bool", isHeadless : "bool", hasCapture : "bool",
+         hasMirror : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.stepJitPacerDelayNs
+        as "stepJitPacerDelayNs"
+        (curDelayNs : "std::uint64_t", observedBlockNs : "std::uint64_t",
+         targetNs : "std::uint64_t", incThreshNs : "std::uint64_t",
+         lowGuardNs : "std::uint64_t", maxStepUpNs : "std::uint64_t",
+         maxDelayNs : "std::uint64_t", isFifo : "bool", dropped : "bool",
+         resetFlag : "bool") -> "std::uint64_t"
+    , ""
     , s!"inline constexpr std::uint64_t kHeapEligibilityMaxBytes = {kHeapEligibilityFootprintBytes}ull;"
     , s!"inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = {kManagedHeapBufferMaxBytes}ull;"
     , ""

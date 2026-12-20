@@ -7,6 +7,7 @@
 #import <QuartzCore/CAEDRMetadata.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <dispatch/dispatch.h>
+#import <pthread/qos.h>
 #include <dlfcn.h>
 
 #include "dxmt9_presenter.hpp"
@@ -432,6 +433,7 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, std::shared_ptr<PresentOut
 }
 
 Presenter::~Presenter() {
+  shutdownAsyncPresenter();
   hud_.shutdown();
   metalFxScaler_.reset();
   metalFxCompiler_.reset();
@@ -534,6 +536,11 @@ void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebu
   const auto maxDrawableCount = std::clamp<uint32_t>(params.maxDrawableCount, 1u, 3u);
   if (!cachedLayerPropsValid_ || !sameLayerProps(cachedLayerProps_, props) ||
       cachedMaxDrawableCount_ != maxDrawableCount) {
+    if (asyncRing_) {
+      asyncRing_->bumpGenerationAndRetireReady();
+      (void)asyncRing_->waitIdleForBarrier();
+    }
+    lowLatencyPacer_.reset();
     if (policy_ == AcquirePolicy::PreAcquire) {
       discardPrefetchedDrawable();
     }
@@ -546,6 +553,181 @@ void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebu
     cachedMaxDrawableCount_ = maxDrawableCount;
     cachedLayerPropsValid_ = true;
   }
+}
+
+bool Presenter::ensureAsyncPresentResources(uint32_t width, uint32_t height,
+                                            metal_base::PixelFormat pixelFormat,
+                                            metal4::Metal4LayerResidencyTarget& m4ctx) {
+  if (!layer_ || width == 0u || height == 0u) {
+    return false;
+  }
+  const auto fmtRaw = static_cast<uint32_t>(pixelFormat);
+  if (!asyncRing_) {
+    asyncRing_ = std::make_shared<AsyncLatestFrameRingState>();
+  }
+  const bool needRealloc = (asyncSlotWidth_ != width || asyncSlotHeight_ != height ||
+                            asyncSlotFormat_ != fmtRaw || !asyncSlotTextures_[0]);
+  if (needRealloc) {
+    asyncRing_->bumpGenerationAndRetireReady();
+    (void)asyncRing_->waitIdleForBarrier();
+    if (asyncResidencyOwner_) {
+      // Wait is guaranteed; release old handles cleanly (note: actual GPU
+      // producer CBs keep references via Metal command buffer retention).
+    }
+    id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
+    if (!mtlDev) {
+      return false;
+    }
+    std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount> newSlots{};
+    @autoreleasepool {
+      MTLTextureDescriptor* desc =
+          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(MTLPixelFormat)pixelFormat
+                                                             width:width
+                                                            height:height
+                                                         mipmapped:NO];
+      if (!desc) {
+        return false;
+      }
+      desc.storageMode = MTLStorageModePrivate;
+      desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+      for (std::size_t i = 0u; i < AsyncLatestFrameRingState::kSlotCount; ++i) {
+        id<MTLTexture> tex = [mtlDev newTextureWithDescriptor:desc];
+        if (!tex) {
+          return false;
+        }
+        tex.label = [NSString stringWithFormat:@"dxmt9_async_present_slot_%zu", i];
+        newSlots[i] = metal_direct::adoptNewRetained<metal_base::MtlTextureHandle>(tex);
+      }
+    }
+    asyncSlotTextures_ = std::move(newSlots);
+    asyncSlotWidth_ = width;
+    asyncSlotHeight_ = height;
+    asyncSlotFormat_ = fmtRaw;
+    asyncResidencyOwner_ = &m4ctx;
+  }
+  if (!asyncPresentQueue_) {
+    id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
+    @autoreleasepool {
+      id<MTLCommandQueue> q = [mtlDev newCommandQueue];
+      if (!q) {
+        return false;
+      }
+      q.label = @"dxmt9_async_present_queue";
+      asyncPresentQueue_ = metal_direct::adoptRetainedObjC<metal_base::MtlCommandQueueTag>(q);
+    }
+  }
+  if (!asyncThreadStarted_) {
+    asyncRing_->clearStop();
+    asyncThreadStarted_ = true;
+    asyncPresentThread_ = std::thread([this] { runAsyncPresentLoop(); });
+  }
+  return true;
+}
+
+void Presenter::runAsyncPresentLoop() {
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+  auto ring = asyncRing_;
+  if (!ring) {
+    return;
+  }
+  while (ring->waitUntilReadyOrStop()) {
+    @autoreleasepool {
+      CAMetalLayer* mtlLayer = metal_direct::mtlLayer(layer_);
+      if (!mtlLayer) {
+        continue;
+      }
+      if ([mtlLayer respondsToSelector:@selector(setAllowsNextDrawableTimeout:)]) {
+        mtlLayer.allowsNextDrawableTimeout = YES;
+      }
+      id<CAMetalDrawable> drawable = [mtlLayer nextDrawable];
+      if (!drawable) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        continue;
+      }
+      // Post-nextDrawable late-latch: claim freshest completed slot AFTER
+      // acquiring the drawable so frame age stays minimal (R-BACK-6.17).
+      std::uint64_t serial = 0u;
+      std::uint64_t gen = 0u;
+      const auto slotOpt = ring->claimFreshestReady(serial, gen);
+      if (!slotOpt) {
+        continue;
+      }
+      const std::size_t slot = *slotOpt;
+      id<MTLTexture> srcTex = asyncSlotTextures_[slot]
+                                  ? metal_direct::mtlTexture(asyncSlotTextures_[slot])
+                                  : nil;
+      id<MTLTexture> dstTex = [drawable texture];
+      id<MTLCommandQueue> q =
+          asyncPresentQueue_
+              ? metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_)
+              : nil;
+      if (!srcTex || !dstTex || !q || [srcTex width] != [dstTex width] ||
+          [srcTex height] != [dstTex height] || [srcTex pixelFormat] != [dstTex pixelFormat]) {
+        ring->finishPresenting(slot);
+        continue;
+      }
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      if (!cb) {
+        ring->finishPresenting(slot);
+        continue;
+      }
+      id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+      if (!blit) {
+        ring->finishPresenting(slot);
+        continue;
+      }
+      [blit copyFromTexture:srcTex
+                sourceSlice:0
+                sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0)
+                 sourceSize:MTLSizeMake([dstTex width], [dstTex height], 1)
+                  toTexture:dstTex
+           destinationSlice:0
+           destinationLevel:0
+          destinationOrigin:MTLOriginMake(0, 0, 0)];
+      [blit endEncoding];
+      [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+        ring->finishPresenting(slot);
+      }];
+      [cb presentDrawable:drawable];
+      [cb commit];
+    }
+  }
+}
+
+void Presenter::shutdownAsyncPresenter() {
+  if (asyncRing_) {
+    asyncRing_->requestStop();
+  }
+  if (asyncPresentThread_.joinable()) {
+    asyncPresentThread_.join();
+  }
+  asyncThreadStarted_ = false;
+  if (asyncRing_) {
+    (void)asyncRing_->waitIdleForBarrier(std::chrono::milliseconds(1000));
+  }
+  if (asyncPresentQueue_) {
+    @autoreleasepool {
+      id<MTLCommandQueue> q =
+          metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_);
+      if (q) {
+        id<MTLCommandBuffer> drainCb = [q commandBuffer];
+        if (drainCb) {
+          [drainCb commit];
+          [drainCb waitUntilCompleted];
+        }
+      }
+    }
+    asyncPresentQueue_.reset();
+  }
+  for (auto& tex : asyncSlotTextures_) {
+    tex.reset();
+  }
+  asyncSlotWidth_ = 0u;
+  asyncSlotHeight_ = 0u;
+  asyncSlotFormat_ = 0u;
+  asyncResidencyOwner_ = nullptr;
+  asyncRing_.reset();
 }
 
 metal_base::MtlDrawableHandle Presenter::takeOrWaitForPrefetchedDrawable() {
@@ -754,11 +936,61 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                                          .count());
     }
 
+    const bool hasPendingMirror = hasPendingMirror_.load(std::memory_order_acquire);
+    const bool isImmediatePresent = !params.displaySyncEnabled &&
+                                    params.minimumPresentDuration == 0.0 &&
+                                    params.cpuFramePeriodNs == 0u && !params.useClockPacing;
+    const bool asyncEligible = pipeline::generated::asyncPresentEligible(
+        rtCfg.asyncPresent, isImmediatePresent, rtCfg.maxFrameRate > 0u,
+        rtCfg.presentClockHz >= 24.0f, static_cast<bool>(output_),
+        util::getenvFlag("DXMT9_METAL_CAPTURE_DESTINATION"), hasPendingMirror);
+    const auto ringPixelFormat =
+        hdrActive ? metal_base::PixelFormat::RGBA16Float : metal_base::PixelFormat::BGRA8Unorm;
+    bool useAsyncRing = false;
+    std::size_t asyncSlot = AsyncLatestFrameRingState::kInvalidSlot;
+    std::uint64_t asyncSerial = 0u;
+    std::uint64_t asyncGeneration = 0u;
+    if (asyncEligible && !output_) {
+      if (ensureAsyncPresentResources(layerWidth, layerHeight, ringPixelFormat, m4ctx)) {
+        const auto acquiredSlot = asyncRing_->acquireFreeSlot(asyncSerial, asyncGeneration);
+        if (!acquiredSlot) {
+          // All 5 private ring slots busy: skip producer encode cleanly rather
+          // than stalling on Core Animation's drawable queue (R-BACK-6.17).
+          result.acquired = true;
+          result.encoded = true;
+          return result;
+        }
+        asyncSlot = *acquiredSlot;
+        useAsyncRing = true;
+      }
+    } else if (asyncRing_) {
+      asyncRing_->bumpGenerationAndRetireReady();
+      (void)asyncRing_->waitIdleForBarrier();
+    }
+
+    lowLatencyPacer_.configure(static_cast<util::LowLatencyPacerMode>(rtCfg.lowLatencyPacer));
+    const bool isFifoPaced = params.displaySyncEnabled || params.minimumPresentDuration > 0.0;
+    if (!output_ && !useAsyncRing &&
+        lowLatencyPacer_.mode() != util::LowLatencyPacerMode::Off) {
+      const std::uint64_t jitDelayNs = lowLatencyPacer_.recommendedDelayNs();
+      if (jitDelayNs > 0u) {
+        std::this_thread::sleep_for(std::chrono::nanoseconds(jitDelayNs));
+      }
+    }
+
     presentimpl::traceEvent("nextDrawable.begin", params.seqId, hwnd_);
     const auto acquireStarted = std::chrono::steady_clock::now();
     metal_base::MtlDrawableRef drawable{};
     PresentOutputTarget outputTarget{};
-    if (output_) {
+    if (useAsyncRing) {
+      outputTarget = PresentOutputTarget{
+          .texture = metal_base::MtlTextureRef{asyncSlotTextures_[asyncSlot].handle},
+          .width = layerWidth,
+          .height = layerHeight,
+          .loadPolicy = PresentOutputLoadPolicy::DontCare,
+      };
+      result.acquired = true;
+    } else if (output_) {
       tracing::TraceScope waitScope{};
       if (tracing::enabled()) {
         waitScope = tracing::TraceScope(
@@ -775,7 +1007,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       result.acquired = true;
     }
     auto prefetchedDrawable = metal_base::MtlDrawableHandle{};
-    if (!output_) {
+    if (!output_ && !useAsyncRing) {
       if (policy_ == AcquirePolicy::PreAcquire) {
         prefetchedDrawable = takeOrWaitForPrefetchedDrawable();
       }
@@ -805,9 +1037,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       }
     }
     const auto acquireElapsed = std::chrono::steady_clock::now() - acquireStarted;
-    perf::countPresentAcquireWait(static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count()));
-    if (!output_ && !drawable) {
+    const auto acquireWaitNs = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count());
+    perf::countPresentAcquireWait(acquireWaitNs);
+    if (!output_ && !useAsyncRing && !drawable) {
+      lowLatencyPacer_.reset();
       if (params.useClockPacing && params.clockHz >= 24.0) {
         const auto nowNs = static_cast<std::uint64_t>(CACurrentMediaTime() * 1.0e9);
         const std::uint64_t targetNs =
@@ -821,6 +1055,10 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       }
       presentimpl::traceEvent("nextDrawable.nil", params.seqId, hwnd_);
       return result;
+    }
+    if (!output_ && !useAsyncRing &&
+        lowLatencyPacer_.mode() != util::LowLatencyPacerMode::Off) {
+      lowLatencyPacer_.observeFrame(acquireWaitNs, 0u, 0u, 0u, isFifoPaced, /*dropped=*/false);
     }
     result.acquired = true;
     presentimpl::traceEvent("nextDrawable.ok", params.seqId, hwnd_);
@@ -836,6 +1074,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       const HdrPresentUniforms u{scale, {0.0f, 0.0f, 0.0f}};
       hdrGpuAddr = uploadBytes.invoke(&u, sizeof(u));
       if (!hdrGpuAddr) {
+        if (useAsyncRing) asyncRing_->cancelAcquired(asyncSlot);
         return result;
       }
     }
@@ -844,6 +1083,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     if (applyGamma && uploadBytes) {
       gammaGpuAddr = uploadBytes.invoke(params.gammaRamp, sizeof(core::GammaRamp));
       if (!gammaGpuAddr) {
+        if (useAsyncRing) asyncRing_->cancelAcquired(asyncSlot);
         return result;
       }
     }
@@ -854,11 +1094,14 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           rec.auxFsTable ? rec.auxFsTable : rec.fsTable);
       id<CAMetalDrawable> mtlDrawableObj = drawable ? metal_direct::mtlDrawable(drawable) : nil;
       id<MTLTexture> drawableMtlTex =
-          output_ ? metal_direct::mtlTexture(outputTarget.texture) : [mtlDrawableObj texture];
+          (output_ || useAsyncRing) ? metal_direct::mtlTexture(outputTarget.texture)
+                                    : [mtlDrawableObj texture];
       const auto drawableWidth =
-          output_ ? outputTarget.width : static_cast<std::uint64_t>([drawableMtlTex width]);
+          (output_ || useAsyncRing) ? outputTarget.width
+                                    : static_cast<std::uint64_t>([drawableMtlTex width]);
       const auto drawableHeight =
-          output_ ? outputTarget.height : static_cast<std::uint64_t>([drawableMtlTex height]);
+          (output_ || useAsyncRing) ? outputTarget.height
+                                    : static_cast<std::uint64_t>([drawableMtlTex height]);
       const auto fallbackWidth = static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.width));
       const auto fallbackHeight = static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.height));
       const auto targetWidth = drawableWidth ? drawableWidth : fallbackWidth;
@@ -980,7 +1223,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                      static_cast<unsigned>(dstFmt));
         }
       }
-      if (!encodedPrimary && sync.allowBlit && !output_ && !hdrActive &&
+      if (!encodedPrimary && sync.allowBlit && !output_ && !useAsyncRing && !hdrActive &&
           !layerFramebufferOnlyEnabled() && !applyGamma && !params.opaqueAlpha && sourceMtlTex &&
           drawableMtlTex && [sourceMtlTex width] == targetWidth &&
           [sourceMtlTex height] == targetHeight &&
@@ -1046,6 +1289,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           ca.texture = nil;
         }
         if (!enc) {
+          if (useAsyncRing) asyncRing_->cancelAcquired(asyncSlot);
           presentimpl::traceEvent("encoder.nil", params.seqId, hwnd_);
           return result;
         }
@@ -1176,7 +1420,14 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
 
       perf::countPresentPass(params.width, params.height, targetWidth, targetHeight);
       perf::countPresentSchedule(params.displaySyncEnabled, params.minimumPresentDuration);
-      if (output_) {
+      if (useAsyncRing) {
+        asyncRing_->markSubmitted(asyncSlot);
+        outPresent.asyncRing = asyncRing_;
+        outPresent.asyncSlot = asyncSlot;
+        outPresent.asyncSerial = asyncSerial;
+        outPresent.asyncGeneration = asyncGeneration;
+        outPresent.usedAsyncLatestFrame = true;
+      } else if (output_) {
         output_->schedule(params.seqId);
       } else {
         outPresent.drawable = metal_base::MtlDrawableHandle(drawable);
@@ -1190,7 +1441,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
 
     result.encoded = true;
     hud_.tickPresent();
-    if (!output_ && policy_ == AcquirePolicy::PreAcquire) {
+    if (!output_ && !useAsyncRing && policy_ == AcquirePolicy::PreAcquire) {
       preAcquireNextDrawable(params.seqId + 1u);
     }
     presentimpl::traceEvent("scheduled", params.seqId, hwnd_);

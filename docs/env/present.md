@@ -20,3 +20,5 @@ overrides control presentation behavior on the Metal 4 Present CB.
 | `DXMT9_HDR` | Enable HDR/EDR presentation (`RGBA16Float`, `kCGColorSpaceExtendedLinearSRGB`, `CAEDRMetadata`) on EDR-capable displays; falls back to SDR otherwise. Config key: `dxmt9.hdr`. | `0` |
 | `DXMT9_HDR_PAPER_WHITE_NITS` | SDR paper-white luminance target in nits (clamped `80..1000`). Config key: `dxmt9.hdrPaperWhiteNits`. | `200` |
 | `DXMT9_HDR_MAX_NITS` | Peak HDR10 luminance metadata in nits (clamped `203..10000`). Config key: `dxmt9.hdrMaxNits`. | `1000` |
+| `DXMT9_ASYNC_PRESENT` | Opt-in decoupled 5-slot latest-frame async presenter for uncapped `ImmediateUnlocked` presents (`R-BACK-6.17`). Config key: `dxmt9.asyncPresent`. | `0` |
+| `DXMT9_LOW_LATENCY_PACER` | Opt-in closed-loop pre-acquire frame pacer: `off`, `vsync_jit`, or `ema` (`R-BACK-6.18`). Config key: `dxmt9.lowLatencyPacer`. | `off` |

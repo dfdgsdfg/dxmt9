@@ -120,7 +120,9 @@ typedef struct D9CRuntimeConfig {
   uint8_t clampNegativeLodBias;
   uint8_t metalFxSpatial;
   uint8_t hdr;
-  uint8_t reserved2;
+  uint8_t asyncPresent;
+  uint8_t lowLatencyPacer;
+  uint8_t reserved2[3];
   uint64_t exeFileSize;
 } D9CRuntimeConfig;
 

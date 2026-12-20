@@ -27,6 +27,7 @@
 
 #include "dxmt9/core.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
+#include "present/dxmt9_async_present_ring.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_ffp_ir_lower.hpp"
@@ -1617,6 +1618,88 @@ void testCrossProcessMachSharedTextureGpuGrounding(id<MTLDevice> dev, id<MTLComm
   std::cout << "  DXMT Mach Shared Texture (MTLSharedTextureHandle) GPU Grounding: PASS\n";
 }
 
+void testAsyncLatestFrameRingGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr NSUInteger kW = 16;
+  constexpr NSUInteger kH = 16;
+  auto ring = std::make_shared<dxmt9::AsyncLatestFrameRingState>();
+
+  MTLTextureDescriptor* desc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  desc.storageMode = MTLStorageModePrivate;
+  desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  std::array<id<MTLTexture>, dxmt9::AsyncLatestFrameRingState::kSlotCount> slotTex{};
+  for (std::size_t i = 0; i < slotTex.size(); ++i) {
+    slotTex[i] = [dev newTextureWithDescriptor:desc];
+    check(slotTex[i] != nil, "async ring private slot texture alloc failed");
+  }
+
+  MTLTextureDescriptor* rbDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  rbDesc.storageMode = MTLStorageModeShared;
+  rbDesc.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> readback = [dev newTextureWithDescriptor:rbDesc];
+
+  auto renderFrame = [&](MTLClearColor col) {
+    std::uint64_t serial = 0u, gen = 0u;
+    const auto slotOpt = ring->acquireFreeSlot(serial, gen);
+    check(slotOpt.has_value(), "async ring acquireFreeSlot failed");
+    const std::size_t slot = *slotOpt;
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = slotTex[slot];
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].clearColor = col;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc endEncoding];
+    ring->markSubmitted(slot);
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "async ring producer CB failed");
+    ring->completeSubmitted(slot, serial, gen, true);
+  };
+
+  // Produce frame 1 (red) and frame 2 (green) before presenter latches.
+  renderFrame(MTLClearColorMake(1.0, 0.0, 0.0, 1.0));
+  renderFrame(MTLClearColorMake(0.0, 1.0, 0.0, 1.0));
+  check(ring->supersededCount() == 1u, "frame 2 must supersede frame 1 in GPU test");
+
+  std::uint64_t ls = 0u, lg = 0u;
+  const auto latched = ring->claimFreshestReady(ls, lg);
+  check(latched.has_value(), "async ring claimFreshestReady failed");
+
+  id<MTLCommandBuffer> blitCb = [q commandBuffer];
+  id<MTLBlitCommandEncoder> blit = [blitCb blitCommandEncoder];
+  [blit copyFromTexture:slotTex[*latched]
+            sourceSlice:0
+            sourceLevel:0
+           sourceOrigin:MTLOriginMake(0, 0, 0)
+             sourceSize:MTLSizeMake(kW, kH, 1)
+              toTexture:readback
+       destinationSlice:0
+       destinationLevel:0
+      destinationOrigin:MTLOriginMake(0, 0, 0)];
+  [blit endEncoding];
+  [blitCb commit];
+  [blitCb waitUntilCompleted];
+  check(blitCb.status == MTLCommandBufferStatusCompleted, "async ring blit CB failed");
+  ring->finishPresenting(*latched);
+
+  std::uint8_t px[4] = {};
+  [readback getBytes:px bytesPerRow:kW * 4 fromRegion:MTLRegionMake2D(4, 4, 1, 1) mipmapLevel:0];
+  // BGRA8Unorm green: B=0, G=255, R=0, A=255
+  check(px[0] == 0u && px[1] == 255u && px[2] == 0u && px[3] == 255u,
+        "async ring must present latest superseded frame (green)");
+
+  std::cout << "  Async Latest-Frame Ring (Supersession + Late-Latch) GPU Grounding: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -1643,6 +1726,7 @@ int main() {
       testYuvStretchRectDecodeGpuGrounding(dev, q);
       testHdrPresentShaderGpuGrounding(dev, q);
       testCrossProcessMachSharedTextureGpuGrounding(dev, q);
+      testAsyncLatestFrameRingGpuGrounding(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "semantics_metal_gpu_oracle_spec FAIL: " << ex.what() << "\n";
       return 1;
