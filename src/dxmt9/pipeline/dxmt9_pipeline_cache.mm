@@ -383,8 +383,8 @@ struct StageIrCacheKeyHash {
     m(k.bytecodeHash);
     m(k.vertexDeclHash);
     m(k.clipPlaneMask);
-    m((k.isVertex ? 1ull : 0ull) | (k.tex0Bound ? 2ull : 0ull) |
-      (k.msaaSampleMask ? 4ull : 0ull) | (k.strictFloatEmulation ? 8ull : 0ull));
+    m((k.isVertex ? 1ull : 0ull) | (k.tex0Bound ? 2ull : 0ull) | (k.msaaSampleMask ? 4ull : 0ull) |
+      (k.strictFloatEmulation ? 8ull : 0ull));
     return static_cast<std::size_t>(h);
   }
 };
@@ -606,12 +606,12 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
                                       bool pixelFogAllowed = true) noexcept {
   StageAirCacheKey k{};
   k.bytecodeHash = hashShaderBytecodeIdentity(shader);
-  k.debugEnvKey = key.debugEnvKey ^
-                  (util::generated::usesStrictFloatEmulation(
-                       static_cast<util::generated::FloatEmulationMode>(
-                           util::runtimeConfig().floatEmulation))
-                       ? (1ull << 63)
-                       : 0ull);
+  k.debugEnvKey =
+      key.debugEnvKey ^
+      (util::generated::usesStrictFloatEmulation(
+           static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation))
+           ? (1ull << 63)
+           : 0ull);
   k.vsOutLayoutHash = hashVsOutLayoutFull(ctx.vsOutLayout);
   k.isVertex = isVertex;
   u64 h = 14695981039346656037ull;

@@ -212,8 +212,10 @@ void applyTexMem16(RuntimeConfig& c) noexcept {
 // --- Static exe basename lists (all lowercase) ---
 
 #define DXMT9_EXES(name, ...) constexpr const char* const name[] = {__VA_ARGS__}
-#define DXMT9_ENTRY(slug, exes, parent, app1, app2, fn) \
-  AppProfileEntry { slug, exes, static_cast<std::uint8_t>(std::size(exes)), parent, app1, app2, fn }
+#define DXMT9_ENTRY(slug, exes, parent, app1, app2, fn)                            \
+  AppProfileEntry {                                                                \
+    slug, exes, static_cast<std::uint8_t>(std::size(exes)), parent, app1, app2, fn \
+  }
 
 DXMT9_EXES(kGtaSa, "gta_sa.exe", "gta-sa.exe", "bully.exe");
 DXMT9_EXES(kGtaIv, "gtaiv.exe", "playgtaiv.exe", "launchgtaiv.exe", "eflc.exe");

@@ -75,36 +75,36 @@ constexpr AdapterLuidPair computeAdapterLuidFromRegistryId(std::uint64_t registr
 
 constexpr std::uint32_t d3d9FormatToDxgiFormat(std::uint32_t d3d9Fmt) noexcept {
   switch (d3d9Fmt) {
-    case 21u:   // D3DFMT_A8R8G8B8
+    case 21u:      // D3DFMT_A8R8G8B8
       return 87u;  // DXGI_FORMAT_B8G8R8A8_UNORM
-    case 22u:   // D3DFMT_X8R8G8B8
+    case 22u:      // D3DFMT_X8R8G8B8
       return 88u;  // DXGI_FORMAT_B8G8R8X8_UNORM
-    case 28u:   // D3DFMT_A8
+    case 28u:      // D3DFMT_A8
       return 65u;  // DXGI_FORMAT_A8_UNORM
-    case 32u:   // D3DFMT_A8B8G8R8
-    case 33u:   // D3DFMT_X8B8G8R8
+    case 32u:      // D3DFMT_A8B8G8R8
+    case 33u:      // D3DFMT_X8B8G8R8
       return 28u;  // DXGI_FORMAT_R8G8B8A8_UNORM
-    case 35u:   // D3DFMT_A2R10G10B10
+    case 35u:      // D3DFMT_A2R10G10B10
       return 24u;  // DXGI_FORMAT_R10G10B10A2_UNORM
-    case 50u:   // D3DFMT_L8
+    case 50u:      // D3DFMT_L8
       return 61u;  // DXGI_FORMAT_R8_UNORM
-    case 75u:   // D3DFMT_D24S8
+    case 75u:      // D3DFMT_D24S8
       return 45u;  // DXGI_FORMAT_D24_UNORM_S8_UINT
-    case 80u:   // D3DFMT_D16
+    case 80u:      // D3DFMT_D16
       return 55u;  // DXGI_FORMAT_D16_UNORM
-    case 82u:   // D3DFMT_D32F_LOCKABLE
+    case 82u:      // D3DFMT_D32F_LOCKABLE
       return 40u;  // DXGI_FORMAT_D32_FLOAT
-    case 111u:  // D3DFMT_R16F
+    case 111u:     // D3DFMT_R16F
       return 54u;  // DXGI_FORMAT_R16_FLOAT
-    case 112u:  // D3DFMT_G16R16F
+    case 112u:     // D3DFMT_G16R16F
       return 34u;  // DXGI_FORMAT_R16G16_FLOAT
-    case 113u:  // D3DFMT_A16B16G16R16F
+    case 113u:     // D3DFMT_A16B16G16R16F
       return 10u;  // DXGI_FORMAT_R16G16B16A16_FLOAT
-    case 114u:  // D3DFMT_R32F
+    case 114u:     // D3DFMT_R32F
       return 41u;  // DXGI_FORMAT_R32_FLOAT
-    case 115u:  // D3DFMT_G32R32F
+    case 115u:     // D3DFMT_G32R32F
       return 16u;  // DXGI_FORMAT_R32G32_FLOAT
-    case 116u:  // D3DFMT_A32B32G32A32F
+    case 116u:     // D3DFMT_A32B32G32A32F
       return 2u;   // DXGI_FORMAT_R32G32B32A32_FLOAT
     default:
       return 0u;
@@ -113,36 +113,36 @@ constexpr std::uint32_t d3d9FormatToDxgiFormat(std::uint32_t d3d9Fmt) noexcept {
 
 constexpr std::uint32_t dxgiFormatToD3d9Format(std::uint32_t dxgiFmt) noexcept {
   switch (dxgiFmt) {
-    case 2u:   // DXGI_FORMAT_R32G32B32A32_FLOAT
+    case 2u:        // DXGI_FORMAT_R32G32B32A32_FLOAT
       return 116u;  // D3DFMT_A32B32G32A32F
-    case 10u:  // DXGI_FORMAT_R16G16B16A16_FLOAT
+    case 10u:       // DXGI_FORMAT_R16G16B16A16_FLOAT
       return 113u;  // D3DFMT_A16B16G16R16F
-    case 16u:  // DXGI_FORMAT_R32G32_FLOAT
+    case 16u:       // DXGI_FORMAT_R32G32_FLOAT
       return 115u;  // D3DFMT_G32R32F
-    case 24u:  // DXGI_FORMAT_R10G10B10A2_UNORM
-      return 35u;  // D3DFMT_A2R10G10B10
-    case 28u:  // DXGI_FORMAT_R8G8B8A8_UNORM
-      return 32u;  // D3DFMT_A8B8G8R8
-    case 34u:  // DXGI_FORMAT_R16G16_FLOAT
+    case 24u:       // DXGI_FORMAT_R10G10B10A2_UNORM
+      return 35u;   // D3DFMT_A2R10G10B10
+    case 28u:       // DXGI_FORMAT_R8G8B8A8_UNORM
+      return 32u;   // D3DFMT_A8B8G8R8
+    case 34u:       // DXGI_FORMAT_R16G16_FLOAT
       return 112u;  // D3DFMT_G16R16F
-    case 40u:  // DXGI_FORMAT_D32_FLOAT
-      return 82u;  // D3DFMT_D32F_LOCKABLE
-    case 41u:  // DXGI_FORMAT_R32_FLOAT
+    case 40u:       // DXGI_FORMAT_D32_FLOAT
+      return 82u;   // D3DFMT_D32F_LOCKABLE
+    case 41u:       // DXGI_FORMAT_R32_FLOAT
       return 114u;  // D3DFMT_R32F
-    case 45u:  // DXGI_FORMAT_D24_UNORM_S8_UINT
-      return 75u;  // D3DFMT_D24S8
-    case 54u:  // DXGI_FORMAT_R16_FLOAT
+    case 45u:       // DXGI_FORMAT_D24_UNORM_S8_UINT
+      return 75u;   // D3DFMT_D24S8
+    case 54u:       // DXGI_FORMAT_R16_FLOAT
       return 111u;  // D3DFMT_R16F
-    case 55u:  // DXGI_FORMAT_D16_UNORM
-      return 80u;  // D3DFMT_D16
-    case 61u:  // DXGI_FORMAT_R8_UNORM
-      return 50u;  // D3DFMT_L8
-    case 65u:  // DXGI_FORMAT_A8_UNORM
-      return 28u;  // D3DFMT_A8
-    case 87u:  // DXGI_FORMAT_B8G8R8A8_UNORM
-      return 21u;  // D3DFMT_A8R8G8B8
-    case 88u:  // DXGI_FORMAT_B8G8R8X8_UNORM
-      return 22u;  // D3DFMT_X8R8G8B8
+    case 55u:       // DXGI_FORMAT_D16_UNORM
+      return 80u;   // D3DFMT_D16
+    case 61u:       // DXGI_FORMAT_R8_UNORM
+      return 50u;   // D3DFMT_L8
+    case 65u:       // DXGI_FORMAT_A8_UNORM
+      return 28u;   // D3DFMT_A8
+    case 87u:       // DXGI_FORMAT_B8G8R8A8_UNORM
+      return 21u;   // D3DFMT_A8R8G8B8
+    case 88u:       // DXGI_FORMAT_B8G8R8X8_UNORM
+      return 22u;   // D3DFMT_X8R8G8B8
     default:
       return 0u;
   }
@@ -435,8 +435,8 @@ public:
     runtimeData.desc2d.usage = 0u;  // D3D11_USAGE_DEFAULT
     // D3D11_BIND_SHADER_RESOURCE (0x8) | optional RENDER_TARGET (0x20) / DEPTH_STENCIL (0x40)
     std::uint32_t bindFlags = 0x8u;
-    if ((d3d9Usage & 0x1u) != 0u) bindFlags |= 0x20u;   // D3DUSAGE_RENDERTARGET
-    if ((d3d9Usage & 0x2u) != 0u) bindFlags |= 0x40u;   // D3DUSAGE_DEPTHSTENCIL
+    if ((d3d9Usage & 0x1u) != 0u) bindFlags |= 0x20u;  // D3DUSAGE_RENDERTARGET
+    if ((d3d9Usage & 0x2u) != 0u) bindFlags |= 0x40u;  // D3DUSAGE_DEPTHSTENCIL
     runtimeData.desc2d.bindFlags = bindFlags;
     runtimeData.desc2d.cpuAccessFlags = 0u;
     runtimeData.desc2d.miscFlags = 0x2u;  // D3D11_RESOURCE_MISC_SHARED

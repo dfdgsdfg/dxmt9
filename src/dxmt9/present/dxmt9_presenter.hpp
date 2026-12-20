@@ -349,7 +349,7 @@ private:
   // so steady-state Present avoids copying/dereferencing std::shared_future per frame.
   metal_base::MtlRenderPipelineRef resolvePipeline(bool opaqueAlpha, bool applyGamma);
   metal_base::MtlRenderPipelineRef resolveHdrPipeline(bool opaqueAlpha, bool sourceIsFloat,
-                                                     bool applyGamma);
+                                                      bool applyGamma);
   std::array<metal_base::MtlRenderPipelineHandle, 4> resolvedPipelines_{};
   std::array<metal_base::MtlRenderPipelineHandle, 8> resolvedHdrPipelines_{};
   std::array<std::shared_future<metal_base::MtlRenderPipelineHandle>, 8> hdrPipelines_{};

@@ -1206,9 +1206,8 @@ vertex VSOutAir vs_flat_air(const device Vert* v [[buffer(0)]], uint vid [[verte
   id<MTLLibrary> mslLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:flatMsl.c_str()]
                                             options:nil
                                               error:&err];
-  check(mslLib != nil,
-        "flat FFP MSL compile failed: " +
-            std::string(err ? err.localizedDescription.UTF8String : "unknown"));
+  check(mslLib != nil, "flat FFP MSL compile failed: " +
+                           std::string(err ? err.localizedDescription.UTF8String : "unknown"));
   id<MTLFunction> mslFs = [mslLib newFunctionWithName:@"dxmt9_fs"];
   check(mslFs != nil, "flat FFP MSL missing dxmt9_fs");
 
@@ -1223,9 +1222,8 @@ vertex VSOutAir vs_flat_air(const device Vert* v [[buffer(0)]], uint vid [[verte
       dispatch_data_create(airRes->metallibBytes.data(), airRes->metallibBytes.size(),
                            dispatch_get_main_queue(), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> airLib = [dev newLibraryWithData:airData error:&err];
-  check(airLib != nil,
-        "flat FFP Direct AIR newLibraryWithData failed: " +
-            std::string(err ? err.localizedDescription.UTF8String : "unknown"));
+  check(airLib != nil, "flat FFP Direct AIR newLibraryWithData failed: " +
+                           std::string(err ? err.localizedDescription.UTF8String : "unknown"));
   id<MTLFunction> airFs = [airLib newFunctionWithName:@"dxmt9_fs"];
   check(airFs != nil, "flat FFP Direct AIR missing dxmt9_fs");
 
@@ -1342,9 +1340,8 @@ void testYuvStretchRectDecodeGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue>
     id<MTLLibrary> fsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:fsSrc.c_str()]
                                              options:nil
                                                error:&fErr];
-    check(fsLib != nil,
-          std::string(label) + " FS compile failed: " +
-              std::string(fErr ? fErr.localizedDescription.UTF8String : "unknown"));
+    check(fsLib != nil, std::string(label) + " FS compile failed: " +
+                            std::string(fErr ? fErr.localizedDescription.UTF8String : "unknown"));
     MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
     pd.vertexFunction = vsFn;
     pd.fragmentFunction = [fsLib newFunctionWithName:@"dxmt9_fs"];
@@ -1840,7 +1837,9 @@ void testStrictFloatEmulationGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue>
   const float nanVal = std::numeric_limits<float>::quiet_NaN();
   const float infVal = std::numeric_limits<float>::infinity();
   Inputs in{{0.0f, infVal, 0.0f, 3.0f}, {infVal, 0.0f, nanVal, 4.0f}};
-  id<MTLBuffer> buf = [dev newBufferWithBytes:&in length:sizeof(in) options:MTLResourceStorageModeShared];
+  id<MTLBuffer> buf = [dev newBufferWithBytes:&in
+                                       length:sizeof(in)
+                                      options:MTLResourceStorageModeShared];
 
   MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
   rpd.colorAttachments[0].texture = colorOut;
@@ -1870,8 +1869,8 @@ void testStrictFloatEmulationGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue>
   dec.minor = 0u;
   dec.hash = 0x57f10a71ull;
   auto reg = [](std::uint32_t type, std::uint32_t num, std::uint32_t swizOrMask) {
-    return (0x80000000u) | ((type & 0x7u) << 28u) | ((type & 0x18u) << 8u) |
-           (swizOrMask << 16u) | (num & 0x7ffu);
+    return (0x80000000u) | ((type & 0x7u) << 28u) | ((type & 0x18u) << 8u) | (swizOrMask << 16u) |
+           (num & 0x7ffu);
   };
   dxmt9::d3d9bc::D3DDecodedInstruction mulInst{};
   mulInst.opcode = dxmt9::d3d9bc::kD3DSIO_MUL;

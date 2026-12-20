@@ -582,10 +582,9 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   key.alphaTestFunc = state::resolveFragmentAlphaTestMode(hot.renderStates);
   key.alphaTestActive = key.alphaTestFunc != 0u;
   key.fogConfig = fogAllowed ? state::resolveFragmentFogConfig(hot.renderStates) : 0u;
-  key.flatShading =
-      core::flatStateOr(hot.renderStates, core::RS_SHADE_MODE,
-                        static_cast<u32>(core::ShadeMode::Gouraud)) ==
-      static_cast<u32>(core::ShadeMode::Flat);
+  key.flatShading = core::flatStateOr(hot.renderStates, core::RS_SHADE_MODE,
+                                      static_cast<u32>(core::ShadeMode::Gouraud)) ==
+                    static_cast<u32>(core::ShadeMode::Flat);
   // R-FORMAT-13: alpha-to-coverage is driven by the cross-vendor render-state
   // hack on D3DRS_ADAPTIVETESS_Y. Writing the ATOC FOURCC (or the ATI A2M1
   // alias) enables it; 0, the A2M0 alias, or any other value leaves it
@@ -650,9 +649,8 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.alphaTestFunc = state::resolveFragmentAlphaTestMode(input.renderStates);
   key.alphaTestActive = key.alphaTestFunc != 0u;
   key.fogConfig = fogAllowed ? state::resolveFragmentFogConfig(input.renderStates) : 0u;
-  key.flatShading =
-      stateOr(core::RS_SHADE_MODE, static_cast<u32>(core::ShadeMode::Gouraud)) ==
-      static_cast<u32>(core::ShadeMode::Flat);
+  key.flatShading = stateOr(core::RS_SHADE_MODE, static_cast<u32>(core::ShadeMode::Gouraud)) ==
+                    static_cast<u32>(core::ShadeMode::Flat);
   const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
   const u32 pointSize = stateOr(core::RS_POINTSIZE, 0u);
   key.alphaToCoverage = convert::generated::alphaToCoverageEnabled(adaptiveTessY, pointSize);

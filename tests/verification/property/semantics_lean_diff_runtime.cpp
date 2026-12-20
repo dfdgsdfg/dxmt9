@@ -573,9 +573,11 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(gd.copyBytes, eCpy);
     // F-QUERY-1.4: strict NoEarlyResult when both immediate knobs are off, and
     // non-EVENT / Building / invalid flags never complete immediately.
-    CHECK(!dxmt9::d3d9::generated::queryAllowsImmediateCompletion(c.qt, phase, c.gfl, false, false));
+    CHECK(
+        !dxmt9::d3d9::generated::queryAllowsImmediateCompletion(c.qt, phase, c.gfl, false, false));
     if (c.qt != 8u || phase != dxmt9::d3d9::generated::QueryApiPhase::Issued || c.gfl > 1u) {
-      CHECK(!dxmt9::d3d9::generated::queryAllowsImmediateCompletion(c.qt, phase, c.gfl, true, true));
+      CHECK(
+          !dxmt9::d3d9::generated::queryAllowsImmediateCompletion(c.qt, phase, c.gfl, true, true));
     }
   }
   // F-CFG-1.3 / F-CORE-5.1..5.3 / F-BACK-7.1: spot-check reflected compat helpers.

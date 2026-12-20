@@ -230,11 +230,11 @@ private:
 // `pipeline::generated::stepJitPacerDelayNs` (R-BACK-6.18, F-BACK-6.1).
 class LowLatencyFramePacer {
 public:
-  static constexpr std::uint64_t kTargetBlockWaitNs = 2'000'000ull;   // 2.00 ms
-  static constexpr std::uint64_t kIncreaseThreshNs = 2'250'000ull;    // 2.25 ms
-  static constexpr std::uint64_t kLowGuardNs = 1'200'000ull;          // 1.20 ms
-  static constexpr std::uint64_t kMaxStepUpNs = 1'500'000ull;         // 1.50 ms
-  static constexpr std::uint64_t kMaxDelayNs = 15'000'000ull;         // 15.00 ms
+  static constexpr std::uint64_t kTargetBlockWaitNs = 2'000'000ull;  // 2.00 ms
+  static constexpr std::uint64_t kIncreaseThreshNs = 2'250'000ull;   // 2.25 ms
+  static constexpr std::uint64_t kLowGuardNs = 1'200'000ull;         // 1.20 ms
+  static constexpr std::uint64_t kMaxStepUpNs = 1'500'000ull;        // 1.50 ms
+  static constexpr std::uint64_t kMaxDelayNs = 15'000'000ull;        // 15.00 ms
 
   void configure(util::LowLatencyPacerMode mode) noexcept {
     if (mode_ != mode) {
@@ -272,13 +272,14 @@ public:
     }
     constexpr double kAlpha = 0.15;
     if (gpuExecNs > 0u) {
-      emaGpuNs_ = emaGpuNs_ == 0.0 ? static_cast<double>(gpuExecNs)
-                                   : emaGpuNs_ * (1.0 - kAlpha) + static_cast<double>(gpuExecNs) * kAlpha;
+      emaGpuNs_ = emaGpuNs_ == 0.0
+                      ? static_cast<double>(gpuExecNs)
+                      : emaGpuNs_ * (1.0 - kAlpha) + static_cast<double>(gpuExecNs) * kAlpha;
     }
     if (cpuBuildNs > 0u) {
-      emaCpuBuildNs_ = emaCpuBuildNs_ == 0.0
-                           ? static_cast<double>(cpuBuildNs)
-                           : emaCpuBuildNs_ * (1.0 - kAlpha) + static_cast<double>(cpuBuildNs) * kAlpha;
+      emaCpuBuildNs_ = emaCpuBuildNs_ == 0.0 ? static_cast<double>(cpuBuildNs)
+                                             : emaCpuBuildNs_ * (1.0 - kAlpha) +
+                                                   static_cast<double>(cpuBuildNs) * kAlpha;
     }
     if (emaGpuNs_ > emaCpuBuildNs_) {
       const auto raw = static_cast<std::uint64_t>(emaGpuNs_ - emaCpuBuildNs_);

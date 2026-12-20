@@ -1118,10 +1118,9 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
     case kD3DSIO_MUL: {
       ValueId a = b.readSrc(inst, 1u, hint);
       ValueId rhs = b.readSrc(inst, 2u, hint);
-      emitFinalWrite(b.strictFloatEmulation
-                         ? b.emitStrictMul4(a, rhs, hint)
-                         : b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, a, rhs},
-                                       hint));
+      emitFinalWrite(b.strictFloatEmulation ? b.emitStrictMul4(a, rhs, hint)
+                                            : b.emitValue(ValueType::f32Ty(4u),
+                                                          BinaryOp{BinaryKind::Mul, a, rhs}, hint));
       return;
     }
 
@@ -1131,8 +1130,7 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       ValueId c = b.readSrc(inst, 3u, hint);
       if (b.strictFloatEmulation) {
         ValueId prod = b.emitStrictMul4(a, rhs, hint);
-        emitFinalWrite(
-            b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, prod, c}, hint));
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, prod, c}, hint));
       } else {
         emitFinalWrite(
             b.emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, a, rhs, c}, hint));

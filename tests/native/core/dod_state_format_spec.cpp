@@ -216,17 +216,20 @@ void testUnsupportedFormatBehavior() {
 void testYuvAndColorKeyPolicyAreExplicitlyUnsupported() {
   using dxmt9::d3d9::devicec::fmtFromD3D;
 
-  checkEq(fmtFromD3D(fourcc('Y', 'U', 'Y', '2')), Format::Unknown,
-          "YUY2 is not mapped to a shader-readable core format");
-  checkEq(fmtFromD3D(fourcc('U', 'Y', 'V', 'Y')), Format::Unknown,
-          "UYVY is not mapped to a shader-readable core format");
-  checkEq(fmtFromD3D(fourcc('Y', 'V', '1', '2')), Format::Unknown,
-          "YV12 is not mapped to a shader-readable core format");
+  checkEq(fmtFromD3D(fourcc('Y', 'U', 'Y', '2')), Format::YUY2,
+          "YUY2 maps to the planar/packed YUV StretchRect core format");
+  checkEq(fmtFromD3D(fourcc('U', 'Y', 'V', 'Y')), Format::UYVY,
+          "UYVY maps to the planar/packed YUV StretchRect core format");
+  checkEq(fmtFromD3D(fourcc('Y', 'V', '1', '2')), Format::YV12,
+          "YV12 maps to the planar/packed YUV StretchRect core format");
+  checkEq(fmtFromD3D(fourcc('N', 'V', '1', '2')), Format::NV12,
+          "NV12 maps to the planar/packed YUV StretchRect core format");
 
   auto factory = makeFactory();
-  checkEq(factory.checkDeviceFormat(0, fmtFromD3D(fourcc('Y', 'U', 'Y', '2')), UsageTexture),
-          D3DERR_NOTAVAILABLE,
-          "YUV texture formats remain unavailable until conversion/layout support exists");
+  checkEq(factory.checkDeviceFormat(0, Format::YUY2, 0u), D3D_OK,
+          "YUV offscreen StretchRect formats are accepted with usage=0");
+  checkEq(factory.checkDeviceFormat(0, Format::YUY2, UsageRenderTarget), D3DERR_NOTAVAILABLE,
+          "YUV formats remain unsupported as render targets");
   checkEq(factory.checkDeviceFormat(0, Format::Unknown, UsageTexture), D3DERR_NOTAVAILABLE,
           "color-key tests have no color-key-capable texture format policy in core");
 }

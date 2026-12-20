@@ -108,8 +108,7 @@ void testMaxDisplayResolutionsCap() {
       DisplayRow{1280, 720, 60, xrgb, 1},
   };
   const DisplayModes dedup(dupRows, std::nullopt, std::nullopt, 2u);
-  check(dedup.view(xrgb, false).size() == 2u &&
-            dedup.supports(1920, 1080, xrgb, 120, 1) &&
+  check(dedup.view(xrgb, false).size() == 2u && dedup.supports(1920, 1080, xrgb, 120, 1) &&
             !dedup.supports(1920, 1080, xrgb, 60, 1),
         "dedup under cap must prefer highest refresh rate when non-desktop");
 }

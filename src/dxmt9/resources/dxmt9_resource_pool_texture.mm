@@ -131,10 +131,10 @@ std::shared_ptr<DepthAliasBacking> Pool::acquireOrCreateDepthAliasBacking(
   const bool is16 = bucket == static_cast<u8>(util::generated::DepthAliasBucket::Depth16);
   metal_base::TextureDesc info{};
   info.type = metal_base::TextureType::Type2D;
-  info.pixel_format = is16 ? metal_base::PixelFormat::Depth16Unorm
-                           : (limits.supportsDepth32FloatStencil8
-                                  ? metal_base::PixelFormat::Depth32Float_Stencil8
-                                  : metal_base::PixelFormat::Depth24Unorm_Stencil8);
+  info.pixel_format =
+      is16 ? metal_base::PixelFormat::Depth16Unorm
+           : (limits.supportsDepth32FloatStencil8 ? metal_base::PixelFormat::Depth32Float_Stencil8
+                                                  : metal_base::PixelFormat::Depth24Unorm_Stencil8);
   info.width = w;
   info.height = h;
   info.depth = 1u;
@@ -152,7 +152,8 @@ std::shared_ptr<DepthAliasBacking> Pool::acquireOrCreateDepthAliasBacking(
   }
   auto backing = std::make_shared<DepthAliasBacking>();
   backing->texture = std::move(mtlTex);
-  backing->aliasGroupId = (1ull << 62) | nextDepthAliasGroupId_.fetch_add(1u, std::memory_order_relaxed);
+  backing->aliasGroupId =
+      (1ull << 62) | nextDepthAliasGroupId_.fetch_add(1u, std::memory_order_relaxed);
   depthAliasRegistry_[key] = backing;
   return backing;
 }
@@ -637,8 +638,8 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
         depthAliased = true;
       }
     }
-    const bool eligibleMemoryless = !depthAliased && tbdrOpts && supportsApple3_ && desc.discardable &&
-                                    !desc.lockable && !desc.shared &&
+    const bool eligibleMemoryless = !depthAliased && tbdrOpts && supportsApple3_ &&
+                                    desc.discardable && !desc.lockable && !desc.shared &&
                                     (desc.depthStencil || sc > 1u) &&
                                     baseStorage == metal_base::ResourceOptions::StorageModePrivate;
     auto makeSurfaceSrgbView = [&](const metal_base::MtlTextureHandle& baseTex) {

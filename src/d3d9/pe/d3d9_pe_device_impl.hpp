@@ -1412,7 +1412,8 @@ public:
       deferredWsiPending_ = false;
     }
     const auto& rtCfg = dxmt9::util::runtimeConfig();
-    if ((rtCfg.handleAltTab || rtCfg.deviceLossOnFocusLoss) && !windowedShadow_ && activeFocusHwnd) {
+    if ((rtCfg.handleAltTab || rtCfg.deviceLossOnFocusLoss) && !windowedShadow_ &&
+        activeFocusHwnd) {
       HWND fg = GetForegroundWindow();
       if (IsIconic(activeFocusHwnd) ||
           (fg != nullptr && fg != activeFocusHwnd && !IsChild(activeFocusHwnd, fg))) {

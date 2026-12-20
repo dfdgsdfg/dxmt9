@@ -192,8 +192,8 @@ void testHudFormattingAndThrottle() {
 void testAsyncLatestFrameRingAndJitPacer() {
   using dxmt9::AsyncLatestFrameRingState;
   using dxmt9::LowLatencyFramePacer;
-  using dxmt9::util::LowLatencyPacerMode;
   using dxmt9::pipeline::generated::asyncPresentEligible;
+  using dxmt9::util::LowLatencyPacerMode;
 
   // Strict Lean-proved async eligibility gate (R-BACK-6.17).
   check(asyncPresentEligible(true, true, false, false, false, false, false),
@@ -227,8 +227,7 @@ void testAsyncLatestFrameRingAndJitPacer() {
   ring.completeSubmitted(*slot2, s2, g2, true);
   std::uint64_t ls = 0, lg = 0;
   const auto latched = ring.claimFreshestReady(ls, lg);
-  check(latched.has_value() && *latched == *slot2 && ls == s2,
-        "presenter must latch frame 2");
+  check(latched.has_value() && *latched == *slot2 && ls == s2, "presenter must latch frame 2");
   ring.completeSubmitted(*slot1, s1, g1, true);
   ring.finishPresenting(*latched);
   std::uint64_t ls2 = 0, lg2 = 0;
@@ -296,8 +295,7 @@ void testAsyncLatestFrameRingAndJitPacer() {
 
   pacer.configure(LowLatencyPacerMode::Ema);
   pacer.observeFrame(0u, 0u, 1'000'000ull, 6'000'000ull, false, false);
-  check(pacer.recommendedDelayNs() == 5'000'000ull,
-        "EMA mode must pace CPU by gpuExec - cpuBuild");
+  check(pacer.recommendedDelayNs() == 5'000'000ull, "EMA mode must pace CPU by gpuExec - cpuBuild");
 }
 
 }  // namespace

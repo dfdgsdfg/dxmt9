@@ -292,7 +292,8 @@ std::string makeYuvStretchFragmentSource(u64 variantHash, core::Format yuvFormat
   } else {
     const bool isYuy2 = (yuvFormat == core::Format::YUY2);
     if (linear) {
-      out << "static inline float dxmt9_read_packed_luma(texture2d<float> tex0, uint x, uint y) {\n";
+      out << "static inline float dxmt9_read_packed_luma(texture2d<float> tex0, uint x, uint y) "
+             "{\n";
       out << "  float4 p = tex0.read(uint2(x >> 1u, y));\n";
       out << (isYuy2 ? "  return ((x & 1u) == 0u) ? p.r : p.b;\n"
                      : "  return ((x & 1u) == 0u) ? p.g : p.a;\n");
@@ -381,7 +382,8 @@ std::string makeHdrPresentFragmentSource(u64 variantHash, bool forceOpaqueAlpha,
   std::ostringstream out;
   out << "#include <metal_stdlib>\nusing namespace metal;\n";
   out << "struct VSOut { float4 position [[position, invariant]]; float2 uv; };\n";
-  out << "struct HdrPresentUniforms { float paperWhiteScale; float pad0; float pad1; float pad2; };\n";
+  out << "struct HdrPresentUniforms { float paperWhiteScale; float pad0; float pad1; float pad2; "
+         "};\n";
   if (applyGamma) {
     out << "struct GammaUniforms { ushort red[256]; ushort green[256]; ushort blue[256]; };\n";
   }
@@ -558,8 +560,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "struct VSOut {\n";
   out << "  float4 position [[position, invariant]];\n";
   if (vsoutEmitColor(options.vsOutLayout)) {
-    out << "  float4 color"
-        << colorInterpolationAttribute(options.flatColor, options.centroidColor) << ";\n";
+    out << "  float4 color" << colorInterpolationAttribute(options.flatColor, options.centroidColor)
+        << ";\n";
   }
   if (vsoutEmitSecondaryColor(options.vsOutLayout)) {
     out << "  float4 secondaryColor"

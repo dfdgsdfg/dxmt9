@@ -519,8 +519,8 @@ metal_base::MtlRenderPipelineRef Presenter::resolveHdrPipeline(bool opaqueAlpha,
 void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly) {
   metal_base::LayerProps props{};
   props.device = device_.handle;
-  props.pixel_format =
-      params.hdrEnabled ? metal_base::PixelFormat::RGBA16Float : metal_base::PixelFormat::BGRA8Unorm;
+  props.pixel_format = params.hdrEnabled ? metal_base::PixelFormat::RGBA16Float
+                                         : metal_base::PixelFormat::BGRA8Unorm;
   props.hdr_enabled = params.hdrEnabled;
   props.hdr_paper_white_nits = params.hdrPaperWhiteNits;
   props.hdr_max_nits = params.hdrMaxNits;
@@ -653,14 +653,11 @@ void Presenter::runAsyncPresentLoop() {
         continue;
       }
       const std::size_t slot = *slotOpt;
-      id<MTLTexture> srcTex = asyncSlotTextures_[slot]
-                                  ? metal_direct::mtlTexture(asyncSlotTextures_[slot])
-                                  : nil;
+      id<MTLTexture> srcTex =
+          asyncSlotTextures_[slot] ? metal_direct::mtlTexture(asyncSlotTextures_[slot]) : nil;
       id<MTLTexture> dstTex = [drawable texture];
       id<MTLCommandQueue> q =
-          asyncPresentQueue_
-              ? metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_)
-              : nil;
+          asyncPresentQueue_ ? metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_) : nil;
       if (!srcTex || !dstTex || !q || [srcTex width] != [dstTex width] ||
           [srcTex height] != [dstTex height] || [srcTex pixelFormat] != [dstTex pixelFormat]) {
         ring->finishPresenting(slot);
@@ -708,8 +705,7 @@ void Presenter::shutdownAsyncPresenter() {
   }
   if (asyncPresentQueue_) {
     @autoreleasepool {
-      id<MTLCommandQueue> q =
-          metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_);
+      id<MTLCommandQueue> q = metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_);
       if (q) {
         id<MTLCommandBuffer> drainCb = [q commandBuffer];
         if (drainCb) {
@@ -897,8 +893,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                                 sourceFmtProbe == MTLPixelFormatRGBA32Float ||
                                 sourceFmtProbe == MTLPixelFormatRG11B10Float);
     const auto sdrPipeline = resolvePipeline(params.opaqueAlpha, applyGamma);
-    const auto pipeline = hdrActive ? resolveHdrPipeline(params.opaqueAlpha, sourceIsFloat, applyGamma)
-                                    : sdrPipeline;
+    const auto pipeline =
+        hdrActive ? resolveHdrPipeline(params.opaqueAlpha, sourceIsFloat, applyGamma) : sdrPipeline;
     if (!pipeline || !sdrPipeline) {
       presentimpl::traceEvent("pipeline.nil", params.seqId, hwnd_);
       return result;
@@ -970,8 +966,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
 
     lowLatencyPacer_.configure(static_cast<util::LowLatencyPacerMode>(rtCfg.lowLatencyPacer));
     const bool isFifoPaced = params.displaySyncEnabled || params.minimumPresentDuration > 0.0;
-    if (!output_ && !useAsyncRing &&
-        lowLatencyPacer_.mode() != util::LowLatencyPacerMode::Off) {
+    if (!output_ && !useAsyncRing && lowLatencyPacer_.mode() != util::LowLatencyPacerMode::Off) {
       const std::uint64_t jitDelayNs = lowLatencyPacer_.recommendedDelayNs();
       if (jitDelayNs > 0u) {
         std::this_thread::sleep_for(std::chrono::nanoseconds(jitDelayNs));
@@ -1044,8 +1039,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       lowLatencyPacer_.reset();
       if (params.useClockPacing && params.clockHz >= 24.0) {
         const auto nowNs = static_cast<std::uint64_t>(CACurrentMediaTime() * 1.0e9);
-        const std::uint64_t targetNs =
-            clockScheduler_.occludedSleepTargetNs(nowNs, params.clockHz);
+        const std::uint64_t targetNs = clockScheduler_.occludedSleepTargetNs(nowNs, params.clockHz);
         if (targetNs > nowNs) {
           std::this_thread::sleep_for(std::chrono::nanoseconds(targetNs - nowNs));
         } else {
@@ -1056,8 +1050,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       presentimpl::traceEvent("nextDrawable.nil", params.seqId, hwnd_);
       return result;
     }
-    if (!output_ && !useAsyncRing &&
-        lowLatencyPacer_.mode() != util::LowLatencyPacerMode::Off) {
+    if (!output_ && !useAsyncRing && lowLatencyPacer_.mode() != util::LowLatencyPacerMode::Off) {
       lowLatencyPacer_.observeFrame(acquireWaitNs, 0u, 0u, 0u, isFifoPaced, /*dropped=*/false);
     }
     result.acquired = true;
@@ -1069,8 +1062,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         float paperWhiteScale;
         float pad[3];
       };
-      const float scale =
-          sourceIsFloat ? 1.0f : std::max(0.1f, rtCfg.hdrPaperWhiteNits / 203.0f);
+      const float scale = sourceIsFloat ? 1.0f : std::max(0.1f, rtCfg.hdrPaperWhiteNits / 203.0f);
       const HdrPresentUniforms u{scale, {0.0f, 0.0f, 0.0f}};
       hdrGpuAddr = uploadBytes.invoke(&u, sizeof(u));
       if (!hdrGpuAddr) {
@@ -1093,15 +1085,15 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
           rec.auxFsTable ? rec.auxFsTable : rec.fsTable);
       id<CAMetalDrawable> mtlDrawableObj = drawable ? metal_direct::mtlDrawable(drawable) : nil;
-      id<MTLTexture> drawableMtlTex =
-          (output_ || useAsyncRing) ? metal_direct::mtlTexture(outputTarget.texture)
-                                    : [mtlDrawableObj texture];
-      const auto drawableWidth =
-          (output_ || useAsyncRing) ? outputTarget.width
-                                    : static_cast<std::uint64_t>([drawableMtlTex width]);
-      const auto drawableHeight =
-          (output_ || useAsyncRing) ? outputTarget.height
-                                    : static_cast<std::uint64_t>([drawableMtlTex height]);
+      id<MTLTexture> drawableMtlTex = (output_ || useAsyncRing)
+                                          ? metal_direct::mtlTexture(outputTarget.texture)
+                                          : [mtlDrawableObj texture];
+      const auto drawableWidth = (output_ || useAsyncRing)
+                                     ? outputTarget.width
+                                     : static_cast<std::uint64_t>([drawableMtlTex width]);
+      const auto drawableHeight = (output_ || useAsyncRing)
+                                      ? outputTarget.height
+                                      : static_cast<std::uint64_t>([drawableMtlTex height]);
       const auto fallbackWidth = static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.width));
       const auto fallbackHeight = static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.height));
       const auto targetWidth = drawableWidth ? drawableWidth : fallbackWidth;
@@ -1393,9 +1385,9 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
               setLabel:[NSString stringWithFormat:@"PresentMirror4[seq=%llu]",
                                                   static_cast<unsigned long long>(params.seqId)]];
           [mirrorEnc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
-          [mirrorEnc setRenderPipelineState:metal_direct::mtlRenderPipeline(
-                                                metal_base::MtlRenderPipelineRef{
-                                                    sdrPipeline.handle})];
+          [mirrorEnc
+              setRenderPipelineState:metal_direct::mtlRenderPipeline(
+                                         metal_base::MtlRenderPipelineRef{sdrPipeline.handle})];
           [fsTable setTexture:[sourceMtlTex gpuResourceID] atIndex:0];
           if (sampler_) {
             [fsTable setSamplerState:[metal_direct::mtlSampler(

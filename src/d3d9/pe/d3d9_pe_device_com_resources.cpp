@@ -404,9 +404,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
   // F-CORE-2.2: base D3D9 rejects Reset() with live user POOL_DEFAULT refs and
   // enters DEVICENOTRESET; D3D9Ex permits POOL_DEFAULT survival and never enters
   // DEVICENOTRESET.
-  if (dxmt9::util::generated::resetBlockedWithPolicy(
-          extended_, defaultPoolResourceRefs_.load(std::memory_order_acquire),
-          dxmt9::util::runtimeConfig().countLosableResources)) {
+  const auto liveDefault = defaultPoolResourceRefs_.load(std::memory_order_acquire);
+  const bool resetBlocked =
+      dxmt9::util::runtimeConfig().countLosableResources
+          ? dxmt9::d3d9::generated::resetPoolDefaultBlocked(extended_, liveDefault)
+          : dxmt9::util::generated::resetBlockedWithPolicy(extended_, liveDefault, false);
+  if (resetBlocked) {
     if (!clearPeStateTracking()) {
       if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
       return D3DERR_DEVICELOST;
@@ -684,10 +687,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
         bool exported = false;
         {
           std::lock_guard lock(gD3dkmtMutex);
-          exported = gD3dkmtCtx->exportSharedTexture2D(w, h, levels, usage,
-                                                       static_cast<uint32_t>(fmt),
-                                                       machHandle.machPortName, globalShare,
-                                                       localKmtResource);
+          exported = gD3dkmtCtx->exportSharedTexture2D(
+              w, h, levels, usage, static_cast<uint32_t>(fmt), machHandle.machPortName, globalShare,
+              localKmtResource);
         }
         if (exported) {
           sharedValue = globalShare;

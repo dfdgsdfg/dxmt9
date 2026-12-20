@@ -416,9 +416,9 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
   for (const auto& c : flagCases) {
     unsigned long long expBits = ~0ull;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expBits), 1);
-    const std::uint64_t got = shaders::generated::encodePixelAirFlagBits(
-        c.useFc, c.fcFog, c.alpha, c.fog, c.sA, c.sF, c.lod, c.bank, c.ms, c.fw, c.fdw, c.ps,
-        c.flat);
+    const std::uint64_t got =
+        shaders::generated::encodePixelAirFlagBits(c.useFc, c.fcFog, c.alpha, c.fog, c.sA, c.sF,
+                                                   c.lod, c.bank, c.ms, c.fw, c.fdw, c.ps, c.flat);
     CHECK_EQ(got, static_cast<std::uint64_t>(expBits));
   }
   // Explicit regression check for the R-VERIF-31 cache-collision fix:

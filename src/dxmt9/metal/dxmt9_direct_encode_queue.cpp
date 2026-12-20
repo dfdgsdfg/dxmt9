@@ -116,7 +116,8 @@ bool DirectEncodeQueue::enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIf
                                          std::uint64_t* outPresentOrdinal,
                                          std::uint64_t* outFifoOrdinal,
                                          std::uint64_t* outChunkSeqId) {
-  return enqueueWireChunkPreserve(chunk, waitIfFull, outPresentOrdinal, outFifoOrdinal,
+  ValidatedWireChunk owned = std::move(chunk);
+  return enqueueWireChunkPreserve(owned, waitIfFull, outPresentOrdinal, outFifoOrdinal,
                                   outChunkSeqId);
 }
 

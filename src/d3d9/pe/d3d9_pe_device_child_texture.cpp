@@ -1547,10 +1547,9 @@ IDirect3DTexture9* CreatePeTexture(D9CTexture* texture, IDirect3DDevice9* device
                                    std::uint64_t vidmemChargedBytes, std::uint32_t localKmtResource,
                                    void (*destroyKmtResource)(void*, std::uint32_t) noexcept,
                                    void* kmtResourceCtx) noexcept {
-  return peNewNoexcept<D3D9TextureImpl>(texture, device, recorder, userMemory, userMemoryPitch,
-                                        seededDesc, seededLevelCount, seededIdentity,
-                                        vidmemChargedBytes, localKmtResource, destroyKmtResource,
-                                        kmtResourceCtx);
+  return peNewNoexcept<D3D9TextureImpl>(
+      texture, device, recorder, userMemory, userMemoryPitch, seededDesc, seededLevelCount,
+      seededIdentity, vidmemChargedBytes, localKmtResource, destroyKmtResource, kmtResourceCtx);
 }
 
 IDirect3DVolumeTexture9* CreatePeVolumeTexture(

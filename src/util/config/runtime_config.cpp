@@ -706,12 +706,14 @@ std::string extractCommandLineGameArg(std::string_view cmdLine) {
   std::size_t i = 0;
   const std::size_t n = cmdLine.size();
   while (i < n) {
-    while (i < n && std::isspace(static_cast<unsigned char>(cmdLine[i]))) ++i;
+    while (i < n && std::isspace(static_cast<unsigned char>(cmdLine[i])))
+      ++i;
     if (i >= n) break;
     std::string token;
     if (cmdLine[i] == '"') {
       ++i;
-      while (i < n && cmdLine[i] != '"') token.push_back(cmdLine[i++]);
+      while (i < n && cmdLine[i] != '"')
+        token.push_back(cmdLine[i++]);
       if (i < n) ++i;
     } else {
       while (i < n && !std::isspace(static_cast<unsigned char>(cmdLine[i]))) {
@@ -720,12 +722,14 @@ std::string extractCommandLineGameArg(std::string_view cmdLine) {
     }
     const std::string lower = str::toLowerAscii(token);
     if (lower == "-game") {
-      while (i < n && std::isspace(static_cast<unsigned char>(cmdLine[i]))) ++i;
+      while (i < n && std::isspace(static_cast<unsigned char>(cmdLine[i])))
+        ++i;
       if (i >= n) break;
       std::string mod;
       if (cmdLine[i] == '"') {
         ++i;
-        while (i < n && cmdLine[i] != '"') mod.push_back(cmdLine[i++]);
+        while (i < n && cmdLine[i] != '"')
+          mod.push_back(cmdLine[i++]);
       } else {
         while (i < n && !std::isspace(static_cast<unsigned char>(cmdLine[i]))) {
           mod.push_back(cmdLine[i++]);
@@ -788,40 +792,43 @@ const AppProfileEntry* entryFromCoreId(AppProfileId id) noexcept {
 DetectedProfile detectAppProfile(const ProcessIdentity& identity,
                                  std::string_view explicitOverride) {
   const std::string overrideLower = str::toLowerAscii(trimAscii(explicitOverride));
-  if (overrideLower == "none") {
-    return {nullptr, AppProfileId::None, AppDetectSource::None};
+  const bool explicitDisable = (overrideLower == "none");
+  const AppProfileEntry* explicitEntry = nullptr;
+  if (!explicitDisable && !overrideLower.empty() && overrideLower != "auto") {
+    explicitEntry = findAppProfileById(overrideLower);
   }
-  if (!overrideLower.empty() && overrideLower != "auto") {
-    if (const AppProfileEntry* entry = findAppProfileById(overrideLower)) {
-      const auto coreId = parseAppProfileId(entry->id);
-      return {entry, coreId ? static_cast<AppProfileId>(*coreId) : AppProfileId::None,
-              AppDetectSource::Explicit};
-    }
-  }
-
   const std::string exeLower = str::toLowerAscii(identity.exeBasename);
   const std::string parentLower = str::toLowerAscii(identity.parentDirName);
-  if (const AppProfileEntry* entry = findAppProfileBySteamAppId(identity.steamAppId)) {
-    const auto coreId = parseAppProfileId(entry->id);
-    return {entry, coreId ? static_cast<AppProfileId>(*coreId) : AppProfileId::None,
-            AppDetectSource::SteamAppId};
-  }
-  if (const AppProfileEntry* entry = findAppProfileByExe(exeLower, parentLower)) {
-    const auto coreId = parseAppProfileId(entry->id);
-    return {entry, coreId ? static_cast<AppProfileId>(*coreId) : AppProfileId::None,
-            AppDetectSource::ExeBasename};
-  }
+  const AppProfileEntry* steamEntry = findAppProfileBySteamAppId(identity.steamAppId);
+  const AppProfileEntry* exeEntry = findAppProfileByExe(exeLower, parentLower);
   const AppProfileId cmdId = detectFromCommandLine(identity.commandLine);
-  if (const AppProfileEntry* entry = entryFromCoreId(cmdId)) {
-    return {entry, cmdId, AppDetectSource::CommandLine};
-  }
   const AppProfileId markerId = detectFromDirMarkers(identity.dirMarkers, exeLower, parentLower);
-  if (const AppProfileEntry* entry = entryFromCoreId(markerId)) {
-    return {entry, markerId, AppDetectSource::DirMarker};
-  }
   const AppProfileId parentId = detectFromParentDir(parentLower);
-  if (const AppProfileEntry* entry = entryFromCoreId(parentId)) {
-    return {entry, parentId, AppDetectSource::ParentDir};
+  const auto toCoreId = [](const AppProfileEntry* entry) noexcept {
+    if (!entry) return AppProfileId::None;
+    const auto coreId = parseAppProfileId(entry->id);
+    return coreId ? static_cast<AppProfileId>(*coreId) : AppProfileId::None;
+  };
+  const AppProfileId corePriorityId = dxmt9::util::generated::resolveAppProfilePriority(
+      explicitDisable, toCoreId(explicitEntry), toCoreId(steamEntry), toCoreId(exeEntry), cmdId,
+      markerId, parentId);
+  if (explicitDisable) {
+    return {nullptr, AppProfileId::None, AppDetectSource::None};
+  }
+  if (explicitEntry) {
+    return {explicitEntry, toCoreId(explicitEntry), AppDetectSource::Explicit};
+  }
+  if (steamEntry) {
+    return {steamEntry, toCoreId(steamEntry), AppDetectSource::SteamAppId};
+  }
+  if (exeEntry) {
+    return {exeEntry, toCoreId(exeEntry), AppDetectSource::ExeBasename};
+  }
+  if (corePriorityId != AppProfileId::None) {
+    const AppDetectSource source = (cmdId != AppProfileId::None)      ? AppDetectSource::CommandLine
+                                   : (markerId != AppProfileId::None) ? AppDetectSource::DirMarker
+                                                                      : AppDetectSource::ParentDir;
+    return {entryFromCoreId(corePriorityId), corePriorityId, source};
   }
   return {nullptr, AppProfileId::None, AppDetectSource::None};
 }
@@ -872,8 +879,8 @@ void parseIniDocumentRaw(std::string_view iniText, std::string_view exeLower,
           if (currentSection.empty()) {
             globalEntries.push_back(std::move(entry));
           } else if (currentSection.starts_with("profile:")) {
-            const std::string profToken =
-                trimAscii(std::string_view(currentSection).substr(std::string_view("profile:").size()));
+            const std::string profToken = trimAscii(
+                std::string_view(currentSection).substr(std::string_view("profile:").size()));
             profileSectionEntries.emplace_back(profToken, std::move(entry));
           } else if (!exeLower.empty() && currentSection == exeLower) {
             exeEntries.push_back(std::move(entry));

@@ -75,13 +75,10 @@ struct PresentPacingDecision {
   double clockHz = 0.0;
 };
 
-inline PresentPacingDecision resolvePresentPacing(core::PresentInterval appInterval,
-                                                  std::int32_t configPresentInterval,
-                                                  bool disableVsyncEnv, bool layerDisplaySync,
-                                                  std::uint32_t maxFrameRate,
-                                                  util::FrameLimiterMode limiterMode,
-                                                  double refreshHz, double presentClockHz = 0.0,
-                                                  bool isProMotion = false) noexcept {
+inline PresentPacingDecision resolvePresentPacing(
+    core::PresentInterval appInterval, std::int32_t configPresentInterval, bool disableVsyncEnv,
+    bool layerDisplaySync, std::uint32_t maxFrameRate, util::FrameLimiterMode limiterMode,
+    double refreshHz, double presentClockHz = 0.0, bool isProMotion = false) noexcept {
   const double safeHz = (refreshHz >= 24.0 && refreshHz <= 480.0) ? refreshHz : 60.0;
   const auto pacingMode = pipeline::generated::resolvePresentPacingMode(
       static_cast<std::uint32_t>(appInterval), configPresentInterval, disableVsyncEnv,

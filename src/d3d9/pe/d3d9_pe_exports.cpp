@@ -58,13 +58,12 @@ void initPeRuntimeOnce() noexcept {
   static std::once_flag once;
   std::call_once(once, []() noexcept {
     const auto& cfg = dxmt9::util::runtimeConfig();
-    dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-pe",
-                      "dxmt9 version=%s exe=\"%s\" profile=%s detect=%s", DXMT9_VERSION_STR,
-                      cfg.exeBasename,
-                      cfg.detectedAppProfileName[0] != '\0'
-                          ? cfg.detectedAppProfileName
-                          : dxmt9::util::appProfileName(cfg.detectedAppProfile),
-                      dxmt9::util::appDetectSourceName(cfg.appDetectSource));
+    dxmt9::util::logf(
+        dxmt9::util::LogLevel::Info, "dxmt9-pe", "dxmt9 version=%s exe=\"%s\" profile=%s detect=%s",
+        DXMT9_VERSION_STR, cfg.exeBasename,
+        cfg.detectedAppProfileName[0] != '\0' ? cfg.detectedAppProfileName
+                                              : dxmt9::util::appProfileName(cfg.detectedAppProfile),
+        dxmt9::util::appDetectSourceName(cfg.appDetectSource));
     applyDpiAwarenessIfEnabled(cfg);
     D9CRuntimeConfig wire{};
     wire.structSize = sizeof(D9CRuntimeConfig);

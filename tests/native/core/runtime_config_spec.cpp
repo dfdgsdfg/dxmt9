@@ -292,10 +292,10 @@ void testHdrAndClockPacingConfig() {
 
   // HedgehogWSI-inspired opt-in asyncPresent & lowLatencyPacer config keys.
   const auto defCfg = dxmt9::util::parseRuntimeConfig("", "", "game.exe", nullptr, nullptr);
-  check(!defCfg.asyncPresent &&
-            defCfg.lowLatencyPacer ==
-                static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::Off),
-        "asyncPresent and lowLatencyPacer must default to off");
+  check(
+      !defCfg.asyncPresent && defCfg.lowLatencyPacer ==
+                                  static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::Off),
+      "asyncPresent and lowLatencyPacer must default to off");
 
   std::vector<std::string> asyncWarnings;
   const auto asyncCfg = dxmt9::util::parseRuntimeConfig(
@@ -331,8 +331,7 @@ void testCompatWorkaroundsAndSteamOptionalDetection() {
   // 1. General title defaults: all 5 workarounds OFF, profile=none.
   const auto def = parseRuntimeConfig("", "", "random_game.exe", nullptr, nullptr);
   check(!def.ignoreLockBounds && !def.drawTimeUpload && !def.aliasSameSizeDepth &&
-            !def.queryEventImmediate && !def.queryFlushImmediate &&
-            def.maxDisplayResolutions == 0u,
+            !def.queryEventImmediate && !def.queryFlushImmediate && def.maxDisplayResolutions == 0u,
         "all 5 legacy compatibility workarounds must default to OFF");
   check(std::string(appProfileName(def.detectedAppProfile)) == "none",
         "unknown game must resolve to profile 'none'");
@@ -469,8 +468,8 @@ void testDxvkOptionsAndProfileCatalog() {
         "Borderlands2.exe must enable strict float, lenient clear, and disable DF formats");
 
   const auto bf2 = parseRuntimeConfig("", "", "BF2.exe", nullptr, nullptr);
-  check(std::string(bf2.detectedAppProfileName) == "battlefield-2" &&
-            !bf2.countLosableResources && bf2.deviceLossOnFocusLoss,
+  check(std::string(bf2.detectedAppProfileName) == "battlefield-2" && !bf2.countLosableResources &&
+            bf2.deviceLossOnFocusLoss,
         "BF2.exe must disable countLosableResources and enable deviceLossOnFocusLoss");
 
   const auto scarface = parseRuntimeConfig("", "", "Scarface.exe", nullptr, nullptr);

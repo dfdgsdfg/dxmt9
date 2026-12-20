@@ -80,8 +80,8 @@ public:
       if (maxResolutions == 0u || bucket.size() <= maxResolutions) return;
       const auto isDesktop = [&desktop](const DisplayRow& row) {
         return desktop && row.width == desktop->width && row.height == desktop->height &&
-               row.format == desktop->format &&
-               (row.scan == 0u || row.scan == desktop->scan) && row.refresh == desktop->refresh;
+               row.format == desktop->format && (row.scan == 0u || row.scan == desktop->scan) &&
+               row.refresh == desktop->refresh;
       };
       // Deduplicate by (width, height), keeping the desktop mode if matching,
       // otherwise the highest refresh rate.

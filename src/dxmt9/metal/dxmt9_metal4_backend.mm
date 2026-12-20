@@ -573,13 +573,10 @@ std::uint64_t Metal4Context::commitCommandBuffers(std::span<const BatchCommitEnt
   return 0;
 }
 
-std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
-                                                 double minPresentDuration,
-                                                 CommitCompletionCallback onComplete,
-                                                 obj_handle_t extraSignalEvent,
-                                                 std::uint64_t extraSignalValue,
-                                                 bool serializeWithPrevious,
-                                                 double presentAtTime) noexcept {
+std::uint64_t Metal4Context::commitCommandBuffer(
+    Metal4ActiveRecording& rec, obj_handle_t drawable, double minPresentDuration,
+    CommitCompletionCallback onComplete, obj_handle_t extraSignalEvent,
+    std::uint64_t extraSignalValue, bool serializeWithPrevious, double presentAtTime) noexcept {
   if (!rec.valid()) {
     return 0;
   }

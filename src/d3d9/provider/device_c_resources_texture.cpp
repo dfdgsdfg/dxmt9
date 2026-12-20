@@ -1526,12 +1526,11 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
   auto* shadow = s->ownerTex ? s->ownerTex->findWow64Lock(s->ownerLevel) : &s->wow64Lock;
   if (shadow && shadow->active) {
     const auto unlockDesc = s->obj->desc();
-    const bool isPlanarUnlock =
-        !s->ownerTex && dxmt9::core::isPlanarYuvFormat(unlockDesc.format);
+    const bool isPlanarUnlock = !s->ownerTex && dxmt9::core::isPlanarYuvFormat(unlockDesc.format);
     const size_t bytes =
-        isPlanarUnlock ? dxmt9::core::formatByteSize(unlockDesc.format, unlockDesc.width,
-                                                     unlockDesc.height)
-                       : static_cast<size_t>(shadow->nativePitch) * static_cast<size_t>(shadow->rows);
+        isPlanarUnlock
+            ? dxmt9::core::formatByteSize(unlockDesc.format, unlockDesc.width, unlockDesc.height)
+            : static_cast<size_t>(shadow->nativePitch) * static_cast<size_t>(shadow->rows);
     if (bytes != 0 && !isReadOnly && !shadow->readOnly) {
       if (shadow->deferredNativeBacking && s->ownerTex) {
         shadow->nativePtr = s->ownerTex->obj->ensureAndGetLevelData(s->ownerLevel);

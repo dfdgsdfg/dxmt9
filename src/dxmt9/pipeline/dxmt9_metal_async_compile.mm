@@ -48,7 +48,8 @@ metal_direct::ScopedObjC<MTLCompileOptions*> newCompileOptions() {
   options.get().languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
   const bool strictFloat = util::generated::usesStrictFloatEmulation(
       static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
-  options.get().mathMode = strictFloat ? MTLMathModeSafe : static_cast<MTLMathMode>(profile.mathMode);
+  options.get().mathMode =
+      strictFloat ? MTLMathModeSafe : static_cast<MTLMathMode>(profile.mathMode);
   options.get().mathFloatingPointFunctions =
       static_cast<MTLMathFloatingPointFunctions>(profile.mathFunctions);
   options.get().preserveInvariance = profile.preserveInvariance;
