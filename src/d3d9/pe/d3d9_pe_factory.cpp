@@ -43,15 +43,6 @@ static HRESULT adoptInitialWsiBinding(D9CDevice* device, D3D9PeWsiBinding& bindi
   return D3D_OK;
 }
 
-static bool isKnownDeviceType(D3DDEVTYPE type) {
-  return type == D3DDEVTYPE_HAL || type == D3DDEVTYPE_REF || type == D3DDEVTYPE_SW ||
-         type == D3DDEVTYPE_NULLREF;
-}
-
-static bool isSupportedDeviceType(D3DDEVTYPE type) {
-  return type == D3DDEVTYPE_HAL;
-}
-
 static bool hasValidVertexProcessingFlags(DWORD behaviorFlags) {
   const DWORD vertexProcessing =
       behaviorFlags & (D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING |
@@ -575,17 +566,13 @@ public:
         "CheckDeviceFormat adapter=%u devType=%u adapterFmt=%u rtype=%u fmt=%u usage=0x%x", adapter,
         (unsigned)deviceType, (unsigned)adapterFmt, (unsigned)rtype, (unsigned)fmt,
         (unsigned)usage);
-    if (adapter >= adapterCount()) {
-      dxmt9FactoryDebugLog("CheckDeviceFormat -> invalid adapter=%u", adapter);
-      return D3DERR_INVALIDCALL;
-    }
-    if (!isKnownDeviceType(deviceType)) {
-      dxmt9FactoryDebugLog("CheckDeviceFormat -> invalid devType=%u", (unsigned)deviceType);
-      return D3DERR_INVALIDCALL;
-    }
-    if (!isSupportedDeviceType(deviceType)) {
-      dxmt9FactoryDebugLog("CheckDeviceFormat -> unsupported devType=%u", (unsigned)deviceType);
-      return D3DERR_NOTAVAILABLE;
+    if (const auto gate = dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(
+            adapter, adapterCount(), static_cast<std::uint32_t>(deviceType));
+        gate != dxmt9::d3d9::generated::FactoryCheckOutcome::Ok) {
+      dxmt9FactoryDebugLog("CheckDeviceFormat -> rejected adapter=%u devType=%u", adapter,
+                           (unsigned)deviceType);
+      return gate == dxmt9::d3d9::generated::FactoryCheckOutcome::NotAvailable ? D3DERR_NOTAVAILABLE
+                                                                               : D3DERR_INVALIDCALL;
     }
     if (adapterFmt == D3DFMT_UNKNOWN) {
       dxmt9FactoryDebugLog("CheckDeviceFormat -> unknown adapterFmt");
@@ -657,20 +644,16 @@ public:
     dxmt9FactoryDebugLog(
         "CheckDeviceMultiSampleType adapter=%u devType=%u fmt=%u windowed=%u msType=%u", adapter,
         (unsigned)deviceType, (unsigned)fmt, windowed ? 1u : 0u, (unsigned)msType);
-    if (adapter >= adapterCount()) {
-      dxmt9FactoryDebugLog("CheckDeviceMultiSampleType -> invalid adapter=%u", adapter);
-      return D3DERR_INVALIDCALL;
-    }
-    if (!isKnownDeviceType(deviceType)) {
-      dxmt9FactoryDebugLog("CheckDeviceMultiSampleType -> invalid devType=%u",
+    if (const auto gate = dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(
+            adapter, adapterCount(), static_cast<std::uint32_t>(deviceType));
+        gate != dxmt9::d3d9::generated::FactoryCheckOutcome::Ok) {
+      if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::NotAvailable && pQuality) {
+        *pQuality = 0u;
+      }
+      dxmt9FactoryDebugLog("CheckDeviceMultiSampleType -> rejected adapter=%u devType=%u", adapter,
                            (unsigned)deviceType);
-      return D3DERR_INVALIDCALL;
-    }
-    if (!isSupportedDeviceType(deviceType)) {
-      if (pQuality) *pQuality = 0u;
-      dxmt9FactoryDebugLog("CheckDeviceMultiSampleType -> unsupported devType=%u",
-                           (unsigned)deviceType);
-      return D3DERR_NOTAVAILABLE;
+      return gate == dxmt9::d3d9::generated::FactoryCheckOutcome::NotAvailable ? D3DERR_NOTAVAILABLE
+                                                                               : D3DERR_INVALIDCALL;
     }
     if (fmt == D3DFMT_UNKNOWN || !isKnownMultiSampleType(msType)) {
       dxmt9FactoryDebugLog("CheckDeviceMultiSampleType -> invalid fmt/msType fmt=%u msType=%u",
@@ -801,16 +784,19 @@ public:
         adapter, (unsigned)deviceType, hwnd, (unsigned)behaviorFlags, pPP->Windowed ? 1u : 0u,
         (unsigned)pPP->BackBufferWidth, (unsigned)pPP->BackBufferHeight,
         (unsigned)pPP->BackBufferFormat);
-    if (adapter >= adapterCount()) {
-      dxmt9FactoryDebugLog("CreateDevice -> invalid adapter=%u", adapter);
-      return D3DERR_INVALIDCALL;
-    }
-    if (!isKnownDeviceType(deviceType)) return D3DERR_INVALIDCALL;
-    if (!hasValidVertexProcessingFlags(behaviorFlags)) return D3DERR_INVALIDCALL;
-    if (!isSupportedDeviceType(deviceType)) {
+    if (const auto gate = dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(
+            adapter, adapterCount(), static_cast<std::uint32_t>(deviceType));
+        gate != dxmt9::d3d9::generated::FactoryCheckOutcome::Ok) {
+      if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall) {
+        dxmt9FactoryDebugLog("CreateDevice -> invalid adapter=%u devType=%u", adapter,
+                             (unsigned)deviceType);
+        return D3DERR_INVALIDCALL;
+      }
+      if (!hasValidVertexProcessingFlags(behaviorFlags)) return D3DERR_INVALIDCALL;
       dxmt9FactoryDebugLog("CreateDevice -> unsupported devType=%u", (unsigned)deviceType);
       return D3DERR_NOTAVAILABLE;
     }
+    if (!hasValidVertexProcessingFlags(behaviorFlags)) return D3DERR_INVALIDCALL;
     if (const HRESULT validateHr = validatePresentParametersD3D(*pPP, false); FAILED(validateHr)) {
       dxmt9FactoryDebugLog("CreateDevice -> invalid present parameters hr=0x%08x",
                            (unsigned)validateHr);
@@ -904,39 +890,29 @@ public:
         adapter, (unsigned)deviceType, hwnd, (unsigned)behaviorFlags, pPP->Windowed ? 1u : 0u,
         (unsigned)pPP->BackBufferWidth, (unsigned)pPP->BackBufferHeight,
         (unsigned)pPP->BackBufferFormat, pFsMode ? 1 : 0);
-    if (adapter >= adapterCount()) {
-      dxmt9FactoryDebugLog("CreateDeviceEx -> invalid adapter=%u", adapter);
-      return D3DERR_INVALIDCALL;
-    }
-    if (!isKnownDeviceType(deviceType)) return D3DERR_INVALIDCALL;
-    if (!hasValidVertexProcessingFlags(behaviorFlags)) return D3DERR_INVALIDCALL;
-    if (!isSupportedDeviceType(deviceType)) {
+    if (const auto gate = dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(
+            adapter, adapterCount(), static_cast<std::uint32_t>(deviceType));
+        gate != dxmt9::d3d9::generated::FactoryCheckOutcome::Ok) {
+      if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall) {
+        dxmt9FactoryDebugLog("CreateDeviceEx -> invalid adapter=%u devType=%u", adapter,
+                             (unsigned)deviceType);
+        return D3DERR_INVALIDCALL;
+      }
+      if (!hasValidVertexProcessingFlags(behaviorFlags)) return D3DERR_INVALIDCALL;
       dxmt9FactoryDebugLog("CreateDeviceEx -> unsupported devType=%u", (unsigned)deviceType);
       return D3DERR_NOTAVAILABLE;
     }
+    if (!hasValidVertexProcessingFlags(behaviorFlags)) return D3DERR_INVALIDCALL;
     if (const HRESULT validateHr = validatePresentParametersD3D(*pPP, true); FAILED(validateHr)) {
       dxmt9FactoryDebugLog("CreateDeviceEx -> invalid present parameters hr=0x%08x",
                            (unsigned)validateHr);
       return validateHr;
     }
-    if (pFsMode && pFsMode->Size != sizeof(D3DDISPLAYMODEEX)) {
-      dxmt9FactoryDebugLog("CreateDeviceEx -> invalid fullscreen mode size=%u",
-                           (unsigned)pFsMode->Size);
-      return D3DERR_INVALIDCALL;
-    }
-    if (pFsMode && pPP->Windowed) {
-      dxmt9FactoryDebugLog("CreateDeviceEx -> fullscreen mode supplied for windowed params");
-      return D3DERR_INVALIDCALL;
-    }
-    if (!pPP->Windowed && !pFsMode) {
-      dxmt9FactoryDebugLog("CreateDeviceEx -> fullscreen params require fullscreen mode");
-      return D3DERR_INVALIDCALL;
-    }
-    if (pFsMode &&
-        (pFsMode->Width != pPP->BackBufferWidth || pFsMode->Height != pPP->BackBufferHeight)) {
-      dxmt9FactoryDebugLog("CreateDeviceEx -> fullscreen mode size %ux%u != backbuffer %ux%u",
-                           (unsigned)pFsMode->Width, (unsigned)pFsMode->Height,
-                           (unsigned)pPP->BackBufferWidth, (unsigned)pPP->BackBufferHeight);
+    if (!dxmt9::d3d9::generated::validateResetExMode(
+            pPP->Windowed != FALSE, pFsMode != nullptr, pFsMode ? pFsMode->Size : 0u,
+            sizeof(D3DDISPLAYMODEEX), pFsMode ? pFsMode->Width : 0u, pFsMode ? pFsMode->Height : 0u,
+            pPP->BackBufferWidth, pPP->BackBufferHeight)) {
+      dxmt9FactoryDebugLog("CreateDeviceEx -> invalid fullscreen mode parameters");
       return D3DERR_INVALIDCALL;
     }
     if (!supportsFullscreen(adapter, *pPP, pFsMode)) return D3DERR_INVALIDCALL;

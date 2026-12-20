@@ -1210,6 +1210,31 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
     }
 
     case kD3DSIO_LOG:
+      // D3D9 vs_1_1 LOG produces the 4-component decomposition:
+      //   x = floor(log2(|s|)), y = |s| / 2^floor(log2(|s|)), z = log2(|s|), w = 1.0
+      // (with x = z = -FLT_MAX, y = w = 1.0 when |s| == 0).
+      // From SM 2.0 onward LOG is scalar log2(|s|), identical to LOGP.
+      if (shaders::generated::resolveExppLoweringMode(decoded.major) ==
+          shaders::generated::ExppLoweringMode::Sm1FourComponent) {
+        ValueId s0 =
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+        ValueId absS = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
+        ValueId z = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Log2, absS}, hint);
+        ValueId x = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Floor, z}, hint);
+        ValueId negX = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Neg, x}, hint);
+        ValueId invPow = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, negX}, hint);
+        ValueId mantissaRaw =
+            b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, absS, invPow}, hint);
+        ValueId isZero =
+            b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, absS, b.constFloat(0.0f)});
+        ValueId y = b.emitValue(
+            ValueType::f32Ty(1u),
+            TernaryOp{TernaryKind::Select, isZero, b.constFloat(1.0f), mantissaRaw}, hint);
+        ValueId w = b.constFloat(1.0f);
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), ConstructVec{{x, y, z, w}, 4u}, hint));
+        return;
+      }
+      [[fallthrough]];
     case kD3DSIO_LOGP: {
       const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
       const bool scalarSrc =
@@ -2196,6 +2221,15 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         b.mod.diagnostic = "LOOP/REP missing matching ENDLOOP/ENDREP";
         return res;
       }
+      std::optional<ValueId> savedOuterAL;
+      if (isLoop) {
+        if (auto it = b.currentRegs.find({D3DRegisterKind::Loop, 0u}); it != b.currentRegs.end()) {
+          savedOuterAL = it->second;
+        }
+        // Always include `{Loop, 0}` in dirtyRegs for `D3DSIO_LOOP` so non-nested
+        // loops initialize `aL = i#.y` and step `aL += i#.z` at the latch.
+        dirtyRegs.insert({D3DRegisterKind::Loop, 0u});
+      }
 
       if (b.legacyTexmVal.valid()) {
         b.currentRegs[{D3DRegisterKind::Unknown, 0xff00u}] = b.legacyTexmVal;
@@ -2259,9 +2293,8 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         auto* hdrIterPhi = std::get_if<Phi>(&b.mod.instructions[iterPhi.id].payload);
         hdrIterPhi->incoming.push_back({latch, nextIter});
         if (isLoop && aLPhi.valid()) {
-          ValueId curAL = b.readLoopInt();
           ValueId nextAL =
-              b.emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, curAL, stepAL});
+              b.emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, aLPhi, stepAL});
           auto* hdrALPhi = std::get_if<Phi>(&b.mod.instructions[aLPhi.id].payload);
           hdrALPhi->incoming.push_back({latch, nextAL});
         }
@@ -2280,6 +2313,15 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         exitEdges.push_back({be.predBlock, be.regs});
       }
       b.mergePredStatesIntoBlock(exitBlock, exitEdges);
+      // Restore enclosing loop's `aL` after a `LOOP` finishes so nested loops
+      // never clobber the outer loop's `aL` counter.
+      if (isLoop) {
+        if (savedOuterAL.has_value()) {
+          b.currentRegs[{D3DRegisterKind::Loop, 0u}] = *savedOuterAL;
+        } else {
+          b.currentRegs.erase({D3DRegisterKind::Loop, 0u});
+        }
+      }
       b.setInsertBlock(exitBlock);
 
       LoopNode ln;
@@ -2586,6 +2628,7 @@ IrModule lowerD3dbcToSsaIr(const ShaderIR& decoded) {
           }
         }
         b.ensureOutput(reg.kind, reg.index, outSem, usage, usageIdx);
+        maxTexOutScratch = std::max(maxTexOutScratch, reg.index + 1u);
       }
       continue;
     }
@@ -2623,7 +2666,8 @@ IrModule lowerD3dbcToSsaIr(const ShaderIR& decoded) {
 
   for (D3DRegisterKind kind : indexedKinds) {
     ScratchId sid{static_cast<u32>(b.mod.scratches.size())};
-    u32 count = (kind == D3DRegisterKind::Temp) ? std::max(maxTempScratch, 32u) : maxTexOutScratch;
+    u32 count = (kind == D3DRegisterKind::Temp) ? std::max(maxTempScratch, 32u)
+                                                : std::max(maxTexOutScratch, 12u);
     b.mod.scratches.push_back(ScratchDecl{sid, count, kind});
     b.scratchMap[{kind, 0u}] = sid;
   }

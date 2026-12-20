@@ -253,8 +253,13 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
           }
         }
       } else {
-        (*predicate)[0] = lhs[0] != 0.0f ? 1.0f : 0.0f;
-        (*predicate)[1] = (*predicate)[2] = (*predicate)[3] = (*predicate)[0];
+        const UINT mask = shaderWriteMask(operands[0]);
+        const float v = lhs[0] != 0.0f ? 1.0f : 0.0f;
+        for (UINT c = 0u; c < 4u; ++c) {
+          if (mask & (1u << c)) {
+            (*predicate)[c] = v;
+          }
+        }
       }
       continue;
     }
@@ -420,13 +425,13 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
         std::memcpy(out, a, sizeof(out));
         break;
       case D3DSIO_RCP: {
-        const float value = a[0] != 0.0f ? 1.0f / a[0] : 0.0f;
+        const float value = a[0] != 0.0f ? (1.0f / a[0]) : std::numeric_limits<float>::max();
         out[0] = out[1] = out[2] = out[3] = value;
         break;
       }
       case D3DSIO_RSQ: {
         const float av = std::fabs(a[0]);
-        const float value = av > 0.0f ? 1.0f / std::sqrt(av) : 0.0f;
+        const float value = av > 0.0f ? (1.0f / std::sqrt(av)) : std::numeric_limits<float>::max();
         out[0] = out[1] = out[2] = out[3] = value;
         break;
       }
@@ -450,10 +455,11 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
         out[2] = 0.0f;
         out[3] = 0.0f;
         break;
-      case D3DSIO_EXP:
-        for (UINT i = 0; i < 4; ++i)
-          out[i] = std::exp2(a[i]);
+      case D3DSIO_EXP: {
+        const float v = std::exp2(a[0]);
+        out[0] = out[1] = out[2] = out[3] = v;
         break;
+      }
       case D3DSIO_EXPP:
         if (io.major < 2u) {
           // Matches Lean ShaderAluParitySemantics.ExppLoweringMode::Sm1FourComponent.
@@ -464,15 +470,35 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
           out[2] = std::exp2(s);
           out[3] = 1.0f;
         } else {
-          for (UINT i = 0; i < 4; ++i)
-            out[i] = std::exp2(a[i]);
+          const float v = std::exp2(a[0]);
+          out[0] = out[1] = out[2] = out[3] = v;
         }
         break;
       case D3DSIO_LOG:
-      case D3DSIO_LOGP:
-        for (UINT i = 0; i < 4; ++i)
-          out[i] = std::log2(std::fabs(a[i]));
+        if (io.major < 2u) {
+          const float s = std::fabs(a[0]);
+          if (s == 0.0f) {
+            out[0] = -std::numeric_limits<float>::max();
+            out[1] = 1.0f;
+            out[2] = -std::numeric_limits<float>::max();
+            out[3] = 1.0f;
+          } else {
+            const float lg = std::log2(s);
+            const float fl = std::floor(lg);
+            out[0] = fl;
+            out[1] = s * std::exp2(-fl);
+            out[2] = lg;
+            out[3] = 1.0f;
+          }
+          break;
+        }
+        [[fallthrough]];
+      case D3DSIO_LOGP: {
+        const float s = std::fabs(a[0]);
+        const float v = s > 0.0f ? std::log2(s) : -std::numeric_limits<float>::max();
+        out[0] = out[1] = out[2] = out[3] = v;
         break;
+      }
       case D3DSIO_LIT: {
         const float x = a[0];
         const float y = a[1];
@@ -1085,10 +1111,13 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
   const float offsetX = static_cast<float>(vp.x) + scaleX;
   const float offsetY = static_cast<float>(vp.y) + scaleY;
   const float zScale = vp.maxZ - vp.minZ;
+  const D9CMatrix worldMatrix = transformOrIdentity(context.state, D3DTS_WORLD);
+  const D9CMatrix viewMatrix = transformOrIdentity(context.state, D3DTS_VIEW);
   const D9CMatrix wvp = worldViewProjectionTransform(context.state);
   const D9CMatrix viewProjection =
-      multiplyTransformMatrix(transformOrIdentity(context.state, D3DTS_VIEW),
-                              transformOrIdentity(context.state, D3DTS_PROJECTION));
+      multiplyTransformMatrix(viewMatrix, transformOrIdentity(context.state, D3DTS_PROJECTION));
+  const bool processNormalizeNormals = renderStateValue(D3DRS_NORMALIZENORMALS) != 0u;
+  const bool processLocalViewer = renderStateValue(D3DRS_LOCALVIEWER) != 0u;
   const DWORD processAmbient = processLighting ? renderStateValue(D3DRS_AMBIENT) : 0u;
   const uint8_t* srcBase[D9C_DRAW_PACKET_MAX_STREAMS]{};
   for (UINT stream = 0; stream < D9C_DRAW_PACKET_MAX_STREAMS; ++stream) {
@@ -1662,6 +1691,11 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
         fixedPosition[2] = worldPosition[2];
         transformPoint(worldPosition, viewProjection, clip);
       } else {
+        float worldPosition[4]{};
+        transformPoint(position, worldMatrix, worldPosition);
+        fixedPosition[0] = worldPosition[0];
+        fixedPosition[1] = worldPosition[1];
+        fixedPosition[2] = worldPosition[2];
         transformPoint(position, wvp, clip);
       }
     }
@@ -1698,7 +1732,14 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
           lightingColorsReady = true;
           return lightingColors;
         }
-        float normal[3]{normalIn[0], normalIn[1], normalIn[2]};
+        float normal[3]{
+            normalIn[0] * worldMatrix.m[0] + normalIn[1] * worldMatrix.m[4] +
+                normalIn[2] * worldMatrix.m[8],
+            normalIn[0] * worldMatrix.m[1] + normalIn[1] * worldMatrix.m[5] +
+                normalIn[2] * worldMatrix.m[9],
+            normalIn[0] * worldMatrix.m[2] + normalIn[1] * worldMatrix.m[6] +
+                normalIn[2] * worldMatrix.m[10],
+        };
         D9CMaterial material = context.state.materialShadow();
         auto readMaterialColor = [&](DWORD source, D9CColorRGBA& target) {
           if (!processColorVertex || source == D3DMCS_MATERIAL) {
@@ -1732,8 +1773,9 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
           return lightingColors;
         }
         lightingColors = processFixedFunctionLightingColors(
-            fixedPosition, normal, material, processAmbient, context.state.lightShadow(),
-            context.state.lightEnableShadow(), processSpecularLighting);
+            fixedPosition, normal, viewMatrix, material, processAmbient,
+            context.state.lightShadow(), context.state.lightEnableShadow(), processSpecularLighting,
+            processNormalizeNormals, processLocalViewer);
         lightingColorsReady = true;
       }
       return lightingColors;

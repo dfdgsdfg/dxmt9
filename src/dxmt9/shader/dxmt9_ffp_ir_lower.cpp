@@ -592,6 +592,10 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       }
     }
     color = current;
+    if (key.specularEnabled) {
+      const ValueId added = b.sat4(b.add4(color, getSpecular()));
+      color = b.merge4(color, added, 0x7u);
+    }
   }
 
   // Alpha test tail.
@@ -920,7 +924,10 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
         ValueId bCamPos{};
         ValueId bCamNorm{};
         if (indexed) {
-          const ValueId idxF = b.lane(rawIndices, static_cast<u8>(m));
+          static constexpr std::array<u8, 4> kD3dColorBgraLane = {2u, 1u, 0u, 3u};
+          const u8 idxLane =
+              layout->blendIndicesIsD3dColor ? kD3dColorBgraLane[m] : static_cast<u8>(m);
+          const ValueId idxF = b.lane(rawIndices, idxLane);
           const ValueId is1 = b.cmp1(BinaryKind::Eq, idxF, b.cF(1.0f));
           const ValueId is2 = b.cmp1(BinaryKind::Eq, idxF, b.cF(2.0f));
           const ValueId is3 = b.cmp1(BinaryKind::Ge, idxF, b.cF(3.0f));

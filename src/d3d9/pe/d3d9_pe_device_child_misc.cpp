@@ -515,6 +515,9 @@ public:
           const BOOL done = TRUE;
           std::memcpy(resolvedBytes_.data(), &done, sizeof(done));
           resolvedSize_ = sizeof(done);
+          if (pData != nullptr && size > 0u) {
+            std::memcpy(pData, &done, std::min<DWORD>(size, static_cast<DWORD>(sizeof(done))));
+          }
         } else if (dataSize_ > 0u && pData != nullptr && size >= dataSize_ &&
                    dataSize_ <= resolvedBytes_.size()) {
           std::memcpy(resolvedBytes_.data(), pData, dataSize_);
@@ -903,14 +906,19 @@ public:
                 const UINT copyW = std::min(backBufferDesc.Width, destinationDesc.Width);
                 const UINT copyH = std::min(backBufferDesc.Height, destinationDesc.Height);
                 const std::size_t rowBytes = static_cast<std::size_t>(copyW) * 4u;
-                const auto* srcBytes = static_cast<const std::uint8_t*>(srcLr.pBits);
-                auto* dstBytes = static_cast<std::uint8_t*>(dstLr.pBits);
-                for (UINT y = 0u; y < copyH; ++y) {
-                  std::memcpy(dstBytes + static_cast<std::size_t>(y) *
-                                             static_cast<std::size_t>(dstLr.Pitch),
-                              srcBytes + static_cast<std::size_t>(y) *
-                                             static_cast<std::size_t>(srcLr.Pitch),
-                              rowBytes);
+                if (!srcLr.pBits || !dstLr.pBits || srcLr.Pitch < static_cast<INT>(rowBytes) ||
+                    dstLr.Pitch < static_cast<INT>(rowBytes)) {
+                  hr = D3DERR_INVALIDCALL;
+                } else {
+                  const auto* srcBytes = static_cast<const std::uint8_t*>(srcLr.pBits);
+                  auto* dstBytes = static_cast<std::uint8_t*>(dstLr.pBits);
+                  for (UINT y = 0u; y < copyH; ++y) {
+                    std::memcpy(dstBytes + static_cast<std::size_t>(y) *
+                                               static_cast<std::size_t>(dstLr.Pitch),
+                                srcBytes + static_cast<std::size_t>(y) *
+                                               static_cast<std::size_t>(srcLr.Pitch),
+                                rowBytes);
+                  }
                 }
                 destination->UnlockRect();
               }

@@ -58,15 +58,23 @@ def emptyBlendKey : BlendKey :=
     dstAlpha := kBlendFactorZero
     colorWriteMask := 0xf }
 
+/-- Metal Apple Silicon blendability predicate on raw `MTLPixelFormat` numeric IDs.
+    Float32 color formats (`R32Float=55`, `RG32Float=105`, `RGBA32Float=125`) are
+    not blendable on Apple GPU families; enabling blend on them fails PSO creation. -/
+def metalPixelFormatIsBlendable (pixelFormat : Nat) : Bool :=
+  pixelFormat != 0 && pixelFormat != 55 && pixelFormat != 105 && pixelFormat != 125
+
 /-- Canonicalize a `BlendKey` for Metal PSO caching:
     - Unattached RT (`pixelFormat = 0`) collapses to `emptyBlendKey`.
     - `colorWriteMask` is masked to 4 bits (`% 16`, i.e. `& 0xf`).
-    - When `blendEnabled = false`, ops and factors collapse to `(Add, One, Zero)`. -/
+    - Non-blendable formats (Float32) or `blendEnabled = false` disable blend
+      and collapse ops/factors to `(Add, One, Zero)`. -/
 def canonicalizeBlendKey (k : BlendKey) : BlendKey :=
   if k.pixelFormat == 0 then
     emptyBlendKey
-  else if !k.blendEnabled then
+  else if !k.blendEnabled || !metalPixelFormatIsBlendable k.pixelFormat then
     { k with
+      blendEnabled := false
       rgbOp := kBlendOpAdd
       alphaOp := kBlendOpAdd
       srcRgb := kBlendFactorOne
@@ -104,7 +112,7 @@ def resolveBlendKey (pixelFormat : Nat) (blendEnabled separateAlpha : Bool)
     BlendKey :=
   if pixelFormat == 0 then
     emptyBlendKey
-  else if !blendEnabled then
+  else if !blendEnabled || !metalPixelFormatIsBlendable pixelFormat then
     { pixelFormat := pixelFormat
       blendEnabled := false
       rgbOp := kBlendOpAdd
@@ -148,7 +156,8 @@ theorem canonicalize_blend_key_idempotent :
   unfold canonicalizeBlendKey
   by_cases hfmt : k.pixelFormat == 0
   · simp [hfmt, emptyBlendKey]
-  · cases k.blendEnabled <;> simp [hfmt]
+  · cases k.blendEnabled <;> cases hmb : metalPixelFormatIsBlendable k.pixelFormat <;>
+      simp [hfmt, hmb]
 
 /-- **Theorem 2 (`F-BACK-1.1`)**: `canonicalizeBlendKey` always yields a 4-bit
     `colorWriteMask < 16` matching Metal `MTLColorWriteMask` (`R|G|B|A`). -/
@@ -158,9 +167,8 @@ theorem canonicalize_blend_key_masks_write_mask_4bit :
   unfold canonicalizeBlendKey
   by_cases hfmt : k.pixelFormat == 0
   · simp [hfmt, emptyBlendKey]
-  · cases k.blendEnabled
-    · simp [hfmt]; exact Nat.mod_lt _ (by decide)
-    · simp [hfmt]; exact Nat.mod_lt _ (by decide)
+  · cases k.blendEnabled <;> cases metalPixelFormatIsBlendable k.pixelFormat <;>
+      simp [hfmt] <;> exact Nat.mod_lt _ (by decide)
 
 /-- **Theorem 3 (`F-BACK-1.1` negative control)**: Pre-fix `canonicalizeBlendAttachmentKey`
     failed to collapse `0xFFFFFFFF` and `0xF` (identical Metal RGBA masks), causing
@@ -182,7 +190,7 @@ theorem resolve_blend_key_already_canonical :
   unfold resolveBlendKey canonicalizeBlendKey
   by_cases hfmt : fmt == 0
   · simp [hfmt, emptyBlendKey]
-  · cases bl <;> simp [hfmt]
+  · cases bl <;> cases hmb : metalPixelFormatIsBlendable fmt <;> simp [hfmt, hmb]
 
 /-- **Theorem 5 (`F-BACK-1.2`)**: When `blendEnabled = false`, `resolveBlendKey`
     is completely independent of blend ops, factors, and `separateAlpha`. -/
@@ -229,6 +237,17 @@ theorem alpha_to_coverage_fourcc_policy_exact :
     alphaToCoverageEnabled 0 kFourCcA2M1 = true ∧
     alphaToCoverageEnabled kFourCcA2M0 kFourCcA2M0 = false ∧
     alphaToCoverageEnabled 0 0 = false := by
+  decide
+
+/-- **Theorem 9 (`F-BACK-1.2`)**: Non-blendable Apple Silicon Float32 formats
+    (`R32Float=55`, `RG32Float=105`, `RGBA32Float=125`) always force
+    `blendEnabled = false` in `resolveBlendKey` even when `D3DRS_ALPHABLENDENABLE`
+    is set (e.g. MRT pairing a blendable RT0 with a Float32 RT1). -/
+theorem resolve_blend_key_disables_float32_blend :
+    (resolveBlendKey 55 true false 1 1 5 6 5 6 0xf).blendEnabled = false ∧
+    (resolveBlendKey 105 true false 1 1 5 6 5 6 0xf).blendEnabled = false ∧
+    (resolveBlendKey 125 true false 1 1 5 6 5 6 0xf).blendEnabled = false ∧
+    (resolveBlendKey 80 true false 1 1 5 6 5 6 0xf).blendEnabled = true := by
   decide
 
 end Dxmt9Semantics.BlendMrtPso

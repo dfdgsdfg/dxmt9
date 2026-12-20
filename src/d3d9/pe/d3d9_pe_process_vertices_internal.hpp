@@ -121,8 +121,9 @@ bool simpleVsFindLabelRange(const std::vector<DWORD>& words, UINT targetLabel, s
 float dot3(const float a[3], const float b[3]);
 bool normalize3(float v[3]);
 ProcessFixedFunctionLightingColors processFixedFunctionLightingColors(
-    const float position[3], const float normalIn[3], const D9CMaterial& material, DWORD ambient,
-    const D9CLight lights[8], DWORD lightEnableMask, bool specularEnabled);
+    const float worldPosition[3], const float worldNormalIn[3], const D9CMatrix& viewMatrix,
+    const D9CMaterial& material, DWORD ambient, const D9CLight lights[8], DWORD lightEnableMask,
+    bool specularEnabled, bool normalizeNormals, bool localViewer);
 D9CMatrix transformOrIdentity(const PeHotStateShadow& state, D3DTRANSFORMSTATETYPE transformState);
 D9CMatrix multiplyTransformMatrix(const D9CMatrix& left, const D9CMatrix& right);
 D9CMatrix worldViewProjectionTransform(const PeHotStateShadow& state);

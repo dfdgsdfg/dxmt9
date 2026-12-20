@@ -2,6 +2,7 @@
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
+#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 #include "resources/dxmt9_buffer_rename_ring.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal/dxmt9_device.hpp"
@@ -92,25 +93,9 @@ bool invalidCompressedTextureDimensions(dxmt9::core::Format format, uint32_t wid
          (height % dxmt9::core::formatBlockHeight(format)) != 0;
 }
 
-uint32_t fullMipLevelCount(uint32_t width, uint32_t height, uint32_t depth) {
-  uint32_t dimension = std::max({width, height, depth});
-  uint32_t levels = 1;
-  while (dimension > 1u) {
-    dimension >>= 1u;
-    ++levels;
-  }
-  return levels;
-}
-
 uint32_t resolveMipLevelCount(uint32_t levels, uint32_t usage, uint32_t width, uint32_t height,
                               uint32_t depth) {
-  if (levels != 0u) {
-    return levels;
-  }
-  if ((usage & kD3DUsageAutoGenMipmap) != 0u) {
-    return 1u;
-  }
-  return fullMipLevelCount(width, height, depth);
+  return dxmt9::d3d9::generated::seedTextureLevelCount(levels, usage, width, height, depth);
 }
 
 void tryPromoteTextureLevelLow4GBIfEligible(dxmt9::core::Texture& tex, uint32_t level,

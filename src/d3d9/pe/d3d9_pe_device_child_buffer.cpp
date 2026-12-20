@@ -567,6 +567,11 @@ public:
   }
   ~D3D9VertexBufferImpl() {
     if (context_) {
+      if (lockState_.locked && lockState_.servedFromStagedNoOverwrite) {
+        lockState_.locked = false;
+        lockState_.servedFromStagedNoOverwrite = false;
+        context_->AbortStagedDynamicForChild();
+      }
       (void)context_->FlushStagedBufferUploadsIfPendingForChild();
     }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
@@ -695,6 +700,11 @@ public:
   }
   ~D3D9IndexBufferImpl() {
     if (context_) {
+      if (lockState_.locked && lockState_.servedFromStagedNoOverwrite) {
+        lockState_.locked = false;
+        lockState_.servedFromStagedNoOverwrite = false;
+        context_->AbortStagedDynamicForChild();
+      }
       (void)context_->FlushStagedBufferUploadsIfPendingForChild();
     }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);

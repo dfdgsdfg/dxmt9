@@ -428,3 +428,4 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TbdrPassKernel.mustFlushPendingClearBefore_hazard_events_always_flush
 #print axioms Dxmt9Semantics.TbdrPassKernel.decideTbdrBarrierSync_write_requires_visibility
 #print axioms Dxmt9Semantics.TbdrPassKernel.decideTbdrBarrierSync_war_is_exec_only
+#print axioms Dxmt9Semantics.BlendMrtPso.resolve_blend_key_disables_float32_blend

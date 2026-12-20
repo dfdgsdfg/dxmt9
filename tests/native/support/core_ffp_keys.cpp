@@ -331,6 +331,7 @@ u64 hashFfpPixelKey(const FfpPixelKey& key) {
   hash = hashCombine(hash, static_cast<u64>(key.alphaTestEnable));
   hash = hashCombine(hash, key.alphaTestFunc);
   hash = hashCombine(hash, static_cast<u64>(key.pointSpriteEnable));
+  hash = hashCombine(hash, static_cast<u64>(key.specularEnabled));
   return hash;
 }
 
@@ -539,6 +540,8 @@ FfpPixelKey makeFfpPixelKey(const DeviceState& state) {
       state.renderStates.contains(RS_ALPHA_FUNC) ? state.renderStates.at(RS_ALPHA_FUNC) : 0;
   key.pointSpriteEnable = state.renderStates.contains(RS_POINT_SPRITE_ENABLE) &&
                           state.renderStates.at(RS_POINT_SPRITE_ENABLE) != 0;
+  key.specularEnabled = state.renderStates.contains(RS_SPECULAR_ENABLE) &&
+                        state.renderStates.at(RS_SPECULAR_ENABLE) != 0;
   key.hash = hashFfpPixelKey(key);
   return key;
 }

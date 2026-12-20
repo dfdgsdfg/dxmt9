@@ -138,9 +138,10 @@ inline D9CRect toR(const D3DBOX& b) {
                                                  UINT level, D9CSurfaceDesc* out) noexcept {
   if (!level0DescValid || !out || level >= levelCount) return false;
   *out = level0Desc;
-  const UINT shift = std::min<UINT>(level, 31u);
-  out->width = std::max<uint32_t>(1u, level0Desc.width >> shift);
-  out->height = std::max<uint32_t>(1u, level0Desc.height >> shift);
+  out->width = dxmt9::d3d9::generated::mipDimension(level0Desc.width, level);
+  out->height = dxmt9::d3d9::generated::mipDimension(level0Desc.height, level);
+  out->depth =
+      level0Desc.depth > 1u ? dxmt9::d3d9::generated::mipDimension(level0Desc.depth, level) : 1u;
   return true;
 }
 
@@ -211,22 +212,10 @@ inline bool deviceIsExtended(IDirect3DDevice9* device) {
 
 // Wine volume_block_lock_layout: block-compressed (DXT*/ATI*) volume
 // textures require the lock box to be 4-pixel aligned on Left/Top.
-// Non-aligned boxes return D3DERR_INVALIDCALL before any backend work.
+// Backed by Lean SSOT `lookupD3d9FormatLayout`.
 inline bool formatIsBlockCompressed(uint32_t fmt) {
-  constexpr uint32_t kFmtAti1 = MAKEFOURCC('A', 'T', 'I', '1');
-  constexpr uint32_t kFmtAti2 = MAKEFOURCC('A', 'T', 'I', '2');
-  switch (fmt) {
-    case D3DFMT_DXT1:
-    case D3DFMT_DXT2:
-    case D3DFMT_DXT3:
-    case D3DFMT_DXT4:
-    case D3DFMT_DXT5:
-    case kFmtAti1:
-    case kFmtAti2:
-      return true;
-    default:
-      return false;
-  }
+  const auto info = dxmt9::d3d9::generated::lookupD3d9FormatLayout(fmt);
+  return info.has_value() && info->compressed;
 }
 
 // Bytes-per-pixel for the small set of formats the conformance lock-box

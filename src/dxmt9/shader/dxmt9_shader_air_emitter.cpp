@@ -5,6 +5,7 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_vs_const_banks.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "util_overloaded.hpp"
 
 #include <algorithm>
@@ -333,43 +334,22 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
         return llvmTypeForIr(irTy);
     }
   };
+  auto isNonFloatStageInType = [](u8 t) -> bool {
+    return t == 5u || t == 6u || t == 7u || t == 13u || t == 15u || t == 16u;
+  };
   auto stageInMetallibDataType = [&](std::optional<u8> d3dType) -> u8 {
-    if (!d3dType) return 0x06u;
-    switch (*d3dType) {
-      case 5u:
-        return 36u;  // MTLDataTypeUInt4
-      case 6u:
-        return 30u;  // MTLDataTypeInt2
-      case 7u:
-        return 32u;  // MTLDataTypeInt4
-      case 13u:
-        return 33u;  // MTLDataTypeUInt
-      case 15u:
-        return 17u;  // MTLDataTypeHalf2
-      case 16u:
-        return 19u;  // MTLDataTypeHalf4
-      default:
-        return 0x06u;  // MTLDataTypeFloat4
+    if (d3dType && isNonFloatStageInType(*d3dType) &&
+        *d3dType < shaders::generated::kVertexDeclFormatTable.size()) {
+      return shaders::generated::kVertexDeclFormatTable[*d3dType].airMtlDataType;
     }
+    return 0x06u;  // MTLDataTypeFloat4 (Metal auto-pads Float1/2/3 stage_in to float4)
   };
   auto stageInArgTypeName = [&](std::optional<u8> d3dType) -> const char* {
-    if (!d3dType) return "float4";
-    switch (*d3dType) {
-      case 5u:
-        return "uint4";
-      case 6u:
-        return "int2";
-      case 7u:
-        return "int4";
-      case 13u:
-        return "uint";
-      case 15u:
-        return "half2";
-      case 16u:
-        return "half4";
-      default:
-        return "float4";
+    if (d3dType && isNonFloatStageInType(*d3dType) &&
+        *d3dType < shaders::generated::kVertexDeclFormatTable.size()) {
+      return shaders::generated::kVertexDeclFormatTable[*d3dType].mslType;
     }
+    return "float4";
   };
 
   auto resolvePsInput = [&](const InputDecl& in) -> PsInputResolution {
@@ -999,6 +979,9 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   cUndefI1Vec[0] = b.getOrAddConstUndef(b.getVectorTy(b.i1Ty, 2u));
   cUndefI1Vec[1] = b.getOrAddConstUndef(b.getVectorTy(b.i1Ty, 3u));
   cUndefI1Vec[2] = b.getOrAddConstUndef(boolx4Ty);
+  cUndefI32Vec[0] = b.getOrAddConstUndef(i32x2Ty);
+  cUndefI32Vec[1] = b.getOrAddConstUndef(b.getVectorTy(b.i32Ty, 3u));
+  cUndefI32Vec[2] = b.getOrAddConstUndef(i32x4Ty);
   scratchMaxIdxConstIdx.assign(mod.scratches.size(), kInvalidId);
   for (size_t s = 0; s < mod.scratches.size(); ++s) {
     scratchMaxIdxConstIdx[s] =

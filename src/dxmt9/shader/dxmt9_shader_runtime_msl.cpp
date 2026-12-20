@@ -713,6 +713,40 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
            ")";
   };
 
+  // Mark blocks emitted inside nested `{ ... }` scopes (IfNode/LoopNode/CallNode)
+  // so their SSA definitions are pre-declared at function scope and remain in
+  // scope for single-predecessor merges (1-exit CallNode / 1-exit IfNode).
+  std::vector<u8> blockNested(mod.blocks.size(), 0u);
+  auto markNestedBlocks = [&](auto& self, const std::vector<StructuredNode>& nodes,
+                              u32 depth) -> void {
+    for (const auto& node : nodes) {
+      std::visit(Overloaded{
+                     [&](const BlockNode& bn) {
+                       if (depth > 0u && bn.block.id < blockNested.size()) {
+                         blockNested[bn.block.id] = 1u;
+                       }
+                     },
+                     [&](const IfNode& ifn) {
+                       self(self, ifn.thenBody, depth + 1u);
+                       self(self, ifn.elseBody, depth + 1u);
+                     },
+                     [&](const LoopNode& ln) {
+                       if (ln.header.id < blockNested.size()) {
+                         blockNested[ln.header.id] = 1u;
+                       }
+                       self(self, ln.body, depth + 1u);
+                     },
+                     [&](const CallNode& cn) { self(self, cn.body, depth + 1u); },
+                     [&](const BreakNode&) {},
+                     [&](const CallRetNode&) {},
+                     [&](const ReturnNode&) {},
+                 },
+                 node);
+    }
+  };
+  markNestedBlocks(markNestedBlocks, mod.structuredBody, 0u);
+
+  std::vector<u8> predeclaredInst(mod.instructions.size(), 0u);
   using EdgeKey = std::pair<u32, u32>;
   std::map<EdgeKey, std::vector<std::pair<ValueId, ValueId>>> edgePhiCopies;
   for (u32 b = 0u; b < mod.blocks.size(); ++b) {
@@ -721,9 +755,13 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
       if (inst.dead) continue;
       if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
         out << "  " << effTypeName(idx) << " " << vname(inst.result) << ";\n";
+        predeclaredInst[idx] = 1u;
         for (const auto& [predBb, inVal] : phi->incoming) {
           edgePhiCopies[{predBb.id, b}].push_back({inst.result, inVal});
         }
+      } else if (blockNested[b] != 0u && !inst.type.isVoid()) {
+        out << "  " << effTypeName(idx) << " " << vname(inst.result) << " = {};\n";
+        predeclaredInst[idx] = 1u;
       }
     }
   }
@@ -805,7 +843,10 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     const ScalarType dstScalar = effScalar(instIdx);
     const std::string dstTypeStr = effTypeName(instIdx);
     const std::string decl =
-        inst.type.isVoid() ? std::string() : (dstTypeStr + " " + vname(inst.result) + " = ");
+        inst.type.isVoid()
+            ? std::string()
+            : (predeclaredInst[instIdx] != 0u ? (vname(inst.result) + " = ")
+                                              : (dstTypeStr + " " + vname(inst.result) + " = "));
 
     std::visit(
         Overloaded{
@@ -1475,6 +1516,13 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     }
   };
 
+  struct ActiveCallFrame {
+    std::string retFlag;
+    u32 loopDepth = 0u;
+  };
+  std::vector<ActiveCallFrame> callFrames;
+  u32 nextCallRetId = 0u;
+
   auto emitStructured = [&](auto& self, const std::vector<StructuredNode>& nodes,
                             const std::string& indent) -> void {
     for (const auto& node : nodes) {
@@ -1494,6 +1542,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                        out << indent << "}\n";
                      },
                      [&](const LoopNode& ln) {
+                       if (!callFrames.empty()) {
+                         ++callFrames.back().loopDepth;
+                       }
                        out << indent << "for (;;) {\n";
                        emitBlockInsts(ln.header.id, indent + "  ");
                        if (ln.continueCond.valid()) {
@@ -1504,6 +1555,10 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                        }
                        self(self, ln.body, indent + "  ");
                        out << indent << "}\n";
+                       if (!callFrames.empty()) {
+                         --callFrames.back().loopDepth;
+                         out << indent << "if (" << callFrames.back().retFlag << ") { break; }\n";
+                       }
                      },
                      [&](const BreakNode& bn) {
                        if (bn.cond.has_value()) {
@@ -1517,13 +1572,25 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                        }
                      },
                      [&](const CallNode& cn) {
-                       out << indent << "[&]() {\n";
+                       const std::string retFlag =
+                           "dxmt9_call_ret_" + std::to_string(nextCallRetId++);
+                       out << indent << "bool " << retFlag << " = false;\n";
+                       out << indent << "do {\n";
+                       callFrames.push_back(ActiveCallFrame{retFlag, 0u});
                        self(self, cn.body, indent + "  ");
-                       out << indent << "}();\n";
+                       callFrames.pop_back();
+                       out << indent << "} while (false);\n";
                      },
                      [&](const CallRetNode& crn) {
                        emitEdgePhiCopies(crn.fromBlock.id, crn.exitBlock.id, indent);
-                       out << indent << "return;\n";
+                       if (!callFrames.empty()) {
+                         if (callFrames.back().loopDepth > 0u) {
+                           out << indent << callFrames.back().retFlag << " = true;\n";
+                         }
+                         out << indent << "break;\n";
+                       } else {
+                         out << indent << "return " << (isVs ? "out" : "result") << ";\n";
+                       }
                      },
                      [&](const ReturnNode&) {
                        out << indent << "return " << (isVs ? "out" : "result") << ";\n";

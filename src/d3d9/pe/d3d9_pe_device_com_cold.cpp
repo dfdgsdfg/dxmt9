@@ -187,36 +187,98 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
           recorderState_.stateBlockTransaction.isInsideEnd()
               ? recorderState_.stateBlockTransaction.recordedSnapshot().renderStates()
               : std::as_const(recorderState_.peState).renderStateShadowTyped();
-      renderSource.forEach([&](RenderStateSlot state, std::uint32_t value) {
-        if (stateBlockRenderStateSelected(effectiveDisposition, rawSlot(state))) {
-          outWriter.renderStates().set(state, value);
+      const bool autoDs = semanticRecorderState_ && semanticRecorderState_->enableAutoDepthStencil;
+      if (recorderState_.stateBlockTransaction.isInsideEnd()) {
+        renderSource.forEach([&](RenderStateSlot state, std::uint32_t value) {
+          if (stateBlockRenderStateSelected(effectiveDisposition, rawSlot(state))) {
+            outWriter.renderStates().set(state, value);
+          }
+        });
+      } else {
+        for (std::uint32_t rs = 0u; rs < kPeRenderStateSlots; ++rs) {
+          if (!stateBlockRenderStateSelected(effectiveDisposition, rs)) continue;
+          const RenderStateSlot key = RenderStateSlot::fromRaw(rs);
+          std::uint32_t value = 0u;
+          if (!renderSource.get(key, value)) {
+            value = dxmt9::d3d9::defaultRenderStateValue(rs, autoDs);
+          }
+          outWriter.renderStates().set(key, value);
         }
-      });
+      }
       const auto tssSource =
           recorderState_.stateBlockTransaction.isInsideEnd()
               ? recorderState_.stateBlockTransaction.recordedSnapshot().textureStageStates()
               : std::as_const(recorderState_.peState).tssShadowTyped();
-      tssSource.forEach(
-          [&](TextureStageIndex stage, TextureStageStateType type, std::uint32_t value) {
-            if (stateBlockTextureStageStateSelected(effectiveDisposition, rawSlot(type))) {
-              outWriter.textureStageStates().set(stage, type, value);
+      if (recorderState_.stateBlockTransaction.isInsideEnd()) {
+        tssSource.forEach(
+            [&](TextureStageIndex stage, TextureStageStateType type, std::uint32_t value) {
+              if (stateBlockTextureStageStateSelected(effectiveDisposition, rawSlot(type))) {
+                outWriter.textureStageStates().set(stage, type, value);
+              }
+            });
+      } else {
+        for (std::uint32_t type = 0u; type < kPeTextureStageStateSlots; ++type) {
+          if (!stateBlockTextureStageStateSelected(effectiveDisposition, type)) continue;
+          const TextureStageStateType typeKey = TextureStageStateType::fromRaw(type);
+          for (std::uint32_t stage = 0u; stage < kPeTextureStageSlots; ++stage) {
+            const TextureStageIndex stageKey = TextureStageIndex::fromRaw(stage);
+            std::uint32_t value = 0u;
+            if (!tssSource.get(stageKey, typeKey, value)) {
+              value = dxmt9::d3d9::defaultTextureStageStateValue(stage, type);
             }
-          });
+            outWriter.textureStageStates().set(stageKey, typeKey, value);
+          }
+        }
+      }
       const auto samplerSource =
           recorderState_.stateBlockTransaction.isInsideEnd()
               ? recorderState_.stateBlockTransaction.recordedSnapshot().samplerStates()
               : std::as_const(recorderState_.peState).samplerStateShadowTyped();
-      samplerSource.forEach([&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
-        if (stateBlockSamplerStateSelected(effectiveDisposition, rawSlot(type))) {
-          outWriter.samplerStates().set(sampler, type, value);
+      if (recorderState_.stateBlockTransaction.isInsideEnd()) {
+        samplerSource.forEach(
+            [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
+              if (stateBlockSamplerStateSelected(effectiveDisposition, rawSlot(type))) {
+                outWriter.samplerStates().set(sampler, type, value);
+              }
+            });
+      } else {
+        for (std::uint32_t type = 0u; type < kPeSamplerStateSlots; ++type) {
+          if (!stateBlockSamplerStateSelected(effectiveDisposition, type)) continue;
+          const SamplerStateType typeKey = SamplerStateType::fromRaw(type);
+          for (std::uint32_t sampler = 0u; sampler < kPeSamplerSlots; ++sampler) {
+            const SamplerIndex samplerKey = SamplerIndex::fromRaw(sampler);
+            std::uint32_t value = 0u;
+            if (!samplerSource.get(samplerKey, typeKey, value)) {
+              value = dxmt9::d3d9::defaultSamplerStateValue(sampler, type);
+            }
+            outWriter.samplerStates().set(samplerKey, typeKey, value);
+          }
         }
-      });
+      }
       const auto transformSource =
           recorderState_.stateBlockTransaction.isInsideEnd()
               ? recorderState_.stateBlockTransaction.recordedSnapshot().transforms()
               : std::as_const(recorderState_.peState).transformShadowTyped();
       if (stateBlockCaptureCategorySelected(effectiveDisposition,
                                             StateBlockCaptureCategory::Transform)) {
+        if (!recorderState_.stateBlockTransaction.isInsideEnd()) {
+          // Seed canonical D3D9 transforms (VIEW, PROJECTION, TEXTURE0..7, WORLD0..3)
+          // so unmodified identity transforms are captured and restored on Apply().
+          constexpr std::uint32_t kCanonicalTransforms[] = {
+              D3DTS_VIEW,     D3DTS_PROJECTION, D3DTS_TEXTURE0, D3DTS_TEXTURE1, D3DTS_TEXTURE2,
+              D3DTS_TEXTURE3, D3DTS_TEXTURE4,   D3DTS_TEXTURE5, D3DTS_TEXTURE6, D3DTS_TEXTURE7,
+              D3DTS_WORLD,    D3DTS_WORLD1,     D3DTS_WORLD2,   D3DTS_WORLD3,
+          };
+          for (std::uint32_t rawState : kCanonicalTransforms) {
+            const TransformState key = TransformState::fromRaw(rawState);
+            if (!key.valid()) continue;
+            D9CMatrix value{};
+            if (!transformSource.get(key, value)) {
+              value = identityTransformMatrix();
+            }
+            outWriter.transforms().set(key, value);
+          }
+        }
         transformSource.forEach([&](TransformState state, const D9CMatrix& value) {
           outWriter.transforms().set(state, value);
         });

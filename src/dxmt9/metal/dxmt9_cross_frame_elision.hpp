@@ -81,6 +81,22 @@ public:
     }
   }
 
+  // Unconditionally pin an aspect against cross-frame store elision (used when
+  // a pass both clears/attaches and samples the same owning texture, or when a
+  // feedback loop is detected).
+  void noteFeedbackOrHazardRead(std::uint64_t owningId, std::uint8_t aspectMask) noexcept {
+    if (owningId == 0u || (aspectMask & 0x7u) == 0u) return;
+    SurfaceEntry* entry = findOrInsert(owningId);
+    if (!entry) return;
+    for (std::uint8_t a = 0u; a < 3u; ++a) {
+      if ((aspectMask & (1u << a)) == 0u) continue;
+      auto& st = entry->aspect[a];
+      st.touchedThisFrame = true;
+      st.everReadBeforeClear = true;
+      st.consecutiveClearFirstFrames = 0u;
+    }
+  }
+
   void advanceFrame() noexcept {
     if (count_ == 0u) return;
     for (std::size_t idx = 0u; idx < count_; ++idx) {

@@ -944,6 +944,7 @@ struct FfpPixelKey {
   bool alphaTestEnable = false;
   u32 alphaTestFunc = 0;
   bool pointSpriteEnable = false;
+  bool specularEnabled = false;
   u64 hash = 0;
 
   friend constexpr bool operator==(const FfpPixelKey&, const FfpPixelKey&) = default;

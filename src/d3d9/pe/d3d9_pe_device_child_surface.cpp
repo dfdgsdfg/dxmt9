@@ -122,8 +122,8 @@ public:
         lazySubresourceIndex_(lazySource ? lazySource->subresourceIndex : 0u),
         lazyLevelCount_(lazySource ? lazySource->levelCount : 0u),
         lazyMipLevel_(lazySource ? lazySource->mipLevel : 0u),
-        parentSubresourceIndex_(lazySource ? lazySource->subresourceIndex
-                                           : parentSubresourceIndex) {
+        parentSubresourceIndex_(lazySource ? lazySource->subresourceIndex : parentSubresourceIndex),
+        umaWritten_(parentTexture != nullptr) {
     publishVtable(surfaceVtable, static_cast<IDirect3DSurface9*>(this));
     if (device_) {
       device_->AddRef();
@@ -184,6 +184,10 @@ public:
   }
 
   ~D3D9SurfaceImpl() {
+    if (umaLocked_ && context_) {
+      umaLocked_ = false;
+      context_->AbortPeTextureUmaUploadForChild();
+    }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     if (dc_) DeleteDC(dc_);
     if (ownsHandle_) {

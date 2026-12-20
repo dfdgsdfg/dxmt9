@@ -168,6 +168,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLight(DWORD idx, D3DLIGHT9* pL) noe
     return D3DERR_INVALIDCALL;
   }
   const D9CLight& cl = recorderState_.peState.lightShadow()[idx];
+  if (cl.type == 0u) {
+    return D3DERR_INVALIDCALL;
+  }
   pL->Type = (D3DLIGHTTYPE)cl.type;
   std::memcpy(&pL->Diffuse, &cl.diffuse, sizeof(D3DCOLORVALUE));
   std::memcpy(&pL->Specular, &cl.specular, sizeof(D3DCOLORVALUE));

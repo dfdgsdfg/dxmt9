@@ -561,11 +561,13 @@ D3DDecodedInstruction makeInternalInstruction(u32 opcode, u32 controls = 0u) {
   return instruction;
 }
 
-D3DDecodedInstruction makePredicateIfInstruction() {
+D3DDecodedInstruction makePredicateIfInstruction(u32 predicateToken) {
   D3DDecodedInstruction instruction{};
   instruction.opcode = kD3DSIO_IF;
-  instruction.operands.push_back((1u << 31) | (0u & 0x7ffu) | ((kD3DSPR_PREDICATE & 0x7u) << 28) |
-                                 (((kD3DSPR_PREDICATE >> 3) & 0x3u) << 11));
+  instruction.operands.push_back(
+      predicateToken != 0u ? predicateToken
+                           : ((1u << 31) | (0u & 0x7ffu) | ((kD3DSPR_PREDICATE & 0x7u) << 28) |
+                              (((kD3DSPR_PREDICATE >> 3) & 0x3u) << 11)));
   instruction.relAddrTokens.push_back(0u);
   return instruction;
 }
@@ -688,12 +690,13 @@ std::expected<void, DecoderRejectReason> appendExpandedInstructionRange(
         D3DDecodedInstruction syntheticIf{};
         syntheticIf.opcode = kD3DSIO_IF;
         syntheticIf.predicated = instruction.predicated;
+        syntheticIf.predicateToken = instruction.predicateToken;
         syntheticIf.operands.push_back(instruction.operands[1]);
         syntheticIf.relAddrTokens.push_back(
             instruction.relAddrTokens.size() > 1 ? instruction.relAddrTokens[1] : 0u);
         out.push_back(std::move(syntheticIf));
       } else if (instruction.predicated) {
-        out.push_back(makePredicateIfInstruction());
+        out.push_back(makePredicateIfInstruction(instruction.predicateToken));
       }
       const u32 callFrame = nextCallFrame++;
       out.push_back(makeInternalInstruction(kDXMT9_INTERNAL_CALL_BEGIN, callFrame));
@@ -1183,7 +1186,12 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
         const size_t beforeOff = offset;
         const u32 operandToken = readWord(offset);
         offset += sizeof(u32);
-        const size_t limit = extendForSyntheticRelAddr ? bytes.size() : instEnd;
+        // Only allow a synthetic +1 DWORD rel-addr extension when the next
+        // word has bit 31 set (a valid D3DBC parameter token, never an opcode).
+        const bool canExtendOneWord = extendForSyntheticRelAddr &&
+                                      offset + sizeof(u32) <= bytes.size() &&
+                                      (readWord(offset) & 0x80000000u) != 0u;
+        const size_t limit = canExtendOneWord ? (offset + sizeof(u32)) : instEnd;
         if (const auto ok = consumeOperand(operandToken, limit, predicated); !ok) {
           return std::unexpected(ok.error());
         }

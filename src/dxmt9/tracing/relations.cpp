@@ -22,10 +22,12 @@ void add_relation(RelationBuildResult& result, RelationType type, const TraceEve
       source_counts.find(source.source_record)->second != 1 ||
       source_counts.find(target.source_record)->second != 1)
     return;
-  // Causal timestamp bracket check (F-TRACE-1.1): record relation when
-  // explicit sequence/owner join holds (timestamps remain advisory only).
-  (void)tracing::generated::checkCausalBracket(static_cast<std::int64_t>(source.timestamp_ns),
-                                               static_cast<std::int64_t>(target.timestamp_ns), 0);
+  // Causal timestamp bracket check (F-TRACE-1.1): record advisory diagnostics
+  // when timestamps invert while still preserving explicit sequence/owner joins.
+  if (!tracing::generated::checkCausalBracket(static_cast<std::int64_t>(source.timestamp_ns),
+                                              static_cast<std::int64_t>(target.timestamp_ns), 0)) {
+    ++result.diagnostics.causal_timestamp_inversions;
+  }
   result.relations.push_back({.source_record = source.source_record,
                               .target_record = target.source_record,
                               .evidence_record = evidence_record,

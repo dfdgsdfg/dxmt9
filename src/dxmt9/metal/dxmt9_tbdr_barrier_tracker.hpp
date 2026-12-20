@@ -88,7 +88,10 @@ public:
     count_ = 0u;
     hashIndex_.fill(kEmptyHashSlot);
     currentEpoch_ = 0u;
-    for (auto& row : waited_) {
+    for (auto& row : waitedExec_) {
+      row.fill(0u);
+    }
+    for (auto& row : waitedDeviceVis_) {
       row.fill(0u);
     }
     untrackedWriteEpoch_.fill(0u);
@@ -114,12 +117,12 @@ public:
   std::uint64_t gpuCompletedEpoch() const noexcept { return gpuCompletedEpoch_; }
   std::size_t trackedEntryCount() const noexcept { return count_; }
 
-  std::uint64_t waitedEpochForStagePair(std::uint8_t consumerStage,
-                                        std::uint8_t producerStage) const noexcept {
+  std::uint64_t waitedEpochForStagePair(std::uint8_t consumerStage, std::uint8_t producerStage,
+                                        bool deviceVisibility = true) const noexcept {
     const int c = stageIndex(consumerStage);
     const int p = stageIndex(producerStage);
     if (c < 0 || p < 0) return 0u;
-    return waited_[c][p];
+    return deviceVisibility ? waitedDeviceVis_[c][p] : waitedExec_[c][p];
   }
 
   // Called when a Metal 4 command buffer commits on the single MTL4CommandQueue.
@@ -151,7 +154,12 @@ public:
         --committedCbCount_;
       }
       if (gpuCompletedEpoch_ > 0u) {
-        for (auto& row : waited_) {
+        for (auto& row : waitedExec_) {
+          for (auto& w : row) {
+            if (gpuCompletedEpoch_ > w) w = gpuCompletedEpoch_;
+          }
+        }
+        for (auto& row : waitedDeviceVis_) {
           for (auto& w : row) {
             if (gpuCompletedEpoch_ > w) w = gpuCompletedEpoch_;
           }
@@ -570,13 +578,14 @@ private:
     }
   }
 
-  bool consumerWaitedProducers(std::uint8_t consStage, std::uint8_t prodMask,
-                               std::uint64_t epoch) const noexcept {
+  bool consumerWaitedProducers(std::uint8_t consStage, std::uint8_t prodMask, std::uint64_t epoch,
+                               bool needsVis) const noexcept {
     const int c = stageIndex(consStage);
     if (c < 0) return true;
+    const auto& table = needsVis ? waitedDeviceVis_ : waitedExec_;
     for (std::size_t p = 0u; p < kNumStages; ++p) {
       if ((prodMask & (1u << p)) == 0u) continue;
-      if (waited_[c][p] < epoch) return false;
+      if (table[c][p] < epoch) return false;
     }
     return true;
   }
@@ -585,22 +594,24 @@ private:
     if (e.lastWriteStages == cb_stage::None || e.lastWriteEpoch == 0u) return true;
     for (std::size_t c = 0u; c < kNumStages; ++c) {
       const std::uint8_t cBit = static_cast<std::uint8_t>(1u << c);
-      if (!consumerWaitedProducers(cBit, e.lastWriteStages, e.lastWriteEpoch)) return false;
+      if (!consumerWaitedProducers(cBit, e.lastWriteStages, e.lastWriteEpoch, /*needsVis=*/true))
+        return false;
     }
     return true;
   }
 
-  bool allConsumersWaitedStageMask(std::uint8_t prodMask, std::uint64_t epoch) const noexcept {
+  bool allConsumersWaitedStageMask(std::uint8_t prodMask, std::uint64_t epoch,
+                                   bool needsVis = false) const noexcept {
     if (prodMask == cb_stage::None || epoch == 0u) return true;
     for (std::size_t c = 0u; c < kNumStages; ++c) {
       const std::uint8_t cBit = static_cast<std::uint8_t>(1u << c);
-      if (!consumerWaitedProducers(cBit, prodMask, epoch)) return false;
+      if (!consumerWaitedProducers(cBit, prodMask, epoch, needsVis)) return false;
     }
     return true;
   }
 
   bool allConsumersWaitedRead(const Entry& e) const noexcept {
-    return allConsumersWaitedStageMask(e.lastReadStages, e.lastReadEpoch);
+    return allConsumersWaitedStageMask(e.lastReadStages, e.lastReadEpoch, /*needsVis=*/false);
   }
 
   void recordEntryWrite(Entry& e, std::uint8_t wstage, std::uint64_t epoch,
@@ -737,7 +748,8 @@ private:
 
   void addTrackedWriteHazard(CbBarrierPlan& plan, std::uint8_t consStage, Entry& e) noexcept {
     if (e.lastWriteStages == cb_stage::None || e.lastWriteEpoch == 0u) return;
-    if (consumerWaitedProducers(consStage, e.lastWriteStages, e.lastWriteEpoch)) {
+    if (consumerWaitedProducers(consStage, e.lastWriteStages, e.lastWriteEpoch,
+                                /*needsVis=*/true)) {
       return;
     }
     // When multiple disjoint subresource writes executed concurrently without
@@ -753,7 +765,8 @@ private:
 
   void addTrackedReadHazard(CbBarrierPlan& plan, std::uint8_t consStage, Entry& e) noexcept {
     if (e.lastReadStages == cb_stage::None || e.lastReadEpoch == 0u) return;
-    if (consumerWaitedProducers(consStage, e.lastReadStages, e.lastReadEpoch)) {
+    if (consumerWaitedProducers(consStage, e.lastReadStages, e.lastReadEpoch,
+                                /*needsVis=*/false)) {
       return;
     }
     if (fencePoolEnabled_ && !e.readFallbackNeeded && e.readEpochCount > 0u) {
@@ -763,7 +776,8 @@ private:
       std::uint8_t newSlotsNeeded = 0u;
       std::array<std::uint64_t, 2> seenNewMask{};
       for (std::uint8_t i = 0u; allFenceable && i < e.readEpochCount; ++i) {
-        if (consumerWaitedProducers(consStage, e.readEpochStages[i], e.readEpochs[i])) {
+        if (consumerWaitedProducers(consStage, e.readEpochStages[i], e.readEpochs[i],
+                                    /*needsVis=*/false)) {
           continue;
         }
         const std::uint8_t slot =
@@ -790,7 +804,8 @@ private:
       if (allFenceable && static_cast<std::size_t>(plan.fenceWaitCount) + newSlotsNeeded <=
                               plan.fenceWaits.size()) {
         for (std::uint8_t i = 0u; i < e.readEpochCount; ++i) {
-          if (consumerWaitedProducers(consStage, e.readEpochStages[i], e.readEpochs[i])) {
+          if (consumerWaitedProducers(consStage, e.readEpochStages[i], e.readEpochs[i],
+                                      /*needsVis=*/false)) {
             continue;
           }
           (void)tryAddFenceWait(plan, consStage, e.readEpochs[i], e.readEpochStages[i]);
@@ -816,11 +831,12 @@ private:
     if (prodMask == cb_stage::None || eventEpoch == 0u) return;
     const int c = stageIndex(consStage);
     if (c < 0) return;
+    const auto& table = needsVis ? waitedDeviceVis_ : waitedExec_;
     for (std::size_t p = 0u; p < kNumStages; ++p) {
       const std::uint8_t pBit = static_cast<std::uint8_t>(1u << p);
       if ((prodMask & pBit) == 0u) continue;
       const auto sync =
-          dxmt9::direct_wire::generated::decideTbdrBarrierSync(eventEpoch, waited_[c][p], needsVis);
+          dxmt9::direct_wire::generated::decideTbdrBarrierSync(eventEpoch, table[c][p], needsVis);
       if (sync.waitNeeded) {
         plan.waitNeeded = true;
         if (sync.needsDeviceVisibility) {
@@ -917,9 +933,18 @@ private:
     for (std::size_t c = 0u; c < kNumStages; ++c) {
       if ((plan.consumerStages & (1u << c)) == 0u) continue;
       for (std::size_t p = 0u; p < kNumStages; ++p) {
-        if ((plan.producerStages & (1u << p)) == 0u) continue;
-        if (currentEpoch_ > waited_[c][p]) {
-          waited_[c][p] = currentEpoch_;
+        const std::uint8_t pBit = static_cast<std::uint8_t>(1u << p);
+        if ((plan.producerStages & pBit) == 0u) continue;
+        if (currentEpoch_ > waitedExec_[c][p]) {
+          waitedExec_[c][p] = currentEpoch_;
+        }
+        // Only advance device-visibility watermarks when this barrier actually
+        // flushes/invalidates device memory for producer stage `p`. An
+        // execution-only WAR barrier (`MTL4VisibilityOptionNone`) must never
+        // satisfy a prior RAW/WAW device-visibility requirement.
+        if (plan.needsDeviceVisibility && (plan.deviceVisProducerStages & pBit) != 0u &&
+            currentEpoch_ > waitedDeviceVis_[c][p]) {
+          waitedDeviceVis_[c][p] = currentEpoch_;
         }
       }
     }
@@ -932,7 +957,8 @@ private:
   bool anyFenceUpdated_ = false;
   bool activeComputeHasWork_ = false;
   std::uint64_t currentEpoch_ = 0u;
-  std::array<std::array<std::uint64_t, kNumStages>, kNumStages> waited_{};
+  std::array<std::array<std::uint64_t, kNumStages>, kNumStages> waitedExec_{};
+  std::array<std::array<std::uint64_t, kNumStages>, kNumStages> waitedDeviceVis_{};
   std::array<std::uint64_t, kNumStages> untrackedWriteEpoch_{};
   std::array<std::uint64_t, kNumStages> untrackedReadEpoch_{};
   std::array<std::uint64_t, kNumStages> latestWriteEpoch_{};

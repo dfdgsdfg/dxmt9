@@ -172,18 +172,27 @@ struct DirectPsoInputs {
       flags |= (4u << 4u);
     }
     if (rs[core::RS_ALPHABLEND_ENABLE] != 0u) {
-      const auto resolved = convert::generated::resolveBlendKey(
-          1u, /*blendEnabled=*/true, rs[core::RS_SEPARATE_ALPHA_BLEND_ENABLE] != 0u,
-          rs[core::RS_BLEND_OP], rs[core::RS_BLEND_OP_ALPHA], rs[core::RS_SRC_BLEND],
-          rs[core::RS_DEST_BLEND], rs[core::RS_SRC_BLEND_ALPHA], rs[core::RS_DEST_BLEND_ALPHA],
-          0xfu);
-      flags |= kFlagBlendEnable;
-      blendOpsAndFactors[0] = resolved.rgbBlendOperation;
-      blendOpsAndFactors[1] = resolved.alphaBlendOperation;
-      blendOpsAndFactors[2] = resolved.sourceRGBBlendFactor;
-      blendOpsAndFactors[3] = resolved.destinationRGBBlendFactor;
-      blendOpsAndFactors[4] = resolved.sourceAlphaBlendFactor;
-      blendOpsAndFactors[5] = resolved.destinationAlphaBlendFactor;
+      bool anyBlendable = false;
+      for (std::size_t i = 0u; i < core::kMaxRenderTargets; ++i) {
+        if (convert::generated::metalPixelFormatIsBlendable(context.formats[i])) {
+          anyBlendable = true;
+          break;
+        }
+      }
+      if (anyBlendable) {
+        const auto resolved = convert::generated::resolveBlendKey(
+            1u, /*blendEnabled=*/true, rs[core::RS_SEPARATE_ALPHA_BLEND_ENABLE] != 0u,
+            rs[core::RS_BLEND_OP], rs[core::RS_BLEND_OP_ALPHA], rs[core::RS_SRC_BLEND],
+            rs[core::RS_DEST_BLEND], rs[core::RS_SRC_BLEND_ALPHA], rs[core::RS_DEST_BLEND_ALPHA],
+            0xfu);
+        flags |= kFlagBlendEnable;
+        blendOpsAndFactors[0] = resolved.rgbBlendOperation;
+        blendOpsAndFactors[1] = resolved.alphaBlendOperation;
+        blendOpsAndFactors[2] = resolved.sourceRGBBlendFactor;
+        blendOpsAndFactors[3] = resolved.destinationRGBBlendFactor;
+        blendOpsAndFactors[4] = resolved.sourceAlphaBlendFactor;
+        blendOpsAndFactors[5] = resolved.destinationAlphaBlendFactor;
+      }
     }
     if (convert::generated::alphaToCoverageEnabled(rs[core::RS_ADAPTIVETESS_Y],
                                                    rs[core::RS_POINTSIZE])) {

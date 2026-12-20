@@ -44,9 +44,11 @@ inline constexpr std::array<std::array<metal_base::BlendFactor, 2>, 16> kBlendFa
     {{metal_base::BlendFactor::SourceAlpha, metal_base::BlendFactor::SourceAlpha}},
     {{metal_base::BlendFactor::OneMinusSourceAlpha, metal_base::BlendFactor::OneMinusSourceAlpha}},
     {{metal_base::BlendFactor::DestinationAlpha, metal_base::BlendFactor::DestinationAlpha}},
-    {{metal_base::BlendFactor::OneMinusDestinationAlpha, metal_base::BlendFactor::OneMinusDestinationAlpha}},
+    {{metal_base::BlendFactor::OneMinusDestinationAlpha,
+      metal_base::BlendFactor::OneMinusDestinationAlpha}},
     {{metal_base::BlendFactor::DestinationColor, metal_base::BlendFactor::DestinationColor}},
-    {{metal_base::BlendFactor::OneMinusDestinationColor, metal_base::BlendFactor::OneMinusDestinationColor}},
+    {{metal_base::BlendFactor::OneMinusDestinationColor,
+      metal_base::BlendFactor::OneMinusDestinationColor}},
     {{metal_base::BlendFactor::SourceAlphaSaturated, metal_base::BlendFactor::One}},
     {{metal_base::BlendFactor::SourceAlpha, metal_base::BlendFactor::SourceAlpha}},
     {{metal_base::BlendFactor::OneMinusSourceAlpha, metal_base::BlendFactor::OneMinusSourceAlpha}},
@@ -133,8 +135,7 @@ inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{
 }};
 
 [[nodiscard]] inline constexpr metal_base::PixelFormat lookupMetalPixelFormat(
-    core::Format format, bool supportsDepth24Stencil8,
-    bool supportsDepth32FloatStencil8) noexcept {
+    core::Format format, bool supportsDepth24Stencil8, bool supportsDepth32FloatStencil8) noexcept {
   switch (format) {
     case core::Format::A8R8G8B8:
       return metal_base::PixelFormat::BGRA8Unorm;
@@ -265,38 +266,49 @@ inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{
 lookupShaderReadSwizzle(core::Format format) noexcept {
   switch (format) {
     case core::Format::X8R8G8B8:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                                                metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
     case core::Format::X8B8G8R8:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                                                metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
     case core::Format::X1R5G5B5:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                                                metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
     case core::Format::G16R16F:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::R16F:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One,
-                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One,
+          metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::G32R32F:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::R32F:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One,
-                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One,
+          metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::G16R16:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                                                metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
     case core::Format::L8:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
-                                                metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One};
     case core::Format::L16:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
-                                                metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::One};
     case core::Format::A8L8:
-      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
-                                                metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green};
+      return metal_base::TextureSwizzleChannels{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green};
     default:
       return std::nullopt;
   }
@@ -331,8 +343,7 @@ lookupShaderReadSwizzle(core::Format format) noexcept {
   }
 }
 
-[[nodiscard]] inline constexpr bool lookupSuppressibleFloatRtFormat(
-    core::Format format) noexcept {
+[[nodiscard]] inline constexpr bool lookupSuppressibleFloatRtFormat(core::Format format) noexcept {
   switch (format) {
     case core::Format::G16R16F:
     case core::Format::R16F:
@@ -344,8 +355,7 @@ lookupShaderReadSwizzle(core::Format format) noexcept {
   }
 }
 
-[[nodiscard]] inline constexpr bool lookupSuppressibleX8RtFormat(
-    core::Format format) noexcept {
+[[nodiscard]] inline constexpr bool lookupSuppressibleX8RtFormat(core::Format format) noexcept {
   switch (format) {
     case core::Format::X8R8G8B8:
     case core::Format::X8B8G8R8:
@@ -391,12 +401,13 @@ inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTa
     std::uint32_t argb) noexcept {
   if (argb == 0xffffffffu) return metal_base::SamplerBorderColor::OpaqueWhite;
   return ((argb >> 24u) & 0xffu) == 0u ? metal_base::SamplerBorderColor::TransparentBlack
-                                     : metal_base::SamplerBorderColor::OpaqueBlack;
+                                       : metal_base::SamplerBorderColor::OpaqueBlack;
 }
 
-[[nodiscard]] inline constexpr std::uint32_t lookupEffectiveAnisotropy(
-    std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t rawMaxAniso,
-    bool depthCompare) noexcept {
+[[nodiscard]] inline constexpr std::uint32_t lookupEffectiveAnisotropy(std::uint32_t minFilter,
+                                                                       std::uint32_t magFilter,
+                                                                       std::uint32_t rawMaxAniso,
+                                                                       bool depthCompare) noexcept {
   if (depthCompare) return 1u;
   if (minFilter == 3u || magFilter == 3u) {
     if (rawMaxAniso < 1u) return 1u;
@@ -407,13 +418,17 @@ inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTa
 }
 
 // UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1).
-inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>
-    kPoolStorageModeTable = {{
-    {{metal_base::ResourceOptions::StorageModePrivate, metal_base::ResourceOptions::StorageModeShared}},
-    {{metal_base::ResourceOptions::StorageModeShared, metal_base::ResourceOptions::StorageModeShared}},
-    {{metal_base::ResourceOptions::StorageModeShared, metal_base::ResourceOptions::StorageModeShared}},
-    {{metal_base::ResourceOptions::StorageModeShared, metal_base::ResourceOptions::StorageModeShared}},
-}};
+inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4> kPoolStorageModeTable = {
+    {
+        {{metal_base::ResourceOptions::StorageModePrivate,
+          metal_base::ResourceOptions::StorageModeShared}},
+        {{metal_base::ResourceOptions::StorageModeShared,
+          metal_base::ResourceOptions::StorageModeShared}},
+        {{metal_base::ResourceOptions::StorageModeShared,
+          metal_base::ResourceOptions::StorageModeShared}},
+        {{metal_base::ResourceOptions::StorageModeShared,
+          metal_base::ResourceOptions::StorageModeShared}},
+    }};
 
 struct UpdateTextureMipPlan {
   std::uint32_t srcBase = 0u;
@@ -421,8 +436,8 @@ struct UpdateTextureMipPlan {
   std::uint32_t copyLevels = 0u;
 };
 
-[[nodiscard]] inline constexpr std::uint32_t mipDimClamped(
-    std::uint32_t base, std::uint32_t level) noexcept {
+[[nodiscard]] inline constexpr std::uint32_t mipDimClamped(std::uint32_t base,
+                                                           std::uint32_t level) noexcept {
   if (level >= 32u) return 1u;
   const std::uint32_t v = base >> level;
   return v > 0u ? v : 1u;
@@ -432,8 +447,7 @@ struct UpdateTextureMipPlan {
 // Returns std::nullopt when no valid matching sub-level exists.
 [[nodiscard]] inline constexpr std::optional<UpdateTextureMipPlan> resolveUpdateTextureMipPlan(
     std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,
-    std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,
-    std::uint32_t dstLevels) noexcept {
+    std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD, std::uint32_t dstLevels) noexcept {
   if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||
       srcLevels == 0u || dstLevels == 0u) {
     return std::nullopt;
@@ -468,8 +482,8 @@ struct UpdateTextureMipPlan {
 
 // Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers
 // (DepthStencilSemantics.lean, R-VERIF-33).
-[[nodiscard]] inline constexpr bool effectiveTwoSidedStencil(
-    bool twoSided, std::uint32_t cullMode) noexcept {
+[[nodiscard]] inline constexpr bool effectiveTwoSidedStencil(bool twoSided,
+                                                             std::uint32_t cullMode) noexcept {
   return twoSided && cullMode == 1u /* D3DCULL_NONE */;
 }
 
@@ -478,12 +492,11 @@ struct UpdateTextureMipPlan {
 }
 
 [[nodiscard]] inline constexpr bool drawWritesStencilState(
-    bool stencilEnable, std::uint32_t stencilWriteMask, std::uint32_t failOp,
-    std::uint32_t zFailOp, std::uint32_t passOp, bool twoSided, std::uint32_t cullMode,
-    std::uint32_t ccwFailOp, std::uint32_t ccwZFailOp, std::uint32_t ccwPassOp) noexcept {
+    bool stencilEnable, std::uint32_t stencilWriteMask, std::uint32_t failOp, std::uint32_t zFailOp,
+    std::uint32_t passOp, bool twoSided, std::uint32_t cullMode, std::uint32_t ccwFailOp,
+    std::uint32_t ccwZFailOp, std::uint32_t ccwPassOp) noexcept {
   if (!stencilEnable || (stencilWriteMask & 0xffu) == 0u) return false;
-  if (stencilOpIsMutating(failOp) || stencilOpIsMutating(zFailOp) ||
-      stencilOpIsMutating(passOp)) {
+  if (stencilOpIsMutating(failOp) || stencilOpIsMutating(zFailOp) || stencilOpIsMutating(passOp)) {
     return true;
   }
   return effectiveTwoSidedStencil(twoSided, cullMode) &&
@@ -491,17 +504,18 @@ struct UpdateTextureMipPlan {
           stencilOpIsMutating(ccwPassOp));
 }
 
-[[nodiscard]] inline constexpr bool stencilTestIsAlwaysPass(
-    bool stencilEnable, std::uint32_t stencilFunc, bool twoSided, std::uint32_t cullMode,
-    std::uint32_t ccwFunc) noexcept {
+[[nodiscard]] inline constexpr bool stencilTestIsAlwaysPass(bool stencilEnable,
+                                                            std::uint32_t stencilFunc,
+                                                            bool twoSided, std::uint32_t cullMode,
+                                                            std::uint32_t ccwFunc) noexcept {
   if (!stencilEnable) return true;
   if (stencilFunc >= 1u && stencilFunc <= 7u) return false;
   if (!effectiveTwoSidedStencil(twoSided, cullMode)) return true;
   return !(ccwFunc >= 1u && ccwFunc <= 7u);
 }
 
-[[nodiscard]] inline constexpr bool depthCanWrite(
-    bool hasDepth, bool zEnable, bool zWriteEnable) noexcept {
+[[nodiscard]] inline constexpr bool depthCanWrite(bool hasDepth, bool zEnable,
+                                                  bool zWriteEnable) noexcept {
   return hasDepth && zEnable && zWriteEnable;
 }
 
@@ -527,8 +541,7 @@ struct MetalScissorRect {
   const std::int64_t r = std::clamp<std::int64_t>(right, l, wI);
   const std::int64_t b = std::clamp<std::int64_t>(bottom, t, hI);
   return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),
-                          static_cast<std::uint64_t>(r - l),
-                          static_cast<std::uint64_t>(b - t)};
+                          static_cast<std::uint64_t>(r - l), static_cast<std::uint64_t>(b - t)};
 }
 
 [[nodiscard]] inline constexpr std::optional<MetalScissorRect> computeClearClipRect(
@@ -551,8 +564,7 @@ struct MetalScissorRect {
   b = std::min<std::int64_t>(static_cast<std::int64_t>(rtH), b);
   if (r <= l || b <= t) return std::nullopt;
   return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),
-                          static_cast<std::uint64_t>(r - l),
-                          static_cast<std::uint64_t>(b - t)};
+                          static_cast<std::uint64_t>(r - l), static_cast<std::uint64_t>(b - t)};
 }
 
 enum class StretchRectPath : std::uint8_t {
@@ -562,12 +574,12 @@ enum class StretchRectPath : std::uint8_t {
 };
 
 [[nodiscard]] inline constexpr StretchRectPath classifyStretchRectPath(
-    bool srcDepth, bool dstDepth, bool formatBlitCompat, std::uint32_t srcW,
-    std::uint32_t srcH, std::uint32_t dstW, std::uint32_t dstH, bool srcHasResolve,
-    bool dstHasResolve, std::uint32_t srcSamples, std::uint32_t dstSamples) noexcept {
+    bool srcDepth, bool dstDepth, bool formatBlitCompat, std::uint32_t srcW, std::uint32_t srcH,
+    std::uint32_t dstW, std::uint32_t dstH, bool srcHasResolve, bool dstHasResolve,
+    std::uint32_t srcSamples, std::uint32_t dstSamples) noexcept {
   if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u) return StretchRectPath::Invalid;
-  if (formatBlitCompat && srcW == dstW && srcH == dstH && !srcHasResolve &&
-      !dstHasResolve && srcSamples <= 1u && dstSamples <= 1u) {
+  if (formatBlitCompat && srcW == dstW && srcH == dstH && !srcHasResolve && !dstHasResolve &&
+      srcSamples <= 1u && dstSamples <= 1u) {
     return StretchRectPath::BlitFastPath;
   }
   if (srcDepth || dstDepth) return StretchRectPath::Invalid;
@@ -591,11 +603,17 @@ struct CanonicalBlendKey {
   std::uint32_t colorWriteMask = 0xfu;
 };
 
+[[nodiscard]] inline constexpr bool metalPixelFormatIsBlendable(
+    std::uint32_t pixelFormat) noexcept {
+  return pixelFormat != 0u && pixelFormat != 55u && pixelFormat != 105u && pixelFormat != 125u;
+}
+
 [[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKey(
     CanonicalBlendKey key) noexcept {
   if (key.pixelFormat == 0u) return CanonicalBlendKey{};
   key.colorWriteMask &= 0xfu;
-  if (!key.blendingEnabled) {
+  if (!key.blendingEnabled || !metalPixelFormatIsBlendable(key.pixelFormat)) {
+    key.blendingEnabled = false;
     key.rgbBlendOperation = 1u;
     key.alphaBlendOperation = 1u;
     key.sourceRGBBlendFactor = 2u;
@@ -608,8 +626,7 @@ struct CanonicalBlendKey {
 
 [[nodiscard]] inline constexpr LegacyBothBlendPair resolveLegacyBothPair(
     std::uint32_t rawSrc, std::uint32_t rawDst) noexcept {
-  if (rawSrc < kLegacyBothBlendPairTable.size() &&
-      kLegacyBothBlendPairTable[rawSrc].overridesDst) {
+  if (rawSrc < kLegacyBothBlendPairTable.size() && kLegacyBothBlendPairTable[rawSrc].overridesDst) {
     return LegacyBothBlendPair{kLegacyBothBlendPairTable[rawSrc].src,
                                kLegacyBothBlendPairTable[rawSrc].dst};
   }
@@ -617,35 +634,31 @@ struct CanonicalBlendKey {
 }
 
 [[nodiscard]] inline constexpr CanonicalBlendKey resolveBlendKey(
-    std::uint32_t pixelFormat, bool blendEnabled, bool separateAlpha,
-    std::uint32_t rawRgbOp, std::uint32_t rawAlphaOp, std::uint32_t rawSrcRgb,
-    std::uint32_t rawDstRgb, std::uint32_t rawSrcAlpha, std::uint32_t rawDstAlpha,
-    std::uint32_t rawWriteMask) noexcept {
+    std::uint32_t pixelFormat, bool blendEnabled, bool separateAlpha, std::uint32_t rawRgbOp,
+    std::uint32_t rawAlphaOp, std::uint32_t rawSrcRgb, std::uint32_t rawDstRgb,
+    std::uint32_t rawSrcAlpha, std::uint32_t rawDstAlpha, std::uint32_t rawWriteMask) noexcept {
   if (pixelFormat == 0u) return CanonicalBlendKey{};
-  if (!blendEnabled) {
+  if (!blendEnabled || !metalPixelFormatIsBlendable(pixelFormat)) {
     return CanonicalBlendKey{pixelFormat, false, 1u, 1u, 2u, 1u, 2u, 1u, rawWriteMask & 0xfu};
   }
   const auto rgbPair = resolveLegacyBothPair(rawSrcRgb, rawDstRgb);
   const std::uint32_t alphaOp = separateAlpha ? rawAlphaOp : rawRgbOp;
-  const auto alphaPair =
-      separateAlpha ? resolveLegacyBothPair(rawSrcAlpha, rawDstAlpha) : rgbPair;
-  return CanonicalBlendKey{pixelFormat,     true,          rawRgbOp,      alphaOp,
-                           rgbPair.src,     rgbPair.dst,   alphaPair.src, alphaPair.dst,
-                           rawWriteMask & 0xfu};
+  const auto alphaPair = separateAlpha ? resolveLegacyBothPair(rawSrcAlpha, rawDstAlpha) : rgbPair;
+  return CanonicalBlendKey{pixelFormat,   true,          rawRgbOp,
+                           alphaOp,       rgbPair.src,   rgbPair.dst,
+                           alphaPair.src, alphaPair.dst, rawWriteMask & 0xfu};
 }
 
-[[nodiscard]] inline constexpr bool multisampleMaskActive(
-    std::uint32_t sampleCount, std::uint32_t rawMask) noexcept {
+[[nodiscard]] inline constexpr bool multisampleMaskActive(std::uint32_t sampleCount,
+                                                          std::uint32_t rawMask) noexcept {
   if (sampleCount <= 1u) return false;
-  const std::uint32_t allBits =
-      sampleCount >= 32u ? 0xffffffffu : ((1u << sampleCount) - 1u);
+  const std::uint32_t allBits = sampleCount >= 32u ? 0xffffffffu : ((1u << sampleCount) - 1u);
   return (rawMask & allBits) != allBits;
 }
 
-[[nodiscard]] inline constexpr bool alphaToCoverageEnabled(
-    std::uint32_t adaptiveTessY, std::uint32_t pointSize) noexcept {
-  return adaptiveTessY == 0x434F5441u || adaptiveTessY == 0x314D3241u ||
-         pointSize == 0x314D3241u;
+[[nodiscard]] inline constexpr bool alphaToCoverageEnabled(std::uint32_t adaptiveTessY,
+                                                           std::uint32_t pointSize) noexcept {
+  return adaptiveTessY == 0x434F5441u || adaptiveTessY == 0x314D3241u || pointSize == 0x314D3241u;
 }
 
 }  // namespace dxmt9::convert::generated

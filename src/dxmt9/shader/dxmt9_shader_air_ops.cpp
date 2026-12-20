@@ -2,6 +2,7 @@
 
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_vs_const_banks.hpp"
+#include "generated/dxmt9_opt_tables.generated.hpp"
 #include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "util_overloaded.hpp"
 
@@ -397,12 +398,18 @@ void AirEmitState::computeNarrowPlans() {
                 const auto& sd = mod.samplers[st.sampler.id];
                 if (!fusedTileSlotForSampler(sd.index).has_value()) {
                   const auto tt = sd.textureType;
-                  const u8 needMask =
-                      (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) ? 0x3u
-                                                                                          : 0x7u;
-                  u8 coordWant = isShadowCompareSampler(sd) ? 0x7u : needMask;
-                  if ((st.projected || st.kind == SampleKind::Project) &&
-                      (isShadowCompareSampler(sd) || tt != core::TextureType::Cube)) {
+                  const u32 texTypeCode =
+                      (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D)
+                          ? 0u
+                          : (tt == core::TextureType::Cube ? 1u : 2u);
+                  const bool isPs = (mod.stage == D3DShaderStage::Pixel);
+                  const bool shadowCmp = isShadowCompareSampler(sd);
+                  const u8 needMask = ir::generated::sampleTexDemandedDerivMaskEx(
+                      isPs, mod.major, mod.abiContract.has_value(), texTypeCode);
+                  u8 coordWant = ir::generated::sampleTexDemandedCoordMaskFull(
+                      isPs, mod.major, mod.abiContract.has_value(), texTypeCode, shadowCmp,
+                      shadowCmp, static_cast<u32>(st.kind), st.projected, st.biasOrLod.has_value());
+                  if ((st.projected || st.kind == SampleKind::Project) && shadowCmp) {
                     coordWant = static_cast<u8>(coordWant | 0x8u);
                   }
                   requireOpMask(st.coord, coordWant);
@@ -597,8 +604,12 @@ u32 AirEmitState::getValForMask(u32 bbIdx, u32 id, u8 wantMask) {
   }
   if (srcLanes == 1u) {
     if (wantLanes == 1u) return val;
-    if (mod.instructions[id].type.scalar == ScalarType::Bool) {
+    const ScalarType sc = mod.instructions[id].type.scalar;
+    if (sc == ScalarType::Bool) {
       return emitSplatBool(bbIdx, val, wantLanes);
+    }
+    if (sc == ScalarType::Int32 || sc == ScalarType::UInt32) {
+      return emitSplatInt(bbIdx, val, wantLanes);
     }
     return emitSplatFloat(bbIdx, val, wantLanes);
   }
@@ -708,6 +719,16 @@ u32 AirEmitState::emitSplatFloat(u32 bbIdx, u32 scalarAbs, u8 lanes) {
 u32 AirEmitState::emitSplatBool(u32 bbIdx, u32 scalarAbs, u8 lanes) {
   if (lanes == 1u) return scalarAbs;
   u32 vec = b.constValueId(cUndefI1Vec[std::clamp<u8>(lanes, 2u, 4u) - 2u]);
+  for (u8 c = 0; c < lanes; ++c) {
+    vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                    {vec, scalarAbs, b.constValueId(laneConstI32(c))}, {true, true, true});
+  }
+  return vec;
+}
+
+u32 AirEmitState::emitSplatInt(u32 bbIdx, u32 scalarAbs, u8 lanes) {
+  if (lanes == 1u) return scalarAbs;
+  u32 vec = b.constValueId(cUndefI32Vec[std::clamp<u8>(lanes, 2u, 4u) - 2u]);
   for (u8 c = 0; c < lanes; ++c) {
     vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
                     {vec, scalarAbs, b.constValueId(laneConstI32(c))}, {true, true, true});
@@ -1914,6 +1935,9 @@ void AirEmitState::emitBody() {
                     irValToLlvmVal[instIdx] = s;
                   } else if (inst.type.scalar == ScalarType::Bool) {
                     irValToLlvmVal[instIdx] = emitSplatBool(bbIdx, s, effLanes);
+                  } else if (inst.type.scalar == ScalarType::Int32 ||
+                             inst.type.scalar == ScalarType::UInt32) {
+                    irValToLlvmVal[instIdx] = emitSplatInt(bbIdx, s, effLanes);
                   } else {
                     irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, s, effLanes);
                   }

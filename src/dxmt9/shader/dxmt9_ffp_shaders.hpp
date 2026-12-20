@@ -92,6 +92,7 @@ struct FixedFunctionVertexLayout {
   bool hasPointSize = false;
   bool hasBlendWeight = false;
   bool hasBlendIndices = false;
+  bool blendIndicesIsD3dColor = false;
   std::array<bool, core::kMaxTextureStages> hasTexcoord{};
   std::array<u32, core::kMaxTextureStages> texcoordComponents{};
   u32 stride = 0;

@@ -62,7 +62,9 @@ bool simpleProcessShaderReadOperands(const std::vector<DWORD>& words, size_t& in
   const bool hasExplicitRelAddr = ::dxmt9::d3d9::generated::d3dbcHasExplicitRelAddrToken(major);
   if (::dxmt9::d3d9::generated::d3dbcUsesSm2WordBudget(major, encodedInstLen)) {
     if (encodedInstLen > words.size() - index) return false;
-    const size_t instEnd = index + encodedInstLen;
+    const auto fixedBase = ::dxmt9::d3d9::generated::d3dbcFixedOperandCount(opcode);
+    const bool extendForSyntheticRelAddr = fixedBase && encodedInstLen == *fixedBase;
+    size_t instEnd = index + encodedInstLen;
     while (index < instEnd) {
       const DWORD operand = words[index++];
       if (predicated && out.predicateToken == 0u && opcode != D3DSIO_SETP &&
@@ -78,7 +80,14 @@ bool simpleProcessShaderReadOperands(const std::vector<DWORD>& words, size_t& in
         continue;
       }
       if (hasExplicitRelAddr) {
-        if (index >= instEnd) return false;
+        if (index >= instEnd) {
+          if (extendForSyntheticRelAddr && index < words.size() &&
+              (words[index] & 0x80000000u) != 0u) {
+            ++instEnd;
+          } else {
+            return false;
+          }
+        }
         out.relAddrOperands[logicalIdx] = words[index++];
       } else {
         out.relAddrOperands[logicalIdx] = ::dxmt9::d3d9::generated::kD3dbcImplicitVs11AddrXToken;
@@ -631,13 +640,9 @@ bool simpleVsLoopCount(const SimpleVsRegisters& regs, const ProcessShaderIo& io,
                        UINT& count, DWORD relAddrToken) {
   float value[4]{};
   if (!simpleVsReadSource(regs, io.major, source, value, relAddrToken)) return false;
+  // D3D9 caps LOOP/REP iteration counts to [0, 255] (matches Lean clampD3d9LoopCount).
   const long rounded = std::lround(value[0]);
-  if (rounded <= 0) {
-    count = 0;
-    return true;
-  }
-  if (rounded > 1024) return false;
-  count = static_cast<UINT>(rounded);
+  count = static_cast<UINT>(std::clamp<long>(rounded, 0L, 255L));
   return true;
 }
 
@@ -645,13 +650,9 @@ bool simpleVsLoopControl(const SimpleVsRegisters& regs, const ProcessShaderIo& i
                          UINT& count, int32_t& initial, int32_t& step, DWORD relAddrToken) {
   float value[4]{};
   if (!simpleVsReadSource(regs, io.major, source, value, relAddrToken)) return false;
+  // D3D9 caps LOOP/REP iteration counts to [0, 255] (matches Lean clampD3d9LoopCount).
   const long roundedCount = std::lround(value[0]);
-  if (roundedCount <= 0) {
-    count = 0;
-  } else {
-    if (roundedCount > 1024) return false;
-    count = static_cast<UINT>(roundedCount);
-  }
+  count = static_cast<UINT>(std::clamp<long>(roundedCount, 0L, 255L));
   initial = static_cast<int32_t>(std::lround(value[1]));
   step = static_cast<int32_t>(std::lround(value[2]));
   return true;

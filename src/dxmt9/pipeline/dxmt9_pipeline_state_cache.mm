@@ -10,6 +10,7 @@
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_ffp_shaders.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 #include "dxmt9_metal_async_compile.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
@@ -31,6 +32,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +40,7 @@
 #include <deque>
 #include <exception>
 #include <future>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -63,7 +66,8 @@ metal_base::MtlDepthStencilHandle Cache::depthStencilStateFor(metal_base::MtlDev
   metal_base::DepthStencilDesc info{};
   info.depth_compare_function =
       static_cast<metal_base::CompareFunction>(convert::toCompareFunction(key.depthFunc));
-  info.depth_write_enabled = key.depthEnable && key.depthWrite;
+  info.depth_write_enabled =
+      convert::generated::depthCanWrite(/*hasDepth=*/true, key.depthEnable, key.depthWrite);
   auto applyFace = [](metal_base::StencilDesc& stencilInfo, const StencilFaceKey& face) {
     stencilInfo.enabled = face.enabled;
     stencilInfo.stencil_compare_function =
@@ -121,9 +125,11 @@ metal_base::SamplerDesc makeSamplerInfo(const core::FlatStateSet<core::kMaxSampl
   // under MIPFILTER=NONE, MAXMIPLEVEL is ignored and SetLOD alone applies;
   // when SetLOD > 0, pin to Nearest with min == max so Metal honors lodMinClamp.
   const bool mipFilterNone = info.mip_filter == metal_base::SamplerMipFilter::NotMipmapped;
-  info.lod_min_clamp =
+  const float rawLodMin =
       mipFilterNone ? lodMinClamp : std::max(lodMinClamp, static_cast<float>(maxMipLevel));
-  info.lod_max_clamp = 1e9f;
+  info.lod_max_clamp = std::numeric_limits<float>::max();
+  info.lod_min_clamp =
+      std::isfinite(rawLodMin) ? std::clamp(rawLodMin, 0.0f, info.lod_max_clamp) : 0.0f;
   if (mipFilterNone && info.lod_min_clamp > 0.0f) {
     info.mip_filter = metal_base::SamplerMipFilter::Nearest;
     info.lod_max_clamp = info.lod_min_clamp;

@@ -77,6 +77,9 @@ HRESULT D3D9PeBufferContext::CommitDirectSlabSwitchForChild(
 HRESULT D3D9PeBufferContext::FlushStagedBufferUploadsIfPendingForChild() noexcept {
   return device ? device->FlushStagedBufferUploadsIfPendingForChild() : S_OK;
 }
+void D3D9PeBufferContext::AbortStagedDynamicForChild() noexcept {
+  if (device) device->AbortPeTextureUmaUploadForChild();
+}
 void D3D9PeBufferContext::AddDefaultPoolResourceRefForChild() noexcept {
   if (device) device->AddDefaultPoolResourceRefForChild();
 }

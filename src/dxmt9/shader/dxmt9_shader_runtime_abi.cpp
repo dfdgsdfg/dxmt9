@@ -488,8 +488,8 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
   ValueId active =
       b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, dynFogMode, b.constU32(0u)});
   if (abi.useFunctionConstants) {
-    // dxmt9_fc_fog encoding:
-    //   0 = off, 1 = table linear, 2 = table exp, 3 = table exp2, 4 = vertex fog, 5 = dynamic.
+    // dxmt9_fc_fog encoding (matches FfpFogKind / kFogConfigTable):
+    //   0 = off, 1 = table exp, 2 = table exp2, 3 = table linear, 4 = vertex fog, 5 = dynamic.
     ValueId fcFog =
         b.emit(ValueType::u32Ty(1u), LoadFunctionConstant{FunctionConstantId::FogEnable});
     ValueId isDynamic =

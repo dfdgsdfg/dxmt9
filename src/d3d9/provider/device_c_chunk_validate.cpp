@@ -341,6 +341,28 @@ CommandChunkValidationResult validateFixedRecord(
       if (!isBoolean(fixed.hasSrcRect) || !isBoolean(fixed.hasDstPoint)) {
         return failure(CommandChunkValidationStatus::InvalidPayloadSize, recordIndex);
       }
+      if (fixed.hasSrcRect && (fixed.srcRect.left < 0 || fixed.srcRect.top < 0 ||
+                               fixed.srcRect.right <= fixed.srcRect.left ||
+                               fixed.srcRect.bottom <= fixed.srcRect.top)) {
+        return failure(CommandChunkValidationStatus::InvalidPayloadSize, recordIndex);
+      }
+      if (fixed.hasDstPoint && (fixed.dstPoint.left < 0 || fixed.dstPoint.top < 0)) {
+        return failure(CommandChunkValidationStatus::InvalidPayloadSize, recordIndex);
+      }
+      break;
+    }
+    case D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE: {
+      D9CCommandRecordUploadTextureSubresource fixed{};
+      if (payload.size() != sizeof(fixed) || !load(payload, 0u, fixed)) {
+        return failure(CommandChunkValidationStatus::InvalidPayloadSize, recordIndex);
+      }
+      if (fixed.reserved0 != 0u) {
+        return failure(CommandChunkValidationStatus::NonZeroReserved, recordIndex);
+      }
+      if (fixed.byteSize == 0u || fixed.width == 0u || fixed.height == 0u || fixed.rowPitch == 0u ||
+          fixed.rowPitch > fixed.byteSize) {
+        return failure(CommandChunkValidationStatus::InvalidPayloadSize, recordIndex);
+      }
       break;
     }
     case D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES: {

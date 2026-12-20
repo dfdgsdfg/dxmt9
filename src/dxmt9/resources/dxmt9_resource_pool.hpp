@@ -487,6 +487,10 @@ struct SurfaceRecord {
   core::TextureHandle aliasTexture{};
   u32 level = 0;
   u32 slice = 0;
+  // Parent texture coordinates for barrier subresource masking when `texture`
+  // is a 1-mip/1-slice view (`level`/`slice` stay 0 for copyFromTexture:).
+  u32 parentLevel = 0;
+  u32 parentSlice = 0;
   bool destroyPending = false;
   bool isMemoryless = false;
   AtomicAspectMask undefinedAspectMask{0u};

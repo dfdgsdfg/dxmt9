@@ -1,4 +1,5 @@
 #include "d3d9_pe_process_vertices_internal.hpp"
+#include "wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -49,17 +50,12 @@ UINT vertexElementTypeSize(UINT type) noexcept {
 }
 
 UINT fvfTexcoordBytes(DWORD fvf, UINT index) {
-  const DWORD sizeBits = (fvf >> (index * 2u + 16u)) & 0x3u;
-  if (sizeBits == 1u) return 12u;
-  if (sizeBits == 2u) return 16u;
-  if (sizeBits == 3u) return 4u;
-  return 8u;
+  return dxmt9::d3d9::generated::lookupFvfTexcoordFormat(fvf, index).byteSize;
 }
 
 bool processFvfXyzbPosition(DWORD positionMask) {
-  return positionMask == D3DFVF_XYZB1 || positionMask == D3DFVF_XYZB2 ||
-         positionMask == D3DFVF_XYZB3 || positionMask == D3DFVF_XYZB4 ||
-         positionMask == D3DFVF_XYZB5;
+  const auto info = dxmt9::d3d9::generated::lookupFvfPosition(positionMask);
+  return info.has_value() && info->betaCount > 0u;
 }
 
 UINT processTexDeclBytes(UINT type, bool /*destination*/) {

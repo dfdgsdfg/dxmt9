@@ -76,16 +76,12 @@ void* MetalDirectBackendOps::ensureActiveComputeEncoder(const CbBarrierPlan& pla
       waitMetal4ComputeBarrierPlan(activeMetal4ComputeEncoder_.get(), plan);
       beginComputeStageBoundaryTimestamp(activeMetal4ComputeEncoder_.get());
     } else {
-      // Wait for any render-pass queue barrier or prior encoder fences.
-      if ((plan.waitNeeded && (plan.producerStages & cb_stage::AllRender) != 0u) ||
-          plan.fenceWaitCount > 0u) {
-        CbBarrierPlan extPlan = plan;
-        extPlan.producerStages &= cb_stage::AllRender;
-        extPlan.deviceVisProducerStages &= cb_stage::AllRender;
-        extPlan.waitNeeded = plan.waitNeeded && (extPlan.producerStages != cb_stage::None);
-        extPlan.needsDeviceVisibility =
-            extPlan.waitNeeded && (extPlan.deviceVisProducerStages != cb_stage::None);
-        waitMetal4ComputeBarrierPlan(activeMetal4ComputeEncoder_.get(), extPlan);
+      // Wait for any prior-encoder queue barrier (including prior external or
+      // fence-evicted Blit->Blit hazards) or prior encoder fences. `planBlit`
+      // only reflects previously closed encoders / external blits, never work
+      // recorded inside this currently-open coalesced compute encoder.
+      if (plan.waitNeeded || plan.fenceWaitCount > 0u) {
+        waitMetal4ComputeBarrierPlan(activeMetal4ComputeEncoder_.get(), plan);
       }
       // Intra-encoder RAW/WAW/WAR barrier inside this coalesced compute encoder.
       // Disjoint `(mip, slice)` uploads to the same texture share one encoder
@@ -158,8 +154,12 @@ bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle
   if (!formatCompatible) return false;
   const std::uint64_t srcOwnerId = resolveOwningTextureId(srcH);
   const std::uint64_t dstOwnerId = resolveOwningTextureId(dstH);
-  const std::uint64_t srcSubMask = CbHazardTracker::subresourceMask(src.level, src.slice);
-  const std::uint64_t dstSubMask = CbHazardTracker::subresourceMask(dst.level, dst.slice);
+  const std::uint64_t srcSubMask =
+      src.aliasTexture ? CbHazardTracker::subresourceMask(src.parentLevel, src.parentSlice)
+                       : CbHazardTracker::subresourceMask(src.level, src.slice);
+  const std::uint64_t dstSubMask =
+      dst.aliasTexture ? CbHazardTracker::subresourceMask(dst.parentLevel, dst.parentSlice)
+                       : CbHazardTracker::subresourceMask(dst.level, dst.slice);
   const std::uint8_t dstAspectMask =
       dst.desc.depthStencil
           ? static_cast<std::uint8_t>((convert::formatHasDepthAspect(dst.desc.format) ? 2u : 0u) |
@@ -560,6 +560,18 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       src = surface(w.msaaDepthHandleIndex);
       if (!validSurface(src)) return logDirectWireFailure(activeSeqId_);
     }
+    id<MTLTexture> srcMtl =
+        metal_direct::mtlTexture(metal_base::MtlTextureRef{src->texture.handle});
+    id<MTLTexture> dstMtl =
+        metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->texture.handle});
+    const MTLPixelFormat srcPf = [srcMtl pixelFormat];
+    const MTLPixelFormat dstPf = [dstMtl pixelFormat];
+    const bool depthResolveFmtCompatible =
+        (srcPf == dstPf) ||
+        (srcPf == MTLPixelFormatDepth32Float_Stencil8 && dstPf == MTLPixelFormatDepth32Float);
+    if (!depthResolveFmtCompatible) {
+      return logDirectWireFailure(activeSeqId_);
+    }
     crossFrameLedger_.noteReadOrLoad(resolveOwningTextureId(srcH), 2u);
     crossFrameLedger_.noteFullClear(dstH.value, 2u);
     bool ok = false;
@@ -786,8 +798,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     stretch.destination = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
     stretch.sourceRect = from;
     stretch.destinationRect = to;
-    // D3DTEXF_LINEAR=2, ANISOTROPIC=3, PYRAMIDALQUAD=6, GAUSSIANQUAD=7 map to linear filtering.
-    stretch.linear = (w.filter == 2u || w.filter == 3u || w.filter == 6u || w.filter == 7u);
+    stretch.linear =
+        convert::toSamplerMinMagFilter(w.filter) == metal_base::SamplerMinMagFilter::Linear;
     stretch.sourceSampleCount = std::max(1u, core::sampleCount(src->desc.multiSampleType));
     stretch.destinationSampleCount = std::max(1u, core::sampleCount(dst->desc.multiSampleType));
     if (stretch.sourceSampleCount > 1 && !src->resolveTexture)

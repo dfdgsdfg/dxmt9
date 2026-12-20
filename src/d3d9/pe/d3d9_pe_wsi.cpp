@@ -1,4 +1,5 @@
 #include "d3d9_pe_wsi.hpp"
+#include "d3d9_pe_hresult.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
 #include "config/runtime_config.hpp"
@@ -156,7 +157,7 @@ HRESULT dxmt9PeAdoptWsiBinding(D9CSwapChain* swapChain, D3D9PeWsiBinding& bindin
       .surfaceToken = binding.surfaceToken,
       .layerToken = binding.layerToken,
   };
-  HRESULT hr = static_cast<HRESULT>(dxmt9c_swapchain_adopt_wsi_surface(swapChain, &wire));
+  HRESULT hr = hr32(dxmt9c_swapchain_adopt_wsi_surface(swapChain, &wire));
   if (FAILED(hr) && binding.protocol == SurfaceProtocol::LegacyMacdrvSymbols &&
       isHeadlessHwnd(reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)))) {
     const D9CWsiSurfaceBinding headlessWire{
@@ -166,7 +167,7 @@ HRESULT dxmt9PeAdoptWsiBinding(D9CSwapChain* swapChain, D3D9PeWsiBinding& bindin
         .surfaceToken = 0u,
         .layerToken = 0u,
     };
-    hr = static_cast<HRESULT>(dxmt9c_swapchain_adopt_wsi_surface(swapChain, &headlessWire));
+    hr = hr32(dxmt9c_swapchain_adopt_wsi_surface(swapChain, &headlessWire));
     if (SUCCEEDED(hr)) {
       binding.protocol = SurfaceProtocol::Headless;
       binding.surfaceToken = 0u;
@@ -206,7 +207,10 @@ void dxmt9PeReleaseWsiBindingAfterQuiescence(D3D9PeWsiBinding& binding) noexcept
   const bool canRelease = dxmt9::d3d9::generated::canAttemptWsiWineRelease(
       static_cast<std::uint32_t>(binding.protocol), binding.surfaceToken,
       binding.releaseCapability.retained(), /*unixQuiescent=*/true, binding.releaseAttempted);
-  (void)canRelease;
+  if (dxmt9::wsi::hasWineReleaseObligation(binding) && !canRelease && !binding.releaseAttempted) {
+    logWsiFailure("release-capability", hwnd, 0);
+    return;
+  }
   const auto disposition = dxmt9::wsi::dischargeWineRelease(
       binding, binding.releaseCapability.retained(), true,
       [&] { surfaceReleased = releaseSurfaceOnHdc(hdc, binding.surfaceToken); },
@@ -233,9 +237,8 @@ HRESULT dxmt9PeTeardownAndReleaseWsiBinding(D9CSwapChain* swapChain,
     return D3D_OK;
   }
   if (binding.unixAdopted) {
-    const HRESULT hr = swapChain
-                           ? static_cast<HRESULT>(dxmt9c_swapchain_teardown_wsi_surface(swapChain))
-                           : D3DERR_NOTAVAILABLE;
+    const HRESULT hr =
+        swapChain ? hr32(dxmt9c_swapchain_teardown_wsi_surface(swapChain)) : D3DERR_NOTAVAILABLE;
     if (FAILED(hr)) {
       logWsiFailure("unix-teardown",
                     reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)),

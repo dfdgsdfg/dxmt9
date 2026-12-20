@@ -1,4 +1,5 @@
 #include "dxmt9_draw_state.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "generated/dxmt9_sm3_varying_tables.generated.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 
@@ -36,18 +37,20 @@ using core::RS_Z_WRITE_ENABLE;
 
 namespace {
 
-// Shared fog-mode resolution over either render-state storage shape.
+// Shared fog-mode resolution over either render-state storage shape, backed
+// directly by Lean SSOT `resolveFfpFogSelection` (eliminating DirectPsoMemo drift).
 template <typename StateOr>
 ResolvedFragmentFog resolveFragmentFogImpl(StateOr&& stateOr) {
   ResolvedFragmentFog out{};
-  const bool fogEnabled = stateOr(RS_FOG_ENABLE, 0u) != 0u;
-  if (!fogEnabled) {
-    return out;
-  }
-  out.fogMode = stateOr(RS_FOG_TABLE_MODE, static_cast<u32>(FogMode::None));
-  if (out.fogMode == static_cast<u32>(FogMode::None)) {
-    out.fogMode = stateOr(RS_FOG_FROM_VERTEX, static_cast<u32>(FogMode::None));
-    out.fogSource = out.fogMode != static_cast<u32>(FogMode::None) ? 1u : 0u;
+  const auto sel = shaders::generated::resolveFfpFogSelection(
+      stateOr(RS_FOG_ENABLE, 0u) != 0u, stateOr(RS_FOG_TABLE_MODE, static_cast<u32>(FogMode::None)),
+      stateOr(RS_FOG_FROM_VERTEX, static_cast<u32>(FogMode::None)));
+  if (const auto* tf = std::get_if<shaders::generated::FfpTableFog>(&sel)) {
+    out.fogMode = static_cast<u32>(tf->mode);
+    out.fogSource = 0u;
+  } else if (const auto* vf = std::get_if<shaders::generated::FfpVertexFog>(&sel)) {
+    out.fogMode = static_cast<u32>(vf->mode);
+    out.fogSource = 1u;
   }
   return out;
 }

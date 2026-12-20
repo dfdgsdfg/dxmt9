@@ -506,6 +506,8 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
   }
   record.level = 0;
   record.slice = 0;
+  record.parentLevel = subresource.mipLevel;
+  record.parentSlice = subresource.slice;
   bool usedParentTexture = false;
   metal_base::MtlTextureRef parentTexture{textureRecord->texture.handle};
   if (textureRecord->desc.type != core::TextureType::Cube && subresource.mipLevel == 0 &&

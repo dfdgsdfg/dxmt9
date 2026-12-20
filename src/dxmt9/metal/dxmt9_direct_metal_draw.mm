@@ -2505,6 +2505,18 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const std::int32_t hwBaseVertex = useStageIn ? (shiftedBaseVertexToStreams ? 0 : base) : 0;
   const u32 hwVertexStart =
       useStageIn ? (shiftedStartVertexToStreams ? 0u : static_cast<u32>(draw.startVertex)) : 0u;
+  // D3D9 spec: a 0-width or 0-height viewport discards all rasterized fragments.
+  // Skip draw emission BEFORE marking stencil writes or arming deferred
+  // occlusion queries, while preserving UP stream/index dirtying.
+  if (s.viewport.width == 0u || s.viewport.height == 0u) {
+    clean(s, dirty & (DirectDirtyMask::IndexBuffer | DirectDirtyMask::RenderTargets));
+    if (up) {
+      s.dirtyStreamMask |= 1;
+      s.encoderDirty = s.encoderDirty | DirectDirtyMask::Streams;
+      if (indexed) s.encoderDirty = s.encoderDirty | DirectDirtyMask::IndexBuffer;
+    }
+    return true;
+  }
   if (activeStencilStorePending_ && !activePassWroteStencil_ &&
       drawWritesStencilState(
           s.renderStates[RS_STENCIL_ENABLE] != 0u, s.renderStates[RS_STENCIL_WRITEMASK],
@@ -2516,11 +2528,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   if (deferredOcclusionScope_ && !armDeferredOcclusionScopeForDraw()) {
     return logDirectWireFailure(activeSeqId_);
-  }
-  // D3D9 spec: a 0-width or 0-height viewport discards all rasterized fragments.
-  // Skip draw emission so we never draw into a stale or default Metal viewport.
-  if (s.viewport.width == 0u || s.viewport.height == 0u) {
-    return true;
   }
   if (draw.primitiveType == 6) {
     if (!indexed && draw.primitiveCount <= kStaticFanMaxU16Prims &&

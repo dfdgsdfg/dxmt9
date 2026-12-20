@@ -169,7 +169,23 @@ void Surface::copyFrom(const Surface& src) {
     if (auto tex = textureContainer_.lock()) {
       if (src.containerKind_ == ContainerKind::Texture) {
         if (auto srcTex = src.textureContainer_.lock()) {
-          tex->copyFrom(*srcTex);
+          (void)tex->copySubresourceFrom(level_, *srcTex, src.level_);
+        }
+      } else if (!src.standaloneBytes_.empty()) {
+        auto dstRegion = tex->lockRect(level_, nullptr, 0);
+        if (dstRegion.data) {
+          const u32 rowBytes = formatRowPitch(desc_.format, desc_.width);
+          const u32 rows = formatRowCount(desc_.format, desc_.height);
+          const u32 srcPitch = rowBytes;
+          if (rowBytes > 0u && rows > 0u && dstRegion.pitch >= rowBytes &&
+              src.standaloneBytes_.size() >= static_cast<size_t>(rows) * srcPitch) {
+            for (u32 y = 0u; y < rows; ++y) {
+              std::memcpy(
+                  static_cast<u8*>(dstRegion.data) + static_cast<size_t>(y) * dstRegion.pitch,
+                  src.standaloneBytes_.data() + static_cast<size_t>(y) * srcPitch, rowBytes);
+            }
+          }
+          tex->unlockRect(level_);
         }
       }
     }
@@ -256,8 +272,22 @@ HResult Device::updateSurface(const std::shared_ptr<Surface>& src, const Rect* s
       srcRect ? *srcRect
               : Rect{0, 0, static_cast<i32>(std::min(src->desc().width, dst->desc().width)),
                      static_cast<i32>(std::min(src->desc().height, dst->desc().height))};
-  const i32 width = srcArea.right - srcArea.left;
-  const i32 height = srcArea.bottom - srcArea.top;
+  if (srcArea.left < 0 || srcArea.top < 0 || srcArea.right <= srcArea.left ||
+      srcArea.bottom <= srcArea.top || static_cast<u32>(srcArea.right) > src->desc().width ||
+      static_cast<u32>(srcArea.bottom) > src->desc().height) {
+    return D3DERR_INVALIDCALL;
+  }
+  const std::int64_t width64 =
+      static_cast<std::int64_t>(srcArea.right) - static_cast<std::int64_t>(srcArea.left);
+  const std::int64_t height64 =
+      static_cast<std::int64_t>(srcArea.bottom) - static_cast<std::int64_t>(srcArea.top);
+  if (dstX < 0 || dstY < 0 || width64 <= 0 || height64 <= 0 ||
+      static_cast<std::int64_t>(dstX) + width64 > static_cast<std::int64_t>(dst->desc().width) ||
+      static_cast<std::int64_t>(dstY) + height64 > static_cast<std::int64_t>(dst->desc().height)) {
+    return D3DERR_INVALIDCALL;
+  }
+  const i32 width = static_cast<i32>(width64);
+  const i32 height = static_cast<i32>(height64);
   const Rect dstArea{dstX, dstY, dstX + width, dstY + height};
 
   if (upperDevice_) {

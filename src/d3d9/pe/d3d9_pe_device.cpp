@@ -756,7 +756,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
   if (count > 0 && pRects == nullptr) {
     return D3DERR_INVALIDCALL;
   }
-  if ((flags & D3DCLEAR_ZBUFFER) && !dsSurfaceExplicit_) {
+  const bool clearDepthOrStencil = (flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) != 0u;
+  IDirect3DSurface9* activeDsForClear = dsSurfaceExplicit_ ? dsSurface_ : nullptr;
+  if (clearDepthOrStencil && !dsSurfaceExplicit_) {
     if (semanticRecorderState_ && semanticRecorderState_->implicitDepthStencilAbsent) {
       return D3DERR_INVALIDCALL;
     }
@@ -782,8 +784,31 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
         dxmt9c_surface_release(s);
       }
     }
-  } else if ((flags & D3DCLEAR_ZBUFFER) && dsSurfaceExplicit_ && !dsSurface_) {
+    if (semanticRecorderState_) {
+      activeDsForClear = semanticRecorderState_->implicitDepthStencilSurface;
+    }
+  } else if (clearDepthOrStencil && dsSurfaceExplicit_ && !dsSurface_) {
     return D3DERR_INVALIDCALL;
+  }
+  if ((flags & D3DCLEAR_STENCIL) != 0u && activeDsForClear) {
+    D9CSurfaceDesc dsDesc{};
+    bool haveDsDesc = D3D9PeGetCachedSurfaceDesc(activeDsForClear, &dsDesc);
+    if (!haveDsDesc) {
+      D3DSURFACE_DESC sd{};
+      if (SUCCEEDED(activeDsForClear->GetDesc(&sd))) {
+        dsDesc.format = static_cast<std::uint32_t>(sd.Format);
+        haveDsDesc = true;
+      }
+    }
+    if (haveDsDesc) {
+      constexpr std::uint32_t kFmtIntz = MAKEFOURCC('I', 'N', 'T', 'Z');
+      const bool hasStencil = dsDesc.format == D3DFMT_D15S1 || dsDesc.format == D3DFMT_D24S8 ||
+                              dsDesc.format == D3DFMT_D24X4S4 || dsDesc.format == D3DFMT_D24FS8 ||
+                              dsDesc.format == kFmtIntz;
+      if (!hasStencil) {
+        return D3DERR_INVALIDCALL;
+      }
+    }
   }
   dxmt9DeviceDebugLog("device_clear device=%p count=%u flags=0x%x color=0x%08x z=%f stencil=%u",
                       this, (unsigned)count, (unsigned)flags, (unsigned)color, z,
@@ -1917,9 +1942,21 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
       D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &validatedSurface);
   if (FAILED(membershipHr)) return membershipHr;
   D3DSURFACE_DESC primaryDesc{};
-  if (idx == 0 && pSurf) {
+  if (pSurf) {
     const HRESULT descHr = pSurf->GetDesc(&primaryDesc);
     if (FAILED(descHr)) return descHr;
+    if (primaryDesc.Pool != D3DPOOL_DEFAULT || (primaryDesc.Usage & D3DUSAGE_RENDERTARGET) == 0u ||
+        (primaryDesc.Usage & D3DUSAGE_DEPTHSTENCIL) != 0u) {
+      return D3DERR_INVALIDCALL;
+    }
+    if (idx == 0u && dsSurfaceExplicit_ && dsSurface_) {
+      D9CSurfaceDesc dsDesc{};
+      const bool haveDsDesc = D3D9PeGetCachedSurfaceDesc(dsSurface_, &dsDesc);
+      if (haveDsDesc &&
+          dsDesc.multiSampleType != static_cast<std::uint32_t>(primaryDesc.MultiSampleType)) {
+        return D3DERR_INVALIDCALL;
+      }
+    }
   }
   if (recorderState_.stateBlockTransaction.isRecording()) {
     recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
@@ -1974,17 +2011,22 @@ D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurface9* pSurf) noexcept {
       D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &validatedSurface);
   if (FAILED(membershipHr)) return membershipHr;
   if (pSurf) {
-    if (rtSlots_[0]) {
-      D9CSurface* dsRaw = validatedSurface.raw();
+    D9CSurface* dsRaw = validatedSurface.raw();
+    D9CSurfaceDesc dsDesc{};
+    const bool haveDsDesc = D3D9PeGetCachedSurfaceDesc(pSurf, &dsDesc) ||
+                            (dsRaw && SUCCEEDED(hr32(dxmt9c_surface_get_desc(dsRaw, &dsDesc))));
+    if (haveDsDesc) {
+      if (dsDesc.pool != D3DPOOL_DEFAULT || (dsDesc.usage & D3DUSAGE_DEPTHSTENCIL) == 0u) {
+        return D3DERR_INVALIDCALL;
+      }
+    }
+    if (haveDsDesc && rtSlots_[0]) {
       D9CSurface* rtRaw = validatedRawSurface(rtSlots_[0]);
-      if (dsRaw && rtRaw) {
-        D9CSurfaceDesc dsDesc{};
+      if (rtRaw) {
         D9CSurfaceDesc rtDesc{};
-        const bool haveDsDesc = D3D9PeGetCachedSurfaceDesc(pSurf, &dsDesc) ||
-                                SUCCEEDED(hr32(dxmt9c_surface_get_desc(dsRaw, &dsDesc)));
         const bool haveRtDesc = D3D9PeGetCachedSurfaceDesc(rtSlots_[0], &rtDesc) ||
                                 SUCCEEDED(hr32(dxmt9c_surface_get_desc(rtRaw, &rtDesc)));
-        if (haveDsDesc && haveRtDesc && dsDesc.multiSampleType != rtDesc.multiSampleType) {
+        if (haveRtDesc && dsDesc.multiSampleType != rtDesc.multiSampleType) {
           return D3DERR_INVALIDCALL;
         }
       }
@@ -2086,6 +2128,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetScissorRect(const RECT* pR) noexcep
     return D3DERR_DEVICELOST;
   }
   if (!pR) return D3DERR_INVALIDCALL;
+  if (pR->left < 0 || pR->top < 0 || pR->right < pR->left || pR->bottom < pR->top) {
+    return D3DERR_INVALIDCALL;
+  }
   dxmt9DeviceDebugLog("device_set_scissor_rect device=%p rect=%ld,%ld-%ld,%ld", this,
                       (long)pR->left, (long)pR->top, (long)pR->right, (long)pR->bottom);
   D9CRect cr = toR(*pR);
@@ -2148,6 +2193,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetLight(DWORD idx, const D3DLIGHT9* p
     return D3DERR_DEVICELOST;
   }
   if (!pL) return D3DERR_INVALIDCALL;
+  if (pL->Type < D3DLIGHT_POINT || pL->Type > D3DLIGHT_DIRECTIONAL) {
+    return D3DERR_INVALIDCALL;
+  }
   dxmt9DeviceDebugLog("device_set_light device=%p idx=%u type=%u", this, (unsigned)idx,
                       (unsigned)pL->Type);
   D9CLight cl{};

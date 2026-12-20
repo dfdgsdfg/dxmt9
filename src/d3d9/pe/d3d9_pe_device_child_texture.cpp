@@ -347,6 +347,8 @@ public:
     if (level < kMaxUmaLockLevels) {
       umaWrittenLevelsMask_ |= (1u << level);
     }
+    void* const levelUserMemory = (level == 0u) ? userMemory_ : nullptr;
+    const UINT levelUserMemoryPitch = (level == 0u) ? userMemoryPitch_ : 0u;
     if (peLevelSurfaceCacheEnabled()) {
       if (level >= levelCount_) {
         dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u -> invalid", this, level);
@@ -356,7 +358,7 @@ public:
         const PeBorrowedSurfaceHandle borrowed{&hit->wire, &hit->desc, hit->descValid};
         *ppS = dxmt9::d3d9::pe::surface_child_detail::createPeChildLevelSurface(
             hit->handle, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true,
-            nullptr, 0, &wireObject_, level, &borrowed);
+            levelUserMemory, levelUserMemoryPitch, &wireObject_, level, &borrowed);
         if (!*ppS) return E_OUTOFMEMORY;
         return S_OK;
       }
@@ -368,8 +370,9 @@ public:
           const PeLazyLevelSurfaceSource lazySource{
               t_, &levelSurfaces_, &level0Desc_, level, levelCount_, level, derived};
           *ppS = dxmt9::d3d9::pe::surface_child_detail::createPeChildLevelSurface(
-              nullptr, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true, nullptr,
-              0, &wireObject_, level, nullptr, nullptr, &lazySource);
+              nullptr, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true,
+              levelUserMemory, levelUserMemoryPitch, &wireObject_, level, nullptr, nullptr,
+              &lazySource);
           if (!*ppS) return E_OUTOFMEMORY;
           return S_OK;
         }
@@ -382,7 +385,7 @@ public:
         const PeBorrowedSurfaceHandle borrowed{&entry->wire, &entry->desc, entry->descValid};
         *ppS = dxmt9::d3d9::pe::surface_child_detail::createPeChildLevelSurface(
             entry->handle, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true,
-            nullptr, 0, &wireObject_, level, &borrowed);
+            levelUserMemory, levelUserMemoryPitch, &wireObject_, level, &borrowed);
         if (!*ppS) return E_OUTOFMEMORY;
         dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u -> surface=%p (cached)",
                             this, level, *ppS);
@@ -400,8 +403,8 @@ public:
       return D3DERR_INVALIDCALL;
     }
     *ppS = dxmt9::d3d9::pe::surface_child_detail::createPeChildLevelSurface(
-        s, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true, nullptr, 0,
-        &wireObject_, level, nullptr, nullptr, nullptr, &wireId);
+        s, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true, levelUserMemory,
+        levelUserMemoryPitch, &wireObject_, level, nullptr, nullptr, nullptr, &wireId);
     if (!*ppS) {
       dxmt9c_surface_release(s);
       return E_OUTOFMEMORY;
@@ -651,6 +654,14 @@ public:
                              level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
   }
   ~D3D9CubeTextureImpl() {
+    if (context_) {
+      for (auto& locked : umaLocked_) {
+        if (locked) {
+          locked = false;
+          context_->AbortPeTextureUmaUploadForChild();
+        }
+      }
+    }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     // Every borrower AddRef'd this container, so no surface wrapper can still
     // be alive here; the level handles may be released before the texture.
@@ -789,6 +800,15 @@ public:
                           static_cast<unsigned>(face), level);
       return D3DERR_INVALIDCALL;
     }
+    if (hasPendingUmaUpload_) {
+      const HRESULT flushHr = flushChildRecorder(context_);
+      if (FAILED(flushHr)) return flushHr;
+      hasPendingUmaUpload_ = false;
+      lastUmaUploadSeq_ = 0u;
+    }
+    if (idx < kMaxCubeUmaSlots) {
+      umaWritten_[idx] = true;
+    }
     if (peLevelSurfaceCacheEnabled()) {
       if (const auto* hit = levelSurfaces_.find(idx)) {
         const PeBorrowedSurfaceHandle borrowed{&hit->wire, &hit->desc, hit->descValid};
@@ -864,6 +884,9 @@ public:
     if (haveDesc) {
       if (!rectWithinExtents(pRect, desc.width, desc.height)) return D3DERR_INVALIDCALL;
       if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
+      if (!defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
+        return D3DERR_INVALIDCALL;
+      }
     }
     const bool isRtOrDs =
         haveDesc && (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
@@ -956,7 +979,18 @@ public:
 
     return hr;
   }
-  HRESULT STDMETHODCALLTYPE AddDirtyRect(D3DCUBEMAP_FACES, const RECT*) noexcept override {
+  HRESULT STDMETHODCALLTYPE AddDirtyRect(D3DCUBEMAP_FACES face,
+                                         const RECT* pRect) noexcept override {
+    if (static_cast<UINT>(face) >= 6u) return D3DERR_INVALIDCALL;
+    D9CSurfaceDesc desc{};
+    const bool haveDesc =
+        deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, 0u, &desc) ||
+        SUCCEEDED(textureLevelDesc(t_, 0u, &desc));
+    if (haveDesc) {
+      if (pRect && !rectWithinExtents(pRect, desc.width, desc.height)) {
+        return D3DERR_INVALIDCALL;
+      }
+    }
     return S_OK;
   }
 };
@@ -1067,6 +1101,9 @@ public:
     if (SUCCEEDED(textureLevelDesc(t_, level_, &desc))) {
       if (!boxWithinExtents(box, desc.width, desc.height, desc.depth)) return D3DERR_INVALIDCALL;
       if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
+      if (!defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
+        return D3DERR_INVALIDCALL;
+      }
       flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
       if ((flags & D3DLOCK_READONLY) && static_cast<D3DPOOL>(desc.pool) == D3DPOOL_DEFAULT) {
         return D3DERR_INVALIDCALL;
@@ -1266,6 +1303,9 @@ public:
       if (haveDesc) {
         if (!boxWithinExtents(box, desc.width, desc.height, desc.depth)) return D3DERR_INVALIDCALL;
         if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
+        if (!defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
+          return D3DERR_INVALIDCALL;
+        }
         flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
         if ((flags & D3DLOCK_READONLY) && (D3DPOOL)desc.pool == D3DPOOL_DEFAULT)
           return D3DERR_INVALIDCALL;

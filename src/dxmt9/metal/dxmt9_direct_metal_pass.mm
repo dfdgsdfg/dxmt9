@@ -257,7 +257,7 @@ std::uint64_t MetalDirectBackendOps::resolveSubresourceMask(core::Handle h) cons
   if (!h) return CbHazardTracker::kAllSubresourcesMask;
   if (const auto* s = findCachedSurface(h.value)) {
     if (s->aliasTexture) {
-      return CbHazardTracker::subresourceMask(s->level, s->slice);
+      return CbHazardTracker::subresourceMask(s->parentLevel, s->parentSlice);
     }
   }
   return CbHazardTracker::kAllSubresourcesMask;
@@ -282,6 +282,16 @@ std::uint8_t MetalDirectBackendOps::resolveSurfaceCrossFrameDiscardMask(
   if (!s) return 0u;
   std::uint8_t mask =
       (s->desc.depthStencil && s->desc.discardable) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
+  // CrossFrameTransientLedger tracks per-owning-texture history, not per-mip/per-face.
+  // Exclude multi-mip and cubemap/volume textures so clearing one face/mip can never
+  // authorize store-elision on sibling faces/mips read in a later frame.
+  if (s->aliasTexture) {
+    if (const auto* t = findCachedTexture(s->aliasTexture.value)) {
+      if (t->desc.levels > 1u || t->desc.type != core::TextureType::TwoD) {
+        return mask;
+      }
+    }
+  }
   const std::uint64_t owningId = resolveOwningTextureId(surface);
   mask |= crossFrameLedger_.eligibleDiscardMask(owningId, /*allowColor=*/!s->desc.depthStencil,
                                                 /*allowDepthStencil=*/s->desc.depthStencil);
@@ -475,7 +485,10 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
   MTLLoadAction stencilLoad = MTLLoadActionLoad;
   MTLStoreAction depthStore = MTLStoreActionStore;
   MTLStoreAction stencilStore = MTLStoreActionStore;
-  double dsClearDepthVal = clear ? clear->z : 1.0;
+  const auto sanitizeClearDepth = [](float z) noexcept -> double {
+    return std::isfinite(z) ? std::clamp<double>(static_cast<double>(z), 0.0, 1.0) : 1.0;
+  };
+  double dsClearDepthVal = clear ? sanitizeClearDepth(clear->z) : 1.0;
   std::uint32_t dsClearStencilVal = clear ? clear->stencil : 0u;
   if (ds) {
     const auto* s = findCachedSurface(ds.value);
@@ -675,13 +688,29 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
         if (rts[rtIdx] && pipeline::generated::isTextureFeedbackLoop(
                               resolveOwningTextureId(rts[rtIdx]), tid, rtPhysBound, true)) {
           feedbackLoop = true;
-          break;
+          if (colorAttach[rtIdx].storeAction == MTLStoreActionDontCare) {
+            colorAttach[rtIdx].storeAction = MTLStoreActionStore;
+            colorDiscardMask &= static_cast<std::uint8_t>(~(1u << rtIdx));
+          }
         }
       }
-      (void)feedbackLoop;
-      // Always record shader reads (including stripped-RT and feedback-loop reads)
-      // so CrossFrameTransientLedger never authorizes store elision over live data.
-      crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
+      if (ds && pipeline::generated::isTextureFeedbackLoop(resolveOwningTextureId(ds), tid,
+                                                           (dsMtlTex != nil), true)) {
+        feedbackLoop = true;
+        if (depthStore == MTLStoreActionDontCare) {
+          depthStore = MTLStoreActionStore;
+          depthEagerDiscard = false;
+        }
+      }
+      // Record shader reads so CrossFrameTransientLedger never authorizes store
+      // elision over live data. If the same owning texture was cleared/attached
+      // in this pass (feedback loop or sibling subresource), pin unconditionally
+      // because `noteFullClear` already set `touchedThisFrame = true`.
+      if (feedbackLoop) {
+        crossFrameLedger_.noteFeedbackOrHazardRead(tid, readAspect);
+      } else {
+        crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
+      }
     }
   }
   if (!any) {
@@ -1297,7 +1326,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
         if (!reserveConstBump(16u, 16u, 16u, depthBuf, depthOff, depthPtr) || !depthPtr) {
           return logDirectWireFailure(activeSeqId_);
         }
-        const float depthVal = clear.z;
+        const float depthVal = std::isfinite(clear.z) ? std::clamp(clear.z, 0.0f, 1.0f) : 1.0f;
         std::memcpy(depthPtr, &depthVal, sizeof(depthVal));
         depthAddr = constRing_.gpuAddress + depthOff;
       }
@@ -1507,7 +1536,9 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
         (stageClears[0].has_value() && stageClears[0]->depthStencil == sharedDs) ? &*stageClears[0]
                                                                                  : nullptr;
     if (dsClear) {
-      dsClearDepthVal = dsClear->z;
+      dsClearDepthVal = std::isfinite(dsClear->z)
+                            ? std::clamp<double>(static_cast<double>(dsClear->z), 0.0, 1.0)
+                            : 1.0;
       dsClearStencilVal = dsClear->stencil;
     }
     const bool hasDepthAspect = convert::formatHasDepthAspect(s->desc.format);

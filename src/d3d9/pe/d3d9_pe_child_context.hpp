@@ -40,6 +40,7 @@ struct D3D9PeBufferContext {
   HRESULT CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                       std::uint32_t dstOffset, std::uint32_t srcOffset,
                                       std::uint32_t size, bool isDiscard) noexcept;
+  void AbortStagedDynamicForChild() noexcept;
   bool QueryDirectRingCommandSeqsForChild(std::uint64_t& outProducerSeq,
                                           std::uint64_t& outCompletedProducerSeq) noexcept;
   HRESULT CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,

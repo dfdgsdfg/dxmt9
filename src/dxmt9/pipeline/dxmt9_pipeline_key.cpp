@@ -69,9 +69,8 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVer
   hash = mix(hash, static_cast<u64>(debugFfpUv));
   hash = mix(hash, static_cast<u64>(debugFfpTexture));
   hash = mix(hash, static_cast<u64>(debugFfpAlpha));
-  if (airShaderBackend) {
-    hash = mix(hash, 0x4149524241434b31ull);
-  }
+  hash =
+      mix(hash, static_cast<u64>(pipeline::generated::archiveBackendNamespace(airShaderBackend)));
   return hash;
 }
 
@@ -209,6 +208,7 @@ u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key) noexcept {
   hash = mix(hash, 0u);
   hash = mix(hash, 0u);
   hash = mix(hash, static_cast<u64>(key.pointSpriteEnable));
+  hash = mix(hash, static_cast<u64>(key.specularEnabled));
   return hash;
 }
 
@@ -423,7 +423,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // shader hit distinct cache slots.
   hash = mix(hash, static_cast<u64>(key.samplerLodBias));
   hash = mix(hash, static_cast<u64>(key.pointSpriteActive));
-  hash = mix(hash, static_cast<u64>(key.airBackend));
+  hash = mix(hash, static_cast<u64>(pipeline::generated::archiveBackendNamespace(key.airBackend)));
   // ATI FETCH4 changes the fragment sampling operation and must therefore be
   // part of the PSO identity even when the underlying shader bytecode is the
   // same. GET1/ordinary numeric LOD-bias states leave this mask clear.
@@ -729,7 +729,8 @@ DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
     return key;
   }
   key.depthEnable = core::flatStateOr(rs, core::RS_Z_ENABLE, 0u) != 0;
-  key.depthWrite = key.depthEnable && core::flatStateOr(rs, core::RS_Z_WRITE_ENABLE, 0u) != 0;
+  key.depthWrite = convert::generated::depthCanWrite(
+      /*hasDepth=*/true, key.depthEnable, core::flatStateOr(rs, core::RS_Z_WRITE_ENABLE, 0u) != 0);
   key.depthFunc = key.depthEnable ? core::flatStateOr(rs, core::RS_Z_FUNC,
                                                       static_cast<u32>(core::CompareFunc::Always))
                                   : static_cast<u32>(core::CompareFunc::Always);

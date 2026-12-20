@@ -311,7 +311,7 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
   }
   if (stagedRanges.empty()) {
     if (activeLocks == 0u && state.sharedUploadRingNeedsConsumerAdvance) {
-      const HRESULT hr = static_cast<HRESULT>(dxmt9c_device_upload_shared_ring_ranges(
+      const HRESULT hr = hr32(dxmt9c_device_upload_shared_ring_ranges(
           dev_, nullptr, 0u, state.sharedUploadRingAlloc.writeCursor));
       if (SUCCEEDED(hr)) {
         state.sharedUploadRingNeedsConsumerAdvance = false;
@@ -322,7 +322,7 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
   }
   const std::uint64_t producerArg = (activeLocks == 0u) ? state.sharedUploadRingAlloc.writeCursor
                                                         : dxmt9::d3d9::kSharedUploadNoAdvance;
-  const HRESULT hr = static_cast<HRESULT>(dxmt9c_device_upload_shared_ring_ranges(
+  const HRESULT hr = hr32(dxmt9c_device_upload_shared_ring_ranges(
       dev_, stagedRanges.data(), static_cast<std::uint32_t>(stagedRanges.size()), producerArg));
   stagedRanges.clear();
   state.sharedUploadRingNeedsConsumerAdvance = (activeLocks > 0u);

@@ -40,6 +40,7 @@ struct RelationDiagnostics {
   uint64_t unmatched_gpu_command_buffer = 0;
   uint64_t ambiguous_gpu_command_buffer = 0;
   uint64_t duplicate_source_records = 0;
+  uint64_t causal_timestamp_inversions = 0;
 };
 
 struct RelationBuildResult {

@@ -706,10 +706,11 @@ void runWave2MovaAndVsOutDceTests() {
   words.push_back(makeInst(kD3DSIO_MOVA, 2u));
   words.push_back(makeDst(kD3DSPR_ADDR, 0u, 0x1u));
   words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 0, 0, 0)));
-  words.push_back(makeInst(kD3DSIO_MUL, 3u));
+  words.push_back(makeInst(kD3DSIO_MUL, 4u));
   words.push_back(makeDst(kD3DSPR_TEMP, 2u));
   words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
   words.push_back(makeSrc(kD3DSPR_CONST, 0u, 0xe4u, 0u, true));
+  words.push_back(makeSrc(kD3DSPR_ADDR, 0u, makeSwizzle(0, 0, 0, 0)));
   words.push_back(makeInst(kD3DSIO_MOV, 2u));
   words.push_back(makeDst(kD3DSPR_ATTROUT, 1u));
   words.push_back(makeSrc(kD3DSPR_TEMP, 2u));

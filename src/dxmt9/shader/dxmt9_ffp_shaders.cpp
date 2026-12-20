@@ -49,6 +49,8 @@ u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
   hash *= 1099511628211ull;
   hash ^= static_cast<u64>(layout.hasBlendIndices);
   hash *= 1099511628211ull;
+  hash ^= static_cast<u64>(layout.blendIndicesIsD3dColor);
+  hash *= 1099511628211ull;
   hash ^= layout.stride;
   hash *= 1099511628211ull;
   hash ^= layout.positionOffset;
@@ -354,8 +356,9 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
         layout.blendWeightOffset = element.offset;
         layout.blendWeightComponents = element.type + 1u;
       } else if (element.usage == kD3DDeclUsageBlendIndices && element.usageIndex == 0 &&
-                 element.type == kD3DDeclTypeUByte4) {
+                 (element.type == kD3DDeclTypeUByte4 || element.type == kD3DDeclTypeD3DColor)) {
         layout.hasBlendIndices = true;
+        layout.blendIndicesIsD3dColor = (element.type == kD3DDeclTypeD3DColor);
         layout.blendIndicesOffset = element.offset;
       } else if (element.usage == kD3DDeclUsageTexcoord && element.usageIndex < kMaxTextureStages) {
         const u32 components = floatDeclTypeComponents(element.type);
@@ -406,6 +409,7 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
     }
     if (lastBetaIsIndices) {
       layout.hasBlendIndices = true;
+      layout.blendIndicesIsD3dColor = ((fvf & 0x8000u) != 0u) && ((fvf & 0x1000u) == 0u);
       layout.blendIndicesOffset = offset + weightCount * 4u;
     }
     offset += static_cast<u32>(posInfo->betaCount) * 4u;
@@ -774,7 +778,9 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
           }
         }
         if (indexedBlend) {
-          out << "  blendMatrixIndices = uint4(stageIn.aBlendIndices);\n";
+          out << (layout->blendIndicesIsD3dColor
+                      ? "  blendMatrixIndices = uint4(stageIn.aBlendIndices.zyxw);\n"
+                      : "  blendMatrixIndices = uint4(stageIn.aBlendIndices);\n");
         }
       } else {
         if (!rigidIndexed0) {
@@ -795,9 +801,17 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         if (indexedBlend) {
           out << "  float4 rawBlendIndices = dxmt9_load_u8x4(stream0, base + "
               << layout->blendIndicesOffset << "u);\n";
-          out << "  blendMatrixIndices = uint4(uint(rawBlendIndices.x), uint(rawBlendIndices.y),\n";
-          out << "                             uint(rawBlendIndices.z), "
-                 "uint(rawBlendIndices.w));\n";
+          if (layout->blendIndicesIsD3dColor) {
+            out << "  blendMatrixIndices = uint4(uint(rawBlendIndices.z), "
+                   "uint(rawBlendIndices.y),\n";
+            out << "                             uint(rawBlendIndices.x), "
+                   "uint(rawBlendIndices.w));\n";
+          } else {
+            out << "  blendMatrixIndices = uint4(uint(rawBlendIndices.x), "
+                   "uint(rawBlendIndices.y),\n";
+            out << "                             uint(rawBlendIndices.z), "
+                   "uint(rawBlendIndices.w));\n";
+          }
         }
       }
       out << "  blendWeights = clamp(blendWeights, float4(0.0f), float4(1.0f));\n";
@@ -1345,6 +1359,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       }
     }
     out << "  color = current;\n";
+    if (key.specularEnabled) {
+      out << "  color.rgb = saturate(color.rgb + specular.rgb);\n";
+    }
   }
   // H228 — single-variant alpha test (gates hoisted above the entry-point
   // signature so the FsVolatile param and the tail stay in lockstep):
