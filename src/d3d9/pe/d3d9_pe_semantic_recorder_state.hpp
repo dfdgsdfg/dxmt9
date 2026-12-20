@@ -205,6 +205,7 @@ struct PeProductionSemanticRecorderState {
   const D9CSharedQueueProgress* sharedQueueProgress = nullptr;
   std::vector<D9CBufferRangeUpload> peStagedUploadRanges{};
   std::uint32_t peStagedActiveLocks = 0u;
+  std::uint32_t implicitSwapChainCount = 1u;
   D9CSharedUploadRingHeader* sharedUploadRingHeader = nullptr;
   std::byte* sharedUploadRingData = nullptr;
   dxmt9::d3d9::SharedUploadRingAllocator sharedUploadRingAlloc{};

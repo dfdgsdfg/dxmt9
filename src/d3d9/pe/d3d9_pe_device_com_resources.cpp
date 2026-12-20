@@ -299,6 +299,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSwapChain(UINT index,
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppSC) return D3DERR_INVALIDCALL;
   *ppSC = nullptr;
+  // Wine dlls/d3d9/tests/device.c:1311,1446-1452: GetSwapChain exposes only
+  // implicit swapchains, never additional swapchains.
+  const UINT implicitCount =
+      semanticRecorderState_ ? semanticRecorderState_->implicitSwapChainCount : 1u;
+  if (!dxmt9::d3d9::generated::implicitSwapChainIndexValid(index, implicitCount)) {
+    return D3DERR_INVALIDCALL;
+  }
   if (auto it = swapchainWrappers_.find(index); it != swapchainWrappers_.end()) {
     it->second->AddRef();
     *ppSC = it->second;
@@ -331,7 +338,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSwapChain(UINT index,
 }
 
 UINT STDMETHODCALLTYPE D3D9DeviceImpl::GetNumberOfSwapChains() noexcept {
-  return dxmt9c_device_get_swap_chain_count(dev_);
+  return semanticRecorderState_ ? semanticRecorderState_->implicitSwapChainCount : 1u;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noexcept {
@@ -379,11 +386,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
       PeRecorderFlushReason::Reset,
       peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned()));
   if (FAILED(flushHr)) return flushHr;
-  releaseAllBound();
+  // Release internal bound slots first so defaultPoolResourceRefs_ reflects
+  // only user-held POOL_DEFAULT resources (test_reset_resources_policy), while
+  // keeping implicit swapchain/backbuffer/auto-DS caches intact if Reset fails.
+  releaseBoundSlots();
   // F-CORE-2.2: base D3D9 rejects Reset() with live user POOL_DEFAULT refs and
   // enters DEVICENOTRESET; D3D9Ex permits POOL_DEFAULT survival and never enters
   // DEVICENOTRESET.
-  if (dxmt9::d3d9::generated::resetPoolDefaultBlocked(extended_, defaultPoolResourceRefs_)) {
+  if (dxmt9::d3d9::generated::resetPoolDefaultBlocked(
+          extended_, defaultPoolResourceRefs_.load(std::memory_order_acquire))) {
     if (!clearPeStateTracking()) {
       if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
       return D3DERR_DEVICELOST;
@@ -415,6 +426,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
     if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
     return D3DERR_DEVICELOST;
   }
+  releaseImplicitCaches();
   releaseRecordedStateBlockRefs();
   drainAllDeferredUnixReleasesLocked();
   const HRESULT hr = hr32(dxmt9c_device_reset(dev_, &cpp));

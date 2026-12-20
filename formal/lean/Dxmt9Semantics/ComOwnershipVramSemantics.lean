@@ -63,8 +63,13 @@ def planCachedComTransition (packed : Nat) (action : CachedComAction) : CachedCo
     else
       ⟨p32 + 1, ext + 1, ext == 0, false, false, true⟩
   | .releaseExternal =>
-    if ext == 0 then
+    if p32 == 0 then
       ⟨p32, ext, false, false, false, false⟩
+    else if ext == 0 then
+      -- Wine dlls/d3d9/tests/device.c:1590-1597, 1638-1644, 1791-1797:
+      -- releasing a cache-owned implicit COM wrapper whose external refcount is
+      -- already 0 is an idempotent no-op returning 0 (never abort/UAF).
+      ⟨p32, 0, false, false, false, true⟩
     else
       let nxt := p32 - 1
       ⟨nxt, ext - 1, false, ext == 1, nxt == 0, true⟩
@@ -86,6 +91,12 @@ def buggyReleaseExternalIgnoresCache (packed : Nat) : Bool :=
   let ext := unpackExternal (packed &&& 0xFFFFFFFF)
   ext == 1
 
+/-- Negative control: pre-fix `planCachedComTransition` rejected `releaseExternal` on
+    a live cache-only implicit COM wrapper (`packed = 0x80000000`) with `valid = false`,
+    causing `std::abort()` on redundant `Release()` calls (Wine `device.c:1590-1597`). -/
+def buggyCachedReleaseExternalRejectsZero (packed : Nat) : Bool :=
+  unpackExternal (packed &&& 0xFFFFFFFF) != 0
+
 /-- Contribution to `poolDefaultCount` for `Reset()` gating (`R-CORE-4.9`, `R-CORE-4.9.1`):
     implicit backbuffers/swapchain surfaces contribute `0`; explicit `D3DPOOL_DEFAULT`
     resources (`pool = 0`) contribute `1`. -/
@@ -93,6 +104,96 @@ def poolDefaultResetContribution (pool : Nat) (isImplicitContainerChild : Bool) 
   if isImplicitContainerChild then 0
   else if pool == 0 then 1
   else 0
+
+-- ============================================================================
+-- F-CORE-3.1 (cont.): General Dual Public/Private COM Lifetime & Implicit SwapChain Policy
+-- ============================================================================
+
+def kDualRefMax : Nat := 0xFFFFFFFF
+
+inductive DualComAction where
+  | acquirePublic
+  | releasePublic
+  | acquirePrivate
+  | releasePrivate
+  deriving DecidableEq, Repr
+
+def DualComAction.ofNat? : Nat → Option DualComAction
+  | 0 => some .acquirePublic
+  | 1 => some .releasePublic
+  | 2 => some .acquirePrivate
+  | 3 => some .releasePrivate
+  | _ => none
+
+structure DualComTransition where
+  nextPublic : Nat
+  nextPrivate : Nat
+  acquireParents : Bool
+  releaseParents : Bool
+  destroy : Bool
+  valid : Bool
+  deriving DecidableEq, Repr
+
+/-- Exact Lean 4 model of `dxmt9::d3d9::pe::planDualComTransition` over
+    `(publicRefs : uint32, privateRefs : uint32)`:
+    - `(0, 0)` is strictly terminal (cannot resurrect a destroyed wrapper).
+    - `acquirePublic`/`releasePublic` drive parent COM holds strictly on `0->1` / `1->0`.
+    - `releasePublic` at `publicRefs = 0, privateRefs > 0` is an idempotent no-op returning `0`
+      (Wine `dlls/d3d9/tests/device.c` implicit swapchain / backbuffer / auto-DS contract).
+    - `acquirePrivate`/`releasePrivate` manage internal allocation ownership (parent caches,
+      backbuffer container pins, device bound slots) without ever perturbing `publicRefs` or
+      parent COM holds, preventing `Device <-> Child` cycles. -/
+def planDualComTransition (pubRefs privRefs : Nat) (action : DualComAction) : DualComTransition :=
+  let pub := pubRefs &&& kDualRefMax
+  let priv := privRefs &&& kDualRefMax
+  match action with
+  | .acquirePublic =>
+    if (pub == 0 && priv == 0) || pub == kDualRefMax then
+      ⟨pub, priv, false, false, false, false⟩
+    else
+      ⟨pub + 1, priv, pub == 0, false, false, true⟩
+  | .releasePublic =>
+    if pub == 0 && priv == 0 then
+      ⟨pub, priv, false, false, false, false⟩
+    else if pub == 0 then
+      ⟨0, priv, false, false, false, true⟩
+    else
+      let nextPub := pub - 1
+      ⟨nextPub, priv, false, pub == 1, nextPub == 0 && priv == 0, true⟩
+  | .acquirePrivate =>
+    if (pub == 0 && priv == 0) || priv == kDualRefMax then
+      ⟨pub, priv, false, false, false, false⟩
+    else
+      ⟨pub, priv + 1, false, false, false, true⟩
+  | .releasePrivate =>
+    if priv == 0 then
+      ⟨pub, priv, false, false, false, false⟩
+    else
+      let nextPriv := priv - 1
+      ⟨pub, nextPriv, false, false, pub == 0 && nextPriv == 0, true⟩
+
+/-- Whether a D3D9 surface wrapper holds a private allocation ref on its swapchain
+    container (instead of calling public `container_->AddRef()`, which would pollute
+    the swapchain's public refcount and double-AddRef the device). Implicit auto-DS
+    surfaces have `container == device`, so they hold only the single device ref. -/
+def surfaceHoldsSwapChainPrivateRef (ownershipKind : Nat) (containerIsDevice : Bool) : Bool :=
+  ownershipKind == 1 && !containerIsDevice
+
+/-- Whether an implicit cached surface (`ownershipKind == 1`: swapchain backbuffer or
+    implicit auto-DS) contributes to `Reset()` `poolDefaultCount` on external `0->1` / `1->0`. -/
+def implicitSurfaceTracksResetPoolDefault (ownershipKind : Nat) : Bool :=
+  ownershipKind == 1
+
+/-- Whether a swapchain contributes to `Reset()` `poolDefaultCount` while externally held:
+    additional swapchains block base D3D9 `Reset()`; the implicit swapchain does not. -/
+def swapChainTracksResetPoolDefault (isPrimary : Bool) : Bool :=
+  !isPrimary
+
+/-- Wine `dlls/d3d9/tests/device.c:1311,1446-1452`: `IDirect3DDevice9::GetSwapChain` and
+    `GetBackBuffer` only expose implicit swapchains (`index < implicitCount`), never
+    swapchains created via `CreateAdditionalSwapChain`. -/
+def implicitSwapChainIndexValid (index : Nat) (implicitCount : Nat) : Bool :=
+  index < implicitCount
 
 -- ============================================================================
 -- F-CORE-3.1 (cont.): Container-Delegated Texture Subresource COM Contract
@@ -199,7 +300,17 @@ theorem com_zero_terminal_and_destroy_iff_next_zero (packed : Nat) (act : Cached
   constructor
   · cases act <;> decide
   · intro hv
-    cases act <;> simp only [planCachedComTransition] at hv ⊢ <;> split at hv <;> simp_all
+    cases act
+    · simp only [planCachedComTransition] at hv ⊢
+      split at hv <;> simp_all
+    · simp only [planCachedComTransition] at hv ⊢
+      split at hv
+      · simp_all
+      · split at hv <;> simp_all
+    · simp only [planCachedComTransition] at hv ⊢
+      split at hv <;> simp_all
+    · simp only [planCachedComTransition] at hv ⊢
+      split at hv <;> simp_all
 
 /-- Theorem 2 (`F-CORE-3.1`): Private cache credit transitions (`acquireCache`/`releaseCache`)
     NEVER alter `externalRefs` and NEVER fire `acquireParents` or `releaseParents`. -/
@@ -221,7 +332,17 @@ theorem com_parent_holds_exact_zero_one_edges (packed : Nat) :
     let tr := planCachedComTransition packed .releaseExternal
     (ta.valid = true → (ta.acquireParents = true ↔ unpackExternal (packed &&& 0xFFFFFFFF) = 0)) ∧
     (tr.valid = true → (tr.releaseParents = true ↔ unpackExternal (packed &&& 0xFFFFFFFF) = 1)) := by
-  constructor <;> intro hv <;> simp only [planCachedComTransition] at hv ⊢ <;> split at hv <;> simp_all
+  constructor
+  · intro hv
+    simp only [planCachedComTransition] at hv ⊢
+    split at hv <;> simp_all
+  · intro hv
+    simp only [planCachedComTransition] at hv ⊢
+    split at hv
+    · simp_all
+    · split at hv
+      · simp_all [unpackExternal, kExternalMask]
+      · simp_all
 
 /-- Theorem 4 (`F-CORE-3.1` negative control): Destroying on `extRef == 0` while the
     private cache credit bit (`0x80000000`) is held triggers UAF, whereas
@@ -312,5 +433,98 @@ theorem buggy_independent_subresource_uaf_after_release_refuted :
     tRel.destroy = true ∧ tAdd.valid = false ∧
     ok1 = true ∧ ok2 = true ∧ ok3 = true ∧ s2.subresourceAlive = true := by
   decide
+
+/-- Theorem 12 (`F-CORE-3.1`): Releasing a live cache-only implicit COM wrapper
+    (`packed = kCacheCreditBit`, `externalRefs = 0`) is a valid idempotent no-op
+    returning `0` without destroying or releasing parents, refuting the pre-fix
+    `valid = false` (`std::abort()`) bug while keeping `packed = 0` strictly terminal. -/
+theorem cached_com_zero_release_idempotent_when_cached :
+    let tr := planCachedComTransition kCacheCreditBit .releaseExternal
+    tr.valid = true ∧ tr.next = kCacheCreditBit ∧ tr.externalRefs = 0 ∧
+    tr.releaseParents = false ∧ tr.destroy = false ∧
+    (planCachedComTransition 0 .releaseExternal).valid = false ∧
+    buggyCachedReleaseExternalRejectsZero kCacheCreditBit = false := by
+  decide
+
+/-- Theorem 13 (`F-CORE-3.1`): General dual public/private COM lifetime (`planDualComTransition`):
+    1. `(0, 0)` is strictly terminal for every action.
+    2. Valid transitions set `destroy = true` iff `nextPublic = 0 ∧ nextPrivate = 0`.
+    3. Private acquire/release NEVER alter `publicRefs` and NEVER fire `acquireParents` or
+       `releaseParents`.
+    4. Parent COM holds fire exclusively on public `0 -> 1` (`acquireParents`) and
+       `1 -> 0` (`releaseParents`).
+    5. Public `releasePublic` at `(0, priv + 1)` is a valid idempotent no-op returning `0`. -/
+theorem dual_com_conservation_and_parent_edges (pub priv : Nat) (act : DualComAction) :
+    (planDualComTransition 0 0 act).valid = false ∧
+    ((planDualComTransition pub priv act).valid = true →
+      ((planDualComTransition pub priv act).destroy = true ↔
+        ((planDualComTransition pub priv act).nextPublic = 0 ∧
+         (planDualComTransition pub priv act).nextPrivate = 0))) ∧
+    (let ta := planDualComTransition pub priv .acquirePrivate
+     let tr := planDualComTransition pub priv .releasePrivate
+     ta.nextPublic = (pub &&& kDualRefMax) ∧ ta.acquireParents = false ∧ ta.releaseParents = false ∧
+     tr.nextPublic = (pub &&& kDualRefMax) ∧ tr.acquireParents = false ∧ tr.releaseParents = false) ∧
+    ((planDualComTransition pub priv .acquirePublic).valid = true →
+      ((planDualComTransition pub priv .acquirePublic).acquireParents = true ↔
+        (pub &&& kDualRefMax) = 0)) ∧
+    ((planDualComTransition pub priv .releasePublic).valid = true →
+      ((planDualComTransition pub priv .releasePublic).releaseParents = true ↔
+        (pub &&& kDualRefMax) = 1)) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · cases act <;> decide
+  · intro hv
+    cases act
+    · simp only [planDualComTransition] at hv ⊢
+      split at hv
+      · simp at hv
+      · split <;> simp_all
+    · simp only [planDualComTransition] at hv ⊢
+      split at hv
+      · simp at hv
+      · split at hv <;> simp_all
+    · simp only [planDualComTransition] at hv ⊢
+      split at hv
+      · simp at hv
+      · split <;> simp_all
+    · simp only [planDualComTransition] at hv ⊢
+      split at hv
+      · simp at hv
+      · simp_all
+  · dsimp only
+    simp only [planDualComTransition]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> (split <;> rfl)
+  · intro hv
+    simp only [planDualComTransition] at hv ⊢
+    split at hv
+    · simp at hv
+    · split <;> simp_all
+  · intro hv
+    simp only [planDualComTransition] at hv ⊢
+    split at hv
+    · simp at hv
+    · split at hv <;> simp_all
+
+/-- Theorem 14 (`F-CORE-3.1`): Backbuffers hold a private ref on their swapchain container
+    (never mutating swapchain public refcount), implicit auto-DS surfaces use the device
+    as container without a separate container ref, both track `Reset()` pool-default on
+    external `0->1`/`1->0`, and additional swapchains (not primary) block `Reset()`. -/
+theorem swapchain_backbuffer_autods_and_reset_pool_policy :
+    let bbKind := classifySurfaceComOwnership true false
+    surfaceHoldsSwapChainPrivateRef bbKind false = true ∧
+    surfaceHoldsSwapChainPrivateRef bbKind true = false ∧
+    implicitSurfaceTracksResetPoolDefault bbKind = true ∧
+    implicitSurfaceTracksResetPoolDefault (classifySurfaceComOwnership false false) = false ∧
+    implicitSurfaceTracksResetPoolDefault (classifySurfaceComOwnership true true) = false ∧
+    swapChainTracksResetPoolDefault true = false ∧
+    swapChainTracksResetPoolDefault false = true := by
+  decide
+
+/-- Theorem 15 (`F-CORE-3.1`): `GetSwapChain` / `GetBackBuffer` accept only implicit
+    swapchain indices (`0` for single-adapter devices) and reject all additional
+    swapchain indices `k + 1`. -/
+theorem implicit_swapchain_index_excludes_additional (k : Nat) :
+    implicitSwapChainIndexValid 0 1 = true ∧
+    implicitSwapChainIndexValid (k + 1) 1 = false := by
+  simp [implicitSwapChainIndexValid]
 
 end Dxmt9Semantics.ComOwnershipVram

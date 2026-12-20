@@ -34,28 +34,24 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderTarget(DWORD idx,
                         (unsigned)idx, static_cast<void*>(*ppS));
     return S_OK;
   }
-  if (idx == 0 && cachedBackBuffer0_) {
-    cachedBackBuffer0_->AddRef();
-    *ppS = cachedBackBuffer0_;
-    dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> cached backbuffer=%p", this,
-                        (unsigned)idx, static_cast<void*>(*ppS));
-    return S_OK;
+  if (idx == 0) {
+    if (cachedBackBuffer0_) {
+      cachedBackBuffer0_->AddRef();
+      *ppS = cachedBackBuffer0_;
+      dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> cached backbuffer=%p", this,
+                          (unsigned)idx, static_cast<void*>(*ppS));
+      return S_OK;
+    }
+    return GetBackBuffer(0u, 0u, D3DBACKBUFFER_TYPE_MONO, ppS);
   }
-  D9CWireObjectIdentity wireId{};
-  D9CSurface* s = dxmt9c_device_get_render_target(dev_, idx, &wireId);
-  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false, nullptr, 0, nullptr,
-                             &wireId)
-           : nullptr;
-  if (s && !*ppS) {
-    dxmt9c_surface_release(s);
-    return E_OUTOFMEMORY;
-  }
-  dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> surface=%p", this,
-                      (unsigned)idx, ppS ? static_cast<void*>(*ppS) : nullptr);
-  return s ? S_OK : D3DERR_NOTFOUND;
+  *ppS = nullptr;
+  dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> unbound", this, (unsigned)idx);
+  return D3DERR_NOTFOUND;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDepthStencilSurface(IDirect3DSurface9** ppS) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppS) return D3DERR_INVALIDCALL;
   // Wine d3d9 contract: when there is no depth-stencil surface bound,
   // the return code is D3DERR_NOTFOUND (not S_FALSE) and *ppS is NULL.
@@ -84,8 +80,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDepthStencilSurface(IDirect3DSurfac
   }
   D9CWireObjectIdentity wireId{};
   D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_, &wireId);
-  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false, nullptr, 0, nullptr,
-                             &wireId)
+  *ppS = s ? CreatePeSurface(s, this, static_cast<IDirect3DDevice9*>(this), surfaceTextureContext(),
+                             false, nullptr, 0, nullptr, &wireId)
            : nullptr;
   if (s && !*ppS) {
     dxmt9c_surface_release(s);
@@ -498,6 +494,8 @@ float STDMETHODCALLTYPE D3D9DeviceImpl::GetNPatchMode() noexcept {
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTexture(DWORD stage,
                                                      IDirect3DBaseTexture9** ppTex) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppTex) return D3DERR_INVALIDCALL;
   uint32_t textureSlot = 0;
   if (!fragmentTextureStageSlot(stage, textureSlot)) {
@@ -568,6 +566,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexDeclaration(
 
 HRESULT STDMETHODCALLTYPE
 D3D9DeviceImpl::GetVertexDeclaration(IDirect3DVertexDeclaration9** ppVD) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppVD) return D3DERR_INVALIDCALL;
   if (vdecl_) vdecl_->AddRef();
   *ppVD = vdecl_;
@@ -612,6 +612,8 @@ D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn, IDirect3DVertexShader9** pp
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShader(IDirect3DVertexShader9** ppVS) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppVS) return D3DERR_INVALIDCALL;
   if (vs_) vs_->AddRef();
   *ppVS = vs_;
@@ -645,6 +647,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantB(UINT start, B
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetStreamSource(UINT stream,
                                                           IDirect3DVertexBuffer9** ppBuf,
                                                           UINT* pOffset, UINT* pStride) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppBuf) return D3DERR_INVALIDCALL;
   if (stream >= 16) return D3DERR_INVALIDCALL;
   IDirect3DVertexBuffer9* b = streamSrc_[stream];
@@ -666,6 +670,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetStreamSourceFreq(UINT stream, UINT*
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetIndices(IDirect3DIndexBuffer9** ppIBuf) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppIBuf) return D3DERR_INVALIDCALL;
   if (indexBuf_) indexBuf_->AddRef();
   *ppIBuf = indexBuf_;
@@ -709,6 +715,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreatePixelShader(const DWORD* pFn,
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShader(IDirect3DPixelShader9** ppPS) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppPS) return D3DERR_INVALIDCALL;
   if (ps_) ps_->AddRef();
   *ppPS = ps_;

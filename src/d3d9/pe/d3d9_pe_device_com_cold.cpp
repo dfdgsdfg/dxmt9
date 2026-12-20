@@ -66,6 +66,10 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
   presentationContext_.device = this;
   shaderDeclarationContext_.device = this;
   if (dev_) {
+    const UINT initialChains = dxmt9c_device_get_swap_chain_count(dev_);
+    if (semanticRecorderState_) {
+      semanticRecorderState_->implicitSwapChainCount = initialChains != 0u ? initialChains : 1u;
+    }
     std::uint64_t sharedProgressAddr = 0u;
     if (semanticRecorderState_ &&
         SUCCEEDED(hr32(dxmt9c_device_get_shared_progress(dev_, &sharedProgressAddr))) &&

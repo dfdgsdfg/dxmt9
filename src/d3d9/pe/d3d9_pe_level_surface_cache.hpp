@@ -4,10 +4,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 namespace dxmt9::d3d9::pe {
 
@@ -108,9 +108,14 @@ public:
   static constexpr bool cacheable(std::uint32_t index) noexcept { return index < kMaxCachedIndex; }
 
   // Resolved entry for `index`, or nullptr when the index has not been resolved
-  // yet or is outside the cacheable window.
+  // yet or is outside the cacheable window. Pointer stability across concurrent
+  // `store()` calls is guaranteed by `std::deque`.
   const Entry* find(std::uint32_t index) const noexcept {
-    if (!cacheable(index) || index >= slots_.size()) {
+    if (!cacheable(index)) {
+      return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (index >= slots_.size()) {
       return nullptr;
     }
     const auto& slot = slots_[index];
@@ -118,7 +123,7 @@ public:
   }
 
   // Memoizes `entry` at `index`. Returns the stored entry, or nullptr when the
-  // index is not cacheable or the slot vector could not grow — in which case
+  // index is not cacheable or the slot container could not grow — in which case
   // the caller still owns `entry` and must release it itself. An occupied slot
   // is never overwritten: the already-stored entry is returned and the caller
   // must release the duplicate it just resolved.
@@ -126,6 +131,7 @@ public:
     if (!cacheable(index)) {
       return nullptr;
     }
+    std::lock_guard<std::mutex> lock(mutex_);
     if (index >= slots_.size()) {
       try {
         slots_.resize(static_cast<std::size_t>(index) + 1u);
@@ -147,6 +153,7 @@ public:
   // cache. Safe on an empty cache and safe to call twice.
   template <typename ReleaseFn>
   void releaseAll(ReleaseFn&& release) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
     for (auto& slot : slots_) {
       if (!slot.resolved) {
         continue;
@@ -158,7 +165,10 @@ public:
     resolved_ = 0u;
   }
 
-  std::size_t resolvedCount() const noexcept { return resolved_; }
+  std::size_t resolvedCount() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return resolved_;
+  }
 
 private:
   struct Slot {
@@ -166,7 +176,8 @@ private:
     bool resolved = false;
   };
 
-  std::vector<Slot> slots_{};
+  mutable std::mutex mutex_{};
+  std::deque<Slot> slots_{};
   std::size_t resolved_ = 0u;
 };
 

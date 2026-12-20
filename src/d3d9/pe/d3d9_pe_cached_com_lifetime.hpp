@@ -54,7 +54,14 @@ constexpr CachedComTransition planCachedComTransition(std::uint32_t packed,
       result.valid = true;
       return result;
     case CachedComAction::ReleaseExternal:
-      if (externalRefs == 0u) return result;
+      if (packed == 0u) return result;
+      if (externalRefs == 0u) {
+        // Wine dlls/d3d9/tests/device.c:1590-1597, 1638-1644, 1791-1797:
+        // releasing a live cache-owned implicit COM wrapper whose external
+        // refcount is already 0 is an idempotent no-op returning 0.
+        result.valid = true;
+        return result;
+      }
       result.next = packed - 1u;
       result.externalRefs = externalRefs - 1u;
       result.releaseParents = externalRefs == 1u;

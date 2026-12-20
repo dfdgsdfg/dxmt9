@@ -664,6 +664,7 @@ bound_sources = [
   "src/d3d9/pe/d3d9_pe_default_state.hpp",
   "src/d3d9/pe/d3d9_pe_state_views.hpp",
   "src/d3d9/pe/d3d9_pe_device_child_surface.cpp",
+  "src/d3d9/pe/d3d9_pe_dual_com_lifetime.hpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = []

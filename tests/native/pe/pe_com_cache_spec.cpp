@@ -1,5 +1,6 @@
 #include "pe/d3d9_pe_com_cache.hpp"
 #include "pe/d3d9_pe_cached_com_lifetime.hpp"
+#include "pe/d3d9_pe_dual_com_lifetime.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -52,9 +53,13 @@ using Cache = std::unordered_map<unsigned, FakeCom*, std::hash<unsigned>, std::e
 using dxmt9::d3d9::pe::CachedComAction;
 using dxmt9::d3d9::pe::CachedComLifetime;
 using dxmt9::d3d9::pe::CachedComTransition;
+using dxmt9::d3d9::pe::DualComAction;
+using dxmt9::d3d9::pe::DualComLifetime;
 using dxmt9::d3d9::pe::kCachedComCacheCredit;
 using dxmt9::d3d9::pe::kCachedComExternalMask;
+using dxmt9::d3d9::pe::kDualComRefMax;
 using dxmt9::d3d9::pe::planCachedComTransition;
+using dxmt9::d3d9::pe::planDualComTransition;
 
 struct PrivateFakeCom {
   CachedComLifetime lifetime{};
@@ -178,8 +183,11 @@ void checkTransitionShape(std::uint32_t packed, CachedComAction action,
   check(transition.externalRefs == (transition.next & kCachedComExternalMask),
         "transition exposes the next public external count");
   if (transition.valid) {
-    check(transition.next != packed || action == CachedComAction::AcquireExternal,
-          "valid transition changes the packed lifetime state");
+    const bool idempotentZeroCachedRelease =
+        action == CachedComAction::ReleaseExternal && packed == kCachedComCacheCredit;
+    check(transition.next != packed || action == CachedComAction::AcquireExternal ||
+              idempotentZeroCachedRelease,
+          "valid transition changes the packed lifetime state (except idempotent 0-release)");
     check(!(transition.acquireParents && transition.releaseParents),
           "one transition cannot acquire and release parent holds");
   } else {
@@ -207,7 +215,7 @@ void testCachedLifetimeReducerSmallDomain() {
             case CachedComAction::AcquireExternal:
               return packed != 0u;
             case CachedComAction::ReleaseExternal:
-              return external != 0u;
+              return external != 0u || cached;
             case CachedComAction::AcquireCache:
               return packed != 0u && !cached;
             case CachedComAction::ReleaseCache:
@@ -226,10 +234,16 @@ void testCachedLifetimeReducerSmallDomain() {
                   "external acquire updates parent hold only on 0-to-1");
             break;
           case CachedComAction::ReleaseExternal:
-            check(transition.externalRefs == external - 1u &&
-                      transition.releaseParents == (external == 1u) &&
-                      transition.destroy == (external == 1u && !cached),
-                  "external release updates parent hold only on 1-to-0");
+            if (external == 0u) {
+              check(transition.next == packed && transition.externalRefs == 0u &&
+                        !transition.releaseParents && !transition.destroy,
+                    "cached 0-external release is an idempotent no-op returning 0");
+            } else {
+              check(transition.externalRefs == external - 1u &&
+                        transition.releaseParents == (external == 1u) &&
+                        transition.destroy == (external == 1u && !cached),
+                    "external release updates parent hold only on 1-to-0");
+            }
             break;
           case CachedComAction::AcquireCache:
             check(transition.next == (packed | kCachedComCacheCredit) &&
@@ -262,8 +276,12 @@ void testCachedLifetimeExtremaAndTerminalRules() {
         "dead object cannot release an external reference");
   check(!planCachedComTransition(0u, CachedComAction::ReleaseCache).valid,
         "dead object cannot release a duplicate cache credit");
-  check(!planCachedComTransition(kCachedComCacheCredit, CachedComAction::ReleaseExternal).valid,
-        "cache-only object cannot release a missing external reference");
+  const auto cachedZeroRelease =
+      planCachedComTransition(kCachedComCacheCredit, CachedComAction::ReleaseExternal);
+  check(cachedZeroRelease.valid && cachedZeroRelease.next == kCachedComCacheCredit &&
+            cachedZeroRelease.externalRefs == 0u && !cachedZeroRelease.releaseParents &&
+            !cachedZeroRelease.destroy,
+        "cache-only implicit object treats extra Release at 0 as idempotent no-op");
   check(!planCachedComTransition(kCachedComCacheCredit, CachedComAction::AcquireCache).valid,
         "duplicate cache acquisition is rejected");
 
@@ -459,6 +477,51 @@ void testStrongCacheParentCycleCounterexample() {
   for (const auto& receipt : receipts)
     check(!receipt.alive && receipt.destroyed == 1u, "mutant test does not leak");
 }
+
+void testDualComLifetimeAndSwapchainBackbufferPinning() {
+  // Terminal (0, 0) rejects every action.
+  for (const auto act : {DualComAction::AcquirePublic, DualComAction::ReleasePublic,
+                         DualComAction::AcquirePrivate, DualComAction::ReleasePrivate}) {
+    check(!planDualComTransition(0u, 0u, act).valid, "dual (0,0) is strictly terminal");
+  }
+  // Overflow guards.
+  check(!planDualComTransition(kDualComRefMax, 0u, DualComAction::AcquirePublic).valid,
+        "dual public overflow rejected");
+  check(!planDualComTransition(1u, kDualComRefMax, DualComAction::AcquirePrivate).valid,
+        "dual private overflow rejected");
+  // Idempotent 0-release while private ref is live.
+  const auto zeroRel = planDualComTransition(0u, 2u, DualComAction::ReleasePublic);
+  check(zeroRel.valid && zeroRel.nextPublic == 0u && zeroRel.nextPrivate == 2u &&
+            !zeroRel.releaseParents && !zeroRel.destroy,
+        "dual ReleasePublic at (0, priv>0) is an idempotent no-op");
+
+  // Simulate additional-swapchain-first:
+  // swapchain starts (pub=1, priv=0); backbuffer pins swapchain privately (priv=1)
+  // without changing swapchain's public refcount.
+  DualComLifetime swapchain;
+  check(swapchain.publicRefs() == 1u && swapchain.privateRefs() == 0u,
+        "swapchain starts with (1, 0)");
+  const auto pin = swapchain.transition(DualComAction::AcquirePrivate);
+  check(pin.valid && pin.nextPublic == 1u && pin.nextPrivate == 1u && !pin.acquireParents,
+        "backbuffer private pin does not perturb swapchain public refcount");
+  // Caller drops swapchain first: public hits 0 (releases device), but object survives.
+  const auto scDrop = swapchain.transition(DualComAction::ReleasePublic);
+  check(scDrop.valid && scDrop.nextPublic == 0u && scDrop.nextPrivate == 1u &&
+            scDrop.releaseParents && !scDrop.destroy,
+        "swapchain survives caller Release while backbuffer holds private pin");
+  // Backbuffer::GetContainer resurrects swapchain public 0->1 then releases 1->0.
+  const auto getCont = swapchain.transition(DualComAction::AcquirePublic);
+  check(getCont.valid && getCont.nextPublic == 1u && getCont.acquireParents,
+        "GetContainer reacquires swapchain public 0->1 and device ref");
+  const auto relCont = swapchain.transition(DualComAction::ReleasePublic);
+  check(relCont.valid && relCont.nextPublic == 0u && relCont.releaseParents && !relCont.destroy,
+        "GetContainer release drops device ref and keeps swapchain pinned");
+  // Backbuffer final release drops private pin -> swapchain destroys cleanly.
+  const auto unpin = swapchain.transition(DualComAction::ReleasePrivate);
+  check(unpin.valid && unpin.nextPublic == 0u && unpin.nextPrivate == 0u && unpin.destroy &&
+            !unpin.releaseParents,
+        "final private unpin destroys swapchain once without extra device release");
+}
 }  // namespace
 
 int main() {
@@ -472,6 +535,7 @@ int main() {
     testCachedLifetimeReleaseOrders();
     testReentrantSurfaceSwapchainCacheComposition();
     testStrongCacheParentCycleCounterexample();
+    testDualComLifetimeAndSwapchainBackbufferPinning();
   } catch (const TestFailure& failure) {
     std::cerr << "pe_com_cache_spec failed: " << failure.what() << '\n';
     return EXIT_FAILURE;

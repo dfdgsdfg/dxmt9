@@ -1134,6 +1134,22 @@ def emitPresentParamsTablesHeader : String :=
         as "comSubresourceTracksDefaultPool"
         (ownershipKind : "std::uint32_t", poolOrd : "std::uint32_t") -> "bool"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.surfaceHoldsSwapChainPrivateRef
+        as "surfaceHoldsSwapChainPrivateRef"
+        (ownershipKind : "std::uint32_t", containerIsDevice : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.implicitSurfaceTracksResetPoolDefault
+        as "implicitSurfaceTracksResetPoolDefault"
+        (ownershipKind : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.swapChainTracksResetPoolDefault
+        as "swapChainTracksResetPoolDefault"
+        (isPrimary : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.implicitSwapChainIndexValid
+        as "implicitSwapChainIndexValid"
+        (index : "std::uint32_t", implicitCount : "std::uint32_t") -> "bool"
+    , ""
     , "// ============================================================================"
     , "// F-CORE-4.2: Wire Fail-Closed HRESULT Codec"
     , "// ============================================================================"

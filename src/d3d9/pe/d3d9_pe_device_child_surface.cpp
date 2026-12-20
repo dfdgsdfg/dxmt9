@@ -102,6 +102,11 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   // hold its own device/container references, and the container destroys it
   // in the container destructor when the shared refcount reaches zero.
   bool delegatesRefcountToContainer_ = false;
+  bool containerIsDevice_ = false;
+  bool holdsSwapChainPrivateRef_ = false;
+  bool tracksImplicitDefaultPool_ = false;
+  std::atomic<bool> materialized_{false};
+  std::mutex materializeMutex_{};
   dxmt9::util::ComPrivateData privateData_{};
 
 public:
@@ -137,6 +142,13 @@ public:
         container != nullptr, delegatesRefcountToContainer);
     delegatesRefcountToContainer_ =
         dxmt9::d3d9::generated::comSubresourceDelegatesRefcount(ownershipKind);
+    containerIsDevice_ =
+        container_ != nullptr && container_ == static_cast<IUnknown*>(device_);
+    holdsSwapChainPrivateRef_ =
+        dxmt9::d3d9::generated::surfaceHoldsSwapChainPrivateRef(ownershipKind, containerIsDevice_);
+    tracksImplicitDefaultPool_ =
+        dxmt9::d3d9::generated::implicitSurfaceTracksResetPoolDefault(ownershipKind);
+    materialized_.store(s_ != nullptr, std::memory_order_relaxed);
     publishVtable(surfaceVtable, static_cast<IDirect3DSurface9*>(this));
     if (device_) {
       if (dxmt9::d3d9::generated::comSubresourceHoldsDeviceRef(ownershipKind)) device_->AddRef();
@@ -162,8 +174,15 @@ public:
         descValid_ = loadSurfaceDesc(s_, desc_);
       }
     }
-    if (container_ && !delegatesRefcountToContainer_) container_->AddRef();
-    if (container_) {
+    if (holdsSwapChainPrivateRef_) {
+      D3D9PeSwapChainCacheCredit::acquire(static_cast<IDirect3DSwapChain9*>(container_));
+    } else if (container_ && !delegatesRefcountToContainer_ && !containerIsDevice_) {
+      container_->AddRef();
+    }
+    if (tracksImplicitDefaultPool_ && context_) {
+      context_->AddDefaultPoolResourceRefForChild();
+    }
+    if (container_ && !containerIsDevice_) {
       IDirect3DBaseTexture9* base = nullptr;
       if (SUCCEEDED(container_->QueryInterface(IID_IDirect3DBaseTexture9,
                                                reinterpret_cast<void**>(&base))) &&
@@ -215,7 +234,9 @@ public:
   }
 
   bool ensureMaterializedSurface() noexcept {
-    if (s_) return true;
+    if (materialized_.load(std::memory_order_acquire)) return true;
+    std::lock_guard<std::mutex> lock(materializeMutex_);
+    if (materialized_.load(std::memory_order_relaxed)) return true;
     if (!lazyOwnerTexture_ || !lazyOwnerCache_) return false;
     bool levelMissing = false;
     const auto* entry =
@@ -229,6 +250,7 @@ public:
       descValid_ = true;
     }
     ownsHandle_ = false;
+    materialized_.store(true, std::memory_order_release);
     return true;
   }
 
@@ -252,12 +274,23 @@ public:
     }
     auto* const device = device_;
     auto* const container = container_;
+    auto* const context = context_;
+    const bool holdsSwapChainPrivateRef = holdsSwapChainPrivateRef_;
+    const bool containerIsDevice = containerIsDevice_;
+    const bool tracksImplicitDefaultPool = tracksImplicitDefaultPool_;
     const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::AcquireExternal);
     // Cache-only resurrection is dominated by a live parent getter. Restore
     // its holds before the getter publishes this external reference.
     if (step.acquireParents) {
       if (device) device->AddRef();
-      if (container) container->AddRef();
+      if (holdsSwapChainPrivateRef && container) {
+        D3D9PeSwapChainCacheCredit::acquire(static_cast<IDirect3DSwapChain9*>(container));
+      } else if (container && !containerIsDevice) {
+        container->AddRef();
+      }
+      if (tracksImplicitDefaultPool && context) {
+        context->AddDefaultPoolResourceRefForChild();
+      }
     }
     return step.externalRefs;
   }
@@ -267,13 +300,24 @@ public:
     }
     auto* const device = device_;
     auto* const container = container_;
+    auto* const context = context_;
+    const bool holdsSwapChainPrivateRef = holdsSwapChainPrivateRef_;
+    const bool containerIsDevice = containerIsDevice_;
+    const bool tracksImplicitDefaultPool = tracksImplicitDefaultPool_;
     const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::ReleaseExternal);
     // No member access after the decrement: cache eviction may delete this
-    // wrapper concurrently or reentrantly from container->Release(). The
+    // wrapper concurrently or reentrantly from container release. The
     // transferred parent holds keep callback contexts live through deletion.
     if (step.destroy) delete this;
     if (step.releaseParents) {
-      if (container) container->Release();
+      if (tracksImplicitDefaultPool && context) {
+        context->ReleaseDefaultPoolResourceRefForChild();
+      }
+      if (holdsSwapChainPrivateRef && container) {
+        D3D9PeSwapChainCacheCredit::release(static_cast<IDirect3DSwapChain9*>(container));
+      } else if (container && !containerIsDevice) {
+        container->Release();
+      }
       if (device) device->Release();
     }
     return step.externalRefs;

@@ -395,6 +395,10 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ComOwnershipVram.delegated_subresource_survives_release_while_container_live
 #print axioms Dxmt9Semantics.ComOwnershipVram.delegated_subresource_zero_device_and_pool_double_count
 #print axioms Dxmt9Semantics.ComOwnershipVram.buggy_independent_subresource_uaf_after_release_refuted
+#print axioms Dxmt9Semantics.ComOwnershipVram.cached_com_zero_release_idempotent_when_cached
+#print axioms Dxmt9Semantics.ComOwnershipVram.dual_com_conservation_and_parent_edges
+#print axioms Dxmt9Semantics.ComOwnershipVram.swapchain_backbuffer_autods_and_reset_pool_policy
+#print axioms Dxmt9Semantics.ComOwnershipVram.implicit_swapchain_index_excludes_additional
 
 -- F-BACK-5.1: Shared-Ring Flat Opcode Codec Round-Trip, OP_WRAP & WoW64 Framing
 #print axioms Dxmt9Semantics.FlatOpcodeCodec.align_up_8_multiple_bounded_idempotent

@@ -287,6 +287,22 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{k} {bool01 (comSubresourceDelegatesRefcount k)} {bool01 (comSubresourceHoldsDeviceRef k)} {bool01 (comSubresourceTracksDefaultPool k pl)}"
         | _, _, _ => "ERR"
       else "ERR"
+    | "COM_DUAL" =>
+      -- COM_DUAL <pub> <priv> <actId> <contIsDev01> <isPrim01> <scIdx> <impCnt>
+      --   -> <nextPub> <nextPriv> <acqP01> <relP01> <dest01> <val01> <scPriv01> <impPd01> <scPd01> <idxOk01>
+      if toks.size == 8 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? >>= DualComAction.ofNat?,
+              toks[4]!.toNat?, toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat? with
+        | some pb, some pv, some act, some cid, some ipr, some sci, some imc =>
+          let tr := planDualComTransition pb pv act
+          let bbKind := classifySurfaceComOwnership true false
+          let scPriv := surfaceHoldsSwapChainPrivateRef bbKind (cid != 0)
+          let impPd := implicitSurfaceTracksResetPoolDefault bbKind
+          let scPd := swapChainTracksResetPoolDefault (ipr != 0)
+          let idxOk := implicitSwapChainIndexValid sci imc
+          s!"{tr.nextPublic} {tr.nextPrivate} {bool01 tr.acquireParents} {bool01 tr.releaseParents} {bool01 tr.destroy} {bool01 tr.valid} {bool01 scPriv} {bool01 impPd} {bool01 scPd} {bool01 idxOk}"
+        | _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
     | "FFP_MSTREAM" =>
       -- FFP_MSTREAM <stream> <usage> <usageIdx> <declType> <nnMask> <voMask> <stride> <freq>
       --   -> <attrClass> <slot> <comps> <elig01>

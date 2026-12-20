@@ -772,8 +772,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
         return D3DERR_INVALIDCALL;
       }
       if (semanticRecorderState_) {
-        if (IDirect3DSurface9* cached = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                                                        false, nullptr, 0, nullptr, &wireId)) {
+        if (IDirect3DSurface9* cached = CreatePeSurface(
+                s, this, static_cast<IDirect3DDevice9*>(this), surfaceTextureContext(), false,
+                nullptr, 0, nullptr, &wireId)) {
           D3D9PeBackBufferCacheCredit::acquire(cached);
           semanticRecorderState_->implicitDepthStencilSurface = cached;
           cached->Release();
@@ -1259,16 +1260,7 @@ D9CSwapChain* D3D9DeviceImpl::borrowSwapChainHandle(UINT index) {
   return chain;
 }
 
-void D3D9DeviceImpl::releaseAllBound() {
-  cachedBackBuffer0_ = nullptr;
-  cachedPresentSource0_ = {};
-  if (semanticRecorderState_) {
-    if (IDirect3DSurface9* cachedDs = semanticRecorderState_->implicitDepthStencilSurface) {
-      semanticRecorderState_->implicitDepthStencilSurface = nullptr;
-      D3D9PeBackBufferCacheCredit::release(cachedDs);
-    }
-    semanticRecorderState_->implicitDepthStencilAbsent = false;
-  }
+void D3D9DeviceImpl::releaseBoundSlots() {
   boundAutogenTextureSlots_.clear();
   for (auto& t : textures_)
     setRef(t, (IDirect3DBaseTexture9*)nullptr);
@@ -1295,6 +1287,18 @@ void D3D9DeviceImpl::releaseAllBound() {
     explicitRt = false;
   setRef(dsSurface_, (IDirect3DSurface9*)nullptr);
   dsSurfaceExplicit_ = false;
+}
+
+void D3D9DeviceImpl::releaseImplicitCaches() {
+  cachedBackBuffer0_ = nullptr;
+  cachedPresentSource0_ = {};
+  if (semanticRecorderState_) {
+    if (IDirect3DSurface9* cachedDs = semanticRecorderState_->implicitDepthStencilSurface) {
+      semanticRecorderState_->implicitDepthStencilSurface = nullptr;
+      D3D9PeBackBufferCacheCredit::release(cachedDs);
+    }
+    semanticRecorderState_->implicitDepthStencilAbsent = false;
+  }
   while (!swapchainWrappers_.empty()) {
     auto entry = swapchainWrappers_.extract(swapchainWrappers_.begin());
     D3D9PeSwapChainCacheCredit::release(entry.mapped());
@@ -1303,6 +1307,11 @@ void D3D9DeviceImpl::releaseAllBound() {
     if (chain) dxmt9c_swapchain_release(chain);
   }
   swapchainHandles_.clear();
+}
+
+void D3D9DeviceImpl::releaseAllBound() {
+  releaseBoundSlots();
+  releaseImplicitCaches();
 }
 
 bool D3D9DeviceImpl::clearPeStateTracking() {
@@ -1827,14 +1836,16 @@ void D3D9DeviceImpl::InvalidateStateBlockShadowForChild() noexcept {
 }
 
 void D3D9DeviceImpl::AddDefaultPoolResourceRefForChild() noexcept {
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  ++defaultPoolResourceRefs_;
+  defaultPoolResourceRefs_.fetch_add(1u, std::memory_order_acq_rel);
 }
 
 void D3D9DeviceImpl::ReleaseDefaultPoolResourceRefForChild() noexcept {
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  if (defaultPoolResourceRefs_ != 0) {
-    --defaultPoolResourceRefs_;
+  uint32_t current = defaultPoolResourceRefs_.load(std::memory_order_acquire);
+  while (current != 0u) {
+    if (defaultPoolResourceRefs_.compare_exchange_weak(
+            current, current - 1u, std::memory_order_acq_rel, std::memory_order_acquire)) {
+      break;
+    }
   }
 }
 

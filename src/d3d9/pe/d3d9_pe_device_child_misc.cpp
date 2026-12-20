@@ -12,6 +12,7 @@
 #include "d3d9_pe_validated_object_writer.hpp"
 #include "d3d9_pe_com_cache.hpp"
 #include "d3d9_pe_cached_com_lifetime.hpp"
+#include "d3d9_pe_dual_com_lifetime.hpp"
 #include "d3d9_pe_stateblock_fault.hpp"
 #include "d3d9_pe_stateblock_transaction.hpp"
 #include "d3d9_pe_stateblock_value.hpp"
@@ -167,7 +168,7 @@ public:
  */
 
 class D3D9QueryImpl final : public IDirect3DQuery9 {
-  ULONG refs_ = 1;
+  std::atomic<ULONG> refs_{1};
   D9CQuery* q_;
   IDirect3DDevice9* device_;
   D3D9PeQueryContext* context_;
@@ -260,9 +261,11 @@ public:
   IDirect3DDevice9* ownerDevice() const { return device_; }
   const dxmt9::d3d9::pe::QueryRef& wireObject() const { return wireObject_; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    return refs_.fetch_add(1u, std::memory_order_relaxed) + 1u;
+  }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --refs_;
+    const ULONG r = refs_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
     if (!r) delete this;
     return r;
   }
@@ -732,12 +735,13 @@ public:
  */
 
 class D3D9SwapChainImpl final : public IDirect3DSwapChain9Ex {
-  dxmt9::d3d9::pe::CachedComLifetime lifetime_{};
+  dxmt9::d3d9::pe::DualComLifetime lifetime_{};
   D9CSwapChain* sc_;
   IDirect3DDevice9* device_;
   D3D9PePresentationContext* context_;
   bool extended_ = false;
   bool isPrimary_ = false;
+  bool tracksResetPoolDefault_ = false;
   // Wine d3d9 contract (test_swapchain_backbuffer_getter_policy +
   // test_additional_swapchain_backbuffer_bounds): repeated
   // GetBackBuffer(idx, *, &out) calls must return the same COM pointer
@@ -772,8 +776,18 @@ public:
   D3D9SwapChainImpl(D9CSwapChain* sc, IDirect3DDevice9* device,
                     D3D9PePresentationContext* recorder = nullptr, bool extended = false,
                     D3D9PeWsiBinding* wsiBinding = nullptr, bool isPrimary = false)
-      : sc_(sc), device_(device), context_(recorder), extended_(extended), isPrimary_(isPrimary) {
+      : sc_(sc),
+        device_(device),
+        context_(recorder),
+        extended_(extended),
+        isPrimary_(isPrimary),
+        tracksResetPoolDefault_(dxmt9::d3d9::generated::swapChainTracksResetPoolDefault(isPrimary)) {
     if (device_) device_->AddRef();
+    if (tracksResetPoolDefault_ && context_) {
+      if (auto* surfCtx = context_->surfaceTextureContextForChild()) {
+        surfCtx->AddDefaultPoolResourceRefForChild();
+      }
+    }
     if (wsiBinding) wsiBinding_ = std::move(*wsiBinding);
   }
 
@@ -788,28 +802,46 @@ public:
   }
 
   void acquireCacheCredit() noexcept {
-    (void)lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::AcquireCache);
+    (void)lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePrivate);
   }
   void releaseCacheCredit() noexcept {
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::ReleaseCache);
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePrivate);
     if (step.destroy) delete this;
   }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
     auto* const device = device_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::AcquireExternal);
-    // A zero-count cache hit is reached only from a live owning device getter.
-    if (step.acquireParents && device) device->AddRef();
-    return step.externalRefs;
+    auto* const context = context_;
+    const bool tracksResetPoolDefault = tracksResetPoolDefault_;
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePublic);
+    // A zero-count cache/backbuffer-pinned reacquire is dominated by a live parent/child.
+    if (step.acquireParents) {
+      if (device) device->AddRef();
+      if (tracksResetPoolDefault && context) {
+        if (auto* surfCtx = context->surfaceTextureContextForChild()) {
+          surfCtx->AddDefaultPoolResourceRefForChild();
+        }
+      }
+    }
+    return step.nextPublic;
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     auto* const device = device_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::ReleaseExternal);
+    auto* const context = context_;
+    const bool tracksResetPoolDefault = tracksResetPoolDefault_;
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePublic);
     // Transfer the old parent hold to this call before making the wrapper
-    // cache-only. Device teardown may now reentrantly destroy this wrapper.
+    // private-only. Device teardown or backbuffer release may now destroy this wrapper.
     if (step.destroy) delete this;
-    if (step.releaseParents && device) device->Release();
-    return step.externalRefs;
+    if (step.releaseParents) {
+      if (tracksResetPoolDefault && context) {
+        if (auto* surfCtx = context->surfaceTextureContextForChild()) {
+          surfCtx->ReleaseDefaultPoolResourceRefForChild();
+        }
+      }
+      if (device) device->Release();
+    }
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;

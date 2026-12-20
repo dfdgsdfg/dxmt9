@@ -19,6 +19,7 @@
 #include "tracing/generated/dxmt9_tracing_policy_tables.generated.hpp"
 #include "pe/d3d9_pe_buffer_hazard.hpp"
 #include "pe/d3d9_pe_cached_com_lifetime.hpp"
+#include "pe/d3d9_pe_dual_com_lifetime.hpp"
 #include "pe/d3d9_pe_default_state.hpp"
 #include "pe/d3d9_pe_shader_bytecode_scan.hpp"
 #include "pe/d3d9_pe_state_views.hpp"

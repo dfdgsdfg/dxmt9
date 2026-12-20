@@ -1,6 +1,7 @@
 /* src/d3d9/pe/d3d9_pe_factory.cpp — PE-side IDirect3D9 / IDirect3D9Ex COM wrapper.
  * Wine display state stays on PE. The provider owns backend capabilities. */
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
@@ -335,7 +336,7 @@ static void fillD3DCaps9(const D9CCaps& src, D3DCAPS9* out) {
 /* ── D3D9FactoryImpl ─────────────────────────────────────────────────────── */
 
 class D3D9FactoryImpl final : public IDirect3D9Ex {
-  ULONG refs_ = 1;
+  std::atomic<ULONG> refs_{1};
   D9CFactory* f_;
   bool extended_ = false;
   // The unix adapter list is filled exactly once, in Factory::Factory
@@ -399,9 +400,11 @@ public:
 
   /* ── IUnknown ── */
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    return refs_.fetch_add(1u, std::memory_order_relaxed) + 1u;
+  }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --refs_;
+    const ULONG r = refs_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
     if (!r) delete this;
     return r;
   }

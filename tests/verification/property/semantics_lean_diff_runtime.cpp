@@ -1022,6 +1022,28 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     }
   }
 
+  // 7. COM_DUAL: dual public/private COM lifetime & implicit swapchain/reset policy
+  struct ComDualCase {
+    std::uint32_t pub, priv;
+    unsigned act, contIsDev, isPrim, scIdx, impCnt;
+  };
+  std::vector<ComDualCase> comDualCases;
+  const std::uint32_t testDualVals[] = {0u, 1u, 2u, 0xFFFFFFFFu};
+  for (std::uint32_t pb : testDualVals) {
+    for (std::uint32_t pv : testDualVals) {
+      for (unsigned act = 0u; act < 4u; ++act) {
+        const unsigned cid = (act & 1u);
+        const unsigned ipr = ((act >> 1u) & 1u);
+        const unsigned sci = act;
+        const unsigned imc = 1u;
+        comDualCases.push_back({pb, pv, act, cid, ipr, sci, imc});
+        cmds.push_back("COM_DUAL " + std::to_string(pb) + " " + std::to_string(pv) + " " +
+                       std::to_string(act) + " " + std::to_string(cid) + " " + std::to_string(ipr) +
+                       " " + std::to_string(sci) + " " + std::to_string(imc));
+      }
+    }
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -1102,6 +1124,30 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
                  ? 1u
                  : 0u,
              eElig);
+  }
+
+  for (const auto& c : comDualCases) {
+    std::uint32_t eNextPub = 0u, eNextPriv = 0u;
+    unsigned eAcqP = 99u, eRelP = 99u, eDest = 99u, eVal = 99u;
+    unsigned eScPriv = 99u, eImpPd = 99u, eScPd = 99u, eIdxOk = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(),
+                         "%" SCNu32 " %" SCNu32 " %u %u %u %u %u %u %u %u", &eNextPub, &eNextPriv,
+                         &eAcqP, &eRelP, &eDest, &eVal, &eScPriv, &eImpPd, &eScPd, &eIdxOk),
+             10);
+    const auto tr = dxmt9::d3d9::pe::planDualComTransition(
+        c.pub, c.priv, static_cast<dxmt9::d3d9::pe::DualComAction>(c.act));
+    CHECK_EQ(tr.nextPublic, eNextPub);
+    CHECK_EQ(tr.nextPrivate, eNextPriv);
+    CHECK_EQ(tr.acquireParents ? 1u : 0u, eAcqP);
+    CHECK_EQ(tr.releaseParents ? 1u : 0u, eRelP);
+    CHECK_EQ(tr.destroy ? 1u : 0u, eDest);
+    CHECK_EQ(tr.valid ? 1u : 0u, eVal);
+    const unsigned bbKind = d3d9::generated::classifySurfaceComOwnership(true, false);
+    CHECK_EQ(d3d9::generated::surfaceHoldsSwapChainPrivateRef(bbKind, c.contIsDev != 0u) ? 1u : 0u,
+             eScPriv);
+    CHECK_EQ(d3d9::generated::implicitSurfaceTracksResetPoolDefault(bbKind) ? 1u : 0u, eImpPd);
+    CHECK_EQ(d3d9::generated::swapChainTracksResetPoolDefault(c.isPrim != 0u) ? 1u : 0u, eScPd);
+    CHECK_EQ(d3d9::generated::implicitSwapChainIndexValid(c.scIdx, c.impCnt) ? 1u : 0u, eIdxOk);
   }
 
   CHECK_EQ(idx, responses.size());

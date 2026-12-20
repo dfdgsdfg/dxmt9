@@ -285,6 +285,26 @@ enum class SwapChainPresentRoute : std::uint8_t {
   return ((((ownershipKind) == (0u))) && (((poolOrd) == (0u))));
 }
 
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.surfaceHoldsSwapChainPrivateRef
+[[nodiscard]] inline constexpr bool surfaceHoldsSwapChainPrivateRef(std::uint32_t ownershipKind, bool containerIsDevice) noexcept {
+  return ((((ownershipKind) == (1u))) && ((!(containerIsDevice))));
+}
+
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.implicitSurfaceTracksResetPoolDefault
+[[nodiscard]] inline constexpr bool implicitSurfaceTracksResetPoolDefault(std::uint32_t ownershipKind) noexcept {
+  return ((ownershipKind) == (1u));
+}
+
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.swapChainTracksResetPoolDefault
+[[nodiscard]] inline constexpr bool swapChainTracksResetPoolDefault(bool isPrimary) noexcept {
+  return (!(isPrimary));
+}
+
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.implicitSwapChainIndexValid
+[[nodiscard]] inline constexpr bool implicitSwapChainIndexValid(std::uint32_t index, std::uint32_t implicitCount) noexcept {
+  return ((index) < (implicitCount));
+}
+
 // ============================================================================
 // F-CORE-4.2: Wire Fail-Closed HRESULT Codec
 // ============================================================================

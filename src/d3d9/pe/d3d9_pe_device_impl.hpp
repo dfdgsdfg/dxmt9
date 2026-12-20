@@ -518,7 +518,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   bool cursorSurfaceSet_ = false;
   bool cursorVisible_ = false;
   bool deviceNotReset_ = false;
-  uint32_t defaultPoolResourceRefs_ = 0;
+  std::atomic<uint32_t> defaultPoolResourceRefs_{0};
 
   /* bound resource tracking (AddRef'd) */
   IDirect3DBaseTexture9* textures_[D9C_DRAW_PACKET_MAX_TEXTURES] = {};
@@ -694,6 +694,8 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
      * with the rest of the swap-chain cache in releaseAllBound(). */
   D9CSwapChain* borrowSwapChainHandle(UINT index);
 
+  void releaseBoundSlots();
+  void releaseImplicitCaches();
   void releaseAllBound();
 
   bool clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEvent discardEvent =
