@@ -2,6 +2,7 @@
  * for IDirect3DSurface9. */
 
 #include "d3d9_pe_device_child_surface_internal.hpp"
+#include "wire/d3d9_lock_flags.hpp"
 
 namespace {
 std::atomic<const void*> surfaceVtable{nullptr};
@@ -90,6 +91,7 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   std::uint32_t lazyMipLevel_ = 0u;
   std::uint32_t parentSubresourceIndex_ = 0u;
   bool umaLocked_ = false;
+  bool umaWritten_ = false;
   std::uint64_t lastUmaUploadSeq_ = 0u;
   bool hasPendingUmaUpload_ = false;
   PeUmaTexLockSlot umaLockSlot_{};
@@ -376,11 +378,14 @@ public:
                           userMemoryPitch_, userMemory_);
       return S_OK;
     }
+    flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     // Zero-copy in-stream UMA upload fast path for texture/cube level surfaces
     // (D3DXCreateTextureFromFileInMemoryEx / D3DXLoadSurfaceFromMemory lock
     // levels via GetSurfaceLevel -> Surface::LockRect).
+    const bool allowFreshOrDiscardUma = ((flags & D3DLOCK_DISCARD) != 0u) || !umaWritten_;
     if (context_ && textureAlias_ && parentTextureWire_.valid() && haveDesc && !isRtOrDs &&
-        isFullExtentRect(pRect, desc.width, desc.height) && (flags & D3DLOCK_READONLY) == 0u &&
+        allowFreshOrDiscardUma && isFullExtentRect(pRect, desc.width, desc.height) &&
+        (flags & D3DLOCK_READONLY) == 0u &&
         (desc.pool == D3DPOOL_MANAGED ||
          (desc.pool == D3DPOOL_DEFAULT && (desc.usage & D3DUSAGE_DYNAMIC) != 0u))) {
       std::uint32_t rowPitch = 0u;
@@ -460,6 +465,7 @@ public:
     }
     if (umaLocked_) {
       umaLocked_ = false;
+      umaWritten_ = true;
       locked_ = false;
       if (umaLockSlot_.needsX8AlphaFill) {
         fillX8AlphaInPlace(umaLockSlot_.ringPtr, umaLockSlot_.width, umaLockSlot_.height,

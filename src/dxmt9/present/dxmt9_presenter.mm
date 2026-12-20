@@ -5,6 +5,7 @@
 #import <dispatch/dispatch.h>
 
 #include "dxmt9_presenter.hpp"
+#include "generated/d3d9_present_params_tables.generated.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9_version.generated.h"
 #include "metal_base/dxmt9_metal_direct.hpp"
@@ -302,11 +303,20 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t pr
                      uint64_t layerToken, metal_base::MtlArchiveHandle* archive)
     : device_(device),
       hwnd_(hwnd),
-      acquisition_(protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::ExtEscapeV1)
-                       ? presentimpl::borrowLayerForHwnd(hwnd, layerToken, 0ull)
-                   : protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::LegacyMacdrvSymbols)
-                       ? presentimpl::acquireLegacyLayerForHwnd(hwnd, 0ull)
-                       : presentimpl::LayerAcquisition{}),
+      acquisition_([&] {
+        const auto adapter = d3d9::generated::selectWsiAdapter(
+            /*hasUnixCallSurface=*/false, /*hasOwnedLayer=*/false,
+            protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::ExtEscapeV1),
+            protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::LegacyMacdrvSymbols),
+            protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::Headless));
+        if (adapter == d3d9::generated::WsiAdapterKind::ExtEscape) {
+          return presentimpl::borrowLayerForHwnd(hwnd, layerToken, 0ull);
+        }
+        if (adapter == d3d9::generated::WsiAdapterKind::LegacyMacdrv) {
+          return presentimpl::acquireLegacyLayerForHwnd(hwnd, 0ull);
+        }
+        return presentimpl::LayerAcquisition{};
+      }()),
       layer_(acquisition_.layerHandle()),
       policy_(resolveAcquirePolicyFromEnv()),
       archive_(archive) {

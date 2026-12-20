@@ -612,9 +612,10 @@ RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inli
     applyKeyValue(cfg, "d3d9.customDriver", *val, warnings);
   }
   if (const auto val = lookupNonEmpty("DXMT9_CLEAR_SHADER_CACHE")) {
-    if (*val != "0") {
-      cfg.clearShaderCache = true;
-    }
+    const std::optional<bool> envOverride =
+        (*val != "0") ? std::optional<bool>{true} : std::nullopt;
+    cfg.clearShaderCache = generated::resolveFiveTierOption<bool>(
+        cfg.clearShaderCache, std::nullopt, std::nullopt, std::nullopt, std::nullopt, envOverride);
   }
   if (const auto val = lookupNonEmpty("DXMT9_BORDERLESS")) {
     applyKeyValue(cfg, "dxmt9.borderless", *val, warnings);

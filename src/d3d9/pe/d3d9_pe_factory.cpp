@@ -532,16 +532,18 @@ public:
     dxmt9FactoryDebugLog(
         "CheckDeviceType adapter=%u devType=%u adapterFmt=%u backFmt=%u windowed=%u", adapter,
         (unsigned)deviceType, (unsigned)adapterFmt, (unsigned)backFmt, windowed ? 1u : 0u);
-    if (adapter >= adapterCount()) {
-      dxmt9FactoryDebugLog("CheckDeviceType -> invalid adapter=%u", adapter);
+    const auto pairCheck = dxmt9::d3d9::generated::checkDeviceTypePair(
+        adapter, adapterCount(), static_cast<std::uint32_t>(deviceType),
+        static_cast<std::uint32_t>(adapterFmt), static_cast<std::uint32_t>(backFmt),
+        windowed != FALSE);
+    if (pairCheck == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall) {
+      dxmt9FactoryDebugLog("CheckDeviceType -> invalid adapter=%u devType=%u", adapter,
+                           (unsigned)deviceType);
       return D3DERR_INVALIDCALL;
     }
-    if (!isKnownDeviceType(deviceType)) {
-      dxmt9FactoryDebugLog("CheckDeviceType -> invalid devType=%u", (unsigned)deviceType);
-      return D3DERR_INVALIDCALL;
-    }
-    if (!isSupportedDeviceType(deviceType)) {
-      dxmt9FactoryDebugLog("CheckDeviceType -> unsupported devType=%u", (unsigned)deviceType);
+    if (pairCheck == dxmt9::d3d9::generated::FactoryCheckOutcome::NotAvailable) {
+      dxmt9FactoryDebugLog("CheckDeviceType -> unavailable devType=%u adapterFmt=%u backFmt=%u",
+                           (unsigned)deviceType, (unsigned)adapterFmt, (unsigned)backFmt);
       return D3DERR_NOTAVAILABLE;
     }
     if (!windowed && (!isSupportedFullscreenDisplayFormat(adapterFmt) ||
@@ -712,21 +714,14 @@ public:
                                                    D3DFORMAT adapterFmt, D3DFORMAT rtFmt,
                                                    D3DFORMAT dsFmt) noexcept override {
     // F-CAPS-1.1 / F-CAPS-1.3: uniform (adapter, deviceType) gate + reflected DS pair table.
-    const auto gate = dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(
-        adapter, adapterCount(), static_cast<std::uint32_t>(deviceType));
-    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall) {
-      dxmt9FactoryDebugLog("CheckDepthStencilMatch -> invalid adapter=%u devType=%u", adapter,
-                           (unsigned)deviceType);
-      return D3DERR_INVALIDCALL;
-    }
-    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::NotAvailable) {
-      dxmt9FactoryDebugLog("CheckDepthStencilMatch -> unsupported devType=%u",
-                           (unsigned)deviceType);
-      return D3DERR_NOTAVAILABLE;
-    }
-    const bool ok = dxmt9::core::dxmt9FormatPair_isDepthStencilCompatible(
-        (uint32_t)adapterFmt, (uint32_t)rtFmt, (uint32_t)dsFmt);
-    const HRESULT hr = ok ? S_OK : D3DERR_NOTAVAILABLE;
+    const auto outcome = dxmt9::d3d9::generated::checkDepthStencilMatch(
+        adapter, adapterCount(), static_cast<std::uint32_t>(deviceType),
+        static_cast<std::uint32_t>(rtFmt), static_cast<std::uint32_t>(dsFmt));
+    const HRESULT hr = outcome == dxmt9::d3d9::generated::FactoryCheckOutcome::Ok
+                           ? S_OK
+                           : (outcome == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall
+                                  ? D3DERR_INVALIDCALL
+                                  : D3DERR_NOTAVAILABLE);
     dxmt9FactoryDebugLog("CheckDepthStencilMatch adapterFmt=%u rtFmt=%u dsFmt=%u -> hr=0x%08x",
                          (unsigned)adapterFmt, (unsigned)rtFmt, (unsigned)dsFmt, (unsigned)hr);
     return hr;
@@ -736,20 +731,14 @@ public:
                                                         D3DFORMAT srcFmt,
                                                         D3DFORMAT dstFmt) noexcept override {
     // F-CAPS-1.1 / F-CAPS-1.3: uniform (adapter, deviceType) gate + reflected conversion table.
-    const auto gate = dxmt9::d3d9::generated::validateFactoryAdapterAndDevType(
-        adapter, adapterCount(), static_cast<std::uint32_t>(deviceType));
-    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall) {
-      dxmt9FactoryDebugLog("CheckDeviceFormatConversion -> invalid adapter=%u devType=%u", adapter,
-                           (unsigned)deviceType);
-      return D3DERR_INVALIDCALL;
-    }
-    if (gate == dxmt9::d3d9::generated::FactoryCheckOutcome::NotAvailable) {
-      dxmt9FactoryDebugLog("CheckDeviceFormatConversion -> unsupported devType=%u",
-                           (unsigned)deviceType);
-      return D3DERR_NOTAVAILABLE;
-    }
-    const bool ok = dxmt9::core::dxmt9FormatPair_canConvert((uint32_t)srcFmt, (uint32_t)dstFmt);
-    const HRESULT hr = ok ? D3D_OK : D3DERR_NOTAVAILABLE;
+    const auto outcome = dxmt9::d3d9::generated::checkFormatConversion(
+        adapter, adapterCount(), static_cast<std::uint32_t>(deviceType),
+        static_cast<std::uint32_t>(srcFmt), static_cast<std::uint32_t>(dstFmt));
+    const HRESULT hr = outcome == dxmt9::d3d9::generated::FactoryCheckOutcome::Ok
+                           ? D3D_OK
+                           : (outcome == dxmt9::d3d9::generated::FactoryCheckOutcome::InvalidCall
+                                  ? D3DERR_INVALIDCALL
+                                  : D3DERR_NOTAVAILABLE);
     dxmt9FactoryDebugLog("CheckDeviceFormatConversion src=%u dst=%u -> hr=0x%08x", (unsigned)srcFmt,
                          (unsigned)dstFmt, (unsigned)hr);
     return hr;

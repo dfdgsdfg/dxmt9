@@ -3,6 +3,7 @@
  * (and the inner IDirect3DVolume9 helper). */
 
 #include "d3d9_pe_device_child_surface_internal.hpp"
+#include "wire/d3d9_lock_flags.hpp"
 
 namespace {
 std::atomic<const void*> texture2dVtable{nullptr};
@@ -155,6 +156,7 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   PeAutogenMipmapState autogenState_;
   static constexpr UINT kMaxUmaLockLevels = 16u;
   std::uint32_t umaLockedMask_ = 0u;
+  std::uint32_t umaWrittenLevelsMask_ = 0u;
   std::uint64_t lastUmaUploadSeq_ = 0u;
   bool hasPendingUmaUpload_ = false;
   std::array<PeUmaTexLockSlot, kMaxUmaLockLevels> umaLocks_{};
@@ -442,10 +444,16 @@ public:
                           userMemoryPitch_, userMemory_);
       return S_OK;
     }
+    flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     // Zero-copy in-stream UMA upload fast path: full-level write-only locks on
     // non-RT/DS direct-format MANAGED or DEFAULT|DYNAMIC textures allocate
     // directly from the low-4GB shared UMA upload ring with 0 bridge crossings.
-    if (context_ && wireObject_.valid() && haveDesc && !isRtOrDs &&
+    // Guard against RMW corruption: require D3DLOCK_DISCARD or first-ever write
+    // to this mip level so prior pixel content is never replaced with stale ring bytes.
+    const bool allowFreshOrDiscardUma =
+        ((flags & D3DLOCK_DISCARD) != 0u) ||
+        (level < kMaxUmaLockLevels && (umaWrittenLevelsMask_ & (1u << level)) == 0u);
+    if (context_ && wireObject_.valid() && haveDesc && !isRtOrDs && allowFreshOrDiscardUma &&
         isFullExtentRect(pRect, desc.width, desc.height) && (flags & D3DLOCK_READONLY) == 0u &&
         level < kMaxUmaLockLevels && (umaLockedMask_ & (1u << level)) == 0u &&
         (desc.pool == D3DPOOL_MANAGED ||
@@ -520,6 +528,7 @@ public:
     }
     if (level < kMaxUmaLockLevels && (umaLockedMask_ & (1u << level)) != 0u) {
       umaLockedMask_ &= ~(1u << level);
+      umaWrittenLevelsMask_ |= (1u << level);
       const auto& slot = umaLocks_[level];
       if (slot.needsX8AlphaFill) {
         fillX8AlphaInPlace(slot.ringPtr, slot.width, slot.height, slot.rowPitch);
@@ -597,6 +606,7 @@ class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
   PeAutogenMipmapState autogenState_;
   static constexpr std::size_t kMaxCubeUmaSlots = 96u;
   std::array<bool, kMaxCubeUmaSlots> umaLocked_{};
+  std::array<bool, kMaxCubeUmaSlots> umaWritten_{};
   std::array<PeUmaTexLockSlot, kMaxCubeUmaSlots> umaLocks_{};
   std::uint64_t lastUmaUploadSeq_ = 0u;
   bool hasPendingUmaUpload_ = false;
@@ -837,7 +847,10 @@ public:
         SUCCEEDED(textureLevelDesc(t_, level, &desc));
     const bool isRtOrDs =
         haveDesc && (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
-    if (context_ && wireObject_.valid() && haveDesc && !isRtOrDs &&
+    flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
+    const bool allowFreshOrDiscardUma =
+        ((flags & D3DLOCK_DISCARD) != 0u) || (idx < kMaxCubeUmaSlots && !umaWritten_[idx]);
+    if (context_ && wireObject_.valid() && haveDesc && !isRtOrDs && allowFreshOrDiscardUma &&
         isFullExtentRect(pRect, desc.width, desc.height) && (flags & D3DLOCK_READONLY) == 0u &&
         idx < kMaxCubeUmaSlots && !umaLocked_[idx] &&
         (desc.pool == D3DPOOL_MANAGED ||
@@ -895,6 +908,7 @@ public:
     if (!subresourceIndex(face, level, idx)) return D3DERR_INVALIDCALL;
     if (idx < kMaxCubeUmaSlots && umaLocked_[idx]) {
       umaLocked_[idx] = false;
+      umaWritten_[idx] = true;
       const auto& slot = umaLocks_[idx];
       if (slot.needsX8AlphaFill) {
         fillX8AlphaInPlace(slot.ringPtr, slot.width, slot.height, slot.rowPitch);

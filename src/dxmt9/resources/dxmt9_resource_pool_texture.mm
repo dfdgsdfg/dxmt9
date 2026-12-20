@@ -11,6 +11,7 @@
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "perf/dxmt9_queue.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9_texture_upload_outcome.hpp"
 #include "config/config.hpp"
 #include "util_dynamic_symbol.hpp"
@@ -391,10 +392,13 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
       metal_base::TextureDesc resolveInfo = info;
       resolveInfo.sample_count = 1;
       resolveInfo.type = metal_base::TextureType::Type2D;
-      resolveInfo.usage = static_cast<metal_base::TextureUsage>(
-          metal_base::TextureUsage::ShaderRead | metal_base::TextureUsage::RenderTarget |
-          (formatPolicy.supportsSrgbView ? metal_base::TextureUsage::PixelFormatView
-                                         : metal_base::TextureUsage::Unknown));
+      resolveInfo.usage =
+          static_cast<metal_base::TextureUsage>(pipeline::generated::promoteTextureUsageMask(
+              static_cast<std::uint32_t>(metal_base::TextureUsage::ShaderRead |
+                                         metal_base::TextureUsage::RenderTarget),
+              formatPolicy.supportsSrgbView
+                  ? static_cast<std::uint32_t>(metal_base::TextureUsage::PixelFormatView)
+                  : 0u));
       record.resolveTexture = metal_direct::newTextureDirect(device, resolveInfo);
       if (record.resolveTexture && formatPolicy.supportsSrgbView) {
         record.srgbResolveTexture = makeSurfaceSrgbView(record.resolveTexture);

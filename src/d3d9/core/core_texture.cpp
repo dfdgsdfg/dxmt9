@@ -4,6 +4,7 @@
 #include "metal/dxmt9_device.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
+#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -586,27 +587,40 @@ HResult Device::updateTexture(const std::shared_ptr<Texture>& src,
   if (!src || !dst || !src->valid() || !dst->valid()) {
     return D3DERR_INVALIDCALL;
   }
-  if (src->desc().format != dst->desc().format) {
+  if (src->desc().format != dst->desc().format || src->desc().type != dst->desc().type) {
     return D3DERR_NOTAVAILABLE;
   }
-  const u32 subresources = std::min(src->subresourceCount(), dst->subresourceCount());
-  for (u32 subresource = 0; subresource < subresources; ++subresource) {
-    auto srcSurface = src->surfaceLevel(subresource);
-    auto dstSurface = dst->surfaceLevel(subresource);
-    if (!srcSurface || !dstSurface) {
-      return D3DERR_INVALIDCALL;
-    }
-    if (upperDevice_) {
-      SurfaceCopyDesc backendDesc;
-      backendDesc.source = srcSurface->handle();
-      backendDesc.destination = dstSurface->handle();
-      backendDesc.sourceLevel = 0;
-      backendDesc.destinationLevel = 0;
-      backendDesc.sourceRect = {0, 0, static_cast<i32>(srcSurface->desc().width),
-                                static_cast<i32>(srcSurface->desc().height)};
-      backendDesc.destinationRect = {0, 0, static_cast<i32>(dstSurface->desc().width),
-                                     static_cast<i32>(dstSurface->desc().height)};
-      upperDevice_->submitSurfaceCopy(backendDesc);
+  const u32 srcFaces = src->desc().type == TextureType::Cube ? 6u : 1u;
+  const u32 dstFaces = dst->desc().type == TextureType::Cube ? 6u : 1u;
+  const u32 srcLevels = std::max(1u, src->subresourceCount() / srcFaces);
+  const u32 dstLevels = std::max(1u, dst->subresourceCount() / dstFaces);
+  const auto mipPlan = dxmt9::d3d9::generated::resolveUpdateTextureMipPlan(
+      src->desc().width, src->desc().height, std::max(1u, src->desc().depth), srcLevels,
+      dst->desc().width, dst->desc().height, std::max(1u, dst->desc().depth), dstLevels);
+  if (!mipPlan) {
+    return D3DERR_INVALIDCALL;
+  }
+  for (u32 face = 0u; face < srcFaces; ++face) {
+    for (u32 m = 0u; m < mipPlan->copyLevels; ++m) {
+      const u32 srcSub = face * srcLevels + mipPlan->srcBase + m;
+      const u32 dstSub = face * dstLevels + mipPlan->dstBase + m;
+      auto srcSurface = src->surfaceLevel(srcSub);
+      auto dstSurface = dst->surfaceLevel(dstSub);
+      if (!srcSurface || !dstSurface) {
+        return D3DERR_INVALIDCALL;
+      }
+      if (upperDevice_) {
+        SurfaceCopyDesc backendDesc;
+        backendDesc.source = srcSurface->handle();
+        backendDesc.destination = dstSurface->handle();
+        backendDesc.sourceLevel = 0;
+        backendDesc.destinationLevel = 0;
+        backendDesc.sourceRect = {0, 0, static_cast<i32>(srcSurface->desc().width),
+                                  static_cast<i32>(srcSurface->desc().height)};
+        backendDesc.destinationRect = {0, 0, static_cast<i32>(dstSurface->desc().width),
+                                       static_cast<i32>(dstSurface->desc().height)};
+        upperDevice_->submitSurfaceCopy(backendDesc);
+      }
     }
   }
   // Only copy CPU-side LevelStorage mirrors when there is no GPU mirror-release

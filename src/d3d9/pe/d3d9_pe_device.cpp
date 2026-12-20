@@ -825,8 +825,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitive(D3DPRIMITIVETYPE type, U
 // Do not route through public setters, which would record a StateBlock entry
 // and preserve the old stream layout on a null binding.
 void D3D9DeviceImpl::resetUpBindingsLocked(bool indexed) noexcept {
+  const std::uint8_t upKindOrd = indexed ? 1u : 0u;
   auto& stream = recorderState_.peBindingView.streams[0];
-  if (streamSrc_[0] || stream.offset || stream.stride) {
+  if (dxmt9::d3d9::generated::upPostDrawClearsStream0(upKindOrd, /*admitted=*/true) &&
+      (streamSrc_[0] || stream.offset || stream.stride)) {
     recorderState_.peState.transition().bindStream(0u, [&]() noexcept {
       setRef(streamSrc_[0], static_cast<IDirect3DVertexBuffer9*>(nullptr));
       stream = {};
@@ -836,7 +838,8 @@ void D3D9DeviceImpl::resetUpBindingsLocked(bool indexed) noexcept {
       }
     });
   }
-  if (indexed && indexBuf_) {
+  if (dxmt9::d3d9::generated::upPostDrawClearsIndexBuffer(upKindOrd, /*admitted=*/true) &&
+      indexBuf_) {
     recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
       setRef(indexBuf_, static_cast<IDirect3DIndexBuffer9*>(nullptr));
       recorderState_.peBindingView.indexBuffer = {};
@@ -1903,6 +1906,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
   dxmt9DeviceDebugLog("device_set_render_target device=%p idx=%u surf=%p", this, (unsigned)idx,
                       pSurf);
   if (idx >= 4) return D3DERR_INVALIDCALL;
+  if (idx == 0u && !pSurf) return D3DERR_INVALIDCALL;
   if (__builtin_expect(isIdlePhase && idx > 0u && rtSlotExplicit_[idx] && rtSlots_[idx] == pSurf,
                        0)) {
     return S_OK;

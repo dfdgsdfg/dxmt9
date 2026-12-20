@@ -1,5 +1,7 @@
 #pragma once
 
+#include "generated/d3d9_fvf_topology_tables.generated.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -145,7 +147,7 @@ struct UmaConstRingAllocator {
     const std::uint64_t mask = static_cast<std::uint64_t>(capacity) - 1u;
     std::uint64_t cand = writeCursor;
     const std::uint32_t phys = static_cast<std::uint32_t>(cand & mask);
-    if (alignedBytes > capacity - phys) {
+    if (generated::ringTailNeedsWrap(phys, alignedBytes, capacity)) {
       const auto pad = capacity - phys;
       if (cand > UINT64_MAX - pad) return out;
       cand += pad;

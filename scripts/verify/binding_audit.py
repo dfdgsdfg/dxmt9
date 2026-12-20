@@ -229,6 +229,34 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
                 f"generated C++ table {cpp_rel} is not #include'd by any non-generated file in src/"
             )
 
+    # 5b. Every exported inline constexpr function in every generated header must have
+    # >= 1 call site in non-generated src/ (or be delegated to by another helper inside
+    # the same header) so Lean-reflected SSOT predicates never rot as dead symbols.
+    if src_root.is_dir():
+        non_gen_src_chunks: list[str] = []
+        for path in sorted(src_root.rglob("*")):
+            if (
+                path.is_file()
+                and path.suffix in {".hpp", ".h", ".cpp", ".mm", ".c"}
+                and "/generated/" not in path.as_posix()
+            ):
+                non_gen_src_chunks.append(path.read_text(encoding="utf-8", errors="ignore"))
+        non_gen_src_corpus = "\n".join(non_gen_src_chunks)
+        fn_decl_re = re.compile(r"inline\s+constexpr\s+[^\(\n]+?\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+        for entry in manifest.get("generated_header", []):
+            hdr_path = repo_root / entry["target"]
+            if not hdr_path.is_file():
+                continue
+            hdr_text = hdr_path.read_text(encoding="utf-8", errors="ignore")
+            for fn_name in fn_decl_re.findall(hdr_text):
+                call_pat = re.compile(rf"\b{re.escape(fn_name)}\s*(?:<[^>\n]+>)?\s*\(")
+                in_src = bool(call_pat.search(non_gen_src_corpus))
+                in_hdr_helper = len(call_pat.findall(hdr_text)) > 1
+                if not in_src and not in_hdr_helper:
+                    errors.append(
+                        f"generated function {entry['target']}::{fn_name} has 0 callers in src/"
+                    )
+
     # 6. 2-Tier F-<DOMAIN>-<N>.<M> obligation enforcement (active -> manifest+binding; planned -> domain gap.md).
     spec_obligations = scan_spec_formal_obligations(repo_root)
     manifest_f_reqs: set[str] = set()

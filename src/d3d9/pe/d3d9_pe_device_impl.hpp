@@ -87,7 +87,15 @@
 #include "log/log.hpp"
 
 inline HRESULT hr32(int32_t r) {
-  return (HRESULT)r;
+  const auto raw = static_cast<std::uint32_t>(r);
+  const auto status = dxmt9::d3d9::generated::decodeBridgeHresultFailClosed(raw);
+  const std::uint32_t canonical = dxmt9::d3d9::generated::wireStatusToHresult(status);
+  // Fail-closed: unknown positive bridge codes map to E_FAIL via canonical;
+  // known status codes and specific COM failure HRESULTs preserve exact bits.
+  if (canonical != raw && !dxmt9::d3d9::generated::wireHresultSucceeded(raw)) {
+    return static_cast<HRESULT>(raw);
+  }
+  return static_cast<HRESULT>(canonical);
 }
 
 using dxmt9::d3d9::pe::process_vertices::analyzeSimpleProcessVertexShader;

@@ -1322,6 +1322,11 @@ bool importPrevalidatedCommandChunk(std::span<const std::byte> blob,
   for (const auto& rec : records) {
     if (!recordRule(rec.type) || rec.payloadOffset > header.payloadArenaSize ||
         rec.payloadSize > header.payloadArenaSize - rec.payloadOffset ||
+        (rec.type <= dxmt9::d3d9::generated::kFlatCodecMaxOpcode && (rec.payloadSize & 3u) == 0u &&
+         !dxmt9::d3d9::generated::validateFlatRecordHeader(
+             rec.type, rec.payloadSize,
+             dxmt9::d3d9::generated::flatPacketFrameBytes(header.payloadArenaSize -
+                                                          rec.payloadOffset))) ||
         rec.firstHandle > header.handleCount ||
         rec.handleCount > header.handleCount - rec.firstHandle) {
       return false;

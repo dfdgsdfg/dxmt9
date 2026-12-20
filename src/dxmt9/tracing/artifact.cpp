@@ -1,4 +1,5 @@
 #include "artifact.hpp"
+#include "generated/dxmt9_tracing_policy_tables.generated.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -104,7 +105,7 @@ bool AtomicArtifact::commit() noexcept {
 
 void AtomicArtifact::abort() noexcept {
   (void)close_file(fd_);
-  if (!temporary_.empty()) {
+  if (!temporary_.empty() && tracing::generated::canEvictTraceArtifact(0u, published_)) {
     (void)::unlink(temporary_.c_str());
     temporary_.clear();
   }

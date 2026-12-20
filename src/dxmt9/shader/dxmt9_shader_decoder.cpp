@@ -805,8 +805,10 @@ u32 matrixConstantRows(u32 opcode) {
 u32 textureSamplerIndex(const D3DDecodedInstruction& instruction, D3DShaderStage stage) {
   for (size_t i = 1; i < instruction.operands.size(); ++i) {
     const auto reg = decodeRegisterRef(instruction.operands[i], stage);
-    if (reg.kind == D3DRegisterKind::Sampler) {
-      return std::min<u32>(reg.index, kMaxSamplers - 1u);
+    if (reg.kind == D3DRegisterKind::Sampler &&
+        ::dxmt9::d3d9::generated::validateStrictRegIndex(
+            ::dxmt9::d3d9::generated::D3dbcStrictRegKind::Sampler, reg.index)) {
+      return reg.index;
     }
   }
   return 0u;

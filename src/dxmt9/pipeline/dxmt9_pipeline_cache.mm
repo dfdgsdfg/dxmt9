@@ -1,4 +1,5 @@
 #include "dxmt9_pipeline_cache.hpp"
+#include "generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9_pipeline_cache_internal.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9_archive_prewarm.hpp"
@@ -144,7 +145,8 @@ void traceDrawPipelineBuild(const char* stage, const ShaderVariantKey& key, u64 
              "sampled_depth=0x%x fragmentless=%u sample=%u "
              "color0=%u depth=%u stencil=%u vsout=0x%llx alpha_to_coverage=%u",
              stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
-             static_cast<unsigned long long>(sourceHash), key.airBackend ? 1u : 0u,
+             static_cast<unsigned long long>(sourceHash),
+             pipeline::generated::archiveBackendNamespace(key.airBackend),
              static_cast<unsigned>(key.fusedTileInputSamplers[0]),
              static_cast<unsigned>(key.fusedTileLogicalSlots[0]),
              static_cast<unsigned>(key.fetch4SamplerMask),

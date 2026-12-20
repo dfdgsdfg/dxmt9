@@ -5,6 +5,7 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
@@ -275,7 +276,11 @@ public:
     const std::uint64_t tag = computeTag(input);
     const std::size_t idx = tag >> (64u - std::countr_zero(kSets));
     for (const auto& way : sets_[idx].ways) {
-      if (way.pso.handle && way.tag == tag && way.inputs == input) return &way.pso;
+      if (pipeline::generated::snapshotCacheEntryValid(way.pso.handle ? 1u : 0u, 1u, way.tag, tag,
+                                                       /*dirty=*/false) &&
+          way.inputs == input) {
+        return &way.pso;
+      }
     }
     return nullptr;
   }

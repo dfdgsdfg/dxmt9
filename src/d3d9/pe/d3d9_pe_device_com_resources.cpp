@@ -79,14 +79,14 @@ D9CSurfaceDesc makeSeededTextureDesc(uint32_t rtype, UINT w, UINT h, UINT d, DWO
 }
 
 D9CSurfaceDesc makeSeededSurfaceDesc(UINT w, UINT h, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
-                                     D3DMULTISAMPLE_TYPE ms) noexcept {
+                                     D3DMULTISAMPLE_TYPE ms, DWORD msQual = 0u) noexcept {
   D9CSurfaceDesc desc{};
   desc.format = static_cast<uint32_t>(fmt);
   desc.resourceType = D3DRTYPE_SURFACE;
   desc.usage = maskSurfaceUsage(usage);
   desc.pool = static_cast<uint32_t>(pool);
   desc.multiSampleType = static_cast<uint32_t>(ms);
-  desc.multiSampleQuality = (ms == D3DMULTISAMPLE_NONE) ? 0u : 1u;
+  desc.multiSampleQuality = (ms == D3DMULTISAMPLE_NONE) ? 0u : msQual;
   desc.width = w;
   desc.height = h;
   desc.depth = 1u;
@@ -223,6 +223,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
     D3DPRESENT_PARAMETERS* pPP, IDirect3DSwapChain9** ppSC) noexcept {
   if (!pPP || !ppSC) return D3DERR_INVALIDCALL;
   *ppSC = nullptr;
+  // D3D9 spec: additional swap chains must be windowed.
+  if (!pPP->Windowed) return D3DERR_INVALIDCALL;
   // Present-parameter validation (same rule as CreateDevice / Reset):
   // invalid swap effect, BackBufferCount over the cap, COPY with > 1
   // back buffer, and undocumented presentation intervals are rejected
@@ -234,11 +236,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
     return vhr;
   }
   D9CPresentParams cpp{};
-  // minimal fill
   cpp.backBufferWidth = pPP->BackBufferWidth;
   cpp.backBufferHeight = pPP->BackBufferHeight;
   cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
   cpp.backBufferCount = pPP->BackBufferCount;
+  cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
+  cpp.multiSampleQuality = pPP->MultiSampleQuality;
   cpp.swapEffect = (uint32_t)pPP->SwapEffect;
   // Wine d3d9: when the caller leaves hDeviceWindow NULL the
   // swap-chain inherits the device's focus window (the one that
@@ -248,6 +251,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
   HWND effectiveDeviceWindow = pPP->hDeviceWindow ? pPP->hDeviceWindow : creationWindow_;
   cpp.deviceWindow = (uint64_t)(uintptr_t)effectiveDeviceWindow;
   cpp.windowed = pPP->Windowed ? 1u : 0u;
+  cpp.enableAutoDepthStencil = pPP->EnableAutoDepthStencil ? 1u : 0u;
+  cpp.autoDepthStencilFormat = (uint32_t)pPP->AutoDepthStencilFormat;
+  cpp.flags = pPP->Flags;
+  cpp.fullScreenRefreshRateHz = pPP->FullScreen_RefreshRateInHz;
   cpp.presentationInterval = pPP->PresentationInterval;
   D3D9PeWsiBinding wsiBinding = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
   if (!dxmt9::wsi::validAdoptionCandidate(wsiBinding)) {
@@ -811,7 +818,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
       dev_, w, h, (uint32_t)fmt, (uint32_t)ms, msQual, lockable ? 1u : 0u, providerShared, &wireId);
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
-      makeSeededSurfaceDesc(w, h, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, ms);
+      makeSeededSurfaceDesc(w, h, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, ms, msQual);
   *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc,
                          &wireId);
   if (!*ppS) {
@@ -833,10 +840,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
   // create_rt_ds_failure_policy: only depth-stencil formats are valid
   // as a DS surface. Colour formats must reject with INVALIDCALL.
+  constexpr D3DFORMAT kFmtIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
+  constexpr D3DFORMAT kFmtDf16 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '1', '6'));
+  constexpr D3DFORMAT kFmtDf24 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4'));
   const bool isDepthFormat = fmt == D3DFMT_D16 || fmt == D3DFMT_D24X8 || fmt == D3DFMT_D24S8 ||
                              fmt == D3DFMT_D32 || fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 ||
                              fmt == D3DFMT_D24FS8 || fmt == D3DFMT_D32F_LOCKABLE ||
-                             fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE;
+                             fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE ||
+                             fmt == kFmtIntz || fmt == kFmtDf16 || fmt == kFmtDf24;
   if (!isDepthFormat) return D3DERR_INVALIDCALL;
   const HRESULT sharedHr = validateSharedHandleForDefaultSurface(extended_, psh);
   if (FAILED(sharedHr)) return sharedHr;
@@ -850,7 +861,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
       dev_, w, h, (uint32_t)fmt, (uint32_t)ms, msQual, discard ? 1u : 0u, providerShared, &wireId);
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
-      makeSeededSurfaceDesc(w, h, D3DUSAGE_DEPTHSTENCIL, fmt, D3DPOOL_DEFAULT, ms);
+      makeSeededSurfaceDesc(w, h, D3DUSAGE_DEPTHSTENCIL, fmt, D3DPOOL_DEFAULT, ms, msQual);
   *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc,
                          &wireId);
   if (!*ppS) {
@@ -1157,6 +1168,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
       return f == D3DFMT_D24X8 || f == D3DFMT_D32 || f == kFmtIntz || f == kFmtDf24;
     };
     if (gotSrc && gotDst) {
+      if (!dxmt9::d3d9::generated::isCopyOpPoolPairValid(
+              dxmt9::d3d9::generated::CopyOpKind::StretchRect,
+              static_cast<std::uint32_t>(sdSrc.Pool), static_cast<std::uint32_t>(sdDst.Pool))) {
+        return D3DERR_INVALIDCALL;
+      }
       const bool srcIsDepth = isDepth(sdSrc.Format);
       const bool dstIsDepth = isDepth(sdDst.Format);
       const bool compatibleDepthPair =
@@ -1169,14 +1185,16 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
     }
     // Wine d3d9 test_format_conversion (visual.c:27960) contract:
     // StretchRect does not perform block-compressed <-> linear
-    // conversion. If either surface is a DXT* compressed format,
+    // conversion. If either surface is a DXT*/ATI1/ATI2 compressed format,
     // the other surface must have the same compressed format.
     // (DXT1 -> A8R8G8B8 must fail with D3DERR_INVALIDCALL.)
     // stretch_rect_format_conversion_policy.
     if (gotSrc && gotDst) {
+      constexpr D3DFORMAT kFmtAti1 = static_cast<D3DFORMAT>(MAKEFOURCC('A', 'T', 'I', '1'));
+      constexpr D3DFORMAT kFmtAti2 = static_cast<D3DFORMAT>(MAKEFOURCC('A', 'T', 'I', '2'));
       auto isCompressed = [](D3DFORMAT f) {
         return f == D3DFMT_DXT1 || f == D3DFMT_DXT2 || f == D3DFMT_DXT3 || f == D3DFMT_DXT4 ||
-               f == D3DFMT_DXT5;
+               f == D3DFMT_DXT5 || f == kFmtAti1 || f == kFmtAti2;
       };
       const bool srcIsCompressed = isCompressed(sdSrc.Format);
       const bool dstIsCompressed = isCompressed(sdDst.Format);
@@ -1230,6 +1248,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ColorFill(IDirect3DSurface9* pSurf, co
   // Wine d3d9 ColorFill: DXT-compressed and SYSTEMMEM surfaces are
   // rejected. visual_colorfill_format_policy.
   if (!pSurf) return D3DERR_INVALIDCALL;
+  if (pRect && (pRect->right <= pRect->left || pRect->bottom <= pRect->top)) {
+    return D3DERR_INVALIDCALL;
+  }
   D3D9PeValidatedSurface surface{};
   if (FAILED(D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &surface))) {
     return D3DERR_INVALIDCALL;
@@ -1237,10 +1258,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ColorFill(IDirect3DSurface9* pSurf, co
   {
     D3DSURFACE_DESC sd{};
     if (SUCCEEDED(pSurf->GetDesc(&sd))) {
-      if (sd.Pool == D3DPOOL_SYSTEMMEM) return D3DERR_INVALIDCALL;
+      if (sd.Pool != D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
+      constexpr D3DFORMAT kFmtAti1 = static_cast<D3DFORMAT>(MAKEFOURCC('A', 'T', 'I', '1'));
+      constexpr D3DFORMAT kFmtAti2 = static_cast<D3DFORMAT>(MAKEFOURCC('A', 'T', 'I', '2'));
       const D3DFORMAT f = sd.Format;
       if (f == D3DFMT_DXT1 || f == D3DFMT_DXT2 || f == D3DFMT_DXT3 || f == D3DFMT_DXT4 ||
-          f == D3DFMT_DXT5)
+          f == D3DFMT_DXT5 || f == kFmtAti1 || f == kFmtAti2)
         return D3DERR_INVALIDCALL;
     }
   }

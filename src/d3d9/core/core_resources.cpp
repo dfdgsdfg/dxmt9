@@ -479,7 +479,8 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
     return {};
   }
   const auto surfaceProtocol = static_cast<dxmt9::wsi::SurfaceProtocol>(protocol);
-  if (!dxmt9::wsi::validPresenterRestoreBinding(surfaceProtocol, hwnd, layerToken)) {
+  if (!dxmt9::d3d9::generated::validWsiPresenterRestore(static_cast<std::uint32_t>(surfaceProtocol),
+                                                        hwnd, layerToken)) {
     return {};
   }
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::Headless) {
@@ -920,7 +921,9 @@ void Device::invalidateDefaultPoolResources() {
     list.erase(std::remove_if(list.begin(), list.end(),
                               [](const auto& weak) {
                                 if (auto ptr = weak.lock()) {
-                                  if (ptr->desc().pool == Pool::Default) {
+                                  if (dxmt9::d3d9::generated::poolDefaultResetContribution(
+                                          static_cast<std::uint32_t>(ptr->desc().pool),
+                                          /*isImplicitContainerChild=*/false) != 0u) {
                                     ptr->invalidate();
                                   }
                                   return false;

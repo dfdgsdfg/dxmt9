@@ -571,8 +571,11 @@ void applyShaderModelCap(DeviceCaps& caps, std::uint8_t shaderModel) noexcept {
   if (shaderModel < 3u) {
     caps.vertexShaderVersion = sm.vsVersion;
     caps.pixelShaderVersion = sm.psVersion;
+    caps.maxVertexShaderConst = sm.maxVsConst;
     if (!sm.supportsVs20) caps.vs20Caps = 0u;
     if (!sm.supportsPs20) caps.ps20Caps = 0u;
+    caps.maxVertexShader30InstructionSlots = 0u;
+    caps.maxPixelShader30InstructionSlots = 0u;
   }
 }
 
@@ -657,7 +660,7 @@ DeviceCaps makeDefaultCaps(const BackendLimits& limits) {
   caps.ps20Caps = 0x0000001fu;
   caps.maxTextureRepeat = 32768;
   caps.maxTextureAspectRatio = 16384;
-  caps.maxUserClipPlanes = 8;
+  caps.maxUserClipPlanes = kMaxClipPlanes;
   caps.maxPointSize = 64.0f;
   caps.maxPrimitiveCount = 5592405;
   caps.maxStreamStride = 1024;

@@ -1,4 +1,5 @@
 #include "d3d9_pe_wsi.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
 #include "config/runtime_config.hpp"
 #include "log/log.hpp"
@@ -106,7 +107,8 @@ D3D9PeWsiBinding dxmt9PeAcquireWsiBinding(HWND hwnd) noexcept {
   const int escape = MACDRV_ESCAPE_GET_SURFACE;
   const int query = ExtEscape(hdc, QUERYESCSUPPORT, sizeof(escape),
                               reinterpret_cast<LPCSTR>(&escape), 0, nullptr);
-  binding.protocol = dxmt9::wsi::selectSurfaceProtocol(query > 0, legacyRuntimeQualified());
+  binding.protocol = static_cast<SurfaceProtocol>(
+      dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(query > 0, legacyRuntimeQualified()));
 
   if (binding.protocol == SurfaceProtocol::ExtEscapeV1) {
     macdrv_escape_surface response{};
@@ -201,6 +203,10 @@ void dxmt9PeReleaseWsiBindingAfterQuiescence(D3D9PeWsiBinding& binding) noexcept
   HDC hdc = reinterpret_cast<HDC>(binding.releaseCapability.hdc);
   bool surfaceReleased = true;
   bool dcReleased = true;
+  const bool canRelease = dxmt9::d3d9::generated::canAttemptWsiWineRelease(
+      static_cast<std::uint32_t>(binding.protocol), binding.surfaceToken,
+      binding.releaseCapability.retained(), /*unixQuiescent=*/true, binding.releaseAttempted);
+  (void)canRelease;
   const auto disposition = dxmt9::wsi::dischargeWineRelease(
       binding, binding.releaseCapability.retained(), true,
       [&] { surfaceReleased = releaseSurfaceOnHdc(hdc, binding.surfaceToken); },

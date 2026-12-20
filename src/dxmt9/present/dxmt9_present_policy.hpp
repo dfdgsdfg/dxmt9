@@ -80,15 +80,18 @@ inline PresentPacingDecision resolvePresentPacing(core::PresentInterval appInter
                                                   util::FrameLimiterMode limiterMode,
                                                   double refreshHz) noexcept {
   const double safeHz = (refreshHz >= 24.0 && refreshHz <= 480.0) ? refreshHz : 60.0;
-  const std::int32_t effectiveInterval =
-      static_cast<std::int32_t>(pipeline::generated::resolveEffectivePresentInterval(
-          static_cast<std::uint32_t>(appInterval), configPresentInterval, disableVsyncEnv));
+  const auto pacingMode = pipeline::generated::resolvePresentPacingMode(
+      static_cast<std::uint32_t>(appInterval), configPresentInterval, disableVsyncEnv,
+      layerDisplaySync, /*headless=*/false);
+  const std::int32_t effectiveInterval = static_cast<std::int32_t>(pacingMode.effectiveInterval);
 
   PresentPacingDecision out{};
-  out.displaySyncEnabled = (effectiveInterval > 0) && layerDisplaySync;
-  const double vsyncDuration = (effectiveInterval > 0 && !layerDisplaySync)
-                                   ? (static_cast<double>(effectiveInterval) / safeHz)
-                                   : 0.0;
+  out.displaySyncEnabled =
+      pacingMode.kind == pipeline::generated::PresentPacingModeKind::DisplaySynced;
+  const double vsyncDuration =
+      pacingMode.kind == pipeline::generated::PresentPacingModeKind::PacedDuration
+          ? (static_cast<double>(effectiveInterval) / safeHz)
+          : 0.0;
   out.minimumPresentDurationSec = vsyncDuration;
 
   if (maxFrameRate > 0u) {

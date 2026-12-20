@@ -348,10 +348,13 @@ public:
   }
   HRESULT STDMETHODCALLTYPE GetData(void* pData, DWORD size, DWORD flags) noexcept override {
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
-    // F-QUERY-1.3: reject invalid flags or (pData == NULL && size > 0) pre-effect.
+    // F-QUERY-1.3: classify phase & arguments pre-effect using real QueryApiPhase.
+    const auto phase = inBeginOnly_ ? dxmt9::d3d9::generated::QueryApiPhase::Building
+                                    : (resolved_ ? dxmt9::d3d9::generated::QueryApiPhase::Signaled
+                                                 : dxmt9::d3d9::generated::QueryApiPhase::Issued);
     const auto argCheck = dxmt9::d3d9::generated::classifyQueryGetData(
-        dxmt9::d3d9::generated::QueryApiPhase::Signaled, pData == nullptr,
-        static_cast<std::uint32_t>(size), dataSize_, static_cast<std::uint32_t>(flags), true);
+        phase, pData == nullptr, static_cast<std::uint32_t>(size), dataSize_,
+        static_cast<std::uint32_t>(flags), resolved_);
     if (argCheck.outcome == dxmt9::d3d9::generated::QueryApiOutcome::InvalidCall) {
       return D3DERR_INVALIDCALL;
     }
@@ -362,8 +365,9 @@ public:
            __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE) == 0u &&
            __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) == resolvedEpoch_);
       if (epochValid) {
-        if (resolvedSize_ > 0u && pData != nullptr && size >= resolvedSize_) {
-          std::memcpy(pData, resolvedBytes_.data(), resolvedSize_);
+        const DWORD copyLen = std::min<DWORD>(argCheck.copyBytes, resolvedSize_);
+        if (copyLen > 0u && pData != nullptr) {
+          std::memcpy(pData, resolvedBytes_.data(), copyLen);
         }
         return S_OK;
       }

@@ -1,6 +1,7 @@
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 
 #include "dxmt9_blit_encoders.hpp"
@@ -668,7 +669,17 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
       } else if (const auto* surfRec = findCachedSurface(tid)) {
         if (surfRec->desc.depthStencil) readAspect = 2u;
       }
-      crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
+      bool feedbackLoop = false;
+      for (std::size_t rtIdx = 0u; rtIdx < core::kMaxRenderTargets; ++rtIdx) {
+        if (rts[rtIdx] && pipeline::generated::isTextureFeedbackLoop(
+                              resolveOwningTextureId(rts[rtIdx]), tid, true, true)) {
+          feedbackLoop = true;
+          break;
+        }
+      }
+      if (!feedbackLoop) {
+        crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
+      }
     }
   }
   if (!any) {
