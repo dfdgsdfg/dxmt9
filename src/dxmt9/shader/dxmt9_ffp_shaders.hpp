@@ -79,9 +79,9 @@ inline constexpr u32 kD3DDeclUsageFog = 11u;
 inline constexpr u32 kD3DDeclUsageDepth = 12u;
 inline constexpr u32 kD3DDeclUsageSample = 13u;
 
-// Decoded vertex layout (per-element offsets into the single-stream buffer)
-// used by the FFP generator to emit attribute loads. Keyed by a vertex
-// declaration snapshot or FVF code.
+// Decoded vertex layout (per-element stream + byte offsets) used by the FFP
+// generator and Metal stage_in descriptor builder to emit attribute loads.
+// Keyed by a vertex declaration snapshot or FVF code.
 struct FixedFunctionVertexLayout {
   bool valid = false;
   bool preTransformed = false;
@@ -96,6 +96,16 @@ struct FixedFunctionVertexLayout {
   std::array<bool, core::kMaxTextureStages> hasTexcoord{};
   std::array<u32, core::kMaxTextureStages> texcoordComponents{};
   u32 stride = 0;
+  std::array<u32, core::kMaxStreams> streamStrides{};
+  u32 streamMask = 0;
+  u32 positionStream = 0;
+  u32 diffuseStream = 0;
+  u32 specularStream = 0;
+  u32 normalStream = 0;
+  u32 pointSizeStream = 0;
+  u32 blendWeightStream = 0;
+  u32 blendIndicesStream = 0;
+  std::array<u32, core::kMaxTextureStages> texcoordStream{};
   u32 positionOffset = 0;
   u32 diffuseOffset = 0;
   u32 specularOffset = 0;
@@ -158,43 +168,65 @@ u64 hashVertexDeclaration(const core::VertexDeclSnapshot& decl);
 std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
     const core::VertexDeclSnapshot& decl);
 
-// Build hardware MTLVertexDescriptor spec for FFP stream-0 layouts. Returns false
-// when alignment, stride, or stream backing prevents [[stage_in]] execution.
+// Build hardware MTLVertexDescriptor spec for single- or multi-stream FFP
+// layouts. Returns false when alignment, stride, frequency, or stream backing
+// prevents [[stage_in]] execution.
 inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& layout,
-                                             u32 stream0Stride, bool stream0NonNull,
-                                             bool stream0OffsetAligned4,
+                                             const shaders::VertexStreamRuntimeFacts& streamFacts,
                                              shaders::VertexDescriptorSpec& out) noexcept {
-  if (!layout.valid || !stream0NonNull || !stream0OffsetAligned4 || stream0Stride == 0u ||
-      (stream0Stride % 4u) != 0u) {
+  if (!layout.valid) {
     return false;
   }
   out.attributeCount = 0u;
   out.layoutCount = 0u;
+  const auto slotForStream = [](u32 stream) noexcept -> u8 {
+    return static_cast<u8>(stream == 0u ? 1u : 5u + stream);
+  };
+  const auto addAttr = [&](u8 attrIdx, u32 stream, u8 d3dType, u32 offset) noexcept -> bool {
+    if (stream >= core::kMaxStreams) return false;
+    if ((streamFacts.nonNullMask & (1u << stream)) == 0u ||
+        (streamFacts.validOffsetMask & (1u << stream)) == 0u) {
+      return false;
+    }
+    u32 stStride = streamFacts.strides[stream];
+    if (stStride == 0u) stStride = layout.streamStrides[stream];
+    if (stStride == 0u && stream == 0u) stStride = layout.stride;
+    if (stStride == 0u || (stStride % 4u) != 0u) {
+      return false;
+    }
+    u8 stepFunc = shaders::kVertexStepPerVertex;
+    u32 stepRate = 1u;
+    const u32 freq = streamFacts.frequencies[stream];
+    if (stream != 0u && (freq & 0x80000000u) != 0u) {
+      const u32 div = freq & 0x3fffffffu;
+      if (div == 0u) return false;
+      stepFunc = shaders::kVertexStepPerInstance;
+      stepRate = div;
+    }
+    return out.addAttributeAndLayout(attrIdx, slotForStream(stream), d3dType, offset, stStride,
+                                     stepFunc, stepRate);
+  };
   const u8 posType =
       static_cast<u8>(layout.positionComponents == 4u ? kD3DDeclTypeFloat4 : kD3DDeclTypeFloat3);
-  if (!out.addAttributeAndLayout(0u, 1u, posType, layout.positionOffset, stream0Stride,
-                                 shaders::kVertexStepPerVertex, 1u)) {
+  if (!addAttr(0u, layout.positionStream, posType, layout.positionOffset)) {
     return false;
   }
-  if (layout.hasNormal &&
-      !out.addAttributeAndLayout(1u, 1u, static_cast<u8>(kD3DDeclTypeFloat3), layout.normalOffset,
-                                 stream0Stride, shaders::kVertexStepPerVertex, 1u)) {
+  if (layout.hasNormal && !addAttr(1u, layout.normalStream, static_cast<u8>(kD3DDeclTypeFloat3),
+                                   layout.normalOffset)) {
     return false;
   }
-  if (layout.hasDiffuse && !out.addAttributeAndLayout(2u, 1u, static_cast<u8>(kD3DDeclTypeD3DColor),
-                                                      layout.diffuseOffset, stream0Stride,
-                                                      shaders::kVertexStepPerVertex, 1u)) {
+  if (layout.hasDiffuse && !addAttr(2u, layout.diffuseStream, static_cast<u8>(kD3DDeclTypeD3DColor),
+                                    layout.diffuseOffset)) {
     return false;
   }
   if (layout.hasSpecular &&
-      !out.addAttributeAndLayout(3u, 1u, static_cast<u8>(kD3DDeclTypeD3DColor),
-                                 layout.specularOffset, stream0Stride,
-                                 shaders::kVertexStepPerVertex, 1u)) {
+      !addAttr(3u, layout.specularStream, static_cast<u8>(kD3DDeclTypeD3DColor),
+               layout.specularOffset)) {
     return false;
   }
-  if (layout.hasPointSize && !out.addAttributeAndLayout(4u, 1u, static_cast<u8>(kD3DDeclTypeFloat1),
-                                                        layout.pointSizeOffset, stream0Stride,
-                                                        shaders::kVertexStepPerVertex, 1u)) {
+  if (layout.hasPointSize &&
+      !addAttr(4u, layout.pointSizeStream, static_cast<u8>(kD3DDeclTypeFloat1),
+               layout.pointSizeOffset)) {
     return false;
   }
   if (layout.hasBlendWeight) {
@@ -202,15 +234,13 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
       return false;
     }
     const u8 bwType = static_cast<u8>(kD3DDeclTypeFloat1 + (layout.blendWeightComponents - 1u));
-    if (!out.addAttributeAndLayout(5u, 1u, bwType, layout.blendWeightOffset, stream0Stride,
-                                   shaders::kVertexStepPerVertex, 1u)) {
+    if (!addAttr(5u, layout.blendWeightStream, bwType, layout.blendWeightOffset)) {
       return false;
     }
   }
   if (layout.hasBlendIndices &&
-      !out.addAttributeAndLayout(6u, 1u, static_cast<u8>(kD3DDeclTypeUByte4),
-                                 layout.blendIndicesOffset, stream0Stride,
-                                 shaders::kVertexStepPerVertex, 1u)) {
+      !addAttr(6u, layout.blendIndicesStream, static_cast<u8>(kD3DDeclTypeUByte4),
+               layout.blendIndicesOffset)) {
     return false;
   }
   for (u32 st = 0u; st < core::kMaxTextureStages; ++st) {
@@ -222,12 +252,48 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
       return false;
     }
     const u8 tcType = static_cast<u8>(kD3DDeclTypeFloat1 + (comps - 1u));
-    if (!out.addAttributeAndLayout(static_cast<u8>(7u + st), 1u, tcType, layout.texcoordOffset[st],
-                                   stream0Stride, shaders::kVertexStepPerVertex, 1u)) {
+    if (!addAttr(static_cast<u8>(7u + st), layout.texcoordStream[st], tcType,
+                 layout.texcoordOffset[st])) {
       return false;
     }
   }
   return out.attributeCount != 0u;
+}
+
+inline std::optional<shaders::VertexDescriptorSpec> buildFfpVertexDescriptorSpec(
+    const FixedFunctionVertexLayout& layout,
+    const shaders::VertexStreamRuntimeFacts& streamFacts) noexcept {
+  shaders::VertexDescriptorSpec out{};
+  if (!buildFfpVertexDescriptorSpecInto(layout, streamFacts, out)) {
+    return std::nullopt;
+  }
+  return out;
+}
+
+inline shaders::VertexStreamRuntimeFacts makeSyntheticFfpStreamFacts(
+    const FixedFunctionVertexLayout& layout, u32 stream0Stride, bool stream0NonNull,
+    bool stream0OffsetAligned4) noexcept {
+  shaders::VertexStreamRuntimeFacts facts{};
+  const u32 mask = layout.streamMask ? layout.streamMask : 1u;
+  facts.strides = layout.streamStrides;
+  if (stream0Stride != 0u) facts.strides[0] = stream0Stride;
+  if (stream0NonNull) facts.nonNullMask = mask;
+  if (stream0OffsetAligned4) facts.validOffsetMask = mask;
+  return facts;
+}
+
+inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& layout,
+                                             u32 stream0Stride, bool stream0NonNull,
+                                             bool stream0OffsetAligned4,
+                                             shaders::VertexDescriptorSpec& out) noexcept {
+  if (!stream0NonNull || !stream0OffsetAligned4 || stream0Stride == 0u ||
+      (stream0Stride % 4u) != 0u) {
+    return false;
+  }
+  return buildFfpVertexDescriptorSpecInto(
+      layout,
+      makeSyntheticFfpStreamFacts(layout, stream0Stride, stream0NonNull, stream0OffsetAligned4),
+      out);
 }
 
 inline std::optional<shaders::VertexDescriptorSpec> buildFfpVertexDescriptorSpec(

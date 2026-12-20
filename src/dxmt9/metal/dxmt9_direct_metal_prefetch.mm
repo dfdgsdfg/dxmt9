@@ -1366,9 +1366,8 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           } else {
             const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
             if (fixedLayout) {
-              const u32 pfStride = pfFacts.strides[0] ? pfFacts.strides[0] : fixedLayout->stride;
-              prefetchStageInOpt = ffp::buildFfpVertexDescriptorSpec(
-                  *fixedLayout, pfStride, (pfFacts.nonNullMask & 1u) != 0u, true);
+              if (pfFacts.strides[0] == 0u) pfFacts.strides[0] = fixedLayout->stride;
+              prefetchStageInOpt = ffp::buildFfpVertexDescriptorSpec(*fixedLayout, pfFacts);
             }
           }
           if (prefetchStageInOpt) {

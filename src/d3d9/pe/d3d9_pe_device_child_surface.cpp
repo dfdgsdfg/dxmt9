@@ -95,6 +95,12 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   std::uint64_t lastUmaUploadSeq_ = 0u;
   bool hasPendingUmaUpload_ = false;
   PeUmaTexLockSlot umaLockSlot_{};
+  // True for canonical texture/cube subresource surfaces owned by their
+  // container texture (GetSurfaceLevel / GetCubeMapSurface). Per D3D9 COM
+  // rules, AddRef/Release delegate to `container_`, the subresource does not
+  // hold its own device/container references, and the container destroys it
+  // in the container destructor when the shared refcount reaches zero.
+  bool delegatesRefcountToContainer_ = false;
   dxmt9::util::ComPrivateData privateData_{};
 
 public:
@@ -106,7 +112,8 @@ public:
                   const PeBorrowedSurfaceHandle* borrowed = nullptr,
                   const D9CSurfaceDesc* seededDesc = nullptr,
                   const PeLazyLevelSurfaceSource* lazySource = nullptr,
-                  const D9CWireObjectIdentity* seededIdentity = nullptr)
+                  const D9CWireObjectIdentity* seededIdentity = nullptr,
+                  bool delegatesRefcountToContainer = false)
       : s_(s),
         device_(device),
         container_(container),
@@ -123,10 +130,11 @@ public:
         lazyLevelCount_(lazySource ? lazySource->levelCount : 0u),
         lazyMipLevel_(lazySource ? lazySource->mipLevel : 0u),
         parentSubresourceIndex_(lazySource ? lazySource->subresourceIndex : parentSubresourceIndex),
-        umaWritten_(parentTexture != nullptr) {
+        umaWritten_(parentTexture != nullptr),
+        delegatesRefcountToContainer_(delegatesRefcountToContainer && container != nullptr) {
     publishVtable(surfaceVtable, static_cast<IDirect3DSurface9*>(this));
     if (device_) {
-      device_->AddRef();
+      if (!delegatesRefcountToContainer_) device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
     }
     if (lazySource) {
@@ -149,7 +157,7 @@ public:
         descValid_ = loadSurfaceDesc(s_, desc_);
       }
     }
-    if (container_) container_->AddRef();
+    if (container_ && !delegatesRefcountToContainer_) container_->AddRef();
     if (container_) {
       IDirect3DBaseTexture9* base = nullptr;
       if (SUCCEEDED(container_->QueryInterface(IID_IDirect3DBaseTexture9,
@@ -172,8 +180,10 @@ public:
         }
       }
     }
-    trackDefaultPoolResource(context_, defaultPoolTracked_,
-                             trackDefaultPool && surfaceIsDefaultPool(desc_, descValid_));
+    if (!delegatesRefcountToContainer_) {
+      trackDefaultPoolResource(context_, defaultPoolTracked_,
+                               trackDefaultPool && surfaceIsDefaultPool(desc_, descValid_));
+    }
   }
 
   bool peLocked() const { return locked_; }
@@ -232,6 +242,9 @@ public:
   }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    if (delegatesRefcountToContainer_) {
+      return container_->AddRef();
+    }
     auto* const device = device_;
     auto* const container = container_;
     const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::AcquireExternal);
@@ -244,6 +257,9 @@ public:
     return step.externalRefs;
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
+    if (delegatesRefcountToContainer_) {
+      return container_->Release();
+    }
     auto* const device = device_;
     auto* const container = container_;
     const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::ReleaseExternal);
@@ -656,7 +672,12 @@ IDirect3DSurface9* createPeChildLevelSurface(
     const D9CWireObjectIdentity* seededIdentity) noexcept {
   return peNewNoexcept<D3D9SurfaceImpl>(s, device, container, context, trackDefaultPool, userMemory,
                                         userMemoryPitch, parentTexture, parentSubresourceIndex,
-                                        borrowed, seededDesc, lazySource, seededIdentity);
+                                        borrowed, seededDesc, lazySource, seededIdentity,
+                                        /*delegatesRefcountToContainer=*/container != nullptr);
+}
+
+void destroyPeChildLevelSurface(IDirect3DSurface9* surface) noexcept {
+  delete static_cast<D3D9SurfaceImpl*>(surface);
 }
 
 IDirect3DBaseTexture9* getPeSurfaceTextureContainer(IDirect3DSurface9* surface) noexcept {

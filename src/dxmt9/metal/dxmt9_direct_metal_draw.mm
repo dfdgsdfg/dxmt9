@@ -1066,9 +1066,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
               cachedDeclSnapshot_, cachedVsUsage_->vertexInputs, streamFacts, indexed,
               draw.baseVertex, cachedStageInSpec_);
         } else if (fixedFfpLayout) {
-          builtStageIn = ffp::buildFfpVertexDescriptorSpecInto(
-              *fixedFfpLayout, stride, (streamFacts.nonNullMask & 1u) != 0u,
-              (streamFacts.validOffsetMask & 1u) != 0u, cachedStageInSpec_);
+          if (streamFacts.strides[0] == 0u) streamFacts.strides[0] = stride;
+          builtStageIn = ffp::buildFfpVertexDescriptorSpecInto(*fixedFfpLayout, streamFacts,
+                                                               cachedStageInSpec_);
         }
       }
       if (builtStageIn) {

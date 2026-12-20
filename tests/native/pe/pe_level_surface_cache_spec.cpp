@@ -105,6 +105,106 @@ void testReuseAfterRelease() {
   check(cache.resolvedCount() == 1u, "resolved count restarts after release");
 }
 
+struct FakeContainer;
+
+struct FakeSubresource {
+  FakeContainer* owner = nullptr;
+  std::uint32_t level = 0u;
+  int privateTag = 0;
+
+  std::uint32_t addRef() noexcept;
+  std::uint32_t release() noexcept;
+};
+
+struct FakeContainer {
+  std::uint32_t refs = 1u;
+  int destroyedChildren = 0;
+  dxmt9::d3d9::pe::ContainerSubresourceTable<FakeSubresource, 4u> table{};
+
+  std::uint32_t addRef() noexcept { return ++refs; }
+  std::uint32_t release() noexcept {
+    const auto r = --refs;
+    if (r == 0u) {
+      table.destroyAll([this](FakeSubresource* child) noexcept {
+        ++destroyedChildren;
+        delete child;
+      });
+    }
+    return r;
+  }
+
+  FakeSubresource* getLevel(std::uint32_t level) noexcept {
+    auto* child = table.getOrCreate(
+        level, [this, level]() noexcept { return new FakeSubresource{this, level, 0}; },
+        [](FakeSubresource* p) noexcept { delete p; });
+    if (child) child->addRef();
+    return child;
+  }
+};
+
+std::uint32_t FakeSubresource::addRef() noexcept {
+  return owner->addRef();
+}
+std::uint32_t FakeSubresource::release() noexcept {
+  return owner->release();
+}
+
+void testContainerSubresourceTableCanonicalIdentityAndDelegatedRefcount() {
+  FakeContainer container;
+  int createCalls = 0;
+  auto* first = container.table.getOrCreate(
+      0u,
+      [&]() noexcept {
+        ++createCalls;
+        return new FakeSubresource{&container, 0u, 77};
+      },
+      [](FakeSubresource* p) noexcept { delete p; });
+  check(first != nullptr && createCalls == 1, "first inline getOrCreate constructs once");
+  first->addRef();
+  check(container.refs == 2u, "subresource addRef delegates to container");
+
+  auto* second = container.getLevel(0u);
+  check(second == first, "repeated getLevel returns identical canonical pointer");
+  check(second->privateTag == 77, "canonical pointer preserves subresource private state");
+  check(container.refs == 3u, "repeated getLevel increments container refcount");
+
+  // Releasing both subresource refs while container still holds ref=1 must NOT
+  // destroy the canonical subresource (D3D9 subresource lifetime contract).
+  check(first->release() == 2u, "first subresource release drops container ref to 2");
+  check(second->release() == 1u, "second subresource release drops container ref to 1");
+  check(container.destroyedChildren == 0, "subresource survives while container is alive");
+  check(first->addRef() == 2u, "re-acquiring live subresource delegates cleanly");
+  check(first->release() == 1u, "releasing re-acquired ref restores container ref to 1");
+
+  // Overflow index (>= InlineSlots = 4) also preserves canonical identity.
+  auto* ov1 = container.getLevel(10u);
+  auto* ov2 = container.getLevel(10u);
+  check(ov1 != nullptr && ov1 == ov2, "overflow slot preserves canonical pointer identity");
+  check(container.refs == 3u, "overflow getLevel delegates AddRef to container");
+  check(ov1->release() == 2u, "overflow release 1");
+  check(ov2->release() == 1u, "overflow release 2");
+
+  // Failed creation must not poison the slot.
+  int failedAttempts = 0;
+  auto* missing = container.table.getOrCreate(
+      2u,
+      [&]() noexcept -> FakeSubresource* {
+        ++failedAttempts;
+        return nullptr;
+      },
+      [](FakeSubresource* p) noexcept { delete p; });
+  check(missing == nullptr && failedAttempts == 1, "failed creation returns nullptr");
+  auto* recovered = container.getLevel(2u);
+  check(recovered != nullptr, "slot remains creatable after failed attempt");
+  check(recovered->release() == 1u, "release recovered subresource");
+
+  // Final container release destroys every canonical subresource exactly once.
+  check(container.release() == 0u, "final container release reaches zero");
+  check(container.destroyedChildren == 3, "all three canonical subresources destroyed once");
+  container.table.destroyAll([&](FakeSubresource*) noexcept { ++container.destroyedChildren; });
+  check(container.destroyedChildren == 3, "destroyAll is idempotent");
+}
+
 }  // namespace
 
 int main() {
@@ -114,6 +214,7 @@ int main() {
   testUncacheableIndexRefused();
   testReleaseAllVisitsEveryResolvedEntryOnce();
   testReuseAfterRelease();
+  testContainerSubresourceTableCanonicalIdentityAndDelegatedRefcount();
 
   if (failures != 0) {
     std::cerr << failures << " level-surface-cache check(s) failed\n";

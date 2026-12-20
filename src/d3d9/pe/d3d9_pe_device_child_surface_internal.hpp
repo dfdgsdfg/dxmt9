@@ -311,13 +311,11 @@ inline void fillSurfaceDesc(const D9CSurfaceDesc& src, D3DSURFACE_DESC& dst) {
  * ========================================================================= */
 
 // A level-surface handle owned by the containing texture wrapper rather than by
-// the returned surface wrapper. `GetSurfaceLevel` / `GetCubeMapSurface` still
-// hand out a fresh COM object per call (unchanged app-visible identity and
-// AddRef-on-return), but that object borrows the container's already-resolved
-// unix handle, wire identity and descriptor instead of re-crossing the bridge
-// three times. The borrow is lifetime-safe because the surface wrapper AddRefs
-// its container for its whole lifetime, so the container — and therefore the
-// handle it owns — always outlives every borrower.
+// the subresource surface wrapper. Each (container, subresource) has one
+// canonical COM surface wrapper owned by the container whose AddRef/Release
+// delegate directly to the container (D3D9 subresource COM contract), so the
+// container — and therefore the handles it owns — always outlive every caller
+// reference to the subresource.
 struct PeBorrowedSurfaceHandle {
   const dxmt9::d3d9::pe::SurfaceRef* wire = nullptr;
   const D9CSurfaceDesc* desc = nullptr;
@@ -468,6 +466,8 @@ IDirect3DSurface9* createPeChildLevelSurface(
     const D9CSurfaceDesc* seededDesc = nullptr,
     const PeLazyLevelSurfaceSource* lazySource = nullptr,
     const D9CWireObjectIdentity* seededIdentity = nullptr) noexcept;
+
+void destroyPeChildLevelSurface(IDirect3DSurface9* surface) noexcept;
 
 IDirect3DBaseTexture9* getPeSurfaceTextureContainer(IDirect3DSurface9* surface) noexcept;
 

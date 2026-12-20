@@ -53,6 +53,26 @@ u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
   hash *= 1099511628211ull;
   hash ^= layout.stride;
   hash *= 1099511628211ull;
+  hash ^= layout.streamMask;
+  hash *= 1099511628211ull;
+  for (u32 s = 0; s < core::kMaxStreams; ++s) {
+    hash ^= layout.streamStrides[s];
+    hash *= 1099511628211ull;
+  }
+  hash ^= layout.positionStream;
+  hash *= 1099511628211ull;
+  hash ^= layout.diffuseStream;
+  hash *= 1099511628211ull;
+  hash ^= layout.specularStream;
+  hash *= 1099511628211ull;
+  hash ^= layout.normalStream;
+  hash *= 1099511628211ull;
+  hash ^= layout.pointSizeStream;
+  hash *= 1099511628211ull;
+  hash ^= layout.blendWeightStream;
+  hash *= 1099511628211ull;
+  hash ^= layout.blendIndicesStream;
+  hash *= 1099511628211ull;
   hash ^= layout.positionOffset;
   hash *= 1099511628211ull;
   hash ^= layout.diffuseOffset;
@@ -73,6 +93,8 @@ u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
     hash ^= static_cast<u64>(layout.hasTexcoord[i]);
     hash *= 1099511628211ull;
     hash ^= layout.texcoordComponents[i];
+    hash *= 1099511628211ull;
+    hash ^= layout.texcoordStream[i];
     hash *= 1099511628211ull;
     hash ^= layout.texcoordOffset[i];
     hash *= 1099511628211ull;
@@ -95,18 +117,29 @@ u32 floatDeclTypeComponents(u32 type) {
   }
 }
 
-std::string texcoordLoadExpression(u32 offset, u32 components) {
+std::string streamBufferVar(u32 stream) {
+  return "stream" + std::to_string(stream);
+}
+
+std::string streamBaseVar(u32 stream) {
+  return stream == 0u ? std::string("base") : ("base" + std::to_string(stream));
+}
+
+std::string texcoordLoadExpression(u32 stream, u32 offset, u32 components) {
+  const std::string buf = streamBufferVar(stream);
+  const std::string base = streamBaseVar(stream);
   switch (components) {
     case 1:
-      return "float4(dxmt9_load_f32(stream0, base + " + std::to_string(offset) +
+      return "float4(dxmt9_load_f32(" + buf + ", " + base + " + " + std::to_string(offset) +
              "u), 0.0f, 1.0f, 1.0f)";
     case 3:
-      return "float4(dxmt9_load_f32x3(stream0, base + " + std::to_string(offset) + "u), 1.0f)";
+      return "float4(dxmt9_load_f32x3(" + buf + ", " + base + " + " + std::to_string(offset) +
+             "u), 1.0f)";
     case 4:
-      return "dxmt9_load_f32x4(stream0, base + " + std::to_string(offset) + "u)";
+      return "dxmt9_load_f32x4(" + buf + ", " + base + " + " + std::to_string(offset) + "u)";
     case 2:
     default:
-      return "float4(dxmt9_load_f32x2(stream0, base + " + std::to_string(offset) +
+      return "float4(dxmt9_load_f32x2(" + buf + ", " + base + " + " + std::to_string(offset) +
              "u), 1.0f, 1.0f)";
   }
 }
@@ -320,54 +353,71 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
     const VertexDeclSnapshot& decl) {
   FixedFunctionVertexLayout layout;
   if (!decl.elements.empty()) {
-    u32 computedStride = 0;
+    std::array<u32, core::kMaxStreams> computedStrides{};
     for (const auto& element : decl.elements) {
-      if (element.stream != 0) {
+      if (element.stream >= core::kMaxStreams) {
         continue;
       }
       const u32 size = declTypeSize(element.type);
       if (size == 0) {
         continue;
       }
-      computedStride = std::max(computedStride, static_cast<u32>(element.offset + size));
+      const u32 st = element.stream;
+      computedStrides[st] = std::max(computedStrides[st], static_cast<u32>(element.offset + size));
       if (element.usage == kD3DDeclUsagePositionT && element.usageIndex == 0 &&
           element.type == kD3DDeclTypeFloat4) {
         layout.valid = true;
         layout.preTransformed = true;
         layout.positionComponents = 4;
+        layout.positionStream = st;
         layout.positionOffset = element.offset;
+        layout.streamMask |= (1u << st);
       } else if (element.usage == kD3DDeclUsagePosition && element.usageIndex == 0 &&
                  (element.type == kD3DDeclTypeFloat3 || element.type == kD3DDeclTypeFloat4)) {
         layout.valid = true;
         layout.preTransformed = false;
         layout.positionComponents = element.type == kD3DDeclTypeFloat4 ? 4u : 3u;
+        layout.positionStream = st;
         layout.positionOffset = element.offset;
+        layout.streamMask |= (1u << st);
       } else if (element.usage == kD3DDeclUsageColor && element.usageIndex == 0 &&
                  element.type == kD3DDeclTypeD3DColor) {
         layout.hasDiffuse = true;
+        layout.diffuseStream = st;
         layout.diffuseOffset = element.offset;
+        layout.streamMask |= (1u << st);
       } else if (element.usage == kD3DDeclUsageColor && element.usageIndex == 1 &&
                  element.type == kD3DDeclTypeD3DColor) {
         layout.hasSpecular = true;
+        layout.specularStream = st;
         layout.specularOffset = element.offset;
+        layout.streamMask |= (1u << st);
       } else if (element.usage == kD3DDeclUsageNormal && element.usageIndex == 0 &&
                  (element.type == kD3DDeclTypeFloat3 || element.type == kD3DDeclTypeFloat4)) {
         layout.hasNormal = true;
+        layout.normalStream = st;
         layout.normalOffset = element.offset;
+        layout.streamMask |= (1u << st);
       } else if (element.usage == kD3DDeclUsagePSize && element.usageIndex == 0 &&
                  element.type == kD3DDeclTypeFloat1) {
         layout.hasPointSize = true;
+        layout.pointSizeStream = st;
         layout.pointSizeOffset = element.offset;
+        layout.streamMask |= (1u << st);
       } else if (element.usage == kD3DDeclUsageBlendWeight && element.usageIndex == 0 &&
                  element.type <= kD3DDeclTypeFloat4) {
         layout.hasBlendWeight = true;
+        layout.blendWeightStream = st;
         layout.blendWeightOffset = element.offset;
         layout.blendWeightComponents = element.type + 1u;
+        layout.streamMask |= (1u << st);
       } else if (element.usage == kD3DDeclUsageBlendIndices && element.usageIndex == 0 &&
                  (element.type == kD3DDeclTypeUByte4 || element.type == kD3DDeclTypeD3DColor)) {
         layout.hasBlendIndices = true;
         layout.blendIndicesIsD3dColor = (element.type == kD3DDeclTypeD3DColor);
+        layout.blendIndicesStream = st;
         layout.blendIndicesOffset = element.offset;
+        layout.streamMask |= (1u << st);
       } else if (element.usage == kD3DDeclUsageTexcoord && element.usageIndex < kMaxTextureStages) {
         const u32 components = floatDeclTypeComponents(element.type);
         if (components == 0) {
@@ -375,10 +425,15 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
         }
         layout.hasTexcoord[element.usageIndex] = true;
         layout.texcoordComponents[element.usageIndex] = components;
+        layout.texcoordStream[element.usageIndex] = st;
         layout.texcoordOffset[element.usageIndex] = element.offset;
+        layout.streamMask |= (1u << st);
       }
     }
-    layout.stride = decl.streams[0].stride ? decl.streams[0].stride : computedStride;
+    for (u32 st = 0; st < core::kMaxStreams; ++st) {
+      layout.streamStrides[st] = decl.streams[st].stride ? decl.streams[st].stride : computedStrides[st];
+    }
+    layout.stride = layout.streamStrides[0];
     if (layout.valid) {
       layout.hash = hashFixedFunctionLayout(layout);
       return layout;
@@ -467,6 +522,8 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
   }
 
   layout.stride = decl.streams[0].stride ? decl.streams[0].stride : offset;
+  layout.streamMask = 1u;
+  layout.streamStrides[0] = layout.stride;
   layout.hash = hashFixedFunctionLayout(layout);
   return layout;
 }
@@ -477,9 +534,11 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
   const auto layout = decodeFixedFunctionVertexLayout(context.vertexDecl);
   std::optional<shaders::VertexDescriptorSpec> ffpStageInSpec;
   if (context.useStageInVertexFetch && layout) {
-    ffpStageInSpec = buildFfpVertexDescriptorSpec(*layout, layout->stride, true, true);
+    ffpStageInSpec = buildFfpVertexDescriptorSpec(
+        *layout, makeSyntheticFfpStreamFacts(*layout, layout->stride, true, true));
   }
   const bool useStageIn = ffpStageInSpec.has_value();
+  const u32 pullStreamMask = (layout && layout->streamMask != 0u) ? layout->streamMask : 1u;
   constexpr u32 kTciIndexMask = 0x0000ffffu;
   constexpr u32 kTciGenMask = 0xffff0000u;
   constexpr u32 kTciCameraSpaceNormal = 0x00010000u;
@@ -516,7 +575,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
           shader << ";\n";
         } else {
           shader << "  dxmt9_texcoord" << stage << " = "
-                 << texcoordLoadExpression(layout->texcoordOffset[texCoordIndex],
+                 << texcoordLoadExpression(layout->texcoordStream[texCoordIndex],
+                                           layout->texcoordOffset[texCoordIndex],
                                            layout->texcoordComponents[texCoordIndex])
                  << ";\n";
         }
@@ -602,13 +662,40 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "VSIn stageIn [[stage_in]], ";
     } else {
       out << "uint vid [[vertex_id]], ";
+      if (withStream && (pullStreamMask & ~1u) != 0u) {
+        out << "uint iid [[instance_id]], ";
+      }
     }
     out << "constant VsConsts& vsConsts [[buffer(0)]], ";
     if (withStream) {
-      out << "device const uchar* stream0 [[buffer(1)]], ";
+      for (u32 st = 0u; st < core::kMaxStreams; ++st) {
+        if ((pullStreamMask & (1u << st)) == 0u) continue;
+        out << "device const uchar* " << streamBufferVar(st) << " [[buffer("
+            << vertexShaderStreamBufferSlot(st) << ")]], ";
+      }
     }
     out << "constant FfpVsConsts& ffpVs [[buffer(3)]], "
            "constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
+  };
+  const auto emitPullStreamBases = [&](std::ostringstream& shader) {
+    shader << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? "
+              "drawVolatile.vertexStreamStride : "
+           << layout->stride << "u;\n";
+    shader << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
+    if ((pullStreamMask & 1u) != 0u) {
+      shader << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
+      shader << "  (void)base;\n";
+    } else {
+      shader << "  (void)stride;\n";
+    }
+    for (u32 st = 1u; st < core::kMaxStreams; ++st) {
+      if ((pullStreamMask & (1u << st)) == 0u) continue;
+      shader << "  const uint stride" << st << " = " << layout->streamStrides[st] << "u;\n";
+      shader << "  const uint element" << st << " = drawVolatile.streamInstanceDivisors[" << st
+             << "] != 0u ? iid / drawVolatile.streamInstanceDivisors[" << st
+             << "] : uint(vertexIndex);\n";
+      shader << "  const uint base" << st << " = element" << st << " * stride" << st << ";\n";
+    }
   };
   if (layout && layout->preTransformed) {
     emitVertexSig(/*withStream=*/!useStageIn, /*withStageIn=*/useStageIn);
@@ -618,12 +705,9 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  (void)drawVolatile;\n";
       out << "  float4 inPosition = stageIn.aPos;\n";
     } else {
-      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? "
-             "drawVolatile.vertexStreamStride : "
-          << layout->stride << "u;\n";
-      out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
-      out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
-      out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset
+      emitPullStreamBases(out);
+      out << "  float4 inPosition = dxmt9_load_f32x4(" << streamBufferVar(layout->positionStream)
+          << ", " << streamBaseVar(layout->positionStream) << " + " << layout->positionOffset
           << "u);\n";
     }
     out << "  float clipW = fabs(inPosition.w) > 1.0e-8f ? (1.0f / inPosition.w) : 1.0f;\n";
@@ -640,7 +724,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     if (shaders::vsoutEmitColor(context.vsOutLayout) && layout->hasDiffuse) {
       out << "  out.color = "
           << (useStageIn ? std::string("stageIn.aDiffuse")
-                         : ("dxmt9_load_d3dcolor(stream0, base + " +
+                         : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->diffuseStream) + ", " +
+                            streamBaseVar(layout->diffuseStream) + " + " +
                             std::to_string(layout->diffuseOffset) + "u)"))
           << ";\n";
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
@@ -649,7 +734,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
       out << "  out.secondaryColor = "
           << (useStageIn ? std::string("stageIn.aSpecular")
-                         : ("dxmt9_load_d3dcolor(stream0, base + " +
+                         : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->specularStream) +
+                            ", " + streamBaseVar(layout->specularStream) + " + " +
                             std::to_string(layout->specularOffset) + "u)"))
           << ";\n";
     } else if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
@@ -666,8 +752,10 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         if (useStageIn) {
           out << "  float dxmt9_pointSize = stageIn.aPointSize;\n";
         } else {
-          out << "  float dxmt9_pointSize = dxmt9_load_f32(stream0, base + "
-              << layout->pointSizeOffset << "u);\n";
+          out << "  float dxmt9_pointSize = dxmt9_load_f32("
+              << streamBufferVar(layout->pointSizeStream) << ", "
+              << streamBaseVar(layout->pointSizeStream) << " + " << layout->pointSizeOffset
+              << "u);\n";
         }
       } else {
         out << "  float dxmt9_pointSize = ffpVs.pointSize;\n";
@@ -695,13 +783,10 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         out << "  float3 inNormal = float3(0.0f);\n";
       }
     } else {
-      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? "
-             "drawVolatile.vertexStreamStride : "
-          << layout->stride << "u;\n";
-      out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
-      out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
+      emitPullStreamBases(out);
       if (layout->positionComponents == 4) {
-        out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset
+        out << "  float4 inPosition = dxmt9_load_f32x4(" << streamBufferVar(layout->positionStream)
+            << ", " << streamBaseVar(layout->positionStream) << " + " << layout->positionOffset
             << "u);\n";
         // Wine `test_ffp_w` (visual.c:28095) proves D3DFVF_XYZW / FLOAT4
         // POSITION inputs feed the FFP transform with W forced to 1.0, not
@@ -711,11 +796,14 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         // `preTransformed` branch above.
         out << "  inPosition.w = 1.0f;\n";
       } else {
-        out << "  float4 inPosition = float4(dxmt9_load_f32x3(stream0, base + "
-            << layout->positionOffset << "u), 1.0f);\n";
+        out << "  float4 inPosition = float4(dxmt9_load_f32x3("
+            << streamBufferVar(layout->positionStream) << ", "
+            << streamBaseVar(layout->positionStream) << " + " << layout->positionOffset
+            << "u), 1.0f);\n";
       }
       if (layout->hasNormal) {
-        out << "  float3 inNormal = dxmt9_load_f32x3(stream0, base + " << layout->normalOffset
+        out << "  float3 inNormal = dxmt9_load_f32x3(" << streamBufferVar(layout->normalStream)
+            << ", " << streamBaseVar(layout->normalStream) << " + " << layout->normalOffset
             << "u);\n";
       } else {
         // D3DRS_LIGHTING specifies dot(N, L) == 0 when NORMAL is absent.
@@ -792,23 +880,27 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         }
       } else {
         if (!rigidIndexed0) {
+          const std::string bwBuf = streamBufferVar(layout->blendWeightStream);
+          const std::string bwBase = streamBaseVar(layout->blendWeightStream);
           if (layout->blendWeightComponents == 1) {
-            out << "  blendWeights.x = dxmt9_load_f32(stream0, base + " << layout->blendWeightOffset
-                << "u);\n";
+            out << "  blendWeights.x = dxmt9_load_f32(" << bwBuf << ", " << bwBase << " + "
+                << layout->blendWeightOffset << "u);\n";
           } else if (layout->blendWeightComponents == 2) {
-            out << "  blendWeights.xy = dxmt9_load_f32x2(stream0, base + "
+            out << "  blendWeights.xy = dxmt9_load_f32x2(" << bwBuf << ", " << bwBase << " + "
                 << layout->blendWeightOffset << "u);\n";
           } else if (layout->blendWeightComponents == 3) {
-            out << "  blendWeights.xyz = dxmt9_load_f32x3(stream0, base + "
+            out << "  blendWeights.xyz = dxmt9_load_f32x3(" << bwBuf << ", " << bwBase << " + "
                 << layout->blendWeightOffset << "u);\n";
           } else {
-            out << "  blendWeights = dxmt9_load_f32x4(stream0, base + " << layout->blendWeightOffset
-                << "u);\n";
+            out << "  blendWeights = dxmt9_load_f32x4(" << bwBuf << ", " << bwBase << " + "
+                << layout->blendWeightOffset << "u);\n";
           }
         }
         if (indexedBlend) {
-          out << "  float4 rawBlendIndices = dxmt9_load_u8x4(stream0, base + "
-              << layout->blendIndicesOffset << "u);\n";
+          out << "  float4 rawBlendIndices = dxmt9_load_u8x4("
+              << streamBufferVar(layout->blendIndicesStream) << ", "
+              << streamBaseVar(layout->blendIndicesStream) << " + " << layout->blendIndicesOffset
+              << "u);\n";
           if (layout->blendIndicesIsD3dColor) {
             out << "  blendMatrixIndices = uint4(uint(rawBlendIndices.z), "
                    "uint(rawBlendIndices.y),\n";
@@ -928,7 +1020,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     if (shaders::vsoutEmitColor(context.vsOutLayout) && layout->hasDiffuse) {
       out << "  out.color = "
           << (useStageIn ? std::string("stageIn.aDiffuse")
-                         : ("dxmt9_load_d3dcolor(stream0, base + " +
+                         : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->diffuseStream) + ", " +
+                            streamBaseVar(layout->diffuseStream) + " + " +
                             std::to_string(layout->diffuseOffset) + "u)"))
           << ";\n";
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
@@ -937,7 +1030,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
       out << "  out.secondaryColor = "
           << (useStageIn ? std::string("stageIn.aSpecular")
-                         : ("dxmt9_load_d3dcolor(stream0, base + " +
+                         : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->specularStream) +
+                            ", " + streamBaseVar(layout->specularStream) + " + " +
                             std::to_string(layout->specularOffset) + "u)"))
           << ";\n";
     } else if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
@@ -958,8 +1052,10 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         if (useStageIn) {
           out << "  float dxmt9_pointSize = stageIn.aPointSize;\n";
         } else {
-          out << "  float dxmt9_pointSize = dxmt9_load_f32(stream0, base + "
-              << layout->pointSizeOffset << "u);\n";
+          out << "  float dxmt9_pointSize = dxmt9_load_f32("
+              << streamBufferVar(layout->pointSizeStream) << ", "
+              << streamBaseVar(layout->pointSizeStream) << " + " << layout->pointSizeOffset
+              << "u);\n";
         }
       } else {
         out << "  float dxmt9_pointSize = ffpVs.pointSize;\n";
@@ -1021,7 +1117,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
           ? std::string("out.color")
           : ((layout && !layout->preTransformed && layout->hasDiffuse)
                  ? (useStageIn ? std::string("stageIn.aDiffuse")
-                               : ("dxmt9_load_d3dcolor(stream0, base + " +
+                               : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->diffuseStream) +
+                                  ", " + streamBaseVar(layout->diffuseStream) + " + " +
                                   std::to_string(layout->diffuseOffset) + "u)"))
                  : std::string("float4(1.0)"));
   const std::string lightingSpecularExpr =
@@ -1029,7 +1126,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
           ? std::string("out.secondaryColor")
           : ((layout && !layout->preTransformed && layout->hasSpecular)
                  ? (useStageIn ? std::string("stageIn.aSpecular")
-                               : ("dxmt9_load_d3dcolor(stream0, base + " +
+                               : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->specularStream) +
+                                  ", " + streamBaseVar(layout->specularStream) + " + " +
                                   std::to_string(layout->specularOffset) + "u)"))
                  : std::string("float4(0.0)"));
   emitLightingBlock(out, key, context.vsOutLayout, layout && layout->preTransformed,

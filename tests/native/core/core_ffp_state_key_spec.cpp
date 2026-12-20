@@ -733,6 +733,77 @@ void testRVerif32FfpLightingAndClipRegressions() {
         "POSITIONT pre-transformed FFP VS must bypass point-scale attenuation");
 }
 
+void testMultiStreamFixedFunctionDeclaration() {
+  DrawDesc desc{};
+  desc.vertexDecl.elements = {
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0},
+      VertexElement{1, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsageNormal, 0},
+      VertexElement{2, 0, dxmt9::ffp::kD3DDeclTypeFloat2, 0, dxmt9::ffp::kD3DDeclUsageTexcoord, 0},
+  };
+  desc.vertexDecl.streams[0].stride = 12u;
+  desc.vertexDecl.streams[1].stride = 12u;
+  desc.vertexDecl.streams[2].stride = 8u;
+
+  const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(desc.vertexDecl);
+  check(layout.has_value() && layout->valid, "multi-stream FFP declaration decodes");
+  checkEq(layout->positionStream, 0u, "position stays on stream 0");
+  check(layout->hasNormal && layout->normalStream == 1u, "normal decodes from stream 1");
+  check(layout->hasTexcoord[0] && layout->texcoordStream[0] == 2u &&
+            layout->texcoordComponents[0] == 2u,
+        "texcoord0 decodes from stream 2");
+  checkEq(layout->streamMask, 0x7u, "streamMask records streams 0, 1, and 2");
+  checkEq(layout->streamStrides[0], 12u, "stream 0 stride recorded");
+  checkEq(layout->streamStrides[1], 12u, "stream 1 stride recorded");
+  checkEq(layout->streamStrides[2], 8u, "stream 2 stride recorded");
+
+  dxmt9::shaders::VertexStreamRuntimeFacts facts{};
+  facts.nonNullMask = 0x7u;
+  facts.validOffsetMask = 0x7u;
+  facts.strides[0] = 12u;
+  facts.strides[1] = 12u;
+  facts.strides[2] = 8u;
+  const auto spec = dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, facts);
+  check(spec.has_value(), "multi-stream FFP builds hardware stage_in descriptor");
+  checkEq(static_cast<u32>(spec->attributeCount), 3u, "3 attributes emitted for pos/norm/tex0");
+  checkEq(static_cast<u32>(spec->layoutCount), 3u, "3 buffer layouts emitted for streams 0/1/2");
+  bool sawPosSlot1 = false;
+  bool sawNormSlot6 = false;
+  bool sawTexSlot7 = false;
+  for (u8 i = 0u; i < spec->attributeCount; ++i) {
+    const auto& attr = spec->attributes[i];
+    if (attr.attrIndex == 0u && attr.bufferIndex == 1u) sawPosSlot1 = true;
+    if (attr.attrIndex == 1u && attr.bufferIndex == 6u) sawNormSlot6 = true;
+    if (attr.attrIndex == 7u && attr.bufferIndex == 7u) sawTexSlot7 = true;
+  }
+  check(sawPosSlot1 && sawNormSlot6 && sawTexSlot7,
+        "multi-stream FFP attributes bind slots 1, 6, and 7");
+
+  auto missingStream2 = facts;
+  missingStream2.nonNullMask = 0x3u;
+  check(!dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, missingStream2).has_value(),
+        "missing non-zero stream declines stage_in descriptor");
+
+  FfpVertexKey key{};
+  key.texCoordGen[0] = 0u;
+  auto stageInCtx = dxmt9::drawshader::makeShaderSourceContext(desc);
+  stageInCtx.useStageInVertexFetch = true;
+  const auto stageInSrc = dxmt9::ffp::makeFfpVertexSource(key, stageInCtx);
+  checkContains(stageInSrc, "float3 aPos [[attribute(0)]];", "stage_in emits aPos");
+  checkContains(stageInSrc, "float3 aNormal [[attribute(1)]];", "stage_in emits aNormal");
+  checkContains(stageInSrc, "float2 aTex0 [[attribute(7)]];", "stage_in emits aTex0");
+  checkContains(stageInSrc, "stageIn.aTex0", "stage_in reads aTex0 into texcoord0");
+
+  auto pullCtx = dxmt9::drawshader::makeShaderSourceContext(desc);
+  pullCtx.useStageInVertexFetch = false;
+  const auto pullSrc = dxmt9::ffp::makeFfpVertexSource(key, pullCtx);
+  checkContains(pullSrc, "device const uchar* stream0 [[buffer(1)]]", "pull emits stream0 slot 1");
+  checkContains(pullSrc, "device const uchar* stream1 [[buffer(6)]]", "pull emits stream1 slot 6");
+  checkContains(pullSrc, "device const uchar* stream2 [[buffer(7)]]", "pull emits stream2 slot 7");
+  checkContains(pullSrc, "dxmt9_load_f32x3(stream1, base1 + 0u)", "pull loads normal from stream1");
+  checkContains(pullSrc, "dxmt9_load_f32x2(stream2, base2 + 0u)",
+                "pull loads texcoord0 from stream2");
+}
+
 }  // namespace
 
 int main() {
@@ -746,6 +817,7 @@ int main() {
     testFixedFunctionDeclarationMissingInputsEmitD3DDefaults();
     testVisualPortCoverage();
     testRVerif32FfpLightingAndClipRegressions();
+    testMultiStreamFixedFunctionDeclaration();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

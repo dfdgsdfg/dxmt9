@@ -735,6 +735,30 @@ install_drive_letter = "d"
 launcher_env = { WINEESYNC = "0" }
 
 [[app]]
+name = "app-d3d9-ffxi-bench3"
+source = "Square Enix FINAL FANTASY XI Official Benchmark 3 (D3D8 wrapped to D3D9 via dxwrapper D3d8to9)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-ffxi-bench3/FFXiWinBench.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3d8=n,b"
+launcher = "experiments/launchers/app-d3d9-ffxi-bench3.sh"
+reference = "experiments/references/app-d3d9-ffxi-bench3.png"
+features = ["freeware", "benchmark", "d3d8-via-d3d9", "dxwrapper", "scene", "ffp", "square-enix", "ffxi"]
+status = "exploratory"
+requires_wine = true
+window_title = "FFXiBench"
+capture_delay_sec = 20.0
+run_timeout_sec = 45
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0" }
+
+[[app]]
 name = "app-d3d9-ffxiv-arr-bench"
 source = "http://download.finalfantasyxiv.com/inst/FFXIV-ARR-Bench-Character.zip (FINAL FANTASY XIV: A Realm Reborn Official Benchmark - Character Creation, free standalone Square Enix D3D9 benchmark)"
 license = "freeware"

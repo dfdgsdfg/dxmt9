@@ -1,11 +1,86 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace dxmt9::d3d9::pe {
+
+// Container-owned canonical COM subresource table (D3D9 subresource contract:
+// GetSurfaceLevel / GetCubeMapSurface / GetVolumeLevel return one stable COM
+// object per (container, subresource) for the container's lifetime and
+// delegate AddRef/Release to the container).
+//
+// Fast path for `index < InlineSlots` is a single acquire load with no lock.
+// First-time creation is serialized under `mutex_`. Destruction runs only from
+// the container's destructor when its refcount has reached zero.
+template <typename Interface, std::size_t InlineSlots = 16u>
+class ContainerSubresourceTable {
+public:
+  ContainerSubresourceTable() noexcept {
+    for (auto& slot : inlineSlots_) {
+      slot.store(nullptr, std::memory_order_relaxed);
+    }
+  }
+
+  ContainerSubresourceTable(const ContainerSubresourceTable&) = delete;
+  ContainerSubresourceTable& operator=(const ContainerSubresourceTable&) = delete;
+
+  template <typename CreateFn, typename DestroyFn>
+  Interface* getOrCreate(std::uint32_t index, CreateFn&& create, DestroyFn&& destroy) noexcept {
+    if (index < InlineSlots) {
+      if (auto* cached = inlineSlots_[index].load(std::memory_order_acquire)) {
+        return cached;
+      }
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (index < InlineSlots) {
+      if (auto* cached = inlineSlots_[index].load(std::memory_order_relaxed)) {
+        return cached;
+      }
+      Interface* created = create();
+      if (!created) return nullptr;
+      inlineSlots_[index].store(created, std::memory_order_release);
+      return created;
+    }
+    if (const auto it = overflow_.find(index); it != overflow_.end()) {
+      return it->second;
+    }
+    Interface* created = create();
+    if (!created) return nullptr;
+    try {
+      overflow_.emplace(index, created);
+      return created;
+    } catch (...) {
+      destroy(created);
+      return nullptr;
+    }
+  }
+
+  template <typename DestroyFn>
+  void destroyAll(DestroyFn&& destroy) noexcept {
+    for (auto& slot : inlineSlots_) {
+      if (auto* entry = slot.exchange(nullptr, std::memory_order_relaxed)) {
+        destroy(entry);
+      }
+    }
+    for (auto& [index, entry] : overflow_) {
+      (void)index;
+      if (entry) destroy(entry);
+    }
+    overflow_.clear();
+  }
+
+private:
+  std::array<std::atomic<Interface*>, InlineSlots> inlineSlots_{};
+  std::mutex mutex_{};
+  std::unordered_map<std::uint32_t, Interface*> overflow_{};
+};
 
 // Per-(container, subresource) memo for resolved level-surface handles.
 //
