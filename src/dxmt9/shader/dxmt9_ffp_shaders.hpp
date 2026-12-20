@@ -115,8 +115,21 @@ struct FixedFunctionVertexLayout {
   u32 blendWeightComponents = 0;
   u32 blendIndicesOffset = 0;
   std::array<u32, core::kMaxTextureStages> texcoordOffset{};
+  u8 positionType = static_cast<u8>(kD3DDeclTypeFloat3);
+  u8 diffuseType = static_cast<u8>(kD3DDeclTypeD3DColor);
+  u8 specularType = static_cast<u8>(kD3DDeclTypeD3DColor);
+  u8 normalType = static_cast<u8>(kD3DDeclTypeFloat3);
+  u8 pointSizeType = static_cast<u8>(kD3DDeclTypeFloat1);
+  u8 blendWeightType = static_cast<u8>(kD3DDeclTypeFloat1);
+  u8 blendIndicesType = static_cast<u8>(kD3DDeclTypeUByte4);
+  std::array<u8, core::kMaxTextureStages> texcoordType{};
   u64 hash = 0;
 };
+
+// StageIn PSO deduplication hash for FFP layouts: matches `layout.hash` on all
+// structural fields (presence, streams, offsets, types) while omitting runtime
+// stream strides (which Metal 4 supplies dynamically via setVertexBufferWithStride).
+u64 hashFixedFunctionLayoutForStageIn(const FixedFunctionVertexLayout& layout) noexcept;
 
 // Size in bytes of a D3D9 vertex-declaration element type. Returns 0 for
 // unknown types (caller typically treats that as "skip").
@@ -202,41 +215,50 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
                                      stepRate);
   };
   const u8 posType =
-      static_cast<u8>(layout.positionComponents == 4u ? kD3DDeclTypeFloat4 : kD3DDeclTypeFloat3);
+      layout.positionType <= 16u
+          ? layout.positionType
+          : static_cast<u8>(layout.positionComponents == 4u ? kD3DDeclTypeFloat4
+                                                            : kD3DDeclTypeFloat3);
   if (!addAttr(0u, layout.positionStream, posType, layout.positionOffset)) {
     return false;
   }
-  if (layout.hasNormal && !addAttr(1u, layout.normalStream, static_cast<u8>(kD3DDeclTypeFloat3),
+  if (layout.hasNormal && !addAttr(1u, layout.normalStream, layout.normalType,
                                    layout.normalOffset)) {
     return false;
   }
-  if (layout.hasDiffuse && !addAttr(2u, layout.diffuseStream, static_cast<u8>(kD3DDeclTypeD3DColor),
+  if (layout.hasDiffuse && !addAttr(2u, layout.diffuseStream, layout.diffuseType,
                                     layout.diffuseOffset)) {
     return false;
   }
   if (layout.hasSpecular &&
-      !addAttr(3u, layout.specularStream, static_cast<u8>(kD3DDeclTypeD3DColor),
-               layout.specularOffset)) {
+      !addAttr(3u, layout.specularStream, layout.specularType, layout.specularOffset)) {
     return false;
   }
   if (layout.hasPointSize &&
-      !addAttr(4u, layout.pointSizeStream, static_cast<u8>(kD3DDeclTypeFloat1),
-               layout.pointSizeOffset)) {
+      !addAttr(4u, layout.pointSizeStream, layout.pointSizeType, layout.pointSizeOffset)) {
     return false;
   }
   if (layout.hasBlendWeight) {
     if (layout.blendWeightComponents == 0u || layout.blendWeightComponents > 4u) {
       return false;
     }
-    const u8 bwType = static_cast<u8>(kD3DDeclTypeFloat1 + (layout.blendWeightComponents - 1u));
+    const u8 bwType =
+        layout.blendWeightType <= 16u
+            ? layout.blendWeightType
+            : static_cast<u8>(kD3DDeclTypeFloat1 + (layout.blendWeightComponents - 1u));
     if (!addAttr(5u, layout.blendWeightStream, bwType, layout.blendWeightOffset)) {
       return false;
     }
   }
-  if (layout.hasBlendIndices &&
-      !addAttr(6u, layout.blendIndicesStream, static_cast<u8>(kD3DDeclTypeUByte4),
-               layout.blendIndicesOffset)) {
-    return false;
+  if (layout.hasBlendIndices) {
+    // Preserve raw 8-bit integer indices for UBYTE4 and D3DCOLOR (swizzled in shader).
+    const u8 biType =
+        (layout.blendIndicesType == static_cast<u8>(kD3DDeclTypeD3DColor))
+            ? static_cast<u8>(kD3DDeclTypeUByte4)
+            : layout.blendIndicesType;
+    if (!addAttr(6u, layout.blendIndicesStream, biType, layout.blendIndicesOffset)) {
+      return false;
+    }
   }
   for (u32 st = 0u; st < core::kMaxTextureStages; ++st) {
     if (!layout.hasTexcoord[st]) {
@@ -246,7 +268,10 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
     if (comps == 0u || comps > 4u) {
       return false;
     }
-    const u8 tcType = static_cast<u8>(kD3DDeclTypeFloat1 + (comps - 1u));
+    const u8 tcType =
+        layout.texcoordType[st] <= 16u
+            ? layout.texcoordType[st]
+            : static_cast<u8>(kD3DDeclTypeFloat1 + (comps - 1u));
     if (!addAttr(static_cast<u8>(7u + st), layout.texcoordStream[st], tcType,
                  layout.texcoordOffset[st])) {
       return false;

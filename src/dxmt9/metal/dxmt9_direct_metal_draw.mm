@@ -652,7 +652,8 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
   if (failed_ || !renderPassOpen_ || !activeMetal4RenderEncoder_ || !cachedStageInValid_ ||
       s.viewport.width == 0u || s.viewport.height == 0u || !cachedStageInUse_ ||
       !cachedStageInIndexed_ || cachedStageInUp_ || cachedStageInBaseVertexNeg_ ||
-      draw.baseVertex < 0 || !hasBoundVolatile_ || !cachedStreamFreqValid_ || !cachedIbViewValid_ ||
+      draw.baseVertex < 0 || !hasBoundVolatile_ || !cachedStreamFreqValid_ || s.streamFreqDirty ||
+      !cachedIbViewValid_ ||
       !s.indexBuffer || cachedIbHandle_ != s.indexBuffer || !cachedIbBuffer_.handle ||
       !cachedIbGpuAddr_ || !inStreamBufferOverrides_.empty() || deferredOcclusionScope_ ||
       activePassVisibilityCounting_ || tableTexInvalidated_ || tableBufInvalidated_ ||
@@ -1079,9 +1080,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     cachedStageInUse_ = useStageInLocal;
     cachedStageInHash_ = useStageInLocal ? cachedStageInSpec_.hash() : 0ull;
     cachedStageInFfpLayoutHash_ =
-        s.vertexShader ? 0ull
-                       : (fixedFfpLayout ? fixedFfpLayout->hash
-                                         : ffp::hashVertexDeclaration(cachedDeclSnapshot_));
+        s.vertexShader
+            ? 0ull
+            : (fixedFfpLayout
+                   ? (useStageInLocal ? ffp::hashFixedFunctionLayoutForStageIn(*fixedFfpLayout)
+                                      : fixedFfpLayout->hash)
+                   : ffp::hashVertexDeclaration(cachedDeclSnapshot_));
     cachedStageInUp_ = up;
     cachedStageInIndexed_ = indexed;
     cachedStageInBaseVertexNeg_ = baseVertexNeg;
@@ -1102,7 +1106,23 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const bool useStageIn = cachedStageInUse_;
   const std::uint64_t stageInHash = cachedStageInHash_;
   const bool isPointPrim = (topology == PrimitiveType::PointList);
+  std::uint64_t rawPullStridesHash = 0u;
+  if (!useStageIn) {
+    // RawBufferPull bakes streams[1..15].stride directly into the compiled VS
+    // (MSL & Direct AIR). Hash consumed non-zero stream strides so stride-only
+    // changes between consecutive RawBufferPull draws always re-resolve Pipeline.
+    std::uint64_t sh = 14695981039346656037ull;
+    for (u32 m = cachedConsumedStreams_ & ~1u; m != 0u; m &= m - 1u) {
+      const unsigned i = static_cast<unsigned>(std::countr_zero(m));
+      sh ^= (static_cast<std::uint64_t>(i) << 32u) | static_cast<std::uint64_t>(s.streams[i].stride);
+      sh *= 1099511628211ull;
+    }
+    rawPullStridesHash = sh;
+  }
+  const std::uint64_t ffpLayoutHash = s.vertexShader ? 0ull : cachedStageInFfpLayoutHash_;
   if (useStageIn != lastDrawUsedStageIn_ || (useStageIn && stageInHash != lastDrawStageInHash_) ||
+      (!useStageIn && rawPullStridesHash != lastDrawRawPullStridesHash_) ||
+      (!s.vertexShader && ffpLayoutHash != lastDrawFfpLayoutHash_) ||
       isPointPrim != lastDrawWasPointPrim_) {
     dirty = dirty | DirectDirtyMask::Pipeline;
   }
@@ -1150,6 +1170,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       DXMT9_ASSERT(ready->handle && bindingShadow_.lastBoundPsoHandle == ready->handle);
       lastDrawUsedStageIn_ = useStageIn;
       lastDrawStageInHash_ = stageInHash;
+      lastDrawRawPullStridesHash_ = rawPullStridesHash;
+      lastDrawFfpLayoutHash_ = ffpLayoutHash;
       lastDrawWasPointPrim_ = isPointPrim;
       clean(s, DirectDirtyMask::Pipeline);
       needsPipeline = false;
@@ -1169,6 +1191,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     }
     lastDrawUsedStageIn_ = useStageIn;
     lastDrawStageInHash_ = stageInHash;
+    lastDrawRawPullStridesHash_ = rawPullStridesHash;
+    lastDrawFfpLayoutHash_ = ffpLayoutHash;
     lastDrawWasPointPrim_ = isPointPrim;
     clean(s, DirectDirtyMask::Pipeline);
     if (memoInputs) {

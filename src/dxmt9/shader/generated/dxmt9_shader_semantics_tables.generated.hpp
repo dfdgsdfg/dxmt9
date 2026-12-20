@@ -61,45 +61,57 @@ inline constexpr std::array<VertexDeclFormatEntry, 17> kVertexDeclFormatTable = 
   }
 }
 
-// @lean-extracted: Dxmt9Semantics.Vertex.ffpFloatDeclComponents
-[[nodiscard]] inline constexpr std::uint32_t ffpFloatDeclComponents(std::uint32_t declType) noexcept {
-  if ((declType) <= (3u)) {
-    return static_cast<std::uint32_t>(((declType) + (1u)));
+// @lean-extracted: Dxmt9Semantics.Vertex.ffpDeclTypeComponents
+[[nodiscard]] inline constexpr std::uint32_t ffpDeclTypeComponents(std::uint32_t declType) noexcept {
+  if ((declType) == (0u)) {
+    return static_cast<std::uint32_t>(1u);
   } else {
-    return static_cast<std::uint32_t>(0u);
+    if ((((((((((declType) == (1u))) || (((declType) == (6u))))) || (((declType) == (9u))))) || (((declType) == (11u))))) || (((declType) == (15u)))) {
+      return static_cast<std::uint32_t>(2u);
+    } else {
+      if ((((((declType) == (2u))) || (((declType) == (13u))))) || (((declType) == (14u)))) {
+        return static_cast<std::uint32_t>(3u);
+      } else {
+        if ((declType) <= (16u)) {
+          return static_cast<std::uint32_t>(4u);
+        } else {
+          return static_cast<std::uint32_t>(0u);
+        }
+      }
+    }
   }
 }
 
 // @lean-extracted: Dxmt9Semantics.Vertex.classifyFfpDeclAttribute
 [[nodiscard]] inline constexpr std::uint32_t classifyFfpDeclAttribute(std::uint32_t stream, std::uint32_t usage, std::uint32_t usageIndex, std::uint32_t declType) noexcept {
-  if ((stream) >= (16u)) {
+  if ((((stream) >= (16u))) || (((declType) > (16u)))) {
     return static_cast<std::uint32_t>(0u);
   } else {
-    if ((((((usage) == (9u))) && (((usageIndex) == (0u))))) && (((declType) == (3u)))) {
+    if ((((usage) == (9u))) && (((usageIndex) == (0u)))) {
       return static_cast<std::uint32_t>(1u);
     } else {
-      if ((((((usage) == (0u))) && (((usageIndex) == (0u))))) && (((((declType) == (2u))) || (((declType) == (3u)))))) {
+      if ((((usage) == (0u))) && (((usageIndex) == (0u)))) {
         return static_cast<std::uint32_t>(2u);
       } else {
-        if ((((((usage) == (3u))) && (((usageIndex) == (0u))))) && (((((declType) == (2u))) || (((declType) == (3u)))))) {
+        if ((((usage) == (3u))) && (((usageIndex) == (0u)))) {
           return static_cast<std::uint32_t>(3u);
         } else {
-          if ((((((usage) == (10u))) && (((usageIndex) == (0u))))) && (((declType) == (4u)))) {
+          if ((((usage) == (10u))) && (((usageIndex) == (0u)))) {
             return static_cast<std::uint32_t>(4u);
           } else {
-            if ((((((usage) == (10u))) && (((usageIndex) == (1u))))) && (((declType) == (4u)))) {
+            if ((((usage) == (10u))) && (((usageIndex) == (1u)))) {
               return static_cast<std::uint32_t>(5u);
             } else {
-              if ((((((usage) == (4u))) && (((usageIndex) == (0u))))) && (((declType) == (0u)))) {
+              if ((((usage) == (4u))) && (((usageIndex) == (0u)))) {
                 return static_cast<std::uint32_t>(6u);
               } else {
-                if ((((((usage) == (1u))) && (((usageIndex) == (0u))))) && (((declType) <= (3u)))) {
+                if ((((usage) == (1u))) && (((usageIndex) == (0u)))) {
                   return static_cast<std::uint32_t>(7u);
                 } else {
-                  if ((((((usage) == (2u))) && (((usageIndex) == (0u))))) && (((((declType) == (4u))) || (((declType) == (5u)))))) {
+                  if ((((usage) == (2u))) && (((usageIndex) == (0u)))) {
                     return static_cast<std::uint32_t>(8u);
                   } else {
-                    if ((((((usage) == (5u))) && (((usageIndex) < (8u))))) && (((declType) <= (3u)))) {
+                    if ((((usage) == (5u))) && (((usageIndex) < (8u)))) {
                       return static_cast<std::uint32_t>(((9u) + (usageIndex)));
                     } else {
                       return static_cast<std::uint32_t>(0u);

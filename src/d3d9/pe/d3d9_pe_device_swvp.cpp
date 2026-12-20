@@ -1087,9 +1087,15 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpTransformBoundVertices(UINT startVertex, U
   FvfProcessLayout dstLayout{};
   HRESULT hr = describeSoftwareFfpDrawTarget(outputFvf, srcLayout, dstLayout);
   if (hr != S_OK) return hr;
-  if (!streamSrc_[0] || recorderState_.peBindingView.streams[0].stride < srcLayout.stride) {
-    return S_FALSE;
+  bool anyActiveStream = false;
+  for (UINT st = 0u; st < D9C_DRAW_PACKET_MAX_STREAMS; ++st) {
+    if (srcLayout.streamStride[st] == 0u) continue;
+    anyActiveStream = true;
+    if (!streamSrc_[st] || recorderState_.peBindingView.streams[st].stride < srcLayout.streamStride[st]) {
+      return S_FALSE;
+    }
   }
+  if (!anyActiveStream) return S_FALSE;
   std::uint32_t outputBytes = 0;
   if (!checkedByteCount(vertexCount, dstLayout.stride, outputBytes)) {
     return D3DERR_INVALIDCALL;
@@ -1576,7 +1582,7 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpDrawPrimitiveUP(D3DPRIMITIVETYPE type, UIN
   FvfProcessLayout dstLayout{};
   HRESULT hr = describeSoftwareFfpDrawTarget(outputFvf, srcLayout, dstLayout);
   if (hr != S_OK) return hr;
-  if (stride < srcLayout.stride) return S_FALSE;
+  if (!processLayoutUsesOnlyStream0(srcLayout) || stride < srcLayout.stride) return S_FALSE;
   std::uint32_t inputBytes = 0;
   std::uint32_t outputBytes = 0;
   if (!checkedByteCount(vertexCount, stride, inputBytes) ||
@@ -1731,7 +1737,7 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpDrawIndexedPrimitiveUP(D3DPRIMITIVETYPE ty
   FvfProcessLayout dstLayout{};
   HRESULT hr = describeSoftwareFfpDrawTarget(outputFvf, srcLayout, dstLayout);
   if (hr != S_OK) return hr;
-  if (stride < srcLayout.stride) return S_FALSE;
+  if (!processLayoutUsesOnlyStream0(srcLayout) || stride < srcLayout.stride) return S_FALSE;
   const UINT vertexCount = minVertex + numVertices;
   std::uint32_t inputBytes = 0;
   std::uint32_t outputBytes = 0;

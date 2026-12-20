@@ -1096,7 +1096,7 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK_EQ(shaders::generated::classifyFfpDeclAttribute(c.stream, c.usage, c.usageIdx, c.declType),
              eAc);
     CHECK_EQ(shaders::generated::ffpStreamBufferSlot(c.stream), eSlot);
-    CHECK_EQ(shaders::generated::ffpFloatDeclComponents(c.declType), eCp);
+    CHECK_EQ(shaders::generated::ffpDeclTypeComponents(c.declType), eCp);
     CHECK_EQ(shaders::generated::ffpStageInStreamEligible(c.stream, c.nnMask, c.voMask, c.stride,
                                                           c.freq)
                  ? 1u

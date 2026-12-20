@@ -72,6 +72,8 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.Vertex.ffp_decl_classify_stream_invariant
 #print axioms Dxmt9Semantics.Vertex.ffp_stage_in_stream_eligible_sound
 #print axioms Dxmt9Semantics.Vertex.buggy_stream0_only_ffp_drops_multistream_refuted
+#print axioms Dxmt9Semantics.Vertex.ffp_decl_accepts_all_17_types_across_all_streams
+#print axioms Dxmt9Semantics.Vertex.buggy_d3dcolor_only_ffp_drops_ubyte4n_float4_color_refuted
 
 -- Phase B.2 (R-VERIF-24): Sampler State Translation & Cache-Key Soundness
 #print axioms Dxmt9Semantics.Sampler.sampler_address_preserves_d3d9

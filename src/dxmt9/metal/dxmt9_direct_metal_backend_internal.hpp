@@ -612,6 +612,8 @@ private:
   bool lastDrawUsedStageIn_ = false;
   bool lastDrawWasPointPrim_ = false;
   std::uint64_t lastDrawStageInHash_ = 0u;
+  std::uint64_t lastDrawRawPullStridesHash_ = 0u;
+  std::uint64_t lastDrawFfpLayoutHash_ = 0u;
   bool hasBoundDepthState_ = false;
   std::uint8_t lastBoundNoStencilIdx_ = 0xffu;
   pipeline::DepthStencilKey lastDepthKey_{};

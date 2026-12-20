@@ -247,8 +247,8 @@ def emitShaderSemanticsHeader : String :=
         as "ffpStreamBufferSlot"
         (stream : "std::uint32_t") -> "std::uint32_t"
     , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.Vertex.ffpFloatDeclComponents
-        as "ffpFloatDeclComponents"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Vertex.ffpDeclTypeComponents
+        as "ffpDeclTypeComponents"
         (declType : "std::uint32_t") -> "std::uint32_t"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.Vertex.classifyFfpDeclAttribute

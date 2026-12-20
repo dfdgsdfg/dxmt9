@@ -802,6 +802,48 @@ void testMultiStreamFixedFunctionDeclaration() {
   checkContains(pullSrc, "dxmt9_load_f32x3(stream1, base1 + 0u)", "pull loads normal from stream1");
   checkContains(pullSrc, "dxmt9_load_f32x2(stream2, base2 + 0u)",
                 "pull loads texcoord0 from stream2");
+
+  // Non-FVF D3DDECLTYPEs in multi-stream FFP (Wine fixed_function_decl_test):
+  // UBYTE4N COLOR0 (type 8), DEC3N NORMAL (type 14), FLOAT16_2 TEXCOORD0 (type 15).
+  DrawDesc extDesc{};
+  extDesc.vertexDecl.elements = {
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0},
+      VertexElement{1, 0, 8u, 0, dxmt9::ffp::kD3DDeclUsageColor, 0},
+      VertexElement{1, 4, 14u, 0, dxmt9::ffp::kD3DDeclUsageNormal, 0},
+      VertexElement{2, 0, 15u, 0, dxmt9::ffp::kD3DDeclUsageTexcoord, 0},
+  };
+  extDesc.vertexDecl.streams[0].stride = 12u;
+  extDesc.vertexDecl.streams[1].stride = 8u;
+  extDesc.vertexDecl.streams[2].stride = 4u;
+  const auto extLayout = dxmt9::ffp::decodeFixedFunctionVertexLayout(extDesc.vertexDecl);
+  check(extLayout.has_value() && extLayout->valid, "non-FVF multi-stream FFP decodes");
+  check(extLayout->hasDiffuse && extLayout->diffuseType == 8u && extLayout->diffuseStream == 1u,
+        "UBYTE4N COLOR0 decoded on stream 1");
+  check(extLayout->hasNormal && extLayout->normalType == 14u && extLayout->normalStream == 1u,
+        "DEC3N NORMAL decoded on stream 1");
+  check(extLayout->hasTexcoord[0] && extLayout->texcoordType[0] == 15u &&
+            extLayout->texcoordStream[0] == 2u,
+        "FLOAT16_2 TEXCOORD0 decoded on stream 2");
+
+  auto extPullCtx = dxmt9::drawshader::makeShaderSourceContext(extDesc);
+  extPullCtx.useStageInVertexFetch = false;
+  const auto extPullSrc = dxmt9::ffp::makeFfpVertexSource(key, extPullCtx);
+  checkContains(extPullSrc, "dxmt9_load_u8x4_unorm(stream1, base1 + 0u)",
+                "pull decodes UBYTE4N COLOR0");
+  checkContains(extPullSrc, "dxmt9_load_dec3n(stream1, base1 + 4u)",
+                "pull decodes DEC3N NORMAL");
+  checkContains(extPullSrc, "dxmt9_load_f16x2(stream2, base2 + 0u)",
+                "pull decodes FLOAT16_2 TEXCOORD0");
+
+  // StageIn layout hash ignores runtime strides (dynamic strides), while full hash distinguishes.
+  auto extDescStride2 = extDesc;
+  extDescStride2.vertexDecl.streams[1].stride = 16u;
+  const auto extLayout2 = dxmt9::ffp::decodeFixedFunctionVertexLayout(extDescStride2.vertexDecl);
+  check(extLayout2.has_value(), "stride-changed multi-stream FFP decodes");
+  check(extLayout->hash != extLayout2->hash, "RawBufferPull FFP hash tracks non-zero stream stride");
+  checkEq(dxmt9::ffp::hashFixedFunctionLayoutForStageIn(*extLayout),
+          dxmt9::ffp::hashFixedFunctionLayoutForStageIn(*extLayout2),
+          "StageIn FFP hash deduplicates across dynamic runtime strides");
 }
 
 }  // namespace

@@ -169,10 +169,15 @@ bool describeProcessDeclaration(IDirect3DVertexDeclaration9* declaration, FvfPro
       layout.positionStream = e.stream;
       layout.positionOffset = e.offset;
     } else if (e.usage == D3DDECLUSAGE_COLOR && e.usageIndex == 0) {
-      if (e.type != D3DDECLTYPE_D3DCOLOR || layout.diffuse) return false;
+      if (layout.diffuse) return false;
+      const UINT colorBytes = destination ? (e.type == D3DDECLTYPE_D3DCOLOR ? 4u : 0u)
+                                          : processGenericDeclBytes(e.type);
+      if (colorBytes == 0u) return false;
       layout.diffuse = true;
       layout.diffuseStream = e.stream;
       layout.diffuseOffset = e.offset;
+      layout.diffuseType = e.type;
+      layout.diffuseBytes = colorBytes;
     } else if (!destination && e.usage == D3DDECLUSAGE_NORMAL && e.usageIndex == 0) {
       const UINT bytes = processFloatVectorDeclBytes(e.type, false);
       if (bytes == 0u || layout.normal) return false;
@@ -225,10 +230,15 @@ bool describeProcessDeclaration(IDirect3DVertexDeclaration9* declaration, FvfPro
       layout.psizeStream = e.stream;
       layout.psizeOffset = e.offset;
     } else if (e.usage == D3DDECLUSAGE_COLOR && e.usageIndex == 1) {
-      if (e.type != D3DDECLTYPE_D3DCOLOR || layout.specular) return false;
+      if (layout.specular) return false;
+      const UINT colorBytes = destination ? (e.type == D3DDECLTYPE_D3DCOLOR ? 4u : 0u)
+                                          : processGenericDeclBytes(e.type);
+      if (colorBytes == 0u) return false;
       layout.specular = true;
       layout.specularStream = e.stream;
       layout.specularOffset = e.offset;
+      layout.specularType = e.type;
+      layout.specularBytes = colorBytes;
     } else if (e.usage == D3DDECLUSAGE_TEXCOORD && e.usageIndex < 8) {
       const UINT texBytes = processTexDeclBytes(e.type, destination);
       if (texBytes == 0u) return false;

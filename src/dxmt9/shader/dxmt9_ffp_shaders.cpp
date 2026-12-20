@@ -29,7 +29,8 @@ u32 fvfTexcoordSize(u32 fvf, u32 index) {
   return shaders::generated::lookupFvfTexcoordFormat(fvf, index).components;
 }
 
-u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
+u64 hashFixedFunctionLayoutImpl(const FixedFunctionVertexLayout& layout,
+                                bool includeStrides) noexcept {
   u64 hash = 1469598103934665603ull;
   hash ^= static_cast<u64>(layout.valid);
   hash *= 1099511628211ull;
@@ -51,14 +52,16 @@ u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
   hash *= 1099511628211ull;
   hash ^= static_cast<u64>(layout.blendIndicesIsD3dColor);
   hash *= 1099511628211ull;
-  hash ^= layout.stride;
-  hash *= 1099511628211ull;
+  if (includeStrides) {
+    hash ^= layout.stride;
+    hash *= 1099511628211ull;
+    for (u32 s = 0; s < core::kMaxStreams; ++s) {
+      hash ^= layout.streamStrides[s];
+      hash *= 1099511628211ull;
+    }
+  }
   hash ^= layout.streamMask;
   hash *= 1099511628211ull;
-  for (u32 s = 0; s < core::kMaxStreams; ++s) {
-    hash ^= layout.streamStrides[s];
-    hash *= 1099511628211ull;
-  }
   hash ^= layout.positionStream;
   hash *= 1099511628211ull;
   hash ^= layout.diffuseStream;
@@ -89,6 +92,20 @@ u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
   hash *= 1099511628211ull;
   hash ^= layout.blendIndicesOffset;
   hash *= 1099511628211ull;
+  hash ^= layout.positionType;
+  hash *= 1099511628211ull;
+  hash ^= layout.diffuseType;
+  hash *= 1099511628211ull;
+  hash ^= layout.specularType;
+  hash *= 1099511628211ull;
+  hash ^= layout.normalType;
+  hash *= 1099511628211ull;
+  hash ^= layout.pointSizeType;
+  hash *= 1099511628211ull;
+  hash ^= layout.blendWeightType;
+  hash *= 1099511628211ull;
+  hash ^= layout.blendIndicesType;
+  hash *= 1099511628211ull;
   for (size_t i = 0; i < layout.hasTexcoord.size(); ++i) {
     hash ^= static_cast<u64>(layout.hasTexcoord[i]);
     hash *= 1099511628211ull;
@@ -98,8 +115,14 @@ u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
     hash *= 1099511628211ull;
     hash ^= layout.texcoordOffset[i];
     hash *= 1099511628211ull;
+    hash ^= layout.texcoordType[i];
+    hash *= 1099511628211ull;
   }
   return hash;
+}
+
+u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
+  return hashFixedFunctionLayoutImpl(layout, true);
 }
 
 std::string streamBufferVar(u32 stream) {
@@ -110,22 +133,63 @@ std::string streamBaseVar(u32 stream) {
   return stream == 0u ? std::string("base") : ("base" + std::to_string(stream));
 }
 
-std::string texcoordLoadExpression(u32 stream, u32 offset, u32 components) {
-  const std::string buf = streamBufferVar(stream);
-  const std::string base = streamBaseVar(stream);
+// Emit a float4 raw-buffer-pull expression for any D3DDECLTYPE 0..16 using the
+// shared prelude loaders in dxmt9_shader_sources.cpp.
+std::string rawPullFloat4Expr(u8 d3dType, u32 stream, u32 offset) {
+  const std::string addr =
+      streamBufferVar(stream) + ", " + streamBaseVar(stream) + " + " + std::to_string(offset) + "u";
+  switch (d3dType) {
+    case 0u:  // FLOAT1
+      return "float4(dxmt9_load_f32(" + addr + "), 0.0f, 0.0f, 1.0f)";
+    case 1u:  // FLOAT2
+      return "float4(dxmt9_load_f32x2(" + addr + "), 0.0f, 1.0f)";
+    case 2u:  // FLOAT3
+      return "float4(dxmt9_load_f32x3(" + addr + "), 1.0f)";
+    case 3u:  // FLOAT4
+      return "dxmt9_load_f32x4(" + addr + ")";
+    case 4u:  // D3DCOLOR
+      return "dxmt9_load_d3dcolor(" + addr + ")";
+    case 5u:  // UBYTE4
+      return "dxmt9_load_u8x4(" + addr + ")";
+    case 6u:  // SHORT2
+      return "float4(dxmt9_load_i16x2(" + addr + "), 0.0f, 1.0f)";
+    case 7u:  // SHORT4
+      return "dxmt9_load_i16x4(" + addr + ")";
+    case 8u:  // UBYTE4N
+      return "dxmt9_load_u8x4_unorm(" + addr + ")";
+    case 9u:  // SHORT2N
+      return "float4(dxmt9_load_i16x2_snorm(" + addr + "), 0.0f, 1.0f)";
+    case 10u:  // SHORT4N
+      return "dxmt9_load_i16x4_snorm(" + addr + ")";
+    case 11u:  // USHORT2N
+      return "float4(dxmt9_load_u16x2_unorm(" + addr + "), 0.0f, 1.0f)";
+    case 12u:  // USHORT4N
+      return "dxmt9_load_u16x4_unorm(" + addr + ")";
+    case 13u:  // UDEC3
+      return "dxmt9_load_udec3(" + addr + ")";
+    case 14u:  // DEC3N
+      return "dxmt9_load_dec3n(" + addr + ")";
+    case 15u:  // FLOAT16_2
+      return "float4(dxmt9_load_f16x2(" + addr + "), 0.0f, 1.0f)";
+    case 16u:  // FLOAT16_4
+      return "dxmt9_load_f16x4(" + addr + ")";
+    default:
+      return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
+  }
+}
+
+std::string texcoordLoadExpression(u32 stream, u32 offset, u32 components, u8 d3dType) {
+  const std::string raw = rawPullFloat4Expr(d3dType, stream, offset);
   switch (components) {
     case 1:
-      return "float4(dxmt9_load_f32(" + buf + ", " + base + " + " + std::to_string(offset) +
-             "u), 0.0f, 1.0f, 1.0f)";
-    case 3:
-      return "float4(dxmt9_load_f32x3(" + buf + ", " + base + " + " + std::to_string(offset) +
-             "u), 1.0f)";
-    case 4:
-      return "dxmt9_load_f32x4(" + buf + ", " + base + " + " + std::to_string(offset) + "u)";
+      return "float4((" + raw + ").x, 0.0f, 1.0f, 1.0f)";
     case 2:
+      return "float4((" + raw + ").xy, 1.0f, 1.0f)";
+    case 3:
+      return "float4((" + raw + ").xyz, 1.0f)";
+    case 4:
     default:
-      return "float4(dxmt9_load_f32x2(" + buf + ", " + base + " + " + std::to_string(offset) +
-             "u), 1.0f, 1.0f)";
+      return raw;
   }
 }
 
@@ -334,6 +398,10 @@ void emitFfpTextureOpHelper(std::ostringstream& out) {
 
 }  // namespace
 
+u64 hashFixedFunctionLayoutForStageIn(const FixedFunctionVertexLayout& layout) noexcept {
+  return hashFixedFunctionLayoutImpl(layout, false);
+}
+
 std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
     const VertexDeclSnapshot& decl) {
   FixedFunctionVertexLayout layout;
@@ -356,48 +424,55 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
         case 1u:
           layout.valid = true;
           layout.preTransformed = true;
-          layout.positionComponents = 4u;
+          layout.positionComponents = shaders::generated::ffpDeclTypeComponents(element.type);
           layout.positionStream = st;
           layout.positionOffset = element.offset;
+          layout.positionType = static_cast<u8>(element.type);
           layout.streamMask |= (1u << st);
           break;
         case 2u:
           layout.valid = true;
           layout.preTransformed = false;
-          layout.positionComponents = shaders::generated::ffpFloatDeclComponents(element.type);
+          layout.positionComponents = shaders::generated::ffpDeclTypeComponents(element.type);
           layout.positionStream = st;
           layout.positionOffset = element.offset;
+          layout.positionType = static_cast<u8>(element.type);
           layout.streamMask |= (1u << st);
           break;
         case 3u:
           layout.hasNormal = true;
           layout.normalStream = st;
           layout.normalOffset = element.offset;
+          layout.normalType = static_cast<u8>(element.type);
           layout.streamMask |= (1u << st);
           break;
         case 4u:
           layout.hasDiffuse = true;
           layout.diffuseStream = st;
           layout.diffuseOffset = element.offset;
+          layout.diffuseType = static_cast<u8>(element.type);
           layout.streamMask |= (1u << st);
           break;
         case 5u:
           layout.hasSpecular = true;
           layout.specularStream = st;
           layout.specularOffset = element.offset;
+          layout.specularType = static_cast<u8>(element.type);
           layout.streamMask |= (1u << st);
           break;
         case 6u:
           layout.hasPointSize = true;
           layout.pointSizeStream = st;
           layout.pointSizeOffset = element.offset;
+          layout.pointSizeType = static_cast<u8>(element.type);
           layout.streamMask |= (1u << st);
           break;
         case 7u:
           layout.hasBlendWeight = true;
           layout.blendWeightStream = st;
           layout.blendWeightOffset = element.offset;
-          layout.blendWeightComponents = shaders::generated::ffpFloatDeclComponents(element.type);
+          layout.blendWeightComponents = shaders::generated::ffpDeclTypeComponents(element.type);
+          layout.blendWeightType = static_cast<u8>(element.type);
           layout.streamMask |= (1u << st);
           break;
         case 8u:
@@ -405,6 +480,7 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
           layout.blendIndicesIsD3dColor = (element.type == kD3DDeclTypeD3DColor);
           layout.blendIndicesStream = st;
           layout.blendIndicesOffset = element.offset;
+          layout.blendIndicesType = static_cast<u8>(element.type);
           layout.streamMask |= (1u << st);
           break;
         default:
@@ -412,9 +488,10 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
             const u32 tcIdx = attrClass - 9u;
             layout.hasTexcoord[tcIdx] = true;
             layout.texcoordComponents[tcIdx] =
-                shaders::generated::ffpFloatDeclComponents(element.type);
+                shaders::generated::ffpDeclTypeComponents(element.type);
             layout.texcoordStream[tcIdx] = st;
             layout.texcoordOffset[tcIdx] = element.offset;
+            layout.texcoordType[tcIdx] = static_cast<u8>(element.type);
             layout.streamMask |= (1u << st);
           }
           break;
@@ -444,6 +521,7 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
   // transformed FFP VS body. Keep this branch separate from `preTransformed`
   // so the lighting / camera-space texgen still runs.
   layout.positionComponents = posInfo->hasW ? 4u : 3u;
+  layout.positionType = static_cast<u8>(posInfo->hasW ? kD3DDeclTypeFloat4 : kD3DDeclTypeFloat3);
   u32 offset = 0;
   layout.positionOffset = offset;
   offset += posInfo->byteSize;
@@ -459,10 +537,14 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
       layout.hasBlendWeight = true;
       layout.blendWeightOffset = offset;
       layout.blendWeightComponents = std::min<u32>(weightCount, 4u);
+      layout.blendWeightType =
+          static_cast<u8>(kD3DDeclTypeFloat1 + (layout.blendWeightComponents - 1u));
     }
     if (lastBetaIsIndices) {
       layout.hasBlendIndices = true;
       layout.blendIndicesIsD3dColor = ((fvf & 0x8000u) != 0u) && ((fvf & 0x1000u) == 0u);
+      layout.blendIndicesType = static_cast<u8>(
+          layout.blendIndicesIsD3dColor ? kD3DDeclTypeD3DColor : kD3DDeclTypeUByte4);
       layout.blendIndicesOffset = offset + weightCount * 4u;
     }
     offset += static_cast<u32>(posInfo->betaCount) * 4u;
@@ -499,6 +581,7 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
         layout.hasTexcoord[i] = true;
         layout.texcoordComponents[i] = components;
         layout.texcoordOffset[i] = offset;
+        layout.texcoordType[i] = static_cast<u8>(kD3DDeclTypeFloat1 + (components - 1u));
       }
       offset += components * 4u;
     }
@@ -545,21 +628,23 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
           layout->hasTexcoord[texCoordIndex]) {
         if (useStageIn) {
           const u32 comps = layout->texcoordComponents[texCoordIndex];
+          const u8 tcType = layout->texcoordType[texCoordIndex];
           const std::string field = "stageIn.aTex" + std::to_string(texCoordIndex);
+          const std::string expr = shaders::emitStageInToFloat4Expr(tcType, field);
           shader << "  dxmt9_texcoord" << stage << " = ";
           switch (comps) {
             case 1u:
-              shader << "float4(" << field << ", 0.0f, 1.0f, 1.0f)";
-              break;
-            case 3u:
-              shader << "float4(" << field << ", 1.0f)";
-              break;
-            case 4u:
-              shader << field;
+              shader << "float4((" << expr << ").x, 0.0f, 1.0f, 1.0f)";
               break;
             case 2u:
+              shader << "float4((" << expr << ").xy, 1.0f, 1.0f)";
+              break;
+            case 3u:
+              shader << "float4((" << expr << ").xyz, 1.0f)";
+              break;
+            case 4u:
             default:
-              shader << "float4(" << field << ", 1.0f, 1.0f)";
+              shader << expr;
               break;
           }
           shader << ";\n";
@@ -567,7 +652,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
           shader << "  dxmt9_texcoord" << stage << " = "
                  << texcoordLoadExpression(layout->texcoordStream[texCoordIndex],
                                            layout->texcoordOffset[texCoordIndex],
-                                           layout->texcoordComponents[texCoordIndex])
+                                           layout->texcoordComponents[texCoordIndex],
+                                           layout->texcoordType[texCoordIndex])
                  << ";\n";
         }
       }
@@ -616,33 +702,40 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
   out << shaders::makeShaderPrelude(preludeOptions);
   if (useStageIn && layout) {
     out << "struct VSIn {\n";
-    out << "  " << (layout->positionComponents == 4u ? "float4" : "float3")
+    out << "  " << shaders::vertexFormatInfo(layout->positionType).mslType
         << " aPos [[attribute(0)]];\n";
     if (layout->hasNormal) {
-      out << "  float3 aNormal [[attribute(1)]];\n";
+      out << "  " << shaders::vertexFormatInfo(layout->normalType).mslType
+          << " aNormal [[attribute(1)]];\n";
     }
     if (layout->hasDiffuse) {
-      out << "  float4 aDiffuse [[attribute(2)]];\n";
+      out << "  " << shaders::vertexFormatInfo(layout->diffuseType).mslType
+          << " aDiffuse [[attribute(2)]];\n";
     }
     if (layout->hasSpecular) {
-      out << "  float4 aSpecular [[attribute(3)]];\n";
+      out << "  " << shaders::vertexFormatInfo(layout->specularType).mslType
+          << " aSpecular [[attribute(3)]];\n";
     }
     if (layout->hasPointSize) {
-      out << "  float aPointSize [[attribute(4)]];\n";
+      out << "  " << shaders::vertexFormatInfo(layout->pointSizeType).mslType
+          << " aPointSize [[attribute(4)]];\n";
     }
     if (layout->hasBlendWeight) {
-      static constexpr const char* kBwTypes[] = {"float", "float2", "float3", "float4"};
-      out << "  " << kBwTypes[std::min<u32>(layout->blendWeightComponents, 4u) - 1u]
+      out << "  " << shaders::vertexFormatInfo(layout->blendWeightType).mslType
           << " aBlendWeight [[attribute(5)]];\n";
     }
     if (layout->hasBlendIndices) {
-      out << "  uint4 aBlendIndices [[attribute(6)]];\n";
+      const u8 biDescType =
+          (layout->blendIndicesType == static_cast<u8>(kD3DDeclTypeD3DColor))
+              ? static_cast<u8>(kD3DDeclTypeUByte4)
+              : layout->blendIndicesType;
+      out << "  " << shaders::vertexFormatInfo(biDescType).mslType
+          << " aBlendIndices [[attribute(6)]];\n";
     }
     for (u32 st = 0u; st < kMaxTextureStages; ++st) {
       if (!layout->hasTexcoord[st]) continue;
-      static constexpr const char* kTcTypes[] = {"float", "float2", "float3", "float4"};
-      out << "  " << kTcTypes[std::min<u32>(layout->texcoordComponents[st], 4u) - 1u] << " aTex"
-          << st << " [[attribute(" << (7u + st) << ")]];\n";
+      out << "  " << shaders::vertexFormatInfo(layout->texcoordType[st]).mslType << " aTex" << st
+          << " [[attribute(" << (7u + st) << ")]];\n";
     }
     out << "};\n";
   }
@@ -693,12 +786,13 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  VSOut out;\n";
     if (useStageIn) {
       out << "  (void)drawVolatile;\n";
-      out << "  float4 inPosition = stageIn.aPos;\n";
+      out << "  float4 inPosition = "
+          << shaders::emitStageInToFloat4Expr(layout->positionType, "stageIn.aPos") << ";\n";
     } else {
       emitPullStreamBases(out);
-      out << "  float4 inPosition = dxmt9_load_f32x4(" << streamBufferVar(layout->positionStream)
-          << ", " << streamBaseVar(layout->positionStream) << " + " << layout->positionOffset
-          << "u);\n";
+      out << "  float4 inPosition = "
+          << rawPullFloat4Expr(layout->positionType, layout->positionStream, layout->positionOffset)
+          << ";\n";
     }
     out << "  float clipW = fabs(inPosition.w) > 1.0e-8f ? (1.0f / inPosition.w) : 1.0f;\n";
     out << "  float2 viewportSize = max(ffpVs.viewportSize, float2(1.0f));\n";
@@ -713,20 +807,20 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  out.position = float4(ndc * clipW, inPosition.z * clipW, clipW);\n";
     if (shaders::vsoutEmitColor(context.vsOutLayout) && layout->hasDiffuse) {
       out << "  out.color = "
-          << (useStageIn ? std::string("stageIn.aDiffuse")
-                         : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->diffuseStream) + ", " +
-                            streamBaseVar(layout->diffuseStream) + " + " +
-                            std::to_string(layout->diffuseOffset) + "u)"))
+          << (useStageIn
+                  ? shaders::emitStageInToFloat4Expr(layout->diffuseType, "stageIn.aDiffuse")
+                  : rawPullFloat4Expr(layout->diffuseType, layout->diffuseStream,
+                                      layout->diffuseOffset))
           << ";\n";
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
       out << "  out.color = float4(1.0);\n";
     }
     if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
       out << "  out.secondaryColor = "
-          << (useStageIn ? std::string("stageIn.aSpecular")
-                         : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->specularStream) +
-                            ", " + streamBaseVar(layout->specularStream) + " + " +
-                            std::to_string(layout->specularOffset) + "u)"))
+          << (useStageIn
+                  ? shaders::emitStageInToFloat4Expr(layout->specularType, "stageIn.aSpecular")
+                  : rawPullFloat4Expr(layout->specularType, layout->specularStream,
+                                      layout->specularOffset))
           << ";\n";
     } else if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
       out << "  out.secondaryColor = float4(0.0);\n";
@@ -740,12 +834,14 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
       if (layout->hasPointSize) {
         if (useStageIn) {
-          out << "  float dxmt9_pointSize = stageIn.aPointSize;\n";
+          out << "  float dxmt9_pointSize = ("
+              << shaders::emitStageInToFloat4Expr(layout->pointSizeType, "stageIn.aPointSize")
+              << ").x;\n";
         } else {
-          out << "  float dxmt9_pointSize = dxmt9_load_f32("
-              << streamBufferVar(layout->pointSizeStream) << ", "
-              << streamBaseVar(layout->pointSizeStream) << " + " << layout->pointSizeOffset
-              << "u);\n";
+          out << "  float dxmt9_pointSize = ("
+              << rawPullFloat4Expr(layout->pointSizeType, layout->pointSizeStream,
+                                   layout->pointSizeOffset)
+              << ").x;\n";
         }
       } else {
         out << "  float dxmt9_pointSize = ffpVs.pointSize;\n";
@@ -761,40 +857,28 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  VSOut out;\n";
     if (useStageIn) {
       out << "  (void)drawVolatile;\n";
-      if (layout->positionComponents == 4) {
-        out << "  float4 inPosition = stageIn.aPos;\n";
-        out << "  inPosition.w = 1.0f;\n";
-      } else {
-        out << "  float4 inPosition = float4(stageIn.aPos, 1.0f);\n";
-      }
+      out << "  float4 inPosition = "
+          << shaders::emitStageInToFloat4Expr(layout->positionType, "stageIn.aPos") << ";\n";
+      // Wine `test_ffp_w` (visual.c:28095) proves untransformed POSITION inputs
+      // feed the FFP transform with W forced to 1.0.
+      out << "  inPosition.w = 1.0f;\n";
       if (layout->hasNormal) {
-        out << "  float3 inNormal = stageIn.aNormal;\n";
+        out << "  float3 inNormal = ("
+            << shaders::emitStageInToFloat4Expr(layout->normalType, "stageIn.aNormal")
+            << ").xyz;\n";
       } else {
         out << "  float3 inNormal = float3(0.0f);\n";
       }
     } else {
       emitPullStreamBases(out);
-      if (layout->positionComponents == 4) {
-        out << "  float4 inPosition = dxmt9_load_f32x4(" << streamBufferVar(layout->positionStream)
-            << ", " << streamBaseVar(layout->positionStream) << " + " << layout->positionOffset
-            << "u);\n";
-        // Wine `test_ffp_w` (visual.c:28095) proves D3DFVF_XYZW / FLOAT4
-        // POSITION inputs feed the FFP transform with W forced to 1.0, not
-        // the buffer value. The XYZ stay verbatim, only the homogeneous W is
-        // overridden before the WorldViewProjection multiply. This path is
-        // never taken for pre-transformed POSITIONT — that hits the
-        // `preTransformed` branch above.
-        out << "  inPosition.w = 1.0f;\n";
-      } else {
-        out << "  float4 inPosition = float4(dxmt9_load_f32x3("
-            << streamBufferVar(layout->positionStream) << ", "
-            << streamBaseVar(layout->positionStream) << " + " << layout->positionOffset
-            << "u), 1.0f);\n";
-      }
+      out << "  float4 inPosition = "
+          << rawPullFloat4Expr(layout->positionType, layout->positionStream, layout->positionOffset)
+          << ";\n";
+      out << "  inPosition.w = 1.0f;\n";
       if (layout->hasNormal) {
-        out << "  float3 inNormal = dxmt9_load_f32x3(" << streamBufferVar(layout->normalStream)
-            << ", " << streamBaseVar(layout->normalStream) << " + " << layout->normalOffset
-            << "u);\n";
+        out << "  float3 inNormal = ("
+            << rawPullFloat4Expr(layout->normalType, layout->normalStream, layout->normalOffset)
+            << ").xyz;\n";
       } else {
         // D3DRS_LIGHTING specifies dot(N, L) == 0 when NORMAL is absent.
         out << "  float3 inNormal = float3(0.0f);\n";
@@ -853,44 +937,42 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  uint4 blendMatrixIndices = uint4(0u, 1u, 2u, 3u);\n";
       if (useStageIn) {
         if (!rigidIndexed0) {
-          if (layout->blendWeightComponents == 1) {
-            out << "  blendWeights.x = stageIn.aBlendWeight;\n";
-          } else if (layout->blendWeightComponents == 2) {
-            out << "  blendWeights.xy = stageIn.aBlendWeight;\n";
-          } else if (layout->blendWeightComponents == 3) {
-            out << "  blendWeights.xyz = stageIn.aBlendWeight;\n";
-          } else {
-            out << "  blendWeights = stageIn.aBlendWeight;\n";
-          }
+          out << "  blendWeights = "
+              << shaders::emitStageInToFloat4Expr(layout->blendWeightType, "stageIn.aBlendWeight")
+              << ";\n";
         }
         if (indexedBlend) {
-          out << (layout->blendIndicesIsD3dColor
-                      ? "  blendMatrixIndices = uint4(stageIn.aBlendIndices.zyxw);\n"
-                      : "  blendMatrixIndices = uint4(stageIn.aBlendIndices);\n");
+          if (layout->blendIndicesIsD3dColor) {
+            out << "  blendMatrixIndices = uint4(stageIn.aBlendIndices.zyxw);\n";
+          } else if (layout->blendIndicesType == static_cast<u8>(kD3DDeclTypeUByte4)) {
+            out << "  blendMatrixIndices = uint4(stageIn.aBlendIndices);\n";
+          } else {
+            out << "  blendMatrixIndices = uint4("
+                << shaders::emitStageInToFloat4Expr(layout->blendIndicesType,
+                                                    "stageIn.aBlendIndices")
+                << ");\n";
+          }
         }
       } else {
         if (!rigidIndexed0) {
-          const std::string bwBuf = streamBufferVar(layout->blendWeightStream);
-          const std::string bwBase = streamBaseVar(layout->blendWeightStream);
-          if (layout->blendWeightComponents == 1) {
-            out << "  blendWeights.x = dxmt9_load_f32(" << bwBuf << ", " << bwBase << " + "
-                << layout->blendWeightOffset << "u);\n";
-          } else if (layout->blendWeightComponents == 2) {
-            out << "  blendWeights.xy = dxmt9_load_f32x2(" << bwBuf << ", " << bwBase << " + "
-                << layout->blendWeightOffset << "u);\n";
-          } else if (layout->blendWeightComponents == 3) {
-            out << "  blendWeights.xyz = dxmt9_load_f32x3(" << bwBuf << ", " << bwBase << " + "
-                << layout->blendWeightOffset << "u);\n";
-          } else {
-            out << "  blendWeights = dxmt9_load_f32x4(" << bwBuf << ", " << bwBase << " + "
-                << layout->blendWeightOffset << "u);\n";
-          }
+          out << "  blendWeights = "
+              << rawPullFloat4Expr(layout->blendWeightType, layout->blendWeightStream,
+                                   layout->blendWeightOffset)
+              << ";\n";
         }
         if (indexedBlend) {
-          out << "  float4 rawBlendIndices = dxmt9_load_u8x4("
-              << streamBufferVar(layout->blendIndicesStream) << ", "
-              << streamBaseVar(layout->blendIndicesStream) << " + " << layout->blendIndicesOffset
-              << "u);\n";
+          if (layout->blendIndicesIsD3dColor ||
+              layout->blendIndicesType == static_cast<u8>(kD3DDeclTypeUByte4)) {
+            out << "  float4 rawBlendIndices = dxmt9_load_u8x4("
+                << streamBufferVar(layout->blendIndicesStream) << ", "
+                << streamBaseVar(layout->blendIndicesStream) << " + " << layout->blendIndicesOffset
+                << "u);\n";
+          } else {
+            out << "  float4 rawBlendIndices = "
+                << rawPullFloat4Expr(layout->blendIndicesType, layout->blendIndicesStream,
+                                     layout->blendIndicesOffset)
+                << ";\n";
+          }
           if (layout->blendIndicesIsD3dColor) {
             out << "  blendMatrixIndices = uint4(uint(rawBlendIndices.z), "
                    "uint(rawBlendIndices.y),\n";
@@ -1009,20 +1091,20 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  out.position.xy += ffpVs.halfPixelFixup * out.position.w;\n";
     if (shaders::vsoutEmitColor(context.vsOutLayout) && layout->hasDiffuse) {
       out << "  out.color = "
-          << (useStageIn ? std::string("stageIn.aDiffuse")
-                         : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->diffuseStream) + ", " +
-                            streamBaseVar(layout->diffuseStream) + " + " +
-                            std::to_string(layout->diffuseOffset) + "u)"))
+          << (useStageIn
+                  ? shaders::emitStageInToFloat4Expr(layout->diffuseType, "stageIn.aDiffuse")
+                  : rawPullFloat4Expr(layout->diffuseType, layout->diffuseStream,
+                                      layout->diffuseOffset))
           << ";\n";
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
       out << "  out.color = float4(1.0);\n";
     }
     if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
       out << "  out.secondaryColor = "
-          << (useStageIn ? std::string("stageIn.aSpecular")
-                         : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->specularStream) +
-                            ", " + streamBaseVar(layout->specularStream) + " + " +
-                            std::to_string(layout->specularOffset) + "u)"))
+          << (useStageIn
+                  ? shaders::emitStageInToFloat4Expr(layout->specularType, "stageIn.aSpecular")
+                  : rawPullFloat4Expr(layout->specularType, layout->specularStream,
+                                      layout->specularOffset))
           << ";\n";
     } else if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
       out << "  out.secondaryColor = float4(0.0);\n";
@@ -1040,12 +1122,14 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
       if (layout->hasPointSize) {
         if (useStageIn) {
-          out << "  float dxmt9_pointSize = stageIn.aPointSize;\n";
+          out << "  float dxmt9_pointSize = ("
+              << shaders::emitStageInToFloat4Expr(layout->pointSizeType, "stageIn.aPointSize")
+              << ").x;\n";
         } else {
-          out << "  float dxmt9_pointSize = dxmt9_load_f32("
-              << streamBufferVar(layout->pointSizeStream) << ", "
-              << streamBaseVar(layout->pointSizeStream) << " + " << layout->pointSizeOffset
-              << "u);\n";
+          out << "  float dxmt9_pointSize = ("
+              << rawPullFloat4Expr(layout->pointSizeType, layout->pointSizeStream,
+                                   layout->pointSizeOffset)
+              << ").x;\n";
         }
       } else {
         out << "  float dxmt9_pointSize = ffpVs.pointSize;\n";
@@ -1106,19 +1190,19 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       shaders::vsoutEmitColor(context.vsOutLayout)
           ? std::string("out.color")
           : ((layout && !layout->preTransformed && layout->hasDiffuse)
-                 ? (useStageIn ? std::string("stageIn.aDiffuse")
-                               : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->diffuseStream) +
-                                  ", " + streamBaseVar(layout->diffuseStream) + " + " +
-                                  std::to_string(layout->diffuseOffset) + "u)"))
+                 ? (useStageIn ? shaders::emitStageInToFloat4Expr(layout->diffuseType,
+                                                                  "stageIn.aDiffuse")
+                               : rawPullFloat4Expr(layout->diffuseType, layout->diffuseStream,
+                                                   layout->diffuseOffset))
                  : std::string("float4(1.0)"));
   const std::string lightingSpecularExpr =
       shaders::vsoutEmitSecondaryColor(context.vsOutLayout)
           ? std::string("out.secondaryColor")
           : ((layout && !layout->preTransformed && layout->hasSpecular)
-                 ? (useStageIn ? std::string("stageIn.aSpecular")
-                               : ("dxmt9_load_d3dcolor(" + streamBufferVar(layout->specularStream) +
-                                  ", " + streamBaseVar(layout->specularStream) + " + " +
-                                  std::to_string(layout->specularOffset) + "u)"))
+                 ? (useStageIn ? shaders::emitStageInToFloat4Expr(layout->specularType,
+                                                                  "stageIn.aSpecular")
+                               : rawPullFloat4Expr(layout->specularType, layout->specularStream,
+                                                   layout->specularOffset))
                  : std::string("float4(0.0)"));
   emitLightingBlock(out, key, context.vsOutLayout, layout && layout->preTransformed,
                     lightingDiffuseExpr, lightingSpecularExpr);

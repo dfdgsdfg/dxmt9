@@ -785,20 +785,23 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   };
 
   // Load diffuse / specular / pointSize / texcoords on demand, caching each attribute once.
-  const u8 posType = static_cast<u8>(layout->positionComponents == 4u ? ffp::kD3DDeclTypeFloat4
-                                                                      : ffp::kD3DDeclTypeFloat3);
+  const u8 posType =
+      layout->positionType <= 16u
+          ? layout->positionType
+          : static_cast<u8>(layout->positionComponents == 4u ? ffp::kD3DDeclTypeFloat4
+                                                             : ffp::kD3DDeclTypeFloat3);
   ValueId rawPos =
       registerAttr(0u, layout->positionStream, static_cast<u16>(layout->positionOffset), posType);
 
   ValueId diffuseVal =
       layout->hasDiffuse
           ? registerAttr(2u, layout->diffuseStream, static_cast<u16>(layout->diffuseOffset),
-                         static_cast<u8>(ffp::kD3DDeclTypeD3DColor))
+                         layout->diffuseType)
           : b.cF4Splat(1.0f);
   ValueId specularVal =
       layout->hasSpecular
           ? registerAttr(3u, layout->specularStream, static_cast<u16>(layout->specularOffset),
-                         static_cast<u8>(ffp::kD3DDeclTypeD3DColor))
+                         layout->specularType)
           : b.cF4Splat(0.0f);
 
   std::array<ValueId, kMaxTextureStages> loadedTexAttrs{};
@@ -808,7 +811,9 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     }
     if (!loadedTexAttrs[tcIdx].valid()) {
       const u32 comps = layout->texcoordComponents[tcIdx];
-      const u8 tcType = static_cast<u8>(ffp::kD3DDeclTypeFloat1 + (comps - 1u));
+      const u8 tcType = layout->texcoordType[tcIdx] <= 16u
+                            ? layout->texcoordType[tcIdx]
+                            : static_cast<u8>(ffp::kD3DDeclTypeFloat1 + (comps - 1u));
       const ValueId raw = registerAttr(7u + tcIdx, layout->texcoordStream[tcIdx],
                                        static_cast<u16>(layout->texcoordOffset[tcIdx]), tcType);
       // Match `makeFfpVertexSource` exact component fill (z=1.0, w=1.0 for 1/2-comp texcoords!).
@@ -854,7 +859,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     const ValueId inNormal =
         layout->hasNormal
             ? b.merge4(registerAttr(1u, layout->normalStream, static_cast<u16>(layout->normalOffset),
-                                    static_cast<u8>(ffp::kD3DDeclTypeFloat3)),
+                                    layout->normalType),
                        b.cF4Splat(0.0f), 0x8u)
             : b.cF4Splat(0.0f);
 
@@ -888,7 +893,9 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
         w[0] = b.cF(1.0f);
       } else {
         const u32 bwComps = std::clamp<u32>(layout->blendWeightComponents, 1u, 4u);
-        const u8 bwType = static_cast<u8>(ffp::kD3DDeclTypeFloat1 + (bwComps - 1u));
+        const u8 bwType = layout->blendWeightType <= 16u
+                              ? layout->blendWeightType
+                              : static_cast<u8>(ffp::kD3DDeclTypeFloat1 + (bwComps - 1u));
         const ValueId rawBw = registerAttr(5u, layout->blendWeightStream,
                                            static_cast<u16>(layout->blendWeightOffset), bwType);
         const ValueId bwClamped = b.sat4(rawBw);
@@ -903,9 +910,12 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
       const bool indexed = indexedBlend;
       ValueId rawIndices{};
       if (indexed) {
+        const u8 biType =
+            (layout->blendIndicesType == static_cast<u8>(ffp::kD3DDeclTypeD3DColor))
+                ? static_cast<u8>(ffp::kD3DDeclTypeUByte4)
+                : layout->blendIndicesType;
         rawIndices = registerAttr(6u, layout->blendIndicesStream,
-                                  static_cast<u16>(layout->blendIndicesOffset),
-                                  static_cast<u8>(ffp::kD3DDeclTypeUByte4));
+                                  static_cast<u16>(layout->blendIndicesOffset), biType);
       }
 
       // Pre-evaluate all 4 blend matrices once when indexed, or directly when non-indexed.
@@ -1176,7 +1186,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     ValueId psize = layout->hasPointSize
                         ? b.lane(registerAttr(4u, layout->pointSizeStream,
                                               static_cast<u16>(layout->pointSizeOffset),
-                                              static_cast<u8>(ffp::kD3DDeclTypeFloat1)),
+                                              layout->pointSizeType),
                                  0u)
                         : b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSize));
     if (shaders::generated::pointScaleActive(layout->preTransformed, key.pointScaleEnable)) {

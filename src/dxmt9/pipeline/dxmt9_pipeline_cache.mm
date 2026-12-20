@@ -529,14 +529,22 @@ u64 hashShaderBytecodeIdentity(const core::ShaderRef& ref) noexcept {
   return 0u;
 }
 
-u64 hashVertexDeclForStageCache(const core::VertexDeclSnapshot& decl) noexcept {
+u64 hashVertexDeclForStageCache(const core::VertexDeclSnapshot& decl,
+                                bool includeStreamStrides) noexcept {
   u64 h = 14695981039346656037ull;
   auto m = [&](u64 v) {
     h ^= v;
     h *= 1099511628211ull;
   };
   m(decl.fvf);
-  m(decl.streams[0].stride);
+  if (includeStreamStrides) {
+    // RawBufferPull bakes streams[1..15].stride directly into emitted AIR/MSL;
+    // include every stream stride so different multi-stream strides never
+    // alias in the stage IR/AIR cache.
+    for (unsigned s = 0u; s < core::kMaxStreams; ++s) {
+      m(decl.streams[s].stride);
+    }
+  }
   m(decl.elements.size());
   for (const auto& el : decl.elements) {
     m((static_cast<u64>(el.stream) << 48u) | (static_cast<u64>(el.offset) << 32u) |
@@ -552,7 +560,7 @@ StageIrCacheKey makeStageIrCacheKey(bool isVertex, const core::ShaderRef& shader
   k.bytecodeHash = hashShaderBytecodeIdentity(shader);
   k.isVertex = isVertex;
   if (isVertex) {
-    k.vertexDeclHash = hashVertexDeclForStageCache(ctx.vertexDecl);
+    k.vertexDeclHash = hashVertexDeclForStageCache(ctx.vertexDecl, !ctx.useStageInVertexFetch);
     k.clipPlaneMask = ctx.clipPlaneMask;
   } else {
     k.tex0Bound = !ctx.textures.empty() && ctx.textures[0];
@@ -598,7 +606,7 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
     h *= 1099511628211ull;
   };
   if (isVertex) {
-    m(hashVertexDeclForStageCache(ctx.vertexDecl));
+    m(hashVertexDeclForStageCache(ctx.vertexDecl, !ctx.useStageInVertexFetch));
     m(ctx.useStageInVertexFetch ? 1ull : 0ull);
     m(key.vertexDescriptorHash);
     m(ctx.clipPlaneMask);

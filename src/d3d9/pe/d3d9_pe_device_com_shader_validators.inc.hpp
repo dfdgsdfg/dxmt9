@@ -58,12 +58,16 @@
       if (e.Type != D3DDECLTYPE_UNUSED) return D3DERR_INVALIDCALL;
       return S_OK;
     }
+    if (e.Stream >= D9C_DRAW_PACKET_MAX_STREAMS) {
+      return D3DERR_INVALIDCALL;
+    }
     if (e.Type == D3DDECLTYPE_UNUSED) {
       /* In-band UNUSED — Wine surfaces this as E_FAIL. */
       return E_FAIL;
     }
-    if (vertexElementTypeSize(e.Type) == 0) {
-      /* Unknown type (non-UNUSED, non-recognized). */
+    if (vertexElementTypeSize(e.Type) == 0 || e.Method > D3DDECLMETHOD_LOOKUPPRESAMPLED ||
+        e.Usage > D3DDECLUSAGE_SAMPLE) {
+      /* Unknown type/method/usage (non-UNUSED, non-recognized). */
       return D3DERR_INVALIDCALL;
     }
     /* All D3D9 element types are 32-bit word aligned.

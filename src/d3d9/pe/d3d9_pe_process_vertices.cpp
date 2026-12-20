@@ -868,13 +868,15 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
   auto requireDiffuseRead = [&]() -> bool {
     if (!srcLayout.diffuse) return false;
     srcReadBytes[srcLayout.diffuseStream] =
-        std::max(srcReadBytes[srcLayout.diffuseStream], srcLayout.diffuseOffset + 4u);
+        std::max(srcReadBytes[srcLayout.diffuseStream],
+                 srcLayout.diffuseOffset + srcLayout.diffuseBytes);
     return true;
   };
   auto requireSpecularRead = [&]() -> bool {
     if (!srcLayout.specular) return false;
     srcReadBytes[srcLayout.specularStream] =
-        std::max(srcReadBytes[srcLayout.specularStream], srcLayout.specularOffset + 4u);
+        std::max(srcReadBytes[srcLayout.specularStream],
+                 srcLayout.specularOffset + srcLayout.specularBytes);
     return true;
   };
   auto requireMaterialColorRead = [&](DWORD source) -> bool {
@@ -1197,14 +1199,6 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
                                      srcLayout.positionOffset;
         return decodeProcessDeclVector(positionSource, srcLayout.positionType,
                                        srcLayout.positionBytes, regs.input[reg]);
-      };
-      auto loadColorInput = [&](int reg, UINT stream, UINT offset) {
-        if (reg < 0 || static_cast<size_t>(reg) >= regs.input.size()) return false;
-        DWORD color = 0;
-        const auto* colorSource = srcBase[stream] + sourceOffset(stream, i) + offset;
-        std::memcpy(&color, colorSource, sizeof(color));
-        unpackD3DColor(color, regs.input[reg].data());
-        return true;
       };
       auto loadDeclVectorInput = [&](int reg, UINT stream, UINT offset, UINT type, UINT bytes) {
         if (reg < 0 || static_cast<size_t>(reg) >= regs.input.size()) return false;
@@ -1532,14 +1526,16 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
         break;
       }
       if (inputLoadGate(shaderIo.inputDiffuse) &&
-          !loadColorInput(shaderIo.inputDiffuse, srcLayout.diffuseStream,
-                          srcLayout.diffuseOffset)) {
+          !loadDeclVectorInput(shaderIo.inputDiffuse, srcLayout.diffuseStream,
+                               srcLayout.diffuseOffset, srcLayout.diffuseType,
+                               srcLayout.diffuseBytes)) {
         hr = D3DERR_INVALIDCALL;
         break;
       }
       if (inputLoadGate(shaderIo.inputSpecular) &&
-          !loadColorInput(shaderIo.inputSpecular, srcLayout.specularStream,
-                          srcLayout.specularOffset)) {
+          !loadDeclVectorInput(shaderIo.inputSpecular, srcLayout.specularStream,
+                               srcLayout.specularOffset, srcLayout.specularType,
+                               srcLayout.specularBytes)) {
         hr = D3DERR_INVALIDCALL;
         break;
       }
@@ -1747,19 +1743,31 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
           }
           UINT stream = 0;
           UINT offset = 0;
+          UINT colorType = D3DDECLTYPE_D3DCOLOR;
+          UINT colorBytes = 4u;
           if (source == D3DMCS_COLOR1 && srcLayout.diffuse) {
             stream = srcLayout.diffuseStream;
             offset = srcLayout.diffuseOffset;
+            colorType = srcLayout.diffuseType;
+            colorBytes = srcLayout.diffuseBytes;
           } else if (source == D3DMCS_COLOR2 && srcLayout.specular) {
             stream = srcLayout.specularStream;
             offset = srcLayout.specularOffset;
+            colorType = srcLayout.specularType;
+            colorBytes = srcLayout.specularBytes;
           } else {
             return false;
           }
-          DWORD color = 0;
           const auto* colorSource = srcBase[stream] + sourceOffset(stream, i) + offset;
-          std::memcpy(&color, colorSource, sizeof(color));
-          target = d3dColorToRgba(color);
+          if (colorType == D3DDECLTYPE_D3DCOLOR) {
+            DWORD color = 0;
+            std::memcpy(&color, colorSource, sizeof(color));
+            target = d3dColorToRgba(color);
+          } else {
+            std::array<float, 4> decoded{};
+            if (!decodeProcessDeclVector(colorSource, colorType, colorBytes, decoded)) return false;
+            target = D9CColorRGBA{decoded[0], decoded[1], decoded[2], decoded[3]};
+          }
           return true;
         };
         if (!readMaterialColor(renderStateValue(D3DRS_DIFFUSEMATERIALSOURCE), material.diffuse) ||
@@ -1791,7 +1799,18 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
         const auto* diffuseSource = srcBase[srcLayout.diffuseStream] +
                                     sourceOffset(srcLayout.diffuseStream, i) +
                                     srcLayout.diffuseOffset;
-        std::memcpy(dstVertex + dstLayout.diffuseOffset, diffuseSource, 4u);
+        if (srcLayout.diffuseType == D3DDECLTYPE_D3DCOLOR) {
+          std::memcpy(dstVertex + dstLayout.diffuseOffset, diffuseSource, 4u);
+        } else {
+          std::array<float, 4> decoded{};
+          if (!decodeProcessDeclVector(diffuseSource, srcLayout.diffuseType, srcLayout.diffuseBytes,
+                                       decoded)) {
+            hr = D3DERR_INVALIDCALL;
+            break;
+          }
+          const DWORD color = packD3DColor(decoded.data());
+          std::memcpy(dstVertex + dstLayout.diffuseOffset, &color, sizeof(color));
+        }
       }
     }
     if (dstLayout.specular) {
@@ -1805,7 +1824,18 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
         const auto* specularSource = srcBase[srcLayout.specularStream] +
                                      sourceOffset(srcLayout.specularStream, i) +
                                      srcLayout.specularOffset;
-        std::memcpy(dstVertex + dstLayout.specularOffset, specularSource, 4u);
+        if (srcLayout.specularType == D3DDECLTYPE_D3DCOLOR) {
+          std::memcpy(dstVertex + dstLayout.specularOffset, specularSource, 4u);
+        } else {
+          std::array<float, 4> decoded{};
+          if (!decodeProcessDeclVector(specularSource, srcLayout.specularType,
+                                       srcLayout.specularBytes, decoded)) {
+            hr = D3DERR_INVALIDCALL;
+            break;
+          }
+          const DWORD color = packD3DColor(decoded.data());
+          std::memcpy(dstVertex + dstLayout.specularOffset, &color, sizeof(color));
+        }
       }
     }
     for (UINT tex = 0; tex < dstLayout.texCount; ++tex) {

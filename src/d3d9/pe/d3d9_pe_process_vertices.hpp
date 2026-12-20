@@ -39,8 +39,12 @@ struct FvfProcessLayout {
   UINT psizeOffset = 0;
   UINT diffuseStream = 0;
   UINT diffuseOffset = 0;
+  UINT diffuseType = D3DDECLTYPE_D3DCOLOR;
+  UINT diffuseBytes = 4u;
   UINT specularStream = 0;
   UINT specularOffset = 0;
+  UINT specularType = D3DDECLTYPE_D3DCOLOR;
+  UINT specularBytes = 4u;
   UINT texStream[8]{};
   UINT texOffset[8]{};
   UINT texBytes[8]{};

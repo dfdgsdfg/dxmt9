@@ -1360,14 +1360,19 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             if (currentState.streams[i].handle) pfFacts.nonNullMask |= (1u << i);
           }
           std::optional<shaders::VertexDescriptorSpec> prefetchStageInOpt;
+          std::optional<ffp::FixedFunctionVertexLayout> prefetchFfpLayout;
           if (vsRef.isBytecode()) {
             prefetchStageInOpt = shaders::buildProgrammableVertexDescriptorSpec(
                 cachedDeclSnapshot_, vsUsagePtr->vertexInputs, pfFacts, false, 0);
           } else {
-            const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
-            if (fixedLayout) {
-              if (pfFacts.strides[0] == 0u) pfFacts.strides[0] = fixedLayout->stride;
-              prefetchStageInOpt = ffp::buildFfpVertexDescriptorSpec(*fixedLayout, pfFacts);
+            VertexDeclSnapshot ffpDecl = cachedDeclSnapshot_;
+            for (unsigned i = 0; i < kMaxStreams; ++i) {
+              ffpDecl.streams[i].stride = currentState.streams[i].stride;
+            }
+            prefetchFfpLayout = ffp::decodeFixedFunctionVertexLayout(ffpDecl);
+            if (prefetchFfpLayout) {
+              if (pfFacts.strides[0] == 0u) pfFacts.strides[0] = prefetchFfpLayout->stride;
+              prefetchStageInOpt = ffp::buildFfpVertexDescriptorSpec(*prefetchFfpLayout, pfFacts);
             }
           }
           if (prefetchStageInOpt) {
@@ -1378,11 +1383,24 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         }
         // Match live draw declHash canonicalization: StageIn zeroes stream
         // strides in declHash because dynamic vertex strides decouple PSOs.
-        VertexDeclSnapshot pfDecl = cachedDeclSnapshot_;
-        for (unsigned i = 0; i < kMaxStreams; ++i) {
-          pfDecl.streams[i].stride = prefetchUseStageIn ? 0u : currentState.streams[i].stride;
+        u64 declHash = 0u;
+        if (vsRef.isBytecode()) {
+          VertexDeclSnapshot pfDecl = cachedDeclSnapshot_;
+          for (unsigned i = 0; i < kMaxStreams; ++i) {
+            pfDecl.streams[i].stride = prefetchUseStageIn ? 0u : currentState.streams[i].stride;
+          }
+          declHash = ffp::hashVertexDeclaration(pfDecl);
+        } else {
+          VertexDeclSnapshot pfDecl = cachedDeclSnapshot_;
+          for (unsigned i = 0; i < kMaxStreams; ++i) {
+            pfDecl.streams[i].stride = currentState.streams[i].stride;
+          }
+          const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(pfDecl);
+          declHash = fixedLayout
+                         ? (prefetchUseStageIn ? ffp::hashFixedFunctionLayoutForStageIn(*fixedLayout)
+                                               : fixedLayout->hash)
+                         : ffp::hashVertexDeclaration(pfDecl);
         }
-        const auto declHash = ffp::hashVertexDeclaration(pfDecl);
         const auto clipMask = currentState.renderStates[RS_CLIPPING]
                                   ? currentState.renderStates[RS_CLIP_PLANE_ENABLE]
                                   : 0u;

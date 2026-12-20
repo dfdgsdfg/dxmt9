@@ -296,7 +296,7 @@ def handleRuntimePart? (toks : Array String) : Option String :=
         | some st, some us, some ui, some dt, some nn, some vo, some strd, some frq =>
           let ac := classifyFfpDeclAttribute st us ui dt
           let sl := ffpStreamBufferSlot st
-          let cp := ffpFloatDeclComponents dt
+          let cp := ffpDeclTypeComponents dt
           let el := ffpStageInStreamEligible st nn vo strd frq
           s!"{ac} {sl} {cp} {bool01 el}"
         | _, _, _, _, _, _, _, _ => "ERR"

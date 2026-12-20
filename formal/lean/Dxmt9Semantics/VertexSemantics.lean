@@ -334,28 +334,40 @@ def ffpStreamBufferSlot (stream : Nat) : Nat :=
 def ffpFloatDeclComponents (declType : Nat) : Nat :=
   if declType <= 3 then declType + 1 else 0
 
+/-- Semantic lane count (1..4) for all 17 D3D9 `D3DDECLTYPE` values (`0..16`),
+    matching `D3D9` vertex fetch defaults (`float1->1`, `2-comp->2`, `3-comp->3`,
+    `4-comp->4`), `0` for out-of-range types. -/
+def ffpDeclTypeComponents (declType : Nat) : Nat :=
+  if declType == 0 then 1
+  else if declType == 1 || declType == 6 || declType == 9 || declType == 11 || declType == 15 then 2
+  else if declType == 2 || declType == 13 || declType == 14 then 3
+  else if declType <= 16 then 4
+  else 0
+
 /-- Canonical FFP attribute classification for a D3D9 `D3DVERTEXELEMENT9` across
-    ALL valid streams `0..15` (`0` = ignored/unrecognized):
-    - `1` = PositionT (`usage=9, idx=0, FLOAT4`)
-    - `2` = Position  (`usage=0, idx=0, FLOAT3|FLOAT4`)
-    - `3` = Normal    (`usage=3, idx=0, FLOAT3|FLOAT4`)
-    - `4` = Diffuse   (`usage=10, idx=0, D3DCOLOR`)
-    - `5` = Specular  (`usage=10, idx=1, D3DCOLOR`)
-    - `6` = PointSize (`usage=4, idx=0, FLOAT1`)
-    - `7` = BlendWeight (`usage=1, idx=0, FLOAT1..FLOAT4`)
-    - `8` = BlendIndices (`usage=2, idx=0, D3DCOLOR|UBYTE4`)
-    - `9..16` = Texcoord0..7 (`usage=5, idx<8, FLOAT1..FLOAT4`, code `9 + idx`). -/
+    ALL valid streams `0..15` and ALL 17 valid `D3DDECLTYPE` values `0..16`
+    (Wine `visual.c:fixed_function_decl_test`, DXVK `d3d9_vertex_declaration.cpp`;
+    `0` = ignored/unrecognized):
+    - `1` = PositionT (`usage=9, idx=0, type 0..16`)
+    - `2` = Position  (`usage=0, idx=0, type 0..16`)
+    - `3` = Normal    (`usage=3, idx=0, type 0..16`)
+    - `4` = Diffuse   (`usage=10, idx=0, type 0..16`)
+    - `5` = Specular  (`usage=10, idx=1, type 0..16`)
+    - `6` = PointSize (`usage=4, idx=0, type 0..16`)
+    - `7` = BlendWeight (`usage=1, idx=0, type 0..16`)
+    - `8` = BlendIndices (`usage=2, idx=0, type 0..16`)
+    - `9..16` = Texcoord0..7 (`usage=5, idx<8, type 0..16`, code `9 + idx`). -/
 def classifyFfpDeclAttribute (stream usage usageIndex declType : Nat) : Nat :=
-  if stream >= kMaxVertexStreams then 0
-  else if usage == 9 && usageIndex == 0 && declType == 3 then 1
-  else if usage == 0 && usageIndex == 0 && (declType == 2 || declType == 3) then 2
-  else if usage == 3 && usageIndex == 0 && (declType == 2 || declType == 3) then 3
-  else if usage == 10 && usageIndex == 0 && declType == 4 then 4
-  else if usage == 10 && usageIndex == 1 && declType == 4 then 5
-  else if usage == 4 && usageIndex == 0 && declType == 0 then 6
-  else if usage == 1 && usageIndex == 0 && declType <= 3 then 7
-  else if usage == 2 && usageIndex == 0 && (declType == 4 || declType == 5) then 8
-  else if usage == 5 && usageIndex < 8 && declType <= 3 then 9 + usageIndex
+  if stream >= kMaxVertexStreams || declType > 16 then 0
+  else if usage == 9 && usageIndex == 0 then 1
+  else if usage == 0 && usageIndex == 0 then 2
+  else if usage == 3 && usageIndex == 0 then 3
+  else if usage == 10 && usageIndex == 0 then 4
+  else if usage == 10 && usageIndex == 1 then 5
+  else if usage == 4 && usageIndex == 0 then 6
+  else if usage == 1 && usageIndex == 0 then 7
+  else if usage == 2 && usageIndex == 0 then 8
+  else if usage == 5 && usageIndex < 8 then 9 + usageIndex
   else 0
 
 /-- Runtime StageIn stream eligibility predicate shared by multi-stream FFP
@@ -428,6 +440,29 @@ theorem buggy_stream0_only_ffp_drops_multistream_refuted :
     ffpStreamBufferSlot 1 = 6 ∧
     buggyClassify 2 5 0 1 = 0 ∧ classifyFfpDeclAttribute 2 5 0 1 = 9 ∧
     ffpStreamBufferSlot 2 = 7 := by
+  decide
+
+/-- **R-VERIF-23.5 (5)**: All 17 D3D9 `D3DDECLTYPE` values (`0..16`) yield valid
+    1..4 component counts and are accepted across all 16 streams for FFP COLOR0
+    (e.g. `UBYTE4N`/`USHORT4N`/`FLOAT4` in Wine `fixed_function_decl_test`),
+    NORMAL, and TEXCOORD0..7. -/
+theorem ffp_decl_accepts_all_17_types_across_all_streams (stream : Fin 16) (dt : Fin 17) :
+    let c := ffpDeclTypeComponents dt.val
+    1 ≤ c ∧ c ≤ 4 ∧
+    classifyFfpDeclAttribute stream.val 10 0 dt.val = 4 ∧
+    classifyFfpDeclAttribute stream.val 3 0 dt.val = 3 ∧
+    classifyFfpDeclAttribute stream.val 5 0 dt.val = 9 := by
+  revert stream dt
+  decide
+
+/-- **R-VERIF-23.5 (6)** (negative control): Refutes restricting FFP `COLOR0` to
+    `D3DCOLOR (4)`, which silently dropped `UBYTE4N (8)`, `USHORT4N (12)`, and
+    `FLOAT4 (3)` vertex colors in Wine `fixed_function_decl_test`. -/
+theorem buggy_d3dcolor_only_ffp_drops_ubyte4n_float4_color_refuted :
+    let buggyColorOnly := fun dt => if dt == 4 then 4 else 0
+    buggyColorOnly 8 = 0 ∧ classifyFfpDeclAttribute 0 10 0 8 = 4 ∧
+    buggyColorOnly 12 = 0 ∧ classifyFfpDeclAttribute 1 10 0 12 = 4 ∧
+    buggyColorOnly 3 = 0 ∧ classifyFfpDeclAttribute 0 10 0 3 = 4 := by
   decide
 
 end Dxmt9Semantics.Vertex
