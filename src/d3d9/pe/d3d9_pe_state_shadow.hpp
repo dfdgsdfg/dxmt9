@@ -3,7 +3,7 @@
 #include "d3d9_pe_state_tables.hpp"
 #include "d3d9_pe_state_views.hpp"
 
-struct PeHotStateShadow;
+class PeHotStateShadow;
 
 class LiveShadow {
 public:
@@ -140,7 +140,7 @@ private:
   SplitFixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots> samplerStates_{};
   // Cold 17.1 KB FFP transform table lazily allocated only on first SetTransform.
   std::unique_ptr<SplitFixedTransformTable> transforms_{};
-  friend struct PeHotStateShadow;
+  friend class PeHotStateShadow;
 };
 
 // One-word summary bits for `PendingDelta::pendingCategoryMask_`.
@@ -239,7 +239,7 @@ private:
     pendingLightEnableMask_ = 0;
   }
 
-  friend struct PeHotStateShadow;
+  friend class PeHotStateShadow;
 };
 
 class StateBlockRecorded {
@@ -586,8 +586,7 @@ private:
 
 #undef DXMT9_STATEBLOCK_APPLY_PHYSICAL_INVENTORY
 
-struct PeHotStateShadow : LiveShadow, PendingDelta {
-private:
+class PeHotStateShadow : public LiveShadow, public PendingDelta {
   class Maintenance {
   public:
     // Scalar domains are only mutable through this capability.  The
@@ -657,7 +656,7 @@ private:
       shadow_.bumpPendingGeneration();
     }
     PeHotStateShadow& shadow_;
-    friend struct PeHotStateShadow;
+    friend class PeHotStateShadow;
 
   public:
     ~Maintenance() noexcept { shadow_.recomputePendingCategoryMask(); }
@@ -841,7 +840,7 @@ public:
   private:
     explicit Transition(PeHotStateShadow& shadow) noexcept : shadow_(shadow) {}
     PeHotStateShadow& shadow_;
-    friend struct PeHotStateShadow;
+    friend class PeHotStateShadow;
   };
 
   // Immutable, ticket-scoped view of the PendingDelta frontier.  The view
@@ -898,7 +897,7 @@ public:
         : shadow_(&shadow), ticket_(ticket) {}
     const PeHotStateShadow* shadow_ = nullptr;
     PendingDeltaTicket ticket_{};
-    friend struct PeHotStateShadow;
+    friend class PeHotStateShadow;
   };
 
   PendingDeltaView pendingDeltaView(PendingDeltaTicket ticket = {}) const noexcept {
@@ -976,7 +975,7 @@ public:
   private:
     explicit Snapshot(const PeHotStateShadow& shadow) noexcept : shadow_(shadow) {}
     const PeHotStateShadow& shadow_;
-    friend struct PeHotStateShadow;
+    friend class PeHotStateShadow;
   };
 
   class ConditionalPendingConsumer;
@@ -1222,7 +1221,7 @@ public:
     explicit Consumer(PeHotStateShadow& shadow) noexcept : shadow_(shadow) {}
     PeHotStateShadow& shadow_;
     friend class ConditionalPendingConsumer;
-    friend struct PeHotStateShadow;
+    friend class PeHotStateShadow;
   };
 
   // Conditional settlement carries the generation witness separately from
@@ -1317,7 +1316,7 @@ public:
         : consumer_(shadow), ticket_(ticket) {}
     Consumer consumer_;
     PendingDeltaTicket ticket_{};
-    friend struct PeHotStateShadow;
+    friend class PeHotStateShadow;
   };
 
   Transition transition() noexcept { return Transition(*this); }

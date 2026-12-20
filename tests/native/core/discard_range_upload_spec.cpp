@@ -57,12 +57,10 @@ void testDiscardLockRoutingFollowsEnv() {
     checkEq(backend->bufferUploads.size(), size_t{1}, "initial lock always uses full upload");
     checkEq(backend->bufferRangeUploads.size(), size_t{0}, "initial lock enqueues no range upload");
 
-    // D3DLOCK_DISCARD on a Default+Dynamic buffer zero-fills the whole
-    // backing and always locks from offset 0 (Buffer::lock in
-    // src/d3d9/core/core_buffer.cpp treats DISCARD as "rename the whole
-    // buffer"), regardless of the offset requested here. A 32-byte
-    // partial-size DISCARD lock is still meaningful: it exercises the
-    // range path with lockedOffset_==0, lockedSize_==32 < desc.size==256.
+    // D3DLOCK_DISCARD on a Default+Dynamic buffer renames backing while
+    // preserving the caller-requested byte offset (`offset = 64`, `size = 32`),
+    // exercising the range upload path with lockedOffset_ == 64,
+    // lockedSize_ == 32 < desc.size == 256 (Audit 5 D3D9 Lock offset contract).
     data = nullptr;
     checkEq(dxmt9c_buffer_lock(buffer, 64, 32, &data, kLockDiscard), D3D_OK,
             "Default+Dynamic DISCARD partial lock");
@@ -73,7 +71,7 @@ void testDiscardLockRoutingFollowsEnv() {
     checkEq(backend->bufferRangeUploads.size(), size_t{1},
             "DISCARD unlock enqueues one range upload");
     const auto& range = backend->bufferRangeUploads.back();
-    checkEq(range.offset, std::uint64_t{0}, "DISCARD lock always resets to offset 0");
+    checkEq(range.offset, std::uint64_t{64}, "DISCARD lock preserves caller-requested offset");
     checkEq(range.bytes.size(), size_t{32}, "DISCARD range upload preserves the lock size");
     check(std::all_of(range.bytes.begin(), range.bytes.end(),
                       [](std::uint8_t value) { return value == 0xa5u; }),

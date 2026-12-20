@@ -31,7 +31,7 @@
 
 namespace dxmt9 {
 namespace resources {
-struct Pool;
+class Pool;
 }
 }  // namespace dxmt9
 

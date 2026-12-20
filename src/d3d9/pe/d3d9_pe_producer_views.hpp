@@ -177,7 +177,8 @@ struct PeDrawParams {
 //
 // PeSparseScratch remains below as an isolated compatibility/oversized-batch
 // owner.  It must not be embedded here or moved to a draw-call stack frame.
-struct SparseStatePlan {
+class SparseStatePlan {
+public:
   SparseStatePlan() noexcept = default;
   SparseStatePlan(const SparseStatePlan&) = delete;
   SparseStatePlan& operator=(const SparseStatePlan&) = delete;
@@ -281,7 +282,7 @@ struct SparseStatePlan {
           constants(constants),
           bindings(bindings) {}
 
-    friend struct SparseStatePlan;
+    friend class SparseStatePlan;
   };
 
   template <typename Fn>

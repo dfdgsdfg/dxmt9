@@ -24,7 +24,7 @@
 namespace dxmt9 {
 
 namespace resources {
-struct Pool;
+class Pool;
 }
 namespace pipeline {
 class Cache;

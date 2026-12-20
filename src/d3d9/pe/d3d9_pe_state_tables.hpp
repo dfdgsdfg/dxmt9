@@ -22,7 +22,7 @@
 class D3D9DeviceImpl;
 
 template <typename Public, typename Raw, typename Wire>
-struct D3D9PeValidatedObject;
+class D3D9PeValidatedObject;
 
 // D3D9 constant mirrors. This header is compiled natively (no windows.h /
 // d3d9.h) so the sparse-state producer and its differential test can run

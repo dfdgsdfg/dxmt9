@@ -31,7 +31,8 @@ struct PresentWork {
 PresentWork* currentPresentWork() noexcept;
 PresentWork* swapCurrentPresentWork(PresentWork* next) noexcept;
 
-struct PresentWorkScope {
+class PresentWorkScope final {
+public:
   explicit PresentWorkScope(PresentWork* work) noexcept : prev_(swapCurrentPresentWork(work)) {}
   ~PresentWorkScope() noexcept { (void)swapCurrentPresentWork(prev_); }
   PresentWorkScope(const PresentWorkScope&) = delete;

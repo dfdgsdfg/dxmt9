@@ -1199,21 +1199,19 @@ using TextureHandleCache = HandleEncodeCache<TextureRecord>;
 using SurfaceHandleCache = HandleEncodeCache<SurfaceRecord>;
 
 // Pool container. The typed arenas are the only production storage path.
-struct Pool {
+class Pool {
+public:
   // Apple3 GPU family capability cache. Set once at device init via
   // `setSupportsApple3` so memoryless surface eligibility can gate on a
   // single bool without re-querying Metal.
-  bool supportsApple3_ = false;
   void setSupportsApple3(bool value) noexcept { supportsApple3_ = value; }
   bool supportsApple3() const noexcept { return supportsApple3_; }
-  std::atomic<bool> allowTbdrSurfaceOpts_{true};
   void setAllowTbdrSurfaceOpts(bool value) noexcept {
     allowTbdrSurfaceOpts_.store(value, std::memory_order_release);
   }
   bool allowTbdrSurfaceOpts() const noexcept {
     return allowTbdrSurfaceOpts_.load(std::memory_order_acquire);
   }
-  std::atomic<std::uint64_t> memorylessSurfacesCreated_{0u};
   std::uint64_t memorylessSurfacesCreated() const noexcept {
     return memorylessSurfacesCreated_.load(std::memory_order_relaxed);
   }
@@ -1225,11 +1223,9 @@ struct Pool {
   // create/destroy paths can route eligible allocations through the heap
   // before falling back to direct allocation. Initialized once from
   // CommandQueue::CommandQueue.
-  HeapManager heapManager_{};
   HeapManager& heapManager() noexcept { return heapManager_; }
   const HeapManager& heapManager() const noexcept { return heapManager_; }
 
-  ResidencySetTracker* residencySet_ = nullptr;
   void setResidencySet(ResidencySetTracker* tracker) noexcept { residencySet_ = tracker; }
   ResidencySetTracker* residencySet() const noexcept { return residencySet_; }
 
@@ -1542,6 +1538,13 @@ private:
     u64 lastUsedSeqId = 0;
   };
   void noteTrimmableRenameBuffer(u64 handleValue);
+  // Keep these members before replayWaterline_ and the typed arenas so field
+  // layout and destruction order (arenas before heapManager_) stay unchanged.
+  bool supportsApple3_ = false;
+  std::atomic<bool> allowTbdrSurfaceOpts_{true};
+  std::atomic<std::uint64_t> memorylessSurfacesCreated_{0u};
+  HeapManager heapManager_{};
+  ResidencySetTracker* residencySet_ = nullptr;
   ReplayWaterlineTracker replayWaterline_{};
   std::atomic<bool> hasRetiredTextures_{false};
   std::mutex retiredTexturesMutex_;

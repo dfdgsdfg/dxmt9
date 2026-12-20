@@ -9,7 +9,7 @@
 
 namespace dxmt9::d3d9::pe {
 
-struct SparseStatePlan;
+class SparseStatePlan;
 
 enum class RecorderAccessLane : std::uint8_t {
   Denied,
@@ -72,7 +72,7 @@ private:
 
   template <typename T>
   friend class RecorderBorrow;
-  friend struct SparseStatePlan;
+  friend class SparseStatePlan;
 };
 
 // A call-scope borrow is deliberately neither copyable nor movable.  It may
@@ -120,7 +120,7 @@ private:
   RecorderBorrowDomain domain_{};
 
   friend class RecorderLockCapability;
-  friend struct SparseStatePlan;
+  friend class SparseStatePlan;
 };
 
 // Mutation/settlement authority paired with RecorderBorrow.  The only way to

@@ -12,7 +12,8 @@ template <typename Public, typename Raw, typename Wire>
 class D3D9PeValidatedObjectStorage;
 
 template <typename Public, typename Raw, typename Wire>
-struct D3D9PeValidatedObject {
+class D3D9PeValidatedObject {
+public:
   constexpr Public* publicIdentity() const noexcept { return publicIdentity_; }
   constexpr const void* ownerDevice() const noexcept { return ownerDevice_; }
   constexpr Raw* raw() const noexcept { return raw_; }

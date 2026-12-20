@@ -19,16 +19,17 @@ struct IDirect3DSurface9;
 struct IDirect3DQuery9;
 
 struct StateBlockStreamSourceValue {
-  struct BufferRef {
+  class BufferRef {
+  public:
     constexpr BufferRef() noexcept = default;
-    constexpr IDirect3DVertexBuffer9* raw() const noexcept { return value; }
+    constexpr IDirect3DVertexBuffer9* raw() const noexcept { return value_; }
     friend constexpr bool operator==(BufferRef a, IDirect3DVertexBuffer9* b) noexcept {
       return a.raw() == b;
     }
 
   private:
-    IDirect3DVertexBuffer9* value = nullptr;
-    constexpr explicit BufferRef(IDirect3DVertexBuffer9* rawValue) noexcept : value(rawValue) {}
+    IDirect3DVertexBuffer9* value_ = nullptr;
+    constexpr explicit BufferRef(IDirect3DVertexBuffer9* rawValue) noexcept : value_(rawValue) {}
     friend struct StateBlockBufferRefFactory;
 #if defined(DXMT9_STATEBLOCK_TEST_SEAM)
     friend struct StateBlockBufferTestFactory;
@@ -48,7 +49,7 @@ private:
       : value_(value) {}
   IDirect3DVertexBuffer9* value_ = nullptr;
   template <typename Public, typename Raw, typename Wire>
-  friend struct D3D9PeValidatedObject;
+  friend class D3D9PeValidatedObject;
 };
 
 struct StateBlockBufferRefFactory {
@@ -126,14 +127,15 @@ private:
   constexpr explicit StateBlockComRefCapability(raw_type* value) noexcept : value_(value) {}
   raw_type* value_ = nullptr;
   template <typename Public, typename Raw, typename Wire>
-  friend struct D3D9PeValidatedObject;
+  friend class D3D9PeValidatedObject;
 };
 
 template <typename Tag>
-struct StateBlockComRef {
+class StateBlockComRef {
+public:
   using raw_type = typename StateBlockComRefTraits<Tag>::raw_type;
   constexpr StateBlockComRef() noexcept = default;
-  constexpr raw_type* raw() const noexcept { return value; }
+  constexpr raw_type* raw() const noexcept { return value_; }
   friend constexpr bool operator==(StateBlockComRef a, StateBlockComRef b) noexcept {
     return a.raw() == b.raw();
   }
@@ -142,8 +144,8 @@ struct StateBlockComRef {
   }
 
 private:
-  raw_type* value = nullptr;
-  constexpr explicit StateBlockComRef(raw_type* rawValue) noexcept : value(rawValue) {}
+  raw_type* value_ = nullptr;
+  constexpr explicit StateBlockComRef(raw_type* rawValue) noexcept : value_(rawValue) {}
   friend struct StateBlockComRefFactory<Tag>;
 #if defined(DXMT9_STATEBLOCK_TEST_SEAM)
   friend struct StateBlockComTestFactory<Tag>;
