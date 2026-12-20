@@ -241,6 +241,27 @@ enum class SwapChainPresentRoute : std::uint8_t {
   }
 }
 
+// R-BACK-6.15: MetalFX Spatial upscaling factor clamp, target dimensions & eligibility.
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.clampMetalFxSpatialFactorMilli
+[[nodiscard]] inline constexpr std::uint32_t clampMetalFxSpatialFactorMilli(std::uint32_t milli) noexcept {
+  return static_cast<std::uint32_t>(((1000u) > (((milli) < (4000u) ? (milli) : (4000u))) ? (1000u) : (((milli) < (4000u) ? (milli) : (4000u)))));
+}
+
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.computeMetalFxScaledDim
+[[nodiscard]] inline constexpr std::uint32_t computeMetalFxScaledDim(std::uint32_t srcDim, std::uint32_t factorMilli, std::uint32_t maxDim) noexcept {
+  if ((((srcDim) == (0u))) || (((maxDim) == (0u)))) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    const auto scaled_0 = ((1000u) == 0u ? 0u : ((((((srcDim) * (((1000u) > (((factorMilli) < (4000u) ? (factorMilli) : (4000u))) ? (1000u) : (((factorMilli) < (4000u) ? (factorMilli) : (4000u))))))) + (500u))) / (1000u)));
+    return static_cast<std::uint32_t>(((maxDim) < (((srcDim) > (scaled_0) ? (srcDim) : (scaled_0))) ? (maxDim) : (((srcDim) > (scaled_0) ? (srcDim) : (scaled_0)))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.metalFxSpatialEligible
+[[nodiscard]] inline constexpr bool metalFxSpatialEligible(bool enabled, bool hardwareSupported, std::uint32_t srcW, std::uint32_t srcH, std::uint32_t dstW, std::uint32_t dstH, bool applyGamma) noexcept {
+  return ((((((((((((((enabled) && (hardwareSupported))) && (((srcW) > (0u))))) && (((srcH) > (0u))))) && (((dstW) >= (srcW))))) && (((dstH) >= (srcH))))) && (((((dstW) > (srcW))) || (((dstH) > (srcH))))))) && ((!(applyGamma))));
+}
+
 // F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution.
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.poolDefaultResetContribution
 [[nodiscard]] inline constexpr std::uint32_t poolDefaultResetContribution(std::uint32_t poolOrd, bool isImplicitContainerChild) noexcept {

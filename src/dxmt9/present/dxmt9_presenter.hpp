@@ -234,6 +234,7 @@ public:
     double minPresentDuration = 0.0;
     bool encoded = false;
     bool usedBlit = false;
+    bool usedMetalFx = false;
     bool usedMirrorRender = false;
     bool fenceUpdated = false;
   };
@@ -295,7 +296,7 @@ private:
   // pay no extra cost.
   std::shared_future<metal_base::MtlRenderPipelineHandle>& pipelineFor(bool opaqueAlpha,
                                                                        bool applyGamma);
-  void configureLayer(const AcquireParams& params);
+  void configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly = false);
   metal_base::MtlDrawableHandle takeOrWaitForPrefetchedDrawable();
   void discardPrefetchedDrawable();
   void runPreAcquireLoop();
@@ -353,6 +354,17 @@ private:
   metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusablePresentPassDesc4_{};
   HudOverlay hud_{};
   std::uint64_t lastPresentSteadyNs_ = 0;
+  // R-BACK-6.15: lazily allocated Metal 4 MetalFX Spatial scaler cache.
+  metal_base::RetainedObjC<metal_base::Mtl4CompilerTag> metalFxCompiler_{};
+  metal_base::RetainedObjC<metal_base::Mtl4FxSpatialScalerTag> metalFxScaler_{};
+  uint32_t metalFxSrcW_ = 0u;
+  uint32_t metalFxSrcH_ = 0u;
+  uint32_t metalFxDstW_ = 0u;
+  uint32_t metalFxDstH_ = 0u;
+  uint32_t metalFxSrcFmt_ = 0u;
+  uint32_t metalFxDstFmt_ = 0u;
+  bool metalFxPerceptual_ = false;
+  bool metalFxWarnedOnce_ = false;
 };
 
 // Orchestrates a present: resolves the source surface via `pool`, builds

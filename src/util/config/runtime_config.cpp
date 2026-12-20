@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -107,6 +108,19 @@ std::optional<std::uint64_t> parseUnsignedAuto(std::string_view raw) {
     return std::nullopt;
   }
   return static_cast<std::uint64_t>(parsed);
+}
+
+std::optional<float> parseFiniteFloat(std::string_view raw) {
+  const std::string val = unquoteValue(raw);
+  if (val.empty()) {
+    return std::nullopt;
+  }
+  char* end = nullptr;
+  const float parsed = std::strtof(val.c_str(), &end);
+  if (!end || *end != '\0' || !std::isfinite(parsed)) {
+    return std::nullopt;
+  }
+  return parsed;
 }
 
 template <std::size_t N>
@@ -353,6 +367,51 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
       return false;
     }
     cfg.retinaMode = *parsed;
+    return true;
+  }
+  if (key == "d3d9.sampleranisotropy") {
+    const auto parsed = parseSignedAuto(val);
+    if (!parsed || *parsed < -1 || *parsed > 16) {
+      pushWarning(warnings, "invalid d3d9.samplerAnisotropy value '" + val + "'");
+      return false;
+    }
+    cfg.samplerAnisotropy = static_cast<std::int32_t>(*parsed);
+    return true;
+  }
+  if (key == "d3d9.samplerlodbias") {
+    const auto parsed = parseFiniteFloat(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.samplerLodBias value '" + val + "'");
+      return false;
+    }
+    cfg.samplerLodBias = *parsed;
+    return true;
+  }
+  if (key == "d3d9.clampnegativelodbias") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.clampNegativeLodBias value '" + val + "'");
+      return false;
+    }
+    cfg.clampNegativeLodBias = *parsed;
+    return true;
+  }
+  if (key == "dxmt9.metalfxspatial") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid dxmt9.metalFxSpatial value '" + val + "'");
+      return false;
+    }
+    cfg.metalFxSpatial = *parsed;
+    return true;
+  }
+  if (key == "dxmt9.metalfxspatialfactor") {
+    const auto parsed = parseFiniteFloat(val);
+    if (!parsed || *parsed <= 0.0f) {
+      pushWarning(warnings, "invalid dxmt9.metalFxSpatialFactor value '" + val + "'");
+      return false;
+    }
+    cfg.metalFxSpatialFactor = std::clamp(*parsed, 1.0f, 4.0f);
     return true;
   }
 
@@ -624,6 +683,12 @@ RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inli
     applyKeyValue(cfg, "dxmt9.retinaMode", *val, warnings);
   } else if (const auto wineVal = lookupNonEmpty("DXMT9_WINE_RETINA_MODE")) {
     applyKeyValue(cfg, "dxmt9.retinaMode", *wineVal, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_METALFX_SPATIAL")) {
+    applyKeyValue(cfg, "dxmt9.metalFxSpatial", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_METALFX_SPATIAL_FACTOR")) {
+    applyKeyValue(cfg, "dxmt9.metalFxSpatialFactor", *val, warnings);
   }
 
   return cfg;

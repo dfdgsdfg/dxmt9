@@ -85,6 +85,11 @@ void initPeRuntimeOnce() noexcept {
     wire.borderless = cfg.borderless ? 1u : 0u;
     wire.retinaMode = cfg.retinaMode ? 1u : 0u;
     wire.supportDFFormats = cfg.supportDFFormats ? 1u : 0u;
+    wire.samplerAnisotropy = cfg.samplerAnisotropy;
+    wire.samplerLodBias = cfg.samplerLodBias;
+    wire.metalFxSpatialFactor = cfg.metalFxSpatialFactor;
+    wire.clampNegativeLodBias = cfg.clampNegativeLodBias ? 1u : 0u;
+    wire.metalFxSpatial = cfg.metalFxSpatial ? 1u : 0u;
     std::memcpy(wire.customDeviceDesc, cfg.customDeviceDesc, sizeof(wire.customDeviceDesc));
     std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
     std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));

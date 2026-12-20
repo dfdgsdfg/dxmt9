@@ -1154,7 +1154,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                           activeStencilFormat() != metal_base::PixelFormat::Invalid,
         .vsBanks = useDirectVsBanks,
         .psBanks = useDirectPsBanks};
-    memoInputs.emplace(s, context, boundTexShapes_, up, draw.stride);
+    const auto& rtCfg = util::runtimeConfig();
+    memoInputs.emplace(s, context, boundTexShapes_, up, draw.stride, rtCfg.samplerLodBias,
+                       rtCfg.clampNegativeLodBias);
     if (countersEnabled_) ++drawCounters_.psoMemoProbes;
     if (const auto* ready = psoMemo_.find(*memoInputs)) {
       if (countersEnabled_) {
@@ -2041,10 +2043,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   if (lastBoundSamplerLodBias_ &&
       (has(dirty, DirectDirtyMask::Samplers) || !hasBoundLodBias_ || lodBiasBecameActive)) {
+    const auto& rtCfg = util::runtimeConfig();
     state::SamplerLodBias bias;
     for (unsigned i = 0; i < kMaxFragmentSamplers; ++i) {
       const auto raw = s.samplerStates[i][SAMP_MIPMAP_LOD_BIAS];
-      bias.bias[i] = raw == kFourCcGet4 || raw == kFourCcGet1 ? 0.0f : std::bit_cast<float>(raw);
+      bias.bias[i] = convert::computeEffectiveSamplerLodBias(raw, rtCfg.samplerLodBias,
+                                                             rtCfg.clampNegativeLodBias);
     }
     if (!hasBoundLodBias_ || std::memcmp(&bias, &lastLodBias_, sizeof(bias)) != 0) {
       encoder.setFragmentBytes(&bias, sizeof(bias), 4);
@@ -2182,7 +2186,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           s.dirtySamplerMask &= ~bit;
           continue;
         }
-        const std::uint64_t packedKey = packDirectSamplerKey(s.samplerStates[i], lod, depthCompare);
+        const std::uint64_t packedKey = packDirectSamplerKey(
+            s.samplerStates[i], lod, depthCompare, util::runtimeConfig().samplerAnisotropy);
         metal_base::MtlSamplerRef sampler{};
         u64 sampGpuId = 0u;
         auto& l0 = samplerSlotL0_[i];

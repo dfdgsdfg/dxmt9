@@ -4,6 +4,7 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9_direct_encode_state.hpp"
+#include "metal_base/dxmt9_format_convert.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 #include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
@@ -147,7 +148,8 @@ struct DirectPsoInputs {
 
   DirectPsoInputs(const DirectEncodeState& s, const DirectPsoDrawContext& draw,
                   const std::array<std::uint8_t, core::kMaxTextures>& boundShapes, bool up,
-                  std::uint32_t upStride) noexcept
+                  std::uint32_t upStride, float globalLodBias = 0.0f,
+                  bool clampNegativeLodBias = false) noexcept
       : vs(s.vertexShader),
         ps(s.pixelShader),
         decl(s.vertexDeclaration),
@@ -231,7 +233,8 @@ struct DirectPsoInputs {
       const std::uint32_t rawBias = s.samplerStates[i][core::SAMP_MIPMAP_LOD_BIAS];
       if (rawBias == core::kFourCcGet4) {
         fetch4BiasMask |= static_cast<std::uint16_t>(1u << i);
-      } else if (rawBias != core::kFourCcGet1 && std::bit_cast<float>(rawBias) != 0.0f) {
+      } else if (convert::computeEffectiveSamplerLodBias(rawBias, globalLodBias,
+                                                         clampNegativeLodBias) != 0.0f) {
         flags |= (1u << 11u);
       }
       if (s.samplerStates[i][core::SAMP_MAG_FILTER] == 1u) {

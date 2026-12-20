@@ -117,6 +117,12 @@ extern "C" int32_t dxmt9c_set_runtime_config(const D9CRuntimeConfig* config) {
   resolved.borderless = config->borderless != 0u;
   resolved.retinaMode = config->retinaMode != 0u;
   resolved.supportDFFormats = config->supportDFFormats != 0u;
+  resolved.samplerAnisotropy = config->samplerAnisotropy;
+  resolved.samplerLodBias = config->samplerLodBias;
+  resolved.metalFxSpatialFactor =
+      config->metalFxSpatialFactor > 0.0f ? config->metalFxSpatialFactor : 2.0f;
+  resolved.clampNegativeLodBias = config->clampNegativeLodBias != 0u;
+  resolved.metalFxSpatial = config->metalFxSpatial != 0u;
   std::memcpy(resolved.customDeviceDesc, config->customDeviceDesc,
               sizeof(resolved.customDeviceDesc) - 1u);
   std::memcpy(resolved.customDriver, config->customDriver, sizeof(resolved.customDriver) - 1u);

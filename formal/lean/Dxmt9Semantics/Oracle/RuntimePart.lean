@@ -303,6 +303,32 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{tr.nextPublic} {tr.nextPrivate} {bool01 tr.acquireParents} {bool01 tr.releaseParents} {bool01 tr.destroy} {bool01 tr.valid} {bool01 scPriv} {bool01 impPd} {bool01 scPd} {bool01 idxOk}"
         | _, _, _, _, _, _, _ => "ERR"
       else "ERR"
+    | "SAMPLER_OVR" =>
+      -- SAMPLER_OVR <minF> <magF> <rawAniso> <dc01> <f401> <hasOvr01> <ovrLvl> <rawBias>
+      --   -> <effAniso> <isF4Sent01>
+      if toks.size == 9 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat? with
+        | some mn, some mg, some ra, some dc, some f4, some ho, some ol, some rb =>
+          let eff := resolveEffectiveAnisotropyWithOverride mn mg ra (dc != 0) (f4 != 0) (ho != 0) ol
+          let sent := isFetch4Sentinel rb
+          s!"{eff} {bool01 sent}"
+        | _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "METALFX_SPATIAL" =>
+      -- METALFX_SPATIAL <en01> <hw01> <srcW> <srcH> <milli> <maxDim> <gamma01>
+      --   -> <clampedMilli> <dstW> <dstH> <elig01>
+      if toks.size == 8 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat? with
+        | some en, some hw, some sw, some sh, some ml, some md, some gm =>
+          let cm := clampMetalFxSpatialFactorMilli ml
+          let dw := computeMetalFxScaledDim sw ml md
+          let dh := computeMetalFxScaledDim sh ml md
+          let el := metalFxSpatialEligible (en != 0) (hw != 0) sw sh dw dh (gm != 0)
+          s!"{cm} {dw} {dh} {bool01 el}"
+        | _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
     | "FFP_MSTREAM" =>
       -- FFP_MSTREAM <stream> <usage> <usageIdx> <declType> <nnMask> <voMask> <stride> <freq>
       --   -> <attrClass> <slot> <comps> <elig01>

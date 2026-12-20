@@ -349,4 +349,58 @@ theorem buggy_additional_swapchain_drops_to_legacy_fallback_refuted :
       buggyResolveSwapChainPresentRoute false true false := by
   decide
 
+-- ============================================================================
+-- R-BACK-6.15: MetalFX Spatial Swapchain Upscaling Policy
+-- ============================================================================
+
+/-- Clamps `dxmt9.metalFxSpatialFactor` (encoded in milli-units, `2000` = `2.0x`)
+    to `[1.0, 4.0]` (`[1000, 4000]`). -/
+def clampMetalFxSpatialFactorMilli (milli : Nat) : Nat :=
+  max 1000 (min milli 4000)
+
+/-- Computes the MetalFX Spatial output drawable dimension clamped to `[srcDim, maxDim]`
+    (returning `0` if `srcDim == 0` or `maxDim == 0`). -/
+def computeMetalFxScaledDim (srcDim factorMilli maxDim : Nat) : Nat :=
+  if srcDim == 0 || maxDim == 0 then 0
+  else
+    let scaled := (srcDim * clampMetalFxSpatialFactorMilli factorMilli + 500) / 1000
+    min maxDim (max srcDim scaled)
+
+/-- Whether MetalFX Spatial upscaling may execute for a presented frame (`R-BACK-6.15`):
+    requires config enabled, hardware support, positive dimensions, genuine upscaling
+    (`dst >= src` and at least one axis strictly larger), and identity gamma ramp. -/
+def metalFxSpatialEligible
+    (enabled hardwareSupported : Bool)
+    (srcW srcH dstW dstH : Nat) (applyGamma : Bool) : Bool :=
+  enabled && hardwareSupported &&
+  srcW > 0 && srcH > 0 &&
+  dstW >= srcW && dstH >= srcH &&
+  (dstW > srcW || dstH > srcH) &&
+  !applyGamma
+
+theorem metalfx_spatial_factor_and_dim_bounded (src milli maxD : Nat) :
+    1000 ≤ clampMetalFxSpatialFactorMilli milli ∧
+    clampMetalFxSpatialFactorMilli milli ≤ 4000 ∧
+    (0 < src → src ≤ maxD →
+      src ≤ computeMetalFxScaledDim src milli maxD ∧
+      computeMetalFxScaledDim src milli maxD ≤ maxD) := by
+  unfold clampMetalFxSpatialFactorMilli computeMetalFxScaledDim
+  refine ⟨?_, ?_, ?_⟩
+  · omega
+  · omega
+  · intro hs hsm
+    have hcond : (src == 0 || maxD == 0) = false := by
+      have h1 : (src == 0) = false := beq_false_of_ne (by omega)
+      have h2 : (maxD == 0) = false := beq_false_of_ne (by omega)
+      simp [h1, h2]
+    simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+    omega
+
+theorem metalfx_spatial_fallback_when_ineligible (srcW srcH dstW dstH : Nat) (g : Bool) :
+    metalFxSpatialEligible false true srcW srcH dstW dstH g = false ∧
+    metalFxSpatialEligible true false srcW srcH dstW dstH g = false ∧
+    metalFxSpatialEligible true true srcW srcH srcW srcH g = false ∧
+    metalFxSpatialEligible true true srcW srcH dstW dstH true = false := by
+  simp [metalFxSpatialEligible]
+
 end Dxmt9Semantics.WsiLifecycle

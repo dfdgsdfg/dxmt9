@@ -199,6 +199,38 @@ void testCompatibilityHelpers() {
   check(
       dxmt9::util::resolveLogFileTarget("/tmp/dxmt9.log", "Game", false, false) == "/tmp/dxmt9.log",
       ".log path must remain an explicit log file");
+
+  // Sampler overrides (R-BACK-3.23..3.24) & MetalFX Spatial (R-BACK-6.15)
+  std::vector<std::string> samplerWarnings;
+  const auto samplerCfg = dxmt9::util::parseRuntimeConfig(
+      "d3d9.samplerAnisotropy = 16\n"
+      "d3d9.samplerLodBias = -0.5\n"
+      "d3d9.clampNegativeLodBias = True\n"
+      "dxmt9.metalFxSpatial = True\n"
+      "dxmt9.metalFxSpatialFactor = 2.5\n",
+      "", "game.exe", nullptr, &samplerWarnings);
+  check(samplerWarnings.empty(), "valid sampler/MetalFX config must emit no warnings");
+  check(samplerCfg.samplerAnisotropy == 16 && samplerCfg.samplerLodBias == -0.5f &&
+            samplerCfg.clampNegativeLodBias && samplerCfg.metalFxSpatial &&
+            samplerCfg.metalFxSpatialFactor == 2.5f,
+        "sampler and MetalFX config values must parse accurately");
+
+  std::vector<std::string> badSamplerWarnings;
+  const auto badSamplerCfg = dxmt9::util::parseRuntimeConfig(
+      "d3d9.samplerAnisotropy = 32\n"
+      "d3d9.samplerLodBias = nan\n"
+      "dxmt9.metalFxSpatialFactor = 8.0\n",
+      "", "game.exe",
+      [](std::string_view key) -> std::optional<std::string> {
+        if (key == "DXMT9_METALFX_SPATIAL") return "1";
+        return std::nullopt;
+      },
+      &badSamplerWarnings);
+  check(badSamplerCfg.samplerAnisotropy == -1 && badSamplerCfg.samplerLodBias == 0.0f,
+        "invalid anisotropy/lodBias must preserve defaults");
+  check(badSamplerCfg.metalFxSpatial && badSamplerCfg.metalFxSpatialFactor == 4.0f,
+        "DXMT9_METALFX_SPATIAL env alias and factor clamp [1.0, 4.0] must apply");
+  check(badSamplerWarnings.size() == 2u, "out-of-range anisotropy and NaN lodBias must warn");
 }
 
 }  // namespace

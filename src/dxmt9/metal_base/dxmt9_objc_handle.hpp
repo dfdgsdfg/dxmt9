@@ -37,6 +37,8 @@ struct MtlLibraryTag {};
 struct MtlArchiveTag {};
 struct MtlDrawableTag {};
 struct MtlLayerTag {};
+struct Mtl4CompilerTag {};
+struct Mtl4FxSpatialScalerTag {};
 
 // Move-only RAII holder owning a single retained Objective-C object pointer (+1).
 template <typename Tag>

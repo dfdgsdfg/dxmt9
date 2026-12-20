@@ -1,4 +1,5 @@
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9_pipeline_cache.hpp"
 #include "dxmt9_pipeline_cache_internal.hpp"
@@ -644,15 +645,14 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.alphaToCoverage = convert::generated::alphaToCoverageEnabled(adaptiveTessY, pointSize);
   bool lodBiasNonzero = false;
   if (input.samplerStates) {
+    const auto& cfg = util::runtimeConfig();
     u32 m = input.psUsedSamplerMask & 0xffffu;
     while (m != 0u) {
       const u32 stage = static_cast<u32>(std::countr_zero(m));
       m &= m - 1u;
       const u32 rawBias = (*input.samplerStates)[stage][core::SAMP_MIPMAP_LOD_BIAS];
-      if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {
-        continue;
-      }
-      if (std::bit_cast<float>(rawBias) != 0.0f) {
+      if (convert::computeEffectiveSamplerLodBias(rawBias, cfg.samplerLodBias,
+                                                  cfg.clampNegativeLodBias) != 0.0f) {
         lodBiasNonzero = true;
         break;
       }

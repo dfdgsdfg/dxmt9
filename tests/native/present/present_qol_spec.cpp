@@ -1,6 +1,9 @@
 #include "present/dxmt9_hud.hpp"
 #include "present/dxmt9_present_policy.hpp"
+#include "metal_base/dxmt9_format_convert.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -69,6 +72,44 @@ void testHudFormattingAndThrottle() {
         "header must render AIR backend");
   check(dxmt9::formatHudHeader("v0.2.0", false) == "dxmt9 v0.2.0 (Metal4/MSL)",
         "header must render MSL backend");
+  check(dxmt9::formatHudHeader("v0.2.0", true, true) == "dxmt9 v0.2.0 (Metal4/AIR | MetalFX)",
+        "header must append MetalFX when spatial upscaling is active");
+
+  // R-BACK-3.23: forced anisotropy guards POINT, PCF, and Fetch4 samplers.
+  check(dxmt9::convert::toEffectiveMaxAnisotropyWithOverride(2u, 2u, 1u, false, false, 16) == 16u,
+        "linear sampler must honor samplerAnisotropy override");
+  check(dxmt9::convert::toEffectiveMaxAnisotropyWithOverride(1u, 1u, 1u, false, false, 16) == 1u,
+        "pure POINT sampler must remain 1x under samplerAnisotropy override");
+  check(dxmt9::convert::toEffectiveMaxAnisotropyWithOverride(2u, 2u, 1u, true, false, 16) == 1u,
+        "depth-compare PCF sampler must remain 1x under samplerAnisotropy override");
+  check(dxmt9::convert::toEffectiveMaxAnisotropyWithOverride(2u, 2u, 1u, false, true, 16) == 1u,
+        "ATI Fetch4 sampler must remain 1x under samplerAnisotropy override");
+  check(dxmt9::convert::toEffectiveMaxAnisotropyWithOverride(3u, 2u, 8u, false, false, 0) == 1u,
+        "samplerAnisotropy=0 must force 1x");
+
+  // R-BACK-3.24: global LOD bias + negative clamp with Fetch4 sentinel protection.
+  const auto negBiasBits = std::bit_cast<std::uint32_t>(-1.5f);
+  check(dxmt9::convert::computeEffectiveSamplerLodBias(0x34544547u, 2.0f, false) == 0.0f,
+        "GET4 Fetch4 sentinel must stay 0.0f");
+  check(dxmt9::convert::computeEffectiveSamplerLodBias(0x31544547u, 2.0f, false) == 0.0f,
+        "GET1 Fetch4 sentinel must stay 0.0f");
+  check(dxmt9::convert::computeEffectiveSamplerLodBias(negBiasBits, 0.5f, false) == -1.0f,
+        "global LOD bias must add cleanly");
+  check(dxmt9::convert::computeEffectiveSamplerLodBias(negBiasBits, 0.5f, true) == 0.0f,
+        "clampNegativeLodBias must clamp negative effective bias to 0.0f");
+
+  // R-BACK-6.15: MetalFX Spatial target scaling and fallback eligibility.
+  check(dxmt9::d3d9::generated::computeMetalFxScaledDim(1280u, 2000u, 4096u) == 2560u,
+        "2.0x spatial factor scales 1280 -> 2560");
+  check(dxmt9::d3d9::generated::metalFxSpatialEligible(true, true, 1280u, 720u, 2560u, 1440u,
+                                                       false),
+        "upscaling with HW support and identity gamma is eligible");
+  check(!dxmt9::d3d9::generated::metalFxSpatialEligible(true, true, 1280u, 720u, 1280u, 720u,
+                                                        false),
+        "1:1 non-upscaling target falls back cleanly");
+  check(!dxmt9::d3d9::generated::metalFxSpatialEligible(true, true, 1280u, 720u, 2560u, 1440u,
+                                                        true),
+        "non-identity gamma ramp falls back cleanly");
 
   dxmt9::HudFrameMetrics m{};
   m.frames = 10;

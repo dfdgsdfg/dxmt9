@@ -149,6 +149,83 @@ theorem sampler_anisotropy_gated_by_filter_and_compare (minF magF raw : Nat) (dc
     · simp [h1, h2]
 
 -- ============================================================================
+-- R-BACK-3.23 / R-BACK-3.24: Forced Anisotropy Override & Fetch4 LOD Bias Guard
+-- ============================================================================
+
+def kFourCcGet4 : Nat := 0x34544547
+def kFourCcGet1 : Nat := 0x31544547
+
+/-- ATI Fetch4 sentinel check on raw `D3DSAMP_MIPMAPLODBIAS` DWORD (`'GET4'` / `'GET1'`). -/
+def isFetch4Sentinel (rawBias : Nat) : Bool :=
+  rawBias == kFourCcGet4 || rawBias == kFourCcGet1
+
+/-- Pure stateless value transform for `d3d9.samplerAnisotropy` (`R-BACK-3.23`):
+    - Preserves pure `POINT` (`minFilter ≤ 1 && magFilter ≤ 1`), shadow PCF
+      (`depthCompare = true`), and ATI Fetch4 (`isFetch4 = true`) samplers at `1`.
+    - Otherwise, when `hasOverride = true`, applies `clampMetalAnisotropy overrideLevel`
+      (`0` -> `1`, `1..16` -> `[1, 16]`).
+    - When `hasOverride = false`, falls back to application `resolveEffectiveAnisotropy`. -/
+def resolveEffectiveAnisotropyWithOverride
+    (minFilter magFilter rawMaxAniso : Nat)
+    (depthCompare isFetch4 hasOverride : Bool) (overrideLevel : Nat) : Nat :=
+  if depthCompare || isFetch4 || (minFilter ≤ 1 && magFilter ≤ 1) then 1
+  else if hasOverride then clampMetalAnisotropy overrideLevel
+  else resolveEffectiveAnisotropy minFilter magFilter rawMaxAniso false
+
+theorem sampler_anisotropy_override_bounds_and_guards
+    (minF magF raw ovr : Nat) (dc f4 hasOvr : Bool) :
+    1 ≤ resolveEffectiveAnisotropyWithOverride minF magF raw dc f4 hasOvr ovr ∧
+    resolveEffectiveAnisotropyWithOverride minF magF raw dc f4 hasOvr ovr ≤ 16 ∧
+    (dc = true → resolveEffectiveAnisotropyWithOverride minF magF raw dc f4 hasOvr ovr = 1) ∧
+    (f4 = true → resolveEffectiveAnisotropyWithOverride minF magF raw dc f4 hasOvr ovr = 1) ∧
+    (minF ≤ 1 → magF ≤ 1 →
+      resolveEffectiveAnisotropyWithOverride minF magF raw dc f4 hasOvr ovr = 1) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · unfold resolveEffectiveAnisotropyWithOverride resolveEffectiveAnisotropy clampMetalAnisotropy
+    split
+    · omega
+    · split
+      · split
+        · omega
+        · split <;> omega
+      · split
+        · omega
+        · split
+          · split
+            · omega
+            · split <;> omega
+          · omega
+  · unfold resolveEffectiveAnisotropyWithOverride resolveEffectiveAnisotropy clampMetalAnisotropy
+    split
+    · omega
+    · split
+      · split
+        · omega
+        · split <;> omega
+      · split
+        · omega
+        · split
+          · split
+            · omega
+            · split <;> omega
+          · omega
+  · intro hdc; simp [resolveEffectiveAnisotropyWithOverride, hdc]
+  · intro hf4; simp [resolveEffectiveAnisotropyWithOverride, hf4]
+  · intro hmin hmag
+    have h1 : (minF ≤ 1) := hmin
+    have h2 : (magF ≤ 1) := hmag
+    simp [resolveEffectiveAnisotropyWithOverride, h1, h2]
+
+theorem fetch4_sentinel_exact :
+    isFetch4Sentinel kFourCcGet4 = true ∧
+    isFetch4Sentinel kFourCcGet1 = true ∧
+    isFetch4Sentinel 0 = false ∧
+    resolveEffectiveAnisotropyWithOverride 2 2 1 false false true 16 = 16 ∧
+    resolveEffectiveAnisotropyWithOverride 1 1 1 false false true 16 = 1 ∧
+    resolveEffectiveAnisotropyWithOverride 2 2 1 false true true 16 = 1 := by
+  decide
+
+-- ============================================================================
 -- Border Color & `MAXMIPLEVEL` + `SetLOD` Interaction (`R-VERIF-24.3`)
 -- ============================================================================
 

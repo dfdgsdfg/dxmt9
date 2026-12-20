@@ -1044,6 +1044,48 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     }
   }
 
+  // 8. SAMPLER_OVR: R-BACK-3.23/3.24 forced anisotropy override + Fetch4 sentinel guard
+  struct SamplerOvrCase {
+    unsigned minF, magF, rawA, dc, f4, hasOvr, ovrLvl;
+    std::uint32_t rawBias;
+  };
+  std::vector<SamplerOvrCase> samplerOvrCases;
+  for (unsigned minF : {0u, 1u, 2u, 3u}) {
+    for (unsigned magF : {1u, 2u, 3u}) {
+      for (unsigned dc : {0u, 1u}) {
+        for (unsigned f4 : {0u, 1u}) {
+          const unsigned hasOvr = (minF + magF) & 1u;
+          const unsigned ovrLvl = (minF == 2u) ? 16u : ((magF == 3u) ? 0u : 8u);
+          const std::uint32_t rb =
+              f4 ? (dc ? 0x31544547u : 0x34544547u) : ((minF == 3u) ? 0x3f800000u : 0u);
+          samplerOvrCases.push_back({minF, magF, 4u, dc, f4, hasOvr, ovrLvl, rb});
+          cmds.push_back("SAMPLER_OVR " + std::to_string(minF) + " " + std::to_string(magF) +
+                         " 4 " + std::to_string(dc) + " " + std::to_string(f4) + " " +
+                         std::to_string(hasOvr) + " " + std::to_string(ovrLvl) + " " +
+                         std::to_string(rb));
+        }
+      }
+    }
+  }
+
+  // 9. METALFX_SPATIAL: R-BACK-6.15 factor clamping, scaled dims & fallback eligibility
+  struct MetalFxCase {
+    unsigned en, hw, sw, sh, milli, maxDim, gm;
+  };
+  const std::vector<MetalFxCase> metalFxCases{
+      {0u, 1u, 1280u, 720u, 2000u, 4096u, 0u},  {1u, 0u, 1280u, 720u, 2000u, 4096u, 0u},
+      {1u, 1u, 1280u, 720u, 500u, 4096u, 0u},   {1u, 1u, 1280u, 720u, 1000u, 4096u, 0u},
+      {1u, 1u, 1280u, 720u, 1500u, 4096u, 0u},  {1u, 1u, 1280u, 720u, 2000u, 4096u, 0u},
+      {1u, 1u, 1280u, 720u, 5000u, 4096u, 0u},  {1u, 1u, 1280u, 720u, 2000u, 4096u, 1u},
+      {1u, 1u, 0u, 720u, 2000u, 4096u, 0u},     {1u, 1u, 3840u, 2160u, 2000u, 3840u, 0u},
+  };
+  for (const auto& c : metalFxCases) {
+    cmds.push_back("METALFX_SPATIAL " + std::to_string(c.en) + " " + std::to_string(c.hw) + " " +
+                   std::to_string(c.sw) + " " + std::to_string(c.sh) + " " +
+                   std::to_string(c.milli) + " " + std::to_string(c.maxDim) + " " +
+                   std::to_string(c.gm));
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -1148,6 +1190,30 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK_EQ(d3d9::generated::implicitSurfaceTracksResetPoolDefault(bbKind) ? 1u : 0u, eImpPd);
     CHECK_EQ(d3d9::generated::swapChainTracksResetPoolDefault(c.isPrim != 0u) ? 1u : 0u, eScPd);
     CHECK_EQ(d3d9::generated::implicitSwapChainIndexValid(c.scIdx, c.impCnt) ? 1u : 0u, eIdxOk);
+  }
+
+  for (const auto& c : samplerOvrCases) {
+    unsigned eAniso = 99u, eSent = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &eAniso, &eSent), 2);
+    CHECK_EQ(convert::generated::resolveEffectiveAnisotropyWithOverride(
+                 c.minF, c.magF, c.rawA, c.dc != 0u, c.f4 != 0u, c.hasOvr != 0u, c.ovrLvl),
+             eAniso);
+    CHECK_EQ(convert::generated::isFetch4Sentinel(c.rawBias) ? 1u : 0u, eSent);
+  }
+
+  for (const auto& c : metalFxCases) {
+    unsigned eCm = 0u, eDw = 0u, eDh = 0u, eEl = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eCm, &eDw, &eDh, &eEl), 4);
+    CHECK_EQ(d3d9::generated::clampMetalFxSpatialFactorMilli(c.milli), eCm);
+    const std::uint32_t dw = d3d9::generated::computeMetalFxScaledDim(c.sw, c.milli, c.maxDim);
+    const std::uint32_t dh = d3d9::generated::computeMetalFxScaledDim(c.sh, c.milli, c.maxDim);
+    CHECK_EQ(dw, eDw);
+    CHECK_EQ(dh, eDh);
+    CHECK_EQ(d3d9::generated::metalFxSpatialEligible(c.en != 0u, c.hw != 0u, c.sw, c.sh, dw, dh,
+                                                     c.gm != 0u)
+                 ? 1u
+                 : 0u,
+             eEl);
   }
 
   CHECK_EQ(idx, responses.size());

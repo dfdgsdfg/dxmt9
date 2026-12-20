@@ -1111,6 +1111,20 @@ def emitPresentParamsTablesHeader : String :=
                Dxmt9Semantics.WsiLifecycle.SwapChainPresentRoute.directWireAdditional => "SwapChainPresentRoute::DirectWireAdditional",
                Dxmt9Semantics.WsiLifecycle.SwapChainPresentRoute.legacyUnixFallback => "SwapChainPresentRoute::LegacyUnixFallback")
     , ""
+    , "// R-BACK-6.15: MetalFX Spatial upscaling factor clamp, target dimensions & eligibility."
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.clampMetalFxSpatialFactorMilli
+        as "clampMetalFxSpatialFactorMilli" (milli : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.computeMetalFxScaledDim
+        as "computeMetalFxScaledDim"
+        (srcDim : "std::uint32_t", factorMilli : "std::uint32_t", maxDim : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.metalFxSpatialEligible
+        as "metalFxSpatialEligible"
+        (enabled : "bool", hardwareSupported : "bool",
+         srcW : "std::uint32_t", srcH : "std::uint32_t",
+         dstW : "std::uint32_t", dstH : "std::uint32_t", applyGamma : "bool") -> "bool"
+    , ""
     , "// F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution."
     , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.poolDefaultResetContribution
         as "poolDefaultResetContribution"

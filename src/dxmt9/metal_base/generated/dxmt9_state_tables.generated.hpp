@@ -406,6 +406,48 @@ inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTa
   return 1u;
 }
 
+// @lean-extracted: Dxmt9Semantics.Sampler.isFetch4Sentinel
+[[nodiscard]] inline constexpr bool isFetch4Sentinel(std::uint32_t rawBias) noexcept {
+  return ((((rawBias) == (877937991u))) || (((rawBias) == (827606343u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.Sampler.resolveEffectiveAnisotropyWithOverride
+[[nodiscard]] inline constexpr std::uint32_t resolveEffectiveAnisotropyWithOverride(std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t rawMaxAniso, bool depthCompare, bool isFetch4, bool hasOverride, std::uint32_t overrideLevel) noexcept {
+  if ((((depthCompare) || (isFetch4))) || (((((minFilter) <= (1u))) && (((magFilter) <= (1u)))))) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    if (hasOverride) {
+      if ((overrideLevel) < (1u)) {
+        return static_cast<std::uint32_t>(1u);
+      } else {
+        if ((overrideLevel) > (16u)) {
+          return static_cast<std::uint32_t>(16u);
+        } else {
+          return static_cast<std::uint32_t>(overrideLevel);
+        }
+      }
+    } else {
+      if (false) {
+        return static_cast<std::uint32_t>(1u);
+      } else {
+        if ((((minFilter) == (3u))) || (((magFilter) == (3u)))) {
+          if ((rawMaxAniso) < (1u)) {
+            return static_cast<std::uint32_t>(1u);
+          } else {
+            if ((rawMaxAniso) > (16u)) {
+              return static_cast<std::uint32_t>(16u);
+            } else {
+              return static_cast<std::uint32_t>(rawMaxAniso);
+            }
+          }
+        } else {
+          return static_cast<std::uint32_t>(1u);
+        }
+      }
+    }
+  }
+}
+
 // UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1).
 inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>
     kPoolStorageModeTable = {{

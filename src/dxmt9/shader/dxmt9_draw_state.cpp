@@ -1,4 +1,5 @@
 #include "dxmt9_draw_state.hpp"
+#include "config/runtime_config.hpp"
 #include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "generated/dxmt9_sm3_varying_tables.generated.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
@@ -128,13 +129,19 @@ bool anySamplerLodBiasNonzero(core::FlatDrawStateView state) {
   // bind decision can never disagree. The common no-bias draw returns false,
   // dropping the slot-4 SamplerLodBias param + bind + per-sample bias() to the
   // pre-feature plain-sample form.
+  const auto& cfg = util::runtimeConfig();
   for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
     const u32 rawBias = core::flatStateOr(state.hot->samplerStates[stage],
                                           core::SAMP_MIPMAP_LOD_BIAS, std::bit_cast<u32>(0.0f));
     if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {
       continue;
     }
-    const f32 bias = std::bit_cast<f32>(rawBias);
+    const f32 raw = std::bit_cast<f32>(rawBias);
+    const f32 bias = (cfg.samplerLodBias == 0.0f && !cfg.clampNegativeLodBias)
+                         ? raw
+                         : ((cfg.clampNegativeLodBias && (raw + cfg.samplerLodBias) < 0.0f)
+                                ? 0.0f
+                                : (raw + cfg.samplerLodBias));
     if (bias != 0.0f) {
       return true;
     }

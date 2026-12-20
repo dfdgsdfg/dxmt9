@@ -555,6 +555,15 @@ def emitStateTablesHeader : String :=
     , "  return 1u;"
     , "}"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Sampler.isFetch4Sentinel
+        as "isFetch4Sentinel" (rawBias : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Sampler.resolveEffectiveAnisotropyWithOverride
+        as "resolveEffectiveAnisotropyWithOverride"
+        (minFilter : "std::uint32_t", magFilter : "std::uint32_t", rawMaxAniso : "std::uint32_t",
+         depthCompare : "bool", isFetch4 : "bool", hasOverride : "bool",
+         overrideLevel : "std::uint32_t") -> "std::uint32_t"
+    , ""
     , "// UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1)."
     , "inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>"
     , "    kPoolStorageModeTable = {{"

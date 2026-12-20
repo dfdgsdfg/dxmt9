@@ -44,6 +44,11 @@ struct RuntimeConfig {
   bool clearShaderCache = false;
   bool borderless = true;
   bool retinaMode = false;
+  std::int32_t samplerAnisotropy = -1;
+  float samplerLodBias = 0.0f;
+  bool clampNegativeLodBias = false;
+  bool metalFxSpatial = false;
+  float metalFxSpatialFactor = 2.0f;
   char customDeviceDesc[128]{};
   char customDriver[128]{};
   char forceAspectRatio[32]{};

@@ -362,6 +362,10 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.WsiLifecycle.wsi_legacy_host_view_claim_final_only
 #print axioms Dxmt9Semantics.WsiLifecycle.swapchain_present_routes_both_primary_and_additional_to_directwire
 #print axioms Dxmt9Semantics.WsiLifecycle.buggy_additional_swapchain_drops_to_legacy_fallback_refuted
+#print axioms Dxmt9Semantics.WsiLifecycle.metalfx_spatial_factor_and_dim_bounded
+#print axioms Dxmt9Semantics.WsiLifecycle.metalfx_spatial_fallback_when_ineligible
+#print axioms Dxmt9Semantics.Sampler.sampler_anisotropy_override_bounds_and_guards
+#print axioms Dxmt9Semantics.Sampler.fetch4_sentinel_exact
 
 -- F-CFG-1: Runtime Configuration Five-Tier Precedence Monoid & Namespace Isolation
 #print axioms Dxmt9Semantics.ConfigPrecedence.merge_layer_monoid_and_idempotent

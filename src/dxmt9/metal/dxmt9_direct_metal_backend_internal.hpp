@@ -535,8 +535,8 @@ private:
   // `pipeline::Cache::samplerStateFor` (`makeSamplerInfo`), reflected from
   // `SamplerSemantics.lean` (R-VERIF-24.4).
   static constexpr std::uint64_t packDirectSamplerKey(const std::array<std::uint32_t, 14>& states,
-                                                      std::uint32_t lod,
-                                                      bool depthCompare) noexcept {
+                                                      std::uint32_t lod, bool depthCompare,
+                                                      std::int32_t overrideAniso = -1) noexcept {
     const std::uint32_t rawMin = states[core::SAMP_MIN_FILTER];
     const std::uint32_t rawMag = states[core::SAMP_MAG_FILTER];
     const std::uint64_t minF = static_cast<std::uint64_t>(convert::toSamplerMinMagFilter(rawMin));
@@ -557,8 +557,10 @@ private:
           convert::toSamplerBorderColor(states[core::SAMP_BORDER_COLOR]));
     }
     const std::uint64_t cmp = depthCompare ? 1ull : 0ull;
-    const std::uint64_t aniso = convert::toEffectiveMaxAnisotropy(
-        rawMin, rawMag, states[core::SAMP_MAX_ANISOTROPY], depthCompare);
+    const bool isFetch4 =
+        convert::generated::isFetch4Sentinel(states[core::SAMP_MIPMAP_LOD_BIAS]);
+    const std::uint64_t aniso = convert::toEffectiveMaxAnisotropyWithOverride(
+        rawMin, rawMag, states[core::SAMP_MAX_ANISOTROPY], depthCompare, isFetch4, overrideAniso);
     const std::uint32_t effLod = (mipMode == metal_base::SamplerMipFilter::NotMipmapped)
                                      ? lod
                                      : std::max(lod, states[core::SAMP_MAX_MIP_LEVEL]);

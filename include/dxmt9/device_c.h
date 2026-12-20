@@ -111,6 +111,12 @@ typedef struct D9CRuntimeConfig {
   char forceAspectRatio[32];
   char exeBasename[128];
   uint32_t reserved1;
+  int32_t samplerAnisotropy;
+  float samplerLodBias;
+  float metalFxSpatialFactor;
+  uint8_t clampNegativeLodBias;
+  uint8_t metalFxSpatial;
+  uint8_t reserved2[2];
   uint64_t exeFileSize;
 } D9CRuntimeConfig;
 

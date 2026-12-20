@@ -25,6 +25,7 @@
 #include "shader/dxmt9_shader_translator.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 #include "util_overloaded.hpp"
 
@@ -109,6 +110,9 @@ metal_base::SamplerDesc makeSamplerInfo(const core::FlatStateSet<core::kMaxSampl
   const auto borderColor = samplerStateOr(states, core::SAMP_BORDER_COLOR, 0u);
   const auto maxAnisotropy = samplerStateOr(states, core::SAMP_MAX_ANISOTROPY, 1u);
   const auto maxMipLevel = samplerStateOr(states, core::SAMP_MAX_MIP_LEVEL, 0u);
+  const auto rawLodBias = samplerStateOr(states, core::SAMP_MIPMAP_LOD_BIAS, 0u);
+  const bool isFetch4 = convert::generated::isFetch4Sentinel(rawLodBias);
+  const std::int32_t overrideAniso = util::runtimeConfig().samplerAnisotropy;
   metal_base::SamplerDesc info{};
   info.min_filter = convert::toSamplerMinMagFilter(minFilter);
   info.mag_filter = convert::toSamplerMinMagFilter(magFilter);
@@ -134,8 +138,8 @@ metal_base::SamplerDesc makeSamplerInfo(const core::FlatStateSet<core::kMaxSampl
     info.mip_filter = metal_base::SamplerMipFilter::Nearest;
     info.lod_max_clamp = info.lod_min_clamp;
   }
-  info.max_anisotroy =
-      convert::toEffectiveMaxAnisotropy(minFilter, magFilter, maxAnisotropy, depthCompare);
+  info.max_anisotroy = convert::toEffectiveMaxAnisotropyWithOverride(
+      minFilter, magFilter, maxAnisotropy, depthCompare, isFetch4, overrideAniso);
   if (depthCompare) {
     info.compare_function = metal_base::CompareFunction::LessEqual;
   }

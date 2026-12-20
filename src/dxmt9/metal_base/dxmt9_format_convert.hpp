@@ -135,4 +135,31 @@ std::uint8_t toColorWriteMask(u32 value);
   return generated::lookupEffectiveAnisotropy(minFilter, magFilter, rawMaxAniso, depthCompare);
 }
 
+// R-BACK-3.23: forced anisotropic filtering override preserving pure POINT,
+// shadow PCF (`depthCompare`), and ATI Fetch4 (`isFetch4`) samplers.
+[[nodiscard]] inline constexpr u32 toEffectiveMaxAnisotropyWithOverride(
+    u32 minFilter, u32 magFilter, u32 rawMaxAniso, bool depthCompare, bool isFetch4,
+    std::int32_t overrideAniso) noexcept {
+  const bool hasOverride = overrideAniso >= 0;
+  const std::uint32_t overrideLevel = hasOverride ? static_cast<std::uint32_t>(overrideAniso) : 0u;
+  return generated::resolveEffectiveAnisotropyWithOverride(minFilter, magFilter, rawMaxAniso,
+                                                           depthCompare, isFetch4, hasOverride,
+                                                           overrideLevel);
+}
+
+// R-BACK-3.24: global mipmap LOD bias + optional negative-bias clamp while
+// preserving ATI Fetch4 sentinel DWORDs (`GET4` / `GET1`) at 0.0f.
+[[nodiscard]] inline constexpr float computeEffectiveSamplerLodBias(
+    u32 rawBias, float globalBias, bool clampNegative) noexcept {
+  if (generated::isFetch4Sentinel(rawBias)) {
+    return 0.0f;
+  }
+  const float raw = std::bit_cast<float>(rawBias);
+  if (globalBias == 0.0f && !clampNegative) {
+    return raw;
+  }
+  const float effective = raw + globalBias;
+  return (clampNegative && effective < 0.0f) ? 0.0f : effective;
+}
+
 }  // namespace dxmt9::convert
