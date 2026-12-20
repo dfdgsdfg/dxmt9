@@ -211,6 +211,4 @@ tests every push; releases are packaged by
 
 ## License
 
-[GNU LGPL v2.1 or later](LICENSE) (aligned with the Wine ecosystem; see
-[`CHANGELOG.md`](CHANGELOG.md) for release notes and `subprojects/*/LICENSE`
-for third-party subproject notices).
+[GNU LGPL v2.1 or later](LICENSE)
