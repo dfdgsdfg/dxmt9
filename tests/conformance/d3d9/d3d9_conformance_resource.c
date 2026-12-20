@@ -537,9 +537,15 @@ static void check_texture_lock_policy(IDirect3DTexture9* texture) {
     CHECK_HR(IDirect3DTexture9_UnlockRect(texture, 1), D3D_OK);
   }
 
+  /* D3D9 / Wine device.c:2475 / DXVK d3d9_device.cpp:5084: D3DLOCK_DISCARD on
+   * SCRATCH / MANAGED / SYSTEMMEM textures is ignored rather than rejected. */
   memset(&locked, 0xcc, sizeof(locked));
   hr = IDirect3DTexture9_LockRect(texture, 0, &locked, NULL, D3DLOCK_DISCARD);
-  CHECK_HR(hr, D3DERR_INVALIDCALL);
+  CHECK_HR(hr, D3D_OK);
+  if (SUCCEEDED(hr)) {
+    CHECK_TRUE(locked.pBits != NULL);
+    CHECK_HR(IDirect3DTexture9_UnlockRect(texture, 0), D3D_OK);
+  }
 }
 
 static void check_volume_lock_policy(IDirect3DVolumeTexture9* texture) {

@@ -480,10 +480,14 @@ public:
                           userMemoryPitch_, userMemory_);
       return S_OK;
     }
-    if (haveDesc && !lockDiscardIsValid(flags, desc.usage)) {
-      return D3DERR_INVALIDCALL;
+    if (haveDesc) {
+      if (!sanitizeSurfaceLockFlags(flags, desc.pool, desc.usage,
+                                    isFullExtentRect(pRect, desc.width, desc.height))) {
+        return D3DERR_INVALIDCALL;
+      }
+    } else {
+      flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     }
-    flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     // Zero-copy in-stream UMA upload fast path for texture/cube level surfaces
     // (D3DXCreateTextureFromFileInMemoryEx / D3DXLoadSurfaceFromMemory lock
     // levels via GetSurfaceLevel -> Surface::LockRect).

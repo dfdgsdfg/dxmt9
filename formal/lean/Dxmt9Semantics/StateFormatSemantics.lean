@@ -755,4 +755,94 @@ theorem unnormalized_discard_nooverwrite_clobbers_offset :
     (semD3d9BufferLockEffect raw true).mayResetOffsetAndRotate = false := by
   decide
 
+-- ============================================================================
+-- Surface / Texture / Volume D3DLOCK_DISCARD Policy (R-VERIF-20.5)
+-- ============================================================================
+
+/-- Outcome of validating and sanitizing `D3DLOCK_DISCARD` on a lockable
+    surface, 2D/cube texture level, or volume level (Wine `device.c:2464, 2475,
+    6306, 13100`, `wined3d/device.c:4560`, DXVK `d3d9_device.cpp:5017, 5084`). -/
+structure SurfaceLockDiscardPolicy where
+  rejectInvalidCall : Bool
+  clearDiscard : Bool
+  deriving DecidableEq, Repr
+
+/-- Independent D3D9 driver semantics for `D3DLOCK_DISCARD` on surfaces/textures/
+    volumes:
+    - `D3DLOCK_DISCARD | D3DLOCK_READONLY` on `D3DPOOL_DEFAULT` fails with
+      `D3DERR_INVALIDCALL`.
+    - Otherwise, `D3DLOCK_DISCARD` is NEVER an error on `D3DPOOL_MANAGED`,
+      `D3DPOOL_SYSTEMMEM`, `D3DPOOL_SCRATCH`, non-`D3DUSAGE_DYNAMIC` lockable
+      `DEFAULT` surfaces (e.g. lockable backbuffers), or partial rects/boxes;
+      instead, `D3DLOCK_DISCARD` is silently ignored (cleared) so the lock
+      succeeds without discard-renaming or clobbering RMW contents. -/
+def semD3d9SurfaceLockDiscardPolicy
+    (hasDiscard hasReadOnly hasNoOverwrite poolIsDefault isDynamic isFullExtent : Bool) :
+    SurfaceLockDiscardPolicy :=
+  { rejectInvalidCall := hasDiscard && hasReadOnly && poolIsDefault
+    clearDiscard :=
+      hasDiscard &&
+        (!poolIsDefault || !isDynamic || !isFullExtent || hasNoOverwrite || hasReadOnly) }
+
+/-- Decodes a 6-bit `Fin 64` table index into
+    `(hasDiscard, hasReadOnly, hasNoOverwrite, poolIsDefault, isDynamic, isFullExtent)`. -/
+def surfaceLockDiscardBits (idx : Fin 64) : Bool × Bool × Bool × Bool × Bool × Bool :=
+  ( (idx.val &&& 1) != 0
+  , (idx.val &&& 2) != 0
+  , (idx.val &&& 4) != 0
+  , (idx.val &&& 8) != 0
+  , (idx.val &&& 16) != 0
+  , (idx.val &&& 32) != 0 )
+
+def surfaceLockDiscardPolicyAt (idx : Fin 64) : SurfaceLockDiscardPolicy :=
+  let (d, r, n, p, dyn, full) := surfaceLockDiscardBits idx
+  semD3d9SurfaceLockDiscardPolicy d r n p dyn full
+
+/-- **R-VERIF-20.5 (1)**: `MANAGED`, `SYSTEMMEM`, and `SCRATCH` surfaces/textures/
+    volumes (`poolIsDefault = false`) NEVER reject `D3DLOCK_DISCARD`; instead
+    the discard bit is stripped so RMW semantics are preserved. -/
+theorem surface_lock_discard_non_default_never_rejects (idx : Fin 64) :
+    let (d, _, _, p, _, _) := surfaceLockDiscardBits idx
+    p = false →
+      (surfaceLockDiscardPolicyAt idx).rejectInvalidCall = false ∧
+      (surfaceLockDiscardPolicyAt idx).clearDiscard = d := by
+  revert idx; decide
+
+/-- **R-VERIF-20.5 (2)**: Combining `D3DLOCK_DISCARD | D3DLOCK_READONLY` on a
+    `D3DPOOL_DEFAULT` resource is rejected with `D3DERR_INVALIDCALL`. -/
+theorem surface_lock_discard_readonly_default_rejects (idx : Fin 64) :
+    let (d, r, _, p, _, _) := surfaceLockDiscardBits idx
+    (d = true ∧ r = true ∧ p = true) ↔
+      (surfaceLockDiscardPolicyAt idx).rejectInvalidCall = true := by
+  revert idx; decide
+
+/-- **R-VERIF-20.5 (3)**: Full-extent `D3DLOCK_DISCARD` (without `READONLY` or
+    `NOOVERWRITE`) on `D3DPOOL_DEFAULT | D3DUSAGE_DYNAMIC` succeeds and retains
+    the discard bit for zero-copy UMA / rename upload. -/
+theorem surface_lock_discard_dynamic_default_full_preserves (idx : Fin 64) :
+    let (d, r, n, p, dyn, full) := surfaceLockDiscardBits idx
+    (d = true ∧ r = false ∧ n = false ∧ p = true ∧ dyn = true ∧ full = true) ↔
+      (d = true ∧
+       (surfaceLockDiscardPolicyAt idx).rejectInvalidCall = false ∧
+       (surfaceLockDiscardPolicyAt idx).clearDiscard = false) := by
+  revert idx; decide
+
+/-- **R-VERIF-20.5 (4)**: Non-dynamic lockable `DEFAULT` surfaces (such as
+    lockable backbuffers) and partial rects/boxes without `READONLY` succeed
+    and strip `D3DLOCK_DISCARD`. -/
+theorem surface_lock_discard_non_dynamic_or_partial_strips (idx : Fin 64) :
+    let (d, r, _, p, dyn, full) := surfaceLockDiscardBits idx
+    r = false → p = true → (dyn = false ∨ full = false) →
+      (surfaceLockDiscardPolicyAt idx).rejectInvalidCall = false ∧
+      (surfaceLockDiscardPolicyAt idx).clearDiscard = d := by
+  revert idx; decide
+
+/-- Concrete regression witness for The Witcher 2 (Scaleform GFx):
+    `LockRect(pRect=NULL, D3DLOCK_DISCARD)` on a `32x16 A8R8G8B8 D3DPOOL_MANAGED`
+    (`usage=0`) texture surface succeeds and strips `D3DLOCK_DISCARD`. -/
+theorem witcher2_managed_discard_accepted_and_stripped :
+    semD3d9SurfaceLockDiscardPolicy true false false false false true =
+      { rejectInvalidCall := false, clearDiscard := true } := by
+  decide
+
 end Dxmt9Semantics.StateFormat

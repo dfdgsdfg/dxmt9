@@ -67,8 +67,14 @@ def emitLockFlagsHeader : String :=
         let cRo := (core &&& coreUsageReadOnly) != 0
         s!"    \{{clearMask}u, {intent}, {boolCpp flush}, {boolCpp cDis}, {boolCpp cNo}, {boolCpp cRo}},"
       else ""
+  let surfaceDiscardEntries : List String :=
+    (List.range 64).map fun idx =>
+      if h : idx < 64 then
+        let pol := surfaceLockDiscardPolicyAt ⟨idx, h⟩
+        s!"    \{{boolCpp pol.rejectInvalidCall}, {boolCpp pol.clearDiscard}},"
+      else ""
   joinLines <|
-    banner "formal/lean/Dxmt9Semantics/StateFormatSemantics.lean (R-VERIF-20.4)" ++
+    banner "formal/lean/Dxmt9Semantics/StateFormatSemantics.lean (R-VERIF-20.4, R-VERIF-20.5)" ++
     [ ""
     , "#include <array>"
     , "#include <cstdint>"
@@ -91,6 +97,11 @@ def emitLockFlagsHeader : String :=
     , "  bool coreReadOnly;"
     , "};"
     , ""
+    , "struct SurfaceLockDiscardPolicyEntry {"
+    , "  bool rejectInvalidCall;"
+    , "  bool clearDiscard;"
+    , "};"
+    , ""
     , "// Maps raw D3DLOCK_* bitmask subset {READONLY(0x10), NOOVERWRITE(0x1000),"
     , "// DISCARD(0x2000), DONOTWAIT(0x4000)} to a 4-bit Fin 16 table index."
     , "[[nodiscard]] inline constexpr std::uint32_t d3d9LockFlagTableIndex("
@@ -98,8 +109,21 @@ def emitLockFlagsHeader : String :=
     , "  return ((rawFlags >> 4u) & 1u) | ((rawFlags >> 11u) & 0xEu);"
     , "}"
     , ""
+    , "// Maps (hasDiscard, hasReadOnly, hasNoOverwrite, poolIsDefault, isDynamic,"
+    , "// isFullExtent) to a 6-bit Fin 64 table index (R-VERIF-20.5)."
+    , "[[nodiscard]] inline constexpr std::uint32_t d3d9SurfaceLockDiscardTableIndex("
+    , "    bool hasDiscard, bool hasReadOnly, bool hasNoOverwrite, bool poolIsDefault,"
+    , "    bool isDynamic, bool isFullExtent) noexcept {"
+    , "  return (hasDiscard ? 1u : 0u) | (hasReadOnly ? 2u : 0u) | (hasNoOverwrite ? 4u : 0u) |"
+    , "         (poolIsDefault ? 8u : 0u) | (isDynamic ? 16u : 0u) | (isFullExtent ? 32u : 0u);"
+    , "}"
+    , ""
     , "inline constexpr std::array<LockFlagTableEntry, 16> kD3d9LockFlagTable = {{"
     ] ++ entries ++
+    [ "}};"
+    , ""
+    , "inline constexpr std::array<SurfaceLockDiscardPolicyEntry, 64> kD3d9SurfaceLockDiscardTable = {{"
+    ] ++ surfaceDiscardEntries ++
     [ "}};"
     , ""
     , "}  // namespace dxmt9::d3d9::generated"

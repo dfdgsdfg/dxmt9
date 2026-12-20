@@ -175,6 +175,17 @@ def handleCorePart? (toks : Array String) : Option String :=
           s!"{norm} {intent} {flush} {core}"
         | none => "ERR"
       else "ERR"
+    | "SURFACE_LOCK_DISCARD" =>
+      -- SURFACE_LOCK_DISCARD <d> <r> <n> <p> <dyn> <full> -> <reject01> <clearDiscard01>
+      if toks.size == 7 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat? with
+        | some d, some r, some n, some p, some dyn, some full =>
+          let pol := semD3d9SurfaceLockDiscardPolicy (d != 0) (r != 0) (n != 0)
+            (p != 0) (dyn != 0) (full != 0)
+          s!"{bool01 pol.rejectInvalidCall} {bool01 pol.clearDiscard}"
+        | _, _, _, _, _, _ => "ERR"
+      else "ERR"
     | "SM3_VARYING" =>
       -- SM3_VARYING <qUsage> <qIdx> <u0> <i0> ... ->
       --   <trimKind> <trimLocn> <trimExtra> <untrimKind> <untrimLocn> <untrimExtra>

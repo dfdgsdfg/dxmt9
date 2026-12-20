@@ -19,6 +19,7 @@
 #include "com/com_private_data.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
+#include "wire/d3d9_lock_flags.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 
 #include <algorithm>
@@ -180,10 +181,27 @@ inline bool boxWithinExtents(const D3DBOX* b, UINT width, UINT height, UINT dept
 
 inline bool formatIsBlockCompressed(uint32_t fmt);
 
-// D3DLOCK_DISCARD is only valid on textures created with D3DUSAGE_DYNAMIC.
-inline bool lockDiscardIsValid(DWORD flags, DWORD usage) {
-  if ((flags & D3DLOCK_DISCARD) == 0) return true;
-  return (usage & D3DUSAGE_DYNAMIC) != 0;
+// D3DLOCK_DISCARD policy for surfaces, 2D/cube textures, and volumes backed by
+// Lean 4 SSOT `semD3d9SurfaceLockDiscardPolicy` (R-VERIF-20.5):
+// - Rejects D3DLOCK_DISCARD | D3DLOCK_READONLY on D3DPOOL_DEFAULT.
+// - Strips D3DLOCK_DISCARD on MANAGED/SYSTEMMEM/SCRATCH, non-DYNAMIC DEFAULT
+//   (e.g. lockable backbuffers), and partial rects/boxes so the lock succeeds.
+inline bool sanitizeSurfaceLockFlags(DWORD& flags, uint32_t pool, DWORD usage,
+                                     bool isFullExtent) noexcept {
+  std::uint32_t sanitized = 0u;
+  if (!dxmt9::d3d9::sanitizeD3d9SurfaceLockFlags(
+          static_cast<std::uint32_t>(flags), pool == D3DPOOL_DEFAULT,
+          (usage & D3DUSAGE_DYNAMIC) != 0u, isFullExtent, sanitized)) {
+    return false;
+  }
+  flags = static_cast<DWORD>(sanitized);
+  return true;
+}
+
+inline bool isFullExtentBox(const D3DBOX* box, UINT width, UINT height, UINT depth) noexcept {
+  if (!box) return true;
+  return box->Left == 0u && box->Top == 0u && box->Front == 0u && box->Right == width &&
+         box->Bottom == height && box->Back == depth;
 }
 
 // Wine d3d9 test_resource_access (base-pool variant, device.c:13659): on a

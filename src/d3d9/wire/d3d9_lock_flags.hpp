@@ -71,4 +71,30 @@ using generated::BufferLockIntent;
       .requiresHazardFlush;
 }
 
+// Surface/texture/volume D3DLOCK_DISCARD validation and sanitization backed by
+// Lean 4 SSOT `Dxmt9Semantics.StateFormat.semD3d9SurfaceLockDiscardPolicy`
+// (R-VERIF-20.5). Returns false when the call must fail with
+// D3DERR_INVALIDCALL (D3DLOCK_DISCARD | D3DLOCK_READONLY on D3DPOOL_DEFAULT);
+// otherwise stores the sanitized flags (stripping D3DLOCK_DISCARD when ignored
+// on MANAGED/SYSTEMMEM/SCRATCH, non-DYNAMIC DEFAULT, or partial rects/boxes)
+// and returns true.
+[[nodiscard]] constexpr bool sanitizeD3d9SurfaceLockFlags(std::uint32_t rawFlags,
+                                                          bool poolIsDefault, bool isDynamic,
+                                                          bool isFullExtent,
+                                                          std::uint32_t& outFlags) noexcept {
+  const auto& policy =
+      generated::kD3d9SurfaceLockDiscardTable[generated::d3d9SurfaceLockDiscardTableIndex(
+          (rawFlags & kD3DLockDiscard) != 0u, (rawFlags & kD3DLockReadOnly) != 0u,
+          (rawFlags & kD3DLockNoOverwrite) != 0u, poolIsDefault, isDynamic, isFullExtent)];
+  if (policy.rejectInvalidCall) {
+    return false;
+  }
+  std::uint32_t sanitized = normalizeD3d9LockFlags(rawFlags);
+  if (policy.clearDiscard) {
+    sanitized &= ~kD3DLockDiscard;
+  }
+  outFlags = sanitized;
+  return true;
+}
+
 }  // namespace dxmt9::d3d9

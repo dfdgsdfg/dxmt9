@@ -220,6 +220,19 @@ void testStateFormatSemanticsDifferential(const std::string& oraclePath,
     }
   }
 
+  // 3h. Exhaustive 64 surface/texture/volume D3DLOCK_DISCARD policy states (R-VERIF-20.5)
+  for (std::uint32_t idx = 0u; idx < 64u; ++idx) {
+    const unsigned d = (idx & 1u) ? 1u : 0u;
+    const unsigned r = (idx & 2u) ? 1u : 0u;
+    const unsigned n = (idx & 4u) ? 1u : 0u;
+    const unsigned p = (idx & 8u) ? 1u : 0u;
+    const unsigned dyn = (idx & 16u) ? 1u : 0u;
+    const unsigned full = (idx & 32u) ? 1u : 0u;
+    cmds.push_back("SURFACE_LOCK_DISCARD " + std::to_string(d) + " " + std::to_string(r) + " " +
+                   std::to_string(n) + " " + std::to_string(p) + " " + std::to_string(dyn) + " " +
+                   std::to_string(full));
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0;
 
@@ -317,6 +330,33 @@ void testStateFormatSemanticsDifferential(const std::string& oraclePath,
     CHECK_EQ(dxmt9::d3d9::d3d9LockFlagsToCoreMask(raw, core::UsageDiscard, core::UsageNoOverwrite,
                                                   core::UsageReadOnly),
              expCore);
+  }
+
+  // 3h. Surface/texture/volume D3DLOCK_DISCARD policy (R-VERIF-20.5)
+  for (std::uint32_t i = 0u; i < 64u; ++i) {
+    unsigned expReject = 99u, expClearDiscard = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &expReject, &expClearDiscard), 2);
+    const bool hasDiscard = (i & 1u) != 0u;
+    const bool hasReadOnly = (i & 2u) != 0u;
+    const bool hasNoOverwrite = (i & 4u) != 0u;
+    const bool poolIsDefault = (i & 8u) != 0u;
+    const bool isDynamic = (i & 16u) != 0u;
+    const bool isFullExtent = (i & 32u) != 0u;
+    std::uint32_t raw = dxmt9::d3d9::kD3DLockNoSysLock;
+    if (hasDiscard) raw |= dxmt9::d3d9::kD3DLockDiscard;
+    if (hasReadOnly) raw |= dxmt9::d3d9::kD3DLockReadOnly;
+    if (hasNoOverwrite) raw |= dxmt9::d3d9::kD3DLockNoOverwrite;
+    std::uint32_t outFlags = 0xdeadbeefu;
+    const bool allowed = dxmt9::d3d9::sanitizeD3d9SurfaceLockFlags(raw, poolIsDefault, isDynamic,
+                                                                   isFullExtent, outFlags);
+    CHECK_EQ(allowed ? 0u : 1u, expReject);
+    if (allowed) {
+      std::uint32_t expectedFlags = dxmt9::d3d9::normalizeD3d9LockFlags(raw);
+      if (expClearDiscard != 0u) {
+        expectedFlags &= ~dxmt9::d3d9::kD3DLockDiscard;
+      }
+      CHECK_EQ(outFlags, expectedFlags);
+    }
   }
   CHECK_EQ(idx, responses.size());
 }

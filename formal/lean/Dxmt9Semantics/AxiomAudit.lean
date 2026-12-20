@@ -59,6 +59,11 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.StateFormat.lock_flags_nooverwrite_dominates_discard
 #print axioms Dxmt9Semantics.StateFormat.lock_flags_readonly_never_discards
 #print axioms Dxmt9Semantics.StateFormat.lock_flags_pe_unix_core_agree
+#print axioms Dxmt9Semantics.StateFormat.surface_lock_discard_non_default_never_rejects
+#print axioms Dxmt9Semantics.StateFormat.surface_lock_discard_readonly_default_rejects
+#print axioms Dxmt9Semantics.StateFormat.surface_lock_discard_dynamic_default_full_preserves
+#print axioms Dxmt9Semantics.StateFormat.surface_lock_discard_non_dynamic_or_partial_strips
+#print axioms Dxmt9Semantics.StateFormat.witcher2_managed_discard_accepted_and_stripped
 #print axioms Dxmt9Semantics.StateFormat.unnormalized_discard_nooverwrite_clobbers_offset
 
 -- Phase B.1 (R-VERIF-23): Vertex Declaration & Stream-Source Instancing Semantics

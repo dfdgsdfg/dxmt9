@@ -489,7 +489,6 @@ public:
       if (haveDesc) {
         isRtOrDs = (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
         if (!rectWithinExtents(pRect, desc.width, desc.height)) return D3DERR_INVALIDCALL;
-        if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
         // Wine d3d9 test_resource_access (base-pool variant): a base
         // device rejects Lock on a DEFAULT-pool resource unless it was
         // created with D3DUSAGE_DYNAMIC. The user-memory aliasing path
@@ -498,7 +497,13 @@ public:
         if (!defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
           return D3DERR_INVALIDCALL;
         }
+        if (!sanitizeSurfaceLockFlags(flags, desc.pool, desc.usage,
+                                      isFullExtentRect(pRect, desc.width, desc.height))) {
+          return D3DERR_INVALIDCALL;
+        }
         // Descriptor-only NULL is never a source of CPU-writable color bytes.
+      } else {
+        flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
       }
     }
     // T4: user-memory aliasing path (SYSTEMMEM shared-handle). The
@@ -974,14 +979,18 @@ public:
         SUCCEEDED(textureLevelDesc(t_, level, &desc));
     if (haveDesc) {
       if (!rectWithinExtents(pRect, desc.width, desc.height)) return D3DERR_INVALIDCALL;
-      if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
       if (!defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
         return D3DERR_INVALIDCALL;
       }
+      if (!sanitizeSurfaceLockFlags(flags, desc.pool, desc.usage,
+                                    isFullExtentRect(pRect, desc.width, desc.height))) {
+        return D3DERR_INVALIDCALL;
+      }
+    } else {
+      flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     }
     const bool isRtOrDs =
         haveDesc && (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
-    flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     const bool allowFreshOrDiscardUma =
         ((flags & D3DLOCK_DISCARD) != 0u) || (idx < kMaxCubeUmaSlots && !umaWritten_[idx]);
     if (context_ && wireObject_.valid() && haveDesc && !isRtOrDs && allowFreshOrDiscardUma &&
@@ -1181,11 +1190,13 @@ public:
     D9CSurfaceDesc desc{};
     if (SUCCEEDED(textureLevelDesc(t_, level_, &desc))) {
       if (!boxWithinExtents(box, desc.width, desc.height, desc.depth)) return D3DERR_INVALIDCALL;
-      if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
       if (!defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
         return D3DERR_INVALIDCALL;
       }
-      flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
+      if (!sanitizeSurfaceLockFlags(flags, desc.pool, desc.usage,
+                                    isFullExtentBox(box, desc.width, desc.height, desc.depth))) {
+        return D3DERR_INVALIDCALL;
+      }
       if ((flags & D3DLOCK_READONLY) && static_cast<D3DPOOL>(desc.pool) == D3DPOOL_DEFAULT) {
         return D3DERR_INVALIDCALL;
       }
@@ -1424,11 +1435,13 @@ public:
           SUCCEEDED(textureLevelDesc(t_, level, &desc));
       if (haveDesc) {
         if (!boxWithinExtents(box, desc.width, desc.height, desc.depth)) return D3DERR_INVALIDCALL;
-        if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
         if (!defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
           return D3DERR_INVALIDCALL;
         }
-        flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
+        if (!sanitizeSurfaceLockFlags(flags, desc.pool, desc.usage,
+                                      isFullExtentBox(box, desc.width, desc.height, desc.depth))) {
+          return D3DERR_INVALIDCALL;
+        }
         if ((flags & D3DLOCK_READONLY) && (D3DPOOL)desc.pool == D3DPOOL_DEFAULT)
           return D3DERR_INVALIDCALL;
       } else {
