@@ -368,4 +368,18 @@ theorem d3dbc_predicated_sm2_includes_predicate_token :
     d3dbcResolveLogicalOperandCountEx 2 false 3 0 4 true = some 4 := by
   decide
 
+/-- Whether SM 2.0+ raw instruction DWORD budget (`D3DSI_INSTLENGTH`) governs the
+    entire operand + explicit predicate + explicit relative-address stream for
+    this instruction, preventing over-read desync on variable/rel-addr opcodes
+    (`SINCOS`, `TEX`, `SGN`, `SETP`, `BREAKP`). -/
+def d3dbcUsesSm2WordBudget (major encodedInstLen : Nat) : Bool :=
+  major >= 2 && encodedInstLen > 0
+
+theorem d3dbc_sm2_word_budget_rules :
+    d3dbcUsesSm2WordBudget 1 3 = false ∧
+    d3dbcUsesSm2WordBudget 2 0 = false ∧
+    d3dbcUsesSm2WordBudget 2 3 = true ∧
+    d3dbcUsesSm2WordBudget 3 4 = true := by
+  decide
+
 end Dxmt9Semantics.D3dbc

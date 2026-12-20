@@ -626,6 +626,9 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
 
 HRESULT D3D9DeviceImpl::appendDrawPrimitiveRecord(D3DPRIMITIVETYPE type, UINT startVertex,
                                                   UINT count) {
+  if (!checkedPrimitiveVertexCountOpt(type, count)) {
+    return D3DERR_INVALIDCALL;
+  }
   D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
   zeroDeltaHeader.primitiveType = static_cast<std::uint32_t>(type);
   zeroDeltaHeader.startVertex = startVertex;
@@ -638,6 +641,9 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveRecord(D3DPRIMITIVETYPE type, UINT st
 HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveRecord(D3DPRIMITIVETYPE type, INT baseVertex,
                                                          UINT minVertex, UINT numVertices,
                                                          UINT startIndex, UINT count) {
+  if (!checkedPrimitiveVertexCountOpt(type, count)) {
+    return D3DERR_INVALIDCALL;
+  }
   D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
   zeroDeltaHeader.primitiveType = static_cast<std::uint32_t>(type);
   zeroDeltaHeader.baseVertex = baseVertex;

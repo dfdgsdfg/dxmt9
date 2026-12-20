@@ -121,7 +121,24 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
       continue;
     }
     const bool predicatedInstruction = ((token >> 28u) & 0x1u) != 0u;
-    const bool predicateAllows = !predicatedInstruction || regs.predicate[0][0] != 0.0f;
+    UINT predLaneMask = 0xfu;
+    if (predicatedInstruction) {
+      predLaneMask = 0u;
+      if (parsedOperands.predicateToken != 0u) {
+        float predVals[4]{};
+        if (!simpleVsReadSource(regs, io.major, parsedOperands.predicateToken, predVals, 0u)) {
+          return SimpleVsExecResult::Fail;
+        }
+        for (UINT c = 0u; c < 4u; ++c) {
+          if (predVals[c] != 0.0f) predLaneMask |= (1u << c);
+        }
+      } else {
+        for (UINT c = 0u; c < 4u; ++c) {
+          if (regs.predicate[0][c] != 0.0f) predLaneMask |= (1u << c);
+        }
+      }
+    }
+    const bool predicateAllows = !predicatedInstruction || ((predLaneMask & 1u) != 0u);
     const bool flowInstruction =
         opcode == D3DSIO_IF || opcode == D3DSIO_IFC || opcode == D3DSIO_ELSE ||
         opcode == D3DSIO_ENDIF || opcode == D3DSIO_REP || opcode == D3DSIO_ENDREP ||
@@ -129,7 +146,7 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
         opcode == D3DSIO_CALLNZ || opcode == D3DSIO_LABEL || opcode == D3DSIO_RET ||
         opcode == D3DSIO_BREAK || opcode == D3DSIO_BREAKC || opcode == D3DSIO_BREAKP;
     if (predicatedInstruction && !flowInstruction) {
-      if (!predicateAllows) {
+      if (predLaneMask == 0u) {
         continue;
       }
     }
@@ -205,7 +222,7 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
       if (!simpleVsReadSource(regs, io.major, operands[1], value, relAddrOperands[1])) {
         return SimpleVsExecResult::Fail;
       }
-      const UINT mask = shaderWriteMask(operands[0]);
+      const UINT mask = shaderWriteMask(operands[0]) & predLaneMask;
       for (UINT component = 0; component < 4u; ++component) {
         if (mask & (1u << component)) {
           (*dst)[component] = static_cast<float>(std::lround(value[component]));
@@ -375,7 +392,8 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
       float coord[4]{};
       if (!simpleVsReadSource(regs, io.major, operands[1], coord, relAddrOperands[1]) ||
           !simpleVsSampleTexture2D(textures, shaderRegIndex(operands[2]), coord, coord) ||
-          !simpleVsWriteDest(regs, io.major, operands[0], coord, relAddrOperands[0])) {
+          !simpleVsWriteDest(regs, io.major, operands[0], coord, relAddrOperands[0],
+                             predLaneMask)) {
         return SimpleVsExecResult::Fail;
       }
       continue;
@@ -407,7 +425,8 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
         break;
       }
       case D3DSIO_RSQ: {
-        const float value = a[0] > 0.0f ? 1.0f / std::sqrt(a[0]) : 0.0f;
+        const float av = std::fabs(a[0]);
+        const float value = av > 0.0f ? 1.0f / std::sqrt(av) : 0.0f;
         out[0] = out[1] = out[2] = out[3] = value;
         break;
       }
@@ -619,7 +638,7 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
       default:
         return SimpleVsExecResult::Fail;
     }
-    if (!simpleVsWriteDest(regs, io.major, operands[0], out, relAddrOperands[0])) {
+    if (!simpleVsWriteDest(regs, io.major, operands[0], out, relAddrOperands[0], predLaneMask)) {
       return SimpleVsExecResult::Fail;
     }
   }

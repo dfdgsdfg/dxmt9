@@ -996,6 +996,9 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   }
   cTrueI1 = b.getOrAddConstInt(b.i1Ty, 1);
   cFalseI1 = b.getOrAddConstInt(b.i1Ty, 0);
+  cUndefI1Vec[0] = b.getOrAddConstUndef(b.getVectorTy(b.i1Ty, 2u));
+  cUndefI1Vec[1] = b.getOrAddConstUndef(b.getVectorTy(b.i1Ty, 3u));
+  cUndefI1Vec[2] = b.getOrAddConstUndef(boolx4Ty);
   scratchMaxIdxConstIdx.assign(mod.scratches.size(), kInvalidId);
   for (size_t s = 0; s < mod.scratches.size(); ++s) {
     scratchMaxIdxConstIdx[s] =

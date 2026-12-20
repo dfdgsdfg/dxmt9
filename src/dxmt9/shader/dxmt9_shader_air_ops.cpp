@@ -596,7 +596,11 @@ u32 AirEmitState::getValForMask(u32 bbIdx, u32 id, u8 wantMask) {
     return val;
   }
   if (srcLanes == 1u) {
-    return (wantLanes == 1u) ? val : emitSplatFloat(bbIdx, val, wantLanes);
+    if (wantLanes == 1u) return val;
+    if (mod.instructions[id].type.scalar == ScalarType::Bool) {
+      return emitSplatBool(bbIdx, val, wantLanes);
+    }
+    return emitSplatFloat(bbIdx, val, wantLanes);
   }
   if (wantLanes == 1u) {
     const u8 origLane = static_cast<u8>(std::countr_zero(wantMask));
@@ -694,6 +698,16 @@ u32 AirEmitState::emitIcmp(u32 bbIdx, u32 pred, u32 lhsAbs, u32 rhsAbs) {
 u32 AirEmitState::emitSplatFloat(u32 bbIdx, u32 scalarAbs, u8 lanes) {
   if (lanes == 1u) return scalarAbs;
   u32 vec = b.constValueId(undefF32ForLanes(lanes));
+  for (u8 c = 0; c < lanes; ++c) {
+    vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                    {vec, scalarAbs, b.constValueId(laneConstI32(c))}, {true, true, true});
+  }
+  return vec;
+}
+
+u32 AirEmitState::emitSplatBool(u32 bbIdx, u32 scalarAbs, u8 lanes) {
+  if (lanes == 1u) return scalarAbs;
+  u32 vec = b.constValueId(cUndefI1Vec[std::clamp<u8>(lanes, 2u, 4u) - 2u]);
   for (u8 c = 0; c < lanes; ++c) {
     vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
                     {vec, scalarAbs, b.constValueId(laneConstI32(c))}, {true, true, true});
@@ -1613,7 +1627,7 @@ void AirEmitState::emitBody() {
                     break;
                   }
                   case UnaryKind::Not: {
-                    const u32 tr = b.constValueId(cTrueI1);
+                    const u32 tr = emitSplatBool(bbIdx, b.constValueId(cTrueI1), effLanes);
                     irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopXor, s, tr);
                     break;
                   }
@@ -1896,8 +1910,13 @@ void AirEmitState::emitBody() {
                 const u8 srcMask = emittedMaskForInst(swz.src.id);
                 const u8 srcLanes = emittedLanesForInst(swz.src.id);
                 if (srcLanes == 1u) {
-                  irValToLlvmVal[instIdx] =
-                      (effLanes == 1u) ? s : emitSplatFloat(bbIdx, s, effLanes);
+                  if (effLanes == 1u) {
+                    irValToLlvmVal[instIdx] = s;
+                  } else if (inst.type.scalar == ScalarType::Bool) {
+                    irValToLlvmVal[instIdx] = emitSplatBool(bbIdx, s, effLanes);
+                  } else {
+                    irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, s, effLanes);
+                  }
                 } else if (effLanes == 1u) {
                   const u8 outBit = static_cast<u8>(std::countr_zero(eff));
                   const u8 cIdx = compactLaneIndex(srcMask, swz.lanes[outBit]);

@@ -58,21 +58,59 @@ bool simpleProcessShaderReadOperands(const std::vector<DWORD>& words, size_t& in
   const UINT major = (versionTok >> 8u) & 0xffu;
   const UINT minor = versionTok & 0xffu;
   const UINT encodedInstLen = (token >> D3DSI_INSTLENGTH_SHIFT) & 0xfu;
-  const auto resolved = ::dxmt9::d3d9::generated::d3dbcResolveLogicalOperandCountEx(
-      opcode, isVertex, major, minor, encodedInstLen, /*predicated=*/false);
-  out.count = resolved ? *resolved : encodedInstLen;
-  if (out.count > out.operands.size()) return false;
-  if (out.count > words.size() - index) return false;
+  const bool predicated = ((token >> 28u) & 0x1u) != 0u;
   const bool hasExplicitRelAddr = ::dxmt9::d3d9::generated::d3dbcHasExplicitRelAddrToken(major);
-  for (UINT i = 0; i < out.count; ++i) {
+  if (::dxmt9::d3d9::generated::d3dbcUsesSm2WordBudget(major, encodedInstLen)) {
+    if (encodedInstLen > words.size() - index) return false;
+    const size_t instEnd = index + encodedInstLen;
+    while (index < instEnd) {
+      const DWORD operand = words[index++];
+      if (predicated && out.predicateToken == 0u && opcode != D3DSIO_SETP &&
+          opcode != D3DSIO_BREAKP && shaderRegType(operand) == D3DSPR_PREDICATE) {
+        out.predicateToken = operand;
+        continue;
+      }
+      if (out.count >= out.operands.size()) return false;
+      const UINT logicalIdx = out.count++;
+      out.operands[logicalIdx] = operand;
+      if (!::dxmt9::d3d9::generated::d3dbcOperandIsRegister(opcode, logicalIdx) ||
+          !simpleProcessShaderTokenHasRelAddr(operand)) {
+        continue;
+      }
+      if (hasExplicitRelAddr) {
+        if (index >= instEnd) return false;
+        out.relAddrOperands[logicalIdx] = words[index++];
+      } else {
+        out.relAddrOperands[logicalIdx] = ::dxmt9::d3d9::generated::kD3dbcImplicitVs11AddrXToken;
+      }
+    }
+    return true;
+  }
+  const auto resolved = ::dxmt9::d3d9::generated::d3dbcResolveLogicalOperandCountEx(
+      opcode, isVertex, major, minor, encodedInstLen, predicated);
+  const UINT rawCount = resolved ? *resolved : encodedInstLen;
+  if (rawCount > out.operands.size() + 1u) return false;
+  if (rawCount > words.size() - index) return false;
+  for (UINT i = 0; i < rawCount; ++i) {
     const DWORD operand = words[index++];
-    out.operands[i] = operand;
-    if (!hasExplicitRelAddr || !::dxmt9::d3d9::generated::d3dbcOperandIsRegister(opcode, i) ||
+    if (predicated && out.predicateToken == 0u && opcode != D3DSIO_SETP &&
+        opcode != D3DSIO_BREAKP && shaderRegType(operand) == D3DSPR_PREDICATE) {
+      out.predicateToken = operand;
+      continue;
+    }
+    if (out.count >= out.operands.size()) return false;
+    const UINT logicalIdx = out.count++;
+    out.operands[logicalIdx] = operand;
+    if (!::dxmt9::d3d9::generated::d3dbcOperandIsRegister(opcode, logicalIdx) ||
         !simpleProcessShaderTokenHasRelAddr(operand)) {
       continue;
     }
-    if (index >= words.size()) return false;
-    out.relAddrOperands[i] = words[index++];
+    if (hasExplicitRelAddr) {
+      if (index >= words.size()) return false;
+      out.relAddrOperands[logicalIdx] = words[index++];
+    } else {
+      out.relAddrOperands[logicalIdx] = ::dxmt9::d3d9::generated::kD3dbcImplicitVs11AddrXToken;
+    }
   }
   return true;
 }
@@ -468,7 +506,7 @@ bool simpleVsSampleTexture2D(const SimpleVsTextureState* textures, UINT sampler,
 }
 
 bool simpleVsWriteDest(SimpleVsRegisters& regs, UINT major, DWORD token, const float in[4],
-                       DWORD relAddrToken) {
+                       DWORD relAddrToken, UINT predLaneMask) {
   const UINT type = shaderRegType(token);
   UINT index = shaderRegIndex(token);
   if (simpleProcessShaderTokenHasRelAddr(token)) {
@@ -500,7 +538,7 @@ bool simpleVsWriteDest(SimpleVsRegisters& regs, UINT major, DWORD token, const f
       v = clamp01(v);
   }
   if ((modifier & ~0x3u) != 0u) return false;
-  const UINT mask = shaderWriteMask(token);
+  const UINT mask = shaderWriteMask(token) & predLaneMask;
   for (UINT i = 0; i < 4; ++i) {
     if (mask & (1u << i)) {
       (*reg)[i] = value[i];

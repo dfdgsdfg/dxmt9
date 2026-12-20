@@ -2,16 +2,13 @@
  * for IDirect3DVertexShader9 and IDirect3DPixelShader9. */
 
 #include "d3d9_pe_child_factories.hpp"
+#include "d3d9_pe_hresult.hpp"
 #include "d3d9_pe_child_validation.hpp"
 #include "d3d9_pe_hot_child_header.hpp"
 #include "d3d9_pe_validated_object_writer.hpp"
 
 #include <cstdint>
 #include <new>
-
-static inline HRESULT hr32(int32_t r) {
-  return (HRESULT)r;
-}
 
 template <typename T, typename... Args>
 T* peNewNoexcept(Args&&... args) noexcept {

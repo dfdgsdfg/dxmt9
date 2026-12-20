@@ -258,6 +258,7 @@ public:
   void fillColor(u32 subresource, const Rect* rect, ColorRGBA color);
   void fillColor(const Rect* rect, ColorRGBA color);
   void copyFrom(const Texture& src);
+  void copySubresourceFrom(u32 dstSubresource, const Texture& src, u32 srcSubresource);
   HResult generateMipSubLevels();
   void invalidate();
 

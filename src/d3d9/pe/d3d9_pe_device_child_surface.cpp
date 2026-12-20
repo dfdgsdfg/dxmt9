@@ -378,6 +378,9 @@ public:
                           userMemoryPitch_, userMemory_);
       return S_OK;
     }
+    if (haveDesc && !lockDiscardIsValid(flags, desc.usage)) {
+      return D3DERR_INVALIDCALL;
+    }
     flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     // Zero-copy in-stream UMA upload fast path for texture/cube level surfaces
     // (D3DXCreateTextureFromFileInMemoryEx / D3DXLoadSurfaceFromMemory lock
@@ -439,6 +442,9 @@ public:
                                                      pRect ? &cr : nullptr, flags))
                      : hr32(dxmt9c_surface_lock_rect(s_, &lr, pRect ? &cr : nullptr, flags));
     if (SUCCEEDED(hr)) {
+      if ((flags & D3DLOCK_READONLY) == 0u) {
+        umaWritten_ = true;
+      }
       pLR->Pitch = lr.pitch;
       pLR->pBits = lr.bits;
       locked_ = true;

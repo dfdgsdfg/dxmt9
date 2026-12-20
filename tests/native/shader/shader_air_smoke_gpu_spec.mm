@@ -888,6 +888,50 @@ void testSincosAndCmpFoldGpuParity(id<MTLDevice> device) {
   check(std::fabs(px[3] - 0.25f) <= 1e-5f, "folded Cmp false branch mismatch");
 }
 
+void testPredicatedBoolAirCompileAndLoad(id<MTLDevice> device) {
+  // Regression test for Audit 4 A4-P0-1 (`!p0` UnaryKind::Not on <4 x i1>),
+  // A4-P0-2 (`(p0.x)` scalar-broadcast bool swizzle), and A4-P1-S3 (`SETP`
+  // destination write mask). Compiles and loads on real Apple Metal compiler.
+  constexpr u32 kPredicatedBit = 1u << 28u;
+  constexpr u32 kSrcModNot = 13u << 24u;  // D3DSPSM_NOT
+  std::vector<u32> fsWords;
+  fsWords.push_back(0xffff0300u);  // ps_3_0
+  // setp_gt p0.xy, v0, c0
+  fsWords.push_back(makeInst(kD3DSIO_SETP, 3u, 1u));
+  fsWords.push_back(makeDst(kD3DSPR_PREDICATE, 0u, 0x3u));
+  fsWords.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 0u));
+  // mov r0, c1
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 0u));
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 1u));
+  // (p0.xxxx) mov r0, c2  (triggers narrowed 1-lane bool -> <4 x i1> swizzle splat)
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 3u) | kPredicatedBit);
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 0u));
+  fsWords.push_back(makeSrc(kD3DSPR_PREDICATE, 0u, 0x00u));
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 2u));
+  // (!p0.xyzw) mov r0, c3 (triggers UnaryKind::Not on <4 x i1>)
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 3u) | kPredicatedBit);
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 0u));
+  fsWords.push_back(makeSrc(kD3DSPR_PREDICATE, 0u, 0xe4u) | kSrcModNot);
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 3u));
+  // mov oC0, r0
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_COLOROUT, 0u));
+  fsWords.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+  fsWords.push_back(makeInst(kD3DSIO_END, 0u));
+
+  auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x1099ull, fsWords),
+                                                                 false, DrawDesc{});
+  IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
+  optimizeSsaIr(fsIr);
+  const auto fsAir = emitSsaIrToMetallib(fsIr);
+  check(fsAir.has_value(), "predicated bool AIR emit failed: " + (fsAir ? "" : fsAir.error()));
+  id<MTLLibrary> lib = loadMetallib(device, fsAir->metallibBytes, "predicated bool FS");
+  id<MTLFunction> fn = [lib newFunctionWithName:@"fragmentMain"];
+  check(fn != nil, "predicated bool AIR fragmentMain missing");
+}
+
 void testFailClosedOnUnsupported() {
   IrModule invalid;
   const auto res = emitSsaIrToMetallib(invalid);
@@ -913,6 +957,7 @@ int main() {
       testDemandedLaneNarrowingGpuParity(device);
       testRcpSqrtFastPathGpuParity(device);
       testSincosAndCmpFoldGpuParity(device);
+      testPredicatedBoolAirCompileAndLoad(device);
       std::cout << "dxmt9-shader-air-smoke-spec: PASS\n";
       return 0;
     } catch (const std::exception& e) {

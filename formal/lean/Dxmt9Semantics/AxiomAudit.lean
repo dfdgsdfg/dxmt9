@@ -98,6 +98,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.D3dbc.d3dbc_vs11_dcl_and_implicit_reladdr_framing
 #print axioms Dxmt9Semantics.D3dbc.d3dbc_operand_is_register_framing_exact
 #print axioms Dxmt9Semantics.D3dbc.d3dbc_predicated_sm2_includes_predicate_token
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_sm2_word_budget_rules
 
 -- Phase B.5 (R-VERIF-27): FFP TSS, TexGen & Material Color Source Semantics
 #print axioms Dxmt9Semantics.Ffp.ffp_arg_flags_alpha_rep_then_comp

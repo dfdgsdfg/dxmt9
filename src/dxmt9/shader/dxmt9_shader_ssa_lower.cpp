@@ -1452,7 +1452,19 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
             b.emitValue(ValueType::boolTy(4u),
                         BinaryOp{BinaryKind::Ne, s0, b.constFloat4(0.0f, 0.0f, 0.0f, 0.0f)}, hint);
       }
-      b.currentRegs[{D3DRegisterKind::Predicate, dst.index}] = predVal;
+      const u32 writeMask = decodeWriteMask(inst.operands[0]) & 0xfu;
+      if (writeMask == 0xfu) {
+        b.currentRegs[{D3DRegisterKind::Predicate, dst.index}] = predVal;
+      } else if (writeMask != 0u) {
+        ValueId prevPred = b.readPredVec(dst.index);
+        std::array<ValueId, 4> lanes{};
+        for (u8 c = 0u; c < 4u; ++c) {
+          ValueId srcVec = ((writeMask & (1u << c)) != 0u) ? predVal : prevPred;
+          lanes[c] = b.emitValue(ValueType::boolTy(1u), ExtractLane{srcVec, c}, hint);
+        }
+        b.currentRegs[{D3DRegisterKind::Predicate, dst.index}] =
+            b.emitValue(ValueType::boolTy(4u), ConstructVec{lanes, 4u}, hint);
+      }
       return;
     }
 

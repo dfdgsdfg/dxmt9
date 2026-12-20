@@ -671,15 +671,17 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
       }
       bool feedbackLoop = false;
       for (std::size_t rtIdx = 0u; rtIdx < core::kMaxRenderTargets; ++rtIdx) {
+        const bool rtPhysBound = (colorAttach[rtIdx].tex != nil);
         if (rts[rtIdx] && pipeline::generated::isTextureFeedbackLoop(
-                              resolveOwningTextureId(rts[rtIdx]), tid, true, true)) {
+                              resolveOwningTextureId(rts[rtIdx]), tid, rtPhysBound, true)) {
           feedbackLoop = true;
           break;
         }
       }
-      if (!feedbackLoop) {
-        crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
-      }
+      (void)feedbackLoop;
+      // Always record shader reads (including stripped-RT and feedback-loop reads)
+      // so CrossFrameTransientLedger never authorizes store elision over live data.
+      crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
     }
   }
   if (!any) {

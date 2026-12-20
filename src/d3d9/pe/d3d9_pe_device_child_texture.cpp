@@ -97,13 +97,16 @@ static DWORD setTextureLod(D3D9PeSurfaceTextureContext*, const dxmt9::d3d9::pe::
   // fails.
   D9CSurfaceDesc desc{};
   UINT height = 1;
+  bool isBlockCompressed = false;
   if (SUCCEEDED(textureLevelDesc(texture, level, &desc))) {
     height = std::max<UINT>(1, desc.height);
+    isBlockCompressed = formatIsBlockCompressed(desc.format);
   } else if (box && box->Bottom > box->Top) {
     height = box->Bottom - box->Top;
   }
+  const UINT rowCount = isBlockCompressed ? ((height + 3u) / 4u) : height;
   locked->RowPitch = lockedRect.pitch;
-  locked->SlicePitch = lockedRect.pitch * static_cast<int>(height);
+  locked->SlicePitch = lockedRect.pitch * static_cast<int>(rowCount);
   locked->pBits = lockedRect.bits;
   // volume_lockbox_bounds_offset_policy: D9CRect only carries 2D
   // (left/top/right/bottom) so the C side already advanced pBits by the
@@ -335,6 +338,15 @@ public:
     if (!ppS) return D3DERR_INVALIDCALL;
     *ppS = nullptr;
     dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u", this, level);
+    if (hasPendingUmaUpload_) {
+      const HRESULT flushHr = flushChildRecorder(context_);
+      if (FAILED(flushHr)) return flushHr;
+      hasPendingUmaUpload_ = false;
+      lastUmaUploadSeq_ = 0u;
+    }
+    if (level < kMaxUmaLockLevels) {
+      umaWrittenLevelsMask_ |= (1u << level);
+    }
     if (peLevelSurfaceCacheEnabled()) {
       if (level >= levelCount_) {
         dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u -> invalid", this, level);
@@ -505,6 +517,9 @@ public:
     if (pRect) cr = toR(*pRect);
     HRESULT hr = hr32(dxmt9c_texture_lock_rect(t_, level, &lr, pRect ? &cr : nullptr, flags));
     if (SUCCEEDED(hr)) {
+      if ((flags & D3DLOCK_READONLY) == 0u && level < kMaxUmaLockLevels) {
+        umaWrittenLevelsMask_ |= (1u << level);
+      }
       pLR->Pitch = lr.pitch;
       pLR->pBits = lr.bits;
       lockBits_ = lr.bits;
@@ -841,10 +856,15 @@ public:
     if (!pLR) return D3DERR_INVALIDCALL;
     UINT idx = 0;
     if (!subresourceIndex(face, level, idx)) return D3DERR_INVALIDCALL;
+    if (idx < kMaxCubeUmaSlots && umaLocked_[idx]) return D3DERR_INVALIDCALL;
     D9CSurfaceDesc desc{};
     const bool haveDesc =
         deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, level, &desc) ||
         SUCCEEDED(textureLevelDesc(t_, level, &desc));
+    if (haveDesc) {
+      if (!rectWithinExtents(pRect, desc.width, desc.height)) return D3DERR_INVALIDCALL;
+      if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
+    }
     const bool isRtOrDs =
         haveDesc && (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
     flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
@@ -898,6 +918,9 @@ public:
     if (pRect) cr = toR(*pRect);
     HRESULT hr = hr32(dxmt9c_texture_lock_rect(t_, idx, &lr, pRect ? &cr : nullptr, flags));
     if (SUCCEEDED(hr)) {
+      if ((flags & D3DLOCK_READONLY) == 0u && idx < kMaxCubeUmaSlots) {
+        umaWritten_[idx] = true;
+      }
       pLR->Pitch = lr.pitch;
       pLR->pBits = lr.bits;
     }
@@ -1039,6 +1062,18 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockBox(D3DLOCKED_BOX* locked, const D3DBOX* box,
                                     DWORD flags) noexcept override {
+    if (!locked) return D3DERR_INVALIDCALL;
+    D9CSurfaceDesc desc{};
+    if (SUCCEEDED(textureLevelDesc(t_, level_, &desc))) {
+      if (!boxWithinExtents(box, desc.width, desc.height, desc.depth)) return D3DERR_INVALIDCALL;
+      if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
+      flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
+      if ((flags & D3DLOCK_READONLY) && static_cast<D3DPOOL>(desc.pool) == D3DPOOL_DEFAULT) {
+        return D3DERR_INVALIDCALL;
+      }
+    } else {
+      flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
+    }
     const HRESULT hr = lockTextureBox(t_, level_, locked, box, flags, context_);
     return hr;
   }
@@ -1231,8 +1266,11 @@ public:
       if (haveDesc) {
         if (!boxWithinExtents(box, desc.width, desc.height, desc.depth)) return D3DERR_INVALIDCALL;
         if (!lockDiscardIsValid(flags, desc.usage)) return D3DERR_INVALIDCALL;
+        flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
         if ((flags & D3DLOCK_READONLY) && (D3DPOOL)desc.pool == D3DPOOL_DEFAULT)
           return D3DERR_INVALIDCALL;
+      } else {
+        flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
       }
     }
     const HRESULT hr = lockTextureBox(t_, level, locked, box, flags, context_);

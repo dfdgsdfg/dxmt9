@@ -701,7 +701,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usa
                                                              D3DPOOL pool,
                                                              IDirect3DVertexBuffer9** ppBuf,
                                                              HANDLE* psh) noexcept {
-  if (!ppBuf) return D3DERR_INVALIDCALL;
+  if (!ppBuf || len == 0u) return D3DERR_INVALIDCALL;
   *ppBuf = nullptr;
   // F-CORE-1.3: validate pool/usage including SCRATCH rejection, DYNAMIC+MANAGED
   // rejection, and D3D9Ex D3DPOOL_MANAGED rejection on vertex buffers.
@@ -740,6 +740,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateIndexBuffer(UINT len, DWORD usag
                                                             HANDLE* psh) noexcept {
   if (!ppBuf) return D3DERR_INVALIDCALL;
   *ppBuf = nullptr;
+  if (len == 0u || (fmt != D3DFMT_INDEX16 && fmt != D3DFMT_INDEX32)) {
+    return D3DERR_INVALIDCALL;
+  }
   // F-CORE-1.3: validate pool/usage including SCRATCH rejection, DYNAMIC+MANAGED
   // rejection, and D3D9Ex D3DPOOL_MANAGED rejection on index buffers.
   const HRESULT poolHr = peResourcePoolUsageHResult(
@@ -777,11 +780,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
                                                              HANDLE* psh) noexcept {
   if (!ppS) return D3DERR_INVALIDCALL;
   *ppS = nullptr;
-  if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  if (w == 0u || h == 0u || isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
   // create_rt_ds_failure_policy: depth-stencil formats cannot be RTs.
+  constexpr D3DFORMAT kFmtIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
+  constexpr D3DFORMAT kFmtDf16 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '1', '6'));
+  constexpr D3DFORMAT kFmtDf24 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4'));
   if (fmt == D3DFMT_D16 || fmt == D3DFMT_D24X8 || fmt == D3DFMT_D24S8 || fmt == D3DFMT_D32 ||
       fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 || fmt == D3DFMT_D24FS8 ||
-      fmt == D3DFMT_D32F_LOCKABLE || fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE) {
+      fmt == D3DFMT_D32F_LOCKABLE || fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE ||
+      fmt == kFmtIntz || fmt == kFmtDf16 || fmt == kFmtDf24) {
     return D3DERR_INVALIDCALL;
   }
   const HRESULT sharedHr = validateSharedHandleForDefaultSurface(extended_, psh);
@@ -837,7 +844,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
                                                                     HANDLE* psh) noexcept {
   if (!ppS) return D3DERR_INVALIDCALL;
   *ppS = nullptr;
-  if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  if (w == 0u || h == 0u || isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
   // create_rt_ds_failure_policy: only depth-stencil formats are valid
   // as a DS surface. Colour formats must reject with INVALIDCALL.
   constexpr D3DFORMAT kFmtIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
@@ -849,6 +856,17 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
                              fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE ||
                              fmt == kFmtIntz || fmt == kFmtDf16 || fmt == kFmtDf24;
   if (!isDepthFormat) return D3DERR_INVALIDCALL;
+  if (ms == D3DMULTISAMPLE_NONE && msQual != 0u) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (ms != D3DMULTISAMPLE_NONE && factory_) {
+    DWORD reportedQuality = 0;
+    const HRESULT msHr = factory_->CheckDeviceMultiSampleType(
+        adapter_, deviceType_, fmt, /*windowed=*/FALSE, ms, &reportedQuality);
+    if (FAILED(msHr) || msQual >= reportedQuality) {
+      return D3DERR_INVALIDCALL;
+    }
+  }
   const HRESULT sharedHr = validateSharedHandleForDefaultSurface(extended_, psh);
   if (FAILED(sharedHr)) return sharedHr;
   dxmt9DeviceDebugLog(

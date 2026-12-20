@@ -5,6 +5,7 @@
  * and IDirect3DSwapChain9Ex (the non-resource families). */
 
 #include "d3d9_pe_device_child.hpp"
+#include "d3d9_pe_hresult.hpp"
 #include "d3d9_pe_hot_child_header.hpp"
 #include "d3d9_pe_hot_knobs.hpp"
 #include "d3d9_pe_query_stall.hpp"
@@ -37,10 +38,6 @@ T* peNewNoexcept(Args&&... args) noexcept {
   } catch (...) {
     return nullptr;
   }
-}
-
-static inline HRESULT hr32(int32_t r) {
-  return (HRESULT)r;
 }
 
 static D3DFORMAT exposeAdapterDisplayFormat(D3DFORMAT fmt) {
@@ -473,9 +470,15 @@ public:
               return S_FALSE;
             }
           } else if (type_ == D3DQUERYTYPE_EVENT && (size == 0u || pData != nullptr)) {
+            const BOOL done = TRUE;
+            std::memcpy(resolvedBytes_.data(), &done, sizeof(done));
+            resolvedSize_ = sizeof(done);
+            if (pData != nullptr && size > 0u) {
+              const DWORD copyLen = std::min<DWORD>(size, resolvedSize_);
+              std::memcpy(pData, resolvedBytes_.data(), copyLen);
+            }
             resolved_ = true;
             resolvedEpoch_ = epoch;
-            resolvedSize_ = 0u;
             waitKind_ = 0u;
             waitTarget_ = 0u;
             flushedForCurrentIssue_ = false;
@@ -508,7 +511,12 @@ public:
       flushedForCurrentIssue_ = false;
       if (hr == S_OK && (type_ == D3DQUERYTYPE_EVENT || (pData != nullptr && size >= dataSize_ &&
                                                          dataSize_ <= resolvedBytes_.size()))) {
-        if (dataSize_ > 0u && pData != nullptr && dataSize_ <= resolvedBytes_.size()) {
+        if (type_ == D3DQUERYTYPE_EVENT) {
+          const BOOL done = TRUE;
+          std::memcpy(resolvedBytes_.data(), &done, sizeof(done));
+          resolvedSize_ = sizeof(done);
+        } else if (dataSize_ > 0u && pData != nullptr && size >= dataSize_ &&
+                   dataSize_ <= resolvedBytes_.size()) {
           std::memcpy(resolvedBytes_.data(), pData, dataSize_);
           resolvedSize_ = dataSize_;
         } else {
@@ -871,7 +879,48 @@ public:
         hr = device_->StretchRect(backBuffer, nullptr, resolved, nullptr, D3DTEXF_NONE);
       if (SUCCEEDED(hr)) readbackSource = resolved;
     }
-    if (SUCCEEDED(hr)) hr = device_->GetRenderTargetData(readbackSource, destination);
+    if (SUCCEEDED(hr)) {
+      if (backBufferDesc.Width == destinationDesc.Width &&
+          backBufferDesc.Height == destinationDesc.Height) {
+        hr = device_->GetRenderTargetData(readbackSource, destination);
+      } else {
+        // Windowed GetFrontBufferData supplies a desktop-sized SYSTEMMEM A8R8G8B8
+        // surface whose dimensions differ from the window backbuffer. Read back
+        // into a matching-size staging surface and copy the intersecting region.
+        IDirect3DSurface9* staging = nullptr;
+        hr = device_->CreateOffscreenPlainSurface(backBufferDesc.Width, backBufferDesc.Height,
+                                                  D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging,
+                                                  nullptr);
+        if (SUCCEEDED(hr) && staging) {
+          hr = device_->GetRenderTargetData(readbackSource, staging);
+          if (SUCCEEDED(hr)) {
+            D3DLOCKED_RECT srcLr{};
+            D3DLOCKED_RECT dstLr{};
+            hr = staging->LockRect(&srcLr, nullptr, D3DLOCK_READONLY);
+            if (SUCCEEDED(hr)) {
+              hr = destination->LockRect(&dstLr, nullptr, 0);
+              if (SUCCEEDED(hr)) {
+                const UINT copyW = std::min(backBufferDesc.Width, destinationDesc.Width);
+                const UINT copyH = std::min(backBufferDesc.Height, destinationDesc.Height);
+                const std::size_t rowBytes = static_cast<std::size_t>(copyW) * 4u;
+                const auto* srcBytes = static_cast<const std::uint8_t*>(srcLr.pBits);
+                auto* dstBytes = static_cast<std::uint8_t*>(dstLr.pBits);
+                for (UINT y = 0u; y < copyH; ++y) {
+                  std::memcpy(dstBytes + static_cast<std::size_t>(y) *
+                                             static_cast<std::size_t>(dstLr.Pitch),
+                              srcBytes + static_cast<std::size_t>(y) *
+                                             static_cast<std::size_t>(srcLr.Pitch),
+                              rowBytes);
+                }
+                destination->UnlockRect();
+              }
+              staging->UnlockRect();
+            }
+          }
+          staging->Release();
+        }
+      }
+    }
 
     if (resolved) resolved->Release();
     backBuffer->Release();

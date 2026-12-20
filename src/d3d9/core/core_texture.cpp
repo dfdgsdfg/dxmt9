@@ -341,11 +341,21 @@ void Texture::copyFrom(const Texture& src) {
   }
   const size_t levels = std::min(levels_.size(), src.levels_.size());
   for (size_t i = 0; i < levels; ++i) {
-    src.ensureLevelAllocated(static_cast<u32>(i));
-    ensureLevelAllocated(static_cast<u32>(i));
-    levels_[i].bytes.copyFrom(src.levels_[i].bytes.constSpan());
-    levels_[i].dirty = true;
-    syncLevelToBackend(static_cast<u32>(i));
+    copySubresourceFrom(static_cast<u32>(i), src, static_cast<u32>(i));
+  }
+}
+
+void Texture::copySubresourceFrom(u32 dstSubresource, const Texture& src, u32 srcSubresource) {
+  if (!valid_ || !src.valid_ || desc_.format != src.desc_.format ||
+      dstSubresource >= levels_.size() || srcSubresource >= src.levels_.size()) {
+    return;
+  }
+  src.ensureLevelAllocated(srcSubresource);
+  ensureLevelAllocated(dstSubresource);
+  if (levels_[dstSubresource].bytes.size() == src.levels_[srcSubresource].bytes.size()) {
+    levels_[dstSubresource].bytes.copyFrom(src.levels_[srcSubresource].bytes.constSpan());
+    levels_[dstSubresource].dirty = true;
+    syncLevelToBackend(dstSubresource);
   }
 }
 
@@ -626,9 +636,16 @@ HResult Device::updateTexture(const std::shared_ptr<Texture>& src,
   // Only copy CPU-side LevelStorage mirrors when there is no GPU mirror-release
   // backend (e.g. CPU/mock core tests) or the destination is CPU-owned
   // (SystemMem/Scratch). Real GPU DEFAULT/MANAGED textures sync via GPU blit.
+  // Always follow the resolved mipPlan + face layout rather than raw index 0..N.
   if (!upperDevice_ || !upperDevice_->supportsManagedTextureMirrorRelease() ||
       dst->desc().pool == Pool::SystemMem || dst->desc().pool == Pool::Scratch) {
-    dst->copyFrom(*src);
+    for (u32 face = 0u; face < srcFaces; ++face) {
+      for (u32 m = 0u; m < mipPlan->copyLevels; ++m) {
+        const u32 srcSub = face * srcLevels + mipPlan->srcBase + m;
+        const u32 dstSub = face * dstLevels + mipPlan->dstBase + m;
+        dst->copySubresourceFrom(dstSub, *src, srcSub);
+      }
+    }
   }
   if ((dst->desc().usage & UsageAutoGenMipmap) != 0) {
     return dst->generateMipSubLevels();

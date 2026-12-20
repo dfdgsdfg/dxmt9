@@ -1,5 +1,7 @@
 #pragma once
 
+#include "d3d9_pe_hresult.hpp"
+
 /* Internal shared definitions for d3d9_pe_device_child_surface.cpp and
  * d3d9_pe_device_child_texture.cpp. Neither TU may include d3d9_pe_device_child.hpp
  * or reference recorder_. */
@@ -47,10 +49,6 @@ inline void publishVtable(std::atomic<const void*>& slot, const void* iface) noe
 inline void publishTextureVtable(std::atomic<const void*>& slot,
                                  IDirect3DBaseTexture9* iface) noexcept {
   publishVtable(slot, iface);
-}
-
-inline HRESULT hr32(int32_t r) {
-  return (HRESULT)r;
 }
 
 inline void dxmt9DeviceDebugLogImpl(const char* fmt, ...) noexcept {
@@ -215,12 +213,16 @@ inline bool deviceIsExtended(IDirect3DDevice9* device) {
 // textures require the lock box to be 4-pixel aligned on Left/Top.
 // Non-aligned boxes return D3DERR_INVALIDCALL before any backend work.
 inline bool formatIsBlockCompressed(uint32_t fmt) {
+  constexpr uint32_t kFmtAti1 = MAKEFOURCC('A', 'T', 'I', '1');
+  constexpr uint32_t kFmtAti2 = MAKEFOURCC('A', 'T', 'I', '2');
   switch (fmt) {
     case D3DFMT_DXT1:
     case D3DFMT_DXT2:
     case D3DFMT_DXT3:
     case D3DFMT_DXT4:
     case D3DFMT_DXT5:
+    case kFmtAti1:
+    case kFmtAti2:
       return true;
     default:
       return false;

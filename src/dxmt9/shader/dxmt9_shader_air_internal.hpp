@@ -451,6 +451,7 @@ struct AirEmitState {
   std::vector<std::pair<u32, u32>> defFloatDynConsts;
   u32 cTrueI1 = 0u;
   u32 cFalseI1 = 0u;
+  std::array<u32, 3> cUndefI1Vec{};
   std::vector<u32> scratchMaxIdxConstIdx;
   std::vector<u32> irConstToConstIdx;
   std::vector<u32> swizzleMaskConstIdx;
@@ -519,6 +520,7 @@ struct AirEmitState {
   u32 emitFcmp(u32 bbIdx, u32 pred, u32 lhsAbs, u32 rhsAbs);
   u32 emitIcmp(u32 bbIdx, u32 pred, u32 lhsAbs, u32 rhsAbs);
   u32 emitSplatFloat(u32 bbIdx, u32 scalarAbs, u8 lanes);
+  u32 emitSplatBool(u32 bbIdx, u32 scalarAbs, u8 lanes);
   u32 getValAsF32(u32 bbIdx, u32 id);
   u32 getValAsF16(u32 bbIdx, u32 id);
   u32 clampIntRange(u32 bbIdx, u32 valAbs, u32 minAbs, u32 maxAbs);

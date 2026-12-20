@@ -2,6 +2,7 @@
  * for IDirect3DVertexBuffer9 and IDirect3DIndexBuffer9. */
 
 #include "d3d9_pe_child_factories.hpp"
+#include "d3d9_pe_hresult.hpp"
 #include "d3d9_pe_child_scopes.hpp"
 #include "d3d9_pe_child_validation.hpp"
 #include "d3d9_pe_hot_child_header.hpp"
@@ -43,10 +44,6 @@ T* peNewNoexcept(Args&&... args) noexcept {
 }
 #include <span>
 #include <vector>
-
-static inline HRESULT hr32(int32_t r) {
-  return (HRESULT)r;
-}
 
 static void dxmt9DeviceDebugLogImpl(const char* fmt, ...) noexcept {
   va_list args;

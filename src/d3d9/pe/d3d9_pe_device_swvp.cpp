@@ -591,10 +591,13 @@ HRESULT D3D9DeviceImpl::filterSoftwareDrawOutsideClipPrimitives(SoftwareFfpDrawD
     return D3DERR_INVALIDCALL;
   }
   const UINT vertexCount = static_cast<UINT>(draw.vertices.size() / draw.stride);
-  const UINT expectedVertexCount = primitiveVertexCount(draw.primitiveType, draw.primitiveCount);
-  if (expectedVertexCount > vertexCount) {
+  const auto expectedVertexCountOpt =
+      checkedPrimitiveVertexCountOpt(draw.primitiveType, draw.primitiveCount);
+  if (!expectedVertexCountOpt || *expectedVertexCountOpt > vertexCount) {
     return D3DERR_INVALIDCALL;
   }
+  const UINT expectedVertexCount = *expectedVertexCountOpt;
+  (void)expectedVertexCount;
 
   std::vector<std::uint8_t> filtered;
   filtered.reserve(draw.vertices.size());
@@ -777,7 +780,10 @@ HRESULT D3D9DeviceImpl::filterSoftwareIndexedDrawOutsideClipPrimitives(
     return D3DERR_INVALIDCALL;
   }
   const UINT vertexCount = static_cast<UINT>(draw.vertices.size() / draw.stride);
-  const UINT sourceIndexCount = primitiveVertexCount(draw.primitiveType, draw.primitiveCount);
+  const auto sourceIndexCountOpt =
+      checkedPrimitiveVertexCountOpt(draw.primitiveType, draw.primitiveCount);
+  if (!sourceIndexCountOpt) return D3DERR_INVALIDCALL;
+  const UINT sourceIndexCount = *sourceIndexCountOpt;
   const UINT sourceIndexSize = indexFormat == D3DFMT_INDEX32 ? 4u : 2u;
   if ((indexFormat != D3DFMT_INDEX16 && indexFormat != D3DFMT_INDEX32) ||
       static_cast<std::uint64_t>(sourceIndexCount) * sourceIndexSize > indices.size()) {
@@ -1104,7 +1110,9 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpDrawPrimitive(D3DPRIMITIVETYPE type, UINT 
   out = {};
   // Hoisted shared conjunct only -- see trySoftwareFfpDrawIndexedPrimitive.
   if (!softwareVertexProcessing_) return S_FALSE;
-  const UINT vertexCount = primitiveVertexCount(type, primitiveCount);
+  const auto vertexCountOpt = checkedPrimitiveVertexCountOpt(type, primitiveCount);
+  if (!vertexCountOpt) return D3DERR_INVALIDCALL;
+  const UINT vertexCount = *vertexCountOpt;
   const UINT instanceCount = softwareDrawInstanceCount();
   if (instanceCount <= 1u) {
     HRESULT hr = trySoftwareFfpTransformBoundVertices(startVertex, vertexCount, out);
@@ -1154,7 +1162,9 @@ HRESULT D3D9DeviceImpl::trySoftwareProgrammableDrawPrimitive(D3DPRIMITIVETYPE ty
   out = {};
   // Hoisted shared conjunct only -- see trySoftwareFfpDrawIndexedPrimitive.
   if (!softwareVertexProcessing_) return S_FALSE;
-  const UINT vertexCount = primitiveVertexCount(type, primitiveCount);
+  const auto vertexCountOpt = checkedPrimitiveVertexCountOpt(type, primitiveCount);
+  if (!vertexCountOpt) return D3DERR_INVALIDCALL;
+  const UINT vertexCount = *vertexCountOpt;
   const UINT instanceCount = softwareDrawInstanceCount();
   if (instanceCount <= 1u) {
     HRESULT hr = trySoftwareProgrammableTransformBoundVertices(startVertex, vertexCount, out);
@@ -1306,7 +1316,9 @@ HRESULT D3D9DeviceImpl::appendSoftwarePrimitiveIndicesWithBase32(
     return D3DERR_INVALIDCALL;
   }
   const UINT sourceIndexSize = sourceFormat == D3DFMT_INDEX32 ? 4u : 2u;
-  const UINT sourceIndexCount = primitiveVertexCount(type, primitiveCount);
+  const auto sourceIndexCountOpt = checkedPrimitiveVertexCountOpt(type, primitiveCount);
+  if (!sourceIndexCountOpt) return D3DERR_INVALIDCALL;
+  const UINT sourceIndexCount = *sourceIndexCountOpt;
   const std::uint64_t required = static_cast<std::uint64_t>(sourceIndexCount) * sourceIndexSize;
   if (required > source.size()) {
     return D3DERR_INVALIDCALL;
@@ -1394,7 +1406,9 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpDrawIndexedPrimitive(D3DPRIMITIVETYPE type
   // SWVP device. See
   // docs/performance/state-churn-encode/state-churn-encode-append-decomposition.09.md.
   if (!softwareVertexProcessing_) return S_FALSE;
-  const UINT indexCount = primitiveVertexCount(type, primitiveCount);
+  const auto indexCountOpt = checkedPrimitiveVertexCountOpt(type, primitiveCount);
+  if (!indexCountOpt) return D3DERR_INVALIDCALL;
+  const UINT indexCount = *indexCountOpt;
   if (indexCount == 0u || numVertices == 0u) return S_FALSE;
   const std::int64_t srcStart =
       static_cast<std::int64_t>(baseVertex) + static_cast<std::int64_t>(minVertex);
@@ -1477,7 +1491,9 @@ HRESULT D3D9DeviceImpl::trySoftwareProgrammableDrawIndexedPrimitive(
   // SWVP device. See
   // docs/performance/state-churn-encode/state-churn-encode-append-decomposition.09.md.
   if (!softwareVertexProcessing_) return S_FALSE;
-  const UINT indexCount = primitiveVertexCount(type, primitiveCount);
+  const auto indexCountOpt = checkedPrimitiveVertexCountOpt(type, primitiveCount);
+  if (!indexCountOpt) return D3DERR_INVALIDCALL;
+  const UINT indexCount = *indexCountOpt;
   if (indexCount == 0u || numVertices == 0u) return S_FALSE;
   const std::int64_t srcStart =
       static_cast<std::int64_t>(baseVertex) + static_cast<std::int64_t>(minVertex);
@@ -1551,7 +1567,9 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpDrawPrimitiveUP(D3DPRIMITIVETYPE type, UIN
   out = {};
   // Hoisted shared conjunct only -- see trySoftwareFfpDrawIndexedPrimitive.
   if (!softwareVertexProcessing_) return S_FALSE;
-  const UINT vertexCount = primitiveVertexCount(type, primitiveCount);
+  const auto vertexCountOpt = checkedPrimitiveVertexCountOpt(type, primitiveCount);
+  if (!vertexCountOpt) return D3DERR_INVALIDCALL;
+  const UINT vertexCount = *vertexCountOpt;
   if (vertexCount == 0u) return S_FALSE;
   DWORD outputFvf = 0;
   FvfProcessLayout srcLayout{};
@@ -1623,7 +1641,9 @@ HRESULT D3D9DeviceImpl::trySoftwareProgrammableDrawPrimitiveUP(D3DPRIMITIVETYPE 
   out = {};
   // Hoisted shared conjunct only -- see trySoftwareFfpDrawIndexedPrimitive.
   if (!softwareVertexProcessing_) return S_FALSE;
-  const UINT vertexCount = primitiveVertexCount(type, primitiveCount);
+  const auto vertexCountOpt = checkedPrimitiveVertexCountOpt(type, primitiveCount);
+  if (!vertexCountOpt) return D3DERR_INVALIDCALL;
+  const UINT vertexCount = *vertexCountOpt;
   if (vertexCount == 0u) return S_FALSE;
   DWORD outputFvf = 0;
   FvfProcessLayout srcLayout{};
@@ -1698,7 +1718,9 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpDrawIndexedPrimitiveUP(D3DPRIMITIVETYPE ty
   out = {};
   // Hoisted shared conjunct only -- see trySoftwareFfpDrawIndexedPrimitive.
   if (!softwareVertexProcessing_) return S_FALSE;
-  if (primitiveVertexCount(type, primitiveCount) == 0u || numVertices == 0u) {
+  const auto indexCountOpt = checkedPrimitiveVertexCountOpt(type, primitiveCount);
+  if (!indexCountOpt) return D3DERR_INVALIDCALL;
+  if (*indexCountOpt == 0u || numVertices == 0u) {
     return S_FALSE;
   }
   if (minVertex > 0xffffffffu - numVertices) {
@@ -1774,7 +1796,9 @@ HRESULT D3D9DeviceImpl::trySoftwareProgrammableDrawIndexedPrimitiveUP(
   out = {};
   // Hoisted shared conjunct only -- see trySoftwareFfpDrawIndexedPrimitive.
   if (!softwareVertexProcessing_) return S_FALSE;
-  if (primitiveVertexCount(type, primitiveCount) == 0u || numVertices == 0u) {
+  const auto indexCountOpt = checkedPrimitiveVertexCountOpt(type, primitiveCount);
+  if (!indexCountOpt) return D3DERR_INVALIDCALL;
+  if (*indexCountOpt == 0u || numVertices == 0u) {
     return S_FALSE;
   }
   if (minVertex > 0xffffffffu - numVertices) {

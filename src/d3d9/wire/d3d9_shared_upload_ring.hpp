@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9/device_c.h"
+#include "generated/d3d9_fvf_topology_tables.generated.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -41,7 +42,7 @@ struct SharedUploadRingAllocator {
     const std::uint64_t mask = static_cast<std::uint64_t>(capacity) - 1u;
     std::uint64_t cand = writeCursor;
     const std::uint32_t phys = static_cast<std::uint32_t>(cand & mask);
-    if (phys + allocSize > capacity) {
+    if (generated::ringTailNeedsWrap(phys, allocSize, capacity)) {
       cand += static_cast<std::uint64_t>(capacity - phys);
     }
     if (cand + allocSize < consumerCursor) {

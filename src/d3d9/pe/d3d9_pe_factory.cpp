@@ -12,6 +12,7 @@
 #include <vector>
 #include "d3d9_pe.hpp"
 #include "d3d9_pe_display_modes.hpp"
+#include "d3d9_pe_hresult.hpp"
 #include "d3d9_pe_wsi.hpp"
 #include "config/runtime_config.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
@@ -20,10 +21,6 @@
 #include "log/log.hpp"
 
 /* ── helpers ─────────────────────────────────────────────────────────────── */
-
-static inline HRESULT hr32(int32_t r) {
-  return (HRESULT)r;
-}
 
 static constexpr uint32_t kD9CDeviceTypeHal = 0u;
 

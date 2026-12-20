@@ -83,20 +83,9 @@
 #include "dxmt9/thread_ownership.hpp"
 #include "wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 #include "wire/d3d9_raster_status.hpp"
+#include "d3d9_pe_hresult.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
-
-inline HRESULT hr32(int32_t r) {
-  const auto raw = static_cast<std::uint32_t>(r);
-  const auto status = dxmt9::d3d9::generated::decodeBridgeHresultFailClosed(raw);
-  const std::uint32_t canonical = dxmt9::d3d9::generated::wireStatusToHresult(status);
-  // Fail-closed: unknown positive bridge codes map to E_FAIL via canonical;
-  // known status codes and specific COM failure HRESULTs preserve exact bits.
-  if (canonical != raw && !dxmt9::d3d9::generated::wireHresultSucceeded(raw)) {
-    return static_cast<HRESULT>(raw);
-  }
-  return static_cast<HRESULT>(canonical);
-}
 
 using dxmt9::d3d9::pe::process_vertices::analyzeSimpleProcessVertexShader;
 using dxmt9::d3d9::pe::process_vertices::Context;
@@ -769,7 +758,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
                                      bool inlineConstDelta = false);
   static std::optional<UINT> checkedPrimitiveVertexCountOpt(D3DPRIMITIVETYPE type,
                                                             UINT primitiveCount);
-  static UINT primitiveVertexCount(D3DPRIMITIVETYPE type, UINT primitiveCount);
 
   static bool checkedByteCount(UINT count, UINT stride, std::uint32_t& bytes);
   static bool checkedByteCount(std::optional<UINT> count, UINT stride, std::uint32_t& bytes);

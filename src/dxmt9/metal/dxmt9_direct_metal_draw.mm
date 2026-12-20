@@ -650,11 +650,11 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
   const auto dirty = effectiveDrawDirtyMask(s.stateDirty, s.encoderDirty);
   constexpr auto allowed = DirectDirtyMask::Streams | DirectDirtyMask::FfpPs;
   if (failed_ || !renderPassOpen_ || !activeMetal4RenderEncoder_ || !cachedStageInValid_ ||
-      !cachedStageInUse_ || !cachedStageInIndexed_ || cachedStageInUp_ ||
-      cachedStageInBaseVertexNeg_ || draw.baseVertex < 0 || !hasBoundVolatile_ ||
-      !cachedStreamFreqValid_ || !cachedIbViewValid_ || !s.indexBuffer ||
-      cachedIbHandle_ != s.indexBuffer || !cachedIbBuffer_.handle || !cachedIbGpuAddr_ ||
-      !inStreamBufferOverrides_.empty() || deferredOcclusionScope_ ||
+      s.viewport.width == 0u || s.viewport.height == 0u || !cachedStageInUse_ ||
+      !cachedStageInIndexed_ || cachedStageInUp_ || cachedStageInBaseVertexNeg_ ||
+      draw.baseVertex < 0 || !hasBoundVolatile_ || !cachedStreamFreqValid_ || !cachedIbViewValid_ ||
+      !s.indexBuffer || cachedIbHandle_ != s.indexBuffer || !cachedIbBuffer_.handle ||
+      !cachedIbGpuAddr_ || !inStreamBufferOverrides_.empty() || deferredOcclusionScope_ ||
       activePassVisibilityCounting_ || tableTexInvalidated_ || tableBufInvalidated_ ||
       bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
       (s.dirtyStreamMask & cachedConsumedStreams_) || (dirty & allowed) != dirty) {
@@ -1266,8 +1266,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     const double vpW = double(s.viewport.width);
     const double vpH = double(s.viewport.height);
     if (vpW > 0.0 && vpH > 0.0) {
-      const double zNear = std::clamp<double>(s.viewport.minZ, 0.0, 1.0);
-      const double zFar = std::clamp<double>(s.viewport.maxZ, 0.0, 1.0);
+      const double rawNear = std::isfinite(s.viewport.minZ) ? double(s.viewport.minZ) : 0.0;
+      const double rawFar = std::isfinite(s.viewport.maxZ) ? double(s.viewport.maxZ) : 1.0;
+      const double zNear = std::clamp<double>(rawNear, 0.0, 1.0);
+      const double zFar = std::clamp<double>(rawFar, 0.0, 1.0);
       const metal_base::Viewport vp{
           double(s.viewport.x), double(s.viewport.y), vpW, vpH, zNear, zFar};
       if (bindingShadow_.decideViewportBind(vp.originX, vp.originY, vp.width, vp.height, vp.znear,
@@ -2514,6 +2516,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   if (deferredOcclusionScope_ && !armDeferredOcclusionScopeForDraw()) {
     return logDirectWireFailure(activeSeqId_);
+  }
+  // D3D9 spec: a 0-width or 0-height viewport discards all rasterized fragments.
+  // Skip draw emission so we never draw into a stale or default Metal viewport.
+  if (s.viewport.width == 0u || s.viewport.height == 0u) {
+    return true;
   }
   if (draw.primitiveType == 6) {
     if (!indexed && draw.primitiveCount <= kStaticFanMaxU16Prims &&

@@ -5,6 +5,7 @@
 // (AddRef/Release) and no D3D9DeviceImpl references.
 
 #include "d3d9_pe_child_validation.hpp"
+#include "d3d9_pe_hresult.hpp"
 #include "d3d9_pe_process_vertices.hpp"
 #include "d3d9_pe_default_state.hpp"
 #include "log/log.hpp"
@@ -17,14 +18,11 @@ namespace dxmt9::d3d9::pe::process_vertices {
 
 inline constexpr std::uint32_t kShaderHeaderVS = 0xFFFEu;
 
-inline HRESULT hr32(int32_t r) {
-  return static_cast<HRESULT>(r);
-}
-
 struct SimpleProcessShaderOperands {
   UINT count = 0;
   std::array<DWORD, 8> operands{};
   std::array<DWORD, 8> relAddrOperands{};
+  DWORD predicateToken = 0u;
 };
 
 struct ProcessFixedFunctionLightingColors {
@@ -101,7 +99,7 @@ bool simpleVsReadSource(const SimpleVsRegisters& regs, UINT major, DWORD token, 
 bool simpleVsSampleTexture2D(const SimpleVsTextureState* textures, UINT sampler,
                              const float coord[4], float out[4]);
 bool simpleVsWriteDest(SimpleVsRegisters& regs, UINT major, DWORD token, const float in[4],
-                       DWORD relAddrToken = 0u);
+                       DWORD relAddrToken = 0u, UINT predLaneMask = 0xfu);
 bool simpleVsIfcCompare(DWORD token, float a, float b);
 bool simpleVsSkipControlBlock(const std::vector<DWORD>& words, size_t& index, bool stopAtElse);
 bool simpleVsFindLoopEnd(const std::vector<DWORD>& words, size_t bodyBegin, UINT endOpcode,

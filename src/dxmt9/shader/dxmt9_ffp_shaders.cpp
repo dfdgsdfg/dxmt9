@@ -26,17 +26,7 @@ u32 declTypeSize(u32 type) {
 namespace {
 
 u32 fvfTexcoordSize(u32 fvf, u32 index) {
-  const u32 code = (fvf >> (16u + index * 2u)) & 0x3u;
-  switch (code) {
-    case 1u:
-      return 3;
-    case 2u:
-      return 4;
-    case 3u:
-      return 1;
-    default:
-      return 2;
-  }
+  return shaders::generated::lookupFvfTexcoordFormat(fvf, index).components;
 }
 
 u64 hashFixedFunctionLayout(const FixedFunctionVertexLayout& layout) {
@@ -386,29 +376,39 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
   }
 
   const u32 fvf = decl.fvf;
-  const u32 position = fvf & kFvfPositionMask;
-  if (position != kFvfXyzrhw && position != kFvfXyz && position != kFvfXyzw &&
-      position != kFvfXyzB1 && position != kFvfXyzB2 && position != kFvfXyzB3 &&
-      position != kFvfXyzB4 && position != kFvfXyzB5) {
+  const auto posInfo = shaders::generated::lookupFvfPosition(fvf);
+  if (!posInfo) {
     return std::nullopt;
   }
 
   layout.valid = true;
-  layout.preTransformed = position == kFvfXyzrhw;
+  layout.preTransformed = posInfo->pretransformed;
   // D3DFVF_XYZW (Wine `test_ffp_w`, visual.c:28095) declares a 4-component
   // input but is NOT pre-transformed; the W is forced to 1.0 in the
   // transformed FFP VS body. Keep this branch separate from `preTransformed`
   // so the lighting / camera-space texgen still runs.
-  const bool xyzw = (position == kFvfXyzw);
-  layout.positionComponents = (layout.preTransformed || xyzw) ? 4u : 3u;
+  layout.positionComponents = posInfo->hasW ? 4u : 3u;
   u32 offset = 0;
   layout.positionOffset = offset;
-  offset += (layout.preTransformed || xyzw) ? 16u : 12u;
-  if (!layout.preTransformed && !xyzw && position > kFvfXyz) {
-    layout.hasBlendWeight = true;
-    layout.blendWeightOffset = offset;
-    layout.blendWeightComponents = std::min<u32>((position - kFvfXyzrhw) / 2u, 4u);
-    offset += layout.blendWeightComponents * 4u;
+  offset += posInfo->byteSize;
+  if (posInfo->betaCount > 0u) {
+    // D3DFVF_LASTBETA_UBYTE4 (0x1000) | D3DFVF_LASTBETA_D3DCOLOR (0x8000):
+    // final beta DWORD carries packed UBYTE4/D3DCOLOR matrix indices rather than
+    // a float weight.
+    const bool lastBetaIsIndices = (fvf & 0x9000u) != 0u;
+    const u32 weightCount = lastBetaIsIndices
+                                ? (posInfo->betaCount > 0u ? posInfo->betaCount - 1u : 0u)
+                                : std::min<u32>(posInfo->betaCount, 4u);
+    if (weightCount > 0u) {
+      layout.hasBlendWeight = true;
+      layout.blendWeightOffset = offset;
+      layout.blendWeightComponents = std::min<u32>(weightCount, 4u);
+    }
+    if (lastBetaIsIndices) {
+      layout.hasBlendIndices = true;
+      layout.blendIndicesOffset = offset + weightCount * 4u;
+    }
+    offset += static_cast<u32>(posInfo->betaCount) * 4u;
   }
 
   if ((fvf & kFvfNormal) != 0) {

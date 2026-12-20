@@ -304,6 +304,11 @@ enum class D3dbcStrictRegKind : std::uint8_t {
   return base;
 }
 
+[[nodiscard]] inline constexpr bool d3dbcUsesSm2WordBudget(
+    std::uint32_t major, std::uint32_t encodedInstLen) noexcept {
+  return major >= 2u && encodedInstLen > 0u;
+}
+
 [[nodiscard]] inline constexpr std::uint32_t d3dbcResolveStreamSkipWords(
     std::uint32_t opcode, bool isVertex, std::uint32_t major, std::uint32_t minor,
     std::uint32_t encodedInstLen) noexcept {
