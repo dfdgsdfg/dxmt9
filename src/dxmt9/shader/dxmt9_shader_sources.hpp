@@ -15,6 +15,8 @@ namespace dxmt9::core {
 struct ColorRGBA;  // forward — defined in core.hpp
 }
 
+#include "dxmt9/core_constants.hpp"
+
 namespace dxmt9::shaders {
 
 using u64 = std::uint64_t;
@@ -44,6 +46,13 @@ std::string makeTexturedVertexSource(u64 variantHash);
 // 1.0 (used for X8R8G8B8 / X8B8G8R8 present paths).
 std::string makeTexturedFragmentSource(u64 variantHash, bool forceOpaqueAlpha = false);
 
+// Limited-range BT.601 YUV->RGB StretchRect decoding fragment shader.
+//   YV12: tex0=Y(R8Unorm), tex1=V(R8Unorm), tex2=U(R8Unorm)
+//   NV12: tex0=Y(R8Unorm), tex1=UV(RG8Unorm)
+//   YUY2: tex0=[Y0,U,Y1,V](RGBA8Unorm, half width)
+//   UYVY: tex0=[U,Y0,V,Y1](RGBA8Unorm, half width)
+std::string makeYuvStretchFragmentSource(u64 variantHash, core::Format yuvFormat, bool linear);
+
 // Gamma-ramp-apply fragment shader. Same VS as makeTexturedVertexSource —
 // shares the fullscreen-triangle UV emitter. The FS samples the source
 // texture and quantizes each channel to a 0..255 index into a 256-entry
@@ -52,6 +61,16 @@ std::string makeTexturedFragmentSource(u64 variantHash, bool forceOpaqueAlpha = 
 // LUT payload rides as setFragmentBytes (well under Metal's 4 KB inline
 // limit) so no MTLBuffer allocation is needed per frame.
 std::string makeGammaApplyFragmentSource(u64 variantHash, bool forceOpaqueAlpha = false);
+
+// HDR / EDR extended-linear-sRGB present fragment shader (target: RGBA16Float).
+//   sourceIsFloat: true for linear scRGB/FP16 backbuffers (passes >1.0 EDR highlights
+//                  through unchanged, clamping NaN/negative values safely).
+//                  false for SDR UNORM backbuffers (applies optional gamma LUT,
+//                  sRGB->linear transfer, and paper-white scaling).
+//   buffer(0): constant HdrPresentUniforms { float paperWhiteScale; float pad[3]; }
+//   buffer(1): optional GammaUniforms (when applyGamma == true)
+std::string makeHdrPresentFragmentSource(u64 variantHash, bool forceOpaqueAlpha, bool sourceIsFloat,
+                                         bool applyGamma);
 
 // Shared MSL prelude used by the draw / FFP shader generators: defines
 // the per-category uniform structs (VsConsts, PsConsts, FfpVsConsts,
@@ -89,6 +108,8 @@ struct ShaderPreludeOptions {
   bool withClipDistances = false;
   bool centroidColor = false;
   bool centroidSecondaryColor = false;
+  bool flatColor = false;
+  bool flatSecondaryColor = false;
   std::uint32_t centroidTexcoordMask = 0;
   std::uint32_t centroidExtraVaryingMask = 0;
   bool centroidFogFactor = false;

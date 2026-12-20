@@ -1543,7 +1543,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             layout.vertexDecl.streams[sidx].stride = currentState.streams[sidx].stride;
           }
           FlatDrawStateRecord hot{};
-          for (u32 rs : std::array<u32, 12>{7, 14, 15, 22, 23, 24, 25, 27, 28, 35, 137, 140}) {
+          for (u32 rs : std::array<u32, 13>{7, 9, 14, 15, 22, 23, 24, 25, 27, 28, 35, 137, 140}) {
             hot.renderStates.entries[hot.renderStates.count++] = {rs,
                                                                   currentState.renderStates[rs]};
           }
@@ -1568,6 +1568,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           source.vsOutLayout = resolvedVsOut;
           source.isPointPrimitive = isPointPrim;
           source.pointSpriteEnable = key.pointSpriteActive;
+          source.flatShading = key.flatShading;
           source.useStageInVertexFetch = key.useStageInVertexFetch;
           if (key.useStageInVertexFetch) {
             source.vertexDescriptor = prefetchStageInSpec;

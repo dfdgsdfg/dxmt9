@@ -137,8 +137,10 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
       } else if (in.semantic == InputSemantic::VFace) {
         hasVFace = true;
       } else {
+        const char* interpAttr =
+            in.flat ? " [[flat]]" : (in.centroid ? " [[centroid_perspective]]" : "");
         out << "  float4 in" << in.id.id << " [[user(locn" << in.locationIndex << ")]]"
-            << (in.centroid ? " [[centroid_perspective]]" : "") << ";\n";
+            << interpAttr << ";\n";
       }
     }
     if (!hasPos) {

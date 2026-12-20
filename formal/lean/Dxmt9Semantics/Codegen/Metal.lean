@@ -946,6 +946,12 @@ def emitPipelinePolicyTablesHeader : String :=
                Dxmt9Semantics.TexturePolicyPresent.PresentPacingModeKind.pacedDuration => "PresentPacingModeKind::PacedDuration")
         structs (Dxmt9Semantics.TexturePolicyPresent.PresentPacingModeResult.mk => "PresentPacingModeResult")
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.advanceClockTickNs
+        as "advanceClockTickNs"
+        (prevTickNs : "std::uint64_t", nowNs : "std::uint64_t",
+         periodNs : "std::uint64_t", leadMarginNs : "std::uint64_t",
+         maxBacklogFrames : "std::uint32_t") -> "std::uint64_t"
+    , ""
     , s!"inline constexpr std::uint64_t kHeapEligibilityMaxBytes = {kHeapEligibilityFootprintBytes}ull;"
     , s!"inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = {kManagedHeapBufferMaxBytes}ull;"
     , ""

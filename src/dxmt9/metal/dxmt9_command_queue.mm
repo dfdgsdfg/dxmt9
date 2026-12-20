@@ -220,6 +220,18 @@ void CommandQueue::uploadTextureLevel(core::TextureHandle handle, std::uint32_t 
   }
 }
 
+void CommandQueue::uploadSurface(core::SurfaceHandle handle, std::uint32_t rowPitch,
+                                 std::span<const std::uint8_t> bytes) {
+  if (!handle || bytes.empty()) {
+    return;
+  }
+  const std::uint64_t lastUse = pool_.surfaceLastUsedSeqId(handle);
+  if (lastUse > completedSeqIdAcquire()) {
+    (void)drainDirectEncodeQueue();
+  }
+  pool_.uploadSurface(handle, bytes.data(), rowPitch, bytes.size());
+}
+
 bool CommandQueue::readbackManagedTextureLevel(core::TextureHandle handle, std::uint32_t level,
                                                std::uint32_t width, std::uint32_t height,
                                                std::uint32_t depth, std::uint32_t pitch,

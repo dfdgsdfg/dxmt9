@@ -181,6 +181,10 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
       cfg.frameLimiterMode = static_cast<std::uint8_t>(FrameLimiterMode::Cpu);
       return true;
     }
+    if (lower == "clock") {
+      cfg.frameLimiterMode = static_cast<std::uint8_t>(FrameLimiterMode::Clock);
+      return true;
+    }
     pushWarning(warnings, "invalid dxmt9.frameLimiterMode value '" + val + "'");
     return false;
   }
@@ -412,6 +416,53 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
       return false;
     }
     cfg.metalFxSpatialFactor = std::clamp(*parsed, 1.0f, 4.0f);
+    return true;
+  }
+  if (key == "dxmt9.hdr") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid dxmt9.hdr value '" + val + "'");
+      return false;
+    }
+    cfg.hdr = *parsed;
+    return true;
+  }
+  if (key == "dxmt9.hdrpaperwhitenits") {
+    const auto parsed = parseFiniteFloat(val);
+    if (!parsed || *parsed <= 0.0f) {
+      pushWarning(warnings, "invalid dxmt9.hdrPaperWhiteNits value '" + val + "'");
+      return false;
+    }
+    cfg.hdrPaperWhiteNits =
+        static_cast<float>(generated::clampHdrPaperWhiteNits(static_cast<std::uint32_t>(*parsed)));
+    return true;
+  }
+  if (key == "dxmt9.hdrmaxnits") {
+    const auto parsed = parseFiniteFloat(val);
+    if (!parsed || *parsed <= 0.0f) {
+      pushWarning(warnings, "invalid dxmt9.hdrMaxNits value '" + val + "'");
+      return false;
+    }
+    cfg.hdrMaxNits =
+        static_cast<float>(generated::clampHdrMaxNits(static_cast<std::uint32_t>(*parsed)));
+    return true;
+  }
+  if (key == "dxmt9.presentclockhz") {
+    const auto parsed = parseFiniteFloat(val);
+    if (!parsed || *parsed < 0.0f) {
+      pushWarning(warnings, "invalid dxmt9.presentClockHz value '" + val + "'");
+      return false;
+    }
+    if (*parsed == 0.0f) {
+      cfg.presentClockHz = 0.0f;
+      return true;
+    }
+    const auto milli = static_cast<std::uint32_t>(*parsed * 1000.0f + 0.5f);
+    if (!generated::isValidPresentClockMilli(milli)) {
+      pushWarning(warnings, "invalid dxmt9.presentClockHz value '" + val + "'");
+      return false;
+    }
+    cfg.presentClockHz = *parsed;
     return true;
   }
 
@@ -689,6 +740,18 @@ RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inli
   }
   if (const auto val = lookupNonEmpty("DXMT9_METALFX_SPATIAL_FACTOR")) {
     applyKeyValue(cfg, "dxmt9.metalFxSpatialFactor", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_HDR")) {
+    applyKeyValue(cfg, "dxmt9.hdr", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_HDR_PAPER_WHITE_NITS")) {
+    applyKeyValue(cfg, "dxmt9.hdrPaperWhiteNits", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_HDR_MAX_NITS")) {
+    applyKeyValue(cfg, "dxmt9.hdrMaxNits", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_PRESENT_CLOCK_HZ")) {
+    applyKeyValue(cfg, "dxmt9.presentClockHz", *val, warnings);
   }
 
   return cfg;

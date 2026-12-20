@@ -205,6 +205,24 @@ void untrackRecordResidency(ResidencySetTracker* residencySet,
   if (record.srgbResolveTexture) {
     residencySet->removeAllocation(record.srgbResolveTexture.handle);
   }
+  if (record.planeTexture1) {
+    residencySet->removeAllocation(record.planeTexture1.handle);
+  }
+  if (record.planeTexture2) {
+    residencySet->removeAllocation(record.planeTexture2.handle);
+  }
+}
+
+void releaseRecordMachPort(const BufferRecord&) noexcept {}
+void releaseRecordMachPort(const SurfaceRecord&) noexcept {}
+void releaseRecordMachPort(const TextureRecord& record) noexcept {
+#if defined(__APPLE__)
+  if (record.sharedMachPort != 0u) {
+    mach_port_deallocate(mach_task_self(), static_cast<mach_port_t>(record.sharedMachPort));
+  }
+#else
+  (void)record;
+#endif
 }
 
 template <typename Arena>
@@ -217,6 +235,7 @@ void reclaimArenaPending(Arena& arena, u64 completedSeqId, HeapManager* heapMana
         (void)completedSeqId;
         DXMT9_ASSERT(record.lastUsedSeqId <= completedSeqId);
         untrackRecordResidency(residencySet, record);
+        releaseRecordMachPort(record);
         releaseHeapIfBacked(heapManager, record);
       },
       replayCompletedWaterline);
@@ -359,8 +378,10 @@ void Pool::purgeAll() noexcept {
   freshAllocBytesSinceReclaim_.store(0u, std::memory_order_relaxed);
   bufferArena_.clear(
       [&](const BufferRecord& record) { untrackRecordResidency(residencySet_, record); });
-  textureArena_.clear(
-      [&](const TextureRecord& record) { untrackRecordResidency(residencySet_, record); });
+  textureArena_.clear([&](const TextureRecord& record) {
+    untrackRecordResidency(residencySet_, record);
+    releaseRecordMachPort(record);
+  });
   surfaceArena_.clear(
       [&](const SurfaceRecord& record) { untrackRecordResidency(residencySet_, record); });
   heapManager_.purgeAll();
@@ -382,6 +403,7 @@ bool Pool::markBufferDestroyAndGc(u64 handleValue, u64 completedSeqId) {
           }
         }
         untrackRecordResidency(residencySet_, record);
+        releaseRecordMachPort(record);
         releaseHeapIfBacked(&heapManager_, record);
       },
       nullptr, replayCompleted);
@@ -405,6 +427,7 @@ bool Pool::markTextureDestroyAndGc(u64 handleValue, u64 completedSeqId) {
           heapRetired = true;
         }
         untrackRecordResidency(residencySet_, record);
+        releaseRecordMachPort(record);
         releaseHeapIfBacked(&heapManager_, record);
       });
   if (!found) {

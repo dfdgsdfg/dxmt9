@@ -614,6 +614,11 @@ public:
      * via Metal depth2d<float>::sample_compare (MTLCompareFunctionLessEqual).
      * D32 and unsupported/lockable-only depth formats report NOTAVAILABLE for
      * D3DRTYPE_TEXTURE + D3DUSAGE_DEPTHSTENCIL, matching Windows D3D9 GPUs / DXVK. */
+    if (dxmt9::d3d9::generated::isYuvFourcc(static_cast<std::uint32_t>(fmt)) &&
+        (rtype != D3DRTYPE_SURFACE || usage != 0u)) {
+      dxmt9FactoryDebugLog("CheckDeviceFormat -> YUV only supported for D3DRTYPE_SURFACE usage=0");
+      return D3DERR_NOTAVAILABLE;
+    }
     if (rtype == D3DRTYPE_TEXTURE && (usage & D3DUSAGE_DEPTHSTENCIL) &&
         !dxmt9::d3d9::generated::isDepthAsTextureAllowed(static_cast<std::uint32_t>(fmt))) {
       dxmt9FactoryDebugLog("CheckDeviceFormat -> depth-as-texture NOTAVAILABLE fmt=%u",

@@ -146,6 +146,11 @@ bool vsoutEmitPointSize(const VSOutLayout& layout) {
   return layout.pointSize;
 }
 
+std::string colorInterpolationAttribute(bool flat, bool centroid) {
+  if (flat) return " [[flat]]";
+  return centroid ? " [[centroid_perspective]]" : "";
+}
+
 std::string centroidAttribute(bool enabled) {
   return enabled ? " [[centroid_perspective]]" : "";
 }
@@ -251,6 +256,88 @@ std::string makeTexturedFragmentSource(u64 variantHash, bool forceOpaqueAlpha) {
   return out.str();
 }
 
+std::string makeYuvStretchFragmentSource(u64 variantHash, core::Format yuvFormat, bool linear) {
+  std::ostringstream out;
+  out << "#include <metal_stdlib>\nusing namespace metal;\n";
+  out << "struct VSOut { float4 position [[position, invariant]]; float2 uv; };\n";
+  out << "static inline float4 dxmt9_bt601_limited(float rawY, float rawU, float rawV) {\n";
+  out << "  float y = 1.16438356f * (rawY - (16.0f / 255.0f));\n";
+  out << "  float cb = rawU - (128.0f / 255.0f);\n";
+  out << "  float cr = rawV - (128.0f / 255.0f);\n";
+  out << "  float r = saturate(y + 1.59602678f * cr);\n";
+  out << "  float g = saturate(y - 0.39176229f * cb - 0.81296765f * cr);\n";
+  out << "  float b = saturate(y + 2.01723214f * cb);\n";
+  out << "  return float4(r, g, b, 1.0f);\n";
+  out << "}\n";
+  if (yuvFormat == core::Format::YV12) {
+    out << "fragment float4 dxmt9_fs(VSOut in [[stage_in]],\n";
+    out << "                         texture2d<float> tex0 [[texture(0)]],\n";
+    out << "                         texture2d<float> tex1 [[texture(1)]],\n";
+    out << "                         texture2d<float> tex2 [[texture(2)]],\n";
+    out << "                         sampler samp0 [[sampler(0)]]) {\n";
+    out << "  float rawY = tex0.sample(samp0, in.uv).r;\n";
+    out << "  float rawV = tex1.sample(samp0, in.uv).r;\n";
+    out << "  float rawU = tex2.sample(samp0, in.uv).r;\n";
+    out << "  return dxmt9_bt601_limited(rawY, rawU, rawV);\n";
+    out << "}\n";
+  } else if (yuvFormat == core::Format::NV12) {
+    out << "fragment float4 dxmt9_fs(VSOut in [[stage_in]],\n";
+    out << "                         texture2d<float> tex0 [[texture(0)]],\n";
+    out << "                         texture2d<float> tex1 [[texture(1)]],\n";
+    out << "                         sampler samp0 [[sampler(0)]]) {\n";
+    out << "  float rawY = tex0.sample(samp0, in.uv).r;\n";
+    out << "  float2 uv = tex1.sample(samp0, in.uv).rg;\n";
+    out << "  return dxmt9_bt601_limited(rawY, uv.x, uv.y);\n";
+    out << "}\n";
+  } else {
+    const bool isYuy2 = (yuvFormat == core::Format::YUY2);
+    if (linear) {
+      out << "static inline float dxmt9_read_packed_luma(texture2d<float> tex0, uint x, uint y) {\n";
+      out << "  float4 p = tex0.read(uint2(x >> 1u, y));\n";
+      out << (isYuy2 ? "  return ((x & 1u) == 0u) ? p.r : p.b;\n"
+                     : "  return ((x & 1u) == 0u) ? p.g : p.a;\n");
+      out << "}\n";
+    }
+    out << "fragment float4 dxmt9_fs(VSOut in [[stage_in]],\n";
+    out << "                         texture2d<float> tex0 [[texture(0)]],\n";
+    out << "                         sampler samp0 [[sampler(0)]]) {\n";
+    out << "  uint packedW = max(1u, tex0.get_width());\n";
+    out << "  uint fullW = packedW * 2u;\n";
+    out << "  uint h = max(1u, tex0.get_height());\n";
+    out << "  float2 uv = saturate(in.uv);\n";
+    out << "  float4 chroma = tex0.sample(samp0, uv);\n";
+    if (isYuy2) {
+      out << "  float rawU = chroma.g;\n";
+      out << "  float rawV = chroma.a;\n";
+    } else {
+      out << "  float rawU = chroma.r;\n";
+      out << "  float rawV = chroma.b;\n";
+    }
+    if (linear) {
+      out << "  float fx = clamp(uv.x * float(fullW) - 0.5f, 0.0f, float(fullW - 1u));\n";
+      out << "  float fy = clamp(uv.y * float(h) - 0.5f, 0.0f, float(h - 1u));\n";
+      out << "  uint x0 = uint(floor(fx)); uint x1 = min(x0 + 1u, fullW - 1u);\n";
+      out << "  uint y0 = uint(floor(fy)); uint y1 = min(y0 + 1u, h - 1u);\n";
+      out << "  float tx = fx - float(x0); float ty = fy - float(y0);\n";
+      out << "  float l0 = mix(dxmt9_read_packed_luma(tex0, x0, y0), "
+             "dxmt9_read_packed_luma(tex0, x1, y0), tx);\n";
+      out << "  float l1 = mix(dxmt9_read_packed_luma(tex0, x0, y1), "
+             "dxmt9_read_packed_luma(tex0, x1, y1), tx);\n";
+      out << "  float rawY = mix(l0, l1, ty);\n";
+    } else {
+      out << "  uint x = min(uint(uv.x * float(fullW)), fullW - 1u);\n";
+      out << "  uint y = min(uint(uv.y * float(h)), h - 1u);\n";
+      out << "  float4 p = tex0.read(uint2(x >> 1u, y));\n";
+      out << (isYuy2 ? "  float rawY = ((x & 1u) == 0u) ? p.r : p.b;\n"
+                     : "  float rawY = ((x & 1u) == 0u) ? p.g : p.a;\n");
+    }
+    out << "  return dxmt9_bt601_limited(rawY, rawU, rawV);\n";
+    out << "}\n";
+  }
+  out << "// variant " << variantHash << "\n";
+  return out.str();
+}
+
 std::string makeGammaApplyFragmentSource(u64 variantHash, bool forceOpaqueAlpha) {
   // The GammaUniforms layout mirrors core::GammaRamp / D3DGAMMARAMP byte-
   // for-byte (3 * 256 * u16, total 1.5 KB). setFragmentBytes copies the
@@ -284,6 +371,57 @@ std::string makeGammaApplyFragmentSource(u64 variantHash, bool forceOpaqueAlpha)
     out << "  mapped.a = color.a;\n";
   }
   out << "  return mapped;\n";
+  out << "}\n";
+  out << "// variant " << variantHash << "\n";
+  return out.str();
+}
+
+std::string makeHdrPresentFragmentSource(u64 variantHash, bool forceOpaqueAlpha, bool sourceIsFloat,
+                                         bool applyGamma) {
+  std::ostringstream out;
+  out << "#include <metal_stdlib>\nusing namespace metal;\n";
+  out << "struct VSOut { float4 position [[position, invariant]]; float2 uv; };\n";
+  out << "struct HdrPresentUniforms { float paperWhiteScale; float pad0; float pad1; float pad2; };\n";
+  if (applyGamma) {
+    out << "struct GammaUniforms { ushort red[256]; ushort green[256]; ushort blue[256]; };\n";
+  }
+  out << "static inline float dxmt9_srgb_to_linear(float c) {\n";
+  out << "  c = max(0.0f, c);\n";
+  out << "  return (c <= 0.04045f) ? (c * (1.0f / 12.92f)) "
+         ": pow((c + 0.055f) * (1.0f / 1.055f), 2.4f);\n";
+  out << "}\n";
+  out << "fragment float4 dxmt9_fs(VSOut in [[stage_in]],\n";
+  out << "                         texture2d<float> tex0 [[texture(0)]],\n";
+  out << "                         sampler samp0 [[sampler(0)]],\n";
+  out << "                         constant HdrPresentUniforms& hdr [[buffer(0)]]";
+  if (applyGamma) {
+    out << ",\n                         constant GammaUniforms& ramp [[buffer(1)]]";
+  }
+  out << ") {\n";
+  out << "  float4 color = tex0.sample(samp0, in.uv);\n";
+  if (applyGamma) {
+    out << "  uint ir = uint(clamp(color.r * 255.0f + 0.5f, 0.0f, 255.0f));\n";
+    out << "  uint ig = uint(clamp(color.g * 255.0f + 0.5f, 0.0f, 255.0f));\n";
+    out << "  uint ib = uint(clamp(color.b * 255.0f + 0.5f, 0.0f, 255.0f));\n";
+    out << "  color.r = float(ramp.red[ir]) * (1.0f / 65535.0f);\n";
+    out << "  color.g = float(ramp.green[ig]) * (1.0f / 65535.0f);\n";
+    out << "  color.b = float(ramp.blue[ib]) * (1.0f / 65535.0f);\n";
+  }
+  if (sourceIsFloat) {
+    out << "  float3 rgb = float3(isfinite(color.r) ? max(0.0f, color.r) : 0.0f,\n";
+    out << "                      isfinite(color.g) ? max(0.0f, color.g) : 0.0f,\n";
+    out << "                      isfinite(color.b) ? max(0.0f, color.b) : 0.0f);\n";
+    out << "  color.rgb = rgb * max(0.1f, hdr.paperWhiteScale);\n";
+  } else {
+    out << "  float scale = max(0.1f, hdr.paperWhiteScale);\n";
+    out << "  color.r = dxmt9_srgb_to_linear(color.r) * scale;\n";
+    out << "  color.g = dxmt9_srgb_to_linear(color.g) * scale;\n";
+    out << "  color.b = dxmt9_srgb_to_linear(color.b) * scale;\n";
+  }
+  if (forceOpaqueAlpha) {
+    out << "  color.a = 1.0f;\n";
+  }
+  out << "  return color;\n";
   out << "}\n";
   out << "// variant " << variantHash << "\n";
   return out.str();
@@ -420,10 +558,13 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "struct VSOut {\n";
   out << "  float4 position [[position, invariant]];\n";
   if (vsoutEmitColor(options.vsOutLayout)) {
-    out << "  float4 color" << centroidAttribute(options.centroidColor) << ";\n";
+    out << "  float4 color"
+        << colorInterpolationAttribute(options.flatColor, options.centroidColor) << ";\n";
   }
   if (vsoutEmitSecondaryColor(options.vsOutLayout)) {
-    out << "  float4 secondaryColor" << centroidAttribute(options.centroidSecondaryColor) << ";\n";
+    out << "  float4 secondaryColor"
+        << colorInterpolationAttribute(options.flatSecondaryColor, options.centroidSecondaryColor)
+        << ";\n";
   }
   for (size_t i = 0; i < kMaxVsOutTexcoords; ++i) {
     if (!vsoutEmitTexcoord(options.vsOutLayout, i)) {

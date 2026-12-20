@@ -23,14 +23,19 @@
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
 
+#include <mach/mach.h>
+
 #include "dxmt9/core.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_ffp_ir_lower.hpp"
+#include "shader/dxmt9_ffp_shaders.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
 #include "shader/dxmt9_shader_runtime_msl.hpp"
+#include "shader/dxmt9_shader_sources.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
 #include "shader/dxmt9_vertex_descriptor.hpp"
@@ -47,6 +52,16 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+@interface MTLSharedTextureHandle (Dxmt9TestMachPortSPI)
+- (instancetype)initWithMachPort:(mach_port_t)machPort;
+- (mach_port_t)createMachPort;
+@end
+
+extern "C" kern_return_t bootstrap_register2(mach_port_t bp, const char* service_name,
+                                             mach_port_t sp, uint64_t flags);
+extern "C" kern_return_t bootstrap_look_up(mach_port_t bp, const char* service_name,
+                                           mach_port_t* sp);
 
 namespace {
 
@@ -1116,6 +1131,492 @@ fragment float4 fs_fp(constant float4& c [[buffer(0)]]) {
                "PASS\n";
 }
 
+void testFlatShadingDualBackendGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr std::uint32_t kW = 16, kH = 16;
+  struct Vert {
+    float x, y, z, w;
+    float r, g, b, a;
+  };
+  // TriangleList covering the whole viewport with distinct colors per vertex:
+  // v0 = RED (provoking vertex for flat shading), v1 = GREEN, v2 = BLUE.
+  const std::array<Vert, 3> triList{{
+      {-1.0f, -1.0f, 0.5f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+      {3.0f, -1.0f, 0.5f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f},
+      {-1.0f, 3.0f, 0.5f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f},
+  }};
+  // TriangleStrip: tri 0 provoking = v0 (RED), tri 1 provoking = v1 (GREEN).
+  const std::array<Vert, 4> triStrip{{
+      {-1.0f, -1.0f, 0.5f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+      {1.0f, -1.0f, 0.5f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f},
+      {-1.0f, 1.0f, 0.5f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f},
+      {1.0f, 1.0f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f},
+  }};
+
+  NSString* vsSrc = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Vert { float4 pos; float4 col; };
+struct VSOutMsl {
+  float4 position [[position, invariant]];
+  float4 color;
+  float4 secondaryColor;
+  float4 texcoord0; float4 texcoord1; float4 texcoord2; float4 texcoord3;
+  float4 texcoord4; float4 texcoord5; float4 texcoord6; float4 texcoord7;
+  float fogFactor;
+  float pointSize [[point_size]];
+};
+struct VSOutAir {
+  float4 position [[position, invariant]];
+  float4 color [[user(locn0)]];
+  float4 secondaryColor [[user(locn1)]];
+};
+vertex VSOutMsl vs_flat_msl(const device Vert* v [[buffer(0)]], uint vid [[vertex_id]]) {
+  VSOutMsl o{};
+  o.position = v[vid].pos;
+  o.color = v[vid].col;
+  o.pointSize = 1.0f;
+  return o;
+}
+vertex VSOutAir vs_flat_air(const device Vert* v [[buffer(0)]], uint vid [[vertex_id]]) {
+  VSOutAir o{};
+  o.position = v[vid].pos;
+  o.color = v[vid].col;
+  return o;
+}
+)";
+  NSError* err = nil;
+  id<MTLLibrary> vsLib = [dev newLibraryWithSource:vsSrc options:nil error:&err];
+  check(vsLib != nil, "flat probe VS compile failed");
+  id<MTLFunction> vsMslFn = [vsLib newFunctionWithName:@"vs_flat_msl"];
+  id<MTLFunction> vsAirFn = [vsLib newFunctionWithName:@"vs_flat_air"];
+
+  core::FfpPixelKey flatKey{};
+  flatKey.stages[0].colorOp = static_cast<std::uint32_t>(core::TextureOp::SelectArg1);
+  flatKey.stages[0].colorArg1 = 0u;  // D3DTA_DIFFUSE
+  flatKey.flatShading = true;
+  drawshader::ShaderSourceContext flatCtx{};
+  flatCtx.flatShading = true;
+  flatCtx.alphaTestActive = false;
+  flatCtx.fogActive = false;
+  flatCtx.multisampleMaskActive = false;
+
+  // 1. MSL FFP pixel shader with [[flat]]
+  const std::string flatMsl = ffp::makeFfpPixelSource(flatKey, flatCtx);
+  id<MTLLibrary> mslLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:flatMsl.c_str()]
+                                            options:nil
+                                              error:&err];
+  check(mslLib != nil,
+        "flat FFP MSL compile failed: " +
+            std::string(err ? err.localizedDescription.UTF8String : "unknown"));
+  id<MTLFunction> mslFs = [mslLib newFunctionWithName:@"dxmt9_fs"];
+  check(mslFs != nil, "flat FFP MSL missing dxmt9_fs");
+
+  // 2. Direct AIR FFP pixel shader with air.flat metadata
+  auto airIr = ir::lowerFfpPixelToSsaIr(flatKey, flatCtx);
+  check(airIr.has_value(), "lowerFfpPixelToSsaIr returned nullopt for flat key");
+  check(ir::verifyIr(*airIr).has_value(), "flat FFP verifyIr failed");
+  const auto airRes = air::emitSsaIrToMetallib(*airIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
+  check(airRes.has_value() && !airRes->metallibBytes.empty(),
+        "flat FFP Direct AIR emit failed: " + (airRes ? std::string{} : airRes.error()));
+  dispatch_data_t airData =
+      dispatch_data_create(airRes->metallibBytes.data(), airRes->metallibBytes.size(),
+                           dispatch_get_main_queue(), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  id<MTLLibrary> airLib = [dev newLibraryWithData:airData error:&err];
+  check(airLib != nil,
+        "flat FFP Direct AIR newLibraryWithData failed: " +
+            std::string(err ? err.localizedDescription.UTF8String : "unknown"));
+  id<MTLFunction> airFs = [airLib newFunctionWithName:@"dxmt9_fs"];
+  check(airFs != nil, "flat FFP Direct AIR missing dxmt9_fs");
+
+  auto runPass = [&](id<MTLFunction> vsFn, id<MTLFunction> fsFn, const void* verts,
+                     std::size_t bytes, MTLPrimitiveType prim, NSUInteger count) {
+    MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+    pd.vertexFunction = vsFn;
+    pd.fragmentFunction = fsFn;
+    pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+    NSError* pErr = nil;
+    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&pErr];
+    check(pso != nil, "flat probe PSO failed: " +
+                          std::string(pErr ? pErr.localizedDescription.UTF8String : "unknown"));
+    id<MTLTexture> rt = makeRgba32fTarget(dev, kW, kH);
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBytes:verts length:bytes atIndex:0];
+    // Provide dummy zero FsVolatile at fragment buffer(5) just in case.
+    std::array<std::uint32_t, 4> dummyFs{};
+    [enc setFragmentBytes:dummyFs.data() length:sizeof(dummyFs) atIndex:5];
+    [enc drawPrimitives:prim vertexStart:0 vertexCount:count];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    return readRgba32f(rt, kW, kH);
+  };
+
+  // TriangleList: every pixel must equal provoking vertex v0 = RED (1,0,0,1).
+  const auto mslList =
+      runPass(vsMslFn, mslFs, triList.data(), sizeof(triList), MTLPrimitiveTypeTriangle, 3);
+  const auto airList =
+      runPass(vsAirFn, airFs, triList.data(), sizeof(triList), MTLPrimitiveTypeTriangle, 3);
+  for (std::size_t i = 0; i < mslList.size(); ++i) {
+    check(std::fabs(mslList[i][0] - 1.0f) < 1e-4f && std::fabs(mslList[i][1]) < 1e-4f &&
+              std::fabs(mslList[i][2]) < 1e-4f,
+          "flat TriangleList MSL pixel mismatch");
+    check(std::fabs(airList[i][0] - 1.0f) < 1e-4f && std::fabs(airList[i][1]) < 1e-4f &&
+              std::fabs(airList[i][2]) < 1e-4f,
+          "flat TriangleList Direct AIR pixel mismatch");
+  }
+
+  // TriangleStrip diagonal is x + y = 0: (2, 13) is deep in tri 0 -> RED;
+  // (13, 2) is deep in tri 1 -> GREEN.
+  const auto mslStrip =
+      runPass(vsMslFn, mslFs, triStrip.data(), sizeof(triStrip), MTLPrimitiveTypeTriangleStrip, 4);
+  const auto airStrip =
+      runPass(vsAirFn, airFs, triStrip.data(), sizeof(triStrip), MTLPrimitiveTypeTriangleStrip, 4);
+  const std::size_t idxTri0 = 13u * kW + 2u;
+  const std::size_t idxTri1 = 2u * kW + 13u;
+  // Verify MSL and AIR match bit-for-bit across the entire strip output.
+  for (std::size_t i = 0; i < mslStrip.size(); ++i) {
+    check(mslStrip[i][0] == airStrip[i][0] && mslStrip[i][1] == airStrip[i][1] &&
+              mslStrip[i][2] == airStrip[i][2],
+          "flat TriangleStrip MSL vs Direct AIR mismatch");
+  }
+  // Check corners correspond to pure RED (1,0,0) and pure GREEN (0,1,0).
+  const auto c0 = mslStrip[idxTri0];
+  const auto c1 = mslStrip[idxTri1];
+  const bool pureRed0 = c0[0] == 1.0f && c0[1] == 0.0f && c0[2] == 0.0f;
+  const bool pureGreen1 = c1[0] == 0.0f && c1[1] == 1.0f && c1[2] == 0.0f;
+  const bool pureGreen0 = c0[0] == 0.0f && c0[1] == 1.0f && c0[2] == 0.0f;
+  const bool pureRed1 = c1[0] == 1.0f && c1[1] == 0.0f && c1[2] == 0.0f;
+  check((pureRed0 && pureGreen1) || (pureGreen0 && pureRed1),
+        "flat TriangleStrip provoking vertex colors mismatch");
+
+  std::cout << "  FFP Flat Shading (MSL [[flat]] & Direct AIR air.flat) GPU Grounding: PASS\n";
+}
+
+void testYuvStretchRectDecodeGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr std::uint32_t kW = 8u, kH = 4u;
+  // Limited-range BT.601 pure red (R=255, G=0, B=0):
+  //   Y = 16 + 0.257*255 = 82, U = 128 - 0.148*255 = 90, V = 128 + 0.439*255 = 240.
+  // Pure white (255,255,255): Y=235, U=128, V=128.
+  constexpr std::uint8_t kY = 82u, kU = 90u, kV = 240u;
+  auto makeTex = [&](MTLPixelFormat fmt, std::uint32_t w, std::uint32_t h, const void* data,
+                     std::uint32_t bpr) {
+    MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt
+                                                                                 width:w
+                                                                                height:h
+                                                                             mipmapped:NO];
+    d.storageMode = MTLStorageModeShared;
+    d.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> t = [dev newTextureWithDescriptor:d];
+    check(t != nil, "YUV test texture alloc failed");
+    [t replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:data bytesPerRow:bpr];
+    return t;
+  };
+  MTLSamplerDescriptor* sd = [[MTLSamplerDescriptor alloc] init];
+  sd.minFilter = MTLSamplerMinMagFilterNearest;
+  sd.magFilter = MTLSamplerMinMagFilterNearest;
+  sd.mipFilter = MTLSamplerMipFilterNotMipmapped;
+  sd.sAddressMode = MTLSamplerAddressModeClampToEdge;
+  sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
+  id<MTLSamplerState> samp = [dev newSamplerStateWithDescriptor:sd];
+
+  const std::string vsSrc = shaders::makeTexturedVertexSource(0x1234ull);
+  NSError* err = nil;
+  id<MTLLibrary> vsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:vsSrc.c_str()]
+                                           options:nil
+                                             error:&err];
+  check(vsLib != nil, "YUV stretch VS compile failed");
+  id<MTLFunction> vsFn = [vsLib newFunctionWithName:@"dxmt9_vs"];
+
+  auto runYuv = [&](core::Format fmt, bool linear, id<MTLTexture> t0, id<MTLTexture> t1,
+                    id<MTLTexture> t2, const char* label) {
+    const std::string fsSrc = shaders::makeYuvStretchFragmentSource(0x5678ull, fmt, linear);
+    NSError* fErr = nil;
+    id<MTLLibrary> fsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:fsSrc.c_str()]
+                                             options:nil
+                                               error:&fErr];
+    check(fsLib != nil,
+          std::string(label) + " FS compile failed: " +
+              std::string(fErr ? fErr.localizedDescription.UTF8String : "unknown"));
+    MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+    pd.vertexFunction = vsFn;
+    pd.fragmentFunction = [fsLib newFunctionWithName:@"dxmt9_fs"];
+    pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&fErr];
+    check(pso != nil, std::string(label) + " PSO failed");
+    id<MTLTexture> rt = makeRgba32fTarget(dev, kW, kH);
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setFragmentTexture:t0 atIndex:0];
+    if (t1) [enc setFragmentTexture:t1 atIndex:1];
+    if (t2) [enc setFragmentTexture:t2 atIndex:2];
+    [enc setFragmentSamplerState:samp atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    const auto pixels = readRgba32f(rt, kW, kH);
+    for (const auto& px : pixels) {
+      check(px[0] > 0.95f && px[1] < 0.05f && px[2] < 0.05f && std::fabs(px[3] - 1.0f) < 0.01f,
+            std::string(label) + " BT.601 decode mismatch");
+    }
+  };
+
+  std::vector<std::uint8_t> yPlane(kW * kH, kY);
+  std::vector<std::uint8_t> uPlane((kW / 2) * (kH / 2), kU);
+  std::vector<std::uint8_t> vPlane((kW / 2) * (kH / 2), kV);
+  std::vector<std::uint8_t> uvPlane;
+  for (std::size_t i = 0; i < (kW / 2) * (kH / 2); ++i) {
+    uvPlane.push_back(kU);
+    uvPlane.push_back(kV);
+  }
+  std::vector<std::uint8_t> yuy2;
+  std::vector<std::uint8_t> uyvy;
+  for (std::size_t i = 0; i < (kW / 2) * kH; ++i) {
+    yuy2.insert(yuy2.end(), {kY, kU, kY, kV});
+    uyvy.insert(uyvy.end(), {kU, kY, kV, kY});
+  }
+
+  id<MTLTexture> texY = makeTex(MTLPixelFormatR8Unorm, kW, kH, yPlane.data(), kW);
+  id<MTLTexture> texU = makeTex(MTLPixelFormatR8Unorm, kW / 2, kH / 2, uPlane.data(), kW / 2);
+  id<MTLTexture> texV = makeTex(MTLPixelFormatR8Unorm, kW / 2, kH / 2, vPlane.data(), kW / 2);
+  id<MTLTexture> texUV = makeTex(MTLPixelFormatRG8Unorm, kW / 2, kH / 2, uvPlane.data(), kW);
+  id<MTLTexture> texYuy2 = makeTex(MTLPixelFormatRGBA8Unorm, kW / 2, kH, yuy2.data(), kW * 2);
+  id<MTLTexture> texUyvy = makeTex(MTLPixelFormatRGBA8Unorm, kW / 2, kH, uyvy.data(), kW * 2);
+
+  runYuv(core::Format::YV12, false, texY, texV, texU, "YV12 point");
+  runYuv(core::Format::NV12, false, texY, texUV, nil, "NV12 point");
+  runYuv(core::Format::YUY2, false, texYuy2, nil, nil, "YUY2 point");
+  runYuv(core::Format::YUY2, true, texYuy2, nil, nil, "YUY2 linear");
+  runYuv(core::Format::UYVY, false, texUyvy, nil, nil, "UYVY point");
+  runYuv(core::Format::UYVY, true, texUyvy, nil, nil, "UYVY linear");
+
+  std::cout << "  YUV StretchRect BT.601 Decode (YV12/NV12/YUY2/UYVY) GPU Grounding: PASS\n";
+}
+
+void testHdrPresentShaderGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr NSUInteger kW = 4;
+  constexpr NSUInteger kH = 4;
+
+  auto runHdr = [&](bool sourceIsFloat, id<MTLTexture> srcTex, float scale, const char* label) {
+    const std::string vsSrc = dxmt9::shaders::makeTexturedVertexSource(0x101ull);
+    const std::string fsSrc =
+        dxmt9::shaders::makeHdrPresentFragmentSource(sourceIsFloat ? 0x202ull : 0x201ull,
+                                                     /*forceOpaqueAlpha=*/true, sourceIsFloat,
+                                                     /*applyGamma=*/false);
+    NSError* err = nil;
+    id<MTLLibrary> vsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:vsSrc.c_str()]
+                                             options:nil
+                                               error:&err];
+    check(vsLib != nil, std::string(label) + " VS compile failed");
+    err = nil;
+    id<MTLLibrary> fsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:fsSrc.c_str()]
+                                             options:nil
+                                               error:&err];
+    check(fsLib != nil, std::string(label) + " FS compile failed");
+
+    MTLRenderPipelineDescriptor* psoDesc = [[MTLRenderPipelineDescriptor alloc] init];
+    psoDesc.vertexFunction = [vsLib newFunctionWithName:@"dxmt9_vs"];
+    psoDesc.fragmentFunction = [fsLib newFunctionWithName:@"dxmt9_fs"];
+    psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
+    err = nil;
+    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:psoDesc error:&err];
+    check(pso != nil, std::string(label) + " PSO build failed");
+
+    MTLTextureDescriptor* dstDesc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                           width:kW
+                                                          height:kH
+                                                       mipmapped:NO];
+    dstDesc.storageMode = MTLStorageModeShared;
+    dstDesc.usage = MTLTextureUsageRenderTarget;
+    id<MTLTexture> dstTex = [dev newTextureWithDescriptor:dstDesc];
+
+    MTLSamplerDescriptor* sDesc = [[MTLSamplerDescriptor alloc] init];
+    sDesc.minFilter = MTLSamplerMinMagFilterNearest;
+    sDesc.magFilter = MTLSamplerMinMagFilterNearest;
+    id<MTLSamplerState> samp = [dev newSamplerStateWithDescriptor:sDesc];
+
+    struct HdrUniforms {
+      float paperWhiteScale;
+      float pad[3];
+    } u{scale, {0.0f, 0.0f, 0.0f}};
+
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = dstTex;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setFragmentTexture:srcTex atIndex:0];
+    [enc setFragmentSamplerState:samp atIndex:0];
+    [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, std::string(label) + " CB failed");
+
+    std::uint16_t px[4] = {};
+    [dstTex getBytes:px bytesPerRow:kW * 8 fromRegion:MTLRegionMake2D(1, 1, 1, 1) mipmapLevel:0];
+    const float r = static_cast<float>(*reinterpret_cast<const _Float16*>(&px[0]));
+    const float a = static_cast<float>(*reinterpret_cast<const _Float16*>(&px[3]));
+    check(std::abs(a - 1.0f) < 0.01f, std::string(label) + " opaque alpha mismatch");
+    if (sourceIsFloat) {
+      check(r >= 2.49f, std::string(label) + " EDR highlight >1.0 was clipped");
+    } else {
+      // sRGB 0.502 (~128/255) -> linear ~0.2159
+      check(r > 0.19f && r < 0.24f, std::string(label) + " sRGB->linear mismatch");
+    }
+  };
+
+  // UNORM sRGB test (128/255).
+  MTLTextureDescriptor* unormDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  unormDesc.storageMode = MTLStorageModeShared;
+  unormDesc.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> unormTex = [dev newTextureWithDescriptor:unormDesc];
+  std::vector<std::uint8_t> unormData(kW * kH * 4, 128u);
+  [unormTex replaceRegion:MTLRegionMake2D(0, 0, kW, kH)
+              mipmapLevel:0
+                withBytes:unormData.data()
+              bytesPerRow:kW * 4];
+  runHdr(false, unormTex, 1.0f, "HDR UNORM sRGB->linear");
+
+  // FP16 EDR highlight test (2.5).
+  MTLTextureDescriptor* fp16Desc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  fp16Desc.storageMode = MTLStorageModeShared;
+  fp16Desc.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> fp16Tex = [dev newTextureWithDescriptor:fp16Desc];
+  const _Float16 twoPointFive = 2.5f16;
+  std::vector<_Float16> fp16Data(kW * kH * 4, twoPointFive);
+  [fp16Tex replaceRegion:MTLRegionMake2D(0, 0, kW, kH)
+             mipmapLevel:0
+               withBytes:fp16Data.data()
+             bytesPerRow:kW * 8];
+  runHdr(true, fp16Tex, 1.0f, "HDR FP16 EDR passthrough");
+
+  std::cout << "  HDR Present Shader (UNORM sRGB->linear + FP16 EDR) GPU Grounding: PASS\n";
+}
+
+void testCrossProcessMachSharedTextureGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr std::uint32_t kW = 16;
+  constexpr std::uint32_t kH = 16;
+
+  MTLTextureDescriptor* desc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  desc.storageMode = MTLStorageModePrivate;
+  desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  id<MTLTexture> srcTex = [dev newSharedTextureWithDescriptor:desc];
+  check(srcTex != nil, "newSharedTextureWithDescriptor failed");
+
+  MTLSharedTextureHandle* exportHandle = [srcTex newSharedTextureHandle];
+  check(exportHandle != nil, "newSharedTextureHandle failed");
+  mach_port_t exportedPort = [exportHandle createMachPort];
+  check(exportedPort != MACH_PORT_NULL, "createMachPort failed");
+
+  uint64_t rnd[2] = {};
+  arc4random_buf(rnd, sizeof(rnd));
+  char portName[56] = {};
+  std::snprintf(portName, sizeof(portName), "DXMT_shared_resource_%016llx%016llx",
+                static_cast<unsigned long long>(rnd[0]), static_cast<unsigned long long>(rnd[1]));
+  check(std::strncmp(portName, "DXMT_shared_resource_", 21) == 0 && std::strlen(portName) == 53u,
+        "Mach port name must match DXMT 53-char DXMT_shared_resource_ format");
+
+  mach_port_t bp = MACH_PORT_NULL;
+  check(task_get_bootstrap_port(mach_task_self(), &bp) == KERN_SUCCESS,
+        "task_get_bootstrap_port failed");
+  const kern_return_t regKr = bootstrap_register2(bp, portName, exportedPort, 0);
+  check(regKr == KERN_SUCCESS, "bootstrap_register2 failed");
+
+  mach_port_t lookedUpPort = MACH_PORT_NULL;
+  const kern_return_t lookKr = bootstrap_look_up(bp, portName, &lookedUpPort);
+  mach_port_deallocate(mach_task_self(), bp);
+  check(lookKr == KERN_SUCCESS && lookedUpPort != MACH_PORT_NULL, "bootstrap_look_up failed");
+
+  MTLSharedTextureHandle* importHandle =
+      [[MTLSharedTextureHandle alloc] initWithMachPort:lookedUpPort];
+  check(importHandle != nil, "initWithMachPort failed");
+  id<MTLTexture> dstTex = [dev newSharedTextureWithHandle:importHandle];
+  mach_port_deallocate(mach_task_self(), lookedUpPort);
+  check(dstTex != nil, "newSharedTextureWithHandle failed");
+
+  // Clear srcTex to known color via render pass.
+  MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+  rpd.colorAttachments[0].texture = srcTex;
+  rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+  rpd.colorAttachments[0].clearColor = MTLClearColorMake(0.25, 0.50, 0.75, 1.0);
+  rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+  MTLTextureDescriptor* readbackDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  readbackDesc.storageMode = MTLStorageModeShared;
+  readbackDesc.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> readbackTex = [dev newTextureWithDescriptor:readbackDesc];
+
+  id<MTLCommandBuffer> cb1 = [q commandBuffer];
+  id<MTLRenderCommandEncoder> enc = [cb1 renderCommandEncoderWithDescriptor:rpd];
+  [enc endEncoding];
+  [cb1 commit];
+  [cb1 waitUntilCompleted];
+  check(cb1.status == MTLCommandBufferStatusCompleted, "Mach shared src render CB failed");
+
+  id<MTLCommandBuffer> cb2 = [q commandBuffer];
+  id<MTLBlitCommandEncoder> blit = [cb2 blitCommandEncoder];
+  [blit copyFromTexture:dstTex
+            sourceSlice:0
+            sourceLevel:0
+           sourceOrigin:MTLOriginMake(0, 0, 0)
+             sourceSize:MTLSizeMake(kW, kH, 1)
+              toTexture:readbackTex
+       destinationSlice:0
+       destinationLevel:0
+      destinationOrigin:MTLOriginMake(0, 0, 0)];
+  [blit endEncoding];
+  [cb2 commit];
+  [cb2 waitUntilCompleted];
+  check(cb2.status == MTLCommandBufferStatusCompleted, "Mach shared dst blit CB failed");
+
+  std::uint8_t px[4] = {};
+  [readbackTex getBytes:px bytesPerRow:kW * 4 fromRegion:MTLRegionMake2D(4, 4, 1, 1) mipmapLevel:0];
+  // BGRA8Unorm: B=0.75(~191), G=0.50(~128), R=0.25(~64), A=1.0(255)
+  check(std::abs(int(px[0]) - 191) <= 2 && std::abs(int(px[1]) - 128) <= 2 &&
+            std::abs(int(px[2]) - 64) <= 2 && px[3] == 255u,
+        "Mach shared texture imported pixel mismatch");
+
+  if (exportedPort != MACH_PORT_NULL) {
+    mach_port_deallocate(mach_task_self(), exportedPort);
+  }
+  std::cout << "  DXMT Mach Shared Texture (MTLSharedTextureHandle) GPU Grounding: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -1138,6 +1639,10 @@ int main() {
       testInstancingNonUnitDivisorGpuGrounding(dev, q);
       testMipmapUploadAndPretransformedVaryingGpuGrounding(dev, q);
       testCrossProcessIoSurfaceSharedTextureGpuGrounding(dev, q);
+      testFlatShadingDualBackendGpuGrounding(dev, q);
+      testYuvStretchRectDecodeGpuGrounding(dev, q);
+      testHdrPresentShaderGpuGrounding(dev, q);
+      testCrossProcessMachSharedTextureGpuGrounding(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "semantics_metal_gpu_oracle_spec FAIL: " << ex.what() << "\n";
       return 1;

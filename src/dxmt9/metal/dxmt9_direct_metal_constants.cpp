@@ -106,11 +106,13 @@ FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
   k.pointSpriteEnable =
       shaders::generated::pointSpriteActive(isPointPrimitive, r[RS_POINT_SPRITE_ENABLE] != 0u);
   k.specularEnabled = r[RS_SPECULAR_ENABLE] != 0u;
+  k.flatShading = r[RS_SHADE_MODE] == static_cast<u32>(ShadeMode::Flat);
   h = mix(h, static_cast<u32>(k.fogMode));
   h = mix(h, k.alphaTestEnable);
   h = mix(h, k.alphaTestFunc);
   h = mix(h, k.pointSpriteEnable);
-  k.hash = mix(h, k.specularEnabled);
+  h = mix(h, k.specularEnabled);
+  k.hash = mix(h, k.flatShading);
   return k;
 }
 

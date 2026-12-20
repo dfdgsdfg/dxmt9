@@ -211,6 +211,7 @@ struct InputDecl {
   u32 usageIndex = 0;
   bool centroid = false;
   ValueType type = ValueType::f32Ty(4u);
+  bool flat = false;
 };
 
 struct OutputDecl {
@@ -572,6 +573,8 @@ struct IrAbiContract {
   u32 centroidTexcoordMask = 0u;
   u32 centroidExtraVaryingMask = 0u;
   bool centroidFogFactor = false;
+  bool flatColor = false;
+  bool flatSecondaryColor = false;
   std::array<VertexInputAbiBinding, 16> vertexInputs{};
   u32 vertexStreamMask = 0u;
   std::array<u32, 16> vertexStreamStrides{};

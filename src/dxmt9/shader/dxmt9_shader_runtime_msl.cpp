@@ -344,6 +344,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
   preludeOpts.vsOutLayout = abi.vsOutLayout;
   preludeOpts.centroidColor = abi.centroidColor;
   preludeOpts.centroidSecondaryColor = abi.centroidSecondaryColor;
+  preludeOpts.flatColor = abi.flatColor;
+  preludeOpts.flatSecondaryColor = abi.flatSecondaryColor;
   preludeOpts.centroidTexcoordMask = abi.centroidTexcoordMask;
   preludeOpts.centroidExtraVaryingMask = abi.centroidExtraVaryingMask;
   preludeOpts.centroidFogFactor = abi.centroidFogFactor;

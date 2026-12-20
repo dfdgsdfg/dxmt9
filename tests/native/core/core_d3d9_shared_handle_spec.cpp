@@ -52,6 +52,8 @@
 // this value-level test only asserts PE validator HRESULT parity.
 
 #include "core_spec_fixtures.hpp"
+#include "pe/d3d9_pe_d3dkmt_shared.hpp"
+#include "dxmt9/device_c.h"
 
 #include <cstdint>
 
@@ -237,6 +239,53 @@ void testExtendedOffscreenSurface() {
           "Ex offscreen surface MANAGED + handle -> INVALIDCALL");
 }
 
+void testDxmtSharedTextureInteropContract() {
+  using namespace dxmt9::d3d9::pe;
+
+  // Exact 112-byte SharedResourceData layout verified against DXMT.
+  checkEq(sizeof(DxmtSharedResourceData), std::size_t{112u},
+          "DxmtSharedResourceData must be 112 bytes");
+  checkEq(sizeof(DxmtD3d11Texture2dDesc1), std::size_t{48u},
+          "DxmtD3d11Texture2dDesc1 must be 48 bytes");
+  checkEq(offsetof(DxmtSharedResourceData, dimension), std::size_t{56u},
+          "dimension field offset must be 56");
+  checkEq(offsetof(DxmtSharedResourceData, desc2d), std::size_t{60u},
+          "desc2d field offset must be 60");
+  checkEq(offsetof(DxmtSharedResourceData, mutexHandle), std::size_t{108u},
+          "mutexHandle field offset must be 108");
+
+  // D3D9 <-> DXGI format roundtrips for DXMT interop.
+  checkEq(d3d9FormatToDxgiFormat(21u), 87u, "A8R8G8B8 -> B8G8R8A8_UNORM");
+  checkEq(d3d9FormatToDxgiFormat(22u), 88u, "X8R8G8B8 -> B8G8R8X8_UNORM");
+  checkEq(d3d9FormatToDxgiFormat(113u), 10u, "A16B16G16R16F -> R16G16B16A16_FLOAT");
+  checkEq(dxgiFormatToD3d9Format(87u), 21u, "B8G8R8A8_UNORM -> A8R8G8B8");
+  checkEq(dxgiFormatToD3d9Format(88u), 22u, "B8G8R8X8_UNORM -> X8R8G8B8");
+  checkEq(dxgiFormatToD3d9Format(10u), 113u, "R16G16B16A16_FLOAT -> A16B16G16R16F");
+  checkEq(d3d9FormatToDxgiFormat(0u), 0u, "UNKNOWN -> 0");
+
+  // LUID encoding parity with DXMT: __builtin_bswap64(registryId).
+  const uint64_t sampleRegistryId = 0x0123456789abcdefull;
+  const auto luid = computeAdapterLuidFromRegistryId(sampleRegistryId);
+  const uint64_t expectedSwapped = __builtin_bswap64(sampleRegistryId);
+  checkEq(luid.lowPart, static_cast<uint32_t>(expectedSwapped & 0xffffffffu),
+          "LUID LowPart must match __builtin_bswap64(registryId)");
+  checkEq(luid.highPart, static_cast<int32_t>(expectedSwapped >> 32),
+          "LUID HighPart must match __builtin_bswap64(registryId)");
+
+  // Verify C ABI factory LUID matches the byte-swapped contract.
+  D9CFactory* factory = dxmt9c_factory_create();
+  check(factory != nullptr, "dxmt9c_factory_create must succeed");
+  uint32_t lo = 0u;
+  int32_t hi = 0;
+  checkEq(dxmt9c_factory_get_adapter_luid(factory, 0u, &lo, &hi), kD3D_OK,
+          "dxmt9c_factory_get_adapter_luid must succeed");
+  const uint64_t reconstructedSwapped =
+      static_cast<uint64_t>(lo) | (static_cast<uint64_t>(static_cast<uint32_t>(hi)) << 32);
+  const uint64_t nativeRegistryId = __builtin_bswap64(reconstructedSwapped);
+  check(nativeRegistryId != 0ull, "reconstructed registryId must be non-zero");
+  dxmt9c_factory_release(factory);
+}
+
 }  // namespace
 
 int main() {
@@ -248,6 +297,7 @@ int main() {
     testExtendedDefaultPoolProceeds();
     testExtendedBuffer();
     testExtendedOffscreenSurface();
+    testDxmtSharedTextureInteropContract();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

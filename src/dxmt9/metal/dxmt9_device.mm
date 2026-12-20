@@ -149,6 +149,10 @@ public:
     queue_.resetDirectEncodeState(defaults);
   }
   const core::BackendLimits& limits() const override { return limits_; }
+  std::uint64_t registryId() const noexcept override {
+    id<MTLDevice> dev = metal_direct::mtlDevice(metalDevice_);
+    return dev ? static_cast<std::uint64_t>([dev registryID]) : 1u;
+  }
   const DeviceCapabilities& capabilities() const override { return capabilities_; }
   metal_base::MtlArchiveHandle* shaderArchive() override {
     return &queue_.shaderArchive().reference();
@@ -198,6 +202,14 @@ public:
                                                          std::uint32_t ioSurfaceId) override {
     return queue_.pool().importSharedTextureFromIoSurfaceId(metalDevice(), limits_, desc,
                                                             ioSurfaceId);
+  }
+  core::TextureHandle createSharedMachTexture(const core::TextureDesc& desc,
+                                              char outPortName[56]) override {
+    return queue_.pool().createSharedMachTexture(metalDevice(), limits_, desc, outPortName);
+  }
+  core::TextureHandle importSharedMachTexture(const core::TextureDesc& desc,
+                                              const char* portName) override {
+    return queue_.pool().importSharedMachTexture(metalDevice(), limits_, desc, portName);
   }
   bool exportSharedSurface(core::SurfaceHandle handle, SharedSurfaceBacking& out) override {
     return queue_.pool().exportSharedSurface(handle, out);
@@ -396,6 +408,10 @@ public:
                           std::uint32_t height, std::uint32_t depth, std::uint32_t pitch,
                           std::uint32_t slicePitch, std::span<const std::uint8_t> bytes) override {
     queue_.uploadTextureLevel(handle, level, width, height, depth, pitch, slicePitch, bytes);
+  }
+  void uploadSurface(core::SurfaceHandle handle, std::uint32_t rowPitch,
+                     std::span<const std::uint8_t> bytes) override {
+    queue_.uploadSurface(handle, rowPitch, bytes);
   }
   bool supportsManagedTextureMirrorRelease() const noexcept override {
     return queue_.supportsManagedTextureMirrorRelease();

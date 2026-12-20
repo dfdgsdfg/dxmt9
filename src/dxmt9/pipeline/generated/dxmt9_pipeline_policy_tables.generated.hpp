@@ -74,6 +74,30 @@ struct PresentPacingModeResult {
   }
 }
 
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.advanceClockTickNs
+[[nodiscard]] inline constexpr std::uint64_t advanceClockTickNs(std::uint64_t prevTickNs, std::uint64_t nowNs, std::uint64_t periodNs, std::uint64_t leadMarginNs, std::uint32_t maxBacklogFrames) noexcept {
+  const auto earliest_0 = ((nowNs) + (leadMarginNs));
+  if ((periodNs) == (0ull)) {
+    return static_cast<std::uint64_t>(earliest_0);
+  } else {
+    if ((prevTickNs) == (0ull)) {
+      return static_cast<std::uint64_t>(earliest_0);
+    } else {
+      const auto candidate_1 = ((prevTickNs) + (periodNs));
+      const auto maxAllowed_2 = ((earliest_0) + (((periodNs) * (((1ull) > (maxBacklogFrames) ? (1ull) : (maxBacklogFrames))))));
+      if ((candidate_1) < (earliest_0)) {
+        return static_cast<std::uint64_t>(earliest_0);
+      } else {
+        if ((candidate_1) > (maxAllowed_2)) {
+          return static_cast<std::uint64_t>(maxAllowed_2);
+        } else {
+          return static_cast<std::uint64_t>(candidate_1);
+        }
+      }
+    }
+  }
+}
+
 inline constexpr std::uint64_t kHeapEligibilityMaxBytes = 65536ull;
 inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 

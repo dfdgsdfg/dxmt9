@@ -334,8 +334,13 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   b.mod.abiContract = abi;
 
   // Stage inputs matching VSOut layout.
+  const bool flatColor = key.flatShading || context.flatShading;
   const InputId inDiffuseId = b.addInput(0u, 0u, InputSemantic::Color, 10u, 0u);
   const InputId inSpecularId = b.addInput(1u, 1u, InputSemantic::Color, 10u, 1u);
+  if (flatColor) {
+    b.mod.inputs[inDiffuseId.id].flat = true;
+    b.mod.inputs[inSpecularId.id].flat = true;
+  }
   std::array<InputId, kMaxTextureStages> inTexcoordIds{};
   for (u32 st = 0u; st < kMaxTextureStages; ++st) {
     inTexcoordIds[st] = b.addInput(st, 2u + st, InputSemantic::Texcoord, 5u, st);

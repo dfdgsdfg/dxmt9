@@ -89,6 +89,15 @@ def emitConfigPolicyTablesHeader : String :=
     , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.isValidShaderModel
         as "isValidShaderModel" (value : "std::uint64_t") -> "bool"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.clampHdrPaperWhiteNits
+        as "clampHdrPaperWhiteNits" (value : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.clampHdrMaxNits
+        as "clampHdrMaxNits" (value : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.isValidPresentClockMilli
+        as "isValidPresentClockMilli" (value : "std::uint32_t") -> "bool"
+    , ""
     , "template <typename T>"
     , "[[nodiscard]] inline constexpr T resolveFiveTierOption("
     , "    T defaultVal, std::optional<T> builtIn, std::optional<T> confGlobal,"

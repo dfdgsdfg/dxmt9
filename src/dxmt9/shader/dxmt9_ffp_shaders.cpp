@@ -1272,6 +1272,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   const bool emitSampleMask = context.sampleCount > 1u && context.multisampleMaskActive;
   shaders::ShaderPreludeOptions preludeOptions{};
   preludeOptions.withClipDistances = context.clipPlaneMask != 0;
+  preludeOptions.flatColor = key.flatShading || context.flatShading;
+  preludeOptions.flatSecondaryColor = key.flatShading || context.flatShading;
   preludeOptions.vsOutLayout = context.vsOutLayout;
   out << shaders::makeShaderPrelude(preludeOptions);
   emitFfpTextureOpHelper(out);

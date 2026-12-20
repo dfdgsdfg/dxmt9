@@ -409,9 +409,27 @@ enum class Format : u32 {
   // Metal equivalent; classified Unsupported -> NOTAVAILABLE, explicitly
   // so it cannot slip through as an ordinary color format (R-FORMAT-7).
   Rawz,
+  // Standard D3D9 YUV offscreen-plain video formats decoded via BT.601
+  // limited-range StretchRect fragment shaders.
+  YV12,
+  NV12,
+  YUY2,
+  UYVY,
   INDEX16,
   INDEX32,
 };
+
+[[nodiscard]] inline constexpr bool isPlanarYuvFormat(Format format) noexcept {
+  return format == Format::YV12 || format == Format::NV12;
+}
+
+[[nodiscard]] inline constexpr bool isPackedYuvFormat(Format format) noexcept {
+  return format == Format::YUY2 || format == Format::UYVY;
+}
+
+[[nodiscard]] inline constexpr bool isYuvFormat(Format format) noexcept {
+  return isPlanarYuvFormat(format) || isPackedYuvFormat(format);
+}
 
 enum class BackendPixelFormat : u32 {
   Unknown,
@@ -469,7 +487,14 @@ inline constexpr u32 UsageQueryPostPixelShaderBlending = 1u << 10;
 inline constexpr u32 UsageReadOnly = 1u << 11;
 
 inline constexpr u32 RS_CLIPPING = 136;
+inline constexpr u32 RS_SHADE_MODE = 9;
 inline constexpr u32 RS_LIGHTING = 137;
+
+enum class ShadeMode : u32 {
+  Flat = 1,
+  Gouraud = 2,
+  Phong = 3,
+};
 inline constexpr u32 RS_SPECULAR_ENABLE = 29;
 inline constexpr u32 RS_NORMALIZE_NORMALS = 143;
 inline constexpr u32 RS_FOG_TABLE_MODE = 35;
@@ -614,6 +639,10 @@ inline constexpr bool isPointSizeSpecialToken(u32 pointSize) noexcept {
 // selector. Keep these values separate from numeric LOD-bias handling.
 inline constexpr u32 kFourCcGet4 = 0x34544547u;  // 'GET4'
 inline constexpr u32 kFourCcGet1 = 0x31544547u;  // 'GET1'
+inline constexpr u32 kFourCcYv12 = 0x32315659u;  // 'YV12'
+inline constexpr u32 kFourCcNv12 = 0x3231564Eu;  // 'NV12'
+inline constexpr u32 kFourCcYuy2 = 0x32595559u;  // 'YUY2'
+inline constexpr u32 kFourCcUyvy = 0x59565955u;  // 'UYVY'
 
 inline constexpr u32 TSS_COLOR_OP = 1;
 inline constexpr u32 TSS_COLOR_ARG1 = 2;
@@ -946,6 +975,7 @@ struct FfpPixelKey {
   u32 alphaTestFunc = 0;
   bool pointSpriteEnable = false;
   bool specularEnabled = false;
+  bool flatShading = false;
   u64 hash = 0;
 
   friend constexpr bool operator==(const FfpPixelKey&, const FfpPixelKey&) = default;
@@ -1376,6 +1406,7 @@ struct StretchRectDesc {
   bool linear = false;
   u32 sourceSampleCount = 1;
   u32 destinationSampleCount = 1;
+  Format sourceFormat = Format::Unknown;
 };
 
 struct ReadbackDesc {

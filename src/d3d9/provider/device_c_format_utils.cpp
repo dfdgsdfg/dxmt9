@@ -168,6 +168,15 @@ dxmt9::core::Format fmtFromD3D(uint32_t d3d) {
     // FOURCC 'RAWZ' = 0x5A574152 — vendor depth-readback probe (unsupported).
     case 1515667794u:
       return F::Rawz;
+    // Standard YUV video FOURCCs (offscreen plain -> BT.601 StretchRect decode).
+    case 0x32315659u:
+      return F::YV12;
+    case 0x3231564Eu:
+      return F::NV12;
+    case 0x32595559u:
+      return F::YUY2;
+    case 0x59565955u:
+      return F::UYVY;
     case 101:
       return F::INDEX16;
     case 102:
@@ -294,6 +303,14 @@ uint32_t fmtToD3D(dxmt9::core::Format format) {
       return 1111774798u;
     case F::Rawz:
       return 1515667794u;
+    case F::YV12:
+      return 0x32315659u;
+    case F::NV12:
+      return 0x3231564Eu;
+    case F::YUY2:
+      return 0x32595559u;
+    case F::UYVY:
+      return 0x59565955u;
     case F::INDEX16:
       return 101;
     case F::INDEX32:

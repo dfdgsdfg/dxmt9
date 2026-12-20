@@ -62,15 +62,16 @@ def handleShaderAndStatePart? (toks : Array String) : Option String :=
         | _, _, _ => "ERR"
       else "ERR"
     | "AIR_PIXEL_FLAGS" =>
-      -- AIR_PIXEL_FLAGS <useFc> <fcFog> <alpha> <fog> <sA> <sF> <lod> <bank> <ms> <fw> <fdw> <ps>
-      if toks.size == 13 then
+      -- AIR_PIXEL_FLAGS <useFc> <fcFog> <alpha> <fog> <sA> <sF> <lod> <bank> <ms> <fw> <fdw> <ps> [flat]
+      if toks.size == 13 || toks.size == 14 then
+        let flat := if toks.size == 14 then toks[13]!.toNat? else some 0
         match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
               toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
-              toks[9]!.toNat?, toks[10]!.toNat?, toks[11]!.toNat?, toks[12]!.toNat? with
+              toks[9]!.toNat?, toks[10]!.toNat?, toks[11]!.toNat?, toks[12]!.toNat?, flat with
         | some a, some b, some c, some d, some e, some f,
-          some g, some h, some i, some j, some k, some l =>
-          s!"{encodePixelAirFlagBits (a != 0) (b != 0) (c != 0) (d != 0) (e != 0) (f != 0) (g != 0) (h != 0) (i != 0) (j != 0) (k != 0) (l != 0)}"
-        | _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+          some g, some h, some i, some j, some k, some l, some m =>
+          s!"{encodePixelAirFlagBits (a != 0) (b != 0) (c != 0) (d != 0) (e != 0) (f != 0) (g != 0) (h != 0) (i != 0) (j != 0) (k != 0) (l != 0) (m != 0)}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | "FFP_MAT_SRC" =>
       -- FFP_MAT_SRC <colorVertex01> <rawSrc> -> <srcId>

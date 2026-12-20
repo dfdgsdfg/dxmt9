@@ -186,6 +186,9 @@ public:
     double contentsScale = 1.0;
     uint32_t maxDrawableCount = kDefaultMetalDrawableCount;
     uint64_t seqId = 0;
+    bool hdrEnabled = false;
+    float hdrPaperWhiteNits = 200.0f;
+    float hdrMaxNits = 1000.0f;
   };
 
   struct EncodeParams {
@@ -196,6 +199,8 @@ public:
     double contentsScale = 1.0;           // CAMetalLayer.contentsScale
     double minimumPresentDuration = 0.0;  // presentDrawableAfterMinimumDuration
     std::uint64_t cpuFramePeriodNs = 0;   // CPU deadline fallback for non-divisor frame limits
+    bool useClockPacing = false;          // ProMotion clock pacing (presentAtTime:)
+    double clockHz = 0.0;                 // target clock rate in Hz
     uint32_t maxDrawableCount = kDefaultMetalDrawableCount;  // CAMetalLayer.maximumDrawableCount
     bool opaqueAlpha = false;                                // X8R8G8B8/X8B8G8R8 → force alpha=1
     uint64_t seqId = 0;                                      // for trace events
@@ -232,12 +237,22 @@ public:
   struct Metal4PresentOutput {
     metal_base::MtlDrawableHandle drawable{};
     double minPresentDuration = 0.0;
+    double presentAtTime = 0.0;
     bool encoded = false;
     bool usedBlit = false;
     bool usedMetalFx = false;
     bool usedMirrorRender = false;
     bool fenceUpdated = false;
   };
+
+  struct DisplayCaps {
+    double refreshHz = 60.0;
+    bool isProMotion = false;
+    bool supportsEdr = false;
+  };
+
+  DisplayCaps queryDisplayCaps() const noexcept;
+  void resetClockScheduler() noexcept { clockScheduler_.reset(); }
 
   /// Zero-allocation POD callback to upload gamma ramp bytes into the active
   /// command buffer's GPU-visible constant ring.
@@ -322,7 +337,11 @@ private:
   // Cached resolved PSOs (indexed by (applyGamma ? 2 : 0) | (opaqueAlpha ? 1 : 0))
   // so steady-state Present avoids copying/dereferencing std::shared_future per frame.
   metal_base::MtlRenderPipelineRef resolvePipeline(bool opaqueAlpha, bool applyGamma);
+  metal_base::MtlRenderPipelineRef resolveHdrPipeline(bool opaqueAlpha, bool sourceIsFloat,
+                                                     bool applyGamma);
   std::array<metal_base::MtlRenderPipelineHandle, 4> resolvedPipelines_{};
+  std::array<metal_base::MtlRenderPipelineHandle, 8> resolvedHdrPipelines_{};
+  std::array<std::shared_future<metal_base::MtlRenderPipelineHandle>, 8> hdrPipelines_{};
   std::shared_future<metal_base::MtlRenderPipelineHandle> pipelineAlpha_{};
   std::shared_future<metal_base::MtlRenderPipelineHandle> pipelineOpaque_{};
   std::shared_future<metal_base::MtlRenderPipelineHandle> pipelineGammaAlpha_{};
@@ -354,6 +373,8 @@ private:
   metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusablePresentPassDesc4_{};
   HudOverlay hud_{};
   std::uint64_t lastPresentSteadyNs_ = 0;
+  PresentClockScheduler clockScheduler_{};
+  bool hdrWarnedOnce_ = false;
   // R-BACK-6.15: lazily allocated Metal 4 MetalFX Spatial scaler cache.
   metal_base::RetainedObjC<metal_base::Mtl4CompilerTag> metalFxCompiler_{};
   metal_base::RetainedObjC<metal_base::Mtl4FxSpatialScalerTag> metalFxScaler_{};

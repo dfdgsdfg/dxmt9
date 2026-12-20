@@ -608,6 +608,34 @@ std::shared_ptr<Texture> Device::openSharedTextureByIoSurfaceId(const TextureDes
   return texture;
 }
 
+std::shared_ptr<Texture> Device::createSharedMachTexture(const TextureDesc& desc,
+                                                         char outPortName[56]) {
+  if (!upperDevice_ || !outPortName) {
+    return {};
+  }
+  const auto handle = upperDevice_->createSharedMachTexture(desc, outPortName);
+  if (!handle) {
+    return {};
+  }
+  auto texture = std::make_shared<Texture>(shared_from_this(), handle, desc);
+  registerTexture(texture);
+  return texture;
+}
+
+std::shared_ptr<Texture> Device::openSharedTextureByMachPortName(const TextureDesc& desc,
+                                                                 const char* portName) {
+  if (!upperDevice_ || !portName || portName[0] == '\0') {
+    return {};
+  }
+  const auto handle = upperDevice_->importSharedMachTexture(desc, portName);
+  if (!handle) {
+    return {};
+  }
+  auto texture = std::make_shared<Texture>(shared_from_this(), handle, desc);
+  registerTexture(texture);
+  return texture;
+}
+
 u32 Device::exportSharedTextureIoSurfaceId(const std::shared_ptr<Texture>& source) const {
   if (!source || !source->valid() || !upperDevice_) {
     return 0u;

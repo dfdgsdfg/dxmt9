@@ -122,6 +122,15 @@ def isValidMaxFrameRate (v : Nat) : Bool := (validateMaxFrameRate v).isSome
 def isValidMaxFrameLatency (v : Nat) : Bool := (validateMaxFrameLatency v).isSome
 def isValidShaderModel (v : Nat) : Bool := (validateShaderModel v).isSome
 
+def clampHdrPaperWhiteNits (v : Nat) : Nat :=
+  if v < 80 then 80 else if v > 1000 then 1000 else v
+
+def clampHdrMaxNits (v : Nat) : Nat :=
+  if v < 200 then 200 else if v > 10000 then 10000 else v
+
+def isValidPresentClockMilli (v : Nat) : Bool :=
+  v == 0 || (v ≥ 24000 && v ≤ 480000)
+
 /-- Write-once cold snapshot publication (`R-CFG-1.3`): once published, further
     publish attempts leave the frozen snapshot immutable. -/
 def publishColdSnapshot {S : Type} (current : Option S) (candidate : S) : Option S :=
@@ -233,5 +242,19 @@ theorem cold_snapshot_publish_immutable {S : Type} (s1 s2 : S) :
     let published := publishColdSnapshot none s1
     publishColdSnapshot published s2 = some s1 := by
   rfl
+
+/-- Theorem 9 (`F-CFG-1.2`): HDR luminance clamps and ProMotion clock-rate bounds. -/
+theorem hdr_and_clock_bounds (v : Nat) :
+    (80 ≤ clampHdrPaperWhiteNits v ∧ clampHdrPaperWhiteNits v ≤ 1000) ∧
+    (200 ≤ clampHdrMaxNits v ∧ clampHdrMaxNits v ≤ 10000) ∧
+    (isValidPresentClockMilli v = true ↔ (v = 0 ∨ (24000 ≤ v ∧ v ≤ 480000))) := by
+  refine ⟨?_, ?_, ?_⟩
+  · unfold clampHdrPaperWhiteNits; split
+    · omega
+    · split <;> omega
+  · unfold clampHdrMaxNits; split
+    · omega
+    · split <;> omega
+  · unfold isValidPresentClockMilli; simp
 
 end Dxmt9Semantics.ConfigPrecedence

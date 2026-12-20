@@ -355,7 +355,7 @@ test('dxmt9-core-d3d9-recorder-lock-spec', core_d3d9_recorder_lock_spec,
 core_d3d9_shared_handle_spec = executable(
   'dxmt9-core-d3d9-shared-handle-spec',
   'core_d3d9_shared_handle_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )

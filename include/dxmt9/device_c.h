@@ -114,9 +114,13 @@ typedef struct D9CRuntimeConfig {
   int32_t samplerAnisotropy;
   float samplerLodBias;
   float metalFxSpatialFactor;
+  float hdrPaperWhiteNits;
+  float hdrMaxNits;
+  float presentClockHz;
   uint8_t clampNegativeLodBias;
   uint8_t metalFxSpatial;
-  uint8_t reserved2[2];
+  uint8_t hdr;
+  uint8_t reserved2;
   uint64_t exeFileSize;
 } D9CRuntimeConfig;
 
@@ -1176,11 +1180,19 @@ DXMT9_NODISCARD int32_t dxmt9c_swapchain_teardown_wsi_surface(D9CSwapChain*);
 
 /* ── resource creation ───────────────────────────────────────────────────── */
 
+typedef struct D9CSharedMachHandle {
+  char machPortName[56];
+  uint32_t flags; /* bit 0 = import (1) vs export (0) */
+} D9CSharedMachHandle;
+
 DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice*, uint32_t w, uint32_t h,
                                                                 uint32_t levels, uint32_t usage,
                                                                 uint32_t fmt, uint32_t pool,
                                                                 uint64_t* sharedHandle,
                                                                 D9CWireObjectIdentity* outIdentity);
+DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_texture_shared_mach(
+    D9CDevice*, uint32_t w, uint32_t h, uint32_t levels, uint32_t usage, uint32_t fmt,
+    uint32_t pool, D9CSharedMachHandle* machHandle, D9CWireObjectIdentity* outIdentity);
 DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_cube_texture_shared(
     D9CDevice*, uint32_t size, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool,
     uint64_t* sharedHandle, D9CWireObjectIdentity* outIdentity);

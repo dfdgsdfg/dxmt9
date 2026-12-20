@@ -121,8 +121,13 @@ extern "C" int32_t dxmt9c_set_runtime_config(const D9CRuntimeConfig* config) {
   resolved.samplerLodBias = config->samplerLodBias;
   resolved.metalFxSpatialFactor =
       config->metalFxSpatialFactor > 0.0f ? config->metalFxSpatialFactor : 2.0f;
+  resolved.hdrPaperWhiteNits =
+      config->hdrPaperWhiteNits > 0.0f ? config->hdrPaperWhiteNits : 200.0f;
+  resolved.hdrMaxNits = config->hdrMaxNits > 0.0f ? config->hdrMaxNits : 1000.0f;
+  resolved.presentClockHz = config->presentClockHz >= 0.0f ? config->presentClockHz : 0.0f;
   resolved.clampNegativeLodBias = config->clampNegativeLodBias != 0u;
   resolved.metalFxSpatial = config->metalFxSpatial != 0u;
+  resolved.hdr = config->hdr != 0u;
   std::memcpy(resolved.customDeviceDesc, config->customDeviceDesc,
               sizeof(resolved.customDeviceDesc) - 1u);
   std::memcpy(resolved.customDriver, config->customDriver, sizeof(resolved.customDriver) - 1u);
@@ -322,11 +327,14 @@ extern "C" int32_t dxmt9c_factory_get_adapter_luid(D9CFactory* f, uint32_t adapt
   }
   const dxmt9::core::u64 raw =
       info->registryId != 0 ? info->registryId : static_cast<dxmt9::core::u64>(info->ordinal + 1);
+  // Match DXMT's DXGIAdapter::GetDesc LUID byte order (__builtin_bswap64(registryID))
+  // so D3D9Ex GetAdapterLUID matches D3D11/DXGI for shared-texture interop.
+  const uint64_t swapped = __builtin_bswap64(raw);
   if (lowPart) {
-    *lowPart = static_cast<uint32_t>(raw & 0xffffffffu);
+    *lowPart = static_cast<uint32_t>(swapped & 0xffffffffu);
   }
   if (highPart) {
-    *highPart = static_cast<int32_t>(raw >> 32);
+    *highPart = static_cast<int32_t>(swapped >> 32);
   }
   return dxmt9::core::D3D_OK;
 }

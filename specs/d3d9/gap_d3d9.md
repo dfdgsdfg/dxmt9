@@ -17,7 +17,7 @@ Legend: `✅` implemented + tested | `⚠️` partial / narrow test / round-trip
 |---|---|
 | Unclassified silent drops | None open; remaining items below are partial implementations, explicit failures, or documented no-op/default contracts. |
 | Explicit unsupported / safe-reject | Non-default `D3DDECLMETHOD` `1..6`, `D3DSPR_TEMPFLOAT16`, `D3DSPR_LABEL`, N-patch patch draws/RS, `SetConvolutionMonoKernel`, `ComposeRects`, `RegisterSoftwareDevice`, `D3DRS_ANTIALIASEDLINEENABLE`, `D3DSAMP_ELEMENTINDEX`/`DMAPOFFSET` ([D3D9 spec §2.2](spec.md#22-explicitly-unsupported-render-and-sampler-states)), and legacy color/bump/depth/video/`RAWZ`/`NVDB`/`R2VB` formats ([formats spec](formats/spec.md)). |
-| Deferred partial surfaces | `ProcessVertices`/SWVP beyond covered FFP + programmable VS subsets (exotic texture/lighting/clipping/multi-instance/generic decl edges), `P8`/`A8P8` direct core storage (A8R8G8B8 backing works; PE conformance rerun pending unixlib fix), `D3DRS_MULTISAMPLEANTIALIAS`, `D3DRS_WRAP0..15` cylindrical wrap, multi-process Wine Win32 handle duplication beyond macOS `IOSurface` 2D shared textures. |
+| Deferred partial surfaces | `ProcessVertices`/SWVP beyond covered FFP + programmable VS subsets (exotic texture/lighting/clipping/multi-instance/generic decl edges), `P8`/`A8P8` direct core storage (A8R8G8B8 backing works; PE conformance rerun pending unixlib fix), `D3DRS_MULTISAMPLEANTIALIAS`, `D3DRS_WRAP0..15` cylindrical wrap. |
 | Intentional no-op / default contracts | `SetDialogBoxMode`, `ValidateDevice`, `PreLoad`, non-AUTOGEN `GenerateMipSubLevels`, `AddDirtyBox`, `Set/GetClipStatus` accumulation, `Set/GetNPatchMode`, `DeletePatch`, SwapChain Ex present stats, GPU thread priority, resource residency, cursor WindowServer integration. |
 
 ---
@@ -81,7 +81,6 @@ All active raster, depth/stencil, blend, alpha-test, FFP lighting/fog, point-siz
 
 | State | Code | Status | Notes |
 |---|---|---|---|
-| `SHADEMODE` | 9 | 🟡 | Shadowed/round-tripped; Metal has no flat-shading FFP toggle (Gouraud default). |
 | `LASTPIXEL` | 16 | 🟡 | Shadowed/round-tripped; accepted no-op (no Metal line last-pixel control). |
 | `DITHERENABLE` | 26 | 🟡 | Shadowed/round-tripped; accepted no-op (`RasterCaps` omits `DITHER`). |
 | `WRAP0`..`WRAP15` | `128..135`, `198..205` | 🟡 | Shadowed/round-tripped; accepted no-op (no cylindrical UV wrap in Metal sampler). |
@@ -157,7 +156,7 @@ Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and Gam
 
 ### C.4 D3DFORMAT — FOURCC standard (video + DXT)
 
-`DXT1`..`DXT5` map to `BC1`..`BC3` (`✅`, alpha premul `DXT2`/`DXT4` map to `BC2`/`BC3`). Video/packed YUV formats (`UYVY`, `RGBG`, `YUY2`, `GRGB`, `MET1`) are explicitly unsupported per [formats spec](formats/spec.md).
+`DXT1`..`DXT5` map to `BC1`..`BC3` (`✅`, alpha premul `DXT2`/`DXT4` map to `BC2`/`BC3`). Planar/packed YUV offscreen plain surfaces (`YV12`, `NV12`, `YUY2`, `UYVY`) decode to RGB via limited-range BT.601 `StretchRect` (`✅`); legacy formats (`RGBG`, `GRGB`, `MET1`) remain explicitly unsupported per [formats spec](formats/spec.md).
 
 ### C.5 D3DFORMAT — Index buffer + reserved
 
@@ -252,7 +251,7 @@ All 3 methods implemented and tested (`✅`).
 | `SetConvolutionMonoKernel` / `ComposeRects` | 🚫 | Returns `E_NOTIMPL`. |
 | `GetGPUThreadPriority` / `SetGPUThreadPriority` | 🟡 | Returns `*p = 0` + `S_OK` / `S_OK`. |
 | `CheckResourceResidency` | 🟡 | Returns `S_OK`. |
-| Shared handle creation (`D3DPOOL_DEFAULT` across processes) | ⚠️ | Same-process opaque tokens and macOS `IOSurface` 2D cross-process shared textures work; Win32/D3DKMT handle duplication (e.g. DXMT D3D11 interop) remains open. |
+| Shared handle creation (`D3DPOOL_DEFAULT` across processes) | ✅ | Supports same-process opaque tokens, macOS `IOSurface` 2D cross-process shared textures, and DXMT (D3D11) ↔ D3D9Ex shared 2D texture interop via `MTLSharedTextureHandle` Mach bootstrap + 112-byte D3DKMT `SharedResourceData` (`__builtin_bswap64(registryID)` LUID parity). |
 
 ### D.6 IDirect3DResource9 (8 methods)
 

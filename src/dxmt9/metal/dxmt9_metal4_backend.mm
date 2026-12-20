@@ -135,7 +135,7 @@ std::unique_ptr<Metal4Context> Metal4Context::create(metal_base::MtlDeviceRef de
       auto fsTable = metal_direct::adoptRetainedObjC<metal_base::Mtl4ArgumentTableTag>(
           [mtlDev newArgumentTableWithDescriptor:tDesc.get() error:&err]);
       tDesc.get().maxBufferBindCount = 1;
-      tDesc.get().maxTextureBindCount = 1;
+      tDesc.get().maxTextureBindCount = 4;
       tDesc.get().maxSamplerStateBindCount = 1;
       tDesc.get().label = @"dxmt9.metal4.auxFsTable";
       auto auxFsTable = metal_direct::adoptRetainedObjC<metal_base::Mtl4ArgumentTableTag>(
@@ -380,7 +380,8 @@ std::uint64_t Metal4Context::commitCommandBuffers(std::span<const BatchCommitEnt
                                                   obj_handle_t drawable, double minPresentDuration,
                                                   obj_handle_t extraSignalEvent,
                                                   std::uint64_t extraSignalValue,
-                                                  bool serializeWithPrevious) noexcept {
+                                                  bool serializeWithPrevious,
+                                                  double presentAtTime) noexcept {
   if (entries.empty() || !queue_) {
     return 0;
   }
@@ -393,7 +394,8 @@ std::uint64_t Metal4Context::commitCommandBuffers(std::span<const BatchCommitEnt
       lastSeq = commitCommandBuffers(
           entries.subspan(offset, chunk), isLastChunk ? drawable : kNullObjHandle,
           isLastChunk ? minPresentDuration : 0.0, isLastChunk ? extraSignalEvent : kNullObjHandle,
-          isLastChunk ? extraSignalValue : 0u, serializeWithPrevious);
+          isLastChunk ? extraSignalValue : 0u, serializeWithPrevious,
+          isLastChunk ? presentAtTime : 0.0);
       offset += chunk;
     }
     return lastSeq;
@@ -521,7 +523,9 @@ std::uint64_t Metal4Context::commitCommandBuffers(std::span<const BatchCommitEnt
 
       if (mtlDrawable) {
         [q signalDrawable:mtlDrawable];
-        if (minPresentDuration > 0.0) {
+        if (presentAtTime > 0.0) {
+          [mtlDrawable presentAtTime:presentAtTime];
+        } else if (minPresentDuration > 0.0) {
           [mtlDrawable presentAfterMinimumDuration:minPresentDuration];
         } else {
           [mtlDrawable present];
@@ -574,14 +578,15 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
                                                  CommitCompletionCallback onComplete,
                                                  obj_handle_t extraSignalEvent,
                                                  std::uint64_t extraSignalValue,
-                                                 bool serializeWithPrevious) noexcept {
+                                                 bool serializeWithPrevious,
+                                                 double presentAtTime) noexcept {
   if (!rec.valid()) {
     return 0;
   }
   const BatchCommitEntry entry{&rec, onComplete};
   return commitCommandBuffers(std::span<const BatchCommitEntry>(&entry, 1u), drawable,
                               minPresentDuration, extraSignalEvent, extraSignalValue,
-                              serializeWithPrevious);
+                              serializeWithPrevious, presentAtTime);
 }
 
 void Metal4Context::finishBatchCommitFeedback(

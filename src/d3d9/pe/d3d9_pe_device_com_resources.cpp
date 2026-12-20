@@ -1,6 +1,7 @@
 /* src/d3d9/pe/d3d9_pe_device_com_resources.cpp — D3D9DeviceImpl resource/swapchain cold COM methods. */
 
 #include "d3d9_pe_device_impl.hpp"
+#include "d3d9_pe_d3dkmt_shared.hpp"
 #include "d3d9_pe_shader_bytecode_scan.hpp"
 #include "d3d9_pe_stateblock_fault.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
@@ -640,19 +641,94 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
   uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
   D9CWireObjectIdentity wireId{};
-  D9CTexture* t = dxmt9c_device_create_texture_shared(dev_, w, h, levels, usage, (uint32_t)fmt,
-                                                      (uint32_t)pool, providerShared, &wireId);
+  D9CTexture* t = nullptr;
+  std::uint32_t localKmtResource = 0u;
+  bool machSharedHandled = false;
+  // Cold adapter-scoped D3DKMT context kept out of D3D9DeviceImpl to preserve
+  // the pinned PE device layout (19856 x64 / 18808 x86).
+  static std::mutex gD3dkmtMutex;
+  static dxmt9::d3d9::pe::PeD3dkmtContext* const gD3dkmtCtx =
+      new dxmt9::d3d9::pe::PeD3dkmtContext();
+  auto destroyLocalKmtTrampoline = +[](void*, std::uint32_t res) noexcept {
+    if (res != 0u) {
+      std::lock_guard lock(gD3dkmtMutex);
+      gD3dkmtCtx->destroyLocalResource(res);
+    }
+  };
+  bool d3dkmtReady = false;
+  if (providerShared && factory_) {
+    LUID luid{};
+    if (SUCCEEDED(factory_->GetAdapterLUID(adapter_, &luid))) {
+      std::lock_guard lock(gD3dkmtMutex);
+      d3dkmtReady = gD3dkmtCtx->ensureInitialized(static_cast<std::uint32_t>(luid.LowPart),
+                                                  static_cast<std::int32_t>(luid.HighPart));
+    }
+  }
+  if (providerShared && d3dkmtReady) {
+    if (sharedValue == 0u) {
+      // Export D3D9Ex shared texture to DXMT (D3D11) via Mach bootstrap + D3DKMT.
+      D9CSharedMachHandle machHandle{};
+      machHandle.flags = 0u;
+      t = dxmt9c_device_create_texture_shared_mach(dev_, w, h, levels, usage, (uint32_t)fmt,
+                                                   (uint32_t)pool, &machHandle, &wireId);
+      if (t) {
+        std::uint32_t globalShare = 0u;
+        bool exported = false;
+        {
+          std::lock_guard lock(gD3dkmtMutex);
+          exported = gD3dkmtCtx->exportSharedTexture2D(w, h, levels, usage,
+                                                       static_cast<uint32_t>(fmt),
+                                                       machHandle.machPortName, globalShare,
+                                                       localKmtResource);
+        }
+        if (exported) {
+          sharedValue = globalShare;
+          machSharedHandled = true;
+        } else {
+          dxmt9c_texture_release(t);
+          t = nullptr;
+        }
+      }
+    } else {
+      // Try importing as a DXMT (D3D11) D3DKMT shared texture first; if the handle is
+      // an in-process/IOSurface token instead, fall back cleanly below.
+      D9CSharedMachHandle machHandle{};
+      dxmt9::d3d9::pe::DxmtD3d11Texture2dDesc1 dxmtDesc{};
+      bool imported = false;
+      {
+        std::lock_guard lock(gD3dkmtMutex);
+        imported = gD3dkmtCtx->importSharedTexture2D(static_cast<std::uint32_t>(sharedValue),
+                                                     machHandle.machPortName, dxmtDesc);
+      }
+      if (imported) {
+        machHandle.flags = 1u;
+        t = dxmt9c_device_create_texture_shared_mach(dev_, w, h, levels, usage, (uint32_t)fmt,
+                                                     (uint32_t)pool, &machHandle, &wireId);
+        if (t) {
+          machSharedHandled = true;
+        }
+      }
+    }
+  }
+  if (!t) {
+    t = dxmt9c_device_create_texture_shared(dev_, w, h, levels, usage, (uint32_t)fmt,
+                                            (uint32_t)pool, providerShared, &wireId);
+  }
   if (!t) return warnReject("provider_null", D3DERR_INVALIDCALL);
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_TEXTURE, w, h, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, 1u);
   *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), userPtr, userPitch, &seededDesc,
-                           seededLevels, &wireId, chargedVidmemBytes);
+                           seededLevels, &wireId, chargedVidmemBytes, localKmtResource,
+                           localKmtResource != 0u ? destroyLocalKmtTrampoline : nullptr, nullptr);
   if (!*ppTex) {
+    if (localKmtResource != 0u) destroyLocalKmtTrampoline(nullptr, localKmtResource);
     dxmt9c_texture_release(t);
     return E_OUTOFMEMORY;
   }
-  if (providerShared) *psh = (HANDLE)(uintptr_t)sharedValue;
+  if (providerShared && (machSharedHandled || sharedValue != 0u)) {
+    *psh = (HANDLE)(uintptr_t)sharedValue;
+  }
   D3D9PeValidatedTexture validatedTexture{};
   if (SUCCEEDED(
           D3D9PeValidateTexture(*ppTex, static_cast<IDirect3DDevice9*>(this), &validatedTexture))) {

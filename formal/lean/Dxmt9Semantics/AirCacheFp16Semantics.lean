@@ -96,6 +96,7 @@ structure PixelAirContext where
   forceTextureWhite : Bool
   forceSampledDepthWhite : Bool
   pointSpriteEnable : Bool
+  flatShading : Bool := false
   halfColorOutputMask : Nat
   sampledSamplers : Nat
   declaredSamplers : Nat
@@ -121,6 +122,7 @@ structure EffectivePixelAirAbi where
   forceTextureWhite : Bool
   forceSampledDepthWhite : Bool
   pointSpriteEnable : Bool
+  flatShading : Bool
   halfColorOutputMask : Nat
   sampledSamplers : Nat
   declaredSamplers : Nat
@@ -146,6 +148,7 @@ def computeEffectivePixelAirAbi (c : PixelAirContext) : EffectivePixelAirAbi :=
   , forceTextureWhite := c.forceTextureWhite
   , forceSampledDepthWhite := c.forceSampledDepthWhite
   , pointSpriteEnable := c.pointSpriteEnable
+  , flatShading := c.flatShading
   , halfColorOutputMask := c.halfColorOutputMask &&& 0xf
   , sampledSamplers := mask16 c.sampledSamplers
   , declaredSamplers := mask16 c.declaredSamplers
@@ -167,7 +170,7 @@ def computeEffectivePixelAirAbi (c : PixelAirContext) : EffectivePixelAirAbi :=
     `alphaTestActive` is masked off when `useFunctionConstants = true`, whereas
     `fogActive` is ONLY masked off when `fcFogEligible = true`! -/
 def encodePixelAirFlagBits (useFc fcFogEligible alphaTest fog stripAlpha stripFog
-    lodBias directBanked msMask forceWhite forceDepthWhite pointSprite : Bool) : Nat :=
+    lodBias directBanked msMask forceWhite forceDepthWhite pointSprite flatShading : Bool) : Nat :=
   (if !useFc && alphaTest then 1 else 0) |||
   (if !fcFogEligible && fog then 2 else 0) |||
   (if stripAlpha then 4 else 0) |||
@@ -179,7 +182,8 @@ def encodePixelAirFlagBits (useFc fcFogEligible alphaTest fog stripAlpha stripFo
   (if forceDepthWhite then 256 else 0) |||
   (if useFc then 512 else 0) |||
   (if pointSprite then 1024 else 0) |||
-  (if fcFogEligible then 2048 else 0)
+  (if fcFogEligible then 2048 else 0) |||
+  (if flatShading then 4096 else 0)
 
 structure ProjectedPixelAirKey where
   flagBits : Nat
@@ -203,7 +207,7 @@ def projectPixelAirKey (c : PixelAirContext) : ProjectedPixelAirKey :=
       (c.pixelFogAllowed && c.fogActive)
       c.stripAlphaTest c.stripFog c.samplerLodBias c.psDirectBankedFloat
       (c.sampleCount > 1 && c.multisampleMaskActive)
-      c.forceTextureWhite c.forceSampledDepthWhite c.pointSpriteEnable
+      c.forceTextureWhite c.forceSampledDepthWhite c.pointSpriteEnable c.flatShading
   , pixelFogAllowed := c.pixelFogAllowed
   , halfColorOutputMask := c.halfColorOutputMask &&& 0xf
   , sampledSamplers := mask16 c.sampledSamplers
@@ -228,30 +232,32 @@ private theorem testBit_if_pow2 (b : Bool) (k i : Nat) :
   · simp
   · by_cases hki : k = i <;> simp [hki]
 
-/-- Exhaustive 12-bit injectivity of `encodePixelAirFlagBits` onto observable ABI flags. -/
+/-- Exhaustive 13-bit injectivity of `encodePixelAirFlagBits` onto observable ABI flags. -/
 private theorem encodePixelAirFlagBits_determines_abi
-    (u1 fce1 a1 fg1 sa1 sf1 lb1 db1 ms1 fw1 fdw1 ps1 : Bool)
-    (u2 fce2 a2 fg2 sa2 sf2 lb2 db2 ms2 fw2 fdw2 ps2 : Bool)
-    (h : encodePixelAirFlagBits u1 fce1 a1 fg1 sa1 sf1 lb1 db1 ms1 fw1 fdw1 ps1 =
-         encodePixelAirFlagBits u2 fce2 a2 fg2 sa2 sf2 lb2 db2 ms2 fw2 fdw2 ps2) :
+    (u1 fce1 a1 fg1 sa1 sf1 lb1 db1 ms1 fw1 fdw1 ps1 fl1 : Bool)
+    (u2 fce2 a2 fg2 sa2 sf2 lb2 db2 ms2 fw2 fdw2 ps2 fl2 : Bool)
+    (h : encodePixelAirFlagBits u1 fce1 a1 fg1 sa1 sf1 lb1 db1 ms1 fw1 fdw1 ps1 fl1 =
+         encodePixelAirFlagBits u2 fce2 a2 fg2 sa2 sf2 lb2 db2 ms2 fw2 fdw2 ps2 fl2) :
     u1 = u2 ∧ fce1 = fce2 ∧
     ((u1 || a1) && !sa1) = ((u2 || a2) && !sa2) ∧
     ((fce1 || fg1) && !sf1) = ((fce2 || fg2) && !sf2) ∧
     sa1 = sa2 ∧ sf1 = sf2 ∧ lb1 = lb2 ∧ db1 = db2 ∧
-    ms1 = ms2 ∧ fw1 = fw2 ∧ fdw1 = fdw2 ∧ ps1 = ps2 := by
+    ms1 = ms2 ∧ fw1 = fw2 ∧ fdw1 = fdw2 ∧ ps1 = ps2 ∧ fl1 = fl2 := by
   have htb : ∀ k : Nat,
-      (encodePixelAirFlagBits u1 fce1 a1 fg1 sa1 sf1 lb1 db1 ms1 fw1 fdw1 ps1).testBit k =
-      (encodePixelAirFlagBits u2 fce2 a2 fg2 sa2 sf2 lb2 db2 ms2 fw2 fdw2 ps2).testBit k := by
+      (encodePixelAirFlagBits u1 fce1 a1 fg1 sa1 sf1 lb1 db1 ms1 fw1 fdw1 ps1 fl1).testBit k =
+      (encodePixelAirFlagBits u2 fce2 a2 fg2 sa2 sf2 lb2 db2 ms2 fw2 fdw2 ps2 fl2).testBit k := by
     intro k; rw [h]
-  have hBit : ∀ (b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 : Bool) (k : Nat),
+  have hBit : ∀ (b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 : Bool) (k : Nat),
       ((if b0 then 1 else 0) ||| (if b1 then 2 else 0) ||| (if b2 then 4 else 0) |||
        (if b3 then 8 else 0) ||| (if b4 then 16 else 0) ||| (if b5 then 32 else 0) |||
        (if b6 then 64 else 0) ||| (if b7 then 128 else 0) ||| (if b8 then 256 else 0) |||
-       (if b9 then 512 else 0) ||| (if b10 then 1024 else 0) ||| (if b11 then 2048 else 0)).testBit k =
+       (if b9 then 512 else 0) ||| (if b10 then 1024 else 0) ||| (if b11 then 2048 else 0) |||
+       (if b12 then 4096 else 0)).testBit k =
       ((b0 && (0 == k)) || (b1 && (1 == k)) || (b2 && (2 == k)) || (b3 && (3 == k)) ||
        (b4 && (4 == k)) || (b5 && (5 == k)) || (b6 && (6 == k)) || (b7 && (7 == k)) ||
-       (b8 && (8 == k)) || (b9 && (9 == k)) || (b10 && (10 == k)) || (b11 && (11 == k))) := by
-    intro b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 k
+       (b8 && (8 == k)) || (b9 && (9 == k)) || (b10 && (10 == k)) || (b11 && (11 == k)) ||
+       (b12 && (12 == k))) := by
+    intro b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 k
     simp only [Nat.testBit_or]
     have h0 : (if b0 then (1 : Nat) else 0).testBit k = (b0 && (0 == k)) := testBit_if_pow2 b0 0 k
     have h1 : (if b1 then (2 : Nat) else 0).testBit k = (b1 && (1 == k)) := testBit_if_pow2 b1 1 k
@@ -265,7 +271,8 @@ private theorem encodePixelAirFlagBits_determines_abi
     have h9 : (if b9 then (512 : Nat) else 0).testBit k = (b9 && (9 == k)) := testBit_if_pow2 b9 9 k
     have h10 : (if b10 then (1024 : Nat) else 0).testBit k = (b10 && (10 == k)) := testBit_if_pow2 b10 10 k
     have h11 : (if b11 then (2048 : Nat) else 0).testBit k = (b11 && (11 == k)) := testBit_if_pow2 b11 11 k
-    rw [h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11]
+    have h12 : (if b12 then (4096 : Nat) else 0).testBit k = (b12 && (12 == k)) := testBit_if_pow2 b12 12 k
+    rw [h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12]
   have hb0 : (!u1 && a1) = (!u2 && a2) := by
     have := htb 0; unfold encodePixelAirFlagBits at this; rw [hBit, hBit] at this; simpa using this
   have hb1 : (!fce1 && fg1) = (!fce2 && fg2) := by
@@ -290,8 +297,10 @@ private theorem encodePixelAirFlagBits_determines_abi
     have := htb 10; unfold encodePixelAirFlagBits at this; rw [hBit, hBit] at this; simpa using this
   have hfce : fce1 = fce2 := by
     have := htb 11; unfold encodePixelAirFlagBits at this; rw [hBit, hBit] at this; simpa using this
-  subst hu hfce hsa hsf hlb hdb hms hfw hfdw hps
-  refine ⟨rfl, rfl, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have hfl : fl1 = fl2 := by
+    have := htb 12; unfold encodePixelAirFlagBits at this; rw [hBit, hBit] at this; simpa using this
+  subst hu hfce hsa hsf hlb hdb hms hfw hfdw hps hfl
+  refine ⟨rfl, rfl, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · cases u1 <;> cases a1 <;> cases a2 <;> simp at hb0 ⊢
   · cases fce1 <;> cases fg1 <;> cases fg2 <;> simp at hb1 ⊢
 
@@ -319,8 +328,8 @@ theorem air_cache_key_non_interference (c1 c2 : PixelAirContext)
   have hShd := congrArg ProjectedPixelAirKey.shadowCompareMask hKey
   have hLeg := congrArg ProjectedPixelAirKey.legacyTextureTypes hKey
   dsimp only [projectPixelAirKey] at hFlags hFogAllow hHco hSamp hDecl hUnb hBnd hHalf hF4 hX8 hDep hShd hLeg
-  have ⟨hu, _, hAlpha, hFog, hsa, hsf, hlb, hdb, hms, hfw, hfdw, hps⟩ :=
-    encodePixelAirFlagBits_determines_abi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hFlags
+  have ⟨hu, _, hAlpha, hFog, hsa, hsf, hlb, hdb, hms, hfw, hfdw, hps, hfl⟩ :=
+    encodePixelAirFlagBits_determines_abi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hFlags
   unfold computeEffectivePixelAirAbi
   dsimp only
   congr 1
@@ -344,8 +353,8 @@ theorem buggy_fc_masks_fog_cache_collision_refuted :
     -- Buggy formula collides when useFc=true, fcFogEligible=false, fog=false vs true
     (buggyFlags true false false = buggyFlags true false true) ∧
     -- Corrected formula separates them!
-    (encodePixelAirFlagBits true false false false false false false false false false false false ≠
-     encodePixelAirFlagBits true false false true false false false false false false false false) := by
+    (encodePixelAirFlagBits true false false false false false false false false false false false false ≠
+     encodePixelAirFlagBits true false false true false false false false false false false false false) := by
   decide
 
 /-- **R-VERIF-31.2 (1)**: `normalizeHalfSampleSafeMask` strictly excludes every

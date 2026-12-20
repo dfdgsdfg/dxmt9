@@ -90,6 +90,11 @@ def lookupD3d9FormatLayout (d3dFmt : Nat) : Option FormatLayoutInfo :=
   | 877942852 => some { blockWidth := 4, blockHeight := 4, blockBytes := 16, compressed := true, umaDirectUpload := true, needsX8AlphaFill := false } -- DXT4
   | 894720068 => some { blockWidth := 4, blockHeight := 4, blockBytes := 16, compressed := true, umaDirectUpload := true, needsX8AlphaFill := false } -- DXT5
   | 843666497 => some { blockWidth := 4, blockHeight := 4, blockBytes := 16, compressed := true, umaDirectUpload := true, needsX8AlphaFill := false } -- ATI2
+  -- YUV video offscreen plain formats (non-compressed, non-UMA direct upload)
+  | 842094169 => some { blockWidth := 1, blockHeight := 1, blockBytes := 1, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- YV12
+  | 842094158 => some { blockWidth := 1, blockHeight := 1, blockBytes := 1, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- NV12
+  | 844715353 => some { blockWidth := 2, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- YUY2
+  | 1498831189 => some { blockWidth := 2, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- UYVY
   | _ => none
 
 -- ============================================================================

@@ -245,6 +245,52 @@ void testCompatibilityHelpers() {
   check(badSamplerWarnings.size() == 2u, "out-of-range anisotropy and NaN lodBias must warn");
 }
 
+void testHdrAndClockPacingConfig() {
+  std::vector<std::string> warnings;
+  const auto cfg = dxmt9::util::parseRuntimeConfig(
+      "dxmt9.hdr = True\n"
+      "dxmt9.hdrPaperWhiteNits = 250\n"
+      "dxmt9.hdrMaxNits = 1600\n"
+      "dxmt9.frameLimiterMode = clock\n"
+      "dxmt9.presentClockHz = 120\n",
+      "", "game.exe", nullptr, &warnings);
+  check(warnings.empty(), "valid HDR/clock config must emit no warnings");
+  check(cfg.hdr && cfg.hdrPaperWhiteNits == 250.0f && cfg.hdrMaxNits == 1600.0f,
+        "HDR config values must parse accurately");
+  check(cfg.frameLimiterMode == static_cast<std::uint8_t>(dxmt9::util::FrameLimiterMode::Clock),
+        "frameLimiterMode=clock must select Clock mode");
+  check(cfg.presentClockHz == 120.0f, "presentClockHz must parse accurately");
+
+  // Clamping & env overrides.
+  std::vector<std::string> envWarnings;
+  const auto clampedCfg = dxmt9::util::parseRuntimeConfig(
+      "dxmt9.hdr = False\n"
+      "dxmt9.hdrPaperWhiteNits = 20\n"
+      "dxmt9.hdrMaxNits = 99999\n"
+      "dxmt9.presentClockHz = 10\n",
+      "", "game.exe",
+      [](std::string_view key) -> std::optional<std::string> {
+        if (key == "DXMT9_HDR") return "1";
+        if (key == "DXMT9_HDR_PAPER_WHITE_NITS") return "400";
+        if (key == "DXMT9_HDR_MAX_NITS") return "2000";
+        if (key == "DXMT9_PRESENT_CLOCK_HZ") return "60";
+        return std::nullopt;
+      },
+      &envWarnings);
+  check(clampedCfg.hdr && clampedCfg.hdrPaperWhiteNits == 400.0f &&
+            clampedCfg.hdrMaxNits == 2000.0f && clampedCfg.presentClockHz == 60.0f,
+        "DXMT9_HDR* / DXMT9_PRESENT_CLOCK_HZ env vars must override ini");
+
+  // Bounds clamping via Lean-proved helpers when no env overrides.
+  std::vector<std::string> boundsWarnings;
+  const auto boundsCfg = dxmt9::util::parseRuntimeConfig(
+      "dxmt9.hdrPaperWhiteNits = 10\n"
+      "dxmt9.hdrMaxNits = 50000\n",
+      "", "game.exe", nullptr, &boundsWarnings);
+  check(boundsCfg.hdrPaperWhiteNits == 80.0f && boundsCfg.hdrMaxNits == 10000.0f,
+        "HDR nits must clamp to [80, 1000] / [203, 10000]");
+}
+
 }  // namespace
 
 int main() {
@@ -253,6 +299,7 @@ int main() {
     testBuiltInAppProfileAndOverride();
     testMalformedIsolationAndDefaults();
     testCompatibilityHelpers();
+    testHdrAndClockPacingConfig();
   } catch (const std::exception& ex) {
     std::cerr << "FAIL: " << ex.what() << '\n';
     return 1;

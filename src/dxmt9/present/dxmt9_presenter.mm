@@ -1,7 +1,10 @@
+#import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
+#import <QuartzCore/CABase.h>
+#import <QuartzCore/CAEDRMetadata.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -49,6 +52,26 @@ void setLayerPropsOnMain(obj_handle_t layer, const metal_base::LayerProps& props
     metalLayer.displaySyncEnabled = props.display_sync_enabled;
     metalLayer.drawableSize = CGSizeMake(props.drawable_width, props.drawable_height);
     metalLayer.pixelFormat = (MTLPixelFormat)props.pixel_format;
+    if (props.hdr_enabled) {
+      metalLayer.wantsExtendedDynamicRangeContent = YES;
+      CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+      if (cs) {
+        metalLayer.colorspace = cs;
+        CGColorSpaceRelease(cs);
+      }
+      if (@available(macOS 12.0, *)) {
+        metalLayer.EDRMetadata = [CAEDRMetadata
+            HDR10MetadataWithMinLuminance:0.005f
+                             maxLuminance:std::max(props.hdr_paper_white_nits, props.hdr_max_nits)
+                       opticalOutputScale:std::max(80.0f, props.hdr_paper_white_nits)];
+      }
+    } else {
+      metalLayer.wantsExtendedDynamicRangeContent = NO;
+      metalLayer.colorspace = nil;
+      if (@available(macOS 12.0, *)) {
+        metalLayer.EDRMetadata = nil;
+      }
+    }
     if ([metalLayer respondsToSelector:@selector(setMaximumDrawableCount:)]) {
       metalLayer.maximumDrawableCount = maxDrawableCount;
     }
@@ -119,11 +142,56 @@ double presentRefreshHz() {
   return value;
 }
 
+Presenter::DisplayCaps queryDisplayCapabilitiesOnMain(obj_handle_t layer) noexcept {
+  __block Presenter::DisplayCaps caps{};
+  caps.refreshHz = queryMainDisplayRefreshHz();
+  auto query = ^{
+    NSScreen* screen = nil;
+    if (layer) {
+      CAMetalLayer* metalLayer = (CAMetalLayer*)layer;
+      CALayer* superLayer = metalLayer.superlayer;
+      id delegate = superLayer ? superLayer.delegate : nil;
+      if ([delegate isKindOfClass:[NSView class]]) {
+        screen = ((NSView*)delegate).window.screen;
+      }
+    }
+    if (!screen) {
+      screen = [NSScreen mainScreen];
+    }
+    if (screen) {
+      if (@available(macOS 12.0, *)) {
+        const NSInteger maxFps = screen.maximumFramesPerSecond;
+        if (maxFps >= 24 && maxFps <= 480) {
+          caps.refreshHz = static_cast<double>(maxFps);
+        }
+        const NSTimeInterval minIv = screen.minimumRefreshInterval;
+        const NSTimeInterval maxIv = screen.maximumRefreshInterval;
+        if (minIv > 0.0 && maxIv > minIv * 1.05 && maxFps >= 90) {
+          caps.isProMotion = true;
+        }
+      }
+      if (@available(macOS 10.15, *)) {
+        if (screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.01) {
+          caps.supportsEdr = true;
+        }
+      }
+    }
+  };
+  if ([NSThread isMainThread]) {
+    query();
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), query);
+  }
+  return caps;
+}
+
 bool sameLayerProps(const metal_base::LayerProps& a, const metal_base::LayerProps& b) {
   return a.device == b.device && a.contents_scale == b.contents_scale &&
          a.drawable_width == b.drawable_width && a.drawable_height == b.drawable_height &&
          a.opaque == b.opaque && a.display_sync_enabled == b.display_sync_enabled &&
-         a.framebuffer_only == b.framebuffer_only && a.pixel_format == b.pixel_format;
+         a.framebuffer_only == b.framebuffer_only && a.pixel_format == b.pixel_format &&
+         a.hdr_enabled == b.hdr_enabled && a.hdr_paper_white_nits == b.hdr_paper_white_nits &&
+         a.hdr_max_nits == b.hdr_max_nits;
 }
 
 }  // namespace
@@ -350,8 +418,10 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t pr
     const bool metalFxActive =
         cfg.metalFxSpatial &&
         probeMetalFxSpatialSupport(metal_direct::objcCast<id<MTLDevice>>(device_.handle));
+    const bool hdrActive = cfg.hdr && queryDisplayCaps().supportsEdr;
     hud_.initialize(cfg.hud, static_cast<util::HudDetailMode>(cfg.hudDetail), DXMT9_VERSION_STR,
-                    util::getenvFlagDefault("DXMT9_SHADER_AIR_BACKEND", true), metalFxActive);
+                    util::getenvFlagDefault("DXMT9_SHADER_AIR_BACKEND", true), metalFxActive,
+                    hdrActive);
   }
 }
 
@@ -420,10 +490,38 @@ metal_base::MtlRenderPipelineRef Presenter::resolvePipeline(bool opaqueAlpha, bo
   return {};
 }
 
+Presenter::DisplayCaps Presenter::queryDisplayCaps() const noexcept {
+  return queryDisplayCapabilitiesOnMain(layer_.handle);
+}
+
+metal_base::MtlRenderPipelineRef Presenter::resolveHdrPipeline(bool opaqueAlpha, bool sourceIsFloat,
+                                                               bool applyGamma) {
+  const std::size_t idx =
+      (applyGamma ? 4u : 0u) | (sourceIsFloat ? 2u : 0u) | (opaqueAlpha ? 1u : 0u);
+  if (resolvedHdrPipelines_[idx]) {
+    return metal_base::MtlRenderPipelineRef{resolvedHdrPipelines_[idx].handle};
+  }
+  auto& fut = hdrPipelines_[idx];
+  if (!fut.valid()) {
+    fut = pipeline::buildHdrPresentPipeline(metal_base::MtlDeviceHandle{device_}, opaqueAlpha,
+                                            sourceIsFloat, applyGamma, archive_);
+  }
+  auto built = fut.get();
+  if (built) {
+    resolvedHdrPipelines_[idx] = std::move(built);
+    return metal_base::MtlRenderPipelineRef{resolvedHdrPipelines_[idx].handle};
+  }
+  return {};
+}
+
 void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly) {
   metal_base::LayerProps props{};
   props.device = device_.handle;
-  props.pixel_format = metal_base::PixelFormat::BGRA8Unorm;
+  props.pixel_format =
+      params.hdrEnabled ? metal_base::PixelFormat::RGBA16Float : metal_base::PixelFormat::BGRA8Unorm;
+  props.hdr_enabled = params.hdrEnabled;
+  props.hdr_paper_white_nits = params.hdrPaperWhiteNits;
+  props.hdr_max_nits = params.hdrMaxNits;
   props.opaque = true;
   props.framebuffer_only = forceNonFramebufferOnly ? false : layerFramebufferOnlyEnabled();
   props.drawable_width = std::max(1u, params.width);
@@ -581,6 +679,15 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     const std::uint32_t layerHeight = metalFxSupported ? d3d9::generated::computeMetalFxScaledDim(
                                                              params.height, factorMilli, 8192u)
                                                        : params.height;
+    const DisplayCaps dispCaps = output_ ? DisplayCaps{} : queryDisplayCaps();
+    const bool hdrRequested = rtCfg.hdr && !output_;
+    const bool hdrActive = hdrRequested && dispCaps.supportsEdr;
+    if (hdrRequested && !dispCaps.supportsEdr && !hdrWarnedOnce_) {
+      hdrWarnedOnce_ = true;
+      util::logf(util::LogLevel::Warn, "dxmt9-present",
+                 "dxmt9.hdr requested but display does not report EDR capability; falling back "
+                 "to SDR presentation");
+    }
     const AcquireParams acquireParams{
         .width = layerWidth,
         .height = layerHeight,
@@ -588,6 +695,9 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         .contentsScale = params.contentsScale,
         .maxDrawableCount = params.maxDrawableCount,
         .seqId = params.seqId,
+        .hdrEnabled = hdrActive,
+        .hdrPaperWhiteNits = rtCfg.hdrPaperWhiteNits,
+        .hdrMaxNits = rtCfg.hdrMaxNits,
     };
     if (!output_) {
       configureLayer(acquireParams, /*forceNonFramebufferOnly=*/metalFxSupported);
@@ -598,8 +708,16 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     }
 
     const bool applyGamma = !params.gammaRampIsIdentity && params.gammaRamp != nullptr;
-    const auto pipeline = resolvePipeline(params.opaqueAlpha, applyGamma);
-    if (!pipeline) {
+    id<MTLTexture> sourceTexProbe = metal_direct::mtlTexture(params.source);
+    const MTLPixelFormat sourceFmtProbe =
+        sourceTexProbe ? [sourceTexProbe pixelFormat] : MTLPixelFormatInvalid;
+    const bool sourceIsFloat = (sourceFmtProbe == MTLPixelFormatRGBA16Float ||
+                                sourceFmtProbe == MTLPixelFormatRGBA32Float ||
+                                sourceFmtProbe == MTLPixelFormatRG11B10Float);
+    const auto sdrPipeline = resolvePipeline(params.opaqueAlpha, applyGamma);
+    const auto pipeline = hdrActive ? resolveHdrPipeline(params.opaqueAlpha, sourceIsFloat, applyGamma)
+                                    : sdrPipeline;
+    if (!pipeline || !sdrPipeline) {
       presentimpl::traceEvent("pipeline.nil", params.seqId, hwnd_);
       return result;
     }
@@ -620,7 +738,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       sampler_ = metal_direct::newSamplerStateDirect(device_, info);
     }
 
-    if (!output_ && params.cpuFramePeriodNs > 0u) {
+    if (!output_ && !params.useClockPacing && params.cpuFramePeriodNs > 0u) {
       const auto nowTp = std::chrono::steady_clock::now();
       const auto nowNs = static_cast<std::uint64_t>(
           std::chrono::duration_cast<std::chrono::nanoseconds>(nowTp.time_since_epoch()).count());
@@ -690,11 +808,37 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     perf::countPresentAcquireWait(static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count()));
     if (!output_ && !drawable) {
+      if (params.useClockPacing && params.clockHz >= 24.0) {
+        const auto nowNs = static_cast<std::uint64_t>(CACurrentMediaTime() * 1.0e9);
+        const std::uint64_t targetNs =
+            clockScheduler_.occludedSleepTargetNs(nowNs, params.clockHz);
+        if (targetNs > nowNs) {
+          std::this_thread::sleep_for(std::chrono::nanoseconds(targetNs - nowNs));
+        } else {
+          const auto sleepNs = static_cast<std::uint64_t>(1.0e9 / params.clockHz);
+          std::this_thread::sleep_for(std::chrono::nanoseconds(sleepNs));
+        }
+      }
       presentimpl::traceEvent("nextDrawable.nil", params.seqId, hwnd_);
       return result;
     }
     result.acquired = true;
     presentimpl::traceEvent("nextDrawable.ok", params.seqId, hwnd_);
+
+    std::uint64_t hdrGpuAddr = 0;
+    if (hdrActive && uploadBytes) {
+      struct HdrPresentUniforms {
+        float paperWhiteScale;
+        float pad[3];
+      };
+      const float scale =
+          sourceIsFloat ? 1.0f : std::max(0.1f, rtCfg.hdrPaperWhiteNits / 203.0f);
+      const HdrPresentUniforms u{scale, {0.0f, 0.0f, 0.0f}};
+      hdrGpuAddr = uploadBytes.invoke(&u, sizeof(u));
+      if (!hdrGpuAddr) {
+        return result;
+      }
+    }
 
     std::uint64_t gammaGpuAddr = 0;
     if (applyGamma && uploadBytes) {
@@ -836,9 +980,10 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                      static_cast<unsigned>(dstFmt));
         }
       }
-      if (!encodedPrimary && sync.allowBlit && !output_ && !layerFramebufferOnlyEnabled() &&
-          !applyGamma && !params.opaqueAlpha && sourceMtlTex && drawableMtlTex &&
-          [sourceMtlTex width] == targetWidth && [sourceMtlTex height] == targetHeight &&
+      if (!encodedPrimary && sync.allowBlit && !output_ && !hdrActive &&
+          !layerFramebufferOnlyEnabled() && !applyGamma && !params.opaqueAlpha && sourceMtlTex &&
+          drawableMtlTex && [sourceMtlTex width] == targetWidth &&
+          [sourceMtlTex height] == targetHeight &&
           [sourceMtlTex pixelFormat] == [drawableMtlTex pixelFormat]) {
         if (id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder]) {
           for (std::uint8_t fi = 0u; fi < sync.blit.fenceCount; ++fi) {
@@ -931,7 +1076,14 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                                        metal_base::MtlSamplerRef{sampler_.handle}) gpuResourceID]
                            atIndex:0];
         }
-        if (gammaGpuAddr) {
+        if (hdrActive) {
+          if (hdrGpuAddr) {
+            [fsTable setAddress:hdrGpuAddr atIndex:0];
+          }
+          if (gammaGpuAddr) {
+            [fsTable setAddress:gammaGpuAddr atIndex:1];
+          }
+        } else if (gammaGpuAddr) {
           [fsTable setAddress:gammaGpuAddr atIndex:0];
         }
         const double width = static_cast<double>(targetWidth);
@@ -998,7 +1150,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                                                   static_cast<unsigned long long>(params.seqId)]];
           [mirrorEnc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
           [mirrorEnc setRenderPipelineState:metal_direct::mtlRenderPipeline(
-                                                metal_base::MtlRenderPipelineRef{pipeline.handle})];
+                                                metal_base::MtlRenderPipelineRef{
+                                                    sdrPipeline.handle})];
           [fsTable setTexture:[sourceMtlTex gpuResourceID] atIndex:0];
           if (sampler_) {
             [fsTable setSamplerState:[metal_direct::mtlSampler(
@@ -1028,6 +1181,10 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       } else {
         outPresent.drawable = metal_base::MtlDrawableHandle(drawable);
         outPresent.minPresentDuration = params.minimumPresentDuration;
+        if (params.useClockPacing && params.clockHz >= 24.0) {
+          outPresent.presentAtTime =
+              clockScheduler_.schedule(CACurrentMediaTime(), params.clockHz, 0.004, 3u);
+        }
       }
     }
 
@@ -1095,10 +1252,14 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
   const bool opaqueAlpha = source->desc.format == core::Format::X8R8G8B8 ||
                            source->desc.format == core::Format::X8B8G8R8;
   const auto& cfg = util::runtimeConfig();
+  const auto dispCaps =
+      presenter->hasOffscreenOutput() ? Presenter::DisplayCaps{} : presenter->queryDisplayCaps();
+  const double effectiveRefreshHz =
+      dispCaps.refreshHz >= 24.0 ? dispCaps.refreshHz : presentRefreshHz();
   const auto pacing = resolvePresentPacing(
       present.interval, cfg.presentInterval, disableVsyncEnv(), /*forceDisplaySync=*/false,
       cfg.maxFrameRate, static_cast<util::FrameLimiterMode>(cfg.frameLimiterMode),
-      presentRefreshHz());
+      effectiveRefreshHz, static_cast<double>(cfg.presentClockHz), dispCaps.isProMotion);
   Presenter::EncodeParams params{};
   params.source = metal_base::MtlTextureRef{sourceTextureHandle};
   params.width = present.width;
@@ -1107,6 +1268,8 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
   params.contentsScale = 1.0;
   params.minimumPresentDuration = pacing.minimumPresentDurationSec;
   params.cpuFramePeriodNs = pacing.cpuFramePeriodNs;
+  params.useClockPacing = pacing.useClockPacing;
+  params.clockHz = pacing.clockHz;
   params.maxDrawableCount = kDefaultMetalDrawableCount;
   params.opaqueAlpha = opaqueAlpha;
   params.seqId = seqId;

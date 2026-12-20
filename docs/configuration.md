@@ -50,7 +50,11 @@ DXMT9_CLEAR_SHADER_CACHE=1 wine Game.exe
 |---|---|---|---|
 | `d3d9.presentInterval` / `DXMT9_DISABLE_VSYNC` | `-1` (app), `0` (off), `1..4` (vsync) | `-1` | Overrides presentation VSync interval. `DXMT9_DISABLE_VSYNC=1` forces `0` (VSync OFF). |
 | `d3d9.maxFrameRate` / `dxmt9.preferredMaxFrameRate` | integer FPS (`0` = off) | `0` | Caps frame rate for physics-locked games or battery/thermal savings. |
-| `dxmt9.frameLimiterMode` | `auto` / `metal` / `cpu` | `auto` | `auto` uses CoreAnimation pacing when the target cleanly divides the display refresh rate, and monotonic CPU pacing otherwise. |
+| `dxmt9.frameLimiterMode` | `auto` / `metal` / `cpu` / `clock` | `auto` | `auto` uses CoreAnimation pacing when the target cleanly divides the display refresh rate, ProMotion clock pacing (`presentAtTime:`) for non-divisor caps on ProMotion displays, and monotonic CPU pacing otherwise. `clock` forces ProMotion clock pacing. |
+| `dxmt9.presentClockHz` / `DXMT9_PRESENT_CLOCK_HZ` | float Hz (`0` = off, `24..480`) | `0` | Overrides the target ProMotion `presentAtTime:` clock rate when vsync is not `IMMEDIATE`. |
+| `dxmt9.hdr` / `DXMT9_HDR` | `True` / `False` (`0` / `1`) | `False` | Enables EDR/HDR output (`RGBA16Float`, `kCGColorSpaceExtendedLinearSRGB`, `CAEDRMetadata`) on EDR-capable displays; falls back to SDR otherwise. |
+| `dxmt9.hdrPaperWhiteNits` / `DXMT9_HDR_PAPER_WHITE_NITS` | float nits (`80..1000`) | `200` | SDR paper-white luminance target used for EDR optical output scaling. |
+| `dxmt9.hdrMaxNits` / `DXMT9_HDR_MAX_NITS` | float nits (`203..10000`) | `1000` | Peak luminance reported in HDR10 `CAEDRMetadata`. |
 | `d3d9.maxFrameLatency` / `DXMT9_MAX_FRAME_LATENCY` | integer (`0` = default, `1..16`) | `0` (`4` engine default; `1` effective for Immediate) | Limits in-flight presented frames. |
 | `DXMT9_PRESENT_REFRESH_HZ` | positive number (Hz) | display mode | Overrides detected display refresh rate for pacing calculations. |
 | `d3d9.handleAltTab` | `True` / `False` | `False` | Opt-in focus-loss pause/restore for exclusive fullscreen windows (`Cmd+Tab` / `Alt+Tab`). |

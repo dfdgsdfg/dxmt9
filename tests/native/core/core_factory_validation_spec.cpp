@@ -367,6 +367,29 @@ void testFactoryCreateDeviceWithStatusHResultPropagation() {
   checkEq(hr, D3DERR_INVALIDCALL, "fullscreen mode mismatch returns D3DERR_INVALIDCALL");
 }
 
+void testYuvVideoFormatsAndConversion() {
+  BackendLimits limits{};
+  limits.maxTextureSize = 2048;
+  Factory factory(limits, std::make_shared<RecordingBackend>());
+
+  for (const Format fmt : {Format::YV12, Format::NV12, Format::YUY2, Format::UYVY}) {
+    checkEq(factory.checkDeviceFormat(0u, fmt, 0u), D3D_OK, "YUV CheckDeviceFormat usage=0");
+    checkEq(factory.checkDeviceFormat(0u, fmt, UsageRenderTarget), D3DERR_NOTAVAILABLE,
+            "YUV rejects UsageRenderTarget");
+    checkEq(factory.checkDeviceFormat(0u, fmt, UsageDepthStencil), D3DERR_NOTAVAILABLE,
+            "YUV rejects UsageDepthStencil");
+    checkEq(factory.checkDeviceFormat(0u, fmt, UsageAutoGenMipmap), D3DERR_NOTAVAILABLE,
+            "YUV rejects UsageAutoGenMipmap");
+  }
+  checkEq(formatRowPitch(Format::YV12, 16u), 16u, "YV12 pitch 16");
+  checkEq(formatByteSize(Format::YV12, 16u, 8u), std::size_t{192u}, "YV12 size 16x8");
+  checkEq(formatRowPitch(Format::NV12, 16u), 16u, "NV12 pitch 16");
+  checkEq(formatByteSize(Format::NV12, 16u, 8u), std::size_t{192u}, "NV12 size 16x8");
+  checkEq(formatRowPitch(Format::YUY2, 16u), 32u, "YUY2 pitch 16");
+  checkEq(formatByteSize(Format::YUY2, 16u, 8u), std::size_t{256u}, "YUY2 size 16x8");
+  checkEq(formatRowPitch(Format::UYVY, 15u), 32u, "UYVY pitch odd 15");
+}
+
 }  // namespace
 
 int main() {
@@ -379,6 +402,7 @@ int main() {
     testSdkVersionValidation();
     testFactoryNoThrowBoundsQueries();
     testFactoryCreateDeviceWithStatusHResultPropagation();
+    testYuvVideoFormatsAndConversion();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

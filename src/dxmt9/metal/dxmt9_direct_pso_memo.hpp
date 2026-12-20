@@ -61,7 +61,8 @@ struct DirectPsoInputs {
                                            core::RS_MULTISAMPLE_MASK,
                                            core::RS_CLIPPING,
                                            core::RS_CLIP_PLANE_ENABLE,
-                                           core::RS_POINT_SPRITE_ENABLE};
+                                           core::RS_POINT_SPRITE_ENABLE,
+                                           core::RS_SHADE_MODE};
 
   core::Handle vs{}, ps{}, decl{};
   std::uint64_t resetGeneration = 0u;
@@ -207,6 +208,9 @@ struct DirectPsoInputs {
     if (shaders::generated::pointSpriteActive(context.point,
                                               rs[core::RS_POINT_SPRITE_ENABLE] != 0u)) {
       flags |= (1u << 10u);
+    }
+    if (rs[core::RS_SHADE_MODE] == static_cast<std::uint32_t>(core::ShadeMode::Flat)) {
+      flags |= (1u << 12u);
     }
     clipMask = rs[core::RS_CLIPPING] != 0u ? rs[core::RS_CLIP_PLANE_ENABLE] : 0u;
     constexpr std::array<std::uint32_t, core::kMaxRenderTargets> kColorWriteSlots{

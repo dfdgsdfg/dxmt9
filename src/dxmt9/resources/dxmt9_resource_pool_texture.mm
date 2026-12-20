@@ -330,6 +330,100 @@ core::TextureHandle Pool::importSharedTextureFromIoSurfaceId(metal_base::MtlDevi
   return importSharedTexture(desc, backing);
 }
 
+core::TextureHandle Pool::createSharedMachTexture(metal_base::MtlDeviceRef device,
+                                                  const core::BackendLimits& limits,
+                                                  const core::TextureDesc& desc,
+                                                  char outPortName[56]) {
+  if (!device || !outPortName || desc.type != core::TextureType::TwoD) {
+    return {};
+  }
+  const auto formatPolicy = convert::toFormatMetalPolicy(desc, limits);
+  metal_base::TextureDesc info{};
+  info.type = convert::toTextureType(desc.type, false);
+  info.pixel_format = formatPolicy.pixelFormat;
+  info.width = std::max(1u, desc.width);
+  info.height = std::max(1u, desc.height);
+  info.depth = 1u;
+  info.mipmap_level_count = std::max<u8>(1u, static_cast<u8>(std::min<u32>(desc.levels, 255u)));
+  info.sample_count = 1u;
+  info.array_length = 1u;
+  info.options = metal_base::ResourceOptions::StorageModePrivate;
+  info.usage = formatPolicy.usage;
+
+  mach_port_t machPort = MACH_PORT_NULL;
+  metal_base::MtlTextureHandle tex =
+      metal_direct::newSharedMachTextureDirect(device, info, outPortName, machPort);
+  if (!tex) {
+    return {};
+  }
+  SharedTextureBacking backing{};
+  backing.texture = tex;
+  backing.needsStagingBlit = true;
+  if (formatPolicy.needsShaderReadView) {
+    backing.shaderReadTexture = metal_direct::newTextureViewDirect(
+        metal_base::MtlTextureRef{backing.texture.handle}, info.pixel_format, info.type, 0,
+        info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
+        formatPolicy.shaderReadSwizzle);
+  }
+  if (formatPolicy.supportsSrgbView) {
+    backing.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
+        metal_base::MtlTextureRef{backing.texture.handle}, formatPolicy.srgbPixelFormat, info.type,
+        0, info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
+        formatPolicy.needsShaderReadView
+            ? formatPolicy.shaderReadSwizzle
+            : metal_base::TextureSwizzleChannels{
+                  metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                  metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
+  }
+  const core::TextureHandle handle = importSharedTexture(desc, backing);
+  if (!handle) {
+    if (machPort != MACH_PORT_NULL) {
+      mach_port_deallocate(mach_task_self(), machPort);
+    }
+    return {};
+  }
+  if (auto* stored = textureArena_.find(handle.value)) {
+    stored->sharedMachPort = static_cast<u32>(machPort);
+  }
+  return handle;
+}
+
+core::TextureHandle Pool::importSharedMachTexture(metal_base::MtlDeviceRef device,
+                                                  const core::BackendLimits& limits,
+                                                  const core::TextureDesc& desc,
+                                                  const char* portName) {
+  if (!device || !portName || portName[0] == '\0' || desc.type != core::TextureType::TwoD) {
+    return {};
+  }
+  const auto formatPolicy = convert::toFormatMetalPolicy(desc, limits);
+  metal_base::MtlTextureHandle tex = metal_direct::importSharedMachTextureDirect(device, portName);
+  if (!tex) {
+    return {};
+  }
+  SharedTextureBacking backing{};
+  backing.texture = tex;
+  backing.needsStagingBlit = true;
+  const auto infoType = convert::toTextureType(desc.type, false);
+  const auto levelCount = static_cast<std::uint16_t>(std::max<u32>(1u, desc.levels));
+  if (formatPolicy.needsShaderReadView) {
+    backing.shaderReadTexture = metal_direct::newTextureViewDirect(
+        metal_base::MtlTextureRef{backing.texture.handle}, formatPolicy.pixelFormat, infoType, 0,
+        levelCount, 0, convert::toShaderReadViewSliceCount(desc.type),
+        formatPolicy.shaderReadSwizzle);
+  }
+  if (formatPolicy.supportsSrgbView) {
+    backing.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
+        metal_base::MtlTextureRef{backing.texture.handle}, formatPolicy.srgbPixelFormat, infoType,
+        0, levelCount, 0, convert::toShaderReadViewSliceCount(desc.type),
+        formatPolicy.needsShaderReadView
+            ? formatPolicy.shaderReadSwizzle
+            : metal_base::TextureSwizzleChannels{
+                  metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                  metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
+  }
+  return importSharedTexture(desc, backing);
+}
+
 core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
                                               const SharedTextureBacking& backing) {
   if (!backing.texture) {
@@ -384,6 +478,56 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
   if (desc.format == core::Format::NullRt) {
     const auto handle = surfaceArena_.insert(std::move(record));
     traceSurfaceCreate(handle, desc, /*hasTexture=*/false);
+    return handle;
+  }
+  if (core::isYuvFormat(desc.format)) {
+    const uint32_t w = std::max(1u, desc.width);
+    const uint32_t h = std::max(1u, desc.height);
+    const uint32_t cW = std::max(1u, (w + 1u) / 2u);
+    const uint32_t cH = std::max(1u, (h + 1u) / 2u);
+    metal_base::TextureDesc info{};
+    info.type = metal_base::TextureType::Type2D;
+    info.depth = 1;
+    info.mipmap_level_count = 1;
+    info.sample_count = 1;
+    info.array_length = 1;
+    info.options = static_cast<metal_base::ResourceOptions>(
+        metal_base::ResourceOptions::StorageModeShared |
+        metal_base::ResourceOptions::HazardTrackingModeUntracked);
+    info.usage = metal_base::TextureUsage::ShaderRead;
+    if (desc.format == core::Format::YV12) {
+      info.pixel_format = metal_base::PixelFormat::R8Unorm;
+      info.width = w;
+      info.height = h;
+      record.texture = metal_direct::newTextureDirect(device, info);
+      info.width = cW;
+      info.height = cH;
+      record.planeTexture1 = metal_direct::newTextureDirect(device, info);  // V
+      record.planeTexture2 = metal_direct::newTextureDirect(device, info);  // U
+    } else if (desc.format == core::Format::NV12) {
+      info.pixel_format = metal_base::PixelFormat::R8Unorm;
+      info.width = w;
+      info.height = h;
+      record.texture = metal_direct::newTextureDirect(device, info);
+      info.pixel_format = metal_base::PixelFormat::RG8Unorm;
+      info.width = cW;
+      info.height = cH;
+      record.planeTexture1 = metal_direct::newTextureDirect(device, info);  // UV
+    } else {
+      // Packed 4:2:2 (YUY2 / UYVY): 2 pixels per RGBA8 texel.
+      info.pixel_format = metal_base::PixelFormat::RGBA8Unorm;
+      info.width = cW;
+      info.height = h;
+      record.texture = metal_direct::newTextureDirect(device, info);
+    }
+    record.undefinedAspectMask = 0u;
+    const auto handle = surfaceArena_.insert(std::move(record));
+    if (auto* stored = surfaceArena_.find(handle.value); stored && residencySet_) {
+      if (stored->texture) residencySet_->addAllocation(stored->texture.handle);
+      if (stored->planeTexture1) residencySet_->addAllocation(stored->planeTexture1.handle);
+      if (stored->planeTexture2) residencySet_->addAllocation(stored->planeTexture2.handle);
+    }
+    traceSurfaceCreate(handle, desc, record.texture);
     return handle;
   }
   // Surfaces match the texture storage policy (R-BACK-5.7): every pool
@@ -508,6 +652,12 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
       if (stored->srgbResolveTexture) {
         residencySet_->addAllocation(stored->srgbResolveTexture.handle);
       }
+      if (stored->planeTexture1) {
+        residencySet_->addAllocation(stored->planeTexture1.handle);
+      }
+      if (stored->planeTexture2) {
+        residencySet_->addAllocation(stored->planeTexture2.handle);
+      }
     }
   }
   traceSurfaceCreate(handle, desc, stored && stored->texture);
@@ -548,6 +698,12 @@ core::SurfaceHandle Pool::importSharedSurface(const core::SurfaceDesc& desc,
       }
       if (stored->srgbResolveTexture) {
         residencySet_->addAllocation(stored->srgbResolveTexture.handle);
+      }
+      if (stored->planeTexture1) {
+        residencySet_->addAllocation(stored->planeTexture1.handle);
+      }
+      if (stored->planeTexture2) {
+        residencySet_->addAllocation(stored->planeTexture2.handle);
       }
     }
   }
@@ -996,6 +1152,113 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
   out.stagingTexture = std::move(stagingTexture);
   result.staging = std::move(out);
   return result;
+}
+
+void Pool::uploadSurface(core::SurfaceHandle handle, const void* data, u32 rowPitch,
+                         std::size_t byteSize) {
+  if (!handle || !data || byteSize == 0u || rowPitch == 0u) {
+    return;
+  }
+  core::SurfaceDesc desc{};
+  metal_base::MtlTextureHandle plane0{};
+  metal_base::MtlTextureHandle plane1{};
+  metal_base::MtlTextureHandle plane2{};
+  const bool found = surfaceArena_.inspect(handle.value, [&](const SurfaceRecord& record) {
+    desc = record.desc;
+    plane0 = record.texture;
+    plane1 = record.planeTexture1;
+    plane2 = record.planeTexture2;
+  });
+  if (!found || !plane0) {
+    return;
+  }
+  const auto* src = static_cast<const std::uint8_t*>(data);
+  const std::uint32_t w = std::max(1u, desc.width);
+  const std::uint32_t h = std::max(1u, desc.height);
+  if (desc.format == core::Format::YV12) {
+    const std::size_t yBytes = static_cast<std::size_t>(rowPitch) * h;
+    const std::uint32_t cW = std::max(1u, (w + 1u) / 2u);
+    const std::uint32_t cH = std::max(1u, (h + 1u) / 2u);
+    const std::uint32_t cPitch = rowPitch / 2u;
+    const std::size_t cBytes = static_cast<std::size_t>(cPitch) * cH;
+    if (byteSize < yBytes + 2u * cBytes || cPitch < cW) {
+      return;
+    }
+    id<MTLTexture> yTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{plane0.handle});
+    if ([yTex storageMode] == MTLStorageModeShared) {
+      [yTex replaceRegion:MTLRegionMake2D(0, 0, w, h)
+              mipmapLevel:0
+                withBytes:src
+              bytesPerRow:rowPitch];
+    }
+    if (plane1) {
+      id<MTLTexture> vTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{plane1.handle});
+      if ([vTex storageMode] == MTLStorageModeShared) {
+        [vTex replaceRegion:MTLRegionMake2D(0, 0, cW, cH)
+                mipmapLevel:0
+                  withBytes:src + yBytes
+                bytesPerRow:cPitch];
+      }
+    }
+    if (plane2) {
+      id<MTLTexture> uTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{plane2.handle});
+      if ([uTex storageMode] == MTLStorageModeShared) {
+        [uTex replaceRegion:MTLRegionMake2D(0, 0, cW, cH)
+                mipmapLevel:0
+                  withBytes:src + yBytes + cBytes
+                bytesPerRow:cPitch];
+      }
+    }
+    return;
+  }
+  if (desc.format == core::Format::NV12) {
+    const std::size_t yBytes = static_cast<std::size_t>(rowPitch) * h;
+    const std::uint32_t cW = std::max(1u, (w + 1u) / 2u);
+    const std::uint32_t cH = std::max(1u, (h + 1u) / 2u);
+    const std::size_t uvBytes = static_cast<std::size_t>(rowPitch) * cH;
+    if (byteSize < yBytes + uvBytes || rowPitch < cW * 2u) {
+      return;
+    }
+    id<MTLTexture> yTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{plane0.handle});
+    if ([yTex storageMode] == MTLStorageModeShared) {
+      [yTex replaceRegion:MTLRegionMake2D(0, 0, w, h)
+              mipmapLevel:0
+                withBytes:src
+              bytesPerRow:rowPitch];
+    }
+    if (plane1) {
+      id<MTLTexture> uvTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{plane1.handle});
+      if ([uvTex storageMode] == MTLStorageModeShared) {
+        [uvTex replaceRegion:MTLRegionMake2D(0, 0, cW, cH)
+                 mipmapLevel:0
+                   withBytes:src + yBytes
+                 bytesPerRow:rowPitch];
+      }
+    }
+    return;
+  }
+  if (core::isPackedYuvFormat(desc.format)) {
+    const std::uint32_t packedW = std::max(1u, (w + 1u) / 2u);
+    if (byteSize < static_cast<std::size_t>(rowPitch) * h || rowPitch < packedW * 4u) {
+      return;
+    }
+    id<MTLTexture> tex = metal_direct::mtlTexture(metal_base::MtlTextureRef{plane0.handle});
+    if ([tex storageMode] == MTLStorageModeShared) {
+      [tex replaceRegion:MTLRegionMake2D(0, 0, packedW, h)
+             mipmapLevel:0
+               withBytes:src
+             bytesPerRow:rowPitch];
+    }
+    return;
+  }
+  id<MTLTexture> tex = metal_direct::mtlTexture(metal_base::MtlTextureRef{plane0.handle});
+  if ([tex storageMode] == MTLStorageModeShared &&
+      byteSize >= static_cast<std::size_t>(rowPitch) * h) {
+    [tex replaceRegion:MTLRegionMake2D(0, 0, w, h)
+           mipmapLevel:0
+             withBytes:src
+           bytesPerRow:rowPitch];
+  }
 }
 
 void Pool::markTextureUse(core::Handle handle, u64 seqId) {

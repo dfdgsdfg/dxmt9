@@ -55,6 +55,19 @@ def kFmtNull          : Nat := 0x4C4C554E
 def kFmtIntz          : Nat := 0x5A544E49
 def kFmtDf16          : Nat := 0x36314644
 def kFmtDf24          : Nat := 0x34324644
+def kFmtYv12          : Nat := 0x32315659
+def kFmtNv12          : Nat := 0x3231564E
+def kFmtYuy2          : Nat := 0x32595559
+def kFmtUyvy          : Nat := 0x59565955
+
+def isYuvFourcc (fmt : Nat) : Bool :=
+  fmt == kFmtYv12 || fmt == kFmtNv12 || fmt == kFmtYuy2 || fmt == kFmtUyvy
+
+def isStretchRgbTarget (fmt : Nat) : Bool :=
+  fmt == kFmtA8R8G8B8 || fmt == kFmtX8R8G8B8 || fmt == kFmtA8B8G8R8 ||
+  fmt == kFmtX8B8G8R8 || fmt == kFmtR5G6B5 || fmt == kFmtX1R5G5B5 ||
+  fmt == kFmtA1R5G5B5 || fmt == kFmtA4R4G4B4 || fmt == kFmtA2R10G10B10 ||
+  fmt == kFmtA2B10G10R10
 
 /-- Closed HRESULT classification for factory validation methods. -/
 inductive FactoryCheckOutcome where
@@ -153,6 +166,7 @@ def checkDepthStencilMatch (adapter adapterCount rawDevType rtFmt dsFmt : Nat) :
 def canConvertFormatPair (srcFmt dstFmt : Nat) : Bool :=
   if srcFmt == kFmtUnknown || dstFmt == kFmtUnknown then false
   else if srcFmt == dstFmt then true
+  else if isYuvFourcc srcFmt && isStretchRgbTarget dstFmt then true
   else
     (srcFmt == kFmtA8R8G8B8 || srcFmt == kFmtX8R8G8B8) &&
     (dstFmt == kFmtA8R8G8B8 || dstFmt == kFmtX8R8G8B8)
@@ -279,6 +293,17 @@ theorem check_format_conversion_unknown_reflexive_symmetric (fmt : Nat) :
 theorem buggy_format_conversion_accepting_unknown_refuted :
     buggyCanConvertAcceptsUnknown kFmtUnknown kFmtUnknown ≠
       canConvertFormatPair kFmtUnknown kFmtUnknown := by
+  decide
+
+/-- **Theorem 6b (`F-CAPS-1.1`)**: YUV video offscreen plain formats convert
+    into RGB render targets, never back into arbitrary depth/unknown formats. -/
+theorem check_format_conversion_yuv_to_rgb :
+    canConvertFormatPair kFmtYv12 kFmtA8R8G8B8 = true ∧
+    canConvertFormatPair kFmtNv12 kFmtX8R8G8B8 = true ∧
+    canConvertFormatPair kFmtYuy2 kFmtR5G6B5 = true ∧
+    canConvertFormatPair kFmtUyvy kFmtA2R10G10B10 = true ∧
+    canConvertFormatPair kFmtYv12 kFmtD24S8 = false ∧
+    canConvertFormatPair kFmtNv12 kFmtUnknown = false := by
   decide
 
 /-- **Theorem 7 (`F-CAPS-1.2`)**: `resolveShaderModelCaps` is mutually

@@ -2575,6 +2575,26 @@ void testTranslatedAlphaTestDebugStripOmitsTailDiscard() {
                 "MSAA translated PS with partial mask preserves sample-mask output");
 }
 
+void testFfpFlatShadeModeMslContract() {
+  FfpPixelKey key{};
+  key.stages[0].colorOp = static_cast<u32>(TextureOp::SelectArg1);
+  key.stages[0].colorArg1 = 0u;  // D3DTA_DIFFUSE
+  key.flatShading = false;
+  DrawDesc desc{};
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
+  auto ctx = dxmt9::drawshader::makeShaderSourceContext(desc);
+
+  const auto gouraud = dxmt9::ffp::makeFfpPixelSource(key, ctx);
+  checkNotContains(gouraud, "[[flat]]", "FFP PS omits [[flat]] for Gouraud shading");
+
+  key.flatShading = true;
+  ctx.flatShading = true;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
+  const auto flat = dxmt9::ffp::makeFfpPixelSource(key, ctx);
+  checkContains(flat, "float4 color [[flat]];", "FFP PS marks primary color [[flat]]");
+  checkContains(flat, "float4 secondaryColor [[flat]];", "FFP PS marks secondary color [[flat]]");
+}
+
 void testFfpAlphaTestDebugStripOmitsDiscard() {
   // Alpha test in FFP reads FsVolatile on alphaTestActive=true draws (never
   // FfpPixelKey::alphaTestEnable/alphaTestFunc per R-BACK-3.12). Single-sample
@@ -4497,6 +4517,7 @@ int main() {
     testRelativeIntAndBoolConstReadsSelectDefLiterals();
     testShaderFloatLiteralFormattingIsBitClassifiedAndDeterministic();
     testShaderAttributionKeysStabilityAndDisambiguation();
+    testFfpFlatShadeModeMslContract();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

@@ -131,6 +131,9 @@ struct ShaderSourceContext {
   // True when drawing D3DPT_POINTLIST with D3DRS_POINTSPRITEENABLE != 0.
   // Replaces programmable PS TEXCOORD inputs with Metal [[point_coord]].
   bool pointSpriteEnable = false;
+  // True when D3DRS_SHADEMODE == D3DSHADE_FLAT. Applies [[flat]] / air.flat
+  // to COLOR0 and COLOR1 fragment inputs for both FFP and programmable PS.
+  bool flatShading = false;
   // Direct Metal 4 argument-table 8x32 VS float constant banks at [[buffer(21..28)]].
   // Default false so offline/test translators keep legacy VsConsts slot-0 MSL unless requested.
   bool vsDirectBankedFloat = false;

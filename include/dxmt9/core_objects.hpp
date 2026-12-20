@@ -114,6 +114,11 @@ public:
     (void)slicePitch;
     (void)bytes;
   }
+  virtual void uploadSurface(SurfaceHandle handle, u32 rowPitch, std::span<const u8> bytes) {
+    (void)handle;
+    (void)rowPitch;
+    (void)bytes;
+  }
   virtual bool supportsManagedTextureMirrorRelease() const noexcept { return false; }
   virtual bool readbackManagedTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height,
                                            u32 depth, u32 pitch, u32 slicePitch,
@@ -499,6 +504,10 @@ public:
   [[nodiscard]] std::shared_ptr<Texture> openSharedTexture(const std::shared_ptr<Texture>& source);
   [[nodiscard]] std::shared_ptr<Texture> openSharedTextureByIoSurfaceId(const TextureDesc& desc,
                                                                         u32 ioSurfaceId);
+  [[nodiscard]] std::shared_ptr<Texture> createSharedMachTexture(const TextureDesc& desc,
+                                                                 char outPortName[56]);
+  [[nodiscard]] std::shared_ptr<Texture> openSharedTextureByMachPortName(const TextureDesc& desc,
+                                                                         const char* portName);
   [[nodiscard]] u32 exportSharedTextureIoSurfaceId(const std::shared_ptr<Texture>& source) const;
   [[nodiscard]] std::shared_ptr<Surface> openSharedSurface(const std::shared_ptr<Surface>& source);
   [[nodiscard]] std::shared_ptr<Query> createQuery(QueryType type);

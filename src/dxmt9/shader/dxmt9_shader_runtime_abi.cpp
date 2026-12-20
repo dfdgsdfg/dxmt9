@@ -978,9 +978,26 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
     }
     abi.usesFfpPsConsts = abi.fogActive || hasBumpEnv;
 
-    for (const auto& in : mod.inputs) {
+    for (auto& in : mod.inputs) {
       if (in.semantic == InputSemantic::VFace) {
         abi.usesVFaceInput = true;
+      }
+      if (ctx.flatShading) {
+        const bool isColor0 =
+            (mod.major >= 3u)
+                ? (in.usage == translator::detail_::kD3DDeclUsageColor && in.usageIndex == 0u)
+                : (in.semantic == InputSemantic::Color && in.registerIndex == 0u);
+        const bool isColor1 =
+            (mod.major >= 3u)
+                ? (in.usage == translator::detail_::kD3DDeclUsageColor && in.usageIndex == 1u)
+                : (in.semantic == InputSemantic::Color && in.registerIndex == 1u);
+        if (isColor0) {
+          in.flat = true;
+          abi.flatColor = true;
+        } else if (isColor1) {
+          in.flat = true;
+          abi.flatSecondaryColor = true;
+        }
       }
       if (!in.centroid) {
         continue;

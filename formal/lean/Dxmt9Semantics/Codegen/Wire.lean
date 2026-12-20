@@ -635,8 +635,9 @@ def emitFormatLayoutTablesHeader : String :=
     [ 20, 21, 22, 23, 24, 25, 26, 28, 31, 32, 33, 34, 35, 36, 40, 41
     , 50, 51, 60, 63, 64, 70, 71, 75, 77, 80, 81, 82, 83, 84, 85
     , 101, 102, 110, 111, 112, 113, 114, 115, 116
-    , 826889281, 827611204, 843666497, 844388420, 861165636, 875710020
-    , 877942852, 894720068, 909198916, 1280070990, 1515474505
+    , 826889281, 827611204, 842094158, 842094169, 843666497, 844388420, 844715353
+    , 861165636, 875710020, 877942852, 894720068, 909198916, 1280070990, 1498831189
+    , 1515474505
     ]
   let switchCases : List String :=
     allD3dFmts.filterMap fun f =>
@@ -849,10 +850,25 @@ def emitFormatLayoutTablesHeader : String :=
     , "                                                      : FactoryCheckOutcome::NotAvailable;"
     , "}"
     , ""
+    , "[[nodiscard]] inline constexpr bool isYuvFourcc(std::uint32_t fmt) noexcept {"
+    , "  return fmt == 0x32315659u || fmt == 0x3231564Eu || fmt == 0x32595559u || fmt == 0x59565955u;"
+    , "}"
+    , ""
+    , "[[nodiscard]] inline constexpr bool isStretchRgbTarget(std::uint32_t fmt) noexcept {"
+    , "  switch (fmt) {"
+    , "    case 21u: case 22u: case 23u: case 24u: case 25u: case 26u:"
+    , "    case 31u: case 32u: case 33u: case 35u:"
+    , "      return true;"
+    , "    default:"
+    , "      return false;"
+    , "  }"
+    , "}"
+    , ""
     , "[[nodiscard]] inline constexpr bool canConvertFormatPair("
     , "    std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {"
     , "  if (srcFmt == 0u || dstFmt == 0u) return false;"
     , "  if (srcFmt == dstFmt) return true;"
+    , "  if (isYuvFourcc(srcFmt) && isStretchRgbTarget(dstFmt)) return true;"
     , "  return (srcFmt == 21u || srcFmt == 22u) && (dstFmt == 21u || dstFmt == 22u);"
     , "}"
     , ""

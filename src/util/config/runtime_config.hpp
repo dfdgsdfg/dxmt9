@@ -13,6 +13,7 @@ enum class FrameLimiterMode : std::uint8_t {
   Auto = 0,
   Metal = 1,
   Cpu = 2,
+  Clock = 3,
 };
 
 enum class HudDetailMode : std::uint8_t {
@@ -49,6 +50,10 @@ struct RuntimeConfig {
   bool clampNegativeLodBias = false;
   bool metalFxSpatial = false;
   float metalFxSpatialFactor = 2.0f;
+  bool hdr = false;
+  float hdrPaperWhiteNits = 200.0f;
+  float hdrMaxNits = 1000.0f;
+  float presentClockHz = 0.0f;
   char customDeviceDesc[128]{};
   char customDriver[128]{};
   char forceAspectRatio[32]{};

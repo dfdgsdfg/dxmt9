@@ -174,6 +174,25 @@ def presentOrdinalBoundaryTarget (presentOrdinal maxFrameLatency : Nat) : Nat :=
     let clamped := max 1 (min maxFrameLatency kMaxQueuedChunks)
     if presentOrdinal ≤ clamped then 0 else presentOrdinal - clamped
 
+/-- ProMotion clock-based present tick scheduler (`presentAtTime`).
+    Returns the next host presentation timestamp in nanoseconds while keeping
+    lead margin `>= leadMarginNs` ahead of `nowNs` and bounding backlog lag. -/
+def advanceClockTickNs (prevTickNs nowNs periodNs leadMarginNs maxBacklogFrames : Nat) : Nat :=
+  let earliest := nowNs + leadMarginNs
+  if periodNs == 0 then
+    earliest
+  else if prevTickNs == 0 then
+    earliest
+  else
+    let candidate := prevTickNs + periodNs
+    let maxAllowed := earliest + periodNs * max 1 maxBacklogFrames
+    if candidate < earliest then
+      earliest
+    else if candidate > maxAllowed then
+      maxAllowed
+    else
+      candidate
+
 -- ============================================================================
 -- F-BACK-3.4: `MTLHeap` Three-Tier Pool Partition & Deferred Reclamation
 -- ============================================================================
@@ -311,6 +330,23 @@ theorem present_boundary_target_bounded (ord lat : Nat) :
     have ho : ord = 0 := by simpa using h
     subst ho; omega
   · split <;> omega
+
+/-- Theorem 5b (`F-BACK-3.3`): `advanceClockTickNs` always schedules at least
+    `leadMarginNs` in the future and never lets backlog exceed
+    `periodNs * max 1 maxBacklogFrames`. -/
+theorem advance_clock_tick_bounded (prev now period lead maxBacklog : Nat) :
+    let next := advanceClockTickNs prev now period lead maxBacklog
+    now + lead ≤ next ∧
+    next ≤ now + lead + period * max 1 maxBacklog := by
+  unfold advanceClockTickNs
+  dsimp only
+  split
+  · omega
+  · split
+    · omega
+    · split
+      · omega
+      · split <;> omega
 
 /-- Theorem 6 (`F-BACK-3.4`): Texture and buffer heap classifications partition into
     disjoint families and strictly exclude zero/oversize footprints and RT/DS/Dynamic usage. -/

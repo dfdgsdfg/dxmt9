@@ -275,6 +275,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
       return BridgeClass::FrameWait;
 
     case BridgeOpcode::dxmt9c_device_create_texture_shared:
+    case BridgeOpcode::dxmt9c_device_create_texture_shared_mach:
     case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
     case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
     case BridgeOpcode::dxmt9c_device_create_vertex_buffer_shared:
@@ -362,6 +363,7 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
       detail = BridgeDetail::SwapchainPresent;
       return true;
     case BridgeOpcode::dxmt9c_device_create_texture_shared:
+    case BridgeOpcode::dxmt9c_device_create_texture_shared_mach:
     case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
     case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
     case BridgeOpcode::dxmt9c_device_create_vertex_buffer_shared:

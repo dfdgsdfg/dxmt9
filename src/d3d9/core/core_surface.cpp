@@ -119,6 +119,10 @@ void Surface::unlockRect() {
     if (auto tex = textureContainer_.lock()) {
       tex->unlockRect(level_);
     }
+  } else if (locked_ && backend_ && handle_ && !standaloneBytes_.empty() &&
+             core::isYuvFormat(desc_.format)) {
+    backend_->uploadSurface(handle_, standalonePitch_,
+                            std::span<const u8>(standaloneBytes_.data(), standaloneBytes_.size()));
   }
   locked_ = false;
 }

@@ -297,6 +297,49 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
   return out;
 }
 
+extern "C" D9CTexture* dxmt9c_device_create_texture_shared_mach(
+    D9CDevice* d, uint32_t w, uint32_t h, uint32_t levels, uint32_t usage, uint32_t fmt,
+    uint32_t pool, D9CSharedMachHandle* machHandle, D9CWireObjectIdentity* outIdentity) {
+  if (!d || !machHandle) {
+    return nullptr;
+  }
+  const bool isImport = (machHandle->flags & 1u) != 0u;
+  if (isImport) {
+    DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_texture_shared_mach");
+  } else {
+    DXMT9_TERMINAL_OR_RETURN(d);
+  }
+  dxmt9::core::TextureDesc desc;
+  desc.width = w;
+  desc.height = h;
+  desc.levels = resolveMipLevelCount(levels, usage, w, h, 1u);
+  desc.format = fmtFromD3D(isPalettizedD3DFormat(fmt) ? kD3DFmtA8R8G8B8 : fmt);
+  desc.pool = poolFromD3D(pool);
+  desc.usage = usageFromD3D(usage);
+  desc.type = dxmt9::core::TextureType::TwoD;
+  desc.shared = true;
+  if (invalidCompressedTextureDimensions(desc.format, desc.width, desc.height)) {
+    return nullptr;
+  }
+  std::shared_ptr<dxmt9::core::Texture> tex;
+  if (isImport) {
+    machHandle->machPortName[sizeof(machHandle->machPortName) - 1u] = '\0';
+    tex = d->dev().openSharedTextureByMachPortName(desc, machHandle->machPortName);
+  } else {
+    std::memset(machHandle->machPortName, 0, sizeof(machHandle->machPortName));
+    tex = d->dev().createSharedMachTexture(desc, machHandle->machPortName);
+  }
+  if (!tex) {
+    return nullptr;
+  }
+  auto* out = new D9CTexture{tex, d};
+  out->d3dFormat = fmt;
+  out->sharedOpened = isImport;
+  initPalettizedTexture(out, fmt);
+  if (outIdentity) *outIdentity = out->wireIdentity;
+  return out;
+}
+
 extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(
     D9CDevice* d, uint32_t size, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool,
     uint64_t* sharedHandle, D9CWireObjectIdentity* outIdentity) {
@@ -1340,7 +1383,15 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
     const uint32_t levelRowPitch = dxmt9::core::formatRowPitch(desc.format, desc.width);
     const uint32_t effectiveHeight =
         (rowBytes != 0 && nativePitch > levelRowPitch) ? desc.height : rectHeight;
-    const size_t bytes = computeShadowBytesUpperBound(nativePitch, effectiveHeight, blockHeight);
+    const bool fullPlanarYuv =
+        dxmt9::core::isPlanarYuvFormat(desc.format) && (!r || (r->left == 0 && r->top == 0));
+    const size_t bytes =
+        fullPlanarYuv ? dxmt9::core::formatByteSize(desc.format, desc.width, desc.height)
+                      : computeShadowBytesUpperBound(nativePitch, effectiveHeight, blockHeight);
+    if (fullPlanarYuv && nativePitch != 0u) {
+      rowBytes = nativePitch;
+      rows = static_cast<uint32_t>((bytes + nativePitch - 1u) / nativePitch);
+    }
     if (bytes != 0) {
       auto& shadow = s->ownerTex ? s->ownerTex->acquireWow64Lock(s->ownerLevel) : s->wow64Lock;
       if (!shadow.shadow || shadow.shadow.size < bytes) {
@@ -1474,14 +1525,23 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
 
   auto* shadow = s->ownerTex ? s->ownerTex->findWow64Lock(s->ownerLevel) : &s->wow64Lock;
   if (shadow && shadow->active) {
+    const auto unlockDesc = s->obj->desc();
+    const bool isPlanarUnlock =
+        !s->ownerTex && dxmt9::core::isPlanarYuvFormat(unlockDesc.format);
     const size_t bytes =
-        static_cast<size_t>(shadow->nativePitch) * static_cast<size_t>(shadow->rows);
+        isPlanarUnlock ? dxmt9::core::formatByteSize(unlockDesc.format, unlockDesc.width,
+                                                     unlockDesc.height)
+                       : static_cast<size_t>(shadow->nativePitch) * static_cast<size_t>(shadow->rows);
     if (bytes != 0 && !isReadOnly && !shadow->readOnly) {
       if (shadow->deferredNativeBacking && s->ownerTex) {
         shadow->nativePtr = s->ownerTex->obj->ensureAndGetLevelData(s->ownerLevel);
         shadow->deferredNativeBacking = false;
       }
-      copyShadowToNative(*shadow);
+      if (isPlanarUnlock) {
+        std::memcpy(shadow->nativePtr, shadow->shadow.ptr, bytes);
+      } else {
+        copyShadowToNative(*shadow);
+      }
       dxmt9DebugLog(
           "surface_unlock_rect shadow surface=%p native=%p shadow=%p rowBytes=%u rows=%u bytes=%zu",
           static_cast<void*>(s), shadow->nativePtr, shadow->shadow.ptr, shadow->rowBytes,

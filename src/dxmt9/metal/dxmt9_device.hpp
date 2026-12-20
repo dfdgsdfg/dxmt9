@@ -77,6 +77,7 @@ public:
 
   // Capability limits queried at construction.
   virtual const core::BackendLimits& limits() const = 0;
+  virtual std::uint64_t registryId() const noexcept { return 1u; }
 
   // M6 — device capability snapshot, computed once at construction.
   // Test/stub paths return a zero-initialized DeviceCapabilities.
@@ -126,6 +127,12 @@ public:
   virtual std::uint32_t exportSharedTextureIoSurfaceId(core::TextureHandle) { return 0u; }
   virtual core::TextureHandle importSharedTextureFromIoSurfaceId(const core::TextureDesc&,
                                                                  std::uint32_t) {
+    return {};
+  }
+  virtual core::TextureHandle createSharedMachTexture(const core::TextureDesc&, char[56]) {
+    return {};
+  }
+  virtual core::TextureHandle importSharedMachTexture(const core::TextureDesc&, const char*) {
     return {};
   }
   virtual bool exportSharedSurface(core::SurfaceHandle, SharedSurfaceBacking&) { return false; }
@@ -215,6 +222,8 @@ public:
                                   std::uint32_t /*depth*/, std::uint32_t /*pitch*/,
                                   std::uint32_t /*slicePitch*/,
                                   std::span<const std::uint8_t> /*bytes*/) {}
+  virtual void uploadSurface(core::SurfaceHandle, std::uint32_t /*rowPitch*/,
+                             std::span<const std::uint8_t> /*bytes*/) {}
   virtual bool supportsManagedTextureMirrorRelease() const noexcept { return false; }
   virtual bool readbackManagedTextureLevel(core::TextureHandle, std::uint32_t /*level*/,
                                            std::uint32_t /*width*/, std::uint32_t /*height*/,

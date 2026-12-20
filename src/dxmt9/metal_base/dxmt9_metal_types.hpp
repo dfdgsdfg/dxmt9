@@ -540,6 +540,9 @@ struct LayerProps {
   bool display_sync_enabled = true;
   bool framebuffer_only = true;
   PixelFormat pixel_format = PixelFormat::BGRA8Unorm;
+  bool hdr_enabled = false;
+  float hdr_paper_white_nits = 200.0f;
+  float hdr_max_nits = 1000.0f;
 };
 
 }  // namespace dxmt9::metal_base

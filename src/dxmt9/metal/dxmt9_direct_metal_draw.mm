@@ -2597,9 +2597,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       };
       if (useU16) {
         for (u32 i = 0; i < draw.primitiveCount; ++i) {
-          const std::uint16_t tri[]{static_cast<std::uint16_t>(sourceIndex(0)),
-                                    static_cast<std::uint16_t>(sourceIndex(i + 1)),
-                                    static_cast<std::uint16_t>(sourceIndex(i + 2))};
+          // Rotate fan triplet so D3D9's provoking vertex (i + 1) sits in
+          // Metal's first-vertex slot while preserving winding.
+          const std::uint16_t tri[]{static_cast<std::uint16_t>(sourceIndex(i + 1)),
+                                    static_cast<std::uint16_t>(sourceIndex(i + 2)),
+                                    static_cast<std::uint16_t>(sourceIndex(0))};
           std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
         }
         encoder.drawIndexedPrimitives(metal_base::PrimitiveType::Triangle,
@@ -2607,7 +2609,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                                       fanOff, instances, hwBaseVertex, 0);
       } else {
         for (u32 i = 0; i < draw.primitiveCount; ++i) {
-          const u32 tri[]{sourceIndex(0), sourceIndex(i + 1), sourceIndex(i + 2)};
+          const u32 tri[]{sourceIndex(i + 1), sourceIndex(i + 2), sourceIndex(0)};
           std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
         }
         encoder.drawIndexedPrimitives(metal_base::PrimitiveType::Triangle,
@@ -3070,6 +3072,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       source.vsOutLayout = resolvedVsOut;
       source.isPointPrimitive = isPointPrim;
       source.pointSpriteEnable = key.pointSpriteActive;
+      source.flatShading = key.flatShading;
       source.useStageInVertexFetch = useStageIn;
       if (useStageIn) {
         source.vertexDescriptor = stageInSpec;

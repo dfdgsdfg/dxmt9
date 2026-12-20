@@ -203,6 +203,14 @@ const std::vector<FormatEntry>& formatEntries() {
         false}},
       {{Format::Rawz, BackendPixelFormat::Unknown, FormatClass::Unsupported, 0, false, false, false,
         false}},
+      {{Format::YV12, BackendPixelFormat::R8Unorm, FormatClass::Required, 1, false, false, false,
+        true}},
+      {{Format::NV12, BackendPixelFormat::R8Unorm, FormatClass::Required, 1, false, false, false,
+        true}},
+      {{Format::YUY2, BackendPixelFormat::RGBA8Unorm, FormatClass::Required, 2, false, false, false,
+        true}},
+      {{Format::UYVY, BackendPixelFormat::RGBA8Unorm, FormatClass::Required, 2, false, false, false,
+        true}},
       {{Format::INDEX16, BackendPixelFormat::Unknown, FormatClass::Required, 2, false, false, false,
         true}},
       {{Format::INDEX32, BackendPixelFormat::Unknown, FormatClass::Required, 4, false, false, false,
@@ -286,8 +294,17 @@ u32 formatBlockBytes(Format format) {
 }
 
 u32 formatRowPitch(Format format, u32 width) {
+  if (width == 0) {
+    return 0;
+  }
+  if (isPlanarYuvFormat(format)) {
+    return (width + 3u) & ~3u;
+  }
+  if (isPackedYuvFormat(format)) {
+    return ((width + 1u) / 2u) * 4u;
+  }
   const u32 blockBytes = formatBlockBytes(format);
-  if (width == 0 || blockBytes == 0) {
+  if (blockBytes == 0) {
     return 0;
   }
   const u32 blockWidth = formatBlockWidth(format);
@@ -304,6 +321,20 @@ u32 formatRowCount(Format format, u32 height) {
 }
 
 std::size_t formatByteSize(Format format, u32 width, u32 height) {
+  if (width == 0 || height == 0) {
+    return 0;
+  }
+  if (format == Format::YV12) {
+    const std::size_t yPitch = formatRowPitch(format, width);
+    const std::size_t cPitch = yPitch / 2u;
+    const std::size_t cHeight = (static_cast<std::size_t>(height) + 1u) / 2u;
+    return yPitch * height + 2u * cPitch * cHeight;
+  }
+  if (format == Format::NV12) {
+    const std::size_t yPitch = formatRowPitch(format, width);
+    const std::size_t cHeight = (static_cast<std::size_t>(height) + 1u) / 2u;
+    return yPitch * height + yPitch * cHeight;
+  }
   return static_cast<std::size_t>(formatRowPitch(format, width)) * formatRowCount(format, height);
 }
 
@@ -427,6 +458,14 @@ std::string formatName(Format format) {
       return "NVDB";
     case Format::Rawz:
       return "RAWZ";
+    case Format::YV12:
+      return "YV12";
+    case Format::NV12:
+      return "NV12";
+    case Format::YUY2:
+      return "YUY2";
+    case Format::UYVY:
+      return "UYVY";
     case Format::INDEX16:
       return "INDEX16";
     case Format::INDEX32:
@@ -503,6 +542,10 @@ bool formatSupportsUsage(Format format, u32 usage, const BackendLimits& limits) 
 
   if (isCompressedFormat(format) &&
       ((usage & UsageRenderTarget) != 0 || (usage & UsageDepthStencil) != 0)) {
+    return false;
+  }
+
+  if (isYuvFormat(format) && usage != 0u) {
     return false;
   }
 

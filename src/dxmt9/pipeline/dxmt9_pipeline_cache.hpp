@@ -61,7 +61,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 23u;
+inline constexpr u32 kShaderEmitterVersion = 24u;
 inline constexpr u32 kShaderSourceLayoutVersion = 6u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
@@ -170,6 +170,9 @@ struct ShaderVariantKey {
   // D3DRS_POINTSPRITEENABLE active on a D3DPT_POINTLIST draw. Replaces
   // programmable PS TEXCOORD inputs with Metal [[point_coord]].
   bool pointSpriteActive = false;
+  // D3DRS_SHADEMODE == D3DSHADE_FLAT: applies [[flat]] / air.flat to COLOR0
+  // and COLOR1 fragment inputs (both FFP and programmable PS).
+  bool flatShading = false;
   // Diagnostic depth-only backend-shape probe. When set, the render PSO uses
   // the ordinary vertex stage but omits the fragment function. This bit is
   // separate from source hashes so fragmentless and normal PSOs cannot alias.
@@ -449,7 +452,8 @@ public:
 // alpha=1 for X8R8G8B8 / X8B8G8R8 swap chains. `archive` is a borrowed pointer
 // to DeviceImpl-owned state (nullptr allowed = no archive lookup).
 std::shared_future<metal_base::MtlRenderPipelineHandle> buildPresentPipeline(
-    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive);
+    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive,
+    metal_base::PixelFormat dstPixelFormat = metal_base::PixelFormat::BGRA8Unorm);
 
 // Build the gamma-apply present pipeline variant. Same vertex shader as
 // the textured blit pipeline above; the fragment shader runs a 256-entry
@@ -457,7 +461,12 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> buildPresentPipeline(
 // when SwapDesc::gammaRampIsIdentity is false — the existing
 // buildPresentPipeline variant is the identity fast-path.
 std::shared_future<metal_base::MtlRenderPipelineHandle> buildGammaApplyPresentPipeline(
-    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive);
+    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive,
+    metal_base::PixelFormat dstPixelFormat = metal_base::PixelFormat::BGRA8Unorm);
+
+std::shared_future<metal_base::MtlRenderPipelineHandle> buildHdrPresentPipeline(
+    metal_base::MtlDeviceHandle device, bool opaqueAlpha, bool sourceIsFloat, bool applyGamma,
+    metal_base::MtlArchiveHandle* archive);
 
 // Compose a ShaderVariantKey from a flat draw state view + pre-resolved attachment
 // state. The layoutHash incorporates the FFP layout hash or, if not FFP,

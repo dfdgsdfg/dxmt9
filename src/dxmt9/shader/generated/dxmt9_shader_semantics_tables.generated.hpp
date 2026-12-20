@@ -247,14 +247,15 @@ inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
     bool useFunctionConstants, bool fcFogEligible, bool alphaTestActive, bool fogActive,
     bool stripAlphaTest, bool stripFog, bool samplerLodBias, bool psDirectBankedFloat,
     bool multisampleMaskActive, bool forceTextureWhite, bool forceSampledDepthWhite,
-    bool pointSpriteEnable) noexcept {
+    bool pointSpriteEnable, bool flatShading = false) noexcept {
   return ((!useFunctionConstants && alphaTestActive) ? 1ull : 0ull) |
          ((!fcFogEligible && fogActive) ? 2ull : 0ull) |
          (stripAlphaTest ? 4ull : 0ull) | (stripFog ? 8ull : 0ull) |
          (samplerLodBias ? 16ull : 0ull) | (psDirectBankedFloat ? 32ull : 0ull) |
          (multisampleMaskActive ? 64ull : 0ull) | (forceTextureWhite ? 128ull : 0ull) |
          (forceSampledDepthWhite ? 256ull : 0ull) | (useFunctionConstants ? 512ull : 0ull) |
-         (pointSpriteEnable ? 1024ull : 0ull) | (fcFogEligible ? 2048ull : 0ull);
+         (pointSpriteEnable ? 1024ull : 0ull) | (fcFogEligible ? 2048ull : 0ull) |
+         (flatShading ? 4096ull : 0ull);
 }
 
 // Proved FFP lighting, clip-plane, and fog precedence Tier-2 ADTs

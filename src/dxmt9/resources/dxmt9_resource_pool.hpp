@@ -412,6 +412,7 @@ struct TextureRecord {
   // public subresource topology and is intentionally 1 for AUTOGEN.
   u32 physicalMipLevels = 1;
   u32 ioSurfaceId = 0;
+  u32 sharedMachPort = 0;
   metal_base::MtlTextureHandle texture;
   // Some D3D9 formats store compact Metal R/RG data but sample with expanded
   // channels (luminance replication, float missing channels as one, XRGB alpha
@@ -486,6 +487,11 @@ struct SurfaceRecord {
   metal_base::MtlTextureHandle srgbTexture;
   metal_base::MtlTextureHandle resolveTexture;
   metal_base::MtlTextureHandle srgbResolveTexture;
+  // Auxiliary plane textures for planar YUV offscreen plain surfaces:
+  //   YV12: texture=Y(R8Unorm), planeTexture1=V(R8Unorm), planeTexture2=U(R8Unorm)
+  //   NV12: texture=Y(R8Unorm), planeTexture1=UV(RG8Unorm), planeTexture2=unused
+  metal_base::MtlTextureHandle planeTexture1;
+  metal_base::MtlTextureHandle planeTexture2;
   core::TextureHandle aliasTexture{};
   u32 level = 0;
   u32 slice = 0;
@@ -1373,6 +1379,12 @@ public:
                                                          const core::BackendLimits& limits,
                                                          const core::TextureDesc& desc,
                                                          u32 ioSurfaceId);
+  core::TextureHandle createSharedMachTexture(metal_base::MtlDeviceRef device,
+                                              const core::BackendLimits& limits,
+                                              const core::TextureDesc& desc, char outPortName[56]);
+  core::TextureHandle importSharedMachTexture(metal_base::MtlDeviceRef device,
+                                              const core::BackendLimits& limits,
+                                              const core::TextureDesc& desc, const char* portName);
 
   // Allocate a new surface record (render target / depth-stencil attachment).
   // For MSAA surfaces (sampleCount > 1), also allocates a matching resolve
@@ -1383,6 +1395,8 @@ public:
   bool exportSharedSurface(core::SurfaceHandle handle, SharedSurfaceBacking& out) const;
   core::SurfaceHandle importSharedSurface(const core::SurfaceDesc& desc,
                                           const SharedSurfaceBacking& backing);
+  void uploadSurface(core::SurfaceHandle handle, const void* data, u32 rowPitch,
+                     std::size_t byteSize);
 
   // Create a surface record that aliases an existing texture's mip level.
   // If the surface covers the full level-0 of the parent, it references the

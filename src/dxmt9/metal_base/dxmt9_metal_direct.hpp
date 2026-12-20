@@ -8,14 +8,28 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <objc/message.h>
 
+#include <mach/mach.h>
+#include <stdlib.h>
+
 #include "dxmt9_objc_handle.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <dispatch/dispatch.h>
 #include <utility>
+
+@interface MTLSharedTextureHandle (Dxmt9MachPortSPI)
+- (instancetype)initWithMachPort:(mach_port_t)machPort;
+- (mach_port_t)createMachPort;
+@end
+
+extern "C" kern_return_t bootstrap_register2(mach_port_t bp, const char* service_name,
+                                             mach_port_t sp, uint64_t flags);
+extern "C" kern_return_t bootstrap_look_up(mach_port_t bp, const char* service_name,
+                                           mach_port_t* sp);
 
 namespace dxmt9::metal_direct {
 
@@ -322,6 +336,93 @@ inline metal_base::MtlTextureHandle importIoSurfaceTextureDirect(
   [desc release];
   CFRelease(surface);
   return adoptNewRetained<metal_base::MtlTextureHandle>(tex);
+}
+
+inline metal_base::MtlTextureHandle newSharedMachTextureDirect(metal_base::MtlDeviceRef device,
+                                                               const metal_base::TextureDesc& info,
+                                                               char outPortName[56],
+                                                               mach_port_t& outMachPort) noexcept {
+  outMachPort = MACH_PORT_NULL;
+  if (outPortName) {
+    outPortName[0] = '\0';
+  }
+  if (!device || !outPortName || info.width == 0u || info.height == 0u ||
+      info.type != metal_base::TextureType::Type2D) {
+    return {};
+  }
+  @autoreleasepool {
+    metal_base::TextureDesc sharedInfo = info;
+    sharedInfo.options = metal_base::ResourceOptions::StorageModePrivate;
+    MTLTextureDescriptor* desc = newMtlTextureDescriptor(sharedInfo);
+    if (!desc) {
+      return {};
+    }
+    id<MTLTexture> tex = [mtlDevice(device) newSharedTextureWithDescriptor:desc];
+    [desc release];
+    if (!tex) {
+      return {};
+    }
+    MTLSharedTextureHandle* handle = [tex newSharedTextureHandle];
+    if (!handle) {
+      [tex release];
+      return {};
+    }
+    mach_port_t port = [handle createMachPort];
+    [handle release];
+    if (port == MACH_PORT_NULL) {
+      [tex release];
+      return {};
+    }
+    uint64_t rnd[2] = {};
+    arc4random_buf(rnd, sizeof(rnd));
+    std::snprintf(outPortName, 56, "DXMT_shared_resource_%016llx%016llx",
+                  static_cast<unsigned long long>(rnd[0]), static_cast<unsigned long long>(rnd[1]));
+    mach_port_t bp = MACH_PORT_NULL;
+    if (task_get_bootstrap_port(mach_task_self(), &bp) != KERN_SUCCESS) {
+      mach_port_deallocate(mach_task_self(), port);
+      [tex release];
+      outPortName[0] = '\0';
+      return {};
+    }
+    const kern_return_t kr = bootstrap_register2(bp, outPortName, port, 0);
+    mach_port_deallocate(mach_task_self(), bp);
+    if (kr != KERN_SUCCESS) {
+      mach_port_deallocate(mach_task_self(), port);
+      [tex release];
+      outPortName[0] = '\0';
+      return {};
+    }
+    outMachPort = port;
+    return adoptNewRetained<metal_base::MtlTextureHandle>(tex);
+  }
+}
+
+inline metal_base::MtlTextureHandle importSharedMachTextureDirect(metal_base::MtlDeviceRef device,
+                                                                  const char* portName) noexcept {
+  if (!device || !portName || portName[0] == '\0') {
+    return {};
+  }
+  mach_port_t bp = MACH_PORT_NULL;
+  if (task_get_bootstrap_port(mach_task_self(), &bp) != KERN_SUCCESS) {
+    return {};
+  }
+  mach_port_t port = MACH_PORT_NULL;
+  const kern_return_t kr = bootstrap_look_up(bp, portName, &port);
+  mach_port_deallocate(mach_task_self(), bp);
+  if (kr != KERN_SUCCESS || port == MACH_PORT_NULL) {
+    return {};
+  }
+  @autoreleasepool {
+    MTLSharedTextureHandle* handle = [[MTLSharedTextureHandle alloc] initWithMachPort:port];
+    if (!handle) {
+      mach_port_deallocate(mach_task_self(), port);
+      return {};
+    }
+    id<MTLTexture> tex = [mtlDevice(device) newSharedTextureWithHandle:handle];
+    [handle release];
+    mach_port_deallocate(mach_task_self(), port);
+    return adoptNewRetained<metal_base::MtlTextureHandle>(tex);
+  }
 }
 
 inline metal_base::MtlTextureHandle newTextureViewDirect(

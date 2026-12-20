@@ -732,7 +732,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       return logDirectWireFailure(activeSeqId_);
     const bool bothDepthStencil = src->desc.depthStencil && dst->desc.depthStencil;
     const bool formatBlitCompatible =
-        src->desc.format == dst->desc.format ||
+        (src->desc.format == dst->desc.format && !core::isPlanarYuvFormat(src->desc.format)) ||
         (bothDepthStencil && [metal_direct::mtlTexture(src->texture) pixelFormat] ==
                                  [metal_direct::mtlTexture(dst->texture) pixelFormat]);
     const auto stretchPath = convert::generated::classifyStretchRectPath(
@@ -802,6 +802,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         convert::toSamplerMinMagFilter(w.filter) == metal_base::SamplerMinMagFilter::Linear;
     stretch.sourceSampleCount = std::max(1u, core::sampleCount(src->desc.multiSampleType));
     stretch.destinationSampleCount = std::max(1u, core::sampleCount(dst->desc.multiSampleType));
+    stretch.sourceFormat = src->desc.format;
     if (stretch.sourceSampleCount > 1 && !src->resolveTexture)
       return logDirectWireFailure(activeSeqId_);
     auto device = metal_base::MtlDeviceHandle(queue_.device());
@@ -883,6 +884,16 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
             [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
             [fsTable setTexture:[srcTex gpuResourceID] atIndex:0];
+            if (src->planeTexture1) {
+              id<MTLTexture> p1 =
+                  metal_direct::mtlTexture(metal_base::MtlTextureRef{src->planeTexture1.handle});
+              [fsTable setTexture:[p1 gpuResourceID] atIndex:1];
+            }
+            if (src->planeTexture2) {
+              id<MTLTexture> p2 =
+                  metal_direct::mtlTexture(metal_base::MtlTextureRef{src->planeTexture2.handle});
+              [fsTable setTexture:[p2 gpuResourceID] atIndex:2];
+            }
             [fsTable setSamplerState:[sampObj gpuResourceID] atIndex:0];
             if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(true);
             [encoder

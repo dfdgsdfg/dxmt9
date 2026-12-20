@@ -61,7 +61,7 @@ Factory::Factory(std::shared_ptr<dxmt9::Device> device)
   AdapterInfo adapter;
   adapter.ordinal = 0;
   adapter.name = identity.description;
-  adapter.registryId = 1;
+  adapter.registryId = (device_ && device_->registryId() != 0u) ? device_->registryId() : 1u;
   adapter.displayId = 1;
   adapter.displayMode = {1920, 1080, 60, Format::A8R8G8B8};
   adapters_.push_back(std::move(adapter));

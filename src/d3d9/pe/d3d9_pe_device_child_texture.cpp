@@ -140,6 +140,9 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
   bool tracksDefaultPool_ = false;
   std::uint64_t vidmemChargedBytes_ = 0u;
+  std::uint32_t localKmtResource_ = 0u;
+  void (*destroyKmtResource_)(void*, std::uint32_t) noexcept = nullptr;
+  void* kmtResourceCtx_ = nullptr;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
   void* lockBits_ = nullptr;
   DWORD lockFlags_ = 0u;
@@ -174,11 +177,16 @@ public:
                   int32_t userMemoryPitch = 0, const D9CSurfaceDesc* seededDesc = nullptr,
                   DWORD seededLevelCount = 0u,
                   const D9CWireObjectIdentity* seededIdentity = nullptr,
-                  std::uint64_t vidmemChargedBytes = 0u)
+                  std::uint64_t vidmemChargedBytes = 0u, std::uint32_t localKmtResource = 0u,
+                  void (*destroyKmtResource)(void*, std::uint32_t) noexcept = nullptr,
+                  void* kmtResourceCtx = nullptr)
       : t_(t),
         device_(device),
         context_(recorder),
         vidmemChargedBytes_(vidmemChargedBytes),
+        localKmtResource_(localKmtResource),
+        destroyKmtResource_(destroyKmtResource),
+        kmtResourceCtx_(kmtResourceCtx),
         userMemory_(userMemory),
         userMemoryPitch_(userMemoryPitch),
         level0Desc_(seededDesc ? *seededDesc : D9CSurfaceDesc{}),
@@ -226,6 +234,10 @@ public:
     // Destroy subresource wrappers before releasing the cached unix handles.
     surfaceWrappers_.destroyAll(dxmt9::d3d9::pe::surface_child_detail::destroyPeChildLevelSurface);
     releaseCachedLevelSurfaces(levelSurfaces_, context_);
+    if (localKmtResource_ != 0u && destroyKmtResource_) {
+      destroyKmtResource_(kmtResourceCtx_, localKmtResource_);
+      localKmtResource_ = 0u;
+    }
     if (context_) {
       context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_TEXTURE, t_);
     } else {
@@ -1532,10 +1544,13 @@ IDirect3DTexture9* CreatePeTexture(D9CTexture* texture, IDirect3DDevice9* device
                                    int32_t userMemoryPitch, const D9CSurfaceDesc* seededDesc,
                                    DWORD seededLevelCount,
                                    const D9CWireObjectIdentity* seededIdentity,
-                                   std::uint64_t vidmemChargedBytes) noexcept {
+                                   std::uint64_t vidmemChargedBytes, std::uint32_t localKmtResource,
+                                   void (*destroyKmtResource)(void*, std::uint32_t) noexcept,
+                                   void* kmtResourceCtx) noexcept {
   return peNewNoexcept<D3D9TextureImpl>(texture, device, recorder, userMemory, userMemoryPitch,
                                         seededDesc, seededLevelCount, seededIdentity,
-                                        vidmemChargedBytes);
+                                        vidmemChargedBytes, localKmtResource, destroyKmtResource,
+                                        kmtResourceCtx);
 }
 
 IDirect3DVolumeTexture9* CreatePeVolumeTexture(

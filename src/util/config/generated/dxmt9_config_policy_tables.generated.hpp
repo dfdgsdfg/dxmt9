@@ -60,6 +60,37 @@ enum class ConfigKeyNamespace : std::uint8_t {
   return ((value) <= (3ull));
 }
 
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.clampHdrPaperWhiteNits
+[[nodiscard]] inline constexpr std::uint32_t clampHdrPaperWhiteNits(std::uint32_t value) noexcept {
+  if ((value) < (80u)) {
+    return static_cast<std::uint32_t>(80u);
+  } else {
+    if ((value) > (1000u)) {
+      return static_cast<std::uint32_t>(1000u);
+    } else {
+      return static_cast<std::uint32_t>(value);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.clampHdrMaxNits
+[[nodiscard]] inline constexpr std::uint32_t clampHdrMaxNits(std::uint32_t value) noexcept {
+  if ((value) < (200u)) {
+    return static_cast<std::uint32_t>(200u);
+  } else {
+    if ((value) > (10000u)) {
+      return static_cast<std::uint32_t>(10000u);
+    } else {
+      return static_cast<std::uint32_t>(value);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.isValidPresentClockMilli
+[[nodiscard]] inline constexpr bool isValidPresentClockMilli(std::uint32_t value) noexcept {
+  return ((((value) == (0u))) || (((((value) >= (24000u))) && (((value) <= (480000u))))));
+}
+
 template <typename T>
 [[nodiscard]] inline constexpr T resolveFiveTierOption(
     T defaultVal, std::optional<T> builtIn, std::optional<T> confGlobal,

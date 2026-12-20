@@ -106,10 +106,16 @@ struct FormatLayoutInfo {
       return FormatLayoutInfo{4u, 4u, 8u, true, true, false};
     case 827611204u:
       return FormatLayoutInfo{4u, 4u, 8u, true, true, false};
+    case 842094158u:
+      return FormatLayoutInfo{1u, 1u, 1u, false, false, false};
+    case 842094169u:
+      return FormatLayoutInfo{1u, 1u, 1u, false, false, false};
     case 843666497u:
       return FormatLayoutInfo{4u, 4u, 16u, true, true, false};
     case 844388420u:
       return FormatLayoutInfo{4u, 4u, 16u, true, true, false};
+    case 844715353u:
+      return FormatLayoutInfo{2u, 1u, 4u, false, false, false};
     case 861165636u:
       return FormatLayoutInfo{4u, 4u, 16u, true, true, false};
     case 875710020u:
@@ -122,6 +128,8 @@ struct FormatLayoutInfo {
       return FormatLayoutInfo{1u, 1u, 2u, false, false, false};
     case 1280070990u:
       return FormatLayoutInfo{1u, 1u, 4u, false, false, false};
+    case 1498831189u:
+      return FormatLayoutInfo{2u, 1u, 4u, false, false, false};
     case 1515474505u:
       return FormatLayoutInfo{1u, 1u, 4u, false, false, false};
     default:
@@ -304,10 +312,25 @@ struct ShaderModelCaps {
                                                       : FactoryCheckOutcome::NotAvailable;
 }
 
+[[nodiscard]] inline constexpr bool isYuvFourcc(std::uint32_t fmt) noexcept {
+  return fmt == 0x32315659u || fmt == 0x3231564Eu || fmt == 0x32595559u || fmt == 0x59565955u;
+}
+
+[[nodiscard]] inline constexpr bool isStretchRgbTarget(std::uint32_t fmt) noexcept {
+  switch (fmt) {
+    case 21u: case 22u: case 23u: case 24u: case 25u: case 26u:
+    case 31u: case 32u: case 33u: case 35u:
+      return true;
+    default:
+      return false;
+  }
+}
+
 [[nodiscard]] inline constexpr bool canConvertFormatPair(
     std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {
   if (srcFmt == 0u || dstFmt == 0u) return false;
   if (srcFmt == dstFmt) return true;
+  if (isYuvFourcc(srcFmt) && isStretchRgbTarget(dstFmt)) return true;
   return (srcFmt == 21u || srcFmt == 22u) && (dstFmt == 21u || dstFmt == 22u);
 }
 

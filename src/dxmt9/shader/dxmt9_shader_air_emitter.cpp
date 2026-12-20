@@ -1503,17 +1503,30 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
             (inputResolutions[i].kind == PsInputBindingKind::LocnScalarF32) ||
             (inputResolutions[i].kind == PsInputBindingKind::StageInDirect && in.type.lanes == 1u);
         const u32 locn = inputResolutions[i].locn;
-        inMds.push_back(b.mdTuple({
-            b.mdInt32(pIdx),
-            b.mdString("air.fragment_input"),
-            b.mdString("user(locn" + std::to_string(locn) + ")"),
-            b.mdString(in.centroid ? "air.centroid" : "air.center"),
-            b.mdString("air.perspective"),
-            b.mdString("air.arg_type_name"),
-            b.mdString(isScalar ? "float" : "float4"),
-            b.mdString("air.arg_name"),
-            b.mdString("in" + std::to_string(in.id.id)),
-        }));
+        if (in.flat) {
+          inMds.push_back(b.mdTuple({
+              b.mdInt32(pIdx),
+              b.mdString("air.fragment_input"),
+              b.mdString("user(locn" + std::to_string(locn) + ")"),
+              b.mdString("air.flat"),
+              b.mdString("air.arg_type_name"),
+              b.mdString(isScalar ? "float" : "float4"),
+              b.mdString("air.arg_name"),
+              b.mdString("in" + std::to_string(in.id.id)),
+          }));
+        } else {
+          inMds.push_back(b.mdTuple({
+              b.mdInt32(pIdx),
+              b.mdString("air.fragment_input"),
+              b.mdString("user(locn" + std::to_string(locn) + ")"),
+              b.mdString(in.centroid ? "air.centroid" : "air.center"),
+              b.mdString("air.perspective"),
+              b.mdString("air.arg_type_name"),
+              b.mdString(isScalar ? "float" : "float4"),
+              b.mdString("air.arg_name"),
+              b.mdString("in" + std::to_string(in.id.id)),
+          }));
+        }
       }
     }
     for (u8 slot = 0u; slot < 8u; ++slot) {

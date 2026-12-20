@@ -215,7 +215,8 @@ public:
                                      double minPresentDuration = 0.0,
                                      obj_handle_t extraSignalEvent = kNullObjHandle,
                                      std::uint64_t extraSignalValue = 0u,
-                                     bool serializeWithPrevious = true) noexcept;
+                                     bool serializeWithPrevious = true,
+                                     double presentAtTime = 0.0) noexcept;
 
   /// Commits `rec` onto the single `MTL4CommandQueue`. Thread-safe (serialized
   /// via `commitMutex_`): when `serializeWithPrevious` is false (DirectWire
@@ -226,7 +227,8 @@ public:
                                     double minPresentDuration, CommitCompletionCallback onComplete,
                                     obj_handle_t extraSignalEvent = kNullObjHandle,
                                     std::uint64_t extraSignalValue = 0u,
-                                    bool serializeWithPrevious = true) noexcept;
+                                    bool serializeWithPrevious = true,
+                                    double presentAtTime = 0.0) noexcept;
 
   std::uint64_t completedSeqLockFree() const noexcept {
     const std::uint64_t c = completedSeq_.load(std::memory_order_acquire);

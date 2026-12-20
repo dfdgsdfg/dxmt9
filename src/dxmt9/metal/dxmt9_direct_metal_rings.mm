@@ -608,9 +608,11 @@ bool MetalDirectBackendOps::ensureStaticFanIndexBuffer(std::uint32_t primitiveCo
     return false;
   }
   for (std::uint32_t i = 0; i < kStaticFanMaxU16Prims; ++i) {
-    dst[i * 3u + 0u] = 0u;
-    dst[i * 3u + 1u] = static_cast<std::uint16_t>(i + 1u);
-    dst[i * 3u + 2u] = static_cast<std::uint16_t>(i + 2u);
+    // Rotate fan triplet so D3D9's provoking vertex (i + 1) sits in
+    // Metal's first-vertex slot while preserving winding.
+    dst[i * 3u + 0u] = static_cast<std::uint16_t>(i + 1u);
+    dst[i * 3u + 1u] = static_cast<std::uint16_t>(i + 2u);
+    dst[i * 3u + 2u] = 0u;
   }
   [buf.get() setLabel:@"direct_wire_static_fan_ib"];
   staticFanIndexGpuAddr_ = static_cast<std::uint64_t>([buf.get() gpuAddress]);

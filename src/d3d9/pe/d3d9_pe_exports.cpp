@@ -88,8 +88,12 @@ void initPeRuntimeOnce() noexcept {
     wire.samplerAnisotropy = cfg.samplerAnisotropy;
     wire.samplerLodBias = cfg.samplerLodBias;
     wire.metalFxSpatialFactor = cfg.metalFxSpatialFactor;
+    wire.hdrPaperWhiteNits = cfg.hdrPaperWhiteNits;
+    wire.hdrMaxNits = cfg.hdrMaxNits;
+    wire.presentClockHz = cfg.presentClockHz;
     wire.clampNegativeLodBias = cfg.clampNegativeLodBias ? 1u : 0u;
     wire.metalFxSpatial = cfg.metalFxSpatial ? 1u : 0u;
+    wire.hdr = cfg.hdr ? 1u : 0u;
     std::memcpy(wire.customDeviceDesc, cfg.customDeviceDesc, sizeof(wire.customDeviceDesc));
     std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
     std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));

@@ -334,6 +334,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.FactoryCapsAlgebra.check_depth_stencil_match_sound
 #print axioms Dxmt9Semantics.FactoryCapsAlgebra.check_format_conversion_unknown_reflexive_symmetric
 #print axioms Dxmt9Semantics.FactoryCapsAlgebra.buggy_format_conversion_accepting_unknown_refuted
+#print axioms Dxmt9Semantics.FactoryCapsAlgebra.check_format_conversion_yuv_to_rgb
 #print axioms Dxmt9Semantics.FactoryCapsAlgebra.shader_model_caps_consistent
 #print axioms Dxmt9Semantics.FactoryCapsAlgebra.shader_model_caps_exact_versions
 
@@ -354,6 +355,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TexturePolicyPresent.feedback_loop_classification_exact
 #print axioms Dxmt9Semantics.TexturePolicyPresent.present_immediate_and_headless_never_block_vsync
 #print axioms Dxmt9Semantics.TexturePolicyPresent.present_boundary_target_bounded
+#print axioms Dxmt9Semantics.TexturePolicyPresent.advance_clock_tick_bounded
 #print axioms Dxmt9Semantics.TexturePolicyPresent.heap_three_tier_partition_and_exclusions
 #print axioms Dxmt9Semantics.TexturePolicyPresent.heap_texture_storage_mode_sound
 #print axioms Dxmt9Semantics.TexturePolicyPresent.heap_reclaim_requires_zero_live_and_waterline
@@ -384,6 +386,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ConfigPrecedence.buggy_loose_dxmt_prefix_admits_excluded_refuted
 #print axioms Dxmt9Semantics.ConfigPrecedence.numeric_config_validators_exact_bounds
 #print axioms Dxmt9Semantics.ConfigPrecedence.cold_snapshot_publish_immutable
+#print axioms Dxmt9Semantics.ConfigPrecedence.hdr_and_clock_bounds
 
 -- F-BACK-4 & F-REC-1.1: Dual-Path PSO Key Non-Interference, Archive Isolation & DrawSnapshotCache
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.dual_path_pso_key_equivalence

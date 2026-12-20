@@ -210,6 +210,7 @@ u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key) noexcept {
   hash = mix(hash, 0u);
   hash = mix(hash, static_cast<u64>(key.pointSpriteEnable));
   hash = mix(hash, static_cast<u64>(key.specularEnabled));
+  hash = mix(hash, static_cast<u64>(key.flatShading));
   return hash;
 }
 
@@ -354,7 +355,11 @@ ShaderVariantKey detail::makeDepthStencilClearPipelineKey(u32 depthFormat, u32 s
 ShaderVariantKey detail::makeStretchPipelineKey(const core::StretchRectDesc& stretch,
                                                 u32 pixelFormat) noexcept {
   ShaderVariantKey key{};
-  key.hash = stretch.linear ? 1u : 0u;
+  u64 h = stretch.linear ? 1u : 0u;
+  if (core::isYuvFormat(stretch.sourceFormat)) {
+    h |= (static_cast<u64>(stretch.sourceFormat) << 8u);
+  }
+  key.hash = h;
   key.textured = true;
   key.linear = stretch.linear;
   key.sampleCount = std::max(1u, stretch.destinationSampleCount);
@@ -425,6 +430,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // shader hit distinct cache slots.
   hash = mix(hash, static_cast<u64>(key.samplerLodBias));
   hash = mix(hash, static_cast<u64>(key.pointSpriteActive));
+  hash = mix(hash, static_cast<u64>(key.flatShading));
   hash = mix(hash, static_cast<u64>(pipeline::generated::archiveBackendNamespace(key.airBackend)));
   // ATI FETCH4 changes the fragment sampling operation and must therefore be
   // part of the PSO identity even when the underlying shader bytecode is the
@@ -576,6 +582,10 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   key.alphaTestFunc = state::resolveFragmentAlphaTestMode(hot.renderStates);
   key.alphaTestActive = key.alphaTestFunc != 0u;
   key.fogConfig = fogAllowed ? state::resolveFragmentFogConfig(hot.renderStates) : 0u;
+  key.flatShading =
+      core::flatStateOr(hot.renderStates, core::RS_SHADE_MODE,
+                        static_cast<u32>(core::ShadeMode::Gouraud)) ==
+      static_cast<u32>(core::ShadeMode::Flat);
   // R-FORMAT-13: alpha-to-coverage is driven by the cross-vendor render-state
   // hack on D3DRS_ADAPTIVETESS_Y. Writing the ATOC FOURCC (or the ATI A2M1
   // alias) enables it; 0, the A2M0 alias, or any other value leaves it
@@ -640,6 +650,9 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.alphaTestFunc = state::resolveFragmentAlphaTestMode(input.renderStates);
   key.alphaTestActive = key.alphaTestFunc != 0u;
   key.fogConfig = fogAllowed ? state::resolveFragmentFogConfig(input.renderStates) : 0u;
+  key.flatShading =
+      stateOr(core::RS_SHADE_MODE, static_cast<u32>(core::ShadeMode::Gouraud)) ==
+      static_cast<u32>(core::ShadeMode::Flat);
   const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
   const u32 pointSize = stateOr(core::RS_POINTSIZE, 0u);
   key.alphaToCoverage = convert::generated::alphaToCoverageEnabled(adaptiveTessY, pointSize);

@@ -102,12 +102,16 @@ std::uint64_t saturatingDelta(std::uint64_t curr, std::uint64_t prev) noexcept {
 
 }  // namespace
 
-std::string formatHudHeader(std::string_view version, bool airBackend, bool metalFxActive) {
+std::string formatHudHeader(std::string_view version, bool airBackend, bool metalFxActive,
+                            bool hdrActive) {
   std::string out = "dxmt9 ";
   out += version.empty() ? std::string_view("0.1.0") : version;
   out += airBackend ? " (Metal4/AIR" : " (Metal4/MSL";
   if (metalFxActive) {
     out += " | MetalFX";
+  }
+  if (hdrActive) {
+    out += " | HDR";
   }
   out += ")";
   return out;
@@ -146,7 +150,7 @@ HudOverlay::~HudOverlay() {
 }
 
 void HudOverlay::initialize(bool hudEnabled, util::HudDetailMode detail, std::string_view version,
-                            bool airBackend, bool metalFxActive) noexcept {
+                            bool airBackend, bool metalFxActive, bool hdrActive) noexcept {
   shutdown();
   if (!hudEnabled || !util::getenvFlag("MTL_HUD_ENABLED")) {
     return;
@@ -158,7 +162,7 @@ void HudOverlay::initialize(bool hudEnabled, util::HudDetailMode detail, std::st
     }
     hudProps_ = (void*)props;
     detail_ = detail;
-    const std::string header = formatHudHeader(version, airBackend, metalFxActive);
+    const std::string header = formatHudHeader(version, airBackend, metalFxActive, hdrActive);
     hudAddLabel(props, kLabelStatus, kAnchorDefaultGraph);
     hudUpdateLabel(props, kLabelStatus, header.c_str());
     if (detail_ == util::HudDetailMode::Full) {

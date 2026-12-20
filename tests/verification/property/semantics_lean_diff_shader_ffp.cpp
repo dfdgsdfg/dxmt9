@@ -336,16 +336,16 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
   }
 
   struct FlagCase {
-    bool useFc, fcFog, alpha, fog, sA, sF, lod, bank, ms, fw, fdw, ps;
+    bool useFc, fcFog, alpha, fog, sA, sF, lod, bank, ms, fw, fdw, ps, flat;
   };
   std::vector<FlagCase> flagCases;
   for (unsigned m = 0u; m < 16u; ++m) {
     flagCases.push_back({(m & 1u) != 0u, (m & 2u) != 0u, (m & 4u) != 0u, (m & 8u) != 0u, false,
-                         false, false, false, false, false, false, false});
+                         false, false, false, false, false, false, false, false});
   }
-  for (unsigned bit = 0u; bit < 8u; ++bit) {
+  for (unsigned bit = 0u; bit < 9u; ++bit) {
     flagCases.push_back({true, false, true, true, bit == 0u, bit == 1u, bit == 2u, bit == 3u,
-                         bit == 4u, bit == 5u, bit == 6u, bit == 7u});
+                         bit == 4u, bit == 5u, bit == 6u, bit == 7u, bit == 8u});
   }
   for (const auto& c : flagCases) {
     cmds.push_back("AIR_PIXEL_FLAGS " + std::to_string(c.useFc ? 1 : 0) + " " +
@@ -354,7 +354,7 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
                    std::to_string(c.sF ? 1 : 0) + " " + std::to_string(c.lod ? 1 : 0) + " " +
                    std::to_string(c.bank ? 1 : 0) + " " + std::to_string(c.ms ? 1 : 0) + " " +
                    std::to_string(c.fw ? 1 : 0) + " " + std::to_string(c.fdw ? 1 : 0) + " " +
-                   std::to_string(c.ps ? 1 : 0));
+                   std::to_string(c.ps ? 1 : 0) + " " + std::to_string(c.flat ? 1 : 0));
   }
 
   for (unsigned cv = 0u; cv < 2u; ++cv) {
@@ -417,15 +417,20 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
     unsigned long long expBits = ~0ull;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expBits), 1);
     const std::uint64_t got = shaders::generated::encodePixelAirFlagBits(
-        c.useFc, c.fcFog, c.alpha, c.fog, c.sA, c.sF, c.lod, c.bank, c.ms, c.fw, c.fdw, c.ps);
+        c.useFc, c.fcFog, c.alpha, c.fog, c.sA, c.sF, c.lod, c.bank, c.ms, c.fw, c.fdw, c.ps,
+        c.flat);
     CHECK_EQ(got, static_cast<std::uint64_t>(expBits));
   }
   // Explicit regression check for the R-VERIF-31 cache-collision fix:
   // useFunctionConstants=true, fcFogEligible=false MUST distinguish fogActive=false vs true.
   CHECK(shaders::generated::encodePixelAirFlagBits(true, false, false, false, false, false, false,
-                                                   false, false, false, false, false) !=
+                                                   false, false, false, false, false, false) !=
         shaders::generated::encodePixelAirFlagBits(true, false, false, true, false, false, false,
-                                                   false, false, false, false, false));
+                                                   false, false, false, false, false, false));
+  CHECK(shaders::generated::encodePixelAirFlagBits(false, false, false, false, false, false, false,
+                                                   false, false, false, false, false, false) !=
+        shaders::generated::encodePixelAirFlagBits(false, false, false, false, false, false, false,
+                                                   false, false, false, false, false, true));
 
   for (unsigned cv = 0u; cv < 2u; ++cv) {
     for (unsigned rs = 0u; rs <= 4u; ++rs) {

@@ -297,9 +297,12 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildStretch
   }
   perf::countPipelineCacheMiss(perf::PipelineKind::Stretch);
   const u32 sampleCountVal = key.sampleCount;
-  const u64 stretchHash = shaders::makeHash("stretch");
+  const u64 stretchHash = shaders::makeHash("stretch") ^ key.hash;
   const auto vsSrc = shaders::makeTexturedVertexSource(stretchHash);
-  const auto fsSrc = shaders::makeTexturedFragmentSource(stretchHash);
+  const auto fsSrc =
+      core::isYuvFormat(stretch.sourceFormat)
+          ? shaders::makeYuvStretchFragmentSource(stretchHash, stretch.sourceFormat, stretch.linear)
+          : shaders::makeTexturedFragmentSource(stretchHash);
   auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
   auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
   metal_base::MtlArchiveHandle archiveSnapshot =
@@ -344,11 +347,13 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildStretch
 }
 
 std::shared_future<metal_base::MtlRenderPipelineHandle> buildPresentPipeline(
-    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive) {
+    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive,
+    metal_base::PixelFormat dstPixelFormat) {
   metal_base::MtlArchiveHandle archiveSnapshot =
       (archive && *archive) ? *archive : metal_base::MtlArchiveHandle{};
   const bool archiveEnabled = archive != nullptr;
-  return submitPipelineBuild([device, opaqueAlpha, archiveSnapshot = std::move(archiveSnapshot),
+  return submitPipelineBuild([device, opaqueAlpha, dstPixelFormat,
+                              archiveSnapshot = std::move(archiveSnapshot),
                               archiveEnabled]() mutable {
     auto vsLib = shaders::makeLibrary(
         device, shaders::makeTexturedVertexSource(shaders::makeHash("present")));
@@ -358,7 +363,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> buildPresentPipeline(
     if (!vsLib || !fsLib) return metal_base::MtlRenderPipelineHandle{};
     metal_base::RenderPipelineDesc info{};
     info.raster_sample_count = 1;
-    info.colors[0].pixel_format = metal_base::PixelFormat::BGRA8Unorm;
+    info.colors[0].pixel_format = dstPixelFormat;
     info.colors[0].write_mask = std::to_underlying(metal_base::ColorWriteMask::All);
     info.rasterization_enabled = true;
     auto resolvedArchive = resolveArchiveForWorker(metal_base::MtlDeviceRef{device.handle},
@@ -386,11 +391,13 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> buildPresentPipeline(
 }
 
 std::shared_future<metal_base::MtlRenderPipelineHandle> buildGammaApplyPresentPipeline(
-    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive) {
+    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive,
+    metal_base::PixelFormat dstPixelFormat) {
   metal_base::MtlArchiveHandle archiveSnapshot =
       (archive && *archive) ? *archive : metal_base::MtlArchiveHandle{};
   const bool archiveEnabled = archive != nullptr;
-  return submitPipelineBuild([device, opaqueAlpha, archiveSnapshot = std::move(archiveSnapshot),
+  return submitPipelineBuild([device, opaqueAlpha, dstPixelFormat,
+                              archiveSnapshot = std::move(archiveSnapshot),
                               archiveEnabled]() mutable {
     auto vsLib = shaders::makeLibrary(
         device, shaders::makeTexturedVertexSource(shaders::makeHash("present-gamma")));
@@ -401,7 +408,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> buildGammaApplyPresentPi
     if (!vsLib || !fsLib) return metal_base::MtlRenderPipelineHandle{};
     metal_base::RenderPipelineDesc info{};
     info.raster_sample_count = 1;
-    info.colors[0].pixel_format = metal_base::PixelFormat::BGRA8Unorm;
+    info.colors[0].pixel_format = dstPixelFormat;
     info.colors[0].write_mask = std::to_underlying(metal_base::ColorWriteMask::All);
     info.rasterization_enabled = true;
     auto resolvedArchive = resolveArchiveForWorker(metal_base::MtlDeviceRef{device.handle},
@@ -423,6 +430,52 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> buildGammaApplyPresentPi
         metal_direct::setPipelineLabelDirect(
             pso,
             [NSString stringWithFormat:@"pso_present_gamma_%s", opaqueAlpha ? "opaque" : "alpha"]);
+      }
+    }
+    return pso;
+  });
+}
+
+std::shared_future<metal_base::MtlRenderPipelineHandle> buildHdrPresentPipeline(
+    metal_base::MtlDeviceHandle device, bool opaqueAlpha, bool sourceIsFloat, bool applyGamma,
+    metal_base::MtlArchiveHandle* archive) {
+  metal_base::MtlArchiveHandle archiveSnapshot =
+      (archive && *archive) ? *archive : metal_base::MtlArchiveHandle{};
+  const bool archiveEnabled = archive != nullptr;
+  return submitPipelineBuild([device, opaqueAlpha, sourceIsFloat, applyGamma,
+                              archiveSnapshot = std::move(archiveSnapshot),
+                              archiveEnabled]() mutable {
+    const std::string tag = std::string("present-hdr") + (opaqueAlpha ? "-op" : "-al") +
+                            (sourceIsFloat ? "-f" : "-u") + (applyGamma ? "-g" : "-n");
+    const u64 variantHash = shaders::makeHash(tag);
+    auto vsLib = shaders::makeLibrary(device, shaders::makeTexturedVertexSource(variantHash));
+    auto fsLib = shaders::makeLibrary(
+        device,
+        shaders::makeHdrPresentFragmentSource(variantHash, opaqueAlpha, sourceIsFloat, applyGamma));
+    if (!vsLib || !fsLib) return metal_base::MtlRenderPipelineHandle{};
+    metal_base::RenderPipelineDesc info{};
+    info.raster_sample_count = 1;
+    info.colors[0].pixel_format = metal_base::PixelFormat::RGBA16Float;
+    info.colors[0].write_mask = std::to_underlying(metal_base::ColorWriteMask::All);
+    info.rasterization_enabled = true;
+    auto resolvedArchive = resolveArchiveForWorker(metal_base::MtlDeviceRef{device.handle},
+                                                   std::move(archiveSnapshot), archiveEnabled);
+    metal_base::MtlArchiveRef archiveRef = resolvedArchive
+                                               ? metal_base::MtlArchiveRef{resolvedArchive.handle}
+                                               : metal_base::MtlArchiveRef{};
+    metal_async::Metal4RenderStageFunctions stages{};
+    stages.vertexLibrary = std::move(vsLib);
+    stages.fragmentLibrary = std::move(fsLib);
+    perf::countPipelineBuild(perf::PipelineKind::Present);
+    bool archiveHit = false;
+    auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef, archiveHit);
+    if (pso && !archiveHit) {
+      archive_prewarm::noteArchiveEntryCompiled();
+    }
+    if (pso) {
+      @autoreleasepool {
+        metal_direct::setPipelineLabelDirect(
+            pso, [NSString stringWithUTF8String:("pso_" + tag).c_str()]);
       }
     }
     return pso;

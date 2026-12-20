@@ -1378,7 +1378,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       activeMetal4_, presentOut.drawable.handle, presentOut.minPresentDuration,
       metal4::Metal4Context::CommitCompletionCallback{&MetalDirectBackendOps::onCbCompleted,
                                                       payload},
-      kNullObjHandle, 0u, /*serializeWithPrevious=*/false);
+      kNullObjHandle, 0u, /*serializeWithPrevious=*/false, presentOut.presentAtTime);
   if (lastCommittedMetal4Seq_ == 0u) {
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);

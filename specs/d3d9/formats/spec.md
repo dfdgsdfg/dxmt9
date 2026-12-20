@@ -168,7 +168,8 @@ behaviour in R-FORMAT-11..14, R-CORE-3.9).
 | `NVDB` | none — no Metal depth-bounds test | **Unsupported** | R-FORMAT-14. `CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`; correctness-neutral perf optimization, apps fall back. |
 | `RAWZ` | none | **Unsupported** | Legacy NVIDIA raw-depth read; no Metal path. |
 | `R2VB` | none | **Unsupported** | Legacy ATI render-to-vertex-buffer FOURCC; `CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`. |
-| `UYVY` / `YUY2` / `RGBG` / `GRGB` / `MET1` | none | **Unsupported** | Legacy video/packed YUV FOURCCs; no Metal equivalent (`CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`). |
+| `YV12` / `NV12` / `YUY2` / `UYVY` | Multi-plane `R8Unorm`/`RG8Unorm` or half-width `RGBA8Unorm` | **Optional** | Offscreen plain surface (`D3DRTYPE_SURFACE`, `usage=0`) with limited-range BT.601 `StretchRect` RGB decoding. |
+| `RGBG` / `GRGB` / `MET1` | none | **Unsupported** | Legacy video/packed FOURCCs; no Metal equivalent (`CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`). |
 | `ATI1` / `ATI2` | BC4_RUnorm / BC5_RGUnorm | **Required** | Compressed; see Compressed Texture Formats table. |
 
 R-FORMAT-15 fixes the Metal shader ABI for the three depth-as-texture formats.
