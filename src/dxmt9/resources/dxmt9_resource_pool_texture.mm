@@ -173,6 +173,12 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
         perf::countHeapDirectFallback();
       }
     }
+    if (!record.texture && desc.shared && desc.type == core::TextureType::TwoD &&
+        desc.pool == core::Pool::Default && record.physicalMipLevels == 1u &&
+        !core::isCompressedFormat(desc.format) && bpp >= 2u && bpp <= 16u) {
+      record.texture =
+          metal_direct::newSharedIoSurfaceTextureDirect(device, info, bpp, record.ioSurfaceId);
+    }
     if (!record.texture) {
       record.texture = metal_direct::newTextureDirect(device, info);
     }
@@ -196,8 +202,10 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
                     metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
     }
     // Private textures reach the device via staging-blit upload; Shared
-    // textures (including MANAGED on Apple Silicon UMA) use direct writes.
-    record.needsStagingBlit = (baseStorage == metal_base::ResourceOptions::StorageModePrivate);
+    // textures (including MANAGED on Apple Silicon UMA and IOSurface-backed
+    // cross-process shared textures) use direct writes.
+    record.needsStagingBlit = (record.ioSurfaceId == 0u) &&
+                              (baseStorage == metal_base::ResourceOptions::StorageModePrivate);
     record.gpuResourceId =
         metal_direct::textureGpuResourceId(metal_base::MtlTextureRef{record.texture.handle});
     record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
@@ -263,8 +271,61 @@ bool Pool::exportSharedTexture(core::TextureHandle handle, SharedTextureBacking&
     out.texture = record.texture;
     out.shaderReadTexture = record.shaderReadTexture;
     out.srgbShaderReadTexture = record.srgbShaderReadTexture;
+    out.ioSurfaceId = record.ioSurfaceId;
     out.needsStagingBlit = record.needsStagingBlit;
   });
+}
+
+u32 Pool::exportSharedTextureIoSurfaceId(core::TextureHandle handle) const {
+  u32 id = 0u;
+  (void)textureArena_.inspect(handle.value,
+                              [&](const TextureRecord& record) { id = record.ioSurfaceId; });
+  return id;
+}
+
+core::TextureHandle Pool::importSharedTextureFromIoSurfaceId(metal_base::MtlDeviceRef device,
+                                                             const core::BackendLimits& limits,
+                                                             const core::TextureDesc& desc,
+                                                             u32 ioSurfaceId) {
+  if (!device || ioSurfaceId == 0u || desc.type != core::TextureType::TwoD) {
+    return {};
+  }
+  const auto formatPolicy = convert::toFormatMetalPolicy(desc, limits);
+  metal_base::TextureDesc info{};
+  info.type = convert::toTextureType(desc.type, false);
+  info.pixel_format = formatPolicy.pixelFormat;
+  info.width = std::max(1u, desc.width);
+  info.height = std::max(1u, desc.height);
+  info.depth = 1u;
+  info.mipmap_level_count = 1u;
+  info.sample_count = 1u;
+  info.array_length = 1u;
+  info.options = metal_base::ResourceOptions::StorageModeShared;
+  info.usage = formatPolicy.usage;
+
+  SharedTextureBacking backing{};
+  backing.texture = metal_direct::importIoSurfaceTextureDirect(device, info, ioSurfaceId);
+  if (!backing.texture) {
+    return {};
+  }
+  backing.ioSurfaceId = ioSurfaceId;
+  backing.needsStagingBlit = false;
+  if (formatPolicy.needsShaderReadView) {
+    backing.shaderReadTexture = metal_direct::newTextureViewDirect(
+        metal_base::MtlTextureRef{backing.texture.handle}, info.pixel_format, info.type, 0, 1, 0,
+        convert::toShaderReadViewSliceCount(desc.type), formatPolicy.shaderReadSwizzle);
+  }
+  if (formatPolicy.supportsSrgbView) {
+    backing.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
+        metal_base::MtlTextureRef{backing.texture.handle}, formatPolicy.srgbPixelFormat, info.type,
+        0, 1, 0, convert::toShaderReadViewSliceCount(desc.type),
+        formatPolicy.needsShaderReadView
+            ? formatPolicy.shaderReadSwizzle
+            : metal_base::TextureSwizzleChannels{
+                  metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                  metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
+  }
+  return importSharedTexture(desc, backing);
 }
 
 core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
@@ -276,6 +337,7 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
   record.desc = desc;
   record.directShape = computeDirectTextureShape(desc.type, desc.format);
   record.physicalMipLevels = physicalTextureMipLevelCount(desc);
+  record.ioSurfaceId = backing.ioSurfaceId;
   record.texture = backing.texture;
   record.shaderReadTexture = backing.shaderReadTexture;
   record.srgbShaderReadTexture = backing.srgbShaderReadTexture;

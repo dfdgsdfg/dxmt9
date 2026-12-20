@@ -590,6 +590,27 @@ std::shared_ptr<Texture> Device::openSharedTexture(const std::shared_ptr<Texture
   return texture;
 }
 
+std::shared_ptr<Texture> Device::openSharedTextureByIoSurfaceId(const TextureDesc& desc,
+                                                                u32 ioSurfaceId) {
+  if (!upperDevice_ || ioSurfaceId == 0u) {
+    return {};
+  }
+  const auto handle = upperDevice_->importSharedTextureFromIoSurfaceId(desc, ioSurfaceId);
+  if (!handle) {
+    return {};
+  }
+  auto texture = std::make_shared<Texture>(shared_from_this(), handle, desc);
+  registerTexture(texture);
+  return texture;
+}
+
+u32 Device::exportSharedTextureIoSurfaceId(const std::shared_ptr<Texture>& source) const {
+  if (!source || !source->valid() || !upperDevice_) {
+    return 0u;
+  }
+  return upperDevice_->exportSharedTextureIoSurfaceId(source->handle());
+}
+
 void Device::registerTexture(const std::shared_ptr<Texture>& texture) {
   if (textures_.size() >= 256u && textures_.size() == textures_.capacity()) {
     std::erase_if(textures_, [](const std::weak_ptr<Texture>& w) { return w.expired(); });

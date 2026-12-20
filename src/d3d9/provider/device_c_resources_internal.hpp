@@ -82,6 +82,9 @@ std::unordered_map<uint64_t, SharedTextureEntry>& sharedTextures();
 std::unordered_map<uint64_t, SharedBufferEntry>& sharedBuffers();
 std::unordered_map<uint64_t, SharedSurfaceEntry>& sharedSurfaces();
 bool isDxmtSharedHandle(uint64_t handle);
+bool isDxmtIoSurfaceSharedHandle(uint64_t handle);
+uint64_t encodeIoSurfaceSharedHandle(uint32_t ioSurfaceId);
+uint32_t decodeIoSurfaceSharedHandle(uint64_t handle);
 uint64_t allocateSharedHandleLocked();
 
 bool isPalettizedD3DFormat(uint32_t format);

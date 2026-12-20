@@ -3,6 +3,7 @@
 // Unix/Objective-C++ direct Metal helpers used by Darwin-only .mm backend files.
 // Never include from headers reachable by Windows PE targets (src/d3d9/).
 
+#import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <objc/message.h>
@@ -243,6 +244,83 @@ inline metal_base::MtlTextureHandle newTextureDirect(metal_base::MtlDeviceRef de
   }
   id<MTLTexture> tex = [mtlDevice(device) newTextureWithDescriptor:desc];
   [desc release];
+  return adoptNewRetained<metal_base::MtlTextureHandle>(tex);
+}
+
+inline metal_base::MtlTextureHandle newSharedIoSurfaceTextureDirect(
+    metal_base::MtlDeviceRef device, const metal_base::TextureDesc& info, uint32_t bytesPerElement,
+    uint32_t& outIoSurfaceId) noexcept {
+  outIoSurfaceId = 0u;
+  if (!device || info.width == 0u || info.height == 0u || bytesPerElement == 0u ||
+      info.mipmap_level_count != 1u || info.type != metal_base::TextureType::Type2D) {
+    return {};
+  }
+  const uint64_t rawRow =
+      static_cast<uint64_t>(info.width) * static_cast<uint64_t>(bytesPerElement);
+  const uint64_t bytesPerRow = (rawRow + 15u) & ~uint64_t{15u};
+  const uint64_t allocSize = bytesPerRow * static_cast<uint64_t>(info.height);
+  if (bytesPerRow == 0u || allocSize == 0u || bytesPerRow > 0x7fffffffu ||
+      allocSize > 0x7fffffffu) {
+    return {};
+  }
+  @autoreleasepool {
+    NSDictionary* props = @{
+      (__bridge NSString*)kIOSurfaceWidth : @(info.width),
+      (__bridge NSString*)kIOSurfaceHeight : @(info.height),
+      (__bridge NSString*)kIOSurfaceBytesPerElement : @(bytesPerElement),
+      (__bridge NSString*)kIOSurfaceBytesPerRow : @(bytesPerRow),
+      (__bridge NSString*)kIOSurfaceAllocSize : @(allocSize),
+      @"IOSurfaceIsGlobal" : @YES,
+    };
+    IOSurfaceRef surface = IOSurfaceCreate((__bridge CFDictionaryRef)props);
+    if (!surface) {
+      return {};
+    }
+    metal_base::TextureDesc sharedInfo = info;
+    sharedInfo.options =
+        static_cast<metal_base::ResourceOptions>(metal_base::ResourceOptions::StorageModeShared);
+    MTLTextureDescriptor* desc = newMtlTextureDescriptor(sharedInfo);
+    if (!desc) {
+      CFRelease(surface);
+      return {};
+    }
+    id<MTLTexture> tex =
+        [mtlDevice(device) newTextureWithDescriptor:desc iosurface:surface plane:0];
+    [desc release];
+    if (tex) {
+      outIoSurfaceId = IOSurfaceGetID(surface);
+    }
+    CFRelease(surface);
+    return adoptNewRetained<metal_base::MtlTextureHandle>(tex);
+  }
+}
+
+inline metal_base::MtlTextureHandle importIoSurfaceTextureDirect(
+    metal_base::MtlDeviceRef device, const metal_base::TextureDesc& info,
+    uint32_t ioSurfaceId) noexcept {
+  if (!device || ioSurfaceId == 0u || info.width == 0u || info.height == 0u ||
+      info.mipmap_level_count != 1u || info.type != metal_base::TextureType::Type2D) {
+    return {};
+  }
+  IOSurfaceRef surface = IOSurfaceLookup(ioSurfaceId);
+  if (!surface) {
+    return {};
+  }
+  if (IOSurfaceGetWidth(surface) != info.width || IOSurfaceGetHeight(surface) != info.height) {
+    CFRelease(surface);
+    return {};
+  }
+  metal_base::TextureDesc sharedInfo = info;
+  sharedInfo.options =
+      static_cast<metal_base::ResourceOptions>(metal_base::ResourceOptions::StorageModeShared);
+  MTLTextureDescriptor* desc = newMtlTextureDescriptor(sharedInfo);
+  if (!desc) {
+    CFRelease(surface);
+    return {};
+  }
+  id<MTLTexture> tex = [mtlDevice(device) newTextureWithDescriptor:desc iosurface:surface plane:0];
+  [desc release];
+  CFRelease(surface);
   return adoptNewRetained<metal_base::MtlTextureHandle>(tex);
 }
 

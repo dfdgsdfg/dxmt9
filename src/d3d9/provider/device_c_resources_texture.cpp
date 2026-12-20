@@ -26,8 +26,11 @@ using namespace dxmt9::d3d9::devicec;
 
 using resources_detail::allocateSharedHandleLocked;
 using resources_detail::clearShadowLockState;
+using resources_detail::decodeIoSurfaceSharedHandle;
+using resources_detail::encodeIoSurfaceSharedHandle;
 using resources_detail::expandP8SubresourceToBackend;
 using resources_detail::initPalettizedTexture;
+using resources_detail::isDxmtIoSurfaceSharedHandle;
 using resources_detail::isDxmtSharedHandle;
 using resources_detail::isPalettizedD3DFormat;
 using resources_detail::kD3DFmtA8P8;
@@ -246,6 +249,7 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
     return nullptr;
   }
   std::shared_ptr<dxmt9::core::Texture> sharedSource;
+  uint32_t crossProcessIoSurfaceId = 0u;
   if (sharedHandle && *sharedHandle != 0u) {
     std::lock_guard lock(sharedResourceMutex());
     const auto entry = sharedTextures().find(*sharedHandle);
@@ -254,11 +258,17 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
         return nullptr;
       }
       sharedSource = entry->second.resource;
+    } else if (isDxmtIoSurfaceSharedHandle(*sharedHandle)) {
+      crossProcessIoSurfaceId = decodeIoSurfaceSharedHandle(*sharedHandle);
     } else if (isDxmtSharedHandle(*sharedHandle)) {
       return nullptr;
     }
   }
-  auto tex = sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
+  auto tex = sharedSource
+                 ? d->dev().openSharedTexture(sharedSource)
+                 : (crossProcessIoSurfaceId != 0u
+                        ? d->dev().openSharedTextureByIoSurfaceId(desc, crossProcessIoSurfaceId)
+                        : d->dev().createTexture(desc));
   if (!tex) {
     dxmt9DebugLog("device_create_texture failed device=%p", static_cast<void*>(d));
     return nullptr;
@@ -267,12 +277,14 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
                 tex->levelCount());
   auto* out = new D9CTexture{tex, d};
   out->d3dFormat = fmt;
-  out->sharedOpened = static_cast<bool>(sharedSource);
+  out->sharedOpened = static_cast<bool>(sharedSource) || (crossProcessIoSurfaceId != 0u);
   initPalettizedTexture(out, fmt);
   if (sharedHandle && *sharedHandle == 0u) {
     std::lock_guard lock(sharedResourceMutex());
-    const uint64_t handle = allocateSharedHandleLocked();
-    sharedTextures().emplace(handle, SharedTextureEntry{sharedSignature, tex});
+    const uint32_t ioSurfaceId = d->dev().exportSharedTextureIoSurfaceId(tex);
+    const uint64_t encodedIo = encodeIoSurfaceSharedHandle(ioSurfaceId);
+    const uint64_t handle = (encodedIo != 0u) ? encodedIo : allocateSharedHandleLocked();
+    sharedTextures().insert_or_assign(handle, SharedTextureEntry{sharedSignature, tex});
     *sharedHandle = handle;
   }
   if (outIdentity) *outIdentity = out->wireIdentity;

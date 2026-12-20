@@ -20,6 +20,7 @@
 //      - Production `toColorWriteMask` bit reversal (D3D9 R|B -> Metal R|B).
 
 #import <Foundation/Foundation.h>
+#import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
 
 #include "dxmt9/core.hpp"
@@ -948,6 +949,147 @@ fragment float4 fs_pos_t(VOut in [[stage_in]]) { return in.varying; }
   std::cout << "  Mipmap Upload (levels 0..4) & Pretransformed Varying GPU Grounding: PASS\n";
 }
 
+// ---------------------------------------------------------------------------
+// 6. Cross-Process IOSurface Shared Texture & FP Special Tolerance GPU Probes
+// ---------------------------------------------------------------------------
+void testCrossProcessIoSurfaceSharedTextureGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr NSUInteger kDim = 8;
+  NSDictionary* props = @{
+    (__bridge NSString*)kIOSurfaceWidth : @(kDim),
+    (__bridge NSString*)kIOSurfaceHeight : @(kDim),
+    (__bridge NSString*)kIOSurfaceBytesPerElement : @(4u),
+    (__bridge NSString*)kIOSurfaceBytesPerRow : @(kDim * 4u),
+    (__bridge NSString*)kIOSurfaceAllocSize : @(kDim * kDim * 4u),
+    @"IOSurfaceIsGlobal" : @YES,
+  };
+  IOSurfaceRef srcSurface = IOSurfaceCreate((__bridge CFDictionaryRef)props);
+  check(srcSurface != nullptr, "IOSurfaceCreate failed for cross-process shared texture probe");
+  const IOSurfaceID surfaceId = IOSurfaceGetID(srcSurface);
+  check(surfaceId != 0u, "IOSurfaceGetID returned 0");
+
+  MTLTextureDescriptor* td =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                         width:kDim
+                                                        height:kDim
+                                                     mipmapped:NO];
+  td.storageMode = MTLStorageModeShared;
+  td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+
+  id<MTLTexture> texA = [dev newTextureWithDescriptor:td iosurface:srcSurface plane:0];
+  CFRelease(srcSurface);
+  check(texA != nil, "failed to bind source IOSurface to Metal texture A");
+
+  // Render sentinel color (0.25, 0.75, 0.50, 1.0) into texA via Metal GPU clear.
+  {
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = texA;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    rpd.colorAttachments[0].clearColor = MTLClearColorMake(0.25, 0.75, 0.50, 1.0);
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+  }
+
+  // Open an independent Metal texture B by global IOSurfaceID (simulating cross-process import).
+  IOSurfaceRef importedSurface = IOSurfaceLookup(surfaceId);
+  check(importedSurface != nullptr, "IOSurfaceLookup failed for global IOSurfaceID");
+  id<MTLTexture> texB = [dev newTextureWithDescriptor:td iosurface:importedSurface plane:0];
+  CFRelease(importedSurface);
+  check(texB != nil, "failed to import IOSurface into independent Metal texture B");
+
+  // Sample texB on GPU into an RGBA32Float target and verify exact color transfer.
+  NSString* msl = @R"(
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 vs_io(uint vid [[vertex_id]]) {
+  float2 p[3] = { float2(-1, -1), float2(3, -1), float2(-1, 3) };
+  return float4(p[vid], 0, 1);
+}
+fragment float4 fs_io(texture2d<float> t [[texture(0)]]) {
+  constexpr sampler s(filter::nearest);
+  return t.sample(s, float2(0.5f, 0.5f));
+}
+)";
+  NSError* err = nil;
+  id<MTLLibrary> lib = [dev newLibraryWithSource:msl options:nil error:&err];
+  check(lib != nil, "failed to compile IOSurface probe MSL");
+  MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+  pd.vertexFunction = [lib newFunctionWithName:@"vs_io"];
+  pd.fragmentFunction = [lib newFunctionWithName:@"fs_io"];
+  pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+  check(pso != nil, "failed to create IOSurface probe PSO");
+
+  id<MTLTexture> rt = makeRgba32fTarget(dev, 4, 4);
+  id<MTLCommandBuffer> cb = [q commandBuffer];
+  MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+  rpd.colorAttachments[0].texture = rt;
+  rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+  rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+  [enc setRenderPipelineState:pso];
+  [enc setFragmentTexture:texB atIndex:0];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  const auto px = readRgba32f(rt, 4, 4)[0];
+  check(std::fabs(px[0] - 0.25f) < 0.01f && std::fabs(px[1] - 0.75f) < 0.01f &&
+            std::fabs(px[2] - 0.50f) < 0.01f && std::fabs(px[3] - 1.0f) < 0.01f,
+        "IOSurface cross-process shared texture GPU readback mismatch");
+
+  // FP special tolerance grounding on Apple GPU: saturate(NaN) == 0.0 and -0.0 == +0.0.
+  NSString* fpMsl = @R"(
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 vs_fp(uint vid [[vertex_id]]) {
+  float2 p[3] = { float2(-1, -1), float2(3, -1), float2(-1, 3) };
+  return float4(p[vid], 0, 1);
+}
+fragment float4 fs_fp(constant float4& c [[buffer(0)]]) {
+  float satNan = saturate(c.x);         // Metal/D3D9 saturate(NaN) -> 0.0
+  float negZeroEq = (c.y == 0.0f) ? 1.0f : 0.0f;
+  float rcpFinite = select(1.0f / c.z, 0.0f, c.z == 0.0f);
+  float mulZeroInf = select(c.z * c.w, 0.0f, c.z == 0.0f || c.w == 0.0f);
+  return float4(satNan, negZeroEq, rcpFinite, mulZeroInf);
+}
+)";
+  MTLCompileOptions* fpOpts = [[MTLCompileOptions alloc] init];
+  fpOpts.mathMode = MTLMathModeSafe;
+  id<MTLLibrary> fpLib = [dev newLibraryWithSource:fpMsl options:fpOpts error:&err];
+  check(fpLib != nil, "failed to compile FP special tolerance MSL");
+  MTLRenderPipelineDescriptor* fpPd = [[MTLRenderPipelineDescriptor alloc] init];
+  fpPd.vertexFunction = [fpLib newFunctionWithName:@"vs_fp"];
+  fpPd.fragmentFunction = [fpLib newFunctionWithName:@"fs_fp"];
+  fpPd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> fpPso = [dev newRenderPipelineStateWithDescriptor:fpPd error:&err];
+  check(fpPso != nil, "failed to create FP special tolerance PSO");
+
+  const float fpConsts[4] = {std::numeric_limits<float>::quiet_NaN(), -0.0f, 0.0f,
+                             std::numeric_limits<float>::infinity()};
+  id<MTLCommandBuffer> cb2 = [q commandBuffer];
+  MTLRenderPassDescriptor* rpd2 = [MTLRenderPassDescriptor renderPassDescriptor];
+  rpd2.colorAttachments[0].texture = rt;
+  rpd2.colorAttachments[0].loadAction = MTLLoadActionClear;
+  rpd2.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLRenderCommandEncoder> enc2 = [cb2 renderCommandEncoderWithDescriptor:rpd2];
+  [enc2 setRenderPipelineState:fpPso];
+  [enc2 setFragmentBytes:fpConsts length:sizeof(fpConsts) atIndex:0];
+  [enc2 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc2 endEncoding];
+  [cb2 commit];
+  [cb2 waitUntilCompleted];
+  const auto fpPx = readRgba32f(rt, 4, 4)[0];
+  check(fpPx[0] == 0.0f && fpPx[1] == 1.0f && fpPx[2] == 0.0f && fpPx[3] == 0.0f,
+        "FP special tolerance GPU readback mismatch");
+
+  std::cout << "  IOSurface Cross-Process Shared Texture & FP Special Tolerance GPU Grounding: "
+               "PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -969,6 +1111,7 @@ int main() {
       testFormatSwizzleAndWriteMaskGpuGrounding(dev, q);
       testInstancingNonUnitDivisorGpuGrounding(dev, q);
       testMipmapUploadAndPretransformedVaryingGpuGrounding(dev, q);
+      testCrossProcessIoSurfaceSharedTextureGpuGrounding(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "semantics_metal_gpu_oracle_spec FAIL: " << ex.what() << "\n";
       return 1;

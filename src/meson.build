@@ -18,6 +18,7 @@ if host_machine.system() == 'darwin'
   dxmt9_deps += dependency('appleframeworks', modules: [
     'AppKit',
     'Foundation',
+    'IOSurface',
     'Metal',
     'QuartzCore',
   ])

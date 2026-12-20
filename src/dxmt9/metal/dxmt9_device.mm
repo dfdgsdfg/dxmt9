@@ -191,6 +191,14 @@ public:
                                           const SharedTextureBacking& backing) override {
     return queue_.pool().importSharedTexture(desc, backing);
   }
+  std::uint32_t exportSharedTextureIoSurfaceId(core::TextureHandle handle) override {
+    return queue_.pool().exportSharedTextureIoSurfaceId(handle);
+  }
+  core::TextureHandle importSharedTextureFromIoSurfaceId(const core::TextureDesc& desc,
+                                                         std::uint32_t ioSurfaceId) override {
+    return queue_.pool().importSharedTextureFromIoSurfaceId(metalDevice(), limits_, desc,
+                                                            ioSurfaceId);
+  }
   bool exportSharedSurface(core::SurfaceHandle handle, SharedSurfaceBacking& out) override {
     return queue_.pool().exportSharedSurface(handle, out);
   }

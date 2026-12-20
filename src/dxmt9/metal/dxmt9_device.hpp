@@ -123,6 +123,11 @@ public:
                                                   const SharedTextureBacking&) {
     return {};
   }
+  virtual std::uint32_t exportSharedTextureIoSurfaceId(core::TextureHandle) { return 0u; }
+  virtual core::TextureHandle importSharedTextureFromIoSurfaceId(const core::TextureDesc&,
+                                                                 std::uint32_t) {
+    return {};
+  }
   virtual bool exportSharedSurface(core::SurfaceHandle, SharedSurfaceBacking&) { return false; }
   virtual core::SurfaceHandle importSharedSurface(const core::SurfaceDesc&,
                                                   const SharedSurfaceBacking&) {

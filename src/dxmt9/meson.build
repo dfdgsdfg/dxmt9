@@ -39,7 +39,7 @@ dxmt9_trace_lib = static_library(
 dxmt9_trace_dep = declare_dependency(
   link_with: dxmt9_trace_lib,
   include_directories: [dxmt9_runtime_root_inc],
-  dependencies: dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+  dependencies: dependency('appleframeworks', modules: ['Foundation', 'IOSurface', 'Metal']),
 )
 
 dxmt9_shader_service_core_srcs = files('shader/dxmt9_shader_service.cpp')

@@ -183,6 +183,7 @@ struct SharedTextureBacking {
   metal_base::MtlTextureHandle texture;
   metal_base::MtlTextureHandle shaderReadTexture;
   metal_base::MtlTextureHandle srgbShaderReadTexture;
+  std::uint32_t ioSurfaceId = 0u;
   bool needsStagingBlit = false;
 };
 
@@ -410,6 +411,7 @@ struct TextureRecord {
   // Keep that physical allocation fact out of TextureDesc: desc.levels is the
   // public subresource topology and is intentionally 1 for AUTOGEN.
   u32 physicalMipLevels = 1;
+  u32 ioSurfaceId = 0;
   metal_base::MtlTextureHandle texture;
   // Some D3D9 formats store compact Metal R/RG data but sample with expanded
   // channels (luminance replication, float missing channels as one, XRGB alpha
@@ -1366,6 +1368,11 @@ public:
   bool exportSharedTexture(core::TextureHandle handle, SharedTextureBacking& out) const;
   core::TextureHandle importSharedTexture(const core::TextureDesc& desc,
                                           const SharedTextureBacking& backing);
+  u32 exportSharedTextureIoSurfaceId(core::TextureHandle handle) const;
+  core::TextureHandle importSharedTextureFromIoSurfaceId(metal_base::MtlDeviceRef device,
+                                                         const core::BackendLimits& limits,
+                                                         const core::TextureDesc& desc,
+                                                         u32 ioSurfaceId);
 
   // Allocate a new surface record (render target / depth-stencil attachment).
   // For MSAA surfaces (sampleCount > 1), also allocates a matching resolve

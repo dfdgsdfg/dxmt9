@@ -244,7 +244,7 @@ semantics_metal_gpu_oracle_spec = executable(
   objcpp_args: ['-fobjc-arc'],
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep,
-    dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
+    dependency('appleframeworks', modules: ['Foundation', 'IOSurface', 'Metal'])],
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-semantics-metal-gpu-oracle-spec', semantics_metal_gpu_oracle_spec,

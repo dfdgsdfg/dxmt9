@@ -27,6 +27,7 @@ namespace dxmt9::d3d9::devicec::resources_detail {
 namespace {
 
 constexpr uint64_t kDxmtSharedHandlePrefix = 0xd9000000ull;
+constexpr uint64_t kDxmtIoSurfaceHandlePrefix = 0xd8000000ull;
 constexpr uint64_t kDxmtSharedHandleMask = 0xff000000ull;
 std::atomic<uint32_t> nextSharedHandle{1u};
 
@@ -72,6 +73,23 @@ std::unordered_map<uint64_t, SharedSurfaceEntry>& sharedSurfaces() {
 
 bool isDxmtSharedHandle(uint64_t handle) {
   return handle <= 0xffffffffull && (handle & kDxmtSharedHandleMask) == kDxmtSharedHandlePrefix;
+}
+
+bool isDxmtIoSurfaceSharedHandle(uint64_t handle) {
+  return handle <= 0xffffffffull &&
+         (handle & kDxmtSharedHandleMask) == kDxmtIoSurfaceHandlePrefix &&
+         (handle & 0x00ffffffull) != 0u;
+}
+
+uint64_t encodeIoSurfaceSharedHandle(uint32_t ioSurfaceId) {
+  if (ioSurfaceId == 0u || ioSurfaceId > 0x00ffffffu) {
+    return 0u;
+  }
+  return kDxmtIoSurfaceHandlePrefix | static_cast<uint64_t>(ioSurfaceId);
+}
+
+uint32_t decodeIoSurfaceSharedHandle(uint64_t handle) {
+  return isDxmtIoSurfaceSharedHandle(handle) ? static_cast<uint32_t>(handle & 0x00ffffffull) : 0u;
 }
 
 uint64_t allocateSharedHandleLocked() {

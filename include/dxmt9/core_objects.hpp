@@ -497,6 +497,9 @@ public:
   [[nodiscard]] std::shared_ptr<Surface> createSurface(const SurfaceDesc& desc);
   [[nodiscard]] std::shared_ptr<Buffer> openSharedBuffer(const std::shared_ptr<Buffer>& source);
   [[nodiscard]] std::shared_ptr<Texture> openSharedTexture(const std::shared_ptr<Texture>& source);
+  [[nodiscard]] std::shared_ptr<Texture> openSharedTextureByIoSurfaceId(const TextureDesc& desc,
+                                                                        u32 ioSurfaceId);
+  [[nodiscard]] u32 exportSharedTextureIoSurfaceId(const std::shared_ptr<Texture>& source) const;
   [[nodiscard]] std::shared_ptr<Surface> openSharedSurface(const std::shared_ptr<Surface>& source);
   [[nodiscard]] std::shared_ptr<Query> createQuery(QueryType type);
   [[nodiscard]] std::shared_ptr<SwapChain> createAdditionalSwapChain(
