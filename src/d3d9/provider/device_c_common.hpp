@@ -567,9 +567,14 @@ struct D9CBuffer {
 
   bool mayHaveVersionedBacking() const noexcept {
     // Matches Pool::BufferRecord::hasVersionedBacking() (Managed or Default+Dynamic).
-    return desc.pool == static_cast<uint32_t>(dxmt9::core::Pool::Managed) ||
-           (desc.pool == static_cast<uint32_t>(dxmt9::core::Pool::Default) &&
-            (desc.usage & dxmt9::core::UsageDynamic) != 0u);
+    // D9CBuffer::desc stores raw D3D9 D3DPOOL_* and D3DUSAGE_* flags
+    // (D3DUSAGE_DYNAMIC = 0x200), NOT normalized dxmt9::core::Usage* bits
+    // (where core::UsageDynamic == 0x8 collides with D3DUSAGE_WRITEONLY).
+    constexpr uint32_t kD3DPoolDefault = 0u;
+    constexpr uint32_t kD3DPoolManaged = 1u;
+    constexpr uint32_t kD3DUsageDynamic = 0x00000200u;
+    return desc.pool == kD3DPoolManaged ||
+           (desc.pool == kD3DPoolDefault && (desc.usage & kD3DUsageDynamic) != 0u);
   }
 
   explicit D9CBuffer(std::shared_ptr<dxmt9::core::Buffer> o, D9CDevice* d = nullptr)

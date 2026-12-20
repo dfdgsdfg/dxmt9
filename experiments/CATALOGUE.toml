@@ -758,6 +758,56 @@ wine_alternatives = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
 launcher_env = { WINEESYNC = "0" }
 
+# Note: AquaMark 3's 2003 ASProtect/.aqua packer hits an SEH unpack page fault
+# (00000180) before loading d3d9.dll under FEX WoW64 (hadron-0.4.1).
+[[app]]
+name = "app-d3d9-aquamark3"
+source = "https://archive.org/details/aqua-mark-3 (AquaMark 3, Massive Development Krass Engine D3D9.0 benchmark)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-aquamark3/aquamark.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b"
+launcher = "experiments/launchers/app-d3d9-aquamark3.sh"
+reference = "experiments/references/app-d3d9-aquamark3.png"
+features = ["freeware", "benchmark", "d3d9", "ffp", "vs_1_1", "ps_1_4", "ps_2_0", "krass-engine"]
+status = "exploratory"
+requires_wine = true
+window_title = "AquaMark"
+capture_delay_sec = 25.0
+run_timeout_sec = 90
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0" }
+
+[[app]]
+name = "app-d3d9-3dmark2001se"
+source = "https://benchmarks.ul.com/legacy-benchmarks (3DMark2001 SE Build 330, D3D8.1 wrapped to D3D9 via dxwrapper D3d8to9)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-3dmark2001se/3DMark2001SE.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3d8=n,b;quartz=d"
+launcher = "experiments/launchers/app-d3d9-3dmark2001se.sh"
+reference = "experiments/references/app-d3d9-3dmark2001se.png"
+features = ["freeware", "benchmark", "d3d8-via-d3d9", "dxwrapper", "ffp", "vs_1_1", "ps_1_1", "ps_1_4", "max-fx"]
+status = "exploratory"
+requires_wine = true
+window_title = "3DMark2001"
+capture_delay_sec = 30.0
+run_timeout_sec = 120
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0" }
+
 [[app]]
 name = "app-d3d9-ffxi-bench3"
 source = "Square Enix FINAL FANTASY XI Official Benchmark 3 (D3D8 wrapped to D3D9 via dxwrapper D3d8to9)"

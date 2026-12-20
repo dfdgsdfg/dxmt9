@@ -516,6 +516,35 @@ int main() {
   dxmt9c_factory_release(factory);
   unsetenv("DXMT9_RENDER_TAPE_CAPTURE");
   unsetenv("DXMT9_EXECUTION_LANE");
+  // Regression test: D9CBuffer::desc stores raw D3D9 D3DPOOL_* and D3DUSAGE_*
+  // (D3DUSAGE_DYNAMIC=0x200, D3DUSAGE_WRITEONLY=0x8), NOT core::Usage* bits.
+  {
+    constexpr uint32_t kD3DPoolDefault = 0u;
+    constexpr uint32_t kD3DPoolManaged = 1u;
+    constexpr uint32_t kD3DPoolSystemMem = 2u;
+    constexpr uint32_t kD3DPoolScratch = 3u;
+    constexpr uint32_t kD3DUsageWriteOnly = 0x00000008u;
+    constexpr uint32_t kD3DUsageDynamic = 0x00000200u;
+    D9CBuffer buf(nullptr, nullptr);
+    buf.desc.pool = kD3DPoolDefault;
+    buf.desc.usage = kD3DUsageDynamic;
+    require(buf.mayHaveVersionedBacking());
+    buf.desc.usage = kD3DUsageDynamic | kD3DUsageWriteOnly;
+    require(buf.mayHaveVersionedBacking());
+    buf.desc.usage = kD3DUsageWriteOnly;
+    require(!buf.mayHaveVersionedBacking());
+    buf.desc.usage = 0u;
+    require(!buf.mayHaveVersionedBacking());
+    buf.desc.pool = kD3DPoolManaged;
+    buf.desc.usage = 0u;
+    require(buf.mayHaveVersionedBacking());
+    buf.desc.pool = kD3DPoolSystemMem;
+    buf.desc.usage = kD3DUsageDynamic;
+    require(!buf.mayHaveVersionedBacking());
+    buf.desc.pool = kD3DPoolScratch;
+    buf.desc.usage = 0u;
+    require(!buf.mayHaveVersionedBacking());
+  }
   std::puts(
       "PASS: selector, unconditional DirectWire routing, query fence, Metal clear/draw pixels, "
       "drain/reset/teardown");
