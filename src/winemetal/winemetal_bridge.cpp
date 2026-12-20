@@ -34,23 +34,12 @@
 #include "log/log.hpp"
 #include "dxmt9/wineunixlib.h"
 #include "dxmt9_bridge_ops.generated.h"
+#include "wine_unixlib_loader.hpp"
 
 namespace {
 
-using WineUnloadUnixLibFn = NTSTATUS(WINAPI*)(unixlib_module_t lib);
 using WineUnixCallDispatcherVar = NTSTATUS(WINAPI*)(unixlib_handle_t handle, unsigned int code,
                                                     void* args);
-using WineInitUnixCallFn = NTSTATUS(WINAPI*)(void);
-using NtQueryVirtualMemoryFn = NTSTATUS(WINAPI*)(HANDLE process, const void* base_address,
-                                                 ULONG info_class, void* buffer, SIZE_T size,
-                                                 SIZE_T* result_size);
-using RtlDosPathNameToNtPathNameWithStatusFn = NTSTATUS(WINAPI*)(PCWSTR dos_name,
-                                                                 UNICODE_STRING* nt_name,
-                                                                 PWSTR* file_part, void* curdir);
-using RtlFreeUnicodeStringFn = void(WINAPI*)(UNICODE_STRING* string);
-
-constexpr ULONG kMemoryWineLoadUnixLib = 1000;
-constexpr ULONG kMemoryWineLoadUnixLibByName = 1002;
 
 enum class BridgeLocatorMode {
   Builtin,
@@ -110,9 +99,7 @@ struct BridgeState {
 #endif
   HMODULE ntdll = nullptr;
   WineUnixCallDispatcherVar dispatcher = nullptr;
-  NtQueryVirtualMemoryFn nt_query_virtual_memory = nullptr;
-  RtlDosPathNameToNtPathNameWithStatusFn rtl_dos_to_nt_path = nullptr;
-  RtlFreeUnicodeStringFn rtl_free_unicode_string = nullptr;
+  dxmt9::winemetal::WineUnixlibLoader loader{};
   unixlib_module_t module = 0;
   unixlib_handle_t handle = 0;
   NTSTATUS status = DXMT9_STATUS_NOT_SUPPORTED;
@@ -519,30 +506,15 @@ void bridgeTraceLog(const char* fmt, ...) {
   va_end(args);
 }
 
-template <typename T>
-T resolveProc(HMODULE module, const char* name) {
-  return dxmt9::util::resolveModuleSymbol<T>(reinterpret_cast<void*>(module), name);
-}
-
-NTSTATUS initializeDispatcherOnlyFallback(BridgeState& state) {
-  if (!state.dispatcher || !state.nt_query_virtual_memory) {
+NTSTATUS initializeBuiltinProvider(BridgeState& state) {
+  if (!state.dispatcher || !state.loader.available()) {
     return DXMT9_STATUS_NOT_SUPPORTED;
   }
-
-  // PE callers use the base info class. Wine's 32-bit wow64 ntdll translates it
-  // to the host-side wow64 query and selects __wine_unix_call_wow64_funcs.
   unixlib_handle_t handle = 0;
-  const HMODULE module = bridgeModuleHandle();
-  const NTSTATUS status =
-      state.nt_query_virtual_memory(GetCurrentProcess(), reinterpret_cast<void*>(module),
-                                    kMemoryWineLoadUnixLib, &handle, sizeof(handle), nullptr);
-  bridgeDebugLog("builtin unixlib lookup: info=%lu status=0x%08lx handle=0x%llx",
-                 static_cast<unsigned long>(kMemoryWineLoadUnixLib),
-                 static_cast<unsigned long>(status), static_cast<unsigned long long>(handle));
-  if (status != DXMT9_STATUS_SUCCESS || !handle) {
-    return status == DXMT9_STATUS_SUCCESS ? DXMT9_STATUS_DLL_NOT_FOUND : status;
+  const NTSTATUS status = state.loader.loadBuiltin(bridgeModuleHandle(), &handle);
+  if (status != DXMT9_STATUS_SUCCESS) {
+    return status;
   }
-
   state.handle = handle;
   state.module = 0;
   return DXMT9_STATUS_SUCCESS;
@@ -550,18 +522,6 @@ NTSTATUS initializeDispatcherOnlyFallback(BridgeState& state) {
 
 bool runtimeProviderFallbackAllowed() {
   return dxmt9::util::getenvFlag("DXMT9_ALLOW_RUNTIME_PROVIDER_FALLBACK");
-}
-
-UNICODE_STRING makeUnicodeString(const std::wstring& value) {
-  UNICODE_STRING result{};
-  const auto bytes = value.size() * sizeof(WCHAR);
-  if (bytes > 0xfffc) {
-    return result;
-  }
-  result.Length = static_cast<USHORT>(bytes);
-  result.MaximumLength = static_cast<USHORT>(bytes + sizeof(WCHAR));
-  result.Buffer = const_cast<WCHAR*>(value.c_str());
-  return result;
 }
 
 std::wstring getEnvironmentString(const WCHAR* name) {
@@ -595,84 +555,39 @@ std::wstring moduleSiblingPath(HMODULE module, const WCHAR* leaf) {
   return path;
 }
 
-NTSTATUS loadUnixlibByName(BridgeState& state, const UNICODE_STRING& name, const char* label) {
-  if (!state.dispatcher || !state.nt_query_virtual_memory) {
+NTSTATUS loadAppLocalUnixlib(BridgeState& state) {
+  if (!state.dispatcher || !state.loader.available()) {
     return DXMT9_STATUS_NOT_SUPPORTED;
   }
-  if (!name.Buffer) {
-    return DXMT9_STATUS_INVALID_PARAMETER;
-  }
-
-  UINT64 result[2] = {};
-  const NTSTATUS status = state.nt_query_virtual_memory(
-      GetCurrentProcess(), &name, kMemoryWineLoadUnixLibByName, result, sizeof(result), nullptr);
-  bridgeDebugLog(
-      "provider candidate[%s]: info=%lu name=%ls status=0x%08lx module=0x%llx handle=0x%llx", label,
-      static_cast<unsigned long>(kMemoryWineLoadUnixLibByName),
-      name.Buffer ? name.Buffer : L"(null)", static_cast<unsigned long>(status),
-      static_cast<unsigned long long>(result[0]), static_cast<unsigned long long>(result[1]));
-  if (status != DXMT9_STATUS_SUCCESS || !result[1]) {
-    return status == DXMT9_STATUS_SUCCESS ? DXMT9_STATUS_DLL_NOT_FOUND : status;
-  }
-
-  state.module = static_cast<unixlib_module_t>(result[0]);
-  state.handle = static_cast<unixlib_handle_t>(result[1]);
-  return DXMT9_STATUS_SUCCESS;
-}
-
-NTSTATUS loadUnixlibExplicitPath(BridgeState& state, const std::wstring& path, const char* label) {
-  if (path.empty()) {
-    return DXMT9_STATUS_DLL_NOT_FOUND;
-  }
-
-  UNICODE_STRING nt_name{};
-  bool converted = false;
-  if (state.rtl_dos_to_nt_path) {
-    const NTSTATUS convert_status =
-        state.rtl_dos_to_nt_path(path.c_str(), &nt_name, nullptr, nullptr);
-    bridgeDebugLog("provider candidate[%s]: path=%ls nt-convert-status=0x%08lx", label,
-                   path.c_str(), static_cast<unsigned long>(convert_status));
-    converted = convert_status == DXMT9_STATUS_SUCCESS;
-  }
-
-  if (!converted) {
-    nt_name = makeUnicodeString(path);
-  }
-
-  const NTSTATUS status = loadUnixlibByName(state, nt_name, label);
-  if (converted && state.rtl_free_unicode_string) {
-    state.rtl_free_unicode_string(&nt_name);
-  }
-  return status;
-}
-
-NTSTATUS loadAppLocalUnixlib(BridgeState& state) {
   NTSTATUS last_status = DXMT9_STATUS_DLL_NOT_FOUND;
 
   const std::wstring env_path = getEnvironmentString(L"DXMT9_WINEMETAL_SO");
   if (!env_path.empty()) {
-    last_status = loadUnixlibExplicitPath(state, env_path, "env");
+    last_status = state.loader.loadExplicitPath(env_path, "env", &state.module, &state.handle);
     if (last_status == DXMT9_STATUS_SUCCESS) {
       return last_status;
     }
   }
 
   const std::wstring module_path = moduleSiblingPath(bridgeModuleHandle(), L"winemetal_dxmt9.so");
-  last_status = loadUnixlibExplicitPath(state, module_path, "module-dir");
+  last_status =
+      state.loader.loadExplicitPath(module_path, "module-dir", &state.module, &state.handle);
   if (last_status == DXMT9_STATUS_SUCCESS) {
     return last_status;
   }
 
   const std::wstring exe_path = moduleSiblingPath(nullptr, L"winemetal_dxmt9.so");
-  last_status = loadUnixlibExplicitPath(state, exe_path, "exe-dir");
+  last_status = state.loader.loadExplicitPath(exe_path, "exe-dir", &state.module, &state.handle);
   if (last_status == DXMT9_STATUS_SUCCESS) {
     return last_status;
   }
 
   if (runtimeProviderFallbackAllowed()) {
     const std::wstring name = L"winemetal_dxmt9.so";
-    const UNICODE_STRING unixlib_name = makeUnicodeString(name);
-    last_status = loadUnixlibByName(state, unixlib_name, "runtime-by-name");
+    const UNICODE_STRING unixlib_name =
+        dxmt9::winemetal::WineUnixlibLoader::makeUnicodeString(name);
+    last_status =
+        state.loader.loadByName(unixlib_name, "runtime-by-name", &state.module, &state.handle);
     if (last_status == DXMT9_STATUS_SUCCESS) {
       return last_status;
     }
@@ -702,23 +617,17 @@ void initializeBridgeState(BridgeState& state) {
                    reinterpret_cast<void*>(state.dispatcher));
   }
 
-  state.nt_query_virtual_memory =
-      resolveProc<NtQueryVirtualMemoryFn>(state.ntdll, "NtQueryVirtualMemory");
-  state.rtl_dos_to_nt_path = resolveProc<RtlDosPathNameToNtPathNameWithStatusFn>(
-      state.ntdll, "RtlDosPathNameToNtPathName_U_WithStatus");
-  state.rtl_free_unicode_string =
-      resolveProc<RtlFreeUnicodeStringFn>(state.ntdll, "RtlFreeUnicodeString");
-
-  if (!state.dispatcher || !state.nt_query_virtual_memory) {
+  state.loader = dxmt9::winemetal::WineUnixlibLoader::probe(state.ntdll);
+  if (!state.dispatcher || !state.loader.available()) {
     state.status = DXMT9_STATUS_NOT_SUPPORTED;
-    bridgeDebugLog("initialize(%ls): missing dispatcher=%p or NtQueryVirtualMemory=%p",
+    bridgeDebugLog("initialize(%ls): missing dispatcher=%p or WineUnixlibLoader capabilities=0x%x",
                    state.module_name, reinterpret_cast<void*>(state.dispatcher),
-                   reinterpret_cast<void*>(state.nt_query_virtual_memory));
+                   static_cast<unsigned>(state.loader.capabilities));
     return;
   }
 
   if (state.locator_mode == BridgeLocatorMode::Builtin) {
-    state.status = initializeDispatcherOnlyFallback(state);
+    state.status = initializeBuiltinProvider(state);
     if (state.status == DXMT9_STATUS_SUCCESS) {
       bridgeDebugLog("initialize(%ls): builtin provider handle=0x%llx dispatcher=%p",
                      state.module_name, static_cast<unsigned long long>(state.handle),

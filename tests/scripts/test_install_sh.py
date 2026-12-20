@@ -215,6 +215,30 @@ class InstallShTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
                 self.assertEqual((native_dir / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-arm64x")
 
+    def test_legacy_unqualified_provenance_cleanup_preserves_upstream(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root)
+            game = root / "GameLegacy"
+            game.mkdir()
+            make_synthetic_pe(game / "Game64.exe", is_64bit=True)
+            # Legacy dxmt9-owned winemetal.dll vs upstream DXMT winemetal.so.
+            (game / "winemetal.dll").write_bytes(b"MZ...dxmt9_winemetal_unix_call...dxmt9")
+            (game / "winemetal.so").write_bytes(b"MachO...WMTCreateMetalDevice...upstream-dxmt")
+
+            res = subprocess.run(
+                [str(bundle / "install.sh"), str(game), "--cleanup-legacy-dxmt9"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertFalse((game / "winemetal.dll").exists())
+            self.assertTrue((game / "winemetal.so").exists())
+            self.assertIn("upstream-dxmt", (game / "winemetal.so").read_text(encoding="utf-8"))
+            self.assertTrue((game / "winemetal_dxmt9.dll").exists())
+            self.assertTrue((game / "winemetal_dxmt9.so").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

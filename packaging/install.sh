@@ -6,7 +6,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 usage() {
   cat <<'EOF'
 Usage:
-  ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--wine-prefix <dir>] [--retina-mode off|on] [--wine-bin <path>] [--backup] [--uninstall]
+  ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--wine-prefix <dir>] [--retina-mode off|on] [--wine-bin <path>] [--backup] [--cleanup-legacy-dxmt9] [--uninstall]
   ./install.sh --clear-cache [--cache-dir <dir>]
 
 Options:
@@ -18,6 +18,9 @@ Options:
   --retina-mode off|on  Override RetinaMode when used with --wine-prefix (default: off)
   --wine-bin <path>     Explicit wine executable for --wine-prefix registry setup
   --backup              Back up existing files as <name>.dxmt9-bak before overwriting
+  --cleanup-legacy-dxmt9
+                        Remove only dxmt9-owned legacy unqualified winemetal.dll/so
+                        (never removes upstream DXMT or unknown winemetal binaries)
   --uninstall           Remove dxmt9-owned files from <game-dir> and restore backups
   --clear-cache         Delete only dxmt9-shaders-v*.metallib-archive* cache files
   --cache-dir <dir>     Explicit shader cache directory for --clear-cache
@@ -271,6 +274,42 @@ apply_wine_retina_mode() {
   printf 'Set Wine Mac Driver RetinaMode=%s in %s\n' "$retina_val" "$wine_prefix"
 }
 
+classify_legacy_winemetal() {
+  artifact="$1"
+  [ -f "$artifact" ] || { printf 'absent\n'; return 0; }
+  # Identify dxmt9-owned legacy unqualified winemetal.{dll,so} by explicit
+  # dxmt9 ABI markers; anything else (upstream DXMT or unknown) is preserved.
+  if LC_ALL=C grep -aqE 'dxmt9_winemetal_unix_call|dxmt9c_factory_create|dxmt9-winemetal-v1|DXMT9_WINEMETAL_SO' "$artifact" 2>/dev/null; then
+    printf 'dxmt9-legacy\n'
+  else
+    printf 'foreign\n'
+  fi
+}
+
+handle_legacy_unqualified_artifacts() {
+  dir="$1"
+  cleanup="$2"
+  for legacy_name in winemetal.dll winemetal.so; do
+    legacy_path="$dir/$legacy_name"
+    [ -e "$legacy_path" ] || continue
+    owner=$(classify_legacy_winemetal "$legacy_path")
+    if [ "$owner" = "dxmt9-legacy" ]; then
+      if [ "$cleanup" -eq 1 ]; then
+        if [ "$BACKUP" -eq 1 ] && [ ! -e "$legacy_path.dxmt9-bak" ]; then
+          mv -- "$legacy_path" "$legacy_path.dxmt9-bak"
+        else
+          rm -f -- "$legacy_path"
+        fi
+        printf 'Removed legacy dxmt9-owned %s\n' "$legacy_path"
+      else
+        printf 'note: legacy dxmt9-owned %s detected (re-run with --cleanup-legacy-dxmt9 to remove)\n' "$legacy_path" >&2
+      fi
+    else
+      printf 'note: preserving non-dxmt9 %s (provenance=%s)\n' "$legacy_path" "$owner" >&2
+    fi
+  done
+}
+
 GAME_DIR=""
 ARCH="auto"
 WINE_ARCH="auto"
@@ -278,6 +317,7 @@ WINE_PREFIX=""
 RETINA_MODE=""
 WINE_BIN=""
 BACKUP=0
+CLEANUP_LEGACY=0
 UNINSTALL=0
 CLEAR_CACHE=0
 CACHE_DIR=""
@@ -311,6 +351,10 @@ while [ $# -gt 0 ]; do
       ;;
     --backup)
       BACKUP=1
+      shift
+      ;;
+    --cleanup-legacy-dxmt9)
+      CLEANUP_LEGACY=1
       shift
       ;;
     --uninstall)
@@ -438,6 +482,7 @@ for dep in libc++.dll libunwind.dll; do
   fi
 done
 install_one "$UNIX_SO" "$GAME_DIR/winemetal_dxmt9.so"
+handle_legacy_unqualified_artifacts "$GAME_DIR" "$CLEANUP_LEGACY"
 
 if [ -n "$RETINA_MODE" ] && [ -z "$WINE_PREFIX" ]; then
   printf 'error: --retina-mode requires --wine-prefix <dir>\n' >&2

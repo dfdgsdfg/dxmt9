@@ -159,6 +159,22 @@ def lane_pairs_with_unix(lane: PeLane, unix_arch: str) -> bool:
     return False
 
 
+def validate_metal_surface_protocol(protocol: str) -> str:
+    if protocol in ("wine-surface-unixcall-v1", "extescape-v1"):
+        return protocol
+    for prefix in ("legacy-macdrv-symbols:", "winehq-owned-layer:"):
+        if protocol.startswith(prefix):
+            runtime_id = protocol[len(prefix):].strip()
+            if runtime_id:
+                return protocol
+            raise ValueError(f"metal_surface_protocol requires a non-empty <runtime-id>: {protocol!r}")
+    raise ValueError(
+        f"unsupported or unqualified metal_surface_protocol: {protocol!r} "
+        "(expected wine-surface-unixcall-v1, extescape-v1, "
+        "legacy-macdrv-symbols:<runtime-id>, or winehq-owned-layer:<runtime-id>)"
+    )
+
+
 def build_manifest(
     output_dir: Path,
     lanes: list[PeLane],
@@ -167,7 +183,9 @@ def build_manifest(
     version: str = "0.1.0",
     extra_unix_providers: list[tuple[str, Path]] | None = None,
     universal_unix: bool = False,
+    metal_surface_protocol: str = "wine-surface-unixcall-v1",
 ) -> dict[str, Any]:
+    validated_protocol = validate_metal_surface_protocol(metal_surface_protocol)
     unix_providers: list[tuple[str, Path]] = [(unix_arch, unix_build_dir)]
     seen_arches = {unix_arch}
     for extra_arch, extra_dir in extra_unix_providers or ():
@@ -215,16 +233,20 @@ def build_manifest(
             })
 
     manifest: dict[str, Any] = {
-        "schema": 1,
+        "schema": 2,
         "mode": "app-local",
         "version": version,
         "bridge_abi_hash": abi_hash,
         "provider_schema": "dxmt9-winemetal-v1",
+        "required_capabilities": {
+            "unixlib_loader": "by-name-v1",
+            "metal_surface_protocol": validated_protocol,
+        },
+        "d3d9_export_profile": "windows-d3d9-by-wine-tests",
         "has_wow64_unix_call_table": any(
             binary_contains(path, b"__wine_unix_call_wow64_funcs")
             for path in packaged_unix_paths.values()
         ),
-        "min_wine_unixlib_feature": "MemoryWineLoadUnixLibByName",
         "variants": variants,
     }
     if universal_artifact is not None:
@@ -262,6 +284,15 @@ def parse_args() -> argparse.Namespace:
         "--version",
         default="0.1.0",
         help="Version string recorded in dxmt9-deploy.json.",
+    )
+    parser.add_argument(
+        "--metal-surface-protocol",
+        default="wine-surface-unixcall-v1",
+        help=(
+            "Required Metal surface protocol recorded in required_capabilities "
+            "(wine-surface-unixcall-v1, extescape-v1, legacy-macdrv-symbols:<runtime-id>, "
+            "or winehq-owned-layer:<runtime-id>)."
+        ),
     )
     parser.add_argument("--clean", action="store_true", help="Remove output directory first.")
     return parser.parse_args()
@@ -321,6 +352,7 @@ def main() -> int:
         version=args.version,
         extra_unix_providers=extra_unix_providers,
         universal_unix=args.universal_unix,
+        metal_surface_protocol=args.metal_surface_protocol,
     )
     packaging_dir = REPO_ROOT / "packaging"
     for bundle_name in ("dxmt9.conf", "README.txt", "install.sh"):

@@ -120,12 +120,31 @@ class Arm64PackagingTests(unittest.TestCase):
                     "arm64x-on-aarch64-unix",
                 },
             )
+            self.assertEqual(manifest["schema"], 2)
+            self.assertEqual(manifest["d3d9_export_profile"], "windows-d3d9-by-wine-tests")
+            self.assertEqual(
+                manifest["required_capabilities"],
+                {
+                    "unixlib_loader": "by-name-v1",
+                    "metal_surface_protocol": "wine-surface-unixcall-v1",
+                },
+            )
+            self.assertNotIn("min_wine_unixlib_feature", manifest)
             self.assertIn("universal_unix_provider", manifest)
             univ_so = out_dir / manifest["universal_unix_provider"]["path"]
             self.assertTrue(univ_so.is_file())
             lipo_info = subprocess.check_output(["lipo", "-info", str(univ_so)], text=True)
             self.assertIn("x86_64", lipo_info)
             self.assertIn("arm64", lipo_info)
+
+            # Schema v2 protocol validation must reject unqualified or empty-id protocols.
+            for bad_proto in ("legacy-macdrv-symbols", "legacy-macdrv-symbols:", "winehq-owned-layer", "winehq-owned-layer: "):
+                with self.assertRaises(ValueError):
+                    package_app_local.validate_metal_surface_protocol(bad_proto)
+            self.assertEqual(
+                package_app_local.validate_metal_surface_protocol("winehq-owned-layer:winehq-11.5"),
+                "winehq-owned-layer:winehq-11.5",
+            )
 
     def test_audit_winemetal_install_names_fat_macho(self) -> None:
         if sys.platform != "darwin":
