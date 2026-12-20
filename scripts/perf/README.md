@@ -68,7 +68,5 @@ runtime tests (their unit tests live in `tests/scripts/`).
   qualify the 66-cell actual-PE constant-setter matrix.
 - `run_pe_draw_parent_economy.py` / `summarize_pe_draw_parent_economy.py` — run
   and qualify the 27-cell public-COM setter/primitive/indexed matrix.
-- `run_dx9_present_policy_ab.py` — A/B compare present policies across apps for
-  `specs/benchmarks/`.
 - `summarize_stkcop_fps.py` — summarize S.T.A.L.K.E.R. Call of Pripyat benchmark
   FPS windows and late stalls.

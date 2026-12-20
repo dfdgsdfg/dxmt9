@@ -35,7 +35,7 @@ exp_winctl_binary() {
   if [[ "$(exp_wine_unix_dir)" == */aarch64-unix ]]; then
     arch=x86
   fi
-  printf '%s\n' "$exp_repo_root/experiments/apps/tool-winctl/tool-winctl-$arch.exe"
+  printf '%s\n' "$exp_repo_root/tools/winctl/tool-winctl-$arch.exe"
 }
 
 exp_configure_wine() {
@@ -243,21 +243,4 @@ exp_run_wine_binary() {
       "$DXMT9_EXPERIMENT_WINE_BIN" "$binary" "$@"
     )
   fi
-}
-
-exp_run_d3d9_intent_probe() {
-  local mode=$1
-  shift || true
-
-  local source_path="$exp_repo_root/experiments/apps/conf-d3d9-intent-probe/conf-d3d9-intent-probe.cpp"
-  if [[ ! -f "$source_path" ]]; then
-    exp_log "conf-d3d9-intent-probe source/build lane unavailable: missing $source_path"
-    exp_log "not running generated/ignored binary: ${DXMT9_EXPERIMENT_BINARY:-<unset>}"
-    exit 2
-  fi
-
-  exp_stage_dxmt9
-  export DXMT9_EXPERIMENT_WORKDIR
-  DXMT9_EXPERIMENT_WORKDIR=$(dirname -- "$DXMT9_EXPERIMENT_BINARY")
-  exp_run_wine_binary "$DXMT9_EXPERIMENT_BINARY" "$mode" "$@"
 }

@@ -9,39 +9,31 @@ Per-app or synthetic-probe shell launchers invoked by
 
 - `common.sh` — sourced by every launcher; provides `exp_stage_dxmt9`,
   `exp_run_wine_binary`, prefix discovery, capture/log hooks.
-- `conf-d3d9-fast-sanity.sh` — bundle launcher for the 5 d9vk fast-sanity apps
-  (`conf-d3d9-clear`, `conf-d3d9-buffer`, etc.), shared rather than
-  per-app.
+- `3dmark_lane_presets.sh` — named preset resolver shared by the 3DMark
+  launchers (`gt1`, `gt2`, `hdr1`, `cpu`, etc.).
 
-## App-bound launchers (1 per CATALOGUE entry)
+## Smoke fixture
 
-D3D9 SDK / DXUT / third-party samples:
+- `conf-d3d9-triangle.sh` — lightweight self-validating Wine/WoW64/tracing
+  smoke fixture (`tests/integration/d3d9_triangle/`).
 
-- `sample-d3d9-basic-hlsl.sh` — DX SDK sample-d3d9-basic-hlsl.
-- `sample-d3d9-tutorial07.sh` — DX SDK sample-d3d9-tutorial07 (skinned mesh).
-- `sample-d3d9-hdr-formats.sh` — DX SDK sample-d3d9-hdr-formats (FP16/FP32 RT).
-- `sample-d3d9-dxut-simple.sh` — DXUT framework simple sample.
-- `sample-d3d9-irrlicht-lights.sh` — Irrlicht engine managed-lights demo.
+## Commercial / 3rd-party titles (require external payload/prefix)
 
-Self-authored apps:
-
-- `conf-d3d9-srgb-texture.sh` — conf-d3d9-intent-probe `srgbtexture` mode.
-- `conf-d3d9-float-texture.sh` — conf-d3d9-intent-probe `float-texture` mode.
-- `conf-d3d9-stream-source.sh` — conf-d3d9-intent-probe `stream-source` mode.
-- `conf-d3d9-shademode-provoking.sh` — conf-d3d9-intent-probe `shademode-provoking` mode.
-- `conf-d3d9-pointsize.sh` — conf-d3d9-intent-probe `pointsize-policy` mode.
-- `conf-d3d9-yuv-format.sh` — conf-d3d9-intent-probe `yuv-format-policy` mode.
-- `conf-d3d9-vendor-format.sh` — conf-d3d9-intent-probe `vendor-format-policy` mode.
-- `sample-d3d9-multitexture-terrain.sh` — multitexture terrain demo.
-- `sample-d3d9-water-rt.sh` — water render-target / refraction demo.
-- `conf-d3d9-wsi-present.sh` — minimal WSI present smoke (CI bootstrap).
-
-Commercial / 3rd-party titles (require external prefix):
-
-- `app-d3d9-3dmark05.sh` — 3DMark05 (external prefix; named graphics, CPU,
-  feature, and batch lanes).
-- `app-d3d9-3dmark06.sh` — 3DMark06 (external payload; named SM2, HDR/SM3,
-  CPU, feature, and batch lanes).
+- `app-d3d9-3dmark03.sh` — 3DMark03 v3.6.0.
+- `app-d3d9-3dmark05.sh` — 3DMark05 (named graphics, CPU, feature, and batch
+  lanes).
+- `app-d3d9-3dmark06.sh` — 3DMark06 (named SM2, HDR/SM3, CPU, feature, and
+  batch lanes).
+- `app-d3d9-3dmark2001se.sh` — 3DMark2001 SE (D3D8 wrapped via D3d8to9).
+- `app-d3d9-aquamark3.sh` — AquaMark 3.
+- `app-d3d9-dark-messiah-demo.sh` — Dark Messiah of Might and Magic demo.
+- `app-d3d9-dmc4-benchmark.sh` — Devil May Cry 4 Benchmark.
+- `app-d3d9-ffxi-bench3.sh` — Final Fantasy XI Official Benchmark 3.
+- `app-d3d9-ffxiv-arr-bench.sh` — Final Fantasy XIV: ARR Character Benchmark.
+- `app-d3d9-heaven-benchmark.sh` — Unigine Heaven Benchmark 4.0.
+- `app-d3d9-oblivion.sh` — The Elder Scrolls IV: Oblivion GOTY Deluxe.
+- `app-d3d9-re5-benchmark.sh` — Resident Evil 5 Benchmark.
+- `app-d3d9-sanctuary-benchmark.sh` — Unigine Sanctuary Demo v2.3.
 - `app-d3d9-sfiv-benchmark.sh` — Street Fighter IV Benchmark. The catalogue
   requests 1280×800 with VSync off and defaults Wine to MSYNC on / ESYNC off.
   [sfiv_config.py](../../scripts/run_apps/sfiv_config.py) updates the active Wine profile and saves
@@ -53,20 +45,10 @@ Commercial / 3rd-party titles (require external prefix):
   screen. Extend the capture delay for a [full result](../../agents/rules/experiment_sfiv.rules.md#result-screen-check).
   Use `menu` for manual selection or `direct` for historical short sampling
   runs with `-benchmark`, which can crash on the way to the result screen.
-
-## Synthetic perf probes (no app source — shared probe binary, parameter-driven)
-
-- `perf-d3d9-bridge-empty.sh` — bridge round-trip baseline (no draw work).
-- `perf-d3d9-chain-parametric.sh` — parametric chain length probe.
-- `perf-d3d9-depth-heavy.sh` — depth/Z heavy workload.
-- `perf-d3d9-encode-replay.sh` — encode-then-replay throughput.
-- `perf-d3d9-ffp-only.sh` — fixed-function pipeline only.
-- `perf-d3d9-many-draw.sh` — many small draws / draw-call throughput.
-- `perf-d3d9-multi-rt.sh` — MRT (multiple render target) workload.
-- `perf-d3d9-offscreen-heavy.sh` — offscreen render-target heavy.
-- `perf-d3d9-present-loop.sh` — present-only inner loop.
-- `perf-d3d9-present-only.sh` — present without encode (drawable cycle).
-- `perf-d3d9-skeletal.sh` — skeletal / skinned mesh probe.
+- `app-d3d9-stkcop-bench.sh` — S.T.A.L.K.E.R. Call of Pripyat Benchmark 1.6.02.
+- `app-d3d9-tlr-benchmark.sh` — The Last Remnant Benchmark.
+- `app-d3d9-tropics-benchmark.sh` — Unigine Tropics Demo v1.3.
+- `app-d3d9-valley-benchmark.sh` — Unigine Valley Benchmark 1.0.
 
 ## Conventions
 

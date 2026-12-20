@@ -18,8 +18,6 @@ BASELINE_STYLE_ROOTS = (
     "tests",
     "tools",
     "benchmarks",
-    "experiments/apps",
-    "experiments/shims",
 )
 SOURCE_EXTS = {".c", ".h", ".cpp", ".hpp", ".mm", ".m"}
 BATCH_SIZE = 200

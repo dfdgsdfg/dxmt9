@@ -266,7 +266,7 @@ def preflight(tag: str, scenes: tuple[Scene, ...] = SCENES, fex_l1: str = "fixed
     require(checked_binary(windows / "xtajit.dll", "arm64") == sha256_file(windows / "libwow64fex.dll"),
             "Hadron WoW64 is not using FEX")
     verify_fex_l1_configuration(wine.path)
-    helper = ROOT / "experiments/apps/tool-winctl/tool-winctl-x86.exe"
+    helper = ROOT / "tools/winctl/tool-winctl-x86.exe"
     checked_binary(helper, "x86")
     require(helper.stat().st_mtime >= helper.with_name("tool_winctl.cpp").stat().st_mtime,
             "rebuild tool-winctl-x86.exe")

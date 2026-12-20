@@ -36,7 +36,7 @@ class SfivConfigTests(unittest.TestCase):
             wrapper = scripts / "run_python.sh"
             wrapper.write_text('#!/bin/bash\nexec "$TEST_PYTHON" "$@"\n')
             wrapper.chmod(0o700)
-            helper = work / "experiments/apps/tool-winctl/tool-winctl-x64.exe"
+            helper = work / "tools/winctl/tool-winctl-x64.exe"
             helper.parent.mkdir(parents=True)
             helper.touch()
             wine = work / "wine"

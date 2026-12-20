@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Build the tool-winctl Win32 GUI automation helper (see
-# experiments/apps/tool-winctl/tool_winctl.cpp). Produces
+# tools/winctl/tool_winctl.cpp). Produces
 # tool-winctl-{x64,x86}.exe beside the source, matching the fixture layout
-# used by build_conf-d3d9-fast-sanity.sh.
+# used by build_conf-d3d9-triangle.sh.
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
@@ -22,7 +22,7 @@ build_one() {
     exit 1
   fi
 
-  local app_dir="$repo_root/experiments/apps/tool-winctl"
+  local app_dir="$repo_root/tools/winctl"
   set -x
   "$cxx" \
     -std=c++20 \

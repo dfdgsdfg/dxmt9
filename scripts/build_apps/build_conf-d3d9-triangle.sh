@@ -3,18 +3,13 @@ set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
-common_inc="$repo_root/experiments/apps/common"
+app_dir="$repo_root/tests/integration/d3d9_triangle"
 
 if [[ -d "$HOME/llvm-mingw/bin" ]]; then
   export PATH="$HOME/llvm-mingw/bin:$PATH"
 fi
 
 apps=(
-  "conf-d3d9-clear:conf_d3d9_clear.cpp:conf-d3d9-clear"
-  "conf-d3d9-buffer:conf_d3d9_buffer.cpp:conf-d3d9-buffer"
-  "conf-d3d9-ffp-quirks:conf_d3d9_ffp_quirks.cpp:conf-d3d9-ffp-quirks"
-  "conf-d3d9-ffp-texture:conf_d3d9_ffp_texture.cpp:conf-d3d9-ffp-texture"
-  "conf-d3d9-lock-matrix:conf_d3d9_lock_matrix.cpp:conf-d3d9-lock-matrix"
   "conf-d3d9-triangle:conf_d3d9_triangle.cpp:conf-d3d9-triangle"
 )
 
@@ -30,7 +25,6 @@ build_one() {
     exit 1
   fi
 
-  local app_dir="$repo_root/experiments/apps/$dir_name"
   local source_file="$app_dir/$source_name"
   local output_file="$app_dir/$output_stem-$arch.exe"
 
@@ -43,7 +37,7 @@ build_one() {
     -Wall \
     -Wextra \
     -Wno-unused-parameter \
-    -I"$common_inc" \
+    -I"$app_dir" \
     -o "$output_file" \
     "$source_file" \
     -ld3d9 \

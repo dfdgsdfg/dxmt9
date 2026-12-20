@@ -91,7 +91,7 @@ unattended runs use `DXMT9_3DMARK06_AUTORUN=1` (the CATALOGUE default for
 `app-d3d9-3dmark06` via `launcher_env`; export `0` for a manual-GUI run):
 the launcher waits for the
 `3DMark06 - <edition>` main window inside the prefix via
-`experiments/apps/tool-winctl`. For `gt1`, `gt2`, `hdr1`, and `hdr2`, it clears
+`tools/winctl`. For `gt1`, `gt2`, `hdr1`, and `hdr2`, it clears
 the Select Tests tree, checks exactly the requested row, accepts the dialog,
 and clicks the Run 3DMark button (control id 1). Other suite lanes retain the
 GUI-persisted selection. The path is focus-free and works with the window

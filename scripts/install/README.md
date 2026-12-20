@@ -9,5 +9,3 @@ Meson tests.
   prefix. This includes the `winemetal_dxmt9.so` unix provider target; perf env
   filters and Metal-side fixes live there, so stale copies can invalidate
   3DMark05 sidecar runs.
-- `install_heroic_experiment_prefix.sh` — orchestrates a full experiment
-  prefix bootstrap (build apps, install Wine bits, run smoke launchers).

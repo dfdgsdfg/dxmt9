@@ -69,7 +69,6 @@ experiments/prefixs/
 experiments/wine/*
 !experiments/wine/manifest.toml
 !experiments/wine/README.md
-experiments/apps/**/*.trace.txt
 *.log
 **/__pycache__
 specs/**/plan.md

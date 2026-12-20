@@ -3402,21 +3402,9 @@ area = "queries"
 owner = "core/queries"
 requirements = ["R-TEST-12.12"]
 acceptance = ["R-CORE-11.5(a): Event END completes real Clear/Draw without Present or readback supplying progress; pending polls preserve storage, reissue completes a new prefix, and exact clear/draw pixels match after completion; async plus diagnostic completion delay requires observed S_FALSE"]
-status = "partial"
-
-[[case.evidence]]
-lane = "builtin"
-arch = "x64"
-status = "passing"
-source = "experiments/output/query-fences-r636-20260917.noindex/on-hardened-x64.json:1"
-summary = "R636: all four auxiliary cases pass without skips; async with 200ms completion delay observes S_FALSE then S_OK, reissue, exact clear/draw pixel probes, repeated after initializer failure hardening. Earlier same-image OFF and undelayed ON controls also pass. Does not exercise initializer-only uploads or real occlusion/timestamp values."
-
-[[case.evidence]]
-lane = "builtin"
-arch = "x86"
-status = "passing"
-source = "experiments/output/query-fences-r636-20260917.noindex/on-hardened-x86.json:1"
-summary = "R636: WoW64 build (legacy exe basename remains d3d9_queries_x64.exe) passes all four cases, no skips; 200ms delayed async completion/reissue and exact clear/draw pixel probes, repeated after initializer failure hardening."
+status = "scaffolded"
+# Historical local-only evidence under gitignored experiments/output/ was retired;
+# fresh runs should record tracked evidence under tests/conformance/d3d9/evidence/.
 
 [[case]]
 executable = "d3d9_queries_x64.exe"
@@ -3528,21 +3516,9 @@ area = "resource-wrappers"
 owner = "pe/recorder"
 requirements = ["R-TEST-12.13"]
 acceptance = ["A supported A8R8G8B8 AUTOGEN texture is sampled through an 8x8 offscreen draw/readback before and after level-0 writes without explicit mip generation or rebinding; ordinary and null transitions, StateBlock recording without live mutation, and Apply publish the expected binding and latest generated hidden mip."]
-status = "partial"
-
-[[case.evidence]]
-lane = "builtin"
-arch = "x86"
-status = "passing"
-source = "experiments/output/conformance-20260907-122714/results.json:1"
-summary = "H256 final image: four exact hidden-mip/ordinary pixels and binding checks pass, zero skips. A separate missing-Apply-publication mutant reads stale green instead of blue; restored image passes. App-local qualification remains open."
-
-[[case.evidence]]
-lane = "builtin"
-arch = "x64"
-status = "passing"
-source = "experiments/output/conformance-20260907-122759/results.json:1"
-summary = "H256 final image: four exact hidden-mip/ordinary pixels and binding checks pass, zero skips. App-local qualification remains open."
+status = "scaffolded"
+# Historical local-only evidence under gitignored experiments/output/ was retired;
+# fresh runs should record tracked evidence under tests/conformance/d3d9/evidence/.
 
 [[case]]
 executable = "d3d9_stateblock_x64.exe"
