@@ -162,15 +162,17 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
          (desc.usage & core::UsageDepthStencil) != 0)) {
       perf::countTexturePixelFormatViewSuppressedRt(footprint);
     }
-    if (const auto family = heapManager_.classifyTexture(footprint, desc.pool, desc.usage)) {
-      metal_base::MtlHeapRef heap{};
-      auto heapTex = heapManager_.allocTexture(*family, info, heap);
-      if (heapTex) {
-        record.texture = std::move(heapTex);
-        record.isHeapBacked = true;
-        record.heap = heap;
-      } else {
-        perf::countHeapDirectFallback();
+    if (!desc.shared) {
+      if (const auto family = heapManager_.classifyTexture(footprint, desc.pool, desc.usage)) {
+        metal_base::MtlHeapRef heap{};
+        auto heapTex = heapManager_.allocTexture(*family, info, heap);
+        if (heapTex) {
+          record.texture = std::move(heapTex);
+          record.isHeapBacked = true;
+          record.heap = heap;
+        } else {
+          perf::countHeapDirectFallback();
+        }
       }
     }
     if (!record.texture && desc.shared && desc.type == core::TextureType::TwoD &&

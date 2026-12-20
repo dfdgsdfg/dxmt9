@@ -232,7 +232,11 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
         const unsigned lds = (ai + uIdx) & 1u;
         const unsigned hl = (fIdx == 3u && ai == 2u) ? 1u : 0u;
         const unsigned pool = (uIdx + fIdx) % 4u;
-        const unsigned heapUsage = (uIdx == 3u) ? 0x200u : ((uIdx == 2u) ? 0x1u : 0u);
+        const unsigned heapUsage =
+            (uIdx == 3u) ? dxmt9::core::UsageDynamic
+                         : ((uIdx == 2u) ? dxmt9::core::UsageRenderTarget
+                                         : ((uIdx == 1u) ? dxmt9::core::UsageDepthStencil
+                                                         : dxmt9::core::UsageTexture));
         const unsigned live = (fIdx == 0u) ? 1u : 0u;
         const std::uint64_t lSeq = 2u + fIdx;
         const std::uint64_t cSeq = 3u + ai;

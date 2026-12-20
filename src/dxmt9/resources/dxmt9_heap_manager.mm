@@ -17,6 +17,19 @@ namespace dxmt9::resources {
 
 namespace {
 
+// Compile-time lockstep between Lean-reflected usageBlocksHeapAllocation (F-BACK-3.4)
+// and dxmt9::core::Usage* bitmasks so D3DUSAGE_* vs core::Usage* bit-drift cannot recur.
+static_assert(pipeline::generated::usageBlocksHeapAllocation(core::UsageRenderTarget),
+              "usageBlocksHeapAllocation must block core::UsageRenderTarget");
+static_assert(pipeline::generated::usageBlocksHeapAllocation(core::UsageDepthStencil),
+              "usageBlocksHeapAllocation must block core::UsageDepthStencil");
+static_assert(pipeline::generated::usageBlocksHeapAllocation(core::UsageDynamic),
+              "usageBlocksHeapAllocation must block core::UsageDynamic");
+static_assert(!pipeline::generated::usageBlocksHeapAllocation(core::UsageTexture),
+              "usageBlocksHeapAllocation must not block core::UsageTexture");
+static_assert(!pipeline::generated::usageBlocksHeapAllocation(core::UsageWriteOnly),
+              "usageBlocksHeapAllocation must not block core::UsageWriteOnly");
+
 // R-BACK-14.1: a family's storage profile drives both newHeapWithDescriptor
 // and the metal_base::ResourceOptions used when suballocating from the heap. The
 // classify() entry points map (pool, usage) onto exactly
@@ -228,6 +241,10 @@ metal_base::MtlTextureHandle HeapManager::allocTexture(HeapFamily f, metal_base:
     return {};
   }
   auto& family = familyRef(f);
+  if (storageModeOf(info.options) != storageModeOf(family.storageOptions)) {
+    perf::countHeapAllocFailure();
+    return {};
+  }
   auto texDesc = metal_direct::adoptObjC(metal_direct::newMtlTextureDescriptor(info));
   if (!texDesc) {
     return {};

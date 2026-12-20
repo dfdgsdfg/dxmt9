@@ -113,6 +113,14 @@ void testClassifyRejectsRenderTargetAndDepthStencil() {
   const auto ds = m.classifyTexture(1024u, Pool::Default, UsageDepthStencil);
   check(!ds.has_value(), "classifyTexture: UsageDepthStencil must always allocate direct");
 
+  const auto dynTex = m.classifyTexture(1024u, Pool::Default, UsageDynamic);
+  check(!dynTex.has_value(),
+        "classifyTexture: UsageDynamic (Shared storage) must never land in PrivateTexture heap");
+
+  const auto plainTex = m.classifyTexture(1024u, Pool::Default, UsageTexture);
+  check(plainTex.has_value() && *plainTex == HeapFamily::PrivateTexture,
+        "classifyTexture: UsageTexture on DEFAULT maps to PrivateTexture family");
+
   const auto dynBuf = m.classifyBuffer(1024u, Pool::Default, UsageDynamic);
   check(!dynBuf.has_value(),
         "classifyBuffer: UsageDynamic (rename ring) must always allocate direct");

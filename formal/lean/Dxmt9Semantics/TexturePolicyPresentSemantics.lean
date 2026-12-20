@@ -191,9 +191,11 @@ def HeapFamily.toNat : HeapFamily → Nat
 
 def kHeapEligibilityFootprintBytes : Nat := 65536
 def kManagedHeapBufferMaxBytes : Nat := 16384
-def kUsageRenderTarget : Nat := 0x1
-def kUsageDepthStencil : Nat := 0x2
-def kUsageDynamic : Nat := 0x200
+/-- Matches `dxmt9::core::UsageRenderTarget` (`1u << 1`), `UsageDepthStencil` (`1u << 2`),
+    and `UsageDynamic` (`1u << 3`) in `include/dxmt9/core_constants.hpp`. -/
+def kUsageRenderTarget : Nat := 0x2
+def kUsageDepthStencil : Nat := 0x4
+def kUsageDynamic : Nat := 0x8
 
 def usageBlocksHeap (usage : Nat) : Bool :=
   ((usage &&& kUsageRenderTarget) != 0) ||
@@ -358,5 +360,38 @@ theorem buggy_heap_reclaim_ignoring_waterline_refuted :
     heapEligibleForReclaim 0 5 3 = false ∧
     buggyHeapReclaimIgnoringWaterline 0 5 3 = true := by
   decide
+
+/-- Theorem 9 (`F-BACK-3.4`): Every texture accepted into a heap family has
+    `UsageDynamic = 0` and lands in the exact storage-mode family matching
+    `toResourceOptions(pool, usage)` (`PrivateTexture` for `Default`,
+    `SharedTextureUm` for `Managed`), ruling out cross-storage-mode heap assertions. -/
+theorem heap_texture_storage_mode_sound (fp pool usage : Nat) (fam : HeapFamily)
+    (h : classifyTextureHeap fp pool usage = some fam) :
+    (usage &&& kUsageDynamic) == 0 ∧
+    ((pool = 0 ∧ fam = .privateTexture) ∨ (pool = 1 ∧ fam = .sharedTextureUm)) := by
+  unfold classifyTextureHeap at h
+  split at h
+  · cases h
+  · next hnot =>
+    have hblk : usageBlocksHeap usage = false := by
+      revert hnot
+      cases h0 : (fp == 0) <;> cases h1 : decide (fp > kHeapEligibilityFootprintBytes) <;>
+        cases h2 : usageBlocksHeap usage <;> simp
+    have hdyn : (usage &&& kUsageDynamic) == 0 := by
+      unfold usageBlocksHeap at hblk
+      revert hblk
+      cases ((usage &&& kUsageRenderTarget) != 0) <;>
+        cases ((usage &&& kUsageDepthStencil) != 0) <;>
+        cases h3 : ((usage &&& kUsageDynamic) != 0) <;> simp at *
+      exact by simpa [bne_iff_ne] using h3
+    split at h
+    · next hp0 =>
+      injection h with hfam
+      exact ⟨hdyn, Or.inl ⟨by simpa using hp0, hfam.symm⟩⟩
+    · split at h
+      · next hp1 =>
+        injection h with hfam
+        exact ⟨hdyn, Or.inr ⟨by simpa using hp1, hfam.symm⟩⟩
+      · cases h
 
 end Dxmt9Semantics.TexturePolicyPresent

@@ -79,7 +79,7 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.usageBlocksHeap
 [[nodiscard]] inline constexpr bool usageBlocksHeapAllocation(std::uint32_t usage) noexcept {
-  return ((((((((usage) & (1u))) != (0u))) || (((((usage) & (2u))) != (0u))))) || (((((usage) & (512u))) != (0u))));
+  return ((((((((usage) & (2u))) != (0u))) || (((((usage) & (4u))) != (0u))))) || (((((usage) & (8u))) != (0u))));
 }
 
 // Returns HeapFamily ordinal (0=PrivateTexture, 1=SharedTextureUm), or 0xFFu for direct.
