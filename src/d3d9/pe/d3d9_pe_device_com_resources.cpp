@@ -576,18 +576,27 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
                                                         D3DFORMAT fmt, D3DPOOL pool,
                                                         IDirect3DTexture9** ppTex,
                                                         HANDLE* psh) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppTex) return D3DERR_INVALIDCALL;
   *ppTex = nullptr;
-  if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  auto warnReject = [&](const char* reason, HRESULT hr) noexcept -> HRESULT {
+    dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-device",
+                      "CreateTexture rejected (%s): size=%ux%u levels=%u usage=0x%x fmt=%u(0x%08x) "
+                      "pool=%u psh=%p hr=0x%08x",
+                      reason, w, h, levels, (unsigned)usage, (unsigned)fmt, (unsigned)fmt,
+                      (unsigned)pool, static_cast<const void*>(psh), (unsigned)hr);
+    return hr;
+  };
+  if (isUnknownFormat(fmt)) return warnReject("unknown_format", D3DERR_INVALIDCALL);
   const HRESULT autogenHr = peAutogenTextureCreationHResult(usage, pool, levels, false);
-  if (FAILED(autogenHr)) return autogenHr;
+  if (FAILED(autogenHr)) return warnReject("autogen", autogenHr);
   const HRESULT levelHr = peTextureLevelCountHResult(std::min(w, h), std::max(w, h), levels);
-  if (FAILED(levelHr)) return levelHr;
+  if (FAILED(levelHr)) return warnReject("levels", levelHr);
   const HRESULT poolHr = peResourcePoolUsageHResult(dxmt9::d3d9::generated::ResourceKind::Texture2D,
                                                     extended_, pool, usage);
-  if (FAILED(poolHr)) return poolHr;
+  if (FAILED(poolHr)) return warnReject("pool_usage", poolHr);
   const HRESULT sharedHr = validateSharedHandleForTexture(extended_, psh, pool, levels, true);
-  if (FAILED(sharedHr)) return sharedHr;
+  if (FAILED(sharedHr)) return warnReject("shared_handle", sharedHr);
   // T4 (D3D9Ex shared-handle, SYSTEMMEM partial): SYSTEMMEM 1-mip
   // 2D texture with pSharedHandle aliases caller-supplied memory.
   // Wine d3d9ex test_user_memory line 769-778 accepts arbitrary
@@ -611,7 +620,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   D9CWireObjectIdentity wireId{};
   D9CTexture* t = dxmt9c_device_create_texture_shared(dev_, w, h, levels, usage, (uint32_t)fmt,
                                                       (uint32_t)pool, providerShared, &wireId);
-  if (!t) return D3DERR_INVALIDCALL;
+  if (!t) return warnReject("provider_null", D3DERR_INVALIDCALL);
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_TEXTURE, w, h, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, 1u);
@@ -645,6 +654,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UI
                                                               D3DPOOL pool,
                                                               IDirect3DVolumeTexture9** ppTex,
                                                               HANDLE* psh) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppTex) return D3DERR_INVALIDCALL;
   *ppTex = nullptr;
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
@@ -689,6 +699,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT leve
                                                             D3DFORMAT fmt, D3DPOOL pool,
                                                             IDirect3DCubeTexture9** ppTex,
                                                             HANDLE* psh) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppTex) return D3DERR_INVALIDCALL;
   *ppTex = nullptr;
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
@@ -732,6 +743,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usa
                                                              D3DPOOL pool,
                                                              IDirect3DVertexBuffer9** ppBuf,
                                                              HANDLE* psh) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppBuf || len == 0u) return D3DERR_INVALIDCALL;
   *ppBuf = nullptr;
   // F-CORE-1.3: validate pool/usage including SCRATCH rejection, DYNAMIC+MANAGED
@@ -769,6 +781,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateIndexBuffer(UINT len, DWORD usag
                                                             D3DPOOL pool,
                                                             IDirect3DIndexBuffer9** ppBuf,
                                                             HANDLE* psh) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppBuf) return D3DERR_INVALIDCALL;
   *ppBuf = nullptr;
   if (len == 0u || (fmt != D3DFMT_INDEX16 && fmt != D3DFMT_INDEX32)) {
@@ -809,6 +822,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
                                                              D3DMULTISAMPLE_TYPE ms, DWORD msQual,
                                                              BOOL lockable, IDirect3DSurface9** ppS,
                                                              HANDLE* psh) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppS) return D3DERR_INVALIDCALL;
   *ppS = nullptr;
   if (w == 0u || h == 0u || isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
@@ -876,6 +890,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
                                                                     DWORD msQual, BOOL discard,
                                                                     IDirect3DSurface9** ppS,
                                                                     HANDLE* psh) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppS) return D3DERR_INVALIDCALL;
   *ppS = nullptr;
   if (w == 0u || h == 0u || isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
@@ -1407,6 +1422,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UI
                                                                       D3DPOOL pool,
                                                                       IDirect3DSurface9** ppS,
                                                                       HANDLE* psh) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppS) return D3DERR_INVALIDCALL;
   *ppS = nullptr;
   // Wine D3D9 contract from test_surface_dimensions: width or

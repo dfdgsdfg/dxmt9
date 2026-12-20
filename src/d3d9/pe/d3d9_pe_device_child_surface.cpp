@@ -430,6 +430,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockRect(D3DLOCKED_RECT* pLR, const RECT* pRect,
                                      DWORD flags) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!pLR) return D3DERR_INVALIDCALL;
     // Wine lockable_backbuffer_lock_policy / nonlockable_backbuffer_getdc_policy:
     // a backbuffer surface is only lockable if its owning swap chain was
@@ -558,6 +559,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockRect() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     dxmt9DeviceDebugLog("surface_unlock_rect surface=%p", this);
     // T4: user-memory aliasing has no GPU staging to flush; treat the
     // lock as a pure CPU op so unlock is a no-op success.
@@ -633,6 +635,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE GetDC(HDC* phdc) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     dxmt9DeviceDebugLog("surface_get_dc surface=%p phdc=%p", this, phdc);
     if (!phdc) return D3DERR_INVALIDCALL;
     // nonlockable_backbuffer_getdc_policy: GetDC on a non-lockable
@@ -702,6 +705,7 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE ReleaseDC(HDC hdc) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     dxmt9DeviceDebugLog("surface_release_dc surface=%p hdc=%p", this, hdc);
     if (!dc_ || hdc != dc_) return D3DERR_INVALIDCALL;
     destroyDc();

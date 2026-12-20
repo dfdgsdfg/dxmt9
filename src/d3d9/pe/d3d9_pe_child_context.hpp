@@ -32,6 +32,8 @@ struct D3D9PeStateBlockContext {
 
 struct D3D9PeBufferContext {
   D3D9DeviceImpl* device = nullptr;
+  void LockRecorderForChild() noexcept;
+  void UnlockRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForBufferHazardForChild(const dxmt9::d3d9::pe::BufferRef&) noexcept;
   bool TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
@@ -53,6 +55,8 @@ struct D3D9PeBufferContext {
 
 struct D3D9PeSurfaceTextureContext {
   D3D9DeviceImpl* device = nullptr;
+  void LockRecorderForChild() noexcept;
+  void UnlockRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForTextureHazardForChild(const dxmt9::d3d9::pe::TextureRef&) noexcept;
   HRESULT FlushPeRecorderForSurfaceHazardForChild(const dxmt9::d3d9::pe::SurfaceRef&,

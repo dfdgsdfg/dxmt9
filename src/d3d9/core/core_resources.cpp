@@ -917,6 +917,7 @@ void Device::completeUpTo(u64 sequenceId) {
 }
 
 void Device::invalidateDefaultPoolResources() {
+  std::lock_guard lock(resourceRegistryMutex_);
   auto invalidateWeak = [](auto& list) {
     list.erase(std::remove_if(list.begin(), list.end(),
                               [](const auto& weak) {

@@ -226,7 +226,13 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
   if (sharedHandle && *sharedHandle != 0u) {
     DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_texture_shared");
   } else {
-    DXMT9_TERMINAL_OR_RETURN(d);
+    if (dxmt9::d3d9::directQueueTerminal(d)) {
+      dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-provider",
+                        "dxmt9c_device_create_texture_shared rejected: directQueueTerminal=1 "
+                        "size=%ux%u fmt=%u pool=%u",
+                        w, h, fmt, pool);
+      return nullptr;
+    }
   }
   dxmt9DebugLog(
       "device_create_texture begin device=%p size=%ux%u levels=%u usage=0x%x fmt=%u(%s) pool=%u",

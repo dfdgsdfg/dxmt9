@@ -253,6 +253,7 @@ std::shared_ptr<Surface> Device::openSharedSurface(const std::shared_ptr<Surface
 }
 
 void Device::registerSurface(const std::shared_ptr<Surface>& surface) {
+  std::lock_guard lock(resourceRegistryMutex_);
   if (surfaces_.size() >= 256u && surfaces_.size() == surfaces_.capacity()) {
     std::erase_if(surfaces_, [](const std::weak_ptr<Surface>& w) { return w.expired(); });
   }

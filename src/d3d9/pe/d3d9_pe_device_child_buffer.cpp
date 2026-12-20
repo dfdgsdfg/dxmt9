@@ -204,6 +204,7 @@ struct D3D9PeBufferLockState {
                                           const dxmt9::d3d9::pe::BufferRef& wireObject,
                                           D3D9PeBufferLockState& state, UINT off, UINT size,
                                           void** pp, DWORD flags) noexcept {
+  D3D9PeChildOperationGuard operation(recorder);
   D9CBufferDesc desc{};
   bool descValid = false;
   const HRESULT validationHr = validateBufferLockArgs(buffer, cachedDesc, cachedDescValid,
@@ -437,6 +438,7 @@ struct D3D9PeBufferLockState {
 [[nodiscard]] static HRESULT unlockPeBuffer(D9CBuffer* buffer, D3D9PeBufferContext* recorder,
                                             const dxmt9::d3d9::pe::BufferRef& wireObject,
                                             D3D9PeBufferLockState& state) noexcept {
+  D3D9PeChildOperationGuard operation(recorder);
   if (!state.locked) return D3DERR_INVALIDCALL;
   if (state.servedFromDirectRing) {
     __atomic_thread_fence(__ATOMIC_RELEASE);

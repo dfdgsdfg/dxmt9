@@ -612,6 +612,7 @@ u32 Device::exportSharedTextureIoSurfaceId(const std::shared_ptr<Texture>& sourc
 }
 
 void Device::registerTexture(const std::shared_ptr<Texture>& texture) {
+  std::lock_guard lock(resourceRegistryMutex_);
   if (textures_.size() >= 256u && textures_.size() == textures_.capacity()) {
     std::erase_if(textures_, [](const std::weak_ptr<Texture>& w) { return w.expired(); });
   }

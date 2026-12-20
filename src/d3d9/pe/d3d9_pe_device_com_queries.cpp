@@ -506,6 +506,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetFVF(DWORD* pFVF) noexcept {
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexDeclaration(
     const D3DVERTEXELEMENT9* pElems, IDirect3DVertexDeclaration9** ppVD) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppVD) return D3DERR_INVALIDCALL;
   *ppVD = nullptr;
   /* Wine returns INVALIDCALL with *ppVD == NULL on bad input. */
@@ -562,6 +563,7 @@ D3D9DeviceImpl::GetVertexDeclaration(IDirect3DVertexDeclaration9** ppVD) noexcep
 
 HRESULT STDMETHODCALLTYPE
 D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn, IDirect3DVertexShader9** ppVS) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppVS) return D3DERR_INVALIDCALL;
   *ppVS = nullptr;
   /* Wine semantics: leave *ppVS as NULL on validation failure. */
@@ -666,6 +668,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetIndices(IDirect3DIndexBuffer9** ppI
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreatePixelShader(const DWORD* pFn,
                                                             IDirect3DPixelShader9** ppPS) noexcept {
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppPS) return D3DERR_INVALIDCALL;
   *ppPS = nullptr;
   const HRESULT validationHr = validateShaderBytecodeForStage(pFn,

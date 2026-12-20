@@ -623,6 +623,7 @@ private:
   PresentParameters presentParameters_{};
   [[maybe_unused]] u32 behaviorFlags_ = 0;
   bool extendedDevice_ = false;
+  mutable std::mutex resourceRegistryMutex_;
   std::vector<std::weak_ptr<Buffer>> buffers_;
   std::vector<std::weak_ptr<Texture>> textures_;
   std::vector<std::weak_ptr<Surface>> surfaces_;
@@ -630,7 +631,7 @@ private:
   std::shared_ptr<Query> activeOcclusionQuery_;
   query::OcclusionScopeRef activeGpuOcclusionScope_;
   u64 activeOcclusionCount_ = 0;
-  u64 nextHandle_ = 1;
+  std::atomic<u64> nextHandle_{1};
   u64 submittedSequenceId_ = 0;
   u64 completedSequenceId_ = 0;
   std::atomic<u64> queryDeviceEpoch_{1};

@@ -1176,6 +1176,9 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       if (!queue.hasAdmissionRoom(deferred->wireBytes)) {
         if (!waitIfFull) break;
         if (!queue.waitAdmission(deferred->wireBytes)) {
+          util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                     "shared-ring failStop: deferred waitAdmission failed wireBytes=%u seq=%llu",
+                     deferred->wireBytes, static_cast<unsigned long long>(deferred->seqToken));
           dropDeferredOnFailStop();
           __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
           queue.enterFailStop();
@@ -1222,8 +1225,13 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     if (cons >= prod) break;
     const std::uint32_t slotIndex = static_cast<std::uint32_t>(cons % ring->slotCount);
     auto& slotMeta = hdr->slots[slotIndex];
-    if (__atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE) != 1u ||
-        slotMeta.seqToken != cons + 1u) {
+    const std::uint32_t slotState = __atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE);
+    if (slotState != 1u || slotMeta.seqToken != cons + 1u) {
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                 "shared-ring failStop: bad slot meta slot=%u state=%u seqToken=%llu expected=%llu "
+                 "prod=%llu",
+                 slotIndex, slotState, static_cast<unsigned long long>(slotMeta.seqToken),
+                 static_cast<unsigned long long>(cons + 1u), static_cast<unsigned long long>(prod));
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
       notifyIngestWaiters();
@@ -1231,6 +1239,9 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     }
     const std::uint32_t wireBytes = slotMeta.byteSize;
     if (wireBytes == 0u || wireBytes > ring->slotCapacity) {
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                 "shared-ring failStop: bad wireBytes=%u cap=%u slot=%u seq=%llu", wireBytes,
+                 ring->slotCapacity, slotIndex, static_cast<unsigned long long>(cons + 1u));
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
       notifyIngestWaiters();
@@ -1240,6 +1251,9 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       if (!waitIfFull) break;
       const bool okWait = queue.waitAdmission(wireBytes);
       if (!okWait) {
+        util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                   "shared-ring failStop: waitAdmission failed wireBytes=%u seq=%llu", wireBytes,
+                   static_cast<unsigned long long>(cons + 1u));
         __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
         notifyIngestWaiters();
         return core::D3DERR_DEVICELOST;
@@ -1268,6 +1282,11 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     ImportedChunkView view;
     const bool validIngress = importPrevalidatedCommandChunk(blob, envelope, view);
     if (!validIngress) {
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                 "shared-ring failStop: importPrevalidatedCommandChunk failed wireBytes=%u "
+                 "records=%u handles=%u seq=%llu",
+                 wireBytes, slotMeta.recordCount, slotMeta.handleCount,
+                 static_cast<unsigned long long>(cons + 1u));
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
       notifyIngestWaiters();
@@ -1276,6 +1295,9 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     DirectWireSlab adopted = DirectWireSlab::adoptExternal(
         slotPtr, wireBytes, ring->slotCapacity, slotIndex, &releaseSharedCommandSlot, ring.get());
     if (adopted.empty()) {
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                 "shared-ring failStop: adoptExternal empty slot=%u wireBytes=%u seq=%llu",
+                 slotIndex, wireBytes, static_cast<unsigned long long>(cons + 1u));
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
       notifyIngestWaiters();
@@ -1284,6 +1306,9 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     std::uint64_t slotPresentOrdinal = 0u;
     if (device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
       if (!flushDirtyManagedBufferPatches(device)) {
+        util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                   "shared-ring failStop: flushDirtyManagedBufferPatches failed seq=%llu",
+                   static_cast<unsigned long long>(cons + 1u));
         __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
         queue.enterFailStop();
         notifyIngestWaiters();

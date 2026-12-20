@@ -36,9 +36,11 @@ struct PeAutogenMipmapState {
   }
 };
 
-static DWORD setTextureLod(D3D9PeSurfaceTextureContext*, const dxmt9::d3d9::pe::PeWireObjectRef&,
-                           D9CTexture* texture, const D9CSurfaceDesc& level0Desc,
-                           bool level0DescValid, DWORD levelCount, DWORD& lod, DWORD value) {
+static DWORD setTextureLod(D3D9PeSurfaceTextureContext* context,
+                           const dxmt9::d3d9::pe::PeWireObjectRef&, D9CTexture* texture,
+                           const D9CSurfaceDesc& level0Desc, bool level0DescValid, DWORD levelCount,
+                           DWORD& lod, DWORD value) {
+  D3D9PeChildOperationGuard operation(context);
   const bool managedTexture =
       level0DescValid ? level0Desc.pool == D3DPOOL_MANAGED : textureIsManaged(texture);
   if (!managedTexture) {
@@ -324,6 +326,7 @@ public:
     return autoGenFilter_;
   }
   void STDMETHODCALLTYPE GenerateMipSubLevels() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     // Why: Wine oracle dlls/d3d9/texture.c::d3d9_texture_2d_GenerateMipSubLevels
     // -> d3d9_texture_gen_auto_mipmap only regenerates mips when the texture
     // carries D3DUSAGE_AUTOGENMIPMAP (gated via D3D9_TEXTURE_MIPMAP_DIRTY,
@@ -361,6 +364,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE GetSurfaceLevel(UINT level, IDirect3DSurface9** ppS) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!ppS) return D3DERR_INVALIDCALL;
     *ppS = nullptr;
     dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u", this, level);
@@ -448,6 +452,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockRect(UINT level, D3DLOCKED_RECT* pLR, const RECT* pRect,
                                      DWORD flags) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!pLR) return D3DERR_INVALIDCALL;
     // Wine d3d9 conformance (test_resource_lock_error_policy /
     // check_texture_lock_policy): reject an out-of-range level, an
@@ -567,6 +572,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockRect(UINT level) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     // Wine d3d9 conformance: Unlock-with-invalid-level returns
     // INVALIDCALL before reaching the recorder flush.
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
@@ -812,6 +818,7 @@ public:
     return autoGenFilter_;
   }
   void STDMETHODCALLTYPE GenerateMipSubLevels() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     // Why: Wine oracle dlls/d3d9/texture.c::d3d9_texture_cube_GenerateMipSubLevels
     // shares d3d9_texture_gen_auto_mipmap with the 2D path; the dirty-flag
     // gating only fires for D3DUSAGE_AUTOGENMIPMAP textures. Mirror that
@@ -848,6 +855,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE GetCubeMapSurface(D3DCUBEMAP_FACES face, UINT level,
                                               IDirect3DSurface9** ppS) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!ppS) return D3DERR_INVALIDCALL;
     *ppS = nullptr;
     dxmt9DeviceDebugLog("cube_get_surface_level this=%p face=%u level=%u", this,
@@ -935,6 +943,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockRect(D3DCUBEMAP_FACES face, UINT level, D3DLOCKED_RECT* pLR,
                                      const RECT* pRect, DWORD flags) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!pLR) return D3DERR_INVALIDCALL;
     UINT idx = 0;
     if (!subresourceIndex(face, level, idx)) return D3DERR_INVALIDCALL;
@@ -1012,6 +1021,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockRect(D3DCUBEMAP_FACES face, UINT level) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     UINT idx = 0;
     if (!subresourceIndex(face, level, idx)) return D3DERR_INVALIDCALL;
     if (idx < kMaxCubeUmaSlots && umaLocked_[idx]) {
@@ -1146,6 +1156,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockBox(D3DLOCKED_BOX* locked, const D3DBOX* box,
                                     DWORD flags) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!locked) return D3DERR_INVALIDCALL;
     D9CSurfaceDesc desc{};
     if (SUCCEEDED(textureLevelDesc(t_, level_, &desc))) {
@@ -1165,6 +1176,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     const HRESULT hr = unlockTextureBox(t_, level_, wireObject_, context_);
 
     return hr;
@@ -1323,6 +1335,7 @@ public:
     return autoGenFilter_;
   }
   void STDMETHODCALLTYPE GenerateMipSubLevels() noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     // Why: Wine oracle dlls/d3d9/texture.c::d3d9_texture_volume_GenerateMipSubLevels
     // shares the same d3d9_texture_gen_auto_mipmap path as the 2D and cube
     // variants. Volume textures honour the D3DUSAGE_AUTOGENMIPMAP gate
@@ -1371,6 +1384,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockBox(UINT level, D3DLOCKED_BOX* locked, const D3DBOX* box,
                                     DWORD flags) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (!locked) return D3DERR_INVALIDCALL;
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
     // Wine d3d9 conformance:
@@ -1400,6 +1414,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox(UINT level) noexcept override {
+    D3D9PeChildOperationGuard operation(context_);
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
     const HRESULT hr = unlockTextureBox(t_, level, wireObject_, context_);
     if (SUCCEEDED(hr) && level == 0u) autogenState_.markDirty();

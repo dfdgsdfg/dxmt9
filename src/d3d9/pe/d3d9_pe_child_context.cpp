@@ -41,6 +41,12 @@ HRESULT D3D9PeStateBlockContext::CaptureStateBlockShadowForChild(
   return device ? device->CaptureStateBlockShadowForChild(out, disposition) : E_FAIL;
 }
 
+void D3D9PeBufferContext::LockRecorderForChild() noexcept {
+  if (device) device->LockRecorderForChild();
+}
+void D3D9PeBufferContext::UnlockRecorderForChild() noexcept {
+  if (device) device->UnlockRecorderForChild();
+}
 HRESULT D3D9PeBufferContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
 }
@@ -95,6 +101,12 @@ void D3D9PeBufferContext::ReleaseUnixHandleDeferredForChild(std::uint32_t kind,
   }
 }
 
+void D3D9PeSurfaceTextureContext::LockRecorderForChild() noexcept {
+  if (device) device->LockRecorderForChild();
+}
+void D3D9PeSurfaceTextureContext::UnlockRecorderForChild() noexcept {
+  if (device) device->UnlockRecorderForChild();
+}
 HRESULT D3D9PeSurfaceTextureContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
 }

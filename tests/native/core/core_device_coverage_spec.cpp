@@ -2,6 +2,8 @@
 #include "core_state_fixture.hpp"
 
 #include <memory>
+#include <thread>
+#include <vector>
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;
@@ -155,6 +157,46 @@ void testAutogenUpdateTextureRegeneratesPhysicalMipPyramid() {
           "autogen UpdateTexture generates the destination physical pyramid");
 }
 
+void testMultithreadedResourceRegistrySafety() {
+  Factory factory(BackendLimits{}, nullptr);
+  PresentParameters params{};
+  params.backBufferWidth = 64;
+  params.backBufferHeight = 64;
+  params.backBufferFormat = Format::A8R8G8B8;
+  params.windowed = true;
+  params.deviceWindow = Handle{9};
+
+  auto device = factory.createDevice(0, params);
+  check(device != nullptr, "multithreaded registry device creation");
+
+  constexpr int kThreads = 6;
+  constexpr int kPerThread = 96;
+  std::vector<std::thread> workers;
+  workers.reserve(kThreads);
+  for (int t = 0; t < kThreads; ++t) {
+    workers.emplace_back([&]() {
+      for (int i = 0; i < kPerThread; ++i) {
+        auto tex = device->createTexture(
+            {16, 16, 1, 1, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
+        auto buf = device->createBuffer(BufferDesc{64, Pool::Managed, 0});
+        SurfaceDesc surfDesc{};
+        surfDesc.width = 16;
+        surfDesc.height = 16;
+        surfDesc.format = Format::A8R8G8B8;
+        surfDesc.pool = Pool::SystemMem;
+        auto surf = device->createSurface(surfDesc);
+        check(tex != nullptr && buf != nullptr && surf != nullptr,
+              "multithreaded resource creation succeeds");
+        check(tex->handle().value != 0 && buf->handle().value != 0 && surf->handle().value != 0,
+              "multithreaded fallback handles are non-zero");
+      }
+    });
+  }
+  for (auto& worker : workers) {
+    worker.join();
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -162,6 +204,7 @@ int main() {
     testRasterStateCoverage();
     testCubeTextureSubresourceFlow();
     testAutogenUpdateTextureRegeneratesPhysicalMipPyramid();
+    testMultithreadedResourceRegistrySafety();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;
