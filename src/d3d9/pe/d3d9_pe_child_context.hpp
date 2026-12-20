@@ -100,6 +100,7 @@ struct D3D9PePresentationContext {
                                           const RGNDATA* dirty, DWORD flags) noexcept;
   HRESULT PresentSwapChainForChild(IDirect3DSurface9* backBuffer, const RECT* src, const RECT* dst,
                                    HWND wnd, const RGNDATA* dirty, DWORD flags) noexcept;
+  void QueryPrimaryPresentStatsForChild(UINT& countOut, LARGE_INTEGER& qpcOut) noexcept;
 };
 
 struct D3D9PeShaderDeclarationContext {

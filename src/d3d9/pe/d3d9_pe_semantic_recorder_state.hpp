@@ -182,6 +182,8 @@ struct PeProductionSemanticRecorderState {
   }
 
   PeProductionSemanticBatchOwner owner{};
+  std::atomic<std::uint32_t> primaryPresentCount{0};
+  std::atomic<std::int64_t> primaryPresentQpc{0};
   // Written once by an arm adapter and borrowed immutably by the append.
   // Draw/ApplyState and constants use family-specific adapters; destination-
   // dependent draw spans are projected into destinationSparse. Generic cold

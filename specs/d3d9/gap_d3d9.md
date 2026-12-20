@@ -17,7 +17,7 @@ Legend: `✅` implemented + tested | `⚠️` partial / narrow test / round-trip
 |---|---|
 | Unclassified silent drops | None open; remaining items below are partial implementations, explicit failures, or documented no-op/default contracts. |
 | Explicit unsupported / safe-reject | Non-default `D3DDECLMETHOD` `1..6`, `D3DSPR_TEMPFLOAT16`, `D3DSPR_LABEL`, N-patch patch draws/RS, `SetConvolutionMonoKernel`, `ComposeRects`, `RegisterSoftwareDevice`, `D3DRS_ANTIALIASEDLINEENABLE`, `D3DSAMP_ELEMENTINDEX`/`DMAPOFFSET` ([D3D9 spec §2.2](spec.md#22-explicitly-unsupported-render-and-sampler-states)), and legacy color/bump/depth/video/`RAWZ`/`NVDB`/`R2VB` formats ([formats spec](formats/spec.md)). |
-| Deferred partial surfaces | `ProcessVertices`/SWVP beyond covered FFP + programmable VS subsets (exotic texture/lighting/clipping/multi-instance/generic decl edges), `P8`/`A8P8` direct core storage (A8R8G8B8 backing works; PE conformance rerun pending unixlib fix), `D3DRS_MULTISAMPLEANTIALIAS`, `D3DRS_WRAP0..15` cylindrical wrap, `D3DFMT_RESZ`/`NULL` central `formatTable()` audit, D3D9Ex cross-process handles & present stats. |
+| Deferred partial surfaces | `ProcessVertices`/SWVP beyond covered FFP + programmable VS subsets (exotic texture/lighting/clipping/multi-instance/generic decl edges), `P8`/`A8P8` direct core storage (A8R8G8B8 backing works; PE conformance rerun pending unixlib fix), `D3DRS_MULTISAMPLEANTIALIAS`, `D3DRS_WRAP0..15` cylindrical wrap, D3D9Ex cross-process shared handles. |
 | Intentional no-op / default contracts | `SetDialogBoxMode`, `ValidateDevice`, `PreLoad`, non-AUTOGEN `GenerateMipSubLevels`, `AddDirtyBox`, `Set/GetClipStatus` accumulation, `Set/GetNPatchMode`, `DeletePatch`, SwapChain Ex present stats, GPU thread priority, resource residency, cursor WindowServer integration. |
 
 ---
@@ -302,7 +302,7 @@ Implemented (`✅`); owned headless target (`HeadlessPresentOutput`) implemented
 
 | Method | Status | Notes |
 |---|---|---|
-| `GetLastPresentCount` / `GetPresentStats` | 🟡 | Zero-fills output and returns `S_OK`. |
+| `GetLastPresentCount` / `GetPresentStats` | ⚠️ | Tracks monotonic per-swapchain present counts and `QueryPerformanceCounter` timestamps (reset on `Reset`/`ResetEx`, `NULL` returns `D3DERR_INVALIDCALL`); GPU vsync refresh counter parity remains approximated by present count. |
 
 ### D.17 IDirect3DQuery9 (5 methods)
 

@@ -767,6 +767,23 @@ class D3D9SwapChainImpl final : public IDirect3DSwapChain9Ex {
   D3D9PeWsiBinding wsiBinding_{};
   D9CPresentParams cachedPresentParams_{};
   bool hasCachedPresentParams_ = false;
+  std::atomic<UINT> localPresentCount_{0};
+  std::atomic<int64_t> localPresentQpc_{0};
+
+  void recordLocalPresentStats() noexcept {
+    LARGE_INTEGER qpc{};
+    QueryPerformanceCounter(&qpc);
+    localPresentQpc_.store(static_cast<int64_t>(qpc.QuadPart), std::memory_order_relaxed);
+    localPresentCount_.fetch_add(1u, std::memory_order_release);
+  }
+  void queryPresentStats(UINT& countOut, LARGE_INTEGER& qpcOut) const noexcept {
+    if (isPrimary_ && context_) {
+      context_->QueryPrimaryPresentStatsForChild(countOut, qpcOut);
+      return;
+    }
+    countOut = localPresentCount_.load(std::memory_order_acquire);
+    qpcOut.QuadPart = static_cast<LONGLONG>(localPresentQpc_.load(std::memory_order_relaxed));
+  }
 
   HRESULT getPresentParamsCached(D9CPresentParams& out) noexcept {
     if (hasCachedPresentParams_) {
@@ -891,6 +908,7 @@ public:
         const HRESULT hr =
             context_->PresentSwapChainForChild(backBuffer, src, dst, wnd, dirty, flags);
         backBuffer->Release();
+        if (SUCCEEDED(hr)) recordLocalPresentStats();
         return hr;
       }
     }
@@ -899,8 +917,10 @@ public:
     if (dst) cd = toR(*dst);
     const HRESULT flushHr = flushChildRecorder(context_);
     if (FAILED(flushHr)) return flushHr;
-    return hr32(dxmt9c_swapchain_present(sc_, src ? &cs : nullptr, dst ? &cd : nullptr,
-                                         (uint64_t)(uintptr_t)wnd, dirty, flags));
+    const HRESULT hr = hr32(dxmt9c_swapchain_present(sc_, src ? &cs : nullptr, dst ? &cd : nullptr,
+                                                     (uint64_t)(uintptr_t)wnd, dirty, flags));
+    if (SUCCEEDED(hr)) recordLocalPresentStats();
+    return hr;
   }
   HRESULT STDMETHODCALLTYPE GetFrontBufferData(IDirect3DSurface9* destination) noexcept override {
     if (!destination || !device_) return D3DERR_INVALIDCALL;
@@ -1124,17 +1144,26 @@ public:
   }
 
   HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* pLastPresentCount) noexcept override {
-    // stub: Wine returns S_OK; presentation statistics not measured.
-    if (pLastPresentCount) *pLastPresentCount = 0u;
+    if (!pLastPresentCount) return D3DERR_INVALIDCALL;
+    UINT count = 0u;
+    LARGE_INTEGER qpc{};
+    queryPresentStats(count, qpc);
+    *pLastPresentCount = count;
     return S_OK;
   }
 
   HRESULT STDMETHODCALLTYPE
   GetPresentStats(D3DPRESENTSTATS* pPresentationStatistics) noexcept override {
-    // stub: Wine returns S_OK; presentation statistics not measured.
-    if (pPresentationStatistics) {
-      memset(pPresentationStatistics, 0, sizeof(*pPresentationStatistics));
-    }
+    if (!pPresentationStatistics) return D3DERR_INVALIDCALL;
+    UINT count = 0u;
+    LARGE_INTEGER qpc{};
+    queryPresentStats(count, qpc);
+    memset(pPresentationStatistics, 0, sizeof(*pPresentationStatistics));
+    pPresentationStatistics->PresentCount = count;
+    pPresentationStatistics->PresentRefreshCount = count;
+    pPresentationStatistics->SyncRefreshCount = count;
+    pPresentationStatistics->SyncQPCTime = qpc;
+    pPresentationStatistics->SyncGPUTime = qpc;
     return S_OK;
   }
 

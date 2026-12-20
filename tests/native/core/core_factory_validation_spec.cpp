@@ -323,6 +323,50 @@ void testFactoryNoThrowBoundsQueries() {
           "getAdapterMonitor out-of-range returns 0 without throwing");
 }
 
+void testFactoryCreateDeviceWithStatusHResultPropagation() {
+  Factory factory(BackendLimits{});
+  PresentParameters valid{};
+  valid.backBufferWidth = 640u;
+  valid.backBufferHeight = 480u;
+  valid.backBufferFormat = Format::X8R8G8B8;
+  valid.backBufferCount = 0u;
+  valid.swapEffect = 1u;  // D3DSWAPEFFECT_DISCARD
+  valid.windowed = true;
+
+  HRESULT hr = D3DERR_INVALIDCALL;
+  auto dev = factory.createDeviceWithStatus(0u, valid, nullptr, 0u, false, hr);
+  check(dev != nullptr, "createDeviceWithStatus succeeds for valid windowed params");
+  checkEq(hr, D3D_OK, "createDeviceWithStatus returns D3D_OK on success");
+
+  // Unsupported backbuffer format must propagate D3DERR_NOTAVAILABLE (not collapse to INVALIDCALL).
+  PresentParameters unsupportedFmt = valid;
+  unsupportedFmt.backBufferFormat = Format::DXT1;
+  hr = D3D_OK;
+  auto badFmtDev = factory.createDeviceWithStatus(0u, unsupportedFmt, nullptr, 0u, false, hr);
+  check(badFmtDev == nullptr, "createDeviceWithStatus rejects non-renderable backbuffer format");
+  checkEq(hr, D3DERR_NOTAVAILABLE,
+          "createDeviceWithStatus preserves D3DERR_NOTAVAILABLE from checkDeviceType");
+
+  // Out-of-range adapter and mismatched fullscreen DisplayModeEx return D3DERR_INVALIDCALL.
+  hr = D3D_OK;
+  check(factory.createDeviceWithStatus(factory.adapterCount(), valid, nullptr, 0u, true, hr) ==
+            nullptr,
+        "createDeviceWithStatus rejects out-of-range adapter");
+  checkEq(hr, D3DERR_INVALIDCALL, "out-of-range adapter returns D3DERR_INVALIDCALL");
+
+  PresentParameters fs = valid;
+  fs.windowed = false;
+  DisplayModeEx mismatch{};
+  mismatch.width = 800u;
+  mismatch.height = 600u;
+  mismatch.refreshRate = 60u;
+  mismatch.format = Format::X8R8G8B8;
+  hr = D3D_OK;
+  check(factory.createDeviceWithStatus(0u, fs, &mismatch, 0u, true, hr) == nullptr,
+        "createDeviceWithStatus rejects mismatched fullscreen DisplayModeEx");
+  checkEq(hr, D3DERR_INVALIDCALL, "fullscreen mode mismatch returns D3DERR_INVALIDCALL");
+}
+
 }  // namespace
 
 int main() {
@@ -334,6 +378,7 @@ int main() {
     testWineFullscreenTarget();
     testSdkVersionValidation();
     testFactoryNoThrowBoundsQueries();
+    testFactoryCreateDeviceWithStatusHResultPropagation();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

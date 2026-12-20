@@ -683,13 +683,18 @@ public:
   std::shared_ptr<Device> createDeviceEx(size_t adapterIndex, const PresentParameters& params,
                                          const DisplayModeEx* fullscreenMode = nullptr,
                                          u32 behaviorFlags = 0);
+  std::shared_ptr<Device> createDeviceWithStatus(size_t adapterIndex,
+                                                 const PresentParameters& params,
+                                                 const DisplayModeEx* fullscreenMode,
+                                                 u32 behaviorFlags, bool extendedDevice,
+                                                 HRESULT& outHr);
 
   std::shared_ptr<dxmt9::Device> upperDevice() const noexcept { return device_; }
 
 private:
   std::shared_ptr<Device> createDeviceValidated(size_t adapterIndex,
                                                 const PresentParameters& params, u32 behaviorFlags,
-                                                bool extendedDevice);
+                                                bool extendedDevice, HRESULT* outHr = nullptr);
 
   std::shared_ptr<dxmt9::Device> device_;
   BackendLimits limits_{};

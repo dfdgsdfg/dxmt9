@@ -248,43 +248,51 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
   return context;
 }
 
-std::expected<std::string, std::string> makeDrawShaderSource(const ShaderSourceContext& context,
-                                                             bool vertex) {
-  auto makeBuiltin = [&](const ShaderRef& shader, bool isVs) -> std::string {
+std::expected<DrawShaderArtifact, std::string> makeDrawShaderArtifact(
+    const ShaderSourceContext& context, bool vertex) {
+  auto finish = [](const char* label, u64 irHash,
+                   std::string source) -> std::expected<DrawShaderArtifact, std::string> {
+    const u64 sourceHash = hashBytes(std::as_bytes(std::span(source)));
+    maybeDumpShaderSource(label, irHash, source);
+    return DrawShaderArtifact{
+        .source = std::move(source), .irHash = irHash, .sourceHash = sourceHash};
+  };
+
+  auto makeBuiltin = [&](const ShaderRef& shader,
+                         bool isVs) -> std::expected<DrawShaderArtifact, std::string> {
     const u64 variantHash = shader.hash ^ context.clipPlaneMask ^ context.sampleCount;
     if (isVs) {
       auto source = context.textures[0] ? shaders::makeTexturedVertexSource(variantHash)
                                         : shaders::makeGenericVertexSource(variantHash);
-      maybeDumpShaderSource("builtin-vs", variantHash, source);
-      return source;
+      return finish("builtin-vs", variantHash, std::move(source));
     }
     auto source = context.textures[0] ? shaders::makeTexturedFragmentSource(variantHash)
                                       : shaders::makeGenericFragmentSource(
                                             ColorRGBA{1.0f, 1.0f, 1.0f, 1.0f}, variantHash);
-    maybeDumpShaderSource("builtin-fs", variantHash, source);
-    return source;
+    return finish("builtin-fs", variantHash, std::move(source));
   };
 
   if (vertex) {
     return std::visit(
         util::Overloaded{
-            [&](const ShaderRef::BytecodePayload&) -> std::expected<std::string, std::string> {
+            [&](const ShaderRef::BytecodePayload&)
+                -> std::expected<DrawShaderArtifact, std::string> {
               auto source = translator::makeTranslatedVertexSource(context.vertexShader, context);
               if (!source) {
                 return std::unexpected(std::move(source.error()));
               }
-              maybeDumpShaderSource("translated-vs", context.vertexShader.hash, *source);
-              return source;
+              return finish("translated-vs", context.vertexShader.hash, std::move(*source));
             },
-            [&](const ShaderRef::FfpVertexPayload& p) -> std::expected<std::string, std::string> {
-              auto source = ffp::makeFfpVertexSource(p.key, context);
-              maybeDumpShaderSource("ffp-vs", context.vertexShader.hash, source);
-              return source;
+            [&](const ShaderRef::FfpVertexPayload& p)
+                -> std::expected<DrawShaderArtifact, std::string> {
+              return finish("ffp-vs", context.vertexShader.hash,
+                            ffp::makeFfpVertexSource(p.key, context));
             },
-            [&](const ShaderRef::Empty&) -> std::expected<std::string, std::string> {
+            [&](const ShaderRef::Empty&) -> std::expected<DrawShaderArtifact, std::string> {
               return makeBuiltin(context.vertexShader, true);
             },
-            [&](const ShaderRef::FfpPixelPayload&) -> std::expected<std::string, std::string> {
+            [&](const ShaderRef::FfpPixelPayload&)
+                -> std::expected<DrawShaderArtifact, std::string> {
               return makeBuiltin(context.vertexShader, true);
             },
         },
@@ -293,27 +301,37 @@ std::expected<std::string, std::string> makeDrawShaderSource(const ShaderSourceC
 
   return std::visit(
       util::Overloaded{
-          [&](const ShaderRef::BytecodePayload&) -> std::expected<std::string, std::string> {
+          [&](const ShaderRef::BytecodePayload&)
+              -> std::expected<DrawShaderArtifact, std::string> {
             auto source = translator::makeTranslatedFragmentSource(context.pixelShader, context);
             if (!source) {
               return std::unexpected(std::move(source.error()));
             }
-            maybeDumpShaderSource("translated-fs", context.pixelShader.hash, *source);
-            return source;
+            return finish("translated-fs", context.pixelShader.hash, std::move(*source));
           },
-          [&](const ShaderRef::FfpPixelPayload& p) -> std::expected<std::string, std::string> {
-            auto source = ffp::makeFfpPixelSource(p.key, context);
-            maybeDumpShaderSource("ffp-fs", context.pixelShader.hash, source);
-            return source;
+          [&](const ShaderRef::FfpPixelPayload& p)
+              -> std::expected<DrawShaderArtifact, std::string> {
+            return finish("ffp-fs", context.pixelShader.hash,
+                          ffp::makeFfpPixelSource(p.key, context));
           },
-          [&](const ShaderRef::Empty&) -> std::expected<std::string, std::string> {
+          [&](const ShaderRef::Empty&) -> std::expected<DrawShaderArtifact, std::string> {
             return makeBuiltin(context.pixelShader, false);
           },
-          [&](const ShaderRef::FfpVertexPayload&) -> std::expected<std::string, std::string> {
+          [&](const ShaderRef::FfpVertexPayload&)
+              -> std::expected<DrawShaderArtifact, std::string> {
             return makeBuiltin(context.pixelShader, false);
           },
       },
       context.pixelShader.payload);
+}
+
+std::expected<std::string, std::string> makeDrawShaderSource(const ShaderSourceContext& context,
+                                                             bool vertex) {
+  auto artifact = makeDrawShaderArtifact(context, vertex);
+  if (!artifact) {
+    return std::unexpected(std::move(artifact.error()));
+  }
+  return std::move(artifact->source);
 }
 
 }  // namespace dxmt9::drawshader

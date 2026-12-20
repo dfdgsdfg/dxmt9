@@ -4345,6 +4345,36 @@ void testShaderFloatLiteralFormattingIsBitClassifiedAndDeterministic() {
              "signaling NaN is classified without evaluating it");
 }
 
+void testShaderAttributionKeysStabilityAndDisambiguation() {
+  const auto psBytecode = makePs30HighConstReadBytecode();
+  const ShaderRef psRef = makeShader(psBytecode);
+
+  DrawDesc desc{};
+  desc.pixelShader = psRef;
+  dxmt9::drawshader::ShaderSourceContext ctxA = dxmt9::drawshader::makeShaderSourceContext(desc);
+  ctxA.alphaTestActive = false;
+
+  dxmt9::drawshader::ShaderSourceContext ctxB = ctxA;
+  ctxB.alphaTestActive = true;
+
+  auto artA1 = dxmt9::drawshader::makeDrawShaderArtifact(ctxA, false);
+  auto artA2 = dxmt9::drawshader::makeDrawShaderArtifact(ctxA, false);
+  auto artB = dxmt9::drawshader::makeDrawShaderArtifact(ctxB, false);
+  check(artA1.has_value() && artA2.has_value() && artB.has_value(),
+        "makeDrawShaderArtifact succeeds for programmable pixel shader");
+  checkEqual(artA1->irHash, psRef.hash, "artifact irHash exposes canonical shader IR hash");
+  checkEqual(artA1->irHash, artA2->irHash, "artifact irHash is deterministic across builds");
+  checkEqual(artA1->sourceHash, artA2->sourceHash,
+             "artifact sourceHash is deterministic across identical plan contexts");
+  check(artA1->sourceHash != 0u, "artifact sourceHash is non-zero");
+  checkEqual(artA1->irHash, artB->irHash,
+             "distinct plan variants of same bytecode share canonical irHash");
+  check(artA1->sourceHash != artB->sourceHash,
+        "distinct plan variants disambiguate via sourceHash (R-CORE-SHADER-7.2/7.3)");
+  checkEqual(artA1->source, *dxmt9::drawshader::makeDrawShaderSource(ctxA, false),
+             "makeDrawShaderSource returns identical source to makeDrawShaderArtifact");
+}
+
 }  // namespace
 
 int main() {
@@ -4466,6 +4496,7 @@ int main() {
     testRuntimeConstWriteWithRelativeReadKeepsRegisterFileArray();
     testRelativeIntAndBoolConstReadsSelectDefLiterals();
     testShaderFloatLiteralFormattingIsBitClassifiedAndDeterministic();
+    testShaderAttributionKeysStabilityAndDisambiguation();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

@@ -163,6 +163,19 @@ shaders::VSOutLayout resolveFfpPixelVaryingLiveness(const core::FfpPixelKey& key
                                                     bool stripFogForDebug = false);
 bool vsoutTrimAllowlistMatches(std::uint64_t vsHash, std::uint64_t psHash);
 
+// Stable opaque shader attribution keys (R-CORE-SHADER-7.3) paired with emitted
+// MSL source: `irHash` identifies the canonical IR/bytecode or FFP shader key,
+// while `sourceHash` disambiguates distinct emitted plan combinations sharing
+// the same `irHash` (R-CORE-SHADER-7.2).
+struct DrawShaderArtifact {
+  std::string source;
+  std::uint64_t irHash = 0;
+  std::uint64_t sourceHash = 0;
+};
+
+std::expected<DrawShaderArtifact, std::string> makeDrawShaderArtifact(
+    const ShaderSourceContext& context, bool vertex);
+
 // Returns a complete MSL translation unit for either the vertex or pixel
 // shader corresponding to `context`. Also writes the source to
 // $DXMT9_DUMP_SHADER_DIR/<label>-shader-<shaderHash>-source-<sourceHash>.metal

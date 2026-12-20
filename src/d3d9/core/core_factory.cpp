@@ -258,42 +258,61 @@ HRESULT Factory::checkDeviceMultiSampleType(size_t adapterIndex, Format format,
 
 std::shared_ptr<Device> Factory::createDevice(size_t adapterIndex, const PresentParameters& params,
                                               u32 behaviorFlags) {
-  if (validatePresentParameters(params, false) != D3D_OK) {
-    return {};
-  }
-  return createDeviceValidated(adapterIndex, params, behaviorFlags, false);
+  HRESULT hr = D3D_OK;
+  return createDeviceWithStatus(adapterIndex, params, nullptr, behaviorFlags, false, hr);
 }
 
 std::shared_ptr<Device> Factory::createDeviceEx(size_t adapterIndex,
                                                 const PresentParameters& params,
                                                 const DisplayModeEx* fullscreenMode,
                                                 u32 behaviorFlags) {
-  if (const auto hr = validatePresentParameters(params, true); hr != D3D_OK) {
+  HRESULT hr = D3D_OK;
+  return createDeviceWithStatus(adapterIndex, params, fullscreenMode, behaviorFlags, true, hr);
+}
+
+std::shared_ptr<Device> Factory::createDeviceWithStatus(size_t adapterIndex,
+                                                        const PresentParameters& params,
+                                                        const DisplayModeEx* fullscreenMode,
+                                                        u32 behaviorFlags, bool extendedDevice,
+                                                        HRESULT& outHr) {
+  if (const auto hr = validatePresentParameters(params, extendedDevice); hr != D3D_OK) {
+    outHr = hr;
     return {};
   }
-  if (const auto hr = validateFullscreenModeRelation(params, fullscreenMode); hr != D3D_OK) {
-    return {};
+  if (extendedDevice) {
+    if (const auto hr = validateFullscreenModeRelation(params, fullscreenMode); hr != D3D_OK) {
+      outHr = hr;
+      return {};
+    }
   }
-  return createDeviceValidated(adapterIndex, applyFullscreenMode(params, fullscreenMode),
-                               behaviorFlags, true);
+  const auto effectiveParams =
+      extendedDevice ? applyFullscreenMode(params, fullscreenMode) : params;
+  return createDeviceValidated(adapterIndex, effectiveParams, behaviorFlags, extendedDevice,
+                               &outHr);
 }
 
 std::shared_ptr<Device> Factory::createDeviceValidated(size_t adapterIndex,
                                                        const PresentParameters& params,
-                                                       u32 behaviorFlags, bool extendedDevice) {
-  if (adapterIndex >= adapters_.size()) {
+                                                       u32 behaviorFlags, bool extendedDevice,
+                                                       HRESULT* outHr) {
+  auto fail = [&](HRESULT hr) -> std::shared_ptr<Device> {
+    if (outHr) *outHr = hr;
     return {};
+  };
+  if (adapterIndex >= adapters_.size()) {
+    return fail(D3DERR_INVALIDCALL);
   }
   const auto& adapterInfo = adapters_[adapterIndex];
   const auto normalized = normalizePresentParameters(adapterInfo, params);
   const auto fullscreenAdapterFormat =
       normalized.windowed ? adapterInfo.displayMode.format : normalized.backBufferFormat;
-  if (checkDeviceType(adapterIndex, DeviceType::Hal, fullscreenAdapterFormat,
-                      normalized.backBufferFormat, normalized.windowed) != D3D_OK) {
-    return {};
+  if (const HRESULT typeHr = checkDeviceType(adapterIndex, DeviceType::Hal, fullscreenAdapterFormat,
+                                             normalized.backBufferFormat, normalized.windowed);
+      typeHr != D3D_OK) {
+    return fail(typeHr);
   }
   // Wine mode membership belongs to PE. The provider only knows renderable extents.
-  if (!supportsFullscreenTarget(normalized, limits_)) return {};
+  if (!supportsFullscreenTarget(normalized, limits_)) return fail(D3DERR_INVALIDCALL);
   auto device = std::shared_ptr<Device>(
       new Device(adapterInfo, limits_, normalized, behaviorFlags, device_, extendedDevice));
   device->initializeDefaultSwapChain();
@@ -311,6 +330,7 @@ std::shared_ptr<Device> Factory::createDeviceValidated(size_t adapterIndex,
     });
     device_->setMaxFrameLatency(device->maximumFrameLatency());
   }
+  if (outHr) *outHr = D3D_OK;
   return device;
 }
 

@@ -451,9 +451,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
       D9CPresentParams queried{};
       if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &queried)))) {
         actualPp = queried;
+        pPP->BackBufferWidth = actualPp.backBufferWidth;
+        pPP->BackBufferHeight = actualPp.backBufferHeight;
+        pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
+        pPP->BackBufferCount = actualPp.backBufferCount;
       }
       dxmt9c_swapchain_release(chain);
     }
+    resetPrimaryPresentStats();
     const uint32_t w = std::max<uint32_t>(1u, actualPp.backBufferWidth);
     const uint32_t h = std::max<uint32_t>(1u, actualPp.backBufferHeight);
     recorderState_.peState.maintenance().viewportShadow() = D9CViewport{0, 0, w, h, 0.0f, 1.0f};
@@ -1577,9 +1582,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
       D9CPresentParams queried{};
       if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &queried)))) {
         actualPp = queried;
+        pPP->BackBufferWidth = actualPp.backBufferWidth;
+        pPP->BackBufferHeight = actualPp.backBufferHeight;
+        pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
+        pPP->BackBufferCount = actualPp.backBufferCount;
       }
       dxmt9c_swapchain_release(chain);
     }
+    resetPrimaryPresentStats();
     const uint32_t w = std::max<uint32_t>(1u, actualPp.backBufferWidth);
     const uint32_t h = std::max<uint32_t>(1u, actualPp.backBufferHeight);
     recorderState_.peState.maintenance().viewportShadow() = D9CViewport{0, 0, w, h, 0.0f, 1.0f};

@@ -350,16 +350,17 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   registerLow4GBTextureBackingOpsOnce();
   auto params = ppFromC(*pp);
   std::shared_ptr<dxmt9::core::Device> dev;
+  dxmt9::core::HRESULT createHr = dxmt9::core::D3DERR_INVALIDCALL;
 
   if (fullscreen) {
     auto dmex = dmExFromC(*fullscreen);
-    dev = f->fac().createDeviceEx(adapter, params, &dmex, behaviorFlags);
+    dev = f->fac().createDeviceWithStatus(adapter, params, &dmex, behaviorFlags, true, createHr);
   } else {
-    dev = f->fac().createDeviceEx(adapter, params, nullptr, behaviorFlags);
+    dev = f->fac().createDeviceWithStatus(adapter, params, nullptr, behaviorFlags, true, createHr);
   }
   if (!dev) {
-    dxmt9DebugLog("factory_create_device failed");
-    return dxmt9::core::D3DERR_INVALIDCALL;
+    dxmt9DebugLog("factory_create_device failed hr=0x%08x", static_cast<unsigned>(createHr));
+    return createHr != dxmt9::core::D3D_OK ? createHr : dxmt9::core::D3DERR_INVALIDCALL;
   }
   dxmt9DebugLog("factory_create_device ok device=%p", static_cast<void*>(dev.get()));
   dxmt9::d3d9::promoteRenderThreadQosOnce();

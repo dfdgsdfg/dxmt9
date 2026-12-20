@@ -222,6 +222,15 @@ HRESULT D3D9PePresentationContext::PresentSwapChainForChild(IDirect3DSurface9* b
                                                             DWORD flags) noexcept {
   return device ? device->presentRecordedChunk(src, dst, wnd, dirty, flags, backBuffer) : E_FAIL;
 }
+void D3D9PePresentationContext::QueryPrimaryPresentStatsForChild(UINT& countOut,
+                                                                 LARGE_INTEGER& qpcOut) noexcept {
+  if (device) {
+    device->queryPrimaryPresentStats(countOut, qpcOut);
+  } else {
+    countOut = 0u;
+    qpcOut.QuadPart = 0;
+  }
+}
 
 void D3D9PeShaderDeclarationContext::ReleaseUnixHandleDeferredForChild(std::uint32_t kind,
                                                                        void* ptr) noexcept {

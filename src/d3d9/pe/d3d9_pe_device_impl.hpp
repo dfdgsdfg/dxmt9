@@ -520,6 +520,34 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   bool deviceNotReset_ = false;
   std::atomic<uint32_t> defaultPoolResourceRefs_{0};
 
+  void recordPrimaryPresentStats() noexcept {
+    if (!semanticRecorderState_) return;
+    LARGE_INTEGER qpc{};
+    QueryPerformanceCounter(&qpc);
+    semanticRecorderState_->primaryPresentQpc.store(static_cast<std::int64_t>(qpc.QuadPart),
+                                                    std::memory_order_relaxed);
+    semanticRecorderState_->primaryPresentCount.fetch_add(1u, std::memory_order_release);
+  }
+  void resetPrimaryPresentStats() noexcept {
+    if (!semanticRecorderState_) return;
+    semanticRecorderState_->primaryPresentCount.store(0u, std::memory_order_release);
+    semanticRecorderState_->primaryPresentQpc.store(0, std::memory_order_relaxed);
+  }
+
+public:
+  void queryPrimaryPresentStats(UINT& countOut, LARGE_INTEGER& qpcOut) const noexcept {
+    if (!semanticRecorderState_) {
+      countOut = 0u;
+      qpcOut.QuadPart = 0;
+      return;
+    }
+    countOut = semanticRecorderState_->primaryPresentCount.load(std::memory_order_acquire);
+    qpcOut.QuadPart = static_cast<LONGLONG>(
+        semanticRecorderState_->primaryPresentQpc.load(std::memory_order_relaxed));
+  }
+
+private:
+
   /* bound resource tracking (AddRef'd) */
   IDirect3DBaseTexture9* textures_[D9C_DRAW_PACKET_MAX_TEXTURES] = {};
   IDirect3DVertexShader9* vs_ = nullptr;
@@ -1453,7 +1481,11 @@ public:
     if (FAILED(appendHr)) {
       return appendHr;
     }
-    return flushPendingCommandChunk(PeRecorderFlushReason::Present);
+    const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::Present);
+    if (SUCCEEDED(flushHr) && !explicitSource) {
+      recordPrimaryPresentStats();
+    }
+    return flushHr;
   }
 
   HRESULT STDMETHODCALLTYPE Present(const RECT* src, const RECT* dst, HWND wnd,

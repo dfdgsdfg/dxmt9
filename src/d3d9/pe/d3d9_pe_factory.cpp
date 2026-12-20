@@ -849,6 +849,16 @@ public:
       dxmt9FactoryDebugLog("CreateDevice -> command chunk negotiation failed");
       return createFailure;
     }
+    if (D9CSwapChain* chain = dxmt9c_device_get_swap_chain(dev, 0u)) {
+      D9CPresentParams actualPp{};
+      if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &actualPp)))) {
+        pPP->BackBufferWidth = actualPp.backBufferWidth;
+        pPP->BackBufferHeight = actualPp.backBufferHeight;
+        pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
+        pPP->BackBufferCount = actualPp.backBufferCount;
+      }
+      dxmt9c_swapchain_release(chain);
+    }
     dxmt9PeApplyBorderlessWindowStyle(
         reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
     dxmt9FactoryDebugLog("CreateDevice -> device=%p", *ppDevice);
@@ -963,6 +973,16 @@ public:
     if (!*ppDevice) {
       dxmt9FactoryDebugLog("CreateDeviceEx -> command chunk negotiation failed");
       return createFailure;
+    }
+    if (D9CSwapChain* chain = dxmt9c_device_get_swap_chain(dev, 0u)) {
+      D9CPresentParams actualPp{};
+      if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &actualPp)))) {
+        pPP->BackBufferWidth = actualPp.backBufferWidth;
+        pPP->BackBufferHeight = actualPp.backBufferHeight;
+        pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
+        pPP->BackBufferCount = actualPp.backBufferCount;
+      }
+      dxmt9c_swapchain_release(chain);
     }
     dxmt9PeApplyBorderlessWindowStyle(
         reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
