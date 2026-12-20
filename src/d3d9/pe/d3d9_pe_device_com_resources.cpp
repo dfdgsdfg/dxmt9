@@ -4,6 +4,7 @@
 #include "d3d9_pe_d3dkmt_shared.hpp"
 #include "d3d9_pe_shader_bytecode_scan.hpp"
 #include "d3d9_pe_stateblock_fault.hpp"
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
@@ -245,6 +246,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
   cpp.backBufferHeight = pPP->BackBufferHeight;
   cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
   cpp.backBufferCount = pPP->BackBufferCount;
+  if (dxmt9::util::runtimeConfig().extraFrontbuffer && cpp.backBufferCount < 3u) {
+    cpp.backBufferCount += 1u;
+  }
   cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
   cpp.multiSampleQuality = pPP->MultiSampleQuality;
   cpp.swapEffect = (uint32_t)pPP->SwapEffect;
@@ -375,6 +379,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
   cpp.backBufferHeight = pPP->BackBufferHeight;
   cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
   cpp.backBufferCount = pPP->BackBufferCount;
+  if (dxmt9::util::runtimeConfig().extraFrontbuffer && cpp.backBufferCount < 3u) {
+    cpp.backBufferCount += 1u;
+  }
   cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
   cpp.multiSampleQuality = pPP->MultiSampleQuality;
   cpp.swapEffect = (uint32_t)pPP->SwapEffect;
@@ -397,8 +404,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
   // F-CORE-2.2: base D3D9 rejects Reset() with live user POOL_DEFAULT refs and
   // enters DEVICENOTRESET; D3D9Ex permits POOL_DEFAULT survival and never enters
   // DEVICENOTRESET.
-  if (dxmt9::d3d9::generated::resetPoolDefaultBlocked(
-          extended_, defaultPoolResourceRefs_.load(std::memory_order_acquire))) {
+  if (dxmt9::util::generated::resetBlockedWithPolicy(
+          extended_, defaultPoolResourceRefs_.load(std::memory_order_acquire),
+          dxmt9::util::runtimeConfig().countLosableResources)) {
     if (!clearPeStateTracking()) {
       if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
       return D3DERR_DEVICELOST;
@@ -1629,6 +1637,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
   cpp.backBufferHeight = pPP->BackBufferHeight;
   cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
   cpp.backBufferCount = pPP->BackBufferCount;
+  if (dxmt9::util::runtimeConfig().extraFrontbuffer && cpp.backBufferCount < 3u) {
+    cpp.backBufferCount += 1u;
+  }
   cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
   cpp.multiSampleQuality = pPP->MultiSampleQuality;
   cpp.swapEffect = (uint32_t)pPP->SwapEffect;

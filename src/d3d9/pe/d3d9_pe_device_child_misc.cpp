@@ -22,6 +22,7 @@
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 #include "wire/generated/d3d9_query_api_tables.generated.hpp"
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 
 #include <array>
@@ -368,6 +369,26 @@ public:
         static_cast<std::uint32_t>(flags), resolved_);
     if (argCheck.outcome == dxmt9::d3d9::generated::QueryApiOutcome::InvalidCall) {
       return D3DERR_INVALIDCALL;
+    }
+    const auto& rtCfg = dxmt9::util::runtimeConfig();
+    if (dxmt9::d3d9::generated::queryAllowsImmediateCompletion(
+            static_cast<std::uint32_t>(type_), phase, static_cast<std::uint32_t>(flags),
+            rtCfg.queryEventImmediate, rtCfg.queryFlushImmediate)) {
+      const BOOL signaled = TRUE;
+      std::memcpy(resolvedBytes_.data(), &signaled, sizeof(signaled));
+      resolvedSize_ = sizeof(signaled);
+      if (argCheck.copyBytes > 0u && pData != nullptr) {
+        const DWORD copyLen = std::min<DWORD>(argCheck.copyBytes, resolvedSize_);
+        std::memcpy(pData, resolvedBytes_.data(), copyLen);
+      }
+      resolved_ = true;
+      resolvedEpoch_ = sharedProgress_
+                           ? __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE)
+                           : peIssueEpoch_;
+      waitKind_ = 0u;
+      waitTarget_ = 0u;
+      flushedForCurrentIssue_ = false;
+      return S_OK;
     }
     if (resolved_ && (size == 0u || pData != nullptr)) {
       const bool epochValid =

@@ -91,6 +91,159 @@ enum class ConfigKeyNamespace : std::uint8_t {
   return ((((value) == (0u))) || (((((value) >= (24000u))) && (((value) <= (480000u))))));
 }
 
+// ============================================================================
+// F-CFG-1.3 / F-CORE-5.1..5.3 / F-BACK-7.1: App Detection & Compat Guards
+// ============================================================================
+
+enum class AppProfileId : std::uint8_t {
+  None = 0u,
+  GtaSa = 1u,
+  Wow = 2u,
+  GtaIv = 3u,
+  Csgo = 4u,
+  Left4Dead = 5u,
+  Halo2 = 6u,
+  Oblivion = 7u,
+  Fallout3 = 8u,
+  FalloutNv = 9u,
+  Postal2 = 10u,
+};
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.resolveAppProfilePriority
+[[nodiscard]] inline constexpr AppProfileId resolveAppProfilePriority(bool explicitDisable, AppProfileId explicitId, AppProfileId steamId, AppProfileId exeId, AppProfileId cmdId, AppProfileId markerId, AppProfileId parentId) noexcept {
+  if (explicitDisable) {
+    return AppProfileId::None;
+  } else {
+    if ((explicitId) != (AppProfileId::None)) {
+      return explicitId;
+    } else {
+      if ((steamId) != (AppProfileId::None)) {
+        return steamId;
+      } else {
+        if ((exeId) != (AppProfileId::None)) {
+          return exeId;
+        } else {
+          if ((cmdId) != (AppProfileId::None)) {
+            return cmdId;
+          } else {
+            if ((markerId) != (AppProfileId::None)) {
+              return markerId;
+            } else {
+              return parentId;
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.effectiveBufferLockSize
+[[nodiscard]] inline constexpr std::uint32_t effectiveBufferLockSize(std::uint32_t descSize, std::uint32_t offset, std::uint32_t reqSize, bool ignoreLockBounds) noexcept {
+  if ((offset) > (descSize)) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    if (ignoreLockBounds) {
+      return static_cast<std::uint32_t>(((descSize) > (offset) ? ((descSize) - (offset)) : 0u));
+    } else {
+      if ((reqSize) == (0u)) {
+        return static_cast<std::uint32_t>(((descSize) > (offset) ? ((descSize) - (offset)) : 0u));
+      } else {
+        return static_cast<std::uint32_t>(reqSize);
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.usesDrawTimeUpload
+[[nodiscard]] inline constexpr bool usesDrawTimeUpload(bool enabled, bool isDynamic, bool isWriteOnly, bool isShared) noexcept {
+  return ((((((enabled) && ((!(isDynamic))))) && (isWriteOnly))) && ((!(isShared))));
+}
+
+enum class DepthAliasBucket : std::uint8_t {
+  None = 0u,
+  Depth16 = 1u,
+  Depth24Or32 = 2u,
+};
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.classifyDepthAliasBucket
+[[nodiscard]] inline constexpr DepthAliasBucket classifyDepthAliasBucket(bool enabled, bool isDepthStencil, bool isShared, std::uint32_t sampleCount, std::uint32_t mipLevels, bool is16BitDepth) noexcept {
+  if (((((((((!(enabled))) || ((!(isDepthStencil))))) || (isShared))) || (((sampleCount) != (1u))))) || (((mipLevels) != (1u)))) {
+    return DepthAliasBucket::None;
+  } else {
+    if (is16BitDepth) {
+      return DepthAliasBucket::Depth16;
+    } else {
+      return DepthAliasBucket::Depth24Or32;
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.isValidMaxDisplayResolutions
+[[nodiscard]] inline constexpr bool isValidMaxDisplayResolutions(std::uint32_t value) noexcept {
+  return ((value) <= (1024u));
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.effectiveDisplayModeLimit
+[[nodiscard]] inline constexpr std::uint32_t effectiveDisplayModeLimit(std::uint32_t totalCount, std::uint32_t maxResolutions) noexcept {
+  if ((maxResolutions) == (0u)) {
+    return static_cast<std::uint32_t>(totalCount);
+  } else {
+    return static_cast<std::uint32_t>(((totalCount) < (maxResolutions) ? (totalCount) : (maxResolutions)));
+  }
+}
+
+// ============================================================================
+// F-CFG-1.4: DXVK D3D9 Compatibility Policy Predicates
+// ============================================================================
+
+enum class FloatEmulationMode : std::uint8_t {
+  Auto = 0u,
+  Strict = 1u,
+  Off = 2u,
+};
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.usesStrictFloatEmulation
+[[nodiscard]] inline constexpr bool usesStrictFloatEmulation(FloatEmulationMode mode) noexcept {
+  return ((mode) == (FloatEmulationMode::Strict));
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.viewportCoversAttachment
+[[nodiscard]] inline constexpr bool viewportCoversAttachment(std::uint32_t vpX, std::uint32_t vpY, std::uint32_t vpW, std::uint32_t vpH, std::uint32_t surfW, std::uint32_t surfH, bool lenientClear) noexcept {
+  if (lenientClear) {
+    return ((((((((vpX) <= (8u))) && (((vpY) <= (8u))))) && (((((((vpX) + (vpW))) + (8u))) >= (surfW))))) && (((((((vpY) + (vpH))) + (8u))) >= (surfH))));
+  } else {
+    return ((((((((vpX) == (0u))) && (((vpY) == (0u))))) && (((vpW) >= (surfW))))) && (((vpH) >= (surfH))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.resetBlockedWithPolicy
+[[nodiscard]] inline constexpr bool resetBlockedWithPolicy(bool isEx, std::uint64_t poolDefaultCount, bool countLosableResources) noexcept {
+  return ((((countLosableResources) && ((!(isEx))))) && (((poolDefaultCount) > (0ull))));
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.effectiveBufferLockFlags
+[[nodiscard]] inline constexpr std::uint32_t effectiveBufferLockFlags(std::uint32_t rawFlags, bool allowDiscard) noexcept {
+  if (((!(allowDiscard))) && (((((2u) == 0u ? (((8192u) == 0u ? 0u : ((rawFlags) / (8192u)))) : ((((8192u) == 0u ? 0u : ((rawFlags) / (8192u)))) % (2u)))) == (1u)))) {
+    return static_cast<std::uint32_t>(((rawFlags) > (8192u) ? ((rawFlags) - (8192u)) : 0u));
+  } else {
+    return static_cast<std::uint32_t>(rawFlags);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ConfigPrecedence.effectiveModeCapWithCompat
+[[nodiscard]] inline constexpr std::uint32_t effectiveModeCapWithCompat(std::uint32_t maxDisplayResolutions, bool modeCountCompat) noexcept {
+  if ((maxDisplayResolutions) > (0u)) {
+    return static_cast<std::uint32_t>(maxDisplayResolutions);
+  } else {
+    if (modeCountCompat) {
+      return static_cast<std::uint32_t>(32u);
+    } else {
+      return static_cast<std::uint32_t>(0u);
+    }
+  }
+}
+
 template <typename T>
 [[nodiscard]] inline constexpr T resolveFiveTierOption(
     T defaultVal, std::optional<T> builtIn, std::optional<T> confGlobal,

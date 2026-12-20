@@ -78,10 +78,47 @@ void testDiscovery() {
         "discovery failure and aspect-ratio fallback");
 }
 
+void testMaxDisplayResolutionsCap() {
+  std::array<DisplayRow, 60> rows{};
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const std::uint32_t w = static_cast<std::uint32_t>(640u + i * 32u);
+    const std::uint32_t h = static_cast<std::uint32_t>(480u + i * 18u);
+    rows[i] = DisplayRow{w, h, (i % 2u == 0u) ? 60u : 120u, xrgb, 1};
+  }
+  const DisplayRow desktop = rows[5];  // Small desktop mode must still be retained.
+  const DisplayModes uncapped(rows, desktop, std::nullopt, 0u);
+  check(uncapped.view(xrgb, false).size() == 60u, "cap=0 must keep all modes");
+
+  const DisplayModes capped32(rows, desktop, std::nullopt, 32u);
+  const auto view32 = capped32.view(xrgb, false);
+  const auto ex32 = capped32.view(xrgb, true, 1);
+  check(view32.size() == 32u && ex32.size() == 32u, "cap=32 must bound base and Ex views to 32");
+  check(capped32.supports(desktop.width, desktop.height, xrgb, desktop.refresh, 1),
+        "cap=32 must preserve desktop mode");
+
+  const DisplayModes capped1(rows, desktop, std::nullopt, 1u);
+  check(capped1.view(xrgb, false).size() == 1u &&
+            capped1.supports(desktop.width, desktop.height, xrgb, desktop.refresh, 1),
+        "cap=1 must retain desktop mode");
+
+  // Duplicate resolutions with different refresh rates deduplicate to highest refresh.
+  const std::array dupRows{
+      DisplayRow{1920, 1080, 60, xrgb, 1},
+      DisplayRow{1920, 1080, 120, xrgb, 1},
+      DisplayRow{1280, 720, 60, xrgb, 1},
+  };
+  const DisplayModes dedup(dupRows, std::nullopt, std::nullopt, 2u);
+  check(dedup.view(xrgb, false).size() == 2u &&
+            dedup.supports(1920, 1080, xrgb, 120, 1) &&
+            !dedup.supports(1920, 1080, xrgb, 60, 1),
+        "dedup under cap must prefer highest refresh rate when non-desktop");
+}
+
 }  // namespace
 
 int main() {
   testEligibility();
   testViews();
   testDiscovery();
+  testMaxDisplayResolutionsCap();
 }

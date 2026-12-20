@@ -58,8 +58,13 @@ void initPeRuntimeOnce() noexcept {
   static std::once_flag once;
   std::call_once(once, []() noexcept {
     const auto& cfg = dxmt9::util::runtimeConfig();
-    dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-pe", "dxmt9 version=%s exe=\"%s\"",
-                      DXMT9_VERSION_STR, cfg.exeBasename);
+    dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-pe",
+                      "dxmt9 version=%s exe=\"%s\" profile=%s detect=%s", DXMT9_VERSION_STR,
+                      cfg.exeBasename,
+                      cfg.detectedAppProfileName[0] != '\0'
+                          ? cfg.detectedAppProfileName
+                          : dxmt9::util::appProfileName(cfg.detectedAppProfile),
+                      dxmt9::util::appDetectSourceName(cfg.appDetectSource));
     applyDpiAwarenessIfEnabled(cfg);
     D9CRuntimeConfig wire{};
     wire.structSize = sizeof(D9CRuntimeConfig);
@@ -96,6 +101,30 @@ void initPeRuntimeOnce() noexcept {
     wire.hdr = cfg.hdr ? 1u : 0u;
     wire.asyncPresent = cfg.asyncPresent ? 1u : 0u;
     wire.lowLatencyPacer = cfg.lowLatencyPacer;
+    wire.ignoreLockBounds = cfg.ignoreLockBounds ? 1u : 0u;
+    wire.drawTimeUpload = cfg.drawTimeUpload ? 1u : 0u;
+    wire.aliasSameSizeDepth = cfg.aliasSameSizeDepth ? 1u : 0u;
+    wire.queryEventImmediate = cfg.queryEventImmediate ? 1u : 0u;
+    wire.queryFlushImmediate = cfg.queryFlushImmediate ? 1u : 0u;
+    wire.detectedAppProfile = cfg.detectedAppProfile;
+    wire.appDetectSource = cfg.appDetectSource;
+    wire.maxDisplayResolutions = cfg.maxDisplayResolutions;
+    wire.textureMemoryMiB = cfg.textureMemoryMiB;
+    wire.floatEmulation = cfg.floatEmulation;
+    wire.lenientClear = cfg.lenientClear ? 1u : 0u;
+    wire.countLosableResources = cfg.countLosableResources ? 1u : 0u;
+    wire.deviceLossOnFocusLoss = cfg.deviceLossOnFocusLoss ? 1u : 0u;
+    wire.allowDiscard = cfg.allowDiscard ? 1u : 0u;
+    wire.allowDirectBufferMapping = cfg.allowDirectBufferMapping ? 1u : 0u;
+    wire.modeCountCompatibility = cfg.modeCountCompatibility ? 1u : 0u;
+    wire.memoryTrackTest = cfg.memoryTrackTest ? 1u : 0u;
+    wire.disableA8RT = cfg.disableA8RT ? 1u : 0u;
+    wire.supportX4R4G4B4 = cfg.supportX4R4G4B4 ? 1u : 0u;
+    wire.cachedWriteOnlyBuffers = cfg.cachedWriteOnlyBuffers ? 1u : 0u;
+    wire.forceSamplerTypeSpecConstants = cfg.forceSamplerTypeSpecConstants ? 1u : 0u;
+    wire.extraFrontbuffer = cfg.extraFrontbuffer ? 1u : 0u;
+    std::memcpy(wire.detectedAppProfileName, cfg.detectedAppProfileName,
+                sizeof(wire.detectedAppProfileName));
     std::memcpy(wire.customDeviceDesc, cfg.customDeviceDesc, sizeof(wire.customDeviceDesc));
     std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
     std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));

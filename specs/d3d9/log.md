@@ -29,3 +29,10 @@ Append accepted decisions only. Newest at the bottom. See [gap](gap.md) for acti
 - Decision: Document those legacy states as accepted shadow-only / unsupported (`D3DCAPS9` capability bits clear) in [D3D9 spec](spec.md#22-explicitly-unsupported-render-and-sampler-states), classify those unimplemented formats as explicitly `Unsupported` (`CheckDeviceFormat` returns `D3DERR_NOTAVAILABLE`) in [Format Mapping Spec](formats/spec.md), and remove all cleared items from [gap_d3d9.md](gap_d3d9.md).
 - Consequences: Standard D3D9 capability probing rejects unsupported formats cleanly without misleading open backlog entries, and the inventory matches core format mappings. If a target title later requires one of these formats, CPU/shader emulation can opt it back in behind a targeted format requirement.
 - References: [D3D9 spec §2.2](spec.md#22-explicitly-unsupported-render-and-sampler-states), [Format Mapping Spec](formats/spec.md), [D3D9 coverage inventory](gap_d3d9.md)
+
+## [2026-12-21] decision | Add opt-in legacy compatibility knobs for buffer locks, queries, and display-mode capping
+
+- Context: Legacy titles require specific compatibility relaxations that violate strict D3D9 semantics or hurt general titles: Halo 2 out-of-lock-range writes, Source static write-only post-`Unlock` writes, WoW `gxFixLag` `EVENT`/flush serialization, and WoW 1.12's 32-mode enumeration cap.
+- Decision: Keep strict D3D9 behavior as default (`False` / `0`) and expose opt-in `d3d9.ignoreLockBounds`, `d3d9.drawTimeUpload`, `d3d9.queryEventImmediate`, `d3d9.queryFlushImmediate`, and `d3d9.maxDisplayResolutions` governed by Lean 4 reflected predicates (`F-CORE-5.1`–`5.3`, `F-QUERY-1.4`).
+- Consequences: Zero regression risk for conformant applications; legacy titles activate these via built-in profiles (`R-CFG-1.7`) or explicit `dxmt9.conf` / env overrides.
+- References: [requirements](requirements.md) (`R-CORE-1.19`, `R-CORE-3.10`, `R-CORE-3.11`, `R-CORE-8.4`)

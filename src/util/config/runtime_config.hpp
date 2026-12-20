@@ -27,6 +27,37 @@ enum class LowLatencyPacerMode : std::uint8_t {
   Ema = 2,
 };
 
+enum class FloatEmulationMode : std::uint8_t {
+  Auto = 0,
+  Strict = 1,
+  Off = 2,
+};
+
+enum class AppDetectSource : std::uint8_t {
+  None = 0,
+  Explicit = 1,
+  SteamAppId = 2,
+  ExeBasename = 3,
+  CommandLine = 4,
+  DirMarker = 5,
+  ParentDir = 6,
+};
+
+// O(1) directory marker bitmask probed relative to the executable directory.
+inline constexpr std::uint32_t kDirMarkerWowConfig = 1u << 0;
+inline constexpr std::uint32_t kDirMarkerCsgoGameInfo = 1u << 1;
+inline constexpr std::uint32_t kDirMarkerL4dGameInfo = 1u << 2;
+inline constexpr std::uint32_t kDirMarkerGtaIvData = 1u << 3;
+inline constexpr std::uint32_t kDirMarkerHalo2Maps = 1u << 4;
+
+struct ProcessIdentity {
+  std::string exeBasename;
+  std::string parentDirName;
+  std::string commandLine;
+  std::uint32_t steamAppId = 0;
+  std::uint32_t dirMarkers = 0;
+};
+
 struct RuntimeConfig {
   std::uint32_t structSize = 0;
   std::int32_t presentInterval = -1;
@@ -62,6 +93,30 @@ struct RuntimeConfig {
   float presentClockHz = 0.0f;
   bool asyncPresent = false;
   std::uint8_t lowLatencyPacer = static_cast<std::uint8_t>(LowLatencyPacerMode::Off);
+  bool ignoreLockBounds = false;
+  bool drawTimeUpload = false;
+  bool aliasSameSizeDepth = false;
+  bool queryEventImmediate = false;
+  bool queryFlushImmediate = false;
+  std::uint32_t maxDisplayResolutions = 0;
+  std::uint8_t floatEmulation = static_cast<std::uint8_t>(FloatEmulationMode::Auto);
+  bool lenientClear = false;
+  bool countLosableResources = true;
+  bool deviceLossOnFocusLoss = false;
+  bool allowDiscard = true;
+  bool allowDirectBufferMapping = true;
+  bool modeCountCompatibility = false;
+  std::int32_t textureMemoryMiB = -1;
+  bool memoryTrackTest = false;
+  bool disableA8RT = false;
+  bool supportX4R4G4B4 = false;
+  bool cachedWriteOnlyBuffers = false;
+  bool forceSamplerTypeSpecConstants = false;
+  bool extraFrontbuffer = false;
+  std::uint8_t detectedAppProfile = 0;
+  std::uint8_t appDetectSource = static_cast<std::uint8_t>(AppDetectSource::None);
+  char detectedAppProfileName[48]{};
+  char appProfileOverride[32]{};
   char customDeviceDesc[128]{};
   char customDriver[128]{};
   char forceAspectRatio[32]{};
@@ -71,12 +126,20 @@ struct RuntimeConfig {
 
 using EnvLookupFn = std::function<std::optional<std::string>(std::string_view)>;
 
-// Pure parser and 5-tier precedence resolver (R-CFG-1.1..1.6):
+const char* appProfileName(std::uint8_t profileId) noexcept;
+const char* appDetectSourceName(std::uint8_t source) noexcept;
+std::optional<std::uint8_t> parseAppProfileId(std::string_view name) noexcept;
+
+// Pure parser and 5-tier precedence resolver (R-CFG-1.1..1.7):
 //   1. Individual DXMT9_* env vars
 //   2. DXMT9_CONFIG inline overrides
-//   3. dxmt9.conf ([exeBasename] section, then global entries)
-//   4. Built-in per-application profile
+//   3. dxmt9.conf ([exeBasename] section, [profile:<id>] section, then global entries)
+//   4. Built-in per-application profile (Steam-optional multi-signal detection)
 //   5. Hardcoded defaults
+RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inlineConfig,
+                                 const ProcessIdentity& identity, const EnvLookupFn& envLookup,
+                                 std::vector<std::string>* warnings = nullptr);
+
 RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inlineConfig,
                                  std::string_view exeBasename, const EnvLookupFn& envLookup,
                                  std::vector<std::string>* warnings = nullptr);

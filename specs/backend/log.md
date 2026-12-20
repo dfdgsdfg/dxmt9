@@ -57,3 +57,10 @@ Append accepted decisions only. Newest at the bottom. See [gap](gap.md) for acti
 - Decision: Add strictly opt-in `dxmt9.asyncPresent` (5-slot private Metal texture ring, mutex/CV — explicitly not wait-free, single presenter thread acquiring `nextDrawable` before `claimFreshestReady()`, independent blit `MTLCommandQueue`, `std::shared_ptr<AsyncLatestFrameRingState>` callback ownership) and `dxmt9.lowLatencyPacer = off | vsync_jit | ema` (closed-loop residual-wait servo), keeping both OFF by default so macOS Direct-to-Display (`framebufferOnly`), HDR/EDR, ProMotion VRR, and Wine `CAMetalLayer` behavior remain unchanged unless opted in. Raw mouse input coalescing (`winemac.drv`) is explicitly excluded from `d3d9.dll` scope.
 - Consequences: Verified formally via Lean 4 (`TexturePolicyPresentSemantics.lean`) and TLA+ (`AsyncLatestFrameRing.tla` + 3 named negative controls) before implementation.
 - References: [requirements.md](requirements.md) (`R-BACK-6.17`–`6.18`, `F-BACK-6.1`–`6.3`), [spec.md](spec.md)
+
+## [2026-12-21] decision | Add opt-in same-size depth backing aliasing for INTZ/depth-surface titles
+
+- Context: Titles such as GTA IV render scene depth to a standalone depth-stencil surface and z-test or sample a separate same-size `INTZ` texture assuming driver-level memory aliasing.
+- Decision: Add opt-in `d3d9.aliasSameSizeDepth` (`R-BACK-5.17`, `F-BACK-7.1`) using a `weak_ptr`-keyed `(width, height, bucket)` registry of non-memoryless `StorageModePrivate` `RenderTarget | ShaderRead` textures (`Depth16Unorm` vs `Depth32Float_Stencil8`/`Depth24Unorm_Stencil8`), unifying `resolveOwningTextureId` via `aliasGroupId` and clearing `undefinedAspectMask`.
+- Consequences: Preserves strict independent depth textures by default (`False`) while enabling safe TBDR/hazard-tracked depth aliasing when opted in or selected by the `gta-iv` profile.
+- References: [requirements.md](requirements.md) (`R-BACK-5.17`, `F-BACK-7.1`)

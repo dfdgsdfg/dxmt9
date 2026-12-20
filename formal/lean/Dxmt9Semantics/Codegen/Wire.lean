@@ -1332,6 +1332,14 @@ def emitQueryApiTablesHeader : String :=
     , "  return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};"
     , "}"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.QueryApi.queryAllowsImmediateCompletion
+        as "queryAllowsImmediateCompletion"
+        (rawType : "std::uint32_t", phase : "QueryApiPhase", rawFlags : "std::uint32_t",
+         eventImmediate : "bool", flushImmediate : "bool") -> "bool"
+        ctors (Dxmt9Semantics.QueryApi.QueryApiPhase.Signaled => "QueryApiPhase::Signaled",
+               Dxmt9Semantics.QueryApi.QueryApiPhase.Building => "QueryApiPhase::Building",
+               Dxmt9Semantics.QueryApi.QueryApiPhase.Issued => "QueryApiPhase::Issued")
+    , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 

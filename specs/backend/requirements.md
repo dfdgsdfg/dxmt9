@@ -475,6 +475,14 @@ product. PE retains D3D9 validation/error semantics and sends only the existing
 bounded shader payload/handles. Metal compilation remains unix-side and obeys
 R-BACK-3.18/3.19 and the explicit profile in R-BACK-4.10.
 
+**R-BACK-4.12** *(Lenient clear tolerance & strict-float cache isolation.)*
+When `d3d9.lenientClear = True` (`DXMT9_LENIENT_CLEAR`, default `False`),
+`viewportCoversAttachment` permits up to 8 pixels of viewport alignment slack
+(`vpX <= 8 && vpY <= 8 && vpX + vpW + 8 >= surfW && vpY + vpH + 8 >= surfH`)
+for fast load-action clears. When `d3d9.floatEmulation = Strict`, stage IR/AIR
+cache keys and `MTLCompileOptions.mathMode` (`MTLMathModeSafe`) must isolate
+strict-float shader libraries from default fast-math libraries.
+
 ---
 
 ## 5. Resource Allocation
@@ -590,6 +598,19 @@ retirement. Unsupported combinations must have explicit negative expectations.
 Performance evidence must report usage/view choices, transitions, copy bytes,
 pass breaks, memory, and frame time on exact hardware/macOS builds; compression
 or bandwidth claims require GPU evidence, not inference from usage flags.
+
+**R-BACK-5.17** *(Opt-in same-size depth backing aliasing — `d3d9.aliasSameSizeDepth`.)*
+When `d3d9.aliasSameSizeDepth = True` (`DXMT9_ALIAS_SAME_SIZE_DEPTH`, default `False`),
+non-MSAA (`sampleCount == 1`), single-mip (`mipLevels == 1`), non-shared 2D
+depth-stencil surfaces and textures sharing the same `(width, height, bucket)`
+must alias one canonical `StorageModePrivate` `MTLTexture` with
+`RenderTarget | ShaderRead` usage (never `StorageModeMemoryless`,
+`discardable = false`, `undefinedAspectMask = 0`). 16-bit depth (`Depth16Unorm`)
+and 24/32-bit depth (`Depth32Float_Stencil8`, falling back to
+`Depth24Unorm_Stencil8`) live in strictly disjoint buckets. Backings are tracked
+via a `weak_ptr` registry with a unique `aliasGroupId` returned by
+`resolveOwningTextureId` so TBDR/hazard tracking unifies reads and writes across
+aliased handles, while retirement obeys sequence-ID waterlines.
 
 ---
 
@@ -1150,3 +1171,20 @@ Traceability: `R-BACK-6.17`–`6.18`,
   `dxmt9_presenter.mm`. *Exclusions:* Wine `winemac.drv` raw mouse input
   coalescing, WindowServer scanout jitter, and physical photodiode latency
   remain outside scope.
+
+### 15.8 Opt-In Same-Size Depth Backing Aliasing (`F-BACK-7`, GTA IV compatibility)
+
+Traceability: `R-BACK-5.17`,
+`formal/lean/Dxmt9Semantics/ConfigPrecedenceSemantics.lean`,
+`src/util/config/generated/dxmt9_config_policy_tables.generated.hpp`,
+`src/dxmt9/resources/dxmt9_resource_pool.{hpp,mm}`,
+`src/dxmt9/resources/dxmt9_resource_pool_texture.mm`,
+`src/dxmt9/metal/dxmt9_direct_metal_pass.mm`.
+
+- **F-BACK-7.1 (Depth Alias Bucket Guards & Disjointness — Lean 4)**:
+  `classifyDepthAliasBucket` MUST prove that disabled, non-depth, shared,
+  MSAA (`sampleCount > 1`), and multi-mip (`mipLevels > 1`) resources always
+  map to `.none`, and that 16-bit vs 24/32-bit depth formats never share a
+  bucket. *Exclusions:* Metal driver internal depth-stencil layout and actual
+  GPU precision equivalence between `D24S8` and `Depth32Float_Stencil8` remain
+  in `MTL_DEBUG_LAYER=1` GPU oracle tests.

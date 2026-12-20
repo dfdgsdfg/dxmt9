@@ -106,6 +106,9 @@ static D9CPresentParams toCpp(const D3DPRESENT_PARAMETERS& pp) {
   c.backBufferHeight = pp.BackBufferHeight;
   c.backBufferFormat = (uint32_t)pp.BackBufferFormat;
   c.backBufferCount = pp.BackBufferCount;
+  if (dxmt9::util::runtimeConfig().extraFrontbuffer && c.backBufferCount < 3u) {
+    c.backBufferCount += 1u;
+  }
   c.multiSampleType = (uint32_t)pp.MultiSampleType;
   c.multiSampleQuality = pp.MultiSampleQuality;
   c.swapEffect = (uint32_t)pp.SwapEffect;
@@ -218,8 +221,11 @@ struct WineDisplay {
         if (auto row = normalize(dm)) rows.push_back(*row);
       }
     }
-    const auto ratio = dxmt9::util::parseAspectRatio(dxmt9::util::runtimeConfig().forceAspectRatio);
-    modes = DisplayModes(rows, current(), ratio);
+    const auto& rtCfg = dxmt9::util::runtimeConfig();
+    const auto ratio = dxmt9::util::parseAspectRatio(rtCfg.forceAspectRatio);
+    const std::uint32_t modeCap = dxmt9::util::generated::effectiveModeCapWithCompat(
+        rtCfg.maxDisplayResolutions, rtCfg.modeCountCompatibility);
+    modes = DisplayModes(rows, current(), ratio, modeCap);
     dxmt9FactoryDebugLog("Wine display modes: X8R8G8B8=%zu R5G6B5=%zu",
                          modes.view(D3DFMT_X8R8G8B8, false).size(),
                          modes.view(D3DFMT_R5G6B5, false).size());

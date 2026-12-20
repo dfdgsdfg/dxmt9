@@ -1411,10 +1411,15 @@ public:
       implicitWsiBinding_ = std::move(candidate);
       deferredWsiPending_ = false;
     }
-    if (dxmt9::util::runtimeConfig().handleAltTab && !windowedShadow_ && activeFocusHwnd) {
+    const auto& rtCfg = dxmt9::util::runtimeConfig();
+    if ((rtCfg.handleAltTab || rtCfg.deviceLossOnFocusLoss) && !windowedShadow_ && activeFocusHwnd) {
       HWND fg = GetForegroundWindow();
       if (IsIconic(activeFocusHwnd) ||
           (fg != nullptr && fg != activeFocusHwnd && !IsChild(activeFocusHwnd, fg))) {
+        if (!extended_ && rtCfg.deviceLossOnFocusLoss) {
+          deviceNotReset_ = true;
+          return D3DERR_DEVICELOST;
+        }
         return extended_ ? S_PRESENT_OCCLUDED : S_OK;
       }
     }

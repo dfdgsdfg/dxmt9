@@ -670,7 +670,7 @@ VerifyResult verifyIr(const IrModule& mod);
 
 // Lowers decoded D3D9 bytecode (`ShaderIR`) into SSA/CFG `IrModule` with
 // non-indexed register mem2reg promotion.
-IrModule lowerD3dbcToSsaIr(const d3d9bc::ShaderIR& decoded);
+IrModule lowerD3dbcToSsaIr(const d3d9bc::ShaderIR& decoded, bool strictFloatEmulation = false);
 
 // Runs deterministic pure SSA optimization passes over `mod` and preserves
 // `bool(verifyIr(mod))`.

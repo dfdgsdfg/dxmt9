@@ -1315,6 +1315,17 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
         return core::D3DERR_DEVICELOST;
       }
     }
+    if (device->hasDrawTimeUploadBuffers.load(std::memory_order_acquire)) {
+      if (!flushDrawTimeUploadBuffers(device)) {
+        util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                   "shared-ring failStop: flushDrawTimeUploadBuffers failed seq=%llu",
+                   static_cast<unsigned long long>(cons + 1u));
+        __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+        queue.enterFailStop();
+        notifyIngestWaiters();
+        return core::D3DERR_DEVICELOST;
+      }
+    }
     std::uint64_t observedPresentOrd = 0u;
     DirectWireIngressStatus commitStatus = DirectWireIngressStatus::Accepted;
     __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
@@ -1535,6 +1546,9 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChun
   if (d->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
     dxmt9::d3d9::flushDirtyManagedBufferPatches(d);
   }
+  if (d->hasDrawTimeUploadBuffers.load(std::memory_order_acquire)) {
+    dxmt9::d3d9::flushDrawTimeUploadBuffers(d);
+  }
   const auto upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) return dxmt9::core::D3DERR_DEVICELOST;
   std::uint64_t presentOrdinal = 0;
@@ -1559,6 +1573,11 @@ extern "C" int32_t dxmt9c_device_ring_doorbell(D9CDevice* d, uint32_t mode) {
   dxmt9::d3d9::promoteRenderThreadQosOnce();
   if (d->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
     if (!dxmt9::d3d9::flushDirtyManagedBufferPatches(d)) {
+      return dxmt9::core::D3DERR_DEVICELOST;
+    }
+  }
+  if (d->hasDrawTimeUploadBuffers.load(std::memory_order_acquire)) {
+    if (!dxmt9::d3d9::flushDrawTimeUploadBuffers(d)) {
       return dxmt9::core::D3DERR_DEVICELOST;
     }
   }

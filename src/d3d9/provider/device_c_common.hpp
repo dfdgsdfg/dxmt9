@@ -279,6 +279,10 @@ struct D9CDevice {
   std::atomic<bool> hasDirtyManagedPatches{false};
   std::mutex dirtyManagedPatchesMutex;
   std::vector<D9CBuffer*> dirtyManagedPatchBuffers;
+  // Persistent static WRITEONLY buffers tracked for opt-in d3d9.drawTimeUpload.
+  std::atomic<bool> hasDrawTimeUploadBuffers{false};
+  std::mutex drawTimeUploadMutex;
+  std::vector<D9CBuffer*> drawTimeUploadBuffers;
 
   std::uint32_t allocSharedQuerySlot() noexcept {
     if (!sharedQueryTable || !sharedQueryTable->slots) {
@@ -552,6 +556,13 @@ struct D9CBuffer {
   bool directUmaManagedLock = false;
   bool managedPartialPatchActive = false;
   bool inDeviceDirtyManagedList = false;
+  bool drawTimeUploadLocked = false;
+  bool drawTimeUploadPending = false;
+  bool inDeviceDrawTimeUploadList = false;
+  std::uint8_t drawTimeUploadCleanSubmits = 0u;
+  dxmt9::d3d9::devicec::Low4GBAllocation drawTimeUploadLow4{};
+  std::vector<std::uint8_t> drawTimeUploadCpu{};
+  std::vector<std::uint8_t> drawTimeUploadLastUploaded{};
   const std::uint8_t* managedPartialPatchSrc = nullptr;
   const std::uint8_t* managedPartialPatchBackingPtr = nullptr;
   dxmt9::resources::ManagedDirtyRangeMerger managedDirtyRanges{};

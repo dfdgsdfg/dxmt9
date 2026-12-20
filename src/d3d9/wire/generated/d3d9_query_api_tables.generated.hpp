@@ -137,4 +137,9 @@ inline constexpr std::array<bool, 24> kQuerySupportsBeginTable = {
   return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};
 }
 
+// @lean-extracted: Dxmt9Semantics.QueryApi.queryAllowsImmediateCompletion
+[[nodiscard]] inline constexpr bool queryAllowsImmediateCompletion(std::uint32_t rawType, QueryApiPhase phase, std::uint32_t rawFlags, bool eventImmediate, bool flushImmediate) noexcept {
+  return ((((((((rawType) == (8u))) && (((phase) == (QueryApiPhase::Issued))))) && (((rawFlags) <= (1u))))) && (((eventImmediate) || (((flushImmediate) && (((rawFlags) == (1u))))))));
+}
+
 }  // namespace dxmt9::d3d9::generated

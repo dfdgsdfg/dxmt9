@@ -51,10 +51,42 @@ initialization into an immutable POD `Dxmt9RuntimeConfig` snapshot. Hot-path
 bridge transfer at factory or device creation, with zero per-draw bridge calls.
 
 **R-CFG-1.4 (Built-in per-application profiles)**
-`dxmt9` may ship a table of built-in per-application default overrides matched
-case-insensitively on the Windows executable basename (`Game.exe`). Built-in
-profile entries must always remain overridable by `dxmt9.conf`,
-`DXMT9_CONFIG_FILE`, `DXMT9_CONFIG`, and individual environment variables.
+`dxmt9` may ship a table of built-in per-application default overrides keyed by
+canonical profile ID aligned with DXVK's D3D9 compatibility catalog (plus
+`dxmt9`'s pre-existing `gta-sa` profile). Built-in profile entries must always
+remain overridable by `dxmt9.conf` (`global`, `[profile:<id>]`,
+`[executable.exe]`), `DXMT9_CONFIG_FILE`, `DXMT9_CONFIG`, and individual
+environment variables.
+
+**R-CFG-1.7 (Steam-Optional Multi-Signal Application Detection & Explicit Profile Control)**
+Built-in profile selection must NOT depend on Steam being installed or running.
+At cold initialization, PE builds a `ProcessIdentity` snapshot and resolves
+`AppProfileId` strictly in priority order:
+1. Explicit `dxmt9.appProfile` / `DXMT9_APP_PROFILE` (`auto`, `none`, or a
+   canonical profile ID / documented alias). `none` always disables auto-detection.
+2. Optional Steam AppID (`SteamAppId` / `SteamGameId` env or `<exe-dir>/steam_appid.txt`).
+   Absence or parse failure is silent and never warns.
+3. Executable basename (`GetModuleFileNameW(nullptr)` / `_NSGetExecutablePath`,
+   case-insensitive).
+4. Command-line `-game <mod>` token (supporting generic Source launchers such as
+   `hl2.exe`).
+5. O(1) directory marker file probes relative to the executable directory
+   (supporting renamed non-Steam or private-server executables):
+   `WTF/Config.wtf` / `Data/common.MPQ` / `Data/dbc.MPQ` (`wow`),
+   `csgo/gameinfo.txt` (`csgo`), `left4dead/gameinfo.txt` /
+   `left4dead2/gameinfo.txt` (`left4dead`), `common/data/gta.dat` (`gta-iv`),
+   and `maps/mainmenu.map` paired with `halo` in exe/parent name (`halo2`).
+6. Parent directory name substring fallback (`world of warcraft`,
+   `grand theft auto iv` / `gta iv`, `counter-strike global offensive`,
+   `left 4 dead`, `halo 2`).
+
+In `dxmt9.conf`, `[profile:<id>]` sections apply to the resolved profile with
+strict precedence `global < [profile:<id>] < [executable.exe]`. Built-in profile
+definitions live in a zero-regex data-driven catalog
+(`src/util/config/app_profiles.{hpp,cpp}`) combining dxmt9's core profiles with
+DXVK's D3D9 compatibility catalog (matched by lowercase executable basename,
+optional parent directory disambiguator for generic launchers, and optional
+Steam AppID).
 
 **R-CFG-1.5 (Malformed config isolation)**
 Malformed lines, unknown keys, or out-of-range values must log one `Warn`
@@ -106,3 +138,19 @@ Traceability: `R-CFG-1.1`–`1.6`,
   3. The resolved cold `D9CRuntimeConfig` snapshot is immutable and identical
      across PE and Unix once published (`R-CFG-1.3`). *Exclusions:* Filesystem
      I/O errors and Win32/POSIX environment encoding remain in native tests.
+- **F-CFG-1.3 (Multi-Signal App Detection Priority & Compat-Key Bounds)**:
+  `ConfigPrecedenceSemantics.lean` MUST formalize `AppProfileId`,
+  `resolveAppProfilePriority` (explicit disable dominance, Steam-absent
+  fallback through exe/cmdline/marker/parent signals),
+  `effectiveBufferLockSize` (with overflow negative control),
+  `usesDrawTimeUpload`, `DepthAliasBucket` / `classifyDepthAliasBucket`
+  (disjoint 16-bit vs 24/32-bit buckets), `isValidMaxDisplayResolutions`, and
+  `effectiveDisplayModeLimit`, reflected into
+  `dxmt9_config_policy_tables.generated.hpp`.
+- **F-CFG-1.4 (DXVK D3D9 Compatibility Policy Predicates)**:
+  `ConfigPrecedenceSemantics.lean` MUST formalize `FloatEmulationMode` /
+  `usesStrictFloatEmulation`, `viewportCoversAttachment` (exact default vs
+  8-pixel `lenientClear` tolerance), `resetBlockedWithPolicy`
+  (`countLosableResources`), `effectiveBufferLockFlags` (`allowDiscard`), and
+  `effectiveModeCapWithCompat` (`modeCountCompatibility`), reflected into
+  `dxmt9_config_policy_tables.generated.hpp`.

@@ -326,6 +326,249 @@ void testHdrAndClockPacingConfig() {
   check(asyncEnvWarnings.size() == 1u, "invalid lowLatencyPacer ini value must warn");
 }
 
+void testCompatWorkaroundsAndSteamOptionalDetection() {
+  using namespace dxmt9::util;
+  // 1. General title defaults: all 5 workarounds OFF, profile=none.
+  const auto def = parseRuntimeConfig("", "", "random_game.exe", nullptr, nullptr);
+  check(!def.ignoreLockBounds && !def.drawTimeUpload && !def.aliasSameSizeDepth &&
+            !def.queryEventImmediate && !def.queryFlushImmediate &&
+            def.maxDisplayResolutions == 0u,
+        "all 5 legacy compatibility workarounds must default to OFF");
+  check(std::string(appProfileName(def.detectedAppProfile)) == "none",
+        "unknown game must resolve to profile 'none'");
+  check(def.appDetectSource == static_cast<std::uint8_t>(AppDetectSource::None),
+        "unknown game must report detect source None");
+
+  // 2. Steam-optional exe basename detection for DXVK-aligned built-in profiles.
+  const auto gta4 = parseRuntimeConfig("", "", "GTAIV.exe", nullptr, nullptr);
+  check(std::string(gta4.detectedAppProfileName) == "gta-iv" && gta4.hideNvidiaGpu &&
+            !gta4.supportDFFormats && gta4.deviceLossOnFocusLoss && !gta4.aliasSameSizeDepth,
+        "GTAIV.exe must apply DXVK gta-iv defaults without forcing aliasSameSizeDepth");
+
+  const auto csgo = parseRuntimeConfig("", "", "csgo.exe", nullptr, nullptr);
+  check(std::string(csgo.detectedAppProfileName) == "csgo" && csgo.hideNvidiaGpu &&
+            !csgo.drawTimeUpload,
+        "csgo.exe must apply DXVK csgo defaults without forcing drawTimeUpload");
+
+  // 3. Steam-absent generic hl2.exe + -game command line detection.
+  ProcessIdentity hl2Csgo{};
+  hl2Csgo.exeBasename = "hl2.exe";
+  hl2Csgo.commandLine = R"("C:\Games\CSGO\hl2.exe" -steam -game csgo -novid)";
+  const auto hl2Cfg = parseRuntimeConfig("", "", hl2Csgo, nullptr, nullptr);
+  check(std::string(hl2Cfg.detectedAppProfileName) == "csgo" &&
+            hl2Cfg.appDetectSource == static_cast<std::uint8_t>(AppDetectSource::CommandLine) &&
+            hl2Cfg.hideNvidiaGpu,
+        "hl2.exe -game csgo must detect csgo profile via CommandLine");
+
+  // 4. Steam-absent renamed executable + O(1) directory marker detection.
+  ProcessIdentity renamedCsgo{};
+  renamedCsgo.exeBasename = "CustomLauncher.exe";
+  renamedCsgo.dirMarkers = kDirMarkerCsgoGameInfo;
+  const auto markerCfg = parseRuntimeConfig("", "", renamedCsgo, nullptr, nullptr);
+  check(std::string(markerCfg.detectedAppProfileName) == "csgo" &&
+            markerCfg.appDetectSource == static_cast<std::uint8_t>(AppDetectSource::DirMarker) &&
+            markerCfg.hideNvidiaGpu,
+        "renamed exe with csgo/gameinfo.txt marker must detect csgo profile");
+
+  ProcessIdentity renamedGta{};
+  renamedGta.exeBasename = "launcher.exe";
+  renamedGta.dirMarkers = kDirMarkerGtaIvData;
+  const auto gtaMarker = parseRuntimeConfig("", "", renamedGta, nullptr, nullptr);
+  check(std::string(gtaMarker.detectedAppProfileName) == "gta-iv" &&
+            gtaMarker.deviceLossOnFocusLoss && !gtaMarker.supportDFFormats,
+        "renamed exe with common/data/gta.dat marker must detect gta-iv profile");
+
+  // 5. Renamed executable + parent directory fallback.
+  ProcessIdentity parentGta{};
+  parentGta.exeBasename = "custom.exe";
+  parentGta.parentDirName = "Grand Theft Auto IV";
+  const auto parentCfg = parseRuntimeConfig("", "", parentGta, nullptr, nullptr);
+  check(std::string(parentCfg.detectedAppProfileName) == "gta-iv" &&
+            parentCfg.appDetectSource == static_cast<std::uint8_t>(AppDetectSource::ParentDir),
+        "parent dir fallback must detect gta-iv profile");
+
+  // 6. Optional Steam AppID outranks exe basename, while explicit override/disable outranks all.
+  ProcessIdentity steamVsExe{};
+  steamVsExe.exeBasename = "csgo.exe";
+  steamVsExe.steamAppId = 12210u;  // GTA IV
+  const auto steamWins = parseRuntimeConfig("", "", steamVsExe, nullptr, nullptr);
+  check(std::string(steamWins.detectedAppProfileName) == "gta-iv" &&
+            steamWins.appDetectSource == static_cast<std::uint8_t>(AppDetectSource::SteamAppId),
+        "Steam AppID must outrank exe basename when present");
+
+  const auto disabledCfg =
+      parseRuntimeConfig("dxmt9.appProfile = none\n", "", steamVsExe, nullptr, nullptr);
+  check(std::string(disabledCfg.detectedAppProfileName) == "none" &&
+            !disabledCfg.deviceLossOnFocusLoss && disabledCfg.supportDFFormats,
+        "dxmt9.appProfile = none must disable auto-detection");
+
+  const auto forcedCfg =
+      parseRuntimeConfig("", "dxmt9.appProfile=borderlands2",
+                         ProcessIdentity{.exeBasename = "unknown.exe"}, nullptr, nullptr);
+  check(std::string(forcedCfg.detectedAppProfileName) == "borderlands2" &&
+            forcedCfg.appDetectSource == static_cast<std::uint8_t>(AppDetectSource::Explicit) &&
+            forcedCfg.lenientClear,
+        "dxmt9.appProfile=borderlands2 must force profile on unknown exe");
+
+  // 7. [profile:<id>] INI section precedence: global < [profile:<id>] < [exeBasename] < inline < env.
+  const std::string ini = R"(
+d3d9.maxDisplayResolutions = 16
+[profile:gta-iv]
+d3d9.maxDisplayResolutions = 24
+d3d9.aliasSameSizeDepth = True
+[GTAIV.exe]
+d3d9.maxDisplayResolutions = 48
+)";
+  std::vector<std::string> warnings;
+  const auto secCfg = parseRuntimeConfig(ini, "", "GTAIV.exe", nullptr, &warnings);
+  check(warnings.empty(), "valid profile/compat INI must emit no warnings");
+  check(secCfg.maxDisplayResolutions == 48u && secCfg.aliasSameSizeDepth &&
+            secCfg.deviceLossOnFocusLoss,
+        "[profile:gta-iv] and [GTAIV.exe] section precedence must hold");
+
+  // 8. Individual DXMT9_* env overrides and validation bounds.
+  std::vector<std::string> badWarnings;
+  const auto envCfg = parseRuntimeConfig(
+      "d3d9.maxDisplayResolutions = 9999\n"
+      "dxmt9.appProfile = unknown_id\n",
+      "", "game.exe",
+      [](std::string_view key) -> std::optional<std::string> {
+        if (key == "DXMT9_IGNORE_LOCK_BOUNDS") return "1";
+        if (key == "DXMT9_DRAW_TIME_UPLOAD") return "1";
+        if (key == "DXMT9_ALIAS_SAME_SIZE_DEPTH") return "1";
+        if (key == "DXMT9_QUERY_EVENT_IMMEDIATE") return "1";
+        if (key == "DXMT9_QUERY_FLUSH_IMMEDIATE") return "1";
+        if (key == "DXMT9_MAX_DISPLAY_RESOLUTIONS") return "32";
+        return std::nullopt;
+      },
+      &badWarnings);
+  check(badWarnings.size() == 2u, "invalid maxDisplayResolutions and appProfile must warn");
+  check(envCfg.ignoreLockBounds && envCfg.drawTimeUpload && envCfg.aliasSameSizeDepth &&
+            envCfg.queryEventImmediate && envCfg.queryFlushImmediate &&
+            envCfg.maxDisplayResolutions == 32u,
+        "all 6 compatibility env overrides must apply");
+}
+
+void testDxvkOptionsAndProfileCatalog() {
+  using namespace dxmt9::util;
+  // 1. Defaults for DXVK compatibility options.
+  const auto def = parseRuntimeConfig("", "", "unlisted_title.exe", nullptr, nullptr);
+  check(def.floatEmulation == static_cast<std::uint8_t>(FloatEmulationMode::Auto) &&
+            !def.lenientClear && def.countLosableResources && !def.deviceLossOnFocusLoss &&
+            def.allowDiscard && def.allowDirectBufferMapping && !def.modeCountCompatibility &&
+            def.textureMemoryMiB == -1 && !def.memoryTrackTest && !def.disableA8RT &&
+            !def.supportX4R4G4B4 && !def.cachedWriteOnlyBuffers &&
+            !def.forceSamplerTypeSpecConstants && !def.extraFrontbuffer,
+        "DXVK compatibility options must retain strict defaults");
+
+  // 2. Steam-optional DXVK catalog lookups.
+  const auto bl2 = parseRuntimeConfig("", "", "Borderlands2.exe", nullptr, nullptr);
+  check(std::string(bl2.detectedAppProfileName) == "borderlands2" &&
+            bl2.floatEmulation == static_cast<std::uint8_t>(FloatEmulationMode::Strict) &&
+            bl2.lenientClear && !bl2.supportDFFormats,
+        "Borderlands2.exe must enable strict float, lenient clear, and disable DF formats");
+
+  const auto bf2 = parseRuntimeConfig("", "", "BF2.exe", nullptr, nullptr);
+  check(std::string(bf2.detectedAppProfileName) == "battlefield-2" &&
+            !bf2.countLosableResources && bf2.deviceLossOnFocusLoss,
+        "BF2.exe must disable countLosableResources and enable deviceLossOnFocusLoss");
+
+  const auto scarface = parseRuntimeConfig("", "", "Scarface.exe", nullptr, nullptr);
+  check(std::string(scarface.detectedAppProfileName) == "scarface" && !scarface.allowDiscard,
+        "Scarface.exe must disable allowDiscard");
+
+  const auto dm2001 = parseRuntimeConfig("", "", "3DMark2001SE.exe", nullptr, nullptr);
+  check(std::string(dm2001.detectedAppProfileName) == "3dmark2001" &&
+            !dm2001.allowDirectBufferMapping,
+        "3DMark2001SE.exe must disable allowDirectBufferMapping");
+
+  const auto aqua = parseRuntimeConfig("", "", "Aqua.exe", nullptr, nullptr);
+  check(std::string(aqua.detectedAppProfileName) == "aqua" && aqua.modeCountCompatibility,
+        "Aqua.exe must enable modeCountCompatibility");
+
+  const auto sh2 = parseRuntimeConfig("", "", "sh2pc.exe", nullptr, nullptr);
+  check(std::string(sh2.detectedAppProfileName) == "silent-hill-2" && sh2.extraFrontbuffer,
+        "sh2pc.exe must enable extraFrontbuffer");
+
+  const auto vampire = parseRuntimeConfig("", "", "vampire.exe", nullptr, nullptr);
+  check(std::string(vampire.detectedAppProfileName) == "vampire-bloodlines" &&
+            vampire.deferSurfaceCreation && vampire.memoryTrackTest &&
+            vampire.maxAvailableMemoryMiB == 1024u,
+        "vampire.exe must apply DXVK defaults");
+
+  const auto tesv = parseRuntimeConfig("", "", "TESV.exe", nullptr, nullptr);
+  check(std::string(tesv.detectedAppProfileName) == "skyrim" && tesv.hideNvidiaGpu,
+        "TESV.exe must hide NVIDIA GPU");
+
+  // 3. Generic executable disambiguation via parent directory.
+  ProcessIdentity sa2{};
+  sa2.exeBasename = "launcher.exe";
+  sa2.parentDirName = "Sonic Adventure 2";
+  const auto sa2Cfg = parseRuntimeConfig("", "", sa2, nullptr, nullptr);
+  check(std::string(sa2Cfg.detectedAppProfileName) == "sonic-adventure-2" &&
+            sa2Cfg.floatEmulation == static_cast<std::uint8_t>(FloatEmulationMode::Strict) &&
+            sa2Cfg.maxFrameRate == 60u,
+        "Sonic Adventure 2/launcher.exe must resolve via parent directory");
+
+  ProcessIdentity unrelatedLauncher{};
+  unrelatedLauncher.exeBasename = "launcher.exe";
+  unrelatedLauncher.parentDirName = "Some Other Game";
+  const auto unrelatedCfg = parseRuntimeConfig("", "", unrelatedLauncher, nullptr, nullptr);
+  check(std::string(unrelatedCfg.detectedAppProfileName) == "none",
+        "unrelated launcher.exe must not match Sonic Adventure 2");
+
+  ProcessIdentity derby{};
+  derby.exeBasename = "cars.exe";
+  derby.parentDirName = "Smash up Derby";
+  const auto derbyCfg = parseRuntimeConfig("", "", derby, nullptr, nullptr);
+  check(std::string(derbyCfg.detectedAppProfileName) == "smash-up-derby" &&
+            !derbyCfg.allowDirectBufferMapping,
+        "Smash up Derby/cars.exe must resolve via parent directory");
+
+  // 4. [profile:<slug>] override and dxmt9.appProfile=none disable for catalog entries.
+  std::vector<std::string> profWarnings;
+  const auto overridden = parseRuntimeConfig(
+      "[profile:borderlands2]\nd3d9.floatEmulation = false\nd3d9.lenientClear = False\n", "",
+      "Borderlands2.exe", nullptr, &profWarnings);
+  check(profWarnings.empty(), "valid [profile:borderlands2] must emit no warnings");
+  check(overridden.floatEmulation == static_cast<std::uint8_t>(FloatEmulationMode::Off) &&
+            !overridden.lenientClear && !overridden.supportDFFormats,
+        "[profile:borderlands2] must override selected Tier 4 keys while keeping others");
+
+  const auto disabled =
+      parseRuntimeConfig("dxmt9.appProfile = none\n", "", "Borderlands2.exe", nullptr, nullptr);
+  check(std::string(disabled.detectedAppProfileName) == "none" && !disabled.lenientClear &&
+            disabled.floatEmulation == static_cast<std::uint8_t>(FloatEmulationMode::Auto),
+        "dxmt9.appProfile=none must disable catalog profile");
+
+  // 5. Env overrides & validation for DXVK keys.
+  std::vector<std::string> envWarnings;
+  const auto envCfg = parseRuntimeConfig(
+      "d3d9.floatEmulation = bogus\nd3d9.textureMemory = 99999\n", "", "game.exe",
+      [](std::string_view key) -> std::optional<std::string> {
+        if (key == "DXMT9_FLOAT_EMULATION") return "Strict";
+        if (key == "DXMT9_LENIENT_CLEAR") return "1";
+        if (key == "DXMT9_COUNT_LOSABLE_RESOURCES") return "0";
+        if (key == "DXMT9_DEVICE_LOSS_ON_FOCUS_LOSS") return "1";
+        if (key == "DXMT9_ALLOW_DISCARD") return "0";
+        if (key == "DXMT9_ALLOW_DIRECT_BUFFER_MAPPING") return "0";
+        if (key == "DXMT9_MODE_COUNT_COMPATIBILITY") return "1";
+        if (key == "DXMT9_TEXTURE_MEMORY") return "512";
+        if (key == "DXMT9_MEMORY_TRACK_TEST") return "1";
+        if (key == "DXMT9_EXTRA_FRONTBUFFER") return "1";
+        return std::nullopt;
+      },
+      &envWarnings);
+  check(envWarnings.size() == 2u, "invalid floatEmulation and textureMemory must warn");
+  check(envCfg.floatEmulation == static_cast<std::uint8_t>(FloatEmulationMode::Strict) &&
+            envCfg.lenientClear && !envCfg.countLosableResources && envCfg.deviceLossOnFocusLoss &&
+            !envCfg.allowDiscard && !envCfg.allowDirectBufferMapping &&
+            envCfg.modeCountCompatibility && envCfg.textureMemoryMiB == 512 &&
+            envCfg.maxAvailableMemoryMiB == 512u && envCfg.memoryTrackTest &&
+            envCfg.extraFrontbuffer,
+        "all DXVK compatibility env overrides must apply");
+}
+
 }  // namespace
 
 int main() {
@@ -335,6 +578,8 @@ int main() {
     testMalformedIsolationAndDefaults();
     testCompatibilityHelpers();
     testHdrAndClockPacingConfig();
+    testCompatWorkaroundsAndSteamOptionalDetection();
+    testDxvkOptionsAndProfileCatalog();
   } catch (const std::exception& ex) {
     std::cerr << "FAIL: " << ex.what() << '\n';
     return 1;

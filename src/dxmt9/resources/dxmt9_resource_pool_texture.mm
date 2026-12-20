@@ -14,6 +14,8 @@
 #include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9_texture_upload_outcome.hpp"
 #include "config/config.hpp"
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
+#include "config/runtime_config.hpp"
 #include "util_dynamic_symbol.hpp"
 #include "log/log.hpp"
 
@@ -109,6 +111,52 @@ void traceSurfaceAlias(core::SurfaceHandle handle, core::TextureHandle texture, 
 
 }  // namespace
 
+bool is16BitDepthFormatForAlias(core::Format format) noexcept {
+  return format == core::Format::D16 || format == core::Format::D16_LOCKABLE ||
+         format == core::Format::DF16;
+}
+
+std::shared_ptr<DepthAliasBacking> Pool::acquireOrCreateDepthAliasBacking(
+    metal_base::MtlDeviceRef device, const core::BackendLimits& limits, u32 width, u32 height,
+    u8 bucket) {
+  const u32 w = std::max(1u, width);
+  const u32 h = std::max(1u, height);
+  const DepthAliasKey key{w, h, bucket};
+  std::lock_guard lock(depthAliasMutex_);
+  if (const auto it = depthAliasRegistry_.find(key); it != depthAliasRegistry_.end()) {
+    if (auto existing = it->second.lock()) {
+      return existing;
+    }
+  }
+  const bool is16 = bucket == static_cast<u8>(util::generated::DepthAliasBucket::Depth16);
+  metal_base::TextureDesc info{};
+  info.type = metal_base::TextureType::Type2D;
+  info.pixel_format = is16 ? metal_base::PixelFormat::Depth16Unorm
+                           : (limits.supportsDepth32FloatStencil8
+                                  ? metal_base::PixelFormat::Depth32Float_Stencil8
+                                  : metal_base::PixelFormat::Depth24Unorm_Stencil8);
+  info.width = w;
+  info.height = h;
+  info.depth = 1u;
+  info.mipmap_level_count = 1u;
+  info.sample_count = 1u;
+  info.array_length = 1u;
+  info.options = static_cast<metal_base::ResourceOptions>(
+      metal_base::ResourceOptions::StorageModePrivate |
+      metal_base::ResourceOptions::HazardTrackingModeUntracked);
+  info.usage = static_cast<metal_base::TextureUsage>(metal_base::TextureUsage::RenderTarget |
+                                                     metal_base::TextureUsage::ShaderRead);
+  auto mtlTex = metal_direct::newTextureDirect(device, info);
+  if (!mtlTex) {
+    return nullptr;
+  }
+  auto backing = std::make_shared<DepthAliasBacking>();
+  backing->texture = std::move(mtlTex);
+  backing->aliasGroupId = (1ull << 62) | nextDepthAliasGroupId_.fetch_add(1u, std::memory_order_relaxed);
+  depthAliasRegistry_[key] = backing;
+  return backing;
+}
+
 core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
                                         const core::BackendLimits& limits,
                                         const core::TextureDesc& desc) {
@@ -163,6 +211,21 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
       perf::countTexturePixelFormatViewSuppressedRt(footprint);
     }
     if (!desc.shared) {
+      const auto aliasBucket = util::generated::classifyDepthAliasBucket(
+          util::runtimeConfig().aliasSameSizeDepth,
+          (desc.usage & core::UsageDepthStencil) != 0u && desc.type == core::TextureType::TwoD,
+          desc.shared, 1u, record.physicalMipLevels, is16BitDepthFormatForAlias(desc.format));
+      if (aliasBucket != util::generated::DepthAliasBucket::None) {
+        if (auto backing = acquireOrCreateDepthAliasBacking(device, limits, desc.width, desc.height,
+                                                            static_cast<u8>(aliasBucket))) {
+          record.texture =
+              metal_base::MtlTextureHandle(metal_base::MtlTextureRef{backing->texture.handle});
+          record.depthAliasBacking = std::move(backing);
+          record.depthAliasGroupId = record.depthAliasBacking->aliasGroupId;
+        }
+      }
+    }
+    if (!record.texture && !desc.shared) {
       if (const auto family = heapManager_.classifyTexture(footprint, desc.pool, desc.usage)) {
         metal_base::MtlHeapRef heap{};
         auto heapTex = heapManager_.allocTexture(*family, info, heap);
@@ -557,7 +620,24 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
                           baseStorage | metal_base::ResourceOptions::HazardTrackingModeUntracked);
     info.usage = formatPolicy.usage;
     const bool tbdrOpts = allowTbdrSurfaceOpts();
-    const bool eligibleMemoryless = tbdrOpts && supportsApple3_ && desc.discardable &&
+    const auto aliasBucket = util::generated::classifyDepthAliasBucket(
+        util::runtimeConfig().aliasSameSizeDepth, desc.depthStencil, desc.shared, sc, 1u,
+        is16BitDepthFormatForAlias(desc.format));
+    bool depthAliased = false;
+    if (aliasBucket != util::generated::DepthAliasBucket::None) {
+      if (auto backing = acquireOrCreateDepthAliasBacking(device, limits, desc.width, desc.height,
+                                                          static_cast<u8>(aliasBucket))) {
+        record.texture =
+            metal_base::MtlTextureHandle(metal_base::MtlTextureRef{backing->texture.handle});
+        record.depthAliasBacking = std::move(backing);
+        record.depthAliasGroupId = record.depthAliasBacking->aliasGroupId;
+        record.isMemoryless = false;
+        record.desc.discardable = false;
+        record.undefinedAspectMask = 0u;
+        depthAliased = true;
+      }
+    }
+    const bool eligibleMemoryless = !depthAliased && tbdrOpts && supportsApple3_ && desc.discardable &&
                                     !desc.lockable && !desc.shared &&
                                     (desc.depthStencil || sc > 1u) &&
                                     baseStorage == metal_base::ResourceOptions::StorageModePrivate;
@@ -612,7 +692,7 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
         record.srgbResolveTexture = makeSurfaceSrgbView(record.resolveTexture);
       }
     }
-    record.undefinedAspectMask = (tbdrOpts && !desc.shared) ? 0x7u : 0u;
+    record.undefinedAspectMask = (tbdrOpts && !desc.shared && !depthAliased) ? 0x7u : 0u;
   }
   const auto handle = surfaceArena_.insert(std::move(record));
   auto* stored = surfaceArena_.find(handle.value);
@@ -720,6 +800,12 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
   SurfaceRecord record;
   record.desc = desc;
   record.aliasTexture = textureHandle;
+  record.depthAliasGroupId = textureRecord->depthAliasGroupId;
+  record.depthAliasBacking = textureRecord->depthAliasBacking;
+  if (record.depthAliasGroupId != 0u) {
+    record.desc.discardable = false;
+    record.undefinedAspectMask = 0u;
+  }
   const auto subresource = decodeTextureSubresource(textureRecord->desc, level);
   if (!subresource.valid) {
     return {};

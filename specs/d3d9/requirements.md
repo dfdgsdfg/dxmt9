@@ -204,6 +204,25 @@ process into DPI awareness via dynamic `user32.dll` lookup
 (`SetProcessDpiAwarenessContext` / `SetProcessDPIAware` when exported) so
 Retina Wine displays do not upscale D3D9 windows through blurry GDI scaling.
 
+**R-CORE-1.19** *(Bounded display mode enumeration.)* When configured via
+`d3d9.maxDisplayResolutions` (`DXMT9_MAX_DISPLAY_RESOLUTIONS`, default `0` =
+unlimited, valid range `0..1024`), `DisplayModes` must cap each adapter format
+bucket deterministically to at most `maxDisplayResolutions` modes: first
+deduplicating by `(width, height)` (preferring the desktop mode, else highest
+refresh rate), then keeping the desktop mode (when present in the bucket) plus
+the largest remaining modes by area, width, and refresh rate. Both base and Ex
+views must honor the cap consistently.
+
+**R-CORE-1.20** *(DXVK D3D9 compatibility adapter/mode knobs.)*
+`d3d9.modeCountCompatibility` (`DXMT9_MODE_COUNT_COMPATIBILITY`, default `False`)
+caps enumerated modes at `32` when `d3d9.maxDisplayResolutions == 0`.
+`d3d9.textureMemory` (`DXMT9_TEXTURE_MEMORY`, default `-1` unset, valid
+`0..4095` MiB) sets the reported VRAM ceiling via `clampAvailableVramMiB` when
+not overridden at a higher tier. `d3d9.memoryTrackTest`, `d3d9.disableA8RT`, and
+`d3d9.supportX4R4G4B4` are accepted and stored in the cold snapshot for profile
+compatibility (`dxmt9`'s UMA allocator and format tables already handle A8 RT
+and X4R4G4B4 safely).
+
 ---
 
 ## 2. Device Lifecycle
@@ -329,6 +348,39 @@ without wrapping and may show seams on the rare titles that rely on it.
 This is an accepted limitation, not a silent state drop; the value
 remains visible through `GetRenderState`. (Same class of Metal-capability
 limitation as the single-`[[clip_distance]]` clip-plane collapse.)
+
+**R-CORE-3.10** *(Opt-in buffer lock bounds expansion — `d3d9.ignoreLockBounds`.)*
+When `d3d9.ignoreLockBounds = True` (`DXMT9_IGNORE_LOCK_BOUNDS`, default `False`),
+valid `Lock(offset, size)` calls on vertex/index buffers must expand their mapped
+and uploaded range to `[offset, desc.size)` (never overflowing past `desc.size`).
+Invalid `offset > desc.size` or `size > desc.size - offset` inputs remain
+rejected with `D3DERR_INVALIDCALL`.
+
+**R-CORE-3.11** *(Opt-in draw-time static buffer upload — `d3d9.drawTimeUpload`.)*
+When `d3d9.drawTimeUpload = True` (`DXMT9_DRAW_TIME_UPLOAD`, default `False`),
+non-dynamic, `D3DUSAGE_WRITEONLY`, non-shared buffers use a persistent full-buffer
+backing (pooled low-4GB allocation on 32-bit WoW64, CPU vector on 64-bit) kept
+mapped until buffer release so post-`Unlock` CPU writes remain valid without UAF
+or unmap crashes. Dirty backing contents are uploaded safely to Metal before
+queue submission/draw flush. Dynamic, non-write-only, and shared buffers are
+never routed through this path.
+
+**R-CORE-3.12** *(DXVK buffer lock & swapchain/reset compatibility knobs.)*
+- `d3d9.allowDiscard` (`DXMT9_ALLOW_DISCARD`, default `True`): when `False`,
+  strips `D3DLOCK_DISCARD` (`0x2000`) from incoming vertex/index buffer locks.
+- `d3d9.allowDirectBufferMapping` (`DXMT9_ALLOW_DIRECT_BUFFER_MAPPING`, default
+  `True`): when `False`, disables the zero-copy `D3DPOOL_MANAGED` UMA direct-map
+  path and routes locks through staged `core::Buffer::storage_`.
+- `d3d9.cachedWriteOnlyBuffers` (default `False`): accepted and shadowed (no-op
+  on Apple Silicon UMA because `StorageModeShared` is already cache-coherent).
+- **R-CORE-2.10** *(Device reset/focus-loss/frontbuffer knobs)*:
+  `d3d9.countLosableResources` (`DXMT9_COUNT_LOSABLE_RESOURCES`, default `True`)
+  gates base-D3D9 `Reset()` rejection on live `D3DPOOL_DEFAULT` refs;
+  `d3d9.deviceLossOnFocusLoss` (`DXMT9_DEVICE_LOSS_ON_FOCUS_LOSS`, default
+  `False`) transitions base D3D9 `Present()` to `D3DERR_DEVICELOST` /
+  `deviceNotReset_` on exclusive-fullscreen focus loss; `d3d9.extraFrontbuffer`
+  (`DXMT9_EXTRA_FRONTBUFFER`, default `False`) adds one extra swapchain buffer
+  (clamped to `<= 3`).
 
 ---
 
@@ -534,6 +586,16 @@ identity, backend caches, or global debug state except through explicit
 parameters, and their outputs must be unit-testable as values: IR, MSL text,
 resource binding metadata, diagnostics, or errors.
 
+**R-CORE-6.8** *(Strict D3D9 float emulation & sampler-type policy.)*
+When `d3d9.floatEmulation = Strict` (`DXMT9_FLOAT_EMULATION`, values
+`auto | strict | false`, default `auto`), shader lowering must enforce D3D9's
+zero-times-non-finite (`0 * Inf/NaN = 0`) rule across `MUL`, `MAD`, `DP3`,
+`DP4`, and `DP2ADD` on both MSL and Direct AIR paths, disabling Metal
+fast-math (`MTLMathModeSafe` / `AirEmitOptions::fastMath = false`) and
+partitioning stage IR/AIR caches so `Strict` shaders never collide with `Auto`
+variants. `d3d9.forceSamplerTypeSpecConstants` (default `False`) is accepted
+and stored in the cold snapshot for profile compatibility.
+
 ---
 
 ## 7. Vertex Format
@@ -588,6 +650,17 @@ out pointer when the Wine behavioural oracle observes preservation; pre-issue
 `GetData()` and backend-unavailable query data must write deterministic
 Windows-compatible bytes for the requested public data range and must not
 overrun short caller buffers or leak uninitialised memory.
+
+**R-CORE-8.4** *(Opt-in immediate event/flush query policy.)* When
+`d3d9.queryEventImmediate = True` (`DXMT9_QUERY_EVENT_IMMEDIATE`, default `False`)
+or `d3d9.queryFlushImmediate = True` (`DXMT9_QUERY_FLUSH_IMMEDIATE`, default `False`),
+`D3DQUERYTYPE_EVENT` queries in `Issued` phase may return `S_OK` (`TRUE`)
+immediately (for `eventImmediate`, on any valid `GetData` flags; for
+`flushImmediate`, when `D3DGETDATA_FLUSH` is set). Argument validation
+(`pData == NULL && size > 0`, invalid flags), `Building` phase, and non-`EVENT`
+query types (`OCCLUSION`, `TIMESTAMP`, `TIMESTAMPDISJOINT`, `TIMESTAMPFREQ`,
+`VCACHE`) are unaffected. When both knobs are `False`, strict GPU-completion
+waiting (`NoEarlyResult`) remains mandatory.
 
 ---
 
@@ -1070,3 +1143,25 @@ Traceability: `R-CORE-6.*`, `R-CORE-9.1`–`9.5`,
      per Wine oracle) and mutate zero PE shadow state (fail-closed atomicity).
   *Exclusions:* OS SEH exceptions and Wine loader import failures remain outside
   formal scope.
+
+### 12.9 Opt-In Legacy Compatibility Workarounds (`F-CORE-5.1`–`5.3`, `F-QUERY-1.4`)
+
+Traceability: `R-CORE-1.19`, `R-CORE-3.10`, `R-CORE-3.11`, `R-CORE-8.4`,
+`formal/lean/Dxmt9Semantics/ConfigPrecedenceSemantics.lean`,
+`formal/lean/Dxmt9Semantics/QueryApiSemantics.lean`,
+`src/util/config/generated/dxmt9_config_policy_tables.generated.hpp`,
+`src/d3d9/wire/generated/d3d9_query_api_tables.generated.hpp`.
+
+- **F-CORE-5.1 (Display Mode Cap Bounds)**: `effectiveDisplayModeLimit` proves
+  `0` is identity and `cap > 0` bounds count to `min(totalCount, cap)` with
+  `cap <= 1024`.
+- **F-CORE-5.2 (Lock-Bounds Expansion Safety)**: `effectiveBufferLockSize`
+  proves exact pass-through when disabled, `offset + res = descSize` when enabled
+  and valid, and includes a negative control refuting offset-ignoring overflow.
+- **F-CORE-5.3 (Draw-Time Upload Eligibility)**: `usesDrawTimeUpload` proves
+  exclusion of disabled, dynamic, non-write-only, and shared buffers.
+- **F-QUERY-1.4 (Immediate Query Completion Gating)**:
+  `queryAllowsImmediateCompletion` proves strict preservation of `NoEarlyResult`
+  when both flags are `false`, exclusion of `Building` phase, invalid flags, and
+  all non-`EVENT` query types, with a negative control refuting early
+  `OCCLUSION` completion.

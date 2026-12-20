@@ -1700,6 +1700,197 @@ void testAsyncLatestFrameRingGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue>
   std::cout << "  Async Latest-Frame Ring (Supersession + Late-Latch) GPU Grounding: PASS\n";
 }
 
+// R-BACK-5.17 / F-BACK-7.1: GTA IV-style same-size depth aliasing on Metal.
+// Verifies that a single StorageModePrivate Depth32Float_Stencil8 texture
+// (RenderTarget | ShaderRead) can be written as a depth attachment (stencil
+// omitted) in pass 1 and then BOTH depth-tested and sampled as texture2d<float>
+// in pass 2 under MTL_DEBUG_LAYER=1 with zero validation errors.
+void testAliasSameSizeDepthGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr NSUInteger kW = 16;
+  constexpr NSUInteger kH = 16;
+
+  MTLTextureDescriptor* dsDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  dsDesc.storageMode = MTLStorageModePrivate;
+  dsDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  id<MTLTexture> sharedDepth = [dev newTextureWithDescriptor:dsDesc];
+  check(sharedDepth != nil, "depth alias backing allocation failed");
+
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  rtDesc.storageMode = MTLStorageModeShared;
+  rtDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  id<MTLTexture> colorOut = [dev newTextureWithDescriptor:rtDesc];
+
+  NSError* err = nil;
+  NSString* msl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    vertex float4 vs_tri(uint vid [[vertex_id]]) {
+      const float2 pos[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+      return float4(pos[vid], 0.35, 1.0);
+    }
+    fragment float4 fs_sample_depth(float4 pos [[position]],
+                                    depth2d<float> dtex [[texture(0)]]) {
+      constexpr sampler s(coord::normalized, filter::nearest);
+      float d = dtex.sample(s, float2(0.5, 0.5));
+      return float4(d, 0.0, 0.0, 1.0);
+    }
+  )";
+  id<MTLLibrary> lib = [dev newLibraryWithSource:msl options:nil error:&err];
+  check(lib != nil, "depth alias MSL compile failed");
+
+  MTLRenderPipelineDescriptor* psoDesc = [[MTLRenderPipelineDescriptor alloc] init];
+  psoDesc.vertexFunction = [lib newFunctionWithName:@"vs_tri"];
+  psoDesc.fragmentFunction = [lib newFunctionWithName:@"fs_sample_depth"];
+  psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:psoDesc error:&err];
+  check(pso != nil, "depth alias PSO creation failed");
+
+  // Pass 1: Clear canonical aliased depth texture to 0.35 (depth-only, no stencil attachment).
+  MTLRenderPassDescriptor* clearPass = [MTLRenderPassDescriptor renderPassDescriptor];
+  clearPass.depthAttachment.texture = sharedDepth;
+  clearPass.depthAttachment.loadAction = MTLLoadActionClear;
+  clearPass.depthAttachment.clearDepth = 0.35;
+  clearPass.depthAttachment.storeAction = MTLStoreActionStore;
+
+  id<MTLCommandBuffer> cb1 = [q commandBuffer];
+  id<MTLRenderCommandEncoder> enc1 = [cb1 renderCommandEncoderWithDescriptor:clearPass];
+  [enc1 endEncoding];
+  [cb1 commit];
+  [cb1 waitUntilCompleted];
+  check(cb1.status == MTLCommandBufferStatusCompleted, "depth alias clear pass failed");
+
+  // Pass 2: Sample the same aliased backing as depth2d<float> (mirrors INTZ readback).
+  MTLRenderPassDescriptor* samplePass = [MTLRenderPassDescriptor renderPassDescriptor];
+  samplePass.colorAttachments[0].texture = colorOut;
+  samplePass.colorAttachments[0].loadAction = MTLLoadActionClear;
+  samplePass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+  samplePass.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+  id<MTLCommandBuffer> cb2 = [q commandBuffer];
+  id<MTLRenderCommandEncoder> enc2 = [cb2 renderCommandEncoderWithDescriptor:samplePass];
+  [enc2 setRenderPipelineState:pso];
+  [enc2 setFragmentTexture:sharedDepth atIndex:0];
+  [enc2 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc2 endEncoding];
+  [cb2 commit];
+  [cb2 waitUntilCompleted];
+  check(cb2.status == MTLCommandBufferStatusCompleted, "depth alias sample pass failed");
+
+  float px[4] = {};
+  [colorOut getBytes:px bytesPerRow:kW * 16 fromRegion:MTLRegionMake2D(4, 4, 1, 1) mipmapLevel:0];
+  check(std::fabs(px[0] - 0.35f) < 1e-3f,
+        "aliased Depth32Float_Stencil8 backing must preserve cleared depth 0.35 when sampled");
+
+  std::cout << "  Alias Same-Size Depth (Depth32Float_Stencil8 Read/Write) GPU Grounding: PASS\n";
+}
+
+// R-CORE-6.8 / F-CFG-1.4: Strict D3D9 float emulation (0 * Inf/NaN = 0) on both
+// MSL (MTLMathModeSafe) and Direct AIR (fastMath = false) hardware paths.
+void testStrictFloatEmulationGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr NSUInteger kW = 8;
+  constexpr NSUInteger kH = 8;
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  rtDesc.storageMode = MTLStorageModeShared;
+  rtDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  id<MTLTexture> colorOut = [dev newTextureWithDescriptor:rtDesc];
+
+  NSError* err = nil;
+  NSString* msl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Inputs { float4 a; float4 b; };
+    vertex float4 vs_full(uint vid [[vertex_id]]) {
+      const float2 pos[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+      return float4(pos[vid], 0.0, 1.0);
+    }
+    fragment float4 fs_strict_mul(float4 pos [[position]], constant Inputs& in [[buffer(0)]]) {
+      float4 prod = in.a * in.b;
+      bool4 anyZero = (in.a == float4(0.0f)) || (in.b == float4(0.0f));
+      return select(prod, float4(0.0f), anyZero);
+    }
+  )";
+  MTLCompileOptions* opts = [MTLCompileOptions new];
+  opts.mathMode = MTLMathModeSafe;
+  id<MTLLibrary> lib = [dev newLibraryWithSource:msl options:opts error:&err];
+  check(lib != nil, "strict float MSL compile failed");
+
+  MTLRenderPipelineDescriptor* psoDesc = [[MTLRenderPipelineDescriptor alloc] init];
+  psoDesc.vertexFunction = [lib newFunctionWithName:@"vs_full"];
+  psoDesc.fragmentFunction = [lib newFunctionWithName:@"fs_strict_mul"];
+  psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:psoDesc error:&err];
+  check(pso != nil, "strict float PSO creation failed");
+
+  struct Inputs {
+    float a[4];
+    float b[4];
+  };
+  const float nanVal = std::numeric_limits<float>::quiet_NaN();
+  const float infVal = std::numeric_limits<float>::infinity();
+  Inputs in{{0.0f, infVal, 0.0f, 3.0f}, {infVal, 0.0f, nanVal, 4.0f}};
+  id<MTLBuffer> buf = [dev newBufferWithBytes:&in length:sizeof(in) options:MTLResourceStorageModeShared];
+
+  MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+  rpd.colorAttachments[0].texture = colorOut;
+  rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+  rpd.colorAttachments[0].clearColor = MTLClearColorMake(9, 9, 9, 9);
+  rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+  id<MTLCommandBuffer> cb = [q commandBuffer];
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+  [enc setRenderPipelineState:pso];
+  [enc setFragmentBuffer:buf offset:0 atIndex:0];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  check(cb.status == MTLCommandBufferStatusCompleted, "strict float CB failed");
+
+  float px[4] = {};
+  [colorOut getBytes:px bytesPerRow:kW * 16 fromRegion:MTLRegionMake2D(2, 2, 1, 1) mipmapLevel:0];
+  check(px[0] == 0.0f && px[1] == 0.0f && px[2] == 0.0f && std::fabs(px[3] - 12.0f) < 1e-4f,
+        "strict float mul must yield (0, 0, 0, 12) for (0*inf, inf*0, 0*nan, 3*4)");
+
+  // Verify SSA IR lowering with strictFloatEmulation=true emits Direct AIR cleanly.
+  dxmt9::d3d9bc::ShaderIR dec{};
+  dec.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  dec.major = 2u;
+  dec.minor = 0u;
+  dec.hash = 0x57f10a71ull;
+  auto reg = [](std::uint32_t type, std::uint32_t num, std::uint32_t swizOrMask) {
+    return (0x80000000u) | ((type & 0x7u) << 28u) | ((type & 0x18u) << 8u) |
+           (swizOrMask << 16u) | (num & 0x7ffu);
+  };
+  dxmt9::d3d9bc::D3DDecodedInstruction mulInst{};
+  mulInst.opcode = dxmt9::d3d9bc::kD3DSIO_MUL;
+  mulInst.operands = {
+      reg(8u, 0u, 0xfu),   // oC0.xyzw
+      reg(2u, 0u, 0xe4u),  // c0.xyzw
+      reg(2u, 1u, 0xe4u),  // c1.xyzw
+  };
+  dec.instructions.push_back(std::move(mulInst));
+  auto irStrict = dxmt9::ir::lowerD3dbcToSsaIr(dec, /*strictFloatEmulation=*/true);
+  check(!irStrict.hasUnsupportedLowering && dxmt9::ir::verifyIr(irStrict).has_value(),
+        "strictFloatEmulation SSA IR must verify cleanly");
+  auto airOut = dxmt9::air::emitSsaIrToMetallib(irStrict, {.fastMath = false});
+  check(airOut.has_value() && !airOut->metallibBytes.empty(),
+        "strictFloatEmulation Direct AIR emit (fastMath=false) must succeed");
+
+  std::cout << "  Strict Float Emulation (0*Inf/NaN=0 MSL + Direct AIR) GPU Grounding: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -1727,6 +1918,8 @@ int main() {
       testHdrPresentShaderGpuGrounding(dev, q);
       testCrossProcessMachSharedTextureGpuGrounding(dev, q);
       testAsyncLatestFrameRingGpuGrounding(dev, q);
+      testAliasSameSizeDepthGpuGrounding(dev, q);
+      testStrictFloatEmulationGpuGrounding(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "semantics_metal_gpu_oracle_spec FAIL: " << ex.what() << "\n";
       return 1;

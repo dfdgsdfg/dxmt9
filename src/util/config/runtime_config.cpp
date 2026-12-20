@@ -2,6 +2,7 @@
 
 #include "runtime_config.hpp"
 
+#include "app_profiles.hpp"
 #include "config.hpp"
 #include "generated/dxmt9_config_policy_tables.generated.hpp"
 #include "log/log.hpp"
@@ -491,21 +492,344 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
     pushWarning(warnings, "invalid dxmt9.lowLatencyPacer value '" + val + "'");
     return false;
   }
+  if (key == "dxmt9.appprofile") {
+    const std::string lower = str::toLowerAscii(val);
+    if (lower.empty() || lower == "auto" || lower == "none" ||
+        findAppProfileById(lower) != nullptr) {
+      copyBoundedString(cfg.appProfileOverride, lower);
+      return true;
+    }
+    pushWarning(warnings, "invalid dxmt9.appProfile value '" + val + "'");
+    return false;
+  }
+  if (key == "d3d9.ignorelockbounds") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.ignoreLockBounds value '" + val + "'");
+      return false;
+    }
+    cfg.ignoreLockBounds = *parsed;
+    return true;
+  }
+  if (key == "d3d9.drawtimeupload") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.drawTimeUpload value '" + val + "'");
+      return false;
+    }
+    cfg.drawTimeUpload = *parsed;
+    return true;
+  }
+  if (key == "d3d9.aliassamesizedepth") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.aliasSameSizeDepth value '" + val + "'");
+      return false;
+    }
+    cfg.aliasSameSizeDepth = *parsed;
+    return true;
+  }
+  if (key == "d3d9.queryeventimmediate") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.queryEventImmediate value '" + val + "'");
+      return false;
+    }
+    cfg.queryEventImmediate = *parsed;
+    return true;
+  }
+  if (key == "d3d9.queryflushimmediate") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.queryFlushImmediate value '" + val + "'");
+      return false;
+    }
+    cfg.queryFlushImmediate = *parsed;
+    return true;
+  }
+  if (key == "d3d9.maxdisplayresolutions") {
+    const auto parsed = parseUnsignedAuto(val);
+    if (!parsed || *parsed > 0xffffffffull ||
+        !generated::isValidMaxDisplayResolutions(static_cast<std::uint32_t>(*parsed))) {
+      pushWarning(warnings, "invalid d3d9.maxDisplayResolutions value '" + val + "'");
+      return false;
+    }
+    cfg.maxDisplayResolutions = static_cast<std::uint32_t>(*parsed);
+    return true;
+  }
+  if (key == "d3d9.floatemulation") {
+    const std::string lower = str::toLowerAscii(val);
+    if (lower == "auto") {
+      cfg.floatEmulation = static_cast<std::uint8_t>(FloatEmulationMode::Auto);
+      return true;
+    }
+    if (lower == "strict" || lower == "true" || lower == "1") {
+      cfg.floatEmulation = static_cast<std::uint8_t>(FloatEmulationMode::Strict);
+      return true;
+    }
+    if (lower == "false" || lower == "off" || lower == "0") {
+      cfg.floatEmulation = static_cast<std::uint8_t>(FloatEmulationMode::Off);
+      return true;
+    }
+    pushWarning(warnings, "invalid d3d9.floatEmulation value '" + val + "'");
+    return false;
+  }
+  if (key == "d3d9.lenientclear") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.lenientClear value '" + val + "'");
+      return false;
+    }
+    cfg.lenientClear = *parsed;
+    return true;
+  }
+  if (key == "d3d9.countlosableresources") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.countLosableResources value '" + val + "'");
+      return false;
+    }
+    cfg.countLosableResources = *parsed;
+    return true;
+  }
+  if (key == "d3d9.devicelussonfocusloss" || key == "d3d9.devicelossonfocusloss") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.deviceLossOnFocusLoss value '" + val + "'");
+      return false;
+    }
+    cfg.deviceLossOnFocusLoss = *parsed;
+    return true;
+  }
+  if (key == "d3d9.allowdiscard") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.allowDiscard value '" + val + "'");
+      return false;
+    }
+    cfg.allowDiscard = *parsed;
+    return true;
+  }
+  if (key == "d3d9.allowdirectbuffermapping") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.allowDirectBufferMapping value '" + val + "'");
+      return false;
+    }
+    cfg.allowDirectBufferMapping = *parsed;
+    return true;
+  }
+  if (key == "d3d9.modecountcompatibility") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.modeCountCompatibility value '" + val + "'");
+      return false;
+    }
+    cfg.modeCountCompatibility = *parsed;
+    return true;
+  }
+  if (key == "d3d9.texturememory") {
+    const auto parsed = parseSignedAuto(val);
+    if (!parsed || *parsed < -1 || *parsed > 4095) {
+      pushWarning(warnings, "invalid d3d9.textureMemory value '" + val + "'");
+      return false;
+    }
+    cfg.textureMemoryMiB = static_cast<std::int32_t>(*parsed);
+    if (*parsed >= 0) {
+      cfg.maxAvailableMemoryMiB =
+          generated::clampAvailableVramMiB(static_cast<std::uint32_t>(*parsed));
+    }
+    return true;
+  }
+  if (key == "d3d9.memorytracktest") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.memoryTrackTest value '" + val + "'");
+      return false;
+    }
+    cfg.memoryTrackTest = *parsed;
+    return true;
+  }
+  if (key == "d3d9.disablea8rt") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.disableA8RT value '" + val + "'");
+      return false;
+    }
+    cfg.disableA8RT = *parsed;
+    return true;
+  }
+  if (key == "d3d9.supportx4r4g4b4") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.supportX4R4G4B4 value '" + val + "'");
+      return false;
+    }
+    cfg.supportX4R4G4B4 = *parsed;
+    return true;
+  }
+  if (key == "d3d9.cachedwriteonlybuffers") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.cachedWriteOnlyBuffers value '" + val + "'");
+      return false;
+    }
+    cfg.cachedWriteOnlyBuffers = *parsed;
+    return true;
+  }
+  if (key == "d3d9.forcesamplertypespecconstants") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.forceSamplerTypeSpecConstants value '" + val + "'");
+      return false;
+    }
+    cfg.forceSamplerTypeSpecConstants = *parsed;
+    return true;
+  }
+  if (key == "d3d9.extrafrontbuffer") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid d3d9.extraFrontbuffer value '" + val + "'");
+      return false;
+    }
+    cfg.extraFrontbuffer = *parsed;
+    return true;
+  }
 
   pushWarning(warnings, "unknown config key '" + std::string(trimAscii(rawKey)) + "'");
   return false;
 }
 
-void applyBuiltInAppProfile(RuntimeConfig& cfg, std::string_view exeBasename) {
-  const std::string exeLower = str::toLowerAscii(std::string(exeBasename));
-  if (exeLower.empty()) {
-    return;
+using generated::AppProfileId;
+
+std::string extractCommandLineGameArg(std::string_view cmdLine) {
+  std::size_t i = 0;
+  const std::size_t n = cmdLine.size();
+  while (i < n) {
+    while (i < n && std::isspace(static_cast<unsigned char>(cmdLine[i]))) ++i;
+    if (i >= n) break;
+    std::string token;
+    if (cmdLine[i] == '"') {
+      ++i;
+      while (i < n && cmdLine[i] != '"') token.push_back(cmdLine[i++]);
+      if (i < n) ++i;
+    } else {
+      while (i < n && !std::isspace(static_cast<unsigned char>(cmdLine[i]))) {
+        token.push_back(cmdLine[i++]);
+      }
+    }
+    const std::string lower = str::toLowerAscii(token);
+    if (lower == "-game") {
+      while (i < n && std::isspace(static_cast<unsigned char>(cmdLine[i]))) ++i;
+      if (i >= n) break;
+      std::string mod;
+      if (cmdLine[i] == '"') {
+        ++i;
+        while (i < n && cmdLine[i] != '"') mod.push_back(cmdLine[i++]);
+      } else {
+        while (i < n && !std::isspace(static_cast<unsigned char>(cmdLine[i]))) {
+          mod.push_back(cmdLine[i++]);
+        }
+      }
+      return str::toLowerAscii(mod);
+    }
   }
+  return {};
+}
+
+AppProfileId detectFromCommandLine(std::string_view cmdLine) noexcept {
+  if (cmdLine.empty()) {
+    return AppProfileId::None;
+  }
+  const std::string gameArg = extractCommandLineGameArg(cmdLine);
+  if (gameArg == "csgo") {
+    return AppProfileId::Csgo;
+  }
+  return AppProfileId::None;
+}
+
+AppProfileId detectFromDirMarkers(std::uint32_t markers, std::string_view,
+                                  std::string_view) noexcept {
+  if ((markers & kDirMarkerCsgoGameInfo) != 0u) {
+    return AppProfileId::Csgo;
+  }
+  if ((markers & kDirMarkerGtaIvData) != 0u) {
+    return AppProfileId::GtaIv;
+  }
+  return AppProfileId::None;
+}
+
+AppProfileId detectFromParentDir(std::string_view parentLower) noexcept {
+  if (parentLower.empty()) {
+    return AppProfileId::None;
+  }
+  if (parentLower.find("grand theft auto iv") != std::string_view::npos ||
+      parentLower.find("gta iv") != std::string_view::npos ||
+      parentLower.find("gtaiv") != std::string_view::npos) {
+    return AppProfileId::GtaIv;
+  }
+  if (parentLower.find("counter-strike global offensive") != std::string_view::npos) {
+    return AppProfileId::Csgo;
+  }
+  return AppProfileId::None;
+}
+
+struct DetectedProfile {
+  const AppProfileEntry* entry = nullptr;
+  AppProfileId id = AppProfileId::None;
+  AppDetectSource source = AppDetectSource::None;
+};
+
+const AppProfileEntry* entryFromCoreId(AppProfileId id) noexcept {
+  if (id == AppProfileId::None) return nullptr;
+  return findAppProfileById(appProfileName(static_cast<std::uint8_t>(id)));
+}
+
+DetectedProfile detectAppProfile(const ProcessIdentity& identity,
+                                 std::string_view explicitOverride) {
+  const std::string overrideLower = str::toLowerAscii(trimAscii(explicitOverride));
+  if (overrideLower == "none") {
+    return {nullptr, AppProfileId::None, AppDetectSource::None};
+  }
+  if (!overrideLower.empty() && overrideLower != "auto") {
+    if (const AppProfileEntry* entry = findAppProfileById(overrideLower)) {
+      const auto coreId = parseAppProfileId(entry->id);
+      return {entry, coreId ? static_cast<AppProfileId>(*coreId) : AppProfileId::None,
+              AppDetectSource::Explicit};
+    }
+  }
+
+  const std::string exeLower = str::toLowerAscii(identity.exeBasename);
+  const std::string parentLower = str::toLowerAscii(identity.parentDirName);
+  if (const AppProfileEntry* entry = findAppProfileBySteamAppId(identity.steamAppId)) {
+    const auto coreId = parseAppProfileId(entry->id);
+    return {entry, coreId ? static_cast<AppProfileId>(*coreId) : AppProfileId::None,
+            AppDetectSource::SteamAppId};
+  }
+  if (const AppProfileEntry* entry = findAppProfileByExe(exeLower, parentLower)) {
+    const auto coreId = parseAppProfileId(entry->id);
+    return {entry, coreId ? static_cast<AppProfileId>(*coreId) : AppProfileId::None,
+            AppDetectSource::ExeBasename};
+  }
+  const AppProfileId cmdId = detectFromCommandLine(identity.commandLine);
+  if (const AppProfileEntry* entry = entryFromCoreId(cmdId)) {
+    return {entry, cmdId, AppDetectSource::CommandLine};
+  }
+  const AppProfileId markerId = detectFromDirMarkers(identity.dirMarkers, exeLower, parentLower);
+  if (const AppProfileEntry* entry = entryFromCoreId(markerId)) {
+    return {entry, markerId, AppDetectSource::DirMarker};
+  }
+  const AppProfileId parentId = detectFromParentDir(parentLower);
+  if (const AppProfileEntry* entry = entryFromCoreId(parentId)) {
+    return {entry, parentId, AppDetectSource::ParentDir};
+  }
+  return {nullptr, AppProfileId::None, AppDetectSource::None};
+}
+
+void applyBuiltInAppProfile(RuntimeConfig& cfg, const AppProfileEntry* entry) noexcept {
   // Built-in per-app defaults (tier 4, overridable by dxmt9.conf / DXMT9_CONFIG / env).
-  // Legacy D3D9 titles with physics tied to frame rate or 2 GiB VRAM checks:
-  if (exeLower == "gta_sa.exe" || exeLower == "gta-sa.exe" || exeLower == "bully.exe") {
-    cfg.maxFrameRate = 60u;
-    cfg.maxAvailableMemoryMiB = 1024u;
+  if (entry && entry->apply) {
+    entry->apply(cfg);
   }
 }
 
@@ -514,9 +838,10 @@ struct IniEntry {
   std::string value;
 };
 
-void parseIniDocument(std::string_view iniText, std::string_view exeLower,
-                      std::vector<IniEntry>& globalEntries, std::vector<IniEntry>& sectionEntries,
-                      std::vector<std::string>* warnings) {
+void parseIniDocumentRaw(std::string_view iniText, std::string_view exeLower,
+                         std::vector<IniEntry>& globalEntries,
+                         std::vector<std::pair<std::string, IniEntry>>& profileSectionEntries,
+                         std::vector<IniEntry>& exeEntries, std::vector<std::string>* warnings) {
   std::string currentSection;
   std::size_t lineNo = 0;
   std::size_t pos = 0;
@@ -546,8 +871,12 @@ void parseIniDocument(std::string_view iniText, std::string_view exeLower,
                          trimAscii(std::string_view(stripped).substr(eq + 1))};
           if (currentSection.empty()) {
             globalEntries.push_back(std::move(entry));
+          } else if (currentSection.starts_with("profile:")) {
+            const std::string profToken =
+                trimAscii(std::string_view(currentSection).substr(std::string_view("profile:").size()));
+            profileSectionEntries.emplace_back(profToken, std::move(entry));
           } else if (!exeLower.empty() && currentSection == exeLower) {
-            sectionEntries.push_back(std::move(entry));
+            exeEntries.push_back(std::move(entry));
           }
         }
       }
@@ -558,6 +887,51 @@ void parseIniDocument(std::string_view iniText, std::string_view exeLower,
     }
     pos = nl + 1;
   }
+}
+
+std::string resolveExplicitProfileOverride(const std::vector<IniEntry>& globalEntries,
+                                           const std::vector<IniEntry>& exeEntries,
+                                           std::string_view inlineConfig,
+                                           const EnvLookupFn& envLookup) {
+  std::string result;
+  auto maybeUpdate = [&](std::string_view key, std::string_view rawVal) {
+    if (str::toLowerAscii(trimAscii(key)) != "dxmt9.appprofile") {
+      return;
+    }
+    const std::string lower = str::toLowerAscii(unquoteValue(rawVal));
+    if (lower.empty() || lower == "auto" || lower == "none" ||
+        findAppProfileById(lower) != nullptr) {
+      result = lower;
+    }
+  };
+  for (const auto& entry : globalEntries) {
+    maybeUpdate(entry.key, entry.value);
+  }
+  for (const auto& entry : exeEntries) {
+    maybeUpdate(entry.key, entry.value);
+  }
+  if (!inlineConfig.empty()) {
+    std::size_t pos = 0;
+    while (pos <= inlineConfig.size()) {
+      const auto semi = inlineConfig.find(';', pos);
+      const std::size_t end = (semi == std::string_view::npos) ? inlineConfig.size() : semi;
+      const std::string item = trimAscii(inlineConfig.substr(pos, end - pos));
+      if (!item.empty()) {
+        const auto eq = item.find('=');
+        if (eq != std::string::npos && eq > 0) {
+          maybeUpdate(std::string_view(item).substr(0, eq), std::string_view(item).substr(eq + 1));
+        }
+      }
+      if (semi == std::string_view::npos) break;
+      pos = semi + 1;
+    }
+  }
+  if (envLookup) {
+    if (const auto envVal = envLookup("DXMT9_APP_PROFILE"); envVal && !envVal->empty()) {
+      maybeUpdate("dxmt9.appProfile", *envVal);
+    }
+  }
+  return result;
 }
 
 void applyInlineConfig(RuntimeConfig& cfg, std::string_view inlineConfig,
@@ -654,24 +1028,110 @@ std::mutex& processConfigMutex() {
   return mutex;
 }
 
+std::string currentProcessCommandLine() {
+#if defined(_WIN32)
+  const wchar_t* cmdW = GetCommandLineW();
+  if (!cmdW || cmdW[0] == L'\0') {
+    return {};
+  }
+  const int needed = WideCharToMultiByte(CP_UTF8, 0, cmdW, -1, nullptr, 0, nullptr, nullptr);
+  if (needed <= 1) {
+    return {};
+  }
+  std::string out(static_cast<std::size_t>(needed - 1), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, cmdW, -1, out.data(), needed, nullptr, nullptr);
+  return out;
+#else
+  return {};
+#endif
+}
+
+std::uint32_t detectOptionalSteamAppId(const std::filesystem::path& exeDir) noexcept {
+  auto parseId = [](std::string_view raw) noexcept -> std::uint32_t {
+    const std::string trimmed = trimAscii(raw);
+    if (trimmed.empty() || trimmed[0] == '-') {
+      return 0u;
+    }
+    char* end = nullptr;
+    const unsigned long val = std::strtoul(trimmed.c_str(), &end, 10);
+    if (end == trimmed.c_str() || val == 0ul || val > 0xfffffffful) {
+      return 0u;
+    }
+    return static_cast<std::uint32_t>(val);
+  };
+  if (const auto envApp = getenvOptionalString("SteamAppId"); envApp && !envApp->empty()) {
+    if (const std::uint32_t id = parseId(*envApp); id != 0u) return id;
+  }
+  if (const auto envGame = getenvOptionalString("SteamGameId"); envGame && !envGame->empty()) {
+    if (const std::uint32_t id = parseId(*envGame); id != 0u) return id;
+  }
+  if (!exeDir.empty()) {
+    std::error_code ec;
+    const auto appIdPath = exeDir / "steam_appid.txt";
+    if (std::filesystem::exists(appIdPath, ec) && !ec) {
+      std::ifstream file(appIdPath);
+      if (file) {
+        std::string line;
+        if (std::getline(file, line)) {
+          return parseId(line);
+        }
+      }
+    }
+  }
+  return 0u;
+}
+
+std::uint32_t probeDirMarkers(const std::filesystem::path& exeDir) noexcept {
+  if (exeDir.empty()) {
+    return 0u;
+  }
+  auto hasFile = [&](std::string_view rel) noexcept {
+    std::error_code ec;
+    return std::filesystem::exists(exeDir / rel, ec) && !ec;
+  };
+  std::uint32_t markers = 0u;
+  if (hasFile("WTF/Config.wtf") || hasFile("Data/common.MPQ") || hasFile("Data/dbc.MPQ")) {
+    markers |= kDirMarkerWowConfig;
+  }
+  if (hasFile("csgo/gameinfo.txt")) {
+    markers |= kDirMarkerCsgoGameInfo;
+  }
+  if (hasFile("left4dead/gameinfo.txt") || hasFile("left4dead2/gameinfo.txt")) {
+    markers |= kDirMarkerL4dGameInfo;
+  }
+  if (hasFile("common/data/gta.dat")) {
+    markers |= kDirMarkerGtaIvData;
+  }
+  if (hasFile("maps/mainmenu.map")) {
+    markers |= kDirMarkerHalo2Maps;
+  }
+  return markers;
+}
+
 RuntimeConfig& processConfigStorage() {
   static RuntimeConfig cfg = [] {
     const auto exePath = currentExecutablePath();
-    const std::string exeBase = exePath.empty() ? std::string() : exePath.filename().string();
+    const auto exeDir = exePath.empty() ? std::filesystem::path() : exePath.parent_path();
+    ProcessIdentity identity{};
+    identity.exeBasename = exePath.empty() ? std::string() : exePath.filename().string();
+    identity.parentDirName = exeDir.empty() ? std::string() : exeDir.filename().string();
+    identity.commandLine = currentProcessCommandLine();
+    identity.steamAppId = detectOptionalSteamAppId(exeDir);
+    identity.dirMarkers = probeDirMarkers(exeDir);
 
     std::vector<std::string> warnings;
     std::filesystem::path confPath;
     if (const auto explicitPath = getenvOptionalString("DXMT9_CONFIG_FILE");
         explicitPath && !explicitPath->empty()) {
       confPath = *explicitPath;
-    } else if (!exePath.empty()) {
-      confPath = exePath.parent_path() / "dxmt9.conf";
+    } else if (!exeDir.empty()) {
+      confPath = exeDir / "dxmt9.conf";
     }
 
     const std::string iniText = readTextFileBestEffort(confPath, &warnings);
     const std::string inlineCfg = getenvString("DXMT9_CONFIG");
     auto resolved = parseRuntimeConfig(
-        iniText, inlineCfg, exeBase,
+        iniText, inlineCfg, identity,
         [](std::string_view name) { return getenvOptionalString(std::string(name).c_str()); },
         &warnings);
     if (!exePath.empty()) {
@@ -692,25 +1152,133 @@ RuntimeConfig& processConfigStorage() {
 
 }  // namespace
 
+const char* appProfileName(std::uint8_t profileId) noexcept {
+  switch (static_cast<generated::AppProfileId>(profileId)) {
+    case generated::AppProfileId::GtaSa:
+      return "gta-sa";
+    case generated::AppProfileId::Wow:
+      return "wow";
+    case generated::AppProfileId::GtaIv:
+      return "gta-iv";
+    case generated::AppProfileId::Csgo:
+      return "csgo";
+    case generated::AppProfileId::Left4Dead:
+      return "left4dead";
+    case generated::AppProfileId::Halo2:
+      return "halo2";
+    case generated::AppProfileId::Oblivion:
+      return "oblivion";
+    case generated::AppProfileId::Fallout3:
+      return "fallout3";
+    case generated::AppProfileId::FalloutNv:
+      return "falloutnv";
+    case generated::AppProfileId::Postal2:
+      return "postal2";
+    case generated::AppProfileId::None:
+    default:
+      return "none";
+  }
+}
+
+const char* appDetectSourceName(std::uint8_t source) noexcept {
+  switch (static_cast<AppDetectSource>(source)) {
+    case AppDetectSource::Explicit:
+      return "explicit";
+    case AppDetectSource::SteamAppId:
+      return "steam";
+    case AppDetectSource::ExeBasename:
+      return "exe";
+    case AppDetectSource::CommandLine:
+      return "cmdline";
+    case AppDetectSource::DirMarker:
+      return "marker";
+    case AppDetectSource::ParentDir:
+      return "parent";
+    case AppDetectSource::None:
+    default:
+      return "none";
+  }
+}
+
+std::optional<std::uint8_t> parseAppProfileId(std::string_view name) noexcept {
+  const std::string lower = str::toLowerAscii(trimAscii(name));
+  if (lower == "gta-sa" || lower == "gta_sa" || lower == "gtasa") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::GtaSa);
+  }
+  if (lower == "wow" || lower == "worldofwarcraft" || lower == "world-of-warcraft") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::Wow);
+  }
+  if (lower == "gta-iv" || lower == "gta_iv" || lower == "gta4" || lower == "gtaiv") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::GtaIv);
+  }
+  if (lower == "csgo" || lower == "cs-go") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::Csgo);
+  }
+  if (lower == "left4dead" || lower == "left4dead2" || lower == "l4d" || lower == "l4d2") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::Left4Dead);
+  }
+  if (lower == "halo2" || lower == "halo-2") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::Halo2);
+  }
+  if (lower == "oblivion") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::Oblivion);
+  }
+  if (lower == "fallout3" || lower == "fo3") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::Fallout3);
+  }
+  if (lower == "falloutnv" || lower == "fnv") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::FalloutNv);
+  }
+  if (lower == "postal2") {
+    return static_cast<std::uint8_t>(generated::AppProfileId::Postal2);
+  }
+  return std::nullopt;
+}
+
 RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inlineConfig,
-                                 std::string_view exeBasename, const EnvLookupFn& envLookup,
+                                 const ProcessIdentity& identity, const EnvLookupFn& envLookup,
                                  std::vector<std::string>* warnings) {
   RuntimeConfig cfg{};
   cfg.structSize = sizeof(RuntimeConfig);
-  copyBoundedString(cfg.exeBasename, exeBasename);
+  copyBoundedString(cfg.exeBasename, identity.exeBasename);
+
+  // Parse INI once to allow pre-scanning explicit dxmt9.appProfile override
+  // before applying Tier 4 built-in defaults and [profile:<id>] sections.
+  const std::string exeLower = str::toLowerAscii(identity.exeBasename);
+  std::vector<IniEntry> globalEntries;
+  std::vector<std::pair<std::string, IniEntry>> profileSectionEntries;
+  std::vector<IniEntry> exeEntries;
+  if (!iniText.empty()) {
+    parseIniDocumentRaw(iniText, exeLower, globalEntries, profileSectionEntries, exeEntries,
+                        warnings);
+  }
+
+  const std::string explicitOverride =
+      resolveExplicitProfileOverride(globalEntries, exeEntries, inlineConfig, envLookup);
+  const DetectedProfile detected = detectAppProfile(identity, explicitOverride);
+  cfg.detectedAppProfile = static_cast<std::uint8_t>(detected.id);
+  cfg.appDetectSource = static_cast<std::uint8_t>(detected.source);
+  copyBoundedString(cfg.detectedAppProfileName, detected.entry ? detected.entry->id : "none");
+  if (!explicitOverride.empty()) {
+    copyBoundedString(cfg.appProfileOverride, explicitOverride);
+  }
 
   // Tier 4: built-in per-app compatibility defaults.
-  applyBuiltInAppProfile(cfg, exeBasename);
+  applyBuiltInAppProfile(cfg, detected.entry);
 
-  // Tier 3: dxmt9.conf global keys, then matching [exeBasename] section.
-  const std::string exeLower = str::toLowerAscii(std::string(exeBasename));
-  std::vector<IniEntry> globalEntries;
-  std::vector<IniEntry> sectionEntries;
-  if (!iniText.empty()) {
-    parseIniDocument(iniText, exeLower, globalEntries, sectionEntries, warnings);
-    applyOrderedEntries(cfg, globalEntries, warnings);
-    applyOrderedEntries(cfg, sectionEntries, warnings);
+  // Tier 3: dxmt9.conf global keys, matching [profile:<id>], then [exeBasename].
+  applyOrderedEntries(cfg, globalEntries, warnings);
+  if (detected.entry != nullptr) {
+    std::vector<IniEntry> matchedProfileEntries;
+    for (const auto& [sectionToken, entry] : profileSectionEntries) {
+      const AppProfileEntry* secEntry = findAppProfileById(sectionToken);
+      if (secEntry != nullptr && std::strcmp(secEntry->id, detected.entry->id) == 0) {
+        matchedProfileEntries.push_back(entry);
+      }
+    }
+    applyOrderedEntries(cfg, matchedProfileEntries, warnings);
   }
+  applyOrderedEntries(cfg, exeEntries, warnings);
 
   // Tier 2: DXMT9_CONFIG inline overrides.
   applyInlineConfig(cfg, inlineConfig, warnings);
@@ -785,8 +1353,67 @@ RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inli
   if (const auto val = lookupNonEmpty("DXMT9_LOW_LATENCY_PACER")) {
     applyKeyValue(cfg, "dxmt9.lowLatencyPacer", *val, warnings);
   }
+  if (const auto val = lookupNonEmpty("DXMT9_APP_PROFILE")) {
+    applyKeyValue(cfg, "dxmt9.appProfile", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_IGNORE_LOCK_BOUNDS")) {
+    applyKeyValue(cfg, "d3d9.ignoreLockBounds", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_DRAW_TIME_UPLOAD")) {
+    applyKeyValue(cfg, "d3d9.drawTimeUpload", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_ALIAS_SAME_SIZE_DEPTH")) {
+    applyKeyValue(cfg, "d3d9.aliasSameSizeDepth", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_QUERY_EVENT_IMMEDIATE")) {
+    applyKeyValue(cfg, "d3d9.queryEventImmediate", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_QUERY_FLUSH_IMMEDIATE")) {
+    applyKeyValue(cfg, "d3d9.queryFlushImmediate", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_MAX_DISPLAY_RESOLUTIONS")) {
+    applyKeyValue(cfg, "d3d9.maxDisplayResolutions", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_FLOAT_EMULATION")) {
+    applyKeyValue(cfg, "d3d9.floatEmulation", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_LENIENT_CLEAR")) {
+    applyKeyValue(cfg, "d3d9.lenientClear", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_COUNT_LOSABLE_RESOURCES")) {
+    applyKeyValue(cfg, "d3d9.countLosableResources", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_DEVICE_LOSS_ON_FOCUS_LOSS")) {
+    applyKeyValue(cfg, "d3d9.deviceLossOnFocusLoss", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_ALLOW_DISCARD")) {
+    applyKeyValue(cfg, "d3d9.allowDiscard", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_ALLOW_DIRECT_BUFFER_MAPPING")) {
+    applyKeyValue(cfg, "d3d9.allowDirectBufferMapping", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_MODE_COUNT_COMPATIBILITY")) {
+    applyKeyValue(cfg, "d3d9.modeCountCompatibility", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_TEXTURE_MEMORY")) {
+    applyKeyValue(cfg, "d3d9.textureMemory", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_MEMORY_TRACK_TEST")) {
+    applyKeyValue(cfg, "d3d9.memoryTrackTest", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_EXTRA_FRONTBUFFER")) {
+    applyKeyValue(cfg, "d3d9.extraFrontbuffer", *val, warnings);
+  }
 
   return cfg;
+}
+
+RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inlineConfig,
+                                 std::string_view exeBasename, const EnvLookupFn& envLookup,
+                                 std::vector<std::string>* warnings) {
+  ProcessIdentity identity{};
+  identity.exeBasename = std::string(exeBasename);
+  return parseRuntimeConfig(iniText, inlineConfig, identity, envLookup, warnings);
 }
 
 const RuntimeConfig& runtimeConfig() noexcept {

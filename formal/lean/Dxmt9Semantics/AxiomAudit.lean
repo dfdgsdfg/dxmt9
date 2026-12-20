@@ -326,6 +326,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.QueryApi.query_get_data_rejects_null_with_nonzero_size_and_bad_flags
 #print axioms Dxmt9Semantics.QueryApi.query_get_data_phase_semantics_and_copy_bounds
 #print axioms Dxmt9Semantics.QueryApi.buggy_get_data_null_nonzero_size_returning_ok_refuted
+#print axioms Dxmt9Semantics.QueryApi.query_immediate_disabled_preserves_no_early_result
+#print axioms Dxmt9Semantics.QueryApi.query_immediate_restricted_to_issued_event_valid_flags
+#print axioms Dxmt9Semantics.QueryApi.buggy_query_immediate_occlusion_refuted
 
 -- F-CAPS-1: Factory Validation & Capability Cross-Consistency Algebra
 #print axioms Dxmt9Semantics.FactoryCapsAlgebra.factory_adapter_and_devtype_gate_uniform
@@ -391,6 +394,17 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ConfigPrecedence.numeric_config_validators_exact_bounds
 #print axioms Dxmt9Semantics.ConfigPrecedence.cold_snapshot_publish_immutable
 #print axioms Dxmt9Semantics.ConfigPrecedence.hdr_and_clock_bounds
+#print axioms Dxmt9Semantics.ConfigPrecedence.app_profile_priority_explicit_disable_and_dominance
+#print axioms Dxmt9Semantics.ConfigPrecedence.effective_buffer_lock_size_bounds_and_exactness
+#print axioms Dxmt9Semantics.ConfigPrecedence.buggy_ignore_lock_bounds_overflow_refuted
+#print axioms Dxmt9Semantics.ConfigPrecedence.draw_time_upload_guards
+#print axioms Dxmt9Semantics.ConfigPrecedence.depth_alias_bucket_guards_and_disjointness
+#print axioms Dxmt9Semantics.ConfigPrecedence.display_mode_cap_bounds_and_identity
+#print axioms Dxmt9Semantics.ConfigPrecedence.strict_float_emulation_exact
+#print axioms Dxmt9Semantics.ConfigPrecedence.viewport_covers_lenient_clear_contract
+#print axioms Dxmt9Semantics.ConfigPrecedence.reset_blocked_policy_exact
+#print axioms Dxmt9Semantics.ConfigPrecedence.effective_buffer_lock_flags_discard_bit
+#print axioms Dxmt9Semantics.ConfigPrecedence.effective_mode_cap_compat_exact
 
 -- F-BACK-4 & F-REC-1.1: Dual-Path PSO Key Non-Interference, Archive Isolation & DrawSnapshotCache
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.dual_path_pso_key_equivalence

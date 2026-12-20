@@ -68,6 +68,15 @@ while its behavioral contract lives in the owning domain specification:
 | `d3d9.forceAspectRatio`, `d3d9.customVendorId`, `d3d9.customDeviceId`, `d3d9.customDeviceDesc`, `d3d9.customDriver`, `d3d9.hideNvidiaGpu`, `d3d9.hideAmdGpu`, `d3d9.hideIntelGpu` (`DXMT9_ADAPTER_*`), `d3d9.dpiAware`, `d3d9.maxAvailableMemory` | D3D9 frontend & device lifecycle | [d3d9/requirements.md](../d3d9/requirements.md) (`R-CORE-1.16`–`1.18`, `R-CORE-2.9`) |
 | `d3d9.shaderModel` | D3D9 caps | [d3d9/caps/requirements.md](../d3d9/caps/requirements.md) (`R-CAPS-10`) |
 | Annotated `dxmt9.conf` template, `install.sh`, `DXMT9_VERSION`, `docs/configuration.md` | Deployment & packaging | [deploy/requirements.md](../deploy/requirements.md) (`R-DEPLOY-5.7`–`5.10`) |
+| `dxmt9.appProfile` (`DXMT9_APP_PROFILE`), `[profile:<id>]` | Configuration app detection | [requirements.md](requirements.md) (`R-CFG-1.4`, `R-CFG-1.7`) |
+| `d3d9.ignoreLockBounds` (`DXMT9_IGNORE_LOCK_BOUNDS`), `d3d9.drawTimeUpload` (`DXMT9_DRAW_TIME_UPLOAD`) | D3D9 buffer lock compatibility | [d3d9/requirements.md](../d3d9/requirements.md) (`R-CORE-3.10`, `R-CORE-3.11`) |
+| `d3d9.aliasSameSizeDepth` (`DXMT9_ALIAS_SAME_SIZE_DEPTH`) | Backend depth resource aliasing | [backend/requirements.md](../backend/requirements.md) (`R-BACK-5.17`) |
+| `d3d9.queryEventImmediate` (`DXMT9_QUERY_EVENT_IMMEDIATE`), `d3d9.queryFlushImmediate` (`DXMT9_QUERY_FLUSH_IMMEDIATE`) | D3D9 query compatibility | [d3d9/requirements.md](../d3d9/requirements.md) (`R-CORE-8.4`) |
+| `d3d9.maxDisplayResolutions` (`DXMT9_MAX_DISPLAY_RESOLUTIONS`), `d3d9.modeCountCompatibility` (`DXMT9_MODE_COUNT_COMPATIBILITY`), `d3d9.disableA8RT`, `d3d9.supportX4R4G4B4`, `d3d9.textureMemory` (`DXMT9_TEXTURE_MEMORY`), `d3d9.memoryTrackTest` (`DXMT9_MEMORY_TRACK_TEST`) | D3D9 factory display modes & VRAM | [d3d9/requirements.md](../d3d9/requirements.md) (`R-CORE-1.19`, `R-CORE-1.20`) |
+| `d3d9.countLosableResources` (`DXMT9_COUNT_LOSABLE_RESOURCES`), `d3d9.deviceLossOnFocusLoss` (`DXMT9_DEVICE_LOSS_ON_FOCUS_LOSS`), `d3d9.extraFrontbuffer` (`DXMT9_EXTRA_FRONTBUFFER`) | D3D9 device lifecycle & swapchain | [d3d9/requirements.md](../d3d9/requirements.md) (`R-CORE-2.10`) |
+| `d3d9.allowDiscard` (`DXMT9_ALLOW_DISCARD`), `d3d9.allowDirectBufferMapping` (`DXMT9_ALLOW_DIRECT_BUFFER_MAPPING`), `d3d9.cachedWriteOnlyBuffers` | D3D9 buffer lock compatibility | [d3d9/requirements.md](../d3d9/requirements.md) (`R-CORE-3.12`) |
+| `d3d9.floatEmulation` (`DXMT9_FLOAT_EMULATION`), `d3d9.forceSamplerTypeSpecConstants` | D3D9 shader translation & archive | [d3d9/requirements.md](../d3d9/requirements.md) (`R-CORE-6.8`), [backend/requirements.md](../backend/requirements.md) (`R-BACK-4.12`) |
+| `d3d9.lenientClear` (`DXMT9_LENIENT_CLEAR`) | Backend clear / TBDR lowering | [backend/requirements.md](../backend/requirements.md) (`R-BACK-4.12`) |
 | `DXMT9_LOG_LEVEL`, `DXMT9_LOG_PATH`, `DXMT9_CACHE_DIR` | Configuration diagnostics | [requirements.md](requirements.md) (`R-CFG-2.1`) |
 
 ---
@@ -91,10 +100,11 @@ while its behavioral contract lives in the owning domain specification:
 - **Directory log path test (`R-CFG-2.1`):** Native test confirming
   `<exe_basename>_dxmt9.log` creation when `DXMT9_LOG_PATH` is a directory and
   clean fallback when unwritable.
-- **Formal verification (`F-CFG-1.1`–`1.2`, F7, implemented):** Lean 4
-  `ConfigPrecedenceSemantics.lean` (8 core-only theorems) proves option-override
+- **Formal verification (`F-CFG-1.1`–`1.3`, F7, implemented):** Lean 4
+  `ConfigPrecedenceSemantics.lean` (core-only theorems) proves option-override
   monoid associativity, five-tier precedence dominance, malformed-entry isolation,
-  and `d3d9.*`/`dxmt9.*` vs `dxmt.*` namespace disjointness, reflected into
+  `d3d9.*`/`dxmt9.*` vs `dxmt.*` namespace disjointness, multi-signal Steam-optional
+  app profile priority, and compatibility-key bounds/guards, reflected into
   `src/util/config/generated/dxmt9_config_policy_tables.generated.hpp` and bound
   in `runtime_config.cpp` + `dxmt9-semantics-lean-differential-spec` +
   `dxmt9-runtime-config-spec`. Filesystem I/O remains outside Lean scope.

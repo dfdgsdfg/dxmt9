@@ -259,4 +259,50 @@ theorem buggy_get_data_null_nonzero_size_returning_ok_refuted :
       (classifyQueryGetData .Signaled true 4 4 0 true).1 := by
   decide
 
+/-! ### Opt-In Immediate Event/Flush Completion (`R-CORE-8.4`, `F-QUERY-1.4`) -/
+
+/-- Exact gating predicate for opt-in `d3d9.queryEventImmediate` and
+    `d3d9.queryFlushImmediate`. Strictly confined to `D3DQUERYTYPE_EVENT` in
+    `Issued` phase with valid `GetData` flags (`0` or `D3DGETDATA_FLUSH`). -/
+def queryAllowsImmediateCompletion (rawType : Nat) (phase : QueryApiPhase) (rawFlags : Nat)
+    (eventImmediate flushImmediate : Bool) : Bool :=
+  rawType == kQueryEvent &&
+  phase == .Issued &&
+  rawFlags ≤ kGetDataFlush &&
+  (eventImmediate || (flushImmediate && rawFlags == kGetDataFlush))
+
+/-- Negative control: buggy immediate policy that allows early completion on
+    `D3DQUERYTYPE_OCCLUSION`, corrupting visibility results. -/
+def buggyQueryImmediateAllowsOcclusion (rawType : Nat) (phase : QueryApiPhase)
+    (eventImmediate : Bool) : Bool :=
+  (rawType == kQueryEvent || rawType == kQueryOcclusion) &&
+  phase == .Issued &&
+  eventImmediate
+
+/-- **Theorem 9 (`F-QUERY-1.4`)**: When both opt-in knobs are disabled, immediate
+    completion is unconditionally forbidden (strict `NoEarlyResult` preserved). -/
+theorem query_immediate_disabled_preserves_no_early_result
+    (rawType : Nat) (phase : QueryApiPhase) (rawFlags : Nat) :
+    queryAllowsImmediateCompletion rawType phase rawFlags false false = false := by
+  simp [queryAllowsImmediateCompletion]
+
+/-- **Theorem 10 (`F-QUERY-1.4`)**: Immediate completion never fires outside
+    `Issued` `EVENT` queries with valid flags (`<= D3DGETDATA_FLUSH`). -/
+theorem query_immediate_restricted_to_issued_event_valid_flags
+    (rawType : Nat) (phase : QueryApiPhase) (rawFlags : Nat)
+    (eventImmediate flushImmediate : Bool) :
+    queryAllowsImmediateCompletion rawType phase rawFlags eventImmediate flushImmediate = true →
+      rawType = kQueryEvent ∧ phase = .Issued ∧ rawFlags ≤ kGetDataFlush := by
+  unfold queryAllowsImmediateCompletion
+  intro h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2⟩
+
+/-- **Theorem 11 (`F-QUERY-1.4` negative control)**: Early `OCCLUSION` completion
+    diverges from `queryAllowsImmediateCompletion`. -/
+theorem buggy_query_immediate_occlusion_refuted :
+    buggyQueryImmediateAllowsOcclusion kQueryOcclusion .Issued true = true ∧
+    queryAllowsImmediateCompletion kQueryOcclusion .Issued 0 true true = false := by
+  decide
+
 end Dxmt9Semantics.QueryApi

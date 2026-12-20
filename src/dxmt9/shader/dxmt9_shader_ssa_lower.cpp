@@ -122,6 +122,7 @@ struct SsaBuilder {
   ValueId legacyTexmVal{};
   u32 legacyM3x3PadCount = 0u;
   u32 nextCallId = 1u;
+  bool strictFloatEmulation = false;
 
   struct BreakEdge {
     BlockId predBlock{};
@@ -148,11 +149,24 @@ struct SsaBuilder {
   };
   std::vector<CallScope> callStack;
 
-  explicit SsaBuilder(const ShaderIR& decoded) {
+  explicit SsaBuilder(const ShaderIR& decoded, bool strictFloat = false)
+      : strictFloatEmulation(strictFloat) {
     mod.stage = decoded.stage;
     mod.major = decoded.major;
     mod.minor = decoded.minor;
     mod.hash = decoded.hash;
+  }
+
+  // Enforces D3D9 zero-times-non-finite (0 * Inf/NaN = 0) per lane.
+  ValueId emitStrictMul4(ValueId lhs, ValueId rhs, PrecisionHint hint = PrecisionHint::Full) {
+    ValueId zero4 = constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
+    ValueId prod = emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, lhs, rhs}, hint);
+    ValueId lZero = emitValue(ValueType::boolTy(4u), BinaryOp{BinaryKind::Eq, lhs, zero4}, hint);
+    ValueId rZero = emitValue(ValueType::boolTy(4u), BinaryOp{BinaryKind::Eq, rhs, zero4}, hint);
+    ValueId anyZero =
+        emitValue(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, lZero, rZero}, hint);
+    return emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, anyZero, zero4, prod},
+                     hint);
   }
 
   BlockId createBlock(std::string label) {
@@ -1101,18 +1115,30 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
           BinaryOp{BinaryKind::Sub, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
-    case kD3DSIO_MUL:
-      emitFinalWrite(b.emitValue(
-          ValueType::f32Ty(4u),
-          BinaryOp{BinaryKind::Mul, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
+    case kD3DSIO_MUL: {
+      ValueId a = b.readSrc(inst, 1u, hint);
+      ValueId rhs = b.readSrc(inst, 2u, hint);
+      emitFinalWrite(b.strictFloatEmulation
+                         ? b.emitStrictMul4(a, rhs, hint)
+                         : b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, a, rhs},
+                                       hint));
       return;
+    }
 
-    case kD3DSIO_MAD:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 TernaryOp{TernaryKind::Mad, b.readSrc(inst, 1u, hint),
-                                           b.readSrc(inst, 2u, hint), b.readSrc(inst, 3u, hint)},
-                                 hint));
+    case kD3DSIO_MAD: {
+      ValueId a = b.readSrc(inst, 1u, hint);
+      ValueId rhs = b.readSrc(inst, 2u, hint);
+      ValueId c = b.readSrc(inst, 3u, hint);
+      if (b.strictFloatEmulation) {
+        ValueId prod = b.emitStrictMul4(a, rhs, hint);
+        emitFinalWrite(
+            b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, prod, c}, hint));
+      } else {
+        emitFinalWrite(
+            b.emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, a, rhs, c}, hint));
+      }
       return;
+    }
 
     case kD3DSIO_MIN:
       emitFinalWrite(b.emitValue(
@@ -1310,26 +1336,58 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       return;
 
     case kD3DSIO_DP3: {
-      ValueId dp = b.emitValue(
-          ValueType::f32Ty(1u),
-          BinaryOp{BinaryKind::Dp3, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint);
+      ValueId a = b.readSrc(inst, 1u, hint);
+      ValueId rhs = b.readSrc(inst, 2u, hint);
+      ValueId dp{};
+      if (b.strictFloatEmulation) {
+        ValueId prod = b.emitStrictMul4(a, rhs, hint);
+        ValueId x = b.emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 0u}, hint);
+        ValueId y = b.emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 1u}, hint);
+        ValueId z = b.emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 2u}, hint);
+        ValueId xy = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, x, y}, hint);
+        dp = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, xy, z}, hint);
+      } else {
+        dp = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, a, rhs}, hint);
+      }
       emitFinalWrite(b.splat4(dp));
       return;
     }
 
     case kD3DSIO_DP4: {
-      ValueId dp = b.emitValue(
-          ValueType::f32Ty(1u),
-          BinaryOp{BinaryKind::Dp4, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint);
+      ValueId a = b.readSrc(inst, 1u, hint);
+      ValueId rhs = b.readSrc(inst, 2u, hint);
+      ValueId dp{};
+      if (b.strictFloatEmulation) {
+        ValueId prod = b.emitStrictMul4(a, rhs, hint);
+        ValueId x = b.emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 0u}, hint);
+        ValueId y = b.emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 1u}, hint);
+        ValueId z = b.emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 2u}, hint);
+        ValueId w = b.emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 3u}, hint);
+        ValueId xy = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, x, y}, hint);
+        ValueId zw = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, z, w}, hint);
+        dp = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, xy, zw}, hint);
+      } else {
+        dp = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, a, rhs}, hint);
+      }
       emitFinalWrite(b.splat4(dp));
       return;
     }
 
     case kD3DSIO_DP2ADD: {
-      ValueId dp = b.emitValue(ValueType::f32Ty(1u),
-                               TernaryOp{TernaryKind::Dp2Add, b.readSrc(inst, 1u, hint),
-                                         b.readSrc(inst, 2u, hint), b.readSrc(inst, 3u, hint)},
-                               hint);
+      ValueId a = b.readSrc(inst, 1u, hint);
+      ValueId rhs = b.readSrc(inst, 2u, hint);
+      ValueId c = b.readSrc(inst, 3u, hint);
+      ValueId dp{};
+      if (b.strictFloatEmulation) {
+        ValueId prod = b.emitStrictMul4(a, rhs, hint);
+        ValueId x = b.emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 0u}, hint);
+        ValueId y = b.emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 1u}, hint);
+        ValueId cx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{c, 0u}, hint);
+        ValueId xy = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, x, y}, hint);
+        dp = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, xy, cx}, hint);
+      } else {
+        dp = b.emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Dp2Add, a, rhs, c}, hint);
+      }
       emitFinalWrite(b.splat4(dp));
       return;
     }
@@ -2539,8 +2597,8 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
 
 }  // namespace
 
-IrModule lowerD3dbcToSsaIr(const ShaderIR& decoded) {
-  SsaBuilder b(decoded);
+IrModule lowerD3dbcToSsaIr(const ShaderIR& decoded, bool strictFloatEmulation) {
+  SsaBuilder b(decoded, strictFloatEmulation);
   if (decoded.instructions.empty()) {
     b.mod.hasUnsupportedLowering = true;
     b.mod.diagnostic = "empty decoded shader module";

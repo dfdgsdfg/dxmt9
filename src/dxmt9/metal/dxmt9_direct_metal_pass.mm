@@ -6,6 +6,8 @@
 
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
+#include "config/runtime_config.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "log/log.hpp"
 
@@ -238,7 +240,9 @@ double srgbChannelToLinear(float c) noexcept {
 }
 
 bool viewportCovers(const D9CViewport& vp, const resources::SurfaceRecord& s) {
-  return vp.x == 0 && vp.y == 0 && vp.width >= s.desc.width && vp.height >= s.desc.height;
+  return util::generated::viewportCoversAttachment(vp.x, vp.y, vp.width, vp.height, s.desc.width,
+                                                   s.desc.height,
+                                                   util::runtimeConfig().lenientClear);
 }
 }  // namespace
 
@@ -246,7 +250,17 @@ std::uint64_t MetalDirectBackendOps::resolveOwningTextureId(core::Handle h) cons
   if (!h) return 0;
   if (const auto* s = findCachedSurface(h.value)) {
     if (s->desc.format == core::Format::NullRt && !s->texture) return 0;
-    if (s->aliasTexture) return s->aliasTexture.value;
+    if (s->depthAliasGroupId != 0u) return s->depthAliasGroupId;
+    if (s->aliasTexture) {
+      if (const auto* t = findCachedTexture(s->aliasTexture.value);
+          t && t->depthAliasGroupId != 0u) {
+        return t->depthAliasGroupId;
+      }
+      return s->aliasTexture.value;
+    }
+  }
+  if (const auto* t = findCachedTexture(h.value); t && t->depthAliasGroupId != 0u) {
+    return t->depthAliasGroupId;
   }
   // Texture handles already name their owning record; standalone surfaces
   // have no TextureRecord and use their generation-qualified surface identity.

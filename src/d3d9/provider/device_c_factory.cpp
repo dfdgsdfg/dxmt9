@@ -133,6 +133,33 @@ extern "C" int32_t dxmt9c_set_runtime_config(const D9CRuntimeConfig* config) {
       config->lowLatencyPacer <= static_cast<uint8_t>(dxmt9::util::LowLatencyPacerMode::Ema)
           ? config->lowLatencyPacer
           : static_cast<uint8_t>(dxmt9::util::LowLatencyPacerMode::Off);
+  resolved.ignoreLockBounds = config->ignoreLockBounds != 0u;
+  resolved.drawTimeUpload = config->drawTimeUpload != 0u;
+  resolved.aliasSameSizeDepth = config->aliasSameSizeDepth != 0u;
+  resolved.queryEventImmediate = config->queryEventImmediate != 0u;
+  resolved.queryFlushImmediate = config->queryFlushImmediate != 0u;
+  resolved.detectedAppProfile = config->detectedAppProfile;
+  resolved.appDetectSource = config->appDetectSource;
+  resolved.maxDisplayResolutions = config->maxDisplayResolutions;
+  resolved.textureMemoryMiB = config->textureMemoryMiB;
+  resolved.floatEmulation =
+      config->floatEmulation <= static_cast<uint8_t>(dxmt9::util::FloatEmulationMode::Off)
+          ? config->floatEmulation
+          : static_cast<uint8_t>(dxmt9::util::FloatEmulationMode::Auto);
+  resolved.lenientClear = config->lenientClear != 0u;
+  resolved.countLosableResources = config->countLosableResources != 0u;
+  resolved.deviceLossOnFocusLoss = config->deviceLossOnFocusLoss != 0u;
+  resolved.allowDiscard = config->allowDiscard != 0u;
+  resolved.allowDirectBufferMapping = config->allowDirectBufferMapping != 0u;
+  resolved.modeCountCompatibility = config->modeCountCompatibility != 0u;
+  resolved.memoryTrackTest = config->memoryTrackTest != 0u;
+  resolved.disableA8RT = config->disableA8RT != 0u;
+  resolved.supportX4R4G4B4 = config->supportX4R4G4B4 != 0u;
+  resolved.cachedWriteOnlyBuffers = config->cachedWriteOnlyBuffers != 0u;
+  resolved.forceSamplerTypeSpecConstants = config->forceSamplerTypeSpecConstants != 0u;
+  resolved.extraFrontbuffer = config->extraFrontbuffer != 0u;
+  std::memcpy(resolved.detectedAppProfileName, config->detectedAppProfileName,
+              sizeof(resolved.detectedAppProfileName) - 1u);
   std::memcpy(resolved.customDeviceDesc, config->customDeviceDesc,
               sizeof(resolved.customDeviceDesc) - 1u);
   std::memcpy(resolved.customDriver, config->customDriver, sizeof(resolved.customDriver) - 1u);

@@ -7,6 +7,7 @@ dxmt9_util_com_core_srcs = files(
 dxmt9_util_log_srcs = files('log/log.cpp', 'util_string.cpp')
 
 dxmt9_util_common_srcs = files(
+  'config/app_profiles.cpp',
   'config/runtime_config.cpp',
   'util_dynamic_symbol.cpp',
   'util_unixcall_marshal.cpp',

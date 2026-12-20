@@ -571,6 +571,56 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                                                                  c.gfl, c.gr != 0u);
     CHECK_EQ(static_cast<unsigned>(gd.outcome), eGout);
     CHECK_EQ(gd.copyBytes, eCpy);
+    // F-QUERY-1.4: strict NoEarlyResult when both immediate knobs are off, and
+    // non-EVENT / Building / invalid flags never complete immediately.
+    CHECK(!dxmt9::d3d9::generated::queryAllowsImmediateCompletion(c.qt, phase, c.gfl, false, false));
+    if (c.qt != 8u || phase != dxmt9::d3d9::generated::QueryApiPhase::Issued || c.gfl > 1u) {
+      CHECK(!dxmt9::d3d9::generated::queryAllowsImmediateCompletion(c.qt, phase, c.gfl, true, true));
+    }
+  }
+  // F-CFG-1.3 / F-CORE-5.1..5.3 / F-BACK-7.1: spot-check reflected compat helpers.
+  {
+    using namespace dxmt9::util::generated;
+    CHECK_EQ(static_cast<unsigned>(resolveAppProfilePriority(
+                 true, AppProfileId::Wow, AppProfileId::GtaIv, AppProfileId::Csgo,
+                 AppProfileId::Halo2, AppProfileId::Postal2, AppProfileId::Fallout3)),
+             static_cast<unsigned>(AppProfileId::None));
+    CHECK_EQ(static_cast<unsigned>(resolveAppProfilePriority(
+                 false, AppProfileId::None, AppProfileId::None, AppProfileId::None,
+                 AppProfileId::Csgo, AppProfileId::Wow, AppProfileId::Halo2)),
+             static_cast<unsigned>(AppProfileId::Csgo));
+    CHECK_EQ(effectiveBufferLockSize(64u, 16u, 8u, false), 8u);
+    CHECK_EQ(effectiveBufferLockSize(64u, 16u, 8u, true), 48u);
+    CHECK_EQ(effectiveBufferLockSize(64u, 80u, 8u, true), 0u);
+    CHECK(usesDrawTimeUpload(true, false, true, false));
+    CHECK(!usesDrawTimeUpload(true, true, true, false));
+    CHECK(!usesDrawTimeUpload(true, false, false, false));
+    CHECK(!usesDrawTimeUpload(true, false, true, true));
+    CHECK_EQ(static_cast<unsigned>(classifyDepthAliasBucket(true, true, false, 1u, 1u, true)),
+             static_cast<unsigned>(DepthAliasBucket::Depth16));
+    CHECK_EQ(static_cast<unsigned>(classifyDepthAliasBucket(true, true, false, 1u, 1u, false)),
+             static_cast<unsigned>(DepthAliasBucket::Depth24Or32));
+    CHECK_EQ(static_cast<unsigned>(classifyDepthAliasBucket(true, true, false, 4u, 1u, false)),
+             static_cast<unsigned>(DepthAliasBucket::None));
+    CHECK_EQ(static_cast<unsigned>(classifyDepthAliasBucket(true, true, true, 1u, 1u, false)),
+             static_cast<unsigned>(DepthAliasBucket::None));
+    CHECK(isValidMaxDisplayResolutions(32u) && !isValidMaxDisplayResolutions(1025u));
+    CHECK_EQ(effectiveDisplayModeLimit(60u, 0u), 60u);
+    CHECK_EQ(effectiveDisplayModeLimit(60u, 32u), 32u);
+    // F-CFG-1.4: DXVK compatibility predicates.
+    CHECK(!usesStrictFloatEmulation(FloatEmulationMode::Auto));
+    CHECK(usesStrictFloatEmulation(FloatEmulationMode::Strict));
+    CHECK(!usesStrictFloatEmulation(FloatEmulationMode::Off));
+    CHECK(!viewportCoversAttachment(4u, 4u, 1272u, 712u, 1280u, 720u, false));
+    CHECK(viewportCoversAttachment(4u, 4u, 1272u, 712u, 1280u, 720u, true));
+    CHECK(resetBlockedWithPolicy(false, 2u, true));
+    CHECK(!resetBlockedWithPolicy(false, 2u, false));
+    CHECK(!resetBlockedWithPolicy(true, 2u, true));
+    CHECK_EQ(effectiveBufferLockFlags(0x2000u | 0x10u, true), 0x2010u);
+    CHECK_EQ(effectiveBufferLockFlags(0x2000u | 0x10u, false), 0x10u);
+    CHECK_EQ(effectiveModeCapWithCompat(0u, false), 0u);
+    CHECK_EQ(effectiveModeCapWithCompat(0u, true), 32u);
+    CHECK_EQ(effectiveModeCapWithCompat(16u, true), 16u);
   }
   for (const auto& c : facCases) {
     unsigned eG = 99u, eCdt = 99u, eCds = 99u, eCcv = 99u, eVs20 = 99u, ePs20 = 99u;

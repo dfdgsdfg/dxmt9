@@ -32,6 +32,11 @@ bool drainDirectQueue(D9CDevice* device) {
       return false;
     }
   }
+  if (device->hasDrawTimeUploadBuffers.load(std::memory_order_acquire)) {
+    if (!flushDrawTimeUploadBuffers(device)) {
+      return false;
+    }
+  }
   if (waitForSharedCommandRingIngested(device) != core::D3D_OK) {
     return false;
   }
@@ -70,10 +75,11 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
   if (directQueueTerminal(b->device)) {
     return false;
   }
-  if (b->directUmaManagedLock) {
+  if (b->directUmaManagedLock || b->drawTimeUploadLocked) {
     // Zero-copy UMA D3DPOOL_MANAGED lock already rotated away from any
-    // in-flight backing at Lock time (or staged an ordered GPU partial patch);
-    // Unlock needs no synchronous queue drain.
+    // in-flight backing at Lock time (or staged an ordered GPU partial patch),
+    // and opt-in drawTimeUpload defers upload to submit time; Unlock needs no
+    // synchronous queue drain.
     return true;
   }
   const auto upper = b->obj ? b->obj->backend() : nullptr;

@@ -98,6 +98,108 @@ def emitConfigPolicyTablesHeader : String :=
     , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.isValidPresentClockMilli
         as "isValidPresentClockMilli" (value : "std::uint32_t") -> "bool"
     , ""
+    , "// ============================================================================"
+    , "// F-CFG-1.3 / F-CORE-5.1..5.3 / F-BACK-7.1: App Detection & Compat Guards"
+    , "// ============================================================================"
+    , ""
+    , "enum class AppProfileId : std::uint8_t {"
+    , "  None = 0u,"
+    , "  GtaSa = 1u,"
+    , "  Wow = 2u,"
+    , "  GtaIv = 3u,"
+    , "  Csgo = 4u,"
+    , "  Left4Dead = 5u,"
+    , "  Halo2 = 6u,"
+    , "  Oblivion = 7u,"
+    , "  Fallout3 = 8u,"
+    , "  FalloutNv = 9u,"
+    , "  Postal2 = 10u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.resolveAppProfilePriority
+        as "resolveAppProfilePriority"
+        (explicitDisable : "bool", explicitId : "AppProfileId", steamId : "AppProfileId",
+         exeId : "AppProfileId", cmdId : "AppProfileId", markerId : "AppProfileId",
+         parentId : "AppProfileId") -> "AppProfileId"
+        ctors (Dxmt9Semantics.ConfigPrecedence.AppProfileId.none => "AppProfileId::None",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.gtaSa => "AppProfileId::GtaSa",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.wow => "AppProfileId::Wow",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.gtaIv => "AppProfileId::GtaIv",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.csgo => "AppProfileId::Csgo",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.left4dead => "AppProfileId::Left4Dead",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.halo2 => "AppProfileId::Halo2",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.oblivion => "AppProfileId::Oblivion",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.fallout3 => "AppProfileId::Fallout3",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.falloutnv => "AppProfileId::FalloutNv",
+               Dxmt9Semantics.ConfigPrecedence.AppProfileId.postal2 => "AppProfileId::Postal2")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.effectiveBufferLockSize
+        as "effectiveBufferLockSize"
+        (descSize : "std::uint32_t", offset : "std::uint32_t", reqSize : "std::uint32_t",
+         ignoreLockBounds : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.usesDrawTimeUpload
+        as "usesDrawTimeUpload"
+        (enabled : "bool", isDynamic : "bool", isWriteOnly : "bool",
+         isShared : "bool") -> "bool"
+    , ""
+    , "enum class DepthAliasBucket : std::uint8_t {"
+    , "  None = 0u,"
+    , "  Depth16 = 1u,"
+    , "  Depth24Or32 = 2u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.classifyDepthAliasBucket
+        as "classifyDepthAliasBucket"
+        (enabled : "bool", isDepthStencil : "bool", isShared : "bool",
+         sampleCount : "std::uint32_t", mipLevels : "std::uint32_t",
+         is16BitDepth : "bool") -> "DepthAliasBucket"
+        ctors (Dxmt9Semantics.ConfigPrecedence.DepthAliasBucket.none => "DepthAliasBucket::None",
+               Dxmt9Semantics.ConfigPrecedence.DepthAliasBucket.depth16 => "DepthAliasBucket::Depth16",
+               Dxmt9Semantics.ConfigPrecedence.DepthAliasBucket.depth24Or32 => "DepthAliasBucket::Depth24Or32")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.isValidMaxDisplayResolutions
+        as "isValidMaxDisplayResolutions" (value : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.effectiveDisplayModeLimit
+        as "effectiveDisplayModeLimit"
+        (totalCount : "std::uint32_t", maxResolutions : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , "// ============================================================================"
+    , "// F-CFG-1.4: DXVK D3D9 Compatibility Policy Predicates"
+    , "// ============================================================================"
+    , ""
+    , "enum class FloatEmulationMode : std::uint8_t {"
+    , "  Auto = 0u,"
+    , "  Strict = 1u,"
+    , "  Off = 2u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.usesStrictFloatEmulation
+        as "usesStrictFloatEmulation" (mode : "FloatEmulationMode") -> "bool"
+        ctors (Dxmt9Semantics.ConfigPrecedence.FloatEmulationMode.auto => "FloatEmulationMode::Auto",
+               Dxmt9Semantics.ConfigPrecedence.FloatEmulationMode.strict => "FloatEmulationMode::Strict",
+               Dxmt9Semantics.ConfigPrecedence.FloatEmulationMode.off => "FloatEmulationMode::Off")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.viewportCoversAttachment
+        as "viewportCoversAttachment"
+        (vpX : "std::uint32_t", vpY : "std::uint32_t", vpW : "std::uint32_t",
+         vpH : "std::uint32_t", surfW : "std::uint32_t", surfH : "std::uint32_t",
+         lenientClear : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.resetBlockedWithPolicy
+        as "resetBlockedWithPolicy"
+        (isEx : "bool", poolDefaultCount : "std::uint64_t",
+         countLosableResources : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.effectiveBufferLockFlags
+        as "effectiveBufferLockFlags"
+        (rawFlags : "std::uint32_t", allowDiscard : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ConfigPrecedence.effectiveModeCapWithCompat
+        as "effectiveModeCapWithCompat"
+        (maxDisplayResolutions : "std::uint32_t", modeCountCompat : "bool") -> "std::uint32_t"
+    , ""
     , "template <typename T>"
     , "[[nodiscard]] inline constexpr T resolveFiveTierOption("
     , "    T defaultVal, std::optional<T> builtIn, std::optional<T> confGlobal,"

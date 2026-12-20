@@ -82,6 +82,17 @@ binaries (`d3d9.dll`, `winemetal_dxmt9.dll`, `winemetal_dxmt9.so`).
   pipeline and formally modeled in Lean 4 and TLA+; no HedgehogWSI source code
   is vendored or redistributed.
 
+### DXVK
+- **Upstream:** `https://github.com/doitsujin/dxvk`
+- **Copyright:** Copyright (c) 2017 Philip Rebohle, Copyright (c) 2019 Joshua
+  Ashton, Copyright (c) 2019 Robin Kertels, Copyright (c) 2023 Jeffrey Ellison
+- **License:** zlib/libpng License
+- **Scope:** Built-in D3D9 per-application compatibility profile catalog
+  (`src/util/config/app_profiles.{hpp,cpp}`) and `d3d9.*` configuration option
+  naming/semantics derived from DXVK's D3D9 application configuration database.
+  Implemented independently in dxmt9 without `std::regex` and without importing
+  DXVK's Vulkan/D3D9 source code.
+
 ### DXMT
 - **Upstream:** `https://github.com/3Shain/dxmt`
 - **License:** GNU LGPL v2.1 or later (MIT for releases up to v0.80)
@@ -103,7 +114,7 @@ binaries (`d3d9.dll`, `winemetal_dxmt9.dll`, `winemetal_dxmt9.so`).
 - **Non-affiliation:** dxmt9 is an independent community project. It is **not**
   affiliated with, sponsored by, authorized by, or endorsed by Microsoft
   Corporation, Apple Inc., Google LLC, MPI-SWS, WineHQ, CodeWeavers Inc.,
-  DXMT, HedgehogWSI (`masterhej`), or any other referenced
+  DXMT, DXVK, HedgehogWSI (`masterhej`), or any other referenced
   project or copyright holder.
 - **Trademarks:** DirectX, Direct3D, and Windows are trademarks of Microsoft
   Corporation. macOS, Apple Silicon, Metal, and MetalFX are trademarks of Apple

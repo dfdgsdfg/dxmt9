@@ -6,6 +6,8 @@
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
 #include "config/config.hpp"
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 
 #include <atomic>
@@ -44,7 +46,9 @@ metal_direct::ScopedObjC<MTLCompileOptions*> newCompileOptions() {
   constexpr auto profile = dxmt9::shader::kCompileProfile;
   auto options = metal_direct::adoptObjC([MTLCompileOptions new]);
   options.get().languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
-  options.get().mathMode = static_cast<MTLMathMode>(profile.mathMode);
+  const bool strictFloat = util::generated::usesStrictFloatEmulation(
+      static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
+  options.get().mathMode = strictFloat ? MTLMathModeSafe : static_cast<MTLMathMode>(profile.mathMode);
   options.get().mathFloatingPointFunctions =
       static_cast<MTLMathFloatingPointFunctions>(profile.mathFunctions);
   options.get().preserveInvariance = profile.preserveInvariance;

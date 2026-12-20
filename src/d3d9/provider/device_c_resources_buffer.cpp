@@ -1,6 +1,8 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
+#include "config/runtime_config.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
 #include "resources/dxmt9_buffer_rename_ring.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
@@ -186,7 +188,24 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
         }
       }
       b->managedDirtyRanges.clear();
+      std::lock_guard dtuLock(b->device->drawTimeUploadMutex);
+      if (b->inDeviceDrawTimeUploadList) {
+        auto& list = b->device->drawTimeUploadBuffers;
+        list.erase(std::remove(list.begin(), list.end(), b), list.end());
+        b->inDeviceDrawTimeUploadList = false;
+        if (list.empty()) {
+          b->device->hasDrawTimeUploadBuffers.store(false, std::memory_order_release);
+        }
+      }
     }
+    if (b->drawTimeUploadLow4) {
+      releaseLow4GB(b->drawTimeUploadLow4);
+      b->drawTimeUploadLow4 = {};
+    }
+    b->drawTimeUploadCpu.clear();
+    b->drawTimeUploadLastUploaded.clear();
+    b->drawTimeUploadLocked = false;
+    b->drawTimeUploadPending = false;
     releaseShadowLock(b->wow64Lock);
     if (b->managedUmaRemap) {
       unmapLow4GBRemap(b->managedUmaRemap);
@@ -221,6 +240,8 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
 extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t size, void** data,
                                       uint32_t flags) {
   flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
+  flags = dxmt9::util::generated::effectiveBufferLockFlags(
+      flags, dxmt9::util::runtimeConfig().allowDiscard);
   if (!dxmt9::d3d9::drainDirectQueueForBufferLock(b, flags)) {
     if (data) *data = nullptr;
     return dxmt9::core::D3DERR_DEVICELOST;
@@ -239,7 +260,9 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   if (offset > desc.size || (size != 0u && size > desc.size - offset)) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  const uint32_t actualSize = size != 0u ? size : desc.size - offset;
+  const auto& rtCfg = dxmt9::util::runtimeConfig();
+  const uint32_t actualSize = dxmt9::util::generated::effectiveBufferLockSize(
+      desc.size, offset, size, rtCfg.ignoreLockBounds);
   const uint64_t handle = bufferHandleValue(b);
   dxmt9DebugLog(
       "buffer_lock begin buffer=%p handle=0x%llx offset=%u size=%u actual_size=%u flags=0x%x "
@@ -249,11 +272,59 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   const bool perfEnabled = dxmt9::perf::enabled();
   const auto start =
       perfEnabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  // Opt-in drawTimeUpload compatibility path (R-CORE-3.11): keep static
+  // WRITEONLY non-shared buffers persistently mapped until release so titles
+  // writing through the Lock pointer after Unlock (e.g. CS:GO, L4D) never hit
+  // unmap/UAF faults and dirty writes are uploaded before draw/submit.
+  const bool dtuIsDynamic = (b->desc.usage & 0x00000200u) != 0u;
+  const bool dtuIsWriteOnly = (b->desc.usage & 0x00000008u) != 0u;
+  if (dxmt9::util::generated::usesDrawTimeUpload(rtCfg.drawTimeUpload, dtuIsDynamic, dtuIsWriteOnly,
+                                                 b->sharedOpened) &&
+      desc.size > 0u) {
+    std::uint8_t* backingPtr = nullptr;
+    if (requiresWow64PointerShadow()) {
+      if (!b->drawTimeUploadLow4 || b->drawTimeUploadLow4.size < desc.size) {
+        if (b->drawTimeUploadLow4) {
+          releaseLow4GB(b->drawTimeUploadLow4);
+          b->drawTimeUploadLow4 = {};
+        }
+        b->drawTimeUploadLow4 = acquireLow4GB(desc.size);
+        if (b->drawTimeUploadLow4.ptr != nullptr) {
+          std::memset(b->drawTimeUploadLow4.ptr, 0, desc.size);
+        }
+      }
+      backingPtr = static_cast<std::uint8_t*>(b->drawTimeUploadLow4.ptr);
+    } else {
+      if (b->drawTimeUploadCpu.size() < desc.size) {
+        b->drawTimeUploadCpu.resize(desc.size, 0u);
+      }
+      backingPtr = b->drawTimeUploadCpu.data();
+    }
+    if (backingPtr != nullptr) {
+      b->drawTimeUploadLocked = true;
+      *data = backingPtr + offset;
+      b->lastLockReadOnly = (flags & kD3DLockReadOnly) != 0u;
+      b->lastLockOffset = offset;
+      b->lastLockSize = actualSize;
+      b->lastLockFlags = flags;
+      b->lastLockSucceeded = true;
+      if (perfEnabled) {
+        const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                   std::chrono::steady_clock::now() - start)
+                                   .count();
+        dxmt9::perf::countD3D9BufferLock(static_cast<std::uint64_t>(elapsedNs), actualSize, 0u, 0u,
+                                         flags, b->desc.usage,
+                                         static_cast<std::uint32_t>(b->desc.pool),
+                                         offset == 0u && actualSize == desc.size, false);
+      }
+      return dxmt9::core::D3D_OK;
+    }
+  }
   // Zero-copy UMA path for D3DPOOL_MANAGED buffers: map active StorageModeShared
   // MTLBuffer.contents directly (or transient low-4GB mach_vm_remap on WoW64)
   // with zero core::Buffer::storage_ allocation and zero lock/unlock memcpy.
-  if (desc.pool == dxmt9::core::Pool::Managed && !b->sharedOpened && !b->obj->hasCpuStorage() &&
-      actualSize > 0u) {
+  if (rtCfg.allowDirectBufferMapping && desc.pool == dxmt9::core::Pool::Managed &&
+      !b->sharedOpened && !b->obj->hasCpuStorage() && actualSize > 0u) {
     if (const auto upper = b->obj->backend()) {
       const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
       if (b->device) {
@@ -508,6 +579,41 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   const auto start = std::chrono::steady_clock::now();
   const bool shadowActive = b->wow64Lock.active;
   const bool wasReadOnly = b->lastLockReadOnly;
+  if (b->drawTimeUploadLocked) {
+    b->drawTimeUploadLocked = false;
+    if (!wasReadOnly) {
+      b->written = true;
+      b->drawTimeUploadPending = true;
+      b->drawTimeUploadCleanSubmits = 0u;
+      if (b->device) {
+        std::lock_guard dtuLock(b->device->drawTimeUploadMutex);
+        if (!b->inDeviceDrawTimeUploadList) {
+          b->device->drawTimeUploadBuffers.push_back(b);
+          b->inDeviceDrawTimeUploadList = true;
+        }
+        b->device->hasDrawTimeUploadBuffers.store(true, std::memory_order_release);
+      } else if (const auto upper = b->obj->backend()) {
+        const std::size_t sizeBytes = static_cast<std::size_t>(b->obj->desc().size);
+        const auto* src = b->drawTimeUploadLow4.ptr
+                              ? static_cast<const std::uint8_t*>(b->drawTimeUploadLow4.ptr)
+                              : b->drawTimeUploadCpu.data();
+        if (src != nullptr && sizeBytes != 0u) {
+          upper->uploadBufferData(b->obj->handle(), std::span<const std::uint8_t>(src, sizeBytes));
+        }
+      }
+    }
+    b->lastLockReadOnly = false;
+    b->lastLockOffset = 0;
+    b->lastLockSize = 0;
+    b->lastLockFlags = 0;
+    b->lastLockSucceeded = false;
+    const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now() - start)
+                               .count();
+    dxmt9::perf::countD3D9BufferUnlock(static_cast<std::uint64_t>(elapsedNs), 0u, 0u, 0u,
+                                       !wasReadOnly, false);
+    return dxmt9::core::D3D_OK;
+  }
   if (b->directUmaManagedLock) {
     bool patchOk = true;
     if (b->managedPartialPatchActive) {
@@ -1152,6 +1258,71 @@ bool flushDirtyManagedBufferPatches(D9CDevice* device) noexcept {
     }
   }
   return allOk;
+}
+
+bool flushDrawTimeUploadBuffers(D9CDevice* device) noexcept {
+  if (!device || !device->hasDrawTimeUploadBuffers.load(std::memory_order_acquire)) {
+    return true;
+  }
+  struct PendingUpload {
+    std::shared_ptr<core::Buffer> obj;
+    std::vector<std::uint8_t> bytes;
+  };
+  std::vector<PendingUpload> batches;
+  {
+    std::lock_guard lock(device->drawTimeUploadMutex);
+    auto& list = device->drawTimeUploadBuffers;
+    std::size_t writeIdx = 0u;
+    for (std::size_t readIdx = 0u; readIdx < list.size(); ++readIdx) {
+      D9CBuffer* b = list[readIdx];
+      if (!b || !b->obj) {
+        continue;
+      }
+      const std::size_t sizeBytes = static_cast<std::size_t>(b->obj->desc().size);
+      const std::uint8_t* src = b->drawTimeUploadLow4.ptr
+                                    ? static_cast<const std::uint8_t*>(b->drawTimeUploadLow4.ptr)
+                                    : b->drawTimeUploadCpu.data();
+      if (src == nullptr || sizeBytes == 0u) {
+        b->inDeviceDrawTimeUploadList = false;
+        continue;
+      }
+      const bool dirty = b->drawTimeUploadPending ||
+                         b->drawTimeUploadLastUploaded.size() != sizeBytes ||
+                         std::memcmp(src, b->drawTimeUploadLastUploaded.data(), sizeBytes) != 0;
+      if (dirty) {
+        b->drawTimeUploadLastUploaded.assign(src, src + sizeBytes);
+        PendingUpload pu;
+        pu.obj = b->obj;
+        pu.bytes = b->drawTimeUploadLastUploaded;
+        batches.push_back(std::move(pu));
+        b->drawTimeUploadPending = false;
+        b->drawTimeUploadCleanSubmits = 0u;
+        list[writeIdx++] = b;
+      } else {
+        if (b->drawTimeUploadCleanSubmits < 2u) {
+          ++b->drawTimeUploadCleanSubmits;
+          list[writeIdx++] = b;
+        } else {
+          // Keep persistent backing mapped until release so later post-Unlock
+          // writes never fault, while stopping per-submit scans on idle buffers.
+          b->inDeviceDrawTimeUploadList = false;
+        }
+      }
+    }
+    list.resize(writeIdx);
+    if (list.empty()) {
+      device->hasDrawTimeUploadBuffers.store(false, std::memory_order_release);
+    }
+  }
+  for (const auto& pu : batches) {
+    const auto upper = pu.obj->backend();
+    if (!upper) {
+      return false;
+    }
+    upper->uploadBufferData(pu.obj->handle(),
+                            std::span<const std::uint8_t>(pu.bytes.data(), pu.bytes.size()));
+  }
+  return true;
 }
 
 }  // namespace dxmt9::d3d9

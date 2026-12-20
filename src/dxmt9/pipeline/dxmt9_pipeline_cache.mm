@@ -29,6 +29,8 @@
 #include "shader/dxmt9_shader_translator.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "config/config.hpp"
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 #include "util_overloaded.hpp"
 
@@ -367,6 +369,7 @@ struct StageIrCacheKey {
   bool isVertex = false;
   bool tex0Bound = false;
   bool msaaSampleMask = false;
+  bool strictFloatEmulation = false;
   friend bool operator==(const StageIrCacheKey&, const StageIrCacheKey&) = default;
 };
 
@@ -380,7 +383,8 @@ struct StageIrCacheKeyHash {
     m(k.bytecodeHash);
     m(k.vertexDeclHash);
     m(k.clipPlaneMask);
-    m((k.isVertex ? 1ull : 0ull) | (k.tex0Bound ? 2ull : 0ull) | (k.msaaSampleMask ? 4ull : 0ull));
+    m((k.isVertex ? 1ull : 0ull) | (k.tex0Bound ? 2ull : 0ull) |
+      (k.msaaSampleMask ? 4ull : 0ull) | (k.strictFloatEmulation ? 8ull : 0ull));
     return static_cast<std::size_t>(h);
   }
 };
@@ -562,6 +566,8 @@ StageIrCacheKey makeStageIrCacheKey(bool isVertex, const core::ShaderRef& shader
   StageIrCacheKey k{};
   k.bytecodeHash = hashShaderBytecodeIdentity(shader);
   k.isVertex = isVertex;
+  k.strictFloatEmulation = util::generated::usesStrictFloatEmulation(
+      static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
   if (isVertex) {
     k.vertexDeclHash = hashVertexDeclForStageCache(ctx.vertexDecl, !ctx.useStageInVertexFetch);
     k.clipPlaneMask = ctx.clipPlaneMask;
@@ -600,7 +606,12 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
                                       bool pixelFogAllowed = true) noexcept {
   StageAirCacheKey k{};
   k.bytecodeHash = hashShaderBytecodeIdentity(shader);
-  k.debugEnvKey = key.debugEnvKey;
+  k.debugEnvKey = key.debugEnvKey ^
+                  (util::generated::usesStrictFloatEmulation(
+                       static_cast<util::generated::FloatEmulationMode>(
+                           util::runtimeConfig().floatEmulation))
+                       ? (1ull << 63)
+                       : 0ull);
   k.vsOutLayoutHash = hashVsOutLayoutFull(ctx.vsOutLayout);
   k.isVertex = isVertex;
   u64 h = 14695981039346656037ull;
@@ -865,7 +876,9 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       stageCache_->irMisses.fetch_add(1u, std::memory_order_relaxed);
     }
     auto dec = translator::detail_::translateD3DBytecodeToShaderIR(shader, isVertex, shaderSource);
-    auto irMod = ir::lowerD3dbcToSsaIr(dec);
+    const bool strictFloat = util::generated::usesStrictFloatEmulation(
+        static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
+    auto irMod = ir::lowerD3dbcToSsaIr(dec, strictFloat);
     if (!ir::verifyIr(irMod)) {
       return {};
     }
@@ -966,7 +979,10 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       ir::optimizeSsaIr(*lowered);
       irMod = std::move(*lowered);
     }
-    auto stageAir = air::emitSsaIrToMetallib(irMod, {.abiMode = air::AirAbiMode::RuntimeDirect});
+    const bool strictFloat = util::generated::usesStrictFloatEmulation(
+        static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
+    auto stageAir = air::emitSsaIrToMetallib(
+        irMod, {.fastMath = !strictFloat, .abiMode = air::AirAbiMode::RuntimeDirect});
     if (!stageAir) {
       if (pipelineBuildTraceEnabled()) {
         util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",

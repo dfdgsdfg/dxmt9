@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
 #include "config/runtime_config.hpp"
 #include "wire/d3d9_format_pairs.hpp"
 
@@ -67,7 +68,7 @@ class DisplayModes {
 public:
   DisplayModes() = default;
   DisplayModes(std::span<const DisplayRow> rows, const std::optional<DisplayRow>& desktop,
-               std::optional<util::AspectRatio> ratio) {
+               std::optional<util::AspectRatio> ratio, std::uint32_t maxResolutions = 0u) {
     const auto matches = [ratio](const DisplayRow& row) {
       return !ratio || !ratio->valid() ||
              std::abs(static_cast<double>(row.width) / row.height -
@@ -75,17 +76,64 @@ public:
     };
     const bool filter = ratio && std::any_of(rows.begin(), rows.end(), matches);
     if (desktop && (rows.empty() || (ratio && !filter))) rows = {&*desktop, 1};
+    const auto capFormatBucket = [maxResolutions, &desktop](std::vector<DisplayRow>& bucket) {
+      if (maxResolutions == 0u || bucket.size() <= maxResolutions) return;
+      const auto isDesktop = [&desktop](const DisplayRow& row) {
+        return desktop && row.width == desktop->width && row.height == desktop->height &&
+               row.format == desktop->format &&
+               (row.scan == 0u || row.scan == desktop->scan) && row.refresh == desktop->refresh;
+      };
+      // Deduplicate by (width, height), keeping the desktop mode if matching,
+      // otherwise the highest refresh rate.
+      std::vector<DisplayRow> dedup;
+      dedup.reserve(bucket.size());
+      for (const auto& row : bucket) {
+        auto existing = std::ranges::find_if(dedup, [&](const DisplayRow& d) {
+          return d.width == row.width && d.height == row.height;
+        });
+        if (existing == dedup.end()) {
+          dedup.push_back(row);
+        } else if (isDesktop(row) || (!isDesktop(*existing) && row.refresh > existing->refresh)) {
+          *existing = row;
+        }
+      }
+      if (dedup.size() > maxResolutions) {
+        std::ranges::stable_sort(dedup, [&](const DisplayRow& a, const DisplayRow& b) {
+          const bool aDesk = isDesktop(a);
+          const bool bDesk = isDesktop(b);
+          if (aDesk != bDesk) return aDesk;
+          const std::uint64_t aArea = static_cast<std::uint64_t>(a.width) * a.height;
+          const std::uint64_t bArea = static_cast<std::uint64_t>(b.width) * b.height;
+          if (aArea != bArea) return aArea > bArea;
+          if (a.width != b.width) return a.width > b.width;
+          return a.refresh > b.refresh;
+        });
+        const auto limit = util::generated::effectiveDisplayModeLimit(
+            static_cast<std::uint32_t>(dedup.size()), maxResolutions);
+        dedup.resize(limit);
+      }
+      bucket = std::move(dedup);
+    };
     for (const auto format : {core::detail::kD3DFMT_X8R8G8B8, core::detail::kD3DFMT_R5G6B5}) {
+      std::vector<DisplayRow> formatEx;
+      std::vector<DisplayRow> formatBase;
       for (auto row : rows) {
         if (row.format != format || !row.scan || row.scan >= ex_.size() ||
             (filter && !matches(row)))
           continue;
-        auto& extended = ex_[0].rows;
-        if (std::ranges::find(extended, row) != extended.end()) continue;
-        extended.push_back(row);
-        ex_[row.scan].rows.push_back(row);
+        if (std::ranges::find(formatEx, row) != formatEx.end()) continue;
+        formatEx.push_back(row);
         row.scan = 0;
-        if (std::ranges::find(base_.rows, row) == base_.rows.end()) base_.rows.push_back(row);
+        if (std::ranges::find(formatBase, row) == formatBase.end()) formatBase.push_back(row);
+      }
+      capFormatBucket(formatEx);
+      capFormatBucket(formatBase);
+      for (const auto& row : formatEx) {
+        ex_[0].rows.push_back(row);
+        ex_[row.scan].rows.push_back(row);
+      }
+      for (const auto& row : formatBase) {
+        base_.rows.push_back(row);
       }
       if (format == core::detail::kD3DFMT_X8R8G8B8) {
         base_.xrgbCount = base_.rows.size();

@@ -4,6 +4,8 @@
 #include "dxmt9_shader_runtime_abi.hpp"
 #include "dxmt9_shader_runtime_msl.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
+#include "config/runtime_config.hpp"
 
 #include <array>
 #include <cstdint>
@@ -31,7 +33,9 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
     entry.terminator = ir::Return{};
     ir.blocks.push_back(std::move(entry));
   } else {
-    ir = ir::lowerD3dbcToSsaIr(dec);
+    const bool strictFloat = util::generated::usesStrictFloatEmulation(
+        static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
+    ir = ir::lowerD3dbcToSsaIr(dec, strictFloat);
     ir::optimizeSsaIr(ir);
   }
   ir::lowerRuntimeAbi(ir, &dec, context);

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+#include <unordered_map>
 
 // Resource pool — per-backend storage for buffer/texture/surface records
 // keyed by opaque Handle. Lifted out of backend_metal.mm so the pool has a
@@ -439,6 +440,8 @@ struct TextureRecord {
   u64 gpuResourceId = 0u;
   u64 shaderReadGpuResourceId = 0u;
   u64 srgbShaderReadGpuResourceId = 0u;
+  std::shared_ptr<struct DepthAliasBacking> depthAliasBacking;
+  u64 depthAliasGroupId = 0u;
 };
 
 constexpr std::uint8_t computeDirectTextureShape(core::TextureType type,
@@ -501,8 +504,31 @@ struct SurfaceRecord {
   u32 parentSlice = 0;
   bool destroyPending = false;
   bool isMemoryless = false;
+  std::shared_ptr<struct DepthAliasBacking> depthAliasBacking;
+  u64 depthAliasGroupId = 0u;
   AtomicAspectMask undefinedAspectMask{0u};
   AtomicSeqWatermark lastUsedSeqId{0};
+};
+
+struct DepthAliasBacking {
+  metal_base::MtlTextureHandle texture;
+  u64 aliasGroupId = 0u;
+};
+
+struct DepthAliasKey {
+  u32 width = 0u;
+  u32 height = 0u;
+  u8 bucket = 0u;
+  bool operator==(const DepthAliasKey&) const = default;
+};
+
+struct DepthAliasKeyHash {
+  std::size_t operator()(const DepthAliasKey& k) const noexcept {
+    std::size_t h = static_cast<std::size_t>(k.width);
+    h = h * 1315423911u ^ static_cast<std::size_t>(k.height);
+    h = h * 1315423911u ^ static_cast<std::size_t>(k.bucket);
+    return h;
+  }
 };
 
 namespace detail {
@@ -1559,11 +1585,18 @@ private:
     u64 lastUsedSeqId = 0;
   };
   void noteTrimmableRenameBuffer(u64 handleValue);
+  std::shared_ptr<DepthAliasBacking> acquireOrCreateDepthAliasBacking(
+      metal_base::MtlDeviceRef device, const core::BackendLimits& limits, u32 width, u32 height,
+      u8 bucket);
   // Keep these members before replayWaterline_ and the typed arenas so field
   // layout and destruction order (arenas before heapManager_) stay unchanged.
   bool supportsApple3_ = false;
   std::atomic<bool> allowTbdrSurfaceOpts_{true};
   std::atomic<std::uint64_t> memorylessSurfacesCreated_{0u};
+  std::mutex depthAliasMutex_;
+  std::unordered_map<DepthAliasKey, std::weak_ptr<DepthAliasBacking>, DepthAliasKeyHash>
+      depthAliasRegistry_;
+  std::atomic<u64> nextDepthAliasGroupId_{1u};
   HeapManager heapManager_{};
   ResidencySetTracker* residencySet_ = nullptr;
   ReplayWaterlineTracker replayWaterline_{};

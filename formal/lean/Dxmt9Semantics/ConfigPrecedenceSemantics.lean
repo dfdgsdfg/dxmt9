@@ -257,4 +257,295 @@ theorem hdr_and_clock_bounds (v : Nat) :
     · split <;> omega
   · unfold isValidPresentClockMilli; simp
 
+-- ============================================================================
+-- F-CFG-1.3 / F-CORE-5.1..5.3 / F-BACK-7.1:
+-- Multi-Signal Steam-Optional App Detection & Opt-In Compatibility Guards
+-- ============================================================================
+
+/-- Canonical built-in application compatibility profile identifiers (`R-CFG-1.4`, `R-CFG-1.7`). -/
+inductive AppProfileId where
+  | none
+  | gtaSa
+  | wow
+  | gtaIv
+  | csgo
+  | left4dead
+  | halo2
+  | oblivion
+  | fallout3
+  | falloutnv
+  | postal2
+  deriving DecidableEq, Repr
+
+/-- Multi-signal Steam-optional profile resolution priority (`R-CFG-1.7`).
+    `explicitDisable = true` (`dxmt9.appProfile = none`) unconditionally disables
+    auto-detection. Otherwise the first non-`.none` signal wins in strict order:
+    `explicitId > steamId > exeId > cmdId > markerId > parentId`. -/
+def resolveAppProfilePriority (explicitDisable : Bool)
+    (explicitId steamId exeId cmdId markerId parentId : AppProfileId) : AppProfileId :=
+  if explicitDisable then
+    .none
+  else if explicitId != .none then
+    explicitId
+  else if steamId != .none then
+    steamId
+  else if exeId != .none then
+    exeId
+  else if cmdId != .none then
+    cmdId
+  else if markerId != .none then
+    markerId
+  else
+    parentId
+
+/-- Safe buffer lock-size expansion for `d3d9.ignoreLockBounds` (`R-CORE-3.10`, `F-CORE-5.2`).
+    Never overflows `descSize`: invalid `offset > descSize` maps to `0`, enabled expands
+    valid locks to `descSize - offset`, and disabled preserves exact D3D9 semantics. -/
+def effectiveBufferLockSize (descSize offset reqSize : Nat) (ignoreLockBounds : Bool) : Nat :=
+  if offset > descSize then
+    0
+  else if ignoreLockBounds then
+    descSize - offset
+  else if reqSize == 0 then
+    descSize - offset
+  else
+    reqSize
+
+/-- Negative control: buggy lock-bounds expansion that ignores `offset` and overflows
+    past the end of the buffer allocation whenever `offset > 0`. -/
+def buggyIgnoreLockBoundsNoOffset (descSize _offset _reqSize : Nat) : Nat :=
+  descSize
+
+/-- Eligibility gate for `d3d9.drawTimeUpload` (`R-CORE-3.11`, `F-CORE-5.3`):
+    only static (`!isDynamic`), `D3DUSAGE_WRITEONLY`, non-shared buffers. -/
+def usesDrawTimeUpload (enabled isDynamic isWriteOnly isShared : Bool) : Bool :=
+  enabled && !isDynamic && isWriteOnly && !isShared
+
+/-- Disjoint canonical backing buckets for `d3d9.aliasSameSizeDepth` (`R-BACK-5.17`, `F-BACK-7.1`). -/
+inductive DepthAliasBucket where
+  | none
+  | depth16
+  | depth24Or32
+  deriving DecidableEq, Repr
+
+/-- Exact guard and bucket classifier for same-size depth aliasing (`R-BACK-5.17`, `F-BACK-7.1`). -/
+def classifyDepthAliasBucket (enabled isDepthStencil isShared : Bool)
+    (sampleCount mipLevels : Nat) (is16BitDepth : Bool) : DepthAliasBucket :=
+  if !enabled || !isDepthStencil || isShared || sampleCount != 1 || mipLevels != 1 then
+    .none
+  else if is16BitDepth then
+    .depth16
+  else
+    .depth24Or32
+
+/-- Bounds validator for `d3d9.maxDisplayResolutions` (`R-CORE-1.19`, `F-CORE-5.1`). -/
+def isValidMaxDisplayResolutions (v : Nat) : Bool :=
+  v ≤ 1024
+
+/-- Effective per-format display mode cap (`0` = unlimited). -/
+def effectiveDisplayModeLimit (totalCount maxResolutions : Nat) : Nat :=
+  if maxResolutions == 0 then totalCount else Nat.min totalCount maxResolutions
+
+-- ============================================================================
+-- Core-Only Theorems (`F-CFG-1.3`, `F-CORE-5.1`–`5.3`, `F-BACK-7.1`)
+-- ============================================================================
+
+/-- Theorem 10 (`F-CFG-1.3`): Explicit disable unconditionally suppresses all signals,
+    and absent Steam (`steamId = .none`) falls through cleanly to exe/cmdline/marker/parent. -/
+theorem app_profile_priority_explicit_disable_and_dominance
+    (explicitId steamId exeId cmdId markerId parentId : AppProfileId) :
+    resolveAppProfilePriority true explicitId steamId exeId cmdId markerId parentId = .none ∧
+    (explicitId ≠ .none →
+      resolveAppProfilePriority false explicitId steamId exeId cmdId markerId parentId = explicitId) ∧
+    (exeId ≠ .none →
+      resolveAppProfilePriority false .none .none exeId cmdId markerId parentId = exeId) ∧
+    (cmdId ≠ .none →
+      resolveAppProfilePriority false .none .none .none cmdId markerId parentId = cmdId) ∧
+    (markerId ≠ .none →
+      resolveAppProfilePriority false .none .none .none .none markerId parentId = markerId) ∧
+    resolveAppProfilePriority false .none .none .none .none .none parentId = parentId := by
+  refine ⟨by simp [resolveAppProfilePriority], ?_, ?_, ?_, ?_, ?_⟩
+  · intro h; simp [resolveAppProfilePriority, h]
+  · intro h; simp [resolveAppProfilePriority, h]
+  · intro h; simp [resolveAppProfilePriority, h]
+  · intro h; simp [resolveAppProfilePriority, h]
+  · simp [resolveAppProfilePriority]
+
+/-- Theorem 11 (`F-CORE-5.2`): `effectiveBufferLockSize` preserves exact D3D9 sizing
+    when disabled, and guarantees `offset + res = descSize` & `reqSize ≤ res` when enabled
+    on any valid lock window. -/
+theorem effective_buffer_lock_size_bounds_and_exactness
+    (descSize offset reqSize : Nat) :
+    (offset > descSize → effectiveBufferLockSize descSize offset reqSize true = 0) ∧
+    (offset ≤ descSize →
+      effectiveBufferLockSize descSize offset reqSize false =
+        (if reqSize == 0 then descSize - offset else reqSize)) ∧
+    (offset ≤ descSize → reqSize ≤ descSize - offset →
+      let res := effectiveBufferLockSize descSize offset reqSize true
+      offset + res = descSize ∧ reqSize ≤ res) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro h; simp [effectiveBufferLockSize, h]
+  · intro h
+    have hng : ¬ (offset > descSize) := by omega
+    simp [effectiveBufferLockSize, hng]
+  · intro hOff hReq
+    have hng : ¬ (offset > descSize) := by omega
+    simp only [effectiveBufferLockSize, hng, ↓reduceIte]
+    omega
+
+/-- Theorem 12 (`F-CORE-5.2` negative control): Ignoring `offset` overflows past `descSize`
+    (`offset + res > descSize`) for non-zero offsets. -/
+theorem buggy_ignore_lock_bounds_overflow_refuted :
+    let descSize := 64
+    let offset := 16
+    let reqSize := 16
+    offset + effectiveBufferLockSize descSize offset reqSize true = descSize ∧
+    offset + buggyIgnoreLockBoundsNoOffset descSize offset reqSize > descSize := by
+  decide
+
+/-- Theorem 13 (`F-CORE-5.3`): `usesDrawTimeUpload` is strictly `false` whenever disabled,
+    dynamic, non-write-only, or shared. -/
+theorem draw_time_upload_guards (enabled isDynamic isWriteOnly isShared : Bool) :
+    (usesDrawTimeUpload enabled isDynamic isWriteOnly isShared = true) ↔
+      (enabled = true ∧ isDynamic = false ∧ isWriteOnly = true ∧ isShared = false) := by
+  cases enabled <;> cases isDynamic <;> cases isWriteOnly <;> cases isShared <;> decide
+
+/-- Theorem 14 (`F-BACK-7.1`): `classifyDepthAliasBucket` rejects disabled, non-depth,
+    shared, MSAA, and multi-mip resources, and keeps 16-bit and 24/32-bit buckets disjoint. -/
+theorem depth_alias_bucket_guards_and_disjointness
+    (enabled isDepthStencil isShared : Bool) (sampleCount mipLevels : Nat) (is16Bit : Bool) :
+    ((enabled = false ∨ isDepthStencil = false ∨ isShared = true ∨
+      sampleCount ≠ 1 ∨ mipLevels ≠ 1) →
+      classifyDepthAliasBucket enabled isDepthStencil isShared sampleCount mipLevels is16Bit = .none) ∧
+    (classifyDepthAliasBucket true true false 1 1 true = .depth16 ∧
+     classifyDepthAliasBucket true true false 1 1 false = .depth24Or32 ∧
+     DepthAliasBucket.depth16 ≠ DepthAliasBucket.depth24Or32) := by
+  constructor
+  · intro h
+    unfold classifyDepthAliasBucket
+    rcases h with rfl | rfl | rfl | hs | hm
+    · simp
+    · simp
+    · simp
+    · have : (sampleCount != 1) = true := by simp [hs]
+      simp [this]
+    · have : (mipLevels != 1) = true := by simp [hm]
+      simp [this]
+  · decide
+
+/-- Theorem 15 (`F-CORE-5.1`): `0` is identity for `effectiveDisplayModeLimit`; any positive
+    cap bounds the result by both `totalCount` and `maxResolutions`. -/
+theorem display_mode_cap_bounds_and_identity (totalCount maxResolutions : Nat) :
+    (isValidMaxDisplayResolutions maxResolutions = true ↔ maxResolutions ≤ 1024) ∧
+    effectiveDisplayModeLimit totalCount 0 = totalCount ∧
+    (maxResolutions > 0 →
+      effectiveDisplayModeLimit totalCount maxResolutions ≤ totalCount ∧
+      effectiveDisplayModeLimit totalCount maxResolutions ≤ maxResolutions) := by
+  refine ⟨?_, by simp [effectiveDisplayModeLimit], ?_⟩
+  · simp [isValidMaxDisplayResolutions]
+  · intro hPos
+    have hnz : (maxResolutions == 0) = false := by
+      cases maxResolutions with
+      | zero => omega
+      | succ _ => rfl
+    simp only [effectiveDisplayModeLimit, hnz, Bool.false_eq_true, ↓reduceIte]
+    exact ⟨Nat.min_le_left _ _, Nat.min_le_right _ _⟩
+
+-- ============================================================================
+-- F-CFG-1.4: DXVK D3D9 Compatibility Policy Predicates
+-- ============================================================================
+
+/-- Shader floating-point emulation mode (`d3d9.floatEmulation`: `auto | strict | false`). -/
+inductive FloatEmulationMode where
+  | auto
+  | strict
+  | off
+  deriving DecidableEq, Repr
+
+/-- Whether strict D3D9 zero-times-non-finite (`0 * Inf/NaN = 0`) lowering is enabled. -/
+def usesStrictFloatEmulation (m : FloatEmulationMode) : Bool :=
+  m == .strict
+
+/-- Viewport-covers-attachment check with opt-in `d3d9.lenientClear` 8-pixel tolerance. -/
+def viewportCoversAttachment (vpX vpY vpW vpH surfW surfH : Nat) (lenientClear : Bool) : Bool :=
+  if lenientClear then
+    vpX ≤ 8 && vpY ≤ 8 && vpX + vpW + 8 ≥ surfW && vpY + vpH + 8 ≥ surfH
+  else
+    vpX == 0 && vpY == 0 && vpW ≥ surfW && vpH ≥ surfH
+
+/-- Base-D3D9 `Reset()` losable-resource gate parameterized by `d3d9.countLosableResources`. -/
+def resetBlockedWithPolicy (isEx : Bool) (poolDefaultCount : Nat)
+    (countLosableResources : Bool) : Bool :=
+  countLosableResources && !isEx && poolDefaultCount > 0
+
+/-- Lock-flag sanitization for `d3d9.allowDiscard`: clears `D3DLOCK_DISCARD` (`0x2000 = 8192`)
+    when `allowDiscard = false`. -/
+def effectiveBufferLockFlags (rawFlags : Nat) (allowDiscard : Bool) : Nat :=
+  if !allowDiscard && ((rawFlags / 8192) % 2 == 1) then
+    rawFlags - 8192
+  else
+    rawFlags
+
+/-- Effective display-mode cap combining explicit `d3d9.maxDisplayResolutions` and
+    `d3d9.modeCountCompatibility` (32 modes when explicit cap is `0`). -/
+def effectiveModeCapWithCompat (maxDisplayResolutions : Nat) (modeCountCompat : Bool) : Nat :=
+  if maxDisplayResolutions > 0 then
+    maxDisplayResolutions
+  else if modeCountCompat then
+    32
+  else
+    0
+
+-- ============================================================================
+-- Core-Only Theorems (`F-CFG-1.4`)
+-- ============================================================================
+
+/-- Theorem 16 (`F-CFG-1.4`): Only `.strict` enables strict float emulation. -/
+theorem strict_float_emulation_exact (m : FloatEmulationMode) :
+    usesStrictFloatEmulation m = true ↔ m = .strict := by
+  cases m <;> decide
+
+/-- Theorem 17 (`F-CFG-1.4`): Disabled `lenientClear` preserves exact full-cover check,
+    while enabled `lenientClear` admits up to 8-pixel viewport alignment slack. -/
+theorem viewport_covers_lenient_clear_contract (vpX vpY vpW vpH surfW surfH : Nat) :
+    (viewportCoversAttachment vpX vpY vpW vpH surfW surfH false = true ↔
+      (vpX = 0 ∧ vpY = 0 ∧ vpW ≥ surfW ∧ vpH ≥ surfH)) ∧
+    viewportCoversAttachment 4 4 1272 712 1280 720 false = false ∧
+    viewportCoversAttachment 4 4 1272 712 1280 720 true = true := by
+  refine ⟨?_, by decide, by decide⟩
+  simp [viewportCoversAttachment, and_assoc]
+
+/-- Theorem 18 (`F-CFG-1.4`): `countLosableResources = false` or D3D9Ex never blocks `Reset()`. -/
+theorem reset_blocked_policy_exact (isEx : Bool) (cnt : Nat) :
+    resetBlockedWithPolicy isEx cnt false = false ∧
+    resetBlockedWithPolicy true cnt true = false ∧
+    (resetBlockedWithPolicy false cnt true = true ↔ cnt > 0) := by
+  cases isEx <;> simp [resetBlockedWithPolicy]
+
+/-- Theorem 19 (`F-CFG-1.4`): `allowDiscard = true` is identity and `allowDiscard = false`
+    clears the `0x2000` (`D3DLOCK_DISCARD`) bit. -/
+theorem effective_buffer_lock_flags_discard_bit (rawFlags : Nat) :
+    effectiveBufferLockFlags rawFlags true = rawFlags ∧
+    (effectiveBufferLockFlags rawFlags false / 8192) % 2 = 0 := by
+  constructor
+  · simp [effectiveBufferLockFlags]
+  · unfold effectiveBufferLockFlags
+    by_cases h : (rawFlags / 8192) % 2 = 1
+    · simp only [Bool.not_false, Bool.true_and, h, beq_self_eq_true, ↓reduceIte]
+      omega
+    · have hne : ((rawFlags / 8192) % 2 == 1) = false := by
+        simp [h]
+      simp only [Bool.not_false, Bool.true_and, hne, Bool.false_eq_true, ↓reduceIte]
+      omega
+
+/-- Theorem 20 (`F-CFG-1.4`): Explicit `maxDisplayResolutions > 0` takes precedence over
+    `modeCountCompatibility`, which otherwise yields `32`. -/
+theorem effective_mode_cap_compat_exact (cap : Nat) (compat : Bool) :
+    (cap > 0 → effectiveModeCapWithCompat cap compat = cap) ∧
+    effectiveModeCapWithCompat 0 true = 32 ∧
+    effectiveModeCapWithCompat 0 false = 0 := by
+  refine ⟨?_, by decide, by decide⟩
+  intro h
+  simp [effectiveModeCapWithCompat, h]
+
 end Dxmt9Semantics.ConfigPrecedence
