@@ -446,8 +446,8 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
         for (unsigned rs = 0u; rs <= 4u; ++rs) {
           unsigned expSrc = 99u;
           CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expSrc), 1);
-          const auto direct = shaders::generated::resolveMaterialSourceForLayout(
-              cv != 0u, hd != 0u, hs != 0u, rs);
+          const auto direct =
+              shaders::generated::resolveMaterialSourceForLayout(cv != 0u, hd != 0u, hs != 0u, rs);
           CHECK_EQ(static_cast<unsigned>(direct), expSrc);
           // 2-stage composition equivalence (vertexKey -> shader codegen).
           const auto staged = shaders::generated::resolveMaterialSourceForLayout(

@@ -195,8 +195,7 @@ std::string texcoordLoadExpression(u32 stream, u32 offset, u32 components, u8 d3
 
 std::string materialSourceExpr(u32 mode, bool hasDiffuse, bool hasSpecular,
                                const char* materialField) {
-  switch (
-      shaders::generated::resolveMaterialSourceForLayout(true, hasDiffuse, hasSpecular, mode)) {
+  switch (shaders::generated::resolveMaterialSourceForLayout(true, hasDiffuse, hasSpecular, mode)) {
     case shaders::generated::MaterialSource::VertexDiffuse:
       return "dxmt9_vertexDiffuse";
     case shaders::generated::MaterialSource::VertexSpecular:

@@ -502,8 +502,9 @@ void testInactiveLightingKeyFieldsDoNotChangeVertexSource() {
   // colorMaterialMode to COLOR1/COLOR2 on a non-color vertex layout keeps material fields.
   auto missingVertexColorMaterial = directional;
   missingVertexColorMaterial.colorMaterialMode = {0u, 1u, 1u, 2u};
-  check(dxmt9::ffp::makeFfpVertexSource(missingVertexColorMaterial, context) == directionalSource,
-        "COLOR1/COLOR2 material sources fall back to D3DMCS_MATERIAL when vertex colors are absent");
+  check(
+      dxmt9::ffp::makeFfpVertexSource(missingVertexColorMaterial, context) == directionalSource,
+      "COLOR1/COLOR2 material sources fall back to D3DMCS_MATERIAL when vertex colors are absent");
   checkContains(directionalSource, "dxmt9_materialAmbient = ffpVs.materialAmbient;",
                 "missing COLOR0 falls back to materialAmbient");
   checkContains(directionalSource, "dxmt9_materialDiffuse = ffpVs.materialDiffuse;",

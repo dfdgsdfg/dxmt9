@@ -3542,16 +3542,16 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 
     dxmt9::state::FfpPsConsts ffpPs{};
     HostFsVolatile fsv{};
-    const auto px =
-        runFfpPair(stageIn ? "ffp_missing_color_fallback_stagein"
-                           : "ffp_missing_color_fallback_rawpull",
-                   ctx, verts, sizeof(verts), 3u, ffpVs, ffpPs, fsv);
+    const auto px = runFfpPair(
+        stageIn ? "ffp_missing_color_fallback_stagein" : "ffp_missing_color_fallback_rawpull", ctx,
+        verts, sizeof(verts), 3u, ffpVs, ffpPs, fsv);
     const size_t center = (8u * 16u + 8u) * 4u;
-    // BGRA8 render target: B=0.6 (~153), G=0.4 (~102), R=0.2 (~51), A=0.0 (0).
-    check(std::abs(static_cast<int>(px[center + 0]) - 153) <= 3 &&
+    // RGBA8 render target: R=0.2 (~51), G=0.4 (~102), B=0.6 (~153), A=0.0 (0).
+    check(std::abs(static_cast<int>(px[center + 0]) - 51) <= 3 &&
               std::abs(static_cast<int>(px[center + 1]) - 102) <= 3 &&
-              std::abs(static_cast<int>(px[center + 2]) - 51) <= 3 && px[center + 3] == 0u,
-          "FFP missing COLOR0 must fall back to D3DMCS_MATERIAL (emissive RGB + materialDiffuse.a=0)");
+              std::abs(static_cast<int>(px[center + 2]) - 153) <= 3 && px[center + 3] == 0u,
+          "FFP missing COLOR0 must fall back to D3DMCS_MATERIAL (emissive RGB + "
+          "materialDiffuse.a=0)");
   }
 
   // Case 3: Indexed 4-matrix Vertex Skinning (UBYTE4 blend indices) + BumpEnvMapLuminance 2-stage FFP PS.
