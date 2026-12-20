@@ -212,3 +212,7 @@ tests every push; releases are packaged by
 ## License
 
 [GNU LGPL v2.1 or later](LICENSE)
+
+Third-party subproject notices, optional external verification tools, design
+attributions, and non-affiliation disclaimers are documented in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
