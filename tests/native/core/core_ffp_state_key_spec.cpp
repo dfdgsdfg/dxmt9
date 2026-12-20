@@ -497,10 +497,35 @@ void testInactiveLightingKeyFieldsDoNotChangeVertexSource() {
   check(dxmt9::ffp::makeFfpVertexSource(movedLight, context) != directionalSource,
         "active light enable mask placement changes FFP VS source");
 
+  // Without D3DFVF_DIFFUSE / D3DFVF_SPECULAR in the vertex declaration, D3DMCS_COLOR1
+  // and D3DMCS_COLOR2 MUST fall back to D3DMCS_MATERIAL (R-VERIF-32.1), so setting
+  // colorMaterialMode to COLOR1/COLOR2 on a non-color vertex layout keeps material fields.
+  auto missingVertexColorMaterial = directional;
+  missingVertexColorMaterial.colorMaterialMode = {0u, 1u, 1u, 2u};
+  check(dxmt9::ffp::makeFfpVertexSource(missingVertexColorMaterial, context) == directionalSource,
+        "COLOR1/COLOR2 material sources fall back to D3DMCS_MATERIAL when vertex colors are absent");
+  checkContains(directionalSource, "dxmt9_materialAmbient = ffpVs.materialAmbient;",
+                "missing COLOR0 falls back to materialAmbient");
+  checkContains(directionalSource, "dxmt9_materialDiffuse = ffpVs.materialDiffuse;",
+                "missing COLOR0 falls back to materialDiffuse");
+  checkContains(directionalSource, "dxmt9_materialSpecular = ffpVs.materialSpecular;",
+                "missing COLOR1 falls back to materialSpecular");
+
+  // Once the vertex declaration actually provides D3DFVF_DIFFUSE, COLOR1 MUST route
+  // to dxmt9_vertexDiffuse and change the emitted FFP VS source.
+  DrawDesc coloredDesc{};
+  coloredDesc.vertexDecl.fvf =
+      dxmt9::ffp::kFvfXyz | dxmt9::ffp::kFvfNormal | dxmt9::ffp::kFvfDiffuse;
+  const auto coloredContext = dxmt9::drawshader::makeShaderSourceContext(coloredDesc);
+  const auto coloredMaterialSource = dxmt9::ffp::makeFfpVertexSource(directional, coloredContext);
   auto vertexDiffuseMaterial = directional;
   vertexDiffuseMaterial.colorMaterialMode[2] = 1u;
-  check(dxmt9::ffp::makeFfpVertexSource(vertexDiffuseMaterial, context) != directionalSource,
-        "active color-material selector changes FFP VS source");
+  const auto coloredVertexSource =
+      dxmt9::ffp::makeFfpVertexSource(vertexDiffuseMaterial, coloredContext);
+  check(coloredVertexSource != coloredMaterialSource,
+        "active color-material selector changes FFP VS source when vertex diffuse is present");
+  checkContains(coloredVertexSource, "dxmt9_materialDiffuse = dxmt9_vertexDiffuse;",
+                "present COLOR0 routes D3DMCS_COLOR1 to vertex diffuse");
 }
 
 void testFixedFunctionDeclarationMissingInputsEmitD3DDefaults() {

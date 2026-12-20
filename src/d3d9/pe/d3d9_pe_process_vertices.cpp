@@ -879,9 +879,12 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
   };
   auto requireMaterialColorRead = [&](DWORD source) -> bool {
     if (!processColorVertex) return true;
-    if (source == D3DMCS_COLOR1) return requireDiffuseRead();
-    if (source == D3DMCS_COLOR2) return requireSpecularRead();
-    return source == D3DMCS_MATERIAL;
+    // Per D3D9 FFP semantics (FfpLightingSemantics.lean, R-VERIF-32.1): when
+    // COLOR0/COLOR1 is absent from the source vertex layout, D3DMCS_COLOR1 /
+    // D3DMCS_COLOR2 fall back to D3DMCS_MATERIAL rather than failing.
+    if (source == D3DMCS_COLOR1) return srcLayout.diffuse ? requireDiffuseRead() : true;
+    if (source == D3DMCS_COLOR2) return srcLayout.specular ? requireSpecularRead() : true;
+    return true;
   };
   auto inferTrailingTexcoord0Read = [&]() -> bool {
     if (!sourceLayoutFromDeclaration || srcLayout.texBytes[0] != 0u ||
@@ -1754,7 +1757,9 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
             colorType = srcLayout.specularType;
             colorBytes = srcLayout.specularBytes;
           } else {
-            return false;
+            // Missing vertex color attribute falls back to D3DMCS_MATERIAL
+            // (`target` already holds the material component).
+            return true;
           }
           const auto* colorSource = srcBase[stream] + sourceOffset(stream, i) + offset;
           if (colorType == D3DDECLTYPE_D3DCOLOR) {

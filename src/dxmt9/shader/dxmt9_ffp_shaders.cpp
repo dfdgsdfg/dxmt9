@@ -193,8 +193,10 @@ std::string texcoordLoadExpression(u32 stream, u32 offset, u32 components, u8 d3
   }
 }
 
-std::string materialSourceExpr(u32 mode, const char* materialField) {
-  switch (shaders::generated::resolveMaterialSource(true, mode)) {
+std::string materialSourceExpr(u32 mode, bool hasDiffuse, bool hasSpecular,
+                               const char* materialField) {
+  switch (
+      shaders::generated::resolveMaterialSourceForLayout(true, hasDiffuse, hasSpecular, mode)) {
     case shaders::generated::MaterialSource::VertexDiffuse:
       return "dxmt9_vertexDiffuse";
     case shaders::generated::MaterialSource::VertexSpecular:
@@ -207,7 +209,7 @@ std::string materialSourceExpr(u32 mode, const char* materialField) {
 
 void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key,
                        const shaders::VSOutLayout& vsOutLayout, bool preTransformed,
-                       const std::string& vertexDiffuseExpr,
+                       bool hasDiffuse, bool hasSpecular, const std::string& vertexDiffuseExpr,
                        const std::string& vertexSpecularExpr) {
   const bool emitColor = shaders::vsoutEmitColor(vsOutLayout);
   const bool emitSecondaryColor = shaders::vsoutEmitSecondaryColor(vsOutLayout);
@@ -219,13 +221,19 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key,
   shader << "  float4 dxmt9_vertexDiffuse = " << vertexDiffuseExpr << ";\n";
   shader << "  float4 dxmt9_vertexSpecular = " << vertexSpecularExpr << ";\n";
   shader << "  float4 dxmt9_materialEmissive = "
-         << materialSourceExpr(key.colorMaterialMode[0], "materialEmissive") << ";\n";
+         << materialSourceExpr(key.colorMaterialMode[0], hasDiffuse, hasSpecular,
+                               "materialEmissive")
+         << ";\n";
   shader << "  float4 dxmt9_materialAmbient = "
-         << materialSourceExpr(key.colorMaterialMode[1], "materialAmbient") << ";\n";
+         << materialSourceExpr(key.colorMaterialMode[1], hasDiffuse, hasSpecular, "materialAmbient")
+         << ";\n";
   shader << "  float4 dxmt9_materialDiffuse = "
-         << materialSourceExpr(key.colorMaterialMode[2], "materialDiffuse") << ";\n";
+         << materialSourceExpr(key.colorMaterialMode[2], hasDiffuse, hasSpecular, "materialDiffuse")
+         << ";\n";
   shader << "  float4 dxmt9_materialSpecular = "
-         << materialSourceExpr(key.colorMaterialMode[3], "materialSpecular") << ";\n";
+         << materialSourceExpr(key.colorMaterialMode[3], hasDiffuse, hasSpecular,
+                               "materialSpecular")
+         << ";\n";
   shader << "  float3 dxmt9_litNormal = dxmt9_lightingNormal;\n";
   shader << "  float3 dxmt9_diffuseAccum = dxmt9_materialEmissive.rgb + "
             "dxmt9_materialAmbient.rgb * ffpVs.globalAmbient.rgb;\n";
@@ -1199,6 +1207,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
                                                    layout->specularOffset))
                  : std::string("float4(0.0)"));
   emitLightingBlock(out, key, context.vsOutLayout, layout && layout->preTransformed,
+                    layout && layout->hasDiffuse, layout && layout->hasSpecular,
                     lightingDiffuseExpr, lightingSpecularExpr);
   if (shaders::generated::ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask)) {
     // Apple Metal limits us to a single `[[clip_distance]]` per VS

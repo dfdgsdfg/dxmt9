@@ -77,11 +77,16 @@ def handleShaderAndStatePart? (toks : Array String) : Option String :=
       if toks.size == 3 then
         match toks[1]!.toNat?, toks[2]!.toNat? with
         | some cv, some rs =>
-          match resolveMaterialSource (cv != 0) rs with
-          | .material => "0"
-          | .vertexDiffuse => "1"
-          | .vertexSpecular => "2"
+          s!"{materialSourceToNat (resolveMaterialSource (cv != 0) rs)}"
         | _, _ => "ERR"
+      else "ERR"
+    | "FFP_MAT_SRC_LAYOUT" =>
+      -- FFP_MAT_SRC_LAYOUT <colorVertex01> <hasDiff01> <hasSpec01> <rawSrc> -> <srcId>
+      if toks.size == 5 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat? with
+        | some cv, some hd, some hs, some rs =>
+          s!"{materialSourceToNat (resolveMaterialSourceForLayout (cv != 0) (hd != 0) (hs != 0) rs)}"
+        | _, _, _, _ => "ERR"
       else "ERR"
     | "FFP_FOG_SEL" =>
       -- FFP_FOG_SEL <fogEn01> <tableMode> <vertexMode> -> <mode> <source>

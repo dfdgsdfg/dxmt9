@@ -362,6 +362,16 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
       cmds.push_back("FFP_MAT_SRC " + std::to_string(cv) + " " + std::to_string(rs));
     }
   }
+  for (unsigned cv = 0u; cv < 2u; ++cv) {
+    for (unsigned hd = 0u; hd < 2u; ++hd) {
+      for (unsigned hs = 0u; hs < 2u; ++hs) {
+        for (unsigned rs = 0u; rs <= 4u; ++rs) {
+          cmds.push_back("FFP_MAT_SRC_LAYOUT " + std::to_string(cv) + " " + std::to_string(hd) +
+                         " " + std::to_string(hs) + " " + std::to_string(rs));
+        }
+      }
+    }
+  }
 
   for (unsigned en = 0u; en < 2u; ++en) {
     for (unsigned tm = 0u; tm <= 4u; ++tm) {
@@ -423,6 +433,24 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
       CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expSrc), 1);
       CHECK_EQ(static_cast<unsigned>(shaders::generated::resolveMaterialSource(cv != 0u, rs)),
                expSrc);
+    }
+  }
+  for (unsigned cv = 0u; cv < 2u; ++cv) {
+    for (unsigned hd = 0u; hd < 2u; ++hd) {
+      for (unsigned hs = 0u; hs < 2u; ++hs) {
+        for (unsigned rs = 0u; rs <= 4u; ++rs) {
+          unsigned expSrc = 99u;
+          CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expSrc), 1);
+          const auto direct = shaders::generated::resolveMaterialSourceForLayout(
+              cv != 0u, hd != 0u, hs != 0u, rs);
+          CHECK_EQ(static_cast<unsigned>(direct), expSrc);
+          // 2-stage composition equivalence (vertexKey -> shader codegen).
+          const auto staged = shaders::generated::resolveMaterialSourceForLayout(
+              true, hd != 0u, hs != 0u,
+              static_cast<unsigned>(shaders::generated::resolveMaterialSource(cv != 0u, rs)));
+          CHECK_EQ(static_cast<unsigned>(staged), expSrc);
+        }
+      }
     }
   }
 

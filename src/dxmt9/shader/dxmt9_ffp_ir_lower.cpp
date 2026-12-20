@@ -1087,7 +1087,8 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   ValueId finalSpecular = specularVal;
   if (shaders::generated::ffpLightingActive(layout->preTransformed, key.lightingEnabled)) {
     auto matSource = [&](u32 mode, size_t fieldOffset) -> ValueId {
-      switch (shaders::generated::resolveMaterialSource(true, mode)) {
+      switch (shaders::generated::resolveMaterialSourceForLayout(true, layout->hasDiffuse,
+                                                                 layout->hasSpecular, mode)) {
         case shaders::generated::MaterialSource::VertexDiffuse:
           return diffuseVal;
         case shaders::generated::MaterialSource::VertexSpecular:

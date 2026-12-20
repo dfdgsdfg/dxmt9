@@ -39,6 +39,25 @@ def resolveMaterialSource (colorVertex : Bool) (rawSource : Nat) : MaterialSourc
     | 2 => .vertexSpecular
     | _ => .material
 
+def materialSourceToNat : MaterialSource → Nat
+  | .material => 0
+  | .vertexDiffuse => 1
+  | .vertexSpecular => 2
+
+/-- Exact D3D9 material source resolution gated on BOTH `D3DRS_COLORVERTEX` AND
+    the bound vertex declaration's color-attribute presence (`hasDiffuse` for
+    `D3DMCS_COLOR1`, `hasSpecular` for `D3DMCS_COLOR2`).
+    Per D3D9 FFP semantics: when a vertex format omits `COLOR0` (`!hasDiffuse`),
+    `D3DMCS_COLOR1` MUST fall back to `.material` (not default white `(1,1,1,1)`),
+    and when it omits `COLOR1` (`!hasSpecular`), `D3DMCS_COLOR2` MUST fall back
+    to `.material` (not default black `(0,0,0,0)`). -/
+def resolveMaterialSourceForLayout (colorVertex hasDiffuse hasSpecular : Bool)
+    (rawSource : Nat) : MaterialSource :=
+  match resolveMaterialSource colorVertex rawSource with
+  | .vertexDiffuse => if hasDiffuse then .vertexDiffuse else .material
+  | .vertexSpecular => if hasSpecular then .vertexSpecular else .material
+  | .material => .material
+
 /-- Exact D3D9 FFP lighting gate (`R-VERIF-32.1`): pretransformed (`D3DFVF_XYZRHW` /
     `POSITIONT`) vertices are ALREADY lit and MUST NEVER run FFP lighting.
     When `D3DRS_LIGHTING = TRUE` on non-pretransformed vertices, FFP lighting MUST
@@ -251,6 +270,34 @@ theorem ffp_material_source_routing_exact (raw : Nat) :
   match raw with
   | 0 | 1 | 2 => omega
   | _ + 3 => rfl
+
+/-- **R-VERIF-32.1 (1b)**: Layout-aware material source fallback & 2-stage
+    key-to-codegen composition law.
+    1. Missing `COLOR0` (`hasDiffuse = false`) forces `D3DMCS_COLOR1` (`1`) to `.material`.
+    2. Missing `COLOR1` (`hasSpecular = false`) forces `D3DMCS_COLOR2` (`2`) to `.material`.
+    3. `D3DRS_COLORVERTEX = FALSE` forces `.material` regardless of vertex color presence.
+    4. Two-stage resolution (`vertexKey` resolves `colorVertex` → shader codegen resolves
+       `hasDiffuse`/`hasSpecular`) is mathematically identical to single-stage resolution
+       for ALL `(colorVertex, hasDiffuse, hasSpecular, raw)`. -/
+theorem ffp_material_source_layout_fallback_exact
+    (colorVertex hasDiffuse hasSpecular : Bool) (raw : Nat) :
+    resolveMaterialSourceForLayout false hasDiffuse hasSpecular raw = .material ∧
+    resolveMaterialSourceForLayout true false hasSpecular 1 = .material ∧
+    resolveMaterialSourceForLayout true true hasSpecular 1 = .vertexDiffuse ∧
+    resolveMaterialSourceForLayout true hasDiffuse false 2 = .material ∧
+    resolveMaterialSourceForLayout true hasDiffuse true 2 = .vertexSpecular ∧
+    resolveMaterialSourceForLayout true hasDiffuse hasSpecular
+      (materialSourceToNat (resolveMaterialSource colorVertex raw)) =
+      resolveMaterialSourceForLayout colorVertex hasDiffuse hasSpecular raw := by
+  refine ⟨?_, rfl, rfl, rfl, rfl, ?_⟩
+  · rfl
+  · cases colorVertex
+    · rfl
+    · match raw with
+      | 0 => rfl
+      | 1 => cases hasDiffuse <;> rfl
+      | 2 => cases hasSpecular <;> rfl
+      | _ + 3 => rfl
 
 /-- **R-VERIF-32.1 (2)**: Pretransformed (`D3DFVF_XYZRHW` / `POSITIONT`) vertices
     NEVER run FFP lighting even when `D3DRS_LIGHTING = TRUE`, while non-pretransformed

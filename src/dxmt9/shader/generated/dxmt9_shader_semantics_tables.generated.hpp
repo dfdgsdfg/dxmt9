@@ -273,6 +273,20 @@ enum class MaterialSource : std::uint8_t {
   return MaterialSource::Material;
 }
 
+inline constexpr MaterialSource kResolveMaterialSourceForLayoutTable[2][2][2][4] = {
+    {{{MaterialSource::Material, MaterialSource::Material, MaterialSource::Material, MaterialSource::Material}, {MaterialSource::Material, MaterialSource::Material, MaterialSource::Material, MaterialSource::Material}}, {{MaterialSource::Material, MaterialSource::Material, MaterialSource::Material, MaterialSource::Material}, {MaterialSource::Material, MaterialSource::Material, MaterialSource::Material, MaterialSource::Material}}},
+    {{{MaterialSource::Material, MaterialSource::Material, MaterialSource::Material, MaterialSource::Material}, {MaterialSource::Material, MaterialSource::Material, MaterialSource::VertexSpecular, MaterialSource::Material}}, {{MaterialSource::Material, MaterialSource::VertexDiffuse, MaterialSource::Material, MaterialSource::Material}, {MaterialSource::Material, MaterialSource::VertexDiffuse, MaterialSource::VertexSpecular, MaterialSource::Material}}},
+};
+
+[[nodiscard]] inline constexpr MaterialSource resolveMaterialSourceForLayout(
+    bool colorVertexEnabled, bool hasDiffuse, bool hasSpecular,
+    std::uint32_t rawSource) noexcept {
+  const std::uint32_t idx = rawSource < 3u ? rawSource : 3u;
+  return kResolveMaterialSourceForLayoutTable[colorVertexEnabled ? 1u : 0u]
+                                             [hasDiffuse ? 1u : 0u]
+                                             [hasSpecular ? 1u : 0u][idx];
+}
+
 // @lean-extracted: Dxmt9Semantics.FfpLighting.ffpLightingActive
 [[nodiscard]] inline constexpr bool ffpLightingActive(bool preTransformed, bool lightingEnabled) noexcept {
   return (((!(preTransformed))) && (lightingEnabled));

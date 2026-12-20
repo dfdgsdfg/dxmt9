@@ -878,6 +878,30 @@ wine_alternatives = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
 launcher_env = { WINEESYNC = "0", FEX_X87REDUCEDPRECISION = "1" }
 
+[[app]]
+name = "app-d3d9-oblivion"
+source = "GOG (The Elder Scrolls IV: Oblivion GOTY Deluxe 1.2.0416, Bethesda Gamebryo Engine D3D9)"
+license = "commercial"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-oblivion/Oblivion.exe"
+wine_dll_overrides = "d3d9,winemetal_dxmt9,d3dx9_27,dsound,dsdmo,winedxca=n,b;dinput8=n,b"
+launcher = "experiments/launchers/app-d3d9-oblivion.sh"
+reference = "experiments/references/app-d3d9-oblivion.png"
+features = ["commercial", "d3d9", "scene", "sm3", "hdr", "water", "gamebryo", "open-world"]
+status = "exploratory"
+requires_wine = true
+window_title = "Oblivion"
+capture_delay_sec = 25.0
+run_timeout_sec = 60
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0", FEX_X87REDUCEDPRECISION = "1" }
+
 # Note: AquaMark 3's 2003 ASProtect/.aqua packer hits an SEH unpack page fault
 # (00000180) before loading d3d9.dll under FEX WoW64 (hadron-0.4.1).
 [[app]]

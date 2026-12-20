@@ -208,6 +208,19 @@ def emitShaderSemanticsHeader : String :=
     String.intercalate ", " ((List.range 16).map fun m => s!"{effectiveTexkillMask 1 m}u")
   let texkillSm2Vals : String :=
     String.intercalate ", " ((List.range 16).map fun m => s!"{effectiveTexkillMask 2 m}u")
+  let matSrcCpp : MaterialSource → String
+    | .material => "MaterialSource::Material"
+    | .vertexDiffuse => "MaterialSource::VertexDiffuse"
+    | .vertexSpecular => "MaterialSource::VertexSpecular"
+  let matSrcLayoutRows : List String :=
+    ([false, true]).map fun cv =>
+      let diffRows := ([false, true]).map fun hd =>
+        let specRows := ([false, true]).map fun hs =>
+          let cols := (List.range 4).map fun rs =>
+            matSrcCpp (resolveMaterialSourceForLayout cv hd hs rs)
+          "{" ++ String.intercalate ", " cols ++ "}"
+        "{" ++ String.intercalate ", " specRows ++ "}"
+      "    {" ++ String.intercalate ", " diffRows ++ "},"
   joinLines <|
     banner "formal/lean/Dxmt9Semantics/{Vertex,D3dbc,Ffp}Semantics.lean (R-VERIF-23, R-VERIF-26, R-VERIF-27)" ++
     [ ""
@@ -383,6 +396,19 @@ def emitShaderSemanticsHeader : String :=
     , "  if (rawSource == 1u) return MaterialSource::VertexDiffuse;"
     , "  if (rawSource == 2u) return MaterialSource::VertexSpecular;"
     , "  return MaterialSource::Material;"
+    , "}"
+    , ""
+    , "inline constexpr MaterialSource kResolveMaterialSourceForLayoutTable[2][2][2][4] = {"
+    ] ++ matSrcLayoutRows ++
+    [ "};"
+    , ""
+    , "[[nodiscard]] inline constexpr MaterialSource resolveMaterialSourceForLayout("
+    , "    bool colorVertexEnabled, bool hasDiffuse, bool hasSpecular,"
+    , "    std::uint32_t rawSource) noexcept {"
+    , "  const std::uint32_t idx = rawSource < 3u ? rawSource : 3u;"
+    , "  return kResolveMaterialSourceForLayoutTable[colorVertexEnabled ? 1u : 0u]"
+    , "                                             [hasDiffuse ? 1u : 0u]"
+    , "                                             [hasSpecular ? 1u : 0u][idx];"
     , "}"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.FfpLighting.ffpLightingActive

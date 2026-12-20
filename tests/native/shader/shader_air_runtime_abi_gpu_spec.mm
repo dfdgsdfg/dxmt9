@@ -3487,6 +3487,73 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
                sizeof(verts), 3u, ffpVs, ffpPs, fsv);
   }
 
+  // Case 2b: Oblivion UI regression (R-VERIF-32.1) — COLORVERTEX=TRUE + D3DMCS_COLOR1/COLOR2
+  // on a vertex layout WITHOUT COLOR0/COLOR1 MUST fall back to ffpVs.material* (alpha=0.0,
+  // emissive RGB) rather than substituting default white vertexDiffuse (1,1,1,1).
+  for (bool stageIn : {true, false}) {
+    struct UiV {
+      float pos[3];
+      float uv[2];
+    };
+    const UiV verts[3] = {
+        {{-1.f, -1.f, 0.2f}, {0.f, 0.f}},
+        {{3.f, -1.f, 0.2f}, {2.f, 0.f}},
+        {{-1.f, 3.f, 0.2f}, {0.f, 2.f}},
+    };
+    dxmt9::core::FfpVertexKey vk{};
+    vk.hash = stageIn ? 0x1002au : 0x1002bu;
+    vk.lightingEnabled = true;
+    vk.colorVertexEnabled = true;
+    vk.colorMaterialMode = {0u, 1u, 1u, 2u};  // emissive=MAT, ambient=C1, diffuse=C1, specular=C2
+    vk.lightEnabled[0] = true;
+    vk.lightType[0] = static_cast<u32>(dxmt9::core::LightType::Directional);
+
+    dxmt9::core::FfpPixelKey pk{};
+    pk.hash = 0x2002au;
+    pk.stages[0].colorOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].colorArg1 = 0u;  // DIFFUSE
+    pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].alphaArg1 = 0u;  // DIFFUSE
+    pk.stages[1].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Disable);
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = dxmt9::core::ShaderRef::makeFfpVertex(vk.hash, vk);
+    ctx.pixelShader = dxmt9::core::ShaderRef::makeFfpPixel(pk.hash, pk);
+    ctx.useStageInVertexFetch = stageIn;
+    ctx.vertexDecl.fvf = dxmt9::ffp::kFvfXyz | (1u << dxmt9::ffp::kFvfTexCountShift);
+    ctx.vertexDecl.streams[0].stride = sizeof(UiV);
+    if (stageIn) {
+      const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(ctx.vertexDecl);
+      ctx.vertexDescriptor =
+          dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, sizeof(UiV), true, true).value();
+    }
+
+    dxmt9::state::FfpVsConsts ffpVs{};
+    ffpVs.ffpWorldViewProj = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    ffpVs.ffpWorldView = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    ffpVs.ffpNormalMatrix = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    ffpVs.materialEmissive = {0.2f, 0.4f, 0.6f, 0.0f};
+    ffpVs.materialAmbient = {0.0f, 0.0f, 0.0f, 0.0f};
+    ffpVs.materialDiffuse = {0.1f, 0.2f, 0.3f, 0.0f};
+    ffpVs.globalAmbient = {1.0f, 1.0f, 1.0f, 1.0f};
+    ffpVs.lightAmbient[0] = {1.0f, 1.0f, 1.0f, 1.0f};
+    ffpVs.lightDiffuse[0] = {1.0f, 1.0f, 1.0f, 1.0f};
+    ffpVs.lightDirection[0] = {0.0f, 0.0f, 1.0f, 0.0f};
+
+    dxmt9::state::FfpPsConsts ffpPs{};
+    HostFsVolatile fsv{};
+    const auto px =
+        runFfpPair(stageIn ? "ffp_missing_color_fallback_stagein"
+                           : "ffp_missing_color_fallback_rawpull",
+                   ctx, verts, sizeof(verts), 3u, ffpVs, ffpPs, fsv);
+    const size_t center = (8u * 16u + 8u) * 4u;
+    // BGRA8 render target: B=0.6 (~153), G=0.4 (~102), R=0.2 (~51), A=0.0 (0).
+    check(std::abs(static_cast<int>(px[center + 0]) - 153) <= 3 &&
+              std::abs(static_cast<int>(px[center + 1]) - 102) <= 3 &&
+              std::abs(static_cast<int>(px[center + 2]) - 51) <= 3 && px[center + 3] == 0u,
+          "FFP missing COLOR0 must fall back to D3DMCS_MATERIAL (emissive RGB + materialDiffuse.a=0)");
+  }
+
   // Case 3: Indexed 4-matrix Vertex Skinning (UBYTE4 blend indices) + BumpEnvMapLuminance 2-stage FFP PS.
   {
     struct SkinV {
