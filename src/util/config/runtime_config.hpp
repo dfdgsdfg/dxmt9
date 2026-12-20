@@ -79,6 +79,13 @@ void setProcessRuntimeConfig(const RuntimeConfig& cfg) noexcept;
 std::uint32_t computeAvailableTextureMem(std::uint32_t maxAvailableMemoryMiB,
                                          std::uint64_t usedBytes) noexcept;
 
+// F-CORE-3.3 admission gate for non-Ex D3DPOOL_DEFAULT texture allocations:
+// rejects with D3DERR_OUTOFVIDEOMEMORY once usedBytes + allocBytes exceeds the
+// clamped VRAM ceiling, while keeping D3D9Ex and non-DEFAULT pools unbounded.
+bool allowsDefaultPoolVidmemAlloc(bool extended, bool isDefaultPool,
+                                  std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes,
+                                  std::uint64_t allocBytes) noexcept;
+
 struct AspectRatio {
   std::uint32_t width = 0;
   std::uint32_t height = 0;

@@ -770,6 +770,19 @@ void testSuite4UploadRingAndMirrorDedup() {
               readRow3[5 * 4 + 2] == 0xAB && readRow3[5 * 4 + 3] == 0xCD,
           "re-hydrated Managed texture pixels match original pattern");
     check(dxmt9c_texture_unlock_rect(mngArgb, 0) == 0, "re-unlock readonly");
+    // Repeatedly locked Managed textures (lockCount > 1, e.g. Source Engine
+    // dynamic lightmaps) retain their hydrated CPU mirror after subsequent
+    // write-unlocks so they never thrash GPU readback drains per frame.
+    D9CLockedRect lrMutate{};
+    check(dxmt9c_texture_lock_rect(mngArgb, 0, &lrMutate, nullptr, 0) == 0 &&
+              lrMutate.bits != nullptr,
+          "repeated write lock on Managed texture");
+    static_cast<std::uint8_t*>(lrMutate.bits)[0] = 0x77;
+    check(dxmt9c_texture_unlock_rect(mngArgb, 0) == 0, "repeated write unlock");
+    check(d3d9::drainDirectQueue(f.device, "drain repeated managed upload"),
+          "drain repeated unlock");
+    check(mngArgb->obj->isLevelAllocated(0),
+          "repeatedly locked (lockCount > 1) Managed texture retains CPU mirror");
     dxmt9c_texture_release(mngArgb);
 
     // Tiny (<16 KiB) Managed texture keeps its CPU mirror to avoid GPU readback stalls.

@@ -717,6 +717,13 @@ std::uint32_t computeAvailableTextureMem(std::uint32_t maxAvailableMemoryMiB,
   return generated::computeAvailableTextureMem(maxAvailableMemoryMiB, usedBytes);
 }
 
+bool allowsDefaultPoolVidmemAlloc(bool extended, bool isDefaultPool,
+                                  std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes,
+                                  std::uint64_t allocBytes) noexcept {
+  return generated::allowsDefaultPoolVidmemAlloc(extended, isDefaultPool, maxAvailableMemoryMiB,
+                                                 usedBytes, allocBytes);
+}
+
 std::optional<AspectRatio> parseAspectRatio(std::string_view spec) noexcept {
   const auto colon = spec.find(':');
   if (colon == std::string_view::npos || colon == 0 || colon + 1 >= spec.size()) {

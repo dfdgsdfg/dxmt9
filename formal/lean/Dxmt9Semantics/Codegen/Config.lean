@@ -114,6 +114,12 @@ def emitConfigPolicyTablesHeader : String :=
         (maxAvailableMemoryMiB : "std::uint32_t", usedBytes : "std::uint64_t") -> "std::uint32_t"
         using (Dxmt9Semantics.ComOwnershipVram.clampVramMiB => "clampAvailableVramMiB")
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.allowsDefaultPoolVidmemAlloc
+        as "allowsDefaultPoolVidmemAlloc"
+        (extended : "bool", isDefaultPool : "bool", maxAvailableMemoryMiB : "std::uint32_t",
+         usedBytes : "std::uint64_t", allocBytes : "std::uint64_t") -> "bool"
+        using (Dxmt9Semantics.ComOwnershipVram.computeAvailableTextureMem => "computeAvailableTextureMem")
+    , ""
     , "}  // namespace dxmt9::util::generated"
     ]
 

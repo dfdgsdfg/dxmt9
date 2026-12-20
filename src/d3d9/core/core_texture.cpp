@@ -509,11 +509,13 @@ void Texture::releaseCpuMirrorIfEligible(u32 subresource) {
     return;
   }
   auto& storage = levels_[subresource];
-  // Only release duplicate CPU mirrors for subresources >= 16 KiB; tiny
-  // managed textures (e.g. 4x4..32x32 LUTs/icons) save negligible memory and
-  // are far more likely to be re-locked without wanting a GPU readback drain.
+  // Only release duplicate CPU mirrors for write-once subresources >= 16 KiB;
+  // tiny managed textures (e.g. 4x4..32x32 LUTs/icons) and repeatedly-locked
+  // subresources (lockCount > 1, e.g. Source Engine dynamic lightmap pages)
+  // keep their CPU mirror resident to avoid repeated GPU drain + readback stalls.
   constexpr std::size_t kMinManagedMirrorReleaseBytes = 16u * 1024u;
-  if (storage.bytes.isLow4GBPromoted() || storage.bytes.size() < kMinManagedMirrorReleaseBytes) {
+  if (storage.lockCount > 1u || storage.bytes.isLow4GBPromoted() ||
+      storage.bytes.size() < kMinManagedMirrorReleaseBytes) {
     return;
   }
   storage.bytes.releaseHeap();

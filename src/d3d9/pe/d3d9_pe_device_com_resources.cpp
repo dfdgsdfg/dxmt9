@@ -616,6 +616,24 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
     userPtr = *psh;
     userPitch = static_cast<int32_t>(bpp * w);
   }
+  // F-CORE-3.3: enforce the non-Ex D3DPOOL_DEFAULT VRAM ceiling before
+  // allocating Metal backing so apps that probe VRAM by allocating DEFAULT
+  // textures until failure (e.g. Source Engine ComputeTextureMemorySize)
+  // terminate cleanly with D3DERR_OUTOFVIDEOMEMORY instead of exhausting
+  // 32-bit WoW64 address space. D3D9Ex and non-DEFAULT pools remain unbounded.
+  const bool isDefaultPool = (pool == D3DPOOL_DEFAULT);
+  const std::uint64_t chargedVidmemBytes =
+      (!extended_ && isDefaultPool)
+          ? static_cast<std::uint64_t>(w) * h * std::max<uint32_t>(1u, levels) * 4u
+          : 0u;
+  if (chargedVidmemBytes != 0u) {
+    const std::uint64_t usedVidmemBytes = vidmemBytesUsedShadow_.load(std::memory_order_relaxed);
+    if (!dxmt9::util::allowsDefaultPoolVidmemAlloc(
+            extended_, isDefaultPool, dxmt9::util::runtimeConfig().maxAvailableMemoryMiB,
+            usedVidmemBytes, chargedVidmemBytes)) {
+      return warnReject("vidmem_budget", D3DERR_OUTOFVIDEOMEMORY);
+    }
+  }
   dxmt9DeviceDebugLog(
       "device_create_texture device=%p size=%ux%u levels=%u usage=0x%x fmt=%u pool=%u user=%p",
       this, w, h, levels, (unsigned)usage, (unsigned)fmt, (unsigned)pool, userPtr);
@@ -628,8 +646,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_TEXTURE, w, h, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, 1u);
-  const std::uint64_t chargedVidmemBytes =
-      extended_ ? 0u : static_cast<std::uint64_t>(w) * h * std::max<uint32_t>(1u, levels) * 4u;
   *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), userPtr, userPitch, &seededDesc,
                            seededLevels, &wireId, chargedVidmemBytes);
   if (!*ppTex) {

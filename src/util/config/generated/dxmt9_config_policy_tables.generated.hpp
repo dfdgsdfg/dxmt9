@@ -87,4 +87,13 @@ template <typename T>
   return static_cast<std::uint32_t>(((((clampAvailableVramMiB(maxAvailableMemoryMiB)) * (1048576ull))) > (usedBytes) ? ((((clampAvailableVramMiB(maxAvailableMemoryMiB)) * (1048576ull))) - (usedBytes)) : 0ull));
 }
 
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.allowsDefaultPoolVidmemAlloc
+[[nodiscard]] inline constexpr bool allowsDefaultPoolVidmemAlloc(bool extended, bool isDefaultPool, std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes, std::uint64_t allocBytes) noexcept {
+  if ((extended) || ((!(isDefaultPool)))) {
+    return true;
+  } else {
+    return ((allocBytes) <= (computeAvailableTextureMem(maxAvailableMemoryMiB, usedBytes)));
+  }
+}
+
 }  // namespace dxmt9::util::generated

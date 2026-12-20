@@ -145,6 +145,18 @@ void testCompatibilityHelpers() {
   const auto b = dxmt9::util::computeAvailableTextureMem(2048u, 2u * 1024u * 1024u);
   check(a > b, "GetAvailableTextureMem budget must strictly decrease");
 
+  // Default-pool VRAM admission gate (F-CORE-3.3): bounded probe termination
+  const std::uint64_t probeTexBytes = 256ull * 256ull * 4ull;
+  const std::uint64_t ceilingBytes = 2048ull * 1024ull * 1024ull;
+  check(dxmt9::util::allowsDefaultPoolVidmemAlloc(false, true, 2048u, 0ull, probeTexBytes),
+        "fresh non-Ex DEFAULT pool allocation within budget must be admitted");
+  check(!dxmt9::util::allowsDefaultPoolVidmemAlloc(false, true, 2048u, ceilingBytes, probeTexBytes),
+        "non-Ex DEFAULT pool allocation at VRAM ceiling must reject with OUTOFVIDEOMEMORY");
+  check(dxmt9::util::allowsDefaultPoolVidmemAlloc(true, true, 2048u, ceilingBytes, probeTexBytes),
+        "D3D9Ex DEFAULT pool allocation must never reject on VRAM ceiling");
+  check(dxmt9::util::allowsDefaultPoolVidmemAlloc(false, false, 2048u, ceilingBytes, probeTexBytes),
+        "non-DEFAULT (MANAGED/SYSTEMMEM) pool allocation must not reject on VRAM ceiling");
+
   // Adapter spoofing (R-CORE-1.17)
   dxmt9::util::RuntimeConfig cfg{};
   const auto defaultIdentity = dxmt9::core::resolveAdapterIdentity(cfg);

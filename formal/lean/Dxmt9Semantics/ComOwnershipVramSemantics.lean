@@ -269,6 +269,17 @@ def vramCeilingBytes (mib : Nat) : Nat :=
 def computeAvailableTextureMem (mib usedBytes : Nat) : Nat :=
   vramCeilingBytes mib - usedBytes
 
+/-- F-CORE-3.3 admission gate for `D3DPOOL_DEFAULT` texture creation on non-Ex
+    devices: D3D9Ex and non-DEFAULT pools are never rejected by the VRAM ceiling
+    (matching Wine `ex_vidmem_accounting_policy` and D3D9 managed-pool spilling),
+    whereas non-Ex `D3DPOOL_DEFAULT` allocations require `allocBytes` to fit
+    within the remaining `computeAvailableTextureMem` budget or fail with
+    `D3DERR_OUTOFVIDEOMEMORY` (preventing unbounded Source-engine VRAM probes). -/
+def allowsDefaultPoolVidmemAlloc (extended isDefaultPool : Bool)
+    (mib usedBytes allocBytes : Nat) : Bool :=
+  if extended || !isDefaultPool then true
+  else allocBytes ≤ computeAvailableTextureMem mib usedBytes
+
 /-- Negative control: unclamped `4096 MiB` wrapped modulo `2^32` returns `0` on a fresh device! -/
 def buggyUnclampedVramU32 (mib : Nat) : Nat :=
   (mib * kMiBBytes) % kU32Bound
@@ -584,5 +595,41 @@ theorem buggy_borrowed_vdecl_uaf_refuted :
     let tPinnedRel := planDualComTransition tPinned.nextPublic tPinned.nextPrivate .releasePublic
     tBorrowedRel.destroy = true ∧ tPinnedRel.destroy = false ∧ tPinnedRel.nextPrivate = 1 := by
   decide
+
+/-- Theorem 19 (`F-CORE-3.3`): `allowsDefaultPoolVidmemAlloc` guarantees:
+    1. D3D9Ex (`extended = true`) and non-DEFAULT pools (`isDefaultPool = false`)
+       are always admitted (preserving `ex_vidmem_accounting_policy` and managed spillover).
+    2. On non-Ex `D3DPOOL_DEFAULT`, any positive-byte allocation (`allocBytes > 0`)
+       is rejected once `usedBytes` reaches or exceeds `vramCeilingBytes mib`, so
+       repeated probe allocations (`k = vramCeilingBytes mib / allocBytes + 1`)
+       strictly terminate in bounded steps with `D3DERR_OUTOFVIDEOMEMORY`. -/
+theorem default_pool_vidmem_probe_bounded_termination
+    (mib usedBytes allocBytes : Nat) (hPos : 0 < allocBytes) :
+    allowsDefaultPoolVidmemAlloc true true mib usedBytes allocBytes = true ∧
+    allowsDefaultPoolVidmemAlloc false false mib usedBytes allocBytes = true ∧
+    (vramCeilingBytes mib ≤ usedBytes →
+      allowsDefaultPoolVidmemAlloc false true mib usedBytes allocBytes = false) ∧
+    allowsDefaultPoolVidmemAlloc false true mib
+      ((vramCeilingBytes mib / allocBytes + 1) * allocBytes) allocBytes = false := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp [allowsDefaultPoolVidmemAlloc]
+  · simp [allowsDefaultPoolVidmemAlloc]
+  · intro hGe
+    have hZero : computeAvailableTextureMem mib usedBytes = 0 := by
+      unfold computeAvailableTextureMem
+      omega
+    simp [allowsDefaultPoolVidmemAlloc, hZero]
+    omega
+  · have hGt : vramCeilingBytes mib < (vramCeilingBytes mib / allocBytes + 1) * allocBytes := by
+      have hDiv := Nat.div_add_mod (vramCeilingBytes mib) allocBytes
+      have hMod := Nat.mod_lt (vramCeilingBytes mib) hPos
+      rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm (vramCeilingBytes mib / allocBytes) allocBytes]
+      omega
+    have hZero : computeAvailableTextureMem mib
+        ((vramCeilingBytes mib / allocBytes + 1) * allocBytes) = 0 := by
+      unfold computeAvailableTextureMem
+      omega
+    simp [allowsDefaultPoolVidmemAlloc, hZero]
+    omega
 
 end Dxmt9Semantics.ComOwnershipVram
