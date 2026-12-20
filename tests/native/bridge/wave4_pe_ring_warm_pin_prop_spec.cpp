@@ -1044,12 +1044,16 @@ void testPeHotPathDietAndInlineBindProperty() {
             .objectId = objId,
         };
       }
-      std::uint32_t AddRef() noexcept override { return hot_.addRef(); }
+      std::uint32_t AddRef() noexcept override { return hot_.acquirePublic().nextPublic; }
       std::uint32_t Release() noexcept override {
+        const auto step = hot_.releasePublic();
+        if (step.destroy && destroyedFlag) *destroyedFlag = true;
+        return step.nextPublic;
+      }
+      void acquirePrivate() noexcept { hot_.acquirePrivate(); }
+      void releasePrivate() noexcept {
         if (virtualReleaseCalls) ++(*virtualReleaseCalls);
-        const std::uint32_t r = hot_.decRef();
-        if (r == 0u && destroyedFlag) *destroyedFlag = true;
-        return r;
+        if (hot_.releasePrivate().destroy && destroyedFlag) *destroyedFlag = true;
       }
     };
     struct MockForeignChild final : public MockComInterface {
@@ -1088,21 +1092,35 @@ void testPeHotPathDietAndInlineBindProperty() {
     check(meta2.maxConstF == 16u && !meta2.indexedFloat && meta2.liveFloat[0] == (1u << 7u),
           "Fast validation reads the non-indexed shader live mask in 1 pass");
 
+    auto acquireFallback = [](MockComInterface* p) noexcept {
+      if (auto* n = dynamic_cast<MockNativeChild*>(p)) n->acquirePrivate();
+    };
+    auto releaseFallback = [](MockComInterface* p) noexcept {
+      if (auto* n = dynamic_cast<MockNativeChild*>(p)) n->releasePrivate();
+    };
+
     MockComInterface* slot = nullptr;
-    // Bind obj1: refs 1 -> 2, 0 virtual Release calls
-    swapHotChildRef(slot, static_cast<MockComInterface*>(&obj1), hdr1, testVtable);
-    check(slot == &obj1 && obj1.hot_.refs.load() == 2u && relCalls1 == 0u,
-          "swapHotChildRef increments refs inline without virtual AddRef");
-    // Swap to obj2 while app still holds obj1: obj1 refs 2 -> 1 with 0 virtual Release calls!
-    swapHotChildRef(slot, static_cast<MockComInterface*>(&obj2), hdr2, testVtable);
-    check(slot == &obj2 && obj1.hot_.refs.load() == 1u && relCalls1 == 0u &&
-              obj2.hot_.refs.load() == 2u,
-          "swapHotChildRef decrements refs > 1 inline with ZERO virtual Release calls");
-    // App releases obj2 (refs 2 -> 1), then device unbinds obj2: MUST hit virtual Release (1 -> 0)!
-    obj2.hot_.refs.store(1u);
-    swapHotChildRef(slot, static_cast<MockComInterface*>(nullptr), nullptr, testVtable);
-    check(slot == nullptr && obj2.hot_.refs.load() == 0u && relCalls2 == 1u && destroyed2,
-          "swapHotChildRef invokes virtual Release when last ref drops 1 -> 0");
+    // Bind obj1: publicRefs stays 1, privateRefs 0 -> 1, 0 fallback calls
+    swapHotChildRef(slot, static_cast<MockComInterface*>(&obj1), hdr1, testVtable, acquireFallback,
+                    releaseFallback);
+    check(slot == &obj1 && obj1.hot_.lifetime.publicRefs() == 1u &&
+              obj1.hot_.lifetime.privateRefs() == 1u && relCalls1 == 0u,
+          "swapHotChildRef acquires private ref inline without perturbing public refcount");
+    // Swap to obj2 while app still holds obj1: obj1 privateRefs 1 -> 0 inline with 0 fallback calls
+    swapHotChildRef(slot, static_cast<MockComInterface*>(&obj2), hdr2, testVtable, acquireFallback,
+                    releaseFallback);
+    check(slot == &obj2 && obj1.hot_.lifetime.publicRefs() == 1u &&
+              obj1.hot_.lifetime.privateRefs() == 0u && relCalls1 == 0u &&
+              obj2.hot_.lifetime.publicRefs() == 1u && obj2.hot_.lifetime.privateRefs() == 1u,
+          "swapHotChildRef releases non-terminal private ref inline with ZERO fallback calls");
+    // App releases obj2 while still bound: survives with (pub=0, priv=1), no UAF!
+    check(obj2.Release() == 0u && !destroyed2 && obj2.hot_.lifetime.privateRefs() == 1u,
+          "bound child survives user Release while device slot holds private ref");
+    // Device unbinds obj2: terminal (0, 1) -> invokes releaseFallback and destroys obj2!
+    swapHotChildRef(slot, static_cast<MockComInterface*>(nullptr), nullptr, testVtable,
+                    acquireFallback, releaseFallback);
+    check(slot == nullptr && obj2.hot_.lifetime.packed() == 0ull && relCalls2 == 1u && destroyed2,
+          "swapHotChildRef invokes cold private release when terminal (0,1) unbinds");
   }
 }
 

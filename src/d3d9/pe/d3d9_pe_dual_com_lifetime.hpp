@@ -119,6 +119,26 @@ public:
     }
   }
 
+  // Hot-path non-destroying private release: succeeds iff decrementing
+  // privateRefs does not reach terminal (0, 0). Returns false only when this
+  // private ref is the final owner (publicRefs == 0 && privateRefs == 1),
+  // leaving state intact so the caller can invoke the cold concrete destructor.
+  bool tryReleasePrivateNonTerminal() noexcept {
+    auto packed = state_.load(std::memory_order_acquire);
+    for (;;) {
+      const auto planned = planDualComTransition(unpackDualPublic(packed),
+                                                 unpackDualPrivate(packed),
+                                                 DualComAction::ReleasePrivate);
+      if (!planned.valid) std::abort();
+      if (planned.destroy) return false;
+      const auto nextPacked = packDualComState(planned.nextPublic, planned.nextPrivate);
+      if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
+                                       std::memory_order_acquire)) {
+        return true;
+      }
+    }
+  }
+
   std::uint32_t publicRefs() const noexcept {
     return unpackDualPublic(state_.load(std::memory_order_acquire));
   }

@@ -527,4 +527,62 @@ theorem implicit_swapchain_index_excludes_additional (k : Nat) :
     implicitSwapChainIndexValid (k + 1) 1 = false := by
   simp [implicitSwapChainIndexValid]
 
+-- ============================================================================
+-- F-CORE-3.1 (cont.): Acyclicity of Device-Bound Slots, fvfDeclCache_ & vdecl_ Non-UAF
+-- ============================================================================
+
+/-- Device total COM refcount contributed by a child with `DualComLifetime`:
+    the child holds 1 reference on the device iff `childPub > 0`, never for `childPriv`. -/
+def deviceRefCountWithChild (deviceExtRefs childPub : Nat) : Nat :=
+  deviceExtRefs + (if childPub > 0 then 1 else 0)
+
+/-- Theorem 16 (`F-CORE-3.1`): Binding any child (texture/buffer/shader/vdecl/RT/DS)
+    into a device slot via `acquirePrivate` is acyclic and UAF-free:
+    1. Binding leaves `publicRefs = 1` unchanged (Wine `device.c:1660,1702,7007`).
+    2. User `releasePublic` while bound drops `deviceRefCount` by 1 (`releaseParents = true`)
+       without destroying the bound child (`destroy = false`, no UAF while bound).
+    3. User dropping final device ref reaches `deviceRefCount = 0` (acyclic, zero leak).
+    4. Device destructor `releasePrivate` destroys the child cleanly (`destroy = true`). -/
+theorem dual_slot_binding_acyclic_device_reaches_zero :
+    let tBind := planDualComTransition 1 0 .acquirePrivate
+    let tUserRel := planDualComTransition tBind.nextPublic tBind.nextPrivate .releasePublic
+    let tDtorUnbind := planDualComTransition tUserRel.nextPublic tUserRel.nextPrivate .releasePrivate
+    tBind.valid = true ∧ tBind.nextPublic = 1 ∧ tBind.nextPrivate = 1 ∧
+    tUserRel.valid = true ∧ tUserRel.nextPublic = 0 ∧ tUserRel.nextPrivate = 1 ∧
+    tUserRel.releaseParents = true ∧ tUserRel.destroy = false ∧
+    deviceRefCountWithChild 0 tUserRel.nextPublic = 0 ∧
+    tDtorUnbind.valid = true ∧ tDtorUnbind.nextPublic = 0 ∧ tDtorUnbind.nextPrivate = 0 ∧
+    tDtorUnbind.destroy = true := by
+  decide
+
+/-- Theorem 17 (`F-CORE-3.1`): Storing an implicit `SetFVF` declaration in `fvfDeclCache_`
+    as `(pub = 0, priv = 1)` (acquire private then release initial public) retains zero
+    device refs (`deviceRefCount = d`), survives `GetVertexDeclaration` round-trip, and
+    destroys cleanly on device teardown — refuting the pre-fix strong-public-ref leak
+    where `deviceRefCount` stayed `≥ 1` forever. -/
+theorem fvf_cache_private_entry_zero_device_leak (d : Nat) :
+    let tPin := planDualComTransition 1 0 .acquirePrivate
+    let tDropInit := planDualComTransition tPin.nextPublic tPin.nextPrivate .releasePublic
+    let tGet := planDualComTransition tDropInit.nextPublic tDropInit.nextPrivate .acquirePublic
+    let tPut := planDualComTransition tGet.nextPublic tGet.nextPrivate .releasePublic
+    let tTeardown := planDualComTransition tPut.nextPublic tPut.nextPrivate .releasePrivate
+    tDropInit.valid = true ∧ tDropInit.releaseParents = true ∧ tDropInit.destroy = false ∧
+    deviceRefCountWithChild d tDropInit.nextPublic = d ∧
+    tGet.valid = true ∧ tGet.acquireParents = true ∧
+    tPut.valid = true ∧ tPut.releaseParents = true ∧ tPut.destroy = false ∧
+    deviceRefCountWithChild 0 tPut.nextPublic = 0 ∧
+    tTeardown.valid = true ∧ tTeardown.destroy = true ∧
+    deviceRefCountWithChild 0 1 = 1 := by
+  simp [planDualComTransition, kDualRefMax, deviceRefCountWithChild]
+
+/-- Theorem 18 (`F-CORE-3.1` negative control): Refutes the pre-fix borrowed-pointer
+    `vdecl_` UAF where binding without `acquirePrivate` (`priv = 0`) allowed user
+    `releasePublic` to set `destroy = true` while still bound in `D3D9DeviceImpl::vdecl_`. -/
+theorem buggy_borrowed_vdecl_uaf_refuted :
+    let tBorrowedRel := planDualComTransition 1 0 .releasePublic
+    let tPinned := planDualComTransition 1 0 .acquirePrivate
+    let tPinnedRel := planDualComTransition tPinned.nextPublic tPinned.nextPrivate .releasePublic
+    tBorrowedRel.destroy = true ∧ tPinnedRel.destroy = false ∧ tPinnedRel.nextPrivate = 1 := by
+  decide
+
 end Dxmt9Semantics.ComOwnershipVram

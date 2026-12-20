@@ -15,6 +15,7 @@
 //     Foreign COM objects, Cube/Volume textures, or unrecognized pointers miss
 //     the vtable equality check and fall back to out-of-line `D3D9PeValidate*`.
 
+#include "d3d9_pe_dual_com_lifetime.hpp"
 #include "d3d9_pe_wire_types.hpp"
 #include "d3d9_pe_shader_const_meta.hpp"
 #include "dxmt9/assert.hpp"
@@ -31,14 +32,23 @@ namespace dxmt9::d3d9::pe {
 struct PeHotChildHeader {
   static constexpr std::uint8_t kFlagAutogenMip = 1u << 1u;
 
-  std::atomic<std::uint32_t> refs{1u};
+  DualComLifetime lifetime{};
   std::uint8_t flags = 0u;
   std::uint8_t kind = 0u;
   IDirect3DDevice9* ownerDevice = nullptr;
   PeWireObjectRef wire{};
 
-  std::uint32_t addRef() noexcept { return refs.fetch_add(1u, std::memory_order_relaxed) + 1u; }
-  std::uint32_t decRef() noexcept { return refs.fetch_sub(1u, std::memory_order_acq_rel) - 1u; }
+  DualComTransition acquirePublic() noexcept {
+    return lifetime.transition(DualComAction::AcquirePublic);
+  }
+  DualComTransition releasePublic() noexcept {
+    return lifetime.transition(DualComAction::ReleasePublic);
+  }
+  void acquirePrivate() noexcept { (void)lifetime.transition(DualComAction::AcquirePrivate); }
+  DualComTransition releasePrivate() noexcept {
+    return lifetime.transition(DualComAction::ReleasePrivate);
+  }
+  bool tryReleasePrivateNonTerminal() noexcept { return lifetime.tryReleasePrivateNonTerminal(); }
 
   constexpr bool autogenMip() const noexcept { return (flags & kFlagAutogenMip) != 0u; }
 
@@ -102,33 +112,31 @@ inline __attribute__((always_inline)) PeHotChildHeader* tryFastValidateHotChild(
   return hdr;
 }
 
-// Inline non-virtual refcount swap for validated PE child wrappers.
-// Increments `newHdr->refs` directly and decrements `oldHdr->refs` directly
-// whenever `refs > 1`; only falls back to virtual `Release()` on final
-// destruction (`refs == 1`) or if the prior pointer was a non-fast subtype
-// (e.g., CubeTexture / VolumeTexture).
-template <typename Interface>
+// Inline non-virtual private-ref swap for device-bound PE child wrappers.
+// Acquires `newHdr`'s private ref directly and releases `oldHdr`'s private ref
+// inline whenever it is non-terminal (`publicRefs > 0 || privateRefs > 1`);
+// only falls back to the cold concrete release helper on final destruction or
+// non-fast subtypes (e.g., CubeTexture / VolumeTexture).
+template <typename Interface, typename AcquireFallback, typename ReleaseFallback>
 inline __attribute__((always_inline)) void swapHotChildRef(
     Interface*& slot, Interface* next, PeHotChildHeader* nextHdr,
-    const std::atomic<const void*>& expectedVtable) noexcept {
+    const std::atomic<const void*>& expectedVtable, AcquireFallback&& acquireFallback,
+    ReleaseFallback&& releaseFallback) noexcept {
   if (nextHdr != nullptr) {
-    nextHdr->addRef();
+    nextHdr->acquirePrivate();
   } else if (next != nullptr) {
-    next->AddRef();
+    acquireFallback(next);
   }
   Interface* const prev = slot;
   slot = next;
   if (prev != nullptr) {
     auto* const prevHdr = tryHotChildHeader(prev, expectedVtable);
     if (__builtin_expect(prevHdr != nullptr, 1)) {
-      if (__builtin_expect(prevHdr->decRef() == 0u, 0)) {
-        // Sole remaining ref just hit 0; restore 1 and invoke virtual Release()
-        // so the wrapper executes its full destructor/cleanup path.
-        prevHdr->refs.store(1u, std::memory_order_relaxed);
-        prev->Release();
+      if (__builtin_expect(!prevHdr->tryReleasePrivateNonTerminal(), 0)) {
+        releaseFallback(prev);
       }
     } else {
-      prev->Release();
+      releaseFallback(prev);
     }
   }
 }

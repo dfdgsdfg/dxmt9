@@ -399,6 +399,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ComOwnershipVram.dual_com_conservation_and_parent_edges
 #print axioms Dxmt9Semantics.ComOwnershipVram.swapchain_backbuffer_autods_and_reset_pool_policy
 #print axioms Dxmt9Semantics.ComOwnershipVram.implicit_swapchain_index_excludes_additional
+#print axioms Dxmt9Semantics.ComOwnershipVram.dual_slot_binding_acyclic_device_reaches_zero
+#print axioms Dxmt9Semantics.ComOwnershipVram.fvf_cache_private_entry_zero_device_leak
+#print axioms Dxmt9Semantics.ComOwnershipVram.buggy_borrowed_vdecl_uaf_refuted
 
 -- F-BACK-5.1: Shared-Ring Flat Opcode Codec Round-Trip, OP_WRAP & WoW64 Framing
 #print axioms Dxmt9Semantics.FlatOpcodeCodec.align_up_8_multiple_bounded_idempotent

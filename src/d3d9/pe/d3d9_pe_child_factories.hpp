@@ -73,3 +73,64 @@ struct D3D9PeBackBufferCacheCredit {
   static void acquire(IDirect3DSurface9*) noexcept;
   static void release(IDirect3DSurface9*) noexcept;
 };
+
+// Internal private-allocation reference operations for device-bound slots and
+// implicit caches (DualComLifetime: never perturb public COM refcounts or
+// device holds, eliminating Device <-> Child cycles and borrowed-pointer UAF).
+void D3D9PeAcquirePrivateTexture(IDirect3DBaseTexture9*) noexcept;
+void D3D9PeReleasePrivateTexture(IDirect3DBaseTexture9*) noexcept;
+void D3D9PeAcquirePrivateSurface(IDirect3DSurface9*) noexcept;
+void D3D9PeReleasePrivateSurface(IDirect3DSurface9*) noexcept;
+void D3D9PeAcquirePrivateVertexBuffer(IDirect3DVertexBuffer9*) noexcept;
+void D3D9PeReleasePrivateVertexBuffer(IDirect3DVertexBuffer9*) noexcept;
+void D3D9PeAcquirePrivateIndexBuffer(IDirect3DIndexBuffer9*) noexcept;
+void D3D9PeReleasePrivateIndexBuffer(IDirect3DIndexBuffer9*) noexcept;
+void D3D9PeAcquirePrivateVertexShader(IDirect3DVertexShader9*) noexcept;
+void D3D9PeReleasePrivateVertexShader(IDirect3DVertexShader9*) noexcept;
+void D3D9PeAcquirePrivatePixelShader(IDirect3DPixelShader9*) noexcept;
+void D3D9PeReleasePrivatePixelShader(IDirect3DPixelShader9*) noexcept;
+void D3D9PeAcquirePrivateVertexDecl(IDirect3DVertexDeclaration9*) noexcept;
+void D3D9PeReleasePrivateVertexDecl(IDirect3DVertexDeclaration9*) noexcept;
+
+inline void d3d9PeAcquirePrivateRef(IDirect3DBaseTexture9* obj) noexcept {
+  D3D9PeAcquirePrivateTexture(obj);
+}
+inline void d3d9PeReleasePrivateRef(IDirect3DBaseTexture9* obj) noexcept {
+  D3D9PeReleasePrivateTexture(obj);
+}
+inline void d3d9PeAcquirePrivateRef(IDirect3DSurface9* obj) noexcept {
+  D3D9PeAcquirePrivateSurface(obj);
+}
+inline void d3d9PeReleasePrivateRef(IDirect3DSurface9* obj) noexcept {
+  D3D9PeReleasePrivateSurface(obj);
+}
+inline void d3d9PeAcquirePrivateRef(IDirect3DVertexBuffer9* obj) noexcept {
+  D3D9PeAcquirePrivateVertexBuffer(obj);
+}
+inline void d3d9PeReleasePrivateRef(IDirect3DVertexBuffer9* obj) noexcept {
+  D3D9PeReleasePrivateVertexBuffer(obj);
+}
+inline void d3d9PeAcquirePrivateRef(IDirect3DIndexBuffer9* obj) noexcept {
+  D3D9PeAcquirePrivateIndexBuffer(obj);
+}
+inline void d3d9PeReleasePrivateRef(IDirect3DIndexBuffer9* obj) noexcept {
+  D3D9PeReleasePrivateIndexBuffer(obj);
+}
+inline void d3d9PeAcquirePrivateRef(IDirect3DVertexShader9* obj) noexcept {
+  D3D9PeAcquirePrivateVertexShader(obj);
+}
+inline void d3d9PeReleasePrivateRef(IDirect3DVertexShader9* obj) noexcept {
+  D3D9PeReleasePrivateVertexShader(obj);
+}
+inline void d3d9PeAcquirePrivateRef(IDirect3DPixelShader9* obj) noexcept {
+  D3D9PeAcquirePrivatePixelShader(obj);
+}
+inline void d3d9PeReleasePrivateRef(IDirect3DPixelShader9* obj) noexcept {
+  D3D9PeReleasePrivatePixelShader(obj);
+}
+inline void d3d9PeAcquirePrivateRef(IDirect3DVertexDeclaration9* obj) noexcept {
+  D3D9PeAcquirePrivateVertexDecl(obj);
+}
+inline void d3d9PeReleasePrivateRef(IDirect3DVertexDeclaration9* obj) noexcept {
+  D3D9PeReleasePrivateVertexDecl(obj);
+}

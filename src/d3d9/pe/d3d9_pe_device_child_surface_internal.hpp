@@ -269,19 +269,6 @@ inline bool surfacePriorityWriteable(const D9CSurfaceDesc& desc, bool valid) {
   return valid && desc.pool == D3DPOOL_MANAGED;
 }
 
-inline void trackDefaultPoolResource(D3D9PeSurfaceTextureContext* recorder, bool& tracked,
-                                     bool shouldTrack) {
-  if (!recorder || !shouldTrack || tracked) return;
-  tracked = true;
-  recorder->AddDefaultPoolResourceRefForChild();
-}
-
-inline void untrackDefaultPoolResource(D3D9PeSurfaceTextureContext* recorder, bool& tracked) {
-  if (!recorder || !tracked) return;
-  tracked = false;
-  recorder->ReleaseDefaultPoolResourceRefForChild();
-}
-
 inline HRESULT cachedSurfaceDescOrFetch(D9CSurface* surface, const D9CSurfaceDesc& cached,
                                         bool cachedValid, D9CSurfaceDesc& desc) {
   if (cachedValid) {

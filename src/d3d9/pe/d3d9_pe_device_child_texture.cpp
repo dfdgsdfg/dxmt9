@@ -136,7 +136,7 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   D3D9PeSurfaceTextureContext* context_;
   DWORD lod_ = 0;
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
-  bool defaultPoolTracked_ = false;
+  bool tracksDefaultPool_ = false;
   std::uint64_t vidmemChargedBytes_ = 0u;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
   void* lockBits_ = nullptr;
@@ -201,8 +201,10 @@ public:
     dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_,
                                         seededIdentity);
     hot_.wire = wireObject_;
-    trackDefaultPoolResource(context_, defaultPoolTracked_,
-                             level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
+    tracksDefaultPool_ = level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT;
+    if (tracksDefaultPool_ && context_) {
+      context_->AddDefaultPoolResourceRefForChild();
+    }
   }
   ~D3D9TextureImpl() {
     if (umaLockedMask_ != 0u && context_) {
@@ -213,7 +215,6 @@ public:
       }
       umaLockedMask_ = 0u;
     }
-    untrackDefaultPoolResource(context_, defaultPoolTracked_);
     if (vidmemChargedBytes_ != 0u && context_) {
       context_->ReleaseVidmemBytesForChild(vidmemChargedBytes_);
       vidmemChargedBytes_ = 0u;
@@ -228,7 +229,6 @@ public:
     } else {
       dxmt9c_texture_release(t_);
     }
-    if (device_) device_->Release();
   }
 
   D9CTexture* raw() const { return t_; }
@@ -236,11 +236,33 @@ public:
   const dxmt9::d3d9::pe::TextureRef& wireObject() const { return wireObject_; }
   PeAutogenMipmapState& autogenState() noexcept { return autogenState_; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
+  void acquirePrivateRef() noexcept { hot_.acquirePrivate(); }
+  void releasePrivateRef() noexcept {
+    if (hot_.releasePrivate().destroy) delete this;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = hot_.acquirePublic();
+    if (step.acquireParents) {
+      if (device) device->AddRef();
+      if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
+    }
+    return step.nextPublic;
+  }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = hot_.decRef();
-    if (!r) delete this;
-    return r;
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = hot_.releasePublic();
+    if (step.destroy) delete this;
+    if (step.releaseParents) {
+      if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
+      if (device) device->Release();
+    }
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -615,13 +637,13 @@ public:
  */
 
 class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
-  std::atomic<ULONG> refs_{1};
+  dxmt9::d3d9::pe::DualComLifetime lifetime_{};
   D9CTexture* t_;
   IDirect3DDevice9* device_;
   D3D9PeSurfaceTextureContext* context_;
   DWORD lod_ = 0;
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
-  bool defaultPoolTracked_ = false;
+  bool tracksDefaultPool_ = false;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
   DWORD priorityShadow_ = 0;
   // Owns one unix D9CSurface handle per resolved face/level subresource and one
@@ -662,8 +684,10 @@ public:
     }
     dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_,
                                         seededIdentity);
-    trackDefaultPoolResource(context_, defaultPoolTracked_,
-                             level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
+    tracksDefaultPool_ = level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT;
+    if (tracksDefaultPool_ && context_) {
+      context_->AddDefaultPoolResourceRefForChild();
+    }
   }
   ~D3D9CubeTextureImpl() {
     if (context_) {
@@ -674,7 +698,6 @@ public:
         }
       }
     }
-    untrackDefaultPoolResource(context_, defaultPoolTracked_);
     // Destroy canonical subresource wrappers before releasing cached unix handles.
     surfaceWrappers_.destroyAll(dxmt9::d3d9::pe::surface_child_detail::destroyPeChildLevelSurface);
     releaseCachedLevelSurfaces(levelSurfaces_, context_);
@@ -683,7 +706,6 @@ public:
     } else {
       dxmt9c_texture_release(t_);
     }
-    if (device_) device_->Release();
   }
 
   D9CTexture* raw() const { return t_; }
@@ -699,13 +721,35 @@ public:
     return true;
   }
 
+  void acquirePrivateRef() noexcept {
+    (void)lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePrivate);
+  }
+  void releasePrivateRef() noexcept {
+    if (lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePrivate).destroy) delete this;
+  }
+
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
-    return refs_.fetch_add(1u, std::memory_order_relaxed) + 1u;
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePublic);
+    if (step.acquireParents) {
+      if (device) device->AddRef();
+      if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
+    }
+    return step.nextPublic;
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    const ULONG r = refs_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
-    if (!r) delete this;
-    return r;
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePublic);
+    if (step.destroy) delete this;
+    if (step.releaseParents) {
+      if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
+      if (device) device->Release();
+    }
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -1133,13 +1177,13 @@ public:
  */
 
 class D3D9VolumeTextureImpl final : public IDirect3DVolumeTexture9 {
-  std::atomic<ULONG> refs_{1};
+  dxmt9::d3d9::pe::DualComLifetime lifetime_{};
   D9CTexture* t_;
   IDirect3DDevice9* device_;
   D3D9PeSurfaceTextureContext* context_;
   DWORD lod_ = 0;
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
-  bool defaultPoolTracked_ = false;
+  bool tracksDefaultPool_ = false;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
   DWORD priorityShadow_ = 0;
   dxmt9::d3d9::pe::ContainerSubresourceTable<D3D9VolumeImpl, 16u> volumeWrappers_{};
@@ -1171,18 +1215,18 @@ public:
     }
     dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_,
                                         seededIdentity);
-    trackDefaultPoolResource(context_, defaultPoolTracked_,
-                             level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
+    tracksDefaultPool_ = level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT;
+    if (tracksDefaultPool_ && context_) {
+      context_->AddDefaultPoolResourceRefForChild();
+    }
   }
   ~D3D9VolumeTextureImpl() {
     volumeWrappers_.destroyAll([](D3D9VolumeImpl* volume) noexcept { delete volume; });
-    untrackDefaultPoolResource(context_, defaultPoolTracked_);
     if (context_) {
       context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_TEXTURE, t_);
     } else {
       dxmt9c_texture_release(t_);
     }
-    if (device_) device_->Release();
   }
 
   D9CTexture* raw() const { return t_; }
@@ -1190,13 +1234,35 @@ public:
   const dxmt9::d3d9::pe::TextureRef& wireObject() const { return wireObject_; }
   PeAutogenMipmapState& autogenState() noexcept { return autogenState_; }
 
+  void acquirePrivateRef() noexcept {
+    (void)lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePrivate);
+  }
+  void releasePrivateRef() noexcept {
+    if (lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePrivate).destroy) delete this;
+  }
+
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
-    return refs_.fetch_add(1u, std::memory_order_relaxed) + 1u;
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePublic);
+    if (step.acquireParents) {
+      if (device) device->AddRef();
+      if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
+    }
+    return step.nextPublic;
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    const ULONG r = refs_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
-    if (!r) delete this;
-    return r;
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePublic);
+    if (step.destroy) delete this;
+    if (step.releaseParents) {
+      if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
+      if (device) device->Release();
+    }
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -1520,4 +1586,56 @@ HRESULT D3D9PeValidateTexture(IDirect3DBaseTexture9* object, const void* expecte
                                dxmt9::d3d9::pe::PeConcreteObjectKind::VolumeTexture, out);
   }
   return D3DERR_INVALIDCALL;
+}
+
+void D3D9PeAcquirePrivateTexture(IDirect3DBaseTexture9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  if (vptr && vptr == texture2dVtable.load(std::memory_order_acquire)) {
+    static_cast<D3D9TextureImpl*>(object)->acquirePrivateRef();
+    return;
+  }
+  if (vptr && vptr == cubeTextureVtable.load(std::memory_order_acquire)) {
+    static_cast<D3D9CubeTextureImpl*>(object)->acquirePrivateRef();
+    return;
+  }
+  if (vptr && vptr == volumeTextureVtable.load(std::memory_order_acquire)) {
+    static_cast<D3D9VolumeTextureImpl*>(object)->acquirePrivateRef();
+    return;
+  }
+  if (auto* tex2d = dynamic_cast<D3D9TextureImpl*>(object)) {
+    tex2d->acquirePrivateRef();
+  } else if (auto* cube = dynamic_cast<D3D9CubeTextureImpl*>(object)) {
+    cube->acquirePrivateRef();
+  } else if (auto* vol = dynamic_cast<D3D9VolumeTextureImpl*>(object)) {
+    vol->acquirePrivateRef();
+  } else {
+    object->AddRef();
+  }
+}
+
+void D3D9PeReleasePrivateTexture(IDirect3DBaseTexture9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  if (vptr && vptr == texture2dVtable.load(std::memory_order_acquire)) {
+    static_cast<D3D9TextureImpl*>(object)->releasePrivateRef();
+    return;
+  }
+  if (vptr && vptr == cubeTextureVtable.load(std::memory_order_acquire)) {
+    static_cast<D3D9CubeTextureImpl*>(object)->releasePrivateRef();
+    return;
+  }
+  if (vptr && vptr == volumeTextureVtable.load(std::memory_order_acquire)) {
+    static_cast<D3D9VolumeTextureImpl*>(object)->releasePrivateRef();
+    return;
+  }
+  if (auto* tex2d = dynamic_cast<D3D9TextureImpl*>(object)) {
+    tex2d->releasePrivateRef();
+  } else if (auto* cube = dynamic_cast<D3D9CubeTextureImpl*>(object)) {
+    cube->releasePrivateRef();
+  } else if (auto* vol = dynamic_cast<D3D9VolumeTextureImpl*>(object)) {
+    vol->releasePrivateRef();
+  } else {
+    object->Release();
+  }
 }

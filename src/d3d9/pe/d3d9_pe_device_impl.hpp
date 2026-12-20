@@ -628,9 +628,10 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
 
   template <typename T>
   static void setRef(T*& slot, T* newVal) noexcept {
-    if (newVal) newVal->AddRef();
-    if (slot) slot->Release();
+    if (newVal) d3d9PeAcquirePrivateRef(newVal);
+    T* const prev = slot;
     slot = newVal;
+    if (prev) d3d9PeReleasePrivateRef(prev);
   }
 
   StateBlockTextureRef stateBlockTextureRef(IDirect3DBaseTexture9* value) const noexcept;
@@ -1775,7 +1776,9 @@ public:
                      static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
         recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
           dxmt9::d3d9::pe::swapHotChildRef(streamSrc_[stream], pBuf, hdr,
-                                           dxmt9::d3d9::pe::peVertexBufferVtable);
+                                           dxmt9::d3d9::pe::peVertexBufferVtable,
+                                           D3D9PeAcquirePrivateVertexBuffer,
+                                           D3D9PeReleasePrivateVertexBuffer);
           binding.buffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
           binding.offset = offset;
           binding.stride = stride;

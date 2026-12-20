@@ -33,7 +33,7 @@ struct D3DKMT_DESTROYDCFROMMEMORY {
 }
 
 class D3D9SurfaceImpl final : public IDirect3DSurface9 {
-  dxmt9::d3d9::pe::CachedComLifetime lifetime_{};
+  dxmt9::d3d9::pe::DualComLifetime lifetime_{};
   D9CSurface* s_;
   IDirect3DDevice9* device_;
   IUnknown* container_;
@@ -50,7 +50,7 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   // allocates fresh bits and cannot satisfy the identity assertion.
   HBITMAP dibBitmap_ = nullptr;
   HDC kmtDc_ = nullptr;
-  bool defaultPoolTracked_ = false;
+  bool tracksDefaultPool_ = false;
   // Wine d3d9 conformance: PE-side lock-state mirror used to enforce
   // double-Lock / Unlock-without-Lock invariants before the C-side
   // recorder flush. Distinct from the C-side authority but kept in
@@ -104,10 +104,35 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   bool delegatesRefcountToContainer_ = false;
   bool containerIsDevice_ = false;
   bool holdsSwapChainPrivateRef_ = false;
-  bool tracksImplicitDefaultPool_ = false;
   std::atomic<bool> materialized_{false};
   std::mutex materializeMutex_{};
   dxmt9::util::ComPrivateData privateData_{};
+
+  void destroyDc() noexcept {
+    if (kmtDc_) {
+      using PFN_D3DKMTDestroyDCFromMemory = LONG(WINAPI*)(D3DKMT_DESTROYDCFROMMEMORY*);
+      static auto pDestroy = []() -> PFN_D3DKMTDestroyDCFromMemory {
+        HMODULE gdi = GetModuleHandleA("gdi32.dll");
+        if (!gdi) return nullptr;
+        return reinterpret_cast<PFN_D3DKMTDestroyDCFromMemory>(
+            reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTDestroyDCFromMemory")));
+      }();
+      if (pDestroy) {
+        D3DKMT_DESTROYDCFROMMEMORY req{};
+        req.hDc = kmtDc_;
+        req.hBitmap = dibBitmap_;
+        pDestroy(&req);
+      }
+      kmtDc_ = nullptr;
+      dibBitmap_ = nullptr;
+      dc_ = nullptr;
+      return;
+    }
+    if (dc_) {
+      DeleteDC(dc_);
+      dc_ = nullptr;
+    }
+  }
 
 public:
   D3D9SurfaceImpl(D9CSurface* s, IDirect3DDevice9* device, IUnknown* container,
@@ -146,7 +171,7 @@ public:
         container_ != nullptr && container_ == static_cast<IUnknown*>(device_);
     holdsSwapChainPrivateRef_ =
         dxmt9::d3d9::generated::surfaceHoldsSwapChainPrivateRef(ownershipKind, containerIsDevice_);
-    tracksImplicitDefaultPool_ =
+    const bool tracksImplicitDefaultPool =
         dxmt9::d3d9::generated::implicitSurfaceTracksResetPoolDefault(ownershipKind);
     materialized_.store(s_ != nullptr, std::memory_order_relaxed);
     publishVtable(surfaceVtable, static_cast<IDirect3DSurface9*>(this));
@@ -179,9 +204,6 @@ public:
     } else if (container_ && !delegatesRefcountToContainer_ && !containerIsDevice_) {
       container_->AddRef();
     }
-    if (tracksImplicitDefaultPool_ && context_) {
-      context_->AddDefaultPoolResourceRefForChild();
-    }
     if (container_ && !containerIsDevice_) {
       IDirect3DBaseTexture9* base = nullptr;
       if (SUCCEEDED(container_->QueryInterface(IID_IDirect3DBaseTexture9,
@@ -204,10 +226,13 @@ public:
         }
       }
     }
-    trackDefaultPoolResource(
-        context_, defaultPoolTracked_,
-        trackDefaultPool && descValid_ &&
-            dxmt9::d3d9::generated::comSubresourceTracksDefaultPool(ownershipKind, desc_.pool));
+    tracksDefaultPool_ =
+        tracksImplicitDefaultPool ||
+        (trackDefaultPool && descValid_ &&
+         dxmt9::d3d9::generated::comSubresourceTracksDefaultPool(ownershipKind, desc_.pool));
+    if (tracksDefaultPool_ && context_) {
+      context_->AddDefaultPoolResourceRefForChild();
+    }
   }
 
   bool peLocked() const { return locked_; }
@@ -222,8 +247,7 @@ public:
       umaLocked_ = false;
       context_->AbortPeTextureUmaUploadForChild();
     }
-    untrackDefaultPoolResource(context_, defaultPoolTracked_);
-    if (dc_) DeleteDC(dc_);
+    destroyDc();
     if (ownsHandle_) {
       if (context_) {
         context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_SURFACE, s_);
@@ -260,13 +284,24 @@ public:
   IDirect3DBaseTexture9* textureContainer() const noexcept { return textureContainer_; }
   const dxmt9::d3d9::pe::SurfaceRef& wireObject() const { return wireObject_; }
 
-  void acquireCacheCredit() noexcept {
-    (void)lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::AcquireCache);
+  void acquirePrivateRef() noexcept {
+    if (delegatesRefcountToContainer_) {
+      if (textureContainer_) D3D9PeAcquirePrivateTexture(textureContainer_);
+      return;
+    }
+    (void)lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePrivate);
   }
-  void releaseCacheCredit() noexcept {
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::ReleaseCache);
+  void releasePrivateRef() noexcept {
+    if (delegatesRefcountToContainer_) {
+      if (textureContainer_) D3D9PeReleasePrivateTexture(textureContainer_);
+      return;
+    }
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePrivate);
     if (step.destroy) delete this;
   }
+
+  void acquireCacheCredit() noexcept { acquirePrivateRef(); }
+  void releaseCacheCredit() noexcept { releasePrivateRef(); }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
     if (delegatesRefcountToContainer_) {
@@ -277,10 +312,9 @@ public:
     auto* const context = context_;
     const bool holdsSwapChainPrivateRef = holdsSwapChainPrivateRef_;
     const bool containerIsDevice = containerIsDevice_;
-    const bool tracksImplicitDefaultPool = tracksImplicitDefaultPool_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::AcquireExternal);
-    // Cache-only resurrection is dominated by a live parent getter. Restore
-    // its holds before the getter publishes this external reference.
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePublic);
+    // Cache-only or slot-pinned resurrection is dominated by a live parent/device.
     if (step.acquireParents) {
       if (device) device->AddRef();
       if (holdsSwapChainPrivateRef && container) {
@@ -288,11 +322,11 @@ public:
       } else if (container && !containerIsDevice) {
         container->AddRef();
       }
-      if (tracksImplicitDefaultPool && context) {
+      if (tracksDefaultPool && context) {
         context->AddDefaultPoolResourceRefForChild();
       }
     }
-    return step.externalRefs;
+    return step.nextPublic;
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     if (delegatesRefcountToContainer_) {
@@ -303,14 +337,13 @@ public:
     auto* const context = context_;
     const bool holdsSwapChainPrivateRef = holdsSwapChainPrivateRef_;
     const bool containerIsDevice = containerIsDevice_;
-    const bool tracksImplicitDefaultPool = tracksImplicitDefaultPool_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::CachedComAction::ReleaseExternal);
-    // No member access after the decrement: cache eviction may delete this
-    // wrapper concurrently or reentrantly from container release. The
-    // transferred parent holds keep callback contexts live through deletion.
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePublic);
+    // No member access after the decrement: cache eviction or slot unbind may
+    // delete this wrapper concurrently or reentrantly from container release.
     if (step.destroy) delete this;
     if (step.releaseParents) {
-      if (tracksImplicitDefaultPool && context) {
+      if (tracksDefaultPool && context) {
         context->ReleaseDefaultPoolResourceRefForChild();
       }
       if (holdsSwapChainPrivateRef && container) {
@@ -320,7 +353,7 @@ public:
       }
       if (device) device->Release();
     }
-    return step.externalRefs;
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -672,27 +705,7 @@ public:
   HRESULT STDMETHODCALLTYPE ReleaseDC(HDC hdc) noexcept override {
     dxmt9DeviceDebugLog("surface_release_dc surface=%p hdc=%p", this, hdc);
     if (!dc_ || hdc != dc_) return D3DERR_INVALIDCALL;
-    if (kmtDc_) {
-      using PFN_D3DKMTDestroyDCFromMemory = LONG(WINAPI*)(D3DKMT_DESTROYDCFROMMEMORY*);
-      static auto pDestroy = []() -> PFN_D3DKMTDestroyDCFromMemory {
-        HMODULE gdi = GetModuleHandleA("gdi32.dll");
-        if (!gdi) return nullptr;
-        return reinterpret_cast<PFN_D3DKMTDestroyDCFromMemory>(
-            reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTDestroyDCFromMemory")));
-      }();
-      if (pDestroy) {
-        D3DKMT_DESTROYDCFROMMEMORY req{};
-        req.hDc = kmtDc_;
-        req.hBitmap = dibBitmap_;
-        pDestroy(&req);
-      }
-      kmtDc_ = nullptr;
-      dibBitmap_ = nullptr;
-      dc_ = nullptr;
-      return S_OK;
-    }
-    DeleteDC(dc_);
-    dc_ = nullptr;
+    destroyDc();
     return S_OK;
   }
 };
@@ -752,6 +765,24 @@ void D3D9PeBackBufferCacheCredit::acquire(IDirect3DSurface9* object) noexcept {
 
 void D3D9PeBackBufferCacheCredit::release(IDirect3DSurface9* object) noexcept {
   static_cast<D3D9SurfaceImpl*>(object)->releaseCacheCredit();
+}
+
+void D3D9PeAcquirePrivateSurface(IDirect3DSurface9* object) noexcept {
+  if (!object) return;
+  if (auto* impl = validatedPeSurfaceImpl(object)) {
+    impl->acquirePrivateRef();
+  } else {
+    object->AddRef();
+  }
+}
+
+void D3D9PeReleasePrivateSurface(IDirect3DSurface9* object) noexcept {
+  if (!object) return;
+  if (auto* impl = validatedPeSurfaceImpl(object)) {
+    impl->releasePrivateRef();
+  } else {
+    object->Release();
+  }
 }
 
 HRESULT D3D9PeValidateSurface(IDirect3DSurface9* object, const void* expectedOwnerDevice,

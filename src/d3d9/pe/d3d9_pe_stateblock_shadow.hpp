@@ -65,10 +65,7 @@ public:
         shadow_.vdecl_ = value;
       }
     }
-    void discardVdecl() noexcept {
-      shadow_.releaseSavedVdecl();
-      shadow_.hasVdecl_ = false;
-    }
+    void discardVdecl() noexcept { shadow_.releaseSavedVdecl(); }
 
   private:
     explicit Writer(D3D9StateBlockShadow& shadow) noexcept : shadow_(shadow) {}

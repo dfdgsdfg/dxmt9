@@ -352,7 +352,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTexture(DWORD stage,
             D9C_CHUNK_HANDLE_KIND_TEXTURE)) {
       recorderState_.peState.transition().bindTexture(textureSlot, [&]() noexcept {
         dxmt9::d3d9::pe::swapHotChildRef(textures_[textureSlot], pTex, hdr,
-                                         dxmt9::d3d9::pe::peTexture2DVtable);
+                                         dxmt9::d3d9::pe::peTexture2DVtable,
+                                         D3D9PeAcquirePrivateTexture, D3D9PeReleasePrivateTexture);
         recorderState_.peBindingView.textures[textureSlot] =
             hdr->wireAs<D9C_CHUNK_HANDLE_KIND_TEXTURE>();
         boundAutogenTextureSlots_.publish(textureSlot, hdr->autogenMip());
@@ -414,7 +415,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetFVF(DWORD fvf) noexcept {
   if (FAILED(membershipHr)) return membershipHr;
   recorderState_.peState.transition().bindVertexInput([&]() noexcept {
     fvf_ = fvf;
-    vdecl_ = implicitDecl;
+    setRef(vdecl_, implicitDecl);
     recorderState_.peBindingView.fvf = fvf;
     recorderState_.peBindingView.vdecl = validatedDeclaration.wire();
   });
@@ -439,7 +440,9 @@ D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept 
             D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) {
       if (vdecl_ == pVD) return S_OK;
       recorderState_.peState.transition().bindVertexInput([&]() noexcept {
-        vdecl_ = pVD;
+        dxmt9::d3d9::pe::swapHotChildRef(vdecl_, pVD, hdr, dxmt9::d3d9::pe::peVertexDeclVtable,
+                                         D3D9PeAcquirePrivateVertexDecl,
+                                         D3D9PeReleasePrivateVertexDecl);
         fvf_ = 0u;
         recorderState_.peBindingView.vdecl = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_VERTEX_DECL>();
         recorderState_.peBindingView.fvf = 0u;
@@ -462,7 +465,7 @@ D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept 
   }
   if (vdecl_ == pVD) return S_OK;
   recorderState_.peState.transition().bindVertexInput([&]() noexcept {
-    vdecl_ = pVD;
+    setRef(vdecl_, pVD);
     fvf_ = 0;
     recorderState_.peBindingView.vdecl = validatedDeclaration.wire();
     recorderState_.peBindingView.fvf = 0u;
@@ -486,7 +489,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9
             pVS, dxmt9::d3d9::pe::peVertexShaderVtable, static_cast<IDirect3DDevice9*>(this),
             D9C_CHUNK_HANDLE_KIND_SHADER)) {
       recorderState_.peState.transition().bindVertexShader([&]() noexcept {
-        dxmt9::d3d9::pe::swapHotChildRef(vs_, pVS, hdr, dxmt9::d3d9::pe::peVertexShaderVtable);
+        dxmt9::d3d9::pe::swapHotChildRef(vs_, pVS, hdr, dxmt9::d3d9::pe::peVertexShaderVtable,
+                                         D3D9PeAcquirePrivateVertexShader,
+                                         D3D9PeReleasePrivateVertexShader);
         recorderState_.peBindingView.vs = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
         if (semanticRecorderState_) {
           semanticRecorderState_->boundVs =
@@ -594,7 +599,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetIndices(IDirect3DIndexBuffer9* pIBu
             D9C_CHUNK_HANDLE_KIND_BUFFER)) {
       recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
         dxmt9::d3d9::pe::swapHotChildRef(indexBuf_, pIBuf, hdr,
-                                         dxmt9::d3d9::pe::peIndexBufferVtable);
+                                         dxmt9::d3d9::pe::peIndexBufferVtable,
+                                         D3D9PeAcquirePrivateIndexBuffer,
+                                         D3D9PeReleasePrivateIndexBuffer);
         recorderState_.peBindingView.indexBuffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
         if (semanticRecorderState_) {
           semanticRecorderState_->chunkRetainedIndexBuffer = false;
@@ -642,7 +649,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShader(IDirect3DPixelShader9* 
             pPS, dxmt9::d3d9::pe::pePixelShaderVtable, static_cast<IDirect3DDevice9*>(this),
             D9C_CHUNK_HANDLE_KIND_SHADER)) {
       recorderState_.peState.transition().bindPixelShader([&]() noexcept {
-        dxmt9::d3d9::pe::swapHotChildRef(ps_, pPS, hdr, dxmt9::d3d9::pe::pePixelShaderVtable);
+        dxmt9::d3d9::pe::swapHotChildRef(ps_, pPS, hdr, dxmt9::d3d9::pe::pePixelShaderVtable,
+                                         D3D9PeAcquirePrivatePixelShader,
+                                         D3D9PeReleasePrivatePixelShader);
         recorderState_.peBindingView.ps = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
         if (semanticRecorderState_) {
           semanticRecorderState_->boundPs =
@@ -1269,15 +1278,11 @@ void D3D9DeviceImpl::releaseBoundSlots() {
   for (auto& s : streamSrc_)
     setRef(s, (IDirect3DVertexBuffer9*)nullptr);
   setRef(indexBuf_, (IDirect3DIndexBuffer9*)nullptr);
-  /* vdecl_ is a borrowed pointer (Wine refcount semantics — see
-     * SetVertexDeclaration), so no Release here. The underlying
-     * decl is either user-owned (user keeps it alive while bound)
-     * or implicit-FVF and released via fvfDeclCache_ below. */
-  vdecl_ = nullptr;
-  /* Drop the FVF→decl shadow cache. The map owns one ref per entry
-     * (held since the cache miss in SetFVF created the decl). */
+  setRef(vdecl_, static_cast<IDirect3DVertexDeclaration9*>(nullptr));
+  /* Drop the FVF→decl shadow cache. Each entry owns one private allocation ref
+     * (never a public ref or device ref, preventing Device <-> Decl cycles). */
   for (auto& [fvf, decl] : fvfDeclCache_) {
-    if (decl) decl->Release();
+    if (decl) D3D9PeReleasePrivateVertexDecl(decl);
   }
   fvfDeclCache_.clear();
   for (auto& rt : rtSlots_)

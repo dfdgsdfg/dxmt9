@@ -150,19 +150,6 @@ static void fillIndexBufferDesc(const D9CBufferDesc& desc, D3DINDEXBUFFER_DESC& 
   out.Size = desc.size;
 }
 
-static void trackDefaultPoolResource(D3D9PeBufferContext* recorder, bool& tracked,
-                                     bool shouldTrack) {
-  if (!recorder || !shouldTrack || tracked) return;
-  tracked = true;
-  recorder->AddDefaultPoolResourceRefForChild();
-}
-
-static void untrackDefaultPoolResource(D3D9PeBufferContext* recorder, bool& tracked) {
-  if (!recorder || !tracked) return;
-  tracked = false;
-  recorder->ReleaseDefaultPoolResourceRefForChild();
-}
-
 struct D3D9PeBufferDirectRingState {
   bool probed = false;
   bool enabled = false;
@@ -535,7 +522,7 @@ class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
   D3D9PeBufferContext* context_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
-  bool defaultPoolTracked_ = false;
+  bool tracksDefaultPool_ = false;
   D3D9PeBufferLockState lockState_{};
   dxmt9::d3d9::pe::BufferRef wireObject_{};
   DWORD priorityShadow_ = 0;
@@ -563,7 +550,10 @@ public:
     } else {
       descValid_ = loadBufferDesc(b_, desc_);
     }
-    trackDefaultPoolResource(context_, defaultPoolTracked_, bufferIsDefaultPool(desc_, descValid_));
+    tracksDefaultPool_ = bufferIsDefaultPool(desc_, descValid_);
+    if (tracksDefaultPool_ && context_) {
+      context_->AddDefaultPoolResourceRefForChild();
+    }
   }
   ~D3D9VertexBufferImpl() {
     if (context_) {
@@ -574,13 +564,11 @@ public:
       }
       (void)context_->FlushStagedBufferUploadsIfPendingForChild();
     }
-    untrackDefaultPoolResource(context_, defaultPoolTracked_);
     if (context_) {
       context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_BUFFER, b_);
     } else {
       dxmt9c_buffer_release(b_);
     }
-    if (device_) device_->Release();
   }
 
   D9CBuffer* raw() const { return b_; }
@@ -588,11 +576,33 @@ public:
   const dxmt9::d3d9::pe::BufferRef& wireObject() const { return wireObject_; }
   void invalidateReadonlyCache() noexcept { lockState_.readonlyCache.invalidate(); }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
+  void acquirePrivateRef() noexcept { hot_.acquirePrivate(); }
+  void releasePrivateRef() noexcept {
+    if (hot_.releasePrivate().destroy) delete this;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = hot_.acquirePublic();
+    if (step.acquireParents) {
+      if (device) device->AddRef();
+      if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
+    }
+    return step.nextPublic;
+  }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = hot_.decRef();
-    if (!r) delete this;
-    return r;
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = hot_.releasePublic();
+    if (step.destroy) delete this;
+    if (step.releaseParents) {
+      if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
+      if (device) device->Release();
+    }
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -668,7 +678,7 @@ class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
   D3D9PeBufferContext* context_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
-  bool defaultPoolTracked_ = false;
+  bool tracksDefaultPool_ = false;
   D3D9PeBufferLockState lockState_{};
   dxmt9::d3d9::pe::BufferRef wireObject_{};
   DWORD priorityShadow_ = 0;
@@ -696,7 +706,10 @@ public:
     } else {
       descValid_ = loadBufferDesc(b_, desc_);
     }
-    trackDefaultPoolResource(context_, defaultPoolTracked_, bufferIsDefaultPool(desc_, descValid_));
+    tracksDefaultPool_ = bufferIsDefaultPool(desc_, descValid_);
+    if (tracksDefaultPool_ && context_) {
+      context_->AddDefaultPoolResourceRefForChild();
+    }
   }
   ~D3D9IndexBufferImpl() {
     if (context_) {
@@ -707,13 +720,11 @@ public:
       }
       (void)context_->FlushStagedBufferUploadsIfPendingForChild();
     }
-    untrackDefaultPoolResource(context_, defaultPoolTracked_);
     if (context_) {
       context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_BUFFER, b_);
     } else {
       dxmt9c_buffer_release(b_);
     }
-    if (device_) device_->Release();
   }
 
   D9CBuffer* raw() const { return b_; }
@@ -721,11 +732,33 @@ public:
   const dxmt9::d3d9::pe::BufferRef& wireObject() const { return wireObject_; }
   void invalidateReadonlyCache() noexcept { lockState_.readonlyCache.invalidate(); }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
+  void acquirePrivateRef() noexcept { hot_.acquirePrivate(); }
+  void releasePrivateRef() noexcept {
+    if (hot_.releasePrivate().destroy) delete this;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = hot_.acquirePublic();
+    if (step.acquireParents) {
+      if (device) device->AddRef();
+      if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
+    }
+    return step.nextPublic;
+  }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = hot_.decRef();
-    if (!r) delete this;
-    return r;
+    auto* const device = device_;
+    auto* const context = context_;
+    const bool tracksDefaultPool = tracksDefaultPool_;
+    const auto step = hot_.releasePublic();
+    if (step.destroy) delete this;
+    if (step.releaseParents) {
+      if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
+      if (device) device->Release();
+    }
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -868,4 +901,56 @@ void D3D9PeInvalidateVertexBufferReadonlyCache(const D3D9PeValidatedVertexBuffer
                                    ? static_cast<D3D9VertexBufferImpl*>(pub)
                                    : dynamic_cast<D3D9VertexBufferImpl*>(pub);
   if (impl) impl->invalidateReadonlyCache();
+}
+
+void D3D9PeAcquirePrivateVertexBuffer(IDirect3DVertexBuffer9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = vertexBufferVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexBufferImpl*>(object)
+                                              : dynamic_cast<D3D9VertexBufferImpl*>(object);
+  if (impl) {
+    impl->acquirePrivateRef();
+  } else {
+    object->AddRef();
+  }
+}
+
+void D3D9PeReleasePrivateVertexBuffer(IDirect3DVertexBuffer9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = vertexBufferVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexBufferImpl*>(object)
+                                              : dynamic_cast<D3D9VertexBufferImpl*>(object);
+  if (impl) {
+    impl->releasePrivateRef();
+  } else {
+    object->Release();
+  }
+}
+
+void D3D9PeAcquirePrivateIndexBuffer(IDirect3DIndexBuffer9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = indexBufferVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9IndexBufferImpl*>(object)
+                                              : dynamic_cast<D3D9IndexBufferImpl*>(object);
+  if (impl) {
+    impl->acquirePrivateRef();
+  } else {
+    object->AddRef();
+  }
+}
+
+void D3D9PeReleasePrivateIndexBuffer(IDirect3DIndexBuffer9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = indexBufferVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9IndexBufferImpl*>(object)
+                                              : dynamic_cast<D3D9IndexBufferImpl*>(object);
+  if (impl) {
+    impl->releasePrivateRef();
+  } else {
+    object->Release();
+  }
 }

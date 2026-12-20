@@ -522,6 +522,104 @@ void testDualComLifetimeAndSwapchainBackbufferPinning() {
             !unpin.releaseParents,
         "final private unpin destroys swapchain once without extra device release");
 }
+
+void testDualSlotBindingAcyclicityFvfCacheAndVdeclNonUaf() {
+  struct DualFakeDevice {
+    std::uint32_t refs = 1u;
+    std::uint32_t defaultPoolRefs = 0u;
+    bool destroyed = false;
+    void AddRef() noexcept { ++refs; }
+    std::uint32_t Release() noexcept {
+      --refs;
+      if (refs == 0u) destroyed = true;
+      return refs;
+    }
+  };
+  struct DualFakeChild {
+    DualComLifetime lifetime{};
+    DualFakeDevice* device = nullptr;
+    bool tracksDefaultPool = false;
+    bool* destroyedFlag = nullptr;
+
+    DualFakeChild(DualFakeDevice* dev, bool defaultPool, bool* destroyed)
+        : device(dev), tracksDefaultPool(defaultPool), destroyedFlag(destroyed) {
+      if (device) {
+        device->AddRef();
+        if (tracksDefaultPool) ++device->defaultPoolRefs;
+      }
+    }
+    ~DualFakeChild() {
+      if (destroyedFlag) *destroyedFlag = true;
+    }
+    std::uint32_t AddRef() noexcept {
+      auto* const dev = device;
+      const bool pd = tracksDefaultPool;
+      const auto step = lifetime.transition(DualComAction::AcquirePublic);
+      if (step.acquireParents && dev) {
+        dev->AddRef();
+        if (pd) ++dev->defaultPoolRefs;
+      }
+      return step.nextPublic;
+    }
+    std::uint32_t Release() noexcept {
+      auto* const dev = device;
+      const bool pd = tracksDefaultPool;
+      const auto step = lifetime.transition(DualComAction::ReleasePublic);
+      if (step.destroy) delete this;
+      if (step.releaseParents && dev) {
+        if (pd && dev->defaultPoolRefs > 0u) --dev->defaultPoolRefs;
+        dev->Release();
+      }
+      return step.nextPublic;
+    }
+    void acquirePrivate() noexcept { (void)lifetime.transition(DualComAction::AcquirePrivate); }
+    void releasePrivate() noexcept {
+      if (lifetime.transition(DualComAction::ReleasePrivate).destroy) delete this;
+    }
+  };
+
+  // 1. Device-bound POOL_DEFAULT child acyclicity & vdecl non-UAF:
+  DualFakeDevice dev;
+  bool childDestroyed = false;
+  auto* child = new DualFakeChild(&dev, /*defaultPool=*/true, &childDestroyed);
+  check(dev.refs == 2u && dev.defaultPoolRefs == 1u, "created child holds device + defaultPool");
+  // Bind to device slot (private ref): public refcount stays 1.
+  child->acquirePrivate();
+  check(child->lifetime.publicRefs() == 1u && child->lifetime.privateRefs() == 1u,
+        "slot binding does not inflate child public refcount");
+  // User releases child while still bound: child survives (no UAF), device & defaultPool drop!
+  check(child->Release() == 0u, "user Release reaches 0 while slot holds private ref");
+  check(!childDestroyed && dev.refs == 1u && dev.defaultPoolRefs == 0u,
+        "bound child survives user Release without leaking device or blocking Reset");
+  // Fast non-terminal check must return false when (pub=0, priv=1) so cold destructor runs.
+  check(!child->lifetime.tryReleasePrivateNonTerminal(),
+        "tryReleasePrivateNonTerminal returns false for terminal (0,1)");
+  // GetVertexDeclaration / GetTexture resurrects public 0->1 then releases 1->0 cleanly.
+  check(child->AddRef() == 1u && dev.refs == 2u && dev.defaultPoolRefs == 1u,
+        "getter reacquires public 0->1 and parent holds");
+  check(child->Release() == 0u && dev.refs == 1u && dev.defaultPoolRefs == 0u,
+        "getter release restores (0,1) and drops parent holds");
+  // Final device Release reaches 0 (no cycle!), then destructor unbinds slot and destroys child.
+  check(dev.Release() == 0u && dev.destroyed, "device reaches 0 with child still bound");
+  child->releasePrivate();
+  check(childDestroyed, "device destructor unbind physically destroys child");
+
+  // 2. fvfDeclCache_ private-only entry retains zero device refs:
+  DualFakeDevice dev2;
+  bool fvfDestroyed = false;
+  auto* fvfDecl = new DualFakeChild(&dev2, /*defaultPool=*/false, &fvfDestroyed);
+  fvfDecl->acquirePrivate();  // fvfDeclCache_
+  fvfDecl->Release();         // drop initial public ref -> (0, 1)
+  fvfDecl->acquirePrivate();  // vdecl_ bound slot -> (0, 2)
+  check(!fvfDestroyed && dev2.refs == 1u, "fvfDeclCache_ + vdecl_ retain zero device refs");
+  // Non-terminal private release succeeds inline for (0, 2) -> (0, 1).
+  check(fvfDecl->lifetime.tryReleasePrivateNonTerminal() && fvfDecl->lifetime.privateRefs() == 1u &&
+            !fvfDestroyed,
+        "tryReleasePrivateNonTerminal succeeds inline when priv > 1");
+  check(dev2.Release() == 0u && dev2.destroyed, "device reaches 0 with populated fvfDeclCache_");
+  fvfDecl->releasePrivate();
+  check(fvfDestroyed, "teardown frees cached FVF declaration cleanly");
+}
 }  // namespace
 
 int main() {
@@ -536,6 +634,7 @@ int main() {
     testReentrantSurfaceSwapchainCacheComposition();
     testStrongCacheParentCycleCounterexample();
     testDualComLifetimeAndSwapchainBackbufferPinning();
+    testDualSlotBindingAcyclicityFvfCacheAndVdeclNonUaf();
   } catch (const TestFailure& failure) {
     std::cerr << "pe_com_cache_spec failed: " << failure.what() << '\n';
     return EXIT_FAILURE;

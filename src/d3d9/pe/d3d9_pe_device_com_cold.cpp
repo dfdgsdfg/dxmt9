@@ -704,7 +704,14 @@ HRESULT D3D9DeviceImpl::resolveImplicitDeclForFvf(DWORD fvf,
           return wrapper;
         },
         [](IDirect3DVertexDeclaration9* decl) noexcept { decl->Release(); },
-        [&](IDirect3DVertexDeclaration9* decl) { return fvfDeclCache_.emplace(fvf, decl).second; });
+        [&](IDirect3DVertexDeclaration9* decl) {
+          if (!fvfDeclCache_.emplace(fvf, decl).second) return false;
+          // Hold only a private allocation ref in fvfDeclCache_ and drop the
+          // initial public ref so cached implicit decls never retain device_.
+          D3D9PeAcquirePrivateVertexDecl(decl);
+          decl->Release();
+          return true;
+        });
     if (!result) {
       return result.failure == dxmt9::d3d9::pe::ImplicitFvfDeclFailure::Backend ? D3DERR_INVALIDCALL
                                                                                 : E_OUTOFMEMORY;
@@ -1083,9 +1090,10 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
     if constexpr (category == Category::textures) {
       values.forEach([&](std::size_t slot, auto) {
         boundAutogenTextureSlots_.publish(slot, false);
-        if (textures_[slot]) textures_[slot]->Release();
-        textures_[slot] =
+        auto* const taken =
             recorderState_.stateBlockTransaction.takeTexture(stateBlockTextureSlotKey(slot)).raw();
+        setRef(textures_[slot], taken);
+        if (taken) taken->Release();
         D3D9PeValidatedTexture validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateTexture(textures_[slot], static_cast<IDirect3DDevice9*>(this),
@@ -1102,10 +1110,11 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       });
     } else if constexpr (category == Category::streamSources) {
       values.forEach([&](std::size_t slot, const auto&) {
-        if (streamSrc_[slot]) streamSrc_[slot]->Release();
         const auto staged =
             recorderState_.stateBlockTransaction.takeStream(stateBlockStreamSlotKey(slot));
-        streamSrc_[slot] = staged.buffer.raw();
+        auto* const taken = staged.buffer.raw();
+        setRef(streamSrc_[slot], taken);
+        if (taken) taken->Release();
         D3D9PeValidatedVertexBuffer validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateVertexBuffer(streamSrc_[slot],
@@ -1141,8 +1150,9 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       });
     } else if constexpr (category == Category::vertexShader) {
       values.forEach([&](std::size_t, auto) {
-        if (vs_) vs_->Release();
-        vs_ = recorderState_.stateBlockTransaction.takeVertexShader().raw();
+        auto* const taken = recorderState_.stateBlockTransaction.takeVertexShader().raw();
+        setRef(vs_, taken);
+        if (taken) taken->Release();
         D3D9PeValidatedVertexShader validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateVertexShader(vs_, static_cast<IDirect3DDevice9*>(this),
@@ -1157,8 +1167,9 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       });
     } else if constexpr (category == Category::pixelShader) {
       values.forEach([&](std::size_t, auto) {
-        if (ps_) ps_->Release();
-        ps_ = recorderState_.stateBlockTransaction.takePixelShader().raw();
+        auto* const taken = recorderState_.stateBlockTransaction.takePixelShader().raw();
+        setRef(ps_, taken);
+        if (taken) taken->Release();
         D3D9PeValidatedPixelShader validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidatePixelShader(ps_, static_cast<IDirect3DDevice9*>(this),
@@ -1177,14 +1188,14 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         recorderState_.peState.maintenance().pendingFvf() = replayThroughPe;
         recorderState_.peState.maintenance().pendingVdecl() = false;
         if (value == 0u) {
-          vdecl_ = nullptr;
+          setRef(vdecl_, static_cast<IDirect3DVertexDeclaration9*>(nullptr));
         } else {
           const auto it = fvfDeclCache_.find(value);
           DXMT9_ASSERT(it != fvfDeclCache_.end());
           if (it == fvfDeclCache_.end()) {
             commitPublicationValid = false;
           }
-          vdecl_ = it == fvfDeclCache_.end() ? nullptr : it->second;
+          setRef(vdecl_, it == fvfDeclCache_.end() ? nullptr : it->second);
         }
         D3D9PeValidatedDeclaration validated{};
         if (!validateForCommit([&] {
@@ -1197,7 +1208,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       });
     } else if constexpr (category == Category::vertexDeclaration) {
       values.forEach([&](std::size_t, auto value) {
-        vdecl_ = value.raw();
+        setRef(vdecl_, value.raw());
         D3D9PeValidatedDeclaration validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateVertexDecl(vdecl_, static_cast<IDirect3DDevice9*>(this),
@@ -1210,8 +1221,9 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       });
     } else if constexpr (category == Category::indexBuffer) {
       values.forEach([&](std::size_t, auto) {
-        if (indexBuf_) indexBuf_->Release();
-        indexBuf_ = recorderState_.stateBlockTransaction.takeIndexBuffer().raw();
+        auto* const taken = recorderState_.stateBlockTransaction.takeIndexBuffer().raw();
+        setRef(indexBuf_, taken);
+        if (taken) taken->Release();
         D3D9PeValidatedIndexBuffer validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateIndexBuffer(indexBuf_, static_cast<IDirect3DDevice9*>(this),
@@ -1226,10 +1238,11 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       });
     } else if constexpr (category == Category::renderTargets) {
       values.forEach([&](std::size_t slot, auto) {
-        if (rtSlots_[slot]) rtSlots_[slot]->Release();
-        rtSlots_[slot] = recorderState_.stateBlockTransaction
-                             .takeRenderTarget(stateBlockRenderTargetSlotKey(slot))
-                             .raw();
+        auto* const taken = recorderState_.stateBlockTransaction
+                                .takeRenderTarget(stateBlockRenderTargetSlotKey(slot))
+                                .raw();
+        setRef(rtSlots_[slot], taken);
+        if (taken) taken->Release();
         updateBoundAutogenRtSlot(static_cast<std::uint32_t>(slot), rtSlots_[slot]);
         D3D9PeValidatedSurface validated{};
         if (!validateForCommit([&] {
@@ -1248,8 +1261,9 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       });
     } else if constexpr (category == Category::depthStencil) {
       values.forEach([&](std::size_t, auto) {
-        if (dsSurface_) dsSurface_->Release();
-        dsSurface_ = recorderState_.stateBlockTransaction.takeDepthStencil().raw();
+        auto* const taken = recorderState_.stateBlockTransaction.takeDepthStencil().raw();
+        setRef(dsSurface_, taken);
+        if (taken) taken->Release();
         D3D9PeValidatedSurface validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateSurface(dsSurface_, static_cast<IDirect3DDevice9*>(this),
@@ -1324,7 +1338,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
     return D3DERR_DEVICELOST;
   }
   if (snapshot.hasVdecl() && !snapshot.categories().vertexDeclaration().contains(0u)) {
-    vdecl_ = snapshot.vdecl();
+    setRef(vdecl_, snapshot.vdecl());
     D3D9PeValidatedDeclaration validated{};
     if (!validateForCommit([&] {
           return D3D9PeValidateVertexDecl(vdecl_, static_cast<IDirect3DDevice9*>(this), &validated);

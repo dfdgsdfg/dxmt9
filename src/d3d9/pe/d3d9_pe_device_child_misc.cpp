@@ -113,18 +113,29 @@ public:
     } else {
       dxmt9c_vdecl_release(d_);
     }
-    if (device_) device_->Release();
   }
 
   D9CVertexDecl* raw() const { return d_; }
   IDirect3DDevice9* ownerDevice() const { return device_; }
   const dxmt9::d3d9::pe::DeclarationRef& wireObject() const { return wireObject_; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
+  void acquirePrivateRef() noexcept { hot_.acquirePrivate(); }
+  void releasePrivateRef() noexcept {
+    if (hot_.releasePrivate().destroy) delete this;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    auto* const device = device_;
+    const auto step = hot_.acquirePublic();
+    if (step.acquireParents && device) device->AddRef();
+    return step.nextPublic;
+  }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = hot_.decRef();
-    if (!r) delete this;
-    return r;
+    auto* const device = device_;
+    const auto step = hot_.releasePublic();
+    if (step.destroy) delete this;
+    if (step.releaseParents && device) device->Release();
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -1219,6 +1230,32 @@ void D3D9PeSwapChainCacheCredit::acquire(IDirect3DSwapChain9* object) noexcept {
 
 void D3D9PeSwapChainCacheCredit::release(IDirect3DSwapChain9* object) noexcept {
   static_cast<D3D9SwapChainImpl*>(object)->releaseCacheCredit();
+}
+
+void D3D9PeAcquirePrivateVertexDecl(IDirect3DVertexDeclaration9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = vertexDeclVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexDeclImpl*>(object)
+                                              : dynamic_cast<D3D9VertexDeclImpl*>(object);
+  if (impl) {
+    impl->acquirePrivateRef();
+  } else {
+    object->AddRef();
+  }
+}
+
+void D3D9PeReleasePrivateVertexDecl(IDirect3DVertexDeclaration9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = vertexDeclVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexDeclImpl*>(object)
+                                              : dynamic_cast<D3D9VertexDeclImpl*>(object);
+  if (impl) {
+    impl->releasePrivateRef();
+  } else {
+    object->Release();
+  }
 }
 
 HRESULT D3D9PeValidateVertexDecl(IDirect3DVertexDeclaration9* object,

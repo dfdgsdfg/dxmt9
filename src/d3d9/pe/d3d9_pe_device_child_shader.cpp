@@ -52,7 +52,6 @@ public:
     } else {
       dxmt9c_shader_release(s_);
     }
-    if (hot_.ownerDevice) hot_.ownerDevice->Release();
   }
 
   D9CShader* raw() const { return s_; }
@@ -61,11 +60,23 @@ public:
   std::uint64_t hash() const { return hash_; }
   dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return hot_.constMeta; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
+  void acquirePrivateRef() noexcept { hot_.acquirePrivate(); }
+  void releasePrivateRef() noexcept {
+    if (hot_.releasePrivate().destroy) delete this;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    auto* const device = hot_.ownerDevice;
+    const auto step = hot_.acquirePublic();
+    if (step.acquireParents && device) device->AddRef();
+    return step.nextPublic;
+  }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = hot_.decRef();
-    if (!r) delete this;
-    return r;
+    auto* const device = hot_.ownerDevice;
+    const auto step = hot_.releasePublic();
+    if (step.destroy) delete this;
+    if (step.releaseParents && device) device->Release();
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -126,7 +137,6 @@ public:
     } else {
       dxmt9c_shader_release(s_);
     }
-    if (hot_.ownerDevice) hot_.ownerDevice->Release();
   }
 
   D9CShader* raw() const { return s_; }
@@ -135,11 +145,23 @@ public:
   std::uint64_t hash() const { return hash_; }
   dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return hot_.constMeta; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
+  void acquirePrivateRef() noexcept { hot_.acquirePrivate(); }
+  void releasePrivateRef() noexcept {
+    if (hot_.releasePrivate().destroy) delete this;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    auto* const device = hot_.ownerDevice;
+    const auto step = hot_.acquirePublic();
+    if (step.acquireParents && device) device->AddRef();
+    return step.nextPublic;
+  }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = hot_.decRef();
-    if (!r) delete this;
-    return r;
+    auto* const device = hot_.ownerDevice;
+    const auto step = hot_.releasePublic();
+    if (step.destroy) delete this;
+    if (step.releaseParents && device) device->Release();
+    return step.nextPublic;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -254,4 +276,56 @@ HRESULT D3D9PeValidatePixelShader(IDirect3DPixelShader9* object, const void* exp
   return validateShader<D3D9PixelShaderImpl>(object, expectedOwnerDevice,
                                              dxmt9::d3d9::pe::PeConcreteObjectKind::PixelShader,
                                              dxmt9::d3d9::pe::pePixelShaderVtable, out);
+}
+
+void D3D9PeAcquirePrivateVertexShader(IDirect3DVertexShader9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = dxmt9::d3d9::pe::peVertexShaderVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexShaderImpl*>(object)
+                                              : dynamic_cast<D3D9VertexShaderImpl*>(object);
+  if (impl) {
+    impl->acquirePrivateRef();
+  } else {
+    object->AddRef();
+  }
+}
+
+void D3D9PeReleasePrivateVertexShader(IDirect3DVertexShader9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = dxmt9::d3d9::pe::peVertexShaderVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexShaderImpl*>(object)
+                                              : dynamic_cast<D3D9VertexShaderImpl*>(object);
+  if (impl) {
+    impl->releasePrivateRef();
+  } else {
+    object->Release();
+  }
+}
+
+void D3D9PeAcquirePrivatePixelShader(IDirect3DPixelShader9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = dxmt9::d3d9::pe::pePixelShaderVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9PixelShaderImpl*>(object)
+                                              : dynamic_cast<D3D9PixelShaderImpl*>(object);
+  if (impl) {
+    impl->acquirePrivateRef();
+  } else {
+    object->AddRef();
+  }
+}
+
+void D3D9PeReleasePrivatePixelShader(IDirect3DPixelShader9* object) noexcept {
+  if (!object) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = dxmt9::d3d9::pe::pePixelShaderVtable.load(std::memory_order_acquire);
+  auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9PixelShaderImpl*>(object)
+                                              : dynamic_cast<D3D9PixelShaderImpl*>(object);
+  if (impl) {
+    impl->releasePrivateRef();
+  } else {
+    object->Release();
+  }
 }
