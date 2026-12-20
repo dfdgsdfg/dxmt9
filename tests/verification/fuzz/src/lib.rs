@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 //! Standalone seeded discovery scaffold, not a vendored upstream Ephyra engine.
 pub mod replay;
 

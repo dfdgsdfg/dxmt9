@@ -406,12 +406,14 @@ checks and performance investigations. Keep the following layout constraints.
 
 ## License And Reference Policy
 
-- dxmt9 project code must remain MIT-compatible.
-- DXMT MIT material may be used with required notices preserved.
-- Wine D3D9 tests are behavioral oracles; do not copy Wine implementation code or
-  LGPL-covered source into dxmt9 project code.
-- DXVK/D9VK may be used as architecture or algorithm references only unless a
-  separate license review approves a compatible import.
+- dxmt9 project code is licensed under **GNU LGPL v2.1 or later**
+  (`LGPL-2.1-or-later`), aligned with Wine (`COPYING.LIB`).
+- Third-party vendored subprojects (`subprojects/applegpu`,
+  `subprojects/perfetto`) keep their own upstream `LICENSE` and `NOTICE.dxmt9`
+  files intact.
+- External reference repositories (Wine, DXVK/D9VK, DXMT) must carry clear
+  provenance and compatible license attribution whenever material is adapted;
+  do not import GPL-only (non-LGPL) or proprietary code into dxmt9.
 
 ## Review Checklist
 

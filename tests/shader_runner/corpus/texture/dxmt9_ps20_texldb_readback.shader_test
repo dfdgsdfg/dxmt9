@@ -1,8 +1,8 @@
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: D3D9 ps_2_0 TEXLDB uses coordinate w as an implicit-sample LOD bias
 ; oracle-date: 2026-08-29
 

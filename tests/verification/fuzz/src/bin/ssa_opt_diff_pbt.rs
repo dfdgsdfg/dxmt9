@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{next_seed, ssa_opt_diff_sequence, SsaOptDiffCommand};
 
 fn cmd(topology: u32, op_count: u32, pass_mask: u32, flags: u32, seed: u64) -> SsaOptDiffCommand {

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #include "query_lifecycle_abi.h"
 #include "query_schedule_helper.hpp"
 

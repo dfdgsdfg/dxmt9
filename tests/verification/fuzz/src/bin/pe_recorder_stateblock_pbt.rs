@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{next_seed, pe_recorder_stateblock_sequence, PeStateBlockCommand};
 
 fn cmd(op: u32, bank: u32, start: u32, count: u32, value: u32, flags: u32) -> PeStateBlockCommand {

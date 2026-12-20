@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{d3dbc_msl_lowering_sequence, next_seed, ShaderLoweringCommand};
 
 fn cmd(

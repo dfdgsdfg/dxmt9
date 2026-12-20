@@ -594,7 +594,7 @@ fail according to `R-WMB-16.2` without a black-window success.
 - No Vulkan/MoltenVK presentation fallback.
 - No dependence on Wine private struct offsets in the primary path.
 - No automatic acceptance of an unmerged Wine MR as a stable ABI.
-- No bundling of a patched Wine runtime under the MIT-only dxmt9 artifact set;
+- No bundling of a patched Wine runtime under the dxmt9 LGPL-2.1-or-later artifact set;
   any separately distributed Wine derivative remains LGPL-compliant and
   version-pinned.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 // Differential Ephyra fuzzing harness for PassElisionRulesRefinement:
 //   - Rule H / G: Color attachment stripping + PSO format match + reopen
 //   - Gate 1: Unwritten stencil DontCare + undefinedAspectMask preservation

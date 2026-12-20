@@ -1,8 +1,8 @@
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: Wine d3d9 visual.c volume_v16u16_test behavior, reduced to true texture3d/V16U16 binding with depth=1 signed sampling
 ; oracle-date: 2026-05-17
 

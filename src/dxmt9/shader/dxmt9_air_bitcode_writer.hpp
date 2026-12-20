@@ -1,6 +1,6 @@
 #pragma once
 
-// Clean-room MIT-licensed LLVM Bitstream / Bitcode v2 and Apple Metal
+// Clean-room LGPL-2.1-or-later LLVM Bitstream / Bitcode v2 and Apple Metal
 // `.metallib` (MTLB) container writer. Zero external LLVM, Metal, or Wine
 // dependencies.
 

@@ -2,6 +2,7 @@ project(
   'dxmt9',
   ['cpp', 'c'],
   version: '0.1.0',
+  license: 'LGPL-2.1-or-later',
   meson_version: '>=1.10.0',
   default_options: [
     'warning_level=2',

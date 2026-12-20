@@ -1,8 +1,8 @@
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: math-derivation
 ; oracle-date: 2026-05-17
 

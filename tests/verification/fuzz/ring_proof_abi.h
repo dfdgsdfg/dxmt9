@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #ifndef DXMT9_EPHYRA_RING_PROOF_ABI_H
 #define DXMT9_EPHYRA_RING_PROOF_ABI_H
 

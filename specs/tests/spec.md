@@ -275,7 +275,7 @@ Key points:
 Shader and rendering oracle values feed the test corpus. API conformance tests
 use Wine's D3D9 tests as behavioural references. External projects provide
 oracles, corpus shape, and structure references; they are not implementation
-sources for MIT-owned dxmt9 files unless a separate license review explicitly
+sources for LGPL-2.1-or-later dxmt9 files unless a separate license review explicitly
 approves the import. Neither category is regenerated automatically — updating
 an oracle value or expected HRESULT requires code review.
 
@@ -299,7 +299,7 @@ from this oracle:
 2. Identify the observable D3D9 setup, expected pixels, and tolerance.
 3. Re-express the setup using dxmt9-owned test data and control flow. Do not
    copy Wine helper code, control flow, bulk tables, or inline shader strings
-   into MIT-owned tests.
+   into LGPL-2.1-or-later tests.
 4. Convert expected `D3DCOLOR` values (0xAARRGGBB) to float RGBA for the
    `probe` line when the colour is used only as an oracle value:
    ```
@@ -310,7 +310,7 @@ from this oracle:
    `source_kind = "behavioral-oracle"`, and
    `license_scope = "external-not-vendored"` in the manifest/provenance. If
    exact Wine literals, shader assembly, or tables are copied, the file must be
-   segregated as a third-party fixture rather than treated as MIT-owned dxmt9
+   segregated as a third-party fixture rather than treated as LGPL-2.1-or-later dxmt9
    code.
 
 **Oracle sources by category:**
@@ -707,7 +707,7 @@ sequenceDiagram
   are separate test programs so failures identify the implementation area.
 - Re-express Wine-observed behaviour in local test code. Do not copy Wine
   helper code, control flow, bulk tables, inline source blobs, or test harness
-  structure into MIT-owned dxmt9 tests.
+  structure into LGPL-2.1-or-later dxmt9 tests.
 - Preserve expected HRESULTs, refcount probes, and comments explaining unusual
   D3D9 quirks as behavioural oracle data with explicit provenance.
 - Skip Wine cases whose only expected result is a Windows access violation on
@@ -1033,8 +1033,8 @@ shader model >= ps_1_1
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: math-derivation
 ; oracle-date: 2026-03-29
 ```

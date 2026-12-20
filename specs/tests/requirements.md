@@ -21,7 +21,7 @@ render-state interactions, synchronization, and WSI presentation.
 
 Three complementary external reference/oracle sources are used. They provide
 observable behaviour and corpus shape; they are not implementation sources for
-MIT-owned dxmt9 code unless a separate license review explicitly approves an
+LGPL-2.1-or-later dxmt9 code unless a separate license review explicitly approves an
 import and the required notices are preserved.
 
 **vkd3d `shader_runner`** (https://gitlab.winehq.org/wine/vkd3d, LGPL-2.1):
@@ -40,7 +40,7 @@ D3DCOLOR values were verified against real D3D9 hardware. Used where
 `shader_runner_d3d9` does not reach: ps_1_x shaders and fixed-function corner
 cases. Tests are re-expressed in dxmt9's own test format from observable
 behaviour and cited oracle values; Wine source code, control flow, helper
-structure, and bulk data tables are not copied into MIT-owned tests.
+structure, and bulk data tables are not copied into LGPL-2.1-or-later tests.
 
 **API compatibility oracle — Wine `dlls/d3d9/tests/{device,d3d9ex,stateblock}.c`**
 (https://github.com/wine-mirror/wine, LGPL-2.1):
@@ -273,7 +273,7 @@ ps_2_0), oracle values may be validated against Wine `visual.c` hardcoded
 expected colors. Each clean-room dxmt9 test must cite the originating Wine test
 function name and license/provenance scope in a comment or provenance block
 (see section 8). Exact Wine source snippets, control flow, and copied tables
-are not MIT-owned dxmt9 code.
+are not LGPL-2.1-or-later dxmt9 code.
 
 **R-TEST-2.3** Each fixed-function test must validate that the `FFPKey` correctly
 captures the relevant state: two setups that differ only in the tested feature must
@@ -389,7 +389,7 @@ compilation must be masked by running a warm-up pass before the measured draw.
 `tests/shader_runner/corpus/`. Upstream vkd3d files may be used as external
 corpus references or third-party fixtures only when the manifest records their
 license, source kind, license scope, and upstream commit. Clean-room dxmt9
-tests are preferred for MIT-owned coverage. New upstream opcode coverage that
+tests are preferred for LGPL-2.1-or-later coverage. New upstream opcode coverage that
 falls within the SM2/SM3 arithmetic and texture groups must be reviewed within
 one release cycle and either re-expressed locally or tracked as an explicitly
 licensed external fixture.
@@ -417,7 +417,7 @@ fixture is approved.
 - Use oracle colours and tolerances only as expected observable results, with
   provenance recorded. If exact Wine literals, shader assembly, or tables are
   copied, the file must be marked as a third-party fixture with the LGPL scope
-  preserved, not as MIT-owned project code.
+  preserved, not as LGPL-2.1-or-later project code.
 
 **R-TEST-8.2** The following `visual.c` test functions must be ported:
 
@@ -453,7 +453,7 @@ be audited without reading the test body.
 **R-TEST-9.1** Each `.shader_test` file must begin with a provenance block in the
 following format. `source_kind` is one of `project-authored`,
 `behavioral-oracle`, `structure-reference`, `third-party-fixture`, or
-`implementation-source`. `license_scope` is one of `project-mit`,
+`implementation-source`. `license_scope` is one of `project-lgpl`,
 `third-party-fixture`, or `external-not-vendored`.
 
 ```
@@ -489,8 +489,8 @@ For tests with math-derived oracle values:
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: math-derivation
 ; oracle-date: YYYY-MM-DD
 ```
@@ -524,7 +524,7 @@ file    = "arithmetic/mad.shader_test"
 source  = "vkd3d"                        # vkd3d | wine/visual.c | dxmt9
 source_kind = "third-party-fixture"       # project-authored | behavioral-oracle | structure-reference | third-party-fixture | implementation-source
 license = "LGPL-2.1-or-later"
-license_scope = "third-party-fixture"     # project-mit | third-party-fixture | external-not-vendored
+license_scope = "third-party-fixture"     # project-lgpl | third-party-fixture | external-not-vendored
 models  = ["ps_2_0", "ps_3_0"]           # shader models exercised
 opcodes = ["MAD"]                        # D3DBC opcodes under test
 status  = "passing"                      # passing | failing | skipped
@@ -637,7 +637,7 @@ function name, upstream commit, source kind, license, and license scope in a
 comment near the test body or manifest entry. The provenance must be
 machine-readable in the same style as shader corpus provenance. Copying Wine
 test harness code, helper structure, control flow, or bulk tables into
-MIT-owned dxmt9 tests is forbidden unless the file is explicitly segregated as a
+LGPL-2.1-or-later dxmt9 tests is forbidden unless the file is explicitly segregated as a
 third-party LGPL fixture.
 
 **R-TEST-12.3** The initial required subset from Wine `device.c` is:

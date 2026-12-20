@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #define DXMT9_STATEBLOCK_TEST_SEAM 1
 #include "pe_recorder_stateblock_abi.h"
 #include "pe/d3d9_pe_commit_transition.hpp"

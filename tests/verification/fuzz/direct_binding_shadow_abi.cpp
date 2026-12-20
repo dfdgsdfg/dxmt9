@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #include "direct_binding_shadow_abi.h"
 #include "metal/dxmt9_direct_binding_shadow.hpp"
 

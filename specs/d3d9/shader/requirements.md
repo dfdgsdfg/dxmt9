@@ -677,7 +677,7 @@ Wine, Metal, Objective-C++, or external LLVM dependencies.
 ## 10. Clean-Room Direct AIR / `.metallib` Backend (`dxmt9::air`)
 
 **R-CORE-SHADER-10.1** The clean-room AIR backend must serialize `IrModule` into
-standard LLVM Bitcode v2 wrapped in an `MTLB` container using pure MIT-licensed
+standard LLVM Bitcode v2 wrapped in an `MTLB` container using LGPL-2.1-or-later
 C++20 code (`dxmt9_air_bitcode_writer.*`, `dxmt9_shader_air_emitter.*`), with
 zero external LLVM/Clang library dependencies and zero LGPL code imports.
 
@@ -751,7 +751,7 @@ deduplicate identical bytecode payloads deterministically by content hash.
 `MANIFEST.toml` provenance manifests must remain strictly outside git history in
 gitignored local bundles (`experiments/shader-dumps/<bundle-id>/`, ignoring
 `experiments/shader-dumps/*` except `README.md`, with `$DXMT9_D3DBC_CACHE_DIR`
-as an optional external override). The repository may contain only MIT-licensed
+as an optional external override). The repository may contain only LGPL-2.1-or-later
 clean-room runner code, `experiments/shader-dumps/README.md`, and synthetic
 self-tests.
 

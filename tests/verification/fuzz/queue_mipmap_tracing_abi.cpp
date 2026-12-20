@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #include "queue_mipmap_tracing_abi.h"
 
 #include "pe/d3d9_pe_autogen_mipmap.hpp"

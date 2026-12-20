@@ -201,15 +201,15 @@ class ExperimentApp:
             "structure-reference",
             "external-application",
         }
-        valid_license_scope = {"project-mit", "third-party-fixture", "external-not-vendored"}
+        valid_license_scope = {"project-lgpl", "third-party-fixture", "external-not-vendored"}
         source_kind = data["source_kind"]
         license_scope = data["license_scope"]
         if source_kind not in valid_source_kind:
             raise ValueError(f"{data.get('name', '<unknown>')}: invalid source_kind {source_kind!r}")
         if license_scope not in valid_license_scope:
             raise ValueError(f"{data.get('name', '<unknown>')}: invalid license_scope {license_scope!r}")
-        if license_scope == "project-mit" and data["license"] != "mit":
-            raise ValueError(f"{data.get('name', '<unknown>')}: project-mit entries must use license = 'mit'")
+        if license_scope == "project-lgpl" and data["license"] != "lgpl-2.1-or-later":
+            raise ValueError(f"{data.get('name', '<unknown>')}: project-lgpl entries must use license = 'lgpl-2.1-or-later'")
         app = cls(
             name=data["name"],
             source=data["source"],

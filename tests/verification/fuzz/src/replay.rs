@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 //! Concrete traces use decimal u32 fields, in C ABI order, from fresh state.
 use crate::{
     direct_binding_shadow_sequence, direct_sequence, encoder_sequence, query_lifecycle_sequence,

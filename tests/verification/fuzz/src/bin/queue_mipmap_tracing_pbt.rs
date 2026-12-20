@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{next_seed, queue_mipmap_tracing_sequence, QueueMipmapTracingCommand};
 
 fn cmd(op: u32, slot: u32, size: u32, flags: u32) -> QueueMipmapTracingCommand {

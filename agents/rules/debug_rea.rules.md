@@ -144,7 +144,7 @@ version rather than assuming that upstream main matches the package.
   Rendering optimizations still require
   [verification_rendering.rules.md](verification_rendering.rules.md) evidence.
   Preserve the [license/reference policy](codebase_conventions.rules.md):
-  target pseudocode is evidence, not MIT-compatible implementation source.
+  target pseudocode is evidence, not implementation source.
 
 For fast Tier 1 PE/vtable probing before starting a full decompiler session,
 use [binprobe](../skills/binprobe/SKILL.md). For runtime follow-up, use

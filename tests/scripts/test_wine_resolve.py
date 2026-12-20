@@ -162,9 +162,9 @@ class RunnerPreSpawnGateTests(unittest.TestCase):
         return run_experiment.ExperimentApp(
             name="wsi-gate-fixture",
             source="fixture",
-            license="mit",
+            license="lgpl-2.1-or-later",
             source_kind="project-authored",
-            license_scope="project-mit",
+            license_scope="project-lgpl",
             binary="meson.build",
             launcher="meson.build",
             reference="meson.build",

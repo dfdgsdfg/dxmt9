@@ -1,6 +1,6 @@
 #pragma once
 
-// Clean-room MIT-licensed LLVM Bitcode v2 + `.metallib` emitter consuming
+// Clean-room LGPL-2.1-or-later LLVM Bitcode v2 + `.metallib` emitter consuming
 // `dxmt9::ir::IrModule`. Zero external LLVM, Metal, or Wine dependencies.
 
 #include "dxmt9_shader_ssa_ir.hpp"

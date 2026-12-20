@@ -1,8 +1,8 @@
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: ATI D3D9 FETCH4 GET4 sampler-state contract and DXVK D3D9 gather ordering; a single-channel 2x2 texture returns the four neighbours in D3D9 B/R/G/A order
 ; oracle-date: 2026-08-26
 

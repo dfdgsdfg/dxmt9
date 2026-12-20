@@ -50,7 +50,7 @@ valid_source_kind = {
     "third-party-fixture",
     "implementation-source",
 }
-valid_license_scope = {"project-mit", "third-party-fixture", "external-not-vendored"}
+valid_license_scope = {"project-lgpl", "third-party-fixture", "external-not-vendored"}
 valid_status = {"passing", "failing", "skipped"}
 valid_models = {
     "ffp",
@@ -90,8 +90,8 @@ for index, entry in enumerate(data.get("test", []), 1):
         errors.append(f"manifest test #{index}: invalid source_kind {entry.get('source_kind')!r}")
     if entry.get("license_scope") not in valid_license_scope:
         errors.append(f"manifest test #{index}: invalid license_scope {entry.get('license_scope')!r}")
-    if entry.get("license_scope") == "project-mit" and entry.get("license") != "MIT":
-        errors.append(f"manifest test #{index}: project-mit entries must use license = \"MIT\"")
+    if entry.get("license_scope") == "project-lgpl" and entry.get("license") != "LGPL-2.1-or-later":
+        errors.append(f"manifest test #{index}: project-lgpl entries must use license = \"LGPL-2.1-or-later\"")
     if entry.get("status") not in valid_status:
         errors.append(f"manifest test #{index}: invalid status {entry.get('status')!r}")
     models = entry.get("models")

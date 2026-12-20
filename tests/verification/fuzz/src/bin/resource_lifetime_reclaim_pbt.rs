@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{next_seed, resource_lifetime_reclaim_sequence, ResourceLifetimeCommand};
 
 fn cmd(op: u32, slot: u32, size: u32, flags: u32) -> ResourceLifetimeCommand {

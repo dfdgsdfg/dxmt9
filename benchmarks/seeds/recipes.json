@@ -1,7 +1,7 @@
 {
   "format": "D9C canonical little-endian V2",
   "campaign_id": "bench2-synthetic-v1",
-  "source": "MIT-owned deterministic synthetic recipes; Ephyra target-shaped, not discovered campaign seeds",
+  "source": "LGPL-2.1-or-later deterministic synthetic recipes; Ephyra target-shaped, not discovered campaign seeds",
   "initial_state": "APPLY_STATE binds RT slot 0 to SURFACE objectId 2 generation 1",
   "draw_count": 96,
   "handle_resolution": "objectId maps to symbolic handle; owner is integer handle/2; each reference has a record-local canonical handle slice",

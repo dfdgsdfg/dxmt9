@@ -134,13 +134,14 @@ sub-CB chaining, and asynchronous command-buffer completion.
 
 ## 4. Reference And Provenance Policy
 
-**R-ARCH-4.1** dxmt9 must remain compatible with MIT licensing for project-owned
-code. MIT-licensed DXMT code or material may be used only with required MIT
-copyright and permission notices preserved.
+**R-ARCH-4.1** dxmt9 project-owned code is licensed under GNU LGPL v2.1 or
+later (`LGPL-2.1-or-later`), aligned with the Wine ecosystem. Third-party
+vendored subprojects retain their own upstream license and notice files.
 
-**R-ARCH-4.2** Wine D3D9 tests may be used as behavioral oracles for Windows D3D9
-and Wine runtime compatibility. dxmt9 must not copy Wine implementation code,
-wined3d structure, or LGPL-covered source into MIT project code.
+**R-ARCH-4.2** Wine D3D9 tests and runtime contracts serve as behavioral
+oracles for Windows D3D9 and Wine ecosystem compatibility. Any external code
+adapted into dxmt9 must be license-compatible with `LGPL-2.1-or-later` and
+carry explicit provenance metadata.
 
 **R-ARCH-4.3** External architectures (including DXVK, D9VK, VMware SVGA3D,
 Mesa Venus, Android gfxstream ASG, and Chromium GPU Command Buffer) may be

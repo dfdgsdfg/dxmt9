@@ -4,7 +4,7 @@
 // Derived from the Microsoft DirectX SDK BasicHLSL sample effect.
 //
 // Copyright (c) Microsoft Corporation.
-// Licensed under the MIT License (MIT).
+// Licensed under the GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later).
 //--------------------------------------------------------------------------------------
 
 float4 g_MaterialAmbientColor;

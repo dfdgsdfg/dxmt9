@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 // Unified Ephyra invariant & model-binding harness covering all five production
 // ring families (R-VERIF-10.3..10.8) with zero warm-path heap allocations.
 

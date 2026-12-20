@@ -203,7 +203,7 @@ progress beyond `presentCompletedSeqId <= completedSeqId` (`R-ARCH-6.8`).
 
 ```mermaid
 flowchart TD
-    DXMT["DXMT (MIT)"] --> DXMT_OK["May use/adapt with MIT notice preservation"]
+    DXMT["DXMT / Wine"] --> DXMT_OK["May reference/adapt under LGPL-2.1-or-later provenance"]
     WINE["Wine D3D9 tests (LGPL)"] --> WINE_ORACLE["Behavioral oracle only; no Wine code copy"]
     EXT["SVGA3D / Mesa Venus / gfxstream / Chromium / DXVK"] --> EXT_REF["Architecture & security-model reference only"]
     CLASSIFY{"License check"}
@@ -212,7 +212,7 @@ flowchart TD
     EXT_REF --> CLASSIFY
     CLASSIFY -->|"Behavior"| SPEC["Requirement / test oracle"]
     CLASSIFY -->|"Architecture"| DESIGN["Design rationale"]
-    CLASSIFY -->|"Source import"| REJECT["Forbidden unless MIT-compatible & reviewed"]
+    CLASSIFY -->|"Source import"| REJECT["Forbidden unless LGPL-2.1-compatible & reviewed"]
 ```
 
 ---

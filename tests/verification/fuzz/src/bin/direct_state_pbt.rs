@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{direct_op, direct_sequence, direct_sparse, next_seed, DirectCommand, DirectSession};
 
 #[test]

@@ -2,7 +2,7 @@
 name = "dxmt9-ephyra"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "LGPL-2.1-or-later"
 publish = false
 
 [lib]

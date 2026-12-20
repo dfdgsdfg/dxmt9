@@ -1,8 +1,8 @@
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: R-FORMAT-12 NULL render-target contract, reduced to depth-only render-pass occlusion readback
 ; oracle-date: 2026-05-29
 

@@ -307,5 +307,5 @@ and any unsupported IR construct.
 
 All files implementing `dxmt9::ir` and `dxmt9::air` (`dxmt9_shader_ssa_ir.*`,
 `dxmt9_air_bitcode_writer.*`, `dxmt9_shader_air_emitter.*`) must remain 100%
-clean-room MIT-licensed dxmt9 code. No source code may be copied from Wine or
+clean-room LGPL-2.1-or-later dxmt9 code. No source code may be copied from Wine or
 from LGPL-licensed files in external repositories.

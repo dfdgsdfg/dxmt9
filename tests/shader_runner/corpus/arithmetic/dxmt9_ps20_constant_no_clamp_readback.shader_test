@@ -1,8 +1,8 @@
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: Wine d3d9 visual.c constant_clamp_ps_test behavior, reduced to ps_2_0 constants preserving out-of-range values before arithmetic
 ; oracle-date: 2026-05-17
 

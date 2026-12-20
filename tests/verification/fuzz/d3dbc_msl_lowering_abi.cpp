@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #include "d3dbc_msl_lowering_abi.h"
 
 #include "dxmt9_shader_test_helpers.hpp"

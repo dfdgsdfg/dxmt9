@@ -1680,7 +1680,7 @@ def collect_source_assets() -> dict[str, str]:
 def generate_corpus(out_dir: Path, seed: int, cases: int, draws: int) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     campaign_id = "pbt-bench-v1"
-    source = "MIT-owned deterministic property-fuzz V2 benchmark generator"
+    source = "LGPL-2.1-or-later deterministic property-fuzz V2 benchmark generator"
     manifest_rows = [
         f"# Property-fuzz-driven native CPU DirectWire V2 benchmark corpus (seed={seed}, cases={cases}, draws={draws}).\n"
     ]

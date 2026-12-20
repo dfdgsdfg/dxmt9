@@ -14,9 +14,9 @@ def catalogue_row(**overrides):
     row = {
         "name": "renderer-default-test",
         "source": "repo-local",
-        "license": "mit",
+        "license": "lgpl-2.1-or-later",
         "source_kind": "project-authored",
-        "license_scope": "project-mit",
+        "license_scope": "project-lgpl",
         "binary": "test.exe",
         "launcher": "experiments/launchers/test.sh",
         "reference": "experiments/references/test.png",

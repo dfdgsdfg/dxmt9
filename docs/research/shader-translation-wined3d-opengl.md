@@ -24,7 +24,7 @@ The useful boundary is narrow:
 
 - wined3d is the oldest production-grade D3D9 reimplementation; its shader
   translator has been hardened against thousands of titles across ~15 years.
-- wined3d is LGPL. dxmt9 project code is MIT-compatible. Wine source is a
+- wined3d is LGPL. dxmt9 project code is LGPL-2.1-or-later. Wine source is a
   **behavioural and architectural reference only** — implementation must
   remain clean-room. `agents/rules/codebase_conventions.rules.md` lists Wine
   D3D9 tests as a behavioural oracle and explicitly forbids importing Wine
@@ -368,7 +368,7 @@ implementation code.
 ## What Not To Copy
 
 - **No Wine source**. wined3d is LGPL; dxmt9 implementation code is
-  MIT-compatible. Architectural patterns are public knowledge; specific
+  LGPL-2.1-or-later compatible. Architectural patterns are public knowledge; specific
   source is not.
 - **GL-specific binding patterns** (lazy state validation, separate
   sampler objects, separate VAOs and program objects, `glUniform*` per

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #include "v2_validator_abi.h"
 #include "provider/device_c_chunk_validate.hpp"
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{
     next_seed, pass_elision_rules_sequence, pass_store_elision_sequence, ElisionCommand,
     PassRulesCommand,

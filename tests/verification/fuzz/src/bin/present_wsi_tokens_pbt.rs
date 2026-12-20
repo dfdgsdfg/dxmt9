@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{next_seed, present_wsi_tokens_sequence, PresentWsiCommand};
 
 fn cmd(op: u32, slot: u32, latency: u32, backbuffers: u32, flags: u32) -> PresentWsiCommand {

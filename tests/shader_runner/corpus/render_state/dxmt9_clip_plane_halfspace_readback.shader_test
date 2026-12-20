@@ -1,8 +1,8 @@
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: Wine d3d9 visual.c clip_planes_test — half-space discrimination
 ;         (FFP, plane (0, 1, 0, 0): keeps positive-y clip-space, clips
 ;         negative-y).

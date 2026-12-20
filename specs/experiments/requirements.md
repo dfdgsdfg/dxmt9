@@ -96,8 +96,8 @@ rendering context.
 
 **R-WILD-3.3** Catalogue entries must distinguish project-owned fixtures from
 third-party fixtures and external local applications. An experiment artifact is
-not covered by the dxmt9 MIT grant unless its entry explicitly uses
-`license_scope = "project-mit"`. Third-party sources, SDK samples, permissive
+not covered by the dxmt9 LGPL-2.1-or-later grant unless its entry explicitly uses
+`license_scope = "project-lgpl"`. Third-party sources, SDK samples, permissive
 sample code, commercial applications, and reference screenshots must carry
 `license`, `source_kind`, and `license_scope` metadata.
 
@@ -191,5 +191,5 @@ status      = "untested"
 **R-WILD-5.3** The manifest must include `source_kind`, `license`, and
 `license_scope` for every entry. Accepted `source_kind` values are
 `project-authored`, `third-party-fixture`, `structure-reference`, and
-`external-application`. Accepted `license_scope` values are `project-mit`,
+`external-application`. Accepted `license_scope` values are `project-lgpl`,
 `third-party-fixture`, and `external-not-vendored`.

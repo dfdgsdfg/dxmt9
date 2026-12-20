@@ -181,9 +181,8 @@ templates (`install.sh`, `dxmt9.conf`, `README.txt`) live under `packaging/`.
 
 ## Local reference checkouts
 
-Sibling read-only reference repos used during this work (paths in the prior
-`AGENTS.md` note): `~/workspaces/{dxmt, d9vk, dxvk, wine, wine-build,
-wine-build-wow64}`. DXMT (MIT) may be referenced with notices preserved;
-DXVK/D9VK are architecture/algorithm references only; Wine D3D9 tests are
-behavioral oracles, not a source of copied code (see `codebase_conventions.rules.md`
-license policy).
+Sibling read-only reference repos used during this work: `~/workspaces/{dxmt,
+d9vk, dxvk, wine, wine-build, wine-build-wow64}`. dxmt9 is licensed under
+**GNU LGPL v2.1 or later** (`LGPL-2.1-or-later`, aligned with the Wine
+ecosystem). See `codebase_conventions.rules.md` for reference and provenance
+policy.

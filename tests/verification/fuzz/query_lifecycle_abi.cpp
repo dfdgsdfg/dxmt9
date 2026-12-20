@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #include "query_lifecycle_abi.h"
 #include "dxmt9/query_occlusion.hpp"
 #include "metal/dxmt9_direct_wire_predicates.hpp"

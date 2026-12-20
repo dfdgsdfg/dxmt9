@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #[cfg(test)]
 use dxmt9_ephyra::query_lifecycle_sequence;
 use dxmt9_ephyra::{next_seed, QueryCommand};

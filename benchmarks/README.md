@@ -73,7 +73,7 @@ precheck counters after building `dxmt9-bench` with
 `bash scripts/run_python.sh scripts/check/check_bench_seeds.py`. The single sample
 per workload only exercises the loader and result format.
 
-The default registry has five MIT-owned **synthetic** V2 seeds.
+The default registry has five LGPL-2.1-or-later **synthetic** V2 seeds.
 Each begins with an attachment APPLY_STATE and has 96 draws:
 
 | Seed | Records | Shape |

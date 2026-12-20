@@ -1,8 +1,8 @@
 ; [provenance]
 ; source: dxmt9
 ; source_kind: project-authored
-; license: MIT
-; license_scope: project-mit
+; license: LGPL-2.1-or-later
+; license_scope: project-lgpl
 ; oracle: Wine d3d9 visual.c test_fragment_coords behavior, reduced to vPos absolute coordinate readback with a nonzero viewport origin
 ; oracle-date: 2026-05-18
 

@@ -162,7 +162,7 @@ class TraceHarnessTests(unittest.TestCase):
 
     def test_dry_run_runtime_resolution_reports_paths_without_staging(self):
         app = ExperimentApp(
-            name="fixture", source="local", license="MIT", source_kind="local",
+            name="fixture", source="local", license="LGPL-2.1-or-later", source_kind="local",
             license_scope="test", binary="app.exe", launcher="run.sh", reference="ref.png",
             features=[], status="ready", requires_wine=False,
         )

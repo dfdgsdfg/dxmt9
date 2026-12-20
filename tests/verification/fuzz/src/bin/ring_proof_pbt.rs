@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{next_seed, ring_proof_sequence, RingProofCommand};
 
 fn cmd(op: u32, a: u32, b: u32, c: u32, d: u32) -> RingProofCommand {

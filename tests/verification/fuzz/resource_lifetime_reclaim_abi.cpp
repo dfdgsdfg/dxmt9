@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #include "resource_lifetime_reclaim_abi.h"
 
 #include "provider/device_c_low4gb_pool.hpp"

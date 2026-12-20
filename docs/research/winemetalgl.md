@@ -206,7 +206,7 @@ LGPL-2.1-or-later; vendored dependencies retain their own licenses.
 
 Under dxmt9's [reference policy](../../agents/rules/codebase_conventions.rules.md#license-and-reference-policy),
 use this snapshot for architectural and behavioral study. Do not import its
-LGPL implementation into dxmt9's MIT-compatible code. Any proposed reuse
+LGPL implementation into dxmt9 without explicit provenance review. Any proposed reuse
 from an older revision or a vendored component needs exact file/revision
 license provenance. [Upstream license statement][readme].
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{direct_binding_shadow_sequence, next_seed, ShadowCommand};
 
 fn cmd(op: u32, slot: u32, handle: u64, offset: u64, a: u32, b: u32, c: u32, d: u32) -> ShadowCommand {

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #include "pass_store_elision_abi.h"
 #include "metal/dxmt9_pass_store_elision.hpp"
 

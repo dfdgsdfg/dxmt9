@@ -82,7 +82,7 @@ Specs touching hot paths **MUST** preserve the DXMT-shaped PE/unix/Metal split:
 Wine D3D9 tests are behavioral oracles, not an implementation structure requirement:
 
 - Cite the Wine source file and test function when practical and state Windows parity vs. Wine runtime/deployment scope.
-- Keep Wine conformance manifests separate from native unit tests; never copy LGPL/Wine implementation code into dxmt9 MIT code.
+- Keep Wine conformance manifests separate from native unit tests; keep Wine conformance provenance explicit under dxmt9's LGPL-2.1-or-later policy.
 - Preserve license and provenance notes on external fixtures or corpus inputs.
 
 ## Tests & Verification

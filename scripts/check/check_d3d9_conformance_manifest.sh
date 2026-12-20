@@ -39,7 +39,7 @@ evidence_status = {"passing", "failing", "skipped"}
 # Two provenance shapes, and they must not be confused. Almost every case is a
 # Wine behavioral oracle: LGPL, not vendored, anchored to an upstream commit.
 # A handful are dxmt9's own policy tests, written here to pin behaviour Wine has
-# no test for -- those are MIT and must NOT carry a wine/ anchor or an
+# no test for -- those are LGPL-2.1-or-later dxmt9-owned and must NOT carry a wine/ anchor or an
 # upstream_commit, because claiming upstream provenance for our own code is a
 # false license claim in the exact field that exists to prevent one.
 valid_source_kind = {"behavioral-oracle", "dxmt9-policy"}
@@ -186,8 +186,8 @@ for index, case in enumerate(cases, 1):
     elif source_kind == "dxmt9-policy":
         if not isinstance(source, str) or source.startswith("wine/"):
             errors.append(f"case #{index}: dxmt9-policy source must not be a wine/... anchor")
-        if license_value != "MIT":
-            errors.append(f"case #{index}: dxmt9-policy license must be 'MIT'")
+        if license_value != "LGPL-2.1-or-later":
+            errors.append(f"case #{index}: dxmt9-policy license must be 'LGPL-2.1-or-later'")
         if license_scope != "dxmt9":
             errors.append(f"case #{index}: dxmt9-policy license_scope must be 'dxmt9'")
         if upstream_commit is not None:

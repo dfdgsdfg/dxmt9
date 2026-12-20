@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LGPL-2.1-or-later
 use dxmt9_ephyra::{buffer_rename_ring_sequence, next_seed, RenameCommand};
 
 fn cmd(op: u32, buf: u32, offset: u32, size: u32, val: u32) -> RenameCommand {
