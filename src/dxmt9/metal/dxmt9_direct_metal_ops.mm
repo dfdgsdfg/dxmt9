@@ -427,6 +427,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             [comp generateMipmapsForTexture:metal_direct::mtlTexture(
                                                 metal_base::MtlTextureRef{record->texture.handle})];
             cbHazardTracker_.recordActiveComputeBlit(h.value, h.value);
+            noteNonWritableTextureWritten(resolveSampledTextureOwningId(h));
             ok = true;
           }
         }
@@ -492,6 +493,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             [comp generateMipmapsForTexture:to];
           }
           cbHazardTracker_.recordActiveComputeBlit(srcTexH.value, dstTexH.value);
+          noteNonWritableTextureWritten(resolveSampledTextureOwningId(dstTexH));
           blitOk = true;
         }
       }
@@ -1060,6 +1062,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
                     destinationOrigin:MTLOriginMake(0, 0, 0)];
               cbHazardTracker_.recordActiveComputeBlit(
                   0u, handle.value, CbHazardTracker::kAllSubresourcesMask, uploadSubMask);
+              noteNonWritableTextureWritten(resolveSampledTextureOwningId(handle));
               blitOk = true;
             }
           }
@@ -1144,6 +1147,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
               destinationOrigin:MTLOriginMake(0, 0, 0)];
         }
         cbHazardTracker_.recordActiveComputeBlit(0u, handle.value);
+        noteNonWritableTextureWritten(resolveSampledTextureOwningId(handle));
         blitOk = true;
       }
     }
@@ -1217,6 +1221,7 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
                    destinationLevel:target.mipLevel
                   destinationOrigin:MTLOriginMake(0, 0, 0)];
             cbHazardTracker_.recordActiveComputeBlit(0u, op.texture.value);
+            noteNonWritableTextureWritten(resolveSampledTextureOwningId(op.texture));
             blitOk = true;
           }
         }

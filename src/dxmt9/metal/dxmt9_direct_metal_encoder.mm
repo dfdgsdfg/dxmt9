@@ -245,6 +245,9 @@ bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
             (void)cbHazardTracker_.recordRenderPass(std::span<const std::uint64_t>(&destId, 1u), {},
                                                     false, false, /*emitFence=*/false);
           }
+          if (encodeOk) {
+            noteNonWritableTextureWritten(destId);
+          }
         } else if (op.isGenerateMipmaps) {
           const auto mipPlan = cbHazardTracker_.planBlit(destId, destId,
                                                          /*writeEverReadByGpu=*/true);
@@ -257,6 +260,7 @@ bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
           }
           [comp generateMipmapsForTexture:destMtlTex];
           cbHazardTracker_.recordActiveComputeBlit(destId, destId);
+          noteNonWritableTextureWritten(destId);
         } else if (op.stagingBuffer) {
           id<MTLBuffer> stagingMtl =
               metal_direct::mtlBuffer(metal_base::MtlBufferRef{op.stagingBuffer.handle});
@@ -283,6 +287,7 @@ bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
                  destinationLevel:op.mipLevel
                 destinationOrigin:MTLOriginMake(0, 0, 0)];
           cbHazardTracker_.recordActiveComputeBlit(0u, destId);
+          noteNonWritableTextureWritten(destId);
         } else if (op.stagingTexture) {
           id<MTLTexture> stagingMtl =
               metal_direct::mtlTexture(metal_base::MtlTextureRef{op.stagingTexture.handle});
@@ -309,6 +314,7 @@ bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
                destinationLevel:op.mipLevel
               destinationOrigin:MTLOriginMake(0, 0, 0)];
           cbHazardTracker_.recordActiveComputeBlit(0u, destId);
+          noteNonWritableTextureWritten(destId);
         }
         if (encodeOk && activeSeqId_ != 0u && op.destHandle.value != 0u) {
           pool.markTextureUse(op.destHandle, activeSeqId_);

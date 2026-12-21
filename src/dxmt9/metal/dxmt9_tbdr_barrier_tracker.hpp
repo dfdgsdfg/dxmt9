@@ -116,6 +116,12 @@ public:
   std::uint64_t currentEpoch() const noexcept { return currentEpoch_; }
   std::uint64_t gpuCompletedEpoch() const noexcept { return gpuCompletedEpoch_; }
   std::size_t trackedEntryCount() const noexcept { return count_; }
+  bool hasUnwaitedTrackedWrite(std::uint64_t owningTexId) const noexcept {
+    if (owningTexId == 0u || !anyFenceUpdated_ || currentEpoch_ == 0u) return false;
+    const Entry* e = find(owningTexId);
+    return e != nullptr && e->lastWriteStages != cb_stage::None && e->lastWriteEpoch != 0u &&
+           !allConsumersWaitedWrite(*e);
+  }
 
   std::uint64_t waitedEpochForStagePair(std::uint8_t consumerStage, std::uint8_t producerStage,
                                         bool deviceVisibility = true) const noexcept {

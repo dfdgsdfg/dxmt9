@@ -267,6 +267,31 @@ std::uint64_t MetalDirectBackendOps::resolveOwningTextureId(core::Handle h) cons
   return h.value;
 }
 
+std::uint64_t MetalDirectBackendOps::resolveSampledTextureOwningId(
+    core::Handle tex) const noexcept {
+  if (!tex) return 0u;
+  if (const auto* t = findCachedTexture(tex.value); t && t->depthAliasGroupId != 0u) {
+    return t->depthAliasGroupId;
+  }
+  return tex.value;
+}
+
+void MetalDirectBackendOps::noteNonWritableTextureWritten(std::uint64_t owningTexId) noexcept {
+  if (owningTexId == 0u) return;
+  if (!activeEncodeState_) {
+    passTexRevalidateMask_ |= 0xfffffu;
+    return;
+  }
+  std::uint32_t m = activeEncodeState_->nonNullTextureMask & 0xfffffu;
+  while (m != 0u) {
+    const unsigned i = static_cast<unsigned>(std::countr_zero(m));
+    m &= m - 1u;
+    if (resolveSampledTextureOwningId(activeEncodeState_->textures[i]) == owningTexId) {
+      passTexRevalidateMask_ |= (1u << i);
+    }
+  }
+}
+
 std::uint64_t MetalDirectBackendOps::resolveSubresourceMask(core::Handle h) const {
   if (!h) return CbHazardTracker::kAllSubresourcesMask;
   if (const auto* s = findCachedSurface(h.value)) {

@@ -993,6 +993,65 @@ void testGraduatedPassElisionRules() {
   }
 }
 
+void testUploadedNonWritableTextureTrackedInSampledHints() {
+  DirectEncodeState init;
+  init.bindToCurrentThread();
+
+  ChunkBuilder b;
+  DirectWireHandleRef uploadTexRef{};
+  uploadTexRef.handle = core::Handle{500u};
+  uploadTexRef.kind = D9C_CHUNK_HANDLE_KIND_TEXTURE;
+  b.chunk.handles.push_back(std::move(uploadTexRef));
+
+  // Record 0: GPU upload into non-RT/DS texture handle 500 (handle index 6).
+  D9CCommandRecordUploadTextureSubresource upload{};
+  upload.textureHandleIndex = 6u;
+  upload.subresource = 0u;
+  upload.ringOffset = 0u;
+  upload.byteSize = 64u;
+  upload.rowPitch = 16u;
+  upload.width = 4u;
+  upload.height = 4u;
+  b.add(D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE, bytes(upload));
+  // Record 1: bind RT0 (index 0) and null DS.
+  b.bindTargets(0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+  // Record 2: bind uploaded non-writable texture 500 (index 6) to slot 0.
+  b.bindTex0(6u);
+  // Record 3: draw sampling texture 500.
+  b.draw();
+  b.seal();
+
+  ChunkPassDag dag;
+  const bool built = dag.build(
+      std::span<const std::byte>(b.chunk.slab.data(), b.chunk.slab.size()),
+      std::span<const DirectWireHandleRef>(b.chunk.handles), b.chunk.recordCount, init, true, false,
+      0u, /*chunkEndCanDefer=*/false, [](core::Handle h) { return h.value; },
+      [](core::Handle h) { return h.value; },
+      [](core::Handle, core::Handle, std::uint32_t) { return 0x1u; },
+      [](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
+         const D9CViewport&, const D9CRect&, bool) {
+        PendingClearEligibilityInput f{};
+        f.requestedAspects = static_cast<std::uint8_t>(flags & 7u);
+        f.backingPresentAspects = static_cast<std::uint8_t>((rts[0] ? 1u : 0u) | (ds ? 6u : 0u));
+        f.viewportCoversAttachment = true;
+        f.scissorCoversAttachment = true;
+        f.preservesUnclearedAspects = true;
+        return f;
+      },
+      /*lookaheadChunks=*/{}, /*resolveSurfaceIsMsaa=*/nullptr,
+      /*resolveSurfaceIsDiscardable=*/nullptr,
+      /*resolveSampledTexIsWritable=*/[](core::Handle) { return false; });
+  require(built && dag.valid(), "uploaded non-writable texture DAG build");
+  const auto* h = dag.findHintsForDrawRecord(3u);
+  require(h && h->valid && !h->readsAllTextures, "expected valid targeted hints for draw");
+  bool foundUploadId = false;
+  for (std::uint8_t i = 0u; i < h->sampledTexCount; ++i) {
+    if (h->sampledTexIds[i] == 500u) foundUploadId = true;
+  }
+  require(foundUploadId,
+          "non-writable GPU-uploaded texture must appear in sampledTexIds for Blit->Fragment RAW");
+}
+
 }  // namespace
 
 int main() {
@@ -1003,6 +1062,7 @@ int main() {
   testSafetyGuards();
   testSrgbWriteEnablePassSplit();
   testGraduatedPassElisionRules();
+  testUploadedNonWritableTextureTrackedInSampledHints();
   testRandomizedProperty();
   return 0;
 }

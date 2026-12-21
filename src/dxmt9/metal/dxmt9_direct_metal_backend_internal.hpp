@@ -181,9 +181,8 @@ public:
   bool resolveSurfaceIsMsaa(core::Handle surface) const override;
   bool resolveSurfaceIsDiscardable(core::Handle surface) const override;
   std::uint8_t resolveSurfaceCrossFrameDiscardMask(core::Handle surface) const override;
-  std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const noexcept override {
-    return tex.value;
-  }
+  std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const noexcept override;
+  void noteNonWritableTextureWritten(std::uint64_t owningTexId) noexcept;
   bool resolveSampledTextureIsWritable(core::Handle tex) const override;
   std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
   std::uint32_t resolveSampledTextureMaskForShaders(core::Handle vs, core::Handle ps,

@@ -739,6 +739,33 @@ void testPresentBlitFallbackAndNilDrawableWatermarkPreservation() {
           "skipped nil-drawable present must not corrupt Blit watermarks");
 }
 
+void testHasUnwaitedTrackedWriteQuery() {
+  CbHazardTracker t;
+  require(!t.hasUnwaitedTrackedWrite(0u), "null handle must report no unwaited write");
+  require(!t.hasUnwaitedTrackedWrite(9999u), "untracked texture must report no unwaited write");
+
+  t.recordActiveComputeBlit(0u, 9999u);
+  (void)t.finishComputeEncoder();
+  require(t.hasUnwaitedTrackedWrite(9999u),
+          "fresh compute upload blit must report unwaited tracked write");
+
+  // With fence pool disabled, a Fragment-only wait leaves Vertex/Blit unwaited.
+  const std::array<std::uint64_t, 1> sampled{9999u};
+  const auto fragPlan = t.planRenderPass({}, sampled, false, false);
+  require(fragPlan.waitNeeded && (fragPlan.producerStages & cb_stage::Blit) != 0u,
+          "Fragment consumer must wait Blit->Fragment after upload");
+  require(t.hasUnwaitedTrackedWrite(9999u),
+          "single consumer stage wait must keep write unwaited for other stages");
+
+  // Once the GPU retires the CB containing the upload, the tracked write clears.
+  t.onCommandBufferCommitted(/*submittedMetal4Seq=*/1u, /*completedMetal4Seq=*/0u);
+  require(t.hasUnwaitedTrackedWrite(9999u),
+          "in-flight CB must keep tracked write unwaited until GPU completion");
+  t.onCommandBufferCommitted(/*submittedMetal4Seq=*/2u, /*completedMetal4Seq=*/1u);
+  require(!t.hasUnwaitedTrackedWrite(9999u),
+          "GPU-retired upload blit must no longer report unwaited tracked write");
+}
+
 }  // namespace
 
 int main() {
@@ -757,6 +784,7 @@ int main() {
   testCoalescedComputeAndExternalPresentNoFence();
   testDisjointSubresourceMipSliceBarrierElision();
   testPresentBlitFallbackAndNilDrawableWatermarkPreservation();
+  testHasUnwaitedTrackedWriteQuery();
   std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
   return 0;
 }

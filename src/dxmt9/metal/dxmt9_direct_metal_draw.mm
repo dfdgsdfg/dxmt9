@@ -2062,11 +2062,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
              0xfffffu)
           : 0u;
   const u32 effectiveTexDirtyMask = texDirtyMask | activeSubpassFusedSamplerMask_;
-  if (u32 tsMask = effectiveTexDirtyMask | sampDirtyMask; tsMask != 0u) {
-    const std::uint32_t sampledMask =
-        (effectiveTexDirtyMask && activeWriteTextures_.count != 0 ? resolveSampledTextureMask(s)
-                                                                  : 0xffffffffu) &
-        ~activeSubpassFusedSamplerMask_;
+  u32 tsMask = effectiveTexDirtyMask | sampDirtyMask;
+  const bool needSampledMask = (effectiveTexDirtyMask != 0u && activeWriteTextures_.count != 0) ||
+                               (passDeferredTexHazardMask_ != 0u);
+  const std::uint32_t sampledMask = (needSampledMask ? resolveSampledTextureMask(s) : 0xffffffffu) &
+                                    ~activeSubpassFusedSamplerMask_;
+  if (tsMask != 0u) {
     std::array<metal_base::MtlTextureRef, kMaxFragmentSamplers> fragTexToBind;
     std::array<u64, kMaxFragmentSamplers> fragTexGpuIds;
     std::array<metal_base::MtlTextureRef, kMaxVertexTextureSamplers> vertTexToBind;
@@ -2088,11 +2089,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         u64 texGpuId = 0u;
         // Skip binding an active render attachment into an unsampled or tile-fused slot so
         // Metal validation sees no attachment/sampled-texture aliasing.
+        const std::uint64_t texOwningId = resolveSampledTextureOwningId(s.textures[i]);
         const bool suppressFusedTileAlias = (activeSubpassFusedSamplerMask_ & bit) != 0u;
         const bool suppressUnusedAlias =
-            suppressFusedTileAlias ||
-            (!(sampledMask & bit) && activeWriteTextures_.count != 0 &&
-             hasActivePassRawHazard(activeWriteTextures_, s.textures[i].value));
+            suppressFusedTileAlias || (!(sampledMask & bit) && activeWriteTextures_.count != 0 &&
+                                       hasActivePassRawHazard(activeWriteTextures_, texOwningId));
         if (suppressUnusedAlias) {
           suppressedAliasTexMask_ |= bit;
         } else {
@@ -2115,7 +2116,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           }
           if ((sampledMask & bit) != 0u) {
             const bool isVertStage = i >= kMaxFragmentSamplers;
-            const std::uint64_t texOwningId = s.textures[i].value;
             const auto texHazardPlan =
                 cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
             if (texHazardPlan.hasAnySync()) {
@@ -2133,7 +2133,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
               }
             }
             passDeferredTexHazardMask_ &= ~bit;
-          } else if (isWritableAttachment) {
+          } else if (isWritableAttachment ||
+                     cbHazardTracker_.hasUnwaitedTrackedWrite(texOwningId)) {
             passDeferredTexHazardMask_ |= bit;
           } else {
             passDeferredTexHazardMask_ &= ~bit;
@@ -2231,31 +2232,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         s.dirtySamplerStateOnlyMask &= ~bit;
       }
     }
-    if (u32 deferredSampled = passDeferredTexHazardMask_ & sampledMask; deferredSampled != 0u) {
-      passDeferredTexHazardMask_ &= ~deferredSampled;
-      while (deferredSampled) {
-        const unsigned i = std::countr_zero(deferredSampled);
-        deferredSampled &= deferredSampled - 1u;
-        if (s.textures[i]) {
-          const bool isVertStage = i >= kMaxFragmentSamplers;
-          const std::uint64_t texOwningId = s.textures[i].value;
-          const auto texHazardPlan =
-              cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
-          if (texHazardPlan.hasAnySync()) {
-            waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_.get(), texHazardPlan);
-          }
-          cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage, true);
-          const auto* deferredTex = findCachedTexture(texOwningId);
-          const std::uint8_t readAspect =
-              (deferredTex && (deferredTex->desc.usage & core::UsageDepthStencil) != 0u) ? 2u : 1u;
-          if (hasActivePassRawHazard(activeWriteTextures_, texOwningId)) {
-            crossFrameLedger_.noteFeedbackOrHazardRead(texOwningId, readAspect);
-          } else {
-            crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, readAspect);
-          }
-        }
-      }
-    }
     const auto flushRanges = [](u32 mask, auto&& emitSingle, auto&& emitRange) {
       while (mask != 0u) {
         const u32 start = static_cast<u32>(std::countr_zero(mask));
@@ -2299,6 +2275,37 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           encoder.setVertexSamplerStates(vertSampToBind.data(), vertSampGpuIds.data(), start, len);
         });
     clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
+  }
+  if (u32 deferredSampled = passDeferredTexHazardMask_ & sampledMask; deferredSampled != 0u) {
+    passDeferredTexHazardMask_ &= ~deferredSampled;
+    while (deferredSampled) {
+      const unsigned i = std::countr_zero(deferredSampled);
+      deferredSampled &= deferredSampled - 1u;
+      if (s.textures[i]) {
+        const bool isVertStage = i >= kMaxFragmentSamplers;
+        const std::uint64_t texOwningId = resolveSampledTextureOwningId(s.textures[i]);
+        const auto texHazardPlan =
+            cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
+        if (texHazardPlan.hasAnySync()) {
+          waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_.get(), texHazardPlan);
+        }
+        const auto* deferredTex = findCachedTexture(s.textures[i].value);
+        const bool isDeferredWritable =
+            deferredTex &&
+            (deferredTex->desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u;
+        cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage,
+                                                        isDeferredWritable);
+        if (isDeferredWritable) {
+          const std::uint8_t readAspect =
+              (deferredTex->desc.usage & core::UsageDepthStencil) != 0u ? 2u : 1u;
+          if (hasActivePassRawHazard(activeWriteTextures_, texOwningId)) {
+            crossFrameLedger_.noteFeedbackOrHazardRead(texOwningId, readAspect);
+          } else {
+            crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, readAspect);
+          }
+        }
+      }
+    }
   }
   const u32 consumedStreams = cachedConsumedStreams_;
   auto bindUp = [&](std::span<const std::byte> bytes, u32 offset, BufferView& out) {

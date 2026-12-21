@@ -1422,6 +1422,13 @@ public:
             decoded = (srcId != 0u || dstId != 0u);
           }
           if (decoded) {
+            if ((rec.type == D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE ||
+                 rec.type == D9C_COMMAND_RECORD_UPDATE_TEXTURE ||
+                 rec.type == D9C_COMMAND_RECORD_GENERATE_MIPMAPS ||
+                 rec.type == D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE) &&
+                dstId != 0u) {
+              if (!trackSurface(0u, dstId, 0u)) return false;
+            }
             const std::uint32_t evIdx = allocEvent();
             if (evIdx == kInvalidIndex) return false;
             DagEvent& surfEv = events_[evIdx];
