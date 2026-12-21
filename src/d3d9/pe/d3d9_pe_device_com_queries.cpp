@@ -583,15 +583,16 @@ HRESULT STDMETHODCALLTYPE
 D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn, IDirect3DVertexShader9** ppVS) noexcept {
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppVS) return D3DERR_INVALIDCALL;
-  *ppVS = nullptr;
-  /* Wine semantics: leave *ppVS as NULL on validation failure. */
+  /* D3D9 / Wine contract: unlike CreatePixelShader, CreateVertexShader must
+   * leave *ppVS untouched on failure (relied on by apps such as The Witcher 2
+   * whose shader wrapper falls through from CreatePixelShader into
+   * CreateVertexShader using the same output pointer). */
   const HRESULT validationHr = validateShaderBytecodeForStage(pFn,
                                                               /*vertexStage=*/true);
   if (FAILED(validationHr)) {
     dxmt9DeviceDebugLog("device_create_vertex_shader rejected token0=0x%08x hr=0x%08x",
                         pFn ? static_cast<uint32_t>(pFn[0]) : 0u,
                         static_cast<uint32_t>(validationHr));
-    *ppVS = nullptr;
     return validationHr;
   }
   dxmt9DeviceDebugLog("device_create_vertex_shader device=%p code=%p", this, pFn);
@@ -599,19 +600,19 @@ D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn, IDirect3DVertexShader9** pp
   D9CShader* s =
       dxmt9c_device_create_vertex_shader(dev_, reinterpret_cast<const uint32_t*>(pFn), &wireId);
   if (!s) {
-    *ppVS = nullptr;
     return D3DERR_INVALIDCALL;
   }
   const auto vsConstMeta = dxmt9::d3d9::pe::analyzeD3dbcConstMeta(
       reinterpret_cast<const uint32_t*>(pFn), /*isVertex=*/true);
-  *ppVS = CreatePeVertexShader(s, this, hashValidatedShaderBytecode(pFn),
-                               shaderDeclarationContext(), vsConstMeta, &wireId);
-  if (!*ppVS) {
+  IDirect3DVertexShader9* created = CreatePeVertexShader(
+      s, this, hashValidatedShaderBytecode(pFn), shaderDeclarationContext(), vsConstMeta, &wireId);
+  if (!created) {
     dxmt9c_shader_release(s);
     return E_OUTOFMEMORY;
   }
+  *ppVS = created;
   D3D9PeValidatedVertexShader validatedShader{};
-  if (SUCCEEDED(D3D9PeValidateVertexShader(*ppVS, static_cast<IDirect3DDevice9*>(this),
+  if (SUCCEEDED(D3D9PeValidateVertexShader(created, static_cast<IDirect3DDevice9*>(this),
                                            &validatedShader))) {
   }
   return S_OK;

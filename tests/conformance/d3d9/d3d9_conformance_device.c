@@ -1227,9 +1227,23 @@ void test_shader_unsupported_stage_variants(const struct d3d9_api* api) {
 
   hr = IDirect3DDevice9_CreateVertexShader(device, simple_ps_2_0, &vs);
   CHECK_HR(hr, D3DERR_INVALIDCALL);
-  CHECK_TRUE(vs == NULL || vs == (IDirect3DVertexShader9*)0xdeadbeef);
+  CHECK_TRUE(vs == (IDirect3DVertexShader9*)0xdeadbeef);
   if (SUCCEEDED(hr) && vs && vs != (IDirect3DVertexShader9*)0xdeadbeef)
     IDirect3DVertexShader9_Release(vs);
+
+  {
+    IDirect3DPixelShader9* created_ps = NULL;
+    hr = IDirect3DDevice9_CreatePixelShader(device, simple_ps_2_0, &created_ps);
+    CHECK_HR(hr, D3D_OK);
+    CHECK_TRUE(created_ps != NULL);
+    if (SUCCEEDED(hr) && created_ps) {
+      IDirect3DVertexShader9* shared_vs = (IDirect3DVertexShader9*)(void*)created_ps;
+      hr = IDirect3DDevice9_CreateVertexShader(device, simple_ps_2_0, &shared_vs);
+      CHECK_HR(hr, D3DERR_INVALIDCALL);
+      CHECK_TRUE(shared_vs == (IDirect3DVertexShader9*)(void*)created_ps);
+      IDirect3DPixelShader9_Release(created_ps);
+    }
+  }
 
   hr = IDirect3DDevice9_CreatePixelShader(device, simple_vs_2_0, &ps);
   CHECK_HR(hr, D3DERR_INVALIDCALL);
