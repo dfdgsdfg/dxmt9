@@ -1012,3 +1012,45 @@ Traceability: `R-CORE-6.*`, `R-CORE-SHADER-9.*`–`13.*`,
   polarity identically in MSL and Direct AIR. *Exclusions:* Hardware anisotropic
   footprint selection, texture cache filtering, and IEEE ULP bounds remain in
   `shader_runner_dxmt9` and GPU oracle tests.
+
+### 14.6 SSA IR -> Direct AIR Certified Translation Validation (`F-SHADER-3`, implemented)
+
+Traceability: `R-CORE-SHADER-9.*`–`12.*`,
+`formal/lean/Dxmt9AirValidator/*.lean`,
+`dxmt9-shader-air-validator`,
+`src/dxmt9/shader/dxmt9_shader_air_{emitter,ops,trace}.cpp`,
+`tests/verification/property/shader_air_certified_validation_spec.cpp`.
+
+- **F-SHADER-3.1 (Full IrLang <-> AirLang Operational Semantics & Certified Validator Soundness)**:
+  The Lean 4 validator MUST define independent fuel-bounded operational
+  semantics `evalIr` (covering all 25 `InstPayload` variants and 3 terminators)
+  and `evalAir` (covering all 17 `AirLlvmBuilder` LLVM opcodes and `air.*`
+  intrinsics), parameterized by an arbitrary deterministic `LawfulOracle`
+  (`ExtOracle`) and explicit `MathMode` (`Strict` vs `FastMath`). The validator
+  MUST prove forward simulation (`validateIrToAir_sound`) and observational
+  uniqueness (`validateIrToAir_obs_unique`) so any trace accepted by
+  `validateIrToAir` preserves observable outputs and discard semantics across
+  every terminating execution. *Exclusions:* LLVM Bitcode v2 bitstream encoding
+  (`BitstreamWriter`/`MTLB`), Apple proprietary `AIR -> AGX` lowering,
+  IEEE-754 hardware ULP rounding, and MSL C++ frontend parsing.
+- **F-SHADER-3.2 (Conditional Discard CFG Expansion & Phi Refinement)**:
+  `expandConditionalDiscards` MUST strictly decrease conditional discard count
+  (guaranteeing termination), remap `Phi` predecessors (`b -> contBb`, including
+  self-loops and multi-discard blocks), and refine `evalIr` identically
+  (`expandAllCondDiscards_sound`, `buggy_expandDiscard_missing_phi_remap_refuted`).
+- **F-SHADER-3.3 (Demanded-Lane Vector Narrowing & Compact-Index Refinement)**:
+  Compacting 4-lane `f32x4`/`boolx4` values under a monotone-closed
+  `effectiveLaneMask` via
+  `compactLaneIndex(mask, lane) = popcount(mask & ((1 << lane) - 1))` MUST
+  preserve every live output lane identically across ALU, `Swizzle`,
+  `ExtractLane`, `ConstructVec`, `WriteMaskMerge`, `LoadConstFloat`, and
+  reductions (`compactLaneIndex_lt_count`, `packLanes_get_compact`,
+  `narrow_*_sound`, `buggy_narrow_wrong_compact_index_refuted`).
+- **F-SHADER-3.4 (Live Production Emitter Trace Binding & Negative-Control Refutation)**:
+  Production `emitSsaIrToMetallib` MUST remain zero-overhead while exposing pure
+  `emitSsaIrToMetallibWithTrace` returning `AirTranslationTrace`.
+  `dxmt9-shader-air-validator` MUST certify live traces across SM1/SM2/SM3 VS
+  and PS shaders (`Standalone` + `RuntimeDirect`) and MUST reject named AIR
+  corruptions (`kFcmpOne` for float `Ne`, wrong narrow lane index, flipped
+  `VSelect`, dropped `Discard`, missing strict `RCP(0)` guard, swapped
+  `StoreOutput` field, and broken `Phi` predecessor).

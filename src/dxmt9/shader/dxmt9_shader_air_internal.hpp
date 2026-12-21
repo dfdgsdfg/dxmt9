@@ -290,6 +290,32 @@ struct DeferredPhiRef {
   u32 irInstIdx = 0u;
 };
 
+enum class TraceParamKind : u8 {
+  Input,
+  TileColor,
+  RawStream,
+  VertexId,
+  InstanceId,
+  ConstBuf,
+  ConstBank,
+  RuntimeUniform,
+  Texture,
+  Sampler,
+};
+
+struct TraceParamRole {
+  TraceParamKind kind = TraceParamKind::Input;
+  u32 index = 0u;
+  u32 kindTag = 0u;
+  u32 lanes = 0u;
+  std::optional<u8> d3dType{};
+  bool isDepth = false;
+  bool isShadow = false;
+  bool isHalf = false;
+  core::TextureType texType = core::TextureType::TwoD;
+  RuntimeUniformSource ruSource = RuntimeUniformSource::VsConsts;
+};
+
 struct AirEmitState {
   AirEmitOutput output;
   IrModule mod;
@@ -297,6 +323,8 @@ struct AirEmitState {
   bool isVs = false;
   std::string entryName;
   AirLlvmBuilder b;
+  bool traceEnabled = false;
+  std::vector<TraceParamRole> traceParamRoles;
 
   u32 f16x2Ty = 0;
   u32 f16x3Ty = 0;
@@ -474,6 +502,9 @@ struct AirEmitState {
   u32 fcFogGvIdx = kInvalidId;
   std::vector<MetallibFunctionConstant> mtlbFuncConsts;
   std::vector<u32> irValToLlvmVal;
+  std::vector<u32> scratchAllocaVals;
+  std::array<u32, 16> rawStreamBaseVals{};
+  std::vector<u32> fetch4OfsVal;
   std::vector<u32> rpoOrder;
   std::vector<u32> bbToEmitIdx;
   std::vector<std::vector<LlvmInstrRecord>> fnBlocks;
@@ -530,5 +561,7 @@ struct AirEmitState {
   std::optional<std::string> setupAndDeclare();
   void emitBody();
 };
+
+AirTranslationTrace serializeAirTranslationTrace(const IrModule& preIr, const AirEmitState& st);
 
 }  // namespace dxmt9::air::detail

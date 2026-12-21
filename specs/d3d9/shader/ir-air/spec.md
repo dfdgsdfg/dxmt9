@@ -301,6 +301,47 @@ Direct AIR is promoted to default-on (`DXMT9_SHADER_AIR_BACKEND=1`, opt-out
 retaining automatic fail-closed MSL fallback for FFP shaders, debug overrides,
 and any unsupported IR construct.
 
+### 6.1 Certified SSA IR -> Direct AIR Translation Validation (`F-SHADER-3`)
+
+To remove the C++ AIR emitter (`dxmt9_shader_air_{emitter,ops}.cpp`) from the
+per-shader semantic trust boundary without rewriting the emitter in Lean 4,
+`formal/lean/Dxmt9AirValidator/` implements a core-only **certified translation
+validator** (`dxmt9-shader-air-validator`):
+
+- **Zero-overhead trace hook:** `emitSsaIrToMetallib()` keeps its existing fast
+  path with zero trace serialization overhead. A companion entry point,
+  `emitSsaIrToMetallibWithTrace()`, emits an `AirTranslationTrace` (`TRACE_V1`)
+  right after deferred `Phi` resolution and before bitstream packing, capturing
+  the pre-expansion `IrModule`, post-expansion `IrModule`, emitted
+  `AirLlvmBuilder` instruction records/constants/globals/intrinsics/parameters,
+  `rpoOrder`, `effectiveLaneMask`, `irValToLlvmVal`, `outFieldIndex`, and the
+  block-0 prologue cross-block value tables (`scratchAllocaVals`,
+  `rawStreamBaseVals`, `fetch4OfsVal`).
+- **Two-stage certified check:**
+  1. `checkExpandDiscards(preIr, expIr)` verifies exact structural equivalence
+     against the proved `expandAllCondDiscards` CFG pass (`F-SHADER-3.2`).
+  2. `validateExpIrToAir(expIr, air, witness)` performs per-block symbolic
+     execution (`SymExec`) over both `IrLang` (25 `InstPayload` variants, 3
+     terminators) and `AirLang` (17 `AirLlvmBuilder` opcodes), verifying live
+     SSA values under `packLanes(effectiveLaneMask[v], ·)` (`F-SHADER-3.3`),
+     scratch array memory, discard flags, `StoreOutput` struct fields, branch
+     targets, and `Phi` incoming edge values across all reachable blocks
+     (`F-SHADER-3.1`).
+- **Semantic boundaries:** Proofs quantify over any deterministic
+  `LawfulOracle` (`ExtOracle`) for opaque texture/transcendental/derivative
+  primitives and distinguish `MathMode::Strict` from `MathMode::FastMath`
+  (admitting raw fast `fdiv 1.0 / x` for `RCP` only when `FastMath` is enabled
+  and Lean's certified lower-bound check proves `x >= 1e-6f`). Bitstream
+  serialization (`BitstreamWriter`/`MTLB`), Apple `AIR -> AGX` lowering,
+  hardware IEEE ULP rounding, and MSL frontend parsing remain outside Lean
+  validator scope and continue to be grounded by Layers 3 and 4.
+- **Live binding & negative controls:** `dxmt9-shader-air-certified-validation-spec`
+  pipes live `emitSsaIrToMetallibWithTrace()` output across SM1/SM2/SM3 VS and
+  PS shaders (`Standalone` and `RuntimeDirect`) to `dxmt9-shader-air-validator`
+  and verifies rejection of mutated traces (`kFcmpOne`, wrong narrow lane index,
+  flipped `VSelect`, dropped `Discard`, unguarded strict `RCP`, swapped MRT
+  output field, and broken `Phi` predecessor; `F-SHADER-3.4`).
+
 ---
 
 ## 7. License & Provenance Boundary

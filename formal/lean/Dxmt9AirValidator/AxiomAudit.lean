@@ -1,0 +1,94 @@
+import Dxmt9AirValidator.Oracle
+import Dxmt9AirValidator.IrLang
+import Dxmt9AirValidator.AirLang
+import Dxmt9AirValidator.Narrowing
+import Dxmt9AirValidator.ExpandDiscard
+import Dxmt9AirValidator.SymAst
+import Dxmt9AirValidator.SymExec
+import Dxmt9AirValidator.SymExecSound
+import Dxmt9AirValidator.ValidatorCore
+import Dxmt9AirValidator.ValidatorLemmas
+import Dxmt9AirValidator.Validator
+import Dxmt9AirValidator.NegativeControls
+
+/-!
+# Certified AIR Validator — Core-Only Axiom Audit
+
+Verifies every headline theorem across all 12 proof modules depends solely on
+Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
+-/
+
+-- Oracle (5)
+#print axioms Dxmt9AirValidator.vsDirectBankForReg_lt_11
+#print axioms Dxmt9AirValidator.psDirectBank_bitvec_roundtrip
+#print axioms Dxmt9AirValidator.vsDirectBank_bitvec_roundtrip
+#print axioms Dxmt9AirValidator.xor_true_eq_not
+#print axioms Dxmt9AirValidator.constBoolMask_bit_extract
+
+-- IrLang (3)
+#print axioms Dxmt9AirValidator.evalIrFrom_fuel_mono
+#print axioms Dxmt9AirValidator.evalIr_fuel_mono
+#print axioms Dxmt9AirValidator.evalIr_deterministic
+
+-- AirLang (3)
+#print axioms Dxmt9AirValidator.evalAirFrom_fuel_mono
+#print axioms Dxmt9AirValidator.evalAir_fuel_mono
+#print axioms Dxmt9AirValidator.evalAir_deterministic
+
+-- Narrowing (13)
+#print axioms Dxmt9AirValidator.compactLaneIndex_lt_count
+#print axioms Dxmt9AirValidator.compactLaneIndex_strict_mono
+#print axioms Dxmt9AirValidator.packLanes_length
+#print axioms Dxmt9AirValidator.packLanes_get_compact
+#print axioms Dxmt9AirValidator.narrow_lane_unary_sound
+#print axioms Dxmt9AirValidator.narrow_lane_binary_sound
+#print axioms Dxmt9AirValidator.narrow_getValForMask_sound
+#print axioms Dxmt9AirValidator.narrow_lane_ternary_sound
+#print axioms Dxmt9AirValidator.narrow_extractLane_sound
+#print axioms Dxmt9AirValidator.narrow_swizzle_sound
+#print axioms Dxmt9AirValidator.narrow_constructVec_sound
+#print axioms Dxmt9AirValidator.narrow_writeMaskMerge_sound
+#print axioms Dxmt9AirValidator.buggy_narrow_wrong_compact_index_refuted
+
+-- ExpandDiscard (6)
+#print axioms Dxmt9AirValidator.evalIrBlock_split_cond_discard
+#print axioms Dxmt9AirValidator.expandOneCondDiscard_decreases_flag
+#print axioms Dxmt9AirValidator.expandOneCondDiscard_block_layout
+#print axioms Dxmt9AirValidator.remapPhiPredInInst_sound
+#print axioms Dxmt9AirValidator.checkExpandDiscards_sound
+#print axioms Dxmt9AirValidator.buggy_expandDiscard_missing_phi_remap_refuted
+
+-- SymAst (5)
+#print axioms Dxmt9AirValidator.evalSymS_mkFsub
+#print axioms Dxmt9AirValidator.evalSymS_mkBoolXor
+#print axioms Dxmt9AirValidator.evalSymS_mkFma
+#print axioms Dxmt9AirValidator.certLowerKind_sound
+#print axioms Dxmt9AirValidator.evalSymS_mkFdiv
+
+-- SymExec (3)
+#print axioms Dxmt9AirValidator.evalScratchHistory_fst
+#print axioms Dxmt9AirValidator.evalSymS_mono_hist
+#print axioms Dxmt9AirValidator.evalSymS_symRawStreamBase
+
+-- SymExecSound (4)
+#print axioms Dxmt9AirValidator.symExecIrInst_sound
+#print axioms Dxmt9AirValidator.symExecIrBlock_sound
+#print axioms Dxmt9AirValidator.symExecAirInst_sound
+#print axioms Dxmt9AirValidator.symExecAirBlock_sound
+
+-- Validator (6)
+#print axioms Dxmt9AirValidator.evalIrBlock_discarded_shift
+#print axioms Dxmt9AirValidator.evalAirBlock_discarded_shift
+#print axioms Dxmt9AirValidator.validateIrToAir_ok_iff
+#print axioms Dxmt9AirValidator.validateExpIrToAir_sound
+#print axioms Dxmt9AirValidator.validateIrToAir_sound
+#print axioms Dxmt9AirValidator.validateIrToAir_obs_unique
+
+-- NegativeControls (7)
+#print axioms Dxmt9AirValidator.neg_fcmp_one_for_ne
+#print axioms Dxmt9AirValidator.neg_wrong_narrow_lane
+#print axioms Dxmt9AirValidator.neg_flipped_vselect
+#print axioms Dxmt9AirValidator.neg_missing_discard
+#print axioms Dxmt9AirValidator.neg_missing_rcp_zero_guard
+#print axioms Dxmt9AirValidator.neg_swapped_output_field
+#print axioms Dxmt9AirValidator.neg_broken_phi_pred

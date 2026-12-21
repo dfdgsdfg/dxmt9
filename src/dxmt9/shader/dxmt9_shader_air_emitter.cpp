@@ -1,3 +1,4 @@
+// @formal-binding: domain=shader lean=Dxmt9AirValidator.Validator
 #include "dxmt9_shader_air_emitter.hpp"
 #include "dxmt9_shader_air_internal.hpp"
 
@@ -310,6 +311,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   //   Params: [inputs..., optional constant float4* buffer(0/3)]
   //   Return: packed struct of outputs (with guaranteed Position for VS or Color0 for PS)
   paramTypes.clear();
+  traceParamRoles.clear();
   inputParamIndices.assign(mod.inputs.size(), kInvalidId);
   hasFragPosInput = false;
   fragPosParamIndex = kInvalidId;
@@ -462,16 +464,40 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
           hasFragPosInput = true;
           fragPosParamIndex = static_cast<u32>(paramTypes.size());
           paramTypes.push_back(f32x4Ty);
+          if (traceEnabled) {
+            traceParamRoles.push_back(TraceParamRole{
+                .kind = TraceParamKind::Input,
+                .index = static_cast<u32>(i),
+                .kindTag = 1u,
+                .lanes = 4u,
+            });
+          }
           inputOwnsParam[i] = true;
         }
         inputParamIndices[i] = fragPosParamIndex;
       } else if (res.kind == PsInputBindingKind::VFace) {
         inputParamIndices[i] = static_cast<u32>(paramTypes.size());
         paramTypes.push_back(b.i1Ty);
+        if (traceEnabled) {
+          traceParamRoles.push_back(TraceParamRole{
+              .kind = TraceParamKind::Input,
+              .index = static_cast<u32>(i),
+              .kindTag = 2u,
+              .lanes = 1u,
+          });
+        }
         inputOwnsParam[i] = true;
       } else if (res.kind == PsInputBindingKind::PointCoord) {
         inputParamIndices[i] = static_cast<u32>(paramTypes.size());
         paramTypes.push_back(f32x2Ty);
+        if (traceEnabled) {
+          traceParamRoles.push_back(TraceParamRole{
+              .kind = TraceParamKind::Input,
+              .index = static_cast<u32>(i),
+              .kindTag = 3u,
+              .lanes = 2u,
+          });
+        }
         inputOwnsParam[i] = true;
       } else if (res.kind == PsInputBindingKind::LocnScalarF32 ||
                  res.kind == PsInputBindingKind::LocnFloat4) {
@@ -482,11 +508,28 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
           psLocnToParamIdx[res.locn] = pIdx;
           inputParamIndices[i] = pIdx;
           inputOwnsParam[i] = true;
-          paramTypes.push_back(res.kind == PsInputBindingKind::LocnScalarF32 ? b.f32Ty : f32x4Ty);
+          const bool isScalar = (res.kind == PsInputBindingKind::LocnScalarF32);
+          paramTypes.push_back(isScalar ? b.f32Ty : f32x4Ty);
+          if (traceEnabled) {
+            traceParamRoles.push_back(TraceParamRole{
+                .kind = TraceParamKind::Input,
+                .index = static_cast<u32>(i),
+                .kindTag = isScalar ? 5u : 4u,
+                .lanes = isScalar ? 1u : 4u,
+            });
+          }
         }
       } else {
         inputParamIndices[i] = static_cast<u32>(paramTypes.size());
         paramTypes.push_back(llvmTypeForIr(in.type));
+        if (traceEnabled) {
+          traceParamRoles.push_back(TraceParamRole{
+              .kind = TraceParamKind::Input,
+              .index = static_cast<u32>(i),
+              .kindTag = 0u,
+              .lanes = in.type.lanes,
+          });
+        }
         inputOwnsParam[i] = true;
       }
     } else {
@@ -505,6 +548,25 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
       const auto d3dType = stageInD3dTypeForInput(in);
       inputParamIndices[i] = static_cast<u32>(paramTypes.size());
       paramTypes.push_back(stageInParamLlvmTy(d3dType, in.type));
+      if (traceEnabled) {
+        u32 lanes = in.type.lanes;
+        if (d3dType) {
+          if (*d3dType == 5u || *d3dType == 7u || *d3dType == 16u) {
+            lanes = 4u;
+          } else if (*d3dType == 6u || *d3dType == 15u) {
+            lanes = 2u;
+          } else if (*d3dType == 13u) {
+            lanes = 1u;
+          }
+        }
+        traceParamRoles.push_back(TraceParamRole{
+            .kind = TraceParamKind::Input,
+            .index = static_cast<u32>(i),
+            .kindTag = 0u,
+            .lanes = lanes,
+            .d3dType = d3dType,
+        });
+      }
       inputOwnsParam[i] = true;
       mtlbAttrs.push_back(MetallibVertexAttribute{
           static_cast<u8>(in.locationIndex),
@@ -527,6 +589,12 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
         if (tileColorParamIndices[slot] == kInvalidId) {
           tileColorParamIndices[slot] = static_cast<u32>(paramTypes.size());
           paramTypes.push_back(f32x4Ty);
+          if (traceEnabled) {
+            traceParamRoles.push_back(TraceParamRole{
+                .kind = TraceParamKind::TileColor,
+                .index = slot,
+            });
+          }
         }
       }
     }
@@ -542,13 +610,25 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
       if ((abi.vertexStreamMask & (1u << s)) != 0u) {
         rawStreamParamIndices[s] = static_cast<u32>(paramTypes.size());
         paramTypes.push_back(i8DevPtrTy);
+        if (traceEnabled) {
+          traceParamRoles.push_back(TraceParamRole{
+              .kind = TraceParamKind::RawStream,
+              .index = s,
+          });
+        }
       }
     }
     vertexIdParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(b.i32Ty);
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{.kind = TraceParamKind::VertexId});
+    }
     if ((abi.vertexStreamMask & ~1u) != 0u) {
       instanceIdParamIndex = static_cast<u32>(paramTypes.size());
       paramTypes.push_back(b.i32Ty);
+      if (traceEnabled) {
+        traceParamRoles.push_back(TraceParamRole{.kind = TraceParamKind::InstanceId});
+      }
     }
   }
 
@@ -556,43 +636,88 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   if (usesConsts) {
     constPtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{.kind = TraceParamKind::ConstBuf});
+    }
   }
   bankParamIndices.fill(kInvalidId);
   for (u32 bi = 0u; bi < bankCount; ++bi) {
     if ((activeBankMask & (1u << bi)) != 0u) {
       bankParamIndices[bi] = static_cast<u32>(paramTypes.size());
       paramTypes.push_back(f32x4ConstPtrTy);
+      if (traceEnabled) {
+        traceParamRoles.push_back(TraceParamRole{
+            .kind = TraceParamKind::ConstBank,
+            .index = bi,
+        });
+      }
     }
   }
   progVsFixupPtrParamIndex = kInvalidId;
   if (usesProgVsFixup) {
     progVsFixupPtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{
+          .kind = TraceParamKind::RuntimeUniform,
+          .ruSource = RuntimeUniformSource::ProgVsFixupConsts,
+      });
+    }
   }
   ffpVsPtrParamIndex = kInvalidId;
   if (usesFfpVsConsts) {
     ffpVsPtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{
+          .kind = TraceParamKind::RuntimeUniform,
+          .ruSource = RuntimeUniformSource::FfpVsConsts,
+      });
+    }
   }
   ffpPsPtrParamIndex = kInvalidId;
   if (usesFfpPsConsts) {
     ffpPsPtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{
+          .kind = TraceParamKind::RuntimeUniform,
+          .ruSource = RuntimeUniformSource::FfpPsConsts,
+      });
+    }
   }
   lodBiasPtrParamIndex = kInvalidId;
   if (usesSamplerLodBias) {
     lodBiasPtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{
+          .kind = TraceParamKind::RuntimeUniform,
+          .ruSource = RuntimeUniformSource::SamplerLodBias,
+      });
+    }
   }
   drawVolatilePtrParamIndex = kInvalidId;
   if (usesDrawVolatile) {
     drawVolatilePtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{
+          .kind = TraceParamKind::RuntimeUniform,
+          .ruSource = RuntimeUniformSource::DrawVolatile,
+      });
+    }
   }
   fsVolatilePtrParamIndex = kInvalidId;
   if (usesFsVolatile) {
     fsVolatilePtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{
+          .kind = TraceParamKind::RuntimeUniform,
+          .ruSource = RuntimeUniformSource::FsVolatile,
+      });
+    }
   }
 
   texParamIndices.assign(mod.samplers.size(), kInvalidId);
@@ -601,11 +726,27 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     if (fusedTileSlotForSampler(mod.samplers[s].index).has_value()) {
       continue;
     }
+    const auto& sd = mod.samplers[s];
     texParamIndices[s] = static_cast<u32>(paramTypes.size());
-    paramTypes.push_back(
-        llvmTexPtrTy(mod.samplers[s].textureType, isDepthSampler(mod.samplers[s])));
+    paramTypes.push_back(llvmTexPtrTy(sd.textureType, isDepthSampler(sd)));
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{
+          .kind = TraceParamKind::Texture,
+          .index = sd.index,
+          .isDepth = isDepthSampler(sd),
+          .isShadow = isShadowCompareSampler(sd),
+          .isHalf = isHalfSampler(sd),
+          .texType = sd.textureType,
+      });
+    }
     smpParamIndices[s] = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(samplerPtrTy);
+    if (traceEnabled) {
+      traceParamRoles.push_back(TraceParamRole{
+          .kind = TraceParamKind::Sampler,
+          .index = sd.index,
+      });
+    }
   }
 
   std::vector<u32> outFieldTypes;
@@ -1733,12 +1874,14 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
 
 }  // namespace detail
 
-AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions& opts) {
+AirEmitResult emitSsaIrToMetallibImpl(const IrModule& inputMod, const AirEmitOptions& opts,
+                                       AirTranslationTrace* traceOut) {
   const auto vr = verifyIr(inputMod);
   if (!vr) {
     return std::unexpected("SSA IR verification failed: " + vr.error().message);
   }
   detail::AirEmitState st{expandConditionalDiscards(inputMod), opts};
+  st.traceEnabled = (traceOut != nullptr);
   if (auto err = st.setupAndDeclare()) {
     return std::unexpected(std::move(*err));
   }
@@ -1763,6 +1906,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   if (st.b.constants.size() != st.numConstants) {
     return std::unexpected(
         std::string("internal error: constant pool grew after LLVM value ID assignment"));
+  }
+  if (traceOut != nullptr) {
+    *traceOut = detail::serializeAirTranslationTrace(inputMod, st);
   }
   std::vector<u8> rawBc = st.b.emitBitcode(st.fnBlocks, static_cast<u32>(st.paramTypes.size()));
   std::vector<u8> bitcode;
@@ -1794,6 +1940,20 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   st.output.metallibBytes = buildMetallibContainer(bitcode, descs);
   st.output.hash = detail::fnv1a64(st.output.metallibBytes);
   return st.output;
+}
+
+AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions& opts) {
+  return emitSsaIrToMetallibImpl(inputMod, opts, nullptr);
+}
+
+AirEmitWithTraceResult emitSsaIrToMetallibWithTrace(const IrModule& inputMod,
+                                                    const AirEmitOptions& opts) {
+  AirTranslationTrace trace;
+  auto emit = emitSsaIrToMetallibImpl(inputMod, opts, &trace);
+  if (!emit) {
+    return std::unexpected(std::move(emit.error()));
+  }
+  return AirEmitWithTraceOutput{std::move(*emit), std::move(trace)};
 }
 
 }  // namespace dxmt9::air

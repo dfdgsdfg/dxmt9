@@ -1,3 +1,4 @@
+// @formal-binding: domain=shader lean=Dxmt9AirValidator.Validator
 #include "dxmt9_shader_air_internal.hpp"
 
 #include "dxmt9_ffp_shaders.hpp"
@@ -763,7 +764,7 @@ u32 AirEmitState::clampIntRange(u32 bbIdx, u32 valAbs, u32 minAbs, u32 maxAbs) {
 }
 
 void AirEmitState::emitBody() {
-  std::vector<u32> scratchAllocaVals(mod.scratches.size(), kInvalidId);
+  scratchAllocaVals.assign(mod.scratches.size(), kInvalidId);
   if (!mod.scratches.empty()) {
     for (size_t s = 0; s < mod.scratches.size(); ++s) {
       const u32 allocaVal = emitInstr(0u, kFuncInstAlloca, true,
@@ -781,7 +782,6 @@ void AirEmitState::emitBody() {
     }
   }
 
-  std::array<u32, 16> rawStreamBaseVals{};
   rawStreamBaseVals.fill(kInvalidId);
   if (isRawBufferPull && !fnBlocks.empty()) {
     const auto& abi = *mod.abiContract;
@@ -831,7 +831,7 @@ void AirEmitState::emitBody() {
     }
   }
 
-  std::vector<u32> fetch4OfsVal(mod.samplers.size(), kInvalidId);
+  fetch4OfsVal.assign(mod.samplers.size(), kInvalidId);
   for (const auto& inst : mod.instructions) {
     if (inst.dead) continue;
     if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {

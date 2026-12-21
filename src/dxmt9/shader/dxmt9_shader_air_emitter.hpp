@@ -33,9 +33,24 @@ struct AirEmitOutput {
 };
 using AirEmitResult = std::expected<AirEmitOutput, std::string>;
 
+struct AirTranslationTrace {
+  std::string traceV1Text;
+};
+
+struct AirEmitWithTraceOutput {
+  AirEmitOutput emit;
+  AirTranslationTrace trace;
+};
+using AirEmitWithTraceResult = std::expected<AirEmitWithTraceOutput, std::string>;
+
 // Lowers a verified `dxmt9::ir::IrModule` into a standalone Apple Metal
 // `.metallib` binary payload. Fails closed (`!result.has_value()`) if
 // verification fails or any construct lies outside the supported AIR subset.
 AirEmitResult emitSsaIrToMetallib(const ir::IrModule& mod, const AirEmitOptions& opts = {});
+
+// Same lowering path, additionally capturing the pre-bitstream `TRACE_V1`
+// certificate bundle for consumption by `dxmt9-shader-air-validator`.
+AirEmitWithTraceResult emitSsaIrToMetallibWithTrace(const ir::IrModule& mod,
+                                                    const AirEmitOptions& opts = {});
 
 }  // namespace dxmt9::air

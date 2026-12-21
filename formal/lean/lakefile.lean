@@ -40,6 +40,9 @@ lean_lib Dxmt9Formal where
 @[default_target]
 lean_lib Dxmt9Semantics where
 
+@[default_target]
+lean_lib Dxmt9AirValidator where
+
 lean_exe «dxmt9-ring-lean-oracle» where
   root := `Dxmt9Rings.OracleMain
 
@@ -54,3 +57,6 @@ lean_exe «dxmt9-semantics-lean-oracle» where
 
 lean_exe «dxmt9-semantics-codegen» where
   root := `Dxmt9Semantics.CodegenMain
+
+lean_exe «dxmt9-shader-air-validator» where
+  root := `Dxmt9AirValidator.ValidatorMain
