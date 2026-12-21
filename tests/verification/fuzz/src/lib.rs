@@ -666,6 +666,125 @@ pub fn ssa_opt_diff_sequence(commands: &[SsaOptDiffCommand]) -> SsaOptDiffResult
     unsafe { dxmt9_ephyra_ssa_opt_diff(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ShaderAirFfpCommand {
+    pub op: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub seed: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShaderAirFfpResult {
+    pub steps: u64,
+    pub scan_valid: u64,
+    pub scan_rejected: u64,
+    pub decode_ok: u64,
+    pub decode_rejected: u64,
+    pub ffp_vs_lowered: u64,
+    pub ffp_vs_air_emitted: u64,
+    pub ffp_ps_lowered: u64,
+    pub ffp_ps_air_emitted: u64,
+    pub air_traces_emitted: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_shader_air_ffp")]
+extern "C" {
+    fn dxmt9_ephyra_shader_air_ffp(
+        commands: *const ShaderAirFfpCommand,
+        count: usize,
+    ) -> ShaderAirFfpResult;
+}
+
+pub fn shader_air_ffp_sequence(commands: &[ShaderAirFfpCommand]) -> ShaderAirFfpResult {
+    unsafe { dxmt9_ephyra_shader_air_ffp(commands.as_ptr(), commands.len()) }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FormatSwvpPipelineCommand {
+    pub op: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub seed: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FormatSwvpPipelineResult {
+    pub steps: u64,
+    pub swvp_codec_roundtrips: u64,
+    pub swvp_special_floats: u64,
+    pub format_fill_canary_ok: u64,
+    pub format_copy_stretch_ok: u64,
+    pub format_depth_fill_ok: u64,
+    pub shadow_bounds_checked: u64,
+    pub pipeline_key_perturbations: u64,
+    pub varying_linkage_checked: u64,
+    pub vertex_desc_checked: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_format_swvp_pipeline")]
+extern "C" {
+    fn dxmt9_ephyra_format_swvp_pipeline(
+        commands: *const FormatSwvpPipelineCommand,
+        count: usize,
+    ) -> FormatSwvpPipelineResult;
+}
+
+pub fn format_swvp_pipeline_sequence(
+    commands: &[FormatSwvpPipelineCommand],
+) -> FormatSwvpPipelineResult {
+    unsafe { dxmt9_ephyra_format_swvp_pipeline(commands.as_ptr(), commands.len()) }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ComSlotsLeaseCommand {
+    pub op: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub seed: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComSlotsLeaseResult {
+    pub steps: u64,
+    pub com_transitions: u64,
+    pub com_destroys: u64,
+    pub subresource_hits: u64,
+    pub level_cache_hits: u64,
+    pub slot_table_appends: u64,
+    pub lease_ranges_merged: u64,
+    pub lease_coalesced_verified: u64,
+    pub profile_lookups: u64,
+    pub profile_hits: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_com_slots_lease")]
+extern "C" {
+    fn dxmt9_ephyra_com_slots_lease(
+        commands: *const ComSlotsLeaseCommand,
+        count: usize,
+    ) -> ComSlotsLeaseResult;
+}
+
+pub fn com_slots_lease_sequence(commands: &[ComSlotsLeaseCommand]) -> ComSlotsLeaseResult {
+    unsafe { dxmt9_ephyra_com_slots_lease(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

@@ -5,6 +5,7 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_shader_sources.hpp"
+#include "dxmt9_shader_varying_linkage.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 
 #include <algorithm>
@@ -348,7 +349,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   InputId inPosId{};
   InputId inFogId{};
   if (emitFog) {
-    inPosId = b.addInput(0u, 0u, InputSemantic::Position, 0u, 0u);
+    inPosId = b.addInput(0u, 0u, InputSemantic::VPos, 0u, 0u);
     inFogId = b.addInput(0u, 10u, InputSemantic::Fog, 11u, 0u, ValueType::f32Ty(1u));
   }
   InputId inPointCoordId{};
@@ -788,13 +789,15 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   }
   OutputId outPointSize{};
   if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
-    outPointSize = b.addOutput(0u, 0u, OutputSemantic::PointSize, 4u, 0u, ValueType::f32Ty(1u));
+    outPointSize = b.addOutput(2u, shaders::kPointSize0LocationIndex, OutputSemantic::PointSize, 4u,
+                               0u, ValueType::f32Ty(1u));
   }
   OutputId outClipDist{};
   const bool emitClip =
       shaders::generated::ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask);
   if (emitClip) {
-    outClipDist = b.addOutput(0u, 0u, OutputSemantic::ClipDistance, 0u, 0u, ValueType::f32Ty(1u));
+    outClipDist = b.addOutput(0u, shaders::kClipDistanceLocationIndex, OutputSemantic::ClipDistance,
+                              0u, 0u, ValueType::f32Ty(1u));
   }
 
   // Helper to load a 4x4 matrix from FfpVsConsts at `baseOffset`.

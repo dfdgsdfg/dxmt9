@@ -381,6 +381,83 @@ ssa_opt_diff_smoke = executable(
 )
 test('dxmt9-ephyra-ssa-opt-diff-smoke', ssa_opt_diff_smoke, suite: ['ephyra', 'cpu'])
 
+shader_air_ffp = shared_library(
+  'dxmt9_ephyra_shader_air_ffp',
+  ['shader_air_ffp_abi.cpp'],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-shader-air-ffp', shader_air_ffp)
+shader_air_ffp_smoke_source = configure_file(
+  input: 'shader_air_ffp_abi.h',
+  output: 'shader_air_ffp_smoke.c',
+  copy: true,
+)
+shader_air_ffp_smoke = executable(
+  'dxmt9-ephyra-shader-air-ffp-smoke',
+  shader_air_ffp_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: shader_air_ffp,
+  install: false,
+)
+test('dxmt9-ephyra-shader-air-ffp-smoke', shader_air_ffp_smoke, suite: ['ephyra', 'cpu'])
+
+format_swvp_pipeline = shared_library(
+  'dxmt9_ephyra_format_swvp_pipeline',
+  ['format_swvp_pipeline_abi.cpp'],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-format-swvp-pipeline', format_swvp_pipeline)
+format_swvp_pipeline_smoke_source = configure_file(
+  input: 'format_swvp_pipeline_abi.h',
+  output: 'format_swvp_pipeline_smoke.c',
+  copy: true,
+)
+format_swvp_pipeline_smoke = executable(
+  'dxmt9-ephyra-format-swvp-pipeline-smoke',
+  format_swvp_pipeline_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: format_swvp_pipeline,
+  install: false,
+)
+test('dxmt9-ephyra-format-swvp-pipeline-smoke', format_swvp_pipeline_smoke, suite: ['ephyra', 'cpu'])
+
+com_slots_lease = shared_library(
+  'dxmt9_ephyra_com_slots_lease',
+  ['com_slots_lease_abi.cpp'],
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_runtime_root_inc,
+    dxmt9_d3d9_root_inc,
+    dxmt9_util_internal_inc,
+  ],
+  dependencies: [dxmt9_util_dep],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-com-slots-lease', com_slots_lease)
+com_slots_lease_smoke_source = configure_file(
+  input: 'com_slots_lease_abi.h',
+  output: 'com_slots_lease_smoke.c',
+  copy: true,
+)
+com_slots_lease_smoke = executable(
+  'dxmt9-ephyra-com-slots-lease-smoke',
+  com_slots_lease_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: com_slots_lease,
+  install: false,
+)
+test('dxmt9-ephyra-com-slots-lease-smoke', com_slots_lease_smoke, suite: ['ephyra', 'cpu'])
+
 test('dxmt9-ephyra-temporal-hunt', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_temporal_hunt.py'),
             '--native', query_lifecycle, queue_mipmap_tracing, resource_lifetime_reclaim,

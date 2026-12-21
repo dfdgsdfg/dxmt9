@@ -1154,7 +1154,8 @@ VerifyResult verifyIr(const IrModule& mod) {
     std::set<u32> usedLocs;
     if (mod.stage == D3DShaderStage::Pixel) {
       for (const auto& in : mod.inputs) {
-        if (in.semantic == InputSemantic::VPos || in.semantic == InputSemantic::VFace) {
+        if (in.semantic == InputSemantic::VPos || in.semantic == InputSemantic::VFace ||
+            in.semantic == InputSemantic::PointCoord) {
           continue;
         }
         if (!usedLocs.insert(in.locationIndex).second) {

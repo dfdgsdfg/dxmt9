@@ -88,6 +88,18 @@ ring_concurrency_stress_spec = executable(
 )
 test('dxmt9-ring-concurrency-stress-spec', ring_concurrency_stress_spec, suite: ['metal', 'cpu'])
 
+subsystem_concurrency_stress_spec = executable(
+  'dxmt9-subsystem-concurrency-stress-spec', 'subsystem_concurrency_stress_spec.cpp',
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_runtime_root_inc,
+    dxmt9_d3d9_root_inc,
+  ],
+  dependencies: [dependency('threads')],
+)
+test('dxmt9-subsystem-concurrency-stress-spec', subsystem_concurrency_stress_spec,
+     suite: ['metal', 'cpu'])
+
 direct_wire_storage_spec = executable(
   'dxmt9-direct-wire-storage-spec', 'direct_wire_storage_spec.cpp',
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],

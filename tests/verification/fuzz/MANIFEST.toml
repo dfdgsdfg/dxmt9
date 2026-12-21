@@ -164,6 +164,36 @@ requirements = ["R-BACK-4.1", "R-BACK-4.9", "R-VERIF-8.6", "R-VERIF-8.7"]
 tla_models = ["UnifiedShaderIrPipeline", "DepthAspectOmissionAndFixedPointIr"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "upstream-generator-evolution", "benchmark-timing"]
 
+[[target]]
+id = "shader-air-ffp"
+driver = "shader_air_ffp"
+status = "active"
+abi_entry = "dxmt9_ephyra_shader_air_ffp"
+oracle_kind = "invariant-tla-mirror"
+requirements = ["R-BACK-4.1", "R-BACK-4.9", "R-VERIF-8.6", "R-VERIF-8.7"]
+tla_models = ["UnifiedShaderIrPipeline", "DepthAspectOmissionAndFixedPointIr"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "upstream-generator-evolution", "benchmark-timing"]
+
+[[target]]
+id = "format-swvp-pipeline"
+driver = "format_swvp_pipeline"
+status = "active"
+abi_entry = "dxmt9_ephyra_format_swvp_pipeline"
+oracle_kind = "invariant-tla-mirror"
+requirements = ["R-BACK-4.1", "R-BACK-5.8", "R-VERIF-8.6", "R-VERIF-8.7"]
+tla_models = ["DrawPsoIdentity", "PsoSlotPublication", "Low4GBTextureBacking"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "upstream-generator-evolution", "benchmark-timing"]
+
+[[target]]
+id = "com-slots-lease"
+driver = "com_slots_lease"
+status = "active"
+abi_entry = "dxmt9_ephyra_com_slots_lease"
+oracle_kind = "invariant-tla-mirror"
+requirements = ["R-BACK-5.*", "R-D3D9-1.*", "R-VERIF-8.6", "R-VERIF-8.7"]
+tla_models = ["ResourceLifetime", "DenseResourceIdAndSpscQueue", "LockScopeRefinement"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "upstream-generator-evolution", "benchmark-timing"]
+
 # Local seeded search. The upstream SHA records the reference pin only.
 [[campaign]]
 campaign_id = "wire-20261215T224406586892Z"
