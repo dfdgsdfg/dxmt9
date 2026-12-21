@@ -80,7 +80,12 @@ class HadronRuntimeTests(unittest.TestCase):
         self.assertEqual(env["DYLD_LIBRARY_PATH"], str(self.wine.unix_dir))
         self.assertEqual(env["DYLD_FALLBACK_LIBRARY_PATH"], str(self.wine.path / "ext/lib"))
         self.assertEqual((env["WINEMSYNC"], env["WINEESYNC"], env["FEX_DISKCACHE"]), ("1", "0", "0"))
+        self.assertEqual(env["FEX_X87REDUCEDPRECISION"], "1")
         self.assertEqual(env["FEX_DYNAMICL1CACHE"], "0")
+        self.assertEqual(
+            self.wine.runtime_env({"FEX_X87REDUCEDPRECISION": "0"})["FEX_X87REDUCEDPRECISION"],
+            "0",
+        )
 
     def test_trace_runtime_staging_paths_and_live_hashes_agree(self):
         app = self.apps[suite.MARK06]
@@ -148,6 +153,8 @@ class HadronRuntimeTests(unittest.TestCase):
         result = json.loads((self.root / suite.SFIV / "result.json").read_text())
         self.assertEqual(result["wine"]["guest_arch"], "x86")
         self.assertEqual(result["launcher_env"]["WINEMSYNC"], "1")
+        self.assertEqual(env["FEX_X87REDUCEDPRECISION"], "1")
+        self.assertEqual(result["launcher_env"]["FEX_X87REDUCEDPRECISION"], "1")
         self.assertTrue(result["benchmark_conditions"]["nojit_arg"])
         self.assertEqual(result["benchmark_conditions"]["sync_observed"], [])
 
@@ -185,11 +192,17 @@ class HadronRuntimeTests(unittest.TestCase):
 
     def test_alternate_backend_override_survives_skip_stage(self):
         key = "DXMT9_EXPERIMENT_WINE_DLLOVERRIDES"
-        code, stage, env = self.run_mocked("--skip-stage", overrides={key: "d3d9=n", "WINEMSYNC": "0"})
+        code, stage, env = self.run_mocked(
+            "--skip-stage",
+            overrides={key: "d3d9=n", "WINEMSYNC": "0", "FEX_X87REDUCEDPRECISION": "0"},
+        )
         self.assertEqual(code, 0)
         stage.assert_not_called()
         self.assertEqual(env[key], "d3d9=n")
         self.assertEqual(env["WINEMSYNC"], "0")
+        self.assertEqual(env["FEX_X87REDUCEDPRECISION"], "0")
+        result = json.loads((self.root / suite.SFIV / "result.json").read_text())
+        self.assertEqual(result["launcher_env"]["FEX_X87REDUCEDPRECISION"], "0")
 
     def test_mismatched_guest_or_loader_is_rejected_before_staging(self):
         for case in ("loader", "guest"):

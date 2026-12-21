@@ -1580,7 +1580,8 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         if manifest_entry is not None:
             env = manifest_entry.runtime_env(env)
         if arm64:
-            for key in ("WINEMSYNC", "WINEESYNC", "FEX_DISKCACHE", "FEX_DISKCACHEMAXFILESIZE"):
+            for key in ("WINEMSYNC", "WINEESYNC", "FEX_DISKCACHE", "FEX_DISKCACHEMAXFILESIZE",
+                        "FEX_X87REDUCEDPRECISION"):
                 effective_launcher_env[key] = env[key]
             # Capture delivery to the Wine child without asserting that FEX
             # applied this setting internally. The Hadron benchmark suite owns

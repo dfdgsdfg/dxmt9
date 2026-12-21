@@ -51,6 +51,7 @@ exp_configure_wine() {
   export WINESERVER="$root/bin/wineserver" WINEARCH=win64
   export WINEMSYNC="${WINEMSYNC:-0}" WINEESYNC="${WINEESYNC:-0}"
   export FEX_DISKCACHE="${FEX_DISKCACHE:-1}" FEX_DISKCACHEMAXFILESIZE="${FEX_DISKCACHEMAXFILESIZE:-4294967296}"
+  export FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION:-1}"
   if [[ "$root" == "$exp_repo_root/experiments/wine/hadron-0.4.1/dist" && -z "${DXMT9_WINE_MANIFEST_ID:-}" ]]; then
     export DXMT9_WINE_MANIFEST_ID=hadron-0.4.1
     export DXMT9_WINE_METAL_SURFACE_PROTOCOL=legacy-macdrv-symbols:hadron-0.4.1

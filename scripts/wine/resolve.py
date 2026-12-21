@@ -55,6 +55,7 @@ class WineEntry:
             env.setdefault("WINEMSYNC", "0")
             env.setdefault("FEX_DISKCACHE", "1")
             env.setdefault("FEX_DISKCACHEMAXFILESIZE", "4294967296")
+            env.setdefault("FEX_X87REDUCEDPRECISION", "1")
             env.setdefault("WINEDLLOVERRIDES", "mscoree,mshtml,winemenubuilder.exe=")
         return env
 
