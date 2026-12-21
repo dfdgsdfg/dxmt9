@@ -1597,7 +1597,7 @@ extern "C" int32_t dxmt9c_surface_get_desc(D9CSurface* s, D9CSurfaceDesc* out) {
   }
   out->pool = poolToD3D(desc.pool);
   out->multiSampleType = msTypeToD3D(desc.multiSampleType);
-  out->multiSampleQuality = desc.multiSampleType == dxmt9::core::MultiSampleType::None ? 0u : 1u;
+  out->multiSampleQuality = 0u;
   out->width = desc.width;
   out->height = desc.height;
   out->depth = 1;

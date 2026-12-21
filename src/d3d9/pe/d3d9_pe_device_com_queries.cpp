@@ -496,6 +496,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTexture(DWORD stage,
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppTex) return D3DERR_INVALIDCALL;
+  if (stage == D3DDMAPSAMPLER) {
+    *ppTex = nullptr;
+    return S_OK;
+  }
   uint32_t textureSlot = 0;
   if (!fragmentTextureStageSlot(stage, textureSlot)) {
     // Wine leaves the caller's out-pointer untouched on
@@ -848,11 +852,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CheckResourceResidency(IDirect3DResour
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetMaximumFrameLatency(UINT maxLatency) noexcept {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  // Wine d3d9ex test_frame_latency contract: valid range is 1..30.
-  // 0 or >= 31 must return D3DERR_INVALIDCALL.
-  if (maxLatency == 0 || maxLatency >= 31) return D3DERR_INVALIDCALL;
-  maxFrameLatencyShadow_ = maxLatency;
-  return hr32(dxmt9c_device_set_maximum_frame_latency(dev_, maxLatency));
+  // Wine d3d9ex test_frame_latency (d3d9ex.c:4211-4222) + Lean 4 SSOT
+  // `normalizeMaxFrameLatency` (R-VERIF-39.5): 0 resets to default (3),
+  // 1..30 are accepted verbatim, and > 30 returns D3DERR_INVALIDCALL.
+  const auto normalized = dxmt9::d3d9::generated::normalizeMaxFrameLatency(maxLatency);
+  if (!normalized.has_value()) return D3DERR_INVALIDCALL;
+  maxFrameLatencyShadow_ = *normalized;
+  return hr32(dxmt9c_device_set_maximum_frame_latency(dev_, *normalized));
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaximumFrameLatency(UINT* p) noexcept {

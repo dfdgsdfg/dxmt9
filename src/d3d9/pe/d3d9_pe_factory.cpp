@@ -105,10 +105,9 @@ static D9CPresentParams toCpp(const D3DPRESENT_PARAMETERS& pp) {
   c.backBufferWidth = pp.BackBufferWidth;
   c.backBufferHeight = pp.BackBufferHeight;
   c.backBufferFormat = (uint32_t)pp.BackBufferFormat;
-  c.backBufferCount = pp.BackBufferCount;
-  if (dxmt9::util::runtimeConfig().extraFrontbuffer && c.backBufferCount < 3u) {
-    c.backBufferCount += 1u;
-  }
+  c.backBufferCount = dxmt9::d3d9::generated::effectiveBackBufferCountWithExtraFrontbuffer(
+      static_cast<std::uint32_t>(pp.SwapEffect), pp.BackBufferCount,
+      dxmt9::util::runtimeConfig().extraFrontbuffer);
   c.multiSampleType = (uint32_t)pp.MultiSampleType;
   c.multiSampleQuality = pp.MultiSampleQuality;
   c.swapEffect = (uint32_t)pp.SwapEffect;

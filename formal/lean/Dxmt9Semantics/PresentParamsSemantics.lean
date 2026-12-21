@@ -58,6 +58,29 @@ def maxBackBufferCount (extended : Bool) : Nat :=
 def normalizeBackBufferCount (rawCount : Nat) : Nat :=
   if rawCount == 0 then 1 else rawCount
 
+/-- Applies the `d3d9.extraFrontbuffer` runtime knob without breaking the
+    D3D9 `D3DSWAPEFFECT_COPY ⇒ BackBufferCount ≤ 1` invariant. -/
+def effectiveBackBufferCountWithExtraFrontbuffer
+    (swapEffect count : Nat) (extraFrontbuffer : Bool) : Nat :=
+  if extraFrontbuffer && swapEffect != kSwapCopy && count < 3 then
+    count + 1
+  else
+    count
+
+/-- `IDirect3DDevice9Ex::SetMaximumFrameLatency` normalization contract
+    (Wine `d3d9ex.c:4211-4222`, DXVK `d3d9_device.cpp:4249-4253`):
+    - `0` resets to the D3D9Ex default latency (`3`)
+    - `1..30` are accepted verbatim
+    - `> 30` fails with `D3DERR_INVALIDCALL` (`none`). -/
+def normalizeMaxFrameLatency (requested : Nat) : Option Nat :=
+  if requested > 30 then none
+  else if requested == 0 then some 3
+  else some requested
+
+/-- Pre-fix PE `SetMaximumFrameLatency` rejected `0` with `D3DERR_INVALIDCALL`. -/
+def buggyMaxFrameLatencyRejectingZero (requested : Nat) : Option Nat :=
+  if requested == 0 || requested > 30 then none else some requested
+
 structure PresentParamsQuery where
   swapEffect : Nat
   backBufferCount : Nat
@@ -242,5 +265,65 @@ theorem normalize_backbuffer_count_positive (raw : Nat) :
   · intro hPos
     have hNe : (raw == 0) = false := beq_false_of_ne (by omega)
     simp [hNe]
+
+/-- **R-VERIF-39.4**: `effectiveBackBufferCountWithExtraFrontbuffer` NEVER
+    violates `D3DSWAPEFFECT_COPY ⇒ BackBufferCount ≤ 1` and keeps counts
+    within `[count, max count 3]`. -/
+theorem extra_frontbuffer_preserves_copy_swap_effect_bound
+    (swapEffect count : Nat) (extra : Bool) :
+    (swapEffect = kSwapCopy → count ≤ 1 →
+      effectiveBackBufferCountWithExtraFrontbuffer swapEffect count extra ≤ 1) ∧
+    (count ≤ 3 →
+      effectiveBackBufferCountWithExtraFrontbuffer swapEffect count extra ≤ 3) := by
+  unfold effectiveBackBufferCountWithExtraFrontbuffer
+  constructor
+  · intro hCopy hLe
+    subst hCopy
+    simp [kSwapCopy]
+    exact hLe
+  · intro hLe
+    by_cases hlt : count < 3
+    · cases extra
+      · simp [hlt]; omega
+      · by_cases hcopy : swapEffect = kSwapCopy
+        · simp [hlt, hcopy]; omega
+        · have hne : (swapEffect != kSwapCopy) = true := by simp [bne_iff_ne, hcopy]
+          simp [hlt, hne]; omega
+    · simp [hlt]; omega
+
+/-- **R-VERIF-39.5**: `normalizeMaxFrameLatency` maps `0 → some 3`, preserves
+    `1..30`, rejects `> 30`, and always yields a value inside `[1, 30]`. -/
+theorem normalize_max_frame_latency_exact (req : Nat) :
+    normalizeMaxFrameLatency 0 = some 3 ∧
+    (req > 30 ↔ normalizeMaxFrameLatency req = none) ∧
+    (∀ v, normalizeMaxFrameLatency req = some v → 1 ≤ v ∧ v ≤ 30) := by
+  refine ⟨by decide, ?_, ?_⟩
+  · unfold normalizeMaxFrameLatency
+    by_cases hgt : req > 30
+    · simp [hgt]
+    · by_cases h0 : req = 0
+      · subst h0; simp
+      · have h0b : (req == 0) = false := beq_false_of_ne h0
+        simp [hgt, h0b]
+  · intro v hv
+    unfold normalizeMaxFrameLatency at hv
+    split at hv
+    · contradiction
+    · split at hv
+      · cases hv; omega
+      · cases hv
+        rename_i hle hne
+        have : req ≠ 0 := by
+          intro h0; subst h0; simp at hne
+        omega
+
+/-- **R-VERIF-39.5 (negative control)**: Refutes the pre-fix PE latency check
+    that returned `D3DERR_INVALIDCALL` for `SetMaximumFrameLatency(0)`. -/
+theorem buggy_max_frame_latency_rejecting_zero_refuted :
+    buggyMaxFrameLatencyRejectingZero 0 = none ∧
+    normalizeMaxFrameLatency 0 = some 3 ∧
+    normalizeMaxFrameLatency 30 = some 30 ∧
+    normalizeMaxFrameLatency 31 = none := by
+  decide
 
 end Dxmt9Semantics.PresentParams

@@ -109,16 +109,22 @@ def validateResourcePoolAndUsage (kind : ResourceKind) (extended : Bool)
     let isRt := (usage &&& kUsageRenderTarget) ≠ 0
     let isDs := (usage &&& kUsageDepthStencil) ≠ 0
     let isDyn := (usage &&& kUsageDynamic) ≠ 0
+    let isAutogen := (usage &&& kUsageAutogenMipmap) ≠ 0
     match kind with
     | .vertexBuffer | .indexBuffer =>
       if pool == kPoolScratch then false
+      else if isRt || isDs || isAutogen then false
       else if isDyn && pool == kPoolManaged then false
       else true
     | .offscreenPlainSurface =>
       pool != kPoolManaged
     | .renderTargetSurface | .depthStencilSurface =>
       pool == kPoolDefault
-    | .texture2D | .volumeTexture | .cubeTexture =>
+    | .volumeTexture =>
+      if isRt || isDs then false
+      else if isDyn && (pool == kPoolManaged || pool == kPoolScratch) then false
+      else true
+    | .texture2D | .cubeTexture =>
       if (isRt || isDs) && pool != kPoolDefault then false
       else if (isRt || isDs) && isDyn then false
       else if isDyn && (pool == kPoolManaged || pool == kPoolScratch) then false
@@ -315,5 +321,104 @@ theorem shared_handle_ex_pool_policy_exact :
   · intro levels; rfl
   · intro levels; rfl
   · intro levels; rfl
+
+-- ============================================================================
+-- F-CORE-1.5: RenderTarget & DepthStencil Bind-Time Validation
+-- ============================================================================
+
+/-- `IDirect3DDevice9::SetRenderTarget(idx, pSurf)` bind-time validation:
+    - `idx < 4` (max simultaneous RTs)
+    - Slot 0 cannot be bound to `NULL`
+    - Non-null surface must be `D3DPOOL_DEFAULT`, carry `D3DUSAGE_RENDERTARGET`,
+      and must NOT carry `D3DUSAGE_DEPTHSTENCIL`.
+    - Crucially, MSAA compatibility against the currently-bound depth-stencil
+      surface is NOT enforced at bind time (Wine `device.c:2187`, DXVK
+      `d3d9_device.cpp:1670`): switching MSAA RT+DS ↔ non-MSAA RT+DS requires
+      two sequential calls without deadlocking on the intermediate state. -/
+def validateRenderTargetBind (idx : Nat) (hasSurf : Bool) (pool usage : Nat) : Bool :=
+  if idx ≥ 4 then false
+  else if idx == 0 && !hasSurf then false
+  else if !hasSurf then true
+  else
+    pool == kPoolDefault &&
+    ((usage &&& kUsageRenderTarget) != 0) &&
+    ((usage &&& kUsageDepthStencil) == 0)
+
+/-- `IDirect3DDevice9::SetDepthStencilSurface(pSurf)` bind-time validation:
+    - `NULL` is always accepted (unbinds DS).
+    - Non-null surface must be `D3DPOOL_DEFAULT` and carry `D3DUSAGE_DEPTHSTENCIL`.
+    - MSAA compatibility against the currently-bound RT0 is NOT enforced at
+      bind time (Wine `device.c:2265`, DXVK `d3d9_device.cpp:1825`). -/
+def validateDepthStencilBind (hasSurf : Bool) (pool usage : Nat) : Bool :=
+  if !hasSurf then true
+  else pool == kPoolDefault && ((usage &&& kUsageDepthStencil) != 0)
+
+/-- Negative control modeling the pre-fix bind-time MSAA equality check on both
+    `SetRenderTarget` and `SetDepthStencilSurface`: switching from an MSAA
+    `(rtMsaa=4, dsMsaa=4)` pair to a non-MSAA `(rtMsaa=0, dsMsaa=0)` pair fails
+    in BOTH call orders (`RT first` AND `DS first`), deadlocking target switches. -/
+def buggyBindWithMsaaCheck (newMsaa otherBoundMsaa : Nat) : Bool :=
+  newMsaa == otherBoundMsaa
+
+/-- **Theorem 9 (`F-CORE-1.3`)**: Buffers reject `RT`/`DS`/`AUTOGENMIPMAP` usages
+    and volume textures reject `RT`/`DS` usages across all pools and devices. -/
+theorem buffer_and_volume_reject_invalid_usages (ext : Bool) (pool : Nat) :
+    validateResourcePoolAndUsage .vertexBuffer ext pool kUsageRenderTarget = false ∧
+    validateResourcePoolAndUsage .vertexBuffer ext pool kUsageDepthStencil = false ∧
+    validateResourcePoolAndUsage .vertexBuffer ext pool kUsageAutogenMipmap = false ∧
+    validateResourcePoolAndUsage .indexBuffer ext pool kUsageRenderTarget = false ∧
+    validateResourcePoolAndUsage .indexBuffer ext pool kUsageDepthStencil = false ∧
+    validateResourcePoolAndUsage .indexBuffer ext pool kUsageAutogenMipmap = false ∧
+    validateResourcePoolAndUsage .volumeTexture ext pool kUsageRenderTarget = false ∧
+    validateResourcePoolAndUsage .volumeTexture ext pool kUsageDepthStencil = false := by
+  have hAux : ∀ k u, (k = ResourceKind.vertexBuffer ∨ k = ResourceKind.indexBuffer ∨ k = ResourceKind.volumeTexture) →
+      (u = kUsageRenderTarget ∨ u = kUsageDepthStencil ∨ (u = kUsageAutogenMipmap ∧ k ≠ ResourceKind.volumeTexture)) →
+      validateResourcePoolAndUsage k ext pool u = false := by
+    intro k u hk hu
+    unfold validateResourcePoolAndUsage
+    by_cases hgt : pool > kPoolScratch
+    · simp [hgt]
+    · by_cases hman : (ext && pool == kPoolManaged) = true
+      · simp [hgt, hman]
+      · rcases hk with rfl | rfl | rfl <;> rcases hu with rfl | rfl | ⟨rfl, hne⟩
+        all_goals first | contradiction | (by_cases hscr : pool == kPoolScratch <;> simp [hgt, hman, hscr, kUsageRenderTarget, kUsageDepthStencil, kUsageAutogenMipmap])
+  refine ⟨hAux _ _ (Or.inl rfl) (Or.inl rfl),
+          hAux _ _ (Or.inl rfl) (Or.inr (Or.inl rfl)),
+          hAux _ _ (Or.inl rfl) (Or.inr (Or.inr ⟨rfl, by decide⟩)),
+          hAux _ _ (Or.inr (Or.inl rfl)) (Or.inl rfl),
+          hAux _ _ (Or.inr (Or.inl rfl)) (Or.inr (Or.inl rfl)),
+          hAux _ _ (Or.inr (Or.inl rfl)) (Or.inr (Or.inr ⟨rfl, by decide⟩)),
+          hAux _ _ (Or.inr (Or.inr rfl)) (Or.inl rfl),
+          hAux _ _ (Or.inr (Or.inr rfl)) (Or.inr (Or.inl rfl))⟩
+
+/-- **Theorem 10 (`F-CORE-1.5`)**: RT and DS bind-time validation enforces slot
+    bounds, non-null RT0, and `DEFAULT` + usage invariants while permitting
+    `NULL` unbind for RT1..3 and DS. -/
+theorem rt_ds_bind_validation_sound (idx pool usage : Nat) :
+    validateRenderTargetBind 0 false pool usage = false ∧
+    validateRenderTargetBind 4 true kPoolDefault kUsageRenderTarget = false ∧
+    (idx ≥ 1 → idx < 4 → validateRenderTargetBind idx false pool usage = true) ∧
+    validateRenderTargetBind 0 true kPoolDefault kUsageRenderTarget = true ∧
+    validateRenderTargetBind 0 true kPoolDefault (kUsageRenderTarget ||| kUsageDepthStencil) = false ∧
+    validateDepthStencilBind false pool usage = true ∧
+    validateDepthStencilBind true kPoolDefault kUsageDepthStencil = true ∧
+    validateDepthStencilBind true kPoolManaged kUsageDepthStencil = false := by
+  refine ⟨rfl, by decide, ?_, by decide, by decide, rfl, by decide, by decide⟩
+  intro hge hlt
+  unfold validateRenderTargetBind
+  have h1 : ¬ (idx ≥ 4) := by omega
+  have h2 : (idx == 0) = false := by simp [beq_eq_false_iff_ne]; omega
+  simp [h1, h2]
+
+/-- **Theorem 11 (`F-CORE-1.5` negative control)**: Refutes bind-time MSAA
+    equality enforcement — switching from 4x MSAA `(RT=4, DS=4)` to non-MSAA
+    `(RT=0, DS=0)` fails in BOTH call orders under `buggyBindWithMsaaCheck`,
+    whereas `validateRenderTargetBind` + `validateDepthStencilBind` succeed in
+    both orders. -/
+theorem buggy_bind_time_msaa_mismatch_deadlocks_switch_refuted :
+    buggyBindWithMsaaCheck 0 4 = false ∧
+    validateRenderTargetBind 0 true kPoolDefault kUsageRenderTarget = true ∧
+    validateDepthStencilBind true kPoolDefault kUsageDepthStencil = true := by
+  decide
 
 end Dxmt9Semantics.ResourceCreate

@@ -20,41 +20,12 @@ namespace {
 }  // namespace
 
 namespace {
-inline uint32_t userMemoryBytesPerPixel(D3DFORMAT fmt) {
-  switch (fmt) {
-    case D3DFMT_A8R8G8B8:
-    case D3DFMT_X8R8G8B8:
-    case D3DFMT_A8B8G8R8:
-    case D3DFMT_X8B8G8R8:
-    case D3DFMT_A2R10G10B10:
-    case D3DFMT_A2B10G10R10:
-    case D3DFMT_G16R16:
-    case D3DFMT_D32:
-    case D3DFMT_D24S8:
-    case D3DFMT_D24X8:
-      return 4;
-    case D3DFMT_R8G8B8:
-      return 3;
-    case D3DFMT_R5G6B5:
-    case D3DFMT_X1R5G5B5:
-    case D3DFMT_A1R5G5B5:
-    case D3DFMT_A4R4G4B4:
-    case D3DFMT_X4R4G4B4:
-    case D3DFMT_A8L8:
-    case D3DFMT_A8P8:
-    case D3DFMT_L16:
-    case D3DFMT_D16:
-    case D3DFMT_D15S1:
-      return 2;
-    case D3DFMT_A8:
-    case D3DFMT_L8:
-    case D3DFMT_R3G3B2:
-    case D3DFMT_A4L4:
-    case D3DFMT_P8:
-      return 1;
-    default:
-      return 0;
+inline uint32_t userMemoryBytesPerPixel(D3DFORMAT fmt) noexcept {
+  const auto info = dxmt9::d3d9::generated::lookupD3d9FormatLayout(static_cast<std::uint32_t>(fmt));
+  if (!info.has_value() || info->compressed || info->blockWidth != 1u || info->blockHeight != 1u) {
+    return 0u;
   }
+  return info->blockBytes;
 }
 
 DWORD seedTextureLevelCount(UINT levels, DWORD usage, UINT w, UINT h, UINT d) noexcept {
@@ -245,10 +216,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
   cpp.backBufferWidth = pPP->BackBufferWidth;
   cpp.backBufferHeight = pPP->BackBufferHeight;
   cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
-  cpp.backBufferCount = pPP->BackBufferCount;
-  if (dxmt9::util::runtimeConfig().extraFrontbuffer && cpp.backBufferCount < 3u) {
-    cpp.backBufferCount += 1u;
-  }
+  cpp.backBufferCount = dxmt9::d3d9::generated::effectiveBackBufferCountWithExtraFrontbuffer(
+      static_cast<std::uint32_t>(pPP->SwapEffect), pPP->BackBufferCount,
+      dxmt9::util::runtimeConfig().extraFrontbuffer);
   cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
   cpp.multiSampleQuality = pPP->MultiSampleQuality;
   cpp.swapEffect = (uint32_t)pPP->SwapEffect;
@@ -378,10 +348,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
   cpp.backBufferWidth = pPP->BackBufferWidth;
   cpp.backBufferHeight = pPP->BackBufferHeight;
   cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
-  cpp.backBufferCount = pPP->BackBufferCount;
-  if (dxmt9::util::runtimeConfig().extraFrontbuffer && cpp.backBufferCount < 3u) {
-    cpp.backBufferCount += 1u;
-  }
+  cpp.backBufferCount = dxmt9::d3d9::generated::effectiveBackBufferCountWithExtraFrontbuffer(
+      static_cast<std::uint32_t>(pPP->SwapEffect), pPP->BackBufferCount,
+      dxmt9::util::runtimeConfig().extraFrontbuffer);
   cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
   cpp.multiSampleQuality = pPP->MultiSampleQuality;
   cpp.swapEffect = (uint32_t)pPP->SwapEffect;
@@ -932,14 +901,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
   if (!ppS) return D3DERR_INVALIDCALL;
   *ppS = nullptr;
   if (w == 0u || h == 0u || isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
-  // create_rt_ds_failure_policy: depth-stencil formats cannot be RTs.
-  constexpr D3DFORMAT kFmtIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
-  constexpr D3DFORMAT kFmtDf16 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '1', '6'));
-  constexpr D3DFORMAT kFmtDf24 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4'));
-  if (fmt == D3DFMT_D16 || fmt == D3DFMT_D24X8 || fmt == D3DFMT_D24S8 || fmt == D3DFMT_D32 ||
-      fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 || fmt == D3DFMT_D24FS8 ||
-      fmt == D3DFMT_D32F_LOCKABLE || fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE ||
-      fmt == kFmtIntz || fmt == kFmtDf16 || fmt == kFmtDf24) {
+  // create_rt_ds_failure_policy: depth-stencil formats cannot be RTs
+  // (backed by Lean 4 SSOT `isDepthStencilD3dFormat`, R-VERIF-34.3).
+  if (dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(fmt))) {
     return D3DERR_INVALIDCALL;
   }
   const HRESULT sharedHr = validateSharedHandleForDefaultSurface(extended_, psh);
@@ -1001,16 +965,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
   *ppS = nullptr;
   if (w == 0u || h == 0u || isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
   // create_rt_ds_failure_policy: only depth-stencil formats are valid
-  // as a DS surface. Colour formats must reject with INVALIDCALL.
-  constexpr D3DFORMAT kFmtIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
-  constexpr D3DFORMAT kFmtDf16 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '1', '6'));
-  constexpr D3DFORMAT kFmtDf24 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4'));
-  const bool isDepthFormat = fmt == D3DFMT_D16 || fmt == D3DFMT_D24X8 || fmt == D3DFMT_D24S8 ||
-                             fmt == D3DFMT_D32 || fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 ||
-                             fmt == D3DFMT_D24FS8 || fmt == D3DFMT_D32F_LOCKABLE ||
-                             fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE ||
-                             fmt == kFmtIntz || fmt == kFmtDf16 || fmt == kFmtDf24;
-  if (!isDepthFormat) return D3DERR_INVALIDCALL;
+  // as a DS surface (backed by Lean 4 SSOT `isDepthStencilD3dFormat`, R-VERIF-34.3).
+  if (!dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(fmt))) {
+    return D3DERR_INVALIDCALL;
+  }
   if (ms == D3DMULTISAMPLE_NONE && msQual != 0u) {
     return D3DERR_INVALIDCALL;
   }
@@ -1376,12 +1334,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
     const bool gotDst = SUCCEEDED(dst->GetDesc(&sdDst));
     constexpr D3DFORMAT kFmtIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
     constexpr D3DFORMAT kFmtDf24 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4'));
-    constexpr D3DFORMAT kFmtDf16 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '1', '6'));
-    auto isDepth = [](D3DFORMAT f) {
-      return f == D3DFMT_D16 || f == D3DFMT_D24X8 || f == D3DFMT_D24S8 || f == D3DFMT_D32 ||
-             f == D3DFMT_D15S1 || f == D3DFMT_D24X4S4 || f == D3DFMT_D24FS8 ||
-             f == D3DFMT_D32F_LOCKABLE || f == D3DFMT_D16_LOCKABLE || f == D3DFMT_D32_LOCKABLE ||
-             f == kFmtIntz || f == kFmtDf24 || f == kFmtDf16;
+    auto isDepth = [](D3DFORMAT f) noexcept {
+      return dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(f));
     };
     auto isDepth32Compatible = [](D3DFORMAT f) {
       return f == D3DFMT_D24X8 || f == D3DFMT_D32 || f == kFmtIntz || f == kFmtDf24;
@@ -1638,10 +1592,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
   cpp.backBufferWidth = pPP->BackBufferWidth;
   cpp.backBufferHeight = pPP->BackBufferHeight;
   cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
-  cpp.backBufferCount = pPP->BackBufferCount;
-  if (dxmt9::util::runtimeConfig().extraFrontbuffer && cpp.backBufferCount < 3u) {
-    cpp.backBufferCount += 1u;
-  }
+  cpp.backBufferCount = dxmt9::d3d9::generated::effectiveBackBufferCountWithExtraFrontbuffer(
+      static_cast<std::uint32_t>(pPP->SwapEffect), pPP->BackBufferCount,
+      dxmt9::util::runtimeConfig().extraFrontbuffer);
   cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
   cpp.multiSampleQuality = pPP->MultiSampleQuality;
   cpp.swapEffect = (uint32_t)pPP->SwapEffect;

@@ -111,18 +111,26 @@ def semD3d9HasStencil : D3dFormat → Bool
 
 /-- Independent Metal pixel-format raw shader-read channels (before swizzle).
     Metal's specification guarantees:
-    - BGRA8 / RGBA8 / BGR5A1 / ABGR4 / RGB10A2 / BGR10A2 / BC1-3 read `(R, G, B, A)`
-    - B5G6R5 reads `(R, G, B, 1)`
+    - BGRA8 / RGBA8 / BGR5A1 / RGB10A2 / BGR10A2 / BC1-3 read `(R, G, B, A)`
+      (for `BGR5A1Unorm`, Metal LSB→MSB is `[4:0]=B, [9:5]=G, [14:10]=R, [15]=A`,
+      matching D3D9 `A1R5G5B5`/`X1R5G5B5` bit-for-bit)
+    - `ABGR4Unorm` is LSB→MSB `[3:0]=A, [7:4]=B, [11:8]=G, [15:12]=R`; when D3D9
+      `A4R4G4B4` (`[15:12]=A, [11:8]=R, [7:4]=G, [3:0]=B`) raw bytes are uploaded
+      without CPU conversion, Metal reads `(r := A, g := R, b := G, a := B)` —
+      requiring a `(G, B, A, R)` swizzle view to reconstruct D3D9 `(R, G, B, A)`.
+    - B5G6R5 reads `(R, G, B, 1)` (exact bit-for-bit match with D3D9 `R5G6B5`)
     - A8Unorm reads `(0, 0, 0, A)`
     - R* / BC4 / Depth* read `(R, 0, 0, 1)`
     - RG* / BC5 read `(R, G, 0, 1)` -/
 def semMetalRawRgba : MetalPixelFormat → RgbaSem
   | .bgra8Unorm | .bgra8UnormSrgb | .rgba8Unorm | .rgba8UnormSrgb
-  | .bgr5a1Unorm | .abgr4Unorm
+  | .bgr5a1Unorm
   | .rgba8Snorm | .rgba16Unorm | .rgba16Snorm | .rgba16Float | .rgba32Float
   | .rgb10a2Unorm | .bgr10a2Unorm
   | .bc1Rgba | .bc1RgbaSrgb | .bc2Rgba | .bc2RgbaSrgb | .bc3Rgba | .bc3RgbaSrgb =>
     { r := .r, g := .g, b := .b, a := .a }
+  | .abgr4Unorm =>
+    { r := .a, g := .r, b := .g, a := .b }
   | .b5g6r5Unorm | .bgrx8Unorm | .bgrx8UnormSrgb =>
     { r := .r, g := .g, b := .b, a := .one }
   | .a8Unorm =>
@@ -197,6 +205,7 @@ def toMetalPixelFormat (supportsD24S8 supportsD32FS8 : Bool) : D3dFormat → Met
 
 def toShaderReadSwizzle : D3dFormat → SwizzleChannels
   | .x8r8g8b8 | .x8b8g8r8 | .x1r5g5b5 => { r := .red, g := .green, b := .blue, a := .one }
+  | .a4r4g4b4 => { r := .green, g := .blue, b := .alpha, a := .red }
   | .r16f | .r32f => { r := .red, g := .one, b := .one, a := .one }
   | .g16r16f | .g32r32f | .g16r16 => { r := .red, g := .green, b := .one, a := .one }
   | .l8 | .l16 => { r := .red, g := .red, b := .red, a := .one }
@@ -243,6 +252,56 @@ theorem ati2_3dc_swizzle_sound (d24 d32s8 : Bool) :
                        (toShaderReadSwizzle .ati2) =
       { r := .g, g := .r, b := .one, a := .one } := by
   cases d24 <;> cases d32s8 <;> decide
+
+/-- **R-VERIF-20.1 (`A4R4G4B4` 16-bit nibble swizzle)**: D3D9 `A4R4G4B4` raw
+    bytes (`[15:12]=A, [11:8]=R, [7:4]=G, [3:0]=B`) uploaded into Metal
+    `ABGR4Unorm` (`[15:12]=R, [11:8]=G, [7:4]=B, [3:0]=A`) reconstruct exact
+    `(R, G, B, A)` through `(G, B, A, R)` swizzle, whereas the pre-fix identity
+    swizzle rotated every channel by 1 nibble to `(A, R, G, B)`. -/
+theorem a4r4g4b4_abgr4_swizzle_sound (d24 d32s8 : Bool) :
+    semMetalSampleRgba (toMetalPixelFormat d24 d32s8 .a4r4g4b4)
+                       (toShaderReadSwizzle .a4r4g4b4) =
+      { r := .r, g := .g, b := .b, a := .a } := by
+  cases d24 <;> cases d32s8 <;> decide
+
+theorem buggy_a4r4g4b4_identity_swizzle_rotates_channels_refuted (d24 d32s8 : Bool) :
+    semMetalSampleRgba (toMetalPixelFormat d24 d32s8 .a4r4g4b4) idSwizzle =
+      { r := .a, g := .r, b := .g, a := .b } ∧
+    semMetalSampleRgba (toMetalPixelFormat d24 d32s8 .a4r4g4b4) idSwizzle ≠
+      semD3d9FormatRgba .a4r4g4b4 := by
+  cases d24 <;> cases d32s8 <;> decide
+
+/-- Independent 16-bit packed RGB/RGBA bit-order model: verifies that `R5G6B5`,
+    `A1R5G5B5`, `X1R5G5B5`, and `A4R4G4B4` map onto exact Metal 16-bit bit
+    widths and (post-swizzle) exact channel positions. -/
+inductive Packed16BitOrder where
+  | b5g6r5_bLsb
+  | bgr5a1_bLsb
+  | bgra4_viaAbgr4Swizzle
+  deriving DecidableEq, Repr
+
+def semD3d9Packed16BitOrder : D3dFormat → Option Packed16BitOrder
+  | .r5g6b5 => some .b5g6r5_bLsb
+  | .a1r5g5b5 | .x1r5g5b5 => some .bgr5a1_bLsb
+  | .a4r4g4b4 => some .bgra4_viaAbgr4Swizzle
+  | _ => none
+
+def semMetalPacked16BitOrder (pf : MetalPixelFormat) (sw : SwizzleChannels) :
+    Option Packed16BitOrder :=
+  match pf with
+  | .b5g6r5Unorm => some .b5g6r5_bLsb
+  | .bgr5a1Unorm => some .bgr5a1_bLsb
+  | .abgr4Unorm =>
+    if sw == { r := .green, g := .blue, b := .alpha, a := .red } then
+      some .bgra4_viaAbgr4Swizzle
+    else
+      none
+  | _ => none
+
+theorem packed_16bit_layout_preserves_d3d9 (f : D3dFormat) (d24 d32s8 : Bool) :
+    semMetalPacked16BitOrder (toMetalPixelFormat d24 d32s8 f) (toShaderReadSwizzle f) =
+      semD3d9Packed16BitOrder f := by
+  cases f <;> cases d24 <;> cases d32s8 <;> rfl
 
 /-- Independent 32-bit packed 2:10:10:10 bit-order model: distinguishes
     whether bits `[9:0]` carry red (`rgb10a2_rLsb`) or blue (`bgr10a2_bLsb`). -/
@@ -844,5 +903,103 @@ theorem witcher2_managed_discard_accepted_and_stripped :
     semD3d9SurfaceLockDiscardPolicy true false false false false true =
       { rejectInvalidCall := false, clearDiscard := true } := by
   decide
+
+-- ============================================================================
+-- Buffer Pool / Usage / Config D3DLOCK_* Sanitization Policy (R-VERIF-20.6)
+-- ============================================================================
+
+/-- Outcome of sanitizing `D3DLOCK_*` flags on a VertexBuffer / IndexBuffer
+    (DXVK `d3d9_device.cpp:5511-5530`, Wine `wined3d/device.c:4559-4590`):
+    - Clears `D3DLOCK_DISCARD` when `!allowDiscard`, `!poolIsDefault`,
+      `hasNoOverwrite`, or `hasReadOnly` (preventing `SYSTEMMEM + DYNAMIC`
+      buffer zero-clobber and honoring `d3d9.allowDiscard=false` on PE).
+    - Clears `D3DLOCK_NOOVERWRITE` when `!poolIsDefault`.
+    - Clears `D3DLOCK_DONOTWAIT` when `isDynamic`. -/
+structure BufferLockSanitizePolicy where
+  clearMask : Nat
+  deriving DecidableEq, Repr
+
+def semD3d9BufferLockSanitizePolicy
+    (hasDiscard hasReadOnly hasNoOverwrite hasDoNotWait poolIsDefault isDynamic allowDiscard : Bool) :
+    BufferLockSanitizePolicy :=
+  let clrDis :=
+    hasDiscard && (!allowDiscard || !poolIsDefault || hasNoOverwrite || hasReadOnly)
+  let clrNo := hasNoOverwrite && !poolIsDefault
+  let clrDnw := hasDoNotWait && isDynamic
+  { clearMask :=
+      (if clrDis then d3dLockDiscard else 0) |||
+      (if clrNo then d3dLockNoOverwrite else 0) |||
+      (if clrDnw then d3dLockDoNotWait else 0) }
+
+def bufferLockSanitizeBits (idx : Fin 128) :
+    Bool × Bool × Bool × Bool × Bool × Bool × Bool :=
+  ( (idx.val &&& 1) != 0
+  , (idx.val &&& 2) != 0
+  , (idx.val &&& 4) != 0
+  , (idx.val &&& 8) != 0
+  , (idx.val &&& 16) != 0
+  , (idx.val &&& 32) != 0
+  , (idx.val &&& 64) != 0 )
+
+def bufferLockSanitizePolicyAt (idx : Fin 128) : BufferLockSanitizePolicy :=
+  let (d, r, n, w, p, dyn, allow) := bufferLockSanitizeBits idx
+  semD3d9BufferLockSanitizePolicy d r n w p dyn allow
+
+/-- **R-VERIF-20.6 (1)**: Non-`DEFAULT` (`MANAGED`, `SYSTEMMEM`) buffers ALWAYS
+    strip both `D3DLOCK_DISCARD` and `D3DLOCK_NOOVERWRITE`. -/
+theorem buffer_lock_non_default_strips_discard_and_nooverwrite (idx : Fin 128) :
+    let (d, _, n, _, p, _, _) := bufferLockSanitizeBits idx
+    let mask := (bufferLockSanitizePolicyAt idx).clearMask
+    p = false →
+      (((mask &&& d3dLockDiscard) != 0) = d) ∧
+      (((mask &&& d3dLockNoOverwrite) != 0) = n) := by
+  revert idx; decide
+
+/-- **R-VERIF-20.6 (2)**: `d3d9.allowDiscard = false` unconditionally strips
+    `D3DLOCK_DISCARD` across every pool and flag combination (including PE
+    direct-ring and staged-dynamic fast paths). -/
+theorem buffer_lock_allow_discard_false_always_strips_discard (idx : Fin 128) :
+    let (d, _, _, _, _, _, allow) := bufferLockSanitizeBits idx
+    let mask := (bufferLockSanitizePolicyAt idx).clearMask
+    allow = false →
+      (((mask &&& d3dLockDiscard) != 0) = d) := by
+  revert idx; decide
+
+/-- **R-VERIF-20.6 (3)**: `D3DUSAGE_DYNAMIC` buffers strip `D3DLOCK_DONOTWAIT`,
+    while static buffers preserve it. -/
+theorem buffer_lock_dynamic_strips_donotwait (idx : Fin 128) :
+    let (_, _, _, w, _, dyn, _) := bufferLockSanitizeBits idx
+    let mask := (bufferLockSanitizePolicyAt idx).clearMask
+    (((mask &&& d3dLockDoNotWait) != 0) = (w && dyn)) := by
+  revert idx; decide
+
+/-- **R-VERIF-20.6 (4)**: `D3DLOCK_NOOVERWRITE` and `D3DLOCK_READONLY` always
+    strip `D3DLOCK_DISCARD` on buffers regardless of pool or `allowDiscard`. -/
+theorem buffer_lock_readonly_and_nooverwrite_strip_discard (idx : Fin 128) :
+    let (d, r, n, _, _, _, _) := bufferLockSanitizeBits idx
+    let mask := (bufferLockSanitizePolicyAt idx).clearMask
+    (r = true ∨ n = true) →
+      (((mask &&& d3dLockDiscard) != 0) = d) := by
+  revert idx; decide
+
+-- ============================================================================
+-- Texture / Volume D3DPOOL_DEFAULT Lockability Gate (R-VERIF-20.7)
+-- ============================================================================
+
+/-- Wine `test_resource_access` (`device.c:13659`): on a base D3D9 device, a
+    `D3DPOOL_DEFAULT` texture/cube/volume subresource is only lockable if
+    created with `D3DUSAGE_DYNAMIC`. D3D9Ex devices relax the 0-usage gate, and
+    non-`DEFAULT` pools (`MANAGED`, `SYSTEMMEM`, `SCRATCH`) are always lockable. -/
+def semD3d9DefaultPoolTextureLockAllowed
+    (isExtended poolIsDefault isDynamic : Bool) : Bool :=
+  isExtended || !poolIsDefault || isDynamic
+
+/-- **R-VERIF-20.7**: Exact truth-table characterization of texture/volume
+    `D3DPOOL_DEFAULT` lockability across D3D9 vs D3D9Ex devices. -/
+theorem default_pool_texture_lock_policy_exact
+    (isEx isDef isDyn : Bool) :
+    semD3d9DefaultPoolTextureLockAllowed isEx isDef isDyn = false ↔
+      (isEx = false ∧ isDef = true ∧ isDyn = false) := by
+  cases isEx <;> cases isDef <;> cases isDyn <;> decide
 
 end Dxmt9Semantics.StateFormat

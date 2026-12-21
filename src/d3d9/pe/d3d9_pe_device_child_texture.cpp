@@ -1197,9 +1197,6 @@ public:
                                     isFullExtentBox(box, desc.width, desc.height, desc.depth))) {
         return D3DERR_INVALIDCALL;
       }
-      if ((flags & D3DLOCK_READONLY) && static_cast<D3DPOOL>(desc.pool) == D3DPOOL_DEFAULT) {
-        return D3DERR_INVALIDCALL;
-      }
     } else {
       flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     }
@@ -1442,8 +1439,6 @@ public:
                                       isFullExtentBox(box, desc.width, desc.height, desc.depth))) {
           return D3DERR_INVALIDCALL;
         }
-        if ((flags & D3DLOCK_READONLY) && (D3DPOOL)desc.pool == D3DPOOL_DEFAULT)
-          return D3DERR_INVALIDCALL;
       } else {
         flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
       }

@@ -270,6 +270,44 @@ void testMultithreadedResourceRegistrySafety() {
   renderThread.join();
 }
 
+void testPartialFillColorAndPackedYuvBlockGeometry() {
+  // Partial fillColor must never clobber pixel (0,0) outside the target rect.
+  Factory factory(BackendLimits{}, nullptr);
+  PresentParameters params{};
+  params.backBufferWidth = 16;
+  params.backBufferHeight = 16;
+  params.backBufferFormat = Format::A8R8G8B8;
+  params.windowed = true;
+  params.deviceWindow = Handle{11};
+  auto device = factory.createDevice(0, params);
+  SurfaceDesc sd{};
+  sd.width = 4;
+  sd.height = 4;
+  sd.format = Format::A8R8G8B8;
+  sd.pool = Pool::SystemMem;
+  auto surf = device->createSurface(sd);
+  surf->fillColor(nullptr, ColorRGBA{0.0f, 0.0f, 1.0f, 1.0f});
+  const Rect sub{2, 2, 4, 4};
+  surf->fillColor(&sub, ColorRGBA{1.0f, 0.0f, 0.0f, 1.0f});
+  const LockedRegion locked = surf->lockRect(nullptr, 0);
+  check(locked.data != nullptr && locked.pitch >= 16u, "locked surface valid");
+  const auto* base = static_cast<const u8*>(locked.data);
+  // Pixel (0,0) in A8R8G8B8 little-endian (B,G,R,A) must remain pure blue (255,0,0,255).
+  check(base[0] == 255u && base[1] == 0u && base[2] == 0u && base[3] == 255u,
+        "partial fillColor must not clobber pixel (0,0) outside rect");
+  // Pixel (2,2) must be red (0,0,255,255).
+  const auto* p22 = base + static_cast<size_t>(2u) * locked.pitch + 8u;
+  check(p22[0] == 0u && p22[1] == 0u && p22[2] == 255u && p22[3] == 255u,
+        "partial fillColor must fill pixels inside rect");
+  surf->unlockRect();
+
+  // Packed YUV block geometry must match Lean FormatLayoutSemantics (2x1@4B).
+  check(formatBlockWidth(Format::YUY2) == 2u && formatBlockBytes(Format::YUY2) == 4u,
+        "YUY2 block geometry must be 2x1 @ 4 bytes");
+  check(formatBlockWidth(Format::UYVY) == 2u && formatBlockBytes(Format::UYVY) == 4u,
+        "UYVY block geometry must be 2x1 @ 4 bytes");
+}
+
 }  // namespace
 
 int main() {
@@ -278,6 +316,7 @@ int main() {
     testCubeTextureSubresourceFlow();
     testAutogenUpdateTextureRegeneratesPhysicalMipPyramid();
     testMultithreadedResourceRegistrySafety();
+    testPartialFillColorAndPackedYuvBlockGeometry();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

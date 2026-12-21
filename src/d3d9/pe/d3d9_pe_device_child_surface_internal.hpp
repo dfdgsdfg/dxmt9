@@ -204,16 +204,10 @@ inline bool isFullExtentBox(const D3DBOX* box, UINT width, UINT height, UINT dep
          box->Bottom == height && box->Back == depth;
 }
 
-// Wine d3d9 test_resource_access (base-pool variant, device.c:13659): on a
-// non-Ex device, a DEFAULT-pool surface is only lockable if the underlying
-// resource was created with D3DUSAGE_DYNAMIC. RENDERTARGET / DEPTHSTENCIL /
-// 0-usage DEFAULT surfaces return D3DERR_INVALIDCALL from Lock. Ex devices
-// relax the 0-usage case (covered by test_resource_access_ex_pool_policy).
-// Callers pass `is_ex=true` to skip the gate entirely.
-inline bool defaultPoolLockAllowed(uint32_t pool, DWORD usage, bool is_ex) {
-  if (is_ex) return true;
-  if (pool != D3DPOOL_DEFAULT) return true;
-  return (usage & D3DUSAGE_DYNAMIC) != 0;
+// Backed by Lean 4 SSOT `semD3d9DefaultPoolTextureLockAllowed` (R-VERIF-20.7).
+inline bool defaultPoolLockAllowed(uint32_t pool, DWORD usage, bool is_ex) noexcept {
+  return dxmt9::d3d9::defaultPoolTextureLockAllowed(is_ex, pool == D3DPOOL_DEFAULT,
+                                                    (usage & D3DUSAGE_DYNAMIC) != 0u);
 }
 
 // Returns true if the device that owns this child resource was created via
@@ -236,34 +230,15 @@ inline bool formatIsBlockCompressed(uint32_t fmt) {
   return info.has_value() && info->compressed;
 }
 
-// Bytes-per-pixel for the small set of formats the conformance lock-box
-// tests exercise. Returns 0 for unknown / block-compressed formats — the
-// caller must skip the offset adjustment in that case.
-inline uint32_t formatBytesPerPixel(uint32_t fmt) {
-  switch (fmt) {
-    case D3DFMT_A8R8G8B8:
-    case D3DFMT_X8R8G8B8:
-    case D3DFMT_A8B8G8R8:
-    case D3DFMT_X8B8G8R8:
-      return 4;
-    case D3DFMT_R8G8B8:
-      return 3;
-    case D3DFMT_A1R5G5B5:
-    case D3DFMT_X1R5G5B5:
-    case D3DFMT_R5G6B5:
-    case D3DFMT_A4R4G4B4:
-    case D3DFMT_X4R4G4B4:
-    case D3DFMT_A8L8:
-    case D3DFMT_V8U8:
-    case D3DFMT_A8P8:
-      return 2;
-    case D3DFMT_A8:
-    case D3DFMT_L8:
-    case D3DFMT_P8:
-      return 1;
-    default:
-      return 0;
+// Bytes-per-pixel for uncompressed single-pixel formats backed by Lean 4 SSOT
+// `lookupD3d9FormatLayout` (R-VERIF-34). Returns 0 for unknown, compressed,
+// or subsampled formats so callers skip linear BPP offset math.
+inline uint32_t formatBytesPerPixel(uint32_t fmt) noexcept {
+  const auto info = dxmt9::d3d9::generated::lookupD3d9FormatLayout(fmt);
+  if (!info.has_value() || info->compressed || info->blockWidth != 1u || info->blockHeight != 1u) {
+    return 0u;
   }
+  return info->blockBytes;
 }
 
 inline bool loadSurfaceDesc(D9CSurface* surface, D9CSurfaceDesc& desc) {

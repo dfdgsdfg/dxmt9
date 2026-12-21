@@ -268,7 +268,9 @@ bool isCompressedFormat(Format format) {
 }
 
 u32 formatBlockWidth(Format format) {
-  return isCompressedFormatImpl(format) ? 4u : 1u;
+  if (isCompressedFormatImpl(format)) return 4u;
+  if (isPackedYuvFormat(format)) return 2u;
+  return 1u;
 }
 
 u32 formatBlockHeight(Format format) {
@@ -288,6 +290,9 @@ u32 formatBlockBytes(Format format) {
     case Format::ATI2:
     case Format::BC5:
       return 16;
+    case Format::YUY2:
+    case Format::UYVY:
+      return 4;
     default:
       return bytesPerPixel(format);
   }

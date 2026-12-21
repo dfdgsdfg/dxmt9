@@ -5,6 +5,7 @@
 // DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean
 
 #include <cstdint>
+#include <optional>
 
 namespace dxmt9::d3d9::generated {
 
@@ -42,6 +43,19 @@ enum class PresentValidationResult : std::uint8_t {
 [[nodiscard]] inline constexpr std::uint32_t normalizeBackBufferCount(
     std::uint32_t rawCount) noexcept {
   return rawCount == 0u ? 1u : rawCount;
+}
+
+// Proved extraFrontbuffer adjustment preserving D3DSWAPEFFECT_COPY <= 1 (R-VERIF-39.4).
+[[nodiscard]] inline constexpr std::uint32_t effectiveBackBufferCountWithExtraFrontbuffer(
+    std::uint32_t swapEffect, std::uint32_t count, bool extraFrontbuffer) noexcept {
+  return (extraFrontbuffer && swapEffect != 3u /* COPY */ && count < 3u) ? (count + 1u) : count;
+}
+
+// Proved D3D9Ex SetMaximumFrameLatency contract (R-VERIF-39.5): 0 -> 3, 1..30 -> req, >30 -> nullopt.
+[[nodiscard]] inline constexpr std::optional<std::uint32_t> normalizeMaxFrameLatency(
+    std::uint32_t requested) noexcept {
+  if (requested > 30u) return std::nullopt;
+  return requested == 0u ? 3u : requested;
 }
 
 [[nodiscard]] inline constexpr PresentValidationResult validatePresentParameters(

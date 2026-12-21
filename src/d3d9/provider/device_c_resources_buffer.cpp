@@ -239,9 +239,15 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
 
 extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t size, void** data,
                                       uint32_t flags) {
+  const auto& rtCfg = dxmt9::util::runtimeConfig();
   flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
-  flags = dxmt9::util::generated::effectiveBufferLockFlags(
-      flags, dxmt9::util::runtimeConfig().allowDiscard);
+  flags = dxmt9::util::generated::effectiveBufferLockFlags(flags, rtCfg.allowDiscard);
+  if (b && b->obj) {
+    const auto& preDesc = b->obj->desc();
+    flags = dxmt9::d3d9::sanitizeD3d9BufferLockFlags(
+        flags, preDesc.pool == dxmt9::core::Pool::Default,
+        (preDesc.usage & dxmt9::core::UsageDynamic) != 0u, rtCfg.allowDiscard);
+  }
   if (!dxmt9::d3d9::drainDirectQueueForBufferLock(b, flags)) {
     if (data) *data = nullptr;
     return dxmt9::core::D3DERR_DEVICELOST;
@@ -257,10 +263,9 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   const auto& desc = b->obj->desc();
-  if (offset > desc.size || (size != 0u && size > desc.size - offset)) {
+  if (offset > desc.size || (!rtCfg.ignoreLockBounds && size != 0u && size > desc.size - offset)) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  const auto& rtCfg = dxmt9::util::runtimeConfig();
   const uint32_t actualSize = dxmt9::util::generated::effectiveBufferLockSize(
       desc.size, offset, size, rtCfg.ignoreLockBounds);
   const uint64_t handle = bufferHandleValue(b);

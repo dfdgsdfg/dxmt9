@@ -273,6 +273,9 @@ lookupShaderReadSwizzle(core::Format format) noexcept {
     case core::Format::X1R5G5B5:
       return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
                                                 metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
+    case core::Format::A4R4G4B4:
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Green, metal_base::TextureSwizzle::Blue,
+                                                metal_base::TextureSwizzle::Alpha, metal_base::TextureSwizzle::Red};
     case core::Format::G16R16F:
       return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
                                                 metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};

@@ -897,7 +897,6 @@ void test_ex_frame_latency_state(const struct d3d9_api* api) {
   if (SUCCEEDED(hr)) CHECK_TRUE(latency == 3);
 
   CHECK_HR(IDirect3DDevice9Ex_GetMaximumFrameLatency(device, NULL), D3DERR_INVALIDCALL);
-  CHECK_HR(IDirect3DDevice9Ex_SetMaximumFrameLatency(device, 0), D3DERR_INVALIDCALL);
   CHECK_HR(IDirect3DDevice9Ex_SetMaximumFrameLatency(device, 31), D3DERR_INVALIDCALL);
 
   CHECK_HR(IDirect3DDevice9Ex_SetMaximumFrameLatency(device, 1), D3D_OK);
@@ -906,8 +905,9 @@ void test_ex_frame_latency_state(const struct d3d9_api* api) {
   CHECK_HR(hr, D3D_OK);
   CHECK_TRUE(latency == 1);
 
-  CHECK_HR(IDirect3DDevice9Ex_SetMaximumFrameLatency(device, 3), D3D_OK);
-  latency = 0;
+  /* Wine dlls/d3d9/tests/d3d9ex.c:4211-4216: latency 0 resets to default (3). */
+  CHECK_HR(IDirect3DDevice9Ex_SetMaximumFrameLatency(device, 0), D3D_OK);
+  latency = 0xdeadbeef;
   hr = IDirect3DDevice9Ex_GetMaximumFrameLatency(device, &latency);
   CHECK_HR(hr, D3D_OK);
   CHECK_TRUE(latency == 3);

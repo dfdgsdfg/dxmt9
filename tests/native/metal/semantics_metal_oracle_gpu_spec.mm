@@ -630,6 +630,18 @@ fragment float4 fs_const() {
             std::fabs(pxX1[2]) < 0.02f && std::fabs(pxX1[3] - 1.0f) < 1.0e-5f,
         "X1R5G5B5 GPU readback failed to force alpha=1.0 despite X1=0 in memory");
 
+  // 3a''. A4R4G4B4: D3D9 [15:12]=A(1=1/15), [11:8]=R(15=1.0), [7:4]=G(8=8/15), [3:0]=B(2=2/15)
+  // Metal ABGR4Unorm is LSB->MSB [3:0]=A, [7:4]=B, [11:8]=G, [15:12]=R, so the proved
+  // (G, B, A, R) shader-read swizzle MUST reconstruct exact (R, G, B, A) on Apple Silicon GPU!
+  const std::uint16_t a4Val =
+      static_cast<std::uint16_t>((1u << 12u) | (15u << 8u) | (8u << 4u) | 2u);
+  const std::uint16_t a4Bytes[4] = {a4Val, a4Val, a4Val, a4Val};
+  const auto pxA4 = sampleSwizzled(core::Format::A4R4G4B4, a4Bytes, 4);
+  check(std::fabs(pxA4[0] - 1.0f) < 0.02f && std::fabs(pxA4[1] - (8.0f / 15.0f)) < 0.02f &&
+            std::fabs(pxA4[2] - (2.0f / 15.0f)) < 0.02f &&
+            std::fabs(pxA4[3] - (1.0f / 15.0f)) < 0.02f,
+        "A4R4G4B4 GPU readback failed (G,B,A,R) swizzle over ABGR4Unorm");
+
   // 3b. L8: L=153(0.6) -> MUST read (0.6, 0.6, 0.6, 1.0)
   const std::uint8_t l8Bytes[4] = {153, 153, 153, 153};
   const auto pxL8 = sampleSwizzled(core::Format::L8, l8Bytes, 2);

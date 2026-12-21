@@ -45,6 +45,11 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.StateFormat.format_swizzle_preserves_d3d9_rgba
 #print axioms Dxmt9Semantics.StateFormat.x8_formats_force_alpha_one
 #print axioms Dxmt9Semantics.StateFormat.x1r5g5b5_forces_alpha_one
+#print axioms Dxmt9Semantics.StateFormat.ati2_3dc_swizzle_sound
+#print axioms Dxmt9Semantics.StateFormat.a4r4g4b4_abgr4_swizzle_sound
+#print axioms Dxmt9Semantics.StateFormat.buggy_a4r4g4b4_identity_swizzle_rotates_channels_refuted
+#print axioms Dxmt9Semantics.StateFormat.packed_16bit_layout_preserves_d3d9
+#print axioms Dxmt9Semantics.StateFormat.packed_10bit_layout_preserves_d3d9
 #print axioms Dxmt9Semantics.StateFormat.format_aspects_sound
 #print axioms Dxmt9Semantics.StateFormat.compare_function_preserves_d3d9
 #print axioms Dxmt9Semantics.StateFormat.blend_operation_preserves_d3d9
@@ -64,6 +69,11 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.StateFormat.surface_lock_discard_dynamic_default_full_preserves
 #print axioms Dxmt9Semantics.StateFormat.surface_lock_discard_non_dynamic_or_partial_strips
 #print axioms Dxmt9Semantics.StateFormat.witcher2_managed_discard_accepted_and_stripped
+#print axioms Dxmt9Semantics.StateFormat.buffer_lock_non_default_strips_discard_and_nooverwrite
+#print axioms Dxmt9Semantics.StateFormat.buffer_lock_allow_discard_false_always_strips_discard
+#print axioms Dxmt9Semantics.StateFormat.buffer_lock_dynamic_strips_donotwait
+#print axioms Dxmt9Semantics.StateFormat.buffer_lock_readonly_and_nooverwrite_strip_discard
+#print axioms Dxmt9Semantics.StateFormat.default_pool_texture_lock_policy_exact
 #print axioms Dxmt9Semantics.StateFormat.unnormalized_discard_nooverwrite_clobbers_offset
 
 -- Phase B.1 (R-VERIF-23): Vertex Declaration & Stream-Source Instancing Semantics
@@ -207,6 +217,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.FormatLayout.lock_subrect_offset_in_bounds
 #print axioms Dxmt9Semantics.FormatLayout.lock_subrect_full_rect_zero_offset
 #print axioms Dxmt9Semantics.FormatLayout.uma_direct_upload_layout_agrees_with_core
+#print axioms Dxmt9Semantics.FormatLayout.stencil_format_implies_depth_format
 
 -- R-VERIF-35: D3D9 Format Capabilities, CheckDeviceFormat & MSAA Soundness
 #print axioms Dxmt9Semantics.FormatCaps.check_format_rt_implies_valid_metal_color
@@ -257,6 +268,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.PresentParams.present_interval_exact_whitelist
 #print axioms Dxmt9Semantics.PresentParams.resetex_mode_windowed_fullscreen_xor
 #print axioms Dxmt9Semantics.PresentParams.normalize_backbuffer_count_positive
+#print axioms Dxmt9Semantics.PresentParams.extra_frontbuffer_preserves_copy_swap_effect_bound
+#print axioms Dxmt9Semantics.PresentParams.normalize_max_frame_latency_exact
+#print axioms Dxmt9Semantics.PresentParams.buggy_max_frame_latency_rejecting_zero_refuted
 
 -- R-VERIF-40: Transform Matrix Stack, MultiplyTransform & Normal Matrix Algebra
 #print axioms Dxmt9Semantics.TransformMatrix.mat4_mul_assoc
@@ -291,6 +305,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ResourceCreate.buffer_rejects_scratch_and_offscreen_rejects_managed
 #print axioms Dxmt9Semantics.ResourceCreate.shared_handle_non_ex_always_not_impl
 #print axioms Dxmt9Semantics.ResourceCreate.shared_handle_ex_pool_policy_exact
+#print axioms Dxmt9Semantics.ResourceCreate.buffer_and_volume_reject_invalid_usages
+#print axioms Dxmt9Semantics.ResourceCreate.rt_ds_bind_validation_sound
+#print axioms Dxmt9Semantics.ResourceCreate.buggy_bind_time_msaa_mismatch_deadlocks_switch_refuted
 
 -- F-BACK-1: MRT Blend, SEPARATEALPHABLEND, COLORWRITEENABLE, MULTISAMPLEMASK & PSO Key Canonicalization
 #print axioms Dxmt9Semantics.BlendMrtPso.canonicalize_blend_key_idempotent

@@ -233,6 +233,83 @@ void testStateFormatSemanticsDifferential(const std::string& oraclePath,
                    std::to_string(full));
   }
 
+  // 3i. Exhaustive 128 buffer D3DLOCK_* pool/usage/config sanitize states (R-VERIF-20.6)
+  for (std::uint32_t idx = 0u; idx < 128u; ++idx) {
+    cmds.push_back(
+        "BUFFER_LOCK_SANITIZE " + std::to_string((idx & 1u) ? 1u : 0u) + " " +
+        std::to_string((idx & 2u) ? 1u : 0u) + " " + std::to_string((idx & 4u) ? 1u : 0u) + " " +
+        std::to_string((idx & 8u) ? 1u : 0u) + " " + std::to_string((idx & 16u) ? 1u : 0u) + " " +
+        std::to_string((idx & 32u) ? 1u : 0u) + " " + std::to_string((idx & 64u) ? 1u : 0u));
+  }
+
+  // 3j. Exhaustive 8 texture/volume DEFAULT-pool lockability states (R-VERIF-20.7)
+  for (std::uint32_t idx = 0u; idx < 8u; ++idx) {
+    cmds.push_back("DEFAULT_TEX_LOCK " + std::to_string((idx & 1u) ? 1u : 0u) + " " +
+                   std::to_string((idx & 2u) ? 1u : 0u) + " " +
+                   std::to_string((idx & 4u) ? 1u : 0u));
+  }
+
+  // 3k. Exhaustive RT/DS bind-time validation (F-CORE-1.5)
+  const std::array<std::uint32_t, 4> rtDsUsages{{0u, 0x1u, 0x2u, 0x3u}};
+  for (std::uint32_t slot = 0u; slot <= 4u; ++slot) {
+    for (unsigned hasSurf = 0u; hasSurf <= 1u; ++hasSurf) {
+      for (std::uint32_t pool = 0u; pool <= 3u; ++pool) {
+        for (std::uint32_t u : rtDsUsages) {
+          cmds.push_back("RT_DS_BIND 0 " + std::to_string(slot) + " " + std::to_string(hasSurf) +
+                         " " + std::to_string(pool) + " " + std::to_string(u));
+        }
+      }
+    }
+  }
+  for (unsigned hasSurf = 0u; hasSurf <= 1u; ++hasSurf) {
+    for (std::uint32_t pool = 0u; pool <= 3u; ++pool) {
+      for (std::uint32_t u : rtDsUsages) {
+        cmds.push_back("RT_DS_BIND 1 0 " + std::to_string(hasSurf) + " " + std::to_string(pool) +
+                       " " + std::to_string(u));
+      }
+    }
+  }
+
+  // 3l. SetMaximumFrameLatency normalization (R-VERIF-39.5)
+  for (std::uint32_t req = 0u; req <= 35u; ++req) {
+    cmds.push_back("MAX_FRAME_LATENCY " + std::to_string(req));
+  }
+
+  // 3m. extraFrontbuffer BackBufferCount invariant (R-VERIF-39.4)
+  for (std::uint32_t se = 0u; se <= 6u; ++se) {
+    for (std::uint32_t cnt = 0u; cnt <= 4u; ++cnt) {
+      for (unsigned extra = 0u; extra <= 1u; ++extra) {
+        cmds.push_back("EXTRA_FRONTBUFFER " + std::to_string(se) + " " + std::to_string(cnt) + " " +
+                       std::to_string(extra));
+      }
+    }
+  }
+
+  // 3n. Raw D3DFORMAT depth-stencil & stencil-aspect classifiers (R-VERIF-34.3)
+  const std::array<std::uint32_t, 18> depthStencilCheckFmts{{
+      0u,
+      21u,
+      22u,
+      26u,
+      70u,
+      71u,
+      73u,
+      75u,
+      77u,
+      79u,
+      80u,
+      82u,
+      83u,
+      84u,
+      0x36314644u,
+      0x34324644u,
+      0x5A544E49u,
+      0x31545844u,
+  }};
+  for (std::uint32_t f : depthStencilCheckFmts) {
+    cmds.push_back("D3D_DEPTH_STENCIL_FMT " + std::to_string(f));
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0;
 
@@ -357,6 +434,85 @@ void testStateFormatSemanticsDifferential(const std::string& oraclePath,
       }
       CHECK_EQ(outFlags, expectedFlags);
     }
+  }
+
+  // 3i. Buffer D3DLOCK_* sanitization policy (R-VERIF-20.6)
+  for (std::uint32_t i = 0u; i < 128u; ++i) {
+    unsigned expClearMask = 0xdeadbeefu;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expClearMask), 1);
+    std::uint32_t raw = dxmt9::d3d9::kD3DLockNoSysLock;
+    if ((i & 1u) != 0u) raw |= dxmt9::d3d9::kD3DLockDiscard;
+    if ((i & 2u) != 0u) raw |= dxmt9::d3d9::kD3DLockReadOnly;
+    if ((i & 4u) != 0u) raw |= dxmt9::d3d9::kD3DLockNoOverwrite;
+    if ((i & 8u) != 0u) raw |= dxmt9::d3d9::kD3DLockDoNotWait;
+    const std::uint32_t actual = dxmt9::d3d9::sanitizeD3d9BufferLockFlags(
+        raw, (i & 16u) != 0u, (i & 32u) != 0u, (i & 64u) != 0u);
+    CHECK_EQ(actual, raw & ~expClearMask);
+  }
+
+  // 3j. Texture/volume DEFAULT-pool lockability gate (R-VERIF-20.7)
+  for (std::uint32_t i = 0u; i < 8u; ++i) {
+    unsigned expAllowed = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expAllowed), 1);
+    const bool actual =
+        dxmt9::d3d9::defaultPoolTextureLockAllowed((i & 1u) != 0u, (i & 2u) != 0u, (i & 4u) != 0u);
+    CHECK_EQ(actual ? 1u : 0u, expAllowed);
+  }
+
+  // 3k. RT/DS bind-time validation (F-CORE-1.5)
+  for (std::uint32_t slot = 0u; slot <= 4u; ++slot) {
+    for (unsigned hasSurf = 0u; hasSurf <= 1u; ++hasSurf) {
+      for (std::uint32_t pool = 0u; pool <= 3u; ++pool) {
+        for (std::uint32_t u : rtDsUsages) {
+          unsigned expOk = 99u;
+          CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expOk), 1);
+          CHECK_EQ(dxmt9::d3d9::generated::validateRenderTargetBind(slot, hasSurf != 0u, pool, u)
+                       ? 1u
+                       : 0u,
+                   expOk);
+        }
+      }
+    }
+  }
+  for (unsigned hasSurf = 0u; hasSurf <= 1u; ++hasSurf) {
+    for (std::uint32_t pool = 0u; pool <= 3u; ++pool) {
+      for (std::uint32_t u : rtDsUsages) {
+        unsigned expOk = 99u;
+        CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expOk), 1);
+        CHECK_EQ(dxmt9::d3d9::generated::validateDepthStencilBind(hasSurf != 0u, pool, u) ? 1u : 0u,
+                 expOk);
+      }
+    }
+  }
+
+  // 3l. SetMaximumFrameLatency normalization (R-VERIF-39.5)
+  for (std::uint32_t req = 0u; req <= 35u; ++req) {
+    unsigned expValid = 99u, expVal = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &expValid, &expVal), 2);
+    const auto actual = dxmt9::d3d9::generated::normalizeMaxFrameLatency(req);
+    CHECK_EQ(actual.has_value() ? 1u : 0u, expValid);
+    if (actual.has_value()) CHECK_EQ(*actual, expVal);
+  }
+
+  // 3m. extraFrontbuffer BackBufferCount invariant (R-VERIF-39.4)
+  for (std::uint32_t se = 0u; se <= 6u; ++se) {
+    for (std::uint32_t cnt = 0u; cnt <= 4u; ++cnt) {
+      for (unsigned extra = 0u; extra <= 1u; ++extra) {
+        unsigned expEff = 99u;
+        CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expEff), 1);
+        CHECK_EQ(dxmt9::d3d9::generated::effectiveBackBufferCountWithExtraFrontbuffer(se, cnt,
+                                                                                      extra != 0u),
+                 expEff);
+      }
+    }
+  }
+
+  // 3n. Raw D3DFORMAT depth-stencil & stencil-aspect classifiers (R-VERIF-34.3)
+  for (std::uint32_t f : depthStencilCheckFmts) {
+    unsigned expDepth = 99u, expStencil = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &expDepth, &expStencil), 2);
+    CHECK_EQ(dxmt9::d3d9::generated::isDepthStencilD3dFormat(f) ? 1u : 0u, expDepth);
+    CHECK_EQ(dxmt9::d3d9::generated::hasStencilD3dFormat(f) ? 1u : 0u, expStencil);
   }
   CHECK_EQ(idx, responses.size());
 }

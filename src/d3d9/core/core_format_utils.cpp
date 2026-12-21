@@ -241,19 +241,22 @@ bool writeBmpScreenshot(const std::string& path, Format format, u32 width, u32 h
 
 void fillBuffer(std::span<u8> bytes, u32 pitch, u32 width, u32 height, Format format,
                 const Rect* rect, ColorRGBA color) {
-  if (bytes.empty() || !encodeColor(format, color, bytes.data())) {
+  if (bytes.empty()) {
     return;
   }
 
-  const i32 left = rect ? std::max(0, rect->left) : 0;
-  const i32 top = rect ? std::max(0, rect->top) : 0;
-  const i32 right = rect ? std::min<i32>(width, rect->right) : static_cast<i32>(width);
-  const i32 bottom = rect ? std::min<i32>(height, rect->bottom) : static_cast<i32>(height);
   const u32 bpp = bytesPerPixel(format);
+  if (bpp == 0u) {
+    return;
+  }
   std::vector<u8> pixel(bpp);
   if (!encodeColor(format, color, pixel.data())) {
     return;
   }
+  const i32 left = rect ? std::max(0, rect->left) : 0;
+  const i32 top = rect ? std::max(0, rect->top) : 0;
+  const i32 right = rect ? std::min<i32>(width, rect->right) : static_cast<i32>(width);
+  const i32 bottom = rect ? std::min<i32>(height, rect->bottom) : static_cast<i32>(height);
   for (i32 y = top; y < bottom; ++y) {
     u8* row = bytes.data() + static_cast<size_t>(y) * pitch;
     for (i32 x = left; x < right; ++x) {

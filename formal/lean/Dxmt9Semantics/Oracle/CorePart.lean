@@ -186,6 +186,62 @@ def handleCorePart? (toks : Array String) : Option String :=
           s!"{bool01 pol.rejectInvalidCall} {bool01 pol.clearDiscard}"
         | _, _, _, _, _, _ => "ERR"
       else "ERR"
+    | "BUFFER_LOCK_SANITIZE" =>
+      -- BUFFER_LOCK_SANITIZE <d> <r> <n> <w> <p> <dyn> <allow> -> <clearMask>
+      if toks.size == 8 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat? with
+        | some d, some r, some n, some w, some p, some dyn, some allow =>
+          let pol := semD3d9BufferLockSanitizePolicy (d != 0) (r != 0) (n != 0)
+            (w != 0) (p != 0) (dyn != 0) (allow != 0)
+          s!"{pol.clearMask}"
+        | _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "DEFAULT_TEX_LOCK" =>
+      -- DEFAULT_TEX_LOCK <ex> <def> <dyn> -> <allowed01>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? with
+        | some ex, some defP, some dyn =>
+          s!"{bool01 (semD3d9DefaultPoolTextureLockAllowed (ex != 0) (defP != 0) (dyn != 0))}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "RT_DS_BIND" =>
+      -- RT_DS_BIND <isDs> <idx> <hasSurf> <pool> <usage> -> <valid01>
+      if toks.size == 6 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat? with
+        | some isDs, some idx, some hasSurf, some pool, some usage =>
+          let ok :=
+            if isDs != 0 then validateDepthStencilBind (hasSurf != 0) pool usage
+            else validateRenderTargetBind idx (hasSurf != 0) pool usage
+          s!"{bool01 ok}"
+        | _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "MAX_FRAME_LATENCY" =>
+      -- MAX_FRAME_LATENCY <req> -> <valid01> <normalized>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some req =>
+          match normalizeMaxFrameLatency req with
+          | some v => s!"1 {v}"
+          | none => "0 0"
+        | none => "ERR"
+      else "ERR"
+    | "EXTRA_FRONTBUFFER" =>
+      -- EXTRA_FRONTBUFFER <swapEffect> <count> <extra01> -> <effectiveCount>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? with
+        | some se, some cnt, some extra =>
+          s!"{effectiveBackBufferCountWithExtraFrontbuffer se cnt (extra != 0)}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "D3D_DEPTH_STENCIL_FMT" =>
+      -- D3D_DEPTH_STENCIL_FMT <d3dFmt> -> <isDepth01> <hasStencil01>
+      if toks.size == 2 then
+        match toks[1]!.toNat? with
+        | some f => s!"{bool01 (isDepthStencilD3dFormat f)} {bool01 (hasStencilD3dFormat f)}"
+        | none => "ERR"
+      else "ERR"
     | "SM3_VARYING" =>
       -- SM3_VARYING <qUsage> <qIdx> <u0> <i0> ... ->
       --   <trimKind> <trimLocn> <trimExtra> <untrimKind> <untrimLocn> <untrimExtra>

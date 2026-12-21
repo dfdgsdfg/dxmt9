@@ -97,4 +97,25 @@ using generated::BufferLockIntent;
   return true;
 }
 
+// Buffer D3DLOCK_* pool/usage/config sanitization backed by Lean 4 SSOT
+// `Dxmt9Semantics.StateFormat.semD3d9BufferLockSanitizePolicy` (R-VERIF-20.6).
+[[nodiscard]] constexpr std::uint32_t sanitizeD3d9BufferLockFlags(std::uint32_t rawFlags,
+                                                                  bool poolIsDefault,
+                                                                  bool isDynamic,
+                                                                  bool allowDiscard) noexcept {
+  const std::uint32_t clearMask =
+      generated::kD3d9BufferLockSanitizeClearMaskTable[generated::d3d9BufferLockSanitizeTableIndex(
+          (rawFlags & kD3DLockDiscard) != 0u, (rawFlags & kD3DLockReadOnly) != 0u,
+          (rawFlags & kD3DLockNoOverwrite) != 0u, (rawFlags & kD3DLockDoNotWait) != 0u,
+          poolIsDefault, isDynamic, allowDiscard)];
+  return rawFlags & ~clearMask;
+}
+
+// Texture/volume D3DPOOL_DEFAULT lockability gate backed by Lean 4 SSOT
+// `Dxmt9Semantics.StateFormat.semD3d9DefaultPoolTextureLockAllowed` (R-VERIF-20.7).
+[[nodiscard]] constexpr bool defaultPoolTextureLockAllowed(bool isExtended, bool poolIsDefault,
+                                                           bool isDynamic) noexcept {
+  return generated::defaultPoolTextureLockAllowed(isExtended, poolIsDefault, isDynamic);
+}
+
 }  // namespace dxmt9::d3d9

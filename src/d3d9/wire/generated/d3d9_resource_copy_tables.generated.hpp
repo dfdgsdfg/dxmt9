@@ -171,10 +171,12 @@ enum class ResourceCreateStatus : std::uint8_t {
   const bool isRt = (usage & 0x00000001u) != 0u;
   const bool isDs = (usage & 0x00000002u) != 0u;
   const bool isDyn = (usage & 0x00000200u) != 0u;
+  const bool isAutogen = (usage & 0x00000400u) != 0u;
   switch (kind) {
     case ResourceKind::VertexBuffer:
     case ResourceKind::IndexBuffer:
       if (pool == 3u /* SCRATCH */) return false;
+      if (isRt || isDs || isAutogen) return false;
       if (isDyn && pool == 1u /* MANAGED */) return false;
       return true;
     case ResourceKind::OffscreenPlainSurface:
@@ -182,8 +184,11 @@ enum class ResourceCreateStatus : std::uint8_t {
     case ResourceKind::RenderTargetSurface:
     case ResourceKind::DepthStencilSurface:
       return pool == 0u /* DEFAULT */;
-    case ResourceKind::Texture2D:
     case ResourceKind::VolumeTexture:
+      if (isRt || isDs) return false;
+      if (isDyn && (pool == 1u || pool == 3u)) return false;
+      return true;
+    case ResourceKind::Texture2D:
     case ResourceKind::CubeTexture:
       if ((isRt || isDs) && pool != 0u) return false;
       if ((isRt || isDs) && isDyn) return false;
@@ -191,6 +196,24 @@ enum class ResourceCreateStatus : std::uint8_t {
       return true;
   }
   return false;
+}
+
+// Proved RT/DS bind-time validation (F-CORE-1.5): intentionally independent
+// of the opposite attachment's MultiSampleType so MSAA <-> non-MSAA target
+// switches never deadlock.
+[[nodiscard]] inline constexpr bool validateRenderTargetBind(
+    std::uint32_t idx, bool hasSurf, std::uint32_t pool, std::uint32_t usage) noexcept {
+  if (idx >= 4u) return false;
+  if (idx == 0u && !hasSurf) return false;
+  if (!hasSurf) return true;
+  return pool == 0u /* DEFAULT */ && (usage & 0x00000001u /* RT */) != 0u &&
+         (usage & 0x00000002u /* DS */) == 0u;
+}
+
+[[nodiscard]] inline constexpr bool validateDepthStencilBind(
+    bool hasSurf, std::uint32_t pool, std::uint32_t usage) noexcept {
+  if (!hasSurf) return true;
+  return pool == 0u /* DEFAULT */ && (usage & 0x00000002u /* DS */) != 0u;
 }
 
 [[nodiscard]] inline constexpr ResourceCreateStatus validateSharedHandle(

@@ -5,6 +5,8 @@
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
 #include "d3d9_pe_sparse_iteration.hpp"
+#include "wire/generated/d3d9_format_layout_tables.generated.hpp"
+#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
 // QueryInterface is the key function, so the retained inline hot entries
 // (including D3D9DeviceImpl::Present) and the vtable are emitted by this TU.
@@ -208,6 +210,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSamplerState(DWORD sampler, D3DSAMP
   using namespace dxmt9::d3d9::pe;
   dxmt9DeviceDebugLog("device_set_sampler_state device=%p sampler=%u type=%u value=0x%x", this,
                       (unsigned)sampler, (unsigned)type, (unsigned)value);
+  if (sampler == D3DDMAPSAMPLER) {
+    return S_OK;
+  }
   SamplerIndex samplerIndexKeyVal{};
   if (!samplerIndexKey(sampler, samplerIndexKeyVal)) {
     return D3DERR_INVALIDCALL;
@@ -341,6 +346,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTexture(DWORD stage,
     return D3DERR_DEVICELOST;
   }
   dxmt9DeviceDebugLog("device_set_texture device=%p stage=%u tex=%p", this, (unsigned)stage, pTex);
+  if (stage == D3DDMAPSAMPLER) {
+    return S_OK;
+  }
   uint32_t textureSlot = 0;
   if (!fragmentTextureStageSlot(stage, textureSlot)) return D3DERR_INVALIDCALL;
   if (__builtin_expect(isIdlePhase, 1)) {
@@ -810,11 +818,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
       }
     }
     if (haveDsDesc) {
-      constexpr std::uint32_t kFmtIntz = MAKEFOURCC('I', 'N', 'T', 'Z');
-      const bool hasStencil = dsDesc.format == D3DFMT_D15S1 || dsDesc.format == D3DFMT_D24S8 ||
-                              dsDesc.format == D3DFMT_D24X4S4 || dsDesc.format == D3DFMT_D24FS8 ||
-                              dsDesc.format == kFmtIntz;
-      if (!hasStencil) {
+      if (!dxmt9::d3d9::generated::hasStencilD3dFormat(dsDesc.format)) {
         return D3DERR_INVALIDCALL;
       }
     }
@@ -1946,8 +1950,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
   }
   dxmt9DeviceDebugLog("device_set_render_target device=%p idx=%u surf=%p", this, (unsigned)idx,
                       pSurf);
-  if (idx >= 4) return D3DERR_INVALIDCALL;
-  if (idx == 0u && !pSurf) return D3DERR_INVALIDCALL;
+  if (!dxmt9::d3d9::generated::validateRenderTargetBind(idx, pSurf != nullptr, D3DPOOL_DEFAULT,
+                                                        D3DUSAGE_RENDERTARGET)) {
+    return D3DERR_INVALIDCALL;
+  }
   if (__builtin_expect(isIdlePhase && idx > 0u && rtSlotExplicit_[idx] && rtSlots_[idx] == pSurf,
                        0)) {
     return S_OK;
@@ -1960,17 +1966,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
   if (pSurf) {
     const HRESULT descHr = pSurf->GetDesc(&primaryDesc);
     if (FAILED(descHr)) return descHr;
-    if (primaryDesc.Pool != D3DPOOL_DEFAULT || (primaryDesc.Usage & D3DUSAGE_RENDERTARGET) == 0u ||
-        (primaryDesc.Usage & D3DUSAGE_DEPTHSTENCIL) != 0u) {
+    // Backed by Lean 4 SSOT `validateRenderTargetBind` (F-CORE-1.5): intentionally
+    // independent of the currently-bound DS MultiSampleType so MSAA <-> non-MSAA
+    // RT+DS switching never deadlocks.
+    if (!dxmt9::d3d9::generated::validateRenderTargetBind(
+            idx, true, static_cast<std::uint32_t>(primaryDesc.Pool),
+            static_cast<std::uint32_t>(primaryDesc.Usage))) {
       return D3DERR_INVALIDCALL;
-    }
-    if (idx == 0u && dsSurfaceExplicit_ && dsSurface_) {
-      D9CSurfaceDesc dsDesc{};
-      const bool haveDsDesc = D3D9PeGetCachedSurfaceDesc(dsSurface_, &dsDesc);
-      if (haveDsDesc &&
-          dsDesc.multiSampleType != static_cast<std::uint32_t>(primaryDesc.MultiSampleType)) {
-        return D3DERR_INVALIDCALL;
-      }
     }
   }
   if (recorderState_.stateBlockTransaction.isRecording()) {
@@ -2031,19 +2033,10 @@ D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurface9* pSurf) noexcept {
     const bool haveDsDesc = D3D9PeGetCachedSurfaceDesc(pSurf, &dsDesc) ||
                             (dsRaw && SUCCEEDED(hr32(dxmt9c_surface_get_desc(dsRaw, &dsDesc))));
     if (haveDsDesc) {
-      if (dsDesc.pool != D3DPOOL_DEFAULT || (dsDesc.usage & D3DUSAGE_DEPTHSTENCIL) == 0u) {
+      // Backed by Lean 4 SSOT `validateDepthStencilBind` (F-CORE-1.5):
+      // intentionally independent of the currently-bound RT0 MultiSampleType.
+      if (!dxmt9::d3d9::generated::validateDepthStencilBind(true, dsDesc.pool, dsDesc.usage)) {
         return D3DERR_INVALIDCALL;
-      }
-    }
-    if (haveDsDesc && rtSlots_[0]) {
-      D9CSurface* rtRaw = validatedRawSurface(rtSlots_[0]);
-      if (rtRaw) {
-        D9CSurfaceDesc rtDesc{};
-        const bool haveRtDesc = D3D9PeGetCachedSurfaceDesc(rtSlots_[0], &rtDesc) ||
-                                SUCCEEDED(hr32(dxmt9c_surface_get_desc(rtRaw, &rtDesc)));
-        if (haveRtDesc && dsDesc.multiSampleType != rtDesc.multiSampleType) {
-          return D3DERR_INVALIDCALL;
-        }
       }
     }
   }
@@ -2143,9 +2136,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetScissorRect(const RECT* pR) noexcep
     return D3DERR_DEVICELOST;
   }
   if (!pR) return D3DERR_INVALIDCALL;
-  if (pR->left < 0 || pR->top < 0 || pR->right < pR->left || pR->bottom < pR->top) {
-    return D3DERR_INVALIDCALL;
-  }
   dxmt9DeviceDebugLog("device_set_scissor_rect device=%p rect=%ld,%ld-%ld,%ld", this,
                       (long)pR->left, (long)pR->top, (long)pR->right, (long)pR->bottom);
   D9CRect cr = toR(*pR);

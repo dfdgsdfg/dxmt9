@@ -14,6 +14,8 @@
 #include "wire/d3d9_lock_flags.hpp"
 #include "com/com_private_data.hpp"
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
 #include "log/log.hpp"
 
 #include <atomic>
@@ -183,8 +185,8 @@ struct D3D9PeBufferLockState {
 [[nodiscard]] static HRESULT validateBufferLockArgs(D9CBuffer* buffer,
                                                     const D9CBufferDesc& cachedDesc,
                                                     bool cachedDescValid, bool locked, UINT off,
-                                                    UINT size, void** pp, D9CBufferDesc& desc,
-                                                    bool& descValid) noexcept {
+                                                    UINT size, bool ignoreLockBounds, void** pp,
+                                                    D9CBufferDesc& desc, bool& descValid) noexcept {
   if (!pp) return D3DERR_INVALIDCALL;
   if (locked) return D3DERR_INVALIDCALL;
   descValid = false;
@@ -192,9 +194,9 @@ struct D3D9PeBufferLockState {
     descValid = true;
     const UINT bufSize = desc.size;
     // Wine treats size==0 as "lock from off to end of buffer"; any non-zero
-    // size must fit within [off, bufSize].
+    // size must fit within [off, bufSize] unless d3d9.ignoreLockBounds is set.
     if (off > bufSize) return D3DERR_INVALIDCALL;
-    if (size != 0 && size > bufSize - off) return D3DERR_INVALIDCALL;
+    if (!ignoreLockBounds && size != 0 && size > bufSize - off) return D3DERR_INVALIDCALL;
   }
   return S_OK;
 }
@@ -205,21 +207,28 @@ struct D3D9PeBufferLockState {
                                           D3D9PeBufferLockState& state, UINT off, UINT size,
                                           void** pp, DWORD flags) noexcept {
   D3D9PeChildOperationGuard operation(recorder);
+  const auto& rtCfg = dxmt9::util::runtimeConfig();
   D9CBufferDesc desc{};
   bool descValid = false;
-  const HRESULT validationHr = validateBufferLockArgs(buffer, cachedDesc, cachedDescValid,
-                                                      state.locked, off, size, pp, desc, descValid);
+  const HRESULT validationHr =
+      validateBufferLockArgs(buffer, cachedDesc, cachedDescValid, state.locked, off, size,
+                             rtCfg.ignoreLockBounds, pp, desc, descValid);
   if (FAILED(validationHr)) return validationHr;
 
-  // Single source of truth for D3DLOCK_* precedence (R-VERIF-20.4):
-  // NOOVERWRITE and READONLY dominate DISCARD so sub-allocated dynamic appends
-  // preserve [0..off) and stay on the PE direct-ring / staged-nooverwrite paths.
-  flags =
-      static_cast<DWORD>(dxmt9::d3d9::normalizeD3d9LockFlags(static_cast<std::uint32_t>(flags)));
+  // Single source of truth for D3DLOCK_* buffer sanitization & precedence
+  // (R-VERIF-20.4, R-VERIF-20.6): clears DISCARD on non-DEFAULT / allowDiscard=false
+  // / NOOVERWRITE / READONLY, clears NOOVERWRITE on non-DEFAULT, and clears
+  // DONOTWAIT on DYNAMIC buffers.
+  flags = static_cast<DWORD>(dxmt9::d3d9::sanitizeD3d9BufferLockFlags(
+      static_cast<std::uint32_t>(flags), descValid ? (desc.pool == D3DPOOL_DEFAULT) : true,
+      descValid && (desc.usage & D3DUSAGE_DYNAMIC) != 0u, rtCfg.allowDiscard));
   const auto lockIntent = dxmt9::d3d9::classifyD3d9BufferLock(static_cast<std::uint32_t>(flags));
+  const UINT effectiveSize = descValid ? dxmt9::util::generated::effectiveBufferLockSize(
+                                             desc.size, off, size, rtCfg.ignoreLockBounds)
+                                       : size;
 
   const bool cacheEligible = bufferReadonlyCacheEligible(desc, descValid, flags);
-  if (cacheEligible && state.readonlyCache.canServe(off, size, desc.size)) {
+  if (cacheEligible && state.readonlyCache.canServe(off, effectiveSize, desc.size)) {
     *pp = state.readonlyCache.dataFor(off);
     state.locked = true;
     state.servedFromReadonlyCache = true;
@@ -229,7 +238,7 @@ struct D3D9PeBufferLockState {
     state.flags = flags;
     state.data = *pp;
     state.offset = off;
-    state.size = size != 0u ? size : desc.size - off;
+    state.size = effectiveSize;
     state.stagedSrcOffset = 0u;
     return S_OK;
   }
@@ -238,7 +247,7 @@ struct D3D9PeBufferLockState {
                               (desc.usage & D3DUSAGE_DYNAMIC) != 0u &&
                               (flags & D3DLOCK_READONLY) == 0u;
   const bool dynamicWriteOnly = dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
-  const UINT actualSize = descValid ? (size != 0u ? size : desc.size - off) : size;
+  const UINT actualSize = effectiveSize;
 
   bool exhaustedSlabs = false;
   // Direct-mapped multi-slab GPU-visible UMA ring for DEFAULT+DYNAMIC buffers.

@@ -44,14 +44,11 @@ LockedRegion Buffer::lock(u64 offset, u64 size, u32 flags) {
     return {};
   }
   flags = dxmt9::d3d9::normalizeCoreLockFlags(flags, UsageDiscard, UsageNoOverwrite, UsageReadOnly);
-  if ((flags & UsageDiscard) != 0 && (desc_.usage & UsageDynamic) != 0) {
+  if ((flags & UsageDiscard) != 0 && desc_.pool == Pool::Default &&
+      (desc_.usage & UsageDynamic) != 0) {
     const size_t targetSize = static_cast<size_t>(std::max<u64>(end, desc_.size));
-    if (desc_.pool == Pool::Default) {
-      if (storage_.size() < targetSize) {
-        storage_.resize(targetSize);
-      }
-    } else {
-      storage_.assign(targetSize, 0);
+    if (storage_.size() < targetSize) {
+      storage_.resize(targetSize);
     }
   } else {
     const size_t required = static_cast<size_t>(std::max<u64>(end, desc_.size));

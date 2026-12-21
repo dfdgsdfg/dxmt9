@@ -36,8 +36,12 @@ struct FormatLayoutInfo {
       return FormatLayoutInfo{1u, 1u, 2u, false, true, false};
     case 26u:
       return FormatLayoutInfo{1u, 1u, 2u, false, true, false};
+    case 27u:
+      return FormatLayoutInfo{1u, 1u, 1u, false, false, false};
     case 28u:
       return FormatLayoutInfo{1u, 1u, 1u, false, true, false};
+    case 30u:
+      return FormatLayoutInfo{1u, 1u, 2u, false, false, false};
     case 31u:
       return FormatLayoutInfo{1u, 1u, 4u, false, true, false};
     case 32u:
@@ -58,6 +62,8 @@ struct FormatLayoutInfo {
       return FormatLayoutInfo{1u, 1u, 1u, false, true, false};
     case 51u:
       return FormatLayoutInfo{1u, 1u, 2u, false, true, false};
+    case 52u:
+      return FormatLayoutInfo{1u, 1u, 1u, false, false, false};
     case 60u:
       return FormatLayoutInfo{1u, 1u, 2u, false, true, false};
     case 63u:
@@ -68,9 +74,13 @@ struct FormatLayoutInfo {
       return FormatLayoutInfo{1u, 1u, 2u, false, false, false};
     case 71u:
       return FormatLayoutInfo{1u, 1u, 4u, false, false, false};
+    case 73u:
+      return FormatLayoutInfo{1u, 1u, 2u, false, false, false};
     case 75u:
       return FormatLayoutInfo{1u, 1u, 4u, false, false, false};
     case 77u:
+      return FormatLayoutInfo{1u, 1u, 4u, false, false, false};
+    case 79u:
       return FormatLayoutInfo{1u, 1u, 4u, false, false, false};
     case 80u:
       return FormatLayoutInfo{1u, 1u, 2u, false, false, false};
@@ -187,6 +197,41 @@ struct UmaUploadLayout {
   }
   return UmaUploadLayout{static_cast<std::uint32_t>(pitch),
                          static_cast<std::uint32_t>(total), info->needsX8AlphaFill};
+}
+
+// Proved raw D3DFORMAT depth-stencil & stencil-aspect classifiers (R-VERIF-34.3).
+[[nodiscard]] inline constexpr bool isDepthStencilD3dFormat(std::uint32_t d3dFmt) noexcept {
+  switch (d3dFmt) {
+    case 70u:           // D3DFMT_D16_LOCKABLE
+    case 71u:           // D3DFMT_D32
+    case 73u:           // D3DFMT_D15S1
+    case 75u:           // D3DFMT_D24S8
+    case 77u:           // D3DFMT_D24X8
+    case 79u:           // D3DFMT_D24X4S4
+    case 80u:           // D3DFMT_D16
+    case 82u:           // D3DFMT_D32F_LOCKABLE
+    case 83u:           // D3DFMT_D24FS8
+    case 84u:           // D3DFMT_D32_LOCKABLE
+    case 0x36314644u:   // D3DFMT_DF16
+    case 0x34324644u:   // D3DFMT_DF24
+    case 0x5A544E49u:   // D3DFMT_INTZ
+      return true;
+    default:
+      return false;
+  }
+}
+
+[[nodiscard]] inline constexpr bool hasStencilD3dFormat(std::uint32_t d3dFmt) noexcept {
+  switch (d3dFmt) {
+    case 73u:           // D3DFMT_D15S1
+    case 75u:           // D3DFMT_D24S8
+    case 79u:           // D3DFMT_D24X4S4
+    case 83u:           // D3DFMT_D24FS8
+    case 0x5A544E49u:   // D3DFMT_INTZ
+      return true;
+    default:
+      return false;
+  }
 }
 
 // Proved PE CheckDeviceFormat capability gates (FormatCapsSemantics.lean, R-VERIF-35.3).

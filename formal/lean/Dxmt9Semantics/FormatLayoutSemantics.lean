@@ -32,8 +32,10 @@ structure FormatLayoutInfo where
 def lookupD3d9FormatLayout (d3dFmt : Nat) : Option FormatLayoutInfo :=
   match d3dFmt with
   -- 1-byte uncompressed
+  | 27 => some { blockWidth := 1, blockHeight := 1, blockBytes := 1, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- R3G3B2
   | 28 => some { blockWidth := 1, blockHeight := 1, blockBytes := 1, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- A8
   | 50 => some { blockWidth := 1, blockHeight := 1, blockBytes := 1, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- L8
+  | 52 => some { blockWidth := 1, blockHeight := 1, blockBytes := 1, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- A4L4
   | 41 => some { blockWidth := 1, blockHeight := 1, blockBytes := 1, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- P8
   | 85 => some { blockWidth := 1, blockHeight := 1, blockBytes := 1, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- S8_LOCKABLE
   -- 2-byte uncompressed
@@ -41,10 +43,12 @@ def lookupD3d9FormatLayout (d3dFmt : Nat) : Option FormatLayoutInfo :=
   | 24 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- X1R5G5B5 (needs swizzle/alpha handling on non-UMA path)
   | 25 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- A1R5G5B5
   | 26 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- A4R4G4B4
+  | 30 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- X4R4G4B4
   | 40 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- A8P8
   | 51 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- A8L8
   | 60 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- V8U8
   | 70 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D16_LOCKABLE
+  | 73 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D15S1
   | 80 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D16
   | 81 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- L16
   | 101 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- INDEX16
@@ -65,6 +69,7 @@ def lookupD3d9FormatLayout (d3dFmt : Nat) : Option FormatLayoutInfo :=
   | 71 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D32
   | 75 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D24S8
   | 77 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D24X8
+  | 79 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D24X4S4
   | 82 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D32F_LOCKABLE
   | 84 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D32_LOCKABLE
   | 102 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- INDEX32
@@ -335,5 +340,31 @@ theorem uma_direct_upload_layout_agrees_with_core (d3dFmt width height : Nat)
         · injection hSome with hEq
           subst hEq
           exact ⟨info, rfl, rfl, rfl, rfl⟩
+
+/-- Single source of truth for raw `D3DFORMAT` depth-stencil classification
+    across PE `CreateRenderTarget`, `CreateDepthStencilSurface`, `StretchRect`,
+    and `Clear` (replaces 4 hand-written format lists). -/
+def isDepthStencilD3dFormat (d3dFmt : Nat) : Bool :=
+  match d3dFmt with
+  | 70 | 71 | 73 | 75 | 77 | 79 | 80 | 82 | 83 | 84
+  | 909198916 | 875710020 | 1515474505 => true  -- D16_L, D32, D15S1, D24S8, D24X8, D24X4S4, D16, D32F_L, D24FS8, D32_L, DF16, DF24, INTZ
+  | _ => false
+
+/-- Raw `D3DFORMAT` stencil-aspect classification for `IDirect3DDevice9::Clear`
+    (`D3DCLEAR_STENCIL`). -/
+def hasStencilD3dFormat (d3dFmt : Nat) : Bool :=
+  match d3dFmt with
+  | 73 | 75 | 79 | 83 | 1515474505 => true  -- D15S1, D24S8, D24X4S4, D24FS8, INTZ
+  | _ => false
+
+/-- **R-VERIF-34.3**: Every stencil-bearing D3D9 format is a depth-stencil format
+    and has a valid entry in `lookupD3d9FormatLayout`. -/
+theorem stencil_format_implies_depth_format (fmt : Nat) :
+    hasStencilD3dFormat fmt = true →
+      isDepthStencilD3dFormat fmt = true ∧ (lookupD3d9FormatLayout fmt).isSome = true := by
+  intro h
+  unfold hasStencilD3dFormat at h
+  split at h <;> try contradiction
+  all_goals decide
 
 end Dxmt9Semantics.FormatLayout
