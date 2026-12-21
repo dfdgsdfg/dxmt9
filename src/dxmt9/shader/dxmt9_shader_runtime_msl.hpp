@@ -3,6 +3,7 @@
 // Pure C++20 runtime Metal Shading Language backend over post-ABI `IrModule`.
 // Zero Objective-C++ or Metal framework dependencies.
 
+#include "dxmt9_shader_msl_trace.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 
 #include <cstdint>
@@ -17,5 +18,9 @@ std::string formatMslFloatLiteralBits(std::uint32_t bits);
 // Emits standalone runtime MSL source (`dxmt9_vs` / `dxmt9_fs`) from a verified
 // post-ABI `IrModule` (`mod.abiContract` required).
 std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod);
+
+// Zero-overhead companion emitting `MSL_TRACE_V1` for `dxmt9-shader-msl-validator`.
+std::expected<MslEmitWithTraceResult, std::string> tryEmitRuntimeMslWithTrace(const IrModule& mod,
+                                                                              bool fastMath = true);
 
 }  // namespace dxmt9::ir

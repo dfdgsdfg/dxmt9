@@ -227,7 +227,7 @@ CfgAnalysis analyzeCfg(const IrModule& mod) {
   return cfg;
 }
 
-void compactDeadInstructions(IrModule& mod) {
+void compactDeadInstructions(IrModule& mod, std::vector<u32>* originPreId) {
   std::vector<u32> oldToNew(mod.instructions.size(), kInvalidId);
   std::vector<IrInstruction> kept;
   kept.reserve(mod.instructions.size());
@@ -236,6 +236,15 @@ void compactDeadInstructions(IrModule& mod) {
       oldToNew[i] = static_cast<u32>(kept.size());
       kept.push_back(std::move(mod.instructions[i]));
     }
+  }
+  if (originPreId != nullptr) {
+    std::vector<u32> newOrigins(kept.size(), kInvalidId);
+    for (u32 i = 0; i < oldToNew.size(); ++i) {
+      if (oldToNew[i] != kInvalidId && i < originPreId->size()) {
+        newOrigins[oldToNew[i]] = (*originPreId)[i];
+      }
+    }
+    *originPreId = std::move(newOrigins);
   }
   auto remapVal = [&](ValueId& v) {
     if (v.valid()) {

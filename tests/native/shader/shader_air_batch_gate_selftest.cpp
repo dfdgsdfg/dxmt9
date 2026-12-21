@@ -86,6 +86,7 @@ struct ToolPaths {
   std::string python;
   std::string disasm;
   std::string certifyAir;
+  std::string certifyMsl;
 };
 
 ToolPaths parseTools(int argc, char** argv) {
@@ -102,6 +103,8 @@ ToolPaths parseTools(int argc, char** argv) {
       t.disasm = argv[i + 1];
     else if (k == "--certify-air")
       t.certifyAir = argv[i + 1];
+    else if (k == "--certify-msl")
+      t.certifyMsl = argv[i + 1];
   }
   check(!t.gate.empty() && !t.extractor.empty() && !t.python.empty() && !t.disasm.empty(),
         "missing required --gate / --extractor / --python / --disasm args");
@@ -291,7 +294,8 @@ int main(int argc, char** argv) {
     // B) Write MANIFEST.toml provenance via --write-manifest + full Stages 1-4 run
     {
       const std::string certifyFlag =
-          tools.certifyAir.empty() ? std::string() : (" --certify-air \"" + tools.certifyAir + "\"");
+          (tools.certifyAir.empty() ? std::string() : (" --certify-air \"" + tools.certifyAir + "\"")) +
+          (tools.certifyMsl.empty() ? std::string() : (" --certify-msl \"" + tools.certifyMsl + "\""));
       const std::string cmd = "\"" + tools.gate +
                               "\""
                               " --dir \"" +
@@ -356,27 +360,40 @@ c = r["air_certify"]
 assert c["enabled"] is expect_certify, c
 if expect_certify:
     assert c["attempted"] == 10 and c["valid"] == 10 and c["rejected"] == 0, c
+expect_msl = sys.argv[3] == "1"
+m = r["msl_certify"]
+assert m["enabled"] is expect_msl, m
+if expect_msl:
+    assert m["attempted"] == 15 and m["valid"] == 15 and m["rejected"] == 0, m
+    assert m["opt_valid"] == 5 and m["abi_valid"] == 5 and m["msl_valid"] == 5, m
 print("SELFTEST_JSON_OK")
 )PY";
       }
       const std::string expectCert = tools.certifyAir.empty() ? "0" : "1";
+      const std::string expectMsl = tools.certifyMsl.empty() ? "0" : "1";
       const int rc = runCommandCapture(
           "\"" + tools.python + "\" \"" + pyVerify.string() + "\" \"" + reportPath.string() +
-              "\" " + expectCert,
+              "\" " + expectCert + " " + expectMsl,
           out);
       check(rc == 0 && out.find("SELFTEST_JSON_OK") != std::string::npos,
             "JSON assertion failed: " + out);
     }
 
-    // C) Negative mutation checks: color, discard, depth, vs (+ certify when enabled)
+    // C) Negative mutation checks: color, discard, depth, vs (+ certify / certify-msl when enabled)
     std::vector<std::string> mutKinds = {"color", "discard", "depth", "vs"};
     if (!tools.certifyAir.empty()) {
       mutKinds.push_back("certify");
     }
+    if (!tools.certifyMsl.empty()) {
+      mutKinds.push_back("certify-msl");
+    }
     for (const std::string& kind : mutKinds) {
       const fs::path mutReport = tmpDir / ("mut_" + kind + ".json");
       const std::string certifyFlag =
-          (kind == "certify") ? (" --certify-air \"" + tools.certifyAir + "\"") : std::string();
+          (kind == "certify")
+              ? (" --certify-air \"" + tools.certifyAir + "\"")
+              : ((kind == "certify-msl") ? (" --certify-msl \"" + tools.certifyMsl + "\"")
+                                         : std::string());
       const std::string cmd = "\"" + tools.gate +
                               "\""
                               " --dir \"" +
@@ -390,9 +407,22 @@ print("SELFTEST_JSON_OK")
       const std::string repStr = readFile(mutReport);
       check(repStr.find("\"mismatches_count\": 0") == std::string::npos,
             "injected mismatch (" + kind + ") must report non-zero mismatches_count");
+      auto checkSectionRejectedNonZero = [&](const std::string& sectionKey,
+                                             const std::string& errMsg) {
+        const size_t pos = repStr.find("\"" + sectionKey + "\"");
+        check(pos != std::string::npos, "missing " + sectionKey + " section in report");
+        const size_t end = repStr.find('}', pos);
+        const std::string sub =
+            (end != std::string::npos) ? repStr.substr(pos, end - pos) : repStr.substr(pos);
+        check(sub.find("\"rejected\": 0") == std::string::npos, errMsg);
+      };
       if (kind == "certify") {
-        check(repStr.find("\"rejected\": 0") == std::string::npos,
-              "injected certify mismatch must report non-zero air_certify.rejected");
+        checkSectionRejectedNonZero(
+            "air_certify", "injected certify mismatch must report non-zero air_certify.rejected");
+      }
+      if (kind == "certify-msl") {
+        checkSectionRejectedNonZero(
+            "msl_certify", "injected certify-msl mismatch must report non-zero msl_certify.rejected");
       }
     }
 

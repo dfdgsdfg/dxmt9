@@ -3,6 +3,7 @@
 // Pure C++20 runtime ABI lowering over typed SSA `dxmt9::ir::IrModule` and
 // conservative fragment varying liveness analysis. Zero Metal or ObjC++ deps.
 
+#include "dxmt9_shader_msl_trace.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 
@@ -31,6 +32,11 @@ SamplerUsageMasks collectSamplerUsageMasks(const IrModule& mod) noexcept;
 // `mod` and populate `mod.abiContract`.
 void lowerRuntimeAbi(IrModule& mod, const d3d9bc::ShaderIR* decodedForLayout,
                      const drawshader::ShaderSourceContext& ctx);
+
+// Zero-overhead companion emitting `ABI_TRACE_V1` for `dxmt9-shader-msl-validator`.
+void lowerRuntimeAbiWithTrace(IrModule& mod, const d3d9bc::ShaderIR* decodedForLayout,
+                              const drawshader::ShaderSourceContext& ctx,
+                              AbiTranslationTrace& outTrace, bool fastMath = true);
 
 // Collect conservative VSOut varying liveness from a fragment IrModule
 // (respecting SM1.x implicit texcoord/color reads, fog tail, and debug modes).

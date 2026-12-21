@@ -212,6 +212,8 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
          '--disasm', join_paths(meson.project_source_root(), 'subprojects/applegpu/disassemble.py'),
          '--certify-air', join_paths(meson.project_source_root(),
                                      'formal/lean/.lake/build/bin/dxmt9-shader-air-validator'),
+         '--certify-msl', join_paths(meson.project_source_root(),
+                                     'formal/lean/.lake/build/bin/dxmt9-shader-msl-validator'),
        ],
        depends: [shader_air_batch_gate, applegpu_extractor],
        suite: ['shader', 'agx', 'gpu'],

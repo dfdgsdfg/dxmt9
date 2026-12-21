@@ -35,7 +35,7 @@ const char* scalarTypeMslName(ScalarType s, u8 lanes);
 char laneChar(u8 idx);
 
 CfgAnalysis analyzeCfg(const IrModule& mod);
-void compactDeadInstructions(IrModule& mod);
+void compactDeadInstructions(IrModule& mod, std::vector<u32>* originPreId = nullptr);
 void collectOperands(const InstPayload& p, std::vector<ValueId>& out);
 bool isPureInstruction(const InstPayload& p);
 std::optional<std::array<float, 4>> asConstFloatVec(const IrModule& mod, ValueId id);

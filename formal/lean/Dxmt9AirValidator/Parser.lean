@@ -18,90 +18,90 @@ structure ParsedTrace where
   witness : TranslationWitness
   deriving Repr
 
-private def parseNatTok (tok : String) : Except String Nat :=
+def parseNatTok (tok : String) : Except String Nat :=
   match tok.toNat? with
   | some n => .ok n
   | none => .error s!"expected natural number, got '{tok}'"
 
-private def parseU32Tok (tok : String) : Except String UInt32 := do
+def parseU32Tok (tok : String) : Except String UInt32 := do
   let n ← parseNatTok tok
   if n < 4294967296 then .ok (UInt32.ofNat n)
   else .error s!"uint32 out of range: '{tok}'"
 
-private def parseBoolTok (tok : String) : Except String Bool :=
+def parseBoolTok (tok : String) : Except String Bool :=
   if tok == "0" then .ok false
   else if tok == "1" then .ok true
   else .error s!"expected 0|1, got '{tok}'"
 
-private def parseOptNatTok (tok : String) : Except String (Option Nat) :=
+def parseOptNatTok (tok : String) : Except String (Option Nat) :=
   if tok == "-" then .ok none
   else do
     let n ← parseNatTok tok
     .ok (some n)
 
-private def parseOptNatArray (toks : List String) : Except String (Array (Option Nat)) := do
+def parseOptNatArray (toks : List String) : Except String (Array (Option Nat)) := do
   let mut out := #[]
   for t in toks do
     let v ← parseOptNatTok t
     out := out.push v
   .ok out
 
-private def parseNatArray (toks : List String) : Except String (Array Nat) := do
+def parseNatArray (toks : List String) : Except String (Array Nat) := do
   let mut out := #[]
   for t in toks do
     let v ← parseNatTok t
     out := out.push v
   .ok out
 
-private def parseScalarType (tok : String) : Except String ScalarType := do
+def parseScalarType (tok : String) : Except String ScalarType := do
   let n ← parseNatTok tok
   match ScalarType.ofNat? n with
   | some s => .ok s
   | none => .error s!"invalid ScalarType {n}"
 
-private def parseUnaryKind (tok : String) : Except String UnaryKind := do
+def parseUnaryKind (tok : String) : Except String UnaryKind := do
   let n ← parseNatTok tok
   match UnaryKind.ofNat? n with
   | some u => .ok u
   | none => .error s!"invalid UnaryKind {n}"
 
-private def parseBinaryKind (tok : String) : Except String BinaryKind := do
+def parseBinaryKind (tok : String) : Except String BinaryKind := do
   let n ← parseNatTok tok
   match BinaryKind.ofNat? n with
   | some b => .ok b
   | none => .error s!"invalid BinaryKind {n}"
 
-private def parseTernaryKind (tok : String) : Except String TernaryKind := do
+def parseTernaryKind (tok : String) : Except String TernaryKind := do
   let n ← parseNatTok tok
   match TernaryKind.ofNat? n with
   | some t => .ok t
   | none => .error s!"invalid TernaryKind {n}"
 
-private def parseTexType (tok : String) : Except String TexType := do
+def parseTexType (tok : String) : Except String TexType := do
   let n ← parseNatTok tok
   match TexType.ofNat? n with
   | some tt => .ok tt
   | none => .error s!"invalid TexType {n}"
 
-private def parseSampleKind (tok : String) : Except String SampleKind := do
+def parseSampleKind (tok : String) : Except String SampleKind := do
   let n ← parseNatTok tok
   match SampleKind.ofNat? n with
   | some sk => .ok sk
   | none => .error s!"invalid SampleKind {n}"
 
-private def parseRuSource (tok : String) : Except String RuntimeUniformSource := do
+def parseRuSource (tok : String) : Except String RuntimeUniformSource := do
   let n ← parseNatTok tok
   match RuntimeUniformSource.ofNat? n with
   | some s => .ok s
   | none => .error s!"invalid RuntimeUniformSource {n}"
 
-private def parseRuField (tok : String) : Except String RuntimeUniformField := do
+def parseRuField (tok : String) : Except String RuntimeUniformField := do
   let n ← parseNatTok tok
   match RuntimeUniformField.ofNat? n with
   | some f => .ok f
   | none => .error s!"invalid RuntimeUniformField {n}"
 
-private def parseFuncConstId (tok : String) : Except String FunctionConstantId := do
+def parseFuncConstId (tok : String) : Except String FunctionConstantId := do
   let n ← parseNatTok tok
   match FunctionConstantId.ofNat? n with
   | some fc => .ok fc
@@ -113,10 +113,10 @@ private def parseOptFuncConstId (tok : String) : Except String (Option FunctionC
     let fc ← parseFuncConstId tok
     .ok (some fc)
 
-private def splitToks (line : String) : List String :=
+def splitToks (line : String) : List String :=
   (line.trimAscii.toString.splitOn " ").filter (fun s => !s.isEmpty)
 
-private def parsePairs : Nat → List String → Except String (List (Nat × Nat))
+def parsePairs : Nat → List String → Except String (List (Nat × Nat))
   | 0, [] => .ok []
   | 0, rest => .error s!"unexpected trailing pair tokens: {rest}"
   | k + 1, a :: b :: rest => do
@@ -170,7 +170,7 @@ private def parseIrPayload : List String → Except String IrPayload
     return .phi pairs
   | other => .error s!"invalid IR payload: {other}"
 
-private def parseIrModuleLines (lines : List String) : Except String (IrModule × List String) := do
+def parseIrModuleLines (lines : List String) : Except String (IrModule × List String) := do
   match lines with
   | [] => .error "unexpected EOF in IR module"
   | cfgLine :: rest0 =>

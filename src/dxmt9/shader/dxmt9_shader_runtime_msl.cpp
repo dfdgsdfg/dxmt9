@@ -1,3 +1,4 @@
+// @formal-binding: domain=shader lean=Dxmt9MslValidator.MslValidator
 #include "dxmt9_shader_runtime_msl.hpp"
 
 #include "dxmt9_ffp_shaders.hpp"
@@ -320,7 +321,8 @@ std::string formatMslFloatLiteralBits(std::uint32_t bits) {
   return text;
 }
 
-std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
+std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mod, bool fastMath,
+                                                               MslTraceCollector* trace) {
   if (mod.hasUnsupportedLowering) {
     return std::unexpected(mod.diagnostic.empty() ? std::string("unsupported IR lowering")
                                                   : mod.diagnostic);
@@ -337,6 +339,27 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
 
   const bool isVs = (mod.stage == d3d9bc::D3DShaderStage::Vertex);
   const bool textured = abi.usedSamplerMask != 0u;
+  if (trace != nullptr) {
+    trace->fastMath = fastMath;
+    trace->isVs = isVs;
+    trace->colorOutputCount = isVs ? 0u : abi.colorOutputCount;
+    trace->halfColorOutputMask = isVs ? 0u : abi.halfColorOutputMask;
+    trace->writesDepth = !isVs && abi.writesDepth;
+    trace->multisampleMaskActive = !isVs && abi.multisampleMaskActive;
+    trace->hasVFace = !isVs && abi.usesVFaceInput;
+    trace->useFunctionConstants = !isVs && abi.useFunctionConstants;
+    trace->usesDirectBanks = isVs ? abi.usesVsBankedFloat : abi.usesPsBankedFloat;
+    trace->usesCompactInt = abi.usesCompactIntConsts;
+    for (size_t i = 0u; i < mod.outputs.size(); ++i) {
+      const auto& o = mod.outputs[i];
+      ScalarType s = o.type.scalar;
+      if (!isVs && o.semantic == OutputSemantic::Color && o.registerIndex < 4u &&
+          ((abi.halfColorOutputMask & (1u << o.registerIndex)) != 0u)) {
+        s = ScalarType::Float16;
+      }
+      trace->outFields.push_back(MslTraceOutField{static_cast<u32>(i), s, o.type.lanes});
+    }
+  }
 
   std::ostringstream out;
   shaders::ShaderPreludeOptions preludeOpts;
@@ -367,9 +390,15 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     auto emitVsSamplers = [&] {
       for (u32 s = 0u; s < core::kMaxVertexTextureSamplers; ++s) {
         if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
-        out << "                     " << textureTypeName(textureTypeForStage(mod, s), false)
-            << " tex" << s << " [[texture(" << s << ")]], "
-            << "sampler samp" << s << " [[sampler(" << s << ")]],\n";
+        const core::TextureType tt = textureTypeForStage(mod, s);
+        out << "                     " << textureTypeName(tt, false) << " tex" << s
+            << " [[texture(" << s << ")]], " << "sampler samp" << s << " [[sampler(" << s
+            << ")]],\n";
+        if (trace != nullptr) {
+          trace->paramLines.push_back("PARAM TEX " + std::to_string(s) + " 0 0 0 " +
+                                      std::to_string(static_cast<u32>(tt)));
+          trace->paramLines.push_back("PARAM SMP " + std::to_string(s));
+        }
       }
     };
 
@@ -409,29 +438,58 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     if (abi.usesVsConsts) {
       if (directVsBanked && abi.usesCompactIntConsts) {
         out << "                     constant int4* vsIntConsts [[buffer(0)]],\n";
+        if (trace != nullptr) {
+          trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kVsIntConsts) +
+                                      " 0 0");
+        }
       } else {
         out << "                     constant VsConsts& vsConsts [[buffer(0)]],\n";
+        if (trace != nullptr) {
+          trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kVsConsts) +
+                                      " 0 0");
+        }
       }
     }
     if (directVsBanked) {
       for (u32 b = 0u; b < uniform::kVsDirectBankCount; ++b) {
         if ((abi.usedVsBankMask & (1u << b)) == 0u) continue;
-        out << "                     constant float4* vsBank" << b << " [[buffer("
-            << uniform::vsDirectBankMetalSlot(b) << ")]],\n";
+        const u32 slot = uniform::vsDirectBankMetalSlot(b);
+        out << "                     constant float4* vsBank" << b << " [[buffer(" << slot
+            << ")]],\n";
+        if (trace != nullptr) {
+          trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kVsBank) +
+                                      " " + std::to_string(b) + " " + std::to_string(slot));
+        }
       }
     }
     if (abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
       out << "                     device const uchar* stream0 [[buffer(1)]],\n";
+      if (trace != nullptr) {
+        trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kRawStream) +
+                                    " 0 1");
+      }
       for (u32 s = 1u; s < 16u; ++s) {
         if ((abi.vertexStreamMask & (1u << s)) == 0u) continue;
-        out << "                     device const uchar* stream" << s << " [[buffer("
-            << ffp::vertexShaderStreamBufferSlot(s) << ")]],\n";
+        const u32 slot = ffp::vertexShaderStreamBufferSlot(s);
+        out << "                     device const uchar* stream" << s << " [[buffer(" << slot
+            << ")]],\n";
+        if (trace != nullptr) {
+          trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kRawStream) +
+                                      " " + std::to_string(s) + " " + std::to_string(slot));
+        }
       }
     }
     out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(3)]],\n";
+    if (trace != nullptr) {
+      trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFfpVs) + " 0 3");
+    }
     emitVsSamplers();
     if (abi.usesDrawVolatile) {
       out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]],\n";
+      if (trace != nullptr) {
+        trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kDrawVolatile) +
+                                    " 0 5");
+      }
     }
     out << "                     uint vid [[vertex_id]]) {\n";
     if (abi.usesVsConsts) {
@@ -476,6 +534,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
       out << "  return out;\n";
       out << "}\n";
       out << "// decoded d3d hash " << mod.hash << "\n";
+      if (trace != nullptr) {
+        return std::unexpected(std::string("MSL trace unsupported in debug override mode"));
+      }
       return out.str();
     }
 
@@ -517,6 +578,10 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     if (abi.useFunctionConstants) {
       out << "constant uint dxmt9_fc_alpha_test [[function_constant(1)]];\n";
       out << "constant uint dxmt9_fc_fog [[function_constant(2)]];\n";
+      if (trace != nullptr) {
+        trace->paramLines.push_back("PARAM FC 1");
+        trace->paramLines.push_back("PARAM FC 2");
+      }
     }
 
     const bool directPsBanked = abi.usesPsBankedFloat;
@@ -553,6 +618,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     }
     if (hasPointCoordInput) {
       fsParams.push_back("float2 dxmt9_pointCoord [[point_coord]]");
+      if (trace != nullptr) trace->hasPointCoord = true;
     }
     auto tileInputVarName = [](u8 idx) -> std::string {
       return idx == 0u ? std::string("dxmt9_tile_color_in")
@@ -563,42 +629,80 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
           abi.fusedTileLogicalSlots[ti] < 8u) {
         fsParams.push_back("float4 " + tileInputVarName(ti) + " [[color(" +
                            std::to_string(static_cast<u32>(abi.fusedTileLogicalSlots[ti])) + ")]]");
+        if (trace != nullptr) {
+          trace->paramLines.push_back(
+              "PARAM TILE " + std::to_string(static_cast<u32>(abi.fusedTileInputSamplers[ti])) +
+              " " + std::to_string(static_cast<u32>(abi.fusedTileLogicalSlots[ti])));
+        }
       }
     }
     if (abi.usesPsConsts) {
       if (directPsBanked && abi.usesCompactIntConsts) {
         fsParams.push_back("constant int4* psIntConsts [[buffer(0)]]");
+        if (trace != nullptr) {
+          trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kPsIntConsts) +
+                                      " 0 0");
+        }
       } else {
         fsParams.push_back("constant PsConsts& psConsts [[buffer(0)]]");
+        if (trace != nullptr) {
+          trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kPsConsts) +
+                                      " 0 0");
+        }
       }
     }
     if (directPsBanked) {
       for (u32 b = 0u; b < uniform::kPsConstBankCount; ++b) {
         if ((abi.usedPsBankMask & (1u << b)) == 0u) continue;
+        const u32 slot = uniform::kPsConstBankDirectBaseSlot + b;
         fsParams.push_back("constant float4* psBank" + std::to_string(b) + " [[buffer(" +
-                           std::to_string(uniform::kPsConstBankDirectBaseSlot + b) + ")]]");
+                           std::to_string(slot) + ")]]");
+        if (trace != nullptr) {
+          trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kPsBank) +
+                                      " " + std::to_string(b) + " " + std::to_string(slot));
+        }
       }
     }
     if (abi.usesFfpPsConsts) {
       fsParams.push_back("constant FfpPsConsts& ffpPs [[buffer(3)]]");
+      if (trace != nullptr) {
+        trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFfpPs) +
+                                    " 0 3");
+      }
     }
     if (textured) {
       for (u32 s = 0u; s < core::kMaxSamplers; ++s) {
         if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
         const bool depth = (abi.sampledDepthUsedMask & (1u << s)) != 0u;
+        const bool isShadow = !depth ? false : ((abi.shadowCompareUsedMask & (1u << s)) != 0u);
         const bool useHalfTex = !depth && ((abi.fetch4SamplerMask & (1u << s)) == 0u) &&
                                 ((abi.halfSampleSafeMask & (1u << s)) != 0u);
-        fsParams.push_back(textureTypeName(textureTypeForStage(mod, s), depth, useHalfTex) +
-                           " tex" + std::to_string(s) + " [[texture(" + std::to_string(s) +
-                           ")]], sampler samp" + std::to_string(s) + " [[sampler(" +
-                           std::to_string(s) + ")]]");
+        const core::TextureType tt = textureTypeForStage(mod, s);
+        fsParams.push_back(textureTypeName(tt, depth, useHalfTex) + " tex" + std::to_string(s) +
+                           " [[texture(" + std::to_string(s) + ")]], sampler samp" +
+                           std::to_string(s) + " [[sampler(" + std::to_string(s) + ")]]");
+        if (trace != nullptr) {
+          trace->paramLines.push_back(
+              "PARAM TEX " + std::to_string(s) + " " + (depth ? "1" : "0") + " " +
+              (isShadow ? "1" : "0") + " " + (useHalfTex ? "1" : "0") + " " +
+              std::to_string(static_cast<u32>(tt)));
+          trace->paramLines.push_back("PARAM SMP " + std::to_string(s));
+        }
       }
     }
     if (abi.usesSamplerLodBias) {
       fsParams.push_back("constant SamplerLodBias& samplerLodBias [[buffer(4)]]");
+      if (trace != nullptr) {
+        trace->paramLines.push_back("PARAM BUF " +
+                                    std::to_string(MslTraceBufRole::kSamplerLodBias) + " 0 4");
+      }
     }
     if (abi.usesFsVolatile) {
       fsParams.push_back("constant FsVolatile& fsVolatile [[buffer(5)]]");
+      if (trace != nullptr) {
+        trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFsVolatile) +
+                                    " 0 5");
+      }
     }
     out << "fragment FSOut dxmt9_fs(";
     for (size_t i = 0u; i < fsParams.size(); ++i) {
@@ -624,6 +728,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
       emitFragmentDebugReturnBody(out, abi, "float4(1.0f, 0.0f, 1.0f, 1.0f)");
       out << "}\n";
       out << "// decoded d3d hash " << mod.hash << "\n";
+      if (trace != nullptr) {
+        return std::unexpected(std::string("MSL trace unsupported in debug override mode"));
+      }
       return out.str();
     }
     if (abi.fragmentDebugMode != 0u) {
@@ -661,6 +768,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
       emitFragmentDebugReturnBody(out, abi, dbgExpr);
       out << "}\n";
       out << "// decoded d3d hash " << mod.hash << "\n";
+      if (trace != nullptr) {
+        return std::unexpected(std::string("MSL trace unsupported in debug override mode"));
+      }
       return out.str();
     }
     out << "  FSOut result;\n";
@@ -758,19 +868,23 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
       if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
         out << "  " << effTypeName(idx) << " " << vname(inst.result) << ";\n";
         predeclaredInst[idx] = 1u;
+        if (trace != nullptr) trace->predeclared.push_back(inst.result.id);
         for (const auto& [predBb, inVal] : phi->incoming) {
           edgePhiCopies[{predBb.id, b}].push_back({inst.result, inVal});
         }
       } else if (blockNested[b] != 0u && !inst.type.isVoid()) {
         out << "  " << effTypeName(idx) << " " << vname(inst.result) << " = {};\n";
         predeclaredInst[idx] = 1u;
+        if (trace != nullptr) trace->predeclared.push_back(inst.result.id);
       }
     }
   }
 
   const u32 maxConstIdx = isVs ? (core::kMaxVertexConstants - 1u) : (core::kMaxPixelConstants - 1u);
 
-  auto emitConstFloatExpr = [&](const LoadConstFloat& x, const std::string& indent, u32 instIdx) {
+  auto emitConstFloatExpr = [&](const LoadConstFloat& x, const std::string& indent, u32 instIdx,
+                                std::optional<u32>* outBank = nullptr,
+                                std::optional<u32>* outOff = nullptr) {
     if (!x.relAddr.has_value()) {
       if (!mod.hasRuntimeConstWrites) {
         if (auto it = mod.defFloats.find(x.index); it != mod.defFloats.end()) {
@@ -781,13 +895,19 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
       }
       if (isVs && abi.usesVsBankedFloat) {
         const u32 c = std::min(x.index, maxConstIdx);
-        return std::string("vsBank") + std::to_string(uniform::vsDirectBankForReg(c)) + "[" +
-               std::to_string(uniform::vsDirectBankLocalOffset(c)) + "]";
+        const u32 bk = uniform::vsDirectBankForReg(c);
+        const u32 off = uniform::vsDirectBankLocalOffset(c);
+        if (outBank != nullptr) *outBank = bk;
+        if (outOff != nullptr) *outOff = off;
+        return std::string("vsBank") + std::to_string(bk) + "[" + std::to_string(off) + "]";
       }
       if (!isVs && abi.usesPsBankedFloat) {
         const u32 c = std::min(x.index, maxConstIdx);
-        return std::string("psBank") + std::to_string(c >> 5u) + "[" + std::to_string(c & 31u) +
-               "]";
+        const u32 bk = c >> 5u;
+        const u32 off = c & 31u;
+        if (outBank != nullptr) *outBank = bk;
+        if (outOff != nullptr) *outOff = off;
+        return std::string("psBank") + std::to_string(bk) + "[" + std::to_string(off) + "]";
       }
       const u32 c = std::min(x.index, maxConstIdx);
       return std::string(isVs ? "vsConsts.vsFloatConst[" : "psConsts.psFloatConst[") +
@@ -839,6 +959,30 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     return expr;
   };
 
+  std::vector<std::string>* activeActions = nullptr;
+  auto optValTok = [](std::optional<ValueId> v) -> std::string {
+    return (v.has_value() && v->valid()) ? std::to_string(v->id) : std::string("-");
+  };
+  auto optU32Tok = [](std::optional<u32> v) -> std::string {
+    return v.has_value() ? std::to_string(*v) : std::string("-");
+  };
+  auto formatPhiPairs = [](const std::vector<std::pair<ValueId, ValueId>>& copies) -> std::string {
+    std::string s = std::to_string(copies.size());
+    for (const auto& [dst, src] : copies) {
+      s += " " + std::to_string(dst.id) + " " + std::to_string(src.id);
+    }
+    return s;
+  };
+  auto pushAssignAction = [&](u32 instIdx, const std::string& exprToks) {
+    if (activeActions == nullptr) return;
+    const auto& inst = mod.instructions[instIdx];
+    activeActions->push_back(
+        "ASSIGN " + std::to_string(inst.result.id) + " " +
+        std::to_string(static_cast<u32>(inst.type.scalar)) + " " +
+        std::to_string(static_cast<u32>(inst.type.lanes)) + " " +
+        (predeclaredInst[instIdx] != 0u ? "1 " : "0 ") + exprToks);
+  };
+
   auto emitInst = [&](u32 instIdx, const std::string& indent) {
     const auto& inst = mod.instructions[instIdx];
     if (inst.dead) return;
@@ -856,16 +1000,29 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
               const std::string lit = formatFloatLiteral(x.value);
               out << indent << decl
                   << (dstScalar == ScalarType::Float16 ? ("half(" + lit + ")") : lit) << ";\n";
+              pushAssignAction(instIdx, "CONST_F " + std::to_string(std::bit_cast<u32>(x.value)));
             },
             [&](const ConstFloat4& x) {
               out << indent << decl << dstTypeStr << "(" << formatFloatLiteral(x.value[0]) << ", "
                   << formatFloatLiteral(x.value[1]) << ", " << formatFloatLiteral(x.value[2])
                   << ", " << formatFloatLiteral(x.value[3]) << ");\n";
+              pushAssignAction(instIdx,
+                               "CONST_F4 " + std::to_string(std::bit_cast<u32>(x.value[0])) + " " +
+                                   std::to_string(std::bit_cast<u32>(x.value[1])) + " " +
+                                   std::to_string(std::bit_cast<u32>(x.value[2])) + " " +
+                                   std::to_string(std::bit_cast<u32>(x.value[3])));
             },
-            [&](const ConstInt& x) { out << indent << decl << x.value << ";\n"; },
-            [&](const ConstUInt& x) { out << indent << decl << x.value << "u;\n"; },
+            [&](const ConstInt& x) {
+              out << indent << decl << x.value << ";\n";
+              pushAssignAction(instIdx, "CONST_I " + std::to_string(std::bit_cast<u32>(x.value)));
+            },
+            [&](const ConstUInt& x) {
+              out << indent << decl << x.value << "u;\n";
+              pushAssignAction(instIdx, "CONST_U " + std::to_string(x.value));
+            },
             [&](const ConstBool& x) {
               out << indent << decl << (x.value ? "true" : "false") << ";\n";
+              pushAssignAction(instIdx, x.value ? "CONST_B 1" : "CONST_B 0");
             },
             [&](const LoadInput& x) {
               const auto& inDecl = mod.inputs[x.input.id];
@@ -888,16 +1045,27 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                 }
                 out << indent << decl << expr << ";\n";
               }
+              pushAssignAction(instIdx, "LOAD_IN " + std::to_string(x.input.id));
             },
             [&](const LoadVertexStream& x) {
               out << indent << decl << emitRawVertexLoadExpr(x) << ";\n";
+              pushAssignAction(instIdx, "LOAD_VS " + std::to_string(x.stream) + " " +
+                                            std::to_string(x.offsetBytes) + " " +
+                                            std::to_string(static_cast<u32>(x.d3dType)) + " " +
+                                            std::to_string(x.staticStride) + " " +
+                                            std::to_string(x.input.id));
             },
             [&](const LoadConstFloat& x) {
-              std::string expr = emitConstFloatExpr(x, indent, instIdx);
+              std::optional<u32> cfBank;
+              std::optional<u32> cfOff;
+              std::string expr = emitConstFloatExpr(x, indent, instIdx, &cfBank, &cfOff);
               if (dstScalar == ScalarType::Float16) {
                 expr = dstTypeStr + "(" + expr + ")";
               }
               out << indent << decl << expr << ";\n";
+              pushAssignAction(instIdx, "LOAD_CF " + std::to_string(x.index) + " " +
+                                            optValTok(x.relAddr) + " " + optU32Tok(cfBank) + " " +
+                                            optU32Tok(cfOff));
             },
             [&](const LoadConstInt& x) {
               if (auto it = mod.defInts.find(x.index); it != mod.defInts.end()) {
@@ -911,6 +1079,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                                       : (isVs ? "vsConsts.vsIntConst[" : "psConsts.psIntConst[");
                 out << indent << decl << arr << c << "];\n";
               }
+              pushAssignAction(instIdx, "LOAD_CI " + std::to_string(x.index));
             },
             [&](const LoadConstBool& x) {
               if (auto it = mod.defBools.find(x.index); it != mod.defBools.end()) {
@@ -921,6 +1090,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                     << (isVs ? "drawVolatile.vsBoolMask" : "fsVolatile.psBoolMask") << " >> " << bit
                     << "u) & 1u) != 0u);\n";
               }
+              pushAssignAction(instIdx, "LOAD_CB " + std::to_string(x.index));
             },
             [&](const LoadRuntimeUniform& x) {
               std::string expr = emitRuntimeUniformExpr(abi, x);
@@ -928,6 +1098,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                 expr = dstTypeStr + "(" + expr + ")";
               }
               out << indent << decl << expr << ";\n";
+              pushAssignAction(instIdx, "LOAD_RU " + std::to_string(static_cast<u32>(x.source)) +
+                                            " " + std::to_string(static_cast<u32>(x.field)) + " " +
+                                            std::to_string(x.index));
             },
             [&](const LoadFunctionConstant& x) {
               const char* name = "dxmt9_fc_x8_mask";
@@ -936,11 +1109,14 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
               else if (x.id == FunctionConstantId::FogEnable)
                 name = "dxmt9_fc_fog";
               out << indent << decl << name << ";\n";
+              pushAssignAction(instIdx, "LOAD_FC " + std::to_string(static_cast<u32>(x.id)));
             },
             [&](const LoadScratch& x) {
               const u32 cap = mod.scratches[x.scratch.id].count;
               out << indent << decl << "scratch" << x.scratch.id << "[clamp(" << vname(x.index)
                   << ", 0, " << static_cast<i32>(cap ? cap - 1u : 0u) << ")];\n";
+              pushAssignAction(instIdx, "LOAD_SCR " + std::to_string(x.scratch.id) + " " +
+                                            std::to_string(x.index.id));
             },
             [&](const StoreScratch& x) {
               const u32 cap = mod.scratches[x.scratch.id].count;
@@ -957,10 +1133,18 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                 out << indent << "scratch" << x.scratch.id << "[" << idxExpr << "]." << m << " = ("
                     << vname(x.value) << ")." << m << ";\n";
               }
+              if (activeActions != nullptr) {
+                activeActions->push_back("STORE_SCR " + std::to_string(x.scratch.id) + " " +
+                                         std::to_string(x.index.id) + " " +
+                                         std::to_string(x.value.id) + " " +
+                                         std::to_string(static_cast<u32>(x.writeMask)));
+              }
             },
             [&](const UnaryOp& x) {
               const std::string s = castExpr(x.src, dstScalar);
               std::string expr;
+              std::string traceExpr =
+                  "UN IR " + std::to_string(static_cast<u32>(x.op)) + " " + std::to_string(x.src.id);
               switch (x.op) {
                 case UnaryKind::Neg:
                   expr = "-(" + s + ")";
@@ -970,9 +1154,10 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                   break;
                 case UnaryKind::Rcp: {
                   const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
-                  if (isProvenLowerBoundAtLeast(mod, x.src, fullMask, 1.0e-6f)) {
+                  if (fastMath && isProvenLowerBoundAtLeast(mod, x.src, fullMask, 1.0e-6f)) {
                     expr = (dstScalar == ScalarType::Float16) ? ("(1.0h / (" + s + "))")
                                                               : ("(1.0f / (" + s + "))");
+                    traceExpr = "UN RCP_FAST " + std::to_string(x.src.id);
                   } else {
                     const char* oneLit = (dstScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
                     const char* zeroLit = (dstScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
@@ -985,6 +1170,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                         (inst.type.lanes > 1u) ? (ty + "(" + maxLit + ")") : std::string(maxLit);
                     expr = std::string("select(clamp(") + oneLit + " / (" + s + "), " + negMaxLit +
                            ", " + maxLit + "), " + maxVal + ", (" + s + ") == " + zeroLit + ")";
+                    traceExpr = "UN RCP_SAFE " + std::to_string(x.src.id);
                   }
                   break;
                 }
@@ -1069,6 +1255,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                       alreadyRounded
                           ? (dstTypeStr + "(" + castExpr(x.src, ScalarType::Float32) + ")")
                           : (dstTypeStr + "(round(" + castExpr(x.src, ScalarType::Float32) + "))");
+                  traceExpr = (alreadyRounded ? "UN F2I_RAW " : "UN F2I_RND ") +
+                              std::to_string(x.src.id);
                   break;
                 }
                 case UnaryKind::IntToFloat:
@@ -1079,6 +1267,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                   break;
               }
               out << indent << decl << expr << ";\n";
+              pushAssignAction(instIdx, traceExpr);
             },
             [&](const BinaryOp& x) {
               const ScalarType opScalar =
@@ -1097,6 +1286,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
               const std::string one4 =
                   opScalar == ScalarType::Float16 ? "half4(1.0h)" : "float4(1.0f)";
               std::string expr;
+              std::string traceExpr = "BIN IR " + std::to_string(static_cast<u32>(x.op)) + " " +
+                                      std::to_string(x.lhs.id) + " " + std::to_string(x.rhs.id);
               switch (x.op) {
                 case BinaryKind::Add:
                   expr = a + " + " + b;
@@ -1137,6 +1328,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                   }
                   if (rhsIsHalf) {
                     expr = "sqrt(abs(" + a + "))";
+                    traceExpr = "BIN POW_HALF " + std::to_string(x.lhs.id) + " " +
+                                std::to_string(x.rhs.id);
                   } else if (shaders::generated::powExponentNeedsZeroGuard(rhsIsHalf,
                                                                            rhsIsNonZeroConst)) {
                     const char* zeroLit = (opScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
@@ -1146,8 +1339,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                         (inst.type.lanes > 1u) ? (ty + "(" + oneLit + ")") : std::string(oneLit);
                     expr = "select(pow(" + a + ", " + b + "), " + oneVal + ", (" + b +
                            ") == " + zeroLit + ")";
+                    traceExpr = "BIN POW_SAFE " + std::to_string(x.lhs.id) + " " +
+                                std::to_string(x.rhs.id);
                   } else {
                     expr = "pow(" + a + ", " + b + ")";
+                    traceExpr = "BIN POW_NOZ " + std::to_string(x.lhs.id) + " " +
+                                std::to_string(x.rhs.id);
                   }
                   break;
                 }
@@ -1206,6 +1403,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                 expr = dstTypeStr + "(" + expr + ")";
               }
               out << indent << decl << expr << ";\n";
+              pushAssignAction(instIdx, traceExpr);
             },
             [&](const TernaryOp& x) {
               const ScalarType opScalar = mod.instructions[x.b.id].type.isFloat()
@@ -1240,16 +1438,27 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                   break;
               }
               out << indent << decl << expr << ";\n";
+              pushAssignAction(instIdx, "TRI " + std::to_string(static_cast<u32>(x.op)) + " " +
+                                            std::to_string(x.a.id) + " " + std::to_string(x.b.id) +
+                                            " " + std::to_string(x.c.id));
             },
             [&](const Swizzle& x) {
               std::string swz;
               for (u8 i = 0u; i < x.outLanes; ++i)
                 swz += laneChar(x.lanes[i]);
               out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << swz << ";\n";
+              pushAssignAction(instIdx, "SWZ " + std::to_string(x.src.id) + " " +
+                                            std::to_string(static_cast<u32>(x.lanes[0])) + " " +
+                                            std::to_string(static_cast<u32>(x.lanes[1])) + " " +
+                                            std::to_string(static_cast<u32>(x.lanes[2])) + " " +
+                                            std::to_string(static_cast<u32>(x.lanes[3])) + " " +
+                                            std::to_string(static_cast<u32>(x.outLanes)));
             },
             [&](const ExtractLane& x) {
               out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << laneChar(x.lane)
                   << ";\n";
+              pushAssignAction(instIdx, "EXT " + std::to_string(x.src.id) + " " +
+                                            std::to_string(static_cast<u32>(x.lane)));
             },
             [&](const ConstructVec& x) {
               out << indent << decl << dstTypeStr << "(";
@@ -1258,6 +1467,13 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                 out << castExpr(x.elems[i], dstScalar);
               }
               out << ");\n";
+              std::string vecToks = "VEC";
+              for (u8 k = 0u; k < 4u; ++k) {
+                vecToks += " " + std::to_string((k < x.count && x.elems[k].valid()) ? x.elems[k].id
+                                                                                    : 0u);
+              }
+              vecToks += " " + std::to_string(static_cast<u32>(x.count));
+              pushAssignAction(instIdx, vecToks);
             },
             [&](const WriteMaskMerge& x) {
               const std::string base = castExpr(x.base, dstScalar);
@@ -1268,8 +1484,17 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                 out << (((x.mask & (1u << c)) != 0u) ? val : base) << "." << laneChar(c);
               }
               out << ");\n";
+              pushAssignAction(instIdx, "WMM " + std::to_string(x.base.id) + " " +
+                                            std::to_string(x.value.id) + " " +
+                                            std::to_string(static_cast<u32>(x.mask)));
             },
             [&](const SampleTex& x) {
+              pushAssignAction(instIdx, "SMP " + std::to_string(x.sampler.id) + " " +
+                                            std::to_string(static_cast<u32>(x.kind)) + " " +
+                                            std::to_string(x.coord.id) + " " +
+                                            optValTok(x.biasOrLod) + " " + optValTok(x.ddx) + " " +
+                                            optValTok(x.ddy) + " " + (x.projected ? "1 " : "0 ") +
+                                            (x.flip2D ? "1" : "0"));
               const auto& sDecl = mod.samplers[x.sampler.id];
               const u32 stage = sDecl.index;
               const i32 fusedIdx = abi.findFusedTileInputIndex(stage);
@@ -1366,8 +1591,15 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
               } else {
                 out << indent << "discard_fragment();\n";
               }
+              if (activeActions != nullptr) {
+                activeActions->push_back("DISC " + optValTok(x.condition));
+              }
             },
             [&](const StoreOutput& x) {
+              if (activeActions != nullptr) {
+                activeActions->push_back("STORE_OUT " + std::to_string(x.output.id) + " " +
+                                         std::to_string(x.value.id));
+              }
               const auto& o = mod.outputs[x.output.id];
               if (isVs) {
                 const std::string val = castExpr(x.value, ScalarType::Float32);
@@ -1443,11 +1675,6 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
         inst.payload);
   };
 
-  auto hasEdgePhiCopies = [&](u32 predBb, u32 targetBb) -> bool {
-    auto it = edgePhiCopies.find({predBb, targetBb});
-    return it != edgePhiCopies.end() && !it->second.empty();
-  };
-
   auto emitEdgePhiCopies = [&](u32 predBb, u32 targetBb, const std::string& indent) {
     auto it = edgePhiCopies.find({predBb, targetBb});
     if (it == edgePhiCopies.end()) return;
@@ -1470,17 +1697,19 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
 
   auto emitBlockInsts = [&](u32 blockId, const std::string& indent) {
     // Pair Sin(x) + Cos(x) on the same operand & scalar type within a block into MSL sincos().
+    std::map<u32, size_t> posInBlock;
+    const auto& blockInsts = mod.blocks[blockId].instIndices;
+    for (size_t pos = 0u; pos < blockInsts.size(); ++pos) {
+      posInBlock[blockInsts[pos]] = pos;
+    }
     std::map<std::pair<u32, u8>, std::pair<u32, u32>> sinCosPairs;
-    for (u32 idx : mod.blocks[blockId].instIndices) {
+    for (u32 idx : blockInsts) {
       const auto& inst = mod.instructions[idx];
       if (inst.dead) continue;
       if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
         if (u->op == UnaryKind::Sin || u->op == UnaryKind::Cos) {
           const auto key = std::make_pair(u->src.id, static_cast<u8>(effScalar(idx)));
-          auto& entry = sinCosPairs[key];
-          if (entry.first == 0u && entry.second == 0u) {
-            entry = {kInvalidId, kInvalidId};
-          }
+          auto& entry = sinCosPairs.try_emplace(key, kInvalidId, kInvalidId).first->second;
           if (u->op == UnaryKind::Sin && entry.first == kInvalidId) {
             entry.first = idx;
           } else if (u->op == UnaryKind::Cos && entry.second == kInvalidId) {
@@ -1494,13 +1723,14 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     for (const auto& [key, pair] : sinCosPairs) {
       if (pair.first != kInvalidId && pair.second != kInvalidId &&
           mod.instructions[pair.first].type == mod.instructions[pair.second].type) {
-        const u32 earlier = std::min(pair.first, pair.second);
-        const u32 later = std::max(pair.first, pair.second);
+        const u32 earlier =
+            (posInBlock[pair.first] <= posInBlock[pair.second]) ? pair.first : pair.second;
+        const u32 later = (earlier == pair.first) ? pair.second : pair.first;
         fusedFirstAt[earlier] = pair;
         fusedSkip[later] = true;
       }
     }
-    for (u32 idx : mod.blocks[blockId].instIndices) {
+    for (u32 idx : blockInsts) {
       if (fusedSkip.contains(idx)) continue;
       if (auto it = fusedFirstAt.find(idx); it != fusedFirstAt.end()) {
         const u32 sinIdx = it->second.first;
@@ -1515,6 +1745,15 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
         out << indent << (predeclaredInst[sinIdx] != 0u ? std::string() : (dstTypeStr + " "))
             << vname(sinInst.result) << " = sincos(" << castExpr(u.src, dstScalar) << ", "
             << vname(mod.instructions[cosIdx].result) << ");\n";
+        if (activeActions != nullptr) {
+          activeActions->push_back(
+              "SINCOS " + std::to_string(sinInst.result.id) + " " +
+              std::to_string(mod.instructions[cosIdx].result.id) + " " +
+              std::to_string(static_cast<u32>(dstScalar)) + " " +
+              std::to_string(static_cast<u32>(sinInst.type.lanes)) + " " +
+              (predeclaredInst[sinIdx] != 0u ? "1 " : "0 ") +
+              (predeclaredInst[cosIdx] != 0u ? "1 " : "0 ") + std::to_string(u.src.id));
+        }
         continue;
       }
       emitInst(idx, indent);
@@ -1525,6 +1764,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     emitBlockInsts(blockId, indent);
     if (const auto* br = std::get_if<Branch>(&mod.blocks[blockId].terminator)) {
       emitEdgePhiCopies(blockId, br->target.id, indent);
+      if (activeActions != nullptr) {
+        if (auto it = edgePhiCopies.find({blockId, br->target.id});
+            it != edgePhiCopies.end() && !it->second.empty()) {
+          activeActions->push_back("PHI_COPIES " + formatPhiPairs(it->second));
+        }
+      }
     }
   };
 
@@ -1539,26 +1784,92 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                             const std::string& indent) -> void {
     for (const auto& node : nodes) {
       std::visit(Overloaded{
-                     [&](const BlockNode& bn) { emitBlockBody(bn.block.id, indent); },
+                     [&](const BlockNode& bn) {
+                       if (trace != nullptr) {
+                         std::vector<std::string> blockActs;
+                         auto* saved = activeActions;
+                         activeActions = &blockActs;
+                         emitBlockBody(bn.block.id, indent);
+                         activeActions = saved;
+                         trace->bodyLines.push_back("BLOCK " + std::to_string(bn.block.id) + " " +
+                                                    std::to_string(blockActs.size()));
+                         for (auto& ln : blockActs) {
+                           trace->bodyLines.push_back(std::move(ln));
+                         }
+                         trace->bodyLines.push_back("END_BLOCK");
+                       } else {
+                         emitBlockBody(bn.block.id, indent);
+                       }
+                     },
                      [&](const IfNode& ifn) {
                        out << indent << "if (" << vname(ifn.cond) << ") {\n";
+                       const auto* elsePhiVec =
+                           (ifn.elseBody.empty() && ifn.mergeBlock.valid())
+                               ? [&]() -> const std::vector<std::pair<ValueId, ValueId>>* {
+                           auto it = edgePhiCopies.find({ifn.condBlock.id, ifn.mergeBlock.id});
+                           return (it != edgePhiCopies.end() && !it->second.empty()) ? &it->second
+                                                                                     : nullptr;
+                         }()
+                               : nullptr;
+                       const size_t elsePhiCount = elsePhiVec ? elsePhiVec->size() : 0u;
+                       if (trace != nullptr) {
+                         trace->bodyLines.push_back("IF " + std::to_string(ifn.cond.id) + " " +
+                                                    std::to_string(ifn.thenBody.size()) + " " +
+                                                    std::to_string(ifn.elseBody.size()) + " " +
+                                                    std::to_string(elsePhiCount));
+                       }
                        self(self, ifn.thenBody, indent + "  ");
                        if (!ifn.elseBody.empty()) {
                          out << indent << "} else {\n";
                          self(self, ifn.elseBody, indent + "  ");
-                       } else if (ifn.mergeBlock.valid() &&
-                                  hasEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id)) {
+                       } else if (elsePhiVec != nullptr) {
                          out << indent << "} else {\n";
                          emitEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id, indent + "  ");
+                         if (trace != nullptr) {
+                           trace->bodyLines.push_back("ELSE_PHIS " + formatPhiPairs(*elsePhiVec));
+                         }
                        }
                        out << indent << "}\n";
+                       if (trace != nullptr) trace->bodyLines.push_back("END_IF");
                      },
                      [&](const LoopNode& ln) {
                        if (!callFrames.empty()) {
                          ++callFrames.back().loopDepth;
                        }
                        out << indent << "for (;;) {\n";
-                       emitBlockInsts(ln.header.id, indent + "  ");
+                       std::vector<std::string> hdrActs;
+                       if (trace != nullptr) {
+                         auto* saved = activeActions;
+                         activeActions = &hdrActs;
+                         emitBlockInsts(ln.header.id, indent + "  ");
+                         activeActions = saved;
+                       } else {
+                         emitBlockInsts(ln.header.id, indent + "  ");
+                       }
+                       const std::vector<std::pair<ValueId, ValueId>>* exitPhiVec = nullptr;
+                       if (ln.continueCond.valid()) {
+                         auto it = edgePhiCopies.find({ln.header.id, ln.exitBlock.id});
+                         if (it != edgePhiCopies.end() && !it->second.empty()) {
+                           exitPhiVec = &it->second;
+                         }
+                       }
+                       const size_t exitPhiCount = exitPhiVec ? exitPhiVec->size() : 0u;
+                       if (trace != nullptr) {
+                         trace->bodyLines.push_back(
+                             "LOOP " + std::to_string(ln.header.id) + " " +
+                             std::to_string(ln.exitBlock.id) + " " +
+                             std::to_string(hdrActs.size()) + " " +
+                             (ln.continueCond.valid() ? std::to_string(ln.continueCond.id)
+                                                      : std::string("-")) +
+                             " " + std::to_string(exitPhiCount) + " " +
+                             std::to_string(ln.body.size()));
+                         for (auto& a : hdrActs) {
+                           trace->bodyLines.push_back(std::move(a));
+                         }
+                         if (exitPhiVec != nullptr) {
+                           trace->bodyLines.push_back("EXIT_PHIS " + formatPhiPairs(*exitPhiVec));
+                         }
+                       }
                        if (ln.continueCond.valid()) {
                          out << indent << "  if (!(" << vname(ln.continueCond) << ")) {\n";
                          emitEdgePhiCopies(ln.header.id, ln.exitBlock.id, indent + "    ");
@@ -1567,6 +1878,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                        }
                        self(self, ln.body, indent + "  ");
                        out << indent << "}\n";
+                       if (trace != nullptr) trace->bodyLines.push_back("END_LOOP");
                        if (!callFrames.empty()) {
                          --callFrames.back().loopDepth;
                          out << indent << "if (" << callFrames.back().retFlag << ") { break; }\n";
@@ -1578,10 +1890,19 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                          emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent + "  ");
                          out << indent << "  break;\n";
                          out << indent << "}\n";
+                         if (trace != nullptr) {
+                           auto it = edgePhiCopies.find({bn.fromBlock.id, bn.exitBlock.id});
+                           trace->bodyLines.push_back(
+                               "BREAK " + std::to_string(bn.cond->id) + " " +
+                               ((it != edgePhiCopies.end() && !it->second.empty())
+                                    ? formatPhiPairs(it->second)
+                                    : std::string("0")));
+                         }
                        } else {
                          // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
                          // already emitted the edge phi copies in this scope.
                          out << indent << "break;\n";
+                         if (trace != nullptr) trace->bodyLines.push_back("BREAK - 0");
                        }
                      },
                      [&](const CallNode& cn) {
@@ -1589,36 +1910,68 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                            "dxmt9_call_ret_" + std::to_string(nextCallRetId++);
                        out << indent << "bool " << retFlag << " = false;\n";
                        out << indent << "do {\n";
+                       if (trace != nullptr) {
+                         trace->bodyLines.push_back("CALL " + std::to_string(cn.callId) + " " +
+                                                    std::to_string(cn.exitBlock.id) + " 1 " +
+                                                    std::to_string(cn.body.size()));
+                       }
                        callFrames.push_back(ActiveCallFrame{retFlag, 0u});
                        self(self, cn.body, indent + "  ");
                        callFrames.pop_back();
                        out << indent << "} while (false);\n";
+                       if (trace != nullptr) trace->bodyLines.push_back("END_CALL");
                      },
                      [&](const CallRetNode&) {
                        // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
                        // already emitted the edge phi copies in this scope.
+                       const bool inLoop = !callFrames.empty() && callFrames.back().loopDepth > 0u;
                        if (!callFrames.empty()) {
-                         if (callFrames.back().loopDepth > 0u) {
+                         if (inLoop) {
                            out << indent << callFrames.back().retFlag << " = true;\n";
                          }
                          out << indent << "break;\n";
                        } else {
                          out << indent << "return " << (isVs ? "out" : "result") << ";\n";
                        }
+                       if (trace != nullptr) {
+                         trace->bodyLines.push_back(inLoop ? "CALL_RET 1" : "CALL_RET 0");
+                       }
                      },
                      [&](const ReturnNode&) {
                        out << indent << "return " << (isVs ? "out" : "result") << ";\n";
+                       if (trace != nullptr) trace->bodyLines.push_back("RETURN");
                      },
                  },
                  node);
     }
   };
 
+  if (trace != nullptr) {
+    trace->topStmtCount = static_cast<u32>(mod.structuredBody.size());
+  }
   emitStructured(emitStructured, mod.structuredBody, "  ");
   out << "  return " << (isVs ? "out" : "result") << ";\n";
   out << "}\n";
   out << "// decoded d3d hash " << mod.hash << "\n";
   return out.str();
+}
+
+std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
+  return tryEmitRuntimeMslImpl(mod, /*fastMath=*/true, nullptr);
+}
+
+std::expected<MslEmitWithTraceResult, std::string> tryEmitRuntimeMslWithTrace(const IrModule& mod,
+                                                                              bool fastMath) {
+  MslTraceCollector collector;
+  auto src = tryEmitRuntimeMslImpl(mod, fastMath, &collector);
+  if (!src) {
+    return std::unexpected(src.error());
+  }
+  MslEmitWithTraceResult res;
+  res.mslSource = std::move(*src);
+  res.trace.mslTraceV1Text = serializeMslTraceV1(mod, collector);
+  res.trace.fastMath = fastMath;
+  return res;
 }
 
 }  // namespace dxmt9::ir

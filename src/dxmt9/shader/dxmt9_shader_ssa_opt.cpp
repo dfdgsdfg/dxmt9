@@ -1,4 +1,6 @@
 // @formal-binding: domain=shader lean=Dxmt9Semantics.OptSemantics
+// @formal-binding: domain=shader lean=Dxmt9MslValidator.OptValidator
+#include "dxmt9_shader_msl_trace.hpp"
 #include "generated/dxmt9_opt_tables.generated.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "dxmt9_shader_ssa_internal.hpp"
@@ -361,7 +363,8 @@ bool isProvenLowerBoundAtLeast(const IrModule& mod, ValueId v, u8 laneMask,
 
 // --- SSA Optimizer ----------------------------------------------------------
 
-IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
+IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
+                             std::vector<u32>* originPreId = nullptr) {
   IrOptStats stats{};
   if (mod.hasUnsupportedLowering || mod.blocks.empty()) {
     return stats;
@@ -821,6 +824,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                 mulInst.precision = prec;
                 mulInst.payload = BinaryOp{BinaryKind::Mul, lhs, rhs};
                 mod.instructions.push_back(std::move(mulInst));
+                if (originPreId != nullptr) originPreId->push_back(kInvalidId);
                 replacement.push_back(ValueId{});
                 rebuilt.push_back(newId);
                 return ValueId{newId};
@@ -1011,6 +1015,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
           ni.precision = prec;
           ni.payload = std::move(payload);
           mod.instructions.push_back(std::move(ni));
+          if (originPreId != nullptr) originPreId->push_back(kInvalidId);
           replacement.push_back(ValueId{});
           rebuilt.push_back(newId);
           return ValueId{newId};
@@ -1856,6 +1861,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
       zeroInst.type = ValueType::f32Ty(1u);
       zeroInst.payload = ConstFloat{0.0f};
       mod.instructions.push_back(std::move(zeroInst));
+      if (originPreId != nullptr) originPreId->push_back(kInvalidId);
       laneReplace.push_back(ValueId{});
       zeroF32Id = ValueId{id};
       createdZeroF32 = true;
@@ -2024,14 +2030,28 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
     }
   }
 
-  compactDeadInstructions(mod);
+  compactDeadInstructions(mod, originPreId);
   return stats;
 }
 
-IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
+IrOptStats optimizeSsaIrTracked(IrModule& mod, const IrOptOptions& opts,
+                                std::vector<u32>* originPreId,
+                                std::vector<u32>* outBlockToPre) {
+  if (originPreId != nullptr) {
+    originPreId->resize(mod.instructions.size());
+    for (u32 i = 0u; i < mod.instructions.size(); ++i) {
+      (*originPreId)[i] = i;
+    }
+  }
+  if (outBlockToPre != nullptr) {
+    outBlockToPre->resize(mod.blocks.size());
+    for (u32 b = 0u; b < mod.blocks.size(); ++b) {
+      (*outBlockToPre)[b] = b;
+    }
+  }
   IrOptStats total{};
   for (int iter = 0; iter < 2; ++iter) {
-    const IrOptStats s = optimizeSsaIrOnce(mod, opts);
+    const IrOptStats s = optimizeSsaIrOnce(mod, opts, originPreId);
     total.foldedConstants += s.foldedConstants;
     total.simplifiedAlgebra += s.simplifiedAlgebra;
     total.cseEliminated += s.cseEliminated;
@@ -2044,6 +2064,24 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
     }
   }
   return total;
+}
+
+IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
+  return optimizeSsaIrTracked(mod, opts, nullptr, nullptr);
+}
+
+IrOptStats optimizeSsaIrWithTrace(IrModule& mod, OptTranslationTrace& outTrace,
+                                  const IrOptOptions& opts, bool fastMath) {
+  const IrModule preIr = mod;
+  std::vector<u32> originPreId;
+  std::vector<u32> postToPreBlock;
+  const IrOptStats stats = optimizeSsaIrTracked(mod, opts, &originPreId, &postToPreBlock);
+  const std::vector<u8> demandedPost = computeIrDemandedLaneMasks(mod);
+  const std::vector<std::vector<u32>> domPre = computeIrDominators(preIr);
+  outTrace.fastMath = fastMath;
+  outTrace.optTraceV1Text =
+      serializeOptTraceV1(fastMath, preIr, mod, postToPreBlock, originPreId, demandedPost, domPre);
+  return stats;
 }
 
 }  // namespace dxmt9::ir

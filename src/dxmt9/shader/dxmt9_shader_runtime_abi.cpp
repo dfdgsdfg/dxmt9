@@ -1,3 +1,4 @@
+// @formal-binding: domain=shader lean=Dxmt9MslValidator.AbiValidator
 #include "dxmt9_shader_runtime_abi.hpp"
 
 #include "perf/dxmt9_debug_trace.hpp"
@@ -762,10 +763,17 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
   return layout;
 }
 
-void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
-                     const drawshader::ShaderSourceContext& ctx) {
+void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
+                         const drawshader::ShaderSourceContext& ctx,
+                         AbiTranslationTrace* outTrace, bool fastMath) {
   if (mod.hasUnsupportedLowering || mod.blocks.empty()) {
     return;
+  }
+  IrModule preAbiSnap;
+  u32 preAbiInstCount = 0u;
+  if (outTrace != nullptr) {
+    preAbiSnap = mod;
+    preAbiInstCount = static_cast<u32>(mod.instructions.size());
   }
 
   if (mod.stage == D3DShaderStage::Pixel && mod.major == 1u) {
@@ -1251,14 +1259,36 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
   mod.abiContract = abi;
   remapPhisAndControlFlow(mod, remap);
 
+  IrModule midAbiSnap;
+  std::vector<u32> midToPreVal;
+  std::vector<u32> midToPreBlock;
+  std::vector<u32> optPostToMidVal;
+  std::vector<u32> optPostToMidBlock;
+  std::vector<std::vector<u32>> optDomMid;
+  if (outTrace != nullptr) {
+    midAbiSnap = mod;
+    midToPreVal.assign(midAbiSnap.instructions.size(), kInvalidId);
+    for (u32 i = 0u; i < preAbiInstCount && i < midToPreVal.size(); ++i) {
+      midToPreVal[i] = i;
+    }
+    midToPreBlock.resize(midAbiSnap.blocks.size());
+    for (u32 b = 0u; b < midAbiSnap.blocks.size(); ++b) {
+      midToPreBlock[b] = b;
+    }
+    optDomMid = computeIrDominators(midAbiSnap);
+  }
+
   // Strip dead pre-ABI nodes and fold/CSE post-ABI constants & uniform loads.
-  optimizeSsaIr(mod, IrOptOptions{
-                         .enableConstantFolding = true,
-                         .enableAlgebraicSimplification = true,
-                         .enableCse = true,
-                         .enableDeadBranchElimination = false,
-                         .enableDce = true,
-                     });
+  optimizeSsaIrTracked(mod,
+                       IrOptOptions{
+                           .enableConstantFolding = true,
+                           .enableAlgebraicSimplification = true,
+                           .enableCse = true,
+                           .enableDeadBranchElimination = false,
+                           .enableDce = true,
+                       },
+                       outTrace != nullptr ? &optPostToMidVal : nullptr,
+                       outTrace != nullptr ? &optPostToMidBlock : nullptr);
 
   if (mod.stage == D3DShaderStage::Pixel && mod.abiContract.has_value()) {
     bool hasFsVolatile =
@@ -1280,6 +1310,86 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
     }
     mod.abiContract->usesFsVolatile = hasFsVolatile;
   }
+
+  if (outTrace != nullptr && mod.abiContract.has_value()) {
+    const auto& finalAbi = *mod.abiContract;
+    midAbiSnap.abiContract = finalAbi;
+    const bool isVs = mod.stage == D3DShaderStage::Vertex;
+    AbiInputSnapshot inSnap{};
+    inSnap.isVs = isVs;
+    inSnap.major = mod.major;
+    inSnap.isRawBufferPull = isVs && finalAbi.vertexFetchMode == VertexFetchMode::RawBufferPull;
+    inSnap.useDirectBanks = isVs ? finalAbi.usesVsBankedFloat : finalAbi.usesPsBankedFloat;
+    inSnap.useCompactInt = finalAbi.usesCompactIntConsts;
+    inSnap.useFunctionConstants = finalAbi.useFunctionConstants;
+    u32 forceWhiteMask = ctx.forceTextureWhiteForDebug ? 0xffffu : 0u;
+    if (ctx.forceSampledDepthWhiteForDebug) {
+      forceWhiteMask |= static_cast<u32>(ctx.sampledDepthTextureMask);
+    }
+    inSnap.forceWhiteSamplerMask = forceWhiteMask;
+    inSnap.boundTextureMask =
+        finalAbi.unboundTextureFallback ? static_cast<u32>(finalAbi.boundTextureMask) : 0xffffu;
+    inSnap.sampledDepthMask = static_cast<u32>(finalAbi.sampledDepthUsedMask);
+    inSnap.shadowCompareMask = static_cast<u32>(finalAbi.shadowCompareUsedMask);
+    inSnap.halfSampleSafeMask = static_cast<u32>(finalAbi.halfSampleSafeMask);
+    inSnap.fetch4SamplerMask = static_cast<u32>(finalAbi.fetch4SamplerMask);
+    inSnap.x8AlphaOneMask = static_cast<u32>(finalAbi.x8AlphaOneTextureMask);
+    inSnap.flipSample2D = finalAbi.forcePixelVFlip;
+    inSnap.samplerLodBias = finalAbi.usesSamplerLodBias;
+    inSnap.fusedTileInputCount = finalAbi.fusedTileInputCount;
+    for (u8 ti = 0u; ti < finalAbi.fusedTileInputCount && ti < finalAbi.fusedTileInputSamplers.size();
+         ++ti) {
+      inSnap.fusedTilePairs.emplace_back(static_cast<u32>(finalAbi.fusedTileInputSamplers[ti]),
+                                         static_cast<u32>(finalAbi.fusedTileLogicalSlots[ti]));
+    }
+    inSnap.flipY = finalAbi.flipVertexY;
+    inSnap.halfPixelFixup = isVs;
+    inSnap.clipPlaneMask = static_cast<u32>(finalAbi.clipPlaneMask);
+    inSnap.clampPointSize = isVs && finalAbi.vsOutLayout.pointSize;
+    inSnap.alphaTestActive = !isVs && finalAbi.alphaTestActive;
+    inSnap.fogActive = !isVs && finalAbi.fogActive;
+    inSnap.fogMode = finalAbi.fogActive ? 1u : 0u;
+    inSnap.colorOutputCount = isVs ? 0u : finalAbi.colorOutputCount;
+    inSnap.halfColorOutputMask = isVs ? 0u : finalAbi.halfColorOutputMask;
+    inSnap.writesDepth = !isVs && finalAbi.writesDepth;
+    inSnap.multisampleMaskActive = !isVs && finalAbi.multisampleMaskActive;
+    inSnap.hasPointCoordInput = !isVs && finalAbi.usesPointCoordInput;
+
+    AbiContractSnapshot cSnap{};
+    cSnap.usedSamplerMask = finalAbi.usedSamplerMask;
+    cSnap.sampledDepthUsedMask = finalAbi.sampledDepthUsedMask;
+    cSnap.shadowCompareUsedMask = finalAbi.shadowCompareUsedMask;
+    cSnap.fetch4SamplerMask = finalAbi.fetch4SamplerMask;
+    cSnap.halfSampleSafeMask = finalAbi.halfSampleSafeMask;
+    cSnap.usedVsBankMask = finalAbi.usedVsBankMask;
+    cSnap.usedPsBankMask = finalAbi.usedPsBankMask;
+    cSnap.usesFsVolatile = finalAbi.usesFsVolatile;
+    cSnap.usesDrawVolatile = finalAbi.usesDrawVolatile;
+    cSnap.usesSamplerLodBias = finalAbi.usesSamplerLodBias;
+    cSnap.useFunctionConstants = finalAbi.useFunctionConstants;
+    cSnap.writesDepth = finalAbi.writesDepth;
+    cSnap.multisampleMaskActive = finalAbi.multisampleMaskActive;
+    cSnap.colorOutputCount = isVs ? 0u : finalAbi.colorOutputCount;
+    cSnap.halfColorOutputMask = isVs ? 0u : finalAbi.halfColorOutputMask;
+
+    const std::vector<u8> demandedPost = computeIrDemandedLaneMasks(mod);
+    outTrace->fastMath = fastMath;
+    outTrace->abiTraceV1Text =
+        serializeAbiTraceV1(fastMath, inSnap, cSnap, preAbiSnap, midAbiSnap, mod, midToPreVal,
+                            midToPreBlock, optPostToMidBlock, optPostToMidVal, demandedPost,
+                            optDomMid);
+  }
+}
+
+void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
+                     const drawshader::ShaderSourceContext& ctx) {
+  lowerRuntimeAbiImpl(mod, decodedForLayout, ctx, nullptr, true);
+}
+
+void lowerRuntimeAbiWithTrace(IrModule& mod, const ShaderIR* decodedForLayout,
+                              const drawshader::ShaderSourceContext& ctx,
+                              AbiTranslationTrace& outTrace, bool fastMath) {
+  lowerRuntimeAbiImpl(mod, decodedForLayout, ctx, &outTrace, fastMath);
 }
 
 }  // namespace dxmt9::ir

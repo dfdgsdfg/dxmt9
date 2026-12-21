@@ -1,0 +1,87 @@
+import Dxmt9MslValidator.OptOracle
+import Dxmt9MslValidator.OptValidator
+import Dxmt9MslValidator.AbiContract
+import Dxmt9MslValidator.AbiValidator
+import Dxmt9MslValidator.MslAbi
+import Dxmt9MslValidator.MslLang
+import Dxmt9MslValidator.MslValidator
+import Dxmt9MslValidator.NegativeControls
+
+/-!
+# Certified MSL & SSA Front-End Validator — Kernel Axiom Audit (`F-SHADER-4`)
+
+Verifies every headline theorem depends only on standard Lean 4 kernel axioms
+(`propext`, `Quot.sound`, `Classical.choice`). Zero `sorryAx`, zero
+`Lean.ofReduceBool`, zero `Lean.trustCompiler`.
+-/
+
+open Dxmt9MslValidator
+
+-- OptOracle (10)
+#print axioms evalSymS_normOptUnary_fneg_neg
+#print axioms evalSymS_normOptUnary_abs_nonNeg
+#print axioms evalSymS_normOptUnary_rcp_rsq_nonNeg
+#print axioms evalSymS_normOptUnary_sin_range
+#print axioms evalSymS_normOptUnary_cos_range
+#print axioms evalSymS_expandPowNonNeg
+#print axioms evalSymS_normOptBinary_pow_const
+#print axioms evalSymS_floatToInt_round_idemp
+#print axioms evalSymS_floatToInt_floor_idemp
+#print axioms evalSymS_normOptSymS_id_eq
+
+-- OptValidator (3)
+#print axioms validateIrOpt_ok_iff
+#print axioms validateIrOpt_sound
+#print axioms validateIrOpt_obs_unique
+
+-- AbiContract & AbiValidator (4)
+#print axioms abiContract_halfSample_disjoint_sound
+#print axioms abiContract_resource_coverage_sound
+#print axioms validateAbiTransform_sound
+#print axioms validateRuntimeAbi_sound
+
+-- MslAbi (7)
+#print axioms vsBufferSlots_pairwise_disjoint
+#print axioms psBufferSlots_pairwise_disjoint
+#print axioms mslVsDirectBank_roundtrip
+#print axioms mslPsDirectBank_roundtrip
+#print axioms mslVsDirectBank_lt_11
+#print axioms listNodupB_iff
+#print axioms validateMslBindings_sound
+
+-- MslLang (5)
+#print axioms evalMslStmt_fuel_mono
+#print axioms evalMslLoop_fuel_mono
+#print axioms evalMslStmts_fuel_mono
+#print axioms evalMslProgram_fuel_mono
+#print axioms evalMslProgram_deterministic
+
+-- MslValidator (12)
+#print axioms isAlreadyRounded_lane_fixed
+#print axioms validateIrToMsl_ok_iff
+#print axioms checkMslExpr_sound_rcpFast
+#print axioms checkMslExpr_sound_powHalf
+#print axioms checkMslExpr_sound_powNoZeroGuard
+#print axioms checkMslExpr_sound_floatToIntRaw
+#print axioms applyPhiCopies_get_preserved
+#print axioms checkMslExpr_vals_agree
+#print axioms validateIrToMsl_bindings_sound
+#print axioms validateIrToMsl_sound
+#print axioms validateIrToMsl_obs_unique
+
+-- NegativeControls (15)
+#print axioms buggy_msl_missing_edge_phi_copy_rejected
+#print axioms buggy_msl_unhoisted_nested_var_rejected
+#print axioms buggy_msl_wrong_break_exit_rejected
+#print axioms buggy_msl_callret_in_loop_missing_retflag_rejected
+#print axioms buggy_msl_sincos_operand_mismatch_rejected
+#print axioms buggy_msl_unguarded_fast_rcp_rejected
+#print axioms buggy_msl_buffer_slot_collision_rejected
+#print axioms buggy_msl_floatToInt_raw_unrounded_rejected
+#print axioms buggy_opt_unguarded_pow3_negative_base_rejected
+#print axioms buggy_opt_unguarded_rcp_rsq_rejected
+#print axioms buggy_opt_wrong_dead_branch_fold_rejected
+#print axioms buggy_opt_dropped_live_lane_rejected
+#print axioms buggy_abi_half_depth_overlap_rejected
+#print axioms buggy_abi_fog_before_alpha_test_rejected
+#print axioms buggy_opt_corrupted_const_fold_rejected

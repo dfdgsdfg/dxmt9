@@ -1,11 +1,14 @@
 #include "dxmt9_shader_translator.hpp"
 
 #include "dxmt9_shader_decoder.hpp"
+#include "dxmt9_shader_msl_trace.hpp"
+#include "dxmt9_shader_msl_validator_client.hpp"
 #include "dxmt9_shader_runtime_abi.hpp"
 #include "dxmt9_shader_runtime_msl.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "config/generated/dxmt9_config_policy_tables.generated.hpp"
 #include "config/runtime_config.hpp"
+#include "log/log.hpp"
 
 #include <array>
 #include <cstdint>
@@ -17,10 +20,49 @@ namespace dxmt9::translator {
 
 namespace {
 
+bool useStrictFloatEmulation() noexcept {
+  return util::generated::usesStrictFloatEmulation(
+      static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
+}
+
+void handleMslCertifyVerdict(const char* stageName, bool vertex, std::uint64_t hash,
+                             const msl::MslValidatorVerdict& verdict,
+                             msl::RuntimeMslCertifyMode mode) {
+  if (verdict.valid) return;
+  util::logf(util::LogLevel::Error, "dxmt9-shader-translator",
+             "%s-certify REJECT isVertex=%u hash=0x%016llx reason=%s", stageName, vertex ? 1u : 0u,
+             static_cast<unsigned long long>(hash), verdict.reason.c_str());
+  if (mode == msl::RuntimeMslCertifyMode::Strict) {
+    std::abort();
+  }
+}
+
+std::expected<std::string, std::string> emitPostOptWithOptionalCertify(
+    ir::IrModule& ir, const d3d9bc::ShaderIR& dec, bool vertex,
+    const ::dxmt9::drawshader::ShaderSourceContext& context, bool strictFloat) {
+  const auto certifyMode = msl::runtimeMslCertifyMode();
+  if (certifyMode == msl::RuntimeMslCertifyMode::Off) {
+    ir::lowerRuntimeAbi(ir, &dec, context);
+    return ir::tryEmitRuntimeMsl(ir);
+  }
+  ir::AbiTranslationTrace abiTrace;
+  ir::lowerRuntimeAbiWithTrace(ir, &dec, context, abiTrace, !strictFloat);
+  handleMslCertifyVerdict("abi", vertex, ir.hash,
+                          msl::certifyRuntimeAbiTrace(abiTrace.abiTraceV1Text), certifyMode);
+  auto mslRes = ir::tryEmitRuntimeMslWithTrace(ir, !strictFloat);
+  if (!mslRes) {
+    return std::unexpected(mslRes.error());
+  }
+  handleMslCertifyVerdict("msl", vertex, ir.hash,
+                          msl::certifyRuntimeMslTrace(mslRes->trace.mslTraceV1Text), certifyMode);
+  return std::move(mslRes->mslSource);
+}
+
 std::expected<std::string, std::string> translateViaUnifiedPipeline(
     const ::dxmt9::core::ShaderRef& shader, bool vertex,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
   const auto dec = detail_::translateD3DBytecodeToShaderIR(shader, vertex, context);
+  const bool strictFloat = useStrictFloatEmulation();
   ir::IrModule ir;
   if (dec.instructions.empty()) {
     ir.stage = vertex ? d3d9bc::D3DShaderStage::Vertex : d3d9bc::D3DShaderStage::Pixel;
@@ -33,13 +75,18 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
     entry.terminator = ir::Return{};
     ir.blocks.push_back(std::move(entry));
   } else {
-    const bool strictFloat = util::generated::usesStrictFloatEmulation(
-        static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
     ir = ir::lowerD3dbcToSsaIr(dec, strictFloat);
-    ir::optimizeSsaIr(ir);
+    const auto certifyMode = msl::runtimeMslCertifyMode();
+    if (certifyMode == msl::RuntimeMslCertifyMode::Off) {
+      ir::optimizeSsaIr(ir);
+    } else {
+      ir::OptTranslationTrace optTrace;
+      ir::optimizeSsaIrWithTrace(ir, optTrace, {}, !strictFloat);
+      handleMslCertifyVerdict("opt", vertex, ir.hash,
+                              msl::certifyRuntimeOptTrace(optTrace.optTraceV1Text), certifyMode);
+    }
   }
-  ir::lowerRuntimeAbi(ir, &dec, context);
-  return ir::tryEmitRuntimeMsl(ir);
+  return emitPostOptWithOptionalCertify(ir, dec, vertex, context, strictFloat);
 }
 
 }  // namespace
@@ -47,9 +94,7 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
 std::expected<std::string, std::string> emitTranslatedMslFromOptimizedIr(
     ir::IrModule ir, const d3d9bc::ShaderIR& dec, bool vertex,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
-  (void)vertex;
-  ir::lowerRuntimeAbi(ir, &dec, context);
-  return ir::tryEmitRuntimeMsl(ir);
+  return emitPostOptWithOptionalCertify(ir, dec, vertex, context, useStrictFloatEmulation());
 }
 
 std::expected<std::string, std::string> makeTranslatedVertexSource(

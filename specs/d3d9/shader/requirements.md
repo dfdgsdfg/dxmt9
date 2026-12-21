@@ -1054,3 +1054,66 @@ Traceability: `R-CORE-SHADER-9.*`–`12.*`,
   corruptions (`kFcmpOne` for float `Ne`, wrong narrow lane index, flipped
   `VSelect`, dropped `Discard`, missing strict `RCP(0)` guard, swapped
   `StoreOutput` field, and broken `Phi` predecessor).
+
+### 14.7 Shared SSA Front-End & Runtime MSL Certified Translation Validation (`F-SHADER-4`, implemented)
+
+Traceability: `R-CORE-SHADER-5.*`, `R-CORE-SHADER-9.*`–`12.*`,
+`formal/lean/Dxmt9MslValidator/*.lean`,
+`dxmt9-shader-msl-validator`,
+`src/dxmt9/shader/dxmt9_shader_{ssa_opt,runtime_abi,runtime_msl,msl_trace,msl_validator_client}.cpp`,
+`tests/verification/property/shader_msl_certified_validation_spec.cpp`.
+
+- **F-SHADER-4.1 (Structured MSL CFG, Edge-PHI Demotion, Scope Hoisting & `sincos` Fusion)**:
+  The Lean 4 validator MUST define independent fuel-bounded operational
+  semantics `evalMslProgram` over structured MSL AST nodes (`block`, `ifStmt`,
+  `loopStmt`, `breakStmt`, `callStmt`/`callRetStmt` with `retFlag`,
+  `returnStmt`), simultaneous `phiCopies`, an explicit lexical scope stack
+  enforcing `predeclaredInst`/`blockNested` hoisting, and intra-block
+  `sincosPair` fusion (ordered by block position rather than instruction ID).
+  It MUST enforce those structured CFG, edge-PHI, scope-hoisting, and
+  `sincosPair` invariants via checked validation (`checkMslStmts`), prove
+  simultaneous `phiCopies` preservation (`applyPhiCopies_get_preserved`),
+  `evalMslProgram` fuel monotonicity and determinism, and
+  `validateIrToMsl_{bindings_sound,sound,obs_unique}` against
+  `Dxmt9AirValidator.evalIr` / `finalizeIrOutputs`. *Boundary:* Full
+  mutual-induction big-step simulation (`evalIrFrom -> evalMslStmts`) across
+  arbitrary nested loops/calls is tracked as a future strengthening and is not
+  claimed as kernel-proved here.
+- **F-SHADER-4.2 (Shared SSA Optimizer & Runtime ABI Lowering Certified Validation)**:
+  - `validateIrOpt` (`OPT_TRACE_V1`) MUST certify `optimizeSsaIr` (Pass 1
+    constant folding, Pass 2A non-negative-guarded `Pow` strength reduction,
+    Pass 2B `Sin`/`Cos` range reduction and `Cmp` offset folding, Pass 2
+    dominator CSE and algebraic identities, Pass 3 dead-branch folding and
+    single-predecessor `Phi` elimination, Pass 3.5 `Mul+Add/Sub -> Mad`, Pass
+    3.75 backward demanded-lane pruning, and Pass 4 DCE + compaction) under an
+    explicit `LawfulOptOracle`, proving `validateIrOpt_sound` and
+    `validateIrOpt_obs_unique`.
+  - `validateRuntimeAbi` (`ABI_TRACE_V1`) MUST certify `lowerRuntimeAbi`
+    (`IrAbiContract` mask normalization/disjointness, `RawBufferPull`
+    `LoadVertexStream`, `SampleTex` transform precedence, and VS/PS return
+    epilogues including alpha-test-before-fog and MRT `half4` color outputs,
+    composed with trailing `validateIrOpt`), proving
+    `validateRuntimeAbi_sound`.
+- **F-SHADER-4.3 (Runtime MSL Expression & Metal ABI Binding Contract Certification)**:
+  The Lean 4 validator MUST prove pairwise disjointness of canonical VS and PS
+  Metal buffer slots (`vsBufferSlots_pairwise_disjoint`,
+  `psBufferSlots_pairwise_disjoint`), `validateMslBindings_sound` (complete
+  non-colliding buffer/texture/sampler/tile/function-constant/output
+  declarations matching `IrAbiContract`), and D3D9 expression equivalence
+  (`RCP` fast `certLowerKind >= 2` vs strict clamp, `POW` half/non-zero/guarded,
+  `SGN`, `FloatToInt` already-rounded elision under `LawfulMslOracle`,
+  `SampleTex`, banked `LoadConstFloat` + `DEF` overlays, and `VSOut`/`FSOut`
+  precision/output contracts). *Exclusions:* Apple MSL compiler frontend
+  parsing and `MSL -> AIR -> AGX` compilation, IEEE-754 hardware ULP rounding
+  outside stated `LawfulOptOracle` fast-math/algebraic laws, and debug
+  early-return override modes (`forceFullscreenVertex`, `forceFragmentColor`,
+  `fragmentDebugMode`).
+- **F-SHADER-4.4 (Live Trace Hooks, Opt-In Runtime Gate & Negative Controls)**:
+  Production `optimizeSsaIr`, `lowerRuntimeAbi`, and `tryEmitRuntimeMsl` MUST
+  remain zero-overhead when certification is off while exposing `*WithTrace`
+  companions consumed by persistent IPC client `MslValidatorClient` and opt-in
+  `DXMT9_CERTIFY_MSL` / `DXMT9_CERTIFY_MSL_VALIDATOR` in
+  `dxmt9_pipeline_cache.mm`, corpus runner `--certify-msl`, and
+  `dxmt9-shader-air-batch-gate --certify-msl`. The suite MUST prove at least
+  12 Lean negative-control theorems and verify at least 10 live C++ trace
+  mutations reject with `REJECT`.

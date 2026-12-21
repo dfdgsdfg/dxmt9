@@ -433,6 +433,46 @@ binary = "dxmt9-shader-air-validator"
 input = "PING\nQUIT\n"
 expected = "PONG"
 
+[[lean_suite]]
+name = "msl_validator"
+lake_targets = ["Dxmt9MslValidator", "dxmt9-shader-msl-validator"]
+required_files = [
+  "lean-toolchain",
+  "lakefile.lean",
+  "Dxmt9MslValidator.lean",
+  "Dxmt9MslValidator/OptOracle.lean",
+  "Dxmt9MslValidator/OptValidator.lean",
+  "Dxmt9MslValidator/AbiContract.lean",
+  "Dxmt9MslValidator/AbiValidator.lean",
+  "Dxmt9MslValidator/MslAbi.lean",
+  "Dxmt9MslValidator/MslLang.lean",
+  "Dxmt9MslValidator/MslValidator.lean",
+  "Dxmt9MslValidator/NegativeControls.lean",
+  "Dxmt9MslValidator/AxiomAudit.lean",
+  "Dxmt9MslValidator/Parser.lean",
+  "Dxmt9MslValidator/ValidatorMain.lean",
+]
+proof_modules = [
+  "Dxmt9MslValidator/OptOracle.lean",
+  "Dxmt9MslValidator/OptValidator.lean",
+  "Dxmt9MslValidator/AbiContract.lean",
+  "Dxmt9MslValidator/AbiValidator.lean",
+  "Dxmt9MslValidator/MslAbi.lean",
+  "Dxmt9MslValidator/MslLang.lean",
+  "Dxmt9MslValidator/MslValidator.lean",
+  "Dxmt9MslValidator/NegativeControls.lean",
+]
+check_codegen = false
+
+[[lean_suite.axiom_audit]]
+file = "Dxmt9MslValidator/AxiomAudit.lean"
+min_theorems = 35
+
+[[lean_suite.oracle_smoke]]
+binary = "dxmt9-shader-msl-validator"
+input = "PING\nQUIT\n"
+expected = "PONG"
+
 # --- Lean 4 -> C++23 constexpr reflection headers (R-VERIF-22, R-VERIF-41.3) ---
 
 [[generated_header]]
@@ -763,7 +803,7 @@ exclusions = ["driver timestamp precision", "wall-clock FLUSH latency"]
 [[domain]]
 name = "shader"
 spec = "specs/d3d9/shader/requirements.md"
-requirements = ["R-VERIF-16", "R-VERIF-19", "R-VERIF-23", "R-VERIF-26", "R-VERIF-27", "R-VERIF-28", "R-VERIF-31", "R-VERIF-32", "R-VERIF-36", "R-VERIF-37", "F-SHADER-1.1", "F-SHADER-1.2", "F-SHADER-1.3", "F-SHADER-1.4", "F-SHADER-2.1", "F-SHADER-2.2", "F-SHADER-2.3", "F-SHADER-3.1", "F-SHADER-3.2", "F-SHADER-3.3", "F-SHADER-3.4"]
+requirements = ["R-VERIF-16", "R-VERIF-19", "R-VERIF-23", "R-VERIF-26", "R-VERIF-27", "R-VERIF-28", "R-VERIF-31", "R-VERIF-32", "R-VERIF-36", "R-VERIF-37", "F-SHADER-1.1", "F-SHADER-1.2", "F-SHADER-1.3", "F-SHADER-1.4", "F-SHADER-2.1", "F-SHADER-2.2", "F-SHADER-2.3", "F-SHADER-3.1", "F-SHADER-3.2", "F-SHADER-3.3", "F-SHADER-3.4", "F-SHADER-4.1", "F-SHADER-4.2", "F-SHADER-4.3", "F-SHADER-4.4"]
 lean_modules = [
   "Dxmt9ShaderPolicy.ShaderPolicy",
   "Dxmt9Semantics.ShaderSemantics",
@@ -789,6 +829,14 @@ lean_modules = [
   "Dxmt9AirValidator.ValidatorLemmas",
   "Dxmt9AirValidator.Validator",
   "Dxmt9AirValidator.NegativeControls",
+  "Dxmt9MslValidator.OptOracle",
+  "Dxmt9MslValidator.OptValidator",
+  "Dxmt9MslValidator.AbiContract",
+  "Dxmt9MslValidator.AbiValidator",
+  "Dxmt9MslValidator.MslAbi",
+  "Dxmt9MslValidator.MslLang",
+  "Dxmt9MslValidator.MslValidator",
+  "Dxmt9MslValidator.NegativeControls",
 ]
 tla_domain = "pipeline"
 generated_headers = [
@@ -809,9 +857,13 @@ bound_sources = [
   "src/dxmt9/shader/dxmt9_shader_air_ops.cpp",
   "src/dxmt9/shader/dxmt9_shader_air_trace.cpp",
   "src/dxmt9/shader/dxmt9_shader_air_validator_client.cpp",
+  "src/dxmt9/shader/dxmt9_shader_runtime_abi.cpp",
+  "src/dxmt9/shader/dxmt9_shader_runtime_msl.cpp",
+  "src/dxmt9/shader/dxmt9_shader_msl_trace.cpp",
+  "src/dxmt9/shader/dxmt9_shader_msl_validator_client.cpp",
   "src/d3d9/provider/device_c_shader_dump.cpp",
 ]
-verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec", "dxmt9-shader-air-certified-validation-spec"]
+verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec", "dxmt9-shader-air-certified-validation-spec", "dxmt9-shader-msl-certified-validation-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec", "dxmt9-shader-corpus-air-diff", "dxmt9-shader-agx-audit"]
 exclusions = ["IEEE-754/fast-math hardware rounding", "non-G13 AGX variants"]
 

@@ -1,0 +1,893 @@
+// End-to-end certified translation validation spec for shared SSA IR front-end
+// (`optimizeSsaIr`, `lowerRuntimeAbi`) and runtime MSL backend (`tryEmitRuntimeMsl`)
+// (`F-SHADER-4.1`..`4.4`). Validates `OPT_TRACE_V1`, `ABI_TRACE_V1`, and
+// `MSL_TRACE_V1` against `dxmt9-shader-msl-validator`, tests non-monotonic-ID
+// `sincos` fusion ordering, verifies >= 10 live trace mutations fail closed with
+// `REJECT`, and checks `DXMT9_CERTIFY_MSL` env parsing & stats.
+
+#include "dxmt9/core.hpp"
+#include "shader/dxmt9_d3d9_bytecode.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_msl_trace.hpp"
+#include "shader/dxmt9_shader_msl_validator_client.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_runtime_msl.hpp"
+#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/dxmt9_shader_translator.hpp"
+
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using namespace dxmt9::core;
+using namespace dxmt9::d3d9bc;
+using namespace dxmt9::drawshader;
+using namespace dxmt9::ir;
+using namespace dxmt9::msl;
+
+[[noreturn]] void fail(const std::string& msg) {
+  std::fprintf(stderr, "shader_msl_certified_validation_spec FAILED: %s\n", msg.c_str());
+  std::exit(1);
+}
+
+void check(bool cond, const std::string& msg) {
+  if (!cond) {
+    fail(msg);
+  }
+}
+
+struct ScopedEnvVar {
+  std::string name;
+  bool hadValue = false;
+  std::string oldValue;
+
+  explicit ScopedEnvVar(const char* envName) : name(envName) {
+    if (const char* cur = std::getenv(envName)) {
+      hadValue = true;
+      oldValue = cur;
+    }
+  }
+  ~ScopedEnvVar() {
+    if (hadValue) {
+      ::setenv(name.c_str(), oldValue.c_str(), 1);
+    } else {
+      ::unsetenv(name.c_str());
+    }
+  }
+  ScopedEnvVar(const ScopedEnvVar&) = delete;
+  ScopedEnvVar& operator=(const ScopedEnvVar&) = delete;
+};
+
+// D3DBC encoding helpers.
+constexpr u32 kCmpGt = 1u;
+constexpr u32 kCmpGe = 3u;
+constexpr u32 kCmpLt = 4u;
+
+constexpr u32 kUsagePos = 0u;
+constexpr u32 kUsageTexcoord = 5u;
+constexpr u32 kUsageColor = 10u;
+
+u32 encodeRegType(u32 regType) {
+  return ((regType & 0x7u) << 28) | (((regType >> 3) & 0x3u) << 11);
+}
+
+u32 verTok(bool vertex, u32 major, u32 minor) {
+  return ((vertex ? 0xfffeu : 0xffffu) << 16) | ((major & 0xffu) << 8) | (minor & 0xffu);
+}
+
+u32 opTok(u32 opcode, u32 operandCount, u32 controls = 0u) {
+  return (opcode & 0xffffu) | ((operandCount & 0xfu) << 24) | ((controls & 0xffu) << 16);
+}
+
+u32 dstTok(u32 regType, u32 index, u32 writeMask = 0xfu, u32 modifier = 0u) {
+  return (1u << 31) | encodeRegType(regType) | ((modifier & 0xfu) << 20) |
+         ((writeMask & 0xfu) << 16) | (index & 0x7ffu);
+}
+
+u32 srcTok(u32 regType, u32 index, u32 swizzle = 0xe4u, u32 modifier = 0u) {
+  return (1u << 31) | encodeRegType(regType) | ((modifier & 0xfu) << 24) |
+         ((swizzle & 0xffu) << 16) | (index & 0x7ffu);
+}
+
+u32 swz(u8 x, u8 y, u8 z, u8 w) {
+  return static_cast<u32>(x & 3u) | (static_cast<u32>(y & 3u) << 2) |
+         (static_cast<u32>(z & 3u) << 4) | (static_cast<u32>(w & 3u) << 6);
+}
+
+u32 dclTok(u32 usage, u32 usageIndex, bool sampler = false, u32 texType = 2u) {
+  if (sampler) {
+    return (1u << 31) | (texType << 27);
+  }
+  return (1u << 31) | (usage & 0xfu) | ((usageIndex & 0xfu) << 16);
+}
+
+void pushDef(std::vector<u32>& w, u32 idx, float x, float y, float z, float ww) {
+  w.push_back(opTok(kD3DSIO_DEF, 5u));
+  w.push_back(dstTok(kD3DSPR_CONST, idx));
+  w.push_back(std::bit_cast<u32>(x));
+  w.push_back(std::bit_cast<u32>(y));
+  w.push_back(std::bit_cast<u32>(z));
+  w.push_back(std::bit_cast<u32>(ww));
+}
+
+void pushDefi(std::vector<u32>& w, u32 idx, int32_t x, int32_t y, int32_t z, int32_t ww) {
+  w.push_back(opTok(kD3DSIO_DEFI, 5u));
+  w.push_back(dstTok(kD3DSPR_CONSTINT, idx));
+  w.push_back(std::bit_cast<u32>(x));
+  w.push_back(std::bit_cast<u32>(y));
+  w.push_back(std::bit_cast<u32>(z));
+  w.push_back(std::bit_cast<u32>(ww));
+}
+
+ShaderRef makeShaderRef(std::uint64_t hash, const std::vector<u32>& words) {
+  ShaderBytecode code;
+  const auto* first = reinterpret_cast<const u8*>(words.data());
+  const auto* last = reinterpret_cast<const u8*>(words.data() + words.size());
+  code.bytes.assign(first, last);
+  code.hash = hash;
+  return ShaderRef::makeBytecode(hash, std::move(code));
+}
+
+struct CapturedTraces {
+  std::string opt;
+  std::string abi;
+  std::string msl;
+};
+
+struct ShaderCase {
+  std::string name;
+  bool vertex = false;
+  bool fastMath = true;
+  std::vector<u32> words;
+  ShaderSourceContext abiCtx{};
+};
+
+std::string formatVerdict(const MslValidatorVerdict& v) {
+  return v.valid ? std::string("VALID") : ("REJECT " + v.reason);
+}
+
+std::vector<std::string> splitLines(const std::string& text) {
+  std::vector<std::string> lines;
+  std::istringstream iss(text);
+  std::string line;
+  while (std::getline(iss, line)) {
+    lines.push_back(line);
+  }
+  return lines;
+}
+
+std::string joinLines(const std::vector<std::string>& lines) {
+  std::ostringstream oss;
+  for (const auto& ln : lines) {
+    oss << ln << '\n';
+  }
+  return oss.str();
+}
+
+std::vector<std::string> splitTokens(const std::string& line) {
+  std::vector<std::string> toks;
+  std::istringstream iss(line);
+  std::string t;
+  while (iss >> t) {
+    toks.push_back(t);
+  }
+  return toks;
+}
+
+std::string joinTokens(const std::vector<std::string>& toks) {
+  std::ostringstream oss;
+  for (size_t i = 0; i < toks.size(); ++i) {
+    if (i > 0) oss << ' ';
+    oss << toks[i];
+  }
+  return oss.str();
+}
+
+CapturedTraces compileAndValidateAll(MslValidatorClient& validator, const ShaderCase& sc) {
+  const std::uint64_t hash = 0x5EED5EED00000000ull ^ std::hash<std::string>{}(sc.name);
+  const ShaderRef ref = makeShaderRef(hash, sc.words);
+  ShaderSourceContext ctx = sc.abiCtx;
+  if (sc.vertex) {
+    ctx.vertexShader = ref;
+  } else {
+    ctx.pixelShader = ref;
+  }
+
+  const auto dec =
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ref, sc.vertex, ctx);
+  check(!dec.instructions.empty(), sc.name + ": decoded instructions empty");
+
+  IrModule ir = lowerD3dbcToSsaIr(dec, /*strictFloatEmulation=*/!sc.fastMath);
+  const auto vr0 = verifyIr(ir);
+  check(vr0.has_value(), sc.name + ": pre-opt verifyIr failed: " + (vr0 ? "" : vr0.error().message));
+
+  OptTranslationTrace optTrace;
+  optimizeSsaIrWithTrace(ir, optTrace, {}, sc.fastMath);
+  const auto vr1 = verifyIr(ir);
+  check(vr1.has_value(), sc.name + ": post-opt verifyIr failed: " + (vr1 ? "" : vr1.error().message));
+
+  const auto optVerdict = validator.validateOptTrace(optTrace.optTraceV1Text);
+  if (!optVerdict.valid) {
+    fail(sc.name + " [OPT]: " + formatVerdict(optVerdict));
+  }
+
+  AbiTranslationTrace abiTrace;
+  lowerRuntimeAbiWithTrace(ir, &dec, ctx, abiTrace, sc.fastMath);
+  const auto vr2 = verifyIr(ir);
+  check(vr2.has_value(), sc.name + ": post-abi verifyIr failed: " + (vr2 ? "" : vr2.error().message));
+
+  const auto abiVerdict = validator.validateAbiTrace(abiTrace.abiTraceV1Text);
+  if (!abiVerdict.valid) {
+    fail(sc.name + " [ABI]: " + formatVerdict(abiVerdict));
+  }
+
+  auto mslRes = tryEmitRuntimeMslWithTrace(ir, sc.fastMath);
+  check(mslRes.has_value(),
+        sc.name + ": tryEmitRuntimeMslWithTrace failed: " + (mslRes ? "" : mslRes.error()));
+  check(!mslRes->mslSource.empty(), sc.name + ": mslSource empty");
+
+  const auto mslVerdict = validator.validateMslTrace(mslRes->trace.mslTraceV1Text);
+  if (!mslVerdict.valid) {
+    fail(sc.name + " [MSL]: " + formatVerdict(mslVerdict));
+  }
+
+  return CapturedTraces{
+      .opt = std::move(optTrace.optTraceV1Text),
+      .abi = std::move(abiTrace.abiTraceV1Text),
+      .msl = std::move(mslRes->trace.mslTraceV1Text),
+  };
+}
+
+// Programmatic regression test for the `sinCosPairs` ordering fix:
+// higher-ID `Sin` appears BEFORE lower-ID `Cos` in `block.instIndices`.
+void testNonMonotonicSinCosFusion(MslValidatorClient& validator) {
+  IrModule mod;
+  mod.stage = D3DShaderStage::Pixel;
+  mod.major = 3u;
+  mod.minor = 0u;
+  mod.hash = 0x123456789abcdef0ull;
+
+  InputDecl in0;
+  in0.id = InputId{0u};
+  in0.registerIndex = 0u;
+  in0.type = ValueType::f32Ty(4u);
+  in0.semantic = InputSemantic::Texcoord;
+  mod.inputs.push_back(in0);
+
+  OutputDecl out0;
+  out0.id = OutputId{0u};
+  out0.registerIndex = 0u;
+  out0.type = ValueType::f32Ty(4u);
+  out0.semantic = OutputSemantic::Color;
+  mod.outputs.push_back(out0);
+
+  // inst 0: LoadInput(0)
+  mod.instructions.push_back(IrInstruction{ValueId{0u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, LoadInput{InputId{0u}}});
+  // inst 1: Cos(v0) (lower ID, placed LATER in block!)
+  mod.instructions.push_back(IrInstruction{ValueId{1u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, UnaryOp{UnaryKind::Cos, ValueId{0u}}});
+  // inst 2: Sin(v0) (higher ID, placed EARLIER in block!)
+  mod.instructions.push_back(IrInstruction{ValueId{2u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, UnaryOp{UnaryKind::Sin, ValueId{0u}}});
+  // inst 3: Add(sin=v2, cos=v1)
+  mod.instructions.push_back(
+      IrInstruction{ValueId{3u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
+                    BinaryOp{BinaryKind::Add, ValueId{2u}, ValueId{1u}}});
+  // inst 4: StoreOutput(0, v3)
+  mod.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full,
+                                           false, StoreOutput{OutputId{0u}, ValueId{3u}}});
+
+  BasicBlock bb0;
+  bb0.id = BlockId{0u};
+  bb0.label = "entry";
+  bb0.instIndices = {0u, 2u, 1u, 3u, 4u};  // Note: 2 (Sin) precedes 1 (Cos)!
+  bb0.terminator = Return{};
+  mod.blocks.push_back(std::move(bb0));
+  mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+  IrAbiContract abi;
+  abi.colorOutputCount = 1u;
+  abi.vsOutLayout.texcoordMask = 1u;
+  abi.vsOutLayout.texcoordWidth[0] = 4u;
+  mod.abiContract = abi;
+
+  auto vr = verifyIr(mod);
+  check(vr.has_value(), "nonmonotonic_sincos: verifyIr failed: " + (vr ? "" : vr.error().message));
+  auto res = tryEmitRuntimeMslWithTrace(mod, /*fastMath=*/true);
+  check(res.has_value(),
+        "nonmonotonic_sincos: tryEmitRuntimeMslWithTrace failed: " + (res ? "" : res.error()));
+  check(res->mslSource.find("sincos(") != std::string::npos,
+        "nonmonotonic_sincos: expected sincos() fusion in MSL output");
+  const auto verdict = validator.validateMslTrace(res->trace.mslTraceV1Text);
+  check(verdict.valid, "nonmonotonic_sincos: validator rejected: " + verdict.reason);
+}
+
+ShaderSourceContext makeDefaultPsCtx() {
+  ShaderSourceContext ctx;
+  ctx.fogActive = false;
+  ctx.alphaTestActive = false;
+  ctx.multisampleMaskActive = false;
+  return ctx;
+}
+
+ShaderSourceContext makeDefaultVsCtx() {
+  ShaderSourceContext ctx;
+  ctx.fogActive = false;
+  ctx.alphaTestActive = false;
+  ctx.multisampleMaskActive = false;
+  ctx.useStageInVertexFetch = true;
+  ctx.vertexDecl.elements.count = 2u;
+  ctx.vertexDecl.elements.data[0] = {
+      .stream = 0u, .offset = 0u, .type = 2u, .usage = 0u, .usageIndex = 0u};
+  ctx.vertexDecl.elements.data[1] = {
+      .stream = 0u, .offset = 12u, .type = 2u, .usage = 3u, .usageIndex = 0u};
+  return ctx;
+}
+
+std::vector<ShaderCase> buildCorpus() {
+  std::vector<ShaderCase> cases;
+
+  // 1. vs_1_1 basic transform (fastMath & strict)
+  {
+    std::vector<u32> w = {verTok(true, 1, 1), opTok(kD3DSIO_DP4, 3), dstTok(kD3DSPR_RASTOUT, 0, 0x1),
+                          srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 0), opTok(kD3DSIO_DP4, 3),
+                          dstTok(kD3DSPR_RASTOUT, 0, 0x2), srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 1), opTok(kD3DSIO_DP4, 3),
+                          dstTok(kD3DSPR_RASTOUT, 0, 0x4), srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 2), opTok(kD3DSIO_DP4, 3),
+                          dstTok(kD3DSPR_RASTOUT, 0, 0x8), srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 3), opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_ATTROUT, 0), srcTok(kD3DSPR_INPUT, 1),
+                          kD3DSIO_END};
+    cases.push_back({"vs_1_1_basic_fast", true, true, w, makeDefaultVsCtx()});
+    cases.push_back({"vs_1_1_basic_strict", true, false, w, makeDefaultVsCtx()});
+  }
+
+  // 2. ps_1_4 CND + output clamp
+  cases.push_back({
+      "ps_1_4_cnd",
+      false,
+      true,
+      {verTok(false, 1, 4), opTok(kD3DSIO_CND, 4), dstTok(kD3DSPR_TEMP, 0),
+       srcTok(kD3DSPR_INPUT, 0, swz(3, 3, 3, 3)), srcTok(kD3DSPR_INPUT, 0),
+       srcTok(kD3DSPR_CONST, 0), kD3DSIO_END},
+      makeDefaultPsCtx(),
+  });
+
+  // 3. ps_2_0 const folding + algebraic + CSE + DCE
+  {
+    std::vector<u32> w = {verTok(false, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
+                          dstTok(kD3DSPR_INPUT, 0)};
+    pushDef(w, 0, 1.0f, 2.0f, 3.0f, 4.0f);
+    pushDef(w, 1, 0.5f, 0.5f, 0.5f, 0.5f);
+    pushDef(w, 2, 0.0f, 0.0f, 0.0f, 0.0f);
+    w.insert(w.end(), {
+                          opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 2),  // x + 0
+                          opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 2),
+                          srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),  // CSE
+                          opTok(kD3DSIO_MUL, 3), dstTok(kD3DSPR_TEMP, 3),
+                          srcTok(kD3DSPR_CONST, 0), srcTok(kD3DSPR_CONST, 1),  // const fold
+                          opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 4),
+                          srcTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 2),
+                          opTok(kD3DSIO_MAD, 4), dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_TEMP, 3),
+                          srcTok(kD3DSPR_CONST, 1), kD3DSIO_END});
+    cases.push_back({"ps_2_0_opt_fold_cse_mad", false, true, w, makeDefaultPsCtx()});
+  }
+
+  // 4. ps_3_0 Pass 3 dead-branch folding (IFC on constant condition)
+  {
+    std::vector<u32> w = {verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
+                          dstTok(kD3DSPR_INPUT, 0)};
+    pushDef(w, 0, 2.0f, 1.0f, 0.0f, 1.0f);
+    w.insert(w.end(), {opTok(kD3DSIO_IFC, 2, kCmpGt), srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                       srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)), opTok(kD3DSIO_MOV, 2),
+                       dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_ELSE, 0),
+                       opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_CONST, 0), opTok(kD3DSIO_ENDIF, 0), opTok(kD3DSIO_MOV, 2),
+                       dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0), kD3DSIO_END});
+    cases.push_back({"ps_3_0_dead_branch_fold", false, true, w, makeDefaultPsCtx()});
+  }
+
+  // 5. ps_3_0 IF/ELSE with explicit ELSE & empty-ELSE edge PHIs + hoisted defs
+  {
+    std::vector<u32> w = {verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
+                          dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
+                          dstTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_IFC, 2, kCmpGt),
+                          srcTok(kD3DSPR_INPUT, 1, swz(0, 0, 0, 0)),
+                          srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)), opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 1), opTok(kD3DSIO_ENDIF, 0),
+                          opTok(kD3DSIO_IFC, 2, kCmpLt),
+                          srcTok(kD3DSPR_INPUT, 1, swz(1, 1, 1, 1)),
+                          srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)), opTok(kD3DSIO_MUL, 3),
+                          dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 2), opTok(kD3DSIO_ELSE, 0), opTok(kD3DSIO_SUB, 3),
+                          dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 3), opTok(kD3DSIO_ENDIF, 0), opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 1), kD3DSIO_END};
+    cases.push_back({"ps_3_0_if_else_and_empty_else_phi", false, true, w, makeDefaultPsCtx()});
+  }
+
+  // 6. ps_3_0 REP + BREAKC + CALL/RET inside nested LOOP
+  {
+    std::vector<u32> w = {verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
+                          dstTok(kD3DSPR_INPUT, 0)};
+    pushDefi(w, 0, 4, 0, 0, 0);
+    pushDefi(w, 1, 3, 0, 1, 0);
+    pushDef(w, 0, 0.25f, 0.5f, 1.0f, 2.0f);
+    w.insert(w.end(), {opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
+                       opTok(kD3DSIO_CALL, 1), srcTok(kD3DSPR_LABEL, 0), opTok(kD3DSIO_REP, 1),
+                       srcTok(kD3DSPR_CONSTINT, 0), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                       opTok(kD3DSIO_BREAKC, 2, kCmpGt), srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
+                       srcTok(kD3DSPR_CONST, 0, swz(3, 3, 3, 3)), opTok(kD3DSIO_ENDREP, 0),
+                       opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
+                       opTok(kD3DSIO_RET, 0), opTok(kD3DSIO_LABEL, 1), srcTok(kD3DSPR_LABEL, 0),
+                       opTok(kD3DSIO_LOOP, 2), srcTok(kD3DSPR_LOOP, 0),
+                       srcTok(kD3DSPR_CONSTINT, 1), opTok(kD3DSIO_IFC, 2, kCmpGe),
+                       srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
+                       srcTok(kD3DSPR_CONST, 0, swz(2, 2, 2, 2)), opTok(kD3DSIO_RET, 0),
+                       opTok(kD3DSIO_ENDIF, 0), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)),
+                       opTok(kD3DSIO_ENDLOOP, 0), opTok(kD3DSIO_RET, 0), kD3DSIO_END});
+    cases.push_back({"ps_3_0_rep_breakc_call_nested_loop", false, true, w, makeDefaultPsCtx()});
+  }
+
+  // 7. ps_2_0 TEXKILL
+  cases.push_back({
+      "ps_2_0_texkill",
+      false,
+      true,
+      {verTok(false, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
+       dstTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXKILL, 1), dstTok(kD3DSPR_TEXTURE, 0),
+       opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEXTURE, 0),
+       kD3DSIO_END},
+      makeDefaultPsCtx(),
+  });
+
+  // 8. vs_2_0 sincos + RCP (proven >= 1e-6 fast vs strict) + POW (0.5, non-zero, general)
+  {
+    std::vector<u32> w = {verTok(true, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
+                          dstTok(kD3DSPR_INPUT, 0)};
+    pushDef(w, 0, 2.0f, 0.5f, 3.0f, 0.0f);
+    w.insert(w.end(), {opTok(kD3DSIO_ABS, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
+                       opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),  // >= 2.0 -> vlk == 2!
+                       opTok(kD3DSIO_RCP, 2), dstTok(kD3DSPR_TEMP, 1),
+                       srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
+                       opTok(kD3DSIO_RCP, 2), dstTok(kD3DSPR_TEMP, 2),
+                       srcTok(kD3DSPR_INPUT, 0, swz(1, 1, 1, 1)),  // unguarded -> RCP_SAFE
+                       opTok(kD3DSIO_POW, 3), dstTok(kD3DSPR_TEMP, 3),
+                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                       srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)),  // pow 0.5
+                       opTok(kD3DSIO_POW, 3), dstTok(kD3DSPR_TEMP, 4),
+                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                       srcTok(kD3DSPR_CONST, 0, swz(2, 2, 2, 2)),  // pow 3.0 (noz)
+                       opTok(kD3DSIO_POW, 3), dstTok(kD3DSPR_TEMP, 5),
+                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                       srcTok(kD3DSPR_CONST, 1, swz(0, 0, 0, 0)),  // pow runtime (safe)
+                       opTok(kD3DSIO_SINCOS, 2), dstTok(kD3DSPR_TEMP, 6, 0x3),
+                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                       opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 1),
+                       srcTok(kD3DSPR_TEMP, 2), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 3), opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 4),
+                       opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 5), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_RASTOUT, 0),
+                       srcTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 6), kD3DSIO_END});
+    cases.push_back({"vs_2_0_rcp_pow_sincos_fast", true, true, w, makeDefaultVsCtx()});
+    cases.push_back({"vs_2_0_rcp_pow_sincos_strict", true, false, w, makeDefaultVsCtx()});
+  }
+
+  // 9. VS RawBufferPull + DirectBanks + CompactInt + FlipY + ClipPlanes + PointSize
+  {
+    ShaderSourceContext ctx = makeDefaultVsCtx();
+    ctx.useStageInVertexFetch = false;
+    ctx.vsDirectBankedFloat = true;
+    ctx.clipPlaneMask = 0x3fu;
+    ctx.isPointPrimitive = true;
+    std::vector<u32> w = {verTok(true, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
+                          dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
+                          dstTok(kD3DSPR_TEXCRDOUT, 0)};
+    pushDefi(w, 0, 1, 2, 3, 4);
+    w.insert(w.end(), {opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEXCRDOUT, 0),
+                       srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 200), kD3DSIO_END});
+    cases.push_back({"vs_3_0_rawpull_banks_clip_ptsize", true, true, w, ctx});
+  }
+
+  // 10. PS DirectBanks + CompactInt + AlphaTest before Fog (with & without FC)
+  {
+    std::vector<u32> w = {verTok(false, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
+                          dstTok(kD3DSPR_INPUT, 0)};
+    pushDefi(w, 0, 1, 0, 0, 0);
+    w.insert(w.end(), {opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0),
+                       srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 100), kD3DSIO_END});
+    ShaderSourceContext ctxFc = makeDefaultPsCtx();
+    ctxFc.psDirectBankedFloat = true;
+    ctxFc.alphaTestActive = true;
+    ctxFc.fogActive = true;
+    ctxFc.useFunctionConstants = true;
+    cases.push_back({"ps_2_0_banks_alpha_fog_fc", false, true, w, ctxFc});
+
+    ShaderSourceContext ctxNoFc = ctxFc;
+    ctxNoFc.useFunctionConstants = false;
+    cases.push_back({"ps_2_0_banks_alpha_fog_nofc", false, true, w, ctxNoFc});
+  }
+
+  // 11. PS Samplers: HalfSampleSafe, SampledDepth, ShadowCompare, Fetch4, X8AlphaOne, LodBias,
+  // FusedTileInput
+  {
+    std::vector<u32> w = {
+        verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
+        dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 1), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 2), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 3), opTok(kD3DSIO_TEX, 3), dstTok(kD3DSPR_TEMP, 0),
+        srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_TEX, 3),
+        dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_SAMPLER, 1),
+        opTok(kD3DSIO_TEX, 3), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_INPUT, 0),
+        srcTok(kD3DSPR_SAMPLER, 2), opTok(kD3DSIO_TEX, 3), dstTok(kD3DSPR_TEMP, 3),
+        srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_SAMPLER, 3), opTok(kD3DSIO_ADD, 3),
+        dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 1),
+        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
+        srcTok(kD3DSPR_TEMP, 2), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0),
+        srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 3), kD3DSIO_END};
+    ShaderSourceContext ctx = makeDefaultPsCtx();
+    ctx.textures[0] = ctx.textures[1] = ctx.textures[2] = ctx.textures[3] = true;
+    ctx.halfSampleSafeMask = (1u << 0u);
+    ctx.sampledDepthTextureMask = (1u << 1u) | (1u << 2u);
+    ctx.shadowCompareMask = (1u << 2u);
+    ctx.x8AlphaOneTextureMask = (1u << 0u);
+    ctx.samplerLodBias = true;
+    ctx.fusedTileInputSamplers[0] = 3u;
+    ctx.fusedTileLogicalSlots[0] = 0u;
+    cases.push_back({"ps_3_0_sampler_abi_matrix", false, true, w, ctx});
+
+    ShaderSourceContext ctxFetch4 = makeDefaultPsCtx();
+    ctxFetch4.textures[0] = ctxFetch4.textures[1] = true;
+    ctxFetch4.fetch4SamplerMask = (1u << 0u);
+    ctxFetch4.textures[2] = ctxFetch4.textures[3] = true;
+    cases.push_back({"ps_3_0_fetch4", false, true, w, ctxFetch4});
+  }
+
+  // 12. PS MRT half4 + oDepth + sampleMask + PointCoord + VPos + VFace
+  {
+    std::vector<u32> w = {
+        verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
+        dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0), dstTok(kD3DSPR_MISCTYPE, 0),
+        opTok(kD3DSIO_DCL, 2), dclTok(0, 0), dstTok(kD3DSPR_MISCTYPE, 1), opTok(kD3DSIO_ADD, 3),
+        dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_MISCTYPE, 0),
+        opTok(kD3DSIO_MUL, 3), dstTok(kD3DSPR_COLOROUT, 1), srcTok(kD3DSPR_INPUT, 0),
+        srcTok(kD3DSPR_MISCTYPE, 1), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_DEPTHOUT, 0, 0x1),
+        srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)), kD3DSIO_END};
+    ShaderSourceContext ctx = makeDefaultPsCtx();
+    ctx.halfColorOutputMask = 0x3u;
+    ctx.sampleCount = 4u;
+    ctx.multisampleMaskActive = true;
+    ctx.pointSpriteEnable = true;
+    cases.push_back({"ps_3_0_mrt_half_depth_msaa_vpos_vface_ptcoord", false, true, w, ctx});
+  }
+
+  return cases;
+}
+
+// Live trace mutation helpers (must all produce `REJECT`).
+bool mutateOptPostToPreVal(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("POST_TO_PRE_VAL ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() >= 3u) {
+        t[2] = "9999";
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateOptDemandedPost(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("DEMANDED_POST ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() >= 3u) {
+        t[2] = (t[2] == "0") ? "1" : "0";
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateOptDomPre(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("DOM ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() >= 4u) {
+        t[3] = "99";
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateAbiOverlapHalfDepth(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("ABI_CONTRACT ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() >= 6u) {
+        t[2] = "1";  // sampledDepthUsedMask |= 1
+        t[5] = "1";  // halfSampleSafeMask |= 1 (illegal overlap!)
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateAbiDropUsedSampler(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("ABI_CONTRACT ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() >= 2u && t[1] != "0") {
+        t[1] = "0";
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateAbiWrongColorCount(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("ABI_CONTRACT ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() >= 15u) {
+        t[14] = "7";
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateMslCollideBufSlot(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("PARAM BUF ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() == 5u && t[4] != "3") {
+        t[4] = "3";  // Collide with ffpVs / ffpPs slot 3
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateMslForgeRcpFastStrict(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    auto pos = ln.find("UN RCP_SAFE ");
+    if (pos != std::string::npos) {
+      ln.replace(pos, std::string_view("UN RCP_SAFE ").size(), "UN RCP_FAST ");
+      trace = joinLines(lines);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool mutateMslCorruptElsePhis(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("ELSE_PHIS ", 0) == 0 || ln.rfind("PHI_COPIES ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() >= 4u) {
+        t[3] = "9999";
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateMslDropPredecl(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("PREDECL ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() >= 3u) {
+        ln = "PREDECL 0";
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateMslOutOfScopeRead(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("STORE_OUT ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() == 3u) {
+        t[2] = "8888";
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool mutateMslSincosCollision(std::string& trace) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("SINCOS ", 0) == 0) {
+      auto t = splitTokens(ln);
+      if (t.size() == 8u) {
+        t[2] = t[1];  // cosDst == sinDst!
+        ln = joinTokens(t);
+        trace = joinLines(lines);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 2) {
+    std::fprintf(stderr, "usage: %s <path-to-dxmt9-shader-msl-validator>\n",
+                 argc > 0 ? argv[0] : "dxmt9-shader-msl-certified-validation-spec");
+    return 2;
+  }
+
+  MslValidatorClient validator;
+  std::string startErr;
+  check(validator.start(argv[1], &startErr),
+        std::string("failed to launch MSL validator: ") + argv[1] + " (" + startErr + ")");
+
+  const auto corpus = buildCorpus();
+  CapturedTraces sampleOpt;
+  CapturedTraces sampleIf;
+  CapturedTraces sampleStrictRcp;
+  CapturedTraces sampleSampler;
+  CapturedTraces sampleBanks;
+
+  std::size_t validCount = 0u;
+  for (const auto& sc : corpus) {
+    const auto traces = compileAndValidateAll(validator, sc);
+    ++validCount;
+    if (sc.name == "ps_2_0_opt_fold_cse_mad") sampleOpt = traces;
+    if (sc.name == "ps_3_0_if_else_and_empty_else_phi") sampleIf = traces;
+    if (sc.name == "vs_2_0_rcp_pow_sincos_strict") sampleStrictRcp = traces;
+    if (sc.name == "ps_3_0_sampler_abi_matrix") sampleSampler = traces;
+    if (sc.name == "ps_2_0_banks_alpha_fog_fc") sampleBanks = traces;
+  }
+
+  testNonMonotonicSinCosFusion(validator);
+
+  enum class TraceKind { Opt, Abi, Msl };
+  struct MutationCase {
+    const char* name;
+    TraceKind kind;
+    std::string base;
+    bool (*fn)(std::string&);
+  };
+  const std::array<MutationCase, 12> mutations = {{
+      {"opt_post_to_pre_val", TraceKind::Opt, sampleOpt.opt, mutateOptPostToPreVal},
+      {"opt_demanded_post", TraceKind::Opt, sampleOpt.opt, mutateOptDemandedPost},
+      {"opt_dom_pre", TraceKind::Opt, sampleOpt.opt, mutateOptDomPre},
+      {"abi_overlap_half_depth", TraceKind::Abi, sampleSampler.abi, mutateAbiOverlapHalfDepth},
+      {"abi_drop_used_sampler", TraceKind::Abi, sampleSampler.abi, mutateAbiDropUsedSampler},
+      {"abi_wrong_color_count", TraceKind::Abi, sampleSampler.abi, mutateAbiWrongColorCount},
+      {"msl_collide_buf_slot", TraceKind::Msl, sampleBanks.msl, mutateMslCollideBufSlot},
+      {"msl_forge_rcp_fast_strict", TraceKind::Msl, sampleStrictRcp.msl,
+       mutateMslForgeRcpFastStrict},
+      {"msl_corrupt_else_phis", TraceKind::Msl, sampleIf.msl, mutateMslCorruptElsePhis},
+      {"msl_drop_predecl", TraceKind::Msl, sampleIf.msl, mutateMslDropPredecl},
+      {"msl_out_of_scope_read", TraceKind::Msl, sampleOpt.msl, mutateMslOutOfScopeRead},
+      {"msl_sincos_collision", TraceKind::Msl, sampleStrictRcp.msl, mutateMslSincosCollision},
+  }};
+
+  std::size_t rejectCount = 0u;
+  for (const auto& mc : mutations) {
+    check(!mc.base.empty(), std::string("missing base trace for mutation: ") + mc.name);
+    std::string mutated = mc.base;
+    check(mc.fn(mutated), std::string("mutation did not match target record: ") + mc.name);
+    MslValidatorVerdict verdict;
+    if (mc.kind == TraceKind::Opt)
+      verdict = validator.validateOptTrace(mutated);
+    else if (mc.kind == TraceKind::Abi)
+      verdict = validator.validateAbiTrace(mutated);
+    else
+      verdict = validator.validateMslTrace(mutated);
+    const std::string reply = formatVerdict(verdict);
+    check(reply.rfind("REJECT", 0) == 0,
+          std::string("mutation was not rejected: ") + mc.name + " reply=" + reply);
+    ++rejectCount;
+  }
+
+  // Verify DXMT9_CERTIFY_MSL env parsing and stats.
+  {
+    ScopedEnvVar savedMode("DXMT9_CERTIFY_MSL");
+    ScopedEnvVar savedPath("DXMT9_CERTIFY_MSL_VALIDATOR");
+    ::unsetenv("DXMT9_CERTIFY_MSL");
+    check(runtimeMslCertifyMode() == RuntimeMslCertifyMode::Off, "unset must be Off");
+    ::setenv("DXMT9_CERTIFY_MSL", "0", 1);
+    check(runtimeMslCertifyMode() == RuntimeMslCertifyMode::Off, "0 must be Off");
+    ::setenv("DXMT9_CERTIFY_MSL", "1", 1);
+    check(runtimeMslCertifyMode() == RuntimeMslCertifyMode::Log, "1 must be Log");
+    ::setenv("DXMT9_CERTIFY_MSL", "log", 1);
+    check(runtimeMslCertifyMode() == RuntimeMslCertifyMode::Log, "log must be Log");
+    ::setenv("DXMT9_CERTIFY_MSL", "strict", 1);
+    check(runtimeMslCertifyMode() == RuntimeMslCertifyMode::Strict, "strict must be Strict");
+    ::setenv("DXMT9_CERTIFY_MSL", "abort", 1);
+    check(runtimeMslCertifyMode() == RuntimeMslCertifyMode::Strict, "abort must be Strict");
+
+    ::setenv("DXMT9_CERTIFY_MSL_VALIDATOR", argv[1], 1);
+    resetRuntimeMslCertifyStatsForTest();
+    check(certifyRuntimeOptTrace(sampleOpt.opt).valid, "runtime opt certify failed");
+    check(certifyRuntimeAbiTrace(sampleSampler.abi).valid, "runtime abi certify failed");
+    check(certifyRuntimeMslTrace(sampleBanks.msl).valid, "runtime msl certify failed");
+    std::string bad = sampleOpt.opt;
+    check(mutateOptDemandedPost(bad), "runtime certify mutation failed");
+    check(!certifyRuntimeOptTrace(bad).valid, "runtime opt certify accepted mutated trace");
+    const auto stats = runtimeMslCertifyStats();
+    check(stats.optValidated == 1u && stats.abiValidated == 1u && stats.mslValidated == 1u &&
+              stats.rejected == 1u && stats.validatorErrors == 0u,
+          "runtime MSL certify stats mismatch");
+  }
+
+  validator.close();
+  std::printf(
+      "PASS: %zu/%zu shaders VALID across OPT/ABI/MSL + nonmonotonic sincos, %zu/%zu mutations "
+      "REJECT\n",
+      validCount, corpus.size(), rejectCount, mutations.size());
+  return 0;
+}

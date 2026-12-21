@@ -32,6 +32,10 @@
 #include "pipeline/dxmt9_shader_archive.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_air_validator_client.hpp"
+#include "shader/dxmt9_shader_msl_trace.hpp"
+#include "shader/dxmt9_shader_msl_validator_client.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_runtime_msl.hpp"
 #include "shader/dxmt9_shader_sources.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
@@ -2558,7 +2562,8 @@ struct ScopedEnvVar {
 };
 
 int runDiffAirManifest(const std::string& manifestPath,
-                       const std::string& certifyAirValidator = {}) {
+                       const std::string& certifyAirValidator = {},
+                       const std::string& certifyMslValidator = {}) {
   const auto baseDir = std::filesystem::path(manifestPath).parent_path();
   const auto files = manifestFiles(manifestPath);
 
@@ -2568,6 +2573,17 @@ int runDiffAirManifest(const std::string& manifestPath,
     std::string err;
     if (!certClient.start(certifyAirValidator, &err)) {
       std::cerr << "failed to launch AIR validator '" << certifyAirValidator << "': " << err
+                << "\n";
+      return 1;
+    }
+  }
+
+  const bool certifyMslEnabled = !certifyMslValidator.empty();
+  dxmt9::msl::MslValidatorClient mslCertClient;
+  if (certifyMslEnabled) {
+    std::string err;
+    if (!mslCertClient.start(certifyMslValidator, &err)) {
+      std::cerr << "failed to launch MSL validator '" << certifyMslValidator << "': " << err
                 << "\n";
       return 1;
     }
@@ -2583,6 +2599,8 @@ int runDiffAirManifest(const std::string& manifestPath,
   u64 airMismatch = 0;
   u64 airCertifiedValid = 0;
   u64 airCertifiedRejected = 0;
+  u64 mslCertifiedValid = 0;
+  u64 mslCertifiedRejected = 0;
   std::unordered_map<std::string, u64> fallbackCounts;
   std::vector<std::string> directWirePaths;
 
@@ -2603,7 +2621,12 @@ int runDiffAirManifest(const std::string& manifestPath,
     ++programmableShaders;
 
     auto ir = dxmt9::ir::lowerD3dbcToSsaIr(decoded);
-    dxmt9::ir::optimizeSsaIr(ir);
+    dxmt9::ir::OptTranslationTrace optTrace;
+    if (certifyMslEnabled) {
+      dxmt9::ir::optimizeSsaIrWithTrace(ir, optTrace, {}, /*fastMath=*/true);
+    } else {
+      dxmt9::ir::optimizeSsaIr(ir);
+    }
     const auto vr = dxmt9::ir::verifyIr(ir);
     if (!vr) {
       const auto sFail =
@@ -2620,6 +2643,41 @@ int runDiffAirManifest(const std::string& manifestPath,
       return;
     }
     ++ssaVerified;
+
+    if (certifyMslEnabled) {
+      const auto checkMslStage = [&](std::string_view stage,
+                                     const dxmt9::msl::MslValidatorVerdict& verdict) {
+        if (verdict.valid) {
+          ++mslCertifiedValid;
+        } else {
+          std::cerr << "MSL certified validator REJECT for " << file << " ("
+                    << (isVertex ? "VS" : "PS") << ", " << stage << "): " << verdict.reason
+                    << "\n";
+          ++mslCertifiedRejected;
+          ++airMismatch;
+        }
+      };
+      checkMslStage("opt", mslCertClient.validateOptTrace(optTrace.optTraceV1Text));
+      dxmt9::ir::IrModule abiIr = ir;
+      dxmt9::drawshader::ShaderSourceContext abiCtx;
+      if (isVertex) {
+        abiCtx.vertexShader = ref;
+      } else {
+        abiCtx.pixelShader = ref;
+      }
+      dxmt9::ir::AbiTranslationTrace abiTrace;
+      dxmt9::ir::lowerRuntimeAbiWithTrace(abiIr, &decoded, abiCtx, abiTrace, /*fastMath=*/true);
+      checkMslStage("abi", mslCertClient.validateAbiTrace(abiTrace.abiTraceV1Text));
+      auto mslRes = dxmt9::ir::tryEmitRuntimeMslWithTrace(abiIr, /*fastMath=*/true);
+      if (!mslRes) {
+        std::cerr << "MSL emit with trace failed for " << file << " ("
+                  << (isVertex ? "VS" : "PS") << "): " << mslRes.error() << "\n";
+        ++mslCertifiedRejected;
+        ++airMismatch;
+      } else {
+        checkMslStage("msl", mslCertClient.validateMslTrace(mslRes->trace.mslTraceV1Text));
+      }
+    }
 
     dxmt9::air::AirEmitResult standalone;
     dxmt9::air::AirEmitResult runtimeDirect;
@@ -2715,15 +2773,23 @@ int runDiffAirManifest(const std::string& manifestPath,
   // Run supported direct_wire/ runtime corpus tests under DXMT9_SHADER_AIR_BACKEND=1.
   u64 directWireRun = 0;
   dxmt9::air::RuntimeAirCertifyStats rtCertStats{};
+  dxmt9::msl::RuntimeMslCertifyStats rtMslCertStats{};
   {
     ScopedEnvVar savedBackend("DXMT9_SHADER_AIR_BACKEND");
     ScopedEnvVar savedCertMode("DXMT9_CERTIFY_AIR");
     ScopedEnvVar savedCertPath("DXMT9_CERTIFY_AIR_VALIDATOR");
+    ScopedEnvVar savedMslCertMode("DXMT9_CERTIFY_MSL");
+    ScopedEnvVar savedMslCertPath("DXMT9_CERTIFY_MSL_VALIDATOR");
     ::setenv("DXMT9_SHADER_AIR_BACKEND", "1", 1);
     if (certifyEnabled) {
       ::setenv("DXMT9_CERTIFY_AIR", "strict", 1);
       ::setenv("DXMT9_CERTIFY_AIR_VALIDATOR", certifyAirValidator.c_str(), 1);
       dxmt9::air::resetRuntimeAirCertifyStatsForTest();
+    }
+    if (certifyMslEnabled) {
+      ::setenv("DXMT9_CERTIFY_MSL", "strict", 1);
+      ::setenv("DXMT9_CERTIFY_MSL_VALIDATOR", certifyMslValidator.c_str(), 1);
+      dxmt9::msl::resetRuntimeMslCertifyStatsForTest();
     }
     for (const auto& file : directWirePaths) {
       const auto path = (baseDir / file).string();
@@ -2732,6 +2798,9 @@ int runDiffAirManifest(const std::string& manifestPath,
     }
     if (certifyEnabled) {
       rtCertStats = dxmt9::air::runtimeAirCertifyStats();
+    }
+    if (certifyMslEnabled) {
+      rtMslCertStats = dxmt9::msl::runtimeMslCertifyStats();
     }
   }
 
@@ -2742,6 +2811,19 @@ int runDiffAirManifest(const std::string& manifestPath,
                 << " validated=" << rtCertStats.validated << " rejected=" << rtCertStats.rejected
                 << " validator_errors=" << rtCertStats.validatorErrors << "\n";
       airCertifiedRejected += rtCertStats.rejected + rtCertStats.validatorErrors;
+      ++airMismatch;
+    }
+  }
+  if (certifyMslEnabled) {
+    if (rtMslCertStats.optValidated == 0u || rtMslCertStats.abiValidated == 0u ||
+        rtMslCertStats.rejected != 0u || rtMslCertStats.validatorErrors != 0u) {
+      std::cerr << "MSL runtime certification gate failed:"
+                << " opt=" << rtMslCertStats.optValidated
+                << " abi=" << rtMslCertStats.abiValidated
+                << " msl=" << rtMslCertStats.mslValidated
+                << " rejected=" << rtMslCertStats.rejected
+                << " validator_errors=" << rtMslCertStats.validatorErrors << "\n";
+      mslCertifiedRejected += rtMslCertStats.rejected + rtMslCertStats.validatorErrors;
       ++airMismatch;
     }
   }
@@ -2756,6 +2838,13 @@ int runDiffAirManifest(const std::string& manifestPath,
     std::cout << " air_certified_valid=" << airCertifiedValid
               << " air_certified_rejected=" << airCertifiedRejected
               << " runtime_air_certified=" << rtCertStats.validated;
+  }
+  if (certifyMslEnabled) {
+    std::cout << " msl_certified_valid=" << mslCertifiedValid
+              << " msl_certified_rejected=" << mslCertifiedRejected
+              << " runtime_msl_opt=" << rtMslCertStats.optValidated
+              << " runtime_msl_abi=" << rtMslCertStats.abiValidated
+              << " runtime_msl_msl=" << rtMslCertStats.mslValidated;
   }
   std::cout << "\n";
 
@@ -2773,7 +2862,7 @@ int runDiffAirManifest(const std::string& manifestPath,
   }
 
   if (programmableShaders == 0 || airMetalLoaded == 0 || directWireRun == 0 || airMismatch != 0 ||
-      airCertifiedRejected != 0) {
+      airCertifiedRejected != 0 || mslCertifiedRejected != 0) {
     return 1;
   }
   return 0;
@@ -2785,7 +2874,8 @@ int main(int argc, char** argv) {
   try {
     if (argc < 2) {
       std::cerr << "usage: shader_runner_dxmt9 [--manifest manifest.toml | --diff-air-manifest "
-                   "manifest.toml [--certify-air validator-bin] | file.shader_test ...]\n";
+                   "manifest.toml [--certify-air validator-bin] [--certify-msl validator-bin] | "
+                   "file.shader_test ...]\n";
       return 1;
     }
 
@@ -2798,15 +2888,29 @@ int main(int argc, char** argv) {
     }
 
     if (std::string_view(argv[1]) == "--diff-air-manifest") {
-      if (argc == 3) {
-        return runDiffAirManifest(argv[2]);
+      if (argc < 3) {
+        std::cerr << "usage: shader_runner_dxmt9 --diff-air-manifest manifest.toml "
+                     "[--certify-air validator-bin] [--certify-msl validator-bin]\n";
+        return 1;
       }
-      if (argc == 5 && std::string_view(argv[3]) == "--certify-air") {
-        return runDiffAirManifest(argv[2], argv[4]);
+      std::string certifyAir;
+      std::string certifyMsl;
+      for (int i = 3; i < argc; i += 2) {
+        const std::string_view flag(argv[i]);
+        if (i + 1 >= argc) {
+          std::cerr << "missing value for " << flag << "\n";
+          return 1;
+        }
+        if (flag == "--certify-air") {
+          certifyAir = argv[i + 1];
+        } else if (flag == "--certify-msl") {
+          certifyMsl = argv[i + 1];
+        } else {
+          std::cerr << "unknown flag for --diff-air-manifest: " << flag << "\n";
+          return 1;
+        }
       }
-      std::cerr << "usage: shader_runner_dxmt9 --diff-air-manifest manifest.toml "
-                   "[--certify-air validator-bin]\n";
-      return 1;
+      return runDiffAirManifest(argv[2], certifyAir, certifyMsl);
     }
 
     for (int i = 1; i < argc; ++i) {

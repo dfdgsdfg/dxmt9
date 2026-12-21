@@ -43,6 +43,9 @@ lean_lib Dxmt9Semantics where
 @[default_target]
 lean_lib Dxmt9AirValidator where
 
+@[default_target]
+lean_lib Dxmt9MslValidator where
+
 lean_exe «dxmt9-ring-lean-oracle» where
   root := `Dxmt9Rings.OracleMain
 
@@ -60,3 +63,6 @@ lean_exe «dxmt9-semantics-codegen» where
 
 lean_exe «dxmt9-shader-air-validator» where
   root := `Dxmt9AirValidator.ValidatorMain
+
+lean_exe «dxmt9-shader-msl-validator» where
+  root := `Dxmt9MslValidator.ValidatorMain

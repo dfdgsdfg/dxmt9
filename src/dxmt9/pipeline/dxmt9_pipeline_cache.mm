@@ -23,6 +23,8 @@
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_air_validator_client.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_msl_trace.hpp"
+#include "shader/dxmt9_shader_msl_validator_client.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "shader/dxmt9_shader_sources.hpp"
@@ -883,7 +885,22 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     if (!ir::verifyIr(irMod)) {
       return {};
     }
-    ir::optimizeSsaIr(irMod);
+    const auto mslCertifyMode = msl::runtimeMslCertifyMode();
+    if (mslCertifyMode == msl::RuntimeMslCertifyMode::Off) {
+      ir::optimizeSsaIr(irMod);
+    } else {
+      ir::OptTranslationTrace optTrace;
+      ir::optimizeSsaIrWithTrace(irMod, optTrace, {}, !strictFloat);
+      const auto verdict = msl::certifyRuntimeOptTrace(optTrace.optTraceV1Text);
+      if (!verdict.valid) {
+        util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
+                   "opt-certify REJECT isVertex=%u hash=0x%016llx reason=%s", isVertex ? 1u : 0u,
+                   static_cast<unsigned long long>(irMod.hash), verdict.reason.c_str());
+        if (mslCertifyMode == msl::RuntimeMslCertifyMode::Strict) {
+          std::abort();
+        }
+      }
+    }
     auto entry = std::make_shared<CachedStageIrEntry>();
     entry->decoded = std::move(dec);
     entry->optimizedIr = std::move(irMod);
@@ -937,12 +954,30 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
         stageCache_->irHits.fetch_add(1u, std::memory_order_relaxed);
       }
     }
+    const bool strictFloat = util::generated::usesStrictFloatEmulation(
+        static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
     ir::IrModule irMod{};
     if (isBytecode) {
       if (!outIrEntry) outIrEntry = getOrBuildStageIr(isVertex, shader);
       if (!outIrEntry) return std::nullopt;
       irMod = outIrEntry->optimizedIr;
-      ir::lowerRuntimeAbi(irMod, &outIrEntry->decoded, shaderSource);
+      const auto mslCertifyMode = msl::runtimeMslCertifyMode();
+      if (mslCertifyMode == msl::RuntimeMslCertifyMode::Off) {
+        ir::lowerRuntimeAbi(irMod, &outIrEntry->decoded, shaderSource);
+      } else {
+        ir::AbiTranslationTrace abiTrace;
+        ir::lowerRuntimeAbiWithTrace(irMod, &outIrEntry->decoded, shaderSource, abiTrace,
+                                     !strictFloat);
+        const auto verdict = msl::certifyRuntimeAbiTrace(abiTrace.abiTraceV1Text);
+        if (!verdict.valid) {
+          util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
+                     "abi-certify REJECT isVertex=%u hash=0x%016llx reason=%s", isVertex ? 1u : 0u,
+                     static_cast<unsigned long long>(irMod.hash), verdict.reason.c_str());
+          if (mslCertifyMode == msl::RuntimeMslCertifyMode::Strict) {
+            std::abort();
+          }
+        }
+      }
     } else if (isVertex) {
       auto lowered = ir::lowerFfpVertexToSsaIr(*shader.vertexKey(), shaderSource);
       if (!lowered) {
@@ -980,8 +1015,6 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       ir::optimizeSsaIr(*lowered);
       irMod = std::move(*lowered);
     }
-    const bool strictFloat = util::generated::usesStrictFloatEmulation(
-        static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
     const air::AirEmitOptions airOpts{.fastMath = !strictFloat,
                                       .abiMode = air::AirAbiMode::RuntimeDirect};
     const air::RuntimeAirCertifyMode certifyMode = air::runtimeAirCertifyMode();

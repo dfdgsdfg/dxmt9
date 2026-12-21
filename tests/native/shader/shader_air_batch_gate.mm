@@ -8,6 +8,10 @@
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_air_validator_client.hpp"
+#include "shader/dxmt9_shader_msl_trace.hpp"
+#include "shader/dxmt9_shader_msl_validator_client.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_runtime_msl.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
 
@@ -220,6 +224,7 @@ struct GateOptions {
   std::string pythonPath;
   std::string disasmPath;
   std::string certifyAirValidator;
+  std::string certifyMslValidator;
   std::optional<u64> filterHash;
   u32 limit = 0u;
   u32 shardIndex = 0u;
@@ -419,6 +424,16 @@ struct AirCertifyStats {
   u64 rejected = 0;
 };
 
+struct MslCertifyStats {
+  bool enabled = false;
+  u64 attempted = 0;
+  u64 valid = 0;
+  u64 rejected = 0;
+  u64 optValid = 0;
+  u64 abiValid = 0;
+  u64 mslValid = 0;
+};
+
 struct GateReport {
   BundleProvenance provenance;
   std::string inputDir;
@@ -435,6 +450,7 @@ struct GateReport {
   GpuDiffStats gpuDiff;
   AgxAuditStats agxAudit;
   AirCertifyStats airCertify;
+  MslCertifyStats mslCertify;
   std::vector<MismatchRecord> mismatches;
   u64 totalMismatchCount = 0;
 };
@@ -1905,6 +1921,15 @@ void writeReportJson(const fs::path& path, const GateReport& rep) {
       << "    \"valid\": " << rep.airCertify.valid << ",\n"
       << "    \"rejected\": " << rep.airCertify.rejected << "\n"
       << "  },\n"
+      << "  \"msl_certify\": {\n"
+      << "    \"enabled\": " << (rep.mslCertify.enabled ? "true" : "false") << ",\n"
+      << "    \"attempted\": " << rep.mslCertify.attempted << ",\n"
+      << "    \"valid\": " << rep.mslCertify.valid << ",\n"
+      << "    \"rejected\": " << rep.mslCertify.rejected << ",\n"
+      << "    \"opt_valid\": " << rep.mslCertify.optValid << ",\n"
+      << "    \"abi_valid\": " << rep.mslCertify.abiValid << ",\n"
+      << "    \"msl_valid\": " << rep.mslCertify.mslValid << "\n"
+      << "  },\n"
       << "  \"mismatches\": [\n";
   for (size_t i = 0; i < rep.mismatches.size(); ++i) {
     const auto& m = rep.mismatches[i];
@@ -1977,6 +2002,8 @@ GateOptions parseArgs(int argc, char** argv) {
       opts.disasmPath = needVal(i, "--disasm");
     else if (arg == "--certify-air")
       opts.certifyAirValidator = needVal(i, "--certify-air");
+    else if (arg == "--certify-msl")
+      opts.certifyMslValidator = needVal(i, "--certify-msl");
     else if (arg == "--filter-hash") {
       const std::string v = needVal(i, "--filter-hash");
       opts.filterHash = std::stoull(v, nullptr, 0);
@@ -2144,6 +2171,45 @@ int runBatchGate(const GateOptions& opts) {
     }
   }
 
+  dxmt9::msl::MslValidatorClient mslCertClient;
+  bool injectedMslCertify = false;
+  if (!opts.certifyMslValidator.empty()) {
+    rep.mslCertify.enabled = true;
+    std::string cErr;
+    if (!mslCertClient.start(opts.certifyMslValidator, &cErr)) {
+      throw std::runtime_error("failed to launch MSL validator '" + opts.certifyMslValidator +
+                               "': " + cErr);
+    }
+  }
+
+  auto mutateFirstOptDemanded = [](std::string& trace) -> bool {
+    std::istringstream iss(trace);
+    std::ostringstream oss;
+    std::string line;
+    bool mutated = false;
+    while (std::getline(iss, line)) {
+      if (!mutated && line.rfind("DEMANDED_POST ", 0) == 0) {
+        std::istringstream ls(line);
+        std::vector<std::string> toks;
+        std::string tok;
+        while (ls >> tok) toks.push_back(tok);
+        if (toks.size() >= 3u) {
+          toks[2] = (toks[2] == "0") ? "1" : "0";
+          for (size_t k = 0; k < toks.size(); ++k) {
+            if (k > 0u) oss << ' ';
+            oss << toks[k];
+          }
+          oss << '\n';
+          mutated = true;
+          continue;
+        }
+      }
+      oss << line << '\n';
+    }
+    if (mutated) trace = oss.str();
+    return mutated;
+  };
+
   auto mutateFirstInsValField = [](std::string& trace) -> bool {
     std::istringstream iss(trace);
     std::ostringstream oss;
@@ -2189,7 +2255,12 @@ int runBatchGate(const GateOptions& opts) {
 
     IrModule preOptIr = lowerD3dbcToSsaIr(decoded);
     IrModule ir = preOptIr;
-    optimizeSsaIr(ir);
+    OptTranslationTrace optTrace;
+    if (rep.mslCertify.enabled) {
+      optimizeSsaIrWithTrace(ir, optTrace, {}, /*fastMath=*/true);
+    } else {
+      optimizeSsaIr(ir);
+    }
     const VerifyResult vr = verifyIr(ir);
     if (!vr) {
       const auto sFail = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::Standalone});
@@ -2201,6 +2272,68 @@ int runBatchGate(const GateOptions& opts) {
       continue;
     }
     ++rep.ssaVerified;
+
+    if (rep.mslCertify.enabled) {
+      if (opts.injectMismatch == "certify-msl" && !injectedMslCertify &&
+          !optTrace.optTraceV1Text.empty()) {
+        injectedMslCertify = mutateFirstOptDemanded(optTrace.optTraceV1Text);
+      }
+      auto recordMslVerdict = [&](const std::string& stageLabel,
+                                  const dxmt9::msl::MslValidatorVerdict& verdict, u64* stageValid) {
+        ++rep.mslCertify.attempted;
+        if (verdict.valid) {
+          ++rep.mslCertify.valid;
+          if (stageValid) ++(*stageValid);
+        } else {
+          ++rep.mslCertify.rejected;
+          recordMismatch(rep, {sh.relPath,
+                               toHex64(sh.hash),
+                               sh.isVertex ? "vertex" : "pixel",
+                               sh.modelName,
+                               0u,
+                               "msl_certify_reject",
+                               0u,
+                               0u,
+                               stageLabel + ":" + verdict.reason,
+                               {},
+                               {},
+                               1.0f});
+        }
+      };
+      recordMslVerdict("opt", mslCertClient.validateOptTrace(optTrace.optTraceV1Text),
+                       &rep.mslCertify.optValid);
+      IrModule abiIr = ir;
+      dxmt9::drawshader::ShaderSourceContext abiCtx;
+      if (sh.isVertex) {
+        abiCtx.vertexShader = ref;
+      } else {
+        abiCtx.pixelShader = ref;
+      }
+      AbiTranslationTrace abiTrace;
+      lowerRuntimeAbiWithTrace(abiIr, &decoded, abiCtx, abiTrace, /*fastMath=*/true);
+      recordMslVerdict("abi", mslCertClient.validateAbiTrace(abiTrace.abiTraceV1Text),
+                       &rep.mslCertify.abiValid);
+      auto mslWt = tryEmitRuntimeMslWithTrace(abiIr, /*fastMath=*/true);
+      if (!mslWt) {
+        ++rep.mslCertify.attempted;
+        ++rep.mslCertify.rejected;
+        recordMismatch(rep, {sh.relPath,
+                             toHex64(sh.hash),
+                             sh.isVertex ? "vertex" : "pixel",
+                             sh.modelName,
+                             0u,
+                             "msl_certify_reject",
+                             0u,
+                             0u,
+                             "msl_emit:" + mslWt.error(),
+                             {},
+                             {},
+                             1.0f});
+      } else {
+        recordMslVerdict("msl", mslCertClient.validateMslTrace(mslWt->trace.mslTraceV1Text),
+                         &rep.mslCertify.mslValid);
+      }
+    }
 
     AirEmitResult standalone;
     AirEmitResult runtimeDirect;
@@ -2616,12 +2749,18 @@ int runBatchGate(const GateOptions& opts) {
     std::cout << " air_certify_valid=" << rep.airCertify.valid
               << " air_certify_rejected=" << rep.airCertify.rejected;
   }
+  if (rep.mslCertify.enabled) {
+    std::cout << " msl_certify_valid=" << rep.mslCertify.valid
+              << " msl_certify_rejected=" << rep.mslCertify.rejected
+              << " (opt=" << rep.mslCertify.optValid << " abi=" << rep.mslCertify.abiValid
+              << " msl=" << rep.mslCertify.mslValid << ")";
+  }
   std::cout << "\n";
 
   if (rep.airLoadMismatch != 0u || rep.failClosedViolations != 0u || rep.totalMismatchCount != 0u ||
-      rep.airCertify.rejected != 0u || rep.agxAudit.stackRegressions != 0u ||
-      rep.agxAudit.todoRegressions != 0u || rep.agxAudit.maskOrZsRegressions != 0u ||
-      coveragePct < opts.minAirCoveragePct) {
+      rep.airCertify.rejected != 0u || rep.mslCertify.rejected != 0u ||
+      rep.agxAudit.stackRegressions != 0u || rep.agxAudit.todoRegressions != 0u ||
+      rep.agxAudit.maskOrZsRegressions != 0u || coveragePct < opts.minAirCoveragePct) {
     return 1;
   }
   return 0;
