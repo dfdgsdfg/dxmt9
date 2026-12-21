@@ -157,7 +157,11 @@ if host_machine.system() == 'darwin'
 
   test('dxmt9-shader-corpus-air-diff',
        shader_runner,
-       args: ['--diff-air-manifest', shader_manifest],
+       args: [
+         '--diff-air-manifest', shader_manifest,
+         '--certify-air', join_paths(meson.project_source_root(),
+                                     'formal/lean/.lake/build/bin/dxmt9-shader-air-validator'),
+       ],
        env: shader_corpus_direct_wire_env,
        is_parallel: false,
        suite: ['shader', 'shader-corpus', 'gpu'],

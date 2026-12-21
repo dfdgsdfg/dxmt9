@@ -512,34 +512,34 @@ private theorem computeVlkStep_oob (m : IrModule) (cur : Array (Array Nat))
                   else 0
                 | .unaryOp .abs _ | .unaryOp .saturate _ | .unaryOp .exp2 _
                 | .unaryOp .exp _ | .unaryOp .frc _ => 1
-                | .unaryOp .sqrt src => if vlkAt cur src lane ≥ 1 then 1 else 0
-                | .unaryOp .rsq src | .unaryOp .rcp src => if vlkAt cur src lane == 2 then 1 else 0
+                | .unaryOp .sqrt src => if vlkAt acc src lane ≥ 1 then 1 else 0
+                | .unaryOp .rsq src | .unaryOp .rcp src => if vlkAt acc src lane == 2 then 1 else 0
                 | .binaryOp .mul l r =>
-                  if l == r || (vlkAt cur l lane ≥ 1 && vlkAt cur r lane ≥ 1) then 1 else 0
+                  if l == r || (vlkAt acc l lane ≥ 1 && vlkAt acc r lane ≥ 1) then 1 else 0
                 | .binaryOp .add l r =>
-                  let la := vlkAt cur l lane; let lb := vlkAt cur r lane
+                  let la := vlkAt acc l lane; let lb := vlkAt acc r lane
                   if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then 2
                   else if la ≥ 1 && lb ≥ 1 then 1 else 0
-                | .binaryOp .max l r => max (vlkAt cur l lane) (vlkAt cur r lane)
-                | .binaryOp .min l r => min (vlkAt cur l lane) (vlkAt cur r lane)
+                | .binaryOp .max l r => max (vlkAt acc l lane) (vlkAt acc r lane)
+                | .binaryOp .min l r => min (vlkAt acc l lane) (vlkAt acc r lane)
                 | .ternaryOp .mad a b c =>
-                  let lc := vlkAt cur c lane
+                  let lc := vlkAt acc c lane
                   if lc == 2 then
-                    if a == b || (vlkAt cur a lane ≥ 1 && vlkAt cur b lane ≥ 1) then 2 else 0
+                    if a == b || (vlkAt acc a lane ≥ 1 && vlkAt acc b lane ≥ 1) then 2 else 0
                   else if lc ≥ 1 then
-                    if a == b || (vlkAt cur a lane ≥ 1 && vlkAt cur b lane ≥ 1) then 1 else 0
+                    if a == b || (vlkAt acc a lane ≥ 1 && vlkAt acc b lane ≥ 1) then 1 else 0
                   else 0
                 | .swizzle src l0 l1 l2 l3 _ =>
                   let sl := [l0, l1, l2, l3].getD lane 0
-                  if irLanes m src == 1 then vlkAt cur src 0 else vlkAt cur src sl
-                | .extractLane src sl => vlkAt cur src sl
-                | .constructVec e0 e1 e2 e3 _ => vlkAt cur ([e0, e1, e2, e3].getD lane 0) 0
+                  if irLanes m src == 1 then vlkAt acc src 0 else vlkAt acc src sl
+                | .extractLane src sl => vlkAt acc src sl
+                | .constructVec e0 e1 e2 e3 _ => vlkAt acc ([e0, e1, e2, e3].getD lane 0) 0
                 | .writeMaskMerge b v mask =>
-                  if (mask &&& (1 <<< lane)) != 0 then vlkAt cur v lane else vlkAt cur b lane
+                  if (mask &&& (1 <<< lane)) != 0 then vlkAt acc v lane else vlkAt acc b lane
                 | .phi inc =>
                   match inc with
                   | [] => 0
-                  | e0 :: es => es.foldl (fun a e => min a (vlkAt cur e.2 lane)) (vlkAt cur e0.2 lane)
+                  | e0 :: es => es.foldl (fun a e => min a (vlkAt acc e.2 lane)) (vlkAt acc e0.2 lane)
                 | _ => 0
               acc.setIfInBounds i row) acc).getD id #[]).getD lane 0 = 0 := by
     intro ids
@@ -596,7 +596,7 @@ theorem computeVlk_oob (m : IrModule) (id lane : Nat) (hge : lane ≥ irLanes m 
     | some a =>
       have ha : a = #[] := Array.eq_of_mem_replicate (Array.mem_of_getElem? h)
       subst ha; simp [Array.getD]
-  unfold computeVlk vlkAt
+  unfold computeVlk computeVlkTable vlkAt
   rw [hAux 4 _ hInit id lane hge]
   rfl
 
@@ -1015,25 +1015,29 @@ theorem evalIrBlock_phi_value (O : ExtOracle) (mm : MathMode) (m : IrModule)
             | phi _ =>
               simp only [hp, List.all_eq_true] at h ⊢
               intro e he; have he' := h e he
-              simp only [Bool.not_eq_true'] at he' ⊢
-              rw [Bool.eq_false_iff]; intro hc
-              have hm' := List.contains_iff_mem.mp hc
-              have hmFull : e.2 ∈ (x :: xs).filterMap fun idx =>
-                  match m.insts[idx]? with
-                  | some inst => if inst.dead then none else some inst.result
-                  | none => none := by
-                simp only [List.filterMap_cons]
-                cases hx : m.insts[x]? with
-                | none => exact hm'
-                | some ix =>
-                  cases hdx : ix.dead with
-                  | true => simp only [hdx, ↓reduceIte]; exact hm'
-                  | false => simp only [hdx, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_of_mem _ hm'
-              have hC : ((x :: xs).filterMap fun idx =>
-                  match m.insts[idx]? with
-                  | some inst => if inst.dead then none else some inst.result
-                  | none => none).contains e.2 = true := List.contains_iff_mem.mpr hmFull
-              exact Bool.noConfusion (hC.symm.trans he')
+              rcases Bool.or_eq_true _ _ |>.mp he' with hSelf | hNotDef
+              · simp [hSelf]
+              · simp only [Bool.not_eq_true'] at hNotDef
+                apply Bool.or_eq_true _ _ |>.mpr; right
+                simp only [Bool.not_eq_true']
+                rw [Bool.eq_false_iff]; intro hc
+                have hm' := List.contains_iff_mem.mp hc
+                have hmFull : e.2 ∈ (x :: xs).filterMap fun idx =>
+                    match m.insts[idx]? with
+                    | some inst => if inst.dead then none else some inst.result
+                    | none => none := by
+                  simp only [List.filterMap_cons]
+                  cases hx : m.insts[x]? with
+                  | none => exact hm'
+                  | some ix =>
+                    cases hdx : ix.dead with
+                    | true => simp only [hdx, ↓reduceIte]; exact hm'
+                    | false => simp only [hdx, Bool.false_eq_true, ↓reduceIte]; exact List.mem_cons_of_mem _ hm'
+                have hC : ((x :: xs).filterMap fun idx =>
+                    match m.insts[idx]? with
+                    | some inst => if inst.dead then none else some inst.result
+                    | none => none).contains e.2 = true := List.contains_iff_mem.mpr hmFull
+                exact Bool.noConfusion (hC.symm.trans hNotDef)
             | _ => rfl
     have hRestPhi : ∀ y ∈ xs, match m.insts[y]? with
         | some i => i.dead = true ∨ ∃ inc', i.payload = .phi inc'
@@ -1063,8 +1067,8 @@ theorem evalIrBlock_phi_value (O : ExtOracle) (mm : MathMode) (m : IrModule)
         have hnr := hNoRead idx hmem
         simp only [hGet, hDead, Bool.false_eq_true, ↓reduceIte, hPay, List.all_eq_true] at hnr
         rcases Option.map_eq_some_iff.mp hFind with ⟨pair, hfp, hsnd⟩
-        have hNotDef := hnr pair (List.mem_of_find?_eq_some hfp)
-        simp only [hsnd, Bool.not_eq_true'] at hNotDef
+        have hNotDefOrSelf := hnr pair (List.mem_of_find?_eq_some hfp)
+        simp only [hsnd] at hNotDefOrSelf
         unfold evalIrInst
         cases hx : m.insts[x]? with
         | none => rfl
@@ -1072,18 +1076,27 @@ theorem evalIrBlock_phi_value (O : ExtOracle) (mm : MathMode) (m : IrModule)
           cases hxd : ix.dead with
           | true => simp [hxd]
           | false =>
-            have hne : ix.result ≠ valId := fun heq => by
-              have hMem : valId ∈ (x :: xs).filterMap fun idx =>
-                  match m.insts[idx]? with
-                  | some inst => if inst.dead then none else some inst.result
-                  | none => none := by
-                simp only [List.filterMap_cons, hx, hxd, Bool.false_eq_true, ↓reduceIte, heq]
-                exact List.mem_cons_self ..
-              have hC : ((x :: xs).filterMap fun idx =>
-                  match m.insts[idx]? with
-                  | some inst => if inst.dead then none else some inst.result
-                  | none => none).contains valId = true := List.contains_iff_mem.mpr hMem
-              exact Bool.noConfusion (hC.symm.trans hNotDef)
+            have hne : ix.result ≠ valId := by
+              rcases Bool.or_eq_true _ _ |>.mp hNotDefOrSelf with hSelf | hNotDef
+              · have hEqV : valId = inst.result := beq_iff_eq.mp hSelf
+                subst hEqV
+                simp only [List.filterMap_cons, hx, hxd, Bool.false_eq_true, ↓reduceIte,
+                  List.nodup_cons] at hNodup
+                intro heq
+                exact hNodup.1 (heq ▸ List.mem_filterMap.mpr ⟨idx, hInXs, by simp [hGet, hDead]⟩)
+              · simp only [Bool.not_eq_true'] at hNotDef
+                intro heq
+                have hMem : valId ∈ (x :: xs).filterMap fun idx =>
+                    match m.insts[idx]? with
+                    | some inst => if inst.dead then none else some inst.result
+                    | none => none := by
+                  simp only [List.filterMap_cons, hx, hxd, Bool.false_eq_true, ↓reduceIte, heq]
+                  exact List.mem_cons_self ..
+                have hC : ((x :: xs).filterMap fun idx =>
+                    match m.insts[idx]? with
+                    | some inst => if inst.dead then none else some inst.result
+                    | none => none).contains valId = true := List.contains_iff_mem.mpr hMem
+                exact Bool.noConfusion (hC.symm.trans hNotDef)
             have hHead := hAllPhi x (List.mem_cons_self ..); simp only [hx] at hHead
             rcases hHead with hd' | ⟨incX, hpX⟩
             · rw [hxd] at hd'; cases hd'
@@ -1156,15 +1169,19 @@ theorem evalAirBlock_phi_value (O : ExtOracle) (mm : MathMode) (isVs : Bool)
         | phi _ =>
           simp only [hop, List.all_eq_true] at h ⊢
           intro e he; have he' := h e he
-          simp only [Bool.not_eq_true'] at he' ⊢
-          rw [Bool.eq_false_iff]; intro hc
-          have hm' := List.contains_iff_mem.mp hc
-          have hmFull : e.1 ∈ (x :: xs).filterMap (·.result) := by
-            simp only [List.filterMap_cons]
-            cases x.result with
-            | none => exact hm'
-            | some _ => exact List.mem_cons_of_mem _ hm'
-          rw [List.contains_iff_mem.mpr hmFull] at he'; cases he'
+          rcases Bool.or_eq_true _ _ |>.mp he' with hSelf | hNotDef
+          · simp [hSelf]
+          · simp only [Bool.not_eq_true'] at hNotDef
+            apply Bool.or_eq_true _ _ |>.mpr; right
+            simp only [Bool.not_eq_true']
+            rw [Bool.eq_false_iff]; intro hc
+            have hm' := List.contains_iff_mem.mp hc
+            have hmFull : e.1 ∈ (x :: xs).filterMap (·.result) := by
+              simp only [List.filterMap_cons]
+              cases x.result with
+              | none => exact hm'
+              | some _ => exact List.mem_cons_of_mem _ hm'
+            rw [List.contains_iff_mem.mpr hmFull] at hNotDef; cases hNotDef
         | _ => rfl
     have hxPhi := hAll x (List.mem_cons_self ..); unfold isAirPhi at hxPhi
     cases hxop : x.op with
@@ -1187,12 +1204,24 @@ theorem evalAirBlock_phi_value (O : ExtOracle) (mm : MathMode) (isVs : Bool)
       · have hnr := hNoRead p hmem
         simp only [hOp, List.all_eq_true] at hnr
         rcases Option.map_eq_some_iff.mp hFind with ⟨pair, hfp, hfst⟩
-        have hNotDef := hnr pair (List.mem_of_find?_eq_some hfp)
-        simp only [hfst, Bool.not_eq_true'] at hNotDef
-        have hxNe : x.result ≠ some airV := fun heq => by
-          have hMem : airV ∈ (x :: xs).filterMap (·.result) := by
-            simp only [List.filterMap_cons, heq]; exact List.mem_cons_self ..
-          rw [List.contains_iff_mem.mpr hMem] at hNotDef; cases hNotDef
+        have hNotDefOrSelf := hnr pair (List.mem_of_find?_eq_some hfp)
+        simp only [hfst] at hNotDefOrSelf
+        have hxNe : x.result ≠ some airV := by
+          rcases Bool.or_eq_true _ _ |>.mp hNotDefOrSelf with hSelf | hNotDef
+          · have hEqV : some rid = some airV := hRes.symm.trans (beq_iff_eq.mp hSelf)
+            injection hEqV with hRidEq
+            subst hRidEq
+            cases hxr : x.result with
+            | none => simp
+            | some xr =>
+              simp only [List.filterMap_cons, hxr, List.nodup_cons] at hNodup
+              intro heq; injection heq with hEqX
+              exact hNodup.1 (hEqX ▸ List.mem_filterMap.mpr ⟨p, hInXs, by simp [hRes]⟩)
+          · simp only [Bool.not_eq_true'] at hNotDef
+            intro heq
+            have hMem : airV ∈ (x :: xs).filterMap (·.result) := by
+              simp only [List.filterMap_cons, heq]; exact List.mem_cons_self ..
+            rw [List.contains_iff_mem.mpr hMem] at hNotDef; cases hNotDef
         have hStep1 : ∃ st1, evalAirInst O mm isVs env prevBb st x = .cont st1 ∧ st1.vals airV = st.vals airV := by
           simp only [evalAirInst, hxop]
           cases incX.find? (fun e => e.2 == prevBb) with

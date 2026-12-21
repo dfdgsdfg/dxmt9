@@ -808,6 +808,7 @@ bound_sources = [
   "src/dxmt9/shader/dxmt9_shader_air_emitter.cpp",
   "src/dxmt9/shader/dxmt9_shader_air_ops.cpp",
   "src/dxmt9/shader/dxmt9_shader_air_trace.cpp",
+  "src/dxmt9/shader/dxmt9_shader_air_validator_client.cpp",
   "src/d3d9/provider/device_c_shader_dump.cpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec", "dxmt9-shader-air-certified-validation-spec"]

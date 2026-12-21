@@ -59,6 +59,7 @@ dxmt9_shader_pipeline_srcs = files(
   'shader/dxmt9_shader_air_emitter.cpp',
   'shader/dxmt9_shader_air_ops.cpp',
   'shader/dxmt9_shader_air_trace.cpp',
+  'shader/dxmt9_shader_air_validator_client.cpp',
   'shader/dxmt9_shader_decoder.cpp',
   'shader/dxmt9_shader_request.cpp',
   'shader/dxmt9_shader_runtime_abi.cpp',

@@ -745,14 +745,14 @@ def symIrRead (vals : List (Nat × SymV)) (id lanes : Nat) : SymV :=
   | some v => v
   | none => (List.range lanes).map fun c => .leaf (.var id c)
 
-def symIrUnaryLane (op : UnaryKind) (srcTy : ScalarType) (s : SymS) : SymS :=
+def symIrUnaryLane (mm : MathMode) (op : UnaryKind) (srcTy : ScalarType) (s : SymS) : SymS :=
   match op with
   | .neg => .un .fneg s
   | .abs => .un .fabs s
   | .rcp => .un .rcpStrict s
   | .rsq => .un .frsq s
-  | .sqrt => .un .fsqrt s
-  | .exp2 => .un .fexp2 s
+  | .sqrt => mkSqrt s
+  | .exp2 => mkExp2 mm s
   | .exp => .un .fexp s
   | .log2 => .un .flog2 s
   | .frc => .un .ffrc s
@@ -799,7 +799,9 @@ def symIrTernaryLane (op : TernaryKind) (a b c : SymS) : SymS :=
   match op with
   | .mad => .tri .fma a b c
   | .lrp => .tri .lrp a b c
-  | .cmp => .tri .cmp a b c
+  | .cmp =>
+    if b = sF32 bitsOneF32 && c = sF32 bitsZeroF32 then .bin .sge a (sF32 bitsZeroF32)
+    else .tri .cmp a b c
   | .cnd => .tri .cnd a b c
   | .select => .tri .select a b c
   | .dp2Add => sUndef
@@ -1001,7 +1003,7 @@ def symExecIrInst (mm : MathMode) (m : IrModule) (st : SymIrState) (instIdx : Na
       | .unaryOp op src =>
         let srcTy := ((tyOf src).map ValueType.scalar).getD .float32
         match (if op == .castF16ToF32 then rdF16? src else rdF32? src) with
-        | some sv => bind (sv.map (symIrUnaryLane op srcTy))
+        | some sv => bind (sv.map (symIrUnaryLane mm op srcTy))
         | none => { st with ok := false }
       | .binaryOp op lhs rhs =>
         match rdF32? lhs, rdF32? rhs with

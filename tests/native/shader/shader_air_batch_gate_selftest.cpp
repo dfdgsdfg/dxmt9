@@ -85,6 +85,7 @@ struct ToolPaths {
   std::string extractor;
   std::string python;
   std::string disasm;
+  std::string certifyAir;
 };
 
 ToolPaths parseTools(int argc, char** argv) {
@@ -99,6 +100,8 @@ ToolPaths parseTools(int argc, char** argv) {
       t.python = argv[i + 1];
     else if (k == "--disasm")
       t.disasm = argv[i + 1];
+    else if (k == "--certify-air")
+      t.certifyAir = argv[i + 1];
   }
   check(!t.gate.empty() && !t.extractor.empty() && !t.python.empty() && !t.disasm.empty(),
         "missing required --gate / --extractor / --python / --disasm args");
@@ -287,6 +290,8 @@ int main(int argc, char** argv) {
 
     // B) Write MANIFEST.toml provenance via --write-manifest + full Stages 1-4 run
     {
+      const std::string certifyFlag =
+          tools.certifyAir.empty() ? std::string() : (" --certify-air \"" + tools.certifyAir + "\"");
       const std::string cmd = "\"" + tools.gate +
                               "\""
                               " --dir \"" +
@@ -307,9 +312,7 @@ int main(int argc, char** argv) {
                               tools.python +
                               "\""
                               " --disasm \"" +
-                              tools.disasm +
-                              "\""
-                              " --report-json \"" +
+                              tools.disasm + "\"" + certifyFlag + " --report-json \"" +
                               reportPath.string() + "\"";
       const int rc = runCommandCapture(cmd, out);
       if (rc != 0 && fs::exists(reportPath)) {
@@ -348,25 +351,38 @@ assert a["pass"] == 5, a
 assert a["stack_regressions"] == 0, a
 assert a["todo_regressions"] == 0, a
 assert a["mask_or_zs_regressions"] == 0, a
+expect_certify = sys.argv[2] == "1"
+c = r["air_certify"]
+assert c["enabled"] is expect_certify, c
+if expect_certify:
+    assert c["attempted"] == 10 and c["valid"] == 10 and c["rejected"] == 0, c
 print("SELFTEST_JSON_OK")
 )PY";
       }
+      const std::string expectCert = tools.certifyAir.empty() ? "0" : "1";
       const int rc = runCommandCapture(
-          "\"" + tools.python + "\" \"" + pyVerify.string() + "\" \"" + reportPath.string() + "\"",
+          "\"" + tools.python + "\" \"" + pyVerify.string() + "\" \"" + reportPath.string() +
+              "\" " + expectCert,
           out);
       check(rc == 0 && out.find("SELFTEST_JSON_OK") != std::string::npos,
             "JSON assertion failed: " + out);
     }
 
-    // C) Negative mutation checks: color, discard, depth, vs
-    for (const std::string& kind : {"color", "discard", "depth", "vs"}) {
+    // C) Negative mutation checks: color, discard, depth, vs (+ certify when enabled)
+    std::vector<std::string> mutKinds = {"color", "discard", "depth", "vs"};
+    if (!tools.certifyAir.empty()) {
+      mutKinds.push_back("certify");
+    }
+    for (const std::string& kind : mutKinds) {
       const fs::path mutReport = tmpDir / ("mut_" + kind + ".json");
+      const std::string certifyFlag =
+          (kind == "certify") ? (" --certify-air \"" + tools.certifyAir + "\"") : std::string();
       const std::string cmd = "\"" + tools.gate +
                               "\""
                               " --dir \"" +
                               tmpDir.string() +
                               "\""
-                              " --synth-seeds 1"
+                              " --synth-seeds 1" + certifyFlag +
                               " --selftest-inject-mismatch " +
                               kind + " --report-json \"" + mutReport.string() + "\"";
       const int rc = runCommandCapture(cmd, out);
@@ -374,6 +390,10 @@ print("SELFTEST_JSON_OK")
       const std::string repStr = readFile(mutReport);
       check(repStr.find("\"mismatches_count\": 0") == std::string::npos,
             "injected mismatch (" + kind + ") must report non-zero mismatches_count");
+      if (kind == "certify") {
+        check(repStr.find("\"rejected\": 0") == std::string::npos,
+              "injected certify mismatch must report non-zero air_certify.rejected");
+      }
     }
 
     fs::remove_all(tmpDir, ec);

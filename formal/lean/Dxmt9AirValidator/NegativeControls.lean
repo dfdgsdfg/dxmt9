@@ -71,7 +71,7 @@ private theorem validateIrToAir_false_of_block0_err (mm : MathMode) (ir : IrModu
     rw [validateExpIrToAirLoop]
     simp only [hNot, ↓reduceIte]
     cases hc : checkBlockEquivWithReason mm ir air w (computeAvailIn ir w) (computeVlk ir) 0 with
-    | error _ => rfl
+    | error _ => unfold computeVlk at hc; rw [hc]
     | ok u => cases u; rw [hc] at hErr; cases hErr
 
 private theorem isOk_checkBlock_ret_false (mm : MathMode) (ir : IrModule)

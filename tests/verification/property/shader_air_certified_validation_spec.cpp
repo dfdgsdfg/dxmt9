@@ -10,13 +10,11 @@
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_air_validator_client.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
-
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -51,119 +49,26 @@ void check(bool cond, const std::string& msg) {
   }
 }
 
-class ValidatorClient {
-public:
-  ValidatorClient() = default;
-  ~ValidatorClient() { close(); }
+struct ScopedEnvVar {
+  std::string name;
+  bool hadValue = false;
+  std::string oldValue;
 
-  ValidatorClient(const ValidatorClient&) = delete;
-  ValidatorClient& operator=(const ValidatorClient&) = delete;
-
-  bool start(const std::string& path) {
-    if (::access(path.c_str(), X_OK) != 0) {
-      return false;
-    }
-    int toChild[2]{-1, -1};
-    int fromChild[2]{-1, -1};
-    if (::pipe(toChild) != 0) return false;
-    if (::pipe(fromChild) != 0) {
-      ::close(toChild[0]);
-      ::close(toChild[1]);
-      return false;
-    }
-    const pid_t pid = ::fork();
-    if (pid < 0) {
-      ::close(toChild[0]);
-      ::close(toChild[1]);
-      ::close(fromChild[0]);
-      ::close(fromChild[1]);
-      return false;
-    }
-    if (pid == 0) {
-      ::dup2(toChild[0], STDIN_FILENO);
-      ::dup2(fromChild[1], STDOUT_FILENO);
-      ::close(toChild[0]);
-      ::close(toChild[1]);
-      ::close(fromChild[0]);
-      ::close(fromChild[1]);
-      std::vector<char> argv0(path.begin(), path.end());
-      argv0.push_back('\0');
-      char* argv[] = {argv0.data(), nullptr};
-      ::execv(path.c_str(), argv);
-      ::_exit(127);
-    }
-    ::close(toChild[0]);
-    ::close(fromChild[1]);
-    pid_ = pid;
-    writeFp_ = ::fdopen(toChild[1], "w");
-    readFp_ = ::fdopen(fromChild[0], "r");
-    if (!writeFp_ || !readFp_) {
-      if (!writeFp_) ::close(toChild[1]);
-      if (!readFp_) ::close(fromChild[0]);
-      close();
-      return false;
-    }
-    return sendLineAndRead("PING") == "PONG";
-  }
-
-  std::string validateTrace(const std::string& traceV1Text) {
-    check(writeFp_ != nullptr && readFp_ != nullptr, "validator pipe not open");
-    check(std::fputs("BEGIN_TRACE\n", writeFp_) >= 0, "write BEGIN_TRACE");
-    if (!traceV1Text.empty()) {
-      check(std::fwrite(traceV1Text.data(), 1, traceV1Text.size(), writeFp_) == traceV1Text.size(),
-            "write trace payload");
-      if (traceV1Text.back() != '\n') {
-        check(std::fputc('\n', writeFp_) == '\n', "write trailing newline");
-      }
-    }
-    check(std::fputs("END_TRACE\n", writeFp_) >= 0, "write END_TRACE");
-    check(std::fflush(writeFp_) == 0, "fflush trace");
-    return readLine();
-  }
-
-  void close() {
-    if (writeFp_) {
-      std::fputs("QUIT\n", writeFp_);
-      std::fflush(writeFp_);
-      std::fclose(writeFp_);
-      writeFp_ = nullptr;
-    }
-    if (readFp_) {
-      std::fclose(readFp_);
-      readFp_ = nullptr;
-    }
-    if (pid_ > 0) {
-      int status = 0;
-      (void)::waitpid(pid_, &status, 0);
-      pid_ = -1;
+  explicit ScopedEnvVar(const char* envName) : name(envName) {
+    if (const char* cur = std::getenv(envName)) {
+      hadValue = true;
+      oldValue = cur;
     }
   }
-
-private:
-  std::string sendLineAndRead(const char* line) {
-    check(writeFp_ != nullptr && readFp_ != nullptr, "validator pipe not open");
-    check(std::fprintf(writeFp_, "%s\n", line) >= 0, "write line");
-    check(std::fflush(writeFp_) == 0, "fflush line");
-    return readLine();
-  }
-
-  std::string readLine() {
-    std::string out;
-    char buf[4096];
-    while (std::fgets(buf, sizeof(buf), readFp_) != nullptr) {
-      out.append(buf);
-      if (!out.empty() && out.back() == '\n') {
-        out.pop_back();
-        break;
-      }
+  ~ScopedEnvVar() {
+    if (hadValue) {
+      ::setenv(name.c_str(), oldValue.c_str(), 1);
+    } else {
+      ::unsetenv(name.c_str());
     }
-    if (!out.empty() && out.back() == '\r') out.pop_back();
-    return out;
   }
-
-  pid_t pid_ = -1;
-  std::FILE* writeFp_ = nullptr;
-  std::FILE* readFp_ = nullptr;
+  ScopedEnvVar(const ScopedEnvVar&) = delete;
+  ScopedEnvVar& operator=(const ScopedEnvVar&) = delete;
 };
 
 // D3DBC encoding helpers.
@@ -263,7 +168,11 @@ struct ShaderCase {
   ShaderSourceContext abiCtx{};
 };
 
-std::string compileAndValidate(ValidatorClient& validator, const ShaderCase& sc,
+std::string formatVerdict(const AirValidatorVerdict& v) {
+  return v.valid ? std::string("VALID") : ("REJECT " + v.reason);
+}
+
+std::string compileAndValidate(AirValidatorClient& validator, const ShaderCase& sc,
                                std::string* outTrace = nullptr) {
   const std::uint64_t hash = 0xC0DEC0DE00000000ull ^ std::hash<std::string>{}(sc.name);
   const ShaderRef ref = makeShaderRef(hash, sc.words);
@@ -298,7 +207,7 @@ std::string compileAndValidate(ValidatorClient& validator, const ShaderCase& sc,
   if (outTrace != nullptr) {
     *outTrace = emitted->trace.traceV1Text;
   }
-  return validator.validateTrace(emitted->trace.traceV1Text);
+  return formatVerdict(validator.validateTrace(emitted->trace.traceV1Text));
 }
 
 std::vector<std::string> splitLines(const std::string& text) {
@@ -1075,8 +984,10 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  ValidatorClient validator;
-  check(validator.start(argv[1]), std::string("failed to launch validator: ") + argv[1]);
+  AirValidatorClient validator;
+  std::string startErr;
+  check(validator.start(argv[1], &startErr),
+        std::string("failed to launch validator: ") + argv[1] + " (" + startErr + ")");
 
   const auto corpus = buildRealShaderCorpus();
   check(corpus.size() >= 25u, "corpus must contain >= 25 distinct real D3DBC shaders");
@@ -1131,10 +1042,40 @@ int main(int argc, char** argv) {
     check(!mc.base.empty(), std::string("missing base trace for mutation: ") + mc.name);
     std::string mutated = mc.base;
     check(mc.fn(mutated), std::string("mutation did not match target record: ") + mc.name);
-    const std::string reply = validator.validateTrace(mutated);
+    const std::string reply = formatVerdict(validator.validateTrace(mutated));
     check(reply.rfind("REJECT", 0) == 0,
           std::string("mutation was not rejected: ") + mc.name + " reply=" + reply);
     ++rejectCount;
+  }
+
+  // Verify shared opt-in runtime certification API and env parsing.
+  {
+    ScopedEnvVar savedMode("DXMT9_CERTIFY_AIR");
+    ScopedEnvVar savedPath("DXMT9_CERTIFY_AIR_VALIDATOR");
+    ::unsetenv("DXMT9_CERTIFY_AIR");
+    check(runtimeAirCertifyMode() == RuntimeAirCertifyMode::Off, "unset must be Off");
+    ::setenv("DXMT9_CERTIFY_AIR", "0", 1);
+    check(runtimeAirCertifyMode() == RuntimeAirCertifyMode::Off, "0 must be Off");
+    ::setenv("DXMT9_CERTIFY_AIR", "1", 1);
+    check(runtimeAirCertifyMode() == RuntimeAirCertifyMode::Fallback, "1 must be Fallback");
+    ::setenv("DXMT9_CERTIFY_AIR", "fallback", 1);
+    check(runtimeAirCertifyMode() == RuntimeAirCertifyMode::Fallback, "fallback must be Fallback");
+    ::setenv("DXMT9_CERTIFY_AIR", "strict", 1);
+    check(runtimeAirCertifyMode() == RuntimeAirCertifyMode::Strict, "strict must be Strict");
+    ::setenv("DXMT9_CERTIFY_AIR", "abort", 1);
+    check(runtimeAirCertifyMode() == RuntimeAirCertifyMode::Strict, "abort must be Strict");
+
+    ::setenv("DXMT9_CERTIFY_AIR_VALIDATOR", argv[1], 1);
+    resetRuntimeAirCertifyStatsForTest();
+    const auto okVerdict = certifyRuntimeAirTrace(traceNe);
+    check(okVerdict.valid, "runtime certify valid trace failed: " + okVerdict.reason);
+    std::string badTrace = traceNe;
+    check(mutateCmpUneToOne(badTrace), "runtime certify mutation failed to apply");
+    const auto badVerdict = certifyRuntimeAirTrace(badTrace);
+    check(!badVerdict.valid, "runtime certify accepted mutated trace");
+    const auto stats = runtimeAirCertifyStats();
+    check(stats.validated == 1u && stats.rejected == 1u && stats.validatorErrors == 0u,
+          "runtime certify stats mismatch");
   }
 
   validator.close();

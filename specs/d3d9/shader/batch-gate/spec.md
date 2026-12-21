@@ -331,6 +331,7 @@ When invoked with `--agx-audit` (bounded by `--agx-limit <N>`, default `32`, or
 | `--write-manifest` | off | Stamp/update `<dir>/MANIFEST.toml` (`dxmt9.d3dbc_dump_manifest.v1`) using `--bundle-id`/`--app-id`/`--scene`/`--wine-id` and scanned `.bin` summary |
 | `--agx-audit` | off | Enable Stage 4 `applegpu` AGX disassembly audit |
 | `--agx-limit <N>` | `32` | Max shaders audited in Stage 4 (overridden by `--agx-all`) |
+| `--certify-air <path>` | unset | Certify every emitted `Standalone` and `RuntimeDirect` shader trace via the Lean 4 `dxmt9-shader-air-validator` executable; fails non-zero on any `REJECT` |
 | `--filter-hash <h>` / `--limit <N>` / `--shard <k>/<m>` | unset | Subset selection and sharding |
 
 ### 7.2 JSON Report Schema (`dxmt9.d3dbc_batch_gate_report.v1`)
@@ -345,6 +346,7 @@ The report JSON must emit deterministic key ordering containing:
 - `fallback_histogram`: array of `{ reason, count, sample_hashes: [...] }` sorted by `count` desc
 - `gpu_diff`: `{ attempted, non_vacuous_passed, all_discarded_both, vs_vacuous_clipped, both_nonfinite_events, vm_checked, mismatches_count }`
 - `agx_audit`: `{ audited, pass, stack_regressions, todo_regressions, mask_or_zs_regressions, insn_ratio_p50, insn_ratio_p95, insn_ratio_max }`
+- `air_certify`: `{ enabled, attempted, valid, rejected }`
 - `mismatches`: capped list of structured failure records (`{ file, hash, stage, model, seed, kind, x, y, attachment, msl_rgba, air_rgba, max_delta }`)
 
 ### 7.3 Performance Targets & Memory Discipline

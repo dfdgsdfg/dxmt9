@@ -7,6 +7,7 @@
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_air_validator_client.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
 
@@ -218,6 +219,7 @@ struct GateOptions {
   std::string extractorPath;
   std::string pythonPath;
   std::string disasmPath;
+  std::string certifyAirValidator;
   std::optional<u64> filterHash;
   u32 limit = 0u;
   u32 shardIndex = 0u;
@@ -410,6 +412,13 @@ struct AgxAuditStats {
   double insnRatioMax = 1.0;
 };
 
+struct AirCertifyStats {
+  bool enabled = false;
+  u64 attempted = 0;
+  u64 valid = 0;
+  u64 rejected = 0;
+};
+
 struct GateReport {
   BundleProvenance provenance;
   std::string inputDir;
@@ -425,6 +434,7 @@ struct GateReport {
   std::vector<FallbackBucket> fallbacks;
   GpuDiffStats gpuDiff;
   AgxAuditStats agxAudit;
+  AirCertifyStats airCertify;
   std::vector<MismatchRecord> mismatches;
   u64 totalMismatchCount = 0;
 };
@@ -1889,6 +1899,12 @@ void writeReportJson(const fs::path& path, const GateReport& rep) {
       << "    \"insn_ratio_p95\": " << rep.agxAudit.insnRatioP95 << ",\n"
       << "    \"insn_ratio_max\": " << rep.agxAudit.insnRatioMax << "\n"
       << "  },\n"
+      << "  \"air_certify\": {\n"
+      << "    \"enabled\": " << (rep.airCertify.enabled ? "true" : "false") << ",\n"
+      << "    \"attempted\": " << rep.airCertify.attempted << ",\n"
+      << "    \"valid\": " << rep.airCertify.valid << ",\n"
+      << "    \"rejected\": " << rep.airCertify.rejected << "\n"
+      << "  },\n"
       << "  \"mismatches\": [\n";
   for (size_t i = 0; i < rep.mismatches.size(); ++i) {
     const auto& m = rep.mismatches[i];
@@ -1959,6 +1975,8 @@ GateOptions parseArgs(int argc, char** argv) {
       opts.pythonPath = needVal(i, "--python");
     else if (arg == "--disasm")
       opts.disasmPath = needVal(i, "--disasm");
+    else if (arg == "--certify-air")
+      opts.certifyAirValidator = needVal(i, "--certify-air");
     else if (arg == "--filter-hash") {
       const std::string v = needVal(i, "--filter-hash");
       opts.filterHash = std::stoull(v, nullptr, 0);
@@ -2115,6 +2133,45 @@ int runBatchGate(const GateOptions& opts) {
     fs::create_directories(agxTmpDir);
   }
 
+  AirValidatorClient certClient;
+  bool injectedCertify = false;
+  if (!opts.certifyAirValidator.empty()) {
+    rep.airCertify.enabled = true;
+    std::string cErr;
+    if (!certClient.start(opts.certifyAirValidator, &cErr)) {
+      throw std::runtime_error("failed to launch AIR validator '" + opts.certifyAirValidator +
+                               "': " + cErr);
+    }
+  }
+
+  auto mutateFirstInsValField = [](std::string& trace) -> bool {
+    std::istringstream iss(trace);
+    std::ostringstream oss;
+    std::string line;
+    bool mutated = false;
+    while (std::getline(iss, line)) {
+      if (!mutated) {
+        std::istringstream ls(line);
+        std::vector<std::string> toks;
+        std::string tok;
+        while (ls >> tok) toks.push_back(tok);
+        if (toks.size() == 5u && toks[1] == "INSVAL") {
+          toks[4] = (toks[4] == "0") ? "1" : "0";
+          for (size_t k = 0; k < toks.size(); ++k) {
+            if (k > 0u) oss << ' ';
+            oss << toks[k];
+          }
+          oss << '\n';
+          mutated = true;
+          continue;
+        }
+      }
+      oss << line << '\n';
+    }
+    if (mutated) trace = oss.str();
+    return mutated;
+  };
+
   u64 decodedShaders = 0u;
   for (const auto& sh : uniqueShaders) {
     ShaderBytecode code;
@@ -2145,12 +2202,60 @@ int runBatchGate(const GateOptions& opts) {
     }
     ++rep.ssaVerified;
 
-    const AirEmitResult standalone = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::Standalone});
-    const AirEmitResult runtimeDirect =
-        emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::RuntimeDirect});
+    AirEmitResult standalone;
+    AirEmitResult runtimeDirect;
+    std::string standaloneTrace;
+    std::string runtimeTrace;
+    if (rep.airCertify.enabled) {
+      auto sWt = emitSsaIrToMetallibWithTrace(ir, {.abiMode = AirAbiMode::Standalone});
+      if (sWt) {
+        standalone = std::move(sWt->emit);
+        standaloneTrace = std::move(sWt->trace.traceV1Text);
+      } else {
+        standalone = std::unexpected(sWt.error());
+      }
+      auto rWt = emitSsaIrToMetallibWithTrace(ir, {.abiMode = AirAbiMode::RuntimeDirect});
+      if (rWt) {
+        runtimeDirect = std::move(rWt->emit);
+        runtimeTrace = std::move(rWt->trace.traceV1Text);
+      } else {
+        runtimeDirect = std::unexpected(rWt.error());
+      }
+    } else {
+      standalone = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::Standalone});
+      runtimeDirect = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::RuntimeDirect});
+    }
     if (!standalone || !runtimeDirect) {
       noteFallback(!standalone ? standalone.error() : runtimeDirect.error(), sh.hash);
       continue;
+    }
+    if (rep.airCertify.enabled) {
+      if (opts.injectMismatch == "certify" && !injectedCertify && !standaloneTrace.empty()) {
+        injectedCertify = mutateFirstInsValField(standaloneTrace);
+      }
+      const auto certifyOne = [&](const std::string& abiLabel, std::string_view trace) {
+        ++rep.airCertify.attempted;
+        const AirValidatorVerdict verdict = certClient.validateTrace(trace);
+        if (verdict.valid) {
+          ++rep.airCertify.valid;
+        } else {
+          ++rep.airCertify.rejected;
+          recordMismatch(rep, {sh.relPath,
+                               toHex64(sh.hash),
+                               sh.isVertex ? "vertex" : "pixel",
+                               sh.modelName,
+                               0u,
+                               "air_certify_reject",
+                               0u,
+                               0u,
+                               abiLabel + ":" + verdict.reason,
+                               {},
+                               {},
+                               1.0f});
+        }
+      };
+      certifyOne("standalone", standaloneTrace);
+      certifyOne("runtime_direct", runtimeTrace);
     }
     ++rep.airEmitted;
 
@@ -2506,12 +2611,17 @@ int runBatchGate(const GateOptions& opts) {
             << " gpu_passed=" << rep.gpuDiff.nonVacuousPassed
             << " vs_clipped=" << rep.gpuDiff.vsVacuousClipped
             << " all_discarded=" << rep.gpuDiff.allDiscardedBoth
-            << " vm_checked=" << rep.gpuDiff.vmChecked << " mismatches=" << rep.totalMismatchCount
-            << "\n";
+            << " vm_checked=" << rep.gpuDiff.vmChecked << " mismatches=" << rep.totalMismatchCount;
+  if (rep.airCertify.enabled) {
+    std::cout << " air_certify_valid=" << rep.airCertify.valid
+              << " air_certify_rejected=" << rep.airCertify.rejected;
+  }
+  std::cout << "\n";
 
   if (rep.airLoadMismatch != 0u || rep.failClosedViolations != 0u || rep.totalMismatchCount != 0u ||
-      rep.agxAudit.stackRegressions != 0u || rep.agxAudit.todoRegressions != 0u ||
-      rep.agxAudit.maskOrZsRegressions != 0u || coveragePct < opts.minAirCoveragePct) {
+      rep.airCertify.rejected != 0u || rep.agxAudit.stackRegressions != 0u ||
+      rep.agxAudit.todoRegressions != 0u || rep.agxAudit.maskOrZsRegressions != 0u ||
+      coveragePct < opts.minAirCoveragePct) {
     return 1;
   }
   return 0;

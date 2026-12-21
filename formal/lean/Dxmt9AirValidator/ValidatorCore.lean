@@ -263,7 +263,7 @@ def checkPhisDisjointIr (m : IrModule) (phis : List Nat) : Bool :=
     | some inst =>
       if inst.dead then true
       else match inst.payload with
-        | .phi inc => inc.all fun e => !defs.contains e.2
+        | .phi inc => inc.all fun e => e.2 == inst.result || !defs.contains e.2
         | _ => true
     | none => true
 
@@ -272,7 +272,7 @@ def checkPhisDisjointAir (phis : List AirInst) : Bool :=
   defs.Nodup &&
   phis.all fun inst =>
     match inst.op with
-    | .phi inc => inc.all fun e => !defs.contains e.1
+    | .phi inc => inc.all fun e => inst.result == some e.1 || !defs.contains e.1
     | _ => true
 
 def defsOfList (m : IrModule) (xs : List Nat) : List Nat :=
@@ -611,8 +611,8 @@ def vlkAt (arr : Array (Array Nat)) (id lane : Nat) : Nat :=
   min 2 ((arr.getD id #[]).getD lane 0)
 
 def computeVlkStep (m : IrModule) (cur : Array (Array Nat)) : Array (Array Nat) :=
-  let fn := vlkAt cur
   (List.range m.insts.size).foldl (fun acc id =>
+    let fn := vlkAt acc
     match m.insts[id]? with
     | none => acc
     | some inst =>
@@ -670,9 +670,11 @@ def computeVlkAux (m : IrModule) : Nat → Array (Array Nat) → Array (Array Na
   | 0, cur => cur
   | k + 1, cur => computeVlkAux m k (computeVlkStep m cur)
 
+def computeVlkTable (m : IrModule) : Array (Array Nat) :=
+  computeVlkAux m 4 (Array.replicate m.insts.size #[])
+
 def computeVlk (m : IrModule) : Nat → Nat → Nat :=
-  let table := computeVlkAux m 4 (Array.replicate m.insts.size #[])
-  vlkAt table
+  vlkAt (computeVlkTable m)
 
 -- ============================================================================
 -- Per-Block Checks (`checkBlockPhis`, `checkEntryAux`, `checkBlockEquiv`)
@@ -880,8 +882,9 @@ def validateExpIrToAirWithReason (mm : MathMode) (expIr : IrModule) (air : AirMo
   else if !checkMaskWf expIr w then .error "invalid narrowMask in witness"
   else
     let avail := computeAvailIn expIr w
+    let vlkTable := computeVlkTable expIr
     if !checkAvailInvariant expIr w avail then .error "ssa availability invariant failed"
-    else validateExpIrToAirLoop mm expIr air w avail (computeVlk expIr) 0
+    else validateExpIrToAirLoop mm expIr air w avail (vlkAt vlkTable) 0
 
 def validateExpIrToAir (mm : MathMode) (expIr : IrModule) (air : AirModule)
     (w : TranslationWitness) : Bool :=

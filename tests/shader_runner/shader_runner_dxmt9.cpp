@@ -31,6 +31,7 @@
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "pipeline/dxmt9_shader_archive.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_air_validator_client.hpp"
 #include "shader/dxmt9_shader_sources.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
@@ -2534,9 +2535,43 @@ int runManifest(const std::string& manifestPath) {
   return 0;
 }
 
-int runDiffAirManifest(const std::string& manifestPath) {
+struct ScopedEnvVar {
+  std::string name;
+  bool hadValue = false;
+  std::string oldValue;
+
+  explicit ScopedEnvVar(const char* envName) : name(envName) {
+    if (const char* cur = std::getenv(envName)) {
+      hadValue = true;
+      oldValue = cur;
+    }
+  }
+  ~ScopedEnvVar() {
+    if (hadValue) {
+      ::setenv(name.c_str(), oldValue.c_str(), 1);
+    } else {
+      ::unsetenv(name.c_str());
+    }
+  }
+  ScopedEnvVar(const ScopedEnvVar&) = delete;
+  ScopedEnvVar& operator=(const ScopedEnvVar&) = delete;
+};
+
+int runDiffAirManifest(const std::string& manifestPath,
+                       const std::string& certifyAirValidator = {}) {
   const auto baseDir = std::filesystem::path(manifestPath).parent_path();
   const auto files = manifestFiles(manifestPath);
+
+  const bool certifyEnabled = !certifyAirValidator.empty();
+  dxmt9::air::AirValidatorClient certClient;
+  if (certifyEnabled) {
+    std::string err;
+    if (!certClient.start(certifyAirValidator, &err)) {
+      std::cerr << "failed to launch AIR validator '" << certifyAirValidator << "': " << err
+                << "\n";
+      return 1;
+    }
+  }
 
   u64 totalFiles = 0;
   u64 parseSkipped = 0;
@@ -2546,6 +2581,8 @@ int runDiffAirManifest(const std::string& manifestPath) {
   u64 airEmitted = 0;
   u64 airMetalLoaded = 0;
   u64 airMismatch = 0;
+  u64 airCertifiedValid = 0;
+  u64 airCertifiedRejected = 0;
   std::unordered_map<std::string, u64> fallbackCounts;
   std::vector<std::string> directWirePaths;
 
@@ -2584,10 +2621,33 @@ int runDiffAirManifest(const std::string& manifestPath) {
     }
     ++ssaVerified;
 
-    const auto standalone =
-        dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
-    const auto runtimeDirect =
-        dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
+    dxmt9::air::AirEmitResult standalone;
+    dxmt9::air::AirEmitResult runtimeDirect;
+    std::string standaloneTrace;
+    std::string runtimeTrace;
+    if (certifyEnabled) {
+      auto sWt = dxmt9::air::emitSsaIrToMetallibWithTrace(
+          ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
+      if (sWt) {
+        standalone = std::move(sWt->emit);
+        standaloneTrace = std::move(sWt->trace.traceV1Text);
+      } else {
+        standalone = std::unexpected(sWt.error());
+      }
+      auto rWt = dxmt9::air::emitSsaIrToMetallibWithTrace(
+          ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
+      if (rWt) {
+        runtimeDirect = std::move(rWt->emit);
+        runtimeTrace = std::move(rWt->trace.traceV1Text);
+      } else {
+        runtimeDirect = std::unexpected(rWt.error());
+      }
+    } else {
+      standalone =
+          dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
+      runtimeDirect =
+          dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
+    }
 
     if (!standalone || !runtimeDirect) {
       const std::string reason = !standalone ? standalone.error() : runtimeDirect.error();
@@ -2598,6 +2658,22 @@ int runDiffAirManifest(const std::string& manifestPath) {
     if (standalone->metallibBytes.empty() || runtimeDirect->metallibBytes.empty()) {
       std::cerr << "AIR empty metallib bytes on valid emit in " << file << "\n";
       ++airMismatch;
+    }
+
+    if (certifyEnabled) {
+      const auto checkTrace = [&](std::string_view abi, std::string_view trace) {
+        const auto verdict = certClient.validateTrace(trace);
+        if (verdict.valid) {
+          ++airCertifiedValid;
+        } else {
+          std::cerr << "AIR certified validator REJECT for " << file << " ("
+                    << (isVertex ? "VS" : "PS") << ", " << abi << "): " << verdict.reason << "\n";
+          ++airCertifiedRejected;
+          ++airMismatch;
+        }
+      };
+      checkTrace("standalone", standaloneTrace);
+      checkTrace("runtime_direct", runtimeTrace);
     }
 
     ++airEmitted;
@@ -2637,19 +2713,37 @@ int runDiffAirManifest(const std::string& manifestPath) {
   }
 
   // Run supported direct_wire/ runtime corpus tests under DXMT9_SHADER_AIR_BACKEND=1.
-  const char* prevEnv = std::getenv("DXMT9_SHADER_AIR_BACKEND");
-  std::string savedEnv = prevEnv ? std::string(prevEnv) : std::string();
-  setenv("DXMT9_SHADER_AIR_BACKEND", "1", 1);
   u64 directWireRun = 0;
-  for (const auto& file : directWirePaths) {
-    const auto path = (baseDir / file).string();
-    runCorpusFile(path);
-    ++directWireRun;
+  dxmt9::air::RuntimeAirCertifyStats rtCertStats{};
+  {
+    ScopedEnvVar savedBackend("DXMT9_SHADER_AIR_BACKEND");
+    ScopedEnvVar savedCertMode("DXMT9_CERTIFY_AIR");
+    ScopedEnvVar savedCertPath("DXMT9_CERTIFY_AIR_VALIDATOR");
+    ::setenv("DXMT9_SHADER_AIR_BACKEND", "1", 1);
+    if (certifyEnabled) {
+      ::setenv("DXMT9_CERTIFY_AIR", "strict", 1);
+      ::setenv("DXMT9_CERTIFY_AIR_VALIDATOR", certifyAirValidator.c_str(), 1);
+      dxmt9::air::resetRuntimeAirCertifyStatsForTest();
+    }
+    for (const auto& file : directWirePaths) {
+      const auto path = (baseDir / file).string();
+      runCorpusFile(path);
+      ++directWireRun;
+    }
+    if (certifyEnabled) {
+      rtCertStats = dxmt9::air::runtimeAirCertifyStats();
+    }
   }
-  if (prevEnv) {
-    setenv("DXMT9_SHADER_AIR_BACKEND", savedEnv.c_str(), 1);
-  } else {
-    unsetenv("DXMT9_SHADER_AIR_BACKEND");
+
+  if (certifyEnabled) {
+    if (rtCertStats.validated == 0u || rtCertStats.rejected != 0u ||
+        rtCertStats.validatorErrors != 0u) {
+      std::cerr << "AIR runtime certification gate failed:"
+                << " validated=" << rtCertStats.validated << " rejected=" << rtCertStats.rejected
+                << " validator_errors=" << rtCertStats.validatorErrors << "\n";
+      airCertifiedRejected += rtCertStats.rejected + rtCertStats.validatorErrors;
+      ++airMismatch;
+    }
   }
 
   std::cout << "air-diff summary:"
@@ -2657,7 +2751,13 @@ int runDiffAirManifest(const std::string& manifestPath) {
             << " decode_empty=" << decodeEmpty << " programmable_shaders=" << programmableShaders
             << " ssa_verified=" << ssaVerified << " air_emitted=" << airEmitted
             << " air_metal_loaded=" << airMetalLoaded << " air_mismatch=" << airMismatch
-            << " direct_wire_air_run=" << directWireRun << "\n";
+            << " direct_wire_air_run=" << directWireRun;
+  if (certifyEnabled) {
+    std::cout << " air_certified_valid=" << airCertifiedValid
+              << " air_certified_rejected=" << airCertifiedRejected
+              << " runtime_air_certified=" << rtCertStats.validated;
+  }
+  std::cout << "\n";
 
   std::vector<std::pair<u64, std::string>> sortedFallbacks;
   sortedFallbacks.reserve(fallbackCounts.size());
@@ -2672,7 +2772,8 @@ int runDiffAirManifest(const std::string& manifestPath) {
     std::cout << "  air_fallback[" << count << "]: " << reason << "\n";
   }
 
-  if (programmableShaders == 0 || airMetalLoaded == 0 || directWireRun == 0 || airMismatch != 0) {
+  if (programmableShaders == 0 || airMetalLoaded == 0 || directWireRun == 0 || airMismatch != 0 ||
+      airCertifiedRejected != 0) {
     return 1;
   }
   return 0;
@@ -2684,7 +2785,7 @@ int main(int argc, char** argv) {
   try {
     if (argc < 2) {
       std::cerr << "usage: shader_runner_dxmt9 [--manifest manifest.toml | --diff-air-manifest "
-                   "manifest.toml | file.shader_test ...]\n";
+                   "manifest.toml [--certify-air validator-bin] | file.shader_test ...]\n";
       return 1;
     }
 
@@ -2697,11 +2798,15 @@ int main(int argc, char** argv) {
     }
 
     if (std::string_view(argv[1]) == "--diff-air-manifest") {
-      if (argc != 3) {
-        std::cerr << "usage: shader_runner_dxmt9 --diff-air-manifest manifest.toml\n";
-        return 1;
+      if (argc == 3) {
+        return runDiffAirManifest(argv[2]);
       }
-      return runDiffAirManifest(argv[2]);
+      if (argc == 5 && std::string_view(argv[3]) == "--certify-air") {
+        return runDiffAirManifest(argv[2], argv[4]);
+      }
+      std::cerr << "usage: shader_runner_dxmt9 --diff-air-manifest manifest.toml "
+                   "[--certify-air validator-bin]\n";
+      return 1;
     }
 
     for (int i = 1; i < argc; ++i) {

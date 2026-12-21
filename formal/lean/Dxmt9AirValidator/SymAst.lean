@@ -701,6 +701,7 @@ def certLowerKind (vlk : Nat → Nat → Nat) : SymS → Nat
     else 0
   | .bin .fmax a b => max (certLowerKind vlk a) (certLowerKind vlk b)
   | .bin .fmin a b => min (certLowerKind vlk a) (certLowerKind vlk b)
+  | .bin .pow _ _ => 1
   | .tri .fma a b c =>
     let lc := certLowerKind vlk c
     if lc == 2 then
@@ -742,6 +743,7 @@ theorem certLowerKind_le_two (vlk : Nat → Nat → Nat) : ∀ (s : SymS), certL
     | fmax =>
       have := certLowerKind_le_two vlk a; have := certLowerKind_le_two vlk b
       simp only [certLowerKind]; omega
+    | pow => simp [certLowerKind]
     | _ => simp [certLowerKind]
   | .tri op _ b c => by
     cases op with
@@ -931,6 +933,19 @@ theorem certLowerKind_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
         · have : certLowerKind vlk a = 2 := by
             have := Nat.max_eq_left (Nat.le_of_not_le hle); omega
           exact hL.isGe1e6_max_left _ _ (iha.2 this)
+    | pow =>
+      simp only [certLowerKind]
+      simp only [evalSymS, evalSymBinary] at he
+      cases hb : evalSymS O mm env irE scAt b <;> rw [hb] at he <;> try cases he
+      rename_i bb
+      by_cases hz : O.fcmp .oeq bb bitsZeroF32 = true
+      · simp only [hz, ↓reduceIte, SVal.vF32.injEq] at he
+        subst he
+        exact ⟨fun _ => hL.isNonNeg_const bitsOneF32 (by decide), fun h => by omega⟩
+      · simp only [hz] at he
+        cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
+        simp only [ExtOracle.powD3d9, hz]
+        exact ⟨fun _ => hL.isNonNeg_exp2 _, fun h => by omega⟩
     | _ => simp only [certLowerKind]; exact ⟨fun h => by omega, fun h => by omega⟩
   | .tri op a b c, x, he => by
     cases op with

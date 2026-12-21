@@ -341,6 +341,22 @@ validator** (`dxmt9-shader-air-validator`):
   and verifies rejection of mutated traces (`kFcmpOne`, wrong narrow lane index,
   flipped `VSelect`, dropped `Discard`, unguarded strict `RCP`, swapped MRT
   output field, and broken `Phi` predecessor; `F-SHADER-3.4`).
+- **Corpus, batch-gate, and opt-in runtime wiring:**
+  - `dxmt9_shader_air_validator_client.{hpp,cpp}` provides a shared
+    thread-safe persistent IPC client (`AirValidatorClient`) and runtime gate
+    (`certifyRuntimeAirTrace`).
+  - `dxmt9-pipeline-cache` invokes `emitSsaIrToMetallibWithTrace()` only when
+    `DXMT9_CERTIFY_AIR` is enabled (`1`/`fallback` logs `REJECT` and falls back
+    to MSL; `strict`/`abort` logs `REJECT` and aborts; `0`/unset keeps the
+    zero-overhead fast path), using `DXMT9_CERTIFY_AIR_VALIDATOR` (default
+    `formal/lean/.lake/build/bin/dxmt9-shader-air-validator`).
+  - `shader_runner_dxmt9 --diff-air-manifest <manifest> --certify-air <bin>`
+    (`dxmt9-shader-corpus-air-diff`) certifies every SSA-verified corpus shader
+    in both ABIs and enables `DXMT9_CERTIFY_AIR=strict` across the live
+    `direct_wire/` runtime corpus tests.
+  - `dxmt9-shader-air-batch-gate --certify-air <bin>` certifies every
+    emitted shader in offline real-world D3DBC dump sweeps (see
+    [batch-gate/spec.md](../batch-gate/spec.md)).
 
 ---
 
