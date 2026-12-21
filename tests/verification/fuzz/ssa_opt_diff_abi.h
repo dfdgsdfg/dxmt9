@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-#pragma once
+#ifndef DXMT9_EPHYRA_SSA_OPT_DIFF_ABI_H
+#define DXMT9_EPHYRA_SSA_OPT_DIFF_ABI_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -56,3 +57,5 @@ int main(void) {
              : 1;
 }
 #endif
+
+#endif  // DXMT9_EPHYRA_SSA_OPT_DIFF_ABI_H

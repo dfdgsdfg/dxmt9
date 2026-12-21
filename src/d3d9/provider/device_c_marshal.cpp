@@ -132,6 +132,12 @@ bool pointerFits32Bit(const void* ptr) {
   return reinterpret_cast<uintptr_t>(ptr) <= 0xffffffffu;
 }
 
+bool pointerRangeFits32Bit(const void* ptr, size_t size) {
+  return dxmt9::d3d9::addressRangeFits32Bit(
+      static_cast<std::uint64_t>(reinterpret_cast<uintptr_t>(ptr)),
+      static_cast<std::uint64_t>(size));
+}
+
 Low4GBAllocation allocateLow4GB(size_t size) {
 #if defined(__APPLE__)
   if (size == 0) {
@@ -148,7 +154,7 @@ Low4GBAllocation allocateLow4GB(size_t size) {
       void* heap = getProcessHeap();
       if (heap) {
         if (void* ptr = rtlAlloc(heap, 0, size)) {
-          if (pointerFits32Bit(ptr)) {
+          if (pointerRangeFits32Bit(ptr, size)) {
             dxmt9DebugLog("allocateLow4GB using process heap ptr=%p size=%zu", ptr, size);
             return {ptr, size, false, true};
           }
@@ -171,7 +177,7 @@ Low4GBAllocation allocateLow4GB(size_t size) {
       if (status != 0) {
         return {};
       }
-      if (reinterpret_cast<uintptr_t>(base) <= 0xffffffffu) {
+      if (pointerRangeFits32Bit(base, region) && region >= static_cast<size_t>(rounded)) {
         return {base, region, true, false, true};
       }
       if (ntFree) {
@@ -215,7 +221,8 @@ Low4GBAllocation allocateLow4GB(size_t size) {
     if (kr != KERN_SUCCESS) {
       return {};
     }
-    if (candidate > 0xffffffffu) {
+    if (!dxmt9::d3d9::addressRangeFits32Bit(static_cast<std::uint64_t>(candidate),
+                                            static_cast<std::uint64_t>(rounded))) {
       mach_vm_deallocate(mach_task_self(), candidate, rounded);
       return {};
     }

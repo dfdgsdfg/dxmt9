@@ -7,9 +7,12 @@
 // covered by `dxmt9-core-device-com-spec` and the wild-run counters.
 
 #include "provider/device_c_low4gb_pool.hpp"
+#include "wire/d3d9_shared_ring_abi.hpp"
 
+#include <array>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -143,6 +146,66 @@ void testReleaseAllVisitsEveryPooledBlockOnce() {
   check(!pool.tryAcquire(64u * 1024u).has_value(), "pool is empty after releaseAll");
 }
 
+void test32BitSharedRingAddressRangeBounds() {
+  using namespace dxmt9::d3d9;
+
+  // Null / zero-size / wrap-around boundaries for 32-bit ranges.
+  check(!addressRangeFits32Bit(0u, 1u), "null base rejected");
+  check(!addressRangeFits32Bit(0x1000u, 0u), "zero size rejected");
+  check(addressRangeFits32Bit(0xffffffffull, 1u), "single byte at 0xffffffff fits 32-bit");
+  check(!addressRangeFits32Bit(0xffffffffull, 2u), "two bytes at 0xffffffff wraps 32-bit");
+  check(!addressRangeFits32Bit(0x100000000ull, 1u), "base at 4 GiB rejected");
+
+  constexpr std::uint64_t k32MiB = 32ull * 1024u * 1024u;
+  const std::uint64_t uploadTotal = sharedUploadRingTotalBytes(k32MiB);
+  check(uploadTotal == sizeof(D9CSharedUploadRingHeader) + k32MiB,
+        "upload ring total bytes includes header + capacity");
+  check(sharedRingRangeFitsClient(0x100000000ull - uploadTotal, uploadTotal, 4u),
+        "upload ring ending exactly at 4 GiB fits 32-bit");
+  check(!sharedRingRangeFitsClient(0x100000000ull - uploadTotal + 1u, uploadTotal, 4u),
+        "upload ring crossing 4 GiB by 1 byte rejected on 32-bit");
+  check(sharedRingRangeFitsClient(0x100000000ull - uploadTotal + 1u, uploadTotal, 8u),
+        "upload ring above 4 GiB accepted on 64-bit");
+  check(!sharedRingRangeFitsClient(std::numeric_limits<std::uint64_t>::max() - 15u, 32u, 8u),
+        "64-bit address wrap rejected");
+
+  // Non-power-of-two or undersized capacities rejected.
+  check(sharedUploadRingTotalBytes(32u * 1024u) == 0u, "upload ring below 64 KiB rejected");
+  check(sharedUploadRingTotalBytes(96u * 1024u) == 0u, "non-pow2 upload ring rejected");
+  check(sharedConstRingTotalBytes(2048u) == 0u, "const ring below 4 KiB rejected");
+  check(sharedConstRingTotalBytes(12u * 1024u) == 0u, "non-pow2 const ring rejected");
+  check(sharedConstRingTotalBytes(8ull * 1024u * 1024u) ==
+            sizeof(D9CSharedConstRingHeader) + 8ull * 1024u * 1024u,
+        "8 MiB const ring total bytes");
+
+  // Command ring & query table multiplication overflow and boundary checks.
+  const std::uint64_t cmdTotal =
+      sharedCommandRingTotalBytes(D9C_SHARED_COMMAND_RING_SLOTS, D9C_SHARED_COMMAND_RING_SLOT_SIZE);
+  check(cmdTotal == sizeof(D9CSharedCommandRingHeader) +
+                        static_cast<std::uint64_t>(D9C_SHARED_COMMAND_RING_SLOTS) *
+                            D9C_SHARED_COMMAND_RING_SLOT_SIZE,
+        "command ring total bytes");
+  check(sharedCommandRingTotalBytes(0u, 4096u) == 0u, "zero command slots rejected");
+  check(sharedCommandRingTotalBytes(16u, 0u) == 0u, "zero slot capacity rejected");
+  check(!sharedRingRangeFitsClient(0x100000000ull - cmdTotal + 1u, cmdTotal, 4u),
+        "command ring straddling 4 GiB rejected on 32-bit");
+  check(sharedQueryTableTotalBytes(0u) == 0u, "zero query slots rejected");
+  check(sharedQueryTableTotalBytes(2048u) == 2048ull * sizeof(D9CSharedQuerySlot),
+        "query table total bytes");
+
+  // Direct dynamic buffer ring slab admission on 32-bit vs 64-bit.
+  std::array<std::uint64_t, 4> slabs = {0x20000000ull, 0x20010000ull, 0x20020000ull,
+                                        0x100000000ull - 4096u};
+  check(directRingSlabsFitClient(slabs.data(), 4u, 4096u, 4u),
+        "direct ring slabs ending at 4 GiB fit 32-bit");
+  check(!directRingSlabsFitClient(slabs.data(), 4u, 4097u, 4u),
+        "direct ring slab crossing 4 GiB by 1 byte rejected on 32-bit");
+  check(directRingSlabsFitClient(slabs.data(), 4u, 4097u, 8u),
+        "direct ring slab crossing 4 GiB accepted on 64-bit");
+  check(!directRingSlabsFitClient(slabs.data(), 1u, 4096u, 4u),
+        "direct ring with <2 slabs rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -153,6 +216,7 @@ int main() {
   testPerBucketCapIsEnforced();
   testTotalByteCapIsEnforced();
   testReleaseAllVisitsEveryPooledBlockOnce();
+  test32BitSharedRingAddressRangeBounds();
 
   if (failures != 0) {
     std::cerr << failures << " low4gb block pool check(s) failed\n";

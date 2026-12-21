@@ -73,7 +73,8 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
     std::uint64_t sharedProgressAddr = 0u;
     if (semanticRecorderState_ &&
         SUCCEEDED(hr32(dxmt9c_device_get_shared_progress(dev_, &sharedProgressAddr))) &&
-        sharedProgressAddr != 0u && (sizeof(void*) == 8u || sharedProgressAddr <= 0xffffffffull)) {
+        dxmt9::d3d9::sharedRingRangeFitsClient(sharedProgressAddr,
+                                               sizeof(D9CSharedQueueProgress))) {
       semanticRecorderState_->sharedQueueProgress = reinterpret_cast<const D9CSharedQueueProgress*>(
           static_cast<std::uintptr_t>(sharedProgressAddr));
     }

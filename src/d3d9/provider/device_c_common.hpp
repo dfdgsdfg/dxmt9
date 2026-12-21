@@ -88,6 +88,7 @@ dxmt9::core::DisplayModeEx dmExFromC(const D9CDisplayModeEx& c);
 void fillCCaps(const dxmt9::core::DeviceCaps& src, D9CCaps* out);
 bool computeShaderBytecodeWordCount(const uint32_t* bytecode, size_t* outWords);
 bool pointerFits32Bit(const void* ptr);
+bool pointerRangeFits32Bit(const void* ptr, size_t size);
 Low4GBAllocation allocateLow4GB(size_t size);
 void freeLow4GB(Low4GBAllocation alloc);
 // Alias an existing page-aligned CPU buffer (e.g. genuine StorageModeShared
@@ -238,6 +239,7 @@ struct D9CDevice {
   std::atomic<uint32_t> refs{1};
   // Mock upper devices may omit the physical DirectWire queue.
   bool directWireEnabled = false;
+  bool wow64Client = false;
   dxmt9::direct_wire::DirectEncodeQueue* cachedDirectEncodeQueue = nullptr;
   std::atomic<std::uint64_t> directMetadataEpoch{1u};
   dxmt9::d3d9::DenseHandleMetadataTable<dxmt9::core::IndexType> directIndexTypes;

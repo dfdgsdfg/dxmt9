@@ -1152,8 +1152,9 @@ bool installDirectRing(D9CBuffer& buffer) {
     }
   } while (!budget.compare_exchange_weak(prevUsed, prevUsed + plan.vaBytes,
                                          std::memory_order_acq_rel, std::memory_order_relaxed));
-  const bool allowHigh =
-      buffer.device->sharedUploadRing && !pointerFits32Bit(buffer.device->sharedUploadRing->header);
+  const bool wow64Client = requiresWow64PointerShadow() || buffer.device->wow64Client;
+  const bool allowHigh = !wow64Client && buffer.device->sharedUploadRing &&
+                         !pointerFits32Bit(buffer.device->sharedUploadRing->header);
   PendingDirectRing mapping(plan, static_cast<std::uint32_t>(desc.size), allowHigh);
   if (prevUsed + plan.vaBytes >= (kDirectDynamicRingVaBudgetMax * 3u) / 4u ||
       upper->shouldThrottleAllocations()) {

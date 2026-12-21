@@ -49,9 +49,10 @@ void D3D9DeviceImpl::ensureSharedCommandRingInitializedLocked() noexcept {
   if (sp != nullptr &&
       (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
        D9C_SHARED_PROGRESS_FLAG_COMMAND_RING) != 0u &&
-      sp->sharedCommandRingAddr != 0u &&
-      (sizeof(void*) == 8u || sp->sharedCommandRingAddr <= 0xffffffffull) &&
-      sp->sharedCommandRingSlotCount != 0u && sp->sharedCommandRingSlotCapacity != 0u) {
+      dxmt9::d3d9::sharedRingRangeFitsClient(
+          sp->sharedCommandRingAddr,
+          dxmt9::d3d9::sharedCommandRingTotalBytes(sp->sharedCommandRingSlotCount,
+                                                   sp->sharedCommandRingSlotCapacity))) {
     auto* hdr = reinterpret_cast<D9CSharedCommandRingHeader*>(
         static_cast<std::uintptr_t>(sp->sharedCommandRingAddr));
     sr->sharedCommandRingHeader = hdr;
@@ -89,9 +90,9 @@ void D3D9DeviceImpl::ensureSharedUploadRingInitializedLocked() noexcept {
   if (sp != nullptr &&
       (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
        D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING) != 0u &&
-      sp->sharedUploadRingAddr != 0u &&
-      (sizeof(void*) == 8u || sp->sharedUploadRingAddr <= 0xffffffffull) &&
-      sp->sharedUploadRingCapacity >= 64u * 1024u) {
+      dxmt9::d3d9::sharedRingRangeFitsClient(
+          sp->sharedUploadRingAddr,
+          dxmt9::d3d9::sharedUploadRingTotalBytes(sp->sharedUploadRingCapacity))) {
     auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(
         static_cast<std::uintptr_t>(sp->sharedUploadRingAddr));
     state.sharedUploadRingHeader = hdr;

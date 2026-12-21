@@ -26,7 +26,7 @@ void registerLow4GBTextureBackingOpsOnce() noexcept {
     dxmt9::core::setLow4GBBackingOps(dxmt9::core::Low4GBBackingOps{
         .acquire = [](std::size_t bytes, dxmt9::core::Low4GBBackingBlock& out) noexcept -> bool {
           const auto alloc = allocateLow4GB(bytes);
-          if (!alloc || !pointerFits32Bit(alloc.ptr) || alloc.size < bytes) {
+          if (!alloc || !pointerRangeFits32Bit(alloc.ptr, bytes) || alloc.size < bytes) {
             if (alloc) freeLow4GB(alloc);
             return false;
           }
@@ -406,23 +406,33 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   dxmt9::d3d9::promoteRenderThreadQosOnce();
   *outDevice = new D9CDevice(std::move(dev));
   auto* d = *outDevice;
+  const bool wow64Client = requiresWow64PointerShadow();
+  d->wow64Client = wow64Client;
   auto upper = d->dev().upperDevice();
   if (upper && upper->directEncodeQueue()) {
     d->directWireEnabled = true;
     using namespace dxmt9;
     {
-      auto low = allocateLow4GB(std::max<std::size_t>(sizeof(D9CSharedQueueProgress), 64u));
-      if (low.ptr) {
+      const std::size_t progressBytes = std::max<std::size_t>(sizeof(D9CSharedQueueProgress), 64u);
+      auto low = allocateLow4GB(progressBytes);
+      if (low.ptr && pointerRangeFits32Bit(low.ptr, progressBytes)) {
         std::memset(low.ptr, 0, sizeof(D9CSharedQueueProgress));
         d->sharedQueueProgress = static_cast<D9CSharedQueueProgress*>(low.ptr);
         d->sharedQueueProgressOwner =
             std::shared_ptr<void>(low.ptr, [low](void*) noexcept { freeLow4GB(low); });
-      } else if constexpr (sizeof(void*) == 8u) {
-        auto* fallback = new (std::align_val_t{64}, std::nothrow) D9CSharedQueueProgress{};
-        if (fallback) {
-          d->sharedQueueProgress = fallback;
-          d->sharedQueueProgressOwner = std::shared_ptr<void>(
-              fallback, [](void* p) noexcept { ::operator delete(p, std::align_val_t{64}); });
+      } else {
+        if (low) {
+          freeLow4GB(low);
+        }
+        if constexpr (sizeof(void*) == 8u) {
+          if (!wow64Client) {
+            auto* fallback = new (std::align_val_t{64}, std::nothrow) D9CSharedQueueProgress{};
+            if (fallback) {
+              d->sharedQueueProgress = fallback;
+              d->sharedQueueProgressOwner = std::shared_ptr<void>(
+                  fallback, [](void* p) noexcept { ::operator delete(p, std::align_val_t{64}); });
+            }
+          }
         }
       }
       if (d->sharedQueueProgress) {
@@ -432,7 +442,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           auto tableLow = allocateLow4GB(tableBytes);
           D9CSharedQuerySlot* rawSlots = nullptr;
           std::shared_ptr<void> tableMemOwner;
-          if (tableLow.ptr && pointerFits32Bit(tableLow.ptr)) {
+          if (tableLow.ptr && pointerRangeFits32Bit(tableLow.ptr, tableBytes)) {
             std::memset(tableLow.ptr, 0, tableBytes);
             rawSlots = static_cast<D9CSharedQuerySlot*>(tableLow.ptr);
             tableMemOwner = std::shared_ptr<void>(
@@ -442,13 +452,15 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               freeLow4GB(tableLow);
             }
             if constexpr (sizeof(void*) == 8u) {
-              void* fallbackMem = ::operator new(tableBytes, std::align_val_t{64}, std::nothrow);
-              if (fallbackMem) {
-                std::memset(fallbackMem, 0, tableBytes);
-                rawSlots = static_cast<D9CSharedQuerySlot*>(fallbackMem);
-                tableMemOwner = std::shared_ptr<void>(fallbackMem, [](void* p) noexcept {
-                  ::operator delete(p, std::align_val_t{64});
-                });
+              if (!wow64Client) {
+                void* fallbackMem = ::operator new(tableBytes, std::align_val_t{64}, std::nothrow);
+                if (fallbackMem) {
+                  std::memset(fallbackMem, 0, tableBytes);
+                  rawSlots = static_cast<D9CSharedQuerySlot*>(fallbackMem);
+                  tableMemOwner = std::shared_ptr<void>(fallbackMem, [](void* p) noexcept {
+                    ::operator delete(p, std::align_val_t{64});
+                  });
+                }
               }
             }
           }
@@ -485,13 +497,13 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           const bool hasMetalRing =
               upper->allocateSharedMetalRingBuffer(ringBytes, umaRing) && umaRing.cpuPtr;
           if (hasMetalRing) {
-            if (pointerFits32Bit(umaRing.cpuPtr)) {
+            if (pointerRangeFits32Bit(umaRing.cpuPtr, ringBytes)) {
               std::memset(umaRing.cpuPtr, 0, sizeof(D9CSharedUploadRingHeader));
               rawHdr = static_cast<D9CSharedUploadRingHeader*>(umaRing.cpuPtr);
               ringMemOwner = umaRing.bufferOwner;
               umaRingReady = true;
             } else if (auto lowAlias = remapMemoryToLow4GB(umaRing.cpuPtr, ringBytes);
-                       lowAlias && pointerFits32Bit(lowAlias.ptr)) {
+                       lowAlias && pointerRangeFits32Bit(lowAlias.ptr, ringBytes)) {
               std::memset(lowAlias.ptr, 0, sizeof(D9CSharedUploadRingHeader));
               rawHdr = static_cast<D9CSharedUploadRingHeader*>(lowAlias.ptr);
               auto backingOwner = umaRing.bufferOwner;
@@ -509,7 +521,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           }
           if (!umaRingReady) {
             auto ringLow = allocateLow4GB(ringBytes);
-            if (ringLow.ptr && pointerFits32Bit(ringLow.ptr)) {
+            if (ringLow.ptr && pointerRangeFits32Bit(ringLow.ptr, ringBytes)) {
               umaRing = {};
               std::memset(ringLow.ptr, 0, sizeof(D9CSharedUploadRingHeader));
               rawHdr = static_cast<D9CSharedUploadRingHeader*>(ringLow.ptr);
@@ -519,7 +531,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               if (ringLow) {
                 freeLow4GB(ringLow);
               }
-              if (hasMetalRing) {
+              if (!wow64Client && hasMetalRing) {
                 // Native 64-bit host (e.g. macOS with __PAGEZERO occupying 0..4GB):
                 // use the 64-bit GPU-visible StorageModeShared MTLBuffer directly.
                 std::memset(umaRing.cpuPtr, 0, sizeof(D9CSharedUploadRingHeader));
@@ -530,12 +542,14 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                 umaRing = {};
 #if !defined(_WIN32)
                 if constexpr (sizeof(void*) == 8u) {
-                  void* fallbackMem = nullptr;
-                  if (::posix_memalign(&fallbackMem, kPageAlign, ringBytes) == 0 && fallbackMem) {
-                    std::memset(fallbackMem, 0, sizeof(D9CSharedUploadRingHeader));
-                    rawHdr = static_cast<D9CSharedUploadRingHeader*>(fallbackMem);
-                    ringMemOwner =
-                        std::shared_ptr<void>(fallbackMem, [](void* p) noexcept { std::free(p); });
+                  if (!wow64Client) {
+                    void* fallbackMem = nullptr;
+                    if (::posix_memalign(&fallbackMem, kPageAlign, ringBytes) == 0 && fallbackMem) {
+                      std::memset(fallbackMem, 0, sizeof(D9CSharedUploadRingHeader));
+                      rawHdr = static_cast<D9CSharedUploadRingHeader*>(fallbackMem);
+                      ringMemOwner = std::shared_ptr<void>(fallbackMem,
+                                                           [](void* p) noexcept { std::free(p); });
+                    }
                   }
                 }
 #endif
@@ -608,13 +622,13 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           bool constUmaReady = false;
           if (upper->allocateSharedMetalRingBuffer(constRingBytes, constUmaRing) &&
               constUmaRing.cpuPtr && constUmaRing.gpuAddress != 0u) {
-            if (pointerFits32Bit(constUmaRing.cpuPtr)) {
+            if (pointerRangeFits32Bit(constUmaRing.cpuPtr, constRingBytes)) {
               std::memset(constUmaRing.cpuPtr, 0, sizeof(D9CSharedConstRingHeader));
               rawConstHdr = static_cast<D9CSharedConstRingHeader*>(constUmaRing.cpuPtr);
               constMemOwner = constUmaRing.bufferOwner;
               constUmaReady = true;
             } else if (auto lowAlias = remapMemoryToLow4GB(constUmaRing.cpuPtr, constRingBytes);
-                       lowAlias && pointerFits32Bit(lowAlias.ptr)) {
+                       lowAlias && pointerRangeFits32Bit(lowAlias.ptr, constRingBytes)) {
               std::memset(lowAlias.ptr, 0, sizeof(D9CSharedConstRingHeader));
               rawConstHdr = static_cast<D9CSharedConstRingHeader*>(lowAlias.ptr);
               auto backingOwner = constUmaRing.bufferOwner;
@@ -624,13 +638,15 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                   });
               constUmaReady = true;
             } else if constexpr (sizeof(void*) == 8u) {
-              // Native 64-bit host (e.g. macOS tests): bind the 64-bit
-              // StorageModeShared buffer directly. 32-bit WoW64 PE rejects
-              // >4GB pointers safely and falls back to inline constants.
-              std::memset(constUmaRing.cpuPtr, 0, sizeof(D9CSharedConstRingHeader));
-              rawConstHdr = static_cast<D9CSharedConstRingHeader*>(constUmaRing.cpuPtr);
-              constMemOwner = constUmaRing.bufferOwner;
-              constUmaReady = true;
+              if (!wow64Client) {
+                // Native 64-bit host (e.g. macOS tests): bind the 64-bit
+                // StorageModeShared buffer directly. 32-bit WoW64 skips this
+                // fallback so no unreachable >4GB const ring is retained.
+                std::memset(constUmaRing.cpuPtr, 0, sizeof(D9CSharedConstRingHeader));
+                rawConstHdr = static_cast<D9CSharedConstRingHeader*>(constUmaRing.cpuPtr);
+                constMemOwner = constUmaRing.bufferOwner;
+                constUmaReady = true;
+              }
             }
           }
           if (constUmaReady && rawConstHdr && constMemOwner) {
@@ -674,7 +690,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           auto cmdLow = allocateLow4GB(cmdRingBytes);
           D9CSharedCommandRingHeader* rawCmdHdr = nullptr;
           std::shared_ptr<void> cmdMemOwner;
-          if (cmdLow.ptr && pointerFits32Bit(cmdLow.ptr)) {
+          if (cmdLow.ptr && pointerRangeFits32Bit(cmdLow.ptr, cmdRingBytes)) {
             std::memset(cmdLow.ptr, 0, sizeof(D9CSharedCommandRingHeader));
             rawCmdHdr = static_cast<D9CSharedCommandRingHeader*>(cmdLow.ptr);
             cmdMemOwner =
@@ -685,12 +701,14 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             }
 #if !defined(_WIN32)
             if constexpr (sizeof(void*) == 8u) {
-              void* alignedPtr = nullptr;
-              if (::posix_memalign(&alignedPtr, 16384u, cmdRingBytes) == 0 && alignedPtr) {
-                std::memset(alignedPtr, 0, sizeof(D9CSharedCommandRingHeader));
-                rawCmdHdr = static_cast<D9CSharedCommandRingHeader*>(alignedPtr);
-                cmdMemOwner =
-                    std::shared_ptr<void>(alignedPtr, [](void* p) noexcept { std::free(p); });
+              if (!wow64Client) {
+                void* alignedPtr = nullptr;
+                if (::posix_memalign(&alignedPtr, 16384u, cmdRingBytes) == 0 && alignedPtr) {
+                  std::memset(alignedPtr, 0, sizeof(D9CSharedCommandRingHeader));
+                  rawCmdHdr = static_cast<D9CSharedCommandRingHeader*>(alignedPtr);
+                  cmdMemOwner =
+                      std::shared_ptr<void>(alignedPtr, [](void* p) noexcept { std::free(p); });
+                }
               }
             }
 #endif

@@ -624,6 +624,29 @@ extern "C" Dxmt9RingProofResult dxmt9_ephyra_ring_proof(const Dxmt9RingProofComm
         const auto plan = planDirectRing(descSize, avail);
         if (plan.vaBytes > avail) return fail(57u, i);
         if (plan.slabs != 0u && (plan.slabs < 2u || plan.slabs > 16u)) return fail(58u, i);
+        if (plan.slabs >= 2u && plan.vaBytes > 0u) {
+          // Verify 32-bit WoW64 slab address-range boundaries never admit a
+          // straddling or wrapping mapping.
+          const uint32_t slabSize = static_cast<uint32_t>(descSize);
+          std::array<uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> fitSlabs{};
+          std::array<uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> wrapSlabs{};
+          const uint64_t exactBase = 0x100000000ull - plan.vaBytes;
+          const uint64_t stride =
+              plan.packed.packed ? plan.packed.subStride : (plan.vaBytes / plan.slabs);
+          for (uint32_t s = 0u; s < plan.slabs; ++s) {
+            fitSlabs[s] = exactBase + static_cast<uint64_t>(s) * stride;
+            wrapSlabs[s] = fitSlabs[s] + 1u;
+          }
+          if (!dxmt9::d3d9::directRingSlabsFitClient(fitSlabs.data(), plan.slabs, slabSize, 4u)) {
+            return fail(59u, i);
+          }
+          // Last slab ends at exactBase + (slabs-1)*stride + slabSize; shifting
+          // the last slab to 0x100000000 - slabSize + 1 must always be rejected.
+          wrapSlabs[plan.slabs - 1u] = 0x100000000ull - slabSize + 1u;
+          if (dxmt9::d3d9::directRingSlabsFitClient(wrapSlabs.data(), plan.slabs, slabSize, 4u)) {
+            return fail(60u, i);
+          }
+        }
         ++res.ren_packed_plans;
         break;
       }

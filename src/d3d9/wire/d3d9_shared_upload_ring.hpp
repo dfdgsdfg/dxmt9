@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9/device_c.h"
+#include "d3d9_shared_ring_abi.hpp"
 #include "generated/d3d9_fvf_topology_tables.generated.hpp"
 
 #include <algorithm>

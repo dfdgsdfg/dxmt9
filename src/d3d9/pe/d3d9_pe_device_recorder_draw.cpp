@@ -39,10 +39,9 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       if (sp != nullptr &&
           (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
            D9C_SHARED_PROGRESS_FLAG_CONST_RING) != 0u &&
-          sp->sharedConstRingAddr != 0u &&
-          (sizeof(void*) == 8u || sp->sharedConstRingAddr <= 0xffffffffull) &&
-          dxmt9::d3d9::umaConstRingCapacityValid(
-              static_cast<std::uint32_t>(sp->sharedConstRingCapacity))) {
+          dxmt9::d3d9::sharedRingRangeFitsClient(
+              sp->sharedConstRingAddr,
+              dxmt9::d3d9::sharedConstRingTotalBytes(sp->sharedConstRingCapacity))) {
         auto* hdr = reinterpret_cast<D9CSharedConstRingHeader*>(
             static_cast<std::uintptr_t>(sp->sharedConstRingAddr));
         semanticRecorderState_->sharedConstRingHeader = hdr;

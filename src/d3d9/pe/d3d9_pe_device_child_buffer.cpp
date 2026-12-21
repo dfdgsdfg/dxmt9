@@ -12,6 +12,7 @@
 #include "d3d9_pe_buffer_readonly_cache.hpp"
 #include "d3d9_pe_buffer_hazard.hpp"
 #include "wire/d3d9_lock_flags.hpp"
+#include "wire/d3d9_shared_ring_abi.hpp"
 #include "com/com_private_data.hpp"
 #include "config/config.hpp"
 #include "config/runtime_config.hpp"
@@ -268,26 +269,19 @@ struct D3D9PeBufferLockState {
           state.directRing.probed = true;
           D9CBufferDirectRingDesc ringDesc{};
           if (SUCCEEDED(hr32(dxmt9c_buffer_try_enable_direct_ring(buffer, &ringDesc))) &&
-              ringDesc.slabCount >= 2u && ringDesc.slabCount <= D9C_BUFFER_DIRECT_RING_MAX_SLABS &&
-              ringDesc.slabSize >= desc.size) {
-            bool allValid = true;
+              ringDesc.slabSize >= desc.size &&
+              dxmt9::d3d9::directRingSlabsFitClient(ringDesc.slabAddrs, ringDesc.slabCount,
+                                                    ringDesc.slabSize)) {
             for (std::uint32_t i = 0u; i < ringDesc.slabCount; ++i) {
-              if (ringDesc.slabAddrs[i] == 0u ||
-                  (sizeof(void*) == 4u && ringDesc.slabAddrs[i] > 0xffffffffull)) {
-                allValid = false;
-                break;
-              }
               state.directRing.slabPtrs[i] =
                   reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[i]));
             }
-            if (allValid) {
-              state.directRing.enabled = true;
-              state.directRing.active = true;
-              state.directRing.slabCount = ringDesc.slabCount;
-              state.directRing.slabSize = ringDesc.slabSize;
-              state.directRing.activeSlab =
-                  ringDesc.activeSlab < ringDesc.slabCount ? ringDesc.activeSlab : 0u;
-            }
+            state.directRing.enabled = true;
+            state.directRing.active = true;
+            state.directRing.slabCount = ringDesc.slabCount;
+            state.directRing.slabSize = ringDesc.slabSize;
+            state.directRing.activeSlab =
+                ringDesc.activeSlab < ringDesc.slabCount ? ringDesc.activeSlab : 0u;
           }
         }
         if (state.directRing.enabled) {

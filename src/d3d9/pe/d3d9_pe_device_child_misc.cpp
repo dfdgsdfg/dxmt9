@@ -17,6 +17,7 @@
 #include "d3d9_pe_stateblock_transaction.hpp"
 #include "d3d9_pe_stateblock_value.hpp"
 #include "d3d9_pe_wsi.hpp"
+#include "wire/d3d9_shared_ring_abi.hpp"
 
 #include "wire/d3d9_raster_status.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
@@ -242,8 +243,9 @@ public:
          type_ == D3DQUERYTYPE_TIMESTAMP) &&
         (__atomic_load_n(&sharedProgress_->sharedFlags, __ATOMIC_ACQUIRE) &
          D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE) != 0u &&
-        sharedProgress_->sharedQueryTableAddr != 0u &&
-        (sizeof(void*) == 8u || sharedProgress_->sharedQueryTableAddr <= 0xffffffffull)) {
+        dxmt9::d3d9::sharedRingRangeFitsClient(
+            sharedProgress_->sharedQueryTableAddr,
+            dxmt9::d3d9::sharedQueryTableTotalBytes(sharedProgress_->sharedQueryTableCount))) {
       const std::uint32_t slotIdx = (seededSharedSlot != D9C_SHARED_QUERY_INVALID_SLOT)
                                         ? seededSharedSlot
                                         : dxmt9c_query_get_shared_slot(q_);
