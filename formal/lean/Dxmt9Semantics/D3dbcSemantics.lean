@@ -382,4 +382,235 @@ theorem d3dbc_sm2_word_budget_rules :
     d3dbcUsesSm2WordBudget 3 4 = true := by
   decide
 
+-- ============================================================================
+-- F-SHADER-5.1: Tight-Coupled D3DBC Token, Register-Kind & Lowering SSOT
+-- ============================================================================
+
+def d3dbcDecodeRegisterType (tok : Nat) : Nat :=
+  ((tok >>> 28) &&& 0x7) ||| (((tok >>> 11) &&& 0x3) <<< 3)
+
+def d3dbcDecodeRegisterIndex (tok : Nat) : Nat :=
+  tok &&& 0x7ff
+
+def d3dbcDecodeSwizzleLane (tok lane : Nat) : Nat :=
+  (tok >>> (16 + (lane &&& 3) * 2)) &&& 0x3
+
+def d3dbcDecodeSourceModifier (tok : Nat) : Nat :=
+  (tok >>> 24) &&& 0xf
+
+def d3dbcDecodeDestModifier (tok : Nat) : Nat :=
+  (tok >>> 20) &&& 0xf
+
+def d3dbcDecodeWriteMask (tok : Nat) : Nat :=
+  (tok >>> 16) &&& 0xf
+
+def d3dbcHasRelAddrBit (tok : Nat) : Bool :=
+  ((tok >>> 13) &&& 0x1) != 0
+
+def d3dbcIsScalarBroadcastSwizzle (tok : Nat) : Bool :=
+  ((tok >>> 16) &&& 0xff) == (((tok >>> 16) &&& 3) * 0x55)
+
+def d3dbcDecodeVersionSupported (isVertex : Bool) (major minor : Nat) : Bool :=
+  (isVertex && ((major == 1 && minor == 1) || (major >= 2 && major <= 3))) ||
+  (!isVertex && major >= 1 && major <= 3)
+
+/-- Total `D3DSPR_*` register-kind decoder (`rawType ∈ [0, 31]`).
+    Ordinals `0..15` match `dxmt9::d3d9bc::D3DRegisterKind`;
+    `16` = reject `TEMPFLOAT16`, `17` = reject `LABEL`. -/
+def d3dbcDecodeRegisterKindOrd (rawType : Nat) (isVertex : Bool) : Nat :=
+  if rawType == 0 then 0
+  else if rawType == 1 then 1
+  else if rawType == 2 then 2
+  else if rawType == 3 then (if isVertex then 3 else 6)
+  else if rawType == 4 then 4
+  else if rawType == 5 then 5
+  else if rawType == 6 then 6
+  else if rawType == 7 then 7
+  else if rawType == 8 then 8
+  else if rawType == 9 then 9
+  else if rawType == 10 then 10
+  else if rawType == 11 || rawType == 12 || rawType == 13 then 2
+  else if rawType == 14 then 11
+  else if rawType == 15 then 12
+  else if rawType == 16 then 16
+  else if rawType == 17 then 13
+  else if rawType == 18 then 17
+  else if rawType == 19 then 14
+  else 15
+
+def d3dbcOpcodeWritesFirstOperand (opcode : Nat) : Bool :=
+  let g1 := opcode == 1 || opcode == 2 || opcode == 3 || opcode == 4 || opcode == 5 ||
+            opcode == 6 || opcode == 7 || opcode == 8 || opcode == 9 || opcode == 10 || opcode == 11
+  let g2 := opcode == 12 || opcode == 13 || opcode == 14 || opcode == 15 || opcode == 16 ||
+            opcode == 17 || opcode == 18 || opcode == 19 || opcode == 20 || opcode == 21 || opcode == 22
+  let g3 := opcode == 23 || opcode == 24 || opcode == 32 || opcode == 33 || opcode == 34 ||
+            opcode == 35 || opcode == 36 || opcode == 37 || opcode == 47 || opcode == 48 || opcode == 66
+  let g4 := opcode == 78 || opcode == 79 || opcode == 80 || opcode == 81 || opcode == 88 ||
+            opcode == 90 || opcode == 91 || opcode == 92 || opcode == 93 || opcode == 95
+  (g1 || g2) || (g3 || g4)
+
+def d3dbcSsaOpcodeWritesFirstOperand (opcode : Nat) : Bool :=
+  let extra1 := opcode == 46 || opcode == 64 || opcode == 67 || opcode == 68 || opcode == 69 ||
+                opcode == 70 || opcode == 72 || opcode == 74
+  let extra2 := opcode == 76 || opcode == 77 || opcode == 82 || opcode == 83 || opcode == 85 ||
+                opcode == 86 || opcode == 89 || opcode == 94
+  d3dbcOpcodeWritesFirstOperand opcode || (extra1 || extra2)
+
+def d3dbcMatrixConstantRows (opcode : Nat) : Nat :=
+  if opcode == 20 || opcode == 22 then 4
+  else if opcode == 21 || opcode == 23 then 3
+  else if opcode == 24 then 2
+  else 1
+
+def d3dbcMatrixDotLanes (opcode : Nat) : Nat :=
+  if opcode == 20 || opcode == 21 then 4
+  else if opcode == 22 || opcode == 23 || opcode == 24 then 3
+  else 0
+
+def d3dbcIsTextureSampleOpcode (opcode : Nat) : Bool :=
+  opcode == 66 || opcode == 93 || opcode == 95
+
+def d3dbcIsLegacyTextureSampleOpcode (opcode : Nat) : Bool :=
+  let g1 := opcode == 66 || opcode == 67 || opcode == 68 || opcode == 69 || opcode == 70 || opcode == 72
+  let g2 := opcode == 74 || opcode == 76 || opcode == 77 || opcode == 82 || opcode == 83
+  g1 || g2
+
+def d3dbcDecodeDclTextureTypeOrd (token : Nat) : Nat :=
+  let tt := (token >>> 27) &&& 0xf
+  if tt == 3 then 1
+  else if tt == 4 then 2
+  else 0
+
+/-- Maps D3D9 `IFC`/`BREAKC` control code to `dxmt9::ir::BinaryKind` ordinal
+    (`Gt=11, Eq=9, Ge=12, Lt=13, Ne=10, Le=14`, default `Eq=9`). -/
+def d3dbcCompareControlToBinOpOrd (controls : Nat) : Nat :=
+  let c := controls &&& 0xf
+  if c == 1 then 11
+  else if c == 2 then 9
+  else if c == 3 then 12
+  else if c == 4 then 13
+  else if c == 5 then 10
+  else if c == 6 then 14
+  else 9
+
+def d3dbcResolveEffectiveWriteMask (rawMask regKindOrd regIndex : Nat) : Nat :=
+  if regKindOrd == 9 || (regKindOrd == 4 && regIndex > 0) then 1 else rawMask &&& 0xf
+
+theorem d3dbc_bitfield_bounds (tok lane : Nat) :
+    d3dbcDecodeRegisterType tok < 32 ∧
+    d3dbcDecodeRegisterIndex tok < 2048 ∧
+    d3dbcDecodeSwizzleLane tok lane < 4 ∧
+    d3dbcDecodeSourceModifier tok < 16 ∧
+    d3dbcDecodeDestModifier tok < 16 ∧
+    d3dbcDecodeWriteMask tok < 16 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold d3dbcDecodeRegisterType
+    have h1 : (tok >>> 28) &&& 0x7 ≤ 7 := Nat.and_le_right
+    have h2 : (tok >>> 11) &&& 0x3 ≤ 3 := Nat.and_le_right
+    have h2s : ((tok >>> 11) &&& 0x3) <<< 3 < 2 ^ 5 := by
+      rw [Nat.shiftLeft_eq]
+      omega
+    exact Nat.or_lt_two_pow (n := 5) (by omega) h2s
+  · unfold d3dbcDecodeRegisterIndex
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  · unfold d3dbcDecodeSwizzleLane
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  · unfold d3dbcDecodeSourceModifier
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  · unfold d3dbcDecodeDestModifier
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  · unfold d3dbcDecodeWriteMask
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+
+theorem d3dbc_broadcast_swizzle_all_lanes_eq (b : Nat)
+    (heq : (b == (b &&& 3) * 0x55) = true) (l : Fin 4) :
+    (b >>> (l.val * 2)) &&& 3 = b &&& 3 := by
+  have h1 : b = (b &&& 3) * 0x55 := eq_of_beq heq
+  have hk : b &&& 3 ≤ 3 := Nat.and_le_right
+  have hcases : b = 0 ∨ b = 0x55 ∨ b = 0xaa ∨ b = 0xff := by
+    have hlo : b &&& 3 = 0 ∨ b &&& 3 = 1 ∨ b &&& 3 = 2 ∨ b &&& 3 = 3 := by omega
+    rcases hlo with h | h | h | h <;> rw [h] at h1 <;> omega
+  have hl : l.val = 0 ∨ l.val = 1 ∨ l.val = 2 ∨ l.val = 3 := by omega
+  rcases hcases with rfl | rfl | rfl | rfl <;> rcases hl with h | h | h | h <;> simp [h]
+
+theorem d3dbc_version_supported_exact :
+    d3dbcDecodeVersionSupported true 1 0 = false ∧
+    d3dbcDecodeVersionSupported true 1 1 = true ∧
+    d3dbcDecodeVersionSupported true 2 0 = true ∧
+    d3dbcDecodeVersionSupported true 3 0 = true ∧
+    d3dbcDecodeVersionSupported true 4 0 = false ∧
+    d3dbcDecodeVersionSupported false 0 0 = false ∧
+    d3dbcDecodeVersionSupported false 1 1 = true ∧
+    d3dbcDecodeVersionSupported false 1 4 = true ∧
+    d3dbcDecodeVersionSupported false 2 0 = true ∧
+    d3dbcDecodeVersionSupported false 3 0 = true ∧
+    d3dbcDecodeVersionSupported false 4 0 = false := by
+  decide
+
+theorem d3dbc_register_kind_total_and_safe :
+    (∀ r : Fin 32, ∀ v : Bool, d3dbcDecodeRegisterKindOrd r.val v ≤ 17) ∧
+    d3dbcDecodeRegisterKindOrd 3 true = 3 ∧
+    d3dbcDecodeRegisterKindOrd 3 false = 6 ∧
+    d3dbcDecodeRegisterKindOrd 11 true = 2 ∧
+    d3dbcDecodeRegisterKindOrd 12 false = 2 ∧
+    d3dbcDecodeRegisterKindOrd 13 true = 2 ∧
+    d3dbcDecodeRegisterKindOrd 16 true = 16 ∧
+    d3dbcDecodeRegisterKindOrd 16 false = 16 ∧
+    d3dbcDecodeRegisterKindOrd 18 true = 17 ∧
+    d3dbcDecodeRegisterKindOrd 18 false = 17 := by
+  refine ⟨by decide, by decide, by decide, by decide, by decide,
+          by decide, by decide, by decide, by decide, by decide⟩
+
+theorem d3dbc_ssa_writes_first_superset (op : Nat)
+    (h : d3dbcOpcodeWritesFirstOperand op = true) :
+    d3dbcSsaOpcodeWritesFirstOperand op = true := by
+  simp [d3dbcSsaOpcodeWritesFirstOperand, h]
+
+theorem d3dbc_matrix_rows_and_dot_lanes_exact :
+    d3dbcMatrixConstantRows 20 = 4 ∧ d3dbcMatrixDotLanes 20 = 4 ∧
+    d3dbcMatrixConstantRows 21 = 3 ∧ d3dbcMatrixDotLanes 21 = 4 ∧
+    d3dbcMatrixConstantRows 22 = 4 ∧ d3dbcMatrixDotLanes 22 = 3 ∧
+    d3dbcMatrixConstantRows 23 = 3 ∧ d3dbcMatrixDotLanes 23 = 3 ∧
+    d3dbcMatrixConstantRows 24 = 2 ∧ d3dbcMatrixDotLanes 24 = 3 ∧
+    d3dbcMatrixConstantRows 1 = 1 ∧ d3dbcMatrixDotLanes 1 = 0 := by
+  decide
+
+theorem d3dbc_texture_sample_opcodes_exact :
+    d3dbcIsTextureSampleOpcode 66 = true ∧
+    d3dbcIsTextureSampleOpcode 93 = true ∧
+    d3dbcIsTextureSampleOpcode 95 = true ∧
+    d3dbcIsTextureSampleOpcode 67 = false ∧
+    d3dbcIsLegacyTextureSampleOpcode 66 = true ∧
+    d3dbcIsLegacyTextureSampleOpcode 67 = true ∧
+    d3dbcIsLegacyTextureSampleOpcode 68 = true ∧
+    d3dbcIsLegacyTextureSampleOpcode 76 = true ∧
+    d3dbcIsLegacyTextureSampleOpcode 77 = true ∧
+    d3dbcIsLegacyTextureSampleOpcode 93 = false := by
+  decide
+
+theorem d3dbc_dcl_texture_type_bounds (tok : Nat) :
+    d3dbcDecodeDclTextureTypeOrd tok ≤ 2 := by
+  unfold d3dbcDecodeDclTextureTypeOrd
+  dsimp only
+  split <;> try decide
+  split <;> decide
+
+theorem d3dbc_compare_control_bijection :
+    d3dbcCompareControlToBinOpOrd 1 = 11 ∧
+    d3dbcCompareControlToBinOpOrd 2 = 9 ∧
+    d3dbcCompareControlToBinOpOrd 3 = 12 ∧
+    d3dbcCompareControlToBinOpOrd 4 = 13 ∧
+    d3dbcCompareControlToBinOpOrd 5 = 10 ∧
+    d3dbcCompareControlToBinOpOrd 6 = 14 ∧
+    (∀ c : Fin 16, 9 ≤ d3dbcCompareControlToBinOpOrd c.val ∧ d3dbcCompareControlToBinOpOrd c.val ≤ 14) := by
+  decide
+
+theorem d3dbc_effective_write_mask_scalar_rules (m : Fin 16) :
+    d3dbcResolveEffectiveWriteMask m.val 9 0 = 1 ∧
+    d3dbcResolveEffectiveWriteMask m.val 4 1 = 1 ∧
+    d3dbcResolveEffectiveWriteMask m.val 4 2 = 1 ∧
+    d3dbcResolveEffectiveWriteMask m.val 4 0 = m.val ∧
+    d3dbcResolveEffectiveWriteMask m.val 0 0 = m.val := by
+  revert m; decide
+
 end Dxmt9Semantics.D3dbc

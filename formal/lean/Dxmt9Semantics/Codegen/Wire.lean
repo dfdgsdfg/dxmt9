@@ -1679,6 +1679,55 @@ def emitShaderValidateTablesHeader : String :=
     , "  return d3dbcResolveStreamSkipWords(opcode, isVertex, major, minor, encodedInstLen);"
     , "}"
     , ""
+    , "// ============================================================================"
+    , "// F-SHADER-5.1: Tight-Coupled D3DBC Token, Register-Kind & Opcode SSOT"
+    , "// ============================================================================"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeRegisterType
+        as "d3dbcDecodeRegisterType" (tok : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeRegisterIndex
+        as "d3dbcDecodeRegisterIndex" (tok : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeSwizzleLane
+        as "d3dbcDecodeSwizzleLane"
+        (tok : "std::uint32_t", lane : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeSourceModifier
+        as "d3dbcDecodeSourceModifier" (tok : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeDestModifier
+        as "d3dbcDecodeDestModifier" (tok : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeWriteMask
+        as "d3dbcDecodeWriteMask" (tok : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcHasRelAddrBit
+        as "d3dbcHasRelAddrBit" (tok : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeVersionSupported
+        as "d3dbcDecodeVersionSupported"
+        (isVertex : "bool", major : "std::uint32_t", minor : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeRegisterKindOrd
+        as "d3dbcDecodeRegisterKindOrd"
+        (rawType : "std::uint32_t", isVertex : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcOpcodeWritesFirstOperand
+        as "d3dbcOpcodeWritesFirstOperand" (opcode : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcMatrixConstantRows
+        as "d3dbcMatrixConstantRows" (opcode : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcIsTextureSampleOpcode
+        as "d3dbcIsTextureSampleOpcode" (opcode : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcIsLegacyTextureSampleOpcode
+        as "d3dbcIsLegacyTextureSampleOpcode" (opcode : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeDclTextureTypeOrd
+        as "d3dbcDecodeDclTextureTypeOrd" (token : "std::uint32_t") -> "std::uint32_t"
+    , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 

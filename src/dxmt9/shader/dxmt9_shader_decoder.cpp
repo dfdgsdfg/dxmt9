@@ -1,4 +1,5 @@
 // @formal-binding: domain=shader lean=Dxmt9Semantics.D3dbcSemantics
+// @formal-binding: domain=shader lean=Dxmt9D3dbcValidator.LowerValidator
 #include "dxmt9_shader_decoder.hpp"
 
 #include "dxmt9_d3d9_bytecode.hpp"
@@ -34,19 +35,12 @@ using namespace ::dxmt9::ffp;
 
 namespace {
 
-constexpr u32 kD3DSPTextureTypeShift = 27u;
-constexpr u32 kD3DSPTextureTypeMask = 0x78000000u;
-constexpr u32 kD3DSTT2D = 2u;
-constexpr u32 kD3DSTTCube = 3u;
-constexpr u32 kD3DSTTVolume = 4u;
-
 ::dxmt9::core::TextureType decodeDclTextureType(u32 token) {
-  switch ((token & kD3DSPTextureTypeMask) >> kD3DSPTextureTypeShift) {
-    case kD3DSTTCube:
+  switch (::dxmt9::d3d9::generated::d3dbcDecodeDclTextureTypeOrd(token)) {
+    case 1u:
       return ::dxmt9::core::TextureType::Cube;
-    case kD3DSTTVolume:
+    case 2u:
       return ::dxmt9::core::TextureType::Volume;
-    case kD3DSTT2D:
     default:
       return ::dxmt9::core::TextureType::TwoD;
   }
@@ -205,56 +199,11 @@ constexpr u32 kMaxSamplerIndex = ::dxmt9::core::kMaxSamplers;
 
 std::expected<D3DRegisterKind, DecoderRejectReason> tryDecodeRegisterKind(
     u32 type, D3DShaderStage stage) noexcept {
-  switch (type) {
-    case kD3DSPR_TEMP:
-      return D3DRegisterKind::Temp;
-    case kD3DSPR_INPUT:
-      return D3DRegisterKind::Input;
-    case kD3DSPR_CONST:
-      return D3DRegisterKind::ConstFloat;
-    case kD3DSPR_ADDR:
-      return stage == D3DShaderStage::Vertex ? D3DRegisterKind::Address
-                                             : D3DRegisterKind::TexCoordOut;
-    case kD3DSPR_RASTOUT:
-      return D3DRegisterKind::RastOut;
-    case kD3DSPR_ATTROUT:
-      return D3DRegisterKind::AttrOut;
-    case kD3DSPR_TEXCRDOUT:
-      return D3DRegisterKind::TexCoordOut;
-    case kD3DSPR_CONSTINT:
-      return D3DRegisterKind::ConstInt;
-    case kD3DSPR_COLOROUT:
-      return D3DRegisterKind::ColorOut;
-    case kD3DSPR_DEPTHOUT:
-      return D3DRegisterKind::DepthOut;
-    case kD3DSPR_SAMPLER:
-      return D3DRegisterKind::Sampler;
-    // Why: SM3 declares CONST2..4 as separate constant-buffer register
-    // files (D3D9 SDK), but Wine `dlls/wined3d/wined3d_private.h` keeps
-    // them in the same numeric slots (11..13) without dedicated GLSL
-    // lowering — the d3d9 frontend uploads all four into the same
-    // `c[N]` namespace. dxmt9 mirrors that aliasing so a legitimate
-    // SM3 shader does not silently misbind. See specs/d3d9.plan.md
-    // §3 P1-2.
-    case kD3DSPR_CONST2:
-    case kD3DSPR_CONST3:
-    case kD3DSPR_CONST4:
-      return D3DRegisterKind::ConstFloat;
-    case kD3DSPR_CONSTBOOL:
-      return D3DRegisterKind::ConstBool;
-    case kD3DSPR_LOOP:
-      return D3DRegisterKind::Loop;
-    case kD3DSPR_TEMPFLOAT16:
-      return std::unexpected(DecoderRejectReason::TempFloat16Unsupported);
-    case kD3DSPR_MISCTYPE:
-      return D3DRegisterKind::MiscType;
-    case kD3DSPR_LABEL:
-      return std::unexpected(DecoderRejectReason::LabelUnsupported);
-    case kD3DSPR_PREDICATE:
-      return D3DRegisterKind::Predicate;
-    default:
-      return D3DRegisterKind::Unknown;
-  }
+  const u32 ord = ::dxmt9::d3d9::generated::d3dbcDecodeRegisterKindOrd(
+      type, stage == D3DShaderStage::Vertex);
+  if (ord == 16u) return std::unexpected(DecoderRejectReason::TempFloat16Unsupported);
+  if (ord == 17u) return std::unexpected(DecoderRejectReason::LabelUnsupported);
+  return static_cast<D3DRegisterKind>(ord);
 }
 
 std::expected<D3DRegisterRef, DecoderRejectReason> tryDecodeRegisterRef(
@@ -267,32 +216,34 @@ std::expected<D3DRegisterRef, DecoderRejectReason> tryDecodeRegisterRef(
 }
 
 std::array<u8, 4> decodeSwizzle(u32 token) {
-  return {static_cast<u8>((token >> 16) & 0x3u), static_cast<u8>((token >> 18) & 0x3u),
-          static_cast<u8>((token >> 20) & 0x3u), static_cast<u8>((token >> 22) & 0x3u)};
+  return {static_cast<u8>(::dxmt9::d3d9::generated::d3dbcDecodeSwizzleLane(token, 0u)),
+          static_cast<u8>(::dxmt9::d3d9::generated::d3dbcDecodeSwizzleLane(token, 1u)),
+          static_cast<u8>(::dxmt9::d3d9::generated::d3dbcDecodeSwizzleLane(token, 2u)),
+          static_cast<u8>(::dxmt9::d3d9::generated::d3dbcDecodeSwizzleLane(token, 3u))};
 }
 
 u32 decodeRegisterType(u32 token) {
-  return ((token >> 28) & 0x7u) | (((token >> 11) & 0x3u) << 3);
+  return ::dxmt9::d3d9::generated::d3dbcDecodeRegisterType(token);
 }
 
 u32 decodeRegisterIndex(u32 token) {
-  return token & 0x7ffu;
+  return ::dxmt9::d3d9::generated::d3dbcDecodeRegisterIndex(token);
 }
 
 u32 decodeSourceModifier(u32 token) {
-  return (token >> 24) & 0xfu;
+  return ::dxmt9::d3d9::generated::d3dbcDecodeSourceModifier(token);
 }
 
 u32 decodeDestModifier(u32 token) {
-  return (token >> 20) & 0xfu;
+  return ::dxmt9::d3d9::generated::d3dbcDecodeDestModifier(token);
 }
 
 u32 decodeWriteMask(u32 token) {
-  return (token >> 16) & 0xfu;
+  return ::dxmt9::d3d9::generated::d3dbcDecodeWriteMask(token);
 }
 
 bool tokenHasRelativeAddressing(u32 token) {
-  return ((token >> 13) & 0x1u) != 0;
+  return ::dxmt9::d3d9::generated::d3dbcHasRelAddrBit(token);
 }
 
 D3DRegisterKind decodeRegisterKind(u32 type, D3DShaderStage stage) noexcept {
@@ -495,54 +446,7 @@ std::optional<u32> fixedOperandCountIfKnown(u32 opcode) noexcept {
 }
 
 bool opcodeWritesFirstOperand(u32 opcode) {
-  switch (opcode) {
-    case kD3DSIO_DEF:
-    case kD3DSIO_DEFI:
-    case kD3DSIO_DEFB:
-    case kD3DSIO_MOV:
-    case kD3DSIO_ADD:
-    case kD3DSIO_SUB:
-    case kD3DSIO_MUL:
-    case kD3DSIO_MAD:
-    case kD3DSIO_MIN:
-    case kD3DSIO_MAX:
-    case kD3DSIO_SLT:
-    case kD3DSIO_SGE:
-    case kD3DSIO_EXP:
-    case kD3DSIO_LOG:
-    case kD3DSIO_LIT:
-    case kD3DSIO_DST:
-    case kD3DSIO_EXPP:
-    case kD3DSIO_LOGP:
-    case kD3DSIO_SINCOS:
-    case kD3DSIO_M4x4:
-    case kD3DSIO_M4x3:
-    case kD3DSIO_M3x4:
-    case kD3DSIO_M3x3:
-    case kD3DSIO_M3x2:
-    case kD3DSIO_RCP:
-    case kD3DSIO_RSQ:
-    case kD3DSIO_FRC:
-    case kD3DSIO_LRP:
-    case kD3DSIO_DP3:
-    case kD3DSIO_DP4:
-    case kD3DSIO_CND:
-    case kD3DSIO_CMP:
-    case kD3DSIO_DP2ADD:
-    case kD3DSIO_POW:
-    case kD3DSIO_CRS:
-    case kD3DSIO_SGN:
-    case kD3DSIO_ABS:
-    case kD3DSIO_NRM:
-    case kD3DSIO_TEX:
-    case kD3DSIO_DSX:
-    case kD3DSIO_DSY:
-    case kD3DSIO_TEXLDD:
-    case kD3DSIO_TEXLDL:
-      return true;
-    default:
-      return false;
-  }
+  return ::dxmt9::d3d9::generated::d3dbcOpcodeWritesFirstOperand(opcode);
 }
 
 namespace {
@@ -756,26 +660,11 @@ bool isConstantRegisterKind(D3DRegisterKind kind) {
 }
 
 bool isTextureSampleOpcode(u32 opcode) {
-  return opcode == kD3DSIO_TEX || opcode == kD3DSIO_TEXLDD || opcode == kD3DSIO_TEXLDL;
+  return ::dxmt9::d3d9::generated::d3dbcIsTextureSampleOpcode(opcode);
 }
 
 bool isLegacyTextureSampleOpcode(u32 opcode) {
-  switch (opcode) {
-    case kD3DSIO_TEX:
-    case kD3DSIO_TEXBEM:
-    case kD3DSIO_TEXBEML:
-    case kD3DSIO_TEXREG2AR:
-    case kD3DSIO_TEXREG2GB:
-    case kD3DSIO_TEXM3x2TEX:
-    case kD3DSIO_TEXM3x3TEX:
-    case kD3DSIO_TEXM3x3SPEC:
-    case kD3DSIO_TEXM3x3VSPEC:
-    case kD3DSIO_TEXREG2RGB:
-    case kD3DSIO_TEXDP3TEX:
-      return true;
-    default:
-      return false;
-  }
+  return ::dxmt9::d3d9::generated::d3dbcIsLegacyTextureSampleOpcode(opcode);
 }
 
 std::optional<u32> legacyPixelOperandCount(u32 opcode, u32 major, u32 minor, D3DShaderStage stage) {
@@ -791,18 +680,7 @@ u32 legacyTextureStageIndex(const D3DDecodedInstruction& instruction) {
 }
 
 u32 matrixConstantRows(u32 opcode) {
-  switch (opcode) {
-    case kD3DSIO_M4x4:
-    case kD3DSIO_M3x4:
-      return 4;
-    case kD3DSIO_M4x3:
-    case kD3DSIO_M3x3:
-      return 3;
-    case kD3DSIO_M3x2:
-      return 2;
-    default:
-      return 1;
-  }
+  return ::dxmt9::d3d9::generated::d3dbcMatrixConstantRows(opcode);
 }
 
 u32 textureSamplerIndex(const D3DDecodedInstruction& instruction, D3DShaderStage stage) {
@@ -1089,9 +967,8 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
   }
   module.major = (versionToken >> 8) & 0xffu;
   module.minor = versionToken & 0xffu;
-  if ((module.stage == D3DShaderStage::Vertex && !(module.major == 1u && module.minor == 1u) &&
-       module.major < 2u) ||
-      (module.stage == D3DShaderStage::Pixel && module.major < 1u) || module.major > 3u) {
+  if (!::dxmt9::d3d9::generated::d3dbcDecodeVersionSupported(
+          module.stage == D3DShaderStage::Vertex, module.major, module.minor)) {
     return std::unexpected(DecoderRejectReason::UnsupportedVersion);
   }
 
@@ -1232,12 +1109,7 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
         }
       }
     }
-    if (opcode == kD3DSIO_TEX || opcode == kD3DSIO_TEXLDD || opcode == kD3DSIO_TEXLDL ||
-        opcode == kD3DSIO_TEXBEM || opcode == kD3DSIO_TEXBEML || opcode == kD3DSIO_TEXREG2AR ||
-        opcode == kD3DSIO_TEXREG2GB || opcode == kD3DSIO_TEXM3x2TEX ||
-        opcode == kD3DSIO_TEXM3x3TEX || opcode == kD3DSIO_TEXM3x3SPEC ||
-        opcode == kD3DSIO_TEXM3x3VSPEC || opcode == kD3DSIO_TEXREG2RGB ||
-        opcode == kD3DSIO_TEXDP3TEX) {
+    if (isTextureSampleOpcode(opcode) || isLegacyTextureSampleOpcode(opcode)) {
       module.usesTexture = true;
     }
     if (opcode == kD3DSIO_DCL && instruction.operands.size() >= 2) {

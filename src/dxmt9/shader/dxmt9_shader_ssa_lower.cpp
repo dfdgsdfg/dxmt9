@@ -1,4 +1,6 @@
 // @formal-binding: domain=shader lean=Dxmt9Semantics.ShaderAluParitySemantics
+// @formal-binding: domain=shader lean=Dxmt9D3dbcValidator.LowerValidator
+#include "dxmt9_shader_d3dbc_trace.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "dxmt9_shader_ssa_internal.hpp"
@@ -123,6 +125,20 @@ struct SsaBuilder {
   u32 legacyM3x3PadCount = 0u;
   u32 nextCallId = 1u;
   bool strictFloatEmulation = false;
+  LowerTraceCollector* trace = nullptr;
+  std::optional<std::pair<u32, u32>> lastStepDstReg;
+  std::optional<u32> lastStepWrittenVal;
+
+  static std::vector<std::array<u32, 3>> snapshotRegMap(const std::map<RegKey, ValueId>& m) {
+    std::vector<std::array<u32, 3>> out;
+    out.reserve(m.size());
+    for (const auto& [k, v] : m) {
+      if (v.valid()) {
+        out.push_back({static_cast<u32>(k.kind), k.index, v.id});
+      }
+    }
+    return out;
+  }
 
   struct BreakEdge {
     BlockId predBlock{};
@@ -683,8 +699,13 @@ struct SsaBuilder {
     if (reg.kind == D3DRegisterKind::Loop) {
       ValueId rounded = emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Round, val}, hint);
       ValueId lane = emitValue(ValueType::f32Ty(1u), ExtractLane{rounded, 0u}, hint);
-      currentRegs[{D3DRegisterKind::Loop, 0u}] =
+      ValueId loopVal =
           emitValue(ValueType::i32Ty(1u), UnaryOp{UnaryKind::FloatToInt, lane}, hint);
+      currentRegs[{D3DRegisterKind::Loop, 0u}] = loopVal;
+      if (trace) {
+        lastStepDstReg = std::pair<u32, u32>{static_cast<u32>(reg.kind), reg.index};
+        lastStepWrittenVal = loopVal.id;
+      }
       return;
     }
     if (reg.kind == D3DRegisterKind::Address) {
@@ -702,6 +723,10 @@ struct SsaBuilder {
         merged = emitValue(ValueType::f32Ty(4u), WriteMaskMerge{base, rounded, writeMask}, hint);
       }
       currentRegs[rk] = merged;
+      if (trace) {
+        lastStepDstReg = std::pair<u32, u32>{static_cast<u32>(reg.kind), reg.index};
+        lastStepWrittenVal = merged.id;
+      }
       return;
     }
     if (relAddr.has_value()) {
@@ -710,6 +735,10 @@ struct SsaBuilder {
         ValueId effIdx =
             emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, baseIdx, *relAddr});
         emitVoid(StoreScratch{sIt->second, effIdx, val, writeMask});
+        if (trace) {
+          lastStepDstReg = std::pair<u32, u32>{static_cast<u32>(reg.kind), reg.index};
+          lastStepWrittenVal = std::nullopt;
+        }
         return;
       }
       mod.hasUnsupportedLowering = true;
@@ -718,6 +747,10 @@ struct SsaBuilder {
     }
     if (auto sIt = scratchMap.find({reg.kind, 0u}); sIt != scratchMap.end()) {
       emitVoid(StoreScratch{sIt->second, constInt(static_cast<i32>(reg.index)), val, writeMask});
+      if (trace) {
+        lastStepDstReg = std::pair<u32, u32>{static_cast<u32>(reg.kind), reg.index};
+        lastStepWrittenVal = std::nullopt;
+      }
       return;
     }
 
@@ -762,12 +795,20 @@ struct SsaBuilder {
     RegKey rk{effectiveReg.kind, effectiveReg.index};
     if (writeMask == 0xfu) {
       currentRegs[rk] = val;
+      if (trace) {
+        lastStepDstReg = std::pair<u32, u32>{static_cast<u32>(effectiveReg.kind), effectiveReg.index};
+        lastStepWrittenVal = val.id;
+      }
       return;
     }
     auto prevIt = currentRegs.find(rk);
     ValueId base = (prevIt != currentRegs.end()) ? prevIt->second : typedDefaultForRegKey(rk);
     ValueId merged = emitValue(ValueType::f32Ty(4u), WriteMaskMerge{base, val, writeMask}, hint);
     currentRegs[rk] = merged;
+    if (trace) {
+      lastStepDstReg = std::pair<u32, u32>{static_cast<u32>(effectiveReg.kind), effectiveReg.index};
+      lastStepWrittenVal = merged.id;
+    }
   }
 
   std::optional<ValueId> evalRelAddr(const D3DDecodedInstruction& inst, size_t opIdx) {
@@ -913,53 +954,15 @@ struct RegionResult {
   std::vector<StructuredNode> nodes;
 };
 
-RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur, RegionStop stop);
+RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur, RegionStop stop,
+                         std::vector<LowerTraceNodeRec>* traceNodes = nullptr);
 
 BinaryKind compareOpFromControls(u32 controls) noexcept {
-  switch (controls & 0xfu) {
-    case 1:
-      return BinaryKind::Gt;
-    case 2:
-      return BinaryKind::Eq;
-    case 3:
-      return BinaryKind::Ge;
-    case 4:
-      return BinaryKind::Lt;
-    case 5:
-      return BinaryKind::Ne;
-    case 6:
-      return BinaryKind::Le;
-    default:
-      return BinaryKind::Eq;
-  }
+  return static_cast<BinaryKind>(shaders::generated::d3dbcCompareControlToBinOpOrd(controls));
 }
 
 bool ssaOpcodeWritesFirstOperand(u32 op) noexcept {
-  if (opcodeWritesFirstOperand(op)) {
-    return true;
-  }
-  switch (op) {
-    case kD3DSIO_MOVA:
-    case kD3DSIO_TEX:
-    case kD3DSIO_TEXCOORD:
-    case kD3DSIO_TEXBEM:
-    case kD3DSIO_TEXBEML:
-    case kD3DSIO_BEM:
-    case kD3DSIO_TEXREG2AR:
-    case kD3DSIO_TEXREG2GB:
-    case kD3DSIO_TEXREG2RGB:
-    case kD3DSIO_TEXM3x2TEX:
-    case kD3DSIO_TEXM3x3:
-    case kD3DSIO_TEXM3x3TEX:
-    case kD3DSIO_TEXM3x3SPEC:
-    case kD3DSIO_TEXM3x3VSPEC:
-    case kD3DSIO_TEXDP3:
-    case kD3DSIO_TEXDP3TEX:
-    case kD3DSIO_SETP:
-      return true;
-    default:
-      return false;
-  }
+  return shaders::generated::d3dbcSsaOpcodeWritesFirstOperand(op);
 }
 
 void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
@@ -976,11 +979,8 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       return;
     }
     const auto dst = b.resolveTokenReg(dstToken);
-    u8 mask = static_cast<u8>(decodeWriteMask(dstToken) & 0xfu);
-    if (dst.kind == D3DRegisterKind::DepthOut ||
-        (dst.kind == D3DRegisterKind::RastOut && dst.index > 0u)) {
-      mask = 0x1u;
-    }
+    const u8 mask = static_cast<u8>(shaders::generated::d3dbcResolveEffectiveWriteMask(
+        decodeWriteMask(dstToken), static_cast<u32>(dst.kind), dst.index));
     ValueId shiftedVal = val;
     if (decoded.stage == D3DShaderStage::Pixel && decoded.major == 1u) {
       const u32 shiftCode = (dstToken >> 24) & 0xfu;
@@ -1084,7 +1084,12 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
     b.ensureOutput(D3DRegisterKind::DepthOut, 0u, OutputSemantic::Depth, kD3DDeclUsageDepth, 0u);
     ValueId sat =
         b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, depthScalar}, hint);
-    b.currentRegs[{D3DRegisterKind::DepthOut, 0u}] = b.splat4(sat);
+    ValueId splatted = b.splat4(sat);
+    b.currentRegs[{D3DRegisterKind::DepthOut, 0u}] = splatted;
+    if (b.trace) {
+      b.lastStepDstReg = std::pair<u32, u32>{static_cast<u32>(D3DRegisterKind::DepthOut), 0u};
+      b.lastStepWrittenVal = splatted.id;
+    }
   };
 
   switch (op) {
@@ -1166,7 +1171,7 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
       const bool scalarSrc =
           inst.operands.size() > 1u &&
-          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u));
+          shaders::generated::d3dbcIsScalarBroadcastSwizzle(inst.operands[1]);
       if (scalarSrc || std::popcount(dstMask) == 1) {
         const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
@@ -1184,7 +1189,7 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
       const bool scalarSrc =
           inst.operands.size() > 1u &&
-          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u));
+          shaders::generated::d3dbcIsScalarBroadcastSwizzle(inst.operands[1]);
       if (scalarSrc || std::popcount(dstMask) == 1) {
         const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
@@ -1222,7 +1227,7 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
       const bool scalarSrc =
           inst.operands.size() > 1u &&
-          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u));
+          shaders::generated::d3dbcIsScalarBroadcastSwizzle(inst.operands[1]);
       if (scalarSrc || std::popcount(dstMask) == 1) {
         const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
@@ -1266,7 +1271,7 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
       const bool scalarSrc =
           inst.operands.size() > 1u &&
-          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u));
+          shaders::generated::d3dbcIsScalarBroadcastSwizzle(inst.operands[1]);
       if (scalarSrc || std::popcount(dstMask) == 1) {
         const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
@@ -1394,8 +1399,8 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
       const bool scalarSrc =
           inst.operands.size() > 2u &&
-          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u)) &&
-          (((inst.operands[2] >> 16u) & 0xffu) == (((inst.operands[2] >> 16u) & 3u) * 0x55u));
+          shaders::generated::d3dbcIsScalarBroadcastSwizzle(inst.operands[1]) &&
+          shaders::generated::d3dbcIsScalarBroadcastSwizzle(inst.operands[2]);
       if (scalarSrc || std::popcount(dstMask) == 1) {
         const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
@@ -1489,11 +1494,9 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
         return;
       }
       const auto baseReg = decodeRegisterRef(inst.operands[2], decoded.stage);
-      const u32 rows = (op == kD3DSIO_M4x4 || op == kD3DSIO_M3x4)   ? 4u
-                       : (op == kD3DSIO_M4x3 || op == kD3DSIO_M3x3) ? 3u
-                                                                    : 2u;
+      const u32 rows = translator::detail_::matrixConstantRows(op);
       const BinaryKind dpKind =
-          (op == kD3DSIO_M4x4 || op == kD3DSIO_M4x3) ? BinaryKind::Dp4 : BinaryKind::Dp3;
+          (shaders::generated::d3dbcMatrixDotLanes(op) == 4u) ? BinaryKind::Dp4 : BinaryKind::Dp3;
       ValueId src = b.readSrc(inst, 1u, hint);
       auto rel = b.evalRelAddr(inst, 2u);
       std::array<ValueId, 4> elems{};
@@ -1539,6 +1542,10 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       const u32 writeMask = decodeWriteMask(inst.operands[0]) & 0xfu;
       if (writeMask == 0xfu) {
         b.currentRegs[{D3DRegisterKind::Predicate, dst.index}] = predVal;
+        if (b.trace) {
+          b.lastStepDstReg = std::pair<u32, u32>{static_cast<u32>(D3DRegisterKind::Predicate), dst.index};
+          b.lastStepWrittenVal = predVal.id;
+        }
       } else if (writeMask != 0u) {
         ValueId prevPred = b.readPredVec(dst.index);
         std::array<ValueId, 4> lanes{};
@@ -1546,8 +1553,13 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
           ValueId srcVec = ((writeMask & (1u << c)) != 0u) ? predVal : prevPred;
           lanes[c] = b.emitValue(ValueType::boolTy(1u), ExtractLane{srcVec, c}, hint);
         }
-        b.currentRegs[{D3DRegisterKind::Predicate, dst.index}] =
+        ValueId mergedPred =
             b.emitValue(ValueType::boolTy(4u), ConstructVec{lanes, 4u}, hint);
+        b.currentRegs[{D3DRegisterKind::Predicate, dst.index}] = mergedPred;
+        if (b.trace) {
+          b.lastStepDstReg = std::pair<u32, u32>{static_cast<u32>(D3DRegisterKind::Predicate), dst.index};
+          b.lastStepWrittenVal = mergedPred.id;
+        }
       }
       return;
     }
@@ -2101,11 +2113,41 @@ void skipDeadStructuredTail(const ShaderIR& decoded, LowerCursor& cur, RegionSto
   }
 }
 
-RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur, RegionStop stop) {
+RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur, RegionStop stop,
+                         std::vector<LowerTraceNodeRec>* traceNodes) {
   RegionResult res;
   res.nodes.push_back(BlockNode{b.activeBlock});
+  auto pushTraceBlock = [&](BlockId bid) {
+    if (!traceNodes) return;
+    LowerTraceNodeRec blk;
+    blk.kind = LowerTraceNodeRec::Kind::Block;
+    blk.blockId = bid.id;
+    traceNodes->push_back(std::move(blk));
+  };
+  auto recordTraceStep = [&](std::vector<LowerTraceNodeRec>* target, BlockId bid, u32 stepPc,
+                             u32 instBegin, u32 instEnd) {
+    if (!target) return;
+    if (target->empty() || target->back().kind != LowerTraceNodeRec::Kind::Block ||
+        target->back().blockId != bid.id) {
+      LowerTraceNodeRec blk;
+      blk.kind = LowerTraceNodeRec::Kind::Block;
+      blk.blockId = bid.id;
+      target->push_back(std::move(blk));
+    }
+    LowerStepRec rec;
+    rec.pc = stepPc;
+    rec.instBegin = instBegin;
+    rec.instEnd = instEnd;
+    rec.dstReg = b.lastStepDstReg;
+    rec.writtenVal = b.lastStepWrittenVal;
+    if (b.legacyTexmVal.valid()) rec.legacyTexm = b.legacyTexmVal.id;
+    rec.padCount = b.legacyM3x3PadCount;
+    target->back().steps.push_back(rec);
+  };
+  pushTraceBlock(b.activeBlock);
 
-  auto wrapWithPredGuard = [&](u32 predToken, auto&& bodyEmitter) {
+  auto wrapWithPredGuard = [&](u32 stepPc, u32 predToken, const D3DDecodedInstruction& stepInst) {
+    const u32 condInstBegin = static_cast<u32>(b.mod.instructions.size());
     ValueId p0 = b.readPredBool(0u, predToken);
     const BlockId condBlock = b.activeBlock;
     const auto preMap = b.currentRegs;
@@ -2120,7 +2162,29 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
     b.currentRegs = preMap;
     b.legacyTexmVal = preTexm;
     b.legacyM3x3PadCount = prePad;
-    bodyEmitter();
+    LowerTraceNodeRec ifRec;
+    if (traceNodes) {
+      ifRec.kind = LowerTraceNodeRec::Kind::If;
+      ifRec.pc = stepPc;
+      ifRec.condBlock = condBlock.id;
+      ifRec.condVal = p0.id;
+      ifRec.condInstBegin = condInstBegin;
+      ifRec.optThenExit = thenBlock.id;
+      ifRec.optElseIncoming = condBlock.id;
+      ifRec.isPredGuard = true;
+      LowerTraceNodeRec thenBlk;
+      thenBlk.kind = LowerTraceNodeRec::Kind::Block;
+      thenBlk.blockId = thenBlock.id;
+      ifRec.body0.push_back(std::move(thenBlk));
+    }
+    const u32 instBegin = static_cast<u32>(b.mod.instructions.size());
+    b.lastStepDstReg = std::nullopt;
+    b.lastStepWrittenVal = std::nullopt;
+    lowerSingleInstruction(b, decoded, stepInst);
+    if (traceNodes) {
+      recordTraceStep(&ifRec.body0, thenBlock, stepPc, instBegin,
+                      static_cast<u32>(b.mod.instructions.size()));
+    }
 
     IfNode ifn;
     ifn.condBlock = condBlock;
@@ -2128,21 +2192,40 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
     ifn.thenBody.push_back(BlockNode{thenBlock});
     ifn.mergeBlock = mergeBlock;
 
-    if (!b.activeTerminated) {
+    const bool thenTerm = b.activeTerminated;
+    if (!thenTerm) {
       const BlockId thenExit = b.activeBlock;
       b.mod.blocks[thenExit.id].terminator = Branch{mergeBlock};
       b.mergePredStatesIntoBlock(mergeBlock, {{thenExit, b.currentRegs}, {condBlock, preMap}});
+      if (traceNodes) {
+        ifRec.regMap0 = SsaBuilder::snapshotRegMap(b.currentRegs);
+      }
     } else {
       b.currentRegs = preMap;
+    }
+    if (traceNodes) {
+      ifRec.optMergeBlock = mergeBlock.id;
+      ifRec.thenTerm = thenTerm;
+      ifRec.elseTerm = false;
+      traceNodes->push_back(std::move(ifRec));
     }
     b.setInsertBlock(mergeBlock);
     res.nodes.push_back(std::move(ifn));
     res.nodes.push_back(BlockNode{mergeBlock});
+    pushTraceBlock(mergeBlock);
   };
 
   while (cur.pc < decoded.instructions.size()) {
     if (b.activeTerminated) {
+      const u32 deadBegin = static_cast<u32>(cur.pc);
       skipDeadStructuredTail(decoded, cur, stop);
+      if (traceNodes && cur.pc > deadBegin) {
+        LowerTraceNodeRec ds;
+        ds.kind = LowerTraceNodeRec::Kind::DeadSkip;
+        ds.pc = deadBegin;
+        ds.pcEnd = static_cast<u32>(cur.pc);
+        traceNodes->push_back(std::move(ds));
+      }
       return res;
     }
 
@@ -2183,7 +2266,15 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
 
       b.callStack.push_back(SsaBuilder::CallScope{callId, callExit, {}});
       b.setInsertBlock(callBody);
-      RegionResult callRes = lowerRange(b, decoded, cur, RegionStop::CallEnd);
+      LowerTraceNodeRec callRec;
+      if (traceNodes) {
+        callRec.kind = LowerTraceNodeRec::Kind::Call;
+        callRec.callId = callId;
+        callRec.entry = entry.id;
+        callRec.callBody = callBody.id;
+      }
+      RegionResult callRes =
+          lowerRange(b, decoded, cur, RegionStop::CallEnd, traceNodes ? &callRec.body0 : nullptr);
       if (b.mod.hasUnsupportedLowering) {
         return res;
       }
@@ -2205,6 +2296,10 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       }
       if (scope.retEdges.empty()) {
         b.activeTerminated = true;
+        if (traceNodes) {
+          callRec.optCallExit = std::nullopt;
+          traceNodes->push_back(std::move(callRec));
+        }
         CallNode cn{callId, std::move(callRes.nodes), callExit};
         res.nodes.push_back(std::move(cn));
         return res;
@@ -2215,6 +2310,11 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         edges.push_back({re.predBlock, re.regs});
       }
       b.mergePredStatesIntoBlock(callExit, edges);
+      if (traceNodes) {
+        callRec.optCallExit = callExit.id;
+        callRec.regMap0 = SsaBuilder::snapshotRegMap(b.currentRegs);
+        traceNodes->push_back(std::move(callRec));
+      }
       // Restore caller's `aL` so an early RET from an inner LOOP inside the
       // subroutine cannot clobber the enclosing caller LOOP's `aL`.
       if (savedOuterAL.has_value()) {
@@ -2225,13 +2325,25 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       b.setInsertBlock(callExit);
       res.nodes.push_back(CallNode{callId, std::move(callRes.nodes), callExit});
       res.nodes.push_back(BlockNode{callExit});
+      pushTraceBlock(callExit);
       continue;
     }
 
     if (inst.opcode == kDXMT9_INTERNAL_CALL_RET) {
+      const u32 retPc = static_cast<u32>(cur.pc);
       ++cur.pc;
       if (b.callStack.empty()) {
+        const u32 epBegin = static_cast<u32>(b.mod.instructions.size());
         emitReturnOutputs(b, decoded);
+        if (traceNodes) {
+          LowerTraceNodeRec rn;
+          rn.kind = LowerTraceNodeRec::Kind::Ret;
+          rn.pc = retPc;
+          rn.blockId = b.activeBlock.id;
+          rn.isEpilogue = true;
+          rn.epilogueInstBegin = epBegin;
+          traceNodes->push_back(std::move(rn));
+        }
         res.nodes.push_back(ReturnNode{b.activeBlock});
         res.endedWithReturn = true;
       } else {
@@ -2240,14 +2352,33 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         scope.retEdges.push_back(
             {b.activeBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
         b.activeTerminated = true;
+        if (traceNodes) {
+          LowerTraceNodeRec cr;
+          cr.kind = LowerTraceNodeRec::Kind::CallRet;
+          cr.pc = retPc;
+          cr.blockId = b.activeBlock.id;
+          cr.exitBlock = scope.exitBlock.id;
+          traceNodes->push_back(std::move(cr));
+        }
         res.nodes.push_back(CallRetNode{b.activeBlock, scope.exitBlock});
       }
       continue;
     }
 
     if (inst.opcode == kD3DSIO_RET) {
+      const u32 retPc = static_cast<u32>(cur.pc);
       ++cur.pc;
+      const u32 epBegin = static_cast<u32>(b.mod.instructions.size());
       emitReturnOutputs(b, decoded);
+      if (traceNodes) {
+        LowerTraceNodeRec rn;
+        rn.kind = LowerTraceNodeRec::Kind::Ret;
+        rn.pc = retPc;
+        rn.blockId = b.activeBlock.id;
+        rn.isEpilogue = true;
+        rn.epilogueInstBegin = epBegin;
+        traceNodes->push_back(std::move(rn));
+      }
       res.nodes.push_back(ReturnNode{b.activeBlock});
       res.endedWithReturn = (stop == RegionStop::End);
       if (stop == RegionStop::End) {
@@ -2257,6 +2388,8 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
     }
 
     if (inst.opcode == kD3DSIO_LOOP || inst.opcode == kD3DSIO_REP) {
+      const u32 loopPc = static_cast<u32>(cur.pc);
+      const u32 condInstBegin = static_cast<u32>(b.mod.instructions.size());
       const bool isLoop = (inst.opcode == kD3DSIO_LOOP);
       const u32 countTokIdx = (isLoop && inst.operands.size() > 1u) ? 1u : 0u;
       if (inst.operands.size() <= countTokIdx) {
@@ -2339,7 +2472,24 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       ++cur.pc;
       b.loopStack.push_back(SsaBuilder::LoopScope{exitBlock, {}});
       b.setInsertBlock(bodyEntry);
-      RegionResult bodyRes = lowerRange(b, decoded, cur, RegionStop::EndLoopOrRep);
+      LowerTraceNodeRec loopRec;
+      if (traceNodes) {
+        loopRec.kind = LowerTraceNodeRec::Kind::Loop;
+        loopRec.pc = loopPc;
+        loopRec.preheader = preheader.id;
+        loopRec.header = header.id;
+        loopRec.exitBlock = exitBlock.id;
+        loopRec.iterPhi = iterPhi.id;
+        if (isLoop && aLPhi.valid()) loopRec.optALPhi = aLPhi.id;
+        loopRec.countVal = countVal.id;
+        loopRec.condInstBegin = condInstBegin;
+        loopRec.isLoop = isLoop;
+        for (const auto& [rk, phiId] : regPhis) {
+          loopRec.regMap0.push_back({static_cast<u32>(rk.kind), rk.index, phiId.id});
+        }
+      }
+      RegionResult bodyRes = lowerRange(b, decoded, cur, RegionStop::EndLoopOrRep,
+                                        traceNodes ? &loopRec.body0 : nullptr);
       if (b.mod.hasUnsupportedLowering) {
         return res;
       }
@@ -2383,6 +2533,11 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         exitEdges.push_back({be.predBlock, be.regs});
       }
       b.mergePredStatesIntoBlock(exitBlock, exitEdges);
+      if (traceNodes) {
+        if (latch.valid()) loopRec.optLatch = latch.id;
+        loopRec.regMap1 = SsaBuilder::snapshotRegMap(b.currentRegs);
+        traceNodes->push_back(std::move(loopRec));
+      }
       // Restore enclosing loop's `aL` after a `LOOP` finishes so nested loops
       // never clobber the outer loop's `aL` counter.
       if (isLoop) {
@@ -2402,11 +2557,14 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       ln.exitBlock = exitBlock;
       res.nodes.push_back(std::move(ln));
       res.nodes.push_back(BlockNode{exitBlock});
+      pushTraceBlock(exitBlock);
       continue;
     }
 
     if (inst.opcode == kD3DSIO_BREAK || inst.opcode == kD3DSIO_BREAKC ||
         inst.opcode == kD3DSIO_BREAKP) {
+      const u32 breakPc = static_cast<u32>(cur.pc);
+      const u32 condInstBegin = static_cast<u32>(b.mod.instructions.size());
       ++cur.pc;
       if (b.loopStack.empty()) {
         b.mod.hasUnsupportedLowering = true;
@@ -2418,6 +2576,15 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         b.mod.blocks[b.activeBlock.id].terminator = Branch{scope.exitBlock};
         scope.breakEdges.push_back(
             {b.activeBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
+        if (traceNodes) {
+          LowerTraceNodeRec br;
+          br.kind = LowerTraceNodeRec::Kind::Break;
+          br.pc = breakPc;
+          br.blockId = b.activeBlock.id;
+          br.exitBlock = scope.exitBlock.id;
+          br.condInstBegin = condInstBegin;
+          traceNodes->push_back(std::move(br));
+        }
         res.nodes.push_back(BreakNode{b.activeBlock, scope.exitBlock, std::nullopt});
         b.activeTerminated = true;
         continue;
@@ -2462,12 +2629,26 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       scope.breakEdges.push_back(
           {breakDoBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
       b.setInsertBlock(breakContBlock);
+      if (traceNodes) {
+        LowerTraceNodeRec br;
+        br.kind = LowerTraceNodeRec::Kind::Break;
+        br.pc = breakPc;
+        br.blockId = breakDoBlock.id;
+        br.exitBlock = scope.exitBlock.id;
+        br.optCondVal = cond.id;
+        br.optCondBlock = condBlock.id;
+        br.condInstBegin = condInstBegin;
+        traceNodes->push_back(std::move(br));
+      }
       res.nodes.push_back(BreakNode{breakDoBlock, scope.exitBlock, cond, condBlock});
       res.nodes.push_back(BlockNode{breakContBlock});
+      pushTraceBlock(breakContBlock);
       continue;
     }
 
     if (inst.opcode == kD3DSIO_IF || inst.opcode == kD3DSIO_IFC) {
+      const u32 ifPc = static_cast<u32>(cur.pc);
+      const u32 condInstBegin = static_cast<u32>(b.mod.instructions.size());
       ++cur.pc;
       ValueId cond{};
       if (inst.opcode == kD3DSIO_IF) {
@@ -2495,7 +2676,18 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       b.currentRegs = preMap;
       b.legacyTexmVal = preTexm;
       b.legacyM3x3PadCount = prePad;
-      RegionResult thenRes = lowerRange(b, decoded, cur, RegionStop::ElseOrEndIf);
+      LowerTraceNodeRec ifRec;
+      if (traceNodes) {
+        ifRec.kind = LowerTraceNodeRec::Kind::If;
+        ifRec.pc = ifPc;
+        ifRec.condBlock = condBlock.id;
+        ifRec.condVal = cond.id;
+        ifRec.condInstBegin = condInstBegin;
+        ifRec.optThenExit = thenEntry.id;
+        ifRec.isPredGuard = false;
+      }
+      RegionResult thenRes = lowerRange(b, decoded, cur, RegionStop::ElseOrEndIf,
+                                         traceNodes ? &ifRec.body0 : nullptr);
       if (b.mod.hasUnsupportedLowering) {
         return res;
       }
@@ -2521,7 +2713,8 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         b.currentRegs = preMap;
         b.legacyTexmVal = preTexm;
         b.legacyM3x3PadCount = prePad;
-        elseRes = lowerRange(b, decoded, cur, RegionStop::ElseOrEndIf);
+        elseRes = lowerRange(b, decoded, cur, RegionStop::ElseOrEndIf,
+                             traceNodes ? &ifRec.body1 : nullptr);
         if (b.mod.hasUnsupportedLowering) {
           return res;
         }
@@ -2541,6 +2734,12 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
 
       if (thenTerm && hasElse && elseTerm) {
         b.mod.blocks[condBlock.id].terminator = CondBranch{cond, thenEntry, elseEntry};
+        if (traceNodes) {
+          ifRec.optElseIncoming = elseEntry.id;
+          ifRec.thenTerm = true;
+          ifRec.elseTerm = true;
+          traceNodes->push_back(std::move(ifRec));
+        }
         IfNode ifNode;
         ifNode.condBlock = condBlock;
         ifNode.cond = cond;
@@ -2566,6 +2765,14 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         mergeEdges.push_back({elseIncoming, elseMap});
       }
       b.mergePredStatesIntoBlock(mergeBlock, mergeEdges);
+      if (traceNodes) {
+        ifRec.optMergeBlock = mergeBlock.id;
+        ifRec.optElseIncoming = hasElse ? elseEntry.id : condBlock.id;
+        ifRec.thenTerm = thenTerm;
+        ifRec.elseTerm = elseTerm;
+        ifRec.regMap0 = SsaBuilder::snapshotRegMap(b.currentRegs);
+        traceNodes->push_back(std::move(ifRec));
+      }
       b.setInsertBlock(mergeBlock);
 
       IfNode ifNode;
@@ -2576,15 +2783,24 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       ifNode.mergeBlock = mergeBlock;
       res.nodes.push_back(std::move(ifNode));
       res.nodes.push_back(BlockNode{mergeBlock});
+      pushTraceBlock(mergeBlock);
       continue;
     }
 
+    const u32 stepPc = static_cast<u32>(cur.pc);
     ++cur.pc;
     if (inst.predicated &&
         (inst.predicateToken == 0u || !ssaOpcodeWritesFirstOperand(inst.opcode))) {
-      wrapWithPredGuard(inst.predicateToken, [&]() { lowerSingleInstruction(b, decoded, inst); });
+      wrapWithPredGuard(stepPc, inst.predicateToken, inst);
     } else {
+      const u32 instBegin = static_cast<u32>(b.mod.instructions.size());
+      b.lastStepDstReg = std::nullopt;
+      b.lastStepWrittenVal = std::nullopt;
       lowerSingleInstruction(b, decoded, inst);
+      if (traceNodes) {
+        recordTraceStep(traceNodes, b.activeBlock, stepPc, instBegin,
+                        static_cast<u32>(b.mod.instructions.size()));
+      }
     }
     if (b.mod.hasUnsupportedLowering) {
       return res;
@@ -2593,10 +2809,10 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
   return res;
 }
 
-}  // namespace
-
-IrModule lowerD3dbcToSsaIr(const ShaderIR& decoded, bool strictFloatEmulation) {
+IrModule lowerD3dbcToSsaIrImpl(const ShaderIR& decoded, bool strictFloatEmulation,
+                               LowerTraceCollector* trace) {
   SsaBuilder b(decoded, strictFloatEmulation);
+  b.trace = trace;
   if (decoded.instructions.empty()) {
     b.mod.hasUnsupportedLowering = true;
     b.mod.diagnostic = "empty decoded shader module";
@@ -2746,12 +2962,39 @@ IrModule lowerD3dbcToSsaIr(const ShaderIR& decoded, bool strictFloatEmulation) {
   b.setInsertBlock(entry);
 
   LowerCursor cur{};
-  RegionResult top = lowerRange(b, decoded, cur, RegionStop::End);
+  RegionResult top = lowerRange(b, decoded, cur, RegionStop::End, trace ? &trace->body : nullptr);
   b.mod.structuredBody = std::move(top.nodes);
   if (!b.mod.hasUnsupportedLowering && !top.endedWithReturn && !b.activeTerminated) {
+    const u32 epBegin = static_cast<u32>(b.mod.instructions.size());
     emitReturnOutputs(b, decoded);
+    if (trace) {
+      LowerTraceNodeRec rn;
+      rn.kind = LowerTraceNodeRec::Kind::Ret;
+      rn.pc = static_cast<u32>(decoded.instructions.size());
+      rn.blockId = b.activeBlock.id;
+      rn.isEpilogue = true;
+      rn.epilogueInstBegin = epBegin;
+      trace->body.push_back(std::move(rn));
+    }
   }
   return std::move(b.mod);
+}
+
+}  // namespace
+
+IrModule lowerD3dbcToSsaIr(const ShaderIR& decoded, bool strictFloatEmulation) {
+  return lowerD3dbcToSsaIrImpl(decoded, strictFloatEmulation, nullptr);
+}
+
+IrModule lowerD3dbcToSsaIrWithTrace(std::span<const u32> rawWords, const ShaderIR& decoded,
+                                    LowerTranslationTrace& outTrace, bool strictFloatEmulation) {
+  LowerTraceCollector collector;
+  collector.strictFloat = strictFloatEmulation;
+  collector.rawWords.assign(rawWords.begin(), rawWords.end());
+  IrModule mod = lowerD3dbcToSsaIrImpl(decoded, strictFloatEmulation, &collector);
+  outTrace.strictFloat = strictFloatEmulation;
+  outTrace.lowerTraceV1Text = serializeLowerTraceV1(collector, decoded, mod);
+  return mod;
 }
 
 }  // namespace dxmt9::ir

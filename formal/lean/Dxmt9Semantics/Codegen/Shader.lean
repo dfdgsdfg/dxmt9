@@ -621,6 +621,27 @@ def emitShaderSemanticsHeader : String :=
     , "  return 0xFFu;"
     , "}"
     , ""
+    , "// ============================================================================"
+    , "// F-SHADER-5.1: Tight-Coupled D3DBC -> SSA IR Lowering SSOT"
+    , "// ============================================================================"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcIsScalarBroadcastSwizzle
+        as "d3dbcIsScalarBroadcastSwizzle" (tok : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcSsaOpcodeWritesFirstOperand
+        as "d3dbcSsaOpcodeWritesFirstOperand" (opcode : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcMatrixDotLanes
+        as "d3dbcMatrixDotLanes" (opcode : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcCompareControlToBinOpOrd
+        as "d3dbcCompareControlToBinOpOrd" (controls : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcResolveEffectiveWriteMask
+        as "d3dbcResolveEffectiveWriteMask"
+        (rawMask : "std::uint32_t", regKindOrd : "std::uint32_t",
+         regIndex : "std::uint32_t") -> "std::uint32_t"
+    , ""
     , "}  // namespace dxmt9::shaders::generated"
     ]
 

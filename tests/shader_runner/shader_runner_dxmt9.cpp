@@ -32,6 +32,8 @@
 #include "pipeline/dxmt9_shader_archive.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_air_validator_client.hpp"
+#include "shader/dxmt9_shader_d3dbc_trace.hpp"
+#include "shader/dxmt9_shader_d3dbc_validator_client.hpp"
 #include "shader/dxmt9_shader_msl_trace.hpp"
 #include "shader/dxmt9_shader_msl_validator_client.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
@@ -2563,9 +2565,21 @@ struct ScopedEnvVar {
 
 int runDiffAirManifest(const std::string& manifestPath,
                        const std::string& certifyAirValidator = {},
-                       const std::string& certifyMslValidator = {}) {
+                       const std::string& certifyMslValidator = {},
+                       const std::string& certifyD3dbcValidator = {}) {
   const auto baseDir = std::filesystem::path(manifestPath).parent_path();
   const auto files = manifestFiles(manifestPath);
+
+  const bool certifyD3dbcEnabled = !certifyD3dbcValidator.empty();
+  dxmt9::d3dbc::D3dbcValidatorClient d3dbcCertClient;
+  if (certifyD3dbcEnabled) {
+    std::string err;
+    if (!d3dbcCertClient.start(certifyD3dbcValidator, &err)) {
+      std::cerr << "failed to launch D3DBC validator '" << certifyD3dbcValidator << "': " << err
+                << "\n";
+      return 1;
+    }
+  }
 
   const bool certifyEnabled = !certifyAirValidator.empty();
   dxmt9::air::AirValidatorClient certClient;
@@ -2601,6 +2615,8 @@ int runDiffAirManifest(const std::string& manifestPath,
   u64 airCertifiedRejected = 0;
   u64 mslCertifiedValid = 0;
   u64 mslCertifiedRejected = 0;
+  u64 d3dbcCertifiedValid = 0;
+  u64 d3dbcCertifiedRejected = 0;
   std::unordered_map<std::string, u64> fallbackCounts;
   std::vector<std::string> directWirePaths;
 
@@ -2620,7 +2636,18 @@ int runDiffAirManifest(const std::string& manifestPath,
     }
     ++programmableShaders;
 
-    auto ir = dxmt9::ir::lowerD3dbcToSsaIr(decoded);
+    dxmt9::ir::IrModule ir;
+    dxmt9::ir::LowerTranslationTrace lowerTrace;
+    if (certifyD3dbcEnabled) {
+      const size_t nWords = section.bytecode.size() / sizeof(u32);
+      std::vector<u32> rawWords(nWords);
+      if (nWords > 0u) {
+        std::memcpy(rawWords.data(), section.bytecode.data(), nWords * sizeof(u32));
+      }
+      ir = dxmt9::ir::lowerD3dbcToSsaIrWithTrace(rawWords, decoded, lowerTrace);
+    } else {
+      ir = dxmt9::ir::lowerD3dbcToSsaIr(decoded);
+    }
     dxmt9::ir::OptTranslationTrace optTrace;
     if (certifyMslEnabled) {
       dxmt9::ir::optimizeSsaIrWithTrace(ir, optTrace, {}, /*fastMath=*/true);
@@ -2643,6 +2670,18 @@ int runDiffAirManifest(const std::string& manifestPath,
       return;
     }
     ++ssaVerified;
+
+    if (certifyD3dbcEnabled) {
+      const auto verdict = d3dbcCertClient.validateLowerTrace(lowerTrace.lowerTraceV1Text);
+      if (verdict.valid) {
+        ++d3dbcCertifiedValid;
+      } else {
+        std::cerr << "D3DBC certified validator REJECT for " << file << " ("
+                  << (isVertex ? "VS" : "PS") << "): " << verdict.reason << "\n";
+        ++d3dbcCertifiedRejected;
+        ++airMismatch;
+      }
+    }
 
     if (certifyMslEnabled) {
       const auto checkMslStage = [&](std::string_view stage,
@@ -2774,13 +2813,21 @@ int runDiffAirManifest(const std::string& manifestPath,
   u64 directWireRun = 0;
   dxmt9::air::RuntimeAirCertifyStats rtCertStats{};
   dxmt9::msl::RuntimeMslCertifyStats rtMslCertStats{};
+  dxmt9::d3dbc::RuntimeD3dbcCertifyStats rtD3dbcCertStats{};
   {
     ScopedEnvVar savedBackend("DXMT9_SHADER_AIR_BACKEND");
+    ScopedEnvVar savedD3dbcCertMode("DXMT9_CERTIFY_D3DBC");
+    ScopedEnvVar savedD3dbcCertPath("DXMT9_CERTIFY_D3DBC_VALIDATOR");
     ScopedEnvVar savedCertMode("DXMT9_CERTIFY_AIR");
     ScopedEnvVar savedCertPath("DXMT9_CERTIFY_AIR_VALIDATOR");
     ScopedEnvVar savedMslCertMode("DXMT9_CERTIFY_MSL");
     ScopedEnvVar savedMslCertPath("DXMT9_CERTIFY_MSL_VALIDATOR");
     ::setenv("DXMT9_SHADER_AIR_BACKEND", "1", 1);
+    if (certifyD3dbcEnabled) {
+      ::setenv("DXMT9_CERTIFY_D3DBC", "strict", 1);
+      ::setenv("DXMT9_CERTIFY_D3DBC_VALIDATOR", certifyD3dbcValidator.c_str(), 1);
+      dxmt9::d3dbc::resetRuntimeD3dbcCertifyStatsForTest();
+    }
     if (certifyEnabled) {
       ::setenv("DXMT9_CERTIFY_AIR", "strict", 1);
       ::setenv("DXMT9_CERTIFY_AIR_VALIDATOR", certifyAirValidator.c_str(), 1);
@@ -2796,11 +2843,26 @@ int runDiffAirManifest(const std::string& manifestPath,
       runCorpusFile(path);
       ++directWireRun;
     }
+    if (certifyD3dbcEnabled) {
+      rtD3dbcCertStats = dxmt9::d3dbc::runtimeD3dbcCertifyStats();
+    }
     if (certifyEnabled) {
       rtCertStats = dxmt9::air::runtimeAirCertifyStats();
     }
     if (certifyMslEnabled) {
       rtMslCertStats = dxmt9::msl::runtimeMslCertifyStats();
+    }
+  }
+
+  if (certifyD3dbcEnabled) {
+    if (rtD3dbcCertStats.validated == 0u || rtD3dbcCertStats.rejected != 0u ||
+        rtD3dbcCertStats.validatorErrors != 0u) {
+      std::cerr << "D3DBC runtime certification gate failed:"
+                << " validated=" << rtD3dbcCertStats.validated
+                << " rejected=" << rtD3dbcCertStats.rejected
+                << " validator_errors=" << rtD3dbcCertStats.validatorErrors << "\n";
+      d3dbcCertifiedRejected += rtD3dbcCertStats.rejected + rtD3dbcCertStats.validatorErrors;
+      ++airMismatch;
     }
   }
 
@@ -2834,6 +2896,11 @@ int runDiffAirManifest(const std::string& manifestPath,
             << " ssa_verified=" << ssaVerified << " air_emitted=" << airEmitted
             << " air_metal_loaded=" << airMetalLoaded << " air_mismatch=" << airMismatch
             << " direct_wire_air_run=" << directWireRun;
+  if (certifyD3dbcEnabled) {
+    std::cout << " d3dbc_certified_valid=" << d3dbcCertifiedValid
+              << " d3dbc_certified_rejected=" << d3dbcCertifiedRejected
+              << " runtime_d3dbc_certified=" << rtD3dbcCertStats.validated;
+  }
   if (certifyEnabled) {
     std::cout << " air_certified_valid=" << airCertifiedValid
               << " air_certified_rejected=" << airCertifiedRejected
@@ -2862,7 +2929,7 @@ int runDiffAirManifest(const std::string& manifestPath,
   }
 
   if (programmableShaders == 0 || airMetalLoaded == 0 || directWireRun == 0 || airMismatch != 0 ||
-      airCertifiedRejected != 0 || mslCertifiedRejected != 0) {
+      airCertifiedRejected != 0 || mslCertifiedRejected != 0 || d3dbcCertifiedRejected != 0) {
     return 1;
   }
   return 0;
@@ -2874,8 +2941,8 @@ int main(int argc, char** argv) {
   try {
     if (argc < 2) {
       std::cerr << "usage: shader_runner_dxmt9 [--manifest manifest.toml | --diff-air-manifest "
-                   "manifest.toml [--certify-air validator-bin] [--certify-msl validator-bin] | "
-                   "file.shader_test ...]\n";
+                   "manifest.toml [--certify-d3dbc validator-bin] [--certify-air validator-bin] "
+                   "[--certify-msl validator-bin] | file.shader_test ...]\n";
       return 1;
     }
 
@@ -2890,18 +2957,22 @@ int main(int argc, char** argv) {
     if (std::string_view(argv[1]) == "--diff-air-manifest") {
       if (argc < 3) {
         std::cerr << "usage: shader_runner_dxmt9 --diff-air-manifest manifest.toml "
-                     "[--certify-air validator-bin] [--certify-msl validator-bin]\n";
+                     "[--certify-d3dbc validator-bin] [--certify-air validator-bin] "
+                     "[--certify-msl validator-bin]\n";
         return 1;
       }
       std::string certifyAir;
       std::string certifyMsl;
+      std::string certifyD3dbc;
       for (int i = 3; i < argc; i += 2) {
         const std::string_view flag(argv[i]);
         if (i + 1 >= argc) {
           std::cerr << "missing value for " << flag << "\n";
           return 1;
         }
-        if (flag == "--certify-air") {
+        if (flag == "--certify-d3dbc") {
+          certifyD3dbc = argv[i + 1];
+        } else if (flag == "--certify-air") {
           certifyAir = argv[i + 1];
         } else if (flag == "--certify-msl") {
           certifyMsl = argv[i + 1];
@@ -2910,7 +2981,7 @@ int main(int argc, char** argv) {
           return 1;
         }
       }
-      return runDiffAirManifest(argv[2], certifyAir, certifyMsl);
+      return runDiffAirManifest(argv[2], certifyAir, certifyMsl, certifyD3dbc);
     }
 
     for (int i = 1; i < argc; ++i) {

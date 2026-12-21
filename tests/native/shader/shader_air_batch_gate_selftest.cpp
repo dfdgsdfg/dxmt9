@@ -87,6 +87,7 @@ struct ToolPaths {
   std::string disasm;
   std::string certifyAir;
   std::string certifyMsl;
+  std::string certifyD3dbc;
 };
 
 ToolPaths parseTools(int argc, char** argv) {
@@ -101,6 +102,8 @@ ToolPaths parseTools(int argc, char** argv) {
       t.python = argv[i + 1];
     else if (k == "--disasm")
       t.disasm = argv[i + 1];
+    else if (k == "--certify-d3dbc")
+      t.certifyD3dbc = argv[i + 1];
     else if (k == "--certify-air")
       t.certifyAir = argv[i + 1];
     else if (k == "--certify-msl")
@@ -294,6 +297,8 @@ int main(int argc, char** argv) {
     // B) Write MANIFEST.toml provenance via --write-manifest + full Stages 1-4 run
     {
       const std::string certifyFlag =
+          (tools.certifyD3dbc.empty() ? std::string()
+                                      : (" --certify-d3dbc \"" + tools.certifyD3dbc + "\"")) +
           (tools.certifyAir.empty() ? std::string() : (" --certify-air \"" + tools.certifyAir + "\"")) +
           (tools.certifyMsl.empty() ? std::string() : (" --certify-msl \"" + tools.certifyMsl + "\""));
       const std::string cmd = "\"" + tools.gate +
@@ -366,20 +371,26 @@ assert m["enabled"] is expect_msl, m
 if expect_msl:
     assert m["attempted"] == 15 and m["valid"] == 15 and m["rejected"] == 0, m
     assert m["opt_valid"] == 5 and m["abi_valid"] == 5 and m["msl_valid"] == 5, m
+expect_d3dbc = sys.argv[4] == "1"
+d = r["d3dbc_certify"]
+assert d["enabled"] is expect_d3dbc, d
+if expect_d3dbc:
+    assert d["attempted"] == 5 and d["valid"] == 5 and d["rejected"] == 0, d
 print("SELFTEST_JSON_OK")
 )PY";
       }
       const std::string expectCert = tools.certifyAir.empty() ? "0" : "1";
       const std::string expectMsl = tools.certifyMsl.empty() ? "0" : "1";
+      const std::string expectD3dbc = tools.certifyD3dbc.empty() ? "0" : "1";
       const int rc = runCommandCapture(
           "\"" + tools.python + "\" \"" + pyVerify.string() + "\" \"" + reportPath.string() +
-              "\" " + expectCert + " " + expectMsl,
+              "\" " + expectCert + " " + expectMsl + " " + expectD3dbc,
           out);
       check(rc == 0 && out.find("SELFTEST_JSON_OK") != std::string::npos,
             "JSON assertion failed: " + out);
     }
 
-    // C) Negative mutation checks: color, discard, depth, vs (+ certify / certify-msl when enabled)
+    // C) Negative mutation checks: color, discard, depth, vs (+ certify / certify-msl / certify-d3dbc when enabled)
     std::vector<std::string> mutKinds = {"color", "discard", "depth", "vs"};
     if (!tools.certifyAir.empty()) {
       mutKinds.push_back("certify");
@@ -387,13 +398,19 @@ print("SELFTEST_JSON_OK")
     if (!tools.certifyMsl.empty()) {
       mutKinds.push_back("certify-msl");
     }
+    if (!tools.certifyD3dbc.empty()) {
+      mutKinds.push_back("certify-d3dbc");
+    }
     for (const std::string& kind : mutKinds) {
       const fs::path mutReport = tmpDir / ("mut_" + kind + ".json");
       const std::string certifyFlag =
           (kind == "certify")
               ? (" --certify-air \"" + tools.certifyAir + "\"")
-              : ((kind == "certify-msl") ? (" --certify-msl \"" + tools.certifyMsl + "\"")
-                                         : std::string());
+              : ((kind == "certify-msl")
+                     ? (" --certify-msl \"" + tools.certifyMsl + "\"")
+                     : ((kind == "certify-d3dbc")
+                            ? (" --certify-d3dbc \"" + tools.certifyD3dbc + "\"")
+                            : std::string()));
       const std::string cmd = "\"" + tools.gate +
                               "\""
                               " --dir \"" +
@@ -423,6 +440,11 @@ print("SELFTEST_JSON_OK")
       if (kind == "certify-msl") {
         checkSectionRejectedNonZero(
             "msl_certify", "injected certify-msl mismatch must report non-zero msl_certify.rejected");
+      }
+      if (kind == "certify-d3dbc") {
+        checkSectionRejectedNonZero(
+            "d3dbc_certify",
+            "injected certify-d3dbc mismatch must report non-zero d3dbc_certify.rejected");
       }
     }
 

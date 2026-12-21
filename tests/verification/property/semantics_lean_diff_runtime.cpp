@@ -1019,6 +1019,36 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     }
   }
 
+  // 3b. D3DBC_LOWER: F-SHADER-5.1 tight-coupled token/kind/opcode/mask reflection
+  struct D3dbcLowerCase {
+    std::uint32_t tok, op, isVs, major, minor, rawType, ctrl, rawMask, rk, ri;
+  };
+  const std::vector<std::uint32_t> probeToks{
+      0x80000000u, 0xa0e40001u, 0xa1552005u, 0xb0aa18ffu, 0xd0ff07ffu, 0x10000000u,
+  };
+  const std::vector<std::uint32_t> probeLowerOps{
+      0u, 1u, 4u, 20u, 21u, 22u, 23u, 24u, 46u, 47u, 48u, 64u, 66u, 67u, 68u, 76u, 81u, 85u, 89u,
+      93u, 94u, 95u,
+  };
+  std::vector<D3dbcLowerCase> d3dbcLowerCases;
+  for (std::size_t i = 0u; i < probeLowerOps.size(); ++i) {
+    const std::uint32_t op = probeLowerOps[i];
+    const std::uint32_t tok = probeToks[i % probeToks.size()];
+    const std::uint32_t isVs = static_cast<std::uint32_t>(i & 1u);
+    const std::uint32_t maj = static_cast<std::uint32_t>(i % 5u);
+    const std::uint32_t min = static_cast<std::uint32_t>(i % 2u);
+    const std::uint32_t rt = static_cast<std::uint32_t>(i % 21u);
+    const std::uint32_t ctrl = static_cast<std::uint32_t>(i % 8u);
+    const std::uint32_t rmask = static_cast<std::uint32_t>((i * 3u) & 0xfu);
+    const std::uint32_t rk = (i % 3u == 0u) ? 9u : ((i % 3u == 1u) ? 4u : 0u);
+    const std::uint32_t ri = static_cast<std::uint32_t>(i % 3u);
+    d3dbcLowerCases.push_back({tok, op, isVs, maj, min, rt, ctrl, rmask, rk, ri});
+    cmds.push_back("D3DBC_LOWER " + std::to_string(tok) + " " + std::to_string(op) + " " +
+                   std::to_string(isVs) + " " + std::to_string(maj) + " " + std::to_string(min) +
+                   " " + std::to_string(rt) + " " + std::to_string(ctrl) + " " +
+                   std::to_string(rmask) + " " + std::to_string(rk) + " " + std::to_string(ri));
+  }
+
   // 4. SC_PRESENT_ROUTE: exhaustive 16 boolean combinations
   struct ScRouteCase {
     unsigned isPrim, hasRec, hasDirty, hasBb0;
@@ -1189,6 +1219,40 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
              eS);
     CHECK_EQ(d3d9::generated::d3dbcHasExplicitRelAddrToken(c.major) ? 1u : 0u, eHr);
     CHECK_EQ(d3d9::generated::d3dbcOperandIsRegister(c.op, c.opIdx) ? 1u : 0u, eIr);
+  }
+
+  for (const auto& c : d3dbcLowerCases) {
+    unsigned eRt = 0, eRi = 0, eS0 = 0, eS1 = 0, eS2 = 0, eS3 = 0, eSm = 0, eDm = 0, eWm = 0;
+    unsigned eRel = 0, eBc = 0, eVer = 0, eKind = 0, eWf = 0, eSsawf = 0, eMr = 0, eMd = 0;
+    unsigned eTex = 0, eLtex = 0, eDcltt = 0, eCmp = 0, eEff = 0;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(),
+                         "%u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u", &eRt,
+                         &eRi, &eS0, &eS1, &eS2, &eS3, &eSm, &eDm, &eWm, &eRel, &eBc, &eVer,
+                         &eKind, &eWf, &eSsawf, &eMr, &eMd, &eTex, &eLtex, &eDcltt, &eCmp, &eEff),
+             22);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeRegisterType(c.tok), eRt);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeRegisterIndex(c.tok), eRi);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeSwizzleLane(c.tok, 0u), eS0);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeSwizzleLane(c.tok, 1u), eS1);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeSwizzleLane(c.tok, 2u), eS2);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeSwizzleLane(c.tok, 3u), eS3);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeSourceModifier(c.tok), eSm);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeDestModifier(c.tok), eDm);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeWriteMask(c.tok), eWm);
+    CHECK_EQ(d3d9::generated::d3dbcHasRelAddrBit(c.tok) ? 1u : 0u, eRel);
+    CHECK_EQ(shaders::generated::d3dbcIsScalarBroadcastSwizzle(c.tok) ? 1u : 0u, eBc);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeVersionSupported(c.isVs != 0u, c.major, c.minor) ? 1u : 0u,
+             eVer);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeRegisterKindOrd(c.rawType, c.isVs != 0u), eKind);
+    CHECK_EQ(d3d9::generated::d3dbcOpcodeWritesFirstOperand(c.op) ? 1u : 0u, eWf);
+    CHECK_EQ(shaders::generated::d3dbcSsaOpcodeWritesFirstOperand(c.op) ? 1u : 0u, eSsawf);
+    CHECK_EQ(d3d9::generated::d3dbcMatrixConstantRows(c.op), eMr);
+    CHECK_EQ(shaders::generated::d3dbcMatrixDotLanes(c.op), eMd);
+    CHECK_EQ(d3d9::generated::d3dbcIsTextureSampleOpcode(c.op) ? 1u : 0u, eTex);
+    CHECK_EQ(d3d9::generated::d3dbcIsLegacyTextureSampleOpcode(c.op) ? 1u : 0u, eLtex);
+    CHECK_EQ(d3d9::generated::d3dbcDecodeDclTextureTypeOrd(c.tok), eDcltt);
+    CHECK_EQ(shaders::generated::d3dbcCompareControlToBinOpOrd(c.ctrl), eCmp);
+    CHECK_EQ(shaders::generated::d3dbcResolveEffectiveWriteMask(c.rawMask, c.rk, c.ri), eEff);
   }
 
   for (const auto& c : scCases) {

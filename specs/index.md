@@ -73,6 +73,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - d3d9/recorder: [requirements](d3d9/recorder/requirements.md), [spec](d3d9/recorder/spec.md), [gap](d3d9/recorder/gap.md) - PE recorder state algebra and transaction contract.
 - d3d9/shader: [requirements](d3d9/shader/requirements.md), [spec](d3d9/shader/spec.md) - D3D9 bytecode decoding, ShaderIR, precision inference, and translation.
 - d3d9/shader/ir-air: [spec](d3d9/shader/ir-air/spec.md) - typed SSA ShaderIR and clean-room Direct AIR / `.metallib` backend (`R-CORE-SHADER-9.*`–`11.*`).
+- d3d9/shader/d3dbc-validator: [spec](d3d9/shader/d3dbc-validator/spec.md) - tight-coupled D3DBC reflection and certified `translateD3DBytecodeToShaderIR` / `lowerD3dbcToSsaIr` validation (`F-SHADER-5.1`–`5.4`).
 - d3d9/shader/msl-validator: [spec](d3d9/shader/msl-validator/spec.md) - certified translation validation for `optimizeSsaIr`, `lowerRuntimeAbi`, and `tryEmitRuntimeMsl` (`F-SHADER-4.1`–`4.4`).
 - d3d9/shader/batch-gate: [spec](d3d9/shader/batch-gate/spec.md) - offline real-world D3DBC batch verification gate (`R-CORE-SHADER-12.*`).
 - d3d9/shader/unified-ir: [spec](d3d9/shader/unified-ir/spec.md) - unified `IrModule` runtime absorption and dual MSL/AIR backends (`R-CORE-SHADER-13.*`).

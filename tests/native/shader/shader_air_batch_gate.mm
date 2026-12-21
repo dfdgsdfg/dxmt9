@@ -8,6 +8,8 @@
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_air_validator_client.hpp"
+#include "shader/dxmt9_shader_d3dbc_trace.hpp"
+#include "shader/dxmt9_shader_d3dbc_validator_client.hpp"
 #include "shader/dxmt9_shader_msl_trace.hpp"
 #include "shader/dxmt9_shader_msl_validator_client.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
@@ -225,6 +227,7 @@ struct GateOptions {
   std::string disasmPath;
   std::string certifyAirValidator;
   std::string certifyMslValidator;
+  std::string certifyD3dbcValidator;
   std::optional<u64> filterHash;
   u32 limit = 0u;
   u32 shardIndex = 0u;
@@ -434,6 +437,13 @@ struct MslCertifyStats {
   u64 mslValid = 0;
 };
 
+struct D3dbcCertifyStats {
+  bool enabled = false;
+  u64 attempted = 0;
+  u64 valid = 0;
+  u64 rejected = 0;
+};
+
 struct GateReport {
   BundleProvenance provenance;
   std::string inputDir;
@@ -449,6 +459,7 @@ struct GateReport {
   std::vector<FallbackBucket> fallbacks;
   GpuDiffStats gpuDiff;
   AgxAuditStats agxAudit;
+  D3dbcCertifyStats d3dbcCertify;
   AirCertifyStats airCertify;
   MslCertifyStats mslCertify;
   std::vector<MismatchRecord> mismatches;
@@ -1915,6 +1926,12 @@ void writeReportJson(const fs::path& path, const GateReport& rep) {
       << "    \"insn_ratio_p95\": " << rep.agxAudit.insnRatioP95 << ",\n"
       << "    \"insn_ratio_max\": " << rep.agxAudit.insnRatioMax << "\n"
       << "  },\n"
+      << "  \"d3dbc_certify\": {\n"
+      << "    \"enabled\": " << (rep.d3dbcCertify.enabled ? "true" : "false") << ",\n"
+      << "    \"attempted\": " << rep.d3dbcCertify.attempted << ",\n"
+      << "    \"valid\": " << rep.d3dbcCertify.valid << ",\n"
+      << "    \"rejected\": " << rep.d3dbcCertify.rejected << "\n"
+      << "  },\n"
       << "  \"air_certify\": {\n"
       << "    \"enabled\": " << (rep.airCertify.enabled ? "true" : "false") << ",\n"
       << "    \"attempted\": " << rep.airCertify.attempted << ",\n"
@@ -2000,6 +2017,8 @@ GateOptions parseArgs(int argc, char** argv) {
       opts.pythonPath = needVal(i, "--python");
     else if (arg == "--disasm")
       opts.disasmPath = needVal(i, "--disasm");
+    else if (arg == "--certify-d3dbc")
+      opts.certifyD3dbcValidator = needVal(i, "--certify-d3dbc");
     else if (arg == "--certify-air")
       opts.certifyAirValidator = needVal(i, "--certify-air");
     else if (arg == "--certify-msl")
@@ -2171,6 +2190,45 @@ int runBatchGate(const GateOptions& opts) {
     }
   }
 
+  dxmt9::d3dbc::D3dbcValidatorClient d3dbcCertClient;
+  bool injectedD3dbcCertify = false;
+  if (!opts.certifyD3dbcValidator.empty()) {
+    rep.d3dbcCertify.enabled = true;
+    std::string cErr;
+    if (!d3dbcCertClient.start(opts.certifyD3dbcValidator, &cErr)) {
+      throw std::runtime_error("failed to launch D3DBC validator '" + opts.certifyD3dbcValidator +
+                               "': " + cErr);
+    }
+  }
+
+  auto mutateFirstLowerRawWord = [](std::string& trace) -> bool {
+    std::istringstream iss(trace);
+    std::ostringstream oss;
+    std::string line;
+    bool mutated = false;
+    while (std::getline(iss, line)) {
+      if (!mutated && line.rfind("RAW_WORDS ", 0) == 0) {
+        std::istringstream ls(line);
+        std::vector<std::string> toks;
+        std::string tok;
+        while (ls >> tok) toks.push_back(tok);
+        if (toks.size() >= 3u) {
+          toks[2] = std::to_string(std::stoul(toks[2]) ^ 1u);
+          for (size_t k = 0; k < toks.size(); ++k) {
+            if (k > 0u) oss << ' ';
+            oss << toks[k];
+          }
+          oss << '\n';
+          mutated = true;
+          continue;
+        }
+      }
+      oss << line << '\n';
+    }
+    if (mutated) trace = oss.str();
+    return mutated;
+  };
+
   dxmt9::msl::MslValidatorClient mslCertClient;
   bool injectedMslCertify = false;
   if (!opts.certifyMslValidator.empty()) {
@@ -2253,7 +2311,18 @@ int runBatchGate(const GateOptions& opts) {
     }
     ++decodedShaders;
 
-    IrModule preOptIr = lowerD3dbcToSsaIr(decoded);
+    IrModule preOptIr;
+    LowerTranslationTrace lowerTrace;
+    if (rep.d3dbcCertify.enabled) {
+      const size_t nWords = sh.bytes.size() / sizeof(u32);
+      std::vector<u32> rawWords(nWords);
+      if (nWords > 0u) {
+        std::memcpy(rawWords.data(), sh.bytes.data(), nWords * sizeof(u32));
+      }
+      preOptIr = lowerD3dbcToSsaIrWithTrace(rawWords, decoded, lowerTrace);
+    } else {
+      preOptIr = lowerD3dbcToSsaIr(decoded);
+    }
     IrModule ir = preOptIr;
     OptTranslationTrace optTrace;
     if (rep.mslCertify.enabled) {
@@ -2272,6 +2341,32 @@ int runBatchGate(const GateOptions& opts) {
       continue;
     }
     ++rep.ssaVerified;
+
+    if (rep.d3dbcCertify.enabled) {
+      if (opts.injectMismatch == "certify-d3dbc" && !injectedD3dbcCertify &&
+          !lowerTrace.lowerTraceV1Text.empty()) {
+        injectedD3dbcCertify = mutateFirstLowerRawWord(lowerTrace.lowerTraceV1Text);
+      }
+      ++rep.d3dbcCertify.attempted;
+      const auto verdict = d3dbcCertClient.validateLowerTrace(lowerTrace.lowerTraceV1Text);
+      if (verdict.valid) {
+        ++rep.d3dbcCertify.valid;
+      } else {
+        ++rep.d3dbcCertify.rejected;
+        recordMismatch(rep, {sh.relPath,
+                             toHex64(sh.hash),
+                             sh.isVertex ? "vertex" : "pixel",
+                             sh.modelName,
+                             0u,
+                             "d3dbc_certify_reject",
+                             0u,
+                             0u,
+                             verdict.reason,
+                             {},
+                             {},
+                             1.0f});
+      }
+    }
 
     if (rep.mslCertify.enabled) {
       if (opts.injectMismatch == "certify-msl" && !injectedMslCertify &&
@@ -2745,6 +2840,10 @@ int runBatchGate(const GateOptions& opts) {
             << " vs_clipped=" << rep.gpuDiff.vsVacuousClipped
             << " all_discarded=" << rep.gpuDiff.allDiscardedBoth
             << " vm_checked=" << rep.gpuDiff.vmChecked << " mismatches=" << rep.totalMismatchCount;
+  if (rep.d3dbcCertify.enabled) {
+    std::cout << " d3dbc_certify_valid=" << rep.d3dbcCertify.valid
+              << " d3dbc_certify_rejected=" << rep.d3dbcCertify.rejected;
+  }
   if (rep.airCertify.enabled) {
     std::cout << " air_certify_valid=" << rep.airCertify.valid
               << " air_certify_rejected=" << rep.airCertify.rejected;
@@ -2758,7 +2857,8 @@ int runBatchGate(const GateOptions& opts) {
   std::cout << "\n";
 
   if (rep.airLoadMismatch != 0u || rep.failClosedViolations != 0u || rep.totalMismatchCount != 0u ||
-      rep.airCertify.rejected != 0u || rep.mslCertify.rejected != 0u ||
+      rep.d3dbcCertify.rejected != 0u || rep.airCertify.rejected != 0u ||
+      rep.mslCertify.rejected != 0u ||
       rep.agxAudit.stackRegressions != 0u || rep.agxAudit.todoRegressions != 0u ||
       rep.agxAudit.maskOrZsRegressions != 0u || coveragePct < opts.minAirCoveragePct) {
     return 1;

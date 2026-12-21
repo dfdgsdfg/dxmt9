@@ -1,5 +1,7 @@
 #include "dxmt9_shader_translator.hpp"
 
+#include "dxmt9_shader_d3dbc_trace.hpp"
+#include "dxmt9_shader_d3dbc_validator_client.hpp"
 #include "dxmt9_shader_decoder.hpp"
 #include "dxmt9_shader_msl_trace.hpp"
 #include "dxmt9_shader_msl_validator_client.hpp"
@@ -15,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace dxmt9::translator {
 
@@ -23,6 +26,29 @@ namespace {
 bool useStrictFloatEmulation() noexcept {
   return util::generated::usesStrictFloatEmulation(
       static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
+}
+
+std::vector<std::uint32_t> extractRawWords(const ::dxmt9::core::ShaderRef& shader) {
+  const auto* bc = shader.bytecode();
+  if (!bc) return {};
+  const size_t nWords = bc->bytes.size() / sizeof(std::uint32_t);
+  std::vector<std::uint32_t> words(nWords);
+  if (nWords > 0u) {
+    std::memcpy(words.data(), bc->bytes.data(), nWords * sizeof(std::uint32_t));
+  }
+  return words;
+}
+
+void handleD3dbcCertifyVerdict(bool vertex, std::uint64_t hash,
+                               const d3dbc::D3dbcValidatorVerdict& verdict,
+                               d3dbc::RuntimeD3dbcCertifyMode mode) {
+  if (verdict.valid) return;
+  util::logf(util::LogLevel::Error, "dxmt9-shader-translator",
+             "d3dbc-certify REJECT isVertex=%u hash=0x%016llx reason=%s", vertex ? 1u : 0u,
+             static_cast<unsigned long long>(hash), verdict.reason.c_str());
+  if (mode == d3dbc::RuntimeD3dbcCertifyMode::Strict) {
+    std::abort();
+  }
 }
 
 void handleMslCertifyVerdict(const char* stageName, bool vertex, std::uint64_t hash,
@@ -75,7 +101,17 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
     entry.terminator = ir::Return{};
     ir.blocks.push_back(std::move(entry));
   } else {
-    ir = ir::lowerD3dbcToSsaIr(dec, strictFloat);
+    const auto d3dbcCertifyMode = d3dbc::runtimeD3dbcCertifyMode();
+    if (d3dbcCertifyMode == d3dbc::RuntimeD3dbcCertifyMode::Off) {
+      ir = ir::lowerD3dbcToSsaIr(dec, strictFloat);
+    } else {
+      const auto rawWords = extractRawWords(shader);
+      ir::LowerTranslationTrace lowerTrace;
+      ir = ir::lowerD3dbcToSsaIrWithTrace(rawWords, dec, lowerTrace, strictFloat);
+      handleD3dbcCertifyVerdict(
+          vertex, ir.hash, d3dbc::certifyRuntimeLowerTrace(lowerTrace.lowerTraceV1Text),
+          d3dbcCertifyMode);
+    }
     const auto certifyMode = msl::runtimeMslCertifyMode();
     if (certifyMode == msl::RuntimeMslCertifyMode::Off) {
       ir::optimizeSsaIr(ir);

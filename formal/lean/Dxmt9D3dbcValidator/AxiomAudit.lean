@@ -1,0 +1,72 @@
+import Dxmt9D3dbcValidator
+
+/-!
+# Core-Only Axiom Audit for `Dxmt9D3dbcValidator` (`F-SHADER-5`)
+
+Verifies every headline theorem depends solely on Lean 4 core axioms
+(`propext`, `Classical.choice`, `Quot.sound`) with zero `sorryAx` or custom axioms.
+-/
+
+-- D3dbcDecode (8 theorems)
+#print axioms Dxmt9D3dbcValidator.decodeD3dbcWords_deterministic
+#print axioms Dxmt9D3dbcValidator.decodeD3dbcWords_empty_err
+#print axioms Dxmt9D3dbcValidator.decodeD3dbcWords_invalid_version_err
+#print axioms Dxmt9D3dbcValidator.decodeD3dbcWords_end_stops_before_trailing
+#print axioms Dxmt9D3dbcValidator.decodeD3dbcWords_comment_skip_preserves_rest
+#print axioms Dxmt9D3dbcValidator.decodeD3dbcWords_rejects_tempfloat16
+#print axioms Dxmt9D3dbcValidator.decodeD3dbcWords_rejects_label_reg
+#print axioms Dxmt9D3dbcValidator.decodeD3dbcWords_vs11_implicit_reladdr_no_extra_word
+
+-- D3dbcInline (6 theorems)
+#print axioms Dxmt9D3dbcValidator.inlineD3dbcSubroutines_no_labels_id
+#print axioms Dxmt9D3dbcValidator.inlineD3dbcSubroutines_deterministic
+#print axioms Dxmt9D3dbcValidator.inlineD3dbcSubroutines_rejects_recursive_call
+#print axioms Dxmt9D3dbcValidator.inlineD3dbcSubroutines_rejects_duplicate_label
+#print axioms Dxmt9D3dbcValidator.inlineD3dbcSubroutines_rejects_missing_ret
+#print axioms Dxmt9D3dbcValidator.inlineD3dbcSubroutines_eliminates_labels_and_calls
+
+-- D3dbcLang (6 theorems)
+#print axioms Dxmt9D3dbcValidator.evalD3dbc_fuel_mono
+#print axioms Dxmt9D3dbcValidator.evalD3dbc_deterministic
+#print axioms Dxmt9D3dbcValidator.evalD3dbcStrictMul_zero_absorbs
+#print axioms Dxmt9D3dbcValidator.evalD3dbcWriteMask_preserves_unmasked
+#print axioms Dxmt9D3dbcValidator.evalD3dbcPredSelect_false_preserves_prev
+#print axioms Dxmt9D3dbcValidator.evalD3dbcSrcMod_neg_involutive
+
+-- LowerSym (11 theorems)
+#print axioms Dxmt9D3dbcValidator.lowerSymEquiv_refl
+#print axioms Dxmt9D3dbcValidator.lowerSymEquiv_symm
+#print axioms Dxmt9D3dbcValidator.evalSymS_normLowerSymS
+#print axioms Dxmt9D3dbcValidator.evalSymS_normLowerSymS_bNot_bool
+#print axioms Dxmt9D3dbcValidator.evalSymS_normLowerSymS_select_true
+#print axioms Dxmt9D3dbcValidator.evalSymS_normLowerSymS_select_false
+#print axioms Dxmt9D3dbcValidator.evalSymS_scalarFastPath_eq_vector
+#print axioms Dxmt9D3dbcValidator.evalSymS_strictMul_eq_select
+#print axioms Dxmt9D3dbcValidator.evalSymS_lit_specular_guard
+#print axioms Dxmt9D3dbcValidator.evalSymS_texkill_sm1_ignores_w
+#print axioms Dxmt9D3dbcValidator.evalSymS_ps1_shift_scale
+
+-- LowerValidator (7 theorems)
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_ok_iff
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_decode_exact
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_decls_sound
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_step_lane_sound
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_sound
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_obs_unique
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_d3dbc_obs_unique
+
+-- NegativeControls (14 theorems)
+#print axioms Dxmt9D3dbcValidator.nc_bad_version_vs10
+#print axioms Dxmt9D3dbcValidator.nc_tempfloat16_rejected
+#print axioms Dxmt9D3dbcValidator.nc_label_reg_rejected
+#print axioms Dxmt9D3dbcValidator.nc_recursive_call_rejected
+#print axioms Dxmt9D3dbcValidator.nc_cpp_decode_drift_rejected
+#print axioms Dxmt9D3dbcValidator.nc_wrong_src_mod_rejected
+#print axioms Dxmt9D3dbcValidator.nc_wrong_writemask_rejected
+#print axioms Dxmt9D3dbcValidator.nc_missing_sat_rejected
+#print axioms Dxmt9D3dbcValidator.nc_sm1_texkill_w_rejected
+#print axioms Dxmt9D3dbcValidator.nc_lit_missing_sy_guard_rejected
+#print axioms Dxmt9D3dbcValidator.nc_missing_strict_mul_guard_rejected
+#print axioms Dxmt9D3dbcValidator.nc_loop_missing_dirty_phi_rejected
+#print axioms Dxmt9D3dbcValidator.nc_wrong_output_sat_rejected
+#print axioms Dxmt9D3dbcValidator.nc_wrong_loop_clamp_rejected

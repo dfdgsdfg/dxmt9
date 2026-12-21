@@ -22,6 +22,8 @@
 #include "shader/dxmt9_ffp_ir_lower.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_air_validator_client.hpp"
+#include "shader/dxmt9_shader_d3dbc_trace.hpp"
+#include "shader/dxmt9_shader_d3dbc_validator_client.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_msl_trace.hpp"
 #include "shader/dxmt9_shader_msl_validator_client.hpp"
@@ -881,7 +883,31 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     auto dec = translator::detail_::translateD3DBytecodeToShaderIR(shader, isVertex, shaderSource);
     const bool strictFloat = util::generated::usesStrictFloatEmulation(
         static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
-    auto irMod = ir::lowerD3dbcToSsaIr(dec, strictFloat);
+    const auto d3dbcCertifyMode = d3dbc::runtimeD3dbcCertifyMode();
+    ir::IrModule irMod;
+    if (d3dbcCertifyMode == d3dbc::RuntimeD3dbcCertifyMode::Off) {
+      irMod = ir::lowerD3dbcToSsaIr(dec, strictFloat);
+    } else {
+      std::vector<u32> rawWords;
+      if (const auto* bc = shader.bytecode()) {
+        const size_t nWords = bc->bytes.size() / sizeof(u32);
+        rawWords.resize(nWords);
+        if (nWords > 0u) {
+          std::memcpy(rawWords.data(), bc->bytes.data(), nWords * sizeof(u32));
+        }
+      }
+      ir::LowerTranslationTrace lowerTrace;
+      irMod = ir::lowerD3dbcToSsaIrWithTrace(rawWords, dec, lowerTrace, strictFloat);
+      const auto verdict = d3dbc::certifyRuntimeLowerTrace(lowerTrace.lowerTraceV1Text);
+      if (!verdict.valid) {
+        util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
+                   "d3dbc-certify REJECT isVertex=%u hash=0x%016llx reason=%s", isVertex ? 1u : 0u,
+                   static_cast<unsigned long long>(irMod.hash), verdict.reason.c_str());
+        if (d3dbcCertifyMode == d3dbc::RuntimeD3dbcCertifyMode::Strict) {
+          std::abort();
+        }
+      }
+    }
     if (!ir::verifyIr(irMod)) {
       return {};
     }

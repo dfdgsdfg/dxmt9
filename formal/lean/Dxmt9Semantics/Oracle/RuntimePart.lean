@@ -268,6 +268,31 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{f} {l} {r} {s} {bool01 hr} {bool01 ir}"
         | _, _, _, _, _, _ => "ERR"
       else "ERR"
+    | "D3DBC_LOWER" =>
+      -- D3DBC_LOWER <tok> <op> <isVs01> <maj> <min> <rawType> <ctrl> <rawMask> <regKind> <regIdx>
+      --   -> <rtype> <ridx> <swz0> <swz1> <swz2> <swz3> <smod> <dmod> <wmask> <rel01> <bcast01>
+      --      <ver01> <kindOrd> <wf01> <ssawf01> <mrows> <mdot> <tex01> <legtex01> <dcltt> <cmpop> <effm>
+      if toks.size == 11 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?, toks[5]!.toNat?,
+              toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?, toks[9]!.toNat?, toks[10]!.toNat? with
+        | some tok, some op, some vs, some maj, some min,
+          some rt, some ctrl, some rmask, some rk, some ri =>
+          s!"{d3dbcDecodeRegisterType tok} {d3dbcDecodeRegisterIndex tok} " ++
+          s!"{d3dbcDecodeSwizzleLane tok 0} {d3dbcDecodeSwizzleLane tok 1} " ++
+          s!"{d3dbcDecodeSwizzleLane tok 2} {d3dbcDecodeSwizzleLane tok 3} " ++
+          s!"{d3dbcDecodeSourceModifier tok} {d3dbcDecodeDestModifier tok} " ++
+          s!"{d3dbcDecodeWriteMask tok} {bool01 (d3dbcHasRelAddrBit tok)} " ++
+          s!"{bool01 (d3dbcIsScalarBroadcastSwizzle tok)} " ++
+          s!"{bool01 (d3dbcDecodeVersionSupported (vs != 0) maj min)} " ++
+          s!"{d3dbcDecodeRegisterKindOrd rt (vs != 0)} " ++
+          s!"{bool01 (d3dbcOpcodeWritesFirstOperand op)} " ++
+          s!"{bool01 (d3dbcSsaOpcodeWritesFirstOperand op)} " ++
+          s!"{d3dbcMatrixConstantRows op} {d3dbcMatrixDotLanes op} " ++
+          s!"{bool01 (d3dbcIsTextureSampleOpcode op)} {bool01 (d3dbcIsLegacyTextureSampleOpcode op)} " ++
+          s!"{d3dbcDecodeDclTextureTypeOrd tok} {d3dbcCompareControlToBinOpOrd ctrl} " ++
+          s!"{d3dbcResolveEffectiveWriteMask rmask rk ri}"
+        | _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
     | "SC_PRESENT_ROUTE" =>
       -- SC_PRESENT_ROUTE <isPrim01> <hasRec01> <hasDirty01> <hasBb0> -> <routeId>
       if toks.size == 5 then

@@ -120,6 +120,16 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.D3dbc.d3dbc_operand_is_register_framing_exact
 #print axioms Dxmt9Semantics.D3dbc.d3dbc_predicated_sm2_includes_predicate_token
 #print axioms Dxmt9Semantics.D3dbc.d3dbc_sm2_word_budget_rules
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_bitfield_bounds
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_broadcast_swizzle_all_lanes_eq
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_version_supported_exact
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_register_kind_total_and_safe
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_ssa_writes_first_superset
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_matrix_rows_and_dot_lanes_exact
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_texture_sample_opcodes_exact
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_dcl_texture_type_bounds
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_compare_control_bijection
+#print axioms Dxmt9Semantics.D3dbc.d3dbc_effective_write_mask_scalar_rules
 
 -- Phase B.5 (R-VERIF-27): FFP TSS, TexGen & Material Color Source Semantics
 #print axioms Dxmt9Semantics.Ffp.ffp_arg_flags_alpha_rep_then_comp

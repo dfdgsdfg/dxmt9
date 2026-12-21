@@ -77,3 +77,16 @@ test('dxmt9-shader-msl-certified-validation-spec', shader_msl_certified_validati
                        'formal/lean/.lake/build/bin/dxmt9-shader-msl-validator')],
      env: dxmt9_native_test_env,
      suite: ['verification', 'cpu'])
+
+shader_d3dbc_certified_validation_spec = executable(
+  'dxmt9-shader-d3dbc-certified-validation-spec',
+  ['shader_d3dbc_certified_validation_spec.cpp'],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-shader-d3dbc-certified-validation-spec', shader_d3dbc_certified_validation_spec,
+     args: [join_paths(meson.project_source_root(),
+                       'formal/lean/.lake/build/bin/dxmt9-shader-d3dbc-validator')],
+     env: dxmt9_native_test_env,
+     suite: ['verification', 'cpu'])

@@ -134,6 +134,11 @@ test('dxmt9-verify-lean-msl-validator', bash, args: [verify_lean_msl_validator_s
      suite: ['verification', 'scripts', 'cpu'],
      is_parallel: false,
      timeout: 180)
+verify_lean_d3dbc_validator_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_lean_d3dbc_validator.sh')
+test('dxmt9-verify-lean-d3dbc-validator', bash, args: [verify_lean_d3dbc_validator_script],
+     suite: ['verification', 'scripts', 'cpu'],
+     is_parallel: false,
+     timeout: 180)
 test('dxmt9-manifest-check', bash,
      args: [join_paths(meson.project_source_root(), 'scripts/check/check_manifest.sh')],
      suite: ['audits', 'scripts'],

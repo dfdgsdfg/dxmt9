@@ -568,4 +568,72 @@ inline constexpr int kDsyScreenPolarity = 1;
   return 0xFFu;
 }
 
+// ============================================================================
+// F-SHADER-5.1: Tight-Coupled D3DBC -> SSA IR Lowering SSOT
+// ============================================================================
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcIsScalarBroadcastSwizzle
+[[nodiscard]] inline constexpr bool d3dbcIsScalarBroadcastSwizzle(std::uint32_t tok) noexcept {
+  return ((((((tok) >> (16u))) & (255u))) == (((((((tok) >> (16u))) & (3u))) * (85u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcSsaOpcodeWritesFirstOperand
+[[nodiscard]] inline constexpr bool d3dbcSsaOpcodeWritesFirstOperand(std::uint32_t opcode) noexcept {
+  const auto extra1_0 = ((((((((((((((((opcode) == (46u))) || (((opcode) == (64u))))) || (((opcode) == (67u))))) || (((opcode) == (68u))))) || (((opcode) == (69u))))) || (((opcode) == (70u))))) || (((opcode) == (72u))))) || (((opcode) == (74u))));
+  const auto extra2_1 = ((((((((((((((((opcode) == (76u))) || (((opcode) == (77u))))) || (((opcode) == (82u))))) || (((opcode) == (83u))))) || (((opcode) == (85u))))) || (((opcode) == (86u))))) || (((opcode) == (89u))))) || (((opcode) == (94u))));
+  return ((([&]() constexpr noexcept { const auto g1_2 = ((((((((((((((((((((((opcode) == (1u))) || (((opcode) == (2u))))) || (((opcode) == (3u))))) || (((opcode) == (4u))))) || (((opcode) == (5u))))) || (((opcode) == (6u))))) || (((opcode) == (7u))))) || (((opcode) == (8u))))) || (((opcode) == (9u))))) || (((opcode) == (10u))))) || (((opcode) == (11u)))); return ([&]() constexpr noexcept { const auto g2_3 = ((((((((((((((((((((((opcode) == (12u))) || (((opcode) == (13u))))) || (((opcode) == (14u))))) || (((opcode) == (15u))))) || (((opcode) == (16u))))) || (((opcode) == (17u))))) || (((opcode) == (18u))))) || (((opcode) == (19u))))) || (((opcode) == (20u))))) || (((opcode) == (21u))))) || (((opcode) == (22u)))); return ([&]() constexpr noexcept { const auto g3_4 = ((((((((((((((((((((((opcode) == (23u))) || (((opcode) == (24u))))) || (((opcode) == (32u))))) || (((opcode) == (33u))))) || (((opcode) == (34u))))) || (((opcode) == (35u))))) || (((opcode) == (36u))))) || (((opcode) == (37u))))) || (((opcode) == (47u))))) || (((opcode) == (48u))))) || (((opcode) == (66u)))); return ([&]() constexpr noexcept { const auto g4_5 = ((((((((((((((((((((opcode) == (78u))) || (((opcode) == (79u))))) || (((opcode) == (80u))))) || (((opcode) == (81u))))) || (((opcode) == (88u))))) || (((opcode) == (90u))))) || (((opcode) == (91u))))) || (((opcode) == (92u))))) || (((opcode) == (93u))))) || (((opcode) == (95u)))); return ((((g1_2) || (g2_3))) || (((g3_4) || (g4_5)))); }()); }()); }()); }())) || (((extra1_0) || (extra2_1))));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcMatrixDotLanes
+[[nodiscard]] inline constexpr std::uint32_t d3dbcMatrixDotLanes(std::uint32_t opcode) noexcept {
+  if ((((opcode) == (20u))) || (((opcode) == (21u)))) {
+    return static_cast<std::uint32_t>(4u);
+  } else {
+    if ((((((opcode) == (22u))) || (((opcode) == (23u))))) || (((opcode) == (24u)))) {
+      return static_cast<std::uint32_t>(3u);
+    } else {
+      return static_cast<std::uint32_t>(0u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcCompareControlToBinOpOrd
+[[nodiscard]] inline constexpr std::uint32_t d3dbcCompareControlToBinOpOrd(std::uint32_t controls) noexcept {
+  const auto c_0 = ((controls) & (15u));
+  if ((c_0) == (1u)) {
+    return static_cast<std::uint32_t>(11u);
+  } else {
+    if ((c_0) == (2u)) {
+      return static_cast<std::uint32_t>(9u);
+    } else {
+      if ((c_0) == (3u)) {
+        return static_cast<std::uint32_t>(12u);
+      } else {
+        if ((c_0) == (4u)) {
+          return static_cast<std::uint32_t>(13u);
+        } else {
+          if ((c_0) == (5u)) {
+            return static_cast<std::uint32_t>(10u);
+          } else {
+            if ((c_0) == (6u)) {
+              return static_cast<std::uint32_t>(14u);
+            } else {
+              return static_cast<std::uint32_t>(9u);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcResolveEffectiveWriteMask
+[[nodiscard]] inline constexpr std::uint32_t d3dbcResolveEffectiveWriteMask(std::uint32_t rawMask, std::uint32_t regKindOrd, std::uint32_t regIndex) noexcept {
+  if ((((regKindOrd) == (9u))) || (((((regKindOrd) == (4u))) && (((regIndex) > (0u)))))) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    return static_cast<std::uint32_t>(((rawMask) & (15u)));
+  }
+}
+
 }  // namespace dxmt9::shaders::generated

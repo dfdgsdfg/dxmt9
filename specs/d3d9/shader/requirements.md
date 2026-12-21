@@ -1117,3 +1117,61 @@ Traceability: `R-CORE-SHADER-5.*`, `R-CORE-SHADER-9.*`–`12.*`,
   `dxmt9-shader-air-batch-gate --certify-msl`. The suite MUST prove at least
   12 Lean negative-control theorems and verify at least 10 live C++ trace
   mutations reject with `REJECT`.
+
+### 14.8 D3DBC Decoder & SSA IR Lowering Formal Reflection and Certified Validation (`F-SHADER-5`, implemented)
+
+Traceability: `R-CORE-SHADER-1.*`–`2.*`, `R-CORE-SHADER-9.*`–`12.*`,
+`formal/lean/Dxmt9Semantics/D3dbcSemantics.lean`,
+`formal/lean/Dxmt9D3dbcValidator/*.lean`,
+`dxmt9-shader-d3dbc-validator`,
+`src/d3d9/wire/generated/d3d9_shader_validate_tables.generated.hpp`,
+`src/dxmt9/shader/generated/dxmt9_shader_semantics_tables.generated.hpp`,
+`src/dxmt9/shader/dxmt9_shader_{decoder,ssa_lower,d3dbc_trace,d3dbc_validator_client}.cpp`,
+`tests/verification/property/shader_d3dbc_certified_validation_spec.cpp`.
+
+- **F-SHADER-5.1 (Tight-Coupled D3DBC Token & Lowering SSOT Reflection)**:
+  Bitfield decoders (`d3dbcDecodeRegisterType`, `d3dbcDecodeRegisterIndex`,
+  `d3dbcDecodeSwizzleLane`, `d3dbcDecodeSourceModifier`,
+  `d3dbcDecodeDestModifier`, `d3dbcDecodeWriteMask`, `d3dbcHasRelAddrBit`,
+  `d3dbcIsScalarBroadcastSwizzle`), version gating
+  (`d3dbcDecodeVersionSupported`), total register-kind classification
+  (`d3dbcDecodeRegisterKindOrd`), opcode write/texture/matrix tables,
+  compare-control mappings, and effective write-mask rules MUST be defined in
+  `Dxmt9Semantics.D3dbcSemantics`, proved core-only, kernel-extracted via
+  `dxmt9_cpp_fn%` into `d3d9_shader_validate_tables.generated.hpp` and
+  `dxmt9_shader_semantics_tables.generated.hpp`, and called directly by
+  `dxmt9_shader_decoder.cpp` and `dxmt9_shader_ssa_lower.cpp` with zero drift.
+- **F-SHADER-5.2 (Independent Raw D3DBC Decoding & Acyclic Subroutine Inlining Certification)**:
+  `Dxmt9D3dbcValidator` MUST independently re-decode raw `u32[]` bytecode
+  (`decodeD3dbcWords`, including SM2+ word budget, synthetic +1 relative-address
+  handling, `vs_1_1` implicit `a0.x`, `COMMENT`/`PHASE`/`END`, `TEMPFLOAT16` /
+  `LABEL` rejection, and `DCL` texture-type / vertex-usage validation) and
+  re-run acyclic subroutine inlining (`inlineD3dbcSubroutines`), asserting exact
+  equality against the C++ decoder's `ShaderIR`.
+- **F-SHADER-5.3 (D3DBC Register-Machine Semantics & Certified SSA IR Lowering Validation)**:
+  `Dxmt9D3dbcValidator` MUST define an independent D3D9 register-machine
+  operational semantics `evalD3dbc`, a proved symbolic lowering normalizer
+  `normLowerSymS`, and an O(N) anchor-step lockstep validator
+  `validateD3dbcToIr` (`LOWER_TRACE_V1`), certifying declarations (`def*`,
+  `hasRuntimeConstWrites`, relative-indexed `scratches`, inputs/outputs/samplers),
+  per-instruction ALU/tex/modifier/mask/predication/shift/`strictFloatEmulation`
+  semantics across all lowered D3DBC opcodes, structured CFG (`IF`/`IFC`,
+  `LOOP`/`REP` with `[0, 255]` clamp and complete `dirtyRegs` header `Phi`s,
+  `BREAK`/`BREAKC`/`BREAKP`, `CALL`/`CALL_RET`, `RET`, `DEAD_SKIP`), merge
+  `Phi` parity, and epilogue `StoreOutput` (including SM 1.x `r0 -> oC0` and
+  output saturation), proving `validateD3dbcToIr_decode_exact`,
+  `validateD3dbcToIr_decls_sound`, `validateD3dbcToIr_step_lane_sound`,
+  `validateD3dbcToIr_sound`, and `validateD3dbcToIr_obs_unique`. *Boundary:*
+  Full mutual-induction big-step simulation (`evalD3dbc -> evalIr`) across
+  arbitrary nested loops/calls is tracked as a future strengthening, and
+  ground-truth alignment of `evalD3dbc` against Microsoft D3D9 / `vkd3d-shader`
+  rests on differential VM, GPU, and corpus oracles.
+- **F-SHADER-5.4 (Zero-Overhead Trace Hook, Opt-In Runtime Gate & Negative Controls)**:
+  Production `lowerD3dbcToSsaIr` MUST remain zero-overhead when certification is
+  off while exposing `lowerD3dbcToSsaIrWithTrace` consumed by persistent IPC
+  client `D3dbcValidatorClient` and opt-in `DXMT9_CERTIFY_D3DBC` /
+  `DXMT9_CERTIFY_D3DBC_VALIDATOR` in `dxmt9_shader_translator.cpp` and
+  `dxmt9_pipeline_cache.mm`, corpus runner `--certify-d3dbc`, and
+  `dxmt9-shader-air-batch-gate --certify-d3dbc`. The suite MUST prove at least
+  14 Lean negative-control theorems and verify at least 12 live C++ mutated
+  traces reject with `REJECT`.

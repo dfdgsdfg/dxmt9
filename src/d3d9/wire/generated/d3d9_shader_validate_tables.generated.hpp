@@ -360,4 +360,181 @@ enum class D3dbcStrictRegKind : std::uint8_t {
   return d3dbcResolveStreamSkipWords(opcode, isVertex, major, minor, encodedInstLen);
 }
 
+// ============================================================================
+// F-SHADER-5.1: Tight-Coupled D3DBC Token, Register-Kind & Opcode SSOT
+// ============================================================================
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeRegisterType
+[[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeRegisterType(std::uint32_t tok) noexcept {
+  return static_cast<std::uint32_t>(((((((tok) >> (28u))) & (7u))) | (((((((tok) >> (11u))) & (3u))) << (3u)))));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeRegisterIndex
+[[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeRegisterIndex(std::uint32_t tok) noexcept {
+  return static_cast<std::uint32_t>(((tok) & (2047u)));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeSwizzleLane
+[[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeSwizzleLane(std::uint32_t tok, std::uint32_t lane) noexcept {
+  return static_cast<std::uint32_t>(((((tok) >> (((16u) + (((((lane) & (3u))) * (2u))))))) & (3u)));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeSourceModifier
+[[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeSourceModifier(std::uint32_t tok) noexcept {
+  return static_cast<std::uint32_t>(((((tok) >> (24u))) & (15u)));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeDestModifier
+[[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeDestModifier(std::uint32_t tok) noexcept {
+  return static_cast<std::uint32_t>(((((tok) >> (20u))) & (15u)));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeWriteMask
+[[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeWriteMask(std::uint32_t tok) noexcept {
+  return static_cast<std::uint32_t>(((((tok) >> (16u))) & (15u)));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcHasRelAddrBit
+[[nodiscard]] inline constexpr bool d3dbcHasRelAddrBit(std::uint32_t tok) noexcept {
+  return ((((((tok) >> (13u))) & (1u))) != (0u));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeVersionSupported
+[[nodiscard]] inline constexpr bool d3dbcDecodeVersionSupported(bool isVertex, std::uint32_t major, std::uint32_t minor) noexcept {
+  return ((((isVertex) && (((((((major) == (1u))) && (((minor) == (1u))))) || (((((major) >= (2u))) && (((major) <= (3u))))))))) || ((((((!(isVertex))) && (((major) >= (1u))))) && (((major) <= (3u))))));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeRegisterKindOrd
+[[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeRegisterKindOrd(std::uint32_t rawType, bool isVertex) noexcept {
+  if ((rawType) == (0u)) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    if ((rawType) == (1u)) {
+      return static_cast<std::uint32_t>(1u);
+    } else {
+      if ((rawType) == (2u)) {
+        return static_cast<std::uint32_t>(2u);
+      } else {
+        if ((rawType) == (3u)) {
+          if (isVertex) {
+            return static_cast<std::uint32_t>(3u);
+          } else {
+            return static_cast<std::uint32_t>(6u);
+          }
+        } else {
+          if ((rawType) == (4u)) {
+            return static_cast<std::uint32_t>(4u);
+          } else {
+            if ((rawType) == (5u)) {
+              return static_cast<std::uint32_t>(5u);
+            } else {
+              if ((rawType) == (6u)) {
+                return static_cast<std::uint32_t>(6u);
+              } else {
+                if ((rawType) == (7u)) {
+                  return static_cast<std::uint32_t>(7u);
+                } else {
+                  if ((rawType) == (8u)) {
+                    return static_cast<std::uint32_t>(8u);
+                  } else {
+                    if ((rawType) == (9u)) {
+                      return static_cast<std::uint32_t>(9u);
+                    } else {
+                      if ((rawType) == (10u)) {
+                        return static_cast<std::uint32_t>(10u);
+                      } else {
+                        if ((((((rawType) == (11u))) || (((rawType) == (12u))))) || (((rawType) == (13u)))) {
+                          return static_cast<std::uint32_t>(2u);
+                        } else {
+                          if ((rawType) == (14u)) {
+                            return static_cast<std::uint32_t>(11u);
+                          } else {
+                            if ((rawType) == (15u)) {
+                              return static_cast<std::uint32_t>(12u);
+                            } else {
+                              if ((rawType) == (16u)) {
+                                return static_cast<std::uint32_t>(16u);
+                              } else {
+                                if ((rawType) == (17u)) {
+                                  return static_cast<std::uint32_t>(13u);
+                                } else {
+                                  if ((rawType) == (18u)) {
+                                    return static_cast<std::uint32_t>(17u);
+                                  } else {
+                                    if ((rawType) == (19u)) {
+                                      return static_cast<std::uint32_t>(14u);
+                                    } else {
+                                      return static_cast<std::uint32_t>(15u);
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcOpcodeWritesFirstOperand
+[[nodiscard]] inline constexpr bool d3dbcOpcodeWritesFirstOperand(std::uint32_t opcode) noexcept {
+  const auto g1_0 = ((((((((((((((((((((((opcode) == (1u))) || (((opcode) == (2u))))) || (((opcode) == (3u))))) || (((opcode) == (4u))))) || (((opcode) == (5u))))) || (((opcode) == (6u))))) || (((opcode) == (7u))))) || (((opcode) == (8u))))) || (((opcode) == (9u))))) || (((opcode) == (10u))))) || (((opcode) == (11u))));
+  const auto g2_1 = ((((((((((((((((((((((opcode) == (12u))) || (((opcode) == (13u))))) || (((opcode) == (14u))))) || (((opcode) == (15u))))) || (((opcode) == (16u))))) || (((opcode) == (17u))))) || (((opcode) == (18u))))) || (((opcode) == (19u))))) || (((opcode) == (20u))))) || (((opcode) == (21u))))) || (((opcode) == (22u))));
+  const auto g3_2 = ((((((((((((((((((((((opcode) == (23u))) || (((opcode) == (24u))))) || (((opcode) == (32u))))) || (((opcode) == (33u))))) || (((opcode) == (34u))))) || (((opcode) == (35u))))) || (((opcode) == (36u))))) || (((opcode) == (37u))))) || (((opcode) == (47u))))) || (((opcode) == (48u))))) || (((opcode) == (66u))));
+  const auto g4_3 = ((((((((((((((((((((opcode) == (78u))) || (((opcode) == (79u))))) || (((opcode) == (80u))))) || (((opcode) == (81u))))) || (((opcode) == (88u))))) || (((opcode) == (90u))))) || (((opcode) == (91u))))) || (((opcode) == (92u))))) || (((opcode) == (93u))))) || (((opcode) == (95u))));
+  return ((((g1_0) || (g2_1))) || (((g3_2) || (g4_3))));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcMatrixConstantRows
+[[nodiscard]] inline constexpr std::uint32_t d3dbcMatrixConstantRows(std::uint32_t opcode) noexcept {
+  if ((((opcode) == (20u))) || (((opcode) == (22u)))) {
+    return static_cast<std::uint32_t>(4u);
+  } else {
+    if ((((opcode) == (21u))) || (((opcode) == (23u)))) {
+      return static_cast<std::uint32_t>(3u);
+    } else {
+      if ((opcode) == (24u)) {
+        return static_cast<std::uint32_t>(2u);
+      } else {
+        return static_cast<std::uint32_t>(1u);
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcIsTextureSampleOpcode
+[[nodiscard]] inline constexpr bool d3dbcIsTextureSampleOpcode(std::uint32_t opcode) noexcept {
+  return ((((((opcode) == (66u))) || (((opcode) == (93u))))) || (((opcode) == (95u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcIsLegacyTextureSampleOpcode
+[[nodiscard]] inline constexpr bool d3dbcIsLegacyTextureSampleOpcode(std::uint32_t opcode) noexcept {
+  const auto g1_0 = ((((((((((((opcode) == (66u))) || (((opcode) == (67u))))) || (((opcode) == (68u))))) || (((opcode) == (69u))))) || (((opcode) == (70u))))) || (((opcode) == (72u))));
+  const auto g2_1 = ((((((((((opcode) == (74u))) || (((opcode) == (76u))))) || (((opcode) == (77u))))) || (((opcode) == (82u))))) || (((opcode) == (83u))));
+  return ((g1_0) || (g2_1));
+}
+
+// @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeDclTextureTypeOrd
+[[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeDclTextureTypeOrd(std::uint32_t token) noexcept {
+  const auto tt_0 = ((((token) >> (27u))) & (15u));
+  if ((tt_0) == (3u)) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    if ((tt_0) == (4u)) {
+      return static_cast<std::uint32_t>(2u);
+    } else {
+      return static_cast<std::uint32_t>(0u);
+    }
+  }
+}
+
 }  // namespace dxmt9::d3d9::generated
