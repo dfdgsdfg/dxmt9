@@ -578,6 +578,55 @@ pub fn ring_proof_sequence(commands: &[RingProofCommand]) -> RingProofResult {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
+pub struct RingLifecycleCommand {
+    pub op: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RingLifecycleResult {
+    pub steps: u64,
+    pub direct_slab_switches: u64,
+    pub direct_slab_aborts: u64,
+    pub low4gb_pool_hits: u64,
+    pub low4gb_pool_evictions: u64,
+    pub ingress_publishes: u64,
+    pub ingress_deferred_retries: u64,
+    pub ingress_reset_drains: u64,
+    pub ingress_upload_catchups: u64,
+    pub const_cache_hits: u64,
+    pub const_cache_cross_cb_reuses: u64,
+    pub const_static_promotions: u64,
+    pub const_wrap_epochs: u64,
+    pub present_frames_presented: u64,
+    pub present_stale_drops: u64,
+    pub present_gen_bumps: u64,
+    pub alloc_ring_reclaims: u64,
+    pub alloc_ring_grows: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_ring_lifecycle")]
+extern "C" {
+    fn dxmt9_ephyra_ring_lifecycle(
+        commands: *const RingLifecycleCommand,
+        count: usize,
+    ) -> RingLifecycleResult;
+}
+
+pub fn ring_lifecycle_sequence(commands: &[RingLifecycleCommand]) -> RingLifecycleResult {
+    unsafe { dxmt9_ephyra_ring_lifecycle(commands.as_ptr(), commands.len()) }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SsaOptDiffCommand {
     pub topology: u32,
     pub op_count: u32,

@@ -76,6 +76,18 @@ direct_wire_queue_spec = executable(
 )
 test('dxmt9-direct-wire-queue-spec', direct_wire_queue_spec, suite: ['metal', 'cpu'])
 
+ring_concurrency_stress_spec = executable(
+  'dxmt9-ring-concurrency-stress-spec', 'ring_concurrency_stress_spec.cpp',
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_runtime_root_inc,
+    dxmt9_d3d9_wire_inc,
+    dxmt9_util_internal_inc,
+  ],
+  dependencies: [dependency('threads'), dxmt9_direct_wire_cpu_test_dep],
+)
+test('dxmt9-ring-concurrency-stress-spec', ring_concurrency_stress_spec, suite: ['metal', 'cpu'])
+
 direct_wire_storage_spec = executable(
   'dxmt9-direct-wire-storage-spec', 'direct_wire_storage_spec.cpp',
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],

@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <optional>
 #include <utility>
-#include <vector>
 
 namespace dxmt9::d3d9::devicec {
 
@@ -104,19 +103,19 @@ public:
   // returns `std::nullopt`. `misses_` is incremented only when `size`
   // was itself poolable (an oversized request never touches the pool at
   // all, so it is not a pool "miss").
-  std::optional<Block> tryAcquire(size_t size) {
+  std::optional<Block> tryAcquire(size_t size) noexcept {
     const size_t capacity = bucketCapacityFor(size);
     if (capacity == 0) {
       return std::nullopt;
     }
     const int idx = bucketIndexForCapacity(capacity);
     auto& bucket = buckets_[static_cast<size_t>(idx)];
-    if (bucket.empty()) {
+    if (bucket.count == 0) {
       ++misses_;
       return std::nullopt;
     }
-    Block block = std::move(bucket.back());
-    bucket.pop_back();
+    Block block = std::move(bucket.items[--bucket.count]);
+    bucket.items[bucket.count] = Block{};
     totalBytes_ -= capacity;
     ++hits_;
     return block;
@@ -128,18 +127,18 @@ public:
   // bucket sizes, the matching bucket is already at
   // `kMaxBlocksPerBucket`, or accepting it would exceed
   // `kMaxTotalBytes`; the caller must free such a block directly.
-  bool tryRelease(size_t blockCapacity, Block block) {
+  bool tryRelease(size_t blockCapacity, Block block) noexcept {
     const int idx = bucketIndexForCapacity(blockCapacity);
     if (idx < 0) {
       ++evictions_;
       return false;
     }
     auto& bucket = buckets_[static_cast<size_t>(idx)];
-    if (bucket.size() >= kMaxBlocksPerBucket || totalBytes_ + blockCapacity > kMaxTotalBytes) {
+    if (bucket.count >= kMaxBlocksPerBucket || totalBytes_ + blockCapacity > kMaxTotalBytes) {
       ++evictions_;
       return false;
     }
-    bucket.push_back(std::move(block));
+    bucket.items[bucket.count++] = std::move(block);
     totalBytes_ += blockCapacity;
     return true;
   }
@@ -149,12 +148,12 @@ public:
   size_t evictions() const noexcept { return evictions_; }
   size_t totalBytes() const noexcept { return totalBytes_; }
 
-  size_t blockCountForTest(size_t capacity) const {
+  size_t blockCountForTest(size_t capacity) const noexcept {
     const int idx = bucketIndexForCapacity(capacity);
     if (idx < 0) {
       return 0;
     }
-    return buckets_[static_cast<size_t>(idx)].size();
+    return buckets_[static_cast<size_t>(idx)].count;
   }
 
   // Drops every stored block via `freeFn(Block&)`, for pool teardown /
@@ -163,16 +162,21 @@ public:
   template <typename FreeFn>
   void releaseAll(FreeFn&& freeFn) {
     for (auto& bucket : buckets_) {
-      for (auto& block : bucket) {
-        freeFn(block);
+      for (size_t i = 0; i < bucket.count; ++i) {
+        freeFn(bucket.items[i]);
+        bucket.items[i] = Block{};
       }
-      bucket.clear();
+      bucket.count = 0;
     }
     totalBytes_ = 0;
   }
 
 private:
-  std::array<std::vector<Block>, kNumBuckets> buckets_{};
+  struct Bucket {
+    std::array<Block, kMaxBlocksPerBucket> items{};
+    size_t count = 0;
+  };
+  std::array<Bucket, kNumBuckets> buckets_{};
   size_t totalBytes_ = 0;
   size_t hits_ = 0;
   size_t misses_ = 0;
