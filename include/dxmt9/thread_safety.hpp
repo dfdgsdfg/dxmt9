@@ -10,6 +10,9 @@
 
 #define DXMT9_GUARDED_BY(mutex) DXMT9_THREAD_ATTRIBUTE(guarded_by(mutex))
 #define DXMT9_REQUIRES(...) DXMT9_THREAD_ATTRIBUTE(requires_capability(__VA_ARGS__))
+#define DXMT9_REQUIRES_SHARED(...) DXMT9_THREAD_ATTRIBUTE(requires_shared_capability(__VA_ARGS__))
+#define DXMT9_ACQUIRED_AFTER(...) DXMT9_THREAD_ATTRIBUTE(acquired_after(__VA_ARGS__))
+#define DXMT9_ACQUIRED_BEFORE(...) DXMT9_THREAD_ATTRIBUTE(acquired_before(__VA_ARGS__))
 
 #if defined(__clang__) && __has_cpp_attribute(clang::nonblocking)
 #define DXMT9_NONBLOCKING [[clang::nonblocking]]

@@ -174,7 +174,7 @@ struct UmaConstRingAllocator {
 
   template <typename LoadCompletedFn>
   [[nodiscard]] UmaConstRingAllocResult tryAllocateCached(
-      std::uint32_t alignedBytes, LoadCompletedFn&& loadCompleted) noexcept {
+      std::uint32_t alignedBytes, LoadCompletedFn&& loadCompleted) noexcept DXMT9_NONBLOCKING {
     UmaConstRingAllocResult res = tryAllocate(alignedBytes, cachedCompleted);
     if (res.ok) return res;
     cachedCompleted = loadCompleted();

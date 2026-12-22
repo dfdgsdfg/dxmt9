@@ -142,6 +142,7 @@
 //    this lock claim and retains separate ordering/lifetime obligations.
 
 #include "dxmt9/core.hpp"
+#include "dxmt9/thread_safety.hpp"
 #include "dxmt9_buffer_rename_ring.hpp"
 #include "dxmt9_buffer_use_batch.hpp"
 #include "dxmt9_buffer_upload_types.hpp"
@@ -579,6 +580,10 @@ public:
   using RecordType = Record;
 
   HandleArena() = default;
+
+  const std::shared_mutex& lockCapability() const DXMT9_THREAD_ATTRIBUTE(lock_returned(mutex_)) {
+    return mutex_;
+  }
   HandleArena(const HandleArena&) = delete;
   HandleArena& operator=(const HandleArena&) = delete;
   ~HandleArena() {
@@ -588,7 +593,7 @@ public:
   }
 
   core::Handle insert(Record&& record) {
-    std::unique_lock lock(mutex_);
+    std::lock_guard lock(mutex_);
     EpochWriteGuard epochGuard(structureEpoch_);
     u32 index = 0;
     if (!freeList_.empty()) {
@@ -693,7 +698,7 @@ public:
 
   template <typename Fn>
   bool update(u64 handleValue, Fn&& fn) {
-    return withExclusiveLock(UploadLockOperation::Update, [&]() {
+    return withExclusiveLock(UploadLockOperation::Update, [&]() DXMT9_REQUIRES(mutex_) {
       auto* record = findUnlocked(handleValue);
       if (!record) {
         return false;
@@ -708,7 +713,7 @@ public:
     if (!decode(handleValue)) {
       return false;
     }
-    return withExclusiveLockNoEpoch(UploadLockOperation::Update, [&]() {
+    return withExclusiveLockNoEpoch(UploadLockOperation::Update, [&]() DXMT9_REQUIRES(mutex_) {
       auto* record = findUnlocked(handleValue);
       if (!record) {
         return false;
@@ -723,7 +728,7 @@ public:
     if (!decode(handleValue)) {
       return false;
     }
-    return withSharedLock(UploadLockOperation::Update, [&]() {
+    return withSharedLock(UploadLockOperation::Update, [&]() DXMT9_REQUIRES_SHARED(mutex_) {
       auto* record = findUnlocked(handleValue);
       if (!record) {
         return false;
@@ -735,7 +740,7 @@ public:
 
   template <typename Fn>
   std::size_t updateManyMetadataShared(std::span<const core::Handle> handles, Fn&& fn) {
-    return withSharedLock(UploadLockOperation::UpdateMany, [&]() {
+    return withSharedLock(UploadLockOperation::UpdateMany, [&]() DXMT9_REQUIRES_SHARED(mutex_) {
       std::size_t updated = 0;
       for (const auto handle : handles) {
         auto* record = findUnlocked(handle.value);
@@ -751,7 +756,7 @@ public:
 
   template <typename Item, typename Project, typename Fn>
   std::size_t updateManyMetadataShared(std::span<const Item> items, Project&& project, Fn&& fn) {
-    return withSharedLock(UploadLockOperation::UpdateMany, [&]() {
+    return withSharedLock(UploadLockOperation::UpdateMany, [&]() DXMT9_REQUIRES_SHARED(mutex_) {
       std::size_t updated = 0;
       for (const auto& item : items) {
         const auto handleValue = project(item);
@@ -768,7 +773,7 @@ public:
 
   template <typename Fn>
   std::size_t updateManyMetadata(std::span<const core::Handle> handles, Fn&& fn) {
-    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany, [&]() {
+    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany, [&]() DXMT9_REQUIRES(mutex_) {
       std::size_t updated = 0;
       for (const auto handle : handles) {
         auto* record = findUnlocked(handle.value);
@@ -784,7 +789,7 @@ public:
 
   template <typename Item, typename Project, typename Fn>
   std::size_t updateManyMetadata(std::span<const Item> items, Project&& project, Fn&& fn) {
-    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany, [&]() {
+    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany, [&]() DXMT9_REQUIRES(mutex_) {
       std::size_t updated = 0;
       for (const auto& item : items) {
         const auto handleValue = project(item);
@@ -801,7 +806,7 @@ public:
 
   template <typename Fn>
   std::size_t updateMany(std::span<const u64> handleValues, Fn&& fn) {
-    return withExclusiveLock(UploadLockOperation::UpdateMany, [&]() {
+    return withExclusiveLock(UploadLockOperation::UpdateMany, [&]() DXMT9_REQUIRES(mutex_) {
       std::size_t updated = 0;
       for (const auto handleValue : handleValues) {
         auto* record = findUnlocked(handleValue);
@@ -817,7 +822,7 @@ public:
 
   template <typename Fn>
   std::size_t updateMany(std::span<const core::Handle> handles, Fn&& fn) {
-    return withExclusiveLock(UploadLockOperation::UpdateMany, [&]() {
+    return withExclusiveLock(UploadLockOperation::UpdateMany, [&]() DXMT9_REQUIRES(mutex_) {
       std::size_t updated = 0;
       for (const auto handle : handles) {
         auto* record = findUnlocked(handle.value);
@@ -837,7 +842,7 @@ public:
   // as a raw record pointer or be reconstructed from a slot index later.
   template <typename Item, typename Project, typename Fn>
   std::size_t updateMany(std::span<const Item> items, Project&& project, Fn&& fn) {
-    return withExclusiveLock(UploadLockOperation::UpdateMany, [&]() {
+    return withExclusiveLock(UploadLockOperation::UpdateMany, [&]() DXMT9_REQUIRES(mutex_) {
       std::size_t updated = 0;
       for (const auto& item : items) {
         const auto handleValue = project(item);
@@ -854,21 +859,21 @@ public:
 
   template <typename Fn>
   bool runExclusiveBatch(UploadLockOperation op, Fn&& fn) {
-    return withExclusiveLock(op, [&]() {
-      return fn([this](u64 handleValue) -> Record* { return findUnlocked(handleValue); });
+    return withExclusiveLock(op, [&]() DXMT9_REQUIRES(mutex_) {
+      return fn([this](u64 handleValue) -> Record* { return find(handleValue); });
     });
   }
 
   template <typename Fn>
   bool runSharedBatch(UploadLockOperation op, Fn&& fn) {
-    return withSharedLock(op, [&]() {
-      return fn([this](u64 handleValue) -> Record* { return findUnlocked(handleValue); });
+    return withSharedLock(op, [&]() DXMT9_REQUIRES_SHARED(mutex_) {
+      return fn([this](u64 handleValue) -> Record* { return find(handleValue); });
     });
   }
 
   template <typename Fn>
   bool inspect(u64 handleValue, Fn&& fn) const {
-    return withSharedLock(UploadLockOperation::Inspect, [&]() {
+    return withSharedLock(UploadLockOperation::Inspect, [&]() DXMT9_REQUIRES_SHARED(mutex_) {
       const auto* record = findUnlocked(handleValue);
       if (!record) {
         return false;
@@ -885,7 +890,7 @@ public:
   template <typename Item, typename Project, typename Inspect, typename Finish>
   bool inspectMany(std::span<const Item> items, Project&& project, Inspect&& inspect,
                    Finish&& finish) const {
-    return withSharedLock(UploadLockOperation::Inspect, [&]() {
+    return withSharedLock(UploadLockOperation::Inspect, [&]() DXMT9_REQUIRES_SHARED(mutex_) {
       for (std::size_t index = 0u; index < items.size(); ++index) {
         const auto* record = findUnlocked(project(items[index]));
         if (!inspect(record, items[index], index)) return false;
@@ -919,7 +924,7 @@ public:
     if (!decoded) {
       return false;
     }
-    return withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() {
+    return withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() DXMT9_REQUIRES(mutex_) {
       auto* record = findUnlocked(handleValue);
       if (!record) {
         return false;
@@ -951,7 +956,7 @@ public:
     if (pendingDestroyCount_.load(std::memory_order_acquire) == 0u) {
       return 0u;
     }
-    return withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() {
+    return withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() DXMT9_REQUIRES(mutex_) {
       std::size_t reclaimedCount = 0u;
       std::optional<EpochWriteGuard> epochGuard;
       const u32 totalSlots = allocatedSlots_.load(std::memory_order_relaxed);
@@ -995,7 +1000,7 @@ public:
   // `reclaimTrackedPending()`.
   template <typename BeforeErase>
   void reclaimCompleted(u64 completedSeqId, BeforeErase&& beforeErase) {
-    withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() {
+    withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() DXMT9_REQUIRES(mutex_) {
       std::optional<EpochWriteGuard> epochGuard;
       const u32 totalSlots = allocatedSlots_.load(std::memory_order_relaxed);
       for (u32 i = 0u; i < totalSlots; ++i) {
@@ -1017,7 +1022,7 @@ public:
 
   template <typename BeforeErase>
   void clear(BeforeErase&& beforeErase) noexcept {
-    std::unique_lock lock(mutex_);
+    std::lock_guard lock(mutex_);
     EpochWriteGuard epochGuard(structureEpoch_);
     const u32 totalSlots = allocatedSlots_.load(std::memory_order_relaxed);
     for (u32 i = 0u; i < totalSlots; ++i) {
@@ -1052,16 +1057,26 @@ private:
     ~EpochWriteGuard() { epoch.fetch_add(1u, std::memory_order_release); }
   };
 
+  class DXMT9_THREAD_ATTRIBUTE(scoped_lockable) ArenaReadLock {
+  public:
+    explicit ArenaReadLock(std::shared_mutex& mutex)
+        DXMT9_THREAD_ATTRIBUTE(acquire_shared_capability(mutex))
+        : lock_(mutex) {}
+    ~ArenaReadLock() DXMT9_THREAD_ATTRIBUTE(release_capability()) = default;
+
+  private:
+    std::shared_lock<std::shared_mutex> lock_;
+  };
+
   template <typename Fn>
   decltype(auto) withExclusiveLockNoEpoch(UploadLockOperation operation, Fn&& fn) {
     if constexpr (Kind == ResourceHandleKind::Buffer) {
       if (uploadArenaLockSplitEnabled()) {
-        UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena, operation,
-                                        UploadLockMode::Exclusive);
+        UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena, operation);
         return std::forward<Fn>(fn)();
       }
     }
-    std::unique_lock lock(mutex_);
+    std::lock_guard lock(mutex_);
     return std::forward<Fn>(fn)();
   }
 
@@ -1069,13 +1084,12 @@ private:
   decltype(auto) withExclusiveLock(UploadLockOperation operation, Fn&& fn) {
     if constexpr (Kind == ResourceHandleKind::Buffer) {
       if (uploadArenaLockSplitEnabled()) {
-        UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena, operation,
-                                        UploadLockMode::Exclusive);
+        UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena, operation);
         EpochWriteGuard epochGuard(structureEpoch_);
         return std::forward<Fn>(fn)();
       }
     }
-    std::unique_lock lock(mutex_);
+    std::lock_guard lock(mutex_);
     EpochWriteGuard epochGuard(structureEpoch_);
     return std::forward<Fn>(fn)();
   }
@@ -1084,12 +1098,11 @@ private:
   decltype(auto) withSharedLock(UploadLockOperation operation, Fn&& fn) const {
     if constexpr (Kind == ResourceHandleKind::Buffer) {
       if (uploadArenaLockSplitEnabled()) {
-        UploadArenaSharedLockScope lock(mutex_, UploadLockSite::BufferArena, operation,
-                                        UploadLockMode::Shared);
+        UploadArenaSharedLockScope lock(mutex_, UploadLockSite::BufferArena, operation);
         return std::forward<Fn>(fn)();
       }
     }
-    std::shared_lock lock(mutex_);
+    ArenaReadLock lock(mutex_);
     return std::forward<Fn>(fn)();
   }
 
@@ -1115,17 +1128,17 @@ private:
     std::array<Slot, kPageSize> slots{};
   };
 
-  Slot& slotAtUnlocked(u32 index) noexcept {
+  Slot& slotAtUnlocked(u32 index) noexcept DXMT9_REQUIRES_SHARED(mutex_) {
     Page* page = pages_[index >> kPageShift].load(std::memory_order_relaxed);
     return page->slots[index & kPageMask];
   }
 
-  const Slot& slotAtUnlocked(u32 index) const noexcept {
+  const Slot& slotAtUnlocked(u32 index) const noexcept DXMT9_REQUIRES_SHARED(mutex_) {
     const Page* page = pages_[index >> kPageShift].load(std::memory_order_relaxed);
     return page->slots[index & kPageMask];
   }
 
-  Record* findUnlocked(u64 handleValue) noexcept {
+  Record* findUnlocked(u64 handleValue) noexcept DXMT9_REQUIRES_SHARED(mutex_) {
     const auto decoded = decode(handleValue);
     if (!decoded) {
       return nullptr;
@@ -1141,7 +1154,7 @@ private:
     return &*slot.record;
   }
 
-  const Record* findUnlocked(u64 handleValue) const noexcept {
+  const Record* findUnlocked(u64 handleValue) const noexcept DXMT9_REQUIRES_SHARED(mutex_) {
     const auto decoded = decode(handleValue);
     if (!decoded) {
       return nullptr;
@@ -1195,7 +1208,7 @@ private:
     return generation == 0 ? 1u : generation;
   }
 
-  void releaseSlot(u32 index) noexcept {
+  void releaseSlot(u32 index) noexcept DXMT9_REQUIRES(mutex_) {
     auto& slot = slotAtUnlocked(index);
     const u32 nextGen = nextGeneration(slot.generation);
     slot.generation = nextGen;
@@ -1215,8 +1228,8 @@ private:
   std::atomic<u64> structureEpoch_{0};
   std::array<std::atomic<Page*>, kMaxPages> pages_{};
   std::atomic<u32> allocatedSlots_{0u};
-  std::vector<u32> freeList_;
-  std::vector<u32> pendingDestroySlots_;
+  std::vector<u32> freeList_ DXMT9_GUARDED_BY(mutex_);
+  std::vector<u32> pendingDestroySlots_ DXMT9_GUARDED_BY(mutex_);
   std::atomic<std::size_t> pendingDestroyCount_{0};
 
   static_assert(std::is_same_v<decltype(pages_), std::array<std::atomic<Page*>, kMaxPages>>,
@@ -1595,18 +1608,18 @@ private:
   std::atomic<std::uint64_t> memorylessSurfacesCreated_{0u};
   std::mutex depthAliasMutex_;
   std::unordered_map<DepthAliasKey, std::weak_ptr<DepthAliasBacking>, DepthAliasKeyHash>
-      depthAliasRegistry_;
+      depthAliasRegistry_ DXMT9_GUARDED_BY(depthAliasMutex_);
   std::atomic<u64> nextDepthAliasGroupId_{1u};
   HeapManager heapManager_{};
   ResidencySetTracker* residencySet_ = nullptr;
   ReplayWaterlineTracker replayWaterline_{};
   std::atomic<bool> hasRetiredTextures_{false};
-  std::mutex retiredTexturesMutex_;
-  std::vector<RetiredTexture> retiredTextures_;
+  std::mutex retiredTexturesMutex_ DXMT9_ACQUIRED_AFTER(surfaceArena_.lockCapability());
+  std::vector<RetiredTexture> retiredTextures_ DXMT9_GUARDED_BY(retiredTexturesMutex_);
   std::atomic<bool> hasTrimmableRenameBuffers_{false};
   std::atomic<u64> nextRenameTrimSeq_{0u};
   std::mutex trimmableRenameMutex_;
-  std::vector<u64> trimmableRenameHandles_;
+  std::vector<u64> trimmableRenameHandles_ DXMT9_GUARDED_BY(trimmableRenameMutex_);
   std::atomic<u64> freshAllocBytesSinceReclaim_{0u};
   detail::HandleArena<BufferRecord, detail::ResourceHandleKind::Buffer> bufferArena_;
   detail::HandleArena<TextureRecord, detail::ResourceHandleKind::Texture> textureArena_;

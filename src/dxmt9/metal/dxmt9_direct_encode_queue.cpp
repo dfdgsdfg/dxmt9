@@ -85,13 +85,18 @@ void recordQueuePublish(const DirectEncodeQueue* queue, std::uint64_t chunkSeqId
   (void)tracing::emit(ev);
 }
 void fetchMaxAtomic(std::atomic<std::uint64_t>& dst, std::uint64_t val,
-                    std::memory_order order = std::memory_order_acq_rel) noexcept {
+                    std::memory_order order = std::memory_order_acq_rel) noexcept DXMT9_NONBLOCKING {
   std::uint64_t prev = dst.load(std::memory_order_acquire);
   while (val > prev && !dst.compare_exchange_weak(prev, val, order, std::memory_order_acquire)) {
   }
 }
 
-void fetchMaxRaw(std::uint64_t* dst, std::uint64_t val) noexcept {
+bool sharedCommandsPending(const D9CSharedCommandRingHeader& ring) noexcept DXMT9_NONBLOCKING {
+  const auto producer = __atomic_load_n(&ring.producerSeq, __ATOMIC_ACQUIRE);
+  return producer > __atomic_load_n(&ring.consumerSeq, __ATOMIC_ACQUIRE);
+}
+
+void fetchMaxRaw(std::uint64_t* dst, std::uint64_t val) noexcept DXMT9_NONBLOCKING {
   if (!dst) return;
   std::uint64_t prev = __atomic_load_n(dst, __ATOMIC_RELAXED);
   while (val > prev &&
@@ -259,13 +264,13 @@ void DirectEncodeQueue::setSharedCommandIngestCallback(SharedCommandIngestFn fn,
 }
 
 void DirectEncodeQueue::publishCompletedPresentOrdinal(
-    std::uint64_t completedPresentOrdinal) noexcept {
+    std::uint64_t completedPresentOrdinal) noexcept DXMT9_NONBLOCKING {
   if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
     fetchMaxRaw(&hdr->completedPresentOrdinal, completedPresentOrdinal);
   }
 }
 
-void DirectEncodeQueue::syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept {
+void DirectEncodeQueue::syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept DXMT9_NONBLOCKING {
   if (!hdr) return;
   const auto reqFlush = __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE);
   if (reqFlush <= acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire)) return;
@@ -283,12 +288,11 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
                                                   bool checkFlushRequests) const noexcept {
   if (!hdr) return false;
   const auto ackFlush = acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire);
-  const auto pollOnce = [&]() noexcept -> bool {
+  const auto pollOnce = [&]() noexcept DXMT9_NONBLOCKING -> bool {
     if (stoppedAtomic_.load(std::memory_order_acquire) ||
         failStopAtomic_.load(std::memory_order_acquire) || queuedItemsFast() != 0u ||
         sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr ||
-        __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >
-            __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
+        sharedCommandsPending(*hdr)) {
       return true;
     }
     if (checkFlushRequests) {
@@ -362,8 +366,7 @@ bool DirectEncodeQueue::pollSharedCommandIngest(DirectQueueItem* directOut,
   if (tookDirect) *tookDirect = false;
   auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
   if (!hdr) return false;
-  if (__atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) <=
-      __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
+  if (!sharedCommandsPending(*hdr)) {
     return false;
   }
   ingestActiveCount_.fetch_add(1u, std::memory_order_seq_cst);
@@ -648,8 +651,7 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
       consumerCv_.wait(lock, [&] {
         return isStoppedOrFailStoppedFast() || hasReady() ||
                __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) == 0u ||
-               __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >
-                   __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) ||
+               sharedCommandsPending(*hdr) ||
                sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
       });
       consumerWaitingAtomic_.store(false, std::memory_order_release);
@@ -848,8 +850,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
                 (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_acquire) ||
                  !hasReady())) ||
                hasReady() || __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) == 0u ||
-               __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >
-                   __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) ||
+               sharedCommandsPending(*hdr) ||
                __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE) >
                    acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire) ||
                sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;

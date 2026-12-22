@@ -769,24 +769,25 @@ bool Cache::prefetchDrawPipeline(metal_base::MtlDeviceHandle device, const Shade
   }
   metal_base::MtlArchiveHandle archiveCopy = archive ? *archive : metal_base::MtlArchiveHandle{};
   const bool allowPrewarmArchive = archive != nullptr;
-  {
-    std::lock_guard lock(prefetchWaitMutex_);
-    ++activePrefetches_;
-  }
   struct PrefetchScopeGuard {
+    PrefetchScopeGuard() = default;
+    PrefetchScopeGuard(const PrefetchScopeGuard&) = delete;
     Cache* cache = nullptr;
     ~PrefetchScopeGuard() {
       if (!cache) return;
-      {
-        std::lock_guard lock(cache->prefetchWaitMutex_);
-        if (cache->activePrefetches_ > 0u) {
-          --cache->activePrefetches_;
-        }
-      }
+      std::lock_guard lock(cache->prefetchWaitMutex_);
+      --cache->activePrefetches_;
+      // Shutdown may destroy the condition variable as soon as it observes zero.
       cache->prefetchWaitCv_.notify_all();
     }
   };
-  auto guard = std::make_shared<PrefetchScopeGuard>(PrefetchScopeGuard{this});
+  auto guard = std::make_shared<PrefetchScopeGuard>();
+  {
+    std::lock_guard lock(prefetchWaitMutex_);
+    if (!alive_->load(std::memory_order_acquire)) return false;
+    ++activePrefetches_;
+    guard->cache = this;
+  }
   auto alive = alive_;
   return pipelineCompileQueue().trySubmitPrefetch(
       [this, alive = std::move(alive), guard = std::move(guard), device = std::move(device), key,
@@ -1373,20 +1374,19 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       return pso;
     };
     if (useAsyncDirect) {
-      {
-        std::lock_guard asyncLock(prefetchWaitMutex_);
-        ++activeAsyncBuilds_;
-      }
       struct AsyncBuildSlot {
-        Cache* owner = nullptr;
-        ~AsyncBuildSlot() {
-          if (!owner) return;
+        explicit AsyncBuildSlot(Cache* cache) : owner(cache) {
           std::lock_guard asyncLock(owner->prefetchWaitMutex_);
-          if (owner->activeAsyncBuilds_ > 0u) --owner->activeAsyncBuilds_;
-          if (owner->activeAsyncBuilds_ == 0u) owner->prefetchWaitCv_.notify_all();
+          ++owner->activeAsyncBuilds_;
+        }
+        AsyncBuildSlot(const AsyncBuildSlot&) = delete;
+        Cache* owner;
+        ~AsyncBuildSlot() {
+          std::lock_guard asyncLock(owner->prefetchWaitMutex_);
+          if (--owner->activeAsyncBuilds_ == 0u) owner->prefetchWaitCv_.notify_all();
         }
       };
-      auto asyncSlot = std::make_shared<AsyncBuildSlot>(AsyncBuildSlot{this});
+      auto asyncSlot = std::make_shared<AsyncBuildSlot>(this);
       auto promise = std::make_shared<std::promise<metal_base::MtlRenderPipelineHandle>>();
       shared = promise->get_future().share();
       pipelineCompileQueue().submitDetached(

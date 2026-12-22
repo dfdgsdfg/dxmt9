@@ -50,6 +50,7 @@ endif
 dxmt9_thread_safety_args = meson.get_compiler('cpp').get_supported_arguments([
   '-D_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS',
   '-Wthread-safety',
+  '-Wthread-safety-beta',
   '-Wfunction-effects',
 ])
 if dxmt9_thread_safety_args.length() > 0
@@ -136,6 +137,7 @@ if host_machine.system() == 'darwin'
   dxmt9_objcpp_thread_safety_args = meson.get_compiler('objcpp').get_supported_arguments([
     '-D_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS',
     '-Wthread-safety',
+    '-Wthread-safety-beta',
     '-Wfunction-effects',
   ])
   if dxmt9_objcpp_thread_safety_args.length() > 0

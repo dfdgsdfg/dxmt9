@@ -319,7 +319,7 @@ private:
   // Dedicated completion mutex protecting GPU completion waterlines,
   // presentCompletedCv_, and presentOrdinalAborted_ so GPU completion
   // callbacks never contend with CommandQueue::mutex_.
-  mutable std::mutex completionMutex_;
+  mutable std::mutex completionMutex_ DXMT9_ACQUIRED_AFTER(mutex_);
   std::condition_variable presentCompletedCv_;
   std::atomic<bool> stop_{false};
   bool wsiQuiescenceActive_ DXMT9_GUARDED_BY(mutex_) = false;

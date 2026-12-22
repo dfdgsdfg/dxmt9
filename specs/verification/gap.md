@@ -8,7 +8,7 @@ tags: [specs, verification, gap]
 # Verification Gaps
 
 Active meta-verification and infrastructure gaps against the
-[460-config TLA+ suite](spec.md) (`109` safety + `15` progress + `336` negative
+[462-config TLA+ suite](spec.md) (`110` safety + `15` progress + `337` negative
 controls; `36` core models across all 8 families — `rings`, `direct_wire`, `pass_tbdr`,
 `lifetime`, `queries`, `present`, `pe`, `tracing` — verified by strict tri-oracle
 replay) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +

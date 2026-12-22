@@ -120,7 +120,7 @@ private:
   std::atomic<bool> demotedBySize_{false};
 
   std::thread loadThread_{};
-  std::thread saveThread_{};
+  std::thread saveThread_ DXMT9_GUARDED_BY(mutex_){};
 
   std::mutex mutex_{};
   archive_prewarm::MilestoneState milestone_ DXMT9_GUARDED_BY(mutex_){};

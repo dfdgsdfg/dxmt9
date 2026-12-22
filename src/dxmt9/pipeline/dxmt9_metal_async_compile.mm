@@ -2,6 +2,7 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_metal_async_compile.hpp"
+#include "dxmt9/thread_safety.hpp"
 #include "dxmt9_archive_prewarm.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
@@ -64,13 +65,13 @@ metal_direct::ScopedObjC<MTLCompileOptions*> newCompileOptions() {
 struct SerializerGate {
   std::mutex mutex;
   std::condition_variable cv;
-  std::uint32_t activeReaders = 0;
-  std::uint32_t waitingWriters = 0;
-  bool writerActive = false;
+  std::uint32_t activeReaders DXMT9_GUARDED_BY(mutex) = 0;
+  std::uint32_t waitingWriters DXMT9_GUARDED_BY(mutex) = 0;
+  bool writerActive DXMT9_GUARDED_BY(mutex) = false;
 
   void acquireRead() {
-    std::unique_lock lock(mutex);
-    cv.wait(lock, [&]() { return !writerActive && waitingWriters == 0u; });
+    ScopedUniqueLock lock(mutex);
+    cv.wait(lock.native(), [&]() DXMT9_REQUIRES(mutex) { return !writerActive && waitingWriters == 0u; });
     ++activeReaders;
   }
 
@@ -89,9 +90,9 @@ struct SerializerGate {
   }
 
   void acquireWrite() {
-    std::unique_lock lock(mutex);
+    ScopedUniqueLock lock(mutex);
     ++waitingWriters;
-    cv.wait(lock, [&]() { return !writerActive && activeReaders == 0u; });
+    cv.wait(lock.native(), [&]() DXMT9_REQUIRES(mutex) { return !writerActive && activeReaders == 0u; });
     --waitingWriters;
     writerActive = true;
   }
@@ -232,7 +233,7 @@ struct SessionDeltaChoiceState {
   // drains its internal buffer AND overwrites the target file (never merging),
   // each non-compacting flush in the same session picks a distinct delta slot
   // so milestone and shutdown flushes never overwrite each other.
-  std::unordered_map<std::string, std::uint32_t> writtenSlotMasks;
+  std::unordered_map<std::string, std::uint32_t> writtenSlotMasks DXMT9_GUARDED_BY(mutex);
 };
 
 SessionDeltaChoiceState& sessionDeltaChoiceState() {

@@ -163,7 +163,7 @@ public:
   bool markFailedPrefixDrained(std::uint64_t chunkSeqId);
   void markFailedPrefixDrainedFrom(std::uint64_t firstSeqId);
   bool advanceWaterlineAndRetire(std::uint64_t completedSeqId, std::uint64_t presentCompletedSeqId);
-  void publishCompletedPresentOrdinal(std::uint64_t completedPresentOrdinal) noexcept;
+  void publishCompletedPresentOrdinal(std::uint64_t completedPresentOrdinal) noexcept DXMT9_NONBLOCKING;
   bool waitDrained();
   bool waitOrdinalEncoded(std::uint64_t targetOrdinal);
   void enterFailStop();
@@ -201,7 +201,7 @@ private:
   bool enqueue(DirectQueueItem& item, bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr,
                std::uint64_t* outFifoOrdinal = nullptr, std::uint64_t* outChunkSeqId = nullptr);
   bool waitOrdinalLocked(ScopedUniqueLock& lock, std::uint64_t target) DXMT9_REQUIRES(mutex_);
-  void syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept;
+  void syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept DXMT9_NONBLOCKING;
   bool spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hdr,
                                  bool checkFlushRequests) const noexcept;
   void advancePendingRingHead() noexcept;

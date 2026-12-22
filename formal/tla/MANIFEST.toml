@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 109
+safety = 110
 progress = 15
-counterexample = 336
-total = 460
+counterexample = 337
+total = 462
 
 [generated]
 dir = "generated"
@@ -409,6 +409,10 @@ domain = "pe"
 [[model]]
 name = "SharedUploadRingConsumerTracker"
 domain = "rings"
+
+[[model]]
+name = "ArchiveSaveJoin"
+domain = "pipeline"
 
 [[model]]
 name = "ArchiveCompactionSafety"
@@ -2544,3 +2548,9 @@ model = "MemorylessResidencyPromotion"
 domain = "resources"
 suffix = ".skip-residency-on-promote.counterexample"
 expected = "Invariant PromotedPrivateInResidency is violated"
+
+[[counterexample]]
+model = "ArchiveSaveJoin"
+domain = "pipeline"
+suffix = ".worker-needs-mutex.counterexample"
+expected = "Invariant NoJoinCycle is violated"

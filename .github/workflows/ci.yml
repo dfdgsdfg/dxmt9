@@ -8,10 +8,12 @@ on:
 jobs:
   host-unit:
     name: Host build + tests (macOS arm64)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: jdx/mise-action@v3
         with:
@@ -39,7 +41,7 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       - name: Install build tools
-        run: brew install meson ninja
+        run: brew install meson ninja llvm
 
       - name: Verify formal manifest, bindings, codegen drift, and Lean 4 proofs (strict)
         run: |
@@ -54,12 +56,33 @@ jobs:
       - name: Build
         run: meson compile -C build
 
+      - name: Build PE objects and check changed sources and headers for use after move
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          LLVM_MINGW_VERSION: '20260324'
+          DXMT9_CLANG_TIDY: /opt/homebrew/opt/llvm/bin/clang-tidy
+        run: |
+          export LLVM_MINGW_ROOT="$RUNNER_TEMP/llvm-mingw"
+          mkdir -p "$LLVM_MINGW_ROOT"
+          curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/llvm-mingw-$LLVM_MINGW_VERSION-ucrt-macos-universal.tar.xz" |
+            tar -xJ --strip-components=1 -C "$LLVM_MINGW_ROOT"
+          (
+            export PATH="$LLVM_MINGW_ROOT/bin:$PATH"
+            meson setup build-win32-x64 --cross-file cross/x86_64-windows.ini -Dwine_builtin_dll=false
+            meson compile -C build-win32-x64
+          )
+          if [[ "$BASE_SHA" =~ ^0+$ ]]; then
+            BASE_SHA="$(git hash-object -t tree /dev/null)"
+          fi
+          scripts/run_python.sh scripts/check/run_clang_tidy_diff.py --use-after-move \
+            --base "$BASE_SHA" --pe-build build-win32-x64
+
       - name: Test
         run: meson test -C build --print-errorlogs
 
   tsan-ubsan:
     name: TSan + UBSan CPU suite (macOS arm64)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

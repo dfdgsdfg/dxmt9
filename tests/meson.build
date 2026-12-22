@@ -111,6 +111,13 @@ subdir('native/observability')
 subdir('verification')
 subdir('scripts')
 
+if meson.get_compiler('cpp').get_id() == 'clang' and get_option('dxmt9_werror')
+  test('dxmt9-clang-contracts', python3,
+       args: [join_paths(meson.project_source_root(), 'tests/scripts/test_clang_contracts.py'),
+              meson.project_build_root()],
+       suite: ['scripts', 'audits'], timeout: 60)
+endif
+
 shader_runner = executable(
   'shader_runner_dxmt9',
   'shader_runner/shader_runner_dxmt9.cpp',

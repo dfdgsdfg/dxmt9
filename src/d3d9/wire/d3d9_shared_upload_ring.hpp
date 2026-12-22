@@ -65,7 +65,7 @@ struct SharedUploadRingAllocator {
 
   template <typename LoadConsumerFn>
   [[nodiscard]] SharedUploadRingAllocResult tryAllocateCached(
-      std::uint32_t allocSize, LoadConsumerFn&& loadConsumer) noexcept {
+      std::uint32_t allocSize, LoadConsumerFn&& loadConsumer) noexcept DXMT9_NONBLOCKING {
     SharedUploadRingAllocResult res = tryAllocate(allocSize, cachedConsumer);
     if (res.ok) return res;
     cachedConsumer = loadConsumer();

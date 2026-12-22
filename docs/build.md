@@ -117,11 +117,21 @@ meson setup build
 
 ### Native concurrency checks
 
-Supported Clang builds enable `-Wthread-safety` and `-Wfunction-effects`.
+Supported Clang builds enable `-Wthread-safety`, `-Wthread-safety-beta` for
+lock order, and `-Wfunction-effects`.
 Use `DXMT9_GUARDED_BY` for protected data, `DXMT9_REQUIRES` for callers that
 must hold a lock, and `DXMT9_NONBLOCKING` for bounded work such as ring
 cursor checks. A condition-variable wait can use `dxmt9::ScopedUniqueLock`
-and pass `lock.native()` to the wait.
+and pass `lock.native()` to the wait. Use `DXMT9_ACQUIRED_AFTER` to document
+nested acquisition order. The `dxmt9-clang-contracts` Meson test compiles
+valid and deliberately invalid examples with the host target flags.
+
+After building both host and PE targets, run
+`scripts/run_python.sh scripts/check/run_clang_tidy_diff.py --use-after-move`
+to check working-tree edits. CI passes `--base` for committed changes and
+`--pe-build build-win32-x64` for its app-local PE build. Ninja dependencies
+select translation units for edited headers. Missing runtime coverage or a
+move diagnostic on a changed file fails the check.
 
 Install the pinned Lean toolchain with elan for the test oracles. The runner
 builds them with Lake and keeps the instrumented host build in

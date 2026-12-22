@@ -446,7 +446,7 @@ public:
   DepthMap depth DXMT9_GUARDED_BY(mutex){};
   SamplerMap sampler DXMT9_GUARDED_BY(mutex){};
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
-  std::mutex prefetchWaitMutex_{};
+  std::mutex prefetchWaitMutex_ DXMT9_ACQUIRED_AFTER(mutex){};
   std::condition_variable prefetchWaitCv_{};
   std::size_t activePrefetches_ DXMT9_GUARDED_BY(prefetchWaitMutex_) = 0u;
   std::size_t activeAsyncBuilds_ DXMT9_GUARDED_BY(prefetchWaitMutex_) = 0u;

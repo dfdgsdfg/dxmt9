@@ -6,14 +6,22 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TIDY_EXTS = {".c", ".cpp", ".mm"}
+HEADERS = {".h", ".hpp", ".inl", ".inc"}
+MOVE_CHECK = "bugprone-use-after-move"
+# Homebrew LLVM can diagnose extra compiler warnings compared to Apple Clang.
+# Keep the build's -Werror policy in Meson and promote only the requested tidy check here.
+MOVE_OPTIONS = ["--extra-arg=-Wno-error", f"--checks=-*,{MOVE_CHECK}",
+                f"--warnings-as-errors={MOVE_CHECK}"]
 
 
 def is_pe_only(rel: str) -> bool:
@@ -53,6 +61,7 @@ def find_mingw_clang_tidy() -> tuple[str | None, Path | None]:
     if os.environ.get("LLVM_MINGW_ROOT"):
         roots.append(Path(os.environ["LLVM_MINGW_ROOT"]))
     roots.append(Path.home() / "opt" / "llvm-mingw")
+    roots.append(Path.home() / "llvm-mingw")
     roots.append(Path("/opt/llvm-mingw"))
     for root in roots:
         candidate = root / "bin" / "clang-tidy"
@@ -105,9 +114,49 @@ def collect_changed_files(base: str) -> list[str]:
         if rel in seen:
             continue
         seen.add(rel)
-        if Path(rel).suffix in TIDY_EXTS and (REPO_ROOT / rel).is_file():
+        if Path(rel).suffix in TIDY_EXTS | HEADERS and (REPO_ROOT / rel).is_file():
             filtered.append(rel)
     return filtered
+
+
+def header_users(build: Path, headers: set[str]) -> dict[str, set[str]]:
+    """Use the compiler's transitive dependencies, including generated includes."""
+    if not headers or not (build / ".ninja_deps").is_file():
+        return {}
+    entries = json.loads((build / "compile_commands.json").read_text())
+    sources = {}
+    for entry in entries:
+        source = (Path(entry["directory"]) / entry["file"]).resolve()
+        if source.is_relative_to(REPO_ROOT) and source.suffix in TIDY_EXTS:
+            sources[entry["output"]] = str(source.relative_to(REPO_ROOT))
+    wanted = {os.path.relpath(REPO_ROOT / h, build): h for h in headers}
+    wanted.update({str(REPO_ROOT / h): h for h in headers})
+    deps = subprocess.check_output(["ninja", "-t", "deps"], cwd=build, text=True)
+    users: dict[str, set[str]] = {}
+    source = None
+    for line in deps.splitlines():
+        if ": #deps " in line:
+            source = sources.get(line.split(": #deps ", 1)[0])
+        elif source and (header := wanted.get(line.strip())):
+            users.setdefault(header, set()).add(source)
+    return users
+
+
+def diagnostic_options(build: Path, candidates: list[str], args: argparse.Namespace) -> list[str]:
+    # Clang can report the same header relative to the build or the checkout.
+    names = set(candidates)
+    names.update(os.path.relpath(REPO_ROOT / path, build) for path in candidates)
+    headers = sorted(p for p in names if Path(p).suffix in HEADERS)
+    options = []
+    if headers:
+        paths = "|".join(re.escape(h) for h in headers)
+        options.append(f"--header-filter=(^|/)({paths})$")
+    if args.use_after_move:
+        options.extend(MOVE_OPTIONS)
+        options.append("--line-filter=" + json.dumps([{"name": p} for p in sorted(names)]))
+    elif args.warnings_as_errors:
+        options.append("--warnings-as-errors=*")
+    return options
 
 
 def run_tidy(cmd: list[str], dry_run: bool) -> int:
@@ -143,6 +192,11 @@ def main() -> int:
         help="Windows PE Meson build directory (default: build-win32-x64-builtin).",
     )
     parser.add_argument(
+        "--use-after-move",
+        action="store_true",
+        help="Run only bugprone-use-after-move, fail on diagnostics and uncovered runtime files.",
+    )
+    parser.add_argument(
         "--warnings-as-errors",
         action="store_true",
         help="Fail when clang-tidy emits any warning.",
@@ -155,7 +209,7 @@ def main() -> int:
     args = parser.parse_args()
 
     candidates = (
-        [p for p in args.files if Path(p).suffix in TIDY_EXTS]
+        [p for p in args.files if Path(p).suffix in TIDY_EXTS | HEADERS]
         if args.files is not None
         else collect_changed_files(args.base)
     )
@@ -168,26 +222,35 @@ def main() -> int:
     darwin_db = load_compile_db_files(darwin_dir)
     pe_db = load_compile_db_files(pe_dir)
 
-    darwin_files: list[str] = []
-    pe_files: list[str] = []
+    headers = {p for p in candidates if Path(p).suffix in HEADERS}
+    native_users = header_users(darwin_dir, headers)
+    pe_users = header_users(pe_dir, headers)
+    missing = headers - native_users.keys() - pe_users.keys()
+    darwin_files = sorted(set().union(*native_users.values()))
+    pe_files = sorted(set().union(*pe_users.values()))
     for rel in candidates:
+        if rel in headers:
+            continue
         abs_path = (REPO_ROOT / rel).resolve()
         if is_pe_only(rel):
             if abs_path in pe_db:
                 pe_files.append(rel)
             else:
-                print(
-                    f"clang-tidy diff: skipping {rel} (not in {args.pe_build}/compile_commands.json)"
-                )
+                missing.add(rel)
         else:
             if abs_path in darwin_db:
                 darwin_files.append(rel)
             elif abs_path in pe_db:
                 pe_files.append(rel)
             else:
-                print(
-                    f"clang-tidy diff: skipping {rel} (not in {args.darwin_build}/compile_commands.json)"
-                )
+                missing.add(rel)
+
+    for rel in sorted(missing):
+        print(f"clang-tidy diff: no built translation unit for {rel}", file=sys.stderr)
+    if args.use_after_move and any(p.startswith(("src/", "include/")) for p in missing):
+        return 1
+    darwin_files = sorted(set(darwin_files))
+    pe_files = sorted(set(pe_files))
 
     exit_code = 0
     if darwin_files:
@@ -199,12 +262,12 @@ def main() -> int:
             )
             return 1
         cmd = [darwin_tool, "-p", str(darwin_dir)]
-        if args.warnings_as_errors:
-            cmd.append("--warnings-as-errors=*")
-        cmd.extend(darwin_files)
-        rc = run_tidy(cmd, args.dry_run)
-        if rc != 0:
-            exit_code = rc
+        cmd.extend(diagnostic_options(darwin_dir, candidates, args))
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            results = workers.map(lambda rel: run_tidy([*cmd, rel], args.dry_run), darwin_files)
+            for rc in results:
+                if rc != 0:
+                    exit_code = rc
 
     if pe_files:
         mingw_tool, mingw_root = find_mingw_clang_tidy()
@@ -215,6 +278,7 @@ def main() -> int:
             )
             return 1
         sysroot = mingw_root / "x86_64-w64-mingw32"
+        options = diagnostic_options(pe_dir, candidates, args)
         for rel in pe_files:
             cmd = [
                 mingw_tool,
@@ -225,8 +289,7 @@ def main() -> int:
             ]
             if Path(rel).suffix == ".cpp":
                 cmd.append("--extra-arg=-stdlib=libc++")
-            if args.warnings_as_errors:
-                cmd.append("--warnings-as-errors=*")
+            cmd.extend(options)
             cmd.append(rel)
             rc = run_tidy(cmd, args.dry_run)
             if rc != 0:
