@@ -353,6 +353,141 @@ void testUnadmittedTextureLockSkipsIngressDrain() {
   dxmt9c_factory_release(fac);
 }
 
+void testSystemMemReadOnlyWritePropagatesToGpuBacking() {
+  constexpr std::uint32_t kSize = 32u;
+  constexpr std::uint32_t kFmtL8 = 50u;
+  constexpr std::uint32_t kPoolSystemMem = 2u;
+  constexpr std::uint32_t kLockReadOnly = 0x10u;
+  constexpr std::uint32_t kLockNoDirtyUpdate = 0x8000u;
+
+  D9CFactory* fac = dxmt9c_factory_create();
+  require(fac != nullptr, "SYSTEMMEM test: factory creation succeeded");
+  D9CPresentParams pp{};
+  pp.backBufferWidth = 64u;
+  pp.backBufferHeight = 64u;
+  pp.backBufferFormat = 21u;  // A8R8G8B8
+  pp.backBufferCount = 1u;
+  pp.swapEffect = 1u;  // DISCARD
+  pp.windowed = 1u;
+  D9CDevice* dev = ([&]() -> D9CDevice* {
+    D9CDevice* _dev = nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &_dev) == 0 ? _dev : nullptr;
+  }());
+  require(dev != nullptr, "SYSTEMMEM test: device creation succeeded");
+  const auto upper = dev->dev().upperDevice();
+  require(upper != nullptr, "SYSTEMMEM test: upper device available");
+
+  D9CTexture* src = dxmt9c_device_create_texture_shared(dev, kSize, kSize, 1u, 0u, kFmtL8,
+                                                        kPoolSystemMem, nullptr, nullptr);
+  require(src != nullptr, "SYSTEMMEM test: L8 texture created");
+
+  auto fillRows = [](const D9CLockedRect& lr, std::uint8_t value) {
+    auto* base = static_cast<std::uint8_t*>(lr.bits);
+    for (std::uint32_t y = 0u; y < kSize; ++y) {
+      std::memset(base + static_cast<std::size_t>(y) * static_cast<std::size_t>(lr.pitch), value,
+                  kSize);
+    }
+  };
+
+  auto checkTexAll = [&](D9CTexture* tex, std::uint8_t expected, const char* label) {
+    tex->waitAllPendingUploads();
+    std::vector<std::uint8_t> readback(kSize * kSize, 0u);
+    require(upper->readbackManagedTextureLevel(tex->obj->handle(), 0u, kSize, kSize, 1u, kSize,
+                                               kSize * kSize, readback),
+            label);
+    for (std::uint8_t px : readback) {
+      require(px == expected, label);
+    }
+  };
+
+  // 1. Baseline write with D3DLOCK_NO_DIRTY_UPDATE (0x8000).
+  D9CLockedRect lr{};
+  require(dxmt9c_texture_lock_rect(src, 0u, &lr, nullptr, kLockNoDirtyUpdate) == 0,
+          "SYSTEMMEM baseline lock");
+  require(lr.bits != nullptr && lr.pitch >= static_cast<std::int32_t>(kSize),
+          "SYSTEMMEM baseline locked rect valid");
+  fillRows(lr, 0x22u);
+  require(dxmt9c_texture_unlock_rect(src, 0u) == 0, "SYSTEMMEM baseline unlock");
+  checkTexAll(src, 0x22u, "SYSTEMMEM baseline GPU backing == 0x22");
+
+  // 2. Direct (no-shadow) D3DLOCK_READONLY write.
+  lr = {};
+  require(dxmt9c_texture_lock_rect(src, 0u, &lr, nullptr, kLockReadOnly) == 0,
+          "SYSTEMMEM direct READONLY lock");
+  require(lr.bits != nullptr && lr.pitch >= static_cast<std::int32_t>(kSize),
+          "SYSTEMMEM direct READONLY locked rect valid");
+  fillRows(lr, 0x77u);
+  require(dxmt9c_texture_unlock_rect(src, 0u) == 0, "SYSTEMMEM direct READONLY unlock");
+  checkTexAll(src, 0x77u, "SYSTEMMEM direct READONLY write GPU backing == 0x77");
+
+  // 3. WoW64 shadow path (injected directly so native host tests do not need
+  // sub-4GB mmap): size < Low4GBBlockPool::kMinBucketBytes (64 KiB) with
+  // viaHeap=true so releaseLow4GB safely no-ops and shadowBuf owns the memory.
+  std::vector<std::uint8_t> shadowBuf;
+  auto attachShadow = [](D9CTexture* tex, const D9CLockedRect& lock,
+                         std::vector<std::uint8_t>& buf) {
+    const std::size_t bytes = static_cast<std::size_t>(lock.pitch) * kSize;
+    buf.resize(bytes);
+    std::memcpy(buf.data(), lock.bits, bytes);
+    auto& sh = tex->acquireWow64Lock(0u);
+    sh.shadow = dxmt9::d3d9::devicec::Low4GBAllocation{buf.data(), buf.size(), false, true, false};
+    sh.nativePtr = lock.bits;
+    sh.nativePitch = static_cast<std::uint32_t>(lock.pitch);
+    sh.nativeSlicePitch = buf.size();
+    sh.shadowSlicePitch = buf.size();
+    sh.rowBytes = kSize;
+    sh.rows = kSize;
+    sh.slices = 1u;
+    sh.active = true;
+    sh.readOnly = true;
+    sh.deferredNativeBacking = false;
+  };
+  auto fillShadowRows = [](std::vector<std::uint8_t>& buf, std::int32_t pitch, std::uint8_t value) {
+    for (std::uint32_t y = 0u; y < kSize; ++y) {
+      std::memset(buf.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(pitch), value,
+                  kSize);
+    }
+  };
+
+  // 3a. Unchanged shadow under D3DLOCK_READONLY keeps 0x77.
+  lr = {};
+  require(dxmt9c_texture_lock_rect(src, 0u, &lr, nullptr, kLockReadOnly) == 0,
+          "SYSTEMMEM shadow unchanged READONLY lock");
+  require(lr.bits != nullptr && static_cast<const std::uint8_t*>(lr.bits)[0] == 0x77u,
+          "SYSTEMMEM shadow unchanged READONLY sees 0x77");
+  attachShadow(src, lr, shadowBuf);
+  require(dxmt9c_texture_unlock_rect(src, 0u) == 0, "SYSTEMMEM shadow unchanged READONLY unlock");
+  require(src->findWow64Lock(0u) == nullptr, "SYSTEMMEM shadow unchanged lock released");
+  checkTexAll(src, 0x77u, "SYSTEMMEM shadow unchanged READONLY keeps 0x77");
+
+  // 3b. Modified shadow via dxmt9c_texture_unlock_rect under D3DLOCK_READONLY propagates 0xAA.
+  lr = {};
+  require(dxmt9c_texture_lock_rect(src, 0u, &lr, nullptr, kLockReadOnly) == 0,
+          "SYSTEMMEM shadow modified READONLY lock");
+  require(lr.bits != nullptr, "SYSTEMMEM shadow modified READONLY bits valid");
+  attachShadow(src, lr, shadowBuf);
+  fillShadowRows(shadowBuf, lr.pitch, 0xAAu);
+  require(dxmt9c_texture_unlock_rect(src, 0u) == 0, "SYSTEMMEM shadow modified READONLY unlock");
+  checkTexAll(src, 0xAAu, "SYSTEMMEM shadow modified READONLY texture unlock == 0xAA");
+
+  // 4. Modified shadow via dxmt9c_surface_unlock_rect under D3DLOCK_READONLY propagates 0xCC.
+  D9CSurface* surf = dxmt9c_texture_get_surface_level(src, 0u, nullptr);
+  require(surf != nullptr, "SYSTEMMEM shadow get_surface_level");
+  lr = {};
+  require(dxmt9c_surface_lock_rect(surf, &lr, nullptr, kLockReadOnly) == 0,
+          "SYSTEMMEM shadow surface READONLY lock");
+  require(lr.bits != nullptr, "SYSTEMMEM shadow surface READONLY bits valid");
+  attachShadow(src, lr, shadowBuf);
+  fillShadowRows(shadowBuf, lr.pitch, 0xCCu);
+  require(dxmt9c_surface_unlock_rect(surf) == 0, "SYSTEMMEM shadow surface READONLY unlock");
+  checkTexAll(src, 0xCCu, "SYSTEMMEM shadow modified READONLY surface unlock == 0xCC");
+
+  dxmt9c_surface_release(surf);
+  dxmt9c_texture_release(src);
+  dxmt9c_device_release(dev);
+  dxmt9c_factory_release(fac);
+}
+
 }  // namespace
 
 int main() {
@@ -362,6 +497,7 @@ int main() {
     testSegmentedDeferredChunkPreparesInStreamUpload();
     testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly();
     testUnadmittedTextureLockSkipsIngressDrain();
+    testSystemMemReadOnlyWritePropagatesToGpuBacking();
   }
   std::printf("zero_copy_uma_ring_prop_spec: ALL PASS\n");
   return 0;

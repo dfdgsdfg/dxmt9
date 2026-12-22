@@ -216,6 +216,48 @@ void copyShadowToNative(const ShadowLock& shadow) {
   }
 }
 
+bool shadowDiffersFromNative(const ShadowLock& shadow) {
+  if (!shadow.active || !shadow.nativePtr || !shadow.shadow.ptr) {
+    return false;
+  }
+  const auto* native = static_cast<const uint8_t*>(shadow.nativePtr);
+  const auto* shadowPtr = static_cast<const uint8_t*>(shadow.shadow.ptr);
+  const uint32_t slices = std::max(1u, shadow.slices);
+  const size_t nativeSlicePitch = shadow.nativeSlicePitch
+                                      ? shadow.nativeSlicePitch
+                                      : static_cast<size_t>(shadow.nativePitch) * shadow.rows;
+  const size_t shadowSlicePitch = shadow.shadowSlicePitch
+                                      ? shadow.shadowSlicePitch
+                                      : static_cast<size_t>(shadow.nativePitch) * shadow.rows;
+  if (shadow.rowBytes == shadow.nativePitch) {
+    const size_t sliceBytes = static_cast<size_t>(shadow.nativePitch) * shadow.rows;
+    if (slices == 1u || (nativeSlicePitch == sliceBytes && shadowSlicePitch == sliceBytes)) {
+      return sliceBytes != 0u && std::memcmp(native, shadowPtr, sliceBytes * slices) != 0;
+    }
+    for (uint32_t slice = 0; slice < slices; ++slice) {
+      if (sliceBytes != 0u &&
+          std::memcmp(native + static_cast<size_t>(slice) * nativeSlicePitch,
+                      shadowPtr + static_cast<size_t>(slice) * shadowSlicePitch, sliceBytes) != 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+  for (uint32_t slice = 0; slice < slices; ++slice) {
+    for (uint32_t row = 0; row < shadow.rows; ++row) {
+      if (shadow.rowBytes != 0u &&
+          std::memcmp(native + static_cast<size_t>(slice) * nativeSlicePitch +
+                          static_cast<size_t>(row) * shadow.nativePitch,
+                      shadowPtr + static_cast<size_t>(slice) * shadowSlicePitch +
+                          static_cast<size_t>(row) * shadow.nativePitch,
+                      shadow.rowBytes) != 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_t w, uint32_t h,
@@ -1076,14 +1118,33 @@ extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* t, uint32_t level) {
                   level, isReadOnly ? 1u : 0u);
     return dxmt9::core::D3D_OK;
   }
-  const bool isDynamic = (t->obj->desc().usage & dxmt9::core::UsageDynamic) != 0u;
-  if (!isReadOnly &&
-      tryEnqueueOffloadedTextureUnlock(t, level, t->findWow64Lock(level), isDynamic)) {
+  const auto& desc = t->obj->desc();
+  const bool isDynamic = (desc.usage & dxmt9::core::UsageDynamic) != 0u;
+  const bool cpuPool =
+      (desc.pool == dxmt9::core::Pool::SystemMem || desc.pool == dxmt9::core::Pool::Scratch);
+  auto* shadow = t->findWow64Lock(level);
+  if (isReadOnly && cpuPool) {
+    if (shadow && shadow->active) {
+      if (shadowDiffersFromNative(*shadow)) {
+        dxmt9DebugLog(
+            "texture_unlock_rect readonly_write_detected texture=%p level=%u shadowBits=%p",
+            static_cast<void*>(t), level, shadow->shadow.ptr);
+        isReadOnly = false;
+        shadow->readOnly = false;
+      }
+    } else {
+      // Direct CPU backing (native 64-bit or low-4GB promoted): D3DPOOL_SYSTEMMEM/SCRATCH
+      // writes through a D3DLOCK_READONLY pointer mutate host storage in place and must
+      // sync to the Metal backing so subsequent UpdateTexture sees them.
+      isReadOnly = false;
+    }
+  }
+  if (!isReadOnly && tryEnqueueOffloadedTextureUnlock(t, level, shadow, isDynamic)) {
     dxmt9DebugLog("texture_unlock_rect offloaded texture=%p level=%u", static_cast<void*>(t),
                   level);
     return dxmt9::core::D3D_OK;
   }
-  if (auto* shadow = t->findWow64Lock(level)) {
+  if (shadow) {
     if (shadow->active) {
       if (!isReadOnly && !shadow->readOnly) {
         if (shadow->deferredNativeBacking) {
@@ -1535,22 +1596,45 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
   } else {
     s->locked = false;
   }
-  const bool isReadOnly = s->ownerTex ? ownerReadOnly : std::exchange(s->readOnlyLocked, false);
+  bool isReadOnly = s->ownerTex ? ownerReadOnly : std::exchange(s->readOnlyLocked, false);
+
+  const auto unlockDesc = s->obj->desc();
+  const auto pool = s->ownerTex ? s->ownerTex->obj->desc().pool : unlockDesc.pool;
+  const bool cpuPool =
+      (pool == dxmt9::core::Pool::SystemMem || pool == dxmt9::core::Pool::Scratch);
+  const bool isPlanarUnlock = !s->ownerTex && dxmt9::core::isPlanarYuvFormat(unlockDesc.format);
+  auto* shadow = s->ownerTex ? s->ownerTex->findWow64Lock(s->ownerLevel) : &s->wow64Lock;
+  if (isReadOnly && cpuPool) {
+    if (shadow && shadow->active) {
+      const size_t planarBytes =
+          isPlanarUnlock
+              ? dxmt9::core::formatByteSize(unlockDesc.format, unlockDesc.width, unlockDesc.height)
+              : 0u;
+      const bool modified =
+          isPlanarUnlock ? (planarBytes != 0u && shadow->nativePtr && shadow->shadow.ptr &&
+                            std::memcmp(shadow->nativePtr, shadow->shadow.ptr, planarBytes) != 0)
+                         : shadowDiffersFromNative(*shadow);
+      if (modified) {
+        dxmt9DebugLog("surface_unlock_rect readonly_write_detected surface=%p shadowBits=%p",
+                      static_cast<void*>(s), shadow->shadow.ptr);
+        isReadOnly = false;
+        shadow->readOnly = false;
+      }
+    } else if (s->ownerTex != nullptr || dxmt9::core::isYuvFormat(unlockDesc.format)) {
+      isReadOnly = false;
+    }
+  }
 
   if (!isReadOnly && s->ownerTex && !s->ownerTex->palettized) {
     const bool isDynamic = (s->ownerTex->obj->desc().usage & dxmt9::core::UsageDynamic) != 0u;
-    if (tryEnqueueOffloadedTextureUnlock(s->ownerTex, s->ownerLevel,
-                                         s->ownerTex->findWow64Lock(s->ownerLevel), isDynamic)) {
+    if (tryEnqueueOffloadedTextureUnlock(s->ownerTex, s->ownerLevel, shadow, isDynamic)) {
       dxmt9DebugLog("surface_unlock_rect offloaded surface=%p level=%u", static_cast<void*>(s),
                     s->ownerLevel);
       return dxmt9::core::D3D_OK;
     }
   }
 
-  auto* shadow = s->ownerTex ? s->ownerTex->findWow64Lock(s->ownerLevel) : &s->wow64Lock;
   if (shadow && shadow->active) {
-    const auto unlockDesc = s->obj->desc();
-    const bool isPlanarUnlock = !s->ownerTex && dxmt9::core::isPlanarYuvFormat(unlockDesc.format);
     const size_t bytes =
         isPlanarUnlock
             ? dxmt9::core::formatByteSize(unlockDesc.format, unlockDesc.width, unlockDesc.height)

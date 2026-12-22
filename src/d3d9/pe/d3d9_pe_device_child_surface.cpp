@@ -610,7 +610,10 @@ public:
     if (!locked_ && !ownerIsTexture2D_) {
       return D3DERR_INVALIDCALL;
     }
-    if (!(locked_ && (lockFlags_ & D3DLOCK_READONLY) != 0u) && context_) {
+    const bool cpuPoolMayWriteOnReadOnly =
+        descValid_ && (desc_.pool == D3DPOOL_SYSTEMMEM || desc_.pool == D3DPOOL_SCRATCH);
+    if (!(locked_ && (lockFlags_ & D3DLOCK_READONLY) != 0u && !cpuPoolMayWriteOnReadOnly) &&
+        context_) {
       const HRESULT flushHr =
           (!s_ && lazyOwnerTexture_)
               ? context_->FlushPeRecorderForTextureHazardForChild(parentTextureWire_)

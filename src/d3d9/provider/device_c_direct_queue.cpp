@@ -118,7 +118,10 @@ bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) 
   if (waitForSharedCommandRingIngested(texture->device) != core::D3D_OK) return false;
   if (directQueueTerminal(texture->device)) return false;
   if (!texture->obj) return true;
-  if (texture->isLevelReadOnlyLocked(level)) {
+  const auto pool = texture->obj->desc().pool;
+  const bool cpuPoolMayWriteOnReadOnly =
+      (pool == core::Pool::SystemMem || pool == core::Pool::Scratch);
+  if (texture->isLevelReadOnlyLocked(level) && !cpuPoolMayWriteOnReadOnly) {
     return true;
   }
   if (!texture->everAdmittedToDirectWire.load(std::memory_order_acquire)) {
@@ -154,7 +157,12 @@ bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface) {
   if (directQueueTerminal(surface->device)) return false;
   if (!surface->obj) return true;
   if (surface->ownerTex) {
-    if (surface->ownerTex->isLevelReadOnlyLocked(surface->ownerLevel)) {
+    const auto pool =
+        surface->ownerTex->obj ? surface->ownerTex->obj->desc().pool : core::Pool::Default;
+    const bool cpuPoolMayWriteOnReadOnly =
+        (pool == core::Pool::SystemMem || pool == core::Pool::Scratch);
+    if (surface->ownerTex->isLevelReadOnlyLocked(surface->ownerLevel) &&
+        !cpuPoolMayWriteOnReadOnly) {
       return true;
     }
   } else if (surface->readOnlyLocked) {
