@@ -10,7 +10,8 @@ REPO = Path(__file__).resolve().parents[2]
 class StkcopControls(unittest.TestCase):
     def run_lane(self, cap=None, fail=False, locked=False, originals=True, binary=None,
                  extra_args=None, lane='day', scene_symlink=False, scene_absent=False,
-                 signal=False, config_symlink=False, malformed_scene=False, already_patched=False):
+                 signal=False, config_symlink=False, malformed_scene=False, already_patched=False,
+                 stage_dxca=True):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             app = root / 'experiments/apps_3rd/app-d3d9-stkcop-bench/app'
@@ -83,6 +84,7 @@ class StkcopControls(unittest.TestCase):
 exp_repo_root=$FIXTURE_ROOT
 exp_require_var() { :; }
 exp_stage_dxmt9() { :; }
+exp_stage_dxca() { touch "$FIXTURE_ROOT/dxca-staged"; }
 exp_run_wine_binary() {
   printf '%s\\0' "$DXMT9_EXPERIMENT_WORKDIR" "$@" > "$FIXTURE_ROOT/invocation.bin"
   cp -P "$DXMT9_EXPERIMENT_WORKDIR/_appdata_/$6" "$FIXTURE_ROOT/scene-during.test"
@@ -101,6 +103,8 @@ exp_run_wine_binary() {
                        DXMT9_EXPERIMENT_OUTPUT_DIR=str(root/'out'))
             if cap is not None:
                 env['DXMT9_STKCOP_SND_TARGETS'] = cap
+            if not stage_dxca:
+                env['DXMT9_STKCOP_USE_DXCA'] = '0'
             if extra_args is not None:
                 env['DXMT9_STKCOP_EXTRA_ARGS'] = extra_args
             env['DXMT9_STKCOP_LANE'] = lane
@@ -139,6 +143,7 @@ exp_run_wine_binary() {
             }[lane]
             scene_path = app/'_appdata_'/scene_file
             if invocation.exists():
+                self.assertEqual((root/'dxca-staged').exists(), stage_dxca)
                 self.assertIn(b'-nojit -start server(scene/path)', (root/'scene-during.test').read_bytes())
                 self.assertEqual((root/'scene-during.test').read_bytes().count(b'-nojit'), 1)
                 hook = (root/'profiler-during.script').read_text()
@@ -194,6 +199,9 @@ exp_run_wine_binary() {
         self.assertIn('snd_efx off\n', config_optout)
         self.assertNotIn('snd_targets 4', config_optout)
         self.assertNotIn('snd_targets 16', config_optout)
+
+    def test_dxca_staging_opt_out(self):
+        self.assertEqual(self.run_lane(stage_dxca=False)[0], 0)
 
     def test_failure_and_absence_restore(self):
         self.assertEqual(self.run_lane('16', fail=True)[0], 7)

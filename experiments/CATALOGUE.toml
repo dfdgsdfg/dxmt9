@@ -123,7 +123,7 @@ launcher_env = { WINEESYNC = "0" }
 # Engine-compiled SM1/SM3 HLSL breaks Wine's vkd3d-shader frontend (E5017);
 # the launcher stages native d3dx9_24..43 + D3DCompiler_42 from redist/ and
 # these overrides select them. See the launcher header for the full story.
-wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3dcompiler_42=n,b;d3dx9_24,d3dx9_25,d3dx9_26,d3dx9_27,d3dx9_28,d3dx9_29,d3dx9_30,d3dx9_31,d3dx9_32,d3dx9_33,d3dx9_34,d3dx9_35,d3dx9_36,d3dx9_37,d3dx9_38,d3dx9_39,d3dx9_40,d3dx9_41,d3dx9_42,d3dx9_43=n,b"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3dcompiler_42=n,b;d3dx9_24,d3dx9_25,d3dx9_26,d3dx9_27,d3dx9_28,d3dx9_29,d3dx9_30,d3dx9_31,d3dx9_32,d3dx9_33,d3dx9_34,d3dx9_35,d3dx9_36,d3dx9_37,d3dx9_38,d3dx9_39,d3dx9_40,d3dx9_41,d3dx9_42,d3dx9_43=n,b;openal32,winedxca=b"
 
 [[app]]
 name = "app-d3d9-sfiv-benchmark"
@@ -186,7 +186,7 @@ license = "freeware"
 source_kind = "external-application"
 license_scope = "external-not-vendored"
 binary = "experiments/apps_3rd/app-d3d9-heaven-benchmark/bin/Heaven.exe"
-wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3dx9_42,d3dcompiler_42,msvcr100,msvcp100=n,b"
+wine_dll_overrides = "d3d9,winemetal_dxmt9=n,b;d3dx9_42,d3dcompiler_42,msvcr100,msvcp100=n,b;openal32,xaudio2_7,x3daudio1_7,winedxca=b"
 launcher = "experiments/launchers/app-d3d9-heaven-benchmark.sh"
 reference = "experiments/references/app-d3d9-heaven-benchmark.png"
 features = ["freeware", "benchmark", "d3d9", "scene", "sm3", "hdr", "unigine"]
@@ -402,7 +402,7 @@ license = "commercial"
 source_kind = "external-application"
 license_scope = "external-not-vendored"
 binary = "experiments/apps_3rd/app-d3d9-supcom-fa/bin/SupremeCommander.exe"
-wine_dll_overrides = "mshtml,winemenubuilder.exe=;d3d9,winemetal_dxmt9,d3dx9_31,d3dx9_35,dsound,dsdmo,winedxca=n,b"
+wine_dll_overrides = "mshtml,winemenubuilder.exe=;d3d9,winemetal_dxmt9=n,b;d3dx9_31,d3dx9_35=n,b;dsound,dsdmo,winedxca,x3daudio1_1,x3daudio1_2,xactengine2_9=b"
 launcher = "experiments/launchers/app-d3d9-supcom-fa.sh"
 reference = "experiments/references/app-d3d9-supcom-fa.png"
 features = ["commercial", "d3d9", "scene", "sm3", "water", "dynamic-buffers", "moho", "rts"]

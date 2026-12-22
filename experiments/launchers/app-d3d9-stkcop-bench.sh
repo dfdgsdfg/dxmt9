@@ -19,7 +19,7 @@ set -euo pipefail
 #                         (default "-max-threads 2"; set empty to opt out).
 #                         The launcher always adds -nojit.
 #   DXMT9_STKCOP_SND_TARGETS 4..32 voice cap (default empty = preserve preset
-#                         32 voices; pairs with OpenAL Soft wasapi + EAX off)
+#                         32 voices)
 #
 # The engine needs native d3dx9 (its runtime-compiled SM1/SM3 shaders break
 # Wine's vkd3d-shader HLSL frontend: E5017 "SM1 non-float expression"), so
@@ -103,7 +103,7 @@ generate_stkcop_config() {
     cp "$appdata/test.ltx" "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-requested.ltx"
     printf 'lane=%s\nscene_test=%s\nprocess_nojit=true\nscene_nojit=true\nprofiler_hook=setup_hook skipped; see engine log for [stkcop] jit/debug marker\nsnd_targets_override=%s\nextra_args=%s\nqualification=%s\n' \
       "$lane" "$test_file" "${snd_targets:-unset}" "${extra_args_str}" \
-      'thread-limited (-max-threads 2) + OpenAL Soft wasapi + EAX off' \
+      "snd_efx off, DLL overrides=${DXMT9_EXPERIMENT_WINE_DLLOVERRIDES:-default}" \
       > "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-controls.txt"
   fi
   echo "[stkcop] config: lane=$lane preset=$preset renderer=$renderer vid_mode=$vid_mode"
@@ -207,6 +207,9 @@ done
 config_ready=1
 
 exp_stage_dxmt9
+if [[ "${DXMT9_STKCOP_USE_DXCA:-1}" == "1" ]]; then
+  exp_stage_dxca
+fi
 stage_stkcop_redist
 mkdir -p "$app_root/gamedata/scripts"
 rm -f -- "$app_root/gamedata/scripts/profiler.script"

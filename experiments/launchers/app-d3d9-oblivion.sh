@@ -9,7 +9,7 @@ set -euo pipefail
 #   DXMT9_OBLIVION_RES_Y   height in px    (default: 720)
 #   DXMT9_OBLIVION_HDR     0 | 1           (default: 1)
 #   DXMT9_OBLIVION_SM3     0 | 1           (default: 1)
-#   DXCA_ROOT              dxca checkout   (default: /Users/dididi/workspaces/sg/dxca)
+#   DXCA_ROOT              dxca checkout   (default: ../sg/dxca from dxmt9)
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$script_dir/common.sh"
@@ -26,45 +26,11 @@ fi
 
 exp_stage_dxmt9
 
-wine_root=${DXMT9_EXPERIMENT_WINE_ROOT:-}
 prefix_dir=${DXMT9_EXPERIMENT_PREFIX:-${WINEPREFIX:-}}
 
-# Stage dxca DirectSound + unixlib bridge when enabled, otherwise use Wine's dsound.dll.
 use_dxca=${DXMT9_OBLIVION_USE_DXCA:-1}
-dxca_root=${DXCA_ROOT:-/Users/dididi/workspaces/sg/dxca}
-if [[ "$use_dxca" == "1" && -d "$dxca_root" && -n "$wine_root" ]]; then
-  if [[ "$(exp_wine_unix_dir)" == */aarch64-unix ]]; then
-    dxca_unix_src="$dxca_root/build-arm64-builtin/src/winedxca/unix/winedxca.so"
-    dxca_unix_dst="$wine_root/lib/wine/aarch64-unix/winedxca.so"
-  else
-    dxca_unix_src="$dxca_root/build-x86_64-builtin/src/winedxca/unix/winedxca.so"
-    dxca_unix_dst="$wine_root/lib/wine/x86_64-unix/winedxca.so"
-  fi
-  if [[ -f "$dxca_unix_src" ]]; then
-    mkdir -p "$(dirname "$dxca_unix_dst")"
-    cp -f "$dxca_unix_src" "$dxca_unix_dst"
-  fi
-  dxca_pe_x86="$dxca_root/build-win32-x86-builtin/src"
-  if [[ -d "$dxca_pe_x86" ]]; then
-    for pair in \
-      "winedxca/pe/winedxca.dll:winedxca.dll" \
-      "dsound/dsound.dll:dsound.dll" \
-      "dsound/dsdmo.dll:dsdmo.dll" \
-      "avrt/avrt.dll:avrt.dll"; do
-      src_rel=${pair%%:*}
-      dst_name=${pair##*:}
-      if [[ -f "$dxca_pe_x86/$src_rel" ]]; then
-        if [[ -d "$wine_root/lib/wine/i386-windows" ]]; then
-          cp -f "$dxca_pe_x86/$src_rel" "$wine_root/lib/wine/i386-windows/$dst_name"
-        fi
-        if [[ -n "$prefix_dir" ]]; then
-          mkdir -p "$prefix_dir/drive_c/windows/syswow64"
-          cp -f "$dxca_pe_x86/$src_rel" "$prefix_dir/drive_c/windows/syswow64/$dst_name"
-        fi
-      fi
-    done
-    echo "[oblivion] staged dxca audio (dsound + winedxca) from $dxca_root"
-  fi
+if [[ "$use_dxca" == "1" ]]; then
+  exp_stage_dxca
 fi
 
 # Stage native Microsoft d3dx9_27.dll if present in sibling redist cache.

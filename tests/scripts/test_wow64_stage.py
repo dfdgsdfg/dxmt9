@@ -27,6 +27,56 @@ def make_arm64_macho(path: Path) -> None:
     path.write_bytes(data)
 
 
+class DxcaStageTests(unittest.TestCase):
+    def test_launcher_stages_matching_unix_and_pe_builds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "audio checkout"
+            stage = root / "scripts/wine/stage_dxca.py"
+            stage.parent.mkdir(parents=True)
+            stage.touch()
+            wrapper = root / "scripts/run_python.sh"
+            wrapper.write_text('#!/bin/bash\nprintf "%s\\n" "$@" >&2\n')
+            wrapper.chmod(0o755)
+            wow64 = root / "build-win32-x86-builtin"
+            wow64.mkdir()
+            for host, arch, pe, option in (
+                ("arm64", "aarch64", "arm64x", "--pe-arm64x-build-dir"),
+                ("x86_64", "x86_64", "x64-builtin", "--pe-x64-build-dir"),
+            ):
+                with self.subTest(host=host):
+                    unix = root / f"build-{host}-builtin"
+                    native = root / f"build-win32-{pe}"
+                    unix.mkdir()
+                    native.mkdir()
+                    wine = root / host
+                    (wine / f"lib/wine/{arch}-unix").mkdir(parents=True)
+                    prefix = root / "prefix"
+                    env = {
+                        "PATH": "/usr/bin:/bin",
+                        "DXCA_ROOT": str(root),
+                        "DXMT9_EXPERIMENT_WINE_HOST_ARCH": host,
+                        "DXMT9_EXPERIMENT_WINE_ROOT": str(wine),
+                        "DXMT9_EXPERIMENT_PREFIX": str(prefix),
+                    }
+                    command = [
+                        "bash", "-c",
+                        'source experiments/launchers/common.sh; codesign() { :; }; '
+                        'exp_stage_dxca --include-xaudio2 --include-xact xactengine2_9.dll',
+                    ]
+                    result = subprocess.run(command, cwd=REPO_ROOT, env=env,
+                                            capture_output=True, text=True, check=True)
+                    self.assertEqual(result.stderr.splitlines()[:-1], [
+                        str(stage), "--wine-root", str(wine), "--prefix", str(prefix),
+                        "--unix-arch", arch, "--unix-build-dir", str(unix),
+                        "--wow64-pe-build-dir", str(wow64), option, str(native),
+                        "--include-xaudio2", "--include-xact", "xactengine2_9.dll",
+                    ])
+                    env["DXMT9_EXPERIMENT_SKIP_DXCA_STAGE"] = "1"
+                    skipped = subprocess.run(command, cwd=REPO_ROOT, env=env,
+                                             capture_output=True, text=True, check=True)
+                    self.assertNotIn(str(stage), skipped.stderr)
+
+
 class Wow64StageTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()

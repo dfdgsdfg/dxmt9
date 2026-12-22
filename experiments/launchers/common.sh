@@ -201,6 +201,60 @@ exp_stage_dxmt9() {
   "${cmd[@]}"
 }
 
+exp_stage_dxca() {
+  if [[ "${DXMT9_EXPERIMENT_SKIP_DXCA_STAGE:-}" == "1" ]]; then
+    exp_log "skipping dxca staging"
+    return 0
+  fi
+
+  local dxca_root=${DXCA_ROOT:-${exp_repo_root%/*}/sg/dxca}
+  local wine_root=${DXMT9_EXPERIMENT_WINE_ROOT:-}
+  local prefix_dir=${DXMT9_EXPERIMENT_PREFIX:-${WINEPREFIX:-}}
+  if [[ -z "$wine_root" || ! -f "$dxca_root/scripts/wine/stage_dxca.py" || ! -x "$dxca_root/scripts/run_python.sh" ]]; then
+    exp_log "skipping dxca staging (check DXCA_ROOT and Wine root)"
+    return 0
+  fi
+  if [[ -z "$prefix_dir" ]]; then
+    exp_log "dxca staging requires a Wine prefix"
+    return 2
+  fi
+
+  local unix_arch unix_build_dir pe_build_dir pe_option
+  local wow64_pe_build_dir="$dxca_root/build-win32-x86-builtin"
+  if [[ "$(exp_wine_unix_dir)" == */aarch64-unix ]]; then
+    unix_arch=aarch64
+    unix_build_dir="$dxca_root/build-arm64-builtin"
+    pe_build_dir="$dxca_root/build-win32-arm64x"
+    pe_option=--pe-arm64x-build-dir
+  else
+    unix_arch=x86_64
+    unix_build_dir="$dxca_root/build-x86_64-builtin"
+    pe_build_dir="$dxca_root/build-win32-x64-builtin"
+    pe_option=--pe-x64-build-dir
+  fi
+
+  if [[ ! -d "$unix_build_dir" || ! -d "$wow64_pe_build_dir" || ! -d "$pe_build_dir" ]]; then
+    exp_log "skipping dxca staging (incomplete $unix_arch and WoW64 builds in $dxca_root)"
+    return 0
+  fi
+
+  env -u VIRTUAL_ENV "$dxca_root/scripts/run_python.sh" "$dxca_root/scripts/wine/stage_dxca.py" \
+    --wine-root "$wine_root" \
+    --prefix "$prefix_dir" \
+    --unix-arch "$unix_arch" \
+    --unix-build-dir "$unix_build_dir" \
+    --wow64-pe-build-dir "$wow64_pe_build_dir" \
+    "$pe_option" "$pe_build_dir" \
+    "$@" >/dev/null
+
+  if [[ "$unix_arch" == aarch64 ]]; then
+    local provider="$wine_root/lib/wine/aarch64-unix/winedxca.so"
+    codesign --force --sign - "$provider"
+    codesign -v "$provider"
+  fi
+  exp_log "staged dxca audio ($unix_arch${*:+ $*}) into $prefix_dir"
+}
+
 exp_run_wine_binary() {
   exp_require_var DXMT9_EXPERIMENT_WINE_BIN
   exp_require_var DXMT9_EXPERIMENT_PREFIX

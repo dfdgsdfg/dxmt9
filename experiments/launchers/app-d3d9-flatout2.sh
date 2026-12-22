@@ -8,7 +8,7 @@ set -euo pipefail
 #   DXMT9_FLATOUT2_SETUP     1 to pass "setup" (opens device configuration dialog)
 #   DXMT9_FLATOUT2_USE_DXCA  1 (default) to stage dxca DirectSound/winedxca audio
 #   DXMT9_FLATOUT2_EXTRA     extra command-line args (optional)
-#   DXCA_ROOT                path to dxca checkout (default: /Users/dididi/workspaces/sg/dxca)
+#   DXCA_ROOT                path to dxca checkout (default: ../sg/dxca from dxmt9)
 #
 # Note: On first launch without Savegame/device.cfg, FlatOut 2 opens its device
 # setup dialog automatically. No synthetic binary device.cfg is generated here.
@@ -18,47 +18,11 @@ source "$script_dir/common.sh"
 
 exp_stage_dxmt9
 
-wine_root=${DXMT9_EXPERIMENT_WINE_ROOT:-}
 prefix_dir=${DXMT9_EXPERIMENT_PREFIX:-${WINEPREFIX:-}}
 
 use_dxca=${DXMT9_FLATOUT2_USE_DXCA:-1}
-dxca_root=${DXCA_ROOT:-/Users/dididi/workspaces/sg/dxca}
-if [[ "$use_dxca" == "1" && -d "$dxca_root" && -n "$wine_root" ]]; then
-  if [[ "$(exp_wine_unix_dir)" == */aarch64-unix ]]; then
-    dxca_unix_src="$dxca_root/build-arm64-builtin/src/winedxca/unix/winedxca.so"
-    dxca_unix_dst="$wine_root/lib/wine/aarch64-unix/winedxca.so"
-  else
-    dxca_unix_src="$dxca_root/build-x86_64-builtin/src/winedxca/unix/winedxca.so"
-    dxca_unix_dst="$wine_root/lib/wine/x86_64-unix/winedxca.so"
-  fi
-  if [[ -f "$dxca_unix_src" ]]; then
-    mkdir -p "$(dirname "$dxca_unix_dst")"
-    cp -f "$dxca_unix_src" "$dxca_unix_dst"
-    if [[ "$(exp_wine_unix_dir)" == */aarch64-unix ]]; then
-      codesign --force --sign - "$dxca_unix_dst" >/dev/null 2>&1 || true
-    fi
-  fi
-  dxca_pe_x86="$dxca_root/build-win32-x86-builtin/src"
-  if [[ -d "$dxca_pe_x86" ]]; then
-    for pair in \
-      "winedxca/pe/winedxca.dll:winedxca.dll" \
-      "dsound/dsound.dll:dsound.dll" \
-      "dsound/dsdmo.dll:dsdmo.dll" \
-      "avrt/avrt.dll:avrt.dll"; do
-      src_rel=${pair%%:*}
-      dst_name=${pair##*:}
-      if [[ -f "$dxca_pe_x86/$src_rel" ]]; then
-        if [[ -d "$wine_root/lib/wine/i386-windows" ]]; then
-          cp -f "$dxca_pe_x86/$src_rel" "$wine_root/lib/wine/i386-windows/$dst_name"
-        fi
-        if [[ -n "$prefix_dir" ]]; then
-          mkdir -p "$prefix_dir/drive_c/windows/syswow64"
-          cp -f "$dxca_pe_x86/$src_rel" "$prefix_dir/drive_c/windows/syswow64/$dst_name"
-        fi
-      fi
-    done
-    echo "[flatout2] staged dxca audio (dsound + winedxca) from $dxca_root"
-  fi
+if [[ "$use_dxca" == "1" ]]; then
+  exp_stage_dxca
 fi
 
 # Stage native Microsoft d3dx9_30.dll from sibling redist cache when present.

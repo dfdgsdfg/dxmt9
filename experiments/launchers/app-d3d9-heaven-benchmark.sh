@@ -7,10 +7,12 @@ set -euo pipefail
 # 26-scene benchmark starts automatically without GUI clicks.
 #
 # Env knobs:
-#   DXMT9_HEAVEN_LAUNCH   auto | demo                  (default auto)
-#   DXMT9_HEAVEN_QUALITY  low | medium | high | ultra  (default high)
-#   DXMT9_HEAVEN_RES_X    width in px                  (default 1280)
-#   DXMT9_HEAVEN_RES_Y    height in px                 (default 720)
+#   DXMT9_HEAVEN_LAUNCH     auto | demo                  (default auto)
+#   DXMT9_HEAVEN_QUALITY    low | medium | high | ultra  (default high)
+#   DXMT9_HEAVEN_RES_X      width in px                  (default 1280)
+#   DXMT9_HEAVEN_RES_Y      height in px                 (default 720)
+#   DXMT9_HEAVEN_SOUND_APP  null | openal | xaudio2      (default null)
+#   DXMT9_HEAVEN_USE_DXCA   0 | 1                        (default 1)
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$script_dir/common.sh"
@@ -19,10 +21,15 @@ launch=${DXMT9_HEAVEN_LAUNCH:-auto}
 quality=${DXMT9_HEAVEN_QUALITY:-high}
 res_x=${DXMT9_HEAVEN_RES_X:-1280}
 res_y=${DXMT9_HEAVEN_RES_Y:-720}
+sound_app=${DXMT9_HEAVEN_SOUND_APP:-null}
 
 case "$launch" in
   auto|demo) ;;
   *) echo "[heaven] DXMT9_HEAVEN_LAUNCH must be auto or demo" >&2; exit 2 ;;
+esac
+case "$sound_app" in
+  null|openal|xaudio2) ;;
+  *) echo "[heaven] DXMT9_HEAVEN_SOUND_APP must be null, openal or xaudio2" >&2; exit 2 ;;
 esac
 case "$quality" in
   low)    quality_define=QUALITY_LOW ;;
@@ -47,7 +54,7 @@ heaven_args=(
   -data_path ../
   -engine_config ../data/heaven_4.0.cfg
   -system_script heaven/unigine.cpp
-  -sound_app null
+  -sound_app "$sound_app"
   -video_app direct3d9
   -video_mode -1
   -video_width "$res_x"
@@ -61,6 +68,9 @@ echo "[heaven] launch=$launch quality=$quality resolution=${res_x}x${res_y}"
 echo "[heaven] args=${heaven_args[*]}"
 
 exp_stage_dxmt9
+if [[ "$sound_app" != null && "${DXMT9_HEAVEN_USE_DXCA:-1}" == "1" ]]; then
+  exp_stage_dxca --include-xaudio2
+fi
 
 # Default to VSync OFF so benchmark runs reflect uncapped throughput;
 # callers can still opt back in with DXMT9_DISABLE_VSYNC=0.
