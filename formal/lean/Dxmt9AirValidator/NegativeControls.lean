@@ -239,6 +239,52 @@ theorem neg_missing_discard :
     validateIrToAir .strict ir ir air w = false :=
   validateIrToAir_false_of_block0_err _ _ _ _ (by decide) (by decide) (by decide)
 
+private theorem validateIrToAir_false_of_ret_err_computeVlk (mm : MathMode) (ir : IrModule)
+    (air : AirModule) (w : TranslationWitness) (bb : IrBlock) (airInsts : List AirInst)
+    (hNo : checkNoCondDiscard ir = true)
+    (hSz : 0 < ir.blocks.size)
+    (hMap0 : w.irToEmitBb[0]?.join = some 0)
+    (hBb0 : ir.blocks[0]? = some bb)
+    (hAir0 : air.blocks[0]? = some airInsts)
+    (hTerm : bb.term = .ret)
+    (hRetFalse :
+      let (irPhis, irBody) := splitIrPhis ir bb.insts
+      let (_, airBody) := splitAirPhis airInsts
+      let aAfterPhi := dedupAdd ((computeAvailIn ir w).getD 0 []) (defsOfList ir irPhis)
+      let symIr := symExecIrBlock mm ir (buildIrSeed ir air w aAfterPhi) irBody
+      let symAir := symExecAirBlock mm ir.isVs true ir.maxConstIdx (computeVlk ir)
+        (airInScalarOf air.isVs air.params)
+        (fun id => (ir.insts[id]?.map (·.ty)).map ValueType.scalar)
+        (buildAirSeed mm ir air w true aAfterPhi) airBody
+      (match symAir.term with
+       | .ret fields => checkExpectedRet ir symIr.outputs fields
+       | _ => false) = false) :
+    validateIrToAir mm ir ir air w = false := by
+  apply validateIrToAir_false_of_block0_err mm ir air w hNo hSz
+  have h : (match checkBlockEquivWithReason mm ir air w (computeAvailIn ir w) (computeVlk ir) 0 with
+      | .ok () => true | .error _ => false) = false := by
+    unfold checkBlockEquivWithReason
+    rw [hMap0]; dsimp only
+    rw [hBb0, hAir0]; dsimp only
+    repeat apply isOk_ite_err
+    rw [hTerm]
+    cases hSP : splitIrPhis ir bb.insts with
+    | mk irPhis irBody =>
+      cases hAP : splitAirPhis airInsts with
+      | mk airPhis airBody =>
+        simp only [hSP, hAP] at hRetFalse ⊢
+        cases hAT : (symExecAirBlock mm ir.isVs true ir.maxConstIdx (computeVlk ir)
+          (airInScalarOf air.isVs air.params)
+          (fun id => (ir.insts[id]?.map (·.ty)).map ValueType.scalar)
+          (buildAirSeed mm ir air w true (dedupAdd ((computeAvailIn ir w).getD 0 []) (defsOfList ir irPhis)))
+          airBody).term with
+        | ret fields =>
+          simp only [hAT] at hRetFalse ⊢
+          rw [hRetFalse]; rfl
+        | _ => rfl
+  cases hc : checkBlockEquivWithReason mm ir air w (computeAvailIn ir w) (computeVlk ir) 0 <;>
+    simp [hc] at h ⊢
+
 /-- Control 5: Unguarded fast `fdiv 1.0 / x` for D3D9 `rcp` is rejected. -/
 theorem neg_missing_rcp_zero_guard :
     let ir := mkTestIr
@@ -259,7 +305,7 @@ theorem neg_missing_rcp_zero_guard :
         ]] }
     let w := mkTestWitness #[some 0] #[some 3, some 4, none] #[0xf, 0xf, 0x1]
     validateIrToAir .fastMath ir ir air w = false :=
-  validateIrToAir_false_of_ret_err _ _ _ _ _ _ (by decide) (by decide) rfl rfl rfl rfl (fun _ => rfl)
+  validateIrToAir_false_of_ret_err_computeVlk _ _ _ _ _ _ (by decide) (by decide) rfl rfl rfl rfl rfl
 
 /-- Control 6: Swapping MRT `insertVal` field indices (`0` and `1`) is rejected. -/
 theorem neg_swapped_output_field :

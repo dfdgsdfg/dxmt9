@@ -502,14 +502,24 @@ def samePayloadMapped (mapVal : Array (Option Nat)) (preP postP : IrPayload) : B
     s1 == s2 && o1 == o2 && d1 == d2 && st1 == st2 && i1 == i2
   | _, _ => false
 
-/-- Local extension of `Dxmt9AirValidator.computeVlkStep` adding self-dot
-    non-negativity (`dp2/3/4(x, x) >= 0`), mirroring `provenLowerBoundForLane`. -/
+/-- Local extension of `Dxmt9AirValidator.computeVlkStep` adding chased self-dot
+    non-negativity (`dp2/3/4(x, x) >= 0`) and packed `[lb, ubLe1]` intervals. -/
 def computeOptVlkStep (m : IrModule) (cur : Array (Array Nat)) : Array (Array Nat) :=
   let sameChasedLane (a b l : Nat) : Bool :=
     chaseLane m (fun _ => none) 64 a (if irLanes m a == 1 then 0 else l) ==
     chaseLane m (fun _ => none) 64 b (if irLanes m b == 1 then 0 else l)
   let sameChasedDot (a b n : Nat) : Bool :=
     (List.range n).all fun k => sameChasedLane a b k
+  let isChasedConstOne (a l : Nat) : Bool :=
+    let (cid, cl) := chaseLane m (fun _ => none) 64 a (if irLanes m a == 1 then 0 else l)
+    match m.insts[cid]? with
+    | some inst =>
+      if inst.dead || !inst.ty.isFloat then false
+      else match inst.payload with
+        | .constFloat b => b == bitsOneF32
+        | .constFloat4 x y z w => [x, y, z, w].getD cl 0 == bitsOneF32
+        | _ => false
+    | none => false
   (List.range m.insts.size).foldl (fun acc id =>
     let fn := vlkAt acc
     match m.insts[id]? with
@@ -519,43 +529,63 @@ def computeOptVlkStep (m : IrModule) (cur : Array (Array Nat)) : Array (Array Na
       else
         let row : Array Nat := (List.range inst.ty.lanes).toArray.map fun lane =>
           match inst.payload with
-          | .constFloat b => if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0
+          | .constFloat b =>
+            mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
           | .constFloat4 x y z w =>
             let b := [x, y, z, w].getD lane 0
-            if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0
+            mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
           | .loadConstFloat idx none =>
             if !m.hasRuntimeConstWrites then
               match lookupDefFloat m.defFloats idx with
               | some dv =>
                 match dv.getD lane .vUndef with
-                | .vF32 b => if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0
+                | .vF32 b =>
+                  mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
                 | _ => 0
               | none => 0
             else 0
-          | .unaryOp .abs _ | .unaryOp .saturate _ | .unaryOp .exp2 _
-          | .unaryOp .exp _ | .unaryOp .frc _ => 1
-          | .unaryOp .sqrt src => if fn src lane ≥ 1 then 1 else 0
-          | .unaryOp .rsq src | .unaryOp .rcp src => if fn src lane == 2 then 1 else 0
-          | .binaryOp .dp2 l r => if sameChasedDot l r 2 then 1 else 0
-          | .binaryOp .dp3 l r => if sameChasedDot l r 3 then 1 else 0
-          | .binaryOp .dp4 l r => if sameChasedDot l r 4 then 1 else 0
+          | .unaryOp .saturate _ | .unaryOp .frc _ => mkVlk 1 true
+          | .unaryOp .abs _ | .unaryOp .exp2 _ | .unaryOp .exp _ => mkVlk 1 false
+          | .unaryOp .sqrt src => mkVlk (if vlkLb (fn src lane) ≥ 1 then 1 else 0) false
+          | .unaryOp .rsq src | .unaryOp .rcp src => mkVlk (if vlkLb (fn src lane) == 2 then 1 else 0) false
+          | .binaryOp .slt _ _ | .binaryOp .sge _ _ => mkVlk 1 true
+          | .binaryOp .dp2 l r => if sameChasedDot l r 2 then mkVlk 1 false else 0
+          | .binaryOp .dp3 l r => if sameChasedDot l r 3 then mkVlk 1 false else 0
+          | .binaryOp .dp4 l r => if sameChasedDot l r 4 then mkVlk 1 false else 0
           | .binaryOp .mul l r =>
-            if sameChasedLane l r lane || (fn l lane ≥ 1 && fn r lane ≥ 1) then 1 else 0
+            let ia := fn l lane; let ib := fn r lane
+            let lb := if sameChasedLane l r lane || (vlkLb ia ≥ 1 && vlkLb ib ≥ 1) then 1 else 0
+            let ub := vlkLb ia ≥ 1 && vlkUbLe1 ia && vlkLb ib ≥ 1 && vlkUbLe1 ib
+            mkVlk lb ub
           | .binaryOp .add l r =>
-            let la := fn l lane; let lb := fn r lane
-            if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then 2
-            else if la ≥ 1 && lb ≥ 1 then 1 else 0
-          | .binaryOp .max l r => max (fn l lane) (fn r lane)
-          | .binaryOp .min l r => min (fn l lane) (fn r lane)
-          | .ternaryOp .dp2Add a b c =>
-            if sameChasedDot a b 2 && fn c 0 ≥ 1 then 1 else 0
-          | .ternaryOp .mad a b c =>
-            let lc := fn c lane
-            if lc == 2 then
-              if sameChasedLane a b lane || (fn a lane ≥ 1 && fn b lane ≥ 1) then 2 else 0
-            else if lc ≥ 1 then
-              if sameChasedLane a b lane || (fn a lane ≥ 1 && fn b lane ≥ 1) then 1 else 0
+            let la := vlkLb (fn l lane); let lb := vlkLb (fn r lane)
+            if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then mkVlk 2 false
+            else if la ≥ 1 && lb ≥ 1 then mkVlk 1 false
             else 0
+          | .binaryOp .sub l r =>
+            if isChasedConstOne l lane then
+              let ir := fn r lane
+              mkVlk (if vlkUbLe1 ir then 1 else 0) (vlkLb ir ≥ 1)
+            else 0
+          | .binaryOp .max l r =>
+            let ia := fn l lane; let ib := fn r lane
+            mkVlk (max (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia && vlkUbLe1 ib)
+          | .binaryOp .min l r =>
+            let ia := fn l lane; let ib := fn r lane
+            mkVlk (min (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia || vlkUbLe1 ib)
+          | .ternaryOp .dp2Add a b c =>
+            if sameChasedDot a b 2 && vlkLb (fn c 0) ≥ 1 then mkVlk 1 false else 0
+          | .ternaryOp .mad a b c =>
+            let lc := vlkLb (fn c lane)
+            let pos := sameChasedLane a b lane || (vlkLb (fn a lane) ≥ 1 && vlkLb (fn b lane) ≥ 1)
+            if lc == 2 then (if pos then mkVlk 2 false else 0)
+            else if lc ≥ 1 then (if pos then mkVlk 1 false else 0)
+            else 0
+          | .ternaryOp .lrp t b c =>
+            let it := fn t lane
+            if vlkLb it ≥ 1 && vlkUbLe1 it then vlkJoin (fn b lane) (fn c lane) else 0
+          | .ternaryOp .select _ t f | .ternaryOp .cmp _ t f | .ternaryOp .cnd _ t f =>
+            vlkJoin (fn t lane) (fn f lane)
           | .swizzle src l0 l1 l2 l3 _ =>
             let sl := [l0, l1, l2, l3].getD lane 0
             if irLanes m src == 1 then fn src 0 else fn src sl
@@ -566,7 +596,7 @@ def computeOptVlkStep (m : IrModule) (cur : Array (Array Nat)) : Array (Array Na
           | .phi inc =>
             match inc with
             | [] => 0
-            | e0 :: es => es.foldl (fun a e => min a (fn e.2 lane)) (fn e0.2 lane)
+            | e0 :: es => es.foldl (fun a e => vlkJoin a (fn e.2 lane)) (fn e0.2 lane)
           | _ => 0
         acc.setIfInBounds id row) cur
 

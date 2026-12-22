@@ -766,7 +766,7 @@ def symIrUnaryLane (mm : MathMode) (op : UnaryKind) (srcTy : ScalarType) (s : Sy
   | .ddy => .un .fddy s
   | .castF32ToF16 => .un .fpTrunc s
   | .castF16ToF32 => .un .fpExt s
-  | .floatToInt => .un .fpToSi (.un .fround s)
+  | .floatToInt => .un .fpToSi (mkFround s)
   | .intToFloat => if srcTy == .uint32 then .un .uiToFp s else .un .siToFp s
   | .not => .un .bNot s
 
@@ -1229,7 +1229,7 @@ def symAirCall (mm : MathMode) (fnName : String) (args : List SymVal) : Option (
   else if fnName.startsWith "air.fast_floor" then
     some (some (.vec ((args.getD 0 (.vec [])).asVec.map (.un .ffloor))))
   else if fnName.startsWith "air.fast_round" then
-    some (some (.vec ((args.getD 0 (.vec [])).asVec.map (.un .fround))))
+    some (some (.vec ((args.getD 0 (.vec [])).asVec.map mkFround)))
   else if fnName.startsWith "air.saturate" then
     some (some (.vec ((args.getD 0 (.vec [])).asVec.map (.un .fsat))))
   else if fnName.startsWith "air.dfdx" then
@@ -2841,7 +2841,10 @@ theorem evalSymVal_symAirCall (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMo
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.fast_round" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall
-    simp only [evalSymVal]; exact congrArg AirVal.vec (hMapF32 .fround O.fround (fun x => by cases x <;> rfl) 0)
+    have h1 : evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map mkFround) =
+        evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map (.un .fround)) := by
+      simp only [evalSymV, List.map_map, Function.comp_def, evalSymS_mkFround O hL]
+    simp only [evalSymVal, h1]; exact congrArg AirVal.vec (hMapF32 .fround O.fround (fun x => by cases x <;> rfl) 0)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.saturate" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall

@@ -863,9 +863,49 @@ void AirEmitState::emitBody() {
     }
   }
 
+  std::vector<u32> instEmitBb(mod.instructions.size(), kInvalidId);
+  for (u32 bbIdx = 0; bbIdx < static_cast<u32>(rpoOrder.size()); ++bbIdx) {
+    for (u32 instIdx : mod.blocks[rpoOrder[bbIdx]].instIndices) {
+      if (instIdx < instEmitBb.size()) {
+        instEmitBb[instIdx] = bbIdx;
+      }
+    }
+  }
+  auto isAlreadyRoundedInBlock = [&](auto& self, u32 id, u32 curBb, u32 depth) -> bool {
+    if (depth >= 8u || id >= mod.instructions.size()) return false;
+    const auto& ri = mod.instructions[id];
+    if (ri.dead || ri.type.scalar != ScalarType::Float32 || instEmitBb[id] != curBb) {
+      return false;
+    }
+    if (const auto* ru = std::get_if<UnaryOp>(&ri.payload)) {
+      return ru->op == UnaryKind::Round || ru->op == UnaryKind::Floor;
+    }
+    if (const auto* ex = std::get_if<ExtractLane>(&ri.payload)) {
+      return ex->src.valid() && self(self, ex->src.id, curBb, depth + 1u);
+    }
+    if (const auto* swz = std::get_if<Swizzle>(&ri.payload)) {
+      return swz->src.valid() && self(self, swz->src.id, curBb, depth + 1u);
+    }
+    return false;
+  };
+
   for (u32 bbIdx = 0; bbIdx < static_cast<u32>(rpoOrder.size()); ++bbIdx) {
     const auto& bb = mod.blocks[rpoOrder[bbIdx]];
     u32 outAggVal = b.constValueId(cUndefOutStruct);
+    std::unordered_map<u64, u32> blockVolatileVecCache;
+    u32 blockBoolMaskVal = kInvalidId;
+    auto loadVolatileVecCached = [&](u32 ptrParam, u32 idxAbs) -> u32 {
+      const u64 key = (static_cast<u64>(ptrParam) << 32u) | static_cast<u64>(idxAbs);
+      if (const auto it = blockVolatileVecCache.find(key); it != blockVolatileVecCache.end()) {
+        return it->second;
+      }
+      const u32 gepVal = emitInstr(bbIdx, kFuncInstGep, true, {1u, f32x4Ty, ptrParam, idxAbs},
+                                   {false, false, true, true});
+      const u32 loaded = emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, f32x4Ty, 5u, 0u},
+                                   {true, false, false, false});
+      blockVolatileVecCache.emplace(key, loaded);
+      return loaded;
+    };
 
     for (u32 instIdx : bb.instIndices) {
       const auto& inst = mod.instructions[instIdx];
@@ -1353,11 +1393,7 @@ void AirEmitState::emitBody() {
                 }
                 const u32 ptrParam = paramBaseValId + ptrParamIdx;
                 const u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
-                const u32 gepVal =
-                    emitInstr(bbIdx, kFuncInstGep, true, {1u, f32x4Ty, ptrParam, idxAbs},
-                              {false, false, true, true});
-                const u32 loaded = emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, f32x4Ty, 5u, 0u},
-                                             {true, false, false, false});
+                const u32 loaded = loadVolatileVecCached(ptrParam, idxAbs);
                 auto extractF32 = [&](u32 lane) -> u32 {
                   return emitInstr(bbIdx, kFuncInstExtractElt, true,
                                    {loaded, b.constValueId(laneConstI32(lane))}, {true, true});
@@ -1460,18 +1496,16 @@ void AirEmitState::emitBody() {
                               {true, false, false});
               },
               [&](const LoadConstBool&) {
-                const u32 ptrParam =
-                    paramBaseValId + (isVs ? drawVolatilePtrParamIndex : fsVolatilePtrParamIndex);
-                const u32 gepVal = emitInstr(bbIdx, kFuncInstGep, true,
-                                             {1u, f32x4Ty, ptrParam, b.constValueId(cZeroI32)},
-                                             {false, false, true, true});
-                const u32 loaded = emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, f32x4Ty, 5u, 0u},
-                                             {true, false, false, false});
-                const u32 f = emitInstr(bbIdx, kFuncInstExtractElt, true,
-                                        {loaded, b.constValueId(cThreeI32)}, {true, true});
-                const u32 maskU = emitInstr(bbIdx, kFuncInstCast, true, {f, b.i32Ty, kCastBitcast},
-                                            {true, false, false});
-                const u32 shifted = emitBinop(bbIdx, kBinopLshr, maskU,
+                if (blockBoolMaskVal == kInvalidId) {
+                  const u32 ptrParam =
+                      paramBaseValId + (isVs ? drawVolatilePtrParamIndex : fsVolatilePtrParamIndex);
+                  const u32 loaded = loadVolatileVecCached(ptrParam, b.constValueId(cZeroI32));
+                  const u32 f = emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                          {loaded, b.constValueId(cThreeI32)}, {true, true});
+                  blockBoolMaskVal = emitInstr(bbIdx, kFuncInstCast, true, {f, b.i32Ty, kCastBitcast},
+                                               {true, false, false});
+                }
+                const u32 shifted = emitBinop(bbIdx, kBinopLshr, blockBoolMaskVal,
                                               b.constValueId(loadConstIdxConstIdx[instIdx]));
                 const u32 bit = emitBinop(bbIdx, kBinopAnd, shifted, b.constValueId(cOneI32));
                 irValToLlvmVal[instIdx] = emitIcmp(bbIdx, kIcmpNe, bit, b.constValueId(cZeroI32));
@@ -1629,10 +1663,13 @@ void AirEmitState::emitBody() {
                         bbIdx, kFuncInstCast, true, {s, irTy, kCastFpExt}, {true, false, false});
                     break;
                   case UnaryKind::FloatToInt: {
-                    const u32 srcLanes = mod.instructions[u.src.id].type.lanes;
-                    const std::string srcSuffix = srcLanes == 1u ? ".f32" : ".v4f32";
-                    const u32 rounded = emitCall(
-                        bbIdx, intrinsicFnIndices["air.fast_round" + srcSuffix], true, {s});
+                    u32 rounded = s;
+                    if (!isAlreadyRoundedInBlock(isAlreadyRoundedInBlock, u.src.id, bbIdx, 0u)) {
+                      const u32 srcLanes = mod.instructions[u.src.id].type.lanes;
+                      const std::string srcSuffix = srcLanes == 1u ? ".f32" : ".v4f32";
+                      rounded = emitCall(
+                          bbIdx, intrinsicFnIndices["air.fast_round" + srcSuffix], true, {s});
+                    }
                     irValToLlvmVal[instIdx] =
                         emitInstr(bbIdx, kFuncInstCast, true, {rounded, irTy, kCastFpToSi},
                                   {true, false, false});

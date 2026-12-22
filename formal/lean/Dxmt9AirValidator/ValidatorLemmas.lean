@@ -497,38 +497,61 @@ private theorem computeVlkStep_oob (m : IrModule) (cur : Array (Array Nat))
             else
               let row : Array Nat := (List.range inst.ty.lanes).toArray.map fun lane =>
                 match inst.payload with
-                | .constFloat b => if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0
+                | .constFloat b =>
+                  mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
                 | .constFloat4 x y z w =>
                   let b := [x, y, z, w].getD lane 0
-                  if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0
+                  mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
                 | .loadConstFloat idx none =>
                   if !m.hasRuntimeConstWrites then
                     match lookupDefFloat m.defFloats idx with
                     | some dv =>
                       match dv.getD lane .vUndef with
-                      | .vF32 b => if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0
+                      | .vF32 b =>
+                        mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
                       | _ => 0
                     | none => 0
                   else 0
-                | .unaryOp .abs _ | .unaryOp .saturate _ | .unaryOp .exp2 _
-                | .unaryOp .exp _ | .unaryOp .frc _ => 1
-                | .unaryOp .sqrt src => if vlkAt acc src lane ≥ 1 then 1 else 0
-                | .unaryOp .rsq src | .unaryOp .rcp src => if vlkAt acc src lane == 2 then 1 else 0
+                | .unaryOp .saturate _ | .unaryOp .frc _ => mkVlk 1 true
+                | .unaryOp .abs _ | .unaryOp .exp2 _ | .unaryOp .exp _ => mkVlk 1 false
+                | .unaryOp .sqrt src => mkVlk (if vlkLb (vlkAt acc src lane) ≥ 1 then 1 else 0) false
+                | .unaryOp .rsq src | .unaryOp .rcp src =>
+                  mkVlk (if vlkLb (vlkAt acc src lane) == 2 then 1 else 0) false
+                | .binaryOp .slt _ _ | .binaryOp .sge _ _ => mkVlk 1 true
+                | .binaryOp .dp2 l r | .binaryOp .dp3 l r | .binaryOp .dp4 l r =>
+                  if l == r then mkVlk 1 false else 0
                 | .binaryOp .mul l r =>
-                  if l == r || (vlkAt acc l lane ≥ 1 && vlkAt acc r lane ≥ 1) then 1 else 0
+                  let ia := vlkAt acc l lane; let ib := vlkAt acc r lane
+                  let lb := if l == r || (vlkLb ia ≥ 1 && vlkLb ib ≥ 1) then 1 else 0
+                  let ub := vlkLb ia ≥ 1 && vlkUbLe1 ia && vlkLb ib ≥ 1 && vlkUbLe1 ib
+                  mkVlk lb ub
                 | .binaryOp .add l r =>
-                  let la := vlkAt acc l lane; let lb := vlkAt acc r lane
-                  if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then 2
-                  else if la ≥ 1 && lb ≥ 1 then 1 else 0
-                | .binaryOp .max l r => max (vlkAt acc l lane) (vlkAt acc r lane)
-                | .binaryOp .min l r => min (vlkAt acc l lane) (vlkAt acc r lane)
-                | .ternaryOp .mad a b c =>
-                  let lc := vlkAt acc c lane
-                  if lc == 2 then
-                    if a == b || (vlkAt acc a lane ≥ 1 && vlkAt acc b lane ≥ 1) then 2 else 0
-                  else if lc ≥ 1 then
-                    if a == b || (vlkAt acc a lane ≥ 1 && vlkAt acc b lane ≥ 1) then 1 else 0
+                  let la := vlkLb (vlkAt acc l lane); let lb := vlkLb (vlkAt acc r lane)
+                  if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then mkVlk 2 false
+                  else if la ≥ 1 && lb ≥ 1 then mkVlk 1 false
                   else 0
+                | .binaryOp .sub l r =>
+                  if isConstOneAt m l lane then
+                    let ir := vlkAt acc r lane
+                    mkVlk (if vlkUbLe1 ir then 1 else 0) (vlkLb ir ≥ 1)
+                  else 0
+                | .binaryOp .max l r =>
+                  let ia := vlkAt acc l lane; let ib := vlkAt acc r lane
+                  mkVlk (max (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia && vlkUbLe1 ib)
+                | .binaryOp .min l r =>
+                  let ia := vlkAt acc l lane; let ib := vlkAt acc r lane
+                  mkVlk (min (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia || vlkUbLe1 ib)
+                | .ternaryOp .mad a b c =>
+                  let lc := vlkLb (vlkAt acc c lane)
+                  let pos := a == b || (vlkLb (vlkAt acc a lane) ≥ 1 && vlkLb (vlkAt acc b lane) ≥ 1)
+                  if lc == 2 then (if pos then mkVlk 2 false else 0)
+                  else if lc ≥ 1 then (if pos then mkVlk 1 false else 0)
+                  else 0
+                | .ternaryOp .lrp t b c =>
+                  let it := vlkAt acc t lane
+                  if vlkLb it ≥ 1 && vlkUbLe1 it then vlkJoin (vlkAt acc b lane) (vlkAt acc c lane) else 0
+                | .ternaryOp .select _ t f | .ternaryOp .cmp _ t f | .ternaryOp .cnd _ t f =>
+                  vlkJoin (vlkAt acc t lane) (vlkAt acc f lane)
                 | .swizzle src l0 l1 l2 l3 _ =>
                   let sl := [l0, l1, l2, l3].getD lane 0
                   if irLanes m src == 1 then vlkAt acc src 0 else vlkAt acc src sl
@@ -539,7 +562,7 @@ private theorem computeVlkStep_oob (m : IrModule) (cur : Array (Array Nat))
                 | .phi inc =>
                   match inc with
                   | [] => 0
-                  | e0 :: es => es.foldl (fun a e => min a (vlkAt acc e.2 lane)) (vlkAt acc e0.2 lane)
+                  | e0 :: es => es.foldl (fun a e => vlkJoin a (vlkAt acc e.2 lane)) (vlkAt acc e0.2 lane)
                 | _ => 0
               acc.setIfInBounds i row) acc).getD id #[]).getD lane 0 = 0 := by
     intro ids

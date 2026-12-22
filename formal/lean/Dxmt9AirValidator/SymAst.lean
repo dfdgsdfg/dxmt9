@@ -483,6 +483,30 @@ def mkSqrt (a : SymS) : SymS :=
   | .un .fabs x => .bin .pow x (sF32 bitsHalfF32)
   | _ => .un .fsqrt a
 
+def mkFround : SymS → SymS
+  | .un .fround x => .un .fround x
+  | .un .ffloor x => .un .ffloor x
+  | x => .un .fround x
+
+theorem evalSymS_mkFround (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (a : SymS) :
+    evalSymS O mm env irE scAt (mkFround a) =
+      evalSymS O mm env irE scAt (.un .fround a) := by
+  unfold mkFround
+  cases a with
+  | un uop x =>
+    cases uop <;> try rfl
+    · simp only [evalSymS, evalSymUnary]
+      cases evalSymS O mm env irE scAt x with
+      | vF32 v => exact congrArg SVal.vF32 (hL.round_floor v).symm
+      | _ => rfl
+    · simp only [evalSymS, evalSymUnary]
+      cases evalSymS O mm env irE scAt x with
+      | vF32 v => exact congrArg SVal.vF32 (hL.round_round v).symm
+      | _ => rfl
+  | _ => rfl
+
 theorem evalSymS_mkSqrt (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
     (a : SymS) :
@@ -671,377 +695,508 @@ theorem evalSymS_mkSelect (O : ExtOracle) (mm : MathMode)
   · rfl
 
 -- ============================================================================
--- Certified Non-Negative / `>= 1e-6f` Lower-Bound Transfer (`R-VERIF-28.2`)
+-- Certified Packed Interval Transfer (`[lb, ubLe1]`, `R-VERIF-28.2`, `28.4`)
 -- ============================================================================
 
-/-- Cross-block lower-bound hypothesis on IR variable lanes. -/
+/-- Packed 3-bit interval code:
+    - bits 0..1 (`c &&& 3`, clamped to `0..2`): `0 = unknown`, `1 = >= 0.0f`, `2 = >= 1.0e-6f`
+    - bit 2 (`(c &&& 4) != 0`): `true = <= 1.0f` -/
+def vlkLb (c : Nat) : Nat := min 2 (c &&& 3)
+
+def vlkUbLe1 (c : Nat) : Bool := (c &&& 4) != 0
+
+def mkVlk (lb : Nat) (ubLe1 : Bool) : Nat :=
+  min 2 lb ||| (if ubLe1 then 4 else 0)
+
+def vlkJoin (a b : Nat) : Nat :=
+  mkVlk (min (vlkLb a) (vlkLb b)) (vlkUbLe1 a && vlkUbLe1 b)
+
+def vlkCovers (have_ req : Nat) : Bool :=
+  decide (vlkLb have_ ≥ vlkLb req) && (!vlkUbLe1 req || vlkUbLe1 have_)
+
+theorem vlkLb_le_two (c : Nat) : vlkLb c ≤ 2 := by
+  unfold vlkLb; exact Nat.min_le_left _ _
+
+theorem vlkLb_mkVlk (lb : Nat) (ub : Bool) : vlkLb (mkVlk lb ub) = min 2 lb := by
+  unfold vlkLb mkVlk
+  have h : ∀ l : Fin 3, ∀ u : Bool,
+      min 2 ((l.val ||| (if u then 4 else 0)) &&& 3) = l.val := by decide
+  have hl : min 2 lb < 3 := by omega
+  simpa using h ⟨min 2 lb, hl⟩ ub
+
+theorem vlkUbLe1_mkVlk (lb : Nat) (ub : Bool) : vlkUbLe1 (mkVlk lb ub) = ub := by
+  unfold vlkUbLe1 mkVlk
+  have h : ∀ l : Fin 3, ∀ u : Bool,
+      (((l.val ||| (if u then 4 else 0)) &&& 4) != 0) = u := by decide
+  have hl : min 2 lb < 3 := by omega
+  simpa using h ⟨min 2 lb, hl⟩ ub
+
+theorem vlkLb_vlkJoin (a b : Nat) : vlkLb (vlkJoin a b) = min (vlkLb a) (vlkLb b) := by
+  unfold vlkJoin
+  rw [vlkLb_mkVlk]
+  have := vlkLb_le_two a; have := vlkLb_le_two b
+  omega
+
+theorem vlkUbLe1_vlkJoin (a b : Nat) : vlkUbLe1 (vlkJoin a b) = (vlkUbLe1 a && vlkUbLe1 b) := by
+  unfold vlkJoin
+  rw [vlkUbLe1_mkVlk]
+
+theorem vlkCovers_iff (have_ req : Nat) :
+    vlkCovers have_ req = true ↔
+      vlkLb have_ ≥ vlkLb req ∧ (vlkUbLe1 req = true → vlkUbLe1 have_ = true) := by
+  unfold vlkCovers
+  cases h1 : vlkUbLe1 req <;> cases h2 : vlkUbLe1 have_ <;> simp
+
+theorem vlkCovers_zero (have_ : Nat) : vlkCovers have_ 0 = true := by
+  rw [vlkCovers_iff]
+  simp [vlkLb, vlkUbLe1]
+
+theorem vlkCovers_refl (c : Nat) : vlkCovers c c = true := by
+  rw [vlkCovers_iff]
+  exact ⟨Nat.le_refl _, fun h => h⟩
+
+theorem vlkCovers_trans {a b c : Nat} (hab : vlkCovers a b = true) (hbc : vlkCovers b c = true) :
+    vlkCovers a c = true := by
+  rw [vlkCovers_iff] at hab hbc ⊢
+  exact ⟨Nat.le_trans hbc.1 hab.1, fun hc => hab.2 (hbc.2 hc)⟩
+
+/-- Cross-block packed interval hypothesis on IR variable lanes. -/
 def vlkSound (O : ExtOracle) (irE : Nat → VecVal) (vlk : Nat → Nat → Nat) : Prop :=
   ∀ id lane,
-    (vlk id lane ≥ 1 → match (irE id).getD lane .vUndef with | .vF32 x => O.isNonNeg x = true | _ => True) ∧
-    (vlk id lane ≥ 2 → match (irE id).getD lane .vUndef with | .vF32 x => O.isGe1e6 x = true | _ => True)
+    (vlkLb (vlk id lane) ≥ 1 →
+      match (irE id).getD lane .vUndef with | .vF32 x => O.isNonNeg x = true | _ => True) ∧
+    (vlkLb (vlk id lane) ≥ 2 →
+      match (irE id).getD lane .vUndef with | .vF32 x => O.isGe1e6 x = true | _ => True) ∧
+    (vlkUbLe1 (vlk id lane) = true →
+      match (irE id).getD lane .vUndef with | .vF32 x => O.isLeOne x = true | _ => True)
 
-/-- Returns `2` when `s` is statically proven `>= 1.0e-6f`, `1` when proven
-    `>= 0.0f`, and `0` otherwise. Mirrors `provenLowerBoundForLane` for the
-    exact fast-math `RCP` guard emitted by `dxmt9_shader_air_ops.cpp:1537`. -/
-def certLowerKind (vlk : Nat → Nat → Nat) : SymS → Nat
-  | .leaf (.f32 b) => if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0
-  | .leaf (.var id lane) => min 2 (vlk id lane)
-  | .un .fabs _ | .un .fsat _ | .un .fexp2 _ | .un .fexp _ | .un .ffrc _ => 1
-  | .un .fsqrt x => if certLowerKind vlk x ≥ 1 then 1 else 0
-  | .un .frsq x | .un .rcpStrict x => if certLowerKind vlk x == 2 then 1 else 0
+/-- Returns a packed 3-bit interval code (`mkVlk lb ubLe1`) for `s`. -/
+def certInterval (vlk : Nat → Nat → Nat) : SymS → Nat
+  | .leaf (.f32 b) =>
+    mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
+  | .leaf (.var id lane) => mkVlk (vlkLb (vlk id lane)) (vlkUbLe1 (vlk id lane))
+  | .un .fsat _ | .un .ffrc _ => mkVlk 1 true
+  | .un .fabs _ | .un .fexp2 _ | .un .fexp _ => mkVlk 1 false
+  | .un .fsqrt x => mkVlk (if vlkLb (certInterval vlk x) ≥ 1 then 1 else 0) false
+  | .un .frsq x | .un .rcpStrict x => mkVlk (if vlkLb (certInterval vlk x) == 2 then 1 else 0) false
+  | .bin .slt _ _ | .bin .sge _ _ => mkVlk 1 true
   | .bin (.fbin .mul _) a b =>
-    if a = b then 1
-    else if certLowerKind vlk a ≥ 1 && certLowerKind vlk b ≥ 1 then 1
-    else 0
+    let ia := certInterval vlk a
+    let ib := certInterval vlk b
+    let lb := if a = b || (vlkLb ia ≥ 1 && vlkLb ib ≥ 1) then 1 else 0
+    let ub := vlkLb ia ≥ 1 && vlkUbLe1 ia && vlkLb ib ≥ 1 && vlkUbLe1 ib
+    mkVlk lb ub
   | .bin (.fbin .add _) a b =>
-    let la := certLowerKind vlk a
-    let lb := certLowerKind vlk b
-    if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then 2
-    else if la ≥ 1 && lb ≥ 1 then 1
+    let la := vlkLb (certInterval vlk a)
+    let lb := vlkLb (certInterval vlk b)
+    if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then mkVlk 2 false
+    else if la ≥ 1 && lb ≥ 1 then mkVlk 1 false
     else 0
-  | .bin .fmax a b => max (certLowerKind vlk a) (certLowerKind vlk b)
-  | .bin .fmin a b => min (certLowerKind vlk a) (certLowerKind vlk b)
-  | .bin .pow _ _ => 1
+  | .bin (.fbin .sub _) a b =>
+    if a = sF32 bitsOneF32 then
+      let ib := certInterval vlk b
+      mkVlk (if vlkUbLe1 ib then 1 else 0) (vlkLb ib ≥ 1)
+    else 0
+  | .bin .fmin a b =>
+    let ia := certInterval vlk a
+    let ib := certInterval vlk b
+    mkVlk (min (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia || vlkUbLe1 ib)
+  | .bin .fmax a b =>
+    let ia := certInterval vlk a
+    let ib := certInterval vlk b
+    mkVlk (max (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia && vlkUbLe1 ib)
+  | .bin .pow _ _ => mkVlk 1 false
   | .tri .fma a b c =>
-    let lc := certLowerKind vlk c
-    if lc == 2 then
-      if a = b || (certLowerKind vlk a ≥ 1 && certLowerKind vlk b ≥ 1) then 2 else 0
-    else if lc ≥ 1 then
-      if a = b || (certLowerKind vlk a ≥ 1 && certLowerKind vlk b ≥ 1) then 1 else 0
+    let lc := vlkLb (certInterval vlk c)
+    let pos := a = b || (vlkLb (certInterval vlk a) ≥ 1 && vlkLb (certInterval vlk b) ≥ 1)
+    if lc == 2 then (if pos then mkVlk 2 false else 0)
+    else if lc ≥ 1 then (if pos then mkVlk 1 false else 0)
+    else 0
+  | .tri .lrp t b c =>
+    let it := certInterval vlk t
+    if vlkLb it ≥ 1 && vlkUbLe1 it then
+      vlkJoin (certInterval vlk b) (certInterval vlk c)
     else 0
   | .tri .select _ t f | .tri .cmp _ t f | .tri .cnd _ t f =>
-    min (certLowerKind vlk t) (certLowerKind vlk f)
-  | .dot2 a0 a1 b0 b1 => if a0 = b0 && a1 = b1 then 1 else 0
-  | .dot3 a0 a1 a2 b0 b1 b2 => if a0 = b0 && a1 = b1 && a2 = b2 then 1 else 0
+    vlkJoin (certInterval vlk t) (certInterval vlk f)
+  | .dot2 a0 a1 b0 b1 => if a0 = b0 && a1 = b1 then mkVlk 1 false else 0
+  | .dot3 a0 a1 a2 b0 b1 b2 => if a0 = b0 && a1 = b1 && a2 = b2 then mkVlk 1 false else 0
   | .dot4 a0 a1 a2 a3 b0 b1 b2 b3 =>
-    if a0 = b0 && a1 = b1 && a2 = b2 && a3 = b3 then 1 else 0
+    if a0 = b0 && a1 = b1 && a2 = b2 && a3 = b3 then mkVlk 1 false else 0
   | _ => 0
 
+def certLowerKind (vlk : Nat → Nat → Nat) (s : SymS) : Nat := vlkLb (certInterval vlk s)
+def certLeOne (vlk : Nat → Nat → Nat) (s : SymS) : Bool := vlkUbLe1 (certInterval vlk s)
 def certNonNeg (vlk : Nat → Nat → Nat) (s : SymS) : Bool := certLowerKind vlk s ≥ 1
 def certLowerBoundGe1e6 (vlk : Nat → Nat → Nat) (s : SymS) : Bool := certLowerKind vlk s == 2
 
-theorem certLowerKind_le_two (vlk : Nat → Nat → Nat) : ∀ (s : SymS), certLowerKind vlk s ≤ 2
-  | .leaf l => by
-    cases l with
-    | f32 b =>
-      unfold certLowerKind
-      by_cases h1 : f32BitsGe1e6 b = true
-      · simp [h1]
-      · by_cases h2 : f32BitsGe0 b = true <;> simp [h1, h2]
-    | var id lane => simp [certLowerKind]; exact Nat.min_le_left _ _
-    | _ => simp [certLowerKind]
-  | .un op a => by cases op <;> simp [certLowerKind] <;> split <;> omega
-  | .bin op a b => by
-    cases op with
-    | fbin fop _ =>
-      cases fop <;> simp [certLowerKind]
-      · split <;> (try split) <;> omega
-      · split <;> (try split) <;> omega
-    | fmin =>
-      have := certLowerKind_le_two vlk a; have := certLowerKind_le_two vlk b
-      simp only [certLowerKind]; omega
-    | fmax =>
-      have := certLowerKind_le_two vlk a; have := certLowerKind_le_two vlk b
-      simp only [certLowerKind]; omega
-    | pow => simp [certLowerKind]
-    | _ => simp [certLowerKind]
-  | .tri op _ b c => by
-    cases op with
-    | fma =>
-      simp only [certLowerKind]
-      split
-      · split <;> omega
-      · split
-        · split <;> omega
-        · omega
-    | lrp => simp [certLowerKind]
-    | cmp => have := certLowerKind_le_two vlk b; have := certLowerKind_le_two vlk c; simp only [certLowerKind]; omega
-    | cnd => have := certLowerKind_le_two vlk b; have := certLowerKind_le_two vlk c; simp only [certLowerKind]; omega
-    | select => have := certLowerKind_le_two vlk b; have := certLowerKind_le_two vlk c; simp only [certLowerKind]; omega
-  | .dot2 .. => by simp only [certLowerKind]; split <;> omega
-  | .dot3 .. => by simp only [certLowerKind]; split <;> omega
-  | .dot4 .. => by simp only [certLowerKind]; split <;> omega
-  | .constFloat .. => by simp [certLowerKind]
-  | .rawStreamLoad .. => by simp [certLowerKind]
-  | .scratchLoad .. => by simp [certLowerKind]
-  | .sample .. => by simp [certLowerKind]
+theorem certLowerKind_le_two (vlk : Nat → Nat → Nat) (s : SymS) : certLowerKind vlk s ≤ 2 :=
+  vlkLb_le_two (certInterval vlk s)
 
-theorem certLowerKind_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
     (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk) :
     ∀ (s : SymS) (x : F32Bits),
       evalSymS O mm env irE scAt s = .vF32 x →
-      (certLowerKind vlk s ≥ 1 → O.isNonNeg x = true) ∧
-      (certLowerKind vlk s = 2 → O.isGe1e6 x = true)
+      (vlkLb (certInterval vlk s) ≥ 1 → O.isNonNeg x = true) ∧
+      (vlkLb (certInterval vlk s) = 2 → O.isGe1e6 x = true) ∧
+      (vlkUbLe1 (certInterval vlk s) = true → O.isLeOne x = true)
   | .leaf l, x, he => by
     cases l with
     | f32 b =>
       simp only [evalSymS, evalSymLeaf, SVal.vF32.injEq] at he
       subst he
-      unfold certLowerKind
-      by_cases h2 : f32BitsGe1e6 b = true
-      · simp only [h2, ↓reduceIte]
-        have hg := hL.isGe1e6_const b h2
-        exact ⟨fun _ => hL.isGe1e6_imp_nonNeg b hg, fun _ => hg⟩
-      · by_cases h1 : f32BitsGe0 b = true
-        · simp only [h2, h1, Bool.false_eq_true, ↓reduceIte]
-          exact ⟨fun _ => hL.isNonNeg_const b h1, fun h => by omega⟩
-        · simp only [h2, h1, Bool.false_eq_true, ↓reduceIte]
-          exact ⟨fun h => by omega, fun h => by omega⟩
+      unfold certInterval
+      rw [vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      refine ⟨?_, ?_, fun h => hL.isLeOne_const b h⟩
+      · intro h
+        by_cases h2 : f32BitsGe1e6 b = true
+        · exact hL.isGe1e6_imp_nonNeg b (hL.isGe1e6_const b h2)
+        · by_cases h1 : f32BitsGe0 b = true
+          · exact hL.isNonNeg_const b h1
+          · simp [h2, h1] at h
+      · intro h
+        by_cases h2 : f32BitsGe1e6 b = true
+        · exact hL.isGe1e6_const b h2
+        · by_cases h1 : f32BitsGe0 b = true <;> simp [h2, h1] at h
     | var id lane =>
       simp only [evalSymS, evalSymLeaf] at he
       have hv := hVlk id lane
-      constructor
-      · intro h
-        have h1 : vlk id lane ≥ 1 := by simp only [certLowerKind] at h; omega
-        have := hv.1 h1; rw [he] at this; exact this
-      · intro h
-        have h2 : vlk id lane ≥ 2 := by simp only [certLowerKind] at h; omega
-        have := hv.2 h2; rw [he] at this; exact this
+      unfold certInterval
+      rw [vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      have hmin : min 2 (vlkLb (vlk id lane)) = vlkLb (vlk id lane) :=
+        Nat.min_eq_right (vlkLb_le_two _)
+      rw [hmin]
+      refine ⟨fun h => by have := hv.1 h; rwa [he] at this,
+              fun h => by have := hv.2.1 (by omega); rwa [he] at this,
+              fun h => by have := hv.2.2 h; rwa [he] at this⟩
     | _ =>
-      exact ⟨fun h => by simp [certLowerKind] at h, fun h => by simp [certLowerKind] at h⟩
+      simp [certInterval, vlkLb, vlkUbLe1]
   | .un op a, x, he => by
-    cases op <;> simp only [certLowerKind] <;>
-      try exact ⟨fun h => by omega, fun h => by omega⟩
-    · -- fabs
+    cases op with
+    | fabs =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_abs _, fun h => by omega⟩
-    · -- fsqrt
+      exact ⟨fun _ => hL.isNonNeg_abs _, fun h => by omega, fun h => by cases h⟩
+    | fsqrt =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      have iha := (certLowerKind_sound O hL mm env irE scAt vlk hVlk a _ ha).1
-      constructor
-      · intro h; split at h
+      have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).1
+      refine ⟨fun h => ?_, fun h => ?_, fun h => by cases h⟩
+      · split at h
         · rename_i hge; exact hL.isNonNeg_sqrt _ (iha hge)
         · omega
-      · intro h; split at h <;> omega
-    · -- frsq
+      · split at h <;> omega
+    | frsq =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      have iha := (certLowerKind_sound O hL mm env irE scAt vlk hVlk a _ ha).2
-      constructor
-      · intro h; split at h
+      have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).2.1
+      refine ⟨fun h => ?_, fun h => ?_, fun h => by cases h⟩
+      · split at h
         · rename_i hge; exact hL.isNonNeg_rsq _ (iha (beq_iff_eq.mp hge))
         · omega
-      · intro h; split at h <;> omega
-    · -- fexp2
+      · split at h <;> omega
+    | fexp2 =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_exp2 _, fun h => by omega⟩
-    · -- fexp
+      exact ⟨fun _ => hL.isNonNeg_exp2 _, fun h => by omega, fun h => by cases h⟩
+    | fexp =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_exp _, fun h => by omega⟩
-    · -- ffrc
+      exact ⟨fun _ => hL.isNonNeg_exp _, fun h => by omega, fun h => by cases h⟩
+    | ffrc =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_frc _, fun h => by omega⟩
-    · -- fsat
+      exact ⟨fun _ => hL.isNonNeg_frc _, fun h => by omega, fun _ => hL.isLeOne_frc _⟩
+    | fsat =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_sat _, fun h => by omega⟩
-    · -- rcpStrict
+      exact ⟨fun _ => hL.isNonNeg_sat _, fun h => by omega, fun _ => hL.isLeOne_sat _⟩
+    | rcpStrict =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      have iha := (certLowerKind_sound O hL mm env irE scAt vlk hVlk a _ ha).2
-      constructor
-      · intro h; split at h
+      have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).2.1
+      refine ⟨fun h => ?_, fun h => ?_, fun h => by cases h⟩
+      · split at h
         · rename_i hge; exact hL.isNonNeg_rcpStrict _ (iha (beq_iff_eq.mp hge))
         · omega
-      · intro h; split at h <;> omega
+      · split at h <;> omega
+    | _ => simp [certInterval, vlkLb, vlkUbLe1]
   | .bin op a b, x, he => by
     cases op with
     | fbin fop fm =>
-      cases fop <;> simp only [certLowerKind] <;>
-        try exact ⟨fun h => by omega, fun h => by omega⟩
-      · -- add
+      cases fop with
+      | add =>
+        simp only [certInterval]
         simp only [evalSymS, evalSymBinary] at he
         cases ha : evalSymS O mm env irE scAt a <;>
         cases hb : evalSymS O mm env irE scAt b <;>
           rw [ha, hb] at he <;> cases he
         rename_i ba bb
-        have iha := certLowerKind_sound O hL mm env irE scAt vlk hVlk a _ ha
-        have ihb := certLowerKind_sound O hL mm env irE scAt vlk hVlk b _ hb
-        by_cases h2 : ((certLowerKind vlk a == 2 && decide (certLowerKind vlk b ≥ 1)) ||
-                       (decide (certLowerKind vlk a ≥ 1) && certLowerKind vlk b == 2)) = true
-        · simp only [h2, ↓reduceIte]
+        have iha := certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha
+        have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
+        by_cases h2 : ((vlkLb (certInterval vlk a) == 2 && decide (vlkLb (certInterval vlk b) ≥ 1)) ||
+                       (decide (vlkLb (certInterval vlk a) ≥ 1) && vlkLb (certInterval vlk b) == 2)) = true
+        · simp only [h2, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
           have hge : O.isGe1e6 (O.fbin .add fm ba bb) = true := by
             simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h2
             rcases h2 with ⟨ha2, hb1⟩ | ⟨ha1, hb2⟩
-            · exact hL.isGe1e6_add_left fm _ _ (iha.2 ha2) (ihb.1 hb1)
-            · exact hL.isGe1e6_add_right fm _ _ (iha.1 ha1) (ihb.2 hb2)
-          exact ⟨fun _ => hL.isGe1e6_imp_nonNeg _ hge, fun _ => hge⟩
+            · exact hL.isGe1e6_add_left fm _ _ (iha.2.1 ha2) (ihb.1 hb1)
+            · exact hL.isGe1e6_add_right fm _ _ (iha.1 ha1) (ihb.2.1 hb2)
+          exact ⟨fun _ => hL.isGe1e6_imp_nonNeg _ hge, fun _ => hge, fun h => by cases h⟩
         · simp only [h2, Bool.false_eq_true, ↓reduceIte]
-          by_cases h1 : (decide (certLowerKind vlk a ≥ 1) && decide (certLowerKind vlk b ≥ 1)) = true
-          · simp only [h1, ↓reduceIte]
+          by_cases h1 : (decide (vlkLb (certInterval vlk a) ≥ 1) && decide (vlkLb (certInterval vlk b) ≥ 1)) = true
+          · simp only [h1, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
             simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
-            exact ⟨fun _ => hL.isNonNeg_add fm _ _ (iha.1 h1.1) (ihb.1 h1.2), fun h => by omega⟩
+            exact ⟨fun _ => hL.isNonNeg_add fm _ _ (iha.1 h1.1) (ihb.1 h1.2),
+                   fun h => by omega, fun h => by cases h⟩
           · simp only [h1, Bool.false_eq_true, ↓reduceIte]
-            exact ⟨fun h => by omega, fun h => by omega⟩
-      · -- mul
+            exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+                   fun h => by simp [vlkUbLe1] at h⟩
+      | sub =>
+        simp only [certInterval]
+        by_cases ha1 : a = sF32 bitsOneF32
+        · subst ha1
+          simp only [↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+          simp only [evalSymS, evalSymLeaf, evalSymBinary] at he
+          cases hb : evalSymS O mm env irE scAt b <;> rw [hb] at he <;> cases he
+          have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
+          refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+          · split at h
+            · rename_i hu; exact hL.isNonNeg_one_sub_leOne fm _ (ihb.2.2 hu)
+            · omega
+          · split at h <;> omega
+          · exact hL.isLeOne_one_sub_nonNeg fm _ (ihb.1 (of_decide_eq_true h))
+        · simp only [ha1, ↓reduceIte]
+          exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+                 fun h => by simp [vlkUbLe1] at h⟩
+      | mul =>
+        simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
         simp only [evalSymS, evalSymBinary] at he
         cases ha : evalSymS O mm env irE scAt a <;>
         cases hb : evalSymS O mm env irE scAt b <;>
           rw [ha, hb] at he <;> cases he
-        have iha := (certLowerKind_sound O hL mm env irE scAt vlk hVlk a _ ha).1
-        have ihb := (certLowerKind_sound O hL mm env irE scAt vlk hVlk b _ hb).1
-        by_cases heq : a = b
-        · subst heq
-          rw [ha] at hb; cases hb
-          simp only [↓reduceIte]
-          exact ⟨fun _ => hL.isNonNeg_mul_self fm _, fun h => by omega⟩
-        · simp only [heq, ↓reduceIte]
-          by_cases h1 : (decide (certLowerKind vlk a ≥ 1) && decide (certLowerKind vlk b ≥ 1)) = true
-          · simp only [h1, ↓reduceIte]
-            simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
-            exact ⟨fun _ => hL.isNonNeg_mul fm _ _ (iha h1.1) (ihb h1.2), fun h => by omega⟩
-          · simp only [h1, Bool.false_eq_true, ↓reduceIte]
-            exact ⟨fun h => by omega, fun h => by omega⟩
+        have iha := certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha
+        have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
+        refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+        · by_cases heq : a = b
+          · subst heq; rw [ha] at hb; cases hb
+            exact hL.isNonNeg_mul_self fm _
+          · by_cases h1 : (decide (vlkLb (certInterval vlk a) ≥ 1) && decide (vlkLb (certInterval vlk b) ≥ 1)) = true
+            · simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+              exact hL.isNonNeg_mul fm _ _ (iha.1 h1.1) (ihb.1 h1.2)
+            · simp [heq, h1] at h
+        · split at h <;> omega
+        · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+          rcases h with ⟨⟨⟨ha1, hau⟩, hb1⟩, hbu⟩
+          exact hL.isLeOne_mul_unit01 fm _ _ (iha.1 ha1) (iha.2.2 hau) (ihb.1 hb1) (ihb.2.2 hbu)
+      | div => simp [certInterval, vlkLb, vlkUbLe1]
     | fmin =>
-      simp only [certLowerKind]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymBinary] at he
       cases ha : evalSymS O mm env irE scAt a <;>
       cases hb : evalSymS O mm env irE scAt b <;>
         rw [ha, hb] at he <;> cases he
-      have iha := certLowerKind_sound O hL mm env irE scAt vlk hVlk a _ ha
-      have ihb := certLowerKind_sound O hL mm env irE scAt vlk hVlk b _ hb
-      have hleA := certLowerKind_le_two vlk a
-      have hleB := certLowerKind_le_two vlk b
-      exact ⟨fun h => hL.isNonNeg_min _ _ (iha.1 (by omega)) (ihb.1 (by omega)),
-             fun h => hL.isGe1e6_min _ _ (iha.2 (by omega)) (ihb.2 (by omega))⟩
+      have iha := certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha
+      have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
+      have hleA := vlkLb_le_two (certInterval vlk a)
+      have hleB := vlkLb_le_two (certInterval vlk b)
+      refine ⟨fun h => hL.isNonNeg_min _ _ (iha.1 (by omega)) (ihb.1 (by omega)),
+              fun h => hL.isGe1e6_min _ _ (iha.2.1 (by omega)) (ihb.2.1 (by omega)),
+              fun h => ?_⟩
+      simp only [Bool.or_eq_true] at h
+      rcases h with hu | hu
+      · exact hL.isLeOne_min_left _ _ (iha.2.2 hu)
+      · exact hL.isLeOne_min_right _ _ (ihb.2.2 hu)
     | fmax =>
-      simp only [certLowerKind]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymBinary] at he
       cases ha : evalSymS O mm env irE scAt a <;>
       cases hb : evalSymS O mm env irE scAt b <;>
         rw [ha, hb] at he <;> cases he
-      have iha := certLowerKind_sound O hL mm env irE scAt vlk hVlk a _ ha
-      have ihb := certLowerKind_sound O hL mm env irE scAt vlk hVlk b _ hb
-      constructor
-      · intro h
-        by_cases hle : certLowerKind vlk a ≤ certLowerKind vlk b
-        · have : certLowerKind vlk b ≥ 1 := by omega
-          exact hL.isNonNeg_max_right _ _ (ihb.1 this)
-        · have : certLowerKind vlk a ≥ 1 := by omega
-          exact hL.isNonNeg_max_left _ _ (iha.1 this)
-      · intro h
-        by_cases hle : certLowerKind vlk a ≤ certLowerKind vlk b
-        · have : certLowerKind vlk b = 2 := by
-            have := Nat.max_eq_right hle; omega
-          exact hL.isGe1e6_max_right _ _ (ihb.2 this)
-        · have : certLowerKind vlk a = 2 := by
-            have := Nat.max_eq_left (Nat.le_of_not_le hle); omega
-          exact hL.isGe1e6_max_left _ _ (iha.2 this)
+      have iha := certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha
+      have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
+      have hleA := vlkLb_le_two (certInterval vlk a)
+      have hleB := vlkLb_le_two (certInterval vlk b)
+      refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+      · by_cases hle : vlkLb (certInterval vlk a) ≤ vlkLb (certInterval vlk b)
+        · exact hL.isNonNeg_max_right _ _ (ihb.1 (by omega))
+        · exact hL.isNonNeg_max_left _ _ (iha.1 (by omega))
+      · by_cases hle : vlkLb (certInterval vlk a) ≤ vlkLb (certInterval vlk b)
+        · exact hL.isGe1e6_max_right _ _ (ihb.2.1 (by omega))
+        · exact hL.isGe1e6_max_left _ _ (iha.2.1 (by omega))
+      · simp only [Bool.and_eq_true] at h
+        exact hL.isLeOne_max _ _ (iha.2.2 h.1) (ihb.2.2 h.2)
     | pow =>
-      simp only [certLowerKind]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [evalSymS, evalSymBinary] at he
       cases hb : evalSymS O mm env irE scAt b <;> rw [hb] at he <;> try cases he
       rename_i bb
       by_cases hz : O.fcmp .oeq bb bitsZeroF32 = true
-      · simp only [hz, ↓reduceIte, SVal.vF32.injEq] at he
-        subst he
-        exact ⟨fun _ => hL.isNonNeg_const bitsOneF32 (by decide), fun h => by omega⟩
+      · simp only [hz, ↓reduceIte, SVal.vF32.injEq] at he; subst he
+        exact ⟨fun _ => hL.isNonNeg_const bitsOneF32 (by decide), fun h => by omega, fun h => by cases h⟩
       · simp only [hz] at he
         cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
         simp only [ExtOracle.powD3d9, hz]
-        exact ⟨fun _ => hL.isNonNeg_exp2 _, fun h => by omega⟩
-    | _ => simp only [certLowerKind]; exact ⟨fun h => by omega, fun h => by omega⟩
+        exact ⟨fun _ => hL.isNonNeg_exp2 _, fun h => by omega, fun h => by cases h⟩
+    | slt =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [evalSymS, evalSymBinary, ExtOracle.sltD3d9] at he
+      cases ha : evalSymS O mm env irE scAt a <;>
+      cases hb : evalSymS O mm env irE scAt b <;>
+        rw [ha, hb] at he <;> cases he
+      split
+      · exact ⟨fun _ => hL.isNonNeg_const bitsOneF32 (by decide), fun h => by omega,
+               fun _ => hL.isLeOne_const bitsOneF32 (by decide)⟩
+      · exact ⟨fun _ => hL.isNonNeg_const bitsZeroF32 (by decide), fun h => by omega,
+               fun _ => hL.isLeOne_const bitsZeroF32 (by decide)⟩
+    | sge =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [evalSymS, evalSymBinary, ExtOracle.sgeD3d9] at he
+      cases ha : evalSymS O mm env irE scAt a <;>
+      cases hb : evalSymS O mm env irE scAt b <;>
+        rw [ha, hb] at he <;> cases he
+      split
+      · exact ⟨fun _ => hL.isNonNeg_const bitsOneF32 (by decide), fun h => by omega,
+               fun _ => hL.isLeOne_const bitsOneF32 (by decide)⟩
+      · exact ⟨fun _ => hL.isNonNeg_const bitsZeroF32 (by decide), fun h => by omega,
+               fun _ => hL.isLeOne_const bitsZeroF32 (by decide)⟩
+    | _ => simp [certInterval, vlkLb, vlkUbLe1]
   | .tri op a b c, x, he => by
     cases op with
     | fma =>
-      simp only [certLowerKind]
+      simp only [certInterval]
       simp only [evalSymS, evalSymTernary] at he
       cases ha : evalSymS O mm env irE scAt a <;>
       cases hb : evalSymS O mm env irE scAt b <;>
       cases hc : evalSymS O mm env irE scAt c <;>
         rw [ha, hb, hc] at he <;> cases he
-      have iha := (certLowerKind_sound O hL mm env irE scAt vlk hVlk a _ ha).1
-      have ihb := (certLowerKind_sound O hL mm env irE scAt vlk hVlk b _ hb).1
-      have ihc := certLowerKind_sound O hL mm env irE scAt vlk hVlk c _ hc
-      by_cases hc2 : certLowerKind vlk c = 2
+      rename_i ba bb bc
+      have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).1
+      have ihb := (certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb).1
+      have ihc := certInterval_sound O hL mm env irE scAt vlk hVlk c _ hc
+      by_cases hc2 : vlkLb (certInterval vlk c) = 2
       · simp only [hc2, beq_self_eq_true, ↓reduceIte]
-        by_cases hab : a = b
-        · subst hab; rw [ha] at hb; cases hb
-          rename_i ba bc
-          have hg := hL.isGe1e6_fma_self ba bc (ihc.2 hc2)
-          exact ⟨fun _ => hL.isGe1e6_imp_nonNeg _ hg, fun _ => hg⟩
-        · by_cases h1 : (decide (certLowerKind vlk a ≥ 1) && decide (certLowerKind vlk b ≥ 1)) = true
-          · simp only [hab, h1, decide_false, Bool.false_or, ↓reduceIte]
-            simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
-            have hg := hL.isGe1e6_fma_ge _ _ _ (iha h1.1) (ihb h1.2) (ihc.2 hc2)
-            exact ⟨fun _ => hL.isGe1e6_imp_nonNeg _ hg, fun _ => hg⟩
-          · simp only [hab, h1, decide_false, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
-            exact ⟨fun h => by omega, fun h => by omega⟩
-      · have hne2 : (certLowerKind vlk c == 2) = false := beq_false_of_ne hc2
+        by_cases hpos : (decide (a = b) || (decide (vlkLb (certInterval vlk a) ≥ 1) && decide (vlkLb (certInterval vlk b) ≥ 1))) = true
+        · simp only [hpos, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+          have hge : O.isGe1e6 (O.fma ba bb bc) = true := by
+            simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hpos
+            rcases hpos with rfl | ⟨ha1, hb1⟩
+            · rw [ha] at hb; cases hb; exact hL.isGe1e6_fma_self _ _ (ihc.2.1 hc2)
+            · exact hL.isGe1e6_fma_ge _ _ _ (iha ha1) (ihb hb1) (ihc.2.1 hc2)
+          exact ⟨fun _ => hL.isGe1e6_imp_nonNeg _ hge, fun _ => hge, fun h => by cases h⟩
+        · simp only [hpos, Bool.false_eq_true, ↓reduceIte]
+          exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+                 fun h => by simp [vlkUbLe1] at h⟩
+      · have hne2 : (vlkLb (certInterval vlk c) == 2) = false := beq_false_of_ne hc2
         simp only [hne2, Bool.false_eq_true, ↓reduceIte]
-        by_cases hc1 : certLowerKind vlk c ≥ 1
+        by_cases hc1 : vlkLb (certInterval vlk c) ≥ 1
         · simp only [hc1, ↓reduceIte]
-          by_cases hab : a = b
-          · subst hab; rw [ha] at hb; cases hb
-            simp only [decide_true, Bool.true_or, ↓reduceIte]
-            exact ⟨fun _ => hL.isNonNeg_fma_self _ _ (ihc.1 hc1), fun h => by omega⟩
-          · by_cases h1 : (decide (certLowerKind vlk a ≥ 1) && decide (certLowerKind vlk b ≥ 1)) = true
-            · simp only [hab, h1, decide_false, Bool.false_or, ↓reduceIte]
-              simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
-              exact ⟨fun _ => hL.isNonNeg_fma_ge _ _ _ (iha h1.1) (ihb h1.2) (ihc.1 hc1),
-                     fun h => by omega⟩
-            · simp only [hab, h1, decide_false, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
-              exact ⟨fun h => by omega, fun h => by omega⟩
+          by_cases hpos : (decide (a = b) || (decide (vlkLb (certInterval vlk a) ≥ 1) && decide (vlkLb (certInterval vlk b) ≥ 1))) = true
+          · simp only [hpos, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+            have hnn : O.isNonNeg (O.fma ba bb bc) = true := by
+              simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hpos
+              rcases hpos with rfl | ⟨ha1, hb1⟩
+              · rw [ha] at hb; cases hb; exact hL.isNonNeg_fma_self _ _ (ihc.1 hc1)
+              · exact hL.isNonNeg_fma_ge _ _ _ (iha ha1) (ihb hb1) (ihc.1 hc1)
+            exact ⟨fun _ => hnn, fun h => by omega, fun h => by cases h⟩
+          · simp only [hpos, Bool.false_eq_true, ↓reduceIte]
+            exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+                   fun h => by simp [vlkUbLe1] at h⟩
         · simp only [hc1, ↓reduceIte]
-          exact ⟨fun h => by omega, fun h => by omega⟩
-    | lrp => simp only [certLowerKind]; exact ⟨fun h => by omega, fun h => by omega⟩
+          exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+                 fun h => by simp [vlkUbLe1] at h⟩
+    | lrp =>
+      simp only [certInterval]
+      have hleB := vlkLb_le_two (certInterval vlk b)
+      have hleC := vlkLb_le_two (certInterval vlk c)
+      simp only [evalSymS, evalSymTernary] at he
+      cases ha : evalSymS O mm env irE scAt a <;>
+      cases hb : evalSymS O mm env irE scAt b <;>
+      cases hc : evalSymS O mm env irE scAt c <;>
+        rw [ha, hb, hc] at he <;> cases he
+      have iha := certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha
+      have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
+      have ihc := certInterval_sound O hL mm env irE scAt vlk hVlk c _ hc
+      by_cases ht : (decide (vlkLb (certInterval vlk a) ≥ 1) && vlkUbLe1 (certInterval vlk a)) = true
+      · simp only [ht, ↓reduceIte, vlkLb_vlkJoin, vlkUbLe1_vlkJoin]
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at ht
+        have ht0 := iha.1 ht.1
+        have ht1 := iha.2.2 ht.2
+        refine ⟨fun h => hL.isNonNeg_lrp _ _ _ _ ht0 ht1 (ihb.1 (by omega)) (ihc.1 (by omega)),
+                fun h => hL.isGe1e6_lrp _ _ _ _ ht0 ht1 (ihb.2.1 (by omega)) (ihc.2.1 (by omega)),
+                fun h => by
+                  simp only [Bool.and_eq_true] at h
+                  exact hL.isLeOne_lrp _ _ _ _ ht0 ht1 (ihb.2.2 h.1) (ihc.2.2 h.2)⟩
+      · simp only [ht, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+               fun h => by simp [vlkUbLe1] at h⟩
     | cmp =>
-      simp only [certLowerKind]
-      have hleB := certLowerKind_le_two vlk b
-      have hleC := certLowerKind_le_two vlk c
+      simp only [certInterval, vlkLb_vlkJoin, vlkUbLe1_vlkJoin]
+      have hleB := vlkLb_le_two (certInterval vlk b)
+      have hleC := vlkLb_le_two (certInterval vlk c)
       simp only [evalSymS, evalSymTernary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> dsimp only at he <;> try cases he
       split at he
-      · have ihb := certLowerKind_sound O hL mm env irE scAt vlk hVlk b x he
-        exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2 (by omega)⟩
-      · have ihc := certLowerKind_sound O hL mm env irE scAt vlk hVlk c x he
-        exact ⟨fun h => ihc.1 (by omega), fun h => ihc.2 (by omega)⟩
+      · have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b x he
+        exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2.1 (by omega),
+               fun h => ihb.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
+      · have ihc := certInterval_sound O hL mm env irE scAt vlk hVlk c x he
+        exact ⟨fun h => ihc.1 (by omega), fun h => ihc.2.1 (by omega),
+               fun h => ihc.2.2 ((Bool.and_eq_true _ _ |>.mp h).2)⟩
     | cnd =>
-      simp only [certLowerKind]
-      have hleB := certLowerKind_le_two vlk b
-      have hleC := certLowerKind_le_two vlk c
+      simp only [certInterval, vlkLb_vlkJoin, vlkUbLe1_vlkJoin]
+      have hleB := vlkLb_le_two (certInterval vlk b)
+      have hleC := vlkLb_le_two (certInterval vlk c)
       simp only [evalSymS, evalSymTernary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> dsimp only at he <;> try cases he
       split at he
-      · have ihb := certLowerKind_sound O hL mm env irE scAt vlk hVlk b x he
-        exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2 (by omega)⟩
-      · have ihc := certLowerKind_sound O hL mm env irE scAt vlk hVlk c x he
-        exact ⟨fun h => ihc.1 (by omega), fun h => ihc.2 (by omega)⟩
+      · have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b x he
+        exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2.1 (by omega),
+               fun h => ihb.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
+      · have ihc := certInterval_sound O hL mm env irE scAt vlk hVlk c x he
+        exact ⟨fun h => ihc.1 (by omega), fun h => ihc.2.1 (by omega),
+               fun h => ihc.2.2 ((Bool.and_eq_true _ _ |>.mp h).2)⟩
     | select =>
-      simp only [certLowerKind]
-      have hleB := certLowerKind_le_two vlk b
-      have hleC := certLowerKind_le_two vlk c
+      simp only [certInterval, vlkLb_vlkJoin, vlkUbLe1_vlkJoin]
+      have hleB := vlkLb_le_two (certInterval vlk b)
+      have hleC := vlkLb_le_two (certInterval vlk c)
       simp only [evalSymS, evalSymTernary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> try cases he
       rename_i bv
       cases bv
-      · have ihc := certLowerKind_sound O hL mm env irE scAt vlk hVlk c x he
-        exact ⟨fun h => ihc.1 (by omega), fun h => ihc.2 (by omega)⟩
-      · have ihb := certLowerKind_sound O hL mm env irE scAt vlk hVlk b x he
-        exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2 (by omega)⟩
+      · have ihc := certInterval_sound O hL mm env irE scAt vlk hVlk c x he
+        exact ⟨fun h => ihc.1 (by omega), fun h => ihc.2.1 (by omega),
+               fun h => ihc.2.2 ((Bool.and_eq_true _ _ |>.mp h).2)⟩
+      · have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b x he
+        exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2.1 (by omega),
+               fun h => ihb.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
   | .dot2 a0 a1 b0 b1, x, he => by
-    simp only [certLowerKind]
+    simp only [certInterval]
     by_cases h : (a0 = b0 && a1 = b1) = true
-    · simp only [h, ↓reduceIte]
+    · simp only [h, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       rcases h with ⟨rfl, rfl⟩
       simp only [evalSymS] at he
       cases h0 : evalSymS O mm env irE scAt a0 <;>
       cases h1 : evalSymS O mm env irE scAt a1 <;>
         rw [h0, h1] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_dot2_self _ _, fun h => by omega⟩
+      exact ⟨fun _ => hL.isNonNeg_dot2_self _ _, fun h => by omega, fun h => by cases h⟩
     · simp only [h, Bool.false_eq_true, ↓reduceIte]
-      exact ⟨fun h => by omega, fun h => by omega⟩
+      exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+             fun h => by simp [vlkUbLe1] at h⟩
   | .dot3 a0 a1 a2 b0 b1 b2, x, he => by
-    simp only [certLowerKind]
+    simp only [certInterval]
     by_cases h : (a0 = b0 && a1 = b1 && a2 = b2) = true
-    · simp only [h, ↓reduceIte]
+    · simp only [h, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       rcases h with ⟨⟨rfl, rfl⟩, rfl⟩
       simp only [evalSymS] at he
@@ -1049,13 +1204,14 @@ theorem certLowerKind_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
       cases h1 : evalSymS O mm env irE scAt a1 <;>
       cases h2 : evalSymS O mm env irE scAt a2 <;>
         rw [h0, h1, h2] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_dot3_self _ _ _, fun h => by omega⟩
+      exact ⟨fun _ => hL.isNonNeg_dot3_self _ _ _, fun h => by omega, fun h => by cases h⟩
     · simp only [h, Bool.false_eq_true, ↓reduceIte]
-      exact ⟨fun h => by omega, fun h => by omega⟩
+      exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+             fun h => by simp [vlkUbLe1] at h⟩
   | .dot4 a0 a1 a2 a3 b0 b1 b2 b3, x, he => by
-    simp only [certLowerKind]
+    simp only [certInterval]
     by_cases h : (a0 = b0 && a1 = b1 && a2 = b2 && a3 = b3) = true
-    · simp only [h, ↓reduceIte]
+    · simp only [h, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       rcases h with ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩
       simp only [evalSymS] at he
@@ -1064,13 +1220,32 @@ theorem certLowerKind_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
       cases h2 : evalSymS O mm env irE scAt a2 <;>
       cases h3 : evalSymS O mm env irE scAt a3 <;>
         rw [h0, h1, h2, h3] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_dot4_self _ _ _ _, fun h => by omega⟩
+      exact ⟨fun _ => hL.isNonNeg_dot4_self _ _ _ _, fun h => by omega, fun h => by cases h⟩
     · simp only [h, Bool.false_eq_true, ↓reduceIte]
-      exact ⟨fun h => by omega, fun h => by omega⟩
-  | .constFloat _ _, _, _ => ⟨fun h => by simp [certLowerKind] at h, fun h => by simp [certLowerKind] at h⟩
-  | .rawStreamLoad .., _, _ => ⟨fun h => by simp [certLowerKind] at h, fun h => by simp [certLowerKind] at h⟩
-  | .scratchLoad .., _, _ => ⟨fun h => by simp [certLowerKind] at h, fun h => by simp [certLowerKind] at h⟩
-  | .sample .., _, _ => ⟨fun h => by simp [certLowerKind] at h, fun h => by simp [certLowerKind] at h⟩
+      exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+             fun h => by simp [vlkUbLe1] at h⟩
+  | .constFloat _ _, _, _ => by simp [certInterval, vlkLb, vlkUbLe1]
+  | .rawStreamLoad .., _, _ => by simp [certInterval, vlkLb, vlkUbLe1]
+  | .scratchLoad .., _, _ => by simp [certInterval, vlkLb, vlkUbLe1]
+  | .sample .., _, _ => by simp [certInterval, vlkLb, vlkUbLe1]
+
+theorem certLowerKind_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk)
+    (s : SymS) (x : F32Bits)
+    (he : evalSymS O mm env irE scAt s = .vF32 x) :
+    (certLowerKind vlk s ≥ 1 → O.isNonNeg x = true) ∧
+    (certLowerKind vlk s = 2 → O.isGe1e6 x = true) :=
+  let h := certInterval_sound O hL mm env irE scAt vlk hVlk s x he
+  ⟨h.1, h.2.1⟩
+
+theorem certLeOne_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk)
+    (s : SymS) (x : F32Bits) (hc : certLeOne vlk s = true)
+    (he : evalSymS O mm env irE scAt s = .vF32 x) :
+    O.isLeOne x = true :=
+  (certInterval_sound O hL mm env irE scAt vlk hVlk s x he).2.2 hc
 
 theorem certNonNeg_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)

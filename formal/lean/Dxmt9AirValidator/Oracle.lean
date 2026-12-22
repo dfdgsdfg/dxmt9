@@ -40,6 +40,9 @@ def f32BitsGe1e6 (b : F32Bits) : Bool :=
 def f32BitsGe0 (b : F32Bits) : Bool :=
   (((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000)) || (b == bitsNegZeroF32)
 
+def f32BitsLe1 (b : F32Bits) : Bool :=
+  ((b &&& 0x7f800000) != 0x7f800000) && (((b &&& 0x80000000) != 0) || (b <= bitsOneF32))
+
 /-- Uniform scalar value representation for both `IrLang` and `AirLang`. -/
 inductive SVal where
   | vBool (b : Bool)
@@ -256,6 +259,7 @@ structure ExtOracle where
   uiToFp : UInt32 → F32Bits
   isGe1e6 : F32Bits → Bool
   isNonNeg : F32Bits → Bool
+  isLeOne : F32Bits → Bool
   sampleTex : SampleKey → VecVal
   texWidth : Nat → Bool → UInt32
   texHeight : Nat → Bool → UInt32
@@ -345,6 +349,26 @@ structure LawfulOracle (O : ExtOracle) : Prop where
   isNonNeg_fma_ge : ∀ x y z, O.isNonNeg x = true → O.isNonNeg y = true →
     O.isNonNeg z = true → O.isNonNeg (O.fma x y z) = true
   isNonNeg_fma_self : ∀ x z, O.isNonNeg z = true → O.isNonNeg (O.fma x x z) = true
+  round_round : ∀ x, O.fround (O.fround x) = O.fround x
+  round_floor : ∀ x, O.fround (O.ffloor x) = O.ffloor x
+  isLeOne_const : ∀ b, f32BitsLe1 b = true → O.isLeOne b = true
+  isLeOne_sat : ∀ x, O.isLeOne (O.fsat x) = true
+  isLeOne_frc : ∀ x, O.isLeOne (O.ffrc x) = true
+  isLeOne_mul_unit01 : ∀ fm x y, O.isNonNeg x = true → O.isLeOne x = true →
+    O.isNonNeg y = true → O.isLeOne y = true → O.isLeOne (O.fbin .mul fm x y) = true
+  isLeOne_min_left : ∀ x y, O.isLeOne x = true → O.isLeOne (O.fmin x y) = true
+  isLeOne_min_right : ∀ x y, O.isLeOne y = true → O.isLeOne (O.fmin x y) = true
+  isLeOne_max : ∀ x y, O.isLeOne x = true → O.isLeOne y = true → O.isLeOne (O.fmax x y) = true
+  isNonNeg_one_sub_leOne : ∀ fm y, O.isLeOne y = true →
+    O.isNonNeg (O.fbin .sub fm bitsOneF32 y) = true
+  isLeOne_one_sub_nonNeg : ∀ fm y, O.isNonNeg y = true →
+    O.isLeOne (O.fbin .sub fm bitsOneF32 y) = true
+  isNonNeg_lrp : ∀ fm t b c, O.isNonNeg t = true → O.isLeOne t = true →
+    O.isNonNeg b = true → O.isNonNeg c = true → O.isNonNeg (O.lrpD3d9 fm t b c) = true
+  isGe1e6_lrp : ∀ fm t b c, O.isNonNeg t = true → O.isLeOne t = true →
+    O.isGe1e6 b = true → O.isGe1e6 c = true → O.isGe1e6 (O.lrpD3d9 fm t b c) = true
+  isLeOne_lrp : ∀ fm t b c, O.isNonNeg t = true → O.isLeOne t = true →
+    O.isLeOne b = true → O.isLeOne c = true → O.isLeOne (O.lrpD3d9 fm t b c) = true
 
 /-- Exact signed 32-bit comparison helpers over `UInt32` (two's complement). -/
 def i32ToInt (w : UInt32) : Int :=

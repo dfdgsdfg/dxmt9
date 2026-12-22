@@ -684,4 +684,193 @@ theorem opt_lrp_endpoints_sound (a b c : RatQ) :
       RatQ.zero, RatQ.one, RatQ.ofInt, Int.natCast_mul] <;>
     grind
 
+-- ============================================================================
+-- 4. Unit-Interval `[0, 1]` Lattice, Splat & Sub-Const FMA Soundness
+-- ============================================================================
+
+/-- **R-VERIF-28.4 (1)**: Exact transfer soundness for the `[0, 1]` interval
+    lattice (`Saturate`, `1 - x`, unit-interval `Mul`, and convex `Lrp`). -/
+theorem opt_interval_unit01_transfer_sound (x y t b c lb ub : RatQ) :
+    (RatQ.le RatQ.zero (d3d9Sat x) ∧ RatQ.le (d3d9Sat x) RatQ.one) ∧
+    (RatQ.le RatQ.zero x → RatQ.le x RatQ.one →
+      RatQ.le RatQ.zero (RatQ.sub RatQ.one x) ∧
+      RatQ.le (RatQ.sub RatQ.one x) RatQ.one) ∧
+    (RatQ.le RatQ.zero x → RatQ.le x RatQ.one →
+      RatQ.le RatQ.zero y → RatQ.le y RatQ.one →
+      RatQ.le RatQ.zero (RatQ.mul x y) ∧
+      RatQ.le (RatQ.mul x y) RatQ.one) ∧
+    (RatQ.le RatQ.zero t → RatQ.le t RatQ.one →
+      RatQ.le lb b → RatQ.le lb c →
+      RatQ.le lb (evalLrpQ t b c)) ∧
+    (RatQ.le RatQ.zero t → RatQ.le t RatQ.one →
+      RatQ.le b ub → RatQ.le c ub →
+      RatQ.le (evalLrpQ t b c) ub) := by
+  refine ⟨⟨(d3d9_sat_bounds_and_idempotent x).1, (d3d9_sat_bounds_and_idempotent x).2.1⟩,
+          ?_, ?_, ?_, ?_⟩
+  · intro hx0 hx1
+    dsimp only [RatQ.le, RatQ.sub, RatQ.add, RatQ.neg, RatQ.zero, RatQ.one, RatQ.ofInt] at *
+    have hdx : (x.den : Int) > 0 := by exact_mod_cast x.den_pos
+    simp only [Int.natCast_mul]
+    grind
+  · intro hx0 hx1 hy0 hy1
+    refine ⟨?_, ?_⟩
+    · dsimp only [RatQ.le, RatQ.mul, RatQ.zero, RatQ.ofInt] at *
+      have hxn : 0 ≤ x.num := by omega
+      have hyn : 0 ≤ y.num := by omega
+      have hxy : 0 ≤ x.num * y.num := Int.mul_nonneg hxn hyn
+      omega
+    · have h := rat_le_mul_nonneg hx0 hy0 hx1 hy1
+      dsimp only [RatQ.le, RatQ.mul, RatQ.one, RatQ.ofInt] at h ⊢
+      simp only [Int.natCast_mul] at h ⊢
+      grind
+  · intro ht0 ht1 hlb hb_c
+    dsimp only [evalLrpQ, RatQ.le, RatQ.add, RatQ.sub, RatQ.mul, RatQ.neg,
+      RatQ.zero, RatQ.one, RatQ.ofInt] at *
+    have hdt : (t.den : Int) > 0 := by exact_mod_cast t.den_pos
+    have hdb : (b.den : Int) > 0 := by exact_mod_cast b.den_pos
+    have hdc : (c.den : Int) > 0 := by exact_mod_cast c.den_pos
+    have hdl : (lb.den : Int) > 0 := by exact_mod_cast lb.den_pos
+    have htn : 0 ≤ t.num := by omega
+    have h1mt : 0 ≤ (t.den : Int) - t.num := by omega
+    have htb : t.num * (b.num * (lb.den : Int)) ≥ t.num * (lb.num * (b.den : Int)) :=
+      Int.mul_le_mul_of_nonneg_left (by omega) htn
+    have htc : ((t.den : Int) - t.num) * (c.num * (lb.den : Int)) ≥
+        ((t.den : Int) - t.num) * (lb.num * (c.den : Int)) :=
+      Int.mul_le_mul_of_nonneg_left (by omega) h1mt
+    have htb' : (t.num * (b.num * (lb.den : Int))) * (c.den : Int) ≥
+        (t.num * (lb.num * (b.den : Int))) * (c.den : Int) :=
+      Int.mul_le_mul_of_nonneg_right htb (Int.le_of_lt hdc)
+    have htc' : (((t.den : Int) - t.num) * (c.num * (lb.den : Int))) * (b.den : Int) ≥
+        (((t.den : Int) - t.num) * (lb.num * (c.den : Int))) * (b.den : Int) :=
+      Int.mul_le_mul_of_nonneg_right htc (Int.le_of_lt hdb)
+    have hsum := Int.add_le_add htb' htc'
+    simp only [Int.natCast_mul]
+    have hEqL : lb.num * ((t.den : Int) * ((c.den : Int) * (b.den : Int))) =
+        t.num * (lb.num * (b.den : Int)) * (c.den : Int) +
+        ((t.den : Int) - t.num) * (lb.num * (c.den : Int)) * (b.den : Int) := by grind
+    have hEqR : (c.num * ((t.den : Int) * ((b.den : Int) * (c.den : Int))) +
+        t.num * (b.num * (c.den : Int) + -c.num * (b.den : Int)) * (c.den : Int)) * (lb.den : Int) =
+        (c.den : Int) * (t.num * (b.num * (lb.den : Int)) * (c.den : Int) +
+        ((t.den : Int) - t.num) * (c.num * (lb.den : Int)) * (b.den : Int)) := by grind
+    have hFinal := Int.le_trans (Int.le_of_eq hEqL) hsum
+    have hEqL' : lb.num * ((c.den : Int) * ((t.den : Int) * ((b.den : Int) * (c.den : Int)))) =
+        (c.den : Int) * (lb.num * ((t.den : Int) * ((c.den : Int) * (b.den : Int)))) := by grind
+    exact Int.le_trans (Int.le_of_eq hEqL')
+      (Int.le_trans (Int.mul_le_mul_of_nonneg_left hFinal (Int.le_of_lt hdc)) (Int.le_of_eq hEqR.symm))
+  · intro ht0 ht1 hbu hcu
+    dsimp only [evalLrpQ, RatQ.le, RatQ.add, RatQ.sub, RatQ.mul, RatQ.neg,
+      RatQ.zero, RatQ.one, RatQ.ofInt] at *
+    have hdt : (t.den : Int) > 0 := by exact_mod_cast t.den_pos
+    have hdb : (b.den : Int) > 0 := by exact_mod_cast b.den_pos
+    have hdc : (c.den : Int) > 0 := by exact_mod_cast c.den_pos
+    have hdu : (ub.den : Int) > 0 := by exact_mod_cast ub.den_pos
+    have htn : 0 ≤ t.num := by omega
+    have h1mt : 0 ≤ (t.den : Int) - t.num := by omega
+    have htb : t.num * (b.num * (ub.den : Int)) ≤ t.num * (ub.num * (b.den : Int)) :=
+      Int.mul_le_mul_of_nonneg_left (by omega) htn
+    have htc : ((t.den : Int) - t.num) * (c.num * (ub.den : Int)) ≤
+        ((t.den : Int) - t.num) * (ub.num * (c.den : Int)) :=
+      Int.mul_le_mul_of_nonneg_left (by omega) h1mt
+    have htb' : (t.num * (b.num * (ub.den : Int))) * (c.den : Int) ≤
+        (t.num * (ub.num * (b.den : Int))) * (c.den : Int) :=
+      Int.mul_le_mul_of_nonneg_right htb (Int.le_of_lt hdc)
+    have htc' : (((t.den : Int) - t.num) * (c.num * (ub.den : Int))) * (b.den : Int) ≤
+        (((t.den : Int) - t.num) * (ub.num * (c.den : Int))) * (b.den : Int) :=
+      Int.mul_le_mul_of_nonneg_right htc (Int.le_of_lt hdb)
+    have hsum := Int.add_le_add htb' htc'
+    simp only [Int.natCast_mul]
+    have hEqL : (c.num * ((t.den : Int) * ((b.den : Int) * (c.den : Int))) +
+        t.num * (b.num * (c.den : Int) + -c.num * (b.den : Int)) * (c.den : Int)) * (ub.den : Int) =
+        (c.den : Int) * (t.num * (b.num * (ub.den : Int)) * (c.den : Int) +
+        ((t.den : Int) - t.num) * (c.num * (ub.den : Int)) * (b.den : Int)) := by grind
+    have hEqR : ub.num * ((t.den : Int) * ((c.den : Int) * (b.den : Int))) =
+        t.num * (ub.num * (b.den : Int)) * (c.den : Int) +
+        ((t.den : Int) - t.num) * (ub.num * (c.den : Int)) * (b.den : Int) := by grind
+    have hFinal := Int.le_trans hsum (Int.le_of_eq hEqR.symm)
+    have hEqR' : ub.num * ((c.den : Int) * ((t.den : Int) * ((b.den : Int) * (c.den : Int)))) =
+        (c.den : Int) * (ub.num * ((t.den : Int) * ((c.den : Int) * (b.den : Int)))) := by grind
+    exact Int.le_trans (Int.le_of_eq hEqL)
+      (Int.le_trans (Int.mul_le_mul_of_nonneg_left hFinal (Int.le_of_lt hdc)) (Int.le_of_eq hEqR'.symm))
+
+/-- **R-VERIF-28.4 (2)**: Redundant clamp eliminations enabled by `[0, 1]` intervals. -/
+theorem opt_interval_redundant_clamp_sound (x : RatQ) :
+    (RatQ.le RatQ.zero x → ratMax x RatQ.zero ≈ x) ∧
+    (RatQ.le x RatQ.one → ratMin x RatQ.one ≈ x) ∧
+    (RatQ.le RatQ.zero x → RatQ.le x RatQ.one → d3d9Sat x ≈ x) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro h0
+    unfold ratMax
+    split
+    · rename_i hx0
+      dsimp only [RatQ.le, RatQ.eqv, RatQ.zero, RatQ.ofInt] at h0 hx0 ⊢
+      grind
+    · exact RatQ.eqv_refl x
+  · intro h1
+    unfold ratMin
+    split
+    · exact RatQ.eqv_refl x
+    · rename_i hnot
+      exact absurd h1 hnot
+  · intro h0 h1
+    unfold d3d9Sat
+    split
+    · rename_i hx0
+      dsimp only [RatQ.le, RatQ.eqv, RatQ.zero, RatQ.ofInt] at h0 hx0 ⊢
+      grind
+    · split
+      · rename_i h1x
+        dsimp only [RatQ.le, RatQ.eqv, RatQ.one, RatQ.ofInt] at h1 h1x ⊢
+        grind
+      · exact RatQ.eqv_refl x
+
+def splat4 {α : Type} (x : α) : Vec4 α := ⟨x, x, x, x⟩
+
+def mapVec4Unary {α β : Type} (f : α → β) (v : Vec4 α) : Vec4 β :=
+  ⟨f v.x, f v.y, f v.z, f v.w⟩
+
+def mapVec4Binary {α β γ : Type} (g : α → β → γ) (a : Vec4 α) (b : Vec4 β) : Vec4 γ :=
+  ⟨g a.x b.x, g a.y b.y, g a.z b.z, g a.w b.w⟩
+
+def mapVec4Ternary {α β γ δ : Type} (h : α → β → γ → δ)
+    (a : Vec4 α) (b : Vec4 β) (c : Vec4 γ) : Vec4 δ :=
+  ⟨h a.x b.x c.x, h a.y b.y c.y, h a.z b.z c.z, h a.w b.w c.w⟩
+
+/-- **R-VERIF-28.4 (3)**: Uniform/splat lane reduction is bit-exact for ALL element types. -/
+theorem opt_splat_uniform_lane_sound {α β γ δ : Type}
+    (f : α → β) (g : α → β → γ) (h : α → β → γ → δ)
+    (a : α) (b : β) (c : γ) :
+    mapVec4Unary f (splat4 a) = splat4 (f a) ∧
+    mapVec4Binary g (splat4 a) (splat4 b) = splat4 (g a b) ∧
+    mapVec4Ternary h (splat4 a) (splat4 b) (splat4 c) = splat4 (h a b c) := by
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- **R-VERIF-28.4 (4)**: FMA contraction with negated constant (`Sub(Mul, k)` and `Sub(c, Mul(a, k))`). -/
+theorem opt_fma_sub_const_sound (a b c k : RatQ) :
+    RatQ.sub (RatQ.mul a b) k ≈ RatQ.add (RatQ.mul a b) (RatQ.neg k) ∧
+    RatQ.sub c (RatQ.mul a k) ≈ RatQ.add (RatQ.mul a (RatQ.neg k)) c := by
+  refine ⟨?_, ?_⟩ <;>
+    simp only [RatQ.eqv, RatQ.sub, RatQ.add, RatQ.mul, RatQ.neg, Int.natCast_mul] <;>
+    grind
+
+/-- **R-VERIF-28.4 (5)** Negative controls refuting unguarded clamp elimination and
+    out-of-`[0, 1]` `Lrp` lower-bound propagation. -/
+theorem buggy_unguarded_max_zero_refuted :
+    ratMax (RatQ.ofInt (-1)) RatQ.zero = RatQ.zero ∧
+    ¬(RatQ.zero ≈ RatQ.ofInt (-1)) := by
+  refine ⟨?_, ?_⟩
+  · unfold ratMax; simp [RatQ.le, RatQ.zero, RatQ.ofInt]
+  · simp [RatQ.eqv, RatQ.zero, RatQ.ofInt]
+
+theorem buggy_unguarded_min_one_refuted :
+    ratMin (RatQ.ofInt 2) RatQ.one = RatQ.one ∧
+    ¬(RatQ.one ≈ RatQ.ofInt 2) := by
+  refine ⟨?_, ?_⟩
+  · unfold ratMin; simp [RatQ.le, RatQ.one, RatQ.ofInt]
+  · simp [RatQ.eqv, RatQ.one, RatQ.ofInt]
+
+theorem buggy_unguarded_lrp_extrapolate_refuted :
+    evalLrpQ (RatQ.ofInt 2) RatQ.zero RatQ.one ≈ RatQ.ofInt (-1) := by
+  simp [evalLrpQ, RatQ.eqv, RatQ.add, RatQ.sub, RatQ.mul, RatQ.neg,
+        RatQ.zero, RatQ.one, RatQ.ofInt]
+
 end Dxmt9Semantics.Opt

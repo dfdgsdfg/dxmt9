@@ -23,7 +23,7 @@ test('dxmt9-opcode-audit-spec', shader_opcode_audit_spec, suite: ['shader', 'aud
 
 shader_ir_opt_prop_spec = executable(
   'dxmt9-shader-ir-opt-prop-spec',
-  ['shader_ir_opt_prop_spec.cpp', dxmt9_ssa_opt_diff_abi_src],
+  ['shader_ir_opt_prop_spec.cpp', dxmt9_ssa_opt_diff_abi_src, dxmt9_shader_ssa_msl_test_src],
   include_directories: [
     dxmt9_inc,
     dxmt9_runtime_root_inc,

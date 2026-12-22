@@ -94,7 +94,7 @@ private theorem evalIrBlock_phi_step_sound (O : ExtOracle) (mm : MathMode) (env 
           | .phi inc =>
             (List.range inst.ty.lanes).all fun lane =>
               let req := vlk inst.result lane
-              req == 0 || inc.all fun e => vlk e.2 lane ≥ req
+              inc.all fun e => vlkCovers (vlk e.2 lane) req
           | _ => true
       | none => true) = true) :
     let irStPhi := evalIrBlock O mm expIr env prevIrBb irSt irPhis
@@ -389,17 +389,14 @@ private theorem evalIrBlock_phi_step_sound (O : ExtOracle) (mm : MathMode) (env 
           have hVL := hVC lane (List.mem_range.mpr hL)
           rcases Option.map_eq_some_iff.mp hFind with ⟨pair, hfp, hsnd⟩
           have hPrev := hSim.vlk_ok irV lane
-          constructor
-          · intro h1
-            simp only [hiRes, Bool.or_eq_true, beq_iff_eq, List.all_eq_true, decide_eq_true_eq] at hVL
-            rcases hVL with hz | hge
-            · omega
-            · have := hge pair (List.mem_of_find?_eq_some hfp); rw [hsnd] at this; exact hPrev.1 (by omega)
-          · intro h2
-            simp only [hiRes, Bool.or_eq_true, beq_iff_eq, List.all_eq_true, decide_eq_true_eq] at hVL
-            rcases hVL with hz | hge
-            · omega
-            · have := hge pair (List.mem_of_find?_eq_some hfp); rw [hsnd] at this; exact hPrev.2 (by omega)
+          rw [hiRes] at hVL
+          have hCov := (vlkCovers_iff (vlk irV lane) (vlk id lane)).mp
+            (by
+              have := hVL pair (List.mem_of_find?_eq_some hfp)
+              rwa [hsnd] at this)
+          refine ⟨fun h1 => hPrev.1 (Nat.le_trans h1 hCov.1),
+                  fun h2 => hPrev.2.1 (Nat.le_trans h2 hCov.1),
+                  fun hu => hPrev.2.2 (hCov.2 hu)⟩
         · rcases hSim.len_edge irV hIn2 with ⟨vi, hvi, hvLen⟩
           rcases Option.map_eq_some_iff.mp hFind with ⟨pair, hfp, hsnd⟩
           have hLnAt := (checkIrLaneWf_at hLaneWf hiGet hiDead).2
@@ -410,7 +407,7 @@ private theorem evalIrBlock_phi_step_sound (O : ExtOracle) (mm : MathMode) (env 
           rw [hvi, Option.map_some, Option.map_some, Option.getD_some] at hEqL
           have hNone : (irSt.vals irV).getD lane .vUndef = .vUndef := by
             simp [List.getD, List.getElem?_eq_none (by omega : (irSt.vals irV).length ≤ lane)]
-          rw [hNone]; exact ⟨fun _ => trivial, fun _ => trivial⟩
+          rw [hNone]; exact ⟨fun _ => trivial, fun _ => trivial, fun _ => trivial⟩
     · have hNot : ∀ idx ∈ irPhis, match expIr.insts[idx]? with
           | some i => i.dead = true ∨ i.result ≠ id | none => True := fun idx hm =>
         match hi : expIr.insts[idx]? with
@@ -739,7 +736,7 @@ private theorem validateBlock_branch_step (O : ExtOracle) (hL : LawfulOracle O) 
     (hVlkPre : vlkSound O irStPhi0.vals vlk)
     (hVlkOob : ∀ id lane, lane ≥ irLanes expIr id → vlk id lane = 0)
     (hVlkVals : ∀ p ∈ symIr.vals, ∀ lane < irLanes expIr p.1,
-      vlk p.1 lane = 0 ∨ certLowerKind vlk (p.2.getD lane sUndef) ≥ vlk p.1 lane)
+      vlkCovers (certInterval vlk (p.2.getD lane sUndef)) (vlk p.1 lane) = true)
     (hIrValsPres : ∀ id, (∀ p ∈ symIr.vals, p.1 ≠ id) → irEnd.vals id = irStPhi0.vals id)
     (hTgtLive : ∀ id ∈ edgeLiveVals expIr avail irBb tgt,
       checkLiveOutVal expIr air w symIr.vals symAir.vals id = true) :
@@ -873,25 +870,21 @@ private theorem validateBlock_branch_step (O : ExtOracle) (hL : LawfulOracle O) 
       have hS := evalSymS_getD_map O mm env irStPhi0.vals hist sv lane
       rw [hEval] at hS
       by_cases hLn : lane < irLanes expIr id
-      · have hVC := hVlkVals pair hMem lane (by rwa [hId])
+      · have hVC := (vlkCovers_iff _ _).mp (hVlkVals pair hMem lane (by rwa [hId]))
         rw [hId, hsnd] at hVC
         cases hV : (irEnd.vals id).getD lane .vUndef with
         | vF32 x =>
           rw [hV] at hS
-          have hCL := certLowerKind_sound O hL mm env irStPhi0.vals hist vlk hVlkPre
+          have hCL := certInterval_sound O hL mm env irStPhi0.vals hist vlk hVlkPre
             (sv.getD lane sUndef) x hS.symm
-          constructor
-          · intro h1; rcases hVC with hz | hge
-            · omega
-            · exact hCL.1 (by omega)
-          · intro h2; rcases hVC with hz | hge
-            · omega
-            · have : certLowerKind vlk (sv.getD lane sUndef) = 2 := by
-                have hle := certLowerKind_le_two vlk (sv.getD lane sUndef); omega
-              exact hCL.2 this
-        | _ => exact ⟨fun _ => trivial, fun _ => trivial⟩
+          refine ⟨fun h1 => hCL.1 (Nat.le_trans h1 hVC.1),
+                  fun h2 => hCL.2.1 (by have := vlkLb_le_two (certInterval vlk (sv.getD lane sUndef)); omega),
+                  fun hu => hCL.2.2 (hVC.2 hu)⟩
+        | _ => exact ⟨fun _ => trivial, fun _ => trivial, fun _ => trivial⟩
       · have hZ := hVlkOob id lane (by omega)
-        constructor <;> intro h <;> omega
+        rw [hZ]
+        refine ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
+                fun h => by simp [vlkUbLe1] at h⟩
 
 /-- Multi-step end-to-end simulation for `validateExpIrToAir`. -/
 theorem validateExpIrToAir_step_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
@@ -1197,11 +1190,9 @@ theorem validateExpIrToAir_step_sound (O : ExtOracle) (hL : LawfulOracle O) (mm 
                 exact (evalIrBlock_vals_unchanged_of_sym_none O mm expIr env prevIrBb
                   irBody (initSymIrState irSeed) irStPhi0 id hBodyNoPhi hSymIrOk hNone).2
               have hVlkVals' : ∀ p ∈ symIr.vals, ∀ lane < irLanes expIr p.1,
-                  vlk p.1 lane = 0 ∨ certLowerKind vlk (p.2.getD lane sUndef) ≥ vlk p.1 lane := by
+                  vlkCovers (certInterval vlk (p.2.getD lane sUndef)) (vlk p.1 lane) = true := by
                 intro p hp lane hl
-                have h1 := List.all_eq_true.mp (hVlkVals p hp) lane (List.mem_range.mpr hl)
-                simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h1
-                exact h1
+                exact List.all_eq_true.mp (hVlkVals p hp) lane (List.mem_range.mpr hl)
               have hNoOutBody : bb.term ≠ .ret →
                   (evalIrBlock O mm expIr env prevIrBb irStPhi0 irBody).outputs = [] := by
                 intro hNR
@@ -1386,7 +1377,7 @@ theorem validateExpIrToAir_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : Mat
             fun _ _ => rfl, fun _ _ => rfl,
             fun _ _ lane => by match lane with | 0 | 1 | 2 | 3 => trivial | _ + 4 => trivial,
             fun _ _ _ => rfl, rfl, rfl,
-            fun _ _ => ⟨fun _ => trivial, fun _ => trivial⟩⟩
+            fun _ _ => ⟨fun _ => trivial, fun _ => trivial, fun _ => trivial⟩⟩
   exact validateExpIrToAir_step_sound O hL mm env expIr air w hEnv hInLen hAirInLen hVal
     fuel 0 0 0 0 initIrState (initAirState air env) obs hSim0 (fun h => absurd rfl h) hrun
 

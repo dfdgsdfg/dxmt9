@@ -683,10 +683,21 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
 // so hardware shadow-compare reference depths are never eliminated.
 std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveShadowCompareZ = true);
 
+// Conservative per-lane finite interval over the SSA DAG (`depth <= 12`).
+// Each bound is present only when every non-NaN evaluation of `lane` of `v`
+// is statically guaranteed to satisfy it (`>= *lb` / `<= *ub`).
+struct FloatInterval {
+  std::optional<float> lb;
+  std::optional<float> ub;
+};
+
+FloatInterval provenIntervalForLane(const IrModule& mod, ValueId v, u8 lane,
+                                    int depth = 0) noexcept;
+
 // Conservative per-lane finite lower bound over the SSA DAG (`depth <= 12`).
 // Returns a finite `L` only when every non-NaN evaluation of `lane` of `v` is
 // statically guaranteed `>= L`. Fails closed (`std::nullopt`) on unknown inputs,
-// loads, samples, Phis, or non-finite bounds.
+// loads, samples, cyclic Phis, or non-finite bounds.
 std::optional<float> provenLowerBoundForLane(const IrModule& mod, ValueId v, u8 lane,
                                              int depth = 0) noexcept;
 
@@ -694,6 +705,13 @@ std::optional<float> provenLowerBoundForLane(const IrModule& mod, ValueId v, u8 
 // finite lower bound `>= minBound`.
 bool isProvenLowerBoundAtLeast(const IrModule& mod, ValueId v, u8 laneMask,
                                float minBound) noexcept;
+
+// True iff every demanded lane in `laneMask` (bit k for lane k) has a proven
+// finite upper bound `<= maxBound`.
+bool isProvenUpperBoundAtMost(const IrModule& mod, ValueId v, u8 laneMask, float maxBound) noexcept;
+
+// True iff every demanded lane in `laneMask` (bit k for lane k) is proven in `[0.0f, 1.0f]`.
+bool isProvenUnit01(const IrModule& mod, ValueId v, u8 laneMask) noexcept;
 
 // Emits deterministic standalone MSL source from a verified `IrModule`.
 std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts = {});

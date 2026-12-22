@@ -932,6 +932,111 @@ void testPredicatedBoolAirCompileAndLoad(id<MTLDevice> device) {
   check(fn != nil, "predicated bool AIR fragmentMain missing");
 }
 
+void testRoundElisionAndBoolMaskCache(id<MTLDevice> device) {
+  auto countSubstr = [](std::string_view text, std::string_view needle) -> size_t {
+    size_t count = 0u;
+    size_t pos = 0u;
+    while ((pos = text.find(needle, pos)) != std::string_view::npos) {
+      ++count;
+      pos += needle.size();
+    }
+    return count;
+  };
+  auto makeBasePs = []() -> IrModule {
+    IrModule mod;
+    mod.stage = D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    InputDecl in0{};
+    in0.id = InputId{0u};
+    in0.registerIndex = 0u;
+    in0.locationIndex = 0u;
+    in0.semantic = InputSemantic::Texcoord;
+    in0.usage = 5u;
+    in0.usageIndex = 0u;
+    in0.type = ValueType::f32Ty(4u);
+    mod.inputs = {in0};
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs.push_back(out0);
+    return mod;
+  };
+
+  // 1) Same-block FloatToInt(Floor(x)) elides redundant `air.fast_round`.
+  {
+    IrModule mod = makeBasePs();
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(
+          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
+                        std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId v0 = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId x = add(ValueType::f32Ty(1u), ExtractLane{v0, 0u});
+    const ValueId fl = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Floor, x});
+    const ValueId fi = add(ValueType::i32Ty(1u), UnaryOp{UnaryKind::FloatToInt, fl});
+    const ValueId fiRaw = add(ValueType::i32Ty(1u), UnaryOp{UnaryKind::FloatToInt, x});
+    const ValueId sumI = add(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, fi, fiRaw});
+    const ValueId asF = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::IntToFloat, sumI});
+    const ValueId cZero = add(ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const ValueId outV = add(ValueType::f32Ty(4u), ConstructVec{{asF, cZero, cZero, cZero}, 4u});
+    (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+    const auto res = emitSsaIrToMetallibWithTrace(mod);
+    check(res.has_value(), "FloatToInt(Floor(x)) AIR emit failed: " + (res ? "" : res.error()));
+    const size_t roundCalls = countSubstr(res->trace.traceV1Text, "CALL air.fast_round");
+    check(roundCalls == 1u,
+          "expected exactly 1 air.fast_round (elided for Floor, kept for raw x), got " +
+              std::to_string(roundCalls));
+    id<MTLLibrary> lib = loadMetallib(device, res->emit.metallibBytes, "round elision FS");
+    id<MTLFunction> fn = [lib newFunctionWithName:@"fragmentMain"];
+    check(fn != nil, "round elision FS fragmentMain missing");
+  }
+
+  // 2) Repeated LoadConstBool in the same block caches the volatile mask load.
+  {
+    IrModule mod = makeBasePs();
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(
+          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
+                        std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId b0 = add(ValueType::boolTy(1u), LoadConstBool{0u});
+    const ValueId b1 = add(ValueType::boolTy(1u), LoadConstBool{1u});
+    const ValueId b2 = add(ValueType::boolTy(1u), LoadConstBool{2u});
+    const ValueId c0 = add(ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const ValueId c1 = add(ValueType::f32Ty(1u), ConstFloat{1.0f});
+    const ValueId s0 = add(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, b0, c1, c0});
+    const ValueId s1 = add(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, b1, c1, c0});
+    const ValueId s2 = add(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, b2, c1, c0});
+    const ValueId outV = add(ValueType::f32Ty(4u), ConstructVec{{s0, s1, s2, c1}, 4u});
+    (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+    const auto res = emitSsaIrToMetallibWithTrace(mod);
+    check(res.has_value(), "repeated LoadConstBool AIR emit failed: " + (res ? "" : res.error()));
+    const size_t loads = countSubstr(res->trace.traceV1Text, "LOAD ");
+    check(loads == 1u,
+          "expected exactly 1 cached volatile LOAD for 3 LoadConstBool ops, got " +
+              std::to_string(loads));
+    id<MTLLibrary> lib = loadMetallib(device, res->emit.metallibBytes, "bool mask cache FS");
+    id<MTLFunction> fn = [lib newFunctionWithName:@"fragmentMain"];
+    check(fn != nil, "bool mask cache FS fragmentMain missing");
+  }
+}
+
 void testFailClosedOnUnsupported() {
   IrModule invalid;
   const auto res = emitSsaIrToMetallib(invalid);
@@ -958,6 +1063,7 @@ int main() {
       testRcpSqrtFastPathGpuParity(device);
       testSincosAndCmpFoldGpuParity(device);
       testPredicatedBoolAirCompileAndLoad(device);
+      testRoundElisionAndBoolMaskCache(device);
       std::cout << "dxmt9-shader-air-smoke-spec: PASS\n";
       return 0;
     } catch (const std::exception& e) {

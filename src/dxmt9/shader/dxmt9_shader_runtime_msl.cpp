@@ -1281,10 +1281,13 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                                                                  : ScalarType::Float32))
                       : mod.instructions[x.lhs.id].type.scalar;
               const std::string a = castExpr(x.lhs, opScalar), b = castExpr(x.rhs, opScalar);
-              const std::string zero4 =
-                  opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
-              const std::string one4 =
-                  opScalar == ScalarType::Float16 ? "half4(1.0h)" : "float4(1.0f)";
+              const std::string opTy = scalarTypeMslName(opScalar, inst.type.lanes);
+              const char* zeroLit = (opScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
+              const char* oneLit = (opScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
+              const std::string zeroVal =
+                  (inst.type.lanes > 1u) ? (opTy + "(" + zeroLit + ")") : std::string(zeroLit);
+              const std::string oneVal =
+                  (inst.type.lanes > 1u) ? (opTy + "(" + oneLit + ")") : std::string(oneLit);
               std::string expr;
               std::string traceExpr = "BIN IR " + std::to_string(static_cast<u32>(x.op)) + " " +
                                       std::to_string(x.lhs.id) + " " + std::to_string(x.rhs.id);
@@ -1349,10 +1352,10 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                   break;
                 }
                 case BinaryKind::Slt:
-                  expr = "select(" + zero4 + ", " + one4 + ", " + a + " < " + b + ")";
+                  expr = "select(" + zeroVal + ", " + oneVal + ", " + a + " < " + b + ")";
                   break;
                 case BinaryKind::Sge:
-                  expr = "select(" + zero4 + ", " + one4 + ", " + a + " >= " + b + ")";
+                  expr = "select(" + zeroVal + ", " + oneVal + ", " + a + " >= " + b + ")";
                   break;
                 case BinaryKind::Eq:
                   expr = "(" + a + " == " + b + ")";
@@ -1412,10 +1415,13 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
               const std::string a =
                   (x.op == TernaryKind::Select) ? vname(x.a) : castExpr(x.a, opScalar);
               const std::string b = castExpr(x.b, opScalar), c = castExpr(x.c, opScalar);
-              const std::string zero4 =
-                  opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
-              const std::string half4 =
-                  opScalar == ScalarType::Float16 ? "half4(0.5h)" : "float4(0.5f)";
+              const std::string opTy = scalarTypeMslName(opScalar, inst.type.lanes);
+              const char* zeroLit = (opScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
+              const char* halfLit = (opScalar == ScalarType::Float16) ? "0.5h" : "0.5f";
+              const std::string zeroVal =
+                  (inst.type.lanes > 1u) ? (opTy + "(" + zeroLit + ")") : std::string(zeroLit);
+              const std::string halfVal =
+                  (inst.type.lanes > 1u) ? (opTy + "(" + halfLit + ")") : std::string(halfLit);
               std::string expr;
               switch (x.op) {
                 case TernaryKind::Mad:
@@ -1425,10 +1431,10 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                   expr = "mix(" + c + ", " + b + ", " + a + ")";
                   break;
                 case TernaryKind::Cmp:
-                  expr = "select(" + c + ", " + b + ", " + a + " >= " + zero4 + ")";
+                  expr = "select(" + c + ", " + b + ", " + a + " >= " + zeroVal + ")";
                   break;
                 case TernaryKind::Cnd:
-                  expr = "select(" + c + ", " + b + ", " + a + " > " + half4 + ")";
+                  expr = "select(" + c + ", " + b + ", " + a + " > " + halfVal + ")";
                   break;
                 case TernaryKind::Dp2Add:
                   expr = "dot((" + a + ").xy, (" + b + ").xy) + (" + c + ").x";

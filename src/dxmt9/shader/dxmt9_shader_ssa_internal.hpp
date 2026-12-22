@@ -6,11 +6,22 @@
 #include "dxmt9_shader_ssa_ir.hpp"
 
 #include <array>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace dxmt9::ir::detail {
+
+struct CseKey {
+  u32 tag = 0u;
+  std::array<u32, 6> words{};
+  bool operator==(const CseKey&) const = default;
+};
+
+struct CseKeyHash {
+  std::size_t operator()(const CseKey& k) const noexcept;
+};
 
 struct CfgAnalysis {
   std::vector<std::vector<u32>> preds;
@@ -40,6 +51,6 @@ void collectOperands(const InstPayload& p, std::vector<ValueId>& out);
 bool isPureInstruction(const InstPayload& p);
 std::optional<std::array<float, 4>> asConstFloatVec(const IrModule& mod, ValueId id);
 std::optional<bool> asConstBool(const IrModule& mod, ValueId id);
-std::string makeCseKey(const IrInstruction& inst);
+CseKey makeCseKey(const IrInstruction& inst) noexcept;
 
 }  // namespace dxmt9::ir::detail

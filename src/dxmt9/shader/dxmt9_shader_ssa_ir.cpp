@@ -441,7 +441,151 @@ std::optional<bool> asConstBool(const IrModule& mod, ValueId id) {
   return std::nullopt;
 }
 
-std::string makeCseKey(const IrInstruction& inst) {
+std::size_t CseKeyHash::operator()(const CseKey& k) const noexcept {
+  u64 h = 14695981039346656037ull;
+  auto mix = [&](u32 w) noexcept {
+    h ^= static_cast<u64>(w);
+    h *= 1099511628211ull;
+  };
+  mix(k.tag);
+  for (u32 w : k.words) {
+    mix(w);
+  }
+  h ^= h >> 33u;
+  h *= 0xff51afd7ed558ccdull;
+  h ^= h >> 33u;
+  return static_cast<std::size_t>(h);
+}
+
+CseKey makeCseKey(const IrInstruction& inst) noexcept {
+  CseKey key{};
+  const u32 typeTag = (static_cast<u32>(inst.type.scalar) << 8u) | static_cast<u32>(inst.type.lanes);
+  std::visit(
+      Overloaded{
+          [&](const ConstFloat& x) {
+            key.tag = (1u << 16u) | typeTag;
+            key.words[0] = std::bit_cast<u32>(x.value);
+          },
+          [&](const ConstFloat4& x) {
+            key.tag = (2u << 16u) | typeTag;
+            key.words[0] = std::bit_cast<u32>(x.value[0]);
+            key.words[1] = std::bit_cast<u32>(x.value[1]);
+            key.words[2] = std::bit_cast<u32>(x.value[2]);
+            key.words[3] = std::bit_cast<u32>(x.value[3]);
+          },
+          [&](const ConstInt& x) {
+            key.tag = (3u << 16u) | typeTag;
+            key.words[0] = std::bit_cast<u32>(x.value);
+          },
+          [&](const ConstUInt& x) {
+            key.tag = (4u << 16u) | typeTag;
+            key.words[0] = x.value;
+          },
+          [&](const ConstBool& x) {
+            key.tag = (5u << 16u) | typeTag;
+            key.words[0] = x.value ? 1u : 0u;
+          },
+          [&](const LoadInput& x) {
+            key.tag = (6u << 16u) | typeTag;
+            key.words[0] = x.input.id;
+          },
+          [&](const LoadConstFloat& x) {
+            key.tag = (7u << 16u) | typeTag;
+            key.words[0] = x.index;
+            key.words[1] = x.relAddr ? x.relAddr->id : kInvalidId;
+          },
+          [&](const LoadConstInt& x) {
+            key.tag = (8u << 16u) | typeTag;
+            key.words[0] = x.index;
+          },
+          [&](const LoadConstBool& x) {
+            key.tag = (9u << 16u) | typeTag;
+            key.words[0] = x.index;
+          },
+          [&](const UnaryOp& x) {
+            key.tag = (10u << 16u) | typeTag;
+            key.words[0] = static_cast<u32>(x.op);
+            key.words[1] = x.src.id;
+          },
+          [&](const BinaryOp& x) {
+            const bool comm =
+                x.op == BinaryKind::Add || x.op == BinaryKind::Mul || x.op == BinaryKind::Min ||
+                x.op == BinaryKind::Max || x.op == BinaryKind::Eq || x.op == BinaryKind::Ne ||
+                x.op == BinaryKind::And || x.op == BinaryKind::BitAnd || x.op == BinaryKind::Or ||
+                x.op == BinaryKind::Dp2 || x.op == BinaryKind::Dp3 || x.op == BinaryKind::Dp4;
+            u32 lhsId = x.lhs.id;
+            u32 rhsId = x.rhs.id;
+            if (comm && lhsId > rhsId) {
+              std::swap(lhsId, rhsId);
+            }
+            key.tag = (11u << 16u) | typeTag;
+            key.words[0] = static_cast<u32>(x.op);
+            key.words[1] = lhsId;
+            key.words[2] = rhsId;
+          },
+          [&](const TernaryOp& x) {
+            u32 aId = x.a.id;
+            u32 bId = x.b.id;
+            if (x.op == TernaryKind::Mad && aId > bId) {
+              std::swap(aId, bId);
+            }
+            key.tag = (12u << 16u) | typeTag;
+            key.words[0] = static_cast<u32>(x.op);
+            key.words[1] = aId;
+            key.words[2] = bId;
+            key.words[3] = x.c.id;
+          },
+          [&](const Swizzle& x) {
+            key.tag = (13u << 16u) | typeTag;
+            key.words[0] = x.src.id;
+            key.words[1] = static_cast<u32>(x.outLanes);
+            key.words[2] = static_cast<u32>(x.lanes[0]);
+            key.words[3] = static_cast<u32>(x.lanes[1]);
+            key.words[4] = static_cast<u32>(x.lanes[2]);
+            key.words[5] = static_cast<u32>(x.lanes[3]);
+          },
+          [&](const ExtractLane& x) {
+            key.tag = (14u << 16u) | typeTag;
+            key.words[0] = x.src.id;
+            key.words[1] = static_cast<u32>(x.lane);
+          },
+          [&](const ConstructVec& x) {
+            key.tag = (15u << 16u) | typeTag;
+            key.words[0] = static_cast<u32>(x.count);
+            for (u8 i = 0; i < x.count && i < 4u; ++i) {
+              key.words[1u + i] = x.elems[i].id;
+            }
+          },
+          [&](const WriteMaskMerge& x) {
+            key.tag = (16u << 16u) | typeTag;
+            key.words[0] = x.base.id;
+            key.words[1] = x.value.id;
+            key.words[2] = static_cast<u32>(x.mask);
+          },
+          [&](const LoadRuntimeUniform& x) {
+            key.tag = (17u << 16u) | typeTag;
+            key.words[0] = static_cast<u32>(x.source);
+            key.words[1] = static_cast<u32>(x.field);
+            key.words[2] = x.index;
+          },
+          [&](const LoadFunctionConstant& x) {
+            key.tag = (18u << 16u) | typeTag;
+            key.words[0] = static_cast<u32>(x.id);
+          },
+          [&](const LoadVertexStream& x) {
+            key.tag = (19u << 16u) | typeTag;
+            key.words[0] = static_cast<u32>(x.stream);
+            key.words[1] = x.offsetBytes;
+            key.words[2] = static_cast<u32>(x.d3dType);
+            key.words[3] = x.input.id;
+          },
+          [&](const auto&) { key.tag = (0xffu << 16u) | typeTag; },
+      },
+      inst.payload);
+  return key;
+}
+
+static std::string formatInstDump(const IrInstruction& inst) {
   std::ostringstream os;
   os << static_cast<u32>(inst.type.scalar) << ":" << static_cast<u32>(inst.type.lanes) << ":";
   std::visit(
@@ -515,7 +659,6 @@ std::string makeCseKey(const IrInstruction& inst) {
 
 using detail::analyzeCfg;
 using detail::CfgAnalysis;
-using detail::makeCseKey;
 using detail::scalarTypeMslName;
 using ::dxmt9::util::Overloaded;
 
@@ -1244,7 +1387,7 @@ std::string dumpIrText(const IrModule& mod) {
         out << "%" << inst.result.id << ": " << scalarTypeMslName(inst.type.scalar, inst.type.lanes)
             << " = ";
       }
-      out << makeCseKey(inst) << "\n";
+      out << detail::formatInstDump(inst) << "\n";
     }
     std::visit(Overloaded{
                    [&](const Return&) { out << "  ret\n"; },

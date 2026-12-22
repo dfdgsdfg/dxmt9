@@ -1366,6 +1366,338 @@ void runAudit7BreakNodeAndCmpReallocInvariants() {
   }
 }
 
+void runOptionAOptimizationTests() {
+  const std::array<std::array<float, 4>, 4> sampleInputs{{
+      {0.3f, 0.7f, -0.4f, 1.2f},
+      {0.6f, 0.2f, 0.9f, -1.5f},
+      {-0.8f, 0.4f, 0.5f, 0.1f},
+      {1.1f, -0.2f, 0.3f, 0.8f},
+  }};
+  const std::array<std::array<float, 4>, 8> sampleConsts{};
+  auto makePs = []() -> IrModule {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    InputDecl in0{};
+    in0.id = InputId{0u};
+    in0.registerIndex = 0u;
+    in0.locationIndex = 0u;
+    in0.semantic = InputSemantic::Texcoord;
+    in0.usage = 5u;
+    in0.usageIndex = 0u;
+    in0.type = ValueType::f32Ty(4u);
+    InputDecl in1 = in0;
+    in1.id = InputId{1u};
+    in1.registerIndex = 1u;
+    in1.locationIndex = 1u;
+    in1.usageIndex = 1u;
+    mod.inputs = {in0, in1};
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs.push_back(out0);
+    return mod;
+  };
+  auto checkVecClose = [](const std::array<float, 4>& a, const std::array<float, 4>& b,
+                          std::string_view msg) {
+    for (u8 c = 0u; c < 4u; ++c) {
+      check(std::fabs(a[c] - b[c]) <= 1.0e-5f, std::string(msg) + " lane " + std::to_string(c));
+    }
+  };
+
+  // 1) Pass 2C splat/uniform-lane reduction (mirroring 3DMark05 4-lane splatted MAD).
+  {
+    IrModule mod = makePs();
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(
+          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
+                        std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId v0 = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId v1 = add(ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const ValueId aSplat = add(ValueType::f32Ty(4u), Swizzle{v0, {0u, 0u, 0u, 0u}, 4u});
+    const ValueId bSplat = add(ValueType::f32Ty(4u), Swizzle{v1, {1u, 1u, 1u, 1u}, 4u});
+    const ValueId cSplat = add(ValueType::f32Ty(4u), ConstFloat4{{0.25f, 0.25f, 0.25f, 0.25f}});
+    const ValueId mad4 =
+        add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, aSplat, bSplat, cSplat});
+    (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, mad4});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+    check(verifyIr(mod).has_value(), "splat MAD pre-opt invalid");
+    const auto preOut = evalSsaIr(mod, sampleInputs, sampleConsts).at(OutputSemantic::Color);
+
+    optimizeSsaIr(mod);
+    check(verifyIr(mod).has_value(), "splat MAD post-opt invalid");
+    const auto postOut = evalSsaIr(mod, sampleInputs, sampleConsts).at(OutputSemantic::Color);
+    checkVecClose(preOut, postOut, "splat MAD VM parity mismatch");
+
+    u32 scalarMad = 0u;
+    u32 vecMad = 0u;
+    u32 construct4 = 0u;
+    for (const auto& ins : mod.instructions) {
+      if (ins.dead) continue;
+      if (const auto* t = std::get_if<TernaryOp>(&ins.payload); t && t->op == TernaryKind::Mad) {
+        if (ins.type.lanes == 1u) {
+          ++scalarMad;
+        } else {
+          ++vecMad;
+        }
+      } else if (const auto* cv = std::get_if<ConstructVec>(&ins.payload);
+                 cv && cv->count == 4u) {
+        ++construct4;
+      }
+    }
+    check(scalarMad == 1u && vecMad == 0u && construct4 == 1u,
+          "4-lane splatted MAD must reduce to 1 scalar MAD + ConstructVec4");
+  }
+
+  // 2) FloatInterval [lb, ub] lattice & redundant clamp elimination + negative controls.
+  {
+    IrModule mod = makePs();
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(
+          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
+                        std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId v0 = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId v1 = add(ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const ValueId x = add(ValueType::f32Ty(1u), ExtractLane{v0, 0u});
+    const ValueId y = add(ValueType::f32Ty(1u), ExtractLane{v1, 0u});
+    const ValueId tUnknown = add(ValueType::f32Ty(1u), ExtractLane{v0, 2u});
+    const ValueId cZero = add(ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const ValueId cOne = add(ValueType::f32Ty(1u), ConstFloat{1.0f});
+
+    const ValueId satX = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, x});
+    const ValueId satY = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, y});
+    const ValueId satMul = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, satX, satY});
+    check(isProvenUnit01(mod, satMul, 0x1u), "sat(x)*sat(y) must be proven in [0, 1]");
+    const ValueId redSatMul = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, satMul});
+
+    const ValueId oneMinusSat = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, cOne, satX});
+    check(isProvenUnit01(mod, oneMinusSat, 0x1u), "1.0 - sat(x) must be proven in [0, 1]");
+    const ValueId redSatSub =
+        add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, oneMinusSat});
+
+    const ValueId absX = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, x});
+    const ValueId redMaxAbs = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, absX, cZero});
+    const ValueId redMinSat = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Min, satY, cOne});
+
+    const ValueId convexLrp =
+        add(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Lrp, satX, satY, oneMinusSat});
+    check(isProvenUnit01(mod, convexLrp, 0x1u),
+          "lrp(sat(x), sat(y), 1-sat(x)) must be proven in [0, 1]");
+    const ValueId redSatLrp = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, convexLrp});
+
+    const ValueId extrapLrp =
+        add(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Lrp, tUnknown, satX, satY});
+    check(!isProvenUnit01(mod, extrapLrp, 0x1u),
+          "extrapolating lrp(unknown, sat, sat) must NOT be proven in [0, 1]");
+    const ValueId keptSatExtrap =
+        add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, extrapLrp});
+
+    const ValueId s0 = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, redSatMul, redSatSub});
+    const ValueId s1 = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, redMaxAbs, redMinSat});
+    const ValueId s2 =
+        add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, redSatLrp, keptSatExtrap});
+    const ValueId outV = add(ValueType::f32Ty(4u), ConstructVec{{s0, s1, s2, cOne}, 4u});
+    (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+    check(verifyIr(mod).has_value(), "interval test pre-opt invalid");
+    optimizeSsaIr(mod);
+    check(verifyIr(mod).has_value(), "interval test post-opt invalid");
+
+    u32 liveMax = 0u;
+    u32 liveMin = 0u;
+    u32 liveSat = 0u;
+    for (const auto& ins : mod.instructions) {
+      if (ins.dead) continue;
+      if (const auto* u = std::get_if<UnaryOp>(&ins.payload); u && u->op == UnaryKind::Saturate) {
+        ++liveSat;
+      } else if (const auto* b = std::get_if<BinaryOp>(&ins.payload)) {
+        if (b->op == BinaryKind::Max) ++liveMax;
+        if (b->op == BinaryKind::Min) ++liveMin;
+      }
+    }
+    check(liveMax == 0u, "max(abs(x), 0) must be eliminated");
+    check(liveMin == 0u, "min(sat(y), 1) must be eliminated");
+    // Only sat(x), sat(y), and sat(extrapLrp) must survive (3 total).
+    check(liveSat == 3u,
+          "expected exactly 3 live Saturate ops (sat(x), sat(y), sat(extrapLrp)), got " +
+              std::to_string(liveSat));
+  }
+
+  // 2b) Acyclic Phi vs cyclic Phi interval lattice check.
+  {
+    IrModule mod = makePs();
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "else", {}, Return{}};
+    BasicBlock b3{BlockId{3u}, "merge", {}, Return{}};
+    auto addTo = [&](BasicBlock& bb, ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(
+          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
+                        std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId v0 = addTo(b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId x = addTo(b0, ValueType::f32Ty(1u), ExtractLane{v0, 0u});
+    const ValueId cZero = addTo(b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const ValueId cond = addTo(b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, x, cZero});
+    b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
+    const ValueId satT = addTo(b1, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, x});
+    b1.terminator = Branch{BlockId{3u}};
+    const ValueId satF = addTo(b2, ValueType::f32Ty(1u), ConstFloat{0.5f});
+    b2.terminator = Branch{BlockId{3u}};
+    const ValueId acyclicPhi = addTo(
+        b3, ValueType::f32Ty(1u), Phi{{{BlockId{1u}, satT}, {BlockId{2u}, satF}}});
+    const ValueId outV =
+        addTo(b3, ValueType::f32Ty(4u), ConstructVec{{acyclicPhi, cZero, cZero, cZero}, 4u});
+    (void)addTo(b3, ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+    mod.blocks = {b0, b1, b2, b3};
+    check(isProvenUnit01(mod, acyclicPhi, 0x1u),
+          "acyclic Phi merging sat(x) and 0.5 must be proven in [0, 1]");
+
+    // Cyclic Phi negative control: self-referential backedge must fail closed without hanging.
+    IrModule cyc = makePs();
+    BasicBlock cb0{BlockId{0u}, "entry", {}, Branch{BlockId{1u}}};
+    BasicBlock cb1{BlockId{1u}, "loop", {}, Branch{BlockId{1u}}};
+    const ValueId seed{0u};
+    cyc.instructions.push_back(
+        IrInstruction{seed, ValueType::f32Ty(1u), PrecisionHint::Full, false, ConstFloat{0.5f}});
+    cb0.instIndices.push_back(0u);
+    const ValueId cycPhi{1u};
+    cyc.instructions.push_back(IrInstruction{
+        cycPhi, ValueType::f32Ty(1u), PrecisionHint::Full, false,
+        Phi{{{BlockId{0u}, seed}, {BlockId{1u}, cycPhi}}}});
+    cb1.instIndices.push_back(1u);
+    cyc.blocks = {cb0, cb1};
+    const FloatInterval iv = provenIntervalForLane(cyc, cycPhi, 0u);
+    check(!iv.lb.has_value() && !iv.ub.has_value(),
+          "cyclic Phi must fail closed with unbounded interval");
+  }
+
+  // 3) Pass 3.5 Sub(Mul(a, b), k) and Sub(c, Mul(a, k)) FMA fusion.
+  {
+    IrModule mod = makePs();
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(
+          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
+                        std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId a = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId b = add(ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const ValueId k025 = add(ValueType::f32Ty(4u), ConstFloat4{{0.25f, 0.25f, 0.25f, 0.25f}});
+    const ValueId k050 = add(ValueType::f32Ty(4u), ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}});
+    const ValueId m1 = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, a, b});
+    const ValueId s1 = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, m1, k025});
+    const ValueId m2 = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, a, k050});
+    const ValueId s2 = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, b, m2});
+    const ValueId sum = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, s1, s2});
+    (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, sum});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+    check(verifyIr(mod).has_value(), "Pass 3.5 FMA test pre-opt invalid");
+    const auto preOut = evalSsaIr(mod, sampleInputs, sampleConsts).at(OutputSemantic::Color);
+
+    optimizeSsaIr(mod);
+    check(verifyIr(mod).has_value(), "Pass 3.5 FMA test post-opt invalid");
+    const auto postOut = evalSsaIr(mod, sampleInputs, sampleConsts).at(OutputSemantic::Color);
+    checkVecClose(preOut, postOut, "Pass 3.5 Sub/Mul FMA VM parity mismatch");
+
+    u32 liveMul = 0u;
+    u32 liveSub = 0u;
+    u32 liveMad = 0u;
+    for (const auto& ins : mod.instructions) {
+      if (ins.dead) continue;
+      if (const auto* bin = std::get_if<BinaryOp>(&ins.payload)) {
+        if (bin->op == BinaryKind::Mul) ++liveMul;
+        if (bin->op == BinaryKind::Sub) ++liveSub;
+      } else if (const auto* t = std::get_if<TernaryOp>(&ins.payload);
+                 t && t->op == TernaryKind::Mad) {
+        ++liveMad;
+      }
+    }
+    check(liveMul == 0u && liveSub == 0u && liveMad == 2u,
+          "Sub(Mul(a,b), 0.25) and Sub(b, Mul(a, 0.5)) must fuse into 2 Mad ops");
+  }
+
+  // 4) Splatted 4-lane Cmp & Slt reduced to scalar must emit scalar literals in both MSL emitters.
+  {
+    IrModule mod = makePs();
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(
+          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
+                        std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId v0 = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId v1 = add(ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const ValueId aSplat = add(ValueType::f32Ty(4u), Swizzle{v0, {0u, 0u, 0u, 0u}, 4u});
+    const ValueId bSplat = add(ValueType::f32Ty(4u), Swizzle{v1, {1u, 1u, 1u, 1u}, 4u});
+    const ValueId cSplat = add(ValueType::f32Ty(4u), ConstFloat4{{0.25f, 0.25f, 0.25f, 0.25f}});
+    const ValueId cmp4 =
+        add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, aSplat, bSplat, cSplat});
+    const ValueId slt4 = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Slt, aSplat, bSplat});
+    const ValueId outV = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, cmp4, slt4});
+    (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+    optimizeSsaIr(mod);
+    check(verifyIr(mod).has_value(), "splat Cmp/Slt post-opt invalid");
+    u32 scalarCmp = 0u;
+    u32 scalarSlt = 0u;
+    for (const auto& ins : mod.instructions) {
+      if (ins.dead) continue;
+      if (const auto* t = std::get_if<TernaryOp>(&ins.payload);
+          t && t->op == TernaryKind::Cmp && ins.type.lanes == 1u) {
+        ++scalarCmp;
+      } else if (const auto* b = std::get_if<BinaryOp>(&ins.payload);
+                 b && b->op == BinaryKind::Slt && ins.type.lanes == 1u) {
+        ++scalarSlt;
+      }
+    }
+    check(scalarCmp == 1u && scalarSlt == 1u,
+          "splatted 4-lane Cmp and Slt must reduce to 1-lane ops");
+
+    const std::string standaloneMsl = emitSsaIrToMsl(mod);
+    checkNotContains(standaloneMsl, ">= float4(0.0f)",
+                     "standalone MSL scalar Cmp must not compare against float4(0.0f)");
+    checkNotContains(standaloneMsl, "select(float4(0.0f), float4(1.0f)",
+                     "standalone MSL scalar Slt must not select float4 literals");
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vsOutLayout.texcoordMask = 0x3u;
+    lowerRuntimeAbi(mod, nullptr, ctx);
+    const std::string runtimeMsl = tryEmitRuntimeMsl(mod).value();
+    checkNotContains(runtimeMsl, ">= float4(0.0f)",
+                     "runtime MSL scalar Cmp must not compare against float4(0.0f)");
+    checkNotContains(runtimeMsl, "select(float4(0.0f), float4(1.0f)",
+                     "runtime MSL scalar Slt must not select float4 literals");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1380,6 +1712,7 @@ int main() {
     runSincosCmpSwizzleAndIntFoldTests();
     runRandomSsaIrOptDifferentialFuzzTests();
     runAudit7BreakNodeAndCmpReallocInvariants();
+    runOptionAOptimizationTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

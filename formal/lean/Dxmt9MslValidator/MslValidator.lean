@@ -149,7 +149,7 @@ def checkMslExpr (mm : MathMode) (ir : IrModule) (vlk : Nat → Nat → Nat)
   | .loadScratch sid idx, .loadScratch sid' idx' => sid == sid' && idx == idx'
   | .unaryOp .rcp src, .unaryOp .rcpFast src' =>
     src == src' && mm == .fastMath &&
-    (List.range inst.ty.lanes).all (fun l => vlk src l == 2) &&
+    (List.range inst.ty.lanes).all (fun l => vlkLb (vlk src l) == 2) &&
     ((ir.insts[src]?.map (·.ty)).map ValueType.scalar != some .float16)
   | .unaryOp .rcp src, .unaryOp .rcpSafe src' => src == src'
   | .unaryOp .floatToInt src, .unaryOp .floatToIntRaw src' =>
@@ -555,7 +555,7 @@ def checkIrVlkBlock (ir : IrModule) (vlk : Nat → Nat → Nat) (b : Nat) : Bool
           | .phi inc =>
             (List.range inst.ty.lanes).all fun lane =>
               let req := vlk inst.result lane
-              req == 0 || inc.all fun e => vlk e.2 lane ≥ req
+              inc.all fun e => vlkCovers (vlk e.2 lane) req
           | _ => true
       | none => true
     let bodyOk := irBody.all fun idx =>
@@ -566,42 +566,70 @@ def checkIrVlkBlock (ir : IrModule) (vlk : Nat → Nat → Nat) (b : Nat) : Bool
           let req := vlk inst.result lane
           if req == 0 then true
           else match inst.payload with
-            | .constFloat b => (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) ≥ req
+            | .constFloat b =>
+              vlkCovers (mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0)
+                               (f32BitsLe1 b)) req
             | .constFloat4 x y z w =>
               let b := [x, y, z, w].getD lane 0
-              (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) ≥ req
-            | .unaryOp .abs _ | .unaryOp .saturate _ | .unaryOp .exp2 _
-            | .unaryOp .exp _ | .unaryOp .frc _ => 1 ≥ req
-            | .unaryOp .sqrt src => vlk src lane ≥ 1 && 1 ≥ req
-            | .unaryOp .rsq src | .unaryOp .rcp src => vlk src lane == 2 && 1 ≥ req
-            | .binaryOp .mul l r => (l == r || (vlk l lane ≥ 1 && vlk r lane ≥ 1)) && 1 ≥ req
+              vlkCovers (mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0)
+                               (f32BitsLe1 b)) req
+            | .unaryOp .saturate _ | .unaryOp .frc _ => vlkCovers (mkVlk 1 true) req
+            | .unaryOp .abs _ | .unaryOp .exp2 _ | .unaryOp .exp _ => vlkCovers (mkVlk 1 false) req
+            | .unaryOp .sqrt src => vlkLb (vlk src lane) ≥ 1 && vlkCovers (mkVlk 1 false) req
+            | .unaryOp .rsq src | .unaryOp .rcp src =>
+              vlkLb (vlk src lane) == 2 && vlkCovers (mkVlk 1 false) req
+            | .binaryOp .slt _ _ | .binaryOp .sge _ _ => vlkCovers (mkVlk 1 true) req
+            | .binaryOp .dp2 l r | .binaryOp .dp3 l r | .binaryOp .dp4 l r =>
+              l == r && vlkCovers (mkVlk 1 false) req
+            | .binaryOp .mul l r =>
+              let ia := vlk l lane; let ib := vlk r lane
+              let lb := if l == r || (vlkLb ia ≥ 1 && vlkLb ib ≥ 1) then 1 else 0
+              let ub := vlkLb ia ≥ 1 && vlkUbLe1 ia && vlkLb ib ≥ 1 && vlkUbLe1 ib
+              vlkCovers (mkVlk lb ub) req
             | .binaryOp .add l r =>
-              let la := vlk l lane; let lb := vlk r lane
-              let res := if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then 2
-                         else if la ≥ 1 && lb ≥ 1 then 1 else 0
-              res ≥ req
-            | .binaryOp .max l r => max (vlk l lane) (vlk r lane) ≥ req
-            | .binaryOp .min l r => min (vlk l lane) (vlk r lane) ≥ req
+              let la := vlkLb (vlk l lane); let lb := vlkLb (vlk r lane)
+              let res := if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then mkVlk 2 false
+                         else if la ≥ 1 && lb ≥ 1 then mkVlk 1 false else 0
+              vlkCovers res req
+            | .binaryOp .sub l r =>
+              if isConstOneAt ir l lane then
+                let irv := vlk r lane
+                vlkCovers (mkVlk (if vlkUbLe1 irv then 1 else 0) (vlkLb irv ≥ 1)) req
+              else false
+            | .binaryOp .max l r =>
+              let ia := vlk l lane; let ib := vlk r lane
+              vlkCovers (mkVlk (max (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia && vlkUbLe1 ib)) req
+            | .binaryOp .min l r =>
+              let ia := vlk l lane; let ib := vlk r lane
+              vlkCovers (mkVlk (min (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia || vlkUbLe1 ib)) req
             | .ternaryOp .mad a b c =>
-              let lc := vlk c lane
+              let lc := vlkLb (vlk c lane)
+              let pos := a == b || (vlkLb (vlk a lane) ≥ 1 && vlkLb (vlk b lane) ≥ 1)
               let res :=
-                if lc == 2 then (if a == b || (vlk a lane ≥ 1 && vlk b lane ≥ 1) then 2 else 0)
-                else if lc ≥ 1 then (if a == b || (vlk a lane ≥ 1 && vlk b lane ≥ 1) then 1 else 0)
+                if lc == 2 then (if pos then mkVlk 2 false else 0)
+                else if lc ≥ 1 then (if pos then mkVlk 1 false else 0)
                 else 0
-              res ≥ req
+              vlkCovers res req
+            | .ternaryOp .lrp t b c =>
+              let it := vlk t lane
+              vlkLb it ≥ 1 && vlkUbLe1 it && vlkCovers (vlkJoin (vlk b lane) (vlk c lane)) req
+            | .ternaryOp .select _ t f | .ternaryOp .cmp _ t f | .ternaryOp .cnd _ t f =>
+              vlkCovers (vlkJoin (vlk t lane) (vlk f lane)) req
             | .swizzle src l0 l1 l2 l3 _ =>
               let sl := [l0, l1, l2, l3].getD lane 0
-              (if irLanes ir src == 1 then vlk src 0 else vlk src sl) ≥ req
-            | .extractLane src sl => vlk src sl ≥ req
-            | .constructVec e0 e1 e2 e3 _ => vlk ([e0, e1, e2, e3].getD lane 0) 0 ≥ req
+              vlkCovers (if irLanes ir src == 1 then vlk src 0 else vlk src sl) req
+            | .extractLane src sl => vlkCovers (vlk src sl) req
+            | .constructVec e0 e1 e2 e3 _ => vlkCovers (vlk ([e0, e1, e2, e3].getD lane 0) 0) req
             | .writeMaskMerge base val mask =>
-              (if (mask &&& (1 <<< lane)) != 0 then vlk val lane else vlk base lane) ≥ req
+              vlkCovers (if (mask &&& (1 <<< lane)) != 0 then vlk val lane else vlk base lane) req
             | .loadConstFloat idx none =>
               if !ir.hasRuntimeConstWrites then
                 match lookupDefFloat ir.defFloats idx with
                 | some dv =>
                   match dv.getD lane .vUndef with
-                  | .vF32 b => (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) ≥ req
+                  | .vF32 b =>
+                    vlkCovers (mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0)
+                                     (f32BitsLe1 b)) req
                   | _ => false
                 | none => false
               else false
@@ -651,7 +679,7 @@ structure MslStateRel (O : ExtOracle) (ir : IrModule) (vlk : Nat → Nat → Nat
 
 theorem checkMslExpr_sound_rcpFast (O : ExtOracle) (hL : LawfulMslOracle O)
     (vlk : Nat → Nat → Nat) (src lane : Nat) (x : F32Bits)
-    (hVlk : vlk src lane = 2) (hx : O.isGe1e6 x = true) :
+    (hVlk : vlkLb (vlk src lane) = 2) (hx : O.isGe1e6 x = true) :
     evalMslUnaryLane O .fastMath .rcpFast .float32 (.vF32 x) =
       evalIrUnaryLane O .fastMath .rcp .float32 (.vF32 x) := by
   let _ := hVlk
@@ -1092,10 +1120,10 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
           (irSt.vals src).map (evalMslUnaryLane O .fastMath .rcpFast ((ir.insts[src]?.map (·.ty)).map ValueType.scalar |>.getD .float32)) := by
         apply hMapEq _ 0
         · intro j hj hlt
-          have hv2 : vlk src j = 2 := by
+          have hv2 : vlkLb (vlk src j) = 2 := by
             have := List.all_eq_true.mp hVlkAll j (by simp; omega)
             simpa using this
-          have hvs := (hRel.vlk_ok src j).2 (by omega)
+          have hvs := (hRel.vlk_ok src j).2.1 (by omega)
           rw [List.getElem?_eq_getElem hj]
           rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj, Option.getD_some] at hvs
           cases hSv : (irSt.vals src)[j] <;> rw [hSv] at hvs <;> exact hvs

@@ -176,9 +176,7 @@ def constFoldDot4Bits (a0 a1 a2 a3 b0 b1 b2 b3 : F32Bits) : Option F32Bits :=
 
 /-- Minimal extension of `LawfulOracle` required by `tryEmitRuntimeMsl` for
     `FloatToInt` already-rounded elision (`dxmt9_shader_runtime_msl.cpp`). -/
-structure LawfulMslOracle (O : ExtOracle) : Prop extends LawfulOracle O where
-  round_round : ∀ x, O.fround (O.fround x) = O.fround x
-  round_floor : ∀ x, O.fround (O.ffloor x) = O.ffloor x
+structure LawfulMslOracle (O : ExtOracle) : Prop extends LawfulOracle O
 
 /-- Explicit algebraic and fast-math laws assumed by `optimizeSsaIr`
     (`dxmt9_shader_ssa_opt.cpp`). Strict `LawfulOracle` and `LawfulMslOracle`
@@ -227,6 +225,9 @@ structure LawfulOptOracle (O : ExtOracle) : Prop extends LawfulMslOracle O where
   abs_neg : ∀ x, O.fabs (O.fneg x) = O.fabs x
   abs_nonNeg : ∀ x, O.isNonNeg x = true → O.fabs x = x
   sat_sat : ∀ x, O.fsat (O.fsat x) = O.fsat x
+  sat_unit01 : ∀ x, O.isNonNeg x = true → O.isLeOne x = true → O.fsat x = x
+  max_zero_nonNeg : ∀ x, O.isNonNeg x = true → O.fmax x bitsZeroF32 = x
+  min_one_leOne : ∀ x, O.isLeOne x = true → O.fmin x bitsOneF32 = x
   min_self : ∀ x, O.fmin x x = x
   max_self : ∀ x, O.fmax x x = x
   neg_max_neg : ∀ x y, O.fneg (O.fmax (O.fneg x) (O.fneg y)) = O.fmin x y
@@ -279,6 +280,7 @@ structure LawfulOptOracle (O : ExtOracle) : Prop extends LawfulMslOracle O where
   fma_eq_mul_add : ∀ fm a b c, O.fbin .add fm (O.fbin .mul fm a b) c = O.fma a b c
   fma_mul_sub_c : ∀ fm a b c, O.fbin .sub fm (O.fbin .mul fm a b) c = O.fma a b (O.fneg c)
   fma_mul_sub_a : ∀ fm a b c, O.fbin .sub fm c (O.fbin .mul fm a b) = O.fma (O.fneg a) b c
+  fma_neg_swap : ∀ a b c, O.fma (O.fneg a) b c = O.fma a (O.fneg b) c
 
 -- ============================================================================
 -- Canonical Optimizer Normalizer (`normOptSymS`) & Soundness
@@ -353,39 +355,63 @@ def constFoldIbinBits (op : IntBinOp) (a b : UInt32) : Option UInt32 :=
   | .mul => some (a * b)
   | _ => none
 
-/-- Extends `certLowerKind` with self-dot non-negativity (`dot2/3/4(x, x) >= 0`),
-    mirroring `dxmt9_shader_ssa_opt.cpp` `provenLowerBoundForLane`. -/
-def optCertLowerKind (vlk : Nat → Nat → Nat) : SymS → Nat
-  | .leaf (.f32 b) => if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0
-  | .leaf (.var id lane) => min 2 (vlk id lane)
-  | .un .fabs _ | .un .fsat _ | .un .fexp2 _ | .un .fexp _ | .un .ffrc _ => 1
-  | .un .fsqrt x => if optCertLowerKind vlk x ≥ 1 then 1 else 0
-  | .un .frsq x | .un .rcpStrict x => if optCertLowerKind vlk x == 2 then 1 else 0
+/-- Extends `Dxmt9AirValidator.certInterval` with self-dot non-negativity
+    (`dot2/3/4(x, x) >= 0`), returning packed `mkVlk lb ubLe1`. -/
+def optCertInterval (vlk : Nat → Nat → Nat) : SymS → Nat
+  | .leaf (.f32 b) =>
+    mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
+  | .leaf (.var id lane) => mkVlk (vlkLb (vlk id lane)) (vlkUbLe1 (vlk id lane))
+  | .un .fsat _ | .un .ffrc _ => mkVlk 1 true
+  | .un .fabs _ | .un .fexp2 _ | .un .fexp _ => mkVlk 1 false
+  | .un .fsqrt x => mkVlk (if vlkLb (optCertInterval vlk x) ≥ 1 then 1 else 0) false
+  | .un .frsq x | .un .rcpStrict x => mkVlk (if vlkLb (optCertInterval vlk x) == 2 then 1 else 0) false
+  | .bin .slt _ _ | .bin .sge _ _ => mkVlk 1 true
   | .bin (.fbin .mul _) a b =>
-    if a = b then 1
-    else if optCertLowerKind vlk a ≥ 1 && optCertLowerKind vlk b ≥ 1 then 1
-    else 0
+    let ia := optCertInterval vlk a
+    let ib := optCertInterval vlk b
+    let lb := if a = b || (vlkLb ia ≥ 1 && vlkLb ib ≥ 1) then 1 else 0
+    let ub := vlkLb ia ≥ 1 && vlkUbLe1 ia && vlkLb ib ≥ 1 && vlkUbLe1 ib
+    mkVlk lb ub
   | .bin (.fbin .add _) a b =>
-    let la := optCertLowerKind vlk a
-    let lb := optCertLowerKind vlk b
-    if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then 2
-    else if la ≥ 1 && lb ≥ 1 then 1
+    let la := vlkLb (optCertInterval vlk a)
+    let lb := vlkLb (optCertInterval vlk b)
+    if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then mkVlk 2 false
+    else if la ≥ 1 && lb ≥ 1 then mkVlk 1 false
     else 0
-  | .bin .fmax a b => max (optCertLowerKind vlk a) (optCertLowerKind vlk b)
-  | .bin .fmin a b => min (optCertLowerKind vlk a) (optCertLowerKind vlk b)
-  | .bin .pow _ _ => 1
-  | .dot2 a0 a1 b0 b1 => if a0 == b0 && a1 == b1 then 1 else 0
-  | .dot3 a0 a1 a2 b0 b1 b2 => if a0 == b0 && a1 == b1 && a2 == b2 then 1 else 0
+  | .bin (.fbin .sub _) a b =>
+    if a = sF32 bitsOneF32 then
+      let ib := optCertInterval vlk b
+      mkVlk (if vlkUbLe1 ib then 1 else 0) (vlkLb ib ≥ 1)
+    else 0
+  | .bin .fmax a b =>
+    let ia := optCertInterval vlk a
+    let ib := optCertInterval vlk b
+    mkVlk (max (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia && vlkUbLe1 ib)
+  | .bin .fmin a b =>
+    let ia := optCertInterval vlk a
+    let ib := optCertInterval vlk b
+    mkVlk (min (vlkLb ia) (vlkLb ib)) (vlkUbLe1 ia || vlkUbLe1 ib)
+  | .bin .pow _ _ => mkVlk 1 false
+  | .dot2 a0 a1 b0 b1 => if a0 == b0 && a1 == b1 then mkVlk 1 false else 0
+  | .dot3 a0 a1 a2 b0 b1 b2 => if a0 == b0 && a1 == b1 && a2 == b2 then mkVlk 1 false else 0
   | .dot4 a0 a1 a2 a3 b0 b1 b2 b3 =>
-    if a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 then 1 else 0
+    if a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 then mkVlk 1 false else 0
   | .tri .fma a b c =>
-    let lc := optCertLowerKind vlk c
-    if lc == 2 then
-      if a = b || (optCertLowerKind vlk a ≥ 1 && optCertLowerKind vlk b ≥ 1) then 2 else 0
-    else if lc ≥ 1 then
-      if a = b || (optCertLowerKind vlk a ≥ 1 && optCertLowerKind vlk b ≥ 1) then 1 else 0
+    let lc := vlkLb (optCertInterval vlk c)
+    let pos := a = b || (vlkLb (optCertInterval vlk a) ≥ 1 && vlkLb (optCertInterval vlk b) ≥ 1)
+    if lc == 2 then (if pos then mkVlk 2 false else 0)
+    else if lc ≥ 1 then (if pos then mkVlk 1 false else 0)
     else 0
+  | .tri .lrp t b c =>
+    let it := optCertInterval vlk t
+    if vlkLb it ≥ 1 && vlkUbLe1 it then
+      vlkJoin (optCertInterval vlk b) (optCertInterval vlk c)
+    else 0
+  | .tri .select _ t f | .tri .cmp _ t f | .tri .cnd _ t f =>
+    vlkJoin (optCertInterval vlk t) (optCertInterval vlk f)
   | _ => 0
+
+def optCertLowerKind (vlk : Nat → Nat → Nat) (s : SymS) : Nat := vlkLb (optCertInterval vlk s)
 
 private def constFoldPowNonNegBits (fm : Bool) (av bv : F32Bits) : Option F32Bits :=
   if !f32BitsGe0 av then none
@@ -418,6 +444,9 @@ def normOptUnary (vlk : Nat → Nat → Nat) (op : SymUnaryOp) (a : SymS) : SymS
     | .fabs, .un .fneg x => .un .fabs x
     | .fabs, x => if optCertLowerKind vlk x ≥ 1 then x else .un .fabs x
     | .fsat, .un .fsat x => .un .fsat x
+    | .fsat, x =>
+      let ix := optCertInterval vlk x
+      if vlkLb ix ≥ 1 && vlkUbLe1 ix then x else .un .fsat x
     | .fround, .un .fround x => .un .fround x
     | .fround, .un .ffloor x => .un .ffloor x
     | .rcpStrict, .un .frsq x => if optCertLowerKind vlk x ≥ 1 then .un .fsqrt x else .un .rcpStrict a
@@ -439,6 +468,25 @@ def normOptFma (fm : Bool) (a b c : SymS) : SymS :=
     | none =>
       let (p, q) := if symOrderKey a b then (a, b) else (b, a)
       .tri .fma p q c
+  | .leaf (.f32 av), .un .fneg y, z =>
+    match constFoldUnaryBits .fneg av with
+    | some negk =>
+      if negk == bitsZeroF32 then z
+      else if negk == bitsOneF32 then
+        let (p, q) := if symOrderKey y z then (y, z) else (z, y)
+        .bin (.fbin .add fm) p q
+      else
+        let (p, q) := if symOrderKey y (.leaf (.f32 negk)) then (y, .leaf (.f32 negk))
+                      else (.leaf (.f32 negk), y)
+        .tri .fma p q z
+    | none =>
+      if av == bitsZeroF32 then z
+      else if av == bitsOneF32 then
+        let (p, q) := if symOrderKey b z then (b, z) else (z, b)
+        .bin (.fbin .add fm) p q
+      else
+        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+        .tri .fma p q z
   | .leaf (.f32 av), y, z =>
     if av == bitsZeroF32 then z
     else if av == bitsOneF32 then
@@ -447,6 +495,25 @@ def normOptFma (fm : Bool) (a b c : SymS) : SymS :=
     else
       let (p, q) := if symOrderKey a b then (a, b) else (b, a)
       .tri .fma p q c
+  | .un .fneg x, .leaf (.f32 bv), z =>
+    match constFoldUnaryBits .fneg bv with
+    | some negk =>
+      if negk == bitsZeroF32 then z
+      else if negk == bitsOneF32 then
+        let (p, q) := if symOrderKey x z then (x, z) else (z, x)
+        .bin (.fbin .add fm) p q
+      else
+        let (p, q) := if symOrderKey x (.leaf (.f32 negk)) then (x, .leaf (.f32 negk))
+                      else (.leaf (.f32 negk), x)
+        .tri .fma p q z
+    | none =>
+      if bv == bitsZeroF32 then z
+      else if bv == bitsOneF32 then
+        let (p, q) := if symOrderKey a z then (a, z) else (z, a)
+        .bin (.fbin .add fm) p q
+      else
+        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+        .tri .fma p q z
   | x, .leaf (.f32 bv), z =>
     if bv == bitsZeroF32 then z
     else if bv == bitsOneF32 then
@@ -465,6 +532,22 @@ def normOptFma (fm : Bool) (a b c : SymS) : SymS :=
   | _, _, _ =>
     let (p, q) := if symOrderKey a b then (a, b) else (b, a)
     .tri .fma p q c
+
+private def normOptMinRest (vlk : Nat → Nat → Nat) (a b : SymS) : SymS :=
+  if a = b then a
+  else if b == .leaf (.f32 bitsOneF32) && vlkUbLe1 (optCertInterval vlk a) then a
+  else if a == .leaf (.f32 bitsOneF32) && vlkUbLe1 (optCertInterval vlk b) then b
+  else
+    let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+    .bin .fmin p q
+
+private def normOptMaxRest (vlk : Nat → Nat → Nat) (a b : SymS) : SymS :=
+  if a = b then a
+  else if b == .leaf (.f32 bitsZeroF32) && vlkLb (optCertInterval vlk a) ≥ 1 then a
+  else if a == .leaf (.f32 bitsZeroF32) && vlkLb (optCertInterval vlk b) ≥ 1 then b
+  else
+    let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+    .bin .fmax p q
 
 def normOptBinary (vlk : Nat → Nat → Nat) (mm : MathMode)
     (op : SymBinaryOp) (a b : SymS) : SymS :=
@@ -567,62 +650,32 @@ def normOptBinary (vlk : Nat → Nat → Nat) (mm : MathMode)
       if k == bitsOneF32 then x else .bin op a b
     | .fmin, .bin .fmax x (.leaf (.f32 z)), .leaf (.f32 o) =>
       if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
-      else if a = b then a
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin .fmin p q
+      else normOptMinRest vlk a b
     | .fmin, .bin .fmax (.leaf (.f32 z)) x, .leaf (.f32 o) =>
       if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
-      else if a = b then a
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin .fmin p q
+      else normOptMinRest vlk a b
     | .fmin, .leaf (.f32 o), .bin .fmax x (.leaf (.f32 z)) =>
       if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
-      else if a = b then a
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin .fmin p q
+      else normOptMinRest vlk a b
     | .fmin, .leaf (.f32 o), .bin .fmax (.leaf (.f32 z)) x =>
       if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
-      else if a = b then a
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin .fmin p q
+      else normOptMinRest vlk a b
     | .fmin, x, y =>
-      if x = y then x
-      else
-        let (p, q) := if symOrderKey x y then (x, y) else (y, x)
-        .bin .fmin p q
+      normOptMinRest vlk x y
     | .fmax, .bin .fmin x (.leaf (.f32 o)), .leaf (.f32 z) =>
       if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
-      else if a = b then a
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin .fmax p q
+      else normOptMaxRest vlk a b
     | .fmax, .bin .fmin (.leaf (.f32 o)) x, .leaf (.f32 z) =>
       if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
-      else if a = b then a
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin .fmax p q
+      else normOptMaxRest vlk a b
     | .fmax, .leaf (.f32 z), .bin .fmin x (.leaf (.f32 o)) =>
       if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
-      else if a = b then a
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin .fmax p q
+      else normOptMaxRest vlk a b
     | .fmax, .leaf (.f32 z), .bin .fmin (.leaf (.f32 o)) x =>
       if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
-      else if a = b then a
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin .fmax p q
+      else normOptMaxRest vlk a b
     | .fmax, x, y =>
-      if x = y then x
-      else
-        let (p, q) := if symOrderKey x y then (x, y) else (y, x)
-        .bin .fmax p q
+      normOptMaxRest vlk x y
     | .pow, x, .leaf (.f32 k) =>
       if optCertLowerKind vlk x ≥ 1 then
         match expandPowNonNeg fm x k with
@@ -763,6 +816,45 @@ theorem evalSymS_normOptUnary_abs_nonNeg (O : ExtOracle) (hL : LawfulOptOracle O
     evalSymS O mm env irE scAt (.un .fabs x) = .vF32 v := by
   have hg := (certLowerKind_sound O hL.toLawfulOracle mm env irE scAt vlk hVlk x v he).1 hnn
   simp only [evalSymS, he, evalSymUnary, hL.abs_nonNeg v hg]
+
+theorem evalSymS_normOptUnary_sat_unit01 (O : ExtOracle) (hL : LawfulOptOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk) (x : SymS) (v : F32Bits)
+    (he : evalSymS O mm env irE scAt x = .vF32 v)
+    (hnn : certLowerKind vlk x ≥ 1) (hle1 : certLeOne vlk x = true) :
+    evalSymS O mm env irE scAt (.un .fsat x) = .vF32 v := by
+  have hi := certInterval_sound O hL.toLawfulOracle mm env irE scAt vlk hVlk x v he
+  simp only [evalSymS, he, evalSymUnary, hL.sat_unit01 v (hi.1 hnn) (hi.2.2 hle1)]
+
+theorem evalSymS_normOptBinary_max_zero_nonNeg (O : ExtOracle) (hL : LawfulOptOracle O)
+    (mm : MathMode) (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk) (x : SymS) (v : F32Bits)
+    (he : evalSymS O mm env irE scAt x = .vF32 v) (hnn : certLowerKind vlk x ≥ 1) :
+    evalSymS O mm env irE scAt (.bin .fmax x (.leaf (.f32 bitsZeroF32))) = .vF32 v := by
+  have hg := (certLowerKind_sound O hL.toLawfulOracle mm env irE scAt vlk hVlk x v he).1 hnn
+  simp only [evalSymS, evalSymLeaf, evalSymBinary, he, hL.max_zero_nonNeg v hg]
+
+theorem evalSymS_normOptBinary_min_one_leOne (O : ExtOracle) (hL : LawfulOptOracle O)
+    (mm : MathMode) (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk) (x : SymS) (v : F32Bits)
+    (he : evalSymS O mm env irE scAt x = .vF32 v) (hle1 : certLeOne vlk x = true) :
+    evalSymS O mm env irE scAt (.bin .fmin x (.leaf (.f32 bitsOneF32))) = .vF32 v := by
+  have hu := certLeOne_sound O hL.toLawfulOracle mm env irE scAt vlk hVlk x v hle1 he
+  simp only [evalSymS, evalSymLeaf, evalSymBinary, he, hL.min_one_leOne v hu]
+
+theorem evalSymS_normOptFma_neg_const (O : ExtOracle) (hL : LawfulOptOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (x c : SymS) (k negk xv cv : F32Bits)
+    (hx : evalSymS O mm env irE scAt x = .vF32 xv)
+    (hc : evalSymS O mm env irE scAt c = .vF32 cv)
+    (hf : constFoldUnaryBits .fneg k = some negk) :
+    evalSymS O mm env irE scAt (.tri .fma (.un .fneg x) (.leaf (.f32 k)) c) =
+      evalSymS O mm env irE scAt (.tri .fma x (.leaf (.f32 negk)) c) := by
+  have hneg : O.fneg k = negk := by
+    have := hL.constFold_unary .fneg k negk hf
+    simpa [evalSymUnary] using this
+  simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymTernary, hx, hc,
+             hL.fma_neg_swap xv k cv, hneg]
 
 theorem evalSymS_normOptUnary_rcp_rsq_nonNeg (O : ExtOracle) (hL : LawfulOptOracle O)
     (mm : MathMode) (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)

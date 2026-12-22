@@ -34,16 +34,20 @@ using detail::asConstFloatVec;
 using detail::CfgAnalysis;
 using detail::collectOperands;
 using detail::compactDeadInstructions;
+using detail::CseKey;
+using detail::CseKeyHash;
 using detail::isPureInstruction;
 using detail::makeCseKey;
 using ::dxmt9::util::Overloaded;
 
-std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveShadowCompareZ) {
+namespace {
+
+std::vector<u8> computeIrDemandedLaneMasksWithCfg(const IrModule& mod, const CfgAnalysis& cfg,
+                                                  bool preserveShadowCompareZ) {
   std::vector<u8> demanded(mod.instructions.size(), 0u);
   if (mod.blocks.empty() || mod.instructions.empty()) {
     return demanded;
   }
-  const CfgAnalysis cfg = analyzeCfg(mod);
   std::queue<u32> worklist;
   auto fullMaskFor = [&](ValueId v) noexcept -> u8 {
     if (!v.valid() || v.id >= mod.instructions.size()) return 0u;
@@ -195,149 +199,277 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveSha
   return demanded;
 }
 
-std::optional<float> provenLowerBoundForLane(const IrModule& mod, ValueId v, u8 lane,
-                                             int depth) noexcept {
+bool isConstOneAt(const IrModule& mod, ValueId id, u8 lane) noexcept {
+  if (!id.valid() || id.id >= mod.instructions.size()) {
+    return false;
+  }
+  const auto& inst = mod.instructions[id.id];
+  if (inst.dead || !inst.type.isFloat()) {
+    return false;
+  }
+  constexpr u32 kOneBits = 0x3f800000u;
+  if (const auto* c = std::get_if<ConstFloat>(&inst.payload)) {
+    return std::bit_cast<u32>(c->value) == kOneBits;
+  }
+  if (const auto* c4 = std::get_if<ConstFloat4>(&inst.payload)) {
+    return lane < 4u && std::bit_cast<u32>(c4->value[lane]) == kOneBits;
+  }
+  return false;
+}
+
+FloatInterval joinInterval(FloatInterval a, FloatInterval b) noexcept {
+  FloatInterval out{};
+  if (a.lb && b.lb) {
+    out.lb = std::min(*a.lb, *b.lb);
+  }
+  if (a.ub && b.ub) {
+    out.ub = std::max(*a.ub, *b.ub);
+  }
+  return out;
+}
+
+FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane, int depth,
+                                        std::array<u32, 16>& visited, u32 visitedCount) noexcept {
   if (depth > 12 || !v.valid() || v.id >= mod.instructions.size()) {
-    return std::nullopt;
+    return {};
   }
   const auto& inst = mod.instructions[v.id];
   if (inst.dead || !inst.type.isFloat() || lane >= inst.type.lanes) {
-    return std::nullopt;
+    return {};
   }
+  auto rec = [&](ValueId src, u8 srcLane) noexcept -> FloatInterval {
+    return provenIntervalForLaneImpl(mod, src, srcLane, depth + 1, visited, visitedCount);
+  };
   return std::visit(
       Overloaded{
-          [&](const ConstFloat& c) -> std::optional<float> {
-            return std::isfinite(c.value) ? std::optional<float>{c.value} : std::nullopt;
+          [&](const ConstFloat& c) noexcept -> FloatInterval {
+            return std::isfinite(c.value) ? FloatInterval{c.value, c.value} : FloatInterval{};
           },
-          [&](const ConstFloat4& c) -> std::optional<float> {
+          [&](const ConstFloat4& c) noexcept -> FloatInterval {
             const float val = c.value[lane];
-            return std::isfinite(val) ? std::optional<float>{val} : std::nullopt;
+            return std::isfinite(val) ? FloatInterval{val, val} : FloatInterval{};
           },
-          [&](const Swizzle& swz) -> std::optional<float> {
-            if (lane >= swz.outLanes) return std::nullopt;
-            return provenLowerBoundForLane(mod, swz.src, swz.lanes[lane], depth + 1);
+          [&](const LoadConstFloat& lcf) noexcept -> FloatInterval {
+            if (lcf.relAddr.has_value() || mod.hasRuntimeConstWrites) {
+              return {};
+            }
+            const auto it = mod.defFloats.find(lcf.index);
+            if (it == mod.defFloats.end()) {
+              return {};
+            }
+            const float val = it->second[lane];
+            return std::isfinite(val) ? FloatInterval{val, val} : FloatInterval{};
           },
-          [&](const ExtractLane& ex) -> std::optional<float> {
-            return provenLowerBoundForLane(mod, ex.src, ex.lane, depth + 1);
+          [&](const Swizzle& swz) noexcept -> FloatInterval {
+            if (lane >= swz.outLanes || !swz.src.valid() || swz.src.id >= mod.instructions.size()) {
+              return {};
+            }
+            const u8 sl = (mod.instructions[swz.src.id].type.lanes == 1u) ? 0u : swz.lanes[lane];
+            return rec(swz.src, sl);
           },
-          [&](const ConstructVec& cv) -> std::optional<float> {
-            if (lane >= cv.count) return std::nullopt;
-            return provenLowerBoundForLane(mod, cv.elems[lane], 0u, depth + 1);
+          [&](const ExtractLane& ex) noexcept -> FloatInterval { return rec(ex.src, ex.lane); },
+          [&](const ConstructVec& cv) noexcept -> FloatInterval {
+            if (lane >= cv.count) return {};
+            return rec(cv.elems[lane], 0u);
           },
-          [&](const WriteMaskMerge& wm) -> std::optional<float> {
+          [&](const WriteMaskMerge& wm) noexcept -> FloatInterval {
             const ValueId src = ((wm.mask & (1u << lane)) != 0u) ? wm.value : wm.base;
-            return provenLowerBoundForLane(mod, src, lane, depth + 1);
+            return rec(src, lane);
           },
-          [&](const UnaryOp& u) -> std::optional<float> {
+          [&](const UnaryOp& u) noexcept -> FloatInterval {
             switch (u.op) {
-              case UnaryKind::Abs:
               case UnaryKind::Saturate:
+              case UnaryKind::Frc:
+                return {0.0f, 1.0f};
+              case UnaryKind::Abs:
               case UnaryKind::Exp2:
               case UnaryKind::Exp:
-              case UnaryKind::Frc:
-                return 0.0f;
+                return {0.0f, std::nullopt};
               case UnaryKind::Sqrt: {
                 // R-VERIF-28.2 (lb_transfer_functions_sound, buggy_unconditional_sqrt_lb_refuted):
                 // sqrt(x) is NaN when x < 0, so only certify lower bound 0.0f when x >= 0.0f.
-                const auto srcLb = provenLowerBoundForLane(mod, u.src, lane, depth + 1);
-                if (srcLb && *srcLb >= 0.0f) {
-                  return 0.0f;
+                const FloatInterval srcIv = rec(u.src, lane);
+                if (srcIv.lb && *srcIv.lb >= 0.0f) {
+                  return {0.0f, std::nullopt};
                 }
-                return std::nullopt;
+                return {};
               }
               case UnaryKind::Rsq:
               case UnaryKind::Rcp: {
-                const auto srcLb = provenLowerBoundForLane(mod, u.src, lane, depth + 1);
-                if (srcLb && *srcLb >= 1.0e-6f) {
-                  return 0.0f;
+                const FloatInterval srcIv = rec(u.src, lane);
+                if (srcIv.lb && *srcIv.lb >= 1.0e-6f) {
+                  return {0.0f, std::nullopt};
                 }
-                return std::nullopt;
+                return {};
               }
               default:
-                return std::nullopt;
+                return {};
             }
           },
-          [&](const BinaryOp& bin) -> std::optional<float> {
+          [&](const BinaryOp& bin) noexcept -> FloatInterval {
             switch (bin.op) {
+              case BinaryKind::Slt:
+              case BinaryKind::Sge:
+                return {0.0f, 1.0f};
               case BinaryKind::Dp2:
               case BinaryKind::Dp3:
               case BinaryKind::Dp4:
-                return (bin.lhs == bin.rhs) ? std::optional<float>{0.0f} : std::nullopt;
+                return (bin.lhs == bin.rhs) ? FloatInterval{0.0f, std::nullopt} : FloatInterval{};
               case BinaryKind::Mul: {
-                if (bin.lhs == bin.rhs) return 0.0f;
-                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
-                const auto lbB = provenLowerBoundForLane(mod, bin.rhs, lane, depth + 1);
-                if (lbA && lbB && *lbA >= 0.0f && *lbB >= 0.0f) {
-                  const float prod = (*lbA) * (*lbB);
-                  if (std::isfinite(prod)) return prod;
+                const FloatInterval ia = rec(bin.lhs, lane);
+                const FloatInterval ib = rec(bin.rhs, lane);
+                FloatInterval out{};
+                // Match Lean `computeVlkStep`: `mul` only certifies `>= 0.0f` (never `>= 1e-6f`).
+                if (bin.lhs == bin.rhs || (ia.lb && ib.lb && *ia.lb >= 0.0f && *ib.lb >= 0.0f)) {
+                  out.lb = 0.0f;
                 }
-                return std::nullopt;
+                if (ia.lb && *ia.lb >= 0.0f && ia.ub && *ia.ub <= 1.0f && ib.lb && *ib.lb >= 0.0f &&
+                    ib.ub && *ib.ub <= 1.0f) {
+                  out.ub = 1.0f;
+                }
+                return out;
               }
               case BinaryKind::Max: {
-                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
-                const auto lbB = provenLowerBoundForLane(mod, bin.rhs, lane, depth + 1);
-                if (lbA && lbB) return std::max(*lbA, *lbB);
-                if (lbA) return *lbA;
-                if (lbB) return *lbB;
-                return std::nullopt;
+                const FloatInterval ia = rec(bin.lhs, lane);
+                const FloatInterval ib = rec(bin.rhs, lane);
+                FloatInterval out{};
+                if (ia.lb && ib.lb) {
+                  out.lb = std::max(*ia.lb, *ib.lb);
+                } else if (ia.lb) {
+                  out.lb = ia.lb;
+                } else if (ib.lb) {
+                  out.lb = ib.lb;
+                }
+                if (ia.ub && ib.ub) {
+                  out.ub = std::max(*ia.ub, *ib.ub);
+                }
+                return out;
               }
               case BinaryKind::Min: {
-                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
-                const auto lbB = provenLowerBoundForLane(mod, bin.rhs, lane, depth + 1);
-                if (lbA && lbB) return std::min(*lbA, *lbB);
-                return std::nullopt;
+                const FloatInterval ia = rec(bin.lhs, lane);
+                const FloatInterval ib = rec(bin.rhs, lane);
+                FloatInterval out{};
+                if (ia.lb && ib.lb) {
+                  out.lb = std::min(*ia.lb, *ib.lb);
+                }
+                if (ia.ub && ib.ub) {
+                  out.ub = std::min(*ia.ub, *ib.ub);
+                } else if (ia.ub) {
+                  out.ub = ia.ub;
+                } else if (ib.ub) {
+                  out.ub = ib.ub;
+                }
+                return out;
               }
               case BinaryKind::Add: {
-                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
-                const auto lbB = provenLowerBoundForLane(mod, bin.rhs, lane, depth + 1);
-                if (lbA && lbB) {
-                  const float sum = (*lbA) + (*lbB);
-                  if (std::isfinite(sum)) return sum;
+                const FloatInterval ia = rec(bin.lhs, lane);
+                const FloatInterval ib = rec(bin.rhs, lane);
+                if (ia.lb && ib.lb && *ia.lb >= 0.0f && *ib.lb >= 0.0f) {
+                  if (*ia.lb >= 1.0e-6f || *ib.lb >= 1.0e-6f) {
+                    const float sum = (*ia.lb) + (*ib.lb);
+                    if (std::isfinite(sum)) {
+                      return {sum, std::nullopt};
+                    }
+                  }
+                  return {0.0f, std::nullopt};
                 }
-                return std::nullopt;
+                return {};
               }
               case BinaryKind::Sub: {
-                const auto lbA = provenLowerBoundForLane(mod, bin.lhs, lane, depth + 1);
-                const auto rv = asConstFloatVec(mod, bin.rhs);
-                if (lbA && rv && std::isfinite((*rv)[lane])) {
-                  const float diff = (*lbA) - (*rv)[lane];
-                  if (std::isfinite(diff)) return diff;
+                // Match Lean `computeVlkStep`: only certify `1.0f - r` interval.
+                if (isConstOneAt(mod, bin.lhs, lane)) {
+                  const FloatInterval ir = rec(bin.rhs, lane);
+                  FloatInterval out{};
+                  if (ir.ub && *ir.ub <= 1.0f) {
+                    out.lb = 0.0f;
+                  }
+                  if (ir.lb && *ir.lb >= 0.0f) {
+                    out.ub = 1.0f;
+                  }
+                  return out;
                 }
-                return std::nullopt;
+                return {};
               }
               default:
-                return std::nullopt;
+                return {};
             }
           },
-          [&](const TernaryOp& t) -> std::optional<float> {
+          [&](const TernaryOp& t) noexcept -> FloatInterval {
             switch (t.op) {
               case TernaryKind::Mad: {
-                const auto lbC = provenLowerBoundForLane(mod, t.c, lane, depth + 1);
-                if (!lbC) return std::nullopt;
-                if (t.a == t.b) return *lbC;
-                const auto lbA = provenLowerBoundForLane(mod, t.a, lane, depth + 1);
-                const auto lbB = provenLowerBoundForLane(mod, t.b, lane, depth + 1);
-                if (lbA && lbB && *lbA >= 0.0f && *lbB >= 0.0f) {
-                  const float res = (*lbA) * (*lbB) + (*lbC);
-                  if (std::isfinite(res)) return res;
+                const FloatInterval ic = rec(t.c, lane);
+                if (!ic.lb || *ic.lb < 0.0f) return {};
+                if (t.a == t.b) return {*ic.lb, std::nullopt};
+                const FloatInterval ia = rec(t.a, lane);
+                const FloatInterval ib = rec(t.b, lane);
+                if (ia.lb && ib.lb && *ia.lb >= 0.0f && *ib.lb >= 0.0f) {
+                  return {*ic.lb, std::nullopt};
                 }
-                return std::nullopt;
+                return {};
+              }
+              case TernaryKind::Lrp: {
+                const FloatInterval it = rec(t.a, lane);
+                if (it.lb && *it.lb >= 0.0f && it.ub && *it.ub <= 1.0f) {
+                  return joinInterval(rec(t.b, lane), rec(t.c, lane));
+                }
+                return {};
               }
               case TernaryKind::Select:
               case TernaryKind::Cmp:
-              case TernaryKind::Cnd: {
-                const auto lbB = provenLowerBoundForLane(mod, t.b, lane, depth + 1);
-                const auto lbC = provenLowerBoundForLane(mod, t.c, lane, depth + 1);
-                if (lbB && lbC) return std::min(*lbB, *lbC);
-                return std::nullopt;
-              }
+              case TernaryKind::Cnd:
+                return joinInterval(rec(t.b, lane), rec(t.c, lane));
               default:
-                return std::nullopt;
+                return {};
             }
           },
-          [](const auto&) -> std::optional<float> { return std::nullopt; },
+          [&](const Phi& phi) noexcept -> FloatInterval {
+            if (phi.incoming.empty() || visitedCount >= visited.size()) {
+              return {};
+            }
+            for (u32 i = 0u; i < visitedCount; ++i) {
+              if (visited[i] == v.id) {
+                return {};
+              }
+            }
+            visited[visitedCount] = v.id;
+            const u32 nextCount = visitedCount + 1u;
+            FloatInterval acc = provenIntervalForLaneImpl(mod, phi.incoming[0].second, lane,
+                                                          depth + 1, visited, nextCount);
+            if (!acc.lb && !acc.ub) {
+              return {};
+            }
+            for (std::size_t i = 1u; i < phi.incoming.size(); ++i) {
+              acc = joinInterval(acc, provenIntervalForLaneImpl(mod, phi.incoming[i].second, lane,
+                                                                depth + 1, visited, nextCount));
+              if (!acc.lb && !acc.ub) {
+                return {};
+              }
+            }
+            return acc;
+          },
+          [](const auto&) noexcept -> FloatInterval { return {}; },
       },
       inst.payload);
+}
+
+}  // namespace
+
+std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveShadowCompareZ) {
+  if (mod.blocks.empty() || mod.instructions.empty()) {
+    return std::vector<u8>(mod.instructions.size(), 0u);
+  }
+  const CfgAnalysis cfg = analyzeCfg(mod);
+  return computeIrDemandedLaneMasksWithCfg(mod, cfg, preserveShadowCompareZ);
+}
+
+FloatInterval provenIntervalForLane(const IrModule& mod, ValueId v, u8 lane, int depth) noexcept {
+  std::array<u32, 16> visited{};
+  return provenIntervalForLaneImpl(mod, v, lane, depth, visited, 0u);
+}
+
+std::optional<float> provenLowerBoundForLane(const IrModule& mod, ValueId v, u8 lane,
+                                             int depth) noexcept {
+  return provenIntervalForLane(mod, v, lane, depth).lb;
 }
 
 bool isProvenLowerBoundAtLeast(const IrModule& mod, ValueId v, u8 laneMask,
@@ -353,8 +485,49 @@ bool isProvenLowerBoundAtLeast(const IrModule& mod, ValueId v, u8 laneMask,
   for (u8 c = 0u; c < inst.type.lanes && c < 4u; ++c) {
     if ((laneMask & (1u << c)) == 0u) continue;
     checkedAny = true;
-    const auto lb = provenLowerBoundForLane(mod, v, c, 0);
-    if (!lb || *lb < minBound) {
+    const FloatInterval iv = provenIntervalForLane(mod, v, c, 0);
+    if (!iv.lb || *iv.lb < minBound) {
+      return false;
+    }
+  }
+  return checkedAny;
+}
+
+bool isProvenUpperBoundAtMost(const IrModule& mod, ValueId v, u8 laneMask,
+                              float maxBound) noexcept {
+  if (laneMask == 0u || !v.valid() || v.id >= mod.instructions.size()) {
+    return false;
+  }
+  const auto& inst = mod.instructions[v.id];
+  if (inst.dead || !inst.type.isFloat() || inst.type.lanes == 0u) {
+    return false;
+  }
+  bool checkedAny = false;
+  for (u8 c = 0u; c < inst.type.lanes && c < 4u; ++c) {
+    if ((laneMask & (1u << c)) == 0u) continue;
+    checkedAny = true;
+    const FloatInterval iv = provenIntervalForLane(mod, v, c, 0);
+    if (!iv.ub || *iv.ub > maxBound) {
+      return false;
+    }
+  }
+  return checkedAny;
+}
+
+bool isProvenUnit01(const IrModule& mod, ValueId v, u8 laneMask) noexcept {
+  if (laneMask == 0u || !v.valid() || v.id >= mod.instructions.size()) {
+    return false;
+  }
+  const auto& inst = mod.instructions[v.id];
+  if (inst.dead || !inst.type.isFloat() || inst.type.lanes == 0u) {
+    return false;
+  }
+  bool checkedAny = false;
+  for (u8 c = 0u; c < inst.type.lanes && c < 4u; ++c) {
+    if ((laneMask & (1u << c)) == 0u) continue;
+    checkedAny = true;
+    const FloatInterval iv = provenIntervalForLane(mod, v, c, 0);
+    if (!iv.lb || *iv.lb < 0.0f || !iv.ub || *iv.ub > 1.0f) {
       return false;
     }
   }
@@ -719,9 +892,10 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
     }
   }
 
+  CfgAnalysis cfg = analyzeCfg(mod);
+
   // Pass 2: Dominator-scoped CSE + simple value forwarding.
   if (opts.enableCse || opts.enableAlgebraicSimplification) {
-    const CfgAnalysis cfg = analyzeCfg(mod);
     std::vector<ValueId> replacement(mod.instructions.size(), ValueId{});
     auto resolve = [&](ValueId v) -> ValueId {
       while (v.valid() && v.id < replacement.size() && replacement[v.id].valid()) {
@@ -1146,9 +1320,9 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
       }
     }
 
-    std::unordered_map<std::string, ValueId> cseTable;
+    std::unordered_map<CseKey, ValueId, CseKeyHash> cseTable;
     auto visitDom = [&](auto& self, u32 b) -> void {
-      std::vector<std::string> pushedKeys;
+      std::vector<CseKey> pushedKeys;
       for (u32 instIdx : mod.blocks[b].instIndices) {
         auto& inst = mod.instructions[instIdx];
         if (inst.dead) {
@@ -1294,6 +1468,14 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
               ++stats.simplifiedAlgebra;
               continue;
             }
+            if (un->op == UnaryKind::Saturate && inst.type.isFloat() &&
+                mod.instructions[un->src.id].type == inst.type &&
+                isProvenUnit01(mod, un->src, fullMask)) {
+              // sat(x) -> x when x is statically proven in [0, 1].
+              replacement[instIdx] = un->src;
+              ++stats.simplifiedAlgebra;
+              continue;
+            }
             if (const auto* inner = std::get_if<UnaryOp>(&mod.instructions[un->src.id].payload)) {
               if (un->op == UnaryKind::Neg && inner->op == UnaryKind::Neg) {
                 replacement[instIdx] = inner->src;
@@ -1386,8 +1568,22 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                   }
                   return false;
                 };
-                if (!tryMinMaxSat(bin->lhs, bin->rhs)) {
-                  (void)tryMinMaxSat(bin->rhs, bin->lhs);
+                if (!tryMinMaxSat(bin->lhs, bin->rhs) && !tryMinMaxSat(bin->rhs, bin->lhs)) {
+                  const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
+                  if (isAllVal(bin->rhs, 1.0f) &&
+                      mod.instructions[bin->lhs.id].type == inst.type &&
+                      isProvenUpperBoundAtMost(mod, bin->lhs, fullMask, 1.0f)) {
+                    replacement[instIdx] = bin->lhs;
+                    ++stats.simplifiedAlgebra;
+                    continue;
+                  }
+                  if (isAllVal(bin->lhs, 1.0f) &&
+                      mod.instructions[bin->rhs.id].type == inst.type &&
+                      isProvenUpperBoundAtMost(mod, bin->rhs, fullMask, 1.0f)) {
+                    replacement[instIdx] = bin->rhs;
+                    ++stats.simplifiedAlgebra;
+                    continue;
+                  }
                 }
               } else if (bin->op == BinaryKind::Max) {
                 if (bin->lhs == bin->rhs) {
@@ -1415,8 +1611,22 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                   }
                   return false;
                 };
-                if (!tryMaxMinSat(bin->lhs, bin->rhs)) {
-                  (void)tryMaxMinSat(bin->rhs, bin->lhs);
+                if (!tryMaxMinSat(bin->lhs, bin->rhs) && !tryMaxMinSat(bin->rhs, bin->lhs)) {
+                  const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
+                  if (isAllVal(bin->rhs, 0.0f) &&
+                      mod.instructions[bin->lhs.id].type == inst.type &&
+                      isProvenLowerBoundAtLeast(mod, bin->lhs, fullMask, 0.0f)) {
+                    replacement[instIdx] = bin->lhs;
+                    ++stats.simplifiedAlgebra;
+                    continue;
+                  }
+                  if (isAllVal(bin->lhs, 0.0f) &&
+                      mod.instructions[bin->rhs.id].type == inst.type &&
+                      isProvenLowerBoundAtLeast(mod, bin->rhs, fullMask, 0.0f)) {
+                    replacement[instIdx] = bin->rhs;
+                    ++stats.simplifiedAlgebra;
+                    continue;
+                  }
                 }
               } else if (bin->op == BinaryKind::Pow) {
                 // R-VERIF-28.3 (opt_pow_strength_reduction_sound): only sound on Metal
@@ -1491,7 +1701,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
         }
 
         if (opts.enableCse && !inst.type.isVoid() && isPureInstruction(inst.payload)) {
-          const std::string key = makeCseKey(inst);
+          const CseKey key = makeCseKey(inst);
           auto it = cseTable.find(key);
           if (it != cseTable.end()) {
             replacement[instIdx] = it->second;
@@ -1520,6 +1730,226 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
         if (std::holds_alternative<Phi>(mod.instructions[instIdx].payload)) {
           rewriteUses(mod.instructions[instIdx]);
         }
+      }
+    }
+  }
+
+  // Pass 2C: Splat / uniform-lane reduction for Float32 vector lane-wise ops.
+  if (opts.enableAlgebraicSimplification) {
+    const std::vector<u8> demanded = computeIrDemandedLaneMasksWithCfg(mod, cfg, false);
+    struct ChasedFloatOp {
+      bool isConst = false;
+      u32 constBits = 0u;
+      u32 baseId = kInvalidId;
+      u8 baseLane = 0u;
+      bool operator==(const ChasedFloatOp&) const = default;
+    };
+    auto chaseFloatLane = [&](ValueId v, u8 lane) -> std::optional<ChasedFloatOp> {
+      u32 id = v.id;
+      u8 curLane = lane;
+      for (u32 hop = 0u; hop < 8u; ++hop) {
+        if (id >= mod.instructions.size()) return std::nullopt;
+        const auto& cur = mod.instructions[id];
+        if (cur.dead || cur.type.scalar != ScalarType::Float32) return std::nullopt;
+        if (const auto* swz = std::get_if<Swizzle>(&cur.payload)) {
+          if (curLane >= swz->outLanes || !swz->src.valid() ||
+              swz->src.id >= mod.instructions.size()) {
+            return std::nullopt;
+          }
+          const u8 srcLanes = mod.instructions[swz->src.id].type.lanes;
+          curLane = (srcLanes == 1u) ? 0u : (swz->lanes[curLane] & 3u);
+          id = swz->src.id;
+        } else if (const auto* wm = std::get_if<WriteMaskMerge>(&cur.payload)) {
+          const ValueId src = ((wm->mask & (1u << curLane)) != 0u) ? wm->value : wm->base;
+          if (!src.valid() || src.id >= mod.instructions.size()) return std::nullopt;
+          if (mod.instructions[src.id].type.lanes == 1u) curLane = 0u;
+          id = src.id;
+        } else if (const auto* ex = std::get_if<ExtractLane>(&cur.payload)) {
+          if (!ex->src.valid() || ex->src.id >= mod.instructions.size()) return std::nullopt;
+          const u8 srcLanes = mod.instructions[ex->src.id].type.lanes;
+          curLane = (srcLanes == 1u) ? 0u : (ex->lane & 3u);
+          id = ex->src.id;
+        } else if (const auto* cv = std::get_if<ConstructVec>(&cur.payload)) {
+          if (curLane >= cv->count || !cv->elems[curLane].valid()) return std::nullopt;
+          id = cv->elems[curLane].id;
+          curLane = 0u;
+        } else {
+          break;
+        }
+      }
+      if (id >= mod.instructions.size()) return std::nullopt;
+      const auto& base = mod.instructions[id];
+      if (base.dead || base.type.scalar != ScalarType::Float32 || curLane >= base.type.lanes) {
+        return std::nullopt;
+      }
+      if (const auto* cf = std::get_if<ConstFloat>(&base.payload)) {
+        return ChasedFloatOp{true, std::bit_cast<u32>(cf->value), kInvalidId, 0u};
+      }
+      if (const auto* cf4 = std::get_if<ConstFloat4>(&base.payload)) {
+        return ChasedFloatOp{true, std::bit_cast<u32>(cf4->value[curLane]), kInvalidId, 0u};
+      }
+      return ChasedFloatOp{false, 0u, id, curLane};
+    };
+    auto matchUniformFloatOperand = [&](ValueId v, u8 lanes,
+                                        u8 dmask) -> std::optional<ChasedFloatOp> {
+      if (!v.valid() || v.id >= mod.instructions.size()) return std::nullopt;
+      if (mod.instructions[v.id].type.scalar != ScalarType::Float32) return std::nullopt;
+      std::optional<ChasedFloatOp> first;
+      for (u8 l = 0u; l < lanes && l < 4u; ++l) {
+        if ((dmask & static_cast<u8>(1u << l)) == 0u) continue;
+        const u8 opLane = (mod.instructions[v.id].type.lanes == 1u) ? 0u : l;
+        const auto cur = chaseFloatLane(v, opLane);
+        if (!cur) return std::nullopt;
+        if (!first) {
+          first = cur;
+        } else if (*first != *cur) {
+          return std::nullopt;
+        }
+      }
+      return first;
+    };
+    auto isSupportedSplatUnary = [](UnaryKind op) noexcept -> bool {
+      switch (op) {
+        case UnaryKind::CastF32ToF16:
+        case UnaryKind::CastF16ToF32:
+        case UnaryKind::FloatToInt:
+        case UnaryKind::IntToFloat:
+        case UnaryKind::Not:
+        case UnaryKind::Ddx:
+        case UnaryKind::Ddy:
+          return false;
+        default:
+          return true;
+      }
+    };
+    auto isSupportedSplatBinary = [](BinaryKind op) noexcept -> bool {
+      switch (op) {
+        case BinaryKind::Add:
+        case BinaryKind::Sub:
+        case BinaryKind::Mul:
+        case BinaryKind::Div:
+        case BinaryKind::Min:
+        case BinaryKind::Max:
+        case BinaryKind::Pow:
+        case BinaryKind::Slt:
+        case BinaryKind::Sge:
+          return true;
+        default:
+          return false;
+      }
+    };
+
+    for (u32 b = 0u; b < mod.blocks.size(); ++b) {
+      if (!cfg.reachable[b]) continue;
+      std::vector<u32> newIndices;
+      newIndices.reserve(mod.blocks[b].instIndices.size());
+      bool blockMutated = false;
+      auto emitHelper = [&](ValueType ty, PrecisionHint prec, InstPayload payload) -> ValueId {
+        const u32 newId = static_cast<u32>(mod.instructions.size());
+        IrInstruction ni{};
+        ni.result = ValueId{newId};
+        ni.type = ty;
+        ni.precision = prec;
+        ni.payload = std::move(payload);
+        mod.instructions.push_back(std::move(ni));
+        if (originPreId != nullptr) originPreId->push_back(kInvalidId);
+        newIndices.push_back(newId);
+        return ValueId{newId};
+      };
+      auto materializeScalar = [&](const ChasedFloatOp& op, PrecisionHint prec) -> ValueId {
+        if (op.isConst) {
+          return emitHelper(ValueType::f32Ty(1u), prec,
+                            ConstFloat{std::bit_cast<float>(op.constBits)});
+        }
+        if (mod.instructions[op.baseId].type.lanes == 1u) {
+          return ValueId{op.baseId};
+        }
+        return emitHelper(ValueType::f32Ty(1u), prec,
+                          ExtractLane{ValueId{op.baseId}, op.baseLane});
+      };
+
+      for (u32 instIdx : mod.blocks[b].instIndices) {
+        if (instIdx >= demanded.size()) {
+          newIndices.push_back(instIdx);
+          continue;
+        }
+        const IrInstruction instSnap = mod.instructions[instIdx];
+        const u8 dmask = demanded[instIdx];
+        if (instSnap.dead || instSnap.type.scalar != ScalarType::Float32 ||
+            instSnap.type.lanes < 2u || std::popcount(static_cast<unsigned>(dmask)) < 2) {
+          newIndices.push_back(instIdx);
+          continue;
+        }
+        bool reduced = false;
+        if (const auto* u = std::get_if<UnaryOp>(&instSnap.payload);
+            u && isSupportedSplatUnary(u->op)) {
+          const auto op0 = matchUniformFloatOperand(u->src, instSnap.type.lanes, dmask);
+          if (op0 && !op0->isConst) {
+            const ValueId s0 = materializeScalar(*op0, instSnap.precision);
+            const ValueId sRes =
+                emitHelper(ValueType::f32Ty(1u), instSnap.precision, UnaryOp{u->op, s0});
+            mod.instructions[instIdx].payload =
+                ConstructVec{{sRes, sRes, sRes, sRes}, instSnap.type.lanes};
+            ++stats.simplifiedAlgebra;
+            reduced = true;
+          }
+        } else if (const auto* bin = std::get_if<BinaryOp>(&instSnap.payload);
+                   bin && isSupportedSplatBinary(bin->op)) {
+          const auto op0 = matchUniformFloatOperand(bin->lhs, instSnap.type.lanes, dmask);
+          const auto op1 = matchUniformFloatOperand(bin->rhs, instSnap.type.lanes, dmask);
+          if (op0 && op1 && !(op0->isConst && op1->isConst)) {
+            const ValueId s0 = materializeScalar(*op0, instSnap.precision);
+            const ValueId s1 = materializeScalar(*op1, instSnap.precision);
+            const ValueId sRes =
+                emitHelper(ValueType::f32Ty(1u), instSnap.precision, BinaryOp{bin->op, s0, s1});
+            mod.instructions[instIdx].payload =
+                ConstructVec{{sRes, sRes, sRes, sRes}, instSnap.type.lanes};
+            ++stats.simplifiedAlgebra;
+            reduced = true;
+          }
+        } else if (const auto* t = std::get_if<TernaryOp>(&instSnap.payload);
+                   t && t->op != TernaryKind::Dp2Add) {
+          if (t->op == TernaryKind::Select) {
+            const bool condScalarBool =
+                t->a.valid() && t->a.id < mod.instructions.size() &&
+                !mod.instructions[t->a.id].dead &&
+                mod.instructions[t->a.id].type == ValueType::boolTy(1u);
+            if (condScalarBool) {
+              const auto opB = matchUniformFloatOperand(t->b, instSnap.type.lanes, dmask);
+              const auto opC = matchUniformFloatOperand(t->c, instSnap.type.lanes, dmask);
+              if (opB && opC && !(opB->isConst && opC->isConst)) {
+                const ValueId sB = materializeScalar(*opB, instSnap.precision);
+                const ValueId sC = materializeScalar(*opC, instSnap.precision);
+                const ValueId sRes = emitHelper(ValueType::f32Ty(1u), instSnap.precision,
+                                                TernaryOp{t->op, t->a, sB, sC});
+                mod.instructions[instIdx].payload =
+                    ConstructVec{{sRes, sRes, sRes, sRes}, instSnap.type.lanes};
+                ++stats.simplifiedAlgebra;
+                reduced = true;
+              }
+            }
+          } else {
+            const auto opA = matchUniformFloatOperand(t->a, instSnap.type.lanes, dmask);
+            const auto opB = matchUniformFloatOperand(t->b, instSnap.type.lanes, dmask);
+            const auto opC = matchUniformFloatOperand(t->c, instSnap.type.lanes, dmask);
+            if (opA && opB && opC && !(opA->isConst && opB->isConst && opC->isConst)) {
+              const ValueId sA = materializeScalar(*opA, instSnap.precision);
+              const ValueId sB = materializeScalar(*opB, instSnap.precision);
+              const ValueId sC = materializeScalar(*opC, instSnap.precision);
+              const ValueId sRes = emitHelper(ValueType::f32Ty(1u), instSnap.precision,
+                                              TernaryOp{t->op, sA, sB, sC});
+              mod.instructions[instIdx].payload =
+                  ConstructVec{{sRes, sRes, sRes, sRes}, instSnap.type.lanes};
+              ++stats.simplifiedAlgebra;
+              reduced = true;
+            }
+          }
+        }
+        if (reduced) blockMutated = true;
+        newIndices.push_back(instIdx);
+      }
+      if (blockMutated) {
+        mod.blocks[b].instIndices = std::move(newIndices);
       }
     }
   }
@@ -1589,7 +2019,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
       }
     }
     if (foldedAny) {
-      const CfgAnalysis cfg = analyzeCfg(mod);
+      cfg = analyzeCfg(mod);
       auto simplifyNodes = [&](auto& self, std::vector<StructuredNode>& nodes) -> void {
         std::vector<StructuredNode> outNodes;
         outNodes.reserve(nodes.size());
@@ -1794,53 +2224,130 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
       outB = bin->rhs;
       return true;
     };
+    auto matchFiniteConstForType = [&](ValueId v,
+                                       ValueType wantTy) -> std::optional<std::array<float, 4>> {
+      if (!v.valid() || v.id >= mod.instructions.size() || wantTy.scalar != ScalarType::Float32) {
+        return std::nullopt;
+      }
+      const auto& ci = mod.instructions[v.id];
+      if (ci.dead || ci.type != wantTy) {
+        return std::nullopt;
+      }
+      std::array<float, 4> vals{};
+      if (const auto* cf = std::get_if<ConstFloat>(&ci.payload)) {
+        vals = {cf->value, cf->value, cf->value, cf->value};
+      } else if (const auto* cf4 = std::get_if<ConstFloat4>(&ci.payload)) {
+        vals = cf4->value;
+      } else if (const auto* lcf = std::get_if<LoadConstFloat>(&ci.payload);
+                 lcf && !lcf->relAddr.has_value() && !mod.hasRuntimeConstWrites) {
+        const auto it = mod.defFloats.find(lcf->index);
+        if (it == mod.defFloats.end()) return std::nullopt;
+        vals = it->second;
+      } else {
+        return std::nullopt;
+      }
+      for (u8 c = 0u; c < wantTy.lanes && c < 4u; ++c) {
+        if (!std::isfinite(vals[c])) return std::nullopt;
+      }
+      return vals;
+    };
     for (u32 b = 0; b < mod.blocks.size(); ++b) {
+      std::vector<u32> newIndices;
+      newIndices.reserve(mod.blocks[b].instIndices.size());
+      bool blockMutated = false;
+      auto emitNegConst = [&](const std::array<float, 4>& vals, ValueType ty,
+                              PrecisionHint prec) -> ValueId {
+        const u32 newId = static_cast<u32>(mod.instructions.size());
+        IrInstruction ni{};
+        ni.result = ValueId{newId};
+        ni.type = ty;
+        ni.precision = prec;
+        if (ty.lanes == 1u) {
+          ni.payload = ConstFloat{-vals[0]};
+        } else {
+          ni.payload = ConstFloat4{{-vals[0], -vals[1], -vals[2], -vals[3]}};
+        }
+        mod.instructions.push_back(std::move(ni));
+        if (originPreId != nullptr) originPreId->push_back(kInvalidId);
+        useCount.push_back(0u);
+        newIndices.push_back(newId);
+        blockMutated = true;
+        return ValueId{newId};
+      };
       for (u32 instIdx : mod.blocks[b].instIndices) {
-        auto& inst = mod.instructions[instIdx];
-        if (inst.dead || !inst.type.isFloat()) continue;
-        const auto* bin = std::get_if<BinaryOp>(&inst.payload);
-        if (!bin) continue;
-        ValueId a{};
-        ValueId bm{};
-        if (bin->op == BinaryKind::Add) {
-          if (matchSingleUseMul(bin->lhs, inst, a, bm)) {
-            useCount[bin->lhs.id] = 0u;
-            inst.payload = TernaryOp{TernaryKind::Mad, a, bm, bin->rhs};
-            ++stats.simplifiedAlgebra;
-          } else if (matchSingleUseMul(bin->rhs, inst, a, bm)) {
-            useCount[bin->rhs.id] = 0u;
-            inst.payload = TernaryOp{TernaryKind::Mad, a, bm, bin->lhs};
-            ++stats.simplifiedAlgebra;
-          }
-        } else if (bin->op == BinaryKind::Sub && matchSingleUseMul(bin->lhs, inst, a, bm) &&
-                   bin->rhs.valid() && bin->rhs.id < mod.instructions.size()) {
-          const auto& rhsInst = mod.instructions[bin->rhs.id];
-          const auto* neg = std::get_if<UnaryOp>(&rhsInst.payload);
-          if (!rhsInst.dead && neg && neg->op == UnaryKind::Neg && rhsInst.type == inst.type &&
-              rhsInst.precision == inst.precision) {
-            useCount[bin->lhs.id] = 0u;
-            inst.payload = TernaryOp{TernaryKind::Mad, a, bm, neg->src};
-            ++stats.simplifiedAlgebra;
-          }
-        } else if (bin->op == BinaryKind::Sub && matchSingleUseMul(bin->rhs, inst, a, bm)) {
-          const auto& aInst = mod.instructions[a.id];
-          const auto& bInst = mod.instructions[bm.id];
-          if (const auto* negA = std::get_if<UnaryOp>(&aInst.payload);
-              !aInst.dead && negA && negA->op == UnaryKind::Neg &&
-              mod.instructions[negA->src.id].type == inst.type &&
-              aInst.precision == inst.precision) {
-            useCount[bin->rhs.id] = 0u;
-            inst.payload = TernaryOp{TernaryKind::Mad, negA->src, bm, bin->lhs};
-            ++stats.simplifiedAlgebra;
-          } else if (const auto* negB = std::get_if<UnaryOp>(&bInst.payload);
-                     !bInst.dead && negB && negB->op == UnaryKind::Neg &&
-                     mod.instructions[negB->src.id].type == inst.type &&
-                     bInst.precision == inst.precision) {
-            useCount[bin->rhs.id] = 0u;
-            inst.payload = TernaryOp{TernaryKind::Mad, a, negB->src, bin->lhs};
-            ++stats.simplifiedAlgebra;
+        const auto& instRef = mod.instructions[instIdx];
+        if (!instRef.dead && instRef.type.isFloat()) {
+          if (const auto* bin = std::get_if<BinaryOp>(&instRef.payload)) {
+            const BinaryOp binSnap = *bin;
+            const ValueType instType = instRef.type;
+            const PrecisionHint instPrec = instRef.precision;
+            ValueId a{};
+            ValueId bm{};
+            if (binSnap.op == BinaryKind::Add) {
+              if (matchSingleUseMul(binSnap.lhs, instRef, a, bm)) {
+                useCount[binSnap.lhs.id] = 0u;
+                mod.instructions[instIdx].payload = TernaryOp{TernaryKind::Mad, a, bm, binSnap.rhs};
+                ++stats.simplifiedAlgebra;
+              } else if (matchSingleUseMul(binSnap.rhs, instRef, a, bm)) {
+                useCount[binSnap.rhs.id] = 0u;
+                mod.instructions[instIdx].payload = TernaryOp{TernaryKind::Mad, a, bm, binSnap.lhs};
+                ++stats.simplifiedAlgebra;
+              }
+            } else if (binSnap.op == BinaryKind::Sub &&
+                       matchSingleUseMul(binSnap.lhs, instRef, a, bm) && binSnap.rhs.valid() &&
+                       binSnap.rhs.id < mod.instructions.size()) {
+              const auto& rhsInst = mod.instructions[binSnap.rhs.id];
+              const auto* neg = std::get_if<UnaryOp>(&rhsInst.payload);
+              if (!rhsInst.dead && neg && neg->op == UnaryKind::Neg && rhsInst.type == instType &&
+                  rhsInst.precision == instPrec) {
+                useCount[binSnap.lhs.id] = 0u;
+                mod.instructions[instIdx].payload = TernaryOp{TernaryKind::Mad, a, bm, neg->src};
+                ++stats.simplifiedAlgebra;
+              } else if (const auto kVals = matchFiniteConstForType(binSnap.rhs, instType)) {
+                const ValueId negK = emitNegConst(*kVals, instType, instPrec);
+                useCount[binSnap.lhs.id] = 0u;
+                mod.instructions[instIdx].payload = TernaryOp{TernaryKind::Mad, a, bm, negK};
+                ++stats.simplifiedAlgebra;
+              }
+            } else if (binSnap.op == BinaryKind::Sub &&
+                       matchSingleUseMul(binSnap.rhs, instRef, a, bm)) {
+              const auto& aInst = mod.instructions[a.id];
+              const auto& bInst = mod.instructions[bm.id];
+              if (const auto* negA = std::get_if<UnaryOp>(&aInst.payload);
+                  !aInst.dead && negA && negA->op == UnaryKind::Neg &&
+                  mod.instructions[negA->src.id].type == instType && aInst.precision == instPrec) {
+                useCount[binSnap.rhs.id] = 0u;
+                mod.instructions[instIdx].payload =
+                    TernaryOp{TernaryKind::Mad, negA->src, bm, binSnap.lhs};
+                ++stats.simplifiedAlgebra;
+              } else if (const auto* negB = std::get_if<UnaryOp>(&bInst.payload);
+                         !bInst.dead && negB && negB->op == UnaryKind::Neg &&
+                         mod.instructions[negB->src.id].type == instType &&
+                         bInst.precision == instPrec) {
+                useCount[binSnap.rhs.id] = 0u;
+                mod.instructions[instIdx].payload =
+                    TernaryOp{TernaryKind::Mad, a, negB->src, binSnap.lhs};
+                ++stats.simplifiedAlgebra;
+              } else if (const auto kVals = matchFiniteConstForType(a, instType)) {
+                const ValueId negK = emitNegConst(*kVals, instType, instPrec);
+                useCount[binSnap.rhs.id] = 0u;
+                mod.instructions[instIdx].payload =
+                    TernaryOp{TernaryKind::Mad, negK, bm, binSnap.lhs};
+                ++stats.simplifiedAlgebra;
+              } else if (const auto kVals = matchFiniteConstForType(bm, instType)) {
+                const ValueId negK = emitNegConst(*kVals, instType, instPrec);
+                useCount[binSnap.rhs.id] = 0u;
+                mod.instructions[instIdx].payload =
+                    TernaryOp{TernaryKind::Mad, a, negK, binSnap.lhs};
+                ++stats.simplifiedAlgebra;
+              }
+            }
           }
         }
+        newIndices.push_back(instIdx);
+      }
+      if (blockMutated) {
+        mod.blocks[b].instIndices = std::move(newIndices);
       }
     }
   }
@@ -1849,7 +2356,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
   // Eliminates unused vector lanes across WriteMaskMerge / ConstructVec before
   // Pass 4 DCE so dead `.zw` UV math or unused alpha calculations disappear.
   if (opts.enableDce && opts.enableAlgebraicSimplification) {
-    const std::vector<u8> demanded = computeIrDemandedLaneMasks(mod);
+    const std::vector<u8> demanded = computeIrDemandedLaneMasksWithCfg(mod, cfg, true);
     std::vector<ValueId> laneReplace(mod.instructions.size(), ValueId{});
     ValueId zeroF32Id{};
     bool createdZeroF32 = false;
@@ -1984,7 +2491,6 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
 
   // Pass 4: Worklist DCE from side-effecting roots.
   if (opts.enableDce) {
-    const CfgAnalysis cfg = analyzeCfg(mod);
     std::vector<bool> alive(mod.instructions.size(), false);
     std::queue<u32> worklist;
 

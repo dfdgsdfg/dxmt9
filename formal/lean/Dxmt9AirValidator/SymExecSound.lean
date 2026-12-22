@@ -1155,6 +1155,13 @@ private theorem symSWf_mkSqrt {maxVer : Nat} {a : SymS} (ha : symSWf maxVer a) :
     exact ⟨ha, trivial⟩
   | _ => exact ha
 
+private theorem symSWf_mkFround {maxVer : Nat} {a : SymS} (ha : symSWf maxVer a) :
+    symSWf maxVer (mkFround a) := by
+  unfold mkFround
+  cases a with
+  | un op x => cases op <;> exact ha
+  | _ => exact ha
+
 private theorem symSWf_canonPowNonZero {maxVer : Nat} {mm : MathMode} {a : SymS} {k : F32Bits}
     (ha : symSWf maxVer a) : symSWf maxVer (canonPowNonZero mm a k) := by
   unfold canonPowNonZero; split
@@ -1481,7 +1488,7 @@ private theorem symValWf_symAirCall {maxVer : Nat} {mm : MathMode} {fnName : Str
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_round" = true
-  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
+  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact symSWf_mkFround (hAV 0 t ht)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.saturate" = true
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
@@ -1683,6 +1690,10 @@ theorem evalSymS_symIrUnaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Math
     unfold symIrUnaryLane evalIrUnaryLane
     rw [evalSymS_mkSqrt O hL]
     simp only [evalSymS, evalSymUnary]
+    cases evalSymS O mm env irE hist s <;> rfl
+  | floatToInt =>
+    unfold symIrUnaryLane evalIrUnaryLane
+    simp only [evalSymS, evalSymUnary, evalSymS_mkFround O hL]
     cases evalSymS O mm env irE hist s <;> rfl
   | exp2 =>
     unfold symIrUnaryLane evalIrUnaryLane
@@ -3366,7 +3377,7 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
               apply hBind inst.result _ _ _ _ hTy' hDom'
               · intro s hs; simp at hs; rcases hs with ⟨t, ht, rfl⟩
                 have htw := hValsWf src s0 hS t ht
-                cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | (split <;> exact htw)
+                cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | exact symSWf_mkFround htw | (split <;> exact htw)
               · unfold evalSymV; rw [List.map_map]
                 rw [show List.map (evalSymS O mm env irE hist ∘ symIrUnaryLane mm op _) s0 =
                       List.map (evalIrUnaryLane O mm op _ ∘ evalSymS O mm env irE hist) s0 from
@@ -3381,7 +3392,7 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
                     first
                     | exact hValsWf src s0 hS t ht
                     | (simp at ht; rcases ht with ⟨u, hu, rfl⟩; exact hValsWf src s0 hS u hu)
-                  cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | (split <;> exact htw)
+                  cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | exact symSWf_mkFround htw | (split <;> exact htw)
                 · unfold evalSymV; rw [List.map_map]
                   rw [show List.map (evalSymS O mm env irE hist ∘ symIrUnaryLane mm op _) _ =
                         List.map (evalIrUnaryLane O mm op _ ∘ evalSymS O mm env irE hist) _ from
@@ -3400,7 +3411,7 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
               apply hBind inst.result _ _ _ _ hTy' hDom'
               · intro s hs; simp at hs; rcases hs with ⟨t, ht, rfl⟩
                 have htw := hValsWf src s0 hS t ht
-                cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | (split <;> exact htw)
+                cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | exact symSWf_mkFround htw | (split <;> exact htw)
               · unfold evalSymV; rw [List.map_map]
                 rw [show List.map (evalSymS O mm env irE hist ∘ symIrUnaryLane mm op _) s0 =
                       List.map (evalIrUnaryLane O mm op _ ∘ evalSymS O mm env irE hist) s0 from
@@ -3415,7 +3426,7 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
                     first
                     | exact hValsWf src s0 hS t ht
                     | (simp at ht; rcases ht with ⟨u, hu, rfl⟩; exact hValsWf src s0 hS u hu)
-                  cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | (split <;> exact htw)
+                  cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | exact symSWf_mkFround htw | (split <;> exact htw)
                 · unfold evalSymV; rw [List.map_map]
                   rw [show List.map (evalSymS O mm env irE hist ∘ symIrUnaryLane mm op _) _ =
                         List.map (evalIrUnaryLane O mm op _ ∘ evalSymS O mm env irE hist) _ from
