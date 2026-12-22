@@ -73,10 +73,18 @@ PromoteToPrivate ==
   /\ hasTextureView' = TRUE
   /\ UNCHANGED << lastUsedSeq, residencyFault, viewFault >>
 
+\* A repeated promotion of an already Private surface returns without changes.
+\* Only a completed promotion may idle in this one-surface model.
+TerminalIdle ==
+  /\ promoted /\ ~isMemoryless
+  /\ inResidency /\ retireSeq >= lastUsedSeq
+  /\ UNCHANGED vars
+
 Next ==
   \/ AttemptResidencyAdd
   \/ AttemptViewCreate
   \/ PromoteToPrivate
+  \/ TerminalIdle
 
 Spec == Init /\ [][Next]_vars
 

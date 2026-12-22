@@ -505,6 +505,12 @@ void testSuite2MemorylessAndLoadStoreActions() {
               [metal_direct::mtlTexture(prom->texture) hazardTrackingMode] ==
                   MTLHazardTrackingModeUntracked,
           "promoted DS uses Private + Untracked");
+    const auto privateTexture = prom->texture;
+    check(pool.promoteMemorylessSurfaceToPrivate(mtlDev, limits, dsHandle, 2u),
+          "repeated promotion succeeds for a Private surface");
+    const auto* repeated = pool.findSurface(dsHandle.value);
+    check(repeated && !repeated->isMemoryless && repeated->texture.handle == privateTexture.handle,
+          "repeated promotion preserves the Private backing texture");
   }
 
   // Live scissored clear + partial ColorFill + StretchRect via Fixture under MTL_DEBUG_LAYER=1.
