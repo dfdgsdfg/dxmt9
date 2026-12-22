@@ -935,6 +935,25 @@ def emitPipelinePolicyTablesHeader : String :=
          maxDelayNs : "std::uint64_t", isFifo : "bool", dropped : "bool",
          resetFlag : "bool") -> "std::uint64_t"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.halfRefreshDisplayPeriodNs
+        as "halfRefreshDisplayPeriodNs"
+        (refreshHz : "std::uint32_t") -> "std::uint64_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.halfRefreshProducerPeriodNs
+        as "halfRefreshProducerPeriodNs"
+        (refreshHz : "std::uint32_t") -> "std::uint64_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.computeHalfRefreshPacerDelayNs
+        as "computeHalfRefreshPacerDelayNs"
+        (curJitDelayNs : "std::uint64_t", frameElapsedNs : "std::uint64_t",
+         producerPeriodNs : "std::uint64_t", maxDelayNs : "std::uint64_t",
+         dropped : "bool", resetFlag : "bool") -> "std::uint64_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.dualTickRealPresentNs
+        as "dualTickRealPresentNs"
+        (anchorReadyNs : "std::uint64_t", displayPeriodNs : "std::uint64_t",
+         gpuFgEstNs : "std::uint64_t") -> "std::uint64_t"
+    , ""
     , s!"inline constexpr std::uint64_t kHeapEligibilityMaxBytes = {kHeapEligibilityFootprintBytes}ull;"
     , s!"inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = {kManagedHeapBufferMaxBytes}ull;"
     , ""

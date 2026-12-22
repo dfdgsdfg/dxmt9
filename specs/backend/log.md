@@ -64,3 +64,10 @@ Append accepted decisions only. Newest at the bottom. See [gap](gap.md) for acti
 - Decision: Add opt-in `d3d9.aliasSameSizeDepth` (`R-BACK-5.17`, `F-BACK-7.1`) using a `weak_ptr`-keyed `(width, height, bucket)` registry of non-memoryless `StorageModePrivate` `RenderTarget | ShaderRead` textures (`Depth16Unorm` vs `Depth32Float_Stencil8`/`Depth24Unorm_Stencil8`), unifying `resolveOwningTextureId` via `aliasGroupId` and clearing `undefinedAspectMask`.
 - Consequences: Preserves strict independent depth textures by default (`False`) while enabling safe TBDR/hazard-tracked depth aliasing when opted in or selected by the `gta-iv` profile.
 - References: [requirements.md](requirements.md) (`R-BACK-5.17`, `F-BACK-7.1`)
+
+## [2026-12-22] decision | Extend HedgehogWSI async ring with PrevAnchor pinning and half-refresh JIT pacing for Metal 4 frame interpolation
+
+- Context: Opt-in 2x frame interpolation via GPU Optical Flow + `MTL4FXFrameInterpolator` requires simultaneous immutable access to $(F_{n-1}, F_n)$ and steady half-refresh producer pacing to avoid micro-judder while offsetting causal interpolation delay against VSync queue wait.
+- Decision: Keep both extensions opt-in and default OFF inside `src/dxmt9/present/dxmt9_async_present_ring.hpp`: add a single pinned `PrevAnchor` slot state (`R-BACK-6.19`, `F-BACK-6.5`) retired on stop/resize/disable, and add half-refresh JIT pacing (`2 * displayPeriodNs`) plus `resolveDualTickCadenceNs` (`R-BACK-6.20`, `F-BACK-6.4`), leaving the runtime Optical Flow + `MTL4FXFrameInterpolator` pass (`R-BACK-6.21`) tracked in `frame-interpolation/gap.md`.
+- Consequences: Preserves exact `R-BACK-6.17`–`6.18` behavior when disabled; closes TLA+/TLC and Lean 4 formal contracts for the ring and pacer foundations ahead of GPU shader/presenter wiring.
+- References: [frame-interpolation/spec](frame-interpolation/spec.md), [frame-interpolation/requirements](frame-interpolation/requirements.md) (`R-BACK-6.19`–`6.21`, `F-BACK-6.4`–`6.5`)

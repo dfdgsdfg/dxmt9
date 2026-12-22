@@ -24,7 +24,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - [architecture/gap](architecture/gap.md) - architecture, DOD, copy-policy, and concurrency acceptance.
 - [d3d9/gap](d3d9/gap.md) - frontend COM/API, state, resources, queries, and WSI-facing gaps.
 - [d3d9/recorder/gap](d3d9/recorder/gap.md) - PE recorder state, transaction, identity, and observer gaps.
-- [backend/gap](backend/gap.md) - Metal 4 backend, DirectWireEncode, command queue, resources, and encoder lifecycle (plus subtopic gaps in [direct-wire-encode](backend/direct-wire-encode/gap.md), [pass-lowering](backend/pass-lowering/gap.md), [metal4](backend/metal4/gap.md), [memory-lifetime](backend/memory-lifetime/gap.md)).
+- [backend/gap](backend/gap.md) - Metal 4 backend, DirectWireEncode, command queue, resources, and encoder lifecycle (plus subtopic gaps in [direct-wire-encode](backend/direct-wire-encode/gap.md), [pass-lowering](backend/pass-lowering/gap.md), [metal4](backend/metal4/gap.md), [memory-lifetime](backend/memory-lifetime/gap.md), [frame-interpolation](backend/frame-interpolation/gap.md)).
 - [configuration/gap](configuration/gap.md) - runtime configuration parser, precedence, per-app profiles, and diagnostic log/cache contracts.
 - [deploy/gap](deploy/gap.md) - Wine PE / winemetal deployment.
 - [tracing/gap](tracing/gap.md) - engine-integrated Perfetto, correlated performance traces, REA probes, and observer qualification.
@@ -62,6 +62,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - backend/memory-lifetime: [requirements](backend/memory-lifetime/requirements.md), [spec](backend/memory-lifetime/spec.md), [gap](backend/memory-lifetime/gap.md) - Apple Silicon zero-copy UMA rings, sub-allocation dynamic rename, dense device-local IDs, and lock-free sequence-ID lifetime (`R-BACK-48.1`–`48.9`).
 - backend/surface-ops: [requirements](backend/surface-ops/requirements.md), [spec](backend/surface-ops/spec.md) - backend surface copy, fill, scale, and readback semantics (`R-BACK-9.*`).
 - backend/lock-scope: [requirements](backend/lock-scope/requirements.md), [spec](backend/lock-scope/spec.md) - bounded synchronization refinement for range upload, captured stamps, and immutable preparation (`R-BACK-SYNC-1`–`5`).
+- backend/frame-interpolation: [requirements](backend/frame-interpolation/requirements.md), [spec](backend/frame-interpolation/spec.md), [gap](backend/frame-interpolation/gap.md) - opt-in `PrevAnchor` ring pinning, half-refresh JIT pacing, dual-tick cadence, and planned Optical Flow + `MTL4FXFrameInterpolator` pipeline (`R-BACK-6.19`–`6.21`).
 - benchmarks: [requirements](benchmarks/requirements.md), [spec](benchmarks/spec.md) - [comparison eligibility](benchmarks/spec.md#comparison-eligibility), workload provenance, regression policy and counter scope.
 - configuration: [requirements](configuration/requirements.md), [spec](configuration/spec.md), [gap](configuration/gap.md) - runtime configuration file (`dxmt9.conf`), `DXMT9_CONFIG`, precedence, per-app profiles, POD cold bridge, and log/cache interfaces (`R-CFG-*`).
 - d3d7: [requirements](d3d7/requirements.md), [spec](d3d7/spec.md) - D3D7 / DirectDraw shim contracts.

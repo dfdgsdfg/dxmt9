@@ -519,6 +519,102 @@ theorem jit_pacer_step_up_bounded
       · refine Nat.le_trans (Nat.min_le_left _ _) ?_; omega
 
 -- ============================================================================
+-- F-BACK-6.4: Half-Refresh JIT Pacing & Dual-Tick Interpolation Cadence
+-- ============================================================================
+
+/-- Display period in nanoseconds for a clamped refresh rate (`24..480 Hz`,
+    defaulting to `60 Hz` outside range). -/
+def halfRefreshDisplayPeriodNs (refreshHz : Nat) : Nat :=
+  let safeHz := if refreshHz ≥ 24 && refreshHz ≤ 480 then refreshHz else 60
+  1000000000 / safeHz
+
+/-- Producer frame period targeting half the display refresh rate (`2x` display
+    period) for 2x frame interpolation (`R-BACK-6.20`). -/
+def halfRefreshProducerPeriodNs (refreshHz : Nat) : Nat :=
+  2 * halfRefreshDisplayPeriodNs refreshHz
+
+/-- Half-refresh JIT pacer delay combining residual period deficit with the
+    closed-loop servo delay, bounded by `maxDelayNs` (`R-BACK-6.20`). -/
+def computeHalfRefreshPacerDelayNs (curJitDelayNs frameElapsedNs
+    producerPeriodNs maxDelayNs : Nat) (dropped resetFlag : Bool) : Nat :=
+  if resetFlag || dropped || producerPeriodNs == 0 then
+    0
+  else
+    let periodDeficit := producerPeriodNs - frameElapsedNs
+    min (max periodDeficit curJitDelayNs) maxDelayNs
+
+/-- Target display timestamp for the real frame (`F_n`) emitted one display
+    period after the interpolated frame (`F_{n-0.5}`) (`R-BACK-6.20`). -/
+def dualTickRealPresentNs (anchorReadyNs displayPeriodNs gpuFgEstNs : Nat) : Nat :=
+  anchorReadyNs + gpuFgEstNs + displayPeriodNs
+
+/-- Theorem 14 (`F-BACK-6.4`): Producer period is exactly twice a strictly
+    positive display period for every refresh-rate input. -/
+theorem half_refresh_periods_exact_double (hz : Nat) :
+    halfRefreshProducerPeriodNs hz = 2 * halfRefreshDisplayPeriodNs hz ∧
+    halfRefreshDisplayPeriodNs hz > 0 := by
+  refine ⟨rfl, ?_⟩
+  unfold halfRefreshDisplayPeriodNs
+  dsimp only
+  split
+  · next h =>
+    have hle : hz ≤ 480 := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      exact h.2
+    have hpos : 0 < hz := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      omega
+    exact Nat.div_pos (by omega) hpos
+  · omega
+
+/-- Theorem 15 (`F-BACK-6.4`): Half-refresh pacer delay never exceeds
+    `maxDelayNs`. -/
+theorem half_refresh_pacer_delay_bounded
+    (cur elapsed prod maxD : Nat) (dropped reset : Bool) :
+    computeHalfRefreshPacerDelayNs cur elapsed prod maxD dropped reset ≤ maxD := by
+  unfold computeHalfRefreshPacerDelayNs
+  split
+  · omega
+  · exact Nat.min_le_right _ _
+
+/-- Theorem 16 (`F-BACK-6.4`): Reset, dropped frame, or zero producer period
+    immediately clears half-refresh delay to `0`. -/
+theorem half_refresh_pacer_reset_or_drop_zero
+    (cur elapsed prod maxD : Nat) (dropped reset : Bool)
+    (h : reset = true ∨ dropped = true ∨ prod = 0) :
+    computeHalfRefreshPacerDelayNs cur elapsed prod maxD dropped reset = 0 := by
+  unfold computeHalfRefreshPacerDelayNs
+  have hcond : (reset || dropped || prod == 0) = true := by
+    rcases h with hr | hd | hp
+    · simp [hr]
+    · simp [hd]
+    · simp [hp]
+  simp [hcond]
+
+/-- Theorem 17 (`F-BACK-6.4`): When active and within `maxDelayNs`, the
+    half-refresh delay honors at least the residual period deficit. -/
+theorem half_refresh_pacer_honors_period_deficit
+    (cur elapsed prod maxD : Nat)
+    (hprod : prod > 0) (hle : prod - elapsed ≤ maxD) :
+    prod - elapsed ≤ computeHalfRefreshPacerDelayNs cur elapsed prod maxD false false := by
+  unfold computeHalfRefreshPacerDelayNs
+  have hcond : (false || false || prod == 0) = false := by
+    have : prod ≠ 0 := by omega
+    simp [this]
+  simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+  omega
+
+/-- Theorem 18 (`F-BACK-6.4`): Real frame tick strictly follows the interpolated
+    frame tick by exactly one `displayPeriodNs`. -/
+theorem dual_tick_cadence_monotone
+    (anchorReady displayPeriod gpuFgEst : Nat) (hpos : displayPeriod > 0) :
+    anchorReady + gpuFgEst < dualTickRealPresentNs anchorReady displayPeriod gpuFgEst ∧
+    dualTickRealPresentNs anchorReady displayPeriod gpuFgEst - (anchorReady + gpuFgEst) =
+      displayPeriod := by
+  unfold dualTickRealPresentNs
+  omega
+
+-- ============================================================================
 -- Track 3a: Shared Texture Heap Bypass, Storage-Mode Guard & Lock-Scope Gate
 -- ============================================================================
 

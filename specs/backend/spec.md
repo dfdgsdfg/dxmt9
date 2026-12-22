@@ -96,6 +96,12 @@ an immutable POD `Dxmt9RuntimeConfig` snapshot (`R-CFG-1.3`) with zero hot-path
   gating) and `dxmt9.lowLatencyPacer` (`off | vsync_jit | ema`, closed-loop
   residual-wait servo). Both default off and preserve synchronous/Direct-to-Display
   behavior unless opted in.
+- **Metal 4 frame interpolation foundation (`R-BACK-6.19`–`6.21`):**
+  [frame-interpolation/spec](frame-interpolation/spec.md) extends
+  `AsyncLatestFrameRingState` with opt-in `PrevAnchor` pinning and
+  `LowLatencyFramePacer` with half-refresh JIT pacing plus dual-tick cadence
+  for future Presenter-side GPU Optical Flow + `MTL4FXFrameInterpolator` 2x
+  frame generation.
 
 ```mermaid
 sequenceDiagram

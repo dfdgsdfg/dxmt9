@@ -790,6 +790,12 @@ latest-completed-frame presenter strictly for eligible uncapped
   to `[0, 15.0 ms]`.
 - `off` (default): Zero added sleep and zero behavioral change.
 
+**R-BACK-6.19**–**6.21** *(Opt-in GPU Optical Flow + `MTL4FXFrameInterpolator` over HedgehogWSI.)*
+Two-slot `PrevAnchor` pinning (`R-BACK-6.19`), half-refresh JIT pacing and
+dual-tick cadence (`R-BACK-6.20`), and the planned Presenter-side Optical Flow +
+`MTL4FXFrameInterpolator` pass (`R-BACK-6.21`) are specified in
+[`frame-interpolation/requirements.md`](frame-interpolation/requirements.md).
+
 ---
 
 ## 7. Thread Safety
@@ -1171,6 +1177,11 @@ Traceability: `R-BACK-6.17`–`6.18`,
   `dxmt9_presenter.mm`. *Exclusions:* Wine `winemac.drv` raw mouse input
   coalescing, WindowServer scanout jitter, and physical photodiode latency
   remain outside scope.
+- **F-BACK-6.4–6.5 (Frame Interpolation Anchor-Pair Ring & Half-Refresh Pacer)**:
+  See [`frame-interpolation/requirements.md`](frame-interpolation/requirements.md)
+  for Lean 4 half-refresh/dual-tick proofs (`F-BACK-6.4`) and TLA+/TLC
+  `PrevAnchor` safety, weak-fair liveness, and negative-control obligations
+  (`F-BACK-6.5`).
 
 ### 15.8 Opt-In Same-Size Depth Backing Aliasing (`F-BACK-7`, GTA IV compatibility)
 

@@ -122,6 +122,32 @@ struct PresentPacingModeResult {
   }
 }
 
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.halfRefreshDisplayPeriodNs
+[[nodiscard]] inline constexpr std::uint64_t halfRefreshDisplayPeriodNs(std::uint32_t refreshHz) noexcept {
+  const auto safeHz_0 = ((((((refreshHz) >= (24ull))) && (((refreshHz) <= (480ull))))) ? (refreshHz) : (60ull));
+  return static_cast<std::uint64_t>(((safeHz_0) == 0ull ? 0ull : ((1000000000ull) / (safeHz_0))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.halfRefreshProducerPeriodNs
+[[nodiscard]] inline constexpr std::uint64_t halfRefreshProducerPeriodNs(std::uint32_t refreshHz) noexcept {
+  return static_cast<std::uint64_t>((static_cast<std::uint64_t>(2ull) * static_cast<std::uint64_t>(([&]() constexpr noexcept { const auto safeHz_0 = ((((((refreshHz) >= (24ull))) && (((refreshHz) <= (480ull))))) ? (refreshHz) : (60ull)); return ((safeHz_0) == 0ull ? 0ull : ((1000000000ull) / (safeHz_0))); }()))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.computeHalfRefreshPacerDelayNs
+[[nodiscard]] inline constexpr std::uint64_t computeHalfRefreshPacerDelayNs(std::uint64_t curJitDelayNs, std::uint64_t frameElapsedNs, std::uint64_t producerPeriodNs, std::uint64_t maxDelayNs, bool dropped, bool resetFlag) noexcept {
+  if ((((resetFlag) || (dropped))) || (((producerPeriodNs) == (0ull)))) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    const auto periodDeficit_0 = ((producerPeriodNs) > (frameElapsedNs) ? ((producerPeriodNs) - (frameElapsedNs)) : 0ull);
+    return static_cast<std::uint64_t>(((((periodDeficit_0) > (curJitDelayNs) ? (periodDeficit_0) : (curJitDelayNs))) < (maxDelayNs) ? (((periodDeficit_0) > (curJitDelayNs) ? (periodDeficit_0) : (curJitDelayNs))) : (maxDelayNs)));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.dualTickRealPresentNs
+[[nodiscard]] inline constexpr std::uint64_t dualTickRealPresentNs(std::uint64_t anchorReadyNs, std::uint64_t displayPeriodNs, std::uint64_t gpuFgEstNs) noexcept {
+  return static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(anchorReadyNs) + static_cast<std::uint64_t>(gpuFgEstNs))) + static_cast<std::uint64_t>(displayPeriodNs)));
+}
+
 inline constexpr std::uint64_t kHeapEligibilityMaxBytes = 65536ull;
 inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 

@@ -298,6 +298,148 @@ void testAsyncLatestFrameRingAndJitPacer() {
   check(pacer.recommendedDelayNs() == 5'000'000ull, "EMA mode must pace CPU by gpuExec - cpuBuild");
 }
 
+void testFrameInterpolationRingAndHalfRefreshPacer() {
+  using dxmt9::AsyncLatestFrameRingState;
+  using dxmt9::LowLatencyFramePacer;
+  using dxmt9::resolveDualTickCadenceNs;
+  using dxmt9::util::LowLatencyPacerMode;
+
+  // R-BACK-6.19: Two-slot PrevAnchor ring extension.
+  AsyncLatestFrameRingState ring;
+  check(!ring.anchorPinningEnabled() && !ring.hasPrevAnchor(), "anchor pinning must default off");
+
+  // Default off: promoteToAnchor=true must NOT retain PrevAnchor.
+  std::uint64_t s0 = 0, g0 = 0;
+  const auto slot0 = ring.acquireFreeSlot(s0, g0);
+  check(slot0.has_value(), "expected slot0");
+  ring.markSubmitted(*slot0);
+  ring.completeSubmitted(*slot0, s0, g0, true);
+  const auto p0 = ring.claimFreshestReadyWithAnchor();
+  check(p0.has_value() && p0->prevAnchorSlot == AsyncLatestFrameRingState::kInvalidSlot,
+        "first claim must have no PrevAnchor");
+  ring.finishPresenting(p0->readySlot, /*promoteToAnchor=*/true);
+  check(!ring.hasPrevAnchor() && ring.anchorPromotionCount() == 0u,
+        "disabled anchor pinning must not promote slot to PrevAnchor");
+
+  // Enable anchor pinning: frame 1 promoted, frame 2 pairs with frame 1,
+  // frame 2 promotion retires frame 1.
+  ring.setAnchorPinningEnabled(true);
+  std::uint64_t s1 = 0, g1 = 0, s2 = 0, g2 = 0;
+  const auto slot1 = ring.acquireFreeSlot(s1, g1);
+  check(slot1.has_value(), "expected slot1");
+  ring.markSubmitted(*slot1);
+  ring.completeSubmitted(*slot1, s1, g1, true);
+  const auto p1 = ring.claimFreshestReadyWithAnchor();
+  check(p1.has_value() && p1->readySlot == *slot1 &&
+            p1->prevAnchorSlot == AsyncLatestFrameRingState::kInvalidSlot,
+        "first pinned-mode frame has no prior anchor");
+  ring.finishPresenting(p1->readySlot, /*promoteToAnchor=*/true);
+  check(ring.hasPrevAnchor() && ring.anchorPromotionCount() == 1u,
+        "frame 1 must promote to PrevAnchor");
+
+  const auto slot2 = ring.acquireFreeSlot(s2, g2);
+  check(slot2.has_value() && *slot2 != *slot1, "PrevAnchor slot must never be re-acquired");
+  ring.markSubmitted(*slot2);
+  ring.completeSubmitted(*slot2, s2, g2, true);
+  const auto p2 = ring.claimFreshestReadyWithAnchor();
+  check(p2.has_value() && p2->readySlot == *slot2 && p2->prevAnchorSlot == *slot1 &&
+            p2->prevAnchorSerial == s1 && p2->prevAnchorSerial < p2->readySerial,
+        "frame 2 must pair with PrevAnchor frame 1 strictly preceding it");
+  ring.finishPresenting(p2->readySlot, /*promoteToAnchor=*/true);
+  check(ring.hasPrevAnchor() && ring.anchorPromotionCount() == 2u,
+        "frame 2 promotion must rotate PrevAnchor");
+
+  // Capacity invariant: with 1 PrevAnchor pinned, only kSlotCount - 1 slots remain.
+  std::array<std::size_t, AsyncLatestFrameRingState::kSlotCount - 1u> held{};
+  for (std::size_t i = 0u; i < held.size(); ++i) {
+    std::uint64_t sx = 0, gx = 0;
+    const auto opt = ring.acquireFreeSlot(sx, gx);
+    check(opt.has_value() && *opt != *slot2, "pinned PrevAnchor must stay reserved");
+    held[i] = *opt;
+  }
+  std::uint64_t sx = 0, gx = 0;
+  check(!ring.acquireFreeSlot(sx, gx).has_value(),
+        "only kSlotCount - 1 slots must be acquirable while PrevAnchor is pinned");
+  for (std::size_t slot : held) {
+    ring.cancelAcquired(slot);
+  }
+
+  // Generation bump retires both ReadyLatest and PrevAnchor.
+  std::uint64_t s3 = 0, g3 = 0;
+  const auto slot3 = ring.acquireFreeSlot(s3, g3);
+  check(slot3.has_value(), "expected slot3");
+  ring.markSubmitted(*slot3);
+  ring.completeSubmitted(*slot3, s3, g3, true);
+  ring.bumpGenerationAndRetireReady();
+  check(!ring.hasPrevAnchor() && !ring.claimFreshestReadyWithAnchor().has_value(),
+        "generation bump must retire both ReadyLatest and PrevAnchor");
+
+  // Disabling anchor pinning and requestStop() must both retire PrevAnchor.
+  std::uint64_t s4 = 0, g4 = 0;
+  const auto slot4 = ring.acquireFreeSlot(s4, g4);
+  ring.markSubmitted(*slot4);
+  ring.completeSubmitted(*slot4, s4, g4, true);
+  const auto p4 = ring.claimFreshestReadyWithAnchor();
+  check(p4.has_value(), "expected frame 4");
+  ring.finishPresenting(p4->readySlot, /*promoteToAnchor=*/true);
+  check(ring.hasPrevAnchor(), "expected frame 4 pinned");
+  ring.setAnchorPinningEnabled(false);
+  check(!ring.hasPrevAnchor(), "disabling anchor pinning must retire PrevAnchor");
+
+  ring.setAnchorPinningEnabled(true);
+  std::uint64_t s5 = 0, g5 = 0;
+  const auto slot5 = ring.acquireFreeSlot(s5, g5);
+  ring.markSubmitted(*slot5);
+  ring.completeSubmitted(*slot5, s5, g5, true);
+  const auto p5 = ring.claimFreshestReadyWithAnchor();
+  check(p5.has_value(), "expected frame 5");
+  ring.finishPresenting(p5->readySlot, /*promoteToAnchor=*/true);
+  check(ring.hasPrevAnchor(), "expected frame 5 pinned");
+  ring.requestStop();
+  check(!ring.hasPrevAnchor(), "requestStop must retire PrevAnchor");
+
+  // R-BACK-6.20: Half-refresh JIT pacer lock & dual-tick cadence.
+  LowLatencyFramePacer pacer;
+  pacer.configure(LowLatencyPacerMode::VsyncJit);
+  pacer.configureHalfRefreshLock(true, 120.0);
+  check(pacer.halfRefreshLocked() && pacer.halfRefreshDisplayPeriodNs() == 8'333'333ull &&
+            pacer.halfRefreshProducerPeriodNs() == 16'666'666ull,
+        "120 Hz half-refresh lock must target 8.33ms display / 16.67ms producer periods");
+
+  pacer.configureHalfRefreshLock(true, 60.0);
+  check(pacer.halfRefreshDisplayPeriodNs() == 16'666'666ull &&
+            pacer.halfRefreshProducerPeriodNs() == 33'333'332ull,
+        "60 Hz half-refresh lock must target 16.67ms display / 33.33ms producer periods");
+
+  pacer.configureHalfRefreshLock(true, 0.0);
+  check(pacer.halfRefreshDisplayPeriodNs() == 16'666'666ull,
+        "out-of-range refreshHz=0 must fall back to 60 Hz");
+  pacer.configureHalfRefreshLock(true, 999.0);
+  check(pacer.halfRefreshDisplayPeriodNs() == 16'666'666ull,
+        "out-of-range refreshHz=999 must fall back to 60 Hz");
+
+  pacer.configureHalfRefreshLock(true, 120.0);
+  pacer.observeFrame(5'000'000ull, 0u, 0u, 0u, /*isFifo=*/true, /*dropped=*/false,
+                     /*frameElapsedNs=*/5'000'000ull);
+  check(pacer.recommendedDelayNs() >= 11'666'666ull && pacer.recommendedDelayNs() <= 16'666'666ull,
+        "120 Hz half-refresh delay with 5ms elapsed must honor deficit within cap");
+  pacer.observeFrame(5'000'000ull, 0u, 0u, 0u, /*isFifo=*/true, /*dropped=*/true,
+                     /*frameElapsedNs=*/5'000'000ull);
+  check(pacer.recommendedDelayNs() == 0u, "dropped frame must reset half-refresh delay to 0");
+
+  pacer.configureHalfRefreshLock(false, 120.0);
+  pacer.observeFrame(5'000'000ull, 0u, 0u, 0u, /*isFifo=*/true, /*dropped=*/false,
+                     /*frameElapsedNs=*/5'000'000ull);
+  check(pacer.recommendedDelayNs() == LowLatencyFramePacer::kMaxStepUpNs,
+        "disabling half-refresh lock must restore normal R-BACK-6.18 JIT behavior");
+
+  const auto cadence = resolveDualTickCadenceNs(100'000'000ull, 120.0, 1'500'000ull);
+  check(cadence.displayPeriodNs == 8'333'333ull &&
+            cadence.interpolatedPresentNs == 101'500'000ull &&
+            cadence.realPresentNs == 109'833'333ull,
+        "dual-tick cadence must schedule real frame exactly one display period after F_{n-0.5}");
+}
+
 }  // namespace
 
 int main() {
@@ -307,6 +449,7 @@ int main() {
     testFrameDeadline();
     testHudFormattingAndThrottle();
     testAsyncLatestFrameRingAndJitPacer();
+    testFrameInterpolationRingAndHalfRefreshPacer();
   } catch (const std::exception& ex) {
     std::cerr << "FAIL: " << ex.what() << '\n';
     return 1;

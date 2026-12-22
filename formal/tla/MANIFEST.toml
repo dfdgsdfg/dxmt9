@@ -3,9 +3,9 @@
 
 [counts]
 safety = 106
-progress = 13
-counterexample = 323
-total = 442
+progress = 15
+counterexample = 324
+total = 445
 
 [generated]
 dir = "generated"
@@ -493,6 +493,16 @@ domain = "present"
 config = "AsyncLatestFrameRing.progress.cfg"
 
 [[progress]]
+model = "AsyncLatestFrameRing"
+domain = "present"
+config = "AsyncLatestFrameRing.anchor-pin.cfg"
+
+[[progress]]
+model = "AsyncLatestFrameRing"
+domain = "present"
+config = "AsyncLatestFrameRing.anchor-pin.progress.cfg"
+
+[[progress]]
 model = "AsyncPsoPrefetch"
 domain = "pipeline"
 config = "AsyncPsoPrefetch.progress.cfg"
@@ -548,6 +558,12 @@ model = "AsyncLatestFrameRing"
 domain = "present"
 suffix = ".present-stale-generation.counterexample"
 expected = "Invariant GenerationMismatchNeverPresented is violated"
+
+[[counterexample]]
+model = "AsyncLatestFrameRing"
+domain = "present"
+suffix = ".recycle-anchor-slot.counterexample"
+expected = "Invariant NoRecycleWhileAnchor is violated"
 
 [[counterexample]]
 model = "AsyncPsoPrefetch"

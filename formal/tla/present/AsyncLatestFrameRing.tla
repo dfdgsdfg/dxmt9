@@ -4,14 +4,15 @@
  *
  * Models the bounded HedgehogWSI-inspired latest-completed-frame ring owned by
  * Presenter (`src/dxmt9/present/dxmt9_async_present_ring.hpp`, R-BACK-6.17,
- * F-BACK-6.2).
+ * R-BACK-6.19, F-BACK-6.2, F-BACK-6.5).
  *
  * Slot lifecycle:
  *   Free -> Acquired -> Submitted -> ReadyLatest -> Presenting -> Free
+ *                                                             -> PrevAnchor -> Free (when ANCHOR_PIN_ENABLED)
  *                                 -> Free (on error, stale gen, or supersession)
  *
  * Bounded model constants (production uses SLOT_COUNT = 5, unbounded serial/gen):
- *   SLOT_COUNT = 3
+ *   SLOT_COUNT = 3 (single-slot) / 4 (anchor-pin)
  *   MAX_SERIAL = 4
  *   MAX_GEN    = 2
  *
@@ -19,6 +20,7 @@
  *   ALLOW_RECYCLE_WHILE_PRESENTING  violates NoRecycleWhilePresenting
  *   ALLOW_STALE_SERIAL_OVERWRITE    violates LatestSerialMonotone
  *   ALLOW_STALE_GEN_PRESENT         violates GenerationMismatchNeverPresented
+ *   ALLOW_RECYCLE_ANCHOR            violates NoRecycleWhileAnchor
  *)
 
 EXTENDS Naturals, FiniteSets
@@ -27,20 +29,24 @@ CONSTANTS
   SLOT_COUNT,
   MAX_SERIAL,
   MAX_GEN,
+  ANCHOR_PIN_ENABLED,
   ALLOW_RECYCLE_WHILE_PRESENTING,
   ALLOW_STALE_SERIAL_OVERWRITE,
-  ALLOW_STALE_GEN_PRESENT
+  ALLOW_STALE_GEN_PRESENT,
+  ALLOW_RECYCLE_ANCHOR
 
 ASSUME SLOT_COUNT \in Nat /\ SLOT_COUNT >= 2
 ASSUME MAX_SERIAL \in Nat /\ MAX_SERIAL >= 2
 ASSUME MAX_GEN \in Nat /\ MAX_GEN >= 1
+ASSUME ANCHOR_PIN_ENABLED \in BOOLEAN
 ASSUME ALLOW_RECYCLE_WHILE_PRESENTING \in BOOLEAN
 ASSUME ALLOW_STALE_SERIAL_OVERWRITE \in BOOLEAN
 ASSUME ALLOW_STALE_GEN_PRESENT \in BOOLEAN
+ASSUME ALLOW_RECYCLE_ANCHOR \in BOOLEAN
 
 Slots == 1 .. SLOT_COUNT
 SlotOrNone == 0 .. SLOT_COUNT
-SlotStates == {"Free", "Acquired", "Submitted", "ReadyLatest", "Presenting"}
+SlotStates == {"Free", "Acquired", "Submitted", "ReadyLatest", "Presenting", "PrevAnchor"}
 
 VARIABLES
   slotState,
@@ -48,12 +54,14 @@ VARIABLES
   slotGen,
   readySlot,
   presentingSlot,
+  prevAnchorSlot,
   nextSerial,
   latestPublishedSerial,
   currentGen,
   stopped,
   everViolatedRecycle,
-  everPresentedStaleGen
+  everPresentedStaleGen,
+  everViolatedAnchorRecycle
 
 vars ==
   << slotState,
@@ -61,25 +69,29 @@ vars ==
      slotGen,
      readySlot,
      presentingSlot,
+     prevAnchorSlot,
      nextSerial,
      latestPublishedSerial,
      currentGen,
      stopped,
      everViolatedRecycle,
-     everPresentedStaleGen >>
+     everPresentedStaleGen,
+     everViolatedAnchorRecycle >>
 
 Init ==
-  /\ slotState             = [s \in Slots |-> "Free"]
-  /\ slotSerial            = [s \in Slots |-> 0]
-  /\ slotGen               = [s \in Slots |-> 1]
-  /\ readySlot             = 0
-  /\ presentingSlot        = 0
-  /\ nextSerial            = 1
-  /\ latestPublishedSerial = 0
-  /\ currentGen            = 1
-  /\ stopped               = FALSE
-  /\ everViolatedRecycle   = FALSE
-  /\ everPresentedStaleGen = FALSE
+  /\ slotState                 = [s \in Slots |-> "Free"]
+  /\ slotSerial                = [s \in Slots |-> 0]
+  /\ slotGen                   = [s \in Slots |-> 1]
+  /\ readySlot                 = 0
+  /\ presentingSlot            = 0
+  /\ prevAnchorSlot            = 0
+  /\ nextSerial                = 1
+  /\ latestPublishedSerial     = 0
+  /\ currentGen                = 1
+  /\ stopped                   = FALSE
+  /\ everViolatedRecycle       = FALSE
+  /\ everPresentedStaleGen     = FALSE
+  /\ everViolatedAnchorRecycle = FALSE
 
 ProducerAcquire(s) ==
   /\ ~stopped
@@ -89,15 +101,17 @@ ProducerAcquire(s) ==
   /\ slotSerial' = [slotSerial EXCEPT ![s] = nextSerial]
   /\ slotGen' = [slotGen EXCEPT ![s] = currentGen]
   /\ nextSerial' = nextSerial + 1
-  /\ UNCHANGED << readySlot, presentingSlot, latestPublishedSerial, currentGen,
-                  stopped, everViolatedRecycle, everPresentedStaleGen >>
+  /\ UNCHANGED << readySlot, presentingSlot, prevAnchorSlot, latestPublishedSerial,
+                  currentGen, stopped, everViolatedRecycle, everPresentedStaleGen,
+                  everViolatedAnchorRecycle >>
 
 ProducerSubmit(s) ==
   /\ slotState[s] = "Acquired"
   /\ slotState' = [slotState EXCEPT ![s] = "Submitted"]
-  /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, nextSerial,
-                  latestPublishedSerial, currentGen, stopped,
-                  everViolatedRecycle, everPresentedStaleGen >>
+  /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, prevAnchorSlot,
+                  nextSerial, latestPublishedSerial, currentGen, stopped,
+                  everViolatedRecycle, everPresentedStaleGen,
+                  everViolatedAnchorRecycle >>
 
 GpuCompleteOk(s) ==
   /\ slotState[s] = "Submitted"
@@ -117,15 +131,17 @@ GpuCompleteOk(s) ==
      ELSE
        /\ slotState' = [slotState EXCEPT ![s] = "Free"]
        /\ UNCHANGED << readySlot, latestPublishedSerial >>
-  /\ UNCHANGED << slotSerial, slotGen, presentingSlot, nextSerial, currentGen,
-                  stopped, everViolatedRecycle, everPresentedStaleGen >>
+  /\ UNCHANGED << slotSerial, slotGen, presentingSlot, prevAnchorSlot, nextSerial,
+                  currentGen, stopped, everViolatedRecycle, everPresentedStaleGen,
+                  everViolatedAnchorRecycle >>
 
 GpuCompleteError(s) ==
   /\ slotState[s] = "Submitted"
   /\ slotState' = [slotState EXCEPT ![s] = "Free"]
-  /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, nextSerial,
-                  latestPublishedSerial, currentGen, stopped,
-                  everViolatedRecycle, everPresentedStaleGen >>
+  /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, prevAnchorSlot,
+                  nextSerial, latestPublishedSerial, currentGen, stopped,
+                  everViolatedRecycle, everPresentedStaleGen,
+                  everViolatedAnchorRecycle >>
 
 PresenterLatch ==
   /\ presentingSlot = 0
@@ -142,16 +158,29 @@ PresenterLatch ==
        /\ slotState' = [slotState EXCEPT ![readySlot] = "Free"]
        /\ readySlot' = 0
        /\ UNCHANGED << presentingSlot, everPresentedStaleGen >>
-  /\ UNCHANGED << slotSerial, slotGen, nextSerial, latestPublishedSerial,
-                  currentGen, stopped, everViolatedRecycle >>
+  /\ UNCHANGED << slotSerial, slotGen, prevAnchorSlot, nextSerial,
+                  latestPublishedSerial, currentGen, stopped,
+                  everViolatedRecycle, everViolatedAnchorRecycle >>
 
 PresenterFinish ==
   /\ presentingSlot # 0
-  /\ slotState' = [slotState EXCEPT ![presentingSlot] = "Free"]
-  /\ presentingSlot' = 0
+  /\ IF ANCHOR_PIN_ENABLED /\ ~stopped /\ slotGen[presentingSlot] = currentGen
+     THEN
+       /\ slotState' =
+            IF prevAnchorSlot # 0 /\ prevAnchorSlot # presentingSlot
+            THEN [slotState EXCEPT ![prevAnchorSlot] = "Free",
+                                   ![presentingSlot] = "PrevAnchor"]
+            ELSE [slotState EXCEPT ![presentingSlot] = "PrevAnchor"]
+       /\ prevAnchorSlot' = presentingSlot
+       /\ presentingSlot' = 0
+     ELSE
+       /\ slotState' = [slotState EXCEPT ![presentingSlot] = "Free"]
+       /\ presentingSlot' = 0
+       /\ UNCHANGED prevAnchorSlot
   /\ UNCHANGED << slotSerial, slotGen, readySlot, nextSerial,
                   latestPublishedSerial, currentGen, stopped,
-                  everViolatedRecycle, everPresentedStaleGen >>
+                  everViolatedRecycle, everPresentedStaleGen,
+                  everViolatedAnchorRecycle >>
 
 BuggyEarlyRecycle(s) ==
   /\ ALLOW_RECYCLE_WHILE_PRESENTING
@@ -159,42 +188,58 @@ BuggyEarlyRecycle(s) ==
   /\ slotState[s] = "Presenting"
   /\ slotState' = [slotState EXCEPT ![s] = "Free"]
   /\ everViolatedRecycle' = TRUE
-  /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, nextSerial,
-                  latestPublishedSerial, currentGen, stopped,
-                  everPresentedStaleGen >>
+  /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, prevAnchorSlot,
+                  nextSerial, latestPublishedSerial, currentGen, stopped,
+                  everPresentedStaleGen, everViolatedAnchorRecycle >>
+
+BuggyRecycleAnchor(s) ==
+  /\ ALLOW_RECYCLE_ANCHOR
+  /\ prevAnchorSlot = s
+  /\ slotState[s] = "PrevAnchor"
+  /\ slotState' = [slotState EXCEPT ![s] = "Free"]
+  /\ everViolatedAnchorRecycle' = TRUE
+  /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, prevAnchorSlot,
+                  nextSerial, latestPublishedSerial, currentGen, stopped,
+                  everViolatedRecycle, everPresentedStaleGen >>
 
 ResizeBumpGen ==
   /\ ~stopped
   /\ currentGen < MAX_GEN
   /\ currentGen' = currentGen + 1
-  /\ IF readySlot # 0 /\ ~ALLOW_STALE_GEN_PRESENT
-     THEN
-       /\ slotState' = [slotState EXCEPT ![readySlot] = "Free"]
-       /\ readySlot' = 0
-     ELSE
-       /\ UNCHANGED << slotState, readySlot >>
+  /\ LET retireReady == readySlot # 0 /\ ~ALLOW_STALE_GEN_PRESENT
+         retireAnchor == prevAnchorSlot # 0
+     IN
+       /\ slotState' =
+            [s \in Slots |->
+              IF (retireReady /\ s = readySlot) \/ (retireAnchor /\ s = prevAnchorSlot)
+              THEN "Free"
+              ELSE slotState[s]]
+       /\ readySlot' = IF retireReady THEN 0 ELSE readySlot
+       /\ prevAnchorSlot' = IF retireAnchor THEN 0 ELSE prevAnchorSlot
   /\ UNCHANGED << slotSerial, slotGen, presentingSlot, nextSerial,
                   latestPublishedSerial, stopped, everViolatedRecycle,
-                  everPresentedStaleGen >>
+                  everPresentedStaleGen, everViolatedAnchorRecycle >>
 
 Stop ==
   /\ ~stopped
   /\ stopped' = TRUE
-  /\ IF readySlot # 0
-     THEN
-       /\ slotState' = [slotState EXCEPT ![readySlot] = "Free"]
-       /\ readySlot' = 0
-     ELSE
-       /\ UNCHANGED << slotState, readySlot >>
+  /\ slotState' =
+       [s \in Slots |->
+         IF (readySlot # 0 /\ s = readySlot) \/ (prevAnchorSlot # 0 /\ s = prevAnchorSlot)
+         THEN "Free"
+         ELSE slotState[s]]
+  /\ readySlot' = 0
+  /\ prevAnchorSlot' = 0
   /\ UNCHANGED << slotSerial, slotGen, presentingSlot, nextSerial,
                   latestPublishedSerial, currentGen, everViolatedRecycle,
-                  everPresentedStaleGen >>
+                  everPresentedStaleGen, everViolatedAnchorRecycle >>
 
 QuiescentDone ==
   /\ stopped \/ nextSerial > MAX_SERIAL
   /\ presentingSlot = 0
   /\ readySlot = 0
-  /\ \A s \in Slots : slotState[s] \in {"Free", "Acquired"}
+  /\ stopped => prevAnchorSlot = 0
+  /\ \A s \in Slots : slotState[s] \in {"Free", "Acquired", "PrevAnchor"}
   /\ UNCHANGED vars
 
 Next ==
@@ -205,6 +250,7 @@ Next ==
   \/ PresenterLatch
   \/ PresenterFinish
   \/ \E s \in Slots : BuggyEarlyRecycle(s)
+  \/ \E s \in Slots : BuggyRecycleAnchor(s)
   \/ ResizeBumpGen
   \/ Stop
   \/ QuiescentDone
@@ -225,12 +271,14 @@ TypeOK ==
   /\ slotGen \in [Slots -> 1 .. MAX_GEN]
   /\ readySlot \in SlotOrNone
   /\ presentingSlot \in SlotOrNone
+  /\ prevAnchorSlot \in SlotOrNone
   /\ nextSerial \in 1 .. (MAX_SERIAL + 1)
   /\ latestPublishedSerial \in 0 .. MAX_SERIAL
   /\ currentGen \in 1 .. MAX_GEN
   /\ stopped \in BOOLEAN
   /\ everViolatedRecycle \in BOOLEAN
   /\ everPresentedStaleGen \in BOOLEAN
+  /\ everViolatedAnchorRecycle \in BOOLEAN
 
 SinglePresentingSlot ==
   /\ Cardinality({s \in Slots : slotState[s] = "Presenting"}) <= 1
@@ -244,8 +292,28 @@ SingleReadySlot ==
      THEN \A s \in Slots : slotState[s] # "ReadyLatest"
      ELSE slotState[readySlot] = "ReadyLatest"
 
+SinglePrevAnchorSlot ==
+  /\ Cardinality({s \in Slots : slotState[s] = "PrevAnchor"}) <= 1
+  /\ IF prevAnchorSlot = 0
+     THEN \A s \in Slots : slotState[s] # "PrevAnchor"
+     ELSE slotState[prevAnchorSlot] = "PrevAnchor" \/ everViolatedAnchorRecycle
+
 NoRecycleWhilePresenting ==
   ~everViolatedRecycle
+
+NoRecycleWhileAnchor ==
+  ~everViolatedAnchorRecycle
+
+AnchorDistinctFromPresentingAndReady ==
+  prevAnchorSlot # 0 => (prevAnchorSlot # presentingSlot /\ prevAnchorSlot # readySlot)
+
+AnchorStrictlyPrecedesReady ==
+  (prevAnchorSlot # 0 /\ readySlot # 0) =>
+    (slotSerial[prevAnchorSlot] < slotSerial[readySlot] /\
+     slotGen[prevAnchorSlot] = slotGen[readySlot])
+
+AnchorClearedOnStop ==
+  stopped => prevAnchorSlot = 0
 
 LatestSerialMonotone ==
   readySlot # 0 => slotSerial[readySlot] >= latestPublishedSerial
