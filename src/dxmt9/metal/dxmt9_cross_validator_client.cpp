@@ -1,12 +1,29 @@
 // @formal-binding: domain=pass_lowering lean=Dxmt9CrossValidator.TileEquivProof
 #include "dxmt9_cross_validator_client.hpp"
 
+#include "config/config.hpp"
+#include "dxmt9_tbdr_ps_coord_proof.hpp"
+#include "dxmt9_tbdr_shader_usage.hpp"
+#include "dxmt9_tbdr_validator_client.hpp"
+#include "log/log.hpp"
+#include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_d3dbc_trace.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_msl_trace.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_runtime_msl.hpp"
+#include "shader/dxmt9_shader_ssa_ir.hpp"
+
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <span>
 #include <sstream>
 #include <vector>
 
@@ -26,6 +43,34 @@ void writeSection(std::ostringstream& os, std::string_view beginTag, std::string
   os << beginTag << '\n' << body;
   if (body.back() != '\n') os << '\n';
   os << endTag << '\n';
+}
+
+constexpr std::string_view kDefaultCrossValidatorPath =
+    "formal/lean/.lake/build/bin/dxmt9-cross-validator";
+
+std::mutex& runtimeCrossValidatorMutex() noexcept {
+  static std::mutex m;
+  return m;
+}
+
+CrossValidatorClient& runtimeCrossValidatorClient() noexcept {
+  static CrossValidatorClient client;
+  return client;
+}
+
+std::atomic<std::uint64_t>& crossValidatedCounter() noexcept {
+  static std::atomic<std::uint64_t> c{0u};
+  return c;
+}
+
+std::atomic<std::uint64_t>& crossRejectedCounter() noexcept {
+  static std::atomic<std::uint64_t> c{0u};
+  return c;
+}
+
+std::atomic<std::uint64_t>& crossErrorCounter() noexcept {
+  static std::atomic<std::uint64_t> c{0u};
+  return c;
 }
 
 }  // namespace
@@ -289,6 +334,161 @@ std::string serializeCrossTraceV1(const CrossTraceInput& input) {
   writeSection(os, "BEGIN_FUSION", "END_FUSION", input.fusionTraceText);
 
   return os.str();
+}
+
+RuntimeCrossCertifyMode runtimeCrossCertifyMode() noexcept {
+  const auto val = util::getenvOptionalString("DXMT9_CERTIFY_CROSS");
+  if (!val || val->empty() || *val == "0") {
+    return RuntimeCrossCertifyMode::Off;
+  }
+  if (*val == "strict" || *val == "abort") {
+    return RuntimeCrossCertifyMode::Strict;
+  }
+  return RuntimeCrossCertifyMode::Log;
+}
+
+std::string resolveRuntimeCrossValidatorPath() {
+  if (const auto val = util::getenvOptionalString("DXMT9_CERTIFY_CROSS_VALIDATOR");
+      val && !val->empty()) {
+    return *val;
+  }
+  return std::string(kDefaultCrossValidatorPath);
+}
+
+CrossValidatorVerdict certifyRuntimeCrossTrace(std::string_view traceV1Text) {
+  std::lock_guard<std::mutex> lock(runtimeCrossValidatorMutex());
+  auto& client = runtimeCrossValidatorClient();
+  const std::string path = resolveRuntimeCrossValidatorPath();
+  if (!client.isRunning() || client.binaryPath() != path) {
+    std::string err;
+    if (!client.start(path, &err)) {
+      crossErrorCounter().fetch_add(1u, std::memory_order_relaxed);
+      return {false, "validator launch failed (" + path + "): " + err};
+    }
+  }
+  const auto verdict = client.validateCrossTrace(traceV1Text);
+  if (verdict.valid) {
+    crossValidatedCounter().fetch_add(1u, std::memory_order_relaxed);
+  } else if (!client.isRunning()) {
+    crossErrorCounter().fetch_add(1u, std::memory_order_relaxed);
+  } else {
+    crossRejectedCounter().fetch_add(1u, std::memory_order_relaxed);
+  }
+  return verdict;
+}
+
+bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
+                                std::string_view loweringTraceText,
+                                RuntimeCrossCertifyMode mode) {
+  if (mode == RuntimeCrossCertifyMode::Off || capture.empty()) {
+    return true;
+  }
+  bool allValid = true;
+  for (const auto& cap : capture.draws) {
+    const auto* bc = cap.psRef.bytecode();
+    if (!bc || bc->bytes.empty() || (bc->bytes.size() % sizeof(std::uint32_t)) != 0u) {
+      continue;
+    }
+    std::vector<std::uint32_t> words(bc->bytes.size() / sizeof(std::uint32_t));
+    std::memcpy(words.data(), bc->bytes.data(), bc->bytes.size());
+    const auto decoded =
+        translator::detail_::translateD3DBytecodeToShaderIR(cap.psRef, /*vertex=*/false,
+                                                            cap.sourceCtx);
+    if (decoded.instructions.empty()) {
+      continue;
+    }
+    ir::LowerTranslationTrace lowerTrace;
+    ir::IrModule baseIr = ir::lowerD3dbcToSsaIrWithTrace(words, decoded, lowerTrace,
+                                                         /*strictFloatEmulation=*/!cap.fastMath);
+    if (baseIr.hasUnsupportedLowering) {
+      util::logf(util::LogLevel::Warn, "dxmt9-cross-certify",
+                 "skipping unsupported PS lowering opId=%llu hash=0x%016llx diag=%s",
+                 static_cast<unsigned long long>(cap.opId),
+                 static_cast<unsigned long long>(cap.psRef.hash), baseIr.diagnostic.c_str());
+      continue;
+    }
+    ir::optimizeSsaIr(baseIr);
+
+    std::string serialIrText;
+    if (!cap.usageClaim.fusedTilePairs.empty()) {
+      drawshader::ShaderSourceContext serialCtx = cap.sourceCtx;
+      serialCtx.fusedTileInputSamplers.fill(0xffu);
+      serialCtx.fusedTileLogicalSlots.fill(0xffu);
+      for (const auto& [s, _] : cap.usageClaim.fusedTilePairs) {
+        if (s < 16u) {
+          serialCtx.halfSampleSafeMask &= static_cast<std::uint16_t>(~(1u << s));
+        }
+      }
+      ir::IrModule serialIr = baseIr;
+      ir::lowerRuntimeAbi(serialIr, &decoded, serialCtx);
+      const auto serAir = air::emitSsaIrToMetallibWithTrace(
+          serialIr, {.fastMath = cap.fastMath, .abiMode = air::AirAbiMode::RuntimeDirect});
+      if (serAir.has_value()) {
+        serialIrText = extractPreIrSectionFromAirTrace(serAir->trace.traceV1Text);
+      }
+    }
+
+    ir::IrModule targetIr = baseIr;
+    ir::AbiTranslationTrace abiTrace;
+    ir::lowerRuntimeAbiWithTrace(targetIr, &decoded, cap.sourceCtx, abiTrace, cap.fastMath);
+
+    std::string airTraceText;
+    if (const auto airRes = air::emitSsaIrToMetallibWithTrace(
+            targetIr, {.fastMath = cap.fastMath, .abiMode = air::AirAbiMode::RuntimeDirect});
+        airRes.has_value()) {
+      airTraceText = airRes->trace.traceV1Text;
+    }
+
+    std::string mslTraceText;
+    if (const auto mslRes = ir::tryEmitRuntimeMslWithTrace(targetIr, cap.fastMath);
+        mslRes.has_value()) {
+      mslTraceText = mslRes->trace.mslTraceV1Text;
+    }
+
+    const auto usage = analyzeShaderUsageForTbdr(decoded, /*vertex=*/false);
+    const std::string psCoordTraceText =
+        serializePsCoordTraceV1(decoded, usage.psTileCoordProofs);
+
+    CrossTraceInput in{};
+    in.usageClaim = cap.usageClaim;
+    in.tbdrCtx = cap.tbdrCtx;
+    in.drawOpId = cap.opId;
+    in.serialIrText = serialIrText;
+    in.d3dbcTraceText = lowerTrace.lowerTraceV1Text;
+    in.abiTraceText = abiTrace.abiTraceV1Text;
+    in.airTraceText = airTraceText;
+    in.mslTraceText = mslTraceText;
+    in.loweringTraceText = loweringTraceText;
+    in.psCoordTraceText = psCoordTraceText;
+
+    const std::string crossText = serializeCrossTraceV1(in);
+    const auto verdict = certifyRuntimeCrossTrace(crossText);
+    if (!verdict.valid) {
+      allValid = false;
+      util::logf(util::LogLevel::Error, "dxmt9-cross-certify",
+                 "Shader<->TBDR cross-certify REJECT opId=%llu hash=0x%016llx reason=%s",
+                 static_cast<unsigned long long>(cap.opId),
+                 static_cast<unsigned long long>(cap.psRef.hash), verdict.reason.c_str());
+      if (mode == RuntimeCrossCertifyMode::Strict) {
+        std::abort();
+      }
+    }
+  }
+  return allValid;
+}
+
+RuntimeCrossCertifyStats runtimeCrossCertifyStats() noexcept {
+  return RuntimeCrossCertifyStats{
+      .validated = crossValidatedCounter().load(std::memory_order_relaxed),
+      .rejected = crossRejectedCounter().load(std::memory_order_relaxed),
+      .validatorErrors = crossErrorCounter().load(std::memory_order_relaxed),
+  };
+}
+
+void resetRuntimeCrossCertifyStatsForTest() noexcept {
+  crossValidatedCounter().store(0u, std::memory_order_relaxed);
+  crossRejectedCounter().store(0u, std::memory_order_relaxed);
+  crossErrorCounter().store(0u, std::memory_order_relaxed);
 }
 
 }  // namespace dxmt9::direct_wire

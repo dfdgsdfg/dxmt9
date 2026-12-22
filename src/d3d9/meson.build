@@ -40,6 +40,7 @@ endif
 dxmt9_pe_core_srcs = files(
   'pe/d3d9_pe_trace.cpp',
   'pe/d3d9_pe_factory.cpp',
+  'pe/d3d9_pe_sdk_constants_assert.cpp',
   'pe/d3d9_pe_wsi.cpp',
   'pe/d3d9_pe_device.cpp',
   'pe/d3d9_pe_device_swvp.cpp',

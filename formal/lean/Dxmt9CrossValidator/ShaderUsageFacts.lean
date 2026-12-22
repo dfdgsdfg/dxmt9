@@ -1,4 +1,5 @@
 import Dxmt9CrossValidator.CrossLang
+import Dxmt9Semantics.ApiConstants
 import Dxmt9Semantics.D3dbcSemantics
 
 /-!
@@ -14,8 +15,13 @@ namespace Dxmt9CrossValidator
 
 open Dxmt9AirValidator
 open Dxmt9MslValidator
-open Dxmt9D3dbcValidator
+open Dxmt9D3dbcValidator hiding
+  kD3DSIO_CALL kD3DSIO_CALLNZ kD3DSIO_LOOP kD3DSIO_RET kD3DSIO_ENDLOOP
+  kD3DSIO_LABEL kD3DSIO_DCL kD3DSIO_REP kD3DSIO_ENDREP kD3DSIO_IF
+  kD3DSIO_IFC kD3DSIO_ELSE kD3DSIO_ENDIF kD3DSIO_SETP kD3DSIO_BREAKP
+  kD3DSIO_PHASE kD3DSIO_COMMENT kD3DSIO_END
 open Dxmt9TbdrValidator
+open Dxmt9Semantics.ApiConstants
 open Dxmt9Semantics.D3dbc
 
 -- ── Pure SSA IR Static Fact Extractors ───────────────────────────────────────
@@ -69,14 +75,14 @@ def irColorOutputCount (m : IrModule) : Nat :=
 -- ── Pure D3DBC Static Fact Extractors (SSOT `Dxmt9Semantics.D3dbc`) ─────────
 
 def d3dbcPsUsesDiscard (prog : DecodedD3dbc) : Bool :=
-  !prog.isVs && prog.insts.toList.any (fun inst => inst.opcode == 65)
+  !prog.isVs && prog.insts.toList.any (fun inst => inst.opcode == kD3DSIO_TEXKILL)
 
 def d3dbcPsWritesDepth (prog : DecodedD3dbc) : Bool :=
   !prog.isVs && prog.insts.toList.any fun inst =>
     d3dbcOpcodeWritesFirstOperand inst.opcode &&
     match inst.operands[0]? with
     | some dstTok =>
-      d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) false == 9
+      d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) false == kRegKindDepthOut
     | none => false
 
 private def updateChanAt (xs : List Nat) (idx mask : Nat) : List Nat :=
@@ -88,33 +94,37 @@ private def updateChanAt (xs : List Nat) (idx mask : Nat) : List Nat :=
   | _ => xs
 
 private def isD3dbcBlockEnter (op : Nat) : Bool :=
-  op == 40 || op == 41 || op == 27 || op == 38 || op == 25 || op == 26
+  op == kD3DSIO_IF || op == kD3DSIO_IFC || op == kD3DSIO_LOOP ||
+  op == kD3DSIO_REP || op == kD3DSIO_CALL || op == kD3DSIO_CALLNZ ||
+  op == kDXMT9_INTERNAL_CALL_BEGIN
 
 private def isD3dbcBlockExit (op : Nat) : Bool :=
-  op == 43 || op == 29 || op == 39
+  op == kD3DSIO_ENDIF || op == kD3DSIO_ENDLOOP || op == kD3DSIO_ENDREP ||
+  op == kDXMT9_INTERNAL_CALL_END
 
 private def isD3dbcEarlyExit (op : Nat) : Bool :=
-  op == 28 || op == 44 || op == 45 || op == 96
+  op == kD3DSIO_RET || op == kD3DSIO_BREAK || op == kD3DSIO_BREAKC || op == kD3DSIO_BREAKP ||
+  op == kDXMT9_INTERNAL_CALL_RET
 
 def d3dbcPsUncondFullColorMask (prog : DecodedD3dbc) : Nat :=
   if prog.isVs then 0
   else if prog.major <= 1 then 1
   else
-    let (_, _, chans) := prog.insts.toList.foldl (fun (st : Nat × Bool × List Nat) inst =>
+    let (_, _, chans) := prog.insts.toList.foldl (fun (st : Nat × Bool × List Nat) (inst : D3dbcInst) =>
       let (cfDepth, stopped, ch) := st
       let cf' :=
         if isD3dbcBlockEnter inst.opcode then cfDepth + 1
         else if isD3dbcBlockExit inst.opcode then (if cfDepth > 0 then cfDepth - 1 else 0)
         else cfDepth
       let stopped' :=
-        stopped || inst.opcode == 30 || (cfDepth == 0 && isD3dbcEarlyExit inst.opcode)
+        stopped || inst.opcode == kD3DSIO_LABEL || (cfDepth == 0 && isD3dbcEarlyExit inst.opcode)
       let ch' :=
         if !stopped && cfDepth == 0 && !inst.predicated && d3dbcOpcodeWritesFirstOperand inst.opcode then
           match inst.operands[0]? with
           | some dstTok =>
             let kind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) false
             let idx := d3dbcDecodeRegisterIndex dstTok.toNat
-            if kind == 8 && idx < 4 then
+            if kind == kRegKindColorOut && idx < 4 then
               updateChanAt ch idx (d3dbcDecodeWriteMask dstTok.toNat &&& 0xf)
             else ch
           | none => ch
@@ -127,10 +137,12 @@ private def setIntAt (xs : List Int) (idx : Nat) (v : Int) : List Int :=
   (List.range xs.length).map fun i => if i == idx then v else xs.getD i (-1)
 
 private def isD3dbcVsRejectCtrl (op : Nat) : Bool :=
-  isD3dbcBlockEnter op || op == 30 || isD3dbcEarlyExit op
+  isD3dbcBlockEnter op || op == kD3DSIO_LABEL || op == kDXMT9_INTERNAL_CALL_END ||
+  isD3dbcEarlyExit op
 
 private def isD3dbcIgnoredMeta (op : Nat) : Bool :=
-  op == 0xfffe || op == 0xfffd || op == 81 || op == 48 || op == 47
+  op == kD3DSIO_COMMENT || op == kD3DSIO_PHASE || op == kD3DSIO_DEF ||
+  op == kD3DSIO_DEFI || op == kD3DSIO_DEFB
 
 private def isIdentitySwizzle4 (tok : Nat) : Bool :=
   d3dbcDecodeSwizzleLane tok 0 == 0 &&
@@ -160,23 +172,23 @@ private def setNatAt16 (xs : List Nat) (idx v : Nat) : List Nat :=
 def d3dbcVsPassthroughFacts (prog : DecodedD3dbc) : Bool × List Int :=
   if !prog.isVs then (false, List.replicate 8 (-1))
   else
-    let acc := prog.insts.toList.foldl (fun (st : VsPassAcc) inst =>
-      if inst.opcode == 31 then
+    let acc := prog.insts.toList.foldl (fun (st : VsPassAcc) (inst : D3dbcInst) =>
+      if inst.opcode == kD3DSIO_DCL then
         match inst.operands[0]?, inst.operands[1]? with
         | some semTok, some dstTok =>
           let kind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) true
           let idx := d3dbcDecodeRegisterIndex dstTok.toNat
           let usage := semTok.toNat &&& 0xf
           let usageIdx := (semTok.toNat >>> 16) &&& 0xf
-          if kind == 1 && idx < 16 then
+          if kind == kRegKindInput && idx < 16 then
             { st with
               inDclMask := st.inDclMask ||| (1 <<< idx)
               inUsage := setNatAt16 st.inUsage idx usage
               inUsageIdx := setNatAt16 st.inUsageIdx idx usageIdx }
-          else if prog.major >= 3 && kind == 6 && idx < 16 then
-            if usage == 0 && usageIdx == 0 then
+          else if prog.major >= 3 && kind == kRegKindTexCoordOut && idx < 16 then
+            if usage == kD3DDECLUSAGE_POSITION && usageIdx == 0 then
               { st with outSemantic := setIntAt st.outSemantic idx (-2) }
-            else if usage == 5 && usageIdx < 8 then
+            else if usage == kD3DDECLUSAGE_TEXCOORD && usageIdx < 8 then
               { st with outSemantic := setIntAt st.outSemantic idx (usageIdx : Int) }
             else st
           else st
@@ -194,7 +206,7 @@ def d3dbcVsPassthroughFacts (prog : DecodedD3dbc) : Bool × List Int :=
               | some opTok =>
                 let kind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType opTok.toNat) true
                 let rel := inst.relAddrTokens.getD i 0
-                kind == 1 && rel != 0
+                kind == kRegKindInput && rel != 0
               | none => false
           let st1 := { st with hasControlFlow := cf', hasSampler := samp', hasIndexedInput := idxIn' }
           if d3dbcOpcodeWritesFirstOperand inst.opcode then
@@ -204,24 +216,27 @@ def d3dbcVsPassthroughFacts (prog : DecodedD3dbc) : Bool × List Int :=
               let dKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) true
               let dIdx := d3dbcDecodeRegisterIndex dstTok.toNat
               let isPosOut :=
-                (dKind == 4 && dIdx == 0) ||
-                (prog.major >= 3 && dKind == 6 && dIdx < 16 && st1.outSemantic.getD dIdx (-1) == -2)
+                (dKind == kRegKindRastOut && dIdx == 0) ||
+                (prog.major >= 3 && dKind == kRegKindTexCoordOut && dIdx < 16 &&
+                 st1.outSemantic.getD dIdx (-1) == -2)
               let outTc : Int :=
-                if prog.major < 3 && dKind == 6 && dIdx < 8 then (dIdx : Int)
-                else if prog.major >= 3 && dKind == 6 && dIdx < 16 && st1.outSemantic.getD dIdx (-1) >= 0 then
+                if prog.major < 3 && dKind == kRegKindTexCoordOut && dIdx < 8 then (dIdx : Int)
+                else if prog.major >= 3 && dKind == kRegKindTexCoordOut && dIdx < 16 &&
+                        st1.outSemantic.getD dIdx (-1) >= 0 then
                   st1.outSemantic.getD dIdx (-1)
                 else -1
               if isPosOut then
                 let ok :=
-                  !st1.posTouched && inst.opcode == 1 && inst.operands.size >= 2 &&
+                  !st1.posTouched && inst.opcode == kD3DSIO_MOV && inst.operands.size >= 2 &&
                   d3dbcDecodeDestModifier dstTok.toNat == 0 &&
                   (d3dbcDecodeWriteMask dstTok.toNat &&& 0xf) == 0xf &&
                   match inst.operands[1]? with
                   | some srcTok =>
                     let sKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType srcTok.toNat) true
                     let sIdx := d3dbcDecodeRegisterIndex srcTok.toNat
-                    sKind == 1 && sIdx < 16 && hasBit st1.inDclMask sIdx &&
-                    st1.inUsage.getD sIdx 0 == 0 && st1.inUsageIdx.getD sIdx 0 == 0 &&
+                    sKind == kRegKindInput && sIdx < 16 && hasBit st1.inDclMask sIdx &&
+                    st1.inUsage.getD sIdx 0 == kD3DDECLUSAGE_POSITION &&
+                    st1.inUsageIdx.getD sIdx 0 == 0 &&
                     d3dbcDecodeSourceModifier srcTok.toNat == 0 &&
                     isIdentitySwizzle4 srcTok.toNat
                   | none => false
@@ -229,7 +244,8 @@ def d3dbcVsPassthroughFacts (prog : DecodedD3dbc) : Bool × List Int :=
               else if outTc >= 0 && outTc < 8 then
                 let ot := outTc.toNat
                 let nextVal : Int :=
-                  if st1.passTc.getD ot (-1) == -1 && inst.opcode == 1 && inst.operands.size >= 2 &&
+                  if st1.passTc.getD ot (-1) == -1 && inst.opcode == kD3DSIO_MOV &&
+                     inst.operands.size >= 2 &&
                      d3dbcDecodeDestModifier dstTok.toNat == 0 &&
                      (d3dbcDecodeWriteMask dstTok.toNat &&& 0x3) == 0x3 then
                     match inst.operands[1]? with
@@ -237,8 +253,8 @@ def d3dbcVsPassthroughFacts (prog : DecodedD3dbc) : Bool × List Int :=
                       let sKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType srcTok.toNat) true
                       let sIdx := d3dbcDecodeRegisterIndex srcTok.toNat
                       let sUIdx := st1.inUsageIdx.getD sIdx 0
-                      if sKind == 1 && sIdx < 16 && hasBit st1.inDclMask sIdx &&
-                         st1.inUsage.getD sIdx 0 == 5 && sUIdx < 8 &&
+                      if sKind == kRegKindInput && sIdx < 16 && hasBit st1.inDclMask sIdx &&
+                         st1.inUsage.getD sIdx 0 == kD3DDECLUSAGE_TEXCOORD && sUIdx < 8 &&
                          d3dbcDecodeSourceModifier srcTok.toNat == 0 &&
                          isIdentitySwizzle2 srcTok.toNat then
                         (sUIdx : Int)
@@ -393,6 +409,10 @@ def validateCrossChecks (b : CrossBundle) (irPrimary : IrModule) : Except String
            | some sIr => !irFusedReplacementValid sIr irPrimary u.fusedTilePairs
            | none => false) then
     .error "cross: serialIr -> primaryIr fused tile replacement invalid"
+  else if (match b.serialIr, b.mslTrace with
+           | some sIr, some mt => !irFusedReplacementValid sIr mt.ir u.fusedTilePairs
+           | _, _ => false) then
+    .error "cross: serialIr -> mslTrace.ir fused tile replacement invalid"
   else if irMayDiscard irPrimary &&
           (!u.psUsesDiscard || tc.fullOverColorMask != 0 || tc.fullOverDepth || u.fragmentlessDepthOnly) then
     .error "cross: discard-capable IR violates usageClaim/fullOver/fragmentless guard"

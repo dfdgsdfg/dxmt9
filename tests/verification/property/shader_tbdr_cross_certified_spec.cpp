@@ -792,7 +792,257 @@ int main(int argc, char** argv) {
     verifyReject(client, m12, "mut_cross_lowering_md2_shader_mismatch");
   }
 
+  // ── Extended VS control-flow / predicated rejection parity ──────────────
+  {
+    auto checkVsRejected = [&](const std::string& label, std::uint64_t hash,
+                               const std::vector<u32>& words) {
+      const auto a = captureShaderArtifacts(label, hash, true, words, false, false, false);
+      check(!a.usage.vsIsDirectNdcPassThrough, label + ": expected vsIsDirectNdcPassThrough=false");
+      CrossTraceInput in{};
+      in.usageClaim = makeUsageClaim(a.usage, true);
+      in.d3dbcTraceText = a.d3dbcTraceText;
+      in.abiTraceText = a.abiTraceText;
+      in.airTraceText = a.airTraceText;
+      in.mslTraceText = a.mslTraceText;
+      const std::string validTrace = serializeCrossTraceV1(in);
+      verifyValid(client, validTrace, label + "_valid");
+      auto mutated = validTrace;
+      replaceFieldOnFirstPrefixLine(mutated, "USAGE ", 6u, "1", label + "_mut_true");
+      verifyReject(client, mutated, label + "_mut_true");
+    };
+
+    // SM3 VS with subroutine CALL/RET/LABEL.
+    checkVsRejected("vs3_label_ret", 0xC0010010ull, {
+        verTok(true, 3u, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
+        opTok(kD3DSIO_CALL, 1u), labelTok(0u),
+        opTok(kD3DSIO_RET, 0u),
+        opTok(kD3DSIO_LABEL, 1u), labelTok(0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_RET, 0u),
+        kD3DSIO_END,
+    });
+    // SM3 VS with REP/BREAK/ENDREP.
+    checkVsRejected("vs3_break", 0xC0010011ull, {
+        verTok(true, 3u, 0u),
+        opTok(kD3DSIO_DEFI, 5u), dstTok(kD3DSPR_CONSTINT, 0u), 1u, 0u, 0u, 0u,
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_REP, 1u), srcTok(kD3DSPR_CONSTINT, 0u),
+        opTok(kD3DSIO_BREAK, 0u),
+        opTok(kD3DSIO_ENDREP, 0u),
+        kD3DSIO_END,
+    });
+    // SM3 VS with REP/BREAKC/ENDREP.
+    checkVsRejected("vs3_breakc", 0xC0010012ull, {
+        verTok(true, 3u, 0u),
+        opTok(kD3DSIO_DEFI, 5u), dstTok(kD3DSPR_CONSTINT, 0u), 1u, 0u, 0u, 0u,
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_REP, 1u), srcTok(kD3DSPR_CONSTINT, 0u),
+        opTok(kD3DSIO_BREAKC, 2u, kCmpGt), srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_CONST, 1u),
+        opTok(kD3DSIO_ENDREP, 0u),
+        kD3DSIO_END,
+    });
+    // SM3 VS with REP/BREAKP/ENDREP.
+    checkVsRejected("vs3_breakp", 0xC0010013ull, {
+        verTok(true, 3u, 0u),
+        opTok(kD3DSIO_DEFI, 5u), dstTok(kD3DSPR_CONSTINT, 0u), 1u, 0u, 0u, 0u,
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
+        opTok(kD3DSIO_SETP, 3u, kCmpGt), dstTok(kD3DSPR_PREDICATE, 0u, 0x1u),
+        srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_CONST, 1u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_REP, 1u), srcTok(kD3DSPR_CONSTINT, 0u),
+        opTok(kD3DSIO_BREAKP, 1u), srcTok(kD3DSPR_PREDICATE, 0u),
+        opTok(kD3DSIO_ENDREP, 0u),
+        kD3DSIO_END,
+    });
+    // SM3 VS with predicated MOV oPos, v0.
+    checkVsRejected("vs3_pred_mov", 0xC0010014ull, {
+        verTok(true, 3u, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
+        opTok(kD3DSIO_SETP, 3u, kCmpGt), dstTok(kD3DSPR_PREDICATE, 0u, 0x1u),
+        srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_CONST, 1u),
+        opTok(kD3DSIO_MOV, 3u, 0u, /*predicated=*/true), dstTok(kD3DSPR_TEXCRDOUT, 0u),
+        srcTok(kD3DSPR_PREDICATE, 0u, 0xe4u), srcTok(kD3DSPR_INPUT, 0u),
+        kD3DSIO_END,
+    });
+  }
+
+  // ── Extended PS DEFI/DEFB, LABEL, and top-level BREAK parity ────────────
+  {
+    const std::vector<u32> psMetaWords = {
+        verTok(false, 3u, 0u),
+        opTok(kD3DSIO_DEFI, 5u), dstTok(kD3DSPR_CONSTINT, 0u), 1u, 0u, 0u, 0u,
+        opTok(kD3DSIO_DEFB, 2u), dstTok(kD3DSPR_CONSTBOOL, 0u), 1u,
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
+        kD3DSIO_END,
+    };
+    const auto aMeta = captureShaderArtifacts("ps3_defi_defb", 0xC0010015ull, false, psMetaWords,
+                                              false, false, false);
+    check(aMeta.usage.psWrittenColorMask == 1u,
+          "ps3_defi_defb must keep unconditional psWrittenColorMask == 1");
+    CrossTraceInput inMeta{};
+    inMeta.usageClaim = makeUsageClaim(aMeta.usage, false);
+    inMeta.tbdrCtx = {.colorWriteMask = 1u, .physColorCount = 1u};
+    inMeta.d3dbcTraceText = aMeta.d3dbcTraceText;
+    inMeta.abiTraceText = aMeta.abiTraceText;
+    inMeta.airTraceText = aMeta.airTraceText;
+    inMeta.mslTraceText = aMeta.mslTraceText;
+    verifyValid(client, serializeCrossTraceV1(inMeta), "ps3_defi_defb_valid");
+
+    // Top-level LABEL before oC0 write stops unconditional mask scanning.
+    const std::vector<u32> psLabelWords = {
+        verTok(false, 3u, 0u),
+        opTok(kD3DSIO_LABEL, 1u), labelTok(0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
+        opTok(kD3DSIO_RET, 0u),
+        kD3DSIO_END,
+    };
+    const ShaderRef psLabelRef = makeShaderRef(0xC0010016ull, psLabelWords);
+    const auto psLabelDec = dxmt9::translator::test::decodeD3DBytecodeForTest(psLabelRef, false, {});
+    const auto psLabelUsage = analyzeShaderUsageForTbdr(psLabelDec, false);
+    check(psLabelUsage.psWrittenColorMask == 0u,
+          "ps3_label_before_oc0 must report psWrittenColorMask == 0");
+
+    // Top-level BREAK before oC0 write stops unconditional mask scanning.
+    const std::vector<u32> psBreakWords = {
+        verTok(false, 3u, 0u),
+        opTok(kD3DSIO_BREAK, 0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
+        kD3DSIO_END,
+    };
+    const ShaderRef psBreakRef = makeShaderRef(0xC0010017ull, psBreakWords);
+    const auto psBreakDec = dxmt9::translator::test::decodeD3DBytecodeForTest(psBreakRef, false, {});
+    const auto psBreakUsage = analyzeShaderUsageForTbdr(psBreakDec, false);
+    check(psBreakUsage.psWrittenColorMask == 0u,
+          "ps3_top_level_break_before_oc0 must report psWrittenColorMask == 0");
+
+    // Inlined PS subroutine (`CALL l0; RET; LABEL l0; MOV oC0, c0; RET`):
+    // internal call markers keep `cfDepth == 1` so `oC0` write is not unconditional.
+    const std::vector<u32> psCallWords = {
+        verTok(false, 3u, 0u),
+        opTok(kD3DSIO_CALL, 1u), labelTok(0u),
+        opTok(kD3DSIO_RET, 0u),
+        opTok(kD3DSIO_LABEL, 1u), labelTok(0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
+        opTok(kD3DSIO_RET, 0u),
+        kD3DSIO_END,
+    };
+    const auto aCall = captureShaderArtifacts("ps3_inlined_call_oc0", 0xC0010018ull, false,
+                                              psCallWords, false, false, false);
+    check(aCall.usage.psWrittenColorMask == 0u,
+          "ps3_inlined_call_oc0 must report psWrittenColorMask == 0");
+    CrossTraceInput inCall{};
+    inCall.usageClaim = makeUsageClaim(aCall.usage, false);
+    inCall.tbdrCtx = {.colorWriteMask = 1u, .physColorCount = 1u};
+    inCall.d3dbcTraceText = aCall.d3dbcTraceText;
+    inCall.abiTraceText = aCall.abiTraceText;
+    inCall.airTraceText = aCall.airTraceText;
+    inCall.mslTraceText = aCall.mslTraceText;
+    verifyValid(client, serializeCrossTraceV1(inCall), "ps3_inlined_call_oc0_valid");
+  }
+
+  // ── Fused SM3 TEXLDL canonicalization + pure-DCE compaction scenario ────
+  {
+    const std::vector<u32> texldlWords = {
+        verTok(false, 3u, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsageTexcoord, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(0u, 0u, /*sampler=*/true, 2u), dstTok(kD3DSPR_SAMPLER, 0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEMP, 0u, 0x3u), srcTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEMP, 0u, 0xcu), srcTok(kD3DSPR_CONST, 1u),
+        opTok(kD3DSIO_TEXLDL, 3u), dstTok(kD3DSPR_TEMP, 1u), srcTok(kD3DSPR_TEMP, 0u),
+        srcTok(kD3DSPR_SAMPLER, 0u),
+        opTok(kD3DSIO_ADD, 3u), dstTok(kD3DSPR_TEMP, 1u), srcTok(kD3DSPR_TEMP, 1u),
+        srcTok(kD3DSPR_CONST, 0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_TEMP, 1u),
+        kD3DSIO_END,
+    };
+    const auto a = captureShaderArtifacts("sm3_texldl_fused", 0xC0010019ull, false, texldlWords,
+                                          /*fusedTileS0ToColor1=*/true, /*captureSerialIr=*/true,
+                                          /*withTexture0=*/true);
+    CrossTraceInput in{};
+    in.usageClaim = makeUsageClaim(a.usage, false, {{0u, 1u}});
+    in.tbdrCtx = {
+        .colorWriteMask = 1u,
+        .fullOverColorMask = 1u,
+        .fullOverDepth = false,
+        .physColorCount = 2u,
+        .logToPhys = subpass1Lp,
+        .boundSampledTexMask = 1u,
+        .extSampledMask = 0u,
+        .hasDepthOrStencil = false,
+        .tileReadPhys = {0u},
+    };
+    in.drawOpId = 2u;
+    in.subpassIdx = 1u;
+    in.serialIrText = a.serialIrText;
+    in.d3dbcTraceText = a.d3dbcTraceText;
+    in.abiTraceText = a.abiTraceText;
+    in.airTraceText = a.airTraceText;
+    in.mslTraceText = a.mslTraceText;
+    in.loweringTraceText = fusedLowering;
+    in.psCoordTraceText = a.psCoordTraceText;
+    in.fusionTraceText = fusedPlan;
+    verifyValid(client, serializeCrossTraceV1(in), "sm3_texldl_fused_canon_dce_valid");
+  }
+
+  // ── Runtime DXMT9_CERTIFY_CROSS API & stats check ───────────────────────
+  {
+    struct ScopedEnvVar {
+      const char* name;
+      std::string saved;
+      bool had = false;
+      explicit ScopedEnvVar(const char* n) : name(n) {
+        if (const char* v = std::getenv(n)) {
+          saved = v;
+          had = true;
+        }
+      }
+      ~ScopedEnvVar() {
+        if (had) {
+          ::setenv(name, saved.c_str(), 1);
+        } else {
+          ::unsetenv(name);
+        }
+      }
+    };
+    ScopedEnvVar savedMode("DXMT9_CERTIFY_CROSS");
+    ScopedEnvVar savedPath("DXMT9_CERTIFY_CROSS_VALIDATOR");
+    ::unsetenv("DXMT9_CERTIFY_CROSS");
+    check(runtimeCrossCertifyMode() == RuntimeCrossCertifyMode::Off, "unset must be Off");
+    ::setenv("DXMT9_CERTIFY_CROSS", "0", 1);
+    check(runtimeCrossCertifyMode() == RuntimeCrossCertifyMode::Off, "0 must be Off");
+    ::setenv("DXMT9_CERTIFY_CROSS", "1", 1);
+    check(runtimeCrossCertifyMode() == RuntimeCrossCertifyMode::Log, "1 must be Log");
+    ::setenv("DXMT9_CERTIFY_CROSS", "log", 1);
+    check(runtimeCrossCertifyMode() == RuntimeCrossCertifyMode::Log, "log must be Log");
+    ::setenv("DXMT9_CERTIFY_CROSS", "strict", 1);
+    check(runtimeCrossCertifyMode() == RuntimeCrossCertifyMode::Strict, "strict must be Strict");
+    ::setenv("DXMT9_CERTIFY_CROSS", "abort", 1);
+    check(runtimeCrossCertifyMode() == RuntimeCrossCertifyMode::Strict, "abort must be Strict");
+    ::setenv("DXMT9_CERTIFY_CROSS_VALIDATOR", argv[1], 1);
+    check(resolveRuntimeCrossValidatorPath() == argv[1], "validator path env override");
+
+    resetRuntimeCrossCertifyStatsForTest();
+    const auto vOk = certifyRuntimeCrossTrace(sm2FusedTrace);
+    check(vOk.valid, "runtime certifyRuntimeCrossTrace expected VALID");
+    auto badTrace = sm2FusedTrace;
+    replaceFieldOnFirstPrefixLine(badTrace, "USAGE ", 2u, "0", "runtime_api_reject");
+    const auto vBad = certifyRuntimeCrossTrace(badTrace);
+    check(!vBad.valid, "runtime certifyRuntimeCrossTrace expected REJECT");
+    const auto st = runtimeCrossCertifyStats();
+    check(st.validated == 1u && st.rejected == 1u && st.validatorErrors == 0u,
+          "runtime cross certify stats mismatch");
+  }
+
   client.close();
-  std::puts("shader_tbdr_cross_certified_spec OK (7 scenarios + 12 mutation rejects)");
+  std::puts(
+      "shader_tbdr_cross_certified_spec OK (7+6 scenarios + 12+5 mutation rejects + runtime API)");
   return 0;
 }

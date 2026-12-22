@@ -55,13 +55,16 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
       const bool isBlockEnter =
           (instruction.opcode == kD3DSIO_IF || instruction.opcode == kD3DSIO_IFC ||
            instruction.opcode == kD3DSIO_LOOP || instruction.opcode == kD3DSIO_REP ||
-           instruction.opcode == kD3DSIO_CALL || instruction.opcode == kD3DSIO_CALLNZ);
+           instruction.opcode == kD3DSIO_CALL || instruction.opcode == kD3DSIO_CALLNZ ||
+           instruction.opcode == kDXMT9_INTERNAL_CALL_BEGIN);
       const bool isBlockExit =
           (instruction.opcode == kD3DSIO_ENDIF || instruction.opcode == kD3DSIO_ENDLOOP ||
-           instruction.opcode == kD3DSIO_ENDREP);
+           instruction.opcode == kD3DSIO_ENDREP ||
+           instruction.opcode == kDXMT9_INTERNAL_CALL_END);
       const bool isEarlyExit =
           (instruction.opcode == kD3DSIO_RET || instruction.opcode == kD3DSIO_BREAK ||
-           instruction.opcode == kD3DSIO_BREAKC || instruction.opcode == kD3DSIO_BREAKP);
+           instruction.opcode == kD3DSIO_BREAKC || instruction.opcode == kD3DSIO_BREAKP ||
+           instruction.opcode == kDXMT9_INTERNAL_CALL_RET);
       const std::uint32_t nextCfDepth =
           isBlockEnter ? (cfDepth + 1u)
                        : (isBlockExit ? (cfDepth > 0u ? cfDepth - 1u : 0u) : cfDepth);
@@ -133,7 +136,10 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
           instruction.opcode == kD3DSIO_REP || instruction.opcode == kD3DSIO_CALL ||
           instruction.opcode == kD3DSIO_CALLNZ || instruction.opcode == kD3DSIO_LABEL ||
           instruction.opcode == kD3DSIO_RET || instruction.opcode == kD3DSIO_BREAK ||
-          instruction.opcode == kD3DSIO_BREAKC || instruction.opcode == kD3DSIO_BREAKP) {
+          instruction.opcode == kD3DSIO_BREAKC || instruction.opcode == kD3DSIO_BREAKP ||
+          instruction.opcode == kDXMT9_INTERNAL_CALL_BEGIN ||
+          instruction.opcode == kDXMT9_INTERNAL_CALL_END ||
+          instruction.opcode == kDXMT9_INTERNAL_CALL_RET) {
         vsHasControlFlow = true;
       }
       if (instruction.opcode != kD3DSIO_COMMENT && instruction.opcode != kD3DSIO_PHASE &&

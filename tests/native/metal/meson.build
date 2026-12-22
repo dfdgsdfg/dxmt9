@@ -35,8 +35,11 @@ test('dxmt9-pass-lowering-certified-gpu-oracle-spec', pass_lowering_differential
     'DXMT9_CERTIFY_TBDR=strict',
     'DXMT9_CERTIFY_TBDR_VALIDATOR=' + join_paths(meson.project_source_root(),
                                                  'formal/lean/.lake/build/bin/dxmt9-tbdr-validator'),
+    'DXMT9_CERTIFY_CROSS=strict',
+    'DXMT9_CERTIFY_CROSS_VALIDATOR=' + join_paths(meson.project_source_root(),
+                                                  'formal/lean/.lake/build/bin/dxmt9-cross-validator'),
   ],
-  is_parallel: false, timeout: 120,
+  is_parallel: false, timeout: 180,
   suite: ['verification', 'metal', 'gpu'],)
 
 direct_wire_metal_lifecycle_spec = executable(

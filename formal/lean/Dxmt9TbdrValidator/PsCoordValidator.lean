@@ -1,3 +1,4 @@
+import Dxmt9Semantics.ApiConstants
 import Dxmt9TbdrValidator.TbdrLang
 
 /-!
@@ -10,6 +11,8 @@ reduced rationals (`PsRat`).
 -/
 
 namespace Dxmt9TbdrValidator
+
+open Dxmt9Semantics.ApiConstants
 
 def psRatTolDen : Nat := 1048576
 
@@ -175,10 +178,10 @@ private def laneMul (a b : PsAffineLane) : PsAffineLane :=
   | _, _ => laneUnknown
 
 private def isControlFlowOp (op : Nat) : Bool :=
-  op == 40 || op == 41 || op == 42 || op == 43 ||
-  op == 27 || op == 29 || op == 38 || op == 39 ||
-  op == 25 || op == 26 || op == 30 || op == 28 ||
-  op == 44 || op == 45 || op == 96
+  op == kD3DSIO_IF || op == kD3DSIO_IFC || op == kD3DSIO_ELSE || op == kD3DSIO_ENDIF ||
+  op == kD3DSIO_LOOP || op == kD3DSIO_ENDLOOP || op == kD3DSIO_REP || op == kD3DSIO_ENDREP ||
+  op == kD3DSIO_CALL || op == kD3DSIO_CALLNZ || op == kD3DSIO_LABEL || op == kD3DSIO_RET ||
+  op == kD3DSIO_BREAK || op == kD3DSIO_BREAKC || op == kD3DSIO_BREAKP
 
 private def getOpAt (xs : List PsOperandTrace) (i : Nat) : Option PsOperandTrace :=
   match xs.drop i with
@@ -220,17 +223,18 @@ private def readSrcLane (major : Nat) (st : PsInterpState) (inst : PsInstTrace) 
     else
       let lane := getSwz op outLane
       let base :=
-        if op.regType == 0 && op.regIdx < 32 then
+        if op.regType == kD3DSPR_TEMP && op.regIdx < 32 then
           ((st.temps[op.regIdx]!)[lane]?) |>.getD laneUnknown
-        else if major == 2 && op.regType == 3 && op.regIdx < 8 then
+        else if major == 2 && op.regType == kD3DSPR_TEXTURE && op.regIdx < 8 then
           laneTexcoord op.regIdx lane
-        else if major >= 3 && op.regType == 1 && op.regIdx < 16 then
+        else if major >= 3 && op.regType == kD3DSPR_INPUT && op.regIdx < 16 then
           match st.psInputTc[op.regIdx]! with
           | some tc => laneTexcoord tc lane
           | none => laneUnknown
-        else if major >= 3 && op.regType == 17 && op.regIdx == 0 && lane < 2 then
+        else if major >= 3 && op.regType == kD3DSPR_MISCTYPE && op.regIdx == 0 && lane < 2 then
           laneVPos lane
-        else if (op.regType == 2 || op.regType == 11 || op.regType == 12 || op.regType == 13) &&
+        else if (op.regType == kD3DSPR_CONST || op.regType == kD3DSPR_CONST2 ||
+                 op.regType == kD3DSPR_CONST3 || op.regType == kD3DSPR_CONST4) &&
                 op.regIdx < 224 then
           match st.defVals[op.regIdx]! with
           | some ds =>
@@ -243,23 +247,20 @@ private def readSrcLane (major : Nat) (st : PsInterpState) (inst : PsInstTrace) 
       if op.srcMod == 1 then laneNeg base else base
 
 private def stepPsInst (major : Nat) (st : PsInterpState) (inst : PsInstTrace) : PsInterpState :=
-  -- DCL = 31
-  if inst.opcode == 31 && inst.operands.length >= 2 then
+  if inst.opcode == kD3DSIO_DCL && inst.operands.length >= 2 then
     match getOpAt inst.operands 1 with
     | none => st
     | some dst =>
-      -- Sampler regType = 10 in D3D9 bytecode (decoded in C++ via dclSamplerIs2D/dclIsTexcoordInput)
-      if dst.regType == 10 && dst.regIdx < 16 then
+      if dst.regType == kD3DSPR_SAMPLER && dst.regIdx < 16 then
         { st with samplerIs2D := st.samplerIs2D.set! dst.regIdx inst.dclSamplerIs2D }
-      else if major >= 3 && dst.regType == 1 && dst.regIdx < 16 && inst.dclIsTexcoordInput &&
-              inst.dclTexcoordIdx < 8 then
+      else if major >= 3 && dst.regType == kD3DSPR_INPUT && dst.regIdx < 16 &&
+              inst.dclIsTexcoordInput && inst.dclTexcoordIdx < 8 then
         { st with psInputTc := st.psInputTc.set! dst.regIdx (some inst.dclTexcoordIdx) }
       else st
-  -- DEF = 81
-  else if inst.opcode == 81 && inst.defVals.length >= 4 then
+  else if inst.opcode == kD3DSIO_DEF && inst.defVals.length >= 4 then
     match getOpAt inst.operands 0 with
     | some dst =>
-      if dst.regType == 2 && dst.regIdx < 224 then
+      if dst.regType == kD3DSPR_CONST && dst.regIdx < 224 then
         { st with defVals := st.defVals.set! dst.regIdx (some (inst.defVals.take 4)) }
       else st
     | none => st
@@ -270,9 +271,9 @@ private def stepPsInst (major : Nat) (st : PsInterpState) (inst : PsInstTrace) :
     let st1 :=
       if inst.isTexSample && inst.samplerIndex < 16 then
         let s := inst.samplerIndex
-        let isStd := inst.opcode == 66 && inst.controls == 0
-        let isProj := inst.opcode == 66 && inst.controls == 1
-        let isLodGrad := inst.opcode == 95 || inst.opcode == 93
+        let isStd := inst.opcode == kD3DSIO_TEX && inst.controls == 0
+        let isProj := inst.opcode == kD3DSIO_TEX && inst.controls == kD3DSI_TEXLD_PROJECT
+        let isLodGrad := inst.opcode == kD3DSIO_TEXLDL || inst.opcode == kD3DSIO_TEXLDD
         let site : PsSamplerProofTrace :=
           match getOpAt inst.operands 1 with
           | none => {}
@@ -322,7 +323,7 @@ private def stepPsInst (major : Nat) (st : PsInterpState) (inst : PsInstTrace) :
     if inst.writesFirstOp then
       match getOpAt inst.operands 0 with
       | some dst =>
-        if dst.regType == 0 && dst.regIdx < 32 then
+        if dst.regType == kD3DSPR_TEMP && dst.regIdx < 32 then
           let wmask := inst.dstWriteMask &&& 0xf
           let cleanDst := !inst.predicated && !dst.hasRel && inst.dstMod == 0
           if !cleanDst then
@@ -333,15 +334,15 @@ private def stepPsInst (major : Nat) (st : PsInterpState) (inst : PsInstTrace) :
               if !hasBit wmask c then r
               else
                 let v :=
-                  if inst.opcode == 1 && inst.operands.length >= 2 then
+                  if inst.opcode == kD3DSIO_MOV && inst.operands.length >= 2 then
                     readSrcLane major st1 inst 1 c
-                  else if inst.opcode == 2 && inst.operands.length >= 3 then
+                  else if inst.opcode == kD3DSIO_ADD && inst.operands.length >= 3 then
                     laneAdd (readSrcLane major st1 inst 1 c) (readSrcLane major st1 inst 2 c)
-                  else if inst.opcode == 3 && inst.operands.length >= 3 then
+                  else if inst.opcode == kD3DSIO_SUB && inst.operands.length >= 3 then
                     laneAdd (readSrcLane major st1 inst 1 c) (laneNeg (readSrcLane major st1 inst 2 c))
-                  else if inst.opcode == 5 && inst.operands.length >= 3 then
+                  else if inst.opcode == kD3DSIO_MUL && inst.operands.length >= 3 then
                     laneMul (readSrcLane major st1 inst 1 c) (readSrcLane major st1 inst 2 c)
-                  else if inst.opcode == 4 && inst.operands.length >= 4 then
+                  else if inst.opcode == kD3DSIO_MAD && inst.operands.length >= 4 then
                     laneAdd (laneMul (readSrcLane major st1 inst 1 c) (readSrcLane major st1 inst 2 c))
                             (readSrcLane major st1 inst 3 c)
                   else laneUnknown

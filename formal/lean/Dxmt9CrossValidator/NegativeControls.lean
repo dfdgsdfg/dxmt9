@@ -25,7 +25,7 @@ private def mkBasePsIr (hasDiscard writesDepth : Bool) (fusedSlot : Option Nat) 
       #[{ result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .discard none }]
     else #[]
   let storeInst : IrInst :=
-    { result := 3, ty := ⟨.void, 0⟩, dead := false,
+    { result := if hasDiscard then 3 else 2, ty := ⟨.void, 0⟩, dead := false,
       payload := .storeOutput 0 (if writesDepth then 0 else 1) }
   let insts := baseInsts ++ discInst ++ #[storeInst]
   { isVs := false, major := 2, minor := 0,

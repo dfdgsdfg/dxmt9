@@ -2,6 +2,7 @@
 
 // Unix-only Metal contract shared by the direct pass/draw/ops/decoder TUs.
 // Never import this header into the pointer-free wire or PE boundary.
+#include "dxmt9_cross_validator_client.hpp"
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_tbdr_lowering_trace.hpp"
 #include "dxmt9_flat_encode_cache.hpp"
@@ -199,6 +200,12 @@ public:
   bool resolveQueryIsOcclusion(core::Handle query) const noexcept override;
   void noteActiveTraceOpId(std::uint64_t opId) noexcept override { activeTraceOpId_ = opId; }
   void setLoweringTrace(TbdrLoweringTrace* trace) noexcept { loweringTrace_ = trace; }
+  void setCrossCertifyCapture(RuntimeCrossCertifyCapture* capture) noexcept {
+    crossCertifyCapture_ = capture;
+    if (!capture) {
+      lastBoundCrossShaderCtxValid_ = false;
+    }
+  }
   void noteNonWritableTextureWritten(std::uint64_t owningTexId) noexcept;
   bool resolveSampledTextureIsWritable(core::Handle tex) const override;
   std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
@@ -992,6 +999,12 @@ private:
                         const DirectUpData& upData) noexcept;
 
   TbdrLoweringTrace* loweringTrace_ = nullptr;
+  RuntimeCrossCertifyCapture* crossCertifyCapture_ = nullptr;
+  std::array<std::uint8_t, 8> activeTraceLogToPhys_{255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u};
+  std::vector<std::uint8_t> activeTraceTileReadPhys_{};
+  drawshader::ShaderSourceContext lastBoundCrossShaderCtx_{};
+  bool lastBoundCrossShaderCtxValid_ = false;
+  bool lastBoundCrossFastMath_ = true;
   std::uint64_t activeTraceOpId_ = 0u;
   std::uint8_t activeTracePhysColorCount_ = 0u;
   std::array<std::uint8_t, 8> activeTracePhysColorLogicalSlot_{};

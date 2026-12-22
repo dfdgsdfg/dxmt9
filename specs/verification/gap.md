@@ -17,8 +17,13 @@ end-to-end `LoweringValidator` (`LOWERING_TRACE_V1` with mandatory `DFW` fullscr
 subresource `(mip, slice)` bitmask granularity across `LOS`/`DC`/`DD2`/`MO2`/`MC`/`MXB`/`MR`/`MP`,
 and 8-slot `logToPhys` + bound PSO `[[color(k)]]` slot linkage in `MD2`)) +
 `Dxmt9CrossValidator` (`28` core-only theorems, `CROSS_TRACE_V1`, 5-stage composition theorem
-linking D3DBC/ABI/AIR/MSL/TBDR, tightened `analyzeShaderUsageForTbdr` in
-`dxmt9_tbdr_shader_usage.hpp`, and `dxmt9-shader-tbdr-cross-certified-spec`), `55` Lean-extracted TBDR
+linking D3DBC/ABI/AIR/MSL/TBDR with `irFusedReplacementValid` discharged directly by
+`validateCrossBundle_sound`, tightened `analyzeShaderUsageForTbdr` in
+`dxmt9_tbdr_shader_usage.hpp`, runtime gate `DXMT9_CERTIFY_CROSS=strict` enabled on
+`dxmt9-pass-lowering-certified-gpu-oracle-spec`, and `dxmt9-shader-tbdr-cross-certified-spec`),
+API/internal constant SSOT (`formal/specs/d3d9_api_constants.toml` generating
+`Dxmt9Semantics/ApiConstants.lean`, `dxmt9_api_constants.generated.hpp`, and PE SDK
+`static_assert` pins in `d3d9.dll` for both x64 and x86), `55` Lean-extracted TBDR
 kernels (`530` core-only theorems in `Dxmt9Semantics`), single-source Metal 4 emission helpers,
 `7` core pass-lowering files registered under `@formal-binding` in `formal/MANIFEST.toml`,
 runtime gate `DXMT9_CERTIFY_TBDR=strict` (`dxmt9-pass-lowering-certified-gpu-oracle-spec`), and

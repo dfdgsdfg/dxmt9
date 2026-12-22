@@ -2,6 +2,9 @@
 
 // @formal-binding: domain=pass_lowering lean=Dxmt9CrossValidator.TileEquivProof
 
+#include "dxmt9/core.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -90,5 +93,42 @@ struct CrossTraceInput {
 std::string extractPreIrSectionFromAirTrace(std::string_view airTraceV1Text);
 
 std::string serializeCrossTraceV1(const CrossTraceInput& input);
+
+enum class RuntimeCrossCertifyMode : std::uint8_t {
+  Off = 0,
+  Log = 1,
+  Strict = 2,
+};
+
+struct RuntimeCrossCertifyStats {
+  std::uint64_t validated = 0u;
+  std::uint64_t rejected = 0u;
+  std::uint64_t validatorErrors = 0u;
+};
+
+struct RuntimeCrossDrawCapture {
+  std::uint64_t opId = 0u;
+  core::ShaderRef psRef{};
+  drawshader::ShaderSourceContext sourceCtx{};
+  bool fastMath = true;
+  CrossShaderUsageClaim usageClaim{};
+  CrossTbdrDrawContext tbdrCtx{};
+};
+
+struct RuntimeCrossCertifyCapture {
+  std::vector<RuntimeCrossDrawCapture> draws;
+
+  void reset() noexcept { draws.clear(); }
+  bool empty() const noexcept { return draws.empty(); }
+};
+
+RuntimeCrossCertifyMode runtimeCrossCertifyMode() noexcept;
+std::string resolveRuntimeCrossValidatorPath();
+CrossValidatorVerdict certifyRuntimeCrossTrace(std::string_view traceV1Text);
+bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
+                                std::string_view loweringTraceText,
+                                RuntimeCrossCertifyMode mode);
+RuntimeCrossCertifyStats runtimeCrossCertifyStats() noexcept;
+void resetRuntimeCrossCertifyStatsForTest() noexcept;
 
 }  // namespace dxmt9::direct_wire

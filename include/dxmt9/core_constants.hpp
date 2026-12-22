@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dxmt9/generated/dxmt9_api_constants.generated.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -713,6 +715,108 @@ static_assert(SAMP_ELEMENT_INDEX == 12, "D3DSAMP_ELEMENTINDEX = 12");
 static_assert(SAMP_DMAP_OFFSET == 13, "D3DSAMP_DMAPOFFSET = 13");
 static_assert(SAMP_DMAP_OFFSET < kMaxSamplerStates,
               "SamplerStateTable must contain every D3DSAMP_* ordinal");
+
+// Compile-time pins locking core constants against the SSOT generated from
+// formal/specs/d3d9_api_constants.toml (shared with Lean 4 and PE SDK asserts).
+static_assert(UsageTexture == ::dxmt9::api_constants::kCoreUsageTexture);
+static_assert(UsageRenderTarget == ::dxmt9::api_constants::kCoreUsageRenderTarget);
+static_assert(UsageDepthStencil == ::dxmt9::api_constants::kCoreUsageDepthStencil);
+static_assert(UsageDynamic == ::dxmt9::api_constants::kCoreUsageDynamic);
+static_assert(UsageAutoGenMipmap == ::dxmt9::api_constants::kCoreUsageAutoGenMipmap);
+static_assert(UsageVertexBuffer == ::dxmt9::api_constants::kCoreUsageVertexBuffer);
+static_assert(UsageIndexBuffer == ::dxmt9::api_constants::kCoreUsageIndexBuffer);
+static_assert(UsageWriteOnly == ::dxmt9::api_constants::kCoreUsageWriteOnly);
+static_assert(UsageDiscard == ::dxmt9::api_constants::kCoreUsageDiscard);
+static_assert(UsageNoOverwrite == ::dxmt9::api_constants::kCoreUsageNoOverwrite);
+static_assert(UsageQueryPostPixelShaderBlending ==
+              ::dxmt9::api_constants::kCoreUsageQueryPostPixelShaderBlending);
+static_assert(UsageReadOnly == ::dxmt9::api_constants::kCoreUsageReadOnly);
+static_assert(RS_Z_ENABLE == ::dxmt9::api_constants::kD3DRS_ZENABLE);
+static_assert(RS_FILL_MODE == ::dxmt9::api_constants::kD3DRS_FILLMODE);
+static_assert(RS_SHADE_MODE == ::dxmt9::api_constants::kD3DRS_SHADEMODE);
+static_assert(RS_Z_WRITE_ENABLE == ::dxmt9::api_constants::kD3DRS_ZWRITEENABLE);
+static_assert(RS_ALPHA_TEST_ENABLE == ::dxmt9::api_constants::kD3DRS_ALPHATESTENABLE);
+static_assert(RS_SRC_BLEND == ::dxmt9::api_constants::kD3DRS_SRCBLEND);
+static_assert(RS_DEST_BLEND == ::dxmt9::api_constants::kD3DRS_DESTBLEND);
+static_assert(RS_CULL_MODE == ::dxmt9::api_constants::kD3DRS_CULLMODE);
+static_assert(RS_Z_FUNC == ::dxmt9::api_constants::kD3DRS_ZFUNC);
+static_assert(RS_ALPHA_REF == ::dxmt9::api_constants::kD3DRS_ALPHAREF);
+static_assert(RS_ALPHA_FUNC == ::dxmt9::api_constants::kD3DRS_ALPHAFUNC);
+static_assert(RS_ALPHABLEND_ENABLE == ::dxmt9::api_constants::kD3DRS_ALPHABLENDENABLE);
+static_assert(RS_STENCIL_ENABLE == ::dxmt9::api_constants::kD3DRS_STENCILENABLE);
+static_assert(RS_STENCIL_FAIL == ::dxmt9::api_constants::kD3DRS_STENCILFAIL);
+static_assert(RS_STENCIL_ZFAIL == ::dxmt9::api_constants::kD3DRS_STENCILZFAIL);
+static_assert(RS_STENCIL_PASS == ::dxmt9::api_constants::kD3DRS_STENCILPASS);
+static_assert(RS_STENCIL_FUNC == ::dxmt9::api_constants::kD3DRS_STENCILFUNC);
+static_assert(RS_STENCIL_REF == ::dxmt9::api_constants::kD3DRS_STENCILREF);
+static_assert(RS_STENCIL_MASK == ::dxmt9::api_constants::kD3DRS_STENCILMASK);
+static_assert(RS_STENCIL_WRITEMASK == ::dxmt9::api_constants::kD3DRS_STENCILWRITEMASK);
+static_assert(RS_TEXTURE_FACTOR == ::dxmt9::api_constants::kD3DRS_TEXTUREFACTOR);
+static_assert(RS_COLOR_WRITE_ENABLE == ::dxmt9::api_constants::kD3DRS_COLORWRITEENABLE);
+static_assert(RS_COLOR_WRITE_ENABLE1 == ::dxmt9::api_constants::kD3DRS_COLORWRITEENABLE1);
+static_assert(RS_COLOR_WRITE_ENABLE2 == ::dxmt9::api_constants::kD3DRS_COLORWRITEENABLE2);
+static_assert(RS_COLOR_WRITE_ENABLE3 == ::dxmt9::api_constants::kD3DRS_COLORWRITEENABLE3);
+static_assert(RS_BLEND_OP == ::dxmt9::api_constants::kD3DRS_BLENDOP);
+static_assert(RS_SCISSOR_TEST_ENABLE == ::dxmt9::api_constants::kD3DRS_SCISSORTESTENABLE);
+static_assert(RS_SLOPE_SCALE_DEPTH_BIAS == ::dxmt9::api_constants::kD3DRS_SLOPESCALEDEPTHBIAS);
+static_assert(RS_TWO_SIDED_STENCIL_MODE == ::dxmt9::api_constants::kD3DRS_TWOSIDEDSTENCILMODE);
+static_assert(RS_STENCIL_CCW_FAIL == ::dxmt9::api_constants::kD3DRS_CCW_STENCILFAIL);
+static_assert(RS_STENCIL_CCW_ZFAIL == ::dxmt9::api_constants::kD3DRS_CCW_STENCILZFAIL);
+static_assert(RS_STENCIL_CCW_PASS == ::dxmt9::api_constants::kD3DRS_CCW_STENCILPASS);
+static_assert(RS_STENCIL_CCW_FUNC == ::dxmt9::api_constants::kD3DRS_CCW_STENCILFUNC);
+static_assert(RS_BLEND_FACTOR == ::dxmt9::api_constants::kD3DRS_BLENDFACTOR);
+static_assert(RS_SRGB_WRITE_ENABLE == ::dxmt9::api_constants::kD3DRS_SRGBWRITEENABLE);
+static_assert(RS_DEPTH_BIAS == ::dxmt9::api_constants::kD3DRS_DEPTHBIAS);
+static_assert(RS_SEPARATE_ALPHA_BLEND_ENABLE ==
+              ::dxmt9::api_constants::kD3DRS_SEPARATEALPHABLENDENABLE);
+static_assert(RS_SRC_BLEND_ALPHA == ::dxmt9::api_constants::kD3DRS_SRCBLENDALPHA);
+static_assert(RS_DEST_BLEND_ALPHA == ::dxmt9::api_constants::kD3DRS_DESTBLENDALPHA);
+static_assert(RS_BLEND_OP_ALPHA == ::dxmt9::api_constants::kD3DRS_BLENDOPALPHA);
+static_assert(TSS_COLOR_OP == ::dxmt9::api_constants::kD3DTSS_COLOROP);
+static_assert(TSS_COLOR_ARG1 == ::dxmt9::api_constants::kD3DTSS_COLORARG1);
+static_assert(TSS_COLOR_ARG2 == ::dxmt9::api_constants::kD3DTSS_COLORARG2);
+static_assert(TSS_ALPHA_OP == ::dxmt9::api_constants::kD3DTSS_ALPHAOP);
+static_assert(TSS_ALPHA_ARG1 == ::dxmt9::api_constants::kD3DTSS_ALPHAARG1);
+static_assert(TSS_ALPHA_ARG2 == ::dxmt9::api_constants::kD3DTSS_ALPHAARG2);
+static_assert(TSS_TEXCOORD_INDEX == ::dxmt9::api_constants::kD3DTSS_TEXCOORDINDEX);
+static_assert(TSS_TEXTURE_TRANSFORM_FLAGS ==
+              ::dxmt9::api_constants::kD3DTSS_TEXTURETRANSFORMFLAGS);
+static_assert(TSS_COLOR_ARG0 == ::dxmt9::api_constants::kD3DTSS_COLORARG0);
+static_assert(TSS_ALPHA_ARG0 == ::dxmt9::api_constants::kD3DTSS_ALPHAARG0);
+static_assert(TSS_RESULT_ARG == ::dxmt9::api_constants::kD3DTSS_RESULTARG);
+static_assert(TSS_CONSTANT == ::dxmt9::api_constants::kD3DTSS_CONSTANT);
+static_assert(SAMP_ADDRESS_U == ::dxmt9::api_constants::kD3DSAMP_ADDRESSU);
+static_assert(SAMP_ADDRESS_V == ::dxmt9::api_constants::kD3DSAMP_ADDRESSV);
+static_assert(SAMP_ADDRESS_W == ::dxmt9::api_constants::kD3DSAMP_ADDRESSW);
+static_assert(SAMP_BORDER_COLOR == ::dxmt9::api_constants::kD3DSAMP_BORDERCOLOR);
+static_assert(SAMP_MAG_FILTER == ::dxmt9::api_constants::kD3DSAMP_MAGFILTER);
+static_assert(SAMP_MIN_FILTER == ::dxmt9::api_constants::kD3DSAMP_MINFILTER);
+static_assert(SAMP_MIP_FILTER == ::dxmt9::api_constants::kD3DSAMP_MIPFILTER);
+static_assert(SAMP_MIPMAP_LOD_BIAS == ::dxmt9::api_constants::kD3DSAMP_MIPMAPLODBIAS);
+static_assert(SAMP_MAX_MIP_LEVEL == ::dxmt9::api_constants::kD3DSAMP_MAXMIPLEVEL);
+static_assert(SAMP_MAX_ANISOTROPY == ::dxmt9::api_constants::kD3DSAMP_MAXANISOTROPY);
+static_assert(SAMP_SRGB_TEXTURE == ::dxmt9::api_constants::kD3DSAMP_SRGBTEXTURE);
+static_assert(SAMP_ELEMENT_INDEX == ::dxmt9::api_constants::kD3DSAMP_ELEMENTINDEX);
+static_assert(SAMP_DMAP_OFFSET == ::dxmt9::api_constants::kD3DSAMP_DMAPOFFSET);
+static_assert(static_cast<u32>(TextureOp::Disable) == ::dxmt9::api_constants::kD3DTOP_DISABLE);
+static_assert(static_cast<u32>(TextureOp::Modulate) == ::dxmt9::api_constants::kD3DTOP_MODULATE);
+static_assert(static_cast<u32>(TextureOp::BumpEnvMap) ==
+              ::dxmt9::api_constants::kD3DTOP_BUMPENVMAP);
+static_assert(static_cast<u32>(TextureOp::BumpEnvMapLuminance) ==
+              ::dxmt9::api_constants::kD3DTOP_BUMPENVMAPLUMINANCE);
+static_assert(static_cast<u32>(CompareFunc::Never) == ::dxmt9::api_constants::kD3DCMP_NEVER);
+static_assert(static_cast<u32>(CompareFunc::LessEqual) ==
+              ::dxmt9::api_constants::kD3DCMP_LESSEQUAL);
+static_assert(static_cast<u32>(CompareFunc::Always) == ::dxmt9::api_constants::kD3DCMP_ALWAYS);
+static_assert(static_cast<u32>(BlendFactor::Zero) == ::dxmt9::api_constants::kD3DBLEND_ZERO);
+static_assert(static_cast<u32>(BlendFactor::One) == ::dxmt9::api_constants::kD3DBLEND_ONE);
+static_assert(static_cast<u32>(BlendOp::Add) == ::dxmt9::api_constants::kD3DBLENDOP_ADD);
+static_assert(static_cast<u32>(CullMode::None) == ::dxmt9::api_constants::kD3DCULL_NONE);
+static_assert(static_cast<u32>(CullMode::Cw) == ::dxmt9::api_constants::kD3DCULL_CW);
+static_assert(static_cast<u32>(CullMode::Ccw) == ::dxmt9::api_constants::kD3DCULL_CCW);
+static_assert(static_cast<u32>(ShadeMode::Flat) == ::dxmt9::api_constants::kD3DSHADE_FLAT);
+static_assert(static_cast<u32>(ShadeMode::Gouraud) == ::dxmt9::api_constants::kD3DSHADE_GOURAUD);
+static_assert(static_cast<u32>(ShadeMode::Phong) == ::dxmt9::api_constants::kD3DSHADE_PHONG);
 
 inline constexpr u32 QUERY_GETDATA_FLUSH = 1u << 0;
 

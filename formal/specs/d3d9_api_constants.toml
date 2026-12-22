@@ -1,0 +1,2101 @@
+# Single Source of Truth (SSOT) for D3D9 API, D3DBC, and internal dxmt9 constants.
+# Consumed by `formal/generator/gen_api_constants.py` to generate:
+#   - formal/lean/Dxmt9Semantics/ApiConstants.lean
+#   - include/dxmt9/generated/dxmt9_api_constants.generated.hpp
+#   - src/d3d9/pe/generated/d3d9_pe_sdk_constants_assert.generated.inc
+#
+# Every entry with `sdk = "..."` is pinned at compile time against MinGW/Windows
+# `<d3d9.h>` / `<d3d9types.h>` in `d3d9.dll` (both x64 and x86 WoW64 builds).
+
+[meta]
+schema = "dxmt9.api-constants.v1"
+
+# --- D3D9 Render States (D3DRS_*) ---
+[[constant]]
+name = "kD3DRS_ZENABLE"
+value = 7
+sdk = "D3DRS_ZENABLE"
+
+[[constant]]
+name = "kD3DRS_FILLMODE"
+value = 8
+sdk = "D3DRS_FILLMODE"
+
+[[constant]]
+name = "kD3DRS_SHADEMODE"
+value = 9
+sdk = "D3DRS_SHADEMODE"
+
+[[constant]]
+name = "kD3DRS_ZWRITEENABLE"
+value = 14
+sdk = "D3DRS_ZWRITEENABLE"
+
+[[constant]]
+name = "kD3DRS_ALPHATESTENABLE"
+value = 15
+sdk = "D3DRS_ALPHATESTENABLE"
+
+[[constant]]
+name = "kD3DRS_LASTPIXEL"
+value = 16
+sdk = "D3DRS_LASTPIXEL"
+
+[[constant]]
+name = "kD3DRS_SRCBLEND"
+value = 19
+sdk = "D3DRS_SRCBLEND"
+
+[[constant]]
+name = "kD3DRS_DESTBLEND"
+value = 20
+sdk = "D3DRS_DESTBLEND"
+
+[[constant]]
+name = "kD3DRS_CULLMODE"
+value = 22
+sdk = "D3DRS_CULLMODE"
+
+[[constant]]
+name = "kD3DRS_ZFUNC"
+value = 23
+sdk = "D3DRS_ZFUNC"
+
+[[constant]]
+name = "kD3DRS_ALPHAREF"
+value = 24
+sdk = "D3DRS_ALPHAREF"
+
+[[constant]]
+name = "kD3DRS_ALPHAFUNC"
+value = 25
+sdk = "D3DRS_ALPHAFUNC"
+
+[[constant]]
+name = "kD3DRS_DITHERENABLE"
+value = 26
+sdk = "D3DRS_DITHERENABLE"
+
+[[constant]]
+name = "kD3DRS_ALPHABLENDENABLE"
+value = 27
+sdk = "D3DRS_ALPHABLENDENABLE"
+
+[[constant]]
+name = "kD3DRS_FOGENABLE"
+value = 28
+sdk = "D3DRS_FOGENABLE"
+
+[[constant]]
+name = "kD3DRS_SPECULARENABLE"
+value = 29
+sdk = "D3DRS_SPECULARENABLE"
+
+[[constant]]
+name = "kD3DRS_FOGCOLOR"
+value = 34
+sdk = "D3DRS_FOGCOLOR"
+
+[[constant]]
+name = "kD3DRS_FOGTABLEMODE"
+value = 35
+sdk = "D3DRS_FOGTABLEMODE"
+
+[[constant]]
+name = "kD3DRS_FOGSTART"
+value = 36
+sdk = "D3DRS_FOGSTART"
+
+[[constant]]
+name = "kD3DRS_FOGEND"
+value = 37
+sdk = "D3DRS_FOGEND"
+
+[[constant]]
+name = "kD3DRS_FOGDENSITY"
+value = 38
+sdk = "D3DRS_FOGDENSITY"
+
+[[constant]]
+name = "kD3DRS_RANGEFOGENABLE"
+value = 48
+sdk = "D3DRS_RANGEFOGENABLE"
+
+[[constant]]
+name = "kD3DRS_STENCILENABLE"
+value = 52
+sdk = "D3DRS_STENCILENABLE"
+
+[[constant]]
+name = "kD3DRS_STENCILFAIL"
+value = 53
+sdk = "D3DRS_STENCILFAIL"
+
+[[constant]]
+name = "kD3DRS_STENCILZFAIL"
+value = 54
+sdk = "D3DRS_STENCILZFAIL"
+
+[[constant]]
+name = "kD3DRS_STENCILPASS"
+value = 55
+sdk = "D3DRS_STENCILPASS"
+
+[[constant]]
+name = "kD3DRS_STENCILFUNC"
+value = 56
+sdk = "D3DRS_STENCILFUNC"
+
+[[constant]]
+name = "kD3DRS_STENCILREF"
+value = 57
+sdk = "D3DRS_STENCILREF"
+
+[[constant]]
+name = "kD3DRS_STENCILMASK"
+value = 58
+sdk = "D3DRS_STENCILMASK"
+
+[[constant]]
+name = "kD3DRS_STENCILWRITEMASK"
+value = 59
+sdk = "D3DRS_STENCILWRITEMASK"
+
+[[constant]]
+name = "kD3DRS_TEXTUREFACTOR"
+value = 60
+sdk = "D3DRS_TEXTUREFACTOR"
+
+[[constant]]
+name = "kD3DRS_WRAP0"
+value = 128
+sdk = "D3DRS_WRAP0"
+
+[[constant]]
+name = "kD3DRS_WRAP1"
+value = 129
+sdk = "D3DRS_WRAP1"
+
+[[constant]]
+name = "kD3DRS_WRAP2"
+value = 130
+sdk = "D3DRS_WRAP2"
+
+[[constant]]
+name = "kD3DRS_WRAP3"
+value = 131
+sdk = "D3DRS_WRAP3"
+
+[[constant]]
+name = "kD3DRS_WRAP4"
+value = 132
+sdk = "D3DRS_WRAP4"
+
+[[constant]]
+name = "kD3DRS_WRAP5"
+value = 133
+sdk = "D3DRS_WRAP5"
+
+[[constant]]
+name = "kD3DRS_WRAP6"
+value = 134
+sdk = "D3DRS_WRAP6"
+
+[[constant]]
+name = "kD3DRS_WRAP7"
+value = 135
+sdk = "D3DRS_WRAP7"
+
+[[constant]]
+name = "kD3DRS_CLIPPING"
+value = 136
+sdk = "D3DRS_CLIPPING"
+
+[[constant]]
+name = "kD3DRS_LIGHTING"
+value = 137
+sdk = "D3DRS_LIGHTING"
+
+[[constant]]
+name = "kD3DRS_AMBIENT"
+value = 139
+sdk = "D3DRS_AMBIENT"
+
+[[constant]]
+name = "kD3DRS_FOGVERTEXMODE"
+value = 140
+sdk = "D3DRS_FOGVERTEXMODE"
+
+[[constant]]
+name = "kD3DRS_COLORVERTEX"
+value = 141
+sdk = "D3DRS_COLORVERTEX"
+
+[[constant]]
+name = "kD3DRS_LOCALVIEWER"
+value = 142
+sdk = "D3DRS_LOCALVIEWER"
+
+[[constant]]
+name = "kD3DRS_NORMALIZENORMALS"
+value = 143
+sdk = "D3DRS_NORMALIZENORMALS"
+
+[[constant]]
+name = "kD3DRS_DIFFUSEMATERIALSOURCE"
+value = 145
+sdk = "D3DRS_DIFFUSEMATERIALSOURCE"
+
+[[constant]]
+name = "kD3DRS_SPECULARMATERIALSOURCE"
+value = 146
+sdk = "D3DRS_SPECULARMATERIALSOURCE"
+
+[[constant]]
+name = "kD3DRS_AMBIENTMATERIALSOURCE"
+value = 147
+sdk = "D3DRS_AMBIENTMATERIALSOURCE"
+
+[[constant]]
+name = "kD3DRS_EMISSIVEMATERIALSOURCE"
+value = 148
+sdk = "D3DRS_EMISSIVEMATERIALSOURCE"
+
+[[constant]]
+name = "kD3DRS_VERTEXBLEND"
+value = 151
+sdk = "D3DRS_VERTEXBLEND"
+
+[[constant]]
+name = "kD3DRS_CLIPPLANEENABLE"
+value = 152
+sdk = "D3DRS_CLIPPLANEENABLE"
+
+[[constant]]
+name = "kD3DRS_POINTSIZE"
+value = 154
+sdk = "D3DRS_POINTSIZE"
+
+[[constant]]
+name = "kD3DRS_POINTSIZE_MIN"
+value = 155
+sdk = "D3DRS_POINTSIZE_MIN"
+
+[[constant]]
+name = "kD3DRS_POINTSPRITEENABLE"
+value = 156
+sdk = "D3DRS_POINTSPRITEENABLE"
+
+[[constant]]
+name = "kD3DRS_POINTSCALEENABLE"
+value = 157
+sdk = "D3DRS_POINTSCALEENABLE"
+
+[[constant]]
+name = "kD3DRS_POINTSCALE_A"
+value = 158
+sdk = "D3DRS_POINTSCALE_A"
+
+[[constant]]
+name = "kD3DRS_POINTSCALE_B"
+value = 159
+sdk = "D3DRS_POINTSCALE_B"
+
+[[constant]]
+name = "kD3DRS_POINTSCALE_C"
+value = 160
+sdk = "D3DRS_POINTSCALE_C"
+
+[[constant]]
+name = "kD3DRS_MULTISAMPLEANTIALIAS"
+value = 161
+sdk = "D3DRS_MULTISAMPLEANTIALIAS"
+
+[[constant]]
+name = "kD3DRS_MULTISAMPLEMASK"
+value = 162
+sdk = "D3DRS_MULTISAMPLEMASK"
+
+[[constant]]
+name = "kD3DRS_PATCHEDGESTYLE"
+value = 163
+sdk = "D3DRS_PATCHEDGESTYLE"
+
+[[constant]]
+name = "kD3DRS_POINTSIZE_MAX"
+value = 166
+sdk = "D3DRS_POINTSIZE_MAX"
+
+[[constant]]
+name = "kD3DRS_INDEXEDVERTEXBLENDENABLE"
+value = 167
+sdk = "D3DRS_INDEXEDVERTEXBLENDENABLE"
+
+[[constant]]
+name = "kD3DRS_COLORWRITEENABLE"
+value = 168
+sdk = "D3DRS_COLORWRITEENABLE"
+
+[[constant]]
+name = "kD3DRS_TWEENFACTOR"
+value = 170
+sdk = "D3DRS_TWEENFACTOR"
+
+[[constant]]
+name = "kD3DRS_BLENDOP"
+value = 171
+sdk = "D3DRS_BLENDOP"
+
+[[constant]]
+name = "kD3DRS_POSITIONDEGREE"
+value = 172
+sdk = "D3DRS_POSITIONDEGREE"
+
+[[constant]]
+name = "kD3DRS_NORMALDEGREE"
+value = 173
+sdk = "D3DRS_NORMALDEGREE"
+
+[[constant]]
+name = "kD3DRS_SCISSORTESTENABLE"
+value = 174
+sdk = "D3DRS_SCISSORTESTENABLE"
+
+[[constant]]
+name = "kD3DRS_SLOPESCALEDEPTHBIAS"
+value = 175
+sdk = "D3DRS_SLOPESCALEDEPTHBIAS"
+
+[[constant]]
+name = "kD3DRS_ANTIALIASEDLINEENABLE"
+value = 176
+sdk = "D3DRS_ANTIALIASEDLINEENABLE"
+
+[[constant]]
+name = "kD3DRS_MINTESSELLATIONLEVEL"
+value = 178
+sdk = "D3DRS_MINTESSELLATIONLEVEL"
+
+[[constant]]
+name = "kD3DRS_MAXTESSELLATIONLEVEL"
+value = 179
+sdk = "D3DRS_MAXTESSELLATIONLEVEL"
+
+[[constant]]
+name = "kD3DRS_ADAPTIVETESS_X"
+value = 180
+sdk = "D3DRS_ADAPTIVETESS_X"
+
+[[constant]]
+name = "kD3DRS_ADAPTIVETESS_Y"
+value = 181
+sdk = "D3DRS_ADAPTIVETESS_Y"
+
+[[constant]]
+name = "kD3DRS_ADAPTIVETESS_Z"
+value = 182
+sdk = "D3DRS_ADAPTIVETESS_Z"
+
+[[constant]]
+name = "kD3DRS_ADAPTIVETESS_W"
+value = 183
+sdk = "D3DRS_ADAPTIVETESS_W"
+
+[[constant]]
+name = "kD3DRS_ENABLEADAPTIVETESSELLATION"
+value = 184
+sdk = "D3DRS_ENABLEADAPTIVETESSELLATION"
+
+[[constant]]
+name = "kD3DRS_TWOSIDEDSTENCILMODE"
+value = 185
+sdk = "D3DRS_TWOSIDEDSTENCILMODE"
+
+[[constant]]
+name = "kD3DRS_CCW_STENCILFAIL"
+value = 186
+sdk = "D3DRS_CCW_STENCILFAIL"
+
+[[constant]]
+name = "kD3DRS_CCW_STENCILZFAIL"
+value = 187
+sdk = "D3DRS_CCW_STENCILZFAIL"
+
+[[constant]]
+name = "kD3DRS_CCW_STENCILPASS"
+value = 188
+sdk = "D3DRS_CCW_STENCILPASS"
+
+[[constant]]
+name = "kD3DRS_CCW_STENCILFUNC"
+value = 189
+sdk = "D3DRS_CCW_STENCILFUNC"
+
+[[constant]]
+name = "kD3DRS_COLORWRITEENABLE1"
+value = 190
+sdk = "D3DRS_COLORWRITEENABLE1"
+
+[[constant]]
+name = "kD3DRS_COLORWRITEENABLE2"
+value = 191
+sdk = "D3DRS_COLORWRITEENABLE2"
+
+[[constant]]
+name = "kD3DRS_COLORWRITEENABLE3"
+value = 192
+sdk = "D3DRS_COLORWRITEENABLE3"
+
+[[constant]]
+name = "kD3DRS_BLENDFACTOR"
+value = 193
+sdk = "D3DRS_BLENDFACTOR"
+
+[[constant]]
+name = "kD3DRS_SRGBWRITEENABLE"
+value = 194
+sdk = "D3DRS_SRGBWRITEENABLE"
+
+[[constant]]
+name = "kD3DRS_DEPTHBIAS"
+value = 195
+sdk = "D3DRS_DEPTHBIAS"
+
+[[constant]]
+name = "kD3DRS_WRAP8"
+value = 198
+sdk = "D3DRS_WRAP8"
+
+[[constant]]
+name = "kD3DRS_WRAP9"
+value = 199
+sdk = "D3DRS_WRAP9"
+
+[[constant]]
+name = "kD3DRS_WRAP10"
+value = 200
+sdk = "D3DRS_WRAP10"
+
+[[constant]]
+name = "kD3DRS_WRAP11"
+value = 201
+sdk = "D3DRS_WRAP11"
+
+[[constant]]
+name = "kD3DRS_WRAP12"
+value = 202
+sdk = "D3DRS_WRAP12"
+
+[[constant]]
+name = "kD3DRS_WRAP13"
+value = 203
+sdk = "D3DRS_WRAP13"
+
+[[constant]]
+name = "kD3DRS_WRAP14"
+value = 204
+sdk = "D3DRS_WRAP14"
+
+[[constant]]
+name = "kD3DRS_WRAP15"
+value = 205
+sdk = "D3DRS_WRAP15"
+
+[[constant]]
+name = "kD3DRS_SEPARATEALPHABLENDENABLE"
+value = 206
+sdk = "D3DRS_SEPARATEALPHABLENDENABLE"
+
+[[constant]]
+name = "kD3DRS_SRCBLENDALPHA"
+value = 207
+sdk = "D3DRS_SRCBLENDALPHA"
+
+[[constant]]
+name = "kD3DRS_DESTBLENDALPHA"
+value = 208
+sdk = "D3DRS_DESTBLENDALPHA"
+
+[[constant]]
+name = "kD3DRS_BLENDOPALPHA"
+value = 209
+sdk = "D3DRS_BLENDOPALPHA"
+
+# --- D3D9 Texture Stage States (D3DTSS_*) ---
+[[constant]]
+name = "kD3DTSS_COLOROP"
+value = 1
+sdk = "D3DTSS_COLOROP"
+
+[[constant]]
+name = "kD3DTSS_COLORARG1"
+value = 2
+sdk = "D3DTSS_COLORARG1"
+
+[[constant]]
+name = "kD3DTSS_COLORARG2"
+value = 3
+sdk = "D3DTSS_COLORARG2"
+
+[[constant]]
+name = "kD3DTSS_ALPHAOP"
+value = 4
+sdk = "D3DTSS_ALPHAOP"
+
+[[constant]]
+name = "kD3DTSS_ALPHAARG1"
+value = 5
+sdk = "D3DTSS_ALPHAARG1"
+
+[[constant]]
+name = "kD3DTSS_ALPHAARG2"
+value = 6
+sdk = "D3DTSS_ALPHAARG2"
+
+[[constant]]
+name = "kD3DTSS_BUMPENVMAT00"
+value = 7
+sdk = "D3DTSS_BUMPENVMAT00"
+
+[[constant]]
+name = "kD3DTSS_BUMPENVMAT01"
+value = 8
+sdk = "D3DTSS_BUMPENVMAT01"
+
+[[constant]]
+name = "kD3DTSS_BUMPENVMAT10"
+value = 9
+sdk = "D3DTSS_BUMPENVMAT10"
+
+[[constant]]
+name = "kD3DTSS_BUMPENVMAT11"
+value = 10
+sdk = "D3DTSS_BUMPENVMAT11"
+
+[[constant]]
+name = "kD3DTSS_TEXCOORDINDEX"
+value = 11
+sdk = "D3DTSS_TEXCOORDINDEX"
+
+[[constant]]
+name = "kD3DTSS_BUMPENVLSCALE"
+value = 22
+sdk = "D3DTSS_BUMPENVLSCALE"
+
+[[constant]]
+name = "kD3DTSS_BUMPENVLOFFSET"
+value = 23
+sdk = "D3DTSS_BUMPENVLOFFSET"
+
+[[constant]]
+name = "kD3DTSS_TEXTURETRANSFORMFLAGS"
+value = 24
+sdk = "D3DTSS_TEXTURETRANSFORMFLAGS"
+
+[[constant]]
+name = "kD3DTSS_COLORARG0"
+value = 26
+sdk = "D3DTSS_COLORARG0"
+
+[[constant]]
+name = "kD3DTSS_ALPHAARG0"
+value = 27
+sdk = "D3DTSS_ALPHAARG0"
+
+[[constant]]
+name = "kD3DTSS_RESULTARG"
+value = 28
+sdk = "D3DTSS_RESULTARG"
+
+[[constant]]
+name = "kD3DTSS_CONSTANT"
+value = 32
+sdk = "D3DTSS_CONSTANT"
+
+# --- D3D9 Sampler States (D3DSAMP_*) ---
+[[constant]]
+name = "kD3DSAMP_ADDRESSU"
+value = 1
+sdk = "D3DSAMP_ADDRESSU"
+
+[[constant]]
+name = "kD3DSAMP_ADDRESSV"
+value = 2
+sdk = "D3DSAMP_ADDRESSV"
+
+[[constant]]
+name = "kD3DSAMP_ADDRESSW"
+value = 3
+sdk = "D3DSAMP_ADDRESSW"
+
+[[constant]]
+name = "kD3DSAMP_BORDERCOLOR"
+value = 4
+sdk = "D3DSAMP_BORDERCOLOR"
+
+[[constant]]
+name = "kD3DSAMP_MAGFILTER"
+value = 5
+sdk = "D3DSAMP_MAGFILTER"
+
+[[constant]]
+name = "kD3DSAMP_MINFILTER"
+value = 6
+sdk = "D3DSAMP_MINFILTER"
+
+[[constant]]
+name = "kD3DSAMP_MIPFILTER"
+value = 7
+sdk = "D3DSAMP_MIPFILTER"
+
+[[constant]]
+name = "kD3DSAMP_MIPMAPLODBIAS"
+value = 8
+sdk = "D3DSAMP_MIPMAPLODBIAS"
+
+[[constant]]
+name = "kD3DSAMP_MAXMIPLEVEL"
+value = 9
+sdk = "D3DSAMP_MAXMIPLEVEL"
+
+[[constant]]
+name = "kD3DSAMP_MAXANISOTROPY"
+value = 10
+sdk = "D3DSAMP_MAXANISOTROPY"
+
+[[constant]]
+name = "kD3DSAMP_SRGBTEXTURE"
+value = 11
+sdk = "D3DSAMP_SRGBTEXTURE"
+
+[[constant]]
+name = "kD3DSAMP_ELEMENTINDEX"
+value = 12
+sdk = "D3DSAMP_ELEMENTINDEX"
+
+[[constant]]
+name = "kD3DSAMP_DMAPOFFSET"
+value = 13
+sdk = "D3DSAMP_DMAPOFFSET"
+
+# --- D3D9 Enums & Flags ---
+[[constant]]
+name = "kD3DSBT_ALL"
+value = 1
+sdk = "D3DSBT_ALL"
+
+[[constant]]
+name = "kD3DSBT_PIXELSTATE"
+value = 2
+sdk = "D3DSBT_PIXELSTATE"
+
+[[constant]]
+name = "kD3DSBT_VERTEXSTATE"
+value = 3
+sdk = "D3DSBT_VERTEXSTATE"
+
+[[constant]]
+name = "kD3DCMP_NEVER"
+value = 1
+sdk = "D3DCMP_NEVER"
+
+[[constant]]
+name = "kD3DCMP_LESS"
+value = 2
+sdk = "D3DCMP_LESS"
+
+[[constant]]
+name = "kD3DCMP_EQUAL"
+value = 3
+sdk = "D3DCMP_EQUAL"
+
+[[constant]]
+name = "kD3DCMP_LESSEQUAL"
+value = 4
+sdk = "D3DCMP_LESSEQUAL"
+
+[[constant]]
+name = "kD3DCMP_GREATER"
+value = 5
+sdk = "D3DCMP_GREATER"
+
+[[constant]]
+name = "kD3DCMP_NOTEQUAL"
+value = 6
+sdk = "D3DCMP_NOTEQUAL"
+
+[[constant]]
+name = "kD3DCMP_GREATEREQUAL"
+value = 7
+sdk = "D3DCMP_GREATEREQUAL"
+
+[[constant]]
+name = "kD3DCMP_ALWAYS"
+value = 8
+sdk = "D3DCMP_ALWAYS"
+
+[[constant]]
+name = "kD3DBLEND_ZERO"
+value = 1
+sdk = "D3DBLEND_ZERO"
+
+[[constant]]
+name = "kD3DBLEND_ONE"
+value = 2
+sdk = "D3DBLEND_ONE"
+
+[[constant]]
+name = "kD3DBLEND_SRCCOLOR"
+value = 3
+sdk = "D3DBLEND_SRCCOLOR"
+
+[[constant]]
+name = "kD3DBLEND_INVSRCCOLOR"
+value = 4
+sdk = "D3DBLEND_INVSRCCOLOR"
+
+[[constant]]
+name = "kD3DBLEND_SRCALPHA"
+value = 5
+sdk = "D3DBLEND_SRCALPHA"
+
+[[constant]]
+name = "kD3DBLEND_INVSRCALPHA"
+value = 6
+sdk = "D3DBLEND_INVSRCALPHA"
+
+[[constant]]
+name = "kD3DBLEND_DESTALPHA"
+value = 7
+sdk = "D3DBLEND_DESTALPHA"
+
+[[constant]]
+name = "kD3DBLEND_INVDESTALPHA"
+value = 8
+sdk = "D3DBLEND_INVDESTALPHA"
+
+[[constant]]
+name = "kD3DBLEND_DESTCOLOR"
+value = 9
+sdk = "D3DBLEND_DESTCOLOR"
+
+[[constant]]
+name = "kD3DBLEND_INVDESTCOLOR"
+value = 10
+sdk = "D3DBLEND_INVDESTCOLOR"
+
+[[constant]]
+name = "kD3DBLEND_SRCALPHASAT"
+value = 11
+sdk = "D3DBLEND_SRCALPHASAT"
+
+[[constant]]
+name = "kD3DBLEND_BOTHSRCALPHA"
+value = 12
+sdk = "D3DBLEND_BOTHSRCALPHA"
+
+[[constant]]
+name = "kD3DBLEND_BOTHINVSRCALPHA"
+value = 13
+sdk = "D3DBLEND_BOTHINVSRCALPHA"
+
+[[constant]]
+name = "kD3DBLEND_BLENDFACTOR"
+value = 14
+sdk = "D3DBLEND_BLENDFACTOR"
+
+[[constant]]
+name = "kD3DBLEND_INVBLENDFACTOR"
+value = 15
+sdk = "D3DBLEND_INVBLENDFACTOR"
+
+[[constant]]
+name = "kD3DBLENDOP_ADD"
+value = 1
+sdk = "D3DBLENDOP_ADD"
+
+[[constant]]
+name = "kD3DBLENDOP_SUBTRACT"
+value = 2
+sdk = "D3DBLENDOP_SUBTRACT"
+
+[[constant]]
+name = "kD3DBLENDOP_REVSUBTRACT"
+value = 3
+sdk = "D3DBLENDOP_REVSUBTRACT"
+
+[[constant]]
+name = "kD3DBLENDOP_MIN"
+value = 4
+sdk = "D3DBLENDOP_MIN"
+
+[[constant]]
+name = "kD3DBLENDOP_MAX"
+value = 5
+sdk = "D3DBLENDOP_MAX"
+
+[[constant]]
+name = "kD3DCULL_NONE"
+value = 1
+sdk = "D3DCULL_NONE"
+
+[[constant]]
+name = "kD3DCULL_CW"
+value = 2
+sdk = "D3DCULL_CW"
+
+[[constant]]
+name = "kD3DCULL_CCW"
+value = 3
+sdk = "D3DCULL_CCW"
+
+[[constant]]
+name = "kD3DFILL_POINT"
+value = 1
+sdk = "D3DFILL_POINT"
+
+[[constant]]
+name = "kD3DFILL_WIREFRAME"
+value = 2
+sdk = "D3DFILL_WIREFRAME"
+
+[[constant]]
+name = "kD3DFILL_SOLID"
+value = 3
+sdk = "D3DFILL_SOLID"
+
+[[constant]]
+name = "kD3DSHADE_FLAT"
+value = 1
+sdk = "D3DSHADE_FLAT"
+
+[[constant]]
+name = "kD3DSHADE_GOURAUD"
+value = 2
+sdk = "D3DSHADE_GOURAUD"
+
+[[constant]]
+name = "kD3DSHADE_PHONG"
+value = 3
+sdk = "D3DSHADE_PHONG"
+
+[[constant]]
+name = "kD3DTOP_DISABLE"
+value = 1
+sdk = "D3DTOP_DISABLE"
+
+[[constant]]
+name = "kD3DTOP_SELECTARG1"
+value = 2
+sdk = "D3DTOP_SELECTARG1"
+
+[[constant]]
+name = "kD3DTOP_SELECTARG2"
+value = 3
+sdk = "D3DTOP_SELECTARG2"
+
+[[constant]]
+name = "kD3DTOP_MODULATE"
+value = 4
+sdk = "D3DTOP_MODULATE"
+
+[[constant]]
+name = "kD3DTOP_BUMPENVMAP"
+value = 22
+sdk = "D3DTOP_BUMPENVMAP"
+
+[[constant]]
+name = "kD3DTOP_BUMPENVMAPLUMINANCE"
+value = 23
+sdk = "D3DTOP_BUMPENVMAPLUMINANCE"
+
+[[constant]]
+name = "kD3DTA_DIFFUSE"
+value = 0
+sdk = "D3DTA_DIFFUSE"
+
+[[constant]]
+name = "kD3DTA_CURRENT"
+value = 1
+sdk = "D3DTA_CURRENT"
+
+[[constant]]
+name = "kD3DTA_TEXTURE"
+value = 2
+sdk = "D3DTA_TEXTURE"
+
+[[constant]]
+name = "kD3DTA_TFACTOR"
+value = 3
+sdk = "D3DTA_TFACTOR"
+
+[[constant]]
+name = "kD3DTADDRESS_WRAP"
+value = 1
+sdk = "D3DTADDRESS_WRAP"
+
+[[constant]]
+name = "kD3DTADDRESS_MIRROR"
+value = 2
+sdk = "D3DTADDRESS_MIRROR"
+
+[[constant]]
+name = "kD3DTADDRESS_CLAMP"
+value = 3
+sdk = "D3DTADDRESS_CLAMP"
+
+[[constant]]
+name = "kD3DTADDRESS_BORDER"
+value = 4
+sdk = "D3DTADDRESS_BORDER"
+
+[[constant]]
+name = "kD3DTADDRESS_MIRRORONCE"
+value = 5
+sdk = "D3DTADDRESS_MIRRORONCE"
+
+[[constant]]
+name = "kD3DTEXF_NONE"
+value = 0
+sdk = "D3DTEXF_NONE"
+
+[[constant]]
+name = "kD3DTEXF_POINT"
+value = 1
+sdk = "D3DTEXF_POINT"
+
+[[constant]]
+name = "kD3DTEXF_LINEAR"
+value = 2
+sdk = "D3DTEXF_LINEAR"
+
+[[constant]]
+name = "kD3DTEXF_ANISOTROPIC"
+value = 3
+sdk = "D3DTEXF_ANISOTROPIC"
+
+[[constant]]
+name = "kD3DPOOL_DEFAULT"
+value = 0
+sdk = "D3DPOOL_DEFAULT"
+
+[[constant]]
+name = "kD3DPOOL_MANAGED"
+value = 1
+sdk = "D3DPOOL_MANAGED"
+
+[[constant]]
+name = "kD3DPOOL_SYSTEMMEM"
+value = 2
+sdk = "D3DPOOL_SYSTEMMEM"
+
+[[constant]]
+name = "kD3DPOOL_SCRATCH"
+value = 3
+sdk = "D3DPOOL_SCRATCH"
+
+[[constant]]
+name = "kD3DUSAGE_RENDERTARGET"
+value = 0x00000001
+sdk = "D3DUSAGE_RENDERTARGET"
+
+[[constant]]
+name = "kD3DUSAGE_DEPTHSTENCIL"
+value = 0x00000002
+sdk = "D3DUSAGE_DEPTHSTENCIL"
+
+[[constant]]
+name = "kD3DUSAGE_WRITEONLY"
+value = 0x00000008
+sdk = "D3DUSAGE_WRITEONLY"
+
+[[constant]]
+name = "kD3DUSAGE_DYNAMIC"
+value = 0x00000200
+sdk = "D3DUSAGE_DYNAMIC"
+
+[[constant]]
+name = "kD3DUSAGE_AUTOGENMIPMAP"
+value = 0x00000400
+sdk = "D3DUSAGE_AUTOGENMIPMAP"
+
+[[constant]]
+name = "kD3DLOCK_READONLY"
+value = 0x00000010
+sdk = "D3DLOCK_READONLY"
+
+[[constant]]
+name = "kD3DLOCK_NOSYSLOCK"
+value = 0x00000800
+sdk = "D3DLOCK_NOSYSLOCK"
+
+[[constant]]
+name = "kD3DLOCK_NOOVERWRITE"
+value = 0x00001000
+sdk = "D3DLOCK_NOOVERWRITE"
+
+[[constant]]
+name = "kD3DLOCK_DISCARD"
+value = 0x00002000
+sdk = "D3DLOCK_DISCARD"
+
+[[constant]]
+name = "kD3DLOCK_DONOTWAIT"
+value = 0x00004000
+sdk = "D3DLOCK_DONOTWAIT"
+
+[[constant]]
+name = "kD3DLOCK_NO_DIRTY_UPDATE"
+value = 0x00008000
+sdk = "D3DLOCK_NO_DIRTY_UPDATE"
+
+[[constant]]
+name = "kD3DPT_POINTLIST"
+value = 1
+sdk = "D3DPT_POINTLIST"
+
+[[constant]]
+name = "kD3DPT_LINELIST"
+value = 2
+sdk = "D3DPT_LINELIST"
+
+[[constant]]
+name = "kD3DPT_LINESTRIP"
+value = 3
+sdk = "D3DPT_LINESTRIP"
+
+[[constant]]
+name = "kD3DPT_TRIANGLELIST"
+value = 4
+sdk = "D3DPT_TRIANGLELIST"
+
+[[constant]]
+name = "kD3DPT_TRIANGLESTRIP"
+value = 5
+sdk = "D3DPT_TRIANGLESTRIP"
+
+[[constant]]
+name = "kD3DPT_TRIANGLEFAN"
+value = 6
+sdk = "D3DPT_TRIANGLEFAN"
+
+[[constant]]
+name = "kD3DCLEAR_TARGET"
+value = 1
+sdk = "D3DCLEAR_TARGET"
+
+[[constant]]
+name = "kD3DCLEAR_ZBUFFER"
+value = 2
+sdk = "D3DCLEAR_ZBUFFER"
+
+[[constant]]
+name = "kD3DCLEAR_STENCIL"
+value = 4
+sdk = "D3DCLEAR_STENCIL"
+
+[[constant]]
+name = "kD3DDECLUSAGE_POSITION"
+value = 0
+sdk = "D3DDECLUSAGE_POSITION"
+
+[[constant]]
+name = "kD3DDECLUSAGE_BLENDWEIGHT"
+value = 1
+sdk = "D3DDECLUSAGE_BLENDWEIGHT"
+
+[[constant]]
+name = "kD3DDECLUSAGE_BLENDINDICES"
+value = 2
+sdk = "D3DDECLUSAGE_BLENDINDICES"
+
+[[constant]]
+name = "kD3DDECLUSAGE_NORMAL"
+value = 3
+sdk = "D3DDECLUSAGE_NORMAL"
+
+[[constant]]
+name = "kD3DDECLUSAGE_PSIZE"
+value = 4
+sdk = "D3DDECLUSAGE_PSIZE"
+
+[[constant]]
+name = "kD3DDECLUSAGE_TEXCOORD"
+value = 5
+sdk = "D3DDECLUSAGE_TEXCOORD"
+
+[[constant]]
+name = "kD3DDECLUSAGE_TANGENT"
+value = 6
+sdk = "D3DDECLUSAGE_TANGENT"
+
+[[constant]]
+name = "kD3DDECLUSAGE_BINORMAL"
+value = 7
+sdk = "D3DDECLUSAGE_BINORMAL"
+
+[[constant]]
+name = "kD3DDECLUSAGE_TESSFACTOR"
+value = 8
+sdk = "D3DDECLUSAGE_TESSFACTOR"
+
+[[constant]]
+name = "kD3DDECLUSAGE_POSITIONT"
+value = 9
+sdk = "D3DDECLUSAGE_POSITIONT"
+
+[[constant]]
+name = "kD3DDECLUSAGE_COLOR"
+value = 10
+sdk = "D3DDECLUSAGE_COLOR"
+
+[[constant]]
+name = "kD3DDECLUSAGE_FOG"
+value = 11
+sdk = "D3DDECLUSAGE_FOG"
+
+[[constant]]
+name = "kD3DDECLUSAGE_DEPTH"
+value = 12
+sdk = "D3DDECLUSAGE_DEPTH"
+
+[[constant]]
+name = "kD3DDECLUSAGE_SAMPLE"
+value = 13
+sdk = "D3DDECLUSAGE_SAMPLE"
+
+# --- D3D9 Pixel Formats (D3DFMT_*) ---
+[[constant]]
+name = "kD3DFMT_UNKNOWN"
+value = 0
+sdk = "D3DFMT_UNKNOWN"
+
+[[constant]]
+name = "kD3DFMT_A8R8G8B8"
+value = 21
+sdk = "D3DFMT_A8R8G8B8"
+
+[[constant]]
+name = "kD3DFMT_X8R8G8B8"
+value = 22
+sdk = "D3DFMT_X8R8G8B8"
+
+[[constant]]
+name = "kD3DFMT_R5G6B5"
+value = 23
+sdk = "D3DFMT_R5G6B5"
+
+[[constant]]
+name = "kD3DFMT_A1R5G5B5"
+value = 25
+sdk = "D3DFMT_A1R5G5B5"
+
+[[constant]]
+name = "kD3DFMT_A4R4G4B4"
+value = 26
+sdk = "D3DFMT_A4R4G4B4"
+
+[[constant]]
+name = "kD3DFMT_A8"
+value = 28
+sdk = "D3DFMT_A8"
+
+[[constant]]
+name = "kD3DFMT_A2B10G10R10"
+value = 31
+sdk = "D3DFMT_A2B10G10R10"
+
+[[constant]]
+name = "kD3DFMT_A8B8G8R8"
+value = 32
+sdk = "D3DFMT_A8B8G8R8"
+
+[[constant]]
+name = "kD3DFMT_X8B8G8R8"
+value = 33
+sdk = "D3DFMT_X8B8G8R8"
+
+[[constant]]
+name = "kD3DFMT_G16R16"
+value = 34
+sdk = "D3DFMT_G16R16"
+
+[[constant]]
+name = "kD3DFMT_A2R10G10B10"
+value = 35
+sdk = "D3DFMT_A2R10G10B10"
+
+[[constant]]
+name = "kD3DFMT_A16B16G16R16"
+value = 36
+sdk = "D3DFMT_A16B16G16R16"
+
+[[constant]]
+name = "kD3DFMT_L8"
+value = 50
+sdk = "D3DFMT_L8"
+
+[[constant]]
+name = "kD3DFMT_A8L8"
+value = 51
+sdk = "D3DFMT_A8L8"
+
+[[constant]]
+name = "kD3DFMT_D32"
+value = 71
+sdk = "D3DFMT_D32"
+
+[[constant]]
+name = "kD3DFMT_D24S8"
+value = 75
+sdk = "D3DFMT_D24S8"
+
+[[constant]]
+name = "kD3DFMT_D24X8"
+value = 77
+sdk = "D3DFMT_D24X8"
+
+[[constant]]
+name = "kD3DFMT_D16"
+value = 80
+sdk = "D3DFMT_D16"
+
+[[constant]]
+name = "kD3DFMT_R16F"
+value = 111
+sdk = "D3DFMT_R16F"
+
+[[constant]]
+name = "kD3DFMT_G16R16F"
+value = 112
+sdk = "D3DFMT_G16R16F"
+
+[[constant]]
+name = "kD3DFMT_A16B16G16R16F"
+value = 113
+sdk = "D3DFMT_A16B16G16R16F"
+
+[[constant]]
+name = "kD3DFMT_R32F"
+value = 114
+sdk = "D3DFMT_R32F"
+
+[[constant]]
+name = "kD3DFMT_G32R32F"
+value = 115
+sdk = "D3DFMT_G32R32F"
+
+[[constant]]
+name = "kD3DFMT_A32B32G32R32F"
+value = 116
+sdk = "D3DFMT_A32B32G32R32F"
+
+[[constant]]
+name = "kD3DFMT_DXT1"
+value = 0x31545844
+sdk = "D3DFMT_DXT1"
+
+[[constant]]
+name = "kD3DFMT_DXT2"
+value = 0x32545844
+sdk = "D3DFMT_DXT2"
+
+[[constant]]
+name = "kD3DFMT_DXT3"
+value = 0x33545844
+sdk = "D3DFMT_DXT3"
+
+[[constant]]
+name = "kD3DFMT_DXT4"
+value = 0x34545844
+sdk = "D3DFMT_DXT4"
+
+[[constant]]
+name = "kD3DFMT_DXT5"
+value = 0x35545844
+sdk = "D3DFMT_DXT5"
+
+# --- D3DBC Opcodes (D3DSIO_*) ---
+[[constant]]
+name = "kD3DSIO_NOP"
+value = 0
+sdk = "D3DSIO_NOP"
+
+[[constant]]
+name = "kD3DSIO_MOV"
+value = 1
+sdk = "D3DSIO_MOV"
+
+[[constant]]
+name = "kD3DSIO_ADD"
+value = 2
+sdk = "D3DSIO_ADD"
+
+[[constant]]
+name = "kD3DSIO_SUB"
+value = 3
+sdk = "D3DSIO_SUB"
+
+[[constant]]
+name = "kD3DSIO_MAD"
+value = 4
+sdk = "D3DSIO_MAD"
+
+[[constant]]
+name = "kD3DSIO_MUL"
+value = 5
+sdk = "D3DSIO_MUL"
+
+[[constant]]
+name = "kD3DSIO_RCP"
+value = 6
+sdk = "D3DSIO_RCP"
+
+[[constant]]
+name = "kD3DSIO_RSQ"
+value = 7
+sdk = "D3DSIO_RSQ"
+
+[[constant]]
+name = "kD3DSIO_DP3"
+value = 8
+sdk = "D3DSIO_DP3"
+
+[[constant]]
+name = "kD3DSIO_DP4"
+value = 9
+sdk = "D3DSIO_DP4"
+
+[[constant]]
+name = "kD3DSIO_MIN"
+value = 10
+sdk = "D3DSIO_MIN"
+
+[[constant]]
+name = "kD3DSIO_MAX"
+value = 11
+sdk = "D3DSIO_MAX"
+
+[[constant]]
+name = "kD3DSIO_SLT"
+value = 12
+sdk = "D3DSIO_SLT"
+
+[[constant]]
+name = "kD3DSIO_SGE"
+value = 13
+sdk = "D3DSIO_SGE"
+
+[[constant]]
+name = "kD3DSIO_EXP"
+value = 14
+sdk = "D3DSIO_EXP"
+
+[[constant]]
+name = "kD3DSIO_LOG"
+value = 15
+sdk = "D3DSIO_LOG"
+
+[[constant]]
+name = "kD3DSIO_LIT"
+value = 16
+sdk = "D3DSIO_LIT"
+
+[[constant]]
+name = "kD3DSIO_DST"
+value = 17
+sdk = "D3DSIO_DST"
+
+[[constant]]
+name = "kD3DSIO_LRP"
+value = 18
+sdk = "D3DSIO_LRP"
+
+[[constant]]
+name = "kD3DSIO_FRC"
+value = 19
+sdk = "D3DSIO_FRC"
+
+[[constant]]
+name = "kD3DSIO_M4x4"
+value = 20
+sdk = "D3DSIO_M4x4"
+
+[[constant]]
+name = "kD3DSIO_M4x3"
+value = 21
+sdk = "D3DSIO_M4x3"
+
+[[constant]]
+name = "kD3DSIO_M3x4"
+value = 22
+sdk = "D3DSIO_M3x4"
+
+[[constant]]
+name = "kD3DSIO_M3x3"
+value = 23
+sdk = "D3DSIO_M3x3"
+
+[[constant]]
+name = "kD3DSIO_M3x2"
+value = 24
+sdk = "D3DSIO_M3x2"
+
+[[constant]]
+name = "kD3DSIO_CALL"
+value = 25
+sdk = "D3DSIO_CALL"
+
+[[constant]]
+name = "kD3DSIO_CALLNZ"
+value = 26
+sdk = "D3DSIO_CALLNZ"
+
+[[constant]]
+name = "kD3DSIO_LOOP"
+value = 27
+sdk = "D3DSIO_LOOP"
+
+[[constant]]
+name = "kD3DSIO_RET"
+value = 28
+sdk = "D3DSIO_RET"
+
+[[constant]]
+name = "kD3DSIO_ENDLOOP"
+value = 29
+sdk = "D3DSIO_ENDLOOP"
+
+[[constant]]
+name = "kD3DSIO_LABEL"
+value = 30
+sdk = "D3DSIO_LABEL"
+
+[[constant]]
+name = "kD3DSIO_DCL"
+value = 31
+sdk = "D3DSIO_DCL"
+
+[[constant]]
+name = "kD3DSIO_POW"
+value = 32
+sdk = "D3DSIO_POW"
+
+[[constant]]
+name = "kD3DSIO_CRS"
+value = 33
+sdk = "D3DSIO_CRS"
+
+[[constant]]
+name = "kD3DSIO_SGN"
+value = 34
+sdk = "D3DSIO_SGN"
+
+[[constant]]
+name = "kD3DSIO_ABS"
+value = 35
+sdk = "D3DSIO_ABS"
+
+[[constant]]
+name = "kD3DSIO_NRM"
+value = 36
+sdk = "D3DSIO_NRM"
+
+[[constant]]
+name = "kD3DSIO_SINCOS"
+value = 37
+sdk = "D3DSIO_SINCOS"
+
+[[constant]]
+name = "kD3DSIO_REP"
+value = 38
+sdk = "D3DSIO_REP"
+
+[[constant]]
+name = "kD3DSIO_ENDREP"
+value = 39
+sdk = "D3DSIO_ENDREP"
+
+[[constant]]
+name = "kD3DSIO_IF"
+value = 40
+sdk = "D3DSIO_IF"
+
+[[constant]]
+name = "kD3DSIO_IFC"
+value = 41
+sdk = "D3DSIO_IFC"
+
+[[constant]]
+name = "kD3DSIO_ELSE"
+value = 42
+sdk = "D3DSIO_ELSE"
+
+[[constant]]
+name = "kD3DSIO_ENDIF"
+value = 43
+sdk = "D3DSIO_ENDIF"
+
+[[constant]]
+name = "kD3DSIO_BREAK"
+value = 44
+sdk = "D3DSIO_BREAK"
+
+[[constant]]
+name = "kD3DSIO_BREAKC"
+value = 45
+sdk = "D3DSIO_BREAKC"
+
+[[constant]]
+name = "kD3DSIO_MOVA"
+value = 46
+sdk = "D3DSIO_MOVA"
+
+[[constant]]
+name = "kD3DSIO_DEFB"
+value = 47
+sdk = "D3DSIO_DEFB"
+
+[[constant]]
+name = "kD3DSIO_DEFI"
+value = 48
+sdk = "D3DSIO_DEFI"
+
+[[constant]]
+name = "kD3DSIO_TEXCOORD"
+value = 64
+sdk = "D3DSIO_TEXCOORD"
+
+[[constant]]
+name = "kD3DSIO_TEXKILL"
+value = 65
+sdk = "D3DSIO_TEXKILL"
+
+[[constant]]
+name = "kD3DSIO_TEX"
+value = 66
+sdk = "D3DSIO_TEX"
+
+[[constant]]
+name = "kD3DSIO_TEXBEM"
+value = 67
+sdk = "D3DSIO_TEXBEM"
+
+[[constant]]
+name = "kD3DSIO_TEXBEML"
+value = 68
+sdk = "D3DSIO_TEXBEML"
+
+[[constant]]
+name = "kD3DSIO_TEXREG2AR"
+value = 69
+sdk = "D3DSIO_TEXREG2AR"
+
+[[constant]]
+name = "kD3DSIO_TEXREG2GB"
+value = 70
+sdk = "D3DSIO_TEXREG2GB"
+
+[[constant]]
+name = "kD3DSIO_TEXM3x2PAD"
+value = 71
+sdk = "D3DSIO_TEXM3x2PAD"
+
+[[constant]]
+name = "kD3DSIO_TEXM3x2TEX"
+value = 72
+sdk = "D3DSIO_TEXM3x2TEX"
+
+[[constant]]
+name = "kD3DSIO_TEXM3x3PAD"
+value = 73
+sdk = "D3DSIO_TEXM3x3PAD"
+
+[[constant]]
+name = "kD3DSIO_TEXM3x3TEX"
+value = 74
+sdk = "D3DSIO_TEXM3x3TEX"
+
+[[constant]]
+name = "kD3DSIO_TEXM3x3DIFF"
+value = 75
+sdk = "D3DSIO_TEXM3x3DIFF"
+
+[[constant]]
+name = "kD3DSIO_TEXM3x3SPEC"
+value = 76
+sdk = "D3DSIO_TEXM3x3SPEC"
+
+[[constant]]
+name = "kD3DSIO_TEXM3x3VSPEC"
+value = 77
+sdk = "D3DSIO_TEXM3x3VSPEC"
+
+[[constant]]
+name = "kD3DSIO_EXPP"
+value = 78
+sdk = "D3DSIO_EXPP"
+
+[[constant]]
+name = "kD3DSIO_LOGP"
+value = 79
+sdk = "D3DSIO_LOGP"
+
+[[constant]]
+name = "kD3DSIO_CND"
+value = 80
+sdk = "D3DSIO_CND"
+
+[[constant]]
+name = "kD3DSIO_DEF"
+value = 81
+sdk = "D3DSIO_DEF"
+
+[[constant]]
+name = "kD3DSIO_TEXREG2RGB"
+value = 82
+sdk = "D3DSIO_TEXREG2RGB"
+
+[[constant]]
+name = "kD3DSIO_TEXDP3TEX"
+value = 83
+sdk = "D3DSIO_TEXDP3TEX"
+
+[[constant]]
+name = "kD3DSIO_TEXM3x2DEPTH"
+value = 84
+sdk = "D3DSIO_TEXM3x2DEPTH"
+
+[[constant]]
+name = "kD3DSIO_TEXDP3"
+value = 85
+sdk = "D3DSIO_TEXDP3"
+
+[[constant]]
+name = "kD3DSIO_TEXM3x3"
+value = 86
+sdk = "D3DSIO_TEXM3x3"
+
+[[constant]]
+name = "kD3DSIO_TEXDEPTH"
+value = 87
+sdk = "D3DSIO_TEXDEPTH"
+
+[[constant]]
+name = "kD3DSIO_CMP"
+value = 88
+sdk = "D3DSIO_CMP"
+
+[[constant]]
+name = "kD3DSIO_BEM"
+value = 89
+sdk = "D3DSIO_BEM"
+
+[[constant]]
+name = "kD3DSIO_DP2ADD"
+value = 90
+sdk = "D3DSIO_DP2ADD"
+
+[[constant]]
+name = "kD3DSIO_DSX"
+value = 91
+sdk = "D3DSIO_DSX"
+
+[[constant]]
+name = "kD3DSIO_DSY"
+value = 92
+sdk = "D3DSIO_DSY"
+
+[[constant]]
+name = "kD3DSIO_TEXLDD"
+value = 93
+sdk = "D3DSIO_TEXLDD"
+
+[[constant]]
+name = "kD3DSIO_SETP"
+value = 94
+sdk = "D3DSIO_SETP"
+
+[[constant]]
+name = "kD3DSIO_TEXLDL"
+value = 95
+sdk = "D3DSIO_TEXLDL"
+
+[[constant]]
+name = "kD3DSIO_BREAKP"
+value = 96
+sdk = "D3DSIO_BREAKP"
+
+[[constant]]
+name = "kD3DSI_TEXLD_PROJECT"
+value = 1
+
+[[constant]]
+name = "kD3DSI_TEXLD_BIAS"
+value = 2
+
+[[constant]]
+name = "kD3DSIO_PHASE"
+value = 0xfffd
+sdk = "D3DSIO_PHASE"
+
+[[constant]]
+name = "kD3DSIO_COMMENT"
+value = 0xfffe
+sdk = "D3DSIO_COMMENT"
+
+[[constant]]
+name = "kD3DSIO_END"
+value = 0xffff
+sdk = "D3DSIO_END"
+
+# --- Internal dxmt9 D3DBC Subroutine-Inline Markers (no SDK macro) ---
+[[constant]]
+name = "kDXMT9_INTERNAL_CALL_BEGIN"
+value = 0xfff00001
+
+[[constant]]
+name = "kDXMT9_INTERNAL_CALL_END"
+value = 0xfff00002
+
+[[constant]]
+name = "kDXMT9_INTERNAL_CALL_RET"
+value = 0xfff00003
+
+# --- D3DBC Register Types (D3DSPR_*) ---
+[[constant]]
+name = "kD3DSPR_TEMP"
+value = 0
+sdk = "D3DSPR_TEMP"
+
+[[constant]]
+name = "kD3DSPR_INPUT"
+value = 1
+sdk = "D3DSPR_INPUT"
+
+[[constant]]
+name = "kD3DSPR_CONST"
+value = 2
+sdk = "D3DSPR_CONST"
+
+[[constant]]
+name = "kD3DSPR_ADDR"
+value = 3
+sdk = "D3DSPR_ADDR"
+
+[[constant]]
+name = "kD3DSPR_TEXTURE"
+value = 3
+sdk = "D3DSPR_TEXTURE"
+
+[[constant]]
+name = "kD3DSPR_RASTOUT"
+value = 4
+sdk = "D3DSPR_RASTOUT"
+
+[[constant]]
+name = "kD3DSPR_ATTROUT"
+value = 5
+sdk = "D3DSPR_ATTROUT"
+
+[[constant]]
+name = "kD3DSPR_TEXCRDOUT"
+value = 6
+sdk = "D3DSPR_TEXCRDOUT"
+
+[[constant]]
+name = "kD3DSPR_OUTPUT"
+value = 6
+sdk = "D3DSPR_OUTPUT"
+
+[[constant]]
+name = "kD3DSPR_CONSTINT"
+value = 7
+sdk = "D3DSPR_CONSTINT"
+
+[[constant]]
+name = "kD3DSPR_COLOROUT"
+value = 8
+sdk = "D3DSPR_COLOROUT"
+
+[[constant]]
+name = "kD3DSPR_DEPTHOUT"
+value = 9
+sdk = "D3DSPR_DEPTHOUT"
+
+[[constant]]
+name = "kD3DSPR_SAMPLER"
+value = 10
+sdk = "D3DSPR_SAMPLER"
+
+[[constant]]
+name = "kD3DSPR_CONST2"
+value = 11
+sdk = "D3DSPR_CONST2"
+
+[[constant]]
+name = "kD3DSPR_CONST3"
+value = 12
+sdk = "D3DSPR_CONST3"
+
+[[constant]]
+name = "kD3DSPR_CONST4"
+value = 13
+sdk = "D3DSPR_CONST4"
+
+[[constant]]
+name = "kD3DSPR_CONSTBOOL"
+value = 14
+sdk = "D3DSPR_CONSTBOOL"
+
+[[constant]]
+name = "kD3DSPR_LOOP"
+value = 15
+sdk = "D3DSPR_LOOP"
+
+[[constant]]
+name = "kD3DSPR_TEMPFLOAT16"
+value = 16
+sdk = "D3DSPR_TEMPFLOAT16"
+
+[[constant]]
+name = "kD3DSPR_MISCTYPE"
+value = 17
+sdk = "D3DSPR_MISCTYPE"
+
+[[constant]]
+name = "kD3DSPR_LABEL"
+value = 18
+sdk = "D3DSPR_LABEL"
+
+[[constant]]
+name = "kD3DSPR_PREDICATE"
+value = 19
+sdk = "D3DSPR_PREDICATE"
+
+# --- Internal dxmt9 D3DRegisterKind Ordinals (no SDK macro) ---
+[[constant]]
+name = "kRegKindTemp"
+value = 0
+
+[[constant]]
+name = "kRegKindInput"
+value = 1
+
+[[constant]]
+name = "kRegKindConstFloat"
+value = 2
+
+[[constant]]
+name = "kRegKindAddress"
+value = 3
+
+[[constant]]
+name = "kRegKindRastOut"
+value = 4
+
+[[constant]]
+name = "kRegKindAttrOut"
+value = 5
+
+[[constant]]
+name = "kRegKindTexCoordOut"
+value = 6
+
+[[constant]]
+name = "kRegKindConstInt"
+value = 7
+
+[[constant]]
+name = "kRegKindColorOut"
+value = 8
+
+[[constant]]
+name = "kRegKindDepthOut"
+value = 9
+
+[[constant]]
+name = "kRegKindSampler"
+value = 10
+
+[[constant]]
+name = "kRegKindConstBool"
+value = 11
+
+[[constant]]
+name = "kRegKindLoop"
+value = 12
+
+[[constant]]
+name = "kRegKindMiscType"
+value = 13
+
+[[constant]]
+name = "kRegKindPredicate"
+value = 14
+
+[[constant]]
+name = "kRegKindUnknown"
+value = 15
+
+[[constant]]
+name = "kRegKindTempFloat16Ord"
+value = 16
+
+[[constant]]
+name = "kRegKindLabelOrd"
+value = 17
+
+# --- Internal dxmt9 core::Usage* Bits (no SDK macro) ---
+[[constant]]
+name = "kCoreUsageTexture"
+value = 1
+
+[[constant]]
+name = "kCoreUsageRenderTarget"
+value = 2
+
+[[constant]]
+name = "kCoreUsageDepthStencil"
+value = 4
+
+[[constant]]
+name = "kCoreUsageDynamic"
+value = 8
+
+[[constant]]
+name = "kCoreUsageAutoGenMipmap"
+value = 16
+
+[[constant]]
+name = "kCoreUsageVertexBuffer"
+value = 32
+
+[[constant]]
+name = "kCoreUsageIndexBuffer"
+value = 64
+
+[[constant]]
+name = "kCoreUsageWriteOnly"
+value = 128
+
+[[constant]]
+name = "kCoreUsageDiscard"
+value = 256
+
+[[constant]]
+name = "kCoreUsageNoOverwrite"
+value = 512
+
+[[constant]]
+name = "kCoreUsageQueryPostPixelShaderBlending"
+value = 1024
+
+[[constant]]
+name = "kCoreUsageReadOnly"
+value = 2048
+
+# --- Internal dxmt9 DirectDirtyMask Bits & Composites (no SDK macro) ---
+[[constant]]
+name = "kDirtyPipeline"
+value = 1
+
+[[constant]]
+name = "kDirtyDepthStencil"
+value = 2
+
+[[constant]]
+name = "kDirtyCullRasterizer"
+value = 4
+
+[[constant]]
+name = "kDirtyViewport"
+value = 8
+
+[[constant]]
+name = "kDirtyScissor"
+value = 16
+
+[[constant]]
+name = "kDirtyStencilRef"
+value = 32
+
+[[constant]]
+name = "kDirtyBlendFactor"
+value = 64
+
+[[constant]]
+name = "kDirtyRenderTargets"
+value = 128
+
+[[constant]]
+name = "kDirtyStreams"
+value = 256
+
+[[constant]]
+name = "kDirtyIndexBuffer"
+value = 512
+
+[[constant]]
+name = "kDirtyTextures"
+value = 1024
+
+[[constant]]
+name = "kDirtySamplers"
+value = 2048
+
+[[constant]]
+name = "kDirtyVsConstF"
+value = 4096
+
+[[constant]]
+name = "kDirtyVsConstI"
+value = 8192
+
+[[constant]]
+name = "kDirtyVsConstB"
+value = 16384
+
+[[constant]]
+name = "kDirtyPsConstF"
+value = 32768
+
+[[constant]]
+name = "kDirtyPsConstI"
+value = 65536
+
+[[constant]]
+name = "kDirtyPsConstB"
+value = 131072
+
+[[constant]]
+name = "kDirtyFfpVs"
+value = 262144
+
+[[constant]]
+name = "kDirtyFfpPs"
+value = 524288
+
+[[constant]]
+name = "kDirtyDrawVolatile"
+value = 1048576
+
+[[constant]]
+name = "kDirtyDepthAndCull"
+value = 6
+
+[[constant]]
+name = "kDirtyCullAndScissor"
+value = 20
+
+[[constant]]
+name = "kDirtyAlphaTestAndMask"
+value = 1572865
+
+[[constant]]
+name = "kDirtyGenericRenderState"
+value = 1835009
+
+[[constant]]
+name = "kRenderStateDrawPredBit"
+value = 0x80000000

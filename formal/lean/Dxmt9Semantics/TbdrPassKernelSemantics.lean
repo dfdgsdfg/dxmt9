@@ -1,3 +1,5 @@
+import Dxmt9Semantics.ApiConstants
+
 /-!
 # TBDR Pass-Coalescing, Store-Elision & Barrier Sync Decision Kernel (`R-VERIF-12`, `R-BACK-46`)
 
@@ -16,6 +18,8 @@ Pure total decision functions and core-only theorems reflected directly into
 -/
 
 namespace Dxmt9Semantics.TbdrPassKernel
+
+open Dxmt9Semantics.ApiConstants
 
 inductive PendingClearFlushReason where
   | compatibleDraw
@@ -489,28 +493,42 @@ theorem buggy_compute_war_clearing_written_refuted :
 
 def renderStateDirtyBits (state : Nat) : Nat :=
   let base :=
-    if state == 7 || state == 14 || state == 23 || state == 52 || state == 53 ||
-       state == 54 || state == 55 || state == 56 || state == 58 || state == 59 ||
-       state == 185 || state == 186 || state == 187 || state == 188 || state == 189 then
-      2
-    else if state == 57 then 32
-    else if state == 193 then 64
-    else if state == 8 || state == 175 || state == 195 then 4
-    else if state == 22 then 6
-    else if state == 174 then 20
-    else if state == 19 || state == 20 || state == 27 || state == 168 || state == 171 ||
-            state == 190 || state == 191 || state == 192 || state == 194 ||
-            state == 206 || state == 207 || state == 208 || state == 209 then
-      1
-    else if state == 15 || state == 24 || state == 25 || state == 162 then
-      1572865
+    if state == kD3DRS_ZENABLE || state == kD3DRS_ZWRITEENABLE || state == kD3DRS_ZFUNC ||
+       state == kD3DRS_STENCILENABLE || state == kD3DRS_STENCILFAIL ||
+       state == kD3DRS_STENCILZFAIL || state == kD3DRS_STENCILPASS ||
+       state == kD3DRS_STENCILFUNC || state == kD3DRS_STENCILMASK ||
+       state == kD3DRS_STENCILWRITEMASK || state == kD3DRS_TWOSIDEDSTENCILMODE ||
+       state == kD3DRS_CCW_STENCILFAIL || state == kD3DRS_CCW_STENCILZFAIL ||
+       state == kD3DRS_CCW_STENCILPASS || state == kD3DRS_CCW_STENCILFUNC then
+      kDirtyDepthStencil
+    else if state == kD3DRS_STENCILREF then kDirtyStencilRef
+    else if state == kD3DRS_BLENDFACTOR then kDirtyBlendFactor
+    else if state == kD3DRS_FILLMODE || state == kD3DRS_SLOPESCALEDEPTHBIAS ||
+            state == kD3DRS_DEPTHBIAS then kDirtyCullRasterizer
+    else if state == kD3DRS_CULLMODE then kDirtyDepthAndCull
+    else if state == kD3DRS_SCISSORTESTENABLE then kDirtyCullAndScissor
+    else if state == kD3DRS_SRCBLEND || state == kD3DRS_DESTBLEND ||
+            state == kD3DRS_ALPHABLENDENABLE || state == kD3DRS_COLORWRITEENABLE ||
+            state == kD3DRS_BLENDOP || state == kD3DRS_COLORWRITEENABLE1 ||
+            state == kD3DRS_COLORWRITEENABLE2 || state == kD3DRS_COLORWRITEENABLE3 ||
+            state == kD3DRS_SRGBWRITEENABLE || state == kD3DRS_SEPARATEALPHABLENDENABLE ||
+            state == kD3DRS_SRCBLENDALPHA || state == kD3DRS_DESTBLENDALPHA ||
+            state == kD3DRS_BLENDOPALPHA then
+      kDirtyPipeline
+    else if state == kD3DRS_ALPHATESTENABLE || state == kD3DRS_ALPHAREF ||
+            state == kD3DRS_ALPHAFUNC || state == kD3DRS_MULTISAMPLEMASK then
+      kDirtyAlphaTestAndMask
     else
-      1835009
+      kDirtyGenericRenderState
   let pred :=
-    if state == 22 || state == 52 || state == 53 || state == 54 || state == 55 ||
-       state == 59 || state == 168 || state == 185 || state == 186 || state == 187 ||
-       state == 188 || state == 190 || state == 191 || state == 192 then
-      2147483648
+    if state == kD3DRS_CULLMODE || state == kD3DRS_STENCILENABLE ||
+       state == kD3DRS_STENCILFAIL || state == kD3DRS_STENCILZFAIL ||
+       state == kD3DRS_STENCILPASS || state == kD3DRS_STENCILWRITEMASK ||
+       state == kD3DRS_COLORWRITEENABLE || state == kD3DRS_TWOSIDEDSTENCILMODE ||
+       state == kD3DRS_CCW_STENCILFAIL || state == kD3DRS_CCW_STENCILZFAIL ||
+       state == kD3DRS_CCW_STENCILPASS || state == kD3DRS_COLORWRITEENABLE1 ||
+       state == kD3DRS_COLORWRITEENABLE2 || state == kD3DRS_COLORWRITEENABLE3 then
+      kRenderStateDrawPredBit
     else 0
   base ||| pred
 

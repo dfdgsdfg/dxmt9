@@ -1,3 +1,5 @@
+import Dxmt9Semantics.ApiConstants
+
 /-!
 # D3D9 StateBlock Capture/Apply Set Algebra & Default State (`StateBlockSemantics`, `R-VERIF-29`)
 
@@ -14,6 +16,8 @@ and consumed by `src/d3d9/pe/d3d9_pe_state_views.hpp` and
 
 namespace Dxmt9Semantics.StateBlock
 
+open Dxmt9Semantics.ApiConstants
+
 -- ============================================================================
 -- 1. Closed ADTs & D3D9 StateBlock Scope Classification (`R-VERIF-29.1`)
 -- ============================================================================
@@ -25,12 +29,11 @@ inductive StateBlockDisposition where
   | explicit
   deriving DecidableEq, Repr
 
-/-- Maps D3D9 `D3DSTATEBLOCKTYPE` (`1=ALL, 2=PIXELSTATE, 3=VERTEXSTATE`) to disposition. -/
+/-- Maps D3D9 `D3DSTATEBLOCKTYPE` (`ALL`, `PIXELSTATE`, `VERTEXSTATE`) to disposition. -/
 def dispositionFromD3dType (rawType : Nat) : StateBlockDisposition :=
-  match rawType with
-  | 2 => .pixelState
-  | 3 => .vertexState
-  | _ => .all
+  if rawType == kD3DSBT_PIXELSTATE then .pixelState
+  else if rawType == kD3DSBT_VERTEXSTATE then .vertexState
+  else .all
 
 /-- Closed 4-way classification for mixed render/TSS/sampler state keys. -/
 inductive StateBlockScope where
@@ -48,28 +51,33 @@ def scopeSelected (disp : StateBlockDisposition) (scope : StateBlockScope) : Boo
 
 /-- Official Microsoft D3D9 `D3DSBT_PIXELSTATE` render-state set (61 states). -/
 def isD3d9PixelRenderState (key : Nat) : Bool :=
-  key == 7 || key == 8 || key == 9 ||
-  key == 14 || key == 15 || key == 16 ||
-  key == 19 || key == 20 ||
-  (key >= 23 && key <= 27) ||
-  (key >= 36 && key <= 38) ||
-  (key >= 52 && key <= 60) ||
-  (key >= 128 && key <= 135) ||
-  key == 168 || key == 171 ||
-  key == 174 || key == 175 || key == 176 ||
-  (key >= 185 && key <= 195) ||
-  (key >= 198 && key <= 209)
+  key == kD3DRS_ZENABLE || key == kD3DRS_FILLMODE || key == kD3DRS_SHADEMODE ||
+  key == kD3DRS_ZWRITEENABLE || key == kD3DRS_ALPHATESTENABLE || key == kD3DRS_LASTPIXEL ||
+  key == kD3DRS_SRCBLEND || key == kD3DRS_DESTBLEND ||
+  (key >= kD3DRS_ZFUNC && key <= kD3DRS_ALPHABLENDENABLE) ||
+  (key >= kD3DRS_FOGSTART && key <= kD3DRS_FOGDENSITY) ||
+  (key >= kD3DRS_STENCILENABLE && key <= kD3DRS_TEXTUREFACTOR) ||
+  (key >= kD3DRS_WRAP0 && key <= kD3DRS_WRAP7) ||
+  key == kD3DRS_COLORWRITEENABLE || key == kD3DRS_BLENDOP ||
+  key == kD3DRS_SCISSORTESTENABLE || key == kD3DRS_SLOPESCALEDEPTHBIAS ||
+  key == kD3DRS_ANTIALIASEDLINEENABLE ||
+  (key >= kD3DRS_TWOSIDEDSTENCILMODE && key <= kD3DRS_DEPTHBIAS) ||
+  (key >= kD3DRS_WRAP8 && key <= kD3DRS_BLENDOPALPHA)
 
 /-- Official Microsoft D3D9 `D3DSBT_VERTEXSTATE` render-state set (45 states). -/
 def isD3d9VertexRenderState (key : Nat) : Bool :=
-  key == 9 || key == 22 || key == 28 || key == 29 ||
-  (key >= 34 && key <= 38) || key == 48 ||
-  (key >= 136 && key <= 137) || key == 139 ||
-  (key >= 140 && key <= 143) || (key >= 145 && key <= 148) ||
-  key == 151 || key == 152 ||
-  (key >= 154 && key <= 163) || key == 166 || key == 167 ||
-  key == 170 || (key >= 172 && key <= 173) ||
-  (key >= 178 && key <= 184)
+  key == kD3DRS_SHADEMODE || key == kD3DRS_CULLMODE || key == kD3DRS_FOGENABLE ||
+  key == kD3DRS_SPECULARENABLE ||
+  (key >= kD3DRS_FOGCOLOR && key <= kD3DRS_FOGDENSITY) || key == kD3DRS_RANGEFOGENABLE ||
+  (key >= kD3DRS_CLIPPING && key <= kD3DRS_LIGHTING) || key == kD3DRS_AMBIENT ||
+  (key >= kD3DRS_FOGVERTEXMODE && key <= kD3DRS_NORMALIZENORMALS) ||
+  (key >= kD3DRS_DIFFUSEMATERIALSOURCE && key <= kD3DRS_EMISSIVEMATERIALSOURCE) ||
+  key == kD3DRS_VERTEXBLEND || key == kD3DRS_CLIPPLANEENABLE ||
+  (key >= kD3DRS_POINTSIZE && key <= kD3DRS_PATCHEDGESTYLE) ||
+  key == kD3DRS_POINTSIZE_MAX || key == kD3DRS_INDEXEDVERTEXBLENDENABLE ||
+  key == kD3DRS_TWEENFACTOR ||
+  (key >= kD3DRS_POSITIONDEGREE && key <= kD3DRS_NORMALDEGREE) ||
+  (key >= kD3DRS_MINTESSELLATIONLEVEL && key <= kD3DRS_ENABLEADAPTIVETESSELLATION)
 
 def renderStateScope (key : Nat) : StateBlockScope :=
   match isD3d9PixelRenderState key, isD3d9VertexRenderState key with
@@ -83,10 +91,12 @@ def renderStateSelected (disp : StateBlockDisposition) (key : Nat) : Bool :=
 
 /-- Official Microsoft D3D9 texture-stage-state scope (18 pixel states, 2 vertex states). -/
 def isD3d9PixelTss (key : Nat) : Bool :=
-  (key >= 1 && key <= 11) || (key >= 22 && key <= 24) || (key >= 26 && key <= 28) || key == 32
+  (key >= kD3DTSS_COLOROP && key <= kD3DTSS_TEXCOORDINDEX) ||
+  (key >= kD3DTSS_BUMPENVLSCALE && key <= kD3DTSS_TEXTURETRANSFORMFLAGS) ||
+  (key >= kD3DTSS_COLORARG0 && key <= kD3DTSS_RESULTARG) || key == kD3DTSS_CONSTANT
 
 def isD3d9VertexTss (key : Nat) : Bool :=
-  key == 11 || key == 24
+  key == kD3DTSS_TEXCOORDINDEX || key == kD3DTSS_TEXTURETRANSFORMFLAGS
 
 def tssScope (key : Nat) : StateBlockScope :=
   match isD3d9PixelTss key, isD3d9VertexTss key with
@@ -98,10 +108,10 @@ def tssScope (key : Nat) : StateBlockScope :=
 def tssSelected (disp : StateBlockDisposition) (key : Nat) : Bool :=
   scopeSelected disp (tssScope key)
 
-/-- Official Microsoft D3D9 sampler-state scope (`1..12` pixel, `13` vertex). -/
+/-- Official Microsoft D3D9 sampler-state scope (`ADDRESSU..ELEMENTINDEX` pixel, `DMAPOFFSET` vertex). -/
 def samplerStateScope (key : Nat) : StateBlockScope :=
-  if key >= 1 && key <= 12 then .pixelOnly
-  else if key == 13 then .vertexOnly
+  if key >= kD3DSAMP_ADDRESSU && key <= kD3DSAMP_ELEMENTINDEX then .pixelOnly
+  else if key == kD3DSAMP_DMAPOFFSET then .vertexOnly
   else .none
 
 def samplerStateSelected (disp : StateBlockDisposition) (key : Nat) : Bool :=
@@ -161,39 +171,55 @@ def kFloatOneBits : Nat := 0x3f800000
 /-- Exact D3D9 initial / `Reset()` default value for `D3DRS_*` (key in `0..255`). -/
 def defaultRenderStateValue (key : Nat) (enableAutoDepthStencil : Bool)
     (maxPointSizeBits : Nat) : Nat :=
-  match key with
-  | 7   => if enableAutoDepthStencil then 1 else 0  -- D3DRS_ZENABLE
-  | 8   => 3                                        -- D3DRS_FILLMODE (SOLID)
-  | 9   => 2                                        -- D3DRS_SHADEMODE (GOURAUD)
-  | 14 | 16 | 20 | 53 | 54 | 55 | 136 | 137 | 141 | 142 | 145
-  | 161 | 171 | 173 | 186 | 187 | 188 | 208 | 209 => 1
-  | 19 | 146 | 207 => 2                             -- SRCBLEND / SPECULARMATSRC / SRCBLENDALPHA
-  | 22 | 172 => 3                                   -- CULLMODE (CCW) / POSITIONDEGREE (CUBIC)
-  | 23 => 4                                         -- ZFUNC (LESSEQUAL)
-  | 25 | 56 | 189 => 8                              -- ALPHAFUNC / STENCILFUNC / CCW_STENCILFUNC
-  | 37 | 38 | 154 | 155 | 158 | 178 | 179 | 182 => kFloatOneBits
-  | 166 => maxPointSizeBits                         -- D3DRS_POINTSIZE_MAX
-  | 58 | 59 | 60 | 162 | 193 => 0xffffffff
-  | 168 | 190 | 191 | 192 => 0xf                    -- COLORWRITEENABLE0..3
-  | _ => 0
+  if key == kD3DRS_ZENABLE then if enableAutoDepthStencil then 1 else 0
+  else if key == kD3DRS_FILLMODE then kD3DFILL_SOLID
+  else if key == kD3DRS_SHADEMODE then kD3DSHADE_GOURAUD
+  else if key == kD3DRS_ZWRITEENABLE || key == kD3DRS_LASTPIXEL || key == kD3DRS_DESTBLEND ||
+          key == kD3DRS_STENCILFAIL || key == kD3DRS_STENCILZFAIL || key == kD3DRS_STENCILPASS ||
+          key == kD3DRS_CLIPPING || key == kD3DRS_LIGHTING || key == kD3DRS_COLORVERTEX ||
+          key == kD3DRS_LOCALVIEWER || key == kD3DRS_DIFFUSEMATERIALSOURCE ||
+          key == kD3DRS_MULTISAMPLEANTIALIAS || key == kD3DRS_BLENDOP ||
+          key == kD3DRS_NORMALDEGREE || key == kD3DRS_CCW_STENCILFAIL ||
+          key == kD3DRS_CCW_STENCILZFAIL || key == kD3DRS_CCW_STENCILPASS ||
+          key == kD3DRS_DESTBLENDALPHA || key == kD3DRS_BLENDOPALPHA then 1
+  else if key == kD3DRS_SRCBLEND || key == kD3DRS_SPECULARMATERIALSOURCE ||
+          key == kD3DRS_SRCBLENDALPHA then kD3DBLEND_ONE
+  else if key == kD3DRS_CULLMODE then kD3DCULL_CCW
+  else if key == kD3DRS_POSITIONDEGREE then 3
+  else if key == kD3DRS_ZFUNC then kD3DCMP_LESSEQUAL
+  else if key == kD3DRS_ALPHAFUNC || key == kD3DRS_STENCILFUNC ||
+          key == kD3DRS_CCW_STENCILFUNC then kD3DCMP_ALWAYS
+  else if key == kD3DRS_FOGEND || key == kD3DRS_FOGDENSITY || key == kD3DRS_POINTSIZE ||
+          key == kD3DRS_POINTSIZE_MIN || key == kD3DRS_POINTSCALE_A ||
+          key == kD3DRS_MINTESSELLATIONLEVEL || key == kD3DRS_MAXTESSELLATIONLEVEL ||
+          key == kD3DRS_ADAPTIVETESS_Z then kFloatOneBits
+  else if key == kD3DRS_POINTSIZE_MAX then maxPointSizeBits
+  else if key == kD3DRS_STENCILMASK || key == kD3DRS_STENCILWRITEMASK ||
+          key == kD3DRS_TEXTUREFACTOR || key == kD3DRS_MULTISAMPLEMASK ||
+          key == kD3DRS_BLENDFACTOR then 0xffffffff
+  else if key == kD3DRS_COLORWRITEENABLE || key == kD3DRS_COLORWRITEENABLE1 ||
+          key == kD3DRS_COLORWRITEENABLE2 || key == kD3DRS_COLORWRITEENABLE3 then 0xf
+  else 0
 
 /-- Exact D3D9 initial / `Reset()` default value for `D3DTSS_*` (`stage < 8`). -/
 def defaultTextureStageStateValue (stage : Nat) (key : Nat) : Nat :=
   if stage >= 8 then 0
-  else match key with
-  | 1  => if stage == 0 then 4 else 1  -- COLOROP (stage 0 = MODULATE, others = DISABLE)
-  | 2 | 5 => 2                         -- COLORARG1 / ALPHAARG1 (D3DTA_TEXTURE)
-  | 3 | 6 | 26 | 27 | 28 => 1          -- COLORARG2/ALPHAARG2/ARG0/RESULTARG (D3DTA_CURRENT)
-  | 4  => if stage == 0 then 2 else 1  -- ALPHAOP (stage 0 = SELECTARG1, others = DISABLE)
-  | 11 => stage                        -- TEXCOORDINDEX
-  | _  => 0
+  else if key == kD3DTSS_COLOROP then if stage == 0 then kD3DTOP_MODULATE else kD3DTOP_DISABLE
+  else if key == kD3DTSS_COLORARG1 || key == kD3DTSS_ALPHAARG1 then kD3DTA_TEXTURE
+  else if key == kD3DTSS_COLORARG2 || key == kD3DTSS_ALPHAARG2 ||
+          key == kD3DTSS_COLORARG0 || key == kD3DTSS_ALPHAARG0 ||
+          key == kD3DTSS_RESULTARG then kD3DTA_CURRENT
+  else if key == kD3DTSS_ALPHAOP then if stage == 0 then kD3DTOP_SELECTARG1 else kD3DTOP_DISABLE
+  else if key == kD3DTSS_TEXCOORDINDEX then stage
+  else 0
 
 /-- Exact D3D9 initial / `Reset()` default value for `D3DSAMP_*` (`sampler < 20`). -/
 def defaultSamplerStateValue (sampler : Nat) (key : Nat) : Nat :=
   if sampler >= 20 then 0
-  else match key with
-  | 1 | 2 | 3 | 5 | 6 | 10 => 1        -- ADDRESSU/V/W (WRAP), MAG/MIN (POINT), MAXANISOTROPY
-  | _ => 0
+  else if key == kD3DSAMP_ADDRESSU || key == kD3DSAMP_ADDRESSV || key == kD3DSAMP_ADDRESSW ||
+          key == kD3DSAMP_MAGFILTER || key == kD3DSAMP_MINFILTER ||
+          key == kD3DSAMP_MAXANISOTROPY then 1
+  else 0
 
 -- ============================================================================
 -- 3. Abstract Capture/Apply State Algebra (`R-VERIF-29.3`)

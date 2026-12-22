@@ -4,6 +4,7 @@
 // by dxmt9's SSA lowering, Direct AIR emitter, and MSL fallback translator.
 
 #include "dxmt9/core.hpp"
+#include "dxmt9/generated/dxmt9_api_constants.generated.hpp"
 
 #include <array>
 #include <cstdint>
@@ -222,5 +223,95 @@ inline constexpr u32 kD3DSP_DCL_USAGE_SHIFT = 0u;
 inline constexpr u32 kD3DSP_DCL_USAGE_MASK = 0x0000000fu;
 inline constexpr u32 kD3DSP_DCL_USAGEINDEX_SHIFT = 16u;
 inline constexpr u32 kD3DSP_DCL_USAGEINDEX_MASK = 0x000f0000u;
+
+// Compile-time pins locking D3DBC opcodes, register types, and D3DRegisterKind
+// ordinals against the SSOT generated from formal/specs/d3d9_api_constants.toml.
+static_assert(static_cast<u32>(D3DRegisterKind::Temp) == ::dxmt9::api_constants::kRegKindTemp);
+static_assert(static_cast<u32>(D3DRegisterKind::Input) == ::dxmt9::api_constants::kRegKindInput);
+static_assert(static_cast<u32>(D3DRegisterKind::ConstFloat) ==
+              ::dxmt9::api_constants::kRegKindConstFloat);
+static_assert(static_cast<u32>(D3DRegisterKind::Address) ==
+              ::dxmt9::api_constants::kRegKindAddress);
+static_assert(static_cast<u32>(D3DRegisterKind::RastOut) ==
+              ::dxmt9::api_constants::kRegKindRastOut);
+static_assert(static_cast<u32>(D3DRegisterKind::AttrOut) ==
+              ::dxmt9::api_constants::kRegKindAttrOut);
+static_assert(static_cast<u32>(D3DRegisterKind::TexCoordOut) ==
+              ::dxmt9::api_constants::kRegKindTexCoordOut);
+static_assert(static_cast<u32>(D3DRegisterKind::ConstInt) ==
+              ::dxmt9::api_constants::kRegKindConstInt);
+static_assert(static_cast<u32>(D3DRegisterKind::ColorOut) ==
+              ::dxmt9::api_constants::kRegKindColorOut);
+static_assert(static_cast<u32>(D3DRegisterKind::DepthOut) ==
+              ::dxmt9::api_constants::kRegKindDepthOut);
+static_assert(static_cast<u32>(D3DRegisterKind::Sampler) ==
+              ::dxmt9::api_constants::kRegKindSampler);
+static_assert(static_cast<u32>(D3DRegisterKind::ConstBool) ==
+              ::dxmt9::api_constants::kRegKindConstBool);
+static_assert(static_cast<u32>(D3DRegisterKind::Loop) == ::dxmt9::api_constants::kRegKindLoop);
+static_assert(static_cast<u32>(D3DRegisterKind::MiscType) ==
+              ::dxmt9::api_constants::kRegKindMiscType);
+static_assert(static_cast<u32>(D3DRegisterKind::Predicate) ==
+              ::dxmt9::api_constants::kRegKindPredicate);
+static_assert(static_cast<u32>(D3DRegisterKind::Unknown) ==
+              ::dxmt9::api_constants::kRegKindUnknown);
+static_assert(kD3DSIO_MOV == ::dxmt9::api_constants::kD3DSIO_MOV);
+static_assert(kD3DSIO_ADD == ::dxmt9::api_constants::kD3DSIO_ADD);
+static_assert(kD3DSIO_SUB == ::dxmt9::api_constants::kD3DSIO_SUB);
+static_assert(kD3DSIO_MAD == ::dxmt9::api_constants::kD3DSIO_MAD);
+static_assert(kD3DSIO_MUL == ::dxmt9::api_constants::kD3DSIO_MUL);
+static_assert(kD3DSIO_CALL == ::dxmt9::api_constants::kD3DSIO_CALL);
+static_assert(kD3DSIO_CALLNZ == ::dxmt9::api_constants::kD3DSIO_CALLNZ);
+static_assert(kD3DSIO_LOOP == ::dxmt9::api_constants::kD3DSIO_LOOP);
+static_assert(kD3DSIO_RET == ::dxmt9::api_constants::kD3DSIO_RET);
+static_assert(kD3DSIO_ENDLOOP == ::dxmt9::api_constants::kD3DSIO_ENDLOOP);
+static_assert(kD3DSIO_LABEL == ::dxmt9::api_constants::kD3DSIO_LABEL);
+static_assert(kD3DSIO_DCL == ::dxmt9::api_constants::kD3DSIO_DCL);
+static_assert(kD3DSIO_REP == ::dxmt9::api_constants::kD3DSIO_REP);
+static_assert(kD3DSIO_ENDREP == ::dxmt9::api_constants::kD3DSIO_ENDREP);
+static_assert(kD3DSIO_IF == ::dxmt9::api_constants::kD3DSIO_IF);
+static_assert(kD3DSIO_IFC == ::dxmt9::api_constants::kD3DSIO_IFC);
+static_assert(kD3DSIO_ELSE == ::dxmt9::api_constants::kD3DSIO_ELSE);
+static_assert(kD3DSIO_ENDIF == ::dxmt9::api_constants::kD3DSIO_ENDIF);
+static_assert(kD3DSIO_BREAK == ::dxmt9::api_constants::kD3DSIO_BREAK);
+static_assert(kD3DSIO_BREAKC == ::dxmt9::api_constants::kD3DSIO_BREAKC);
+static_assert(kD3DSIO_DEFB == ::dxmt9::api_constants::kD3DSIO_DEFB);
+static_assert(kD3DSIO_DEFI == ::dxmt9::api_constants::kD3DSIO_DEFI);
+static_assert(kD3DSIO_TEXKILL == ::dxmt9::api_constants::kD3DSIO_TEXKILL);
+static_assert(kD3DSIO_TEX == ::dxmt9::api_constants::kD3DSIO_TEX);
+static_assert(kD3DSIO_DEF == ::dxmt9::api_constants::kD3DSIO_DEF);
+static_assert(kD3DSIO_TEXLDD == ::dxmt9::api_constants::kD3DSIO_TEXLDD);
+static_assert(kD3DSIO_SETP == ::dxmt9::api_constants::kD3DSIO_SETP);
+static_assert(kD3DSIO_TEXLDL == ::dxmt9::api_constants::kD3DSIO_TEXLDL);
+static_assert(kD3DSIO_BREAKP == ::dxmt9::api_constants::kD3DSIO_BREAKP);
+static_assert(kD3DSIO_PHASE == ::dxmt9::api_constants::kD3DSIO_PHASE);
+static_assert(kD3DSIO_COMMENT == ::dxmt9::api_constants::kD3DSIO_COMMENT);
+static_assert(kD3DSIO_END == ::dxmt9::api_constants::kD3DSIO_END);
+static_assert(kDXMT9_INTERNAL_CALL_BEGIN == ::dxmt9::api_constants::kDXMT9_INTERNAL_CALL_BEGIN);
+static_assert(kDXMT9_INTERNAL_CALL_END == ::dxmt9::api_constants::kDXMT9_INTERNAL_CALL_END);
+static_assert(kDXMT9_INTERNAL_CALL_RET == ::dxmt9::api_constants::kDXMT9_INTERNAL_CALL_RET);
+static_assert(kD3DSI_TEXLD_PROJECT == ::dxmt9::api_constants::kD3DSI_TEXLD_PROJECT);
+static_assert(kD3DSI_TEXLD_BIAS == ::dxmt9::api_constants::kD3DSI_TEXLD_BIAS);
+static_assert(kD3DSPR_TEMP == ::dxmt9::api_constants::kD3DSPR_TEMP);
+static_assert(kD3DSPR_INPUT == ::dxmt9::api_constants::kD3DSPR_INPUT);
+static_assert(kD3DSPR_CONST == ::dxmt9::api_constants::kD3DSPR_CONST);
+static_assert(kD3DSPR_ADDR == ::dxmt9::api_constants::kD3DSPR_ADDR);
+static_assert(kD3DSPR_TEXTURE == ::dxmt9::api_constants::kD3DSPR_TEXTURE);
+static_assert(kD3DSPR_RASTOUT == ::dxmt9::api_constants::kD3DSPR_RASTOUT);
+static_assert(kD3DSPR_ATTROUT == ::dxmt9::api_constants::kD3DSPR_ATTROUT);
+static_assert(kD3DSPR_TEXCRDOUT == ::dxmt9::api_constants::kD3DSPR_TEXCRDOUT);
+static_assert(kD3DSPR_CONSTINT == ::dxmt9::api_constants::kD3DSPR_CONSTINT);
+static_assert(kD3DSPR_COLOROUT == ::dxmt9::api_constants::kD3DSPR_COLOROUT);
+static_assert(kD3DSPR_DEPTHOUT == ::dxmt9::api_constants::kD3DSPR_DEPTHOUT);
+static_assert(kD3DSPR_SAMPLER == ::dxmt9::api_constants::kD3DSPR_SAMPLER);
+static_assert(kD3DSPR_CONST2 == ::dxmt9::api_constants::kD3DSPR_CONST2);
+static_assert(kD3DSPR_CONST3 == ::dxmt9::api_constants::kD3DSPR_CONST3);
+static_assert(kD3DSPR_CONST4 == ::dxmt9::api_constants::kD3DSPR_CONST4);
+static_assert(kD3DSPR_CONSTBOOL == ::dxmt9::api_constants::kD3DSPR_CONSTBOOL);
+static_assert(kD3DSPR_LOOP == ::dxmt9::api_constants::kD3DSPR_LOOP);
+static_assert(kD3DSPR_TEMPFLOAT16 == ::dxmt9::api_constants::kD3DSPR_TEMPFLOAT16);
+static_assert(kD3DSPR_MISCTYPE == ::dxmt9::api_constants::kD3DSPR_MISCTYPE);
+static_assert(kD3DSPR_LABEL == ::dxmt9::api_constants::kD3DSPR_LABEL);
+static_assert(kD3DSPR_PREDICATE == ::dxmt9::api_constants::kD3DSPR_PREDICATE);
 
 }  // namespace dxmt9::d3d9bc

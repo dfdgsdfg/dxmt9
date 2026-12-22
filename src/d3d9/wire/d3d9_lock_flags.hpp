@@ -2,6 +2,7 @@
 
 // @formal-binding: domain=resources lean=Dxmt9Semantics.StateFormatSemantics
 
+#include "dxmt9/generated/dxmt9_api_constants.generated.hpp"
 #include "generated/d3d9_lock_flags_tables.generated.hpp"
 
 #include <cstdint>
@@ -19,6 +20,13 @@ inline constexpr std::uint32_t kD3DLockNoOverwrite = 0x00001000u;
 inline constexpr std::uint32_t kD3DLockDiscard = 0x00002000u;
 inline constexpr std::uint32_t kD3DLockDoNotWait = 0x00004000u;
 inline constexpr std::uint32_t kD3DLockNoDirtyUpdate = 0x00008000u;
+
+static_assert(kD3DLockReadOnly == ::dxmt9::api_constants::kD3DLOCK_READONLY);
+static_assert(kD3DLockNoSysLock == ::dxmt9::api_constants::kD3DLOCK_NOSYSLOCK);
+static_assert(kD3DLockNoOverwrite == ::dxmt9::api_constants::kD3DLOCK_NOOVERWRITE);
+static_assert(kD3DLockDiscard == ::dxmt9::api_constants::kD3DLOCK_DISCARD);
+static_assert(kD3DLockDoNotWait == ::dxmt9::api_constants::kD3DLOCK_DONOTWAIT);
+static_assert(kD3DLockNoDirtyUpdate == ::dxmt9::api_constants::kD3DLOCK_NO_DIRTY_UPDATE);
 
 using generated::BufferLockIntent;
 

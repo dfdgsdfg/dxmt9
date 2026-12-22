@@ -2,6 +2,7 @@
 
 // @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.TbdrPassKernelSemantics tla=formal/tla/direct_wire/PassStoreElisionRefinement.tla
 
+#include "dxmt9/generated/dxmt9_api_constants.generated.hpp"
 #include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 
@@ -126,6 +127,63 @@ enum class DirectDirtyMask : std::uint32_t {
   FfpPs = 1u << 19,
   DrawVolatile = 1u << 20,
 };
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::Pipeline) ==
+              ::dxmt9::api_constants::kDirtyPipeline);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::DepthStencil) ==
+              ::dxmt9::api_constants::kDirtyDepthStencil);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::CullRasterizer) ==
+              ::dxmt9::api_constants::kDirtyCullRasterizer);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::Viewport) ==
+              ::dxmt9::api_constants::kDirtyViewport);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::Scissor) ==
+              ::dxmt9::api_constants::kDirtyScissor);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::StencilRef) ==
+              ::dxmt9::api_constants::kDirtyStencilRef);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::BlendFactor) ==
+              ::dxmt9::api_constants::kDirtyBlendFactor);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::RenderTargets) ==
+              ::dxmt9::api_constants::kDirtyRenderTargets);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::Streams) ==
+              ::dxmt9::api_constants::kDirtyStreams);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::IndexBuffer) ==
+              ::dxmt9::api_constants::kDirtyIndexBuffer);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::Textures) ==
+              ::dxmt9::api_constants::kDirtyTextures);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::Samplers) ==
+              ::dxmt9::api_constants::kDirtySamplers);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::VsConstF) ==
+              ::dxmt9::api_constants::kDirtyVsConstF);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::VsConstI) ==
+              ::dxmt9::api_constants::kDirtyVsConstI);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::VsConstB) ==
+              ::dxmt9::api_constants::kDirtyVsConstB);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::PsConstF) ==
+              ::dxmt9::api_constants::kDirtyPsConstF);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::PsConstI) ==
+              ::dxmt9::api_constants::kDirtyPsConstI);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::PsConstB) ==
+              ::dxmt9::api_constants::kDirtyPsConstB);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::FfpVs) ==
+              ::dxmt9::api_constants::kDirtyFfpVs);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::FfpPs) ==
+              ::dxmt9::api_constants::kDirtyFfpPs);
+static_assert(static_cast<std::uint32_t>(DirectDirtyMask::DrawVolatile) ==
+              ::dxmt9::api_constants::kDirtyDrawVolatile);
+static_assert((static_cast<std::uint32_t>(DirectDirtyMask::DepthStencil) |
+               static_cast<std::uint32_t>(DirectDirtyMask::CullRasterizer)) ==
+              ::dxmt9::api_constants::kDirtyDepthAndCull);
+static_assert((static_cast<std::uint32_t>(DirectDirtyMask::CullRasterizer) |
+               static_cast<std::uint32_t>(DirectDirtyMask::Scissor)) ==
+              ::dxmt9::api_constants::kDirtyCullAndScissor);
+static_assert((static_cast<std::uint32_t>(DirectDirtyMask::Pipeline) |
+               static_cast<std::uint32_t>(DirectDirtyMask::FfpPs) |
+               static_cast<std::uint32_t>(DirectDirtyMask::DrawVolatile)) ==
+              ::dxmt9::api_constants::kDirtyAlphaTestAndMask);
+static_assert((static_cast<std::uint32_t>(DirectDirtyMask::Pipeline) |
+               static_cast<std::uint32_t>(DirectDirtyMask::FfpVs) |
+               static_cast<std::uint32_t>(DirectDirtyMask::FfpPs) |
+               static_cast<std::uint32_t>(DirectDirtyMask::DrawVolatile)) ==
+              ::dxmt9::api_constants::kDirtyGenericRenderState);
 constexpr DirectDirtyMask operator|(DirectDirtyMask a, DirectDirtyMask b) noexcept {
   return static_cast<DirectDirtyMask>(static_cast<std::uint32_t>(a) |
                                       static_cast<std::uint32_t>(b));

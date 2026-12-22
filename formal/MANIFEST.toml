@@ -111,6 +111,7 @@ required_files = [
   "lean-toolchain",
   "lakefile.lean",
   "Dxmt9Semantics.lean",
+  "Dxmt9Semantics/ApiConstants.lean",
   "Dxmt9Semantics/Rat.lean",
   "Dxmt9Semantics/CoordSemantics.lean",
   "Dxmt9Semantics/ShaderSemantics.lean",
@@ -166,6 +167,7 @@ required_files = [
   "Dxmt9Semantics/CodegenMain.lean",
 ]
 proof_modules = [
+  "Dxmt9Semantics/ApiConstants.lean",
   "Dxmt9Semantics/Rat.lean",
   "Dxmt9Semantics/CoordSemantics.lean",
   "Dxmt9Semantics/ShaderSemantics.lean",
@@ -894,6 +896,7 @@ requirements = ["R-VERIF-15", "R-VERIF-29", "F-REC-1.1", "F-REC-1.2", "F-REC-1.3
 lean_modules = [
   "Dxmt9Wire.ChunkValidateV2",
   "Dxmt9Semantics.StateBlockSemantics",
+  "Dxmt9Semantics.ApiConstants",
   "Dxmt9Semantics.ComOwnershipVramSemantics",
   "Dxmt9Semantics.FfpLightingSemantics",
 ]
@@ -901,6 +904,7 @@ tla_domain = "pe"
 generated_headers = ["src/d3d9/wire/generated/d3d9_stateblock_tables.generated.hpp"]
 bound_sources = [
   "src/d3d9/pe/d3d9_pe_default_state.hpp",
+  "src/d3d9/pe/d3d9_pe_sdk_constants_assert.cpp",
   "src/d3d9/pe/d3d9_pe_state_views.hpp",
   "src/d3d9/pe/d3d9_pe_device_child_surface.cpp",
   "src/d3d9/pe/d3d9_pe_device_impl.hpp",
@@ -1077,3 +1081,20 @@ bound_sources = ["src/util/config/runtime_config.cpp"]
 verification_tests = ["dxmt9-semantics-lean-differential-spec", "dxmt9-runtime-config-spec"]
 gpu_oracles = []
 exclusions = ["Filesystem I/O errors", "Win32/POSIX environment encoding"]
+
+# --- API & internal constant SSOT codegen ---
+
+[[api_constants_generated]]
+spec = "formal/specs/d3d9_api_constants.toml"
+generator = "formal/generator/gen_api_constants.py"
+target = "formal/lean/Dxmt9Semantics/ApiConstants.lean"
+
+[[api_constants_generated]]
+spec = "formal/specs/d3d9_api_constants.toml"
+generator = "formal/generator/gen_api_constants.py"
+target = "include/dxmt9/generated/dxmt9_api_constants.generated.hpp"
+
+[[api_constants_generated]]
+spec = "formal/specs/d3d9_api_constants.toml"
+generator = "formal/generator/gen_api_constants.py"
+target = "src/d3d9/pe/generated/d3d9_pe_sdk_constants_assert.generated.inc"

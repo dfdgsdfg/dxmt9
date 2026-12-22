@@ -167,6 +167,26 @@ def run_tla_generators(manifest: dict, *, write: bool) -> int:
     return 0
 
 
+def run_api_constants_generator(manifest: dict, *, write: bool) -> int:
+    entries = manifest.get("api_constants_generated", [])
+    if not entries:
+        return 0
+    seen_generators: list[str] = []
+    for entry in entries:
+        gen = entry["generator"]
+        if gen not in seen_generators:
+            seen_generators.append(gen)
+    py = REPO_ROOT / "scripts/run_python.sh"
+    for gen in seen_generators:
+        cmd = ["bash", str(py), str(REPO_ROOT / gen), "--write" if write else "--check"]
+        res = subprocess.run(cmd, cwd=REPO_ROOT)
+        if res.returncode != 0:
+            return res.returncode
+    mode = "generated" if write else "zero drift across"
+    print(f"formal/generator(constants): {mode} {len(entries)} API constant outputs")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -174,7 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--write", action="store_true", help="Regenerate outputs in place")
 
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--all", action="store_true", help="Run Lean and TLA generators (default)")
+    scope.add_argument("--all", action="store_true", help="Run constants, Lean, and TLA generators (default)")
+    scope.add_argument("--constants", action="store_true", help="Run API constants generator only")
     scope.add_argument("--lean", action="store_true", help="Run Lean->C++ constexpr generators only")
     scope.add_argument("--tla", action="store_true", help="Run C++->TLA+ table generators only")
 
@@ -186,10 +207,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     write = bool(args.write)
-    do_lean = args.lean or args.all or (not args.lean and not args.tla)
-    do_tla = args.tla or args.all or (not args.lean and not args.tla)
+    explicit_scope = args.constants or args.lean or args.tla
+    do_constants = args.constants or args.all or not explicit_scope
+    do_lean = args.lean or args.all or not explicit_scope
+    do_tla = args.tla or args.all or not explicit_scope
 
     manifest = _load_manifest()
+    if do_constants:
+        rc = run_api_constants_generator(manifest, write=write)
+        if rc != 0:
+            return rc
     if do_tla:
         rc = run_tla_generators(manifest, write=write)
         if rc != 0:

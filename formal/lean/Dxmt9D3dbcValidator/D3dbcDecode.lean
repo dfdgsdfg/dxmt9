@@ -1,3 +1,4 @@
+import Dxmt9Semantics.ApiConstants
 import Dxmt9Semantics.D3dbcSemantics
 
 /-!
@@ -10,30 +11,31 @@ bitfield and framing functions. All loops use structural fuel recursion.
 
 namespace Dxmt9D3dbcValidator
 
+open Dxmt9Semantics.ApiConstants
 open Dxmt9Semantics.D3dbc
 
-def kD3DSIO_CALL : Nat := 25
-def kD3DSIO_CALLNZ : Nat := 26
-def kD3DSIO_LOOP : Nat := 27
-def kD3DSIO_RET : Nat := 28
-def kD3DSIO_ENDLOOP : Nat := 29
-def kD3DSIO_LABEL : Nat := 30
-def kD3DSIO_DCL : Nat := 31
-def kD3DSIO_REP : Nat := 38
-def kD3DSIO_ENDREP : Nat := 39
-def kD3DSIO_IF : Nat := 40
-def kD3DSIO_IFC : Nat := 41
-def kD3DSIO_ELSE : Nat := 42
-def kD3DSIO_ENDIF : Nat := 43
-def kD3DSIO_SETP : Nat := 94
-def kD3DSIO_BREAKP : Nat := 96
-def kD3DSIO_PHASE : Nat := 0xfffd
-def kD3DSIO_COMMENT : Nat := 0xfffe
-def kD3DSIO_END : Nat := 0xffff
+abbrev kD3DSIO_CALL : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_CALL
+abbrev kD3DSIO_CALLNZ : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_CALLNZ
+abbrev kD3DSIO_LOOP : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_LOOP
+abbrev kD3DSIO_RET : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_RET
+abbrev kD3DSIO_ENDLOOP : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_ENDLOOP
+abbrev kD3DSIO_LABEL : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_LABEL
+abbrev kD3DSIO_DCL : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_DCL
+abbrev kD3DSIO_REP : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_REP
+abbrev kD3DSIO_ENDREP : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_ENDREP
+abbrev kD3DSIO_IF : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_IF
+abbrev kD3DSIO_IFC : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_IFC
+abbrev kD3DSIO_ELSE : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_ELSE
+abbrev kD3DSIO_ENDIF : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_ENDIF
+abbrev kD3DSIO_SETP : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_SETP
+abbrev kD3DSIO_BREAKP : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_BREAKP
+abbrev kD3DSIO_PHASE : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_PHASE
+abbrev kD3DSIO_COMMENT : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_COMMENT
+abbrev kD3DSIO_END : Nat := Dxmt9Semantics.ApiConstants.kD3DSIO_END
 
-def kInternalCallBegin : Nat := 0xfff00001
-def kInternalCallEnd : Nat := 0xfff00002
-def kInternalCallRet : Nat := 0xfff00003
+abbrev kInternalCallBegin : Nat := Dxmt9Semantics.ApiConstants.kDXMT9_INTERNAL_CALL_BEGIN
+abbrev kInternalCallEnd : Nat := Dxmt9Semantics.ApiConstants.kDXMT9_INTERNAL_CALL_END
+abbrev kInternalCallRet : Nat := Dxmt9Semantics.ApiConstants.kDXMT9_INTERNAL_CALL_RET
 
 def kImplicitVs11AddrXToken : UInt32 := 0xB0000000
 
@@ -67,15 +69,15 @@ private def consumeOneOperand (words : Array UInt32) (isVs hasExplicitRelAddr al
   let logicalIdx := acc.operands.size
   let rKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType opTok.toNat) isVs
   if allowPred && acc.predTok == 0 && opcode != kD3DSIO_SETP && opcode != kD3DSIO_BREAKP &&
-     rKind == 14 then
+     rKind == kRegKindPredicate then
     .ok { acc with predTok := opTok }
   else
     let operands' := acc.operands.push opTok
     if !d3dbcOperandIsRegister opcode logicalIdx then
       .ok { acc with operands := operands', relAddrs := acc.relAddrs.push 0 }
-    else if rKind == 16 then
+    else if rKind == kRegKindTempFloat16Ord then
       .error "TempFloat16Unsupported"
-    else if rKind == 17 then
+    else if rKind == kRegKindLabelOrd then
       .error "LabelUnsupported"
     else if d3dbcHasRelAddrBit opTok.toNat then
       if hasExplicitRelAddr then
@@ -206,14 +208,14 @@ private def decodeStream (words : Array UInt32) (isVs : Bool) (major minor : Nat
                 let op0 := (acc.operands.getD 0 0).toNat
                 let op1 := (acc.operands.getD 1 0).toNat
                 let rKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType op1) isVs
-                if rKind == 16 then .error "TempFloat16Unsupported"
-                else if rKind == 17 then .error "LabelUnsupported"
-                else if rKind == 10 then
+                if rKind == kRegKindTempFloat16Ord then .error "TempFloat16Unsupported"
+                else if rKind == kRegKindLabelOrd then .error "LabelUnsupported"
+                else if rKind == kRegKindSampler then
                   let idx := d3dbcDecodeRegisterIndex op1
                   let tt := d3dbcDecodeDclTextureTypeOrd op0
                   .ok (if idx < sampTT.size then sampTT.setIfInBounds idx tt else sampTT)
-                else if isVs && rKind == 1 then
-                  if (op0 &&& 0xf) > 13 then .error "DeclUsageUnsupported"
+                else if isVs && rKind == kRegKindInput then
+                  if (op0 &&& 0xf) > kD3DDECLUSAGE_SAMPLE then .error "DeclUsageUnsupported"
                   else .ok sampTT
                 else .ok sampTT
               else .ok sampTT

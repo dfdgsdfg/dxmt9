@@ -1,3 +1,4 @@
+import Dxmt9Semantics.ApiConstants
 import Dxmt9TbdrValidator.PsCoordValidator
 
 /-!
@@ -11,6 +12,8 @@ Independently checks `GEOM_ALIGN_TRACE_V1` using exact rationals (`PsRat`):
 -/
 
 namespace Dxmt9TbdrValidator
+
+open Dxmt9Semantics.ApiConstants
 
 structure GeomPt where
   x : PsRat := { num := 0, den := 1 }
@@ -47,17 +50,18 @@ structure GeomAlignTrace where
   deriving Repr, DecidableEq, Inhabited
 
 def expectedAlphaAlways (enable func : Nat) : Bool :=
-  enable == 0 || func == 8
+  enable == 0 || func == kD3DCMP_ALWAYS
 
 def expectedBlendOpaque (en sb db bo sep sba dba boa : Nat) : Bool :=
   if en == 0 then true
-  else if sb != 2 || db != 1 || bo != 1 then false
+  else if sb != kD3DBLEND_ONE || db != kD3DBLEND_ZERO || bo != kD3DBLENDOP_ADD then false
   else if sep == 0 then true
-  else sba == 2 && dba == 1 && boa == 1
+  else sba == kD3DBLEND_ONE && dba == kD3DBLEND_ZERO && boa == kD3DBLENDOP_ADD
 
 def expectedFfpTexcoordOrd (colorOp tci ttf : Nat) (ptSprite hasProgVs : Bool) (stage : Nat) : Nat :=
   if stage >= 8 || ptSprite then 255
-  else if colorOp == 1 || colorOp == 22 || colorOp == 23 then 255
+  else if colorOp == kD3DTOP_DISABLE || colorOp == kD3DTOP_BUMPENVMAP ||
+          colorOp == kD3DTOP_BUMPENVMAPLUMINANCE then 255
   else if hasProgVs then stage
   else if (ttf &&& 255) != 0 then 255
   else if (tci &&& 4294901760) != 0 then 255
@@ -83,9 +87,9 @@ def cross2Rat (a b p : GeomPt) : PsRat :=
 
 def windingVisibleRat (cullMode : Nat) (area : PsRat) : Bool :=
   if !ratAbsGe area 1 1000 then false
-  else if cullMode == 3 then ratIsPos area
-  else if cullMode == 2 then ratIsNeg area
-  else if cullMode == 1 then ratIsPos area || ratIsNeg area
+  else if cullMode == kD3DCULL_CCW then ratIsPos area
+  else if cullMode == kD3DCULL_CW then ratIsNeg area
+  else if cullMode == kD3DCULL_NONE then ratIsPos area || ratIsNeg area
   else false
 
 def pointInTriRat (a b c p : GeomPt) : Bool :=
@@ -115,7 +119,7 @@ private def findSharedDiag (t0 t1 : List GeomPt) : Option (Nat × Nat × Nat × 
 
 def expectedFullscreenCovered (isStrip : Bool) (w h cullMode : Nat) (pts : List GeomPt) : Bool :=
   if w == 0 || h == 0 then false
-  else if cullMode != 1 && cullMode != 2 && cullMode != 3 then false
+  else if cullMode != kD3DCULL_NONE && cullMode != kD3DCULL_CW && cullMode != kD3DCULL_CCW then false
   else if !pts.all (fun p => ratIsFinite p.x && ratIsFinite p.y) then false
   else
     let x0 : PsRat := ratNorm 5001 10000   -- 0.5 + 1e-4

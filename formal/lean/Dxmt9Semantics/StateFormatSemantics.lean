@@ -1,3 +1,5 @@
+import Dxmt9Semantics.ApiConstants
+
 /-!
 # Priority 3: State, Format, Swizzle & Color-Channel Translation Soundness (`R-VERIF-20`)
 
@@ -666,14 +668,14 @@ theorem format_policy_view_usage_sound (f : D3dFormat)
 -- D3D9 Buffer Lock-Flag Bitmask Precedence & PE/Unix/Core Agreement (`R-VERIF-20.4`)
 -- ============================================================================
 
-def d3dLockReadOnly : Nat := 0x00000010
-def d3dLockNoOverwrite : Nat := 0x00001000
-def d3dLockDiscard : Nat := 0x00002000
-def d3dLockDoNotWait : Nat := 0x00004000
+def d3dLockReadOnly : Nat := Dxmt9Semantics.ApiConstants.kD3DLOCK_READONLY
+def d3dLockNoOverwrite : Nat := Dxmt9Semantics.ApiConstants.kD3DLOCK_NOOVERWRITE
+def d3dLockDiscard : Nat := Dxmt9Semantics.ApiConstants.kD3DLOCK_DISCARD
+def d3dLockDoNotWait : Nat := Dxmt9Semantics.ApiConstants.kD3DLOCK_DONOTWAIT
 
-def coreUsageDiscard : Nat := 256      -- 1 << 8
-def coreUsageNoOverwrite : Nat := 512  -- 1 << 9
-def coreUsageReadOnly : Nat := 2048    -- 1 << 11
+def coreUsageDiscard : Nat := Dxmt9Semantics.ApiConstants.kCoreUsageDiscard
+def coreUsageNoOverwrite : Nat := Dxmt9Semantics.ApiConstants.kCoreUsageNoOverwrite
+def coreUsageReadOnly : Nat := Dxmt9Semantics.ApiConstants.kCoreUsageReadOnly
 
 /-- Maps a 4-bit subset index over `{READONLY, NOOVERWRITE, DISCARD, DONOTWAIT}`
     directly to the raw D3D9 `DWORD` lock-flag bitmask (`Sem_D3D9` entry point). -/

@@ -2,6 +2,7 @@
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
 
+#include "config/generated/dxmt9_config_policy_tables.generated.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_direct_metal_draw_internal.hpp"
 #include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
@@ -660,10 +661,11 @@ void MetalDirectBackendOps::recordTracedDraw(
   const std::uint8_t overwriteMask = computeFullscreenOpaqueOverwriteMask(
       s, recordType, drawHeader, bufferSnapshots, upData.vertex, upData.index, nullptr);
   std::vector<TbdrSubSampleRef> extSampled;
-  std::uint32_t sampMask = s.nonNullTextureMask & resolveSampledTextureMask(s);
-  if (activeFusedSubpassActive_) {
-    sampMask &= ~activeSubpassFusedSamplerMask_;
-  }
+  const std::uint32_t boundSampMask = s.nonNullTextureMask & resolveSampledTextureMask(s);
+  const std::uint32_t extSampMask = activeFusedSubpassActive_
+                                        ? (boundSampMask & ~activeSubpassFusedSamplerMask_)
+                                        : boundSampMask;
+  std::uint32_t sampMask = extSampMask;
   while (sampMask != 0u) {
     const unsigned slot = static_cast<unsigned>(std::countr_zero(sampMask));
     sampMask &= sampMask - 1u;
@@ -690,6 +692,32 @@ void MetalDirectBackendOps::recordTracedDraw(
       }
     }
   }
+  if (crossCertifyCapture_ != nullptr && s.pixelShader && cachedPsRef_ &&
+      cachedPsRef_->isBytecode() && cachedPsUsage_ && lastBoundCrossShaderCtxValid_) {
+    RuntimeCrossDrawCapture cap{};
+    cap.opId = activeTraceOpId_;
+    cap.psRef = *cachedPsRef_;
+    cap.sourceCtx = lastBoundCrossShaderCtx_;
+    cap.fastMath = lastBoundCrossFastMath_;
+    cap.usageClaim.isVs = false;
+    cap.usageClaim.samplerMask = cachedPsUsage_->samplerMask;
+    cap.usageClaim.psUsesDiscard =
+        cachedPsUsage_->psUsesDiscard || lastBoundCrossShaderCtx_.alphaTestActive;
+    cap.usageClaim.psWritesDepth = cachedPsUsage_->psWritesDepth;
+    cap.usageClaim.psWrittenColorMask = cachedPsUsage_->psWrittenColorMask;
+    cap.usageClaim.fragmentlessDepthOnly = lastBoundCrossShaderCtx_.fragmentlessDepthOnly;
+    cap.usageClaim.fusedTilePairs = shaderTileInputs;
+    cap.tbdrCtx.colorWriteMask = access.colorWriteMask;
+    cap.tbdrCtx.fullOverColorMask = static_cast<std::uint8_t>(overwriteMask & 0x0fu);
+    cap.tbdrCtx.fullOverDepth = (overwriteMask & 0x10u) != 0u;
+    cap.tbdrCtx.physColorCount = activeTracePhysColorCount_;
+    cap.tbdrCtx.logToPhys = activeTraceLogToPhys_;
+    cap.tbdrCtx.boundSampledTexMask = boundSampMask;
+    cap.tbdrCtx.extSampledMask = extSampMask;
+    cap.tbdrCtx.hasDepthOrStencil = activeTraceDsHasDepth_ || activeTraceDsHasStencil_;
+    cap.tbdrCtx.tileReadPhys = activeTraceTileReadPhys_;
+    crossCertifyCapture_->draws.push_back(std::move(cap));
+  }
   loweringTrace_->recordDraw(activeTraceOpId_, access,
                              static_cast<std::uint8_t>(overwriteMask & 0x0fu),
                              (overwriteMask & 0x10u) != 0u, false, std::move(extSampled),
@@ -713,6 +741,7 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
       !cachedIbBuffer_.handle || !cachedIbGpuAddr_ || !inStreamBufferOverrides_.empty() ||
       deferredOcclusionScope_ || activePassVisibilityCounting_ || tableTexInvalidated_ ||
       tableBufInvalidated_ || bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
+      crossCertifyCapture_ != nullptr ||
       (s.dirtyStreamMask & cachedConsumedStreams_) || (dirty & allowed) != dirty) {
     if (countersEnabled_) {
       if (!cachedStageInValid_ || !cachedStageInUse_)
@@ -1197,10 +1226,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     return {std::to_underlying(activeColorFormat(0)), std::to_underlying(activeColorFormat(1)),
             std::to_underlying(activeColorFormat(2)), std::to_underlying(activeColorFormat(3))};
   };
-  bool needsPipeline = has(dirty, DirectDirtyMask::Pipeline);
+  bool needsPipeline = has(dirty, DirectDirtyMask::Pipeline) ||
+                       (crossCertifyCapture_ != nullptr && !lastBoundCrossShaderCtxValid_);
   std::optional<DirectPsoInputs> memoInputs;
   if (needsPipeline && psoMemoEnabled_ && s.vertexShader && s.pixelShader &&
-      !activeFusedSubpassActive_ && !psoCacheDiagnosticsEnabled_) {
+      !activeFusedSubpassActive_ && !psoCacheDiagnosticsEnabled_ &&
+      crossCertifyCapture_ == nullptr) {
     const DirectPsoDrawContext context{
         .formats = colorFormats(),
         .descriptorHash = stageInHash,
@@ -3123,6 +3154,38 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   outLodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
   outSamplerLodBias = key.samplerLodBias;
   lastBoundSamplerLodBias_ = key.samplerLodBias;
+  auto buildShaderSourceContext = [&]() -> drawshader::ShaderSourceContext {
+    populateHotAndLayout(/*fullTssAndSamplers=*/true);
+    auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
+    source.vsOutLayout = resolvedVsOut;
+    source.isPointPrimitive = isPointPrim;
+    source.pointSpriteEnable = key.pointSpriteActive;
+    source.flatShading = key.flatShading;
+    source.useStageInVertexFetch = useStageIn;
+    if (useStageIn) {
+      source.vertexDescriptor = stageInSpec;
+    }
+    source.fetch4SamplerMask = key.fetch4SamplerMask;
+    source.sampledDepthTextureMask = key.sampledDepthTextureMask;
+    source.shadowCompareMask = key.shadowCompareMask;
+    source.samplerLodBias = key.samplerLodBias;
+    source.vsDirectBankedFloat = key.vsDirectBankedFloat;
+    source.psDirectBankedFloat = key.psDirectBankedFloat;
+    source.halfSampleSafeMask = key.halfSampleSafeMask;
+    source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
+    source.multisampleMaskActive = key.multisampleMaskActive;
+    if (activeFusedSubpassActive_) {
+      source.fusedTileInputSamplers = key.fusedTileInputSamplers;
+      source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
+    }
+    return source;
+  };
+  if (crossCertifyCapture_ != nullptr) {
+    lastBoundCrossShaderCtx_ = buildShaderSourceContext();
+    lastBoundCrossShaderCtxValid_ = true;
+    lastBoundCrossFastMath_ = !util::generated::usesStrictFloatEmulation(
+        static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
+  }
   metal_base::MtlRenderPipelineRef pso{};
   metal_base::MtlRenderPipelineHandle builtPso{};
   auto& l0Slot = fastPsoL0_[probeKey.hash & (kFastPsoL0Slots - 1u)];
@@ -3141,29 +3204,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   } else {
     builtPso = cache.findCachedDrawPipeline(key);
     if (!builtPso) {
-      populateHotAndLayout(/*fullTssAndSamplers=*/true);
-      auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
-      source.vsOutLayout = resolvedVsOut;
-      source.isPointPrimitive = isPointPrim;
-      source.pointSpriteEnable = key.pointSpriteActive;
-      source.flatShading = key.flatShading;
-      source.useStageInVertexFetch = useStageIn;
-      if (useStageIn) {
-        source.vertexDescriptor = stageInSpec;
-      }
-      source.fetch4SamplerMask = key.fetch4SamplerMask;
-      source.sampledDepthTextureMask = key.sampledDepthTextureMask;
-      source.shadowCompareMask = key.shadowCompareMask;
-      source.samplerLodBias = key.samplerLodBias;
-      source.vsDirectBankedFloat = key.vsDirectBankedFloat;
-      source.psDirectBankedFloat = key.psDirectBankedFloat;
-      source.halfSampleSafeMask = key.halfSampleSafeMask;
-      source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
-      source.multisampleMaskActive = key.multisampleMaskActive;
-      if (activeFusedSubpassActive_) {
-        source.fusedTileInputSamplers = key.fusedTileInputSamplers;
-        source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
-      }
+      auto source =
+          crossCertifyCapture_ != nullptr ? lastBoundCrossShaderCtx_ : buildShaderSourceContext();
       auto& archive = queue_.shaderArchive();
       auto device = metal_base::MtlDeviceHandle(queue_.device());
       builtPso =

@@ -140,6 +140,17 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             if not (repo_root / src_rel).is_file():
                 errors.append(f"TLA table {entry['target']} references missing source: {src_rel}")
 
+    for entry in manifest.get("api_constants_generated", []):
+        if not (repo_root / entry["spec"]).is_file():
+            errors.append(f"missing API constants spec: {entry['spec']}")
+        if not (repo_root / entry["generator"]).is_file():
+            errors.append(f"missing API constants generator: {entry['generator']}")
+        target_rel = entry["target"]
+        if not (repo_root / target_rel).is_file():
+            errors.append(f"missing generated API constants output: {target_rel}")
+        if target_rel.endswith(".generated.inc"):
+            registered_gen_incs.add(target_rel)
+
     if src_root.is_dir():
         for gen_inc in sorted(src_root.rglob("*.generated.inc")):
             rel = gen_inc.relative_to(repo_root).as_posix()
@@ -335,6 +346,7 @@ def main() -> int:
         f"formal binding audit ok: {len(manifest['domain'])} domains, "
         f"{len(manifest['generated_header'])} generated headers, "
         f"{len(manifest['tla_generated_table'])} TLA tables, "
+        f"{len(manifest.get('api_constants_generated', []))} API constant outputs, "
         f"{len(anchors)} @formal-binding anchors, "
         f"{extracted_total} @lean-extracted functions"
     )

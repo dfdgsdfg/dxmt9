@@ -297,6 +297,8 @@ void* MetalDirectBackendOps::beginMetal4RenderPassFromSpec(void* rawDesc4,
             .subMask = spec.ds.subMask,
         };
       }
+      activeTraceLogToPhys_ = spec.initialLogToPhys;
+      activeTraceTileReadPhys_.clear();
       loweringTrace_->recordOpenPass(std::move(trColors), trHasDs, trDs, spec.initialLogToPhys);
     }
     return metal_direct::objcRawPtr(rawEnc4);
@@ -334,6 +336,8 @@ void MetalDirectBackendOps::finalizeMetal4RenderPassClose(
     }
     activeTracePhysColorCount_ = 0u;
     activeTraceSubpassTileReadCount_ = 0u;
+    activeTraceLogToPhys_.fill(255u);
+    activeTraceTileReadPhys_.clear();
     activeTraceDsHasDepth_ = false;
     activeTraceDsHasStencil_ = false;
     updateMetal4RenderFence(rawEnc4, spec.fenceUpdate);
@@ -394,6 +398,8 @@ bool MetalDirectBackendOps::applyMetal4SubpassMapAndRecord(
             plan.physicalOwningIds[phys];
       }
     }
+    activeTraceLogToPhys_ = trLp;
+    activeTraceTileReadPhys_ = trTilePhys;
     loweringTrace_->recordSetSubpassMap(trLp, std::move(trTilePhys));
   }
   return true;

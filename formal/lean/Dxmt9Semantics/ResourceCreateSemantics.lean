@@ -1,3 +1,5 @@
+import Dxmt9Semantics.ApiConstants
+
 /-!
   # F-CORE-1.1..1.4: D3D9 Resource Creation Pool, Usage, Mip-Levels & Shared-Handle Semantics
 
@@ -60,17 +62,17 @@ def ResourceCreateStatus.toNat : ResourceCreateStatus → Nat
   | .notImpl => 2
   | .notAvailable => 3
 
--- D3DPOOL_* numeric constants.
-def kPoolDefault   : Nat := 0
-def kPoolManaged   : Nat := 1
-def kPoolSystemMem : Nat := 2
-def kPoolScratch   : Nat := 3
+-- D3DPOOL_* numeric constants (SSOT: Dxmt9Semantics.ApiConstants).
+abbrev kPoolDefault   : Nat := Dxmt9Semantics.ApiConstants.kD3DPOOL_DEFAULT
+abbrev kPoolManaged   : Nat := Dxmt9Semantics.ApiConstants.kD3DPOOL_MANAGED
+abbrev kPoolSystemMem : Nat := Dxmt9Semantics.ApiConstants.kD3DPOOL_SYSTEMMEM
+abbrev kPoolScratch   : Nat := Dxmt9Semantics.ApiConstants.kD3DPOOL_SCRATCH
 
--- D3DUSAGE_* bit constants.
-def kUsageRenderTarget  : Nat := 0x00000001
-def kUsageDepthStencil  : Nat := 0x00000002
-def kUsageDynamic       : Nat := 0x00000200
-def kUsageAutogenMipmap : Nat := 0x00000400
+-- D3DUSAGE_* bit constants (SSOT: Dxmt9Semantics.ApiConstants).
+abbrev kUsageRenderTarget  : Nat := Dxmt9Semantics.ApiConstants.kD3DUSAGE_RENDERTARGET
+abbrev kUsageDepthStencil  : Nat := Dxmt9Semantics.ApiConstants.kD3DUSAGE_DEPTHSTENCIL
+abbrev kUsageDynamic       : Nat := Dxmt9Semantics.ApiConstants.kD3DUSAGE_DYNAMIC
+abbrev kUsageAutogenMipmap : Nat := Dxmt9Semantics.ApiConstants.kD3DUSAGE_AUTOGENMIPMAP
 
 /-- Full mip-chain level count `⌊log₂(maxDim)⌋ + 1` (with `0 -> 1`).
     Exact recursive halving matching `peFullMipLevelCount`. -/
@@ -255,8 +257,8 @@ theorem validate_autogen_rejects_volume_sysmem_scratch_and_multi_level :
     have h0 : (levels == 0) = false := by simp [beq_eq_false_iff_ne]; omega
     have h1 : (levels == 1) = false := by simp [beq_eq_false_iff_ne]; omega
     by_cases hbad : (pool == kPoolSystemMem || pool == kPoolScratch) = true
-    · simp [kUsageAutogenMipmap, hbad]
-    · simp [kUsageAutogenMipmap, hbad, h0, h1]
+    · simp [kUsageAutogenMipmap, Dxmt9Semantics.ApiConstants.kD3DUSAGE_AUTOGENMIPMAP, hbad]
+    · simp [kUsageAutogenMipmap, Dxmt9Semantics.ApiConstants.kD3DUSAGE_AUTOGENMIPMAP, hbad, h0, h1]
   · intro w h d; rfl
 
 /-- **Theorem 4 (`F-CORE-1.3`)**: On D3D9Ex (`extended = true`), `D3DPOOL_MANAGED`
@@ -298,7 +300,9 @@ theorem buffer_rejects_scratch_and_offscreen_rejects_managed :
       · simp [hgt, hmanaged]
       · have hneB : (pool != kPoolDefault) = true := by
           simp [bne_iff_ne, hne]
-        simp [hgt, hmanaged, kUsageRenderTarget, kUsageDepthStencil, hneB]
+        simp [hgt, hmanaged, kUsageRenderTarget, kUsageDepthStencil,
+              Dxmt9Semantics.ApiConstants.kD3DUSAGE_RENDERTARGET,
+              Dxmt9Semantics.ApiConstants.kD3DUSAGE_DEPTHSTENCIL, hneB]
   · intro ext; cases ext <;> rfl
 
 /-- **Theorem 7 (`F-CORE-1.4`)**: A non-null `pSharedHandle` on a non-Ex D3D9
@@ -399,7 +403,7 @@ theorem buffer_and_volume_reject_invalid_usages (ext : Bool) (pool : Nat) :
     · by_cases hman : (ext && pool == kPoolManaged) = true
       · simp [hgt, hman]
       · rcases hk with rfl | rfl | rfl <;> rcases hu with rfl | rfl | ⟨rfl, hne⟩
-        all_goals first | contradiction | (by_cases hscr : pool == kPoolScratch <;> simp [hgt, hman, hscr, kUsageRenderTarget, kUsageDepthStencil, kUsageAutogenMipmap])
+        all_goals first | contradiction | (by_cases hscr : pool == kPoolScratch <;> simp [hgt, hman, hscr, kUsageRenderTarget, kUsageDepthStencil, kUsageAutogenMipmap, Dxmt9Semantics.ApiConstants.kD3DUSAGE_RENDERTARGET, Dxmt9Semantics.ApiConstants.kD3DUSAGE_DEPTHSTENCIL, Dxmt9Semantics.ApiConstants.kD3DUSAGE_AUTOGENMIPMAP])
   refine ⟨hAux _ _ (Or.inl rfl) (Or.inl rfl),
           hAux _ _ (Or.inl rfl) (Or.inr (Or.inl rfl)),
           hAux _ _ (Or.inl rfl) (Or.inr (Or.inr ⟨rfl, by decide⟩)),

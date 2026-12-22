@@ -5,6 +5,7 @@
 #include "dxmt9_command_queue.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_cross_validator_client.hpp"
 #include "dxmt9_tbdr_lowering_trace.hpp"
 #include "dxmt9_tbdr_validator_client.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
@@ -526,23 +527,36 @@ void CommandQueue::runDirectWireEncodeLoop() {
   auto& ops = *opsStorage;
   ops.bindEncodeState(&encoder.state());
   const auto certifyMode = direct_wire::runtimeTbdrCertifyMode();
+  const auto crossCertifyMode = direct_wire::runtimeCrossCertifyMode();
+  const bool anyCertify = certifyMode != direct_wire::RuntimeTbdrCertifyMode::Off ||
+                          crossCertifyMode != direct_wire::RuntimeCrossCertifyMode::Off;
   direct_wire::TbdrLoweringSession certifySession{};
+  direct_wire::RuntimeCrossCertifyCapture crossCertifyCapture{};
   const auto certifyAndResetSession = [&]() {
-    if (certifyMode == direct_wire::RuntimeTbdrCertifyMode::Off || certifySession.empty()) {
+    if (!anyCertify || certifySession.empty()) {
       return;
     }
     ops.setLoweringTrace(nullptr);
+    ops.setCrossCertifyCapture(nullptr);
     certifySession.finalizeLiveOut();
     const std::string traceText = direct_wire::serializeLoweringTraceV1(certifySession.trace);
-    const auto verdict = direct_wire::certifyRuntimeTbdrLoweringTrace(traceText);
-    if (!verdict.valid) {
-      util::logf(util::LogLevel::Error, "dxmt9-tbdr-certify", "TBDR lowering REJECT: %s",
-                 verdict.reason.c_str());
-      if (certifyMode == direct_wire::RuntimeTbdrCertifyMode::Strict) {
-        std::abort();
+    if (certifyMode != direct_wire::RuntimeTbdrCertifyMode::Off) {
+      const auto verdict = direct_wire::certifyRuntimeTbdrLoweringTrace(traceText);
+      if (!verdict.valid) {
+        util::logf(util::LogLevel::Error, "dxmt9-tbdr-certify", "TBDR lowering REJECT: %s",
+                   verdict.reason.c_str());
+        if (certifyMode == direct_wire::RuntimeTbdrCertifyMode::Strict) {
+          std::abort();
+        }
       }
     }
+    if (crossCertifyMode != direct_wire::RuntimeCrossCertifyMode::Off &&
+        !crossCertifyCapture.empty()) {
+      (void)direct_wire::certifyRuntimeCrossSession(crossCertifyCapture, traceText,
+                                                    crossCertifyMode);
+    }
     certifySession.reset();
+    crossCertifyCapture.reset();
   };
   direct_wire::DirectQueueItem item;
   std::vector<core::Handle> markBufs, markTexs, markSurfs;
@@ -880,7 +894,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.passLoweringMode);
       if (encoder.state().passOpen && !ops.hasOpenRenderPass())
         encoder.noteExternalRenderPassClosed();
-      if (certifyMode != direct_wire::RuntimeTbdrCertifyMode::Off) {
+      if (anyCertify) {
         if (!chunk.sectionsValidated && chunk.deferredValidateFn) {
           if (chunk.deferredValidateFn(
                   std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
@@ -895,16 +909,21 @@ void CommandQueue::runDirectWireEncodeLoop() {
         options.traceLowering = true;
         options.traceOpIdBase = opIdBase;
         ops.setLoweringTrace(&certifySession.trace);
+        ops.setCrossCertifyCapture(crossCertifyMode != direct_wire::RuntimeCrossCertifyMode::Off
+                                       ? &crossCertifyCapture
+                                       : nullptr);
       }
       const auto encodeStart = perf::PresentWork::start(work);
       const auto result = encoder.encodeWireChunk(chunk, ops, options);
-      if (certifyMode != direct_wire::RuntimeTbdrCertifyMode::Off) {
+      if (anyCertify) {
         if (result.succeeded && !encoder.state().passOpen &&
             !encoder.state().pendingClear.aspects && options.lookaheadChunks.empty()) {
           certifyAndResetSession();
         } else if (!result.succeeded) {
           ops.setLoweringTrace(nullptr);
+          ops.setCrossCertifyCapture(nullptr);
           certifySession.reset();
+          crossCertifyCapture.reset();
         }
       }
       ops.publishDrawCounters();
