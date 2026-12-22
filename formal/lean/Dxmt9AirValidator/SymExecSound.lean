@@ -1144,6 +1144,11 @@ private theorem symSWf_mkFma {maxVer : Nat} {mm : MathMode} {a b c : SymS}
       · exact ⟨hb, ha.1, hc⟩
       · exact ⟨ha, hb, hc⟩
     | _ => exact ⟨ha, hb, hc⟩
+  | un op cx =>
+    cases op <;> try exact ⟨ha, hb, hc⟩
+    dsimp only; split
+    · exact ⟨hb, trivial, hc⟩
+    · exact ⟨ha, hb, hc⟩
   | _ => exact ⟨ha, hb, hc⟩
 
 private theorem symSWf_mkSqrt {maxVer : Nat} {a : SymS} (ha : symSWf maxVer a) :
@@ -1214,6 +1219,7 @@ private theorem symSWf_mkSelect {maxVer : Nat} {mm : MathMode} {c t f : SymS}
     | exact ⟨hc.1, hc.2⟩
     | exact ⟨hc.1, ht, hf⟩
     | exact ⟨hf.2, hc.1⟩
+    | exact ⟨hf.1, hc.1⟩
     | exact hc.1
     | exact hc
     | exact ht
@@ -1691,6 +1697,11 @@ theorem evalSymS_symIrUnaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Math
     rw [evalSymS_mkSqrt O hL]
     simp only [evalSymS, evalSymUnary]
     cases evalSymS O mm env irE hist s <;> rfl
+  | round =>
+    unfold symIrUnaryLane evalIrUnaryLane
+    rw [evalSymS_mkFround O hL]
+    simp only [evalSymS, evalSymUnary]
+    cases evalSymS O mm env irE hist s <;> rfl
   | floatToInt =>
     unfold symIrUnaryLane evalIrUnaryLane
     simp only [evalSymS, evalSymUnary, evalSymS_mkFround O hL]
@@ -1705,7 +1716,7 @@ theorem evalSymS_symIrUnaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Math
     simp only [evalSymS, evalSymUnary]
     cases evalSymS O mm env irE hist s <;> rfl
 
-private theorem evalSymS_symIrBinaryLane_f32 (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
+private theorem evalSymS_symIrBinaryLane_f32 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode) (env : RuntimeEnv)
     (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
     (op : BinaryKind) (lhsTy : ScalarType) (hF : lhsTy.isFloat = true) (hNb : lhsTy ≠ .bool)
     (a b : SymS)
@@ -1715,10 +1726,14 @@ private theorem evalSymS_symIrBinaryLane_f32 (O : ExtOracle) (mm : MathMode) (en
       evalIrBinaryLane O mm op lhsTy (evalSymS O mm env irE hist a) (evalSymS O mm env irE hist b) := by
   have _ := hB
   have hBne : (lhsTy == .bool) = false := beq_false_of_ne hNb
-  cases op <;> simp only [symIrBinaryLane, evalIrBinaryLane, hF, hBne, ↓reduceIte, Bool.false_eq_true,
-    evalSymS, evalSymLeaf, evalSymBinary] <;>
+  cases op <;>
+    simp only [symIrBinaryLane, evalIrBinaryLane, hF, hBne, ↓reduceIte, Bool.false_eq_true]
+  all_goals (try rw [evalSymS_mkFsub O hL])
+  all_goals (try simp only [evalSymS, evalSymBinary])
+  all_goals (try simp only [evalSymLeaf])
+  all_goals (
     cases ha : evalSymS O mm env irE hist a <;> cases hb : evalSymS O mm env irE hist b <;>
-    rw [ha] at hA <;> rw [hb] at hB <;> simp only [svalHasScalar] at hA hB <;> try contradiction <;> rfl
+    rw [ha] at hA <;> rw [hb] at hB <;> simp only [svalHasScalar] at hA hB <;> try contradiction <;> rfl)
 
 private theorem evalSymS_symIrBinaryLane_int (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
     (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
@@ -1748,7 +1763,7 @@ private theorem evalSymS_symIrBinaryLane_bool (O : ExtOracle) (mm : MathMode) (e
     cases ha : evalSymS O mm env irE hist a <;> cases hb : evalSymS O mm env irE hist b <;>
     rw [ha] at hA <;> rw [hb] at hB <;> simp only [svalHasScalar] at hA hB <;> try contradiction <;> rfl
 
-theorem evalSymS_symIrBinaryLane (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
+theorem evalSymS_symIrBinaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode) (env : RuntimeEnv)
     (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
     (op : BinaryKind) (lhsTy : ScalarType) (a b : SymS)
     (hA : svalHasScalar (postF32 lhsTy) (evalSymS O mm env irE hist a))
@@ -1757,8 +1772,8 @@ theorem evalSymS_symIrBinaryLane (O : ExtOracle) (mm : MathMode) (env : RuntimeE
       evalIrBinaryLane O mm op lhsTy
         (evalSymS O mm env irE hist a) (evalSymS O mm env irE hist b) := by
   cases lhsTy with
-  | float32 => exact evalSymS_symIrBinaryLane_f32 O mm env irE hist op .float32 rfl (by decide) a b hA hB
-  | float16 => exact evalSymS_symIrBinaryLane_f32 O mm env irE hist op .float16 rfl (by decide) a b hA hB
+  | float32 => exact evalSymS_symIrBinaryLane_f32 O hL mm env irE hist op .float32 rfl (by decide) a b hA hB
+  | float16 => exact evalSymS_symIrBinaryLane_f32 O hL mm env irE hist op .float16 rfl (by decide) a b hA hB
   | int32 => exact evalSymS_symIrBinaryLane_int O mm env irE hist op .int32 (Or.inl rfl) a b hA hB
   | uint32 => exact evalSymS_symIrBinaryLane_int O mm env irE hist op .uint32 (Or.inr rfl) a b hA hB
   | bool => exact evalSymS_symIrBinaryLane_bool O mm env irE hist op a b hA hB
@@ -1769,14 +1784,20 @@ theorem evalSymS_symIrBinaryLane (O : ExtOracle) (mm : MathMode) (env : RuntimeE
       cases hb : evalSymS O mm env irE hist b <;> rw [hb] at hB <;> simp [postF32, svalHasScalar] at hB ⊢
     cases op <;> simp [symIrBinaryLane, evalIrBinaryLane, ScalarType.isFloat, evalSymS, evalSymLeaf, evalSymBinary, haU, hbU]
 
-theorem evalSymS_symIrTernaryLane (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
+theorem evalSymS_symIrTernaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode) (env : RuntimeEnv)
     (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
     (op : TernaryKind) (a b c : SymS) :
-    evalSymS O mm env irE hist (symIrTernaryLane op a b c) =
+    evalSymS O mm env irE hist (symIrTernaryLane mm op a b c) =
       evalIrTernaryLane O mm op
         (evalSymS O mm env irE hist a) (evalSymS O mm env irE hist b)
         (evalSymS O mm env irE hist c) := by
   cases op with
+  | mad =>
+    unfold symIrTernaryLane evalIrTernaryLane
+    rw [evalSymS_mkFma O hL mm]
+    simp only [evalSymS, evalSymTernary]
+    cases evalSymS O mm env irE hist a <;>
+      try (cases evalSymS O mm env irE hist b <;> cases evalSymS O mm env irE hist c <;> rfl)
   | cmp =>
     unfold symIrTernaryLane evalIrTernaryLane
     by_cases hbc : (b = sF32 bitsOneF32 ∧ c = sF32 bitsZeroF32)
@@ -3478,7 +3499,8 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
               rcases mem_zipWith_of_mem hs with ⟨x, hxm, y, hym, rfl⟩
               have hxw := hx x hxm; have hyw := hy y hym
               cases bop <;> simp only [symIrBinaryLane] <;>
-                first | exact ⟨hxw, hyw⟩ | exact trivial | (split <;> exact ⟨hxw, hyw⟩)
+                first | exact ⟨hxw, hyw⟩ | exact trivial |
+                  (split <;> first | exact ⟨hxw, hyw⟩ | (unfold mkFsub; split <;> first | exact hyw | exact ⟨hxw, hyw⟩))
             have hZipEq : ∀ (bop : BinaryKind) (xs ys : SymV),
                 (∀ x ∈ xs, svalHasScalar (postF32 lhsTy) (evalSymS O mm env irE hist x)) →
                 (∀ y ∈ ys, svalHasScalar (postF32 lhsTy) (evalSymS O mm env irE hist y)) →
@@ -3492,7 +3514,7 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
                 | nil => rfl
                 | cons y yr =>
                   simp only [List.zipWith_cons_cons, evalSymV, List.map_cons]
-                  rw [evalSymS_symIrBinaryLane O mm env irE hist bop lhsTy x y (hx x (by simp)) (hy y (by simp))]
+                  rw [evalSymS_symIrBinaryLane O hL mm env irE hist bop lhsTy x y (hx x (by simp)) (hy y (by simp))]
                   exact congrArg (List.cons _) (ih yr (fun t ht => hx t (by simp [ht])) (fun t ht => hy t (by simp [ht])))
             have hRd' := svalHasScalar_getD_rdF32 O m irSt.vals hTy hDom
             have hElem : ∀ (id : Nat) (xs : SymV),
@@ -3782,10 +3804,14 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
                   cases hT : m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with
                   | none => simpa [hT] using hCvE | some s => cases s <;> simpa [hT] using hCvE
                 apply hBind inst.result _ _ _ _ hTy' hDom'
-                · exact symVWf_symZipWith3 (symIrTernaryLane _)
+                · exact symVWf_symZipWith3 (symIrTernaryLane mm _)
                     (fun x y z hx hy hz => by
-                      unfold symIrTernaryLane
-                      split <;> (try split) <;> simp [symSWf, hx, hy, hz]) _ _ _
+                      cases op <;> unfold symIrTernaryLane <;> dsimp only <;>
+                      first
+                      | exact symSWf_mkFma hx hy hz
+                      | exact ⟨hx, hy, hz⟩
+                      | exact trivial
+                      | (split <;> first | exact ⟨hx, trivial⟩ | exact ⟨hx, hy, hz⟩)) _ _ _
                     (by cases hT : m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with
                         | none => exact hValsWf aId a0 hA0
                         | some s => cases s <;> first | exact hValsWf aId a0 hA0 | (intro u hu; simp at hu; rcases hu with ⟨v, hv, rfl⟩; exact hValsWf aId a0 hA0 v hv))
@@ -3795,8 +3821,8 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
                     (by cases hT : m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with
                         | none => exact hValsWf cId c0 hC0
                         | some s => cases s <;> first | exact hValsWf cId c0 hC0 | (intro u hu; simp at hu; rcases hu with ⟨v, hv, rfl⟩; exact hValsWf cId c0 hC0 v hv))
-                · apply Eq.trans (evalSymS_zipWith_3 O mm env irE hist (symIrTernaryLane _) (evalIrTernaryLane O mm _)
-                    (evalSymS_symIrTernaryLane O mm env irE hist _) _ _ _)
+                · apply Eq.trans (evalSymS_zipWith_3 O mm env irE hist (symIrTernaryLane mm _) (evalIrTernaryLane O mm _)
+                    (evalSymS_symIrTernaryLane O hL mm env irE hist _) _ _ _)
                   apply zipWith3_congr
                   · cases hT : m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with
                     | none => simpa [hT] using hAvE | some s => cases s <;> simpa [hT] using hAvE

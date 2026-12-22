@@ -225,11 +225,26 @@ def chaseLane (m : IrModule) (phiCollapse : Nat → Option Nat) :
 def symOfIrLane (mm : MathMode) (m : IrModule)
     (phiCollapse : Nat → Option Nat := fun _ => none)
     (stopAt : Nat → Bool := fun _ => false)
-    (isRoot : Bool := true) : Nat → Nat → Nat → SymS
+    (isRoot : Bool := true)
+    (stopBeforeChase : Bool := false) : Nat → Nat → Nat → SymS
   | 0, id, lane =>
-    let (cid, cl) := chaseLane m phiCollapse 64 id lane
-    .leaf (.var cid cl)
+    if stopBeforeChase && !isRoot && stopAt id then
+      match m.insts[id]? with
+      | some inst => if !inst.dead && !isPureLoadOrConst inst.payload then .leaf (.var id lane)
+                     else let (cid, cl) := chaseLane m phiCollapse 64 id lane; .leaf (.var cid cl)
+      | none => let (cid, cl) := chaseLane m phiCollapse 64 id lane; .leaf (.var cid cl)
+    else
+      let (cid, cl) := chaseLane m phiCollapse 64 id lane
+      .leaf (.var cid cl)
   | depth + 1, id, lane =>
+    let stopNow :=
+      if stopBeforeChase && !isRoot && stopAt id then
+        match m.insts[id]? with
+        | some inst => !inst.dead && !isPureLoadOrConst inst.payload
+        | none => false
+      else false
+    if stopNow then .leaf (.var id lane)
+    else
     let (cid, cl) := chaseLane m phiCollapse 64 id lane
     match m.insts[cid]? with
     | none => sUndef
@@ -240,7 +255,7 @@ def symOfIrLane (mm : MathMode) (m : IrModule)
       else
         let getL := fun (x l : Nat) =>
           let xl := if irLanes m x == 1 then 0 else l
-          symOfIrLane mm m phiCollapse stopAt false depth x xl
+          symOfIrLane mm m phiCollapse stopAt false stopBeforeChase depth x xl
         match inst.payload with
         | .constFloat b => .leaf (.f32 b)
         | .constFloat4 x0 x1 x2 x3 => .leaf (.f32 ([x0, x1, x2, x3].getD cl 0))
@@ -368,8 +383,10 @@ def substPostVars (mapVal : Array (Option Nat)) : SymS → SymS
     `normOptSymS`, with an optional dead-branch-aware `Phi` collapse table. -/
 def provesConstBoolWith (phiCollapse : Nat → Option Nat) (vlk : Nat → Nat → Nat)
     (mm : MathMode) (preIr : IrModule) (id : Nat) (expected : Bool) : Bool :=
-  normOptSymS vlk mm (symOfIrLane mm preIr phiCollapse (fun _ => false) true 10 id 0) ==
-    .leaf (.bool expected)
+  (normOptSymS vlk mm (symOfIrLane mm preIr phiCollapse (fun _ => false) true false 10 id 0) ==
+    .leaf (.bool expected)) ||
+  (normOptSymS vlk mm (symOfIrLane mm preIr phiCollapse (fun _ => false) true false 18 id 0) ==
+    .leaf (.bool expected))
 
 /-- Checks whether a symbolic scalar folds to constant boolean `expected` under `normOptSymS`. -/
 def provesConstBool (vlk : Nat → Nat → Nat) (mm : MathMode) (preIr : IrModule)
@@ -608,7 +625,8 @@ def computeOptVlk (m : IrModule) : Nat → Nat → Nat :=
   vlkAt (computeOptVlkAux m 4 (Array.replicate m.insts.size #[]))
 
 private def isCommutativeBin : BinaryKind → Bool
-  | .add | .mul | .min | .max | .dp2 | .dp3 | .dp4 | .eq | .ne => true
+  | .add | .mul | .min | .max | .dp2 | .dp3 | .dp4 | .eq | .ne
+  | .and | .bitAnd | .or => true
   | _ => false
 
 private def isUnaryFusion (m : IrModule) (id : Nat) : Bool :=
@@ -616,9 +634,13 @@ private def isUnaryFusion (m : IrModule) (id : Nat) : Bool :=
   | some inst =>
     if inst.dead then false
     else match inst.payload with
-      | .unaryOp .rsq _ | .unaryOp .abs _ | .unaryOp .neg _ => true
+      | .unaryOp .rsq _ | .unaryOp .abs _ | .unaryOp .neg _ | .unaryOp .saturate _ => true
       | _ => false
   | none => false
+
+private def isLaneRouter : IrPayload → Bool
+  | .writeMaskMerge .. | .swizzle .. | .extractLane .. | .constructVec .. => true
+  | _ => false
 
 /-- Per-lane semantic equivalence after chasing zero-branching lane routers:
     1. O(1) direct `postToPreVal` hit.
@@ -628,7 +650,7 @@ private def isUnaryFusion (m : IrModule) (id : Nat) : Bool :=
     5. Bounded full pure `symOfIrLane` (`depth = 8`). -/
 def checkOptLaneEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
     (preIr postIr : IrModule) (mapVal : Array (Option Nat))
-    (prePhiCollapse : Nat → Option Nat) (isPreAnchor : Nat → Bool) :
+    (prePhiCollapse : Nat → Option Nat) (isPreAnchor isPreAnchorNonRouter : Nat → Bool) :
     Nat → Nat → Nat → Nat → Nat → Bool → Bool
   | cgFuel, preId, preLane, postId, postLane, allowDirectMap =>
     let (rId0, rL0) := chaseLane preIr (fun _ => none) 64 preId preLane
@@ -640,12 +662,13 @@ def checkOptLaneEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
       if canDirect && mapVal[pId]?.join == some rId && pL == rL then true
       else
       let cmpWith := fun (stopPre : Nat → Bool) (stopPost : Nat → Bool)
-                         (postIsRoot : Bool) (depth : Nat) =>
-        let rs := symOfIrLane mm preIr prePhiCollapse stopPre true depth rId rL
-        let ps := symOfIrLane mm postIr (fun _ => none) stopPost postIsRoot depth pId pL
+                         (postIsRoot : Bool) (stopBeforeChase : Bool) (depth : Nat) =>
+        let rs := symOfIrLane mm preIr prePhiCollapse stopPre true stopBeforeChase depth rId rL
+        let ps := symOfIrLane mm postIr (fun _ => none) stopPost postIsRoot stopBeforeChase depth pId pL
         optSymEquiv vlk mm rs (substPostVars mapVal ps)
       let stopPostFn := fun p => (mapVal[p]?.join).isSome
       let stopPreFusion := fun id => isPreAnchor id && !isUnaryFusion preIr id
+      let stopPreFusionNR := fun id => isPreAnchorNonRouter id && !isUnaryFusion preIr id
       let stopPostFusion := fun p => (mapVal[p]?.join).isSome && !isUnaryFusion postIr p
       let congrOk :=
         match cgFuel with
@@ -655,7 +678,7 @@ def checkOptLaneEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
             let aL := if irLanes preIr a == 1 then 0 else al
             let bL := if irLanes postIr b == 1 then 0 else bl
             checkOptLaneEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-              f a aL b bL true
+              isPreAnchorNonRouter f a aL b bL true
           let recAll := fun (a b n : Nat) =>
             (List.range n).all fun k => recL a k b k
           let recOptAll := fun (aOpt bOpt : Option Nat) =>
@@ -663,13 +686,12 @@ def checkOptLaneEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
             | none, none => true
             | some a, some b => recAll a b (irLanes postIr b)
             | _, _ => false
-          if rL != pL then false
-          else match preIr.insts[rId]?, postIr.insts[pId]? with
+          match preIr.insts[rId]?, postIr.insts[pId]? with
             | some ri, some pi =>
               if ri.dead || pi.dead || ri.ty.scalar != pi.ty.scalar then false
               else match ri.payload, pi.payload with
                 | .loadConstFloat i1 r1, .loadConstFloat i2 r2 =>
-                  i1 == i2 &&
+                  rL == pL && i1 == i2 &&
                   (match r1, r2 with
                    | none, none => true
                    | some a, some b => recL a 0 b 0
@@ -688,7 +710,7 @@ def checkOptLaneEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
                     | .dp4 =>
                       (recAll l1 l2 4 && recAll rr1 rr2 4) ||
                       (recAll l1 rr2 4 && recAll rr1 l2 4)
-                    | .crs => recAll l1 l2 3 && recAll rr1 rr2 3
+                    | .crs => rL == pL && recAll l1 l2 3 && recAll rr1 rr2 3
                     | _ =>
                       (recL l1 rL l2 pL && recL rr1 rL rr2 pL) ||
                       (isCommutativeBin o1 && recL l1 rL rr2 pL && recL rr1 rL l2 pL)
@@ -707,46 +729,53 @@ def checkOptLaneEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
                       recL a1 rL a2 pL && recL b1 rL b2 pL && recL c1 rL c2 pL
                 | .sampleTex s1 k1 c1 bi1 dx1 dy1 pr1 fl1,
                   .sampleTex s2 k2 c2 bi2 dx2 dy2 pr2 fl2 =>
-                  s1 == s2 && k1 == k2 && pr1 == pr2 && fl1 == fl2 &&
+                  rL == pL && s1 == s2 && k1 == k2 && pr1 == pr2 && fl1 == fl2 &&
                   recAll c1 c2 (irLanes postIr c2) &&
                   recOptAll bi1 bi2 && recOptAll dx1 dx2 && recOptAll dy1 dy2
                 | _, _ => false
             | _, _ => false
       if congrOk then true
-      else if cmpWith isPreAnchor stopPostFn (!canDirect) 8 then true
-      else if canDirect && cmpWith isPreAnchor stopPostFn true 8 then true
-      else if cmpWith stopPreFusion stopPostFusion (!canDirect) 8 then true
-      else if canDirect && cmpWith stopPreFusion stopPostFusion true 8 then true
-      else cmpWith (fun _ => false) (fun _ => false) true 8
+      else if cmpWith isPreAnchor stopPostFn (!canDirect) false 8 then true
+      else if canDirect && cmpWith isPreAnchor stopPostFn true false 8 then true
+      else if cmpWith isPreAnchorNonRouter stopPostFn (!canDirect) false 8 then true
+      else if canDirect && cmpWith isPreAnchorNonRouter stopPostFn true false 8 then true
+      else if cmpWith stopPreFusionNR stopPostFusion (!canDirect) false 8 then true
+      else if canDirect && cmpWith stopPreFusionNR stopPostFusion true false 8 then true
+      else if cmpWith isPreAnchor stopPostFn (!canDirect) true 8 then true
+      else if canDirect && cmpWith isPreAnchor stopPostFn true true 8 then true
+      else if cmpWith stopPreFusion stopPostFusion (!canDirect) false 8 then true
+      else if canDirect && cmpWith stopPreFusion stopPostFusion true false 8 then true
+      else if cmpWith (fun _ => false) (fun _ => false) true false 8 then true
+      else cmpWith (fun _ => false) (fun _ => false) true false 16
 
 /-- Checks semantic equivalence of `(preId, postId)` across all demanded lanes
     using `checkOptLaneEquiv`. -/
 def checkOptValPairEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
     (preIr postIr : IrModule) (mapVal : Array (Option Nat))
-    (prePhiCollapse : Nat → Option Nat) (isPreAnchor : Nat → Bool)
+    (prePhiCollapse : Nat → Option Nat) (isPreAnchor isPreAnchorNonRouter : Nat → Bool)
     (cgFuel preId postId dmask lanes : Nat) (allowDirectMap : Bool) : Bool :=
   (List.range (min 4 lanes)).all fun l =>
     if (dmask &&& (1 <<< l)) == 0 then true
     else checkOptLaneEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-           cgFuel preId l postId l allowDirectMap
+           isPreAnchorNonRouter cgFuel preId l postId l allowDirectMap
 
 /-- Checks value parity on all demanded lanes between `preIr[preId]` and
     `postIr[pIdx]` using an O(1) structural fast-path followed by
     `checkOptValPairEquiv` (structural congruence, anchor-stopped, bounded unfold). -/
 def checkOptValEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
     (preIr postIr : IrModule) (mapVal : Array (Option Nat))
-    (prePhiCollapse : Nat → Option Nat) (isPreAnchor : Nat → Bool)
+    (prePhiCollapse : Nat → Option Nat) (isPreAnchor isPreAnchorNonRouter : Nat → Bool)
     (preId pIdx dmask : Nat) (ri pi : IrInst) : Bool :=
   if samePayloadMapped mapVal ri.payload pi.payload then true
   else checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-         4 preId pIdx dmask pi.ty.lanes false
+         isPreAnchorNonRouter 4 preId pIdx dmask pi.ty.lanes false
 
 /-- Checks live `Phi` incoming-edge correspondence between `postIr[pIdx]` and
     `preIr[preId]` for every reachable predecessor of `pb` in `postIr`. -/
 def checkOptPhiEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
     (preIr postIr : IrModule) (reachPost : Array Bool)
     (mapBlk : Array Nat) (mapVal : Array (Option Nat))
-    (prePhiCollapse : Nat → Option Nat) (isPreAnchor : Nat → Bool)
+    (prePhiCollapse : Nat → Option Nat) (isPreAnchor isPreAnchorNonRouter : Nat → Bool)
     (_pb dmask : Nat) (preInc postInc : List (Nat × Nat)) : Bool :=
   postInc.all fun (pPred, pVal) =>
     if !(reachPost.getD pPred false) then true
@@ -756,7 +785,7 @@ def checkOptPhiEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
       | none => false
       | some (_, preVal) =>
         checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-          4 preVal pVal dmask (irLanes postIr pVal) true
+          isPreAnchorNonRouter 4 preVal pVal dmask (irLanes postIr pVal) true
 
 /-- Top-level `OPT_TRACE_V1` validator. -/
 def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWitness) :
@@ -779,7 +808,31 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
         | some id => acc.setIfInBounds id true
         | none => acc) (Array.replicate preIr.insts.size false)
     let isPreAnchor : Nat → Bool := fun id => isPreAnchorArr.getD id false
-    let prePhiCollapse := computePrePhiCollapse vlk mm preIr
+    let isPreAnchorNonRouterArr : Array Bool :=
+      (List.range postIr.insts.size).foldl (fun acc pIdx =>
+        match mapVal[pIdx]?.join, postIr.insts[pIdx]? with
+        | some preId, some pi =>
+          if !pi.dead && !isLaneRouter pi.payload then acc.setIfInBounds preId true else acc
+        | _, _ => acc) (Array.replicate preIr.insts.size false)
+    let isPreAnchorNonRouter : Nat → Bool := fun id => isPreAnchorNonRouterArr.getD id false
+    let survivingPostPhiPreArr : Array Bool :=
+      (List.range postIr.blocks.size).foldl (fun acc pb =>
+        if !(reachPost.getD pb false) then acc
+        else match postIr.blocks[pb]? with
+          | none => acc
+          | some postBb =>
+            postBb.insts.foldl (fun a pIdx =>
+              match postIr.insts[pIdx]?, mapVal[pIdx]?.join with
+              | some pi, some preId =>
+                if !pi.dead then
+                  match pi.payload with
+                  | .phi _ => a.setIfInBounds preId true
+                  | _ => a
+                else a
+              | _, _ => a) acc) (Array.replicate preIr.insts.size false)
+    let prePhiCollapseFull := computePrePhiCollapse vlk mm preIr
+    let prePhiCollapse : Nat → Option Nat := fun id =>
+      if survivingPostPhiPreArr.getD id false then none else prePhiCollapseFull id
     -- Verify every reachable postIr block against its mapped preIr block.
     for pb in List.range postIr.blocks.size do
       if !(reachPost.getD pb false) then pure ()
@@ -814,19 +867,19 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
                   let mMask := if m1 == 0xf then (1 <<< irLanes postIr v2) - 1 else m1
                   s1 == s2 && m1 == m2 &&
                   checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-                    4 i1 i2 1 1 true &&
+                    isPreAnchorNonRouter 4 i1 i2 1 1 true &&
                   checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-                    4 v1 v2 mMask (irLanes postIr v2) true
+                    isPreAnchorNonRouter 4 v1 v2 mMask (irLanes postIr v2) true
                 | .discard none, .discard none => true
                 | .discard (some c1), .discard (some c2) =>
                   checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-                    4 c1 c2 1 1 true
+                    isPreAnchorNonRouter 4 c1 c2 1 1 true
                 | .storeOutput o1 v1, .storeOutput o2 v2 =>
                   let l1 := irLanes preIr v1
                   let l2 := irLanes postIr v2
                   o1 == o2 && l1 == l2 &&
                   checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-                    4 v1 v2 ((1 <<< l2) - 1) l2 true
+                    isPreAnchorNonRouter 4 v1 v2 ((1 <<< l2) - 1) l2 true
                 | _, _ => false
               if !ok then throw s!"side-effect mismatch at post block {pb} index {k}"
             | _, _ => throw s!"missing side-effect instruction at post block {pb}"
@@ -850,10 +903,10 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
                         throw s!"type mismatch between post inst {pIdx} and pre inst {preId}"
                       match ri.payload, pi.payload with
                       | .phi preInc, .phi postInc =>
-                        if !checkOptPhiEquiv vlk mm preIr postIr reachPost mapBlk mapVal prePhiCollapse isPreAnchor pb dmask preInc postInc then
+                        if !checkOptPhiEquiv vlk mm preIr postIr reachPost mapBlk mapVal prePhiCollapse isPreAnchor isPreAnchorNonRouter pb dmask preInc postInc then
                           throw s!"opt phi incoming mismatch at post inst {pIdx} (pre {preId})"
                       | _, _ =>
-                        if !checkOptValEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor preId pIdx dmask ri pi then
+                        if !checkOptValEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor isPreAnchorNonRouter preId pIdx dmask ri pi then
                           throw s!"opt value mismatch on demanded lanes at post inst {pIdx} (pre {preId})"
           -- Terminator correspondence (including Pass 3 dead-branch fold!).
           match preBb.term, postBb.term with
@@ -863,13 +916,13 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
               throw s!"branch target mismatch at post block {pb}: pre {t1}, mapped {mapBlk.getD t2 999999}"
           | .condBr c1 t1 e1, .condBr c2 t2 e2 =>
             let condOk := checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-                            4 c1 c2 1 1 true
+                            isPreAnchorNonRouter 4 c1 c2 1 1 true
             if !condOk || mapBlk.getD t2 999999 != t1 || mapBlk.getD e2 999999 != e1 then
               throw s!"condBr mismatch at post block {pb}"
           | .condBr c1 t1 e1, .br t2 =>
             let m2 := mapBlk.getD t2 999999
-            if m2 == t1 && provesConstBoolWith prePhiCollapse vlk mm preIr c1 true then pure ()
-            else if m2 == e1 && provesConstBoolWith prePhiCollapse vlk mm preIr c1 false then pure ()
+            if m2 == t1 && provesConstBoolWith prePhiCollapseFull vlk mm preIr c1 true then pure ()
+            else if m2 == e1 && provesConstBoolWith prePhiCollapseFull vlk mm preIr c1 false then pure ()
             else throw s!"unsound dead-branch fold at post block {pb}"
           | _, _ => throw s!"terminator mismatch at post block {pb}"
 

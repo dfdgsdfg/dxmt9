@@ -468,8 +468,17 @@ private theorem validateBlock_seeds_match (O : ExtOracle) (mm : MathMode) (env :
       have hxeq : x = id := by simpa using List.find?_some hfp
       dsimp only at hsnd; subst hxeq; subst hsnd
       rw [hIrPhiEq0.1]
-      exact evalSymV_seedSymInBlock O mm env expIr air w aAfterPhi irStPhi.vals airStPhi.vals _
-        hIrPhiLen hIrPhiClosed hPhiMatch x hx
+      exact evalSymV_seedSymInBlock O mm env expIr air w aAfterPhi irStPhi.vals airStPhi.vals
+        (evalScratchHistory O mm env irStPhi.vals irStPhi0.scratches
+          (initSymIrState (buildIrSeed expIr air w aAfterPhi)).scratchLog).2
+        hIrPhiLen hIrPhiClosed hPhiMatch
+        (fun aid sv hLk => by
+          have hC := evalAirInit_sym_match O mm env irStPhi.vals
+            (evalScratchHistory O mm env irStPhi.vals irStPhi0.scratches
+              (initSymIrState (buildIrSeed expIr air w aAfterPhi)).scratchLog).2
+            air aid sv hLk expIr.toCfg hEnv hAirInLen
+          have hLt := symAirLookup_init_lt air aid sv hLk
+          rw [hBase aid hLt]; exact hC.2.2) x hx
     · intro sid idx; rw [hIrPhiEq0.2.1]; exact hScLen sid idx
     · intro sid idx lane; rw [hIrPhiEq0.2.1]; exact hScF32 sid idx lane
     · rw [hIrPhiEq0.1]; exact hIrPhiEnvTy

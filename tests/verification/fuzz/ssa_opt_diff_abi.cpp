@@ -36,6 +36,7 @@ struct VmVal {
   std::array<i32, 4> i{};
   u32 u = 0u;
   bool b = false;
+  std::array<bool, 4> bv{};
 };
 
 struct EvalInputs {
@@ -43,10 +44,12 @@ struct EvalInputs {
   std::array<std::array<float, 4>, 4> consts{};
 };
 
-std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool& hitStepLimit) {
+std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool& hitStepLimit,
+                                bool& sawNonFiniteDiscontinuity) {
   std::vector<VmVal> vals(mod.instructions.size());
   std::array<float, 4> colorOut{};
   hitStepLimit = false;
+  sawNonFiniteDiscontinuity = false;
   if (mod.blocks.empty()) {
     return colorOut;
   }
@@ -101,6 +104,7 @@ std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool&
               out.u = p.value;
             } else if constexpr (std::is_same_v<T, ConstBool>) {
               out.b = p.value;
+              out.bv = {p.value, p.value, p.value, p.value};
             } else if constexpr (std::is_same_v<T, LoadInput>) {
               const u32 r = mod.inputs[p.input.id].registerIndex % 2u;
               out.f = in.inputs[r];
@@ -111,6 +115,7 @@ std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool&
               const auto& s = vals[p.src.id];
               if (p.op == UnaryKind::FloatToInt) {
                 for (u8 c = 0u; c < inst.type.lanes; ++c) {
+                  if (!std::isfinite(s.f[c])) sawNonFiniteDiscontinuity = true;
                   out.i[c] = static_cast<i32>(std::round(s.f[c]));
                 }
               } else if (p.op == UnaryKind::IntToFloat) {
@@ -118,7 +123,10 @@ std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool&
                   out.f[c] = static_cast<float>(s.i[c]);
                 }
               } else if (p.op == UnaryKind::Not) {
-                out.b = !s.b;
+                for (u8 c = 0u; c < inst.type.lanes; ++c) {
+                  out.bv[c] = !s.bv[c];
+                }
+                out.b = out.bv[0];
               } else {
                 for (u8 c = 0u; c < inst.type.lanes; ++c) {
                   const float x = s.f[c];
@@ -163,9 +171,11 @@ std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool&
                       out.f[c] = std::round(x);
                       break;
                     case UnaryKind::Saturate:
+                      if (!std::isfinite(x)) sawNonFiniteDiscontinuity = true;
                       out.f[c] = std::isnan(x) ? 0.0f : std::clamp(x, 0.0f, 1.0f);
                       break;
                     case UnaryKind::Sgn:
+                      if (!std::isfinite(x)) sawNonFiniteDiscontinuity = true;
                       out.f[c] = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
                       break;
                     default:
@@ -227,31 +237,73 @@ std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool&
                   break;
                 case BinaryKind::Slt:
                   for (u8 c = 0u; c < lanes; ++c) {
+                    if (!std::isfinite(a.f[c]) || !std::isfinite(b.f[c])) {
+                      sawNonFiniteDiscontinuity = true;
+                    }
                     out.f[c] = (a.f[c] < b.f[c]) ? 1.0f : 0.0f;
                   }
                   break;
                 case BinaryKind::Sge:
                   for (u8 c = 0u; c < lanes; ++c) {
+                    if (!std::isfinite(a.f[c]) || !std::isfinite(b.f[c])) {
+                      sawNonFiniteDiscontinuity = true;
+                    }
                     out.f[c] = (a.f[c] >= b.f[c]) ? 1.0f : 0.0f;
                   }
                   break;
                 case BinaryKind::Eq:
-                  out.b = isI ? (a.i[0] == b.i[0]) : (a.f[0] == b.f[0]);
+                  for (u8 c = 0u; c < lanes; ++c) {
+                    if (!isI && (!std::isfinite(a.f[c]) || !std::isfinite(b.f[c]))) {
+                      sawNonFiniteDiscontinuity = true;
+                    }
+                    out.bv[c] = isI ? (a.i[c] == b.i[c]) : (a.f[c] == b.f[c]);
+                  }
+                  out.b = out.bv[0];
                   break;
                 case BinaryKind::Ne:
-                  out.b = isI ? (a.i[0] != b.i[0]) : (a.f[0] != b.f[0]);
+                  for (u8 c = 0u; c < lanes; ++c) {
+                    if (!isI && (!std::isfinite(a.f[c]) || !std::isfinite(b.f[c]))) {
+                      sawNonFiniteDiscontinuity = true;
+                    }
+                    out.bv[c] = isI ? (a.i[c] != b.i[c]) : (a.f[c] != b.f[c]);
+                  }
+                  out.b = out.bv[0];
                   break;
                 case BinaryKind::Gt:
-                  out.b = isI ? (a.i[0] > b.i[0]) : (a.f[0] > b.f[0]);
+                  for (u8 c = 0u; c < lanes; ++c) {
+                    if (!isI && (!std::isfinite(a.f[c]) || !std::isfinite(b.f[c]))) {
+                      sawNonFiniteDiscontinuity = true;
+                    }
+                    out.bv[c] = isI ? (a.i[c] > b.i[c]) : (a.f[c] > b.f[c]);
+                  }
+                  out.b = out.bv[0];
                   break;
                 case BinaryKind::Ge:
-                  out.b = isI ? (a.i[0] >= b.i[0]) : (a.f[0] >= b.f[0]);
+                  for (u8 c = 0u; c < lanes; ++c) {
+                    if (!isI && (!std::isfinite(a.f[c]) || !std::isfinite(b.f[c]))) {
+                      sawNonFiniteDiscontinuity = true;
+                    }
+                    out.bv[c] = isI ? (a.i[c] >= b.i[c]) : (a.f[c] >= b.f[c]);
+                  }
+                  out.b = out.bv[0];
                   break;
                 case BinaryKind::Lt:
-                  out.b = isI ? (a.i[0] < b.i[0]) : (a.f[0] < b.f[0]);
+                  for (u8 c = 0u; c < lanes; ++c) {
+                    if (!isI && (!std::isfinite(a.f[c]) || !std::isfinite(b.f[c]))) {
+                      sawNonFiniteDiscontinuity = true;
+                    }
+                    out.bv[c] = isI ? (a.i[c] < b.i[c]) : (a.f[c] < b.f[c]);
+                  }
+                  out.b = out.bv[0];
                   break;
                 case BinaryKind::Le:
-                  out.b = isI ? (a.i[0] <= b.i[0]) : (a.f[0] <= b.f[0]);
+                  for (u8 c = 0u; c < lanes; ++c) {
+                    if (!isI && (!std::isfinite(a.f[c]) || !std::isfinite(b.f[c]))) {
+                      sawNonFiniteDiscontinuity = true;
+                    }
+                    out.bv[c] = isI ? (a.i[c] <= b.i[c]) : (a.f[c] <= b.f[c]);
+                  }
+                  out.b = out.bv[0];
                   break;
                 case BinaryKind::Dp2:
                   out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1];
@@ -268,10 +320,16 @@ std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool&
                   out.f[2] = a.f[0] * b.f[1] - a.f[1] * b.f[0];
                   break;
                 case BinaryKind::And:
-                  out.b = a.b && b.b;
+                  for (u8 c = 0u; c < lanes; ++c) {
+                    out.bv[c] = a.bv[c] && b.bv[c];
+                  }
+                  out.b = out.bv[0];
                   break;
                 case BinaryKind::Or:
-                  out.b = a.b || b.b;
+                  for (u8 c = 0u; c < lanes; ++c) {
+                    out.bv[c] = a.bv[c] || b.bv[c];
+                  }
+                  out.b = out.bv[0];
                   break;
                 default:
                   break;
@@ -294,11 +352,13 @@ std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool&
                   break;
                 case TernaryKind::Cmp:
                   for (u8 i = 0u; i < lanes; ++i) {
+                    if (!std::isfinite(a.f[i])) sawNonFiniteDiscontinuity = true;
                     out.f[i] = (a.f[i] >= 0.0f) ? b.f[i] : c.f[i];
                   }
                   break;
                 case TernaryKind::Cnd:
                   for (u8 i = 0u; i < lanes; ++i) {
+                    if (!std::isfinite(a.f[i])) sawNonFiniteDiscontinuity = true;
                     out.f[i] = (a.f[i] > 0.5f) ? b.f[i] : c.f[i];
                   }
                   break;
@@ -306,7 +366,16 @@ std::array<float, 4> evalModule(const IrModule& mod, const EvalInputs& in, bool&
                   out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + c.f[0];
                   break;
                 case TernaryKind::Select:
-                  out = a.b ? b : c;
+                  if (mod.instructions[p.a.id].type.lanes == 1u) {
+                    out = a.b ? b : c;
+                  } else {
+                    for (u8 i = 0u; i < lanes; ++i) {
+                      out.f[i] = a.bv[i] ? b.f[i] : c.f[i];
+                      out.i[i] = a.bv[i] ? b.i[i] : c.i[i];
+                      out.bv[i] = a.bv[i] ? b.bv[i] : c.bv[i];
+                    }
+                    out.b = out.bv[0];
+                  }
                   break;
               }
             } else if constexpr (std::is_same_v<T, Swizzle>) {
@@ -850,23 +919,28 @@ extern "C" Dxmt9SsaOptDiffResult dxmt9_ephyra_ssa_opt_diff(const Dxmt9SsaOptDiff
     for (const auto& [evalIn, isSpecial] : suite) {
       bool preLimit = false;
       bool postLimit = false;
-      const auto preVal = evalModule(preOpt, evalIn, preLimit);
-      const auto postVal = evalModule(postOpt, evalIn, postLimit);
+      bool preNonFiniteDisc = false;
+      bool postNonFiniteDisc = false;
+      const auto preVal = evalModule(preOpt, evalIn, preLimit, preNonFiniteDisc);
+      const auto postVal = evalModule(postOpt, evalIn, postLimit, postNonFiniteDisc);
       if (preLimit || postLimit) {
         res.error = 5u;
         res.failed_step = static_cast<u32>(i);
         return res;
       }
-      for (u32 lane = 0u; lane < 4u; ++lane) {
-        if (!floatsClose(preVal[lane], postVal[lane], isSpecial)) {
-          res.error = 6u;
-          res.failed_step = static_cast<u32>(i);
-          return res;
+      if (!(isSpecial && (preNonFiniteDisc || postNonFiniteDisc))) {
+        for (u32 lane = 0u; lane < 4u; ++lane) {
+          if (!floatsClose(preVal[lane], postVal[lane], isSpecial)) {
+            res.error = 6u;
+            res.failed_step = static_cast<u32>(i);
+            return res;
+          }
         }
       }
       if (checkIdempotent) {
         bool post2Limit = false;
-        const auto postVal2 = evalModule(postOpt2, evalIn, post2Limit);
+        bool post2NonFiniteDisc = false;
+        const auto postVal2 = evalModule(postOpt2, evalIn, post2Limit, post2NonFiniteDisc);
         if (post2Limit) {
           res.error = 7u;
           res.failed_step = static_cast<u32>(i);

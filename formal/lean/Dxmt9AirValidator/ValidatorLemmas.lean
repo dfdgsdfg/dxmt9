@@ -1393,7 +1393,33 @@ theorem symVWf_seedSymInBlock (m : IrModule) (air : AirModule) (w : TranslationW
                 | none => trivial
                 | some t => exact hRepWf t (List.mem_of_getElem? hget)
             · exact hVar _
-      · exact hVar _
+      · cases symAirLookup? (initAirSeedSymVals air) airId with
+        | none => exact hVar _
+        | some sv =>
+          cases sv with
+          | vec cSym =>
+            dsimp only
+            by_cases hCond :
+                (cSym.all symSClosed &&
+                 (maskActiveLanes (effectiveMask m w id)).length == cSym.length &&
+                 (maskActiveLanes (effectiveMask m w id)).all (fun c => decide (c < irLanes m id))) = true
+            · simp only [hCond, ↓reduceIte]
+              simp only [Bool.and_eq_true] at hCond
+              have hClAll := List.all_eq_true.mp hCond.1.1
+              intro s hmem
+              simp only [List.mem_map, List.mem_range] at hmem
+              rcases hmem with ⟨c, _, rfl⟩
+              cases findPosNat (maskActiveLanes (effectiveMask m w id)) c with
+              | none => trivial
+              | some pos =>
+                dsimp only
+                unfold List.getD
+                cases hget : cSym[pos]? with
+                | none => trivial
+                | some t => exact symSClosed_symSWf t (hClAll t (List.mem_of_getElem? hget)) ver
+            · simp only [hCond, Bool.false_eq_true, ↓reduceIte]
+              exact hVar _
+          | _ => exact hVar _
 
 theorem evalSymV_seedSymInBlock (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
     (m : IrModule) (air : AirModule) (w : TranslationWitness) (ids : List Nat)
@@ -1403,6 +1429,8 @@ theorem evalSymV_seedSymInBlock (O : ExtOracle) (mm : MathMode) (env : RuntimeEn
       ∀ h, irVals id = evalSymV O mm env irVals h (seedSymForIr m air w id))
     (hMatch : ∀ id ∈ ids, ∀ airId, w.valMap[id]?.join = some airId →
       airVals airId = .vec (packLanes (effectiveMask m w id) (irVals id)))
+    (hInit : ∀ airId sv, symAirLookup? (initAirSeedSymVals air) airId = some sv →
+      evalSymVal O mm env irVals hist sv = airVals airId)
     (x : Nat) (hx : x ∈ ids) :
     evalSymV O mm env irVals hist (seedSymInBlock m air w ids x) = irVals x := by
   have hMkVar : ∀ (hNone : seedSymForIr? m air w x = none),
@@ -1495,7 +1523,58 @@ theorem evalSymV_seedSymInBlock (O : ExtOracle) (mm : MathMode) (env : RuntimeEn
                   exact (Option.some.inj hEvalAt).symm
             · simp only [hCond, Bool.false_eq_true, ↓reduceIte]
               exact hMkVar hs
-      · exact hMkVar hs
+      · cases hLk : symAirLookup? (initAirSeedSymVals air) airId with
+        | none => exact hMkVar hs
+        | some sv =>
+          cases sv with
+          | vec cSym =>
+            dsimp only
+            by_cases hCond :
+                (cSym.all symSClosed &&
+                 (maskActiveLanes (effectiveMask m w x)).length == cSym.length &&
+                 (maskActiveLanes (effectiveMask m w x)).all (fun c => decide (c < irLanes m x))) = true
+            · simp only [hCond, ↓reduceIte]
+              simp only [Bool.and_eq_true, beq_iff_eq] at hCond
+              rcases hCond with ⟨⟨_, hLenEq⟩, hAllLt⟩
+              rcases hLen x hx with ⟨xInst, hxGet, hxLen⟩
+              have hxLn : irLanes m x = xInst.ty.lanes := by simp [irLanes, hxGet]
+              have hPackedEq :
+                  evalSymV O mm env irVals hist cSym =
+                  packLanes (effectiveMask m w x) (irVals x) := by
+                have h1 := hInit airId (.vec cSym) hLk
+                have h2 := hMatch x hx airId hMap
+                rw [h2] at h1
+                exact AirVal.vec.inj h1
+              apply List.ext_getElem
+              · simp [evalSymV, hxLn, hxLen]
+              · intro c h1 h2
+                simp only [evalSymV, List.getElem_map, List.getElem_range]
+                cases hPos : findPosNat (maskActiveLanes (effectiveMask m w x)) c with
+                | none =>
+                  simp only [evalSymS, evalSymLeaf, List.getD, List.getElem?_eq_getElem h2, Option.getD_some]
+                | some pos =>
+                  have hPosInfo := findPosNatAux_some (maskActiveLanes (effectiveMask m w x)) c 0 pos hPos
+                  have hPosLtAct : pos < (maskActiveLanes (effectiveMask m w x)).length := by
+                    simpa using hPosInfo.2.1
+                  have hPosLtC : pos < cSym.length := by omega
+                  have hActAt : (maskActiveLanes (effectiveMask m w x))[pos]? = some c := by
+                    simpa using hPosInfo.2.2
+                  have hAllLtX :
+                      (maskActiveLanes (effectiveMask m w x)).all (fun k => decide (k < (irVals x).length)) = true := by
+                    simpa [hxLn, hxLen] using hAllLt
+                  have hPackAt :
+                      (packLanes (effectiveMask m w x) (irVals x))[pos]? = (irVals x)[c]? :=
+                    packLanes_getElem?_of_all_lt (effectiveMask m w x) (irVals x) pos c hAllLtX hActAt
+                  have hEvalAt :
+                      (evalSymV O mm env irVals hist cSym)[pos]? =
+                      some (evalSymS O mm env irVals hist (cSym[pos]'hPosLtC)) := by
+                    simp [evalSymV, List.getElem?_map, List.getElem?_eq_getElem hPosLtC]
+                  rw [hPackedEq, hPackAt, List.getElem?_eq_getElem h2] at hEvalAt
+                  simp only [List.getD, List.getElem?_eq_getElem hPosLtC, Option.getD_some]
+                  exact (Option.some.inj hEvalAt).symm
+            · simp only [hCond, Bool.false_eq_true, ↓reduceIte]
+              exact hMkVar hs
+          | _ => exact hMkVar hs
 
 theorem symAirLookup_init_lt (air : AirModule) (id : Nat) (sv : SymVal)
     (h : symAirLookup? (initAirSeedSymVals air) id = some sv) : id < airParamEnd air := by

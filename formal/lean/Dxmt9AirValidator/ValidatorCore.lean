@@ -559,7 +559,19 @@ def seedSymInBlock (m : IrModule) (air : AirModule) (w : TranslationWitness)
                 | none => .leaf (.var id c)
             else mkVarSym lanes id
         | none => mkVarSym lanes id
-      else mkVarSym lanes id
+      else
+        match symAirLookup? (initAirSeedSymVals air) airId with
+        | some (.vec cSym) =>
+          let mkId := effectiveMask m w id
+          let activeId := maskActiveLanes mkId
+          if cSym.all symSClosed && activeId.length == cSym.length &&
+             activeId.all (fun c => decide (c < lanes)) then
+            (List.range lanes).map fun c =>
+              match findPosNat activeId c with
+              | some pos => cSym.getD pos (.leaf (.var id c))
+              | none => .leaf (.var id c)
+          else mkVarSym lanes id
+        | _ => mkVarSym lanes id
     | none => mkVarSym lanes id
 
 def buildIrSeed (m : IrModule) (air : AirModule) (w : TranslationWitness)

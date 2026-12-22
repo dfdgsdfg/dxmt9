@@ -377,9 +377,11 @@ def mkFma (mm : MathMode) (a b c : SymS) : SymS :=
   match a with
   | .bin (.fbin .sub fm) bx cx =>
     if fm == (mm == .fastMath) && cx = c then .tri .lrp b bx c else .tri .fma a b c
+  | .un .fneg cx =>
+    if cx = c then .tri .lrp b (sF32 bitsNegZeroF32) c else .tri .fma a b c
   | _ => .tri .fma a b c
 
-theorem evalSymS_mkFma (O : ExtOracle) (mm : MathMode)
+theorem evalSymS_mkFma (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
     (a b c : SymS) :
     evalSymS O mm env irE scAt (mkFma mm a b c) =
@@ -401,6 +403,17 @@ theorem evalSymS_mkFma (O : ExtOracle) (mm : MathMode)
         cases evalSymS O mm env irE scAt b <;> rfl
       · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
     | _ => rfl
+  | un op cx =>
+    cases op <;> try rfl
+    dsimp only
+    by_cases hcx : cx = c
+    · subst hcx
+      simp only [↓reduceIte, evalSymS, evalSymLeaf, evalSymUnary, evalSymTernary,
+                 ExtOracle.lrpD3d9]
+      cases evalSymS O mm env irE scAt cx <;>
+        cases evalSymS O mm env irE scAt b <;>
+        simp [hL.fsub_negZero (mm == .fastMath)]
+    · simp [hcx]
   | _ => rfl
 
 def canonPowNonZero (mm : MathMode) (a : SymS) (k : F32Bits) : SymS :=
@@ -570,6 +583,8 @@ def mkSelect (mm : MathMode) (cond t f : SymS) : SymS :=
       match other with
       | .un .fexp2 (.bin (.fbin .mul fm) expR (.un .flog2 baseA)) =>
         if fm == (mm == .fastMath) && expR = x then .bin .pow baseA x else .tri .select cond t f
+      | .bin .pow baseA expR =>
+        if expR = x then .bin .pow baseA x else .tri .select cond t f
       | _ => .tri .select cond t f
     else .tri .select cond t f
   | _, _, _ => .tri .select cond t f
@@ -677,6 +692,23 @@ theorem evalSymS_mkSelect (O : ExtOracle) (mm : MathMode)
             rcases hEq with ⟨rfl, rfl⟩
             simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary,
                        evalSymTernary, ExtOracle.powD3d9]
+            cases ha : evalSymS O mm env irE scAt _ <;> cases hb : evalSymS O mm env irE scAt _ <;>
+              try rfl
+            · rename_i x y
+              cases h1' : O.fcmp .oeq y bitsZeroF32 <;> simp [h1']
+            · rename_i x y
+              cases h1' : O.fcmp .oeq y bitsZeroF32 <;> simp [h1']
+            · rename_i x y
+              cases h1' : O.fcmp .oeq y bitsZeroF32 <;> simp [h1']
+            · rename_i x y
+              cases h1' : O.fcmp .oeq y bitsZeroF32 <;> simp [h1']
+            · rename_i x y
+              cases h1' : O.fcmp .oeq y bitsZeroF32 <;> simp [h1']
+          · rfl
+        · split
+          · rename_i hEq
+            subst hEq
+            simp only [evalSymS, evalSymLeaf, evalSymBinary, evalSymTernary]
             cases ha : evalSymS O mm env irE scAt _ <;> cases hb : evalSymS O mm env irE scAt _ <;>
               try rfl
             · rename_i x y

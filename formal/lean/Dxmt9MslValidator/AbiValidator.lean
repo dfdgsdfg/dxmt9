@@ -163,7 +163,7 @@ def validateAbiTransform (mm : MathMode) (cfg : AbiInputConfig)
 def validateRuntimeAbiWithReason (mm : MathMode) (cfg : AbiInputConfig)
     (preIr midIr postIr : IrModule) (abi : AbiContractSummary)
     (aw : AbiWitness) (ow : OptWitness) : Except String Unit := do
-  validateAbiContractWithReason cfg midIr abi
+  validateAbiContractWithReason cfg postIr abi
   validateAbiTransformWithReason mm cfg preIr midIr aw
   validateIrOptWithReason mm midIr postIr ow
 
@@ -206,12 +206,12 @@ theorem validateRuntimeAbi_sound (mm : MathMode) (cfg : AbiInputConfig)
     (preIr midIr postIr : IrModule) (abi : AbiContractSummary)
     (aw : AbiWitness) (ow : OptWitness)
     (h : validateRuntimeAbi mm cfg preIr midIr postIr abi aw ow = true) :
-    validateAbiContract cfg midIr abi = true ∧
+    validateAbiContract cfg postIr abi = true ∧
     validateAbiTransform mm cfg preIr midIr aw = true ∧
     validateIrOpt mm midIr postIr ow = true := by
   unfold validateRuntimeAbi validateRuntimeAbiWithReason at h
   dsimp only [Bind.bind, Except.bind] at h
-  cases hc : validateAbiContractWithReason cfg midIr abi with
+  cases hc : validateAbiContractWithReason cfg postIr abi with
   | error e => simp [hc] at h
   | ok _ =>
     simp only [hc] at h

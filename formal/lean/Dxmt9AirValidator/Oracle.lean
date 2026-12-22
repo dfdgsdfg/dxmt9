@@ -38,7 +38,7 @@ def f32BitsGe1e6 (b : F32Bits) : Bool :=
   ((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000) && (b >= bitsOneE6F32)
 
 def f32BitsGe0 (b : F32Bits) : Bool :=
-  (((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000)) || (b == bitsNegZeroF32)
+  ((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000)
 
 def f32BitsLe1 (b : F32Bits) : Bool :=
   ((b &&& 0x7f800000) != 0x7f800000) && (((b &&& 0x80000000) != 0) || (b <= bitsOneF32))

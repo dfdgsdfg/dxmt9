@@ -49,16 +49,12 @@ def constFoldUnaryBits (op : SymUnaryOp) (b : F32Bits) : Option F32Bits :=
   if op == .fsat && b == 0xff800000 then some bitsZeroF32
   else if op == .fsat && b == 0x7f800000 then some bitsOneF32
   else if !isFiniteF32Bits b then none
+  else if op == .fneg then some (b ^^^ 0x80000000)
+  else if op == .fabs then some (b &&& 0x7fffffff)
   else
     let x := Float32.ofBits b
     let xf := x.toFloat
     match op with
-    | .fneg =>
-      let r := (-x).toBits
-      if isFiniteF32Bits r then some r else none
-    | .fabs =>
-      let r := x.abs.toBits
-      if isFiniteF32Bits r then some r else none
     | .rcpStrict =>
       if x == (0.0 : Float32) then none
       else
@@ -66,7 +62,9 @@ def constFoldUnaryBits (op : SymUnaryOp) (b : F32Bits) : Option F32Bits :=
         if isFiniteF32Bits r then some r else none
     | .frsq =>
       if x == (0.0 : Float32) then none
-      else f32BitsOfFloat (1.0 / Float.sqrt xf.abs)
+      else
+        let r := ((1.0 : Float32) / (Float.sqrt xf.abs).toFloat32).toBits
+        if isFiniteF32Bits r then some r else none
     | .fsqrt =>
       if x < (0.0 : Float32) then none
       else f32BitsOfFloat (Float.sqrt xf)
@@ -310,6 +308,30 @@ def matchRangeReduceArg : SymS → Option SymS
     | none => none
   | _ => none
 
+private def matchInnerRangeArgAdd : SymS → Option (SymS × F32Bits × F32Bits)
+  | .bin (.fbin .add _) (.bin (.fbin .mul _) x (.leaf (.f32 ki2p))) (.leaf (.f32 kh))
+  | .bin (.fbin .add _) (.bin (.fbin .mul _) (.leaf (.f32 ki2p)) x) (.leaf (.f32 kh))
+  | .bin (.fbin .add _) (.leaf (.f32 kh)) (.bin (.fbin .mul _) x (.leaf (.f32 ki2p)))
+  | .bin (.fbin .add _) (.leaf (.f32 kh)) (.bin (.fbin .mul _) (.leaf (.f32 ki2p)) x) =>
+    some (x, ki2p, kh)
+  | _ => none
+
+private def matchRangeReduceArgAdd : SymS → Option SymS
+  | .bin (.fbin .add _) (.bin (.fbin .mul _) (.un .ffrc inner) (.leaf (.f32 k2p))) (.leaf (.f32 kmp))
+  | .bin (.fbin .add _) (.bin (.fbin .mul _) (.leaf (.f32 k2p)) (.un .ffrc inner)) (.leaf (.f32 kmp))
+  | .bin (.fbin .add _) (.leaf (.f32 kmp)) (.bin (.fbin .mul _) (.un .ffrc inner) (.leaf (.f32 k2p)))
+  | .bin (.fbin .add _) (.leaf (.f32 kmp)) (.bin (.fbin .mul _) (.leaf (.f32 k2p)) (.un .ffrc inner)) =>
+    match matchInnerRangeArgAdd inner with
+    | some (x, ki2p, kh) =>
+      if isApproxConstF32 k2p bitsTwoPiF32 0x38d1b717 &&
+         isApproxConstF32 kmp bitsNegPiF32 0x38d1b717 &&
+         isApproxConstF32 ki2p bitsInvTwoPiF32 0x3727c5ac &&
+         isApproxConstF32 kh bitsHalfF32 0x358637bd then
+        some x
+      else none
+    | none => none
+  | _ => none
+
 def expandPowNonNeg (fm : Bool) (x : SymS) (k : F32Bits) : Option SymS :=
   if k == bitsOneF32 then some x
   else if k == bitsTwoF32 then some (.bin (.fbin .mul fm) x x)
@@ -355,8 +377,13 @@ def constFoldIbinBits (op : IntBinOp) (a b : UInt32) : Option UInt32 :=
   | .mul => some (a * b)
   | _ => none
 
+private def optCertAddBound (la lb : Nat) : Nat :=
+  if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then mkVlk 2 false
+  else if la ≥ 1 && lb ≥ 1 then mkVlk 1 false
+  else 0
+
 /-- Extends `Dxmt9AirValidator.certInterval` with self-dot non-negativity
-    (`dot2/3/4(x, x) >= 0`), returning packed `mkVlk lb ubLe1`. -/
+    (`dot2/3/4(x, x) >= 0`), returning packed `[lb, ubLe1]`. -/
 def optCertInterval (vlk : Nat → Nat → Nat) : SymS → Nat
   | .leaf (.f32 b) =>
     mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
@@ -372,12 +399,18 @@ def optCertInterval (vlk : Nat → Nat → Nat) : SymS → Nat
     let lb := if a = b || (vlkLb ia ≥ 1 && vlkLb ib ≥ 1) then 1 else 0
     let ub := vlkLb ia ≥ 1 && vlkUbLe1 ia && vlkLb ib ≥ 1 && vlkUbLe1 ib
     mkVlk lb ub
+  | .bin (.fbin .add _) (.leaf (.f32 k)) (.un .fneg r) =>
+    if k == bitsOneF32 then
+      let ir := optCertInterval vlk r
+      mkVlk (if vlkUbLe1 ir then 1 else 0) (vlkLb ir ≥ 1)
+    else optCertAddBound (vlkLb (optCertInterval vlk (.leaf (.f32 k)))) 0
+  | .bin (.fbin .add _) (.un .fneg r) (.leaf (.f32 k)) =>
+    if k == bitsOneF32 then
+      let ir := optCertInterval vlk r
+      mkVlk (if vlkUbLe1 ir then 1 else 0) (vlkLb ir ≥ 1)
+    else optCertAddBound 0 (vlkLb (optCertInterval vlk (.leaf (.f32 k))))
   | .bin (.fbin .add _) a b =>
-    let la := vlkLb (optCertInterval vlk a)
-    let lb := vlkLb (optCertInterval vlk b)
-    if (la == 2 && lb ≥ 1) || (la ≥ 1 && lb == 2) then mkVlk 2 false
-    else if la ≥ 1 && lb ≥ 1 then mkVlk 1 false
-    else 0
+    optCertAddBound (vlkLb (optCertInterval vlk a)) (vlkLb (optCertInterval vlk b))
   | .bin (.fbin .sub _) a b =>
     if a = sF32 bitsOneF32 then
       let ib := optCertInterval vlk b
@@ -427,6 +460,40 @@ private def constFoldPowNonNegBits (fm : Bool) (av bv : F32Bits) : Option F32Bit
       mulB av av >>= fun x2 => mulB x2 x2 >>= fun x4 => mulB x4 x4 >>= fun x8 => mulB x8 x8
     else none
 
+private def normOptMulSorted (fm : Bool) (a b : SymS) : SymS :=
+  let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+  .bin (.fbin .mul fm) p q
+
+private def mkNegSimple : SymS → SymS
+  | .un .fneg x => x
+  | .leaf (.f32 k) =>
+    if isFiniteF32Bits k then .leaf (.f32 (k ^^^ 0x80000000)) else .un .fneg (.leaf (.f32 k))
+  | x => .un .fneg x
+
+private def normOptMulPair (fm : Bool) (a b : SymS) : SymS :=
+  match a, b with
+  | .leaf (.f32 av), .leaf (.f32 bv) =>
+    match constFoldBinaryBits (.fbin .mul fm) av bv with
+    | some r => .leaf (.f32 r)
+    | none =>
+      if isZeroBits av || isZeroBits bv then .leaf (.f32 bitsZeroF32)
+      else if bv == bitsOneF32 then a
+      else if av == bitsOneF32 then b
+      else if bv == bitsNegOneF32 then mkNegSimple a
+      else if av == bitsNegOneF32 then mkNegSimple b
+      else normOptMulSorted fm a b
+  | x, .leaf (.f32 k) =>
+    if k == bitsOneF32 then x
+    else if isZeroBits k then .leaf (.f32 bitsZeroF32)
+    else if k == bitsNegOneF32 then mkNegSimple x
+    else normOptMulSorted fm a b
+  | .leaf (.f32 k), x =>
+    if k == bitsOneF32 then x
+    else if isZeroBits k then .leaf (.f32 bitsZeroF32)
+    else if k == bitsNegOneF32 then mkNegSimple x
+    else normOptMulSorted fm a b
+  | _, _ => normOptMulSorted fm a b
+
 /-- Local one-step optimizer rewrite rules (applied bottom-up in `normOptSymS`). -/
 def normOptUnary (vlk : Nat → Nat → Nat) (op : SymUnaryOp) (a : SymS) : SymS :=
   match a with
@@ -438,10 +505,17 @@ def normOptUnary (vlk : Nat → Nat → Nat) (op : SymUnaryOp) (a : SymS) : SymS
     match op, a with
     | .bNot, .leaf (.bool b) => .leaf (.bool (!b))
     | .fneg, .un .fneg x => x
+    | .fneg, .bin (.fbin .mul fm) (.leaf (.f32 k)) y =>
+      if isFiniteF32Bits k then normOptMulPair fm (.leaf (.f32 (k ^^^ 0x80000000))) y
+      else .un .fneg a
+    | .fneg, .bin (.fbin .mul fm) x (.leaf (.f32 k)) =>
+      if isFiniteF32Bits k then normOptMulPair fm x (.leaf (.f32 (k ^^^ 0x80000000)))
+      else .un .fneg a
     | .fneg, .bin .fmax (.un .fneg x) (.un .fneg y) => .bin .fmin x y
     | .fneg, .bin .fmin (.un .fneg x) (.un .fneg y) => .bin .fmax x y
     | .fabs, .un .fabs x => .un .fabs x
-    | .fabs, .un .fneg x => .un .fabs x
+    | .fabs, .un .fneg (.un .fabs y) => .un .fabs y
+    | .fabs, .un .fneg x => if optCertLowerKind vlk x ≥ 1 then x else .un .fabs x
     | .fabs, x => if optCertLowerKind vlk x ≥ 1 then x else .un .fabs x
     | .fsat, .un .fsat x => .un .fsat x
     | .fsat, x =>
@@ -451,87 +525,80 @@ def normOptUnary (vlk : Nat → Nat → Nat) (op : SymUnaryOp) (a : SymS) : SymS
     | .fround, .un .ffloor x => .un .ffloor x
     | .rcpStrict, .un .frsq x => if optCertLowerKind vlk x ≥ 1 then .un .fsqrt x else .un .rcpStrict a
     | .fsin, arg =>
-      match matchRangeReduceArg arg with
+      match matchRangeReduceArg arg <|> matchRangeReduceArgAdd arg with
       | some x => .un .fsin x
       | none => .un .fsin arg
     | .fcos, arg =>
-      match matchRangeReduceArg arg with
+      match matchRangeReduceArg arg <|> matchRangeReduceArgAdd arg with
       | some x => .un .fcos x
       | none => .un .fcos arg
     | _, _ => .un op a
 
-def normOptFma (fm : Bool) (a b c : SymS) : SymS :=
+private def normOptAddRaw (fm : Bool) (a b : SymS) : SymS :=
+  match a, b with
+  | .leaf (.f32 av), .leaf (.f32 bv) =>
+    match constFoldBinaryBits (.fbin .add fm) av bv with
+    | some r => .leaf (.f32 r)
+    | none =>
+      if isZeroBits bv then a
+      else if isZeroBits av then b
+      else
+        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+        .bin (.fbin .add fm) p q
+  | x, .leaf (.f32 z) =>
+    if isZeroBits z then x
+    else
+      let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+      .bin (.fbin .add fm) p q
+  | .leaf (.f32 z), x =>
+    if isZeroBits z then x
+    else
+      let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+      .bin (.fbin .add fm) p q
+  | _, _ =>
+    let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+    .bin (.fbin .add fm) p q
+
+def normOptMul (_vlk : Nat → Nat → Nat) (fm : Bool) (a b : SymS) : SymS :=
+  match a, b with
+  | .un .fneg x, .un .fneg y => normOptMulPair fm x y
+  | .un .fneg x, .leaf (.f32 k) =>
+    if isFiniteF32Bits k then normOptMulPair fm x (.leaf (.f32 (k ^^^ 0x80000000)))
+    else mkNegSimple (normOptMulPair fm x b)
+  | .leaf (.f32 k), .un .fneg y =>
+    if isFiniteF32Bits k then normOptMulPair fm (.leaf (.f32 (k ^^^ 0x80000000))) y
+    else mkNegSimple (normOptMulPair fm a y)
+  | .un .fneg x, y => mkNegSimple (normOptMulPair fm x y)
+  | x, .un .fneg y => mkNegSimple (normOptMulPair fm x y)
+  | _, _ => normOptMulPair fm a b
+
+def normOptFma (vlk : Nat → Nat → Nat) (fm : Bool) (a b c : SymS) : SymS :=
   match a, b, c with
   | .leaf (.f32 av), .leaf (.f32 bv), .leaf (.f32 cv) =>
     match constFoldTernaryBits .fma av bv cv with
     | some r => .leaf (.f32 r)
-    | none =>
-      let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-      .tri .fma p q c
-  | .leaf (.f32 av), .un .fneg y, z =>
-    match constFoldUnaryBits .fneg av with
-    | some negk =>
-      if negk == bitsZeroF32 then z
-      else if negk == bitsOneF32 then
-        let (p, q) := if symOrderKey y z then (y, z) else (z, y)
-        .bin (.fbin .add fm) p q
-      else
-        let (p, q) := if symOrderKey y (.leaf (.f32 negk)) then (y, .leaf (.f32 negk))
-                      else (.leaf (.f32 negk), y)
-        .tri .fma p q z
-    | none =>
-      if av == bitsZeroF32 then z
-      else if av == bitsOneF32 then
-        let (p, q) := if symOrderKey b z then (b, z) else (z, b)
-        .bin (.fbin .add fm) p q
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .tri .fma p q z
-  | .leaf (.f32 av), y, z =>
-    if av == bitsZeroF32 then z
-    else if av == bitsOneF32 then
-      let (p, q) := if symOrderKey y z then (y, z) else (z, y)
-      .bin (.fbin .add fm) p q
-    else
-      let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-      .tri .fma p q c
-  | .un .fneg x, .leaf (.f32 bv), z =>
-    match constFoldUnaryBits .fneg bv with
-    | some negk =>
-      if negk == bitsZeroF32 then z
-      else if negk == bitsOneF32 then
-        let (p, q) := if symOrderKey x z then (x, z) else (z, x)
-        .bin (.fbin .add fm) p q
-      else
-        let (p, q) := if symOrderKey x (.leaf (.f32 negk)) then (x, .leaf (.f32 negk))
-                      else (.leaf (.f32 negk), x)
-        .tri .fma p q z
-    | none =>
-      if bv == bitsZeroF32 then z
-      else if bv == bitsOneF32 then
-        let (p, q) := if symOrderKey a z then (a, z) else (z, a)
-        .bin (.fbin .add fm) p q
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .tri .fma p q z
-  | x, .leaf (.f32 bv), z =>
-    if bv == bitsZeroF32 then z
-    else if bv == bitsOneF32 then
-      let (p, q) := if symOrderKey x z then (x, z) else (z, x)
-      .bin (.fbin .add fm) p q
-    else
-      let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-      .tri .fma p q c
-  | x, y, .leaf (.f32 cv) =>
-    if cv == bitsZeroF32 then
-      let (p, q) := if symOrderKey x y then (x, y) else (y, x)
-      .bin (.fbin .mul fm) p q
-    else
-      let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-      .tri .fma p q c
-  | _, _, _ =>
-    let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-    .tri .fma p q c
+    | none => normOptAddRaw fm (normOptMul vlk fm a b) c
+  | _, _, _ => normOptAddRaw fm (normOptMul vlk fm a b) c
+
+private def normOptAdd (_vlk : Nat → Nat → Nat) (_fm fop : Bool) (a b : SymS) : SymS :=
+  normOptAddRaw fop a b
+
+private def matchAddOffsetOge : SymS → Option (SymS × SymS)
+  | .bin (.fbin .add _) (.un .fneg x) (.leaf (.f32 k))
+  | .bin (.fbin .add _) (.leaf (.f32 k)) (.un .fneg x) =>
+    if isFiniteF32Bits k then some (.leaf (.f32 k), x) else none
+  | .bin (.fbin .add _) x (.leaf (.f32 k))
+  | .bin (.fbin .add _) (.leaf (.f32 k)) x =>
+    if isFiniteF32Bits k then
+      match constFoldUnaryBits .fneg k with
+      | some negk => some (x, .leaf (.f32 negk))
+      | none => none
+    else none
+  | .bin (.fbin .sub _) x (.leaf (.f32 k)) =>
+    if isFiniteF32Bits k then some (x, .leaf (.f32 k)) else none
+  | .bin (.fbin .sub _) (.leaf (.f32 k)) x =>
+    if isFiniteF32Bits k then some (.leaf (.f32 k), x) else none
+  | _ => none
 
 private def normOptMinRest (vlk : Nat → Nat → Nat) (a b : SymS) : SymS :=
   if a = b then a
@@ -543,8 +610,10 @@ private def normOptMinRest (vlk : Nat → Nat → Nat) (a b : SymS) : SymS :=
 
 private def normOptMaxRest (vlk : Nat → Nat → Nat) (a b : SymS) : SymS :=
   if a = b then a
-  else if b == .leaf (.f32 bitsZeroF32) && vlkLb (optCertInterval vlk a) ≥ 1 then a
-  else if a == .leaf (.f32 bitsZeroF32) && vlkLb (optCertInterval vlk b) ≥ 1 then b
+  else if (match b with | .leaf (.f32 z) => isZeroBits z | _ => false) &&
+          vlkLb (optCertInterval vlk a) ≥ 1 then a
+  else if (match a with | .leaf (.f32 z) => isZeroBits z | _ => false) &&
+          vlkLb (optCertInterval vlk b) ≥ 1 then b
   else
     let (p, q) := if symOrderKey a b then (a, b) else (b, a)
     .bin .fmax p q
@@ -565,22 +634,15 @@ def normOptBinary (vlk : Nat → Nat → Nat) (mm : MathMode)
       match constFoldPowNonNegBits fm av bv with
       | some r => .leaf (.f32 r)
       | none => .bin op a b
+    | .fbin .add fop => normOptAdd vlk fm fop a b
+    | .fbin .mul fop => normOptMul vlk fop a b
     | _ =>
       match constFoldBinaryBits op av bv with
       | some r => .leaf (.f32 r)
       | none =>
         match op with
-        | .fbin .mul _ =>
-          if av == bitsZeroF32 || bv == bitsZeroF32 then .leaf (.f32 bitsZeroF32)
-          else if bv == bitsOneF32 then a
-          else if av == bitsOneF32 then b
-          else .bin op a b
-        | .fbin .add _ =>
-          if bv == bitsZeroF32 then a
-          else if av == bitsZeroF32 then b
-          else .bin op a b
         | .fbin .sub _ =>
-          if bv == bitsZeroF32 then a
+          if isZeroBits bv then a
           else .bin op a b
         | .fbin .div _ =>
           if bv == bitsOneF32 then a
@@ -592,7 +654,9 @@ def normOptBinary (vlk : Nat → Nat → Nat) (mm : MathMode)
     | .ibin ib =>
       match constFoldIbinBits ib av bv with
       | some r => .leaf (.i32 r)
-      | none => .bin op a b
+      | none =>
+        if (ib == .add || ib == .mul || ib == .and) && !symOrderKey a b then .bin op b a
+        else .bin op a b
     | _ => .bin op a b
   | .leaf (.bool av), .leaf (.bool bv) =>
     match op with
@@ -602,77 +666,46 @@ def normOptBinary (vlk : Nat → Nat → Nat) (mm : MathMode)
     | _ => .bin op a b
   | _, _ =>
     match op, a, b with
-    | .fbin .add fop, .bin (.fbin .mul fop2) x y, z =>
-      if fop == fm && fop2 == fm then normOptFma fm x y z else .bin op a b
-    | .fbin .add fop, z, .bin (.fbin .mul fop2) x y =>
-      if fop == fm && fop2 == fm then normOptFma fm x y z else .bin op a b
-    | .fbin .add fop, x, .leaf (.f32 z) =>
-      if z == bitsZeroF32 then x
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin (.fbin .add fop) p q
-    | .fbin .add fop, .leaf (.f32 z), x =>
-      if z == bitsZeroF32 then x
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin (.fbin .add fop) p q
-    | .fbin .add fop, _, _ =>
-      let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-      .bin (.fbin .add fop) p q
-    | .fbin .sub fop, .bin (.fbin .mul fop2) x y, z =>
-      if fop == fm && fop2 == fm then normOptFma fm x y (normOptUnary vlk .fneg z)
+    | .fbin .add fop, _, _ => normOptAdd vlk fm fop a b
+    | .fbin .sub fop, x, .leaf (.f32 z) =>
+      if isZeroBits z then x
+      else if fop == fm then normOptAddRaw fm x (normOptUnary vlk .fneg (.leaf (.f32 z)))
       else .bin op a b
-    | .fbin .sub fop, z, .bin (.fbin .mul fop2) x y =>
-      if fop == fm && fop2 == fm then normOptFma fm (normOptUnary vlk .fneg x) y z
+    | .fbin .sub fop, .leaf (.f32 z), x =>
+      if isZeroBits z then normOptUnary vlk .fneg x
+      else if fop == fm then normOptAddRaw fm (.leaf (.f32 z)) (normOptUnary vlk .fneg x)
       else .bin op a b
-    | .fbin .sub _, x, .leaf (.f32 z) =>
-      if z == bitsZeroF32 then x else .bin op a b
-    | .fbin .sub _, .leaf (.f32 z), x =>
-      if z == bitsZeroF32 then normOptUnary vlk .fneg x else .bin op a b
-    | .fbin .mul fop, x, .leaf (.f32 k) =>
-      if k == bitsOneF32 then x
-      else if k == bitsZeroF32 then .leaf (.f32 bitsZeroF32)
-      else if k == bitsNegOneF32 then normOptUnary vlk .fneg x
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin (.fbin .mul fop) p q
-    | .fbin .mul fop, .leaf (.f32 k), x =>
-      if k == bitsOneF32 then x
-      else if k == bitsZeroF32 then .leaf (.f32 bitsZeroF32)
-      else if k == bitsNegOneF32 then normOptUnary vlk .fneg x
-      else
-        let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-        .bin (.fbin .mul fop) p q
-    | .fbin .mul fop, _, _ =>
-      let (p, q) := if symOrderKey a b then (a, b) else (b, a)
-      .bin (.fbin .mul fop) p q
+    | .fbin .sub fop, x, y =>
+      if fop == fm then normOptAddRaw fm x (normOptUnary vlk .fneg y)
+      else .bin op a b
+    | .fbin .mul fop, _, _ => normOptMul vlk fop a b
     | .fbin .div _, x, .leaf (.f32 k) =>
       if k == bitsOneF32 then x else .bin op a b
     | .fmin, .bin .fmax x (.leaf (.f32 z)), .leaf (.f32 o) =>
-      if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
+      if isZeroBits z && o == bitsOneF32 then .un .fsat x
       else normOptMinRest vlk a b
     | .fmin, .bin .fmax (.leaf (.f32 z)) x, .leaf (.f32 o) =>
-      if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
+      if isZeroBits z && o == bitsOneF32 then .un .fsat x
       else normOptMinRest vlk a b
     | .fmin, .leaf (.f32 o), .bin .fmax x (.leaf (.f32 z)) =>
-      if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
+      if isZeroBits z && o == bitsOneF32 then .un .fsat x
       else normOptMinRest vlk a b
     | .fmin, .leaf (.f32 o), .bin .fmax (.leaf (.f32 z)) x =>
-      if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
+      if isZeroBits z && o == bitsOneF32 then .un .fsat x
       else normOptMinRest vlk a b
     | .fmin, x, y =>
       normOptMinRest vlk x y
     | .fmax, .bin .fmin x (.leaf (.f32 o)), .leaf (.f32 z) =>
-      if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
+      if isZeroBits z && o == bitsOneF32 then .un .fsat x
       else normOptMaxRest vlk a b
     | .fmax, .bin .fmin (.leaf (.f32 o)) x, .leaf (.f32 z) =>
-      if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
+      if isZeroBits z && o == bitsOneF32 then .un .fsat x
       else normOptMaxRest vlk a b
     | .fmax, .leaf (.f32 z), .bin .fmin x (.leaf (.f32 o)) =>
-      if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
+      if isZeroBits z && o == bitsOneF32 then .un .fsat x
       else normOptMaxRest vlk a b
     | .fmax, .leaf (.f32 z), .bin .fmin (.leaf (.f32 o)) x =>
-      if z == bitsZeroF32 && o == bitsOneF32 then .un .fsat x
+      if isZeroBits z && o == bitsOneF32 then .un .fsat x
       else normOptMaxRest vlk a b
     | .fmax, x, y =>
       normOptMaxRest vlk x y
@@ -682,13 +715,10 @@ def normOptBinary (vlk : Nat → Nat → Nat) (mm : MathMode)
         | some expanded => expanded
         | none => .bin .pow x (.leaf (.f32 k))
       else .bin .pow x (.leaf (.f32 k))
-    | .fcmp .oge, .bin (.fbin .sub _) x (.leaf (.f32 k)), .leaf (.f32 z) =>
-      if z == bitsZeroF32 && isFiniteF32Bits k then .bin (.fcmp .oge) x (.leaf (.f32 k))
-      else .bin op a b
-    | .fcmp .oge, .bin (.fbin .add _) x (.leaf (.f32 k)), .leaf (.f32 z) =>
-      if z == bitsZeroF32 && isFiniteF32Bits k then
-        match constFoldUnaryBits .fneg k with
-        | some negk => .bin (.fcmp .oge) x (.leaf (.f32 negk))
+    | .fcmp .oge, expr, .leaf (.f32 z) =>
+      if isZeroBits z then
+        match matchAddOffsetOge expr with
+        | some (lhs', rhs') => .bin (.fcmp .oge) lhs' rhs'
         | none => .bin op a b
       else .bin op a b
     | .fcmp .oeq, _, _ =>
@@ -697,25 +727,29 @@ def normOptBinary (vlk : Nat → Nat → Nat) (mm : MathMode)
     | .fcmp .une, _, _ =>
       let (p, q) := if symOrderKey a b then (a, b) else (b, a)
       .bin (.fcmp .une) p q
+    | .ibin .add, _, _ | .ibin .mul, _, _ | .ibin .and, _, _
+    | .icmp .eq, _, _ | .icmp .ne, _, _ | .bAnd, _, _ | .bOr, _, _ =>
+      let (p, q) := if symOrderKey a b then (a, b) else (b, a)
+      .bin op p q
     | _, _, _ => .bin op a b
 
-def normOptTernary (mm : MathMode) (op : SymTernaryOp) (a b c : SymS) : SymS :=
+def normOptTernary (vlk : Nat → Nat → Nat) (mm : MathMode) (op : SymTernaryOp) (a b c : SymS) : SymS :=
   let fm := (mm == .fastMath)
   match op, a, b, c with
   | .select, .leaf (.bool true), t, _ => t
   | .select, .leaf (.bool false), _, f => f
   | .select, _, t, f => if t = f then t else .tri .select a t f
-  | .fma, _, _, _ => normOptFma fm a b c
+  | .fma, _, _, _ => normOptFma vlk fm a b c
   | .lrp, .leaf (.f32 av), .leaf (.f32 bv), .leaf (.f32 cv) =>
     match constFoldTernaryBits .lrp av bv cv with
     | some r => .leaf (.f32 r)
     | none =>
-      if av == bitsZeroF32 then c
+      if isZeroBits av then c
       else if av == bitsOneF32 then b
       else if b = c then b
       else .tri .lrp a b c
   | .lrp, .leaf (.f32 av), t, f =>
-    if av == bitsZeroF32 then f
+    if isZeroBits av then f
     else if av == bitsOneF32 then t
     else if t = f then t
     else .tri .lrp a t f
@@ -724,16 +758,11 @@ def normOptTernary (mm : MathMode) (op : SymTernaryOp) (a b c : SymS) : SymS :=
     match constFoldTernaryBits .cmp av bv cv with
     | some r => .leaf (.f32 r)
     | none => if b = c then b else .tri .cmp a b c
-  | .cmp, .bin (.fbin .sub _) x (.leaf (.f32 k)), t, f =>
-    if isFiniteF32Bits k then .tri .select (.bin (.fcmp .oge) x (.leaf (.f32 k))) t f
-    else if t = f then t else .tri .cmp a t f
-  | .cmp, .bin (.fbin .add _) x (.leaf (.f32 k)), t, f =>
-    if isFiniteF32Bits k then
-      match constFoldUnaryBits .fneg k with
-      | some negk => .tri .select (.bin (.fcmp .oge) x (.leaf (.f32 negk))) t f
-      | none => if t = f then t else .tri .cmp a t f
-    else if t = f then t else .tri .cmp a t f
-  | .cmp, _, t, f => if t = f then t else .tri .cmp a t f
+  | .cmp, expr, t, f =>
+    match matchAddOffsetOge expr with
+    | some (lhs', rhs') =>
+      if t = f then t else .tri .select (.bin (.fcmp .oge) lhs' rhs') t f
+    | none => if t = f then t else .tri .cmp expr t f
   | .cnd, .leaf (.f32 av), .leaf (.f32 bv), .leaf (.f32 cv) =>
     match constFoldTernaryBits .cnd av bv cv with
     | some r => .leaf (.f32 r)
@@ -746,7 +775,7 @@ def normOptSymS (vlk : Nat → Nat → Nat) (mm : MathMode) : SymS → SymS
   | .un op a => normOptUnary vlk op (normOptSymS vlk mm a)
   | .bin op a b => normOptBinary vlk mm op (normOptSymS vlk mm a) (normOptSymS vlk mm b)
   | .tri op a b c =>
-    normOptTernary mm op (normOptSymS vlk mm a) (normOptSymS vlk mm b) (normOptSymS vlk mm c)
+    normOptTernary vlk mm op (normOptSymS vlk mm a) (normOptSymS vlk mm b) (normOptSymS vlk mm c)
   | .dot2 a0 a1 b0 b1 =>
     let x0 := normOptSymS vlk mm a0; let x1 := normOptSymS vlk mm a1
     let y0 := normOptSymS vlk mm b0; let y1 := normOptSymS vlk mm b1
@@ -868,6 +897,31 @@ theorem evalSymS_normOptUnary_rcp_rsq_nonNeg (O : ExtOracle) (hL : LawfulOptOrac
 private theorem fma_comm_of_lawful (O : ExtOracle) (hL : LawfulOptOracle O) (a b c : F32Bits) :
     O.fma a b c = O.fma b a c := by
   rw [← hL.fma_eq_mul_add true a b c, hL.mul_comm true a b, hL.fma_eq_mul_add true b a c]
+
+theorem sub_eq_add_neg_of_lawful (O : ExtOracle) (hL : LawfulOptOracle O)
+    (fm : Bool) (y z : F32Bits) :
+    O.fbin .sub fm y z = O.fbin .add fm y (O.fneg z) := by
+  calc O.fbin .sub fm y z
+      = O.fbin .sub fm (O.fbin .mul fm bitsOneF32 y) z := by
+          rw [hL.mul_comm fm bitsOneF32 y, hL.mul_one_right fm y]
+    _ = O.fma bitsOneF32 y (O.fneg z) := hL.fma_mul_sub_c fm bitsOneF32 y z
+    _ = O.fbin .add fm y (O.fneg z) := hL.fma_one_a fm y (O.fneg z)
+
+theorem fma_negOne_of_lawful (O : ExtOracle) (hL : LawfulOptOracle O)
+    (fm : Bool) (x z : F32Bits) :
+    O.fma x bitsNegOneF32 z = O.fbin .add fm (O.fneg x) z := by
+  have hneg1 : O.fneg bitsOneF32 = bitsNegOneF32 := by
+    have := hL.constFold_unary .fneg bitsOneF32 bitsNegOneF32 (by decide)
+    simpa [evalSymUnary] using this
+  rw [← hneg1, ← hL.fma_neg_swap x bitsOneF32 z, hL.fma_one_b fm (O.fneg x) z]
+
+theorem fma_negZero_of_lawful (O : ExtOracle) (hL : LawfulOptOracle O)
+    (x z : F32Bits) :
+    O.fma x bitsNegZeroF32 z = z := by
+  have hneg0 : O.fneg bitsZeroF32 = bitsNegZeroF32 := by
+    have := hL.constFold_unary .fneg bitsZeroF32 bitsNegZeroF32 (by decide)
+    simpa [evalSymUnary] using this
+  rw [← hneg0, ← hL.fma_neg_swap x bitsZeroF32 z, hL.fma_zero_b (O.fneg x) z]
 
 private theorem evalSymS_matchInnerRangeArg (O : ExtOracle) (hL : LawfulOptOracle O)
     (mm : MathMode) (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)

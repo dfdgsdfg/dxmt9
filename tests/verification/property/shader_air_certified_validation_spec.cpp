@@ -977,6 +977,138 @@ bool mutateCorruptPhiPred(std::string& trace) {
 
 }  // namespace
 
+void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
+  auto makeBasePs = [](std::uint64_t hash) {
+    IrModule m;
+    m.stage = D3DShaderStage::Pixel;
+    m.major = 3u;
+    m.minor = 0u;
+    m.hash = hash;
+    m.inputs.push_back(
+        InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 0u, 0u, false, ValueType::f32Ty(4u)});
+    m.inputs.push_back(
+        InputDecl{InputId{1u}, 1u, 1u, InputSemantic::Texcoord, 1u, 0u, false, ValueType::f32Ty(4u)});
+    m.outputs.push_back(
+        OutputDecl{OutputId{0u}, 0u, 0u, OutputSemantic::Color, 0u, 0u, ValueType::f32Ty(4u)});
+    return m;
+  };
+  auto pushInst = [](IrModule& m, std::vector<u32>& ids, ValueType ty, InstPayload p) {
+    const u32 id = static_cast<u32>(m.instructions.size());
+    const bool isVoid = (ty.scalar == ScalarType::Void);
+    m.instructions.push_back(
+        IrInstruction{isVoid ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false, std::move(p)});
+    ids.push_back(id);
+    return ValueId{id};
+  };
+  auto emitAndValidate = [&](const std::string& label, const IrModule& ir, AirEmitOptions opts) {
+    const auto vr = verifyIr(ir);
+    check(vr.has_value(), label + ": verifyIr failed: " + (vr ? "" : vr.error().message));
+    const auto emitted = emitSsaIrToMetallibWithTrace(ir, opts);
+    check(emitted.has_value(),
+          label + ": emitSsaIrToMetallibWithTrace failed: " + (emitted ? "" : emitted.error()));
+    const auto verdict = validator.validateTrace(emitted->trace.traceV1Text);
+    check(verdict.valid, label + ": " + formatVerdict(verdict));
+  };
+
+  // 1) Round(Round(x)) and Round(Floor(x)) feeding FloatToInt
+  {
+    IrModule m = makeBasePs(0xA1F00001ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vR1 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Round, v0});
+    const auto vR2 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Round, vR1});
+    const auto vI1 = pushInst(m, ids, ValueType::i32Ty(4u), UnaryOp{UnaryKind::FloatToInt, vR2});
+    const auto vF1 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::IntToFloat, vI1});
+    const auto vFl = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Floor, v0});
+    const auto vRF = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Round, vFl});
+    const auto vI2 = pushInst(m, ids, ValueType::i32Ty(4u), UnaryOp{UnaryKind::FloatToInt, vRF});
+    const auto vF2 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::IntToFloat, vI2});
+    const auto vSum = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vF1, vF2});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vSum});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    emitAndValidate("fuzz_round_round_floor_ftoi", m,
+                    {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+  }
+
+  // 2) Mad(Sub(b, a), t, a) (mix4 / FFP fog) and Lrp(t, -0.0f, a) (mkFma .un .fneg)
+  {
+    IrModule m = makeBasePs(0xA1F00002ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto v1 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const auto vNeg0 = pushInst(m, ids, ValueType::f32Ty(4u),
+                                ConstFloat4{{-0.0f, -0.0f, -0.0f, -0.0f}});
+    const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, v1, v0});
+    const auto vMix = pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, vSub, v0, v0});
+    const auto vLrp = pushInst(m, ids, ValueType::f32Ty(4u),
+                               TernaryOp{TernaryKind::Lrp, v1, vNeg0, v0});
+    const auto vSum = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vMix, vLrp});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vSum});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    emitAndValidate("fuzz_mad_sub_mix4_and_lrp_negzero", m,
+                    {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+  }
+
+  // 3) Sub(-0.0f, x) (mkFsub parity between IR and AIR)
+  {
+    IrModule m = makeBasePs(0xA1F00003ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vNeg0 = pushInst(m, ids, ValueType::f32Ty(4u),
+                                ConstFloat4{{-0.0f, -0.0f, -0.0f, -0.0f}});
+    const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vNeg0, v0});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vSub});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    emitAndValidate("fuzz_sub_negzero_mkfsub", m,
+                    {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+  }
+
+  // 4) Pow(x, ConstFloat4{-1.0f, -0.0f, -1.0f, 0.5f}) masked to .yzw (mkSelect .bin .pow)
+  {
+    IrModule m = makeBasePs(0xA1F00004ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vExp = pushInst(m, ids, ValueType::f32Ty(4u),
+                               ConstFloat4{{-1.0f, -0.0f, -1.0f, 0.5f}});
+    const auto vPow = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, v0, vExp});
+    const auto vMsk = pushInst(m, ids, ValueType::f32Ty(4u), WriteMaskMerge{v0, vPow, 0xeu});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vMsk});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    emitAndValidate("fuzz_pow_mixed_zero_const_yzw", m,
+                    {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+  }
+
+  // 5) Multi-block PS (alphaTest Discard split) with narrowed scalar-constant 1.0f live across discard
+  {
+    IrModule m = makeBasePs(0xA1F00005ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vOne4 = pushInst(m, ids, ValueType::f32Ty(4u),
+                                ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}});
+    const auto vOneS = pushInst(m, ids, ValueType::f32Ty(1u), ExtractLane{vOne4, 3u});
+    const auto vOneSw = pushInst(m, ids, ValueType::f32Ty(4u),
+                                 Swizzle{vOneS, {0u, 0u, 0u, 0u}, 4u});
+    const auto vZero = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, v0, v0});
+    const auto vMad = pushInst(m, ids, ValueType::f32Ty(4u),
+                               TernaryOp{TernaryKind::Mad, vZero, vOneSw, v0});
+    const auto vOut = pushInst(m, ids, ValueType::f32Ty(4u), WriteMaskMerge{v0, vMad, 0x8u});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    ShaderSourceContext ctx;
+    ctx.alphaTestActive = true;
+    ctx.fogActive = false;
+    ctx.vsOutLayout = dxmt9::shaders::fullVSOutLayout();
+    lowerRuntimeAbi(m, nullptr, ctx);
+    emitAndValidate("fuzz_alpha_discard_live_scalar_const", m,
+                    {.fastMath = true, .abiMode = AirAbiMode::RuntimeDirect});
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::fprintf(stderr, "usage: %s <path-to-dxmt9-shader-air-validator>\n",
@@ -1021,6 +1153,8 @@ int main(int argc, char** argv) {
   }
 
   if (traceVsel.empty()) traceVsel = traceNe;
+
+  testFuzzHuntRegressionCases(validator);
 
   struct MutationCase {
     const char* name;

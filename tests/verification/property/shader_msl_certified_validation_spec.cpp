@@ -313,6 +313,349 @@ void testNonMonotonicSinCosFusion(MslValidatorClient& validator) {
   check(verdict.valid, "nonmonotonic_sincos: validator rejected: " + verdict.reason);
 }
 
+ShaderSourceContext makeDefaultPsCtx();
+
+void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
+  auto makeBasePs = [](std::uint64_t hash) {
+    IrModule m;
+    m.stage = D3DShaderStage::Pixel;
+    m.major = 3u;
+    m.minor = 0u;
+    m.hash = hash;
+    m.inputs.push_back(
+        InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 0u, 0u, false, ValueType::f32Ty(4u)});
+    m.inputs.push_back(
+        InputDecl{InputId{1u}, 1u, 1u, InputSemantic::Texcoord, 1u, 0u, false, ValueType::f32Ty(4u)});
+    m.outputs.push_back(
+        OutputDecl{OutputId{0u}, 0u, 0u, OutputSemantic::Color, 0u, 0u, ValueType::f32Ty(4u)});
+    return m;
+  };
+  auto checkOptAndAbi = [&](const std::string& label, const IrModule& preIr, bool fastMath,
+                            bool runAbi = true) {
+    check(verifyIr(preIr).has_value(), label + ": pre-opt verifyIr failed");
+    IrModule postOpt = preIr;
+    OptTranslationTrace optTrace;
+    optimizeSsaIrWithTrace(postOpt, optTrace, {}, fastMath);
+    check(verifyIr(postOpt).has_value(), label + ": post-opt verifyIr failed");
+    const auto ov = validator.validateOptTrace(optTrace.optTraceV1Text);
+    check(ov.valid, label + " [OPT]: " + formatVerdict(ov));
+    if (runAbi) {
+      IrModule postAbi = preIr;
+      AbiTranslationTrace abiTrace;
+      ShaderSourceContext ctx = makeDefaultPsCtx();
+      lowerRuntimeAbiWithTrace(postAbi, nullptr, ctx, abiTrace, fastMath);
+      check(verifyIr(postAbi).has_value(), label + ": post-abi verifyIr failed");
+      const auto av = validator.validateAbiTrace(abiTrace.abiTraceV1Text);
+      check(av.valid, label + " [ABI]: " + formatVerdict(av));
+    }
+  };
+  auto pushInst = [](IrModule& m, std::vector<u32>& ids, ValueType ty, InstPayload p) {
+    const u32 id = static_cast<u32>(m.instructions.size());
+    const bool isVoid = (ty.scalar == ScalarType::Void);
+    m.instructions.push_back(
+        IrInstruction{isVoid ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false, std::move(p)});
+    ids.push_back(id);
+    return ValueId{id};
+  };
+
+  // 1) Abs(Neg(Abs(x))) -> Abs(x)
+  {
+    IrModule m = makeBasePs(0xF0010001ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto v1 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, v0});
+    const auto v2 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, v1});
+    const auto v3 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, v2});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, v3});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    checkOptAndAbi("fuzz_abs_neg_abs_fm", m, true);
+    checkOptAndAbi("fuzz_abs_neg_abs_st", m, false);
+  }
+
+  // 2) Pass 3.5 mixed -0/+0/1/-1/0.25 FMA + confluent add(mul) + strict sat(1 - sat(sat(x)^2))
+  {
+    IrModule m = makeBasePs(0xF0010002ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vMix = pushInst(m, ids, ValueType::f32Ty(4u),
+                               ConstFloat4{{-0.0f, 0.0f, 1.0f, 0.25f}});
+    const auto vNeg1 = pushInst(m, ids, ValueType::f32Ty(4u),
+                                ConstFloat4{{-1.0f, -1.0f, -1.0f, -1.0f}});
+    const auto vMul = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, v0, vMix});
+    const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, v0, vMul});
+    const auto vMad = pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, v0, vNeg1, v0});
+    const auto vSq = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, v0, v0});
+    const auto vCube = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, v0, vSq});
+    const auto vAdd = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vSq, vCube});
+    const auto vOut0 = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vSub, vMad});
+    const auto vOut1 = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vOut0, vAdd});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut1});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    checkOptAndAbi("fuzz_pass35_mixed_zero_confluent_fma", m, true);
+  }
+  {
+    IrModule m = makeBasePs(0xF0010003ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vSat0 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, v0});
+    const auto vTwo = pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{2.0f, 2.0f, 2.0f, 2.0f}});
+    const auto vPow = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, vSat0, vTwo});
+    const auto vSat1 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vPow});
+    const auto vOne = pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}});
+    const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vOne, vSat1});
+    const auto vSat2 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vSub});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vSat2});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    checkOptAndAbi("fuzz_strict_sat_one_minus_pow2_sat", m, false);
+  }
+
+  // 3) Pass 2C cross-lane scalarization + Pass 2B Cmp(k - x, b, c) / Cmp(k + (-x), b, c)
+  {
+    IrModule m = makeBasePs(0xF0010004ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vSplat = pushInst(m, ids, ValueType::f32Ty(4u),
+                                 Swizzle{v0, {1u, 1u, 1u, 1u}, 4u});
+    const auto vOne = pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}});
+    const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vOne, vSplat});
+    const auto vCmp0 = pushInst(m, ids, ValueType::f32Ty(4u),
+                                TernaryOp{TernaryKind::Cmp, vSub, v0, vOne});
+    const auto vNeg = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vSplat});
+    const auto vAdd = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vOne, vNeg});
+    const auto vCmp1 = pushInst(m, ids, ValueType::f32Ty(4u),
+                                TernaryOp{TernaryKind::Cmp, vAdd, v0, vOne});
+    const auto vOut = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vCmp0, vCmp1});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    checkOptAndAbi("fuzz_pass2c_scalarize_and_pass2b_cmp_offsets", m, true);
+  }
+
+  // 4) Deep (>8 op) constant-fold chain & dead-branch fold (depth-18 fallback)
+  {
+    IrModule m = makeBasePs(0xF0010005ull);
+    std::vector<u32> ids0, ids1, ids2, ids3;
+    const auto v0 = pushInst(m, ids0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vOne = pushInst(m, ids0, ValueType::f32Ty(1u), ConstFloat{1.0f});
+    ValueId acc = vOne;
+    for (u32 step = 0u; step < 12u; ++step) {
+      acc = pushInst(m, ids0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, acc, vOne});
+    }
+    const auto vZero = pushInst(m, ids0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const auto vCond = pushInst(m, ids0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, acc, vZero});
+    const auto vThen = pushInst(m, ids1, ValueType::f32Ty(4u),
+                                ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}});
+    const auto vElse = pushInst(m, ids2, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, v0});
+    const auto vPhi = pushInst(m, ids3, ValueType::f32Ty(4u),
+                               Phi{{{BlockId{1u}, vThen}, {BlockId{2u}, vElse}}});
+    pushInst(m, ids3, ValueType::voidTy(), StoreOutput{OutputId{0u}, vPhi});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids0,
+                                  CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
+    m.blocks.push_back(BasicBlock{BlockId{1u}, "then", ids1, Branch{BlockId{3u}}});
+    m.blocks.push_back(BasicBlock{BlockId{2u}, "else", ids2, Branch{BlockId{3u}}});
+    m.blocks.push_back(BasicBlock{BlockId{3u}, "merge", ids3, Return{}});
+    IfNode ifn{};
+    ifn.condBlock = BlockId{0u};
+    ifn.cond = vCond;
+    ifn.thenBody.push_back(BlockNode{BlockId{1u}});
+    ifn.elseBody.push_back(BlockNode{BlockId{2u}});
+    ifn.mergeBlock = BlockId{3u};
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    m.structuredBody.push_back(std::move(ifn));
+    m.structuredBody.push_back(BlockNode{BlockId{3u}});
+    checkOptAndAbi("fuzz_deep_const_fold_dead_branch", m, true);
+  }
+
+  // 5) Dead LoadConstBool DCE'd during lowerRuntimeAbi (usesFsVolatile == false on postIr)
+  {
+    IrModule m = makeBasePs(0xF0010006ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    (void)pushInst(m, ids, ValueType::boolTy(1u), LoadConstBool{0u});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, v0});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    checkOptAndAbi("fuzz_dead_loadconstbool_abi_dce", m, true);
+  }
+
+  // 6) Non-contracted IEEE-754 float32 constant folding for Dp3 (1/3 norm & 2.25e-5 * -1e-5)
+  {
+    IrModule m = makeBasePs(0xF0010007ull);
+    std::vector<u32> ids;
+    const auto vThree = pushInst(m, ids, ValueType::f32Ty(1u), ConstFloat{3.0f});
+    const auto vThird = pushInst(m, ids, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, vThree});
+    const auto vThird4 = pushInst(m, ids, ValueType::f32Ty(4u),
+                                  Swizzle{vThird, {0u, 0u, 0u, 0u}, 4u});
+    const auto vDpA = pushInst(m, ids, ValueType::f32Ty(1u),
+                               BinaryOp{BinaryKind::Dp3, vThird4, vThird4});
+    const auto vRsq = pushInst(m, ids, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, vDpA});
+    const auto vNorm = pushInst(m, ids, ValueType::f32Ty(1u),
+                                BinaryOp{BinaryKind::Mul, vThird, vRsq});
+    const auto vC = pushInst(m, ids, ValueType::f32Ty(4u),
+                             ConstFloat4{{1e-5f, 1e-5f, 1e-5f, 1e-5f}});
+    const auto vNegC = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vC});
+    const auto vWeights = pushInst(m, ids, ValueType::f32Ty(4u),
+                                   ConstFloat4{{-1.0f, 2.0f, 0.25f, 1.0f}});
+    const auto vDp4 = pushInst(m, ids, ValueType::f32Ty(1u),
+                               BinaryOp{BinaryKind::Dp4, vNegC, vWeights});
+    const auto vAbsDp4 = pushInst(m, ids, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, vDp4});
+    const auto vAbsDp4_4 = pushInst(m, ids, ValueType::f32Ty(4u),
+                                    Swizzle{vAbsDp4, {0u, 0u, 0u, 0u}, 4u});
+    const auto vDpB = pushInst(m, ids, ValueType::f32Ty(1u),
+                               BinaryOp{BinaryKind::Dp3, vAbsDp4_4, vNegC});
+    const auto vSum = pushInst(m, ids, ValueType::f32Ty(1u),
+                               BinaryOp{BinaryKind::Add, vNorm, vDpB});
+    const auto vOut = pushInst(m, ids, ValueType::f32Ty(4u),
+                               Swizzle{vSum, {0u, 0u, 0u, 0u}, 4u});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    checkOptAndAbi("fuzz_ieee_dp3_no_fma_contract_fm", m, true);
+    checkOptAndAbi("fuzz_ieee_dp3_no_fma_contract_st", m, false);
+  }
+
+  // 7) ABI lowering with dead ConstBool{false} branch where Phi survives in postAbi
+  {
+    IrModule m = makeBasePs(0xF0010008ull);
+    std::vector<u32> ids0, ids1, ids2, ids3;
+    const auto v0 = pushInst(m, ids0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto v1 = pushInst(m, ids0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const auto vCond = pushInst(m, ids0, ValueType::boolTy(1u), ConstBool{false});
+    const auto vThen = pushInst(m, ids1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, v0});
+    const auto vElse = pushInst(m, ids2, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, v0, v1});
+    const auto vPhi = pushInst(m, ids3, ValueType::f32Ty(4u),
+                               Phi{{{BlockId{1u}, vThen}, {BlockId{2u}, vElse}}});
+    const auto vSgn = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sgn, vPhi});
+    const auto vNeg = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vPhi});
+    const auto vAbs = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, vNeg});
+    const auto vOut = pushInst(m, ids3, ValueType::f32Ty(4u),
+                               BinaryOp{BinaryKind::Add, vSgn, vAbs});
+    pushInst(m, ids3, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids0,
+                                  CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
+    m.blocks.push_back(BasicBlock{BlockId{1u}, "then", ids1, Branch{BlockId{3u}}});
+    m.blocks.push_back(BasicBlock{BlockId{2u}, "else", ids2, Branch{BlockId{3u}}});
+    m.blocks.push_back(BasicBlock{BlockId{3u}, "merge", ids3, Return{}});
+    IfNode ifn{};
+    ifn.condBlock = BlockId{0u};
+    ifn.cond = vCond;
+    ifn.thenBody.push_back(BlockNode{BlockId{1u}});
+    ifn.elseBody.push_back(BlockNode{BlockId{2u}});
+    ifn.mergeBlock = BlockId{3u};
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    m.structuredBody.push_back(std::move(ifn));
+    m.structuredBody.push_back(BlockNode{BlockId{3u}});
+    check(verifyIr(m).has_value(), "fuzz_abi_surviving_phi_dead_branch: pre-abi verifyIr failed");
+    AbiTranslationTrace abiTrace;
+    ShaderSourceContext ctx = makeDefaultPsCtx();
+    lowerRuntimeAbiWithTrace(m, nullptr, ctx, abiTrace, /*fastMath=*/true);
+    check(verifyIr(m).has_value(), "fuzz_abi_surviving_phi_dead_branch: post-abi verifyIr failed");
+    bool sawLivePhi = false;
+    for (const auto& inst : m.instructions) {
+      if (!inst.dead && std::holds_alternative<Phi>(inst.payload)) {
+        sawLivePhi = true;
+      }
+    }
+    check(sawLivePhi, "fuzz_abi_surviving_phi_dead_branch: expected surviving Phi in postAbi");
+    const auto av = validator.validateAbiTrace(abiTrace.abiTraceV1Text);
+    check(av.valid, "fuzz_abi_surviving_phi_dead_branch [ABI]: " + formatVerdict(av));
+  }
+
+  // 8) Pass 2C router-anchor symmetry: WMM(base, Sat(Slt(Neg(swz(deepA, 3)), Neg(Abs(swz(deepB, 3))))), 0xC)
+  {
+    IrModule m = makeBasePs(0xF0010009ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto v1 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    ValueId deepA = v0;
+    ValueId deepB = v1;
+    for (u32 step = 0u; step < 5u; ++step) {
+      const auto aMul = pushInst(m, ids, ValueType::f32Ty(4u),
+                                 BinaryOp{BinaryKind::Mul, deepA, (step & 1u) ? v0 : v1});
+      deepA = pushInst(m, ids, ValueType::f32Ty(4u),
+                       BinaryOp{BinaryKind::Add, aMul, (step & 1u) ? v1 : v0});
+      const auto bSub = pushInst(m, ids, ValueType::f32Ty(4u),
+                                 BinaryOp{BinaryKind::Sub, deepB, (step & 1u) ? v1 : v0});
+      deepB = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, bSub});
+    }
+    const auto vSwzA = pushInst(m, ids, ValueType::f32Ty(4u),
+                                Swizzle{deepA, {3u, 3u, 3u, 3u}, 4u});
+    const auto vSwzB = pushInst(m, ids, ValueType::f32Ty(4u),
+                                Swizzle{deepB, {3u, 3u, 3u, 3u}, 4u});
+    const auto vNegA = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vSwzA});
+    const auto vAbsB = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, vSwzB});
+    const auto vNegAbsB = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vAbsB});
+    const auto vSlt = pushInst(m, ids, ValueType::f32Ty(4u),
+                               BinaryOp{BinaryKind::Slt, vNegA, vNegAbsB});
+    const auto vSat = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vSlt});
+    const auto vOut = pushInst(m, ids, ValueType::f32Ty(4u), WriteMaskMerge{v0, vSat, 0xCu});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    checkOptAndAbi("fuzz_pass2c_router_anchor_sat_slt", m, /*fastMath=*/false);
+  }
+
+  // 9) Negative-zero (-0.0f) in Phi must NOT be misclassified as >= +0.0f (abs(-0.0f) == +0.0f)
+  {
+    IrModule m = makeBasePs(0xF001000Aull);
+    std::vector<u32> ids0, ids1, ids2, ids3;
+    const auto v0 = pushInst(m, ids0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vCond = pushInst(m, ids0, ValueType::boolTy(1u), ConstBool{false});
+    const auto vC = pushInst(m, ids1, ValueType::f32Ty(4u),
+                             ConstFloat4{{0.125f, 0.125f, 0.125f, 0.125f}});
+    const auto vPos = pushInst(m, ids1, ValueType::f32Ty(4u),
+                               BinaryOp{BinaryKind::Max, vC, v0});
+    const auto vNegZero = pushInst(m, ids2, ValueType::f32Ty(4u),
+                                   ConstFloat4{{-0.0f, -0.0f, -0.0f, -0.0f}});
+    const auto vPhi = pushInst(m, ids3, ValueType::f32Ty(4u),
+                               Phi{{{BlockId{1u}, vPos}, {BlockId{2u}, vNegZero}}});
+    const auto vAbs = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, vPhi});
+    pushInst(m, ids3, ValueType::voidTy(), StoreOutput{OutputId{0u}, vAbs});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids0,
+                                  CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
+    m.blocks.push_back(BasicBlock{BlockId{1u}, "then", ids1, Branch{BlockId{3u}}});
+    m.blocks.push_back(BasicBlock{BlockId{2u}, "else", ids2, Branch{BlockId{3u}}});
+    m.blocks.push_back(BasicBlock{BlockId{3u}, "merge", ids3, Return{}});
+    IfNode ifn{};
+    ifn.condBlock = BlockId{0u};
+    ifn.cond = vCond;
+    ifn.thenBody.push_back(BlockNode{BlockId{1u}});
+    ifn.elseBody.push_back(BlockNode{BlockId{2u}});
+    ifn.mergeBlock = BlockId{3u};
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    m.structuredBody.push_back(std::move(ifn));
+    m.structuredBody.push_back(BlockNode{BlockId{3u}});
+    checkOptAndAbi("fuzz_neg_zero_phi_abs_preserved_fm", m, /*fastMath=*/true);
+    checkOptAndAbi("fuzz_neg_zero_phi_abs_preserved_st", m, /*fastMath=*/false);
+
+    IrModule opt = m;
+    optimizeSsaIr(opt);
+    bool sawStore = false;
+    for (const auto& inst : opt.instructions) {
+      if (inst.dead) continue;
+      if (const auto* so = std::get_if<StoreOutput>(&inst.payload)) {
+        sawStore = true;
+        const auto& src = opt.instructions[so->value.id];
+        if (const auto* cf = std::get_if<ConstFloat>(&src.payload)) {
+          check(std::bit_cast<u32>(cf->value) == 0x00000000u,
+                "fuzz_neg_zero_phi_abs_preserved: expected +0.0f bit pattern (not -0.0f)");
+        } else if (const auto* cf4 = std::get_if<ConstFloat4>(&src.payload)) {
+          for (u32 lane = 0u; lane < 4u; ++lane) {
+            check(std::bit_cast<u32>(cf4->value[lane]) == 0x00000000u,
+                  "fuzz_neg_zero_phi_abs_preserved: expected +0.0f bit pattern on all lanes");
+          }
+        } else {
+          check(false, "fuzz_neg_zero_phi_abs_preserved: expected folded +0.0f constant");
+        }
+      }
+    }
+    check(sawStore, "fuzz_neg_zero_phi_abs_preserved: StoreOutput must remain live");
+  }
+}
+
 ShaderSourceContext makeDefaultPsCtx() {
   ShaderSourceContext ctx;
   ctx.fogActive = false;
@@ -811,6 +1154,7 @@ int main(int argc, char** argv) {
   }
 
   testNonMonotonicSinCosFusion(validator);
+  testFuzzHuntRegressionCases(validator);
 
   enum class TraceKind { Opt, Abi, Msl };
   struct MutationCase {

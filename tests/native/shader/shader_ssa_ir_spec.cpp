@@ -1106,6 +1106,98 @@ void testShadowCompareCoordZPreservedThroughOptimizeIr() {
 
   checkPreservesDp4Z(kD3DSIO_TEX, kD3DSI_TEXLD_PROJECT, 0x9202u, "ps_3_0 texldp shadow ref");
   checkPreservesDp4Z(kD3DSIO_TEXLDL, 0u, 0x9203u, "ps_3_0 texldl shadow ref");
+
+  // Regression test: Pass 2C (splat / uniform-lane reduction) on pre-ABI pixel shaders
+  // must preserve SampleTex coordinate `.z` (shadow-compare ref) even when `.x == .y`.
+  {
+    IrModule m;
+    m.stage = D3DShaderStage::Pixel;
+    m.major = 3u;
+    m.minor = 0u;
+    m.hash = 0x9204u;
+    m.inputs.push_back(
+        InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 0u, 0u, false, ValueType::f32Ty(4u)});
+    m.inputs.push_back(
+        InputDecl{InputId{1u}, 1u, 1u, InputSemantic::Texcoord, 1u, 0u, false, ValueType::f32Ty(4u)});
+    m.outputs.push_back(
+        OutputDecl{OutputId{0u}, 0u, 0u, OutputSemantic::Color, 0u, 0u, ValueType::f32Ty(4u)});
+    m.samplers.push_back(SamplerDecl{SamplerId{0u}, 0u, TextureType::TwoD});
+    // 0: v0 (uv), 1: v1 (shadow ref in .z), 2: v0.xxxx, 3: v1.zzzz,
+    // 4: wmm(v2, v3, mask=0x4) => (.x = v0.x, .y = v0.x, .z = v1.z, .w = v0.x)
+    // 5: add(v4, v4) => Pass 2C sees .x == .y, must NOT splat away .z!
+    // 6: sampleTex(s0, v5), 7: storeOutput(o0, v6)
+    m.instructions.push_back(IrInstruction{ValueId{0u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, LoadInput{InputId{0u}}});
+    m.instructions.push_back(IrInstruction{ValueId{1u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, LoadInput{InputId{1u}}});
+    m.instructions.push_back(
+        IrInstruction{ValueId{2u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
+                      Swizzle{ValueId{0u}, {0u, 0u, 0u, 0u}, 4u}});
+    m.instructions.push_back(
+        IrInstruction{ValueId{3u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
+                      Swizzle{ValueId{1u}, {2u, 2u, 2u, 2u}, 4u}});
+    m.instructions.push_back(
+        IrInstruction{ValueId{4u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
+                      WriteMaskMerge{ValueId{2u}, ValueId{3u}, 0x4u}});
+    m.instructions.push_back(
+        IrInstruction{ValueId{5u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
+                      BinaryOp{BinaryKind::Add, ValueId{4u}, ValueId{4u}}});
+    m.instructions.push_back(IrInstruction{ValueId{6u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false,
+                                           SampleTex{SamplerId{0u}, SampleKind::Plain,
+                                                     ValueId{5u}, std::nullopt, std::nullopt,
+                                                     std::nullopt, false, false}});
+    m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full,
+                                           false, StoreOutput{OutputId{0u}, ValueId{6u}}});
+    m.blocks.push_back(
+        BasicBlock{BlockId{0u}, "entry", {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u}, Return{}});
+    check(verifyIr(m).has_value(), "pre-ABI pass 2C shadow-z IR must verify before opt");
+    optimizeSsaIr(m);
+    check(verifyIr(m).has_value(), "pre-ABI pass 2C shadow-z IR must verify after opt");
+
+    auto tracesToInput = [&](auto&& self, ValueId vid, u32 lane, u32 depth = 0u) -> std::pair<u32, u32> {
+      if (depth > 16u || !vid.valid() || vid.id >= m.instructions.size()) return {99u, 99u};
+      const auto& inst = m.instructions[vid.id];
+      if (const auto* li = std::get_if<LoadInput>(&inst.payload)) return {li->input.id, lane};
+      if (const auto* sw = std::get_if<Swizzle>(&inst.payload)) {
+        const u32 srcLane = sw->lanes[lane];
+        return self(self, sw->src, srcLane, depth + 1u);
+      }
+      if (const auto* ex = std::get_if<ExtractLane>(&inst.payload)) {
+        return self(self, ex->src, ex->lane, depth + 1u);
+      }
+      if (const auto* cv = std::get_if<ConstructVec>(&inst.payload)) {
+        return self(self, cv->elems[lane], 0u, depth + 1u);
+      }
+      if (const auto* wm = std::get_if<WriteMaskMerge>(&inst.payload)) {
+        return self(self, ((wm->mask & (1u << lane)) != 0u) ? wm->value : wm->base, lane,
+                    depth + 1u);
+      }
+      if (const auto* bin = std::get_if<BinaryOp>(&inst.payload)) {
+        return self(self, bin->lhs, (m.instructions[bin->lhs.id].type.lanes == 1u) ? 0u : lane,
+                    depth + 1u);
+      }
+      return {99u, 99u};
+    };
+
+    bool sawSample = false;
+    for (const auto& inst : m.instructions) {
+      if (inst.dead) continue;
+      if (const auto* smp = std::get_if<SampleTex>(&inst.payload)) {
+        sawSample = true;
+        const auto xSrc = tracesToInput(tracesToInput, smp->coord, 0u);
+        const auto ySrc = tracesToInput(tracesToInput, smp->coord, 1u);
+        const auto zSrc = tracesToInput(tracesToInput, smp->coord, 2u);
+        check(xSrc.first == 0u && xSrc.second == 0u,
+              "pre-ABI pass 2C shadow-z: coord.x must trace to v0.x");
+        check(ySrc.first == 0u && ySrc.second == 0u,
+              "pre-ABI pass 2C shadow-z: coord.y must trace to v0.x");
+        check(zSrc.first == 1u && zSrc.second == 2u,
+              "pre-ABI pass 2C shadow-z: coord.z must trace to v1.z (not splatted from .x/.y)");
+      }
+    }
+    check(sawSample, "pre-ABI pass 2C shadow-z: SampleTex must remain live");
+  }
 }
 
 void testOptSemanticsSoundnessGuards() {

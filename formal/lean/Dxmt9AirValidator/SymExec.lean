@@ -759,7 +759,7 @@ def symIrUnaryLane (mm : MathMode) (op : UnaryKind) (srcTy : ScalarType) (s : Sy
   | .sin => .un .fsin s
   | .cos => .un .fcos s
   | .floor => .un .ffloor s
-  | .round => .un .fround s
+  | .round => mkFround s
   | .saturate => .un .fsat s
   | .sgn => .un .sgn s
   | .ddx => .un .fddx s
@@ -775,7 +775,7 @@ def symIrBinaryLane (mm : MathMode) (op : BinaryKind) (lhsTy : ScalarType) (a b 
   let isF := lhsTy.isFloat
   match op with
   | .add => if isF then .bin (.fbin .add fm) a b else .bin (.ibin .add) a b
-  | .sub => if isF then .bin (.fbin .sub fm) a b else .bin (.ibin .sub) a b
+  | .sub => if isF then mkFsub fm a b else .bin (.ibin .sub) a b
   | .mul => if isF then .bin (.fbin .mul fm) a b else .bin (.ibin .mul) a b
   | .div => .bin (.fbin .div fm) a b
   | .min => .bin .fmin a b
@@ -795,9 +795,9 @@ def symIrBinaryLane (mm : MathMode) (op : BinaryKind) (lhsTy : ScalarType) (a b 
   | .shr => .bin (.ibin .lshr) a b
   | .dp2 | .dp3 | .dp4 | .crs => sUndef
 
-def symIrTernaryLane (op : TernaryKind) (a b c : SymS) : SymS :=
+def symIrTernaryLane (mm : MathMode) (op : TernaryKind) (a b c : SymS) : SymS :=
   match op with
-  | .mad => .tri .fma a b c
+  | .mad => mkFma mm a b c
   | .lrp => .tri .lrp a b c
   | .cmp =>
     if b = sF32 bitsOneF32 && c = sF32 bitsZeroF32 then .bin .sge a (sF32 bitsZeroF32)
@@ -1050,7 +1050,7 @@ def symExecIrInst (mm : MathMode) (m : IrModule) (st : SymIrState) (instIdx : Na
         | _ =>
           match rdF32? aId, rdF32? bId, rdF32? cId with
           | some a, some b, some c =>
-            bind (symZipWith3 (symIrTernaryLane op) a b c)
+            bind (symZipWith3 (symIrTernaryLane mm op) a b c)
           | _, _, _ => { st with ok := false }
       | .swizzle src l0 l1 l2 l3 outLanes =>
         match rdF32? src with
@@ -2874,7 +2874,7 @@ theorem evalSymVal_symAirCall (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMo
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall
     simp only [evalSymVal, hArgVec]
     congr 2; exact hZip3 (mkFma mm) (fun x y z => match x, y, z with | .vF32 a, .vF32 b, .vF32 c => .vF32 (O.fma a b c) | _, _, _ => .vUndef)
-      (fun x y z => by rw [evalSymS_mkFma]; simp only [evalSymS, evalSymTernary]; cases evalSymS O mm env irE hist x <;> cases evalSymS O mm env irE hist y <;> cases evalSymS O mm env irE hist z <;> rfl) _ _ _
+      (fun x y z => by rw [evalSymS_mkFma O hL]; simp only [evalSymS, evalSymTernary]; cases evalSymS O mm env irE hist x <;> cases evalSymS O mm env irE hist y <;> cases evalSymS O mm env irE hist z <;> rfl) _ _ _
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : (fnName == "air.dot.v2f32") = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall

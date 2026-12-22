@@ -237,17 +237,25 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
   if (inst.dead || !inst.type.isFloat() || lane >= inst.type.lanes) {
     return {};
   }
+  auto constInterval = [](float val) noexcept -> FloatInterval {
+    if (!std::isfinite(val)) {
+      return {};
+    }
+    // Negative zero (-0.0f) has sign bit 1 and is not bit-exact non-negative
+    // (e.g. abs(-0.0f) = +0.0f != -0.0f); keep ub = -0.0f but omit lb.
+    if (val == 0.0f && std::signbit(val)) {
+      return {std::nullopt, val};
+    }
+    return {val, val};
+  };
   auto rec = [&](ValueId src, u8 srcLane) noexcept -> FloatInterval {
     return provenIntervalForLaneImpl(mod, src, srcLane, depth + 1, visited, visitedCount);
   };
   return std::visit(
       Overloaded{
-          [&](const ConstFloat& c) noexcept -> FloatInterval {
-            return std::isfinite(c.value) ? FloatInterval{c.value, c.value} : FloatInterval{};
-          },
+          [&](const ConstFloat& c) noexcept -> FloatInterval { return constInterval(c.value); },
           [&](const ConstFloat4& c) noexcept -> FloatInterval {
-            const float val = c.value[lane];
-            return std::isfinite(val) ? FloatInterval{val, val} : FloatInterval{};
+            return constInterval(c.value[lane]);
           },
           [&](const LoadConstFloat& lcf) noexcept -> FloatInterval {
             if (lcf.relAddr.has_value() || mod.hasRuntimeConstWrites) {
@@ -257,8 +265,7 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
             if (it == mod.defFloats.end()) {
               return {};
             }
-            const float val = it->second[lane];
-            return std::isfinite(val) ? FloatInterval{val, val} : FloatInterval{};
+            return constInterval(it->second[lane]);
           },
           [&](const Swizzle& swz) noexcept -> FloatInterval {
             if (lane >= swz.outLanes || !swz.src.valid() || swz.src.id >= mod.instructions.size()) {
@@ -534,6 +541,51 @@ bool isProvenUnit01(const IrModule& mod, ValueId v, u8 laneMask) noexcept {
   return checkedAny;
 }
 
+// Disable FMA contraction so constant folding matches IEEE-754 float32 rounding across targets
+// (ARM64 vs x86_64 Rosetta) and the Lean OptOracle.
+float foldDot2F32(const std::array<float, 4>& a, const std::array<float, 4>& b) noexcept {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+  return a[0] * b[0] + a[1] * b[1];
+}
+
+float foldDot3F32(const std::array<float, 4>& a, const std::array<float, 4>& b) noexcept {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+  return (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2];
+}
+
+float foldDot4F32(const std::array<float, 4>& a, const std::array<float, 4>& b) noexcept {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+  return ((a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]) + a[3] * b[3];
+}
+
+float foldMadF32(float a, float b, float c) noexcept {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+  return a * b + c;
+}
+
+float foldLrpF32(float t, float b, float c) noexcept {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+  return c + (b - c) * t;
+}
+
+float foldDp2AddF32(const std::array<float, 4>& a, const std::array<float, 4>& b,
+                    float c) noexcept {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+  return (a[0] * b[0] + a[1] * b[1]) + c;
+}
+
 // --- SSA Optimizer ----------------------------------------------------------
 
 IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
@@ -681,14 +733,13 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                     out[c] = ((*lv)[c] >= (*rv)[c]) ? 1.0f : 0.0f;
                   break;
                 case BinaryKind::Dp2:
-                  out[0] = (*lv)[0] * (*rv)[0] + (*lv)[1] * (*rv)[1];
+                  out[0] = foldDot2F32(*lv, *rv);
                   break;
                 case BinaryKind::Dp3:
-                  out[0] = (*lv)[0] * (*rv)[0] + (*lv)[1] * (*rv)[1] + (*lv)[2] * (*rv)[2];
+                  out[0] = foldDot3F32(*lv, *rv);
                   break;
                 case BinaryKind::Dp4:
-                  out[0] = (*lv)[0] * (*rv)[0] + (*lv)[1] * (*rv)[1] + (*lv)[2] * (*rv)[2] +
-                           (*lv)[3] * (*rv)[3];
+                  out[0] = foldDot4F32(*lv, *rv);
                   break;
                 case BinaryKind::Eq:
                 case BinaryKind::Ne:
@@ -812,11 +863,11 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                 switch (tern->op) {
                   case TernaryKind::Mad:
                     for (u8 c = 0; c < 4u; ++c)
-                      out[c] = (*av)[c] * (*bv)[c] + (*cv)[c];
+                      out[c] = foldMadF32((*av)[c], (*bv)[c], (*cv)[c]);
                     break;
                   case TernaryKind::Lrp:
                     for (u8 c = 0; c < 4u; ++c)
-                      out[c] = (*cv)[c] + ((*bv)[c] - (*cv)[c]) * (*av)[c];
+                      out[c] = foldLrpF32((*av)[c], (*bv)[c], (*cv)[c]);
                     break;
                   case TernaryKind::Cmp:
                     for (u8 c = 0; c < 4u; ++c)
@@ -827,7 +878,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                       out[c] = ((*av)[c] > 0.5f) ? (*bv)[c] : (*cv)[c];
                     break;
                   case TernaryKind::Dp2Add:
-                    out[0] = (*av)[0] * (*bv)[0] + (*av)[1] * (*bv)[1] + (*cv)[0];
+                    out[0] = foldDp2AddF32(*av, *bv, (*cv)[0]);
                     break;
                   default:
                     ok = false;
@@ -1736,7 +1787,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
 
   // Pass 2C: Splat / uniform-lane reduction for Float32 vector lane-wise ops.
   if (opts.enableAlgebraicSimplification) {
-    const std::vector<u8> demanded = computeIrDemandedLaneMasksWithCfg(mod, cfg, false);
+    const std::vector<u8> demanded = computeIrDemandedLaneMasksWithCfg(mod, cfg, true);
     struct ChasedFloatOp {
       bool isConst = false;
       u32 constBits = 0u;
