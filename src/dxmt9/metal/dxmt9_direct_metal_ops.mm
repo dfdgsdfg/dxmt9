@@ -1,4 +1,5 @@
-// @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.TbdrPassKernelSemantics tla=formal/tla/direct_wire/ComputeEncoderCoalescing.tla
+// @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.TbdrPassKernelSemantics
+// @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.RectBlitClearSemantics tla=formal/tla/direct_wire/ComputeEncoderCoalescing.tla
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_error.hpp"
@@ -665,9 +666,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       return logDirectWireFailure(activeSeqId_);
     const auto r = w.hasRect ? rect(w.rect) : fullRect(*dst);
     if (!validRect(r, *dst)) return logDirectWireFailure(activeSeqId_);
-    const bool fullRectFill =
-        !w.hasRect || (r.left == 0 && r.top == 0 && std::uint32_t(r.right) == dst->desc.width &&
-                       std::uint32_t(r.bottom) == dst->desc.height);
+    const bool fullRectFill = convert::generated::isSurfaceRectFullExtent(
+        w.hasRect != 0u, r.left, r.top, r.right, r.bottom, dst->desc.width, dst->desc.height);
     if (dst->isMemoryless) {
       if (!promoteMemorylessSurfaceChecked(dstH)) return false;
       dst = surface(w.surfaceHandleIndex);
@@ -715,9 +715,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         if (desc4) {
           MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[0];
           ca.texture = dstTex;
-          ca.loadAction = fullRectFill ? MTLLoadActionClear : MTLLoadActionLoad;
+          ca.loadAction = convert::generated::colorFillUsesLoadClear(fullRectFill)
+                              ? MTLLoadActionClear
+                              : MTLLoadActionLoad;
           ca.storeAction = static_cast<MTLStoreAction>(
-              encoders::clearColorStoreAction(bool(dst->resolveTexture)));
+              convert::generated::colorFillStoreAction(bool(dst->resolveTexture)));
           if (dst->resolveTexture) {
             ca.resolveTexture =
                 metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->resolveTexture.handle});
@@ -806,21 +808,17 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       if (!copySurfaceWithFence(srcH, dstH, *src, *dst, from, to)) return false;
       if (loweringTrace_) {
         const bool isDs = src->desc.depthStencil && dst->desc.depthStencil;
-        const bool fullDst =
-            (to.left == 0 && to.top == 0 && std::uint32_t(to.right) == dst->desc.width &&
-             std::uint32_t(to.bottom) == dst->desc.height);
+        const bool fullDst = convert::generated::isSurfaceRectFullExtent(
+            true, to.left, to.top, to.right, to.bottom, dst->desc.width, dst->desc.height);
         loweringTrace_->recordComputeBlit(
             activeTraceOpId_, resolveOwningTextureId(srcH), isDs ? 1u : 0u,
             resolveOwningTextureId(dstH), isDs ? 1u : 0u, fullDst, 0u, 1u,
             resolveSurfaceSubresourceMask(srcH), resolveSurfaceSubresourceMask(dstH));
       }
       perf::countStretchBlitCopy();
-      const std::uint8_t dstClearMask =
-          dst->desc.depthStencil
-              ? static_cast<std::uint8_t>(
-                    (convert::formatHasDepthAspect(dst->desc.format) ? 2u : 0u) |
-                    (convert::formatHasStencilAspect(dst->desc.format) ? 4u : 0u))
-              : 1u;
+      const std::uint8_t dstClearMask = convert::generated::surfaceClearUndefinedAspectMask(
+          dst->desc.depthStencil, convert::formatHasDepthAspect(dst->desc.format),
+          convert::formatHasStencilAspect(dst->desc.format));
       pool.updateSurfaceUndefinedAspectMask(dstH, dstClearMask, 0u);
       activeCbHasEncodedWork_ = true;
       return true;

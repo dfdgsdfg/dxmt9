@@ -1,7 +1,9 @@
+// @formal-binding: domain=present lean=Dxmt9Semantics.WsiLifecycleSemantics
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
 #include "dxmt9_presenter_macdrv.hpp"
+#include "generated/d3d9_present_params_tables.generated.hpp"
 
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "perf/dxmt9_queue.hpp"
@@ -51,10 +53,8 @@ T resolveMacdrvSymbol(const char* name) {
   return reinterpret_cast<T>(dlsym(RTLD_DEFAULT, name));
 }
 
-constexpr uintptr_t kObjcHandleAlignmentMask = 0x7;
-
 bool isPlausibleObjectHandle(obj_handle_t obj) noexcept {
-  return (obj & kObjcHandleAlignmentMask) == 0;
+  return dxmt9::d3d9::generated::isPlausibleObjCHandle(static_cast<std::uint64_t>(obj));
 }
 
 }  // namespace
@@ -239,7 +239,7 @@ void traceEvent(const char* event, u64 seqId, u64 hwnd) {
 }
 
 LayerAcquisition borrowLayerForHwnd(u64 hwnd, u64 layerToken, u64 seqId) {
-  if (!hwnd || !layerToken) {
+  if (!d3d9::generated::canBorrowLayerToken(hwnd, layerToken)) {
     return {};
   }
   traceEvent("layer.ensure.begin", seqId, hwnd);

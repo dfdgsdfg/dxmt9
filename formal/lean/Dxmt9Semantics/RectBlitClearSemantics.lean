@@ -382,4 +382,48 @@ theorem computeClearClipRectFlat_eq (vp : RectI) (cr : Option RectI) (rtW rtH : 
         computeClearClipRect vp (some c) rtW rtH := by
   cases cr <;> rfl
 
+-- ============================================================================
+-- 4. Surface Ops (`ColorFill` / `StretchRect`) Tight-Binding Helpers (Track A.3)
+-- ============================================================================
+
+/-- True when `hasRect == false` or the specified rectangle covers `[0, w) × [0, h)`. -/
+def isSurfaceRectFullExtent (hasRect : Bool) (left top right bottom : Int) (w h : Nat) : Bool :=
+  !hasRect || (left == 0 && top == 0 && right == Int.ofNat w && bottom == Int.ofNat h)
+
+/-- Aspect mask cleared from `undefinedAspectMask` after a full ColorFill / StretchRect write:
+    bit 0 (1) = color, bit 1 (2) = depth, bit 2 (4) = stencil. -/
+def surfaceClearUndefinedAspectMask (isDepthStencil hasDepth hasStencil : Bool) : Nat :=
+  if isDepthStencil then
+    (if hasDepth then 2 else 0) ||| (if hasStencil then 4 else 0)
+  else
+    1
+
+/-- True when `ColorFill` can use hardware `MTLLoadActionClear` instead of `Load` + fill draw. -/
+def colorFillUsesLoadClear (fullRectFill : Bool) : Bool :=
+  fullRectFill
+
+/-- Metal store action ordinal for `ColorFill`:
+    `3` = `MTLStoreActionStoreAndMultisampleResolve` if `hasResolve`, else `1` = `MTLStoreActionStore`. -/
+def colorFillStoreAction (hasResolve : Bool) : Nat :=
+  if hasResolve then 3 else 1
+
+theorem isSurfaceRectFullExtent_false_always_true (left top right bottom : Int) (w h : Nat) :
+    isSurfaceRectFullExtent false left top right bottom w h = true := by
+  rfl
+
+theorem surfaceClearUndefinedAspectMask_bounds (isDs hd hs : Bool) :
+    surfaceClearUndefinedAspectMask isDs hd hs ≤ 7 ∧
+    surfaceClearUndefinedAspectMask false hd hs = 1 ∧
+    surfaceClearUndefinedAspectMask true true true = 6 := by
+  cases isDs <;> cases hd <;> cases hs <;> decide
+
+theorem colorFillStoreAction_valid (hasResolve : Bool) :
+    colorFillStoreAction hasResolve = 1 ∨ colorFillStoreAction hasResolve = 3 := by
+  cases hasResolve <;> decide
+
+theorem buggy_partial_rect_uses_load_clear_refuted :
+    isSurfaceRectFullExtent true 4 4 32 32 64 64 = false ∧
+    colorFillUsesLoadClear (isSurfaceRectFullExtent true 4 4 32 32 64 64) = false := by
+  decide
+
 end Dxmt9Semantics.RectBlitClear

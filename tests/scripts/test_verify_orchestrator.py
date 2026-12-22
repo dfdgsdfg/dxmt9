@@ -100,7 +100,8 @@ class VerifyOrchestratorTests(unittest.TestCase):
         rc, receipt = run_tri_oracle(ROOT, ROOT / "build", live_tlc=False, run_cpp=False, strict=False)
         self.assertEqual(rc, 0, receipt["errors"])
         self.assertEqual(receipt["models_checked"], len(CORE_CASES))
-        self.assertGreaterEqual(receipt["models_checked"], 12)
+        self.assertGreaterEqual(receipt["models_checked"], 36)
+        self.assertEqual(receipt["families_checked"], 8)
 
 
 if __name__ == "__main__":

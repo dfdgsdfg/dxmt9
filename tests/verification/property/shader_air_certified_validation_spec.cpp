@@ -975,6 +975,87 @@ bool mutateCorruptPhiPred(std::string& trace) {
   return changed;
 }
 
+bool decodeHexBytesLocal(std::string_view hex, std::vector<u8>& out) {
+  if ((hex.size() & 1u) != 0u) return false;
+  auto nib = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  out.clear();
+  out.reserve(hex.size() / 2u);
+  for (size_t i = 0; i < hex.size(); i += 2u) {
+    const int hi = nib(hex[i]);
+    const int lo = nib(hex[i + 1u]);
+    if (hi < 0 || lo < 0) return false;
+    out.push_back(static_cast<u8>((hi << 4) | lo));
+  }
+  return true;
+}
+
+std::string encodeHexBytesLocal(const std::vector<u8>& bytes) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(bytes.size() * 2u);
+  for (u8 b : bytes) {
+    out.push_back(kHex[(b >> 4) & 0xfu]);
+    out.push_back(kHex[b & 0xfu]);
+  }
+  return out;
+}
+
+u64 readU64LeLocal(const std::vector<u8>& bs, size_t off) {
+  u64 v = 0u;
+  for (size_t i = 0; i < 8u; ++i) {
+    v |= static_cast<u64>(bs[off + i]) << (i * 8u);
+  }
+  return v;
+}
+
+bool mutateMtlbHexImpl(std::string& trace, int targetKind) {
+  auto lines = splitLines(trace);
+  for (auto& ln : lines) {
+    if (ln.rfind("MTLB_HEX ", 0) != 0) continue;
+    std::vector<u8> bs;
+    if (!decodeHexBytesLocal(std::string_view(ln).substr(9u), bs) || bs.size() < 88u) return false;
+    if (targetKind == 0) {
+      bs[0] ^= 0x01u;  // corrupt MTLB magic
+    } else if (targetKind == 1) {
+      const size_t flOff = static_cast<size_t>(readU64LeLocal(bs, 24u));
+      const size_t flSize = static_cast<size_t>(readU64LeLocal(bs, 32u));
+      const size_t flEnd = std::min(bs.size(), flOff + 4u + flSize);
+      bool found = false;
+      for (size_t i = flOff; i + 6u + 32u <= flEnd; ++i) {
+        if (bs[i] == 'H' && bs[i + 1u] == 'A' && bs[i + 2u] == 'S' && bs[i + 3u] == 'H') {
+          bs[i + 6u] ^= 0x01u;  // corrupt SHA-256 digest
+          found = true;
+          break;
+        }
+      }
+      if (!found) return false;
+    } else {
+      const size_t bcOff = static_cast<size_t>(readU64LeLocal(bs, 72u));
+      if (bcOff + 25u > bs.size()) return false;
+      bs[bcOff + 24u] ^= 0x01u;  // corrupt raw LLVM bitcode payload
+    }
+    ln = "MTLB_HEX " + encodeHexBytesLocal(bs);
+    trace = joinLines(lines);
+    return true;
+  }
+  return false;
+}
+
+bool mutateMtlbMagic(std::string& trace) {
+  return mutateMtlbHexImpl(trace, 0);
+}
+bool mutateMtlbSha256(std::string& trace) {
+  return mutateMtlbHexImpl(trace, 1);
+}
+bool mutateMtlbBitcodeByte(std::string& trace) {
+  return mutateMtlbHexImpl(trace, 2);
+}
+
 }  // namespace
 
 void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
@@ -1161,7 +1242,7 @@ int main(int argc, char** argv) {
     std::string base;
     bool (*fn)(std::string&);
   };
-  const std::array<MutationCase, 7> mutations = {{
+  const std::array<MutationCase, 10> mutations = {{
       {"cmp_une_to_one", traceNe, mutateCmpUneToOne},
       {"wrong_narrow_shuffle_lane", traceNarrow, mutateNarrowShuffleLane},
       {"flipped_vselect_operands", traceVsel, mutateSwapVSelect},
@@ -1169,6 +1250,9 @@ int main(int argc, char** argv) {
       {"unguarded_fast_fdiv_rcp", traceRcp, mutateReplaceRcpWithFastFdiv},
       {"swapped_mrt_insertval_fields", traceMrt, mutateSwapMrtInsertVal},
       {"corrupted_phi_predecessor", tracePhi, mutateCorruptPhiPred},
+      {"mtlb_corrupted_magic", traceNe, mutateMtlbMagic},
+      {"mtlb_corrupted_sha256", traceNe, mutateMtlbSha256},
+      {"mtlb_corrupted_bitcode_byte", traceNe, mutateMtlbBitcodeByte},
   }};
 
   std::size_t rejectCount = 0u;

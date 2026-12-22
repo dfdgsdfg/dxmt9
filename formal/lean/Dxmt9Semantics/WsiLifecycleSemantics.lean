@@ -416,4 +416,25 @@ theorem selectWsiAdapterFlat_eq (caps : WsiRuntimeCaps) (headless : Bool) :
   cases caps
   rfl
 
+-- ============================================================================
+-- Track C (3.9): macdrv Objective-C Handle & Layer Token Guards
+-- (`src/dxmt9/present/dxmt9_presenter_macdrv.mm`)
+-- ============================================================================
+
+def isPlausibleObjCHandle (handle : Nat) : Bool :=
+  handle != 0 && (handle &&& 7) == 0
+
+def canBorrowLayerToken (hwnd layerToken : Nat) : Bool :=
+  hwnd != 0 && layerToken != 0
+
+theorem plausible_objc_handle_nonzero_and_aligned (h : Nat) :
+    isPlausibleObjCHandle h = true ↔ (h ≠ 0 ∧ (h &&& 7) = 0) := by
+  unfold isPlausibleObjCHandle
+  simp [Bool.and_eq_true, bne_iff_ne]
+
+theorem borrow_layer_token_forbids_zero (hwnd tok : Nat) :
+    canBorrowLayerToken hwnd tok = true ↔ (hwnd ≠ 0 ∧ tok ≠ 0) := by
+  unfold canBorrowLayerToken
+  simp [Bool.and_eq_true, bne_iff_ne]
+
 end Dxmt9Semantics.WsiLifecycle

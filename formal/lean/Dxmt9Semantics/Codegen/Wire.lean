@@ -1034,6 +1034,17 @@ def emitPresentParamsTablesHeader : String :=
          srcW : "std::uint32_t", srcH : "std::uint32_t",
          dstW : "std::uint32_t", dstH : "std::uint32_t", applyGamma : "bool") -> "bool"
     , ""
+    , "// Track C (3.9): macdrv Objective-C handle & layer token guards."
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.isPlausibleObjCHandle
+        as "isPlausibleObjCHandle"
+        (handle : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.canBorrowLayerToken
+        as "canBorrowLayerToken"
+        (hwnd : "std::uint64_t", layerToken : "std::uint64_t") -> "bool"
+        wide64
+    , ""
     , "// F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution."
     , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.poolDefaultResetContribution
         as "poolDefaultResetContribution"

@@ -9,6 +9,8 @@ import Dxmt9AirValidator.SymExecSound
 import Dxmt9AirValidator.ValidatorCore
 import Dxmt9AirValidator.ValidatorLemmas
 import Dxmt9AirValidator.Validator
+import Dxmt9AirValidator.BitcodeDecode
+import Dxmt9AirValidator.BitcodeVerify
 import Dxmt9AirValidator.NegativeControls
 
 /-!
@@ -99,3 +101,14 @@ Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #print axioms Dxmt9AirValidator.neg_narrowed_phi_empty_mask
 #print axioms Dxmt9AirValidator.pos_and_neg_pow_neg_half_sym
 #print axioms Dxmt9AirValidator.pos_and_neg_pow_neg_three_halves_sym
+
+-- BitcodeDecode & BitcodeVerify (9)
+#print axioms Dxmt9AirValidator.zigzag_roundtrip
+#print axioms Dxmt9AirValidator.relValId_roundtrip
+#print axioms Dxmt9AirValidator.verifyMetallibMatchesAir_rejects_bad_magic
+#print axioms Dxmt9AirValidator.verifyMetallibMatchesAir_ok_implies_counts
+#print axioms Dxmt9AirValidator.pos_bc_minimal_matches
+#print axioms Dxmt9AirValidator.neg_bc_bad_magic
+#print axioms Dxmt9AirValidator.neg_bc_swapped_callee_name
+#print axioms Dxmt9AirValidator.neg_bc_off_by_one_operand
+#print axioms Dxmt9AirValidator.neg_bc_bad_phi_edge

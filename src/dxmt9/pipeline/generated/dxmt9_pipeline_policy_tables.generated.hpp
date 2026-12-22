@@ -282,4 +282,99 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
   return static_cast<std::uint64_t>(((retireSeqId) > (lastUsedSeqId) ? (retireSeqId) : (lastUsedSeqId)));
 }
 
+// Track C (3.9): Present / Async Ring / HUD Policy SSOT.
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentHdrActive
+[[nodiscard]] inline constexpr bool resolvePresentHdrActive(bool hdrCfg, bool isOffscreen, bool supportsEdr) noexcept {
+  return ((((hdrCfg) && ((!(isOffscreen))))) && (supportsEdr));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentLayerPixelFormat
+[[nodiscard]] inline constexpr std::uint32_t resolvePresentLayerPixelFormat(bool hdrActive) noexcept {
+  if (hdrActive) {
+    return static_cast<std::uint32_t>(115u);
+  } else {
+    return static_cast<std::uint32_t>(80u);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentLayerFramebufferOnly
+[[nodiscard]] inline constexpr bool resolvePresentLayerFramebufferOnly(bool forceNonFbOnly, bool envFbOnly) noexcept {
+  if (forceNonFbOnly) {
+    return false;
+  } else {
+    return envFbOnly;
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.clampPresentMaxDrawableCount
+[[nodiscard]] inline constexpr std::uint32_t clampPresentMaxDrawableCount(std::uint32_t requested) noexcept {
+  return static_cast<std::uint32_t>(((1u) > (((requested) < (3u) ? (requested) : (3u))) ? (1u) : (((requested) < (3u) ? (requested) : (3u)))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentTargetDim
+[[nodiscard]] inline constexpr std::uint64_t resolvePresentTargetDim(std::uint64_t drawableDim, std::uint64_t fallbackDim) noexcept {
+  if ((drawableDim) > (0ull)) {
+    return static_cast<std::uint64_t>(drawableDim);
+  } else {
+    return static_cast<std::uint64_t>(((1ull) > (fallbackDim) ? (1ull) : (fallbackDim)));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentSdrPipelineIdx
+[[nodiscard]] inline constexpr std::uint32_t resolvePresentSdrPipelineIdx(bool opaqueAlpha, bool applyGamma) noexcept {
+  return static_cast<std::uint32_t>(((((applyGamma) ? (2u) : (0u))) + (((opaqueAlpha) ? (1u) : (0u)))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentHdrPipelineIdx
+[[nodiscard]] inline constexpr std::uint32_t resolvePresentHdrPipelineIdx(bool opaqueAlpha, bool sourceIsFloat, bool applyGamma) noexcept {
+  return static_cast<std::uint32_t>(((((((applyGamma) ? (4u) : (0u))) + (((sourceIsFloat) ? (2u) : (0u))))) + (((opaqueAlpha) ? (1u) : (0u)))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.presentBlitFastPathEligible
+[[nodiscard]] inline constexpr bool presentBlitFastPathEligible(bool allowBlit, bool hasOutput, bool useAsyncRing, bool hdrActive, bool fbOnly, bool applyGamma, bool opaqueAlpha, bool hasSrc, bool hasDst, std::uint64_t srcW, std::uint64_t srcH, std::uint64_t dstW, std::uint64_t dstH, std::uint64_t srcFmt, std::uint64_t dstFmt) noexcept {
+  return ((((((((((((((((((((((allowBlit) && ((!(hasOutput))))) && ((!(useAsyncRing))))) && ((!(hdrActive))))) && ((!(fbOnly))))) && ((!(applyGamma))))) && ((!(opaqueAlpha))))) && (hasSrc))) && (hasDst))) && (((srcW) == (dstW))))) && (((srcH) == (dstH))))) && (((srcFmt) == (dstFmt))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.asyncPresentRingNeedsRealloc
+[[nodiscard]] inline constexpr bool asyncPresentRingNeedsRealloc(std::uint32_t curW, std::uint32_t curH, std::uint32_t curFmt, std::uint32_t reqW, std::uint32_t reqH, std::uint32_t reqFmt, bool hasSlot0) noexcept {
+  return ((((((((curW) != (reqW))) || (((curH) != (reqH))))) || (((curFmt) != (reqFmt))))) || ((!(hasSlot0))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.asyncPresentSlotBlitCompatible
+[[nodiscard]] inline constexpr bool asyncPresentSlotBlitCompatible(bool hasSrc, bool hasDst, bool hasQueue, std::uint64_t srcW, std::uint64_t srcH, std::uint64_t srcFmt, std::uint64_t dstW, std::uint64_t dstH, std::uint64_t dstFmt) noexcept {
+  return ((((((((((hasSrc) && (hasDst))) && (hasQueue))) && (((srcW) == (dstW))))) && (((srcH) == (dstH))))) && (((srcFmt) == (dstFmt))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.shouldRefreshHudNs
+[[nodiscard]] inline constexpr bool shouldRefreshHudNs(std::uint64_t nowNs, std::uint64_t lastRefreshNs, std::uint64_t minIntervalNs) noexcept {
+  if ((lastRefreshNs) == (0ull)) {
+    return true;
+  } else {
+    return ((((nowNs) >= (lastRefreshNs))) && (((((nowNs) > (lastRefreshNs) ? ((nowNs) - (lastRefreshNs)) : 0ull)) >= (minIntervalNs))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.hudSaturatingDelta
+[[nodiscard]] inline constexpr std::uint64_t hudSaturatingDelta(std::uint64_t curr, std::uint64_t prev) noexcept {
+  if ((curr) >= (prev)) {
+    return static_cast<std::uint64_t>(((curr) > (prev) ? ((curr) - (prev)) : 0ull));
+  } else {
+    return static_cast<std::uint64_t>(0ull);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.hudAvgDivisor
+[[nodiscard]] inline constexpr std::uint64_t hudAvgDivisor(std::uint64_t frames) noexcept {
+  if ((frames) > (0ull)) {
+    return static_cast<std::uint64_t>(frames);
+  } else {
+    return static_cast<std::uint64_t>(1ull);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.hudShouldActivate
+[[nodiscard]] inline constexpr bool hudShouldActivate(bool hudEnabled, bool mtlHudEnv) noexcept {
+  return ((hudEnabled) && (mtlHudEnv));
+}
+
 }  // namespace dxmt9::pipeline::generated

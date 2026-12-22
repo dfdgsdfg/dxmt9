@@ -1172,6 +1172,48 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
                    std::to_string(c.gm));
   }
 
+  // 10. PRESENT_HUD_POLICY: Track C (3.9) Present / Async Ring / WSI / macdrv / HUD SSOT
+  struct PresentHudCase {
+    unsigned hc, io, ed, fnf, efb, rd;
+    std::uint64_t dd, fd;
+    unsigned oa, sf, gm, ab, ua;
+    std::uint64_t sw, sh, dw, dh, sfmt, dfmt, cw, ch, cfmt;
+    unsigned hs0, hq;
+    std::uint64_t nw, ls, mi, cr, pr, fr;
+    unsigned he, eh;
+    std::uint64_t hdl, hw, ltok;
+  };
+  const std::vector<PresentHudCase> presentHudCases{
+      {1u, 0u, 1u, 0u, 1u, 5u, 0u, 720u, 1u, 1u, 0u, 1u, 0u, 1280u, 720u, 1280u, 720u, 80u,
+       80u, 1280u, 720u, 80u, 1u, 1u, 2000u, 1000u, 500u, 10u, 3u, 0u, 1u, 1u, 4096u, 100u, 200u},
+      {0u, 0u, 1u, 1u, 1u, 0u, 1920u, 720u, 0u, 0u, 0u, 1u, 0u, 1280u, 720u, 1280u, 720u, 80u,
+       80u, 640u, 480u, 80u, 1u, 1u, 1200u, 1000u, 500u, 3u, 10u, 4u, 1u, 0u, 4099u, 100u, 0u},
+      {1u, 1u, 1u, 0u, 0u, 2u, 0u, 0u, 0u, 1u, 1u, 1u, 0u, 1280u, 720u, 1280u, 720u, 115u,
+       115u, 1280u, 720u, 115u, 0u, 0u, 100u, 0u, 500u, 50u, 50u, 8u, 0u, 1u, 0u, 0u, 200u},
+      {0u, 0u, 0u, 0u, 0u, 3u, 800u, 600u, 0u, 0u, 0u, 1u, 0u, 800u, 600u, 800u, 600u, 80u,
+       80u, 800u, 600u, 80u, 1u, 1u, 900u, 1000u, 100u, 100u, 0u, 1u, 1u, 1u, 0x1008u, 1u, 1u},
+  };
+  for (const auto& c : presentHudCases) {
+    cmds.push_back("PRESENT_HUD_POLICY " + std::to_string(c.hc) + " " + std::to_string(c.io) +
+                   " " + std::to_string(c.ed) + " " + std::to_string(c.fnf) + " " +
+                   std::to_string(c.efb) + " " + std::to_string(c.rd) + " " +
+                   std::to_string(c.dd) + " " + std::to_string(c.fd) + " " +
+                   std::to_string(c.oa) + " " + std::to_string(c.sf) + " " +
+                   std::to_string(c.gm) + " " + std::to_string(c.ab) + " " +
+                   std::to_string(c.ua) + " " + std::to_string(c.sw) + " " +
+                   std::to_string(c.sh) + " " + std::to_string(c.dw) + " " +
+                   std::to_string(c.dh) + " " + std::to_string(c.sfmt) + " " +
+                   std::to_string(c.dfmt) + " " + std::to_string(c.cw) + " " +
+                   std::to_string(c.ch) + " " + std::to_string(c.cfmt) + " " +
+                   std::to_string(c.hs0) + " " + std::to_string(c.hq) + " " +
+                   std::to_string(c.nw) + " " + std::to_string(c.ls) + " " +
+                   std::to_string(c.mi) + " " + std::to_string(c.cr) + " " +
+                   std::to_string(c.pr) + " " + std::to_string(c.fr) + " " +
+                   std::to_string(c.he) + " " + std::to_string(c.eh) + " " +
+                   std::to_string(c.hdl) + " " + std::to_string(c.hw) + " " +
+                   std::to_string(c.ltok));
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -1335,6 +1377,57 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
                  ? 1u
                  : 0u,
              eEl);
+  }
+
+  for (const auto& c : presentHudCases) {
+    unsigned eHdr = 99u, eLfmt = 0u, eFb = 99u, eMd = 0u, eSdr = 0u, eHpi = 0u;
+    unsigned eBlit = 99u, eRealloc = 99u, eAsync = 99u, eRef = 99u, eAct = 99u;
+    unsigned eObjc = 99u, eBrw = 99u;
+    std::uint64_t eTd = 0u, eDel = 0u, eDiv = 0u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(),
+                         "%u %u %u %u %" SCNu64 " %u %u %u %u %u %u %" SCNu64 " %" SCNu64
+                         " %u %u %u",
+                         &eHdr, &eLfmt, &eFb, &eMd, &eTd, &eSdr, &eHpi, &eBlit, &eRealloc, &eAsync,
+                         &eRef, &eDel, &eDiv, &eAct, &eObjc, &eBrw),
+             16);
+    const bool hdrAct =
+        pipeline::generated::resolvePresentHdrActive(c.hc != 0u, c.io != 0u, c.ed != 0u);
+    CHECK_EQ(hdrAct ? 1u : 0u, eHdr);
+    CHECK_EQ(pipeline::generated::resolvePresentLayerPixelFormat(hdrAct), eLfmt);
+    const bool fbOnly =
+        pipeline::generated::resolvePresentLayerFramebufferOnly(c.fnf != 0u, c.efb != 0u);
+    CHECK_EQ(fbOnly ? 1u : 0u, eFb);
+    CHECK_EQ(pipeline::generated::clampPresentMaxDrawableCount(c.rd), eMd);
+    CHECK_EQ(pipeline::generated::resolvePresentTargetDim(c.dd, c.fd), eTd);
+    CHECK_EQ(pipeline::generated::resolvePresentSdrPipelineIdx(c.oa != 0u, c.gm != 0u), eSdr);
+    CHECK_EQ(
+        pipeline::generated::resolvePresentHdrPipelineIdx(c.oa != 0u, c.sf != 0u, c.gm != 0u),
+        eHpi);
+    CHECK_EQ(pipeline::generated::presentBlitFastPathEligible(
+                 c.ab != 0u, c.io != 0u, c.ua != 0u, hdrAct, fbOnly, c.gm != 0u, c.oa != 0u, true,
+                 true, c.sw, c.sh, c.dw, c.dh, c.sfmt, c.dfmt)
+                 ? 1u
+                 : 0u,
+             eBlit);
+    CHECK_EQ(pipeline::generated::asyncPresentRingNeedsRealloc(
+                 static_cast<std::uint32_t>(c.cw), static_cast<std::uint32_t>(c.ch),
+                 static_cast<std::uint32_t>(c.cfmt), static_cast<std::uint32_t>(c.sw),
+                 static_cast<std::uint32_t>(c.sh), static_cast<std::uint32_t>(c.sfmt),
+                 c.hs0 != 0u)
+                 ? 1u
+                 : 0u,
+             eRealloc);
+    CHECK_EQ(pipeline::generated::asyncPresentSlotBlitCompatible(
+                 true, true, c.hq != 0u, c.sw, c.sh, c.sfmt, c.dw, c.dh, c.dfmt)
+                 ? 1u
+                 : 0u,
+             eAsync);
+    CHECK_EQ(pipeline::generated::shouldRefreshHudNs(c.nw, c.ls, c.mi) ? 1u : 0u, eRef);
+    CHECK_EQ(pipeline::generated::hudSaturatingDelta(c.cr, c.pr), eDel);
+    CHECK_EQ(pipeline::generated::hudAvgDivisor(c.fr), eDiv);
+    CHECK_EQ(pipeline::generated::hudShouldActivate(c.he != 0u, c.eh != 0u) ? 1u : 0u, eAct);
+    CHECK_EQ(d3d9::generated::isPlausibleObjCHandle(c.hdl) ? 1u : 0u, eObjc);
+    CHECK_EQ(d3d9::generated::canBorrowLayerToken(c.hw, c.ltok) ? 1u : 0u, eBrw);
   }
 
   CHECK_EQ(idx, responses.size());

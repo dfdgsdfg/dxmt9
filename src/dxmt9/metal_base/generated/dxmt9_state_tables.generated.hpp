@@ -648,6 +648,34 @@ enum class StretchRectPath : std::uint8_t {
   }
 }
 
+// @lean-extracted: Dxmt9Semantics.RectBlitClear.isSurfaceRectFullExtent
+[[nodiscard]] inline constexpr bool isSurfaceRectFullExtent(bool hasRect, std::int64_t left, std::int64_t top, std::int64_t right, std::int64_t bottom, std::uint32_t w, std::uint32_t h) noexcept {
+  return (((!(hasRect))) || (((((((((left) == (0ll))) && (((top) == (0ll))))) && (((right) == (static_cast<std::int64_t>(w)))))) && (((bottom) == (static_cast<std::int64_t>(h)))))));
+}
+
+// @lean-extracted: Dxmt9Semantics.RectBlitClear.surfaceClearUndefinedAspectMask
+[[nodiscard]] inline constexpr std::uint8_t surfaceClearUndefinedAspectMask(bool isDepthStencil, bool hasDepth, bool hasStencil) noexcept {
+  if (isDepthStencil) {
+    return static_cast<std::uint8_t>(((((hasDepth) ? (2u) : (0u))) | (((hasStencil) ? (4u) : (0u)))));
+  } else {
+    return static_cast<std::uint8_t>(1u);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.RectBlitClear.colorFillUsesLoadClear
+[[nodiscard]] inline constexpr bool colorFillUsesLoadClear(bool fullRectFill) noexcept {
+  return fullRectFill;
+}
+
+// @lean-extracted: Dxmt9Semantics.RectBlitClear.colorFillStoreAction
+[[nodiscard]] inline constexpr std::uint32_t colorFillStoreAction(bool hasResolve) noexcept {
+  if (hasResolve) {
+    return static_cast<std::uint32_t>(3u);
+  } else {
+    return static_cast<std::uint32_t>(1u);
+  }
+}
+
 // ============================================================================
 // F-BACK-1.1..1.3: MRT Blend, MULTISAMPLEMASK & AlphaToCoverage Canonicalization
 // ============================================================================

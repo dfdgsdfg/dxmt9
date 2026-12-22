@@ -1936,9 +1936,6 @@ AirEmitResult emitSsaIrToMetallibImpl(const IrModule& inputMod, const AirEmitOpt
     return std::unexpected(
         std::string("internal error: constant pool grew after LLVM value ID assignment"));
   }
-  if (traceOut != nullptr) {
-    *traceOut = detail::serializeAirTranslationTrace(inputMod, st);
-  }
   std::vector<u8> rawBc = st.b.emitBitcode(st.fnBlocks, static_cast<u32>(st.paramTypes.size()));
   std::vector<u8> bitcode;
   bitcode.reserve(20u + rawBc.size());
@@ -1968,6 +1965,19 @@ AirEmitResult emitSsaIrToMetallibImpl(const IrModule& inputMod, const AirEmitOpt
   std::vector<MetallibFunctionDesc> descs{fnDesc};
   st.output.metallibBytes = buildMetallibContainer(bitcode, descs);
   st.output.hash = detail::fnv1a64(st.output.metallibBytes);
+  if (traceOut != nullptr) {
+    *traceOut = detail::serializeAirTranslationTrace(inputMod, st);
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string hexLine;
+    hexLine.reserve(10u + st.output.metallibBytes.size() * 2u);
+    hexLine += "MTLB_HEX ";
+    for (u8 byte : st.output.metallibBytes) {
+      hexLine.push_back(kHex[(byte >> 4) & 0xfu]);
+      hexLine.push_back(kHex[byte & 0xfu]);
+    }
+    hexLine.push_back('\n');
+    traceOut->traceV1Text += hexLine;
+  }
   return st.output;
 }
 

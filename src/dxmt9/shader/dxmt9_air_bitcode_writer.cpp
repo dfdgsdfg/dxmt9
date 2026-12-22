@@ -1,3 +1,4 @@
+// @formal-binding: domain=shader lean=Dxmt9AirValidator.BitcodeVerify
 #include "dxmt9_air_bitcode_writer.hpp"
 
 #include <algorithm>

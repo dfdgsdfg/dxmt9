@@ -16,6 +16,7 @@ structure ParsedTrace where
   expIr : IrModule
   air : AirModule
   witness : TranslationWitness
+  mtlbHex : Option String := none
   deriving Repr
 
 def parseNatTok (tok : String) : Except String Nat :=
@@ -447,8 +448,14 @@ def parseTraceV1 (rawLines : List String) : Except String ParsedTrace := do
         match rest5 with
         | "WITNESS" :: rest6 =>
           let (witness, rest7) ← parseWitnessLines rest6
-          if !rest7.isEmpty then throw s!"unexpected trailing lines after END_WITNESS: {rest7.length}"
-          return { mode, preIr, expIr, air, witness }
+          let mtlbHex ← match rest7 with
+            | [] => pure none
+            | [ln] =>
+              match splitToks ln with
+              | ["MTLB_HEX", hex] => pure (some hex)
+              | other => throw s!"expected MTLB_HEX line after END_WITNESS, got {other}"
+            | _ => throw s!"unexpected trailing lines after END_WITNESS: {rest7.length}"
+          return { mode, preIr, expIr, air, witness, mtlbHex }
         | _ => throw "expected WITNESS section"
       | _ => throw "expected AIR section"
     | _ => throw "expected EXP_IR section"

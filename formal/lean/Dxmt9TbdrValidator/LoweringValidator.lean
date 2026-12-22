@@ -316,6 +316,7 @@ structure Metal4State (α : Type) where
   msaaResolveOnlyIds : List Nat := []
   dirtyWrite : StageMap := stageMapEmpty
   dirtyRead : StageMap := stageMapEmpty
+  tileWritten : StageMap := stageMapEmpty
   fences : Nat → FenceSnap := fun _ => {}
   obs : List (ObsVal α) := []
   drawCount : Nat := 0
@@ -353,6 +354,55 @@ private def isAttachedColorSub (cols : List M4ColorAttach) (texId sub : Nat) : B
 
 private def isAttachedColorSubMask (cols : List M4ColorAttach) (texId subMask : Nat) : Bool :=
   texId != 0 && cols.any (fun c => c.texId == texId && subMaskOverlap c.subMask subMask)
+
+private def isActiveLogicalColorSubMask (cols : List M4ColorAttach) (lp : List Nat)
+    (texId subMask : Nat) : Bool :=
+  texId != 0 && (List.range 4).any (fun s =>
+    let p := getNatAt lp s 255
+    match getColorAttachAt cols p with
+    | some c => c.texId == texId && subMaskOverlap c.subMask subMask
+    | none => false)
+
+private def markOpenTileWritten (subs : List Nat) (cols : List M4ColorAttach)
+    (dsOpt : Option M4DsAttach) : StageMap :=
+  let tw1 := cols.foldl (fun tw c =>
+    if c.loadAct == 2 then stageMapOrSub subs tw c.texId 0 c.subMask 4 else tw) stageMapEmpty
+  match dsOpt with
+  | none => tw1
+  | some ds =>
+    let t1 := if ds.hasDepth && ds.dLoad == 2 then stageMapOrSub subs tw1 ds.texId 1 ds.subMask 4 else tw1
+    if ds.hasStencil && ds.sLoad == 2 then stageMapOrSub subs t1 ds.texId 2 ds.subMask 4 else t1
+
+private def markDrawTileWritten (subs : List Nat) (cols : List M4ColorAttach) (lp : List Nat)
+    (dsTex dsSub colorWriteMask : Nat) (activeDepth activeStencil : Bool)
+    (tw : StageMap) : StageMap :=
+  let tw1 := (List.range 4).foldl (fun cur s =>
+    let t := match getColorAttachAt cols (getNatAt lp s 255) with
+      | some c => c.texId
+      | none => 0
+    let sm := match getColorAttachAt cols (getNatAt lp s 255) with
+      | some c => c.subMask
+      | none => 0
+    if t != 0 && hasBit colorWriteMask s then stageMapOrSub subs cur t 0 sm 4 else cur) tw
+  let tw2 := if activeDepth then stageMapOrSub subs tw1 dsTex 1 dsSub 4 else tw1
+  if activeStencil then stageMapOrSub subs tw2 dsTex 2 dsSub 4 else tw2
+
+private def markPartialTileWritten (subs : List Nat) (cols : List M4ColorAttach) (lp : List Nat)
+    (dsOpt : Option M4DsAttach) (aspects : Nat) (tw : StageMap) : StageMap :=
+  let tw1 :=
+    if (aspects &&& 1) != 0 then
+      (List.range 4).foldl (fun cur s =>
+        match getColorAttachAt cols (getNatAt lp s 255) with
+        | some c => if c.texId != 0 then stageMapOrSub subs cur c.texId 0 c.subMask 4 else cur
+        | none => cur) tw
+    else tw
+  match dsOpt with
+  | none => tw1
+  | some ds =>
+    let tw2 := if (aspects &&& 2) != 0 && ds.hasDepth then
+        stageMapOrSub subs tw1 ds.texId 1 ds.subMask 4 else tw1
+    if (aspects &&& 4) != 0 && ds.hasStencil then
+      stageMapOrSub subs tw2 ds.texId 2 ds.subMask 4 else tw2
 
 private def isTileReadableTex (cols : List M4ColorAttach) (tp : List Nat) (texId : Nat) : Bool :=
   texId != 0 && tp.any (fun p =>
@@ -588,7 +638,8 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
             logToPhys := initialLp
             tileReadPhys := []
             memorylessIds := mlIds1
-            dirtyRead := dr2 }
+            dirtyRead := dr2
+            tileWritten := markOpenTileWritten subs colors dsOpt }
   | .setSubpassMap lp tp =>
     if !st.passOpen then m4Fail st "setSubpassMap outside render pass"
     else if !logToPhysValid st.physColors.length lp then
@@ -621,9 +672,11 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
       let badExt := extSampled.any (fun (tid, asp, sm) =>
         tid != 0 &&
         ((st.memorylessIds.contains tid && !st.msaaResolveOnlyIds.contains tid) ||
-         (asp == 0 && isAttachedColorSubMask st.physColors tid sm) ||
-         isBoundDsSubMask st.physDs tid asp sm ||
-         stageMapAnySub subs st.dirtyWrite tid asp sm))
+         stageMapAnySub subs st.dirtyWrite tid asp sm ||
+         stageMapAnySub subs st.tileWritten tid asp sm ||
+         (asp == 0 && isAttachedColorSubMask st.physColors tid sm &&
+           !isActiveLogicalColorSubMask st.physColors st.logToPhys tid sm) ||
+         isBoundDsSubMask st.physDs tid asp sm))
       if missingColor then m4Fail st "draw writes unmapped color slot"
       else if missingDepth then m4Fail st "draw accesses omitted depth attachment"
       else if missingStencil then m4Fail st "draw accesses omitted stencil attachment"
@@ -664,7 +717,9 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
           let tm2 := applyDrawAspect activeDepth dsTex 1 dsSub val tm1
           let tm3 := applyDrawAspect activeStencil dsTex 2 dsSub val tm2
           let dr' := extSampled.foldl (fun dr (t, a, sm) => stageMapOrSub subs dr t a sm 4) st.dirtyRead
-          { st with tileMem := tm3, dirtyRead := dr', drawCount := st.drawCount + 1 }
+          let tw' := markDrawTileWritten subs st.physColors st.logToPhys dsTex dsSub
+                       colorWriteMask activeDepth activeStencil st.tileWritten
+          { st with tileMem := tm3, dirtyRead := dr', tileWritten := tw', drawCount := st.drawCount + 1 }
   | .partialClear opId aspects cTag zTag sTag =>
     if !st.passOpen then m4Fail st "partialClear outside render pass"
     else
@@ -673,7 +728,8 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
           applyM4PartialColors alg opId cTag st.logToPhys st.physColors (List.range 4) st.tileMem
         else st.tileMem
       let tm2 := applyM4PartialDs alg opId aspects zTag sTag st.physDs tm1
-      { st with tileMem := tm2 }
+      let tw' := markPartialTileWritten subs st.physColors st.logToPhys st.physDs aspects st.tileWritten
+      { st with tileMem := tm2, tileWritten := tw' }
   | .closePass finalColorStores finalDepthStore finalStencilStore =>
     if !st.passOpen then m4Fail st "closePass while no pass open"
     else
@@ -720,7 +776,8 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
           logToPhys := []
           tileReadPhys := []
           msaaResolveOnlyIds := msaaRO'
-          dirtyWrite := dw2 }
+          dirtyWrite := dw2
+          tileWritten := stageMapEmpty }
   | .computeBlit opId srcTex srcAsp dstTex dstAsp fullOver valTag stageBit ssm dsm =>
     if st.passOpen then m4Fail st "computeBlit inside open render pass"
     else if dstTex == 0 then st
@@ -1177,6 +1234,7 @@ private def m4StateMap {α : Type} (alg : GpuAlgebra α) (st : Metal4State SymMe
   msaaResolveOnlyIds := st.msaaResolveOnlyIds
   dirtyWrite := st.dirtyWrite
   dirtyRead := st.dirtyRead
+  tileWritten := st.tileWritten
   fences := st.fences
   obs := st.obs.map (mapObs (evalSymVal alg))
   drawCount := st.drawCount
@@ -1193,14 +1251,14 @@ private theorem stepMetal4_hom {α : Type} (alg : GpuAlgebra α) (subs : List Na
     m4StateMap alg (stepMetal4 symAlgebra subs st op) =
     stepMetal4 alg subs (m4StateMap alg st) op := by
   cases st with
-  | mk dm tm po pc pd lp tr ml mro dw dr fn obs dc flt =>
+  | mk dm tm po pc pd lp tr ml mro dw dr tw fn obs dc flt =>
     cases flt with
     | some msg => rfl
     | none =>
       let st0 : Metal4State SymMemVal := {
         dramMem := dm, tileMem := tm, passOpen := po, physColors := pc, physDs := pd,
         logToPhys := lp, tileReadPhys := tr, memorylessIds := ml,
-        msaaResolveOnlyIds := mro, dirtyWrite := dw, dirtyRead := dr,
+        msaaResolveOnlyIds := mro, dirtyWrite := dw, dirtyRead := dr, tileWritten := tw,
         fences := fn, obs := obs, drawCount := dc, fault := none }
       have hf1 : st0.fault.isSome = false := rfl
       have hf2 : (m4StateMap alg st0).fault.isSome = false := rfl

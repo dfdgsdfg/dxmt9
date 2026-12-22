@@ -506,10 +506,13 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
           clear.rectCount > (payload.size() - clear.rectOffset) / sizeof(D9CRect)) {
         return false;
       }
+      const std::array<core::Handle, 4> clearRts =
+          (clear.flags & 1u) == 0u ? std::array<core::Handle, 4>{} : scratch.renderTargets;
+      const core::Handle clearDs =
+          (clear.flags & (2u | 4u)) == 0u ? core::Handle{} : scratch.depthStencil;
       const auto facts =
-          ops.resolveAttachmentClearFacts(scratch.renderTargets, scratch.depthStencil, clear.flags,
-                                          scratch.viewport, scratch.scissorRect,
-                                          /*scissorEnabled=*/false);
+          ops.resolveAttachmentClearFacts(clearRts, clearDs, clear.flags, scratch.viewport,
+                                          scratch.scissorRect, /*scissorEnabled=*/false);
       const std::uint8_t effAspects =
           static_cast<std::uint8_t>(clear.flags & facts.backingPresentAspects & 7u);
       if (effAspects == 0u) {

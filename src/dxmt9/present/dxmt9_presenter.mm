@@ -1,3 +1,4 @@
+// @formal-binding: domain=present lean=Dxmt9Semantics.TexturePolicyPresentSemantics
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
@@ -12,6 +13,7 @@
 
 #include "dxmt9_presenter.hpp"
 #include "generated/d3d9_present_params_tables.generated.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9_version.generated.h"
 #include "metal_base/dxmt9_metal_direct.hpp"
@@ -419,7 +421,8 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t pr
     const bool metalFxActive =
         cfg.metalFxSpatial &&
         probeMetalFxSpatialSupport(metal_direct::objcCast<id<MTLDevice>>(device_.handle));
-    const bool hdrActive = cfg.hdr && queryDisplayCaps().supportsEdr;
+    const bool hdrActive = pipeline::generated::resolvePresentHdrActive(
+        cfg.hdr, /*isOffscreen=*/false, queryDisplayCaps().supportsEdr);
     hud_.initialize(cfg.hud, static_cast<util::HudDetailMode>(cfg.hudDetail), DXMT9_VERSION_STR,
                     util::getenvFlagDefault("DXMT9_SHADER_AIR_BACKEND", true), metalFxActive,
                     hdrActive);
@@ -479,7 +482,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle>& Presenter::pipelineFor(
 }
 
 metal_base::MtlRenderPipelineRef Presenter::resolvePipeline(bool opaqueAlpha, bool applyGamma) {
-  const std::size_t idx = (applyGamma ? 2u : 0u) | (opaqueAlpha ? 1u : 0u);
+  const std::size_t idx = pipeline::generated::resolvePresentSdrPipelineIdx(opaqueAlpha, applyGamma);
   if (resolvedPipelines_[idx]) {
     return metal_base::MtlRenderPipelineRef{resolvedPipelines_[idx].handle};
   }
@@ -499,7 +502,7 @@ Presenter::DisplayCaps Presenter::queryDisplayCaps() const noexcept {
 metal_base::MtlRenderPipelineRef Presenter::resolveHdrPipeline(bool opaqueAlpha, bool sourceIsFloat,
                                                                bool applyGamma) {
   const std::size_t idx =
-      (applyGamma ? 4u : 0u) | (sourceIsFloat ? 2u : 0u) | (opaqueAlpha ? 1u : 0u);
+      pipeline::generated::resolvePresentHdrPipelineIdx(opaqueAlpha, sourceIsFloat, applyGamma);
   if (resolvedHdrPipelines_[idx]) {
     return metal_base::MtlRenderPipelineRef{resolvedHdrPipelines_[idx].handle};
   }
@@ -519,13 +522,14 @@ metal_base::MtlRenderPipelineRef Presenter::resolveHdrPipeline(bool opaqueAlpha,
 void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly) {
   metal_base::LayerProps props{};
   props.device = device_.handle;
-  props.pixel_format = params.hdrEnabled ? metal_base::PixelFormat::RGBA16Float
-                                         : metal_base::PixelFormat::BGRA8Unorm;
+  props.pixel_format = static_cast<metal_base::PixelFormat>(
+      pipeline::generated::resolvePresentLayerPixelFormat(params.hdrEnabled));
   props.hdr_enabled = params.hdrEnabled;
   props.hdr_paper_white_nits = params.hdrPaperWhiteNits;
   props.hdr_max_nits = params.hdrMaxNits;
   props.opaque = true;
-  props.framebuffer_only = forceNonFramebufferOnly ? false : layerFramebufferOnlyEnabled();
+  props.framebuffer_only = pipeline::generated::resolvePresentLayerFramebufferOnly(
+      forceNonFramebufferOnly, layerFramebufferOnlyEnabled());
   props.drawable_width = std::max(1u, params.width);
   props.drawable_height = std::max(1u, params.height);
   // Match upstream dxmt: keep CAMetalLayer out of present pacing by
@@ -533,7 +537,8 @@ void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebu
   // Effective displaySyncEnabled is already resolved by resolvePresentPacing().
   props.display_sync_enabled = params.displaySyncEnabled;
   props.contents_scale = params.contentsScale;
-  const auto maxDrawableCount = std::clamp<uint32_t>(params.maxDrawableCount, 1u, 3u);
+  const auto maxDrawableCount =
+      pipeline::generated::clampPresentMaxDrawableCount(params.maxDrawableCount);
   if (!cachedLayerPropsValid_ || !sameLayerProps(cachedLayerProps_, props) ||
       cachedMaxDrawableCount_ != maxDrawableCount) {
     if (asyncRing_) {
@@ -565,8 +570,9 @@ bool Presenter::ensureAsyncPresentResources(uint32_t width, uint32_t height,
   if (!asyncRing_) {
     asyncRing_ = std::make_shared<AsyncLatestFrameRingState>();
   }
-  const bool needRealloc = (asyncSlotWidth_ != width || asyncSlotHeight_ != height ||
-                            asyncSlotFormat_ != fmtRaw || !asyncSlotTextures_[0]);
+  const bool needRealloc = pipeline::generated::asyncPresentRingNeedsRealloc(
+      asyncSlotWidth_, asyncSlotHeight_, asyncSlotFormat_, width, height, fmtRaw,
+      static_cast<bool>(asyncSlotTextures_[0]));
   if (needRealloc) {
     asyncRing_->bumpGenerationAndRetireReady();
     (void)asyncRing_->waitIdleForBarrier();
@@ -658,8 +664,14 @@ void Presenter::runAsyncPresentLoop() {
       id<MTLTexture> dstTex = [drawable texture];
       id<MTLCommandQueue> q =
           asyncPresentQueue_ ? metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_) : nil;
-      if (!srcTex || !dstTex || !q || [srcTex width] != [dstTex width] ||
-          [srcTex height] != [dstTex height] || [srcTex pixelFormat] != [dstTex pixelFormat]) {
+      if (!pipeline::generated::asyncPresentSlotBlitCompatible(
+              srcTex != nil, dstTex != nil, q != nil,
+              srcTex ? static_cast<std::uint64_t>([srcTex width]) : 0u,
+              srcTex ? static_cast<std::uint64_t>([srcTex height]) : 0u,
+              srcTex ? static_cast<std::uint64_t>([srcTex pixelFormat]) : 0u,
+              dstTex ? static_cast<std::uint64_t>([dstTex width]) : 0u,
+              dstTex ? static_cast<std::uint64_t>([dstTex height]) : 0u,
+              dstTex ? static_cast<std::uint64_t>([dstTex pixelFormat]) : 0u)) {
         ring->finishPresenting(slot);
         continue;
       }
@@ -859,7 +871,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                                                        : params.height;
     const DisplayCaps dispCaps = output_ ? DisplayCaps{} : queryDisplayCaps();
     const bool hdrRequested = rtCfg.hdr && !output_;
-    const bool hdrActive = hdrRequested && dispCaps.supportsEdr;
+    const bool hdrActive = pipeline::generated::resolvePresentHdrActive(
+        rtCfg.hdr, static_cast<bool>(output_), dispCaps.supportsEdr);
     if (hdrRequested && !dispCaps.supportsEdr && !hdrWarnedOnce_) {
       hdrWarnedOnce_ = true;
       util::logf(util::LogLevel::Warn, "dxmt9-present",
@@ -940,8 +953,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         rtCfg.asyncPresent, isImmediatePresent, rtCfg.maxFrameRate > 0u,
         rtCfg.presentClockHz >= 24.0f, static_cast<bool>(output_),
         util::getenvFlag("DXMT9_METAL_CAPTURE_DESTINATION"), hasPendingMirror);
-    const auto ringPixelFormat =
-        hdrActive ? metal_base::PixelFormat::RGBA16Float : metal_base::PixelFormat::BGRA8Unorm;
+    const auto ringPixelFormat = static_cast<metal_base::PixelFormat>(
+        pipeline::generated::resolvePresentLayerPixelFormat(hdrActive));
     bool useAsyncRing = false;
     std::size_t asyncSlot = AsyncLatestFrameRingState::kInvalidSlot;
     std::uint64_t asyncSerial = 0u;
@@ -1096,8 +1109,10 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                                       : static_cast<std::uint64_t>([drawableMtlTex height]);
       const auto fallbackWidth = static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.width));
       const auto fallbackHeight = static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.height));
-      const auto targetWidth = drawableWidth ? drawableWidth : fallbackWidth;
-      const auto targetHeight = drawableHeight ? drawableHeight : fallbackHeight;
+      const auto targetWidth =
+          pipeline::generated::resolvePresentTargetDim(drawableWidth, fallbackWidth);
+      const auto targetHeight =
+          pipeline::generated::resolvePresentTargetDim(drawableHeight, fallbackHeight);
 
       bool encodedPrimary = false;
       bool renderSyncConsumed = (!sync.render.needsBarrier && sync.render.fenceCount == 0u);
@@ -1215,11 +1230,16 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                      static_cast<unsigned>(dstFmt));
         }
       }
-      if (!encodedPrimary && sync.allowBlit && !output_ && !useAsyncRing && !hdrActive &&
-          !layerFramebufferOnlyEnabled() && !applyGamma && !params.opaqueAlpha && sourceMtlTex &&
-          drawableMtlTex && [sourceMtlTex width] == targetWidth &&
-          [sourceMtlTex height] == targetHeight &&
-          [sourceMtlTex pixelFormat] == [drawableMtlTex pixelFormat]) {
+      if (!encodedPrimary &&
+          pipeline::generated::presentBlitFastPathEligible(
+              sync.allowBlit, static_cast<bool>(output_), useAsyncRing, hdrActive,
+              layerFramebufferOnlyEnabled(), applyGamma, params.opaqueAlpha, sourceMtlTex != nil,
+              drawableMtlTex != nil,
+              sourceMtlTex ? static_cast<std::uint64_t>([sourceMtlTex width]) : 0u,
+              sourceMtlTex ? static_cast<std::uint64_t>([sourceMtlTex height]) : 0u, targetWidth,
+              targetHeight,
+              sourceMtlTex ? static_cast<std::uint64_t>([sourceMtlTex pixelFormat]) : 0u,
+              drawableMtlTex ? static_cast<std::uint64_t>([drawableMtlTex pixelFormat]) : 0u)) {
         if (id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder]) {
           for (std::uint8_t fi = 0u; fi < sync.blit.fenceCount; ++fi) {
             if (sync.blit.waitFences[fi]) {

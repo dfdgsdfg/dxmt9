@@ -557,4 +557,58 @@ theorem nc_lowering_disjoint_subresources_pass_and_overlap_raw_reject :
     (validateTbdrLoweringWithReason posDisjointSubresTrace).isOk = true ∧
     (validateTbdrLoweringWithReason negOverlapSubresRawTrace).isOk = false := by decide
 
+-- Track A.2: Split-before-feedback passes while unflushed same-pass tileWrite
+-- self-sampling and non-active fused-subpass physical color sampling reject.
+private def posSplitSelfFeedbackTrace : LoweringTrace :=
+  { liveOut := [(10, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 5 0 0,
+      .draw 2 [10, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 5 }]
+        none [0, 255, 255, 255],
+      .closePass [1] 0 0,
+      .barrier 4 4 true,
+      .openPass [{ texId := 10, loadAct := 1, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 2 1 false false 0 false false false false [(10, 0, 0)] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem pos_lowering_split_self_feedback_passes :
+    (validateTbdrLoweringWithReason posSplitSelfFeedbackTrace).isOk = true := by decide
+
+private def negSamePassTileWrittenSelfSample : LoweringTrace :=
+  { liveOut := [(10, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 5 0 0,
+      .draw 2 [10, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 5 }]
+        none [0, 255, 255, 255],
+      .draw 2 1 false false 0 false false false false [(10, 0, 0)] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem neg_lowering_same_pass_tile_written_self_sample_rejected :
+    (validateTbdrLoweringWithReason negSamePassTileWrittenSelfSample).isOk = false := by decide
+
+private def negInactiveFusedSubpassExtSample : LoweringTrace :=
+  { liveOut := [(20, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 7 0 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 1, storeAct := 0 },
+                 { texId := 20, loadAct := 0, storeAct := 1 }]
+        none [1, 255, 255, 255],
+      .draw 2 1 false false 0 false false false false [(10, 0, 0)] [] false,
+      .closePass [0, 1] 0 0
+    ] }
+
+theorem neg_lowering_inactive_fused_subpass_ext_sample_rejected :
+    (validateTbdrLoweringWithReason negInactiveFusedSubpassExtSample).isOk = false := by decide
+
 end Dxmt9TbdrValidator

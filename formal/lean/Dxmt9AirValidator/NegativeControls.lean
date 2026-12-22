@@ -1,4 +1,5 @@
 import Dxmt9AirValidator.Validator
+import Dxmt9AirValidator.BitcodeVerify
 
 /-!
 # Certified AIR Validator — Negative Controls (`F-SHADER-3.1`–`3.4`)
@@ -518,6 +519,85 @@ theorem pos_and_neg_pow_neg_three_halves_sym :
     let airGood : SymS := mkFmul .fastMath true (mkFmul .fastMath true r r) r
     let airTrunc : SymS := mkFmul .fastMath true r r
     (airGood == irPow) = true ∧ (airTrunc == irPow) = false := by
+  decide
+
+private def mkMinimalBcFixture (retArg : Nat) (calleeName : String) (phiPred : Nat) :
+    DecodedMetallib × DecodedBcModule × AirModule :=
+  let types : Array DecodedBcType := #[
+    { code := 2, ops := [] },            -- 0: void
+    { code := 3, ops := [] },            -- 1: float
+    { code := 13, ops := [0, 1] },       -- 2: { float }
+    { code := 21, ops := [0, 2] },       -- 3: { float } ()
+    { code := 21, ops := [0, 1, 1] }     -- 4: float (float)
+  ]
+  let mtlb : DecodedMetallib := {
+    functions := [{ name := "fragmentMain", stage := 1, hash := ByteArray.empty, mdSize := 0 }]
+    paddedBitcode := ByteArray.empty
+    rawBitcode := ByteArray.empty
+  }
+  let bc : DecodedBcModule := {
+    ident := "dxmt9"
+    version := 2
+    triple := "air64-apple-macosx14.0.0"
+    types := types
+    globals := #[]
+    functions := #[
+      { strOff := 0, strLen := 0, name := "fragmentMain", fnTypeId := 3, isProto := false },
+      { strOff := 0, strLen := 0, name := calleeName, fnTypeId := 4, isProto := true }
+    ]
+    constants := #[.cUndef 2, .cFloat 1 0x3f800000]
+    blocks := #[[
+      .phi 4 1 [(3, phiPred)],
+      .standard true (some 5) 34 [0, 32768, 4, 1, 4],
+      .standard true (some 6) 27 [2, 5, 0],
+      .standard false none 10 [retArg]
+    ]]
+    metadata := #[.val 3 0, .node [1]]
+    namedMetadata := [("air.fragment", [1])]
+    strtab := ByteArray.empty
+  }
+  let air : AirModule := {
+    isVs := false, numGlobals := 0, numFunctions := 2, globals := #[]
+    constants := #[.cUndef 1, .cF32 0x3f800000]
+    params := #[]
+    outFieldCount := 1
+    blocks := #[[
+      { result := some 4, op := .phi [(3, 0)] },
+      { result := some 5, op := .call "air.fabs" [4] true },
+      { result := some 6, op := .insertVal 2 5 0 },
+      { result := none, op := .ret 6 }
+    ]]
+  }
+  (mtlb, bc, air)
+
+/-- Positive control: matching decoded bitcode passes `verifyDecodedBitcodeMatchesAir`. -/
+theorem pos_bc_minimal_matches :
+    let (mtlb, bc, air) := mkMinimalBcFixture 6 "air.fabs" 0
+    (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = true := by
+  decide
+
+/-- Negative control: invalid LLVM bitcode magic is rejected by `decodeLlvmBitcode`. -/
+theorem neg_bc_bad_magic :
+    (decodeLlvmBitcode (ByteArray.mk #[0x42, 0x43, 0xc0, 0xdf])).isOk = false := by
+  unfold decodeLlvmBitcode
+  rfl
+
+/-- Negative control: swapped STRTAB callee name is rejected by `verifyDecodedBitcodeMatchesAir`. -/
+theorem neg_bc_swapped_callee_name :
+    let (mtlb, bc, air) := mkMinimalBcFixture 6 "air.fneg" 0
+    (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
+  decide
+
+/-- Negative control: off-by-one RET operand ID is rejected by `verifyDecodedBitcodeMatchesAir`. -/
+theorem neg_bc_off_by_one_operand :
+    let (mtlb, bc, air) := mkMinimalBcFixture 5 "air.fabs" 0
+    (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
+  decide
+
+/-- Negative control: corrupted PHI predecessor edge is rejected by `verifyDecodedBitcodeMatchesAir`. -/
+theorem neg_bc_bad_phi_edge :
+    let (mtlb, bc, air) := mkMinimalBcFixture 6 "air.fabs" 1
+    (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
   decide
 
 end Dxmt9AirValidator

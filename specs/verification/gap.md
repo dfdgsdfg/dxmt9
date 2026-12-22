@@ -9,24 +9,35 @@ tags: [specs, verification, gap]
 
 Active meta-verification and infrastructure gaps against the
 [458-config TLA+ suite](spec.md) (`109` safety + `15` progress + `334` negative
-controls; `20` core models across 6 families verified by strict tri-oracle
+controls; `36` core models across all 8 families — `rings`, `direct_wire`, `pass_tbdr`,
+`lifetime`, `queries`, `present`, `pe`, `tracing` — verified by strict tri-oracle
 replay) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +
-`Dxmt9Semantics` + `Dxmt9AirValidator` + `Dxmt9MslValidator` +
-`Dxmt9D3dbcValidator` + `Dxmt9TbdrValidator` (with `75` core-only theorems including
+`Dxmt9Semantics` (`555` core-only theorems including `RectBlitClearSemantics` surface ops
+and Present/Async Ring/WSI/macdrv/HUD SSOT bindings across `dxmt9_direct_metal_ops.mm`,
+`dxmt9_presenter.mm`, `dxmt9_presenter_macdrv.mm`, and `dxmt9_hud.mm`) +
+`Dxmt9AirValidator` (`71` core-only theorems including pure-Lean `MTLB` container,
+SHA-256, and LLVM 3.2 bitcode round-trip verifier in `BitcodeDecode.lean` +
+`BitcodeVerify.lean`, certified across 33/33 unit shaders with 10/10 mutation rejects and
+1,100/1,100 real `.metallib` binaries across 3DMark05/SFIV corpora) + `Dxmt9MslValidator` +
+`Dxmt9D3dbcValidator` + `Dxmt9TbdrValidator` (with `78` core-only theorems including
 end-to-end `LoweringValidator` (`LOWERING_TRACE_V1` with mandatory `DFW` fullscreen witnesses,
 subresource `(mip, slice)` bitmask granularity across `LOS`/`DC`/`DD2`/`MO2`/`MC`/`MXB`/`MR`/`MP`,
-and 8-slot `logToPhys` + bound PSO `[[color(k)]]` slot linkage in `MD2`)) +
+`tileWritten` + `isActiveLogicalColorSubMask` self-feedback safety, and 8-slot `logToPhys` +
+bound PSO `[[color(k)]]` slot linkage in `MD2`), achieving zero rejections under
+`DXMT9_CERTIFY_TBDR=strict` across all 72+ DirectWire scenarios in
+`dxmt9-direct-wire-metal-oracle-spec` and `dxmt9-semantics-metal-gpu-oracle-spec`) +
 `Dxmt9CrossValidator` (`28` core-only theorems, `CROSS_TRACE_V1`, 5-stage composition theorem
 linking D3DBC/ABI/AIR/MSL/TBDR with `irFusedReplacementValid` discharged directly by
 `validateCrossBundle_sound`, tightened `analyzeShaderUsageForTbdr` in
 `dxmt9_tbdr_shader_usage.hpp`, runtime gate `DXMT9_CERTIFY_CROSS=strict` enabled on
-`dxmt9-pass-lowering-certified-gpu-oracle-spec`, and `dxmt9-shader-tbdr-cross-certified-spec`),
+`dxmt9-pass-lowering-certified-gpu-oracle-spec` and `dxmt9-semantics-metal-gpu-oracle-spec`,
+and `dxmt9-shader-tbdr-cross-certified-spec`),
 API/internal constant SSOT (`formal/specs/d3d9_api_constants.toml` generating
 `Dxmt9Semantics/ApiConstants.lean`, `dxmt9_api_constants.generated.hpp`, and PE SDK
 `static_assert` pins in `d3d9.dll` for both x64 and x86), `55` Lean-extracted TBDR
-kernels (`530` core-only theorems in `Dxmt9Semantics`), single-source Metal 4 emission helpers,
-`7` core pass-lowering files registered under `@formal-binding` in `formal/MANIFEST.toml`,
-runtime gate `DXMT9_CERTIFY_TBDR=strict` (`dxmt9-pass-lowering-certified-gpu-oracle-spec`), and
+kernels, single-source Metal 4 emission helpers,
+core pass-lowering and present files registered under `@formal-binding` in `formal/MANIFEST.toml`,
+runtime gate `DXMT9_CERTIFY_TBDR=strict`, and
 10-mode Ephyra `tbdr_chunk_certified` fuzzing, `16` zero-drift generated headers). Domain-specific formal gaps live in
 their owning `specs/<domain>/gap.md`.
 

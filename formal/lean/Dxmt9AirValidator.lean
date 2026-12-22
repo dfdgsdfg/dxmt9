@@ -11,3 +11,5 @@ import Dxmt9AirValidator.ValidatorLemmas
 import Dxmt9AirValidator.Validator
 import Dxmt9AirValidator.NegativeControls
 import Dxmt9AirValidator.Parser
+import Dxmt9AirValidator.BitcodeDecode
+import Dxmt9AirValidator.BitcodeVerify

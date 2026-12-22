@@ -684,4 +684,112 @@ theorem buggy_register_memoryless_residency_refuted :
     surfaceShouldCreatePrivateSrgbView true true = false := by
   decide
 
+-- ============================================================================
+-- Track C (3.9): Present / Async Ring / HUD Policy SSOT
+-- (`src/dxmt9/present/dxmt9_presenter.mm`, `src/dxmt9/present/dxmt9_hud.mm`)
+-- ============================================================================
+
+def resolvePresentHdrActive (hdrCfg isOffscreen supportsEdr : Bool) : Bool :=
+  hdrCfg && !isOffscreen && supportsEdr
+
+/-- `115 = PixelFormat::RGBA16Float`, `80 = PixelFormat::BGRA8Unorm`. -/
+def resolvePresentLayerPixelFormat (hdrActive : Bool) : Nat :=
+  if hdrActive then 115 else 80
+
+def resolvePresentLayerFramebufferOnly (forceNonFbOnly envFbOnly : Bool) : Bool :=
+  if forceNonFbOnly then false else envFbOnly
+
+def clampPresentMaxDrawableCount (requested : Nat) : Nat :=
+  max 1 (min requested 3)
+
+def resolvePresentTargetDim (drawableDim fallbackDim : Nat) : Nat :=
+  if drawableDim > 0 then drawableDim else max 1 fallbackDim
+
+def resolvePresentSdrPipelineIdx (opaqueAlpha applyGamma : Bool) : Nat :=
+  (if applyGamma then 2 else 0) + (if opaqueAlpha then 1 else 0)
+
+def resolvePresentHdrPipelineIdx (opaqueAlpha sourceIsFloat applyGamma : Bool) : Nat :=
+  (if applyGamma then 4 else 0) + (if sourceIsFloat then 2 else 0) + (if opaqueAlpha then 1 else 0)
+
+def presentBlitFastPathEligible
+    (allowBlit hasOutput useAsyncRing hdrActive fbOnly applyGamma opaqueAlpha hasSrc hasDst : Bool)
+    (srcW srcH dstW dstH srcFmt dstFmt : Nat) : Bool :=
+  allowBlit && !hasOutput && !useAsyncRing && !hdrActive && !fbOnly && !applyGamma &&
+  !opaqueAlpha && hasSrc && hasDst &&
+  srcW == dstW && srcH == dstH && srcFmt == dstFmt
+
+def asyncPresentRingNeedsRealloc
+    (curW curH curFmt reqW reqH reqFmt : Nat) (hasSlot0 : Bool) : Bool :=
+  curW != reqW || curH != reqH || curFmt != reqFmt || !hasSlot0
+
+def asyncPresentSlotBlitCompatible
+    (hasSrc hasDst hasQueue : Bool) (srcW srcH srcFmt dstW dstH dstFmt : Nat) : Bool :=
+  hasSrc && hasDst && hasQueue && srcW == dstW && srcH == dstH && srcFmt == dstFmt
+
+def shouldRefreshHudNs (nowNs lastRefreshNs minIntervalNs : Nat) : Bool :=
+  if lastRefreshNs == 0 then true
+  else nowNs ≥ lastRefreshNs && (nowNs - lastRefreshNs) ≥ minIntervalNs
+
+def hudSaturatingDelta (curr prev : Nat) : Nat :=
+  if curr ≥ prev then curr - prev else 0
+
+def hudAvgDivisor (frames : Nat) : Nat :=
+  if frames > 0 then frames else 1
+
+def hudShouldActivate (hudEnabled mtlHudEnv : Bool) : Bool :=
+  hudEnabled && mtlHudEnv
+
+theorem present_hdr_disabled_when_offscreen_or_no_edr (hdrCfg isOff edr : Bool) :
+    resolvePresentHdrActive hdrCfg true edr = false ∧
+    resolvePresentHdrActive hdrCfg isOff false = false := by
+  cases hdrCfg <;> cases isOff <;> cases edr <;> decide
+
+theorem present_max_drawable_count_in_1_3 (req : Nat) :
+    1 ≤ clampPresentMaxDrawableCount req ∧ clampPresentMaxDrawableCount req ≤ 3 := by
+  unfold clampPresentMaxDrawableCount
+  omega
+
+theorem present_target_dim_always_positive (drw fb : Nat) :
+    0 < resolvePresentTargetDim drw fb := by
+  unfold resolvePresentTargetDim
+  split <;> omega
+
+theorem present_pipeline_indices_in_bounds (opA srcF gam : Bool) :
+    resolvePresentSdrPipelineIdx opA gam < 4 ∧
+    resolvePresentHdrPipelineIdx opA srcF gam < 8 := by
+  cases opA <;> cases srcF <;> cases gam <;> decide
+
+theorem present_blit_fast_path_requires_sdr_untransformed_exact_match
+    (allowBlit hasOut useAsync hdr fbOnly gam opA hasSrc hasDst : Bool)
+    (srcW srcH dstW dstH srcFmt dstFmt : Nat)
+    (h : presentBlitFastPathEligible allowBlit hasOut useAsync hdr fbOnly gam opA
+           hasSrc hasDst srcW srcH dstW dstH srcFmt dstFmt = true) :
+    allowBlit = true ∧ hasOut = false ∧ useAsync = false ∧ hdr = false ∧
+    fbOnly = false ∧ gam = false ∧ opA = false ∧ hasSrc = true ∧ hasDst = true ∧
+    srcW = dstW ∧ srcH = dstH ∧ srcFmt = dstFmt := by
+  unfold presentBlitFastPathEligible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+  rcases h with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩
+
+theorem hud_avg_divisor_always_positive (frames : Nat) :
+    0 < hudAvgDivisor frames := by
+  unfold hudAvgDivisor
+  split <;> omega
+
+theorem hud_saturating_delta_zero_on_underflow (curr prev : Nat) (h : curr < prev) :
+    hudSaturatingDelta curr prev = 0 := by
+  unfold hudSaturatingDelta
+  have hnot : ¬(curr ≥ prev) := by omega
+  simp [hnot]
+
+theorem buggy_present_blit_ignores_hdr_refuted :
+    presentBlitFastPathEligible true false false true false false false true true
+      1280 720 1280 720 80 80 = false := by
+  decide
+
+theorem buggy_hud_div_zero_refuted :
+    hudAvgDivisor 0 = 1 ∧ hudAvgDivisor 0 ≠ 0 := by
+  decide
+
 end Dxmt9Semantics.TexturePolicyPresent

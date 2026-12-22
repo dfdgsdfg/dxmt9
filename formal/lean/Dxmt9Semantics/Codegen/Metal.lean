@@ -709,6 +709,24 @@ def emitStateTablesHeader : String :=
                Dxmt9Semantics.RectBlitClear.StretchRectPath.renderPassFallback => "StretchRectPath::RenderPassFallback",
                Dxmt9Semantics.RectBlitClear.StretchRectPath.invalid => "StretchRectPath::Invalid")
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.isSurfaceRectFullExtent
+        as "isSurfaceRectFullExtent"
+        (hasRect : "bool", left : "std::int64_t", top : "std::int64_t",
+         right : "std::int64_t", bottom : "std::int64_t",
+         w : "std::uint32_t", h : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.surfaceClearUndefinedAspectMask
+        as "surfaceClearUndefinedAspectMask"
+        (isDepthStencil : "bool", hasDepth : "bool", hasStencil : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.colorFillUsesLoadClear
+        as "colorFillUsesLoadClear"
+        (fullRectFill : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.colorFillStoreAction
+        as "colorFillStoreAction"
+        (hasResolve : "bool") -> "std::uint32_t"
+    , ""
     , "// ============================================================================"
     , "// F-BACK-1.1..1.3: MRT Blend, MULTISAMPLEMASK & AlphaToCoverage Canonicalization"
     , "// ============================================================================"
@@ -1349,6 +1367,79 @@ def emitPipelinePolicyTablesHeader : String :=
         as "surfacePromoteRetireSeq"
         (retireSeqId : "std::uint64_t", lastUsedSeqId : "std::uint64_t") -> "std::uint64_t"
         wide64
+    , ""
+    , "// Track C (3.9): Present / Async Ring / HUD Policy SSOT."
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.resolvePresentHdrActive
+        as "resolvePresentHdrActive"
+        (hdrCfg : "bool", isOffscreen : "bool", supportsEdr : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.resolvePresentLayerPixelFormat
+        as "resolvePresentLayerPixelFormat"
+        (hdrActive : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.resolvePresentLayerFramebufferOnly
+        as "resolvePresentLayerFramebufferOnly"
+        (forceNonFbOnly : "bool", envFbOnly : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.clampPresentMaxDrawableCount
+        as "clampPresentMaxDrawableCount"
+        (requested : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.resolvePresentTargetDim
+        as "resolvePresentTargetDim"
+        (drawableDim : "std::uint64_t", fallbackDim : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.resolvePresentSdrPipelineIdx
+        as "resolvePresentSdrPipelineIdx"
+        (opaqueAlpha : "bool", applyGamma : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.resolvePresentHdrPipelineIdx
+        as "resolvePresentHdrPipelineIdx"
+        (opaqueAlpha : "bool", sourceIsFloat : "bool", applyGamma : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.presentBlitFastPathEligible
+        as "presentBlitFastPathEligible"
+        (allowBlit : "bool", hasOutput : "bool", useAsyncRing : "bool",
+         hdrActive : "bool", fbOnly : "bool", applyGamma : "bool",
+         opaqueAlpha : "bool", hasSrc : "bool", hasDst : "bool",
+         srcW : "std::uint64_t", srcH : "std::uint64_t",
+         dstW : "std::uint64_t", dstH : "std::uint64_t",
+         srcFmt : "std::uint64_t", dstFmt : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.asyncPresentRingNeedsRealloc
+        as "asyncPresentRingNeedsRealloc"
+        (curW : "std::uint32_t", curH : "std::uint32_t", curFmt : "std::uint32_t",
+         reqW : "std::uint32_t", reqH : "std::uint32_t", reqFmt : "std::uint32_t",
+         hasSlot0 : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.asyncPresentSlotBlitCompatible
+        as "asyncPresentSlotBlitCompatible"
+        (hasSrc : "bool", hasDst : "bool", hasQueue : "bool",
+         srcW : "std::uint64_t", srcH : "std::uint64_t", srcFmt : "std::uint64_t",
+         dstW : "std::uint64_t", dstH : "std::uint64_t", dstFmt : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.shouldRefreshHudNs
+        as "shouldRefreshHudNs"
+        (nowNs : "std::uint64_t", lastRefreshNs : "std::uint64_t",
+         minIntervalNs : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.hudSaturatingDelta
+        as "hudSaturatingDelta"
+        (curr : "std::uint64_t", prev : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.hudAvgDivisor
+        as "hudAvgDivisor"
+        (frames : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.hudShouldActivate
+        as "hudShouldActivate"
+        (hudEnabled : "bool", mtlHudEnv : "bool") -> "bool"
     , ""
     , "}  // namespace dxmt9::pipeline::generated"
     ]

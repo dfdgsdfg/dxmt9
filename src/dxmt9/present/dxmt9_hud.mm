@@ -1,8 +1,10 @@
+// @formal-binding: domain=present lean=Dxmt9Semantics.TexturePolicyPresentSemantics
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
 #include "dxmt9_hud.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "config/config.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 
@@ -97,7 +99,7 @@ void hudRemoveLabel(id props, const char* label) noexcept {
 }
 
 std::uint64_t saturatingDelta(std::uint64_t curr, std::uint64_t prev) noexcept {
-  return curr >= prev ? (curr - prev) : 0ull;
+  return pipeline::generated::hudSaturatingDelta(curr, prev);
 }
 
 }  // namespace
@@ -118,7 +120,7 @@ std::string formatHudHeader(std::string_view version, bool airBackend, bool meta
 }
 
 std::string formatHudMetricsLine(const HudFrameMetrics& metrics) {
-  const std::uint64_t divisor = metrics.frames > 0 ? metrics.frames : 1ull;
+  const std::uint64_t divisor = pipeline::generated::hudAvgDivisor(metrics.frames);
   const std::uint64_t avgDraws = metrics.drawCalls / divisor;
   const std::uint64_t avgPasses = metrics.renderPasses / divisor;
   const std::uint64_t avgCbs = metrics.commandBuffers / divisor;
@@ -139,10 +141,7 @@ std::string formatHudMetricsLine(const HudFrameMetrics& metrics) {
 
 bool shouldRefreshHud(std::uint64_t nowNs, std::uint64_t lastRefreshNs,
                       std::uint64_t minIntervalNs) noexcept {
-  if (lastRefreshNs == 0) {
-    return true;
-  }
-  return nowNs >= lastRefreshNs && (nowNs - lastRefreshNs) >= minIntervalNs;
+  return pipeline::generated::shouldRefreshHudNs(nowNs, lastRefreshNs, minIntervalNs);
 }
 
 HudOverlay::~HudOverlay() {
@@ -152,7 +151,7 @@ HudOverlay::~HudOverlay() {
 void HudOverlay::initialize(bool hudEnabled, util::HudDetailMode detail, std::string_view version,
                             bool airBackend, bool metalFxActive, bool hdrActive) noexcept {
   shutdown();
-  if (!hudEnabled || !util::getenvFlag("MTL_HUD_ENABLED")) {
+  if (!pipeline::generated::hudShouldActivate(hudEnabled, util::getenvFlag("MTL_HUD_ENABLED"))) {
     return;
   }
   @autoreleasepool {

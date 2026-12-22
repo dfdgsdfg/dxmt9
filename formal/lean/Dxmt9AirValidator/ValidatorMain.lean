@@ -1,4 +1,5 @@
 import Dxmt9AirValidator.Parser
+import Dxmt9AirValidator.BitcodeVerify
 
 /-!
 # Certified AIR Validator — Persistent `TRACE_V1` Server (`dxmt9-shader-air-validator`)
@@ -20,8 +21,14 @@ private def handleTrace (lines : List String) : String :=
   | .error e => s!"REJECT parse: {sanitizeReason e}"
   | .ok tr =>
     match validateIrToAirWithReason tr.mode tr.preIr tr.expIr tr.air tr.witness with
-    | .ok () => "VALID"
     | .error e => s!"REJECT {sanitizeReason e}"
+    | .ok () =>
+      match tr.mtlbHex with
+      | none => "VALID"
+      | some hex =>
+        match decodeHexBytes hex >>= fun bytes => verifyMetallibMatchesAir bytes tr.air with
+        | .ok () => "VALID"
+        | .error e => s!"REJECT mtlb: {sanitizeReason e}"
 
 partial def main : IO Unit := do
   let stdin ← IO.getStdin

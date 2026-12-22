@@ -1583,7 +1583,10 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   // Pass scissorEnabled=false for this standalone clear pass so scissored
   // full-viewport clears take hardware MTLLoadActionClear instead of the
   // legacy Load+Store fill-triangle pipeline.
-  const auto facts = resolveAttachmentClearFacts(rts, ds, clear.flags, viewport, scissor,
+  const std::array<core::Handle, 4> clearRts =
+      (clear.flags & 1u) == 0u ? std::array<core::Handle, 4>{} : rts;
+  const core::Handle clearDs = (clear.flags & (2u | 4u)) == 0u ? core::Handle{} : ds;
+  const auto facts = resolveAttachmentClearFacts(clearRts, clearDs, clear.flags, viewport, scissor,
                                                  /*scissorEnabled=*/false);
   if (clearRects.empty() && canCoalescePendingClear(facts)) {
     PendingClearState pending{};
@@ -1591,12 +1594,12 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     pending.colorARGB = clear.colorARGB;
     pending.z = clear.z;
     pending.stencil = clear.stencil;
-    pending.renderTargets = rts;
-    pending.depthStencil = ds;
+    pending.colorClearOpId = (clear.flags & 1u) != 0u ? activeTraceOpId_ : 0u;
+    pending.depthClearOpId = (clear.flags & 2u) != 0u ? activeTraceOpId_ : 0u;
+    pending.stencilClearOpId = (clear.flags & 4u) != 0u ? activeTraceOpId_ : 0u;
+    pending.renderTargets = clearRts;
+    pending.depthStencil = clearDs;
     ActivePassWriteTextures writes{};
-    const std::array<core::Handle, 4> clearRts =
-        (pending.aspects & 1u) == 0u ? std::array<core::Handle, 4>{} : rts;
-    const core::Handle clearDs = (pending.aspects & (2u | 4u)) == 0u ? core::Handle{} : ds;
     PassDagHints clearHints{};
     clearHints.valid = true;
     clearHints.colorWrittenMask = (pending.aspects & 1u) != 0u ? 0xfu : 0u;

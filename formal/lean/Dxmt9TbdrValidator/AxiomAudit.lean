@@ -90,3 +90,6 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.nc_lowering_rejects_fullover_blend_enabled_witness
 #print axioms Dxmt9TbdrValidator.nc_lowering_rejects_shader_tile_slot_mismatch
 #print axioms Dxmt9TbdrValidator.nc_lowering_disjoint_subresources_pass_and_overlap_raw_reject
+#print axioms Dxmt9TbdrValidator.pos_lowering_split_self_feedback_passes
+#print axioms Dxmt9TbdrValidator.neg_lowering_same_pass_tile_written_self_sample_rejected
+#print axioms Dxmt9TbdrValidator.neg_lowering_inactive_fused_subpass_ext_sample_rejected

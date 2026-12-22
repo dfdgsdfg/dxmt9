@@ -633,3 +633,22 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.Opt.recipPow2F32Bits_involutive
 #print axioms Dxmt9Semantics.Opt.opt_div_pow2_rat_sound
 #print axioms Dxmt9Semantics.Opt.buggy_div_non_pow2_or_subnormal_recip_refuted
+
+-- Track A.3: Surface Ops (`ColorFill` / `StretchRect`) Tight-Binding
+#print axioms Dxmt9Semantics.RectBlitClear.isSurfaceRectFullExtent_false_always_true
+#print axioms Dxmt9Semantics.RectBlitClear.surfaceClearUndefinedAspectMask_bounds
+#print axioms Dxmt9Semantics.RectBlitClear.colorFillStoreAction_valid
+#print axioms Dxmt9Semantics.RectBlitClear.buggy_partial_rect_uses_load_clear_refuted
+
+-- Track C (3.9): Present / Async Ring / WSI / macdrv / HUD SSOT
+#print axioms Dxmt9Semantics.TexturePolicyPresent.present_hdr_disabled_when_offscreen_or_no_edr
+#print axioms Dxmt9Semantics.TexturePolicyPresent.present_max_drawable_count_in_1_3
+#print axioms Dxmt9Semantics.TexturePolicyPresent.present_target_dim_always_positive
+#print axioms Dxmt9Semantics.TexturePolicyPresent.present_pipeline_indices_in_bounds
+#print axioms Dxmt9Semantics.TexturePolicyPresent.present_blit_fast_path_requires_sdr_untransformed_exact_match
+#print axioms Dxmt9Semantics.TexturePolicyPresent.hud_avg_divisor_always_positive
+#print axioms Dxmt9Semantics.TexturePolicyPresent.hud_saturating_delta_zero_on_underflow
+#print axioms Dxmt9Semantics.TexturePolicyPresent.buggy_present_blit_ignores_hdr_refuted
+#print axioms Dxmt9Semantics.TexturePolicyPresent.buggy_hud_div_zero_refuted
+#print axioms Dxmt9Semantics.WsiLifecycle.plausible_objc_handle_nonzero_and_aligned
+#print axioms Dxmt9Semantics.WsiLifecycle.borrow_layer_token_forbids_zero

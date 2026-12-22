@@ -351,6 +351,17 @@ enum class SwapChainPresentRoute : std::uint8_t {
   return ((((((((((((((enabled) && (hardwareSupported))) && (((srcW) > (0u))))) && (((srcH) > (0u))))) && (((dstW) >= (srcW))))) && (((dstH) >= (srcH))))) && (((((dstW) > (srcW))) || (((dstH) > (srcH))))))) && ((!(applyGamma))));
 }
 
+// Track C (3.9): macdrv Objective-C handle & layer token guards.
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.isPlausibleObjCHandle
+[[nodiscard]] inline constexpr bool isPlausibleObjCHandle(std::uint64_t handle) noexcept {
+  return ((((handle) != (0ull))) && (((((handle) & (7ull))) == (0ull))));
+}
+
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.canBorrowLayerToken
+[[nodiscard]] inline constexpr bool canBorrowLayerToken(std::uint64_t hwnd, std::uint64_t layerToken) noexcept {
+  return ((((hwnd) != (0ull))) && (((layerToken) != (0ull))));
+}
+
 // F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution.
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.poolDefaultResetContribution
 [[nodiscard]] inline constexpr std::uint32_t poolDefaultResetContribution(std::uint32_t poolOrd, bool isImplicitContainerChild) noexcept {

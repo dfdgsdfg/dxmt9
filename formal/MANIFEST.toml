@@ -302,6 +302,8 @@ TRACE_HR 100 105 10 0 0 0
 TRACE_HR 120 105 10 1 0 57005
 TBDR_PASS 0 0 1 1 7 7 0 1 1 3 1 1 5 3 1
 TBDR_PASS 1 0 1 1 6 7 0 1 1 0 1 1 5 3 0
+PRESENT_HUD_POLICY 1 0 1 0 1 5 0 720 1 1 0 1 0 1280 720 1280 720 80 80 1280 720 80 1 1 2000 1000 500 10 3 0 1 1 4096 100 200
+PRESENT_HUD_POLICY 0 0 1 1 1 0 1920 720 0 0 0 1 0 1280 720 1280 720 80 80 640 480 80 1 1 1200 1000 500 3 10 4 1 0 4099 100 0
 """
 expected = """
 1 1280 -1 720
@@ -387,7 +389,9 @@ expected = """
 1 1 0 0 1
 0 0 11 2147500037 0
 1 6 1 1 1
-0 0 0 1 0"""
+0 0 0 1 0
+1 115 1 3 720 1 3 0 0 1 1 7 1 1 1 1
+0 80 0 1 1920 0 0 1 1 1 0 0 4 0 0 0"""
 
 [[lean_suite]]
 name = "air_validator"
@@ -410,6 +414,8 @@ required_files = [
   "Dxmt9AirValidator/NegativeControls.lean",
   "Dxmt9AirValidator/AxiomAudit.lean",
   "Dxmt9AirValidator/Parser.lean",
+  "Dxmt9AirValidator/BitcodeDecode.lean",
+  "Dxmt9AirValidator/BitcodeVerify.lean",
   "Dxmt9AirValidator/ValidatorMain.lean",
 ]
 proof_modules = [
@@ -424,6 +430,8 @@ proof_modules = [
   "Dxmt9AirValidator/ValidatorCore.lean",
   "Dxmt9AirValidator/ValidatorLemmas.lean",
   "Dxmt9AirValidator/Validator.lean",
+  "Dxmt9AirValidator/BitcodeDecode.lean",
+  "Dxmt9AirValidator/BitcodeVerify.lean",
   "Dxmt9AirValidator/NegativeControls.lean",
 ]
 check_codegen = false
@@ -932,6 +940,9 @@ generated_headers = ["src/d3d9/wire/generated/d3d9_present_params_tables.generat
 bound_sources = [
   "src/dxmt9/present/dxmt9_present_policy.hpp",
   "src/dxmt9/present/dxmt9_async_present_ring.hpp",
+  "src/dxmt9/present/dxmt9_presenter.mm",
+  "src/dxmt9/present/dxmt9_presenter_macdrv.mm",
+  "src/dxmt9/present/dxmt9_hud.mm",
   "src/d3d9/core/core_resources.cpp",
   "src/d3d9/pe/d3d9_pe_device_child_misc.cpp",
 ]
@@ -983,6 +994,8 @@ lean_modules = [
   "Dxmt9AirValidator.ValidatorCore",
   "Dxmt9AirValidator.ValidatorLemmas",
   "Dxmt9AirValidator.Validator",
+  "Dxmt9AirValidator.BitcodeDecode",
+  "Dxmt9AirValidator.BitcodeVerify",
   "Dxmt9AirValidator.NegativeControls",
   "Dxmt9MslValidator.OptOracle",
   "Dxmt9MslValidator.OptValidator",
@@ -1015,6 +1028,8 @@ bound_sources = [
   "src/dxmt9/shader/dxmt9_ffp_shaders.hpp",
   "src/dxmt9/shader/dxmt9_ffp_shaders.cpp",
   "src/dxmt9/shader/dxmt9_shader_air_emitter.cpp",
+  "src/dxmt9/shader/dxmt9_air_bitcode_writer.cpp",
+  "src/dxmt9/shader/dxmt9_shader_air_builder.cpp",
   "src/dxmt9/shader/dxmt9_shader_air_ops.cpp",
   "src/dxmt9/shader/dxmt9_shader_air_trace.cpp",
   "src/dxmt9/shader/dxmt9_shader_air_validator_client.cpp",

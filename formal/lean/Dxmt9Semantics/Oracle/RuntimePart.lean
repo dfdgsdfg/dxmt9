@@ -398,6 +398,39 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{bool01 el} {bool01 rr} {bool01 pv} {um} {rs}"
         | _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
+    | "PRESENT_HUD_POLICY" =>
+      -- PRESENT_HUD_POLICY <hdrCfg> <isOff> <edr> <forceNonFb> <envFb> <reqDraw>
+      --   <drwDim> <fbDim> <opA> <srcF> <gam> <allowB> <useAsync>
+      --   <srcW> <srcH> <dstW> <dstH> <srcFmt> <dstFmt> <curW> <curH> <curFmt>
+      --   <hasS0> <hasQ> <nowNs> <lastNs> <minIv> <curr> <prev> <frames>
+      --   <hudEn> <envHud> <handle> <hwnd> <layerTok>
+      if toks.size == 36 then
+        let rest := toks.toList.drop 1
+        if rest.all (fun s => s.toNat?.isSome) then
+          let arg (i : Nat) : Nat := (toks[i]!.toNat?).getD 0
+          let hdrAct := resolvePresentHdrActive (arg 1 != 0) (arg 2 != 0) (arg 3 != 0)
+          let lfmt := resolvePresentLayerPixelFormat hdrAct
+          let fbOnly := resolvePresentLayerFramebufferOnly (arg 4 != 0) (arg 5 != 0)
+          let maxDraw := clampPresentMaxDrawableCount (arg 6)
+          let tgtDim := resolvePresentTargetDim (arg 7) (arg 8)
+          let sdrIdx := resolvePresentSdrPipelineIdx (arg 9 != 0) (arg 11 != 0)
+          let hdrIdx := resolvePresentHdrPipelineIdx (arg 9 != 0) (arg 10 != 0) (arg 11 != 0)
+          let blitOk := presentBlitFastPathEligible (arg 12 != 0) (arg 2 != 0) (arg 13 != 0) hdrAct
+                          fbOnly (arg 11 != 0) (arg 9 != 0) true true
+                          (arg 14) (arg 15) (arg 16) (arg 17) (arg 18) (arg 19)
+          let realloc := asyncPresentRingNeedsRealloc (arg 20) (arg 21) (arg 22)
+                           (arg 14) (arg 15) (arg 18) (arg 23 != 0)
+          let asyncOk := asyncPresentSlotBlitCompatible true true (arg 24 != 0)
+                           (arg 14) (arg 15) (arg 18) (arg 16) (arg 17) (arg 19)
+          let hudRef := shouldRefreshHudNs (arg 25) (arg 26) (arg 27)
+          let hudDel := hudSaturatingDelta (arg 28) (arg 29)
+          let hudDiv := hudAvgDivisor (arg 30)
+          let hudAct := hudShouldActivate (arg 31 != 0) (arg 32 != 0)
+          let objcOk := isPlausibleObjCHandle (arg 33)
+          let brwOk := canBorrowLayerToken (arg 34) (arg 35)
+          s!"{bool01 hdrAct} {lfmt} {bool01 fbOnly} {maxDraw} {tgtDim} {sdrIdx} {hdrIdx} {bool01 blitOk} {bool01 realloc} {bool01 asyncOk} {bool01 hudRef} {hudDel} {hudDiv} {bool01 hudAct} {bool01 objcOk} {bool01 brwOk}"
+        else "ERR"
+      else "ERR"
     | _ => "__DXMT9_UNHANDLED__"
   if res == "__DXMT9_UNHANDLED__" then none else some res
 
