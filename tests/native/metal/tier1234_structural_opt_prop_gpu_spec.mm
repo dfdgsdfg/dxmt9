@@ -192,9 +192,10 @@ void testSsaIrCseFmaAndAgxMslOpts() {
   check(sawMad, "Add(Mul(a,b), c) must fuse into TernaryKind::Mad");
 
   // 2) Single shared exp() in dynamic fog tail + Fetch4 LICM hoisting in MSL.
+  // D3D9 FFP fog applies to ps_1_x..2_x only (`pixelShaderAllowsFfpFog`); ps_3_0+ gates it off.
   IrModule fogMod;
   fogMod.stage = d3d9bc::D3DShaderStage::Pixel;
-  fogMod.major = 3u;
+  fogMod.major = 2u;
   fogMod.minor = 0u;
   BasicBlock fogBb0;
   fogBb0.id = BlockId{0u};

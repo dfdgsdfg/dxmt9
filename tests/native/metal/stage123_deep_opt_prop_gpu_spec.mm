@@ -242,8 +242,10 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
     out0.type = ValueType::f32Ty(4u);
     powMod.outputs.push_back(out0);
     const ValueId x = emit(ValueType::f32Ty(4u), LoadConstFloat{0u, std::nullopt});
+    // R-VERIF-28.3: Pow(base, 2.0f) -> Mul(base, base) requires proven base >= 0.0f.
+    const ValueId absX = emit(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, x});
     const ValueId two = emit(ValueType::f32Ty(4u), ConstFloat4{{2.0f, 2.0f, 2.0f, 2.0f}});
-    const ValueId pw = emit(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, x, two});
+    const ValueId pw = emit(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, absX, two});
     (void)emit(ValueType::voidTy(), StoreOutput{OutputId{0u}, pw});
 
     optimizeSsaIr(powMod);
@@ -259,6 +261,45 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
       }
     }
     require(!sawPow && sawMul, "Pow(x, 2.0f) must strength-reduce to Mul(x, x)");
+
+    // Negative control (R-VERIF-28.3): unguarded Pow(unknown, 2.0f) must stay Pow.
+    IrModule negPowMod{};
+    negPowMod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    negPowMod.major = 3u;
+    negPowMod.minor = 0u;
+    BasicBlock negBb0;
+    negBb0.id = BlockId{0u};
+    negBb0.terminator = Return{};
+    negPowMod.blocks.push_back(std::move(negBb0));
+    negPowMod.structuredBody.push_back(BlockNode{BlockId{0u}});
+    negPowMod.outputs.push_back(out0);
+    auto emitNeg = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(negPowMod.instructions.size());
+      IrInstruction inst;
+      inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
+      inst.type = ty;
+      inst.payload = std::move(p);
+      negPowMod.instructions.push_back(std::move(inst));
+      negPowMod.blocks[0].instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId nx = emitNeg(ValueType::f32Ty(4u), LoadConstFloat{0u, std::nullopt});
+    const ValueId ntwo = emitNeg(ValueType::f32Ty(4u), ConstFloat4{{2.0f, 2.0f, 2.0f, 2.0f}});
+    const ValueId npw = emitNeg(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, nx, ntwo});
+    (void)emitNeg(ValueType::voidTy(), StoreOutput{OutputId{0u}, npw});
+    optimizeSsaIr(negPowMod);
+    require(verifyIr(negPowMod).has_value(), "Stage 3A unguarded Pow SSA IR must verify");
+    bool negSawPow = false;
+    bool negSawMul = false;
+    for (const auto& inst : negPowMod.instructions) {
+      if (!inst.dead) {
+        if (const auto* bin = std::get_if<BinaryOp>(&inst.payload)) {
+          if (bin->op == BinaryKind::Pow) negSawPow = true;
+          if (bin->op == BinaryKind::Mul) negSawMul = true;
+        }
+      }
+    }
+    require(negSawPow && !negSawMul, "unguarded Pow(unknown, 2.0f) must not reduce to Mul");
   }
 
   // 2) Live Metal 4 GPU verification of Direct AIR metallibs for:
