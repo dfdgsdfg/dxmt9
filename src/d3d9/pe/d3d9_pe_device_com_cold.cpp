@@ -1272,7 +1272,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         recorderState_.peBindingView.vdecl = validated.wire();
       });
     } else if constexpr (category == Category::vertexDeclaration) {
-      DWORD capturedFvf = 0u;
+      std::uint32_t capturedFvf = 0u;
       const bool fvfSupersedes =
           snapshot.categories().fvf().get(0u, capturedFvf) && capturedFvf != 0u;
       values.forEach([&](std::size_t, auto value) {
@@ -1422,7 +1422,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
     poisonStateBlockTransaction();
     return D3DERR_DEVICELOST;
   }
-  DWORD capturedFvfForVdecl = 0u;
+  std::uint32_t capturedFvfForVdecl = 0u;
   const bool fvfSupersedesVdecl =
       snapshot.categories().fvf().get(0u, capturedFvfForVdecl) && capturedFvfForVdecl != 0u;
   if (!fvfSupersedesVdecl && snapshot.hasVdecl() &&

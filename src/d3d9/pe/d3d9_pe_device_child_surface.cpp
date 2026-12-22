@@ -384,7 +384,6 @@ public:
     return freePrivateData(privateData_, guid, "surface", this);
   }
   DWORD STDMETHODCALLTYPE SetPriority(DWORD newPriority) noexcept override {
-    const DWORD previous = priorityShadow_;
     // Surfaces obtained from a parent texture / cube / volume container are
     // never priority-writeable — the parent owns the priority. Standalone
     // surfaces (CreateOffscreenPlainSurface, CreateRenderTarget) honor the
