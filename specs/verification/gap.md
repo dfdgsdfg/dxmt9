@@ -25,7 +25,8 @@ subresource `(mip, slice)` bitmask granularity across `LOS`/`DC`/`DD2`/`MO2`/`MC
 `tileWritten` + `isActiveLogicalColorSubMask` self-feedback safety, and 8-slot `logToPhys` +
 bound PSO `[[color(k)]]` slot linkage in `MD2`), achieving zero rejections under
 `DXMT9_CERTIFY_TBDR=strict` across all 72+ DirectWire scenarios in
-`dxmt9-direct-wire-metal-oracle-spec` and `dxmt9-semantics-metal-gpu-oracle-spec`) +
+`dxmt9-direct-wire-metal-oracle-spec`, `dxmt9-pass-lowering-certified-gpu-oracle-spec`, and
+`dxmt9-semantics-metal-gpu-oracle-spec`) +
 `Dxmt9CrossValidator` (`28` core-only theorems, `CROSS_TRACE_V1`, 5-stage composition theorem
 linking D3DBC/ABI/AIR/MSL/TBDR with `irFusedReplacementValid` discharged directly by
 `validateCrossBundle_sound`, tightened `analyzeShaderUsageForTbdr` in
@@ -38,8 +39,9 @@ API/internal constant SSOT (`formal/specs/d3d9_api_constants.toml` generating
 kernels, single-source Metal 4 emission helpers,
 core pass-lowering and present files registered under `@formal-binding` in `formal/MANIFEST.toml`,
 runtime gate `DXMT9_CERTIFY_TBDR=strict`, and
-10-mode Ephyra `tbdr_chunk_certified` fuzzing, `16` zero-drift generated headers). Domain-specific formal gaps live in
-their owning `specs/<domain>/gap.md`.
+10-mode Ephyra `tbdr_chunk_certified` fuzzing, `16` zero-drift Lean generated headers / `24`
+total `.generated.*` artifacts — 16 Lean semantic + 1 API constants + 7 `.generated.inc`).
+Domain-specific formal gaps live in their owning `specs/<domain>/gap.md`.
 
 ## Active Verification Gaps
 
@@ -48,5 +50,5 @@ their owning `specs/<domain>/gap.md`.
 | GPU/Wine multi-title qualification | partial | Broaden multi-title Wine wild correctness and matched observer-off benchmarks beyond unit/Metal 4 oracle checks (see [DirectWireEncode gap](../backend/direct-wire-encode/gap.md)). | `R-VERIF-1.7`–`1.8`, `R-BACK-45.14` |
 | Discovery provenance | partial | Adapter and seed parity, receipt fields and graduation links are audited. Rebuilding a dirty campaign from source and verifying instrumented binary identity still require local artifacts. | `R-VERIF-8.1`, `8.6`–`8.9` |
 | Cost-guided search | partial | [Schedule search](../../tests/verification/fuzz/README.md#search-temporal-schedules) covers query, queue, resource, present, buffer and queued attachment costs under controlled service. TLC trace projection covers `query`, `pass`/`TBDR`, `present`, `queue`, and `buffer`/`stream` families; remaining models need live TLC replay mappings. | `R-VERIF-6.8`, `6.9`, `8.10`–`8.13` |
-| Offline AGX disassembly audit (`dxmt9-shader-agx-audit`) | partial | Covers G13 compiler-emitted instruction shape only; runtime GPU pixel verification (`shader_runner_dxmt9`), non-G13 GPUs, and Xcode counter gates remain separate. | `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12` |
+| Offline AGX disassembly audit (`dxmt9-shader-agx-audit`) | partial | Covers G13 compiler-emitted instruction shape for both MSL and Direct AIR manifest cases (plus `_agc.main.constant_program` uniform-half checks in the batch gate); runtime GPU pixel verification (`shader_runner_dxmt9`), non-G13 GPUs, and Xcode counter gates remain separate. | `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12` |
 | Optional Ephyra + lightweight Z3 IR/key validation | planned | Replace upstream LLVM Alive2 plan with optional zero-LLVM Python `z3-solver` checks: `dxmt9::ir` bit/mask translation validation paired with Ephyra and bitfield cache-key `UNSAT` checks, graduating findings to `tests/native/`. | `R-VERIF-6.5`, `R-VERIF-8.14`, `R-VERIF-28` |

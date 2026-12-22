@@ -3,7 +3,9 @@
 ring_lean_differential_prop_spec = executable(
   'dxmt9-ring-lean-differential-spec',
   'ring_lean_differential_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
 )
 test('dxmt9-ring-lean-differential-spec', ring_lean_differential_prop_spec,
      args: [join_paths(meson.project_source_root(),

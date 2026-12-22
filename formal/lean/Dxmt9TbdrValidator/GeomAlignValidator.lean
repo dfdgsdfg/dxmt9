@@ -122,8 +122,8 @@ def expectedFullscreenCovered (isStrip : Bool) (w h cullMode : Nat) (pts : List 
   else if cullMode != kD3DCULL_NONE && cullMode != kD3DCULL_CW && cullMode != kD3DCULL_CCW then false
   else if !pts.all (fun p => ratIsFinite p.x && ratIsFinite p.y) then false
   else
-    let x0 : PsRat := ratNorm 5001 10000   -- 0.5 + 1e-4
-    let y0 : PsRat := ratNorm 5001 10000
+    let x0 : PsRat := ratNorm 1 2
+    let y0 : PsRat := ratNorm 1 2
     let x1 : PsRat := ratNorm ((w : Int) * 20 - 9) 20  -- W - 0.45
     let y1 : PsRat := ratNorm ((h : Int) * 20 - 9) 20  -- H - 0.45
     let corners : List GeomPt := [
@@ -185,7 +185,7 @@ def expectedFullscreenCovered (isStrip : Bool) (w h cullMode : Nat) (pts : List 
                   if convexPos then ratIsNonNeg e0 && ratIsNonNeg e1 && ratIsNonNeg e2 && ratIsNonNeg e3
                   else ratIsNonPos e0 && ratIsNonPos e1 && ratIsNonPos e2 && ratIsNonPos e3)
               else
-                corners.all (fun c => pointInTriRat a0 a1 a2 c || pointInTriRat b0 b1 b2 c)
+                false
 
 def validateGeomAlignWithReason (tr : GeomAlignTrace) : Except String Unit := do
   let expAlpha := expectedAlphaAlways tr.alphaTestEnable tr.alphaFunc

@@ -35,6 +35,7 @@ enum class ConfigKeyNamespace : std::uint8_t {
     case ConfigKeyNamespace::DxmtExcluded:
       return false;
     case ConfigKeyNamespace::Unknown:
+      return false;
     default:
       return false;
   }
@@ -144,10 +145,10 @@ enum class AppProfileId : std::uint8_t {
     return static_cast<std::uint32_t>(0u);
   } else {
     if (ignoreLockBounds) {
-      return static_cast<std::uint32_t>(((descSize) > (offset) ? ((descSize) - (offset)) : 0u));
+      return static_cast<std::uint32_t>((static_cast<std::uint64_t>(descSize) > static_cast<std::uint64_t>(offset) ? (static_cast<std::uint64_t>(descSize) - static_cast<std::uint64_t>(offset)) : 0ull));
     } else {
       if ((reqSize) == (0u)) {
-        return static_cast<std::uint32_t>(((descSize) > (offset) ? ((descSize) - (offset)) : 0u));
+        return static_cast<std::uint32_t>((static_cast<std::uint64_t>(descSize) > static_cast<std::uint64_t>(offset) ? (static_cast<std::uint64_t>(descSize) - static_cast<std::uint64_t>(offset)) : 0ull));
       } else {
         return static_cast<std::uint32_t>(reqSize);
       }
@@ -211,7 +212,7 @@ enum class FloatEmulationMode : std::uint8_t {
 // @lean-extracted: Dxmt9Semantics.ConfigPrecedence.viewportCoversAttachment
 [[nodiscard]] inline constexpr bool viewportCoversAttachment(std::uint32_t vpX, std::uint32_t vpY, std::uint32_t vpW, std::uint32_t vpH, std::uint32_t surfW, std::uint32_t surfH, bool lenientClear) noexcept {
   if (lenientClear) {
-    return ((((((((vpX) <= (8u))) && (((vpY) <= (8u))))) && (((((((vpX) + (vpW))) + (8u))) >= (surfW))))) && (((((((vpY) + (vpH))) + (8u))) >= (surfH))));
+    return ((((((((vpX) <= (8u))) && (((vpY) <= (8u))))) && ((((static_cast<std::uint64_t>((static_cast<std::uint64_t>(vpX) + static_cast<std::uint64_t>(vpW))) + static_cast<std::uint64_t>(8u))) >= (surfW))))) && ((((static_cast<std::uint64_t>((static_cast<std::uint64_t>(vpY) + static_cast<std::uint64_t>(vpH))) + static_cast<std::uint64_t>(8u))) >= (surfH))));
   } else {
     return ((((((((vpX) == (0u))) && (((vpY) == (0u))))) && (((vpW) >= (surfW))))) && (((vpH) >= (surfH))));
   }
@@ -224,8 +225,8 @@ enum class FloatEmulationMode : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.ConfigPrecedence.effectiveBufferLockFlags
 [[nodiscard]] inline constexpr std::uint32_t effectiveBufferLockFlags(std::uint32_t rawFlags, bool allowDiscard) noexcept {
-  if (((!(allowDiscard))) && (((((2u) == 0u ? (((8192u) == 0u ? 0u : ((rawFlags) / (8192u)))) : ((((8192u) == 0u ? 0u : ((rawFlags) / (8192u)))) % (2u)))) == (1u)))) {
-    return static_cast<std::uint32_t>(((rawFlags) > (8192u) ? ((rawFlags) - (8192u)) : 0u));
+  if (((!(allowDiscard))) && (((((static_cast<std::uint64_t>(2u)) == 0ull ? static_cast<std::uint64_t>(((static_cast<std::uint64_t>(8192u)) == 0ull ? 0ull : (static_cast<std::uint64_t>(rawFlags) / static_cast<std::uint64_t>(8192u)))) : (static_cast<std::uint64_t>(((static_cast<std::uint64_t>(8192u)) == 0ull ? 0ull : (static_cast<std::uint64_t>(rawFlags) / static_cast<std::uint64_t>(8192u)))) % static_cast<std::uint64_t>(2u)))) == (1u)))) {
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(rawFlags) > static_cast<std::uint64_t>(8192u) ? (static_cast<std::uint64_t>(rawFlags) - static_cast<std::uint64_t>(8192u)) : 0ull));
   } else {
     return static_cast<std::uint32_t>(rawFlags);
   }
@@ -268,7 +269,7 @@ template <typename T>
 
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.computeAvailableTextureMem
 [[nodiscard]] inline constexpr std::uint32_t computeAvailableTextureMem(std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes) noexcept {
-  return static_cast<std::uint32_t>((((static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * static_cast<std::uint64_t>(1048576ull))) > (usedBytes) ? (((static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * static_cast<std::uint64_t>(1048576ull))) - (usedBytes)) : 0ull));
+  return static_cast<std::uint32_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * static_cast<std::uint64_t>(1048576ull))) > static_cast<std::uint64_t>(usedBytes) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * static_cast<std::uint64_t>(1048576ull))) - static_cast<std::uint64_t>(usedBytes)) : 0ull));
 }
 
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.allowsDefaultPoolVidmemAlloc

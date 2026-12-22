@@ -6,7 +6,7 @@
 //
 // Lives in its own TU rather than alongside the dxmt9c_* dispatch thunks
 // because the slot is not part of the generated device_c bridge — it is
-// reserved at a fixed positional index (slot 4) that does not drift when
+// reserved at a fixed positional index (slot 0) that does not drift when
 // dxmt9c_* prototypes are added or removed. The handler is wired into
 // __wine_unix_call_funcs[] / __wine_unix_call_wow64_funcs[] from
 // src/winemetal/unix/winemetal_unix.cpp.

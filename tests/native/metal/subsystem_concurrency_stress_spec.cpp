@@ -180,6 +180,81 @@ void runSegmentedSlotTableConcurrencyStress(std::uint64_t totalEntries) {
   }
 }
 
+void runDualComParentEdgeConcurrencyStress(std::uint64_t itersPerThread) {
+  // Exercise concurrent 0<->1 public parent-edge transitions alongside private
+  // acquire/release and a reentrant private-release during releaseParents.
+  DualComLifetime lifetime(0u, 2u);
+  std::atomic<std::int64_t> parentRefs{0};
+  std::atomic<std::uint64_t> destroyCount{0u};
+  std::atomic<std::uint64_t> acquireEdgeCount{0u};
+  std::atomic<std::uint64_t> releaseEdgeCount{0u};
+  std::atomic<bool> violatedInvariant{false};
+
+  std::array<std::thread, 4> workers;
+  for (std::size_t t = 0u; t < workers.size(); ++t) {
+    workers[t] = std::thread([&, t] {
+      for (std::uint64_t i = 0u; i < itersPerThread; ++i) {
+        if (((i + t) & 1u) == 0u) {
+          // Each thread pairs its own acquire with its own release, so while
+          // this thread holds a public ref, parentRefs must be strictly > 0.
+          (void)lifetime.acquirePublicWithParents([&]() noexcept {
+            const auto prev = parentRefs.fetch_add(1, std::memory_order_acq_rel);
+            if (prev != 0) violatedInvariant.store(true, std::memory_order_release);
+            acquireEdgeCount.fetch_add(1u, std::memory_order_relaxed);
+          });
+          if (parentRefs.load(std::memory_order_acquire) != 1) {
+            violatedInvariant.store(true, std::memory_order_release);
+          }
+          (void)lifetime.releasePublicWithParents(
+              [&]() noexcept {
+                const auto prev = parentRefs.fetch_sub(1, std::memory_order_acq_rel);
+                if (prev != 1) violatedInvariant.store(true, std::memory_order_release);
+                releaseEdgeCount.fetch_add(1u, std::memory_order_relaxed);
+              },
+              [&]() noexcept { destroyCount.fetch_add(1u, std::memory_order_relaxed); });
+        } else {
+          (void)lifetime.transition(DualComAction::AcquirePrivate);
+          if (!lifetime.tryReleasePrivateNonTerminal()) {
+            const auto rel = lifetime.transition(DualComAction::ReleasePrivate);
+            if (rel.destroy) destroyCount.fetch_add(1u, std::memory_order_relaxed);
+          }
+        }
+      }
+    });
+  }
+  for (auto& w : workers)
+    w.join();
+
+  require(!violatedInvariant.load(std::memory_order_acquire),
+          "DualComLifetime parent edge underflow or missing hold during public ref");
+  require(destroyCount.load() == 0u,
+          "DualComLifetime parent-edge stress destroyed object while private refs held");
+  require(parentRefs.load(std::memory_order_acquire) == 0,
+          "DualComLifetime parentRefs leaked after concurrent 0<->1 churn");
+  require(acquireEdgeCount.load() == releaseEdgeCount.load(),
+          "DualComLifetime acquire/release parent edge count mismatch");
+
+  // Reentrant private release inside releaseParents must NOT destroy before
+  // releasePublicWithParents returns and releases its parent-edge lock.
+  DualComLifetime reentrant(1u, 1u);
+  bool reentrantDestroyedEarly = false;
+  bool reentrantDestroyedAtEnd = false;
+  std::int64_t reentrantParent = 1;
+  (void)reentrant.releasePublicWithParents(
+      [&]() noexcept {
+        --reentrantParent;
+        if (!reentrant.tryReleasePrivateNonTerminal()) {
+          const auto rel = reentrant.transition(DualComAction::ReleasePrivate);
+          reentrantDestroyedEarly = rel.destroy;
+        }
+      },
+      [&]() noexcept { reentrantDestroyedAtEnd = true; });
+  require(reentrantParent == 0 && !reentrantDestroyedEarly && reentrantDestroyedAtEnd,
+          "reentrant private release during releaseParents must defer destruction");
+  require(reentrant.publicRefs() == 0u && reentrant.privateRefs() == 0u,
+          "reentrant DualComLifetime must end at (0, 0)");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -191,6 +266,7 @@ int main(int argc, char** argv) {
     }
   }
   runDualComConcurrencyStress(iters);
+  runDualComParentEdgeConcurrencyStress(iters);
   runSubresourceAndCacheConcurrencyStress(iters);
   runSegmentedSlotTableConcurrencyStress(iters);
   std::printf("subsystem_concurrency_stress_spec ok (iters=%llu)\n",

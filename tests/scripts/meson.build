@@ -60,10 +60,21 @@ test('dxmt9-ephyra-manifest-check', python3,
 test('dxmt9-formal-manifest-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/verify/cli.py'), 'audit-bindings'],
      suite: ['verification', 'audits', 'scripts'])
+test('dxmt9-api-constants-drift-audit', python3,
+     args: [join_paths(meson.project_source_root(), 'formal/generator/generate.py'),
+            '--check', '--constants'],
+     suite: ['verification', 'audits', 'scripts'])
 test('dxmt9-tla-tri-oracle-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/verify_tla_tri_oracle.py'),
-            '--offline-traces', '--build-dir', meson.project_build_root()],
-     suite: ['verification', 'audits', 'scripts'])
+            '--offline-traces', '--run-cpp', '--build-dir', meson.project_build_root()],
+     depends: [
+       ring_lean_differential_prop_spec,
+       state_lean_differential_prop_spec,
+       formal_lean_differential_prop_spec,
+       semantics_lean_differential_prop_spec,
+     ],
+     suite: ['verification', 'audits', 'scripts'],
+     timeout: 120)
 test('dxmt9-test-verify-orchestrator', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_verify_orchestrator.py')],
      suite: ['verification', 'scripts', 'cpu'])
@@ -513,6 +524,9 @@ test('dxmt9-applegpu-pin', python3,
 test('dxmt9-shader-agx-manifest-check', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/check_shader_agx_manifest.py')],
      suite: ['shader', 'audits', 'scripts'])
+test('dxmt9-staging-build-parity-test', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_staging_build_parity.py')],
+     suite: ['scripts', 'cpu'])
 test('dxmt9-test-check-shader-agx-manifest', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_check_shader_agx_manifest.py')],
      suite: ['shader', 'scripts', 'cpu'])

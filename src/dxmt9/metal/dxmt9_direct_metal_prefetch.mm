@@ -520,26 +520,10 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     return reject(SubpassFusionDiagReason::RejectPrimCount);
   }
 
-  // Resolve readable buffer slice helper (snapshot first, then live UMA pool record).
+  // Resolve readable buffer slice helper (overrides -> snapshot -> immutable pool record).
   auto resolveReadableBuffer = [&](core::Handle h, std::uint64_t byteOffset,
                                    const std::byte*& outPtr, std::size_t& outSize) noexcept {
-    outPtr = nullptr;
-    outSize = 0u;
-    if (!h) return;
-    for (const auto& snap : bufferSnapshots) {
-      if (snap.buffer == h && snap.contentsAddress != 0u && snap.size >= byteOffset) {
-        outPtr =
-            reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(snap.contentsAddress)) +
-            byteOffset;
-        outSize = static_cast<std::size_t>(snap.size - byteOffset);
-        return;
-      }
-    }
-    const auto* bufRec = findCachedBuffer(h.value);
-    if (bufRec && bufRec->contents != nullptr && bufRec->desc.size >= byteOffset) {
-      outPtr = static_cast<const std::byte*>(bufRec->contents) + byteOffset;
-      outSize = static_cast<std::size_t>(bufRec->desc.size - byteOffset);
-    }
+    resolveReadableBufferForGeometryProof(h, bufferSnapshots, byteOffset, outPtr, outSize);
   };
 
   // Resolve stream-0 vertex bytes and optional index bytes for geometry 1:1 proof.
@@ -714,6 +698,53 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   return out;
 }
 
+void MetalDirectBackendOps::resolveReadableBufferForGeometryProof(
+    core::Handle h, std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+    std::uint64_t byteOffset, const std::byte*& outPtr, std::size_t& outSize) const noexcept {
+  outPtr = nullptr;
+  outSize = 0u;
+  if (!h) return;
+  for (std::size_t idx = inStreamBufferOverrides_.size(); idx > 0u; --idx) {
+    const auto& ov = inStreamBufferOverrides_[idx - 1u];
+    if (ov.buffer != h) continue;
+    if (!ov.isSliceOverride) {
+      if (ov.contentsAddress != 0u && byteOffset <= ov.size) {
+        outPtr =
+            reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(ov.contentsAddress)) +
+            byteOffset;
+        outSize = static_cast<std::size_t>(ov.size - byteOffset);
+      }
+      return;
+    }
+    if (byteOffset >= ov.dstOffset && byteOffset - ov.dstOffset < ov.size &&
+        ov.contentsAddress != 0u) {
+      const std::uint64_t delta = byteOffset - ov.dstOffset;
+      outPtr = reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(ov.contentsAddress)) +
+               delta;
+      outSize = static_cast<std::size_t>(ov.size - delta);
+      return;
+    }
+    // Fail closed instead of reading stale snapshot/pool data past a slice override.
+    return;
+  }
+  for (const auto& snap : bufferSnapshots) {
+    if (snap.buffer != h) continue;
+    if (snap.contentsAddress != 0u && snap.size >= byteOffset) {
+      outPtr =
+          reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(snap.contentsAddress)) +
+          byteOffset;
+      outSize = static_cast<std::size_t>(snap.size - byteOffset);
+    }
+    return;
+  }
+  const auto* bufRec = findCachedBuffer(h.value);
+  if (bufRec && bufRec->contents != nullptr && !bufRec->hasVersionedBacking() &&
+      (bufRec->desc.usage & core::UsageDynamic) == 0u && bufRec->desc.size >= byteOffset) {
+    outPtr = static_cast<const std::byte*>(bufRec->contents) + byteOffset;
+    outSize = static_cast<std::size_t>(bufRec->desc.size - byteOffset);
+  }
+}
+
 std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     const DirectEncodeState& s, std::uint32_t recordType,
     const D9CCommandChunkWireDrawHeader& drawHeader,
@@ -756,6 +787,10 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
   if (!stateEligible) {
     return 0u;
   }
+  if (convert::generated::alphaToCoverageEnabled(s.renderStates[RS_ADAPTIVETESS_Y],
+                                                 s.renderStates[RS_POINTSIZE])) {
+    return 0u;
+  }
 
   // Wire primitiveType is 1-based D3DPRIMITIVETYPE (4=TRIANGLELIST, 5=TRIANGLESTRIP).
   const bool isTriList = (drawHeader.primitiveType == 4u /* D3DPT_TRIANGLELIST */);
@@ -783,12 +818,14 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
       s.renderStates[RS_SEPARATE_ALPHA_BLEND_ENABLE], s.renderStates[RS_SRC_BLEND_ALPHA],
       s.renderStates[RS_DEST_BLEND_ALPHA], s.renderStates[RS_BLEND_OP_ALPHA]);
   std::uint32_t rtW = 0u, rtH = 0u;
+  std::uint32_t maxSampleCount = 1u;
   std::uint8_t eligibleRtMask = 0u;
   for (std::uint8_t i = 0u; i < 4u; ++i) {
     const core::Handle rtHdl = s.renderTargets[i];
     if (!rtHdl) continue;
     const auto* surf = findCachedSurface(rtHdl.value);
     if (!surf || !surf->texture || surf->desc.depthStencil) continue;
+    maxSampleCount = std::max(maxSampleCount, core::sampleCount(surf->desc.multiSampleType));
     if (rtW == 0u) {
       rtW = surf->desc.width;
       rtH = surf->desc.height;
@@ -807,6 +844,7 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
     if (dsSurf && dsSurf->texture && dsSurf->desc.depthStencil &&
         convert::formatHasDepthAspect(dsSurf->desc.format)) {
       hasDepthSurface = true;
+      maxSampleCount = std::max(maxSampleCount, core::sampleCount(dsSurf->desc.multiSampleType));
       const bool writesDepthAlways = generated::tbdrDrawFullscreenDepthEligible(
           stateEligible, true, s.renderStates[RS_Z_ENABLE], s.renderStates[RS_Z_WRITE_ENABLE],
           s.renderStates[RS_Z_FUNC]);
@@ -826,6 +864,10 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
         }
       }
     }
+  }
+  if (maxSampleCount > 1u && convert::generated::multisampleMaskActive(
+                                 maxSampleCount, s.renderStates[RS_MULTISAMPLE_MASK])) {
+    return 0u;
   }
   std::uint8_t candidateMask = static_cast<std::uint8_t>(
       generated::tbdrDrawFullscreenColorMask(
@@ -892,23 +934,7 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
   // Resolve readable vertex/index bytes.
   auto resolveReadableBuffer = [&](core::Handle h, std::uint64_t byteOffset,
                                    const std::byte*& outPtr, std::size_t& outSize) noexcept {
-    outPtr = nullptr;
-    outSize = 0u;
-    if (!h) return;
-    for (const auto& snap : bufferSnapshots) {
-      if (snap.buffer == h && snap.contentsAddress != 0u && snap.size >= byteOffset) {
-        outPtr =
-            reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(snap.contentsAddress)) +
-            byteOffset;
-        outSize = static_cast<std::size_t>(snap.size - byteOffset);
-        return;
-      }
-    }
-    const auto* bufRec = findCachedBuffer(h.value);
-    if (bufRec && bufRec->contents != nullptr && bufRec->desc.size >= byteOffset) {
-      outPtr = static_cast<const std::byte*>(bufRec->contents) + byteOffset;
-      outSize = static_cast<std::size_t>(bufRec->desc.size - byteOffset);
-    }
+    resolveReadableBufferForGeometryProof(h, bufferSnapshots, byteOffset, outPtr, outSize);
   };
 
   const std::byte* vertexBytes = nullptr;
@@ -1366,12 +1392,19 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         auto key = pipeline::makeDirectShaderVariantKey(keyInput);
         const bool isPointPrim = (drawHdr.primitiveType == 1u);
         shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
-        if (shouldTrimVsOut(vsRef.hash, psRef.hash) && psUsagePtr->hasPsLiveness) {
-          resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
-                              ? psUsagePtr->psLivenessWithFog
-                              : psUsagePtr->psLivenessNoFog;
-          resolvedVsOut.pointSize = isPointPrim;
-        } else if (psUsagePtr->hasPsLiveness) {
+        if (shouldTrimVsOut(vsRef.hash, psRef.hash)) {
+          if (currentState.pixelShader && psUsagePtr->hasPsLiveness) {
+            resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
+                                ? psUsagePtr->psLivenessWithFog
+                                : psUsagePtr->psLivenessNoFog;
+            resolvedVsOut.pointSize = isPointPrim;
+          } else if (!currentState.pixelShader && psRef.pixelKey() != nullptr) {
+            resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(
+                *psRef.pixelKey(), currentState.nonNullTextureMask, key.fogActive,
+                debug::disableFog());
+            resolvedVsOut.pointSize = isPointPrim;
+          }
+        } else if (currentState.pixelShader && psUsagePtr->hasPsLiveness) {
           resolvedVsOut = shaders::mergeUntrimmedVsOutLayout(psUsagePtr->psLivenessNoFog);
         }
         key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
@@ -1470,9 +1503,24 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             layout.vertexDecl.streams[sidx].stride = currentState.streams[sidx].stride;
           }
           FlatDrawStateRecord hot{};
-          for (u32 rs : std::array<u32, 13>{7, 9, 14, 15, 22, 23, 24, 25, 27, 28, 35, 137, 140}) {
+          constexpr u32 renderKeys[]{
+              7,   8,   9,   14,  15,  16,  19,  20,  22,  23,  24,  25,  26,  27,  28,  29,  34,
+              35,  36,  37,  38,  48,  52,  53,  54,  55,  56,  57,  58,  59,  60,  128, 129, 130,
+              131, 132, 133, 134, 135, 136, 137, 139, 140, 141, 142, 143, 145, 146, 147, 148, 151,
+              152, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 166, 167, 168, 170, 171, 172,
+              173, 174, 175, 176, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190,
+              191, 192, 193, 194, 195, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209};
+          for (u32 rs : renderKeys) {
             hot.renderStates.entries[hot.renderStates.count++] = {rs,
                                                                   currentState.renderStates[rs]};
+          }
+          for (unsigned sidx = 0; sidx < kMaxStreams; ++sidx) {
+            const auto& stream = currentState.streams[sidx];
+            hot.streamBuffers[sidx] = stream.handle;
+            hot.streamOffsets[sidx] = stream.offset;
+            hot.streamStrides[sidx] = stream.stride;
+            hot.streamFrequencies[sidx] = stream.frequency;
+            if (stream.handle) hot.streamMask |= 1u << sidx;
           }
           hot.colorAttachments[0].sampleCount = activeSampleCount();
           for (unsigned t = 0; t < kMaxTextureStages; ++t) {

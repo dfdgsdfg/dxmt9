@@ -140,24 +140,56 @@ extern "C" uint32_t dxmt9c_swapchain_release(D9CSwapChain* s) {
   return refs;
 }
 
-extern "C" int32_t dxmt9c_swapchain_present(D9CSwapChain* s, const D9CRect*, const D9CRect*,
-                                            uint64_t, const void*, uint32_t) {
+extern "C" int32_t dxmt9c_swapchain_present(D9CSwapChain* s, const D9CRect* src, const D9CRect* dst,
+                                            uint64_t destWindow, const void* dirty,
+                                            uint32_t flags) {
+  (void)dirty;
   DXMT9_DRAIN_OR_RETURN(s, "dxmt9c_swapchain_present");
   if (!s || !s->obj || !s->owner || !s->owner->coreDev) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  if (src && (src->right < src->left || src->bottom < src->top)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (dst && (dst->right < dst->left || dst->bottom < dst->top)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if ((flags & 0x00000004u) != 0u) {  // D3DPRESENT_DONOTFLIP
+    return dxmt9::core::D3D_OK;
+  }
   auto desc = dxmt9::core::makeSwapDesc(s->obj->params());
-  if (auto backBuffer = s->obj->backBuffer()) {
+  if (auto backBuffer = s->obj->backBuffer(0u)) {
     desc.sourceSurface = backBuffer->handle();
   }
+  if (src) {
+    desc.sourceRect = dxmt9::core::Rect{src->left, src->top, src->right, src->bottom};
+  }
+  if (dst) {
+    desc.destRect = dxmt9::core::Rect{dst->left, dst->top, dst->right, dst->bottom};
+  }
+  if (destWindow != 0u) {
+    desc.window = {destWindow};
+  }
+  desc.presentFlags = flags;
+  if ((flags & 0x00000100u) != 0u) {  // D3DPRESENT_FORCEIMMEDIATE
+    desc.displaySyncEnabled = false;
+    desc.interval = dxmt9::core::PresentInterval::Immediate;
+  }
+  desc.gammaRamp = s->owner->dev().gammaRamp();
+  desc.gammaRampIsIdentity = s->owner->dev().gammaRampIsIdentity();
   desc.presentId = s->obj->snapshotPresentId();
   return s->obj->present(s->owner->dev().backend(), desc);
 }
 
-extern "C" D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain* s, uint32_t, uint32_t,
+extern "C" D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain* s, uint32_t index,
+                                                        uint32_t type,
                                                         D9CWireObjectIdentity* outIdentity) {
+  (void)type;
   DXMT9_TERMINAL_OR_RETURN(s);
-  auto surface = s->obj->backBuffer();
+  if (!s || !s->obj) {
+    return nullptr;
+  }
+  auto surface = s->obj->backBuffer(index);
   if (!surface) {
     return nullptr;
   }
@@ -168,7 +200,7 @@ extern "C" D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain* s, uint32_
 
 extern "C" int32_t dxmt9c_swapchain_get_present_params(D9CSwapChain* s, D9CPresentParams* out) {
   DXMT9_TERMINAL_OR_RETURN(s);
-  if (!out) {
+  if (!s || !s->obj || !out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   auto& params = s->obj->params();
@@ -178,11 +210,14 @@ extern "C" int32_t dxmt9c_swapchain_get_present_params(D9CSwapChain* s, D9CPrese
   out->backBufferFormat = fmtToD3D(params.backBufferFormat);
   out->backBufferCount = params.backBufferCount;
   out->multiSampleType = msTypeToD3D(params.multiSampleType);
+  out->multiSampleQuality = params.multiSampleQuality;
   out->swapEffect = params.swapEffect;
   out->deviceWindow = params.deviceWindow.value;
   out->windowed = params.windowed;
   out->enableAutoDepthStencil = params.enableAutoDepthStencil;
   out->autoDepthStencilFormat = fmtToD3D(params.autoDepthStencilFormat);
+  out->flags = params.flags;
+  out->fullScreenRefreshRateHz = params.fullScreenRefreshRateInHz;
   out->presentationInterval = params.presentationIntervalRaw;
   return dxmt9::core::D3D_OK;
 }

@@ -9,13 +9,17 @@
 
 #include "pipeline/dxmt9_archive_prewarm.hpp"
 
+#include <array>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unistd.h>
 
 namespace {
 
@@ -285,6 +289,58 @@ void testPerAppArchivePathScoping() {
         "empty cacheRoot still disables archive");
 }
 
+void testRunRejectsAbiMismatchAndTruncatedWithoutLoading() {
+  char dirTemplate[] = "/tmp/dxmt9-w2-archive-XXXXXX";
+  char* tmpDir = ::mkdtemp(dirTemplate);
+  check(tmpDir != nullptr, "mkdtemp failed");
+  const std::string archPath = std::string(tmpDir) + "/test.metallib-archive";
+  const std::string abiPath = archPath + ".abi";
+  const auto cleanup = [&]() {
+    ::unlink(archPath.c_str());
+    ::unlink((archPath + ".outdated").c_str());
+    ::unlink((archPath + ".corrupt").c_str());
+    ::unlink(abiPath.c_str());
+    ::unlink((abiPath + ".outdated").c_str());
+    ::rmdir(tmpDir);
+  };
+
+  try {
+    // (a) Mismatched .abi stamp returns empty and renames both files to .outdated.
+    if (FILE* fp = std::fopen(archPath.c_str(), "wb")) {
+      std::array<std::uint8_t, 128> dummy{};
+      std::fwrite(dummy.data(), 1u, dummy.size(), fp);
+      std::fclose(fp);
+    }
+    if (FILE* fp = std::fopen(abiPath.c_str(), "w")) {
+      std::fprintf(fp, "%u", static_cast<unsigned>(kArchiveAbiVersion + 99u));
+      std::fclose(fp);
+    }
+    auto mismatched = dxmt9::archive_prewarm::run(dxmt9::metal_base::MtlDeviceRef{}, archPath,
+                                                  dxmt9::archive_prewarm::Mode::Full);
+    check(!mismatched, "run() must return empty handle on .abi mismatch");
+    check(::access((archPath + ".outdated").c_str(), F_OK) == 0,
+          "mismatched archive must be renamed to .outdated");
+    check(::access((abiPath + ".outdated").c_str(), F_OK) == 0,
+          "mismatched .abi stamp must be renamed to .outdated");
+
+    // (b) Truncated (< kMinArchiveBytes) archive returns empty and renames to .corrupt.
+    if (FILE* fp = std::fopen(archPath.c_str(), "wb")) {
+      std::array<std::uint8_t, 16> truncated{};
+      std::fwrite(truncated.data(), 1u, truncated.size(), fp);
+      std::fclose(fp);
+    }
+    auto corrupt = dxmt9::archive_prewarm::run(dxmt9::metal_base::MtlDeviceRef{}, archPath,
+                                               dxmt9::archive_prewarm::Mode::Full);
+    check(!corrupt, "run() must return empty handle on truncated archive");
+    check(::access((archPath + ".corrupt").c_str(), F_OK) == 0,
+          "truncated archive must be renamed to .corrupt");
+  } catch (...) {
+    cleanup();
+    throw;
+  }
+  cleanup();
+}
+
 }  // namespace
 
 int main() {
@@ -312,6 +368,7 @@ int main() {
     testCustomThresholdsHonored();
     testCompactionTriggerAndCommitPolicy();
     testPerAppArchivePathScoping();
+    testRunRejectsAbiMismatchAndTruncatedWithoutLoading();
   } catch (const TestFailure& e) {
     std::cerr << "FAIL: " << e.what() << "\n";
     return 1;

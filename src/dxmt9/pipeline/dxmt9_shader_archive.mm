@@ -94,14 +94,14 @@ bool archiveFileExistsOnDisk(const std::string& path) noexcept {
   return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
 }
 
-void persistArchiveSerialized(metal_base::MtlDeviceRef device, const std::string& path,
+bool persistArchiveSerialized(metal_base::MtlDeviceRef device, const std::string& path,
                               bool writeDelta) {
   if (!device || path.empty()) {
-    return;
+    return false;
   }
   const int lockFd = archive_prewarm::acquireArchiveWriteLock(path);
   if (lockFd < 0) {
-    return;
+    return false;
   }
   const auto res = metal_async::serializeMetal4Archive(device, path, writeDelta);
   archive_prewarm::releaseArchiveWriteLock(lockFd);
@@ -110,7 +110,9 @@ void persistArchiveSerialized(metal_base::MtlDeviceRef device, const std::string
                       "serializeMetal4Archive failed: path=\"%s\" delta=%u err=\"%s\"",
                       path.c_str(), writeDelta ? 1u : 0u,
                       res.error().empty() ? "unknown" : res.error().c_str());
+    return false;
   }
+  return true;
 }
 
 }  // namespace
@@ -168,9 +170,10 @@ Archive::~Archive() {
                       path_.c_str());
     return;
   }
-  const bool writeDelta =
-      commitCompactedBase ? false : (baseExistedOnLoad_ || archiveFileExistsOnDisk(path_));
-  persistArchiveSerialized(devRef, path_, writeDelta);
+  const bool writeDelta = (commitCompactedBase || demotedBySize_)
+                              ? false
+                              : (baseExistedOnLoad_ || archiveFileExistsOnDisk(path_));
+  (void)persistArchiveSerialized(devRef, path_, writeDelta);
 }
 
 void Archive::beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string path) {
@@ -179,12 +182,20 @@ void Archive::beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string pa
   if (path_.empty()) {
     return;
   }
+  bool demoted = false;
   loadThread_ = archive_prewarm::beginAsyncFullLoad(
-      device, path_, [this](metal_base::MtlArchiveHandle loaded) {
+      device, path_,
+      [this](metal_base::MtlArchiveHandle loaded) {
         std::lock_guard<std::mutex> lock(mutex_);
         baseExistedOnLoad_ = static_cast<bool>(loaded);
         ref_ = std::move(loaded);
-      });
+      },
+      &demoted);
+  if (demoted) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    demotedBySize_ = true;
+    baseExistedOnLoad_ = false;
+  }
 }
 
 void Archive::notePresent() {
@@ -254,18 +265,20 @@ void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
   if (saveThread_.joinable()) {
     saveThread_.join();
   }
-  const bool writeDelta =
-      forceCompactedBase ? false : (baseExistedOnLoad_ || archiveFileExistsOnDisk(path_));
-  if (!writeDelta) {
-    // Subsequent flushes in the same session must emit rolling deltas so
-    // shutdown never overwrites the freshly promoted base with only the tail.
-    baseExistedOnLoad_ = true;
-  }
+  const bool writeDelta = (forceCompactedBase || demotedBySize_)
+                              ? false
+                              : (baseExistedOnLoad_ || archiveFileExistsOnDisk(path_));
   saveThread_ = std::thread([this, writeDelta, reasonTag = std::string(reason)]() {
-    persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, writeDelta);
+    const bool ok =
+        persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, writeDelta);
+    if (ok && !writeDelta) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      baseExistedOnLoad_ = true;
+      demotedBySize_ = false;
+    }
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
-                      "mid-session save: path=\"%s\" delta=%u reason=%s", path_.c_str(),
-                      writeDelta ? 1u : 0u, reasonTag.c_str());
+                      "mid-session save: path=\"%s\" delta=%u reason=%s ok=%u", path_.c_str(),
+                      writeDelta ? 1u : 0u, reasonTag.c_str(), ok ? 1u : 0u);
   });
 }
 

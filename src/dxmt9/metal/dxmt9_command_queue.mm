@@ -417,6 +417,39 @@ bool CommandQueue::drainDirectEncodeQueue() {
              orphanBlitSubmitted_.load(std::memory_order_acquire);
 }
 
+bool CommandQueue::recoverDirectEncodeQueueFromFailStop() {
+  const auto p = directEncodeQueue_.progress();
+  if (p.stopped) return false;
+  if (!p.failStop) return drainDirectEncodeQueue();
+  directEncodeQueue_.enterFailStop();
+  if (directEncodeThread_.joinable()) {
+    directEncodeThread_.join();
+  }
+  if (metal4_) {
+    metal4_->waitUntilIdle();
+  }
+  pool_.reclaimCompleted(p.lastAdmittedSeqId);
+  {
+    std::lock_guard lock(completionMutex_);
+    presentOrdinalAborted_ = false;
+    completedSeqId_.store(std::max(completedSeqIdAcquire(), p.lastAdmittedSeqId),
+                          std::memory_order_release);
+    presentCompletedSeqId_ = std::max(presentCompletedSeqId_, p.lastAdmittedSeqId);
+    completedPresentOrdinal_ = std::max(completedPresentOrdinal_, p.lastPresentOrdinal);
+  }
+  directEncodedSeqId_.store(std::max(directEncodedSeqId_.load(std::memory_order_acquire),
+                                     p.lastAdmittedSeqId),
+                            std::memory_order_release);
+  queryPendingTerminal_.store(false, std::memory_order_release);
+  orphanCbActive_.store(false, std::memory_order_release);
+  directEncodeResetPending_.store(true, std::memory_order_release);
+  if (!directEncodeQueue_.resetAfterFailStop()) {
+    return false;
+  }
+  directEncodeThread_ = std::thread([this] { runDirectWireEncodeLoop(); });
+  return true;
+}
+
 void CommandQueue::noteOrphanBlitSubmitted() noexcept {
   orphanBlitSubmitted_.fetch_add(1, std::memory_order_acq_rel);
 }

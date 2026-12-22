@@ -2,6 +2,7 @@
 // native-buildable: candidate pointer slots are represented as opaque values,
 // while the PE wrapper owns the corresponding COM refs at its boundaries.
 
+#include "pe/d3d9_pe_light_bank.hpp"
 #include "pe/d3d9_pe_state_shadow.hpp"
 #include "pe/d3d9_pe_recorder_state.hpp"
 #include "pe/d3d9_pe_stateblock_transaction.hpp"
@@ -1194,6 +1195,24 @@ void testRepeatedQualifiedValueAndComMultiplicity() {
         "failed Apply releases both staged retains and fails stop");
 }
 
+void testLightBankExtendedIterationAndShadowTracking() {
+  dxmt9::d3d9::pe::PeLightBank bank{};
+  D9CLight l12{};
+  l12.type = 3u;
+  l12.diffuse = D9CColorRGBA{0.25f, 0.5f, 0.75f, 1.0f};
+  l12.direction[2] = 1.0f;
+  (void)bank.setLight(12u, l12);
+  (void)bank.setLightEnable(12u, true);
+  bool saw12 = false;
+  bank.forEachLight([&](std::uint32_t idx, const D9CLight& l) {
+    if (idx == 12u) {
+      saw12 = (l.type == 3u && l.diffuse.r == 0.25f);
+    }
+  });
+  check(saw12 && bank.isEnabled(12u),
+        "PeLightBank::forEachLight must enumerate extended indices >= 8");
+}
+
 }  // namespace
 
 int main() {
@@ -1210,6 +1229,7 @@ int main() {
     testPoisonResetFaultSequence();
     testEndFailureAndPoisonWriteBoundary();
     testRepeatedQualifiedValueAndComMultiplicity();
+    testLightBankExtendedIterationAndShadowTracking();
     std::cout << "pe state-block category spec: PASS\n";
     return 0;
   } catch (const Failure& failure) {

@@ -326,6 +326,7 @@ std::string serializeCrossTraceV1(const CrossTraceInput& input) {
 
   writeSection(os, "BEGIN_SERIAL_IR", "END_SERIAL_IR", input.serialIrText);
   writeSection(os, "BEGIN_D3DBC", "END_D3DBC", input.d3dbcTraceText);
+  writeSection(os, "BEGIN_OPT_TRACE", "END_OPT_TRACE", input.optTraceText);
   writeSection(os, "BEGIN_ABI", "END_ABI", input.abiTraceText);
   writeSection(os, "BEGIN_AIR_TRACE", "END_AIR_TRACE", input.airTraceText);
   writeSection(os, "BEGIN_MSL", "END_MSL", input.mslTraceText);
@@ -401,13 +402,19 @@ bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
     ir::IrModule baseIr = ir::lowerD3dbcToSsaIrWithTrace(words, decoded, lowerTrace,
                                                          /*strictFloatEmulation=*/!cap.fastMath);
     if (baseIr.hasUnsupportedLowering) {
-      util::logf(util::LogLevel::Warn, "dxmt9-cross-certify",
-                 "skipping unsupported PS lowering opId=%llu hash=0x%016llx diag=%s",
+      allValid = false;
+      crossRejectedCounter().fetch_add(1u, std::memory_order_relaxed);
+      util::logf(util::LogLevel::Error, "dxmt9-cross-certify",
+                 "unsupported PS lowering opId=%llu hash=0x%016llx diag=%s",
                  static_cast<unsigned long long>(cap.opId),
                  static_cast<unsigned long long>(cap.psRef.hash), baseIr.diagnostic.c_str());
+      if (mode == RuntimeCrossCertifyMode::Strict) {
+        std::abort();
+      }
       continue;
     }
-    ir::optimizeSsaIr(baseIr);
+    ir::OptTranslationTrace optTrace;
+    ir::optimizeSsaIrWithTrace(baseIr, optTrace, {}, cap.fastMath);
 
     std::string serialIrText;
     if (!cap.usageClaim.fusedTilePairs.empty()) {
@@ -455,6 +462,7 @@ bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
     in.drawOpId = cap.opId;
     in.serialIrText = serialIrText;
     in.d3dbcTraceText = lowerTrace.lowerTraceV1Text;
+    in.optTraceText = optTrace.optTraceV1Text;
     in.abiTraceText = abiTrace.abiTraceV1Text;
     in.airTraceText = airTraceText;
     in.mslTraceText = mslTraceText;

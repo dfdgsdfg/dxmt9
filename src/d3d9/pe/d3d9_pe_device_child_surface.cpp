@@ -78,7 +78,7 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   // bridge path and returns userMemory_ + userMemoryPitch_ directly.
   void* userMemory_ = nullptr;
   int32_t userMemoryPitch_ = 0;
-  DWORD priorityShadow_ = 0;
+  std::atomic<DWORD> priorityShadow_{0};
   // False when s_ is owned by the containing texture wrapper's level cache.
   // A borrowed handle must not be released, unpublished from the wire-object
   // cache when this wrapper dies —
@@ -312,9 +312,7 @@ public:
     const bool holdsSwapChainPrivateRef = holdsSwapChainPrivateRef_;
     const bool containerIsDevice = containerIsDevice_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePublic);
-    // Cache-only or slot-pinned resurrection is dominated by a live parent/device.
-    if (step.acquireParents) {
+    return lifetime_.acquirePublicWithParents([&]() noexcept {
       if (device) device->AddRef();
       if (holdsSwapChainPrivateRef && container) {
         D3D9PeSwapChainCacheCredit::acquire(static_cast<IDirect3DSwapChain9*>(container));
@@ -324,8 +322,7 @@ public:
       if (tracksDefaultPool && context) {
         context->AddDefaultPoolResourceRefForChild();
       }
-    }
-    return step.nextPublic;
+    });
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     if (delegatesRefcountToContainer_) {
@@ -337,22 +334,19 @@ public:
     const bool holdsSwapChainPrivateRef = holdsSwapChainPrivateRef_;
     const bool containerIsDevice = containerIsDevice_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePublic);
-    // No member access after the decrement: cache eviction or slot unbind may
-    // delete this wrapper concurrently or reentrantly from container release.
-    if (step.destroy) delete this;
-    if (step.releaseParents) {
-      if (tracksDefaultPool && context) {
-        context->ReleaseDefaultPoolResourceRefForChild();
-      }
-      if (holdsSwapChainPrivateRef && container) {
-        D3D9PeSwapChainCacheCredit::release(static_cast<IDirect3DSwapChain9*>(container));
-      } else if (container && !containerIsDevice) {
-        container->Release();
-      }
-      if (device) device->Release();
-    }
-    return step.nextPublic;
+    return lifetime_.releasePublicWithParents(
+        [&]() noexcept {
+          if (tracksDefaultPool && context) {
+            context->ReleaseDefaultPoolResourceRefForChild();
+          }
+          if (holdsSwapChainPrivateRef && container) {
+            D3D9PeSwapChainCacheCredit::release(static_cast<IDirect3DSwapChain9*>(container));
+          } else if (container && !containerIsDevice) {
+            container->Release();
+          }
+          if (device) device->Release();
+        },
+        [this]() noexcept { delete this; });
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -395,10 +389,14 @@ public:
     // never priority-writeable — the parent owns the priority. Standalone
     // surfaces (CreateOffscreenPlainSurface, CreateRenderTarget) honor the
     // pool rule (only MANAGED stores).
-    if (!container_ && surfacePriorityWriteable(desc_, descValid_)) priorityShadow_ = newPriority;
-    return previous;
+    if (!container_ && surfacePriorityWriteable(desc_, descValid_)) {
+      return priorityShadow_.exchange(newPriority, std::memory_order_acq_rel);
+    }
+    return priorityShadow_.load(std::memory_order_acquire);
   }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return priorityShadow_; }
+  DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
+    return priorityShadow_.load(std::memory_order_acquire);
+  }
   // stub: Wine returns S_OK; PreLoad is a hint to copy into VRAM, dxmt9 backing
   // is already Metal GPU-resident.
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
@@ -413,6 +411,9 @@ public:
   }
   HRESULT STDMETHODCALLTYPE GetDesc(D3DSURFACE_DESC* pD) noexcept override {
     if (!pD) return D3DERR_INVALIDCALL;
+    if (!descValid_ && !s_) {
+      (void)ensureMaterializedSurface();
+    }
     D9CSurfaceDesc sd{};
     const HRESULT hr = cachedSurfaceDescOrFetch(s_, desc_, descValid_, sd);
     if (FAILED(hr)) {

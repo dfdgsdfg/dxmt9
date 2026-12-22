@@ -13,7 +13,7 @@ from dataclasses import dataclass
 # the tag forces a hash mismatch between previously-built winemetal_dxmt9.dll /
 # winemetal_dxmt9.so even when the underlying device_c.h prototypes are unchanged,
 # so old binaries are caught instead of silently misbehaving.
-ABI_HASH_VERSION_TAG = "dxmt9-bridge-abi-v7-qualified-module"  # v7: dxmt9-owned module namespace
+ABI_HASH_VERSION_TAG = "dxmt9-bridge-abi-v8-includes-and-enums"  # v8: include/ resolution + enum hashing
 
 # 64-bit FNV-1a constants. Chosen because the implementation is trivially
 # deterministic across Python versions and does not depend on hashlib's
@@ -84,6 +84,14 @@ class RecordSchema:
     name: str
     fields: tuple[str, ...]
     layout_context: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class EnumSchema:
+    """Pointer-width-independent schema for a C enum definition."""
+
+    name: str
+    enumerators: tuple[str, ...]
 
 
 PROTOTYPE_RE = re.compile(
@@ -212,8 +220,11 @@ def load_schema_text(path: pathlib.Path, visited: set[pathlib.Path] | None = Non
         if not resolved.exists():
             resolved = (REPO_ROOT / include_path).resolve()
         if not resolved.exists():
-            lines.append(raw_line)
-            continue
+            resolved = (REPO_ROOT / "include" / include_path).resolve()
+        if not resolved.exists():
+            raise FileNotFoundError(
+                f"unresolved bridge schema include {include_path!r} from {path}"
+            )
 
         lines.append(load_schema_text(resolved, visited))
 
@@ -281,6 +292,38 @@ def collect_record_schemas(schema_headers: list[pathlib.Path]) -> list[RecordSch
     return [records[name] for name in sorted(records)]
 
 
+def collect_enum_schemas(schema_headers: list[pathlib.Path]) -> list[EnumSchema]:
+    """Collect named and anonymous C enum definitions from schema inputs."""
+    enums: dict[str, EnumSchema] = {}
+    enum_re = re.compile(
+        r"(?:typedef\s+)?enum(?:\s+(?P<tag>[A-Za-z_][A-Za-z0-9_]*))?\s*"
+        r"\{(?P<body>.*?)\}\s*(?P<alias>[A-Za-z_][A-Za-z0-9_]*)?\s*;",
+        re.S,
+    )
+    for schema_header in schema_headers:
+        text = load_schema_text(schema_header)
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        text = re.sub(r"//.*$", "", text, flags=re.M)
+        for match in enum_re.finditer(text):
+            entries = tuple(
+                normalize_whitespace(entry)
+                for entry in match.group("body").split(",")
+                if normalize_whitespace(entry)
+            )
+            if not entries:
+                continue
+            name = match.group("alias") or match.group("tag")
+            if not name:
+                first_name = entries[0].split("=", 1)[0].strip()
+                name = f"anon:{first_name}"
+            schema = EnumSchema(name, entries)
+            previous = enums.get(name)
+            if previous is not None and previous != schema:
+                raise ValueError(f"conflicting bridge enum definitions for {name}")
+            enums[name] = schema
+    return [enums[name] for name in sorted(enums)]
+
+
 def _collect_layout_context(text: str) -> tuple[str, ...]:
     """Return preprocessor directives that can alter a C record layout.
 
@@ -324,7 +367,9 @@ def _canonical_type(type_info: TypeInfo) -> str:
 
 
 def canonicalize_schema(
-    protos: list[Proto], records: list[RecordSchema] | None = None
+    protos: list[Proto],
+    records: list[RecordSchema] | None = None,
+    enums: list[EnumSchema] | None = None,
 ) -> str:
   # Declaration order is the dispatch order: BridgeOpcode is emitted from this
   # exact list and the unix handler table indexes it positionally. Do not sort
@@ -371,13 +416,21 @@ def canonicalize_schema(
         # Keep names and array extents: they make declaration/offset mutations
         # visible without baking in PE pointer width or host compiler padding.
         lines.append(f"record-field|{record.name}|ordinal={offset}|{field}")
+  if enums:
+    lines.append(f"enumcount:{len(enums)}")
+    for enum in sorted(enums, key=lambda item: item.name):
+      lines.append(f"enum|{enum.name}|count={len(enum.enumerators)}")
+      for ordinal, entry in enumerate(enum.enumerators):
+        lines.append(f"enum-value|{enum.name}|ordinal={ordinal}|{entry}")
   return "\n".join(lines) + "\n"
 
 
 def compute_bridge_abi_hash(
-    protos: list[Proto], records: list[RecordSchema] | None = None
+    protos: list[Proto],
+    records: list[RecordSchema] | None = None,
+    enums: list[EnumSchema] | None = None,
 ) -> int:
-  return fnv1a_64(canonicalize_schema(protos, records).encode("utf-8"))
+  return fnv1a_64(canonicalize_schema(protos, records, enums).encode("utf-8"))
 
 
 def wow64_field_decl(param: Param) -> str:
@@ -396,8 +449,9 @@ def write_ops_header(
     path: pathlib.Path,
     protos: list[Proto],
     records: list[RecordSchema] | None = None,
+    enums: list[EnumSchema] | None = None,
 ) -> None:
-    abi_hash = compute_bridge_abi_hash(protos, records)
+    abi_hash = compute_bridge_abi_hash(protos, records, enums)
     lines: list[str] = []
     lines.append("// Generated by scripts/codegen/gen_wine_bridge.py. Do not edit by hand.")
     lines.append("#pragma once")
@@ -714,14 +768,21 @@ def emit_custom_wow64_thunk(proto: Proto, lines: list[str]) -> bool:
         lines.append("      return DXMT9_STATUS_SUCCESS;")
         lines.append("    }")
         lines.append(
-            "    const std::uint64_t client_record_ptr = "
-            "static_cast<std::uint64_t>(native_chunk.records.lo) | "
-            "(static_cast<std::uint64_t>(native_chunk.records.hi) << 32);"
+            "    if (native_chunk.records.hi != 0u || native_chunk.records.lo == 0u ||"
         )
-        lines.append("    if (!client_record_ptr) {")
+        lines.append(
+            "        static_cast<std::uint64_t>(native_chunk.records.lo) >"
+        )
+        lines.append(
+            "            0x100000000ull - native_chunk.recordBytes) {"
+        )
         lines.append("      args->ret = dxmt9::core::D3DERR_INVALIDCALL;")
         lines.append("      return DXMT9_STATUS_SUCCESS;")
         lines.append("    }")
+        lines.append(
+            "    const std::uint64_t client_record_ptr = "
+            "static_cast<std::uint64_t>(native_chunk.records.lo);"
+        )
         lines.append(
             "    const auto *client_records = reinterpret_cast<const std::uint8_t *>("
             "static_cast<std::uintptr_t>(client_record_ptr));"
@@ -779,6 +840,7 @@ def write_server_cpp(path: pathlib.Path, ops_header_name: str, protos: list[Prot
         if emit_custom_wow64_thunk(proto, lines):
             continue
         lines.append(f"extern \"C\" NTSTATUS thunk_wow64_{proto.name}(void *opaque) {{")
+        lines.append("  dxmt9::d3d9::devicec::ScopedWow64ClientCall wow64_client_call;")
         lines.append(f"  auto *args = dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args32_{proto.name}>(opaque);")
         lines.append("  if (!args) return DXMT9_STATUS_INVALID_PARAMETER;")
         wow64_prelude: list[str] = []
@@ -837,13 +899,14 @@ def main() -> int:
     if WINEMETAL_THUNKS_HEADER not in record_inputs:
         record_inputs.append(WINEMETAL_THUNKS_HEADER)
     records = collect_record_schemas(record_inputs)
+    enums = collect_enum_schemas(record_inputs)
 
     ops_header = pathlib.Path(args.ops_header)
     client_cpp = pathlib.Path(args.client_cpp)
     server_cpp = pathlib.Path(args.server_cpp)
     server_entries = pathlib.Path(args.server_entries)
 
-    write_ops_header(ops_header, protos, records)
+    write_ops_header(ops_header, protos, records, enums)
     write_client_cpp(client_cpp, ops_header.name, protos)
     write_server_cpp(server_cpp, ops_header.name, protos)
     write_server_entries(server_entries, protos)

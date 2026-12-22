@@ -1054,7 +1054,7 @@ int main(int argc, char** argv) {
     p.srcTex = 10u;
     p.discardBb = true;
     tr.d3d9Ops.push_back(p);
-    tr.recordOpenPass({{10u, 2u, 3u, 1u, 55u, true}}, false, {},
+    tr.recordOpenPass({{10u, 2u, 3u, 1u, 55u, true, 0u, 10u}}, false, {},
                       {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
     tr.recordClosePass({3u}, 0u, 0u);
     tr.recordBarrier(4u, 1u, true);
@@ -1180,7 +1180,7 @@ int main(int argc, char** argv) {
     verifyReject(client, l11, 7, "mut_low_bad_shader_tile_alias_out");
 
     auto l12 = lowDisjointSubresGood;
-    replaceFirstOrFail(l12, "MC 10 2 1 2 22 0 2\n", "MC 10 2 1 2 22 0 0\n",
+    replaceFirstOrFail(l12, "MC 10 2 1 2 22 0 2 0\n", "MC 10 2 1 2 22 0 0 0\n",
                        "low_overlap_subres_waw");
     verifyReject(client, l12, 7, "mut_low_overlap_subres_waw");
   }

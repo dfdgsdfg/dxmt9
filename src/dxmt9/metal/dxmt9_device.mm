@@ -135,6 +135,9 @@ public:
     return &queue_.directEncodeQueue();
   }
   bool drainDirectEncodeQueue() override { return queue_.drainDirectEncodeQueue(); }
+  bool recoverDirectEncodeQueueFromFailStop() override {
+    return queue_.recoverDirectEncodeQueueFromFailStop();
+  }
   void retainDeviceLivedOwner(std::shared_ptr<void> owner) override {
     queue_.retainDeviceLivedOwner(std::move(owner));
   }

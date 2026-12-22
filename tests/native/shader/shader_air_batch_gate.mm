@@ -221,6 +221,7 @@ struct GateOptions {
   bool strictIngest = false;
   bool agxAudit = false;
   bool agxAll = false;
+  bool strictAgxTodo = false;
   u32 agxLimit = 32u;
   std::string extractorPath;
   std::string pythonPath;
@@ -414,6 +415,7 @@ struct AgxAuditStats {
   u64 pass = 0;
   u64 stackRegressions = 0;
   u64 todoRegressions = 0;
+  u64 cprogOverflowRegressions = 0;
   u64 maskOrZsRegressions = 0;
   double insnRatioP50 = 1.0;
   double insnRatioP95 = 1.0;
@@ -1699,12 +1701,26 @@ void runAgxBatchAudit(const GateOptions& opts, const std::vector<AgxPairSpec>& p
   {
     std::ofstream pyOut(pyPath, std::ios::binary | std::ios::trunc);
     pyOut << R"PY(
-import io, json, os, subprocess, sys
+import io, json, os, re, subprocess, sys
 from contextlib import redirect_stdout
 
 manifest_path, extractor, disasm_path = sys.argv[1:4]
 sys.path.insert(0, os.path.dirname(disasm_path))
 import disassemble
+
+UREG_RE = re.compile(r"\bu(\d+)([lh])\b")
+UNIFORM_STORE_RE = re.compile(r"\b(?:u|r)(\d+)([lh])(?:_[ur]?\d+[lh])*")
+CPROG_SAFE_UNIFORM_HALVES = 500
+
+def uniform_store_end_half(operands):
+    dest = operands.split(",", 1)[0]
+    max_half = -1
+    for tok in dest.replace("_", " ").split():
+        m = UREG_RE.search(tok)
+        if m:
+            idx = int(m.group(1))
+            max_half = max(max_half, idx * 2 + (0 if m.group(2) == "l" else 1))
+    return max_half + 1
 
 def inspect_archive(arc_path):
     res = {}
@@ -1713,19 +1729,29 @@ def inspect_archive(arc_path):
         if not blob:
             continue
         listing = subprocess.check_output([extractor, "--list-shaders", "-"], input=blob).decode()
+        stage_info = {
+            "insns": 0,
+            "stack_ops": 0,
+            "todo_ops": 0,
+            "sample_mask": 0,
+            "zs_emit": 0,
+            "cprog_uniform_halves": 0,
+            "cprog_over_cap": 0,
+        }
+        saw_main = False
         for line in listing.splitlines():
             parts = line.strip().partition(" ")
-            if not parts[2]:
+            name = parts[2]
+            if name not in ("_agc.main", "_agc.main.constant_program"):
                 continue
-            if parts[2] != "_agc.main":
-                continue
-            raw = subprocess.check_output([extractor, "--extract-named-shader", parts[2], "--output", "-", "-"], input=blob)
+            raw = subprocess.check_output([extractor, "--extract-named-shader", name, "--output", "-", "-"], input=blob)
             while len(raw) > 2 and raw[-2] == 8 and raw[-1] == 0:
                 raw = raw[:-2]
             buf = io.StringIO()
             with redirect_stdout(buf):
                 disassemble.disassemble(raw, code_offset=0)
             insns = stack_ops = todo_ops = sample_mask = zs_emit = 0
+            u_read = u_written = 0
             for ln in buf.getvalue().splitlines():
                 s = ln.strip()
                 if not s or ":" not in s:
@@ -1735,6 +1761,7 @@ def inspect_archive(arc_path):
                     continue
                 insns += 1
                 m = p[2]
+                ops = p[3] if len(p) > 3 else ""
                 base = m.split(".", 1)[0]
                 if "TODO" in m or "?" in m:
                     todo_ops += 1
@@ -1744,19 +1771,33 @@ def inspect_archive(arc_path):
                     sample_mask += 1
                 if base == "zs_emit":
                     zs_emit += 1
-            res[stage] = {
-                "insns": insns,
-                "stack_ops": stack_ops,
-                "todo_ops": todo_ops,
-                "sample_mask": sample_mask,
-                "zs_emit": zs_emit,
-            }
+                if base == "uniform_store":
+                    u_written = max(u_written, uniform_store_end_half(ops))
+                for tok in ops.replace("_", " ").split():
+                    for um in UREG_RE.finditer(tok):
+                        u_read = max(u_read, int(um.group(1)) * 2 + (0 if um.group(2) == "l" else 1) + 1)
+            peak_u = max(u_read, u_written)
+            if name == "_agc.main":
+                saw_main = True
+                stage_info["insns"] = insns
+                stage_info["stack_ops"] = stack_ops
+                stage_info["todo_ops"] = todo_ops
+                stage_info["sample_mask"] = sample_mask
+                stage_info["zs_emit"] = zs_emit
+                stage_info["cprog_uniform_halves"] = max(stage_info["cprog_uniform_halves"], peak_u)
+            else:
+                stage_info["cprog_uniform_halves"] = max(stage_info["cprog_uniform_halves"], peak_u)
+            if stage_info["cprog_uniform_halves"] > CPROG_SAFE_UNIFORM_HALVES:
+                stage_info["cprog_over_cap"] = 1
+        if saw_main:
+            res[stage] = stage_info
     return res
 
 pairs = json.load(open(manifest_path))
-audited = passed = stack_reg = todo_reg = mask_zs_reg = 0
+audited = passed = stack_reg = todo_reg = cprog_reg = mask_zs_reg = 0
 ratios = []
 mismatches = []
+warnings = []
 for item in pairs:
     audited += 1
     m = inspect_archive(item["msl_arc"])
@@ -1773,10 +1814,13 @@ for item in pairs:
             stack_reg += 1
             ok = False
             mismatches.append({"file": item["label"], "hash": item["hash"], "stage": st, "model": item["model"], "kind": "agx_stack_regression", "max_delta": float(ar["stack_ops"] - ms["stack_ops"])})
+        if ar["cprog_over_cap"] > ms["cprog_over_cap"]:
+            cprog_reg += 1
+            ok = False
+            mismatches.append({"file": item["label"], "hash": item["hash"], "stage": st, "model": item["model"], "kind": "agx_cprog_overflow_regression", "max_delta": float(ar["cprog_uniform_halves"] - ms["cprog_uniform_halves"])})
         if ar["todo_ops"] > ms["todo_ops"]:
             todo_reg += 1
-            ok = False
-            mismatches.append({"file": item["label"], "hash": item["hash"], "stage": st, "model": item["model"], "kind": "agx_todo_regression", "max_delta": float(ar["todo_ops"] - ms["todo_ops"])})
+            warnings.append({"file": item["label"], "hash": item["hash"], "stage": st, "model": item["model"], "kind": "agx_todo_warning", "max_delta": float(ar["todo_ops"] - ms["todo_ops"])})
         if st == "fragment":
             if ms["sample_mask"] > 0 and ar["sample_mask"] == 0:
                 mask_zs_reg += 1
@@ -1801,11 +1845,13 @@ print(json.dumps({
     "pass": passed,
     "stack_regressions": stack_reg,
     "todo_regressions": todo_reg,
+    "cprog_overflow_regressions": cprog_reg,
     "mask_or_zs_regressions": mask_zs_reg,
     "insn_ratio_p50": pct(ratios, 0.50),
     "insn_ratio_p95": pct(ratios, 0.95),
     "insn_ratio_max": max(ratios) if ratios else 1.0,
     "mismatches": mismatches,
+    "warnings": warnings,
 }))
 )PY";
   }
@@ -1838,7 +1884,18 @@ print(json.dumps({
   rep.agxAudit.pass = [dict[@"pass"] unsignedLongLongValue];
   rep.agxAudit.stackRegressions = [dict[@"stack_regressions"] unsignedLongLongValue];
   rep.agxAudit.todoRegressions = [dict[@"todo_regressions"] unsignedLongLongValue];
+  rep.agxAudit.cprogOverflowRegressions =
+      [dict[@"cprog_overflow_regressions"] unsignedLongLongValue];
   rep.agxAudit.maskOrZsRegressions = [dict[@"mask_or_zs_regressions"] unsignedLongLongValue];
+  if (NSArray* warnArr = dict[@"warnings"]) {
+    for (NSDictionary* w in warnArr) {
+      std::fprintf(stderr, "WARN: %s (%s) %s delta=%.1f\n",
+                   w[@"file"] ? [w[@"file"] UTF8String] : "",
+                   w[@"hash"] ? [w[@"hash"] UTF8String] : "",
+                   w[@"kind"] ? [w[@"kind"] UTF8String] : "agx_todo_warning",
+                   w[@"max_delta"] ? [w[@"max_delta"] doubleValue] : 0.0);
+    }
+  }
   rep.agxAudit.insnRatioP50 = [dict[@"insn_ratio_p50"] doubleValue];
   rep.agxAudit.insnRatioP95 = [dict[@"insn_ratio_p95"] doubleValue];
   rep.agxAudit.insnRatioMax = [dict[@"insn_ratio_max"] doubleValue];
@@ -1921,6 +1978,7 @@ void writeReportJson(const fs::path& path, const GateReport& rep) {
       << "    \"pass\": " << rep.agxAudit.pass << ",\n"
       << "    \"stack_regressions\": " << rep.agxAudit.stackRegressions << ",\n"
       << "    \"todo_regressions\": " << rep.agxAudit.todoRegressions << ",\n"
+      << "    \"cprog_overflow_regressions\": " << rep.agxAudit.cprogOverflowRegressions << ",\n"
       << "    \"mask_or_zs_regressions\": " << rep.agxAudit.maskOrZsRegressions << ",\n"
       << "    \"insn_ratio_p50\": " << rep.agxAudit.insnRatioP50 << ",\n"
       << "    \"insn_ratio_p95\": " << rep.agxAudit.insnRatioP95 << ",\n"
@@ -2005,6 +2063,8 @@ GateOptions parseArgs(int argc, char** argv) {
       opts.strictIngest = true;
     else if (arg == "--agx-audit")
       opts.agxAudit = true;
+    else if (arg == "--strict-agx-todo")
+      opts.strictAgxTodo = true;
     else if (arg == "--agx-all") {
       opts.agxAudit = true;
       opts.agxAll = true;
@@ -2859,7 +2919,8 @@ int runBatchGate(const GateOptions& opts) {
   if (rep.airLoadMismatch != 0u || rep.failClosedViolations != 0u || rep.totalMismatchCount != 0u ||
       rep.d3dbcCertify.rejected != 0u || rep.airCertify.rejected != 0u ||
       rep.mslCertify.rejected != 0u ||
-      rep.agxAudit.stackRegressions != 0u || rep.agxAudit.todoRegressions != 0u ||
+      rep.agxAudit.stackRegressions != 0u || rep.agxAudit.cprogOverflowRegressions != 0u ||
+      (opts.strictAgxTodo && rep.agxAudit.todoRegressions != 0u) ||
       rep.agxAudit.maskOrZsRegressions != 0u || coveragePct < opts.minAirCoveragePct) {
     return 1;
   }

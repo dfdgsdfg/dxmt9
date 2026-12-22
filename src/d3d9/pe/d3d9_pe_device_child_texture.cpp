@@ -152,7 +152,7 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   // partial scope restricts SYSTEMMEM-shared textures to levels == 1.
   void* userMemory_ = nullptr;
   int32_t userMemoryPitch_ = 0;
-  DWORD priorityShadow_ = 0;
+  std::atomic<DWORD> priorityShadow_{0};
   // Owns one unix D9CSurface handle per resolved mip level and one canonical
   // COM surface wrapper per level (D3D9 subresource identity & delegated
   // refcount contract).
@@ -259,24 +259,21 @@ public:
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    const auto step = hot_.acquirePublic();
-    if (step.acquireParents) {
+    return hot_.acquirePublicWithParents([&]() noexcept {
       if (device) device->AddRef();
       if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
-    }
-    return step.nextPublic;
+    });
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    const auto step = hot_.releasePublic();
-    if (step.destroy) delete this;
-    if (step.releaseParents) {
-      if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
-      if (device) device->Release();
-    }
-    return step.nextPublic;
+    return hot_.releasePublicWithParents(
+        [&]() noexcept {
+          if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
+          if (device) device->Release();
+        },
+        [this]() noexcept { delete this; });
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -314,11 +311,14 @@ public:
     return freePrivateData(privateData_, guid, "texture", this);
   }
   DWORD STDMETHODCALLTYPE SetPriority(DWORD newPriority) noexcept override {
-    const DWORD previous = priorityShadow_;
-    if (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) priorityShadow_ = newPriority;
-    return previous;
+    if (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) {
+      return priorityShadow_.exchange(newPriority, std::memory_order_acq_rel);
+    }
+    return priorityShadow_.load(std::memory_order_acquire);
   }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return priorityShadow_; }
+  DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
+    return priorityShadow_.load(std::memory_order_acquire);
+  }
   // stub: Wine returns S_OK; PreLoad is a hint to copy into VRAM, dxmt9 backing
   // is already Metal GPU-resident.
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
@@ -672,7 +672,7 @@ class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
   bool tracksDefaultPool_ = false;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
-  DWORD priorityShadow_ = 0;
+  std::atomic<DWORD> priorityShadow_{0};
   // Owns one unix D9CSurface handle per resolved face/level subresource and one
   // canonical COM surface wrapper per subresource.
   PeLevelSurfaceCache levelSurfaces_{};
@@ -759,24 +759,21 @@ public:
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePublic);
-    if (step.acquireParents) {
+    return lifetime_.acquirePublicWithParents([&]() noexcept {
       if (device) device->AddRef();
       if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
-    }
-    return step.nextPublic;
+    });
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePublic);
-    if (step.destroy) delete this;
-    if (step.releaseParents) {
-      if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
-      if (device) device->Release();
-    }
-    return step.nextPublic;
+    return lifetime_.releasePublicWithParents(
+        [&]() noexcept {
+          if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
+          if (device) device->Release();
+        },
+        [this]() noexcept { delete this; });
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -815,11 +812,14 @@ public:
     return freePrivateData(privateData_, guid, "cube", this);
   }
   DWORD STDMETHODCALLTYPE SetPriority(DWORD newPriority) noexcept override {
-    const DWORD previous = priorityShadow_;
-    if (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) priorityShadow_ = newPriority;
-    return previous;
+    if (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) {
+      return priorityShadow_.exchange(newPriority, std::memory_order_acq_rel);
+    }
+    return priorityShadow_.load(std::memory_order_acquire);
   }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return priorityShadow_; }
+  DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
+    return priorityShadow_.load(std::memory_order_acquire);
+  }
   // stub: Wine returns S_OK; PreLoad is a hint to copy into VRAM, dxmt9 backing
   // is already Metal GPU-resident.
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
@@ -1223,7 +1223,7 @@ class D3D9VolumeTextureImpl final : public IDirect3DVolumeTexture9 {
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
   bool tracksDefaultPool_ = false;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
-  DWORD priorityShadow_ = 0;
+  std::atomic<DWORD> priorityShadow_{0};
   dxmt9::d3d9::pe::ContainerSubresourceTable<D3D9VolumeImpl, 16u> volumeWrappers_{};
   dxmt9::util::ComPrivateData privateData_{};
   D9CSurfaceDesc level0Desc_{};
@@ -1283,24 +1283,21 @@ public:
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePublic);
-    if (step.acquireParents) {
+    return lifetime_.acquirePublicWithParents([&]() noexcept {
       if (device) device->AddRef();
       if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
-    }
-    return step.nextPublic;
+    });
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePublic);
-    if (step.destroy) delete this;
-    if (step.releaseParents) {
-      if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
-      if (device) device->Release();
-    }
-    return step.nextPublic;
+    return lifetime_.releasePublicWithParents(
+        [&]() noexcept {
+          if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
+          if (device) device->Release();
+        },
+        [this]() noexcept { delete this; });
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -1339,11 +1336,14 @@ public:
     return freePrivateData(privateData_, guid, "volume", this);
   }
   DWORD STDMETHODCALLTYPE SetPriority(DWORD newPriority) noexcept override {
-    const DWORD previous = priorityShadow_;
-    if (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) priorityShadow_ = newPriority;
-    return previous;
+    if (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) {
+      return priorityShadow_.exchange(newPriority, std::memory_order_acq_rel);
+    }
+    return priorityShadow_.load(std::memory_order_acquire);
   }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return priorityShadow_; }
+  DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
+    return priorityShadow_.load(std::memory_order_acquire);
+  }
   // stub: Wine returns S_OK; PreLoad is a hint to copy into VRAM, dxmt9 backing
   // is already Metal GPU-resident.
   void STDMETHODCALLTYPE PreLoad() noexcept override {}

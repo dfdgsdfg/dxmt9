@@ -1317,6 +1317,25 @@ void D3D9DeviceImpl::releaseImplicitCaches() {
   swapchainHandles_.clear();
 }
 
+void D3D9DeviceImpl::invalidateImplicitCachesForReset(DWORD newFlags) {
+  cachedBackBuffer0_ = nullptr;
+  cachedPresentSource0_ = {};
+  if (semanticRecorderState_) {
+    if (IDirect3DSurface9* cachedDs = semanticRecorderState_->implicitDepthStencilSurface) {
+      semanticRecorderState_->implicitDepthStencilSurface = nullptr;
+      D3D9PeBackBufferCacheCredit::release(cachedDs);
+    }
+    semanticRecorderState_->implicitDepthStencilAbsent = false;
+  }
+  for (auto& [idx, wrapper] : swapchainWrappers_) {
+    D3D9PeResetSwapChainWrapper(wrapper, newFlags);
+  }
+  for (auto& [idx, chain] : swapchainHandles_) {
+    if (chain) dxmt9c_swapchain_release(chain);
+  }
+  swapchainHandles_.clear();
+}
+
 void D3D9DeviceImpl::releaseAllBound() {
   releaseBoundSlots();
   releaseImplicitCaches();
@@ -1324,7 +1343,12 @@ void D3D9DeviceImpl::releaseAllBound() {
 
 bool D3D9DeviceImpl::clearPeStateTracking() {
   clearSemanticRecordInput();
-  if (semanticRecorderState_) semanticRecorderState_->coldTransforms.clear();
+  if (semanticRecorderState_) {
+    semanticRecorderState_->coldTransforms.clear();
+    semanticRecorderState_->recordedColdTransforms.clear();
+    semanticRecorderState_->recordedExtendedLights.clear();
+    semanticRecorderState_->recordedExtendedLightEnables.clear();
+  }
   (void)recorderState_.stateBlockTransaction.invalidateRecorderCapabilities();
   recorderState_.peState.maintenance().clearServerShadowTables();
   recorderState_.peState.consume().clearPendingHotState();
@@ -2226,6 +2250,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetLight(DWORD idx, const D3DLIGHT9* p
       recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
         writer.lights().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lights>(idx), cl);
       });
+    } else if (semanticRecorderState_) {
+      semanticRecorderState_->recordedExtendedLights[static_cast<std::uint32_t>(idx)] = cl;
     }
     return S_OK;
   }
@@ -2250,6 +2276,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::LightEnable(DWORD idx, BOOL en) noexce
         writer.lightEnables().set(
             stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lightEnables>(idx), en ? 1u : 0u);
       });
+    } else if (semanticRecorderState_) {
+      semanticRecorderState_->recordedExtendedLightEnables[static_cast<std::uint32_t>(idx)] =
+          en ? 1u : 0u;
     }
     return S_OK;
   }
@@ -2326,7 +2355,13 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
   const std::uint32_t stateKey = static_cast<std::uint32_t>(state);
   std::uint32_t transformSlotIndex = 0u;
   if (!FixedTransformTable::slotForState(stateKey, transformSlotIndex)) {
-    if (semanticRecorderState_) semanticRecorderState_->coldTransforms[stateKey] = wireM;
+    if (semanticRecorderState_) {
+      if (recorderState_.stateBlockTransaction.isRecording()) {
+        semanticRecorderState_->recordedColdTransforms[stateKey] = wireM;
+      } else {
+        semanticRecorderState_->coldTransforms[stateKey] = wireM;
+      }
+    }
     return S_OK;
   }
 

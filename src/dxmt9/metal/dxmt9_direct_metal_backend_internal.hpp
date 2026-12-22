@@ -204,6 +204,7 @@ public:
     crossCertifyCapture_ = capture;
     if (!capture) {
       lastBoundCrossShaderCtxValid_ = false;
+      crossMemoCtxByPso_.clear();
     }
   }
   void noteNonWritableTextureWritten(std::uint64_t owningTexId) noexcept;
@@ -992,6 +993,9 @@ private:
   bool applyMetal4SubpassMapAndRecord(
       void* enc4, std::uint8_t subpassIndex, const MultiSubpassFusionPlan& plan,
       const std::array<std::uint8_t, kMaxTileReadsPerSubpass>& tileInputSamplers);
+  void resolveReadableBufferForGeometryProof(
+      core::Handle h, std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::uint64_t byteOffset, const std::byte*& outPtr, std::size_t& outSize) const noexcept;
   std::uint8_t computeFullscreenOpaqueOverwriteMaskImpl(
       const DirectEncodeState& state, std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,
@@ -1009,6 +1013,11 @@ private:
   RuntimeCrossCertifyCapture* crossCertifyCapture_ = nullptr;
   std::array<std::uint8_t, 8> activeTraceLogToPhys_{255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u};
   std::vector<std::uint8_t> activeTraceTileReadPhys_{};
+  struct CrossMemoEntry {
+    drawshader::ShaderSourceContext ctx{};
+    bool fastMath = true;
+  };
+  std::unordered_map<std::uint64_t, CrossMemoEntry> crossMemoCtxByPso_{};
   drawshader::ShaderSourceContext lastBoundCrossShaderCtx_{};
   bool lastBoundCrossShaderCtxValid_ = false;
   bool lastBoundCrossFastMath_ = true;

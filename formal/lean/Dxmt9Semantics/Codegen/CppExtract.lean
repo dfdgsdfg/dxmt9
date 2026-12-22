@@ -30,6 +30,7 @@ structure ExtractOptions where
   ctorMap : List (Name × String) := []
   structMap : List (Name × String × List String) := []
   wideUint64 : Bool := false
+  defaultExpr : Option String := none
 
 private structure CompileCtx where
   vars : List (FVarId × String × String) := []
@@ -400,12 +401,13 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       return s!"(-static_cast<std::int64_t>({x}) - 1ll)"
     if fn == ``Int.toNat && args.size == 1 then
       let x ← compileExpr ctx (fuel - 1) true args[0]!
-      let zeroLit := if ctx.opts.wideUint64 then "0ull" else "0u"
-      let dstTy := if ctx.opts.wideUint64 then "std::uint64_t" else "std::uint32_t"
-      return s!"(({x}) < 0ll ? {zeroLit} : static_cast<{dstTy}>({x}))"
+      if ctx.opts.wideUint64 then
+        return s!"(([&](std::int64_t v) constexpr noexcept -> std::uint64_t \{ return v <= 0ll ? 0ull : static_cast<std::uint64_t>(v); })(static_cast<std::int64_t>({x})))"
+      else
+        return s!"(([&](std::int64_t v) constexpr noexcept -> std::uint32_t \{ return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>({x})))"
     if fn == ``Neg.neg && args.size >= 3 then
       let x ← compileExpr ctx (fuel - 1) true args[2]!
-      return s!"(-({x}))"
+      return s!"static_cast<std::int64_t>(0ull - static_cast<std::uint64_t>(static_cast<std::int64_t>({x})))"
 
     -- Equality & ordering
     if fn == ``BEq.beq && args.size == 4 then
@@ -436,66 +438,61 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
-      if ctx.opts.wideUint64 && !s then
-        return s!"(static_cast<std::uint64_t>({a}) + static_cast<std::uint64_t>({b}))"
-      return s!"(({a}) + ({b}))"
+      if s then
+        return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) + static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
+      return s!"(static_cast<std::uint64_t>({a}) + static_cast<std::uint64_t>({b}))"
     if fn == ``Nat.succ && args.size == 1 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
-      let oneLit := if ctx.opts.wideUint64 then "1ull" else "1u"
-      return s!"(({a}) + {oneLit})"
+      return s!"(static_cast<std::uint64_t>({a}) + 1ull)"
     if fn == ``Nat.add && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
       let b ← compileExpr ctx (fuel - 1) false args[1]!
-      if ctx.opts.wideUint64 then
-        return s!"(static_cast<std::uint64_t>({a}) + static_cast<std::uint64_t>({b}))"
-      return s!"(({a}) + ({b}))"
+      return s!"(static_cast<std::uint64_t>({a}) + static_cast<std::uint64_t>({b}))"
     if fn == ``Int.add && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) true args[0]!
       let b ← compileExpr ctx (fuel - 1) true args[1]!
-      return s!"(({a}) + ({b}))"
+      return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) + static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
     if fn == ``HSub.hSub && args.size == 6 then
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
       if s then
-        return s!"(({a}) - ({b}))"
+        return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) - static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
       else
-        let zeroLit := if ctx.opts.wideUint64 then "0ull" else "0u"
-        return s!"(({a}) > ({b}) ? (({a}) - ({b})) : {zeroLit})"
+        return s!"(static_cast<std::uint64_t>({a}) > static_cast<std::uint64_t>({b}) ? (static_cast<std::uint64_t>({a}) - static_cast<std::uint64_t>({b})) : 0ull)"
     if fn == ``Nat.sub && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
       let b ← compileExpr ctx (fuel - 1) false args[1]!
-      let zeroLit := if ctx.opts.wideUint64 then "0ull" else "0u"
-      return s!"(({a}) > ({b}) ? (({a}) - ({b})) : {zeroLit})"
+      return s!"(static_cast<std::uint64_t>({a}) > static_cast<std::uint64_t>({b}) ? (static_cast<std::uint64_t>({a}) - static_cast<std::uint64_t>({b})) : 0ull)"
     if fn == ``Int.sub && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) true args[0]!
       let b ← compileExpr ctx (fuel - 1) true args[1]!
-      return s!"(({a}) - ({b}))"
+      return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) - static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
     if fn == ``HMul.hMul && args.size == 6 then
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
-      if ctx.opts.wideUint64 && !s then
-        return s!"(static_cast<std::uint64_t>({a}) * static_cast<std::uint64_t>({b}))"
-      return s!"(({a}) * ({b}))"
+      if s then
+        return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) * static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
+      return s!"(static_cast<std::uint64_t>({a}) * static_cast<std::uint64_t>({b}))"
     if fn == ``Nat.mul && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
       let b ← compileExpr ctx (fuel - 1) false args[1]!
-      if ctx.opts.wideUint64 then
-        return s!"(static_cast<std::uint64_t>({a}) * static_cast<std::uint64_t>({b}))"
-      return s!"(({a}) * ({b}))"
+      return s!"(static_cast<std::uint64_t>({a}) * static_cast<std::uint64_t>({b}))"
     if fn == ``HDiv.hDiv && args.size == 6 then
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
-      let zeroLit := formatNatLit 0 s ctx.opts.wideUint64
-      return s!"(({b}) == {zeroLit} ? {zeroLit} : (({a}) / ({b})))"
+      if s then
+        return s!"(([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t \{ return db == 0ll ? 0ll : (da == (-9223372036854775807ll - 1ll) && db == -1ll ? da : (da / db)); })(static_cast<std::int64_t>({a}), static_cast<std::int64_t>({b})))"
+      return s!"((static_cast<std::uint64_t>({b})) == 0ull ? 0ull : (static_cast<std::uint64_t>({a}) / static_cast<std::uint64_t>({b})))"
     if fn == ``HMod.hMod && args.size == 6 then
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
-      let zeroLit := formatNatLit 0 s ctx.opts.wideUint64
-      return s!"(({b}) == {zeroLit} ? ({a}) : (({a}) % ({b})))"
+      if s then
+        return s!"(([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t \{ return db == 0ll ? da : (da == (-9223372036854775807ll - 1ll) && db == -1ll ? 0ll : (da % db)); })(static_cast<std::int64_t>({a}), static_cast<std::int64_t>({b})))"
+      return s!"((static_cast<std::uint64_t>({b})) == 0ull ? static_cast<std::uint64_t>({a}) : (static_cast<std::uint64_t>({a}) % static_cast<std::uint64_t>({b})))"
     if (fn == ``HAnd.hAnd && args.size == 6) || (fn == ``Nat.land && args.size == 2) then
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
@@ -514,13 +511,29 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
     if (fn == ``HShiftLeft.hShiftLeft && args.size == 6) || (fn == ``Nat.shiftLeft && args.size == 2) then
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
+      let uTy := if ctx.opts.wideUint64 then "std::uint64_t" else "std::uint32_t"
+      let zeroLit := if ctx.opts.wideUint64 then "0ull" else "0u"
+      let maxShift : Nat := if ctx.opts.wideUint64 then 64 else 32
+      if let some k := extractRawNatLit? be then
+        if k < maxShift then
+          return s!"(static_cast<{uTy}>({a}) << {k}u)"
+        else
+          return zeroLit
       let b ← compileExpr ctx (fuel - 1) false be
-      return s!"(({a}) << ({b}))"
+      return s!"(([&]({uTy} sh_a, std::uint64_t sh_b) constexpr noexcept -> {uTy} \{ return sh_b >= {maxShift}ull ? {zeroLit} : static_cast<{uTy}>(sh_a << sh_b); })(static_cast<{uTy}>({a}), static_cast<std::uint64_t>({b})))"
     if (fn == ``HShiftRight.hShiftRight && args.size == 6) || (fn == ``Nat.shiftRight && args.size == 2) then
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
+      let uTy := if ctx.opts.wideUint64 then "std::uint64_t" else "std::uint32_t"
+      let zeroLit := if ctx.opts.wideUint64 then "0ull" else "0u"
+      let maxShift : Nat := if ctx.opts.wideUint64 then 64 else 32
+      if let some k := extractRawNatLit? be then
+        if k < maxShift then
+          return s!"(static_cast<{uTy}>({a}) >> {k}u)"
+        else
+          return zeroLit
       let b ← compileExpr ctx (fuel - 1) false be
-      return s!"(({a}) >> ({b}))"
+      return s!"(([&]({uTy} sh_a, std::uint64_t sh_b) constexpr noexcept -> {uTy} \{ return sh_b >= {maxShift}ull ? {zeroLit} : static_cast<{uTy}>(sh_a >> sh_b); })(static_cast<{uTy}>({a}), static_cast<std::uint64_t>({b})))"
     if fn == ``Min.min && args.size == 4 then
       let s := isSignedLeanType args[0]!
       let a ← compileExpr ctx (fuel - 1) s args[2]!
@@ -583,9 +596,17 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       return ← compileExpr ctx (fuel - 1) false args[1]!
     if fn == ``Nat.testBit && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
-      let b ← compileExpr ctx (fuel - 1) false args[1]!
+      let uTy := if ctx.opts.wideUint64 then "std::uint64_t" else "std::uint32_t"
+      let zeroLit := if ctx.opts.wideUint64 then "0ull" else "0u"
       let oneLit := if ctx.opts.wideUint64 then "1ull" else "1u"
-      return s!"((((({a}) >> ({b})) & {oneLit})) != 0)"
+      let maxShift : Nat := if ctx.opts.wideUint64 then 64 else 32
+      if let some k := extractRawNatLit? args[1]! then
+        if k < maxShift then
+          return s!"(((static_cast<{uTy}>({a}) >> {k}u) & {oneLit}) != {zeroLit})"
+        else
+          return "false"
+      let b ← compileExpr ctx (fuel - 1) false args[1]!
+      return s!"(([&]({uTy} tb_a, std::uint64_t tb_b) constexpr noexcept -> bool \{ return tb_b < {maxShift}ull && (((tb_a >> tb_b) & {oneLit}) != {zeroLit}); })(static_cast<{uTy}>({a}), static_cast<std::uint64_t>({b})))"
 
     -- Option primitives
     if fn == ``Option.none then
@@ -662,7 +683,26 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
             let fCpp ← compileExpr ctx (fuel - 1) signedHint args[majorIdx + 1]!
             let tCpp ← compileExpr ctx (fuel - 1) signedHint args[majorIdx + 2]!
             return s!"(({c}) ? ({tCpp}) : ({fCpp}))"
-          -- Enum `casesOn` as nested ternary
+          -- Enum `casesOn` as nested ternary (fail-closed default arm)
+          let mappedCount := indInfo.ctors.foldl (fun acc cn =>
+            if ctx.opts.ctorMap.any (fun p => p.1 == cn) then acc + 1 else acc) 0
+          if mappedCount > 0 && mappedCount < indInfo.ctors.length then
+            throwError "dxmt9_cpp_fn%: partial ctorMap for enum `{indName}` ({mappedCount}/{indInfo.ctors.length} constructors mapped)"
+          let resTy ← inferType e
+          let resTyClean := resTy.consumeMData.headBeta
+          let defaultVal ←
+            if resTyClean.isConstOf ``Bool then
+              pure "false"
+            else if resTyClean.isAppOf ``Option then
+              pure "std::nullopt"
+            else if resTyClean.isConstOf ``Nat || isSignedLeanType resTyClean ||
+                    resTyClean.isConstOf ``UInt8 || resTyClean.isConstOf ``UInt16 ||
+                    resTyClean.isConstOf ``UInt32 || resTyClean.isConstOf ``UInt64 then
+              pure (formatNatLit 0 (isSignedLeanType resTyClean) ctx.opts.wideUint64)
+            else if let some d := ctx.opts.defaultExpr then
+              pure d
+            else
+              throwError "dxmt9_cpp_fn%: enum expression switch on `{indName}` returning non-scalar type '{resTy}' requires explicit `default \"...\"` clause"
           let scrutCpp ← compileExpr ctx (fuel - 1) false scrut
           let mut branches : List (String × String) := []
           let mut ctorIdx := 0
@@ -675,12 +715,11 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
               let armCpp ← compileExpr ctx (fuel - 1) signedHint args[minorIdx]!
               branches := branches ++ [(tagCpp, armCpp)]
             ctorIdx := ctorIdx + 1
-          match branches.reverse with
-          | [] => throwError "dxmt9_cpp_fn%: empty casesOn for {indName}"
-          | (_, lastArm) :: rest =>
-            let expr := rest.foldl (fun acc (tag, arm) =>
-              s!"((({scrutCpp}) == {tag}) ? ({arm}) : ({acc}))") lastArm
-            return expr
+          if branches.isEmpty then
+            throwError "dxmt9_cpp_fn%: empty casesOn for {indName}"
+          let expr := branches.reverse.foldl (fun acc (tag, arm) =>
+            s!"((({scrutCpp}) == {tag}) ? ({arm}) : ({acc}))") defaultVal
+          return expr
 
     -- Unfold Lean helper definitions, constants, and compiler-generated `*.match_*` matchers
     if let some (.defnInfo di) := env.find? fn then
@@ -783,11 +822,25 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
               compileReturn ctx' (fuel - 1) (indent ++ "  ") body
             return [s!"{indent}if (const auto {optVar} = {scrutCpp}; {optVar}.has_value()) \{"] ++
                    someLines ++ [s!"{indent}} else \{"] ++ noneLines ++ [s!"{indent}}"]
-          -- Enum `casesOn` -> C++ `switch`
+          -- Enum `casesOn` -> C++ `switch` (fail-closed default arm)
+          let mappedCount := indInfo.ctors.foldl (fun acc cn =>
+            if ctx.opts.ctorMap.any (fun p => p.1 == cn) then acc + 1 else acc) 0
+          if mappedCount > 0 && mappedCount < indInfo.ctors.length then
+            throwError "dxmt9_cpp_fn%: partial ctorMap for enum `{indName}` ({mappedCount}/{indInfo.ctors.length} constructors mapped)"
+          let defaultReturn ←
+            if let some d := ctx.opts.defaultExpr then
+              pure d
+            else if ctx.retType == "bool" then
+              pure "false"
+            else if ctx.retType.startsWith "std::optional<" then
+              pure "std::nullopt"
+            else if isScalarIntCppType ctx.retType then
+              pure s!"static_cast<{ctx.retType}>(0)"
+            else
+              throwError "dxmt9_cpp_fn%: enum switch returning non-scalar type '{ctx.retType}' requires explicit `default \"...\"` clause"
           let scrutCpp ← compileExpr ctx (fuel - 1) false scrut
           let mut switchLines : List String := [s!"{indent}switch ({scrutCpp}) \{"]
           let mut ctorIdx := 0
-          let mut lastArmLines : List String := []
           for ctorName in indInfo.ctors do
             let minorIdx := majorIdx + 1 + ctorIdx
             if minorIdx < args.size then
@@ -795,13 +848,9 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
                 | some (_, m) => m
                 | none => s!"{ctorIdx}u"
               let armLines ← compileReturn ctx (fuel - 1) (indent ++ "    ") args[minorIdx]!
-              if ctorIdx + 1 == indInfo.ctors.length then
-                lastArmLines := armLines
-                switchLines := switchLines ++ [s!"{indent}  case {tagCpp}:", s!"{indent}  default:"] ++ armLines
-              else
-                switchLines := switchLines ++ [s!"{indent}  case {tagCpp}:"] ++ armLines
+              switchLines := switchLines ++ [s!"{indent}  case {tagCpp}:"] ++ armLines
             ctorIdx := ctorIdx + 1
-          let _ := lastArmLines
+          switchLines := switchLines ++ [s!"{indent}  default:", s!"{indent}    return {defaultReturn};"]
           return switchLines ++ [s!"{indent}}"]
     -- Unfold top-level helper/matcher `def` not in `callMap`/`ctorMap`/`structMap`
     if ctx.opts.callMap.all (fun p => p.1 != fn) &&
@@ -837,6 +886,26 @@ def extractCppFunction (leanName : Name) (cppName : String)
   let env ← getEnv
   let some (.defnInfo di) := env.find? leanName
     | throwError "dxmt9_cpp_fn%: `{leanName}` is not a Lean definition in the current environment"
+  -- Validate ctorMap entries: real ctors, no duplicate keys, no duplicate RHS within one inductive.
+  let mut seenCtorKeys : List Name := []
+  let mut seenCtorRhs : List (Name × String) := []
+  for (cn, rhs) in opts.ctorMap do
+    if seenCtorKeys.contains cn then
+      throwError "dxmt9_cpp_fn%: duplicate ctorMap key `{cn}` in `{cppName}`"
+    let some (.ctorInfo ci) := env.find? cn
+      | throwError "dxmt9_cpp_fn%: ctorMap key `{cn}` is not a constructor in `{cppName}`"
+    if seenCtorRhs.contains (ci.induct, rhs) then
+      throwError "dxmt9_cpp_fn%: duplicate ctorMap RHS '{rhs}' for inductive `{ci.induct}` in `{cppName}`"
+    seenCtorKeys := cn :: seenCtorKeys
+    seenCtorRhs := (ci.induct, rhs) :: seenCtorRhs
+  -- Validate callMap entries: real definitions, no duplicate keys.
+  let mut seenCallKeys : List Name := []
+  for (fnKey, _) in opts.callMap do
+    if seenCallKeys.contains fnKey then
+      throwError "dxmt9_cpp_fn%: duplicate callMap key `{fnKey}` in `{cppName}`"
+    let some (.defnInfo _) := env.find? fnKey
+      | throwError "dxmt9_cpp_fn%: callMap key `{fnKey}` is not a definition in `{cppName}`"
+    seenCallKeys := fnKey :: seenCallKeys
   let wide64 := opts.wideUint64 || isUint64CppType retType ||
                 params.any (fun p => isUint64CppType p.2.1)
   let effOpts := { opts with wideUint64 := wide64 }
@@ -883,6 +952,7 @@ syntax "using" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
 syntax "ctors" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
 syntax "structs" "(" dxmt9CppStructEntry,* ")" : dxmt9CppClause
 syntax "wide64" : dxmt9CppClause
+syntax "default" str : dxmt9CppClause
 
 syntax "dxmt9_cpp_fn%" ident "as" str "(" dxmt9CppParam,* ")" "->" str dxmt9CppClause* : term
 
@@ -927,6 +997,7 @@ elab_rules : term
     let mut ctorMap : List (Name × String) := []
     let mut structMap : List (Name × String × List String) := []
     let mut wideUint64 := false
+    let mut defaultExpr : Option String := none
     for clause in clauses do
       match clause with
       | `(dxmt9CppClause| using ( $entries,* )) =>
@@ -937,9 +1008,11 @@ elab_rules : term
         structMap := structMap ++ (← parseStructEntries entries.getElems)
       | `(dxmt9CppClause| wide64) =>
         wideUint64 := true
+      | `(dxmt9CppClause| default $d:str) =>
+        defaultExpr := some d.getString
       | _ => throwUnsupportedSyntax
     let extracted ← extractCppFunction leanName cppName.getString params retTy.getString
-      { callMap, ctorMap, structMap, wideUint64 }
+      { callMap, ctorMap, structMap, wideUint64, defaultExpr }
     return mkStrLit extracted
 
 end Dxmt9Semantics.Codegen.CppExtract

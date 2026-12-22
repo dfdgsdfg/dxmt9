@@ -968,15 +968,10 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
   };
 
   // Check all 4 outer pixel centers under Metal's top-left rasterization rule:
-  // top/left pixel centers (0.5, 0.5) are covered even right on a top/left edge,
-  // and hardware subpixel vertex snapping (8-bit = 1/256 px, half-step = 1/512 ~=
-  // 0.00195 px) snaps tiny D3D9 POSITIONT nudges (e.g. X-Ray Engine's EPS = 1e-5)
-  // directly onto exact 0.5. Keep a strict conservative 1e-4 px subpixel bound
-  // (~20x tighter than 1/512) on the top/left edges, while right/bottom edges
-  // require strict overshoot (+0.05 px) past (W - 0.5, H - 0.5).
-  constexpr double kTopLeftSubpixelSnapEps = 1.0e-4;
-  const double x0 = 0.5 + kTopLeftSubpixelSnapEps;
-  const double y0 = 0.5 + kTopLeftSubpixelSnapEps;
+  // top/left edges must cover exact (0.5, 0.5) with zero inward slack, while
+  // right/bottom edges require strict overshoot (+0.05 px) past (W - 0.5, H - 0.5).
+  const double x0 = 0.5;
+  const double y0 = 0.5;
   const double x1 = static_cast<double>(rtWidth) - 0.45;
   const double y1 = static_cast<double>(rtHeight) - 0.45;
   const std::array<Pt2d, 4> corners = {{
@@ -1070,12 +1065,7 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
     return true;
   }
 
-  for (const auto& c : corners) {
-    if (!pointInTri(t0[0], t0[1], t0[2], c) && !pointInTri(t1[0], t1[1], t1[2], c)) {
-      return false;
-    }
-  }
-  return true;
+  return false;
 }
 
 // Pure FFP 1:1 tile-input texcoord index predicate for TBDR subpass fusion.

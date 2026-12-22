@@ -1983,7 +1983,8 @@ SceneOutput runScene24UmaConstSubpassFusion(PassLoweringMode mode, bool misalign
 // blend), plus negative fail-closed controls (inset > subpixel snap, non-identity
 // separate alpha blend, two-sided stencil with CCW != ALWAYS).
 enum class Scene25Case {
-  PositiveXrayEpsAndNoOpRs,
+  PositiveExactOriginAndNoOpRs,
+  NegativeInsetSubpixelXrayEps,
   NegativeInsetBeyondSubpixel,
   NegativeSeparateAlphaBlend,
   NegativeTwoSidedCcwStencil,
@@ -2009,10 +2010,13 @@ SceneOutput runScene25FullscreenOverwriteSubpixelAndNoOpRs(PassLoweringMode mode
     emitDrawQuad(w1, 0, 0, 8, 8, 0.5f, 0xffff00ffu);
     f.submit(w1);
   }
-  // Chunk 2: overwrite RT WITHOUT Clear, using a POSITIONT 2-triangle quad matching
-  // X-Ray Engine's layout [(eps,H+eps),(eps,eps),(W+eps,H+eps),(W+eps,eps),(W+eps,H+eps),(eps,eps)].
+  // Chunk 2: overwrite RT WITHOUT Clear, using a POSITIONT 2-triangle quad.
+  // Exact origin (eps = 0.0f) covers Metal (0.5, 0.5) .. (W+0.5, H+0.5);
+  // positive insets (1e-5f, 0.05f) fail closed under exact rational coverage.
   {
-    const float eps = (kind == Scene25Case::NegativeInsetBeyondSubpixel) ? 0.05f : 1.0e-5f;
+    const float eps = (kind == Scene25Case::NegativeInsetBeyondSubpixel) ? 0.05f
+                      : (kind == Scene25Case::NegativeInsetSubpixelXrayEps) ? 1.0e-5f
+                                                                             : 0.0f;
     const float w = static_cast<float>(kSize);
     const float h = static_cast<float>(kSize);
     const std::uint32_t solidGreen = 0x8020c040u;
@@ -2458,16 +2462,16 @@ int main() {
 
   {
     const auto consA = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
-        PassLoweringMode::Conservative, Scene25Case::PositiveXrayEpsAndNoOpRs);
+        PassLoweringMode::Conservative, Scene25Case::PositiveExactOriginAndNoOpRs);
     const auto tbdrA = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
-        PassLoweringMode::Tbdr, Scene25Case::PositiveXrayEpsAndNoOpRs);
-    checkExactParity("scene25a-fullscreen-overwrite-xray-eps-noop-rs", consA, tbdrA);
+        PassLoweringMode::Tbdr, Scene25Case::PositiveExactOriginAndNoOpRs);
+    checkExactParity("scene25a-fullscreen-overwrite-exact-origin-noop-rs", consA, tbdrA);
     check(tbdrA.stats.fullscreenOverwriteDontCareLoads >= 1u,
-          "TBDR applied DontCare load on X-Ray +1e-5 POSITIONT quad with no-op RS");
+          "TBDR applied DontCare load on exact-origin POSITIONT quad with no-op RS");
     // Verify top-left pixel (0, 0) actually rasterized solidGreen (BGRA: 0x40, 0xc0, 0x20, 0x80),
     // NOT leftover magenta (0xff, 0x00, 0xff, 0xff)!
     check(consA.pixels[0] == 0x40 && consA.pixels[1] == 0xc0 && consA.pixels[2] == 0x20,
-          "Apple Silicon hardware rasterizer snapped (0.5+1e-5) and covered pixel (0, 0)");
+          "exact-origin POSITIONT quad covered pixel (0, 0)");
 
     const auto consB = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
         PassLoweringMode::Conservative, Scene25Case::NegativeInsetBeyondSubpixel);
@@ -2494,6 +2498,14 @@ int main() {
     checkExactParity("scene25d-fullscreen-overwrite-fail-closed-twosided-stencil", consD, tbdrD);
     check(tbdrD.stats.fullscreenOverwriteDontCareLoads == 0u,
           "TBDR failed closed on two-sided stencil with CCW != ALWAYS");
+
+    const auto consE = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Conservative, Scene25Case::NegativeInsetSubpixelXrayEps);
+    const auto tbdrE = runScene25FullscreenOverwriteSubpixelAndNoOpRs(
+        PassLoweringMode::Tbdr, Scene25Case::NegativeInsetSubpixelXrayEps);
+    checkExactParity("scene25e-fullscreen-overwrite-fail-closed-subpixel-eps", consE, tbdrE);
+    check(tbdrE.stats.fullscreenOverwriteDontCareLoads == 0u,
+          "TBDR failed closed on +1e-5 inset quad under exact rational coverage");
   }
 
   {

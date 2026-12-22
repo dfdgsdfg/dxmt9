@@ -128,6 +128,7 @@ public:
     return sharedConstRingEpoch_.load(std::memory_order_acquire);
   }
   bool drainDirectEncodeQueue();
+  bool recoverDirectEncodeQueueFromFailStop();
   void resetDirectEncodeState() { resetDirectEncodeState({}); }
   void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults);
   void runDirectWireEncodeLoop();

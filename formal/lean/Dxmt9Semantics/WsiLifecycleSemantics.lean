@@ -422,15 +422,15 @@ theorem selectWsiAdapterFlat_eq (caps : WsiRuntimeCaps) (headless : Bool) :
 -- ============================================================================
 
 def isPlausibleObjCHandle (handle : Nat) : Bool :=
-  handle != 0 && (handle &&& 7) == 0
+  handle >= 0x100000000 && (handle >>> 47) == 0 && (handle &&& 7) == 0
 
 def canBorrowLayerToken (hwnd layerToken : Nat) : Bool :=
   hwnd != 0 && layerToken != 0
 
 theorem plausible_objc_handle_nonzero_and_aligned (h : Nat) :
-    isPlausibleObjCHandle h = true ↔ (h ≠ 0 ∧ (h &&& 7) = 0) := by
+    isPlausibleObjCHandle h = true ↔ (h ≥ 0x100000000 ∧ (h >>> 47) = 0 ∧ (h &&& 7) = 0) := by
   unfold isPlausibleObjCHandle
-  simp [Bool.and_eq_true, bne_iff_ne]
+  simp [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, and_assoc]
 
 theorem borrow_layer_token_forbids_zero (hwnd tok : Nat) :
     canBorrowLayerToken hwnd tok = true ↔ (hwnd ≠ 0 ∧ tok ≠ 0) := by

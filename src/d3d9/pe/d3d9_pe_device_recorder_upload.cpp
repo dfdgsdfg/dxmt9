@@ -10,9 +10,10 @@
 
 namespace {
 bool liveQueryRing(const PeProductionSemanticRecorderState& state) noexcept {
-  return state.sharedCommandRingActive && state.sharedCommandRingHeader &&
+  auto* hdr = state.sharedCommandRingHeader.load(std::memory_order_acquire);
+  return state.sharedCommandRingActive.load(std::memory_order_acquire) && hdr &&
          state.sharedQueueProgress &&
-         __atomic_load_n(&state.sharedCommandRingHeader->failStop, __ATOMIC_ACQUIRE) == 0u &&
+         __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u &&
          __atomic_load_n(&state.sharedQueueProgress->failStopOrLost, __ATOMIC_ACQUIRE) == 0u;
 }
 
@@ -55,14 +56,14 @@ void D3D9DeviceImpl::ensureSharedCommandRingInitializedLocked() noexcept {
                                                    sp->sharedCommandRingSlotCapacity))) {
     auto* hdr = reinterpret_cast<D9CSharedCommandRingHeader*>(
         static_cast<std::uintptr_t>(sp->sharedCommandRingAddr));
-    sr->sharedCommandRingHeader = hdr;
+    sr->sharedCommandRingHeader.store(hdr, std::memory_order_release);
     sr->sharedCommandRingData = reinterpret_cast<std::uint8_t*>(hdr + 1);
     sr->sharedCommandRingSlotCount = sp->sharedCommandRingSlotCount;
     sr->sharedCommandRingSlotCapacity = sp->sharedCommandRingSlotCapacity;
     if (!dxmt9PeRecorderFaultsEnabled()) {
       sr->owner.setExternalDeferredRelease(true);
     }
-    sr->sharedCommandRingActive = true;
+    sr->sharedCommandRingActive.store(true, std::memory_order_release);
   }
 }
 
@@ -146,9 +147,9 @@ bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
   if (!semanticRecorderState_) return false;
   ensureSharedCommandRingInitializedLocked();
   auto* sr = semanticRecorderState_.get();
-  auto* hdr = sr->sharedCommandRingHeader;
-  if (!sr->sharedCommandRingActive || !hdr || !sr->lastCommitUsedSharedCommandRing ||
-      sr->sharedCommandRingSeqToken == 0u ||
+  auto* hdr = sr->sharedCommandRingHeader.load(std::memory_order_acquire);
+  if (!sr->sharedCommandRingActive.load(std::memory_order_acquire) || !hdr ||
+      !sr->lastCommitUsedSharedCommandRing || sr->sharedCommandRingSeqToken == 0u ||
       __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return false;
   }
@@ -183,15 +184,16 @@ void D3D9DeviceImpl::ensureDirectRingSlotAttachedLocked() noexcept {
   }
   ensureSharedCommandRingInitializedLocked();
   auto* sr = semanticRecorderState_.get();
-  if (!sr->sharedCommandRingActive || !sr->sharedCommandRingHeader ||
+  auto* cmdHdr = sr->sharedCommandRingHeader.load(std::memory_order_acquire);
+  if (!sr->sharedCommandRingActive.load(std::memory_order_acquire) || !cmdHdr ||
       sr->sharedCommandRingSlotCount == 0u ||
-      __atomic_load_n(&sr->sharedCommandRingHeader->failStop, __ATOMIC_ACQUIRE) != 0u) {
+      __atomic_load_n(&cmdHdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return;
   }
   sr->noteOpenChunkActivity();
   const std::uint32_t idx =
       static_cast<std::uint32_t>(sr->sharedCommandRingSeqToken % sr->sharedCommandRingSlotCount);
-  if (__atomic_load_n(&sr->sharedCommandRingHeader->slots[idx].state, __ATOMIC_ACQUIRE) != 0u) {
+  if (__atomic_load_n(&cmdHdr->slots[idx].state, __ATOMIC_ACQUIRE) != 0u) {
     return;
   }
   std::byte* const slotPtr = reinterpret_cast<std::byte*>(sr->sharedCommandRingData +
@@ -214,8 +216,9 @@ HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
     return S_FALSE;
   }
   ensureSharedCommandRingInitializedLocked();
-  if (!state.sharedCommandRingActive || !state.sharedCommandRingHeader ||
-      __atomic_load_n(&state.sharedCommandRingHeader->failStop, __ATOMIC_ACQUIRE) != 0u) {
+  auto* cmdHdr = state.sharedCommandRingHeader.load(std::memory_order_acquire);
+  if (!state.sharedCommandRingActive.load(std::memory_order_acquire) || !cmdHdr ||
+      __atomic_load_n(&cmdHdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return S_FALSE;
   }
   const std::size_t payloadBytes = sizeof(D9CCommandRecordCommitSharedUploadRanges) +
@@ -466,11 +469,11 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
   auto& state = *semanticRecorderState_;
   ensureSharedCommandRingInitializedLocked();
   ensureSharedUploadRingInitializedLocked();
-  if (!state.sharedCommandRingActive || !state.sharedCommandRingHeader ||
+  auto* hdr = state.sharedCommandRingHeader.load(std::memory_order_acquire);
+  if (!state.sharedCommandRingActive.load(std::memory_order_acquire) || !hdr ||
       !state.sharedUploadRingActive) {
     return false;
   }
-  auto* hdr = state.sharedCommandRingHeader;
   if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return false;
   }
@@ -518,8 +521,9 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
   }
   auto& state = *semanticRecorderState_;
   ensureSharedCommandRingInitializedLocked();
-  if (!state.sharedCommandRingActive || !state.sharedCommandRingHeader ||
-      __atomic_load_n(&state.sharedCommandRingHeader->failStop, __ATOMIC_ACQUIRE) != 0u) {
+  auto* cmdHdr = state.sharedCommandRingHeader.load(std::memory_order_acquire);
+  if (!state.sharedCommandRingActive.load(std::memory_order_acquire) || !cmdHdr ||
+      __atomic_load_n(&cmdHdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return false;
   }
   ensureSharedUploadRingInitializedLocked();
@@ -690,19 +694,23 @@ void D3D9DeviceImpl::AbortPeTextureUmaUploadForChild() noexcept {
 }
 
 std::uint64_t D3D9DeviceImpl::CurrentSharedCommandProducerSeqForChild() const noexcept {
-  if (!semanticRecorderState_ || !semanticRecorderState_->sharedCommandRingActive) {
+  if (!semanticRecorderState_ ||
+      !semanticRecorderState_->sharedCommandRingActive.load(std::memory_order_acquire)) {
     return 0u;
   }
   return semanticRecorderState_->sharedCommandRingSeqToken + 1u;
 }
 
 std::uint64_t D3D9DeviceImpl::CompletedSharedCommandSeqForChild() const noexcept {
-  if (!semanticRecorderState_ || !semanticRecorderState_->sharedCommandRingActive ||
-      !semanticRecorderState_->sharedCommandRingHeader) {
+  if (!semanticRecorderState_ ||
+      !semanticRecorderState_->sharedCommandRingActive.load(std::memory_order_acquire)) {
     return 0u;
   }
-  return __atomic_load_n(&semanticRecorderState_->sharedCommandRingHeader->completedProducerSeq,
-                         __ATOMIC_ACQUIRE);
+  auto* hdr = semanticRecorderState_->sharedCommandRingHeader.load(std::memory_order_acquire);
+  if (!hdr) {
+    return 0u;
+  }
+  return __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_ACQUIRE);
 }
 
 HRESULT D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild() noexcept {

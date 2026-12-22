@@ -582,6 +582,11 @@ bool bufferView(resources::Pool& pool, resources::BufferHandleCache& bufCache, H
                hintByteOffset};
         return true;
       }
+      if (hintByteSize != 0u && ov.dstOffset <= std::numeric_limits<u64>::max() - ov.size &&
+          hintByteOffset <= std::numeric_limits<u64>::max() - hintByteSize &&
+          hintByteOffset < ov.dstOffset + ov.size && ov.dstOffset < hintByteOffset + hintByteSize) {
+        return false;
+      }
       continue;
     }
     if (!ov.backingIdentity || ov.offset > std::numeric_limits<u64>::max() - ov.size) return false;
@@ -746,7 +751,7 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
       !cachedIbBuffer_.handle || !cachedIbGpuAddr_ || !inStreamBufferOverrides_.empty() ||
       deferredOcclusionScope_ || activePassVisibilityCounting_ || tableTexInvalidated_ ||
       tableBufInvalidated_ || bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
-      crossCertifyCapture_ != nullptr ||
+      (crossCertifyCapture_ != nullptr && !lastBoundCrossShaderCtxValid_) ||
       (s.dirtyStreamMask & cachedConsumedStreams_) || (dirty & allowed) != dirty) {
     if (countersEnabled_) {
       if (!cachedStageInValid_ || !cachedStageInUse_)
@@ -1234,8 +1239,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                        (crossCertifyCapture_ != nullptr && !lastBoundCrossShaderCtxValid_);
   std::optional<DirectPsoInputs> memoInputs;
   if (needsPipeline && psoMemoEnabled_ && s.vertexShader && s.pixelShader &&
-      !activeFusedSubpassActive_ && !psoCacheDiagnosticsEnabled_ &&
-      crossCertifyCapture_ == nullptr) {
+      !activeFusedSubpassActive_ && !psoCacheDiagnosticsEnabled_) {
     const DirectPsoDrawContext context{
         .formats = colorFormats(),
         .descriptorHash = stageInHash,
@@ -1253,25 +1257,42 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                        rtCfg.clampNegativeLodBias);
     if (countersEnabled_) ++drawCounters_.psoMemoProbes;
     if (const auto* ready = psoMemo_.find(*memoInputs)) {
-      if (countersEnabled_) {
-        ++drawCounters_.psoMemoHits;
-        perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+      bool memoCrossOk = true;
+      if (crossCertifyCapture_ != nullptr) {
+        const auto cit = crossMemoCtxByPso_.find(ready->handle);
+        if (cit == crossMemoCtxByPso_.end()) {
+          memoCrossOk = false;
+        } else {
+          if (ready->fragmentlessDepthOnly != cit->second.ctx.fragmentlessDepthOnly ||
+              ready->samplerLodBias != cit->second.ctx.samplerLodBias) {
+            return logDirectWireFailure(activeSeqId_);
+          }
+          lastBoundCrossShaderCtx_ = cit->second.ctx;
+          lastBoundCrossFastMath_ = cit->second.fastMath;
+          lastBoundCrossShaderCtxValid_ = true;
+        }
       }
-      lodBiasBecameActive = ready->samplerLodBias && !lastBoundSamplerLodBias_;
-      lastBoundSamplerLodBias_ = ready->samplerLodBias;
-      lastBoundFragmentlessDepthOnly_ = ready->fragmentlessDepthOnly;
-      if (bindingShadow_.decidePsoBind(ready->handle)) {
-        encoder.setRenderPipelineState(metal_base::MtlRenderPipelineRef{ready->handle});
+      if (memoCrossOk) {
+        if (countersEnabled_) {
+          ++drawCounters_.psoMemoHits;
+          perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+        }
+        lodBiasBecameActive = ready->samplerLodBias && !lastBoundSamplerLodBias_;
+        lastBoundSamplerLodBias_ = ready->samplerLodBias;
+        lastBoundFragmentlessDepthOnly_ = ready->fragmentlessDepthOnly;
+        if (bindingShadow_.decidePsoBind(ready->handle)) {
+          encoder.setRenderPipelineState(metal_base::MtlRenderPipelineRef{ready->handle});
+        }
+        // DirectPsoMemo.DrawUsesSerialPso, including a fresh encoder.
+        DXMT9_ASSERT(ready->handle && bindingShadow_.lastBoundPsoHandle == ready->handle);
+        lastDrawUsedStageIn_ = useStageIn;
+        lastDrawStageInHash_ = stageInHash;
+        lastDrawRawPullStridesHash_ = rawPullStridesHash;
+        lastDrawFfpLayoutHash_ = ffpLayoutHash;
+        lastDrawWasPointPrim_ = isPointPrim;
+        clean(s, DirectDirtyMask::Pipeline);
+        needsPipeline = false;
       }
-      // DirectPsoMemo.DrawUsesSerialPso, including a fresh encoder.
-      DXMT9_ASSERT(ready->handle && bindingShadow_.lastBoundPsoHandle == ready->handle);
-      lastDrawUsedStageIn_ = useStageIn;
-      lastDrawStageInHash_ = stageInHash;
-      lastDrawRawPullStridesHash_ = rawPullStridesHash;
-      lastDrawFfpLayoutHash_ = ffpLayoutHash;
-      lastDrawWasPointPrim_ = isPointPrim;
-      clean(s, DirectDirtyMask::Pipeline);
-      needsPipeline = false;
     }
   }
   if (needsPipeline) {
@@ -2547,13 +2568,20 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                      : (shiftedStartVertexToStreams ? u64(draw.startVertex) * stStride : 0u))
               : 0u;
       const u64 logicalReadOff = s.streams[i].offset + shiftBytes;
+      const u64 streamHintBytes =
+          hasAnySliceOverride_
+              ? (!indexed ? (perVertexStepI ? u64(count) * stStride : 0u)
+                          : (perVertexStepI && draw.numVertices > 0u
+                                 ? (u64(draw.minVertex) + u64(draw.numVertices)) * stStride
+                                 : 0u))
+              : 0u;
       BufferView b;
       if ((preResolvedStreamMask & (1u << i)) != 0u && !shiftedBaseVertexToStreams &&
           !shiftedStartVertexToStreams && preResolvedStreams[i].view.sliceBaseDstOffset == 0u) {
         b = preResolvedStreams[i].view;
       } else if (s.streams[i].handle &&
                  (!bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
-                              inStreamBufferOverrides_, b, logicalReadOff, 0u) ||
+                              inStreamBufferOverrides_, b, logicalReadOff, streamHintBytes) ||
                   (b.sliceBaseDstOffset == 0u && logicalReadOff > b.size))) {
         return logDirectWireFailure(activeSeqId_);
       }
@@ -3031,7 +3059,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       }
       // Metal 4 decouples depth/stencil pixel formats from PSOs, matching the
       // fast path below so diagnostic/non-fast draws never fork PSO keys.
-      auto diagKey = pipeline::makeShaderVariantKey(view, formats, blend, 0u, 0u, false);
+      auto diagKey = pipeline::makeShaderVariantKey(
+          view, formats, blend, 0u, 0u, false,
+          s.pixelShader ? (cachedPsUsage_->samplerMask & 0xffffu) : 0xffffu, airBackendEnabled_);
       diagKey.useStageInVertexFetch = useStageIn;
       diagKey.vertexDescriptorHash = stageInHash;
       diagKey.sampleCount = activeSampleCount();
@@ -3294,6 +3324,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     }
   }
   if (!pso) return logDirectWireFailure(activeSeqId_);
+  if (crossCertifyCapture_ != nullptr && lastBoundCrossShaderCtxValid_) {
+    crossMemoCtxByPso_[pso.handle] =
+        CrossMemoEntry{lastBoundCrossShaderCtx_, lastBoundCrossFastMath_};
+  }
   if (activeFusedSubpassActive_) {
     activeBoundPsoTileSamplers_ = probeKey.fusedTileInputSamplers;
     activeBoundPsoTileLogicalSlots_ = probeKey.fusedTileLogicalSlots;

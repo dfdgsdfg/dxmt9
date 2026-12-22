@@ -48,14 +48,16 @@ bool ComPrivateDataEntry::hasGuid(REFGUID guid) const {
 }
 
 HRESULT ComPrivateData::setData(REFGUID guid, UINT size, const void* data) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (!data) {
-    return removeData(guid);
+    return removeDataLocked(guid);
   }
   insertEntry(ComPrivateDataEntry(guid, size, data));
   return S_OK;
 }
 
 HRESULT ComPrivateData::setInterface(REFGUID guid, const IUnknown* iface) {
+  std::lock_guard<std::mutex> lock(mutex_);
   insertEntry(ComPrivateDataEntry(guid, iface));
   return S_OK;
 }
@@ -65,6 +67,7 @@ HRESULT ComPrivateData::getData(REFGUID guid, UINT* size, void* data) {
     return D3DERR_INVALIDCALL;
   }
 
+  std::lock_guard<std::mutex> lock(mutex_);
   auto* entry = findEntry(guid);
   if (!entry) {
     *size = 0;
@@ -75,6 +78,11 @@ HRESULT ComPrivateData::getData(REFGUID guid, UINT* size, void* data) {
 }
 
 HRESULT ComPrivateData::removeData(REFGUID guid) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return removeDataLocked(guid);
+}
+
+HRESULT ComPrivateData::removeDataLocked(REFGUID guid) {
   for (auto it = entries_.begin(); it != entries_.end(); ++it) {
     if (it->hasGuid(guid)) {
       entries_.erase(it);

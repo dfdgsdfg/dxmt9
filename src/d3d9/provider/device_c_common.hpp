@@ -275,6 +275,10 @@ struct D9CDevice {
   // destination textures into their `core::Surface` CPU backings before
   // returning to PE.
   std::atomic<std::uint64_t> lastAdmittedReadbackSeqId{0u};
+  std::atomic<std::uint64_t> lastDrainedReadbackSeqId{0u};
+  // Unix-authoritative highest present ordinal observed while ingesting
+  // SharedCommandRing slots (defends against forged PE producerPresentOrdinal).
+  std::atomic<std::uint64_t> lastIngestedPresentOrdinal{0u};
   std::mutex pendingReadbackMutex;
   std::vector<std::shared_ptr<dxmt9::core::Surface>> pendingReadbackDestinations;
   // Coalesced partial Lock/Unlock dirty-range patches for GPU-busy MANAGED buffers.
@@ -487,7 +491,7 @@ struct D9CTexture {
   std::vector<std::vector<uint8_t>> p8Levels;
   std::array<uint32_t, 256> p8Palette{};
   std::atomic<bool> everAdmittedToDirectWire{false};
-  uint64_t writtenLevelMask = 0u;
+  std::atomic<uint64_t> writtenLevelMask{0u};
   std::shared_ptr<TextureUploadSyncState> uploadSync;
 
   std::shared_ptr<TextureUploadSyncState> ensureUploadSync() {
@@ -510,7 +514,7 @@ struct D9CTexture {
   D9CTexture(std::shared_ptr<dxmt9::core::Texture> o, D9CDevice* d) : obj(std::move(o)), device(d) {
     if (obj && (obj->desc().usage &
                 (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) != 0u) {
-      writtenLevelMask = ~0ull;
+      writtenLevelMask.store(~0ull, std::memory_order_release);
     }
     if (device) {
       wireIdentity = device->wireObjects.insert(D9C_CHUNK_HANDLE_KIND_TEXTURE, this);

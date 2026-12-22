@@ -204,6 +204,7 @@ u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key) noexcept {
     hash = mix(hash, stage.resultArg);
     hash = mix(hash, stage.texType);
     hash = mix(hash, stage.texCoordIndex);
+    hash = mix(hash, stage.texTransformFlags);
   }
   hash = mix(hash, static_cast<u64>(key.fogMode));
   hash = mix(hash, 0u);
@@ -399,6 +400,11 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   const auto started =
       measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   u64 hash = key.hash;
+  hash = mix(hash, key.vsIdentityHash);
+  hash = mix(hash, key.psIdentityHash);
+  hash = mix(hash, key.declLayoutHash);
+  hash = mix(hash, key.fvf);
+  hash = mix(hash, static_cast<u64>(key.clipPlaneMask));
   hash = mix(hash, key.vertexSourceHash);
   hash = mix(hash, key.fragmentSourceHash);
   hash = mix(hash, key.emitterVersion);
@@ -509,7 +515,9 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
                                       std::span<const u32> colorFormats,
                                       std::span<const BlendAttachmentKey> blendAttachments,
                                       u32 depthFormat, u32 stencilFormat,
-                                      std::optional<bool> forceTextureWhiteOverride) {
+                                      std::optional<bool> forceTextureWhiteOverride,
+                                      u32 psUsedSamplerMask,
+                                      std::optional<bool> airBackendOverride) {
   const auto& hot = *state.hot;
   const auto& shader = state.shaderContext();
   const auto& vertexDecl = shader.vertexDecl;
@@ -564,8 +572,20 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
         .stencilFormat = stencilFormat,
     });
   }
-  key.hash = vertexShader.hash ^ (pixelBackendIdentity << 1) ^ hot.clipPlaneMask ^ depthFormat ^
-             (stencilFormat << 1) ^ (layoutHash << 1) ^ vertexDecl.fvf;
+  u64 variantHash = kFnvOffset;
+  variantHash = mix(variantHash, vertexShader.hash);
+  variantHash = mix(variantHash, pixelBackendIdentity);
+  variantHash = mix(variantHash, hot.clipPlaneMask);
+  variantHash = mix(variantHash, depthFormat);
+  variantHash = mix(variantHash, stencilFormat);
+  variantHash = mix(variantHash, layoutHash);
+  variantHash = mix(variantHash, vertexDecl.fvf);
+  key.hash = variantHash;
+  key.vsIdentityHash = vertexShader.hash;
+  key.psIdentityHash = pixelBackendIdentity;
+  key.declLayoutHash = layoutHash;
+  key.fvf = vertexDecl.fvf;
+  key.clipPlaneMask = static_cast<std::uint8_t>(hot.clipPlaneMask);
   key.textureMask = drawshader::activeFragmentTextureMaskForShader(pixelShader, hot.textureMask);
   key.textured = key.textureMask != 0;
   // Sampler filtering is a sampler-state property, not a draw PSO property.
@@ -600,7 +620,23 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   // the slot-4 SamplerLodBias param + bias() sampling are emitted only when a
   // sampler actually carries a non-zero LOD bias. The same predicate gates the
   // encoder's slot-4 bind, keeping declaration and binding in lockstep.
-  key.samplerLodBias = state::anySamplerLodBiasNonzero(state);
+  {
+    const auto& cfg = util::runtimeConfig();
+    bool lodBiasNonzero = false;
+    u32 m = psUsedSamplerMask & 0xffffu;
+    while (m != 0u) {
+      const u32 stage = static_cast<u32>(std::countr_zero(m));
+      m &= m - 1u;
+      const u32 rawBias =
+          core::flatStateOr(hot.samplerStates[stage], core::SAMP_MIPMAP_LOD_BIAS, 0u);
+      if (convert::computeEffectiveSamplerLodBias(rawBias, cfg.samplerLodBias,
+                                                  cfg.clampNegativeLodBias) != 0.0f) {
+        lodBiasNonzero = true;
+        break;
+      }
+    }
+    key.samplerLodBias = lodBiasNonzero;
+  }
   key.sampleCount = std::max(1u, hot.colorAttachments[0].sampleCount);
   {
     const u32 msMask = core::flatStateOr(hot.renderStates, core::RS_MULTISAMPLE_MASK, 0xffffffffu);
@@ -621,7 +657,7 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   }
   key.depthFormat = depthFormat;
   key.stencilFormat = stencilFormat;
-  key.airBackend = shaders::useAirShaderBackend();
+  key.airBackend = airBackendOverride ? *airBackendOverride : shaders::useAirShaderBackend();
   return key;
 }
 
@@ -635,9 +671,20 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
   key.debugEnvKey = currentShaderSourceDebugEnvKey(input.forceTextureWhiteOverride);
   const u64 pixelBackendIdentity = detail::makeBackendShaderIdentityHash(input.pixelShader);
-  key.hash = input.vertexShader.hash ^ (pixelBackendIdentity << 1) ^ input.clipPlaneMask ^
-             input.depthFormat ^ (input.stencilFormat << 1) ^ (input.declLayoutHash << 1) ^
-             input.fvf;
+  u64 variantHash = kFnvOffset;
+  variantHash = mix(variantHash, input.vertexShader.hash);
+  variantHash = mix(variantHash, pixelBackendIdentity);
+  variantHash = mix(variantHash, input.clipPlaneMask);
+  variantHash = mix(variantHash, input.depthFormat);
+  variantHash = mix(variantHash, input.stencilFormat);
+  variantHash = mix(variantHash, input.declLayoutHash);
+  variantHash = mix(variantHash, input.fvf);
+  key.hash = variantHash;
+  key.vsIdentityHash = input.vertexShader.hash;
+  key.psIdentityHash = pixelBackendIdentity;
+  key.declLayoutHash = input.declLayoutHash;
+  key.fvf = input.fvf;
+  key.clipPlaneMask = static_cast<std::uint8_t>(input.clipPlaneMask);
   const u32 maskedNonNullTex = input.nonNullTextureMask & input.psUsedSamplerMask;
   key.textureMask =
       drawshader::activeFragmentTextureMaskForShader(input.pixelShader, maskedNonNullTex);

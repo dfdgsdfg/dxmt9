@@ -121,6 +121,7 @@ private:
   metal_base::MtlArchiveHandle ref_{};
   std::string path_{};
   bool baseExistedOnLoad_ = false;
+  bool demotedBySize_ = false;
 
   std::thread loadThread_{};
   std::thread saveThread_{};

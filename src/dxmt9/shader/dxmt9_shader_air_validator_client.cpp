@@ -10,7 +10,6 @@
 #include <atomic>
 #include <cerrno>
 #include <cstring>
-#include <mutex>
 #include <vector>
 
 namespace dxmt9::air {
@@ -19,13 +18,8 @@ namespace {
 constexpr const char* kDefaultValidatorPath =
     "formal/lean/.lake/build/bin/dxmt9-shader-air-validator";
 
-std::mutex& runtimeValidatorMutex() {
-  static std::mutex mu;
-  return mu;
-}
-
-AirValidatorClient& runtimeValidatorClient() {
-  static AirValidatorClient client;
+AirValidatorClient& threadLocalValidatorClient() {
+  thread_local AirValidatorClient client;
   return client;
 }
 
@@ -247,8 +241,7 @@ std::string resolveRuntimeAirValidatorPath() {
 }
 
 AirValidatorVerdict certifyRuntimeAirTrace(std::string_view traceV1Text) {
-  std::lock_guard<std::mutex> lock(runtimeValidatorMutex());
-  auto& client = runtimeValidatorClient();
+  auto& client = threadLocalValidatorClient();
   const std::string path = resolveRuntimeAirValidatorPath();
   if (!client.isRunning() || client.binaryPath() != path) {
     std::string err;

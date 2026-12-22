@@ -223,16 +223,32 @@ SwapDesc Device::snapshotSwapDesc() const {
 
 SwapDesc Device::snapshotSwapDescForSource(Handle sourceSurface) const {
   if (sourceSurface) {
-    for (const auto& sc : swapChains_) {
-      if (!sc) continue;
-      auto backBuffer = sc->backBuffer();
-      if (!backBuffer || backBuffer->handle() != sourceSurface) continue;
+    std::lock_guard lock(resourceRegistryMutex_);
+    auto matchesSwapChain = [&](const std::shared_ptr<SwapChain>& sc) -> bool {
+      if (!sc) return false;
+      const u32 count = sc->backBufferCount();
+      for (u32 i = 0u; i < count; ++i) {
+        if (auto bb = sc->backBuffer(i); bb && bb->handle() == sourceSurface) {
+          return true;
+        }
+      }
+      return false;
+    };
+    auto buildMatched = [&](const std::shared_ptr<SwapChain>& sc) {
       auto desc = makeSwapDesc(sc->params());
       desc.sourceSurface = sourceSurface;
       desc.presentId = sc->snapshotPresentId();
       desc.gammaRamp = gammaRamp_;
       desc.gammaRampIsIdentity = gammaRampIsIdentity_;
       return desc;
+    };
+    for (const auto& sc : swapChains_) {
+      if (matchesSwapChain(sc)) return buildMatched(sc);
+    }
+    for (const auto& weak : additionalSwapChains_) {
+      if (auto sc = weak.lock(); sc && matchesSwapChain(sc)) {
+        return buildMatched(sc);
+      }
     }
   }
   auto desc = snapshotSwapDesc();

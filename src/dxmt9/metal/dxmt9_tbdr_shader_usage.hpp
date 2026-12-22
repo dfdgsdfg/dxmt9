@@ -78,21 +78,30 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
       if (instruction.opcode == kD3DSIO_TEXKILL) {
         out.psUsesDiscard = true;
       }
+      if (instruction.opcode == kD3DSIO_TEXDEPTH || instruction.opcode == kD3DSIO_TEXM3x2DEPTH) {
+        out.psWritesDepth = true;
+      }
       if (opcodeWritesFirstOperand(instruction.opcode) && !instruction.operands.empty()) {
         const auto dst = decodeRegisterRef(instruction.operands[0], module.stage);
         if (dst.kind == D3DRegisterKind::DepthOut) {
           out.psWritesDepth = true;
-        } else if (!stopped && cfDepth == 0u && !instruction.predicated &&
-                   dst.kind == D3DRegisterKind::ColorOut && dst.index < 4u) {
-          writtenColorChans[dst.index] |=
-              static_cast<std::uint8_t>(decodeWriteMask(instruction.operands[0]) & 0xfu);
+        } else if (!stopped && cfDepth == 0u && !instruction.predicated) {
+          if (module.major <= 1u) {
+            if (dst.kind == D3DRegisterKind::Temp && dst.index == 0u) {
+              writtenColorChans[0] |=
+                  static_cast<std::uint8_t>(decodeWriteMask(instruction.operands[0]) & 0xfu);
+            }
+          } else if (dst.kind == D3DRegisterKind::ColorOut && dst.index < 4u) {
+            writtenColorChans[dst.index] |=
+                static_cast<std::uint8_t>(decodeWriteMask(instruction.operands[0]) & 0xfu);
+          }
         }
       }
       cfDepth = nextCfDepth;
       stopped = nextStopped;
     }
     if (module.major <= 1u) {
-      out.psWrittenColorMask = 1u;
+      out.psWrittenColorMask = (writtenColorChans[0] == 0xfu) ? 1u : 0u;
     } else {
       for (std::uint8_t c = 0u; c < 4u; ++c) {
         if (writtenColorChans[c] == 0xfu) {

@@ -12,7 +12,7 @@ import tomllib
 
 ENUMS = {
     "license_scope": {"third-party-bsd3-dev-only"},
-    "kind": {"control-msl", "dxmt9-translated", "dxmt9-ffp"},
+    "kind": {"control-msl", "dxmt9-translated", "dxmt9-ffp", "dxmt9-translated-air", "dxmt9-ffp-air"},
     "status": {"active", "planned", "retired"},
     "pixel_format": {"rgba8unorm", "rgba16float"},
 }
@@ -137,7 +137,7 @@ def audit(manifest: Path, root: Path, emitter: Path | None = None) -> list[str]:
                 require(row.get("sha256") == digest, f"SHA-256 mismatch: {rel}")
             if row.get("status") == "active" and row.get("expect_min_vs_stack_ops", 0) >= 1:
                 has_negative_control = True
-        elif kind in {"dxmt9-translated", "dxmt9-ffp"}:
+        elif kind in {"dxmt9-translated", "dxmt9-ffp", "dxmt9-translated-air", "dxmt9-ffp-air"}:
             require("file" not in row, f"live case must not set file: {cid}")
             if row.get("status") == "active":
                 has_live_case = True

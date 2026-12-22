@@ -1437,6 +1437,9 @@ public:
           if (decoded) {
             if ((rec.type == D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE ||
                  rec.type == D9C_COMMAND_RECORD_UPDATE_TEXTURE ||
+                 rec.type == D9C_COMMAND_RECORD_UPDATE_SURFACE ||
+                 rec.type == D9C_COMMAND_RECORD_STRETCH_RECT ||
+                 rec.type == D9C_COMMAND_RECORD_COLOR_FILL ||
                  rec.type == D9C_COMMAND_RECORD_GENERATE_MIPMAPS ||
                  rec.type == D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE) &&
                 dstId != 0u) {

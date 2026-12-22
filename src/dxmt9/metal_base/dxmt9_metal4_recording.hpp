@@ -25,6 +25,9 @@ public:
   virtual ~Metal4LayerResidencyTarget() = default;
   virtual void* queueHandle() const noexcept = 0;
   virtual void ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept = 0;
+  virtual void addResidentAllocation(obj_handle_t allocation) noexcept = 0;
+  virtual void removeResidentAllocation(obj_handle_t allocation) noexcept = 0;
+  virtual void waitUntilGpuIdle() noexcept = 0;
 };
 
 }  // namespace dxmt9::metal4

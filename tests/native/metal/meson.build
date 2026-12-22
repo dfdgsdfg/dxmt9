@@ -11,6 +11,18 @@ test('dxmt9-direct-wire-metal-oracle-spec', direct_wire_metal_oracle_spec,
   env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
   is_parallel: false, timeout: 60,
   suite: ['metal', 'gpu'],)
+test('dxmt9-direct-wire-certified-gpu-oracle-spec', direct_wire_metal_oracle_spec,
+  env: dxmt9_native_test_env_vars + [
+    'MTL_DEBUG_LAYER=1',
+    'DXMT9_CERTIFY_TBDR=strict',
+    'DXMT9_CERTIFY_TBDR_VALIDATOR=' + join_paths(meson.project_source_root(),
+                                                 'formal/lean/.lake/build/bin/dxmt9-tbdr-validator'),
+    'DXMT9_CERTIFY_CROSS=strict',
+    'DXMT9_CERTIFY_CROSS_VALIDATOR=' + join_paths(meson.project_source_root(),
+                                                  'formal/lean/.lake/build/bin/dxmt9-cross-validator'),
+  ],
+  is_parallel: false, timeout: 180,
+  suite: ['verification', 'metal', 'gpu'],)
 
 test('dxmt9-command-stream-metal-oracle-spec', direct_wire_metal_oracle_spec,
   args: ['--command-stream'],

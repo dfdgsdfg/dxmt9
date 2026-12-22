@@ -506,7 +506,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   bool shadowCopy = false;
   std::uint64_t shadowAllocNs = 0;
   std::uint64_t shadowCopyNs = 0;
-  if (lock.data && requiresWow64PointerShadow() && !pointerFits32Bit(lock.data)) {
+  if (lock.data && requiresWow64PointerShadow() && !pointerRangeFits32Bit(lock.data, actualSize)) {
     if (!b->wow64Lock.shadow || b->wow64Lock.shadow.size < actualSize) {
       releaseShadowLock(b->wow64Lock);
       const auto allocStart =
@@ -522,6 +522,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
     if (!b->wow64Lock.shadow) {
       dxmt9DebugLog("buffer_lock shadow alloc failed buffer=%p native=%p size=%u",
                     static_cast<void*>(b), lock.data, actualSize);
+      b->obj->unlock();
       *data = nullptr;
       return dxmt9::core::D3DERR_INVALIDCALL;
     }
@@ -1153,8 +1154,11 @@ bool installDirectRing(D9CBuffer& buffer) {
   } while (!budget.compare_exchange_weak(prevUsed, prevUsed + plan.vaBytes,
                                          std::memory_order_acq_rel, std::memory_order_relaxed));
   const bool wow64Client = requiresWow64PointerShadow() || buffer.device->wow64Client;
-  const bool allowHigh = !wow64Client && buffer.device->sharedUploadRing &&
-                         !pointerFits32Bit(buffer.device->sharedUploadRing->header);
+  const bool allowHigh =
+      !wow64Client && buffer.device->sharedUploadRing &&
+      !pointerRangeFits32Bit(
+          buffer.device->sharedUploadRing->header,
+          sizeof(D9CSharedUploadRingHeader) + buffer.device->sharedUploadRing->capacity);
   PendingDirectRing mapping(plan, static_cast<std::uint32_t>(desc.size), allowHigh);
   if (prevUsed + plan.vaBytes >= (kDirectDynamicRingVaBudgetMax * 3u) / 4u ||
       upper->shouldThrottleAllocations()) {

@@ -64,6 +64,7 @@ bool D3D9PeSurfaceHasAutogenTexture(IDirect3DSurface9*) noexcept;
 IDirect3DSwapChain9Ex* CreatePeSwapChain(D9CSwapChain*, IDirect3DDevice9*,
                                          D3D9PePresentationContext* = nullptr, bool = false,
                                          DWORD = 0, D3D9PeWsiBinding = {}, bool = false) noexcept;
+void D3D9PeResetSwapChainWrapper(IDirect3DSwapChain9* object, DWORD newFlags) noexcept;
 
 // Internal canonical allocation credits. Only locally constructed wrappers
 // in the device/swap-chain caches may use these; they are not COM AddRef.

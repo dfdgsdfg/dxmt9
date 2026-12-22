@@ -80,6 +80,7 @@ struct CrossTraceInput {
   std::optional<std::uint8_t> subpassIdx{};
   std::string_view serialIrText{};
   std::string_view d3dbcTraceText{};
+  std::string_view optTraceText{};
   std::string_view abiTraceText{};
   std::string_view airTraceText{};
   std::string_view mslTraceText{};

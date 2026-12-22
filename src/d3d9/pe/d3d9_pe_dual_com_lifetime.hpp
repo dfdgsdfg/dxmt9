@@ -138,6 +138,99 @@ public:
     }
   }
 
+  // Serializes public 0->1 parent acquisition against concurrent 1->0 parent
+  // release while keeping >=1 -> >=2 increments completely lock-free.
+  template <typename AcquireParentsFn>
+  std::uint32_t acquirePublicWithParents(AcquireParentsFn&& acquireParents) noexcept {
+    auto packed = state_.load(std::memory_order_acquire);
+    for (;;) {
+      const auto pub = unpackDualPublic(packed);
+      if (pub == 0u || pub == kDualComRefMax) {
+        break;
+      }
+      const auto nextPacked = packDualComState(pub + 1u, unpackDualPrivate(packed));
+      if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
+                                       std::memory_order_acquire)) {
+        return pub + 1u;
+      }
+    }
+    lockParentEdge();
+    const auto step = transition(DualComAction::AcquirePublic);
+    if (step.acquireParents) {
+      acquireParents();
+    }
+    unlockParentEdge();
+    return step.nextPublic;
+  }
+
+  // Serializes public 1->0 parent release against concurrent 0->1 parent
+  // acquisition while keeping >=2 -> >=1 decrements completely lock-free.
+  // When privateRefs > 0 on the 1->0 edge, a temporary private ref prevents
+  // reentrant destruction while parentEdgeLock_ is still held.
+  template <typename ReleaseParentsFn, typename DestroyFn>
+  std::uint32_t releasePublicWithParents(ReleaseParentsFn&& releaseParents,
+                                         DestroyFn&& destroy) noexcept {
+    auto packed = state_.load(std::memory_order_acquire);
+    for (;;) {
+      const auto pub = unpackDualPublic(packed);
+      if (pub <= 1u) {
+        break;
+      }
+      const auto nextPacked = packDualComState(pub - 1u, unpackDualPrivate(packed));
+      if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
+                                       std::memory_order_acquire)) {
+        return pub - 1u;
+      }
+    }
+    lockParentEdge();
+    packed = state_.load(std::memory_order_acquire);
+    for (;;) {
+      const auto pub = unpackDualPublic(packed);
+      const auto priv = unpackDualPrivate(packed);
+      if (pub == 0u) {
+        unlockParentEdge();
+        if (priv == 0u) {
+          std::abort();
+        }
+        return 0u;
+      }
+      if (pub >= 2u) {
+        const auto nextPacked = packDualComState(pub - 1u, priv);
+        if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
+                                         std::memory_order_acquire)) {
+          unlockParentEdge();
+          return pub - 1u;
+        }
+        continue;
+      }
+      if (priv == 0u) {
+        if (state_.compare_exchange_weak(packed, 0ull, std::memory_order_acq_rel,
+                                         std::memory_order_acquire)) {
+          unlockParentEdge();
+          destroy();
+          releaseParents();
+          return 0u;
+        }
+        continue;
+      }
+      const bool pinnedTemp = priv < kDualComRefMax;
+      const auto nextPriv = pinnedTemp ? (priv + 1u) : priv;
+      const auto nextPacked = packDualComState(0u, nextPriv);
+      if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
+                                       std::memory_order_acquire)) {
+        releaseParents();
+        unlockParentEdge();
+        if (pinnedTemp) {
+          const auto drop = transition(DualComAction::ReleasePrivate);
+          if (drop.destroy) {
+            destroy();
+          }
+        }
+        return 0u;
+      }
+    }
+  }
+
   std::uint32_t publicRefs() const noexcept {
     return unpackDualPublic(state_.load(std::memory_order_acquire));
   }
@@ -147,7 +240,21 @@ public:
   std::uint64_t packed() const noexcept { return state_.load(std::memory_order_acquire); }
 
 private:
+  void lockParentEdge() noexcept {
+    while (parentEdgeLock_.exchange(1u, std::memory_order_acquire) != 0u) {
+      while (parentEdgeLock_.load(std::memory_order_relaxed) != 0u) {
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__arm64ec__) || defined(_M_ARM64EC)
+        asm volatile("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+        __builtin_ia32_pause();
+#endif
+      }
+    }
+  }
+  void unlockParentEdge() noexcept { parentEdgeLock_.store(0u, std::memory_order_release); }
+
   std::atomic<std::uint64_t> state_{packDualComState(1u, 0u)};
+  std::atomic<std::uint8_t> parentEdgeLock_{0u};
 };
 
 }  // namespace dxmt9::d3d9::pe

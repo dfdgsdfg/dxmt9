@@ -402,8 +402,9 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
                            0)) {
         auto& sr = *semanticRecorderState_;
         if (knobs.perfCounters) ++sr.commandStats.prefixChecks;
-        const auto* hdr = sr.sharedCommandRingHeader;
-        if (sr.sharedCommandRingActive && hdr && semanticOwner->hasDirectRingSlot() &&
+        const auto* hdr = sr.sharedCommandRingHeader.load(std::memory_order_acquire);
+        if (sr.sharedCommandRingActive.load(std::memory_order_acquire) && hdr &&
+            semanticOwner->hasDirectRingSlot() &&
             !semanticOwner->hasReadback() && !semanticOwner->hasPresent()) {
           prefix = dxmt9::d3d9::pe::shouldPublishCommandPrefix(
               sr.firstWriterAfterPresent, recordCountBefore, sr.occlusionHintBudget.groupPending(),

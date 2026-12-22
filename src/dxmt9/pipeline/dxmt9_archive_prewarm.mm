@@ -23,6 +23,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include <fcntl.h>
@@ -435,88 +436,69 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
   const auto loadStart = std::chrono::steady_clock::now();
   const auto sizeBytes = fileSize(archivePath);
 
+  enum class Remediation {
+    None,
+    RenameCorrupt,
+    RenameOutdated,
+    WriteAbiStamp,
+  };
+  bool classifiedFailure = false;
+  bool needsAbiStamp = false;
+  Remediation remediation = Remediation::None;
+
+  // Validate minimum archive size and dxmt9 ABI stamp BEFORE calling
+  // loadMetal4Archive: MTL4ArchiveImpl::loadFromURL can crash on corrupt,
+  // zero-filled, or incompatible archive files.
+  constexpr std::uint64_t kMinArchiveBytes = 64;
+  const std::string abiStamp = archivePath + ".abi";
+  if (sizeBytes > 0 && sizeBytes < kMinArchiveBytes) {
+    perf::countPrewarmFailureCorrupt();
+    remediation = Remediation::RenameCorrupt;
+    classifiedFailure = true;
+  } else if (fileExists(abiStamp)) {
+    std::uint32_t stampedAbi = 0;
+    if (FILE* fp = std::fopen(abiStamp.c_str(), "r"); fp) {
+      if (std::fscanf(fp, "%u", &stampedAbi) != 1) {
+        stampedAbi = 0;
+      }
+      std::fclose(fp);
+    }
+    if (stampedAbi != kArchiveAbiVersion) {
+      perf::countPrewarmFailureSchema();
+      remediation = Remediation::RenameOutdated;
+      classifiedFailure = true;
+    }
+  } else {
+    needsAbiStamp = true;
+  }
+
   // Primary classification: load the MTL4Archive once via `loadMetal4Archive`
   // and inspect any Metal NSError code (invalid file → corrupt, unexpected
   // element → schema mismatch). Reuses the loaded handle directly so archive
   // deserialization happens exactly once inside the shared-lock scope.
   metal_base::MtlArchiveHandle archiveProbe;
-  int64_t probeErrorCode = 0;
-  if (auto loaded = metal_async::loadMetal4Archive(device, archivePath)) {
-    archiveProbe = std::move(*loaded);
-  } else if (loaded.error().kind == metal_async::ArchiveLoadError::Kind::MetalError) {
-    probeErrorCode = loaded.error().code;
-  }
-  bool classifiedFailure = false;
-  {
+  if (!classifiedFailure) {
+    int64_t probeErrorCode = 0;
+    if (auto loaded = metal_async::loadMetal4Archive(device, archivePath)) {
+      archiveProbe = std::move(*loaded);
+    } else if (loaded.error().kind == metal_async::ArchiveLoadError::Kind::MetalError) {
+      probeErrorCode = loaded.error().code;
+    }
     const auto failure = classifyArchiveError(probeErrorCode);
     if (failure == FailureClass::Corrupt) {
       perf::countPrewarmFailureCorrupt();
-      renameAside(archivePath, ".corrupt");
+      remediation = Remediation::RenameCorrupt;
       classifiedFailure = true;
     } else if (failure == FailureClass::Schema) {
       perf::countPrewarmFailureSchema();
-      renameAside(archivePath, ".outdated");
-      renameAside(archivePath + ".abi", ".outdated");
+      remediation = Remediation::RenameOutdated;
       classifiedFailure = true;
-    }
-  }
-
-  // Fallback probes — only consulted when the NSError-route did not
-  // classify (truncated files refused early without an archive error code, or
-  // dxmt9 ABI bumps the framework cannot detect on its own):
-  //
-  //   * `corrupt` (magic-size): a real archive contains at least a
-  //     macho-style header plus one entry. Anything under
-  //     kMinArchiveBytes was truncated by a crash or written by a bug.
-  //   * `schema` (.abi stamp): a companion file records the writer's
-  //     kArchiveAbiVersion. A mismatch means the on-disk archive was
-  //     written against a different emitter / variant-key encoding —
-  //     Metal's UnexpectedElement does not fire on a dxmt9-only ABI
-  //     bump because the underlying MSL is still well-formed.
-  //
-  // Both fallbacks are conservative: false negatives just mean the
-  // archive will be silently reset on the next compile path serialize.
-  constexpr std::uint64_t kMinArchiveBytes = 64;
-
-  if (!classifiedFailure && sizeBytes > 0 && sizeBytes < kMinArchiveBytes) {
-    perf::countPrewarmFailureCorrupt();
-    renameAside(archivePath, ".corrupt");
-    classifiedFailure = true;
-  }
-
-  if (!classifiedFailure) {
-    const std::string abiStamp = archivePath + ".abi";
-    if (fileExists(abiStamp)) {
-      std::uint32_t stampedAbi = 0;
-      if (FILE* fp = std::fopen(abiStamp.c_str(), "r"); fp) {
-        if (std::fscanf(fp, "%u", &stampedAbi) != 1) {
-          stampedAbi = 0;
-        }
-        std::fclose(fp);
-      }
-      if (stampedAbi != kArchiveAbiVersion) {
-        perf::countPrewarmFailureSchema();
-        renameAside(archivePath, ".outdated");
-        renameAside(abiStamp, ".outdated");
-        classifiedFailure = true;
-      }
-    } else {
-      // No stamp yet — write one for this writer's lifecycle so future
-      // readers can detect the schema bump cheaply. Best-effort; failure
-      // here is silent because the rest of the prewarm path remains
-      // valid.
-      if (FILE* fp = std::fopen(abiStamp.c_str(), "w"); fp) {
-        std::fprintf(fp, "%u", static_cast<unsigned>(kArchiveAbiVersion));
-        std::fclose(fp);
-      }
+    } else if (needsAbiStamp) {
+      remediation = Remediation::WriteAbiStamp;
     }
   }
 
   if (!classifiedFailure) {
-    // We can't enumerate archive entries through the current bridge, so
-    // report 1 entry-equivalent for "archive present and loaded" per
-    // the task spec. Counters expose total archive-set bytes (base +
-    // rolling .delta.0..3) so actual warm-cache size is observable.
     const auto setBytes = totalArchiveSetBytes(archivePath);
     perf::countPrewarmEntriesLoaded(sizeBytes > 0 ? 1u : 0u);
     perf::countArchiveBytes(setBytes > 0u ? setBytes : sizeBytes);
@@ -528,6 +510,38 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
 
   releaseSharedLock(lockFd);
 
+  // Never mutate archive/stamp files while holding LOCK_SH: upgrade to an
+  // exclusive lock after releasing LOCK_SH.
+  if (remediation != Remediation::None) {
+    const int exLockFd = acquireArchiveWriteLock(archivePath);
+    if (exLockFd >= 0) {
+      if (remediation == Remediation::RenameCorrupt) {
+        renameAside(archivePath, ".corrupt");
+      } else if (remediation == Remediation::RenameOutdated) {
+        renameAside(archivePath, ".outdated");
+        renameAside(abiStamp, ".outdated");
+      } else if (remediation == Remediation::WriteAbiStamp) {
+        const std::string tmpStamp = abiStamp + ".tmp." + std::to_string(::getpid());
+        if (FILE* fp = std::fopen(tmpStamp.c_str(), "w"); fp) {
+          const int wrote = std::fprintf(fp, "%u", static_cast<unsigned>(kArchiveAbiVersion));
+          const int flushed = std::fflush(fp);
+          std::fclose(fp);
+          if (wrote > 0 && flushed == 0) {
+            (void)::rename(tmpStamp.c_str(), abiStamp.c_str());
+          } else {
+            (void)::unlink(tmpStamp.c_str());
+          }
+        }
+      }
+      releaseArchiveWriteLock(exLockFd);
+    }
+  }
+
+  if (classifiedFailure && archiveProbe) {
+    metal_async::releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef{archiveProbe.handle});
+    archiveProbe.reset();
+  }
+
   // Prefer the stable `dxmt9-archive` log token so triage tools can
   // filter on it without grepping the prewarm internals.
   dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
@@ -535,7 +549,7 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
                     modeName(mode), static_cast<unsigned long long>(sizeBytes),
                     classifiedFailure ? " (renamed-aside)" : "");
 
-  return archiveProbe;
+  return classifiedFailure ? metal_base::MtlArchiveHandle{} : std::move(archiveProbe);
 }
 
 // ---------------------------------------------------------------------
@@ -600,33 +614,35 @@ std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept {
 // ---------------------------------------------------------------------
 
 namespace {
-std::atomic<bool> archiveLoadPending{false};
+std::atomic<std::uint32_t> activeAsyncLoads{0u};
 std::mutex archiveLoadCvMutex;
 std::condition_variable archiveLoadCv;
-metal_base::MtlArchiveHandle loadedArchive{};
-obj_handle_t loadedArchiveDevice = kNullObjHandle;
+std::unordered_map<obj_handle_t, metal_base::MtlArchiveHandle> loadedArchivesByDevice;
 std::atomic<std::uint64_t> entriesCompiledTotal{0};
 
 void finishArchiveLoadPending() noexcept {
   {
     std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-    archiveLoadPending.store(false, std::memory_order_release);
+    const auto prev = activeAsyncLoads.load(std::memory_order_relaxed);
+    if (prev > 0u) {
+      activeAsyncLoads.store(prev - 1u, std::memory_order_release);
+    }
   }
   archiveLoadCv.notify_all();
 }
 }  // namespace
 
 bool archiveLoadInFlight() noexcept {
-  return archiveLoadPending.load(std::memory_order_acquire);
+  return activeAsyncLoads.load(std::memory_order_acquire) > 0u;
 }
 
 void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept {
-  if (!archiveLoadPending.load(std::memory_order_acquire) || maxWaitMs == 0u) {
+  if (!archiveLoadInFlight() || maxWaitMs == 0u) {
     return;
   }
   std::unique_lock<std::mutex> lock(archiveLoadCvMutex);
   archiveLoadCv.wait_for(lock, std::chrono::milliseconds(maxWaitMs),
-                         []() { return !archiveLoadPending.load(std::memory_order_acquire); });
+                         []() { return activeAsyncLoads.load(std::memory_order_acquire) == 0u; });
 }
 
 metal_base::MtlArchiveHandle loadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept {
@@ -634,8 +650,9 @@ metal_base::MtlArchiveHandle loadedArchiveForDevice(metal_base::MtlDeviceRef dev
     return {};
   }
   std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-  if (loadedArchiveDevice == device.handle && loadedArchive) {
-    return loadedArchive;
+  const auto it = loadedArchivesByDevice.find(device.handle);
+  if (it != loadedArchivesByDevice.end() && it->second) {
+    return it->second;
   }
   return {};
 }
@@ -647,9 +664,10 @@ void clearLoadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept {
   metal_base::MtlArchiveHandle released{};
   {
     std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-    if (loadedArchiveDevice == device.handle) {
-      released = std::move(loadedArchive);
-      loadedArchiveDevice = kNullObjHandle;
+    const auto it = loadedArchivesByDevice.find(device.handle);
+    if (it != loadedArchivesByDevice.end()) {
+      released = std::move(it->second);
+      loadedArchivesByDevice.erase(it);
     }
   }
   if (released) {
@@ -666,7 +684,11 @@ std::uint64_t archiveEntriesCompiledTotal() noexcept {
 }
 
 std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string archivePath,
-                               std::function<void(metal_base::MtlArchiveHandle)> onAttach) {
+                               std::function<void(metal_base::MtlArchiveHandle)> onAttach,
+                               bool* outDemotedBySize) {
+  if (outDemotedBySize) {
+    *outDemotedBySize = false;
+  }
   if (archivePath.empty()) {
     if (onAttach) {
       onAttach({});
@@ -676,19 +698,18 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
   ensureParentDir(archivePath);
   {
     std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-    loadedArchive = {};
-    loadedArchiveDevice = kNullObjHandle;
-    archiveLoadPending.store(true, std::memory_order_release);
+    if (device) {
+      loadedArchivesByDevice.erase(device.handle);
+    }
+    activeAsyncLoads.fetch_add(1u, std::memory_order_release);
   }
 
   const auto maxPrewarmBytes = resolveMaxPrewarmBytes();
   const auto sizeBytes = totalArchiveSetBytes(archivePath);
   if (shouldDemoteForSize(sizeBytes, maxPrewarmBytes)) {
-    // Demotion is cheap (a stat() the caller already paid for) — no
-    // thread needed. Skip the deserialize entirely; the same path stays
-    // wired for the eventual save, so a future serialize naturally
-    // shrinks the oversized file back down to this session's content
-    // (self-healing the bloat the size guard exists to prevent).
+    if (outDemotedBySize) {
+      *outDemotedBySize = true;
+    }
     perf::countPrewarmDemotedBySize();
     dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
                       "prewarm demoted: path=\"%s\" bytes=%llu max_bytes=%llu "
@@ -709,8 +730,11 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
         auto loaded = run(device, archivePath, Mode::Full);
         {
           std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-          loadedArchive = loaded;
-          loadedArchiveDevice = loaded ? device.handle : kNullObjHandle;
+          if (device && loaded) {
+            loadedArchivesByDevice[device.handle] = loaded;
+          } else if (device) {
+            loadedArchivesByDevice.erase(device.handle);
+          }
         }
         if (onAttach) {
           onAttach(std::move(loaded));

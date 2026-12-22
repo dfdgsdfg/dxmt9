@@ -58,8 +58,9 @@ inline constexpr std::array<std::array<std::array<bool, 4>, 4>, 4> kCopyOpPoolVa
     case CopyOpKind::StretchRect:
       return ((((srcPool) == (0u))) && (((dstPool) == (0u))));
     case CopyOpKind::GetRenderTargetData:
-    default:
       return ((((srcPool) == (0u))) && (((dstPool) == (2u))));
+    default:
+      return false;
   }
 }
 
@@ -74,7 +75,7 @@ struct UpdateTextureMipPlan {
   if ((level) >= (32u)) {
     return static_cast<std::uint32_t>(1u);
   } else {
-    const auto v_0 = ((base) >> (level));
+    const auto v_0 = (([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(base), static_cast<std::uint64_t>(level)));
     if ((v_0) > (0u)) {
       return static_cast<std::uint32_t>(v_0);
     } else {
@@ -277,8 +278,9 @@ enum class ResourceCreateStatus : std::uint8_t {
         case ResourceKind::RenderTargetSurface:
           return ((pool) == (0u));
         case ResourceKind::DepthStencilSurface:
-        default:
           return ((pool) == (0u));
+        default:
+          return false;
       }
     }
   }
@@ -369,8 +371,9 @@ enum class ResourceCreateStatus : std::uint8_t {
         case ResourceKind::RenderTargetSurface:
           return ResourceCreateStatus::Ok;
         case ResourceKind::DepthStencilSurface:
-        default:
           return ResourceCreateStatus::Ok;
+        default:
+          return ResourceCreateStatus::InvalidCall;
       }
     }
   }

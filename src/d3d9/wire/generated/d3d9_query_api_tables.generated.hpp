@@ -165,12 +165,13 @@ inline constexpr std::array<bool, 24> kQuerySupportsBeginTable = {
         case QueryApiPhase::Building:
           return QueryGetDataDecision{static_cast<QueryApiOutcome>(QueryApiOutcome::FalsePending), static_cast<std::uint32_t>(0u)};
         case QueryApiPhase::Issued:
-        default:
           if (gpuReady) {
             return QueryGetDataDecision{static_cast<QueryApiOutcome>(QueryApiOutcome::Ok), static_cast<std::uint32_t>(((pDataNull) ? (0u) : (((size) < (requiredSize) ? (size) : (requiredSize)))))};
           } else {
             return QueryGetDataDecision{static_cast<QueryApiOutcome>(QueryApiOutcome::FalsePending), static_cast<std::uint32_t>(0u)};
           }
+        default:
+          return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};
       }
     }
   }

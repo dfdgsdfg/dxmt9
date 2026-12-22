@@ -852,7 +852,8 @@ def symExecIrSample (mm : MathMode) (cfg : IrModuleCfg) (outScalar : ScalarType)
       else if sd.isShadow then
         let ref := .un .fsat shadowRawRef
         let isLod := (kind == .lod)
-        let bVal := if isLod then (biasV.map (fun v => v.getD 0 sUndef)).getD (sF32 bitsZeroF32)
+        let isLodOrBias := isLod || (kind == .bias)
+        let bVal := if isLodOrBias then (biasV.map (fun v => v.getD 0 sUndef)).getD (sF32 bitsZeroF32)
                     else sF32 bitsZeroF32
         let r0 := mkSampleSym sd.index (if isLod then .lod else .plain) sd.texType true true false
           coordFinal (some bVal) none none 0 (some ref)

@@ -224,6 +224,7 @@ FloatInterval joinInterval(FloatInterval a, FloatInterval b) noexcept {
   if (a.ub && b.ub) {
     out.ub = std::max(*a.ub, *b.ub);
   }
+  out.noNaN = a.noNaN && b.noNaN;
   return out;
 }
 
@@ -243,9 +244,9 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
     // Negative zero (-0.0f) has sign bit 1 and is not bit-exact non-negative
     // (e.g. abs(-0.0f) = +0.0f != -0.0f); keep ub = -0.0f but omit lb.
     if (!generated::f32BitsGe0(std::bit_cast<u32>(val)) && val == 0.0f) {
-      return {std::nullopt, val};
+      return {std::nullopt, val, true};
     }
-    return {val, val};
+    return {val, val, true};
   };
   auto rec = [&](ValueId src, u8 srcLane) noexcept -> FloatInterval {
     return provenIntervalForLaneImpl(mod, src, srcLane, depth + 1, visited, visitedCount);
@@ -285,18 +286,19 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
           [&](const UnaryOp& u) noexcept -> FloatInterval {
             switch (u.op) {
               case UnaryKind::Saturate:
+                return {0.0f, 1.0f, true};
               case UnaryKind::Frc:
-                return {0.0f, 1.0f};
+                return {0.0f, 1.0f, false};
               case UnaryKind::Abs:
               case UnaryKind::Exp2:
               case UnaryKind::Exp:
-                return {0.0f, std::nullopt};
+                return {0.0f, std::nullopt, rec(u.src, lane).noNaN};
               case UnaryKind::Sqrt: {
                 // R-VERIF-28.2 (lb_transfer_functions_sound, buggy_unconditional_sqrt_lb_refuted):
                 // sqrt(x) is NaN when x < 0, so only certify lower bound 0.0f when x >= 0.0f.
                 const FloatInterval srcIv = rec(u.src, lane);
                 if (srcIv.lb && *srcIv.lb >= 0.0f) {
-                  return {0.0f, std::nullopt};
+                  return {0.0f, std::nullopt, srcIv.noNaN};
                 }
                 return {};
               }
@@ -304,7 +306,7 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
               case UnaryKind::Rcp: {
                 const FloatInterval srcIv = rec(u.src, lane);
                 if (srcIv.lb && *srcIv.lb >= 1.0e-6f) {
-                  return {0.0f, std::nullopt};
+                  return {0.0f, std::nullopt, srcIv.noNaN};
                 }
                 return {};
               }
@@ -316,11 +318,12 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
             switch (bin.op) {
               case BinaryKind::Slt:
               case BinaryKind::Sge:
-                return {0.0f, 1.0f};
+                return {0.0f, 1.0f, true};
               case BinaryKind::Dp2:
               case BinaryKind::Dp3:
               case BinaryKind::Dp4:
-                return (bin.lhs == bin.rhs) ? FloatInterval{0.0f, std::nullopt} : FloatInterval{};
+                return (bin.lhs == bin.rhs) ? FloatInterval{0.0f, std::nullopt, false}
+                                            : FloatInterval{};
               case BinaryKind::Mul: {
                 const FloatInterval ia = rec(bin.lhs, lane);
                 const FloatInterval ib = rec(bin.rhs, lane);
@@ -333,6 +336,8 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
                     ib.ub && *ib.ub <= 1.0f) {
                   out.ub = 1.0f;
                 }
+                out.noNaN = ia.noNaN && ib.noNaN && ia.lb.has_value() && ia.ub.has_value() &&
+                            ib.lb.has_value() && ib.ub.has_value();
                 return out;
               }
               case BinaryKind::Max: {
@@ -349,6 +354,7 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
                 if (ia.ub && ib.ub) {
                   out.ub = std::max(*ia.ub, *ib.ub);
                 }
+                out.noNaN = ia.noNaN || ib.noNaN;
                 return out;
               }
               case BinaryKind::Min: {
@@ -365,19 +371,21 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
                 } else if (ib.ub) {
                   out.ub = ib.ub;
                 }
+                out.noNaN = ia.noNaN || ib.noNaN;
                 return out;
               }
               case BinaryKind::Add: {
                 const FloatInterval ia = rec(bin.lhs, lane);
                 const FloatInterval ib = rec(bin.rhs, lane);
                 if (ia.lb && ib.lb && *ia.lb >= 0.0f && *ib.lb >= 0.0f) {
+                  const bool nn = ia.noNaN && ib.noNaN;
                   if (*ia.lb >= 1.0e-6f || *ib.lb >= 1.0e-6f) {
                     const float sum = (*ia.lb) + (*ib.lb);
                     if (std::isfinite(sum)) {
-                      return {sum, std::nullopt};
+                      return {sum, std::nullopt, nn};
                     }
                   }
-                  return {0.0f, std::nullopt};
+                  return {0.0f, std::nullopt, nn};
                 }
                 return {};
               }
@@ -405,18 +413,23 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
               case TernaryKind::Mad: {
                 const FloatInterval ic = rec(t.c, lane);
                 if (!ic.lb || *ic.lb < 0.0f) return {};
-                if (t.a == t.b) return {*ic.lb, std::nullopt};
                 const FloatInterval ia = rec(t.a, lane);
                 const FloatInterval ib = rec(t.b, lane);
+                const bool nn = ic.noNaN && ia.noNaN && ib.noNaN && ia.lb.has_value() &&
+                                ia.ub.has_value() && ib.lb.has_value() && ib.ub.has_value() &&
+                                ic.ub.has_value();
+                if (t.a == t.b) return {*ic.lb, std::nullopt, nn};
                 if (ia.lb && ib.lb && *ia.lb >= 0.0f && *ib.lb >= 0.0f) {
-                  return {*ic.lb, std::nullopt};
+                  return {*ic.lb, std::nullopt, nn};
                 }
                 return {};
               }
               case TernaryKind::Lrp: {
                 const FloatInterval it = rec(t.a, lane);
                 if (it.lb && *it.lb >= 0.0f && it.ub && *it.ub <= 1.0f) {
-                  return joinInterval(rec(t.b, lane), rec(t.c, lane));
+                  FloatInterval j = joinInterval(rec(t.b, lane), rec(t.c, lane));
+                  j.noNaN = j.noNaN && it.noNaN;
+                  return j;
                 }
                 return {};
               }
@@ -441,13 +454,13 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
             const u32 nextCount = visitedCount + 1u;
             FloatInterval acc = provenIntervalForLaneImpl(mod, phi.incoming[0].second, lane,
                                                           depth + 1, visited, nextCount);
-            if (!acc.lb && !acc.ub) {
+            if (!acc.lb && !acc.ub && !acc.noNaN) {
               return {};
             }
             for (std::size_t i = 1u; i < phi.incoming.size(); ++i) {
               acc = joinInterval(acc, provenIntervalForLaneImpl(mod, phi.incoming[i].second, lane,
                                                                 depth + 1, visited, nextCount));
-              if (!acc.lb && !acc.ub) {
+              if (!acc.lb && !acc.ub && !acc.noNaN) {
                 return {};
               }
             }
@@ -696,6 +709,25 @@ bool isProvenUnit01(const IrModule& mod, ValueId v, u8 laneMask) noexcept {
   return checkedAny;
 }
 
+bool isProvenNoNaN(const IrModule& mod, ValueId v, u8 laneMask) noexcept {
+  if (laneMask == 0u || !v.valid() || v.id >= mod.instructions.size()) {
+    return false;
+  }
+  const auto& inst = mod.instructions[v.id];
+  if (inst.dead || !inst.type.isFloat() || inst.type.lanes == 0u) {
+    return false;
+  }
+  bool checkedAny = false;
+  for (u8 c = 0u; c < inst.type.lanes && c < 4u; ++c) {
+    if ((laneMask & (1u << c)) == 0u) continue;
+    checkedAny = true;
+    if (!provenIntervalForLane(mod, v, c, 0).noNaN) {
+      return false;
+    }
+  }
+  return checkedAny;
+}
+
 // Disable FMA contraction so constant folding matches IEEE-754 float32 rounding across targets
 // (ARM64 vs x86_64 Rosetta) and the Lean OptOracle.
 float foldDot2F32(const std::array<float, 4>& a, const std::array<float, 4>& b) noexcept {
@@ -761,8 +793,10 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
         auto replaceWithFloat4 = [&](const std::array<float, 4>& v) {
           if (inst.type == ValueType::f32Ty(1u)) {
             inst.payload = ConstFloat{v[0]};
-          } else {
+          } else if (inst.type == ValueType::f32Ty(4u)) {
             inst.payload = ConstFloat4{v};
+          } else {
+            return;
           }
           ++stats.foldedConstants;
         };
@@ -788,10 +822,10 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                       out[c] = 1.0f / x;
                     break;
                   case UnaryKind::Rsq:
-                    if (x == 0.0f)
+                    if (x <= 0.0f || std::isnan(x))
                       ok = false;
                     else
-                      out[c] = 1.0f / std::sqrt(std::fabs(x));
+                      out[c] = 1.0f / std::sqrt(x);
                     break;
                   case UnaryKind::Sqrt:
                     if (x < 0.0f)
@@ -803,10 +837,10 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                     out[c] = std::exp2(x);
                     break;
                   case UnaryKind::Log2:
-                    if (x == 0.0f)
+                    if (x <= 0.0f || std::isnan(x))
                       ok = false;
                     else
-                      out[c] = std::log2(std::fabs(x));
+                      out[c] = std::log2(x);
                     break;
                   case UnaryKind::Frc:
                     out[c] = x - std::floor(x);
@@ -1193,6 +1227,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
             if (const auto* bin = std::get_if<BinaryOp>(&instSnap.payload);
                 bin && bin->op == BinaryKind::Div &&
                 instSnap.type.scalar == ScalarType::Float32 &&
+                (instSnap.type.lanes == 1u || instSnap.type.lanes == 4u) &&
                 mod.instructions[bin->lhs.id].type == instSnap.type &&
                 mod.instructions[bin->rhs.id].type == instSnap.type) {
               // Exact IEEE-754 float32 power-of-two division -> reciprocal multiply:
@@ -1600,6 +1635,15 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
             }
             return true;
           };
+          auto isAllBits = [&](ValueId v, u32 bits) -> bool {
+            const auto cv = asConstFloatVec(mod, v);
+            if (!cv) return false;
+            const u8 lanes = mod.instructions[v.id].type.lanes;
+            for (u8 c = 0u; c < lanes && c < 4u; ++c) {
+              if (std::bit_cast<u32>((*cv)[c]) != bits) return false;
+            }
+            return true;
+          };
           if (auto* swz = std::get_if<Swizzle>(&inst.payload)) {
             bool forwarded = true;
             for (u32 hop = 0u; hop < 8u && forwarded; ++hop) {
@@ -1730,8 +1774,9 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
             }
             if (un->op == UnaryKind::Saturate && inst.type.isFloat() &&
                 mod.instructions[un->src.id].type == inst.type &&
-                isProvenUnit01(mod, un->src, fullMask)) {
-              // sat(x) -> x when x is statically proven in [0, 1].
+                isProvenUnit01(mod, un->src, fullMask) &&
+                (opts.fastMath || isProvenNoNaN(mod, un->src, fullMask))) {
+              // sat(x) -> x when x is statically proven in [0, 1] (and non-NaN in strict mode).
               replacement[instIdx] = un->src;
               ++stats.simplifiedAlgebra;
               continue;
@@ -1753,7 +1798,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                 // abs(-x) -> abs(x) (bit-exact IEEE-754 identity, exposes CSE with abs(x)).
                 inst.payload = UnaryOp{UnaryKind::Abs, inner->src};
                 ++stats.simplifiedAlgebra;
-              } else if (un->op == UnaryKind::Rcp && inner->op == UnaryKind::Rsq &&
+              } else if (opts.fastMath && un->op == UnaryKind::Rcp && inner->op == UnaryKind::Rsq &&
                          inst.type.isFloat() && mod.instructions[inner->src.id].type == inst.type &&
                          isProvenLowerBoundAtLeast(mod, inner->src, fullMask, 0.0f)) {
                 // D3D9 SM2/3 length(v) idiom: rcp(rsq(x)) -> sqrt(x) for proven x >= 0.
@@ -1786,18 +1831,24 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
           } else if (const auto* bin = std::get_if<BinaryOp>(&inst.payload)) {
             if (inst.type.isFloat()) {
               if (bin->op == BinaryKind::Add) {
-                if (isAllVal(bin->rhs, 0.0f)) {
+                const bool rhsIdentity =
+                    opts.fastMath ? isAllVal(bin->rhs, 0.0f) : isAllBits(bin->rhs, 0x80000000u);
+                const bool lhsIdentity =
+                    opts.fastMath ? isAllVal(bin->lhs, 0.0f) : isAllBits(bin->lhs, 0x80000000u);
+                if (rhsIdentity) {
                   replacement[instIdx] = bin->lhs;
                   ++stats.simplifiedAlgebra;
                   continue;
                 }
-                if (isAllVal(bin->lhs, 0.0f)) {
+                if (lhsIdentity) {
                   replacement[instIdx] = bin->rhs;
                   ++stats.simplifiedAlgebra;
                   continue;
                 }
               } else if (bin->op == BinaryKind::Sub) {
-                if (isAllVal(bin->rhs, 0.0f)) {
+                const bool rhsIdentity =
+                    opts.fastMath ? isAllVal(bin->rhs, 0.0f) : isAllBits(bin->rhs, 0x00000000u);
+                if (rhsIdentity) {
                   replacement[instIdx] = bin->lhs;
                   ++stats.simplifiedAlgebra;
                   continue;
@@ -1832,14 +1883,16 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                   const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
                   if (isAllVal(bin->rhs, 1.0f) &&
                       mod.instructions[bin->lhs.id].type == inst.type &&
-                      isProvenUpperBoundAtMost(mod, bin->lhs, fullMask, 1.0f)) {
+                      isProvenUpperBoundAtMost(mod, bin->lhs, fullMask, 1.0f) &&
+                      (opts.fastMath || isProvenNoNaN(mod, bin->lhs, fullMask))) {
                     replacement[instIdx] = bin->lhs;
                     ++stats.simplifiedAlgebra;
                     continue;
                   }
                   if (isAllVal(bin->lhs, 1.0f) &&
                       mod.instructions[bin->rhs.id].type == inst.type &&
-                      isProvenUpperBoundAtMost(mod, bin->rhs, fullMask, 1.0f)) {
+                      isProvenUpperBoundAtMost(mod, bin->rhs, fullMask, 1.0f) &&
+                      (opts.fastMath || isProvenNoNaN(mod, bin->rhs, fullMask))) {
                     replacement[instIdx] = bin->rhs;
                     ++stats.simplifiedAlgebra;
                     continue;
@@ -1875,14 +1928,16 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                   const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
                   if (isAllVal(bin->rhs, 0.0f) &&
                       mod.instructions[bin->lhs.id].type == inst.type &&
-                      isProvenLowerBoundAtLeast(mod, bin->lhs, fullMask, 0.0f)) {
+                      isProvenLowerBoundAtLeast(mod, bin->lhs, fullMask, 0.0f) &&
+                      (opts.fastMath || isProvenNoNaN(mod, bin->lhs, fullMask))) {
                     replacement[instIdx] = bin->lhs;
                     ++stats.simplifiedAlgebra;
                     continue;
                   }
                   if (isAllVal(bin->lhs, 0.0f) &&
                       mod.instructions[bin->rhs.id].type == inst.type &&
-                      isProvenLowerBoundAtLeast(mod, bin->rhs, fullMask, 0.0f)) {
+                      isProvenLowerBoundAtLeast(mod, bin->rhs, fullMask, 0.0f) &&
+                      (opts.fastMath || isProvenNoNaN(mod, bin->rhs, fullMask))) {
                     replacement[instIdx] = bin->rhs;
                     ++stats.simplifiedAlgebra;
                     continue;
@@ -1935,7 +1990,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                 ++stats.simplifiedAlgebra;
                 continue;
               }
-            } else if (tern->op == TernaryKind::Mad) {
+            } else if (opts.fastMath && tern->op == TernaryKind::Mad) {
               if (isAllVal(tern->a, 0.0f) || isAllVal(tern->b, 0.0f)) {
                 replacement[instIdx] = tern->c;
                 ++stats.simplifiedAlgebra;
@@ -1945,7 +2000,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                 inst.payload = BinaryOp{BinaryKind::Mul, tern->a, tern->b};
                 ++stats.simplifiedAlgebra;
               }
-            } else if (tern->op == TernaryKind::Lrp) {
+            } else if (opts.fastMath && tern->op == TernaryKind::Lrp) {
               if (isAllVal(tern->a, 0.0f)) {
                 replacement[instIdx] = tern->c;
                 ++stats.simplifiedAlgebra;
@@ -2447,7 +2502,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
   syncStructuredIfConds(syncStructuredIfConds, mod.structuredBody);
 
   // Pass 3.5: Single-use Mul + Add/Sub -> FMA (TernaryKind::Mad) fusion.
-  if (opts.enableAlgebraicSimplification) {
+  if (opts.fastMath && opts.enableAlgebraicSimplification) {
     std::vector<u32> useCount(mod.instructions.size(), 0u);
     std::vector<ValueId> ops;
     for (u32 b = 0; b < mod.blocks.size(); ++b) {
@@ -2487,7 +2542,8 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
     };
     auto matchFiniteConstForType = [&](ValueId v,
                                        ValueType wantTy) -> std::optional<std::array<float, 4>> {
-      if (!v.valid() || v.id >= mod.instructions.size() || wantTy.scalar != ScalarType::Float32) {
+      if (!v.valid() || v.id >= mod.instructions.size() || wantTy.scalar != ScalarType::Float32 ||
+          (wantTy.lanes != 1u && wantTy.lanes != 4u)) {
         return std::nullopt;
       }
       const auto& ci = mod.instructions[v.id];
@@ -2841,9 +2897,11 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
 IrOptStats optimizeSsaIrWithTrace(IrModule& mod, OptTranslationTrace& outTrace,
                                   const IrOptOptions& opts, bool fastMath) {
   const IrModule preIr = mod;
+  IrOptOptions effOpts = opts;
+  effOpts.fastMath = fastMath;
   std::vector<u32> originPreId;
   std::vector<u32> postToPreBlock;
-  const IrOptStats stats = optimizeSsaIrTracked(mod, opts, &originPreId, &postToPreBlock);
+  const IrOptStats stats = optimizeSsaIrTracked(mod, effOpts, &originPreId, &postToPreBlock);
   const std::vector<u8> demandedPost =
       computeIrDemandedLaneMasks(mod, generated::OptDemandPassKind::Dce);
   const std::vector<std::vector<u32>> domPre = computeIrDominators(preIr);

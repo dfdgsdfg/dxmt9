@@ -173,6 +173,9 @@ public:
 
   void* queueHandle() const noexcept override { return queue_.get(); }
   void ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept override;
+  void addResidentAllocation(obj_handle_t allocation) noexcept override;
+  void removeResidentAllocation(obj_handle_t allocation) noexcept override;
+  void waitUntilGpuIdle() noexcept override { waitUntilIdle(); }
   void* createArgumentTable(std::uint32_t maxBuffers, std::uint32_t maxTextures,
                             std::uint32_t maxSamplers,
                             bool supportAttributeStrides = false) const noexcept;

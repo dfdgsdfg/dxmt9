@@ -1608,8 +1608,11 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
               } else if (isShadowCompare) {
                 const std::string refArg = "saturate((" + coordExpr + ").z)";
                 sampleCall = tex + ".sample_compare(" + samp + ", " + coordArg + ", " + refArg;
+                // Metal depth2d::sample_compare has no gradient2d overload; Grad uses default LOD.
                 if (x.kind == SampleKind::Lod && x.biasOrLod) {
                   sampleCall += ", level(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
+                } else if (x.kind == SampleKind::Bias && x.biasOrLod) {
+                  sampleCall += ", bias(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
                 }
                 sampleCall += ")";
                 sampleCall = "float4(" + sampleCall + ")";

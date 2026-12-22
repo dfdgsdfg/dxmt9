@@ -125,6 +125,7 @@ struct SsaBuilder {
   u32 legacyM3x3PadCount = 0u;
   u32 nextCallId = 1u;
   bool strictFloatEmulation = false;
+  const std::map<RegKey, ValueId>* coissueReadRegs = nullptr;
   LowerTraceCollector* trace = nullptr;
   std::optional<std::pair<u32, u32>> lastStepDstReg;
   std::optional<u32> lastStepWrittenVal;
@@ -183,6 +184,43 @@ struct SsaBuilder {
         emitValue(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, lZero, rZero}, hint);
     return emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, anyZero, zero4, prod},
                      hint);
+  }
+
+  ValueId emitStrictMul1(ValueId lhs, ValueId rhs, PrecisionHint hint = PrecisionHint::Full) {
+    ValueId zero = constFloat(0.0f);
+    ValueId prod = emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, lhs, rhs}, hint);
+    ValueId lZero = emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, lhs, zero}, hint);
+    ValueId rZero = emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, rhs, zero}, hint);
+    ValueId anyZero =
+        emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Or, lZero, rZero}, hint);
+    return emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, anyZero, zero, prod},
+                     hint);
+  }
+
+  ValueId emitDot3(ValueId a, ValueId rhs, PrecisionHint hint = PrecisionHint::Full) {
+    if (strictFloatEmulation) {
+      ValueId prod = emitStrictMul4(a, rhs, hint);
+      ValueId x = emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 0u}, hint);
+      ValueId y = emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 1u}, hint);
+      ValueId z = emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 2u}, hint);
+      ValueId xy = emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, x, y}, hint);
+      return emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, xy, z}, hint);
+    }
+    return emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, a, rhs}, hint);
+  }
+
+  ValueId emitDot4(ValueId a, ValueId rhs, PrecisionHint hint = PrecisionHint::Full) {
+    if (strictFloatEmulation) {
+      ValueId prod = emitStrictMul4(a, rhs, hint);
+      ValueId x = emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 0u}, hint);
+      ValueId y = emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 1u}, hint);
+      ValueId z = emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 2u}, hint);
+      ValueId w = emitValue(ValueType::f32Ty(1u), ExtractLane{prod, 3u}, hint);
+      ValueId xy = emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, x, y}, hint);
+      ValueId zw = emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, z, w}, hint);
+      return emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, xy, zw}, hint);
+    }
+    return emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, a, rhs}, hint);
   }
 
   BlockId createBlock(std::string label) {
@@ -637,14 +675,15 @@ struct SsaBuilder {
     }
     if (mod.stage == D3DShaderStage::Pixel && reg.kind == D3DRegisterKind::TexCoordOut) {
       RegKey tk{D3DRegisterKind::TexCoordOut, reg.index};
-      if (auto it = currentRegs.find(tk); it != currentRegs.end()) {
+      const auto& readRegs = coissueReadRegs ? *coissueReadRegs : currentRegs;
+      if (auto it = readRegs.find(tk); it != readRegs.end()) {
         return it->second;
       }
       const InputSemantic sem = classifyInputSemantic(mod.stage, reg.kind, reg.index,
                                                       kD3DDeclUsageTexcoord, reg.index, false);
       InputId inId = ensureInput(reg.index, reg.kind, sem, kD3DDeclUsageTexcoord, reg.index, false);
       ValueId loaded = emitValue(ValueType::f32Ty(4u), LoadInput{inId});
-      if (mod.major == 1u) {
+      if (mod.major == 1u && !coissueReadRegs) {
         currentRegs[tk] = loaded;
       }
       return loaded;
@@ -674,12 +713,15 @@ struct SsaBuilder {
     }
 
     RegKey rk{reg.kind, reg.index};
-    auto it = currentRegs.find(rk);
-    if (it != currentRegs.end()) {
+    const auto& readRegs = coissueReadRegs ? *coissueReadRegs : currentRegs;
+    auto it = readRegs.find(rk);
+    if (it != readRegs.end()) {
       return it->second;
     }
     ValueId zero = constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
-    currentRegs[rk] = zero;
+    if (!coissueReadRegs) {
+      currentRegs[rk] = zero;
+    }
     return zero;
   }
 
@@ -902,15 +944,15 @@ struct SsaBuilder {
     }
   }
 
-  ValueId readSrc(const D3DDecodedInstruction& inst, size_t opIdx, PrecisionHint hint,
-                  bool clampSm1Constants = true) {
+  ValueId readSrcWithRegOverride(const D3DDecodedInstruction& inst, size_t opIdx,
+                                 const D3DRegisterRef& reg, PrecisionHint hint,
+                                 bool clampSm1Constants = true) {
     if (opIdx >= inst.operands.size()) {
       mod.hasUnsupportedLowering = true;
       mod.diagnostic = "missing source operand";
       return constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
     }
     const u32 tok = inst.operands[opIdx];
-    const auto reg = resolveTokenReg(tok);
     const auto swz = decodeSwizzle(tok);
     const u32 srcMod = decodeSourceModifier(tok);
     auto relAddr = evalRelAddr(inst, opIdx);
@@ -929,6 +971,17 @@ struct SsaBuilder {
           emitValue(ValueType::f32Ty(4u), Swizzle{raw, {swz[0], swz[1], swz[2], swz[3]}, 4u}, hint);
     }
     return applySrcMod(swizzled, srcMod, hint);
+  }
+
+  ValueId readSrc(const D3DDecodedInstruction& inst, size_t opIdx, PrecisionHint hint,
+                  bool clampSm1Constants = true) {
+    if (opIdx >= inst.operands.size()) {
+      mod.hasUnsupportedLowering = true;
+      mod.diagnostic = "missing source operand";
+      return constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    return readSrcWithRegOverride(inst, opIdx, resolveTokenReg(inst.operands[opIdx]), hint,
+                                  clampSm1Constants);
   }
 
   ValueId readSrcScalar(const D3DDecodedInstruction& inst, size_t opIdx, PrecisionHint hint,
@@ -1030,11 +1083,8 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
         LoadRuntimeUniform{RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsBumpEnvMat,
                            static_cast<u16>(stage)},
         hint);
-    ValueId half2 = b.constFloat4(0.5f, 0.5f, 0.0f, 0.0f);
-    ValueId bumpCentered =
-        b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, bump, half2}, hint);
-    ValueId bx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{bumpCentered, 0u}, hint);
-    ValueId by = b.emitValue(ValueType::f32Ty(1u), ExtractLane{bumpCentered, 1u}, hint);
+    ValueId bx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{bump, 0u}, hint);
+    ValueId by = b.emitValue(ValueType::f32Ty(1u), ExtractLane{bump, 1u}, hint);
     ValueId m00 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{mat, 0u}, hint);
     ValueId m01 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{mat, 1u}, hint);
     ValueId m10 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{mat, 2u}, hint);
@@ -1251,17 +1301,48 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
         ValueId s0 =
             b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
         ValueId absS = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
-        ValueId z = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Log2, absS}, hint);
-        ValueId x = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Floor, z}, hint);
-        ValueId negX = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Neg, x}, hint);
+        ValueId isSub =
+            b.emitValue(ValueType::boolTy(1u),
+                        BinaryOp{BinaryKind::Lt, absS, b.constFloat(std::bit_cast<float>(0x00800000u))});
+        ValueId scaledMul = b.emitValue(
+            ValueType::f32Ty(1u),
+            BinaryOp{BinaryKind::Mul, absS, b.constFloat(std::bit_cast<float>(0x4b800000u))}, hint);
+        ValueId scaledS =
+            b.emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, isSub, scaledMul, absS},
+                        hint);
+        ValueId zScaled = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Log2, scaledS}, hint);
+        ValueId zSub = b.emitValue(
+            ValueType::f32Ty(1u),
+            BinaryOp{BinaryKind::Sub, zScaled, b.constFloat(std::bit_cast<float>(0x41c00000u))},
+            hint);
+        ValueId zRaw =
+            b.emitValue(ValueType::f32Ty(1u),
+                        TernaryOp{TernaryKind::Select, isSub, zSub, zScaled}, hint);
+        ValueId xScaled =
+            b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Floor, zScaled}, hint);
+        ValueId xSub = b.emitValue(
+            ValueType::f32Ty(1u),
+            BinaryOp{BinaryKind::Sub, xScaled, b.constFloat(std::bit_cast<float>(0x41c00000u))},
+            hint);
+        ValueId xRaw =
+            b.emitValue(ValueType::f32Ty(1u),
+                        TernaryOp{TernaryKind::Select, isSub, xSub, xScaled}, hint);
+        ValueId negX = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Neg, xScaled}, hint);
         ValueId invPow = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, negX}, hint);
         ValueId mantissaRaw =
-            b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, absS, invPow}, hint);
+            b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, scaledS, invPow}, hint);
         ValueId isZero =
             b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, absS, b.constFloat(0.0f)});
+        ValueId negFltMax = b.constFloat(std::bit_cast<float>(0xff7fffffu));
+        ValueId x = b.emitValue(
+            ValueType::f32Ty(1u),
+            TernaryOp{TernaryKind::Select, isZero, negFltMax, xRaw}, hint);
         ValueId y = b.emitValue(
             ValueType::f32Ty(1u),
             TernaryOp{TernaryKind::Select, isZero, b.constFloat(1.0f), mantissaRaw}, hint);
+        ValueId z = b.emitValue(
+            ValueType::f32Ty(1u),
+            TernaryOp{TernaryKind::Select, isZero, negFltMax, zRaw}, hint);
         ValueId w = b.constFloat(1.0f);
         emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), ConstructVec{{x, y, z, w}, 4u}, hint));
         return;
@@ -1312,12 +1393,22 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
                                  UnaryOp{UnaryKind::Ddy, b.readSrc(inst, 1u, hint)}, hint));
       return;
 
-    case kD3DSIO_LRP:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 TernaryOp{TernaryKind::Lrp, b.readSrc(inst, 1u, hint),
-                                           b.readSrc(inst, 2u, hint), b.readSrc(inst, 3u, hint)},
-                                 hint));
+    case kD3DSIO_LRP: {
+      ValueId t = b.readSrc(inst, 1u, hint);
+      ValueId bVal = b.readSrc(inst, 2u, hint);
+      ValueId cVal = b.readSrc(inst, 3u, hint);
+      if (b.strictFloatEmulation) {
+        ValueId diff =
+            b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, bVal, cVal}, hint);
+        ValueId prod = b.emitStrictMul4(t, diff, hint);
+        emitFinalWrite(
+            b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, prod, cVal}, hint));
+      } else {
+        emitFinalWrite(
+            b.emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Lrp, t, bVal, cVal}, hint));
+      }
       return;
+    }
 
     case kD3DSIO_CMP:
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
@@ -1327,15 +1418,10 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       return;
 
     case kD3DSIO_CND:
-      if (inst.coissue && decoded.stage == D3DShaderStage::Pixel && decoded.major == 1u &&
-          decoded.minor < 4u) {
-        emitFinalWrite(b.readSrc(inst, 2u, hint));
-      } else {
-        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                   TernaryOp{TernaryKind::Cnd, b.readSrc(inst, 1u, hint),
-                                             b.readSrc(inst, 2u, hint), b.readSrc(inst, 3u, hint)},
-                                   hint));
-      }
+      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
+                                 TernaryOp{TernaryKind::Cnd, b.readSrc(inst, 1u, hint),
+                                           b.readSrc(inst, 2u, hint), b.readSrc(inst, 3u, hint)},
+                                 hint));
       return;
 
     case kD3DSIO_DP3: {
@@ -1427,10 +1513,13 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
 
     case kD3DSIO_NRM: {
       ValueId s = b.readSrc(inst, 1u, hint);
-      ValueId dp = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, s, s}, hint);
+      ValueId dp = b.emitDot3(s, s, hint);
       ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dp}, hint);
       ValueId r4 = b.splat4(r);
-      ValueId scaled = b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, s, r4}, hint);
+      ValueId scaled = b.strictFloatEmulation
+                           ? b.emitStrictMul4(s, r4, hint)
+                           : b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, s, r4},
+                                         hint);
       emitFinalWrite(scaled);
       return;
     }
@@ -1450,7 +1539,9 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       ValueId one = b.constFloat(1.0f);
       ValueId y1 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{s1, 1u}, hint);
       ValueId y2 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{s2, 1u}, hint);
-      ValueId y = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, y1, y2}, hint);
+      ValueId y = b.strictFloatEmulation
+                      ? b.emitStrictMul1(y1, y2, hint)
+                      : b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, y1, y2}, hint);
       ValueId z = b.emitValue(ValueType::f32Ty(1u), ExtractLane{s1, 2u}, hint);
       ValueId w = b.emitValue(ValueType::f32Ty(1u), ExtractLane{s2, 3u}, hint);
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), ConstructVec{{one, y, z, w}, 4u}, hint));
@@ -1495,18 +1586,16 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       }
       const auto baseReg = decodeRegisterRef(inst.operands[2], decoded.stage);
       const u32 rows = translator::detail_::matrixConstantRows(op);
-      const BinaryKind dpKind =
-          (shaders::generated::d3dbcMatrixDotLanes(op) == 4u) ? BinaryKind::Dp4 : BinaryKind::Dp3;
+      const bool useDp4 = (shaders::generated::d3dbcMatrixDotLanes(op) == 4u);
       ValueId src = b.readSrc(inst, 1u, hint);
-      auto rel = b.evalRelAddr(inst, 2u);
       std::array<ValueId, 4> elems{};
       ValueId zero = b.constFloat(0.0f);
       for (u32 r = 0; r < 4u; ++r) {
         if (r < rows) {
           D3DRegisterRef rowReg = baseReg;
           rowReg.index += r;
-          ValueId rowVal = b.readRegister(rowReg, rel);
-          elems[r] = b.emitValue(ValueType::f32Ty(1u), BinaryOp{dpKind, src, rowVal}, hint);
+          ValueId rowVal = b.readSrcWithRegOverride(inst, 2u, rowReg, hint);
+          elems[r] = useDp4 ? b.emitDot4(src, rowVal, hint) : b.emitDot3(src, rowVal, hint);
         } else {
           elems[r] = zero;
         }
@@ -2215,6 +2304,8 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
     pushTraceBlock(mergeBlock);
   };
 
+  std::optional<std::map<RegKey, ValueId>> ps1PrePairRegs;
+  const bool isPs1 = (decoded.stage == D3DShaderStage::Pixel && decoded.major == 1u);
   while (cur.pc < decoded.instructions.size()) {
     if (b.activeTerminated) {
       const u32 deadBegin = static_cast<u32>(cur.pc);
@@ -2236,6 +2327,12 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
         b.mod.diagnostic = "unmatched ELSE/ENDIF";
       }
       return res;
+    }
+    if (inst.opcode == kDXMT9_INTERNAL_CALL_BEGIN || inst.opcode == kDXMT9_INTERNAL_CALL_RET ||
+        inst.opcode == kD3DSIO_RET || inst.opcode == kD3DSIO_LOOP || inst.opcode == kD3DSIO_REP ||
+        inst.opcode == kD3DSIO_BREAK || inst.opcode == kD3DSIO_BREAKC ||
+        inst.opcode == kD3DSIO_BREAKP || inst.opcode == kD3DSIO_IF || inst.opcode == kD3DSIO_IFC) {
+      ps1PrePairRegs.reset();
     }
     if (inst.opcode == kD3DSIO_ENDLOOP || inst.opcode == kD3DSIO_ENDREP) {
       if (stop != RegionStop::EndLoopOrRep) {
@@ -2796,7 +2893,20 @@ RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur
       const u32 instBegin = static_cast<u32>(b.mod.instructions.size());
       b.lastStepDstReg = std::nullopt;
       b.lastStepWrittenVal = std::nullopt;
-      lowerSingleInstruction(b, decoded, inst);
+      if (isPs1 && inst.coissue) {
+        b.coissueReadRegs = ps1PrePairRegs ? &*ps1PrePairRegs : nullptr;
+        lowerSingleInstruction(b, decoded, inst);
+        b.coissueReadRegs = nullptr;
+        ps1PrePairRegs.reset();
+      } else {
+        if (isPs1 && cur.pc < decoded.instructions.size() &&
+            decoded.instructions[cur.pc].coissue) {
+          ps1PrePairRegs = b.currentRegs;
+        } else {
+          ps1PrePairRegs.reset();
+        }
+        lowerSingleInstruction(b, decoded, inst);
+      }
       if (traceNodes) {
         recordTraceStep(traceNodes, b.activeBlock, stepPc, instBegin,
                         static_cast<u32>(b.mod.instructions.size()));
@@ -2956,6 +3066,15 @@ IrModule lowerD3dbcToSsaIrImpl(const ShaderIR& decoded, bool strictFloatEmulatio
                                                 : std::max(maxTexOutScratch, 12u);
     b.mod.scratches.push_back(ScratchDecl{sid, count, kind});
     b.scratchMap[{kind, 0u}] = sid;
+    if (decoded.stage == D3DShaderStage::Vertex && kind == D3DRegisterKind::TexCoordOut) {
+      const u32 maxSlots = (decoded.major < 3u) ? 8u : std::min<u32>(count, 12u);
+      for (u32 idx = 0u; idx < maxSlots; ++idx) {
+        if (b.outputByReg.find({D3DRegisterKind::TexCoordOut, idx}) == b.outputByReg.end()) {
+          b.ensureOutput(D3DRegisterKind::TexCoordOut, idx, OutputSemantic::Texcoord,
+                         kD3DDeclUsageTexcoord, idx);
+        }
+      }
+    }
   }
 
   const BlockId entry = b.createBlock("entry");

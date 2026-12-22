@@ -319,6 +319,22 @@ private def negGeomUndersizedQuad : GeomAlignTrace :=
 theorem neg_geom_undersized_quad_accepted :
     (validateGeomAlignWithReason negGeomUndersizedQuad).isOk = false := by decide
 
+theorem neg_geom_concave_dart_rejected :
+    expectedFullscreenCovered false 64 64 1
+      [ { x := { num := 32, den := 1 }, y := { num := 32, den := 1 } },
+        { x := { num := 32, den := 1 }, y := { num := 200, den := 1 } },
+        { x := { num := -100, den := 1 }, y := { num := -200, den := 1 } },
+        { x := { num := 32, den := 1 }, y := { num := 32, den := 1 } },
+        { x := { num := 164, den := 1 }, y := { num := -200, den := 1 } },
+        { x := { num := 32, den := 1 }, y := { num := 200, den := 1 } } ] = false := by decide
+
+theorem neg_geom_inset_top_left_rejected :
+    expectedFullscreenCovered true 64 64 1
+      [ { x := { num := 10001, den := 20000 }, y := { num := 10001, den := 20000 } },
+        { x := { num := 64, den := 1 }, y := { num := 10001, den := 20000 } },
+        { x := { num := 10001, den := 20000 }, y := { num := 64, den := 1 } },
+        { x := { num := 64, den := 1 }, y := { num := 64, den := 1 } } ] = false := by decide
+
 -- ── 8. End-to-End Lowering Validator Negative Controls (13) ─────────────────
 
 private def validFsQuadWitness (rtW rtH : Nat) (psMask : Nat) : FullscreenWitness :=
@@ -560,6 +576,25 @@ theorem nc_lowering_disjoint_subresources_pass_and_overlap_raw_reject :
 -- Track A.2: Split-before-feedback passes while unflushed same-pass tileWrite
 -- self-sampling and non-active fused-subpass physical color sampling reject.
 private def posSplitSelfFeedbackTrace : LoweringTrace :=
+  { liveOut := [(10, 0, 0), (20, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 5 0 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 5 }]
+        none [0, 255, 255, 255],
+      .closePass [1] 0 0,
+      .barrier 4 4 true,
+      .openPass [{ texId := 20, loadAct := 1, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 2 1 false false 0 false false false false [(10, 0, 0)] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem pos_lowering_split_self_feedback_passes :
+    (validateTbdrLoweringWithReason posSplitSelfFeedbackTrace).isOk = true := by decide
+
+private def negSameDrawRtExtSelfFeedback : LoweringTrace :=
   { liveOut := [(10, 0, 0)]
     d3d9Ops := [
       .clear 1 [10, 0, 0, 0] 0 1 true 5 0 0,
@@ -575,8 +610,82 @@ private def posSplitSelfFeedbackTrace : LoweringTrace :=
       .closePass [1] 0 0
     ] }
 
-theorem pos_lowering_split_self_feedback_passes :
-    (validateTbdrLoweringWithReason posSplitSelfFeedbackTrace).isOk = true := by decide
+theorem neg_lowering_same_draw_rt_ext_self_feedback_rejected :
+    (validateTbdrLoweringWithReason negSameDrawRtExtSelfFeedback).isOk = false := by decide
+
+private def negBarrierZeroConsMask : LoweringTrace :=
+  { liveOut := [(10, 0, 0), (20, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 5 0 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 5 }]
+        none [0, 255, 255, 255],
+      .closePass [1] 0 0,
+      .barrier 4 0 true,
+      .openPass [{ texId := 20, loadAct := 1, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 2 1 false false 0 false false false false [(10, 0, 0)] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem neg_lowering_barrier_zero_consmask_rejected :
+    (validateTbdrLoweringWithReason negBarrierZeroConsMask).isOk = false := by decide
+
+private def negFenceWaitWrongConsMask : LoweringTrace :=
+  { liveOut := [(10, 0, 0), (20, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 5 0 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 5 }]
+        none [0, 255, 255, 255],
+      .closePass [1] 0 0,
+      .fenceUpdate 0 4,
+      .fenceWait 0 1,
+      .openPass [{ texId := 20, loadAct := 1, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 2 1 false false 0 false false false false [(10, 0, 0)] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem neg_lowering_fencewait_wrong_consmask_rejected :
+    (validateTbdrLoweringWithReason negFenceWaitWrongConsMask).isOk = false := by decide
+
+private def negMsaaResolveMissingTarget : LoweringTrace :=
+  { liveOut := [(10, 0, 0)]
+    d3d9Ops := [.clear 1 [10, 0, 0, 0] 0 1 true 5 0 0]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 3, clearOpId := 1, clearTag := 5,
+                   isMemoryless := true, resolveTexId := 0 }]
+        none [0, 255, 255, 255],
+      .closePass [3] 0 0
+    ] }
+
+theorem neg_lowering_msaa_resolve_missing_target_rejected :
+    (validateTbdrLoweringWithReason negMsaaResolveMissingTarget).isOk = false := by decide
+
+private def negFullOverStencilNoWitness : LoweringTrace :=
+  { liveOut := [(10, 2, 0)]
+    d3d9Ops := [
+      .draw 1 [] 10 0 false true 0 false true false false [] false [] 0 none
+    ]
+    metal4Ops := [
+      .openPass [] (some { texId := 10, hasStencil := true, sLoad := 0, sStore := 1 }) [255, 255, 255, 255],
+      .draw 1 0 false true 0 false true false false [] [] false,
+      .closePass [] 0 1
+    ] }
+
+theorem neg_lowering_fullover_stencil_no_witness_rejected :
+    (validateTbdrLoweringWithReason negFullOverStencilNoWitness).isOk = false := by decide
+
+private def negReadbackSubOutOfMask : LoweringTrace :=
+  { liveOut := []
+    d3d9Ops := [.readback 1 10 1 1]
+    metal4Ops := [.readback 1 10 1 1] }
+
+theorem neg_lowering_readback_sub_outside_mask_rejected :
+    (validateTbdrLoweringWithReason negReadbackSubOutOfMask).isOk = false := by decide
 
 private def negSamePassTileWrittenSelfSample : LoweringTrace :=
   { liveOut := [(10, 0, 0)]

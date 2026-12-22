@@ -658,6 +658,7 @@ struct IrOptOptions {
   bool enableCse = true;
   bool enableDeadBranchElimination = true;
   bool enableDce = true;
+  bool fastMath = true;
 };
 
 struct MslEmitOptions {
@@ -693,6 +694,7 @@ std::vector<u8> computeIrDemandedLaneMasks(
 struct FloatInterval {
   std::optional<float> lb;
   std::optional<float> ub;
+  bool noNaN = false;
 };
 
 FloatInterval provenIntervalForLane(const IrModule& mod, ValueId v, u8 lane,
@@ -716,6 +718,9 @@ bool isProvenUpperBoundAtMost(const IrModule& mod, ValueId v, u8 laneMask, float
 
 // True iff every demanded lane in `laneMask` (bit k for lane k) is proven in `[0.0f, 1.0f]`.
 bool isProvenUnit01(const IrModule& mod, ValueId v, u8 laneMask) noexcept;
+
+// True iff every demanded lane in `laneMask` (bit k for lane k) is proven non-NaN.
+bool isProvenNoNaN(const IrModule& mod, ValueId v, u8 laneMask) noexcept;
 
 // Emits deterministic standalone MSL source from a verified `IrModule`.
 std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts = {});

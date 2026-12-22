@@ -29,7 +29,8 @@ class BridgeCodegenAbiTest(unittest.TestCase):
     def hash_schema(self, path: Path) -> int:
         protos = GENERATOR.collect_prototypes([path])
         records = GENERATOR.collect_record_schemas([path])
-        return GENERATOR.compute_bridge_abi_hash(protos, records)
+        enums = GENERATOR.collect_enum_schemas([path])
+        return GENERATOR.compute_bridge_abi_hash(protos, records, enums)
 
     def test_diagnostic_report_is_part_of_device_abi(self) -> None:
         records = GENERATOR.collect_record_schemas([GENERATOR.DEVICE_C_HEADER])
@@ -198,6 +199,71 @@ void dxmt9c_read(D9CDevice *device, D9CTestRecord *output);
             generated = output.read_text()
         self.assertIn("thunk_wow64_dxmt9c_device_get_shared_progress", generated)
         self.assertIn("thunk_wow64_dxmt9c_device_upload_shared_ring_ranges", generated)
+        self.assertIn("ScopedWow64ClientCall wow64_client_call;", generated)
+        self.assertIn("native_chunk.records.hi != 0u", generated)
+        self.assertIn("0x100000000ull - native_chunk.recordBytes", generated)
+
+    def test_trace_batch_header_is_resolved_and_hashed(self) -> None:
+        records = GENERATOR.collect_record_schemas([GENERATOR.DEVICE_C_HEADER])
+        batch = next(r for r in records if r.name == "D9CTraceBatch")
+        original = GENERATOR.compute_bridge_abi_hash([], [batch])
+        changed = GENERATOR.RecordSchema(
+            batch.name, batch.fields + ("uint64_t added",), batch.layout_context
+        )
+        self.assertNotEqual(original, GENERATOR.compute_bridge_abi_hash([], [changed]))
+
+    def test_unresolved_include_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = self.write_schema(
+                Path(temporary),
+                '#include "nonexistent_bridge_header.h"\nvoid dxmt9c_alpha(D9CDevice *device);\n',
+            )
+            with self.assertRaises(FileNotFoundError):
+                GENERATOR.load_schema_text(path)
+
+    def test_enum_value_and_order_mutations_change_fingerprint(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            first = self.write_schema(
+                directory,
+                """
+typedef enum D9CTestEnum {
+  D9C_TEST_A = 1,
+  D9C_TEST_B = 2,
+} D9CTestEnum;
+void dxmt9c_alpha(D9CDevice *device);
+""",
+            )
+            val_mut = self.write_schema(
+                directory,
+                """
+typedef enum D9CTestEnum {
+  D9C_TEST_A = 1,
+  D9C_TEST_B = 3,
+} D9CTestEnum;
+void dxmt9c_alpha(D9CDevice *device);
+""",
+                "val-mut.h",
+            )
+            order_mut = self.write_schema(
+                directory,
+                """
+typedef enum D9CTestEnum {
+  D9C_TEST_B = 2,
+  D9C_TEST_A = 1,
+} D9CTestEnum;
+void dxmt9c_alpha(D9CDevice *device);
+""",
+                "order-mut.h",
+            )
+            self.assertNotEqual(self.hash_schema(first), self.hash_schema(val_mut))
+            self.assertNotEqual(self.hash_schema(first), self.hash_schema(order_mut))
+        repo_enums = GENERATOR.collect_enum_schemas(
+            [GENERATOR.DEVICE_C_HEADER, GENERATOR.WINEMETAL_THUNKS_HEADER]
+        )
+        all_entries = [entry for e in repo_enums for entry in e.enumerators]
+        self.assertTrue(any("D9C_COMMAND_RECORD_" in entry for entry in all_entries))
+        self.assertTrue(any("DXMT9_WINEMETAL_" in entry for entry in all_entries))
 
     def test_bridge_classification_covers_chunk_and_shared_slot_commit(self) -> None:
         source = (REPO_ROOT / "src" / "winemetal" / "winemetal_bridge.cpp").read_text()

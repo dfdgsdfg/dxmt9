@@ -116,6 +116,33 @@ void testWow64OpaqueHandleRegistryKeepsRetainedTokensAlive() {
         "final wow64 opaque handle release succeeds");
   checkEq(dxmt9::util::marshal::wow64::decodeHandle<int*>(token), static_cast<int*>(nullptr),
           "wow64 opaque handle is erased after final release");
+
+  // Verify counter wraparound skips live tokens instead of overwriting them.
+  int first = 11;
+  int second = 22;
+  auto& reg = dxmt9::util::marshal::wow64::registry();
+  uint32_t savedNext = 0u;
+  uint32_t liveToken = 0u;
+  {
+    std::lock_guard<std::mutex> lock(reg.mutex);
+    savedNext = reg.next;
+    liveToken = 0xfffffffeu;
+    reg.values[liveToken] = {reinterpret_cast<uintptr_t>(&first), 1u};
+    reg.next = 0xfffffffeu;
+  }
+  const auto wrappedToken = dxmt9::util::marshal::wow64::encodeHandle(&second);
+  check(wrappedToken != liveToken && wrappedToken != 0u,
+        "wow64 encodeHandle skips live token across 32-bit wraparound");
+  checkEq(dxmt9::util::marshal::wow64::decodeHandle<int*>(liveToken), &first,
+          "live token mapping is preserved across wraparound");
+  checkEq(dxmt9::util::marshal::wow64::decodeHandle<int*>(wrappedToken), &second,
+          "newly encoded token maps to new object");
+  dxmt9::util::marshal::wow64::releaseHandle(wrappedToken);
+  dxmt9::util::marshal::wow64::releaseHandle(liveToken);
+  {
+    std::lock_guard<std::mutex> lock(reg.mutex);
+    reg.next = savedNext;
+  }
 }
 
 void testBridgeAbiHashIsNonZeroAndStable() {

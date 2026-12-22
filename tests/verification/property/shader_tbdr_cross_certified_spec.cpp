@@ -230,6 +230,7 @@ struct CapturedShaderArtifacts {
   TbdrShaderUsageFacts usage{};
   std::string serialIrText;
   std::string d3dbcTraceText;
+  std::string optTraceText;
   std::string abiTraceText;
   std::string airTraceText;
   std::string mslTraceText;
@@ -268,7 +269,9 @@ CapturedShaderArtifacts captureShaderArtifacts(const std::string& name, std::uin
   check(!baseIr.hasUnsupportedLowering, name + ": lowering failed: " + baseIr.diagnostic);
   out.d3dbcTraceText = std::move(lowerTrace.lowerTraceV1Text);
 
-  optimizeSsaIr(baseIr);
+  OptTranslationTrace optTrace;
+  optimizeSsaIrWithTrace(baseIr, optTrace, {}, /*fastMath=*/true);
+  out.optTraceText = std::move(optTrace.optTraceV1Text);
 
   if (captureSerialIr) {
     IrModule serialIr = baseIr;
@@ -480,6 +483,7 @@ int main(int argc, char** argv) {
     in.subpassIdx = 1u;
     in.serialIrText = a.serialIrText;
     in.d3dbcTraceText = a.d3dbcTraceText;
+    in.optTraceText = a.optTraceText;
     in.abiTraceText = a.abiTraceText;
     in.airTraceText = a.airTraceText;
     in.mslTraceText = a.mslTraceText;
@@ -527,6 +531,7 @@ int main(int argc, char** argv) {
     in.subpassIdx = 1u;
     in.serialIrText = a.serialIrText;
     in.d3dbcTraceText = a.d3dbcTraceText;
+    in.optTraceText = a.optTraceText;
     in.abiTraceText = a.abiTraceText;
     in.airTraceText = a.airTraceText;
     in.mslTraceText = a.mslTraceText;
@@ -560,6 +565,7 @@ int main(int argc, char** argv) {
     };
     in.drawOpId = 2u;
     in.d3dbcTraceText = opaqueArt.d3dbcTraceText;
+    in.optTraceText = opaqueArt.optTraceText;
     in.abiTraceText = opaqueArt.abiTraceText;
     in.airTraceText = opaqueArt.airTraceText;
     in.mslTraceText = opaqueArt.mslTraceText;
@@ -591,6 +597,7 @@ int main(int argc, char** argv) {
     };
     in.drawOpId = 2u;
     in.d3dbcTraceText = a.d3dbcTraceText;
+    in.optTraceText = a.optTraceText;
     in.abiTraceText = a.abiTraceText;
     in.airTraceText = a.airTraceText;
     in.mslTraceText = a.mslTraceText;
@@ -624,6 +631,7 @@ int main(int argc, char** argv) {
     };
     in.drawOpId = 2u;
     in.d3dbcTraceText = a.d3dbcTraceText;
+    in.optTraceText = a.optTraceText;
     in.abiTraceText = a.abiTraceText;
     in.airTraceText = a.airTraceText;
     in.mslTraceText = a.mslTraceText;
@@ -650,6 +658,7 @@ int main(int argc, char** argv) {
     in.usageClaim = makeUsageClaim(a.usage, false);
     in.tbdrCtx = {.colorWriteMask = 1u, .physColorCount = 1u};
     in.d3dbcTraceText = a.d3dbcTraceText;
+    in.optTraceText = a.optTraceText;
     in.abiTraceText = a.abiTraceText;
     in.airTraceText = a.airTraceText;
     in.mslTraceText = a.mslTraceText;
@@ -673,6 +682,7 @@ int main(int argc, char** argv) {
     inB.usageClaim = makeUsageClaim(b.usage, false);
     inB.tbdrCtx = {.colorWriteMask = 1u, .physColorCount = 1u};
     inB.d3dbcTraceText = b.d3dbcTraceText;
+    inB.optTraceText = b.optTraceText;
     inB.abiTraceText = b.abiTraceText;
     inB.airTraceText = b.airTraceText;
     inB.mslTraceText = b.mslTraceText;
@@ -697,6 +707,7 @@ int main(int argc, char** argv) {
     CrossTraceInput inP{};
     inP.usageClaim = makeUsageClaim(vsPass.usage, true);
     inP.d3dbcTraceText = vsPass.d3dbcTraceText;
+    inP.optTraceText = vsPass.optTraceText;
     inP.abiTraceText = vsPass.abiTraceText;
     inP.airTraceText = vsPass.airTraceText;
     inP.mslTraceText = vsPass.mslTraceText;
@@ -715,6 +726,7 @@ int main(int argc, char** argv) {
     CrossTraceInput inN{};
     inN.usageClaim = makeUsageClaim(vsNon.usage, true);
     inN.d3dbcTraceText = vsNon.d3dbcTraceText;
+    inN.optTraceText = vsNon.optTraceText;
     inN.abiTraceText = vsNon.abiTraceText;
     inN.airTraceText = vsNon.airTraceText;
     inN.mslTraceText = vsNon.mslTraceText;
@@ -725,6 +737,7 @@ int main(int argc, char** argv) {
     inF.usageClaim = makeUsageClaim(opaqueArt.usage, false, {}, /*fragmentlessDepthOnly=*/true);
     inF.tbdrCtx = {.colorWriteMask = 0u, .hasDepthOrStencil = true};
     inF.d3dbcTraceText = opaqueArt.d3dbcTraceText;
+    inF.optTraceText = opaqueArt.optTraceText;
     inF.abiTraceText = opaqueArt.abiTraceText;
     inF.airTraceText = opaqueArt.airTraceText;
     inF.mslTraceText = opaqueArt.mslTraceText;
@@ -790,6 +803,24 @@ int main(int argc, char** argv) {
     replaceFirstOrFail(m12, " 1 10 1 0 1\n", " 1 10 1 0 5\n",
                        "mut_cross_lowering_md2_shader_mismatch");
     verifyReject(client, m12, "mut_cross_lowering_md2_shader_mismatch");
+
+    auto m13 = sm2FusedTrace;
+    const auto mtlbPos = m13.find("MTLB_HEX ");
+    check(mtlbPos != std::string::npos, "missing MTLB_HEX inside BEGIN_AIR_TRACE");
+    const auto mtlbEnd = m13.find('\n', mtlbPos);
+    check(mtlbEnd != std::string::npos, "missing newline after MTLB_HEX");
+    m13.erase(mtlbPos, (mtlbEnd - mtlbPos) + 1u);
+    verifyReject(client, m13, "mut_wave3b_cross_missing_mtlb_hex");
+
+    auto m14 = sm2FusedTrace;
+    const auto mtlbPos2 = m14.find("MTLB_HEX ");
+    check(mtlbPos2 != std::string::npos, "missing MTLB_HEX for sha256 mutation");
+    const auto hashHexPos = m14.find("48415348", mtlbPos2);  // ASCII "HASH" in hex
+    check(hashHexPos != std::string::npos, "missing MTLB HASH tag in hex");
+    const std::size_t flipPos = hashHexPos + 12u;  // skip "HASH" (8 hex) + len u16 (4 hex)
+    check(flipPos < m14.size(), "MTLB HASH flip offset OOB");
+    m14[flipPos] = (m14[flipPos] == '0') ? '1' : '0';
+    verifyReject(client, m14, "mut_wave3b_cross_corrupted_mtlb_sha256");
   }
 
   // ── Extended VS control-flow / predicated rejection parity ──────────────
@@ -801,6 +832,7 @@ int main(int argc, char** argv) {
       CrossTraceInput in{};
       in.usageClaim = makeUsageClaim(a.usage, true);
       in.d3dbcTraceText = a.d3dbcTraceText;
+      in.optTraceText = a.optTraceText;
       in.abiTraceText = a.abiTraceText;
       in.airTraceText = a.airTraceText;
       in.mslTraceText = a.mslTraceText;
@@ -891,6 +923,7 @@ int main(int argc, char** argv) {
     inMeta.usageClaim = makeUsageClaim(aMeta.usage, false);
     inMeta.tbdrCtx = {.colorWriteMask = 1u, .physColorCount = 1u};
     inMeta.d3dbcTraceText = aMeta.d3dbcTraceText;
+    inMeta.optTraceText = aMeta.optTraceText;
     inMeta.abiTraceText = aMeta.abiTraceText;
     inMeta.airTraceText = aMeta.airTraceText;
     inMeta.mslTraceText = aMeta.mslTraceText;
@@ -942,6 +975,7 @@ int main(int argc, char** argv) {
     inCall.usageClaim = makeUsageClaim(aCall.usage, false);
     inCall.tbdrCtx = {.colorWriteMask = 1u, .physColorCount = 1u};
     inCall.d3dbcTraceText = aCall.d3dbcTraceText;
+    inCall.optTraceText = aCall.optTraceText;
     inCall.abiTraceText = aCall.abiTraceText;
     inCall.airTraceText = aCall.airTraceText;
     inCall.mslTraceText = aCall.mslTraceText;
@@ -983,6 +1017,7 @@ int main(int argc, char** argv) {
     in.subpassIdx = 1u;
     in.serialIrText = a.serialIrText;
     in.d3dbcTraceText = a.d3dbcTraceText;
+    in.optTraceText = a.optTraceText;
     in.abiTraceText = a.abiTraceText;
     in.airTraceText = a.airTraceText;
     in.mslTraceText = a.mslTraceText;
@@ -1039,6 +1074,31 @@ int main(int argc, char** argv) {
     const auto st = runtimeCrossCertifyStats();
     check(st.validated == 1u && st.rejected == 1u && st.validatorErrors == 0u,
           "runtime cross certify stats mismatch");
+  }
+
+  // ── Wave 3A cross-stage linkage, drawOpId, and 1:1 psCoord mutations ────
+  {
+    auto noDrawRef = sm2FusedTrace;
+    replaceFirstOrFail(noDrawRef, "DRAW_REF 2 1\n", "DRAW_REF - 1\n", "mut_missing_draw_op_id");
+    verifyReject(client, noDrawRef, "mut_wave3a_missing_draw_op_id");
+
+    // Mutate ABI trace postIr vs MSL ir linkage by swapping fused trace's MSL section with
+    // opaqueArt's MSL section.
+    auto unlinkedAbiMsl = sm2FusedTrace;
+    const auto mslBegin = unlinkedAbiMsl.find("BEGIN_MSL\n");
+    const auto mslEnd = unlinkedAbiMsl.find("END_MSL\n", mslBegin);
+    check(mslBegin != std::string::npos && mslEnd != std::string::npos,
+          "sm2FusedTrace missing BEGIN_MSL/END_MSL");
+    unlinkedAbiMsl.replace(
+        mslBegin, (mslEnd + std::string_view("END_MSL\n").size()) - mslBegin,
+        "BEGIN_MSL\n" + opaqueArt.mslTraceText + "END_MSL\n");
+    verifyReject(client, unlinkedAbiMsl, "mut_wave3a_unlinked_abi_msl");
+
+    // Mutate psCoordTrace proof scaleU from literal 1/1 to literal 2/1 -> non-1:1 rejected.
+    auto badPsCoord = sm2FusedTrace;
+    replaceFirstOrFail(badPsCoord, "C 0 1 0 0 1 0 0 1 1 ", "C 0 1 0 0 1 0 0 2 1 ",
+                       "mut_non_1to1_ps_coord");
+    verifyReject(client, badPsCoord, "mut_wave3a_non_1to1_ps_coord");
   }
 
   client.close();

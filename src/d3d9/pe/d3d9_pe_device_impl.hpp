@@ -726,6 +726,7 @@ private:
 
   void releaseBoundSlots();
   void releaseImplicitCaches();
+  void invalidateImplicitCachesForReset(DWORD newFlags);
   void releaseAllBound();
 
   bool clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEvent discardEvent =

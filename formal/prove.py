@@ -169,13 +169,14 @@ def run_lean(manifest: dict, suite_names: list[str], *, strict: bool) -> int:
             print(f"prove(lean:{name}): {smoke['binary']} smoke PASS")
 
         if suite.get("check_codegen", False):
-            cmd = ["bash", str(REPO_ROOT / "scripts/run_python.sh"),
-                   str(REPO_ROOT / "formal/generator/generate.py"), "--check", "--lean"]
-            if strict:
-                cmd.append("--strict")
-            rc = subprocess.run(cmd, cwd=REPO_ROOT, env=env).returncode
-            if rc != 0:
-                return rc
+            for scope_flag in ("--constants", "--lean"):
+                cmd = ["bash", str(REPO_ROOT / "scripts/run_python.sh"),
+                       str(REPO_ROOT / "formal/generator/generate.py"), "--check", scope_flag]
+                if strict and scope_flag == "--lean":
+                    cmd.append("--strict")
+                rc = subprocess.run(cmd, cwd=REPO_ROOT, env=env).returncode
+                if rc != 0:
+                    return rc
 
     return 0
 

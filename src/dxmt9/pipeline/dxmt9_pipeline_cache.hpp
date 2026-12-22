@@ -112,6 +112,11 @@ struct StencilFaceKeyHash {
 // dedicated regression tests.
 struct ShaderVariantKey {
   u64 hash = 0;
+  u64 vsIdentityHash = 0;
+  u64 psIdentityHash = 0;
+  u64 declLayoutHash = 0;
+  u32 fvf = 0;
+  std::uint8_t clipPlaneMask = 0u;
   u64 vertexSourceHash = 0;
   u64 fragmentSourceHash = 0;
   u32 emitterVersion = kShaderEmitterVersion;
@@ -475,7 +480,9 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
                                       std::span<const u32> colorFormats,
                                       std::span<const BlendAttachmentKey> blendAttachments,
                                       u32 depthFormat, u32 stencilFormat,
-                                      std::optional<bool> forceTextureWhiteOverride = std::nullopt);
+                                      std::optional<bool> forceTextureWhiteOverride = std::nullopt,
+                                      u32 psUsedSamplerMask = 0xffffu,
+                                      std::optional<bool> airBackendOverride = std::nullopt);
 
 // Compose a depth/stencil cache key from flat render-state storage.
 DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state);

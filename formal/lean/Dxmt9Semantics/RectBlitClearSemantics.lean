@@ -116,7 +116,9 @@ def classifyStretchRectPath (srcDepth dstDepth formatBlitCompat : Bool)
   if srcW == 0 || srcH == 0 || dstW == 0 || dstH == 0 then
     .invalid
   else if formatBlitCompat && srcW == dstW && srcH == dstH &&
-          !srcHasResolve && !dstHasResolve && srcSamples ≤ 1 && dstSamples ≤ 1 then
+          !srcHasResolve && !dstHasResolve &&
+          ((srcSamples ≤ 1 && dstSamples ≤ 1) ||
+           (srcDepth && dstDepth && srcSamples == dstSamples)) then
     .blitFastPath
   else if srcDepth || dstDepth then
     .invalid
@@ -243,16 +245,19 @@ theorem stretch_rect_blit_fast_path_sound (srcDepth dstDepth fmtCompat : Bool)
     (hBlit : classifyStretchRectPath srcDepth dstDepth fmtCompat srcW srcH dstW dstH
       srcRes dstRes srcSc dstSc = .blitFastPath) :
     fmtCompat = true ∧ srcW > 0 ∧ srcH > 0 ∧ srcW = dstW ∧ srcH = dstH ∧
-    srcRes = false ∧ dstRes = false ∧ srcSc ≤ 1 ∧ dstSc ≤ 1 := by
+    srcRes = false ∧ dstRes = false ∧
+    ((srcSc ≤ 1 ∧ dstSc ≤ 1) ∨ (srcDepth = true ∧ dstDepth = true ∧ srcSc = dstSc)) := by
   unfold classifyStretchRectPath at hBlit
   split at hBlit
   · contradiction
   · split at hBlit
     · rename_i hNotZero hCond
-      simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hCond
+      simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+                 beq_iff_eq, decide_eq_true_eq] at hCond
       simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hNotZero
-      exact ⟨hCond.1.1.1.1.1.1, by omega, by omega, hCond.1.1.1.1.1.2, hCond.1.1.1.1.2,
-             hCond.1.1.1.2, hCond.1.1.2, hCond.1.2, hCond.2⟩
+      exact ⟨hCond.1.1.1.1.1, by omega, by omega, hCond.1.1.1.1.2, hCond.1.1.1.2,
+             hCond.1.1.2, hCond.1.2,
+             hCond.2.imp id (fun h => ⟨h.1.1, h.1.2, h.2⟩)⟩
     · split at hBlit <;> (try split at hBlit) <;> contradiction
 
 /-- **R-VERIF-38.3 (3)**: Depth/stencil surfaces NEVER enter the color render-pass fallback. -/

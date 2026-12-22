@@ -599,6 +599,22 @@ void testPrevalidatedViewReconstruction() {
             fixture.envelope, reconstructed) &&
             reconstructed.empty(),
         "truncated storage cannot reconstruct a prevalidated view");
+
+  // Unaligned (non-4B-multiple) payloadSize on non-UP opcodes <= kFlatCodecMaxOpcode
+  // must be rejected by importPrevalidatedCommandChunk instead of bypassing
+  // validateFlatRecordHeader.
+  D9CCommandChunkWireClear clear{};
+  clear.rectOffset = sizeof(clear);
+  auto unaligned = makeChunk(RecordSpec{
+      .type = D9C_COMMAND_RECORD_CLEAR,
+      .payload = bytesOf(clear),
+  });
+  unaligned.bytes.push_back(std::byte{0});
+  ++unaligned.header().payloadArenaSize;
+  ++unaligned.record(0).payloadSize;
+  check(!importPrevalidatedCommandChunk(unaligned.bytes, unaligned.envelope, reconstructed) &&
+            reconstructed.empty(),
+        "unaligned payloadSize on non-UP flat opcode is rejected by importPrevalidatedCommandChunk");
 }
 
 struct RejectObservers {

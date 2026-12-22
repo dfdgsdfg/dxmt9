@@ -1288,6 +1288,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
                            .enableCse = true,
                            .enableDeadBranchElimination = true,
                            .enableDce = true,
+                           .fastMath = fastMath,
                        },
                        outTrace != nullptr ? &optPostToMidVal : nullptr,
                        outTrace != nullptr ? &optPostToMidBlock : nullptr);
@@ -1385,8 +1386,8 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
 }
 
 void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
-                     const drawshader::ShaderSourceContext& ctx) {
-  lowerRuntimeAbiImpl(mod, decodedForLayout, ctx, nullptr, true);
+                     const drawshader::ShaderSourceContext& ctx, bool fastMath) {
+  lowerRuntimeAbiImpl(mod, decodedForLayout, ctx, nullptr, fastMath);
 }
 
 void lowerRuntimeAbiWithTrace(IrModule& mod, const ShaderIR* decodedForLayout,

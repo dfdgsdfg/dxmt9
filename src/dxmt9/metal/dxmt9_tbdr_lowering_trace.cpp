@@ -56,24 +56,57 @@ void appendUniqueLiveKey(std::vector<TbdrLiveKey>& vec, std::uint64_t tex, std::
   vec.push_back({tex, asp, subIdx});
 }
 
-void removeLiveKey(std::vector<TbdrLiveKey>& vec, std::uint64_t tex, std::uint8_t asp,
-                   std::uint64_t subMask) {
+void appendUniqueLiveCandidate(std::vector<TbdrLiveCandidate>& vec, std::uint64_t tex,
+                               std::uint8_t asp, std::uint64_t subMask) {
+  if (tex == 0u) return;
+  for (auto& c : vec) {
+    if (c.texId == tex && c.aspect == asp) {
+      if (c.subMask == 0u || subMask == 0u) {
+        c.subMask = 0u;
+      } else {
+        c.subMask |= subMask;
+      }
+      return;
+    }
+  }
+  vec.push_back({tex, asp, subMask});
+}
+
+void removeLiveCandidate(std::vector<TbdrLiveCandidate>& vec, std::uint64_t tex, std::uint8_t asp,
+                         std::uint64_t subMask) {
   if (subMask == 0u) {
-    std::erase_if(vec, [&](const TbdrLiveKey& k) { return k.texId == tex && k.aspect == asp; });
+    std::erase_if(vec, [&](const TbdrLiveCandidate& c) { return c.texId == tex && c.aspect == asp; });
   } else {
-    const std::uint8_t sub = tbdrFirstSubBit(subMask);
-    std::erase_if(vec, [&](const TbdrLiveKey& k) {
-      return k.texId == tex && k.aspect == asp && k.subIdx == sub;
-    });
+    for (auto& c : vec) {
+      if (c.texId == tex && c.aspect == asp) {
+        if (c.subMask == 0u) {
+          c.texId = 0u;  // conservative: clear whole-resource discard on any partial rewrite
+        } else {
+          c.subMask &= ~subMask;
+          if (c.subMask == 0u) c.texId = 0u;
+        }
+      }
+    }
+    std::erase_if(vec, [](const TbdrLiveCandidate& c) { return c.texId == 0u; });
   }
 }
 
-bool containsLiveKey(const std::vector<TbdrLiveKey>& vec, std::uint64_t tex, std::uint8_t asp,
-                     std::uint8_t subIdx) {
-  for (const auto& k : vec) {
-    if (k.texId == tex && k.aspect == asp && k.subIdx == subIdx) return true;
+bool isDiscardedCandidateSub(const std::vector<TbdrLiveCandidate>& vec, std::uint64_t tex,
+                             std::uint8_t asp, std::uint8_t subIdx) {
+  for (const auto& c : vec) {
+    if (c.texId == tex && c.aspect == asp &&
+        (c.subMask == 0u || (subIdx < 64u && ((c.subMask >> subIdx) & 1ull) != 0ull))) {
+      return true;
+    }
   }
   return false;
+}
+
+void noteObservedSubMask(std::vector<std::uint64_t>& masks, std::uint64_t subMask) {
+  if (subMask == 0u) return;
+  if (std::find(masks.begin(), masks.end(), subMask) == masks.end()) {
+    masks.push_back(subMask);
+  }
 }
 
 void appendUniqueU64(std::vector<std::uint64_t>& vec, std::uint64_t val) {
@@ -350,19 +383,45 @@ void TbdrLoweringSession::markSurfaceDiscardedOnPresent(std::uint64_t owningId,
                                                         std::uint8_t aspectMask,
                                                         std::uint64_t subMask) {
   if (owningId == 0u) return;
-  const std::uint8_t sub = tbdrFirstSubBit(subMask);
-  if ((aspectMask & 1u) != 0u) appendUniqueLiveKey(discardedOnPresent, owningId, 0u, sub);
-  if ((aspectMask & 2u) != 0u) appendUniqueLiveKey(discardedOnPresent, owningId, 1u, sub);
-  if ((aspectMask & 4u) != 0u) appendUniqueLiveKey(discardedOnPresent, owningId, 2u, sub);
+  noteObservedSubMask(observedSubMasks, subMask);
+  if ((aspectMask & 1u) != 0u) appendUniqueLiveCandidate(discardedOnPresent, owningId, 0u, subMask);
+  if ((aspectMask & 2u) != 0u) appendUniqueLiveCandidate(discardedOnPresent, owningId, 1u, subMask);
+  if ((aspectMask & 4u) != 0u) appendUniqueLiveCandidate(discardedOnPresent, owningId, 2u, subMask);
 }
 
 void TbdrLoweringSession::finalizeLiveOut() {
   trace.liveOut.clear();
-  for (const auto& k : writtenLiveCandidates) {
-    if (sawPresent && containsLiveKey(discardedOnPresent, k.texId, k.aspect, k.subIdx)) {
-      continue;
+  std::uint64_t unionMask = 0u;
+  for (const std::uint64_t m : observedSubMasks) {
+    unionMask |= m;
+  }
+  for (const auto& c : writtenLiveCandidates) {
+    if (c.subMask != 0u) {
+      std::uint64_t rem = c.subMask;
+      while (rem != 0u) {
+        const std::uint8_t s = static_cast<std::uint8_t>(std::countr_zero(rem));
+        rem &= rem - 1ull;
+        if (sawPresent && isDiscardedCandidateSub(discardedOnPresent, c.texId, c.aspect, s)) {
+          continue;
+        }
+        appendUniqueLiveKey(trace.liveOut, c.texId, c.aspect, s);
+      }
+    } else {
+      // Whole-resource write (subMask == 0): check subresource 0, every observed
+      // explicit subresource bit in this trace, and sentinel 64 (untouched mips/slices).
+      std::uint64_t rem = unionMask | 1ull;
+      while (rem != 0u) {
+        const std::uint8_t s = static_cast<std::uint8_t>(std::countr_zero(rem));
+        rem &= rem - 1ull;
+        if (sawPresent && isDiscardedCandidateSub(discardedOnPresent, c.texId, c.aspect, s)) {
+          continue;
+        }
+        appendUniqueLiveKey(trace.liveOut, c.texId, c.aspect, s);
+      }
+      if (!(sawPresent && isDiscardedCandidateSub(discardedOnPresent, c.texId, c.aspect, 64u))) {
+        appendUniqueLiveKey(trace.liveOut, c.texId, c.aspect, 64u);
+      }
     }
-    appendUniqueLiveKey(trace.liveOut, k.texId, k.aspect, k.subIdx);
   }
 }
 
@@ -407,9 +466,9 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             d.fullOver = true;
             d.valTag = static_cast<std::uint32_t>(k + 1u);
             session.trace.d3d9Ops.push_back(std::move(d));
-            const std::uint8_t subIdx = tbdrFirstSubBit(dstSubMask);
-            appendUniqueLiveKey(session.writtenLiveCandidates, destId, 0u, subIdx);
-            removeLiveKey(session.discardedOnPresent, destId, 0u, dstSubMask);
+            noteObservedSubMask(session.observedSubMasks, dstSubMask);
+            appendUniqueLiveCandidate(session.writtenLiveCandidates, destId, 0u, dstSubMask);
+            removeLiveCandidate(session.discardedOnPresent, destId, 0u, dstSubMask);
           }
         }
       }
@@ -483,20 +542,21 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         }
         for (std::size_t s = 0u; s < 4u; ++s) {
           if (d.rts[s] != 0u && (d.colorWriteMask & (1u << s)) != 0u) {
-            appendUniqueLiveKey(session.writtenLiveCandidates, d.rts[s], 0u,
-                                tbdrFirstSubBit(d.rtSubMasks[s]));
-            removeLiveKey(session.discardedOnPresent, d.rts[s], 0u, d.rtSubMasks[s]);
+            noteObservedSubMask(session.observedSubMasks, d.rtSubMasks[s]);
+            appendUniqueLiveCandidate(session.writtenLiveCandidates, d.rts[s], 0u,
+                                      d.rtSubMasks[s]);
+            removeLiveCandidate(session.discardedOnPresent, d.rts[s], 0u, d.rtSubMasks[s]);
           }
         }
         if (d.ds != 0u && d.writesDepth) {
-          appendUniqueLiveKey(session.writtenLiveCandidates, d.ds, 1u,
-                              tbdrFirstSubBit(d.dsSubMask));
-          removeLiveKey(session.discardedOnPresent, d.ds, 1u, d.dsSubMask);
+          noteObservedSubMask(session.observedSubMasks, d.dsSubMask);
+          appendUniqueLiveCandidate(session.writtenLiveCandidates, d.ds, 1u, d.dsSubMask);
+          removeLiveCandidate(session.discardedOnPresent, d.ds, 1u, d.dsSubMask);
         }
         if (d.ds != 0u && d.writesStencil) {
-          appendUniqueLiveKey(session.writtenLiveCandidates, d.ds, 2u,
-                              tbdrFirstSubBit(d.dsSubMask));
-          removeLiveKey(session.discardedOnPresent, d.ds, 2u, d.dsSubMask);
+          noteObservedSubMask(session.observedSubMasks, d.dsSubMask);
+          appendUniqueLiveCandidate(session.writtenLiveCandidates, d.ds, 2u, d.dsSubMask);
+          removeLiveCandidate(session.discardedOnPresent, d.ds, 2u, d.dsSubMask);
         }
         session.trace.d3d9Ops.push_back(std::move(d));
       }
@@ -539,19 +599,22 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
       if ((effAspects & 1u) != 0u) {
         for (std::size_t s = 0u; s < 4u; ++s) {
           if (d.rts[s] != 0u) {
-            appendUniqueLiveKey(session.writtenLiveCandidates, d.rts[s], 0u,
-                                tbdrFirstSubBit(d.rtSubMasks[s]));
-            removeLiveKey(session.discardedOnPresent, d.rts[s], 0u, d.rtSubMasks[s]);
+            noteObservedSubMask(session.observedSubMasks, d.rtSubMasks[s]);
+            appendUniqueLiveCandidate(session.writtenLiveCandidates, d.rts[s], 0u,
+                                      d.rtSubMasks[s]);
+            removeLiveCandidate(session.discardedOnPresent, d.rts[s], 0u, d.rtSubMasks[s]);
           }
         }
       }
       if (d.ds != 0u && (effAspects & 2u) != 0u) {
-        appendUniqueLiveKey(session.writtenLiveCandidates, d.ds, 1u, tbdrFirstSubBit(d.dsSubMask));
-        removeLiveKey(session.discardedOnPresent, d.ds, 1u, d.dsSubMask);
+        noteObservedSubMask(session.observedSubMasks, d.dsSubMask);
+        appendUniqueLiveCandidate(session.writtenLiveCandidates, d.ds, 1u, d.dsSubMask);
+        removeLiveCandidate(session.discardedOnPresent, d.ds, 1u, d.dsSubMask);
       }
       if (d.ds != 0u && (effAspects & 4u) != 0u) {
-        appendUniqueLiveKey(session.writtenLiveCandidates, d.ds, 2u, tbdrFirstSubBit(d.dsSubMask));
-        removeLiveKey(session.discardedOnPresent, d.ds, 2u, d.dsSubMask);
+        noteObservedSubMask(session.observedSubMasks, d.dsSubMask);
+        appendUniqueLiveCandidate(session.writtenLiveCandidates, d.ds, 2u, d.dsSubMask);
+        removeLiveCandidate(session.discardedOnPresent, d.ds, 2u, d.dsSubMask);
       }
       session.trace.d3d9Ops.push_back(std::move(d));
     } else if (kind == DirectWireOpcodeClass::SurfaceOp) {
@@ -641,9 +704,10 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         d.fullOver = true;
       }
       if (d.dstTex != 0u) {
-        appendUniqueLiveKey(session.writtenLiveCandidates, d.dstTex, d.dstAsp,
-                            tbdrFirstSubBit(d.dstSubMask));
-        removeLiveKey(session.discardedOnPresent, d.dstTex, d.dstAsp, d.dstSubMask);
+        noteObservedSubMask(session.observedSubMasks, d.srcSubMask);
+        noteObservedSubMask(session.observedSubMasks, d.dstSubMask);
+        appendUniqueLiveCandidate(session.writtenLiveCandidates, d.dstTex, d.dstAsp, d.dstSubMask);
+        removeLiveCandidate(session.discardedOnPresent, d.dstTex, d.dstAsp, d.dstSubMask);
         session.trace.d3d9Ops.push_back(std::move(d));
       }
     } else if (kind == DirectWireOpcodeClass::Query) {
@@ -703,20 +767,19 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         d.discardBb = scratch.discardBackbufferOnPresent;
         d.discardDs = scratch.discardDepthStencilOnPresent;
         session.sawPresent = true;
+        noteObservedSubMask(session.observedSubMasks, d.srcSubMask);
         if (d.discardBb && srcId != 0u) {
-          appendUniqueLiveKey(session.discardedOnPresent, srcId, 0u, d.srcSub);
+          appendUniqueLiveCandidate(session.discardedOnPresent, srcId, 0u, d.srcSubMask);
         }
         if (d.discardDs && autoDsId != 0u) {
-          appendUniqueLiveKey(session.discardedOnPresent, autoDsId, 1u, 0u);
-          appendUniqueLiveKey(session.discardedOnPresent, autoDsId, 2u, 0u);
+          appendUniqueLiveCandidate(session.discardedOnPresent, autoDsId, 1u, 0u);
+          appendUniqueLiveCandidate(session.discardedOnPresent, autoDsId, 2u, 0u);
         }
+        // Derive liveOut strictly from D3D9 API discard semantics (never from
+        // crossFrameLedger_, which is one of the optimizations under verification).
         auto noteDiscardable = [&](core::Handle h) {
           if (!h) return;
-          const std::uint8_t cfMask = ops.resolveSurfaceCrossFrameDiscardMask(h);
-          if (cfMask != 0u) {
-            session.markSurfaceDiscardedOnPresent(ops.resolveOwningTextureId(h), cfMask,
-                                                  ops.resolveSurfaceSubresourceMask(h));
-          } else if (ops.resolveSurfaceIsDiscardable(h)) {
+          if (ops.resolveSurfaceIsDiscardable(h)) {
             session.markSurfaceDiscardedOnPresent(ops.resolveOwningTextureId(h), 6u,
                                                   ops.resolveSurfaceSubresourceMask(h));
           }
@@ -854,7 +917,7 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
         for (const auto& c : m.colors) {
           os << "MC " << c.texId << ' ' << static_cast<unsigned>(c.loadAct) << ' '
              << static_cast<unsigned>(c.storeAct) << ' ' << c.clearOpId << ' ' << c.clearTag << ' '
-             << (c.isMemoryless ? 1u : 0u) << ' ' << c.subMask << '\n';
+             << (c.isMemoryless ? 1u : 0u) << ' ' << c.subMask << ' ' << c.resolveTexId << '\n';
         }
         break;
       case TbdrMetal4Op::Kind::SetSubpassMap:

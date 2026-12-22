@@ -67,16 +67,17 @@ public:
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
     auto* const device = hot_.ownerDevice;
-    const auto step = hot_.acquirePublic();
-    if (step.acquireParents && device) device->AddRef();
-    return step.nextPublic;
+    return hot_.acquirePublicWithParents([&]() noexcept {
+      if (device) device->AddRef();
+    });
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     auto* const device = hot_.ownerDevice;
-    const auto step = hot_.releasePublic();
-    if (step.destroy) delete this;
-    if (step.releaseParents && device) device->Release();
-    return step.nextPublic;
+    return hot_.releasePublicWithParents(
+        [&]() noexcept {
+          if (device) device->Release();
+        },
+        [this]() noexcept { delete this; });
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -152,16 +153,17 @@ public:
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
     auto* const device = hot_.ownerDevice;
-    const auto step = hot_.acquirePublic();
-    if (step.acquireParents && device) device->AddRef();
-    return step.nextPublic;
+    return hot_.acquirePublicWithParents([&]() noexcept {
+      if (device) device->AddRef();
+    });
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     auto* const device = hot_.ownerDevice;
-    const auto step = hot_.releasePublic();
-    if (step.destroy) delete this;
-    if (step.releaseParents && device) device->Release();
-    return step.nextPublic;
+    return hot_.releasePublicWithParents(
+        [&]() noexcept {
+          if (device) device->Release();
+        },
+        [this]() noexcept { delete this; });
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;

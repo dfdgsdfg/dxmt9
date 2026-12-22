@@ -369,8 +369,6 @@ using detail::synchronousPsoCompileEnabled;
 
 struct StageIrCacheKey {
   u64 bytecodeHash = 0;
-  u64 vertexDeclHash = 0;
-  u32 clipPlaneMask = 0;
   bool isVertex = false;
   bool tex0Bound = false;
   bool msaaSampleMask = false;
@@ -386,8 +384,6 @@ struct StageIrCacheKeyHash {
       h *= 1099511628211ull;
     };
     m(k.bytecodeHash);
-    m(k.vertexDeclHash);
-    m(k.clipPlaneMask);
     m((k.isVertex ? 1ull : 0ull) | (k.tex0Bound ? 2ull : 0ull) | (k.msaaSampleMask ? 4ull : 0ull) |
       (k.strictFloatEmulation ? 8ull : 0ull));
     return static_cast<std::size_t>(h);
@@ -573,10 +569,7 @@ StageIrCacheKey makeStageIrCacheKey(bool isVertex, const core::ShaderRef& shader
   k.isVertex = isVertex;
   k.strictFloatEmulation = util::generated::usesStrictFloatEmulation(
       static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
-  if (isVertex) {
-    k.vertexDeclHash = hashVertexDeclForStageCache(ctx.vertexDecl, !ctx.useStageInVertexFetch);
-    k.clipPlaneMask = ctx.clipPlaneMask;
-  } else {
+  if (!isVertex) {
     k.tex0Bound = !ctx.textures.empty() && ctx.textures[0];
     k.msaaSampleMask = (ctx.sampleCount > 1u && ctx.multisampleMaskActive);
   }
@@ -608,7 +601,8 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
                                       ir::SamplerUsageMasks samplerUsage = {},
                                       bool pixelShaderModel1 = false,
                                       bool projectPixelSamplerAxes = false,
-                                      bool pixelFogAllowed = true) noexcept {
+                                      bool pixelFogAllowed = true,
+                                      bool fcFogEligible = false) noexcept {
   StageAirCacheKey k{};
   k.bytecodeHash = hashShaderBytecodeIdentity(shader);
   k.debugEnvKey =
@@ -669,11 +663,11 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
     m(ctx.halfColorOutputMask);
     const bool specializeFc = ctx.useFunctionConstants;
     m(shaders::generated::encodePixelAirFlagBits(
-        specializeFc, /*fcFogEligible=*/false, ctx.alphaTestActive,
-        pixelFogAllowed && ctx.fogActive, ctx.stripAlphaTestForDebug, ctx.stripFogForDebug,
-        ctx.samplerLodBias, ctx.psDirectBankedFloat,
-        ctx.sampleCount > 1u && ctx.multisampleMaskActive, ctx.forceTextureWhiteForDebug,
-        ctx.forceSampledDepthWhiteForDebug, ctx.pointSpriteEnable, ctx.flatShading));
+        specializeFc, fcFogEligible, ctx.alphaTestActive, pixelFogAllowed && ctx.fogActive,
+        ctx.stripAlphaTestForDebug, ctx.stripFogForDebug, ctx.samplerLodBias,
+        ctx.psDirectBankedFloat, ctx.sampleCount > 1u && ctx.multisampleMaskActive,
+        ctx.forceTextureWhiteForDebug, ctx.forceSampledDepthWhiteForDebug, ctx.pointSpriteEnable,
+        ctx.flatShading));
     for (std::size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
       m((static_cast<u64>(ctx.fusedTileInputSamplers[i]) << 8u) |
         static_cast<u64>(ctx.fusedTileLogicalSlots[i]));
@@ -867,6 +861,13 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       [&](bool isVertex, const core::ShaderRef& shader, bool countCacheHit = true,
           bool* outWasCached = nullptr) -> std::shared_ptr<const CachedStageIrEntry> {
     if (!shader.isBytecode()) return {};
+    if (isVertex) {
+      for (const auto& el : shaderSource.vertexDecl.elements) {
+        if (el.method != 0u || el.usage > 13u) {
+          return {};
+        }
+      }
+    }
     const StageIrCacheKey irKey = makeStageIrCacheKey(isVertex, shader, shaderSource);
     if (stageCache_) {
       std::lock_guard stageLock(stageCache_->mutex);
@@ -912,11 +913,12 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       return {};
     }
     const auto mslCertifyMode = msl::runtimeMslCertifyMode();
+    const ir::IrOptOptions optOpts{.fastMath = !strictFloat};
     if (mslCertifyMode == msl::RuntimeMslCertifyMode::Off) {
-      ir::optimizeSsaIr(irMod);
+      ir::optimizeSsaIr(irMod, optOpts);
     } else {
       ir::OptTranslationTrace optTrace;
-      ir::optimizeSsaIrWithTrace(irMod, optTrace, {}, !strictFloat);
+      ir::optimizeSsaIrWithTrace(irMod, optTrace, optOpts, !strictFloat);
       const auto verdict = msl::certifyRuntimeOptTrace(optTrace.optTraceV1Text);
       if (!verdict.valid) {
         util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
@@ -964,9 +966,13 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       pixelShaderModel1 = outIrEntry->decoded.major == 1u;
       pixelFogAllowed = outIrEntry->decoded.major < 3u;
     }
+    const bool fcFogEligible = !isVertex && shader.isFfpPixel() &&
+                               shaderSource.useFunctionConstants &&
+                               shader.pixelKey()->fogMode != core::FogMode::None &&
+                               shaders::vsoutEmitFogFactor(shaderSource.vsOutLayout);
     const StageAirCacheKey airKey =
         makeStageAirCacheKey(isVertex, shader, key, shaderSource, samplerUsage, pixelShaderModel1,
-                             !isVertex && isBytecode, pixelFogAllowed);
+                             !isVertex && isBytecode, pixelFogAllowed, fcFogEligible);
     if (stageCache_) {
       std::lock_guard stageLock(stageCache_->mutex);
       if (auto* hit = stageCache_->airCache.find(airKey); hit != nullptr) {
@@ -989,7 +995,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       irMod = outIrEntry->optimizedIr;
       const auto mslCertifyMode = msl::runtimeMslCertifyMode();
       if (mslCertifyMode == msl::RuntimeMslCertifyMode::Off) {
-        ir::lowerRuntimeAbi(irMod, &outIrEntry->decoded, shaderSource);
+        ir::lowerRuntimeAbi(irMod, &outIrEntry->decoded, shaderSource, !strictFloat);
       } else {
         ir::AbiTranslationTrace abiTrace;
         ir::lowerRuntimeAbiWithTrace(irMod, &outIrEntry->decoded, shaderSource, abiTrace,
@@ -1020,7 +1026,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
         }
         return std::nullopt;
       }
-      ir::optimizeSsaIr(*lowered);
+      ir::optimizeSsaIr(*lowered, ir::IrOptOptions{.fastMath = !strictFloat});
       irMod = std::move(*lowered);
     } else {
       auto lowered = ir::lowerFfpPixelToSsaIr(*shader.pixelKey(), shaderSource);
@@ -1038,7 +1044,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
         }
         return std::nullopt;
       }
-      ir::optimizeSsaIr(*lowered);
+      ir::optimizeSsaIr(*lowered, ir::IrOptOptions{.fastMath = !strictFloat});
       irMod = std::move(*lowered);
     }
     const air::AirEmitOptions airOpts{.fastMath = !strictFloat,

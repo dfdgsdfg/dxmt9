@@ -64,5 +64,5 @@ def main (args : List String) : IO UInt32 := do
     stdout.putStr emitConfigPolicyTablesHeader
     return 0
   | _ =>
-    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout|present_params|query_api|shader_validate|config_policy>"
+    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|tbdr_pass_tables|pipeline_policy_tables|tracing_policy_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout|present_params|query_api|shader_validate|config_policy>"
     return 2

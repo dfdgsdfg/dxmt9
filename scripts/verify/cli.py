@@ -72,7 +72,9 @@ def cmd_prove(args: argparse.Namespace) -> int:
 
 def cmd_generate(args: argparse.Namespace) -> int:
     fwd: list[str] = ["--write" if args.write else "--check"]
-    if args.lean:
+    if args.constants:
+        fwd.append("--constants")
+    elif args.lean:
         fwd.append("--lean")
     elif args.tla:
         fwd.append("--tla")
@@ -219,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--write", action="store_true")
     scope = p_gen.add_mutually_exclusive_group()
     scope.add_argument("--all", action="store_true")
+    scope.add_argument("--constants", action="store_true")
     scope.add_argument("--lean", action="store_true")
     scope.add_argument("--tla", action="store_true")
     p_gen.add_argument("--strict", action="store_true")
@@ -246,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     p_matrix.add_argument("--json", action="store_true")
     p_matrix.set_defaults(func=cmd_matrix)
 
-    p_tri = sub.add_parser("tri-oracle", help="Run Core 12-Model TLA+/Lean/C++ Tri-Oracle replay")
+    p_tri = sub.add_parser("tri-oracle", help="Run Core 36-Model TLA+/Lean/C++ Tri-Oracle replay")
     p_tri.add_argument("--build-dir", default="build")
     p_tri.add_argument("--live-tlc", action="store_true")
     p_tri.add_argument("--run-cpp", action="store_true")

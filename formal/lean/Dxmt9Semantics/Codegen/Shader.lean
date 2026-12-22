@@ -208,6 +208,7 @@ def emitSm3VaryingHeader : String :=
                Dxmt9Semantics.Shader.ResolvedVaryingKind.fallbackZero => "ResolvedVaryingKind::FallbackZero",
                Dxmt9Semantics.Shader.ResolvedVaryingKind.fallbackTexDefault => "ResolvedVaryingKind::FallbackTexDefault")
         structs (Dxmt9Semantics.Shader.ResolvedVaryingSlot.mk => "ResolvedVaryingSlot" ["ResolvedVaryingKind", "std::uint32_t", "int"])
+        default "ResolvedVaryingSlot{ResolvedVaryingKind::FallbackZero, 0u, -1}"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.Shader.resolveSm3VaryingAdtFlat
         as "resolveSm3VaryingAdtFlat"
@@ -229,6 +230,7 @@ def emitSm3VaryingHeader : String :=
                Dxmt9Semantics.Shader.Sm3ResolvedVarying.fallbackTexDefault => "Sm3FallbackTexDefault{}")
         structs (Dxmt9Semantics.Shader.Sm3ResolvedVarying.locnFloat4 => "Sm3LocnFloat4" ["std::uint32_t", "int"],
                  Dxmt9Semantics.Shader.Sm3ResolvedVarying.locnScalarF32 => "Sm3LocnScalarF32" ["std::uint32_t"])
+        default "Sm3FallbackZero{}"
     , ""
     , "}  // namespace dxmt9::shaders::generated"
     ]
@@ -470,6 +472,7 @@ def emitShaderSemanticsHeader : String :=
         ctors (Dxmt9Semantics.FfpLighting.MaterialSource.material => "MaterialSource::Material",
                Dxmt9Semantics.FfpLighting.MaterialSource.vertexDiffuse => "MaterialSource::VertexDiffuse",
                Dxmt9Semantics.FfpLighting.MaterialSource.vertexSpecular => "MaterialSource::VertexSpecular")
+        default "MaterialSource::Material"
     , ""
     , "inline constexpr MaterialSource kResolveMaterialSourceForLayoutTable[2][2][2][4] = {"
     ] ++ matSrcLayoutRows ++
@@ -483,6 +486,7 @@ def emitShaderSemanticsHeader : String :=
         ctors (Dxmt9Semantics.FfpLighting.MaterialSource.material => "MaterialSource::Material",
                Dxmt9Semantics.FfpLighting.MaterialSource.vertexDiffuse => "MaterialSource::VertexDiffuse",
                Dxmt9Semantics.FfpLighting.MaterialSource.vertexSpecular => "MaterialSource::VertexSpecular")
+        default "MaterialSource::Material"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.FfpLighting.ffpLightingActive
         as "ffpLightingActive" (preTransformed : "bool", lightingEnabled : "bool") -> "bool"
@@ -878,6 +882,7 @@ def emitOptTablesHeader : String :=
                Dxmt9Semantics.Opt.OptDemandPassKind.dce => "OptDemandPassKind::Dce",
                Dxmt9Semantics.Opt.OptDemandPassKind.varyingLiveness => "OptDemandPassKind::VaryingLiveness",
                Dxmt9Semantics.Opt.OptDemandPassKind.airOps => "OptDemandPassKind::AirOps")
+        default "true"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.Opt.sampleTexDemandedCoordMaskForPass
         as "sampleTexDemandedCoordMaskForPass"

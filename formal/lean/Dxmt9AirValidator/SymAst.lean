@@ -501,12 +501,12 @@ def mkRsq (a : SymS) : SymS :=
   | .un .fabs x => .bin .pow x (sF32 bitsNegHalfF32)
   | _ => .un .frsq a
 
-def mkFmul (mm : MathMode) (fm : Bool) (a b : SymS) : SymS :=
-  if fm == (mm == .fastMath) then
+def mkFmul (_mm : MathMode) (fm : Bool) (a b : SymS) : SymS :=
+  if fm == false then
     match a, b with
     | .bin (.fbin .mul fm1) (.bin .pow x1 (.leaf (.f32 e1))) (.bin .pow x2 (.leaf (.f32 e2))),
       .bin .pow x3 (.leaf (.f32 e3)) =>
-      if fm1 == fm && x1 = x2 && x2 = x3 &&
+      if fm1 == false && x1 = x2 && x2 = x3 &&
          e1 = bitsNegHalfF32 && e2 = bitsNegHalfF32 && e3 = bitsNegHalfF32 then
         .bin .pow x1 (sF32 bitsNegThreeHalvesF32)
       else .bin (.fbin .mul fm) a b
@@ -539,9 +539,9 @@ theorem evalSymS_mkFmul (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     evalSymS O mm env irE scAt (mkFmul mm fm a b) =
       evalSymS O mm env irE scAt (.bin (.fbin .mul fm) a b) := by
   unfold mkFmul
-  by_cases hfm : (fm == (mm == .fastMath)) = true
+  by_cases hfm : (fm == false) = true
   · simp only [hfm, ↓reduceIte]
-    have hfmEq : fm = (mm == .fastMath) := beq_iff_eq.mp hfm
+    have hfmEq : fm = false := beq_iff_eq.mp hfm
     subst hfmEq
     cases a with
     | bin op1 l1 r1 =>
@@ -571,7 +571,7 @@ theorem evalSymS_mkFmul (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
                         | f32 ev3 =>
                           dsimp only
                           by_cases hc :
-                              (fm1 == (mm == .fastMath) && decide (x1 = x2) && decide (x2 = x3) &&
+                              (fm1 == false && decide (x1 = x2) && decide (x2 = x3) &&
                                decide (ev1 = bitsNegHalfF32) && decide (ev2 = bitsNegHalfF32) &&
                                decide (ev3 = bitsNegHalfF32)) = true
                           · simp only [hc, ↓reduceIte]
@@ -584,7 +584,7 @@ theorem evalSymS_mkFmul (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
                             cases evalSymS O mm env irE scAt x1 with
                             | vF32 v =>
                               simp only [hL.pow_neg_half (mm == .fastMath) v,
-                                hL.pow_neg_three_halves (mm == .fastMath) v]
+                                hL.pow_neg_three_halves_nofm (mm == .fastMath) v]
                             | _ => rfl
                           · simp only [hc, Bool.false_eq_true, ↓reduceIte]
                         | _ => rfl

@@ -241,6 +241,7 @@ meson_targets = [
   "dxmt9-semantics-lean-differential-spec",
   "dxmt9-tla-tri-oracle-audit",
   "dxmt9-formal-manifest-audit",
+  "dxmt9-api-constants-drift-audit",
 ]
 evidence = [
   "tests/verification/property/ring_lean_differential_prop_spec.cpp",

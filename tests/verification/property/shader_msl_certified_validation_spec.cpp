@@ -559,9 +559,60 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
         sawLivePhi = true;
       }
     }
-    check(sawLivePhi, "fuzz_abi_surviving_phi_dead_branch: expected surviving Phi in postAbi");
+    check(!sawLivePhi,
+          "fuzz_abi_surviving_phi_dead_branch: dead ConstBool{false} branch Phi must collapse "
+          "under post-ABI dead-branch elimination");
     const auto av = validator.validateAbiTrace(abiTrace.abiTraceV1Text);
     check(av.valid, "fuzz_abi_surviving_phi_dead_branch [ABI]: " + formatVerdict(av));
+  }
+  // 7b) ABI lowering with dynamic branch condition where Phi survives in postAbi
+  {
+    IrModule m = makeBasePs(0xF0010018ull);
+    std::vector<u32> ids0, ids1, ids2, ids3;
+    const auto v0 = pushInst(m, ids0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto v1 = pushInst(m, ids0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const auto v0x = pushInst(m, ids0, ValueType::f32Ty(1u), ExtractLane{v0, 0u});
+    const auto vZero = pushInst(m, ids0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const auto vCond =
+        pushInst(m, ids0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, v0x, vZero});
+    const auto vThen = pushInst(m, ids1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, v0});
+    const auto vElse = pushInst(m, ids2, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, v0, v1});
+    const auto vPhi = pushInst(m, ids3, ValueType::f32Ty(4u),
+                               Phi{{{BlockId{1u}, vThen}, {BlockId{2u}, vElse}}});
+    const auto vSgn = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sgn, vPhi});
+    const auto vNeg = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vPhi});
+    const auto vAbs = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, vNeg});
+    const auto vOut = pushInst(m, ids3, ValueType::f32Ty(4u),
+                               BinaryOp{BinaryKind::Add, vSgn, vAbs});
+    pushInst(m, ids3, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids0,
+                                  CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
+    m.blocks.push_back(BasicBlock{BlockId{1u}, "then", ids1, Branch{BlockId{3u}}});
+    m.blocks.push_back(BasicBlock{BlockId{2u}, "else", ids2, Branch{BlockId{3u}}});
+    m.blocks.push_back(BasicBlock{BlockId{3u}, "merge", ids3, Return{}});
+    IfNode ifn{};
+    ifn.condBlock = BlockId{0u};
+    ifn.cond = vCond;
+    ifn.thenBody.push_back(BlockNode{BlockId{1u}});
+    ifn.elseBody.push_back(BlockNode{BlockId{2u}});
+    ifn.mergeBlock = BlockId{3u};
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    m.structuredBody.push_back(std::move(ifn));
+    m.structuredBody.push_back(BlockNode{BlockId{3u}});
+    check(verifyIr(m).has_value(), "fuzz_abi_surviving_phi_dynamic: pre-abi verifyIr failed");
+    AbiTranslationTrace abiTrace;
+    ShaderSourceContext ctx = makeDefaultPsCtx();
+    lowerRuntimeAbiWithTrace(m, nullptr, ctx, abiTrace, /*fastMath=*/true);
+    check(verifyIr(m).has_value(), "fuzz_abi_surviving_phi_dynamic: post-abi verifyIr failed");
+    bool sawLivePhi = false;
+    for (const auto& inst : m.instructions) {
+      if (!inst.dead && std::holds_alternative<Phi>(inst.payload)) {
+        sawLivePhi = true;
+      }
+    }
+    check(sawLivePhi, "fuzz_abi_surviving_phi_dynamic: expected surviving Phi in postAbi");
+    const auto av = validator.validateAbiTrace(abiTrace.abiTraceV1Text);
+    check(av.valid, "fuzz_abi_surviving_phi_dynamic [ABI]: " + formatVerdict(av));
   }
 
   // 8) Pass 2C router-anchor symmetry: WMM(base, Sat(Slt(Neg(swz(deepA, 3)), Neg(Abs(swz(deepB, 3))))), 0xC)

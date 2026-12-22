@@ -1034,10 +1034,47 @@ bool mutateMtlbHexImpl(std::string& trace, int targetKind) {
         }
       }
       if (!found) return false;
-    } else {
+    } else if (targetKind == 2) {
       const size_t bcOff = static_cast<size_t>(readU64LeLocal(bs, 72u));
       if (bcOff + 25u > bs.size()) return false;
       bs[bcOff + 24u] ^= 0x01u;  // corrupt raw LLVM bitcode payload
+    } else if (targetKind == 3) {
+      const size_t flOff = static_cast<size_t>(readU64LeLocal(bs, 24u));
+      const size_t flSize = static_cast<size_t>(readU64LeLocal(bs, 32u));
+      const size_t flEnd = std::min(bs.size(), flOff + 4u + flSize);
+      bool found = false;
+      for (size_t i = flOff; i + 6u + 8u <= flEnd; ++i) {
+        if (bs[i] == 'V' && bs[i + 1u] == 'E' && bs[i + 2u] == 'R' && bs[i + 3u] == 'S') {
+          bs[i + 6u + 4u] ^= 0x01u;  // corrupt VERS metalMajor (SHA-256 unchanged!)
+          found = true;
+          break;
+        }
+      }
+      if (!found) return false;
+    } else if (targetKind == 4 || targetKind == 5) {
+      const size_t pubOff = static_cast<size_t>(readU64LeLocal(bs, 40u));
+      const size_t pubSize = static_cast<size_t>(readU64LeLocal(bs, 48u));
+      const size_t pubEnd = std::min(bs.size(), pubOff + pubSize);
+      bool found = false;
+      const char* tag = (targetKind == 4) ? "VATT" : "VATY";
+      for (size_t i = pubOff + 4u; i + 6u <= pubEnd; ++i) {
+        if (bs[i] == tag[0] && bs[i + 1u] == tag[1] && bs[i + 2u] == tag[2] &&
+            bs[i + 3u] == tag[3]) {
+          const size_t payloadLen =
+              static_cast<size_t>(bs[i + 4u]) | (static_cast<size_t>(bs[i + 5u]) << 8u);
+          if (i + 6u + payloadLen > pubEnd || payloadLen < 3u) return false;
+          if (targetKind == 4) {
+            // Clear active bit (bit 15) on the last VATT entry (SHA-256 unchanged!).
+            bs[i + 6u + payloadLen - 1u] &= 0x7fu;
+          } else {
+            // Corrupt first VATY typeCode (SHA-256 unchanged!).
+            bs[i + 6u + 2u] ^= 0x01u;
+          }
+          found = true;
+          break;
+        }
+      }
+      if (!found) return false;
     }
     ln = "MTLB_HEX " + encodeHexBytesLocal(bs);
     trace = joinLines(lines);
@@ -1054,6 +1091,31 @@ bool mutateMtlbSha256(std::string& trace) {
 }
 bool mutateMtlbBitcodeByte(std::string& trace) {
   return mutateMtlbHexImpl(trace, 2);
+}
+bool mutateMtlbVers(std::string& trace) {
+  return mutateMtlbHexImpl(trace, 3);
+}
+bool mutateMtlbVattActiveBit(std::string& trace) {
+  return mutateMtlbHexImpl(trace, 4);
+}
+bool mutateMtlbVatyTypeCode(std::string& trace) {
+  return mutateMtlbHexImpl(trace, 5);
+}
+bool mutateStripMtlbHexLine(std::string& trace) {
+  auto lines = splitLines(trace);
+  bool removed = false;
+  std::vector<std::string> out;
+  out.reserve(lines.size());
+  for (auto& ln : lines) {
+    if (ln.rfind("MTLB_HEX ", 0) == 0) {
+      removed = true;
+      continue;
+    }
+    out.push_back(std::move(ln));
+  }
+  if (!removed) return false;
+  trace = joinLines(out);
+  return true;
 }
 
 }  // namespace
@@ -1188,6 +1250,68 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     emitAndValidate("fuzz_alpha_discard_live_scalar_const", m,
                     {.fastMath = true, .abiMode = AirAbiMode::RuntimeDirect});
   }
+
+  // 6) FloatToInt on 2- and 3-lane float vectors emits matching air.fast_round.v2f32/.v3f32.
+  {
+    IrModule m = makeBasePs(0xA1F00006ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto v2 = pushInst(m, ids, ValueType::f32Ty(2u), Swizzle{v0, {0u, 1u, 0u, 0u}, 2u});
+    const auto v3 = pushInst(m, ids, ValueType::f32Ty(3u), Swizzle{v0, {0u, 1u, 2u, 0u}, 3u});
+    const auto i2 = pushInst(m, ids, ValueType::i32Ty(2u), UnaryOp{UnaryKind::FloatToInt, v2});
+    const auto i3 = pushInst(m, ids, ValueType::i32Ty(3u), UnaryOp{UnaryKind::FloatToInt, v3});
+    const auto f2 = pushInst(m, ids, ValueType::f32Ty(2u), UnaryOp{UnaryKind::IntToFloat, i2});
+    const auto f3 = pushInst(m, ids, ValueType::f32Ty(3u), UnaryOp{UnaryKind::IntToFloat, i3});
+    const auto x = pushInst(m, ids, ValueType::f32Ty(1u), ExtractLane{f2, 0u});
+    const auto y = pushInst(m, ids, ValueType::f32Ty(1u), ExtractLane{f2, 1u});
+    const auto z = pushInst(m, ids, ValueType::f32Ty(1u), ExtractLane{f3, 2u});
+    const auto out = pushInst(m, ids, ValueType::f32Ty(4u), ConstructVec{{x, y, z, x}, 4u});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    emitAndValidate("wave4a_ftoi_v2_v3", m,
+                    {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+  }
+
+  // 7) StoreOutput before conditional Discard must be rejected (no silent undef return).
+  {
+    IrModule m = makeBasePs(0xA1F00007ull);
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto c0 = pushInst(m, ids, ValueType::f32Ty(1u), ExtractLane{v0, 0u});
+    const auto z = pushInst(m, ids, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const auto lt = pushInst(m, ids, ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, c0, z});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, v0});
+    pushInst(m, ids, ValueType::voidTy(), Discard{lt});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    const auto res = emitSsaIrToMetallib(m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    check(!res.has_value(), "StoreOutput before conditional Discard must be rejected by AIR emit");
+  }
+
+  // 8) Shadow-compare SampleTex with SampleKind::Bias passes bias into AIR & validator.
+  {
+    IrModule m = makeBasePs(0xA1F00008ull);
+    m.samplers.push_back(SamplerDecl{SamplerId{0u}, 0u, TextureType::TwoD});
+    std::vector<u32> ids;
+    const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto b = pushInst(m, ids, ValueType::f32Ty(1u), ConstFloat{1.0f});
+    const auto smp = pushInst(
+        m, ids, ValueType::f32Ty(4u),
+        SampleTex{SamplerId{0u}, SampleKind::Bias, v0, b, std::nullopt, std::nullopt, false, false});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, smp});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    ShaderSourceContext ctx;
+    ctx.textures[0] = true;
+    ctx.textureTypes[0] = TextureType::TwoD;
+    ctx.sampledDepthTextureMask = 1u;
+    ctx.shadowCompareMask = 1u;
+    ctx.vsOutLayout = dxmt9::shaders::fullVSOutLayout();
+    lowerRuntimeAbi(m, nullptr, ctx);
+    emitAndValidate("wave4a_shadow_compare_bias", m,
+                    {.fastMath = true, .abiMode = AirAbiMode::RuntimeDirect});
+  }
 }
 
 int main(int argc, char** argv) {
@@ -1242,7 +1366,7 @@ int main(int argc, char** argv) {
     std::string base;
     bool (*fn)(std::string&);
   };
-  const std::array<MutationCase, 10> mutations = {{
+  const std::array<MutationCase, 14> mutations = {{
       {"cmp_une_to_one", traceNe, mutateCmpUneToOne},
       {"wrong_narrow_shuffle_lane", traceNarrow, mutateNarrowShuffleLane},
       {"flipped_vselect_operands", traceVsel, mutateSwapVSelect},
@@ -1253,6 +1377,10 @@ int main(int argc, char** argv) {
       {"mtlb_corrupted_magic", traceNe, mutateMtlbMagic},
       {"mtlb_corrupted_sha256", traceNe, mutateMtlbSha256},
       {"mtlb_corrupted_bitcode_byte", traceNe, mutateMtlbBitcodeByte},
+      {"mtlb_missing_hex_line", traceNe, mutateStripMtlbHexLine},
+      {"mtlb_corrupted_vers", traceNe, mutateMtlbVers},
+      {"mtlb_corrupted_vatt_active_bit", traceRcp, mutateMtlbVattActiveBit},
+      {"mtlb_corrupted_vaty_typecode", traceRcp, mutateMtlbVatyTypeCode},
   }};
 
   std::size_t rejectCount = 0u;

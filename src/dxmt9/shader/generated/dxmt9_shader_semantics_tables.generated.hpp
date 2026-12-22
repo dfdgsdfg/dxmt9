@@ -57,7 +57,7 @@ inline constexpr std::array<VertexDeclFormatEntry, 17> kVertexDeclFormatTable = 
   if ((stream) == (0u)) {
     return static_cast<std::uint32_t>(1u);
   } else {
-    return static_cast<std::uint32_t>(((5u) + (stream)));
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(5u) + static_cast<std::uint64_t>(stream)));
   }
 }
 
@@ -112,7 +112,7 @@ inline constexpr std::array<VertexDeclFormatEntry, 17> kVertexDeclFormatTable = 
                     return static_cast<std::uint32_t>(8u);
                   } else {
                     if ((((usage) == (5u))) && (((usageIndex) < (8u)))) {
-                      return static_cast<std::uint32_t>(((9u) + (usageIndex)));
+                      return static_cast<std::uint32_t>((static_cast<std::uint64_t>(9u) + static_cast<std::uint64_t>(usageIndex)));
                     } else {
                       return static_cast<std::uint32_t>(0u);
                     }
@@ -132,11 +132,11 @@ inline constexpr std::array<VertexDeclFormatEntry, 17> kVertexDeclFormatTable = 
   if ((stream) >= (16u)) {
     return false;
   } else {
-    const auto bit_0 = ((1u) << (stream));
+    const auto bit_0 = (([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a << sh_b); })(static_cast<std::uint32_t>(1u), static_cast<std::uint64_t>(stream)));
     if ((((((nonNullMask) & (bit_0))) == (0u))) || (((((validOffsetMask) & (bit_0))) == (0u)))) {
       return false;
     } else {
-      if ((((stride) == (0u))) || (((((4u) == 0u ? (stride) : ((stride) % (4u)))) != (0u)))) {
+      if ((((stride) == (0u))) || (((((static_cast<std::uint64_t>(4u)) == 0ull ? static_cast<std::uint64_t>(stride) : (static_cast<std::uint64_t>(stride) % static_cast<std::uint64_t>(4u)))) != (0u)))) {
         return false;
       } else {
         if ((((stream) != (0u))) && (((((rawFreq) & (2147483648u))) != (0u)))) {
@@ -240,7 +240,7 @@ inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
 
 // @lean-extracted: Dxmt9Semantics.FvfTopology.lookupFvfTexcoordFormat
 [[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat(std::uint32_t rawFvf, std::uint32_t texStage) noexcept {
-  const auto bits_0 = ((((rawFvf) >> (((16u) + (((texStage) * (2u))))))) & (3u));
+  const auto bits_0 = (((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(rawFvf), static_cast<std::uint64_t>((static_cast<std::uint64_t>(16u) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(texStage) * static_cast<std::uint64_t>(2u)))))))) & (3u));
   if ((bits_0) == (0u)) {
     return FvfTexcoordFormat{static_cast<std::uint8_t>(1u), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(8u)};
   } else {
@@ -316,12 +316,13 @@ inline constexpr MaterialSource kResolveMaterialSourceForLayoutTable[2][2][2][4]
         return MaterialSource::Material;
       }
     case MaterialSource::VertexSpecular:
-    default:
       if (hasSpecular) {
         return MaterialSource::VertexSpecular;
       } else {
         return MaterialSource::Material;
       }
+    default:
+      return MaterialSource::Material;
   }
 }
 
@@ -386,7 +387,7 @@ inline constexpr std::int32_t kMaxD3d9LoopIterations = 255;
   if ((rawCount) <= (0ll)) {
     return static_cast<std::int32_t>(0ll);
   } else {
-    return static_cast<std::int32_t>(((((rawCount) < 0ll ? 0u : static_cast<std::uint32_t>(rawCount))) < (255u) ? (((rawCount) < 0ll ? 0u : static_cast<std::uint32_t>(rawCount))) : (255u)));
+    return static_cast<std::int32_t>((((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(rawCount)))) < (255u) ? ((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(rawCount)))) : (255u)));
   }
 }
 
@@ -464,7 +465,7 @@ using VertexBlendPlan =
       return static_cast<std::uint32_t>(4u);
     } else {
       if ((((1u) <= (rawVertexBlend))) && (((rawVertexBlend) <= (3u)))) {
-        return static_cast<std::uint32_t>(((rawVertexBlend) + (1u)));
+        return static_cast<std::uint32_t>((static_cast<std::uint64_t>(rawVertexBlend) + static_cast<std::uint64_t>(1u)));
       } else {
         return static_cast<std::uint32_t>(1u);
       }
@@ -648,18 +649,18 @@ inline constexpr int kDsyScreenPolarity = 1;
 // @lean-extracted: Dxmt9Semantics.ShaderBankAbi.vsDirectBankForReg
 [[nodiscard]] inline constexpr std::uint32_t vsDirectBankForReg(std::uint32_t reg) noexcept {
   if ((reg) < (32u)) {
-    return static_cast<std::uint32_t>(((reg) >> (3u)));
+    return static_cast<std::uint32_t>((static_cast<std::uint32_t>(reg) >> 3u));
   } else {
-    return static_cast<std::uint32_t>(((3u) + (((reg) >> (5u)))));
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(3u) + static_cast<std::uint64_t>((static_cast<std::uint32_t>(reg) >> 5u))));
   }
 }
 
 // @lean-extracted: Dxmt9Semantics.ShaderBankAbi.vsDirectBankStartReg
 [[nodiscard]] inline constexpr std::uint32_t vsDirectBankStartReg(std::uint32_t bank) noexcept {
   if ((bank) < (4u)) {
-    return static_cast<std::uint32_t>(((bank) * (8u)));
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(bank) * static_cast<std::uint64_t>(8u)));
   } else {
-    return static_cast<std::uint32_t>(((((bank) > (3u) ? ((bank) - (3u)) : 0u)) * (32u)));
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(bank) > static_cast<std::uint64_t>(3u) ? (static_cast<std::uint64_t>(bank) - static_cast<std::uint64_t>(3u)) : 0ull)) * static_cast<std::uint64_t>(32u)));
   }
 }
 
@@ -741,7 +742,7 @@ inline constexpr int kDsyScreenPolarity = 1;
 
 // @lean-extracted: Dxmt9Semantics.ShaderBankAbi.psDirectBankMetalSlot
 [[nodiscard]] inline constexpr std::uint32_t psDirectBankMetalSlot(std::uint32_t bank) noexcept {
-  return static_cast<std::uint32_t>(((6u) + (bank)));
+  return static_cast<std::uint32_t>((static_cast<std::uint64_t>(6u) + static_cast<std::uint64_t>(bank)));
 }
 
 struct VsBankUploadDecision {
@@ -765,7 +766,7 @@ struct VsBankUploadDecision {
       return VsBankUploadDecision{static_cast<bool>(true), static_cast<bool>(false), static_cast<std::uint32_t>(0u), static_cast<std::size_t>(0u)};
     } else {
       const auto fc_1 = ((indexedOrUnknown) ? (32u) : (highestBitPos32(used32_0)));
-      const auto bytes_2 = ((fc_1) * (16u));
+      const auto bytes_2 = (static_cast<std::uint64_t>(fc_1) * static_cast<std::uint64_t>(16u));
       const auto fresh_3 = ((((sliceValidInEpoch) && (((uploadedBytes) >= (bytes_2))))) && (((((bankStaleMask) & (used32_0))) == (0u))));
       return VsBankUploadDecision{static_cast<bool>(false), static_cast<bool>((!(fresh_3))), static_cast<std::uint32_t>(fc_1), static_cast<std::size_t>(bytes_2)};
     }
@@ -783,7 +784,7 @@ struct VsBankUploadDecision {
     } else {
       const auto bankRegs_1 = vsDirectBankRegCount(bank);
       const auto fc_2 = ((indexedOrUnknown) ? (bankRegs_1) : (highestBitPos32(used32_0)));
-      const auto bytes_3 = ((fc_2) * (16u));
+      const auto bytes_3 = (static_cast<std::uint64_t>(fc_2) * static_cast<std::uint64_t>(16u));
       const auto fresh_4 = ((((sliceValidInEpoch) && (((uploadedBytes) >= (bytes_3))))) && (((((bankStaleMask) & (used32_0))) == (0u))));
       return VsBankUploadDecision{static_cast<bool>(false), static_cast<bool>((!(fresh_4))), static_cast<std::uint32_t>(fc_2), static_cast<std::size_t>(bytes_3)};
     }
@@ -810,7 +811,7 @@ enum class MslBufferRole : std::uint8_t {
   if ((stream) == (0u)) {
     return static_cast<std::uint32_t>(1u);
   } else {
-    return static_cast<std::uint32_t>(((5u) + (stream)));
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(5u) + static_cast<std::uint64_t>(stream)));
   }
 }
 
@@ -849,6 +850,7 @@ enum class MslBufferRole : std::uint8_t {
       case MslBufferRole::SamplerLodBias:
         return std::nullopt;
       case MslBufferRole::FsVolatile:
+        return std::nullopt;
       default:
         return std::nullopt;
     }
@@ -881,8 +883,9 @@ enum class MslBufferRole : std::uint8_t {
       case MslBufferRole::SamplerLodBias:
         return std::optional<std::uint32_t>{static_cast<std::uint32_t>(4u)};
       case MslBufferRole::FsVolatile:
-      default:
         return std::optional<std::uint32_t>{static_cast<std::uint32_t>(5u)};
+      default:
+        return std::nullopt;
     }
   }
 }
@@ -916,7 +919,7 @@ struct RuntimeAbiSamplerMasks {
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcIsScalarBroadcastSwizzle
 [[nodiscard]] inline constexpr bool d3dbcIsScalarBroadcastSwizzle(std::uint32_t tok) noexcept {
-  return ((((((tok) >> (16u))) & (255u))) == (((((((tok) >> (16u))) & (3u))) * (85u))));
+  return (((((static_cast<std::uint32_t>(tok) >> 16u)) & (255u))) == ((static_cast<std::uint64_t>((((static_cast<std::uint32_t>(tok) >> 16u)) & (3u))) * static_cast<std::uint64_t>(85u))));
 }
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcSsaOpcodeWritesFirstOperand

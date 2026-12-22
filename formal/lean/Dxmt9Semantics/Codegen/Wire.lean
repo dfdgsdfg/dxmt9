@@ -333,6 +333,7 @@ def emitResourceCopyHeader : String :=
                Dxmt9Semantics.ResourceCreate.ResourceCreateStatus.invalidCall => "ResourceCreateStatus::InvalidCall",
                Dxmt9Semantics.ResourceCreate.ResourceCreateStatus.notImpl => "ResourceCreateStatus::NotImpl",
                Dxmt9Semantics.ResourceCreate.ResourceCreateStatus.notAvailable => "ResourceCreateStatus::NotAvailable")
+        default "ResourceCreateStatus::InvalidCall"
     , ""
     , "// Track 3a: Raw D3D9 buffer versioned-backing predicate (0823c701)."
     , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.d3d9BufferMayHaveVersionedBacking
@@ -762,6 +763,7 @@ def emitFormatLayoutTablesHeader : String :=
         ctors (Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.Ok => "FactoryCheckOutcome::Ok",
                Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.InvalidCall => "FactoryCheckOutcome::InvalidCall",
                Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.NotAvailable => "FactoryCheckOutcome::NotAvailable")
+        default "FactoryCheckOutcome::NotAvailable"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.dsBitDepth
         as "factoryDsBitDepth" (dsFmt : "std::uint32_t") -> "std::uint32_t"
@@ -781,6 +783,7 @@ def emitFormatLayoutTablesHeader : String :=
         ctors (Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.Ok => "FactoryCheckOutcome::Ok",
                Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.InvalidCall => "FactoryCheckOutcome::InvalidCall",
                Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.NotAvailable => "FactoryCheckOutcome::NotAvailable")
+        default "FactoryCheckOutcome::NotAvailable"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.isYuvFourcc
         as "isYuvFourcc" (fmt : "std::uint32_t") -> "bool"
@@ -804,6 +807,7 @@ def emitFormatLayoutTablesHeader : String :=
         ctors (Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.Ok => "FactoryCheckOutcome::Ok",
                Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.InvalidCall => "FactoryCheckOutcome::InvalidCall",
                Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.NotAvailable => "FactoryCheckOutcome::NotAvailable")
+        default "FactoryCheckOutcome::NotAvailable"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.resolveShaderModelCaps
         as "resolveShaderModelCaps" (rawSetting : "std::uint32_t") -> "ShaderModelCaps"
@@ -926,6 +930,7 @@ def emitPresentParamsTablesHeader : String :=
                Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceLost => "LifecycleOutcome::DeviceLost",
                Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceNotReset => "LifecycleOutcome::DeviceNotReset",
                Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.PresentOccluded => "LifecycleOutcome::PresentOccluded")
+        default "LifecycleOutcome::DeviceNotReset"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.queryCheckDeviceState
         as "queryCheckDeviceState"
@@ -938,6 +943,7 @@ def emitPresentParamsTablesHeader : String :=
                Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceLost => "LifecycleOutcome::DeviceLost",
                Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceNotReset => "LifecycleOutcome::DeviceNotReset",
                Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.PresentOccluded => "LifecycleOutcome::PresentOccluded")
+        default "LifecycleOutcome::DeviceNotReset"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.stepSceneToggle
         as "stepSceneToggle"
@@ -1117,6 +1123,7 @@ def emitPresentParamsTablesHeader : String :=
                Dxmt9Semantics.TracingHresult.Dxmt9Status.outOfMemory => "Dxmt9WireStatus::OutOfMemory",
                Dxmt9Semantics.TracingHresult.Dxmt9Status.notImpl => "Dxmt9WireStatus::NotImpl",
                Dxmt9Semantics.TracingHresult.Dxmt9Status.genericFail => "Dxmt9WireStatus::GenericFail")
+        default "2147500037u"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.hresultSucceeded
         as "wireHresultSucceeded" (hr : "std::uint32_t") -> "bool"
@@ -1228,6 +1235,7 @@ def emitQueryApiTablesHeader : String :=
                Dxmt9Semantics.QueryApi.QueryApiOutcome.InvalidCall => "QueryApiOutcome::InvalidCall",
                Dxmt9Semantics.QueryApi.QueryApiOutcome.NotAvailable => "QueryApiOutcome::NotAvailable")
         structs (Prod.mk => "QueryGetDataDecision" ["QueryApiOutcome", "std::uint32_t"])
+        default "QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u}"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.QueryApi.queryAllowsImmediateCompletion
         as "queryAllowsImmediateCompletion"

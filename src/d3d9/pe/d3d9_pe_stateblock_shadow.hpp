@@ -3,6 +3,7 @@
 #include "d3d9_pe.hpp"
 #include "d3d9_pe_state_shadow.hpp"
 
+#include <unordered_map>
 #include <utility>
 
 // Local COM ownership policies consume only category-qualified references.
@@ -40,6 +41,9 @@ private:
   bool hasVdecl_ = false;
   IDirect3DVertexDeclaration9* vdecl_ = nullptr;
   bool initialized_ = false;
+  std::unordered_map<std::uint32_t, D9CMatrix> coldTransforms_{};
+  std::unordered_map<std::uint32_t, D9CLight> extendedLights_{};
+  std::unordered_map<std::uint32_t, std::uint32_t> extendedLightEnables_{};
 
 public:
   class Writer {
@@ -56,16 +60,28 @@ public:
     }
     StateBlockRecorded::Writer categories() noexcept { return shadow_.categories_.writer(); }
     PeStateBlockConstRecorded& constants() noexcept { return shadow_.constants_; }
+    std::unordered_map<std::uint32_t, D9CMatrix>& coldTransforms() noexcept {
+      return shadow_.coldTransforms_;
+    }
+    std::unordered_map<std::uint32_t, D9CLight>& extendedLights() noexcept {
+      return shadow_.extendedLights_;
+    }
+    std::unordered_map<std::uint32_t, std::uint32_t>& extendedLightEnables() noexcept {
+      return shadow_.extendedLightEnables_;
+    }
     void setInitialized(bool initialized) noexcept { shadow_.initialized_ = initialized; }
     void replaceVdecl(bool tracked, IDirect3DVertexDeclaration9* value) noexcept {
       shadow_.releaseSavedVdecl();
-      shadow_.hasVdecl_ = tracked && value != nullptr;
+      shadow_.hasVdecl_ = tracked;
       if (tracked && value) {
         value->AddRef();
         shadow_.vdecl_ = value;
       }
     }
-    void discardVdecl() noexcept { shadow_.releaseSavedVdecl(); }
+    void discardVdecl() noexcept {
+      shadow_.hasVdecl_ = false;
+      shadow_.releaseSavedVdecl();
+    }
 
   private:
     explicit Writer(D3D9StateBlockShadow& shadow) noexcept : shadow_(shadow) {}
@@ -89,6 +105,15 @@ public:
     }
     const StateBlockRecorded& categories() const noexcept { return shadow_.categories_.snapshot(); }
     const PeStateBlockConstRecorded& constants() const noexcept { return shadow_.constants_; }
+    const std::unordered_map<std::uint32_t, D9CMatrix>& coldTransforms() const noexcept {
+      return shadow_.coldTransforms_;
+    }
+    const std::unordered_map<std::uint32_t, D9CLight>& extendedLights() const noexcept {
+      return shadow_.extendedLights_;
+    }
+    const std::unordered_map<std::uint32_t, std::uint32_t>& extendedLightEnables() const noexcept {
+      return shadow_.extendedLightEnables_;
+    }
     bool initialized() const noexcept { return shadow_.initialized_; }
     bool hasVdecl() const noexcept { return shadow_.hasVdecl_; }
     IDirect3DVertexDeclaration9* vdecl() const noexcept { return shadow_.vdecl_; }
@@ -116,6 +141,9 @@ public:
     constants_ = other.constants_;
     hasVdecl_ = other.hasVdecl_;
     initialized_ = other.initialized_;
+    coldTransforms_ = other.coldTransforms_;
+    extendedLights_ = other.extendedLights_;
+    extendedLightEnables_ = other.extendedLightEnables_;
     vdecl_ = other.vdecl_;
     if (vdecl_) vdecl_->AddRef();
     addCategoryRefs();
@@ -134,10 +162,16 @@ public:
     constants_ = other.constants_;
     hasVdecl_ = other.hasVdecl_;
     initialized_ = other.initialized_;
+    coldTransforms_ = std::move(other.coldTransforms_);
+    extendedLights_ = std::move(other.extendedLights_);
+    extendedLightEnables_ = std::move(other.extendedLightEnables_);
     vdecl_ = other.vdecl_;
     other.vdecl_ = nullptr;
     other.hasVdecl_ = false;
     other.initialized_ = false;
+    other.coldTransforms_.clear();
+    other.extendedLights_.clear();
+    other.extendedLightEnables_.clear();
     other.categories_.writer().clear();
     return *this;
   }

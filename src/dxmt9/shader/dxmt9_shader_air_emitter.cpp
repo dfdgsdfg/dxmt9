@@ -199,6 +199,19 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     (void)b.getPointerTy(f32x4Ty, 0ull);
   }
 
+  for (const auto& bb : mod.blocks) {
+    if (std::holds_alternative<Return>(bb.terminator)) {
+      continue;
+    }
+    for (u32 instIdx : bb.instIndices) {
+      if (instIdx >= mod.instructions.size()) continue;
+      const auto& inst = mod.instructions[instIdx];
+      if (!inst.dead && std::holds_alternative<StoreOutput>(inst.payload)) {
+        return std::string("non-return block contains StoreOutput");
+      }
+    }
+  }
+
   if (mod.abiContract.has_value()) {
     const auto& abi = *mod.abiContract;
     if (abi.forceFullscreenVertex || abi.forceFragmentColor || abi.fragmentDebugMode != 0u ||
@@ -852,7 +865,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                 case UnaryKind::FloatToInt: {
                   const u32 srcLanes = mod.instructions[u.src.id].type.lanes;
                   const u32 srcF32Ty = b.getVectorTy(b.f32Ty, srcLanes);
-                  const std::string srcSuffix = srcLanes == 1u ? ".f32" : ".v4f32";
+                  const std::string srcSuffix = floatVecSuffix(srcLanes);
                   getOrDeclareIntrinsic("air.fast_round" + srcSuffix, srcF32Ty, {srcF32Ty});
                   break;
                 }
@@ -884,16 +897,14 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                       rhsIsNegHalf = (cf->value == -0.5f);
                       rhsIsNegThreeHalves = (cf->value == -1.5f);
                     } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
-                      const u8 mask = emittedMaskForInst(instIdx);
-                      rhsIsHalf = (mask != 0u);
-                      rhsIsNegHalf = (mask != 0u);
-                      rhsIsNegThreeHalves = (mask != 0u);
-                      for (u8 k = 0; k < 4u; ++k) {
-                        if ((mask & (1u << k)) != 0u) {
-                          if (cf4->value[k] != 0.5f) rhsIsHalf = false;
-                          if (cf4->value[k] != -0.5f) rhsIsNegHalf = false;
-                          if (cf4->value[k] != -1.5f) rhsIsNegThreeHalves = false;
-                        }
+                      const u8 lanes = inst.type.lanes;
+                      rhsIsHalf = (lanes != 0u);
+                      rhsIsNegHalf = (lanes != 0u);
+                      rhsIsNegThreeHalves = (lanes != 0u);
+                      for (u8 k = 0; k < lanes && k < 4u; ++k) {
+                        if (cf4->value[k] != 0.5f) rhsIsHalf = false;
+                        if (cf4->value[k] != -0.5f) rhsIsNegHalf = false;
+                        if (cf4->value[k] != -1.5f) rhsIsNegThreeHalves = false;
                       }
                     }
                   }
@@ -1915,6 +1926,9 @@ AirEmitResult emitSsaIrToMetallibImpl(const IrModule& inputMod, const AirEmitOpt
     return std::unexpected(std::move(*err));
   }
   st.emitBody();
+  if (!st.bodyEmitError.empty()) {
+    return std::unexpected(std::move(st.bodyEmitError));
+  }
 
   // Two-pass loop/forward Phi edge resolution using final LLVM value IDs & emitted BB indices.
   for (const auto& dp : st.deferredPhis) {
@@ -1968,15 +1982,14 @@ AirEmitResult emitSsaIrToMetallibImpl(const IrModule& inputMod, const AirEmitOpt
   if (traceOut != nullptr) {
     *traceOut = detail::serializeAirTranslationTrace(inputMod, st);
     static constexpr char kHex[] = "0123456789abcdef";
-    std::string hexLine;
-    hexLine.reserve(10u + st.output.metallibBytes.size() * 2u);
-    hexLine += "MTLB_HEX ";
+    traceOut->traceV1Text.reserve(traceOut->traceV1Text.size() + 10u +
+                                  st.output.metallibBytes.size() * 2u);
+    traceOut->traceV1Text += "MTLB_HEX ";
     for (u8 byte : st.output.metallibBytes) {
-      hexLine.push_back(kHex[(byte >> 4) & 0xfu]);
-      hexLine.push_back(kHex[byte & 0xfu]);
+      traceOut->traceV1Text.push_back(kHex[(byte >> 4) & 0xfu]);
+      traceOut->traceV1Text.push_back(kHex[byte & 0xfu]);
     }
-    hexLine.push_back('\n');
-    traceOut->traceV1Text += hexLine;
+    traceOut->traceV1Text.push_back('\n');
   }
   return st.output;
 }

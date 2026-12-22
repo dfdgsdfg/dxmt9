@@ -72,6 +72,63 @@ class VerifyOrchestratorTests(unittest.TestCase):
             self.assertTrue(any("missing TLA model 'formal/tla/rings/Missing.tla'" in e for e in errors), errors)
             self.assertTrue(any("not registered in formal/MANIFEST.toml bound_sources" in e for e in errors), errors)
 
+    def test_binding_audit_rejects_comment_bypass_dead_pair_domain_mismatch_and_bad_ns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "formal/lean/Dxmt9Semantics").mkdir(parents=True)
+            (root / "formal/lean/Dxmt9Semantics/Real.lean").write_text(
+                "namespace Dxmt9Semantics.Real\ndef helper : Nat := 1\nend Dxmt9Semantics.Real\n"
+            )
+            (root / "formal/lean/Dxmt9Semantics/Other.lean").write_text(
+                "namespace Dxmt9Semantics.Other\ndef otherFn : Nat := 2\nend Dxmt9Semantics.Other\n"
+            )
+            (root / "formal/tla/rings").mkdir(parents=True)
+            (root / "formal/tla/rings/Model.tla").write_text("---- MODULE Model ----\n")
+            (root / "formal/tla/rings/Model.cfg").write_text("")
+            (root / "formal/tla/MANIFEST.toml").write_text(
+                '[counts]\nsafety = 1\nprogress = 0\ncounterexample = 0\ntotal = 1\n'
+                '[generated]\ndir = "generated"\ntables = []\n'
+                '[[model]]\nname = "Model"\ndomain = "rings"\n'
+            )
+            (root / "specs").mkdir()
+            (root / "specs/s.md").write_text("# s\n")
+            (root / "src/generated").mkdir(parents=True)
+            (root / "src/generated/foo.generated.hpp").write_text(
+                "#pragma once\n"
+                "// @lean-extracted: Wrong.Namespace.helper\n"
+                "[[nodiscard]] inline constexpr int deadA() noexcept { return deadB(); }\n"
+                "[[nodiscard]] inline constexpr int deadB() noexcept { return deadA(); }\n"
+            )
+            (root / "src/comment_only.cpp").write_text(
+                '// #include "foo.generated.hpp"\n'
+                "/* deadA(); */\n"
+                "// @formal-binding: domain=rings lean=Dxmt9Semantics.Other tla=formal/tla/rings/Model.tla\n"
+            )
+            (root / "formal/MANIFEST.toml").write_text(
+                '[meta]\nschema = "dxmt9.formal-manifest.v1"\nlean_dir = "formal/lean"\n'
+                'tla_dir = "formal/tla"\ntla_manifest = "formal/tla/MANIFEST.toml"\n'
+                '[[generated_header]]\nkey = "foo"\ntarget = "src/generated/foo.generated.hpp"\n'
+                'domain = "rings"\nlean_module = "Dxmt9Semantics.Real"\nrequirements = []\n'
+                '[[domain]]\nname = "rings"\nspec = "specs/s.md"\nrequirements = []\n'
+                'lean_modules = ["Dxmt9Semantics.Real"]\ntla_domain = "rings"\n'
+                'generated_headers = ["src/generated/foo.generated.hpp"]\n'
+                'bound_sources = ["src/comment_only.cpp"]\n'
+                'verification_tests = []\ngpu_oracles = []\nexclusions = []\n'
+            )
+            errors = audit(root)
+            self.assertTrue(
+                any("foo.generated.hpp is not #include'd" in e for e in errors), errors
+            )
+            self.assertTrue(any("::deadA has 0 callers in src/" in e for e in errors), errors)
+            self.assertTrue(any("::deadB has 0 callers in src/" in e for e in errors), errors)
+            self.assertTrue(
+                any("lean module 'Dxmt9Semantics.Other' is not registered under domain 'rings'" in e for e in errors),
+                errors,
+            )
+            self.assertTrue(
+                any("Wrong.Namespace.helper" in e for e in errors), errors
+            )
+
     def test_impact_mapping_for_bound_source_and_generated_header(self) -> None:
         plan = compute_impact(
             [
@@ -97,11 +154,44 @@ class VerifyOrchestratorTests(unittest.TestCase):
     def test_tri_oracle_offline_replay_passes(self) -> None:
         from scripts.check.verify_tla_tri_oracle import CORE_CASES, run_tri_oracle
 
-        rc, receipt = run_tri_oracle(ROOT, ROOT / "build", live_tlc=False, run_cpp=False, strict=False)
-        self.assertEqual(rc, 0, receipt["errors"])
+        bin_dir = ROOT / "formal/lean/.lake/build/bin"
+        all_built = all(
+            (bin_dir / name).is_file()
+            for name in (
+                "dxmt9-ring-lean-oracle",
+                "dxmt9-state-lean-oracle",
+                "dxmt9-formal-lean-oracle",
+                "dxmt9-semantics-lean-oracle",
+            )
+        )
+        rc, receipt = run_tri_oracle(
+            ROOT, ROOT / "build", live_tlc=False, run_cpp=False, strict=all_built
+        )
+        if all_built:
+            self.assertEqual(rc, 0, receipt["errors"])
+            self.assertEqual(receipt["status"], "pass")
+            self.assertTrue(all(r["lean_status"] == "pass" for r in receipt["results"]))
+        else:
+            self.assertIn(rc, (0, 77), receipt["errors"])
         self.assertEqual(receipt["models_checked"], len(CORE_CASES))
         self.assertGreaterEqual(receipt["models_checked"], 36)
         self.assertEqual(receipt["families_checked"], 8)
+
+    def test_tri_oracle_missing_lean_oracles_never_false_green(self) -> None:
+        from scripts.check.verify_tla_tri_oracle import run_tri_oracle
+
+        with tempfile.TemporaryDirectory() as empty_dir:
+            rc_non_strict, rec_ns = run_tri_oracle(
+                ROOT, ROOT / "build", strict=False, oracle_bin_dir=Path(empty_dir)
+            )
+            self.assertEqual(rc_non_strict, 77)
+            self.assertEqual(rec_ns["status"], "skip")
+
+            rc_strict, rec_s = run_tri_oracle(
+                ROOT, ROOT / "build", strict=True, oracle_bin_dir=Path(empty_dir)
+            )
+            self.assertEqual(rc_strict, 1)
+            self.assertEqual(rec_s["status"], "fail")
 
 
 if __name__ == "__main__":

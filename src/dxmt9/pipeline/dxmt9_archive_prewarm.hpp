@@ -222,7 +222,8 @@ std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept;
 // Sets archiveLoadInFlight() to true for the duration (from this call
 // until `onAttach` completes), including the synchronous demoted-by-size path.
 std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string archivePath,
-                               std::function<void(metal_base::MtlArchiveHandle)> onAttach);
+                               std::function<void(metal_base::MtlArchiveHandle)> onAttach,
+                               bool* outDemotedBySize = nullptr);
 
 // True while a beginAsyncFullLoad() call has not yet finished attaching.
 // Process-scoped: dxmt9 hosts one shader archive per device, letting

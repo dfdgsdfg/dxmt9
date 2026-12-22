@@ -27,8 +27,9 @@ enum class StateBlockScope : std::uint8_t {
     case StateBlockScope::VertexOnly:
       return false;
     case StateBlockScope::PixelAndVertex:
-    default:
       return true;
+    default:
+      return false;
   }
 }
 
@@ -42,8 +43,9 @@ enum class StateBlockScope : std::uint8_t {
     case StateBlockScope::VertexOnly:
       return true;
     case StateBlockScope::PixelAndVertex:
-    default:
       return true;
+    default:
+      return false;
   }
 }
 

@@ -205,7 +205,8 @@ void testPhase2ShaderAndAirContracts() {
       mod.blocks[0].instIndices.push_back(id);
       return ValueId{id};
     };
-    const ValueId x = addInst(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId rawX = addInst(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId x = addInst(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, rawX});
     const ValueId e = addInst(ValueType::f32Ty(4u), ConstFloat4{{expVal, expVal, expVal, expVal}});
     const ValueId p = addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, x, e});
     (void)addInst(ValueType::voidTy(), StoreOutput{OutputId{0u}, p});

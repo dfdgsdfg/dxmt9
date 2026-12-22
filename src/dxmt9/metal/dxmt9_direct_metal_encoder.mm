@@ -91,6 +91,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
   inStreamBufferOverrides_.clear();
   if (!retainMetadata) {
     psoMemo_.clear();
+    crossMemoCtxByPso_.clear();
     resolvedVsCache_.clear();
     resolvedPsCache_.clear();
     cachedVsHandle_ = cachedPsHandle_ = cachedDeclHandle_ = cachedIbHandle_ = {};
@@ -1303,7 +1304,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
                             seq, presentSync, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u && (presentEncoded || presentOut.encoded)) {
       crossFrameLedger_.noteReadOrLoad(presentSrcOwningId, 1u);
-      if (presentOut.usedBlit) {
+      if (presentOut.usedMetalFx) {
+        cbHazardTracker_.commitBarrierPlan(renderPlan);
+        cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/presentOut.fenceUpdated);
+        cbHazardTracker_.recordRenderPass(
+            {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false,
+            /*emitFence=*/false);
+      } else if (presentOut.usedBlit) {
         cbHazardTracker_.commitBarrierPlan(blitPlan);
         cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/presentOut.fenceUpdated);
         if (presentOut.usedMirrorRender) {

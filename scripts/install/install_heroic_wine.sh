@@ -39,6 +39,7 @@ Options:
                           Directory containing 32-bit libc++.dll and
                           libunwind.dll. Default: ~/llvm-mingw/i686-w64-mingw32/bin
   --wow64-only            Stage the ARM64 Wine unix provider and x86 WoW64 lane only.
+  --allow-stale-builds    Skip staging build version/ABI-hash parity check.
   --help                  Show this message.
 
 This script installs the currently-built dxmt9 binaries into a Heroic Wine
@@ -270,6 +271,7 @@ unix_build_dir=""
 mingw_bin_dir=""
 wow64_mingw_bin_dir="$HOME/llvm-mingw/i686-w64-mingw32/bin"
 wow64_only=0
+allow_stale_builds=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -315,6 +317,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --wow64-only)
       wow64_only=1
+      shift
+      ;;
+    --allow-stale-builds)
+      allow_stale_builds=1
       shift
       ;;
     --help|-h)
@@ -524,6 +530,28 @@ winemetal_unix_so="$unix_build_dir/winemetal/unix/winemetal_dxmt9.so"
 ensure_meson_artifact "$winemetal_unix_so"
 ensure_winemetal_unix_fixup "$winemetal_unix_so"
 audit_winemetal_unix_install_names "$winemetal_unix_so"
+
+if [[ "$allow_stale_builds" != "1" ]]; then
+  parity_dirs=()
+  for candidate in \
+    "$(cd -- "$pe_build_dir/../.." 2>/dev/null && pwd || true)" \
+    "$(cd -- "$runtime_pe_build_dir/../.." 2>/dev/null && pwd || true)" \
+    "$(cd -- "$unix_build_dir/.." 2>/dev/null && pwd || true)"; do
+    if [[ -n "$candidate" && -f "$candidate/dxmt9_version.generated.h" ]]; then
+      parity_dirs+=("$candidate")
+    fi
+  done
+  if [[ -n "$wow64_pe_build_dir" ]]; then
+    wow64_root=$(cd -- "$wow64_pe_build_dir/../.." 2>/dev/null && pwd || true)
+    if [[ -n "$wow64_root" && -f "$wow64_root/dxmt9_version.generated.h" ]]; then
+      parity_dirs+=("$wow64_root")
+    fi
+  fi
+  if [[ "${#parity_dirs[@]}" -gt 1 ]]; then
+    "$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/check_staging_build_parity.py" \
+      --dirs "${parity_dirs[@]}"
+  fi
+fi
 
 install_file "$pe_build_dir/d3d9.dll" "$system32_dir/d3d9.dll"
 install_file "$pe_build_dir/d3d9.dll" "$windows_runtime_dir/d3d9.dll"

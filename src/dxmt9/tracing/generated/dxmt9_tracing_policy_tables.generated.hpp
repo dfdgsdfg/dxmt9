@@ -10,7 +10,7 @@ namespace dxmt9::tracing::generated {
 
 // @lean-extracted: Dxmt9Semantics.TracingHresult.checkCausalBracket
 [[nodiscard]] inline constexpr bool checkCausalBracket(std::int64_t tsA, std::int64_t tsB, std::int64_t bracketUncertainty) noexcept {
-  return ((tsA) <= (((tsB) + (bracketUncertainty))));
+  return ((tsA) <= (static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(tsB)) + static_cast<std::uint64_t>(static_cast<std::int64_t>(bracketUncertainty)))));
 }
 
 // @lean-extracted: Dxmt9Semantics.TracingHresult.canEvictTraceArtifact

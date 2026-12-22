@@ -1,4 +1,5 @@
 import Dxmt9CrossValidator.CrossLang
+import Dxmt9AirValidator.BitcodeVerify
 import Dxmt9Semantics.ApiConstants
 import Dxmt9Semantics.D3dbcSemantics
 
@@ -79,11 +80,12 @@ def d3dbcPsUsesDiscard (prog : DecodedD3dbc) : Bool :=
 
 def d3dbcPsWritesDepth (prog : DecodedD3dbc) : Bool :=
   !prog.isVs && prog.insts.toList.any fun inst =>
-    d3dbcOpcodeWritesFirstOperand inst.opcode &&
-    match inst.operands[0]? with
-    | some dstTok =>
-      d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) false == kRegKindDepthOut
-    | none => false
+    inst.opcode == kD3DSIO_TEXDEPTH || inst.opcode == kD3DSIO_TEXM3x2DEPTH ||
+    (d3dbcOpcodeWritesFirstOperand inst.opcode &&
+     match inst.operands[0]? with
+     | some dstTok =>
+       d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) false == kRegKindDepthOut
+     | none => false)
 
 private def updateChanAt (xs : List Nat) (idx mask : Nat) : List Nat :=
   match idx with
@@ -108,7 +110,6 @@ private def isD3dbcEarlyExit (op : Nat) : Bool :=
 
 def d3dbcPsUncondFullColorMask (prog : DecodedD3dbc) : Nat :=
   if prog.isVs then 0
-  else if prog.major <= 1 then 1
   else
     let (_, _, chans) := prog.insts.toList.foldl (fun (st : Nat × Bool × List Nat) (inst : D3dbcInst) =>
       let (cfDepth, stopped, ch) := st
@@ -124,14 +125,21 @@ def d3dbcPsUncondFullColorMask (prog : DecodedD3dbc) : Nat :=
           | some dstTok =>
             let kind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) false
             let idx := d3dbcDecodeRegisterIndex dstTok.toNat
-            if kind == kRegKindColorOut && idx < 4 then
+            if prog.major <= 1 then
+              if kind == kRegKindTemp && idx == 0 then
+                updateChanAt ch 0 (d3dbcDecodeWriteMask dstTok.toNat &&& 0xf)
+              else ch
+            else if kind == kRegKindColorOut && idx < 4 then
               updateChanAt ch idx (d3dbcDecodeWriteMask dstTok.toNat &&& 0xf)
             else ch
           | none => ch
         else ch
       (cf', stopped', ch')) (0, false, [0, 0, 0, 0])
-    (List.range 4).foldl (fun acc c =>
-      if chans.getD c 0 == 0xf then acc ||| (1 <<< c) else acc) 0
+    if prog.major <= 1 then
+      if chans.getD 0 0 == 0xf then 1 else 0
+    else
+      (List.range 4).foldl (fun acc c =>
+        if chans.getD c 0 == 0xf then acc ||| (1 <<< c) else acc) 0
 
 private def setIntAt (xs : List Int) (idx : Nat) (v : Int) : List Int :=
   (List.range xs.length).map fun i => if i == idx then v else xs.getD i (-1)
@@ -361,9 +369,41 @@ def primaryIrOf (b : CrossBundle) : Option IrModule :=
   | none, none, none, some dt => some dt.ir
   | none, none, none, none => none
 
+def psCoordProof1To1Ok (pr : PsSamplerProofTrace) : Bool :=
+  if !constIsValid pr.scaleU || !constIsValid pr.scaleV ||
+     !constIsValid pr.biasU || !constIsValid pr.biasV then false
+  else
+    match pr.kind with
+    | .disqualified => false
+    | .texcoordXY | .texcoordZW =>
+      pr.tcIndex < 8 &&
+      (pr.scaleU.kind != .literal || ratEqWithin pr.scaleU.val { num := 1, den := 1 }) &&
+      (pr.scaleV.kind != .literal || ratEqWithin pr.scaleV.val { num := 1, den := 1 }) &&
+      (pr.biasU.kind != .literal || ratIsZero pr.biasU.val) &&
+      (pr.biasV.kind != .literal || ratIsZero pr.biasV.val) &&
+      (!pr.requiresProjWOne ||
+        (constIsValid pr.projW &&
+          (pr.projW.kind != .literal || ratEqWithin pr.projW.val { num := 1, den := 1 })))
+    | .vpos =>
+      (pr.scaleU.kind != .literal ||
+        (ratIsPos pr.scaleU.val && pr.scaleU.val.num <= (pr.scaleU.val.den : Int))) &&
+      (pr.scaleV.kind != .literal ||
+        (ratIsPos pr.scaleV.val && pr.scaleV.val.num <= (pr.scaleV.val.den : Int))) &&
+      (pr.biasU.kind != .literal || pr.scaleU.kind != .literal ||
+        pr.biasU.val.num.natAbs * pr.scaleU.val.den <=
+          pr.scaleU.val.num.natAbs * pr.biasU.val.den) &&
+      (pr.biasV.kind != .literal || pr.scaleV.kind != .literal ||
+        pr.biasV.val.num.natAbs * pr.scaleV.val.den <=
+          pr.scaleV.val.num.natAbs * pr.biasV.val.den)
+
 def checkSubValidators (b : CrossBundle) : Except String Unit :=
   match (match b.d3dbcTrace with
          | some dt => validateD3dbcToIrWithReason dt
+         | none => .ok ()) with
+  | .error e => .error e
+  | .ok () =>
+  match (match b.optTrace with
+         | some ot => validateIrOptWithReason ot.mode ot.preIr ot.postIr ot.witness
          | none => .ok ()) with
   | .error e => .error e
   | .ok () =>
@@ -375,8 +415,18 @@ def checkSubValidators (b : CrossBundle) : Except String Unit :=
   | .error e => .error e
   | .ok () =>
   match (match b.airTrace with
-         | some at' => validateIrToAirWithReason at'.mode at'.preIr at'.expIr at'.air at'.witness
-         | none => .ok ()) with
+         | some at' =>
+           match validateIrToAirWithReason at'.mode at'.preIr at'.expIr at'.air at'.witness with
+           | Except.error e => Except.error e
+           | Except.ok () =>
+             match at'.mtlbHex with
+             | none => Except.error "cross: airTrace missing MTLB_HEX binary payload"
+             | some hex =>
+               match decodeHexBytes hex >>= fun bs =>
+                   verifyMetallibMatchesTrace bs at'.mode at'.expIr at'.air with
+               | Except.ok () => Except.ok ()
+               | Except.error e => Except.error s!"cross: airTrace mtlb: {e}"
+         | none => Except.ok ()) with
   | .error e => .error e
   | .ok () =>
   match (match b.mslTrace with
@@ -405,6 +455,30 @@ def validateCrossChecks (b : CrossBundle) (irPrimary : IrModule) : Except String
   let allMask := irAllLiveSamplerMask irPrimary
   if irPrimary.isVs != u.isVs then
     .error "cross: primary IR stage mismatches usageClaim.isVs"
+  else if (match b.d3dbcTrace, b.optTrace with
+           | some dt, some ot => !eqB dt.ir ot.preIr
+           | _, _ => false) then
+    .error "cross: d3dbcTrace.ir mismatches optTrace.preIr"
+  else if (match b.optTrace, b.abiTrace with
+           | some ot, some abt => !eqB ot.postIr abt.preIr
+           | _, _ => false) then
+    .error "cross: optTrace.postIr mismatches abiTrace.preIr"
+  else if (match b.d3dbcTrace, b.optTrace, b.abiTrace with
+           | some dt, none, some abt => !eqB dt.ir abt.preIr
+           | _, _, _ => false) then
+    .error "cross: d3dbcTrace.ir mismatches abiTrace.preIr (no optTrace)"
+  else if (match b.abiTrace, b.airTrace with
+           | some abt, some at' => !eqB abt.postIr at'.preIr
+           | _, _ => false) then
+    .error "cross: abiTrace.postIr mismatches airTrace.preIr"
+  else if (match b.abiTrace, b.mslTrace with
+           | some abt, some mt => !eqB abt.postIr mt.ir
+           | _, _ => false) then
+    .error "cross: abiTrace.postIr mismatches mslTrace.ir"
+  else if (match b.airTrace, b.mslTrace with
+           | some at', some mt => !eqB at'.preIr mt.ir
+           | _, _ => false) then
+    .error "cross: airTrace.preIr mismatches mslTrace.ir"
   else if (match b.serialIr with
            | some sIr => !irFusedReplacementValid sIr irPrimary u.fusedTilePairs
            | none => false) then
@@ -468,6 +542,7 @@ def validateCrossChecks (b : CrossBundle) (irPrimary : IrModule) : Except String
            | none => false) then
     .error "cross: D3DBC usage facts mismatch usageClaim"
   else if (match b.loweringTrace, b.drawOpId with
+           | some _, none => true
            | some lt, some oid =>
              let m4Bad := match findMetal4DrawAndState lt oid with
                | none => true
@@ -490,18 +565,26 @@ def validateCrossChecks (b : CrossBundle) (irPrimary : IrModule) : Except String
                  else
                    fw.vsPassThroughOrPosT && !u.vsIsDirectNdcPassThrough
              m4Bad || d9Bad
-           | _, _ => false) then
+           | none, _ => false) then
     .error "cross: lowering trace cross-binding mismatch"
+  else if (let badPsCoordInsts : Bool :=
+             match b.d3dbcTrace, b.psCoordTrace with
+             | some dt, some pct =>
+               pct.major != dt.cppDecoded.major ||
+               pct.insts.map (·.opcode) != dt.cppDecoded.insts.toList.map (·.opcode)
+             | _, _ => false
+           badPsCoordInsts) then
+    .error "cross: psCoordTrace instructions mismatch d3dbcTrace"
   else if (let badPsCoord : Bool :=
              match b.psCoordTrace with
              | some pct =>
                !(u.fusedTilePairs.all fun (s, _) =>
                  match pct.claimed[s]? with
-                 | some pr => pr.kind != .disqualified
+                 | some pr => psCoordProof1To1Ok pr
                  | none => false)
              | none => false
            badPsCoord) then
-    .error "cross: psCoordTrace lacks valid proof for fused tile sampler"
+    .error "cross: psCoordTrace lacks valid 1:1 proof for fused tile sampler"
   else if (match b.fusionTrace, b.subpassIdx with
            | some ft, some sp =>
              let spLp := ft.plan.logicalToPhysical.getD sp []

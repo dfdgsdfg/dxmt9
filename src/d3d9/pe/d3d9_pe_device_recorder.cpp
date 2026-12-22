@@ -744,9 +744,9 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
   enum class ProducerDoorbell : std::uint8_t { None, Sync, Pace };
   ProducerDoorbell producerDoorbell = ProducerDoorbell::None;
   if (sharedCommandSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT && semanticRecorderState_ &&
-      semanticRecorderState_->sharedCommandRingActive) {
+      semanticRecorderState_->sharedCommandRingActive.load(std::memory_order_acquire)) {
     auto* sr = semanticRecorderState_.get();
-    auto* hdr = sr->sharedCommandRingHeader;
+    auto* hdr = sr->sharedCommandRingHeader.load(std::memory_order_acquire);
     sr->lastCommitUsedSharedCommandRing = true;
     auto& slotMeta = hdr->slots[sharedCommandSlotIndex];
     const std::uint64_t nextSeq = ++sr->sharedCommandRingSeqToken;
@@ -1044,8 +1044,8 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
     ensureSharedCommandRingInitializedLocked();
     if (semanticOwner->hasDirectRingSlot()) {
       const std::uint32_t idx = semanticOwner->directRingSlotIndex();
-      const auto* hdr = sr->sharedCommandRingHeader;
-      if (sr->sharedCommandRingActive && hdr != nullptr &&
+      const auto* hdr = sr->sharedCommandRingHeader.load(std::memory_order_acquire);
+      if (sr->sharedCommandRingActive.load(std::memory_order_acquire) && hdr != nullptr &&
           __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u &&
           __atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) == 0u &&
           semanticOwner->emitDirectRingSlot(semanticExact)) {
@@ -1057,14 +1057,15 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
         (void)semanticOwner->detachDirectRingSlotToLocal();
       }
     }
-    if (!usedSharedCommandSlot && sr->sharedCommandRingActive && sr->sharedCommandRingHeader &&
-        __atomic_load_n(&sr->sharedCommandRingHeader->failStop, __ATOMIC_ACQUIRE) == 0u) {
+    auto* cmdRingHdr = sr->sharedCommandRingHeader.load(std::memory_order_acquire);
+    if (!usedSharedCommandSlot && sr->sharedCommandRingActive.load(std::memory_order_acquire) &&
+        cmdRingHdr && __atomic_load_n(&cmdRingHdr->failStop, __ATOMIC_ACQUIRE) == 0u) {
       const auto layout = dxmt9::d3d9::pe::planExactCommandChunkLayout(
           static_cast<std::uint32_t>(semanticOwner->size()),
           static_cast<std::uint32_t>(semanticHandleCount),
           static_cast<std::uint32_t>(semanticPayloadBytes));
       if (layout.valid() && layout.totalBytes <= sr->sharedCommandRingSlotCapacity) {
-        auto* hdr = sr->sharedCommandRingHeader;
+        auto* hdr = cmdRingHdr;
         const std::uint32_t idx = static_cast<std::uint32_t>(sr->sharedCommandRingSeqToken %
                                                              sr->sharedCommandRingSlotCount);
         // Wait for the encode worker to release this slot (state 2 -> 0) rather

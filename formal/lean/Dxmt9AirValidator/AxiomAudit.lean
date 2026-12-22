@@ -102,13 +102,25 @@ Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #print axioms Dxmt9AirValidator.pos_and_neg_pow_neg_half_sym
 #print axioms Dxmt9AirValidator.pos_and_neg_pow_neg_three_halves_sym
 
--- BitcodeDecode & BitcodeVerify (9)
+-- BitcodeDecode & BitcodeVerify
 #print axioms Dxmt9AirValidator.zigzag_roundtrip
 #print axioms Dxmt9AirValidator.relValId_roundtrip
+#print axioms Dxmt9AirValidator.verifyBcConstantsFrom_sound
+#print axioms Dxmt9AirValidator.verifyMetallibMatchesAirEx_sound
 #print axioms Dxmt9AirValidator.verifyMetallibMatchesAir_rejects_bad_magic
 #print axioms Dxmt9AirValidator.verifyMetallibMatchesAir_ok_implies_counts
+#print axioms Dxmt9AirValidator.verifyMetallibMatchesTrace_sound
 #print axioms Dxmt9AirValidator.pos_bc_minimal_matches
+#print axioms Dxmt9AirValidator.pos_sha256_empty_fips
+#print axioms Dxmt9AirValidator.pos_sha256_abc_fips
+#print axioms Dxmt9AirValidator.neg_mtlb_truncated_87_bytes
 #print axioms Dxmt9AirValidator.neg_bc_bad_magic
 #print axioms Dxmt9AirValidator.neg_bc_swapped_callee_name
 #print axioms Dxmt9AirValidator.neg_bc_off_by_one_operand
 #print axioms Dxmt9AirValidator.neg_bc_bad_phi_edge
+#print axioms Dxmt9AirValidator.neg_bc_bad_call_explicit_flag
+#print axioms Dxmt9AirValidator.neg_bc_corrupt_in_mds
+#print axioms Dxmt9AirValidator.neg_bc_bad_fast_math_compile_option
+#print axioms Dxmt9AirValidator.neg_bc_bad_vatt_inactive
+#print axioms Dxmt9AirValidator.neg_bc_bad_alloca_align
+#print axioms Dxmt9AirValidator.neg_bc_bad_gep5_nonzero_idx0

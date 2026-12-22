@@ -1685,6 +1685,289 @@ void testVsSm12ColorOutputsSaturatedWhileSm3Unclamped() {
   }
 }
 
+void testWave4aShaderRegressions() {
+  // 1) Strict float optimizer mode (fastMath=false) must preserve:
+  //    - Mul + Add (no FMA fusion)
+  //    - -0.0f + +0.0f (IEEE signed zero)
+  //    - Saturate(Frc(x)) (NaN sanitization)
+  //    - Rcp(Rsq(x)) (+Inf clamp divergence)
+  //    - Negative Rsq/Log2 (must not fold via fabs)
+  {
+    IrModule m;
+    m.stage = D3DShaderStage::Pixel;
+    m.major = 3u;
+    m.minor = 0u;
+    m.inputs.push_back(InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 5u, 0u});
+    m.outputs.push_back(OutputDecl{OutputId{0u}, 0u, 0u, OutputSemantic::Color, 0u, 0u});
+    std::vector<u32> ids;
+    auto push = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(m.instructions.size());
+      IrInstruction inst{};
+      inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
+      inst.type = ty;
+      inst.payload = std::move(p);
+      m.instructions.push_back(std::move(inst));
+      ids.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId x = push(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId pZero = push(ValueType::f32Ty(4u), ConstFloat4{{0.0f, 0.0f, 0.0f, 0.0f}});
+    const ValueId negFour = push(ValueType::f32Ty(4u), ConstFloat4{{-4.0f, -4.0f, -4.0f, -4.0f}});
+    const ValueId mul = push(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, x, x});
+    const ValueId add = push(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, mul, x});
+    const ValueId addP0 = push(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, pZero});
+    const ValueId frc = push(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Frc, x});
+    const ValueId satFrc = push(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, frc});
+    const ValueId rsq = push(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Rsq, mul});
+    const ValueId rcpRsq = push(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Rcp, rsq});
+    const ValueId negRsq = push(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Rsq, negFour});
+    const ValueId negLog = push(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Log2, negFour});
+    const ValueId s0 = push(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, add, addP0});
+    const ValueId s1 = push(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, satFrc, rcpRsq});
+    const ValueId s2 = push(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, negRsq, negLog});
+    const ValueId s3 = push(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, s0, s1});
+    const ValueId out = push(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, s3, s2});
+    push(ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+    optimizeSsaIr(m, IrOptOptions{.fastMath = false});
+    check(verifyIr(m).has_value(), "strict-float optimized IR must verify");
+    bool sawMad = false, sawSat = false, sawRcp = false, sawRsq = false, sawLog2 = false,
+         sawAddZero = false;
+    for (const auto& inst : m.instructions) {
+      if (inst.dead) continue;
+      if (const auto* t = std::get_if<TernaryOp>(&inst.payload)) {
+        if (t->op == TernaryKind::Mad) sawMad = true;
+      } else if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
+        if (u->op == UnaryKind::Saturate) sawSat = true;
+        if (u->op == UnaryKind::Rcp) sawRcp = true;
+        if (u->op == UnaryKind::Rsq) sawRsq = true;
+        if (u->op == UnaryKind::Log2) sawLog2 = true;
+      } else if (const auto* b = std::get_if<BinaryOp>(&inst.payload)) {
+        if (b->op == BinaryKind::Add) {
+          if (const auto* c = std::get_if<ConstFloat4>(&m.instructions[b->rhs.id].payload)) {
+            if (std::bit_cast<u32>(c->value[0]) == 0u) sawAddZero = true;
+          }
+        }
+      }
+    }
+    check(!sawMad, "strict mode must not fuse Mul+Add into Mad");
+    check(sawAddZero, "strict mode must preserve x + +0.0f");
+    check(sawSat, "strict mode must preserve Saturate(Frc(x))");
+    check(sawRcp, "strict mode must preserve Rcp(Rsq(x))");
+    check(sawRsq && sawLog2, "strict mode must not fold negative Rsq/Log2 via fabs");
+  }
+
+  // 2) 2- and 3-lane float constant ops must not emit invalid ConstFloat4 payloads.
+  {
+    IrModule m;
+    m.stage = D3DShaderStage::Pixel;
+    m.major = 3u;
+    m.minor = 0u;
+    m.inputs.push_back(InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 5u, 0u});
+    m.outputs.push_back(OutputDecl{OutputId{0u}, 0u, 0u, OutputSemantic::Color, 0u, 0u});
+    std::vector<u32> ids;
+    auto push = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(m.instructions.size());
+      IrInstruction inst{};
+      inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
+      inst.type = ty;
+      inst.payload = std::move(p);
+      m.instructions.push_back(std::move(inst));
+      ids.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId x4 = push(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId x2 = push(ValueType::f32Ty(2u), Swizzle{x4, {0u, 1u, 0u, 0u}, 2u});
+    const ValueId x3 = push(ValueType::f32Ty(3u), Swizzle{x4, {0u, 1u, 2u, 0u}, 3u});
+    const ValueId c1 = push(ValueType::f32Ty(1u), ConstFloat{2.0f});
+    const ValueId c2 = push(ValueType::f32Ty(2u), ConstructVec{{c1, c1}, 2u});
+    const ValueId c3 = push(ValueType::f32Ty(3u), ConstructVec{{c1, c1, c1}, 3u});
+    const ValueId d2 = push(ValueType::f32Ty(2u), BinaryOp{BinaryKind::Div, x2, c2});
+    const ValueId d3 = push(ValueType::f32Ty(3u), BinaryOp{BinaryKind::Div, x3, c3});
+    const ValueId f2 = push(ValueType::f32Ty(2u), UnaryOp{UnaryKind::Neg, c2});
+    const ValueId s2 = push(ValueType::f32Ty(2u), BinaryOp{BinaryKind::Sub, d2, f2});
+    const ValueId e0 = push(ValueType::f32Ty(1u), ExtractLane{s2, 0u});
+    const ValueId e1 = push(ValueType::f32Ty(1u), ExtractLane{s2, 1u});
+    const ValueId e2 = push(ValueType::f32Ty(1u), ExtractLane{d3, 2u});
+    const ValueId out = push(ValueType::f32Ty(4u), ConstructVec{{e0, e1, e2, c1}, 4u});
+    push(ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    optimizeSsaIr(m);
+    const auto vr = verifyIr(m);
+    check(vr.has_value(),
+          "2-/3-lane float optimizeSsaIr must pass verifyIr: " + (vr ? "" : vr.error().message));
+  }
+
+  // 3) ps_1_1 BEM must not subtract 0.5 bias from signed bump coords.
+  {
+    const std::vector<u32> words = {
+        makeVersionToken(false, 1u, 4u),
+        makeInst(kD3DSIO_BEM, 0u),
+        makeDst(kD3DSPR_TEMP, 0u, 0x3u),
+        makeSrc(kD3DSPR_TEXTURE, 0u),
+        makeSrc(kD3DSPR_TEMP, 1u),
+        makeInst(kD3DSIO_MOV, 0u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_TEMP, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9420u, words), false, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(dec);
+    check(!ir.hasUnsupportedLowering && verifyIr(ir).has_value(), "ps_1_4 BEM must verify");
+    bool sawHalfConst = false;
+    for (const auto& inst : ir.instructions) {
+      if (const auto* cf = std::get_if<ConstFloat4>(&inst.payload)) {
+        if (cf->value[0] == 0.5f && cf->value[1] == 0.5f) sawHalfConst = true;
+      }
+    }
+    check(!sawHalfConst, "BEM must not subtract spurious 0.5 bump bias");
+  }
+
+  // 4) Co-issued ps_1_1 CND must preserve comparison/src2 and read pre-pair snapshot.
+  {
+    const std::vector<u32> words = {
+        makeVersionToken(false, 1u, 1u),
+        makeInst(kD3DSIO_MOV, 0u),
+        makeDst(kD3DSPR_TEMP, 0u, 0x7u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_CND, 0u) | 0x40000000u,
+        makeDst(kD3DSPR_TEMP, 0u, 0x8u),
+        makeSrc(kD3DSPR_TEMP, 0u, makeSwizzle(3, 3, 3, 3)),
+        makeSrc(kD3DSPR_CONST, 1u),
+        makeSrc(kD3DSPR_CONST, 2u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9421u, words), false, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(dec);
+    check(!ir.hasUnsupportedLowering && verifyIr(ir).has_value(),
+          "co-issued ps_1_1 CND must verify");
+    bool sawCnd = false;
+    for (const auto& inst : ir.instructions) {
+      if (const auto* t = std::get_if<TernaryOp>(&inst.payload)) {
+        if (t->op == TernaryKind::Cnd) sawCnd = true;
+      }
+    }
+    check(sawCnd, "co-issued ps_1_1 CND must emit TernaryKind::Cnd");
+  }
+
+  // 5) M4x4 must apply src1 negate modifier (D3DSPSM_NEG = 1).
+  {
+    const std::vector<u32> words = {
+        makeVersionToken(true, 2u, 0u),
+        makeInst(kD3DSIO_M4x4, 3u),
+        makeDst(kD3DSPR_RASTOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_CONST, 0u, 0xe4u, 1u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9422u, words), true, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(dec);
+    check(!ir.hasUnsupportedLowering && verifyIr(ir).has_value(), "M4x4 -c0 must verify");
+    std::map<u32, std::array<float, 4>> inputs;
+    std::map<u32, std::array<float, 4>> consts;
+    inputs[0u] = {1.0f, 0.0f, 0.0f, 0.0f};
+    consts[0u] = {3.0f, 0.0f, 0.0f, 0.0f};
+    const auto out = runSsaIrVm(ir, inputs, consts);
+    check(std::fabs(out.outputs.at(0u)[0] - (-3.0f)) < 1e-5f,
+          "M4x4 must apply src1 negate modifier");
+  }
+
+  // 6) vs_2_0 relative oT[a0.x] without DCL must still register TexCoordOut outputs.
+  {
+    constexpr u32 kRelBit = 1u << 13;
+    const std::vector<u32> words = {
+        makeVersionToken(true, 2u, 0u),
+        makeInst(kD3DSIO_MOVA, 2u),
+        makeDst(kD3DSPR_ADDR, 0u, 0x1u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 3u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u) | kRelBit,
+        makeSrc(kD3DSPR_ADDR, 0u, 0x00u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_RASTOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9423u, words), true, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(dec);
+    check(!ir.hasUnsupportedLowering && verifyIr(ir).has_value(),
+          "vs_2_0 relative oT[a0.x] must verify");
+    u32 storeCount = 0u;
+    for (const auto& inst : ir.instructions) {
+      if (std::holds_alternative<StoreOutput>(inst.payload)) ++storeCount;
+    }
+    check(storeCount >= 8u, "vs_2_0 relative oT[a0.x] must emit StoreOutputs for texcoords");
+  }
+
+  // 7) vs_1_1 LOG must emit -FLT_MAX for 0 and y=1.0 for subnormal 2^-128.
+  {
+    const std::vector<u32> words = {
+        makeVersionToken(true, 1u, 1u),
+        kD3DSIO_LOG,
+        makeDst(kD3DSPR_RASTOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u, makeSwizzle(0, 0, 0, 0)),
+        kD3DSIO_END,
+    };
+    const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9424u, words), true, DrawDesc{});
+    const IrModule ir = lowerD3dbcToSsaIr(dec);
+    check(!ir.hasUnsupportedLowering && verifyIr(ir).has_value(), "vs_1_1 LOG must verify");
+    bool sawNegFltMax = false;
+    bool sawMinNormal = false;
+    for (const auto& inst : ir.instructions) {
+      if (const auto* cf = std::get_if<ConstFloat>(&inst.payload)) {
+        const u32 bits = std::bit_cast<u32>(cf->value);
+        if (bits == 0xff7fffffu) sawNegFltMax = true;
+        if (bits == 0x00800000u) sawMinNormal = true;
+      }
+    }
+    check(sawNegFltMax, "vs_1_1 LOG must select -FLT_MAX when |s| == 0");
+    check(sawMinNormal, "vs_1_1 LOG must normalize subnormals below 2^-126");
+  }
+
+  // 8) Decoder rejects stage mismatch, OOB register index, and mismatched IF/ENDLOOP.
+  {
+    const std::vector<u32> psWords = {makeVersionToken(false, 2u, 0u), makeInst(kD3DSIO_END, 0u)};
+    check(dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x9425u, psWords), true,
+                                                            DrawDesc{})
+              .instructions.empty(),
+          "decoder must reject PS bytecode passed as VS");
+    const std::vector<u32> oobWords = {
+        makeVersionToken(true, 2u, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEMP, 64u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    check(dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x9426u, oobWords), true,
+                                                            DrawDesc{})
+              .instructions.empty(),
+          "decoder must reject OOB temp register index");
+    const std::vector<u32> badDelimWords = {
+        makeVersionToken(false, 2u, 0u),
+        makeInst(kD3DSIO_LABEL, 1u),
+        0u,
+        makeInst(kD3DSIO_IF, 1u),
+        makeSrc(kD3DSPR_CONSTBOOL, 0u),
+        makeInst(kD3DSIO_ENDLOOP, 0u),
+        makeInst(kD3DSIO_RET, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    check(dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x9427u, badDelimWords),
+                                                            false, DrawDesc{})
+              .instructions.empty(),
+          "decoder must reject mismatched IF/ENDLOOP");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1702,6 +1985,7 @@ int main() {
     testVs11ExppFourComponentDecomposition();
     testSm1PixelLivenessPreservesCubeZAndTexm3x3Row3();
     testVsSm12ColorOutputsSaturatedWhileSm3Unclamped();
+    testWave4aShaderRegressions();
     std::cout << "dxmt9-shader-ssa-ir-spec: PASS\n";
     return 0;
   } catch (const std::exception& e) {

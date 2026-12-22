@@ -239,10 +239,10 @@ struct CrossFrameAspectKernelState {
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrSubresourceMask
 [[nodiscard]] inline constexpr std::uint64_t tbdrSubresourceMask(std::uint32_t mipLevel, std::uint32_t slice) noexcept {
   if ((((slice) < (6ull))) && (((mipLevel) < (10ull)))) {
-    return static_cast<std::uint64_t>(((1ull) << ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(slice) * static_cast<std::uint64_t>(10ull))) + static_cast<std::uint64_t>(mipLevel)))));
+    return static_cast<std::uint64_t>((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a << sh_b); })(static_cast<std::uint64_t>(1ull), static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(slice) * static_cast<std::uint64_t>(10ull))) + static_cast<std::uint64_t>(mipLevel))))));
   } else {
     if ((((((slice) == (0ull))) && (((mipLevel) >= (10ull))))) && (((mipLevel) < (14ull)))) {
-      return static_cast<std::uint64_t>(((1ull) << ((static_cast<std::uint64_t>(50ull) + static_cast<std::uint64_t>(mipLevel)))));
+      return static_cast<std::uint64_t>((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a << sh_b); })(static_cast<std::uint64_t>(1ull), static_cast<std::uint64_t>((static_cast<std::uint64_t>(50ull) + static_cast<std::uint64_t>(mipLevel))))));
     } else {
       return static_cast<std::uint64_t>(18446744073709551615ull);
     }
@@ -299,7 +299,7 @@ struct CrossFrameAspectKernelState {
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameAdvanceFrameFlat
 [[nodiscard]] inline constexpr CrossFrameAspectKernelState crossFrameAdvanceFrameFlat(std::uint8_t streak, bool touched, bool everRead) noexcept {
   if (touched) {
-    const auto nextStreak_0 = (((((!(everRead))) && (((streak) < (255u))))) ? (((streak) + (1u))) : (streak));
+    const auto nextStreak_0 = (((((!(everRead))) && (((streak) < (255u))))) ? ((static_cast<std::uint64_t>(streak) + static_cast<std::uint64_t>(1u))) : (streak));
     return CrossFrameAspectKernelState{static_cast<std::uint8_t>(nextStreak_0), static_cast<bool>(false), static_cast<bool>(everRead)};
   } else {
     return CrossFrameAspectKernelState{static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(everRead)};
@@ -389,13 +389,13 @@ struct CrossFrameAspectKernelState {
   if ((count) == (0u)) {
     return static_cast<std::uint32_t>(curMax);
   } else {
-    return static_cast<std::uint32_t>(((curMax) > (((start) + (count))) ? (curMax) : (((start) + (count)))));
+    return static_cast<std::uint32_t>(((curMax) > ((static_cast<std::uint64_t>(start) + static_cast<std::uint64_t>(count))) ? (curMax) : ((static_cast<std::uint64_t>(start) + static_cast<std::uint64_t>(count)))));
   }
 }
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.umaFlatOverlayBoundsValid
 [[nodiscard]] inline constexpr bool umaFlatOverlayBoundsValid(std::uint32_t minReg, std::uint32_t maxReg, std::uint32_t slotBytes) noexcept {
-  return ((((minReg) <= (maxReg))) && (((((maxReg) * (16u))) <= (slotBytes))));
+  return ((((minReg) <= (maxReg))) && ((((static_cast<std::uint64_t>(maxReg) * static_cast<std::uint64_t>(16u))) <= (slotBytes))));
 }
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.pendingClearCanCoalesceTargets

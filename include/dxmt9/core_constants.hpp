@@ -1254,6 +1254,9 @@ struct SwapDesc {
   // own observers + maxFrameLatency_ before forwarding to the queue. Frame
   // latency is the app-facing pacing limit, not the Metal drawable count.
   u32 maxFrameLatency = kDefaultFrameLatency;
+  std::optional<Rect> sourceRect{};
+  std::optional<Rect> destRect{};
+  u32 presentFlags = 0u;
   std::function<void(bool)> notifyPresentationStatus{};
 };
 

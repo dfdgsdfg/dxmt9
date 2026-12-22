@@ -136,6 +136,14 @@ public:
   void clearSharedCommandIngestCallback() noexcept;
   bool pollSharedCommandIngest(DirectQueueItem* directOut = nullptr,
                                bool* tookDirect = nullptr) noexcept;
+  void syncSharedFlushRequestNow() noexcept {
+    if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+      syncSharedFlushRequestFast(hdr);
+    }
+  }
+  std::uint64_t acknowledgedSharedFlushSeqFast() const noexcept {
+    return acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire);
+  }
   void notifyConsumer() noexcept;
   bool hasActiveIngestWorker() const noexcept {
     return ingestEnabled_.load(std::memory_order_acquire) &&
@@ -158,6 +166,7 @@ public:
   bool waitDrained();
   bool waitOrdinalEncoded(std::uint64_t targetOrdinal);
   void enterFailStop();
+  bool resetAfterFailStop();
   void requestShutdown();
   DirectQueueProgress progress() const;
   DirectQueryFastProgress queryProgressFast() const noexcept {

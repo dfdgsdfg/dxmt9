@@ -410,7 +410,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
     if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
     return D3DERR_DEVICELOST;
   }
-  releaseImplicitCaches();
+  invalidateImplicitCachesForReset(pPP->Flags);
   releaseRecordedStateBlockRefs();
   drainAllDeferredUnixReleasesLocked();
   const HRESULT hr = hr32(dxmt9c_device_reset(dev_, &cpp));
@@ -1618,7 +1618,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
       PeRecorderFlushReason::Reset,
       peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned()));
   if (FAILED(flushHr)) return flushHr;
-  releaseAllBound();
   D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
   if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
       FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {
@@ -1627,24 +1626,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
     return D3DERR_NOTAVAILABLE;
   }
   D3D9PeWsiBinding oldBinding = std::move(implicitWsiBinding_);
-  if (!clearPeStateTracking()) {
-    if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
-      dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
-      implicitWsiBinding_ = std::move(oldBinding);
-    } else {
-      dxmt9PeFinalizeDeviceAndReleaseWsiBinding(dev_, candidate);
-      dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
-      implicitWsiBinding_ = {};
-    }
-    recorderState_.stateBlockTransaction.resetFailed();
-    return D3DERR_DEVICELOST;
-  }
-  releaseRecordedStateBlockRefs();
   drainAllDeferredUnixReleasesLocked();
   const HRESULT hr = hr32(dxmt9c_device_reset_ex(dev_, &cpp, pFsMode ? &cdme : nullptr));
   if (SUCCEEDED(hr)) {
     dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
     implicitWsiBinding_ = std::move(candidate);
+    releaseBoundSlots();
+    invalidateImplicitCachesForReset(pPP->Flags);
+    (void)clearPeStateTracking();
+    releaseRecordedStateBlockRefs();
     setDeferredWsiState(effectiveDeviceWindow, false, pPP->Windowed != FALSE);
     recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
     deviceNotReset_ = false;

@@ -41,7 +41,7 @@ struct PresentPacingModeResult {
     return static_cast<std::uint32_t>(0u);
   } else {
     if ((((overrideInterval) >= (1ll))) && (((overrideInterval) <= (4ll)))) {
-      return static_cast<std::uint32_t>(((overrideInterval) < 0ll ? 0u : static_cast<std::uint32_t>(overrideInterval)));
+      return static_cast<std::uint32_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(overrideInterval))));
     } else {
       if ((appIntervalOrd) == (0u)) {
         return static_cast<std::uint32_t>(0u);
@@ -109,11 +109,11 @@ struct PresentPacingModeResult {
     return static_cast<std::uint64_t>(0ull);
   } else {
     if ((observedBlockNs) < (lowGuardNs)) {
-      const auto dropAmt_0 = ((lowGuardNs) > (observedBlockNs) ? ((lowGuardNs) - (observedBlockNs)) : 0ull);
-      return static_cast<std::uint64_t>(((((curDelayNs) > ((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull))) ? ((curDelayNs) - ((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull)))) : 0ull)) < (maxDelayNs) ? (((curDelayNs) > ((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull))) ? ((curDelayNs) - ((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull)))) : 0ull)) : (maxDelayNs)));
+      const auto dropAmt_0 = (static_cast<std::uint64_t>(lowGuardNs) > static_cast<std::uint64_t>(observedBlockNs) ? (static_cast<std::uint64_t>(lowGuardNs) - static_cast<std::uint64_t>(observedBlockNs)) : 0ull);
+      return static_cast<std::uint64_t>((((static_cast<std::uint64_t>(curDelayNs) > static_cast<std::uint64_t>((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull))) ? (static_cast<std::uint64_t>(curDelayNs) - static_cast<std::uint64_t>((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull)))) : 0ull)) < (maxDelayNs) ? ((static_cast<std::uint64_t>(curDelayNs) > static_cast<std::uint64_t>((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull))) ? (static_cast<std::uint64_t>(curDelayNs) - static_cast<std::uint64_t>((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull)))) : 0ull)) : (maxDelayNs)));
     } else {
       if ((observedBlockNs) > (incThreshNs)) {
-        const auto delta_0 = ((((observedBlockNs) > (targetNs) ? ((observedBlockNs) - (targetNs)) : 0ull)) < (maxStepUpNs) ? (((observedBlockNs) > (targetNs) ? ((observedBlockNs) - (targetNs)) : 0ull)) : (maxStepUpNs));
+        const auto delta_0 = (((static_cast<std::uint64_t>(observedBlockNs) > static_cast<std::uint64_t>(targetNs) ? (static_cast<std::uint64_t>(observedBlockNs) - static_cast<std::uint64_t>(targetNs)) : 0ull)) < (maxStepUpNs) ? ((static_cast<std::uint64_t>(observedBlockNs) > static_cast<std::uint64_t>(targetNs) ? (static_cast<std::uint64_t>(observedBlockNs) - static_cast<std::uint64_t>(targetNs)) : 0ull)) : (maxStepUpNs));
         return static_cast<std::uint64_t>((((static_cast<std::uint64_t>(curDelayNs) + static_cast<std::uint64_t>(delta_0))) < (maxDelayNs) ? ((static_cast<std::uint64_t>(curDelayNs) + static_cast<std::uint64_t>(delta_0))) : (maxDelayNs)));
       } else {
         return static_cast<std::uint64_t>(((curDelayNs) < (maxDelayNs) ? (curDelayNs) : (maxDelayNs)));
@@ -125,12 +125,12 @@ struct PresentPacingModeResult {
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.halfRefreshDisplayPeriodNs
 [[nodiscard]] inline constexpr std::uint64_t halfRefreshDisplayPeriodNs(std::uint32_t refreshHz) noexcept {
   const auto safeHz_0 = ((((((refreshHz) >= (24ull))) && (((refreshHz) <= (480ull))))) ? (refreshHz) : (60ull));
-  return static_cast<std::uint64_t>(((safeHz_0) == 0ull ? 0ull : ((1000000000ull) / (safeHz_0))));
+  return static_cast<std::uint64_t>(((static_cast<std::uint64_t>(safeHz_0)) == 0ull ? 0ull : (static_cast<std::uint64_t>(1000000000ull) / static_cast<std::uint64_t>(safeHz_0))));
 }
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.halfRefreshProducerPeriodNs
 [[nodiscard]] inline constexpr std::uint64_t halfRefreshProducerPeriodNs(std::uint32_t refreshHz) noexcept {
-  return static_cast<std::uint64_t>((static_cast<std::uint64_t>(2ull) * static_cast<std::uint64_t>(([&]() constexpr noexcept { const auto safeHz_0 = ((((((refreshHz) >= (24ull))) && (((refreshHz) <= (480ull))))) ? (refreshHz) : (60ull)); return ((safeHz_0) == 0ull ? 0ull : ((1000000000ull) / (safeHz_0))); }()))));
+  return static_cast<std::uint64_t>((static_cast<std::uint64_t>(2ull) * static_cast<std::uint64_t>(([&]() constexpr noexcept { const auto safeHz_0 = ((((((refreshHz) >= (24ull))) && (((refreshHz) <= (480ull))))) ? (refreshHz) : (60ull)); return ((static_cast<std::uint64_t>(safeHz_0)) == 0ull ? 0ull : (static_cast<std::uint64_t>(1000000000ull) / static_cast<std::uint64_t>(safeHz_0))); }()))));
 }
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.computeHalfRefreshPacerDelayNs
@@ -138,7 +138,7 @@ struct PresentPacingModeResult {
   if ((((resetFlag) || (dropped))) || (((producerPeriodNs) == (0ull)))) {
     return static_cast<std::uint64_t>(0ull);
   } else {
-    const auto periodDeficit_0 = ((producerPeriodNs) > (frameElapsedNs) ? ((producerPeriodNs) - (frameElapsedNs)) : 0ull);
+    const auto periodDeficit_0 = (static_cast<std::uint64_t>(producerPeriodNs) > static_cast<std::uint64_t>(frameElapsedNs) ? (static_cast<std::uint64_t>(producerPeriodNs) - static_cast<std::uint64_t>(frameElapsedNs)) : 0ull);
     return static_cast<std::uint64_t>(((((periodDeficit_0) > (curJitDelayNs) ? (periodDeficit_0) : (curJitDelayNs))) < (maxDelayNs) ? (((periodDeficit_0) > (curJitDelayNs) ? (periodDeficit_0) : (curJitDelayNs))) : (maxDelayNs)));
   }
 }
@@ -322,12 +322,12 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentSdrPipelineIdx
 [[nodiscard]] inline constexpr std::uint32_t resolvePresentSdrPipelineIdx(bool opaqueAlpha, bool applyGamma) noexcept {
-  return static_cast<std::uint32_t>(((((applyGamma) ? (2u) : (0u))) + (((opaqueAlpha) ? (1u) : (0u)))));
+  return static_cast<std::uint32_t>((static_cast<std::uint64_t>(((applyGamma) ? (2u) : (0u))) + static_cast<std::uint64_t>(((opaqueAlpha) ? (1u) : (0u)))));
 }
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentHdrPipelineIdx
 [[nodiscard]] inline constexpr std::uint32_t resolvePresentHdrPipelineIdx(bool opaqueAlpha, bool sourceIsFloat, bool applyGamma) noexcept {
-  return static_cast<std::uint32_t>(((((((applyGamma) ? (4u) : (0u))) + (((sourceIsFloat) ? (2u) : (0u))))) + (((opaqueAlpha) ? (1u) : (0u)))));
+  return static_cast<std::uint32_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(((applyGamma) ? (4u) : (0u))) + static_cast<std::uint64_t>(((sourceIsFloat) ? (2u) : (0u))))) + static_cast<std::uint64_t>(((opaqueAlpha) ? (1u) : (0u)))));
 }
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.presentBlitFastPathEligible
@@ -350,14 +350,14 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
   if ((lastRefreshNs) == (0ull)) {
     return true;
   } else {
-    return ((((nowNs) >= (lastRefreshNs))) && (((((nowNs) > (lastRefreshNs) ? ((nowNs) - (lastRefreshNs)) : 0ull)) >= (minIntervalNs))));
+    return ((((nowNs) >= (lastRefreshNs))) && ((((static_cast<std::uint64_t>(nowNs) > static_cast<std::uint64_t>(lastRefreshNs) ? (static_cast<std::uint64_t>(nowNs) - static_cast<std::uint64_t>(lastRefreshNs)) : 0ull)) >= (minIntervalNs))));
   }
 }
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.hudSaturatingDelta
 [[nodiscard]] inline constexpr std::uint64_t hudSaturatingDelta(std::uint64_t curr, std::uint64_t prev) noexcept {
   if ((curr) >= (prev)) {
-    return static_cast<std::uint64_t>(((curr) > (prev) ? ((curr) - (prev)) : 0ull));
+    return static_cast<std::uint64_t>((static_cast<std::uint64_t>(curr) > static_cast<std::uint64_t>(prev) ? (static_cast<std::uint64_t>(curr) - static_cast<std::uint64_t>(prev)) : 0ull));
   } else {
     return static_cast<std::uint64_t>(0ull);
   }

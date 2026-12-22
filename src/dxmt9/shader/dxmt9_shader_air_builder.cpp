@@ -346,8 +346,9 @@ std::vector<u8> AirLlvmBuilder::emitBitcode(
                    [&](const LlvmConstNull&) { w.emitUnabbrevRecord(kCstNull, {}); },
                    [&](const LlvmConstUndef&) { w.emitUnabbrevRecord(kCstUndef, {}); },
                    [&](const LlvmConstInt& ci) {
-                     const u64 enc = (ci.val >= 0) ? (static_cast<u64>(ci.val) << 1u)
-                                                   : ((static_cast<u64>(-ci.val) << 1u) | 1ull);
+                     const u64 enc = (ci.val >= 0)
+                                         ? (static_cast<u64>(ci.val) << 1u)
+                                         : (((0ull - static_cast<u64>(ci.val)) << 1u) | 1ull);
                      const u64 intOps[] = {enc};
                      w.emitUnabbrevRecord(kCstInteger, intOps);
                    },

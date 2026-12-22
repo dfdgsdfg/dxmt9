@@ -203,12 +203,12 @@ theorem buggy_lit_only_sx_activates_zero_base :
 def d3dbcFixedOperandCount (opcode : Nat) : Option Nat :=
   match opcode with
   | 0 | 28 | 29 | 39 | 42 | 43 | 44 | 0xfffd | 0xfffe | 0xffff => some 0
-  | 25 | 30 | 40 | 65 => some 1
-  | 1 | 6 | 7 | 14 | 15 | 16 | 19 | 26 | 31 | 34 | 35 | 36 | 41 | 45 | 46 | 47
-  | 78 | 79 | 91 | 92 | 94 | 96 => some 2
+  | 25 | 30 | 40 | 65 | 96 => some 1
+  | 1 | 6 | 7 | 14 | 15 | 16 | 19 | 26 | 31 | 35 | 36 | 41 | 45 | 46 | 47
+  | 78 | 79 | 91 | 92 => some 2
   | 2 | 3 | 5 | 8 | 9 | 10 | 11 | 12 | 13 | 17 | 20 | 21 | 22 | 23 | 24
-  | 32 | 33 | 95 => some 3
-  | 4 | 18 | 80 | 88 | 90 => some 4
+  | 32 | 33 | 94 | 95 => some 3
+  | 4 | 18 | 34 | 80 | 88 | 90 => some 4
   | 48 | 81 | 93 => some 5
   | _ => none
 

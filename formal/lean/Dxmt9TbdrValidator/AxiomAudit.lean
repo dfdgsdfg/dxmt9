@@ -68,6 +68,8 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.neg_geom_blend_alpha_accepted
 #print axioms Dxmt9TbdrValidator.neg_geom_culled_winding_accepted
 #print axioms Dxmt9TbdrValidator.neg_geom_undersized_quad_accepted
+#print axioms Dxmt9TbdrValidator.neg_geom_concave_dart_rejected
+#print axioms Dxmt9TbdrValidator.neg_geom_inset_top_left_rejected
 #print axioms Dxmt9TbdrValidator.evalD3d9_hom
 #print axioms Dxmt9TbdrValidator.evalMetal4_hom
 #print axioms Dxmt9TbdrValidator.validateTbdrLowering_zero_faults
@@ -91,5 +93,11 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.nc_lowering_rejects_shader_tile_slot_mismatch
 #print axioms Dxmt9TbdrValidator.nc_lowering_disjoint_subresources_pass_and_overlap_raw_reject
 #print axioms Dxmt9TbdrValidator.pos_lowering_split_self_feedback_passes
+#print axioms Dxmt9TbdrValidator.neg_lowering_same_draw_rt_ext_self_feedback_rejected
+#print axioms Dxmt9TbdrValidator.neg_lowering_barrier_zero_consmask_rejected
+#print axioms Dxmt9TbdrValidator.neg_lowering_fencewait_wrong_consmask_rejected
+#print axioms Dxmt9TbdrValidator.neg_lowering_msaa_resolve_missing_target_rejected
+#print axioms Dxmt9TbdrValidator.neg_lowering_fullover_stencil_no_witness_rejected
+#print axioms Dxmt9TbdrValidator.neg_lowering_readback_sub_outside_mask_rejected
 #print axioms Dxmt9TbdrValidator.neg_lowering_same_pass_tile_written_self_sample_rejected
 #print axioms Dxmt9TbdrValidator.neg_lowering_inactive_fused_subpass_ext_sample_rejected

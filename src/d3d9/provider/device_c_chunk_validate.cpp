@@ -1342,9 +1342,13 @@ bool importPrevalidatedCommandChunk(std::span<const std::byte> blob,
                                      blob.data() + header.recordTableOffset),
                                  header.recordCount};
   for (const auto& rec : records) {
-    if (!recordRule(rec.type) || rec.payloadOffset > header.payloadArenaSize ||
+    const auto* rule = recordRule(rec.type);
+    const bool isUpDraw = rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                          rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
+    if (!rule || rec.payloadOffset > header.payloadArenaSize ||
+        rec.payloadSize < rule->fixedPayloadSize ||
         rec.payloadSize > header.payloadArenaSize - rec.payloadOffset ||
-        (rec.type <= dxmt9::d3d9::generated::kFlatCodecMaxOpcode && (rec.payloadSize & 3u) == 0u &&
+        (!isUpDraw && rec.type <= dxmt9::d3d9::generated::kFlatCodecMaxOpcode &&
          !dxmt9::d3d9::generated::validateFlatRecordHeader(
              rec.type, rec.payloadSize,
              dxmt9::d3d9::generated::flatPacketFrameBytes(header.payloadArenaSize -

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Core Family Tri-Oracle Replay: TLA+ counterexample <-> Lean 4 oracle <-> C++ differential spec.
+"""Core Family Tri-Oracle Replay: TLA+ manifest <-> Lean 4 oracle <-> C++ differential spec.
 
 Covers 36 representative core models across all 8 protocol families:
   - Rings: SharedCommandRingDoorbell, SharedUploadRing, UmaConstRingDirectBind,
@@ -21,13 +21,13 @@ Covers 36 representative core models across all 8 protocol families:
 
 Modes:
   --offline-traces (default): verifies TLA+ model/counterexample manifest integrity +
-                              embedded canonical safe/mutant traces replayed against Lean 4 oracles
-                              + C++ differential oracle binaries when built.
-  --live-tlc:                 additionally runs live TLC on each model's named counterexample config
-                              via formal/prove.py.
+                              anti-tautology checks + safe/mutant query pairs replayed against
+                              Lean 4 oracles + C++ differential oracle binaries when built
+                              (exits 77 if any Lean oracle binary is missing without --strict).
+  --live-tlc:                 additionally runs live TLC on each model via formal/prove.py.
   --run-cpp:                  additionally executes the C++ Lean-differential spec binaries under
                               --build-dir.
-  --strict:                   zero silent skips — fails if any Lean oracle binary, TLA+ file,
+  --strict:                   zero skips — fails (exit 1) if any Lean oracle binary, TLA+ file,
                               Ephyra adapter target, or (with --run-cpp) C++ spec binary is missing.
 """
 
@@ -58,10 +58,9 @@ class TriOracleCase:
     ephyra_driver: str
     lean_oracle: str
     cpp_diff_spec: str
+    invariant_checked: str
     safe_queries: tuple[tuple[str, str], ...]
     mutant_queries: tuple[tuple[str, str], ...]
-    tla_safe_trace: tuple[str, ...]
-    tla_mutant_trace: tuple[str, ...]
 
 
 CORE_CASES: tuple[TriOracleCase, ...] = (
@@ -73,21 +72,23 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="ring_proof",
         lean_oracle="ring",
         cpp_diff_spec="tests/verification/property/dxmt9-ring-lean-differential-spec",
+        invariant_checked="full publish/flush/adopt/ack/finish cycle vs full-ring and fail-stop rejection",
         safe_queries=(
             ("cmd_init 4", "ok 0 0 0 0 0 0"),
             ("cmd_pub", "ok 1 0 0 0 0 0"),
-            ("cmd_adopt", "ok 1 1 0 0 0 0"),
-            ("cmd_finish", "ok 1 1 1 0 0 0"),
+            ("cmd_flush", "ok 1 0 0 1 0 0"),
+            ("cmd_adopt", "ok 1 1 0 1 0 0"),
+            ("cmd_ack", "ok 1 1 0 1 1 0"),
+            ("cmd_finish", "ok 1 1 1 1 1 0"),
         ),
         mutant_queries=(
             ("cmd_init 2", "ok 0 0 0 0 0 0"),
             ("cmd_pub", "ok 1 0 0 0 0 0"),
             ("cmd_pub", "ok 2 0 0 0 0 0"),
-            # Publishing into full ring without consumer drain must return err and keep producerSeq=2
             ("cmd_pub", "err 2 0 0 0 0 0"),
+            ("cmd_fail", "ok 2 0 0 0 0 1"),
+            ("cmd_adopt", "err 2 0 0 0 0 1"),
         ),
-        tla_safe_trace=("PePublish", "WorkerIngest", "GpuRetire", "WorkerSeeEmpty"),
-        tla_mutant_trace=("WorkerSeeEmpty", "WorkerArmSleep", "PePublish", "WorkerRecheckOrSleep[no-dekker]"),
     ),
     TriOracleCase(
         family="rings",
@@ -97,15 +98,15 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="ring_proof",
         lean_oracle="ring",
         cpp_diff_spec="tests/verification/property/dxmt9-ring-lean-differential-spec",
+        invariant_checked="deferred copy completion advances consumer cursor vs pending copy blocking overwrite",
         safe_queries=(
             ("upl_alloc 0 0 65536 4096 0", "1 0 0 4096 0"),
+            ("trk_def 4096 1 0 0 4096", "4096 1 4096 4096"),
         ),
         mutant_queries=(
-            # Requesting 4096 bytes when writeCursor is 65536 ahead of liveConsumer=0 must reject (0)
+            ("trk_note 0 0 0 0 4096", "4096 0 0 0"),
             ("upl_alloc 65536 0 65536 4096 0", "0 0 0 65536 0"),
         ),
-        tla_safe_trace=("Allocate", "CopyToGpu", "GpuRetire", "AdvanceConsumer"),
-        tla_mutant_trace=("Allocate", "OverwriteBeforeCopy"),
     ),
     TriOracleCase(
         family="rings",
@@ -115,15 +116,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="ring_proof",
         lean_oracle="ring",
         cpp_diff_spec="tests/verification/property/dxmt9-ring-lean-differential-spec",
+        invariant_checked="allocation allowed with free space vs rejected when exhausted before GPU completion",
         safe_queries=(
             ("uma_alloc 0 65536 256 0", "1 0 0 256"),
         ),
         mutant_queries=(
-            # Exhausted ring without GPU completion advance must reject allocation (0)
             ("uma_alloc 65536 65536 256 0", "0 0 0 65536"),
         ),
-        tla_safe_trace=("AllocConst", "BindDraw", "GpuComplete", "Reclaim"),
-        tla_mutant_trace=("AllocConst", "ReclaimBeforeGpuComplete"),
     ),
     TriOracleCase(
         family="rings",
@@ -133,16 +132,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="buffer_rename_ring",
         lean_oracle="ring",
         cpp_diff_spec="tests/verification/property/dxmt9-ring-lean-differential-spec",
+        invariant_checked="ren_select reuses completed slot 1 vs refuses reuse when all slots remain in-flight",
         safe_queries=(
-            ("bump_align 300 256", "some 512"),
-            ("bump_nextcap 65536 65536 1048576 4096", "131072"),
+            ("ren_select 0 10 2 15 0 8 0", "1 1"),
         ),
         mutant_queries=(
-            # Non-power-of-two alignment must fail closed (none)
-            ("bump_align 300 3", "none"),
+            ("ren_select 0 5 2 10 0 12 0", "2 2"),
         ),
-        tla_safe_trace=("DiscardRename", "Draw", "GpuComplete", "ReuseBacking"),
-        tla_mutant_trace=("DiscardRename", "Draw", "ReuseInFlightBacking"),
     ),
     TriOracleCase(
         family="direct_wire",
@@ -152,20 +148,18 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="direct_state",
         lean_oracle="state",
         cpp_diff_spec="tests/verification/property/dxmt9-state-lean-differential-spec",
+        invariant_checked="same-pass PSO dedup returns 0 vs pass reopen forces re-emit returning 1",
         safe_queries=(
             ("sh_reset", "ok"),
             ("sh_pso 42", "1"),
             ("sh_pso 42", "0"),
-            ("sh_reset", "ok"),
-            ("sh_pso 42", "1"),
         ),
         mutant_queries=(
-            # After pass reopen (sh_reset), rebinding the same PSO must emit (1), never skip (0)
+            ("sh_reset", "ok"),
+            ("sh_pso 42", "1"),
             ("sh_reset", "ok"),
             ("sh_pso 42", "1"),
         ),
-        tla_safe_trace=("BeginPass", "BindPso", "EndPass", "ReopenPass", "RebindPso"),
-        tla_mutant_trace=("BeginPass", "BindPso", "EndPass", "ReopenPass[skip-dirty]"),
     ),
     TriOracleCase(
         family="direct_wire",
@@ -175,21 +169,18 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="direct_binding_shadow",
         lean_oracle="state",
         cpp_diff_spec="tests/verification/property/dxmt9-state-lean-differential-spec",
+        invariant_checked="const shadow dedup returns 0 vs invalidated shadow must re-emit returning 1",
         safe_queries=(
             ("sh_reset", "ok"),
             ("sh_const 0 100 0", "1"),
             ("sh_const 0 100 0", "0"),
-            ("sh_inv_consts 0", "ok"),
-            ("sh_const 0 100 0", "1"),
         ),
         mutant_queries=(
-            # Invalidated shadow must emit full bind (1), never dedup (0)
             ("sh_reset", "ok"),
+            ("sh_const 0 100 0", "1"),
             ("sh_inv_consts 0", "ok"),
             ("sh_const 0 100 0", "1"),
         ),
-        tla_safe_trace=("BindConst", "DedupConst", "InvalidateOnReopen", "RebindConst"),
-        tla_mutant_trace=("BindConst", "PassReopen[stale-shadow]", "SkipBind"),
     ),
     TriOracleCase(
         family="direct_wire",
@@ -199,19 +190,17 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="d3dbc_msl_lowering",
         lean_oracle="state",
         cpp_diff_spec="tests/verification/property/dxmt9-state-lean-differential-spec",
+        invariant_checked="published PSO key hits memo vs unpublished key returns none",
         safe_queries=(
             ("memo_clear", "ok"),
             ("memo_insert 1 77 9001 0", "ok"),
             ("memo_find 1 77", "some 9001 0"),
         ),
         mutant_queries=(
-            # Missing / unpublished key must return none, never alias another bucket
             ("memo_clear", "ok"),
             ("memo_insert 1 77 9001 0", "ok"),
             ("memo_find 1 78", "none"),
         ),
-        tla_safe_trace=("CompileOk", "PublishMemo", "LookupHit"),
-        tla_mutant_trace=("CompileFail", "PublishFailedSlot"),
     ),
     TriOracleCase(
         family="pass_tbdr",
@@ -221,15 +210,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pass_store_elision",
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
+        invariant_checked="non-clobbering draw preserves color write count=1 vs back-to-back clear reduces to count=0",
         safe_queries=(
             ("pass_reduce 1 777 C 0 5 R 0 0 0 1 99 C 0 9", "2 1 1 9 20 30 40"),
         ),
         mutant_queries=(
-            # Live clear followed by non-clobbering draw must preserve color write count (>=1)
-            ("pass_reduce 1 777 C 0 5 R 0 0 0 1 99 C 0 9", "2 1 1 9 20 30 40"),
+            ("pass_reduce 1 777 C 0 5 C 0 9", "1 0 1 9 20 30 40"),
         ),
-        tla_safe_trace=("OpenPass", "Draw", "ChunkEndStoreKeep"),
-        tla_mutant_trace=("OpenPass", "Draw", "ChunkEndDiscard"),
     ),
     TriOracleCase(
         family="pass_tbdr",
@@ -239,19 +226,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pass_store_elision",
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
+        invariant_checked="intervening barrier prevents collapsing clear+draw into 2 ops (keeps 4 ops)",
         safe_queries=(
-            ("tbdr_subres 0 0", "1"),
-            ("tbdr_subres 1 0", "2"),
-            ("pass_replay_gate 0 1 1", "0 0"),
+            ("pass_reduce 1 777 C 0 5 B 0 0 R 0 0 0 1 99 C 0 9", "4 1 1 9 20 30 40"),
         ),
         mutant_queries=(
-            # Distinct subresources map to distinct non-overlapping bits (1 vs 2)
-            ("tbdr_subres 2 0", "4"),
-            # Query-bearing islands always block subpass replay (1)
-            ("pass_replay_gate 1 0 1", "1 1"),
+            ("pass_reduce 1 777 C 0 5 R 0 0 0 1 99 C 0 9", "2 1 1 9 20 30 40"),
         ),
-        tla_safe_trace=("RenderRT", "SampleRT", "StoreKeep"),
-        tla_mutant_trace=("RenderRT", "IgnoreInterveningSample", "StoreDontCare"),
     ),
     TriOracleCase(
         family="lifetime",
@@ -261,6 +242,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="resource_lifetime_reclaim",
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
+        invariant_checked="reclaim allowed once completedSeq>=lastUseSeq vs blocked while in-flight",
         safe_queries=(
             ("life_reclaim 1 5 5", "1"),
             ("wl_reset", "0"),
@@ -268,11 +250,8 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
             ("wl_end 1", "1"),
         ),
         mutant_queries=(
-            # Destroyed resource with lastUse=5 > completed=4 MUST NOT reclaim (0)
             ("life_reclaim 1 5 4", "0"),
         ),
-        tla_safe_trace=("MarkUse", "Destroy", "GpuComplete", "Reclaim"),
-        tla_mutant_trace=("MarkUse", "Destroy", "PrematureReclaim"),
     ),
     TriOracleCase(
         family="queries",
@@ -282,17 +261,14 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="query_lifecycle",
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
+        invariant_checked="completed receipt returns ready (1) vs in-flight (0) and terminated (3)",
         safe_queries=(
             ("qry_receipt 5 5 5 0", "1"),
         ),
         mutant_queries=(
-            # In-flight query (captured=5, admitted=5, replayed=4) MUST NOT report ready (0)
             ("qry_receipt 5 5 4 0", "0"),
-            # Terminated query reports terminated/failed (3), never ready (1)
             ("qry_receipt 5 5 5 1", "3"),
         ),
-        tla_safe_trace=("IssueEnd", "Admit", "ReplayComplete", "ReadReady"),
-        tla_mutant_trace=("IssueEnd", "Admit", "ReadWithoutCompletion"),
     ),
     TriOracleCase(
         family="queries",
@@ -302,6 +278,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="query_lifecycle",
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
+        invariant_checked="matching epoch emits hint and arms cut vs stale epoch suppresses both",
         safe_queries=(
             ("qry_stall_reset 2", "ok"),
             ("qry_stall_pending 1 1", "ok"),
@@ -311,17 +288,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
             ("qry_budget_draw 1 7", "1 0 0"),
         ),
         mutant_queries=(
-            # Epoch change must suppress hint (0) even after pending flush
             ("qry_stall_reset 2", "ok"),
             ("qry_stall_pending 1 1", "ok"),
             ("qry_stall_end 1", "0"),
-            # Stale epoch on budget beforeDraw must reject cut (0) and reset phase
             ("qry_budget_reset", "ok"),
             ("qry_budget_end 1 7", "1 1 1"),
             ("qry_budget_draw 1 8", "0 0 0"),
         ),
-        tla_safe_trace=("NotePending", "AdmitEnd", "ArmBudget", "DrawCut"),
-        tla_mutant_trace=("NotePending", "EpochChange", "EmitStaleHint"),
     ),
     TriOracleCase(
         family="present",
@@ -331,15 +304,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="present_wsi_tokens",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="D3D9Ex reset succeeds vs base D3D9 reset blocked while default-pool resources remain",
         safe_queries=(
             ("DEV_LIFE 1 1 1 0 1 3", "0 2 2 0 0 0"),
         ),
         mutant_queries=(
-            # Base D3D9 Reset while unreleased default-pool resources remain must fail closed
             ("DEV_LIFE 0 2 0 0 1 1", "3 3 2 0 1 1"),
         ),
-        tla_safe_trace=("AdmitDraw", "BeginReset", "GpuComplete", "ReclaimOldBacking", "PublishResetEpoch"),
-        tla_mutant_trace=("AdmitDraw", "BeginReset", "PrematureReclaim"),
     ),
     TriOracleCase(
         family="pass_tbdr",
@@ -349,15 +320,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pass_store_elision",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="satisfied waitedEpoch=5 elides wait vs stale waitedEpoch=4 requires wait and device visibility",
         safe_queries=(
-            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 4 1", "0 0 0 1 1"),
-        ),
-        mutant_queries=(
-            # Once waitedEpoch catches up to hazardEpoch (5 == 5), barrier wait elides cleanly
             ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 5 1", "0 0 0 0 0"),
         ),
-        tla_safe_trace=("ProducerWrite", "WaitProducerBarrier", "ConsumerRead"),
-        tla_mutant_trace=("ProducerWrite", "SkipRawWait", "ConsumerReadHazard"),
+        mutant_queries=(
+            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 4 1", "0 0 0 1 1"),
+        ),
     ),
     TriOracleCase(
         family="pass_tbdr",
@@ -367,15 +336,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pass_store_elision",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="satisfied deferred epoch=3 elides wait vs stale epoch=2 forces wait and visibility",
         safe_queries=(
-            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 3 2 1", "0 0 0 1 1"),
+            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 3 3 1", "0 0 0 0 0"),
         ),
         mutant_queries=(
-            # Execution-only WAR barrier (isWriteHazard=0) reports needsDeviceVisibility=0
-            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 3 2 0", "0 0 0 1 0"),
+            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 3 2 1", "0 0 0 1 1"),
         ),
-        tla_safe_trace=("BindUnsampledWritable", "ConsumeDeferredOnDraw", "PassTransition"),
-        tla_mutant_trace=("WriteAliasedSurface", "BindUnsampledWritable", "ConsumeDeferredOnDraw[skip-wait]"),
     ),
     TriOracleCase(
         family="pass_tbdr",
@@ -385,15 +352,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="tbdr_chunk_certified",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="RAW/WAW barrier clears written+read sets vs WAR barrier preserves written set",
         safe_queries=(
             ("COMPUTE_COALESCE 0 1 0", "1 2 1 1"),
         ),
         mutant_queries=(
-            # WAR barrier (kind=1) clears read set (1) while preserving written set (0)
             ("COMPUTE_COALESCE 1 0 1", "0 1 0 1"),
         ),
-        tla_safe_trace=("WriteZeroSubmask", "ReadSameTex", "WriteAfterRead", "CloseEncoder"),
-        tla_mutant_trace=("WriteZeroSubmask", "ReadSameTex[skip-raw-waw-barrier]"),
     ),
     TriOracleCase(
         family="lifetime",
@@ -403,15 +368,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="resource_lifetime_reclaim",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="promoted Private allows residency/sRGB view vs memoryless blocks both",
         safe_queries=(
-            ("MEMLESS_PROMOTE 0 1 1 1 0 0 1 1 1 1 3 5", "1 0 0 7 5"),
-        ),
-        mutant_queries=(
-            # After promotion (isMemoryless=0), Private texture registers in residency and allows sRGB view
             ("MEMLESS_PROMOTE 0 1 1 1 0 0 1 1 1 0 7 5", "1 1 1 7 7"),
         ),
-        tla_safe_trace=("AttemptResidencyAdd", "AttemptViewCreate", "PromoteToPrivate"),
-        tla_mutant_trace=("AttemptResidencyAdd[register-memoryless-residency]"),
+        mutant_queries=(
+            ("MEMLESS_PROMOTE 0 1 1 1 0 0 1 1 1 1 3 5", "1 0 0 7 5"),
+        ),
     ),
     TriOracleCase(
         family="present",
@@ -421,15 +384,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="ring_lifecycle",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="quiescent WSI frame slot allows release/recycle vs active presenting slot blocks release",
         safe_queries=(
             ("WSI_LIFE 1 0 0 0 1 0 1 1 2 3 1 1 0 0", "0 0 1 1 1 0 0 0"),
         ),
         mutant_queries=(
-            # Live slot (liveMembers=1) must not recycle even when seq <= completed
-            ("TEX_HEAP_PRES 1 4 0 -1 0 1 0 4096 0 0 1 5 5", "5 0 1 0 2 0"),
+            ("WSI_LIFE 1 0 0 0 1 0 1 1 2 3 1 0 0 0", "0 0 1 1 0 0 0 0"),
         ),
-        tla_safe_trace=("PublishSlot", "BeginPresent", "FinishPresent", "RecycleSlot"),
-        tla_mutant_trace=("PublishSlot", "BeginPresent", "RecycleWhilePresenting"),
     ),
     TriOracleCase(
         family="direct_wire",
@@ -439,17 +400,14 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="d3dbc_msl_lowering",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="production clean epoch admits archive vs debug override and mismatched epoch reject",
         safe_queries=(
             ("PSO_ARCH_CACHE 1 1 1 1 10 10 0", "1 1 1"),
         ),
         mutant_queries=(
-            # Non-production debug override disables archive admission (0)
             ("PSO_ARCH_CACHE 3 1 1 1 10 10 0", "0 1 1"),
-            # Mismatched epoch invalidates cached snapshot (0)
             ("PSO_ARCH_CACHE 1 1 1 2 10 10 0", "1 1 0"),
         ),
-        tla_safe_trace=("WriteTempArchive", "AtomicRename", "ReclaimDelta"),
-        tla_mutant_trace=("WriteInPlaceNonAtomic", "CorruptReaderObservation"),
     ),
     TriOracleCase(
         family="lifetime",
@@ -459,15 +417,13 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="resource_lifetime_reclaim",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="empty heap with completedSeq>=lastUsedSeq reclaims vs in-flight heap rejects reclaim",
         safe_queries=(
             ("TEX_HEAP_PRES 1 4 0 -1 0 1 0 4096 0 0 0 5 5", "5 0 1 0 2 1"),
         ),
         mutant_queries=(
-            # Empty heap whose lastUsedSeq=5 > completedSeq=4 must not reclaim (0)
             ("TEX_HEAP_PRES 1 4 0 -1 0 1 0 4096 0 0 0 5 4", "5 0 1 0 2 0"),
         ),
-        tla_safe_trace=("MigrateTexture", "ReleaseLastMember", "GpuComplete", "ReclaimHeap"),
-        tla_mutant_trace=("ReleaseLastMember", "PrematureHeapReclaim"),
     ),
     TriOracleCase(
         family="pe",
@@ -477,10 +433,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pe_recorder_stateblock",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="matching epoch and valid opcode/size passes codec vs stale epoch/bad opcode rejects",
         safe_queries=(("FLAT_CODEC 1 8 32 100 112 1 5 2 6", "24 1 1 1"),),
         mutant_queries=(("FLAT_CODEC 24 6 16 100 200 1 0 2 6", "24 0 0 0"),),
-        tla_safe_trace=("RecordChunk", "SealChunk", "CommitEpoch", "Consume"),
-        tla_mutant_trace=("RecordChunk", "StaleEpochConsume"),
     ),
     TriOracleCase(
         family="pe",
@@ -490,10 +445,15 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pe_recorder_stateblock",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
-        safe_queries=(("SB_RS_SCOPE 168", "1"),),
-        mutant_queries=(("SB_RS_SCOPE 28", "2"),),
-        tla_safe_trace=("BeginSB", "RecordRS", "EndSB", "ApplySB"),
-        tla_mutant_trace=("BeginSB", "FailCapture[no-poison]", "ApplySB"),
+        invariant_checked="tracked RS/category scopes accepted vs invalid/untracked RS and category return None (0)",
+        safe_queries=(
+            ("SB_RS_SCOPE 168", "1"),
+            ("SB_CAT_SCOPE 6", "2"),
+        ),
+        mutant_queries=(
+            ("SB_RS_SCOPE 999", "0"),
+            ("SB_CAT_SCOPE 99", "0"),
+        ),
     ),
     TriOracleCase(
         family="pe",
@@ -503,10 +463,15 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pe_recorder_stateblock",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
-        safe_queries=(("SB_DEF_RS 7 1 1115684864", "1"),),
-        mutant_queries=(("SB_DEF_RS 14 0 0", "1"),),
-        tla_safe_trace=("CaptureDefaults", "MutateLive", "ApplyCaptured"),
-        tla_mutant_trace=("CaptureDefaults", "StaleApply"),
+        invariant_checked="autoDepthStencil=1 / stage-0 defaults differ cleanly from autoDepthStencil=0 / stage-1 defaults",
+        safe_queries=(
+            ("SB_DEF_RS 7 1 1115684864", "1"),
+            ("SB_DEF_TSS 0 1", "4"),
+        ),
+        mutant_queries=(
+            ("SB_DEF_RS 7 0 1115684864", "0"),
+            ("SB_DEF_TSS 1 1", "1"),
+        ),
     ),
     TriOracleCase(
         family="pe",
@@ -516,10 +481,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="com_slots_lease",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="matching acquire/release transfers parent ref cleanly vs zero-ref release blocks double-decrement",
         safe_queries=(("COM_DUAL 1 0 1 0 1 0 1", "0 0 0 1 1 1 1 1 0 1"),),
         mutant_queries=(("COM_DUAL 0 0 1 0 1 0 1", "0 0 0 0 0 0 1 1 0 1"),),
-        tla_safe_trace=("AcquireChild", "ReleaseChild", "ReleaseParent", "Destroy"),
-        tla_mutant_trace=("AcquireChild", "DoubleDecrementParent"),
     ),
     TriOracleCase(
         family="tracing",
@@ -529,10 +493,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="queue_mipmap_tracing",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="quiescent artifact allows eviction/reuse (1) vs liveOwner=1 blocks reuse (0)",
         safe_queries=(("TRACE_HR 100 105 10 0 0 0", "1 1 0 0 1"),),
-        mutant_queries=(("TRACE_HR 120 105 10 1 0 57005", "0 0 11 2147500037 0"),),
-        tla_safe_trace=("StartSession", "SealSession", "DrainReaders", "ReuseSession"),
-        tla_mutant_trace=("StartSession", "SealSession", "ReuseBeforeQuiescence"),
+        mutant_queries=(("TRACE_HR 100 105 10 0 1 0", "1 0 0 0 1"),),
     ),
     TriOracleCase(
         family="tracing",
@@ -542,10 +505,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="queue_mipmap_tracing",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="causal publication bracket accepted (1) vs tsA > tsB + unc rejected (0)",
         safe_queries=(("TRACE_HR 100 105 10 0 0 0", "1 1 0 0 1"),),
-        mutant_queries=(("TRACE_HR 120 105 10 1 0 57005", "0 0 11 2147500037 0"),),
-        tla_safe_trace=("FillBatch", "PublishBatch", "ConsumeBatch", "RecycleBatch"),
-        tla_mutant_trace=("FillBatch", "EarlyPublication"),
+        mutant_queries=(("TRACE_HR 120 105 10 0 0 0", "0 1 0 0 1"),),
     ),
     TriOracleCase(
         family="tracing",
@@ -555,10 +517,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="queue_mipmap_tracing",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="zero refCount allows retirement (1) vs non-zero refCount=2 blocks early retirement (0)",
         safe_queries=(("TRACE_HR 100 105 10 0 0 0", "1 1 0 0 1"),),
-        mutant_queries=(("TRACE_HR 120 105 10 1 0 57005", "0 0 11 2147500037 0"),),
-        tla_safe_trace=("SubmitTicket", "GpuComplete", "ConsumeReaders", "Retire"),
-        tla_mutant_trace=("SubmitTicket", "EarlyRetire"),
+        mutant_queries=(("TRACE_HR 100 105 10 2 0 0", "1 0 0 0 1"),),
     ),
     TriOracleCase(
         family="present",
@@ -568,10 +529,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="present_wsi_tokens",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="valid frame latency 3 accepted vs out-of-range latency 31 rejected",
         safe_queries=(("MAX_FRAME_LATENCY 3", "1 3"),),
         mutant_queries=(("MAX_FRAME_LATENCY 31", "0 0"),),
-        tla_safe_trace=("SubmitPresent", "ThrottleAtLatency", "CompletePresent"),
-        tla_mutant_trace=("SubmitPresent", "StalledPresentComplete"),
     ),
     TriOracleCase(
         family="present",
@@ -581,10 +541,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="present_wsi_tokens",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="first quiescent release succeeds vs already-released surface rejects double release",
         safe_queries=(("WSI_LIFE 0 1 1 1 1 0 1 100 200 300 1 1 0 1", "1 1 1 1 1 1 0 1"),),
         mutant_queries=(("WSI_LIFE 0 1 1 1 1 0 1 100 200 300 1 1 1 1", "1 1 0 1 0 1 0 1"),),
-        tla_safe_trace=("AcquireLayer", "Quiesce", "ReleaseOnce"),
-        tla_mutant_trace=("AcquireLayer", "Quiesce", "DoubleRelease"),
     ),
     TriOracleCase(
         family="pass_tbdr",
@@ -594,10 +553,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pass_store_elision",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
-        safe_queries=(("MEMLESS_PROMOTE 0 1 1 1 0 0 1 1 1 1 3 5", "1 0 0 7 5"),),
-        mutant_queries=(("MEMLESS_PROMOTE 1 1 1 1 0 0 1 1 1 0 3 5", "0 1 1 0 5"),),
-        tla_safe_trace=("CreateMemoryless", "PromotePrivate", "LoadAttachment"),
-        tla_mutant_trace=("CreateMemoryless", "LoadWithoutPromote"),
+        invariant_checked="non-load memoryless needs no promote (0) vs load on memoryless requires promote (1)",
+        safe_queries=(("MEMLESS_PROMOTE 0 0 1 1 0 0 1 1 1 1 3 5", "0 0 0 0 5"),),
+        mutant_queries=(("MEMLESS_PROMOTE 0 1 1 1 0 0 1 1 1 1 3 5", "1 0 0 7 5"),),
     ),
     TriOracleCase(
         family="pass_tbdr",
@@ -607,10 +565,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pass_store_elision",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
-        safe_queries=(("TBDR_PASS 0 0 1 1 7 7 0 1 1 3 1 1 5 3 1", "1 6 1 1 1"),),
-        mutant_queries=(("TBDR_PASS 1 0 1 1 6 7 0 1 1 0 1 1 5 3 0", "0 0 0 1 0"),),
-        tla_safe_trace=("WritePass", "FenceDeviceVis", "ReadNextPass"),
-        tla_mutant_trace=("WritePass", "RawNoVisibility"),
+        invariant_checked="WAR execution-only omits device visibility (0) vs RAW write hazard requires device visibility (1)",
+        safe_queries=(("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 3 0", "0 0 0 1 0"),),
+        mutant_queries=(("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 3 1", "0 0 0 1 1"),),
     ),
     TriOracleCase(
         family="pass_tbdr",
@@ -620,10 +577,12 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="tbdr_chunk_certified",
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
-        safe_queries=(("pass_replay_gate 0 1 1", "0 0"),),
-        mutant_queries=(("pass_replay_gate 1 0 1", "1 1"),),
-        tla_safe_trace=("CheckDeps", "HoistShadow", "FuseSubpass"),
-        tla_mutant_trace=("HoistAcrossHazard",),
+        invariant_checked="hazard-free island allows hoist (0 1) vs hazard or query blocks hoist/replay (0 0 / 1 1)",
+        safe_queries=(("pass_replay_gate 0 0 1", "0 1"),),
+        mutant_queries=(
+            ("pass_replay_gate 0 1 1", "0 0"),
+            ("pass_replay_gate 1 0 1", "1 1"),
+        ),
     ),
     TriOracleCase(
         family="pass_tbdr",
@@ -633,10 +592,15 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="tbdr_chunk_certified",
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
-        safe_queries=(("tbdr_subres 0 0", "1"),),
-        mutant_queries=(("tbdr_subres 2 0", "4"),),
-        tla_safe_trace=("Subpass0WriteTile", "Subpass1ReadTile", "StoreLiveOut"),
-        tla_mutant_trace=("Subpass0WriteTile", "ElideLiveIntermediate"),
+        invariant_checked="opaque un-tested draw allows intermediate overwrite (1 1) vs alpha-blended/tested draw blocks elision (0 0)",
+        safe_queries=(
+            ("pass_blend_opaque 0 2 1 1 0 2 1 1", "1"),
+            ("pass_alpha_always 0 1", "1"),
+        ),
+        mutant_queries=(
+            ("pass_blend_opaque 1 5 6 1 0 2 1 1", "0"),
+            ("pass_alpha_always 1 5", "0"),
+        ),
     ),
     TriOracleCase(
         family="direct_wire",
@@ -646,10 +610,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="d3dbc_msl_lowering",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="Direct AIR and MSL cache keys map to distinct backend namespaces (1 vs 0)",
         safe_queries=(("PSO_ARCH_CACHE 1 1 5 5 123 123 0", "1 1 1"),),
         mutant_queries=(("PSO_ARCH_CACHE 1 0 5 5 123 123 0", "1 0 1"),),
-        tla_safe_trace=("KeyWithBackend", "LookupHit"),
-        tla_mutant_trace=("OmitBackendFromKey", "CrossBackendHit"),
     ),
     TriOracleCase(
         family="direct_wire",
@@ -659,10 +622,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="tbdr_chunk_certified",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
-        safe_queries=(("PSO_ARCH_CACHE 1 1 5 5 123 123 0", "1 1 1"),),
-        mutant_queries=(("PSO_ARCH_CACHE 65 0 5 6 123 123 0", "0 0 0"),),
-        tla_safe_trace=("ObserveFullClear", "AllowElision", "KeepOnRead"),
-        tla_mutant_trace=("ElideReadBeforeClear",),
+        invariant_checked="closed full-screen clear allows coalesce/discard (1 6) vs open pass partial rect keeps store (0 0)",
+        safe_queries=(("TBDR_PASS 0 0 1 1 7 7 0 1 1 3 1 1 5 3 1", "1 6 1 1 1"),),
+        mutant_queries=(("TBDR_PASS 1 0 1 1 7 7 1 1 1 3 1 1 5 3 1", "0 0 1 1 1"),),
     ),
     TriOracleCase(
         family="lifetime",
@@ -672,10 +634,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="resource_lifetime_reclaim",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        invariant_checked="DISCARD|NOOVERWRITE clears DISCARD safely vs READONLY|NOSYSLOCKWAIT preserves read-only scope",
         safe_queries=(("LOCK_FLAGS 12288", "4096 1 0 512"),),
         mutant_queries=(("LOCK_FLAGS 8208", "16 0 0 2048"),),
-        tla_safe_trace=("ValidateDest", "AcquireScope", "FlushPrePublish"),
-        tla_mutant_trace=("UseStaleDestination",),
     ),
 )
 
@@ -697,12 +658,40 @@ def _run_lean_queries(
     return True, "ok"
 
 
+def _validate_case_non_tautological(cases: tuple[TriOracleCase, ...]) -> list[str]:
+    errs: list[str] = []
+    seen_signatures: dict[tuple[str, tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]], str] = {}
+    for case in cases:
+        if not case.safe_queries or not case.mutant_queries:
+            errs.append(f"{case.model}: empty safe_queries or mutant_queries")
+            continue
+        if case.safe_queries == case.mutant_queries:
+            errs.append(f"{case.model}: tautological case (safe_queries == mutant_queries)")
+            continue
+        safe_verdicts = [exp for _, exp in case.safe_queries]
+        mut_verdicts = [exp for _, exp in case.mutant_queries]
+        if safe_verdicts == mut_verdicts:
+            errs.append(
+                f"{case.model}: tautological verdicts (safe and mutant expect identical replies {safe_verdicts})"
+            )
+            continue
+        sig = (case.lean_oracle, case.safe_queries, case.mutant_queries)
+        if sig in seen_signatures:
+            errs.append(
+                f"{case.model}: duplicate query signature already used by {seen_signatures[sig]}"
+            )
+            continue
+        seen_signatures[sig] = case.model
+    return errs
+
+
 def run_tri_oracle(
     repo_root: Path,
     build_dir: Path,
     live_tlc: bool = False,
     run_cpp: bool = False,
     strict: bool = False,
+    oracle_bin_dir: Path | None = None,
 ) -> tuple[int, dict]:
     tla_manifest = tomllib.loads((repo_root / "formal/tla/MANIFEST.toml").read_text(encoding="utf-8"))
     fuzz_manifest = tomllib.loads((repo_root / "tests/verification/fuzz/MANIFEST.toml").read_text(encoding="utf-8"))
@@ -713,10 +702,11 @@ def run_tri_oracle(
 
     clients: dict[str, LeanOracleClient] = {}
     for kind in ("ring", "state", "formal", "semantics"):
-        clients[kind] = LeanOracleClient(kind)
+        clients[kind] = LeanOracleClient(kind, bin_dir=oracle_bin_dir)
 
     results: list[dict] = []
-    errors: list[str] = []
+    errors: list[str] = _validate_case_non_tautological(CORE_CASES)
+    lean_unavailable = False
     cpp_executed: dict[str, str] = {}
 
     try:
@@ -727,6 +717,7 @@ def run_tri_oracle(
                 "domain": case.domain,
                 "counterexample": case.model + case.counterexample_suffix + ".cfg",
                 "ephyra_driver": case.ephyra_driver,
+                "invariant_checked": case.invariant_checked,
                 "tla_status": "pass",
                 "lean_status": "pass",
                 "cpp_status": "skipped",
@@ -763,10 +754,11 @@ def run_tri_oracle(
                     entry["tla_status"] = "fail"
                     errors.append(f"{case.model}: live TLC failed (rc={rc.returncode})")
 
-            # 2. Lean 4 oracle safe + mutant replay
+            # 2. Lean 4 oracle safe + mutant replay (never false-green when missing)
             client = clients[case.lean_oracle]
             if not client.available:
                 entry["lean_status"] = "unavailable"
+                lean_unavailable = True
                 if strict:
                     errors.append(f"{case.model}: Lean oracle binary missing ({client.binary})")
             else:
@@ -813,6 +805,16 @@ def run_tri_oracle(
         for scratch in (repo_root / "formal/tla").rglob("*_TTrace_*"):
             scratch.unlink(missing_ok=True)
 
+    if errors:
+        exit_code = 1
+        overall = "fail"
+    elif lean_unavailable:
+        exit_code = 77
+        overall = "skip"
+    else:
+        exit_code = 0
+        overall = "pass"
+
     receipt = {
         "schema": "dxmt9.tla_tri_oracle.v1",
         "mode": "live-tlc" if live_tlc else "offline-traces",
@@ -820,18 +822,18 @@ def run_tri_oracle(
         "run_cpp": run_cpp,
         "models_checked": len(results),
         "families_checked": len({r["family"] for r in results}),
-        "status": "pass" if not errors else "fail",
+        "status": overall,
         "errors": errors,
         "results": results,
     }
-    return (0 if not errors else 1), receipt
+    return exit_code, receipt
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline-traces", action="store_true", default=True,
-                      help="replay embedded canonical TLA+ traces against Lean 4 & C++ oracles (default)")
+                      help="replay safe/mutant queries against Lean 4 & C++ oracles (default)")
     mode.add_argument("--live-tlc", action="store_true",
                       help="also run live TLC on each core model")
     parser.add_argument("--build-dir", type=Path, default=REPO_ROOT / "build")

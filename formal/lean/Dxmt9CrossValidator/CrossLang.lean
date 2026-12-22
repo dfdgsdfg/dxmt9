@@ -9,6 +9,7 @@ import Dxmt9MslValidator.MslAbi
 import Dxmt9MslValidator.MslLang
 import Dxmt9MslValidator.Parser
 import Dxmt9MslValidator.MslValidator
+import Dxmt9MslValidator.OptValidator
 import Dxmt9D3dbcValidator.D3dbcDecode
 import Dxmt9D3dbcValidator.LowerValidator
 import Dxmt9TbdrValidator.TbdrLang
@@ -69,6 +70,7 @@ structure CrossBundle where
   subpassIdx : Option Nat := none
   serialIr : Option IrModule := none
   d3dbcTrace : Option LowerTrace := none
+  optTrace : Option ParsedOptTrace := none
   abiTrace : Option ParsedAbiTrace := none
   airTrace : Option ParsedTrace := none
   mslTrace : Option ParsedMslTrace := none

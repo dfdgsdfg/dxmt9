@@ -420,6 +420,9 @@ private:
 class SwapChain : public std::enable_shared_from_this<SwapChain> {
 public:
   SwapChain(std::shared_ptr<Device> owner, SwapChainHandle handle, PresentParameters params,
+            std::vector<std::shared_ptr<Surface>> backBuffers,
+            std::shared_ptr<Surface> depthStencil);
+  SwapChain(std::shared_ptr<Device> owner, SwapChainHandle handle, PresentParameters params,
             std::shared_ptr<Surface> backBuffer, std::shared_ptr<Surface> depthStencil);
   ~SwapChain();
 
@@ -428,7 +431,10 @@ public:
 
   SwapChainHandle handle() const noexcept { return handle_; }
   const PresentParameters& params() const noexcept { return params_; }
-  std::shared_ptr<Surface> backBuffer() const noexcept { return backBuffer_; }
+  std::shared_ptr<Surface> backBuffer(u32 index = 0u) const noexcept {
+    return index < backBuffers_.size() ? backBuffers_[index] : nullptr;
+  }
+  u32 backBufferCount() const noexcept { return static_cast<u32>(backBuffers_.size()); }
   std::shared_ptr<Surface> depthStencilSurface() const noexcept { return depthStencilSurface_; }
   std::shared_ptr<Device> device() const noexcept { return owner_.lock(); }
   bool displaySyncEnabled() const noexcept;
@@ -471,7 +477,7 @@ private:
   std::weak_ptr<dxmt9::Device> upperDevice_;
   SwapChainHandle handle_{};
   PresentParameters params_{};
-  std::shared_ptr<Surface> backBuffer_;
+  std::vector<std::shared_ptr<Surface>> backBuffers_;
   std::shared_ptr<Surface> depthStencilSurface_;
   std::unique_ptr<dxmt9::Presenter> presenter_{};
   std::shared_ptr<dxmt9::HeadlessPresentOutput> headlessOutput_{};
@@ -514,7 +520,7 @@ public:
   [[nodiscard]] std::shared_ptr<SwapChain> createAdditionalSwapChain(
       const PresentParameters& params);
   std::shared_ptr<SwapChain> swapChain(size_t index = 0) const;
-  size_t swapChainCount() const noexcept { return swapChains_.size(); }
+  size_t swapChainCount() const noexcept;
   HResult testCooperativeLevel() const;
   HResult checkDeviceState() const;
   HResult resetEx(const PresentParameters& params, const DisplayModeEx* fullscreenMode = nullptr);
@@ -637,6 +643,7 @@ private:
   std::vector<std::weak_ptr<Texture>> textures_;
   std::vector<std::weak_ptr<Surface>> surfaces_;
   std::vector<std::shared_ptr<SwapChain>> swapChains_;
+  std::vector<std::weak_ptr<SwapChain>> additionalSwapChains_;
   std::shared_ptr<Query> activeOcclusionQuery_;
   query::OcclusionScopeRef activeGpuOcclusionScope_;
   u64 activeOcclusionCount_ = 0;

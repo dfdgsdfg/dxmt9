@@ -117,3 +117,45 @@ expect_max_vs_stack_ops = 0
 expect_max_fs_stack_ops = 0
 expect_max_fs_sample_mask_ops = 0
 expect_max_fs_zs_emit_ops = 0
+
+[[case]]
+id = "dxmt9_vs30_sincos_sat_opaque_air"
+kind = "dxmt9-translated-air"
+status = "active"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4", "R-CORE-SHADER-8.12"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_vs_stack_ops = 0
+expect_max_fs_stack_ops = 0
+expect_max_vs_uniform_halves = 500
+expect_max_fs_uniform_halves = 500
+expect_max_fs_sample_mask_ops = 0
+expect_max_fs_zs_emit_ops = 0
+
+[[case]]
+id = "dxmt9_ps20_alphatest_sample_mask_air"
+kind = "dxmt9-translated-air"
+status = "active"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4", "R-CORE-SHADER-8.12"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_vs_stack_ops = 0
+expect_max_fs_stack_ops = 0
+expect_max_vs_uniform_halves = 500
+expect_max_fs_uniform_halves = 500
+expect_min_fs_sample_mask_ops = 1
+expect_max_fs_zs_emit_ops = 0
+
+[[case]]
+id = "dxmt9_ffp_opaque_earlyz_air"
+kind = "dxmt9-ffp-air"
+status = "active"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4", "R-CORE-SHADER-8.12"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_vs_stack_ops = 0
+expect_max_fs_stack_ops = 0
+expect_max_vs_uniform_halves = 500
+expect_max_fs_uniform_halves = 500
+expect_max_fs_sample_mask_ops = 0
+expect_max_fs_zs_emit_ops = 0

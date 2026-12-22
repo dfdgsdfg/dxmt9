@@ -21,6 +21,7 @@
 #include "dxmt9/core.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "pipeline/dxmt9_pipeline_cache_internal.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;
@@ -83,6 +84,7 @@ void testDefaultBlendDescriptor() {
 
 void testBlendOpSubtractAppliesToRgb() {
   DrawDesc desc{};
+  desc.rs.values[RS_ALPHABLEND_ENABLE] = 1u;
   desc.rs.values[RS_BLEND_OP] = static_cast<u32>(BlendOp::Subtract);
 
   const auto keys = makeBlend(makeFixture(desc).hot);
@@ -95,6 +97,7 @@ void testBlendOpSubtractAppliesToRgb() {
 
 void testSeparateAlphaLaneFullyOverrides() {
   DrawDesc desc{};
+  desc.rs.values[RS_ALPHABLEND_ENABLE] = 1u;
   desc.rs.values[RS_SEPARATE_ALPHA_BLEND_ENABLE] = 1u;
   desc.rs.values[RS_BLEND_OP] = static_cast<u32>(BlendOp::Add);
   desc.rs.values[RS_BLEND_OP_ALPHA] = static_cast<u32>(BlendOp::Max);
@@ -121,6 +124,7 @@ void testSeparateAlphaLaneFullyOverrides() {
 void testSeparateAlphaGateHonored() {
   DrawDesc desc{};
   // Alpha-family states set but the gate is off — they must be ignored.
+  desc.rs.values[RS_ALPHABLEND_ENABLE] = 1u;
   desc.rs.values[RS_SEPARATE_ALPHA_BLEND_ENABLE] = 0u;
   desc.rs.values[RS_BLEND_OP] = static_cast<u32>(BlendOp::RevSubtract);
   desc.rs.values[RS_BLEND_OP_ALPHA] = static_cast<u32>(BlendOp::Max);
@@ -170,6 +174,7 @@ void testPipelineKeyDifferentiatesBlendOps() {
   // Distinct blend ops must land on distinct keys so the pipeline-cache
   // does not alias different blend semantics into one PSO.
   DrawDesc baseDesc{};
+  baseDesc.rs.values[RS_ALPHABLEND_ENABLE] = 1u;
   baseDesc.rs.values[RS_BLEND_OP] = static_cast<u32>(BlendOp::Add);
   DrawDesc subDesc = baseDesc;
   subDesc.rs.values[RS_BLEND_OP] = static_cast<u32>(BlendOp::Subtract);
@@ -203,6 +208,60 @@ void testShaderSourceDebugEnvDefaultMatchesDefaultVsOutTrim() {
         "makeShaderSourceDebugEnvKey distinguishes trimUnusedVaryings on vs off");
 }
 
+void testDisabledBlendCanonicalizesOpsAndFactors() {
+  DrawDesc desc{};
+  desc.rs.values[RS_ALPHABLEND_ENABLE] = 0u;
+  desc.rs.values[RS_SEPARATE_ALPHA_BLEND_ENABLE] = 1u;
+  desc.rs.values[RS_BLEND_OP] = static_cast<u32>(BlendOp::Subtract);
+  desc.rs.values[RS_BLEND_OP_ALPHA] = static_cast<u32>(BlendOp::Max);
+  desc.rs.values[RS_SRC_BLEND] = static_cast<u32>(BlendFactor::SrcAlpha);
+  desc.rs.values[RS_DEST_BLEND] = static_cast<u32>(BlendFactor::InvSrcAlpha);
+  desc.rs.values[RS_SRC_BLEND_ALPHA] = static_cast<u32>(BlendFactor::One);
+  desc.rs.values[RS_DEST_BLEND_ALPHA] = static_cast<u32>(BlendFactor::One);
+
+  const auto keys = makeBlend(makeFixture(desc).hot);
+  check(!keys[0].blendingEnabled, "disabled blend clears blendingEnabled");
+  checkEq(keys[0].rgbBlendOperation, static_cast<u32>(BlendOp::Add),
+          "disabled blend canonicalizes RGB op to Add");
+  checkEq(keys[0].alphaBlendOperation, static_cast<u32>(BlendOp::Add),
+          "disabled blend canonicalizes alpha op to Add");
+  checkEq(keys[0].sourceRGBBlendFactor, static_cast<u32>(BlendFactor::One),
+          "disabled blend canonicalizes src RGB factor to One");
+  checkEq(keys[0].destinationRGBBlendFactor, static_cast<u32>(BlendFactor::Zero),
+          "disabled blend canonicalizes dst RGB factor to Zero");
+  checkEq(keys[0].sourceAlphaBlendFactor, static_cast<u32>(BlendFactor::One),
+          "disabled blend canonicalizes src alpha factor to One");
+  checkEq(keys[0].destinationAlphaBlendFactor, static_cast<u32>(BlendFactor::Zero),
+          "disabled blend canonicalizes dst alpha factor to Zero");
+}
+
+void testFfpPixelBackendIdentityIncludesTexTransformFlags() {
+  FfpPixelKey pkA{};
+  FfpPixelKey pkB{};
+  pkA.stages[0].texTransformFlags = 0u;
+  pkB.stages[0].texTransformFlags = 2u;
+  ShaderRef psA{.payload = ShaderRef::FfpPixelPayload{pkA}};
+  ShaderRef psB{.payload = ShaderRef::FfpPixelPayload{pkB}};
+  check(dxmt9::pipeline::detail::makeBackendShaderIdentityHash(psA) !=
+            dxmt9::pipeline::detail::makeBackendShaderIdentityHash(psB),
+        "hashFfpPixelBackendIdentity must distinguish texTransformFlags");
+}
+
+void testDirectShaderVariantKeyDoesNotXorCancel() {
+  FfpPixelKey pkA{};
+  ShaderRef psA{.payload = ShaderRef::FfpPixelPayload{pkA}};
+  dxmt9::pipeline::DirectShaderVariantKeyInput inA{};
+  inA.pixelShader = psA;
+  inA.clipPlaneMask = 0u;
+  inA.fvf = 0u;
+  dxmt9::pipeline::DirectShaderVariantKeyInput inB = inA;
+  inB.clipPlaneMask = 1u;
+  inB.fvf = 1u;
+  check(dxmt9::pipeline::makeDirectShaderVariantKey(inA).hash !=
+            dxmt9::pipeline::makeDirectShaderVariantKey(inB).hash,
+        "DirectShaderVariantKey hash must not collide on XOR-canceling fields");
+}
+
 }  // namespace
 
 int main() {
@@ -214,6 +273,9 @@ int main() {
     testBlendOpMetalMapping();
     testPipelineKeyDifferentiatesBlendOps();
     testShaderSourceDebugEnvDefaultMatchesDefaultVsOutTrim();
+    testDisabledBlendCanonicalizesOpsAndFactors();
+    testFfpPixelBackendIdentityIncludesTexTransformFlags();
+    testDirectShaderVariantKeyDoesNotXorCancel();
   } catch (const TestFailure& failure) {
     std::cerr << "blend_op_family_spec failed: " << failure.what() << '\n';
     return 1;

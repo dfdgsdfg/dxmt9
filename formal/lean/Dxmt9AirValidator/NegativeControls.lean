@@ -516,27 +516,33 @@ theorem pos_and_neg_pow_neg_three_halves_sym :
     let x : SymS := .leaf (.input 0 0)
     let irPow : SymS := symIrBinaryLane .fastMath .pow .float32 x (sF32 bitsNegThreeHalvesF32)
     let r : SymS := mkRsq (.un .fabs x)
-    let airGood : SymS := mkFmul .fastMath true (mkFmul .fastMath true r r) r
-    let airTrunc : SymS := mkFmul .fastMath true r r
+    let airGood : SymS := mkFmul .fastMath false (mkFmul .fastMath false r r) r
+    let airTrunc : SymS := mkFmul .fastMath false r r
     (airGood == irPow) = true ∧ (airTrunc == irPow) = false := by
   decide
 
-private def mkMinimalBcFixture (retArg : Nat) (calleeName : String) (phiPred : Nat) :
+private def mkMinimalBcFixture (retArg : Nat) (calleeName : String) (phiPred : Nat)
+    (callFlag : Nat := 32768) (fmStr : String := "air.compile.fast_math_enable")
+    (fragNode : List Nat := [13, 22, 23]) (vattrs : List DecodedMetallibAttr := []) :
     DecodedMetallib × DecodedBcModule × AirModule :=
   let types : Array DecodedBcType := #[
     { code := 2, ops := [] },            -- 0: void
     { code := 3, ops := [] },            -- 1: float
-    { code := 13, ops := [0, 1] },       -- 2: { float }
+    { code := 18, ops := [1, 1] },       -- 2: packed { float }
     { code := 21, ops := [0, 2] },       -- 3: { float } ()
-    { code := 21, ops := [0, 1, 1] }     -- 4: float (float)
+    { code := 21, ops := [0, 1, 1] },    -- 4: float (float)
+    { code := 7, ops := [32] },          -- 5: i32
+    { code := 8, ops := [3, 0] }         -- 6: ptr(fnType 3, 0)
   ]
   let mtlb : DecodedMetallib := {
-    functions := [{ name := "fragmentMain", stage := 1, hash := ByteArray.empty, mdSize := 0 }]
+    functions := [{ name := "fragmentMain", stage := 1, hash := ByteArray.empty, mdSize := 0,
+                    vertexAttrs := vattrs }]
     paddedBitcode := ByteArray.empty
     rawBitcode := ByteArray.empty
   }
   let bc : DecodedBcModule := {
-    ident := "dxmt9"
+    ident := "dxmt9-air-cleanroom"
+    identEpoch := some 0
     version := 2
     triple := "air64-apple-macosx14.0.0"
     types := types
@@ -545,35 +551,86 @@ private def mkMinimalBcFixture (retArg : Nat) (calleeName : String) (phiPred : N
       { strOff := 0, strLen := 0, name := "fragmentMain", fnTypeId := 3, isProto := false },
       { strOff := 0, strLen := 0, name := calleeName, fnTypeId := 4, isProto := true }
     ]
-    constants := #[.cUndef 2, .cFloat 1 0x3f800000]
+    constants := #[
+      .cUndef 2, .cFloat 1 0x3f800000,
+      .cInt 5 2, .cInt 5 6, .cInt 5 0, .cInt 5 3, .cInt 5 1
+    ]
     blocks := #[[
-      .phi 4 1 [(3, phiPred)],
-      .standard true (some 5) 34 [0, 32768, 4, 1, 4],
-      .standard true (some 6) 27 [2, 5, 0],
+      .phi 9 1 [(8, phiPred)],
+      .standard true (some 10) 34 [0, callFlag, 4, 1, 9],
+      .standard true (some 11) 27 [2, 10, 0],
       .standard false none 10 [retArg]
     ]]
-    metadata := #[.val 3 0, .node [1]]
-    namedMetadata := [("air.fragment", [1])]
+    metadata := #[
+      .val 5 4, .val 5 5, .val 5 6, .node [1, 2, 3],                    -- 0..3: air.version
+      .str "Metal", .val 5 7, .val 5 8, .node [5, 6, 7, 3],             -- 4..7: air.language_version
+      .str fmStr, .node [9],                                            -- 8..9: fast_math
+      .str "air.compile.denorms_disable", .node [11],                   -- 10..11: denorms
+      .val 6 0,                                                         -- 12: entry fn ref
+      .str "air.depth", .str "air.depth_qualifier", .str "air.any",     -- 13..15
+      .str "air.arg_type_name", .str "float",                           -- 16..17
+      .str "air.arg_name", .str "depth",                                -- 18..19
+      .node [14, 15, 16, 17, 18, 19, 20],                               -- 20: depth outMd
+      .node [21], .node [], .node fragNode                              -- 21..23: outMds, inMds, fnMd
+    ]
+    namedMetadata := [
+      ("air.version", [3]),
+      ("air.language_version", [7]),
+      ("air.compile_options", [9, 11]),
+      ("air.fragment", [23])
+    ]
     strtab := ByteArray.empty
   }
   let air : AirModule := {
     isVs := false, numGlobals := 0, numFunctions := 2, globals := #[]
-    constants := #[.cUndef 1, .cF32 0x3f800000]
+    constants := #[
+      .cUndef 0, .cF32 0x3f800000,
+      .cInt 2 false, .cInt 6 false, .cInt 0 false, .cInt 3 false, .cInt 1 false
+    ]
     params := #[]
     outFieldCount := 1
     blocks := #[[
-      { result := some 4, op := .phi [(3, 0)] },
-      { result := some 5, op := .call "air.fabs" [4] true },
-      { result := some 6, op := .insertVal 2 5 0 },
-      { result := none, op := .ret 6 }
+      { result := some 9, op := .phi [(8, 0)] },
+      { result := some 10, op := .call "air.fabs" [9] true },
+      { result := some 11, op := .insertVal 2 10 0 },
+      { result := none, op := .ret 11 }
     ]]
   }
   (mtlb, bc, air)
 
 /-- Positive control: matching decoded bitcode passes `verifyDecodedBitcodeMatchesAir`. -/
 theorem pos_bc_minimal_matches :
-    let (mtlb, bc, air) := mkMinimalBcFixture 6 "air.fabs" 0
+    let (mtlb, bc, air) := mkMinimalBcFixture 11 "air.fabs" 0
     (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = true := by
+  decide
+
+set_option maxRecDepth 4096 in
+/-- FIPS 180-4 SHA-256 test vector: empty string. -/
+theorem pos_sha256_empty_fips :
+    sha256 ByteArray.empty =
+      ByteArray.mk #[
+        0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14,
+        0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+        0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c,
+        0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55
+      ] := by
+  decide
+
+set_option maxRecDepth 4096 in
+/-- FIPS 180-4 SHA-256 test vector: `"abc"`. -/
+theorem pos_sha256_abc_fips :
+    sha256 (ByteArray.mk #[0x61, 0x62, 0x63]) =
+      ByteArray.mk #[
+        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
+        0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+        0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad
+      ] := by
+  decide
+
+/-- Negative control: truncated 87-byte MTLB buffer rejected by `parseMetallibContainer`. -/
+theorem neg_mtlb_truncated_87_bytes :
+    (parseMetallibContainer (ByteArray.mk (Array.replicate 87 0))).isOk = false := by
   decide
 
 /-- Negative control: invalid LLVM bitcode magic is rejected by `decodeLlvmBitcode`. -/
@@ -584,19 +641,94 @@ theorem neg_bc_bad_magic :
 
 /-- Negative control: swapped STRTAB callee name is rejected by `verifyDecodedBitcodeMatchesAir`. -/
 theorem neg_bc_swapped_callee_name :
-    let (mtlb, bc, air) := mkMinimalBcFixture 6 "air.fneg" 0
+    let (mtlb, bc, air) := mkMinimalBcFixture 11 "air.fneg" 0
     (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
   decide
 
 /-- Negative control: off-by-one RET operand ID is rejected by `verifyDecodedBitcodeMatchesAir`. -/
 theorem neg_bc_off_by_one_operand :
-    let (mtlb, bc, air) := mkMinimalBcFixture 5 "air.fabs" 0
+    let (mtlb, bc, air) := mkMinimalBcFixture 10 "air.fabs" 0
     (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
   decide
 
 /-- Negative control: corrupted PHI predecessor edge is rejected by `verifyDecodedBitcodeMatchesAir`. -/
 theorem neg_bc_bad_phi_edge :
-    let (mtlb, bc, air) := mkMinimalBcFixture 6 "air.fabs" 1
+    let (mtlb, bc, air) := mkMinimalBcFixture 11 "air.fabs" 1
+    (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
+  decide
+
+/-- Negative control: CALL missing explicit-type flag `1 << 15` is rejected. -/
+theorem neg_bc_bad_call_explicit_flag :
+    let (mtlb, bc, air) := mkMinimalBcFixture 11 "air.fabs" 0 (callFlag := 0)
+    (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
+  decide
+
+/-- Negative control: `!air.fragment` omitting `outMds` and `inMds` is rejected. -/
+theorem neg_bc_corrupt_in_mds :
+    let (mtlb, bc, air) := mkMinimalBcFixture 11 "air.fabs" 0 (fragNode := [13])
+    (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
+  decide
+
+/-- Negative control: `fast_math_enable` under `MathMode.strict` is rejected. -/
+theorem neg_bc_bad_fast_math_compile_option :
+    let (mtlb, bc, air) := mkMinimalBcFixture 11 "air.fabs" 0
+    (verifyDecodedBitcodeMatchesAirEx mtlb bc (some .strict) none air).isOk = false := by
+  decide
+
+/-- Negative control: unexpected/inactive `VATT` entry on a fragment shader is rejected. -/
+theorem neg_bc_bad_vatt_inactive :
+    let (mtlb, bc, air) := mkMinimalBcFixture 11 "air.fabs" 0
+      (vattrs := [{ name := "in0", location := 0, active := false, typeCode := 6 }])
+    (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
+  decide
+
+/-- Negative control: ALLOCA with corrupted align (5 instead of 69) is rejected. -/
+theorem neg_bc_bad_alloca_align :
+    let (mtlb, bc0, air0) := mkMinimalBcFixture 11 "air.fabs" 0
+    let types' := bc0.types ++ #[
+      { code := 12, ops := [4, 1] },  -- 7: <4 x float>
+      { code := 11, ops := [1, 7] }   -- 8: [1 x <4 x float>]
+    ]
+    let bc : DecodedBcModule := {
+      bc0 with
+      types := types'
+      blocks := #[[
+        .standard true (some 9) 19 [8, 5, 8, 5], -- align=5 (bad; must be 69)
+        .standard false none 10 [11]
+      ]]
+    }
+    let air : AirModule := {
+      air0 with
+      blocks := #[[
+        { result := some 9, op := .alloca 0 1 },
+        { result := none, op := .ret 11 }
+      ]]
+    }
+    (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
+  decide
+
+/-- Negative control: GEP5 with nonzero `idx0` (cInt 1 instead of cInt 0) is rejected. -/
+theorem neg_bc_bad_gep5_nonzero_idx0 :
+    let (mtlb, bc0, air0) := mkMinimalBcFixture 11 "air.fabs" 0
+    let types' := bc0.types ++ #[
+      { code := 12, ops := [4, 1] },  -- 7: <4 x float>
+      { code := 11, ops := [1, 7] }   -- 8: [1 x <4 x float>]
+    ]
+    let bc : DecodedBcModule := {
+      bc0 with
+      types := types'
+      blocks := #[[
+        .standard true (some 9) 43 [1, 8, 0, 8, 6], -- idx0=8 (i32 1, bad; must be 0)
+        .standard false none 10 [11]
+      ]]
+    }
+    let air : AirModule := {
+      air0 with
+      blocks := #[[
+        { result := some 9, op := .gep 0 6 false true },
+        { result := none, op := .ret 11 }
+      ]]
+    }
     (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
   decide
 

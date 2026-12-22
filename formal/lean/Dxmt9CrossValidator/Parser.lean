@@ -119,6 +119,11 @@ def parseCrossTraceV1 (rawLines : List String) : Except String CrossBundle := do
           let dt ← parseLowerTraceV1 sub
           b := { b with d3dbcTrace := some dt }
           rem := rest'
+        | ["BEGIN_OPT_TRACE"] =>
+          let (sub, rest') ← collectUntil "END_OPT_TRACE" rem
+          let ot ← parseOptTraceV1 sub
+          b := { b with optTrace := some ot }
+          rem := rest'
         | ["BEGIN_ABI"] =>
           let (sub, rest') ← collectUntil "END_ABI" rem
           let abt ← parseAbiTraceV1 sub

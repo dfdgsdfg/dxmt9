@@ -186,6 +186,10 @@ private def opBREAKP : Nat := 96
 private def bitsTwoF32 : F32Bits := 0x40000000
 private def bits128F32 : F32Bits := 0x43000000
 private def bitsNeg128F32 : F32Bits := 0xc3000000
+private def bitsMinNormalF32 : F32Bits := 0x00800000
+private def bitsScale24F32 : F32Bits := 0x4b800000
+private def bits24F32 : F32Bits := 0x41c00000
+private def bitsNegFltMaxF32 : F32Bits := 0xff7fffff
 
 /-- Exact IEEE-754 round-to-nearest-even conversion from two's-complement `i32`
     bits to `float32` bits (pure `Init`, zero host float dependency). -/
@@ -694,11 +698,10 @@ private def applySrcModSym (modCode : Nat) (x : SymS) : SymS :=
             (.leaf (.f32 bitsZeroF32)) (.leaf (.f32 bitsOneF32))
   | _  => x
 
-private def readSrcLaneSym (prog : DecodedD3dbc) (decls : LowerDecls) (ir : IrModule)
-    (env : LowerEnv) (inst : D3dbcInst) (opIdx lane : Nat)
+private def readSrcLaneWithRegSym (prog : DecodedD3dbc) (decls : LowerDecls) (ir : IrModule)
+    (env : LowerEnv) (inst : D3dbcInst) (opIdx lane : Nat) (rk : D3dRegKey)
     (clampSm1 : Bool := true) : SymS :=
   let tok := inst.operands.getD opIdx 0
-  let rk := resolveReg prog tok
   let sm := d3dbcDecodeSourceModifier tok.toNat
   let relOpt := evalRelAddrSym prog decls ir env inst opIdx
   let swzL := d3dbcDecodeSwizzleLane tok.toNat lane
@@ -714,6 +717,12 @@ private def readSrcLaneSym (prog : DecodedD3dbc) (decls : LowerDecls) (ir : IrMo
   else
     applySrcModSym sm (readL swzL)
 
+private def readSrcLaneSym (prog : DecodedD3dbc) (decls : LowerDecls) (ir : IrModule)
+    (env : LowerEnv) (inst : D3dbcInst) (opIdx lane : Nat)
+    (clampSm1 : Bool := true) : SymS :=
+  let tok := inst.operands.getD opIdx 0
+  readSrcLaneWithRegSym prog decls ir env inst opIdx lane (resolveReg prog tok) clampSm1
+
 private def strictMulSym (strict : Bool) (a b : SymS) : SymS :=
   if strict then
     .tri .select
@@ -723,6 +732,23 @@ private def strictMulSym (strict : Bool) (a b : SymS) : SymS :=
       (.bin (.fbin .mul false) a b)
   else
     .bin (.fbin .mul false) a b
+
+private def strictDot3Sym (strict : Bool) (a0 a1 a2 b0 b1 b2 : SymS) : SymS :=
+  if strict then
+    let p0 := strictMulSym true a0 b0
+    let p1 := strictMulSym true a1 b1
+    let p2 := strictMulSym true a2 b2
+    .bin (.fbin .add false) (.bin (.fbin .add false) p0 p1) p2
+  else .dot3 a0 a1 a2 b0 b1 b2
+
+private def strictDot4Sym (strict : Bool) (a0 a1 a2 a3 b0 b1 b2 b3 : SymS) : SymS :=
+  if strict then
+    let p0 := strictMulSym true a0 b0
+    let p1 := strictMulSym true a1 b1
+    let p2 := strictMulSym true a2 b2
+    let p3 := strictMulSym true a3 b3
+    .bin (.fbin .add false) (.bin (.fbin .add false) p0 p1) (.bin (.fbin .add false) p2 p3)
+  else .dot4 a0 a1 a2 a3 b0 b1 b2 b3
 
 private def readPredVecLaneSym (_prog : DecodedD3dbc) (ir : IrModule) (env : LowerEnv)
     (predTok : UInt32) (lane : Nat) : SymS :=
@@ -755,8 +781,8 @@ private def expectedOpCoreLane (strict : Bool) (prog : DecodedD3dbc) (decls : Lo
   let legDot := .dot3 (legBase 0) (legBase 1) (legBase 2) (src 1 0) (src 1 1) (src 1 2)
   let bumpCoord := fun baseFn bumpFn l =>
     let mat := fun k => .leaf (.runtimeUniform .ffpPsConsts (RuntimeUniformField.f4Index .ffpPsBumpEnvMat legStage) k)
-    let bx := .bin (.fbin .sub false) (bumpFn 0) (.leaf (.f32 bitsHalfF32))
-    let by_ := .bin (.fbin .sub false) (bumpFn 1) (.leaf (.f32 bitsHalfF32))
+    let bx := bumpFn 0
+    let by_ := bumpFn 1
     match l with
     | 0 => .bin (.fbin .add false) (baseFn 0)
              (.bin (.fbin .add false) (.bin (.fbin .mul false) (mat 0) bx)
@@ -767,8 +793,8 @@ private def expectedOpCoreLane (strict : Bool) (prog : DecodedD3dbc) (decls : Lo
     | 2 => .leaf (.f32 bitsZeroF32)
     | _ => .leaf (.f32 bitsOneF32)
   let norm3 := fun vf l =>
-    let dp := .dot3 (vf 0) (vf 1) (vf 2) (vf 0) (vf 1) (vf 2)
-    .bin (.fbin .mul false) (vf l) (.un .frsq dp)
+    let dp := strictDot3Sym strict (vf 0) (vf 1) (vf 2) (vf 0) (vf 1) (vf 2)
+    strictMulSym strict (vf l) (.un .frsq dp)
   let smp := fun sIdx kind cFn bOpt dxOpt dyOpt =>
     match findSamplerId decls sIdx with
     | none => none
@@ -802,14 +828,18 @@ private def expectedOpCoreLane (strict : Bool) (prog : DecodedD3dbc) (decls : Lo
   else if op == opEXP || op == opEXPP then some (.un .fexp2 (src 1 lane))
   else if op == opLOG && prog.major < 2 then
     let absS := .un .fabs (src 1 0)
-    let z := .un .flog2 absS
-    let x := .un .ffloor z
+    let isSub := .bin (.fcmp .olt) absS (.leaf (.f32 bitsMinNormalF32))
+    let scaledS := .tri .select isSub (.bin (.fbin .mul false) absS (.leaf (.f32 bitsScale24F32))) absS
+    let zScaled := .un .flog2 scaledS
+    let zRaw := .tri .select isSub (.bin (.fbin .sub false) zScaled (.leaf (.f32 bits24F32))) zScaled
+    let xScaled := .un .ffloor zScaled
+    let xRaw := .tri .select isSub (.bin (.fbin .sub false) xScaled (.leaf (.f32 bits24F32))) xScaled
+    let mantRaw := .bin (.fbin .mul false) scaledS (.un .fexp2 (.un .fneg xScaled))
+    let isZero := .bin (.fcmp .oeq) absS (.leaf (.f32 bitsZeroF32))
     some (match lane with
-          | 0 => x
-          | 1 => .tri .select (.bin (.fcmp .oeq) absS (.leaf (.f32 bitsZeroF32)))
-                   (.leaf (.f32 bitsOneF32))
-                   (.bin (.fbin .mul false) absS (.un .fexp2 (.un .fneg x)))
-          | 2 => z
+          | 0 => .tri .select isZero (.leaf (.f32 bitsNegFltMaxF32)) xRaw
+          | 1 => .tri .select isZero (.leaf (.f32 bitsOneF32)) mantRaw
+          | 2 => .tri .select isZero (.leaf (.f32 bitsNegFltMaxF32)) zRaw
           | _ => .leaf (.f32 bitsOneF32))
   else if op == opLOG || op == opLOGP then some (.un .flog2 (.un .fabs (src 1 lane)))
   else if op == opFRC then some (.un .ffrc (src 1 lane))
@@ -817,11 +847,16 @@ private def expectedOpCoreLane (strict : Bool) (prog : DecodedD3dbc) (decls : Lo
   else if op == opSGN then some (.un .sgn (src 1 lane))
   else if op == opDSX then some (.un .fddx (src 1 lane))
   else if op == opDSY then some (.un .fddy (src 1 lane))
-  else if op == opLRP then some (.tri .lrp (src 1 lane) (src 2 lane) (src 3 lane))
+  else if op == opLRP then
+    if strict then
+      some (.bin (.fbin .add false)
+        (strictMulSym true (src 1 lane) (.bin (.fbin .sub false) (src 2 lane) (src 3 lane)))
+        (src 3 lane))
+    else
+      some (.tri .lrp (src 1 lane) (src 2 lane) (src 3 lane))
   else if op == opCMP then some (.tri .cmp (src 1 lane) (src 2 lane) (src 3 lane))
   else if op == opCND then
-    if inst.coissue && !prog.isVs && prog.major == 1 && prog.minor < 4 then some (src 2 lane)
-    else some (.tri .cnd (src 1 lane) (src 2 lane) (src 3 lane))
+    some (.tri .cnd (src 1 lane) (src 2 lane) (src 3 lane))
   else if op == opDP3 then
     if strict then
       let p := fun l => strictMulSym true (src 1 l) (src 2 l)
@@ -856,7 +891,7 @@ private def expectedOpCoreLane (strict : Bool) (prog : DecodedD3dbc) (decls : Lo
   else if op == opDST then
     some (match lane with
           | 0 => .leaf (.f32 bitsOneF32)
-          | 1 => .bin (.fbin .mul false) (src 1 1) (src 2 1)
+          | 1 => strictMulSym strict (src 1 1) (src 2 1)
           | 2 => src 1 2
           | _ => src 2 3)
   else if op == opLIT then
@@ -876,12 +911,13 @@ private def expectedOpCoreLane (strict : Bool) (prog : DecodedD3dbc) (decls : Lo
     else
       let baseReg := resolveReg prog (inst.operands.getD 2 0)
       let rowReg := (baseReg.1, baseReg.2 + lane)
-      let relOpt := evalRelAddrSym prog decls ir env inst 2
-      let rowL := fun k => readRegSym prog decls ir env rowReg relOpt k
+      let rowL := fun k => readSrcLaneWithRegSym prog decls ir env inst 2 k rowReg
       if d3dbcMatrixDotLanes op == 4 then
-        some (.dot4 (src 1 0) (src 1 1) (src 1 2) (src 1 3) (rowL 0) (rowL 1) (rowL 2) (rowL 3))
+        some (strictDot4Sym strict (src 1 0) (src 1 1) (src 1 2) (src 1 3)
+                (rowL 0) (rowL 1) (rowL 2) (rowL 3))
       else
-        some (.dot3 (src 1 0) (src 1 1) (src 1 2) (rowL 0) (rowL 1) (rowL 2))
+        some (strictDot3Sym strict (src 1 0) (src 1 1) (src 1 2)
+                (rowL 0) (rowL 1) (rowL 2))
   else if op == opTEXCOORD then
     if prog.minor >= 4 then some (src 1 lane)
     else some (if lane < 3 then .un .fsat (legBase lane) else .leaf (.f32 bitsOneF32))
@@ -982,7 +1018,8 @@ private def prevAnchorOrDefault (prog : DecodedD3dbc) (decls : LowerDecls)
     else .leaf (.f32 bitsZeroF32)
 
 private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
-    (ir : IrModule) (env : LowerEnv) (s : LowerStep) : Except String LowerEnv := do
+    (ir : IrModule) (env : LowerEnv) (s : LowerStep) (readEnv : LowerEnv := env) :
+    Except String LowerEnv := do
   let inst ← match prog.insts[s.pc]? with
     | some i => .ok i
     | none => .error s!"step pc {s.pc} out of bounds"
@@ -993,11 +1030,11 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
   if op == opTEXM3x3DIFF then
     throw "TEXM3x3DIFF is unsupported"
   let legStage := min (d3dbcDecodeRegisterIndex (inst.operands.getD 0 0).toNat) 7
-  let legBase := fun l => readRegSym prog decls ir env (6, legStage) none l
+  let legBase := fun l => readRegSym prog decls ir readEnv (6, legStage) none l
   let legDot := .dot3 (legBase 0) (legBase 1) (legBase 2)
-    (readSrcLaneSym prog decls ir env inst 1 0)
-    (readSrcLaneSym prog decls ir env inst 1 1)
-    (readSrcLaneSym prog decls ir env inst 1 2)
+    (readSrcLaneSym prog decls ir readEnv inst 1 0)
+    (readSrcLaneSym prog decls ir readEnv inst 1 1)
+    (readSrcLaneSym prog decls ir readEnv inst 1 2)
   let prevLegTexm := fun l =>
     match env.legacyTexm with
     | some vid => anchorSymLane ir vid l
@@ -1038,8 +1075,8 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
     match s.writtenVal with
     | none => throw s!"TEXDEPTH at pc {s.pc} missing writtenVal"
     | some dwid =>
-      let sx := readSrcLaneSym prog decls ir env inst 0 0
-      let sy := readSrcLaneSym prog decls ir env inst 0 1
+      let sx := readSrcLaneSym prog decls ir readEnv inst 0 0
+      let sy := readSrcLaneSym prog decls ir readEnv inst 0 1
       let isZero := .bin (.fcmp .oeq) sy (.leaf (.f32 bitsZeroF32))
       let ratio := .bin (.fbin .div false) sx sy
       let d := .tri .select isZero (.leaf (.f32 bitsOneF32)) ratio
@@ -1065,7 +1102,7 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
       let expCond := (List.range 4).foldl (fun acc l =>
         if (effMask &&& (1 <<< l)) == 0 then acc
         else
-          let lt := .bin (.fcmp .olt) (readRegSym prog decls ir env rk none l) (.leaf (.f32 bitsZeroF32))
+          let lt := .bin (.fcmp .olt) (readRegSym prog decls ir readEnv rk none l) (.leaf (.f32 bitsZeroF32))
           match acc with
           | none => some lt
           | some prev => some (.bin .bOr prev lt)) none
@@ -1090,10 +1127,10 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
           let expL :=
             if inst.operands.size >= 3 then
               .bin (cmpOpOfControls inst.controls)
-                (readSrcLaneSym prog decls ir env inst 1 l)
-                (readSrcLaneSym prog decls ir env inst 2 l)
+                (readSrcLaneSym prog decls ir readEnv inst 1 l)
+                (readSrcLaneSym prog decls ir readEnv inst 2 l)
             else
-              .bin (.fcmp .une) (readSrcLaneSym prog decls ir env inst 1 l) (.leaf (.f32 bitsZeroF32))
+              .bin (.fcmp .une) (readSrcLaneSym prog decls ir readEnv inst 1 l) (.leaf (.f32 bitsZeroF32))
           let actL := symOfIrAt ir s.instBegin false 10 wid l
           if !lowerSymEquiv expL actL then
             throw s!"SETP lane {l} mismatch at pc {s.pc}"
@@ -1109,7 +1146,7 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
   let dstRk := resolveReg prog dstTok
   let effMask := d3dbcResolveEffectiveWriteMask (d3dbcDecodeWriteMask dstTok.toNat) dstRk.1 dstRk.2
   if effMask == 0 then return env
-  let dstRel := evalRelAddrSym prog decls ir env inst 0
+  let dstRel := evalRelAddrSym prog decls ir readEnv inst 0
   let dstIsScratch := (findScratchByKind decls dstRk.1).isSome || dstRel.isSome
   let shiftOpt := if !prog.isVs && prog.major == 1 then ps1ShiftBits ((dstTok.toNat >>> 24) &&& 0xf) else none
   let satDst := ((d3dbcDecodeDestModifier dstTok.toNat) &&& 0x1) != 0
@@ -1119,15 +1156,15 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
       | none => coreL
     let satted := if satDst then .un .fsat shifted else shifted
     if inst.predicated && inst.predicateToken != 0 then
-      let pm := readPredVecLaneSym prog ir env inst.predicateToken l
-      let prev := readRegSym prog decls ir env dstRk dstRel l
+      let pm := readPredVecLaneSym prog ir readEnv inst.predicateToken l
+      let prev := readRegSym prog decls ir readEnv dstRk dstRel l
       .tri .select pm satted prev
     else satted
   if dstRk.1 == 12 then
     match s.writtenVal with
     | none => throw s!"Loop write at pc {s.pc} missing writtenVal"
     | some wid =>
-      match expectedOpCoreLane strict prog decls ir env inst 0 with
+      match expectedOpCoreLane strict prog decls ir readEnv inst 0 with
       | none => throw s!"unsupported Loop write op {op} at pc {s.pc}"
       | some core0 =>
         let exp := .un .fpToSi (.un .fround (wrapFinal core0 0))
@@ -1142,7 +1179,7 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
       let roundOp : SymUnaryOp := if prog.major < 2 then .ffloor else .fround
       for l in List.range 4 do
         if (effMask &&& (1 <<< l)) != 0 then
-          match expectedOpCoreLane strict prog decls ir env inst l with
+          match expectedOpCoreLane strict prog decls ir readEnv inst l with
           | none => throw s!"unsupported Address write op {op} at pc {s.pc}"
           | some coreL =>
             let exp := .un roundOp (wrapFinal coreL l)
@@ -1186,7 +1223,7 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
       if stMask != effMask then throw s!"StoreScratch mask mismatch at pc {s.pc}"
       for l in List.range 4 do
         if (effMask &&& (1 <<< l)) != 0 then
-          match expectedOpCoreLane strict prog decls ir env inst l with
+          match expectedOpCoreLane strict prog decls ir readEnv inst l with
           | none => throw s!"unsupported op {op} at pc {s.pc}"
           | some coreL =>
             let exp := wrapFinal coreL l
@@ -1200,7 +1237,7 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
     | some wid =>
       for l in List.range 4 do
         if (effMask &&& (1 <<< l)) != 0 then
-          match expectedOpCoreLane strict prog decls ir env inst l with
+          match expectedOpCoreLane strict prog decls ir readEnv inst l with
           | none => throw s!"unsupported op {op} at pc {s.pc}"
           | some coreL =>
             let exp := wrapFinal coreL l
@@ -1431,7 +1468,17 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
       | .deadSkip _ _ =>
         pure { env := env, terminated := false, lastBlock := lastBlk, breakEdges := [], retEdges := [] }
       | .block bid steps =>
-        let e' ← steps.foldlM (fun e s => checkStep strict prog decls ir e s) env
+        let (e', _) ← steps.foldlM (fun (curEnv, prevPrePairEnv) s => do
+          let isPs1 := !prog.isVs && prog.major == 1
+          let isCoissue :=
+            match prog.insts[s.pc]? with
+            | some inst => isPs1 && inst.coissue
+            | none => false
+          let readEnv := if isCoissue then prevPrePairEnv.getD curEnv else curEnv
+          let nextEnv ← checkStep strict prog decls ir curEnv s readEnv
+          let nextPrePair :=
+            if !isPs1 || isCoissue then none else some curEnv
+          pure (nextEnv, nextPrePair)) (env, (none : Option LowerEnv))
         pure { env := e', terminated := false, lastBlock := some bid, breakEdges := [], retEdges := [] }
       | .retNode _ blk isEp epInstBegin =>
         if isEp then checkEpilogueOutputs prog decls ir env blk epInstBegin

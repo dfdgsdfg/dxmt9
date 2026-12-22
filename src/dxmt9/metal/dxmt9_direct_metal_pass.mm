@@ -276,6 +276,7 @@ void* MetalDirectBackendOps::beginMetal4RenderPassFromSpec(void* rawDesc4,
             .clearTag = c.clearing ? c.clearTag : 0u,
             .isMemoryless = c.isMemoryless,
             .subMask = c.subMask,
+            .resolveTexId = c.resolveTex ? c.owningId : 0u,
         });
       }
       TbdrM4DsAttach trDs{};

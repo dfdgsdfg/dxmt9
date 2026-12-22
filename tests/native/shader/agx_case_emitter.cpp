@@ -2,7 +2,12 @@
 #include "dxmt9/core.hpp"
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_ffp_ir_lower.hpp"
 #include "shader/dxmt9_ffp_shaders.hpp"
+#include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_ssa_ir.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -153,7 +158,8 @@ bool buildCase(const char* caseId, DrawDesc* outDesc) {
     *outDesc = desc;
     return true;
   }
-  if (std::strcmp(caseId, "dxmt9_vs30_sincos_sat_opaque") == 0) {
+  if (std::strcmp(caseId, "dxmt9_vs30_sincos_sat_opaque") == 0 ||
+      std::strcmp(caseId, "dxmt9_vs30_sincos_sat_opaque_air") == 0) {
     desc.vertexShader = makeBytecodeShader(makeVs30SincosSatBytecode());
     desc.pixelShader = makeBytecodeShader(makePs20SatMulAddBytecode());
     desc.rs.values[RS_ALPHA_TEST_ENABLE] = 0u;
@@ -161,7 +167,8 @@ bool buildCase(const char* caseId, DrawDesc* outDesc) {
     *outDesc = desc;
     return true;
   }
-  if (std::strcmp(caseId, "dxmt9_ps20_alphatest_sample_mask") == 0) {
+  if (std::strcmp(caseId, "dxmt9_ps20_alphatest_sample_mask") == 0 ||
+      std::strcmp(caseId, "dxmt9_ps20_alphatest_sample_mask_air") == 0) {
     desc.vertexShader = makeBytecodeShader(makeVs20DefRelativeBytecode());
     desc.pixelShader = makeBytecodeShader(makePs20SatMulAddBytecode());
     desc.rs.values[RS_ALPHA_TEST_ENABLE] = 1u;
@@ -170,7 +177,8 @@ bool buildCase(const char* caseId, DrawDesc* outDesc) {
     *outDesc = desc;
     return true;
   }
-  if (std::strcmp(caseId, "dxmt9_ffp_opaque_earlyz") == 0) {
+  if (std::strcmp(caseId, "dxmt9_ffp_opaque_earlyz") == 0 ||
+      std::strcmp(caseId, "dxmt9_ffp_opaque_earlyz_air") == 0) {
     desc.vertexDecl.elements.clear();
     desc.vertexDecl.elements.push_back(VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0,
                                                      dxmt9::ffp::kD3DDeclUsagePosition, 0});
@@ -207,6 +215,51 @@ bool writeTextFile(const char* path, const std::string& content) {
   return out.good();
 }
 
+bool writeBinaryFile(const char* path, std::span<const u8> bytes) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  if (!out) {
+    return false;
+  }
+  out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  return out.good();
+}
+
+std::expected<std::vector<u8>, std::string> emitAirMetallibForStage(
+    const dxmt9::drawshader::ShaderSourceContext& context, const ShaderRef& shader, bool isVertex) {
+  dxmt9::ir::IrModule irMod{};
+  if (shader.isBytecode()) {
+    const auto dec =
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(shader, isVertex, context);
+    if (dec.instructions.empty()) {
+      return std::unexpected("decoded D3DBC shader is empty");
+    }
+    irMod = dxmt9::ir::lowerD3dbcToSsaIr(dec);
+    if (irMod.hasUnsupportedLowering) {
+      return std::unexpected("unsupported D3DBC lowering: " + irMod.diagnostic);
+    }
+    dxmt9::ir::optimizeSsaIr(irMod);
+    dxmt9::ir::lowerRuntimeAbi(irMod, &dec, context);
+  } else if (isVertex) {
+    auto lowered = dxmt9::ir::lowerFfpVertexToSsaIr(*shader.vertexKey(), context);
+    if (!lowered) return std::unexpected("lowerFfpVertexToSsaIr returned nullopt");
+    dxmt9::ir::optimizeSsaIr(*lowered);
+    irMod = std::move(*lowered);
+  } else {
+    auto lowered = dxmt9::ir::lowerFfpPixelToSsaIr(*shader.pixelKey(), context);
+    if (!lowered) return std::unexpected("lowerFfpPixelToSsaIr returned nullopt");
+    dxmt9::ir::optimizeSsaIr(*lowered);
+    irMod = std::move(*lowered);
+  }
+  if (auto vr = dxmt9::ir::verifyIr(irMod); !vr) {
+    return std::unexpected("verifyIr failed: " + vr.error().message);
+  }
+  auto airRes = dxmt9::air::emitSsaIrToMetallib(irMod);
+  if (!airRes) {
+    return std::unexpected("emitSsaIrToMetallib failed: " + airRes.error());
+  }
+  return std::move(airRes->metallibBytes);
+}
+
 }  // namespace
 
 int main(int argc, const char** argv) {
@@ -215,6 +268,9 @@ int main(int argc, const char** argv) {
       "dxmt9_vs30_sincos_sat_opaque",
       "dxmt9_ps20_alphatest_sample_mask",
       "dxmt9_ffp_opaque_earlyz",
+      "dxmt9_vs30_sincos_sat_opaque_air",
+      "dxmt9_ps20_alphatest_sample_mask_air",
+      "dxmt9_ffp_opaque_earlyz_air",
   };
 
   bool listOnly = false;
@@ -258,6 +314,27 @@ int main(int argc, const char** argv) {
 
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.vsOutLayout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(context);
+
+  const std::string_view caseView(caseId);
+  if (caseView.size() > 4u && caseView.substr(caseView.size() - 4u) == "_air") {
+    const auto vsAir = emitAirMetallibForStage(context, desc.vertexShader, true);
+    const auto fsAir = emitAirMetallibForStage(context, desc.pixelShader, false);
+    if (!vsAir || !fsAir) {
+      std::fprintf(stderr, "Failed to emit Direct AIR metallib: %s\n",
+                   (!vsAir ? vsAir.error() : fsAir.error()).c_str());
+      return 1;
+    }
+    if (!writeBinaryFile(vsOutPath, *vsAir) || !writeBinaryFile(fsOutPath, *fsAir)) {
+      std::fprintf(stderr, "Failed to write emitted Direct AIR metallib files\n");
+      return 1;
+    }
+    std::printf(
+        "{\"case_id\":\"%s\",\"vs_bytecode_hash\":\"0x%016llx\","
+        "\"ps_bytecode_hash\":\"0x%016llx\",\"vs_bytes\":%zu,\"fs_bytes\":%zu}\n",
+        caseId, static_cast<unsigned long long>(desc.vertexShader.hash),
+        static_cast<unsigned long long>(desc.pixelShader.hash), vsAir->size(), fsAir->size());
+    return 0;
+  }
 
   const auto vsRes = dxmt9::drawshader::makeDrawShaderSource(context, true);
   const auto fsRes = dxmt9::drawshader::makeDrawShaderSource(context, false);

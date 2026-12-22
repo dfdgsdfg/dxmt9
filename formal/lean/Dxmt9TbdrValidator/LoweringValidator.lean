@@ -120,8 +120,8 @@ def expectedStencilAlways (en fn twoS ccw cull : Nat) : Bool :=
   en == 0 || (fn == 8 && (twoS == 0 || cull != 1 || ccw == 8))
 
 def validateFullscreenWitness (w : FullscreenWitness) (rts : List Nat) (ds foC : Nat)
-    (foD : Bool) : Bool :=
-  if (foC &&& 0xf) != foC then false
+    (foD foS : Bool) : Bool :=
+  if (foC &&& 0xf) != foC || foS then false
   else
     let stateOk :=
       expectedAlphaAlways w.alphaTestEnable w.alphaFunc &&
@@ -155,12 +155,12 @@ def validateFullscreenWitness (w : FullscreenWitness) (rts : List Nat) (ds foC :
 
 def checkD3d9DrawWitnesses : List D3d9Op → Except String Unit
   | [] => .ok ()
-  | .draw opId rts ds _ _ _ foC foD _ _ _ _ _ _ _ fw :: rest =>
-    if foC != 0 || foD then
+  | .draw opId rts ds _ _ _ foC foD foS _ _ _ _ _ _ fw :: rest =>
+    if foC != 0 || foD || foS then
       match fw with
       | none => .error s!"lowering: draw op={opId} claims fullOver without FullscreenWitness"
       | some w =>
-        if !validateFullscreenWitness w rts ds foC foD then
+        if !validateFullscreenWitness w rts ds foC foD foS then
           .error s!"lowering: draw op={opId} FullscreenWitness rejected"
         else
           checkD3d9DrawWitnesses rest
@@ -275,7 +275,7 @@ def evalD3d9With {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (ops : List
     D3d9State α :=
   ops.foldl (stepD3d9 alg subs) { mem := m0 }
 
--- ── Subresource-Indexed Stage Hazard Maps ───────────────────────────────────
+-- ── Subresource-Indexed Per-Consumer-Stage Hazard Maps ──────────────────────
 
 abbrev StageMap := Nat → Nat → Nat → Nat
 
@@ -287,22 +287,42 @@ def stageMapOrSub (subs : List Nat) (m : StageMap) (t a subMask bits : Nat) : St
     if x == t && y == a && subMaskHas subMask s && subs.contains s then m x y s ||| bits
     else m x y s
 
-def stageMapClearBits (m : StageMap) (bits : Nat) : StageMap :=
-  let inv := 0xff ^^^ (bits &&& 0xff)
-  fun x y s => m x y s &&& inv
-
-def stageMapClearSub (m snap : StageMap) : StageMap :=
-  fun x y s => m x y s &&& (0xff ^^^ (snap x y s &&& 0xff))
-
-def stageMapMask (m : StageMap) (mask : Nat) : StageMap :=
-  fun x y s => m x y s &&& (mask &&& 0xff)
-
 def stageMapAnySub (subs : List Nat) (m : StageMap) (t a subMask : Nat) : Bool :=
   t != 0 && subs.any (fun s => subMaskHas subMask s && m t a s != 0)
 
+abbrev ConsumerStageMap := Nat → Nat → Nat → Nat → Nat
+
+def cStageMapEmpty : ConsumerStageMap := fun _ _ _ _ => 0
+
+def cStageMapOrSubAll (subs : List Nat) (m : ConsumerStageMap)
+    (t a subMask prodBits : Nat) : ConsumerStageMap :=
+  if t == 0 then m
+  else fun c x y s =>
+    if (c == 1 || c == 2 || c == 4) && x == t && y == a &&
+       subMaskHas subMask s && subs.contains s then
+      m c x y s ||| prodBits
+    else m c x y s
+
+def cStageMapClearBits (m : ConsumerStageMap) (prodMask consMask : Nat) : ConsumerStageMap :=
+  let inv := 0xff ^^^ (prodMask &&& 0xff)
+  fun c x y s =>
+    if (consMask &&& c) != 0 then m c x y s &&& inv else m c x y s
+
+def cStageMapClearSub (m snap : ConsumerStageMap) (consMask : Nat) : ConsumerStageMap :=
+  fun c x y s =>
+    if (consMask &&& c) != 0 then m c x y s &&& (0xff ^^^ (snap c x y s &&& 0xff))
+    else m c x y s
+
+def cStageMapMask (m : ConsumerStageMap) (prodMask : Nat) : ConsumerStageMap :=
+  fun c x y s => m c x y s &&& (prodMask &&& 0xff)
+
+def cStageMapAnySub (subs : List Nat) (m : ConsumerStageMap)
+    (consStage t a subMask : Nat) : Bool :=
+  t != 0 && subs.any (fun s => subMaskHas subMask s && m consStage t a s != 0)
+
 structure FenceSnap where
-  writes : StageMap := stageMapEmpty
-  reads : StageMap := stageMapEmpty
+  writes : ConsumerStageMap := cStageMapEmpty
+  reads : ConsumerStageMap := cStageMapEmpty
 
 structure Metal4State (α : Type) where
   dramMem : Mem α
@@ -314,8 +334,8 @@ structure Metal4State (α : Type) where
   tileReadPhys : List Nat := []
   memorylessIds : List Nat := []
   msaaResolveOnlyIds : List Nat := []
-  dirtyWrite : StageMap := stageMapEmpty
-  dirtyRead : StageMap := stageMapEmpty
+  dirtyWrite : ConsumerStageMap := cStageMapEmpty
+  dirtyRead : ConsumerStageMap := cStageMapEmpty
   tileWritten : StageMap := stageMapEmpty
   fences : Nat → FenceSnap := fun _ => {}
   obs : List (ObsVal α) := []
@@ -362,6 +382,18 @@ private def isActiveLogicalColorSubMask (cols : List M4ColorAttach) (lp : List N
     match getColorAttachAt cols p with
     | some c => c.texId == texId && subMaskOverlap c.subMask subMask
     | none => false)
+
+private def isWrittenColorSubMask (cols : List M4ColorAttach) (lp : List Nat)
+    (cwm texId subMask : Nat) : Bool :=
+  texId != 0 && (List.range 4).any (fun s =>
+    if !hasBit cwm s then false
+    else match getColorAttachAt cols (getNatAt lp s 255) with
+      | some c => c.texId == texId && subMaskOverlap c.subMask subMask
+      | none => false)
+
+private def isDontCareColorSubMask (cols : List M4ColorAttach) (texId subMask : Nat) : Bool :=
+  texId != 0 && cols.any (fun c =>
+    c.texId == texId && subMaskOverlap c.subMask subMask && c.loadAct == 0)
 
 private def markOpenTileWritten (subs : List Nat) (cols : List M4ColorAttach)
     (dsOpt : Option M4DsAttach) : StageMap :=
@@ -493,8 +525,16 @@ private def applyM4PartialDs {α : Type} (alg : GpuAlgebra α) (opId aspects zTa
 private def applyM4CloseColors {α : Type} (alg : GpuAlgebra α)
     (cols : List (M4ColorAttach × Nat)) (tm dm : Mem α) : Mem α :=
   cols.foldl (fun cur (c, fs) =>
-    if fs == 1 || fs == 3 then
+    if fs == 1 then
       fun t a s => if t == c.texId && a == 0 && subMaskHas c.subMask s then tm t 0 s else cur t a s
+    else if fs == 3 then
+      let m1 : Mem α :=
+        if c.resolveTexId == 0 then cur
+        else fun t a s =>
+          if t == c.resolveTexId && a == 0 && subMaskHas c.subMask s then tm c.texId 0 s
+          else cur t a s
+      if c.resolveTexId != c.texId then memUpdateSub m1 c.texId 0 c.subMask alg.mkUndef
+      else m1
     else if fs == 0 then memUpdateSub cur c.texId 0 c.subMask alg.mkUndef
     else cur) dm
 
@@ -538,22 +578,22 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
     (op : Metal4Op) : Metal4State α :=
   if st.fault.isSome then st
   else match op with
-  | .barrier prodMask _consMask deviceVis =>
-    let dr' := stageMapClearBits st.dirtyRead prodMask
-    let dw' := if deviceVis then stageMapClearBits st.dirtyWrite prodMask else st.dirtyWrite
+  | .barrier prodMask consMask deviceVis =>
+    let dr' := cStageMapClearBits st.dirtyRead prodMask consMask
+    let dw' := if deviceVis then cStageMapClearBits st.dirtyWrite prodMask consMask else st.dirtyWrite
     { st with dirtyWrite := dw', dirtyRead := dr' }
   | .fenceUpdate slot prodMask =>
     let snap : FenceSnap := {
-      writes := stageMapMask st.dirtyWrite prodMask
-      reads := stageMapMask st.dirtyRead prodMask
+      writes := cStageMapMask st.dirtyWrite prodMask
+      reads := cStageMapMask st.dirtyRead prodMask
     }
     let fences' := fun s => if s == slot then snap else st.fences s
     { st with fences := fences' }
-  | .fenceWait slot _consMask =>
+  | .fenceWait slot consMask =>
     let snap := st.fences slot
     { st with
-      dirtyWrite := stageMapClearSub st.dirtyWrite snap.writes
-      dirtyRead := stageMapClearSub st.dirtyRead snap.reads }
+      dirtyWrite := cStageMapClearSub st.dirtyWrite snap.writes consMask
+      dirtyRead := cStageMapClearSub st.dirtyRead snap.reads consMask }
   | .promoteMemoryless texId =>
     if texId == 0 then st
     else
@@ -571,6 +611,8 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
         m4Fail st "openPass null or overlapping physical color attachment"
       else if !colors.all (fun c => isValidLoadAct c.loadAct && isValidStoreAct c.storeAct) then
         m4Fail st "openPass invalid color load/store action"
+      else if colors.any (fun c => c.storeAct == 3 && c.resolveTexId == 0) then
+        m4Fail st "openPass MSAA resolve store missing resolveTexId"
       else if !logToPhysValid colors.length initialLp then
         m4Fail st "openPass invalid initial logToPhys"
       else
@@ -598,9 +640,12 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
         let resolveLoadBad := colors.any (fun c =>
           c.loadAct == 1 && st.msaaResolveOnlyIds.contains c.texId)
         let colHzBad := colors.any (fun c =>
-          (c.loadAct == 1 && stageMapAnySub subs st.dirtyWrite c.texId 0 c.subMask) ||
-          (c.storeAct != 0 && (stageMapAnySub subs st.dirtyWrite c.texId 0 c.subMask ||
-                               stageMapAnySub subs st.dirtyRead c.texId 0 c.subMask)))
+          (c.loadAct == 1 && cStageMapAnySub subs st.dirtyWrite 4 c.texId 0 c.subMask) ||
+          (c.storeAct != 0 && (cStageMapAnySub subs st.dirtyWrite 4 c.texId 0 c.subMask ||
+                               cStageMapAnySub subs st.dirtyRead 4 c.texId 0 c.subMask)) ||
+          (c.storeAct == 3 && c.resolveTexId != c.texId &&
+            (cStageMapAnySub subs st.dirtyWrite 4 c.resolveTexId 0 c.subMask ||
+             cStageMapAnySub subs st.dirtyRead 4 c.resolveTexId 0 c.subMask)))
         let dsHzBad :=
           match dsOpt with
           | none => false
@@ -608,13 +653,13 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
             if ds.texId == 0 then true
             else
               (ds.hasDepth && (!isValidLoadAct ds.dLoad || !isValidStoreAct ds.dStore ||
-                (ds.dLoad == 1 && stageMapAnySub subs st.dirtyWrite ds.texId 1 ds.subMask) ||
-                (ds.dStore != 0 && (stageMapAnySub subs st.dirtyWrite ds.texId 1 ds.subMask ||
-                                    stageMapAnySub subs st.dirtyRead ds.texId 1 ds.subMask)))) ||
+                (ds.dLoad == 1 && cStageMapAnySub subs st.dirtyWrite 4 ds.texId 1 ds.subMask) ||
+                (ds.dStore != 0 && (cStageMapAnySub subs st.dirtyWrite 4 ds.texId 1 ds.subMask ||
+                                    cStageMapAnySub subs st.dirtyRead 4 ds.texId 1 ds.subMask)))) ||
               (ds.hasStencil && (!isValidLoadAct ds.sLoad || !isValidStoreAct ds.sStore ||
-                (ds.sLoad == 1 && stageMapAnySub subs st.dirtyWrite ds.texId 2 ds.subMask) ||
-                (ds.sStore != 0 && (stageMapAnySub subs st.dirtyWrite ds.texId 2 ds.subMask ||
-                                    stageMapAnySub subs st.dirtyRead ds.texId 2 ds.subMask))))
+                (ds.sLoad == 1 && cStageMapAnySub subs st.dirtyWrite 4 ds.texId 2 ds.subMask) ||
+                (ds.sStore != 0 && (cStageMapAnySub subs st.dirtyWrite 4 ds.texId 2 ds.subMask ||
+                                    cStageMapAnySub subs st.dirtyRead 4 ds.texId 2 ds.subMask))))
         if colMlBad || dsMlBad then m4Fail st "openPass Memoryless Load/Store forbidden"
         else if resolveLoadBad then m4Fail st "openPass Load after MSAA resolve-only discard"
         else if colHzBad then m4Fail st "openPass unsynced color attachment hazard"
@@ -623,13 +668,13 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
           let tm1 := applyM4OpenColors alg colors st.dramMem st.tileMem
           let tm2 := applyM4OpenDs alg dsOpt st.dramMem tm1
           let dr1 := colors.foldl (fun dr c =>
-            if c.loadAct == 1 then stageMapOrSub subs dr c.texId 0 c.subMask 4 else dr) st.dirtyRead
+            if c.loadAct == 1 then cStageMapOrSubAll subs dr c.texId 0 c.subMask 4 else dr) st.dirtyRead
           let dr2 :=
             match dsOpt with
             | none => dr1
             | some ds =>
-              let d1 := if ds.hasDepth && ds.dLoad == 1 then stageMapOrSub subs dr1 ds.texId 1 ds.subMask 4 else dr1
-              if ds.hasStencil && ds.sLoad == 1 then stageMapOrSub subs d1 ds.texId 2 ds.subMask 4 else d1
+              let d1 := if ds.hasDepth && ds.dLoad == 1 then cStageMapOrSubAll subs dr1 ds.texId 1 ds.subMask 4 else dr1
+              if ds.hasStencil && ds.sLoad == 1 then cStageMapOrSubAll subs d1 ds.texId 2 ds.subMask 4 else d1
           { st with
             tileMem := tm2
             passOpen := true
@@ -672,10 +717,12 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
       let badExt := extSampled.any (fun (tid, asp, sm) =>
         tid != 0 &&
         ((st.memorylessIds.contains tid && !st.msaaResolveOnlyIds.contains tid) ||
-         stageMapAnySub subs st.dirtyWrite tid asp sm ||
+         cStageMapAnySub subs st.dirtyWrite 4 tid asp sm ||
          stageMapAnySub subs st.tileWritten tid asp sm ||
          (asp == 0 && isAttachedColorSubMask st.physColors tid sm &&
-           !isActiveLogicalColorSubMask st.physColors st.logToPhys tid sm) ||
+           (!isActiveLogicalColorSubMask st.physColors st.logToPhys tid sm ||
+            isWrittenColorSubMask st.physColors st.logToPhys colorWriteMask tid sm ||
+            isDontCareColorSubMask st.physColors tid sm)) ||
          isBoundDsSubMask st.physDs tid asp sm))
       if missingColor then m4Fail st "draw writes unmapped color slot"
       else if missingDepth then m4Fail st "draw accesses omitted depth attachment"
@@ -704,19 +751,31 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
             if dsTex != 0 && (readsStencil || (writesStencil && !fullOverStencil)) then
               [(dsTex, 2, dsSub)]
             else []
-          let tileDeps := tileReads.map (fun t =>
-            let sm :=
-              match st.physColors.find? (fun c => c.texId == t) with
-              | some c => c.subMask
-              | none => 0
-            (t, 0, sm))
+          let tileDeps :=
+            match shaderTileInputs with
+            | some sti =>
+              sti.filterMap fun (_samp, logSlot) =>
+                match getColorAttachAt st.physColors (getNatAt st.logToPhys logSlot 255) with
+                | some c => some (c.texId, 0, c.subMask)
+                | none => none
+            | none =>
+              let activeTileCols := st.tileReadPhys.filterMap (getColorAttachAt st.physColors)
+              tileReads.map fun t =>
+                let sm :=
+                  match activeTileCols.find? (fun c => c.texId == t) with
+                  | some c => c.subMask
+                  | none => 0
+                (t, 0, sm)
+          let extSet := expandSubDeps subs extSampled
           let deps := canonDeps3 (expandSubDeps subs (extSampled ++ tileDeps ++ colorDeps ++ depthDeps ++ stencilDeps))
-          let rv := m4ReadVal st.physColors st.physDs st.tileMem st.dramMem
+          let rv := fun t a s =>
+            if extSet.contains (t, a, s) then st.dramMem t a s
+            else m4ReadVal st.physColors st.physDs st.tileMem st.dramMem t a s
           let val := alg.mkDraw opId (deps.map fun (t, a, s) => (t, a, s, rv t a s))
           let tm1 := applyDrawColorSlots slotTex slotSub colorWriteMask val (List.range 4) st.tileMem
           let tm2 := applyDrawAspect activeDepth dsTex 1 dsSub val tm1
           let tm3 := applyDrawAspect activeStencil dsTex 2 dsSub val tm2
-          let dr' := extSampled.foldl (fun dr (t, a, sm) => stageMapOrSub subs dr t a sm 4) st.dirtyRead
+          let dr' := extSampled.foldl (fun dr (t, a, sm) => cStageMapOrSubAll subs dr t a sm 4) st.dirtyRead
           let tw' := markDrawTileWritten subs st.physColors st.logToPhys dsTex dsSub
                        colorWriteMask activeDepth activeStencil st.tileWritten
           { st with tileMem := tm3, dirtyRead := dr', tileWritten := tw', drawCount := st.drawCount + 1 }
@@ -738,6 +797,7 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
         (c, fs)
       let badCol := resolvedColors.any (fun (c, fs) =>
         !isValidStoreAct fs || fs == 2 ||
+        (fs == 3 && c.resolveTexId == 0) ||
         ((c.isMemoryless || st.memorylessIds.contains c.texId) && fs == 1))
       let dsRes :=
         st.physDs.map fun ds =>
@@ -757,15 +817,17 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
         let dm1 := applyM4CloseColors alg resolvedColors st.tileMem st.dramMem
         let dm2 := applyM4CloseDs alg dsRes st.tileMem dm1
         let dw1 := resolvedColors.foldl (fun dw (c, fs) =>
-          if fs == 1 || fs == 3 then stageMapOrSub subs dw c.texId 0 c.subMask 4 else dw) st.dirtyWrite
+          if fs == 1 then cStageMapOrSubAll subs dw c.texId 0 c.subMask 4
+          else if fs == 3 then cStageMapOrSubAll subs dw c.resolveTexId 0 c.subMask 4
+          else dw) st.dirtyWrite
         let dw2 :=
           match dsRes with
           | none => dw1
           | some (ds, fd, fst) =>
-            let d1 := if ds.hasDepth && (fd == 1 || fd == 3) then stageMapOrSub subs dw1 ds.texId 1 ds.subMask 4 else dw1
-            if ds.hasStencil && (fst == 1 || fst == 3) then stageMapOrSub subs d1 ds.texId 2 ds.subMask 4 else d1
+            let d1 := if ds.hasDepth && (fd == 1 || fd == 3) then cStageMapOrSubAll subs dw1 ds.texId 1 ds.subMask 4 else dw1
+            if ds.hasStencil && (fst == 1 || fst == 3) then cStageMapOrSubAll subs d1 ds.texId 2 ds.subMask 4 else d1
         let msaaRO' := resolvedColors.foldl (fun acc (c, fs) =>
-          if fs == 3 && !acc.contains c.texId then c.texId :: acc
+          if fs == 3 && c.resolveTexId == c.texId && !acc.contains c.texId then c.texId :: acc
           else if fs == 1 then listRemoveAll acc c.texId
           else acc) st.msaaResolveOnlyIds
         { st with
@@ -784,36 +846,42 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
     else if st.memorylessIds.contains dstTex ||
             (srcTex != 0 && st.memorylessIds.contains srcTex && !st.msaaResolveOnlyIds.contains srcTex) then
       m4Fail st "computeBlit references Memoryless texture"
-    else if srcTex != 0 && stageMapAnySub subs st.dirtyWrite srcTex srcAsp ssm then
-      m4Fail st "computeBlit unsynced RAW hazard on src"
-    else if stageMapAnySub subs st.dirtyWrite dstTex dstAsp dsm ||
-            stageMapAnySub subs st.dirtyRead dstTex dstAsp dsm then
-      m4Fail st "computeBlit unsynced WAW/WAR hazard on dst"
     else
       let sb := if stageBit == 0 then 1 else stageBit
-      let dm' := applySurfaceCopySub alg opId srcTex srcAsp ssm dstTex dstAsp dsm fullOver valTag st.dramMem
-      let dr' := if srcTex != 0 then stageMapOrSub subs st.dirtyRead srcTex srcAsp ssm sb else st.dirtyRead
-      let dw' := stageMapOrSub subs st.dirtyWrite dstTex dstAsp dsm sb
-      { st with
-        dramMem := dm'
-        dirtyRead := dr'
-        dirtyWrite := dw'
-        msaaResolveOnlyIds := listRemoveAll st.msaaResolveOnlyIds dstTex }
+      if srcTex != 0 && cStageMapAnySub subs st.dirtyWrite sb srcTex srcAsp ssm then
+        m4Fail st "computeBlit unsynced RAW hazard on src"
+      else if cStageMapAnySub subs st.dirtyWrite sb dstTex dstAsp dsm ||
+              cStageMapAnySub subs st.dirtyRead sb dstTex dstAsp dsm then
+        m4Fail st "computeBlit unsynced WAW/WAR hazard on dst"
+      else
+        let dm' := applySurfaceCopySub alg opId srcTex srcAsp ssm dstTex dstAsp dsm fullOver valTag st.dramMem
+        let dr' := if srcTex != 0 then cStageMapOrSubAll subs st.dirtyRead srcTex srcAsp ssm sb else st.dirtyRead
+        let dw' := cStageMapOrSubAll subs st.dirtyWrite dstTex dstAsp dsm sb
+        let mro' := if fullOver then listRemoveAll st.msaaResolveOnlyIds dstTex else st.msaaResolveOnlyIds
+        { st with
+          dramMem := dm'
+          dirtyRead := dr'
+          dirtyWrite := dw'
+          msaaResolveOnlyIds := mro' }
   | .query opId =>
     { st with obs := st.obs ++ [.query opId st.drawCount] }
   | .readback opId srcTex srcSub srcSubMask =>
     if st.passOpen then m4Fail st "readback inside open render pass"
+    else if !subMaskHas srcSubMask srcSub then m4Fail st "readback srcSub outside srcSubMask"
     else if st.memorylessIds.contains srcTex && !st.msaaResolveOnlyIds.contains srcTex then
       m4Fail st "readback on Memoryless texture"
-    else if srcTex != 0 && stageMapAnySub subs st.dirtyWrite srcTex 0 srcSubMask then
+    else if srcTex != 0 && cStageMapAnySub subs st.dirtyWrite 1 srcTex 0 srcSubMask then
       m4Fail st "readback unsynced RAW hazard"
     else
       { st with obs := st.obs ++ [.readback opId srcTex (st.dramMem srcTex 0 srcSub)] }
   | .present opId srcTex autoDs discardBb discardDs srcSub srcSubMask =>
     if st.passOpen then m4Fail st "present inside open render pass"
+    else if !subMaskHas srcSubMask srcSub then m4Fail st "present srcSub outside srcSubMask"
     else if st.memorylessIds.contains srcTex && !st.msaaResolveOnlyIds.contains srcTex then
       m4Fail st "present on Memoryless texture"
-    else if srcTex != 0 && stageMapAnySub subs st.dirtyWrite srcTex 0 srcSubMask then
+    else if srcTex != 0 &&
+            cStageMapAnySub subs st.dirtyWrite 1 srcTex 0 srcSubMask &&
+            cStageMapAnySub subs st.dirtyWrite 4 srcTex 0 srcSubMask then
       m4Fail st "present unsynced RAW hazard"
     else
       let obs' := st.obs ++ [.present opId srcTex (st.dramMem srcTex 0 srcSub)]
@@ -879,8 +947,8 @@ private theorem evalSymInputs_map {α : Type} (alg : GpuAlgebra α)
 
 private theorem evalSymInputs_map_fn {α : Type} (alg : GpuAlgebra α)
     (deps : List (Nat × Nat × Nat)) (f : Nat → Nat → Nat → SymMemVal) :
-    evalSymInputs alg (deps.map fun (t, a, s) => (t, a, s, f t a s)) =
-    deps.map fun (t, a, s) => (t, a, s, evalSymVal alg (f t a s)) := by
+    evalSymInputs alg (deps.map fun x => (x.1, x.2.1, x.2.2, f x.1 x.2.1 x.2.2)) =
+    deps.map fun x => (x.1, x.2.1, x.2.2, evalSymVal alg (f x.1 x.2.1 x.2.2)) := by
   induction deps with
   | nil => simp [evalSymInputs]
   | cons p rest ih =>
@@ -1174,12 +1242,38 @@ private theorem applyM4CloseColors_hom {α : Type} (alg : GpuAlgebra α)
     cases p with
     | mk c fs =>
       simp only [List.foldl_cons]
-      cases (fs == 1 || fs == 3)
+      cases (fs == 1)
       · simp only [Bool.false_eq_true, ↓reduceIte]
-        cases (fs == 0)
-        · exact ih dm
+        cases (fs == 3)
+        · simp only [Bool.false_eq_true, ↓reduceIte]
+          cases (fs == 0)
+          · exact ih dm
+          · simp only [↓reduceIte]
+            rw [ih, memMap_updateSub, evalSymVal_undef]
         · simp only [↓reduceIte]
-          rw [ih, memMap_updateSub, evalSymVal_undef]
+          rw [ih]
+          congr 1
+          have hM1 :
+              memMap (evalSymVal alg)
+                (if c.resolveTexId == 0 then dm
+                 else fun t a s =>
+                   if t == c.resolveTexId && a == 0 && subMaskHas c.subMask s then tm c.texId 0 s
+                   else dm t a s) =
+              if c.resolveTexId == 0 then memMap (evalSymVal alg) dm
+              else fun t a s =>
+                if t == c.resolveTexId && a == 0 && subMaskHas c.subMask s then
+                  memMap (evalSymVal alg) tm c.texId 0 s
+                else memMap (evalSymVal alg) dm t a s := by
+            cases (c.resolveTexId == 0)
+            · simp only [Bool.false_eq_true, ↓reduceIte]
+              funext t a s
+              unfold memMap
+              by_cases h : (t == c.resolveTexId && a == 0 && subMaskHas c.subMask s) = true <;>
+                simp [h]
+            · rfl
+          cases (c.resolveTexId != c.texId)
+          · simp only [Bool.false_eq_true, ↓reduceIte, hM1]
+          · simp only [↓reduceIte, memMap_updateSub, evalSymVal_undef, hM1]
       · simp only [↓reduceIte]
         rw [ih]
         congr 1
@@ -1253,7 +1347,7 @@ private theorem stepMetal4_hom {α : Type} (alg : GpuAlgebra α) (subs : List Na
   cases st with
   | mk dm tm po pc pd lp tr ml mro dw dr tw fn obs dc flt =>
     cases flt with
-    | some msg => rfl
+    | some msg => simp [stepMetal4, m4StateMap]
     | none =>
       let st0 : Metal4State SymMemVal := {
         dramMem := dm, tileMem := tm, passOpen := po, physColors := pc, physDs := pd,
@@ -1293,50 +1387,22 @@ private theorem stepMetal4_hom {α : Type} (alg : GpuAlgebra α) (subs : List Na
         dsimp only [m4StateMap, st0]
         rw [applyDrawAspect_hom, applyDrawAspect_hom, applyDrawColorSlots_hom]
         have hRead : ∀ t a s,
-            evalSymVal alg (m4ReadVal pc pd tm dm t a s) =
-            m4ReadVal pc pd (memMap (evalSymVal alg) tm) (memMap (evalSymVal alg) dm) t a s := by
+            evalSymVal alg (if (expandSubDeps subs ext).contains (t, a, s) then dm t a s
+                            else m4ReadVal pc pd tm dm t a s) =
+            if (expandSubDeps subs ext).contains (t, a, s) then (memMap (evalSymVal alg) dm) t a s
+            else m4ReadVal pc pd (memMap (evalSymVal alg) tm) (memMap (evalSymVal alg) dm) t a s := by
           intro t a s
-          unfold m4ReadVal
           split
           · rfl
-          · split <;> rfl
-        have hVal :
-            evalSymVal alg (symAlgebra.mkDraw opId
-              ((canonDeps3 (expandSubDeps subs (ext ++ tileR.map (fun t =>
-                let sm := match pc.find? (fun c => c.texId == t) with
-                  | some c => c.subMask
-                  | none => 0
-                (t, 0, sm)) ++
-                ((List.range 4).filterMap fun s =>
-                  let t := m4SlotTex pc lp s
-                  if t != 0 && hasBit cwm s && !hasBit foC s then
-                    some (t, 0, m4SlotSub pc lp s)
-                  else none) ++
-                (if (pd.map (·.texId)).getD 0 != 0 && (rD || (wD && !foD))
-                 then [((pd.map (·.texId)).getD 0, 1, (pd.map (·.subMask)).getD 0)] else []) ++
-                (if (pd.map (·.texId)).getD 0 != 0 && (rS || (wS && !foS))
-                 then [((pd.map (·.texId)).getD 0, 2, (pd.map (·.subMask)).getD 0)] else [])))).map
-                fun (t, a, s) => (t, a, s, m4ReadVal pc pd tm dm t a s))) =
-            alg.mkDraw opId
-              ((canonDeps3 (expandSubDeps subs (ext ++ tileR.map (fun t =>
-                let sm := match pc.find? (fun c => c.texId == t) with
-                  | some c => c.subMask
-                  | none => 0
-                (t, 0, sm)) ++
-                ((List.range 4).filterMap fun s =>
-                  let t := m4SlotTex pc lp s
-                  if t != 0 && hasBit cwm s && !hasBit foC s then
-                    some (t, 0, m4SlotSub pc lp s)
-                  else none) ++
-                (if (pd.map (·.texId)).getD 0 != 0 && (rD || (wD && !foD))
-                 then [((pd.map (·.texId)).getD 0, 1, (pd.map (·.subMask)).getD 0)] else []) ++
-                (if (pd.map (·.texId)).getD 0 != 0 && (rS || (wS && !foS))
-                 then [((pd.map (·.texId)).getD 0, 2, (pd.map (·.subMask)).getD 0)] else [])))).map
-                fun (t, a, s) =>
-                  (t, a, s, m4ReadVal pc pd (memMap (evalSymVal alg) tm)
-                              (memMap (evalSymVal alg) dm) t a s)) := by
-          simp only [symAlgebra, evalSymVal, evalSymInputs_map_fn, hRead]
-        rw [hVal]
+          · unfold m4ReadVal
+            split
+            · rfl
+            · split <;> rfl
+        simp only [symAlgebra, evalSymVal]
+        rw [evalSymInputs_map_fn alg _ (fun t a s =>
+              if (expandSubDeps subs ext).contains (t, a, s) then dm t a s
+              else m4ReadVal pc pd tm dm t a s)]
+        simp only [hRead]
         rfl
       | partialClear opId aspects cTag zTag sTag =>
         dsimp only
@@ -1389,9 +1455,9 @@ private theorem checkD3d9DrawWitnesses_sound (ops : List D3d9Op)
     (hOk : checkD3d9DrawWitnesses ops = .ok ()) :
     ∀ op ∈ ops,
       match op with
-      | .draw _ rts ds _ _ _ foC foD _ _ _ _ _ _ _ fw =>
-        (foC != 0 || foD) →
-        ∃ w, fw = some w ∧ validateFullscreenWitness w rts ds foC foD = true
+      | .draw _ rts ds _ _ _ foC foD foS _ _ _ _ _ _ fw =>
+        (foC != 0 || foD || foS) →
+        ∃ w, fw = some w ∧ validateFullscreenWitness w rts ds foC foD foS = true
       | _ => True := by
   induction ops with
   | nil => intro op hp; cases hp
@@ -1400,7 +1466,7 @@ private theorem checkD3d9DrawWitnesses_sound (ops : List D3d9Op)
     cases hd with
     | draw opId rts ds cwm wD wS foC foD foS rD rS samp hq rtSubs dsSub fw =>
       unfold checkD3d9DrawWitnesses at hOk
-      cases hNeed : (foC != 0 || foD)
+      cases hNeed : (foC != 0 || foD || foS)
       · simp only [hNeed, Bool.false_eq_true, ↓reduceIte] at hOk
         cases hp with
         | head => intro hTrue; simp [hNeed] at hTrue
@@ -1409,7 +1475,7 @@ private theorem checkD3d9DrawWitnesses_sound (ops : List D3d9Op)
         cases fw with
         | none => simp at hOk
         | some w =>
-          cases hVal : validateFullscreenWitness w rts ds foC foD
+          cases hVal : validateFullscreenWitness w rts ds foC foD foS
           · simp [hVal] at hOk
           · simp only [hVal, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hOk
             cases hp with
@@ -1504,9 +1570,9 @@ theorem validateTbdrLowering_fullscreen_witnesses_valid
     (tr : LoweringTrace) (hOk : validateTbdrLoweringWithReason tr = .ok ()) :
     ∀ op ∈ tr.d3d9Ops,
       match op with
-      | .draw _ rts ds _ _ _ foC foD _ _ _ _ _ _ _ fw =>
-        (foC != 0 || foD) →
-        ∃ w, fw = some w ∧ validateFullscreenWitness w rts ds foC foD = true
+      | .draw _ rts ds _ _ _ foC foD foS _ _ _ _ _ _ fw =>
+        (foC != 0 || foD || foS) →
+        ∃ w, fw = some w ∧ validateFullscreenWitness w rts ds foC foD foS = true
       | _ => True :=
   checkD3d9DrawWitnesses_sound tr.d3d9Ops (validate_pass_all tr hOk).1
 
@@ -1561,10 +1627,10 @@ theorem memUpdateSub_disjoint_preserve {α : Type} (m : Mem α)
   simp [memUpdateSub, hDisj]
 
 theorem stageMapAnySub_disjoint_no_hazard (subs : List Nat)
-    (tex asp m1 m2 bits : Nat)
+    (consStage tex asp m1 m2 bits : Nat)
     (hDisj : ∀ s, subMaskHas m1 s = true → subMaskHas m2 s = false) :
-    stageMapAnySub subs (stageMapOrSub subs stageMapEmpty tex asp m1 bits) tex asp m2 = false := by
-  unfold stageMapAnySub stageMapOrSub stageMapEmpty
+    cStageMapAnySub subs (cStageMapOrSubAll subs cStageMapEmpty tex asp m1 bits) consStage tex asp m2 = false := by
+  unfold cStageMapAnySub cStageMapOrSubAll cStageMapEmpty
   cases ht : (tex == 0)
   · simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_false_imp, List.any_eq_false,
                bne_iff_ne, ne_eq]

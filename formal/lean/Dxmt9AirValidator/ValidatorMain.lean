@@ -24,9 +24,10 @@ private def handleTrace (lines : List String) : String :=
     | .error e => s!"REJECT {sanitizeReason e}"
     | .ok () =>
       match tr.mtlbHex with
-      | none => "VALID"
+      | none => "REJECT mtlb: missing MTLB_HEX binary payload"
       | some hex =>
-        match decodeHexBytes hex >>= fun bytes => verifyMetallibMatchesAir bytes tr.air with
+        match decodeHexBytes hex >>= fun bytes =>
+            verifyMetallibMatchesTrace bytes tr.mode tr.expIr tr.air with
         | .ok () => "VALID"
         | .error e => s!"REJECT mtlb: {sanitizeReason e}"
 

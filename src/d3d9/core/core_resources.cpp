@@ -395,17 +395,25 @@ HResult Device::pollQuerySnapshot(const QueryPollSnapshot& snapshot, void* outpu
 }
 
 SwapChain::SwapChain(std::shared_ptr<Device> owner, SwapChainHandle handle,
-                     PresentParameters params, std::shared_ptr<Surface> backBuffer,
+                     PresentParameters params, std::vector<std::shared_ptr<Surface>> backBuffers,
                      std::shared_ptr<Surface> depthStencil)
     : owner_(std::move(owner)),
       handle_(handle),
       params_(params),
-      backBuffer_(std::move(backBuffer)),
+      backBuffers_(std::move(backBuffers)),
       depthStencilSurface_(std::move(depthStencil)) {
   if (auto ownerRef = owner_.lock()) {
     upperDevice_ = ownerRef->upperDevice();
   }
 }
+
+SwapChain::SwapChain(std::shared_ptr<Device> owner, SwapChainHandle handle,
+                     PresentParameters params, std::shared_ptr<Surface> backBuffer,
+                     std::shared_ptr<Surface> depthStencil)
+    : SwapChain(std::move(owner), handle, params,
+                backBuffer ? std::vector<std::shared_ptr<Surface>>{std::move(backBuffer)}
+                           : std::vector<std::shared_ptr<Surface>>{},
+                std::move(depthStencil)) {}
 
 SwapChain::~SwapChain() {
   // Release the queue-local Presenter binding before the Presenter
@@ -687,11 +695,17 @@ void SwapChain::resize(const PresentParameters& params) {
 
   const u32 width = std::max(1u, params_.backBufferWidth);
   const u32 height = std::max(1u, params_.backBufferHeight);
+  const u32 bbCount = std::clamp(params_.backBufferCount, 1u, 3u);
   const bool bbLockable = (params_.flags & kPresentFlagLockableBackBuffer) != 0u;
   const bool bbDiscardable = params_.multiSampleType != MultiSampleType::None && !bbLockable;
-  backBuffer_ = owner->createSurface({width, height, params_.backBufferFormat, Pool::Default,
-                                      UsageRenderTarget, true, false, params_.multiSampleType,
-                                      bbDiscardable, bbLockable, false});
+  backBuffers_.clear();
+  backBuffers_.reserve(bbCount);
+  for (u32 i = 0u; i < bbCount; ++i) {
+    backBuffers_.push_back(owner->createSurface({width, height, params_.backBufferFormat,
+                                                 Pool::Default, UsageRenderTarget, true, false,
+                                                 params_.multiSampleType, bbDiscardable, bbLockable,
+                                                 false}));
+  }
   if (params_.enableAutoDepthStencil) {
     const bool dsLockable = isLockableDepthFormat(params_.autoDepthStencilFormat);
     const bool dsDiscardable =
@@ -715,8 +729,8 @@ void SwapChain::resize(const PresentParameters& params) {
 HResult SwapChain::present(std::shared_ptr<dxmt9::Device> device, const SwapDesc& desc) {
   if (device) {
     SwapDesc adjusted = desc;
-    if (backBuffer_) {
-      adjusted.sourceSurface = backBuffer_->handle();
+    if (auto primaryBb = backBuffer(0u)) {
+      adjusted.sourceSurface = primaryBb->handle();
     }
     device->present(adjusted);
   }
@@ -734,12 +748,17 @@ std::shared_ptr<SwapChain> Device::createAdditionalSwapChain(const PresentParame
     return {};
   }
   const auto normalized = normalizePresentParameters(adapter_, params);
+  const u32 bbCount = std::clamp(normalized.backBufferCount, 1u, 3u);
   const bool bbLockable = (normalized.flags & kPresentFlagLockableBackBuffer) != 0u;
   const bool bbDiscardable = normalized.multiSampleType != MultiSampleType::None && !bbLockable;
-  auto backBuffer = createSurface(
-      {std::max(1u, normalized.backBufferWidth), std::max(1u, normalized.backBufferHeight),
-       normalized.backBufferFormat, Pool::Default, UsageRenderTarget, true, false,
-       normalized.multiSampleType, bbDiscardable, bbLockable, false});
+  std::vector<std::shared_ptr<Surface>> backBuffers;
+  backBuffers.reserve(bbCount);
+  for (u32 i = 0u; i < bbCount; ++i) {
+    backBuffers.push_back(createSurface(
+        {std::max(1u, normalized.backBufferWidth), std::max(1u, normalized.backBufferHeight),
+         normalized.backBufferFormat, Pool::Default, UsageRenderTarget, true, false,
+         normalized.multiSampleType, bbDiscardable, bbLockable, false}));
+  }
   std::shared_ptr<Surface> depth;
   if (normalized.enableAutoDepthStencil) {
     const bool dsLockable = isLockableDepthFormat(normalized.autoDepthStencilFormat);
@@ -751,23 +770,37 @@ std::shared_ptr<SwapChain> Device::createAdditionalSwapChain(const PresentParame
          normalized.multiSampleType, dsDiscardable, dsLockable, false});
   }
   auto swapChain = std::make_shared<SwapChain>(shared_from_this(), Handle{nextHandle_++},
-                                               normalized, backBuffer, depth);
-  swapChains_.push_back(swapChain);
+                                               normalized, std::move(backBuffers), depth);
+  {
+    std::lock_guard lock(resourceRegistryMutex_);
+    std::erase_if(additionalSwapChains_, [](const std::weak_ptr<SwapChain>& entry) {
+      return entry.expired();
+    });
+    additionalSwapChains_.emplace_back(swapChain);
+  }
   return swapChain;
 }
 
 void Device::initializeDefaultSwapChain() {
-  if (!swapChains_.empty()) {
-    return;
+  {
+    std::lock_guard lock(resourceRegistryMutex_);
+    if (!swapChains_.empty()) {
+      return;
+    }
   }
   const u32 width = std::max(1u, presentParameters_.backBufferWidth);
   const u32 height = std::max(1u, presentParameters_.backBufferHeight);
+  const u32 bbCount = std::clamp(presentParameters_.backBufferCount, 1u, 3u);
   const bool bbLockable = (presentParameters_.flags & kPresentFlagLockableBackBuffer) != 0u;
   const bool bbDiscardable =
       presentParameters_.multiSampleType != MultiSampleType::None && !bbLockable;
-  auto backBuffer = createSurface(
-      {width, height, presentParameters_.backBufferFormat, Pool::Default, UsageRenderTarget, true,
-       false, presentParameters_.multiSampleType, bbDiscardable, bbLockable, false});
+  std::vector<std::shared_ptr<Surface>> backBuffers;
+  backBuffers.reserve(bbCount);
+  for (u32 i = 0u; i < bbCount; ++i) {
+    backBuffers.push_back(createSurface(
+        {width, height, presentParameters_.backBufferFormat, Pool::Default, UsageRenderTarget, true,
+         false, presentParameters_.multiSampleType, bbDiscardable, bbLockable, false}));
+  }
   std::shared_ptr<Surface> depth;
   if (presentParameters_.enableAutoDepthStencil) {
     const bool dsLockable = isLockableDepthFormat(presentParameters_.autoDepthStencilFormat);
@@ -777,15 +810,36 @@ void Device::initializeDefaultSwapChain() {
                            UsageDepthStencil, false, true, presentParameters_.multiSampleType,
                            dsDiscardable, dsLockable, false});
   }
-  swapChains_.push_back(std::make_shared<SwapChain>(shared_from_this(), Handle{nextHandle_++},
-                                                    presentParameters_, backBuffer, depth));
+  std::lock_guard lock(resourceRegistryMutex_);
+  if (swapChains_.empty()) {
+    swapChains_.push_back(std::make_shared<SwapChain>(
+        shared_from_this(), Handle{nextHandle_++}, presentParameters_, std::move(backBuffers),
+        depth));
+  }
+}
+
+size_t Device::swapChainCount() const noexcept {
+  std::lock_guard lock(resourceRegistryMutex_);
+  size_t count = swapChains_.size();
+  for (const auto& weak : additionalSwapChains_) {
+    if (!weak.expired()) ++count;
+  }
+  return count;
 }
 
 std::shared_ptr<SwapChain> Device::swapChain(size_t index) const {
-  if (index >= swapChains_.size()) {
-    return {};
+  std::lock_guard lock(resourceRegistryMutex_);
+  if (index < swapChains_.size()) {
+    return swapChains_[index];
   }
-  return swapChains_[index];
+  size_t remaining = index - swapChains_.size();
+  for (const auto& weak : additionalSwapChains_) {
+    if (auto sc = weak.lock()) {
+      if (remaining == 0u) return sc;
+      --remaining;
+    }
+  }
+  return {};
 }
 
 HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value, bool begin,

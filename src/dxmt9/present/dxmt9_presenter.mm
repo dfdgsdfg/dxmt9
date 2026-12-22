@@ -7,6 +7,7 @@
 #import <QuartzCore/CABase.h>
 #import <QuartzCore/CAEDRMetadata.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CATransaction.h>
 #import <dispatch/dispatch.h>
 #import <pthread/qos.h>
 #include <dlfcn.h>
@@ -79,10 +80,11 @@ void setLayerPropsOnMain(obj_handle_t layer, const metal_base::LayerProps& props
       metalLayer.maximumDrawableCount = maxDrawableCount;
     }
   };
-  if ([NSThread isMainThread]) {
+  @autoreleasepool {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     apply();
-  } else {
-    dispatch_sync(dispatch_get_main_queue(), apply);
+    [CATransaction commit];
   }
 }
 
@@ -145,10 +147,10 @@ double presentRefreshHz() {
   return value;
 }
 
-Presenter::DisplayCaps queryDisplayCapabilitiesOnMain(obj_handle_t layer) noexcept {
-  __block Presenter::DisplayCaps caps{};
+Presenter::DisplayCaps queryDisplayCapabilitiesOnMainThread(obj_handle_t layer) noexcept {
+  Presenter::DisplayCaps caps{};
   caps.refreshHz = queryMainDisplayRefreshHz();
-  auto query = ^{
+  @autoreleasepool {
     NSScreen* screen = nil;
     if (layer) {
       CAMetalLayer* metalLayer = (CAMetalLayer*)layer;
@@ -179,13 +181,14 @@ Presenter::DisplayCaps queryDisplayCapabilitiesOnMain(obj_handle_t layer) noexce
         }
       }
     }
-  };
-  if ([NSThread isMainThread]) {
-    query();
-  } else {
-    dispatch_sync(dispatch_get_main_queue(), query);
   }
   return caps;
+}
+
+std::uint64_t steadyNowNsPresenter() noexcept {
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count());
 }
 
 bool sameLayerProps(const metal_base::LayerProps& a, const metal_base::LayerProps& b) {
@@ -327,6 +330,7 @@ PresentOutputTarget HeadlessPresentOutput::acquire(std::uint64_t) noexcept {
   }
   return PresentOutputTarget{
       .texture = metal_base::MtlTextureRef{texture_.handle},
+      .retainedTexture = texture_,
       .width = width_,
       .height = height_,
       .loadPolicy = PresentOutputLoadPolicy::DeterministicClear,
@@ -394,6 +398,45 @@ bool Presenter::takePresentMirror(PresentOutputTarget& target,
   return true;
 }
 
+struct Presenter::DisplayCapsCache {
+  std::mutex mutex;
+  DisplayCaps caps{};
+  std::uint64_t lastRefreshNs = 0u;
+  std::atomic<bool> refreshInFlight{false};
+};
+
+namespace {
+void refreshDisplayCapsAsync(std::shared_ptr<Presenter::DisplayCapsCache> cache,
+                             obj_handle_t layer) noexcept {
+  if (!cache) return;
+  if ([NSThread isMainThread]) {
+    const auto caps = queryDisplayCapabilitiesOnMainThread(layer);
+    std::lock_guard lock(cache->mutex);
+    cache->caps = caps;
+    cache->lastRefreshNs = steadyNowNsPresenter();
+    return;
+  }
+  if (cache->refreshInFlight.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  if (layer != kNullObjHandle) {
+    NSObject_retain(layer);
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    const auto caps = queryDisplayCapabilitiesOnMainThread(layer);
+    if (layer != kNullObjHandle) {
+      NSObject_release(layer);
+    }
+    {
+      std::lock_guard lock(cache->mutex);
+      cache->caps = caps;
+      cache->lastRefreshNs = steadyNowNsPresenter();
+    }
+    cache->refreshInFlight.store(false, std::memory_order_release);
+  });
+}
+}  // namespace
+
 Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t protocol,
                      uint64_t layerToken, metal_base::MtlArchiveHandle* archive)
     : device_(device),
@@ -414,9 +457,12 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t pr
       }()),
       layer_(acquisition_.layerHandle()),
       policy_(resolveAcquirePolicyFromEnv()),
-      archive_(archive) {
+      archive_(archive),
+      displayCapsCache_(std::make_shared<DisplayCapsCache>()) {
+  displayCapsCache_->caps.refreshHz = queryMainDisplayRefreshHz();
   if (tracing::session_configured()) tracing::register_owner(this);
   if (acquisition_.valid()) {
+    refreshDisplayCapsAsync(displayCapsCache_, layer_.handle);
     const auto& cfg = util::runtimeConfig();
     const bool metalFxActive =
         cfg.metalFxSpatial &&
@@ -431,7 +477,12 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t pr
 
 Presenter::Presenter(metal_base::MtlDeviceRef device, std::shared_ptr<PresentOutput> output,
                      metal_base::MtlArchiveHandle* archive)
-    : device_(device), output_(std::move(output)), policy_(AcquirePolicy::Sync), archive_(archive) {
+    : device_(device),
+      output_(std::move(output)),
+      policy_(AcquirePolicy::Sync),
+      archive_(archive),
+      displayCapsCache_(std::make_shared<DisplayCapsCache>()) {
+  displayCapsCache_->caps.refreshHz = queryMainDisplayRefreshHz();
   if (tracing::session_configured()) tracing::register_owner(this);
 }
 
@@ -496,7 +547,32 @@ metal_base::MtlRenderPipelineRef Presenter::resolvePipeline(bool opaqueAlpha, bo
 }
 
 Presenter::DisplayCaps Presenter::queryDisplayCaps() const noexcept {
-  return queryDisplayCapabilitiesOnMain(layer_.handle);
+  if (!displayCapsCache_) {
+    DisplayCaps caps{};
+    caps.refreshHz = queryMainDisplayRefreshHz();
+    return caps;
+  }
+  if ([NSThread isMainThread]) {
+    const auto caps = queryDisplayCapabilitiesOnMainThread(layer_.handle);
+    std::lock_guard lock(displayCapsCache_->mutex);
+    displayCapsCache_->caps = caps;
+    displayCapsCache_->lastRefreshNs = steadyNowNsPresenter();
+    return caps;
+  }
+  const std::uint64_t nowNs = steadyNowNsPresenter();
+  DisplayCaps cached{};
+  bool shouldRefresh = false;
+  {
+    std::lock_guard lock(displayCapsCache_->mutex);
+    cached = displayCapsCache_->caps;
+    shouldRefresh = (displayCapsCache_->lastRefreshNs == 0u) ||
+                    (nowNs >= displayCapsCache_->lastRefreshNs &&
+                     nowNs - displayCapsCache_->lastRefreshNs >= 2'000'000'000ull);
+  }
+  if (shouldRefresh) {
+    refreshDisplayCapsAsync(displayCapsCache_, layer_.handle);
+  }
+  return cached;
 }
 
 metal_base::MtlRenderPipelineRef Presenter::resolveHdrPipeline(bool opaqueAlpha, bool sourceIsFloat,
@@ -575,10 +651,8 @@ bool Presenter::ensureAsyncPresentResources(uint32_t width, uint32_t height,
       static_cast<bool>(asyncSlotTextures_[0]));
   if (needRealloc) {
     asyncRing_->bumpGenerationAndRetireReady();
-    (void)asyncRing_->waitIdleForBarrier();
-    if (asyncResidencyOwner_) {
-      // Wait is guaranteed; release old handles cleanly (note: actual GPU
-      // producer CBs keep references via Metal command buffer retention).
+    if (!asyncRing_->waitIdleForBarrier()) {
+      return false;
     }
     id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
     if (!mtlDev) {
@@ -605,11 +679,29 @@ bool Presenter::ensureAsyncPresentResources(uint32_t width, uint32_t height,
         newSlots[i] = metal_direct::adoptNewRetained<metal_base::MtlTextureHandle>(tex);
       }
     }
-    asyncSlotTextures_ = std::move(newSlots);
-    asyncSlotWidth_ = width;
-    asyncSlotHeight_ = height;
-    asyncSlotFormat_ = fmtRaw;
-    asyncResidencyOwner_ = &m4ctx;
+    for (auto& tex : newSlots) {
+      m4ctx.addResidentAllocation(tex.handle);
+    }
+    std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount> oldSlots{};
+    metal4::Metal4LayerResidencyTarget* prevOwner = nullptr;
+    {
+      std::lock_guard lock(asyncSlotsMutex_);
+      oldSlots = std::move(asyncSlotTextures_);
+      asyncSlotTextures_ = std::move(newSlots);
+      asyncSlotWidth_ = width;
+      asyncSlotHeight_ = height;
+      asyncSlotFormat_ = fmtRaw;
+      prevOwner = asyncResidencyOwner_;
+      asyncResidencyOwner_ = &m4ctx;
+    }
+    for (auto& oldTex : oldSlots) {
+      if (oldTex) {
+        if (prevOwner) {
+          prevOwner->removeResidentAllocation(oldTex.handle);
+        }
+        oldTex.reset();
+      }
+    }
   }
   if (!asyncPresentQueue_) {
     id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
@@ -659,8 +751,12 @@ void Presenter::runAsyncPresentLoop() {
         continue;
       }
       const std::size_t slot = *slotOpt;
-      id<MTLTexture> srcTex =
-          asyncSlotTextures_[slot] ? metal_direct::mtlTexture(asyncSlotTextures_[slot]) : nil;
+      metal_base::MtlTextureHandle slotTexCopy{};
+      {
+        std::lock_guard lock(asyncSlotsMutex_);
+        slotTexCopy = asyncSlotTextures_[slot];
+      }
+      id<MTLTexture> srcTex = slotTexCopy ? metal_direct::mtlTexture(slotTexCopy) : nil;
       id<MTLTexture> dstTex = [drawable texture];
       id<MTLCommandQueue> q =
           asyncPresentQueue_ ? metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_) : nil;
@@ -728,13 +824,25 @@ void Presenter::shutdownAsyncPresenter() {
     }
     asyncPresentQueue_.reset();
   }
-  for (auto& tex : asyncSlotTextures_) {
-    tex.reset();
+  std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount> oldSlots{};
+  metal4::Metal4LayerResidencyTarget* owner = nullptr;
+  {
+    std::lock_guard lock(asyncSlotsMutex_);
+    oldSlots = std::move(asyncSlotTextures_);
+    owner = asyncResidencyOwner_;
+    asyncResidencyOwner_ = nullptr;
+    asyncSlotWidth_ = 0u;
+    asyncSlotHeight_ = 0u;
+    asyncSlotFormat_ = 0u;
   }
-  asyncSlotWidth_ = 0u;
-  asyncSlotHeight_ = 0u;
-  asyncSlotFormat_ = 0u;
-  asyncResidencyOwner_ = nullptr;
+  for (auto& tex : oldSlots) {
+    if (tex) {
+      if (owner) {
+        owner->removeResidentAllocation(tex.handle);
+      }
+      tex.reset();
+    }
+  }
   asyncRing_.reset();
 }
 
@@ -869,7 +977,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     const std::uint32_t layerHeight = metalFxSupported ? d3d9::generated::computeMetalFxScaledDim(
                                                              params.height, factorMilli, 8192u)
                                                        : params.height;
-    const DisplayCaps dispCaps = output_ ? DisplayCaps{} : queryDisplayCaps();
+    const DisplayCaps dispCaps =
+        params.displayCaps ? *params.displayCaps : (output_ ? DisplayCaps{} : queryDisplayCaps());
     const bool hdrRequested = rtCfg.hdr && !output_;
     const bool hdrActive = pipeline::generated::resolvePresentHdrActive(
         rtCfg.hdr, static_cast<bool>(output_), dispCaps.supportsEdr);
@@ -1146,7 +1255,10 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
             metalFxSrcFmt_ == static_cast<uint32_t>(srcFmt) &&
             metalFxDstFmt_ == static_cast<uint32_t>(dstFmt) && metalFxPerceptual_ == perceptual;
         if (!scalerDimsMatch && metalFxCompiler_) {
-          metalFxScaler_.reset();
+          if (metalFxScaler_) {
+            m4ctx.waitUntilGpuIdle();
+            metalFxScaler_.reset();
+          }
           Class descClass = loadMetalFxSpatialDescriptorClass();
           if (descClass) {
             auto fxDesc =
@@ -1209,13 +1321,16 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           activeScaler.inputContentHeight = srcH;
           activeScaler.outputTexture = drawableMtlTex;
           [activeScaler encodeToCommandBuffer:cb];
-          if (sync.updateFence) {
-            if (id<MTL4ComputeCommandEncoder> fenceEnc = [cb computeCommandEncoder]) {
+          if (id<MTL4ComputeCommandEncoder> fenceEnc = [cb computeCommandEncoder]) {
+            [fenceEnc barrierAfterQueueStages:MTLStageDispatch
+                                 beforeStages:(MTLStageBlit | MTLStageFragment)
+                            visibilityOptions:MTL4VisibilityOptionDevice];
+            if (sync.updateFence) {
               [fenceEnc updateFence:metal_direct::objcCast<id<MTLFence>>(sync.updateFence)
-                  afterEncoderStages:MTLStageDispatch];
-              [fenceEnc endEncoding];
+                  afterEncoderStages:(MTLStageDispatch | MTLStageBlit)];
               outPresent.fenceUpdated = true;
             }
+            [fenceEnc endEncoding];
           }
           encodedPrimary = true;
           outPresent.encoded = true;
@@ -1538,6 +1653,7 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
   params.seqId = seqId;
   params.gammaRamp = &present.gammaRamp;
   params.gammaRampIsIdentity = present.gammaRampIsIdentity;
+  params.displayCaps = dispCaps;
 
   const auto presentResult =
       presenter->encodeCommandsMetal4(rec, *m4ctx, params, sync, uploadBytes, outPresent);

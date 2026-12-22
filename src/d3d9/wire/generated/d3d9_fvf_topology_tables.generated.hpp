@@ -87,7 +87,7 @@ inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
 
 // @lean-extracted: Dxmt9Semantics.FvfTopology.lookupFvfTexcoordFormat
 [[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat(std::uint32_t rawFvf, std::uint32_t texStage) noexcept {
-  const auto bits_0 = ((((rawFvf) >> (((16u) + (((texStage) * (2u))))))) & (3u));
+  const auto bits_0 = (((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(rawFvf), static_cast<std::uint64_t>((static_cast<std::uint64_t>(16u) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(texStage) * static_cast<std::uint64_t>(2u)))))))) & (3u));
   if ((bits_0) == (0u)) {
     return FvfTexcoordFormat{static_cast<std::uint8_t>(1u), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(8u)};
   } else {
@@ -134,7 +134,7 @@ inline constexpr std::uint32_t kFlatCodecOpWrap = 0xFFFFu;
 
 // @lean-extracted: Dxmt9Semantics.FlatOpcodeCodec.alignUp8
 [[nodiscard]] inline constexpr std::uint64_t alignUp8(std::uint64_t bytes) noexcept {
-  return static_cast<std::uint64_t>((static_cast<std::uint64_t>(((8ull) == 0ull ? 0ull : (((static_cast<std::uint64_t>(bytes) + static_cast<std::uint64_t>(7ull))) / (8ull)))) * static_cast<std::uint64_t>(8ull)));
+  return static_cast<std::uint64_t>((static_cast<std::uint64_t>(((static_cast<std::uint64_t>(8ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>(bytes) + static_cast<std::uint64_t>(7ull))) / static_cast<std::uint64_t>(8ull)))) * static_cast<std::uint64_t>(8ull)));
 }
 
 // @lean-extracted: Dxmt9Semantics.FlatOpcodeCodec.totalFrameBytes

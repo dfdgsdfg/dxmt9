@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/runtime_config.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 #include "perf/dxmt9_perf_snapshot.hpp"
 
 #include <cstdint>
@@ -45,7 +46,7 @@ private:
   util::HudDetailMode detail_ = util::HudDetailMode::Minimal;
   std::uint64_t lastRefreshNs_ = 0;
   perf::CounterSnapshot lastSnapshot_{};
-  void* hudProps_ = nullptr;
+  metal_base::RetainedObjC<metal_base::ObjcObjectTag> hudProps_;
 };
 
 }  // namespace dxmt9

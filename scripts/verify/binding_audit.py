@@ -15,6 +15,40 @@ KV_RE = re.compile(r"([a-z_]+)=([^\s]+)")
 F_OBLIGATION_DEF_RE = re.compile(r"^\s*-\s+\*\*(F-[A-Z0-9]+-[0-9]+\.[0-9]+)\b")
 INCLUDE_RE = re.compile(r'#include\s+"([^"]+)"')
 SOURCE_EXTS = {".h", ".hpp", ".c", ".cpp", ".mm", ".m"}
+_CPP_COMMENT_OR_STR_RE = re.compile(
+    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|(//[^\n]*|/\*.*?\*/)',
+    re.S,
+)
+
+
+def _strip_cpp_comments(text: str) -> str:
+    return _CPP_COMMENT_OR_STR_RE.sub(
+        lambda m: m.group(1) if m.group(1) is not None else "",
+        text,
+    )
+
+
+def _collect_qualified_lean_defs(lean_sem_dir: Path) -> set[str]:
+    defs: set[str] = set()
+    if not lean_sem_dir.is_dir():
+        return defs
+    for p in sorted(lean_sem_dir.glob("*.lean")):
+        cur_ns: list[str] = []
+        for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            m_ns = re.match(r"^\s*namespace\s+([A-Za-z0-9_.]+)", ln)
+            if m_ns:
+                cur_ns.extend(m_ns.group(1).split("."))
+                continue
+            m_end = re.match(r"^\s*end\s+([A-Za-z0-9_.]+)", ln)
+            if m_end:
+                parts = m_end.group(1).split(".")
+                if parts and cur_ns[-len(parts):] == parts:
+                    del cur_ns[-len(parts):]
+                continue
+            m_def = re.match(r"^\s*(?:private\s+|protected\s+)?def\s+([A-Za-z0-9_.]+)\b", ln)
+            if m_def:
+                defs.add(".".join(cur_ns + [m_def.group(1)]))
+    return defs
 
 
 def scan_spec_formal_obligations(repo_root: Path) -> dict[str, tuple[str, str]]:
@@ -46,17 +80,18 @@ def scan_spec_formal_obligations(repo_root: Path) -> dict[str, tuple[str, str]]:
 
 def scan_included_header_basenames(repo_root: Path) -> set[str]:
     included: set[str] = set()
-    src_root = repo_root / "src"
-    if not src_root.is_dir():
-        return included
-    for path in src_root.rglob("*"):
-        if not path.is_file() or path.suffix not in SOURCE_EXTS:
+    for root_name in ("src", "include"):
+        root = repo_root / root_name
+        if not root.is_dir():
             continue
-        if "generated" in path.parts:
-            continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        for match in INCLUDE_RE.finditer(text):
-            included.add(Path(match.group(1)).name)
+        for path in root.rglob("*"):
+            if not path.is_file() or path.suffix not in SOURCE_EXTS:
+                continue
+            if "generated" in path.parts:
+                continue
+            text = _strip_cpp_comments(path.read_text(encoding="utf-8", errors="replace"))
+            for match in INCLUDE_RE.finditer(text):
+                included.add(Path(match.group(1)).name)
     return included
 
 
@@ -106,12 +141,6 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             errors.append(f"generated header {entry['key']} references missing Lean module: {entry['lean_module']}")
 
     src_root = repo_root / "src"
-    if src_root.is_dir():
-        for gen_path in sorted(src_root.rglob("*.generated.hpp")):
-            rel = gen_path.relative_to(repo_root).as_posix()
-            if rel not in registered_gen_headers:
-                errors.append(f"unregistered generated header on disk: {rel}")
-
     registered_lean_files: set[str] = set()
     for suite in manifest.get("lean_suite", []):
         for rel in suite.get("required_files", []):
@@ -140,6 +169,7 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             if not (repo_root / src_rel).is_file():
                 errors.append(f"TLA table {entry['target']} references missing source: {src_rel}")
 
+    registered_api_gen_headers: set[str] = set()
     for entry in manifest.get("api_constants_generated", []):
         if not (repo_root / entry["spec"]).is_file():
             errors.append(f"missing API constants spec: {entry['spec']}")
@@ -150,6 +180,17 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             errors.append(f"missing generated API constants output: {target_rel}")
         if target_rel.endswith(".generated.inc"):
             registered_gen_incs.add(target_rel)
+        elif target_rel.endswith(".generated.hpp"):
+            registered_api_gen_headers.add(target_rel)
+
+    all_registered_gen_headers = registered_gen_headers | registered_api_gen_headers
+    for root_name in ("src", "include"):
+        scan_root = repo_root / root_name
+        if scan_root.is_dir():
+            for gen_path in sorted(scan_root.rglob("*.generated.hpp")):
+                rel = gen_path.relative_to(repo_root).as_posix()
+                if rel not in all_registered_gen_headers:
+                    errors.append(f"unregistered generated header on disk: {rel}")
 
     if src_root.is_dir():
         for gen_inc in sorted(src_root.rglob("*.generated.inc")):
@@ -207,9 +248,20 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             mod_path = lean_module_to_path(repo_root, lean_dir, lean_mod)
             if not mod_path.is_file():
                 errors.append(f"{rel}:{lineno}: @formal-binding references missing Lean module '{lean_mod}'")
+            elif dom_name in domains and lean_mod not in domains[dom_name].get("lean_modules", []):
+                errors.append(
+                    f"{rel}:{lineno}: @formal-binding lean module '{lean_mod}' is not registered under domain '{dom_name}'"
+                )
         tla_ref = fields.get("tla")
-        if tla_ref and tla_ref not in tla_files:
-            errors.append(f"{rel}:{lineno}: @formal-binding references missing TLA model '{tla_ref}'")
+        if tla_ref:
+            if tla_ref not in tla_files:
+                errors.append(f"{rel}:{lineno}: @formal-binding references missing TLA model '{tla_ref}'")
+            elif dom_name in domains:
+                tdom = domains[dom_name].get("tla_domain", "")
+                if tdom and not tla_ref.startswith(f"formal/tla/{tdom}/"):
+                    errors.append(
+                        f"{rel}:{lineno}: @formal-binding TLA model '{tla_ref}' does not belong to domain '{dom_name}' tla_domain '{tdom}'"
+                    )
         if not lean_mod and not tla_ref:
             errors.append(f"{rel}:{lineno}: @formal-binding must specify lean=<mod> and/or tla=<path>")
         if rel not in declared_bound_sources:
@@ -233,6 +285,12 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             errors.append(
                 f"generated header {entry['target']} is not #include'd by any non-generated file in src/"
             )
+    for hdr_rel in sorted(registered_api_gen_headers):
+        hdr_name = Path(hdr_rel).name
+        if hdr_name not in included_basenames:
+            errors.append(
+                f"generated API constants header {hdr_rel} is not #include'd by any non-generated file in src/ or include/"
+            )
     for cpp_rel in sorted(registered_gen_incs):
         inc_name = Path(cpp_rel).name
         if inc_name not in included_basenames:
@@ -240,43 +298,62 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
                 f"generated C++ table {cpp_rel} is not #include'd by any non-generated file in src/"
             )
 
-    # 5b. Every exported inline constexpr function in every generated header must have
-    # >= 1 call site in non-generated src/ (or be delegated to by another helper inside
-    # the same header) so Lean-reflected SSOT predicates never rot as dead symbols.
-    if src_root.is_dir():
-        non_gen_src_chunks: list[str] = []
-        for path in sorted(src_root.rglob("*")):
+    # 5b. Every exported inline constexpr function in every generated header must be
+    # transitively reachable from >= 1 comment-stripped call site in non-generated src/ or include/.
+    non_gen_src_chunks: list[str] = []
+    for root_name in ("src", "include"):
+        root = repo_root / root_name
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
             if (
                 path.is_file()
                 and path.suffix in {".hpp", ".h", ".cpp", ".mm", ".c"}
-                and "/generated/" not in path.as_posix()
+                and "generated" not in path.parts
             ):
-                non_gen_src_chunks.append(path.read_text(encoding="utf-8", errors="ignore"))
-        non_gen_src_corpus = "\n".join(non_gen_src_chunks)
-        fn_decl_re = re.compile(r"inline\s+constexpr\s+[^\(\n]+?\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
-        for entry in manifest.get("generated_header", []):
-            hdr_path = repo_root / entry["target"]
-            if not hdr_path.is_file():
-                continue
-            hdr_text = hdr_path.read_text(encoding="utf-8", errors="ignore")
-            for fn_name in fn_decl_re.findall(hdr_text):
-                call_pat = re.compile(rf"\b{re.escape(fn_name)}\s*(?:<[^>\n]+>)?\s*\(")
-                in_src = bool(call_pat.search(non_gen_src_corpus))
-                in_hdr_helper = len(call_pat.findall(hdr_text)) > 1
-                if not in_src and not in_hdr_helper:
-                    errors.append(
-                        f"generated function {entry['target']}::{fn_name} has 0 callers in src/"
-                    )
+                non_gen_src_chunks.append(
+                    _strip_cpp_comments(path.read_text(encoding="utf-8", errors="ignore"))
+                )
+    non_gen_src_corpus = "\n".join(non_gen_src_chunks)
+    fn_decl_re = re.compile(r"inline\s+constexpr\s+[^\(\n]+?\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+    for entry in manifest.get("generated_header", []):
+        hdr_path = repo_root / entry["target"]
+        if not hdr_path.is_file():
+            continue
+        hdr_text = _strip_cpp_comments(hdr_path.read_text(encoding="utf-8", errors="ignore"))
+        fns = fn_decl_re.findall(hdr_text)
+        direct: set[str] = set()
+        for fn_name in fns:
+            call_pat = re.compile(rf"\b{re.escape(fn_name)}\s*(?:<[^>\n]+>)?\s*\(")
+            if call_pat.search(non_gen_src_corpus):
+                direct.add(fn_name)
+        blocks = re.split(r"(?=inline\s+constexpr\s+)", hdr_text)
+        fn_bodies: dict[str, str] = {}
+        for block in blocks:
+            m = fn_decl_re.search(block)
+            if m:
+                fn_bodies[m.group(1)] = block
+        reachable = set(direct)
+        changed = True
+        while changed:
+            changed = False
+            for caller in list(reachable):
+                body = fn_bodies.get(caller, "")
+                for callee in fns:
+                    if callee not in reachable and callee != caller:
+                        if re.search(rf"\b{re.escape(callee)}\s*(?:<[^>\n]+>)?\s*\(", body):
+                            reachable.add(callee)
+                            changed = True
+        for fn_name in fns:
+            if fn_name not in reachable:
+                errors.append(
+                    f"generated function {entry['target']}::{fn_name} has 0 callers in src/"
+                )
 
     # 5c. Audit `// @lean-extracted: <LeanConst>` kernel-extracted functions in generated headers.
     lean_extract_re = re.compile(r"^//\s*@lean-extracted:\s*([A-Za-z0-9_.]+)\s*$", re.MULTILINE)
     lean_sem_dir = repo_root / lean_dir / "Dxmt9Semantics"
-    lean_def_corpus = ""
-    if lean_sem_dir.is_dir():
-        lean_def_corpus = "\n".join(
-            p.read_text(encoding="utf-8", errors="ignore")
-            for p in sorted(lean_sem_dir.glob("*.lean"))
-        )
+    qualified_defs = _collect_qualified_lean_defs(lean_sem_dir)
     lean_extracted_count = 0
     for entry in manifest.get("generated_header", []):
         hdr_path = repo_root / entry["target"]
@@ -285,11 +362,10 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
         hdr_text = hdr_path.read_text(encoding="utf-8", errors="ignore")
         for full_name in lean_extract_re.findall(hdr_text):
             lean_extracted_count += 1
-            short_name = full_name.rsplit(".", 1)[-1]
-            if not re.search(rf"^\s*(?:private\s+)?def\s+{re.escape(short_name)}\b", lean_def_corpus, re.MULTILINE):
+            if full_name not in qualified_defs:
                 errors.append(
                     f"generated header {entry['target']} cites @lean-extracted '{full_name}' "
-                    f"whose def '{short_name}' was not found in formal/lean/Dxmt9Semantics/"
+                    f"whose qualified def was not found in formal/lean/Dxmt9Semantics/"
                 )
     if lean_extracted_count == 0:
         errors.append("no @lean-extracted kernel-compiled functions found across generated headers")

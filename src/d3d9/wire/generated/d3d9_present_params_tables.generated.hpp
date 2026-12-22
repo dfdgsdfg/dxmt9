@@ -42,7 +42,7 @@ enum class PresentValidationResult : std::uint8_t {
 // @lean-extracted: Dxmt9Semantics.PresentParams.effectiveBackBufferCountWithExtraFrontbuffer
 [[nodiscard]] inline constexpr std::uint32_t effectiveBackBufferCountWithExtraFrontbuffer(std::uint32_t swapEffect, std::uint32_t count, bool extraFrontbuffer) noexcept {
   if ((((extraFrontbuffer) && (((swapEffect) != (3u))))) && (((count) < (3u)))) {
-    return static_cast<std::uint32_t>(((count) + (1u)));
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(count) + static_cast<std::uint64_t>(1u)));
   } else {
     return static_cast<std::uint32_t>(count);
   }
@@ -157,6 +157,7 @@ struct SceneStepResult {
       case DevicePhase::Lost:
         return LifecycleOutcome::DeviceLost;
       case DevicePhase::NotReset:
+        return LifecycleOutcome::DeviceNotReset;
       default:
         return LifecycleOutcome::DeviceNotReset;
     }
@@ -175,6 +176,7 @@ struct SceneStepResult {
     case DevicePhase::Lost:
       return LifecycleOutcome::DeviceLost;
     case DevicePhase::NotReset:
+      return LifecycleOutcome::DeviceNotReset;
     default:
       return LifecycleOutcome::DeviceNotReset;
   }
@@ -182,7 +184,7 @@ struct SceneStepResult {
 
 // @lean-extracted: Dxmt9Semantics.DeviceLifecycle.stepSceneToggle
 [[nodiscard]] inline constexpr SceneStepResult stepSceneToggle(bool isEx, DevicePhase phase, bool inScene, bool isBegin) noexcept {
-  const auto blocked_0 = (((phase) == DevicePhase::Active) ? (false) : ((((phase) == DevicePhase::Lost) ? (true) : ((!(isEx))))));
+  const auto blocked_0 = (((phase) == DevicePhase::Active) ? (false) : ((((phase) == DevicePhase::Lost) ? (true) : ((((phase) == DevicePhase::NotReset) ? ((!(isEx))) : (false))))));
   if (blocked_0) {
     return SceneStepResult{static_cast<LifecycleOutcome>(LifecycleOutcome::DeviceLost), static_cast<bool>(inScene)};
   } else {
@@ -341,7 +343,7 @@ enum class SwapChainPresentRoute : std::uint8_t {
   if ((((srcDim) == (0u))) || (((maxDim) == (0u)))) {
     return static_cast<std::uint32_t>(0u);
   } else {
-    const auto scaled_0 = ((1000u) == 0u ? 0u : ((((((srcDim) * (((1000u) > (((factorMilli) < (4000u) ? (factorMilli) : (4000u))) ? (1000u) : (((factorMilli) < (4000u) ? (factorMilli) : (4000u))))))) + (500u))) / (1000u)));
+    const auto scaled_0 = ((static_cast<std::uint64_t>(1000u)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(srcDim) * static_cast<std::uint64_t>(((1000u) > (((factorMilli) < (4000u) ? (factorMilli) : (4000u))) ? (1000u) : (((factorMilli) < (4000u) ? (factorMilli) : (4000u))))))) + static_cast<std::uint64_t>(500u))) / static_cast<std::uint64_t>(1000u)));
     return static_cast<std::uint32_t>(((maxDim) < (((srcDim) > (scaled_0) ? (srcDim) : (scaled_0))) ? (maxDim) : (((srcDim) > (scaled_0) ? (srcDim) : (scaled_0)))));
   }
 }
@@ -354,7 +356,7 @@ enum class SwapChainPresentRoute : std::uint8_t {
 // Track C (3.9): macdrv Objective-C handle & layer token guards.
 // @lean-extracted: Dxmt9Semantics.WsiLifecycle.isPlausibleObjCHandle
 [[nodiscard]] inline constexpr bool isPlausibleObjCHandle(std::uint64_t handle) noexcept {
-  return ((((handle) != (0ull))) && (((((handle) & (7ull))) == (0ull))));
+  return ((((((handle) >= (4294967296ull))) && ((((static_cast<std::uint64_t>(handle) >> 47u)) == (0ull))))) && (((((handle) & (7ull))) == (0ull))));
 }
 
 // @lean-extracted: Dxmt9Semantics.WsiLifecycle.canBorrowLayerToken
@@ -471,8 +473,9 @@ enum class Dxmt9WireStatus : std::uint8_t {
     case Dxmt9WireStatus::NotImpl:
       return static_cast<std::uint32_t>(2147500033u);
     case Dxmt9WireStatus::GenericFail:
-    default:
       return static_cast<std::uint32_t>(2147500037u);
+    default:
+      return 2147500037u;
   }
 }
 

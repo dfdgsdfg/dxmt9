@@ -221,13 +221,13 @@ struct PeProductionSemanticRecorderState {
   dxmt9::d3d9::UmaConstRingAllocator sharedConstRingAlloc{};
   bool sharedConstRingChecked = false;
   bool sharedConstRingActive = false;
-  D9CSharedCommandRingHeader* sharedCommandRingHeader = nullptr;
+  std::atomic<D9CSharedCommandRingHeader*> sharedCommandRingHeader{nullptr};
   std::uint8_t* sharedCommandRingData = nullptr;
   std::uint32_t sharedCommandRingSlotCount = 0u;
   std::uint32_t sharedCommandRingSlotCapacity = 0u;
   std::uint64_t sharedCommandRingSeqToken = 0u;
   bool sharedCommandRingChecked = false;
-  bool sharedCommandRingActive = false;
+  std::atomic<bool> sharedCommandRingActive{false};
   bool lastCommitUsedSharedCommandRing = false;
   bool chunkHasInStreamUploadCommit = false;
   dxmt9::d3d9::pe::PeOcclusionHintBudget occlusionHintBudget{};
@@ -269,6 +269,9 @@ struct PeProductionSemanticRecorderState {
   ConstMeta boundVs = ConstMeta::unused();
   ConstMeta boundPs = ConstMeta::unused();
   std::unordered_map<std::uint32_t, D9CMatrix> coldTransforms{};
+  std::unordered_map<std::uint32_t, D9CMatrix> recordedColdTransforms{};
+  std::unordered_map<std::uint32_t, D9CLight> recordedExtendedLights{};
+  std::unordered_map<std::uint32_t, std::uint32_t> recordedExtendedLightEnables{};
   // Seq-gated deferred Unix handle release queue (replaces per-chunk Unix
   // addref/release + 64-Present sync doorbell when SharedCommandRing is active).
   // `publishedOrOpenProducerSeq` is >= `sharedCommandRingSeqToken` (bumped to
@@ -291,8 +294,9 @@ struct PeProductionSemanticRecorderState {
 
   void releaseUnixHandleDeferred(std::uint32_t kind, void* ptr) noexcept {
     if (!ptr) return;
-    auto* hdr = sharedCommandRingHeader;
-    if (!sharedCommandRingActive || !hdr || !owner.externalDeferredReleaseEnabled()) {
+    const bool active = sharedCommandRingActive.load(std::memory_order_acquire);
+    auto* hdr = sharedCommandRingHeader.load(std::memory_order_acquire);
+    if (!active || !hdr || !owner.externalDeferredReleaseEnabled()) {
       peReleaseUnixHandleNow(kind, ptr);
       return;
     }
@@ -304,17 +308,33 @@ struct PeProductionSemanticRecorderState {
       return;
     }
     std::vector<PeDeferredUnixReleaseEntry> readyToRelease;
+    bool queued = false;
     {
       std::lock_guard lock(deferredReleaseMutex);
-      deferredUnixReleases.push_back(PeDeferredUnixReleaseEntry{kind, ptr, reqSeq});
-      const std::uint64_t cons2 = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
-      while (!deferredUnixReleases.empty() &&
-             deferredUnixReleases.front().requiredConsumerSeq <= cons2) {
-        readyToRelease.push_back(deferredUnixReleases.front());
-        deferredUnixReleases.pop_front();
+      try {
+        deferredUnixReleases.push_back(PeDeferredUnixReleaseEntry{kind, ptr, reqSeq});
+        queued = true;
+      } catch (...) {
+        queued = false;
       }
-      deferredUnixReleaseCount.store(static_cast<std::uint32_t>(deferredUnixReleases.size()),
-                                     std::memory_order_release);
+      if (queued) {
+        const std::uint64_t cons2 = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
+        while (!deferredUnixReleases.empty() &&
+               deferredUnixReleases.front().requiredConsumerSeq <= cons2) {
+          try {
+            readyToRelease.push_back(deferredUnixReleases.front());
+          } catch (...) {
+            break;
+          }
+          deferredUnixReleases.pop_front();
+        }
+        deferredUnixReleaseCount.store(static_cast<std::uint32_t>(deferredUnixReleases.size()),
+                                       std::memory_order_release);
+      }
+    }
+    if (!queued) {
+      peReleaseUnixHandleNow(kind, ptr);
+      return;
     }
     for (const auto& entry : readyToRelease) {
       peReleaseUnixHandleNow(entry.kind, entry.ptr);
@@ -325,7 +345,7 @@ struct PeProductionSemanticRecorderState {
     if (deferredUnixReleaseCount.load(std::memory_order_acquire) == 0u) {
       return;
     }
-    auto* hdr = sharedCommandRingHeader;
+    auto* hdr = sharedCommandRingHeader.load(std::memory_order_acquire);
     const std::uint64_t consSeq =
         hdr ? __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) : ~std::uint64_t{0u};
     const bool failed = hdr && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u;
@@ -334,7 +354,11 @@ struct PeProductionSemanticRecorderState {
       std::lock_guard lock(deferredReleaseMutex);
       while (!deferredUnixReleases.empty() &&
              (failed || deferredUnixReleases.front().requiredConsumerSeq <= consSeq)) {
-        readyToRelease.push_back(deferredUnixReleases.front());
+        try {
+          readyToRelease.push_back(deferredUnixReleases.front());
+        } catch (...) {
+          break;
+        }
         deferredUnixReleases.pop_front();
       }
       deferredUnixReleaseCount.store(static_cast<std::uint32_t>(deferredUnixReleases.size()),
@@ -349,9 +373,9 @@ struct PeProductionSemanticRecorderState {
     if (deferredUnixReleaseCount.load(std::memory_order_acquire) == 0u) {
       return;
     }
-    auto* hdr = sharedCommandRingHeader;
-    if (dev && sharedCommandRingActive && hdr &&
-        __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u) {
+    const bool active = sharedCommandRingActive.load(std::memory_order_acquire);
+    auto* hdr = sharedCommandRingHeader.load(std::memory_order_acquire);
+    if (dev && active && hdr && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u) {
       const std::uint64_t prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
       if (__atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) < prod) {
         (void)dxmt9c_device_ring_doorbell(dev, D9C_SHARED_COMMAND_RING_DOORBELL_SYNC);

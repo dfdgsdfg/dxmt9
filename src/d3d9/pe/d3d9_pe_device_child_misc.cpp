@@ -128,16 +128,17 @@ public:
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
     auto* const device = device_;
-    const auto step = hot_.acquirePublic();
-    if (step.acquireParents && device) device->AddRef();
-    return step.nextPublic;
+    return hot_.acquirePublicWithParents([&]() noexcept {
+      if (device) device->AddRef();
+    });
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     auto* const device = device_;
-    const auto step = hot_.releasePublic();
-    if (step.destroy) delete this;
-    if (step.releaseParents && device) device->Release();
-    return step.nextPublic;
+    return hot_.releasePublicWithParents(
+        [&]() noexcept {
+          if (device) device->Release();
+        },
+        [this]() noexcept { delete this; });
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -843,6 +844,15 @@ public:
   }
 
   void setFlagsShadow(DWORD flags) { flagsShadow_ = flags; }
+  void invalidateForDeviceReset(DWORD newFlags) noexcept {
+    while (!cachedBackBuffers_.empty()) {
+      auto entry = cachedBackBuffers_.extract(cachedBackBuffers_.begin());
+      D3D9PeBackBufferCacheCredit::release(entry.mapped());
+    }
+    hasCachedPresentParams_ = false;
+    cachedPresentParams_ = {};
+    flagsShadow_ = newFlags;
+  }
   ~D3D9SwapChainImpl() {
     while (!cachedBackBuffers_.empty()) {
       auto entry = cachedBackBuffers_.extract(cachedBackBuffers_.begin());
@@ -864,35 +874,29 @@ public:
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksResetPoolDefault = tracksResetPoolDefault_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePublic);
-    // A zero-count cache/backbuffer-pinned reacquire is dominated by a live parent/child.
-    if (step.acquireParents) {
+    return lifetime_.acquirePublicWithParents([&]() noexcept {
       if (device) device->AddRef();
       if (tracksResetPoolDefault && context) {
         if (auto* surfCtx = context->surfaceTextureContextForChild()) {
           surfCtx->AddDefaultPoolResourceRefForChild();
         }
       }
-    }
-    return step.nextPublic;
+    });
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksResetPoolDefault = tracksResetPoolDefault_;
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePublic);
-    // Transfer the old parent hold to this call before making the wrapper
-    // private-only. Device teardown or backbuffer release may now destroy this wrapper.
-    if (step.destroy) delete this;
-    if (step.releaseParents) {
-      if (tracksResetPoolDefault && context) {
-        if (auto* surfCtx = context->surfaceTextureContextForChild()) {
-          surfCtx->ReleaseDefaultPoolResourceRefForChild();
-        }
-      }
-      if (device) device->Release();
-    }
-    return step.nextPublic;
+    return lifetime_.releasePublicWithParents(
+        [&]() noexcept {
+          if (tracksResetPoolDefault && context) {
+            if (auto* surfCtx = context->surfaceTextureContextForChild()) {
+              surfCtx->ReleaseDefaultPoolResourceRefForChild();
+            }
+          }
+          if (device) device->Release();
+        },
+        [this]() noexcept { delete this; });
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -1290,6 +1294,12 @@ void D3D9PeSwapChainCacheCredit::acquire(IDirect3DSwapChain9* object) noexcept {
 
 void D3D9PeSwapChainCacheCredit::release(IDirect3DSwapChain9* object) noexcept {
   static_cast<D3D9SwapChainImpl*>(object)->releaseCacheCredit();
+}
+
+void D3D9PeResetSwapChainWrapper(IDirect3DSwapChain9* object, DWORD newFlags) noexcept {
+  if (object) {
+    static_cast<D3D9SwapChainImpl*>(object)->invalidateForDeviceReset(newFlags);
+  }
 }
 
 void D3D9PeAcquirePrivateVertexDecl(IDirect3DVertexDeclaration9* object) noexcept {

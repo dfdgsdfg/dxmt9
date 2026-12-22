@@ -59,33 +59,171 @@ private def mkBaseTbdrCtx : TbdrDrawCrossContext :=
     tileReadPhys := [0],
     boundSampledTexMask := 1, extSampledMask := 0, hasDepthOrStencil := false }
 
--- 1. Discard hidden from usageClaim
+private def emptyAirWitness : TranslationWitness :=
+  { irToEmitBb := #[], valMap := #[], narrowMask := #[],
+    scratchAllocaIds := #[], rawStreamBaseIds := #[], fetch4OfsIds := #[] }
+
+private def errMsgEq (r : Except String Unit) (expected : String) : Bool :=
+  match r with
+  | .error msg => msg == expected
+  | .ok () => false
+
+private theorem errMsgEq_to_error {r : Except String Unit} {expected : String}
+    (h : errMsgEq r expected = true) : r = .error expected := by
+  cases r with
+  | ok _ => cases h
+  | error msg => simpa [errMsgEq] using h
+
+private theorem mk_cross_err_control (b : CrossBundle) (m : IrModule) (expected : String)
+    (hp : primaryIrOf b = some m)
+    (h : errMsgEq (validateCrossChecks b m) expected = true) :
+    validateCrossBundle b = false ∧ errMsgEq (validateCrossChecks b m) expected = true := by
+  refine ⟨?_, h⟩
+  unfold validateCrossBundle validateCrossBundleWithReason
+  rw [hp]
+  dsimp only
+  rw [errMsgEq_to_error h]
+  cases checkSubValidators b <;> rfl
+
+private def mkCrossAirBundle (m : IrModule) (u : ShaderUsageClaim)
+    (tc : TbdrDrawCrossContext := mkBaseTbdrCtx) : CrossBundle :=
+  { usageClaim := u
+    tbdrCtx := tc
+    airTrace := some { mode := .strict, preIr := m, expIr := m,
+                       air := mkDummyAir #[.texture 0 false false false .twoD],
+                       witness := emptyAirWitness } }
+
+-- 1. Discard hidden from usageClaim (exercising validateCrossBundle and validateCrossChecks)
 theorem nc_cross_rejects_hidden_discard :
     let m := mkBasePsIr true false none
-    irMayDiscard m = true ∧
-    (let u : ShaderUsageClaim := { isVs := false, samplerMask := 1, psUsesDiscard := false }
-     !(irMayDiscard m && !u.psUsesDiscard) = false) := by decide
+    let b := mkCrossAirBundle m { isVs := false, samplerMask := 1, psUsesDiscard := false }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossChecks b m)
+      "cross: discard-capable IR violates usageClaim/fullOver/fragmentless guard" = true := by
+  dsimp only; exact mk_cross_err_control _ _ _ rfl (by decide)
 
 -- 2. Discard combined with fullOver color overwrite
 theorem nc_cross_rejects_discard_with_fullover :
     let m := mkBasePsIr true false none
-    let tc : TbdrDrawCrossContext := { mkBaseTbdrCtx with fullOverColorMask := 1 }
-    (irMayDiscard m && tc.fullOverColorMask != 0) = true := by decide
+    let b := mkCrossAirBundle m { isVs := false, samplerMask := 1, psUsesDiscard := true }
+      { mkBaseTbdrCtx with fullOverColorMask := 1 }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossChecks b m)
+      "cross: discard-capable IR violates usageClaim/fullOver/fragmentless guard" = true := by
+  dsimp only; exact mk_cross_err_control _ _ _ rfl (by decide)
 
 -- 3. oDepth writer hidden from usageClaim
 theorem nc_cross_rejects_hidden_depth_write :
     let m := mkBasePsIr false true none
-    irWritesDepth m = true := by decide
+    let b := mkCrossAirBundle m { isVs := false, samplerMask := 1, psWritesDepth := false }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossChecks b m)
+      "cross: depth-writing IR violates usageClaim/fragmentless guard" = true := by
+  dsimp only; exact mk_cross_err_control _ _ _ rfl (by decide)
 
 -- 4. fragmentlessDepthOnly on depth-writing PS
 theorem nc_cross_rejects_fragmentless_on_depth_write :
     let m := mkBasePsIr false true none
-    (irWritesDepth m && true) = true := by decide
+    let b := mkCrossAirBundle m
+      { isVs := false, samplerMask := 1, psWritesDepth := true, fragmentlessDepthOnly := true }
+      { mkBaseTbdrCtx with colorWriteMask := 0, hasDepthOrStencil := true }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossChecks b m)
+      "cross: depth-writing IR violates usageClaim/fragmentless guard" = true := by
+  dsimp only; exact mk_cross_err_control _ _ _ rfl (by decide)
 
 -- 5. Live external sampler omitted from usageClaim.samplerMask
 theorem nc_cross_rejects_dropped_live_sampler :
     let m := mkBasePsIr false false none
-    ((irLiveExternalSamplerMask m &&& 0) != irLiveExternalSamplerMask m) = true := by decide
+    let b := mkCrossAirBundle m { isVs := false, samplerMask := 0 }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossChecks b m)
+      "cross: usageClaim.samplerMask omits live external IR sampler" = true := by
+  dsimp only; exact mk_cross_err_control _ _ _ rfl (by decide)
+
+-- 5b. Unlinked ABI postIr vs MSL ir rejected by validateCrossBundle and validateCrossChecks
+theorem nc_cross_rejects_unlinked_abi_msl :
+    let m1 := mkBasePsIr false false none
+    let m2 := mkBasePsIr true false none
+    let b : CrossBundle := {
+      usageClaim := { isVs := false, samplerMask := 1, psUsesDiscard := true }
+      tbdrCtx := mkBaseTbdrCtx
+      abiTrace := some { mode := .strict,
+                         cfg := (default : AbiInputConfig),
+                         abi := (default : AbiContractSummary),
+                         preIr := m1, midIr := m1, postIr := m1,
+                         abiWitness := (default : AbiWitness),
+                         optWitness := (default : OptWitness) }
+      mslTrace := some { mode := .strict, ir := m2,
+                         prog := { abi := mkDummyMslAbi #[], body := [] } }
+    }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossChecks b m1) "cross: abiTrace.postIr mismatches mslTrace.ir" = true := by
+  decide
+
+-- 5c. loweringTrace present with drawOpId = none rejected
+theorem nc_cross_rejects_lowering_without_draw_op_id :
+    let m := mkBasePsIr false false none
+    let b : CrossBundle := {
+      mkCrossAirBundle m { isVs := false, samplerMask := 1 } with
+      drawOpId := none
+      loweringTrace := some {}
+    }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossChecks b m) "cross: lowering trace cross-binding mismatch" = true := by
+  dsimp only; exact mk_cross_err_control _ _ _ rfl (by decide)
+
+-- 5d. Non-1:1 psCoordTrace (scaleU = 2) rejected
+theorem nc_cross_rejects_non_identity_ps_coord :
+    let m := mkBasePsIr false false (some 4)
+    let b : CrossBundle := {
+      usageClaim := { isVs := false, samplerMask := 1, fusedTilePairs := [(0, 4)] }
+      tbdrCtx := mkBaseTbdrCtx
+      airTrace := some { mode := .strict, preIr := m, expIr := m,
+                         air := mkDummyAir #[.tileColor 4], witness := emptyAirWitness }
+      psCoordTrace := some {
+        isPixelShader := true, major := 2, insts := [],
+        claimed := [{ kind := .texcoordXY, tcIndex := 0,
+                      scaleU := { kind := .literal, val := { num := 2, den := 1 } },
+                      biasU := { kind := .literal, val := { num := 0, den := 1 } },
+                      scaleV := { kind := .literal, val := { num := 1, den := 1 } },
+                      biasV := { kind := .literal, val := { num := 0, den := 1 } } }] }
+    }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossChecks b m)
+      "cross: psCoordTrace lacks valid 1:1 proof for fused tile sampler" = true := by
+  dsimp only; exact mk_cross_err_control _ _ _ rfl (by decide)
+
+-- 5f. psCoordTrace opcode list mismatching d3dbcTrace rejected
+theorem nc_cross_rejects_ps_coord_d3dbc_mismatch :
+    let m := mkBasePsIr false false none
+    let prog : DecodedD3dbc :=
+      { isVs := false, major := 2, minor := 0, usesTexture := false, samplerTexTypes := #[],
+        insts := #[{ opcode := 1, controls := 0, predicated := false, coissue := false,
+                     predicateToken := 0, operands := #[], relAddrTokens := #[] }] }
+    let emptyDecls : LowerDecls :=
+      { defInts := [], defBools := [], scratchKinds := [],
+        inputMeta := [], outputMeta := [], samplerMeta := [] }
+    let b : CrossBundle := {
+      mkCrossAirBundle m { isVs := false, samplerMask := 1 } with
+      d3dbcTrace := some { strictFloat := false, rawWords := #[], cppDecoded := prog,
+                           decls := emptyDecls, ir := m, body := [] }
+      psCoordTrace := some { isPixelShader := true, major := 2,
+                             insts := [{ opcode := 2 }], claimed := [] }
+    }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossChecks b m)
+      "cross: psCoordTrace instructions mismatch d3dbcTrace" = true := by
+  decide
+
+-- 5e. SM 1.x PS writing only r0.rgb (missing .a) must NOT claim full color mask
+theorem nc_cross_sm1_partial_r0_write :
+    let prog : DecodedD3dbc :=
+      { isVs := false, major := 1, minor := 4, usesTexture := false, samplerTexTypes := #[],
+        insts := #[{ opcode := 1, controls := 0, predicated := false, coissue := false,
+                     predicateToken := 0, operands := #[0x00070000, 0x80e40000],
+                     relAddrTokens := #[0, 0] }] }
+    d3dbcPsUncondFullColorMask prog = 0 := by decide
 
 -- 6. AIR tileColor missing or texture alias present
 theorem nc_cross_rejects_air_tile_mismatch :

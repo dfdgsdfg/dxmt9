@@ -57,6 +57,7 @@ constexpr metal_base::LoadAction resolvePresentLoadAction(bool hasOffscreenOutpu
 
 struct PresentOutputTarget {
   metal_base::MtlTextureRef texture{};
+  metal_base::MtlTextureHandle retainedTexture{};
   std::uint64_t width = 0u;
   std::uint64_t height = 0u;
   PresentOutputLoadPolicy loadPolicy = PresentOutputLoadPolicy::DeterministicClear;
@@ -180,6 +181,13 @@ bool resolveDisableVsync(const char* env);
 
 class Presenter {
 public:
+  struct DisplayCaps {
+    double refreshHz = 60.0;
+    bool isProMotion = false;
+    bool supportsEdr = false;
+  };
+  struct DisplayCapsCache;
+
   struct AcquireParams {
     uint32_t width = 0;
     uint32_t height = 0;
@@ -214,6 +222,7 @@ public:
     // from the SwapDesc snapshot.
     const core::GammaRamp* gammaRamp = nullptr;
     bool gammaRampIsIdentity = true;
+    std::optional<DisplayCaps> displayCaps{};
   };
 
   struct EncodeResult {
@@ -249,12 +258,6 @@ public:
     std::uint64_t asyncSerial = 0u;
     std::uint64_t asyncGeneration = 0u;
     bool usedAsyncLatestFrame = false;
-  };
-
-  struct DisplayCaps {
-    double refreshHz = 60.0;
-    bool isProMotion = false;
-    bool supportsEdr = false;
   };
 
   DisplayCaps queryDisplayCaps() const noexcept;
@@ -387,6 +390,7 @@ private:
   PresentClockScheduler clockScheduler_{};
   LowLatencyFramePacer lowLatencyPacer_{};
   std::shared_ptr<AsyncLatestFrameRingState> asyncRing_{};
+  mutable std::mutex asyncSlotsMutex_{};
   std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount>
       asyncSlotTextures_{};
   uint32_t asyncSlotWidth_ = 0u;
@@ -397,6 +401,7 @@ private:
   std::thread asyncPresentThread_{};
   bool asyncThreadStarted_ = false;
   bool hdrWarnedOnce_ = false;
+  std::shared_ptr<DisplayCapsCache> displayCapsCache_{};
   // R-BACK-6.15: lazily allocated Metal 4 MetalFX Spatial scaler cache.
   metal_base::RetainedObjC<metal_base::Mtl4CompilerTag> metalFxCompiler_{};
   metal_base::RetainedObjC<metal_base::Mtl4FxSpatialScalerTag> metalFxScaler_{};

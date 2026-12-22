@@ -651,9 +651,16 @@ void testSuite4OffscreenPresentMetal4() {
           "HeadlessPresentOutput rendered exact source pixels");
 
     constexpr std::uint32_t kResized = 32u;
+    const auto preResizeTarget = headless->acquire(2u);
+    check(static_cast<bool>(preResizeTarget.retainedTexture) &&
+              preResizeTarget.retainedTexture.handle == preResizeTarget.texture.handle,
+          "HeadlessPresentOutput::acquire must hold a retained texture handle");
     check(headless->resize(kResized, kResized) && headless->width() == kResized &&
               headless->height() == kResized,
           "HeadlessPresentOutput resize succeeded");
+    check(metal_direct::mtlTexture(preResizeTarget.retainedTexture) != nil &&
+              [metal_direct::mtlTexture(preResizeTarget.retainedTexture) width] == kSize,
+          "acquired retainedTexture stays alive and intact across resize");
     queue.commitResidencySetIfDirty();
 
     auto hRec2 = queue.metal4()->beginCommandBuffer();

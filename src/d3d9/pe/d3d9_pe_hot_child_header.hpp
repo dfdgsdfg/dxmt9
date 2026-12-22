@@ -24,6 +24,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 struct IDirect3DDevice9;
 
@@ -43,6 +44,16 @@ struct PeHotChildHeader {
   }
   DualComTransition releasePublic() noexcept {
     return lifetime.transition(DualComAction::ReleasePublic);
+  }
+  template <typename AcquireParentsFn>
+  std::uint32_t acquirePublicWithParents(AcquireParentsFn&& acquireParents) noexcept {
+    return lifetime.acquirePublicWithParents(std::forward<AcquireParentsFn>(acquireParents));
+  }
+  template <typename ReleaseParentsFn, typename DestroyFn>
+  std::uint32_t releasePublicWithParents(ReleaseParentsFn&& releaseParents,
+                                         DestroyFn&& destroy) noexcept {
+    return lifetime.releasePublicWithParents(std::forward<ReleaseParentsFn>(releaseParents),
+                                             std::forward<DestroyFn>(destroy));
   }
   void acquirePrivate() noexcept { (void)lifetime.transition(DualComAction::AcquirePrivate); }
   DualComTransition releasePrivate() noexcept {

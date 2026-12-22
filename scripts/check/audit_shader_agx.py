@@ -406,6 +406,37 @@ def run_manifest_mode(args: argparse.Namespace) -> int:
                     "--pixel-format",
                     pixel_format,
                 ]
+            elif kind in {"dxmt9-translated-air", "dxmt9-ffp-air"}:
+                vs_path = tmpdir / f"{cid}.vs.metallib"
+                fs_path = tmpdir / f"{cid}.fs.metallib"
+                emit_out = subprocess.check_output(
+                    [
+                        str(args.emitter),
+                        "--case",
+                        cid,
+                        "--vs-out",
+                        str(vs_path),
+                        "--fs-out",
+                        str(fs_path),
+                    ],
+                    text=True,
+                )
+                emit_info = json.loads(emit_out.strip().splitlines()[-1])
+                case_meta["vs_bytecode_hash"] = emit_info["vs_bytecode_hash"]
+                case_meta["ps_bytecode_hash"] = emit_info["ps_bytecode_hash"]
+                case_meta["vs_metallib_sha256"] = sha256_file(vs_path)
+                case_meta["fs_metallib_sha256"] = sha256_file(fs_path)
+                compile_cmd = [
+                    str(args.compiler),
+                    "--output",
+                    str(archive_path),
+                    "--vs-metallib",
+                    str(vs_path),
+                    "--fs-metallib",
+                    str(fs_path),
+                    "--pixel-format",
+                    pixel_format,
+                ]
             else:
                 vs_path = tmpdir / f"{cid}.vs.metal"
                 fs_path = tmpdir / f"{cid}.fs.metal"

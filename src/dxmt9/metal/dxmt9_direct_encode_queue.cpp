@@ -1449,6 +1449,56 @@ void DirectEncodeQueue::enterFailStop() {
   }
   broadcast();
 }
+bool DirectEncodeQueue::resetAfterFailStop() {
+  std::lock_guard lock(mutex_);
+  if (stoppedAtomic_.load(std::memory_order_acquire)) {
+    return false;
+  }
+  if (!failStopAtomic_.load(std::memory_order_acquire)) {
+    return true;
+  }
+  for (std::size_t i = 0u; i < kSpscRingCapacity; ++i) {
+    spscRing_[i].item.reset();
+    spscRing_[i].seq.store(i, std::memory_order_relaxed);
+  }
+  spscHead_.store(0u, std::memory_order_release);
+  spscTail_.store(0u, std::memory_order_release);
+  for (std::size_t i = 0u; i < kPendingRingCapacity; ++i) {
+    pendingRing_[i].rec.reset();
+    pendingRing_[i].chunkSeqId = 0u;
+    pendingRing_[i].state.store(0u, std::memory_order_relaxed);
+  }
+  pendingHead_.store(0u, std::memory_order_release);
+  pendingTail_.store(0u, std::memory_order_release);
+  lastFastPendingSeqAtomic_.store(0u, std::memory_order_release);
+  pending_.clear();
+  coldPendingActiveAtomic_.store(0u, std::memory_order_release);
+  retiringCompletionsAtomic_.store(0u, std::memory_order_release);
+  fastPendingCountAtomic_.store(0u, std::memory_order_release);
+  queuedBytesAtomic_.store(0u, std::memory_order_release);
+  failedSeqIdAtomic_.store(0u, std::memory_order_release);
+  const std::uint64_t lastOrd = lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire);
+  const std::uint64_t lastSeq = lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
+  executingOrdinalAtomic_.store(lastOrd, std::memory_order_release);
+  nextExecuteOrdinalAtomic_.store(lastOrd + 1u, std::memory_order_release);
+  encodedOrdinalAtomic_.store(lastOrd, std::memory_order_release);
+  completedSeqAtomic_.store(lastSeq, std::memory_order_release);
+  presentCompletedSeqAtomic_.store(lastSeq, std::memory_order_release);
+  committedSeqAtomic_.store(lastSeq, std::memory_order_release);
+  flushThroughSeqAtomic_.store(0u, std::memory_order_release);
+  flushRequestedAtomic_.store(false, std::memory_order_release);
+  failStopAtomic_.store(false, std::memory_order_seq_cst);
+  const std::uint32_t nextEpoch = deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+  if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
+    __atomic_store_n(&sp->completedSeqId, lastSeq, __ATOMIC_RELEASE);
+    __atomic_store_n(&sp->encodedOrdinal, lastOrd, __ATOMIC_RELEASE);
+    __atomic_store_n(&sp->lastAdmittedOrdinal, lastOrd, __ATOMIC_RELEASE);
+    __atomic_store_n(&sp->deviceEpoch, nextEpoch, __ATOMIC_RELEASE);
+    __atomic_store_n(&sp->failStopOrLost, 0u, __ATOMIC_RELEASE);
+  }
+  broadcast();
+  return true;
+}
 void DirectEncodeQueue::requestShutdown() {
   std::lock_guard lock(mutex_);
   stoppedAtomic_.store(true, std::memory_order_seq_cst);

@@ -715,7 +715,8 @@ def evalIrSampleVal (O : ExtOracle) (mm : MathMode) (cfg : IrModuleCfg) (env : R
       else if sd.isShadow then
         let ref := sampleShadowRefSat O shadowRawRef
         let isLod := (kind == .lod)
-        let bS := if isLod then bVal.map (fun v => v.getD 0 .vUndef) |>.getD (.vF32 bitsZeroF32)
+        let isLodOrBias := isLod || (kind == .bias)
+        let bS := if isLodOrBias then bVal.map (fun v => v.getD 0 .vUndef) |>.getD (.vF32 bitsZeroF32)
                   else .vF32 bitsZeroF32
         let res := O.sampleTex { samplerIdx := sd.index, kind := if isLod then .lod else .plain
                                  texType := sd.texType, isDepth := true, isShadow := true, isHalf := false

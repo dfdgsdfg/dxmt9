@@ -152,7 +152,7 @@ struct FormatLayoutInfo {
   if ((level) >= (32u)) {
     return static_cast<std::uint32_t>(1u);
   } else {
-    const auto shifted_0 = ((dim) >> (level));
+    const auto shifted_0 = (([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(dim), static_cast<std::uint64_t>(level)));
     if ((shifted_0) == (0u)) {
       return static_cast<std::uint32_t>(1u);
     } else {
@@ -166,7 +166,7 @@ struct FormatLayoutInfo {
   if ((((((width) == (0ull))) || ((((info).blockBytes) == (0ull))))) || ((((info).blockWidth) == (0ull)))) {
     return static_cast<std::uint64_t>(0ull);
   } else {
-    return static_cast<std::uint64_t>((static_cast<std::uint64_t>((((((info).blockWidth) == (0ull))) ? (0ull) : ((((info).blockWidth) == 0ull ? 0ull : (((((static_cast<std::uint64_t>(width) + static_cast<std::uint64_t>((info).blockWidth))) > (1ull) ? (((static_cast<std::uint64_t>(width) + static_cast<std::uint64_t>((info).blockWidth))) - (1ull)) : 0ull)) / ((info).blockWidth)))))) * static_cast<std::uint64_t>((info).blockBytes)));
+    return static_cast<std::uint64_t>((static_cast<std::uint64_t>((((((info).blockWidth) == (0ull))) ? (0ull) : (((static_cast<std::uint64_t>((info).blockWidth)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(width) + static_cast<std::uint64_t>((info).blockWidth))) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>(width) + static_cast<std::uint64_t>((info).blockWidth))) - static_cast<std::uint64_t>(1ull)) : 0ull)) / static_cast<std::uint64_t>((info).blockWidth)))))) * static_cast<std::uint64_t>((info).blockBytes)));
   }
 }
 
@@ -178,7 +178,7 @@ struct FormatLayoutInfo {
     if (((info).blockHeight) == (0ull)) {
       return static_cast<std::uint64_t>(0ull);
     } else {
-      return static_cast<std::uint64_t>((((info).blockHeight) == 0ull ? 0ull : (((((static_cast<std::uint64_t>(height) + static_cast<std::uint64_t>((info).blockHeight))) > (1ull) ? (((static_cast<std::uint64_t>(height) + static_cast<std::uint64_t>((info).blockHeight))) - (1ull)) : 0ull)) / ((info).blockHeight))));
+      return static_cast<std::uint64_t>(((static_cast<std::uint64_t>((info).blockHeight)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(height) + static_cast<std::uint64_t>((info).blockHeight))) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>(height) + static_cast<std::uint64_t>((info).blockHeight))) - static_cast<std::uint64_t>(1ull)) : 0ull)) / static_cast<std::uint64_t>((info).blockHeight))));
     }
   }
 }
@@ -188,8 +188,8 @@ struct FormatLayoutInfo {
   if ((((((((width) == (0ull))) || (((height) == (0ull))))) || (((blockWidth) == (0ull))))) || (((blockHeight) == (0ull)))) {
     return static_cast<std::uint64_t>(0ull);
   } else {
-    const auto bx_0 = ((blockWidth) == 0ull ? 0ull : ((((left) < (((width) > (1ull) ? ((width) - (1ull)) : 0ull)) ? (left) : (((width) > (1ull) ? ((width) - (1ull)) : 0ull)))) / (blockWidth)));
-    const auto by__1 = ((blockHeight) == 0ull ? 0ull : ((((top) < (((height) > (1ull) ? ((height) - (1ull)) : 0ull)) ? (top) : (((height) > (1ull) ? ((height) - (1ull)) : 0ull)))) / (blockHeight)));
+    const auto bx_0 = ((static_cast<std::uint64_t>(blockWidth)) == 0ull ? 0ull : (static_cast<std::uint64_t>(((left) < ((static_cast<std::uint64_t>(width) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>(width) - static_cast<std::uint64_t>(1ull)) : 0ull)) ? (left) : ((static_cast<std::uint64_t>(width) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>(width) - static_cast<std::uint64_t>(1ull)) : 0ull)))) / static_cast<std::uint64_t>(blockWidth)));
+    const auto by__1 = ((static_cast<std::uint64_t>(blockHeight)) == 0ull ? 0ull : (static_cast<std::uint64_t>(((top) < ((static_cast<std::uint64_t>(height) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>(height) - static_cast<std::uint64_t>(1ull)) : 0ull)) ? (top) : ((static_cast<std::uint64_t>(height) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>(height) - static_cast<std::uint64_t>(1ull)) : 0ull)))) / static_cast<std::uint64_t>(blockHeight)));
     return static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(by__1) * static_cast<std::uint64_t>(pitch))) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(bx_0) * static_cast<std::uint64_t>(blockBytes)))));
   }
 }
@@ -306,6 +306,7 @@ struct ShaderModelCaps {
     case FactoryCheckOutcome::InvalidCall:
       return FactoryCheckOutcome::InvalidCall;
     case FactoryCheckOutcome::NotAvailable:
+      return FactoryCheckOutcome::NotAvailable;
     default:
       return FactoryCheckOutcome::NotAvailable;
   }
@@ -351,6 +352,7 @@ struct ShaderModelCaps {
     case FactoryCheckOutcome::InvalidCall:
       return FactoryCheckOutcome::InvalidCall;
     case FactoryCheckOutcome::NotAvailable:
+      return FactoryCheckOutcome::NotAvailable;
     default:
       return FactoryCheckOutcome::NotAvailable;
   }
@@ -395,6 +397,7 @@ struct ShaderModelCaps {
     case FactoryCheckOutcome::InvalidCall:
       return FactoryCheckOutcome::InvalidCall;
     case FactoryCheckOutcome::NotAvailable:
+      return FactoryCheckOutcome::NotAvailable;
     default:
       return FactoryCheckOutcome::NotAvailable;
   }

@@ -1,6 +1,6 @@
 #pragma once
 
-// @formal-binding: domain=direct_wire lean=Dxmt9State.PsoMemo tla=formal/tla/pipeline/DirectPsoMemo.tla
+// @formal-binding: domain=pipeline lean=Dxmt9State.PsoMemo tla=formal/tla/pipeline/DirectPsoMemo.tla
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9_direct_encode_state.hpp"

@@ -1669,7 +1669,19 @@ bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops, bool* ou
     const core::Handle flushDs = (state_.pendingClear.aspects & (2u | 4u)) == 0u
                                      ? core::Handle{}
                                      : state_.pendingClear.depthStencil;
-    if (!ops.openRenderPass(flushRts, flushDs, &state_.pendingClear, writes)) return false;
+    PassDagHints clearHints{};
+    clearHints.valid = true;
+    clearHints.colorWrittenMask = (state_.pendingClear.aspects & 1u) != 0u ? 0xfu : 0u;
+    clearHints.passUsesDepth = (state_.pendingClear.aspects & 2u) != 0u;
+    clearHints.passUsesStencil = (state_.pendingClear.aspects & 4u) != 0u;
+    clearHints.passWritesDepth = clearHints.passUsesDepth;
+    clearHints.passWritesStencil = clearHints.passUsesStencil;
+    clearHints.readsAllTextures = false;
+    clearHints.sampledTexCount = 0u;
+    OpenedPassAttachments ignored{};
+    if (!ops.openRenderPassWithHints(flushRts, flushDs, &state_.pendingClear, writes, clearHints,
+                                     ignored))
+      return false;
     if (outOpenedPass) *outOpenedPass = true;
     ops.closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::ClearBarrier);
     state_.pendingClear.reset();

@@ -68,7 +68,7 @@ std::expected<std::string, std::string> emitPostOptWithOptionalCertify(
     const ::dxmt9::drawshader::ShaderSourceContext& context, bool strictFloat) {
   const auto certifyMode = msl::runtimeMslCertifyMode();
   if (certifyMode == msl::RuntimeMslCertifyMode::Off) {
-    ir::lowerRuntimeAbi(ir, &dec, context);
+    ir::lowerRuntimeAbi(ir, &dec, context, !strictFloat);
     return ir::tryEmitRuntimeMsl(ir);
   }
   ir::AbiTranslationTrace abiTrace;
@@ -89,6 +89,7 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
   const auto dec = detail_::translateD3DBytecodeToShaderIR(shader, vertex, context);
   const bool strictFloat = useStrictFloatEmulation();
+  const ir::IrOptOptions optOpts{.fastMath = !strictFloat};
   ir::IrModule ir;
   if (dec.instructions.empty()) {
     ir.stage = vertex ? d3d9bc::D3DShaderStage::Vertex : d3d9bc::D3DShaderStage::Pixel;
@@ -114,10 +115,10 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
     }
     const auto certifyMode = msl::runtimeMslCertifyMode();
     if (certifyMode == msl::RuntimeMslCertifyMode::Off) {
-      ir::optimizeSsaIr(ir);
+      ir::optimizeSsaIr(ir, optOpts);
     } else {
       ir::OptTranslationTrace optTrace;
-      ir::optimizeSsaIrWithTrace(ir, optTrace, {}, !strictFloat);
+      ir::optimizeSsaIrWithTrace(ir, optTrace, optOpts, !strictFloat);
       handleMslCertifyVerdict("opt", vertex, ir.hash,
                               msl::certifyRuntimeOptTrace(optTrace.optTraceV1Text), certifyMode);
     }
@@ -155,8 +156,9 @@ std::expected<std::string, std::string> makeTranslatedFragmentSource(
 
 ::dxmt9::shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
     const ::dxmt9::d3d9bc::ShaderIR& module, bool includeFogTail) {
-  ir::IrModule ir = ir::lowerD3dbcToSsaIr(module);
-  ir::optimizeSsaIr(ir);
+  const bool strictFloat = useStrictFloatEmulation();
+  ir::IrModule ir = ir::lowerD3dbcToSsaIr(module, strictFloat);
+  ir::optimizeSsaIr(ir, ir::IrOptOptions{.fastMath = !strictFloat});
   return ir::collectIrFragmentVaryingLiveness(ir, includeFogTail);
 }
 

@@ -390,7 +390,7 @@ expected = """
 0 0 11 2147500037 0
 1 6 1 1 1
 0 0 0 1 0
-1 115 1 3 720 1 3 0 0 1 1 7 1 1 1 1
+1 115 1 3 720 1 3 0 0 1 1 7 1 1 0 1
 0 80 0 1 1920 0 0 1 1 1 0 0 4 0 0 0"""
 
 [[lean_suite]]
@@ -790,6 +790,7 @@ lean_modules = [
   "Dxmt9Semantics.DrawIndexedBoundsSemantics",
   "Dxmt9Semantics.FlatOpcodeCodecSemantics",
   "Dxmt9Semantics.CrossPathRefinementSemantics",
+  "Dxmt9Semantics.TbdrPassKernelSemantics",
 ]
 tla_domain = "direct_wire"
 generated_headers = [
@@ -799,7 +800,6 @@ generated_headers = [
 bound_sources = [
   "src/dxmt9/metal/dxmt9_direct_encode_state.hpp",
   "src/dxmt9/metal/dxmt9_direct_encode_state.cpp",
-  "src/dxmt9/metal/dxmt9_direct_pso_memo.hpp",
 ]
 verification_tests = ["dxmt9-state-lean-differential-spec", "dxmt9-formal-lean-differential-spec"]
 gpu_oracles = ["dxmt9-direct-wire-metal-oracle-spec", "dxmt9-command-stream-metal-oracle-spec"]
@@ -813,6 +813,7 @@ lean_modules = [
   "Dxmt9Pass.PassAndBarrier",
   "Dxmt9Reduction.PassReduction",
   "Dxmt9Semantics.TbdrPassKernelSemantics",
+  "Dxmt9Semantics.RectBlitClearSemantics",
   "Dxmt9TbdrValidator.TbdrLang",
   "Dxmt9TbdrValidator.DagValidator",
   "Dxmt9TbdrValidator.ReorderValidator",
@@ -860,6 +861,7 @@ spec = "specs/backend/memory-lifetime/requirements.md"
 requirements = ["R-VERIF-3", "R-VERIF-13", "R-VERIF-20.4", "R-VERIF-25", "F-CORE-1.1", "F-BACK-7.1"]
 lean_modules = [
   "Dxmt9Lifetime.Lifetime",
+  "Dxmt9Semantics.StateFormatSemantics",
   "Dxmt9Semantics.ResourceCopySemantics",
   "Dxmt9Semantics.ResourceCreateSemantics",
   "Dxmt9Semantics.TexturePolicyPresentSemantics",
@@ -892,7 +894,10 @@ lean_modules = [
 ]
 tla_domain = "pipeline"
 generated_headers = ["src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"]
-bound_sources = ["src/dxmt9/pipeline/dxmt9_async_pso_prefetch.hpp"]
+bound_sources = [
+  "src/dxmt9/pipeline/dxmt9_async_pso_prefetch.hpp",
+  "src/dxmt9/metal/dxmt9_direct_pso_memo.hpp",
+]
 verification_tests = ["dxmt9-state-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec"]
 exclusions = ["Metal archive binary format internals", "cold compile wall-clock latency"]

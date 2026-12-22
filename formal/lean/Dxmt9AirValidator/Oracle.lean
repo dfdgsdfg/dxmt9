@@ -314,6 +314,9 @@ structure LawfulOracle (O : ExtOracle) : Prop where
   pow_neg_three_halves : ∀ fm a,
     let r := O.frsq (O.fabs a)
     O.powD3d9 fm a bitsNegThreeHalvesF32 = O.fbin .mul fm (O.fbin .mul fm r r) r
+  pow_neg_three_halves_nofm : ∀ fm a,
+    let r := O.frsq (O.fabs a)
+    O.powD3d9 fm a bitsNegThreeHalvesF32 = O.fbin .mul false (O.fbin .mul false r r) r
   pow_nonzero_const : ∀ k, k ≠ bitsZeroF32 → k ≠ bitsNegZeroF32 →
     isNaNBits k = false → O.fcmp .oeq k bitsZeroF32 = false
   fast_rcp_ge1e6 : ∀ x, O.isGe1e6 x = true →

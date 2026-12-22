@@ -3,6 +3,7 @@
 #include "util_buffer.hpp"
 
 #include <cstdint>
+#include <cstdlib>
 #include <mutex>
 #include <unordered_map>
 
@@ -77,9 +78,17 @@ inline uint32_t encodeHandle(T value) {
   }
   auto& reg = registry();
   std::lock_guard<std::mutex> lock(reg.mutex);
-  uint32_t token = reg.next++;
+  uint32_t token = 0u;
+  constexpr uint64_t kMaxAttempts = 0x100000000ull;
+  for (uint64_t attempt = 0u; attempt < kMaxAttempts; ++attempt) {
+    const uint32_t candidate = reg.next++;
+    if (candidate != 0u && !reg.values.contains(candidate)) {
+      token = candidate;
+      break;
+    }
+  }
   if (!token) {
-    token = reg.next++;
+    std::abort();
   }
   reg.values[token] = HandleRegistry::Entry{reinterpret_cast<uintptr_t>(value), 1u};
   return token;
@@ -135,7 +144,11 @@ inline T decodePtr(uint32_t value) {
 
 template <typename T>
 inline uint32_t encodePtr(T value) {
-  return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(value));
+  const auto addr = reinterpret_cast<std::uintptr_t>(value);
+  if (addr > 0xffffffffull) {
+    std::abort();
+  }
+  return static_cast<uint32_t>(addr);
 }
 
 struct LockedRect32 {

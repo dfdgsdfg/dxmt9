@@ -1521,11 +1521,14 @@ private theorem not_eq_true_of_if_error {c : Bool} {msg : String} {rest : Except
 private theorem checkSubValidators_sound (b : CrossBundle)
     (h : checkSubValidators b = .ok ()) :
     (∀ dt, b.d3dbcTrace = some dt → validateD3dbcToIr dt = true) ∧
+    (∀ ot, b.optTrace = some ot → validateIrOpt ot.mode ot.preIr ot.postIr ot.witness = true) ∧
     (∀ abt, b.abiTrace = some abt →
       validateRuntimeAbi abt.mode abt.cfg abt.preIr abt.midIr abt.postIr abt.abi
         abt.abiWitness abt.optWitness = true) ∧
     (∀ at', b.airTrace = some at' →
-      validateIrToAir at'.mode at'.preIr at'.expIr at'.air at'.witness = true) ∧
+      validateIrToAir at'.mode at'.preIr at'.expIr at'.air at'.witness = true ∧
+      ∃ hex bs, at'.mtlbHex = some hex ∧ decodeHexBytes hex = .ok bs ∧
+        verifyMetallibMatchesTrace bs at'.mode at'.expIr at'.air = .ok ()) ∧
     (∀ mt, b.mslTrace = some mt →
       validateIrToMsl mt.mode mt.ir mt.prog = true) ∧
     (∀ lt, b.loweringTrace = some lt →
@@ -1540,36 +1543,63 @@ private theorem checkSubValidators_sound (b : CrossBundle)
   · rename_i h1
     split at h
     · cases h
-    · rename_i h2
+    · rename_i h1b
       split at h
       · cases h
-      · rename_i h3
+      · rename_i h2
         split at h
         · cases h
-        · rename_i h4
+        · rename_i h3
           split at h
           · cases h
-          · rename_i h5
+          · rename_i h4
             split at h
             · cases h
-            · rename_i h6
-              refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-              · intro dt hd; rw [hd] at h1; dsimp only at h1; unfold validateD3dbcToIr; rw [h1]
-              · intro abt ha; rw [ha] at h2; dsimp only at h2; unfold validateRuntimeAbi; rw [h2]
-              · intro at' ha; rw [ha] at h3; dsimp only at h3; unfold validateIrToAir; rw [h3]
-              · intro mt hm; rw [hm] at h4; dsimp only at h4; unfold validateIrToMsl; rw [h4]
-              · intro lt hl; rw [hl] at h5; exact h5
-              · intro pct hp; rw [hp] at h6; exact h6
-              · intro ft hf; rw [hf] at h; exact h
+            · rename_i h5
+              split at h
+              · cases h
+              · rename_i h6
+                refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+                · intro dt hd; rw [hd] at h1; dsimp only at h1; unfold validateD3dbcToIr; rw [h1]
+                · intro ot ho; rw [ho] at h1b; dsimp only at h1b; unfold validateIrOpt; rw [h1b]
+                · intro abt ha; rw [ha] at h2; dsimp only at h2; unfold validateRuntimeAbi; rw [h2]
+                · intro at' ha
+                  rw [ha] at h3
+                  dsimp only at h3
+                  cases hAir : validateIrToAirWithReason at'.mode at'.preIr at'.expIr
+                      at'.air at'.witness with
+                  | error e => simp [hAir] at h3
+                  | ok u =>
+                    cases u
+                    simp only [hAir] at h3
+                    refine ⟨by unfold validateIrToAir; rw [hAir], ?_⟩
+                    cases hHex : at'.mtlbHex with
+                    | none => simp [hHex] at h3
+                    | some hex =>
+                      simp only [hHex] at h3
+                      cases hDec : decodeHexBytes hex with
+                      | error e => simp [hDec, bind, Except.bind] at h3
+                      | ok bs =>
+                        simp only [hDec, bind, Except.bind] at h3
+                        cases hV : verifyMetallibMatchesTrace bs at'.mode at'.expIr at'.air with
+                        | error e => simp [hV] at h3
+                        | ok u2 => cases u2; exact ⟨hex, bs, rfl, hDec, hV⟩
+                · intro mt hm; rw [hm] at h4; dsimp only at h4; unfold validateIrToMsl; rw [h4]
+                · intro lt hl; rw [hl] at h5; exact h5
+                · intro pct hp; rw [hp] at h6; exact h6
+                · intro ft hf; rw [hf] at h; exact h
 
 theorem validateCrossBundle_sound (b : CrossBundle)
     (h : validateCrossBundle b = true) :
     (∀ dt, b.d3dbcTrace = some dt → validateD3dbcToIr dt = true) ∧
+    (∀ ot, b.optTrace = some ot → validateIrOpt ot.mode ot.preIr ot.postIr ot.witness = true) ∧
     (∀ abt, b.abiTrace = some abt →
       validateRuntimeAbi abt.mode abt.cfg abt.preIr abt.midIr abt.postIr abt.abi
         abt.abiWitness abt.optWitness = true) ∧
     (∀ at', b.airTrace = some at' →
-      validateIrToAir at'.mode at'.preIr at'.expIr at'.air at'.witness = true) ∧
+      validateIrToAir at'.mode at'.preIr at'.expIr at'.air at'.witness = true ∧
+      ∃ hex bs, at'.mtlbHex = some hex ∧ decodeHexBytes hex = .ok bs ∧
+        verifyMetallibMatchesTrace bs at'.mode at'.expIr at'.air = .ok ()) ∧
     (∀ mt, b.mslTrace = some mt →
       validateIrToMsl mt.mode mt.ir mt.prog = true) ∧
     (∀ lt, b.loweringTrace = some lt →
@@ -1582,7 +1612,13 @@ theorem validateCrossBundle_sound (b : CrossBundle)
     (∀ sIr at', b.serialIr = some sIr → b.airTrace = some at' →
       irFusedReplacementValid sIr at'.preIr b.usageClaim.fusedTilePairs = true) ∧
     (∀ sIr mt, b.serialIr = some sIr → b.mslTrace = some mt →
-      irFusedReplacementValid sIr mt.ir b.usageClaim.fusedTilePairs = true) := by
+      irFusedReplacementValid sIr mt.ir b.usageClaim.fusedTilePairs = true) ∧
+    (∀ dt ot, b.d3dbcTrace = some dt → b.optTrace = some ot → dt.ir = ot.preIr) ∧
+    (∀ ot abt, b.optTrace = some ot → b.abiTrace = some abt → ot.postIr = abt.preIr) ∧
+    (∀ abt at', b.abiTrace = some abt → b.airTrace = some at' → abt.postIr = at'.preIr) ∧
+    (∀ abt mt, b.abiTrace = some abt → b.mslTrace = some mt → abt.postIr = mt.ir) ∧
+    (∀ at' mt, b.airTrace = some at' → b.mslTrace = some mt → at'.preIr = mt.ir) ∧
+    (∀ lt, b.loweringTrace = some lt → ∃ oid, b.drawOpId = some oid) := by
   have hOk := (validateCrossBundle_ok_iff b).mp h
   unfold validateCrossBundleWithReason at hOk
   cases hp : primaryIrOf b with
@@ -1597,6 +1633,12 @@ theorem validateCrossBundle_sound (b : CrossBundle)
       unfold validateCrossChecks at hOk
       dsimp only at hOk
       have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨hDtOtNeg, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨hOtAbtNeg, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨hAbtAirNeg, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨hAbtMslNeg, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨hAirMslNeg, hOk⟩ := not_eq_true_of_if_error hOk
       have ⟨hSerPrimaryNeg, hOk⟩ := not_eq_true_of_if_error hOk
       have ⟨hSerMslNeg, hOk⟩ := not_eq_true_of_if_error hOk
       have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
@@ -1605,7 +1647,12 @@ theorem validateCrossBundle_sound (b : CrossBundle)
       have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
       have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
       have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hTbdrNeg, _⟩ := not_eq_true_of_if_error hOk
+      have ⟨hTbdrNeg, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+      have ⟨hLowOidNeg, _⟩ := not_eq_true_of_if_error hOk
       have hTbdr : checkTbdrTileBindings b.tbdrCtx b.usageClaim.fusedTilePairs = true := by
         cases ht : checkTbdrTileBindings b.tbdrCtx b.usageClaim.fusedTilePairs with
         | true => rfl
@@ -1630,8 +1677,50 @@ theorem validateCrossBundle_sound (b : CrossBundle)
         cases hf : irFusedReplacementValid sIr mt.ir b.usageClaim.fusedTilePairs with
         | true => rfl
         | false => rw [hf] at hSerMslNeg; cases hSerMslNeg
+      have hDtOt : ∀ dt ot, b.d3dbcTrace = some dt → b.optTrace = some ot → dt.ir = ot.preIr := by
+        intro dt ot hD hO
+        rw [hD, hO] at hDtOtNeg
+        dsimp only at hDtOtNeg
+        cases he : eqB dt.ir ot.preIr with
+        | true => exact eqB_true he
+        | false => rw [he] at hDtOtNeg; cases hDtOtNeg
+      have hOtAbt : ∀ ot abt, b.optTrace = some ot → b.abiTrace = some abt → ot.postIr = abt.preIr := by
+        intro ot abt hO hA
+        rw [hO, hA] at hOtAbtNeg
+        dsimp only at hOtAbtNeg
+        cases he : eqB ot.postIr abt.preIr with
+        | true => exact eqB_true he
+        | false => rw [he] at hOtAbtNeg; cases hOtAbtNeg
+      have hAbtAir : ∀ abt at', b.abiTrace = some abt → b.airTrace = some at' → abt.postIr = at'.preIr := by
+        intro abt at' hA hR
+        rw [hA, hR] at hAbtAirNeg
+        dsimp only at hAbtAirNeg
+        cases he : eqB abt.postIr at'.preIr with
+        | true => exact eqB_true he
+        | false => rw [he] at hAbtAirNeg; cases hAbtAirNeg
+      have hAbtMsl : ∀ abt mt, b.abiTrace = some abt → b.mslTrace = some mt → abt.postIr = mt.ir := by
+        intro abt mt hA hM
+        rw [hA, hM] at hAbtMslNeg
+        dsimp only at hAbtMslNeg
+        cases he : eqB abt.postIr mt.ir with
+        | true => exact eqB_true he
+        | false => rw [he] at hAbtMslNeg; cases hAbtMslNeg
+      have hAirMsl : ∀ at' mt, b.airTrace = some at' → b.mslTrace = some mt → at'.preIr = mt.ir := by
+        intro at' mt hR hM
+        rw [hR, hM] at hAirMslNeg
+        dsimp only at hAirMslNeg
+        cases he : eqB at'.preIr mt.ir with
+        | true => exact eqB_true he
+        | false => rw [he] at hAirMslNeg; cases hAirMslNeg
+      have hLowOid : ∀ lt, b.loweringTrace = some lt → ∃ oid, b.drawOpId = some oid := by
+        intro lt hL
+        rw [hL] at hLowOidNeg
+        cases ho : b.drawOpId with
+        | none => rw [ho] at hLowOidNeg; cases hLowOidNeg
+        | some oid => exact ⟨oid, rfl⟩
       exact ⟨hSubs.1, hSubs.2.1, hSubs.2.2.1, hSubs.2.2.2.1, hSubs.2.2.2.2.1,
-             hSubs.2.2.2.2.2.1, hSubs.2.2.2.2.2.2, hTbdr, hSerAir, hSerMsl⟩
+             hSubs.2.2.2.2.2.1, hSubs.2.2.2.2.2.2.1, hSubs.2.2.2.2.2.2.2,
+             hTbdr, hSerAir, hSerMsl, hDtOt, hOtAbt, hAbtAir, hAbtMsl, hAirMsl, hLowOid⟩
 
 theorem shader_air_tbdr_fused_sound {α : Type}
     (O : ExtOracle) (hL : LawfulOracle O) (alg : GpuAlgebra α)
@@ -1650,6 +1739,7 @@ theorem shader_air_tbdr_fused_sound {α : Type}
       (env.inputVal iid).length = lanes)
     (hInit : ∀ t a s, m0 t a s = evalSymVal alg (symInitMem lt.initUndef t a s))
     (hSerRun : evalIr O at'.mode sIr env fuelIr = .done obsIr) :
+    (∃ oid, b.drawOpId = some oid) ∧
     (∃ fuelAir, evalAir O at'.mode at'.air env fuelAir = .done obsIr) ∧
     (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).fault = none ∧
     (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).obs =
@@ -1658,14 +1748,16 @@ theorem shader_air_tbdr_fused_sound {α : Type}
       (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).dramMem t a s =
       (evalD3d9With alg (collectTraceSubs lt) lt.d3d9Ops m0).mem t a s) := by
   have hS := validateCrossBundle_sound b hVal
-  have hAirV := hS.2.2.1 at' hAir
-  have hLowV := hS.2.2.2.2.1 lt hLow
-  have hFusedValid := hS.2.2.2.2.2.2.2.2.1 sIr at' hSer hAir
+  have hAirV := (hS.2.2.2.1 at' hAir).1
+  have hLowV := hS.2.2.2.2.2.1 lt hLow
+  have hFusedValid := hS.2.2.2.2.2.2.2.2.2.1 sIr at' hSer hAir
+  have hOid := hS.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 lt hLow
   have hFusedRun : evalIr O at'.mode at'.preIr env fuelIr = .done obsIr := by
     rw [← evalIr_fused_tile_equiv O at'.mode sIr at'.preIr b.usageClaim.fusedTilePairs env fuelIr
           hFusedValid hContract]
     exact hSerRun
-  exact ⟨validateIrToAir_sound O hL at'.mode env at'.preIr at'.expIr at'.air at'.witness
+  exact ⟨hOid,
+         validateIrToAir_sound O hL at'.mode env at'.preIr at'.expIr at'.air at'.witness
            hEnv hInLen hAirInLen hAirV fuelIr obsIr hFusedRun,
          validateTbdrLowering_zero_faults alg lt m0 hInit hLowV,
          validateTbdrLowering_obs_equiv alg lt m0 hInit hLowV,
@@ -1685,8 +1777,14 @@ theorem shader_msl_tbdr_fused_sound {α : Type}
     (hInit : ∀ t a s, m0 t a s = evalSymVal alg (symInitMem lt.initUndef t a s))
     (hSerRun : evalIr O mt.mode sIr env fuelIr = .done obsIr)
     (hMslRun : evalMslProgram O mt.mode mt.ir mt.prog env fuelMsl = .done obsMsl) :
+    abt.postIr = mt.ir ∧
+    (∃ oid, b.drawOpId = some oid) ∧
     evalIr O mt.mode mt.ir env fuelIr = .done obsIr ∧
     validateMslBindings mt.ir mt.prog.abi = true ∧
+    (∃ st fl,
+      evalMslStmts O mt.mode mt.ir.toCfg env false fuelMsl (initMslState mt.ir mt.prog) mt.prog.body = .ok st fl ∧
+      obsMsl = { outputs := finalizeIrOutputs mt.ir st.outputs, discarded := st.discarded }) ∧
+    (∀ fuel', fuelMsl ≤ fuel' → evalMslProgram O mt.mode mt.ir mt.prog env fuel' = .done obsMsl) ∧
     (abt.abi.halfSampleSafeMask &&& fusedTileMaskOf abt.cfg.fusedTilePairs) = 0 ∧
     (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).fault = none ∧
     (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).obs =
@@ -1695,10 +1793,12 @@ theorem shader_msl_tbdr_fused_sound {α : Type}
       (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).dramMem t a s =
       (evalD3d9With alg (collectTraceSubs lt) lt.d3d9Ops m0).mem t a s) := by
   have hS := validateCrossBundle_sound b hVal
-  have hAbiV := hS.2.1 abt hAbi
-  have hMslV := hS.2.2.2.1 mt hMsl
-  have hLowV := hS.2.2.2.2.1 lt hLow
-  have hFusedValid := hS.2.2.2.2.2.2.2.2.2 sIr mt hSer hMsl
+  have hAbiV := hS.2.2.1 abt hAbi
+  have hMslV := hS.2.2.2.2.1 mt hMsl
+  have hLowV := hS.2.2.2.2.2.1 lt hLow
+  have hFusedValid := hS.2.2.2.2.2.2.2.2.2.2.1 sIr mt hSer hMsl
+  have hAbtMsl := hS.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 abt mt hAbi hMsl
+  have hOid := hS.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 lt hLow
   have hFusedRun : evalIr O mt.mode mt.ir env fuelIr = .done obsIr := by
     rw [← evalIr_fused_tile_equiv O mt.mode sIr mt.ir b.usageClaim.fusedTilePairs env fuelIr
           hFusedValid hContract]
@@ -1708,7 +1808,7 @@ theorem shader_msl_tbdr_fused_sound {α : Type}
       abt.abi abt.abiWitness abt.optWitness hAbiV).1
   have hDisj := (abiContract_halfSample_disjoint_sound abt.cfg abt.postIr abt.abi hAbiContract).2.2.2
   have hMslSnd := validateIrToMsl_sound O hL mt.mode mt.ir mt.prog env fuelMsl obsMsl hMslV hMslRun
-  exact ⟨hFusedRun, hMslSnd.1, hDisj,
+  exact ⟨hAbtMsl, hOid, hFusedRun, hMslSnd.1, hMslSnd.2.2.1, hMslSnd.2.2.2, hDisj,
          validateTbdrLowering_zero_faults alg lt m0 hInit hLowV,
          validateTbdrLowering_obs_equiv alg lt m0 hInit hLowV,
          validateTbdrLowering_no_live_store_elision alg lt m0 hInit hLowV⟩
@@ -1736,6 +1836,9 @@ theorem shader_d3dbc_air_msl_tbdr_end_to_end_sound {α : Type}
     (hSerAirRun : evalIr O at'.mode sIr env fuelIr = .done obsIr)
     (hSerMslRun : evalIr O mt.mode sIr env fuelIr = .done obsIr)
     (hMslRun : evalMslProgram O mt.mode mt.ir mt.prog env fuelMsl = .done obsMsl) :
+    abt.postIr = at'.preIr ∧
+    abt.postIr = mt.ir ∧
+    (∃ oid, b.drawOpId = some oid) ∧
     (∃ dec, decodeD3dbcWords dt.rawWords = .ok dec ∧
             inlineD3dbcSubroutines dec = .ok dt.cppDecoded) ∧
     (∃ fuelAir, evalAir O at'.mode at'.air env fuelAir = .done obsIr) ∧
@@ -1749,11 +1852,12 @@ theorem shader_d3dbc_air_msl_tbdr_end_to_end_sound {α : Type}
       (evalD3d9With alg (collectTraceSubs lt) lt.d3d9Ops m0).mem t a s) := by
   have hS := validateCrossBundle_sound b hVal
   have hD3dSnd := validateD3dbcToIr_sound dt (hS.1 dt hD3d)
+  have hAbtAir := hS.2.2.2.2.2.2.2.2.2.2.2.2.2.1 abt at' hAbi hAir
   have hAirSnd := shader_air_tbdr_fused_sound O hAirL alg b sIr at' lt env m0 fuelIr obsIr
     hVal hSer hAir hLow hContract hEnv hInLen hAirInLen hInit hSerAirRun
   have hMslSnd := shader_msl_tbdr_fused_sound O hMslL alg b sIr abt mt lt env m0
     fuelIr fuelMsl obsIr obsMsl hVal hSer hAbi hMsl hLow hContract hInit hSerMslRun hMslRun
-  exact ⟨hD3dSnd.1, hAirSnd.1, hMslSnd.2.1, hMslSnd.2.2.1,
-         hAirSnd.2.1, hAirSnd.2.2.1, hAirSnd.2.2.2⟩
+  exact ⟨hAbtAir, hMslSnd.1, hAirSnd.1, hD3dSnd.1, hAirSnd.2.1, hMslSnd.2.2.2.1,
+         hMslSnd.2.2.2.2.2.2.1, hAirSnd.2.2.1, hAirSnd.2.2.2.1, hAirSnd.2.2.2.2⟩
 
 end Dxmt9CrossValidator

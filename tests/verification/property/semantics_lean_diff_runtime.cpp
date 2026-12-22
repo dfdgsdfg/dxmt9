@@ -1192,6 +1192,15 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
        115u, 1280u, 720u, 115u, 0u, 0u, 100u, 0u, 500u, 50u, 50u, 8u, 0u, 1u, 0u, 0u, 200u},
       {0u, 0u, 0u, 0u, 0u, 3u, 800u, 600u, 0u, 0u, 0u, 1u, 0u, 800u, 600u, 800u, 600u, 80u,
        80u, 800u, 600u, 80u, 1u, 1u, 900u, 1000u, 100u, 100u, 0u, 1u, 1u, 1u, 0x1008u, 1u, 1u},
+      {0u, 0u, 0u, 0u, 0u, 3u, 800u, 600u, 0u, 0u, 0u, 1u, 0u, 800u, 600u, 800u, 600u, 80u,
+       80u, 800u, 600u, 80u, 1u, 1u, 900u, 1000u, 100u, 100u, 0u, 1u, 1u, 1u, 0x00010020ull, 1u,
+       1u},
+      {0u, 0u, 0u, 0u, 0u, 3u, 800u, 600u, 0u, 0u, 0u, 1u, 0u, 800u, 600u, 800u, 600u, 80u,
+       80u, 800u, 600u, 80u, 1u, 1u, 900u, 1000u, 100u, 100u, 0u, 1u, 1u, 1u, 0x600000010000ull,
+       1u, 1u},
+      {0u, 0u, 0u, 0u, 0u, 3u, 800u, 600u, 0u, 0u, 0u, 1u, 0u, 800u, 600u, 800u, 600u, 80u,
+       80u, 800u, 600u, 80u, 1u, 1u, 900u, 1000u, 100u, 100u, 0u, 1u, 1u, 1u,
+       0x8000000000000008ull, 1u, 1u},
   };
   for (const auto& c : presentHudCases) {
     cmds.push_back("PRESENT_HUD_POLICY " + std::to_string(c.hc) + " " + std::to_string(c.io) +

@@ -71,17 +71,17 @@ def constFoldUnaryBits (op : SymUnaryOp) (b : F32Bits) : Option F32Bits :=
         let r := ((1.0 : Float32) / x).toBits
         if isFiniteF32Bits r then some r else none
     | .frsq =>
-      if x == (0.0 : Float32) then none
+      if x <= (0.0 : Float32) then none
       else
-        let r := ((1.0 : Float32) / (Float.sqrt xf.abs).toFloat32).toBits
+        let r := ((1.0 : Float32) / (Float.sqrt xf).toFloat32).toBits
         if isFiniteF32Bits r then some r else none
     | .fsqrt =>
       if x < (0.0 : Float32) then none
       else f32BitsOfFloat (Float.sqrt xf)
     | .fexp2 => f32BitsOfFloat (Float.pow 2.0 xf)
     | .flog2 =>
-      if x == (0.0 : Float32) then none
-      else f32BitsOfFloat (Float.log xf.abs / Float.log 2.0)
+      if x <= (0.0 : Float32) then none
+      else f32BitsOfFloat (Float.log xf / Float.log 2.0)
     | .ffrc => f32BitsOfFloat (xf - Float.floor xf)
     | .ffloor => f32BitsOfFloat (Float.floor xf)
     | .fround => f32BitsOfFloat (Float.round xf)
@@ -448,7 +448,8 @@ def expandPowNonNeg (fm : Bool) (x : SymS) (k : F32Bits) : Option SymS :=
   if k == bitsOneF32 then some x
   else if k == bitsTwoF32 then some (.bin (.fbin .mul fm) x x)
   else if k == bitsThreeF32 then
-    some (.bin (.fbin .mul fm) (.bin (.fbin .mul fm) x x) x)
+    let x2 := SymS.bin (.fbin .mul fm) x x
+    some (if symOrderKey x2 x then .bin (.fbin .mul fm) x2 x else .bin (.fbin .mul fm) x x2)
   else if k == bitsFourF32 then
     let x2 := SymS.bin (.fbin .mul fm) x x
     some (.bin (.fbin .mul fm) x2 x2)
@@ -1165,8 +1166,11 @@ theorem evalSymS_expandPowNonNeg (O : ExtOracle) (hL : LawfulOptOracle O) (mm : 
       · simp only [h1, h2, h3, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex; subst hex
         have hk : k = bitsThreeF32 := beq_iff_eq.mp h3; subst hk
         have hnz := hL.pow_nonzero_const bitsThreeF32 (by decide) (by decide) (by decide)
-        simp only [evalSymS, evalSymLeaf, evalSymBinary, hx, hnz, Bool.false_eq_true, ↓reduceIte]
-        exact congrArg SVal.vF32 (hL.pow_three_nonNeg (mm == .fastMath) v hnn).symm
+        split <;>
+          simp only [evalSymS, evalSymLeaf, evalSymBinary, hx, hnz, Bool.false_eq_true, ↓reduceIte]
+        · exact congrArg SVal.vF32 (hL.pow_three_nonNeg (mm == .fastMath) v hnn).symm
+        · rw [hL.mul_comm]
+          exact congrArg SVal.vF32 (hL.pow_three_nonNeg (mm == .fastMath) v hnn).symm
       · by_cases h4 : k == bitsFourF32
         · simp only [h1, h2, h3, h4, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex; subst hex
           have hk : k = bitsFourF32 := beq_iff_eq.mp h4; subst hk

@@ -228,32 +228,39 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
       }
     }
     allZcFlags.assign(totalRanges, 0u);
-    // Track the next (later in chunk) upload kind seen per (objectId, generation):
-    // 1 = DISCARD (supersedes prior DISCARD), 2 = NOOVERWRITE (blocks supersede).
+    // Track the immediately following upload kind per (objectId, generation)
+    // in reverse chunk order. Only a DISCARD immediately followed by another
+    // DISCARD (with no intervening NOOVERWRITE) may use zero-copy ring override;
+    // NOOVERWRITE ranges always copy into the pool backing to prevent
+    // split-backing / spanning-draw / overlapping-range corruption.
+    enum class NextUploadKind : std::uint8_t { None, Discard, NoOverwrite };
     struct SeenBuf {
       std::uint64_t objectId = 0u;
       std::uint32_t generation = 0u;
-      bool seenLaterDiscard = false;
+      NextUploadKind nextKind = NextUploadKind::None;
     };
     std::array<SeenBuf, 64> stackSeen{};
     std::size_t seenCount = 0u;
     std::vector<SeenBuf> heapSeen;
-    auto checkAndMarkDiscard = [&](std::uint64_t objId, std::uint32_t gen, bool isDiscard) -> bool {
-      auto search = [&](SeenBuf* arr, std::size_t n) -> bool* {
+    auto checkAndUpdateNextKind = [&](std::uint64_t objId, std::uint32_t gen,
+                                      bool isDiscard) -> NextUploadKind {
+      const NextUploadKind curKind =
+          isDiscard ? NextUploadKind::Discard : NextUploadKind::NoOverwrite;
+      auto search = [&](SeenBuf* arr, std::size_t n) -> NextUploadKind* {
         for (std::size_t k = 0u; k < n; ++k) {
           if (arr[k].objectId == objId && arr[k].generation == gen) {
-            return &arr[k].seenLaterDiscard;
+            return &arr[k].nextKind;
           }
         }
         return nullptr;
       };
       if (auto* ptr = heapSeen.empty() ? search(stackSeen.data(), seenCount)
                                        : search(heapSeen.data(), heapSeen.size())) {
-        const bool hadLaterDiscard = *ptr;
-        if (isDiscard) *ptr = true;
-        return hadLaterDiscard;
+        const NextUploadKind prevNextKind = *ptr;
+        *ptr = curKind;
+        return prevNextKind;
       }
-      const SeenBuf entry{objId, gen, isDiscard};
+      const SeenBuf entry{objId, gen, curKind};
       if (heapSeen.empty() && seenCount < stackSeen.size()) {
         stackSeen[seenCount++] = entry;
       } else {
@@ -262,7 +269,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
         }
         heapSeen.push_back(entry);
       }
-      return false;
+      return NextUploadKind::None;
     };
     for (std::size_t uRev = recCount; uRev > 0u; --uRev) {
       const std::size_t u = uRev - 1u;
@@ -273,14 +280,11 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
         const std::uint32_t ri = riRev - 1u;
         const auto& r = ur.ranges[ri];
         const bool isDiscard = (r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u;
-        const bool supersededByLaterDiscard =
-            checkAndMarkDiscard(r.objectId, r.generation, isDiscard);
-        if (supersededByLaterDiscard && r.size != 0u) {
-          if (isDiscard && r.dstOffset == 0u) {
-            allZcFlags[base + ri] = 1u;  // Full DISCARD zero-copy ring override
-          } else if (!isDiscard) {
-            allZcFlags[base + ri] = 2u;  // Superseded NOOVERWRITE zero-copy slice override
-          }
+        const NextUploadKind prevNextKind =
+            checkAndUpdateNextKind(r.objectId, r.generation, isDiscard);
+        if (isDiscard && r.dstOffset == 0u && r.size != 0u &&
+            prevNextKind == NextUploadKind::Discard) {
+          allZcFlags[base + ri] = 1u;  // Full DISCARD zero-copy ring override
         }
       }
     }
@@ -298,7 +302,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
           d9t->obj->markExternalGpuUpload(t.subresource);
         }
         if (t.subresource < 64u) {
-          d9t->writtenLevelMask |= (1ull << t.subresource);
+          d9t->writtenLevelMask.fetch_or(1ull << t.subresource, std::memory_order_release);
         }
       }
       DirectInStreamUpload upload{};
@@ -874,6 +878,7 @@ std::span<const std::byte> directSpan(const D9CWireHandle& token, std::uint32_t 
 
 struct DeferredSharedCommandIngestState {
   std::uint64_t seqToken = 0u;
+  std::uint32_t slotIndex = 0u;
   std::uint32_t wireBytes = 0u;
   direct_wire::ValidatedWireChunk owned;
   QueryIssueBatch queryIssues;
@@ -1206,7 +1211,12 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
         return directResult(retryStatus);
       }
       const std::uint64_t completedToken = deferred->seqToken;
+      const std::uint32_t completedSlotIndex = deferred->slotIndex;
       device->deferredSharedCommandIngest.reset();
+      if (slotPresentOrdinal != 0u) {
+        device->lastIngestedPresentOrdinal.store(slotPresentOrdinal, std::memory_order_release);
+      }
+      releaseSharedCommandSlot(ring.get(), completedSlotIndex);
       __atomic_store_n(&hdr->consumerSeq, completedToken, __ATOMIC_SEQ_CST);
       notifyIngestWaiters();
       if (observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
@@ -1226,22 +1236,29 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     const std::uint32_t slotIndex = static_cast<std::uint32_t>(cons % ring->slotCount);
     auto& slotMeta = hdr->slots[slotIndex];
     const std::uint32_t slotState = __atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE);
-    if (slotState != 1u || slotMeta.seqToken != cons + 1u) {
+    const std::uint64_t expectedSeq = cons + 1u;
+    const std::uint64_t slotSeqToken = slotMeta.seqToken;
+    const std::uint32_t wireBytes = slotMeta.byteSize;
+    const std::uint32_t slotRecordCount = slotMeta.recordCount;
+    const std::uint32_t slotHandleCount = slotMeta.handleCount;
+    const std::uint64_t slotFlags = slotMeta.flags;
+    const D9CCommandChunkProducerIdentity slotProducerIdentity = slotMeta.producerIdentity;
+    if (slotState != 1u || slotSeqToken != expectedSeq) {
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                  "shared-ring failStop: bad slot meta slot=%u state=%u seqToken=%llu expected=%llu "
                  "prod=%llu",
-                 slotIndex, slotState, static_cast<unsigned long long>(slotMeta.seqToken),
-                 static_cast<unsigned long long>(cons + 1u), static_cast<unsigned long long>(prod));
+                 slotIndex, slotState, static_cast<unsigned long long>(slotSeqToken),
+                 static_cast<unsigned long long>(expectedSeq), static_cast<unsigned long long>(prod));
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
       notifyIngestWaiters();
       return core::D3DERR_INVALIDCALL;
     }
-    const std::uint32_t wireBytes = slotMeta.byteSize;
-    if (wireBytes == 0u || wireBytes > ring->slotCapacity) {
+    if (wireBytes == 0u || wireBytes > ring->slotCapacity ||
+        wireBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES) {
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                  "shared-ring failStop: bad wireBytes=%u cap=%u slot=%u seq=%llu", wireBytes,
-                 ring->slotCapacity, slotIndex, static_cast<unsigned long long>(cons + 1u));
+                 ring->slotCapacity, slotIndex, static_cast<unsigned long long>(expectedSeq));
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
       notifyIngestWaiters();
@@ -1253,51 +1270,76 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       if (!okWait) {
         util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                    "shared-ring failStop: waitAdmission failed wireBytes=%u seq=%llu", wireBytes,
-                   static_cast<unsigned long long>(cons + 1u));
+                   static_cast<unsigned long long>(expectedSeq));
         __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
         notifyIngestWaiters();
         return core::D3DERR_DEVICELOST;
       }
       continue;
     }
+    auto& slabPool = upper->queue().directWireSlabPool();
+    DirectWireSlab snapshotSlab;
+    bool gotSlab = false;
+    for (;;) {
+      const auto acqStatus = slabPool.tryAcquire(wireBytes, snapshotSlab);
+      if (acqStatus == SlabAcquireStatus::Acquired) {
+        gotSlab = true;
+        break;
+      }
+      if (acqStatus == SlabAcquireStatus::Exhausted) {
+        if (!waitIfFull) break;
+        if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
+            queue.isStoppedOrFailStoppedFast()) {
+          notifyIngestWaiters();
+          return core::D3DERR_DEVICELOST;
+        }
+        slabPool.waitForFreeSlot(std::chrono::milliseconds(1));
+        continue;
+      }
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                 "shared-ring failStop: slab acquire failed status=%u wireBytes=%u seq=%llu",
+                 static_cast<unsigned>(acqStatus), wireBytes,
+                 static_cast<unsigned long long>(expectedSeq));
+      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+      queue.enterFailStop();
+      notifyIngestWaiters();
+      return acqStatus == SlabAcquireStatus::AllocationFailed ? core::E_OUTOFMEMORY
+                                                              : core::D3DERR_INVALIDCALL;
+    }
+    if (!gotSlab) {
+      break;
+    }
     std::byte* slotPtr = reinterpret_cast<std::byte*>(
         ring->data + static_cast<std::size_t>(slotIndex) * ring->slotCapacity);
-    const std::span<const std::byte> blob(slotPtr, wireBytes);
     tracing::TraceScope ingress;
     if (tracing::enabled()) {
       ingress = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Import),
                                     static_cast<std::uint16_t>(tracing::EventId::ImportBegin),
                                     static_cast<std::uint16_t>(tracing::EventId::ImportEnd), 0u,
-                                    cons + 1u, tracing::owner_id(&queue));
+                                    expectedSeq, tracing::owner_id(&queue));
     }
-    const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, slotMeta.recordCount,
-                                        slotMeta.handleCount, slotMeta.producerIdentity};
-    const bool hasUploadCommit =
-        (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT) != 0u;
-    const bool skipRecordScan =
-        (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY) != 0u &&
-        (slotMeta.flags & (D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED |
-                           D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT |
-                           D9C_SHARED_COMMAND_SLOT_FLAG_HAS_QUERY_ISSUE)) == 0u;
+    // Transition slot state and snapshot PE-writable bytes into private unix
+    // memory before validating so concurrent PE writes cannot cause TOCTOU.
+    __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
+    std::memcpy(snapshotSlab.data(), slotPtr, wireBytes);
+    const std::span<const std::byte> ownedBlob(snapshotSlab.data(), wireBytes);
+    const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, slotRecordCount,
+                                        slotHandleCount, slotProducerIdentity};
+    const bool isPayloadFirst = (slotFlags & D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST) != 0u;
+    const bool hasSharedHandles = (slotFlags & D9C_SHARED_COMMAND_SLOT_FLAG_SHARED_HANDLES) != 0u;
     ImportedChunkView view;
-    const bool validIngress = importPrevalidatedCommandChunk(blob, envelope, view);
-    if (!validIngress) {
+    const auto validation =
+        isPayloadFirst
+            ? validatePayloadFirstCommandChunk(ownedBlob, envelope, &view, hasSharedHandles)
+            : validateCommandChunk(ownedBlob, envelope, &view);
+    if (!validation.valid()) {
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-                 "shared-ring failStop: importPrevalidatedCommandChunk failed wireBytes=%u "
-                 "records=%u handles=%u seq=%llu",
-                 wireBytes, slotMeta.recordCount, slotMeta.handleCount,
-                 static_cast<unsigned long long>(cons + 1u));
-      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-      queue.enterFailStop();
-      notifyIngestWaiters();
-      return core::D3DERR_INVALIDCALL;
-    }
-    DirectWireSlab adopted = DirectWireSlab::adoptExternal(
-        slotPtr, wireBytes, ring->slotCapacity, slotIndex, &releaseSharedCommandSlot, ring.get());
-    if (adopted.empty()) {
-      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-                 "shared-ring failStop: adoptExternal empty slot=%u wireBytes=%u seq=%llu",
-                 slotIndex, wireBytes, static_cast<unsigned long long>(cons + 1u));
+                 "shared-ring failStop: chunk validation failed status=%u wireBytes=%u "
+                 "records=%u handles=%u payloadFirst=%u recIdx=%u secIdx=%u hdlIdx=%u seq=%llu",
+                 static_cast<unsigned>(validation.status), wireBytes, slotRecordCount,
+                 slotHandleCount, isPayloadFirst ? 1u : 0u, validation.failedRecordIndex,
+                 validation.failedSectionIndex, validation.failedHandleIndex,
+                 static_cast<unsigned long long>(expectedSeq));
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
       notifyIngestWaiters();
@@ -1308,7 +1350,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       if (!flushDirtyManagedBufferPatches(device)) {
         util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                    "shared-ring failStop: flushDirtyManagedBufferPatches failed seq=%llu",
-                   static_cast<unsigned long long>(cons + 1u));
+                   static_cast<unsigned long long>(expectedSeq));
         __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
         queue.enterFailStop();
         notifyIngestWaiters();
@@ -1319,7 +1361,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       if (!flushDrawTimeUploadBuffers(device)) {
         util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                    "shared-ring failStop: flushDrawTimeUploadBuffers failed seq=%llu",
-                   static_cast<unsigned long long>(cons + 1u));
+                   static_cast<unsigned long long>(expectedSeq));
         __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
         queue.enterFailStop();
         notifyIngestWaiters();
@@ -1328,28 +1370,30 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     }
     std::uint64_t observedPresentOrd = 0u;
     DirectWireIngressStatus commitStatus = DirectWireIngressStatus::Accepted;
-    __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
     const auto hr = commitPrepared(
         wireBytes, nullptr, queue, waitIfFull, &slotPresentOrdinal,
         [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
           const auto status = captureValidatedView(
-              view, device->wireObjects, directHooks(device), nullptr, owned, queryIssues, &adopted,
-              &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots,
-              hasUploadCommit ? device : nullptr, skipRecordScan, device);
+              view, device->wireObjects, directHooks(device), nullptr, owned, queryIssues,
+              &snapshotSlab, &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots,
+              device, /*skipRecordScan=*/false, device);
           if (status != DirectWireIngressStatus::Accepted) return status;
           owned.sectionsValidated = true;
           owned.deferredValidateFn = nullptr;
-          owned.producerSeq = cons + 1u;
+          owned.producerSeq = expectedSeq;
           return status;
         },
         &device->warmPinCache, &observedPresentOrd, &device->lastAdmittedReadbackSeqId,
-        &commitStatus, &device->deferredSharedCommandIngest, cons + 1u);
+        &commitStatus, &device->deferredSharedCommandIngest, expectedSeq);
     if (hr != core::D3D_OK) {
       if (commitStatus == DirectWireIngressStatus::QueueRejected && !waitIfFull &&
           device->deferredSharedCommandIngest != nullptr && !queue.isStoppedOrFailStoppedFast()) {
-        // Chunk + adopted slab are preserved in `deferredSharedCommandIngest`
+        // Chunk + private snapshot slab are preserved in `deferredSharedCommandIngest`
         // with `slotMeta.state == 2u`; retry on the next worker poll without
         // releasing the ring slot or re-running capture side effects (A7-P0-D2).
+        std::static_pointer_cast<DeferredSharedCommandIngestState>(
+            device->deferredSharedCommandIngest)
+            ->slotIndex = slotIndex;
         break;
       }
       dropDeferredOnFailStop();
@@ -1358,7 +1402,11 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       notifyIngestWaiters();
       return hr;
     }
-    __atomic_store_n(&hdr->consumerSeq, cons + 1u, __ATOMIC_SEQ_CST);
+    if (slotPresentOrdinal != 0u) {
+      device->lastIngestedPresentOrdinal.store(slotPresentOrdinal, std::memory_order_release);
+    }
+    releaseSharedCommandSlot(ring.get(), slotIndex);
+    __atomic_store_n(&hdr->consumerSeq, expectedSeq, __ATOMIC_SEQ_CST);
     notifyIngestWaiters();
     if (observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
       device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
@@ -1382,7 +1430,9 @@ std::int32_t waitForSharedCommandRingIngested(D9CDevice* device,
   const std::uint64_t target = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
   if (__atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) >= target) {
     if (outPresentOrdinal) {
-      *outPresentOrdinal = __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE);
+      *outPresentOrdinal =
+          std::max(device->lastIngestedPresentOrdinal.load(std::memory_order_acquire),
+                   __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE));
     }
     return __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ? core::D3DERR_DEVICELOST
                                                                    : core::D3D_OK;
@@ -1403,7 +1453,9 @@ std::int32_t waitForSharedCommandRingIngested(D9CDevice* device,
   for (std::uint32_t spin = 0u; spin < 64u; ++spin) {
     if (__atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) >= target) {
       if (outPresentOrdinal) {
-        *outPresentOrdinal = __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE);
+        *outPresentOrdinal =
+            std::max(device->lastIngestedPresentOrdinal.load(std::memory_order_acquire),
+                     __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE));
       }
       return __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ? core::D3DERR_DEVICELOST
                                                                      : core::D3D_OK;
@@ -1440,7 +1492,9 @@ std::int32_t waitForSharedCommandRingIngested(D9CDevice* device,
     return core::D3DERR_DEVICELOST;
   }
   if (outPresentOrdinal) {
-    *outPresentOrdinal = __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE);
+    *outPresentOrdinal =
+        std::max(device->lastIngestedPresentOrdinal.load(std::memory_order_acquire),
+                 __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE));
   }
   return core::D3D_OK;
 }
@@ -1468,7 +1522,9 @@ std::int32_t ringDirectWireSharedCommandDoorbell(D9CDevice* device, std::uint32_
   if (mode == D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT) {
     queue.notifyConsumer();
     if (outPresentOrdinal) {
-      *outPresentOrdinal = __atomic_load_n(&ring->header->producerPresentOrdinal, __ATOMIC_ACQUIRE);
+      *outPresentOrdinal =
+          std::max(device->lastIngestedPresentOrdinal.load(std::memory_order_acquire),
+                   __atomic_load_n(&ring->header->producerPresentOrdinal, __ATOMIC_ACQUIRE));
     }
     return core::D3D_OK;
   }
@@ -1495,18 +1551,27 @@ void logCommitChunkEntry(D9CDevice* device, std::uint32_t recordCount, std::uint
 }
 
 std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upper) noexcept {
-  const std::uint64_t readbackSeq = d->lastAdmittedReadbackSeqId.load(std::memory_order_acquire);
-  if (readbackSeq == 0u) {
+  std::uint64_t readbackSeq = d->lastAdmittedReadbackSeqId.load(std::memory_order_acquire);
+  if (readbackSeq == 0u ||
+      readbackSeq <= d->lastDrainedReadbackSeqId.load(std::memory_order_acquire)) {
     return dxmt9::core::D3D_OK;
   }
-  if (upper.queue().completedSeqIdAcquire() < readbackSeq &&
-      !upper.queue().waitDirectEncodeSeq(readbackSeq)) {
-    return dxmt9::core::D3DERR_DEVICELOST;
-  }
   std::vector<std::shared_ptr<dxmt9::core::Surface>> destinations;
-  {
-    std::lock_guard rbLock(d->pendingReadbackMutex);
-    destinations.swap(d->pendingReadbackDestinations);
+  for (;;) {
+    if (upper.queue().completedSeqIdAcquire() < readbackSeq &&
+        !upper.queue().waitDirectEncodeSeq(readbackSeq)) {
+      return dxmt9::core::D3DERR_DEVICELOST;
+    }
+    const std::uint64_t latest = d->lastAdmittedReadbackSeqId.load(std::memory_order_acquire);
+    if (latest > readbackSeq) {
+      readbackSeq = latest;
+      continue;
+    }
+    {
+      std::lock_guard rbLock(d->pendingReadbackMutex);
+      destinations.swap(d->pendingReadbackDestinations);
+    }
+    break;
   }
   for (const auto& dst : destinations) {
     if (!dst || !dst->valid()) continue;
@@ -1531,6 +1596,11 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
       }
     }
     dst->unlockRect();
+  }
+  std::uint64_t drained = d->lastDrainedReadbackSeqId.load(std::memory_order_acquire);
+  while (readbackSeq > drained &&
+         !d->lastDrainedReadbackSeqId.compare_exchange_weak(
+             drained, readbackSeq, std::memory_order_acq_rel, std::memory_order_acquire)) {
   }
   return dxmt9::core::D3D_OK;
 }

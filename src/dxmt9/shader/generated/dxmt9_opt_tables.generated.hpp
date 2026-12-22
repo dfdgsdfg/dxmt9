@@ -70,6 +70,7 @@ enum class OptDemandPassKind : std::uint8_t {
     case OptDemandPassKind::VaryingLiveness:
       return false;
     case OptDemandPassKind::AirOps:
+      return true;
     default:
       return true;
   }
@@ -186,7 +187,7 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
 
 // @lean-extracted: Dxmt9Semantics.Opt.mkVlk
 [[nodiscard]] inline constexpr std::uint8_t mkVlk(std::uint8_t lb, bool ubLe1) noexcept {
-  return static_cast<std::uint8_t>(((((ubLe1) ? (4u) : (0u))) + (((lb) & (3u)))));
+  return static_cast<std::uint8_t>((static_cast<std::uint64_t>(((ubLe1) ? (4u) : (0u))) + static_cast<std::uint64_t>(((lb) & (3u)))));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkLb
@@ -196,7 +197,7 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkUbLe1
 [[nodiscard]] inline constexpr bool vlkUbLe1(std::uint8_t v) noexcept {
-  return ((((((v) >> (2u))) & (1u))) != (0u));
+  return (((((static_cast<std::uint32_t>(v) >> 2u)) & (1u))) != (0u));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkFromConstF32Bits

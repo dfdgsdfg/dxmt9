@@ -183,8 +183,8 @@ void BitstreamWriter::emitVbr(u64 value, u32 width) {
 }
 
 void BitstreamWriter::emitVbrSigned(i64 value, u32 width) {
-  const u64 encoded =
-      (value >= 0) ? (static_cast<u64>(value) << 1u) : ((static_cast<u64>(-value) << 1u) | 1ull);
+  const u64 encoded = (value >= 0) ? (static_cast<u64>(value) << 1u)
+                                   : (((0ull - static_cast<u64>(value)) << 1u) | 1ull);
   emitVbr(encoded, width);
 }
 

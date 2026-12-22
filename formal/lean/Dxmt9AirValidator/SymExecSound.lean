@@ -2055,7 +2055,7 @@ private theorem evalSymV_symExecIrSample (O : ExtOracle) (mm : MathMode) (env : 
           have h0 := evalSymS_symSampleMeta O mm env irE hist sd.index
             (if kind == .lod then .lod else .plain) sd.texType true true false
             coordFinalS
-            (some (if kind == .lod then (bv.map (fun v => v.getD 0 sUndef)).getD (sF32 bitsZeroF32) else sF32 bitsZeroF32))
+            (some (if kind == .lod || kind == .bias then (bv.map (fun v => v.getD 0 sUndef)).getD (sF32 bitsZeroF32) else sF32 bitsZeroF32))
             none none 0
             (some (.un .fsat (if doProj then baseCoordS.getD 2 (sF32 bitsZeroF32)
                               else if cv.length ≥ 3 then cv.getD 2 (sF32 bitsZeroF32) else sF32 bitsZeroF32)))
@@ -2070,10 +2070,10 @@ private theorem evalSymV_symExecIrSample (O : ExtOracle) (mm : MathMode) (env : 
                       else .vF32 bitsZeroF32) := by
             simp only [evalSymS, hRef]; cases _ : (if doProj then _ else _) <;> rfl
           have hBS : evalSymS O mm env irE hist
-              (if kind == .lod then (bv.map (fun v => v.getD 0 sUndef)).getD (sF32 bitsZeroF32) else sF32 bitsZeroF32) =
-              (if kind == .lod then ((bv.map (evalSymV O mm env irE hist)).map (fun v => v.getD 0 .vUndef)).getD (.vF32 bitsZeroF32)
+              (if kind == .lod || kind == .bias then (bv.map (fun v => v.getD 0 sUndef)).getD (sF32 bitsZeroF32) else sF32 bitsZeroF32) =
+              (if kind == .lod || kind == .bias then ((bv.map (evalSymV O mm env irE hist)).map (fun v => v.getD 0 .vUndef)).getD (.vF32 bitsZeroF32)
                else .vF32 bitsZeroF32) := by
-            cases (kind == .lod) <;> first | rfl | exact hBias bv
+            cases (kind == .lod || kind == .bias) <;> first | rfl | exact hBias bv
           simp only [Option.map_some, Option.map_none] at h0
           rw [hCF, hRefSat, hBS] at h0
           dsimp only [coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, evalSymV] at h0
@@ -4636,7 +4636,7 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
                     · simp only [hF, and_self, ↓reduceIte] at hr
                       match code with
                       | 0 => simp only [Option.some.injEq] at hr; subst hr; exact ⟨haw, hbw⟩
-                      | 2 => simp only [Option.some.injEq] at hr; subst hr; exact symSWf_mkFmul haw hbw
+                      | 2 => simp only [Option.some.injEq] at hr; subst hr; exact symSWf_mkFmul (mm := mm) haw hbw
                       | 1 => simp only [Option.some.injEq] at hr; subst hr; exact symSWf_mkFsub haw hbw
                       | 4 => simp only [Option.some.injEq] at hr; subst hr; exact symSWf_mkFdiv haw hbw
                       | 3 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | _ + 13 =>

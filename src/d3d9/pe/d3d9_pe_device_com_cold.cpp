@@ -188,6 +188,50 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
       outWriter.textureStageStates().clear();
       outWriter.samplerStates().clear();
       outWriter.transforms().clear();
+      outWriter.coldTransforms().clear();
+      outWriter.extendedLights().clear();
+      outWriter.extendedLightEnables().clear();
+      if (semanticRecorderState_) {
+        if (recorderState_.stateBlockTransaction.isInsideEnd()) {
+          if (stateBlockCaptureCategorySelected(effectiveDisposition,
+                                                StateBlockCaptureCategory::Transform)) {
+            outWriter.coldTransforms() = semanticRecorderState_->recordedColdTransforms;
+          }
+          if (stateBlockCaptureCategorySelected(effectiveDisposition,
+                                                StateBlockCaptureCategory::Light)) {
+            outWriter.extendedLights() = semanticRecorderState_->recordedExtendedLights;
+          }
+          if (stateBlockCaptureCategorySelected(effectiveDisposition,
+                                                StateBlockCaptureCategory::LightEnable)) {
+            outWriter.extendedLightEnables() =
+                semanticRecorderState_->recordedExtendedLightEnables;
+          }
+        } else {
+          if (stateBlockCaptureCategorySelected(effectiveDisposition,
+                                                StateBlockCaptureCategory::Transform)) {
+            outWriter.coldTransforms() = semanticRecorderState_->coldTransforms;
+          }
+          if (stateBlockCaptureCategorySelected(effectiveDisposition,
+                                                StateBlockCaptureCategory::Light)) {
+            semanticRecorderState_->lightBank_.forEachLight(
+                [&](std::uint32_t idx, const D9CLight& l) {
+                  if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) {
+                    outWriter.extendedLights()[idx] = l;
+                  }
+                });
+          }
+          if (stateBlockCaptureCategorySelected(effectiveDisposition,
+                                                StateBlockCaptureCategory::LightEnable)) {
+            semanticRecorderState_->lightBank_.forEachLight(
+                [&](std::uint32_t idx, const D9CLight&) {
+                  if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) {
+                    outWriter.extendedLightEnables()[idx] =
+                        semanticRecorderState_->lightBank_.isEnabled(idx) ? 1u : 0u;
+                  }
+                });
+          }
+        }
+      }
       const auto renderSource =
           recorderState_.stateBlockTransaction.isInsideEnd()
               ? recorderState_.stateBlockTransaction.recordedSnapshot().renderStates()
@@ -566,6 +610,22 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
             semanticRecorderState_->lightBank_.isEnabled(static_cast<std::uint32_t>(idx)) ? 1u
                                                                                           : 0u);
       });
+      if (semanticRecorderState_) {
+        for (auto& [state, mat] : outWriter.coldTransforms()) {
+          if (const auto it = semanticRecorderState_->coldTransforms.find(state);
+              it != semanticRecorderState_->coldTransforms.end()) {
+            mat = it->second;
+          } else {
+            mat = identityTransformMatrix();
+          }
+        }
+        for (auto& [idx, light] : outWriter.extendedLights()) {
+          light = semanticRecorderState_->lightBank_.getLightOrZero(idx);
+        }
+        for (auto& [idx, enabled] : outWriter.extendedLightEnables()) {
+          enabled = semanticRecorderState_->lightBank_.isEnabled(idx) ? 1u : 0u;
+        }
+      }
       refreshedWriter.constants() = outWriter.constants();
       out.copyCategoriesFrom(refreshed);
     }
@@ -1212,8 +1272,14 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         recorderState_.peBindingView.vdecl = validated.wire();
       });
     } else if constexpr (category == Category::vertexDeclaration) {
+      DWORD capturedFvf = 0u;
+      const bool fvfSupersedes =
+          snapshot.categories().fvf().get(0u, capturedFvf) && capturedFvf != 0u;
       values.forEach([&](std::size_t, auto value) {
+        if (fvfSupersedes) return;
         setRef(vdecl_, value.raw());
+        fvf_ = 0u;
+        recorderState_.peBindingView.fvf = 0u;
         D3D9PeValidatedDeclaration validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateVertexDecl(vdecl_, static_cast<IDirect3DDevice9*>(this),
@@ -1356,8 +1422,14 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
     poisonStateBlockTransaction();
     return D3DERR_DEVICELOST;
   }
-  if (snapshot.hasVdecl() && !snapshot.categories().vertexDeclaration().contains(0u)) {
+  DWORD capturedFvfForVdecl = 0u;
+  const bool fvfSupersedesVdecl =
+      snapshot.categories().fvf().get(0u, capturedFvfForVdecl) && capturedFvfForVdecl != 0u;
+  if (!fvfSupersedesVdecl && snapshot.hasVdecl() &&
+      !snapshot.categories().vertexDeclaration().contains(0u)) {
     setRef(vdecl_, snapshot.vdecl());
+    fvf_ = 0u;
+    recorderState_.peBindingView.fvf = 0u;
     D3D9PeValidatedDeclaration validated{};
     if (!validateForCommit([&] {
           return D3D9PeValidateVertexDecl(vdecl_, static_cast<IDirect3DDevice9*>(this), &validated);
@@ -1368,6 +1440,49 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
     recorderState_.peBindingView.vdecl = validated.wire();
     recorderState_.peState.maintenance().pendingVdecl() = replayThroughPe;
     recorderState_.peState.maintenance().pendingFvf() = false;
+  }
+  if (semanticRecorderState_) {
+    for (const auto& [state, mat] : snapshot.coldTransforms()) {
+      semanticRecorderState_->coldTransforms[state] = mat;
+    }
+    for (const auto& [idx, light] : snapshot.extendedLights()) {
+      const auto res = semanticRecorderState_->lightBank_.setLight(idx, light);
+      if (res.hwDirty) {
+        recorderState_.peState.maintenance().lightShadow()[res.hwSlot] = light;
+        if (replayThroughPe) {
+          recorderState_.peState.maintenance().pendingLightSlotMask() |= 1u << res.hwSlot;
+        } else {
+          recorderState_.peState.maintenance().pendingLightSlotMask() &= ~(1u << res.hwSlot);
+        }
+      }
+    }
+    for (const auto& [idx, enabled] : snapshot.extendedLightEnables()) {
+      const auto res = semanticRecorderState_->lightBank_.setLightEnable(idx, enabled != 0u);
+      if (res.op == dxmt9::d3d9::pe::PeLightBank::LightEnableOp::BindSlot) {
+        const std::uint32_t bit = 1u << res.hwSlot;
+        recorderState_.peState.maintenance().lightShadow()[res.hwSlot] = res.light;
+        recorderState_.peState.maintenance().lightEnableShadow() |= bit;
+        if (replayThroughPe) {
+          recorderState_.peState.maintenance().pendingLightSlotMask() |= bit;
+          recorderState_.peState.maintenance().pendingLightEnableValidMask() |= bit;
+          recorderState_.peState.maintenance().pendingLightEnableMask() |= bit;
+        } else {
+          recorderState_.peState.maintenance().pendingLightSlotMask() &= ~bit;
+          recorderState_.peState.maintenance().pendingLightEnableValidMask() &= ~bit;
+          recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
+        }
+      } else if (res.op == dxmt9::d3d9::pe::PeLightBank::LightEnableOp::UnbindSlot) {
+        const std::uint32_t bit = 1u << res.hwSlot;
+        recorderState_.peState.maintenance().lightEnableShadow() &= ~bit;
+        if (replayThroughPe) {
+          recorderState_.peState.maintenance().pendingLightEnableValidMask() |= bit;
+          recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
+        } else {
+          recorderState_.peState.maintenance().pendingLightEnableValidMask() &= ~bit;
+          recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
+        }
+      }
+    }
   }
   publishConst(recorderState_.peConsts.vsConstF, snapshot.constants().vsConstF, sizeof(float) * 4u);
   publishConst(recorderState_.peConsts.vsConstI, snapshot.constants().vsConstI,

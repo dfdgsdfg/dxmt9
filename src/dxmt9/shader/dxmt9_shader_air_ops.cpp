@@ -100,6 +100,21 @@ std::string AirEmitState::floatSuffixForInst(u32 id) const {
   return (lanes > 1u) ? (".v" + std::to_string(lanes) + sc) : (std::string(".") + sc);
 }
 
+std::string AirEmitState::floatVecSuffix(u32 lanes) {
+  return (lanes > 1u) ? (".v" + std::to_string(lanes) + "f32") : std::string(".f32");
+}
+
+u32 AirEmitState::requireIntrinsicFn(std::string_view name) {
+  const auto it = intrinsicFnIndices.find(std::string(name));
+  if (it == intrinsicFnIndices.end() || it->second == 0u || it->second >= b.functions.size()) {
+    if (bodyEmitError.empty()) {
+      bodyEmitError = "undeclared AIR intrinsic: " + std::string(name);
+    }
+    return kInvalidId;
+  }
+  return it->second;
+}
+
 u8 AirEmitState::laneCountForMask(u8 mask) noexcept {
   return static_cast<u8>(std::popcount(static_cast<unsigned>(mask & 0xfu)));
 }
@@ -708,6 +723,12 @@ u32 AirEmitState::emitInstr(u32 bbIdx, u32 code, bool producesVal, std::vector<u
 
 u32 AirEmitState::emitCall(u32 bbIdx, u32 fnIdx, bool producesVal,
                            std::initializer_list<u32> argAbsVals) {
+  if (fnIdx == kInvalidId || fnIdx == 0u || fnIdx >= b.functions.size()) {
+    if (bodyEmitError.empty()) {
+      bodyEmitError = "invalid AIR intrinsic function index during emitCall";
+    }
+    return producesVal ? b.constValueId(cZeroF32) : kInvalidId;
+  }
   std::vector<u64> ops;
   std::vector<bool> rel;
   ops.push_back(0u);
@@ -886,9 +907,9 @@ void AirEmitState::emitBody() {
           const bool isDepth = isDepthSampler(sd);
           const u32 texArg = paramBaseValId + texParamIndices[st->sampler.id];
           const std::string suffix = isDepth ? "depth_2d" : "texture_2d";
-          const u32 wInt = emitCall(0u, intrinsicFnIndices["air.get_width_" + suffix], true,
+          const u32 wInt = emitCall(0u, requireIntrinsicFn("air.get_width_" + suffix), true,
                                     {texArg, b.constValueId(cZeroI32)});
-          const u32 hInt = emitCall(0u, intrinsicFnIndices["air.get_height_" + suffix], true,
+          const u32 hInt = emitCall(0u, requireIntrinsicFn("air.get_height_" + suffix), true,
                                     {texArg, b.constValueId(cZeroI32)});
           const u32 wFlt = emitInstr(0u, kFuncInstCast, true, {wInt, b.f32Ty, kCastUiToFp},
                                      {true, false, false});
@@ -1136,9 +1157,9 @@ void AirEmitState::emitBody() {
                                    {true, false, false});
                 };
                 auto clampSnorm = [&](u32 val) -> u32 {
-                  const u32 hi = emitCall(bbIdx, intrinsicFnIndices["air.fast_fmin.f32"], true,
+                  const u32 hi = emitCall(bbIdx, requireIntrinsicFn("air.fast_fmin.f32"), true,
                                           {val, b.constValueId(cOneF32)});
-                  return emitCall(bbIdx, intrinsicFnIndices["air.fast_fmax.f32"], true,
+                  return emitCall(bbIdx, requireIntrinsicFn("air.fast_fmax.f32"), true,
                                   {hi, b.constValueId(cNegOneF32)});
                 };
                 auto pack4 = [&](u32 x, u32 y, u32 z, u32 w) -> u32 {
@@ -1603,7 +1624,7 @@ void AirEmitState::emitBody() {
                     break;
                   case UnaryKind::Abs:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fabs" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fabs" + suffix), true, {s});
                     break;
                   case UnaryKind::Rcp: {
                     // When all demanded denominator lanes are statically proven
@@ -1634,58 +1655,58 @@ void AirEmitState::emitBody() {
                   }
                   case UnaryKind::Rsq:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_rsqrt" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix), true, {s});
                     break;
                   case UnaryKind::Sqrt:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_sqrt" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_sqrt" + suffix), true, {s});
                     break;
                   case UnaryKind::Exp2:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_exp2" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_exp2" + suffix), true, {s});
                     break;
                   case UnaryKind::Exp: {
                     const u32 l2e = b.constValueId(log2eF32ForLanes(effLanes));
                     const u32 scaled = emitBinop(bbIdx, kBinopMul, s, l2e, true);
                     irValToLlvmVal[instIdx] = emitCall(
-                        bbIdx, intrinsicFnIndices["air.fast_exp2" + suffix], true, {scaled});
+                        bbIdx, requireIntrinsicFn("air.fast_exp2" + suffix), true, {scaled});
                     break;
                   }
                   case UnaryKind::Log2:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_log2" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_log2" + suffix), true, {s});
                     break;
                   case UnaryKind::Frc:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_fract" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_fract" + suffix), true, {s});
                     break;
                   case UnaryKind::Sin:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_sin" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_sin" + suffix), true, {s});
                     break;
                   case UnaryKind::Cos:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_cos" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_cos" + suffix), true, {s});
                     break;
                   case UnaryKind::Floor:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_floor" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_floor" + suffix), true, {s});
                     break;
                   case UnaryKind::Round:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fast_round" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_round" + suffix), true, {s});
                     break;
                   case UnaryKind::Saturate:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.saturate" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.saturate" + suffix), true, {s});
                     break;
                   case UnaryKind::Ddx:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.dfdx" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.dfdx" + suffix), true, {s});
                     break;
                   case UnaryKind::Ddy:
                     irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.dfdy" + suffix], true, {s});
+                        emitCall(bbIdx, requireIntrinsicFn("air.dfdy" + suffix), true, {s});
                     break;
                   case UnaryKind::Sgn: {
                     const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
@@ -1709,9 +1730,9 @@ void AirEmitState::emitBody() {
                     u32 rounded = s;
                     if (!isAlreadyRoundedInBlock(isAlreadyRoundedInBlock, u.src.id, bbIdx, 0u)) {
                       const u32 srcLanes = mod.instructions[u.src.id].type.lanes;
-                      const std::string srcSuffix = srcLanes == 1u ? ".f32" : ".v4f32";
+                      const std::string srcSuffix = floatVecSuffix(srcLanes);
                       rounded = emitCall(
-                          bbIdx, intrinsicFnIndices["air.fast_round" + srcSuffix], true, {s});
+                          bbIdx, requireIntrinsicFn("air.fast_round" + srcSuffix), true, {s});
                     }
                     irValToLlvmVal[instIdx] =
                         emitInstr(bbIdx, kFuncInstCast, true, {rounded, irTy, kCastFpToSi},
@@ -1745,8 +1766,8 @@ void AirEmitState::emitBody() {
                   const u32 lhsVec = getValForMask(bbIdx, bin.lhs.id, wantMask);
                   const u32 rhsVec = getValForMask(bbIdx, bin.rhs.id, wantMask);
                   const std::string dSuf = ".v" + std::to_string(wantLanes) + "f32";
-                  irValToLlvmVal[instIdx] =
-                      emitCall(bbIdx, intrinsicFnIndices["air.dot" + dSuf], true, {lhsVec, rhsVec});
+                  irValToLlvmVal[instIdx] = emitCall(
+                      bbIdx, requireIntrinsicFn("air.dot" + dSuf), true, {lhsVec, rhsVec});
                   return;
                 }
                 if (bin.op == BinaryKind::Crs) {
@@ -1805,11 +1826,11 @@ void AirEmitState::emitBody() {
                     break;
                   case BinaryKind::Min:
                     irValToLlvmVal[instIdx] = emitCall(
-                        bbIdx, intrinsicFnIndices["air.fast_fmin" + suffix], true, {a, rhs});
+                        bbIdx, requireIntrinsicFn("air.fast_fmin" + suffix), true, {a, rhs});
                     break;
                   case BinaryKind::Max:
                     irValToLlvmVal[instIdx] = emitCall(
-                        bbIdx, intrinsicFnIndices["air.fast_fmax" + suffix], true, {a, rhs});
+                        bbIdx, requireIntrinsicFn("air.fast_fmax" + suffix), true, {a, rhs});
                     break;
                   case BinaryKind::Pow: {
                     bool rhsIsHalf = false;
@@ -1823,45 +1844,45 @@ void AirEmitState::emitBody() {
                         rhsIsNegThreeHalves = (cf->value == -1.5f);
                         rhsIsNonZeroConst = (cf->value != 0.0f && !std::isnan(cf->value));
                       } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
-                        rhsIsHalf = (eff != 0u);
-                        rhsIsNegHalf = (eff != 0u);
-                        rhsIsNegThreeHalves = (eff != 0u);
-                        rhsIsNonZeroConst = (eff != 0u);
-                        for (u8 k = 0u; k < 4u; ++k) {
-                          if ((eff & (1u << k)) != 0u) {
-                            if (cf4->value[k] != 0.5f) rhsIsHalf = false;
-                            if (cf4->value[k] != -0.5f) rhsIsNegHalf = false;
-                            if (cf4->value[k] != -1.5f) rhsIsNegThreeHalves = false;
-                            if (cf4->value[k] == 0.0f || std::isnan(cf4->value[k])) {
-                              rhsIsNonZeroConst = false;
-                            }
+                        const u8 lanes = inst.type.lanes;
+                        rhsIsHalf = (lanes != 0u);
+                        rhsIsNegHalf = (lanes != 0u);
+                        rhsIsNegThreeHalves = (lanes != 0u);
+                        rhsIsNonZeroConst = (lanes != 0u);
+                        for (u8 k = 0u; k < lanes && k < 4u; ++k) {
+                          if (cf4->value[k] != 0.5f) rhsIsHalf = false;
+                          if (cf4->value[k] != -0.5f) rhsIsNegHalf = false;
+                          if (cf4->value[k] != -1.5f) rhsIsNegThreeHalves = false;
+                          if (cf4->value[k] == 0.0f || std::isnan(cf4->value[k])) {
+                            rhsIsNonZeroConst = false;
                           }
                         }
                       }
                     }
                     if (rhsIsHalf) {
                       const u32 absA =
-                          emitCall(bbIdx, intrinsicFnIndices["air.fabs" + suffix], true, {a});
+                          emitCall(bbIdx, requireIntrinsicFn("air.fabs" + suffix), true, {a});
                       irValToLlvmVal[instIdx] = emitCall(
-                          bbIdx, intrinsicFnIndices["air.fast_sqrt" + suffix], true, {absA});
+                          bbIdx, requireIntrinsicFn("air.fast_sqrt" + suffix), true, {absA});
                     } else if (rhsIsNegHalf) {
                       const u32 absA =
-                          emitCall(bbIdx, intrinsicFnIndices["air.fabs" + suffix], true, {a});
+                          emitCall(bbIdx, requireIntrinsicFn("air.fabs" + suffix), true, {a});
                       irValToLlvmVal[instIdx] = emitCall(
-                          bbIdx, intrinsicFnIndices["air.fast_rsqrt" + suffix], true, {absA});
+                          bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix), true, {absA});
                     } else if (rhsIsNegThreeHalves) {
                       const u32 absA =
-                          emitCall(bbIdx, intrinsicFnIndices["air.fabs" + suffix], true, {a});
-                      const u32 r = emitCall(bbIdx, intrinsicFnIndices["air.fast_rsqrt" + suffix],
+                          emitCall(bbIdx, requireIntrinsicFn("air.fabs" + suffix), true, {a});
+                      const u32 r = emitCall(bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix),
                                              true, {absA});
-                      const u32 r2 = emitBinop(bbIdx, kBinopMul, r, r, true);
-                      irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopMul, r2, r, true);
+                      const u32 r2 = emitBinop(bbIdx, kBinopMul, r, r, /*fpFastMath=*/false);
+                      irValToLlvmVal[instIdx] =
+                          emitBinop(bbIdx, kBinopMul, r2, r, /*fpFastMath=*/false);
                     } else {
-                      const u32 lg =
-                          emitCall(bbIdx, intrinsicFnIndices["air.fast_log2" + suffix], true, {a});
+                      const u32 lg = emitCall(
+                          bbIdx, requireIntrinsicFn("air.fast_log2" + suffix), true, {a});
                       const u32 prod = emitBinop(bbIdx, kBinopMul, rhs, lg, true);
                       const u32 rawPow = emitCall(
-                          bbIdx, intrinsicFnIndices["air.fast_exp2" + suffix], true, {prod});
+                          bbIdx, requireIntrinsicFn("air.fast_exp2" + suffix), true, {prod});
                       if (shaders::generated::powExponentNeedsZeroGuard(rhsIsHalf,
                                                                         rhsIsNonZeroConst)) {
                         const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
@@ -1975,7 +1996,7 @@ void AirEmitState::emitBody() {
                   const u32 a2 = getValForMask(bbIdx, t.a.id, 0x3u);
                   const u32 b2 = getValForMask(bbIdx, t.b.id, 0x3u);
                   const u32 dp =
-                      emitCall(bbIdx, intrinsicFnIndices["air.dot.v2f32"], true, {a2, b2});
+                      emitCall(bbIdx, requireIntrinsicFn("air.dot.v2f32"), true, {a2, b2});
                   const u32 c0 = getValForMask(bbIdx, t.c.id, 0x1u);
                   irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopAdd, dp, c0, true);
                   return;
@@ -1996,13 +2017,13 @@ void AirEmitState::emitBody() {
                 const u32 cv = fetchOp(t.c.id, false);
                 switch (t.op) {
                   case TernaryKind::Mad:
-                    irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, intrinsicFnIndices["air.fma" + suffix], true, {av, bv, cv});
+                    irValToLlvmVal[instIdx] = emitCall(
+                        bbIdx, requireIntrinsicFn("air.fma" + suffix), true, {av, bv, cv});
                     break;
                   case TernaryKind::Lrp: {
                     const u32 diff = emitBinop(bbIdx, kBinopSub, bv, cv, true);
                     irValToLlvmVal[instIdx] = emitCall(
-                        bbIdx, intrinsicFnIndices["air.fma" + suffix], true, {diff, av, cv});
+                        bbIdx, requireIntrinsicFn("air.fma" + suffix), true, {diff, av, cv});
                     break;
                   }
                   case TernaryKind::Cmp: {
@@ -2206,13 +2227,13 @@ void AirEmitState::emitBody() {
                   const u32 gatherCoord = emitBinop(bbIdx, kBinopAdd, coordVec, ofs, true);
                   u32 callAgg = kInvalidId;
                   if (isDepth) {
-                    const u32 fnIdx = intrinsicFnIndices["air.gather_depth_2d.v4f32"];
+                    const u32 fnIdx = requireIntrinsicFn("air.gather_depth_2d.v4f32");
                     callAgg = emitCall(bbIdx, fnIdx, true,
                                        {texArg, smpArg, b.constValueId(cOneI32), gatherCoord,
                                         b.constValueId(cTrueI1), b.constValueId(cZeroI32x2),
                                         b.constValueId(cZeroI32)});
                   } else {
-                    const u32 fnIdx = intrinsicFnIndices["air.gather_texture_2d.v4f32"];
+                    const u32 fnIdx = requireIntrinsicFn("air.gather_texture_2d.v4f32");
                     callAgg = emitCall(bbIdx, fnIdx, true,
                                        {texArg, smpArg, gatherCoord, b.constValueId(cTrueI1),
                                         b.constValueId(cZeroI32x2), b.constValueId(cZeroI32),
@@ -2226,15 +2247,17 @@ void AirEmitState::emitBody() {
                   return;
                 }
                 if (isShadowCompareSampler(sd)) {
-                  const u32 ref =
-                      emitCall(bbIdx, intrinsicFnIndices["air.saturate.f32"], true, {shadowRawRef});
+                  const u32 ref = emitCall(
+                      bbIdx, requireIntrinsicFn("air.saturate.f32"), true, {shadowRawRef});
+                  // Metal depth2d::sample_compare has no gradient2d overload; Grad uses default LOD.
                   u32 args1 = b.constValueId(cZeroF32);
-                  if (st.kind == SampleKind::Lod && st.biasOrLod.has_value()) {
+                  if ((st.kind == SampleKind::Lod || st.kind == SampleKind::Bias) &&
+                      st.biasOrLod.has_value()) {
                     args1 = getValForMask(bbIdx, st.biasOrLod->id, 0x1u);
                   }
                   const u32 isLod =
                       b.constValueId((st.kind == SampleKind::Lod) ? cTrueI1 : cFalseI1);
-                  const u32 fnIdx = intrinsicFnIndices["air.sample_compare_depth_2d.f32"];
+                  const u32 fnIdx = requireIntrinsicFn("air.sample_compare_depth_2d.f32");
                   const u32 callAgg =
                       emitCall(bbIdx, fnIdx, true,
                                {texArg, smpArg, b.constValueId(cOneI32), coordVec, ref,
@@ -2251,7 +2274,7 @@ void AirEmitState::emitBody() {
                 if (st.kind == SampleKind::Grad) {
                   const u32 ddx = getValForMask(bbIdx, st.ddx->id, needMask);
                   const u32 ddy = getValForMask(bbIdx, st.ddy->id, needMask);
-                  const u32 fnIdx = intrinsicFnIndices[fnBase + "_grad" + retSuffix];
+                  const u32 fnIdx = requireIntrinsicFn(fnBase + "_grad" + retSuffix);
                   if (tt == core::TextureType::Cube) {
                     callAgg = emitCall(bbIdx, fnIdx, true,
                                        {texArg, smpArg, coordVec, ddx, ddy,
@@ -2276,7 +2299,7 @@ void AirEmitState::emitBody() {
                   }
                   const u32 isLod =
                       b.constValueId((st.kind == SampleKind::Lod) ? cTrueI1 : cFalseI1);
-                  const u32 fnIdx = intrinsicFnIndices[fnBase + retSuffix];
+                  const u32 fnIdx = requireIntrinsicFn(fnBase + retSuffix);
                   if (tt == core::TextureType::Cube) {
                     callAgg = emitCall(bbIdx, fnIdx, true,
                                        {texArg, smpArg, coordVec, isLod, args1,
@@ -2309,7 +2332,7 @@ void AirEmitState::emitBody() {
               },
               [&](const Discard& d) {
                 if (!d.condition.has_value()) {
-                  (void)emitCall(bbIdx, intrinsicFnIndices["air.discard_fragment"], false, {});
+                  (void)emitCall(bbIdx, requireIntrinsicFn("air.discard_fragment"), false, {});
                 }
               },
               [&](const StoreOutput& so) {

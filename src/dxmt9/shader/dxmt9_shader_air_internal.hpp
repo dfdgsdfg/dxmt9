@@ -509,6 +509,7 @@ struct AirEmitState {
   std::vector<u32> bbToEmitIdx;
   std::vector<std::vector<LlvmInstrRecord>> fnBlocks;
   std::vector<DeferredPhiRef> deferredPhis;
+  std::string bodyEmitError;
 
   explicit AirEmitState(IrModule modIn, AirEmitOptions optsIn) noexcept
       : mod(std::move(modIn)), opts(std::move(optsIn)) {}
@@ -521,6 +522,8 @@ struct AirEmitState {
   std::optional<u8> fusedTileSlotForSampler(u32 samplerStage) const noexcept;
   std::optional<u8> stageInD3dTypeForInput(const InputDecl& in) const noexcept;
   std::string floatSuffixForInst(u32 id) const;
+  static std::string floatVecSuffix(u32 lanes);
+  u32 requireIntrinsicFn(std::string_view name);
   static u8 laneCountForMask(u8 mask) noexcept;
   static u8 compactLaneIndex(u8 mask, u8 origLane) noexcept;
   static u32 narrowShuffleKey(u8 wantLanes, u8 i0, u8 i1, u8 i2, u8 i3) noexcept;

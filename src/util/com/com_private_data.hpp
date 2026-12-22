@@ -3,6 +3,7 @@
 #include "com_types.hpp"
 
 #include <cstddef>
+#include <mutex>
 #include <vector>
 
 namespace dxmt9::util {
@@ -44,10 +45,12 @@ public:
   HRESULT removeData(REFGUID guid);
 
 private:
+  mutable std::mutex mutex_;
   std::vector<ComPrivateDataEntry> entries_;
 
   ComPrivateDataEntry* findEntry(REFGUID guid);
   void insertEntry(ComPrivateDataEntry&& entry);
+  HRESULT removeDataLocked(REFGUID guid);
 };
 
 }  // namespace dxmt9::util

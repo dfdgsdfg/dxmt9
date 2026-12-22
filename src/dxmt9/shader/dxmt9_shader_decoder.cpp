@@ -532,8 +532,23 @@ std::expected<std::vector<LabelRange>, DecoderRejectReason> discoverLabelRanges(
         controlStack.push_back(opcode);
         continue;
       }
-      if (opcode == kD3DSIO_ENDIF || opcode == kD3DSIO_ENDLOOP || opcode == kD3DSIO_ENDREP) {
-        if (controlStack.empty()) {
+      if (opcode == kD3DSIO_ENDIF) {
+        if (controlStack.empty() ||
+            (controlStack.back() != kD3DSIO_IF && controlStack.back() != kD3DSIO_IFC)) {
+          return std::unexpected(DecoderRejectReason::InvalidOpcode);
+        }
+        controlStack.pop_back();
+        continue;
+      }
+      if (opcode == kD3DSIO_ENDLOOP) {
+        if (controlStack.empty() || controlStack.back() != kD3DSIO_LOOP) {
+          return std::unexpected(DecoderRejectReason::InvalidOpcode);
+        }
+        controlStack.pop_back();
+        continue;
+      }
+      if (opcode == kD3DSIO_ENDREP) {
+        if (controlStack.empty() || controlStack.back() != kD3DSIO_REP) {
           return std::unexpected(DecoderRejectReason::InvalidOpcode);
         }
         controlStack.pop_back();
@@ -965,6 +980,9 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
   } else {
     return std::unexpected(DecoderRejectReason::UnsupportedVersion);
   }
+  if ((shaderType == 0xfffeu) != vertex) {
+    return std::unexpected(DecoderRejectReason::UnsupportedVersion);
+  }
   module.major = (versionToken >> 8) & 0xffu;
   module.minor = versionToken & 0xffu;
   if (!::dxmt9::d3d9::generated::d3dbcDecodeVersionSupported(
@@ -1024,6 +1042,10 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
         if (const auto kind = tryDecodeRegisterKind(decodeRegisterType(operandToken), module.stage);
             !kind) {
           return std::unexpected(kind.error());
+        } else if (const auto idxOk =
+                       validateRegisterIndex(*kind, decodeRegisterIndex(operandToken));
+                   !idxOk) {
+          return std::unexpected(idxOk.error());
         }
         if (tokenHasRelativeAddressing(operandToken)) {
           // D3DBC spec (D3dbcSemantics.lean, R-VERIF-26.5): vs_1_1 relative

@@ -286,6 +286,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginStateBlock() noexcept {
     // on exhaustion; do not expose a Begin without a fresh capability witness.
     return D3DERR_DEVICELOST;
   }
+  if (semanticRecorderState_) {
+    semanticRecorderState_->recordedColdTransforms.clear();
+    semanticRecorderState_->recordedExtendedLights.clear();
+    semanticRecorderState_->recordedExtendedLightEnables.clear();
+  }
   dxmt9DeviceDebugLog("device_begin_state_block -> hr=0x00000000");
   return S_OK;
 }

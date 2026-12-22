@@ -4,12 +4,14 @@
 #import <objc/runtime.h>
 
 #include "dxmt9_hud.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 #include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "config/config.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 
 #include <chrono>
 #include <cstdio>
+#include <mutex>
 #include <string>
 
 namespace dxmt9 {
@@ -102,6 +104,10 @@ std::uint64_t saturatingDelta(std::uint64_t curr, std::uint64_t prev) noexcept {
   return pipeline::generated::hudSaturatingDelta(curr, prev);
 }
 
+std::mutex gHudSpiMutex;
+std::uint32_t gHudActiveOwners = 0u;
+std::uint32_t gHudFullDetailOwners = 0u;
+
 }  // namespace
 
 std::string formatHudHeader(std::string_view version, bool airBackend, bool metalFxActive,
@@ -155,21 +161,28 @@ void HudOverlay::initialize(bool hudEnabled, util::HudDetailMode detail, std::st
     return;
   }
   @autoreleasepool {
+    std::lock_guard<std::mutex> lock(gHudSpiMutex);
     id props = hudPropertiesInstance();
     if (!props) {
       return;
     }
-    hudProps_ = (void*)props;
+    hudProps_ = metal_direct::retainObjC<metal_base::ObjcObjectTag>(props);
     detail_ = detail;
-    const std::string header = formatHudHeader(version, airBackend, metalFxActive, hdrActive);
-    hudAddLabel(props, kLabelStatus, kAnchorDefaultGraph);
-    hudUpdateLabel(props, kLabelStatus, header.c_str());
+    if (gHudActiveOwners == 0u) {
+      const std::string header = formatHudHeader(version, airBackend, metalFxActive, hdrActive);
+      hudAddLabel(props, kLabelStatus, kAnchorDefaultGraph);
+      hudUpdateLabel(props, kLabelStatus, header.c_str());
+    }
+    ++gHudActiveOwners;
     if (detail_ == util::HudDetailMode::Full) {
-      perf::setHudMetricsEnabled(true);
+      if (gHudFullDetailOwners == 0u) {
+        perf::setHudMetricsEnabled(true);
+        hudAddLabel(props, kLabelMetrics, kLabelStatus);
+        hudUpdateLabel(props, kLabelMetrics,
+                       "Draws: 0 | Passes: 0 | CB: 0 | GPU: 0.0ms | Wait: 0.0ms");
+      }
+      ++gHudFullDetailOwners;
       lastSnapshot_ = perf::snapshot();
-      hudAddLabel(props, kLabelMetrics, kLabelStatus);
-      hudUpdateLabel(props, kLabelMetrics,
-                     "Draws: 0 | Passes: 0 | CB: 0 | GPU: 0.0ms | Wait: 0.0ms");
     }
     lastRefreshNs_ = steadyNowNs();
     active_ = true;
@@ -185,7 +198,8 @@ void HudOverlay::tickPresent() noexcept {
     return;
   }
   @autoreleasepool {
-    id props = (id)hudProps_;
+    std::lock_guard<std::mutex> lock(gHudSpiMutex);
+    id props = metal_direct::objcGet<id>(hudProps_);
     if (!props) {
       return;
     }
@@ -213,18 +227,25 @@ void HudOverlay::shutdown() noexcept {
     return;
   }
   @autoreleasepool {
-    id props = (id)hudProps_;
-    if (props) {
-      if (detail_ == util::HudDetailMode::Full) {
-        hudRemoveLabel(props, kLabelMetrics);
+    std::lock_guard<std::mutex> lock(gHudSpiMutex);
+    id props = metal_direct::objcGet<id>(hudProps_);
+    if (detail_ == util::HudDetailMode::Full && gHudFullDetailOwners > 0u) {
+      --gHudFullDetailOwners;
+      if (gHudFullDetailOwners == 0u) {
+        if (props) {
+          hudRemoveLabel(props, kLabelMetrics);
+        }
+        perf::setHudMetricsEnabled(false);
       }
-      hudRemoveLabel(props, kLabelStatus);
     }
+    if (gHudActiveOwners > 0u) {
+      --gHudActiveOwners;
+      if (gHudActiveOwners == 0u && props) {
+        hudRemoveLabel(props, kLabelStatus);
+      }
+    }
+    hudProps_.reset();
   }
-  if (detail_ == util::HudDetailMode::Full) {
-    perf::setHudMetricsEnabled(false);
-  }
-  hudProps_ = nullptr;
   active_ = false;
   lastRefreshNs_ = 0;
 }

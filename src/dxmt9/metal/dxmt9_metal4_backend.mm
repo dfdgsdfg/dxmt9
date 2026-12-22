@@ -236,6 +236,18 @@ void Metal4Context::ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noex
   }
 }
 
+void Metal4Context::addResidentAllocation(obj_handle_t allocation) noexcept {
+  if (residencySet_ && allocation != kNullObjHandle) {
+    residencySet_->addAllocation(allocation);
+  }
+}
+
+void Metal4Context::removeResidentAllocation(obj_handle_t allocation) noexcept {
+  if (residencySet_ && allocation != kNullObjHandle) {
+    residencySet_->removeAllocation(allocation);
+  }
+}
+
 void* Metal4Context::createArgumentTable(std::uint32_t maxBuffers, std::uint32_t maxTextures,
                                          std::uint32_t maxSamplers,
                                          bool supportAttributeStrides) const noexcept {

@@ -85,6 +85,12 @@ struct TbdrLiveKey {
   std::uint8_t subIdx = 0u;
 };
 
+struct TbdrLiveCandidate {
+  std::uint64_t texId = 0u;
+  std::uint8_t aspect = 0u;
+  std::uint64_t subMask = 0u;  // 0 = all subresources
+};
+
 // Shared pure predicate backed by Lean-extracted `TbdrPassKernel` + `DepthStencil` SSOT.
 struct TracedDrawAccess {
   std::uint8_t colorWriteMask = 0u;
@@ -155,6 +161,7 @@ struct TbdrM4ColorAttach {
   std::uint32_t clearTag = 0u;
   bool isMemoryless = false;
   std::uint64_t subMask = 0u;  // 0 = all subresources
+  std::uint64_t resolveTexId = 0u;
 };
 
 struct TbdrM4DsAttach {
@@ -294,8 +301,9 @@ struct TbdrLoweringSession {
   TbdrLoweringTrace trace{};
   std::uint64_t nextOpIdBase = 1u;
   std::vector<std::uint64_t> seenSurfaces{};
-  std::vector<TbdrLiveKey> writtenLiveCandidates{};
-  std::vector<TbdrLiveKey> discardedOnPresent{};
+  std::vector<TbdrLiveCandidate> writtenLiveCandidates{};
+  std::vector<TbdrLiveCandidate> discardedOnPresent{};
+  std::vector<std::uint64_t> observedSubMasks{};
   bool sawPresent = false;
   bool activeOcclusion = false;
 
@@ -305,6 +313,7 @@ struct TbdrLoweringSession {
     seenSurfaces.clear();
     writtenLiveCandidates.clear();
     discardedOnPresent.clear();
+    observedSubMasks.clear();
     sawPresent = false;
     activeOcclusion = false;
   }

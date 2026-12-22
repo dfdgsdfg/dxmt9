@@ -128,6 +128,13 @@ public:
     return findActiveSlot(logicalIdx).has_value();
   }
 
+  template <typename Fn>
+  void forEachLight(Fn&& fn) const {
+    for (const auto& [idx, light] : lights_) {
+      fn(idx, light);
+    }
+  }
+
   void clear() noexcept {
     lights_.clear();
     activeSlots_.fill(std::nullopt);

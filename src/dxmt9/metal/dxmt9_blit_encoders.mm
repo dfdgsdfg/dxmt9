@@ -58,7 +58,7 @@ std::optional<metal_base::ScissorRect> clipClearRect(const core::Rect& rect, u32
 }
 
 bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::MtlDeviceHandle device,
-                     const core::BackendLimits& /*limits*/, const core::ReadbackDesc& desc,
+                     const core::BackendLimits& limits, const core::ReadbackDesc& desc,
                      core::ReadbackPixels& pixels) {
   using i32 = std::int32_t;
   auto* m4 = queue.metal4();
@@ -73,6 +73,16 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
     auto* surface = pool.findSurface(desc.source.value);
     if (!surface || !surface->texture) {
       return false;
+    }
+    if (surface->isMemoryless && !surface->resolveTexture) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(
+              device, limits, desc.source, std::max<std::uint64_t>(1u, queue.completedSeqIdAcquire()))) {
+        return false;
+      }
+      surface = pool.findSurface(desc.source.value);
+      if (!surface || !surface->texture || (surface->isMemoryless && !surface->resolveTexture)) {
+        return false;
+      }
     }
     sourceTexture = surface->resolveTexture ? surface->resolveTexture : surface->texture;
     format = surface->desc.format;

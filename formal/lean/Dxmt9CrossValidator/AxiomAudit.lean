@@ -28,6 +28,11 @@ Every theorem and `decide` control must depend solely on Lean 4 core axioms
 #print axioms Dxmt9CrossValidator.nc_cross_rejects_hidden_depth_write
 #print axioms Dxmt9CrossValidator.nc_cross_rejects_fragmentless_on_depth_write
 #print axioms Dxmt9CrossValidator.nc_cross_rejects_dropped_live_sampler
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_unlinked_abi_msl
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_lowering_without_draw_op_id
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_non_identity_ps_coord
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_ps_coord_d3dbc_mismatch
+#print axioms Dxmt9CrossValidator.nc_cross_sm1_partial_r0_write
 #print axioms Dxmt9CrossValidator.nc_cross_rejects_air_tile_mismatch
 #print axioms Dxmt9CrossValidator.nc_cross_rejects_msl_tile_mismatch
 #print axioms Dxmt9CrossValidator.nc_cross_rejects_msl_tile_output_alias

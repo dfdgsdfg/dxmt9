@@ -31,7 +31,7 @@ SamplerUsageMasks collectSamplerUsageMasks(const IrModule& mod) noexcept;
 // unbound texture fallback, VSOut trimming, and debug overrides) directly into
 // `mod` and populate `mod.abiContract`.
 void lowerRuntimeAbi(IrModule& mod, const d3d9bc::ShaderIR* decodedForLayout,
-                     const drawshader::ShaderSourceContext& ctx);
+                     const drawshader::ShaderSourceContext& ctx, bool fastMath = true);
 
 // Zero-overhead companion emitting `ABI_TRACE_V1` for `dxmt9-shader-msl-validator`.
 void lowerRuntimeAbiWithTrace(IrModule& mod, const d3d9bc::ShaderIR* decodedForLayout,

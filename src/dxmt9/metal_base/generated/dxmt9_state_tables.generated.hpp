@@ -401,7 +401,7 @@ inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTa
   if ((argb) == (4294967295u)) {
     return metal_base::SamplerBorderColor::OpaqueWhite;
   } else {
-    if ((((((argb) >> (24u))) & (255u))) == (0u)) {
+    if (((((static_cast<std::uint32_t>(argb) >> 24u)) & (255u))) == (0u)) {
       return metal_base::SamplerBorderColor::TransparentBlack;
     } else {
       return metal_base::SamplerBorderColor::OpaqueBlack;
@@ -492,7 +492,7 @@ struct UpdateTextureMipPlan {
   if ((level) >= (32u)) {
     return static_cast<std::uint32_t>(1u);
   } else {
-    const auto v_0 = ((base) >> (level));
+    const auto v_0 = (([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(base), static_cast<std::uint64_t>(level)));
     if ((v_0) > (0u)) {
       return static_cast<std::uint32_t>(v_0);
     } else {
@@ -600,7 +600,7 @@ struct MetalScissorRect {
     const auto t_3 = ((((top) < (0ll))) ? (0ll) : (((((top) > (hI_1))) ? (hI_1) : (top))));
     const auto ri_4 = ((((right) < (l_2))) ? (l_2) : (((((right) > (wI_0))) ? (wI_0) : (right))));
     const auto bo_5 = ((((bottom) < (t_3))) ? (t_3) : (((((bottom) > (hI_1))) ? (hI_1) : (bottom))));
-    return MetalScissorRect{static_cast<std::uint64_t>(((l_2) < 0ll ? 0u : static_cast<std::uint32_t>(l_2))), static_cast<std::uint64_t>(((t_3) < 0ll ? 0u : static_cast<std::uint32_t>(t_3))), static_cast<std::uint64_t>(((((ri_4) - (l_2))) < 0ll ? 0u : static_cast<std::uint32_t>(((ri_4) - (l_2))))), static_cast<std::uint64_t>(((((bo_5) - (t_3))) < 0ll ? 0u : static_cast<std::uint32_t>(((bo_5) - (t_3)))))};
+    return MetalScissorRect{static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(l_2)))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(t_3)))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(ri_4)) - static_cast<std::uint64_t>(static_cast<std::int64_t>(l_2))))))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(bo_5)) - static_cast<std::uint64_t>(static_cast<std::int64_t>(t_3)))))))};
   }
 }
 
@@ -615,7 +615,7 @@ struct MetalScissorRect {
   const auto r_6 = ((r1_2) < (static_cast<std::int64_t>(rtW)) ? (r1_2) : (static_cast<std::int64_t>(rtW)));
   const auto b_7 = ((b1_3) < (static_cast<std::int64_t>(rtH)) ? (b1_3) : (static_cast<std::int64_t>(rtH)));
   if ((((l_4) < (r_6))) && (((t_5) < (b_7)))) {
-    return MetalScissorRect{static_cast<std::uint64_t>(((l_4) < 0ll ? 0u : static_cast<std::uint32_t>(l_4))), static_cast<std::uint64_t>(((t_5) < 0ll ? 0u : static_cast<std::uint32_t>(t_5))), static_cast<std::uint64_t>(((((r_6) - (l_4))) < 0ll ? 0u : static_cast<std::uint32_t>(((r_6) - (l_4))))), static_cast<std::uint64_t>(((((b_7) - (t_5))) < 0ll ? 0u : static_cast<std::uint32_t>(((b_7) - (t_5)))))};
+    return MetalScissorRect{static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(l_4)))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(t_5)))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(r_6)) - static_cast<std::uint64_t>(static_cast<std::int64_t>(l_4))))))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(b_7)) - static_cast<std::uint64_t>(static_cast<std::int64_t>(t_5)))))))};
   } else {
     return std::nullopt;
   }
@@ -632,7 +632,7 @@ enum class StretchRectPath : std::uint8_t {
   if ((((((((srcW) == (0u))) || (((srcH) == (0u))))) || (((dstW) == (0u))))) || (((dstH) == (0u)))) {
     return StretchRectPath::Invalid;
   } else {
-    if ((((((((((((formatBlitCompat) && (((srcW) == (dstW))))) && (((srcH) == (dstH))))) && ((!(srcHasResolve))))) && ((!(dstHasResolve))))) && (((srcSamples) <= (1u))))) && (((dstSamples) <= (1u)))) {
+    if ((((((((((formatBlitCompat) && (((srcW) == (dstW))))) && (((srcH) == (dstH))))) && ((!(srcHasResolve))))) && ((!(dstHasResolve))))) && (((((((srcSamples) <= (1u))) && (((dstSamples) <= (1u))))) || (((((srcDepth) && (dstDepth))) && (((srcSamples) == (dstSamples)))))))) {
       return StretchRectPath::BlitFastPath;
     } else {
       if ((srcDepth) || (dstDepth)) {
@@ -703,9 +703,9 @@ struct CanonicalBlendKey {
     return CanonicalBlendKey{static_cast<std::uint32_t>(0u), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(15u)};
   } else {
     if (((!(blendEnabled))) || ((!(metalPixelFormatIsBlendable(pixelFormat))))) {
-      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(((16u) == 0u ? (colorWriteMask) : ((colorWriteMask) % (16u))))};
+      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(((static_cast<std::uint64_t>(16u)) == 0ull ? static_cast<std::uint64_t>(colorWriteMask) : (static_cast<std::uint64_t>(colorWriteMask) % static_cast<std::uint64_t>(16u))))};
     } else {
-      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(true), static_cast<std::uint32_t>(rgbOp), static_cast<std::uint32_t>(alphaOp), static_cast<std::uint32_t>(srcRgb), static_cast<std::uint32_t>(dstRgb), static_cast<std::uint32_t>(srcAlpha), static_cast<std::uint32_t>(dstAlpha), static_cast<std::uint32_t>(((16u) == 0u ? (colorWriteMask) : ((colorWriteMask) % (16u))))};
+      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(true), static_cast<std::uint32_t>(rgbOp), static_cast<std::uint32_t>(alphaOp), static_cast<std::uint32_t>(srcRgb), static_cast<std::uint32_t>(dstRgb), static_cast<std::uint32_t>(srcAlpha), static_cast<std::uint32_t>(dstAlpha), static_cast<std::uint32_t>(((static_cast<std::uint64_t>(16u)) == 0ull ? static_cast<std::uint64_t>(colorWriteMask) : (static_cast<std::uint64_t>(colorWriteMask) % static_cast<std::uint64_t>(16u))))};
     }
   }
 }
@@ -738,12 +738,12 @@ struct CanonicalBlendKey {
     return CanonicalBlendKey{static_cast<std::uint32_t>(0u), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(15u)};
   } else {
     if (((!(blendEnabled))) || ((!(metalPixelFormatIsBlendable(pixelFormat))))) {
-      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(((16u) == 0u ? (rawWriteMask) : ((rawWriteMask) % (16u))))};
+      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(((static_cast<std::uint64_t>(16u)) == 0ull ? static_cast<std::uint64_t>(rawWriteMask) : (static_cast<std::uint64_t>(rawWriteMask) % static_cast<std::uint64_t>(16u))))};
     } else {
       const auto rgbPair_0 = resolveLegacyBothPair(rawSrcRgb, rawDstRgb);
       const auto aOp_1 = ((separateAlpha) ? (rawAlphaOp) : (rawRgbOp));
       const auto alphaPair_2 = ((separateAlpha) ? (resolveLegacyBothPair(rawSrcAlpha, rawDstAlpha)) : (rgbPair_0));
-      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(true), static_cast<std::uint32_t>(rawRgbOp), static_cast<std::uint32_t>(aOp_1), static_cast<std::uint32_t>((rgbPair_0).src), static_cast<std::uint32_t>((rgbPair_0).dst), static_cast<std::uint32_t>((alphaPair_2).src), static_cast<std::uint32_t>((alphaPair_2).dst), static_cast<std::uint32_t>(((16u) == 0u ? (rawWriteMask) : ((rawWriteMask) % (16u))))};
+      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(true), static_cast<std::uint32_t>(rawRgbOp), static_cast<std::uint32_t>(aOp_1), static_cast<std::uint32_t>((rgbPair_0).src), static_cast<std::uint32_t>((rgbPair_0).dst), static_cast<std::uint32_t>((alphaPair_2).src), static_cast<std::uint32_t>((alphaPair_2).dst), static_cast<std::uint32_t>(((static_cast<std::uint64_t>(16u)) == 0ull ? static_cast<std::uint64_t>(rawWriteMask) : (static_cast<std::uint64_t>(rawWriteMask) % static_cast<std::uint64_t>(16u))))};
     }
   }
 }
@@ -754,7 +754,7 @@ struct CanonicalBlendKey {
   if ((csc_0) <= (1u)) {
     return false;
   } else {
-    const auto allBits_1 = ((((csc_0) >= (32u))) ? (4294967295u) : (((((1u) << (csc_0))) > (1u) ? ((((1u) << (csc_0))) - (1u)) : 0u)));
+    const auto allBits_1 = ((((csc_0) >= (32u))) ? (4294967295u) : ((static_cast<std::uint64_t>((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a << sh_b); })(static_cast<std::uint32_t>(1u), static_cast<std::uint64_t>(csc_0)))) > static_cast<std::uint64_t>(1u) ? (static_cast<std::uint64_t>((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a << sh_b); })(static_cast<std::uint32_t>(1u), static_cast<std::uint64_t>(csc_0)))) - static_cast<std::uint64_t>(1u)) : 0ull)));
     return ((((rawMask) & (allBits_1))) != (allBits_1));
   }
 }
