@@ -322,4 +322,25 @@ theorem compare_control_complement_laws (a b : ExtVal)
   rw [hOrd]
   cases ord <;> decide
 
+def d3dCompareControlToLlvmFcmp (rawControl : Nat) : Nat :=
+  let c := rawControl &&& 0xf
+  if c == 1 then 2
+  else if c == 2 then 1
+  else if c == 3 then 3
+  else if c == 4 then 4
+  else if c == 5 then 14
+  else if c == 6 then 5
+  else 1
+
+theorem d3dCompareControlToLlvmFcmp_eq_spec (rawControl : Nat) :
+    d3dCompareControlToLlvmFcmp rawControl =
+      llvmFcmpCode (toLlvmFcmp (decodeD3dCmpCtrl rawControl)) := by
+  unfold d3dCompareControlToLlvmFcmp decodeD3dCmpCtrl
+  have hlt : rawControl &&& 0xf < 16 := Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  generalize rawControl &&& 0xf = c at hlt ⊢
+  match c, hlt with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _
+  | 8, _ | 9, _ | 10, _ | 11, _ | 12, _ | 13, _ | 14, _ | 15, _ => rfl
+  | _ + 16, h => omega
+
 end Dxmt9Semantics.ShaderControlFlow

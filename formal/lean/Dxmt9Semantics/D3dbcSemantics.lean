@@ -613,4 +613,16 @@ theorem d3dbc_effective_write_mask_scalar_rules (m : Fin 16) :
     d3dbcResolveEffectiveWriteMask m.val 0 0 = m.val := by
   revert m; decide
 
+def d3dbcIsSupportedDeclUsage (usage : Nat) : Bool :=
+  usage <= 13
+
+def d3dbcIsSupportedDeclMethod (method : Nat) : Bool :=
+  method == 0
+
+theorem d3dbc_decl_support_exact (u m : Nat) :
+    (d3dbcIsSupportedDeclUsage u = true ↔ u ≤ 13) ∧
+    (d3dbcIsSupportedDeclMethod m = true ↔ m = 0) := by
+  unfold d3dbcIsSupportedDeclUsage d3dbcIsSupportedDeclMethod
+  exact ⟨decide_eq_true_iff, beq_iff_eq⟩
+
 end Dxmt9Semantics.D3dbc

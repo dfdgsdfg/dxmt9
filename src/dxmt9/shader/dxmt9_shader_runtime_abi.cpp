@@ -659,7 +659,7 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
   // hardware shadow-compare depth texture widen active texcoords to >= 3 lanes
   // when resolving `VSOutLayout`.
   const std::vector<u8> demanded =
-      computeIrDemandedLaneMasks(mod, /*preserveShadowCompareZ=*/false);
+      computeIrDemandedLaneMasks(mod, generated::OptDemandPassKind::VaryingLiveness);
   std::vector<u8> inputDemanded(mod.inputs.size(), 0u);
   bool anyInputLoadSeen = false;
   for (u32 idx = 0u; idx < mod.instructions.size(); ++idx) {
@@ -785,15 +785,12 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
   }
 
   IrAbiContract abi;
-  abi.usedSamplerMask = collectSamplerUsageMasks(mod).sampled;
+  const u16 rawUsedMask = collectSamplerUsageMasks(mod).sampled;
   abi.bindingMode = BindingMode::DirectSlots;
   abi.useFunctionConstants = ctx.useFunctionConstants;
   abi.fcFogEligible = false;
   abi.vsOutLayout = ctx.vsOutLayout;
   abi.halfColorOutputMask = ctx.halfColorOutputMask;
-  abi.halfSampleSafeMask = shaders::generated::normalizeHalfSampleSafeMask(
-      ctx.halfSampleSafeMask, ctx.sampledDepthTextureMask, ctx.shadowCompareMask,
-      ctx.fetch4SamplerMask, 0xffffu);
   abi.clipPlaneMask = static_cast<u8>(ctx.clipPlaneMask & 0x3fu);
   abi.isPointPrimitive = ctx.isPointPrimitive;
   abi.pointSpriteEnable = (mod.stage == D3DShaderStage::Pixel) && ctx.pointSpriteEnable;
@@ -822,11 +819,9 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
       (mod.stage == D3DShaderStage::Pixel) && debug::forceFragmentShaderColor();
   abi.fragmentDebugMode = (mod.stage == D3DShaderStage::Pixel) ? parseFragmentDebugMode() : 0u;
   abi.sanitizeNonFinite = (mod.stage == D3DShaderStage::Pixel) && isSanitizeNonFiniteDebugMode();
-  abi.fetch4SamplerMask = static_cast<u16>(ctx.fetch4SamplerMask & 0xffffu);
   abi.x8AlphaOneTextureMask = static_cast<u16>(ctx.x8AlphaOneTextureMask & 0xffffu);
   abi.shadowCompareMask = static_cast<u16>(ctx.shadowCompareMask & 0xffffu);
-  abi.sampledDepthTextureMask = shaders::generated::normalizeSampledDepthMask(
-      ctx.sampledDepthTextureMask, ctx.shadowCompareMask, 0xffffu);
+  u16 fusedTileMask = 0u;
   if (mod.stage == D3DShaderStage::Pixel) {
     auto addFusedTileInput = [&](u8 sampler, u8 logicalSlot) {
       if (sampler >= core::kMaxFragmentSamplers || logicalSlot >= 8u) return;
@@ -837,7 +832,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
       const u8 idx = abi.fusedTileInputCount++;
       abi.fusedTileInputSamplers[idx] = sampler;
       abi.fusedTileLogicalSlots[idx] = logicalSlot;
-      abi.usedSamplerMask = static_cast<u16>(abi.usedSamplerMask & ~(1u << sampler));
+      fusedTileMask = static_cast<u16>(fusedTileMask | (1u << sampler));
     };
     for (size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
       if (ctx.fusedTileInputSamplers[i] < core::kMaxFragmentSamplers &&
@@ -846,8 +841,17 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
       }
     }
   }
-  abi.samplerLodBias =
-      (mod.stage == D3DShaderStage::Pixel) && ctx.samplerLodBias && (abi.usedSamplerMask != 0u);
+  const auto sm = shaders::generated::computeRuntimeAbiSamplerMasks(
+      mod.stage == D3DShaderStage::Pixel, rawUsedMask, ctx.halfSampleSafeMask,
+      ctx.sampledDepthTextureMask, ctx.shadowCompareMask, ctx.fetch4SamplerMask, fusedTileMask,
+      ctx.samplerLodBias);
+  abi.usedSamplerMask = sm.usedSamplerMask;
+  abi.sampledDepthTextureMask = sm.sampledDepthTextureMask;
+  abi.sampledDepthUsedMask = sm.sampledDepthUsedMask;
+  abi.shadowCompareUsedMask = sm.shadowCompareUsedMask;
+  abi.halfSampleSafeMask = sm.halfSampleSafeMask;
+  abi.fetch4SamplerMask = sm.fetch4SamplerMask;
+  abi.samplerLodBias = sm.usesSamplerLodBias;
   abi.unboundTextureFallback = ctx.unboundTextureFallback;
   abi.boundTextureMask = 0u;
   for (size_t i = 0u; i < ctx.textures.size() && i < 16u; ++i) {
@@ -855,8 +859,6 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
       abi.boundTextureMask |= static_cast<u16>(1u << i);
     }
   }
-  abi.sampledDepthUsedMask = static_cast<u16>(abi.usedSamplerMask & abi.sampledDepthTextureMask);
-  abi.shadowCompareUsedMask = static_cast<u16>(abi.usedSamplerMask & abi.shadowCompareMask);
 
   if (mod.stage == D3DShaderStage::Vertex) {
     std::array<bool, 16> reads{};
@@ -1372,7 +1374,8 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
     cSnap.colorOutputCount = isVs ? 0u : finalAbi.colorOutputCount;
     cSnap.halfColorOutputMask = isVs ? 0u : finalAbi.halfColorOutputMask;
 
-    const std::vector<u8> demandedPost = computeIrDemandedLaneMasks(mod);
+    const std::vector<u8> demandedPost =
+        computeIrDemandedLaneMasks(mod, generated::OptDemandPassKind::Dce);
     outTrace->fastMath = fastMath;
     outTrace->abiTraceV1Text =
         serializeAbiTraceV1(fastMath, inSnap, cSnap, preAbiSnap, midAbiSnap, mod, midToPreVal,

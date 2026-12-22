@@ -1755,23 +1755,42 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     for (u32 bi = 0u; bi < bankCount; ++bi) {
       if (bankParamIndices[bi] != kInvalidId) {
         const std::string bankName = std::string(isVs ? "vsBank" : "psBank") + std::to_string(bi);
-        const u32 slot = isVs ? uniform::vsDirectBankMetalSlot(bi) : (bankBaseSlot + bi);
+        const u32 slot = shaders::generated::canonicalBufferSlot(
+                             isVs,
+                             isVs ? shaders::generated::MslBufferRole::VsBank
+                                  : shaders::generated::MslBufferRole::PsBank,
+                             bi)
+                             .value_or(0u);
         const u32 maxBytes = isVs ? static_cast<u32>(uniform::vsDirectBankMaxBytes(bi)) : 512u;
         addBufferInMd(bankParamIndices[bi], slot, maxBytes, "float4", bankName.c_str());
       }
     }
     if (usesProgVsFixup) {
-      addBufferInMd(progVsFixupPtrParamIndex, 3u, 128u, "ProgVsFixupConsts", "ffpVs");
+      const u32 ffpVsSlot = shaders::generated::canonicalBufferSlot(
+                                true, shaders::generated::MslBufferRole::FfpVs, 0u)
+                                .value_or(3u);
+      addBufferInMd(progVsFixupPtrParamIndex, ffpVsSlot, 128u, "ProgVsFixupConsts", "ffpVs");
     }
     if (usesFfpVsConsts) {
-      addBufferInMd(ffpVsPtrParamIndex, 3u, 2640u, "FfpVsConsts", "ffpVs");
+      const u32 ffpVsSlot = shaders::generated::canonicalBufferSlot(
+                                true, shaders::generated::MslBufferRole::FfpVs, 0u)
+                                .value_or(3u);
+      addBufferInMd(ffpVsPtrParamIndex, ffpVsSlot, 2640u, "FfpVsConsts", "ffpVs");
     }
     if (usesFfpPsConsts) {
-      const u32 ffpPsSlot = (usesConsts && !useRuntimeSlots && !isVs) ? 6u : 3u;
+      const u32 ffpPsSlot =
+          (usesConsts && !useRuntimeSlots && !isVs)
+              ? 6u
+              : shaders::generated::canonicalBufferSlot(
+                    false, shaders::generated::MslBufferRole::FfpPs, 0u)
+                    .value_or(3u);
       addBufferInMd(ffpPsPtrParamIndex, ffpPsSlot, 384u, "FfpPsConsts", "ffpPs");
     }
     if (usesSamplerLodBias) {
-      addBufferInMd(lodBiasPtrParamIndex, 4u, 64u, "SamplerLodBias", "samplerLodBias");
+      const u32 lodSlot = shaders::generated::canonicalBufferSlot(
+                              false, shaders::generated::MslBufferRole::SamplerLodBias, 0u)
+                              .value_or(4u);
+      addBufferInMd(lodBiasPtrParamIndex, lodSlot, 64u, "SamplerLodBias", "samplerLodBias");
     }
     if (usesDrawVolatile) {
       addBufferInMd(drawVolatilePtrParamIndex, 5u, 80u, "DrawVolatile", "drawVolatile");

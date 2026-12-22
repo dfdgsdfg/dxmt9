@@ -257,7 +257,7 @@ void AirEmitState::computeNarrowPlans() {
   if (n == 0u) return;
 
   const std::vector<u8> demanded =
-      ir::computeIrDemandedLaneMasks(mod, /*preserveShadowCompareZ=*/true);
+      ir::computeIrDemandedLaneMasks(mod, ir::generated::OptDemandPassKind::AirOps);
 
   auto normalizeMask = [&](u32 id, u8 rawMask) -> u8 {
     const auto& inst = mod.instructions[id];

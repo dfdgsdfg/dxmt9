@@ -5,6 +5,8 @@
 // DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean
 
 #include <array>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <variant>
@@ -43,11 +45,9 @@ inline constexpr std::array<VertexDeclFormatEntry, 17> kVertexDeclFormatTable = 
 }};
 
 // Proved SetStreamSourceFreq per-vertex vs per-instance predicate (R-VERIF-23.4).
-// Stream 0 is ALWAYS per-vertex; streams 1..15 are per-instance iff
-// D3DSTREAMSOURCE_INSTANCEDATA (0x80000000) is set.
-[[nodiscard]] inline constexpr bool streamIsPerVertexStep(
-    std::uint32_t streamIndex, std::uint32_t rawFrequency) noexcept {
-  return streamIndex == 0u || (rawFrequency & 0x80000000u) == 0u;
+// @lean-extracted: Dxmt9Semantics.Vertex.streamIsPerVertexStepIdx
+[[nodiscard]] inline constexpr bool streamIsPerVertexStep(std::uint32_t streamIndex, std::uint32_t rawFrequency) noexcept {
+  return ((((streamIndex) == (0u))) || (((((rawFrequency) & (2147483648u))) == (0u))));
 }
 
 // Proved multi-stream FFP vertex declaration classification, buffer slot mapping,
@@ -160,9 +160,9 @@ inline constexpr std::array<std::array<std::uint8_t, 16>, 2> kTexkillMaskTable =
     {{0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u}},
 }};
 
-[[nodiscard]] inline constexpr std::uint8_t effectiveTexkillMask(
-    std::uint32_t shaderMajor, std::uint32_t rawWriteMask) noexcept {
-  return kTexkillMaskTable[shaderMajor >= 2u ? 1u : 0u][rawWriteMask & 0xfu];
+// @lean-extracted: Dxmt9Semantics.D3dbc.effectiveTexkillMask
+[[nodiscard]] inline constexpr std::uint8_t effectiveTexkillMask(std::uint32_t shaderMajor, std::uint32_t rawWriteMask) noexcept {
+  return static_cast<std::uint8_t>(((rawWriteMask) & (((((shaderMajor) < (2u))) ? (7u) : (15u)))));
 }
 
 // Proved D3D9 FVF position & texcoord decoders (FvfTopologySemantics.lean, R-VERIF-30.1).
@@ -187,27 +187,41 @@ struct FvfPositionInfo {
   bool hasW;
 };
 
-[[nodiscard]] inline constexpr std::optional<FvfPositionInfo> lookupFvfPosition(
-    std::uint32_t rawFvf) noexcept {
-  switch (rawFvf & 0x400eu) {
-    case 0x0002u:
-      return FvfPositionInfo{FvfPositionKind::Xyz, 2u, 0u, 12u, 0u, false, false};
-    case 0x0004u:
-      return FvfPositionInfo{FvfPositionKind::XyzRhw, 3u, 9u, 16u, 0u, true, true};
-    case 0x4002u:
-      return FvfPositionInfo{FvfPositionKind::Xyzw, 3u, 0u, 16u, 0u, false, true};
-    case 0x0006u:
-      return FvfPositionInfo{FvfPositionKind::XyzB1, 2u, 0u, 12u, 1u, false, false};
-    case 0x0008u:
-      return FvfPositionInfo{FvfPositionKind::XyzB2, 2u, 0u, 12u, 2u, false, false};
-    case 0x000au:
-      return FvfPositionInfo{FvfPositionKind::XyzB3, 2u, 0u, 12u, 3u, false, false};
-    case 0x000cu:
-      return FvfPositionInfo{FvfPositionKind::XyzB4, 2u, 0u, 12u, 4u, false, false};
-    case 0x000eu:
-      return FvfPositionInfo{FvfPositionKind::XyzB5, 2u, 0u, 12u, 5u, false, false};
-    default:
-      return std::nullopt;
+// @lean-extracted: Dxmt9Semantics.FvfTopology.lookupFvfPosition
+[[nodiscard]] inline constexpr std::optional<FvfPositionInfo> lookupFvfPosition(std::uint32_t rawFvf) noexcept {
+  const auto pos_0 = ((rawFvf) & (16398u));
+  if ((pos_0) == (2u)) {
+    return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::Xyz), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(false)};
+  } else {
+    if ((pos_0) == (4u)) {
+      return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzRhw), static_cast<std::uint8_t>(3u), static_cast<std::uint8_t>(9u), static_cast<std::uint8_t>(16u), static_cast<std::uint8_t>(0u), static_cast<bool>(true), static_cast<bool>(true)};
+    } else {
+      if ((pos_0) == (16386u)) {
+        return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::Xyzw), static_cast<std::uint8_t>(3u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(16u), static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(true)};
+      } else {
+        if ((pos_0) == (6u)) {
+          return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB1), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(1u), static_cast<bool>(false), static_cast<bool>(false)};
+        } else {
+          if ((pos_0) == (8u)) {
+            return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB2), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(2u), static_cast<bool>(false), static_cast<bool>(false)};
+          } else {
+            if ((pos_0) == (10u)) {
+              return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB3), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(3u), static_cast<bool>(false), static_cast<bool>(false)};
+            } else {
+              if ((pos_0) == (12u)) {
+                return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB4), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(4u), static_cast<bool>(false), static_cast<bool>(false)};
+              } else {
+                if ((pos_0) == (14u)) {
+                  return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB5), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(5u), static_cast<bool>(false), static_cast<bool>(false)};
+                } else {
+                  return std::nullopt;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -224,38 +238,40 @@ inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
     {0u, 1u, 4u},
 }};
 
-[[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat(
-    std::uint32_t rawFvf, std::uint32_t texStage) noexcept {
-  return kFvfTexcoordFormatTable[(rawFvf >> (16u + texStage * 2u)) & 0x3u];
+// @lean-extracted: Dxmt9Semantics.FvfTopology.lookupFvfTexcoordFormat
+[[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat(std::uint32_t rawFvf, std::uint32_t texStage) noexcept {
+  const auto bits_0 = ((((rawFvf) >> (((16u) + (((texStage) * (2u))))))) & (3u));
+  if ((bits_0) == (0u)) {
+    return FvfTexcoordFormat{static_cast<std::uint8_t>(1u), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(8u)};
+  } else {
+    if ((bits_0) == (1u)) {
+      return FvfTexcoordFormat{static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(3u), static_cast<std::uint8_t>(12u)};
+    } else {
+      if ((bits_0) == (2u)) {
+        return FvfTexcoordFormat{static_cast<std::uint8_t>(3u), static_cast<std::uint8_t>(4u), static_cast<std::uint8_t>(16u)};
+      } else {
+        return FvfTexcoordFormat{static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(1u), static_cast<std::uint8_t>(4u)};
+      }
+    }
+  }
 }
 
 // Proved Direct AIR FP16 sample safety & cache-key non-interference helpers
 // (AirCacheFp16Semantics.lean, R-VERIF-31).
-[[nodiscard]] inline constexpr std::uint16_t normalizeHalfSampleSafeMask(
-    std::uint16_t rawHalf, std::uint16_t depthMask, std::uint16_t shadowMask,
-    std::uint16_t fetch4Mask, std::uint16_t declaredMask) noexcept {
-  const std::uint16_t excl = static_cast<std::uint16_t>(depthMask | shadowMask | fetch4Mask);
-  return static_cast<std::uint16_t>(rawHalf & declaredMask & ~excl);
+// @lean-extracted: Dxmt9Semantics.AirCacheFp16.normalizeHalfSampleSafeMask
+[[nodiscard]] inline constexpr std::uint16_t normalizeHalfSampleSafeMask(std::uint16_t rawHalf, std::uint16_t depthMask, std::uint16_t shadowMask, std::uint16_t fetch4Mask, std::uint16_t declaredMask) noexcept {
+  const auto excl_0 = ((((depthMask) | (shadowMask))) | (fetch4Mask));
+  return static_cast<std::uint16_t>(((((((rawHalf) & (65535u))) & (((declaredMask) & (65535u))))) & (((65535u) ^ (((excl_0) & (65535u)))))));
 }
 
-[[nodiscard]] inline constexpr std::uint16_t normalizeSampledDepthMask(
-    std::uint16_t depthMask, std::uint16_t shadowMask, std::uint16_t sampledMask) noexcept {
-  return static_cast<std::uint16_t>((depthMask | shadowMask) & sampledMask);
+// @lean-extracted: Dxmt9Semantics.AirCacheFp16.normalizeSampledDepthMask
+[[nodiscard]] inline constexpr std::uint16_t normalizeSampledDepthMask(std::uint16_t depthMask, std::uint16_t shadowMask, std::uint16_t sampledMask) noexcept {
+  return static_cast<std::uint16_t>(((((((depthMask) | (shadowMask))) & (65535u))) & (((sampledMask) & (65535u)))));
 }
 
-[[nodiscard]] inline constexpr std::uint64_t encodePixelAirFlagBits(
-    bool useFunctionConstants, bool fcFogEligible, bool alphaTestActive, bool fogActive,
-    bool stripAlphaTest, bool stripFog, bool samplerLodBias, bool psDirectBankedFloat,
-    bool multisampleMaskActive, bool forceTextureWhite, bool forceSampledDepthWhite,
-    bool pointSpriteEnable, bool flatShading = false) noexcept {
-  return ((!useFunctionConstants && alphaTestActive) ? 1ull : 0ull) |
-         ((!fcFogEligible && fogActive) ? 2ull : 0ull) |
-         (stripAlphaTest ? 4ull : 0ull) | (stripFog ? 8ull : 0ull) |
-         (samplerLodBias ? 16ull : 0ull) | (psDirectBankedFloat ? 32ull : 0ull) |
-         (multisampleMaskActive ? 64ull : 0ull) | (forceTextureWhite ? 128ull : 0ull) |
-         (forceSampledDepthWhite ? 256ull : 0ull) | (useFunctionConstants ? 512ull : 0ull) |
-         (pointSpriteEnable ? 1024ull : 0ull) | (fcFogEligible ? 2048ull : 0ull) |
-         (flatShading ? 4096ull : 0ull);
+// @lean-extracted: Dxmt9Semantics.AirCacheFp16.encodePixelAirFlagBits
+[[nodiscard]] inline constexpr std::uint64_t encodePixelAirFlagBits(bool useFunctionConstants, bool fcFogEligible, bool alphaTestActive, bool fogActive, bool stripAlphaTest, bool stripFog, bool samplerLodBias, bool psDirectBankedFloat, bool multisampleMaskActive, bool forceTextureWhite, bool forceSampledDepthWhite, bool pointSpriteEnable, bool flatShading = false) noexcept {
+  return static_cast<std::uint64_t>((((((((((((((((((((((((((((((!(useFunctionConstants))) && (alphaTestActive))) ? (1ull) : (0ull))) | ((((((!(fcFogEligible))) && (fogActive))) ? (2ull) : (0ull))))) | (((stripAlphaTest) ? (4ull) : (0ull))))) | (((stripFog) ? (8ull) : (0ull))))) | (((samplerLodBias) ? (16ull) : (0ull))))) | (((psDirectBankedFloat) ? (32ull) : (0ull))))) | (((multisampleMaskActive) ? (64ull) : (0ull))))) | (((forceTextureWhite) ? (128ull) : (0ull))))) | (((forceSampledDepthWhite) ? (256ull) : (0ull))))) | (((useFunctionConstants) ? (512ull) : (0ull))))) | (((pointSpriteEnable) ? (1024ull) : (0ull))))) | (((fcFogEligible) ? (2048ull) : (0ull))))) | (((flatShading) ? (4096ull) : (0ull)))));
 }
 
 // Proved FFP lighting, clip-plane, and fog precedence Tier-2 ADTs
@@ -266,12 +282,21 @@ enum class MaterialSource : std::uint8_t {
   VertexSpecular = 2u,
 };
 
-[[nodiscard]] inline constexpr MaterialSource resolveMaterialSource(
-    bool colorVertexEnabled, std::uint32_t rawSource) noexcept {
-  if (!colorVertexEnabled) return MaterialSource::Material;
-  if (rawSource == 1u) return MaterialSource::VertexDiffuse;
-  if (rawSource == 2u) return MaterialSource::VertexSpecular;
-  return MaterialSource::Material;
+// @lean-extracted: Dxmt9Semantics.FfpLighting.resolveMaterialSource
+[[nodiscard]] inline constexpr MaterialSource resolveMaterialSource(bool colorVertexEnabled, std::uint32_t rawSource) noexcept {
+  if (!(colorVertexEnabled)) {
+    return MaterialSource::Material;
+  } else {
+    if ((rawSource) == (1u)) {
+      return MaterialSource::VertexDiffuse;
+    } else {
+      if ((rawSource) == (2u)) {
+        return MaterialSource::VertexSpecular;
+      } else {
+        return MaterialSource::Material;
+      }
+    }
+  }
 }
 
 inline constexpr MaterialSource kResolveMaterialSourceForLayoutTable[2][2][2][4] = {
@@ -279,13 +304,25 @@ inline constexpr MaterialSource kResolveMaterialSourceForLayoutTable[2][2][2][4]
     {{{MaterialSource::Material, MaterialSource::Material, MaterialSource::Material, MaterialSource::Material}, {MaterialSource::Material, MaterialSource::Material, MaterialSource::VertexSpecular, MaterialSource::Material}}, {{MaterialSource::Material, MaterialSource::VertexDiffuse, MaterialSource::Material, MaterialSource::Material}, {MaterialSource::Material, MaterialSource::VertexDiffuse, MaterialSource::VertexSpecular, MaterialSource::Material}}},
 };
 
-[[nodiscard]] inline constexpr MaterialSource resolveMaterialSourceForLayout(
-    bool colorVertexEnabled, bool hasDiffuse, bool hasSpecular,
-    std::uint32_t rawSource) noexcept {
-  const std::uint32_t idx = rawSource < 3u ? rawSource : 3u;
-  return kResolveMaterialSourceForLayoutTable[colorVertexEnabled ? 1u : 0u]
-                                             [hasDiffuse ? 1u : 0u]
-                                             [hasSpecular ? 1u : 0u][idx];
+// @lean-extracted: Dxmt9Semantics.FfpLighting.resolveMaterialSourceForLayout
+[[nodiscard]] inline constexpr MaterialSource resolveMaterialSourceForLayout(bool colorVertexEnabled, bool hasDiffuse, bool hasSpecular, std::uint32_t rawSource) noexcept {
+  switch (resolveMaterialSource(colorVertexEnabled, rawSource)) {
+    case MaterialSource::Material:
+      return MaterialSource::Material;
+    case MaterialSource::VertexDiffuse:
+      if (hasDiffuse) {
+        return MaterialSource::VertexDiffuse;
+      } else {
+        return MaterialSource::Material;
+      }
+    case MaterialSource::VertexSpecular:
+    default:
+      if (hasSpecular) {
+        return MaterialSource::VertexSpecular;
+      } else {
+        return MaterialSource::Material;
+      }
+  }
 }
 
 // @lean-extracted: Dxmt9Semantics.FfpLighting.ffpLightingActive
@@ -321,16 +358,23 @@ struct FfpVertexFog {
 };
 using FfpFogSelection = std::variant<FfpFogDisabled, FfpTableFog, FfpVertexFog>;
 
-[[nodiscard]] inline constexpr FfpFogSelection resolveFfpFogSelection(
-    bool fogEnable, std::uint32_t rawTableMode, std::uint32_t rawVertexMode) noexcept {
-  if (!fogEnable) return FfpFogDisabled{};
-  if (rawTableMode >= 1u && rawTableMode <= 3u) {
-    return FfpTableFog{static_cast<FfpFogKind>(rawTableMode)};
+// @lean-extracted: Dxmt9Semantics.FfpLighting.resolveFfpFogSelection
+[[nodiscard]] inline constexpr FfpFogSelection resolveFfpFogSelection(bool fogEnable, std::uint32_t rawTableMode, std::uint32_t rawVertexMode) noexcept {
+  if (!(fogEnable)) {
+    return FfpFogDisabled{};
+  } else {
+    const auto tm_0 = ((((rawTableMode) == (1u))) ? (FfpFogKind::Exp) : (((((rawTableMode) == (2u))) ? (FfpFogKind::Exp2) : (((((rawTableMode) == (3u))) ? (FfpFogKind::Linear) : (FfpFogKind::None))))));
+    if ((tm_0) != (FfpFogKind::None)) {
+      return FfpTableFog{static_cast<FfpFogKind>(tm_0)};
+    } else {
+      const auto vm_1 = ((((rawVertexMode) == (1u))) ? (FfpFogKind::Exp) : (((((rawVertexMode) == (2u))) ? (FfpFogKind::Exp2) : (((((rawVertexMode) == (3u))) ? (FfpFogKind::Linear) : (FfpFogKind::None))))));
+      if ((vm_1) != (FfpFogKind::None)) {
+        return FfpVertexFog{static_cast<FfpFogKind>(vm_1)};
+      } else {
+        return FfpFogDisabled{};
+      }
+    }
   }
-  if (rawVertexMode >= 1u && rawVertexMode <= 3u) {
-    return FfpVertexFog{static_cast<FfpFogKind>(rawVertexMode)};
-  }
-  return FfpFogDisabled{};
 }
 
 // Proved D3D9 shader loop-count clamp & IFC/BREAKC LLVM fcmp mapping
@@ -353,9 +397,34 @@ inline constexpr std::array<std::uint8_t, 16> kD3dCompareControlToLlvmFcmp = {{
     1u, 2u, 1u, 3u, 4u, 14u, 5u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u
 }};
 
-[[nodiscard]] inline constexpr std::uint32_t d3dCompareControlToLlvmFcmp(
-    std::uint32_t rawControl) noexcept {
-  return kD3dCompareControlToLlvmFcmp[rawControl & 0xfu];
+// @lean-extracted: Dxmt9Semantics.ShaderControlFlow.d3dCompareControlToLlvmFcmp
+[[nodiscard]] inline constexpr std::uint32_t d3dCompareControlToLlvmFcmp(std::uint32_t rawControl) noexcept {
+  const auto c_0 = ((rawControl) & (15u));
+  if ((c_0) == (1u)) {
+    return static_cast<std::uint32_t>(2u);
+  } else {
+    if ((c_0) == (2u)) {
+      return static_cast<std::uint32_t>(1u);
+    } else {
+      if ((c_0) == (3u)) {
+        return static_cast<std::uint32_t>(3u);
+      } else {
+        if ((c_0) == (4u)) {
+          return static_cast<std::uint32_t>(4u);
+        } else {
+          if ((c_0) == (5u)) {
+            return static_cast<std::uint32_t>(14u);
+          } else {
+            if ((c_0) == (6u)) {
+              return static_cast<std::uint32_t>(5u);
+            } else {
+              return static_cast<std::uint32_t>(1u);
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 // Proved FFP vertex skinning, point-sprite & point-scale Tier-2 ADTs
@@ -369,18 +438,21 @@ struct VertexBlendWeighted {
 using VertexBlendPlan =
     std::variant<VertexBlendDisabled, VertexBlendIndexedRigid, VertexBlendWeighted>;
 
-[[nodiscard]] inline constexpr VertexBlendPlan resolveVertexBlendPlan(
-    std::uint32_t rawVertexBlend, bool indexedBlendEnable, bool hasBlendWeight,
-    bool hasBlendIndices) noexcept {
-  if (rawVertexBlend == 256u /* D3DVBF_0WEIGHTS */) {
-    if (indexedBlendEnable && hasBlendIndices) return VertexBlendIndexedRigid{};
-    return VertexBlendDisabled{};
+// @lean-extracted: Dxmt9Semantics.FfpSkinningPoint.resolveVertexBlendPlan
+[[nodiscard]] inline constexpr VertexBlendPlan resolveVertexBlendPlan(std::uint32_t rawVertexBlend, bool indexedBlendEnable, bool hasBlendWeight, bool hasBlendIndices) noexcept {
+  if ((rawVertexBlend) == (256u)) {
+    if ((indexedBlendEnable) && (hasBlendIndices)) {
+      return VertexBlendIndexedRigid{};
+    } else {
+      return VertexBlendDisabled{};
+    }
+  } else {
+    if ((((((1u) <= (rawVertexBlend))) && (((rawVertexBlend) <= (3u))))) && (hasBlendWeight)) {
+      return VertexBlendWeighted{static_cast<std::uint8_t>(rawVertexBlend), static_cast<bool>(((indexedBlendEnable) && (hasBlendIndices)))};
+    } else {
+      return VertexBlendDisabled{};
+    }
   }
-  if (rawVertexBlend >= 1u && rawVertexBlend <= 3u && hasBlendWeight) {
-    return VertexBlendWeighted{static_cast<std::uint8_t>(rawVertexBlend),
-                               indexedBlendEnable && hasBlendIndices};
-  }
-  return VertexBlendDisabled{};
 }
 
 // @lean-extracted: Dxmt9Semantics.FfpSkinningPoint.blendMatrixUploadCount
@@ -521,16 +593,13 @@ enum class ExppLoweringMode : std::uint8_t {
   }
 }
 
-// Proved D3D9 SM-version-dependent shader output [0, 1] saturation policy
-// (ShaderAluParitySemantics.lean). outputSemanticOrd matches dxmt9::ir::OutputSemantic
-// (1=Color, 4=SecondaryColor, 5=Fog).
-[[nodiscard]] inline constexpr bool shouldSaturateShaderOutput(
-    bool isVertex, std::uint32_t shaderMajor, std::uint8_t outputSemanticOrd) noexcept {
+// @lean-extracted: Dxmt9Semantics.ShaderAluParity.shouldSaturateShaderOutputOrd
+[[nodiscard]] inline constexpr bool shouldSaturateShaderOutput(bool isVertex, std::uint32_t shaderMajor, std::uint8_t outputSemanticOrd) noexcept {
   if (isVertex) {
-    return shaderMajor < 3u &&
-           (outputSemanticOrd == 1u || outputSemanticOrd == 4u || outputSemanticOrd == 5u);
+    return ((((shaderMajor) < (3u))) && (((((((outputSemanticOrd) == (1u))) || (((outputSemanticOrd) == (4u))))) || (((outputSemanticOrd) == (5u))))));
+  } else {
+    return ((((shaderMajor) == (1u))) && (((outputSemanticOrd) == (1u))));
   }
-  return shaderMajor == 1u && outputSemanticOrd == 1u;
 }
 
 // ============================================================================
@@ -540,32 +609,305 @@ enum class ExppLoweringMode : std::uint8_t {
 inline constexpr int kDsxScreenPolarity = 1;
 inline constexpr int kDsyScreenPolarity = 1;
 
-// Unified projective-divide predicate across Standalone SSA-MSL, Runtime-MSL,
-// and Direct AIR (D3dbcTexSampleSemantics.lean, F-SHADER-2.2).
-[[nodiscard]] inline constexpr bool shouldProjectTextureCoord(
-    bool isProjectKind, bool projectedFlag, bool isCube) noexcept {
-  return (projectedFlag || isProjectKind) && !isCube;
+// @lean-extracted: Dxmt9Semantics.D3dbcTexSample.shouldProjectTextureCoordFlat
+[[nodiscard]] inline constexpr bool shouldProjectTextureCoord(bool isProjectKind, bool projectedFlag, bool isCube) noexcept {
+  return ((((projectedFlag) || (isProjectKind))) && ((!(isCube))));
 }
 
-// Coordinate lane count for core::TextureType ordinals: 0=TwoD, 1=Cube, 2=Volume, 3=Array2D.
-[[nodiscard]] inline constexpr std::uint32_t sampleCoordLaneCount(
-    std::uint32_t coreTextureType) noexcept {
-  return (coreTextureType == 0u || coreTextureType == 3u) ? 2u : 3u;
+// @lean-extracted: Dxmt9Semantics.D3dbcTexSample.sampleCoordLaneCountOrd
+[[nodiscard]] inline constexpr std::uint32_t sampleCoordLaneCount(std::uint32_t coreTextureType) noexcept {
+  if ((((coreTextureType) == (0u))) || (((coreTextureType) == (3u)))) {
+    return static_cast<std::uint32_t>(2u);
+  } else {
+    return static_cast<std::uint32_t>(3u);
+  }
 }
 
-// Stage gating for D3DBC texture opcodes: 0=TEX, 1=TEXLDL, 2=TEXLDD.
-[[nodiscard]] inline constexpr bool stageAllowsTexOp(
-    bool isPixelStage, std::uint32_t texOpOrdinal) noexcept {
-  return isPixelStage || texOpOrdinal == 1u;
+// @lean-extracted: Dxmt9Semantics.D3dbcTexSample.stageAllowsTexOpOrd
+[[nodiscard]] inline constexpr bool stageAllowsTexOp(bool isPixelStage, std::uint32_t texOpOrdinal) noexcept {
+  return ((isPixelStage) || (((texOpOrdinal) == (1u))));
 }
 
-// SM2+ TEX instruction-control decoder (R-CORE-SHADER-2.16 / F-SHADER-2.2).
-// Returns SampleKind ordinal (0=Plain, 1=Project, 2=Bias), or 0xFFu on fail-closed reject.
-[[nodiscard]] inline constexpr std::uint8_t resolveTexControlsOrdinal(
-    std::uint32_t shaderMajor, std::uint32_t controls) noexcept {
-  if (shaderMajor < 2u) return 0u;
-  if (controls <= 2u) return static_cast<std::uint8_t>(controls);
-  return 0xFFu;
+// @lean-extracted: Dxmt9Semantics.D3dbcTexSample.resolveTexControlsOrdinal
+[[nodiscard]] inline constexpr std::uint8_t resolveTexControlsOrdinal(std::uint32_t shaderMajor, std::uint32_t controls) noexcept {
+  if ((shaderMajor) < (2u)) {
+    return static_cast<std::uint8_t>(0u);
+  } else {
+    if ((controls) <= (2u)) {
+      return static_cast<std::uint8_t>(controls);
+    } else {
+      return static_cast<std::uint8_t>(255u);
+    }
+  }
+}
+
+// ============================================================================
+// F-SHADER-4.2..4.3: Direct Constant Banks, Buffer Slots & ABI Sampler Masks
+// ============================================================================
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.vsDirectBankForReg
+[[nodiscard]] inline constexpr std::uint32_t vsDirectBankForReg(std::uint32_t reg) noexcept {
+  if ((reg) < (32u)) {
+    return static_cast<std::uint32_t>(((reg) >> (3u)));
+  } else {
+    return static_cast<std::uint32_t>(((3u) + (((reg) >> (5u)))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.vsDirectBankStartReg
+[[nodiscard]] inline constexpr std::uint32_t vsDirectBankStartReg(std::uint32_t bank) noexcept {
+  if ((bank) < (4u)) {
+    return static_cast<std::uint32_t>(((bank) * (8u)));
+  } else {
+    return static_cast<std::uint32_t>(((((bank) > (3u) ? ((bank) - (3u)) : 0u)) * (32u)));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.vsDirectBankRegCount
+[[nodiscard]] inline constexpr std::uint32_t vsDirectBankRegCount(std::uint32_t bank) noexcept {
+  if ((bank) < (4u)) {
+    return static_cast<std::uint32_t>(8u);
+  } else {
+    return static_cast<std::uint32_t>(32u);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.vsDirectBankLocalOffset
+[[nodiscard]] inline constexpr std::uint32_t vsDirectBankLocalOffset(std::uint32_t reg) noexcept {
+  if ((reg) < (32u)) {
+    return static_cast<std::uint32_t>(((reg) & (7u)));
+  } else {
+    return static_cast<std::uint32_t>(((reg) & (31u)));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.vsDirectBankMetalSlot
+[[nodiscard]] inline constexpr std::uint32_t vsDirectBankMetalSlot(std::uint32_t bank) noexcept {
+  if ((bank) == (0u)) {
+    return static_cast<std::uint32_t>(21u);
+  } else {
+    if ((bank) == (1u)) {
+      return static_cast<std::uint32_t>(2u);
+    } else {
+      if ((bank) == (2u)) {
+        return static_cast<std::uint32_t>(4u);
+      } else {
+        if ((bank) == (3u)) {
+          return static_cast<std::uint32_t>(29u);
+        } else {
+          if ((bank) == (4u)) {
+            return static_cast<std::uint32_t>(22u);
+          } else {
+            if ((bank) == (5u)) {
+              return static_cast<std::uint32_t>(23u);
+            } else {
+              if ((bank) == (6u)) {
+                return static_cast<std::uint32_t>(24u);
+              } else {
+                if ((bank) == (7u)) {
+                  return static_cast<std::uint32_t>(25u);
+                } else {
+                  if ((bank) == (8u)) {
+                    return static_cast<std::uint32_t>(26u);
+                  } else {
+                    if ((bank) == (9u)) {
+                      return static_cast<std::uint32_t>(27u);
+                    } else {
+                      if ((bank) == (10u)) {
+                        return static_cast<std::uint32_t>(28u);
+                      } else {
+                        return static_cast<std::uint32_t>(21u);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.vsDirectBankFullMask
+[[nodiscard]] inline constexpr std::uint32_t vsDirectBankFullMask(std::uint32_t bank) noexcept {
+  if ((bank) < (4u)) {
+    return static_cast<std::uint32_t>(255u);
+  } else {
+    return static_cast<std::uint32_t>(4294967295u);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.psDirectBankMetalSlot
+[[nodiscard]] inline constexpr std::uint32_t psDirectBankMetalSlot(std::uint32_t bank) noexcept {
+  return static_cast<std::uint32_t>(((6u) + (bank)));
+}
+
+struct VsBankUploadDecision {
+  bool useDummy = true;
+  bool needUpload = false;
+  std::uint32_t floatCount = 0u;
+  std::size_t uploadBytes = 0u;
+};
+
+[[nodiscard]] inline constexpr std::uint32_t highestBitPos32(std::uint32_t mask) noexcept {
+  return mask == 0u ? 0u : (32u - static_cast<std::uint32_t>(std::countl_zero(mask)));
+}
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.decideVsBankUpload
+[[nodiscard]] inline constexpr VsBankUploadDecision decideVsBankUpload(std::uint32_t bankUsedMask, std::uint32_t bankStaleMask, bool indexedOrUnknown, bool bankEverWritten, bool sliceValidInEpoch, std::size_t uploadedBytes) noexcept {
+  const auto used32_0 = ((bankUsedMask) & (4294967295u));
+  if ((used32_0) == (0u)) {
+    return VsBankUploadDecision{static_cast<bool>(true), static_cast<bool>(false), static_cast<std::uint32_t>(0u), static_cast<std::size_t>(0u)};
+  } else {
+    if ((indexedOrUnknown) && ((!(bankEverWritten)))) {
+      return VsBankUploadDecision{static_cast<bool>(true), static_cast<bool>(false), static_cast<std::uint32_t>(0u), static_cast<std::size_t>(0u)};
+    } else {
+      const auto fc_1 = ((indexedOrUnknown) ? (32u) : (highestBitPos32(used32_0)));
+      const auto bytes_2 = ((fc_1) * (16u));
+      const auto fresh_3 = ((((sliceValidInEpoch) && (((uploadedBytes) >= (bytes_2))))) && (((((bankStaleMask) & (used32_0))) == (0u))));
+      return VsBankUploadDecision{static_cast<bool>(false), static_cast<bool>((!(fresh_3))), static_cast<std::uint32_t>(fc_1), static_cast<std::size_t>(bytes_2)};
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.decideVsDirectBankUpload
+[[nodiscard]] inline constexpr VsBankUploadDecision decideVsDirectBankUpload(std::uint32_t bank, std::uint32_t bankUsedMask, std::uint32_t bankStaleMask, bool indexedOrUnknown, bool bankEverWritten, bool sliceValidInEpoch, std::size_t uploadedBytes) noexcept {
+  const auto used32_0 = ((bankUsedMask) & (4294967295u));
+  if ((used32_0) == (0u)) {
+    return VsBankUploadDecision{static_cast<bool>(true), static_cast<bool>(false), static_cast<std::uint32_t>(0u), static_cast<std::size_t>(0u)};
+  } else {
+    if ((indexedOrUnknown) && ((!(bankEverWritten)))) {
+      return VsBankUploadDecision{static_cast<bool>(true), static_cast<bool>(false), static_cast<std::uint32_t>(0u), static_cast<std::size_t>(0u)};
+    } else {
+      const auto bankRegs_1 = vsDirectBankRegCount(bank);
+      const auto fc_2 = ((indexedOrUnknown) ? (bankRegs_1) : (highestBitPos32(used32_0)));
+      const auto bytes_3 = ((fc_2) * (16u));
+      const auto fresh_4 = ((((sliceValidInEpoch) && (((uploadedBytes) >= (bytes_3))))) && (((((bankStaleMask) & (used32_0))) == (0u))));
+      return VsBankUploadDecision{static_cast<bool>(false), static_cast<bool>((!(fresh_4))), static_cast<std::uint32_t>(fc_2), static_cast<std::size_t>(bytes_3)};
+    }
+  }
+}
+
+enum class MslBufferRole : std::uint8_t {
+  VsConsts = 0u,
+  VsIntConsts = 1u,
+  VsBank = 2u,
+  RawStream = 3u,
+  FfpVs = 4u,
+  DrawVolatile = 5u,
+  PsConsts = 6u,
+  PsIntConsts = 7u,
+  PsBank = 8u,
+  FfpPs = 9u,
+  SamplerLodBias = 10u,
+  FsVolatile = 11u,
+};
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.mslVsStreamSlot
+[[nodiscard]] inline constexpr std::uint32_t mslVsStreamSlot(std::uint32_t stream) noexcept {
+  if ((stream) == (0u)) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    return static_cast<std::uint32_t>(((5u) + (stream)));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.canonicalBufferSlot
+[[nodiscard]] inline constexpr std::optional<std::uint32_t> canonicalBufferSlot(bool isVs, MslBufferRole role, std::uint32_t idx) noexcept {
+  if (isVs) {
+    switch (role) {
+      case MslBufferRole::VsConsts:
+        return std::optional<std::uint32_t>{static_cast<std::uint32_t>(0u)};
+      case MslBufferRole::VsIntConsts:
+        return std::optional<std::uint32_t>{static_cast<std::uint32_t>(0u)};
+      case MslBufferRole::VsBank:
+        if ((idx) < (11u)) {
+          return std::optional<std::uint32_t>{static_cast<std::uint32_t>(vsDirectBankMetalSlot(idx))};
+        } else {
+          return std::nullopt;
+        }
+      case MslBufferRole::RawStream:
+        if ((idx) < (16u)) {
+          return std::optional<std::uint32_t>{static_cast<std::uint32_t>(mslVsStreamSlot(idx))};
+        } else {
+          return std::nullopt;
+        }
+      case MslBufferRole::FfpVs:
+        return std::optional<std::uint32_t>{static_cast<std::uint32_t>(3u)};
+      case MslBufferRole::DrawVolatile:
+        return std::optional<std::uint32_t>{static_cast<std::uint32_t>(5u)};
+      case MslBufferRole::PsConsts:
+        return std::nullopt;
+      case MslBufferRole::PsIntConsts:
+        return std::nullopt;
+      case MslBufferRole::PsBank:
+        return std::nullopt;
+      case MslBufferRole::FfpPs:
+        return std::nullopt;
+      case MslBufferRole::SamplerLodBias:
+        return std::nullopt;
+      case MslBufferRole::FsVolatile:
+      default:
+        return std::nullopt;
+    }
+  } else {
+    switch (role) {
+      case MslBufferRole::VsConsts:
+        return std::nullopt;
+      case MslBufferRole::VsIntConsts:
+        return std::nullopt;
+      case MslBufferRole::VsBank:
+        return std::nullopt;
+      case MslBufferRole::RawStream:
+        return std::nullopt;
+      case MslBufferRole::FfpVs:
+        return std::nullopt;
+      case MslBufferRole::DrawVolatile:
+        return std::nullopt;
+      case MslBufferRole::PsConsts:
+        return std::optional<std::uint32_t>{static_cast<std::uint32_t>(0u)};
+      case MslBufferRole::PsIntConsts:
+        return std::optional<std::uint32_t>{static_cast<std::uint32_t>(0u)};
+      case MslBufferRole::PsBank:
+        if ((idx) < (7u)) {
+          return std::optional<std::uint32_t>{static_cast<std::uint32_t>(psDirectBankMetalSlot(idx))};
+        } else {
+          return std::nullopt;
+        }
+      case MslBufferRole::FfpPs:
+        return std::optional<std::uint32_t>{static_cast<std::uint32_t>(3u)};
+      case MslBufferRole::SamplerLodBias:
+        return std::optional<std::uint32_t>{static_cast<std::uint32_t>(4u)};
+      case MslBufferRole::FsVolatile:
+      default:
+        return std::optional<std::uint32_t>{static_cast<std::uint32_t>(5u)};
+    }
+  }
+}
+
+struct RuntimeAbiSamplerMasks {
+  std::uint16_t usedSamplerMask = 0u;
+  std::uint16_t sampledDepthTextureMask = 0u;
+  std::uint16_t sampledDepthUsedMask = 0u;
+  std::uint16_t shadowCompareUsedMask = 0u;
+  std::uint16_t halfSampleSafeMask = 0u;
+  std::uint16_t fetch4SamplerMask = 0u;
+  bool usesSamplerLodBias = false;
+};
+
+// @lean-extracted: Dxmt9Semantics.ShaderBankAbi.computeRuntimeAbiSamplerMasks
+[[nodiscard]] inline constexpr RuntimeAbiSamplerMasks computeRuntimeAbiSamplerMasks(bool isPixelStage, std::uint16_t rawUsedMask, std::uint16_t rawHalfSafe, std::uint16_t rawDepth, std::uint16_t rawShadow, std::uint16_t rawFetch4, std::uint16_t fusedTileMask, bool ctxLodBias) noexcept {
+  const auto fused16_0 = ((isPixelStage) ? (((fusedTileMask) & (65535u))) : (0u));
+  const auto used_1 = ((((rawUsedMask) & (65535u))) & (((65535u) ^ (fused16_0))));
+  const auto depthTex_2 = normalizeSampledDepthMask(rawDepth, rawShadow, 65535u);
+  const auto depthUsed_3 = ((used_1) & (depthTex_2));
+  const auto shadowUsed_4 = ((used_1) & (((rawShadow) & (65535u))));
+  const auto fetch4_5 = ((rawFetch4) & (65535u));
+  const auto halfSafe_6 = normalizeHalfSampleSafeMask(rawHalfSafe, rawDepth, rawShadow, rawFetch4, ((65535u) ^ (fused16_0)));
+  const auto lodBias_7 = ((((isPixelStage) && (ctxLodBias))) && (((used_1) != (0u))));
+  return RuntimeAbiSamplerMasks{static_cast<std::uint16_t>(used_1), static_cast<std::uint16_t>(depthTex_2), static_cast<std::uint16_t>(depthUsed_3), static_cast<std::uint16_t>(shadowUsed_4), static_cast<std::uint16_t>(halfSafe_6), static_cast<std::uint16_t>(fetch4_5), static_cast<bool>(lodBias_7)};
 }
 
 // ============================================================================

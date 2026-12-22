@@ -8,6 +8,7 @@
 #include "shader/dxmt9_shader_runtime_msl.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
+#include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "ssa_opt_diff_abi.h"
 
 #include <algorithm>
@@ -1698,6 +1699,120 @@ void runOptionAOptimizationTests() {
   }
 }
 
+void runLeanExtractedKernelTests() {
+  namespace opt_gen = dxmt9::ir::generated;
+  namespace sh_gen = dxmt9::shaders::generated;
+
+  // 1) sampleTexDemandedCoordMaskForPass: SM3 pre-ABI 2D non-shadow preserves .z for Splat/Dce/AirOps
+  //    and drops .z only for VaryingLiveness; SM1 pre-ABI preserves .z for all 4 pass kinds.
+  check(opt_gen::sampleTexDemandedCoordMaskForPass(opt_gen::OptDemandPassKind::Splat, true, 3u,
+                                                   false, 0u, false, 0u, false, false) == 0x7u,
+        "Splat pre-ABI SM3 2D must preserve .z");
+  check(opt_gen::sampleTexDemandedCoordMaskForPass(opt_gen::OptDemandPassKind::Dce, true, 3u, false,
+                                                   0u, false, 0u, false, false) == 0x7u,
+        "Dce pre-ABI SM3 2D must preserve .z");
+  check(opt_gen::sampleTexDemandedCoordMaskForPass(opt_gen::OptDemandPassKind::AirOps, true, 3u,
+                                                   false, 0u, false, 0u, false, false) == 0x7u,
+        "AirOps pre-ABI SM3 2D must preserve .z");
+  check(opt_gen::sampleTexDemandedCoordMaskForPass(opt_gen::OptDemandPassKind::VaryingLiveness,
+                                                   true, 3u, false, 0u, false, 0u, false,
+                                                   false) == 0x3u,
+        "VaryingLiveness pre-ABI SM3 2D non-shadow must drop .z");
+  for (auto pass : {opt_gen::OptDemandPassKind::Splat, opt_gen::OptDemandPassKind::Dce,
+                    opt_gen::OptDemandPassKind::VaryingLiveness,
+                    opt_gen::OptDemandPassKind::AirOps}) {
+    check(opt_gen::sampleTexDemandedCoordMaskForPass(pass, true, 1u, false, 0u, false, 0u, false,
+                                                     false) == 0x7u,
+          "SM1 pre-ABI must preserve .z for all pass kinds");
+  }
+
+  // 2) vlkFromConstF32Bits: -0.0f, +0.0f, 1.0e-6f, NaN.
+  const u8 vNegZero = opt_gen::vlkFromConstF32Bits(0x80000000u);
+  check(!opt_gen::vlkSatisfiesGe0(vNegZero) && opt_gen::vlkSatisfiesLe1(vNegZero) &&
+            !opt_gen::vlkSatisfiesUnit01(vNegZero),
+        "vlk(-0.0f) must satisfy !Ge0 && Le1 && !Unit01");
+  const u8 vPosZero = opt_gen::vlkFromConstF32Bits(0x00000000u);
+  check(opt_gen::vlkSatisfiesGe0(vPosZero) && opt_gen::vlkSatisfiesLe1(vPosZero) &&
+            opt_gen::vlkSatisfiesUnit01(vPosZero) && !opt_gen::vlkSatisfiesGe1e6(vPosZero),
+        "vlk(+0.0f) must satisfy Ge0 && Le1 && Unit01 && !Ge1e6");
+  const u8 v1e6 = opt_gen::vlkFromConstF32Bits(0x358637bdu);
+  check(opt_gen::vlkSatisfiesGe1e6(v1e6) && opt_gen::vlkSatisfiesUnit01(v1e6),
+        "vlk(1.0e-6f) must satisfy Ge1e6 && Unit01");
+  const u8 vNan = opt_gen::vlkFromConstF32Bits(0x7fc00000u);
+  check(!opt_gen::vlkSatisfiesGe0(vNan) && !opt_gen::vlkSatisfiesGe1e6(vNan) &&
+            !opt_gen::vlkSatisfiesLe1(vNan) && !opt_gen::vlkSatisfiesUnit01(vNan),
+        "vlk(NaN) must fail closed on all predicates");
+
+  // 3) canonicalBufferSlot: VS (30 slots < 30), PS (11 slots < 13), pairwise disjoint, cross-stage
+  //    rejected.
+  std::array<bool, 32> vsSeen{};
+  auto recordVs = [&](std::optional<u32> s, std::string_view label) {
+    check(s.has_value() && *s < 30u, label);
+    check(!vsSeen[*s], label);
+    vsSeen[*s] = true;
+  };
+  recordVs(sh_gen::canonicalBufferSlot(true, sh_gen::MslBufferRole::VsConsts, 0u), "VsConsts slot");
+  recordVs(sh_gen::canonicalBufferSlot(true, sh_gen::MslBufferRole::FfpVs, 0u), "FfpVs slot");
+  recordVs(sh_gen::canonicalBufferSlot(true, sh_gen::MslBufferRole::DrawVolatile, 0u),
+           "DrawVolatile slot");
+  for (u32 st = 0u; st < 16u; ++st) {
+    recordVs(sh_gen::canonicalBufferSlot(true, sh_gen::MslBufferRole::RawStream, st),
+             "RawStream slot");
+  }
+  for (u32 b = 0u; b < 11u; ++b) {
+    recordVs(sh_gen::canonicalBufferSlot(true, sh_gen::MslBufferRole::VsBank, b), "VsBank slot");
+  }
+  check(!sh_gen::canonicalBufferSlot(true, sh_gen::MslBufferRole::PsConsts, 0u).has_value(),
+        "VS query for PsConsts must return nullopt");
+
+  std::array<bool, 16> psSeen{};
+  auto recordPs = [&](std::optional<u32> s, std::string_view label) {
+    check(s.has_value() && *s < 13u, label);
+    check(!psSeen[*s], label);
+    psSeen[*s] = true;
+  };
+  recordPs(sh_gen::canonicalBufferSlot(false, sh_gen::MslBufferRole::PsConsts, 0u),
+           "PsConsts slot");
+  recordPs(sh_gen::canonicalBufferSlot(false, sh_gen::MslBufferRole::FfpPs, 0u), "FfpPs slot");
+  recordPs(sh_gen::canonicalBufferSlot(false, sh_gen::MslBufferRole::SamplerLodBias, 0u),
+           "SamplerLodBias slot");
+  recordPs(sh_gen::canonicalBufferSlot(false, sh_gen::MslBufferRole::FsVolatile, 0u),
+           "FsVolatile slot");
+  for (u32 b = 0u; b < 7u; ++b) {
+    recordPs(sh_gen::canonicalBufferSlot(false, sh_gen::MslBufferRole::PsBank, b), "PsBank slot");
+  }
+  check(!sh_gen::canonicalBufferSlot(false, sh_gen::MslBufferRole::VsConsts, 0u).has_value(),
+        "PS query for VsConsts must return nullopt");
+
+  // 4) computeRuntimeAbiSamplerMasks: disjointness, subset invariants, LOD-bias gating.
+  const auto psMasks =
+      sh_gen::computeRuntimeAbiSamplerMasks(true, 0x00ffu, 0x00ffu, 0x0003u, 0x0002u, 0x0004u,
+                                            0x0008u, true);
+  check((psMasks.halfSampleSafeMask & psMasks.sampledDepthUsedMask) == 0u,
+        "halfSampleSafeMask must be disjoint from sampledDepthUsedMask");
+  check((psMasks.halfSampleSafeMask & psMasks.shadowCompareUsedMask) == 0u,
+        "halfSampleSafeMask must be disjoint from shadowCompareUsedMask");
+  check((psMasks.halfSampleSafeMask & psMasks.fetch4SamplerMask) == 0u,
+        "halfSampleSafeMask must be disjoint from fetch4SamplerMask");
+  check((psMasks.halfSampleSafeMask & 0x0008u) == 0u,
+        "halfSampleSafeMask must exclude pixel fusedTileMask");
+  check((psMasks.shadowCompareUsedMask & psMasks.sampledDepthUsedMask) ==
+            psMasks.shadowCompareUsedMask,
+        "shadowCompareUsedMask must be subset of sampledDepthUsedMask");
+  check((psMasks.sampledDepthUsedMask & psMasks.usedSamplerMask) == psMasks.sampledDepthUsedMask,
+        "sampledDepthUsedMask must be subset of usedSamplerMask");
+  check(psMasks.usesSamplerLodBias, "PS with active samplers and ctxLodBias must set lod bias");
+
+  const auto emptyPsMasks =
+      sh_gen::computeRuntimeAbiSamplerMasks(true, 0x0003u, 0x0003u, 0u, 0u, 0u, 0x0003u, true);
+  check(emptyPsMasks.usedSamplerMask == 0u && !emptyPsMasks.usesSamplerLodBias,
+        "PS with all samplers fused away must disable samplerLodBias");
+  const auto vsMasks =
+      sh_gen::computeRuntimeAbiSamplerMasks(false, 0x000fu, 0x000fu, 0u, 0u, 0u, 0x000fu, true);
+  check(!vsMasks.usesSamplerLodBias && vsMasks.usedSamplerMask == 0x000fu,
+        "VS must ignore fusedTileMask and disable samplerLodBias");
+}
+
 }  // namespace
 
 int main() {
@@ -1713,6 +1828,7 @@ int main() {
     runRandomSsaIrOptDifferentialFuzzTests();
     runAudit7BreakNodeAndCmpReallocInvariants();
     runOptionAOptimizationTests();
+    runLeanExtractedKernelTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

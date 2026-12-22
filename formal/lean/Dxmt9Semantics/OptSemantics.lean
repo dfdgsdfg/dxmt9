@@ -252,14 +252,14 @@ def sampleTexDemandedCoordMaskFull (isPixelStage : Bool) (shaderMajor : Nat)
     (hasAbiContract : Bool) (declaredTexType : Nat)
     (abiShadowCompareBit preserveShadowCompareZ : Bool)
     (sampleKind : Nat) (projected hasExplicitBiasOrLod : Bool) : Nat :=
-  let is3d := effectiveSampleTexIs3d isPixelStage shaderMajor hasAbiContract declaredTexType
   let mayCompareZ :=
     isPixelStage && declaredTexType == 0 &&
     (if hasAbiContract then abiShadowCompareBit else preserveShadowCompareZ)
   let needsProjectW := (projected || sampleKind == 1) && declaredTexType != 1
   let needsInlineLodW := (sampleKind == 2 || sampleKind == 4) && !hasExplicitBiasOrLod
   let needsW := needsProjectW || needsInlineLodW
-  sampleTexDemandedCoordMask is3d mayCompareZ needsW
+  sampleTexDemandedCoordMaskEx isPixelStage shaderMajor hasAbiContract declaredTexType
+    mayCompareZ needsW
 
 /-- **R-VERIF-28.1 (6)**: `sampleTexDemandedCoordMaskFull` guarantees:
     1. Pre-ABI SM 1.x pixel samples always demand `.xyz` (`0x7`).
@@ -271,7 +271,7 @@ theorem sampleTex_full_cube_no_project_w_and_sm1_xyz (declTt sk : Nat)
     (sampleTexDemandedCoordMaskFull true 3 true 1 false false 0 true true = 0x7) ∧
     (sampleTexDemandedCoordMaskFull true 3 true 1 false false 1 true true = 0x7) := by
   refine ⟨?_, by decide, by decide⟩
-  unfold sampleTexDemandedCoordMaskFull
+  unfold sampleTexDemandedCoordMaskFull sampleTexDemandedCoordMaskEx
   have hEff : effectiveSampleTexIs3d true 1 false declTt = true := by
     simp [effectiveSampleTexIs3d, isSm1UnresolvedSampler]
   rw [hEff]
@@ -872,5 +872,201 @@ theorem buggy_unguarded_lrp_extrapolate_refuted :
     evalLrpQ (RatQ.ofInt 2) RatQ.zero RatQ.one ≈ RatQ.ofInt (-1) := by
   simp [evalLrpQ, RatQ.eqv, RatQ.add, RatQ.sub, RatQ.mul, RatQ.neg,
         RatQ.zero, RatQ.one, RatQ.ofInt]
+
+-- ============================================================================
+-- 5. Pass-Typed SampleTex Demand & Unified `Vlk` Interval Kernel (SSOT)
+-- ============================================================================
+
+/-- Optimizer / backend pass identity governing whether pre-ABI pixel `SampleTex`
+    demanded masks must conservatively preserve `.z` for shadow-compare depth textures. -/
+inductive OptDemandPassKind where
+  | splat            -- 0: Pass 2C cross-lane splat / scalarization
+  | dce              -- 1: Pass 3.75 backward demanded-lane pruning
+  | varyingLiveness  -- 2: Runtime ABI PS input varying width narrowing
+  | airOps           -- 3: Direct AIR emission demanded-lane masks
+  deriving DecidableEq, Repr
+
+def preserveShadowCompareZForPass : OptDemandPassKind → Bool
+  | .splat => true
+  | .dce => true
+  | .varyingLiveness => false
+  | .airOps => true
+
+def sampleTexDemandedCoordMaskForPass (pass : OptDemandPassKind)
+    (isPixelStage : Bool) (shaderMajor : Nat) (hasAbiContract : Bool)
+    (declaredTexType : Nat) (abiShadowCompareBit : Bool)
+    (sampleKind : Nat) (projected hasExplicitBiasOrLod : Bool) : Nat :=
+  sampleTexDemandedCoordMaskFull isPixelStage shaderMajor hasAbiContract declaredTexType
+    abiShadowCompareBit (preserveShadowCompareZForPass pass)
+    sampleKind projected hasExplicitBiasOrLod
+
+theorem sampleTex_forPass_splat_and_dce_always_preserve_pre_abi_shadow_z
+    (major sk : Nat) (abiBit proj hasExp : Bool) :
+    ((sampleTexDemandedCoordMaskForPass .splat true major false 0 abiBit sk proj hasExp &&& 0x4) != 0) = true ∧
+    ((sampleTexDemandedCoordMaskForPass .dce true major false 0 abiBit sk proj hasExp &&& 0x4) != 0) = true ∧
+    ((sampleTexDemandedCoordMaskForPass .airOps true major false 0 abiBit sk proj hasExp &&& 0x4) != 0) = true := by
+  have hcheck : ∀ is3d nw : Bool,
+      ((sampleTexDemandedCoordMask is3d true nw &&& 0x4) != 0) = true := by
+    intro is3d nw; cases is3d <;> cases nw <;> decide
+  refine ⟨?_, ?_, ?_⟩ <;>
+    exact hcheck _ _
+
+/-- Negative control refuting the Pass 2C (`Splat`) bug that passed
+    `preserveShadowCompareZ = false` on pre-ABI SM 2/3 pixel shaders, allowing
+    `SampleTex.z` to be dropped when `.x == .y`. -/
+theorem buggy_pre_abi_splat_dropping_shadow_z_refuted :
+    sampleTexDemandedCoordMaskFull true 3 false 0 false false 0 false false = 0x3 ∧
+    sampleTexDemandedCoordMaskForPass .splat true 3 false 0 false 0 false false = 0x7 := by
+  decide
+
+/-- IEEE-754 float32 bit-level lower/upper bound predicates aligned 1:1 with
+    `Dxmt9AirValidator.Oracle` (`-0.0f = 0x80000000` is NOT non-negative). -/
+def f32BitsGe1e6 (b : Nat) : Bool :=
+  ((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000) && (b >= 0x358637bd)
+
+def f32BitsGe0 (b : Nat) : Bool :=
+  ((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000)
+
+def f32BitsLe1 (b : Nat) : Bool :=
+  ((b &&& 0x7f800000) != 0x7f800000) &&
+  (((b &&& 0x80000000) != 0) || (b <= 0x3f800000))
+
+def mkVlk (lb : Nat) (ubLe1 : Bool) : Nat :=
+  (if ubLe1 then 4 else 0) + (lb &&& 3)
+
+def vlkLb (v : Nat) : Nat :=
+  v &&& 3
+
+def vlkUbLe1 (v : Nat) : Bool :=
+  ((v >>> 2) &&& 1) != 0
+
+def vlkFromConstF32Bits (b : Nat) : Nat :=
+  mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
+
+def vlkJoin (a b : Nat) : Nat :=
+  mkVlk (min (vlkLb a) (vlkLb b)) (vlkUbLe1 a && vlkUbLe1 b)
+
+def vlkSatisfiesGe0 (v : Nat) : Bool :=
+  vlkLb v >= 1
+
+def vlkSatisfiesGe1e6 (v : Nat) : Bool :=
+  vlkLb v >= 2
+
+def vlkSatisfiesLe1 (v : Nat) : Bool :=
+  vlkUbLe1 v
+
+def vlkSatisfiesUnit01 (v : Nat) : Bool :=
+  vlkLb v >= 1 && vlkUbLe1 v
+
+/-- Unary `Vlk` transfer function keyed by `dxmt9::ir::UnaryKind` ordinal. -/
+def vlkTransferUnary (unaryOpOrd srcVlk : Nat) : Nat :=
+  if unaryOpOrd == 13 || unaryOpOrd == 7 then 5        -- Saturate, Frc -> [0, 1]
+  else if unaryOpOrd == 1 || unaryOpOrd == 5 || unaryOpOrd == 10 then 1 -- Abs, Exp2, Exp -> >= 0
+  else if unaryOpOrd == 4 then                          -- Sqrt
+    if vlkLb srcVlk >= 1 then 1 else 0
+  else if unaryOpOrd == 2 || unaryOpOrd == 3 then       -- Rcp, Rsq
+    if vlkLb srcVlk == 2 then 1 else 0
+  else 0
+
+/-- Binary `Vlk` transfer function keyed by `dxmt9::ir::BinaryKind` ordinal. -/
+def vlkTransferBinary (binOpOrd lhsVlk rhsVlk : Nat) (sameOperand lhsIsConstOne : Bool) : Nat :=
+  if binOpOrd == 7 || binOpOrd == 8 then 5              -- Slt, Sge -> [0, 1]
+  else if binOpOrd == 15 || binOpOrd == 16 || binOpOrd == 17 then -- Dp2, Dp3, Dp4
+    if sameOperand then 1 else 0
+  else if binOpOrd == 2 then                            -- Mul
+    let la := vlkLb lhsVlk
+    let lb := vlkLb rhsVlk
+    let outLb := if sameOperand || (la >= 1 && lb >= 1) then 1 else 0
+    let outUb := la >= 1 && vlkUbLe1 lhsVlk && lb >= 1 && vlkUbLe1 rhsVlk
+    mkVlk outLb outUb
+  else if binOpOrd == 0 then                            -- Add
+    let la := vlkLb lhsVlk
+    let lb := vlkLb rhsVlk
+    if (la == 2 && lb >= 1) || (la >= 1 && lb == 2) then 2
+    else if la >= 1 && lb >= 1 then 1
+    else 0
+  else if binOpOrd == 1 then                            -- Sub
+    if lhsIsConstOne then
+      mkVlk (if vlkUbLe1 rhsVlk then 1 else 0) (vlkLb rhsVlk >= 1)
+    else 0
+  else if binOpOrd == 5 then                            -- Max
+    mkVlk (max (vlkLb lhsVlk) (vlkLb rhsVlk)) (vlkUbLe1 lhsVlk && vlkUbLe1 rhsVlk)
+  else if binOpOrd == 4 then                            -- Min
+    mkVlk (min (vlkLb lhsVlk) (vlkLb rhsVlk)) (vlkUbLe1 lhsVlk || vlkUbLe1 rhsVlk)
+  else 0
+
+/-- Ternary `Vlk` transfer function keyed by `dxmt9::ir::TernaryKind` ordinal. -/
+def vlkTransferTernary (ternOpOrd aVlk bVlk cVlk : Nat) (sameAB : Bool) : Nat :=
+  if ternOpOrd == 4 then                                -- Dp2Add
+    if sameAB && vlkLb cVlk >= 1 then 1 else 0
+  else if ternOpOrd == 0 then                           -- Mad
+    let lc := vlkLb cVlk
+    let pos := sameAB || (vlkLb aVlk >= 1 && vlkLb bVlk >= 1)
+    if lc == 2 then (if pos then 2 else 0)
+    else if lc >= 1 then (if pos then 1 else 0)
+    else 0
+  else if ternOpOrd == 1 then                           -- Lrp
+    if vlkLb aVlk >= 1 && vlkUbLe1 aVlk then vlkJoin bVlk cVlk else 0
+  else if ternOpOrd == 2 || ternOpOrd == 3 || ternOpOrd == 5 then -- Cmp, Cnd, Select
+    vlkJoin bVlk cVlk
+  else 0
+
+def writeMaskShadowsInnerNat (innerMask outerMask : Nat) : Bool :=
+  ((innerMask &&& 0xf) &&& (0xf ^^^ (outerMask &&& 0xf))) == 0
+
+def classifyPowStrengthReduceOrd (expNat : Nat) : Nat :=
+  if expNat == 1 then 1
+  else if expNat == 2 then 2
+  else if expNat == 3 then 3
+  else if expNat == 4 then 4
+  else if expNat == 8 then 5
+  else if expNat == 16 then 6
+  else 0
+
+theorem vlkFromConstF32Bits_neg_zero_not_ge0 :
+    f32BitsGe0 0x80000000 = false ∧
+    vlkSatisfiesGe0 (vlkFromConstF32Bits 0x80000000) = false ∧
+    vlkSatisfiesLe1 (vlkFromConstF32Bits 0x80000000) = true ∧
+    vlkSatisfiesGe0 (vlkFromConstF32Bits 0x00000000) = true ∧
+    vlkSatisfiesGe1e6 (vlkFromConstF32Bits 0x358637bd) = true := by
+  decide
+
+theorem buggy_vlk_neg_zero_ge0_elides_abs_refuted :
+    let buggyGe0 := fun (b : Nat) =>
+      (((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000)) || (b == 0x80000000)
+    buggyGe0 0x80000000 = true ∧ f32BitsGe0 0x80000000 = false := by
+  decide
+
+theorem vlkJoin_idempotent_and_monotone :
+    (∀ a : Fin 8, vlkJoin a.val a.val = a.val) ∧
+    (∀ a b : Fin 8, vlkLb (vlkJoin a.val b.val) ≤ vlkLb a.val ∧
+                    vlkLb (vlkJoin a.val b.val) ≤ vlkLb b.val) := by
+  decide
+
+theorem vlkTransferUnary_sqrt_rsq_guarded :
+    vlkTransferUnary 4 0 = 0 ∧
+    vlkTransferUnary 2 0 = 0 ∧ vlkTransferUnary 2 1 = 0 ∧ vlkTransferUnary 2 2 = 1 ∧
+    vlkTransferUnary 3 0 = 0 ∧ vlkTransferUnary 3 1 = 0 ∧ vlkTransferUnary 3 2 = 1 ∧
+    vlkSatisfiesUnit01 (vlkTransferUnary 13 0) = true ∧
+    vlkSatisfiesUnit01 (vlkTransferUnary 7 0) = true := by
+  decide
+
+theorem vlkTransferBinary_and_ternary_bounds_sound :
+    vlkSatisfiesUnit01 (vlkTransferBinary 2 5 5 false false) = true ∧
+    vlkSatisfiesUnit01 (vlkTransferBinary 1 0 5 false true) = true ∧
+    vlkTransferTernary 1 0 5 5 false = 0 ∧
+    vlkSatisfiesUnit01 (vlkTransferTernary 1 5 5 5 false) = true ∧
+    vlkSatisfiesGe1e6 (vlkTransferBinary 0 2 1 false false) = true ∧
+    vlkSatisfiesGe1e6 (vlkTransferTernary 0 0 0 2 true) = true := by
+  decide
+
+theorem writeMaskShadowsInnerNat_eq_classify :
+    ∀ m1 m2 : Fin 16,
+      writeMaskShadowsInnerNat m1.val m2.val = (classifyWriteMaskShadow m1 m2 == .shadowInner) := by
+  decide
+
+theorem classifyPowStrengthReduceOrd_eq_spec :
+    ∀ k : Fin 20, classifyPowStrengthReduceOrd k.val = powStrengthReduceKind k.val := by
+  decide
 
 end Dxmt9Semantics.Opt

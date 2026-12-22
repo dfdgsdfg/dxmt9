@@ -437,23 +437,31 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
     }
     if (abi.usesVsConsts) {
       if (directVsBanked && abi.usesCompactIntConsts) {
-        out << "                     constant int4* vsIntConsts [[buffer(0)]],\n";
+        const u32 slot = shaders::generated::canonicalBufferSlot(
+                             true, shaders::generated::MslBufferRole::VsIntConsts, 0u)
+                             .value_or(0u);
+        out << "                     constant int4* vsIntConsts [[buffer(" << slot << ")]],\n";
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kVsIntConsts) +
-                                      " 0 0");
+                                      " 0 " + std::to_string(slot));
         }
       } else {
-        out << "                     constant VsConsts& vsConsts [[buffer(0)]],\n";
+        const u32 slot = shaders::generated::canonicalBufferSlot(
+                             true, shaders::generated::MslBufferRole::VsConsts, 0u)
+                             .value_or(0u);
+        out << "                     constant VsConsts& vsConsts [[buffer(" << slot << ")]],\n";
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kVsConsts) +
-                                      " 0 0");
+                                      " 0 " + std::to_string(slot));
         }
       }
     }
     if (directVsBanked) {
       for (u32 b = 0u; b < uniform::kVsDirectBankCount; ++b) {
         if ((abi.usedVsBankMask & (1u << b)) == 0u) continue;
-        const u32 slot = uniform::vsDirectBankMetalSlot(b);
+        const u32 slot = shaders::generated::canonicalBufferSlot(
+                             true, shaders::generated::MslBufferRole::VsBank, b)
+                             .value_or(0u);
         out << "                     constant float4* vsBank" << b << " [[buffer(" << slot
             << ")]],\n";
         if (trace != nullptr) {
@@ -463,14 +471,20 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
       }
     }
     if (abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
-      out << "                     device const uchar* stream0 [[buffer(1)]],\n";
+      const u32 stream0Slot = shaders::generated::canonicalBufferSlot(
+                                  true, shaders::generated::MslBufferRole::RawStream, 0u)
+                                  .value_or(1u);
+      out << "                     device const uchar* stream0 [[buffer(" << stream0Slot
+          << ")]],\n";
       if (trace != nullptr) {
         trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kRawStream) +
-                                    " 0 1");
+                                    " 0 " + std::to_string(stream0Slot));
       }
       for (u32 s = 1u; s < 16u; ++s) {
         if ((abi.vertexStreamMask & (1u << s)) == 0u) continue;
-        const u32 slot = ffp::vertexShaderStreamBufferSlot(s);
+        const u32 slot = shaders::generated::canonicalBufferSlot(
+                             true, shaders::generated::MslBufferRole::RawStream, s)
+                             .value_or(0u);
         out << "                     device const uchar* stream" << s << " [[buffer(" << slot
             << ")]],\n";
         if (trace != nullptr) {
@@ -479,16 +493,25 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
         }
       }
     }
-    out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(3)]],\n";
+    const u32 ffpVsSlot = shaders::generated::canonicalBufferSlot(
+                              true, shaders::generated::MslBufferRole::FfpVs, 0u)
+                              .value_or(3u);
+    out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(" << ffpVsSlot
+        << ")]],\n";
     if (trace != nullptr) {
-      trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFfpVs) + " 0 3");
+      trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFfpVs) + " 0 " +
+                                  std::to_string(ffpVsSlot));
     }
     emitVsSamplers();
     if (abi.usesDrawVolatile) {
-      out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]],\n";
+      const u32 drawVolSlot = shaders::generated::canonicalBufferSlot(
+                                  true, shaders::generated::MslBufferRole::DrawVolatile, 0u)
+                                  .value_or(5u);
+      out << "                     constant DrawVolatile& drawVolatile [[buffer(" << drawVolSlot
+          << ")]],\n";
       if (trace != nullptr) {
         trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kDrawVolatile) +
-                                    " 0 5");
+                                    " 0 " + std::to_string(drawVolSlot));
       }
     }
     out << "                     uint vid [[vertex_id]]) {\n";
@@ -638,23 +661,31 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
     }
     if (abi.usesPsConsts) {
       if (directPsBanked && abi.usesCompactIntConsts) {
-        fsParams.push_back("constant int4* psIntConsts [[buffer(0)]]");
+        const u32 slot = shaders::generated::canonicalBufferSlot(
+                             false, shaders::generated::MslBufferRole::PsIntConsts, 0u)
+                             .value_or(0u);
+        fsParams.push_back("constant int4* psIntConsts [[buffer(" + std::to_string(slot) + ")]]");
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kPsIntConsts) +
-                                      " 0 0");
+                                      " 0 " + std::to_string(slot));
         }
       } else {
-        fsParams.push_back("constant PsConsts& psConsts [[buffer(0)]]");
+        const u32 slot = shaders::generated::canonicalBufferSlot(
+                             false, shaders::generated::MslBufferRole::PsConsts, 0u)
+                             .value_or(0u);
+        fsParams.push_back("constant PsConsts& psConsts [[buffer(" + std::to_string(slot) + ")]]");
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kPsConsts) +
-                                      " 0 0");
+                                      " 0 " + std::to_string(slot));
         }
       }
     }
     if (directPsBanked) {
       for (u32 b = 0u; b < uniform::kPsConstBankCount; ++b) {
         if ((abi.usedPsBankMask & (1u << b)) == 0u) continue;
-        const u32 slot = uniform::kPsConstBankDirectBaseSlot + b;
+        const u32 slot = shaders::generated::canonicalBufferSlot(
+                             false, shaders::generated::MslBufferRole::PsBank, b)
+                             .value_or(0u);
         fsParams.push_back("constant float4* psBank" + std::to_string(b) + " [[buffer(" +
                            std::to_string(slot) + ")]]");
         if (trace != nullptr) {
@@ -664,10 +695,13 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
       }
     }
     if (abi.usesFfpPsConsts) {
-      fsParams.push_back("constant FfpPsConsts& ffpPs [[buffer(3)]]");
+      const u32 slot = shaders::generated::canonicalBufferSlot(
+                           false, shaders::generated::MslBufferRole::FfpPs, 0u)
+                           .value_or(3u);
+      fsParams.push_back("constant FfpPsConsts& ffpPs [[buffer(" + std::to_string(slot) + ")]]");
       if (trace != nullptr) {
         trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFfpPs) +
-                                    " 0 3");
+                                    " 0 " + std::to_string(slot));
       }
     }
     if (textured) {
@@ -691,17 +725,26 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
       }
     }
     if (abi.usesSamplerLodBias) {
-      fsParams.push_back("constant SamplerLodBias& samplerLodBias [[buffer(4)]]");
+      const u32 slot = shaders::generated::canonicalBufferSlot(
+                           false, shaders::generated::MslBufferRole::SamplerLodBias, 0u)
+                           .value_or(4u);
+      fsParams.push_back("constant SamplerLodBias& samplerLodBias [[buffer(" +
+                         std::to_string(slot) + ")]]");
       if (trace != nullptr) {
         trace->paramLines.push_back("PARAM BUF " +
-                                    std::to_string(MslTraceBufRole::kSamplerLodBias) + " 0 4");
+                                    std::to_string(MslTraceBufRole::kSamplerLodBias) + " 0 " +
+                                    std::to_string(slot));
       }
     }
     if (abi.usesFsVolatile) {
-      fsParams.push_back("constant FsVolatile& fsVolatile [[buffer(5)]]");
+      const u32 slot = shaders::generated::canonicalBufferSlot(
+                           false, shaders::generated::MslBufferRole::FsVolatile, 0u)
+                           .value_or(5u);
+      fsParams.push_back("constant FsVolatile& fsVolatile [[buffer(" + std::to_string(slot) +
+                         ")]]");
       if (trace != nullptr) {
         trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFsVolatile) +
-                                    " 0 5");
+                                    " 0 " + std::to_string(slot));
       }
     }
     out << "fragment FSOut dxmt9_fs(";

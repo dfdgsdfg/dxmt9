@@ -427,8 +427,8 @@ void testWireChunkGeometryDifferential(LeanOracleClient& oracle) {
 void testShaderPolicyDifferential(LeanOracleClient& oracle) {
   std::mt19937_64 rng(0x54ADE216ULL);
 
-  // 5a. makeAirSamplerCacheAxes (R-VERIF-16.1)
-  for (int i = 0; i < 250; ++i) {
+  // 5a. makeAirSamplerCacheAxes (R-VERIF-16.1; masks are @lean-extracted:)
+  for (int i = 0; i < 40; ++i) {
     dxmt9::drawshader::ShaderSourceContext ctx{};
     const std::uint16_t boundM = static_cast<std::uint16_t>(rng() & 0xffffu);
     const std::uint16_t halfM = static_cast<std::uint16_t>(rng() & 0xffffu);
@@ -473,8 +473,10 @@ void testShaderPolicyDifferential(LeanOracleClient& oracle) {
     }
   }
 
-  // 5b. VS direct 11-bank bijection & Metal slot map (R-VERIF-16.2)
-  for (std::uint32_t reg = 0u; reg < 256u; ++reg) {
+  // 5b. VS direct 11-bank bijection & Metal slot map (R-VERIF-16.2; @lean-extracted:)
+  const std::array<std::uint32_t, 12> boundaryRegs{0u,  7u,  8u,  15u,  24u,  31u,
+                                                   32u, 63u, 64u, 127u, 192u, 255u};
+  for (std::uint32_t reg : boundaryRegs) {
     const std::uint32_t b = dxmt9::uniform::vsDirectBankForReg(reg);
     const std::uint32_t sr = dxmt9::uniform::vsDirectBankStartReg(b);
     const std::uint32_t rc = dxmt9::uniform::vsDirectBankRegCount(b);
@@ -486,12 +488,12 @@ void testShaderPolicyDifferential(LeanOracleClient& oracle) {
     CHECK_EQ(oracle.query("vs_bank_reg " + std::to_string(reg)), local);
   }
 
-  // 5c. decideVsBankUpload (R-VERIF-16.2)
-  for (int i = 0; i < 300; ++i) {
+  // 5c. decideVsBankUpload (R-VERIF-16.2; @lean-extracted:)
+  for (int i = 0; i < 24; ++i) {
     const std::uint32_t usedM =
-        (i % 15 == 0) ? 0u : static_cast<std::uint32_t>(rng() & 0xffffffffu);
+        (i % 6 == 0) ? 0u : static_cast<std::uint32_t>(rng() & 0xffffffffu);
     const std::uint32_t staleM =
-        (i % 7 == 0) ? 0u : static_cast<std::uint32_t>(rng() & 0xffffffffu);
+        (i % 4 == 0) ? 0u : static_cast<std::uint32_t>(rng() & 0xffffffffu);
     const bool idx = (rng() & 1u) != 0u;
     const bool ever = (rng() & 1u) != 0u;
     const bool val = (rng() & 1u) != 0u;

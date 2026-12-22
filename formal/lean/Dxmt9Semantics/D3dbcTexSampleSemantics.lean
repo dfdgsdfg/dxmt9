@@ -478,4 +478,91 @@ theorem dsx_dsy_polarity_matches_coord_semantics (x1 y1 x2 y2 : RatQ) :
     push_cast
     grind
 
+-- ============================================================================
+-- Direct Extraction Flat Wrappers (`F-SHADER-2.1`..`2.2`)
+-- ============================================================================
+
+inductive D3dbcTokenClass where
+  | endToken        -- 0
+  | comment         -- 1
+  | runawaySentinel -- 2
+  | regular         -- 3
+  deriving DecidableEq, Repr
+
+structure D3dbcClassifiedTokenFlat where
+  kind : D3dbcTokenClass
+  commentPayloadWords : Nat
+  deriving DecidableEq, Repr
+
+def classifyD3dbcTokenFlat (word : Nat) : D3dbcClassifiedTokenFlat :=
+  if word == kTokenEnd then
+    ⟨.endToken, 0⟩
+  else if (word &&& 0xFFFF) == kTokenCommentOpcode then
+    ⟨.comment, (word >>> 16) &&& 0x7FFF⟩
+  else if word == kTokenRunawaySentinel then
+    ⟨.runawaySentinel, 0⟩
+  else
+    ⟨.regular, 0⟩
+
+theorem classifyD3dbcTokenFlat_eq (word : Nat) :
+    let f := classifyD3dbcTokenFlat word
+    match classifyD3dbcToken word with
+    | .endToken => f = ⟨.endToken, 0⟩
+    | .comment n => f = ⟨.comment, n⟩
+    | .runawaySentinel => f = ⟨.runawaySentinel, 0⟩
+    | .regular => f = ⟨.regular, 0⟩ := by
+  unfold classifyD3dbcTokenFlat classifyD3dbcToken
+  by_cases h1 : word == kTokenEnd
+  · simp [h1]
+  · by_cases h2 : (word &&& 0xFFFF) == kTokenCommentOpcode
+    · simp [h1, h2]
+    · by_cases h3 : word == kTokenRunawaySentinel
+      · simp [h1, h2, h3]
+      · simp [h1, h2, h3]
+
+def shouldProjectTextureCoordFlat (isProjectKind projectedFlag isCube : Bool) : Bool :=
+  (projectedFlag || isProjectKind) && !isCube
+
+def sampleCoordLaneCountOrd (coreTextureType : Nat) : Nat :=
+  if coreTextureType == 0 || coreTextureType == 3 then 2 else 3
+
+def stageAllowsTexOpOrd (isPixelStage : Bool) (texOpOrdinal : Nat) : Bool :=
+  isPixelStage || texOpOrdinal == 1
+
+def resolveTexControlsOrdinal (shaderMajor controls : Nat) : Nat :=
+  if shaderMajor < 2 then 0
+  else if controls <= 2 then controls
+  else 0xFF
+
+theorem d3dbc_tex_flat_wrappers_eq (isProjectKind projectedFlag _isCube : Bool)
+    (dim : TexDim) (op : TexOpKind) (major controls : Nat) :
+    let dimOrd := match dim with | .twoD => 0 | .cube => 1 | .volume => 2 | .array2D => 3
+    let opOrd := match op with | .tex => 0 | .texldl => 1 | .texldd => 2
+    sampleCoordLaneCountOrd dimOrd = sampleCoordLaneCount dim ∧
+    stageAllowsTexOpOrd isProjectKind opOrd = stageAllowsTexOp isProjectKind op ∧
+    shouldProjectTextureCoordFlat isProjectKind projectedFlag (dim == .cube) =
+      shouldProjectTextureCoord (if isProjectKind then .project else .plain) projectedFlag dim ∧
+    resolveTexControlsOrdinal major controls =
+      match resolveTexControls major controls with
+      | some k => k.toNat
+      | none => 0xFF := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · cases dim <;> rfl
+  · cases isProjectKind <;> cases op <;> rfl
+  · cases isProjectKind <;> cases projectedFlag <;> cases dim <;> rfl
+  · unfold resolveTexControlsOrdinal resolveTexControls
+    by_cases hm : major < 2
+    · simp [hm, SampleKind.toNat]
+    · by_cases h0 : controls = 0
+      · subst h0; simp [hm, SampleKind.toNat]
+      · by_cases h1 : controls = 1
+        · subst h1; simp [hm, SampleKind.toNat]
+        · by_cases h2 : controls = 2
+          · subst h2; simp [hm, SampleKind.toNat]
+          · have hgt : ¬(controls ≤ 2) := by omega
+            have hb0 : (controls == 0) = false := beq_false_of_ne h0
+            have hb1 : (controls == 1) = false := beq_false_of_ne h1
+            have hb2 : (controls == 2) = false := beq_false_of_ne h2
+            simp [hm, hgt, hb0, hb1, hb2]
+
 end Dxmt9Semantics.D3dbcTexSample

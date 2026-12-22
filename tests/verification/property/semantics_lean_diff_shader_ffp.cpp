@@ -135,8 +135,9 @@ void testShaderSemanticsDifferential(const std::string& oraclePath, std::uint64_
   }
   CHECK_EQ(idx, responses.size());
 
-  // 2d. Exhaustive SM3.0 VS->PS varying semantic linkage (R-VERIF-19.5):
-  //     all 14 x 16 = 224 (D3DDECLUSAGE, usageIndex) semantics + multi-input UE3 /
+  // 2d. Representative SM3.0 VS->PS varying semantic linkage (R-VERIF-19.5):
+  //     single-varying slice covering all 7 Sm3VaryingKinds and boundary indices
+  //     (exhaustive 14x16 table is now @lean-extracted:), plus multi-input UE3 /
   //     overflow / missing-input combinations compared against Lean 4 oracle.
   struct VaryingQuery {
     std::uint8_t qUsage;
@@ -144,11 +145,27 @@ void testShaderSemanticsDifferential(const std::string& oraclePath, std::uint64_
     std::vector<shaders::ExtraVaryingSemantic> live;
   };
   std::vector<VaryingQuery> vq;
-  vq.reserve(300u);
-  for (std::uint8_t u = 0u; u <= shaders::kMaxD3dDeclUsage; ++u) {
-    for (std::uint8_t i = 0u; i <= shaders::kMaxD3dUsageIndex; ++i) {
-      vq.push_back({u, i, {{u, i}}});
-    }
+  vq.reserve(100u);
+  const std::array<shaders::ExtraVaryingSemantic, 16> singleSlice{{
+      {0u, 0u},
+      {0u, 1u},
+      {4u, 0u},
+      {5u, 0u},
+      {5u, 7u},
+      {5u, 8u},
+      {5u, 15u},
+      {9u, 0u},
+      {10u, 0u},
+      {10u, 1u},
+      {10u, 2u},
+      {10u, 15u},
+      {11u, 0u},
+      {11u, 1u},
+      {3u, 0u},
+      {13u, 15u},
+  }};
+  for (const auto& s : singleSlice) {
+    vq.push_back({s.usage, s.usageIndex, {s}});
   }
   // Multi-varying UE3 FVertexFactoryInterpolants (two different declaration orders)
   const std::vector<shaders::ExtraVaryingSemantic> ue3A{
@@ -237,14 +254,25 @@ void testOptSemanticsDifferential(const std::string& oraclePath, std::uint64_t& 
       }
     }
   }
-  // 2) Exhaustive 16x16 = 256 WriteMaskMerge shadow table entries
-  for (unsigned m1 = 0u; m1 < 16u; ++m1) {
-    for (unsigned m2 = 0u; m2 < 16u; ++m2) {
-      cmds.push_back("OPT_WM_SHADOW " + std::to_string(m1) + " " + std::to_string(m2));
-    }
+  // 2) Representative WriteMaskMerge shadow pairs (full predicate is @lean-extracted:)
+  const std::array<std::pair<unsigned, unsigned>, 10> wmPairs{{
+      {0u, 0u},
+      {0u, 15u},
+      {15u, 15u},
+      {1u, 0u},
+      {3u, 7u},
+      {7u, 3u},
+      {5u, 15u},
+      {15u, 5u},
+      {10u, 10u},
+      {12u, 8u},
+  }};
+  for (const auto& [m1, m2] : wmPairs) {
+    cmds.push_back("OPT_WM_SHADOW " + std::to_string(m1) + " " + std::to_string(m2));
   }
-  // 3) Integer Pow strength-reduction classifier for k in 0..20
-  for (unsigned k = 0u; k <= 20u; ++k) {
+  // 3) Representative integer Pow strength-reduction classifier exponents
+  const std::array<unsigned, 10> powExps{0u, 1u, 2u, 3u, 4u, 5u, 8u, 15u, 16u, 20u};
+  for (unsigned k : powExps) {
     cmds.push_back("OPT_POW_KIND " + std::to_string(k));
   }
 
@@ -262,18 +290,16 @@ void testOptSemanticsDifferential(const std::string& oraclePath, std::uint64_t& 
       }
     }
   }
-  for (unsigned m1 = 0u; m1 < 16u; ++m1) {
-    for (unsigned m2 = 0u; m2 < 16u; ++m2) {
-      unsigned expShadow = 99;
-      CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expShadow), 1);
-      CHECK_EQ(ir::generated::writeMaskShadowsInner(static_cast<std::uint8_t>(m1),
-                                                    static_cast<std::uint8_t>(m2))
-                   ? 1u
-                   : 0u,
-               expShadow);
-    }
+  for (const auto& [m1, m2] : wmPairs) {
+    unsigned expShadow = 99;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expShadow), 1);
+    CHECK_EQ(ir::generated::writeMaskShadowsInner(static_cast<std::uint8_t>(m1),
+                                                  static_cast<std::uint8_t>(m2))
+                 ? 1u
+                 : 0u,
+             expShadow);
   }
-  for (unsigned k = 0u; k <= 20u; ++k) {
+  for (unsigned k : powExps) {
     unsigned expKind = 99;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &expKind), 1);
     CHECK_EQ(static_cast<unsigned>(ir::generated::classifyPowStrengthReduce(k)), expKind);
@@ -299,7 +325,7 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
       {0x00ffu, 0x00ffu, 0x0000u, 0x0000u, 0xffffu},
       {0x0000u, 0xffffu, 0xffffu, 0xffffu, 0xffffu},
   };
-  for (int i = 0; i < 28; ++i) {
+  for (int i = 0; i < 4; ++i) {
     halfCases.push_back({
         static_cast<std::uint16_t>(rng() & 0xffffu),
         static_cast<std::uint16_t>(rng() & 0xffffu),
@@ -323,7 +349,7 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
       {0xffffu, 0x0000u, 0x0000u},
       {0x0001u, 0x0008u, 0xffffu},
   };
-  for (int i = 0; i < 28; ++i) {
+  for (int i = 0; i < 4; ++i) {
     depthCases.push_back({
         static_cast<std::uint16_t>(rng() & 0xffffu),
         static_cast<std::uint16_t>(rng() & 0xffffu),

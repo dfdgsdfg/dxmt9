@@ -42,6 +42,24 @@ using Sm3ResolvedVarying = std::variant<Sm3SystemPosition, Sm3SystemPointSize, S
                                         Sm3LocnScalarF32, Sm3FallbackOne, Sm3FallbackZero,
                                         Sm3FallbackTexDefault>;
 
+enum class ResolvedVaryingKind : std::uint8_t {
+  SystemPosition = 0u,
+  SystemPointSize = 1u,
+  LocnFloat4 = 2u,
+  LocnScalarF32 = 3u,
+  FallbackOne = 4u,
+  FallbackZero = 5u,
+  FallbackTexDefault = 6u,
+};
+
+struct ResolvedVaryingSlot {
+  ResolvedVaryingKind kind = ResolvedVaryingKind::FallbackZero;
+  std::uint32_t locn = 0u;
+  int extraSlot = -1;
+
+  constexpr bool operator==(const ResolvedVaryingSlot&) const noexcept = default;
+};
+
 // Complete Fin 14 x Fin 16 (224-entry) SM3.0 (D3DDECLUSAGE, usageIndex)
 // varying classification table proved in ShaderSemantics.lean.
 inline constexpr std::array<std::array<Sm3VaryingKind, 16>, 14> kSm3VaryingKindTable = {{
@@ -83,5 +101,164 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{
     {{3u, 4u}},
     {{0u, 4u}},
 }};
+
+// @lean-extracted: Dxmt9Semantics.Shader.texcoordLocn
+[[nodiscard]] inline constexpr std::uint32_t texcoordLocationIndex(std::uint32_t tcIdx) noexcept {
+  if ((tcIdx) < (8u)) {
+    return static_cast<std::uint32_t>(((2u) + (tcIdx)));
+  } else {
+    return static_cast<std::uint32_t>(((12u) + (((tcIdx) > (8u) ? ((tcIdx) - (8u)) : 0u))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.Shader.extraVaryingLocn
+[[nodiscard]] inline constexpr std::uint32_t extraVaryingLocationIndex(std::uint32_t extraIdx) noexcept {
+  return static_cast<std::uint32_t>(((20u) + (extraIdx)));
+}
+
+// @lean-extracted: Dxmt9Semantics.Shader.classifySm3Varying
+[[nodiscard]] inline constexpr Sm3VaryingKind classifySm3Varying(std::uint32_t usage, std::uint32_t usageIndex) noexcept {
+  if ((usage) == (0u)) {
+    if ((usageIndex) == (0u)) {
+      return Sm3VaryingKind::Position0;
+    } else {
+      return Sm3VaryingKind::Extra;
+    }
+  } else {
+    if ((usage) == (9u)) {
+      if ((usageIndex) == (0u)) {
+        return Sm3VaryingKind::Position0;
+      } else {
+        return Sm3VaryingKind::Extra;
+      }
+    } else {
+      if ((usage) == (4u)) {
+        if ((usageIndex) == (0u)) {
+          return Sm3VaryingKind::PointSize0;
+        } else {
+          return Sm3VaryingKind::Extra;
+        }
+      } else {
+        if ((usage) == (5u)) {
+          if ((usageIndex) < (16u)) {
+            return Sm3VaryingKind::Texcoord;
+          } else {
+            return Sm3VaryingKind::Extra;
+          }
+        } else {
+          if ((usage) == (10u)) {
+            if ((usageIndex) == (0u)) {
+              return Sm3VaryingKind::Color0;
+            } else {
+              if ((usageIndex) == (1u)) {
+                return Sm3VaryingKind::Color1;
+              } else {
+                return Sm3VaryingKind::Extra;
+              }
+            }
+          } else {
+            if ((usage) == (11u)) {
+              if ((usageIndex) == (0u)) {
+                return Sm3VaryingKind::Fog0;
+              } else {
+                return Sm3VaryingKind::Extra;
+              }
+            } else {
+              return Sm3VaryingKind::Extra;
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.Shader.isSm3Interpolator
+[[nodiscard]] inline constexpr bool isSm3Interpolator(std::uint32_t usage, std::uint32_t usageIndex) noexcept {
+  switch (classifySm3Varying(usage, usageIndex)) {
+    case Sm3VaryingKind::Position0:
+      return false;
+    case Sm3VaryingKind::PointSize0:
+      return false;
+    case Sm3VaryingKind::Color0:
+      return true;
+    case Sm3VaryingKind::Color1:
+      return true;
+    case Sm3VaryingKind::Texcoord:
+      return true;
+    case Sm3VaryingKind::Fog0:
+      return true;
+    case Sm3VaryingKind::Extra:
+    default:
+      return true;
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.Shader.resolveSm3VaryingSlotFlat
+[[nodiscard]] inline constexpr ResolvedVaryingSlot resolveSm3VaryingSlotFlat(bool hasColor, bool hasSecondary, bool hasFog, std::uint32_t texcoordMask, int extraSlot, std::uint32_t usage, std::uint32_t usageIndex) noexcept {
+  switch (classifySm3Varying(usage, usageIndex)) {
+    case Sm3VaryingKind::Position0:
+      return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::SystemPosition), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+    case Sm3VaryingKind::PointSize0:
+      return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::SystemPointSize), static_cast<std::uint32_t>(11u), static_cast<int>((-1ll))};
+    case Sm3VaryingKind::Color0:
+      if (hasColor) {
+        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+      } else {
+        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackOne), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+      }
+    case Sm3VaryingKind::Color1:
+      if (hasSecondary) {
+        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(1u), static_cast<int>((-1ll))};
+      } else {
+        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackZero), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+      }
+    case Sm3VaryingKind::Texcoord:
+      if ((((usageIndex) < (16u))) && (((((((texcoordMask) >> (usageIndex))) & (1u))) != (0u)))) {
+        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(texcoordLocationIndex(usageIndex)), static_cast<int>((-1ll))};
+      } else {
+        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackTexDefault), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+      }
+    case Sm3VaryingKind::Fog0:
+      if (hasFog) {
+        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnScalarF32), static_cast<std::uint32_t>(10u), static_cast<int>((-1ll))};
+      } else {
+        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackOne), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+      }
+    case Sm3VaryingKind::Extra:
+    default:
+      if ((extraSlot) >= (0ll)) {
+        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(extraVaryingLocationIndex(((extraSlot) < 0ll ? 0u : static_cast<std::uint32_t>(extraSlot)))), static_cast<int>(extraSlot)};
+      } else {
+        if ((usage) == (10u)) {
+          return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackZero), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+        } else {
+          return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackTexDefault), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+        }
+      }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.Shader.resolveSm3VaryingAdtFlat
+[[nodiscard]] inline constexpr Sm3ResolvedVarying resolveSm3VaryingAdtFlat(bool hasColor, bool hasSecondary, bool hasFog, std::uint32_t texcoordMask, int extraSlot, std::uint32_t usage, std::uint32_t usageIndex) noexcept {
+  const auto slot_0 = resolveSm3VaryingSlotFlat(hasColor, hasSecondary, hasFog, texcoordMask, extraSlot, usage, usageIndex);
+  switch ((slot_0).kind) {
+    case ResolvedVaryingKind::SystemPosition:
+      return Sm3SystemPosition{};
+    case ResolvedVaryingKind::SystemPointSize:
+      return Sm3SystemPointSize{};
+    case ResolvedVaryingKind::LocnFloat4:
+      return Sm3LocnFloat4{static_cast<std::uint32_t>((slot_0).locn), static_cast<int>((slot_0).extraSlot)};
+    case ResolvedVaryingKind::LocnScalarF32:
+      return Sm3LocnScalarF32{static_cast<std::uint32_t>((slot_0).locn)};
+    case ResolvedVaryingKind::FallbackOne:
+      return Sm3FallbackOne{};
+    case ResolvedVaryingKind::FallbackZero:
+      return Sm3FallbackZero{};
+    case ResolvedVaryingKind::FallbackTexDefault:
+    default:
+      return Sm3FallbackTexDefault{};
+  }
+}
 
 }  // namespace dxmt9::shaders::generated

@@ -465,4 +465,15 @@ theorem buggy_d3dcolor_only_ffp_drops_ubyte4n_float4_color_refuted :
     buggyColorOnly 3 = 0 ∧ classifyFfpDeclAttribute 0 10 0 3 = 4 := by
   decide
 
+/-- Stream-index wrapper over `streamIsPerVertexStep` for direct C++ extraction:
+    stream 0 is ALWAYS per-vertex; streams 1..15 step per-instance iff
+    `D3DSTREAMSOURCE_INSTANCEDATA` (`0x80000000`) is set. -/
+def streamIsPerVertexStepIdx (streamIndex rawFreq : Nat) : Bool :=
+  streamIndex == 0 || ((rawFreq &&& kStreamSourceInstanceData) == 0)
+
+theorem streamIsPerVertexStepIdx_eq (streamIndex rawFreq : Nat) :
+    streamIsPerVertexStepIdx streamIndex rawFreq =
+      streamIsPerVertexStep (streamIndex == 0) rawFreq := by
+  rfl
+
 end Dxmt9Semantics.Vertex

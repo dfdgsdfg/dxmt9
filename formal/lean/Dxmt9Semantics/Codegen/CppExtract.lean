@@ -28,7 +28,7 @@ open Lean Meta Elab Term
 structure ExtractOptions where
   callMap : List (Name × String) := []
   ctorMap : List (Name × String) := []
-  structMap : List (Name × String) := []
+  structMap : List (Name × String × List String) := []
   wideUint64 : Bool := false
 
 private structure CompileCtx where
@@ -182,8 +182,16 @@ private def formatIfCond (c : String) : String :=
   s2
 
 private def wrapReturnExpr (retType : String) (expr : String) : String :=
-  if isScalarIntCppType retType then
+  if expr == "std::nullopt" then
+    expr
+  else if isScalarIntCppType retType then
     s!"static_cast<{retType}>({expr})"
+  else if retType.startsWith "std::optional<" && retType.endsWith ">" then
+    let innerTy := (retType.drop 14).dropEnd 1 |>.toString
+    if isScalarIntCppType innerTy && !expr.startsWith "std::optional" then
+      s!"std::optional<{innerTy}>\{static_cast<{innerTy}>({expr})}"
+    else
+      expr
   else
     expr
 
@@ -289,6 +297,13 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
     | none => throwError "dxmt9_cpp_fn%: unbound fvar in expression: {e}"
   | .lit (.natVal n) =>
     return formatNatLit n signedHint ctx.opts.wideUint64
+  | .proj structName idx s =>
+    let env ← getEnv
+    let fields := getStructureFields env structName
+    if idx < fields.size then
+      let sCpp ← compileExpr ctx (fuel - 1) false s
+      return s!"({sCpp}).{fields[idx]!}"
+    throwError "dxmt9_cpp_fn%: structure projection index {idx} out of range for {structName}"
   | .letE n ty val body _ =>
     -- In expression position, substitute lightweight bindings directly or via lambda IIFE.
     let vName := sanitizeLocalName n ctx.depth
@@ -319,16 +334,24 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
     if let some (_, mapped) := ctx.opts.ctorMap.find? (fun p => p.1 == fn) then
       return mapped
 
-    -- Direct structure aggregate mapping
-    if let some (_, structCpp) := ctx.opts.structMap.find? (fun p => p.1 == fn) then
+    -- Direct structure aggregate mapping (with optional per-field static_cast types)
+    if let some (_, structCpp, fieldCasts) := ctx.opts.structMap.find? (fun p => p.1 == fn) then
       let numParams := match env.find? fn with
         | some (.ctorInfo ci) => ci.numParams
         | _ => 0
       let mut fieldExprs : List String := []
       for i in [numParams:args.size] do
+        let fieldIdx := i - numParams
+        let castOpt := fieldCasts[fieldIdx]? |>.filter (fun t => !t.isEmpty)
         let argTy ← inferType args[i]!
-        let fCpp ← compileExpr ctx (fuel - 1) (isSignedLeanType argTy) args[i]!
-        fieldExprs := fieldExprs ++ [fCpp]
+        let signed := match castOpt with
+          | some ct => isSignedCppType ct
+          | none => isSignedLeanType argTy
+        let fCpp ← compileExpr ctx (fuel - 1) signed args[i]!
+        let castCpp := match castOpt with
+          | some ct => s!"static_cast<{ct}>({fCpp})"
+          | none => fCpp
+        fieldExprs := fieldExprs ++ [castCpp]
       return s!"{structCpp}\{{String.intercalate ", " fieldExprs}}"
 
     -- Direct helper call mapping
@@ -523,12 +546,50 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
         compileExpr ctx (fuel - 1) s (args[4]!.beta #[h])
       return s!"(({c}) ? ({t}) : ({f}))"
 
+    if fn == ``Fin.val && args.size == 2 then
+      return ← compileExpr ctx (fuel - 1) false args[1]!
+    if fn == ``Complement.complement && args.size == 3 then
+      let x ← compileExpr ctx (fuel - 1) false args[2]!
+      return s!"(~({x}))"
+    if fn == ``UInt8.ofNat && args.size == 1 then
+      let x ← compileExpr ctx (fuel - 1) false args[0]!
+      return s!"static_cast<std::uint8_t>({x})"
+    if fn == ``UInt16.ofNat && args.size == 1 then
+      let x ← compileExpr ctx (fuel - 1) false args[0]!
+      return s!"static_cast<std::uint16_t>({x})"
+    if fn == ``UInt32.ofNat && args.size == 1 then
+      let x ← compileExpr ctx (fuel - 1) false args[0]!
+      return s!"static_cast<std::uint32_t>({x})"
+    if fn == ``UInt64.ofNat && args.size == 1 then
+      let x ← compileExpr ctx (fuel - 1) false args[0]!
+      return s!"static_cast<std::uint64_t>({x})"
+    if fn == ``UInt8.toNat && args.size == 1 then
+      return ← compileExpr ctx (fuel - 1) false args[0]!
+    if fn == ``UInt16.toNat && args.size == 1 then
+      return ← compileExpr ctx (fuel - 1) false args[0]!
+    if fn == ``UInt32.toNat && args.size == 1 then
+      return ← compileExpr ctx (fuel - 1) false args[0]!
+    if fn == ``UInt64.toNat && args.size == 1 then
+      return ← compileExpr { ctx with opts := { ctx.opts with wideUint64 := true } } (fuel - 1) false args[0]!
+    if fn == ``BitVec.ofNat && args.size >= 2 then
+      return ← compileExpr ctx (fuel - 1) false args[1]!
+    if fn == ``Nat.testBit && args.size == 2 then
+      let a ← compileExpr ctx (fuel - 1) false args[0]!
+      let b ← compileExpr ctx (fuel - 1) false args[1]!
+      let oneLit := if ctx.opts.wideUint64 then "1ull" else "1u"
+      return s!"((((({a}) >> ({b})) & {oneLit})) != 0)"
+
     -- Option primitives
     if fn == ``Option.none then
       return "std::nullopt"
     if fn == ``Option.some && args.size == 2 then
       let s := isSignedLeanType args[0]!
-      return ← compileExpr ctx (fuel - 1) s args[1]!
+      let innerCpp ← compileExpr ctx (fuel - 1) s args[1]!
+      if ctx.retType.startsWith "std::optional<" && ctx.retType.endsWith ">" then
+        let innerTy := (ctx.retType.drop 14).dropEnd 1 |>.toString
+        if isScalarIntCppType innerTy then
+          return s!"std::optional<{innerTy}>\{static_cast<{innerTy}>({innerCpp})}"
+      return innerCpp
     if fn == ``Option.isSome && args.size == 2 then
       -- Push `Option.isSome` into `ite` / `dite` / `Option.some` / `Option.none`
       let inner ← reduceProjAndBeta ctx (fuel - 1) args[1]!
@@ -700,6 +761,20 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
             let fLines ← compileReturn ctx (fuel - 1) (indent ++ "  ") args[majorIdx + 1]!
             let tLines ← compileReturn ctx (fuel - 1) (indent ++ "  ") args[majorIdx + 2]!
             return [s!"{indent}if ({formatIfCond c}) \{"] ++ tLines ++ [s!"{indent}} else \{"] ++ fLines ++ [s!"{indent}}"]
+          -- `Option.casesOn` (must precede generic enum switch)
+          if indName == ``Option && majorIdx + 2 < args.size then
+            let scrutCpp ← compileExpr ctx (fuel - 1) false scrut
+            let optVar := s!"opt_{ctx.depth}"
+            let noneLines ← compileReturn { ctx with depth := ctx.depth + 1 } (fuel - 1) (indent ++ "  ") args[majorIdx + 1]!
+            let someLines ← lambdaBoundedTelescope args[majorIdx + 2]! 1 fun fvs body => do
+              let someVar := s!"(*{optVar})"
+              let ctx' := { ctx with
+                vars := (fvs[0]!.fvarId!, someVar, "auto") :: ctx.vars
+                depth := ctx.depth + 1
+              }
+              compileReturn ctx' (fuel - 1) (indent ++ "  ") body
+            return [s!"{indent}if (const auto {optVar} = {scrutCpp}; {optVar}.has_value()) \{"] ++
+                   someLines ++ [s!"{indent}} else \{"] ++ noneLines ++ [s!"{indent}}"]
           -- Enum `casesOn` -> C++ `switch`
           let scrutCpp ← compileExpr ctx (fuel - 1) false scrut
           let mut switchLines : List String := [s!"{indent}switch ({scrutCpp}) \{"]
@@ -735,7 +810,10 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
        fn != ``Min.min && fn != ``Max.max &&
        fn != ``OfNat.ofNat && fn != ``Int.ofNat && fn != ``Int.negSucc &&
        fn != ``Int.toNat && fn != ``Neg.neg &&
-       fn != ``Option.none && fn != ``Option.some && fn != ``Option.isSome then
+       fn != ``Option.none && fn != ``Option.some && fn != ``Option.isSome &&
+       fn != ``Fin.val && fn != ``Complement.complement && fn != ``Nat.testBit &&
+       fn != ``UInt8.ofNat && fn != ``UInt16.ofNat && fn != ``UInt32.ofNat && fn != ``UInt64.ofNat &&
+       fn != ``UInt8.toNat && fn != ``UInt16.toNat && fn != ``UInt32.toNat && fn != ``UInt64.toNat then
       if let some (.defnInfo di) := env.find? fn then
         return ← compileReturn ctx (fuel - 1) indent (di.value.beta args)
 
@@ -746,20 +824,20 @@ end
 
 /-- Extract a Lean `def` from the kernel `Environment` into a C++23 `constexpr` function. -/
 def extractCppFunction (leanName : Name) (cppName : String)
-    (params : List (String × String)) (retType : String)
+    (params : List (String × String × Option String)) (retType : String)
     (opts : ExtractOptions := {}) : MetaM String := do
   let env ← getEnv
   let some (.defnInfo di) := env.find? leanName
     | throwError "dxmt9_cpp_fn%: `{leanName}` is not a Lean definition in the current environment"
   let wide64 := opts.wideUint64 || isUint64CppType retType ||
-                params.any (fun p => isUint64CppType p.2)
+                params.any (fun p => isUint64CppType p.2.1)
   let effOpts := { opts with wideUint64 := wide64 }
   lambdaBoundedTelescope di.value params.length fun fvars body => do
     if fvars.size != params.length then
       throwError "dxmt9_cpp_fn%: `{leanName}` arity mismatch: expected {params.length} params, found {fvars.size}"
     let mut varBindings : List (FVarId × String × String) := []
     for i in [0:params.length] do
-      let (pName, pTy) := params[i]!
+      let (pName, pTy, _) := params[i]!
       varBindings := varBindings ++ [(fvars[i]!.fvarId!, pName, pTy)]
     let ctx : CompileCtx := {
       vars := varBindings
@@ -767,8 +845,11 @@ def extractCppFunction (leanName : Name) (cppName : String)
       retType := retType
       depth := 0
     }
-    let bodyLines ← compileReturn ctx 96 "  " body
-    let paramDecls := params.map fun (pName, pTy) => s!"{pTy} {pName}"
+    let bodyLines ← compileReturn ctx 192 "  " body
+    let paramDecls := params.map fun (pName, pTy, dflt) =>
+      match dflt with
+      | some d => s!"{pTy} {pName} = {d}"
+      | none => s!"{pTy} {pName}"
     let sig := s!"[[nodiscard]] inline constexpr {retType} {cppName}({String.intercalate ", " paramDecls}) noexcept \{"
     let lines :=
       [ s!"// @lean-extracted: {leanName}"
@@ -781,15 +862,18 @@ def extractCppFunction (leanName : Name) (cppName : String)
 -- ============================================================================
 
 declare_syntax_cat dxmt9CppParam
-syntax ident ":" str : dxmt9CppParam
+syntax ident ":" str ("=" str)? : dxmt9CppParam
 
 declare_syntax_cat dxmt9CppMapEntry
 syntax ident "=>" str : dxmt9CppMapEntry
 
+declare_syntax_cat dxmt9CppStructEntry
+syntax ident "=>" str ("[" str,* "]")? : dxmt9CppStructEntry
+
 declare_syntax_cat dxmt9CppClause
 syntax "using" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
 syntax "ctors" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
-syntax "structs" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
+syntax "structs" "(" dxmt9CppStructEntry,* ")" : dxmt9CppClause
 
 syntax "dxmt9_cpp_fn%" ident "as" str "(" dxmt9CppParam,* ")" "->" str dxmt9CppClause* : term
 
@@ -804,18 +888,35 @@ private def parseMapEntries (entries : Array (TSyntax `dxmt9CppMapEntry)) :
     | _ => throwUnsupportedSyntax
   return out
 
+private def parseStructEntries (entries : Array (TSyntax `dxmt9CppStructEntry)) :
+    TermElabM (List (Name × String × List String)) := do
+  let mut out : List (Name × String × List String) := []
+  for entry in entries do
+    match entry with
+    | `(dxmt9CppStructEntry| $id:ident => $cpp:str) =>
+      let nm ← realizeGlobalConstNoOverloadWithInfo id
+      out := out ++ [(nm, cpp.getString, [])]
+    | `(dxmt9CppStructEntry| $id:ident => $cpp:str [ $casts,* ]) =>
+      let nm ← realizeGlobalConstNoOverloadWithInfo id
+      let castList := casts.getElems.toList.map (·.getString)
+      out := out ++ [(nm, cpp.getString, castList)]
+    | _ => throwUnsupportedSyntax
+  return out
+
 elab_rules : term
   | `(dxmt9_cpp_fn% $fnId:ident as $cppName:str ( $ps,* ) -> $retTy:str $clauses:dxmt9CppClause*) => do
     let leanName ← realizeGlobalConstNoOverloadWithInfo fnId
-    let mut params : List (String × String) := []
+    let mut params : List (String × String × Option String) := []
     for p in ps.getElems do
       match p with
       | `(dxmt9CppParam| $pId:ident : $pTy:str) =>
-        params := params ++ [(pId.getId.toString, pTy.getString)]
+        params := params ++ [(pId.getId.toString, pTy.getString, none)]
+      | `(dxmt9CppParam| $pId:ident : $pTy:str = $dflt:str) =>
+        params := params ++ [(pId.getId.toString, pTy.getString, some dflt.getString)]
       | _ => throwUnsupportedSyntax
     let mut callMap : List (Name × String) := []
     let mut ctorMap : List (Name × String) := []
-    let mut structMap : List (Name × String) := []
+    let mut structMap : List (Name × String × List String) := []
     for clause in clauses do
       match clause with
       | `(dxmt9CppClause| using ( $entries,* )) =>
@@ -823,7 +924,7 @@ elab_rules : term
       | `(dxmt9CppClause| ctors ( $entries,* )) =>
         ctorMap := ctorMap ++ (← parseMapEntries entries.getElems)
       | `(dxmt9CppClause| structs ( $entries,* )) =>
-        structMap := structMap ++ (← parseMapEntries entries.getElems)
+        structMap := structMap ++ (← parseStructEntries entries.getElems)
       | _ => throwUnsupportedSyntax
     let extracted ← extractCppFunction leanName cppName.getString params retTy.getString
       { callMap, ctorMap, structMap }

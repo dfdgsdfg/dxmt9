@@ -1,5 +1,7 @@
 #pragma once
 
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
+
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -26,16 +28,15 @@ inline constexpr std::size_t kVsConstBankMaxBytes =
     static_cast<std::size_t>(kVsConstBankRegs) * 16u;
 
 [[nodiscard]] constexpr std::uint32_t vsDirectBankForReg(std::uint32_t reg) noexcept {
-  return (reg < 32u) ? (reg >> 3u) : (3u + (reg >> 5u));
+  return shaders::generated::vsDirectBankForReg(reg);
 }
 
 [[nodiscard]] constexpr std::uint32_t vsDirectBankStartReg(std::uint32_t bank) noexcept {
-  return (bank < kVsDirectSubBankCount) ? (bank * kVsDirectSubBankRegs)
-                                        : ((bank - 3u) * kVsConstBankRegs);
+  return shaders::generated::vsDirectBankStartReg(bank);
 }
 
 [[nodiscard]] constexpr std::uint32_t vsDirectBankRegCount(std::uint32_t bank) noexcept {
-  return (bank < kVsDirectSubBankCount) ? kVsDirectSubBankRegs : kVsConstBankRegs;
+  return shaders::generated::vsDirectBankRegCount(bank);
 }
 
 [[nodiscard]] constexpr std::size_t vsDirectBankMaxBytes(std::uint32_t bank) noexcept {
@@ -43,11 +44,11 @@ inline constexpr std::size_t kVsConstBankMaxBytes =
 }
 
 [[nodiscard]] constexpr std::uint32_t vsDirectBankLocalOffset(std::uint32_t reg) noexcept {
-  return (reg < 32u) ? (reg & 7u) : (reg & 31u);
+  return shaders::generated::vsDirectBankLocalOffset(reg);
 }
 
 [[nodiscard]] constexpr std::uint32_t vsDirectBankMetalSlot(std::uint32_t bank) noexcept {
-  return bank < kVsDirectBankCount ? kVsDirectBankMetalSlots[bank] : kVsConstBankDirectBaseSlot;
+  return shaders::generated::vsDirectBankMetalSlot(bank);
 }
 
 [[nodiscard]] constexpr std::uint32_t extractVsDirectBankMask(
@@ -80,7 +81,7 @@ constexpr void clearVsDirectBankMaskPrefix(std::array<std::uint64_t, 4>& mask, s
 }
 
 [[nodiscard]] constexpr std::uint32_t vsDirectBankFullMask(std::uint32_t bank) noexcept {
-  return (bank < kVsDirectSubBankCount) ? 0xffu : 0xffffffffu;
+  return shaders::generated::vsDirectBankFullMask(bank);
 }
 
 inline constexpr std::uint32_t kPsConstBankCount = 7u;
@@ -91,12 +92,7 @@ inline constexpr std::uint32_t kPsConstBankDirectBaseSlot = 6u;
 inline constexpr std::size_t kPsConstBankMaxBytes =
     static_cast<std::size_t>(kPsConstBankRegs) * 16u;
 
-struct VsBankUploadDecision {
-  bool useDummy = true;
-  bool needUpload = false;
-  std::uint32_t floatCount = 0u;
-  std::size_t uploadBytes = 0u;
-};
+using VsBankUploadDecision = shaders::generated::VsBankUploadDecision;
 
 [[nodiscard]] constexpr std::uint32_t extractVsBankMask(const std::array<std::uint64_t, 4>& mask,
                                                         std::uint32_t bank) noexcept {
@@ -123,70 +119,17 @@ constexpr void clearVsBankMaskPrefix(std::array<std::uint64_t, 4>& mask, std::ui
 [[nodiscard]] constexpr VsBankUploadDecision decideVsBankUpload(
     std::uint32_t bankUsedMask, std::uint32_t bankStaleMask, bool indexedOrUnknown,
     bool bankEverWritten, bool sliceValidInEpoch, std::size_t uploadedBytes) noexcept {
-  if (bankUsedMask == 0u) {
-    return VsBankUploadDecision{
-        .useDummy = true,
-        .needUpload = false,
-        .floatCount = 0u,
-        .uploadBytes = 0u,
-    };
-  }
-  if (indexedOrUnknown && !bankEverWritten) {
-    return VsBankUploadDecision{
-        .useDummy = true,
-        .needUpload = false,
-        .floatCount = 0u,
-        .uploadBytes = 0u,
-    };
-  }
-  const std::uint32_t floatCount =
-      indexedOrUnknown
-          ? kVsConstBankRegs
-          : (kVsConstBankRegs - static_cast<std::uint32_t>(std::countl_zero(bankUsedMask)));
-  const std::size_t uploadBytes = static_cast<std::size_t>(floatCount) * 16u;
-  const bool fresh =
-      sliceValidInEpoch && uploadedBytes >= uploadBytes && ((bankStaleMask & bankUsedMask) == 0u);
-  return VsBankUploadDecision{
-      .useDummy = false,
-      .needUpload = !fresh,
-      .floatCount = floatCount,
-      .uploadBytes = uploadBytes,
-  };
+  return shaders::generated::decideVsBankUpload(bankUsedMask, bankStaleMask, indexedOrUnknown,
+                                                bankEverWritten, sliceValidInEpoch, uploadedBytes);
 }
 
 [[nodiscard]] constexpr VsBankUploadDecision decideVsDirectBankUpload(
     std::uint32_t bank, std::uint32_t bankUsedMask, std::uint32_t bankStaleMask,
     bool indexedOrUnknown, bool bankEverWritten, bool sliceValidInEpoch,
     std::size_t uploadedBytes) noexcept {
-  if (bankUsedMask == 0u) {
-    return VsBankUploadDecision{
-        .useDummy = true,
-        .needUpload = false,
-        .floatCount = 0u,
-        .uploadBytes = 0u,
-    };
-  }
-  if (indexedOrUnknown && !bankEverWritten) {
-    return VsBankUploadDecision{
-        .useDummy = true,
-        .needUpload = false,
-        .floatCount = 0u,
-        .uploadBytes = 0u,
-    };
-  }
-  const std::uint32_t bankRegs = vsDirectBankRegCount(bank);
-  const std::uint32_t floatCount =
-      indexedOrUnknown ? bankRegs
-                       : (32u - static_cast<std::uint32_t>(std::countl_zero(bankUsedMask)));
-  const std::size_t uploadBytes = static_cast<std::size_t>(floatCount) * 16u;
-  const bool fresh =
-      sliceValidInEpoch && uploadedBytes >= uploadBytes && ((bankStaleMask & bankUsedMask) == 0u);
-  return VsBankUploadDecision{
-      .useDummy = false,
-      .needUpload = !fresh,
-      .floatCount = floatCount,
-      .uploadBytes = uploadBytes,
-  };
+  return shaders::generated::decideVsDirectBankUpload(
+      bank, bankUsedMask, bankStaleMask, indexedOrUnknown, bankEverWritten, sliceValidInEpoch,
+      uploadedBytes);
 }
 
 // 16-entry (4 sets x 4 ways) content-hash ring-slice cache for hot constant banks.

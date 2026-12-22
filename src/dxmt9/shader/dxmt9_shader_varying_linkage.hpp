@@ -33,6 +33,8 @@ inline constexpr std::uint32_t kFog0LocationIndex = 10u;
 inline constexpr std::uint32_t kPointSize0LocationIndex = 11u;
 inline constexpr std::uint32_t kClipDistanceLocationIndex = 31u;
 
+using generated::ResolvedVaryingKind;
+using generated::ResolvedVaryingSlot;
 using generated::Sm3FallbackOne;
 using generated::Sm3FallbackTexDefault;
 using generated::Sm3FallbackZero;
@@ -44,34 +46,12 @@ using generated::Sm3SystemPosition;
 using generated::Sm3VaryingKind;
 
 constexpr Sm3VaryingKind classifySm3Varying(std::uint8_t usage, std::uint8_t usageIndex) noexcept {
-  if (usage < generated::kSm3MaxUsageCount && usageIndex < generated::kSm3MaxUsageIndexCount) {
-    return generated::kSm3VaryingKindTable[usage][usageIndex];
-  }
-  return Sm3VaryingKind::Extra;
+  return generated::classifySm3Varying(usage, usageIndex);
 }
 
 constexpr bool isSm3Interpolator(std::uint8_t usage, std::uint8_t usageIndex) noexcept {
-  const auto k = classifySm3Varying(usage, usageIndex);
-  return k != Sm3VaryingKind::Position0 && k != Sm3VaryingKind::PointSize0;
+  return generated::isSm3Interpolator(usage, usageIndex);
 }
-
-enum class ResolvedVaryingKind : std::uint8_t {
-  SystemPosition = 0,
-  SystemPointSize = 1,
-  LocnFloat4 = 2,
-  LocnScalarF32 = 3,
-  FallbackOne = 4,         // COLOR0 or FOG0 missing -> (1, 1, 1, 1)
-  FallbackZero = 5,        // COLOR1+ missing -> (0, 0, 0, 0)
-  FallbackTexDefault = 6,  // TEXCOORD or non-color Extra missing -> (0, 0, 0, 1)
-};
-
-struct ResolvedVaryingSlot {
-  ResolvedVaryingKind kind = ResolvedVaryingKind::FallbackZero;
-  std::uint32_t locn = 0u;
-  int extraSlot = -1;  // 0..9 when backed by extraVaryings[slot], else -1
-
-  constexpr bool operator==(const ResolvedVaryingSlot&) const noexcept = default;
-};
 
 // Records a live SM3.0 PS varying into `layout` with demanded component width (1..4).
 constexpr void recordLiveSm3Varying(VSOutLayout& layout, std::uint8_t usage,
@@ -121,64 +101,20 @@ constexpr VSOutLayout mergeUntrimmedVsOutLayout(const VSOutLayout& live) noexcep
 // Used identically by VS output binding, PS MSL input emission, and PS AIR input emission.
 constexpr ResolvedVaryingSlot resolveSm3VaryingSlot(const VSOutLayout& layout, std::uint8_t usage,
                                                     std::uint8_t usageIndex) noexcept {
-  switch (classifySm3Varying(usage, usageIndex)) {
-    case Sm3VaryingKind::Position0:
-      return {ResolvedVaryingKind::SystemPosition, 0u, -1};
-    case Sm3VaryingKind::PointSize0:
-      return {ResolvedVaryingKind::SystemPointSize, kPointSize0LocationIndex, -1};
-    case Sm3VaryingKind::Color0:
-      return layout.color
-                 ? ResolvedVaryingSlot{ResolvedVaryingKind::LocnFloat4, kColor0LocationIndex, -1}
-                 : ResolvedVaryingSlot{ResolvedVaryingKind::FallbackOne, 0u, -1};
-    case Sm3VaryingKind::Color1:
-      return layout.secondaryColor
-                 ? ResolvedVaryingSlot{ResolvedVaryingKind::LocnFloat4, kColor1LocationIndex, -1}
-                 : ResolvedVaryingSlot{ResolvedVaryingKind::FallbackZero, 0u, -1};
-    case Sm3VaryingKind::Texcoord:
-      return (usageIndex < kMaxVsOutTexcoords && (layout.texcoordMask & (1u << usageIndex)) != 0u)
-                 ? ResolvedVaryingSlot{ResolvedVaryingKind::LocnFloat4,
-                                       texcoordLocationIndex(usageIndex), -1}
-                 : ResolvedVaryingSlot{ResolvedVaryingKind::FallbackTexDefault, 0u, -1};
-    case Sm3VaryingKind::Fog0:
-      return layout.fogFactor
-                 ? ResolvedVaryingSlot{ResolvedVaryingKind::LocnScalarF32, kFog0LocationIndex, -1}
-                 : ResolvedVaryingSlot{ResolvedVaryingKind::FallbackOne, 0u, -1};
-    case Sm3VaryingKind::Extra: {
-      const int slot = findExtraVaryingSlot(layout, usage, usageIndex);
-      if (slot >= 0) {
-        return {ResolvedVaryingKind::LocnFloat4,
-                extraVaryingLocationIndex(static_cast<std::uint32_t>(slot)), slot};
-      }
-      return {usage == 10u ? ResolvedVaryingKind::FallbackZero
-                           : ResolvedVaryingKind::FallbackTexDefault,
-              0u, -1};
-    }
-  }
-  return {ResolvedVaryingKind::FallbackZero, 0u, -1};
+  return generated::resolveSm3VaryingSlotFlat(layout.color, layout.secondaryColor, layout.fogFactor,
+                                              layout.texcoordMask,
+                                              findExtraVaryingSlot(layout, usage, usageIndex),
+                                              usage, usageIndex);
 }
 
 // Tier-2 closed sum-type (std::variant) resolution making illegal states
 // (e.g. Fallback carrying a Metal locn or extraSlot) unrepresentable.
 constexpr Sm3ResolvedVarying resolveSm3VaryingAdt(const VSOutLayout& layout, std::uint8_t usage,
                                                   std::uint8_t usageIndex) noexcept {
-  const auto slot = resolveSm3VaryingSlot(layout, usage, usageIndex);
-  switch (slot.kind) {
-    case ResolvedVaryingKind::SystemPosition:
-      return Sm3SystemPosition{};
-    case ResolvedVaryingKind::SystemPointSize:
-      return Sm3SystemPointSize{};
-    case ResolvedVaryingKind::LocnFloat4:
-      return Sm3LocnFloat4{slot.locn, slot.extraSlot};
-    case ResolvedVaryingKind::LocnScalarF32:
-      return Sm3LocnScalarF32{slot.locn};
-    case ResolvedVaryingKind::FallbackOne:
-      return Sm3FallbackOne{};
-    case ResolvedVaryingKind::FallbackZero:
-      return Sm3FallbackZero{};
-    case ResolvedVaryingKind::FallbackTexDefault:
-      return Sm3FallbackTexDefault{};
-  }
-  return Sm3FallbackZero{};
+  return generated::resolveSm3VaryingAdtFlat(layout.color, layout.secondaryColor, layout.fogFactor,
+                                             layout.texcoordMask,
+                                             findExtraVaryingSlot(layout, usage, usageIndex),
+                                             usage, usageIndex);
 }
 
 }  // namespace dxmt9::shaders

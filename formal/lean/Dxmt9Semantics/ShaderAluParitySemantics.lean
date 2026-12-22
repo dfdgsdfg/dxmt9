@@ -418,4 +418,23 @@ theorem buggy_vs_output_saturation_omission_and_sm3_clamp_refuted :
     shouldSaturateShaderOutput true 1 .texcoord = false := by
   decide
 
+/-- Flat ordinal wrapper over `shouldSaturateShaderOutput` for direct C++ extraction
+    (`outputSemanticOrd`: `1=Color, 4=SecondaryColor, 5=Fog`). -/
+def shouldSaturateShaderOutputOrd (isVertex : Bool) (shaderMajor outputSemanticOrd : Nat) : Bool :=
+  if isVertex then
+    shaderMajor < 3 &&
+      (outputSemanticOrd == 1 || outputSemanticOrd == 4 || outputSemanticOrd == 5)
+  else
+    shaderMajor == 1 && outputSemanticOrd == 1
+
+theorem shouldSaturateShaderOutputOrd_eq (isVertex : Bool) (shaderMajor : Nat)
+    (sem : ShaderOutputSemantic) :
+    let ord := match sem with
+      | .position => 0 | .color => 1 | .depth => 2 | .texcoord => 3
+      | .secondaryColor => 4 | .fog => 5 | .pointSize => 6 | .clipDistance => 7
+      | .sampleMask => 8 | .extra => 9
+    shouldSaturateShaderOutputOrd isVertex shaderMajor ord =
+      shouldSaturateShaderOutput isVertex shaderMajor sem := by
+  cases isVertex <;> cases sem <;> rfl
+
 end Dxmt9Semantics.ShaderAluParity

@@ -114,7 +114,7 @@ inline void bumpShaderDecoderReject(DecoderRejectReason reason) {
 // generic vin[] / texcoord slots. Non-default declaration methods describe
 // fixed-function tessellator stages that dxmt9 does not implement.
 inline bool isSupportedDeclUsage(u32 usage) {
-  return usage <= kD3DDeclUsageSample;
+  return ::dxmt9::d3d9::generated::d3dbcIsSupportedDeclUsage(usage);
 }
 
 inline bool isSupportedDeclMethod(u32 method) {
@@ -122,7 +122,7 @@ inline bool isSupportedDeclMethod(u32 method) {
   // declared offset. Methods 1..6 (PARTIALU, PARTIALV, CROSSUV, UV,
   // LOOKUP, LOOKUPPRESAMPLED) drive fixed-function tessellator stages
   // that dxmt9 does not implement.
-  return method == 0u;
+  return ::dxmt9::d3d9::generated::d3dbcIsSupportedDeclMethod(method);
 }
 
 // Spec maxima for D3D9 register files. Anything beyond these caps is

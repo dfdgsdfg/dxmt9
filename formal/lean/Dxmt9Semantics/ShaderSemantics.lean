@@ -449,8 +449,13 @@ def classifySm3Varying (usage usageIndex : Nat) : Sm3VaryingKind :=
 
 def isSm3Interpolator (usage usageIndex : Nat) : Bool :=
   match classifySm3Varying usage usageIndex with
-  | .position0 | .pointSize0 => false
-  | _ => true
+  | .position0 => false
+  | .pointSize0 => false
+  | .color0 => true
+  | .color1 => true
+  | .texcoord => true
+  | .fog0 => true
+  | .extra => true
 
 inductive ResolvedVaryingKind where
   | systemPosition
@@ -748,5 +753,81 @@ theorem sm3_legacy_color2_bug_refuted :
     legacyBrokenPsColorSlot 2 = ⟨.fallbackZero, 0, -1⟩ ∧
     (resolveSm3VaryingSlot (recordLiveSm3Varying {} 10 2) 10 2).isLiveLocn = true := by
   decide
+
+/-- Flat extraction wrapper over `resolveSm3VaryingSlot` accepting already-extracted
+    `VSOutLayout` fields (`extraSlot < 0` means absent). -/
+def resolveSm3VaryingSlotFlat (hasColor hasSecondary hasFog : Bool)
+    (texcoordMask : Nat) (extraSlot : Int) (usage usageIndex : Nat) : ResolvedVaryingSlot :=
+  match classifySm3Varying usage usageIndex with
+  | .position0 => ⟨.systemPosition, 0, -1⟩
+  | .pointSize0 => ⟨.systemPointSize, kPointSize0Locn, -1⟩
+  | .color0 => if hasColor then ⟨.locnFloat4, kColor0Locn, -1⟩ else ⟨.fallbackOne, 0, -1⟩
+  | .color1 => if hasSecondary then ⟨.locnFloat4, kColor1Locn, -1⟩ else ⟨.fallbackZero, 0, -1⟩
+  | .texcoord =>
+    if usageIndex < kMaxVsOutTexcoords && ((texcoordMask >>> usageIndex) &&& 1) != 0 then
+      ⟨.locnFloat4, texcoordLocn usageIndex, -1⟩
+    else ⟨.fallbackTexDefault, 0, -1⟩
+  | .fog0 => if hasFog then ⟨.locnScalarF32, kFog0Locn, -1⟩ else ⟨.fallbackOne, 0, -1⟩
+  | .extra =>
+    if extraSlot >= 0 then ⟨.locnFloat4, extraVaryingLocn extraSlot.toNat, extraSlot⟩
+    else if usage == 10 then ⟨.fallbackZero, 0, -1⟩
+    else ⟨.fallbackTexDefault, 0, -1⟩
+
+theorem resolveSm3VaryingSlotFlat_eq_resolveSm3VaryingSlot (l : VsOutLayoutModel) (u i : Nat) :
+    let extraSlot := match findExtraSlot l.extraVaryings u i with
+      | some s => Int.ofNat s
+      | none => -1
+    resolveSm3VaryingSlotFlat l.color l.secondaryColor l.fogFactor l.texcoordMask extraSlot u i =
+      resolveSm3VaryingSlot l u i := by
+  unfold resolveSm3VaryingSlotFlat resolveSm3VaryingSlot
+  dsimp only
+  cases classifySm3Varying u i <;> try rfl
+  cases findExtraSlot l.extraVaryings u i with
+  | none =>
+    simp only [show ¬((-1 : Int) >= 0) by decide, ↓reduceIte]
+  | some s =>
+    have hge : (Int.ofNat s : Int) ≥ 0 := Int.natCast_nonneg s
+    simp only [hge, ↓reduceIte]
+    rfl
+
+/-- Closed sum-type ADT matching `dxmt9::shaders::generated::Sm3ResolvedVarying`
+    (`std::variant<...>`). -/
+inductive Sm3ResolvedVarying where
+  | systemPosition
+  | systemPointSize
+  | locnFloat4 (locn : Nat) (extraSlot : Int)
+  | locnScalarF32 (locn : Nat)
+  | fallbackOne
+  | fallbackZero
+  | fallbackTexDefault
+  deriving DecidableEq, Repr
+
+def resolveSm3VaryingAdtFlat (hasColor hasSecondary hasFog : Bool)
+    (texcoordMask : Nat) (extraSlot : Int) (usage usageIndex : Nat) : Sm3ResolvedVarying :=
+  let slot := resolveSm3VaryingSlotFlat hasColor hasSecondary hasFog texcoordMask extraSlot usage usageIndex
+  match slot.kind with
+  | .systemPosition => .systemPosition
+  | .systemPointSize => .systemPointSize
+  | .locnFloat4 => .locnFloat4 slot.locn slot.extraSlot
+  | .locnScalarF32 => .locnScalarF32 slot.locn
+  | .fallbackOne => .fallbackOne
+  | .fallbackZero => .fallbackZero
+  | .fallbackTexDefault => .fallbackTexDefault
+
+theorem resolveSm3VaryingAdtFlat_matches_slot (hasColor hasSecondary hasFog : Bool)
+    (texcoordMask : Nat) (extraSlot : Int) (usage usageIndex : Nat) :
+    let s := resolveSm3VaryingSlotFlat hasColor hasSecondary hasFog texcoordMask extraSlot usage usageIndex
+    match resolveSm3VaryingAdtFlat hasColor hasSecondary hasFog texcoordMask extraSlot usage usageIndex with
+    | .systemPosition => s.kind = .systemPosition
+    | .systemPointSize => s.kind = .systemPointSize
+    | .locnFloat4 l e => s.kind = .locnFloat4 ∧ s.locn = l ∧ s.extraSlot = e
+    | .locnScalarF32 l => s.kind = .locnScalarF32 ∧ s.locn = l
+    | .fallbackOne => s.kind = .fallbackOne
+    | .fallbackZero => s.kind = .fallbackZero
+    | .fallbackTexDefault => s.kind = .fallbackTexDefault := by
+  unfold resolveSm3VaryingAdtFlat
+  dsimp only
+  cases (resolveSm3VaryingSlotFlat hasColor hasSecondary hasFog texcoordMask extraSlot usage usageIndex).kind <;>
+    simp
 
 end Dxmt9Semantics.Shader

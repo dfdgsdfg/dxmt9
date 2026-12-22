@@ -403,4 +403,64 @@ theorem triangle_fan_expansion_bounds_and_distinct (n : Nat) :
     simp only [primitiveVertexCount, hb, Bool.false_eq_true, ↓reduceIte]
     exact ⟨trivial, by omega, by omega, by omega⟩
 
+/-- Flat extraction struct matching `dxmt9::shaders::generated::FvfPositionInfo`. -/
+structure FvfPositionInfo where
+  kind : FvfPositionKind
+  declType : Nat
+  usage : Nat
+  byteSize : Nat
+  betaCount : Nat
+  pretransformed : Bool
+  hasW : Bool
+  deriving DecidableEq, Repr
+
+def lookupFvfPosition (rawFvf : Nat) : Option FvfPositionInfo :=
+  let pos := rawFvf &&& kD3dFvfPositionMask
+  if pos == 0x0002 then some ⟨.xyz, 2, 0, 12, 0, false, false⟩
+  else if pos == 0x0004 then some ⟨.xyzRhw, 3, 9, 16, 0, true, true⟩
+  else if pos == 0x4002 then some ⟨.xyzw, 3, 0, 16, 0, false, true⟩
+  else if pos == 0x0006 then some ⟨.xyzB1, 2, 0, 12, 1, false, false⟩
+  else if pos == 0x0008 then some ⟨.xyzB2, 2, 0, 12, 2, false, false⟩
+  else if pos == 0x000A then some ⟨.xyzB3, 2, 0, 12, 3, false, false⟩
+  else if pos == 0x000C then some ⟨.xyzB4, 2, 0, 12, 4, false, false⟩
+  else if pos == 0x000E then some ⟨.xyzB5, 2, 0, 12, 5, false, false⟩
+  else none
+
+def lookupFvfTexcoordFormat (rawFvf texStage : Nat) : FvfTexcoordFormat :=
+  let bits := (rawFvf >>> (16 + texStage * 2)) &&& 0x3
+  if bits == 0 then ⟨kDeclTypeFloat2, 2, 8⟩
+  else if bits == 1 then ⟨kDeclTypeFloat3, 3, 12⟩
+  else if bits == 2 then ⟨kDeclTypeFloat4, 4, 16⟩
+  else ⟨kDeclTypeFloat1, 1, 4⟩
+
+theorem lookupFvfPosition_matches_classify (rawFvf : Nat) :
+    (lookupFvfPosition rawFvf).map (·.kind) =
+      match classifyFvfPosition rawFvf with
+      | .none => none
+      | k => some k := by
+  unfold lookupFvfPosition classifyFvfPosition
+  dsimp only
+  cases h : rawFvf &&& kD3dFvfPositionMask <;> simp_all
+  repeat (first | rfl | split | simp_all)
+
+theorem lookupFvfTexcoordFormat_matches_decode (rawFvf texStage : Nat) :
+    lookupFvfTexcoordFormat rawFvf texStage =
+      decodeFvfTexcoordFormat ⟨(rawFvf >>> (16 + texStage * 2)) &&& 0x3,
+        Nat.lt_of_le_of_lt Nat.and_le_right (by decide)⟩ := by
+  unfold lookupFvfTexcoordFormat decodeFvfTexcoordFormat
+  have hlt : (rawFvf >>> (16 + texStage * 2)) &&& 0x3 < 4 :=
+    Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  have h : ∀ (b : Nat) (hb : b < 4),
+      (let bits := b
+       if bits == 0 then ⟨kDeclTypeFloat2, 2, 8⟩
+       else if bits == 1 then ⟨kDeclTypeFloat3, 3, 12⟩
+       else if bits == 2 then ⟨kDeclTypeFloat4, 4, 16⟩
+       else ⟨kDeclTypeFloat1, 1, 4⟩) =
+      decodeFvfTexcoordFormat ⟨b, hb⟩ := by
+    intro b hb
+    match b, hb with
+    | 0, _ | 1, _ | 2, _ | 3, _ => rfl
+    | _ + 4, h => omega
+  exact h _ hlt
+
 end Dxmt9Semantics.FvfTopology

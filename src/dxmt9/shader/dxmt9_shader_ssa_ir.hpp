@@ -11,6 +11,7 @@
 #include "dxmt9_d3d9_bytecode.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_varying_linkage.hpp"
+#include "generated/dxmt9_opt_tables.generated.hpp"
 
 #include <array>
 #include <compare>
@@ -678,10 +679,13 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
 
 // Computes a sound backward 4-bit demanded-lane bitmask for every SSA value
 // in `mod` (bit k set iff lane k can reach a side-effecting root / output).
-// When `preserveShadowCompareZ` is true (default, used by IR DCE before draw-time
-// sampler bindings are known), 2D pixel-shader `SampleTex` preserves lane `.z`
-// so hardware shadow-compare reference depths are never eliminated.
-std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveShadowCompareZ = true);
+// When `pass` is Splat, Dce, or AirOps (before draw-time sampler bindings are
+// known), 2D pixel-shader `SampleTex` preserves lane `.z` so hardware
+// shadow-compare reference depths are never eliminated; VaryingLiveness passes
+// opt out until draw-time ABI narrowing widens shadow-compare samplers.
+std::vector<u8> computeIrDemandedLaneMasks(
+    const IrModule& mod,
+    generated::OptDemandPassKind pass = generated::OptDemandPassKind::Dce);
 
 // Conservative per-lane finite interval over the SSA DAG (`depth <= 12`).
 // Each bound is present only when every non-NaN evaluation of `lane` of `v`

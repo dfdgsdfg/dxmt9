@@ -38,6 +38,7 @@ open Dxmt9Semantics.FlatOpcodeCodec
 open Dxmt9Semantics.CrossPathRefinement
 open Dxmt9Semantics.TracingHresult
 open Dxmt9Semantics.TbdrPassKernel
+open Dxmt9Semantics.ShaderBankAbi
 
 namespace Dxmt9Semantics.Codegen
 
@@ -113,6 +114,24 @@ def emitSm3VaryingHeader : String :=
     , "                                        Sm3LocnScalarF32, Sm3FallbackOne, Sm3FallbackZero,"
     , "                                        Sm3FallbackTexDefault>;"
     , ""
+    , "enum class ResolvedVaryingKind : std::uint8_t {"
+    , "  SystemPosition = 0u,"
+    , "  SystemPointSize = 1u,"
+    , "  LocnFloat4 = 2u,"
+    , "  LocnScalarF32 = 3u,"
+    , "  FallbackOne = 4u,"
+    , "  FallbackZero = 5u,"
+    , "  FallbackTexDefault = 6u,"
+    , "};"
+    , ""
+    , "struct ResolvedVaryingSlot {"
+    , "  ResolvedVaryingKind kind = ResolvedVaryingKind::FallbackZero;"
+    , "  std::uint32_t locn = 0u;"
+    , "  int extraSlot = -1;"
+    , ""
+    , "  constexpr bool operator==(const ResolvedVaryingSlot&) const noexcept = default;"
+    , "};"
+    , ""
     , "// Complete Fin 14 x Fin 16 (224-entry) SM3.0 (D3DDECLUSAGE, usageIndex)"
     , "// varying classification table proved in ShaderSemantics.lean."
     , "inline constexpr std::array<std::array<Sm3VaryingKind, 16>, 14> kSm3VaryingKindTable = {{"
@@ -136,6 +155,80 @@ def emitSm3VaryingHeader : String :=
     , "inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{"
     ] ++ fogRows ++
     [ "}};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Shader.texcoordLocn
+        as "texcoordLocationIndex" (tcIdx : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Shader.extraVaryingLocn
+        as "extraVaryingLocationIndex" (extraIdx : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Shader.classifySm3Varying
+        as "classifySm3Varying"
+        (usage : "std::uint32_t", usageIndex : "std::uint32_t") -> "Sm3VaryingKind"
+        ctors (Dxmt9Semantics.Shader.Sm3VaryingKind.position0 => "Sm3VaryingKind::Position0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.pointSize0 => "Sm3VaryingKind::PointSize0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.color0 => "Sm3VaryingKind::Color0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.color1 => "Sm3VaryingKind::Color1",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.texcoord => "Sm3VaryingKind::Texcoord",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.fog0 => "Sm3VaryingKind::Fog0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.extra => "Sm3VaryingKind::Extra")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Shader.isSm3Interpolator
+        as "isSm3Interpolator"
+        (usage : "std::uint32_t", usageIndex : "std::uint32_t") -> "bool"
+        using (Dxmt9Semantics.Shader.classifySm3Varying => "classifySm3Varying")
+        ctors (Dxmt9Semantics.Shader.Sm3VaryingKind.position0 => "Sm3VaryingKind::Position0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.pointSize0 => "Sm3VaryingKind::PointSize0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.color0 => "Sm3VaryingKind::Color0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.color1 => "Sm3VaryingKind::Color1",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.texcoord => "Sm3VaryingKind::Texcoord",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.fog0 => "Sm3VaryingKind::Fog0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.extra => "Sm3VaryingKind::Extra")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Shader.resolveSm3VaryingSlotFlat
+        as "resolveSm3VaryingSlotFlat"
+        (hasColor : "bool", hasSecondary : "bool", hasFog : "bool",
+         texcoordMask : "std::uint32_t", extraSlot : "int",
+         usage : "std::uint32_t", usageIndex : "std::uint32_t") -> "ResolvedVaryingSlot"
+        using (Dxmt9Semantics.Shader.classifySm3Varying => "classifySm3Varying",
+               Dxmt9Semantics.Shader.texcoordLocn => "texcoordLocationIndex",
+               Dxmt9Semantics.Shader.extraVaryingLocn => "extraVaryingLocationIndex")
+        ctors (Dxmt9Semantics.Shader.Sm3VaryingKind.position0 => "Sm3VaryingKind::Position0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.pointSize0 => "Sm3VaryingKind::PointSize0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.color0 => "Sm3VaryingKind::Color0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.color1 => "Sm3VaryingKind::Color1",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.texcoord => "Sm3VaryingKind::Texcoord",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.fog0 => "Sm3VaryingKind::Fog0",
+               Dxmt9Semantics.Shader.Sm3VaryingKind.extra => "Sm3VaryingKind::Extra",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.systemPosition => "ResolvedVaryingKind::SystemPosition",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.systemPointSize => "ResolvedVaryingKind::SystemPointSize",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.locnFloat4 => "ResolvedVaryingKind::LocnFloat4",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.locnScalarF32 => "ResolvedVaryingKind::LocnScalarF32",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.fallbackOne => "ResolvedVaryingKind::FallbackOne",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.fallbackZero => "ResolvedVaryingKind::FallbackZero",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.fallbackTexDefault => "ResolvedVaryingKind::FallbackTexDefault")
+        structs (Dxmt9Semantics.Shader.ResolvedVaryingSlot.mk => "ResolvedVaryingSlot" ["ResolvedVaryingKind", "std::uint32_t", "int"])
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Shader.resolveSm3VaryingAdtFlat
+        as "resolveSm3VaryingAdtFlat"
+        (hasColor : "bool", hasSecondary : "bool", hasFog : "bool",
+         texcoordMask : "std::uint32_t", extraSlot : "int",
+         usage : "std::uint32_t", usageIndex : "std::uint32_t") -> "Sm3ResolvedVarying"
+        using (Dxmt9Semantics.Shader.resolveSm3VaryingSlotFlat => "resolveSm3VaryingSlotFlat")
+        ctors (Dxmt9Semantics.Shader.ResolvedVaryingKind.systemPosition => "ResolvedVaryingKind::SystemPosition",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.systemPointSize => "ResolvedVaryingKind::SystemPointSize",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.locnFloat4 => "ResolvedVaryingKind::LocnFloat4",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.locnScalarF32 => "ResolvedVaryingKind::LocnScalarF32",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.fallbackOne => "ResolvedVaryingKind::FallbackOne",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.fallbackZero => "ResolvedVaryingKind::FallbackZero",
+               Dxmt9Semantics.Shader.ResolvedVaryingKind.fallbackTexDefault => "ResolvedVaryingKind::FallbackTexDefault",
+               Dxmt9Semantics.Shader.Sm3ResolvedVarying.systemPosition => "Sm3SystemPosition{}",
+               Dxmt9Semantics.Shader.Sm3ResolvedVarying.systemPointSize => "Sm3SystemPointSize{}",
+               Dxmt9Semantics.Shader.Sm3ResolvedVarying.fallbackOne => "Sm3FallbackOne{}",
+               Dxmt9Semantics.Shader.Sm3ResolvedVarying.fallbackZero => "Sm3FallbackZero{}",
+               Dxmt9Semantics.Shader.Sm3ResolvedVarying.fallbackTexDefault => "Sm3FallbackTexDefault{}")
+        structs (Dxmt9Semantics.Shader.Sm3ResolvedVarying.locnFloat4 => "Sm3LocnFloat4" ["std::uint32_t", "int"],
+                 Dxmt9Semantics.Shader.Sm3ResolvedVarying.locnScalarF32 => "Sm3LocnScalarF32" ["std::uint32_t"])
     , ""
     , "}  // namespace dxmt9::shaders::generated"
     ]
@@ -225,6 +318,8 @@ def emitShaderSemanticsHeader : String :=
     banner "formal/lean/Dxmt9Semantics/{Vertex,D3dbc,Ffp}Semantics.lean (R-VERIF-23, R-VERIF-26, R-VERIF-27)" ++
     [ ""
     , "#include <array>"
+    , "#include <bit>"
+    , "#include <cstddef>"
     , "#include <cstdint>"
     , "#include <optional>"
     , "#include <variant>"
@@ -247,12 +342,9 @@ def emitShaderSemanticsHeader : String :=
     [ "}};"
     , ""
     , "// Proved SetStreamSourceFreq per-vertex vs per-instance predicate (R-VERIF-23.4)."
-    , "// Stream 0 is ALWAYS per-vertex; streams 1..15 are per-instance iff"
-    , "// D3DSTREAMSOURCE_INSTANCEDATA (0x80000000) is set."
-    , "[[nodiscard]] inline constexpr bool streamIsPerVertexStep("
-    , "    std::uint32_t streamIndex, std::uint32_t rawFrequency) noexcept {"
-    , "  return streamIndex == 0u || (rawFrequency & 0x80000000u) == 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Vertex.streamIsPerVertexStepIdx
+        as "streamIsPerVertexStep"
+        (streamIndex : "std::uint32_t", rawFrequency : "std::uint32_t") -> "bool"
     , ""
     , "// Proved multi-stream FFP vertex declaration classification, buffer slot mapping,"
     , "// and StageIn stream eligibility (VertexSemantics.lean, R-VERIF-23.5)."
@@ -286,10 +378,9 @@ def emitShaderSemanticsHeader : String :=
     , s!"    \{\{{texkillSm2Vals}}},"
     , "}};"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint8_t effectiveTexkillMask("
-    , "    std::uint32_t shaderMajor, std::uint32_t rawWriteMask) noexcept {"
-    , "  return kTexkillMaskTable[shaderMajor >= 2u ? 1u : 0u][rawWriteMask & 0xfu];"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.effectiveTexkillMask
+        as "effectiveTexkillMask"
+        (shaderMajor : "std::uint32_t", rawWriteMask : "std::uint32_t") -> "std::uint8_t"
     , ""
     , "// Proved D3D9 FVF position & texcoord decoders (FvfTopologySemantics.lean, R-VERIF-30.1)."
     , "enum class FvfPositionKind : std::uint8_t {"
@@ -313,29 +404,19 @@ def emitShaderSemanticsHeader : String :=
     , "  bool hasW;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr std::optional<FvfPositionInfo> lookupFvfPosition("
-    , "    std::uint32_t rawFvf) noexcept {"
-    , "  switch (rawFvf & 0x400eu) {"
-    , "    case 0x0002u:"
-    , "      return FvfPositionInfo{FvfPositionKind::Xyz, 2u, 0u, 12u, 0u, false, false};"
-    , "    case 0x0004u:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzRhw, 3u, 9u, 16u, 0u, true, true};"
-    , "    case 0x4002u:"
-    , "      return FvfPositionInfo{FvfPositionKind::Xyzw, 3u, 0u, 16u, 0u, false, true};"
-    , "    case 0x0006u:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB1, 2u, 0u, 12u, 1u, false, false};"
-    , "    case 0x0008u:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB2, 2u, 0u, 12u, 2u, false, false};"
-    , "    case 0x000au:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB3, 2u, 0u, 12u, 3u, false, false};"
-    , "    case 0x000cu:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB4, 2u, 0u, 12u, 4u, false, false};"
-    , "    case 0x000eu:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB5, 2u, 0u, 12u, 5u, false, false};"
-    , "    default:"
-    , "      return std::nullopt;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FvfTopology.lookupFvfPosition
+        as "lookupFvfPosition"
+        (rawFvf : "std::uint32_t") -> "std::optional<FvfPositionInfo>"
+        ctors (Dxmt9Semantics.FvfTopology.FvfPositionKind.xyz => "FvfPositionKind::Xyz",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzRhw => "FvfPositionKind::XyzRhw",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzw => "FvfPositionKind::Xyzw",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB1 => "FvfPositionKind::XyzB1",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB2 => "FvfPositionKind::XyzB2",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB3 => "FvfPositionKind::XyzB3",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB4 => "FvfPositionKind::XyzB4",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB5 => "FvfPositionKind::XyzB5")
+        structs (Dxmt9Semantics.FvfTopology.FvfPositionInfo.mk => "FvfPositionInfo"
+                   ["FvfPositionKind", "std::uint8_t", "std::uint8_t", "std::uint8_t", "std::uint8_t", "bool", "bool"])
     , ""
     , "struct FvfTexcoordFormat {"
     , "  std::uint8_t declType;"
@@ -349,39 +430,31 @@ def emitShaderSemanticsHeader : String :=
       s!"    \{{f.declType}u, {f.components}u, {f.byteSize}u},") ++
     [ "}};"
     , ""
-    , "[[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat("
-    , "    std::uint32_t rawFvf, std::uint32_t texStage) noexcept {"
-    , "  return kFvfTexcoordFormatTable[(rawFvf >> (16u + texStage * 2u)) & 0x3u];"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FvfTopology.lookupFvfTexcoordFormat
+        as "lookupFvfTexcoordFormat"
+        (rawFvf : "std::uint32_t", texStage : "std::uint32_t") -> "FvfTexcoordFormat"
+        structs (Dxmt9Semantics.FvfTopology.FvfTexcoordFormat.mk => "FvfTexcoordFormat"
+                   ["std::uint8_t", "std::uint8_t", "std::uint8_t"])
     , ""
     , "// Proved Direct AIR FP16 sample safety & cache-key non-interference helpers"
     , "// (AirCacheFp16Semantics.lean, R-VERIF-31)."
-    , "[[nodiscard]] inline constexpr std::uint16_t normalizeHalfSampleSafeMask("
-    , "    std::uint16_t rawHalf, std::uint16_t depthMask, std::uint16_t shadowMask,"
-    , "    std::uint16_t fetch4Mask, std::uint16_t declaredMask) noexcept {"
-    , "  const std::uint16_t excl = static_cast<std::uint16_t>(depthMask | shadowMask | fetch4Mask);"
-    , "  return static_cast<std::uint16_t>(rawHalf & declaredMask & ~excl);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.AirCacheFp16.normalizeHalfSampleSafeMask
+        as "normalizeHalfSampleSafeMask"
+        (rawHalf : "std::uint16_t", depthMask : "std::uint16_t", shadowMask : "std::uint16_t",
+         fetch4Mask : "std::uint16_t", declaredMask : "std::uint16_t") -> "std::uint16_t"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint16_t normalizeSampledDepthMask("
-    , "    std::uint16_t depthMask, std::uint16_t shadowMask, std::uint16_t sampledMask) noexcept {"
-    , "  return static_cast<std::uint16_t>((depthMask | shadowMask) & sampledMask);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.AirCacheFp16.normalizeSampledDepthMask
+        as "normalizeSampledDepthMask"
+        (depthMask : "std::uint16_t", shadowMask : "std::uint16_t",
+         sampledMask : "std::uint16_t") -> "std::uint16_t"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint64_t encodePixelAirFlagBits("
-    , "    bool useFunctionConstants, bool fcFogEligible, bool alphaTestActive, bool fogActive,"
-    , "    bool stripAlphaTest, bool stripFog, bool samplerLodBias, bool psDirectBankedFloat,"
-    , "    bool multisampleMaskActive, bool forceTextureWhite, bool forceSampledDepthWhite,"
-    , "    bool pointSpriteEnable, bool flatShading = false) noexcept {"
-    , "  return ((!useFunctionConstants && alphaTestActive) ? 1ull : 0ull) |"
-    , "         ((!fcFogEligible && fogActive) ? 2ull : 0ull) |"
-    , "         (stripAlphaTest ? 4ull : 0ull) | (stripFog ? 8ull : 0ull) |"
-    , "         (samplerLodBias ? 16ull : 0ull) | (psDirectBankedFloat ? 32ull : 0ull) |"
-    , "         (multisampleMaskActive ? 64ull : 0ull) | (forceTextureWhite ? 128ull : 0ull) |"
-    , "         (forceSampledDepthWhite ? 256ull : 0ull) | (useFunctionConstants ? 512ull : 0ull) |"
-    , "         (pointSpriteEnable ? 1024ull : 0ull) | (fcFogEligible ? 2048ull : 0ull) |"
-    , "         (flatShading ? 4096ull : 0ull);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.AirCacheFp16.encodePixelAirFlagBits
+        as "encodePixelAirFlagBits"
+        (useFunctionConstants : "bool", fcFogEligible : "bool", alphaTestActive : "bool",
+         fogActive : "bool", stripAlphaTest : "bool", stripFog : "bool", samplerLodBias : "bool",
+         psDirectBankedFloat : "bool", multisampleMaskActive : "bool", forceTextureWhite : "bool",
+         forceSampledDepthWhite : "bool", pointSpriteEnable : "bool",
+         flatShading : "bool" = "false") -> "std::uint64_t"
     , ""
     , "// Proved FFP lighting, clip-plane, and fog precedence Tier-2 ADTs"
     , "// (FfpLightingSemantics.lean, R-VERIF-32)."
@@ -391,26 +464,25 @@ def emitShaderSemanticsHeader : String :=
     , "  VertexSpecular = 2u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr MaterialSource resolveMaterialSource("
-    , "    bool colorVertexEnabled, std::uint32_t rawSource) noexcept {"
-    , "  if (!colorVertexEnabled) return MaterialSource::Material;"
-    , "  if (rawSource == 1u) return MaterialSource::VertexDiffuse;"
-    , "  if (rawSource == 2u) return MaterialSource::VertexSpecular;"
-    , "  return MaterialSource::Material;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpLighting.resolveMaterialSource
+        as "resolveMaterialSource"
+        (colorVertexEnabled : "bool", rawSource : "std::uint32_t") -> "MaterialSource"
+        ctors (Dxmt9Semantics.FfpLighting.MaterialSource.material => "MaterialSource::Material",
+               Dxmt9Semantics.FfpLighting.MaterialSource.vertexDiffuse => "MaterialSource::VertexDiffuse",
+               Dxmt9Semantics.FfpLighting.MaterialSource.vertexSpecular => "MaterialSource::VertexSpecular")
     , ""
     , "inline constexpr MaterialSource kResolveMaterialSourceForLayoutTable[2][2][2][4] = {"
     ] ++ matSrcLayoutRows ++
     [ "};"
     , ""
-    , "[[nodiscard]] inline constexpr MaterialSource resolveMaterialSourceForLayout("
-    , "    bool colorVertexEnabled, bool hasDiffuse, bool hasSpecular,"
-    , "    std::uint32_t rawSource) noexcept {"
-    , "  const std::uint32_t idx = rawSource < 3u ? rawSource : 3u;"
-    , "  return kResolveMaterialSourceForLayoutTable[colorVertexEnabled ? 1u : 0u]"
-    , "                                             [hasDiffuse ? 1u : 0u]"
-    , "                                             [hasSpecular ? 1u : 0u][idx];"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpLighting.resolveMaterialSourceForLayout
+        as "resolveMaterialSourceForLayout"
+        (colorVertexEnabled : "bool", hasDiffuse : "bool", hasSpecular : "bool",
+         rawSource : "std::uint32_t") -> "MaterialSource"
+        using (Dxmt9Semantics.FfpLighting.resolveMaterialSource => "resolveMaterialSource")
+        ctors (Dxmt9Semantics.FfpLighting.MaterialSource.material => "MaterialSource::Material",
+               Dxmt9Semantics.FfpLighting.MaterialSource.vertexDiffuse => "MaterialSource::VertexDiffuse",
+               Dxmt9Semantics.FfpLighting.MaterialSource.vertexSpecular => "MaterialSource::VertexSpecular")
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.FfpLighting.ffpLightingActive
         as "ffpLightingActive" (preTransformed : "bool", lightingEnabled : "bool") -> "bool"
@@ -442,17 +514,17 @@ def emitShaderSemanticsHeader : String :=
     , "};"
     , "using FfpFogSelection = std::variant<FfpFogDisabled, FfpTableFog, FfpVertexFog>;"
     , ""
-    , "[[nodiscard]] inline constexpr FfpFogSelection resolveFfpFogSelection("
-    , "    bool fogEnable, std::uint32_t rawTableMode, std::uint32_t rawVertexMode) noexcept {"
-    , "  if (!fogEnable) return FfpFogDisabled{};"
-    , "  if (rawTableMode >= 1u && rawTableMode <= 3u) {"
-    , "    return FfpTableFog{static_cast<FfpFogKind>(rawTableMode)};"
-    , "  }"
-    , "  if (rawVertexMode >= 1u && rawVertexMode <= 3u) {"
-    , "    return FfpVertexFog{static_cast<FfpFogKind>(rawVertexMode)};"
-    , "  }"
-    , "  return FfpFogDisabled{};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpLighting.resolveFfpFogSelection
+        as "resolveFfpFogSelection"
+        (fogEnable : "bool", rawTableMode : "std::uint32_t",
+         rawVertexMode : "std::uint32_t") -> "FfpFogSelection"
+        ctors (Dxmt9Semantics.FfpLighting.FfpFogKind.none => "FfpFogKind::None",
+               Dxmt9Semantics.FfpLighting.FfpFogKind.exp => "FfpFogKind::Exp",
+               Dxmt9Semantics.FfpLighting.FfpFogKind.exp2 => "FfpFogKind::Exp2",
+               Dxmt9Semantics.FfpLighting.FfpFogKind.linear => "FfpFogKind::Linear",
+               Dxmt9Semantics.FfpLighting.FfpFogSelection.disabled => "FfpFogDisabled{}")
+        structs (Dxmt9Semantics.FfpLighting.FfpFogSelection.tableFog => "FfpTableFog" ["FfpFogKind"],
+                 Dxmt9Semantics.FfpLighting.FfpFogSelection.vertexFog => "FfpVertexFog" ["FfpFogKind"])
     , ""
     , "// Proved D3D9 shader loop-count clamp & IFC/BREAKC LLVM fcmp mapping"
     , "// (ShaderControlFlowSemantics.lean, R-VERIF-36)."
@@ -468,10 +540,8 @@ def emitShaderSemanticsHeader : String :=
     , "    1u, 2u, 1u, 3u, 4u, 14u, 5u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u"
     , "}};"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t d3dCompareControlToLlvmFcmp("
-    , "    std::uint32_t rawControl) noexcept {"
-    , "  return kD3dCompareControlToLlvmFcmp[rawControl & 0xfu];"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderControlFlow.d3dCompareControlToLlvmFcmp
+        as "d3dCompareControlToLlvmFcmp" (rawControl : "std::uint32_t") -> "std::uint32_t"
     , ""
     , "// Proved FFP vertex skinning, point-sprite & point-scale Tier-2 ADTs"
     , "// (FfpSkinningPointSemantics.lean, R-VERIF-37)."
@@ -484,19 +554,14 @@ def emitShaderSemanticsHeader : String :=
     , "using VertexBlendPlan ="
     , "    std::variant<VertexBlendDisabled, VertexBlendIndexedRigid, VertexBlendWeighted>;"
     , ""
-    , "[[nodiscard]] inline constexpr VertexBlendPlan resolveVertexBlendPlan("
-    , "    std::uint32_t rawVertexBlend, bool indexedBlendEnable, bool hasBlendWeight,"
-    , "    bool hasBlendIndices) noexcept {"
-    , "  if (rawVertexBlend == 256u /* D3DVBF_0WEIGHTS */) {"
-    , "    if (indexedBlendEnable && hasBlendIndices) return VertexBlendIndexedRigid{};"
-    , "    return VertexBlendDisabled{};"
-    , "  }"
-    , "  if (rawVertexBlend >= 1u && rawVertexBlend <= 3u && hasBlendWeight) {"
-    , "    return VertexBlendWeighted{static_cast<std::uint8_t>(rawVertexBlend),"
-    , "                               indexedBlendEnable && hasBlendIndices};"
-    , "  }"
-    , "  return VertexBlendDisabled{};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpSkinningPoint.resolveVertexBlendPlan
+        as "resolveVertexBlendPlan"
+        (rawVertexBlend : "std::uint32_t", indexedBlendEnable : "bool",
+         hasBlendWeight : "bool", hasBlendIndices : "bool") -> "VertexBlendPlan"
+        ctors (Dxmt9Semantics.FfpSkinningPoint.VertexBlendPlan.disabled => "VertexBlendDisabled{}",
+               Dxmt9Semantics.FfpSkinningPoint.VertexBlendPlan.indexedRigid0Weight => "VertexBlendIndexedRigid{}")
+        structs (Dxmt9Semantics.FfpSkinningPoint.VertexBlendPlan.weighted => "VertexBlendWeighted"
+                   ["std::uint8_t", "bool"])
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.FfpSkinningPoint.blendMatrixUploadCount
         as "blendMatrixUploadCount"
@@ -574,17 +639,10 @@ def emitShaderSemanticsHeader : String :=
         ctors (Dxmt9Semantics.ShaderAluParity.ExppLoweringMode.sm1FourComponent => "ExppLoweringMode::Sm1FourComponent",
                Dxmt9Semantics.ShaderAluParity.ExppLoweringMode.sm2ScalarExp2 => "ExppLoweringMode::Sm2ScalarExp2")
     , ""
-    , "// Proved D3D9 SM-version-dependent shader output [0, 1] saturation policy"
-    , "// (ShaderAluParitySemantics.lean). outputSemanticOrd matches dxmt9::ir::OutputSemantic"
-    , "// (1=Color, 4=SecondaryColor, 5=Fog)."
-    , "[[nodiscard]] inline constexpr bool shouldSaturateShaderOutput("
-    , "    bool isVertex, std::uint32_t shaderMajor, std::uint8_t outputSemanticOrd) noexcept {"
-    , "  if (isVertex) {"
-    , "    return shaderMajor < 3u &&"
-    , "           (outputSemanticOrd == 1u || outputSemanticOrd == 4u || outputSemanticOrd == 5u);"
-    , "  }"
-    , "  return shaderMajor == 1u && outputSemanticOrd == 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderAluParity.shouldSaturateShaderOutputOrd
+        as "shouldSaturateShaderOutput"
+        (isVertex : "bool", shaderMajor : "std::uint32_t",
+         outputSemanticOrd : "std::uint8_t") -> "bool"
     , ""
     , "// ============================================================================"
     , "// F-SHADER-2.2..2.3: Texture Sampling Projection, Controls & DSX/DSY Polarity"
@@ -593,33 +651,132 @@ def emitShaderSemanticsHeader : String :=
     , "inline constexpr int kDsxScreenPolarity = 1;"
     , "inline constexpr int kDsyScreenPolarity = 1;"
     , ""
-    , "// Unified projective-divide predicate across Standalone SSA-MSL, Runtime-MSL,"
-    , "// and Direct AIR (D3dbcTexSampleSemantics.lean, F-SHADER-2.2)."
-    , "[[nodiscard]] inline constexpr bool shouldProjectTextureCoord("
-    , "    bool isProjectKind, bool projectedFlag, bool isCube) noexcept {"
-    , "  return (projectedFlag || isProjectKind) && !isCube;"
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbcTexSample.shouldProjectTextureCoordFlat
+        as "shouldProjectTextureCoord"
+        (isProjectKind : "bool", projectedFlag : "bool", isCube : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbcTexSample.sampleCoordLaneCountOrd
+        as "sampleCoordLaneCount" (coreTextureType : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbcTexSample.stageAllowsTexOpOrd
+        as "stageAllowsTexOp" (isPixelStage : "bool", texOpOrdinal : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.D3dbcTexSample.resolveTexControlsOrdinal
+        as "resolveTexControlsOrdinal"
+        (shaderMajor : "std::uint32_t", controls : "std::uint32_t") -> "std::uint8_t"
+    , ""
+    , "// ============================================================================"
+    , "// F-SHADER-4.2..4.3: Direct Constant Banks, Buffer Slots & ABI Sampler Masks"
+    , "// ============================================================================"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.vsDirectBankForReg
+        as "vsDirectBankForReg" (reg : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.vsDirectBankStartReg
+        as "vsDirectBankStartReg" (bank : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.vsDirectBankRegCount
+        as "vsDirectBankRegCount" (bank : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.vsDirectBankLocalOffset
+        as "vsDirectBankLocalOffset" (reg : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.vsDirectBankMetalSlot
+        as "vsDirectBankMetalSlot" (bank : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.vsDirectBankFullMask
+        as "vsDirectBankFullMask" (bank : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.psDirectBankMetalSlot
+        as "psDirectBankMetalSlot" (bank : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , "struct VsBankUploadDecision {"
+    , "  bool useDummy = true;"
+    , "  bool needUpload = false;"
+    , "  std::uint32_t floatCount = 0u;"
+    , "  std::size_t uploadBytes = 0u;"
+    , "};"
+    , ""
+    , "[[nodiscard]] inline constexpr std::uint32_t highestBitPos32(std::uint32_t mask) noexcept {"
+    , "  return mask == 0u ? 0u : (32u - static_cast<std::uint32_t>(std::countl_zero(mask)));"
     , "}"
     , ""
-    , "// Coordinate lane count for core::TextureType ordinals: 0=TwoD, 1=Cube, 2=Volume, 3=Array2D."
-    , "[[nodiscard]] inline constexpr std::uint32_t sampleCoordLaneCount("
-    , "    std::uint32_t coreTextureType) noexcept {"
-    , "  return (coreTextureType == 0u || coreTextureType == 3u) ? 2u : 3u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.decideVsBankUpload
+        as "decideVsBankUpload"
+        (bankUsedMask : "std::uint32_t", bankStaleMask : "std::uint32_t",
+         indexedOrUnknown : "bool", bankEverWritten : "bool",
+         sliceValidInEpoch : "bool", uploadedBytes : "std::size_t") -> "VsBankUploadDecision"
+        using (Dxmt9Semantics.ShaderBankAbi.highestBitPos32 => "highestBitPos32")
+        structs (Dxmt9Semantics.ShaderBankAbi.VsBankUploadDecision.mk => "VsBankUploadDecision"
+                   ["bool", "bool", "std::uint32_t", "std::size_t"])
     , ""
-    , "// Stage gating for D3DBC texture opcodes: 0=TEX, 1=TEXLDL, 2=TEXLDD."
-    , "[[nodiscard]] inline constexpr bool stageAllowsTexOp("
-    , "    bool isPixelStage, std::uint32_t texOpOrdinal) noexcept {"
-    , "  return isPixelStage || texOpOrdinal == 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.decideVsDirectBankUpload
+        as "decideVsDirectBankUpload"
+        (bank : "std::uint32_t", bankUsedMask : "std::uint32_t", bankStaleMask : "std::uint32_t",
+         indexedOrUnknown : "bool", bankEverWritten : "bool",
+         sliceValidInEpoch : "bool", uploadedBytes : "std::size_t") -> "VsBankUploadDecision"
+        using (Dxmt9Semantics.ShaderBankAbi.vsDirectBankRegCount => "vsDirectBankRegCount",
+               Dxmt9Semantics.ShaderBankAbi.highestBitPos32 => "highestBitPos32")
+        structs (Dxmt9Semantics.ShaderBankAbi.VsBankUploadDecision.mk => "VsBankUploadDecision"
+                   ["bool", "bool", "std::uint32_t", "std::size_t"])
     , ""
-    , "// SM2+ TEX instruction-control decoder (R-CORE-SHADER-2.16 / F-SHADER-2.2)."
-    , "// Returns SampleKind ordinal (0=Plain, 1=Project, 2=Bias), or 0xFFu on fail-closed reject."
-    , "[[nodiscard]] inline constexpr std::uint8_t resolveTexControlsOrdinal("
-    , "    std::uint32_t shaderMajor, std::uint32_t controls) noexcept {"
-    , "  if (shaderMajor < 2u) return 0u;"
-    , "  if (controls <= 2u) return static_cast<std::uint8_t>(controls);"
-    , "  return 0xFFu;"
-    , "}"
+    , "enum class MslBufferRole : std::uint8_t {"
+    , "  VsConsts = 0u,"
+    , "  VsIntConsts = 1u,"
+    , "  VsBank = 2u,"
+    , "  RawStream = 3u,"
+    , "  FfpVs = 4u,"
+    , "  DrawVolatile = 5u,"
+    , "  PsConsts = 6u,"
+    , "  PsIntConsts = 7u,"
+    , "  PsBank = 8u,"
+    , "  FfpPs = 9u,"
+    , "  SamplerLodBias = 10u,"
+    , "  FsVolatile = 11u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.mslVsStreamSlot
+        as "mslVsStreamSlot" (stream : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.canonicalBufferSlot
+        as "canonicalBufferSlot"
+        (isVs : "bool", role : "MslBufferRole", idx : "std::uint32_t") -> "std::optional<std::uint32_t>"
+        using (Dxmt9Semantics.ShaderBankAbi.vsDirectBankMetalSlot => "vsDirectBankMetalSlot",
+               Dxmt9Semantics.ShaderBankAbi.mslVsStreamSlot => "mslVsStreamSlot",
+               Dxmt9Semantics.ShaderBankAbi.psDirectBankMetalSlot => "psDirectBankMetalSlot")
+        ctors (Dxmt9Semantics.ShaderBankAbi.MslBufferRole.vsConsts => "MslBufferRole::VsConsts",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.vsIntConsts => "MslBufferRole::VsIntConsts",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.vsBank => "MslBufferRole::VsBank",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.rawStream => "MslBufferRole::RawStream",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.ffpVs => "MslBufferRole::FfpVs",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.drawVolatile => "MslBufferRole::DrawVolatile",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.psConsts => "MslBufferRole::PsConsts",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.psIntConsts => "MslBufferRole::PsIntConsts",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.psBank => "MslBufferRole::PsBank",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.ffpPs => "MslBufferRole::FfpPs",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.samplerLodBias => "MslBufferRole::SamplerLodBias",
+               Dxmt9Semantics.ShaderBankAbi.MslBufferRole.fsVolatile => "MslBufferRole::FsVolatile")
+    , ""
+    , "struct RuntimeAbiSamplerMasks {"
+    , "  std::uint16_t usedSamplerMask = 0u;"
+    , "  std::uint16_t sampledDepthTextureMask = 0u;"
+    , "  std::uint16_t sampledDepthUsedMask = 0u;"
+    , "  std::uint16_t shadowCompareUsedMask = 0u;"
+    , "  std::uint16_t halfSampleSafeMask = 0u;"
+    , "  std::uint16_t fetch4SamplerMask = 0u;"
+    , "  bool usesSamplerLodBias = false;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ShaderBankAbi.computeRuntimeAbiSamplerMasks
+        as "computeRuntimeAbiSamplerMasks"
+        (isPixelStage : "bool", rawUsedMask : "std::uint16_t", rawHalfSafe : "std::uint16_t",
+         rawDepth : "std::uint16_t", rawShadow : "std::uint16_t", rawFetch4 : "std::uint16_t",
+         fusedTileMask : "std::uint16_t", ctxLodBias : "bool") -> "RuntimeAbiSamplerMasks"
+        using (Dxmt9Semantics.AirCacheFp16.normalizeHalfSampleSafeMask => "normalizeHalfSampleSafeMask",
+               Dxmt9Semantics.AirCacheFp16.normalizeSampledDepthMask => "normalizeSampledDepthMask")
+        structs (Dxmt9Semantics.ShaderBankAbi.RuntimeAbiSamplerMasks.mk => "RuntimeAbiSamplerMasks"
+                   ["std::uint16_t", "std::uint16_t", "std::uint16_t", "std::uint16_t",
+                    "std::uint16_t", "std::uint16_t", "bool"])
     , ""
     , "// ============================================================================"
     , "// F-SHADER-5.1: Tight-Coupled D3DBC -> SSA IR Lowering SSOT"
@@ -676,11 +833,9 @@ def emitOptTablesHeader : String :=
     , sampleRow true
     , "}};"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMask("
-    , "    bool is3d, bool mayCompareZ, bool needsW) noexcept {"
-    , "  return kSampleTexCoordMaskTable[is3d ? 1u : 0u][mayCompareZ ? 1u : 0u]"
-    , "                                 [needsW ? 1u : 0u];"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.sampleTexDemandedCoordMask
+        as "sampleTexDemandedCoordMask"
+        (is3d : "bool", mayCompareZ : "bool", needsW : "bool") -> "std::uint8_t"
     , ""
     , "// Proved SM 1.x pre-ABI unresolved-sampler-aware coordinate/derivative demand masks"
     , "// (OptSemantics.lean, R-VERIF-28.1). declaredTexType uses core::TextureType ordinals"
@@ -695,35 +850,49 @@ def emitOptTablesHeader : String :=
          hasAbiContract : "bool", declaredTexType : "std::uint32_t") -> "bool"
         using (Dxmt9Semantics.Opt.isSm1UnresolvedSampler => "isSm1UnresolvedSampler")
     , ""
-    , "[[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMaskEx("
-    , "    bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract,"
-    , "    std::uint32_t declaredTexType, bool mayCompareZ, bool needsW) noexcept {"
-    , "  return sampleTexDemandedCoordMask("
-    , "      effectiveSampleTexIs3d(isPixelStage, shaderMajor, hasAbiContract, declaredTexType),"
-    , "      mayCompareZ, needsW);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.sampleTexDemandedCoordMaskEx
+        as "sampleTexDemandedCoordMaskEx"
+        (isPixelStage : "bool", shaderMajor : "std::uint32_t", hasAbiContract : "bool",
+         declaredTexType : "std::uint32_t", mayCompareZ : "bool", needsW : "bool") -> "std::uint8_t"
+        using (Dxmt9Semantics.Opt.effectiveSampleTexIs3d => "effectiveSampleTexIs3d",
+               Dxmt9Semantics.Opt.sampleTexDemandedCoordMask => "sampleTexDemandedCoordMask")
     , ""
-    , "[[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMaskFull("
-    , "    bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract,"
-    , "    std::uint32_t declaredTexType, bool abiShadowCompareBit, bool preserveShadowCompareZ,"
-    , "    std::uint32_t sampleKind, bool projected, bool hasExplicitBiasOrLod) noexcept {"
-    , "  const bool mayCompareZ ="
-    , "      isPixelStage && declaredTexType == 0u &&"
-    , "      (hasAbiContract ? abiShadowCompareBit : preserveShadowCompareZ);"
-    , "  const bool needsProjectW = (projected || sampleKind == 1u) && declaredTexType != 1u;"
-    , "  const bool needsInlineLodW = (sampleKind == 2u || sampleKind == 4u) && !hasExplicitBiasOrLod;"
-    , "  return sampleTexDemandedCoordMaskEx("
-    , "      isPixelStage, shaderMajor, hasAbiContract, declaredTexType, mayCompareZ,"
-    , "      needsProjectW || needsInlineLodW);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.sampleTexDemandedCoordMaskFull
+        as "sampleTexDemandedCoordMaskFull"
+        (isPixelStage : "bool", shaderMajor : "std::uint32_t", hasAbiContract : "bool",
+         declaredTexType : "std::uint32_t", abiShadowCompareBit : "bool",
+         preserveShadowCompareZ : "bool", sampleKind : "std::uint32_t",
+         projected : "bool", hasExplicitBiasOrLod : "bool") -> "std::uint8_t"
+        using (Dxmt9Semantics.Opt.sampleTexDemandedCoordMaskEx => "sampleTexDemandedCoordMaskEx")
     , ""
-    , "[[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedDerivMaskEx("
-    , "    bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract,"
-    , "    std::uint32_t declaredTexType) noexcept {"
-    , "  return effectiveSampleTexIs3d(isPixelStage, shaderMajor, hasAbiContract, declaredTexType)"
-    , "             ? 0x7u"
-    , "             : 0x3u;"
-    , "}"
+    , "enum class OptDemandPassKind : std::uint8_t {"
+    , "  Splat = 0u,"
+    , "  Dce = 1u,"
+    , "  VaryingLiveness = 2u,"
+    , "  AirOps = 3u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.preserveShadowCompareZForPass
+        as "preserveShadowCompareZForPass" (pass : "OptDemandPassKind") -> "bool"
+        ctors (Dxmt9Semantics.Opt.OptDemandPassKind.splat => "OptDemandPassKind::Splat",
+               Dxmt9Semantics.Opt.OptDemandPassKind.dce => "OptDemandPassKind::Dce",
+               Dxmt9Semantics.Opt.OptDemandPassKind.varyingLiveness => "OptDemandPassKind::VaryingLiveness",
+               Dxmt9Semantics.Opt.OptDemandPassKind.airOps => "OptDemandPassKind::AirOps")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.sampleTexDemandedCoordMaskForPass
+        as "sampleTexDemandedCoordMaskForPass"
+        (pass : "OptDemandPassKind", isPixelStage : "bool", shaderMajor : "std::uint32_t",
+         hasAbiContract : "bool", declaredTexType : "std::uint32_t",
+         abiShadowCompareBit : "bool", sampleKind : "std::uint32_t",
+         projected : "bool", hasExplicitBiasOrLod : "bool") -> "std::uint8_t"
+        using (Dxmt9Semantics.Opt.sampleTexDemandedCoordMaskFull => "sampleTexDemandedCoordMaskFull",
+               Dxmt9Semantics.Opt.preserveShadowCompareZForPass => "preserveShadowCompareZForPass")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.sampleTexDemandedDerivMaskEx
+        as "sampleTexDemandedDerivMaskEx"
+        (isPixelStage : "bool", shaderMajor : "std::uint32_t",
+         hasAbiContract : "bool", declaredTexType : "std::uint32_t") -> "std::uint8_t"
+        using (Dxmt9Semantics.Opt.effectiveSampleTexIs3d => "effectiveSampleTexIs3d")
     , ""
     , "// Proved WriteMaskMerge shadow table [innerMask][outerMask] (R-VERIF-28.1)."
     , "// Value is 1u iff (innerMask & ~outerMask) == 0."
@@ -731,10 +900,9 @@ def emitOptTablesHeader : String :=
     ] ++ shadowRows ++
     [ "}};"
     , ""
-    , "[[nodiscard]] inline constexpr bool writeMaskShadowsInner("
-    , "    std::uint8_t innerMask, std::uint8_t outerMask) noexcept {"
-    , "  return kWriteMaskShadowTable[innerMask & 0xfu][outerMask & 0xfu] != 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.writeMaskShadowsInnerNat
+        as "writeMaskShadowsInner"
+        (innerMask : "std::uint8_t", outerMask : "std::uint8_t") -> "bool"
     , ""
     , "// Proved integer Pow(x, k) strength reduction kind for k in 0..16 (R-VERIF-28.3)."
     , "// Only sound on Metal when base x is proven >= 0.0f."
@@ -752,13 +920,87 @@ def emitOptTablesHeader : String :=
     , s!"    {powCols}"
     , "}};"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.classifyPowStrengthReduceOrd
+        as "classifyPowStrengthReduceOrd"
+        (expNat : "std::uint32_t") -> "std::uint8_t"
+    , ""
     , "[[nodiscard]] inline constexpr PowStrengthReduceKind classifyPowStrengthReduce("
     , "    std::uint32_t expNat) noexcept {"
-    , "  if (expNat >= kPowStrengthReduceKindTable.size()) {"
-    , "    return PowStrengthReduceKind::Keep;"
-    , "  }"
-    , "  return static_cast<PowStrengthReduceKind>(kPowStrengthReduceKindTable[expNat]);"
+    , "  return static_cast<PowStrengthReduceKind>(classifyPowStrengthReduceOrd(expNat));"
     , "}"
+    , ""
+    , "// ============================================================================"
+    , "// Unified `Vlk` Interval Abstract Interpretation Kernel (R-VERIF-28.2 / SSOT)"
+    , "// ============================================================================"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.f32BitsGe1e6
+        as "f32BitsGe1e6" (b : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.f32BitsGe0
+        as "f32BitsGe0" (b : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.f32BitsLe1
+        as "f32BitsLe1" (b : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.mkVlk
+        as "mkVlk" (lb : "std::uint8_t", ubLe1 : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkLb
+        as "vlkLb" (v : "std::uint8_t") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkUbLe1
+        as "vlkUbLe1" (v : "std::uint8_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkFromConstF32Bits
+        as "vlkFromConstF32Bits" (b : "std::uint32_t") -> "std::uint8_t"
+        using (Dxmt9Semantics.Opt.f32BitsGe1e6 => "f32BitsGe1e6",
+               Dxmt9Semantics.Opt.f32BitsGe0 => "f32BitsGe0",
+               Dxmt9Semantics.Opt.f32BitsLe1 => "f32BitsLe1",
+               Dxmt9Semantics.Opt.mkVlk => "mkVlk")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkJoin
+        as "vlkJoin" (a : "std::uint8_t", b : "std::uint8_t") -> "std::uint8_t"
+        using (Dxmt9Semantics.Opt.vlkLb => "vlkLb",
+               Dxmt9Semantics.Opt.vlkUbLe1 => "vlkUbLe1",
+               Dxmt9Semantics.Opt.mkVlk => "mkVlk")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkSatisfiesGe0
+        as "vlkSatisfiesGe0" (v : "std::uint8_t") -> "bool"
+        using (Dxmt9Semantics.Opt.vlkLb => "vlkLb")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkSatisfiesGe1e6
+        as "vlkSatisfiesGe1e6" (v : "std::uint8_t") -> "bool"
+        using (Dxmt9Semantics.Opt.vlkLb => "vlkLb")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkSatisfiesLe1
+        as "vlkSatisfiesLe1" (v : "std::uint8_t") -> "bool"
+        using (Dxmt9Semantics.Opt.vlkUbLe1 => "vlkUbLe1")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkSatisfiesUnit01
+        as "vlkSatisfiesUnit01" (v : "std::uint8_t") -> "bool"
+        using (Dxmt9Semantics.Opt.vlkLb => "vlkLb",
+               Dxmt9Semantics.Opt.vlkUbLe1 => "vlkUbLe1")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkTransferUnary
+        as "vlkTransferUnary"
+        (unaryOpOrd : "std::uint32_t", srcVlk : "std::uint8_t") -> "std::uint8_t"
+        using (Dxmt9Semantics.Opt.vlkLb => "vlkLb")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkTransferBinary
+        as "vlkTransferBinary"
+        (binOpOrd : "std::uint32_t", lhsVlk : "std::uint8_t", rhsVlk : "std::uint8_t",
+         sameOperand : "bool", lhsIsConstOne : "bool") -> "std::uint8_t"
+        using (Dxmt9Semantics.Opt.vlkLb => "vlkLb",
+               Dxmt9Semantics.Opt.vlkUbLe1 => "vlkUbLe1",
+               Dxmt9Semantics.Opt.mkVlk => "mkVlk")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.vlkTransferTernary
+        as "vlkTransferTernary"
+        (ternOpOrd : "std::uint32_t", aVlk : "std::uint8_t", bVlk : "std::uint8_t",
+         cVlk : "std::uint8_t", sameAB : "bool") -> "std::uint8_t"
+        using (Dxmt9Semantics.Opt.vlkLb => "vlkLb",
+               Dxmt9Semantics.Opt.vlkUbLe1 => "vlkUbLe1",
+               Dxmt9Semantics.Opt.vlkJoin => "vlkJoin")
     , ""
     , "}  // namespace dxmt9::ir::generated"
     ]

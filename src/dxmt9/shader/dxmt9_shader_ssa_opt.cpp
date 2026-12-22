@@ -43,7 +43,7 @@ using ::dxmt9::util::Overloaded;
 namespace {
 
 std::vector<u8> computeIrDemandedLaneMasksWithCfg(const IrModule& mod, const CfgAnalysis& cfg,
-                                                  bool preserveShadowCompareZ) {
+                                                  generated::OptDemandPassKind pass) {
   std::vector<u8> demanded(mod.instructions.size(), 0u);
   if (mod.blocks.empty() || mod.instructions.empty()) {
     return demanded;
@@ -80,10 +80,9 @@ std::vector<u8> computeIrDemandedLaneMasksWithCfg(const IrModule& mod, const Cfg
     const bool abiShadowBit =
         hasAbi && samplerIndex < 16u &&
         ((mod.abiContract->shadowCompareUsedMask & (1u << samplerIndex)) != 0u);
-    return generated::sampleTexDemandedCoordMaskFull(
-        isPixelStage, mod.major, hasAbi, static_cast<std::uint32_t>(tt), abiShadowBit,
-        preserveShadowCompareZ, static_cast<std::uint32_t>(st.kind), st.projected,
-        st.biasOrLod.has_value());
+    return generated::sampleTexDemandedCoordMaskForPass(
+        pass, isPixelStage, mod.major, hasAbi, static_cast<std::uint32_t>(tt), abiShadowBit,
+        static_cast<std::uint32_t>(st.kind), st.projected, st.biasOrLod.has_value());
   };
   auto sampleDerivMask = [&](const SampleTex& st) noexcept -> u8 {
     core::TextureType tt = core::TextureType::TwoD;
@@ -243,7 +242,7 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
     }
     // Negative zero (-0.0f) has sign bit 1 and is not bit-exact non-negative
     // (e.g. abs(-0.0f) = +0.0f != -0.0f); keep ub = -0.0f but omit lb.
-    if (val == 0.0f && std::signbit(val)) {
+    if (!generated::f32BitsGe0(std::bit_cast<u32>(val)) && val == 0.0f) {
       return {std::nullopt, val};
     }
     return {val, val};
@@ -459,14 +458,158 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
       inst.payload);
 }
 
+u8 provenVlkForLaneImpl(const IrModule& mod, ValueId v, u8 lane, int depth,
+                       std::array<u32, 16>& visited, u32 visitedCount) noexcept {
+  if (depth > 12 || !v.valid() || v.id >= mod.instructions.size()) {
+    return 0u;
+  }
+  const auto& inst = mod.instructions[v.id];
+  if (inst.dead || !inst.type.isFloat() || lane >= inst.type.lanes) {
+    return 0u;
+  }
+  auto rec = [&](ValueId src, u8 srcLane) noexcept -> u8 {
+    return provenVlkForLaneImpl(mod, src, srcLane, depth + 1, visited, visitedCount);
+  };
+  return std::visit(
+      Overloaded{
+          [&](const ConstFloat& c) noexcept -> u8 {
+            return generated::vlkFromConstF32Bits(std::bit_cast<u32>(c.value));
+          },
+          [&](const ConstFloat4& c) noexcept -> u8 {
+            return generated::vlkFromConstF32Bits(std::bit_cast<u32>(c.value[lane]));
+          },
+          [&](const LoadConstFloat& lcf) noexcept -> u8 {
+            if (lcf.relAddr.has_value() || mod.hasRuntimeConstWrites) {
+              return 0u;
+            }
+            const auto it = mod.defFloats.find(lcf.index);
+            if (it == mod.defFloats.end()) {
+              return 0u;
+            }
+            return generated::vlkFromConstF32Bits(std::bit_cast<u32>(it->second[lane]));
+          },
+          [&](const Swizzle& swz) noexcept -> u8 {
+            if (lane >= swz.outLanes || !swz.src.valid() || swz.src.id >= mod.instructions.size()) {
+              return 0u;
+            }
+            const u8 sl = (mod.instructions[swz.src.id].type.lanes == 1u) ? 0u : swz.lanes[lane];
+            return rec(swz.src, sl);
+          },
+          [&](const ExtractLane& ex) noexcept -> u8 { return rec(ex.src, ex.lane); },
+          [&](const ConstructVec& cv) noexcept -> u8 {
+            if (lane >= cv.count) return 0u;
+            return rec(cv.elems[lane], 0u);
+          },
+          [&](const WriteMaskMerge& wm) noexcept -> u8 {
+            const ValueId src = ((wm.mask & (1u << lane)) != 0u) ? wm.value : wm.base;
+            return rec(src, lane);
+          },
+          [&](const UnaryOp& u) noexcept -> u8 {
+            const u8 srcVlk =
+                (u.op == UnaryKind::Sqrt || u.op == UnaryKind::Rsq || u.op == UnaryKind::Rcp)
+                    ? rec(u.src, lane)
+                    : 0u;
+            return generated::vlkTransferUnary(static_cast<u32>(u.op), srcVlk);
+          },
+          [&](const BinaryOp& bin) noexcept -> u8 {
+            switch (bin.op) {
+              case BinaryKind::Slt:
+              case BinaryKind::Sge:
+                return generated::vlkTransferBinary(static_cast<u32>(bin.op), 0u, 0u, false, false);
+              case BinaryKind::Dp2:
+              case BinaryKind::Dp3:
+              case BinaryKind::Dp4:
+                return generated::vlkTransferBinary(static_cast<u32>(bin.op), 0u, 0u,
+                                                    bin.lhs == bin.rhs, false);
+              case BinaryKind::Mul:
+              case BinaryKind::Add:
+              case BinaryKind::Max:
+              case BinaryKind::Min:
+                return generated::vlkTransferBinary(static_cast<u32>(bin.op), rec(bin.lhs, lane),
+                                                    rec(bin.rhs, lane), bin.lhs == bin.rhs, false);
+              case BinaryKind::Sub: {
+                const bool lhsIsOne = isConstOneAt(mod, bin.lhs, lane);
+                const u8 rhsVlk = lhsIsOne ? rec(bin.rhs, lane) : 0u;
+                return generated::vlkTransferBinary(static_cast<u32>(bin.op), 0u, rhsVlk, false,
+                                                    lhsIsOne);
+              }
+              default:
+                return 0u;
+            }
+          },
+          [&](const TernaryOp& t) noexcept -> u8 {
+            switch (t.op) {
+              case TernaryKind::Dp2Add:
+                return generated::vlkTransferTernary(static_cast<u32>(t.op), 0u, 0u,
+                                                     rec(t.c, lane), t.a == t.b);
+              case TernaryKind::Mad: {
+                const u8 cv = rec(t.c, lane);
+                if (generated::vlkLb(cv) == 0u) return 0u;
+                const bool sameAB = (t.a == t.b);
+                const u8 av = sameAB ? 0u : rec(t.a, lane);
+                const u8 bv = sameAB ? 0u : rec(t.b, lane);
+                return generated::vlkTransferTernary(static_cast<u32>(t.op), av, bv, cv, sameAB);
+              }
+              case TernaryKind::Lrp: {
+                const u8 av = rec(t.a, lane);
+                if (!generated::vlkSatisfiesUnit01(av)) return 0u;
+                return generated::vlkTransferTernary(static_cast<u32>(t.op), av, rec(t.b, lane),
+                                                     rec(t.c, lane), false);
+              }
+              case TernaryKind::Select:
+              case TernaryKind::Cmp:
+              case TernaryKind::Cnd:
+                return generated::vlkTransferTernary(static_cast<u32>(t.op), 0u, rec(t.b, lane),
+                                                     rec(t.c, lane), false);
+              default:
+                return 0u;
+            }
+          },
+          [&](const Phi& phi) noexcept -> u8 {
+            if (phi.incoming.empty() || visitedCount >= visited.size()) {
+              return 0u;
+            }
+            for (u32 i = 0u; i < visitedCount; ++i) {
+              if (visited[i] == v.id) {
+                return 0u;
+              }
+            }
+            visited[visitedCount] = v.id;
+            const u32 nextCount = visitedCount + 1u;
+            u8 acc = provenVlkForLaneImpl(mod, phi.incoming[0].second, lane, depth + 1, visited,
+                                          nextCount);
+            if (acc == 0u) {
+              return 0u;
+            }
+            for (std::size_t i = 1u; i < phi.incoming.size(); ++i) {
+              acc = generated::vlkJoin(
+                  acc, provenVlkForLaneImpl(mod, phi.incoming[i].second, lane, depth + 1, visited,
+                                            nextCount));
+              if (acc == 0u) {
+                return 0u;
+              }
+            }
+            return acc;
+          },
+          [](const auto&) noexcept -> u8 { return 0u; },
+      },
+      inst.payload);
+}
+
+u8 provenVlkForLane(const IrModule& mod, ValueId v, u8 lane, int depth = 0) noexcept {
+  std::array<u32, 16> visited{};
+  return provenVlkForLaneImpl(mod, v, lane, depth, visited, 0u);
+}
+
 }  // namespace
 
-std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveShadowCompareZ) {
+std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod,
+                                           generated::OptDemandPassKind pass) {
   if (mod.blocks.empty() || mod.instructions.empty()) {
     return std::vector<u8>(mod.instructions.size(), 0u);
   }
   const CfgAnalysis cfg = analyzeCfg(mod);
-  return computeIrDemandedLaneMasksWithCfg(mod, cfg, preserveShadowCompareZ);
+  return computeIrDemandedLaneMasksWithCfg(mod, cfg, pass);
 }
 
 FloatInterval provenIntervalForLane(const IrModule& mod, ValueId v, u8 lane, int depth) noexcept {
@@ -488,13 +631,21 @@ bool isProvenLowerBoundAtLeast(const IrModule& mod, ValueId v, u8 laneMask,
   if (inst.dead || !inst.type.isFloat() || inst.type.lanes == 0u) {
     return false;
   }
+  const bool useVlkGe0 = (minBound == 0.0f && !std::signbit(minBound));
+  const bool useVlkGe1e6 = (minBound == 1.0e-6f);
   bool checkedAny = false;
   for (u8 c = 0u; c < inst.type.lanes && c < 4u; ++c) {
     if ((laneMask & (1u << c)) == 0u) continue;
     checkedAny = true;
-    const FloatInterval iv = provenIntervalForLane(mod, v, c, 0);
-    if (!iv.lb || *iv.lb < minBound) {
-      return false;
+    if (useVlkGe0) {
+      if (!generated::vlkSatisfiesGe0(provenVlkForLane(mod, v, c, 0))) return false;
+    } else if (useVlkGe1e6) {
+      if (!generated::vlkSatisfiesGe1e6(provenVlkForLane(mod, v, c, 0))) return false;
+    } else {
+      const FloatInterval iv = provenIntervalForLane(mod, v, c, 0);
+      if (!iv.lb || *iv.lb < minBound) {
+        return false;
+      }
     }
   }
   return checkedAny;
@@ -509,13 +660,18 @@ bool isProvenUpperBoundAtMost(const IrModule& mod, ValueId v, u8 laneMask,
   if (inst.dead || !inst.type.isFloat() || inst.type.lanes == 0u) {
     return false;
   }
+  const bool useVlkLe1 = (maxBound == 1.0f);
   bool checkedAny = false;
   for (u8 c = 0u; c < inst.type.lanes && c < 4u; ++c) {
     if ((laneMask & (1u << c)) == 0u) continue;
     checkedAny = true;
-    const FloatInterval iv = provenIntervalForLane(mod, v, c, 0);
-    if (!iv.ub || *iv.ub > maxBound) {
-      return false;
+    if (useVlkLe1) {
+      if (!generated::vlkSatisfiesLe1(provenVlkForLane(mod, v, c, 0))) return false;
+    } else {
+      const FloatInterval iv = provenIntervalForLane(mod, v, c, 0);
+      if (!iv.ub || *iv.ub > maxBound) {
+        return false;
+      }
     }
   }
   return checkedAny;
@@ -533,8 +689,7 @@ bool isProvenUnit01(const IrModule& mod, ValueId v, u8 laneMask) noexcept {
   for (u8 c = 0u; c < inst.type.lanes && c < 4u; ++c) {
     if ((laneMask & (1u << c)) == 0u) continue;
     checkedAny = true;
-    const FloatInterval iv = provenIntervalForLane(mod, v, c, 0);
-    if (!iv.lb || *iv.lb < 0.0f || !iv.ub || *iv.ub > 1.0f) {
+    if (!generated::vlkSatisfiesUnit01(provenVlkForLane(mod, v, c, 0))) {
       return false;
     }
   }
@@ -1787,7 +1942,8 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
 
   // Pass 2C: Splat / uniform-lane reduction for Float32 vector lane-wise ops.
   if (opts.enableAlgebraicSimplification) {
-    const std::vector<u8> demanded = computeIrDemandedLaneMasksWithCfg(mod, cfg, true);
+    const std::vector<u8> demanded =
+        computeIrDemandedLaneMasksWithCfg(mod, cfg, generated::OptDemandPassKind::Splat);
     struct ChasedFloatOp {
       bool isConst = false;
       u32 constBits = 0u;
@@ -2407,7 +2563,8 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
   // Eliminates unused vector lanes across WriteMaskMerge / ConstructVec before
   // Pass 4 DCE so dead `.zw` UV math or unused alpha calculations disappear.
   if (opts.enableDce && opts.enableAlgebraicSimplification) {
-    const std::vector<u8> demanded = computeIrDemandedLaneMasksWithCfg(mod, cfg, true);
+    const std::vector<u8> demanded =
+        computeIrDemandedLaneMasksWithCfg(mod, cfg, generated::OptDemandPassKind::Dce);
     std::vector<ValueId> laneReplace(mod.instructions.size(), ValueId{});
     ValueId zeroF32Id{};
     bool createdZeroF32 = false;
@@ -2633,7 +2790,8 @@ IrOptStats optimizeSsaIrWithTrace(IrModule& mod, OptTranslationTrace& outTrace,
   std::vector<u32> originPreId;
   std::vector<u32> postToPreBlock;
   const IrOptStats stats = optimizeSsaIrTracked(mod, opts, &originPreId, &postToPreBlock);
-  const std::vector<u8> demandedPost = computeIrDemandedLaneMasks(mod);
+  const std::vector<u8> demandedPost =
+      computeIrDemandedLaneMasks(mod, generated::OptDemandPassKind::Dce);
   const std::vector<std::vector<u32>> domPre = computeIrDominators(preIr);
   outTrace.fastMath = fastMath;
   outTrace.optTraceV1Text =
