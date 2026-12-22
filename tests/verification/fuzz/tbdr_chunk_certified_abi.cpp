@@ -632,13 +632,13 @@ std::uint32_t runStage1KernelsMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrCh
     const std::uint32_t dirty = rng.nextU32(1u << 20);
     const std::uint32_t sampled = rng.nextU32(1u << 20);
     const std::uint32_t activeFused = rng.nextU32(1u << 20);
-    const std::uint32_t activeWriteCount = rng.nextU32(4u);
+    const std::uint32_t pendingSamp = rng.nextU32(1u << 20);
     const std::uint32_t effDirty = generated::tbdrEffectiveTexDirtyMask(dirty, deferredMask);
     const std::uint32_t effSamp = generated::tbdrEffectiveSampledMask(sampled, activeFused);
     if ((effDirty & generated::kTbdrAllTexSlotsMask) != effDirty) return 51u;
     const bool needSamp =
-        generated::tbdrNeedSampledMask(effDirty, activeWriteCount, deferredMask);
-    if (effDirty == 0u && activeWriteCount == 0u && deferredMask == 0u && needSamp) return 51u;
+        generated::tbdrNeedSampledMask(effDirty, pendingSamp, deferredMask);
+    if (effDirty == 0u && pendingSamp == 0u && deferredMask == 0u && needSamp) return 51u;
 
     const std::uint32_t consumed = generated::tbdrConsumeDeferredHazardSlots(deferredMask, effSamp);
     const std::uint32_t rem = generated::tbdrRemainingDeferredHazardMask(deferredMask, effSamp);

@@ -336,8 +336,7 @@ private theorem evalIrBlock_phi_step_sound (O : ExtOracle) (mm : MathMode) (env 
           · simp only [hi, hd, Bool.false_eq_true, ↓reduceIte, hp, Option.some.injEq] at hRes
             subst hRes
             have hPM := hPhiAllMatch idx hMem
-            simp only [hi, hd, Bool.false_eq_true, ↓reduceIte, hp, hMap, Bool.and_eq_true,
-                       beq_iff_eq] at hPM
+            simp only [hi, hd, Bool.false_eq_true, ↓reduceIte, hp, hMap, Bool.and_eq_true] at hPM
             cases hAF : airPhis.find? (fun ai => ai.result == some airId) with
             | none => simp [hAF] at hPM
             | some ai =>
@@ -365,9 +364,9 @@ private theorem evalIrBlock_phi_step_sound (O : ExtOracle) (mm : MathMode) (env 
                       airId airInc airPair.1 (beq_iff_eq.mp (by simpa using List.find?_some hAF)) hAop
                       (by simp [hAirF]) with ⟨airSt2, hAE2, hAV2⟩
                   rw [hAirPhiEq] at hAE2; cases hAE2
-                  rw [hIrV, hAV2, hPM.1]
+                  rw [hIrV, hAV2]
                   have hPreV := hSim.val_match irV hIrVIn airPair.1 hEdge.1.1
-                  rw [hPreV, hEdge.1.2, hEdge.2]
+                  rw [hPreV, hEdge.1.2]
               | _ => simp [hAop] at hPM
   · -- vlk_ok
     intro id lane

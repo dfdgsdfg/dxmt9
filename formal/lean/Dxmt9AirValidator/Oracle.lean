@@ -17,6 +17,8 @@ def bitsNegZeroF32 : F32Bits := 0x80000000
 def bitsOneF32 : F32Bits := 0x3f800000
 def bitsNegOneF32 : F32Bits := 0xbf800000
 def bitsHalfF32 : F32Bits := 0x3f000000
+def bitsNegHalfF32 : F32Bits := 0xbf000000
+def bitsNegThreeHalvesF32 : F32Bits := 0xbfc00000
 def bitsThreeF32 : F32Bits := 0x40400000
 def bitsOneE6F32 : F32Bits := 0x358637bd
 def bitsFltMaxF32 : F32Bits := 0x7f7fffff
@@ -308,6 +310,10 @@ structure LawfulOracle (O : ExtOracle) : Prop where
   fsub_negZero : ∀ fm x, O.fbin .sub fm bitsNegZeroF32 x = O.fneg x
   exp_as_exp2 : ∀ fm x, O.fexp x = O.fexp2 (O.fbin .mul fm x bitsLog2EF32)
   pow_half : ∀ fm a, O.powD3d9 fm a bitsHalfF32 = O.fsqrt (O.fabs a)
+  pow_neg_half : ∀ fm a, O.powD3d9 fm a bitsNegHalfF32 = O.frsq (O.fabs a)
+  pow_neg_three_halves : ∀ fm a,
+    let r := O.frsq (O.fabs a)
+    O.powD3d9 fm a bitsNegThreeHalvesF32 = O.fbin .mul fm (O.fbin .mul fm r r) r
   pow_nonzero_const : ∀ k, k ≠ bitsZeroF32 → k ≠ bitsNegZeroF32 →
     isNaNBits k = false → O.fcmp .oeq k bitsZeroF32 = false
   fast_rcp_ge1e6 : ∀ x, O.isGe1e6 x = true →

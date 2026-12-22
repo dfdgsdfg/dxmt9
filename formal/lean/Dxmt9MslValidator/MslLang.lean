@@ -31,6 +31,8 @@ inductive MslUnaryOp where
 inductive MslBinaryOp where
   | ir (op : BinaryKind)
   | powHalf
+  | powNegHalf
+  | powNegThreeHalves
   | powNoZeroGuard
   | powSafe
   deriving DecidableEq, Repr, BEq, Inhabited
@@ -158,6 +160,10 @@ def evalMslBinaryLane (O : ExtOracle) (mm : MathMode) (op : MslBinaryOp)
   let fm := (mm == .fastMath)
   match op, a, b with
   | .powHalf, .vF32 x, _ => .vF32 (O.fsqrt (O.fabs x))
+  | .powNegHalf, .vF32 x, _ => .vF32 (O.frsq (O.fabs x))
+  | .powNegThreeHalves, .vF32 x, _ =>
+    let r := O.frsq (O.fabs x)
+    .vF32 (O.fbin .mul fm (O.fbin .mul fm r r) r)
   | .powNoZeroGuard, .vF32 x, .vF32 y => .vF32 (O.fexp2 (O.fbin .mul fm y (O.flog2 x)))
   | .powSafe, x, .vF32 y =>
     if O.fcmp .oeq y bitsZeroF32 then .vF32 bitsOneF32

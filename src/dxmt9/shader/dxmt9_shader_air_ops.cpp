@@ -234,6 +234,7 @@ bool AirEmitState::isNarrowableInst(u32 id) const noexcept {
                         },
                         [](const ConstructVec&) { return true; },
                         [](const WriteMaskMerge&) { return true; },
+                        [](const Phi&) { return true; },
                         [](const auto&) { return false; },
                     },
                     inst.payload);
@@ -284,9 +285,24 @@ void AirEmitState::computeNarrowPlans() {
 
   // Monotone fixpoint closure: ensure every operand's `effectiveLaneMask` is a
   // bitwise superset of every lane mask that `emitBody()` will request from it.
-  // Any non-narrowable consumer (including `Phi`, `CastF32ToF16`, `FloatToInt`,
-  // vector-bool comparisons/selects, `StoreOutput`, `StoreScratch`) demands the
-  // full IR mask of its operands so `Phi` edges and non-narrowed ops stay exact.
+  // Narrowable `Phi` nodes unify `effectiveLaneMask` across the Phi and all of
+  // its incoming operands so every edge carries an identical LLVM vector type
+  // with zero extra shuffles. Any non-narrowable consumer (including
+  // `CastF32ToF16`, `FloatToInt`, vector-bool comparisons/selects,
+  // `StoreOutput`, `StoreScratch`) demands the full IR mask of its operands.
+  std::vector<std::vector<u32>> phiConsumers(n);
+  for (u32 i = 0u; i < n; ++i) {
+    const auto& inst = mod.instructions[i];
+    if (inst.dead || !isNarrowableInst(i)) continue;
+    if (const auto* p = std::get_if<Phi>(&inst.payload)) {
+      for (const auto& [_, val] : p->incoming) {
+        if (val.valid() && val.id < n && !mod.instructions[val.id].dead) {
+          phiConsumers[val.id].push_back(i);
+        }
+      }
+    }
+  }
+
   std::queue<u32> wl;
   std::vector<bool> inQueue(n, false);
   for (u32 i = 0u; i < n; ++i) {
@@ -295,6 +311,13 @@ void AirEmitState::computeNarrowPlans() {
       inQueue[i] = true;
     }
   }
+
+  auto enqueue = [&](u32 id) {
+    if (!inQueue[id]) {
+      inQueue[id] = true;
+      wl.push(id);
+    }
+  };
 
   auto requireOpMask = [&](ValueId v, u8 wantMask) {
     if (!v.valid() || v.id >= n || mod.instructions[v.id].dead || wantMask == 0u) return;
@@ -307,9 +330,9 @@ void AirEmitState::computeNarrowPlans() {
     const u8 next = normalizeMask(v.id, static_cast<u8>(cur | clamped));
     if (next != cur) {
       effectiveLaneMask[v.id] = next;
-      if (!inQueue[v.id]) {
-        inQueue[v.id] = true;
-        wl.push(v.id);
+      enqueue(v.id);
+      for (u32 phiId : phiConsumers[v.id]) {
+        enqueue(phiId);
       }
     }
   };
@@ -425,8 +448,28 @@ void AirEmitState::computeNarrowPlans() {
               }
             },
             [&](const Phi& p) {
-              for (const auto& [_, val] : p.incoming) {
-                requireOpMask(val, fullMaskForInst(val.id));
+              if (isNarrowableInst(idx)) {
+                u8 unified = eff;
+                for (const auto& [_, val] : p.incoming) {
+                  if (val.valid() && val.id < n && !mod.instructions[val.id].dead) {
+                    unified = static_cast<u8>(unified | effectiveLaneMask[val.id]);
+                  }
+                }
+                unified = normalizeMask(idx, unified);
+                if (unified != eff) {
+                  effectiveLaneMask[idx] = unified;
+                  enqueue(idx);
+                  for (u32 phiId : phiConsumers[idx]) {
+                    enqueue(phiId);
+                  }
+                }
+                for (const auto& [_, val] : p.incoming) {
+                  requireOpMask(val, unified);
+                }
+              } else {
+                for (const auto& [_, val] : p.incoming) {
+                  requireOpMask(val, fullMaskForInst(val.id));
+                }
               }
             },
             [&](const StoreOutput& so) { requireOpMask(so.value, fullMaskForInst(so.value.id)); },
@@ -1770,17 +1813,25 @@ void AirEmitState::emitBody() {
                     break;
                   case BinaryKind::Pow: {
                     bool rhsIsHalf = false;
+                    bool rhsIsNegHalf = false;
+                    bool rhsIsNegThreeHalves = false;
                     bool rhsIsNonZeroConst = false;
                     if (const auto* rhsInst = mod.getInst(bin.rhs)) {
                       if (const auto* cf = std::get_if<ConstFloat>(&rhsInst->payload)) {
                         rhsIsHalf = (cf->value == 0.5f);
+                        rhsIsNegHalf = (cf->value == -0.5f);
+                        rhsIsNegThreeHalves = (cf->value == -1.5f);
                         rhsIsNonZeroConst = (cf->value != 0.0f && !std::isnan(cf->value));
                       } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
                         rhsIsHalf = (eff != 0u);
+                        rhsIsNegHalf = (eff != 0u);
+                        rhsIsNegThreeHalves = (eff != 0u);
                         rhsIsNonZeroConst = (eff != 0u);
                         for (u8 k = 0u; k < 4u; ++k) {
                           if ((eff & (1u << k)) != 0u) {
                             if (cf4->value[k] != 0.5f) rhsIsHalf = false;
+                            if (cf4->value[k] != -0.5f) rhsIsNegHalf = false;
+                            if (cf4->value[k] != -1.5f) rhsIsNegThreeHalves = false;
                             if (cf4->value[k] == 0.0f || std::isnan(cf4->value[k])) {
                               rhsIsNonZeroConst = false;
                             }
@@ -1793,6 +1844,18 @@ void AirEmitState::emitBody() {
                           emitCall(bbIdx, intrinsicFnIndices["air.fabs" + suffix], true, {a});
                       irValToLlvmVal[instIdx] = emitCall(
                           bbIdx, intrinsicFnIndices["air.fast_sqrt" + suffix], true, {absA});
+                    } else if (rhsIsNegHalf) {
+                      const u32 absA =
+                          emitCall(bbIdx, intrinsicFnIndices["air.fabs" + suffix], true, {a});
+                      irValToLlvmVal[instIdx] = emitCall(
+                          bbIdx, intrinsicFnIndices["air.fast_rsqrt" + suffix], true, {absA});
+                    } else if (rhsIsNegThreeHalves) {
+                      const u32 absA =
+                          emitCall(bbIdx, intrinsicFnIndices["air.fabs" + suffix], true, {a});
+                      const u32 r = emitCall(bbIdx, intrinsicFnIndices["air.fast_rsqrt" + suffix],
+                                             true, {absA});
+                      const u32 r2 = emitBinop(bbIdx, kBinopMul, r, r, true);
+                      irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopMul, r2, r, true);
                     } else {
                       const u32 lg =
                           emitCall(bbIdx, intrinsicFnIndices["air.fast_log2" + suffix], true, {a});

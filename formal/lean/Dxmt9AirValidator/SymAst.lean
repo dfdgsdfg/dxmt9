@@ -496,6 +496,110 @@ def mkSqrt (a : SymS) : SymS :=
   | .un .fabs x => .bin .pow x (sF32 bitsHalfF32)
   | _ => .un .fsqrt a
 
+def mkRsq (a : SymS) : SymS :=
+  match a with
+  | .un .fabs x => .bin .pow x (sF32 bitsNegHalfF32)
+  | _ => .un .frsq a
+
+def mkFmul (mm : MathMode) (fm : Bool) (a b : SymS) : SymS :=
+  if fm == (mm == .fastMath) then
+    match a, b with
+    | .bin (.fbin .mul fm1) (.bin .pow x1 (.leaf (.f32 e1))) (.bin .pow x2 (.leaf (.f32 e2))),
+      .bin .pow x3 (.leaf (.f32 e3)) =>
+      if fm1 == fm && x1 = x2 && x2 = x3 &&
+         e1 = bitsNegHalfF32 && e2 = bitsNegHalfF32 && e3 = bitsNegHalfF32 then
+        .bin .pow x1 (sF32 bitsNegThreeHalvesF32)
+      else .bin (.fbin .mul fm) a b
+    | _, _ => .bin (.fbin .mul fm) a b
+  else .bin (.fbin .mul fm) a b
+
+theorem evalSymS_mkRsq (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (a : SymS) :
+    evalSymS O mm env irE scAt (mkRsq a) =
+      evalSymS O mm env irE scAt (.un .frsq a) := by
+  unfold mkRsq
+  cases a with
+  | un uop x =>
+    cases uop <;> try rfl
+    simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary]
+    cases evalSymS O mm env irE scAt x with
+    | vF32 v =>
+      have hp := hL.pow_neg_half (mm == .fastMath) v
+      cases h0 : O.fcmp .oeq bitsNegHalfF32 bitsZeroF32 <;>
+        simp [ExtOracle.powD3d9, h0] at hp ⊢ <;> exact hp
+    | _ =>
+      have hNH := hL.pow_nonzero_const bitsNegHalfF32 (by decide) (by decide) (by decide)
+      simp [hNH]
+  | _ => rfl
+
+theorem evalSymS_mkFmul (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (fm : Bool) (a b : SymS) :
+    evalSymS O mm env irE scAt (mkFmul mm fm a b) =
+      evalSymS O mm env irE scAt (.bin (.fbin .mul fm) a b) := by
+  unfold mkFmul
+  by_cases hfm : (fm == (mm == .fastMath)) = true
+  · simp only [hfm, ↓reduceIte]
+    have hfmEq : fm = (mm == .fastMath) := beq_iff_eq.mp hfm
+    subst hfmEq
+    cases a with
+    | bin op1 l1 r1 =>
+      cases op1 with
+      | fbin fop1 fm1 =>
+        cases fop1 <;> try rfl
+        cases l1 with
+        | bin opL x1 e1 =>
+          cases opL <;> try rfl
+          cases e1 with
+          | leaf le1 =>
+            cases le1 with
+            | f32 ev1 =>
+              cases r1 with
+              | bin opR x2 e2 =>
+                cases opR <;> try rfl
+                cases e2 with
+                | leaf le2 =>
+                  cases le2 with
+                  | f32 ev2 =>
+                    cases b with
+                    | bin opB x3 e3 =>
+                      cases opB <;> try rfl
+                      cases e3 with
+                      | leaf le3 =>
+                        cases le3 with
+                        | f32 ev3 =>
+                          dsimp only
+                          by_cases hc :
+                              (fm1 == (mm == .fastMath) && decide (x1 = x2) && decide (x2 = x3) &&
+                               decide (ev1 = bitsNegHalfF32) && decide (ev2 = bitsNegHalfF32) &&
+                               decide (ev3 = bitsNegHalfF32)) = true
+                          · simp only [hc, ↓reduceIte]
+                            simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+                            rcases hc with ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩
+                            have hNH := hL.pow_nonzero_const bitsNegHalfF32 (by decide) (by decide) (by decide)
+                            have hNTH := hL.pow_nonzero_const bitsNegThreeHalvesF32 (by decide) (by decide) (by decide)
+                            simp only [evalSymS, evalSymLeaf, evalSymBinary, hNH, hNTH,
+                              Bool.false_eq_true, ↓reduceIte]
+                            cases evalSymS O mm env irE scAt x1 with
+                            | vF32 v =>
+                              simp only [hL.pow_neg_half (mm == .fastMath) v,
+                                hL.pow_neg_three_halves (mm == .fastMath) v]
+                            | _ => rfl
+                          · simp only [hc, Bool.false_eq_true, ↓reduceIte]
+                        | _ => rfl
+                      | _ => rfl
+                    | _ => rfl
+                  | _ => rfl
+                | _ => rfl
+              | _ => rfl
+            | _ => rfl
+          | _ => rfl
+        | _ => rfl
+      | _ => rfl
+    | _ => rfl
+  · simp only [hfm, Bool.false_eq_true, ↓reduceIte]
+
 def mkFround : SymS → SymS
   | .un .fround x => .un .fround x
   | .un .ffloor x => .un .ffloor x

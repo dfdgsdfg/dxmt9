@@ -3845,6 +3845,132 @@ int main(int argc, char** argv) {
         dxmt9c_buffer_release(dynVb);
         std::printf("PASS: direct-wire-prog-vs-nooverwrite-unaligned-slice-override\n");
       }
+      {
+        // Track 1 end-to-end GPU test: fragmentless depth-only draw
+        // (RS_COLORWRITEENABLE = 0) followed by a color draw after mutating
+        // PS float const (c0), PsConstB (b0 / FsVolatile), and binding a
+        // previously-unused deferred texture/sampler. Must not leak stale
+        // PS state and deferred texture/sampler must wake up cleanly.
+        Fixture flFx;
+        auto* ds = dxmt9c_device_create_depth_stencil(flFx.device, kSize, kSize, 75, 0, 0, 1,
+                                                      nullptr, nullptr);
+        auto* tex = dxmt9c_device_create_texture_shared(flFx.device, 1, 1, 1, 0, 21, 1,
+                                                        nullptr, nullptr);
+        check(ds && tex, "fragmentless elision test resources");
+        auto writeTexColor = [&](unsigned rgba) {
+          D9CLockedRect lr{};
+          check(dxmt9c_texture_lock_rect(tex, 0, &lr, nullptr, 0) == 0 && lr.bits,
+                "fragmentless tex lock");
+          std::memcpy(lr.bits, &rgba, sizeof(rgba));
+          check(dxmt9c_texture_unlock_rect(tex, 0) == 0, "fragmentless tex unlock");
+        };
+        writeTexColor(0xff00ff00u);  // GREEN
+
+        // ps_2_0: dcl v0; if b0; mov oC0, v0; else; mov oC0, c0; endif; end
+        // for fragmentless -> color c0/b0 wakeup, plus separate texld PS for deferred tex/samp wakeup.
+        // Uses FFP XYZRHW VS (kNull) matching FVF=0x144 so Vtx::color -> v0 and (u,v) -> t0.
+        const std::array<unsigned, 15> psBoolCode{0xffff0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                                  0x01000028, 0xe0e40800, 0x02000001, 0x800f0800,
+                                                  0x90e40000, 0x0000002a, 0x02000001, 0x800f0800,
+                                                  0xa0e40000, 0x0000002b, 0x0000ffff};
+        const std::array<unsigned, 15> psTex0{0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
+                                              0x0200001f, 0x90000000, 0xa00f0800, 0x03000042,
+                                              0x800f0000, 0xb0e40000, 0xa0e40800, 0x02000001,
+                                              0x800f0800, 0x80e40000, 0xffff};
+        auto* psBool = dxmt9c_device_create_pixel_shader(flFx.device, psBoolCode.data(), nullptr);
+        auto* psTex = dxmt9c_device_create_pixel_shader(flFx.device, psTex0.data(), nullptr);
+        check(psBool && psTex, "fragmentless elision test shaders");
+
+        struct Vtx {
+          float x, y, z, rhw;
+          unsigned color;
+          float u, v;
+        };
+        auto quadVerts = []() {
+          auto s = arraySection(25, std::array<Vtx, 3>{{{-1, -1, .5f, 1, 0xffff0000u, 0, 0},
+                                                        {33, -1, .5f, 1, 0xffff0000u, 2, 0},
+                                                        {-1, 33, .5f, 1, 0xffff0000u, 0, 2}}});
+          s.elementSize = 1;
+          s.count = s.bytes.size();
+          return s;
+        };
+
+        Wire w;
+        bind(w, flFx);
+        const auto dsH = w.handle(ds->wireIdentity);
+        const auto psBoolH = w.handle(psBool->wireIdentity);
+        w.record(28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1u, dsH}),
+                                section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+                                arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                    {{0, 1, kNull, 0}, {1, 1, psBoolH, 0}}}),
+                                section(1, D9CCommandChunkWireRenderState{174u, 1u})}));
+        clear(w, 3, 0xff102030u);
+
+        // Set initial PS c0 = blue, b0 = 0, and draw color stripe 0..4 -> blue.
+        std::vector<std::byte> cb;
+        append(cb, D9CCommandChunkWireSetConst{0, 1});
+        append(cb, std::array<float, 4>{0.0f, 0.0f, 1.0f, 1.0f});
+        w.record(17, cb);
+        cb.clear();
+        append(cb, D9CCommandChunkWireSetConst{0, 1});
+        append(cb, 0u);
+        w.record(19, cb);
+        w.record(28, state({}, {section(10, D9CRect{0, 0, 4, int(kSize)})}));
+        D9CCommandChunkWireDrawHeader dh{};
+        dh.primitiveType = 4;
+        dh.primitiveCount = 1;
+        dh.stride = sizeof(Vtx);
+        w.record(3, state(dh, {quadVerts()}));
+
+        // Fragmentless depth-only draw: mask color writes to 0, mutate c0 = yellow,
+        // b0 = 1, and bind tex onto slot 0 while psBool does NOT sample slot 0.
+        cb.clear();
+        append(cb, D9CCommandChunkWireSetConst{0, 1});
+        append(cb, std::array<float, 4>{1.0f, 1.0f, 0.0f, 1.0f});
+        w.record(17, cb);
+        cb.clear();
+        append(cb, D9CCommandChunkWireSetConst{0, 1});
+        append(cb, 1u);
+        w.record(19, cb);
+        const auto texH = w.handle(tex->wireIdentity);
+        w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{168u, 0u}),
+                                section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0}),
+                                section(10, D9CRect{4, 0, 6, int(kSize)})}));
+        w.record(3, state(dh, {quadVerts()}));
+
+        // Re-enable color writes and draw stripe 6..9 with psBool -> must see b0=1 (red v0).
+        w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{168u, 0xfu}),
+                                section(10, D9CRect{6, 0, 9, int(kSize)})}));
+        w.record(3, state(dh, {quadVerts()}));
+
+        // Flip b0=0 on stripe 9..12 (without re-uploading c0) -> must see yellow c0 set during fragmentless draw.
+        cb.clear();
+        append(cb, D9CCommandChunkWireSetConst{0, 1});
+        append(cb, 0u);
+        w.record(19, cb);
+        w.record(28, state({}, {section(10, D9CRect{9, 0, 12, int(kSize)})}));
+        w.record(3, state(dh, {quadVerts()}));
+
+        // Switch to psTex sampling slot 0 on stripe 12..16 -> deferred tex/sampler must wake up (green).
+        const auto psTexH = w.handle(psTex->wireIdentity);
+        w.record(28, state({}, {section(4, D9CCommandChunkWireShaderBinding{1, 1, psTexH, 0}),
+                                section(10, D9CRect{12, 0, 16, int(kSize)})}));
+        w.record(3, state(dh, {quadVerts()}));
+
+        flFx.submit(w);
+        const auto px = flFx.pixels();
+        pixel(px, 2, 8, 0xff0000ffu);   // blue (initial c0, b0=0)
+        pixel(px, 5, 8, 0xff102030u);   // clear color (fragmentless write masked)
+        pixel(px, 7, 8, 0xffff0000u);   // red (b0=1 woke up after fragmentless skip)
+        pixel(px, 10, 8, 0xffffff00u);  // yellow (c0 woke up after fragmentless skip)
+        pixel(px, 14, 8, 0xff00ff00u);  // green (deferred slot-0 tex/sampler woke up)
+
+        dxmt9c_shader_release(psTex);
+        dxmt9c_shader_release(psBool);
+        dxmt9c_texture_release(tex);
+        dxmt9c_surface_release(ds);
+        std::printf("PASS: direct-wire-fragmentless-elision-and-deferred-bind-wakeup\n");
+      }
     }
     return 0;
   } catch (const std::exception& e) {

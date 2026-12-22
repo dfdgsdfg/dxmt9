@@ -1276,6 +1276,7 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
           boundTexShapes_ = {};
           boundWritableTexMask_ = 0u;
           suppressedAliasTexMask_ = 0u;
+          deferredTexBindMask_ = 0u;
           tableTexInvalidated_ = true;
           lastTableTexEpoch_ = texEpoch;
         }
@@ -1367,6 +1368,11 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   hasBoundDepthState_ = false;
   lastBoundNoStencilIdx_ = 0xffu;
   lastBoundSamplerLodBias_ = false;
+  lastBoundFragmentlessDepthOnly_ = false;
+  hasBoundVsVolatile_ = false;
+  hasBoundFsVolatile_ = false;
+  deferredLodBiasDirty_ = false;
+  deferredFsVolatileDirty_ = false;
   lastStencilRef_ = 0;
   activeBoundPsoTileSamplers_.fill(0xffu);
   activeBoundPsoTileLogicalSlots_.fill(0xffu);
@@ -2268,6 +2274,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
           boundTexShapes_ = {};
           boundWritableTexMask_ = 0u;
           suppressedAliasTexMask_ = 0u;
+          deferredTexBindMask_ = 0u;
           tableTexInvalidated_ = true;
           lastTableTexEpoch_ = texEpoch;
         }

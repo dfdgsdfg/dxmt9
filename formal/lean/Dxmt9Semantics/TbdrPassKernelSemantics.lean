@@ -194,8 +194,8 @@ def tbdrEffectiveTexDirtyMask (texDirtyMask activeFusedMask : Nat) : Nat :=
   texDirtyMask ||| activeFusedMask
 
 def tbdrNeedSampledMask
-    (effectiveTexDirtyMask activeWriteCount deferredHazardMask : Nat) : Bool :=
-  (effectiveTexDirtyMask != 0 && activeWriteCount != 0) || (deferredHazardMask != 0)
+    (pendingTexMask pendingSampMask deferredHazardMask : Nat) : Bool :=
+  (pendingTexMask != 0) || (pendingSampMask != 0) || (deferredHazardMask != 0)
 
 def tbdrEffectiveSampledMask (rawSampledMask activeFusedMask : Nat) : Nat :=
   rawSampledMask &&& (kTbdrAllTexSlotsMask ^^^ (activeFusedMask &&& kTbdrAllTexSlotsMask))
@@ -250,11 +250,11 @@ theorem tbdr_pass_transition_revalidates_suppressed_and_writable
 theorem buggy_omitting_deferred_hazard_check_misses_raw_refuted :
     let deferred := 1 <<< 3
     let sampled := 1 <<< 3
-    tbdrNeedSampledMask 0 1 deferred = true ∧
+    tbdrNeedSampledMask 0 0 deferred = true ∧
     tbdrShouldDeferTexHazard false true false = true ∧
     tbdrConsumeDeferredHazardSlots deferred sampled = (1 <<< 3) ∧
     tbdrRemainingDeferredHazardMask deferred sampled = 0 ∧
-    (((0 != 0 && 1 != 0) : Bool) = false) := by
+    (((0 != 0 || 0 != 0) : Bool) = false) := by
   decide
 
 -- ============================================================================
@@ -791,5 +791,216 @@ theorem tbdrDrawFullscreenDepthEligible_requires_zalways
   intro h
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at h
   exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+-- ============================================================================
+-- Track 1: Fragmentless Depth-Only Elision & Lazy Texture/Sampler Binding
+-- ============================================================================
+
+def kTbdrFragSlotsMask : Nat := 0x0000ffff
+def kTbdrVertSlotsMask : Nat := 0x000f0000
+
+def tbdrShouldBindFragmentStage (fragmentlessDepthOnly : Bool) : Bool :=
+  !fragmentlessDepthOnly
+
+def tbdrActiveDrawSampledMask
+    (rawSampledMask activeFusedMask : Nat) (fragmentlessDepthOnly : Bool) : Nat :=
+  let stageMask := if fragmentlessDepthOnly then kTbdrVertSlotsMask else kTbdrAllTexSlotsMask
+  tbdrEffectiveSampledMask (rawSampledMask &&& stageMask) activeFusedMask
+
+def tbdrActiveSampBindMask (pendingSampMask activeDrawSampledMask : Nat) : Nat :=
+  (pendingSampMask &&& kTbdrAllTexSlotsMask) &&& (activeDrawSampledMask &&& kTbdrAllTexSlotsMask)
+
+def tbdrDeferredSampBindMask (pendingSampMask activeDrawSampledMask : Nat) : Nat :=
+  (pendingSampMask &&& kTbdrAllTexSlotsMask) &&&
+    (kTbdrAllTexSlotsMask ^^^ (activeDrawSampledMask &&& kTbdrAllTexSlotsMask))
+
+def tbdrActiveTexBindMask
+    (effectiveTexDirtyMask deferredTexBindMask activeDrawSampledMask boundWritableMask : Nat)
+    (activeWriteCount : Nat) : Nat :=
+  let pending := (effectiveTexDirtyMask ||| deferredTexBindMask) &&& kTbdrAllTexSlotsMask
+  let aliasCheck :=
+    if activeWriteCount != 0 then
+      (effectiveTexDirtyMask &&& boundWritableMask) &&& kTbdrAllTexSlotsMask
+    else 0
+  (pending &&& (activeDrawSampledMask &&& kTbdrAllTexSlotsMask)) ||| aliasCheck
+
+def tbdrDeferredTexBindMask
+    (effectiveTexDirtyMask deferredTexBindMask activeDrawSampledMask boundWritableMask : Nat)
+    (activeWriteCount : Nat) : Nat :=
+  let pending := (effectiveTexDirtyMask ||| deferredTexBindMask) &&& kTbdrAllTexSlotsMask
+  let active := tbdrActiveTexBindMask effectiveTexDirtyMask deferredTexBindMask
+    activeDrawSampledMask boundWritableMask activeWriteCount
+  pending &&& (kTbdrAllTexSlotsMask ^^^ active)
+
+private theorem kTbdrAllTexSlotsMask_testBit (i : Nat) (hi : i < 20) :
+    kTbdrAllTexSlotsMask.testBit i = true := by
+  have : ∀ k : Fin 20, kTbdrAllTexSlotsMask.testBit k.val = true := by decide
+  exact this ⟨i, hi⟩
+
+private theorem kTbdrAllTexSlotsMask_testBit_ge (i : Nat) (hi : 20 ≤ i) :
+    kTbdrAllTexSlotsMask.testBit i = false := by
+  have hlt : kTbdrAllTexSlotsMask < 2 ^ i := by
+    have h20 : kTbdrAllTexSlotsMask < 2 ^ 20 := by decide
+    exact Nat.lt_of_lt_of_le h20 (Nat.pow_le_pow_right (by decide) hi)
+  exact Nat.testBit_lt_two_pow hlt
+
+private theorem kTbdrFragSlotsMask_testBit_lt (i : Nat) (hi : i < 16) :
+    kTbdrFragSlotsMask.testBit i = true := by
+  have : ∀ k : Fin 16, kTbdrFragSlotsMask.testBit k.val = true := by decide
+  exact this ⟨i, hi⟩
+
+private theorem kTbdrFragSlotsMask_testBit_ge (i : Nat) (hi : 16 ≤ i) :
+    kTbdrFragSlotsMask.testBit i = false := by
+  have hlt : kTbdrFragSlotsMask < 2 ^ i := by
+    have h16 : kTbdrFragSlotsMask < 2 ^ 16 := by decide
+    exact Nat.lt_of_lt_of_le h16 (Nat.pow_le_pow_right (by decide) hi)
+  exact Nat.testBit_lt_two_pow hlt
+
+private theorem kTbdrVertSlotsMask_testBit_lt (i : Nat) (hi : i < 16) :
+    kTbdrVertSlotsMask.testBit i = false := by
+  have : ∀ k : Fin 16, kTbdrVertSlotsMask.testBit k.val = false := by decide
+  exact this ⟨i, hi⟩
+
+private theorem kTbdrVertSlotsMask_testBit_mid (i : Nat) (hlo : 16 ≤ i) (hhi : i < 20) :
+    kTbdrVertSlotsMask.testBit i = true := by
+  have : ∀ k : Fin 4, kTbdrVertSlotsMask.testBit (16 + k.val) = true := by decide
+  have := this ⟨i - 16, by omega⟩
+  simpa [show 16 + (i - 16) = i by omega] using this
+
+private theorem kTbdrVertSlotsMask_testBit_ge (i : Nat) (hi : 20 ≤ i) :
+    kTbdrVertSlotsMask.testBit i = false := by
+  have hlt : kTbdrVertSlotsMask < 2 ^ i := by
+    have h20 : kTbdrVertSlotsMask < 2 ^ 20 := by decide
+    exact Nat.lt_of_lt_of_le h20 (Nat.pow_le_pow_right (by decide) hi)
+  exact Nat.testBit_lt_two_pow hlt
+
+private theorem nat_eq_of_testBit_all {a b : Nat}
+    (h : ∀ i, a.testBit i = b.testBit i) : a = b :=
+  Nat.eq_of_testBit_eq h
+
+theorem tbdrActiveDrawSampledMask_fragmentless_preserves_vert_clears_frag
+    (raw fused : Nat) :
+    (tbdrActiveDrawSampledMask raw fused true &&& kTbdrFragSlotsMask) = 0 ∧
+    (tbdrActiveDrawSampledMask raw fused true &&& kTbdrVertSlotsMask) =
+      (raw &&& kTbdrVertSlotsMask) &&& (kTbdrAllTexSlotsMask ^^^ (fused &&& kTbdrAllTexSlotsMask)) := by
+  constructor
+  · apply nat_eq_of_testBit_all
+    intro i
+    simp only [tbdrActiveDrawSampledMask, tbdrEffectiveSampledMask, ↓reduceIte, Nat.testBit_and, Nat.zero_testBit]
+    by_cases h16 : i < 16
+    · simp [kTbdrVertSlotsMask_testBit_lt i h16]
+    · simp [kTbdrFragSlotsMask_testBit_ge i (by omega)]
+  · apply nat_eq_of_testBit_all
+    intro i
+    simp only [tbdrActiveDrawSampledMask, tbdrEffectiveSampledMask, ↓reduceIte, Nat.testBit_and]
+    cases kTbdrVertSlotsMask.testBit i <;> simp
+
+theorem tbdrActiveDrawSampledMask_color_eq_effective (raw fused : Nat) :
+    tbdrActiveDrawSampledMask raw fused false = tbdrEffectiveSampledMask raw fused := by
+  apply nat_eq_of_testBit_all
+  intro i
+  simp only [tbdrActiveDrawSampledMask, tbdrEffectiveSampledMask, Bool.false_eq_true, ↓reduceIte,
+    Nat.testBit_and, Nat.testBit_xor]
+  by_cases hi : i < 20
+  · simp [kTbdrAllTexSlotsMask_testBit i hi]
+  · simp [kTbdrAllTexSlotsMask_testBit_ge i (by omega)]
+
+theorem tbdrSampBind_partition (pending sampled : Nat) :
+    (tbdrActiveSampBindMask pending sampled &&& tbdrDeferredSampBindMask pending sampled) = 0 ∧
+    (tbdrActiveSampBindMask pending sampled ||| tbdrDeferredSampBindMask pending sampled) =
+      (pending &&& kTbdrAllTexSlotsMask) := by
+  constructor
+  · apply nat_eq_of_testBit_all
+    intro i
+    simp only [tbdrActiveSampBindMask, tbdrDeferredSampBindMask,
+      Nat.testBit_and, Nat.testBit_xor, Nat.zero_testBit]
+    by_cases hi : i < 20
+    · simp only [kTbdrAllTexSlotsMask_testBit i hi]
+      cases pending.testBit i <;> cases sampled.testBit i <;> rfl
+    · simp [kTbdrAllTexSlotsMask_testBit_ge i (by omega)]
+  · apply nat_eq_of_testBit_all
+    intro i
+    simp only [tbdrActiveSampBindMask, tbdrDeferredSampBindMask,
+      Nat.testBit_or, Nat.testBit_and, Nat.testBit_xor]
+    by_cases hi : i < 20
+    · simp only [kTbdrAllTexSlotsMask_testBit i hi]
+      cases pending.testBit i <;> cases sampled.testBit i <;> rfl
+    · simp [kTbdrAllTexSlotsMask_testBit_ge i (by omega)]
+
+theorem tbdrTexBind_partition_and_alias_safety
+    (eff defM sampled writable writeCount : Nat) :
+    (tbdrActiveTexBindMask eff defM sampled writable writeCount &&&
+      tbdrDeferredTexBindMask eff defM sampled writable writeCount) = 0 ∧
+    (tbdrActiveTexBindMask eff defM sampled writable writeCount |||
+      tbdrDeferredTexBindMask eff defM sampled writable writeCount) =
+      ((eff ||| defM) &&& kTbdrAllTexSlotsMask) ∧
+    (writeCount ≠ 0 →
+      (((eff &&& writable) &&& kTbdrAllTexSlotsMask) &&&
+        tbdrActiveTexBindMask eff defM sampled writable writeCount) =
+      ((eff &&& writable) &&& kTbdrAllTexSlotsMask)) := by
+  refine ⟨?_, ?_, ?_⟩
+  · apply nat_eq_of_testBit_all
+    intro i
+    simp only [tbdrDeferredTexBindMask, Nat.testBit_and, Nat.testBit_xor, Nat.zero_testBit]
+    by_cases hi : i < 20
+    · simp only [kTbdrAllTexSlotsMask_testBit i hi]
+      cases (tbdrActiveTexBindMask eff defM sampled writable writeCount).testBit i <;>
+        cases ((eff ||| defM) &&& kTbdrAllTexSlotsMask).testBit i <;> simp
+    · simp [kTbdrAllTexSlotsMask_testBit_ge i (by omega)]
+  · apply nat_eq_of_testBit_all
+    intro i
+    simp only [tbdrDeferredTexBindMask, Nat.testBit_or, Nat.testBit_and, Nat.testBit_xor]
+    by_cases hi : i < 20
+    · have hSub : (tbdrActiveTexBindMask eff defM sampled writable writeCount).testBit i = true →
+          ((eff ||| defM).testBit i) = true := by
+        unfold tbdrActiveTexBindMask
+        by_cases hwc : writeCount ≠ 0
+        · have hb : (writeCount != 0) = true := bne_iff_ne.mpr hwc
+          simp only [hb, ↓reduceIte, Nat.testBit_or, Nat.testBit_and, kTbdrAllTexSlotsMask_testBit i hi]
+          intro h
+          simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.and_true] at h ⊢
+          rcases h with ⟨h1, _⟩ | ⟨he, _⟩
+          · exact h1
+          · exact Or.inl he
+        · have h0 : writeCount = 0 := by omega
+          have hb : (writeCount != 0) = false := by simp [h0]
+          simp only [hb, Bool.false_eq_true, ↓reduceIte, Nat.testBit_or, Nat.testBit_and,
+            Nat.zero_testBit, Bool.or_false, kTbdrAllTexSlotsMask_testBit i hi]
+          intro h
+          simp only [Bool.and_eq_true, Bool.and_true] at h ⊢
+          exact h.1
+      simp only [kTbdrAllTexSlotsMask_testBit i hi, Bool.and_true]
+      cases hp : (eff ||| defM).testBit i
+      · cases ha : (tbdrActiveTexBindMask eff defM sampled writable writeCount).testBit i
+        · simp [Nat.testBit_or] at hp; simp [hp]
+        · have := hSub ha
+          simp [hp] at this
+      · simp [Nat.testBit_or] at hp
+        cases ha : (tbdrActiveTexBindMask eff defM sampled writable writeCount).testBit i <;>
+          simp [hp]
+    · unfold tbdrActiveTexBindMask
+      simp [Nat.testBit_or, Nat.testBit_and, kTbdrAllTexSlotsMask_testBit_ge i (by omega)]
+      split <;> simp [kTbdrAllTexSlotsMask_testBit_ge i (by omega)]
+  · intro hwc
+    apply nat_eq_of_testBit_all
+    intro i
+    have hb : (writeCount != 0) = true := bne_iff_ne.mpr hwc
+    simp only [tbdrActiveTexBindMask, hb, ↓reduceIte, Nat.testBit_and, Nat.testBit_or]
+    by_cases hi : i < 20
+    · simp only [kTbdrAllTexSlotsMask_testBit i hi]
+      cases eff.testBit i <;> cases writable.testBit i <;> simp
+    · simp [kTbdrAllTexSlotsMask_testBit_ge i (by omega)]
+
+theorem buggy_fragmentless_clears_vert_samplers_refuted :
+    tbdrActiveDrawSampledMask 0x10003 0 true = 0x10000 ∧
+    tbdrActiveDrawSampledMask 0x10003 0 true ≠ 0 := by
+  decide
+
+theorem buggy_defer_writable_alias_slot_refuted :
+    let eff := 1 <<< 2
+    let writable := 1 <<< 2
+    tbdrActiveTexBindMask eff 0 0 writable 1 = (1 <<< 2) ∧
+    tbdrDeferredTexBindMask eff 0 0 writable 1 = 0 := by
+  decide
 
 end Dxmt9Semantics.TbdrPassKernel

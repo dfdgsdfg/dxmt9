@@ -1037,6 +1037,221 @@ void testRoundElisionAndBoolMaskCache(id<MTLDevice> device) {
   }
 }
 
+void testNarrowedPhiAndPowNegHalfGpuParity(id<MTLDevice> device) {
+  auto countSubstr = [](std::string_view text, std::string_view needle) -> size_t {
+    size_t count = 0u;
+    size_t pos = 0u;
+    while ((pos = text.find(needle, pos)) != std::string_view::npos) {
+      ++count;
+      pos += needle.size();
+    }
+    return count;
+  };
+
+  const std::vector<u32> vsWords = {
+      0xfffe0300u,
+      makeInst(kD3DSIO_DCL, 2u),
+      0x80000000u,
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      0x80000005u,
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+
+  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x10aaull, vsWords),
+                                                                 true, DrawDesc{});
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  optimizeSsaIr(vsIr);
+  u32 texLoc = 0u;
+  for (const auto& od : vsIr.outputs) {
+    if (od.semantic == OutputSemantic::Texcoord) {
+      texLoc = od.locationIndex;
+      break;
+    }
+  }
+
+  // Build PS with:
+  // - 1-lane narrowed Phi (only .x demanded) and 2-lane narrowed Phi (only .xz demanded)
+  // - Pow(x, -0.5) and Pow(x, -1.5) (must emit air.fast_rsqrt, zero log2/exp2)
+  IrModule fsIr;
+  fsIr.stage = D3DShaderStage::Pixel;
+  fsIr.major = 3u;
+  fsIr.minor = 0u;
+  InputDecl in0{};
+  in0.id = InputId{0u};
+  in0.registerIndex = 0u;
+  in0.locationIndex = texLoc;
+  in0.semantic = InputSemantic::Texcoord;
+  in0.usage = 5u;
+  in0.usageIndex = 0u;
+  in0.type = ValueType::f32Ty(4u);
+  fsIr.inputs = {in0};
+  OutputDecl out0{};
+  out0.id = OutputId{0u};
+  out0.semantic = OutputSemantic::Color;
+  out0.type = ValueType::f32Ty(4u);
+  fsIr.outputs = {out0};
+
+  BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+  BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
+  BasicBlock b2{BlockId{2u}, "else", {}, Return{}};
+  BasicBlock b3{BlockId{3u}, "merge", {}, Return{}};
+  auto add = [&](BasicBlock& bb, ValueType ty, InstPayload p) -> ValueId {
+    const u32 id = static_cast<u32>(fsIr.instructions.size());
+    fsIr.instructions.push_back(
+        IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
+                      std::move(p)});
+    bb.instIndices.push_back(id);
+    return ValueId{id};
+  };
+  const ValueId v0 = add(b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+  const ValueId vx = add(b0, ValueType::f32Ty(1u), ExtractLane{v0, 0u});
+  const ValueId zero1 = add(b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+  const ValueId cond = add(b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, vx, zero1});
+  b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
+
+  const ValueId tA = add(b1, ValueType::f32Ty(4u), ConstFloat4{{4.0f, 99.0f, 16.0f, 88.0f}});
+  const ValueId tB = add(b1, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 77.0f, 4.0f, 66.0f}});
+  const ValueId tSum = add(b1, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, tA, tB});
+  b1.terminator = Branch{BlockId{3u}};
+
+  const ValueId eA = add(b2, ValueType::f32Ty(4u), ConstFloat4{{9.0f, 55.0f, 25.0f, 44.0f}});
+  const ValueId eB = add(b2, ValueType::f32Ty(4u), ConstFloat4{{0.0f, 33.0f, 0.0f, 22.0f}});
+  const ValueId eSum = add(b2, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, eA, eB});
+  b2.terminator = Branch{BlockId{3u}};
+
+  const ValueId phi1 = add(b3, ValueType::f32Ty(4u),
+                           Phi{{{BlockId{1u}, tA}, {BlockId{2u}, eA}}});
+  const ValueId phi2 = add(b3, ValueType::f32Ty(4u),
+                           Phi{{{BlockId{1u}, tSum}, {BlockId{2u}, eSum}}});
+  const ValueId p1x = add(b3, ValueType::f32Ty(1u), ExtractLane{phi1, 0u});
+  const ValueId p2x = add(b3, ValueType::f32Ty(1u), ExtractLane{phi2, 0u});
+  const ValueId p2z = add(b3, ValueType::f32Ty(1u), ExtractLane{phi2, 2u});
+  const ValueId expNH = add(b3, ValueType::f32Ty(1u), ConstFloat{-0.5f});
+  const ValueId expNTH = add(b3, ValueType::f32Ty(1u), ConstFloat{-1.5f});
+  const ValueId powNH = add(b3, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, p1x, expNH});
+  const ValueId powNTH = add(b3, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, p1x, expNTH});
+  const ValueId outV =
+      add(b3, ValueType::f32Ty(4u), ConstructVec{{powNH, powNTH, p2x, p2z}, 4u});
+  (void)add(b3, ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+  b3.terminator = Return{};
+  fsIr.blocks = {std::move(b0), std::move(b1), std::move(b2), std::move(b3)};
+  fsIr.structuredBody = {
+      IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {BlockNode{BlockId{2u}}}, BlockId{3u}},
+      BlockNode{BlockId{3u}},
+  };
+
+  check(verifyIr(fsIr).has_value(), "narrowed Phi + Pow(-0.5/-1.5) IR invalid");
+  const auto vsAir = emitSsaIrToMetallib(vsIr);
+  const auto fsRes = emitSsaIrToMetallibWithTrace(fsIr);
+  check(vsAir.has_value(), "narrowed Phi VS AIR emit failed");
+  check(fsRes.has_value(), "narrowed Phi FS AIR emit failed: " + (fsRes ? "" : fsRes.error()));
+  check(fsRes->emit.narrowedInstructionCount >= 4u,
+        "expected narrowed Phi + incoming ops (>= 4), got " +
+            std::to_string(fsRes->emit.narrowedInstructionCount));
+  check(countSubstr(fsRes->trace.traceV1Text, "CALL air.fast_rsqrt") == 2u,
+        "Pow(-0.5) and Pow(-1.5) must emit exactly 2 air.fast_rsqrt calls");
+  check(countSubstr(fsRes->trace.traceV1Text, "CALL air.fast_log2") == 0u &&
+            countSubstr(fsRes->trace.traceV1Text, "CALL air.fast_exp2") == 0u,
+        "Pow(-0.5) and Pow(-1.5) must emit zero log2/exp2 calls");
+
+  id<MTLLibrary> vsLib = loadMetallib(device, vsAir->metallibBytes, "phi/pow VS");
+  id<MTLLibrary> fsLib = loadMetallib(device, fsRes->emit.metallibBytes, "phi/pow FS");
+  MTLRenderPipelineDescriptor* psoDesc = [MTLRenderPipelineDescriptor new];
+  psoDesc.vertexFunction = [vsLib newFunctionWithName:@"vertexMain"];
+  psoDesc.fragmentFunction = [fsLib newFunctionWithName:@"fragmentMain"];
+  psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+  vd.attributes[0].format = MTLVertexFormatFloat4;
+  vd.attributes[0].offset = 0u;
+  vd.attributes[0].bufferIndex = 1u;
+  vd.attributes[1].format = MTLVertexFormatFloat4;
+  vd.attributes[1].offset = 16u;
+  vd.attributes[1].bufferIndex = 1u;
+  vd.layouts[1].stride = 32u;
+  vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  psoDesc.vertexDescriptor = vd;
+  NSError* pErr = nil;
+  id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:psoDesc
+                                                                          error:&pErr];
+  check(pso != nil, "phi/pow PSO failed: " +
+                        std::string(pErr ? [[pErr localizedDescription] UTF8String] : ""));
+
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                         width:4
+                                                        height:4
+                                                     mipmapped:NO];
+  rtDesc.usage = MTLTextureUsageRenderTarget;
+  rtDesc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> rt = [device newTextureWithDescriptor:rtDesc];
+
+  struct Vtx {
+    float pos[4];
+    float attr[4];
+  };
+  auto runDraw = [&](float flag) -> std::array<float, 4> {
+    const Vtx verts[3] = {
+        {{-1.0f, -1.0f, 0.0f, 1.0f}, {flag, 0.0f, 0.0f, 0.0f}},
+        {{3.0f, -1.0f, 0.0f, 1.0f}, {flag, 0.0f, 0.0f, 0.0f}},
+        {{-1.0f, 3.0f, 0.0f, 1.0f}, {flag, 0.0f, 0.0f, 0.0f}},
+    };
+    id<MTLBuffer> vbuf = [device newBufferWithBytes:verts
+                                             length:sizeof(verts)
+                                            options:MTLResourceStorageModeShared];
+    id<MTLCommandQueue> q = [device newCommandQueue];
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vbuf offset:0 atIndex:1];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "phi/pow draw CB failed");
+    std::array<float, 4> px{};
+    [rt getBytes:px.data()
+        bytesPerRow:4 * sizeof(float) * 4
+         fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+        mipmapLevel:0];
+    return px;
+  };
+
+  // Then branch: p1x = 4 -> 4^-0.5 = 0.5, 4^-1.5 = 0.125, p2x = 5, p2z = 20
+  const auto pxT = runDraw(1.0f);
+  check(std::fabs(pxT[0] - 0.5f) <= 1e-4f,
+        "Pow(4, -0.5) GPU parity mismatch: got " + std::to_string(pxT[0]) + "," +
+            std::to_string(pxT[1]) + "," + std::to_string(pxT[2]) + "," +
+            std::to_string(pxT[3]));
+  check(std::fabs(pxT[1] - 0.125f) <= 1e-4f, "Pow(4, -1.5) GPU parity mismatch");
+  check(std::fabs(pxT[2] - 5.0f) <= 1e-5f, "narrowed 2-lane Phi then .x mismatch");
+  check(std::fabs(pxT[3] - 20.0f) <= 1e-5f, "narrowed 2-lane Phi then .z mismatch");
+
+  // Else branch: p1x = 9 -> 9^-0.5 = 1/3, 9^-1.5 = 1/27, p2x = 9, p2z = 25
+  const auto pxE = runDraw(-1.0f);
+  check(std::fabs(pxE[0] - (1.0f / 3.0f)) <= 1e-4f, "Pow(9, -0.5) GPU parity mismatch");
+  check(std::fabs(pxE[1] - (1.0f / 27.0f)) <= 1e-4f, "Pow(9, -1.5) GPU parity mismatch");
+  check(std::fabs(pxE[2] - 9.0f) <= 1e-5f, "narrowed 2-lane Phi else .x mismatch");
+  check(std::fabs(pxE[3] - 25.0f) <= 1e-5f, "narrowed 2-lane Phi else .z mismatch");
+}
+
 void testFailClosedOnUnsupported() {
   IrModule invalid;
   const auto res = emitSsaIrToMetallib(invalid);
@@ -1064,6 +1279,7 @@ int main() {
       testSincosAndCmpFoldGpuParity(device);
       testPredicatedBoolAirCompileAndLoad(device);
       testRoundElisionAndBoolMaskCache(device);
+      testNarrowedPhiAndPowNegHalfGpuParity(device);
       std::cout << "dxmt9-shader-air-smoke-spec: PASS\n";
       return 0;
     } catch (const std::exception& e) {

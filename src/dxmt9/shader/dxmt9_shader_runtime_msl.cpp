@@ -1355,19 +1355,26 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                   break;
                 case BinaryKind::Pow: {
                   bool rhsIsHalf = false;
+                  bool rhsIsNegHalf = false;
+                  bool rhsIsNegThreeHalves = false;
                   bool rhsIsNonZeroConst = false;
                   if (const auto* rhsInst = mod.getInst(x.rhs)) {
                     if (const auto* cf = std::get_if<ConstFloat>(&rhsInst->payload)) {
                       rhsIsHalf = (cf->value == 0.5f);
+                      rhsIsNegHalf = (cf->value == -0.5f);
+                      rhsIsNegThreeHalves = (cf->value == -1.5f);
                       rhsIsNonZeroConst = (cf->value != 0.0f && !std::isnan(cf->value));
                     } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
-                      rhsIsHalf = (cf4->value[0] == 0.5f && cf4->value[1] == 0.5f &&
-                                   cf4->value[2] == 0.5f && cf4->value[3] == 0.5f);
+                      rhsIsHalf = true;
+                      rhsIsNegHalf = true;
+                      rhsIsNegThreeHalves = true;
                       rhsIsNonZeroConst = true;
                       for (float v : cf4->value) {
+                        if (v != 0.5f) rhsIsHalf = false;
+                        if (v != -0.5f) rhsIsNegHalf = false;
+                        if (v != -1.5f) rhsIsNegThreeHalves = false;
                         if (v == 0.0f || std::isnan(v)) {
                           rhsIsNonZeroConst = false;
-                          break;
                         }
                       }
                     }
@@ -1375,6 +1382,17 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                   if (rhsIsHalf) {
                     expr = "sqrt(abs(" + a + "))";
                     traceExpr = "BIN POW_HALF " + std::to_string(x.lhs.id) + " " +
+                                std::to_string(x.rhs.id);
+                  } else if (rhsIsNegHalf) {
+                    expr = "rsqrt(abs(" + a + "))";
+                    traceExpr = "BIN POW_NEG_HALF " + std::to_string(x.lhs.id) + " " +
+                                std::to_string(x.rhs.id);
+                  } else if (rhsIsNegThreeHalves) {
+                    const std::string rName = "_r" + std::to_string(instIdx);
+                    out << indent << "const " << opTy << " " << rName << " = rsqrt(abs(" << a
+                        << "));\n";
+                    expr = "(" + rName + " * " + rName + ") * " + rName;
+                    traceExpr = "BIN POW_NEG_THREE_HALVES " + std::to_string(x.lhs.id) + " " +
                                 std::to_string(x.rhs.id);
                   } else if (shaders::generated::powExponentNeedsZeroGuard(rhsIsHalf,
                                                                            rhsIsNonZeroConst)) {

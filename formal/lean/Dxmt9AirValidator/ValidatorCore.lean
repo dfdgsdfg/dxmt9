@@ -738,8 +738,8 @@ def checkBlockPhis (m : IrModule) (w : TranslationWitness)
           match w.valMap[inst.result]?.join with
           | none => true
           | some airRes =>
-            let fullMk := (1 <<< inst.ty.lanes) - 1
-            (effectiveMask m w inst.result == fullMk) &&
+            let phiMk := effectiveMask m w inst.result
+            (phiMk != 0) &&
             match airPhis.find? (fun ai => ai.result == some airRes) with
             | none => false
             | some ai =>
@@ -756,7 +756,7 @@ def checkBlockPhis (m : IrModule) (w : TranslationWitness)
                       else match irInc.find? (fun e => e.1 == p), airInc.find? (fun e => e.2 == pEmit) with
                         | some (_, irV), some (airV, _) =>
                           w.valMap[irV]?.join == some airV &&
-                          effectiveMask m w irV == (1 <<< irLanes m irV) - 1 &&
+                          effectiveMask m w irV == phiMk &&
                           irLanes m irV == inst.ty.lanes
                         | _, _ => false
               | _ => false

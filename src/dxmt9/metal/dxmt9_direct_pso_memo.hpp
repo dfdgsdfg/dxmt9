@@ -252,6 +252,7 @@ struct DirectPsoInputs {
 struct DirectPsoReady {
   std::uint64_t handle = 0u;
   bool samplerLodBias = false;
+  bool fragmentlessDepthOnly = false;
 };
 
 // DirectPsoMemo.tla models a single colliding set. Handles are non-owning,

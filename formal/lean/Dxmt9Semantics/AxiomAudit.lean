@@ -619,3 +619,17 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TexturePolicyPresent.memoryless_excludes_depth_aliased_shared_lockable
 #print axioms Dxmt9Semantics.TexturePolicyPresent.promote_retire_seq_never_precedes_last_use
 #print axioms Dxmt9Semantics.TexturePolicyPresent.buggy_register_memoryless_residency_refuted
+
+-- Track 1: Fragmentless Depth-Only Elision & Lazy Texture/Sampler Binding
+#print axioms Dxmt9Semantics.TbdrPassKernel.tbdrActiveDrawSampledMask_fragmentless_preserves_vert_clears_frag
+#print axioms Dxmt9Semantics.TbdrPassKernel.tbdrActiveDrawSampledMask_color_eq_effective
+#print axioms Dxmt9Semantics.TbdrPassKernel.tbdrSampBind_partition
+#print axioms Dxmt9Semantics.TbdrPassKernel.tbdrTexBind_partition_and_alias_safety
+#print axioms Dxmt9Semantics.TbdrPassKernel.buggy_fragmentless_clears_vert_samplers_refuted
+#print axioms Dxmt9Semantics.TbdrPassKernel.buggy_defer_writable_alias_slot_refuted
+
+-- Track 2B: Exact IEEE-754 Float32 Power-of-Two Division -> Reciprocal Multiply
+#print axioms Dxmt9Semantics.Opt.recipPow2F32Bits_preserves_exactPow2
+#print axioms Dxmt9Semantics.Opt.recipPow2F32Bits_involutive
+#print axioms Dxmt9Semantics.Opt.opt_div_pow2_rat_sound
+#print axioms Dxmt9Semantics.Opt.buggy_div_non_pow2_or_subnormal_recip_refuted

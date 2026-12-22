@@ -750,7 +750,7 @@ def symIrUnaryLane (mm : MathMode) (op : UnaryKind) (srcTy : ScalarType) (s : Sy
   | .neg => .un .fneg s
   | .abs => .un .fabs s
   | .rcp => .un .rcpStrict s
-  | .rsq => .un .frsq s
+  | .rsq => mkRsq s
   | .sqrt => mkSqrt s
   | .exp2 => mkExp2 mm s
   | .exp => .un .fexp s
@@ -776,7 +776,7 @@ def symIrBinaryLane (mm : MathMode) (op : BinaryKind) (lhsTy : ScalarType) (a b 
   match op with
   | .add => if isF then .bin (.fbin .add fm) a b else .bin (.ibin .add) a b
   | .sub => if isF then mkFsub fm a b else .bin (.ibin .sub) a b
-  | .mul => if isF then .bin (.fbin .mul fm) a b else .bin (.ibin .mul) a b
+  | .mul => if isF then mkFmul mm fm a b else .bin (.ibin .mul) a b
   | .div => .bin (.fbin .div fm) a b
   | .min => .bin .fmin a b
   | .max => .bin .fmax a b
@@ -1186,7 +1186,7 @@ def symAirBinopLane (mm : MathMode) (vlk : Nat → Nat → Nat)
       match opCode with
       | 0 => some (.bin (.fbin .add fm) a b)
       | 1 => some (mkFsub fm a b)
-      | 2 => some (.bin (.fbin .mul fm) a b)
+      | 2 => some (mkFmul mm fm a b)
       | 4 => some (mkFdiv mm vlk fm a b)
       | _ => some sUndef
     else none
@@ -1213,7 +1213,7 @@ def symAirCall (mm : MathMode) (fnName : String) (args : List SymVal) : Option (
   else if fnName.startsWith "air.fabs" then
     some (some (.vec ((args.getD 0 (.vec [])).asVec.map (.un .fabs))))
   else if fnName.startsWith "air.fast_rsqrt" then
-    some (some (.vec ((args.getD 0 (.vec [])).asVec.map (.un .frsq))))
+    some (some (.vec ((args.getD 0 (.vec [])).asVec.map mkRsq)))
   else if fnName.startsWith "air.fast_sqrt" then
     some (some (.vec ((args.getD 0 (.vec [])).asVec.map mkSqrt)))
   else if fnName.startsWith "air.fast_exp2" then
@@ -2394,7 +2394,7 @@ theorem evalSymS_symAirBinopLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Mat
             cases hRes; rw [evalSymS_mkFsub O hL]; simp only [evalSymS, evalSymBinary]
             rcases ha with ha | ⟨x, ha⟩ <;> rcases hb with hb | ⟨y, hb⟩ <;> simp [ha, hb, evalAirBinopCode]
           | 2 =>
-            cases hRes; simp only [evalSymS, evalSymBinary]
+            cases hRes; rw [evalSymS_mkFmul O hL]; simp only [evalSymS, evalSymBinary]
             rcases ha with ha | ⟨x, ha⟩ <;> rcases hb with hb | ⟨y, hb⟩ <;> simp [ha, hb, evalAirBinopCode]
           | 4 =>
             cases hRes; rw [evalSymS_mkFdiv O hL mm env irE hist vlk hVlk]; simp only [evalSymS, evalSymBinary]
@@ -2803,7 +2803,10 @@ theorem evalSymVal_symAirCall (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMo
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.fast_rsqrt" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall
-    simp only [evalSymVal]; exact congrArg AirVal.vec (hMapF32 .frsq O.frsq (fun x => by cases x <;> rfl) 0)
+    have h1 : evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map mkRsq) =
+        evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map (.un .frsq)) := by
+      simp only [evalSymV, List.map_map, Function.comp_def, evalSymS_mkRsq O hL]
+    simp only [evalSymVal, h1]; exact congrArg AirVal.vec (hMapF32 .frsq O.frsq (fun x => by cases x <;> rfl) 0)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.fast_sqrt" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall

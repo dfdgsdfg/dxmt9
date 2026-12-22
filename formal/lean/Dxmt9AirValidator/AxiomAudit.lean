@@ -62,6 +62,8 @@ Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #print axioms Dxmt9AirValidator.evalSymS_mkFsub
 #print axioms Dxmt9AirValidator.evalSymS_mkBoolXor
 #print axioms Dxmt9AirValidator.evalSymS_mkFma
+#print axioms Dxmt9AirValidator.evalSymS_mkRsq
+#print axioms Dxmt9AirValidator.evalSymS_mkFmul
 #print axioms Dxmt9AirValidator.certLowerKind_sound
 #print axioms Dxmt9AirValidator.evalSymS_mkFdiv
 
@@ -92,3 +94,8 @@ Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #print axioms Dxmt9AirValidator.neg_missing_rcp_zero_guard
 #print axioms Dxmt9AirValidator.neg_swapped_output_field
 #print axioms Dxmt9AirValidator.neg_broken_phi_pred
+#print axioms Dxmt9AirValidator.pos_narrowed_phi_check_ok
+#print axioms Dxmt9AirValidator.neg_narrowed_phi_mismatched_incoming_mask
+#print axioms Dxmt9AirValidator.neg_narrowed_phi_empty_mask
+#print axioms Dxmt9AirValidator.pos_and_neg_pow_neg_half_sym
+#print axioms Dxmt9AirValidator.pos_and_neg_pow_neg_three_halves_sym

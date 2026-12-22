@@ -863,8 +863,45 @@ def emitTbdrPassTablesHeader : String :=
     , "// ============================================================================"
     , ""
     , "inline constexpr std::uint32_t kTbdrAllTexSlotsMask = 0xfffffu;"
+    , "inline constexpr std::uint32_t kTbdrFragSlotsMask = 0x0000ffffu;"
+    , "inline constexpr std::uint32_t kTbdrVertSlotsMask = 0x000f0000u;"
     , "inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;"
     , "inline constexpr std::uint8_t kCrossFrameMinConsecutiveFrames = 3u;"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrShouldBindFragmentStage
+        as "tbdrShouldBindFragmentStage"
+        (fragmentlessDepthOnly : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveSampledMask
+        as "tbdrEffectiveSampledMask"
+        (rawSampledMask : "std::uint32_t", activeFusedMask : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrActiveDrawSampledMask
+        as "tbdrActiveDrawSampledMask"
+        (rawSampledMask : "std::uint32_t", activeFusedMask : "std::uint32_t",
+         fragmentlessDepthOnly : "bool") -> "std::uint32_t"
+        using (Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveSampledMask => "tbdrEffectiveSampledMask")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrActiveSampBindMask
+        as "tbdrActiveSampBindMask"
+        (pendingSampMask : "std::uint32_t", activeDrawSampledMask : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDeferredSampBindMask
+        as "tbdrDeferredSampBindMask"
+        (pendingSampMask : "std::uint32_t", activeDrawSampledMask : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrActiveTexBindMask
+        as "tbdrActiveTexBindMask"
+        (effectiveTexDirtyMask : "std::uint32_t", deferredTexBindMask : "std::uint32_t",
+         activeDrawSampledMask : "std::uint32_t", boundWritableMask : "std::uint32_t",
+         activeWriteCount : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDeferredTexBindMask
+        as "tbdrDeferredTexBindMask"
+        (effectiveTexDirtyMask : "std::uint32_t", deferredTexBindMask : "std::uint32_t",
+         activeDrawSampledMask : "std::uint32_t", boundWritableMask : "std::uint32_t",
+         activeWriteCount : "std::uint32_t") -> "std::uint32_t"
+        using (Dxmt9Semantics.TbdrPassKernel.tbdrActiveTexBindMask => "tbdrActiveTexBindMask")
     , ""
     , "struct CrossFrameAspectKernelState {"
     , "  std::uint8_t consecutiveClearFirstFrames = 0u;"
@@ -878,12 +915,8 @@ def emitTbdrPassTablesHeader : String :=
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrNeedSampledMask
         as "tbdrNeedSampledMask"
-        (effectiveTexDirtyMask : "std::uint32_t", activeWriteCount : "std::uint32_t",
+        (pendingTexMask : "std::uint32_t", pendingSampMask : "std::uint32_t",
          deferredHazardMask : "std::uint32_t") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveSampledMask
-        as "tbdrEffectiveSampledMask"
-        (rawSampledMask : "std::uint32_t", activeFusedMask : "std::uint32_t") -> "std::uint32_t"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrSuppressUnusedAlias
         as "tbdrSuppressUnusedAlias"

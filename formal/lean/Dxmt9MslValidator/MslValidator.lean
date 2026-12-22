@@ -161,6 +161,12 @@ def checkMslExpr (mm : MathMode) (ir : IrModule) (vlk : Nat → Nat → Nat)
   | .binaryOp .pow lhs rhs, .binaryOp .powHalf lhs' rhs' =>
     lhs == lhs' && rhs == rhs' &&
     isConstFloatAllBits ir rhs (fun b => b == bitsHalfF32)
+  | .binaryOp .pow lhs rhs, .binaryOp .powNegHalf lhs' rhs' =>
+    lhs == lhs' && rhs == rhs' &&
+    isConstFloatAllBits ir rhs (fun b => b == bitsNegHalfF32)
+  | .binaryOp .pow lhs rhs, .binaryOp .powNegThreeHalves lhs' rhs' =>
+    lhs == lhs' && rhs == rhs' &&
+    isConstFloatAllBits ir rhs (fun b => b == bitsNegThreeHalvesF32)
   | .binaryOp .pow lhs rhs, .binaryOp .powNoZeroGuard lhs' rhs' =>
     lhs == lhs' && rhs == rhs' &&
     isConstFloatAllBits ir rhs (fun b => b != bitsZeroF32 && b != bitsNegZeroF32 && !isNaNBits b)
@@ -695,6 +701,22 @@ theorem checkMslExpr_sound_powHalf (O : ExtOracle) (hL : LawfulMslOracle O) (mm 
   simp only [evalMslBinaryLane, evalIrBinaryLane, hneq, Bool.false_eq_true, ↓reduceIte]
   exact congrArg SVal.vF32 (hL.pow_half (mm == .fastMath) x).symm
 
+theorem checkMslExpr_sound_powNegHalf (O : ExtOracle) (hL : LawfulMslOracle O) (mm : MathMode)
+    (x : F32Bits) :
+    evalMslBinaryLane O mm .powNegHalf .float32 (.vF32 x) (.vF32 bitsNegHalfF32) =
+      evalIrBinaryLane O mm .pow .float32 (.vF32 x) (.vF32 bitsNegHalfF32) := by
+  have hneq := hL.pow_nonzero_const bitsNegHalfF32 (by decide) (by decide) (by decide)
+  simp only [evalMslBinaryLane, evalIrBinaryLane, hneq, Bool.false_eq_true, ↓reduceIte]
+  exact congrArg SVal.vF32 (hL.pow_neg_half (mm == .fastMath) x).symm
+
+theorem checkMslExpr_sound_powNegThreeHalves (O : ExtOracle) (hL : LawfulMslOracle O) (mm : MathMode)
+    (x : F32Bits) :
+    evalMslBinaryLane O mm .powNegThreeHalves .float32 (.vF32 x) (.vF32 bitsNegThreeHalvesF32) =
+      evalIrBinaryLane O mm .pow .float32 (.vF32 x) (.vF32 bitsNegThreeHalvesF32) := by
+  have hneq := hL.pow_nonzero_const bitsNegThreeHalvesF32 (by decide) (by decide) (by decide)
+  simp only [evalMslBinaryLane, evalIrBinaryLane, hneq, Bool.false_eq_true, ↓reduceIte]
+  exact congrArg SVal.vF32 (hL.pow_neg_three_halves (mm == .fastMath) x).symm
+
 theorem checkMslExpr_sound_powNoZeroGuard (O : ExtOracle) (hL : LawfulMslOracle O) (mm : MathMode)
     (x k : F32Bits)
     (h1 : k ≠ bitsZeroF32) (h2 : k ≠ bitsNegZeroF32) (h3 : isNaNBits k = false) :
@@ -845,9 +867,9 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
     (hRel : MslStateRel O ir vlk irSt mslSt sc)
     (hReads : (mslExprReads expr).all sc.inScope = true)
     (hCheck : checkMslExpr mm ir vlk decl inst expr = true)
-    (hRhsConst : ∀ rhs b, inst.payload = .binaryOp .pow b rhs →
-      isConstFloatAllBits ir rhs (fun k => k == bitsHalfF32) = true →
-      ∀ l, (irSt.vals rhs).getD l .vUndef = .vF32 bitsHalfF32)
+    (hRhsConst : ∀ (target : UInt32) rhs b, inst.payload = .binaryOp .pow b rhs →
+      isConstFloatAllBits ir rhs (fun k => k == target) = true →
+      ∀ l, (irSt.vals rhs).getD l .vUndef = .vF32 target)
     (hRhsNz : ∀ rhs b, inst.payload = .binaryOp .pow b rhs →
       isConstFloatAllBits ir rhs (fun k => k != bitsZeroF32 && k != bitsNegZeroF32 && !isNaNBits k) = true →
       ∀ l, ∃ k, (irSt.vals rhs).getD l .vUndef = .vF32 k ∧
@@ -1220,7 +1242,7 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
       have hNotF16 := isConstFloatAllBits_not_f16 ir rhs _ hHalf
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
       rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs]
-      have hHalfL := hRhsConst rhs lhs hp hHalf
+      have hHalfL := hRhsConst bitsHalfF32 rhs lhs hp hHalf
       have hZip : ∀ (xs ys : List SVal),
           (∀ j, j < ys.length → ys[j]? = some (.vF32 bitsHalfF32)) →
           List.zipWith (evalIrBinaryLane O mm .pow ((ir.insts[lhs]?.map (·.ty)).map ValueType.scalar |>.getD .float32)) xs ys =
@@ -1249,6 +1271,92 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
         (irSt.vals rhs)
         (fun j hj => by
           have := hHalfL j
+          simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj] using this)
+      cases hs : (ir.insts[rhs]?.map (·.ty)).map ValueType.scalar with
+      | none => exact hGoal
+      | some scT =>
+        cases scT with
+        | float16 => exact False.elim (hNotF16 hs)
+        | _ => exact hGoal
+    | powNegHalf =>
+      cases op <;> try exact False.elim (Bool.false_ne_true hCheck)
+      simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
+      rcases hCheck with ⟨⟨rfl, rfl⟩, hNH⟩
+      have hNotF16 := isConstFloatAllBits_not_f16 ir rhs _ hNH
+      unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
+      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs]
+      have hNHL := hRhsConst bitsNegHalfF32 rhs lhs hp hNH
+      have hZip : ∀ (xs ys : List SVal),
+          (∀ j, j < ys.length → ys[j]? = some (.vF32 bitsNegHalfF32)) →
+          List.zipWith (evalIrBinaryLane O mm .pow ((ir.insts[lhs]?.map (·.ty)).map ValueType.scalar |>.getD .float32)) xs ys =
+          List.zipWith (evalMslBinaryLane O mm .powNegHalf ((ir.insts[lhs]?.map (·.ty)).map ValueType.scalar |>.getD .float32)) xs ys := by
+        intro xs
+        induction xs with
+        | nil => intro _ _; rfl
+        | cons x xrest ih =>
+          intro ys hYs
+          cases ys with
+          | nil => rfl
+          | cons y yrest =>
+            have hy : y = .vF32 bitsNegHalfF32 := by simpa using hYs 0 (by simp)
+            subst hy
+            simp only [List.zipWith_cons_cons]
+            congr 1
+            · cases x with
+              | vF32 fv => exact (checkMslExpr_sound_powNegHalf O hL mm fv).symm
+              | _ =>
+                have hnz := hL.pow_nonzero_const bitsNegHalfF32 (by decide) (by decide) (by decide)
+                simp [evalIrBinaryLane, evalMslBinaryLane, hnz]
+            · exact ih yrest (fun j hj => hYs (j + 1) (by simp; omega))
+      have hGoal := hZip
+        (match (ir.insts[lhs]?.map (·.ty)).map ValueType.scalar with
+         | some .float16 => (irSt.vals lhs).map (toF32 O) | _ => irSt.vals lhs)
+        (irSt.vals rhs)
+        (fun j hj => by
+          have := hNHL j
+          simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj] using this)
+      cases hs : (ir.insts[rhs]?.map (·.ty)).map ValueType.scalar with
+      | none => exact hGoal
+      | some scT =>
+        cases scT with
+        | float16 => exact False.elim (hNotF16 hs)
+        | _ => exact hGoal
+    | powNegThreeHalves =>
+      cases op <;> try exact False.elim (Bool.false_ne_true hCheck)
+      simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
+      rcases hCheck with ⟨⟨rfl, rfl⟩, hNTH⟩
+      have hNotF16 := isConstFloatAllBits_not_f16 ir rhs _ hNTH
+      unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
+      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs]
+      have hNTHL := hRhsConst bitsNegThreeHalvesF32 rhs lhs hp hNTH
+      have hZip : ∀ (xs ys : List SVal),
+          (∀ j, j < ys.length → ys[j]? = some (.vF32 bitsNegThreeHalvesF32)) →
+          List.zipWith (evalIrBinaryLane O mm .pow ((ir.insts[lhs]?.map (·.ty)).map ValueType.scalar |>.getD .float32)) xs ys =
+          List.zipWith (evalMslBinaryLane O mm .powNegThreeHalves ((ir.insts[lhs]?.map (·.ty)).map ValueType.scalar |>.getD .float32)) xs ys := by
+        intro xs
+        induction xs with
+        | nil => intro _ _; rfl
+        | cons x xrest ih =>
+          intro ys hYs
+          cases ys with
+          | nil => rfl
+          | cons y yrest =>
+            have hy : y = .vF32 bitsNegThreeHalvesF32 := by simpa using hYs 0 (by simp)
+            subst hy
+            simp only [List.zipWith_cons_cons]
+            congr 1
+            · cases x with
+              | vF32 fv => exact (checkMslExpr_sound_powNegThreeHalves O hL mm fv).symm
+              | _ =>
+                have hnz := hL.pow_nonzero_const bitsNegThreeHalvesF32 (by decide) (by decide) (by decide)
+                simp [evalIrBinaryLane, evalMslBinaryLane, hnz]
+            · exact ih yrest (fun j hj => hYs (j + 1) (by simp; omega))
+      have hGoal := hZip
+        (match (ir.insts[lhs]?.map (·.ty)).map ValueType.scalar with
+         | some .float16 => (irSt.vals lhs).map (toF32 O) | _ => irSt.vals lhs)
+        (irSt.vals rhs)
+        (fun j hj => by
+          have := hNTHL j
           simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj] using this)
       cases hs : (ir.insts[rhs]?.map (·.ty)).map ValueType.scalar with
       | none => exact hGoal

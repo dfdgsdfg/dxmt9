@@ -1069,4 +1069,199 @@ theorem classifyPowStrengthReduceOrd_eq_spec :
     ∀ k : Fin 20, classifyPowStrengthReduceOrd k.val = powStrengthReduceKind k.val := by
   decide
 
+-- ============================================================================
+-- 4. Exact IEEE-754 Float32 Power-of-Two Division -> Reciprocal Multiply
+-- ============================================================================
+
+def isExactPow2F32Bits (b : UInt32) : Bool :=
+  let mant := b &&& 0x007fffff
+  let exp := (b >>> 23) &&& 0xff
+  mant == 0 && exp >= 1 && exp <= 253
+
+def recipPow2F32Bits (b : UInt32) : UInt32 :=
+  let sign := b &&& 0x80000000
+  let exp := (b >>> 23) &&& 0xff
+  sign ||| ((254 - exp) <<< 23)
+
+private theorem or_eq_add_of_mul_2_pow {s k x : Nat} (hx : x < 2 ^ k) :
+    (s <<< k) ||| x = s * 2 ^ k + x := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_or, Nat.testBit_shiftLeft]
+  by_cases hi : i < k
+  · simp [show ¬(k ≤ i) by omega]
+    have : (s * 2 ^ k + x).testBit i = x.testBit i := by
+      rw [Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq]
+      have hdiv : (s * 2 ^ k + x) / 2 ^ i = s * 2 ^ (k - i) + x / 2 ^ i := by
+        rw [show s * 2 ^ k = 2 ^ i * (s * 2 ^ (k - i)) by
+              rw [Nat.mul_left_comm, ← Nat.pow_add, show i + (k - i) = k by omega]]
+        exact Nat.mul_add_div (Nat.two_pow_pos i) _ _
+      have heven : (s * 2 ^ (k - i)) % 2 = 0 := by
+        rw [show s * 2 ^ (k - i) = 2 * (s * 2 ^ (k - i - 1)) by
+              rw [show k - i = (k - i - 1) + 1 by omega, Nat.pow_succ]; grind]
+        exact Nat.mul_mod_right 2 _
+      rw [hdiv]
+      simp [show (s * 2 ^ (k - i) + x / 2 ^ i) % 2 = (x / 2 ^ i) % 2 by omega]
+    exact this.symm
+  · have hx0 : x.testBit i = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by decide) (by omega)))
+    simp [hx0, show k ≤ i by omega]
+    have : (s * 2 ^ k + x).testBit i = s.testBit (i - k) := by
+      rw [Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq]
+      have hdiv : (s * 2 ^ k + x) / 2 ^ i = s / 2 ^ (i - k) := by
+        rw [show 2 ^ i = 2 ^ k * 2 ^ (i - k) by rw [← Nat.pow_add, show k + (i - k) = i by omega]]
+        rw [← Nat.div_div_eq_div_mul]
+        have h1 : (s * 2 ^ k + x) / 2 ^ k = s := by
+          rw [Nat.mul_comm s (2 ^ k), Nat.mul_add_div (Nat.two_pow_pos k),
+              Nat.div_eq_of_lt hx, Nat.add_zero]
+        rw [h1]
+      rw [hdiv]
+    exact this.symm
+
+private theorem recipPow2_nat_formula (b : UInt32) (h : isExactPow2F32Bits b = true) :
+    let e := (b.toNat / 8388608) % 256
+    let s := b.toNat / 2147483648
+    1 ≤ e ∧ e ≤ 253 ∧ s ≤ 1 ∧
+    b.toNat = s * 2147483648 + e * 8388608 ∧
+    (recipPow2F32Bits b).toNat = s * 2147483648 + (254 - e) * 8388608 := by
+  unfold isExactPow2F32Bits at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  rcases h with ⟨⟨hm, hlo⟩, hhi⟩
+  have hbLt : b.toNat < 4294967296 := b.toNat_lt
+  have hmN : b.toNat % 8388608 = 0 := by
+    have : (b &&& 0x007fffff).toNat = 0 := by rw [hm]; rfl
+    rw [UInt32.toNat_and] at this
+    change b.toNat &&& (2 ^ 23 - 1) = 0 at this
+    rwa [Nat.and_two_pow_sub_one_eq_mod] at this
+  have heDef : ((b >>> 23) &&& 0xff).toNat = (b.toNat / 8388608) % 256 := by
+    rw [UInt32.toNat_and, UInt32.toNat_shiftRight]
+    change (b.toNat >>> 23) &&& (2 ^ 8 - 1) = (b.toNat / 8388608) % 256
+    rw [Nat.shiftRight_eq_div_pow, Nat.and_two_pow_sub_one_eq_mod]
+  have hloN : 1 ≤ (b.toNat / 8388608) % 256 := by
+    rw [← heDef]; exact (UInt32.le_iff_toNat_le.mp hlo)
+  have hhiN : (b.toNat / 8388608) % 256 ≤ 253 := by
+    rw [← heDef]; exact (UInt32.le_iff_toNat_le.mp hhi)
+  have hsLe : b.toNat / 2147483648 ≤ 1 := by omega
+  have hbEq : b.toNat = (b.toNat / 2147483648) * 2147483648 + ((b.toNat / 8388608) % 256) * 8388608 := by
+    omega
+  have hsMask : (b &&& 0x80000000).toNat = (b.toNat / 2147483648) * 2147483648 := by
+    rw [UInt32.toNat_and]
+    change b.toNat &&& 2147483648 = (b.toNat / 2147483648) * 2147483648
+    apply Nat.eq_of_testBit_eq; intro i
+    rw [Nat.testBit_and]
+    have hsC : b.toNat / 2147483648 = 0 ∨ b.toNat / 2147483648 = 1 := by omega
+    by_cases hi : i = 31
+    · subst hi
+      rw [show (2147483648 : Nat).testBit 31 = true by decide, Bool.and_true]
+      rcases hsC with hs0 | hs1
+      · simp [hs0]; rw [Nat.testBit_eq_decide_div_mod_eq]; change decide (b.toNat / 2147483648 % 2 = 1) = false; simp [hs0]
+      · simp [hs1]; rw [Nat.testBit_eq_decide_div_mod_eq]; change decide (b.toNat / 2147483648 % 2 = 1) = true; simp [hs1]
+    · by_cases hlt : i < 32
+      · have h31f : (2147483648 : Nat).testBit i = false := by
+          have : ∀ k : Fin 32, k.val ≠ 31 → (2147483648 : Nat).testBit k.val = false := by decide
+          exact this ⟨i, hlt⟩ hi
+        simp [h31f]
+        rcases hsC with hs0 | hs1
+        · simp [hs0]
+        · rw [hs1, Nat.one_mul]; exact h31f
+      · have h31f : (2147483648 : Nat).testBit i = false :=
+          Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (show 2147483648 < 2 ^ 32 by decide) (Nat.pow_le_pow_right (by decide) (by omega)))
+        simp [h31f]
+        rcases hsC with hs0 | hs1
+        · simp [hs0]
+        · rw [hs1, Nat.one_mul]; exact h31f
+  have hsub : ((254 : UInt32) - ((b >>> 23) &&& 0xff)).toNat = 254 - (b.toNat / 8388608) % 256 := by
+    have hle : ((b >>> 23) &&& 0xff) ≤ (254 : UInt32) :=
+      UInt32.le_iff_toNat_le.mpr (by rw [heDef]; change _ ≤ 254; omega)
+    rw [UInt32.toNat_sub_of_le _ _ hle, heDef]; rfl
+  have hsh : (((254 : UInt32) - ((b >>> 23) &&& 0xff)) <<< 23).toNat =
+      (254 - (b.toNat / 8388608) % 256) * 8388608 := by
+    rw [UInt32.toNat_shiftLeft, show (23 : UInt32).toNat % 32 = 23 by decide, hsub, Nat.shiftLeft_eq]
+    rw [Nat.mod_eq_of_lt (by omega)]
+  have hrec : (recipPow2F32Bits b).toNat =
+      (b.toNat / 2147483648) * 2147483648 + (254 - (b.toNat / 8388608) % 256) * 8388608 := by
+    unfold recipPow2F32Bits
+    rw [UInt32.toNat_or, hsMask, hsh]
+    have hlt31 : (254 - (b.toNat / 8388608) % 256) * 8388608 < 2 ^ 31 := by
+      have h2 : (2 ^ 31 : Nat) = 2147483648 := by decide
+      rw [h2]; omega
+    have hsC : b.toNat / 2147483648 = 0 ∨ b.toNat / 2147483648 = 1 := by omega
+    rcases hsC with hs0 | hs1
+    · simp [hs0]
+    · rw [hs1, Nat.one_mul]
+      have hsh1 : (2147483648 : Nat) = 1 <<< 31 := by decide
+      rw [hsh1]
+      have h := or_eq_add_of_mul_2_pow (s := 1) (k := 31) hlt31
+      rw [Nat.one_mul] at h
+      exact h
+  exact ⟨hloN, hhiN, hsLe, hbEq, hrec⟩
+
+theorem recipPow2F32Bits_preserves_exactPow2 (b : UInt32)
+    (h : isExactPow2F32Bits b = true) :
+    isExactPow2F32Bits (recipPow2F32Bits b) = true := by
+  rcases recipPow2_nat_formula b h with ⟨hlo, hhi, hsLe, _, hrec⟩
+  unfold isExactPow2F32Bits
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
+  have hm : (recipPow2F32Bits b &&& 0x007fffff).toNat = 0 := by
+    rw [UInt32.toNat_and]
+    change (recipPow2F32Bits b).toNat &&& (2 ^ 23 - 1) = 0
+    rw [Nat.and_two_pow_sub_one_eq_mod, hrec]; omega
+  have he : (recipPow2F32Bits b >>> 23 &&& 0xff).toNat = 254 - (b.toNat / 8388608) % 256 := by
+    rw [UInt32.toNat_and, UInt32.toNat_shiftRight]
+    change ((recipPow2F32Bits b).toNat >>> 23) &&& (2 ^ 8 - 1) = _
+    rw [Nat.shiftRight_eq_div_pow, Nat.and_two_pow_sub_one_eq_mod, hrec]; omega
+  refine ⟨⟨?_, ?_⟩, ?_⟩
+  · exact UInt32.toNat_inj.mp (by simpa using hm)
+  · exact UInt32.le_iff_toNat_le.mpr (by change 1 ≤ _; rw [he]; omega)
+  · exact UInt32.le_iff_toNat_le.mpr (by change _ ≤ 253; rw [he]; omega)
+
+theorem recipPow2F32Bits_involutive (b : UInt32)
+    (h : isExactPow2F32Bits b = true) :
+    recipPow2F32Bits (recipPow2F32Bits b) = b := by
+  have h1 := recipPow2F32Bits_preserves_exactPow2 b h
+  rcases recipPow2_nat_formula b h with ⟨hlo, hhi, hsLe, hbEq, hrec1⟩
+  rcases recipPow2_nat_formula (recipPow2F32Bits b) h1 with ⟨_, _, _, _, hrec2⟩
+  exact UInt32.toNat_inj.mp (by rw [hrec2, hbEq, hrec1]; omega)
+
+/-- Exact rational soundness: for any non-zero divisor `d` with exact inverse `r`
+    (`d * r ≈ 1`, satisfied by `±2^k` and `±2^-k`), `x / d ≈ x * r`. -/
+theorem opt_div_pow2_rat_sound (x d r : RatQ)
+    (hd : d.num ≠ 0) (hinv : RatQ.mul d r ≈ RatQ.one) :
+    RatQ.divPos x d hd ≈ RatQ.mul x r := by
+  unfold RatQ.mul RatQ.one RatQ.ofInt RatQ.eqv at hinv
+  unfold RatQ.divPos RatQ.mul RatQ.eqv
+  simp only [Int.natCast_one, Int.mul_one, Int.one_mul, Int.natCast_mul] at hinv
+  simp only [Int.natCast_mul]
+  by_cases hpos : 0 < d.num
+  · simp only [hpos, ↓reduceDIte]
+    have hto : ((d.num.toNat : Nat) : Int) = d.num := by omega
+    calc
+      x.num * (d.den : Int) * ((x.den : Int) * (r.den : Int))
+          = x.num * (x.den : Int) * ((d.den : Int) * (r.den : Int)) := by grind
+      _ = x.num * (x.den : Int) * (d.num * r.num) := by rw [← hinv]
+      _ = x.num * r.num * ((x.den : Int) * (d.num.toNat : Int)) := by rw [hto]; grind
+  · simp only [hpos, ↓reduceDIte]
+    have hneg : d.num < 0 := by omega
+    have hto : (((-d.num).toNat : Nat) : Int) = -d.num := by omega
+    have hneg1 : (-d.num) * r.num = -((d.den : Int) * (r.den : Int)) := by
+      rw [Int.neg_mul]; omega
+    calc
+      -(x.num * (d.den : Int)) * ((x.den : Int) * (r.den : Int))
+          = x.num * (x.den : Int) * (-((d.den : Int) * (r.den : Int))) := by
+            simp only [Int.neg_mul, Int.mul_neg]; grind
+      _ = x.num * (x.den : Int) * ((-d.num) * r.num) := by rw [← hneg1]
+      _ = x.num * r.num * ((x.den : Int) * ((-d.num).toNat : Int)) := by rw [hto]; grind
+
+/-- Negative control: `0.0`, `3.0`, subnormal, `2^127` (`exp=254` whose reciprocal
+    would be subnormal), and `+inf` are all rejected by `isExactPow2F32Bits`. -/
+theorem buggy_div_non_pow2_or_subnormal_recip_refuted :
+    isExactPow2F32Bits 0x00000000 = false ∧
+    isExactPow2F32Bits 0x40400000 = false ∧
+    isExactPow2F32Bits 0x00400000 = false ∧
+    isExactPow2F32Bits 0x7f000000 = false ∧
+    isExactPow2F32Bits 0x7f800000 = false ∧
+    isExactPow2F32Bits 0xc0800000 = true ∧
+    recipPow2F32Bits 0xc0800000 = 0xbe800000 := by
+  decide
+
 end Dxmt9Semantics.Opt

@@ -213,6 +213,8 @@ private def parseMslUnaryOp : List String → Except String (MslUnaryOp × Nat)
 private def parseMslBinaryOp : List String → Except String (MslBinaryOp × Nat × Nat)
   | ["IR", op, l, r] => return (.ir (← parseBinaryKind op), ← parseNatTok l, ← parseNatTok r)
   | ["POW_HALF", l, r] => return (.powHalf, ← parseNatTok l, ← parseNatTok r)
+  | ["POW_NEG_HALF", l, r] => return (.powNegHalf, ← parseNatTok l, ← parseNatTok r)
+  | ["POW_NEG_THREE_HALVES", l, r] => return (.powNegThreeHalves, ← parseNatTok l, ← parseNatTok r)
   | ["POW_NOZ", l, r] => return (.powNoZeroGuard, ← parseNatTok l, ← parseNatTok r)
   | ["POW_SAFE", l, r] => return (.powSafe, ← parseNatTok l, ← parseNatTok r)
   | other => .error s!"invalid MSL binary op: {other}"

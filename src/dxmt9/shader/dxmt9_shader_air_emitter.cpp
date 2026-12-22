@@ -876,16 +876,23 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                   break;
                 case BinaryKind::Pow: {
                   bool rhsIsHalf = false;
+                  bool rhsIsNegHalf = false;
+                  bool rhsIsNegThreeHalves = false;
                   if (const auto* rhsInst = mod.getInst(bin.rhs)) {
                     if (const auto* cf = std::get_if<ConstFloat>(&rhsInst->payload)) {
                       rhsIsHalf = (cf->value == 0.5f);
+                      rhsIsNegHalf = (cf->value == -0.5f);
+                      rhsIsNegThreeHalves = (cf->value == -1.5f);
                     } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
                       const u8 mask = emittedMaskForInst(instIdx);
                       rhsIsHalf = (mask != 0u);
+                      rhsIsNegHalf = (mask != 0u);
+                      rhsIsNegThreeHalves = (mask != 0u);
                       for (u8 k = 0; k < 4u; ++k) {
-                        if ((mask & (1u << k)) != 0u && cf4->value[k] != 0.5f) {
-                          rhsIsHalf = false;
-                          break;
+                        if ((mask & (1u << k)) != 0u) {
+                          if (cf4->value[k] != 0.5f) rhsIsHalf = false;
+                          if (cf4->value[k] != -0.5f) rhsIsNegHalf = false;
+                          if (cf4->value[k] != -1.5f) rhsIsNegThreeHalves = false;
                         }
                       }
                     }
@@ -893,6 +900,9 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                   if (rhsIsHalf) {
                     getOrDeclareIntrinsic("air.fabs" + suffix, irTy, {irTy});
                     getOrDeclareIntrinsic("air.fast_sqrt" + suffix, irTy, {irTy});
+                  } else if (rhsIsNegHalf || rhsIsNegThreeHalves) {
+                    getOrDeclareIntrinsic("air.fabs" + suffix, irTy, {irTy});
+                    getOrDeclareIntrinsic("air.fast_rsqrt" + suffix, irTy, {irTy});
                   } else {
                     getOrDeclareIntrinsic("air.fast_log2" + suffix, irTy, {irTy});
                     getOrDeclareIntrinsic("air.fast_exp2" + suffix, irTy, {irTy});

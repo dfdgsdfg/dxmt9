@@ -28,6 +28,16 @@ def bitsTwoPiF32 : F32Bits := 0x40c90fdb       -- ~6.2831855f
 def bitsNegPiF32 : F32Bits := 0xc0490fdb       -- ~-3.1415927f
 def bitsInvTwoPiF32 : F32Bits := 0x3e22f983    -- ~0.15915494f
 
+def isExactPow2F32Bits (b : F32Bits) : Bool :=
+  let mant := b &&& 0x007fffff
+  let exp := (b >>> 23) &&& 0xff
+  mant == 0 && exp >= 1 && exp <= 253
+
+def recipPow2F32Bits (b : F32Bits) : F32Bits :=
+  let sign := b &&& 0x80000000
+  let exp := (b >>> 23) &&& 0xff
+  sign ||| ((254 - exp) <<< 23)
+
 def isFiniteF32Bits (b : F32Bits) : Bool :=
   (b &&& 0x7f800000) != 0x7f800000
 
@@ -218,6 +228,8 @@ structure LawfulOptOracle (O : ExtOracle) : Prop extends LawfulMslOracle O where
   mul_negOne_right : ∀ fm x, O.fbin .mul fm x bitsNegOneF32 = O.fneg x
   mul_zero_right : ∀ fm x, O.fbin .mul fm x bitsZeroF32 = bitsZeroF32
   div_one_right : ∀ fm x, O.fbin .div fm x bitsOneF32 = x
+  div_pow2_eq_mul_recip : ∀ fm x b, isExactPow2F32Bits b = true →
+    O.fbin .div fm x b = O.fbin .mul fm x (recipPow2F32Bits b)
   neg_neg : ∀ x, O.fneg (O.fneg x) = x
   abs_abs : ∀ x, O.fabs (O.fabs x) = O.fabs x
   abs_neg : ∀ x, O.fabs (O.fneg x) = O.fabs x
@@ -284,8 +296,108 @@ structure LawfulOptOracle (O : ExtOracle) : Prop extends LawfulMslOracle O where
 -- Canonical Optimizer Normalizer (`normOptSymS`) & Soundness
 -- ============================================================================
 
+@[inline] private def ordChain (o : Ordering) (k : Unit → Ordering) : Ordering :=
+  match o with | .eq => k () | other => other
+
+private def compareBool (a b : Bool) : Ordering :=
+  compare a.toNat b.toNat
+
+private def compareSymLeaf (a b : SymLeaf) : Ordering :=
+  match a, b with
+  | .bool x, .bool y => compareBool x y
+  | .i32 x, .i32 y => compare x.toNat y.toNat
+  | .f32 x, .f32 y => compare x.toNat y.toNat
+  | .f16 x, .f16 y => compare x.toNat y.toNat
+  | .var i1 l1, .var i2 l2 => ordChain (compare i1 i2) fun _ => compare l1 l2
+  | .input i1 l1, .input i2 l2 => ordChain (compare i1 i2) fun _ => compare l1 l2
+  | .tileColor s1 l1, .tileColor s2 l2 => ordChain (compare s1 s2) fun _ => compare l1 l2
+  | .funcConst f1, .funcConst f2 => compare f1.ctorIdx f2.ctorIdx
+  | .constInt i1 l1, .constInt i2 l2 => ordChain (compare i1 i2) fun _ => compare l1 l2
+  | .runtimeUniform s1 f1 l1, .runtimeUniform s2 f2 l2 =>
+    ordChain (compare s1.ctorIdx s2.ctorIdx) fun _ =>
+    ordChain (compare f1 f2) fun _ => compare l1 l2
+  | .texWidth s1 d1, .texWidth s2 d2 => ordChain (compare s1 s2) fun _ => compareBool d1 d2
+  | .texHeight s1 d1, .texHeight s2 d2 => ordChain (compare s1 s2) fun _ => compareBool d1 d2
+  | _, _ => compare a.ctorIdx b.ctorIdx
+
+private def compareSymBinaryOp (a b : SymBinaryOp) : Ordering :=
+  match a, b with
+  | .fbin o1 fm1, .fbin o2 fm2 =>
+    ordChain (compare o1.ctorIdx o2.ctorIdx) fun _ => compareBool fm1 fm2
+  | .fcmp p1, .fcmp p2 => compare p1.ctorIdx p2.ctorIdx
+  | .ibin o1, .ibin o2 => compare o1.ctorIdx o2.ctorIdx
+  | .icmp p1, .icmp p2 => compare p1.ctorIdx p2.ctorIdx
+  | _, _ => compare a.ctorIdx b.ctorIdx
+
+private def compareSampleMeta (a b : SampleMeta) : Ordering :=
+  ordChain (compare a.samplerIdx b.samplerIdx) fun _ =>
+  ordChain (compare a.kind.ctorIdx b.kind.ctorIdx) fun _ =>
+  ordChain (compare a.texType.ctorIdx b.texType.ctorIdx) fun _ =>
+  ordChain (compareBool a.isDepth b.isDepth) fun _ =>
+  ordChain (compareBool a.isShadow b.isShadow) fun _ =>
+  ordChain (compareBool a.isHalf b.isHalf) fun _ =>
+  compare a.lane b.lane
+
+def compareSymS : SymS → SymS → Ordering
+  | .leaf l1, .leaf l2 => compareSymLeaf l1 l2
+  | .un op1 a1, .un op2 a2 =>
+    ordChain (compare op1.ctorIdx op2.ctorIdx) fun _ => compareSymS a1 a2
+  | .bin op1 a1 b1, .bin op2 a2 b2 =>
+    ordChain (compareSymBinaryOp op1 op2) fun _ =>
+    ordChain (compareSymS a1 a2) fun _ => compareSymS b1 b2
+  | .tri op1 a1 b1 c1, .tri op2 a2 b2 c2 =>
+    ordChain (compare op1.ctorIdx op2.ctorIdx) fun _ =>
+    ordChain (compareSymS a1 a2) fun _ =>
+    ordChain (compareSymS b1 b2) fun _ => compareSymS c1 c2
+  | .dot2 a0 a1 b0 b1, .dot2 c0 c1 d0 d1 =>
+    ordChain (compareSymS a0 c0) fun _ =>
+    ordChain (compareSymS a1 c1) fun _ =>
+    ordChain (compareSymS b0 d0) fun _ => compareSymS b1 d1
+  | .dot3 a0 a1 a2 b0 b1 b2, .dot3 c0 c1 c2 d0 d1 d2 =>
+    ordChain (compareSymS a0 c0) fun _ =>
+    ordChain (compareSymS a1 c1) fun _ =>
+    ordChain (compareSymS a2 c2) fun _ =>
+    ordChain (compareSymS b0 d0) fun _ =>
+    ordChain (compareSymS b1 d1) fun _ => compareSymS b2 d2
+  | .dot4 a0 a1 a2 a3 b0 b1 b2 b3, .dot4 c0 c1 c2 c3 d0 d1 d2 d3 =>
+    ordChain (compareSymS a0 c0) fun _ =>
+    ordChain (compareSymS a1 c1) fun _ =>
+    ordChain (compareSymS a2 c2) fun _ =>
+    ordChain (compareSymS a3 c3) fun _ =>
+    ordChain (compareSymS b0 d0) fun _ =>
+    ordChain (compareSymS b1 d1) fun _ =>
+    ordChain (compareSymS b2 d2) fun _ => compareSymS b3 d3
+  | .constFloat i1 l1, .constFloat i2 l2 =>
+    ordChain (compareSymS i1 i2) fun _ => compare l1 l2
+  | .rawStreamLoad s1 b1 t1, .rawStreamLoad s2 b2 t2 =>
+    ordChain (compare s1 s2) fun _ =>
+    ordChain (compareSymS b1 b2) fun _ => compare t1 t2
+  | .scratchLoad s1 v1 i1 l1, .scratchLoad s2 v2 i2 l2 =>
+    ordChain (compare s1 s2) fun _ =>
+    ordChain (compare v1 v2) fun _ =>
+    ordChain (compareSymS i1 i2) fun _ => compare l1 l2
+  | .sample m1 c0 c1 c2 c3 cl1 bi1 hb1 sr1 hsr1 dx0 dx1 dx2 dy0 dy1 dy2 dl1,
+    .sample m2 c0' c1' c2' c3' cl2 bi2 hb2 sr2 hsr2 dx0' dx1' dx2' dy0' dy1' dy2' dl2 =>
+    ordChain (compareSampleMeta m1 m2) fun _ =>
+    ordChain (compareSymS c0 c0') fun _ =>
+    ordChain (compareSymS c1 c1') fun _ =>
+    ordChain (compareSymS c2 c2') fun _ =>
+    ordChain (compareSymS c3 c3') fun _ =>
+    ordChain (compare cl1 cl2) fun _ =>
+    ordChain (compareSymS bi1 bi2) fun _ =>
+    ordChain (compareBool hb1 hb2) fun _ =>
+    ordChain (compareSymS sr1 sr2) fun _ =>
+    ordChain (compareBool hsr1 hsr2) fun _ =>
+    ordChain (compareSymS dx0 dx0') fun _ =>
+    ordChain (compareSymS dx1 dx1') fun _ =>
+    ordChain (compareSymS dx2 dx2') fun _ =>
+    ordChain (compareSymS dy0 dy0') fun _ =>
+    ordChain (compareSymS dy1 dy1') fun _ =>
+    ordChain (compareSymS dy2 dy2') fun _ => compare dl1 dl2
+  | a, b => compare a.ctorIdx b.ctorIdx
+
 def symOrderKey (a b : SymS) : Bool :=
-  reprStr a ≤ reprStr b
+  compareSymS a b != .gt
 
 private def matchInnerRangeArg : SymS → Option (SymS × F32Bits × F32Bits)
   | .tri .fma x (.leaf (.f32 ki2p)) (.leaf (.f32 kh)) => some (x, ki2p, kh)
@@ -644,8 +756,8 @@ def normOptBinary (vlk : Nat → Nat → Nat) (mm : MathMode)
         | .fbin .sub _ =>
           if isZeroBits bv then a
           else .bin op a b
-        | .fbin .div _ =>
-          if bv == bitsOneF32 then a
+        | .fbin .div fop =>
+          if isExactPow2F32Bits bv then normOptMul vlk fop a (.leaf (.f32 (recipPow2F32Bits bv)))
           else .bin op a b
         | _ => .bin op a b
   | .leaf (.i32 av), .leaf (.i32 bv) =>
@@ -679,8 +791,9 @@ def normOptBinary (vlk : Nat → Nat → Nat) (mm : MathMode)
       if fop == fm then normOptAddRaw fm x (normOptUnary vlk .fneg y)
       else .bin op a b
     | .fbin .mul fop, _, _ => normOptMul vlk fop a b
-    | .fbin .div _, x, .leaf (.f32 k) =>
-      if k == bitsOneF32 then x else .bin op a b
+    | .fbin .div fop, x, .leaf (.f32 k) =>
+      if isExactPow2F32Bits k then normOptMul vlk fop x (.leaf (.f32 (recipPow2F32Bits k)))
+      else .bin op a b
     | .fmin, .bin .fmax x (.leaf (.f32 z)), .leaf (.f32 o) =>
       if isZeroBits z && o == bitsOneF32 then .un .fsat x
       else normOptMinRest vlk a b
@@ -1099,6 +1212,16 @@ theorem evalSymS_floatToInt_floor_idemp (O : ExtOracle) (hL : LawfulMslOracle O)
     the optimizer's algebraic normalization rules. -/
 def optSymEquiv (vlk : Nat → Nat → Nat) (mm : MathMode) (a b : SymS) : Bool :=
   a == b || normOptSymS vlk mm a == normOptSymS vlk mm b
+
+theorem evalSymS_div_pow2_eq_mul_recip (O : ExtOracle) (hL : LawfulOptOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (fm : Bool) (x : SymS) (b : F32Bits) (hb : isExactPow2F32Bits b = true) :
+    evalSymS O mm env irE scAt (.bin (.fbin .div fm) x (.leaf (.f32 b))) =
+      evalSymS O mm env irE scAt (.bin (.fbin .mul fm) x (.leaf (.f32 (recipPow2F32Bits b)))) := by
+  simp only [evalSymS, evalSymLeaf, evalSymBinary]
+  cases evalSymS O mm env irE scAt x with
+  | vF32 xv => exact congrArg SVal.vF32 (hL.div_pow2_eq_mul_recip fm xv b hb)
+  | _ => rfl
 
 /-- Soundness contract connecting `normOptSymS` to `LawfulOptOracle`:
     captures exact semantic preservation when `normOptSymS vlk mm a = normOptSymS vlk mm b`

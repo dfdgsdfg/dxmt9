@@ -532,6 +532,9 @@ private:
   std::uint32_t suppressedAliasTexMask_ = 0u;
   std::uint32_t passTexRevalidateMask_ = 0u;
   std::uint32_t passDeferredTexHazardMask_ = 0u;
+  std::uint32_t deferredTexBindMask_ = 0u;
+  std::uint32_t deferredSampBindMask_ = 0u;
+  std::uint32_t deferredSampStateOnlyMask_ = 0u;
   bool tableTexInvalidated_ = true;
   bool tableBufInvalidated_ = true;
   metal_base::MtlBufferHandle directVsBankDummyBuffer_{};
@@ -544,7 +547,7 @@ private:
       const std::array<std::uint32_t, 4>& formats, const shaders::VertexDescriptorSpec& stageInSpec,
       bool useStageIn, std::uint64_t stageInHash, bool isPointPrim, bool up, bool useDirectVsBanks,
       bool useDirectPsBanks, metal_base::MtlRenderPipelineRef& outPso, bool& outLodBiasBecameActive,
-      bool& outSamplerLodBias);
+      bool& outSamplerLodBias, bool& outFragmentlessDepthOnly);
   [[gnu::noinline]] bool prepareFfpVertexConstantsSlow(const DirectEncodeState& s,
                                                        bool forceUpload) noexcept;
   [[gnu::noinline]] bool prepareFfpPixelConstantsSlow(const DirectEncodeState& s,
@@ -651,12 +654,16 @@ private:
   bool hasBoundLodBias_ = false;
   state::SamplerLodBias lastLodBias_{};
   bool lastBoundSamplerLodBias_ = false;
+  bool lastBoundFragmentlessDepthOnly_ = false;
+  bool deferredLodBiasDirty_ = false;
+  bool deferredFsVolatileDirty_ = false;
   bool hasBoundFfpVs_ = false;
   bool lastFfpVsWasCompact_ = false;
   std::array<std::byte, (sizeof(state::FfpVsConsts) + 15u) & ~std::size_t{15u}> lastFfpVsUpload_{};
   bool hasBoundFfpPs_ = false;
   std::array<std::byte, (sizeof(state::FfpPsConsts) + 15u) & ~std::size_t{15u}> lastFfpPsUpload_{};
-  bool hasBoundVolatile_ = false;
+  bool hasBoundVsVolatile_ = false;
+  bool hasBoundFsVolatile_ = false;
   state::DrawVolatile lastDrawVolatile_{};
   state::FsVolatile lastFsVolatile_{};
   metal4::Metal4ActiveRecording activeMetal4_{};

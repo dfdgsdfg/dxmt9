@@ -410,4 +410,124 @@ theorem buggy_opt_corrupted_const_fold_rejected :
     validateIrOpt .strict preIr postIr w = false := by
   decide
 
+-- 16. Positive control: exact `Div(x, -4.0) -> Mul(x, -0.25)` accepted by `validateIrOpt`.
+theorem pos_opt_div_neg_pow2_accepted :
+    let preIr : IrModule := { baseEmptyIr with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0xc0800000 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .div 0 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let postIr : IrModule := { baseEmptyIr with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0xbe800000 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .mul 0 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let w : OptWitness := {
+      postToPreBlock := #[0]
+      postToPreVal := #[some 0, none, some 2, none]
+      demandedPost := #[1, 1, 1, 0]
+      domPre := #[[0]] }
+    validateIrOpt .strict preIr postIr w = true := by
+  decide
+
+-- 17. Negative control: inexact `Div(x, 3.0) -> Mul(x, 0x3eaaaaab)` rejected.
+theorem buggy_opt_div_non_pow2_rejected :
+    let preIr : IrModule := { baseEmptyIr with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x40400000 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .div 0 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let postIr : IrModule := { baseEmptyIr with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x3eaaaaab },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .mul 0 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let w : OptWitness := {
+      postToPreBlock := #[0]
+      postToPreVal := #[some 0, none, some 2, none]
+      demandedPost := #[1, 1, 1, 0]
+      domPre := #[[0]] }
+    validateIrOpt .strict preIr postIr w = false := by
+  decide
+
+-- 18. Negative control: `Div(x, 2^127)` (`0x7f000000`, exp=254, subnormal recip) rejected.
+theorem buggy_opt_div_subnormal_recip_pow2_rejected :
+    let preIr : IrModule := { baseEmptyIr with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x7f000000 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .div 0 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let postIr : IrModule := { baseEmptyIr with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x00000000 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .mul 0 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let w : OptWitness := {
+      postToPreBlock := #[0]
+      postToPreVal := #[some 0, none, some 2, none]
+      demandedPost := #[1, 1, 1, 0]
+      domPre := #[[0]] }
+    validateIrOpt .strict preIr postIr w = false := by
+  decide
+
+-- 19. Positive control: `POW_NEG_HALF` (`rsqrt(abs(x))`) accepted for `Pow(x, -0.5)`.
+theorem pos_msl_pow_neg_half_accepted :
+    let ir : IrModule := { baseEmptyIr with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }]
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsNegHalfF32 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .pow 0 1 }
+      ] }
+    let inst := ir.insts[2]!
+    checkMslExpr .fastMath ir (fun _ _ => 0) baseAbiDecl inst (.binaryOp .powNegHalf 0 1) = true ∧
+    checkMslExpr .fastMath ir (fun _ _ => 0) baseAbiDecl inst (.binaryOp .powNegThreeHalves 0 1) = false := by
+  decide
+
+-- 20. Positive & negative controls: `POW_NEG_THREE_HALVES` accepted only for `-1.5f`.
+theorem pos_and_neg_msl_pow_neg_three_halves :
+    let ir : IrModule := { baseEmptyIr with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }]
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsNegThreeHalvesF32 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .pow 0 1 }
+      ] }
+    let inst := ir.insts[2]!
+    checkMslExpr .fastMath ir (fun _ _ => 0) baseAbiDecl inst (.binaryOp .powNegThreeHalves 0 1) = true ∧
+    checkMslExpr .fastMath ir (fun _ _ => 0) baseAbiDecl inst (.binaryOp .powNegHalf 0 1) = false := by
+  decide
+
 end Dxmt9MslValidator

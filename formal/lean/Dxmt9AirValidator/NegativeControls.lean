@@ -453,4 +453,71 @@ theorem neg_broken_phi_pred :
   rw [hExp]
   cases checkWfAllExpand _ <;> rfl
 
+/-- Positive control: narrowed `Phi` (`0x1` single lane and `0x5` two lanes) passes `checkBlockPhis`. -/
+theorem pos_narrowed_phi_check_ok :
+    let mkIr := fun (_ : Unit) =>
+      mkTestIr
+        #[{ result := 0, ty := ⟨.float32, 4⟩, dead := false,
+            payload := .constFloat4 bitsOneF32 bitsZeroF32 bitsOneF32 bitsZeroF32 },
+          { result := 1, ty := ⟨.float32, 4⟩, dead := false,
+            payload := .constFloat4 bitsZeroF32 bitsOneF32 bitsZeroF32 bitsOneF32 },
+          { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .phi [(0, 0), (1, 1)] }]
+        #[{ id := 0, insts := [0], term := .br 2 },
+          { id := 1, insts := [1], term := .br 2 },
+          { id := 2, insts := [2], term := .ret }]
+    let airPhis : List AirInst :=
+      [{ op := .phi [(10, 0), (11, 1)], result := some 12 }]
+    let w1 := mkTestWitness #[some 0, some 1, some 2] #[some 10, some 11, some 12] #[1, 1, 1]
+    let w5 := mkTestWitness #[some 0, some 1, some 2] #[some 10, some 11, some 12] #[5, 5, 5]
+    checkBlockPhis (mkIr ()) w1 2 [2] airPhis = true ∧
+    checkBlockPhis (mkIr ()) w5 2 [2] airPhis = true := by
+  decide
+
+/-- Negative control: `Phi` incoming operand with mismatched mask (`0x3` into `0x1` Phi) is rejected. -/
+theorem neg_narrowed_phi_mismatched_incoming_mask :
+    let ir := mkTestIr
+      #[{ result := 0, ty := ⟨.float32, 4⟩, dead := false,
+          payload := .constFloat4 bitsOneF32 bitsZeroF32 bitsZeroF32 bitsZeroF32 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .phi [(0, 0)] }]
+      #[{ id := 0, insts := [0], term := .br 1 },
+        { id := 1, insts := [1], term := .ret }]
+    let w := mkTestWitness #[some 0, some 1] #[some 10, some 11] #[3, 1]
+    let airPhis : List AirInst := [{ op := .phi [(10, 0)], result := some 11 }]
+    checkBlockPhis ir w 1 [1] airPhis = false := by
+  decide
+
+/-- Negative control: `Phi` narrowed to empty mask (`0x0`) is rejected. -/
+theorem neg_narrowed_phi_empty_mask :
+    let ir := mkTestIr
+      #[{ result := 0, ty := ⟨.float32, 4⟩, dead := false,
+          payload := .constFloat4 bitsOneF32 bitsZeroF32 bitsZeroF32 bitsZeroF32 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .phi [(0, 0)] }]
+      #[{ id := 0, insts := [0], term := .br 1 },
+        { id := 1, insts := [1], term := .ret }]
+    let w := mkTestWitness #[some 0, some 1] #[some 10, some 11] #[0, 0]
+    let airPhis : List AirInst := [{ op := .phi [(10, 0)], result := some 11 }]
+    checkBlockPhis ir w 1 [1] airPhis = false := by
+  decide
+
+/-- Positive & negative controls: `Pow(x, -0.5)` lowers to `air.fast_rsqrt(air.fabs(x))`
+    (omitting `air.fabs` is rejected). -/
+theorem pos_and_neg_pow_neg_half_sym :
+    let x : SymS := .leaf (.input 0 0)
+    let irPow : SymS := symIrBinaryLane .fastMath .pow .float32 x (sF32 bitsNegHalfF32)
+    let airGood : SymS := mkRsq (.un .fabs x)
+    let airNoAbs : SymS := mkRsq x
+    (airGood == irPow) = true ∧ (airNoAbs == irPow) = false := by
+  decide
+
+/-- Positive & negative controls: `Pow(x, -1.5)` lowers to `r = air.fast_rsqrt(air.fabs(x)); (r * r) * r`
+    (emitting only `r * r` is rejected). -/
+theorem pos_and_neg_pow_neg_three_halves_sym :
+    let x : SymS := .leaf (.input 0 0)
+    let irPow : SymS := symIrBinaryLane .fastMath .pow .float32 x (sF32 bitsNegThreeHalvesF32)
+    let r : SymS := mkRsq (.un .fabs x)
+    let airGood : SymS := mkFmul .fastMath true (mkFmul .fastMath true r r) r
+    let airTrunc : SymS := mkFmul .fastMath true r r
+    (airGood == irPow) = true ∧ (airTrunc == irPow) = false := by
+  decide
+
 end Dxmt9AirValidator

@@ -1191,7 +1191,61 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
           const auto& instSnap = mod.instructions[instIdx];
           if (!instSnap.dead && instSnap.type.isFloat()) {
             if (const auto* bin = std::get_if<BinaryOp>(&instSnap.payload);
-                bin && bin->op == BinaryKind::Pow) {
+                bin && bin->op == BinaryKind::Div &&
+                instSnap.type.scalar == ScalarType::Float32 &&
+                mod.instructions[bin->lhs.id].type == instSnap.type &&
+                mod.instructions[bin->rhs.id].type == instSnap.type) {
+              // Exact IEEE-754 float32 power-of-two division -> reciprocal multiply:
+              // normal powers of two with exp in [1, 253] have exact normal reciprocals
+              // with exp' = 254 - exp in [1, 253] (matches OptSemantics.isExactPow2F32Bits).
+              if (const auto cv = asConstFloatVec(mod, bin->rhs)) {
+                auto isExactPow2F32 = [](u32 bits) noexcept -> bool {
+                  const u32 mant = bits & 0x007fffffu;
+                  const u32 exp = (bits >> 23u) & 0xffu;
+                  return mant == 0u && exp >= 1u && exp <= 253u;
+                };
+                auto recipPow2F32 = [](u32 bits) noexcept -> float {
+                  const u32 exp = (bits >> 23u) & 0xffu;
+                  const u32 recipBits = (bits & 0x80000000u) | ((254u - exp) << 23u);
+                  return std::bit_cast<float>(recipBits);
+                };
+                const u8 lanes = instSnap.type.lanes;
+                bool allExact = true;
+                std::array<float, 4> recipVec{1.0f, 1.0f, 1.0f, 1.0f};
+                for (u8 c = 0u; c < lanes && c < 4u; ++c) {
+                  const u32 bits = std::bit_cast<u32>((*cv)[c]);
+                  if (!isExactPow2F32(bits)) {
+                    allExact = false;
+                    break;
+                  }
+                  recipVec[c] = recipPow2F32(bits);
+                }
+                if (allExact) {
+                  const ValueId lhs = bin->lhs;
+                  const ValueType ty = instSnap.type;
+                  const PrecisionHint prec = instSnap.precision;
+                  const u32 newId = static_cast<u32>(mod.instructions.size());
+                  IrInstruction cInst{};
+                  cInst.result = ValueId{newId};
+                  cInst.type = ty;
+                  cInst.precision = prec;
+                  if (ty.lanes == 1u) {
+                    cInst.payload = ConstFloat{recipVec[0]};
+                  } else {
+                    cInst.payload = ConstFloat4{recipVec};
+                  }
+                  mod.instructions.push_back(std::move(cInst));
+                  if (originPreId != nullptr) originPreId->push_back(kInvalidId);
+                  replacement.push_back(ValueId{});
+                  rebuilt.push_back(newId);
+                  mod.instructions[instIdx].payload =
+                      BinaryOp{BinaryKind::Mul, lhs, ValueId{newId}};
+                  ++stats.simplifiedAlgebra;
+                  blockMutated = true;
+                }
+              }
+            } else if (const auto* bin = std::get_if<BinaryOp>(&instSnap.payload);
+                       bin && bin->op == BinaryKind::Pow) {
               const ValueId base = bin->lhs;
               const ValueId expVal = bin->rhs;
               const ValueType ty = instSnap.type;

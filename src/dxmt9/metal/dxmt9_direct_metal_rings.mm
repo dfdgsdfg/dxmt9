@@ -368,7 +368,10 @@ void MetalDirectBackendOps::retireCbRingSpans(std::uint64_t committedSeq, bool t
   hasBoundFfpVs_ = false;
   hasBoundFfpPs_ = false;
   hasBoundLodBias_ = false;
-  hasBoundVolatile_ = false;
+  hasBoundVsVolatile_ = false;
+  hasBoundFsVolatile_ = false;
+  deferredLodBiasDirty_ = false;
+  deferredFsVolatileDirty_ = false;
 }
 
 bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size_t bytes,

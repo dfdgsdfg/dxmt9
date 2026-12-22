@@ -1813,6 +1813,161 @@ void runLeanExtractedKernelTests() {
         "VS must ignore fusedTileMask and disable samplerLodBias");
 }
 
+void runExactPow2DivAndPostAbiDeadBranchTests() {
+  auto makeBasePs = []() -> IrModule {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    InputDecl in0{};
+    in0.id = InputId{0u};
+    in0.registerIndex = 0u;
+    in0.locationIndex = 0u;
+    in0.semantic = InputSemantic::Texcoord;
+    in0.usage = 5u;
+    in0.usageIndex = 0u;
+    in0.type = ValueType::f32Ty(4u);
+    mod.inputs = {in0};
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs.push_back(out0);
+    return mod;
+  };
+  auto addInst = [](IrModule& mod, BasicBlock& bb, ValueType ty, InstPayload p) -> ValueId {
+    const u32 id = static_cast<u32>(mod.instructions.size());
+    mod.instructions.push_back(
+        IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
+                      std::move(p)});
+    bb.instIndices.push_back(id);
+    return ValueId{id};
+  };
+
+  // 1) Scalar and vector exact pow2 divisions rewrite to Mul by exact reciprocal,
+  // and Add(Div(x, 2.0), c) contracts downstream to Mad(x, 0.5, c).
+  {
+    IrModule mod = makeBasePs();
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    const ValueId x4 = addInst(mod, bb, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId x = addInst(mod, bb, ValueType::f32Ty(1u), ExtractLane{x4, 0u});
+    const ValueId c2 = addInst(mod, bb, ValueType::f32Ty(1u), ConstFloat{2.0f});
+    const ValueId cNeg4 = addInst(mod, bb, ValueType::f32Ty(1u), ConstFloat{-4.0f});
+    const ValueId cHalf = addInst(mod, bb, ValueType::f32Ty(1u), ConstFloat{0.5f});
+    const ValueId cAdd = addInst(mod, bb, ValueType::f32Ty(1u), ConstFloat{3.0f});
+    const ValueId d2 = addInst(mod, bb, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, x, c2});
+    const ValueId mad = addInst(mod, bb, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, d2, cAdd});
+    const ValueId dNeg4 =
+        addInst(mod, bb, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, x, cNeg4});
+    const ValueId dHalf =
+        addInst(mod, bb, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, x, cHalf});
+    const ValueId mixDiv =
+        addInst(mod, bb, ValueType::f32Ty(4u), ConstFloat4{{2.0f, -4.0f, 0.25f, 1.0f}});
+    const ValueId dVec =
+        addInst(mod, bb, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Div, x4, mixDiv});
+    const ValueId s0 = addInst(mod, bb, ValueType::f32Ty(4u),
+                               ConstructVec{{mad, dNeg4, dHalf, x}, 4u});
+    const ValueId outV =
+        addInst(mod, bb, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, s0, dVec});
+    (void)addInst(mod, bb, ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+    optimizeSsaIr(mod);
+    check(verifyIr(mod).has_value(), "exact pow2 Div rewrite produced invalid IR");
+    bool sawMadHalf = false;
+    bool sawVecRecip = false;
+    for (const auto& ins : mod.instructions) {
+      if (ins.dead) continue;
+      if (const auto* b = std::get_if<BinaryOp>(&ins.payload)) {
+        check(b->op != BinaryKind::Div, "exact pow2 Div must all be rewritten to Mul");
+      }
+      if (const auto* t = std::get_if<TernaryOp>(&ins.payload);
+          t && t->op == TernaryKind::Mad) {
+        if (const auto* cf = std::get_if<ConstFloat>(&mod.instructions[t->b.id].payload)) {
+          if (std::bit_cast<u32>(cf->value) == 0x3f000000u) sawMadHalf = true;
+        }
+        if (const auto* cf = std::get_if<ConstFloat>(&mod.instructions[t->a.id].payload)) {
+          if (std::bit_cast<u32>(cf->value) == 0x3f000000u) sawMadHalf = true;
+        }
+      }
+      if (const auto* cf4 = std::get_if<ConstFloat4>(&ins.payload)) {
+        if (std::bit_cast<u32>(cf4->value[0]) == 0x3f000000u &&
+            std::bit_cast<u32>(cf4->value[1]) == 0xbe800000u &&
+            std::bit_cast<u32>(cf4->value[2]) == 0x40800000u &&
+            std::bit_cast<u32>(cf4->value[3]) == 0x3f800000u) {
+          sawVecRecip = true;
+        }
+      }
+    }
+    check(sawMadHalf, "Add(Div(x, 2.0), c) must fold to Mad(x, 0.5, c)");
+    check(sawVecRecip, "mixed vector exact pow2 Div must materialize exact reciprocals");
+  }
+
+  // 2) Non-pow2 (3.0), zero (0.0), subnormal (0x00400000), and 2^127 (0x7f000000) stay Div.
+  {
+    const std::array<u32, 4> rejectedBits{0x40400000u, 0x00000000u, 0x00400000u, 0x7f000000u};
+    for (u32 bits : rejectedBits) {
+      IrModule mod = makeBasePs();
+      BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+      const ValueId x4 = addInst(mod, bb, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+      const ValueId x = addInst(mod, bb, ValueType::f32Ty(1u), ExtractLane{x4, 0u});
+      const ValueId d =
+          addInst(mod, bb, ValueType::f32Ty(1u), ConstFloat{std::bit_cast<float>(bits)});
+      const ValueId q = addInst(mod, bb, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, x, d});
+      const ValueId outV =
+          addInst(mod, bb, ValueType::f32Ty(4u), ConstructVec{{q, q, q, q}, 4u});
+      (void)addInst(mod, bb, ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+      mod.blocks.push_back(std::move(bb));
+      mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+      optimizeSsaIr(mod);
+      bool sawDiv = false;
+      for (const auto& ins : mod.instructions) {
+        if (ins.dead) continue;
+        if (const auto* b = std::get_if<BinaryOp>(&ins.payload); b && b->op == BinaryKind::Div) {
+          sawDiv = true;
+        }
+      }
+      check(sawDiv, "non-pow2, zero, subnormal, or exp=254 divisor must NOT rewrite to Mul");
+    }
+  }
+
+  // 3) Post-ABI dead branch elimination removes constant-condition CondBranch and verifies.
+  {
+    IrModule mod = makeBasePs();
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "else", {}, Return{}};
+    BasicBlock b3{BlockId{3u}, "merge", {}, Return{}};
+    const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), ConstBool{true});
+    b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
+    const ValueId cT = addInst(mod, b1, ValueType::f32Ty(4u),
+                               ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}});
+    b1.terminator = Branch{BlockId{3u}};
+    const ValueId cF = addInst(mod, b2, ValueType::f32Ty(4u),
+                               ConstFloat4{{0.0f, 1.0f, 0.0f, 1.0f}});
+    b2.terminator = Branch{BlockId{3u}};
+    const ValueId phi = addInst(mod, b3, ValueType::f32Ty(4u),
+                                Phi{{{BlockId{1u}, cT}, {BlockId{2u}, cF}}});
+    (void)addInst(mod, b3, ValueType::voidTy(), StoreOutput{OutputId{0u}, phi});
+    b3.terminator = Return{};
+    mod.blocks = {std::move(b0), std::move(b1), std::move(b2), std::move(b3)};
+    mod.structuredBody = {
+        IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {BlockNode{BlockId{2u}}}, BlockId{3u}},
+        BlockNode{BlockId{3u}},
+    };
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vsOutLayout.texcoordMask = 0x1u;
+    lowerRuntimeAbi(mod, nullptr, ctx);
+    check(verifyIr(mod).has_value(), "post-ABI dead branch elimination produced invalid IR");
+    for (const auto& bb : mod.blocks) {
+      check(!std::holds_alternative<CondBranch>(bb.terminator),
+            "constant-condition CondBranch must be eliminated post-ABI");
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1829,6 +1984,7 @@ int main() {
     runAudit7BreakNodeAndCmpReallocInvariants();
     runOptionAOptimizationTests();
     runLeanExtractedKernelTests();
+    runExactPow2DivAndPostAbiDeadBranchTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

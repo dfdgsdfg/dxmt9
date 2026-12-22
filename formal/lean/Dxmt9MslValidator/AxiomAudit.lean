@@ -25,6 +25,7 @@ open Dxmt9MslValidator
 #print axioms evalSymS_normOptUnary_cos_range
 #print axioms evalSymS_expandPowNonNeg
 #print axioms evalSymS_normOptBinary_pow_const
+#print axioms evalSymS_div_pow2_eq_mul_recip
 #print axioms evalSymS_floatToInt_round_idemp
 #print axioms evalSymS_floatToInt_floor_idemp
 #print axioms evalSymS_normOptSymS_id_eq
@@ -61,6 +62,8 @@ open Dxmt9MslValidator
 #print axioms validateIrToMsl_ok_iff
 #print axioms checkMslExpr_sound_rcpFast
 #print axioms checkMslExpr_sound_powHalf
+#print axioms checkMslExpr_sound_powNegHalf
+#print axioms checkMslExpr_sound_powNegThreeHalves
 #print axioms checkMslExpr_sound_powNoZeroGuard
 #print axioms checkMslExpr_sound_floatToIntRaw
 #print axioms applyPhiCopies_get_preserved
@@ -85,3 +88,8 @@ open Dxmt9MslValidator
 #print axioms buggy_abi_half_depth_overlap_rejected
 #print axioms buggy_abi_fog_before_alpha_test_rejected
 #print axioms buggy_opt_corrupted_const_fold_rejected
+#print axioms buggy_opt_div_non_pow2_rejected
+#print axioms buggy_opt_div_subnormal_recip_pow2_rejected
+#print axioms pos_opt_div_neg_pow2_accepted
+#print axioms pos_msl_pow_neg_half_accepted
+#print axioms pos_and_neg_msl_pow_neg_three_halves

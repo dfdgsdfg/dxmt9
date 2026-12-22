@@ -112,8 +112,50 @@ struct TbdrBarrierSyncDecision {
 // ============================================================================
 
 inline constexpr std::uint32_t kTbdrAllTexSlotsMask = 0xfffffu;
+inline constexpr std::uint32_t kTbdrFragSlotsMask = 0x0000ffffu;
+inline constexpr std::uint32_t kTbdrVertSlotsMask = 0x000f0000u;
 inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
 inline constexpr std::uint8_t kCrossFrameMinConsecutiveFrames = 3u;
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrShouldBindFragmentStage
+[[nodiscard]] inline constexpr bool tbdrShouldBindFragmentStage(bool fragmentlessDepthOnly) noexcept {
+  return (!(fragmentlessDepthOnly));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveSampledMask
+[[nodiscard]] inline constexpr std::uint32_t tbdrEffectiveSampledMask(std::uint32_t rawSampledMask, std::uint32_t activeFusedMask) noexcept {
+  return static_cast<std::uint32_t>(((rawSampledMask) & (((1048575u) ^ (((activeFusedMask) & (1048575u)))))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrActiveDrawSampledMask
+[[nodiscard]] inline constexpr std::uint32_t tbdrActiveDrawSampledMask(std::uint32_t rawSampledMask, std::uint32_t activeFusedMask, bool fragmentlessDepthOnly) noexcept {
+  const auto stageMask_0 = ((fragmentlessDepthOnly) ? (983040u) : (1048575u));
+  return static_cast<std::uint32_t>(tbdrEffectiveSampledMask(((rawSampledMask) & (stageMask_0)), activeFusedMask));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrActiveSampBindMask
+[[nodiscard]] inline constexpr std::uint32_t tbdrActiveSampBindMask(std::uint32_t pendingSampMask, std::uint32_t activeDrawSampledMask) noexcept {
+  return static_cast<std::uint32_t>(((((pendingSampMask) & (1048575u))) & (((activeDrawSampledMask) & (1048575u)))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDeferredSampBindMask
+[[nodiscard]] inline constexpr std::uint32_t tbdrDeferredSampBindMask(std::uint32_t pendingSampMask, std::uint32_t activeDrawSampledMask) noexcept {
+  return static_cast<std::uint32_t>(((((pendingSampMask) & (1048575u))) & (((1048575u) ^ (((activeDrawSampledMask) & (1048575u)))))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrActiveTexBindMask
+[[nodiscard]] inline constexpr std::uint32_t tbdrActiveTexBindMask(std::uint32_t effectiveTexDirtyMask, std::uint32_t deferredTexBindMask, std::uint32_t activeDrawSampledMask, std::uint32_t boundWritableMask, std::uint32_t activeWriteCount) noexcept {
+  const auto pending_0 = ((((effectiveTexDirtyMask) | (deferredTexBindMask))) & (1048575u));
+  const auto aliasCheck_1 = ((((activeWriteCount) != (0u))) ? (((((effectiveTexDirtyMask) & (boundWritableMask))) & (1048575u))) : (0u));
+  return static_cast<std::uint32_t>(((((pending_0) & (((activeDrawSampledMask) & (1048575u))))) | (aliasCheck_1)));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDeferredTexBindMask
+[[nodiscard]] inline constexpr std::uint32_t tbdrDeferredTexBindMask(std::uint32_t effectiveTexDirtyMask, std::uint32_t deferredTexBindMask, std::uint32_t activeDrawSampledMask, std::uint32_t boundWritableMask, std::uint32_t activeWriteCount) noexcept {
+  const auto pending_0 = ((((effectiveTexDirtyMask) | (deferredTexBindMask))) & (1048575u));
+  const auto active_1 = tbdrActiveTexBindMask(effectiveTexDirtyMask, deferredTexBindMask, activeDrawSampledMask, boundWritableMask, activeWriteCount);
+  return static_cast<std::uint32_t>(((pending_0) & (((1048575u) ^ (active_1)))));
+}
 
 struct CrossFrameAspectKernelState {
   std::uint8_t consecutiveClearFirstFrames = 0u;
@@ -127,13 +169,8 @@ struct CrossFrameAspectKernelState {
 }
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrNeedSampledMask
-[[nodiscard]] inline constexpr bool tbdrNeedSampledMask(std::uint32_t effectiveTexDirtyMask, std::uint32_t activeWriteCount, std::uint32_t deferredHazardMask) noexcept {
-  return ((((((effectiveTexDirtyMask) != (0u))) && (((activeWriteCount) != (0u))))) || (((deferredHazardMask) != (0u))));
-}
-
-// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveSampledMask
-[[nodiscard]] inline constexpr std::uint32_t tbdrEffectiveSampledMask(std::uint32_t rawSampledMask, std::uint32_t activeFusedMask) noexcept {
-  return static_cast<std::uint32_t>(((rawSampledMask) & (((1048575u) ^ (((activeFusedMask) & (1048575u)))))));
+[[nodiscard]] inline constexpr bool tbdrNeedSampledMask(std::uint32_t pendingTexMask, std::uint32_t pendingSampMask, std::uint32_t deferredHazardMask) noexcept {
+  return ((((((pendingTexMask) != (0u))) || (((pendingSampMask) != (0u))))) || (((deferredHazardMask) != (0u))));
 }
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrSuppressUnusedAlias

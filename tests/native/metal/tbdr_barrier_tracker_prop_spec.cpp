@@ -1,4 +1,5 @@
 #include "metal/dxmt9_tbdr_barrier_tracker.hpp"
+#include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 
 #include <array>
 #include <cstdint>
@@ -766,6 +767,65 @@ void testHasUnwaitedTrackedWriteQuery() {
           "GPU-retired upload blit must no longer report unwaited tracked write");
 }
 
+void testFragmentlessAndLazyBindKernelPartition() {
+  namespace gen = dxmt9::direct_wire::generated;
+  // Fragmentless elides fragment slots 0..15 while preserving vertex slots 16..19.
+  const std::uint32_t rawAll = 0x000fffffu;
+  const std::uint32_t fragless = gen::tbdrActiveDrawSampledMask(rawAll, 0u, true);
+  require((fragless & gen::kTbdrFragSlotsMask) == 0u,
+          "fragmentless draw must clear all fragment slots");
+  require((fragless & gen::kTbdrVertSlotsMask) == gen::kTbdrVertSlotsMask,
+          "fragmentless draw must preserve vertex slots 16..19");
+  require(!gen::tbdrShouldBindFragmentStage(true) && gen::tbdrShouldBindFragmentStage(false),
+          "tbdrShouldBindFragmentStage polarity mismatch");
+
+  // Vertex texture in slot 16 survives fragmentless + fused fragment slots.
+  require(gen::tbdrActiveDrawSampledMask(0x00010003u, 0x00000001u, true) == 0x00010000u,
+          "slot 16 must survive fragmentless and fused fragment slot 0");
+  // Fused slot suppresses that slot in color draws too.
+  require(gen::tbdrActiveDrawSampledMask(0x00010003u, 0x00000001u, false) == 0x00010002u,
+          "color draw must exclude fused slot 0");
+
+  std::mt19937 rng(0x51a9c3u);
+  for (int iter = 0; iter < 1000; ++iter) {
+    const std::uint32_t eff = rng() & 0x00ffffffu;
+    const std::uint32_t def = rng() & 0x00ffffffu;
+    const std::uint32_t pendSamp = rng() & 0x00ffffffu;
+    const std::uint32_t sampled = rng() & 0x00ffffffu;
+    const std::uint32_t writable = rng() & 0x00ffffffu;
+    const std::uint32_t writeCount = rng() % 3u;
+
+    const std::uint32_t actS = gen::tbdrActiveSampBindMask(pendSamp, sampled);
+    const std::uint32_t defS = gen::tbdrDeferredSampBindMask(pendSamp, sampled);
+    require((actS & defS) == 0u, "sampler active/deferred must be disjoint");
+    require((actS | defS) == (pendSamp & gen::kTbdrAllTexSlotsMask),
+            "sampler active|deferred must equal masked pending");
+
+    const std::uint32_t actT =
+        gen::tbdrActiveTexBindMask(eff, def, sampled, writable, writeCount);
+    const std::uint32_t defT =
+        gen::tbdrDeferredTexBindMask(eff, def, sampled, writable, writeCount);
+    require((actT & defT) == 0u, "texture active/deferred must be disjoint");
+    require((actT | defT) == ((eff | def) & gen::kTbdrAllTexSlotsMask),
+            "texture active|deferred must equal masked pending");
+    if (writeCount != 0u) {
+      const std::uint32_t mustCheck = (eff & writable) & gen::kTbdrAllTexSlotsMask;
+      require((actT & mustCheck) == mustCheck,
+              "dirty writable slot must be checked immediately when activeWriteCount != 0");
+    }
+  }
+  // Unsampled dirty writable slot during active write pass must NOT be deferred.
+  const std::uint32_t slot2 = 1u << 2u;
+  require(gen::tbdrActiveTexBindMask(slot2, 0u, 0u, slot2, 1u) == slot2 &&
+              gen::tbdrDeferredTexBindMask(slot2, 0u, 0u, slot2, 1u) == 0u,
+          "unsampled dirty writable slot must stay in active bind mask");
+  // Deferred unused sampler wakes up when a subsequent draw samples it.
+  const std::uint32_t deferredSamp = gen::tbdrDeferredSampBindMask(slot2, 0u);
+  require(deferredSamp == slot2 && gen::tbdrActiveSampBindMask(deferredSamp, slot2) == slot2 &&
+              gen::tbdrDeferredSampBindMask(deferredSamp, slot2) == 0u,
+          "deferred sampler must wake up on subsequent sampling draw");
+}
+
 }  // namespace
 
 int main() {
@@ -785,6 +845,7 @@ int main() {
   testDisjointSubresourceMipSliceBarrierElision();
   testPresentBlitFallbackAndNilDrawableWatermarkPreservation();
   testHasUnwaitedTrackedWriteQuery();
+  testFragmentlessAndLazyBindKernelPartition();
   std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
   return 0;
 }
