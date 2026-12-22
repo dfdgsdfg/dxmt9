@@ -371,6 +371,54 @@ wine_alternatives = ["sikarugir-cx-24.0.7"]
 install_drive_letter = "d"
 launcher_env = { WINEESYNC = "0", FEX_X87REDUCEDPRECISION = "1" }
 
+[[app]]
+name = "app-d3d9-flatout2"
+source = "GOG (FlatOut 2 1.0, Bugbear Entertainment Engine D3D9, product 1207660523)"
+license = "commercial"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-flatout2/FlatOut2.exe"
+wine_dll_overrides = "mshtml,winemenubuilder.exe=;d3d9,winemetal_dxmt9,d3dx9_30,dsound,dsdmo,winedxca=n,b"
+launcher = "experiments/launchers/app-d3d9-flatout2.sh"
+reference = "experiments/references/app-d3d9-flatout2.png"
+features = ["commercial", "d3d9", "scene", "sm3", "cubemap", "bugbear", "racing"]
+status = "exploratory"
+requires_wine = true
+window_title = "FlatOut 2"
+capture_delay_sec = 20.0
+run_timeout_sec = 60
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0", FEX_X87REDUCEDPRECISION = "1" }
+
+[[app]]
+name = "app-d3d9-supcom-fa"
+source = "GOG (Supreme Commander: Forged Alliance 1.5, Gas Powered Games Moho Engine D3D9, product 1444785261)"
+license = "commercial"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-supcom-fa/bin/SupremeCommander.exe"
+wine_dll_overrides = "mshtml,winemenubuilder.exe=;d3d9,winemetal_dxmt9,d3dx9_31,d3dx9_35,dsound,dsdmo,winedxca=n,b"
+launcher = "experiments/launchers/app-d3d9-supcom-fa.sh"
+reference = "experiments/references/app-d3d9-supcom-fa.png"
+features = ["commercial", "d3d9", "scene", "sm3", "water", "dynamic-buffers", "moho", "rts"]
+status = "exploratory"
+requires_wine = true
+window_title = "Supreme Commander"
+capture_delay_sec = 25.0
+run_timeout_sec = 60
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0", FEX_X87REDUCEDPRECISION = "1" }
+
 # Note: AquaMark 3's 2003 ASProtect/.aqua packer hits an SEH unpack page fault
 # (00000180) before loading d3d9.dll under FEX WoW64 (hadron-0.4.1).
 [[app]]
