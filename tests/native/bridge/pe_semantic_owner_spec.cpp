@@ -237,6 +237,57 @@ void testDirectRingSlotPayloadFirstEmission() {
   check(target.refs == 1u && !owner.hasDirectRingSlot(), "reset detaches direct ring slot");
 }
 
+void testDirectRingSlotPayloadMod8Eq4() {
+  Owner owner;
+  alignas(64) std::array<std::byte, 65536u> ringSlot{};
+  check(owner.attachDirectRingSlot(ringSlot.data(), ringSlot.size(), 4u),
+        "attachDirectRingSlot succeeds for mod-8==4 test");
+
+  D9CTexture tex{};
+  const auto texRef = makeRef<TextureRef>(tex, 2002u, 1u);
+
+  PeSemanticRecordInput genMips{};
+  genMips.producer = PeSemanticProducerKind::GenerateMipmaps;
+  genMips.recordType = D9C_COMMAND_RECORD_GENERATE_MIPMAPS;
+  genMips.sourceOrdinal = 20u;
+  genMips.recordOrdinal = 20u;
+  genMips.texture0 = texRef;
+  check(owner.tryAppendOwnedRecord(genMips, []() noexcept { return true; }),
+        "append generateMipmaps into direct ring slot succeeds");
+
+  PeSemanticExactFixedEmission emitted{};
+  check(owner.emitDirectRingSlot(emitted) && emitted.valid(),
+        "emitDirectRingSlot seals mod-8==4 payload-first blob");
+  check(emitted.header.payloadArenaSize % 8u == 4u,
+        "payloadArenaSize % 8 == 4 for GenerateMipmaps record");
+  check(emitted.header.recordTableOffset == 64u + emitted.header.payloadArenaSize + 4u,
+        "recordTableOffset is padded to 8-byte boundary");
+
+  const CommandChunkEnvelope env{
+      .version = D9C_COMMAND_CHUNK_VERSION,
+      .recordCount = emitted.header.recordCount,
+      .handleCount = emitted.header.handleCount,
+      .producerIdentity = emitted.producerIdentity,
+  };
+  ImportedChunkView view{};
+  check(validatePayloadFirstCommandChunk(emitted.wire, env, &view).valid(),
+        "validatePayloadFirstCommandChunk accepts payloadArenaSize % 8 == 4");
+  check(view.records.size() == 1u && view.handles.size() == 1u,
+        "mod-8==4 view matches record and handle counts");
+
+  alignas(64) std::array<std::byte, 4096u> mutated{};
+  check(emitted.wire.size() <= mutated.size(), "mutated buffer fits emitted wire blob");
+  std::memcpy(mutated.data(), emitted.wire.data(), emitted.wire.size());
+  mutated[64u + emitted.header.payloadArenaSize] = std::byte{0x5a};
+  const auto res = validatePayloadFirstCommandChunk(
+      std::span<const std::byte>(mutated.data(), emitted.wire.size()), env);
+  check(!res.valid() && res.status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+        "non-zero padding byte rejected as NonCanonicalChunkLayout");
+
+  owner.reset();
+  check(tex.refs == 1u && !owner.hasDirectRingSlot(), "reset detaches mod-8==4 slot");
+}
+
 void testDirectDrawFastPathsAndSparsePlan() {
   Owner owner;
   D9CBuffer vb{}, ib{};
@@ -355,6 +406,7 @@ int main() {
     testSizeBudgetsAndUnavailableOwner();
     testPinDeduplicationRetentionAndRollback();
     testDirectRingSlotPayloadFirstEmission();
+    testDirectRingSlotPayloadMod8Eq4();
     testDirectDrawFastPathsAndSparsePlan();
     testCapacityOverflowIsPreEffect();
   } catch (const Failure& failure) {

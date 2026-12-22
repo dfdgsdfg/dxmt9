@@ -1264,6 +1264,13 @@ CommandChunkValidationResult validatePayloadFirstCommandChunk(std::span<const st
     return failure(CommandChunkValidationStatus::InvalidAlignment);
   }
   constexpr std::uint64_t kPayloadFirstOffset = 64u;
+  constexpr std::uint32_t kPayloadFirstRecordAlign = static_cast<std::uint32_t>(
+      std::max(alignof(D9CCommandChunkWireRecordHeader),
+               alignof(D9CCommandChunkWireHandleEntry)));
+  static_assert(sizeof(D9CCommandChunkWireRecordHeader) %
+                    alignof(D9CCommandChunkWireHandleEntry) ==
+                0u,
+                "payload-first handle table alignment relies on record header size multiple");
   std::uint64_t payloadEnd = 0u;
   std::uint64_t expectedRecordOffset = 0u;
   std::uint64_t recordBytes = 0u;
@@ -1272,7 +1279,7 @@ CommandChunkValidationResult validatePayloadFirstCommandChunk(std::span<const st
   std::uint64_t blobEnd = 0u;
   if (header.payloadArenaOffset != kPayloadFirstOffset ||
       !checkedAdd(header.payloadArenaOffset, header.payloadArenaSize, payloadEnd) ||
-      !alignUp(payloadEnd, alignof(D9CCommandChunkWireRecordHeader), expectedRecordOffset) ||
+      !alignUp(payloadEnd, kPayloadFirstRecordAlign, expectedRecordOffset) ||
       !checkedMul(header.recordCount, header.recordHeaderSize, recordBytes) ||
       !checkedMul(header.handleCount, header.handleEntrySize, handleBytes) ||
       header.recordTableOffset != expectedRecordOffset ||
