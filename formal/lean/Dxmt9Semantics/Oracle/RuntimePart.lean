@@ -368,6 +368,36 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{ac} {sl} {cp} {bool01 el}"
         | _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
+    | "COMPUTE_COALESCE" =>
+      -- COMPUTE_COALESCE <subMask> <raw01> <war01> -> <effAll01> <kind> <clrW01> <clrR01>
+      if toks.size == 4 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat? with
+        | some sm, some rw, some wr =>
+          let eff := computeEffectiveSubresourceMask sm
+          let k := computeIntraBarrierKind (rw != 0) (wr != 0)
+          let cw := computeClearWrittenAfterBarrier k
+          let cr := computeClearReadAfterBarrier k
+          s!"{bool01 (eff == kTbdrAllSubresourcesMask)} {k} {bool01 cw} {bool01 cr}"
+        | _, _, _ => "ERR"
+      else "ERR"
+    | "MEMLESS_PROMOTE" =>
+      -- MEMLESS_PROMOTE <da01> <tbdr01> <a301> <disc01> <lock01> <sh01> <ds01> <sc01> <priv01> <isMl01> <ret> <last>
+      --   -> <elig01> <regRes01> <privView01> <undefMask> <retireSeq>
+      if toks.size == 13 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat?, toks[10]!.toNat?, toks[11]!.toNat?, toks[12]!.toNat? with
+        | some da, some tb, some a3, some di, some lo, some sh,
+          some ds, some sc, some pr, some ml, some rt, some lu =>
+          let el := surfaceEligibleForMemoryless (da != 0) (tb != 0) (a3 != 0) (di != 0)
+                      (lo != 0) (sh != 0) (ds != 0) (sc != 0) (pr != 0)
+          let rr := surfaceShouldRegisterInResidency true (ml != 0)
+          let pv := surfaceShouldCreatePrivateSrgbView true (ml != 0)
+          let um := surfaceUndefinedAspectMaskOnCreate (tb != 0) (sh != 0) (da != 0)
+          let rs := surfacePromoteRetireSeq rt lu
+          s!"{bool01 el} {bool01 rr} {bool01 pv} {um} {rs}"
+        | _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
     | _ => "__DXMT9_UNHANDLED__"
   if res == "__DXMT9_UNHANDLED__" then none else some res
 

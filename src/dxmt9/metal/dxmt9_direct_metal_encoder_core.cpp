@@ -79,12 +79,16 @@ struct DirectMetalEncoder::ChunkSession {
 
   void closeWithCarriedHints(Split reason, std::uint8_t ds = 0u, std::uint8_t colors = 0u) {
     auto& state = enc.state_;
-    if (state.passOpen && result.openedPasses == 0u) {
-      if (const auto* hints = enc.passDag_.getPreexistingPassHints(); hints && hints->valid) {
-        ds |= hints->dsDiscardMask & state.pendingDsStoreMask;
-        colors |= hints->colorDiscardMask & state.pendingColorStoreMask;
-      }
-    }
+    const auto* hints =
+        (state.passOpen && result.openedPasses == 0u) ? enc.passDag_.getPreexistingPassHints()
+                                                      : nullptr;
+    const bool hintsValid = hints != nullptr && hints->valid;
+    ds = generated::carriedHintsCloseMask(state.passOpen, result.openedPasses, hintsValid, ds,
+                                          hintsValid ? hints->dsDiscardMask : 0u,
+                                          state.pendingDsStoreMask);
+    colors = generated::carriedHintsCloseMask(state.passOpen, result.openedPasses, hintsValid,
+                                              colors, hintsValid ? hints->colorDiscardMask : 0u,
+                                              state.pendingColorStoreMask);
     close(reason, ds, colors);
   }
 
@@ -1214,7 +1218,8 @@ struct DirectMetalEncoder::ChunkSession {
                   mergedHints.passUsesStencil = mergedHints.passUsesStencil || ev.usesStencil;
                   mergedHints.passWritesDepth = mergedHints.passWritesDepth || ev.writesDepth;
                   mergedHints.passWritesStencil = mergedHints.passWritesStencil || ev.writesStencil;
-                  mergedHints.dsDiscardMask = bestHasInvertedTail ? 0u : ev.hints.dsDiscardMask;
+                  mergedHints.dsDiscardMask = generated::mergedFusionDsDiscardMask(
+                      bestHasInvertedTail, ev.hints.dsDiscardMask);
                 }
                 mergedHints.readsAllTextures = mergedHints.readsAllTextures || ev.readsAllTextures;
                 mergedHints.hasVertexSampledTex =

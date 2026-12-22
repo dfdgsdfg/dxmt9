@@ -708,6 +708,28 @@ class FamilyTlcProjectionTests(unittest.TestCase):
                 ["ConsumeDeferredOnDraw"],
             ),
             (
+                "ComputeEncoderCoalescing",
+                "NoIntraRawWawHazard",
+                "Error: Invariant NoIntraRawWawHazard is violated.\n"
+                "State 1: <Initial predicate>\nwrittenPending = TRUE, readPending = FALSE, "
+                "rawWawFault = FALSE, warDropFault = FALSE, zeroMaskFault = FALSE\n"
+                "State 2: <ReadSameTex>\nwrittenPending = TRUE, readPending = TRUE, "
+                "rawWawFault = TRUE, warDropFault = FALSE, zeroMaskFault = FALSE\n",
+                ["ReadSameTex"],
+            ),
+            (
+                "MemorylessResidencyPromotion",
+                "MemorylessNeverInResidency",
+                "Error: Invariant MemorylessNeverInResidency is violated.\n"
+                "State 1: <Initial predicate>\nisMemoryless = TRUE, inResidency = FALSE, "
+                "hasTextureView = FALSE, promoted = FALSE, retireSeq = 0, lastUsedSeq = 1, "
+                "residencyFault = FALSE, viewFault = FALSE, promoteMissFault = FALSE\n"
+                "State 2: <AttemptResidencyAdd>\nisMemoryless = TRUE, inResidency = TRUE, "
+                "hasTextureView = FALSE, promoted = FALSE, retireSeq = 0, lastUsedSeq = 1, "
+                "residencyFault = TRUE, viewFault = FALSE, promoteMissFault = FALSE\n",
+                ["AttemptResidencyAdd"],
+            ),
+            (
                 "AsyncLatestFrameRing",
                 "NoRecycleWhilePresenting",
                 "Error: Invariant NoRecycleWhilePresenting is violated.\n"

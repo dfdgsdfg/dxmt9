@@ -2,6 +2,9 @@ import Dxmt9TbdrValidator.DagValidator
 import Dxmt9TbdrValidator.ReorderValidator
 import Dxmt9TbdrValidator.FusionValidator
 import Dxmt9TbdrValidator.PsCoordValidator
+import Dxmt9TbdrValidator.IslandComposeValidator
+import Dxmt9TbdrValidator.EagerFallbackValidator
+import Dxmt9TbdrValidator.GeomAlignValidator
 
 /-!
 # Negative Controls (`Dxmt9TbdrValidator.NegativeControls`)
@@ -209,5 +212,110 @@ private def negPsBadScale : PsCoordTrace :=
 
 theorem neg_ps_coord_rejects_wrong_affine_scale :
     (validatePsCoordWithReason negPsBadScale).isOk = false := by decide
+
+-- ── 5. Island Compose Validator Negative Controls (4) ───────────────────────
+
+private def negIslandWrongBlocker : IslandComposeTrace :=
+  { hasPrefixQuery := true, hasUmaBank := true, hasUmaRing := false, claimedBlockerOrd := 2 }
+
+theorem neg_island_query_priority_over_uma :
+    (validateIslandComposeWithReason negIslandWrongBlocker).isOk = false := by decide
+
+private def negIslandCarriedAfterOpen : IslandComposeTrace :=
+  { passOpen := true, openedPasses := 1, hintsValid := true,
+    explicitDs := 0, hintDs := 6, pendingDs := 6, claimedDs := 6 }
+
+theorem neg_island_carried_hints_after_pass_opened :
+    (validateIslandComposeWithReason negIslandCarriedAfterOpen).isOk = false := by decide
+
+private def negIslandInvertedTailDsDiscard : IslandComposeTrace :=
+  { islandLen := 3, pos := 0, chainLen := 2, candOrig := 2, evDsDiscardMask := 6,
+    order := [2, 1, 0], baseLiveFlags := [false], claimedLiveFlags := [true],
+    claimedHasInvertedTail := true, claimedMergedDsDiscardMask := 6 }
+
+theorem neg_island_inverted_tail_keeps_ds_discard :
+    (validateIslandComposeWithReason negIslandInvertedTailDsDiscard).isOk = false := by decide
+
+private def negIslandInvertedTailDropsLive : IslandComposeTrace :=
+  { islandLen := 3, pos := 0, chainLen := 2, candOrig := 2, evDsDiscardMask := 6,
+    order := [2, 1, 0], baseLiveFlags := [false], claimedLiveFlags := [false],
+    claimedHasInvertedTail := true, claimedMergedDsDiscardMask := 0 }
+
+theorem neg_island_inverted_tail_drops_color_live :
+    (validateIslandComposeWithReason negIslandInvertedTailDropsLive).isOk = false := by decide
+
+-- ── 6. Eager Fallback Validator Negative Controls (4) ───────────────────────
+
+private def negEagerNullDsDiscard : EagerFallbackTrace :=
+  { openDs := 0, steps := [3], clearSameNonNullDs := true, clearVpCovers := true,
+    clearPreservesUncleared := true, clearReqAspects := 6, clearBackingAspects := 6,
+    claimedDiscardMask := 6, claimedUndecided := false }
+
+theorem neg_eager_null_ds_discards :
+    (validateEagerFallbackWithReason negEagerNullDsDiscard).isOk = false := by decide
+
+private def negEagerColorBitInDsMask : EagerFallbackTrace :=
+  { openDs := 1, steps := [3], clearSameNonNullDs := true, clearVpCovers := true,
+    clearPreservesUncleared := true, clearReqAspects := 7, clearBackingAspects := 7,
+    claimedDiscardMask := 7, claimedUndecided := false }
+
+theorem neg_eager_color_bit_in_ds_discard :
+    (validateEagerFallbackWithReason negEagerColorBitInDsMask).isOk = false := by decide
+
+private def negEagerQueryDecided : EagerFallbackTrace :=
+  { openDs := 1, steps := [4], claimedDiscardMask := 0, claimedUndecided := false }
+
+theorem neg_eager_query_claims_decided :
+    (validateEagerFallbackWithReason negEagerQueryDecided).isOk = false := by decide
+
+private def negEagerDrawFailUndecided : EagerFallbackTrace :=
+  { openDs := 1, steps := [2, 3], clearSameNonNullDs := true, clearVpCovers := true,
+    clearPreservesUncleared := true, clearReqAspects := 6, clearBackingAspects := 6,
+    claimedDiscardMask := 6, claimedUndecided := false }
+
+theorem neg_eager_draw_fail_continues_to_clear :
+    (validateEagerFallbackWithReason negEagerDrawFailUndecided).isOk = false := by decide
+
+-- ── 7. Geom Align Validator Negative Controls (4) ───────────────────────────
+
+private def fsQuadPts : List GeomPt :=
+  [ { x := { num := 0, den := 1 }, y := { num := 0, den := 1 } },
+    { x := { num := 64, den := 1 }, y := { num := 0, den := 1 } },
+    { x := { num := 0, den := 1 }, y := { num := 64, den := 1 } },
+    { x := { num := 64, den := 1 }, y := { num := 64, den := 1 } } ]
+
+private def negGeomAlphaWrong : GeomAlignTrace :=
+  { alphaTestEnable := 1, alphaFunc := 5, claimedAlphaAlways := true,
+    isTriangleStrip := true, rtWidth := 64, rtHeight := 64, cullMode := 1,
+    pts := fsQuadPts, claimedCovered := true, claimedOpaqueOverwrite := true }
+
+theorem neg_geom_alpha_non_always_accepted :
+    (validateGeomAlignWithReason negGeomAlphaWrong).isOk = false := by decide
+
+private def negGeomBlendWrong : GeomAlignTrace :=
+  { blendEnable := 1, srcBlend := 5, dstBlend := 6, blendOp := 1, claimedBlendOpaque := true,
+    isTriangleStrip := true, rtWidth := 64, rtHeight := 64, cullMode := 1,
+    pts := fsQuadPts, claimedCovered := true, claimedOpaqueOverwrite := true }
+
+theorem neg_geom_blend_alpha_accepted :
+    (validateGeomAlignWithReason negGeomBlendWrong).isOk = false := by decide
+
+private def negGeomBackfaceCulled : GeomAlignTrace :=
+  { isTriangleStrip := true, rtWidth := 64, rtHeight := 64, cullMode := 2,
+    pts := fsQuadPts, claimedCovered := true, claimedOpaqueOverwrite := true }
+
+theorem neg_geom_culled_winding_accepted :
+    (validateGeomAlignWithReason negGeomBackfaceCulled).isOk = false := by decide
+
+private def negGeomUndersizedQuad : GeomAlignTrace :=
+  { isTriangleStrip := true, rtWidth := 64, rtHeight := 64, cullMode := 1,
+    pts := [ { x := { num := 0, den := 1 }, y := { num := 0, den := 1 } },
+             { x := { num := 60, den := 1 }, y := { num := 0, den := 1 } },
+             { x := { num := 0, den := 1 }, y := { num := 64, den := 1 } },
+             { x := { num := 60, den := 1 }, y := { num := 64, den := 1 } } ],
+    claimedCovered := true, claimedOpaqueOverwrite := true }
+
+theorem neg_geom_undersized_quad_accepted :
+    (validateGeomAlignWithReason negGeomUndersizedQuad).isOk = false := by decide
 
 end Dxmt9TbdrValidator

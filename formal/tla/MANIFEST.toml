@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 107
+safety = 109
 progress = 15
-counterexample = 328
-total = 450
+counterexample = 334
+total = 458
 
 [generated]
 dir = "generated"
@@ -261,6 +261,14 @@ domain = "direct_wire"
 [[model]]
 name = "TbdrDeferredHazardAndAlias"
 domain = "direct_wire"
+
+[[model]]
+name = "ComputeEncoderCoalescing"
+domain = "direct_wire"
+
+[[model]]
+name = "MemorylessResidencyPromotion"
+domain = "resources"
 
 [[model]]
 name = "ZeroCopyUmaRingAndRename"
@@ -2488,3 +2496,39 @@ model = "TbdrDeferredHazardAndAlias"
 domain = "direct_wire"
 suffix = ".war-advances-device-vis.counterexample"
 expected = "Invariant WarNeverSatisfiesDeviceVis is violated"
+
+[[counterexample]]
+model = "ComputeEncoderCoalescing"
+domain = "direct_wire"
+suffix = ".skip-raw-waw-barrier.counterexample"
+expected = "Invariant NoIntraRawWawHazard is violated"
+
+[[counterexample]]
+model = "ComputeEncoderCoalescing"
+domain = "direct_wire"
+suffix = ".war-drops-written-set.counterexample"
+expected = "Invariant WarPreservesWrittenSet is violated"
+
+[[counterexample]]
+model = "ComputeEncoderCoalescing"
+domain = "direct_wire"
+suffix = ".zero-submask-not-all.counterexample"
+expected = "Invariant ZeroSubmaskCoversAll is violated"
+
+[[counterexample]]
+model = "MemorylessResidencyPromotion"
+domain = "resources"
+suffix = ".register-memoryless-residency.counterexample"
+expected = "Invariant MemorylessNeverInResidency is violated"
+
+[[counterexample]]
+model = "MemorylessResidencyPromotion"
+domain = "resources"
+suffix = ".view-on-memoryless.counterexample"
+expected = "Invariant NoTextureViewOnMemoryless is violated"
+
+[[counterexample]]
+model = "MemorylessResidencyPromotion"
+domain = "resources"
+suffix = ".skip-residency-on-promote.counterexample"
+expected = "Invariant PromotedPrivateInResidency is violated"

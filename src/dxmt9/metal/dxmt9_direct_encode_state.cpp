@@ -1,3 +1,4 @@
+// @formal-binding: domain=direct_wire lean=Dxmt9Semantics.TbdrPassKernelSemantics tla=formal/tla/direct_wire/DirectWireStateRefinement.tla
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
 #include "device_c_chunk_schema.hpp"
@@ -38,101 +39,26 @@ constexpr std::array<unsigned, 6> capacities{256, 16, 16, 224, 16, 16};
 constexpr std::array<DirectDirtyMask, 6> constBits{
     DirectDirtyMask::VsConstF, DirectDirtyMask::VsConstI, DirectDirtyMask::VsConstB,
     DirectDirtyMask::PsConstF, DirectDirtyMask::PsConstI, DirectDirtyMask::PsConstB};
-constexpr DirectDirtyMask renderBitsSwitch(unsigned state) noexcept {
-  using D = DirectDirtyMask;
-  switch (state) {
-    case 7:
-    case 14:
-    case 23:
-    case 52:
-    case 53:
-    case 54:
-    case 55:
-    case 56:
-    case 58:
-    case 59:
-    case 185:
-    case 186:
-    case 187:
-    case 188:
-    case 189:
-      return D::DepthStencil;
-    case 57:
-      return D::StencilRef;
-    case 193:
-      return D::BlendFactor;
-    case 8:
-    case 175:
-    case 195:
-      return D::CullRasterizer;
-    case 22:
-      // RS_CULL_MODE gates effectiveTwoSidedStencil (DepthStencilSemantics.lean, R-VERIF-33.1)
-      // and drawWritesStencilState; toggling cull mode must rebuild MTLDepthStencilState.
-      return D::CullRasterizer | D::DepthStencil;
-    case 174:
-      return D::CullRasterizer | D::Scissor;
-    // Pure blend/color-write/sRGB-write states affect BlendAttachmentKey or
-    // ShaderVariantKey only, never FfpVs/FfpPs constant buffers or DrawVolatile.
-    case 19:
-    case 20:
-    case 27:
-    case 168:
-    case 171:
-    case 190:
-    case 191:
-    case 192:
-    case 194:
-    case 206:
-    case 207:
-    case 208:
-    case 209:
-      return D::Pipeline;
-    // Alpha-test and multisample mask affect FsVolatile, FfpPsConsts,
-    // and pipeline selection, never FfpVsConsts.
-    case 15:
-    case 24:
-    case 25:
-    case 162:
-      return D::Pipeline | D::FfpPs | D::DrawVolatile;
-    // The FFP/PSO key depends on many scalar render states. Conservatively
-    // dirty those domains, but never force unrelated resource rebinding.
-    default:
-      return D::Pipeline | D::FfpVs | D::FfpPs | D::DrawVolatile;
-  }
-}
-
 inline constexpr std::uint32_t kRenderStateDrawPredBit = 1u << 31u;
 
 consteval std::array<std::uint32_t, 256> makeRenderStateDirtyTable() noexcept {
   std::array<std::uint32_t, 256> tbl{};
   for (unsigned s = 0u; s < 256u; ++s) {
-    tbl[s] = static_cast<std::uint32_t>(renderBitsSwitch(s));
-  }
-  constexpr std::uint32_t kSlots[] = {
-      dxmt9::core::RS_COLOR_WRITE_ENABLE,  dxmt9::core::RS_COLOR_WRITE_ENABLE1,
-      dxmt9::core::RS_COLOR_WRITE_ENABLE2, dxmt9::core::RS_COLOR_WRITE_ENABLE3,
-      dxmt9::core::RS_STENCIL_ENABLE,      dxmt9::core::RS_STENCIL_FAIL,
-      dxmt9::core::RS_STENCIL_ZFAIL,       dxmt9::core::RS_STENCIL_PASS,
-      dxmt9::core::RS_STENCIL_WRITEMASK,   dxmt9::core::RS_TWO_SIDED_STENCIL_MODE,
-      dxmt9::core::RS_CULL_MODE,           dxmt9::core::RS_STENCIL_CCW_FAIL,
-      dxmt9::core::RS_STENCIL_CCW_ZFAIL,   dxmt9::core::RS_STENCIL_CCW_PASS,
-  };
-  for (std::uint32_t s : kSlots) {
-    tbl[s] |= kRenderStateDrawPredBit;
+    tbl[s] = generated::renderStateDirtyBits(s);
   }
   return tbl;
 }
 
-// Proven pointwise identical to `renderBitsSwitch + kDrawPredicateRsMask`
-// across all `Fin 256` states (`Dxmt9Reduction.FiniteBounds.renderBits_lut_eq_switch`).
+// Lean-extracted SSOT LUT (`Dxmt9Semantics.TbdrPassKernel.renderStateDirtyBits`)
+// with `kRenderStateDrawPredBit` encoded in bit 31 across all `Fin 256` states.
 inline constexpr std::array<std::uint32_t, 256> kRenderStateDirtyTable =
     makeRenderStateDirtyTable();
 }  // namespace
 
 void DirectConstBankRange::include(std::uint32_t start, std::uint32_t count) noexcept {
   if (!count) return;
-  minDirtyReg = maxDirtyReg == 0 ? start : std::min(minDirtyReg, start);
-  maxDirtyReg = std::max(maxDirtyReg, start + count);
+  minDirtyReg = generated::constRangeIncludeMin(minDirtyReg, maxDirtyReg, start, count);
+  maxDirtyReg = generated::constRangeIncludeMax(maxDirtyReg, start, count);
 }
 
 bool DirectEncodeState::materializeUmaBankToShadow(std::uint32_t stage,
@@ -186,9 +112,11 @@ bool DirectEncodeState::copyUmaFlatTo(std::uint32_t stage,
     return false;
   const auto* base = umaConstRingCpuData + slot.physOffset;
   const auto& range = umaFlatOverlay[stage];
+  if (!generated::umaFlatOverlayBoundsValid(range.minDirtyReg, range.maxDirtyReg, slot.bytes)) {
+    return false;
+  }
   const auto begin = range.minDirtyReg * 16u;
   const auto end = range.maxDirtyReg * 16u;
-  if (begin > end || end > slot.bytes) return false;
   if (begin) std::memcpy(dst.data(), base, begin);
   if (end > begin) {
     const auto* shadow = stage == 0u ? std::as_bytes(std::span(vsConstF)).data()
@@ -247,19 +175,19 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   fvf = src.fvf;
   textures = src.textures;
   nonNullTextureMask = src.nonNullTextureMask;
-  if (samplerBlockVersion != src.samplerBlockVersion) {
+  if (generated::coldBlockNeedsCopy(samplerBlockVersion, src.samplerBlockVersion)) {
     samplerStates = src.samplerStates;
     samplerBlockVersion = src.samplerBlockVersion;
   }
-  if (tssBlockVersion != src.tssBlockVersion) {
+  if (generated::coldBlockNeedsCopy(tssBlockVersion, src.tssBlockVersion)) {
     textureStageStates = src.textureStageStates;
     tssBlockVersion = src.tssBlockVersion;
   }
-  if (transformsBlockVersion != src.transformsBlockVersion) {
+  if (generated::coldBlockNeedsCopy(transformsBlockVersion, src.transformsBlockVersion)) {
     transforms = src.transforms;
     transformsBlockVersion = src.transformsBlockVersion;
   }
-  if (ffpColdBlockVersion != src.ffpColdBlockVersion) {
+  if (generated::coldBlockNeedsCopy(ffpColdBlockVersion, src.ffpColdBlockVersion)) {
     material = src.material;
     lights = src.lights;
     clipPlanes = src.clipPlanes;
@@ -273,7 +201,8 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   discardBackbufferOnPresent = src.discardBackbufferOnPresent;
   const bool srcHasUmaVs = src.umaFlat[0].live || anyUmaBankLive(src.umaVsBanks);
   const bool srcHasUmaPs = src.umaFlat[1].live || anyUmaBankLive(src.umaPsBanks);
-  if (srcHasUmaVs || vsConstBlockVersion != src.vsConstBlockVersion) {
+  if (generated::coldBlockNeedsUmaConstCopy(srcHasUmaVs, vsConstBlockVersion,
+                                            src.vsConstBlockVersion)) {
     if (!src.copyUmaFlatTo(0u, std::as_writable_bytes(std::span(vsConstF))))
       vsConstF = src.vsConstF;
     if (srcHasUmaVs && src.umaConstRingCpuData != nullptr && src.umaConstRingCapacity != 0u) {
@@ -290,7 +219,8 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
     vsConstB = src.vsConstB;
     vsConstBlockVersion = srcHasUmaVs ? allocColdBlockVersion() : src.vsConstBlockVersion;
   }
-  if (srcHasUmaPs || psConstBlockVersion != src.psConstBlockVersion) {
+  if (generated::coldBlockNeedsUmaConstCopy(srcHasUmaPs, psConstBlockVersion,
+                                            src.psConstBlockVersion)) {
     if (!src.copyUmaFlatTo(1u, std::as_writable_bytes(std::span(psConstF))))
       psConstF = src.psConstF;
     if (srcHasUmaPs && src.umaConstRingCpuData != nullptr && src.umaConstRingCapacity != 0u) {
@@ -336,8 +266,8 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
 bool PendingClearState::canCoalesce(const PendingClearEligibilityInput& input,
                                     const std::array<core::Handle, 4>& rts,
                                     core::Handle ds) const noexcept {
-  return canCoalescePendingClear(input) &&
-         (!aspects || (renderTargets == rts && depthStencil == ds));
+  return generated::pendingClearCanCoalesceTargets(
+      aspects, renderTargets == rts && depthStencil == ds, canCoalescePendingClear(input));
 }
 bool PendingClearState::coalesce(const PendingClearEligibilityInput& input,
                                  const D9CCommandChunkWireClear& clear,

@@ -140,16 +140,21 @@ public:
         committedCbSeq_[tail] = submittedMetal4Seq;
         committedCbEpoch_[tail] = currentEpoch_;
         ++committedCbCount_;
-      } else if (committedCbSeq_[committedCbHead_] <= completedMetal4Seq) {
-        gpuCompletedEpoch_ = std::max(gpuCompletedEpoch_, committedCbEpoch_[committedCbHead_]);
+      } else if (generated::cbWaterlineCanRetireCommitted(committedCbSeq_[committedCbHead_],
+                                                            completedMetal4Seq)) {
+        gpuCompletedEpoch_ = generated::cbWaterlineAdvanceEpoch(
+            gpuCompletedEpoch_, committedCbEpoch_[committedCbHead_]);
         committedCbSeq_[committedCbHead_] = submittedMetal4Seq;
         committedCbEpoch_[committedCbHead_] = currentEpoch_;
         committedCbHead_ = (committedCbHead_ + 1u) & (kMaxCommittedCbHistory - 1u);
       }
     }
     if (completedMetal4Seq != 0u) {
-      while (committedCbCount_ > 0u && committedCbSeq_[committedCbHead_] <= completedMetal4Seq) {
-        gpuCompletedEpoch_ = std::max(gpuCompletedEpoch_, committedCbEpoch_[committedCbHead_]);
+      while (committedCbCount_ > 0u &&
+             generated::cbWaterlineCanRetireCommitted(committedCbSeq_[committedCbHead_],
+                                                      completedMetal4Seq)) {
+        gpuCompletedEpoch_ = generated::cbWaterlineAdvanceEpoch(
+            gpuCompletedEpoch_, committedCbEpoch_[committedCbHead_]);
         committedCbHead_ = (committedCbHead_ + 1u) & (kMaxCommittedCbHistory - 1u);
         --committedCbCount_;
       }

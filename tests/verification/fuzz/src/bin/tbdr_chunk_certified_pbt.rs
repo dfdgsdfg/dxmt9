@@ -12,7 +12,7 @@ fn cmd(mode: u32, op_count: u32, flags: u32, aux: u32, seed: u64) -> TbdrChunkCo
 }
 
 #[test]
-fn certifies_all_five_tbdr_modes_and_rejects_bad_mode() {
+fn certifies_all_nine_tbdr_modes_and_rejects_bad_mode() {
     assert_eq!(tbdr_chunk_certified_sequence(&[cmd(99, 4, 0, 0, 1)]).error, 1);
     let seq = [
         cmd(0, 10, 1, 0, 101),
@@ -20,21 +20,29 @@ fn certifies_all_five_tbdr_modes_and_rejects_bad_mode() {
         cmd(2, 3, 0, 0, 303),
         cmd(3, 6, 0, 0, 404),
         cmd(4, 32, 0, 0, 505),
+        cmd(5, 16, 0, 0, 606),
+        cmd(6, 6, 1, 0, 707),
+        cmd(7, 6, 0, 0, 808),
+        cmd(8, 4, 0, 0, 909),
     ];
     let res = tbdr_chunk_certified_sequence(&seq);
     assert_eq!(res.error, 0, "failed_step={} error={}", res.failed_step, res.error);
-    assert_eq!(res.cases_checked, 5);
+    assert_eq!(res.cases_checked, 9);
     assert_eq!(res.dag_certified, 1);
     assert_eq!(res.reorder_certified, 1);
     assert_eq!(res.fusion_certified, 1);
     assert_eq!(res.ps_coord_certified, 1);
     assert!(res.stage1_kernel_checks >= 32);
+    assert!(res.encode_state_diffs >= 16);
+    assert_eq!(res.island_compose_certified, 1);
+    assert_eq!(res.eager_fallback_certified, 1);
+    assert_eq!(res.geom_align_certified, 1);
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seed: u64 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(12345);
-    let cases = dxmt9_ephyra::case_count(args.get(2), 2000);
+    let cases = dxmt9_ephyra::case_count(args.get(2), 3600);
     let mut rng = seed.max(1);
 
     let mut dag_certified = 0u64;
@@ -47,15 +55,25 @@ fn main() {
     let mut ps_coord_proven = 0u64;
     let mut ps_coord_disqualified = 0u64;
     let mut stage1_kernel_checks = 0u64;
+    let mut encode_state_diffs = 0u64;
+    let mut island_compose_certified = 0u64;
+    let mut eager_fallback_certified = 0u64;
+    let mut geom_align_certified = 0u64;
+    let mut geom_align_accepted = 0u64;
+    let mut geom_align_rejected = 0u64;
 
     for case_idx in 0..cases {
-        let mode = (case_idx % 5) as u32;
+        let mode = (case_idx % 9) as u32;
         let op_count = match mode {
             0 => 4 + (next_seed(&mut rng) % 16) as u32,
             1 => 3 + (next_seed(&mut rng) % 10) as u32,
             2 => 2 + (next_seed(&mut rng) % 3) as u32,
             3 => 2 + (next_seed(&mut rng) % 10) as u32,
-            _ => 16 + (next_seed(&mut rng) % 48) as u32,
+            4 => 16 + (next_seed(&mut rng) % 48) as u32,
+            5 => 8 + (next_seed(&mut rng) % 24) as u32,
+            6 => 2 + (next_seed(&mut rng) % 6) as u32,
+            7 => 2 + (next_seed(&mut rng) % 10) as u32,
+            _ => 3 + (next_seed(&mut rng) % 4) as u32,
         };
         let flags = (next_seed(&mut rng) & 0x1f) as u32;
         let aux = (next_seed(&mut rng) & 0xff) as u32;
@@ -76,6 +94,12 @@ fn main() {
         ps_coord_proven += res.ps_coord_proven;
         ps_coord_disqualified += res.ps_coord_disqualified;
         stage1_kernel_checks += res.stage1_kernel_checks;
+        encode_state_diffs += res.encode_state_diffs;
+        island_compose_certified += res.island_compose_certified;
+        eager_fallback_certified += res.eager_fallback_certified;
+        geom_align_certified += res.geom_align_certified;
+        geom_align_accepted += res.geom_align_accepted;
+        geom_align_rejected += res.geom_align_rejected;
     }
 
     dxmt9_ephyra::require_hits!(
@@ -83,9 +107,11 @@ fn main() {
         dag_certified, reorder_certified, reorder_hoisted,
         fusion_certified, fusion_elided, fusion_war_rejected,
         ps_coord_certified, ps_coord_proven, ps_coord_disqualified,
-        stage1_kernel_checks,
+        stage1_kernel_checks, encode_state_diffs,
+        island_compose_certified, eager_fallback_certified,
+        geom_align_certified, geom_align_accepted, geom_align_rejected,
     );
     println!(
-        "tbdr_chunk_certified_pbt OK: cases={cases} seed={seed} dag={dag_certified} reorder={reorder_certified} hoisted={reorder_hoisted} fusion={fusion_certified} elided={fusion_elided} war_rej={fusion_war_rejected} ps={ps_coord_certified} ps_proven={ps_coord_proven} ps_disq={ps_coord_disqualified} stage1={stage1_kernel_checks}"
+        "tbdr_chunk_certified_pbt OK: cases={cases} seed={seed} dag={dag_certified} reorder={reorder_certified} hoisted={reorder_hoisted} fusion={fusion_certified} elided={fusion_elided} war_rej={fusion_war_rejected} ps={ps_coord_certified} ps_proven={ps_coord_proven} ps_disq={ps_coord_disqualified} stage1={stage1_kernel_checks} enc_diff={encode_state_diffs} island={island_compose_certified} eager={eager_fallback_certified} geom={geom_align_certified} geom_acc={geom_align_accepted} geom_rej={geom_align_rejected}"
     );
 }

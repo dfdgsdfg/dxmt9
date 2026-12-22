@@ -1,3 +1,4 @@
+// @formal-binding: domain=resources lean=Dxmt9Semantics.TexturePolicyPresentSemantics tla=formal/tla/resources/MemorylessResidencyPromotion.tla
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -639,10 +640,9 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
         depthAliased = true;
       }
     }
-    const bool eligibleMemoryless = !depthAliased && tbdrOpts && supportsApple3_ &&
-                                    desc.discardable && !desc.lockable && !desc.shared &&
-                                    (desc.depthStencil || sc > 1u) &&
-                                    baseStorage == metal_base::ResourceOptions::StorageModePrivate;
+    const bool eligibleMemoryless = pipeline::generated::surfaceEligibleForMemoryless(
+        depthAliased, tbdrOpts, supportsApple3_, desc.discardable, desc.lockable, desc.shared,
+        desc.depthStencil, sc > 1u, baseStorage == metal_base::ResourceOptions::StorageModePrivate);
     auto makeSurfaceSrgbView = [&](const metal_base::MtlTextureHandle& baseTex) {
       metal_base::TextureSwizzleChannels swizzle{
           metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
@@ -674,7 +674,8 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
     }
     if (!record.texture) {
       record.texture = metal_direct::newTextureDirect(device, info);
-      if (record.texture && formatPolicy.supportsSrgbView) {
+      if (record.texture && pipeline::generated::surfaceShouldCreatePrivateSrgbView(
+                                formatPolicy.supportsSrgbView, record.isMemoryless)) {
         record.srgbTexture = makeSurfaceSrgbView(record.texture);
       }
     }
@@ -694,7 +695,8 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
         record.srgbResolveTexture = makeSurfaceSrgbView(record.resolveTexture);
       }
     }
-    record.undefinedAspectMask = (tbdrOpts && !desc.shared && !depthAliased) ? 0x7u : 0u;
+    record.undefinedAspectMask = pipeline::generated::surfaceUndefinedAspectMaskOnCreate(
+        tbdrOpts, desc.shared, depthAliased);
   }
   const auto handle = surfaceArena_.insert(std::move(record));
   auto* stored = surfaceArena_.find(handle.value);
@@ -722,10 +724,12 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
       }
     }
     if (residencySet_) {
-      if (stored->texture && !stored->isMemoryless) {
+      if (pipeline::generated::surfaceShouldRegisterInResidency(
+              static_cast<bool>(stored->texture), stored->isMemoryless)) {
         residencySet_->addAllocation(stored->texture.handle);
       }
-      if (stored->srgbTexture && !stored->isMemoryless) {
+      if (pipeline::generated::surfaceShouldRegisterInResidency(
+              static_cast<bool>(stored->srgbTexture), stored->isMemoryless)) {
         residencySet_->addAllocation(stored->srgbTexture.handle);
       }
       if (stored->resolveTexture) {
@@ -919,7 +923,8 @@ bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
                                               std::max(1u, record.desc.height), sc]];
     }
     if (record.texture || record.srgbTexture) {
-      const u64 retireSeq = std::max<u64>(retireSeqId, record.lastUsedSeqId.load());
+      const u64 retireSeq =
+          pipeline::generated::surfacePromoteRetireSeq(retireSeqId, record.lastUsedSeqId.load());
       std::lock_guard lock(retiredTexturesMutex_);
       if (record.texture) {
         retiredTextures_.push_back(RetiredTexture{std::move(record.texture), retireSeq});
@@ -934,8 +939,12 @@ bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
     record.isMemoryless = false;
     record.undefinedAspectMask.store(0x7u);
     if (residencySet_) {
-      residencySet_->addAllocation(record.texture.handle);
-      if (record.srgbTexture) {
+      if (pipeline::generated::surfaceShouldRegisterInResidency(
+              static_cast<bool>(record.texture), record.isMemoryless)) {
+        residencySet_->addAllocation(record.texture.handle);
+      }
+      if (pipeline::generated::surfaceShouldRegisterInResidency(
+              static_cast<bool>(record.srgbTexture), record.isMemoryless)) {
         residencySet_->addAllocation(record.srgbTexture.handle);
       }
     }

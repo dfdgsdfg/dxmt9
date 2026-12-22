@@ -183,12 +183,23 @@ inline bool islandHasUmaConstBank(std::span<const ChunkPassDag::DagEvent> island
 inline SubpassFusionDiagReason subpassReplayBlocker(std::span<const ChunkPassDag::DagEvent> island,
                                                     bool hasUmaConstRing = false) noexcept {
   using Reason = SubpassFusionDiagReason;
+  bool hasPrefixQuery = false;
   bool hasUma = false;
   for (const auto& pass : island) {
-    if (pass.hasPrefixQuery) return Reason::PreflightQueryIslands;
+    if (pass.hasPrefixQuery) {
+      hasPrefixQuery = true;
+      break;
+    }
     hasUma |= pass.hasUmaConstBank;
   }
-  return (hasUma && !hasUmaConstRing) ? Reason::PreflightUmaConstIslands : Reason::None;
+  switch (generated::subpassReplayBlockerOrd(hasPrefixQuery, hasUma, hasUmaConstRing)) {
+    case 1u:
+      return Reason::PreflightQueryIslands;
+    case 2u:
+      return Reason::PreflightUmaConstIslands;
+    default:
+      return Reason::None;
+  }
 }
 
 struct SubpassDrawFusionCheck {

@@ -441,4 +441,254 @@ theorem cross_frame_feedback_pins_even_after_clear (streak : Nat) :
     crossFrameAspectEligibleDiscard s2.streak s2.everReadBeforeClear = false := by
   simp [crossFrameNoteFeedbackOrHazardFlat, crossFrameAspectEligibleDiscard]
 
+-- ============================================================================
+-- Track 1: Coalesced Compute/Blit Intra-Barrier FSM (`dxmt9_direct_metal_ops.mm`)
+-- ============================================================================
+
+def computeEffectiveSubresourceMask (subMask : Nat) : Nat :=
+  if subMask != 0 then subMask else kTbdrAllSubresourcesMask
+
+def computeSubresourceOverlaps (entryId queryId entryMask queryMask : Nat) : Bool :=
+  entryId != 0 && entryId == queryId && (entryMask &&& queryMask) != 0
+
+/-- `0 = None`, `1 = WAR (VisibilityNone)`, `2 = RAW/WAW (VisibilityDevice)`. -/
+def computeIntraBarrierKind (rawOrWaw warOverlap : Bool) : Nat :=
+  if rawOrWaw then 2 else if warOverlap then 1 else 0
+
+def computeClearWrittenAfterBarrier (barrierKind : Nat) : Bool :=
+  barrierKind == 2
+
+def computeClearReadAfterBarrier (barrierKind : Nat) : Bool :=
+  barrierKind != 0
+
+theorem compute_zero_submask_fails_closed_all :
+    computeEffectiveSubresourceMask 0 = kTbdrAllSubresourcesMask := by
+  rfl
+
+theorem compute_raw_waw_takes_priority_over_war (warOverlap : Bool) :
+    computeIntraBarrierKind true warOverlap = 2 ∧
+    computeClearWrittenAfterBarrier (computeIntraBarrierKind true warOverlap) = true ∧
+    computeClearReadAfterBarrier (computeIntraBarrierKind true warOverlap) = true := by
+  cases warOverlap <;> decide
+
+theorem compute_war_preserves_written_set :
+    computeIntraBarrierKind false true = 1 ∧
+    computeClearWrittenAfterBarrier (computeIntraBarrierKind false true) = false ∧
+    computeClearReadAfterBarrier (computeIntraBarrierKind false true) = true := by
+  decide
+
+theorem buggy_compute_war_clearing_written_refuted :
+    computeClearWrittenAfterBarrier 1 = false ∧
+    computeClearReadAfterBarrier 1 = true := by
+  decide
+
+-- ============================================================================
+-- Track 2: `DirectEncodeState` Dirty-Mask, Cold-Block, ConstRange, UMA Overlay
+-- (`src/dxmt9/metal/dxmt9_direct_encode_state.cpp`)
+-- ============================================================================
+
+def renderStateDirtyBits (state : Nat) : Nat :=
+  let base :=
+    if state == 7 || state == 14 || state == 23 || state == 52 || state == 53 ||
+       state == 54 || state == 55 || state == 56 || state == 58 || state == 59 ||
+       state == 185 || state == 186 || state == 187 || state == 188 || state == 189 then
+      2
+    else if state == 57 then 32
+    else if state == 193 then 64
+    else if state == 8 || state == 175 || state == 195 then 4
+    else if state == 22 then 6
+    else if state == 174 then 20
+    else if state == 19 || state == 20 || state == 27 || state == 168 || state == 171 ||
+            state == 190 || state == 191 || state == 192 || state == 194 ||
+            state == 206 || state == 207 || state == 208 || state == 209 then
+      1
+    else if state == 15 || state == 24 || state == 25 || state == 162 then
+      1572865
+    else
+      1835009
+  let pred :=
+    if state == 22 || state == 52 || state == 53 || state == 54 || state == 55 ||
+       state == 59 || state == 168 || state == 185 || state == 186 || state == 187 ||
+       state == 188 || state == 190 || state == 191 || state == 192 then
+      2147483648
+    else 0
+  base ||| pred
+
+def coldBlockNeedsCopy (dstVer srcVer : Nat) : Bool :=
+  dstVer != srcVer
+
+def coldBlockNeedsUmaConstCopy (srcHasUma : Bool) (dstVer srcVer : Nat) : Bool :=
+  srcHasUma || dstVer != srcVer
+
+def constRangeIncludeMin (curMin curMax start count : Nat) : Nat :=
+  if count == 0 then curMin
+  else if curMax == 0 then start
+  else min curMin start
+
+def constRangeIncludeMax (curMax start count : Nat) : Nat :=
+  if count == 0 then curMax
+  else max curMax (start + count)
+
+def umaFlatOverlayBoundsValid (minReg maxReg slotBytes : Nat) : Bool :=
+  minReg <= maxReg && maxReg * 16 <= slotBytes
+
+def pendingClearCanCoalesceTargets (curAspects : Nat) (targetsMatch eligible : Bool) : Bool :=
+  eligible && (curAspects == 0 || targetsMatch)
+
+theorem render_state_cull_mode_dirties_depth_stencil_and_draw_pred :
+    renderStateDirtyBits 22 = (6 ||| 2147483648) ∧
+    (renderStateDirtyBits 22 &&& 2) != 0 ∧
+    (renderStateDirtyBits 22 &&& 4) != 0 := by
+  decide
+
+theorem render_state_color_write_and_stencil_set_draw_pred_bit :
+    (renderStateDirtyBits 168 &&& 2147483648) != 0 ∧
+    (renderStateDirtyBits 190 &&& 2147483648) != 0 ∧
+    (renderStateDirtyBits 52 &&& 2147483648) != 0 ∧
+    (renderStateDirtyBits 185 &&& 2147483648) != 0 ∧
+    (renderStateDirtyBits 59 &&& 2147483648) != 0 := by
+  decide
+
+theorem cold_block_uma_forces_copy (v : Nat) :
+    coldBlockNeedsUmaConstCopy true v v = true ∧
+    coldBlockNeedsUmaConstCopy false v v = false ∧
+    coldBlockNeedsCopy v v = false := by
+  simp [coldBlockNeedsUmaConstCopy, coldBlockNeedsCopy]
+
+theorem const_range_include_monotonic_and_covers (curMin curMax start count : Nat)
+    (hpos : count > 0) (hne : curMax ≠ 0) :
+    constRangeIncludeMin curMin curMax start count ≤ start ∧
+    start + count ≤ constRangeIncludeMax curMax start count ∧
+    constRangeIncludeMin curMin curMax start count ≤ curMin ∧
+    curMax ≤ constRangeIncludeMax curMax start count := by
+  unfold constRangeIncludeMin constRangeIncludeMax
+  have hc : (count == 0) = false := by simp [Nat.ne_of_gt hpos]
+  have hm : (curMax == 0) = false := by simp [hne]
+  simp only [hc, hm, Bool.false_eq_true, ↓reduceIte]
+  omega
+
+theorem pending_clear_mismatch_targets_cannot_coalesce :
+    pendingClearCanCoalesceTargets 1 false true = false ∧
+    pendingClearCanCoalesceTargets 0 false true = true := by
+  decide
+
+theorem buggy_cull_mode_skipping_depth_stencil_refuted :
+    (renderStateDirtyBits 22 &&& 2) = 2 ∧
+    (4 &&& 2) = 0 := by
+  decide
+
+-- ============================================================================
+-- Track 3: Island Replay & Carried Hints Kernels
+-- ============================================================================
+
+/-- `0 = None`, `1 = PreflightQueryIslands`, `2 = PreflightUmaConstIslands`. -/
+def subpassReplayBlockerOrd (hasPrefixQuery hasUmaBank hasUmaRing : Bool) : Nat :=
+  if hasPrefixQuery then 1
+  else if hasUmaBank && !hasUmaRing then 2
+  else 0
+
+def carriedHintsCloseMask (passOpen : Bool) (openedPasses : Nat) (hintsValid : Bool)
+    (explicitMask hintMask pendingMask : Nat) : Nat :=
+  if passOpen && openedPasses == 0 && hintsValid then
+    explicitMask ||| (hintMask &&& pendingMask)
+  else
+    explicitMask
+
+def mergedFusionDsDiscardMask (hasInvertedTail : Bool) (evDsDiscardMask : Nat) : Nat :=
+  if hasInvertedTail then 0 else evDsDiscardMask
+
+theorem subpass_replay_blocker_query_priority (hasUmaBank hasUmaRing : Bool) :
+    subpassReplayBlockerOrd true hasUmaBank hasUmaRing = 1 := by
+  rfl
+
+theorem carried_hints_never_exceeds_pending_after_open
+    (openedPasses explicitMask hintMask pendingMask : Nat) (passOpen hintsValid : Bool)
+    (h : openedPasses > 0) :
+    carriedHintsCloseMask passOpen openedPasses hintsValid explicitMask hintMask pendingMask =
+      explicitMask := by
+  unfold carriedHintsCloseMask
+  have hne : (openedPasses == 0) = false := by simp [Nat.ne_of_gt h]
+  simp [hne]
+
+theorem merged_fusion_ds_discard_fails_closed_on_inverted_tail (m : Nat) :
+    mergedFusionDsDiscardMask true m = 0 := by
+  rfl
+
+-- ============================================================================
+-- Track 4: Geometry / Opaque Predicate Kernels (`dxmt9_tbdr_subpass_fusion.hpp`)
+-- ============================================================================
+
+def alphaTestIsAlwaysPass (alphaTestEnable alphaFunc : Nat) : Bool :=
+  alphaTestEnable == 0 || alphaFunc == 8
+
+def blendIsOpaqueOverwrite
+    (blendEnable srcBlend dstBlend blendOp sepAlphaEnable
+     srcBlendAlpha dstBlendAlpha blendOpAlpha : Nat) : Bool :=
+  if blendEnable == 0 then true
+  else if srcBlend != 2 || dstBlend != 1 || blendOp != 1 then false
+  else if sepAlphaEnable == 0 then true
+  else srcBlendAlpha == 2 && dstBlendAlpha == 1 && blendOpAlpha == 1
+
+/-- Returns `0..7` or `255` when ineligible. -/
+def ffpStageTileInputTexcoordOrd
+    (colorOp texCoordIndex texTransformFlags : Nat)
+    (pointSpriteEnable hasProgrammableVs : Bool) (stage : Nat) : Nat :=
+  if stage >= 8 || pointSpriteEnable then 255
+  else if colorOp == 1 || colorOp == 22 || colorOp == 23 then 255
+  else if hasProgrammableVs then stage
+  else if (texTransformFlags &&& 0xff) != 0 then 255
+  else if (texCoordIndex &&& 0xffff0000) != 0 then 255
+  else texCoordIndex &&& 0x7
+
+def cullModeAllowsSignedArea (cullMode : Nat) (areaPos areaNeg : Bool) : Bool :=
+  if cullMode == 3 then areaPos
+  else if cullMode == 2 then areaNeg
+  else if cullMode == 1 then areaPos || areaNeg
+  else false
+
+theorem blend_opaque_requires_one_zero_add (s d op sa sb sop : Nat) :
+    blendIsOpaqueOverwrite 1 s d op 1 sa sb sop = true →
+    s = 2 ∧ d = 1 ∧ op = 1 ∧ sa = 2 ∧ sb = 1 ∧ sop = 1 := by
+  unfold blendIsOpaqueOverwrite
+  intro h
+  simp only [show ((1 : Nat) == 0) = false by decide, Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · contradiction
+  · rename_i hcol
+    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hcol
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    exact ⟨hcol.1.1, hcol.1.2, hcol.2, h.1.1, h.1.2, h.2⟩
+
+theorem ffp_tile_input_rejects_bumpenv_and_pointsprite (tci ttf : Nat) (vs : Bool) (stage : Nat) :
+    ffpStageTileInputTexcoordOrd 22 tci ttf false vs stage = 255 ∧
+    ffpStageTileInputTexcoordOrd 23 tci ttf false vs stage = 255 ∧
+    ffpStageTileInputTexcoordOrd 4 tci ttf true vs stage = 255 := by
+  unfold ffpStageTileInputTexcoordOrd
+  refine ⟨?_, ?_, ?_⟩ <;> split <;> simp_all
+
+theorem cull_mode_opposite_windings_disjoint :
+    cullModeAllowsSignedArea 3 true false = true ∧
+    cullModeAllowsSignedArea 3 false true = false ∧
+    cullModeAllowsSignedArea 2 true false = false ∧
+    cullModeAllowsSignedArea 2 false true = true ∧
+    cullModeAllowsSignedArea 0 true true = false := by
+  decide
+
+-- ============================================================================
+-- Track 5: Sub-CB Completion Waterline Kernels (`dxmt9_tbdr_barrier_tracker.hpp`)
+-- ============================================================================
+
+def cbWaterlineCanRetireCommitted (cbSeq completedMetal4Seq : Nat) : Bool :=
+  cbSeq <= completedMetal4Seq
+
+def cbWaterlineAdvanceEpoch (curEpoch cbEpoch : Nat) : Nat :=
+  max curEpoch cbEpoch
+
+theorem cb_waterline_advance_monotone_and_requires_retirement (cur cb seq done : Nat) :
+    cur ≤ cbWaterlineAdvanceEpoch cur cb ∧
+    cb ≤ cbWaterlineAdvanceEpoch cur cb ∧
+    (cbWaterlineCanRetireCommitted seq done = true ↔ seq ≤ done) := by
+  unfold cbWaterlineAdvanceEpoch cbWaterlineCanRetireCommitted
+  simp [Nat.le_max_left, Nat.le_max_right]
+
 end Dxmt9Semantics.TbdrPassKernel

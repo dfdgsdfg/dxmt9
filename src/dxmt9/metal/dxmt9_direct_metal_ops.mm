@@ -1,3 +1,4 @@
+// @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.TbdrPassKernelSemantics tla=formal/tla/direct_wire/ComputeEncoderCoalescing.tla
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_error.hpp"
@@ -46,15 +47,13 @@ void* MetalDirectBackendOps::ensureActiveComputeEncoder(const CbBarrierPlan& pla
                                                         std::uint64_t readSubMask,
                                                         std::uint64_t destSubMask) noexcept {
   if (@available(macOS 26.0, *)) {
-    const std::uint64_t effReadMask =
-        (readSubMask != 0u) ? readSubMask : CbHazardTracker::kAllSubresourcesMask;
-    const std::uint64_t effDestMask =
-        (destSubMask != 0u) ? destSubMask : CbHazardTracker::kAllSubresourcesMask;
+    const std::uint64_t effReadMask = generated::computeEffectiveSubresourceMask(readSubMask);
+    const std::uint64_t effDestMask = generated::computeEffectiveSubresourceMask(destSubMask);
     auto overlaps = [](const std::vector<ComputeSubresourceAccess>& list, std::uint64_t id,
                        std::uint64_t mask) noexcept -> bool {
       if (id == 0u) return false;
       for (const auto& entry : list) {
-        if (entry.id == id && (entry.subMask & mask) != 0u) return true;
+        if (generated::computeSubresourceOverlaps(entry.id, id, entry.subMask, mask)) return true;
       }
       return false;
     };
@@ -89,16 +88,20 @@ void* MetalDirectBackendOps::ensureActiveComputeEncoder(const CbBarrierPlan& pla
       const bool rawOrWaw = overlaps(activeComputeWrittenTextures_, readTexId, effReadMask) ||
                             overlaps(activeComputeWrittenTextures_, destTexId, effDestMask);
       const bool war = !rawOrWaw && overlaps(activeComputeReadTextures_, destTexId, effDestMask);
-      if (rawOrWaw) {
+      const std::uint8_t barrierKind = generated::computeIntraBarrierKind(rawOrWaw, war);
+      if (barrierKind == 2u) {
         [comp barrierAfterEncoderStages:MTLStageBlit
                     beforeEncoderStages:MTLStageBlit
                       visibilityOptions:MTL4VisibilityOptionDevice];
-        activeComputeWrittenTextures_.clear();
-        activeComputeReadTextures_.clear();
-      } else if (war) {
+      } else if (barrierKind == 1u) {
         [comp barrierAfterEncoderStages:MTLStageBlit
                     beforeEncoderStages:MTLStageBlit
                       visibilityOptions:MTL4VisibilityOptionNone];
+      }
+      if (generated::computeClearWrittenAfterBarrier(barrierKind)) {
+        activeComputeWrittenTextures_.clear();
+      }
+      if (generated::computeClearReadAfterBarrier(barrierKind)) {
         activeComputeReadTextures_.clear();
       }
     }

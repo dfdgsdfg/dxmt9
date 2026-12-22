@@ -980,6 +980,108 @@ def emitTbdrPassTablesHeader : String :=
         (allowColor : "bool", allowDs : "bool", cElig : "bool",
          dElig : "bool", sElig : "bool") -> "std::uint8_t"
     , ""
+    , "// Tracks 1-5: Compute coalescing, DirectEncodeState, island/carried, geom/opaque, waterline."
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.computeEffectiveSubresourceMask
+        as "computeEffectiveSubresourceMask"
+        (subMask : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.computeSubresourceOverlaps
+        as "computeSubresourceOverlaps"
+        (entryId : "std::uint64_t", queryId : "std::uint64_t",
+         entryMask : "std::uint64_t", queryMask : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.computeIntraBarrierKind
+        as "computeIntraBarrierKind"
+        (rawOrWaw : "bool", warOverlap : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.computeClearWrittenAfterBarrier
+        as "computeClearWrittenAfterBarrier"
+        (barrierKind : "std::uint8_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.computeClearReadAfterBarrier
+        as "computeClearReadAfterBarrier"
+        (barrierKind : "std::uint8_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.renderStateDirtyBits
+        as "renderStateDirtyBits"
+        (state : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.coldBlockNeedsCopy
+        as "coldBlockNeedsCopy"
+        (dstVer : "std::uint64_t", srcVer : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.coldBlockNeedsUmaConstCopy
+        as "coldBlockNeedsUmaConstCopy"
+        (srcHasUma : "bool", dstVer : "std::uint64_t", srcVer : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.constRangeIncludeMin
+        as "constRangeIncludeMin"
+        (curMin : "std::uint32_t", curMax : "std::uint32_t",
+         start : "std::uint32_t", count : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.constRangeIncludeMax
+        as "constRangeIncludeMax"
+        (curMax : "std::uint32_t", start : "std::uint32_t",
+         count : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.umaFlatOverlayBoundsValid
+        as "umaFlatOverlayBoundsValid"
+        (minReg : "std::uint32_t", maxReg : "std::uint32_t",
+         slotBytes : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.pendingClearCanCoalesceTargets
+        as "pendingClearCanCoalesceTargets"
+        (curAspects : "std::uint8_t", targetsMatch : "bool", eligible : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.subpassReplayBlockerOrd
+        as "subpassReplayBlockerOrd"
+        (hasPrefixQuery : "bool", hasUmaBank : "bool", hasUmaRing : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.carriedHintsCloseMask
+        as "carriedHintsCloseMask"
+        (passOpen : "bool", openedPasses : "std::uint32_t", hintsValid : "bool",
+         explicitMask : "std::uint8_t", hintMask : "std::uint8_t",
+         pendingMask : "std::uint8_t") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.mergedFusionDsDiscardMask
+        as "mergedFusionDsDiscardMask"
+        (hasInvertedTail : "bool", evDsDiscardMask : "std::uint8_t") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.alphaTestIsAlwaysPass
+        as "alphaTestIsAlwaysPass"
+        (alphaTestEnable : "std::uint32_t", alphaFunc : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.blendIsOpaqueOverwrite
+        as "blendIsOpaqueOverwrite"
+        (blendEnable : "std::uint32_t", srcBlend : "std::uint32_t",
+         dstBlend : "std::uint32_t", blendOp : "std::uint32_t",
+         sepAlphaEnable : "std::uint32_t", srcBlendAlpha : "std::uint32_t",
+         dstBlendAlpha : "std::uint32_t", blendOpAlpha : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.ffpStageTileInputTexcoordOrd
+        as "ffpStageTileInputTexcoordOrd"
+        (colorOp : "std::uint32_t", texCoordIndex : "std::uint32_t",
+         texTransformFlags : "std::uint32_t", pointSpriteEnable : "bool",
+         hasProgrammableVs : "bool", stage : "std::uint32_t") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.cullModeAllowsSignedArea
+        as "cullModeAllowsSignedArea"
+        (cullMode : "std::uint32_t", areaPos : "bool", areaNeg : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.cbWaterlineCanRetireCommitted
+        as "cbWaterlineCanRetireCommitted"
+        (cbSeq : "std::uint64_t", completedMetal4Seq : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.cbWaterlineAdvanceEpoch
+        as "cbWaterlineAdvanceEpoch"
+        (curEpoch : "std::uint64_t", cbEpoch : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
     , "}  // namespace dxmt9::direct_wire::generated"
     ]
 
@@ -1149,6 +1251,31 @@ def emitPipelinePolicyTablesHeader : String :=
         (entryEpoch : "std::uint64_t", curEpoch : "std::uint64_t",
          entryHash : "std::uint64_t", curHash : "std::uint64_t",
          dirty : "bool") -> "bool"
+    , ""
+    , "// Track 5: Memoryless -> Private promotion & MTLResidencySet constraints."
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.surfaceEligibleForMemoryless
+        as "surfaceEligibleForMemoryless"
+        (depthAliased : "bool", tbdrOpts : "bool", supportsApple3 : "bool",
+         discardable : "bool", lockable : "bool", shared : "bool",
+         isDepthStencil : "bool", sampleCountGt1 : "bool",
+         isPrivateStorage : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.surfaceShouldRegisterInResidency
+        as "surfaceShouldRegisterInResidency"
+        (hasTexture : "bool", isMemoryless : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.surfaceShouldCreatePrivateSrgbView
+        as "surfaceShouldCreatePrivateSrgbView"
+        (supportsSrgbView : "bool", isMemoryless : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.surfaceUndefinedAspectMaskOnCreate
+        as "surfaceUndefinedAspectMaskOnCreate"
+        (tbdrOpts : "bool", shared : "bool", depthAliased : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.surfacePromoteRetireSeq
+        as "surfacePromoteRetireSeq"
+        (retireSeqId : "std::uint64_t", lastUsedSeqId : "std::uint64_t") -> "std::uint64_t"
+        wide64
     , ""
     , "}  // namespace dxmt9::pipeline::generated"
     ]

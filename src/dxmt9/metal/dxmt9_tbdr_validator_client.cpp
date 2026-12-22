@@ -265,6 +265,18 @@ TbdrValidatorVerdict TbdrValidatorClient::validatePsCoordTrace(std::string_view 
   return sendBlock("BEGIN_PS_COORD_TRACE", "END_PS_COORD_TRACE", traceV1Text);
 }
 
+TbdrValidatorVerdict TbdrValidatorClient::validateIslandComposeTrace(std::string_view traceV1Text) {
+  return sendBlock("BEGIN_ISLAND_COMPOSE_TRACE", "END_ISLAND_COMPOSE_TRACE", traceV1Text);
+}
+
+TbdrValidatorVerdict TbdrValidatorClient::validateEagerFallbackTrace(std::string_view traceV1Text) {
+  return sendBlock("BEGIN_EAGER_FALLBACK_TRACE", "END_EAGER_FALLBACK_TRACE", traceV1Text);
+}
+
+TbdrValidatorVerdict TbdrValidatorClient::validateGeomAlignTrace(std::string_view traceV1Text) {
+  return sendBlock("BEGIN_GEOM_ALIGN_TRACE", "END_GEOM_ALIGN_TRACE", traceV1Text);
+}
+
 void TbdrValidatorClient::close() noexcept {
   if (writeFp_) {
     (void)std::fputs("QUIT\n", writeFp_);
@@ -481,6 +493,74 @@ std::string serializePsCoordTraceV1(const dxmt9::d3d9bc::ShaderIR& module,
     writeAffineConst5(os, p.biasV);
     writeAffineConst5(os, p.projW);
     os << '\n';
+  }
+  return os.str();
+}
+
+std::string serializeIslandComposeTraceV1(const IslandComposeTraceInput& input) {
+  std::ostringstream os;
+  os << "ISLAND_COMPOSE_TRACE_V1\n";
+  os << "B " << (input.hasPrefixQuery ? 1u : 0u) << ' ' << (input.hasUmaBank ? 1u : 0u) << ' '
+     << (input.hasUmaRing ? 1u : 0u) << ' ' << static_cast<unsigned>(input.claimedBlockerOrd)
+     << '\n';
+  os << "C " << (input.passOpen ? 1u : 0u) << ' ' << input.openedPasses << ' '
+     << (input.hintsValid ? 1u : 0u) << ' ' << static_cast<unsigned>(input.explicitDs) << ' '
+     << static_cast<unsigned>(input.hintDs) << ' ' << static_cast<unsigned>(input.pendingDs) << ' '
+     << static_cast<unsigned>(input.claimedDs) << ' ' << static_cast<unsigned>(input.explicitColor)
+     << ' ' << static_cast<unsigned>(input.hintColor) << ' '
+     << static_cast<unsigned>(input.pendingColor) << ' '
+     << static_cast<unsigned>(input.claimedColor) << '\n';
+  os << "I " << input.islandLen << ' ' << input.pos << ' ' << input.chainLen << ' '
+     << input.candOrig << ' ' << static_cast<unsigned>(input.evDsDiscardMask) << ' '
+     << (input.claimedHasInvertedTail ? 1u : 0u) << ' '
+     << static_cast<unsigned>(input.claimedMergedDsDiscardMask) << '\n';
+  os << 'O';
+  for (std::uint16_t o : input.order) os << ' ' << static_cast<unsigned>(o);
+  os << "\nLB";
+  for (std::uint8_t b : input.baseLiveFlags) os << ' ' << (b ? 1u : 0u);
+  os << "\nLC";
+  for (std::uint8_t c : input.claimedLiveFlags) os << ' ' << (c ? 1u : 0u);
+  os << '\n';
+  return os.str();
+}
+
+std::string serializeEagerFallbackTraceV1(const EagerFallbackTraceInput& input) {
+  std::ostringstream os;
+  os << "EAGER_FALLBACK_TRACE_V1\n";
+  os << "H " << input.openDs << ' ' << (input.perNBlocked ? 1u : 0u) << ' '
+     << (input.chunkEndCanDefer ? 1u : 0u) << ' ' << (input.reachedLookaheadEnd ? 1u : 0u) << ' '
+     << static_cast<unsigned>(input.claimedDiscardMask) << ' '
+     << (input.claimedUndecided ? 1u : 0u) << '\n';
+  os << "K " << (input.clearSameNonNullDs ? 1u : 0u) << ' ' << input.clearRectCount << ' '
+     << (input.clearVpCovers ? 1u : 0u) << ' ' << (input.clearScEnabled ? 1u : 0u) << ' '
+     << (input.clearScCovers ? 1u : 0u) << ' ' << (input.clearPreservesUncleared ? 1u : 0u) << ' '
+     << static_cast<unsigned>(input.clearReqAspects) << ' '
+     << static_cast<unsigned>(input.clearBackingAspects) << '\n';
+  os << 'S';
+  for (std::uint8_t s : input.steps) os << ' ' << static_cast<unsigned>(s);
+  os << '\n';
+  return os.str();
+}
+
+std::string serializeGeomAlignTraceV1(const GeomAlignTraceInput& input) {
+  std::ostringstream os;
+  os << "GEOM_ALIGN_TRACE_V1\n";
+  os << "A " << input.alphaTestEnable << ' ' << input.alphaFunc << ' '
+     << (input.claimedAlphaAlways ? 1u : 0u) << '\n';
+  os << "B " << input.blendEnable << ' ' << input.srcBlend << ' ' << input.dstBlend << ' '
+     << input.blendOp << ' ' << input.sepAlphaEnable << ' ' << input.srcBlendAlpha << ' '
+     << input.dstBlendAlpha << ' ' << input.blendOpAlpha << ' '
+     << (input.claimedBlendOpaque ? 1u : 0u) << '\n';
+  os << "F " << input.colorOp << ' ' << input.texCoordIndex << ' ' << input.texTransformFlags << ' '
+     << (input.pointSpriteEnable ? 1u : 0u) << ' ' << (input.hasProgrammableVs ? 1u : 0u) << ' '
+     << input.stage << ' ' << static_cast<unsigned>(input.claimedFfpTexcoordOrd) << '\n';
+  os << "G " << (input.isTriangleStrip ? 1u : 0u) << ' ' << input.rtWidth << ' ' << input.rtHeight
+     << ' ' << input.cullMode << ' ' << (input.claimedCovered ? 1u : 0u) << ' '
+     << (input.claimedOpaqueOverwrite ? 1u : 0u) << '\n';
+  for (const auto& pt : input.pts) {
+    const auto [xn, xd] = floatToExactRat(pt[0]);
+    const auto [yn, yd] = floatToExactRat(pt[1]);
+    os << "P " << xn << ' ' << xd << ' ' << yn << ' ' << yd << '\n';
   }
   return os.str();
 }

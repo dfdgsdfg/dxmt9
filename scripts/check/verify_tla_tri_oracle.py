@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Core Family Tri-Oracle Replay: TLA+ counterexample <-> Lean 4 oracle <-> C++ differential spec.
 
-Covers 18 representative core models across 6 protocol families:
+Covers 20 representative core models across 6 protocol families:
   - Rings: SharedCommandRingDoorbell, SharedUploadRing, UmaConstRingDirectBind,
            DynamicBufferStagedRingRefinement
   - DirectWire State/PSO: DirectWireStateRefinement, DirectBindingShadowRefinement, DirectPsoMemo,
                           ArchiveCompactionSafety
   - Pass/TBDR: PassStoreElisionRefinement, ChunkPassDagRefinement, TbdrBarrierLiveness,
-               TbdrDeferredHazardAndAlias
-  - Lifetime: ProducerMarkReclaim, TextureMigrationAndHeapReclaim
+               TbdrDeferredHazardAndAlias, ComputeEncoderCoalescing
+  - Lifetime: ProducerMarkReclaim, TextureMigrationAndHeapReclaim, MemorylessResidencyPromotion
   - Queries: QueryReplayReceipt, PeQuerySubmissionHints
   - Present/Lifecycle: DeviceResetDrain, AsyncLatestFrameRing
 
@@ -369,6 +369,42 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ),
         tla_safe_trace=("BindUnsampledWritable", "ConsumeDeferredOnDraw", "PassTransition"),
         tla_mutant_trace=("WriteAliasedSurface", "BindUnsampledWritable", "ConsumeDeferredOnDraw[skip-wait]"),
+    ),
+    TriOracleCase(
+        family="pass_tbdr",
+        model="ComputeEncoderCoalescing",
+        domain="direct_wire",
+        counterexample_suffix=".skip-raw-waw-barrier.counterexample",
+        ephyra_driver="tbdr_chunk_certified",
+        lean_oracle="semantics",
+        cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        safe_queries=(
+            ("COMPUTE_COALESCE 0 1 0", "1 2 1 1"),
+        ),
+        mutant_queries=(
+            # WAR barrier (kind=1) clears read set (1) while preserving written set (0)
+            ("COMPUTE_COALESCE 1 0 1", "0 1 0 1"),
+        ),
+        tla_safe_trace=("WriteZeroSubmask", "ReadSameTex", "WriteAfterRead", "CloseEncoder"),
+        tla_mutant_trace=("WriteZeroSubmask", "ReadSameTex[skip-raw-waw-barrier]"),
+    ),
+    TriOracleCase(
+        family="lifetime",
+        model="MemorylessResidencyPromotion",
+        domain="resources",
+        counterexample_suffix=".register-memoryless-residency.counterexample",
+        ephyra_driver="resource_lifetime_reclaim",
+        lean_oracle="semantics",
+        cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        safe_queries=(
+            ("MEMLESS_PROMOTE 0 1 1 1 0 0 1 1 1 1 3 5", "1 0 0 7 5"),
+        ),
+        mutant_queries=(
+            # After promotion (isMemoryless=0), Private texture registers in residency and allows sRGB view
+            ("MEMLESS_PROMOTE 0 1 1 1 0 0 1 1 1 0 7 5", "1 1 1 7 7"),
+        ),
+        tla_safe_trace=("AttemptResidencyAdd", "AttemptViewCreate", "PromoteToPrivate"),
+        tla_mutant_trace=("AttemptResidencyAdd[register-memoryless-residency]"),
     ),
     TriOracleCase(
         family="present",

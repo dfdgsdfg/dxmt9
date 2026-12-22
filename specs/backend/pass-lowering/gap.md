@@ -7,7 +7,7 @@ tags: [specs, backend, pass-lowering, conservative, tbdr, gap]
 
 # Backend Pass Lowering Gaps (`Conservative` / `TBDR`)
 
-Companions: [requirements.md](requirements.md), [spec.md](spec.md), [Backend gaps](../gap.md). Load/store elision, `ChunkPassDag`, `Memoryless`, MSAA discard-resolve, `planShadowPassHoist`, Store-Eliding/Store-Keeping multi-subpass fusion, 17-scene Metal 4 GPU parity, Lean 4 SSOT extraction for deferred hazard 5-bitmask FSM / `depthAliasGroupId` / `CbHazardTracker` / `CrossFrameTransientLedger`, TLA+ `TbdrDeferredHazardAndAlias`, and certified Lean 4 validator `Dxmt9TbdrValidator` with Ephyra `tbdr_chunk_certified` fuzzing are implemented.
+Companions: [requirements.md](requirements.md), [spec.md](spec.md), [Backend gaps](../gap.md). Load/store elision, `ChunkPassDag`, `Memoryless`, MSAA discard-resolve, `planShadowPassHoist`, Store-Eliding/Store-Keeping multi-subpass fusion, 17-scene Metal 4 GPU parity, Lean 4 SSOT extraction for deferred hazard 5-bitmask FSM / `depthAliasGroupId` / `CbHazardTracker` / `CrossFrameTransientLedger` / compute intra-barrier coalescing / `DirectEncodeState` cold-block & dirty-mask kernels / speculative island replay / 1:1 fullscreen geometry predicates / `Memoryless -> Private` residency promotion, TLA+ `TbdrDeferredHazardAndAlias` / `ComputeEncoderCoalescing` / `MemorylessResidencyPromotion`, and certified Lean 4 validator `Dxmt9TbdrValidator` (7 validators, 53 core-only theorems) with 9-mode Ephyra `tbdr_chunk_certified` fuzzing are implemented.
 
 ## Active Gaps
 

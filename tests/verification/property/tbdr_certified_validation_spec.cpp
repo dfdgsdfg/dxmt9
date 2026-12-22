@@ -9,10 +9,15 @@
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_chunk_pass_dag.hpp"
 #include "metal/dxmt9_direct_encode_state.hpp"
+#include "metal/dxmt9_direct_metal_encoder.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
+#include "metal/dxmt9_pass_store_elision.hpp"
+#include "metal/dxmt9_tbdr_barrier_tracker.hpp"
 #include "metal/dxmt9_tbdr_ps_coord_proof.hpp"
 #include "metal/dxmt9_tbdr_subpass_fusion.hpp"
 #include "metal/dxmt9_tbdr_validator_client.hpp"
+#include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "wire/device_c_chunk_schema.hpp"
@@ -260,6 +265,9 @@ void verifyValid(TbdrValidatorClient& client, const std::string& trace, int kind
     case 1: v = client.validateReorderTrace(trace); break;
     case 2: v = client.validateFusionTrace(trace); break;
     case 3: v = client.validatePsCoordTrace(trace); break;
+    case 4: v = client.validateIslandComposeTrace(trace); break;
+    case 5: v = client.validateEagerFallbackTrace(trace); break;
+    case 6: v = client.validateGeomAlignTrace(trace); break;
     default: fail("unknown kind");
   }
   check(v.valid, label + " expected VALID, got REJECT: " + v.reason);
@@ -273,6 +281,9 @@ void verifyReject(TbdrValidatorClient& client, const std::string& trace, int kin
     case 1: v = client.validateReorderTrace(trace); break;
     case 2: v = client.validateFusionTrace(trace); break;
     case 3: v = client.validatePsCoordTrace(trace); break;
+    case 4: v = client.validateIslandComposeTrace(trace); break;
+    case 5: v = client.validateEagerFallbackTrace(trace); break;
+    case 6: v = client.validateGeomAlignTrace(trace); break;
     default: fail("unknown kind");
   }
   check(!v.valid, label + " expected REJECT, got VALID");
@@ -552,7 +563,216 @@ int main(int argc, char** argv) {
     verifyValid(client, serializePsCoordTraceV1(sh, proofs), 3, "ps_sm3_vpos");
   }
 
-  // ── 5. 12 live trace mutations (3 per validator) — all must REJECT ───────
+  // ── 4b. Track #1-#5 kernels + new certified validators positive cases ─────
+  // Track #1: compute coalescing intra-barrier FSM
+  check(generated::computeEffectiveSubresourceMask(0ull) == ~0ull, "zero submask -> all");
+  check(generated::computeEffectiveSubresourceMask(0x4ull) == 0x4ull, "nonzero submask kept");
+  check(generated::computeSubresourceOverlaps(10u, 10u, 0x2ull, 0x2ull), "subres overlap true");
+  check(!generated::computeSubresourceOverlaps(10u, 10u, 0x2ull, 0x4ull), "subres disjoint false");
+  check(!generated::computeSubresourceOverlaps(0u, 0u, ~0ull, ~0ull), "null id no overlap");
+  check(generated::computeIntraBarrierKind(true, true) == 2u, "raw/waw wins over war");
+  check(generated::computeIntraBarrierKind(false, true) == 1u, "war kind = 1");
+  check(generated::computeIntraBarrierKind(false, false) == 0u, "none kind = 0");
+  check(generated::computeClearWrittenAfterBarrier(2u) &&
+            !generated::computeClearWrittenAfterBarrier(1u),
+        "only raw/waw clears written set");
+  check(generated::computeClearReadAfterBarrier(1u) &&
+            generated::computeClearReadAfterBarrier(2u) &&
+            !generated::computeClearReadAfterBarrier(0u),
+        "war/raw clear read set");
+
+  // Track #2: DirectEncodeState cold-block skip == full deep copy + range/clear kernels
+  {
+    DirectConstBankRange r{};
+    r.include(8u, 4u);
+    r.include(2u, 3u);
+    check(r.minDirtyReg == 2u && r.maxDirtyReg == 12u, "constRangeInclude bounds");
+    check(generated::umaFlatOverlayBoundsValid(2u, 12u, 256u * 16u), "umaFlat bounds valid");
+    check(!generated::umaFlatOverlayBoundsValid(12u, 2u, 256u * 16u), "umaFlat inverted rejected");
+    check(generated::pendingClearCanCoalesceTargets(0u, false, true), "empty clear coalesces");
+    check(!generated::pendingClearCanCoalesceTargets(1u, false, true), "mismatch target rejected");
+    check(generated::pendingClearCanCoalesceTargets(1u, true, true), "matching target coalesces");
+
+    DirectEncodeState src{};
+    DirectEncodeState dst{};
+    src.samplerBlockVersion = src.allocColdBlockVersion();
+    src.tssBlockVersion = src.allocColdBlockVersion();
+    src.transformsBlockVersion = src.allocColdBlockVersion();
+    src.ffpColdBlockVersion = src.allocColdBlockVersion();
+    src.vsConstBlockVersion = src.allocColdBlockVersion();
+    src.psConstBlockVersion = src.allocColdBlockVersion();
+    src.samplerStates[0][1] = 3u;
+    src.textureStageStates[0][1] = 7u;
+    src.transforms[0].m[0] = 4.0f;
+    src.material.diffuse.r = 0.5f;
+    src.vsConstF[0][0] = 2.0f;
+    src.psConstF[0][0] = 3.0f;
+    dst.copyLogicalStateFrom(src);
+    DirectEncodeState fresh{};
+    fresh.copyLogicalStateFrom(src);
+    check(dst.samplerStates == fresh.samplerStates &&
+              dst.textureStageStates == fresh.textureStageStates &&
+              dst.transforms[0].m[0] == fresh.transforms[0].m[0] &&
+              dst.material.diffuse.r == fresh.material.diffuse.r &&
+              dst.vsConstF[0][0] == fresh.vsConstF[0][0] &&
+              dst.psConstF[0][0] == fresh.psConstF[0][0],
+          "initial copyLogicalStateFrom matches fresh");
+    // Second copy with identical cold block versions skips copies and stays exact.
+    dst.copyLogicalStateFrom(src);
+    check(dst.samplerStates == fresh.samplerStates &&
+              dst.textureStageStates == fresh.textureStageStates &&
+              dst.transforms[0].m[0] == fresh.transforms[0].m[0] &&
+              dst.material.diffuse.r == fresh.material.diffuse.r &&
+              dst.vsConstF[0][0] == fresh.vsConstF[0][0] &&
+              dst.psConstF[0][0] == fresh.psConstF[0][0],
+          "cold-block skip copyLogicalStateFrom matches fresh");
+  }
+
+  // Track #3: island replay blocker / carried hints / inverted tail
+  std::string islandGoodSample;
+  {
+    std::array<ChunkPassDag::DagEvent, 2> isl{};
+    isl[0].hasUmaConstBank = true;
+    check(subpassReplayBlocker(isl, false) == SubpassFusionDiagReason::PreflightUmaConstIslands,
+          "UMA without ring blocked");
+    check(subpassReplayBlocker(isl, true) == SubpassFusionDiagReason::None, "UMA with ring ok");
+    isl[1].hasPrefixQuery = true;
+    check(subpassReplayBlocker(isl, true) == SubpassFusionDiagReason::PreflightQueryIslands,
+          "query blocks island even with ring");
+
+    const std::array<std::uint16_t, 3> order{2u, 1u, 0u};
+    const std::array<std::uint8_t, 2> baseLive{0u, 1u};
+    const std::array<std::uint8_t, 2> clmLive{1u, 1u};
+    IslandComposeTraceInput in{};
+    in.hasPrefixQuery = true;
+    in.hasUmaBank = true;
+    in.hasUmaRing = false;
+    in.claimedBlockerOrd = 1u;
+    in.passOpen = true;
+    in.openedPasses = 0u;
+    in.hintsValid = true;
+    in.explicitDs = 0u;
+    in.hintDs = 6u;
+    in.pendingDs = 2u;
+    in.claimedDs = generated::carriedHintsCloseMask(true, 0u, true, 0u, 6u, 2u);
+    in.explicitColor = 1u;
+    in.hintColor = 4u;
+    in.pendingColor = 6u;
+    in.claimedColor = generated::carriedHintsCloseMask(true, 0u, true, 1u, 4u, 6u);
+    in.islandLen = 3u;
+    in.pos = 0u;
+    in.chainLen = 2u;
+    in.candOrig = 2u;
+    in.evDsDiscardMask = 6u;
+    in.order = order;
+    in.baseLiveFlags = baseLive;
+    in.claimedLiveFlags = clmLive;
+    in.claimedHasInvertedTail = true;
+    in.claimedMergedDsDiscardMask = generated::mergedFusionDsDiscardMask(true, 6u);
+    islandGoodSample = serializeIslandComposeTraceV1(in);
+    verifyValid(client, islandGoodSample, 4, "island_compose_positive");
+  }
+
+  // Track #3b: eager fallback DS discard
+  std::string eagerGoodSample;
+  {
+    SimpleChunk ch;
+    ch.addClear(6u);
+    ch.seal();
+    const std::array<core::Handle, 4> openRts{core::Handle{2u}, {}, {}, {}};
+    const core::Handle openDs{6u};
+    const D9CViewport vp{0u, 0u, 64u, 64u, 0.0f, 1.0f};
+    const D9CRect sc{0, 0, 64, 64};
+    const auto pred = predictEagerDsDiscardWithStatus(
+        ch.slab, ch.handles, static_cast<std::uint32_t>(ch.recs.size()), 0u, openRts, openDs, vp,
+        sc, false, false, {}, 0u, false, 0u, false, mockOwning, mockOwning,
+        [](const std::array<core::Handle, 4>&, core::Handle, std::uint32_t flags,
+           const D9CViewport&, const D9CRect&, bool) noexcept {
+          PendingClearEligibilityInput f{};
+          f.viewportCoversAttachment = true;
+          f.preservesUnclearedAspects = true;
+          f.requestedAspects = static_cast<std::uint8_t>(flags & 7u);
+          f.backingPresentAspects = 7u;
+          return f;
+        });
+    check(pred.discardMask == 6u && !pred.undecided, "eager fallback discardMask == 6");
+    const std::array<std::uint8_t, 1> steps{3u};
+    EagerFallbackTraceInput in{};
+    in.openDs = openDs.value;
+    in.clearSameNonNullDs = true;
+    in.clearRectCount = 0u;
+    in.clearVpCovers = true;
+    in.clearScEnabled = false;
+    in.clearScCovers = false;
+    in.clearPreservesUncleared = true;
+    in.clearReqAspects = 6u;
+    in.clearBackingAspects = 7u;
+    in.steps = steps;
+    in.claimedDiscardMask = pred.discardMask;
+    in.claimedUndecided = pred.undecided;
+    eagerGoodSample = serializeEagerFallbackTraceV1(in);
+    verifyValid(client, eagerGoodSample, 5, "eager_fallback_positive");
+  }
+
+  // Track #4: geom align & opaque fullscreen overwrite
+  std::string geomGoodSample;
+  {
+    const std::array<std::array<float, 2>, 4> quad{{{0.0f, 0.0f}, {64.0f, 0.0f}, {0.0f, 64.0f}, {64.0f, 64.0f}}};
+    const bool aa = alphaTestIsAlwaysPass(0u, 5u);
+    const bool bo = blendIsOpaqueOverwrite(0u, 5u, 6u, 1u, 0u, 2u, 1u, 1u);
+    const auto ffpOrd = ffpStageTileInputTexcoordIndex(4u, 2u, 0u, false, false, 0u);
+    const bool cov = isFullscreenRectCoveredByPixels(quad, true, 64u, 64u, 1u);
+    check(aa && bo && ffpOrd.has_value() && *ffpOrd == 2 && cov, "geom align positive checks");
+    GeomAlignTraceInput in{};
+    in.alphaTestEnable = 0u;
+    in.alphaFunc = 5u;
+    in.claimedAlphaAlways = aa;
+    in.blendEnable = 0u;
+    in.srcBlend = 5u;
+    in.dstBlend = 6u;
+    in.blendOp = 1u;
+    in.claimedBlendOpaque = bo;
+    in.colorOp = 4u;
+    in.texCoordIndex = 2u;
+    in.claimedFfpTexcoordOrd = static_cast<std::uint8_t>(*ffpOrd);
+    in.isTriangleStrip = true;
+    in.rtWidth = 64u;
+    in.rtHeight = 64u;
+    in.cullMode = 1u;
+    in.pts = quad;
+    in.claimedCovered = cov;
+    in.claimedOpaqueOverwrite = aa && bo && cov;
+    geomGoodSample = serializeGeomAlignTraceV1(in);
+    verifyValid(client, geomGoodSample, 6, "geom_align_positive");
+  }
+
+  // Track #5: waterline compaction & Memoryless/Residency hard constraints
+  check(generated::cbWaterlineCanRetireCommitted(3u, 5u) &&
+            !generated::cbWaterlineCanRetireCommitted(6u, 5u),
+        "cb waterline retire check");
+  check(generated::cbWaterlineAdvanceEpoch(2u, 7u) == 7u &&
+            generated::cbWaterlineAdvanceEpoch(9u, 4u) == 9u,
+        "cb waterline monotonic advance");
+  check(pipeline::generated::surfaceEligibleForMemoryless(false, true, true, true, false, false,
+                                                          true, false, true),
+        "memoryless eligible DS");
+  check(!pipeline::generated::surfaceEligibleForMemoryless(true, true, true, true, false, false,
+                                                           true, false, true),
+        "depth-aliased blocks memoryless");
+  check(!pipeline::generated::surfaceShouldRegisterInResidency(true, true) &&
+            pipeline::generated::surfaceShouldRegisterInResidency(true, false),
+        "memoryless excluded from residency");
+  check(!pipeline::generated::surfaceShouldCreatePrivateSrgbView(true, true) &&
+            pipeline::generated::surfaceShouldCreatePrivateSrgbView(true, false),
+        "memoryless forbids texture view");
+  check(pipeline::generated::surfaceUndefinedAspectMaskOnCreate(true, false, false) == 7u &&
+            pipeline::generated::surfaceUndefinedAspectMaskOnCreate(true, true, false) == 0u,
+        "undefined aspect mask on create");
+  check(pipeline::generated::surfacePromoteRetireSeq(3u, 9u) == 9u &&
+            pipeline::generated::surfacePromoteRetireSeq(12u, 4u) == 12u,
+        "promote retire seq max");
+
+  // ── 5. 21 live trace mutations (3 per validator) — all must REJECT ───────
   {
     // DAG mutations (3)
     auto m1 = dagGoodSample;
@@ -611,8 +831,50 @@ int main(int argc, char** argv) {
     replaceFirstOrFail(p3, "C 1 0 0 0", "C 1 1 0 0", "ps_claims_unsampled");
     verifyReject(client, p3, 3, "mut_ps_claims_unsampled");
   }
+  {
+    // Island compose mutations (3)
+    auto i1 = islandGoodSample;
+    replaceFirstOrFail(i1, "B 1 1 0 1", "B 1 1 0 2", "island_bad_blocker");
+    verifyReject(client, i1, 4, "mut_island_bad_blocker");
+
+    auto i2 = islandGoodSample;
+    replaceFirstOrFail(i2, "I 3 0 2 2 6 1 0", "I 3 0 2 2 6 1 6", "island_bad_merged_ds");
+    verifyReject(client, i2, 4, "mut_island_bad_merged_ds");
+
+    auto i3 = islandGoodSample;
+    replaceFirstOrFail(i3, "LC 1 1", "LC 0 1", "island_drops_live");
+    verifyReject(client, i3, 4, "mut_island_drops_live");
+  }
+  {
+    // Eager fallback mutations (3)
+    auto e1 = eagerGoodSample;
+    replaceFirstOrFail(e1, "H 6 0 0 0 6 0", "H 6 0 0 0 7 0", "eager_color_bit");
+    verifyReject(client, e1, 5, "mut_eager_color_bit");
+
+    auto e2 = eagerGoodSample;
+    replaceFirstOrFail(e2, "H 6 0 0 0 6 0", "H 6 0 0 0 6 1", "eager_undecided_with_mask");
+    verifyReject(client, e2, 5, "mut_eager_undecided_with_mask");
+
+    auto e3 = eagerGoodSample;
+    replaceFirstOrFail(e3, "S 3", "S 4", "eager_query_claims_clear");
+    verifyReject(client, e3, 5, "mut_eager_query_claims_clear");
+  }
+  {
+    // Geom align mutations (3)
+    auto g1 = geomGoodSample;
+    replaceFirstOrFail(g1, "A 0 5 1", "A 1 5 1", "geom_alpha_wrong");
+    verifyReject(client, g1, 6, "mut_geom_alpha_wrong");
+
+    auto g2 = geomGoodSample;
+    replaceFirstOrFail(g2, "G 1 64 64 1 1 1", "G 1 64 64 2 1 1", "geom_culled_winding");
+    verifyReject(client, g2, 6, "mut_geom_culled_winding");
+
+    auto g3 = geomGoodSample;
+    replaceFirstOrFail(g3, "P 64 1 0 1", "P 60 1 0 1", "geom_undersized");
+    verifyReject(client, g3, 6, "mut_geom_undersized");
+  }
 
   client.close();
-  std::puts("tbdr_certified_validation_spec OK (positive + 12 mutation rejects)");
+  std::puts("tbdr_certified_validation_spec OK (positive + 21 mutation rejects)");
   return 0;
 }

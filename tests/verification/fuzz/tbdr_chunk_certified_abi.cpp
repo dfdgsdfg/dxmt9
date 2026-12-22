@@ -5,12 +5,15 @@
 #include "metal/dxmt9_chunk_pass_dag.hpp"
 #include "metal/dxmt9_cross_frame_elision.hpp"
 #include "metal/dxmt9_direct_encode_state.hpp"
+#include "metal/dxmt9_direct_metal_encoder.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
+#include "metal/dxmt9_pass_store_elision.hpp"
 #include "metal/dxmt9_tbdr_barrier_tracker.hpp"
 #include "metal/dxmt9_tbdr_ps_coord_proof.hpp"
 #include "metal/dxmt9_tbdr_subpass_fusion.hpp"
 #include "metal/dxmt9_tbdr_validator_client.hpp"
 #include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "wire/device_c_chunk_schema.hpp"
@@ -698,6 +701,371 @@ std::uint32_t runStage1KernelsMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrCh
   return 0u;
 }
 
+std::uint32_t runEncodeStateMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkResult& res) {
+  Rng rng(cmd.seed);
+  const std::uint32_t steps = std::clamp(cmd.op_count, 8u, 64u);
+  DirectEncodeState src{};
+  DirectEncodeState dst{};
+  DirectConstBankRange range{};
+  CbHazardTracker tracker;
+
+  for (std::uint32_t i = 0u; i < steps; ++i) {
+    // Track #1 compute coalescing invariants
+    const std::uint64_t rawSub = (rng.nextU32(4u) == 0u) ? 0ull : (1ull << rng.nextU32(60u));
+    const std::uint64_t effSub = generated::computeEffectiveSubresourceMask(rawSub);
+    if (rawSub == 0ull && effSub != ~0ull) return 61u;
+    const bool rawHit = (rng.nextU32(2u) != 0u);
+    const bool warHit = (rng.nextU32(2u) != 0u);
+    const std::uint8_t k = generated::computeIntraBarrierKind(rawHit, warHit);
+    if (k == 1u && generated::computeClearWrittenAfterBarrier(k)) return 62u;
+    if (k == 2u && (!generated::computeClearWrittenAfterBarrier(k) ||
+                    !generated::computeClearReadAfterBarrier(k))) {
+      return 63u;
+    }
+
+    // Track #2 cold-block version skip == full deep copy
+    const std::uint32_t mut = rng.nextU32(6u);
+    if (mut == 0u) {
+      src.samplerStates[rng.nextU32(16u)][1] = rng.nextU32(8u);
+      src.samplerBlockVersion = src.allocColdBlockVersion();
+    } else if (mut == 1u) {
+      src.textureStageStates[rng.nextU32(8u)][1] = rng.nextU32(8u);
+      src.tssBlockVersion = src.allocColdBlockVersion();
+    } else if (mut == 2u) {
+      src.transforms[rng.nextU32(4u)].m[0] = static_cast<float>(rng.nextU32(100u));
+      src.transformsBlockVersion = src.allocColdBlockVersion();
+    } else if (mut == 3u) {
+      src.material.diffuse.r = static_cast<float>(rng.nextU32(100u));
+      src.ffpColdBlockVersion = src.allocColdBlockVersion();
+    } else if (mut == 4u) {
+      src.vsConstF[rng.nextU32(16u)][0] = static_cast<float>(rng.nextU32(100u));
+      src.vsConstBlockVersion = src.allocColdBlockVersion();
+    } else {
+      src.psConstF[rng.nextU32(16u)][0] = static_cast<float>(rng.nextU32(100u));
+      src.psConstBlockVersion = src.allocColdBlockVersion();
+    }
+    dst.copyLogicalStateFrom(src);
+    DirectEncodeState fresh{};
+    fresh.copyLogicalStateFrom(src);
+    if (dst.samplerStates != fresh.samplerStates ||
+        dst.textureStageStates != fresh.textureStageStates ||
+        dst.transforms[0].m[0] != fresh.transforms[0].m[0] ||
+        dst.material.diffuse.r != fresh.material.diffuse.r ||
+        dst.vsConstF != fresh.vsConstF || dst.psConstF != fresh.psConstF) {
+      return 64u;
+    }
+
+    const std::uint32_t stReg = rng.nextU32(200u);
+    const std::uint32_t cnt = 1u + rng.nextU32(16u);
+    range.include(stReg, cnt);
+    if (!generated::umaFlatOverlayBoundsValid(range.minDirtyReg, range.maxDirtyReg, 256u * 16u)) {
+      return 65u;
+    }
+
+    // Track #5 waterline + Memoryless/Residency hard constraints
+    const std::uint64_t subSeq = static_cast<std::uint64_t>(i + 1u);
+    const std::uint64_t doneSeq = static_cast<std::uint64_t>(rng.nextU32(i + 2u));
+    tracker.onCommandBufferCommitted(subSeq, doneSeq);
+    const bool isMl = (rng.nextU32(2u) != 0u);
+    if (isMl && (pipeline::generated::surfaceShouldRegisterInResidency(true, isMl) ||
+                 pipeline::generated::surfaceShouldCreatePrivateSrgbView(true, isMl))) {
+      return 66u;
+    }
+    const std::uint64_t ret = rng.nextU32(32u);
+    const std::uint64_t last = rng.nextU32(32u);
+    if (pipeline::generated::surfacePromoteRetireSeq(ret, last) < last) return 67u;
+    ++res.encode_state_diffs;
+  }
+  return 0u;
+}
+
+std::uint32_t runIslandComposeMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkResult& res) {
+  Rng rng(cmd.seed);
+  const std::uint32_t islandLen = std::clamp(cmd.op_count, 2u, 8u);
+  std::vector<ChunkPassDag::DagEvent> events(islandLen);
+  std::vector<std::uint16_t> order(islandLen);
+  for (std::uint32_t i = 0u; i < islandLen; ++i) order[i] = static_cast<std::uint16_t>(i);
+  for (std::uint32_t i = islandLen; i > 1u; --i) {
+    const std::uint32_t j = rng.nextU32(i);
+    std::swap(order[i - 1u], order[j]);
+  }
+  const bool hasPrefixQ = (cmd.flags & 1u) != 0u;
+  const bool hasUma = (cmd.flags & 2u) != 0u;
+  const bool hasUmaRing = (cmd.flags & 4u) != 0u;
+  if (hasPrefixQ) events[0].hasPrefixQuery = true;
+  if (hasUma) events[islandLen - 1u].hasUmaConstBank = true;
+  const auto blkReason = subpassReplayBlocker(events, hasUmaRing);
+  const std::uint8_t blkOrd = (blkReason == SubpassFusionDiagReason::PreflightQueryIslands) ? 1u
+                              : (blkReason == SubpassFusionDiagReason::PreflightUmaConstIslands)
+                                  ? 2u
+                                  : 0u;
+  const bool passOpen = (rng.nextU32(2u) != 0u);
+  const std::uint32_t openedPasses = rng.nextU32(2u);
+  const bool hintsValid = (rng.nextU32(2u) != 0u);
+  const std::uint8_t expDs = static_cast<std::uint8_t>(rng.nextU32(8u) & 6u);
+  const std::uint8_t hintDs = static_cast<std::uint8_t>(rng.nextU32(8u) & 6u);
+  const std::uint8_t pendDs = static_cast<std::uint8_t>(rng.nextU32(8u) & 6u);
+  const std::uint8_t expCol = static_cast<std::uint8_t>(rng.nextU32(16u));
+  const std::uint8_t hintCol = static_cast<std::uint8_t>(rng.nextU32(16u));
+  const std::uint8_t pendCol = static_cast<std::uint8_t>(rng.nextU32(16u));
+
+  const std::uint32_t pos = rng.nextU32(islandLen - 1u);
+  const std::uint32_t maxChain = islandLen - pos;
+  const std::uint32_t chainLen = 1u + rng.nextU32(maxChain);
+  const std::uint32_t candOrig = order[pos + chainLen - 1u];
+  bool hasInvTail = false;
+  for (std::uint32_t tp = pos + chainLen; tp < islandLen; ++tp) {
+    if (order[tp] < candOrig) {
+      hasInvTail = true;
+      break;
+    }
+  }
+  const std::uint8_t evDsDisc = static_cast<std::uint8_t>((rng.nextU32(4u)) << 1u);
+  const std::uint32_t liveCount = 1u + rng.nextU32(3u);
+  std::vector<std::uint8_t> baseLive(liveCount);
+  std::vector<std::uint8_t> clmLive(liveCount);
+  for (std::uint32_t k = 0u; k < liveCount; ++k) {
+    baseLive[k] = static_cast<std::uint8_t>(rng.nextU32(2u));
+    clmLive[k] = static_cast<std::uint8_t>((hasInvTail || baseLive[k] != 0u) ? 1u : 0u);
+  }
+
+  IslandComposeTraceInput in{};
+  in.hasPrefixQuery = hasPrefixQ;
+  in.hasUmaBank = hasUma;
+  in.hasUmaRing = hasUmaRing;
+  in.claimedBlockerOrd = blkOrd;
+  in.passOpen = passOpen;
+  in.openedPasses = openedPasses;
+  in.hintsValid = hintsValid;
+  in.explicitDs = expDs;
+  in.hintDs = hintDs;
+  in.pendingDs = pendDs;
+  in.claimedDs =
+      generated::carriedHintsCloseMask(passOpen, openedPasses, hintsValid, expDs, hintDs, pendDs);
+  in.explicitColor = expCol;
+  in.hintColor = hintCol;
+  in.pendingColor = pendCol;
+  in.claimedColor = generated::carriedHintsCloseMask(passOpen, openedPasses, hintsValid, expCol,
+                                                     hintCol, pendCol);
+  in.islandLen = islandLen;
+  in.pos = pos;
+  in.chainLen = chainLen;
+  in.candOrig = candOrig;
+  in.evDsDiscardMask = evDsDisc;
+  in.order = order;
+  in.baseLiveFlags = baseLive;
+  in.claimedLiveFlags = clmLive;
+  in.claimedHasInvertedTail = hasInvTail;
+  in.claimedMergedDsDiscardMask = generated::mergedFusionDsDiscardMask(hasInvTail, evDsDisc);
+
+  auto* client = ensureValidator();
+  if (!client) return 99u;
+  const auto trace = serializeIslandComposeTraceV1(in);
+  const auto verdict = client->validateIslandComposeTrace(trace);
+  if (!verdict.valid) return 70u;
+  ++res.island_compose_certified;
+  return 0u;
+}
+
+std::uint32_t runEagerFallbackMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkResult& res) {
+  Rng rng(cmd.seed);
+  const std::uint32_t ops = std::clamp(cmd.op_count, 1u, 10u);
+  const bool nullDs = (cmd.flags & 1u) != 0u;
+  const bool perNEn = (cmd.flags & 2u) != 0u;
+  const std::uint32_t perNRem = perNEn ? (1u + rng.nextU32(4u)) : 0u;
+  const bool chunkEndCanDefer = (cmd.flags & 4u) != 0u;
+  const bool vpCovers = (rng.nextU32(4u) != 0u);
+  const bool scCovers = (rng.nextU32(4u) != 0u);
+  const bool preserves = (rng.nextU32(4u) != 0u);
+  bool scEnabled = (rng.nextU32(2u) != 0u);
+  const bool initScEnabled = scEnabled;
+
+  FuzzChunk ch;
+  std::vector<std::uint8_t> steps;
+  bool clearSeen = false;
+  std::uint32_t clearRectCount = 0u;
+  std::uint8_t clearReqAspects = 0u;
+  std::uint32_t drawsIncludingCurrent = 1u;
+  for (std::uint32_t i = 0u; i < ops; ++i) {
+    if (perNEn && drawsIncludingCurrent >= perNRem) {
+      ch.addDraw();
+      steps.push_back(6u);
+      break;
+    }
+    const std::uint32_t kind = rng.nextU32(6u);
+    if (kind == 0u) {
+      ch.addDraw();
+      steps.push_back(1u);
+      ++drawsIncludingCurrent;
+    } else if (kind == 1u) {
+      scEnabled = (rng.nextU32(2u) != 0u);
+      ch.addRs(core::RS_SCISSOR_TEST_ENABLE, scEnabled ? 1u : 0u);
+      steps.push_back(0u);
+    } else if (kind == 2u) {
+      ch.addQuery();
+      steps.push_back(4u);
+      break;
+    } else if (kind == 3u) {
+      const bool partial = (rng.nextU32(3u) == 0u);
+      const std::uint32_t fl = 1u + rng.nextU32(7u);
+      ch.addClear(fl, partial);
+      steps.push_back(3u);
+      clearSeen = true;
+      clearRectCount = partial ? 1u : 0u;
+      clearReqAspects = static_cast<std::uint8_t>(fl & 7u);
+      break;
+    } else if (kind == 4u) {
+      ch.addTex(0u, 5u);  // alias openDs (h=6, ow=30 via h=7, ow=30)
+      ch.addDraw();
+      steps.push_back(0u);
+      steps.push_back(2u);
+      break;
+    } else {
+      ch.addStretchRect(1u, 0u, true);
+      steps.push_back(5u);
+      break;
+    }
+  }
+  ch.seal();
+
+  const std::array<core::Handle, 4> openRts{core::Handle{2u}, {}, {}, {}};
+  const core::Handle openDs = nullDs ? core::Handle{} : core::Handle{6u};
+  const D9CViewport vp{0u, 0u, 64u, 64u, 0.0f, 1.0f};
+  const D9CRect sc{0, 0, 64, 64};
+  bool capturedScEn = scEnabled;
+  const auto pred = predictEagerDsDiscardWithStatus(
+      ch.slab, ch.handles, static_cast<std::uint32_t>(ch.recs.size()), 0u, openRts, openDs, vp, sc,
+      initScEnabled, false, {}, 0u, perNEn, perNRem, chunkEndCanDefer, mockOwning, mockOwning,
+      [&](const std::array<core::Handle, 4>&, core::Handle, std::uint32_t flags, const D9CViewport&,
+          const D9CRect&, bool scEn) noexcept {
+        capturedScEn = scEn;
+        PendingClearEligibilityInput f{};
+        f.viewportCoversAttachment = vpCovers;
+        f.scissorEnabled = scEn;
+        f.scissorCoversAttachment = scCovers;
+        f.preservesUnclearedAspects = preserves;
+        f.requestedAspects = static_cast<std::uint8_t>(flags & 7u);
+        f.backingPresentAspects = 7u;
+        return f;
+      });
+
+  EagerFallbackTraceInput in{};
+  in.openDs = openDs.value;
+  in.perNBlocked = perNEn && perNRem <= 1u;
+  in.chunkEndCanDefer = chunkEndCanDefer;
+  in.reachedLookaheadEnd = false;
+  in.clearSameNonNullDs = clearSeen && !nullDs;
+  in.clearRectCount = clearRectCount;
+  in.clearVpCovers = vpCovers;
+  in.clearScEnabled = capturedScEn;
+  in.clearScCovers = scCovers;
+  in.clearPreservesUncleared = preserves;
+  in.clearReqAspects = clearReqAspects;
+  in.clearBackingAspects = 7u;
+  in.steps = steps;
+  in.claimedDiscardMask = pred.discardMask;
+  in.claimedUndecided = pred.undecided;
+
+  auto* client = ensureValidator();
+  if (!client) return 99u;
+  const auto trace = serializeEagerFallbackTraceV1(in);
+  const auto verdict = client->validateEagerFallbackTrace(trace);
+  if (!verdict.valid) return 80u;
+  ++res.eager_fallback_certified;
+  return 0u;
+}
+
+std::uint32_t runGeomAlignMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkResult& res) {
+  Rng rng(cmd.seed);
+  const std::uint32_t w = (rng.nextU32(2u) == 0u) ? 64u : 128u;
+  const std::uint32_t h = (rng.nextU32(2u) == 0u) ? 64u : 96u;
+  const std::uint32_t cull = rng.nextU32(4u);  // includes invalid 0
+  const std::uint32_t shape = rng.nextU32(4u);
+  const float wf = static_cast<float>(w);
+  const float hf = static_cast<float>(h);
+  const float inset = (rng.nextU32(2u) == 0u) ? 0.0f : 4.0f;
+
+  std::vector<std::array<float, 2>> pts;
+  bool isStrip = false;
+  if (shape == 0u) {
+    // 1-tri oversized fullscreen (CW in screen space)
+    pts = {{0.0f, 0.0f}, {2.0f * wf - inset, 0.0f}, {0.0f, 2.0f * hf - inset}};
+    if (rng.nextU32(2u) == 0u) std::swap(pts[1], pts[2]);
+  } else if (shape == 1u) {
+    // 2-tri TriangleStrip quad
+    isStrip = true;
+    pts = {{inset, 0.0f}, {wf - inset, 0.0f}, {inset, hf}, {wf - inset, hf}};
+    if (rng.nextU32(2u) == 0u) std::swap(pts[1], pts[2]);
+  } else if (shape == 2u) {
+    // 2-tri TriangleList quad
+    pts = {{0.0f, 0.0f},        {wf - inset, 0.0f}, {0.0f, hf},
+           {wf - inset, 0.0f},  {wf - inset, hf},   {0.0f, hf}};
+  } else {
+    // Deliberately undersized or degenerate
+    pts = {{0.0f, 0.0f}, {wf - 8.0f, 0.0f}, {0.0f, hf - 8.0f}};
+  }
+
+  const std::uint32_t alphaEn = rng.nextU32(2u);
+  const std::uint32_t alphaFunc = 1u + rng.nextU32(8u);
+  const std::uint32_t blendEn = rng.nextU32(2u);
+  const std::uint32_t srcBlend = 1u + rng.nextU32(5u);
+  const std::uint32_t dstBlend = 1u + rng.nextU32(5u);
+  const std::uint32_t blendOp = 1u + rng.nextU32(2u);
+  const std::uint32_t sepEn = rng.nextU32(2u);
+  const std::uint32_t srcA = 1u + rng.nextU32(3u);
+  const std::uint32_t dstA = 1u + rng.nextU32(3u);
+  const std::uint32_t opA = 1u + rng.nextU32(2u);
+  const std::uint32_t colorOp = (rng.nextU32(4u) == 0u) ? 22u : (1u + rng.nextU32(4u));
+  const std::uint32_t tci = (rng.nextU32(4u) == 0u) ? 0x10000u : rng.nextU32(8u);
+  const std::uint32_t ttf = (rng.nextU32(5u) == 0u) ? 2u : 0u;
+  const bool ptSprite = (rng.nextU32(6u) == 0u);
+  const bool progVs = (rng.nextU32(2u) != 0u);
+  const std::uint32_t stage = rng.nextU32(10u);
+
+  const bool aa = alphaTestIsAlwaysPass(alphaEn, alphaFunc);
+  const bool bo = blendIsOpaqueOverwrite(blendEn, srcBlend, dstBlend, blendOp, sepEn, srcA, dstA, opA);
+  const auto ffpOpt = ffpStageTileInputTexcoordIndex(colorOp, tci, ttf, ptSprite, progVs, stage);
+  const bool cov = isFullscreenRectCoveredByPixels(pts, isStrip, w, h, cull);
+
+  GeomAlignTraceInput in{};
+  in.alphaTestEnable = alphaEn;
+  in.alphaFunc = alphaFunc;
+  in.claimedAlphaAlways = aa;
+  in.blendEnable = blendEn;
+  in.srcBlend = srcBlend;
+  in.dstBlend = dstBlend;
+  in.blendOp = blendOp;
+  in.sepAlphaEnable = sepEn;
+  in.srcBlendAlpha = srcA;
+  in.dstBlendAlpha = dstA;
+  in.blendOpAlpha = opA;
+  in.claimedBlendOpaque = bo;
+  in.colorOp = colorOp;
+  in.texCoordIndex = tci;
+  in.texTransformFlags = ttf;
+  in.pointSpriteEnable = ptSprite;
+  in.hasProgrammableVs = progVs;
+  in.stage = stage;
+  in.claimedFfpTexcoordOrd = ffpOpt.has_value() ? static_cast<std::uint8_t>(*ffpOpt) : 0xffu;
+  in.isTriangleStrip = isStrip;
+  in.rtWidth = w;
+  in.rtHeight = h;
+  in.cullMode = cull;
+  in.pts = pts;
+  in.claimedCovered = cov;
+  in.claimedOpaqueOverwrite = aa && bo && cov;
+
+  auto* client = ensureValidator();
+  if (!client) return 99u;
+  const auto trace = serializeGeomAlignTraceV1(in);
+  const auto verdict = client->validateGeomAlignTrace(trace);
+  if (!verdict.valid) return 90u;
+  ++res.geom_align_certified;
+  if (cov) ++res.geom_align_accepted;
+  else ++res.geom_align_rejected;
+  return 0u;
+}
+
 }  // namespace
 
 extern "C" Dxmt9TbdrChunkResult dxmt9_ephyra_tbdr_chunk_certified(
@@ -716,6 +1084,10 @@ extern "C" Dxmt9TbdrChunkResult dxmt9_ephyra_tbdr_chunk_certified(
       case 2u: err = runFusionMode(cmd, res); break;
       case 3u: err = runPsCoordMode(cmd, res); break;
       case 4u: err = runStage1KernelsMode(cmd, res); break;
+      case 5u: err = runEncodeStateMode(cmd, res); break;
+      case 6u: err = runIslandComposeMode(cmd, res); break;
+      case 7u: err = runEagerFallbackMode(cmd, res); break;
+      case 8u: err = runGeomAlignMode(cmd, res); break;
       default: err = 1u; break;
     }
     if (err != 0u) {

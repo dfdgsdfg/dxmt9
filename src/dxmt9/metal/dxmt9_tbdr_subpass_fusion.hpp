@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9_chunk_pass_dag.hpp"
+#include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 
 #include <array>
@@ -895,10 +896,10 @@ inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
 // pixel centers of `[0.5, rtWidth - 0.5] x [0.5, rtHeight - 0.5]` as a single
 // convex region (so by convexity EVERY pixel center in `[0, rtWidth) x [0, rtHeight)`
 // is guaranteed rasterized with zero gaps or cracks).
-// Exact mirror of Lean `Dxmt9Pass.alphaTestIsAlwaysPass` (R-VERIF-12.5).
+// Delegates directly to Lean-generated `TbdrPassKernel.alphaTestIsAlwaysPass` (R-VERIF-12.5).
 inline constexpr bool alphaTestIsAlwaysPass(std::uint32_t alphaTestEnable,
                                             std::uint32_t alphaFunc) noexcept {
-  return alphaTestEnable == 0u || alphaFunc == 8u /* D3DCMP_ALWAYS */;
+  return generated::alphaTestIsAlwaysPass(alphaTestEnable, alphaFunc);
 }
 
 // Delegates directly to Lean-generated `DepthStencilSemantics.stencilTestIsAlwaysPass`
@@ -911,7 +912,7 @@ inline constexpr bool stencilTestIsAlwaysPass(std::uint32_t stencilEnable,
                                                      twoSidedEnable != 0u, cullMode, ccwFunc);
 }
 
-// Exact mirror of Lean `Dxmt9Pass.blendIsOpaqueOverwrite` (R-VERIF-12.5).
+// Delegates directly to Lean-generated `TbdrPassKernel.blendIsOpaqueOverwrite` (R-VERIF-12.5).
 // D3DBLEND_ZERO = 1, D3DBLEND_ONE = 2, D3DBLENDOP_ADD = 1.
 inline constexpr bool blendIsOpaqueOverwrite(std::uint32_t blendEnable, std::uint32_t srcBlend,
                                              std::uint32_t dstBlend, std::uint32_t blendOp,
@@ -919,13 +920,8 @@ inline constexpr bool blendIsOpaqueOverwrite(std::uint32_t blendEnable, std::uin
                                              std::uint32_t srcBlendAlpha,
                                              std::uint32_t dstBlendAlpha,
                                              std::uint32_t blendOpAlpha) noexcept {
-  if (blendEnable == 0u) return true;
-  if (srcBlend != 2u /* ONE */ || dstBlend != 1u /* ZERO */ || blendOp != 1u /* ADD */) {
-    return false;
-  }
-  if (sepAlphaEnable == 0u) return true;
-  return srcBlendAlpha == 2u /* ONE */ && dstBlendAlpha == 1u /* ZERO */ &&
-         blendOpAlpha == 1u /* ADD */;
+  return generated::blendIsOpaqueOverwrite(blendEnable, srcBlend, dstBlend, blendOp, sepAlphaEnable,
+                                           srcBlendAlpha, dstBlendAlpha, blendOpAlpha);
 }
 
 // Returns true iff a 1-triangle (3 pts) or 2-triangle (4 pts strip / 6 pts list)
@@ -949,9 +945,7 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
     if (!std::isfinite(signedArea) || std::fabs(signedArea) < 1.0e-3) return false;
     // In screen space (+X right, +Y down), CW winding has signedArea > 0.
     // D3DCULL_CCW (3) culls CCW (keeps CW > 0); D3DCULL_CW (2) culls CW (keeps CCW < 0).
-    if (cullMode == 3u) return signedArea > 0.0;
-    if (cullMode == 2u) return signedArea < 0.0;
-    return true;
+    return generated::cullModeAllowsSignedArea(cullMode, signedArea > 0.0, signedArea < 0.0);
   };
   // Use double-precision edge functions with ZERO outward slack (`>= 0.0` / `<= 0.0`)
   // so slightly undersized quads can never be misclassified as covering the viewport.
@@ -1089,19 +1083,10 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
 inline std::optional<std::int8_t> ffpStageTileInputTexcoordIndex(
     std::uint32_t colorOp, std::uint32_t texCoordIndex, std::uint32_t texTransformFlags,
     bool pointSpriteEnable, bool hasProgrammableVs, std::uint32_t stage) noexcept {
-  if (stage >= 8u || pointSpriteEnable) return std::nullopt;
-  if (colorOp == 1u /* D3DTOP_DISABLE */ || colorOp == 22u /* D3DTOP_BUMPENVMAP */ ||
-      colorOp == 23u /* D3DTOP_BUMPENVMAPLUMINANCE */) {
-    return std::nullopt;
-  }
-  if (hasProgrammableVs) {
-    // Matches `lowerFfpPixelToSsaIr`: FFP fragment stage `stage` reads
-    // `VSOut::texcoord[stage]` directly when a programmable VS is bound.
-    return static_cast<std::int8_t>(stage);
-  }
-  if ((texTransformFlags & 0xffu) != 0u) return std::nullopt;
-  if ((texCoordIndex & 0xffff0000u) != 0u) return std::nullopt;
-  return static_cast<std::int8_t>(texCoordIndex & 0x7u);
+  const std::uint8_t ord = generated::ffpStageTileInputTexcoordOrd(
+      colorOp, texCoordIndex, texTransformFlags, pointSpriteEnable, hasProgrammableVs, stage);
+  if (ord == 0xffu) return std::nullopt;
+  return static_cast<std::int8_t>(ord);
 }
 
 }  // namespace dxmt9::direct_wire

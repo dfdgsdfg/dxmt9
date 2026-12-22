@@ -1,9 +1,13 @@
 import Dxmt9TbdrValidator.TbdrLang
+import Dxmt9TbdrValidator.IslandComposeValidator
+import Dxmt9TbdrValidator.EagerFallbackValidator
+import Dxmt9TbdrValidator.GeomAlignValidator
 
 /-!
 # Line-Oriented Trace Parser (`Dxmt9TbdrValidator.Parser`)
 
-Parses `DAG_TRACE_V1`, `REORDER_TRACE_V1`, `FUSION_TRACE_V1`, and `PS_COORD_TRACE_V1`.
+Parses `DAG_TRACE_V1`, `REORDER_TRACE_V1`, `FUSION_TRACE_V1`, `PS_COORD_TRACE_V1`,
+`ISLAND_COMPOSE_TRACE_V1`, `EAGER_FALLBACK_TRACE_V1`, and `GEOM_ALIGN_TRACE_V1`.
 -/
 
 namespace Dxmt9TbdrValidator
@@ -333,5 +337,165 @@ def parsePsCoordTraceV1 (lines : List String) : Except String PsCoordTrace := do
     if !sawHeader then throw "missing H line in PS_COORD_TRACE_V1"
     pure { isPixelShader := isPs, major := major, insts := insts.toList, claimed := claimed.toList }
   | [] => throw "empty PS_COORD trace"
+
+def parseIslandComposeTraceV1 (lines : List String) : Except String IslandComposeTrace := do
+  match lines with
+  | hdr :: rest =>
+    if hdr != "ISLAND_COMPOSE_TRACE_V1" then
+      throw s!"expected ISLAND_COMPOSE_TRACE_V1, got '{hdr}'"
+    let mut tr : IslandComposeTrace := {}
+    let mut sawB := false
+    let mut sawC := false
+    let mut sawI := false
+    let mut sawO := false
+    for ln in rest do
+      let toks := splitToks ln
+      match toks with
+      | [] => pure ()
+      | ["B", pq, ub, ur, blk] =>
+        tr := { tr with
+          hasPrefixQuery := ← parseBoolE pq "B.pq"
+          hasUmaBank := ← parseBoolE ub "B.ub"
+          hasUmaRing := ← parseBoolE ur "B.ur"
+          claimedBlockerOrd := ← parseNatE blk "B.blk" }
+        sawB := true
+      | ["C", po, op, hv, ed, hd, pd, cd, ec, hc, pc, cc] =>
+        tr := { tr with
+          passOpen := ← parseBoolE po "C.po"
+          openedPasses := ← parseNatE op "C.op"
+          hintsValid := ← parseBoolE hv "C.hv"
+          explicitDs := ← parseNatE ed "C.ed"
+          hintDs := ← parseNatE hd "C.hd"
+          pendingDs := ← parseNatE pd "C.pd"
+          claimedDs := ← parseNatE cd "C.cd"
+          explicitColor := ← parseNatE ec "C.ec"
+          hintColor := ← parseNatE hc "C.hc"
+          pendingColor := ← parseNatE pc "C.pc"
+          claimedColor := ← parseNatE cc "C.cc" }
+        sawC := true
+      | ["I", il, pos, clen, cand, evm, clmInv, clmM] =>
+        tr := { tr with
+          islandLen := ← parseNatE il "I.il"
+          pos := ← parseNatE pos "I.pos"
+          chainLen := ← parseNatE clen "I.clen"
+          candOrig := ← parseNatE cand "I.cand"
+          evDsDiscardMask := ← parseNatE evm "I.evm"
+          claimedHasInvertedTail := ← parseBoolE clmInv "I.clmInv"
+          claimedMergedDsDiscardMask := ← parseNatE clmM "I.clmM" }
+        sawI := true
+      | "O" :: xs =>
+        tr := { tr with order := ← parseNatList xs "O" }
+        sawO := true
+      | "LB" :: xs =>
+        tr := { tr with baseLiveFlags := ← parseBoolList xs "LB" }
+      | "LC" :: xs =>
+        tr := { tr with claimedLiveFlags := ← parseBoolList xs "LC" }
+      | _ => throw s!"unexpected ISLAND_COMPOSE line: {ln}"
+    if !sawB || !sawC || !sawI || !sawO then
+      throw "incomplete ISLAND_COMPOSE_TRACE_V1"
+    pure tr
+  | [] => throw "empty ISLAND_COMPOSE trace"
+
+def parseEagerFallbackTraceV1 (lines : List String) : Except String EagerFallbackTrace := do
+  match lines with
+  | hdr :: rest =>
+    if hdr != "EAGER_FALLBACK_TRACE_V1" then
+      throw s!"expected EAGER_FALLBACK_TRACE_V1, got '{hdr}'"
+    let mut tr : EagerFallbackTrace := {}
+    let mut sawH := false
+    let mut sawK := false
+    for ln in rest do
+      let toks := splitToks ln
+      match toks with
+      | [] => pure ()
+      | ["H", ds, pn, cd, rl, cm, cu] =>
+        tr := { tr with
+          openDs := ← parseNatE ds "H.ds"
+          perNBlocked := ← parseBoolE pn "H.pn"
+          chunkEndCanDefer := ← parseBoolE cd "H.cd"
+          reachedLookaheadEnd := ← parseBoolE rl "H.rl"
+          claimedDiscardMask := ← parseNatE cm "H.cm"
+          claimedUndecided := ← parseBoolE cu "H.cu" }
+        sawH := true
+      | ["K", same, rc, vp, se, sc, pu, ra, ba] =>
+        tr := { tr with
+          clearSameNonNullDs := ← parseBoolE same "K.same"
+          clearRectCount := ← parseNatE rc "K.rc"
+          clearVpCovers := ← parseBoolE vp "K.vp"
+          clearScEnabled := ← parseBoolE se "K.se"
+          clearScCovers := ← parseBoolE sc "K.sc"
+          clearPreservesUncleared := ← parseBoolE pu "K.pu"
+          clearReqAspects := ← parseNatE ra "K.ra"
+          clearBackingAspects := ← parseNatE ba "K.ba" }
+        sawK := true
+      | "S" :: xs =>
+        tr := { tr with steps := ← parseNatList xs "S" }
+      | _ => throw s!"unexpected EAGER_FALLBACK line: {ln}"
+    if !sawH || !sawK then
+      throw "incomplete EAGER_FALLBACK_TRACE_V1"
+    pure tr
+  | [] => throw "empty EAGER_FALLBACK trace"
+
+def parseGeomAlignTraceV1 (lines : List String) : Except String GeomAlignTrace := do
+  match lines with
+  | hdr :: rest =>
+    if hdr != "GEOM_ALIGN_TRACE_V1" then
+      throw s!"expected GEOM_ALIGN_TRACE_V1, got '{hdr}'"
+    let mut tr : GeomAlignTrace := {}
+    let mut pts : Array GeomPt := #[]
+    let mut sawA := false
+    let mut sawB := false
+    let mut sawF := false
+    let mut sawG := false
+    for ln in rest do
+      let toks := splitToks ln
+      match toks with
+      | [] => pure ()
+      | ["A", en, fn, clm] =>
+        tr := { tr with
+          alphaTestEnable := ← parseNatE en "A.en"
+          alphaFunc := ← parseNatE fn "A.fn"
+          claimedAlphaAlways := ← parseBoolE clm "A.clm" }
+        sawA := true
+      | ["B", en, sb, db, bo, sep, sba, dba, boa, clm] =>
+        tr := { tr with
+          blendEnable := ← parseNatE en "B.en"
+          srcBlend := ← parseNatE sb "B.sb"
+          dstBlend := ← parseNatE db "B.db"
+          blendOp := ← parseNatE bo "B.bo"
+          sepAlphaEnable := ← parseNatE sep "B.sep"
+          srcBlendAlpha := ← parseNatE sba "B.sba"
+          dstBlendAlpha := ← parseNatE dba "B.dba"
+          blendOpAlpha := ← parseNatE boa "B.boa"
+          claimedBlendOpaque := ← parseBoolE clm "B.clm" }
+        sawB := true
+      | ["F", cop, tci, ttf, ps, pvs, st, clm] =>
+        tr := { tr with
+          colorOp := ← parseNatE cop "F.cop"
+          texCoordIndex := ← parseNatE tci "F.tci"
+          texTransformFlags := ← parseNatE ttf "F.ttf"
+          pointSpriteEnable := ← parseBoolE ps "F.ps"
+          hasProgrammableVs := ← parseBoolE pvs "F.pvs"
+          stage := ← parseNatE st "F.st"
+          claimedFfpTexcoordOrd := ← parseNatE clm "F.clm" }
+        sawF := true
+      | ["G", strip, w, h, cull, cov, opOv] =>
+        tr := { tr with
+          isTriangleStrip := ← parseBoolE strip "G.strip"
+          rtWidth := ← parseNatE w "G.w"
+          rtHeight := ← parseNatE h "G.h"
+          cullMode := ← parseNatE cull "G.cull"
+          claimedCovered := ← parseBoolE cov "G.cov"
+          claimedOpaqueOverwrite := ← parseBoolE opOv "G.opOv" }
+        sawG := true
+      | ["P", xn, xd, yn, yd] =>
+        pts := pts.push {
+          x := { num := ← parseIntE xn "P.xn", den := ← parseNatE xd "P.xd" }
+          y := { num := ← parseIntE yn "P.yn", den := ← parseNatE yd "P.yd" } }
+      | _ => throw s!"unexpected GEOM_ALIGN line: {ln}"
+    if !sawA || !sawB || !sawF || !sawG then
+      throw "incomplete GEOM_ALIGN_TRACE_V1"
+    pure { tr with pts := pts.toList }
+  | [] => throw "empty GEOM_ALIGN trace"
 
 end Dxmt9TbdrValidator

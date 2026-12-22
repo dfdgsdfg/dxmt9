@@ -683,6 +683,9 @@ required_files = [
   "Dxmt9TbdrValidator/ReorderValidator.lean",
   "Dxmt9TbdrValidator/FusionValidator.lean",
   "Dxmt9TbdrValidator/PsCoordValidator.lean",
+  "Dxmt9TbdrValidator/IslandComposeValidator.lean",
+  "Dxmt9TbdrValidator/EagerFallbackValidator.lean",
+  "Dxmt9TbdrValidator/GeomAlignValidator.lean",
   "Dxmt9TbdrValidator/NegativeControls.lean",
   "Dxmt9TbdrValidator/Parser.lean",
   "Dxmt9TbdrValidator/ValidatorMain.lean",
@@ -694,13 +697,16 @@ proof_modules = [
   "Dxmt9TbdrValidator/ReorderValidator.lean",
   "Dxmt9TbdrValidator/FusionValidator.lean",
   "Dxmt9TbdrValidator/PsCoordValidator.lean",
+  "Dxmt9TbdrValidator/IslandComposeValidator.lean",
+  "Dxmt9TbdrValidator/EagerFallbackValidator.lean",
+  "Dxmt9TbdrValidator/GeomAlignValidator.lean",
   "Dxmt9TbdrValidator/NegativeControls.lean",
 ]
 check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9TbdrValidator/AxiomAudit.lean"
-min_theorems = 25
+min_theorems = 40
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-tbdr-validator"
@@ -746,6 +752,7 @@ generated_headers = [
 ]
 bound_sources = [
   "src/dxmt9/metal/dxmt9_direct_encode_state.hpp",
+  "src/dxmt9/metal/dxmt9_direct_encode_state.cpp",
   "src/dxmt9/metal/dxmt9_direct_pso_memo.hpp",
 ]
 verification_tests = ["dxmt9-state-lean-differential-spec", "dxmt9-formal-lean-differential-spec"]
@@ -765,6 +772,9 @@ lean_modules = [
   "Dxmt9TbdrValidator.ReorderValidator",
   "Dxmt9TbdrValidator.FusionValidator",
   "Dxmt9TbdrValidator.PsCoordValidator",
+  "Dxmt9TbdrValidator.IslandComposeValidator",
+  "Dxmt9TbdrValidator.EagerFallbackValidator",
+  "Dxmt9TbdrValidator.GeomAlignValidator",
   "Dxmt9TbdrValidator.NegativeControls",
 ]
 tla_domain = "direct_wire"
@@ -774,6 +784,7 @@ bound_sources = [
   "src/dxmt9/metal/dxmt9_direct_wire_predicates.hpp",
   "src/dxmt9/metal/dxmt9_cross_frame_elision.hpp",
   "src/dxmt9/metal/dxmt9_tbdr_validator_client.cpp",
+  "src/dxmt9/metal/dxmt9_direct_metal_ops.mm",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-cross-chunk-render-graph-prop-spec", "dxmt9-tbdr-certified-validation-spec"]
 gpu_oracles = ["dxmt9-pass-lowering-differential-oracle-spec"]
@@ -799,6 +810,7 @@ bound_sources = [
   "src/d3d9/provider/device_c_warm_pin_cache.hpp",
   "src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp",
   "src/dxmt9/resources/dxmt9_lock_scope_policy.hpp",
+  "src/dxmt9/resources/dxmt9_resource_pool_texture.mm",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec"]

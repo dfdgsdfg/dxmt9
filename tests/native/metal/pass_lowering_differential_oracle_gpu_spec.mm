@@ -2023,7 +2023,9 @@ SceneOutput runScene25FullscreenOverwriteSubpixelAndNoOpRs(PassLoweringMode mode
         {eps, eps, 0.5f, 1.0f, solidGreen},
     }};
     std::vector<D9CCommandChunkWireRenderState> rs = {
-        {core::RS_CULL_MODE, 3u},  // D3DCULL_CCW (matches CW X-Ray quad)
+        // D3D9 TWOSIDEDSTENCILMODE is active only under D3DCULL_NONE (R-VERIF-33.1/33.3).
+        {core::RS_CULL_MODE,
+         (kind == Scene25Case::NegativeTwoSidedCcwStencil) ? 1u /* D3DCULL_NONE */ : 3u /* CCW */},
         {core::RS_FILL_MODE, 3u},  // D3DFILL_SOLID
         {core::RS_COLOR_WRITE_ENABLE, 0xfu},
         {core::RS_CLIP_PLANE_ENABLE, 0u},

@@ -809,6 +809,12 @@ pub struct TbdrChunkResult {
     pub ps_coord_proven: u64,
     pub ps_coord_disqualified: u64,
     pub stage1_kernel_checks: u64,
+    pub encode_state_diffs: u64,
+    pub island_compose_certified: u64,
+    pub eager_fallback_certified: u64,
+    pub geom_align_certified: u64,
+    pub geom_align_accepted: u64,
+    pub geom_align_rejected: u64,
     pub error: u32,
     pub failed_step: u32,
 }

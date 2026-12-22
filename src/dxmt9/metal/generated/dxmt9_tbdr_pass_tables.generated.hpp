@@ -279,4 +279,196 @@ struct CrossFrameAspectKernelState {
   return static_cast<std::uint8_t>(((((((((allowColor) && (cElig))) ? (1u) : (0u))) | (((((allowDs) && (dElig))) ? (2u) : (0u))))) | (((((allowDs) && (sElig))) ? (4u) : (0u)))));
 }
 
+// Tracks 1-5: Compute coalescing, DirectEncodeState, island/carried, geom/opaque, waterline.
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.computeEffectiveSubresourceMask
+[[nodiscard]] inline constexpr std::uint64_t computeEffectiveSubresourceMask(std::uint64_t subMask) noexcept {
+  if ((subMask) != (0ull)) {
+    return static_cast<std::uint64_t>(subMask);
+  } else {
+    return static_cast<std::uint64_t>(18446744073709551615ull);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.computeSubresourceOverlaps
+[[nodiscard]] inline constexpr bool computeSubresourceOverlaps(std::uint64_t entryId, std::uint64_t queryId, std::uint64_t entryMask, std::uint64_t queryMask) noexcept {
+  return ((((((entryId) != (0ull))) && (((entryId) == (queryId))))) && (((((entryMask) & (queryMask))) != (0ull))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.computeIntraBarrierKind
+[[nodiscard]] inline constexpr std::uint8_t computeIntraBarrierKind(bool rawOrWaw, bool warOverlap) noexcept {
+  if (rawOrWaw) {
+    return static_cast<std::uint8_t>(2u);
+  } else {
+    if (warOverlap) {
+      return static_cast<std::uint8_t>(1u);
+    } else {
+      return static_cast<std::uint8_t>(0u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.computeClearWrittenAfterBarrier
+[[nodiscard]] inline constexpr bool computeClearWrittenAfterBarrier(std::uint8_t barrierKind) noexcept {
+  return ((barrierKind) == (2u));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.computeClearReadAfterBarrier
+[[nodiscard]] inline constexpr bool computeClearReadAfterBarrier(std::uint8_t barrierKind) noexcept {
+  return ((barrierKind) != (0u));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.renderStateDirtyBits
+[[nodiscard]] inline constexpr std::uint32_t renderStateDirtyBits(std::uint32_t state) noexcept {
+  const auto base_0 = ((((((((((((((((((((((((((((((((state) == (7u))) || (((state) == (14u))))) || (((state) == (23u))))) || (((state) == (52u))))) || (((state) == (53u))))) || (((state) == (54u))))) || (((state) == (55u))))) || (((state) == (56u))))) || (((state) == (58u))))) || (((state) == (59u))))) || (((state) == (185u))))) || (((state) == (186u))))) || (((state) == (187u))))) || (((state) == (188u))))) || (((state) == (189u))))) ? (2u) : (((((state) == (57u))) ? (32u) : (((((state) == (193u))) ? (64u) : (((((((((state) == (8u))) || (((state) == (175u))))) || (((state) == (195u))))) ? (4u) : (((((state) == (22u))) ? (6u) : (((((state) == (174u))) ? (20u) : (((((((((((((((((((((((((((((state) == (19u))) || (((state) == (20u))))) || (((state) == (27u))))) || (((state) == (168u))))) || (((state) == (171u))))) || (((state) == (190u))))) || (((state) == (191u))))) || (((state) == (192u))))) || (((state) == (194u))))) || (((state) == (206u))))) || (((state) == (207u))))) || (((state) == (208u))))) || (((state) == (209u))))) ? (1u) : (((((((((((state) == (15u))) || (((state) == (24u))))) || (((state) == (25u))))) || (((state) == (162u))))) ? (1572865u) : (1835009u))))))))))))))));
+  const auto pred_1 = ((((((((((((((((((((((((((((((state) == (22u))) || (((state) == (52u))))) || (((state) == (53u))))) || (((state) == (54u))))) || (((state) == (55u))))) || (((state) == (59u))))) || (((state) == (168u))))) || (((state) == (185u))))) || (((state) == (186u))))) || (((state) == (187u))))) || (((state) == (188u))))) || (((state) == (190u))))) || (((state) == (191u))))) || (((state) == (192u))))) ? (2147483648u) : (0u));
+  return static_cast<std::uint32_t>(((base_0) | (pred_1)));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.coldBlockNeedsCopy
+[[nodiscard]] inline constexpr bool coldBlockNeedsCopy(std::uint64_t dstVer, std::uint64_t srcVer) noexcept {
+  return ((dstVer) != (srcVer));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.coldBlockNeedsUmaConstCopy
+[[nodiscard]] inline constexpr bool coldBlockNeedsUmaConstCopy(bool srcHasUma, std::uint64_t dstVer, std::uint64_t srcVer) noexcept {
+  return ((srcHasUma) || (((dstVer) != (srcVer))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.constRangeIncludeMin
+[[nodiscard]] inline constexpr std::uint32_t constRangeIncludeMin(std::uint32_t curMin, std::uint32_t curMax, std::uint32_t start, std::uint32_t count) noexcept {
+  if ((count) == (0u)) {
+    return static_cast<std::uint32_t>(curMin);
+  } else {
+    if ((curMax) == (0u)) {
+      return static_cast<std::uint32_t>(start);
+    } else {
+      return static_cast<std::uint32_t>(((curMin) < (start) ? (curMin) : (start)));
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.constRangeIncludeMax
+[[nodiscard]] inline constexpr std::uint32_t constRangeIncludeMax(std::uint32_t curMax, std::uint32_t start, std::uint32_t count) noexcept {
+  if ((count) == (0u)) {
+    return static_cast<std::uint32_t>(curMax);
+  } else {
+    return static_cast<std::uint32_t>(((curMax) > (((start) + (count))) ? (curMax) : (((start) + (count)))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.umaFlatOverlayBoundsValid
+[[nodiscard]] inline constexpr bool umaFlatOverlayBoundsValid(std::uint32_t minReg, std::uint32_t maxReg, std::uint32_t slotBytes) noexcept {
+  return ((((minReg) <= (maxReg))) && (((((maxReg) * (16u))) <= (slotBytes))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.pendingClearCanCoalesceTargets
+[[nodiscard]] inline constexpr bool pendingClearCanCoalesceTargets(std::uint8_t curAspects, bool targetsMatch, bool eligible) noexcept {
+  return ((eligible) && (((((curAspects) == (0u))) || (targetsMatch))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.subpassReplayBlockerOrd
+[[nodiscard]] inline constexpr std::uint8_t subpassReplayBlockerOrd(bool hasPrefixQuery, bool hasUmaBank, bool hasUmaRing) noexcept {
+  if (hasPrefixQuery) {
+    return static_cast<std::uint8_t>(1u);
+  } else {
+    if ((hasUmaBank) && ((!(hasUmaRing)))) {
+      return static_cast<std::uint8_t>(2u);
+    } else {
+      return static_cast<std::uint8_t>(0u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.carriedHintsCloseMask
+[[nodiscard]] inline constexpr std::uint8_t carriedHintsCloseMask(bool passOpen, std::uint32_t openedPasses, bool hintsValid, std::uint8_t explicitMask, std::uint8_t hintMask, std::uint8_t pendingMask) noexcept {
+  if ((((passOpen) && (((openedPasses) == (0u))))) && (hintsValid)) {
+    return static_cast<std::uint8_t>(((explicitMask) | (((hintMask) & (pendingMask)))));
+  } else {
+    return static_cast<std::uint8_t>(explicitMask);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.mergedFusionDsDiscardMask
+[[nodiscard]] inline constexpr std::uint8_t mergedFusionDsDiscardMask(bool hasInvertedTail, std::uint8_t evDsDiscardMask) noexcept {
+  if (hasInvertedTail) {
+    return static_cast<std::uint8_t>(0u);
+  } else {
+    return static_cast<std::uint8_t>(evDsDiscardMask);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.alphaTestIsAlwaysPass
+[[nodiscard]] inline constexpr bool alphaTestIsAlwaysPass(std::uint32_t alphaTestEnable, std::uint32_t alphaFunc) noexcept {
+  return ((((alphaTestEnable) == (0u))) || (((alphaFunc) == (8u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.blendIsOpaqueOverwrite
+[[nodiscard]] inline constexpr bool blendIsOpaqueOverwrite(std::uint32_t blendEnable, std::uint32_t srcBlend, std::uint32_t dstBlend, std::uint32_t blendOp, std::uint32_t sepAlphaEnable, std::uint32_t srcBlendAlpha, std::uint32_t dstBlendAlpha, std::uint32_t blendOpAlpha) noexcept {
+  if ((blendEnable) == (0u)) {
+    return true;
+  } else {
+    if ((((((srcBlend) != (2u))) || (((dstBlend) != (1u))))) || (((blendOp) != (1u)))) {
+      return false;
+    } else {
+      if ((sepAlphaEnable) == (0u)) {
+        return true;
+      } else {
+        return ((((((srcBlendAlpha) == (2u))) && (((dstBlendAlpha) == (1u))))) && (((blendOpAlpha) == (1u))));
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.ffpStageTileInputTexcoordOrd
+[[nodiscard]] inline constexpr std::uint8_t ffpStageTileInputTexcoordOrd(std::uint32_t colorOp, std::uint32_t texCoordIndex, std::uint32_t texTransformFlags, bool pointSpriteEnable, bool hasProgrammableVs, std::uint32_t stage) noexcept {
+  if ((((stage) >= (8u))) || (pointSpriteEnable)) {
+    return static_cast<std::uint8_t>(255u);
+  } else {
+    if ((((((colorOp) == (1u))) || (((colorOp) == (22u))))) || (((colorOp) == (23u)))) {
+      return static_cast<std::uint8_t>(255u);
+    } else {
+      if (hasProgrammableVs) {
+        return static_cast<std::uint8_t>(stage);
+      } else {
+        if ((((texTransformFlags) & (255u))) != (0u)) {
+          return static_cast<std::uint8_t>(255u);
+        } else {
+          if ((((texCoordIndex) & (4294901760u))) != (0u)) {
+            return static_cast<std::uint8_t>(255u);
+          } else {
+            return static_cast<std::uint8_t>(((texCoordIndex) & (7u)));
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.cullModeAllowsSignedArea
+[[nodiscard]] inline constexpr bool cullModeAllowsSignedArea(std::uint32_t cullMode, bool areaPos, bool areaNeg) noexcept {
+  if ((cullMode) == (3u)) {
+    return areaPos;
+  } else {
+    if ((cullMode) == (2u)) {
+      return areaNeg;
+    } else {
+      if ((cullMode) == (1u)) {
+        return ((areaPos) || (areaNeg));
+      } else {
+        return false;
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.cbWaterlineCanRetireCommitted
+[[nodiscard]] inline constexpr bool cbWaterlineCanRetireCommitted(std::uint64_t cbSeq, std::uint64_t completedMetal4Seq) noexcept {
+  return ((cbSeq) <= (completedMetal4Seq));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.cbWaterlineAdvanceEpoch
+[[nodiscard]] inline constexpr std::uint64_t cbWaterlineAdvanceEpoch(std::uint64_t curEpoch, std::uint64_t cbEpoch) noexcept {
+  return static_cast<std::uint64_t>(((curEpoch) > (cbEpoch) ? (curEpoch) : (cbEpoch)));
+}
+
 }  // namespace dxmt9::direct_wire::generated

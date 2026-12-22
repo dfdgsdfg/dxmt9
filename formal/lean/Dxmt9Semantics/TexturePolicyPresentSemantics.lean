@@ -635,4 +635,53 @@ theorem lock_scope_destination_requires_quiescent_unused_slot (s a d : Bool) :
     preparedDrawBatchDestinationAvailable s a d = true ↔ (s = false ∧ a = false ∧ d = false) := by
   cases s <;> cases a <;> cases d <;> decide
 
+-- ============================================================================
+-- Track 5: Memoryless -> Private Promotion & MTLResidencySet Hard Constraints
+-- (`src/dxmt9/resources/dxmt9_resource_pool_texture.mm`)
+-- ============================================================================
+
+def surfaceEligibleForMemoryless
+    (depthAliased tbdrOpts supportsApple3 discardable lockable shared
+     isDepthStencil sampleCountGt1 isPrivateStorage : Bool) : Bool :=
+  !depthAliased && tbdrOpts && supportsApple3 && discardable && !lockable && !shared &&
+  (isDepthStencil || sampleCountGt1) && isPrivateStorage
+
+def surfaceShouldRegisterInResidency (hasTexture isMemoryless : Bool) : Bool :=
+  hasTexture && !isMemoryless
+
+def surfaceShouldCreatePrivateSrgbView (supportsSrgbView isMemoryless : Bool) : Bool :=
+  supportsSrgbView && !isMemoryless
+
+def surfaceUndefinedAspectMaskOnCreate (tbdrOpts shared depthAliased : Bool) : Nat :=
+  if tbdrOpts && !shared && !depthAliased then 7 else 0
+
+def surfacePromoteRetireSeq (retireSeqId lastUsedSeqId : Nat) : Nat :=
+  max retireSeqId lastUsedSeqId
+
+theorem memoryless_never_registered_in_residency (hasTex : Bool) :
+    surfaceShouldRegisterInResidency hasTex true = false := by
+  cases hasTex <;> decide
+
+theorem memoryless_never_creates_texture_view (supportsSrgb : Bool) :
+    surfaceShouldCreatePrivateSrgbView supportsSrgb true = false := by
+  cases supportsSrgb <;> decide
+
+theorem memoryless_excludes_depth_aliased_shared_lockable
+    (tbdr a3 disc ds sc priv : Bool) :
+    surfaceEligibleForMemoryless true tbdr a3 disc false false ds sc priv = false ∧
+    surfaceEligibleForMemoryless false tbdr a3 disc true false ds sc priv = false ∧
+    surfaceEligibleForMemoryless false tbdr a3 disc false true ds sc priv = false := by
+  cases tbdr <;> cases a3 <;> cases disc <;> cases ds <;> cases sc <;> cases priv <;> decide
+
+theorem promote_retire_seq_never_precedes_last_use (retireSeq lastUsed : Nat) :
+    retireSeq ≤ surfacePromoteRetireSeq retireSeq lastUsed ∧
+    lastUsed ≤ surfacePromoteRetireSeq retireSeq lastUsed := by
+  unfold surfacePromoteRetireSeq
+  exact ⟨Nat.le_max_left _ _, Nat.le_max_right _ _⟩
+
+theorem buggy_register_memoryless_residency_refuted :
+    surfaceShouldRegisterInResidency true true = false ∧
+    surfaceShouldCreatePrivateSrgbView true true = false := by
+  decide
+
 end Dxmt9Semantics.TexturePolicyPresent

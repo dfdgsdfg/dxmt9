@@ -201,7 +201,7 @@ status = "active"
 abi_entry = "dxmt9_ephyra_tbdr_chunk_certified"
 oracle_kind = "invariant-tla-mirror"
 requirements = ["R-VERIF-12", "R-BACK-46", "R-VERIF-8.6", "R-VERIF-8.7"]
-tla_models = ["ChunkPassDagRefinement", "TbdrPassReorderAndSubpassFusion", "MultiSubpassTbdrFusion", "TbdrBarrierLiveness", "TbdrDeferredHazardAndAlias", "Metal4ArchiveAndCrossFrameElision"]
+tla_models = ["ChunkPassDagRefinement", "TbdrPassReorderAndSubpassFusion", "MultiSubpassTbdrFusion", "TbdrBarrierLiveness", "TbdrDeferredHazardAndAlias", "Metal4ArchiveAndCrossFrameElision", "ComputeEncoderCoalescing", "MemorylessResidencyPromotion"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "upstream-generator-evolution", "benchmark-timing"]
 
 # Local seeded search. The upstream SHA records the reference pin only.

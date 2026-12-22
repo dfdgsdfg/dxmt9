@@ -252,4 +252,34 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
   return (((((!(dirty))) && (((entryEpoch) == (curEpoch))))) && (((entryHash) == (curHash))));
 }
 
+// Track 5: Memoryless -> Private promotion & MTLResidencySet constraints.
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.surfaceEligibleForMemoryless
+[[nodiscard]] inline constexpr bool surfaceEligibleForMemoryless(bool depthAliased, bool tbdrOpts, bool supportsApple3, bool discardable, bool lockable, bool shared, bool isDepthStencil, bool sampleCountGt1, bool isPrivateStorage) noexcept {
+  return (((((((((((((((!(depthAliased))) && (tbdrOpts))) && (supportsApple3))) && (discardable))) && ((!(lockable))))) && ((!(shared))))) && (((isDepthStencil) || (sampleCountGt1))))) && (isPrivateStorage));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.surfaceShouldRegisterInResidency
+[[nodiscard]] inline constexpr bool surfaceShouldRegisterInResidency(bool hasTexture, bool isMemoryless) noexcept {
+  return ((hasTexture) && ((!(isMemoryless))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.surfaceShouldCreatePrivateSrgbView
+[[nodiscard]] inline constexpr bool surfaceShouldCreatePrivateSrgbView(bool supportsSrgbView, bool isMemoryless) noexcept {
+  return ((supportsSrgbView) && ((!(isMemoryless))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.surfaceUndefinedAspectMaskOnCreate
+[[nodiscard]] inline constexpr std::uint8_t surfaceUndefinedAspectMaskOnCreate(bool tbdrOpts, bool shared, bool depthAliased) noexcept {
+  if ((((tbdrOpts) && ((!(shared))))) && ((!(depthAliased)))) {
+    return static_cast<std::uint8_t>(7u);
+  } else {
+    return static_cast<std::uint8_t>(0u);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.surfacePromoteRetireSeq
+[[nodiscard]] inline constexpr std::uint64_t surfacePromoteRetireSeq(std::uint64_t retireSeqId, std::uint64_t lastUsedSeqId) noexcept {
+  return static_cast<std::uint64_t>(((retireSeqId) > (lastUsedSeqId) ? (retireSeqId) : (lastUsedSeqId)));
+}
+
 }  // namespace dxmt9::pipeline::generated

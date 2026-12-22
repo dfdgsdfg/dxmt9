@@ -143,6 +143,9 @@ public:
     }
     perf::publishDrawCounters(drawCounters_);
   }
+  std::uint32_t takeDeferredUnwrittenStencilElided() noexcept {
+    return std::exchange(deferredUnwrittenStencilElided_, 0u);
+  }
   void beginChunk(std::uint64_t seq, bool counters,
                   PassLoweringMode passLoweringMode = PassLoweringMode::Tbdr);
   void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
@@ -638,6 +641,7 @@ private:
   std::uint8_t activeColorResolveMask_ = 0u;
   bool activeDepthStorePending_ = false;
   bool activeStencilStorePending_ = false;
+  std::uint32_t deferredUnwrittenStencilElided_ = 0u;
   bool activeDepthEagerDiscard_ = false;
   bool activeStencilEagerDiscard_ = false;
   bool activeStencilUndefinedAtOpen_ = false;

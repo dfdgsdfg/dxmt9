@@ -556,6 +556,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
         encoder.noteExternalRenderPassClosed();
       } else if (encoder.state().passOpen) {
         (void)encoder.finishDeferredPass(ops);
+        if (const auto deferredStencilElided = ops.takeDeferredUnwrittenStencilElided()) {
+          passLoweringUnwrittenStencilElided_.fetch_add(deferredStencilElided,
+                                                        std::memory_order_relaxed);
+        }
       }
       const bool committed = ops.commitOrphanActiveCommandBuffer();
       orphanCbActive_.store(false, std::memory_order_release);
@@ -570,6 +574,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
     const auto committedSeq = lastDeferredSeq;
     bool deferredOpenedPass = false;
     const bool passOk = encoder.finishDeferredPass(ops, &deferredOpenedPass);
+    if (const auto deferredStencilElided = ops.takeDeferredUnwrittenStencilElided()) {
+      passLoweringUnwrittenStencilElided_.fetch_add(deferredStencilElided,
+                                                    std::memory_order_relaxed);
+    }
     if (deferredOpenedPass) {
       passLoweringOpenedPasses_.fetch_add(1u, std::memory_order_relaxed);
     }
@@ -868,8 +876,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
                                                       std::memory_order_relaxed);
       passLoweringStrippedColorAttachments_.fetch_add(result.strippedColorAttachments,
                                                       std::memory_order_relaxed);
-      passLoweringUnwrittenStencilElided_.fetch_add(result.unwrittenStencilElided,
-                                                    std::memory_order_relaxed);
+      passLoweringUnwrittenStencilElided_.fetch_add(
+          result.unwrittenStencilElided + ops.takeDeferredUnwrittenStencilElided(),
+          std::memory_order_relaxed);
       passLoweringDeadDrawsSkipped_.fetch_add(result.deadDrawsSkipped, std::memory_order_relaxed);
       passLoweringDeadClearPassesCulled_.fetch_add(result.deadClearPassesCulled,
                                                    std::memory_order_relaxed);

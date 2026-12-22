@@ -1075,8 +1075,11 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
               passLoweringMode_ == PassLoweringMode::Tbdr, activeStencilUndefinedAtOpen_,
               activePassWroteStencil_);
           const bool discardS = ((discardAspects & 4u) != 0u) || unwrittenElide;
-          if (unwrittenElide && (discardAspects & 4u) == 0u && countersEnabled_) {
-            perf::countRenderPassUnwrittenStencilElided();
+          if (unwrittenElide && (discardAspects & 4u) == 0u) {
+            ++deferredUnwrittenStencilElided_;
+            if (countersEnabled_) {
+              perf::countRenderPassUnwrittenStencilElided();
+            }
           }
           const MTLStoreAction stencilAction =
               discardS ? MTLStoreActionDontCare : MTLStoreActionStore;

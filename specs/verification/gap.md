@@ -8,12 +8,12 @@ tags: [specs, verification, gap]
 # Verification Gaps
 
 Active meta-verification and infrastructure gaps against the
-[447-config TLA+ suite](spec.md) (`107` safety + `13` progress + `327` negative
-controls; `18` core models across 6 families verified by strict tri-oracle
+[458-config TLA+ suite](spec.md) (`109` safety + `15` progress + `334` negative
+controls; `20` core models across 6 families verified by strict tri-oracle
 replay) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +
 `Dxmt9Semantics` + `Dxmt9AirValidator` + `Dxmt9MslValidator` +
-`Dxmt9D3dbcValidator` + `Dxmt9TbdrValidator` with `25` core-only theorems and
-Ephyra `tbdr_chunk_certified` fuzzing, `16` zero-drift generated headers). Domain-specific formal gaps live in
+`Dxmt9D3dbcValidator` + `Dxmt9TbdrValidator` with `53` core-only theorems and
+9-mode Ephyra `tbdr_chunk_certified` fuzzing, `16` zero-drift generated headers). Domain-specific formal gaps live in
 their owning `specs/<domain>/gap.md`.
 
 ## Active Verification Gaps
