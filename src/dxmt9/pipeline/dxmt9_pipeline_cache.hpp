@@ -11,6 +11,7 @@
 // the depth/stencil state builder.
 
 #include "dxmt9/core.hpp"
+#include "dxmt9/thread_safety.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
 
@@ -435,20 +436,20 @@ public:
                             metal_base::MtlArchiveHandle* archive);
 
   std::mutex mutex{};
-  PipelineMap draw{};
-  DrawProbeMap drawProbe{};
+  PipelineMap draw DXMT9_GUARDED_BY(mutex){};
+  DrawProbeMap drawProbe DXMT9_GUARDED_BY(mutex){};
   static constexpr std::size_t kMaxSourceLibraries = 2048u;
-  SourceLibraryMap sourceLibraries{};
-  std::uint64_t sourceLibraryClock_ = 0u;
-  PipelineMap fill{};
-  PipelineMap stretch{};
-  DepthMap depth{};
-  SamplerMap sampler{};
+  SourceLibraryMap sourceLibraries DXMT9_GUARDED_BY(mutex){};
+  std::uint64_t sourceLibraryClock_ DXMT9_GUARDED_BY(mutex) = 0u;
+  PipelineMap fill DXMT9_GUARDED_BY(mutex){};
+  PipelineMap stretch DXMT9_GUARDED_BY(mutex){};
+  DepthMap depth DXMT9_GUARDED_BY(mutex){};
+  SamplerMap sampler DXMT9_GUARDED_BY(mutex){};
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
   std::mutex prefetchWaitMutex_{};
   std::condition_variable prefetchWaitCv_{};
-  std::size_t activePrefetches_ = 0u;
-  std::size_t activeAsyncBuilds_ = 0u;
+  std::size_t activePrefetches_ DXMT9_GUARDED_BY(prefetchWaitMutex_) = 0u;
+  std::size_t activeAsyncBuilds_ DXMT9_GUARDED_BY(prefetchWaitMutex_) = 0u;
   std::shared_ptr<StageShaderCacheImpl> stageCache_{};
 };
 

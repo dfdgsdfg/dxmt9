@@ -2,6 +2,8 @@
 
 // @formal-binding: domain=rings lean=Dxmt9Rings.CommandRing tla=formal/tla/rings/DenseResourceIdAndSpscQueue.tla
 
+#include "dxmt9/thread_safety.hpp"
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -118,7 +120,7 @@ public:
   }
 
   // Lock-free O(1) lookup with generation verification.
-  T* findLockFree(std::uint64_t id) const noexcept {
+  T* findLockFree(std::uint64_t id) const noexcept DXMT9_NONBLOCKING {
     if (id == 0u) return nullptr;
     const std::uint32_t slotId = static_cast<std::uint32_t>(id & 0xffffffffu);
     const std::uint32_t gen = static_cast<std::uint32_t>(id >> 32u);
@@ -163,8 +165,8 @@ private:
 
   std::array<std::atomic<SlotPage*>, kMaxPages> pages_{};
   std::mutex writeMutex_;
-  std::uint32_t nextSlot_ = 0u;
-  std::vector<std::uint32_t> freeSlots_;
+  std::uint32_t nextSlot_ DXMT9_GUARDED_BY(writeMutex_) = 0u;
+  std::vector<std::uint32_t> freeSlots_ DXMT9_GUARDED_BY(writeMutex_);
 };
 
 // Lock-free-read paged metadata table indexed by dense 1-based core::Handle::value.
@@ -257,7 +259,7 @@ private:
 
   std::array<std::atomic<Page*>, kMaxPages> pages_{};
   mutable std::mutex fallbackMutex_;
-  std::unordered_map<std::uint64_t, ValueT> overflow_;
+  std::unordered_map<std::uint64_t, ValueT> overflow_ DXMT9_GUARDED_BY(fallbackMutex_);
 };
 
 }  // namespace dxmt9::d3d9

@@ -646,9 +646,13 @@ bool Presenter::ensureAsyncPresentResources(uint32_t width, uint32_t height,
   if (!asyncRing_) {
     asyncRing_ = std::make_shared<AsyncLatestFrameRingState>();
   }
-  const bool needRealloc = pipeline::generated::asyncPresentRingNeedsRealloc(
-      asyncSlotWidth_, asyncSlotHeight_, asyncSlotFormat_, width, height, fmtRaw,
-      static_cast<bool>(asyncSlotTextures_[0]));
+  bool needRealloc = false;
+  {
+    std::lock_guard lock(asyncSlotsMutex_);
+    needRealloc = pipeline::generated::asyncPresentRingNeedsRealloc(
+        asyncSlotWidth_, asyncSlotHeight_, asyncSlotFormat_, width, height, fmtRaw,
+        static_cast<bool>(asyncSlotTextures_[0]));
+  }
   if (needRealloc) {
     asyncRing_->bumpGenerationAndRetireReady();
     if (!asyncRing_->waitIdleForBarrier()) {
@@ -850,7 +854,7 @@ metal_base::MtlDrawableHandle Presenter::takeOrWaitForPrefetchedDrawable() {
   if (policy_ != AcquirePolicy::PreAcquire) {
     return {};
   }
-  std::unique_lock lock(preAcquireMutex_);
+  ScopedUniqueLock lock(preAcquireMutex_);
   if (!prefetchedDrawable_ && preAcquireInFlight_) {
     tracing::TraceScope waitScope{};
     if (tracing::enabled()) {
@@ -860,8 +864,9 @@ metal_base::MtlDrawableHandle Presenter::takeOrWaitForPrefetchedDrawable() {
           static_cast<std::uint16_t>(tracing::EventId::PresentPreAcquireWaitEnd), 0u,
           preAcquireSeqId_, tracing::owner_id(this));
     }
-    preAcquireCv_.wait(
-        lock, [this] { return preAcquireStop_ || prefetchedDrawable_ || !preAcquireInFlight_; });
+    preAcquireCv_.wait(lock.native(), [this]() DXMT9_REQUIRES(preAcquireMutex_) {
+      return preAcquireStop_ || prefetchedDrawable_ || !preAcquireInFlight_;
+    });
   }
   metal_base::MtlDrawableHandle drawable = std::move(prefetchedDrawable_);
   return drawable;
@@ -900,8 +905,10 @@ void Presenter::runPreAcquireLoop() {
     uint64_t seqId = 0;
     uint64_t generation = 0;
     {
-      std::unique_lock lock(preAcquireMutex_);
-      preAcquireCv_.wait(lock, [this] { return preAcquireStop_ || preAcquireRequested_; });
+      ScopedUniqueLock lock(preAcquireMutex_);
+      preAcquireCv_.wait(lock.native(), [this]() DXMT9_REQUIRES(preAcquireMutex_) {
+        return preAcquireStop_ || preAcquireRequested_;
+      });
       if (preAcquireStop_) {
         return;
       }
@@ -1100,8 +1107,14 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     metal_base::MtlDrawableRef drawable{};
     PresentOutputTarget outputTarget{};
     if (useAsyncRing) {
+      metal_base::MtlTextureHandle slotTexCopy{};
+      {
+        std::lock_guard lock(asyncSlotsMutex_);
+        slotTexCopy = asyncSlotTextures_[asyncSlot];
+      }
       outputTarget = PresentOutputTarget{
-          .texture = metal_base::MtlTextureRef{asyncSlotTextures_[asyncSlot].handle},
+          .texture = metal_base::MtlTextureRef{slotTexCopy.handle},
+          .retainedTexture = std::move(slotTexCopy),
           .width = layerWidth,
           .height = layerHeight,
           .loadPolicy = PresentOutputLoadPolicy::DontCare,

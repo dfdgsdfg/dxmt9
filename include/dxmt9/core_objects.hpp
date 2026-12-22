@@ -2,6 +2,7 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core_constants.hpp"
+#include "dxmt9/thread_safety.hpp"
 #include "dxmt9/core_snapshots.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
 #include "dxmt9/query_poll_snapshot.hpp"
@@ -279,6 +280,7 @@ private:
     std::size_t expectedByteSize = 0;
     mutable LevelByteStorage bytes;
     u8 lockCount = 0;
+    bool locked = false;
     bool dirty = false;
     mutable bool cpuMirrorReleased = false;
   };
@@ -291,7 +293,6 @@ private:
   std::vector<std::weak_ptr<Surface>> surfaces_;
   u32 lod_ = 0;
   bool valid_ = true;
-  bool locked_ = false;
 
   void ensureLevelHydrated(u32 subresource, bool discardContents) const;
   void ensureLevelAllocated(u32 subresource) const;
@@ -468,7 +469,7 @@ private:
       u32 protocol, u64 hwnd, u64 layerToken, HResult& failure,
       std::shared_ptr<dxmt9::HeadlessPresentOutput>* outHeadless = nullptr) const noexcept;
   std::shared_ptr<dxmt9::Device> lockUpperDevice() const noexcept;
-  void unregisterPresenter();
+  void unregisterPresenter() DXMT9_REQUIRES(wsiMutex_);
 
   std::weak_ptr<Device> owner_;
   // Kept separately so SwapChain member destruction can unregister before
@@ -479,13 +480,13 @@ private:
   PresentParameters params_{};
   std::vector<std::shared_ptr<Surface>> backBuffers_;
   std::shared_ptr<Surface> depthStencilSurface_;
-  std::unique_ptr<dxmt9::Presenter> presenter_{};
-  std::shared_ptr<dxmt9::HeadlessPresentOutput> headlessOutput_{};
-  PresentId presentId_{};
-  u32 wsiProtocol_ = 0u;
-  u64 wsiHwnd_ = 0u;
-  u64 wsiLayerToken_ = 0u;
   mutable std::mutex wsiMutex_;
+  std::unique_ptr<dxmt9::Presenter> presenter_ DXMT9_GUARDED_BY(wsiMutex_){};
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> headlessOutput_ DXMT9_GUARDED_BY(wsiMutex_){};
+  PresentId presentId_ DXMT9_GUARDED_BY(wsiMutex_){};
+  u32 wsiProtocol_ DXMT9_GUARDED_BY(wsiMutex_) = 0u;
+  u64 wsiHwnd_ DXMT9_GUARDED_BY(wsiMutex_) = 0u;
+  u64 wsiLayerToken_ DXMT9_GUARDED_BY(wsiMutex_) = 0u;
 };
 
 class Device : public std::enable_shared_from_this<Device> {
@@ -639,11 +640,12 @@ private:
   [[maybe_unused]] u32 behaviorFlags_ = 0;
   bool extendedDevice_ = false;
   mutable std::mutex resourceRegistryMutex_;
-  std::vector<std::weak_ptr<Buffer>> buffers_;
-  std::vector<std::weak_ptr<Texture>> textures_;
-  std::vector<std::weak_ptr<Surface>> surfaces_;
+  std::vector<std::weak_ptr<Buffer>> buffers_ DXMT9_GUARDED_BY(resourceRegistryMutex_);
+  std::vector<std::weak_ptr<Texture>> textures_ DXMT9_GUARDED_BY(resourceRegistryMutex_);
+  std::vector<std::weak_ptr<Surface>> surfaces_ DXMT9_GUARDED_BY(resourceRegistryMutex_);
   std::vector<std::shared_ptr<SwapChain>> swapChains_;
-  std::vector<std::weak_ptr<SwapChain>> additionalSwapChains_;
+  std::vector<std::weak_ptr<SwapChain>> additionalSwapChains_
+      DXMT9_GUARDED_BY(resourceRegistryMutex_);
   std::shared_ptr<Query> activeOcclusionQuery_;
   query::OcclusionScopeRef activeGpuOcclusionScope_;
   u64 activeOcclusionCount_ = 0;

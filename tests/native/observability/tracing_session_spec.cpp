@@ -144,7 +144,8 @@ private:
   }
 };
 
-TraceEvent replayEvent(uint16_t event_id = static_cast<uint16_t>(EventId::ReplayPublish)) {
+[[maybe_unused]] TraceEvent replayEvent(
+    uint16_t event_id = static_cast<uint16_t>(EventId::ReplayPublish)) {
   TraceEvent event{};
   event.timestamp_ns = now_ns();
   event.work_id = 17;
@@ -167,7 +168,7 @@ TraceEvent replayEvent(uint16_t event_id = static_cast<uint16_t>(EventId::Replay
   return false;
 }
 
-void waitForCollection() {
+[[maybe_unused]] void waitForCollection() {
   for (unsigned i = 0; i < 1000 && !enabled(); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   require(enabled());

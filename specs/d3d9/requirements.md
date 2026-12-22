@@ -1080,10 +1080,10 @@ Traceability: `R-CORE-2.2`–`2.8`, `R-CORE-3.4`, `R-CORE-4.3`, `R-CORE-10.8`–
 
 Traceability: `R-CORE-2.9`, `R-CORE-4.1`–`4.9.1`,
 `formal/lean/Dxmt9Semantics/ComOwnershipVramSemantics.lean` (8 core-only theorems),
-`formal/tla/pe/ComContainerLifetime.tla` (12 distinct states + 2 negative controls),
+`formal/tla/pe/ComContainerLifetime.tla` (two public references, one cache credit),
 `src/util/config/generated/dxmt9_config_policy_tables.generated.hpp`,
 `src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp`,
-`src/d3d9/pe/d3d9_pe_cached_com_lifetime.hpp`,
+`src/d3d9/pe/d3d9_pe_dual_com_lifetime.hpp`,
 `src/util/config/runtime_config.cpp`.
 
 - **F-CORE-3.1 (COM External vs. Internal RefCount & Implicit Container Conservation)**:
@@ -1103,7 +1103,8 @@ Traceability: `R-CORE-2.9`, `R-CORE-4.1`–`4.9.1`,
   `GetSurfaceLevel`, `Reset`, and failed-`Reset` interleavings under
   `D3DCREATE_MULTITHREADED`, proving zero dangling parent pointers and exact
   conservation of private allocation credits (`R-CORE-4.9.1`), with named
-  negative controls for double-decrement and orphaned-child destruction.
+  negative controls for double-decrement, orphaned-child destruction, and
+  publication of the first public reference before parent acquisition.
 - **F-CORE-3.3 (`GetAvailableTextureMem` Monotone VRAM Accounting Conservation)**:
   A Lean 4 model MUST formalize `base_vidmem_accounting_policy` parameterized by
   `d3d9.maxAvailableMemory` (`64..4095` MiB, `R-CORE-2.9`) and prove exact

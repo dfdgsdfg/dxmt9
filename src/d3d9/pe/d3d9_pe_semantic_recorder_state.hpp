@@ -7,6 +7,7 @@
 #include "wire/d3d9_uma_const_ring.hpp"
 #include "wire/d3d9_shared_upload_ring.hpp"
 #include "dxmt9/device_c.h"
+#include "dxmt9/thread_safety.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -279,17 +280,24 @@ struct PeProductionSemanticRecorderState {
   std::atomic<std::uint64_t> publishedOrOpenProducerSeq{0u};
   std::atomic<std::uint32_t> deferredUnixReleaseCount{0u};
   std::mutex deferredReleaseMutex{};
-  std::deque<PeDeferredUnixReleaseEntry> deferredUnixReleases{};
+  std::deque<PeDeferredUnixReleaseEntry> deferredUnixReleases
+      DXMT9_GUARDED_BY(deferredReleaseMutex){};
 
-  void noteOpenChunkActivity() noexcept {
+  void noteOpenChunkActivity() noexcept DXMT9_NONBLOCKING {
     const std::uint64_t next = sharedCommandRingSeqToken + 1u;
     if (publishedOrOpenProducerSeq.load(std::memory_order_relaxed) < next) {
       publishedOrOpenProducerSeq.store(next, std::memory_order_release);
     }
   }
 
-  void syncPublishedProducerSeq() noexcept {
+  void syncPublishedProducerSeq() noexcept DXMT9_NONBLOCKING {
     publishedOrOpenProducerSeq.store(sharedCommandRingSeqToken, std::memory_order_release);
+  }
+
+  static bool releaseReady(const D9CSharedCommandRingHeader& header, std::uint64_t required)
+      noexcept DXMT9_NONBLOCKING {
+    return required == 0u || __atomic_load_n(&header.consumerSeq, __ATOMIC_ACQUIRE) >= required ||
+           __atomic_load_n(&header.failStop, __ATOMIC_ACQUIRE) != 0u;
   }
 
   void releaseUnixHandleDeferred(std::uint32_t kind, void* ptr) noexcept {
@@ -301,9 +309,7 @@ struct PeProductionSemanticRecorderState {
       return;
     }
     const std::uint64_t reqSeq = publishedOrOpenProducerSeq.load(std::memory_order_acquire);
-    const std::uint64_t consSeq = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
-    if (reqSeq == 0u || consSeq >= reqSeq ||
-        __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
+    if (releaseReady(*hdr, reqSeq)) {
       peReleaseUnixHandleNow(kind, ptr);
       return;
     }

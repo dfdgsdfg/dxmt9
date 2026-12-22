@@ -4,6 +4,7 @@
 #include "dxmt9_direct_wire_storage.hpp"
 #include "resources/dxmt9_managed_mutation_lease.hpp"
 #include "dxmt9/device_c.h"
+#include "dxmt9/thread_safety.hpp"
 
 #include <array>
 #include <atomic>
@@ -115,7 +116,7 @@ public:
                                 std::uint64_t* outChunkSeqId = nullptr);
   void setSharedProgress(D9CSharedQueueProgress* ptr, std::shared_ptr<void> lifetimeOwner) noexcept;
   void bumpSharedProgressEpoch() noexcept;
-  std::uint32_t sharedProgressEpochFast() const noexcept {
+  std::uint32_t sharedProgressEpochFast() const noexcept DXMT9_NONBLOCKING {
     return deviceEpochAtomic_.load(std::memory_order_acquire);
   }
   std::size_t maxBytes() const noexcept { return maxBytes_; }
@@ -141,15 +142,15 @@ public:
       syncSharedFlushRequestFast(hdr);
     }
   }
-  std::uint64_t acknowledgedSharedFlushSeqFast() const noexcept {
+  std::uint64_t acknowledgedSharedFlushSeqFast() const noexcept DXMT9_NONBLOCKING {
     return acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire);
   }
   void notifyConsumer() noexcept;
-  bool hasActiveIngestWorker() const noexcept {
+  bool hasActiveIngestWorker() const noexcept DXMT9_NONBLOCKING {
     return ingestEnabled_.load(std::memory_order_acquire) &&
            sharedRingHeaderAtomic_.load(std::memory_order_acquire) != nullptr;
   }
-  bool hasAdmissionRoom(std::size_t bytes) const noexcept;
+  bool hasAdmissionRoom(std::size_t bytes) const noexcept DXMT9_NONBLOCKING;
   DequeueStatus dequeueNextWireChunkForDeferred(DirectQueueItem& out,
                                                 std::chrono::milliseconds timeout,
                                                 std::uint64_t lastDeferredSeq = 0);
@@ -169,29 +170,29 @@ public:
   bool resetAfterFailStop();
   void requestShutdown();
   DirectQueueProgress progress() const;
-  DirectQueryFastProgress queryProgressFast() const noexcept {
+  DirectQueryFastProgress queryProgressFast() const noexcept DXMT9_NONBLOCKING {
     return {
         lastAdmittedSeqAtomic_.load(std::memory_order_acquire),
         completedSeqAtomic_.load(std::memory_order_acquire),
         failStopAtomic_.load(std::memory_order_acquire),
     };
   }
-  std::uint64_t lastAdmittedSeqFast() const noexcept {
+  std::uint64_t lastAdmittedSeqFast() const noexcept DXMT9_NONBLOCKING {
     return lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
   }
-  std::uint64_t lastAdmittedOrdinalFast() const noexcept {
+  std::uint64_t lastAdmittedOrdinalFast() const noexcept DXMT9_NONBLOCKING {
     return lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire);
   }
-  std::uint64_t encodedOrdinalFast() const noexcept {
+  std::uint64_t encodedOrdinalFast() const noexcept DXMT9_NONBLOCKING {
     return encodedOrdinalAtomic_.load(std::memory_order_acquire);
   }
-  std::uint64_t completedSeqIdFast() const noexcept {
+  std::uint64_t completedSeqIdFast() const noexcept DXMT9_NONBLOCKING {
     return completedSeqAtomic_.load(std::memory_order_acquire);
   }
-  std::uint64_t presentCompletedSeqIdFast() const noexcept {
+  std::uint64_t presentCompletedSeqIdFast() const noexcept DXMT9_NONBLOCKING {
     return presentCompletedSeqAtomic_.load(std::memory_order_acquire);
   }
-  bool isStoppedOrFailStoppedFast() const noexcept {
+  bool isStoppedOrFailStoppedFast() const noexcept DXMT9_NONBLOCKING {
     return stoppedAtomic_.load(std::memory_order_acquire) ||
            failStopAtomic_.load(std::memory_order_acquire);
   }
@@ -199,14 +200,14 @@ public:
 private:
   bool enqueue(DirectQueueItem& item, bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr,
                std::uint64_t* outFifoOrdinal = nullptr, std::uint64_t* outChunkSeqId = nullptr);
-  bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
+  bool waitOrdinalLocked(ScopedUniqueLock& lock, std::uint64_t target) DXMT9_REQUIRES(mutex_);
   void syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept;
   bool spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hdr,
                                  bool checkFlushRequests) const noexcept;
   void advancePendingRingHead() noexcept;
   bool tryPushRetiredPool(DirectWireCompletionRecord&& rec) noexcept;
   bool tryPopRetiredPool(DirectWireCompletionRecord& out) noexcept;
-  std::size_t queuedItemsFast() const noexcept {
+  std::size_t queuedItemsFast() const noexcept DXMT9_NONBLOCKING {
     const std::uint64_t h = spscHead_.load(std::memory_order_acquire);
     const std::uint64_t t = spscTail_.load(std::memory_order_acquire);
     return t >= h ? static_cast<std::size_t>(t - h) : 0u;
@@ -229,9 +230,18 @@ private:
   };
 
   struct PendingRingSlot {
-    // 0 = Free, 1 = Ready, 2 = Claimed (retiring), 3 = Retired (ready for head advance)
-    std::atomic<std::uint8_t> state{0u};
-    std::uint64_t chunkSeqId = 0u;
+    static_assert(kPendingRingCapacity >= 4u && (kPendingRingCapacity & kPendingRingMask) == 0u);
+    static constexpr std::uint64_t ready(std::uint64_t index) noexcept {
+      return (index & ~kPendingRingMask) | 1u;
+    }
+    static constexpr std::uint64_t claimed(std::uint64_t index) noexcept {
+      return (index & ~kPendingRingMask) | 2u;
+    }
+    static constexpr std::uint64_t retired(std::uint64_t index) noexcept {
+      return (index & ~kPendingRingMask) | 3u;
+    }
+    std::atomic<std::uint64_t> state{0u};
+    std::atomic<std::uint64_t> chunkSeqId{0u};
     std::optional<DirectWireCompletionRecord> rec;
   };
 
@@ -289,7 +299,7 @@ private:
   std::shared_ptr<void> sharedProgressOwner_;
   std::atomic<D9CSharedQueueProgress*> sharedProgressAtomic_{nullptr};
   // Cold fallback for out-of-order/terminal completion records (protected by mutex_).
-  std::deque<DirectWireCompletionRecord> pending_;
+  std::deque<DirectWireCompletionRecord> pending_ DXMT9_GUARDED_BY(mutex_);
 };
 
 }  // namespace dxmt9::direct_wire

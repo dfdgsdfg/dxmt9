@@ -931,7 +931,7 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
   checkEq(rtPublic.usage, kD3DUsageRenderTarget, "render target public usage");
   checkEq(rtPublic.pool, kD3DPoolDefault, "render target public pool");
   checkEq(rtPublic.multiSampleType, kD3DMultiSampleFour, "render target public multisample type");
-  checkEq(rtPublic.multiSampleQuality, 1u, "render target public multisample quality");
+  checkEq(rtPublic.multiSampleQuality, 0u, "render target public multisample quality index");
   checkEq(rtPublic.width, 33u, "render target public width");
   checkEq(rtPublic.height, 17u, "render target public height");
 
@@ -977,7 +977,7 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
   checkEq(dsPublic.usage, kD3DUsageDepthStencil, "depth-stencil public usage");
   checkEq(dsPublic.pool, kD3DPoolDefault, "depth-stencil public pool");
   checkEq(dsPublic.multiSampleType, kD3DMultiSampleTwo, "depth-stencil public multisample type");
-  checkEq(dsPublic.multiSampleQuality, 1u, "depth-stencil public multisample quality");
+  checkEq(dsPublic.multiSampleQuality, 0u, "depth-stencil public multisample quality index");
   checkEq(dsPublic.width, 64u, "depth-stencil public width");
   checkEq(dsPublic.height, 32u, "depth-stencil public height");
 

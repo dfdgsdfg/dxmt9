@@ -3,6 +3,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
+#include "dxmt9/thread_safety.hpp"
 #include "dxmt9_hud.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
@@ -74,7 +75,12 @@ id hudPropertiesInstance() noexcept {
   return ((id (*)(Class, SEL))objc_msgSend)(spi.cls, spi.selInstance);
 }
 
-void hudAddLabel(id props, const char* label, const char* after) noexcept {
+std::mutex gHudSpiMutex;
+std::uint32_t gHudActiveOwners DXMT9_GUARDED_BY(gHudSpiMutex) = 0u;
+std::uint32_t gHudFullDetailOwners DXMT9_GUARDED_BY(gHudSpiMutex) = 0u;
+
+void hudAddLabel(id props, const char* label, const char* after) noexcept
+    DXMT9_REQUIRES(gHudSpiMutex) {
   const HudSpi& spi = resolveHudSpi();
   if (!spi.valid || !props) {
     return;
@@ -83,7 +89,8 @@ void hudAddLabel(id props, const char* label, const char* after) noexcept {
                                                           nsStringUtf8(label), nsStringUtf8(after));
 }
 
-void hudUpdateLabel(id props, const char* label, const char* value) noexcept {
+void hudUpdateLabel(id props, const char* label, const char* value) noexcept
+    DXMT9_REQUIRES(gHudSpiMutex) {
   const HudSpi& spi = resolveHudSpi();
   if (!spi.valid || !props) {
     return;
@@ -92,7 +99,7 @@ void hudUpdateLabel(id props, const char* label, const char* value) noexcept {
                                                           nsStringUtf8(label), nsStringUtf8(value));
 }
 
-void hudRemoveLabel(id props, const char* label) noexcept {
+void hudRemoveLabel(id props, const char* label) noexcept DXMT9_REQUIRES(gHudSpiMutex) {
   const HudSpi& spi = resolveHudSpi();
   if (!spi.valid || !props) {
     return;
@@ -103,10 +110,6 @@ void hudRemoveLabel(id props, const char* label) noexcept {
 std::uint64_t saturatingDelta(std::uint64_t curr, std::uint64_t prev) noexcept {
   return pipeline::generated::hudSaturatingDelta(curr, prev);
 }
-
-std::mutex gHudSpiMutex;
-std::uint32_t gHudActiveOwners = 0u;
-std::uint32_t gHudFullDetailOwners = 0u;
 
 }  // namespace
 

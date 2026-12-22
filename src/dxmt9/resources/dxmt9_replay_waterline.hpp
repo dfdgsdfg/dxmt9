@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dxmt9/thread_safety.hpp"
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -40,7 +42,7 @@ public:
     }
   }
 
-  [[nodiscard]] std::uint64_t beginToken() noexcept {
+  [[nodiscard]] std::uint64_t beginToken() noexcept DXMT9_NONBLOCKING {
     return nextToken_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
   }
 
@@ -87,20 +89,20 @@ public:
     }
   }
 
-  [[nodiscard]] std::uint64_t completedWaterline() const noexcept {
+  [[nodiscard]] std::uint64_t completedWaterline() const noexcept DXMT9_NONBLOCKING {
     return completedWaterline_.load(std::memory_order_acquire);
   }
 
-  [[nodiscard]] bool isResident(std::uint64_t lastReplaySeq) const noexcept {
+  [[nodiscard]] bool isResident(std::uint64_t lastReplaySeq) const noexcept DXMT9_NONBLOCKING {
     return lastReplaySeq > completedWaterline();
   }
 
-  [[nodiscard]] std::uint64_t nextTokenForTest() const noexcept {
+  [[nodiscard]] std::uint64_t nextTokenForTest() const noexcept DXMT9_NONBLOCKING {
     return nextToken_.load(std::memory_order_acquire);
   }
 
 private:
-  void promoteOverflowLocked(std::uint64_t cur) noexcept {
+  void promoteOverflowLocked(std::uint64_t cur) noexcept DXMT9_REQUIRES(overflowMutex_) {
     std::size_t removed = 0u;
     for (std::size_t i = 0u; i < overflowRetired_.size();) {
       const std::uint64_t t = overflowRetired_[i];
@@ -163,7 +165,7 @@ private:
   alignas(64) std::array<std::atomic<std::uint64_t>, kRingSize> retiredSlots_{};
   std::atomic<std::uint32_t> overflowCount_{0u};
   mutable std::mutex overflowMutex_;
-  std::vector<std::uint64_t> overflowRetired_;
+  std::vector<std::uint64_t> overflowRetired_ DXMT9_GUARDED_BY(overflowMutex_);
 };
 
 // Move-only RAII guard owning one active admission token on a

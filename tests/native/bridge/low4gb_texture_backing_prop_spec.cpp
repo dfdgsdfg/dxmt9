@@ -287,6 +287,8 @@ void testCoreTextureAndSurfaceIntegration() {
   // Refusal while locked vs promotion with SFIV overrun headroom.
   auto midLock = tex->lockRect(8u, nullptr, 0u);
   require(midLock.data != nullptr);
+  require(tex->lockRect(7u, nullptr, 0u).data != nullptr);
+  tex->unlockRectReadOnly(7u);
   require(!tex->tryPromoteLevelToLow4GB(8u, 16384u, true, kBudgetCap, &budget));
   tex->unlockRect(8u);
 

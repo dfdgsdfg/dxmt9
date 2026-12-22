@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9/device_c.h"
+#include "dxmt9/thread_safety.hpp"
 #include "d3d9_shared_ring_abi.hpp"
 #include "generated/d3d9_fvf_topology_tables.generated.hpp"
 
@@ -13,7 +14,8 @@ namespace dxmt9::d3d9 {
 inline constexpr std::uint64_t kSharedUploadNoAdvance = ~std::uint64_t{0u};
 inline constexpr std::uint32_t kSharedUploadMinCapacity = 64u * 1024u;
 
-[[nodiscard]] constexpr bool sharedUploadRingCapacityValid(std::uint32_t capacity) noexcept {
+[[nodiscard]] constexpr bool sharedUploadRingCapacityValid(std::uint32_t capacity) noexcept
+    DXMT9_NONBLOCKING {
   return capacity >= kSharedUploadMinCapacity && (capacity & (capacity - 1u)) == 0u;
 }
 
@@ -35,7 +37,8 @@ struct SharedUploadRingAllocator {
   std::uint32_t capacity = 0u;
 
   [[nodiscard]] SharedUploadRingAllocResult tryAllocate(std::uint32_t allocSize,
-                                                        std::uint64_t consumerCursor) noexcept {
+                                                        std::uint64_t consumerCursor) noexcept
+      DXMT9_NONBLOCKING {
     SharedUploadRingAllocResult out{};
     if (!sharedUploadRingCapacityValid(capacity) || allocSize == 0u || allocSize > capacity) {
       return out;
@@ -88,14 +91,15 @@ struct SharedUploadRingAllocator {
 //     >= D`, preventing GPU from advancing `publishedCursor_` past in-flight D.
 class SharedUploadRingConsumerTracker {
 public:
-  void noteDeferredUpload(std::uint64_t cursor) noexcept {
+  void noteDeferredUpload(std::uint64_t cursor) noexcept DXMT9_NONBLOCKING {
     if (cursor == kSharedUploadNoAdvance) return;
     if (cursor <= publishedCursor_.load(std::memory_order_acquire)) return;
     fetchMaxSeqCst(maxNotedDeferred_, cursor);
   }
 
   std::uint64_t completeNonDeferredUpload(std::uint64_t cursor,
-                                          D9CSharedUploadRingHeader* hdr) noexcept {
+                                          D9CSharedUploadRingHeader* hdr) noexcept
+      DXMT9_NONBLOCKING {
     if (cursor == kSharedUploadNoAdvance) {
       return publishedCursor_.load(std::memory_order_acquire);
     }
@@ -109,7 +113,7 @@ public:
   }
 
   std::uint64_t completeDeferredUpload(std::uint64_t cursor,
-                                       D9CSharedUploadRingHeader* hdr) noexcept {
+                                       D9CSharedUploadRingHeader* hdr) noexcept DXMT9_NONBLOCKING {
     if (cursor == kSharedUploadNoAdvance) {
       return publishedCursor_.load(std::memory_order_acquire);
     }
@@ -127,26 +131,28 @@ public:
     return publishMax(target, hdr);
   }
 
-  void reset() noexcept {
+  void reset() noexcept DXMT9_NONBLOCKING {
     maxNotedDeferred_.store(0u, std::memory_order_seq_cst);
     pendingNonDeferred_.store(0u, std::memory_order_seq_cst);
     maxCompletedDeferred_.store(0u, std::memory_order_seq_cst);
     publishedCursor_.store(0u, std::memory_order_seq_cst);
   }
 
-  std::uint64_t publishedCursor() const noexcept {
+  std::uint64_t publishedCursor() const noexcept DXMT9_NONBLOCKING {
     return publishedCursor_.load(std::memory_order_acquire);
   }
 
 private:
-  static void fetchMaxSeqCst(std::atomic<std::uint64_t>& dst, std::uint64_t val) noexcept {
+  static void fetchMaxSeqCst(std::atomic<std::uint64_t>& dst, std::uint64_t val) noexcept
+      DXMT9_NONBLOCKING {
     std::uint64_t prev = dst.load(std::memory_order_seq_cst);
     while (val > prev && !dst.compare_exchange_weak(prev, val, std::memory_order_seq_cst,
                                                     std::memory_order_seq_cst)) {
     }
   }
 
-  std::uint64_t publishMax(std::uint64_t target, D9CSharedUploadRingHeader* hdr) noexcept {
+  std::uint64_t publishMax(std::uint64_t target, D9CSharedUploadRingHeader* hdr) noexcept
+      DXMT9_NONBLOCKING {
     std::uint64_t prev = publishedCursor_.load(std::memory_order_acquire);
     while (target > prev &&
            !publishedCursor_.compare_exchange_weak(prev, target, std::memory_order_acq_rel,

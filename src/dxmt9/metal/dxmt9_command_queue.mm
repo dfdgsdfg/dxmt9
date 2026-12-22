@@ -155,7 +155,7 @@ void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32
                                               std::uint32_t, bool /*displaySyncEnabled*/) {
   const auto target = presentOrdinalBoundaryTarget(ordinal, latency);
   if (target == 0) return;
-  std::unique_lock lock(completionMutex_);
+  ScopedUniqueLock lock(completionMutex_);
   if (completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
       stop_.load(std::memory_order_acquire)) {
     return;
@@ -169,7 +169,7 @@ void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32
                                 static_cast<std::uint16_t>(tracing::EventId::PresentWaitEnd), 0u,
                                 target, tracing::owner_id(this));
   }
-  presentCompletedCv_.wait(lock, [&] {
+  presentCompletedCv_.wait(lock.native(), [&]() DXMT9_REQUIRES(completionMutex_) {
     return completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
            stop_.load(std::memory_order_acquire);
   });
@@ -395,7 +395,7 @@ bool CommandQueue::drainDirectEncodeQueue() {
       orphanBlitCompleted_.load(std::memory_order_acquire) <
           orphanBlitSubmitted_.load(std::memory_order_acquire)) {
     directEncodeQueue_.requestFlush();
-    std::unique_lock lock(completionMutex_);
+    ScopedUniqueLock lock(completionMutex_);
     tracing::TraceScope trace;
     if (tracing::enabled()) {
       trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
@@ -403,7 +403,7 @@ bool CommandQueue::drainDirectEncodeQueue() {
                                   static_cast<std::uint16_t>(tracing::EventId::ResourceWaitEnd), 0u,
                                   target, tracing::owner_id(this));
     }
-    presentCompletedCv_.wait(lock, [&] {
+    presentCompletedCv_.wait(lock.native(), [&] {
       return (completedSeqIdAcquire() >= target &&
               !orphanCbActive_.load(std::memory_order_acquire) &&
               orphanBlitCompleted_.load(std::memory_order_acquire) >=

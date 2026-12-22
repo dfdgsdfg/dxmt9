@@ -25,3 +25,8 @@ use `run_apps/`. Meson tests exercise the offline search helpers.
 - `run_d3d9_fault_matrix.py` — drive one typed `DXMT9_PE_RECORDER_FAULT` or
   StateBlock fault selector per fresh conformance process (`--dry-run` inspects
   without launching Wine).
+- `run_tsan_ubsan.sh` — configure, build, and execute the host-only
+  `build-tsan-ubsan/` (`TSan + UBSan`) verification lane with Lake-built oracles.
+  Defaults to native CPU suites plus targeted GPU specs. Pass `--cpu-only` for
+  headless CI, `--quick` for the fast local concurrency slice, or `--gpu` for
+  the targeted Metal GPU subset.

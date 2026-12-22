@@ -12,6 +12,7 @@
 // so teardown/destruction races cannot dangle.
 
 #include "dxmt9/assert.hpp"
+#include "dxmt9/thread_safety.hpp"
 #include "config/runtime_config.hpp"
 #include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
@@ -184,8 +185,9 @@ public:
 
   // Blocks presenter thread until a ready frame is available or stop is set.
   bool waitUntilReadyOrStop() noexcept {
-    std::unique_lock lock(mutex_);
-    cv_.wait(lock, [this] { return stopped_ || readySlot_ != kInvalidSlot; });
+    ScopedUniqueLock lock(mutex_);
+    cv_.wait(lock.native(),
+             [this]() DXMT9_REQUIRES(mutex_) { return stopped_ || readySlot_ != kInvalidSlot; });
     return !stopped_ && readySlot_ != kInvalidSlot;
   }
 
@@ -282,8 +284,9 @@ public:
 
   // Waits for any in-flight Presenting slot to complete (bounded timeout).
   bool waitIdleForBarrier(std::chrono::milliseconds timeout = std::chrono::milliseconds(500)) {
-    std::unique_lock lock(mutex_);
-    return cv_.wait_for(lock, timeout, [this] { return presentingSlot_ == kInvalidSlot; });
+    ScopedUniqueLock lock(mutex_);
+    return cv_.wait_for(lock.native(), timeout,
+                        [this]() DXMT9_REQUIRES(mutex_) { return presentingSlot_ == kInvalidSlot; });
   }
 
   void requestStop() noexcept {
@@ -335,19 +338,19 @@ private:
 
   mutable std::mutex mutex_{};
   std::condition_variable cv_{};
-  std::array<Slot, kSlotCount> slots_{};
-  std::size_t readySlot_ = kInvalidSlot;
-  std::size_t presentingSlot_ = kInvalidSlot;
-  std::size_t prevAnchorSlot_ = kInvalidSlot;
-  std::uint64_t nextSerial_ = 1u;
-  std::uint64_t latestPublishedSerial_ = 0u;
-  std::uint64_t currentGen_ = 1u;
-  bool stopped_ = false;
-  bool anchorPinningEnabled_ = false;
-  std::uint64_t supersededCount_ = 0u;
-  std::uint64_t skippedBusyCount_ = 0u;
-  std::uint64_t presentedCount_ = 0u;
-  std::uint64_t anchorPromotionCount_ = 0u;
+  std::array<Slot, kSlotCount> slots_ DXMT9_GUARDED_BY(mutex_){};
+  std::size_t readySlot_ DXMT9_GUARDED_BY(mutex_) = kInvalidSlot;
+  std::size_t presentingSlot_ DXMT9_GUARDED_BY(mutex_) = kInvalidSlot;
+  std::size_t prevAnchorSlot_ DXMT9_GUARDED_BY(mutex_) = kInvalidSlot;
+  std::uint64_t nextSerial_ DXMT9_GUARDED_BY(mutex_) = 1u;
+  std::uint64_t latestPublishedSerial_ DXMT9_GUARDED_BY(mutex_) = 0u;
+  std::uint64_t currentGen_ DXMT9_GUARDED_BY(mutex_) = 1u;
+  bool stopped_ DXMT9_GUARDED_BY(mutex_) = false;
+  bool anchorPinningEnabled_ DXMT9_GUARDED_BY(mutex_) = false;
+  std::uint64_t supersededCount_ DXMT9_GUARDED_BY(mutex_) = 0u;
+  std::uint64_t skippedBusyCount_ DXMT9_GUARDED_BY(mutex_) = 0u;
+  std::uint64_t presentedCount_ DXMT9_GUARDED_BY(mutex_) = 0u;
+  std::uint64_t anchorPromotionCount_ DXMT9_GUARDED_BY(mutex_) = 0u;
 };
 
 // Pure C++23 closed-loop low-latency frame pacer backed by Lean-proved

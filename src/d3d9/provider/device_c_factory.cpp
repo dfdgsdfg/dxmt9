@@ -468,9 +468,12 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             auto storage = std::make_shared<D9CSharedQueryTableStorage>();
             storage->slots = rawSlots;
             storage->memoryOwner = std::move(tableMemOwner);
-            d->sharedQueryFreeSlots.reserve(D9CSharedQueryTableStorage::kSlotCount);
-            for (std::uint32_t i = D9CSharedQueryTableStorage::kSlotCount; i > 0u; --i) {
-              d->sharedQueryFreeSlots.push_back(i - 1u);
+            {
+              std::lock_guard lock(d->sharedQueryTableMutex);
+              d->sharedQueryFreeSlots.reserve(D9CSharedQueryTableStorage::kSlotCount);
+              for (std::uint32_t i = D9CSharedQueryTableStorage::kSlotCount; i > 0u; --i) {
+                d->sharedQueryFreeSlots.push_back(i - 1u);
+              }
             }
             d->sharedQueryTable = std::move(storage);
             d->sharedQueueProgress->sharedQueryTableAddr =

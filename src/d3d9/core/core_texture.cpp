@@ -175,7 +175,7 @@ LockedRegion Texture::lockRect(u32 subresource, const Rect* rect, u32 flags) {
                                                       static_cast<std::uint64_t>(fillBytes));
     }
   }
-  locked_ = true;
+  storage.locked = true;
   if (storage.lockCount < 255u) {
     ++storage.lockCount;
   }
@@ -199,7 +199,7 @@ LockedRegion Texture::lockRectDeferredBacking(u32 subresource, u32 flags) {
   if (storage.pitch == 0 || storage.expectedByteSize == 0u) {
     return {};
   }
-  locked_ = true;
+  storage.locked = true;
   if (storage.lockCount < 255u) {
     ++storage.lockCount;
   }
@@ -210,15 +210,15 @@ void Texture::unlockRect(u32 subresource) {
   if (subresource < levels_.size()) {
     levels_[subresource].dirty = true;
     syncLevelToBackend(subresource);
+    levels_[subresource].locked = false;
   }
-  locked_ = false;
 }
 
 void Texture::unlockRectDeferred(u32 subresource) {
   if (subresource < levels_.size()) {
     levels_[subresource].dirty = true;
+    levels_[subresource].locked = false;
   }
-  locked_ = false;
 }
 
 void Texture::finishOffloadedUnlock(u32 subresource) {
@@ -229,8 +229,9 @@ void Texture::finishOffloadedUnlock(u32 subresource) {
 }
 
 void Texture::unlockRectReadOnly(u32 subresource) {
-  (void)subresource;
-  locked_ = false;
+  if (subresource < levels_.size()) {
+    levels_[subresource].locked = false;
+  }
 }
 
 std::shared_ptr<Surface> Texture::surfaceLevel(u32 subresource) {
@@ -307,7 +308,7 @@ u8 Texture::levelLockCount(u32 subresource) const noexcept {
 bool Texture::tryPromoteLevelToLow4GB(u32 subresource, std::size_t minCapacityBytes,
                                       bool preserveBytes, std::size_t budgetCapBytes,
                                       Low4GBBackingBudget* budgetOverride) noexcept {
-  if (!valid_ || locked_ || subresource >= levels_.size()) {
+  if (!valid_ || subresource >= levels_.size() || levels_[subresource].locked) {
     return false;
   }
   ensureLevelAllocated(subresource);
@@ -458,7 +459,7 @@ std::optional<Texture::InlineUploadData> Texture::prepareInlineUpload(u32 subres
 std::optional<Texture::InlineUploadData> Texture::prepareDirectShadowInlineUpload(
     u32 subresource, const u8* shadowPtr, std::size_t shadowSize, u32 shadowRowBytes,
     u32 shadowPitch, u32 shadowRows, u32 shadowSlices, u32 shadowSlicePitch) {
-  if (!valid_ || locked_ || !shadowPtr || subresource >= levels_.size()) {
+  if (!valid_ || !shadowPtr || subresource >= levels_.size() || levels_[subresource].locked) {
     return std::nullopt;
   }
   if (desc_.pool != Pool::Managed || !isManagedMirrorReleaseFormat(desc_.format) || desc_.shared ||
@@ -511,7 +512,7 @@ void Texture::releaseCpuMirrorIfEligible(u32 subresource) {
   // keep their CPU mirror resident to avoid repeated GPU drain + readback stalls.
   if (!d3d9::generated::canReleaseManagedCpuMirror(
           desc_.pool == Pool::Managed, isManagedMirrorReleaseFormat(desc_.format), desc_.shared,
-          backend_ && handle_ && backend_->supportsManagedTextureMirrorRelease(), locked_,
+          backend_ && handle_ && backend_->supportsManagedTextureMirrorRelease(), storage.locked,
           storage.lockCount, storage.bytes.isLow4GBPromoted(),
           static_cast<std::uint64_t>(storage.bytes.size()))) {
     return;

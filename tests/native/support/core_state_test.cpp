@@ -305,11 +305,18 @@ HResult Device::clear(const ClearDesc& desc) {
   }
   auto snapshot = snapshotClearDesc(desc);
   if (snapshot.clearColor) {
+    std::vector<std::weak_ptr<Surface>> surfacesSnap;
+    std::vector<std::weak_ptr<Texture>> texturesSnap;
+    {
+      std::lock_guard lock(resourceRegistryMutex_);
+      surfacesSnap = surfaces_;
+      texturesSnap = textures_;
+    }
     for (const auto& attachment : snapshot.colorAttachments) {
       if (!attachment.handle) {
         continue;
       }
-      for (auto& surface : surfaces_) {
+      for (auto& surface : surfacesSnap) {
         if (auto sp = surface.lock(); sp && sp->handle() == attachment.handle && sp->valid()) {
           if (detail::backendOwnsAttachmentContents(upperDevice_) &&
               detail::backendOwnsSurfaceContents(sp->desc())) {
@@ -324,7 +331,7 @@ HResult Device::clear(const ClearDesc& desc) {
           }
         }
       }
-      for (auto& texture : textures_) {
+      for (auto& texture : texturesSnap) {
         if (auto tp = texture.lock(); tp && tp->handle() == attachment.handle && tp->valid()) {
           if (detail::backendOwnsAttachmentContents(upperDevice_) &&
               detail::backendOwnsTextureContents(tp->desc())) {
@@ -389,7 +396,12 @@ HResult Device::clear(const ClearDesc& desc) {
     };
 
     if (snapshot.depthStencil.handle) {
-      for (auto& surface : surfaces_) {
+      std::vector<std::weak_ptr<Surface>> surfacesSnap;
+      {
+        std::lock_guard lock(resourceRegistryMutex_);
+        surfacesSnap = surfaces_;
+      }
+      for (auto& surface : surfacesSnap) {
         if (auto sp = surface.lock(); sp && sp->handle() == snapshot.depthStencil.handle) {
           applyDepthClear(sp);
         }

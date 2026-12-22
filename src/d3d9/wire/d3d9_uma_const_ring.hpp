@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dxmt9/thread_safety.hpp"
 #include "generated/d3d9_fvf_topology_tables.generated.hpp"
 
 #include <algorithm>
@@ -79,7 +80,8 @@ inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u
   return regCount == umaBankRegCount(stage, bank);
 }
 
-[[nodiscard]] constexpr bool umaConstRingCapacityValid(std::uint32_t capacity) noexcept {
+[[nodiscard]] constexpr bool umaConstRingCapacityValid(std::uint32_t capacity) noexcept
+    DXMT9_NONBLOCKING {
   return capacity >= 4096u && (capacity & (capacity - 1u)) == 0u;
 }
 
@@ -89,7 +91,8 @@ inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u
 // unpins it from the UMA ring so gpuCompletedCursor always makes forward progress.
 [[nodiscard]] constexpr bool shouldPromoteStaticUmaBank(std::uint64_t highWaterCursor,
                                                         std::uint64_t bankCursor,
-                                                        std::uint32_t capacity) noexcept {
+                                                        std::uint32_t capacity) noexcept
+    DXMT9_NONBLOCKING {
   if (capacity == 0u || highWaterCursor <= bankCursor) return false;
   return (highWaterCursor - bankCursor) >= (static_cast<std::uint64_t>(capacity) >> 2u);
 }
@@ -98,7 +101,8 @@ struct UmaUpLayout {
   std::uint32_t indexOffset = 0u;
   std::uint32_t span = 0u;
 
-  [[nodiscard]] constexpr bool fits(std::uint64_t cursor, std::uint32_t capacity) const noexcept {
+  [[nodiscard]] constexpr bool fits(std::uint64_t cursor, std::uint32_t capacity) const noexcept
+      DXMT9_NONBLOCKING {
     return span && umaConstRingCapacityValid(capacity) && span <= capacity &&
            (cursor & (kUmaConstRingAlign - 1u)) == 0u && cursor <= UINT64_MAX - span &&
            (cursor & (capacity - 1u)) <= capacity - span;
@@ -106,14 +110,15 @@ struct UmaUpLayout {
 
   [[nodiscard]] constexpr bool live(std::uint64_t cursor, std::uint32_t capacity,
                                     std::uint64_t completed,
-                                    std::uint64_t published) const noexcept {
+                                    std::uint64_t published) const noexcept DXMT9_NONBLOCKING {
     return fits(cursor, capacity) && cursor >= completed && cursor + span <= published &&
            published - completed <= capacity;
   }
 };
 
 [[nodiscard]] constexpr UmaUpLayout umaUpLayout(std::uint64_t vertexBytes,
-                                                std::uint64_t indexBytes) noexcept {
+                                                std::uint64_t indexBytes) noexcept
+    DXMT9_NONBLOCKING {
   if (!vertexBytes || vertexBytes > UINT32_MAX || indexBytes > UINT32_MAX) return {};
   const auto offset = (vertexBytes + 15u) & ~std::uint64_t{15u};
   const auto mask = std::uint64_t{kUmaConstRingAlign - 1u};
@@ -138,7 +143,8 @@ struct UmaConstRingAllocator {
   std::uint32_t capacity = 0u;
 
   [[nodiscard]] UmaConstRingAllocResult tryAllocate(std::uint32_t alignedBytes,
-                                                    std::uint64_t gpuCompletedCursor) noexcept {
+                                                    std::uint64_t gpuCompletedCursor) noexcept
+      DXMT9_NONBLOCKING {
     UmaConstRingAllocResult out{};
     if (!umaConstRingCapacityValid(capacity) || alignedBytes == 0u ||
         (alignedBytes & (kUmaConstRingAlign - 1u)) != 0u || alignedBytes > capacity) {

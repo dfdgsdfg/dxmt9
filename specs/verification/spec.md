@@ -273,8 +273,8 @@ order nor its execution cost is a measured game trace.
 
 ## Exact active TLC inventory
 
-The runner `formal/prove.py --tla` (`scripts/check/verify_tla.sh`) declares **104 safety models + 11 progress
-configurations + 316 expected counterexamples = 431 configurations**. Every
+The [TLC manifest](../../formal/tla/MANIFEST.toml) declares **109 safety models + 15 progress
+configurations + 336 expected counterexamples = 460 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.
@@ -490,12 +490,20 @@ and time measurements retain their separate qualification rules.
 
 ### Expected counterexamples
 
-Every counterexample configuration declared in `scripts/check/verify_tla.sh`
-(298 total) must fail at its named runner predicate. A nonzero process status
+Every counterexample configuration declared in `formal/tla/MANIFEST.toml`
+must fail at its named runner predicate. A nonzero process status
 alone is insufficient. `ResourceLifetime` additionally requires the
 historical staged-upload/destroy/free trace. A negative control turning green
-is a verification failure. `scripts/check/verify_tla.sh` is the single
-authoritative manifest checked against disk on every run.
+is a verification failure. `formal/prove.py` checks the manifest against
+disk on every run.
+
+The [COM lifetime model](../../formal/tla/pe/ComContainerLifetime.tla)
+separates parent acquisition from first public reference publication.
+The [queue model](../../formal/tla/rings/DenseResourceIdAndSpscQueue.tla)
+uses two physical slots and three consecutive sequence IDs to check that a
+delayed retire operation cannot claim a reused slot. The production
+`DirectEncodeQueue::PendingRingSlot` tags each phase with the generation of
+the 128-slot ring. Native stress tests under TSan check the C++ accesses.
 
 ## Execution and evidence limits
 

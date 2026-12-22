@@ -15,6 +15,7 @@
 #include "metal_base/dxmt9_metal4_recording.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
 #include "dxmt9/core.hpp"
+#include "dxmt9/thread_safety.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <cstdint>
@@ -138,15 +139,15 @@ public:
   }
 
 private:
-  bool allocateLocked(std::uint32_t width, std::uint32_t height) noexcept;
-  void releaseLocked() noexcept;
+  bool allocateLocked(std::uint32_t width, std::uint32_t height) noexcept DXMT9_REQUIRES(mutex_);
+  void releaseLocked() noexcept DXMT9_REQUIRES(mutex_);
 
   metal_base::MtlDeviceHandle device_{};
   ResidencySetTracker* residencySet_ = nullptr;
   mutable std::mutex mutex_;
-  metal_base::MtlTextureHandle texture_{};
-  std::uint32_t width_ = 0u;
-  std::uint32_t height_ = 0u;
+  metal_base::MtlTextureHandle texture_ DXMT9_GUARDED_BY(mutex_){};
+  std::uint32_t width_ DXMT9_GUARDED_BY(mutex_) = 0u;
+  std::uint32_t height_ DXMT9_GUARDED_BY(mutex_) = 0u;
   std::atomic<std::uint64_t> scheduledCount_{0u};
 };
 
@@ -367,7 +368,7 @@ private:
   };
   std::atomic<bool> hasPendingMirror_{false};
   std::mutex mirrorMutex_{};
-  std::optional<ReservedPresentMirror> mirror_{};
+  std::optional<ReservedPresentMirror> mirror_ DXMT9_GUARDED_BY(mirrorMutex_){};
   metal_base::LayerProps cachedLayerProps_{};
   uint32_t cachedMaxDrawableCount_ = 0;
   bool cachedLayerPropsValid_ = false;
@@ -375,12 +376,12 @@ private:
   std::mutex preAcquireMutex_{};
   std::condition_variable preAcquireCv_{};
   std::thread preAcquireThread_{};
-  metal_base::MtlDrawableHandle prefetchedDrawable_{};
-  uint64_t preAcquireSeqId_ = 0;
-  uint64_t preAcquireGeneration_ = 0;
-  bool preAcquireStop_ = false;
-  bool preAcquireRequested_ = false;
-  bool preAcquireInFlight_ = false;
+  metal_base::MtlDrawableHandle prefetchedDrawable_ DXMT9_GUARDED_BY(preAcquireMutex_){};
+  uint64_t preAcquireSeqId_ DXMT9_GUARDED_BY(preAcquireMutex_) = 0;
+  uint64_t preAcquireGeneration_ DXMT9_GUARDED_BY(preAcquireMutex_) = 0;
+  bool preAcquireStop_ DXMT9_GUARDED_BY(preAcquireMutex_) = false;
+  bool preAcquireRequested_ DXMT9_GUARDED_BY(preAcquireMutex_) = false;
+  bool preAcquireInFlight_ DXMT9_GUARDED_BY(preAcquireMutex_) = false;
 
   // Borrowed from DeviceImpl; used by the async pipeline builder.
   metal_base::MtlArchiveHandle* archive_ = nullptr;
@@ -392,10 +393,10 @@ private:
   std::shared_ptr<AsyncLatestFrameRingState> asyncRing_{};
   mutable std::mutex asyncSlotsMutex_{};
   std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount>
-      asyncSlotTextures_{};
-  uint32_t asyncSlotWidth_ = 0u;
-  uint32_t asyncSlotHeight_ = 0u;
-  uint32_t asyncSlotFormat_ = 0u;
+      asyncSlotTextures_ DXMT9_GUARDED_BY(asyncSlotsMutex_){};
+  uint32_t asyncSlotWidth_ DXMT9_GUARDED_BY(asyncSlotsMutex_) = 0u;
+  uint32_t asyncSlotHeight_ DXMT9_GUARDED_BY(asyncSlotsMutex_) = 0u;
+  uint32_t asyncSlotFormat_ DXMT9_GUARDED_BY(asyncSlotsMutex_) = 0u;
   metal_base::RetainedObjC<metal_base::MtlCommandQueueTag> asyncPresentQueue_{};
   metal4::Metal4LayerResidencyTarget* asyncResidencyOwner_ = nullptr;
   std::thread asyncPresentThread_{};

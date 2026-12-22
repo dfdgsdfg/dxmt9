@@ -105,7 +105,7 @@ using QueryIssueBatch = std::vector<std::pair<std::shared_ptr<D9CQueryPollState>
 bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& view,
                                     std::span<const std::uint32_t> uploadRecordIndices,
                                     std::span<void* const> resolvedObjects,
-                                    ValidatedWireChunk& owned, std::uint64_t replayToken) noexcept {
+                                    ValidatedWireChunk& owned, std::uint64_t replayToken) {
   owned.inStreamUploads.clear();
   if (uploadRecordIndices.empty()) return true;
   if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
@@ -118,7 +118,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     bool isTextureUpload = false;
     std::uint32_t rangeCount = 0u;
     std::uint64_t newProducerCursor = dxmt9::d3d9::kSharedUploadNoAdvance;
-    const D9CBufferRangeUpload* ranges = nullptr;
+    std::size_t rangeOffset = 0u;
     D9CCommandRecordUploadTextureSubresource texUpload{};
   };
   std::array<ParsedUploadRec, 32> stackRecs{};
@@ -135,6 +135,8 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
       ++recCount;
     }
   };
+  thread_local std::vector<D9CBufferRangeUpload> ranges;
+  ranges.clear();
   for (const std::uint32_t i : uploadRecordIndices) {
     const auto& rec = view.records[i];
     if (rec.type == D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE) {
@@ -179,14 +181,16 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     if (rec.payloadSize != expectedBytes) {
       return false;
     }
-    const auto* ranges = reinterpret_cast<const D9CBufferRangeUpload*>(
-        view.payloadArena.data() + rec.payloadOffset + sizeof(hdr));
     ParsedUploadRec pr{};
     pr.recordIndex = i;
     pr.isTextureUpload = false;
     pr.rangeCount = hdr.rangeCount;
     pr.newProducerCursor = hdr.newProducerCursor;
-    pr.ranges = ranges;
+    pr.rangeOffset = ranges.size();
+    ranges.resize(pr.rangeOffset + hdr.rangeCount);
+    std::memcpy(ranges.data() + pr.rangeOffset,
+                view.payloadArena.data() + rec.payloadOffset + sizeof(hdr),
+                expectedBytes - sizeof(hdr));
     pushRec(pr);
   }
   if (recCount == 0u) return true;
@@ -202,32 +206,21 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
   // chunks containing in-stream SharedUploadRing buffer/texture uploads.
   struct InStreamUploadScratch {
     std::vector<std::uint8_t> allZcFlags;
-    std::vector<std::size_t> recOffsets;
     std::vector<SharedUploadChunkRecordInput> bufBatch;
     std::vector<std::size_t> bufRecPositions;
     std::vector<DirectInStreamUpload> preparedBufUploads;
   };
   thread_local InStreamUploadScratch scratch;
   auto& allZcFlags = scratch.allZcFlags;
-  auto& recOffsets = scratch.recOffsets;
   auto& bufBatch = scratch.bufBatch;
   auto& bufRecPositions = scratch.bufRecPositions;
   auto& preparedBufUploads = scratch.preparedBufUploads;
   allZcFlags.clear();
-  recOffsets.clear();
   bufBatch.clear();
   bufRecPositions.clear();
   preparedBufUploads.clear();
   if (ringZeroCopyCapable) {
-    recOffsets.resize(recCount);
-    std::size_t totalRanges = 0u;
-    for (std::size_t u = 0u; u < recCount; ++u) {
-      recOffsets[u] = totalRanges;
-      if (!recs[u].isTextureUpload) {
-        totalRanges += recs[u].rangeCount;
-      }
-    }
-    allZcFlags.assign(totalRanges, 0u);
+    allZcFlags.assign(ranges.size(), 0u);
     // Track the immediately following upload kind per (objectId, generation)
     // in reverse chunk order. Only a DISCARD immediately followed by another
     // DISCARD (with no intervening NOOVERWRITE) may use zero-copy ring override;
@@ -275,10 +268,10 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
       const std::size_t u = uRev - 1u;
       const auto& ur = recs[u];
       if (ur.isTextureUpload) continue;
-      const std::size_t base = recOffsets[u];
+      const std::size_t base = ur.rangeOffset;
       for (std::uint32_t riRev = ur.rangeCount; riRev > 0u; --riRev) {
         const std::uint32_t ri = riRev - 1u;
-        const auto& r = ur.ranges[ri];
+        const auto& r = ranges[base + ri];
         const bool isDiscard = (r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u;
         const NextUploadKind prevNextKind =
             checkAndUpdateNextKind(r.objectId, r.generation, isDiscard);
@@ -331,10 +324,10 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     }
     const std::span<const std::uint8_t> zcSpan =
         ringZeroCopyCapable
-            ? std::span<const std::uint8_t>(allZcFlags.data() + recOffsets[u], ur.rangeCount)
+            ? std::span<const std::uint8_t>(allZcFlags.data() + ur.rangeOffset, ur.rangeCount)
             : std::span<const std::uint8_t>{};
     bufBatch.push_back(SharedUploadChunkRecordInput{
-        .ranges = ur.ranges,
+        .ranges = ranges.data() + ur.rangeOffset,
         .rangeCount = ur.rangeCount,
         .newProducerCursor = ur.newProducerCursor,
         .recordIndex = ur.recordIndex,

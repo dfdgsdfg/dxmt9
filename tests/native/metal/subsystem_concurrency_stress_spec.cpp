@@ -181,6 +181,16 @@ void runSegmentedSlotTableConcurrencyStress(std::uint64_t totalEntries) {
 }
 
 void runDualComParentEdgeConcurrencyStress(std::uint64_t itersPerThread) {
+  DualComLifetime first(0u, 1u);
+  const auto acquired = first.acquirePublicWithParents([&]() noexcept {
+    require(first.publicRefs() == 0u, "public reference visible before parent acquisition");
+    require(first.tryReleasePrivateNonTerminal(), "parent acquisition needs a temporary pin");
+  });
+  require(acquired == 1u && first.privateRefs() == 0u, "parent acquisition leaked a pin");
+  bool destroyed = false;
+  first.releasePublicWithParents([]() noexcept {}, [&]() noexcept { destroyed = true; });
+  require(destroyed, "final public release must destroy after pin handoff");
+
   // Exercise concurrent 0<->1 public parent-edge transitions alongside private
   // acquire/release and a reentrant private-release during releaseParents.
   DualComLifetime lifetime(0u, 2u);

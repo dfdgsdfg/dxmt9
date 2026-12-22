@@ -1,6 +1,7 @@
 #pragma once
 
 #include "com_types.hpp"
+#include "util_thread_safety.hpp"
 
 #include <cstddef>
 #include <mutex>
@@ -46,11 +47,11 @@ public:
 
 private:
   mutable std::mutex mutex_;
-  std::vector<ComPrivateDataEntry> entries_;
+  std::vector<ComPrivateDataEntry> entries_ DXMT9_UTIL_GUARDED_BY(mutex_);
 
-  ComPrivateDataEntry* findEntry(REFGUID guid);
-  void insertEntry(ComPrivateDataEntry&& entry);
-  HRESULT removeDataLocked(REFGUID guid);
+  ComPrivateDataEntry* findEntry(REFGUID guid) DXMT9_UTIL_REQUIRES(mutex_);
+  void insertEntry(ComPrivateDataEntry&& entry) DXMT9_UTIL_REQUIRES(mutex_);
+  HRESULT removeDataLocked(REFGUID guid) DXMT9_UTIL_REQUIRES(mutex_);
 };
 
 }  // namespace dxmt9::util

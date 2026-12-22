@@ -2,6 +2,8 @@
 
 // @formal-binding: domain=pipeline lean=Dxmt9State.PsoMemo tla=formal/tla/pipeline/AsyncPsoPrefetch.tla
 
+#include "dxmt9/thread_safety.hpp"
+
 #include <algorithm>
 #include <condition_variable>
 #include <cstddef>
@@ -295,8 +297,10 @@ private:
       std::function<void()> task;
       bool isPrefetch = false;
       {
-        std::unique_lock lock(mutex_);
-        cv_.wait(lock, [this] { return stop_ || !urgentJobs_.empty() || !prefetchJobs_.empty(); });
+        ScopedUniqueLock lock(mutex_);
+        cv_.wait(lock.native(), [this]() DXMT9_REQUIRES(mutex_) {
+          return stop_ || !urgentJobs_.empty() || !prefetchJobs_.empty();
+        });
         if (!urgentJobs_.empty()) {
           task = std::move(urgentJobs_.front());
           urgentJobs_.pop_front();
@@ -321,11 +325,11 @@ private:
 
   mutable std::mutex mutex_{};
   std::condition_variable cv_{};
-  bool stop_ = false;
+  bool stop_ DXMT9_GUARDED_BY(mutex_) = false;
   std::size_t maxPendingPrefetch_ = 16u;
-  std::size_t activePrefetch_ = 0u;
-  std::deque<std::function<void()>> urgentJobs_{};
-  std::deque<std::function<void()>> prefetchJobs_{};
+  std::size_t activePrefetch_ DXMT9_GUARDED_BY(mutex_) = 0u;
+  std::deque<std::function<void()>> urgentJobs_ DXMT9_GUARDED_BY(mutex_){};
+  std::deque<std::function<void()>> prefetchJobs_ DXMT9_GUARDED_BY(mutex_){};
   std::vector<std::thread> workers_{};
 };
 

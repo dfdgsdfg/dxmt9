@@ -1,6 +1,7 @@
 #pragma once
 
 #include "util_buffer.hpp"
+#include "util_thread_safety.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -48,8 +49,8 @@ struct HandleRegistry {
   };
 
   std::mutex mutex;
-  uint32_t next = 1;
-  std::unordered_map<uint32_t, Entry> values;
+  uint32_t next DXMT9_UTIL_GUARDED_BY(mutex) = 1;
+  std::unordered_map<uint32_t, Entry> values DXMT9_UTIL_GUARDED_BY(mutex);
 };
 
 inline HandleRegistry& registry() {

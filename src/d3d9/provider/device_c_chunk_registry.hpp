@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dxmt9/thread_safety.hpp"
 #include "wire/device_c_chunk_schema.hpp"
 
 #include <array>
@@ -95,8 +96,8 @@ public:
 
 private:
   const Slot* findLockFree(std::uint64_t objectId) const noexcept;
-  const Slot* findLocked(std::uint64_t objectId) const;
-  Slot* findLocked(std::uint64_t objectId);
+  const Slot* findLocked(std::uint64_t objectId) const DXMT9_REQUIRES(mutex_);
+  Slot* findLocked(std::uint64_t objectId) DXMT9_REQUIRES(mutex_);
   static bool readVerifiedObjectLockFree(const Slot& slot, std::uint32_t kind,
                                          std::uint32_t generation, void*& outObject) noexcept;
   static bool identityMatchesLocked(const Slot& slot, std::uint32_t kind,
@@ -105,9 +106,9 @@ private:
   mutable std::mutex mutex_;
   std::uint32_t registryId_ = 0u;
   std::array<std::atomic<SlotPage*>, kMaxPages> pages_{};
-  std::uint32_t nextSlot_ = 0u;
-  std::vector<std::uint32_t> freeSlots_;
-  std::size_t activeCount_ = 0u;
+  std::uint32_t nextSlot_ DXMT9_GUARDED_BY(mutex_) = 0u;
+  std::vector<std::uint32_t> freeSlots_ DXMT9_GUARDED_BY(mutex_);
+  std::size_t activeCount_ DXMT9_GUARDED_BY(mutex_) = 0u;
 };
 
 constexpr D9CCommandChunkWireHandleEntry wireHandleEntry(const D9CWireObjectIdentity& identity) {

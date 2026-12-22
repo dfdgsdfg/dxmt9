@@ -17,7 +17,8 @@ EXTENDS Naturals
 CONSTANTS
   MaxExtRefs,
   AllowDoubleDecrement,
-  AllowOrphanedChildDestroy
+  AllowOrphanedChildDestroy,
+  PublishBeforeParentHold
 
 VARIABLES
   parentAlive,
@@ -26,10 +27,11 @@ VARIABLES
   childAlive,
   childExtRefs,
   childCacheCredit,
+  acquiringChild,
   doubleDecremented
 
 vars == <<parentAlive, parentAppRefs, parentChildHold,
-          childAlive, childExtRefs, childCacheCredit, doubleDecremented>>
+          childAlive, childExtRefs, childCacheCredit, acquiringChild, doubleDecremented>>
 
 TypeOK ==
   /\ parentAlive \in BOOLEAN
@@ -38,6 +40,7 @@ TypeOK ==
   /\ childAlive \in BOOLEAN
   /\ childExtRefs \in 0..MaxExtRefs
   /\ childCacheCredit \in 0..1
+  /\ acquiringChild \in BOOLEAN
   /\ doubleDecremented \in BOOLEAN
 
 Init ==
@@ -47,23 +50,43 @@ Init ==
   /\ childAlive = TRUE
   /\ childExtRefs = 0
   /\ childCacheCredit = 1
+  /\ acquiringChild = FALSE
   /\ doubleDecremented = FALSE
 
 \* App acquires child via GetBackBuffer / GetSurfaceLevel while parent is alive and caches child.
 \* On 0->1 external edge, child acquires its forwarded hold on parent.
-GetCachedChild ==
+BeginFirstAcquire ==
   /\ parentAlive
   /\ childAlive
   /\ childCacheCredit = 1
+  /\ childExtRefs = 0
+  /\ ~acquiringChild
+  /\ acquiringChild' = TRUE
+  /\ parentChildHold' = IF PublishBeforeParentHold THEN 0 ELSE 1
+  /\ childExtRefs' = IF PublishBeforeParentHold THEN 1 ELSE 0
+  /\ UNCHANGED <<parentAlive, parentAppRefs, childAlive, childCacheCredit, doubleDecremented>>
+
+FinishFirstAcquire ==
+  /\ acquiringChild
+  /\ childExtRefs' = 1
+  /\ parentChildHold' = 1
+  /\ acquiringChild' = FALSE
+  /\ UNCHANGED <<parentAlive, parentAppRefs, childAlive, childCacheCredit, doubleDecremented>>
+
+AddRefChild ==
+  /\ childAlive
+  /\ childExtRefs > 0
   /\ childExtRefs < MaxExtRefs
   /\ childExtRefs' = childExtRefs + 1
-  /\ parentChildHold' = IF childExtRefs = 0 THEN 1 ELSE parentChildHold
+  /\ UNCHANGED <<parentChildHold, acquiringChild>>
   /\ UNCHANGED <<parentAlive, parentAppRefs, childAlive, childCacheCredit, doubleDecremented>>
 
 \* App calls Release() on child. On 1->0 external edge, releases parentChildHold.
 \* Destroys child ONLY if childExtRefs' = 0 /\ childCacheCredit = 0.
 ReleaseChildExternal ==
   /\ childAlive
+  /\ ~acquiringChild
+  /\ UNCHANGED acquiringChild
   /\ childExtRefs > 0
   /\ childExtRefs' = childExtRefs - 1
   /\ IF childExtRefs = 1 THEN
@@ -78,6 +101,7 @@ ReleaseChildExternal ==
 \* Negative-control fault: double-decrement of parentChildHold when already 0.
 BuggyDoubleDecrementParent ==
   /\ AllowDoubleDecrement
+  /\ UNCHANGED acquiringChild
   /\ childAlive
   /\ parentChildHold = 0
   /\ doubleDecremented' = TRUE
@@ -89,7 +113,8 @@ ParentDropCacheCredit ==
   /\ childAlive
   /\ childCacheCredit = 1
   /\ childCacheCredit' = 0
-  /\ childAlive' = (childExtRefs > 0)
+  /\ childAlive' = (childExtRefs > 0 \/ acquiringChild)
+  /\ UNCHANGED acquiringChild
   /\ UNCHANGED <<parentAlive, parentAppRefs, parentChildHold, childExtRefs, doubleDecremented>>
 
 \* App releases its direct ref on parent. Parent stays alive while parentChildHold = 1
@@ -98,7 +123,8 @@ ReleaseParentAppRef ==
   /\ parentAlive
   /\ parentAppRefs > 0
   /\ parentAppRefs' = parentAppRefs - 1
-  /\ IF AllowOrphanedChildDestroy THEN
+  /\ UNCHANGED acquiringChild
+  /\ IF AllowOrphanedChildDestroy /\ childExtRefs > 0 THEN
        parentAlive' = FALSE
      ELSE
        parentAlive' = ((parentAppRefs - 1 > 0) \/ (parentChildHold > 0))
@@ -111,7 +137,9 @@ TerminalIdle ==
   /\ UNCHANGED vars
 
 Next ==
-  \/ GetCachedChild
+  \/ BeginFirstAcquire
+  \/ FinishFirstAcquire
+  \/ AddRefChild
   \/ ReleaseChildExternal
   \/ BuggyDoubleDecrementParent
   \/ ParentDropCacheCredit
@@ -122,7 +150,7 @@ Spec == Init /\ [][Next]_vars
 
 \* Safety Invariants
 NoDanglingParentPointer == (childExtRefs > 0) => (parentAlive /\ parentChildHold = 1)
-NoPrematureChildDestroy == (~childAlive) => (childExtRefs = 0 /\ childCacheCredit = 0)
+NoPrematureChildDestroy == (~childAlive) => (childExtRefs = 0 /\ childCacheCredit = 0 /\ ~acquiringChild)
 ExactParentCreditConservation == (~doubleDecremented) /\ ((parentChildHold = 1) => parentAlive)
 
 ====

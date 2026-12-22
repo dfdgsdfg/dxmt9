@@ -19,6 +19,9 @@ dxmt9_native_test_env_vars += 'DXMT9_PREWARM=disabled'
 # specs/backend/producer-concurrency/gap.md.)
 dxmt9_native_test_env.set('TSAN_OPTIONS', 'halt_on_error=1:abort_on_error=1')
 dxmt9_native_test_env_vars += 'TSAN_OPTIONS=halt_on_error=1:abort_on_error=1'
+dxmt9_native_test_env.set('UBSAN_OPTIONS',
+                          'halt_on_error=1:abort_on_error=1:print_stacktrace=1')
+dxmt9_native_test_env_vars += 'UBSAN_OPTIONS=halt_on_error=1:abort_on_error=1:print_stacktrace=1'
 if host_machine.system() == 'darwin'
   dxmt9_test_link_args += meson.get_compiler('cpp').get_supported_link_arguments([
     '-Wl,-no_warn_duplicate_libraries',

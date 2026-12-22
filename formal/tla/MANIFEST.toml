@@ -4,8 +4,8 @@
 [counts]
 safety = 109
 progress = 15
-counterexample = 334
-total = 458
+counterexample = 336
+total = 460
 
 [generated]
 dir = "generated"
@@ -642,6 +642,12 @@ model = "WsiSurfaceQuiescentRelease"
 domain = "present"
 suffix = ".release-while-presenting.counterexample"
 expected = "Invariant NoReleaseWhilePresenting is violated"
+
+[[counterexample]]
+model = "ComContainerLifetime"
+domain = "pe"
+suffix = ".early-publication.counterexample"
+expected = "Invariant NoDanglingParentPointer is violated"
 
 [[counterexample]]
 model = "ComContainerLifetime"
@@ -1590,6 +1596,12 @@ model = "ZeroCopyUmaRingAndRename"
 domain = "rings"
 suffix = ".capture-after-upload.counterexample"
 expected = "Invariant InStreamRenameMatchesSerialOrder is violated"
+
+[[counterexample]]
+model = "DenseResourceIdAndSpscQueue"
+domain = "rings"
+suffix = ".stale-pending-claim.counterexample"
+expected = "Invariant NoStalePendingClaim is violated"
 
 [[counterexample]]
 model = "DenseResourceIdAndSpscQueue"

@@ -123,7 +123,8 @@ Archive::Archive(metal_base::MtlDeviceRef device, std::string path)
     return;
   }
   ref_ = initShaderArchive(device, path_);
-  baseExistedOnLoad_ = static_cast<bool>(ref_);
+  published_.store(true, std::memory_order_release);
+  baseExistedOnLoad_.store(static_cast<bool>(ref_), std::memory_order_release);
 }
 
 Archive::~Archive() {
@@ -159,7 +160,7 @@ Archive::~Archive() {
   if (archive_prewarm::archiveEntriesCompiledTotal() == 0u && !commitCompactedBase) {
     return;
   }
-  if (savePoisoned_) {
+  if (savePoisoned_.load(std::memory_order_acquire)) {
     // R-BACK-3.11 — this session ran with a non-default shader debug-env
     // key; do not let a probe/diagnostic build's variants pollute the
     // shared production archive. Load already happened normally (only
@@ -170,9 +171,10 @@ Archive::~Archive() {
                       path_.c_str());
     return;
   }
-  const bool writeDelta = (commitCompactedBase || demotedBySize_)
-                              ? false
-                              : (baseExistedOnLoad_ || archiveFileExistsOnDisk(path_));
+  const bool writeDelta =
+      (commitCompactedBase || demotedBySize_.load(std::memory_order_acquire))
+          ? false
+          : (baseExistedOnLoad_.load(std::memory_order_acquire) || archiveFileExistsOnDisk(path_));
   (void)persistArchiveSerialized(devRef, path_, writeDelta);
 }
 
@@ -187,14 +189,15 @@ void Archive::beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string pa
       device, path_,
       [this](metal_base::MtlArchiveHandle loaded) {
         std::lock_guard<std::mutex> lock(mutex_);
-        baseExistedOnLoad_ = static_cast<bool>(loaded);
+        baseExistedOnLoad_.store(static_cast<bool>(loaded), std::memory_order_release);
         ref_ = std::move(loaded);
+        published_.store(true, std::memory_order_release);
       },
       &demoted);
   if (demoted) {
     std::lock_guard<std::mutex> lock(mutex_);
-    demotedBySize_ = true;
-    baseExistedOnLoad_ = false;
+    demotedBySize_.store(true, std::memory_order_release);
+    baseExistedOnLoad_.store(false, std::memory_order_release);
   }
 }
 
@@ -217,7 +220,7 @@ void Archive::notePresent() {
   const bool compactionActive =
       ref_ && metal_async::isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
   milestone_.presentCount++;
-  milestone_.savePoisoned = savePoisoned_;
+  milestone_.savePoisoned = savePoisoned_.load(std::memory_order_acquire);
   const auto totalEntries = archive_prewarm::archiveEntriesCompiledTotal();
   if (totalEntries != milestone_.entriesAddedThisSession) {
     milestone_.entriesAddedThisSession = totalEntries;
@@ -253,8 +256,8 @@ void Archive::notePresent() {
 }
 
 void Archive::poisonSave() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  savePoisoned_ = true;
+  std::lock_guard lock(mutex_);
+  savePoisoned_.store(true, std::memory_order_release);
 }
 
 void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
@@ -265,16 +268,16 @@ void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
   if (saveThread_.joinable()) {
     saveThread_.join();
   }
-  const bool writeDelta = (forceCompactedBase || demotedBySize_)
-                              ? false
-                              : (baseExistedOnLoad_ || archiveFileExistsOnDisk(path_));
+  const bool writeDelta =
+      (forceCompactedBase || demotedBySize_.load(std::memory_order_acquire))
+          ? false
+          : (baseExistedOnLoad_.load(std::memory_order_acquire) || archiveFileExistsOnDisk(path_));
   saveThread_ = std::thread([this, writeDelta, reasonTag = std::string(reason)]() {
     const bool ok =
         persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, writeDelta);
     if (ok && !writeDelta) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      baseExistedOnLoad_ = true;
-      demotedBySize_ = false;
+      baseExistedOnLoad_.store(true, std::memory_order_release);
+      demotedBySize_.store(false, std::memory_order_release);
     }
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
                       "mid-session save: path=\"%s\" delta=%u reason=%s ok=%u", path_.c_str(),

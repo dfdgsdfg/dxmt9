@@ -115,6 +115,29 @@ CXX=$(brew --prefix llvm)/bin/clang++ \
 meson setup build
 ```
 
+### Native concurrency checks
+
+Supported Clang builds enable `-Wthread-safety` and `-Wfunction-effects`.
+Use `DXMT9_GUARDED_BY` for protected data, `DXMT9_REQUIRES` for callers that
+must hold a lock, and `DXMT9_NONBLOCKING` for bounded work such as ring
+cursor checks. A condition-variable wait can use `dxmt9::ScopedUniqueLock`
+and pass `lock.native()` to the wait.
+
+Install the pinned Lean toolchain with elan for the test oracles. The runner
+builds them with Lake and keeps the instrumented host build in
+`build-tsan-ubsan/`. Never stage its binaries into Wine.
+
+```sh
+bash scripts/run_suites/run_tsan_ubsan.sh --quick
+bash scripts/run_suites/run_tsan_ubsan.sh --cpu-only
+bash scripts/run_suites/run_tsan_ubsan.sh
+```
+
+The default runs native CPU suites and two Metal GPU oracles. CI uses
+`--cpu-only`, which includes Metal queue and concurrency tests. TSan and
+UBSan stop the failing test at the first diagnostic. Use `--gpu` to rerun
+the GPU oracles separately.
+
 ### Shared Unix Providers (`x86_64` and `arm64`)
 
 On Apple Silicon, Rosetta Wine hosts run Wine64 as `x86_64`, while native ARM64

@@ -22,6 +22,7 @@
 #include "dxmt9/device_c.h"
 #include "dxmt9/core_snapshots.hpp"
 #include "dxmt9/core.hpp"
+#include "dxmt9/thread_safety.hpp"
 
 #include <algorithm>
 #include <array>
@@ -254,7 +255,7 @@ struct D9CDevice {
   std::shared_ptr<void> sharedQueueProgressOwner;
   std::shared_ptr<D9CSharedQueryTableStorage> sharedQueryTable;
   std::mutex sharedQueryTableMutex;
-  std::vector<std::uint32_t> sharedQueryFreeSlots;
+  std::vector<std::uint32_t> sharedQueryFreeSlots DXMT9_GUARDED_BY(sharedQueryTableMutex);
   std::shared_ptr<D9CSharedUploadRingStorage> sharedUploadRing;
   std::shared_ptr<D9CSharedConstRingStorage> sharedConstRing;
   std::shared_ptr<D9CSharedCommandRingStorage> sharedCommandRing;
@@ -280,16 +281,17 @@ struct D9CDevice {
   // SharedCommandRing slots (defends against forged PE producerPresentOrdinal).
   std::atomic<std::uint64_t> lastIngestedPresentOrdinal{0u};
   std::mutex pendingReadbackMutex;
-  std::vector<std::shared_ptr<dxmt9::core::Surface>> pendingReadbackDestinations;
+  std::vector<std::shared_ptr<dxmt9::core::Surface>> pendingReadbackDestinations
+      DXMT9_GUARDED_BY(pendingReadbackMutex);
   // Coalesced partial Lock/Unlock dirty-range patches for GPU-busy MANAGED buffers.
   // Fast-path guarded by atomic `hasDirtyManagedPatches` (zero cost when empty).
   std::atomic<bool> hasDirtyManagedPatches{false};
   std::mutex dirtyManagedPatchesMutex;
-  std::vector<D9CBuffer*> dirtyManagedPatchBuffers;
+  std::vector<D9CBuffer*> dirtyManagedPatchBuffers DXMT9_GUARDED_BY(dirtyManagedPatchesMutex);
   // Persistent static WRITEONLY buffers tracked for opt-in d3d9.drawTimeUpload.
   std::atomic<bool> hasDrawTimeUploadBuffers{false};
   std::mutex drawTimeUploadMutex;
-  std::vector<D9CBuffer*> drawTimeUploadBuffers;
+  std::vector<D9CBuffer*> drawTimeUploadBuffers DXMT9_GUARDED_BY(drawTimeUploadMutex);
 
   std::uint32_t allocSharedQuerySlot() noexcept {
     if (!sharedQueryTable || !sharedQueryTable->slots) {
@@ -341,8 +343,8 @@ struct TextureUploadSyncState {
   std::atomic<uint32_t> totalPending{0u};
   std::mutex mutex;
   std::condition_variable cv;
-  uint64_t pendingSubresourceMask = 0u;
-  uint32_t pendingOverflowCount = 0u;
+  uint64_t pendingSubresourceMask DXMT9_GUARDED_BY(mutex) = 0u;
+  uint32_t pendingOverflowCount DXMT9_GUARDED_BY(mutex) = 0u;
 
   void markPending(uint32_t subresource) noexcept {
     std::lock_guard lock(mutex);
@@ -371,7 +373,7 @@ struct TextureUploadSyncState {
     if (totalPending.load(std::memory_order_acquire) == 0u) {
       return;
     }
-    std::unique_lock lock(mutex);
+    dxmt9::ScopedUniqueLock lock(mutex);
     dxmt9::tracing::TraceScope trace;
     if (dxmt9::tracing::enabled()) {
       trace = dxmt9::tracing::TraceScope(
@@ -379,7 +381,7 @@ struct TextureUploadSyncState {
           static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitBegin),
           static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitEnd), 0u, subresource);
     }
-    cv.wait(lock, [&] {
+    cv.wait(lock.native(), [&]() DXMT9_REQUIRES(mutex) {
       return subresource < 64u ? (pendingSubresourceMask & (1ull << subresource)) == 0u
                                : pendingOverflowCount == 0u;
     });

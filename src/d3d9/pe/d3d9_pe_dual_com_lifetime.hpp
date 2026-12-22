@@ -1,6 +1,8 @@
 #pragma once
 
-// @formal-binding: domain=pe lean=Dxmt9Semantics.ComOwnershipVramSemantics
+// @formal-binding: domain=pe lean=Dxmt9Semantics.ComOwnershipVramSemantics tla=formal/tla/pe/ComContainerLifetime.tla
+
+#include "dxmt9/assert.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -155,9 +157,15 @@ public:
       }
     }
     lockParentEdge();
-    const auto step = transition(DualComAction::AcquirePublic);
-    if (step.acquireParents) {
+    const bool firstPublic = publicRefs() == 0u;
+    if (firstPublic) {
+      transition(DualComAction::AcquirePrivate);
       acquireParents();
+    }
+    const auto step = transition(DualComAction::AcquirePublic);
+    DXMT9_ASSERT(step.acquireParents == firstPublic);
+    if (firstPublic) {
+      transition(DualComAction::ReleasePrivate);
     }
     unlockParentEdge();
     return step.nextPublic;

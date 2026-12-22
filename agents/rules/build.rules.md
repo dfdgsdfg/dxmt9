@@ -28,6 +28,7 @@ directory name. Use these names, not ad-hoc ones:
 | Directory | Configuration |
 |---|---|
 | `build` | Host unit build (native arch, tests) |
+| `build-tsan-ubsan` | Host-only sanitizer build (`-Db_sanitize=thread,undefined`, `-fno-sanitize-recover=all`; never staged into Wine) |
 | `build-x86_64-builtin` | x86_64 unix provider linked against `$WINE_ROOT` (`--native-file cross/x86_64-macos.ini -Dwine_install_path=...`) |
 | `build-arm64-builtin` | arm64 unix provider (`--native-file cross/arm64-macos.ini -Dwine_unix_link_stubs=true` or `-Dwine_install_path=...`) |
 | `build-win32-x64-builtin` / `build-win32-x86-builtin` | Builtin-lane PE DLLs (`-Dwine_builtin_dll=true`) |

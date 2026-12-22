@@ -30,7 +30,8 @@ jobs:
 
       # Install pinned Lean 4 toolchain (formal/lean/lean-toolchain) so proof
       # builds, axiom audits, and generated header drift checks never silently skip.
-      - name: Install Lean 4 toolchain (elan)
+      - &install-lean
+        name: Install Lean 4 toolchain (elan)
         run: |
           LEAN_TOOLCHAIN="$(cat formal/lean/lean-toolchain)"
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
@@ -55,3 +56,26 @@ jobs:
 
       - name: Test
         run: meson test -C build --print-errorlogs
+
+  tsan-ubsan:
+    name: TSan + UBSan CPU suite (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v3
+        with:
+          install: true
+          cache: true
+
+      - name: Sync locked Python environment
+        run: mise run python:sync
+
+      - *install-lean
+
+      - name: Install build tools
+        run: brew install meson ninja
+
+      - name: Build and test under TSan + UBSan (CPU suites)
+        run: bash scripts/run_suites/run_tsan_ubsan.sh --cpu-only

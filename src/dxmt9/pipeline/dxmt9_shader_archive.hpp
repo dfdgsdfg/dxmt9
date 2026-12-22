@@ -17,15 +17,7 @@
 //     save is due.
 //   * poisonSave() — the R-BACK-3.11 diagnostic-variant pollution guard.
 //
-// Thread-safety: `mutex_` guards `ref_` (the MtlArchiveHandle written once
-// by the async-load completion callback), the milestone tracker, and
-// `savePoisoned_`. It does NOT guard the ~50 pre-existing call sites
-// across the codebase that read `reference()`/`&archive->reference()`
-// directly (dxmt9_pipeline_cache.cpp, dxmt9_draw_encoder.hpp,
-// dxmt9_blit_encoders.*, dxmt9_presenter.hpp, dxmt9_device.cpp) — see the
-// thread-safety note in dxmt9_archive_prewarm.hpp for why that specific,
-// bounded, one-time-transition race is accepted rather than retrofitted.
-
+#include "dxmt9/thread_safety.hpp"
 #include "dxmt9_archive_prewarm.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
 
@@ -85,8 +77,10 @@ public:
   Archive(Archive&&) = delete;
   Archive& operator=(Archive&&) = delete;
 
-  bool valid() const noexcept { return static_cast<bool>(ref_); }
-  metal_base::MtlArchiveHandle& reference() noexcept { return ref_; }
+  bool valid() const noexcept { return published_.load(std::memory_order_acquire) && ref_; }
+  metal_base::MtlArchiveHandle& reference() noexcept {
+    return published_.load(std::memory_order_acquire) ? ref_ : empty_;
+  }
   const std::string& path() const noexcept { return path_; }
 
   // R-BACK-3.9 — begin the async Full-mode load. Sets path() to `path`
@@ -112,23 +106,25 @@ public:
   // is affected. Idempotent. Safe to call before or after
   // beginAsyncFullLoad()/the synchronous ctor.
   void poisonSave();
-  bool savePoisoned() const noexcept { return savePoisoned_; }
+  bool savePoisoned() const noexcept { return savePoisoned_.load(std::memory_order_acquire); }
 
 private:
-  void triggerSave(const char* reason, bool forceCompactedBase = false);
+  void triggerSave(const char* reason, bool forceCompactedBase = false) DXMT9_REQUIRES(mutex_);
 
   metal_base::MtlDeviceHandle device_{};
+  metal_base::MtlArchiveHandle empty_{};
   metal_base::MtlArchiveHandle ref_{};
+  std::atomic<bool> published_{false};
   std::string path_{};
-  bool baseExistedOnLoad_ = false;
-  bool demotedBySize_ = false;
+  std::atomic<bool> baseExistedOnLoad_{false};
+  std::atomic<bool> demotedBySize_{false};
 
   std::thread loadThread_{};
   std::thread saveThread_{};
 
   std::mutex mutex_{};
-  archive_prewarm::MilestoneState milestone_{};
-  bool savePoisoned_ = false;
+  archive_prewarm::MilestoneState milestone_ DXMT9_GUARDED_BY(mutex_){};
+  std::atomic<bool> savePoisoned_{false};
 };
 
 }  // namespace dxmt9::shaders

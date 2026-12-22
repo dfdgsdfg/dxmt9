@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
+#include "dxmt9/thread_safety.hpp"
 #include "dxmt9_archive_prewarm.hpp"
 
 #include "dxmt9_metal_async_compile.hpp"
@@ -617,7 +618,8 @@ namespace {
 std::atomic<std::uint32_t> activeAsyncLoads{0u};
 std::mutex archiveLoadCvMutex;
 std::condition_variable archiveLoadCv;
-std::unordered_map<obj_handle_t, metal_base::MtlArchiveHandle> loadedArchivesByDevice;
+std::unordered_map<obj_handle_t, metal_base::MtlArchiveHandle> loadedArchivesByDevice
+    DXMT9_GUARDED_BY(archiveLoadCvMutex);
 std::atomic<std::uint64_t> entriesCompiledTotal{0};
 
 void finishArchiveLoadPending() noexcept {
@@ -640,8 +642,8 @@ void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept {
   if (!archiveLoadInFlight() || maxWaitMs == 0u) {
     return;
   }
-  std::unique_lock<std::mutex> lock(archiveLoadCvMutex);
-  archiveLoadCv.wait_for(lock, std::chrono::milliseconds(maxWaitMs),
+  ScopedUniqueLock lock(archiveLoadCvMutex);
+  archiveLoadCv.wait_for(lock.native(), std::chrono::milliseconds(maxWaitMs),
                          []() { return activeAsyncLoads.load(std::memory_order_acquire) == 0u; });
 }
 

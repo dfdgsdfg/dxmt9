@@ -78,6 +78,10 @@ run = "scripts/run_python.sh scripts/verify/cli.py tri-oracle --run-cpp --strict
 description = "Run strict closed-loop verification gate (bindings, codegen, Lean, TLA+, Tri-Oracle, bind, GPU oracles)"
 run = "scripts/run_python.sh scripts/verify/cli.py gate --profile strict --strict"
 
+[tasks."verify:tsan-ubsan"]
+description = "Build and run the host-only TSan+UBSan concurrency and UB verification lane"
+run = "bash scripts/run_suites/run_tsan_ubsan.sh"
+
 [tasks."bench:build"]
 description = "Build uninstrumented release/-O3/-DNDEBUG native CPU and GPU microbenchmarks"
 run = "meson compile -C build dxmt9-bench dxmt9-bench-gpu"

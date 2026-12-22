@@ -313,7 +313,8 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineWithArchiveLookup(
 }
 
 std::shared_future<metal_base::MtlLibraryHandle> getOrSubmitSourceLibraryLocked(
-    Cache& cache, metal_base::MtlDeviceHandle device, u64 sourceHash, const std::string& source) {
+    Cache& cache, metal_base::MtlDeviceHandle device, u64 sourceHash, const std::string& source)
+    DXMT9_REQUIRES(cache.mutex) {
   const u64 stamp = ++cache.sourceLibraryClock_;
   if (auto it = cache.sourceLibraries.find(sourceHash); it != cache.sourceLibraries.end()) {
     it->second.lastUsedTick = stamp;
@@ -721,9 +722,10 @@ void Cache::shutdown() noexcept {
   if (!pipelineCompileQueueDestroyed.load(std::memory_order_acquire)) {
     pipelineCompileQueue().cancelPendingPrefetch();
   }
-  std::unique_lock lock(prefetchWaitMutex_);
-  prefetchWaitCv_.wait(lock,
-                       [this] { return activePrefetches_ == 0u && activeAsyncBuilds_ == 0u; });
+  ScopedUniqueLock lock(prefetchWaitMutex_);
+  prefetchWaitCv_.wait(lock.native(), [this]() DXMT9_REQUIRES(prefetchWaitMutex_) {
+    return activePrefetches_ == 0u && activeAsyncBuilds_ == 0u;
+  });
   if (stageCache_) {
     std::vector<std::shared_ptr<const CachedStageIrEntry>> evictedIr;
     std::vector<CachedStageAirEntry> evictedAir;
@@ -1270,7 +1272,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
                            makeReadyLibraryFuture(std::move(airPair.fragment.preloadedLibrary));
                      }
                    },
-                   [&](const MslShaderPair& mslPair) {
+                   [&](const MslShaderPair& mslPair) DXMT9_REQUIRES(mutex) {
                      vertexLibrary = getOrSubmitSourceLibraryLocked(
                          *this, device, mslPair.vertexHash, mslPair.vertexSource);
                      if (!sourceKey.fragmentlessDepthOnly) {

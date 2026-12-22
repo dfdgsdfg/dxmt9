@@ -18,6 +18,7 @@
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "dxmt9/query_end_marker.hpp"
 #include "dxmt9/query_occlusion.hpp"
+#include "dxmt9/thread_safety.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -291,7 +292,7 @@ private:
   std::atomic<std::uint64_t> orphanBlitSubmitted_{0};
   std::atomic<std::uint64_t> orphanBlitCompleted_{0};
   std::atomic<bool> orphanCbActive_{false};
-  direct_wire::DirectEncodeDefaults directEncodeDefaults_{};  // Protected by mutex_.
+  direct_wire::DirectEncodeDefaults directEncodeDefaults_ DXMT9_GUARDED_BY(mutex_){};
   std::atomic<bool> directEncodeResetPending_{false};
   std::atomic<bool> queryPendingTerminal_{false};
   std::atomic<bool> psoMemoEnabled_{true};
@@ -321,10 +322,10 @@ private:
   mutable std::mutex completionMutex_;
   std::condition_variable presentCompletedCv_;
   std::atomic<bool> stop_{false};
-  bool wsiQuiescenceActive_ = false;
-  bool presentOrdinalAborted_ = false;
-  std::uint64_t completedPresentOrdinal_ = 0;
-  std::uint64_t presentCompletedSeqId_ = 0;
+  bool wsiQuiescenceActive_ DXMT9_GUARDED_BY(mutex_) = false;
+  bool presentOrdinalAborted_ DXMT9_GUARDED_BY(completionMutex_) = false;
+  std::uint64_t completedPresentOrdinal_ DXMT9_GUARDED_BY(completionMutex_) = 0;
+  std::uint64_t presentCompletedSeqId_ DXMT9_GUARDED_BY(completionMutex_) = 0;
   const std::uint64_t queryQueueIdentity_;
   metal_base::MtlDeviceHandle device_;
   core::BackendLimits limits_;
@@ -336,7 +337,7 @@ private:
   // `directEncodeThread_` so every queued chunk/upload/CB completion callback
   // outlives the rings until GPU idle teardown completes.
   std::mutex deviceLivedOwnersMutex_;
-  std::vector<std::shared_ptr<void>> deviceLivedOwners_;
+  std::vector<std::shared_ptr<void>> deviceLivedOwners_ DXMT9_GUARDED_BY(deviceLivedOwnersMutex_);
   // Declared after `pool_` so `DirectQueueItem::replayToken` guards always
   // release against a live `Pool::replayWaterline_` on teardown.
   direct_wire::DirectWireSlabPool directWireSlabPool_;
@@ -365,17 +366,18 @@ private:
     return std::uint32_t(id.value >> 32);
   }
   mutable std::mutex presenterRegistryMutex_;
-  std::vector<PresenterSlot> presenterSlots_;
-  std::int32_t presenterFreeHead_ = -1;
+  std::vector<PresenterSlot> presenterSlots_ DXMT9_GUARDED_BY(presenterRegistryMutex_);
+  std::int32_t presenterFreeHead_ DXMT9_GUARDED_BY(presenterRegistryMutex_) = -1;
 
   mutable std::mutex directAdapterMutex_;
   std::atomic<std::uint64_t> directAdaptersEpoch_{0u};
-  direct_wire::DirectDrawResourceAdapter directDrawAdapter_{};
-  direct_wire::DirectQueryIssueAdapter directQueryAdapter_{};
-  direct_wire::DirectPresentDescAdapter directPresentAdapter_{};
-  SharedConstRingBinding sharedConstRing_{};
+  direct_wire::DirectDrawResourceAdapter directDrawAdapter_ DXMT9_GUARDED_BY(directAdapterMutex_){};
+  direct_wire::DirectQueryIssueAdapter directQueryAdapter_ DXMT9_GUARDED_BY(directAdapterMutex_){};
+  direct_wire::DirectPresentDescAdapter directPresentAdapter_
+      DXMT9_GUARDED_BY(directAdapterMutex_){};
+  SharedConstRingBinding sharedConstRing_ DXMT9_GUARDED_BY(directAdapterMutex_){};
   std::atomic<std::uint64_t> sharedConstRingEpoch_{0u};
   std::atomic<bool> hasActiveOcclusionScope_{false};
-  query::OcclusionScopeRef activeOcclusionScope_{};
+  query::OcclusionScopeRef activeOcclusionScope_ DXMT9_GUARDED_BY(directAdapterMutex_){};
 };
 }  // namespace dxmt9

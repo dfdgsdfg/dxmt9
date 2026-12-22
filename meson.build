@@ -47,6 +47,25 @@ if dxmt9_libcpp_hardening_args.length() > 0
   add_project_arguments(dxmt9_libcpp_hardening_args, language: 'cpp')
 endif
 
+dxmt9_thread_safety_args = meson.get_compiler('cpp').get_supported_arguments([
+  '-D_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS',
+  '-Wthread-safety',
+  '-Wfunction-effects',
+])
+if dxmt9_thread_safety_args.length() > 0
+  add_project_arguments(dxmt9_thread_safety_args, language: 'cpp')
+endif
+
+dxmt9_ubsan_no_recover_args = []
+if get_option('b_sanitize').contains('undefined')
+  dxmt9_ubsan_no_recover_args = meson.get_compiler('cpp').get_supported_arguments([
+    '-fno-sanitize-recover=all',
+  ])
+  if dxmt9_ubsan_no_recover_args.length() > 0
+    add_project_arguments(dxmt9_ubsan_no_recover_args, language: ['c', 'cpp'])
+  endif
+endif
+
 dxmt9_inc = include_directories('include')
 bridge_gen_inc = include_directories('.')
 
@@ -113,6 +132,17 @@ if host_machine.system() == 'darwin'
   endif
   if dxmt9_libcpp_hardening_args.length() > 0
     add_project_arguments(dxmt9_libcpp_hardening_args, language: 'objcpp')
+  endif
+  dxmt9_objcpp_thread_safety_args = meson.get_compiler('objcpp').get_supported_arguments([
+    '-D_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS',
+    '-Wthread-safety',
+    '-Wfunction-effects',
+  ])
+  if dxmt9_objcpp_thread_safety_args.length() > 0
+    add_project_arguments(dxmt9_objcpp_thread_safety_args, language: 'objcpp')
+  endif
+  if dxmt9_ubsan_no_recover_args.length() > 0
+    add_project_arguments(dxmt9_ubsan_no_recover_args, language: ['objc', 'objcpp'])
   endif
   subdir('include')
   subdir('src')

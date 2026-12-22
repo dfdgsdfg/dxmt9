@@ -12,11 +12,13 @@ EXTENDS Naturals, Sequences, TLC
 
 CONSTANTS
   SkipGenerationBump,
+  SkipPendingGeneration,
   RetireBeforeWaterline
 
 Slots == {1, 2}
 MaxObj == 3
 MaxSeq == 3
+PendingCapacity == 2
 
 VARIABLES
   \* Dense slot table state
@@ -34,6 +36,7 @@ VARIABLES
   admittedSeq,    \* 0..MaxSeq
   completedSeq,   \* 0..MaxSeq
   pendingDeque,   \* Sequence of seqIds
+  observedFront,
   retireFault     \* BOOLEAN
 
 vars == <<
@@ -55,6 +58,7 @@ Init ==
   /\ admittedSeq = 0
   /\ completedSeq = 0
   /\ pendingDeque = <<>>
+  /\ observedFront = 0
   /\ retireFault = FALSE
 
 InsertSlot(s) ==
@@ -126,7 +130,7 @@ Terminated ==
   /\ \A s \in Slots : ~slotOcc[s]
   /\ UNCHANGED vars
 
-Next ==
+QueueStep ==
   \/ \E s \in Slots : InsertSlot(s)
   \/ \E s \in Slots : EraseSlot(s)
   \/ LookupStale
@@ -135,7 +139,24 @@ Next ==
   \/ RetireFront
   \/ Terminated
 
-Spec == Init /\ [][Next]_vars
+ObserveReady ==
+  /\ Len(pendingDeque) > 0
+  /\ Head(pendingDeque) <= completedSeq
+  /\ observedFront' = Head(pendingDeque)
+  /\ UNCHANGED vars
+
+Next == (QueueStep /\ UNCHANGED observedFront) \/ ObserveReady
+
+Spec == Init /\ [][Next]_<<vars, observedFront>>
+
+PendingSlot(seq) == (seq - 1) % PendingCapacity
+PendingGeneration(seq) == IF SkipPendingGeneration THEN 0 ELSE (seq - 1) \div PendingCapacity
+
+NoStalePendingClaim ==
+  (observedFront > 0 /\ Len(pendingDeque) > 0) =>
+    LET current == Head(pendingDeque)
+    IN (PendingSlot(current) = PendingSlot(observedFront) /\
+        PendingGeneration(current) = PendingGeneration(observedFront)) => current = observedFront
 
 DequeStrictlyOrdered ==
   \A i \in 1..Len(pendingDeque) :
@@ -143,6 +164,7 @@ DequeStrictlyOrdered ==
       i < j => pendingDeque[i] < pendingDeque[j]
 
 TypeOK ==
+  /\ observedFront \in 0..MaxSeq
   /\ admittedSeq \in 0..MaxSeq
   /\ completedSeq \in 0..MaxSeq
   /\ completedSeq <= admittedSeq
