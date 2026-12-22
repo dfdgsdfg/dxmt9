@@ -717,6 +717,38 @@ binary = "dxmt9-tbdr-validator"
 input = "PING\nQUIT\n"
 expected = "PONG"
 
+[[lean_suite]]
+name = "cross_validator"
+lake_targets = ["Dxmt9CrossValidator", "dxmt9-cross-validator"]
+required_files = [
+  "lean-toolchain",
+  "lakefile.lean",
+  "Dxmt9CrossValidator.lean",
+  "Dxmt9CrossValidator/CrossLang.lean",
+  "Dxmt9CrossValidator/ShaderUsageFacts.lean",
+  "Dxmt9CrossValidator/TileEquivProof.lean",
+  "Dxmt9CrossValidator/NegativeControls.lean",
+  "Dxmt9CrossValidator/AxiomAudit.lean",
+  "Dxmt9CrossValidator/Parser.lean",
+  "Dxmt9CrossValidator/ValidatorMain.lean",
+]
+proof_modules = [
+  "Dxmt9CrossValidator/CrossLang.lean",
+  "Dxmt9CrossValidator/ShaderUsageFacts.lean",
+  "Dxmt9CrossValidator/TileEquivProof.lean",
+  "Dxmt9CrossValidator/NegativeControls.lean",
+]
+check_codegen = false
+
+[[lean_suite.axiom_audit]]
+file = "Dxmt9CrossValidator/AxiomAudit.lean"
+min_theorems = 25
+
+[[lean_suite.oracle_smoke]]
+binary = "dxmt9-cross-validator"
+input = "PING\nQUIT\n"
+expected = "PONG"
+
 [[domain]]
 name = "rings"
 spec = "specs/backend/direct-wire-encode/requirements.md"
@@ -782,6 +814,10 @@ lean_modules = [
   "Dxmt9TbdrValidator.LoweringLang",
   "Dxmt9TbdrValidator.LoweringValidator",
   "Dxmt9TbdrValidator.NegativeControls",
+  "Dxmt9CrossValidator.CrossLang",
+  "Dxmt9CrossValidator.ShaderUsageFacts",
+  "Dxmt9CrossValidator.TileEquivProof",
+  "Dxmt9CrossValidator.NegativeControls",
 ]
 tla_domain = "direct_wire"
 generated_headers = ["src/dxmt9/metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"]
@@ -799,9 +835,12 @@ bound_sources = [
   "src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp",
   "src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp",
   "src/dxmt9/metal/dxmt9_tbdr_ps_coord_proof.hpp",
+  "src/dxmt9/metal/dxmt9_tbdr_shader_usage.hpp",
+  "src/dxmt9/metal/dxmt9_cross_validator_client.hpp",
+  "src/dxmt9/metal/dxmt9_cross_validator_client.cpp",
   "src/dxmt9/metal/dxmt9_direct_metal_prefetch.mm",
 ]
-verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-cross-chunk-render-graph-prop-spec", "dxmt9-tbdr-certified-validation-spec"]
+verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-cross-chunk-render-graph-prop-spec", "dxmt9-tbdr-certified-validation-spec", "dxmt9-shader-tbdr-cross-certified-spec"]
 gpu_oracles = ["dxmt9-pass-lowering-differential-oracle-spec", "dxmt9-pass-lowering-certified-gpu-oracle-spec"]
 exclusions = ["Apple Silicon tile-memory driver internals", "arbitrary attachment aliasing"]
 

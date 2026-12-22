@@ -4,6 +4,7 @@
 
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_direct_metal_draw_internal.hpp"
+#include "dxmt9_tbdr_shader_usage.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
@@ -67,172 +68,21 @@ const MetalDirectBackendOps::CachedShaderUsage& MetalDirectBackendOps::resolveSh
     bounds.indexedBool |= usage.hasIndexedBool;
     using namespace translator::detail_;
     using namespace d3d9bc;
-    std::uint32_t samplerMask = 0;
+    const auto tbdrUsage = analyzeShaderUsageForTbdr(module, vertex);
+    result.samplerMask = tbdrUsage.samplerMask;
+    result.readsFfpPs = tbdrUsage.readsFfpPs;
+    result.psWritesDepth = tbdrUsage.psWritesDepth;
+    result.psUsesDiscard = tbdrUsage.psUsesDiscard;
+    result.psWrittenColorMask = tbdrUsage.psWrittenColorMask;
+    result.psTileCoordProofs = tbdrUsage.psTileCoordProofs;
+    result.vertexInputs = tbdrUsage.vertexInputs;
+    result.vsIsDirectNdcPassThrough = tbdrUsage.vsIsDirectNdcPassThrough;
+    result.vsPassthroughTexcoord = tbdrUsage.vsPassthroughTexcoord;
     if (!vertex) {
-      const auto samplers = collectPixelSamplerUsage(module, {});
-      const std::size_t limit = std::min<std::size_t>(samplers.size(), kMaxFragmentSamplers);
-      for (std::size_t s = 0; s < limit; ++s) {
-        if (!samplers[s]) continue;
-        samplerMask |= (1u << s);
-      }
-      std::array<std::uint8_t, 4> writtenColorChans{};
-      std::uint32_t cfDepth = 0u;
-      for (const auto& instruction : module.instructions) {
-        if (instruction.opcode == kD3DSIO_IF || instruction.opcode == kD3DSIO_IFC ||
-            instruction.opcode == kD3DSIO_LOOP || instruction.opcode == kD3DSIO_REP ||
-            instruction.opcode == kD3DSIO_CALL || instruction.opcode == kD3DSIO_CALLNZ) {
-          ++cfDepth;
-        } else if (instruction.opcode == kD3DSIO_ENDIF || instruction.opcode == kD3DSIO_ENDLOOP ||
-                   instruction.opcode == kD3DSIO_ENDREP) {
-          if (cfDepth > 0u) --cfDepth;
-        }
-        if (instruction.opcode == kD3DSIO_TEXBEM || instruction.opcode == kD3DSIO_TEXBEML ||
-            instruction.opcode == kD3DSIO_BEM) {
-          result.readsFfpPs = true;
-        }
-        if (instruction.opcode == kD3DSIO_TEXKILL) {
-          result.psUsesDiscard = true;
-        }
-        if (opcodeWritesFirstOperand(instruction.opcode) && !instruction.operands.empty()) {
-          const auto dst = decodeRegisterRef(instruction.operands[0], module.stage);
-          if (dst.kind == D3DRegisterKind::DepthOut) {
-            result.psWritesDepth = true;
-          } else if (cfDepth == 0u && dst.kind == D3DRegisterKind::ColorOut && dst.index < 4u) {
-            writtenColorChans[dst.index] |=
-                static_cast<std::uint8_t>(decodeWriteMask(instruction.operands[0]) & 0xfu);
-          }
-        }
-      }
-      if (module.major <= 1u) {
-        result.psWrittenColorMask = 1u;
-      } else {
-        for (std::uint8_t c = 0u; c < 4u; ++c) {
-          if (writtenColorChans[c] == 0xfu) {
-            result.psWrittenColorMask |= static_cast<std::uint8_t>(1u << c);
-          }
-        }
-      }
-      result.psTileCoordProofs = analyzePixelShaderTileCoords(module);
       result.psLivenessNoFog = translator::collectTranslatedFragmentVaryingLiveness(module, false);
       result.psLivenessWithFog = translator::collectTranslatedFragmentVaryingLiveness(module, true);
       result.hasPsLiveness = true;
-    } else {
-      std::array<std::int8_t, 16> vsOutSemantic{};
-      vsOutSemantic.fill(-1);  // -2 = POSITION, 0..7 = TEXCOORD[k]
-      bool vsHasControlFlow = false;
-      bool vsPosDirectOk = false;
-      bool vsPosTouched = false;
-      std::array<std::int8_t, 8> vsPassTc{};
-      vsPassTc.fill(-1);  // -1 = unseen, 0..7 = direct input TC, -2 = disqualified
-      for (const auto& instruction : module.instructions) {
-        if (instruction.opcode == kD3DSIO_DCL && instruction.operands.size() >= 2) {
-          const u32 semanticToken = instruction.operands[0];
-          const auto dst = decodeRegisterRef(instruction.operands[1], module.stage);
-          const u32 usage = (semanticToken & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
-          const u32 usageIdx =
-              (semanticToken & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
-          if (dst.kind == D3DRegisterKind::Input && dst.index < 16u) {
-            result.vertexInputs.dclMask |= static_cast<std::uint16_t>(1u << dst.index);
-            result.vertexInputs.usage[dst.index] = static_cast<std::uint8_t>(usage);
-            result.vertexInputs.usageIndex[dst.index] = static_cast<std::uint8_t>(usageIdx);
-            result.vertexInputs.valid = true;
-          } else if (module.major >= 3u && dst.kind == D3DRegisterKind::TexCoordOut &&
-                     dst.index < 16u) {
-            if (usage == kD3DDeclUsagePosition && usageIdx == 0u) {
-              vsOutSemantic[dst.index] = -2;
-            } else if (usage == kD3DDeclUsageTexcoord && usageIdx < 8u) {
-              vsOutSemantic[dst.index] = static_cast<std::int8_t>(usageIdx);
-            }
-          }
-          continue;
-        }
-        if (instruction.opcode == kD3DSIO_IF || instruction.opcode == kD3DSIO_IFC ||
-            instruction.opcode == kD3DSIO_LOOP || instruction.opcode == kD3DSIO_REP ||
-            instruction.opcode == kD3DSIO_CALL || instruction.opcode == kD3DSIO_CALLNZ) {
-          vsHasControlFlow = true;
-        }
-        if (instruction.opcode != kD3DSIO_COMMENT && instruction.opcode != kD3DSIO_PHASE &&
-            instruction.opcode != kD3DSIO_DEF && instruction.opcode != kD3DSIO_DEFI &&
-            instruction.opcode != kD3DSIO_DEFB) {
-          const size_t firstSrc = opcodeWritesFirstOperand(instruction.opcode) ? 1u : 0u;
-          for (size_t i = firstSrc; i < instruction.operands.size(); ++i) {
-            const auto reg = decodeRegisterRef(instruction.operands[i], module.stage);
-            if (reg.kind != D3DRegisterKind::Input) continue;
-            if (i < instruction.relAddrTokens.size() && instruction.relAddrTokens[i] != 0u) {
-              result.vertexInputs.indexedInputRead = true;
-            }
-            if (reg.index < 16u) {
-              result.vertexInputs.readMask |= static_cast<std::uint16_t>(1u << reg.index);
-            }
-          }
-          if (opcodeWritesFirstOperand(instruction.opcode) && !instruction.operands.empty()) {
-            const u32 dstTok = instruction.operands[0];
-            const auto dst = decodeRegisterRef(dstTok, module.stage);
-            const bool isPosOut = (dst.kind == D3DRegisterKind::RastOut && dst.index == 0u) ||
-                                  (module.major >= 3u && dst.kind == D3DRegisterKind::TexCoordOut &&
-                                   dst.index < 16u && vsOutSemantic[dst.index] == -2);
-            std::int8_t outTc = -1;
-            if (module.major < 3u && dst.kind == D3DRegisterKind::TexCoordOut && dst.index < 8u) {
-              outTc = static_cast<std::int8_t>(dst.index);
-            } else if (module.major >= 3u && dst.kind == D3DRegisterKind::TexCoordOut &&
-                       dst.index < 16u && vsOutSemantic[dst.index] >= 0) {
-              outTc = vsOutSemantic[dst.index];
-            }
-            if (isPosOut) {
-              bool ok = false;
-              if (!vsPosTouched && instruction.opcode == kD3DSIO_MOV &&
-                  instruction.operands.size() >= 2u && decodeDestModifier(dstTok) == 0u &&
-                  (decodeWriteMask(dstTok) & 0xfu) == 0xfu) {
-                const u32 srcTok = instruction.operands[1];
-                const auto src = decodeRegisterRef(srcTok, module.stage);
-                const auto swiz = decodeSwizzle(srcTok);
-                if (src.kind == D3DRegisterKind::Input && src.index < 16u &&
-                    (result.vertexInputs.dclMask & (1u << src.index)) != 0u &&
-                    result.vertexInputs.usage[src.index] == kD3DDeclUsagePosition &&
-                    result.vertexInputs.usageIndex[src.index] == 0u &&
-                    decodeSourceModifier(srcTok) == 0u && swiz[0] == 0u && swiz[1] == 1u &&
-                    swiz[2] == 2u && swiz[3] == 3u) {
-                  ok = true;
-                }
-              }
-              vsPosTouched = true;
-              vsPosDirectOk = ok;
-            } else if (outTc >= 0 && outTc < 8) {
-              bool ok = false;
-              std::int8_t srcTc = -1;
-              if (vsPassTc[outTc] == -1 && instruction.opcode == kD3DSIO_MOV &&
-                  instruction.operands.size() >= 2u && decodeDestModifier(dstTok) == 0u &&
-                  (decodeWriteMask(dstTok) & 0x3u) == 0x3u) {
-                const u32 srcTok = instruction.operands[1];
-                const auto src = decodeRegisterRef(srcTok, module.stage);
-                const auto swiz = decodeSwizzle(srcTok);
-                if (src.kind == D3DRegisterKind::Input && src.index < 16u &&
-                    (result.vertexInputs.dclMask & (1u << src.index)) != 0u &&
-                    result.vertexInputs.usage[src.index] == kD3DDeclUsageTexcoord &&
-                    result.vertexInputs.usageIndex[src.index] < 8u &&
-                    decodeSourceModifier(srcTok) == 0u && swiz[0] == 0u && swiz[1] == 1u) {
-                  srcTc = static_cast<std::int8_t>(result.vertexInputs.usageIndex[src.index]);
-                  ok = true;
-                }
-              }
-              vsPassTc[outTc] = ok ? srcTc : static_cast<std::int8_t>(-2);
-            }
-          }
-        }
-        if (!isTextureSampleOpcode(instruction.opcode)) continue;
-        const u32 s = textureSamplerIndex(instruction, module.stage);
-        if (s < kMaxVertexTextureSamplers) samplerMask |= (1u << (kVertexTextureSampler0 + s));
-      }
-      if (!vsHasControlFlow && !result.vertexInputs.indexedInputRead && samplerMask == 0u &&
-          vsPosDirectOk) {
-        result.vsIsDirectNdcPassThrough = true;
-        for (std::size_t t = 0u; t < 8u; ++t) {
-          result.vsPassthroughTexcoord[t] =
-              (vsPassTc[t] >= 0) ? vsPassTc[t] : static_cast<std::int8_t>(-1);
-        }
-      }
     }
-    result.samplerMask = samplerMask;
     std::array<bool, 256> defFloat{};
     std::array<bool, 16> defInt{};
     std::array<bool, 16> defBool{};

@@ -89,6 +89,7 @@ dxmt9_runtime_srcs = files(
   'metal/dxmt9_direct_encode_state.cpp',
   'metal/dxmt9_tbdr_lowering_trace.cpp',
   'metal/dxmt9_tbdr_validator_client.cpp',
+  'metal/dxmt9_cross_validator_client.cpp',
   'metal/dxmt9_command_queue.mm',
   'metal/dxmt9_direct_wire_storage.cpp',
   'metal/dxmt9_direct_encode_queue.cpp',

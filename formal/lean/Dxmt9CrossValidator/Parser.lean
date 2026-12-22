@@ -1,0 +1,156 @@
+import Dxmt9CrossValidator.ShaderUsageFacts
+import Dxmt9D3dbcValidator.Parser
+import Dxmt9TbdrValidator.Parser
+
+/-!
+# Certified Cross-Domain Parser (`Dxmt9CrossValidator.Parser`)
+
+Parses `CROSS_TRACE_V1` bundles wrapping any subset of existing certified
+wire formats (`BEGIN_D3DBC`..`END_D3DBC`, `BEGIN_SERIAL_IR`..`END_SERIAL_IR`,
+`BEGIN_ABI`..`END_ABI`, `BEGIN_AIR_TRACE`..`END_AIR_TRACE`, `BEGIN_MSL`..`END_MSL`,
+`BEGIN_LOWERING`..`END_LOWERING`, `BEGIN_PS_COORD`..`END_PS_COORD`,
+`BEGIN_FUSION`..`END_FUSION`).
+-/
+
+namespace Dxmt9CrossValidator
+
+open Dxmt9AirValidator
+open Dxmt9MslValidator
+open Dxmt9D3dbcValidator
+open Dxmt9TbdrValidator
+
+private def splitToks (s : String) : List String :=
+  (s.splitOn " ").filter (fun t => !t.isEmpty)
+
+private def parseIntTok (tok : String) : Except String Int :=
+  match tok.toInt? with
+  | some v => .ok v
+  | none => .error s!"expected int, got '{tok}'"
+
+private def collectUntil (endTag : String) (lines : List String) :
+    Except String (List String × List String) :=
+  let rec go (acc : Array String) : List String → Except String (List String × List String)
+    | [] => .error s!"missing {endTag}"
+    | ln :: rest =>
+      if ln == endTag then .ok (acc.toList, rest)
+      else go (acc.push ln) rest
+  go #[] lines
+
+def parseCrossTraceV1 (rawLines : List String) : Except String CrossBundle := do
+  let lines := rawLines.filter (fun s => !s.trimAscii.toString.isEmpty)
+  match lines with
+  | "CROSS_TRACE_V1" :: rest0 =>
+    let mut b : CrossBundle := {}
+    let mut rem := rest0
+    while !rem.isEmpty do
+      match rem with
+      | [] => break
+      | ln :: tl =>
+        rem := tl
+        match splitToks ln with
+        | ["USAGE", isVsTok, sampTok, discTok, wdTok, cwmTok, vsPassTok, fragDepthTok,
+           t0, t1, t2, t3, t4, t5, t6, t7, pairCntTok] =>
+          let isVs ← parseBoolTok isVsTok
+          let samplerMask ← parseNatTok sampTok
+          let psUsesDiscard ← parseBoolTok discTok
+          let psWritesDepth ← parseBoolTok wdTok
+          let psWrittenColorMask ← parseNatTok cwmTok
+          let vsIsDirectNdcPassThrough ← parseBoolTok vsPassTok
+          let fragmentlessDepthOnly ← parseBoolTok fragDepthTok
+          let tc : List Int := [
+            ← parseIntTok t0, ← parseIntTok t1, ← parseIntTok t2, ← parseIntTok t3,
+            ← parseIntTok t4, ← parseIntTok t5, ← parseIntTok t6, ← parseIntTok t7
+          ]
+          let pc ← parseNatTok pairCntTok
+          if pc != 0 then throw "USAGE inline pair count must match trailing tokens"
+          b := { b with usageClaim := {
+            isVs, samplerMask, psUsesDiscard, psWritesDepth, psWrittenColorMask,
+            vsIsDirectNdcPassThrough, vsPassthroughTexcoord := tc,
+            fusedTilePairs := [], fragmentlessDepthOnly } }
+        | "USAGE" :: isVsTok :: sampTok :: discTok :: wdTok :: cwmTok :: vsPassTok :: fragDepthTok ::
+          t0 :: t1 :: t2 :: t3 :: t4 :: t5 :: t6 :: t7 :: pairCntTok :: pToks =>
+          let isVs ← parseBoolTok isVsTok
+          let samplerMask ← parseNatTok sampTok
+          let psUsesDiscard ← parseBoolTok discTok
+          let psWritesDepth ← parseBoolTok wdTok
+          let psWrittenColorMask ← parseNatTok cwmTok
+          let vsIsDirectNdcPassThrough ← parseBoolTok vsPassTok
+          let fragmentlessDepthOnly ← parseBoolTok fragDepthTok
+          let tc : List Int := [
+            ← parseIntTok t0, ← parseIntTok t1, ← parseIntTok t2, ← parseIntTok t3,
+            ← parseIntTok t4, ← parseIntTok t5, ← parseIntTok t6, ← parseIntTok t7
+          ]
+          let pc ← parseNatTok pairCntTok
+          let fusedTilePairs ← parsePairs pc pToks
+          b := { b with usageClaim := {
+            isVs, samplerMask, psUsesDiscard, psWritesDepth, psWrittenColorMask,
+            vsIsDirectNdcPassThrough, vsPassthroughTexcoord := tc,
+            fusedTilePairs, fragmentlessDepthOnly } }
+        | "TBDR_CTX" :: cwmTok :: foCTok :: foDTok :: nPhysTok ::
+          lp0 :: lp1 :: lp2 :: lp3 :: lp4 :: lp5 :: lp6 :: lp7 ::
+          boundMaskTok :: extMaskTok :: hasDsTok :: tpCntTok :: tpToks =>
+          let colorWriteMask ← parseNatTok cwmTok
+          let fullOverColorMask ← parseNatTok foCTok
+          let fullOverDepth ← parseBoolTok foDTok
+          let physColorCount ← parseNatTok nPhysTok
+          let logToPhys : List Nat := [
+            ← parseNatTok lp0, ← parseNatTok lp1, ← parseNatTok lp2, ← parseNatTok lp3,
+            ← parseNatTok lp4, ← parseNatTok lp5, ← parseNatTok lp6, ← parseNatTok lp7
+          ]
+          let boundSampledTexMask ← parseNatTok boundMaskTok
+          let extSampledMask ← parseNatTok extMaskTok
+          let hasDepthOrStencil ← parseBoolTok hasDsTok
+          let tpCnt ← parseNatTok tpCntTok
+          if tpToks.length != tpCnt then throw "TBDR_CTX tileReadPhys length mismatch"
+          let tileReadPhys := (← parseNatArray tpToks).toList
+          b := { b with tbdrCtx := {
+            colorWriteMask, fullOverColorMask, fullOverDepth, physColorCount,
+            logToPhys, tileReadPhys, boundSampledTexMask, extSampledMask, hasDepthOrStencil } }
+        | ["DRAW_REF", oidTok, spTok] =>
+          b := { b with drawOpId := ← parseOptNatTok oidTok, subpassIdx := ← parseOptNatTok spTok }
+        | ["BEGIN_SERIAL_IR"] =>
+          let (sub, rest') ← collectUntil "END_SERIAL_IR" rem
+          let (sIr, tail) ← parseIrModuleLines sub
+          if !tail.isEmpty then throw s!"unexpected trailing lines in SERIAL_IR: {tail.length}"
+          b := { b with serialIr := some sIr }
+          rem := rest'
+        | ["BEGIN_D3DBC"] =>
+          let (sub, rest') ← collectUntil "END_D3DBC" rem
+          let dt ← parseLowerTraceV1 sub
+          b := { b with d3dbcTrace := some dt }
+          rem := rest'
+        | ["BEGIN_ABI"] =>
+          let (sub, rest') ← collectUntil "END_ABI" rem
+          let abt ← parseAbiTraceV1 sub
+          b := { b with abiTrace := some abt }
+          rem := rest'
+        | ["BEGIN_AIR_TRACE"] =>
+          let (sub, rest') ← collectUntil "END_AIR_TRACE" rem
+          let at' ← parseTraceV1 sub
+          b := { b with airTrace := some at' }
+          rem := rest'
+        | ["BEGIN_MSL"] =>
+          let (sub, rest') ← collectUntil "END_MSL" rem
+          let mt ← parseMslTraceV1 sub
+          b := { b with mslTrace := some mt }
+          rem := rest'
+        | ["BEGIN_LOWERING"] =>
+          let (sub, rest') ← collectUntil "END_LOWERING" rem
+          let lt ← parseLoweringTraceV1 sub
+          b := { b with loweringTrace := some lt }
+          rem := rest'
+        | ["BEGIN_PS_COORD"] =>
+          let (sub, rest') ← collectUntil "END_PS_COORD" rem
+          let pct ← parsePsCoordTraceV1 sub
+          b := { b with psCoordTrace := some pct }
+          rem := rest'
+        | ["BEGIN_FUSION"] =>
+          let (sub, rest') ← collectUntil "END_FUSION" rem
+          let ft ← parseFusionTraceV1 sub
+          b := { b with fusionTrace := some ft }
+          rem := rest'
+        | other => throw s!"invalid CROSS_TRACE_V1 line: {other}"
+    return b
+  | _ => throw "expected CROSS_TRACE_V1 header"
+
+end Dxmt9CrossValidator

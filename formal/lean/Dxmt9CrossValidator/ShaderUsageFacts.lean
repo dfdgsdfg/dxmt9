@@ -1,0 +1,508 @@
+import Dxmt9CrossValidator.CrossLang
+import Dxmt9Semantics.D3dbcSemantics
+
+/-!
+# Shader ↔ TBDR Static Fact Extractors & Cross-Bundle Validator (`Dxmt9CrossValidator.ShaderUsageFacts`)
+
+Independently extracts discard, depth-write, unconditional color-write,
+sampler, VS passthrough, and `[[color(k)]]` tile-binding facts directly from
+`IrModule`, `DecodedD3dbc`, `AirModule`, `MslAbiDecl`, and `LoweringTrace`,
+and validates cross-domain agreement across all present artifacts.
+-/
+
+namespace Dxmt9CrossValidator
+
+open Dxmt9AirValidator
+open Dxmt9MslValidator
+open Dxmt9D3dbcValidator
+open Dxmt9TbdrValidator
+open Dxmt9Semantics.D3dbc
+
+-- ── Pure SSA IR Static Fact Extractors ───────────────────────────────────────
+
+def irMayDiscard (m : IrModule) : Bool :=
+  m.insts.toList.any fun inst =>
+    !inst.dead && match inst.payload with
+      | .discard _ => true
+      | _ => false
+
+def irOutputIsDepth (m : IrModule) (o : IrOutputInfo) : Bool :=
+  !m.isVs && o.ty.scalar == .float32 && o.ty.lanes == 1
+
+def irWritesDepth (m : IrModule) : Bool :=
+  !m.isVs && m.insts.toList.any fun inst =>
+    !inst.dead && match inst.payload with
+      | .storeOutput outId _ =>
+        match m.outputs[outId]? with
+        | some o => irOutputIsDepth m o
+        | none => false
+      | _ => false
+
+def irLiveExternalSamplerMask (m : IrModule) : Nat :=
+  m.insts.toList.foldl (fun acc inst =>
+    if inst.dead then acc
+    else match inst.payload with
+      | .sampleTex sid _ _ _ _ _ _ _ =>
+        match m.samplers[sid]? with
+        | some sd =>
+          if sd.fusedTileSlot.isNone then acc ||| irSamplerBit m.isVs sd.index else acc
+        | none => acc
+      | _ => acc) 0
+
+def irAllLiveSamplerMask (m : IrModule) : Nat :=
+  m.insts.toList.foldl (fun acc inst =>
+    if inst.dead then acc
+    else match inst.payload with
+      | .sampleTex sid _ _ _ _ _ _ _ =>
+        match m.samplers[sid]? with
+        | some sd => acc ||| irSamplerBit m.isVs sd.index
+        | none => acc
+      | _ => acc) 0
+
+def irColorOutputCount (m : IrModule) : Nat :=
+  m.outputs.toList.foldl (fun acc o =>
+    if !m.isVs && o.ty.lanes == 4 && (o.ty.scalar == .float32 || o.ty.scalar == .float16) &&
+       o.outFieldIdx < 4 then
+      max acc (o.outFieldIdx + 1)
+    else acc) 0
+
+-- ── Pure D3DBC Static Fact Extractors (SSOT `Dxmt9Semantics.D3dbc`) ─────────
+
+def d3dbcPsUsesDiscard (prog : DecodedD3dbc) : Bool :=
+  !prog.isVs && prog.insts.toList.any (fun inst => inst.opcode == 65)
+
+def d3dbcPsWritesDepth (prog : DecodedD3dbc) : Bool :=
+  !prog.isVs && prog.insts.toList.any fun inst =>
+    d3dbcOpcodeWritesFirstOperand inst.opcode &&
+    match inst.operands[0]? with
+    | some dstTok =>
+      d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) false == 9
+    | none => false
+
+private def updateChanAt (xs : List Nat) (idx mask : Nat) : List Nat :=
+  match idx with
+  | 0 => [xs.getD 0 0 ||| mask, xs.getD 1 0, xs.getD 2 0, xs.getD 3 0]
+  | 1 => [xs.getD 0 0, xs.getD 1 0 ||| mask, xs.getD 2 0, xs.getD 3 0]
+  | 2 => [xs.getD 0 0, xs.getD 1 0, xs.getD 2 0 ||| mask, xs.getD 3 0]
+  | 3 => [xs.getD 0 0, xs.getD 1 0, xs.getD 2 0, xs.getD 3 0 ||| mask]
+  | _ => xs
+
+private def isD3dbcBlockEnter (op : Nat) : Bool :=
+  op == 40 || op == 41 || op == 27 || op == 38 || op == 25 || op == 26
+
+private def isD3dbcBlockExit (op : Nat) : Bool :=
+  op == 43 || op == 29 || op == 39
+
+private def isD3dbcEarlyExit (op : Nat) : Bool :=
+  op == 28 || op == 44 || op == 45 || op == 96
+
+def d3dbcPsUncondFullColorMask (prog : DecodedD3dbc) : Nat :=
+  if prog.isVs then 0
+  else if prog.major <= 1 then 1
+  else
+    let (_, _, chans) := prog.insts.toList.foldl (fun (st : Nat × Bool × List Nat) inst =>
+      let (cfDepth, stopped, ch) := st
+      let cf' :=
+        if isD3dbcBlockEnter inst.opcode then cfDepth + 1
+        else if isD3dbcBlockExit inst.opcode then (if cfDepth > 0 then cfDepth - 1 else 0)
+        else cfDepth
+      let stopped' :=
+        stopped || inst.opcode == 30 || (cfDepth == 0 && isD3dbcEarlyExit inst.opcode)
+      let ch' :=
+        if !stopped && cfDepth == 0 && !inst.predicated && d3dbcOpcodeWritesFirstOperand inst.opcode then
+          match inst.operands[0]? with
+          | some dstTok =>
+            let kind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) false
+            let idx := d3dbcDecodeRegisterIndex dstTok.toNat
+            if kind == 8 && idx < 4 then
+              updateChanAt ch idx (d3dbcDecodeWriteMask dstTok.toNat &&& 0xf)
+            else ch
+          | none => ch
+        else ch
+      (cf', stopped', ch')) (0, false, [0, 0, 0, 0])
+    (List.range 4).foldl (fun acc c =>
+      if chans.getD c 0 == 0xf then acc ||| (1 <<< c) else acc) 0
+
+private def setIntAt (xs : List Int) (idx : Nat) (v : Int) : List Int :=
+  (List.range xs.length).map fun i => if i == idx then v else xs.getD i (-1)
+
+private def isD3dbcVsRejectCtrl (op : Nat) : Bool :=
+  isD3dbcBlockEnter op || op == 30 || isD3dbcEarlyExit op
+
+private def isD3dbcIgnoredMeta (op : Nat) : Bool :=
+  op == 0xfffe || op == 0xfffd || op == 81 || op == 48 || op == 47
+
+private def isIdentitySwizzle4 (tok : Nat) : Bool :=
+  d3dbcDecodeSwizzleLane tok 0 == 0 &&
+  d3dbcDecodeSwizzleLane tok 1 == 1 &&
+  d3dbcDecodeSwizzleLane tok 2 == 2 &&
+  d3dbcDecodeSwizzleLane tok 3 == 3
+
+private def isIdentitySwizzle2 (tok : Nat) : Bool :=
+  d3dbcDecodeSwizzleLane tok 0 == 0 &&
+  d3dbcDecodeSwizzleLane tok 1 == 1
+
+private structure VsPassAcc where
+  inDclMask : Nat := 0
+  inUsage : List Nat := List.replicate 16 0
+  inUsageIdx : List Nat := List.replicate 16 0
+  outSemantic : List Int := List.replicate 16 (-1)
+  hasControlFlow : Bool := false
+  hasIndexedInput : Bool := false
+  hasSampler : Bool := false
+  posTouched : Bool := false
+  posDirectOk : Bool := false
+  passTc : List Int := List.replicate 8 (-1)
+
+private def setNatAt16 (xs : List Nat) (idx v : Nat) : List Nat :=
+  (List.range xs.length).map fun i => if i == idx then v else xs.getD i 0
+
+def d3dbcVsPassthroughFacts (prog : DecodedD3dbc) : Bool × List Int :=
+  if !prog.isVs then (false, List.replicate 8 (-1))
+  else
+    let acc := prog.insts.toList.foldl (fun (st : VsPassAcc) inst =>
+      if inst.opcode == 31 then
+        match inst.operands[0]?, inst.operands[1]? with
+        | some semTok, some dstTok =>
+          let kind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) true
+          let idx := d3dbcDecodeRegisterIndex dstTok.toNat
+          let usage := semTok.toNat &&& 0xf
+          let usageIdx := (semTok.toNat >>> 16) &&& 0xf
+          if kind == 1 && idx < 16 then
+            { st with
+              inDclMask := st.inDclMask ||| (1 <<< idx)
+              inUsage := setNatAt16 st.inUsage idx usage
+              inUsageIdx := setNatAt16 st.inUsageIdx idx usageIdx }
+          else if prog.major >= 3 && kind == 6 && idx < 16 then
+            if usage == 0 && usageIdx == 0 then
+              { st with outSemantic := setIntAt st.outSemantic idx (-2) }
+            else if usage == 5 && usageIdx < 8 then
+              { st with outSemantic := setIntAt st.outSemantic idx (usageIdx : Int) }
+            else st
+          else st
+        | _, _ => st
+      else
+        let cf' := st.hasControlFlow || inst.predicated || isD3dbcVsRejectCtrl inst.opcode
+        let samp' := st.hasSampler || d3dbcIsTextureSampleOpcode inst.opcode
+        if isD3dbcIgnoredMeta inst.opcode then
+          { st with hasControlFlow := cf', hasSampler := samp' }
+        else
+          let firstSrc := if d3dbcOpcodeWritesFirstOperand inst.opcode then 1 else 0
+          let idxIn' := st.hasIndexedInput || (List.range inst.operands.size).any fun i =>
+            if i < firstSrc then false
+            else match inst.operands[i]? with
+              | some opTok =>
+                let kind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType opTok.toNat) true
+                let rel := inst.relAddrTokens.getD i 0
+                kind == 1 && rel != 0
+              | none => false
+          let st1 := { st with hasControlFlow := cf', hasSampler := samp', hasIndexedInput := idxIn' }
+          if d3dbcOpcodeWritesFirstOperand inst.opcode then
+            match inst.operands[0]? with
+            | none => st1
+            | some dstTok =>
+              let dKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) true
+              let dIdx := d3dbcDecodeRegisterIndex dstTok.toNat
+              let isPosOut :=
+                (dKind == 4 && dIdx == 0) ||
+                (prog.major >= 3 && dKind == 6 && dIdx < 16 && st1.outSemantic.getD dIdx (-1) == -2)
+              let outTc : Int :=
+                if prog.major < 3 && dKind == 6 && dIdx < 8 then (dIdx : Int)
+                else if prog.major >= 3 && dKind == 6 && dIdx < 16 && st1.outSemantic.getD dIdx (-1) >= 0 then
+                  st1.outSemantic.getD dIdx (-1)
+                else -1
+              if isPosOut then
+                let ok :=
+                  !st1.posTouched && inst.opcode == 1 && inst.operands.size >= 2 &&
+                  d3dbcDecodeDestModifier dstTok.toNat == 0 &&
+                  (d3dbcDecodeWriteMask dstTok.toNat &&& 0xf) == 0xf &&
+                  match inst.operands[1]? with
+                  | some srcTok =>
+                    let sKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType srcTok.toNat) true
+                    let sIdx := d3dbcDecodeRegisterIndex srcTok.toNat
+                    sKind == 1 && sIdx < 16 && hasBit st1.inDclMask sIdx &&
+                    st1.inUsage.getD sIdx 0 == 0 && st1.inUsageIdx.getD sIdx 0 == 0 &&
+                    d3dbcDecodeSourceModifier srcTok.toNat == 0 &&
+                    isIdentitySwizzle4 srcTok.toNat
+                  | none => false
+                { st1 with posTouched := true, posDirectOk := ok }
+              else if outTc >= 0 && outTc < 8 then
+                let ot := outTc.toNat
+                let nextVal : Int :=
+                  if st1.passTc.getD ot (-1) == -1 && inst.opcode == 1 && inst.operands.size >= 2 &&
+                     d3dbcDecodeDestModifier dstTok.toNat == 0 &&
+                     (d3dbcDecodeWriteMask dstTok.toNat &&& 0x3) == 0x3 then
+                    match inst.operands[1]? with
+                    | some srcTok =>
+                      let sKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType srcTok.toNat) true
+                      let sIdx := d3dbcDecodeRegisterIndex srcTok.toNat
+                      let sUIdx := st1.inUsageIdx.getD sIdx 0
+                      if sKind == 1 && sIdx < 16 && hasBit st1.inDclMask sIdx &&
+                         st1.inUsage.getD sIdx 0 == 5 && sUIdx < 8 &&
+                         d3dbcDecodeSourceModifier srcTok.toNat == 0 &&
+                         isIdentitySwizzle2 srcTok.toNat then
+                        (sUIdx : Int)
+                      else -2
+                    | none => -2
+                  else -2
+                { st1 with passTc := setIntAt st1.passTc ot nextVal }
+              else st1
+          else st1) {}
+    if !acc.hasControlFlow && !acc.hasIndexedInput && !acc.hasSampler && acc.posDirectOk then
+      (true, acc.passTc.map fun v => if v >= 0 then v else -1)
+    else
+      (false, List.replicate 8 (-1))
+
+-- ── Cross-Domain Tile Slot & Binding Checkers ────────────────────────────────
+
+def airTileSlotsOf (params : Array AirParamRole) : List Nat :=
+  params.toList.filterMap fun
+    | .tileColor k => some k
+    | _ => none
+
+def checkAirTileBindings (air : AirModule) (pairs : List (Nat × Nat)) : Bool :=
+  listNodupB (airTileSlotsOf air.params) &&
+  pairs.all (fun (s, k) =>
+    s < 16 && k < 8 &&
+    air.params.toList.any (fun p => p == .tileColor k) &&
+    !air.params.toList.any (fun
+      | .texture idx _ _ _ _ => idx == s
+      | _ => false)) &&
+  air.params.toList.all (fun
+    | .tileColor k => pairs.any (fun (_, k') => k' == k)
+    | _ => true)
+
+private def mslTileSlotsOf (params : Array MslParamBinding) : List Nat :=
+  params.toList.filterMap fun
+    | .tile _ k => some k
+    | _ => none
+
+def checkMslTileBindings (decl : MslAbiDecl) (pairs : List (Nat × Nat)) : Bool :=
+  listNodupB (mslTileSlotsOf decl.params) &&
+  pairs.all (fun (s, k) =>
+    s < 16 && k < 8 && k >= decl.colorOutputCount &&
+    decl.params.toList.any (fun
+      | .tile s' k' => s' == s && k' == k
+      | _ => false) &&
+    !decl.params.toList.any (fun
+      | .tex idx _ _ _ _ => idx == s
+      | _ => false)) &&
+  decl.params.toList.all (fun
+    | .tile s k => pairs.contains (s, k)
+    | _ => true)
+
+def checkTbdrTileBindings (ctx : TbdrDrawCrossContext) (pairs : List (Nat × Nat)) : Bool :=
+  pairs.all fun (s, k) =>
+    if s >= 16 || k >= ctx.logToPhys.length then false
+    else
+      let p := getNatAt ctx.logToPhys k 255
+      p < ctx.physColorCount &&
+      ctx.tileReadPhys.contains p &&
+      !(List.range 4).any (fun w => hasBit ctx.colorWriteMask w && getNatAt ctx.logToPhys w 255 == p) &&
+      !hasBit ctx.extSampledMask s
+
+structure ActiveLoweringDraw where
+  physColorCount : Nat
+  logToPhys : List Nat
+  tileReadPhys : List Nat
+  shaderTileInputs : Option (List (Nat × Nat))
+  deriving Repr, DecidableEq, Inhabited
+
+private def findMetal4DrawAux (opId : Nat) (openFlag : Bool) (nPhys : Nat)
+    (lp tp : List Nat) : List Metal4Op → Option ActiveLoweringDraw
+  | [] => none
+  | .openPass cols _ initLp :: rest =>
+    findMetal4DrawAux opId true cols.length initLp [] rest
+  | .setSubpassMap lp' tp' :: rest =>
+    findMetal4DrawAux opId openFlag nPhys lp' tp' rest
+  | .closePass _ _ _ :: rest =>
+    findMetal4DrawAux opId false 0 [] [] rest
+  | .draw id _ _ _ _ _ _ _ _ _ _ _ sti :: rest =>
+    if openFlag && id == opId then
+      some { physColorCount := nPhys, logToPhys := lp, tileReadPhys := tp, shaderTileInputs := sti }
+    else
+      findMetal4DrawAux opId openFlag nPhys lp tp rest
+  | _ :: rest =>
+    findMetal4DrawAux opId openFlag nPhys lp tp rest
+
+def findMetal4DrawAndState (tr : LoweringTrace) (opId : Nat) : Option ActiveLoweringDraw :=
+  findMetal4DrawAux opId false 0 [] [] tr.metal4Ops
+
+def findD3d9DrawById (tr : LoweringTrace) (opId : Nat) : Option (Option FullscreenWitness) :=
+  match tr.d3d9Ops.find? (fun
+    | .draw id _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => id == opId
+    | _ => false) with
+  | some (.draw _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ fw) => some fw
+  | _ => none
+
+-- ── Master Executable Cross-Validator ────────────────────────────────────────
+
+def primaryIrOf (b : CrossBundle) : Option IrModule :=
+  match b.airTrace, b.mslTrace, b.abiTrace, b.d3dbcTrace with
+  | some at', _, _, _ => some at'.preIr
+  | none, some mt, _, _ => some mt.ir
+  | none, none, some abt, _ => some abt.postIr
+  | none, none, none, some dt => some dt.ir
+  | none, none, none, none => none
+
+def checkSubValidators (b : CrossBundle) : Except String Unit :=
+  match (match b.d3dbcTrace with
+         | some dt => validateD3dbcToIrWithReason dt
+         | none => .ok ()) with
+  | .error e => .error e
+  | .ok () =>
+  match (match b.abiTrace with
+         | some abt =>
+           validateRuntimeAbiWithReason abt.mode abt.cfg abt.preIr abt.midIr abt.postIr
+             abt.abi abt.abiWitness abt.optWitness
+         | none => .ok ()) with
+  | .error e => .error e
+  | .ok () =>
+  match (match b.airTrace with
+         | some at' => validateIrToAirWithReason at'.mode at'.preIr at'.expIr at'.air at'.witness
+         | none => .ok ()) with
+  | .error e => .error e
+  | .ok () =>
+  match (match b.mslTrace with
+         | some mt => validateIrToMslWithReason mt.mode mt.ir mt.prog
+         | none => .ok ()) with
+  | .error e => .error e
+  | .ok () =>
+  match (match b.loweringTrace with
+         | some lt => validateTbdrLoweringWithReason lt
+         | none => .ok ()) with
+  | .error e => .error e
+  | .ok () =>
+  match (match b.psCoordTrace with
+         | some pct => validatePsCoordWithReason pct
+         | none => .ok ()) with
+  | .error e => .error e
+  | .ok () =>
+  match b.fusionTrace with
+  | some ft => validateFusionWithReason ft
+  | none => .ok ()
+
+def validateCrossChecks (b : CrossBundle) (irPrimary : IrModule) : Except String Unit :=
+  let u := b.usageClaim
+  let tc := b.tbdrCtx
+  let extMask := irLiveExternalSamplerMask irPrimary
+  let allMask := irAllLiveSamplerMask irPrimary
+  if irPrimary.isVs != u.isVs then
+    .error "cross: primary IR stage mismatches usageClaim.isVs"
+  else if (match b.serialIr with
+           | some sIr => !irFusedReplacementValid sIr irPrimary u.fusedTilePairs
+           | none => false) then
+    .error "cross: serialIr -> primaryIr fused tile replacement invalid"
+  else if irMayDiscard irPrimary &&
+          (!u.psUsesDiscard || tc.fullOverColorMask != 0 || tc.fullOverDepth || u.fragmentlessDepthOnly) then
+    .error "cross: discard-capable IR violates usageClaim/fullOver/fragmentless guard"
+  else if irWritesDepth irPrimary && (!u.psWritesDepth || u.fragmentlessDepthOnly) then
+    .error "cross: depth-writing IR violates usageClaim/fragmentless guard"
+  else if (extMask &&& u.samplerMask) != extMask then
+    .error "cross: usageClaim.samplerMask omits live external IR sampler"
+  else if (allMask &&& u.samplerMask) != allMask then
+    .error "cross: usageClaim.samplerMask omits live IR sampler"
+  else if u.fragmentlessDepthOnly &&
+          (u.isVs || tc.colorWriteMask != 0 || !tc.hasDepthOrStencil ||
+           irMayDiscard irPrimary || irWritesDepth irPrimary || !(irFusedTilePairs irPrimary).isEmpty) then
+    .error "cross: fragmentlessDepthOnly violates TBDR or shader invariants"
+  else if !pairListEqSet (irFusedTilePairs irPrimary) u.fusedTilePairs then
+    .error "cross: primary IR fusedTilePairs mismatch usageClaim"
+  else if !checkTbdrTileBindings tc u.fusedTilePairs then
+    .error "cross: TBDR draw context tile bindings invalid"
+  else if (match b.airTrace with
+           | some at' =>
+             !pairListEqSet (irFusedTilePairs at'.preIr) u.fusedTilePairs ||
+             !checkAirTileBindings at'.air u.fusedTilePairs ||
+             (irMayDiscard at'.preIr && !u.psUsesDiscard) ||
+             (irWritesDepth at'.preIr && !u.psWritesDepth)
+           | none => false) then
+    .error "cross: AIR trace cross-binding mismatch"
+  else if (match b.mslTrace with
+           | some mt =>
+             !pairListEqSet (irFusedTilePairs mt.ir) u.fusedTilePairs ||
+             !checkMslTileBindings mt.prog.abi u.fusedTilePairs ||
+             (mt.prog.abi.writesDepth && !u.psWritesDepth) ||
+             (irMayDiscard mt.ir && !u.psUsesDiscard)
+           | none => false) then
+    .error "cross: MSL trace cross-binding mismatch"
+  else if (match b.abiTrace with
+           | some abt =>
+             !pairListEqSet abt.cfg.fusedTilePairs u.fusedTilePairs ||
+             ((abt.abi.halfSampleSafeMask &&& fusedTileMaskOf u.fusedTilePairs) != 0)
+           | none => false) then
+    .error "cross: ABI trace cross-binding mismatch"
+  else if (match b.d3dbcTrace with
+           | some dt =>
+             if dt.cppDecoded.isVs != u.isVs then true
+             else if !u.isVs then
+               (d3dbcPsUsesDiscard dt.cppDecoded && !u.psUsesDiscard) ||
+               (d3dbcPsWritesDepth dt.cppDecoded && !u.psWritesDepth) ||
+               ((u.psWrittenColorMask &&& d3dbcPsUncondFullColorMask dt.cppDecoded) != u.psWrittenColorMask)
+             else
+               let (vsPass, vsTc) := d3dbcVsPassthroughFacts dt.cppDecoded
+               (u.vsIsDirectNdcPassThrough && !vsPass) ||
+               !(List.range 8).all fun t =>
+                 let claimed := u.vsPassthroughTexcoord.getD t (-1)
+                 if claimed >= 0 then claimed == vsTc.getD t (-1) else true
+           | none => false) then
+    .error "cross: D3DBC usage facts mismatch usageClaim"
+  else if (match b.loweringTrace, b.drawOpId with
+           | some lt, some oid =>
+             let m4Bad := match findMetal4DrawAndState lt oid with
+               | none => true
+               | some ad =>
+                 match ad.shaderTileInputs with
+                 | none => true
+                 | some sti =>
+                   !pairListEqSet sti u.fusedTilePairs ||
+                   ad.physColorCount != tc.physColorCount ||
+                   !(List.range 8).all (fun l => getNatAt ad.logToPhys l 255 == getNatAt tc.logToPhys l 255) ||
+                   !ad.tileReadPhys.all (tc.tileReadPhys.contains ·) ||
+                   !tc.tileReadPhys.all (ad.tileReadPhys.contains ·)
+             let d9Bad := match findD3d9DrawById lt oid with
+               | none => true
+               | some none => false
+               | some (some fw) =>
+                 if !u.isVs then
+                   fw.psUsesDiscard != u.psUsesDiscard ||
+                   (fw.psWrittenMask &&& u.psWrittenColorMask) != fw.psWrittenMask
+                 else
+                   fw.vsPassThroughOrPosT && !u.vsIsDirectNdcPassThrough
+             m4Bad || d9Bad
+           | _, _ => false) then
+    .error "cross: lowering trace cross-binding mismatch"
+  else if (let badPsCoord : Bool :=
+             match b.psCoordTrace with
+             | some pct =>
+               !(u.fusedTilePairs.all fun (s, _) =>
+                 match pct.claimed[s]? with
+                 | some pr => pr.kind != .disqualified
+                 | none => false)
+             | none => false
+           badPsCoord) then
+    .error "cross: psCoordTrace lacks valid proof for fused tile sampler"
+  else if (match b.fusionTrace, b.subpassIdx with
+           | some ft, some sp =>
+             let spLp := ft.plan.logicalToPhysical.getD sp []
+             !ft.plan.eligible ||
+             !(List.range 8).all (fun l => getNatAt spLp l 255 == getNatAt tc.logToPhys l 255)
+           | _, _ => false) then
+    .error "cross: fusionTrace plan ineligible or logToPhys mismatch"
+  else
+    .ok ()
+
+def validateCrossBundleWithReason (b : CrossBundle) : Except String Unit :=
+  match primaryIrOf b with
+  | none => .error "cross: missing primary shader artifact"
+  | some irPrimary =>
+    match checkSubValidators b with
+    | .error e => .error e
+    | .ok () => validateCrossChecks b irPrimary
+
+def validateCrossBundle (b : CrossBundle) : Bool :=
+  match validateCrossBundleWithReason b with
+  | .ok () => true
+  | .error _ => false
+
+end Dxmt9CrossValidator

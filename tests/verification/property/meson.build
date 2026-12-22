@@ -103,3 +103,16 @@ test('dxmt9-tbdr-certified-validation-spec', tbdr_certified_validation_spec,
                        'formal/lean/.lake/build/bin/dxmt9-tbdr-validator')],
      env: dxmt9_native_test_env,
      suite: ['verification', 'cpu'])
+
+shader_tbdr_cross_certified_spec = executable(
+  'dxmt9-shader-tbdr-cross-certified-spec',
+  ['shader_tbdr_cross_certified_spec.cpp'],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-shader-tbdr-cross-certified-spec', shader_tbdr_cross_certified_spec,
+     args: [join_paths(meson.project_source_root(),
+                       'formal/lean/.lake/build/bin/dxmt9-cross-validator')],
+     env: dxmt9_native_test_env,
+     suite: ['verification', 'cpu'])

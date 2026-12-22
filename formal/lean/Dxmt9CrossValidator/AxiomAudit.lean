@@ -1,0 +1,38 @@
+import Dxmt9CrossValidator.TileEquivProof
+import Dxmt9CrossValidator.NegativeControls
+
+/-!
+# Core-Only Axiom Audit (`Dxmt9CrossValidator.AxiomAudit`)
+
+Every theorem and `decide` control must depend solely on Lean 4 core axioms
+(`propext`, `Classical.choice`, `Quot.sound`). Zero `sorryAx` / `Lean.ofReduceBool`.
+-/
+
+#print axioms Dxmt9CrossValidator.evalIrSampleVal_fused_tile_equiv
+#print axioms Dxmt9CrossValidator.evalIrInstNonPhi_fused_tile_equiv
+#print axioms Dxmt9CrossValidator.evalIrInst_fused_tile_equiv
+#print axioms Dxmt9CrossValidator.evalIrBlock_fused_tile_equiv
+#print axioms Dxmt9CrossValidator.evalIrFrom_fused_tile_equiv
+#print axioms Dxmt9CrossValidator.evalIr_fused_tile_equiv
+#print axioms Dxmt9CrossValidator.evalIrInst_preserves_not_discarded
+#print axioms Dxmt9CrossValidator.irMayDiscard_false_no_discard
+#print axioms Dxmt9CrossValidator.air_no_discard_of_irMayDiscard_false
+#print axioms Dxmt9CrossValidator.irLiveExternalSamplerMask_sound
+#print axioms Dxmt9CrossValidator.validateCrossBundle_ok_iff
+#print axioms Dxmt9CrossValidator.validateCrossBundle_sound
+#print axioms Dxmt9CrossValidator.shader_air_tbdr_fused_sound
+#print axioms Dxmt9CrossValidator.shader_msl_tbdr_fused_sound
+#print axioms Dxmt9CrossValidator.shader_d3dbc_air_msl_tbdr_end_to_end_sound
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_hidden_discard
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_discard_with_fullover
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_hidden_depth_write
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_fragmentless_on_depth_write
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_dropped_live_sampler
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_air_tile_mismatch
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_msl_tile_mismatch
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_msl_tile_output_alias
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_tbdr_unmapped_tile_slot
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_tbdr_alias_output_slot
+#print axioms Dxmt9CrossValidator.nc_cross_d3dbc_predicated_write_not_uncond
+#print axioms Dxmt9CrossValidator.nc_cross_d3dbc_post_ret_write_not_uncond
+#print axioms Dxmt9CrossValidator.pc_cross_valid_fused_bindings
