@@ -70,13 +70,7 @@ public:
   // - Anything beyond fails closed to `kAllSubresourcesMask`.
   static constexpr std::uint64_t subresourceMask(std::uint32_t mipLevel,
                                                  std::uint32_t slice) noexcept {
-    if (slice < 6u && mipLevel < 10u) {
-      return 1ull << (slice * 10u + mipLevel);
-    }
-    if (slice == 0u && mipLevel >= 10u && mipLevel < 14u) {
-      return 1ull << (50u + mipLevel);
-    }
-    return kAllSubresourcesMask;
+    return generated::tbdrSubresourceMask(mipLevel, slice);
   }
 
   CbHazardTracker() noexcept { hashIndex_.fill(kEmptyHashSlot); }
@@ -450,7 +444,7 @@ public:
     }
     clearActiveEncoderFenceMask();
     if (fencePoolEnabled_ && emitFence) {
-      const std::uint8_t slot = static_cast<std::uint8_t>(currentEpoch_ & (kFencePoolSize - 1u));
+      const std::uint8_t slot = generated::tbdrFenceSlotForEpoch(currentEpoch_);
       const std::uint8_t prodStages = hadVertexRead ? cb_stage::AllRender : cb_stage::Fragment;
       fenceSlotEpoch_[slot] = currentEpoch_;
       fenceSlotStages_[slot] = prodStages;
@@ -518,7 +512,7 @@ public:
     ++currentEpoch_;
     anyFenceUpdated_ = true;
     if (fencePoolEnabled_) {
-      const std::uint8_t slot = static_cast<std::uint8_t>(currentEpoch_ & (kFencePoolSize - 1u));
+      const std::uint8_t slot = generated::tbdrFenceSlotForEpoch(currentEpoch_);
       fenceSlotEpoch_[slot] = currentEpoch_;
       fenceSlotStages_[slot] = cb_stage::Blit;
       return CbFenceUpdate{true, slot, cb_stage::Blit};
@@ -552,7 +546,7 @@ public:
       }
     }
     if (fencePoolEnabled_ && emitFence) {
-      const std::uint8_t slot = static_cast<std::uint8_t>(currentEpoch_ & (kFencePoolSize - 1u));
+      const std::uint8_t slot = generated::tbdrFenceSlotForEpoch(currentEpoch_);
       fenceSlotEpoch_[slot] = currentEpoch_;
       fenceSlotStages_[slot] = cb_stage::Blit;
       return CbFenceUpdate{true, slot, cb_stage::Blit};
@@ -740,7 +734,7 @@ private:
     if (!fencePoolEnabled_ || eventEpoch == 0u) return false;
     const int c = stageIndex(consStage);
     if (c < 0) return false;
-    const std::uint8_t slot = static_cast<std::uint8_t>(eventEpoch & (kFencePoolSize - 1u));
+    const std::uint8_t slot = generated::tbdrFenceSlotForEpoch(eventEpoch);
     if (fenceSlotEpoch_[slot] != eventEpoch || (fenceSlotStages_[slot] & prodMask) != prodMask) {
       return false;
     }
@@ -772,7 +766,10 @@ private:
     // a barrier between them, a single-fence wait on the latest epoch cannot
     // guarantee completion of earlier parallel writers; use a queue-stage
     // barrier covering all producer stages in `e.lastWriteStages`.
-    if (!e.writeMultiDisjoint &&
+    const std::uint8_t writeSlot = generated::tbdrFenceSlotForEpoch(e.lastWriteEpoch);
+    if (generated::tbdrCanUseSingleFenceForWrite(fencePoolEnabled_, e.writeMultiDisjoint,
+                                                  fenceSlotEpoch_[writeSlot], e.lastWriteEpoch,
+                                                  fenceSlotStages_[writeSlot], e.lastWriteStages) &&
         tryAddFenceWait(plan, consStage, e.lastWriteEpoch, e.lastWriteStages)) {
       return;
     }
@@ -796,8 +793,7 @@ private:
                                     /*needsVis=*/false)) {
           continue;
         }
-        const std::uint8_t slot =
-            static_cast<std::uint8_t>(e.readEpochs[i] & (kFencePoolSize - 1u));
+        const std::uint8_t slot = generated::tbdrFenceSlotForEpoch(e.readEpochs[i]);
         if (fenceSlotEpoch_[slot] != e.readEpochs[i] ||
             (fenceSlotStages_[slot] & e.readEpochStages[i]) != e.readEpochStages[i]) {
           allFenceable = false;
@@ -951,17 +947,15 @@ private:
       for (std::size_t p = 0u; p < kNumStages; ++p) {
         const std::uint8_t pBit = static_cast<std::uint8_t>(1u << p);
         if ((plan.producerStages & pBit) == 0u) continue;
-        if (currentEpoch_ > waitedExec_[c][p]) {
-          waitedExec_[c][p] = currentEpoch_;
-        }
+        waitedExec_[c][p] = generated::tbdrNextWaitedExecEpoch(waitedExec_[c][p], currentEpoch_,
+                                                              plan.waitNeeded, true, true);
         // Only advance device-visibility watermarks when this barrier actually
         // flushes/invalidates device memory for producer stage `p`. An
         // execution-only WAR barrier (`MTL4VisibilityOptionNone`) must never
         // satisfy a prior RAW/WAW device-visibility requirement.
-        if (plan.needsDeviceVisibility && (plan.deviceVisProducerStages & pBit) != 0u &&
-            currentEpoch_ > waitedDeviceVis_[c][p]) {
-          waitedDeviceVis_[c][p] = currentEpoch_;
-        }
+        waitedDeviceVis_[c][p] = generated::tbdrNextWaitedDeviceVisEpoch(
+            waitedDeviceVis_[c][p], currentEpoch_, plan.waitNeeded, true, true,
+            plan.needsDeviceVisibility, (plan.deviceVisProducerStages & pBit) != 0u);
       }
     }
   }

@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 106
+safety = 107
 progress = 15
-counterexample = 324
-total = 445
+counterexample = 328
+total = 450
 
 [generated]
 dir = "generated"
@@ -256,6 +256,10 @@ domain = "pipeline"
 
 [[model]]
 name = "TbdrBarrierLiveness"
+domain = "direct_wire"
+
+[[model]]
+name = "TbdrDeferredHazardAndAlias"
 domain = "direct_wire"
 
 [[model]]
@@ -2460,3 +2464,27 @@ model = "DirectPsoMemo"
 domain = "pipeline"
 suffix = ".publish-failed.counterexample"
 expected = "Invariant OnlyReadyEntries is violated"
+
+[[counterexample]]
+model = "TbdrDeferredHazardAndAlias"
+domain = "direct_wire"
+suffix = ".skip-deferred-hazard-wait.counterexample"
+expected = "Invariant NoMissedDeferredRawHazard is violated"
+
+[[counterexample]]
+model = "TbdrDeferredHazardAndAlias"
+domain = "direct_wire"
+suffix = ".skip-pass-revalidate.counterexample"
+expected = "Invariant NoActiveAttachmentTextureAlias is violated"
+
+[[counterexample]]
+model = "TbdrDeferredHazardAndAlias"
+domain = "direct_wire"
+suffix = ".ignore-depth-alias-group.counterexample"
+expected = "Invariant DepthAliasEquivalenceSound is violated"
+
+[[counterexample]]
+model = "TbdrDeferredHazardAndAlias"
+domain = "direct_wire"
+suffix = ".war-advances-device-vis.counterexample"
+expected = "Invariant WarNeverSatisfiesDeviceVis is violated"

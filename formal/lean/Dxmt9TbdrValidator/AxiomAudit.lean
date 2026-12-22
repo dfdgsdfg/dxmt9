@@ -1,0 +1,38 @@
+import Dxmt9TbdrValidator.DagValidator
+import Dxmt9TbdrValidator.ReorderValidator
+import Dxmt9TbdrValidator.FusionValidator
+import Dxmt9TbdrValidator.PsCoordValidator
+import Dxmt9TbdrValidator.NegativeControls
+
+/-!
+# Axiom Audit for `Dxmt9TbdrValidator`
+
+Every theorem must depend only on standard Lean 4 axioms (`propext`,
+`Classical.choice`, `Quot.sound`). Zero `sorry`, zero custom axioms.
+-/
+
+#print axioms Dxmt9TbdrValidator.validateDagHints_sound
+#print axioms Dxmt9TbdrValidator.validateReorder_is_permutation
+#print axioms Dxmt9TbdrValidator.validateReorder_preserves_all_hazards
+#print axioms Dxmt9TbdrValidator.validateFusion_never_elides_live_attachment
+#print axioms Dxmt9TbdrValidator.validateFusion_elided_subset_consumed_tile
+#print axioms Dxmt9TbdrValidator.validateFusion_no_war_or_ds_alias
+#print axioms Dxmt9TbdrValidator.validateFusion_disjoint_logical_mapping
+#print axioms Dxmt9TbdrValidator.validatePsCoord_never_accepts_disqualified
+#print axioms Dxmt9TbdrValidator.validatePsCoord_disqualified_claim_always_safe
+#print axioms Dxmt9TbdrValidator.neg_dag_false_color_discard_on_live_read
+#print axioms Dxmt9TbdrValidator.neg_dag_wrong_post_event_live_bitset
+#print axioms Dxmt9TbdrValidator.neg_dag_discard_aliased_attachment
+#print axioms Dxmt9TbdrValidator.neg_dag_wrong_pending_clear_flush_live_aspects
+#print axioms Dxmt9TbdrValidator.neg_reorder_swaps_raw_hazard
+#print axioms Dxmt9TbdrValidator.neg_reorder_swaps_war_hazard
+#print axioms Dxmt9TbdrValidator.neg_reorder_duplicate_index
+#print axioms Dxmt9TbdrValidator.neg_reorder_crosses_opaque_barrier
+#print axioms Dxmt9TbdrValidator.neg_fusion_elides_live_attachment
+#print axioms Dxmt9TbdrValidator.neg_fusion_war_alias_accepted
+#print axioms Dxmt9TbdrValidator.neg_fusion_duplicate_logical_mapping
+#print axioms Dxmt9TbdrValidator.neg_fusion_elides_unconsumed_attachment
+#print axioms Dxmt9TbdrValidator.neg_ps_coord_accepts_after_cf_invalidation
+#print axioms Dxmt9TbdrValidator.neg_ps_coord_accepts_multitap_mismatch
+#print axioms Dxmt9TbdrValidator.neg_ps_coord_accepts_non_2d_sampler
+#print axioms Dxmt9TbdrValidator.neg_ps_coord_rejects_wrong_affine_scale

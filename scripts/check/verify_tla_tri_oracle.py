@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Core Family Tri-Oracle Replay: TLA+ counterexample <-> Lean 4 oracle <-> C++ differential spec.
 
-Covers 17 representative core models across 6 protocol families:
+Covers 18 representative core models across 6 protocol families:
   - Rings: SharedCommandRingDoorbell, SharedUploadRing, UmaConstRingDirectBind,
            DynamicBufferStagedRingRefinement
   - DirectWire State/PSO: DirectWireStateRefinement, DirectBindingShadowRefinement, DirectPsoMemo,
                           ArchiveCompactionSafety
-  - Pass/TBDR: PassStoreElisionRefinement, ChunkPassDagRefinement, TbdrBarrierLiveness
+  - Pass/TBDR: PassStoreElisionRefinement, ChunkPassDagRefinement, TbdrBarrierLiveness,
+               TbdrDeferredHazardAndAlias
   - Lifetime: ProducerMarkReclaim, TextureMigrationAndHeapReclaim
   - Queries: QueryReplayReceipt, PeQuerySubmissionHints
   - Present/Lifecycle: DeviceResetDrain, AsyncLatestFrameRing
@@ -350,6 +351,24 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ),
         tla_safe_trace=("ProducerWrite", "WaitProducerBarrier", "ConsumerRead"),
         tla_mutant_trace=("ProducerWrite", "SkipRawWait", "ConsumerReadHazard"),
+    ),
+    TriOracleCase(
+        family="pass_tbdr",
+        model="TbdrDeferredHazardAndAlias",
+        domain="direct_wire",
+        counterexample_suffix=".skip-deferred-hazard-wait.counterexample",
+        ephyra_driver="pass_store_elision",
+        lean_oracle="semantics",
+        cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        safe_queries=(
+            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 3 2 1", "0 0 0 1 1"),
+        ),
+        mutant_queries=(
+            # Execution-only WAR barrier (isWriteHazard=0) reports needsDeviceVisibility=0
+            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 3 2 0", "0 0 0 1 0"),
+        ),
+        tla_safe_trace=("BindUnsampledWritable", "ConsumeDeferredOnDraw", "PassTransition"),
+        tla_mutant_trace=("WriteAliasedSurface", "BindUnsampledWritable", "ConsumeDeferredOnDraw[skip-wait]"),
     ),
     TriOracleCase(
         family="present",

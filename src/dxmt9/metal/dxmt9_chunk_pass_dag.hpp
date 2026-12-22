@@ -168,10 +168,21 @@ public:
     valid_ = false;
   }
 
+  struct TrackedSurfaceView {
+    std::uint64_t handle = 0u;
+    std::uint64_t owningId = 0u;
+    std::uint8_t crossFrameDiscardMask = 0u;
+  };
+
   bool valid() const noexcept { return valid_; }
   std::uint32_t eventCount() const noexcept { return eventCount_; }
   std::span<const DagEvent> events() const noexcept {
     return std::span<const DagEvent>(events_.data(), eventCount_);
+  }
+  std::uint32_t trackedSurfaceCount() const noexcept { return trackedCount_; }
+  TrackedSurfaceView trackedSurfaceAt(std::uint32_t i) const noexcept {
+    if (i >= trackedCount_) return {};
+    return {tracked_[i].handle, tracked_[i].owningId, tracked_[i].crossFrameDiscardMask};
   }
 
   const PassDagHints* getPreexistingPassHints() const noexcept {

@@ -1,0 +1,488 @@
+// @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.DagValidator
+#include "dxmt9_tbdr_validator_client.hpp"
+
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstring>
+#include <sstream>
+#include <utility>
+#include <vector>
+
+namespace dxmt9::direct_wire {
+namespace {
+
+void setCloExec(int fd) noexcept {
+  const int flags = ::fcntl(fd, F_GETFD);
+  if (flags >= 0) {
+    (void)::fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+  }
+}
+
+std::pair<std::int64_t, std::uint64_t> floatToExactRat(float v) noexcept {
+  if (!std::isfinite(v)) return {0, 0};
+  if (v == 0.0f) return {0, 1};
+  int exp = 0;
+  const float frac = std::frexp(v, &exp);
+  const std::int64_t mant = static_cast<std::int64_t>(std::ldexp(frac, 24));
+  const int shift = exp - 24;
+  if (shift >= 0) {
+    if (shift >= 38) {
+      const double clamped = std::clamp(static_cast<double>(v), -1.0e18, 1.0e18);
+      return {static_cast<std::int64_t>(std::llround(clamped)), 1};
+    }
+    return {mant * (std::int64_t{1} << shift), 1};
+  }
+  const int negShift = -shift;
+  if (negShift <= 50) {
+    std::int64_t num = mant;
+    std::uint64_t den = std::uint64_t{1} << negShift;
+    while (den > 1u && (num & 1) == 0) {
+      num >>= 1;
+      den >>= 1;
+    }
+    return {num, den};
+  }
+  constexpr std::uint64_t kMaxDen = std::uint64_t{1} << 30;
+  const double scaled = std::round(static_cast<double>(v) * static_cast<double>(kMaxDen));
+  return {static_cast<std::int64_t>(scaled), kMaxDen};
+}
+
+void writeEventLine(std::ostringstream& os, const ChunkPassDag::DagEvent& ev) {
+  os << "E " << static_cast<unsigned>(ev.kind);
+  for (std::size_t s = 0u; s < 4u; ++s) os << ' ' << ev.rtHandles[s];
+  for (std::size_t s = 0u; s < 4u; ++s) os << ' ' << ev.rtOwningTex[s];
+  os << ' ' << ev.dsHandle << ' ' << ev.dsOwningTex << ' ' << ev.presentSourceOwningTex << ' '
+     << ev.presentSourceHandle << ' ' << ev.autoDsHandle << ' ' << ev.surfSrcOwningTex << ' '
+     << ev.surfDstOwningTex << ' ' << ev.surfDstHandle << ' '
+     << (ev.surfDstFullOverwrite ? 1u : 0u) << ' ' << (ev.surfSrcIsMsaaResolve ? 1u : 0u) << ' '
+     << (ev.presentSourceIsMsaa ? 1u : 0u) << ' ' << (ev.discardDepthStencilOnPresent ? 1u : 0u)
+     << ' ' << (ev.discardBackbufferOnPresent ? 1u : 0u) << ' '
+     << static_cast<unsigned>(ev.pendingClearAspects) << ' '
+     << static_cast<unsigned>(ev.colorWrittenMask) << ' '
+     << static_cast<unsigned>(ev.clearFullCoverageMask) << ' '
+     << static_cast<unsigned>(ev.clearPartialReadMask) << ' ' << (ev.usesDepth ? 1u : 0u) << ' '
+     << (ev.usesStencil ? 1u : 0u) << ' ' << (ev.writesDepth ? 1u : 0u) << ' '
+     << (ev.writesStencil ? 1u : 0u) << ' ' << (ev.splitByPerN ? 1u : 0u) << ' '
+     << (ev.hitQuery ? 1u : 0u) << ' ' << (ev.readsAllTextures ? 1u : 0u) << ' '
+     << (ev.hasVertexSampledTex ? 1u : 0u) << ' ' << (ev.openAtChunkEnd ? 1u : 0u) << ' '
+     << (ev.srgbWriteEnable ? 1u : 0u) << ' ' << (ev.isLookahead ? 1u : 0u) << ' '
+     << (ev.continuesInLookahead ? 1u : 0u) << ' ' << (ev.continuesAfterQuery ? 1u : 0u) << ' '
+     << (ev.hints.valid ? 1u : 0u) << ' ' << static_cast<unsigned>(ev.hints.colorDiscardMask) << ' '
+     << static_cast<unsigned>(ev.hints.deferColorStoreMask) << ' '
+     << static_cast<unsigned>(ev.hints.dsDiscardMask) << ' ' << (ev.hints.deferDsStore ? 1u : 0u)
+     << ' ' << ev.postEventLiveColorBitset << ' ' << static_cast<unsigned>(ev.flushLiveAspects)
+     << ' ' << static_cast<unsigned>(ev.flushLiveColorMask);
+  const std::uint8_t sc =
+      static_cast<std::uint8_t>(std::min<std::size_t>(ev.sampledTexCount, ev.sampledTexIds.size()));
+  os << ' ' << static_cast<unsigned>(sc);
+  for (std::uint8_t k = 0u; k < sc; ++k) {
+    os << ' ' << ev.sampledTexIds[k];
+  }
+  os << '\n';
+}
+
+void writeAffineConst5(std::ostringstream& os, const PsAffineConst& c) {
+  const auto [num, den] = floatToExactRat(c.literal);
+  os << ' ' << static_cast<unsigned>(c.kind) << ' ' << static_cast<unsigned>(c.constReg) << ' '
+     << static_cast<unsigned>(c.constLane) << ' ' << num << ' ' << den;
+}
+
+}  // namespace
+
+TbdrValidatorClient::~TbdrValidatorClient() {
+  close();
+}
+
+bool TbdrValidatorClient::start(const std::string& validatorPath, std::string* outError) {
+  close();
+  if (validatorPath.empty()) {
+    if (outError) *outError = "empty validator path";
+    return false;
+  }
+  if (::access(validatorPath.c_str(), X_OK) != 0) {
+    if (outError) {
+      *outError = std::string("validator not executable: ") + std::strerror(errno);
+    }
+    return false;
+  }
+
+  int toChild[2]{-1, -1};
+  int fromChild[2]{-1, -1};
+  if (::pipe(toChild) != 0) {
+    if (outError) *outError = std::string("pipe(toChild) failed: ") + std::strerror(errno);
+    return false;
+  }
+  if (::pipe(fromChild) != 0) {
+    if (outError) *outError = std::string("pipe(fromChild) failed: ") + std::strerror(errno);
+    ::close(toChild[0]);
+    ::close(toChild[1]);
+    return false;
+  }
+
+  setCloExec(toChild[1]);
+  setCloExec(fromChild[0]);
+#ifdef F_SETNOSIGPIPE
+  (void)::fcntl(toChild[1], F_SETNOSIGPIPE, 1);
+#endif
+
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    if (outError) *outError = std::string("fork failed: ") + std::strerror(errno);
+    ::close(toChild[0]);
+    ::close(toChild[1]);
+    ::close(fromChild[0]);
+    ::close(fromChild[1]);
+    return false;
+  }
+  if (pid == 0) {
+    ::dup2(toChild[0], STDIN_FILENO);
+    ::dup2(fromChild[1], STDOUT_FILENO);
+    ::close(toChild[0]);
+    ::close(toChild[1]);
+    ::close(fromChild[0]);
+    ::close(fromChild[1]);
+    std::vector<char> argv0(validatorPath.begin(), validatorPath.end());
+    argv0.push_back('\0');
+    char* argv[] = {argv0.data(), nullptr};
+    ::execv(validatorPath.c_str(), argv);
+    ::_exit(127);
+  }
+
+  ::close(toChild[0]);
+  ::close(fromChild[1]);
+  pid_ = static_cast<int>(pid);
+  writeFp_ = ::fdopen(toChild[1], "w");
+  readFp_ = ::fdopen(fromChild[0], "r");
+  if (!writeFp_ || !readFp_) {
+    if (!writeFp_) ::close(toChild[1]);
+    if (!readFp_) ::close(fromChild[0]);
+    if (outError) *outError = "fdopen failed for validator pipes";
+    close();
+    return false;
+  }
+  path_ = validatorPath;
+
+  std::string pong;
+  if (!sendLineAndRead("PING", pong) || pong != "PONG") {
+    if (outError) {
+      *outError = "validator PING handshake failed (got '" + pong + "')";
+    }
+    close();
+    return false;
+  }
+  return true;
+}
+
+bool TbdrValidatorClient::sendLineAndRead(std::string_view line, std::string& outReply) {
+  if (!isRunning()) return false;
+  if (!line.empty() && std::fwrite(line.data(), 1, line.size(), writeFp_) != line.size()) {
+    return false;
+  }
+  if (std::fputc('\n', writeFp_) != '\n' || std::fflush(writeFp_) != 0) {
+    return false;
+  }
+  return readLine(outReply);
+}
+
+bool TbdrValidatorClient::readLine(std::string& outReply) {
+  outReply.clear();
+  if (!readFp_) return false;
+  char buf[4096];
+  bool sawAny = false;
+  while (std::fgets(buf, sizeof(buf), readFp_) != nullptr) {
+    sawAny = true;
+    outReply.append(buf);
+    if (!outReply.empty() && outReply.back() == '\n') {
+      outReply.pop_back();
+      break;
+    }
+  }
+  if (!outReply.empty() && outReply.back() == '\r') {
+    outReply.pop_back();
+  }
+  return sawAny;
+}
+
+TbdrValidatorVerdict TbdrValidatorClient::sendBlock(std::string_view beginCmd,
+                                                    std::string_view endCmd,
+                                                    std::string_view traceText) {
+  if (!isRunning()) {
+    return {false, "validator not running"};
+  }
+  if (std::fwrite(beginCmd.data(), 1, beginCmd.size(), writeFp_) != beginCmd.size() ||
+      std::fputc('\n', writeFp_) != '\n') {
+    close();
+    return {false, "validator write failed"};
+  }
+  if (!traceText.empty()) {
+    if (std::fwrite(traceText.data(), 1, traceText.size(), writeFp_) != traceText.size()) {
+      close();
+      return {false, "validator write failed"};
+    }
+    if (traceText.back() != '\n' && std::fputc('\n', writeFp_) != '\n') {
+      close();
+      return {false, "validator write failed"};
+    }
+  }
+  if (std::fwrite(endCmd.data(), 1, endCmd.size(), writeFp_) != endCmd.size() ||
+      std::fputc('\n', writeFp_) != '\n' || std::fflush(writeFp_) != 0) {
+    close();
+    return {false, "validator write failed"};
+  }
+  std::string reply;
+  if (!readLine(reply) || reply.empty()) {
+    close();
+    return {false, "validator closed unexpectedly"};
+  }
+  if (reply == "VALID") {
+    return {true, {}};
+  }
+  constexpr std::string_view kRejectPrefix = "REJECT ";
+  if (reply.starts_with(kRejectPrefix)) {
+    return {false, reply.substr(kRejectPrefix.size())};
+  }
+  return {false, reply};
+}
+
+TbdrValidatorVerdict TbdrValidatorClient::validateDagTrace(std::string_view traceV1Text) {
+  return sendBlock("BEGIN_DAG_TRACE", "END_DAG_TRACE", traceV1Text);
+}
+
+TbdrValidatorVerdict TbdrValidatorClient::validateReorderTrace(std::string_view traceV1Text) {
+  return sendBlock("BEGIN_REORDER_TRACE", "END_REORDER_TRACE", traceV1Text);
+}
+
+TbdrValidatorVerdict TbdrValidatorClient::validateFusionTrace(std::string_view traceV1Text) {
+  return sendBlock("BEGIN_FUSION_TRACE", "END_FUSION_TRACE", traceV1Text);
+}
+
+TbdrValidatorVerdict TbdrValidatorClient::validatePsCoordTrace(std::string_view traceV1Text) {
+  return sendBlock("BEGIN_PS_COORD_TRACE", "END_PS_COORD_TRACE", traceV1Text);
+}
+
+void TbdrValidatorClient::close() noexcept {
+  if (writeFp_) {
+    (void)std::fputs("QUIT\n", writeFp_);
+    (void)std::fflush(writeFp_);
+    (void)std::fclose(writeFp_);
+    writeFp_ = nullptr;
+  }
+  if (readFp_) {
+    (void)std::fclose(readFp_);
+    readFp_ = nullptr;
+  }
+  if (pid_ > 0) {
+    int status = 0;
+    (void)::waitpid(static_cast<pid_t>(pid_), &status, 0);
+    pid_ = -1;
+  }
+  path_.clear();
+}
+
+std::string serializeDagTraceV1(const ChunkPassDag& dag) {
+  std::ostringstream os;
+  os << "DAG_TRACE_V1\n";
+  const std::uint32_t tc = dag.trackedSurfaceCount();
+  for (std::uint32_t i = 0u; i < tc; ++i) {
+    const auto ts = dag.trackedSurfaceAt(i);
+    os << "T " << ts.handle << ' ' << ts.owningId << ' '
+       << static_cast<unsigned>(ts.crossFrameDiscardMask) << '\n';
+  }
+  for (const auto& ev : dag.events()) {
+    writeEventLine(os, ev);
+  }
+  return os.str();
+}
+
+std::string serializeReorderTraceV1(std::span<const ChunkPassDag::DagEvent> events,
+                                    const PassReorderPlan& plan) {
+  std::ostringstream os;
+  os << "REORDER_TRACE_V1\n";
+  for (const auto& ev : events) {
+    writeEventLine(os, ev);
+  }
+  os << 'O';
+  for (std::uint32_t i = 0u; i < plan.count && i < plan.order.size(); ++i) {
+    os << ' ' << static_cast<unsigned>(plan.order[i]);
+  }
+  os << '\n';
+  return os.str();
+}
+
+std::string serializeFusionTraceV1(const MultiSubpassFusionRequest& req,
+                                   const MultiSubpassFusionPlan& plan) {
+  std::ostringstream os;
+  os << "FUSION_TRACE_V1\n";
+  os << "P " << (plan.eligible ? 1u : 0u) << ' ' << (plan.rejectedByWarAlias ? 1u : 0u) << ' '
+     << static_cast<unsigned>(plan.stageCount) << ' '
+     << static_cast<unsigned>(plan.physicalColorCount) << ' '
+     << static_cast<unsigned>(plan.consumedViaTilePhysicalMask) << ' '
+     << static_cast<unsigned>(plan.elidedStorePhysicalMask) << '\n';
+
+  os << "PR";
+  for (std::uint8_t p = 0u; p < plan.physicalColorCount && p < kMaxPhysicalColorAttachments; ++p) {
+    os << ' ' << plan.physicalRtHandles[p];
+  }
+  os << "\nPO";
+  for (std::uint8_t p = 0u; p < plan.physicalColorCount && p < kMaxPhysicalColorAttachments; ++p) {
+    os << ' ' << plan.physicalOwningIds[p];
+  }
+  os << "\nPL";
+  for (std::uint8_t p = 0u; p < plan.physicalColorCount && p < kMaxPhysicalColorAttachments; ++p) {
+    os << ' ' << (plan.physicalLiveAfterChain[p] ? 1u : 0u);
+  }
+  os << "\nTC";
+  for (std::uint8_t sp = 0u; sp < plan.stageCount && sp < kMaxFusedSubpasses; ++sp) {
+    os << ' ' << static_cast<unsigned>(plan.tileReadCount[sp]);
+  }
+  os << '\n';
+
+  for (std::uint8_t sp = 0u; sp < kMaxFusedSubpasses; ++sp) {
+    os << "LP " << static_cast<unsigned>(sp);
+    for (std::uint8_t l = 0u; l < kMaxPhysicalColorAttachments; ++l) {
+      os << ' ' << static_cast<unsigned>(plan.logicalToPhysical[sp][l]);
+    }
+    os << '\n';
+    os << "TL " << static_cast<unsigned>(sp);
+    for (std::uint8_t r = 0u; r < kMaxTileReadsPerSubpass; ++r) {
+      os << ' ' << static_cast<unsigned>(plan.tileReadLogicalSlot[sp][r]);
+    }
+    os << '\n';
+  }
+
+  const std::uint8_t sc = std::min<std::uint8_t>(req.stageCount, kMaxFusedSubpasses);
+  for (std::uint8_t sp = 0u; sp < sc; ++sp) {
+    const auto& st = req.stages[sp];
+    const std::uint8_t nt = std::min<std::uint8_t>(st.tileReadCount, kMaxTileReadsPerSubpass);
+    os << "S " << static_cast<unsigned>(st.clearAspects) << ' '
+       << (st.readsOnlyPixelAligned1To1 ? 1u : 0u) << ' ' << (st.usesVertexSampleOnFused ? 1u : 0u)
+       << ' ' << static_cast<unsigned>(nt);
+    for (std::uint8_t r = 0u; r < nt; ++r) {
+      os << ' ' << st.tileReadOwningIds[r];
+    }
+    os << '\n';
+    for (std::uint8_t s = 0u; s < 4u; ++s) {
+      const auto& m = st.rts[s];
+      os << "SM " << static_cast<unsigned>(s) << ' ' << m.handle << ' ' << m.owningTex << ' '
+         << m.width << ' ' << m.height << ' ' << static_cast<unsigned>(m.sampleCount) << ' '
+         << (m.liveAfterConsumer ? 1u : 0u) << '\n';
+    }
+    writeEventLine(os, st.pass);
+  }
+  return os.str();
+}
+
+std::string serializePsCoordTraceV1(const dxmt9::d3d9bc::ShaderIR& module,
+                                    const std::array<PsSamplerTileCoordProof, 16>& proofs) {
+  using namespace dxmt9::d3d9bc;
+  using namespace dxmt9::translator::detail_;
+
+  std::ostringstream os;
+  os << "PS_COORD_TRACE_V1\n";
+  os << "H " << (module.stage == D3DShaderStage::Pixel ? 1u : 0u) << ' ' << module.major << '\n';
+
+  for (const auto& inst : module.instructions) {
+    const bool isDcl = (inst.opcode == kD3DSIO_DCL && inst.operands.size() >= 2u);
+    const bool isDef = (inst.opcode == kD3DSIO_DEF && inst.operands.size() >= 5u);
+    const bool isTex = isTextureSampleOpcode(inst.opcode);
+    const bool wrFirst = opcodeWritesFirstOperand(inst.opcode);
+    const u32 sampIdx = isTex ? textureSamplerIndex(inst, module.stage) : 0u;
+    bool dclIs2D = false;
+    bool dclIsTc = false;
+    u32 dclTcIdx = 0u;
+    u32 dstMask = 0u;
+    u32 dstMod = 0u;
+
+    if (isDcl) {
+      const u32 semTok = inst.operands[0];
+      const u32 regTok = inst.operands[1];
+      const auto dst = decodeRegisterRef(regTok, module.stage);
+      if (dst.kind == D3DRegisterKind::Sampler && dst.index < 16u) {
+        const u32 texType = (semTok & 0x78000000u) >> 27u;
+        dclIs2D = (texType == 0u || texType == 2u);
+      } else if (module.major >= 3u && decodeRegisterType(regTok) == kD3DSPR_INPUT &&
+                 dst.index < 16u) {
+        const u32 usage = (semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
+        const u32 usageIdx = (semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
+        if (usage == 5u && usageIdx < 8u) {
+          dclIsTc = true;
+          dclTcIdx = usageIdx;
+        }
+      }
+    }
+    if (!inst.operands.empty()) {
+      dstMask = decodeWriteMask(inst.operands[0]) & 0xfu;
+      dstMod = decodeDestModifier(inst.operands[0]);
+    }
+
+    os << "I " << inst.opcode << ' ' << inst.controls << ' ' << (inst.predicated ? 1u : 0u) << ' '
+       << (wrFirst ? 1u : 0u) << ' ' << (isTex ? 1u : 0u) << ' ' << sampIdx << ' ' << dstMask << ' '
+       << dstMod << ' ' << (dclIs2D ? 1u : 0u) << ' ' << (dclIsTc ? 1u : 0u) << ' ' << dclTcIdx;
+
+    bool emitDef = false;
+    std::array<float, 4> defF{};
+    if (isDef) {
+      const auto dst = decodeRegisterRef(inst.operands[0], module.stage);
+      if (dst.kind == D3DRegisterKind::ConstFloat && dst.index < 224u) {
+        emitDef = true;
+        for (std::size_t c = 0u; c < 4u; ++c) {
+          std::memcpy(&defF[c], &inst.operands[1u + c], sizeof(float));
+        }
+      }
+    }
+    os << ' ' << (emitDef ? 1u : 0u);
+    for (std::size_t c = 0u; c < 4u; ++c) {
+      if (emitDef) {
+        const auto [num, den] = floatToExactRat(defF[c]);
+        os << ' ' << num << ' ' << den;
+      } else {
+        os << " 0 1";
+      }
+    }
+
+    const std::size_t opCount = isDef ? 1u : inst.operands.size();
+    os << ' ' << opCount;
+    for (std::size_t oi = 0u; oi < opCount; ++oi) {
+      const u32 tok = inst.operands[oi];
+      u32 rt = decodeRegisterType(tok);
+      u32 ri = decodeRegisterIndex(tok);
+      if (isDcl && oi == 1u &&
+          decodeRegisterRef(tok, module.stage).kind == D3DRegisterKind::Sampler) {
+        rt = 10u;
+      } else if (isDef && oi == 0u) {
+        const auto defDst = decodeRegisterRef(tok, module.stage);
+        if (defDst.kind == D3DRegisterKind::ConstFloat) {
+          rt = 2u;
+          ri = defDst.index;
+        }
+      }
+      const auto swz = decodeSwizzle(tok);
+      const u32 smod = decodeSourceModifier(tok);
+      const bool hasRel = (oi < inst.relAddrTokens.size() && inst.relAddrTokens[oi] != 0u);
+      os << ' ' << rt << ' ' << ri << ' ' << static_cast<unsigned>(swz[0]) << ' '
+         << static_cast<unsigned>(swz[1]) << ' ' << static_cast<unsigned>(swz[2]) << ' '
+         << static_cast<unsigned>(swz[3]) << ' ' << smod << ' ' << (hasRel ? 1u : 0u);
+    }
+    os << '\n';
+  }
+
+  for (std::size_t s = 0u; s < 16u; ++s) {
+    const auto& p = proofs[s];
+    os << "C " << s << ' ' << static_cast<unsigned>(p.kind) << ' '
+       << static_cast<unsigned>(p.tcIndex) << ' ' << (p.requiresProjWOne ? 1u : 0u);
+    writeAffineConst5(os, p.scaleU);
+    writeAffineConst5(os, p.biasU);
+    writeAffineConst5(os, p.scaleV);
+    writeAffineConst5(os, p.biasV);
+    writeAffineConst5(os, p.projW);
+    os << '\n';
+  }
+  return os.str();
+}
+
+}  // namespace dxmt9::direct_wire

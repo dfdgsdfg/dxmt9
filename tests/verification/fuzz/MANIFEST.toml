@@ -70,7 +70,7 @@ status = "active"
 abi_entry = "dxmt9_ephyra_pass_store_elision"
 oracle_kind = "differential-serial-fake-metal"
 requirements = ["R-BACK-45.6", "R-VERIF-8.6", "R-VERIF-8.7"]
-tla_models = ["PassStoreElisionRefinement", "DirectWireStateRefinement", "CrossChunkRenderGraph", "QueuedPassContinuation", "PassElisionRulesRefinement", "TbdrBarrierLiveness"]
+tla_models = ["PassStoreElisionRefinement", "DirectWireStateRefinement", "CrossChunkRenderGraph", "QueuedPassContinuation", "PassElisionRulesRefinement", "TbdrBarrierLiveness", "TbdrDeferredHazardAndAlias"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
 
 [[target]]
@@ -193,6 +193,16 @@ oracle_kind = "invariant-tla-mirror"
 requirements = ["R-BACK-5.*", "R-D3D9-1.*", "R-VERIF-8.6", "R-VERIF-8.7"]
 tla_models = ["ResourceLifetime", "DenseResourceIdAndSpscQueue", "LockScopeRefinement"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "upstream-generator-evolution", "benchmark-timing"]
+
+[[target]]
+id = "tbdr_chunk_certified"
+driver = "tbdr_chunk_certified"
+status = "active"
+abi_entry = "dxmt9_ephyra_tbdr_chunk_certified"
+oracle_kind = "invariant-tla-mirror"
+requirements = ["R-VERIF-12", "R-BACK-46", "R-VERIF-8.6", "R-VERIF-8.7"]
+tla_models = ["ChunkPassDagRefinement", "TbdrPassReorderAndSubpassFusion", "MultiSubpassTbdrFusion", "TbdrBarrierLiveness", "TbdrDeferredHazardAndAlias", "Metal4ArchiveAndCrossFrameElision"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "upstream-generator-evolution", "benchmark-timing"]
 
 # Local seeded search. The upstream SHA records the reference pin only.
 [[campaign]]

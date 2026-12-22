@@ -458,6 +458,33 @@ com_slots_lease_smoke = executable(
 )
 test('dxmt9-ephyra-com-slots-lease-smoke', com_slots_lease_smoke, suite: ['ephyra', 'cpu'])
 
+tbdr_chunk_certified = shared_library(
+  'dxmt9_ephyra_tbdr_chunk_certified',
+  ['tbdr_chunk_certified_abi.cpp', dxmt9_tbdr_validator_client_src],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-tbdr-chunk-certified', tbdr_chunk_certified)
+tbdr_chunk_certified_smoke_source = configure_file(
+  input: 'tbdr_chunk_certified_abi.h',
+  output: 'tbdr_chunk_certified_smoke.c',
+  copy: true,
+)
+tbdr_chunk_certified_smoke = executable(
+  'dxmt9-ephyra-tbdr-chunk-certified-smoke',
+  tbdr_chunk_certified_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: tbdr_chunk_certified,
+  install: false,
+)
+test('dxmt9-ephyra-tbdr-chunk-certified-smoke', tbdr_chunk_certified_smoke,
+     env: ['DXMT9_TBDR_VALIDATOR_BIN=' + join_paths(meson.project_source_root(),
+                                                   'formal/lean/.lake/build/bin/dxmt9-tbdr-validator')],
+     suite: ['ephyra', 'cpu'])
+
 test('dxmt9-ephyra-temporal-hunt', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_temporal_hunt.py'),
             '--native', query_lifecycle, queue_mipmap_tracing, resource_lifetime_reclaim,

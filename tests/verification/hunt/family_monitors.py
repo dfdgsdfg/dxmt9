@@ -41,6 +41,22 @@ FAMILY_CONTROLS: dict[str, tuple[dict, ...]] = {
                 (".skip-watermark-wait.counterexample.cfg", "INVARIANT", "NoRawHazardViolation"),
             ),
         },
+        {
+            "model": "TbdrDeferredHazardAndAlias",
+            "domain": "direct_wire",
+            "positive_cfg": "TbdrDeferredHazardAndAlias.cfg",
+            "progress_cfg": None,
+            "controls": (
+                (".skip-deferred-hazard-wait.counterexample.cfg", "INVARIANT",
+                 "NoMissedDeferredRawHazard"),
+                (".skip-pass-revalidate.counterexample.cfg", "INVARIANT",
+                 "NoActiveAttachmentTextureAlias"),
+                (".ignore-depth-alias-group.counterexample.cfg", "INVARIANT",
+                 "DepthAliasEquivalenceSound"),
+                (".war-advances-device-vis.counterexample.cfg", "INVARIANT",
+                 "WarNeverSatisfiesDeviceVis"),
+            ),
+        },
     ),
     "3dmark06": (
         {
@@ -148,6 +164,18 @@ _MODEL_SPECS: dict[str, dict] = {
         "liveness_props": frozenset(),
         "valid_props": frozenset({"NoRawHazardViolation", "NoWarHazardViolation",
                                   "NoWawHazardViolation"}),
+    },
+    "TbdrDeferredHazardAndAlias": {
+        "fields": ("texWriteEpoch", "waitedExec", "waitedDeviceVis",
+                   "rawHazardFault", "aliasFault", "depthGroupFault", "warVisFault"),
+        "bool_fields": ("rawHazardFault", "aliasFault", "depthGroupFault", "warVisFault"),
+        "int_fields": ("texWriteEpoch", "waitedExec", "waitedDeviceVis"),
+        "str_fields": (),
+        "liveness_props": frozenset(),
+        "valid_props": frozenset({"NoMissedDeferredRawHazard",
+                                  "NoActiveAttachmentTextureAlias",
+                                  "DepthAliasEquivalenceSound",
+                                  "WarNeverSatisfiesDeviceVis"}),
     },
     "AsyncLatestFrameRing": {
         "fields": ("readySlot", "presentingSlot", "latestPublishedSerial", "currentGen",

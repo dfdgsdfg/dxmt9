@@ -785,6 +785,46 @@ pub fn com_slots_lease_sequence(commands: &[ComSlotsLeaseCommand]) -> ComSlotsLe
     unsafe { dxmt9_ephyra_com_slots_lease(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TbdrChunkCommand {
+    pub mode: u32,
+    pub op_count: u32,
+    pub flags: u32,
+    pub aux: u32,
+    pub seed: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TbdrChunkResult {
+    pub cases_checked: u64,
+    pub dag_certified: u64,
+    pub reorder_certified: u64,
+    pub reorder_hoisted: u64,
+    pub fusion_certified: u64,
+    pub fusion_elided: u64,
+    pub fusion_war_rejected: u64,
+    pub ps_coord_certified: u64,
+    pub ps_coord_proven: u64,
+    pub ps_coord_disqualified: u64,
+    pub stage1_kernel_checks: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_tbdr_chunk_certified")]
+extern "C" {
+    fn dxmt9_ephyra_tbdr_chunk_certified(
+        commands: *const TbdrChunkCommand,
+        count: usize,
+    ) -> TbdrChunkResult;
+}
+
+pub fn tbdr_chunk_certified_sequence(commands: &[TbdrChunkCommand]) -> TbdrChunkResult {
+    unsafe { dxmt9_ephyra_tbdr_chunk_certified(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

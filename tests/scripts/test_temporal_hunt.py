@@ -698,6 +698,16 @@ class FamilyTlcProjectionTests(unittest.TestCase):
                 ["ConsumerRead"],
             ),
             (
+                "TbdrDeferredHazardAndAlias",
+                "NoMissedDeferredRawHazard",
+                "Error: Invariant NoMissedDeferredRawHazard is violated.\n"
+                "State 1: <Initial predicate>\ntexWriteEpoch = 1, waitedExec = 0, waitedDeviceVis = 0, "
+                "rawHazardFault = FALSE, aliasFault = FALSE, depthGroupFault = FALSE, warVisFault = FALSE\n"
+                "State 2: <ConsumeDeferredOnDraw>\ntexWriteEpoch = 1, waitedExec = 0, waitedDeviceVis = 0, "
+                "rawHazardFault = TRUE, aliasFault = FALSE, depthGroupFault = FALSE, warVisFault = FALSE\n",
+                ["ConsumeDeferredOnDraw"],
+            ),
+            (
                 "AsyncLatestFrameRing",
                 "NoRecycleWhilePresenting",
                 "Error: Invariant NoRecycleWhilePresenting is violated.\n"

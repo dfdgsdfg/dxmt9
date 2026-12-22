@@ -857,6 +857,129 @@ def emitTbdrPassTablesHeader : String :=
          isWriteHazard : "bool") -> "TbdrBarrierSyncDecision"
         structs (Dxmt9Semantics.TbdrPassKernel.TbdrBarrierDecision.mk => "TbdrBarrierSyncDecision")
     , ""
+    , "// ============================================================================"
+    , "// TBDR Stage 1: Deferred Hazard 5-Bitmask FSM, depthAliasGroupId,"
+    , "// CbHazardTracker & CrossFrameTransientLedger Kernels"
+    , "// ============================================================================"
+    , ""
+    , "inline constexpr std::uint32_t kTbdrAllTexSlotsMask = 0xfffffu;"
+    , "inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;"
+    , "inline constexpr std::uint8_t kCrossFrameMinConsecutiveFrames = 3u;"
+    , ""
+    , "struct CrossFrameAspectKernelState {"
+    , "  std::uint8_t consecutiveClearFirstFrames = 0u;"
+    , "  bool touchedThisFrame = false;"
+    , "  bool everReadBeforeClear = false;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveTexDirtyMask
+        as "tbdrEffectiveTexDirtyMask"
+        (texDirtyMask : "std::uint32_t", activeFusedMask : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrNeedSampledMask
+        as "tbdrNeedSampledMask"
+        (effectiveTexDirtyMask : "std::uint32_t", activeWriteCount : "std::uint32_t",
+         deferredHazardMask : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveSampledMask
+        as "tbdrEffectiveSampledMask"
+        (rawSampledMask : "std::uint32_t", activeFusedMask : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrSuppressUnusedAlias
+        as "tbdrSuppressUnusedAlias"
+        (isFusedSlot : "bool", isSampled : "bool", hasActiveWrites : "bool",
+         hasRawHazard : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrShouldDeferTexHazard
+        as "tbdrShouldDeferTexHazard"
+        (isSampled : "bool", isWritable : "bool", hasUnwaitedWrite : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrRevalidateMaskOnPassTransition
+        as "tbdrRevalidateMaskOnPassTransition"
+        (curRevalidateMask : "std::uint32_t", suppressedAliasMask : "std::uint32_t",
+         boundWritableMask : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrConsumeDeferredHazardSlots
+        as "tbdrConsumeDeferredHazardSlots"
+        (deferredHazardMask : "std::uint32_t", sampledMask : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrRemainingDeferredHazardMask
+        as "tbdrRemainingDeferredHazardMask"
+        (deferredHazardMask : "std::uint32_t", sampledMask : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.resolveSurfaceOwningTexId
+        as "resolveSurfaceOwningTexId"
+        (handle : "std::uint64_t", isNullRtNoTex : "bool",
+         surfDepthAliasGroupId : "std::uint64_t", aliasTextureId : "std::uint64_t",
+         aliasTexDepthGroupId : "std::uint64_t",
+         selfTexDepthGroupId : "std::uint64_t") -> "std::uint64_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.resolveSampledTexOwningId
+        as "resolveSampledTexOwningId"
+        (texHandle : "std::uint64_t", selfTexDepthGroupId : "std::uint64_t") -> "std::uint64_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrSubresourceMask
+        as "tbdrSubresourceMask"
+        (mipLevel : "std::uint32_t", slice : "std::uint32_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrNextWaitedExecEpoch
+        as "tbdrNextWaitedExecEpoch"
+        (curWaitedExec : "std::uint64_t", currentEpoch : "std::uint64_t",
+         waitNeeded : "bool", consumerMatches : "bool",
+         producerMatches : "bool") -> "std::uint64_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrNextWaitedDeviceVisEpoch
+        as "tbdrNextWaitedDeviceVisEpoch"
+        (curWaitedDevVis : "std::uint64_t", currentEpoch : "std::uint64_t",
+         waitNeeded : "bool", consumerMatches : "bool", producerMatches : "bool",
+         needsDeviceVis : "bool", deviceVisProdMatches : "bool") -> "std::uint64_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrFenceSlotForEpoch
+        as "tbdrFenceSlotForEpoch" (epoch : "std::uint64_t") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrCanUseSingleFenceForWrite
+        as "tbdrCanUseSingleFenceForWrite"
+        (fencePoolEnabled : "bool", writeMultiDisjoint : "bool",
+         slotEpoch : "std::uint64_t", eventEpoch : "std::uint64_t",
+         slotStages : "std::uint8_t", prodMask : "std::uint8_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameNoteFullClearFlat
+        as "crossFrameNoteFullClearFlat"
+        (streak : "std::uint8_t",
+         everRead : "bool") -> "CrossFrameAspectKernelState"
+        structs (Dxmt9Semantics.TbdrPassKernel.CrossFrameAspectState.mk => "CrossFrameAspectKernelState"
+                   ["std::uint8_t", "bool", "bool"])
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameNoteReadOrLoadFlat
+        as "crossFrameNoteReadOrLoadFlat"
+        (streak : "std::uint8_t", touched : "bool",
+         everRead : "bool") -> "CrossFrameAspectKernelState"
+        structs (Dxmt9Semantics.TbdrPassKernel.CrossFrameAspectState.mk => "CrossFrameAspectKernelState"
+                   ["std::uint8_t", "bool", "bool"])
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameNoteFeedbackOrHazardFlat
+        as "crossFrameNoteFeedbackOrHazardFlat"
+        () -> "CrossFrameAspectKernelState"
+        structs (Dxmt9Semantics.TbdrPassKernel.CrossFrameAspectState.mk => "CrossFrameAspectKernelState"
+                   ["std::uint8_t", "bool", "bool"])
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameAdvanceFrameFlat
+        as "crossFrameAdvanceFrameFlat"
+        (streak : "std::uint8_t", touched : "bool",
+         everRead : "bool") -> "CrossFrameAspectKernelState"
+        structs (Dxmt9Semantics.TbdrPassKernel.CrossFrameAspectState.mk => "CrossFrameAspectKernelState"
+                   ["std::uint8_t", "bool", "bool"])
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameAspectEligibleDiscard
+        as "crossFrameAspectEligibleDiscard"
+        (streak : "std::uint8_t", everRead : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameEligibleDiscardMask
+        as "crossFrameEligibleDiscardMask"
+        (allowColor : "bool", allowDs : "bool", cElig : "bool",
+         dElig : "bool", sElig : "bool") -> "std::uint8_t"
+    , ""
     , "}  // namespace dxmt9::direct_wire::generated"
     ]
 

@@ -1,4 +1,7 @@
 #pragma once
+// @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.TbdrPassKernelSemantics tla=formal/tla/direct_wire/TbdrDeferredHazardAndAlias.tla
+
+#include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 
 #include <array>
 #include <cstddef>
@@ -45,9 +48,9 @@ public:
     for (std::uint8_t a = 0u; a < 3u; ++a) {
       if ((aspectMask & (1u << a)) == 0u) continue;
       auto& st = entry->aspect[a];
-      if (!st.touchedThisFrame) {
-        st.touchedThisFrame = true;
-      }
+      const auto next = generated::crossFrameNoteFullClearFlat(
+          st.consecutiveClearFirstFrames, st.everReadBeforeClear);
+      st = {next.consecutiveClearFirstFrames, next.touchedThisFrame, next.everReadBeforeClear};
     }
   }
 
@@ -58,11 +61,9 @@ public:
     for (std::uint8_t a = 0u; a < 3u; ++a) {
       if ((aspectMask & (1u << a)) == 0u) continue;
       auto& st = entry->aspect[a];
-      if (!st.touchedThisFrame) {
-        st.touchedThisFrame = true;
-        st.everReadBeforeClear = true;
-        st.consecutiveClearFirstFrames = 0u;
-      }
+      const auto next = generated::crossFrameNoteReadOrLoadFlat(
+          st.consecutiveClearFirstFrames, st.touchedThisFrame, st.everReadBeforeClear);
+      st = {next.consecutiveClearFirstFrames, next.touchedThisFrame, next.everReadBeforeClear};
     }
   }
 
@@ -73,11 +74,9 @@ public:
     for (std::uint8_t a = 0u; a < 3u; ++a) {
       if ((aspectMask & (1u << a)) == 0u) continue;
       auto& st = entry->aspect[a];
-      if (!st.touchedThisFrame) {
-        st.touchedThisFrame = true;
-        st.everReadBeforeClear = true;
-        st.consecutiveClearFirstFrames = 0u;
-      }
+      const auto next = generated::crossFrameNoteReadOrLoadFlat(
+          st.consecutiveClearFirstFrames, st.touchedThisFrame, st.everReadBeforeClear);
+      st = {next.consecutiveClearFirstFrames, next.touchedThisFrame, next.everReadBeforeClear};
     }
   }
 
@@ -91,9 +90,8 @@ public:
     for (std::uint8_t a = 0u; a < 3u; ++a) {
       if ((aspectMask & (1u << a)) == 0u) continue;
       auto& st = entry->aspect[a];
-      st.touchedThisFrame = true;
-      st.everReadBeforeClear = true;
-      st.consecutiveClearFirstFrames = 0u;
+      const auto next = generated::crossFrameNoteFeedbackOrHazardFlat();
+      st = {next.consecutiveClearFirstFrames, next.touchedThisFrame, next.everReadBeforeClear};
     }
   }
 
@@ -103,16 +101,9 @@ public:
       auto& entry = table_[occupiedSlots_[idx]];
       for (std::uint8_t a = 0u; a < 3u; ++a) {
         auto& st = entry.aspect[a];
-        if (st.touchedThisFrame) {
-          if (!st.everReadBeforeClear && st.consecutiveClearFirstFrames < 255u) {
-            ++st.consecutiveClearFirstFrames;
-          }
-          st.touchedThisFrame = false;
-        } else {
-          // Untouched across an entire frame: reset streak so cached/static
-          // textures that are updated intermittently never elide stores.
-          st.consecutiveClearFirstFrames = 0u;
-        }
+        const auto next = generated::crossFrameAdvanceFrameFlat(
+            st.consecutiveClearFirstFrames, st.touchedThisFrame, st.everReadBeforeClear);
+        st = {next.consecutiveClearFirstFrames, next.touchedThisFrame, next.everReadBeforeClear};
       }
     }
   }
@@ -122,24 +113,14 @@ public:
     if (owningId == 0u || count_ == 0u) return 0u;
     const SurfaceEntry* entry = findSlot(owningId);
     if (!entry) return 0u;
-    std::uint8_t mask = 0u;
-    if (allowColor) {
-      const auto& c = entry->aspect[0];
-      if (!c.everReadBeforeClear && c.consecutiveClearFirstFrames >= kMinConsecutiveFrames) {
-        mask |= 1u;
-      }
-    }
-    if (allowDepthStencil) {
-      const auto& d = entry->aspect[1];
-      if (!d.everReadBeforeClear && d.consecutiveClearFirstFrames >= kMinConsecutiveFrames) {
-        mask |= 2u;
-      }
-      const auto& s = entry->aspect[2];
-      if (!s.everReadBeforeClear && s.consecutiveClearFirstFrames >= kMinConsecutiveFrames) {
-        mask |= 4u;
-      }
-    }
-    return mask;
+    return generated::crossFrameEligibleDiscardMask(
+        allowColor, allowDepthStencil,
+        generated::crossFrameAspectEligibleDiscard(entry->aspect[0].consecutiveClearFirstFrames,
+                                                   entry->aspect[0].everReadBeforeClear),
+        generated::crossFrameAspectEligibleDiscard(entry->aspect[1].consecutiveClearFirstFrames,
+                                                   entry->aspect[1].everReadBeforeClear),
+        generated::crossFrameAspectEligibleDiscard(entry->aspect[2].consecutiveClearFirstFrames,
+                                                   entry->aspect[2].everReadBeforeClear));
   }
 
   bool isPinnedReadBeforeClear(std::uint64_t owningId, std::uint8_t aspectIdx) const noexcept {

@@ -106,4 +106,177 @@ struct TbdrBarrierSyncDecision {
   return TbdrBarrierSyncDecision{wait_0, ((wait_0) && (isWriteHazard))};
 }
 
+// ============================================================================
+// TBDR Stage 1: Deferred Hazard 5-Bitmask FSM, depthAliasGroupId,
+// CbHazardTracker & CrossFrameTransientLedger Kernels
+// ============================================================================
+
+inline constexpr std::uint32_t kTbdrAllTexSlotsMask = 0xfffffu;
+inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
+inline constexpr std::uint8_t kCrossFrameMinConsecutiveFrames = 3u;
+
+struct CrossFrameAspectKernelState {
+  std::uint8_t consecutiveClearFirstFrames = 0u;
+  bool touchedThisFrame = false;
+  bool everReadBeforeClear = false;
+};
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveTexDirtyMask
+[[nodiscard]] inline constexpr std::uint32_t tbdrEffectiveTexDirtyMask(std::uint32_t texDirtyMask, std::uint32_t activeFusedMask) noexcept {
+  return static_cast<std::uint32_t>(((texDirtyMask) | (activeFusedMask)));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrNeedSampledMask
+[[nodiscard]] inline constexpr bool tbdrNeedSampledMask(std::uint32_t effectiveTexDirtyMask, std::uint32_t activeWriteCount, std::uint32_t deferredHazardMask) noexcept {
+  return ((((((effectiveTexDirtyMask) != (0u))) && (((activeWriteCount) != (0u))))) || (((deferredHazardMask) != (0u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveSampledMask
+[[nodiscard]] inline constexpr std::uint32_t tbdrEffectiveSampledMask(std::uint32_t rawSampledMask, std::uint32_t activeFusedMask) noexcept {
+  return static_cast<std::uint32_t>(((rawSampledMask) & (((1048575u) ^ (((activeFusedMask) & (1048575u)))))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrSuppressUnusedAlias
+[[nodiscard]] inline constexpr bool tbdrSuppressUnusedAlias(bool isFusedSlot, bool isSampled, bool hasActiveWrites, bool hasRawHazard) noexcept {
+  return ((isFusedSlot) || ((((((!(isSampled))) && (hasActiveWrites))) && (hasRawHazard))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrShouldDeferTexHazard
+[[nodiscard]] inline constexpr bool tbdrShouldDeferTexHazard(bool isSampled, bool isWritable, bool hasUnwaitedWrite) noexcept {
+  return (((!(isSampled))) && (((isWritable) || (hasUnwaitedWrite))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrRevalidateMaskOnPassTransition
+[[nodiscard]] inline constexpr std::uint32_t tbdrRevalidateMaskOnPassTransition(std::uint32_t curRevalidateMask, std::uint32_t suppressedAliasMask, std::uint32_t boundWritableMask) noexcept {
+  return static_cast<std::uint32_t>(((((curRevalidateMask) | (suppressedAliasMask))) | (boundWritableMask)));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrConsumeDeferredHazardSlots
+[[nodiscard]] inline constexpr std::uint32_t tbdrConsumeDeferredHazardSlots(std::uint32_t deferredHazardMask, std::uint32_t sampledMask) noexcept {
+  return static_cast<std::uint32_t>(((deferredHazardMask) & (sampledMask)));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrRemainingDeferredHazardMask
+[[nodiscard]] inline constexpr std::uint32_t tbdrRemainingDeferredHazardMask(std::uint32_t deferredHazardMask, std::uint32_t sampledMask) noexcept {
+  return static_cast<std::uint32_t>(((deferredHazardMask) & (((1048575u) ^ (((sampledMask) & (1048575u)))))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.resolveSurfaceOwningTexId
+[[nodiscard]] inline constexpr std::uint64_t resolveSurfaceOwningTexId(std::uint64_t handle, bool isNullRtNoTex, std::uint64_t surfDepthAliasGroupId, std::uint64_t aliasTextureId, std::uint64_t aliasTexDepthGroupId, std::uint64_t selfTexDepthGroupId) noexcept {
+  if ((((handle) == (0ull))) || (isNullRtNoTex)) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    if ((surfDepthAliasGroupId) != (0ull)) {
+      return static_cast<std::uint64_t>(surfDepthAliasGroupId);
+    } else {
+      if ((aliasTextureId) != (0ull)) {
+        if ((aliasTexDepthGroupId) != (0ull)) {
+          return static_cast<std::uint64_t>(aliasTexDepthGroupId);
+        } else {
+          return static_cast<std::uint64_t>(aliasTextureId);
+        }
+      } else {
+        if ((selfTexDepthGroupId) != (0ull)) {
+          return static_cast<std::uint64_t>(selfTexDepthGroupId);
+        } else {
+          return static_cast<std::uint64_t>(handle);
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.resolveSampledTexOwningId
+[[nodiscard]] inline constexpr std::uint64_t resolveSampledTexOwningId(std::uint64_t texHandle, std::uint64_t selfTexDepthGroupId) noexcept {
+  if ((texHandle) == (0ull)) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    if ((selfTexDepthGroupId) != (0ull)) {
+      return static_cast<std::uint64_t>(selfTexDepthGroupId);
+    } else {
+      return static_cast<std::uint64_t>(texHandle);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrSubresourceMask
+[[nodiscard]] inline constexpr std::uint64_t tbdrSubresourceMask(std::uint32_t mipLevel, std::uint32_t slice) noexcept {
+  if ((((slice) < (6ull))) && (((mipLevel) < (10ull)))) {
+    return static_cast<std::uint64_t>(((1ull) << ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(slice) * static_cast<std::uint64_t>(10ull))) + static_cast<std::uint64_t>(mipLevel)))));
+  } else {
+    if ((((((slice) == (0ull))) && (((mipLevel) >= (10ull))))) && (((mipLevel) < (14ull)))) {
+      return static_cast<std::uint64_t>(((1ull) << ((static_cast<std::uint64_t>(50ull) + static_cast<std::uint64_t>(mipLevel)))));
+    } else {
+      return static_cast<std::uint64_t>(18446744073709551615ull);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrNextWaitedExecEpoch
+[[nodiscard]] inline constexpr std::uint64_t tbdrNextWaitedExecEpoch(std::uint64_t curWaitedExec, std::uint64_t currentEpoch, bool waitNeeded, bool consumerMatches, bool producerMatches) noexcept {
+  if ((((((waitNeeded) && (consumerMatches))) && (producerMatches))) && (((currentEpoch) > (curWaitedExec)))) {
+    return static_cast<std::uint64_t>(currentEpoch);
+  } else {
+    return static_cast<std::uint64_t>(curWaitedExec);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrNextWaitedDeviceVisEpoch
+[[nodiscard]] inline constexpr std::uint64_t tbdrNextWaitedDeviceVisEpoch(std::uint64_t curWaitedDevVis, std::uint64_t currentEpoch, bool waitNeeded, bool consumerMatches, bool producerMatches, bool needsDeviceVis, bool deviceVisProdMatches) noexcept {
+  if ((((((((((waitNeeded) && (consumerMatches))) && (producerMatches))) && (needsDeviceVis))) && (deviceVisProdMatches))) && (((currentEpoch) > (curWaitedDevVis)))) {
+    return static_cast<std::uint64_t>(currentEpoch);
+  } else {
+    return static_cast<std::uint64_t>(curWaitedDevVis);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrFenceSlotForEpoch
+[[nodiscard]] inline constexpr std::uint8_t tbdrFenceSlotForEpoch(std::uint64_t epoch) noexcept {
+  return static_cast<std::uint8_t>(((epoch) & (127ull)));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrCanUseSingleFenceForWrite
+[[nodiscard]] inline constexpr bool tbdrCanUseSingleFenceForWrite(bool fencePoolEnabled, bool writeMultiDisjoint, std::uint64_t slotEpoch, std::uint64_t eventEpoch, std::uint8_t slotStages, std::uint8_t prodMask) noexcept {
+  return ((((((((fencePoolEnabled) && ((!(writeMultiDisjoint))))) && (((eventEpoch) != (0ull))))) && (((slotEpoch) == (eventEpoch))))) && (((((slotStages) & (prodMask))) == (prodMask))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameNoteFullClearFlat
+[[nodiscard]] inline constexpr CrossFrameAspectKernelState crossFrameNoteFullClearFlat(std::uint8_t streak, bool everRead) noexcept {
+  return CrossFrameAspectKernelState{static_cast<std::uint8_t>(streak), static_cast<bool>(true), static_cast<bool>(everRead)};
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameNoteReadOrLoadFlat
+[[nodiscard]] inline constexpr CrossFrameAspectKernelState crossFrameNoteReadOrLoadFlat(std::uint8_t streak, bool touched, bool everRead) noexcept {
+  if (!(touched)) {
+    return CrossFrameAspectKernelState{static_cast<std::uint8_t>(0u), static_cast<bool>(true), static_cast<bool>(true)};
+  } else {
+    return CrossFrameAspectKernelState{static_cast<std::uint8_t>(streak), static_cast<bool>(true), static_cast<bool>(everRead)};
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameNoteFeedbackOrHazardFlat
+[[nodiscard]] inline constexpr CrossFrameAspectKernelState crossFrameNoteFeedbackOrHazardFlat() noexcept {
+  return CrossFrameAspectKernelState{static_cast<std::uint8_t>(0u), static_cast<bool>(true), static_cast<bool>(true)};
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameAdvanceFrameFlat
+[[nodiscard]] inline constexpr CrossFrameAspectKernelState crossFrameAdvanceFrameFlat(std::uint8_t streak, bool touched, bool everRead) noexcept {
+  if (touched) {
+    const auto nextStreak_0 = (((((!(everRead))) && (((streak) < (255u))))) ? (((streak) + (1u))) : (streak));
+    return CrossFrameAspectKernelState{static_cast<std::uint8_t>(nextStreak_0), static_cast<bool>(false), static_cast<bool>(everRead)};
+  } else {
+    return CrossFrameAspectKernelState{static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(everRead)};
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameAspectEligibleDiscard
+[[nodiscard]] inline constexpr bool crossFrameAspectEligibleDiscard(std::uint8_t streak, bool everRead) noexcept {
+  return (((!(everRead))) && (((streak) >= (3u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameEligibleDiscardMask
+[[nodiscard]] inline constexpr std::uint8_t crossFrameEligibleDiscardMask(bool allowColor, bool allowDs, bool cElig, bool dElig, bool sElig) noexcept {
+  return static_cast<std::uint8_t>(((((((((allowColor) && (cElig))) ? (1u) : (0u))) | (((((allowDs) && (dElig))) ? (2u) : (0u))))) | (((((allowDs) && (sElig))) ? (4u) : (0u)))));
+}
+
 }  // namespace dxmt9::direct_wire::generated

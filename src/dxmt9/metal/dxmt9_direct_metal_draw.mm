@@ -2061,12 +2061,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           ? ((has(s.encoderDirty, DirectDirtyMask::Samplers) ? 0xfffffu : s.dirtySamplerMask) &
              0xfffffu)
           : 0u;
-  const u32 effectiveTexDirtyMask = texDirtyMask | activeSubpassFusedSamplerMask_;
+  const u32 effectiveTexDirtyMask =
+      generated::tbdrEffectiveTexDirtyMask(texDirtyMask, activeSubpassFusedSamplerMask_);
   u32 tsMask = effectiveTexDirtyMask | sampDirtyMask;
-  const bool needSampledMask = (effectiveTexDirtyMask != 0u && activeWriteTextures_.count != 0) ||
-                               (passDeferredTexHazardMask_ != 0u);
-  const std::uint32_t sampledMask = (needSampledMask ? resolveSampledTextureMask(s) : 0xffffffffu) &
-                                    ~activeSubpassFusedSamplerMask_;
+  const bool needSampledMask = generated::tbdrNeedSampledMask(
+      effectiveTexDirtyMask, activeWriteTextures_.count, passDeferredTexHazardMask_);
+  const std::uint32_t sampledMask = generated::tbdrEffectiveSampledMask(
+      needSampledMask ? resolveSampledTextureMask(s) : 0xffffffffu, activeSubpassFusedSamplerMask_);
   if (tsMask != 0u) {
     std::array<metal_base::MtlTextureRef, kMaxFragmentSamplers> fragTexToBind;
     std::array<u64, kMaxFragmentSamplers> fragTexGpuIds;
@@ -2091,9 +2092,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         // Metal validation sees no attachment/sampled-texture aliasing.
         const std::uint64_t texOwningId = resolveSampledTextureOwningId(s.textures[i]);
         const bool suppressFusedTileAlias = (activeSubpassFusedSamplerMask_ & bit) != 0u;
-        const bool suppressUnusedAlias =
-            suppressFusedTileAlias || (!(sampledMask & bit) && activeWriteTextures_.count != 0 &&
-                                       hasActivePassRawHazard(activeWriteTextures_, texOwningId));
+        const bool suppressUnusedAlias = generated::tbdrSuppressUnusedAlias(
+            suppressFusedTileAlias, (sampledMask & bit) != 0u, activeWriteTextures_.count != 0u,
+            hasActivePassRawHazard(activeWriteTextures_, texOwningId));
         if (suppressUnusedAlias) {
           suppressedAliasTexMask_ |= bit;
         } else {
@@ -2133,8 +2134,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
               }
             }
             passDeferredTexHazardMask_ &= ~bit;
-          } else if (isWritableAttachment ||
-                     cbHazardTracker_.hasUnwaitedTrackedWrite(texOwningId)) {
+          } else if (generated::tbdrShouldDeferTexHazard(
+                         (sampledMask & bit) != 0u, isWritableAttachment,
+                         cbHazardTracker_.hasUnwaitedTrackedWrite(texOwningId))) {
             passDeferredTexHazardMask_ |= bit;
           } else {
             passDeferredTexHazardMask_ &= ~bit;
@@ -2276,8 +2278,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         });
     clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
   }
-  if (u32 deferredSampled = passDeferredTexHazardMask_ & sampledMask; deferredSampled != 0u) {
-    passDeferredTexHazardMask_ &= ~deferredSampled;
+  if (u32 deferredSampled =
+          generated::tbdrConsumeDeferredHazardSlots(passDeferredTexHazardMask_, sampledMask);
+      deferredSampled != 0u) {
+    passDeferredTexHazardMask_ =
+        generated::tbdrRemainingDeferredHazardMask(passDeferredTexHazardMask_, sampledMask);
     while (deferredSampled) {
       const unsigned i = std::countr_zero(deferredSampled);
       deferredSampled &= deferredSampled - 1u;

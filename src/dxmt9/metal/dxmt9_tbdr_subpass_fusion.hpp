@@ -607,7 +607,7 @@ inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
       if (phys >= plan.physicalColorCount) return false;
       if ((seenPhys & static_cast<std::uint8_t>(1u << phys)) != 0u) return false;
       seenPhys |= static_cast<std::uint8_t>(1u << phys);
-      if (l < 4u) {
+      if (l < 4u && req.stages[sp].pass.rtHandles[l] != 0u) {
         if ((req.stages[sp].clearAspects & 1u) != 0u &&
             (earlierWrittenVerifyMask & static_cast<std::uint8_t>(1u << phys)) != 0u) {
           return false;

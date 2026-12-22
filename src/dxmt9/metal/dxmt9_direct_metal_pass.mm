@@ -248,32 +248,36 @@ bool viewportCovers(const D9CViewport& vp, const resources::SurfaceRecord& s) {
 
 std::uint64_t MetalDirectBackendOps::resolveOwningTextureId(core::Handle h) const {
   if (!h) return 0;
+  bool isNullRtNoTex = false;
+  std::uint64_t surfDepthAliasGroupId = 0u;
+  std::uint64_t aliasTextureId = 0u;
+  std::uint64_t aliasTexDepthGroupId = 0u;
   if (const auto* s = findCachedSurface(h.value)) {
-    if (s->desc.format == core::Format::NullRt && !s->texture) return 0;
-    if (s->depthAliasGroupId != 0u) return s->depthAliasGroupId;
+    isNullRtNoTex = (s->desc.format == core::Format::NullRt && !s->texture);
+    surfDepthAliasGroupId = s->depthAliasGroupId;
     if (s->aliasTexture) {
-      if (const auto* t = findCachedTexture(s->aliasTexture.value);
-          t && t->depthAliasGroupId != 0u) {
-        return t->depthAliasGroupId;
+      aliasTextureId = s->aliasTexture.value;
+      if (const auto* t = findCachedTexture(s->aliasTexture.value)) {
+        aliasTexDepthGroupId = t->depthAliasGroupId;
       }
-      return s->aliasTexture.value;
     }
   }
-  if (const auto* t = findCachedTexture(h.value); t && t->depthAliasGroupId != 0u) {
-    return t->depthAliasGroupId;
+  std::uint64_t selfTexDepthGroupId = 0u;
+  if (const auto* t = findCachedTexture(h.value)) {
+    selfTexDepthGroupId = t->depthAliasGroupId;
   }
   // Texture handles already name their owning record; standalone surfaces
   // have no TextureRecord and use their generation-qualified surface identity.
-  return h.value;
+  return generated::resolveSurfaceOwningTexId(h.value, isNullRtNoTex, surfDepthAliasGroupId,
+                                              aliasTextureId, aliasTexDepthGroupId,
+                                              selfTexDepthGroupId);
 }
 
 std::uint64_t MetalDirectBackendOps::resolveSampledTextureOwningId(
     core::Handle tex) const noexcept {
   if (!tex) return 0u;
-  if (const auto* t = findCachedTexture(tex.value); t && t->depthAliasGroupId != 0u) {
-    return t->depthAliasGroupId;
-  }
-  return tex.value;
+  const auto* t = findCachedTexture(tex.value);
+  return generated::resolveSampledTexOwningId(tex.value, t ? t->depthAliasGroupId : 0u);
 }
 
 void MetalDirectBackendOps::noteNonWritableTextureWritten(std::uint64_t owningTexId) noexcept {
@@ -955,7 +959,8 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
   activeDs_ = ds;
   activePassHints_ = hints;
   writesOut = activeWriteTextures_ = writes;
-  passTexRevalidateMask_ |= suppressedAliasTexMask_ | boundWritableTexMask_;
+  passTexRevalidateMask_ = generated::tbdrRevalidateMaskOnPassTransition(
+      passTexRevalidateMask_, suppressedAliasTexMask_, boundWritableTexMask_);
   passDeferredTexHazardMask_ = 0u;
   resetPerPassEncoderBindings();
   renderPassOpen_ = true;
@@ -1876,7 +1881,8 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
     activePassHints_.sampledTexIds[k] = passReads[k];
   }
   writesOut = activeWriteTextures_ = sub0Writes;
-  passTexRevalidateMask_ |= suppressedAliasTexMask_ | boundWritableTexMask_;
+  passTexRevalidateMask_ = generated::tbdrRevalidateMaskOnPassTransition(
+      passTexRevalidateMask_, suppressedAliasTexMask_, boundWritableTexMask_);
   passDeferredTexHazardMask_ = 0u;
   resetPerPassEncoderBindings();
   activeFusedSubpassActive_ = true;
@@ -1931,7 +1937,8 @@ bool MetalDirectBackendOps::advanceFusedSubpass(
     stageWrites.owningTextures[stageWrites.count++] = resolveOwningTextureId(activeDs_);
   }
   activeWriteTextures_ = stageWrites;
-  passTexRevalidateMask_ |= suppressedAliasTexMask_ | boundWritableTexMask_;
+  passTexRevalidateMask_ = generated::tbdrRevalidateMaskOnPassTransition(
+      passTexRevalidateMask_, suppressedAliasTexMask_, boundWritableTexMask_);
   activeSubpassFusedTileSamplers_.fill(0xffu);
   activeSubpassFusedTileLogicalSlots_.fill(0xffu);
   activeSubpassFusedTileFormats_ = {};

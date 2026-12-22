@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+exec bash "$REPO_ROOT/scripts/run_python.sh" "$REPO_ROOT/formal/prove.py" --lean tbdr_validator "$@"
