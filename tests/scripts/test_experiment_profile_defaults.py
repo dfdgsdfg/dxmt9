@@ -302,5 +302,54 @@ class ProfileSummaryReportingTests(unittest.TestCase):
         self.assertIn("- Profile: `unavailable`", summary)
 
 
+class HudDefaultsTests(unittest.TestCase):
+    def _hud_env(self, env_overrides: dict[str, str]) -> dict[str, str]:
+        script = "\n".join(
+            [
+                f'source "{COMMON_SH}"',
+                'printf "MTL_HUD_ENABLED=%s\\n" "${MTL_HUD_ENABLED-}"',
+                'printf "DXMT9_CONFIG=%s\\n" "${DXMT9_CONFIG-}"',
+            ]
+        )
+        env = {
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": str(Path.home()),
+        }
+        env.update(env_overrides)
+        completed = subprocess.run(
+            ["bash", "-c", script],
+            text=True,
+            capture_output=True,
+            check=False,
+            env=env,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        values: dict[str, str] = {}
+        for line in completed.stdout.splitlines():
+            key, _, value = line.partition("=")
+            values[key] = value
+        return values
+
+    def test_unset_hud_defaults_enable_metal_hud_and_full_detail(self):
+        values = self._hud_env({})
+        self.assertEqual(values["MTL_HUD_ENABLED"], "1")
+        self.assertEqual(values["DXMT9_CONFIG"], "dxmt9.hudDetail=Full")
+
+    def test_existing_dxmt9_config_appends_full_hud_detail(self):
+        values = self._hud_env({"DXMT9_CONFIG": "d3d9.forceAspectRatio=16:10"})
+        self.assertEqual(values["MTL_HUD_ENABLED"], "1")
+        self.assertEqual(
+            values["DXMT9_CONFIG"],
+            "d3d9.forceAspectRatio=16:10; dxmt9.hudDetail=Full",
+        )
+
+    def test_explicit_hud_overrides_are_preserved(self):
+        values = self._hud_env(
+            {"MTL_HUD_ENABLED": "0", "DXMT9_CONFIG": "dxmt9.hudDetail=Minimal"}
+        )
+        self.assertEqual(values["MTL_HUD_ENABLED"], "0")
+        self.assertEqual(values["DXMT9_CONFIG"], "dxmt9.hudDetail=Minimal")
+
+
 if __name__ == "__main__":
     unittest.main()

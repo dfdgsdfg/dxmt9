@@ -60,6 +60,23 @@ exp_configure_wine() {
 
 exp_configure_wine
 
+exp_configure_hud() {
+  export MTL_HUD_ENABLED="${MTL_HUD_ENABLED:-1}"
+  case "$(printf '%s' "${DXMT9_CONFIG:-}" | tr '[:upper:]' '[:lower:]')" in
+    *dxmt9.huddetail=*)
+      ;;
+    *)
+      if [[ -n "${DXMT9_CONFIG:-}" ]]; then
+        export DXMT9_CONFIG="${DXMT9_CONFIG}; dxmt9.hudDetail=Full"
+      else
+        export DXMT9_CONFIG="dxmt9.hudDetail=Full"
+      fi
+      ;;
+  esac
+}
+
+exp_configure_hud
+
 # Render one profile-record field. An empty profile default (e.g. the debug
 # profile's WINEDEBUG) is reported as the explicit token `unset` so the record
 # never has a hole a reader could mistake for "not reported".
