@@ -641,6 +641,52 @@ using draw_detail::setFloatMaskPrefix;
 using draw_detail::vertexCount;
 using draw_detail::vertexKey;
 
+void MetalDirectBackendOps::recordTracedDraw(
+    const DirectEncodeState& s, u32 recordType, const D9CCommandChunkWireDrawHeader& drawHeader,
+    std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+    const DirectUpData& upData) noexcept {
+  if (!loweringTrace_) return;
+  std::array<std::uint64_t, 4> rtOwningIds{};
+  for (std::size_t i = 0u; i < 4u; ++i) {
+    rtOwningIds[i] = s.renderTargets[i] ? resolveOwningTextureId(s.renderTargets[i]) : 0u;
+  }
+  const std::uint8_t dsMask = s.depthStencil ? resolveSurfaceSupportedAspectMask(s.depthStencil)
+                                             : 0u;
+  const std::uint8_t attachedDsMask = static_cast<std::uint8_t>(
+      (activeTraceDsHasDepth_ ? 2u : 0u) | (activeTraceDsHasStencil_ ? 4u : 0u));
+  auto access = computeTracedDrawAccess(s, static_cast<std::uint8_t>(dsMask & attachedDsMask),
+                                        rtOwningIds);
+  const std::uint8_t overwriteMask = computeFullscreenOpaqueOverwriteMask(
+      s, recordType, drawHeader, bufferSnapshots, upData.vertex, upData.index, nullptr);
+  std::vector<std::pair<std::uint64_t, std::uint8_t>> extSampled;
+  std::uint32_t sampMask = s.nonNullTextureMask & resolveSampledTextureMask(s);
+  if (activeFusedSubpassActive_) {
+    sampMask &= ~activeSubpassFusedSamplerMask_;
+  }
+  while (sampMask != 0u) {
+    const unsigned slot = static_cast<unsigned>(std::countr_zero(sampMask));
+    sampMask &= sampMask - 1u;
+    const core::Handle tex = s.textures[slot];
+    if (!tex) continue;
+    const std::uint64_t tid = resolveSampledTextureOwningId(tex);
+    if (tid != 0u) {
+      extSampled.emplace_back(tid, resolveSampledTextureAspect(tex));
+    }
+  }
+  std::vector<std::uint64_t> tileReads;
+  if (activeFusedSubpassActive_) {
+    for (std::uint8_t r = 0u; r < activeTraceSubpassTileReadCount_; ++r) {
+      if (activeTraceSubpassTileReadIds_[r] != 0u) {
+        tileReads.push_back(activeTraceSubpassTileReadIds_[r]);
+      }
+    }
+  }
+  loweringTrace_->recordDraw(activeTraceOpId_, access,
+                             static_cast<std::uint8_t>(overwriteMask & 0x0fu),
+                             (overwriteMask & 0x10u) != 0u, false, std::move(extSampled),
+                             std::move(tileReads), hasActiveOcclusionQuery());
+}
+
 IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
     const DirectEncodeState& s, const D9CCommandChunkWireDrawHeader& draw) {
   // The previous draw fully resolved the current pass and chunk snapshots.
@@ -684,6 +730,9 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
   if (countersEnabled_) {
     ++drawCounters_.repeated;
     drawCounters_.record(draw.primitiveType, draw.primitiveCount, count, true, false, 0u, 0u);
+  }
+  if (loweringTrace_) {
+    recordTracedDraw(s, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, draw, {}, {});
   }
   return IndexedRepeatResult::Encoded;
 }
@@ -2648,6 +2697,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   if (countersEnabled_)
     drawCounters_.record(draw.primitiveType, draw.primitiveCount, count, indexed,
                          draw.primitiveType == 6, upVertexBytes.size(), upIndexBytes.size());
+  if (loweringTrace_) {
+    recordTracedDraw(s, recordType, draw, snapshots, upData);
+  }
   clean(s, dirty & (DirectDirtyMask::IndexBuffer | DirectDirtyMask::RenderTargets));
   if (up) {
     s.dirtyStreamMask |= 1;

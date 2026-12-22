@@ -219,6 +219,9 @@ struct DirectMetalEncoder::ChunkSession {
     auto& state_ = enc.state_;
     auto& passDag_ = enc.passDag_;
     i = recIdx;
+    if (options.traceLowering) {
+      ops.noteActiveTraceOpId(options.traceOpIdBase + recIdx);
+    }
     const auto record = load<D9CCommandChunkWireRecordHeader>(
         chunk.slab.data() + header.recordTableOffset + i * sizeof(D9CCommandChunkWireRecordHeader));
     const std::span<const std::byte> payload(
@@ -568,7 +571,8 @@ struct DirectMetalEncoder::ChunkSession {
       if (canCoalescePendingClear(facts)) {
         if (!state_.pendingClear.canCoalesce(facts, state_.renderTargets, state_.depthStencil))
           if (!flushClear(i)) return false;
-        if (!state_.pendingClear.coalesce(facts, clear, state_.renderTargets, state_.depthStencil))
+        if (!state_.pendingClear.coalesce(facts, clear, state_.renderTargets, state_.depthStencil,
+                                          options.traceLowering ? (options.traceOpIdBase + i) : 0u))
           return false;
         ++result.pendingClearsFused;
       } else {
@@ -863,7 +867,8 @@ struct DirectMetalEncoder::ChunkSession {
             if (!sawDrawInSeg && !segInfo[e].clear.has_value() && cl.rectCount == 0u &&
                 canCoalescePendingClear(facts)) {
               PendingClearState pc{};
-              if (pc.coalesce(facts, cl, scratch.renderTargets, scratch.depthStencil)) {
+              if (pc.coalesce(facts, cl, scratch.renderTargets, scratch.depthStencil,
+                              options.traceLowering ? (options.traceOpIdBase + r) : 0u)) {
                 segInfo[e].clear = pc;
                 segInfo[e].clearRecordIndex = r;
               } else {
@@ -1432,6 +1437,9 @@ struct DirectMetalEncoder::ChunkSession {
                         if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
                             rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
                           extractUpSpans(dr, pay, vertex, index);
+                        }
+                        if (options.traceLowering) {
+                          ops.noteActiveTraceOpId(options.traceOpIdBase + r);
                         }
                         if (!ops.flushDirtyBindingsAndDraw(state_, rec.type, dr, chunk.handles,
                                                            chunk.bufferSnapshots,

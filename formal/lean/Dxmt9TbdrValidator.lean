@@ -6,5 +6,7 @@ import Dxmt9TbdrValidator.PsCoordValidator
 import Dxmt9TbdrValidator.IslandComposeValidator
 import Dxmt9TbdrValidator.EagerFallbackValidator
 import Dxmt9TbdrValidator.GeomAlignValidator
+import Dxmt9TbdrValidator.LoweringLang
+import Dxmt9TbdrValidator.LoweringValidator
 import Dxmt9TbdrValidator.NegativeControls
 import Dxmt9TbdrValidator.Parser

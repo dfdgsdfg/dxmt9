@@ -460,7 +460,7 @@ test('dxmt9-ephyra-com-slots-lease-smoke', com_slots_lease_smoke, suite: ['ephyr
 
 tbdr_chunk_certified = shared_library(
   'dxmt9_ephyra_tbdr_chunk_certified',
-  ['tbdr_chunk_certified_abi.cpp', dxmt9_tbdr_validator_client_src],
+  ['tbdr_chunk_certified_abi.cpp'],
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: coverage_args,

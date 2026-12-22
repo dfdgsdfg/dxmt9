@@ -1,20 +1,52 @@
 // @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.DagValidator
 #include "dxmt9_tbdr_validator_client.hpp"
 
+#include "config/config.hpp"
+
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <sstream>
 #include <utility>
 #include <vector>
 
 namespace dxmt9::direct_wire {
 namespace {
+
+constexpr std::string_view kDefaultTbdrValidatorPath =
+    "formal/lean/.lake/build/bin/dxmt9-tbdr-validator";
+
+std::mutex& runtimeTbdrValidatorMutex() noexcept {
+  static std::mutex m;
+  return m;
+}
+
+TbdrValidatorClient& runtimeTbdrValidatorClient() noexcept {
+  static TbdrValidatorClient client;
+  return client;
+}
+
+std::atomic<std::uint64_t>& tbdrValidatedCounter() noexcept {
+  static std::atomic<std::uint64_t> c{0u};
+  return c;
+}
+
+std::atomic<std::uint64_t>& tbdrRejectedCounter() noexcept {
+  static std::atomic<std::uint64_t> c{0u};
+  return c;
+}
+
+std::atomic<std::uint64_t>& tbdrErrorCounter() noexcept {
+  static std::atomic<std::uint64_t> c{0u};
+  return c;
+}
 
 void setCloExec(int fd) noexcept {
   const int flags = ::fcntl(fd, F_GETFD);
@@ -275,6 +307,10 @@ TbdrValidatorVerdict TbdrValidatorClient::validateEagerFallbackTrace(std::string
 
 TbdrValidatorVerdict TbdrValidatorClient::validateGeomAlignTrace(std::string_view traceV1Text) {
   return sendBlock("BEGIN_GEOM_ALIGN_TRACE", "END_GEOM_ALIGN_TRACE", traceV1Text);
+}
+
+TbdrValidatorVerdict TbdrValidatorClient::validateLoweringTrace(std::string_view traceV1Text) {
+  return sendBlock("BEGIN_LOWERING_TRACE", "END_LOWERING_TRACE", traceV1Text);
 }
 
 void TbdrValidatorClient::close() noexcept {
@@ -563,6 +599,61 @@ std::string serializeGeomAlignTraceV1(const GeomAlignTraceInput& input) {
     os << "P " << xn << ' ' << xd << ' ' << yn << ' ' << yd << '\n';
   }
   return os.str();
+}
+
+RuntimeTbdrCertifyMode runtimeTbdrCertifyMode() noexcept {
+  const auto val = util::getenvOptionalString("DXMT9_CERTIFY_TBDR");
+  if (!val || val->empty() || *val == "0") {
+    return RuntimeTbdrCertifyMode::Off;
+  }
+  if (*val == "strict" || *val == "abort") {
+    return RuntimeTbdrCertifyMode::Strict;
+  }
+  return RuntimeTbdrCertifyMode::Log;
+}
+
+std::string resolveRuntimeTbdrValidatorPath() {
+  if (const auto val = util::getenvOptionalString("DXMT9_CERTIFY_TBDR_VALIDATOR");
+      val && !val->empty()) {
+    return *val;
+  }
+  return std::string(kDefaultTbdrValidatorPath);
+}
+
+TbdrValidatorVerdict certifyRuntimeTbdrLoweringTrace(std::string_view traceV1Text) {
+  std::lock_guard<std::mutex> lock(runtimeTbdrValidatorMutex());
+  auto& client = runtimeTbdrValidatorClient();
+  const std::string path = resolveRuntimeTbdrValidatorPath();
+  if (!client.isRunning() || client.binaryPath() != path) {
+    std::string err;
+    if (!client.start(path, &err)) {
+      tbdrErrorCounter().fetch_add(1u, std::memory_order_relaxed);
+      return {false, "validator launch failed (" + path + "): " + err};
+    }
+  }
+  const auto verdict = client.validateLoweringTrace(traceV1Text);
+  if (verdict.valid) {
+    tbdrValidatedCounter().fetch_add(1u, std::memory_order_relaxed);
+  } else if (!client.isRunning()) {
+    tbdrErrorCounter().fetch_add(1u, std::memory_order_relaxed);
+  } else {
+    tbdrRejectedCounter().fetch_add(1u, std::memory_order_relaxed);
+  }
+  return verdict;
+}
+
+RuntimeTbdrCertifyStats runtimeTbdrCertifyStats() noexcept {
+  return RuntimeTbdrCertifyStats{
+      .validated = tbdrValidatedCounter().load(std::memory_order_relaxed),
+      .rejected = tbdrRejectedCounter().load(std::memory_order_relaxed),
+      .validatorErrors = tbdrErrorCounter().load(std::memory_order_relaxed),
+  };
+}
+
+void resetRuntimeTbdrCertifyStatsForTest() noexcept {
+  tbdrValidatedCounter().store(0u, std::memory_order_relaxed);
+  tbdrRejectedCounter().store(0u, std::memory_order_relaxed);
+  tbdrErrorCounter().store(0u, std::memory_order_relaxed);
 }
 
 }  // namespace dxmt9::direct_wire

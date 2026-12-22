@@ -5,6 +5,7 @@ import Dxmt9TbdrValidator.PsCoordValidator
 import Dxmt9TbdrValidator.IslandComposeValidator
 import Dxmt9TbdrValidator.EagerFallbackValidator
 import Dxmt9TbdrValidator.GeomAlignValidator
+import Dxmt9TbdrValidator.LoweringValidator
 
 /-!
 # Negative Controls (`Dxmt9TbdrValidator.NegativeControls`)
@@ -317,5 +318,132 @@ private def negGeomUndersizedQuad : GeomAlignTrace :=
 
 theorem neg_geom_undersized_quad_accepted :
     (validateGeomAlignWithReason negGeomUndersizedQuad).isOk = false := by decide
+
+-- ── 8. End-to-End Lowering Validator Negative Controls (8) ──────────────────
+
+private def negLowLiveStoreElision : LoweringTrace :=
+  { liveOut := [(10, 0)]
+    d3d9Ops := [.clear 1 [10, 0, 0, 0] 0 1 true 42 0 0]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 0, clearOpId := 1, clearTag := 42 }]
+        none [0, 255, 255, 255],
+      .closePass [0] 0 0
+    ] }
+
+theorem neg_lowering_false_live_store_elision :
+    (validateTbdrLoweringWithReason negLowLiveStoreElision).isOk = false := by decide
+
+private def negLowShadowReorderRaw : LoweringTrace :=
+  { liveOut := [(10, 0), (20, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 11 0 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 1 false false false false [(10, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 20, loadAct := 0, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 2 1 false false 1 false false false false [(10, 0)] [] false,
+      .closePass [1] 0 0,
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 11 }]
+        none [0, 255, 255, 255],
+      .closePass [1] 0 0
+    ] }
+
+theorem neg_lowering_unsound_shadow_reorder_raw :
+    (validateTbdrLoweringWithReason negLowShadowReorderRaw).isOk = false := by decide
+
+private def negLowDontCarePartial : LoweringTrace :=
+  { liveOut := [(10, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 5 0 0,
+      .draw 2 [10, 0, 0, 0] 0 1 false false 0 false false false false [] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 5 }]
+        none [0, 255, 255, 255],
+      .closePass [1] 0 0,
+      .barrier 4 4 true,
+      .openPass [{ texId := 10, loadAct := 0, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 2 1 false false 0 false false false false [] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem neg_lowering_false_dontcare_load_on_partial_draw :
+    (validateTbdrLoweringWithReason negLowDontCarePartial).isOk = false := by decide
+
+private def negLowMissingRawBarrier : LoweringTrace :=
+  { liveOut := [(10, 0), (20, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 7 0 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 1 false false false false [(10, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 7 }]
+        none [0, 255, 255, 255],
+      .closePass [1] 0 0,
+      .openPass [{ texId := 20, loadAct := 0, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 2 1 false false 1 false false false false [(10, 0)] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem neg_lowering_missing_raw_barrier :
+    (validateTbdrLoweringWithReason negLowMissingRawBarrier).isOk = false := by decide
+
+private def negLowExtSampleAlias : LoweringTrace :=
+  { liveOut := [(10, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 3 0 0,
+      .draw 2 [10, 0, 0, 0] 0 1 false false 1 false false false false [(10, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 3 }]
+        none [0, 255, 255, 255],
+      .draw 2 1 false false 1 false false false false [(10, 0)] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem neg_lowering_active_pass_ext_sample_alias :
+    (validateTbdrLoweringWithReason negLowExtSampleAlias).isOk = false := by decide
+
+private def negLowMemorylessLoad : LoweringTrace :=
+  { initMemoryless := [30]
+    liveOut := []
+    d3d9Ops := []
+    metal4Ops := [
+      .openPass [] (some { texId := 30, hasDepth := true, dLoad := 1, dStore := 0, isMemoryless := true })
+        [255, 255, 255, 255],
+      .closePass [] 0 0
+    ] }
+
+theorem neg_lowering_memoryless_load_rejected :
+    (validateTbdrLoweringWithReason negLowMemorylessLoad).isOk = false := by decide
+
+private def negLowStoreUnknown : LoweringTrace :=
+  { liveOut := [(10, 0)]
+    d3d9Ops := [.clear 1 [10, 0, 0, 0] 0 1 true 9 0 0]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 2, clearOpId := 1, clearTag := 9 }]
+        none [0, 255, 255, 255],
+      .closePass [2] 0 0
+    ] }
+
+theorem neg_lowering_unresolved_store_unknown :
+    (validateTbdrLoweringWithReason negLowStoreUnknown).isOk = false := by decide
+
+private def negLowPresentMismatch : LoweringTrace :=
+  { liveOut := []
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 1 0 0,
+      .present 2 10 0 true false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 2 }]
+        none [0, 255, 255, 255],
+      .closePass [1] 0 0,
+      .barrier 4 4 true,
+      .present 2 10 0 true false
+    ] }
+
+theorem neg_lowering_present_observation_mismatch :
+    (validateTbdrLoweringWithReason negLowPresentMismatch).isOk = false := by decide
 
 end Dxmt9TbdrValidator

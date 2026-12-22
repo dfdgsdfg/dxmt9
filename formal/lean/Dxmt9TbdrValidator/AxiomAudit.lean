@@ -5,6 +5,7 @@ import Dxmt9TbdrValidator.PsCoordValidator
 import Dxmt9TbdrValidator.IslandComposeValidator
 import Dxmt9TbdrValidator.EagerFallbackValidator
 import Dxmt9TbdrValidator.GeomAlignValidator
+import Dxmt9TbdrValidator.LoweringValidator
 import Dxmt9TbdrValidator.NegativeControls
 
 /-!
@@ -67,3 +68,17 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.neg_geom_blend_alpha_accepted
 #print axioms Dxmt9TbdrValidator.neg_geom_culled_winding_accepted
 #print axioms Dxmt9TbdrValidator.neg_geom_undersized_quad_accepted
+#print axioms Dxmt9TbdrValidator.evalD3d9_hom
+#print axioms Dxmt9TbdrValidator.evalMetal4_hom
+#print axioms Dxmt9TbdrValidator.validateTbdrLowering_zero_faults
+#print axioms Dxmt9TbdrValidator.validateTbdrLowering_pass_closed
+#print axioms Dxmt9TbdrValidator.validateTbdrLowering_obs_equiv
+#print axioms Dxmt9TbdrValidator.validateTbdrLowering_no_live_store_elision
+#print axioms Dxmt9TbdrValidator.neg_lowering_false_live_store_elision
+#print axioms Dxmt9TbdrValidator.neg_lowering_unsound_shadow_reorder_raw
+#print axioms Dxmt9TbdrValidator.neg_lowering_false_dontcare_load_on_partial_draw
+#print axioms Dxmt9TbdrValidator.neg_lowering_missing_raw_barrier
+#print axioms Dxmt9TbdrValidator.neg_lowering_active_pass_ext_sample_alias
+#print axioms Dxmt9TbdrValidator.neg_lowering_memoryless_load_rejected
+#print axioms Dxmt9TbdrValidator.neg_lowering_unresolved_store_unknown
+#print axioms Dxmt9TbdrValidator.neg_lowering_present_observation_mismatch

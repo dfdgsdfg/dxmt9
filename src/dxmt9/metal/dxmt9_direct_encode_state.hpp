@@ -71,6 +71,9 @@ struct PendingClearState {
   std::uint32_t colorARGB = 0;
   float z = 1.0f;
   std::uint32_t stencil = 0;
+  std::uint64_t colorClearOpId = 0u;
+  std::uint64_t depthClearOpId = 0u;
+  std::uint64_t stencilClearOpId = 0u;
   std::array<core::Handle, 4> renderTargets{};
   core::Handle depthStencil{};
   core::Handle defaultBackbufferHandle{};
@@ -80,7 +83,8 @@ struct PendingClearState {
   bool canCoalesce(const PendingClearEligibilityInput& input,
                    const std::array<core::Handle, 4>& rts, core::Handle ds) const noexcept;
   bool coalesce(const PendingClearEligibilityInput& input, const D9CCommandChunkWireClear& clear,
-                const std::array<core::Handle, 4>& rts, core::Handle ds) noexcept;
+                const std::array<core::Handle, 4>& rts, core::Handle ds,
+                std::uint64_t opId = 0u) noexcept;
   bool mustFlushBefore(PendingClearFlushReason reason,
                        bool preservedAttachment = true) const noexcept;
   void reset() noexcept { *this = {}; }

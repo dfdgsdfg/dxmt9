@@ -686,6 +686,8 @@ required_files = [
   "Dxmt9TbdrValidator/IslandComposeValidator.lean",
   "Dxmt9TbdrValidator/EagerFallbackValidator.lean",
   "Dxmt9TbdrValidator/GeomAlignValidator.lean",
+  "Dxmt9TbdrValidator/LoweringLang.lean",
+  "Dxmt9TbdrValidator/LoweringValidator.lean",
   "Dxmt9TbdrValidator/NegativeControls.lean",
   "Dxmt9TbdrValidator/Parser.lean",
   "Dxmt9TbdrValidator/ValidatorMain.lean",
@@ -700,13 +702,15 @@ proof_modules = [
   "Dxmt9TbdrValidator/IslandComposeValidator.lean",
   "Dxmt9TbdrValidator/EagerFallbackValidator.lean",
   "Dxmt9TbdrValidator/GeomAlignValidator.lean",
+  "Dxmt9TbdrValidator/LoweringLang.lean",
+  "Dxmt9TbdrValidator/LoweringValidator.lean",
   "Dxmt9TbdrValidator/NegativeControls.lean",
 ]
 check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9TbdrValidator/AxiomAudit.lean"
-min_theorems = 40
+min_theorems = 60
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-tbdr-validator"
@@ -775,6 +779,8 @@ lean_modules = [
   "Dxmt9TbdrValidator.IslandComposeValidator",
   "Dxmt9TbdrValidator.EagerFallbackValidator",
   "Dxmt9TbdrValidator.GeomAlignValidator",
+  "Dxmt9TbdrValidator.LoweringLang",
+  "Dxmt9TbdrValidator.LoweringValidator",
   "Dxmt9TbdrValidator.NegativeControls",
 ]
 tla_domain = "direct_wire"
@@ -784,10 +790,12 @@ bound_sources = [
   "src/dxmt9/metal/dxmt9_direct_wire_predicates.hpp",
   "src/dxmt9/metal/dxmt9_cross_frame_elision.hpp",
   "src/dxmt9/metal/dxmt9_tbdr_validator_client.cpp",
+  "src/dxmt9/metal/dxmt9_tbdr_lowering_trace.hpp",
+  "src/dxmt9/metal/dxmt9_tbdr_lowering_trace.cpp",
   "src/dxmt9/metal/dxmt9_direct_metal_ops.mm",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-cross-chunk-render-graph-prop-spec", "dxmt9-tbdr-certified-validation-spec"]
-gpu_oracles = ["dxmt9-pass-lowering-differential-oracle-spec"]
+gpu_oracles = ["dxmt9-pass-lowering-differential-oracle-spec", "dxmt9-pass-lowering-certified-gpu-oracle-spec"]
 exclusions = ["Apple Silicon tile-memory driver internals", "arbitrary attachment aliasing"]
 
 [[domain]]

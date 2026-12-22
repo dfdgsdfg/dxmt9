@@ -95,6 +95,8 @@ struct DirectEncodeChunkOptions {
   bool deferEndOfChunkClose = false;
   PassLoweringMode passLoweringMode = PassLoweringMode::Tbdr;
   std::span<const ChunkLookaheadView> lookaheadChunks{};
+  bool traceLowering = false;
+  std::uint64_t traceOpIdBase = 1u;
 };
 
 // Chunk-level outcome, never a per-draw observer token. Success means the tail
@@ -277,6 +279,35 @@ public:
   virtual std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const {
     return resolveOwningTextureId(tex);
   }
+  virtual std::uint8_t resolveSampledTextureAspect(core::Handle tex) const noexcept {
+    (void)tex;
+    return 0u;
+  }
+  virtual std::uint8_t resolveSurfaceSupportedAspectMask(core::Handle surface) const noexcept {
+    (void)surface;
+    return 1u;
+  }
+  virtual bool resolveSurfaceTraceState(core::Handle surface, std::uint64_t& owningId,
+                                        std::uint8_t& undefMask, bool& isMemoryless,
+                                        bool& isDepthStencil) const noexcept {
+    (void)surface;
+    owningId = 0u;
+    undefMask = 0u;
+    isMemoryless = false;
+    isDepthStencil = false;
+    return false;
+  }
+  virtual bool resolveSurfaceRectIsFull(core::Handle surface, bool hasRect,
+                                        const D9CRect& r) const noexcept {
+    (void)surface;
+    (void)r;
+    return !hasRect;
+  }
+  virtual bool resolveQueryIsOcclusion(core::Handle query) const noexcept {
+    (void)query;
+    return false;
+  }
+  virtual void noteActiveTraceOpId(std::uint64_t opId) noexcept { (void)opId; }
   virtual bool resolveSampledTextureIsWritable(core::Handle tex) const {
     (void)tex;
     return false;

@@ -1318,6 +1318,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
             {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false,
             /*emitFence=*/presentOut.fenceUpdated);
       }
+      if (loweringTrace_) {
+        emitTraceBarrierPlan(presentOut.usedBlit ? blitPlan : renderPlan);
+      }
+    }
+    if (loweringTrace_) {
+      loweringTrace_->recordPresent(stagedPresentOpId_, presentSrcOwningId, stagedPresentAutoDs_,
+                                    stagedPresentDiscardBb_, stagedPresentDiscardDs_);
     }
     crossFrameLedger_.advanceFrame();
     if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(true);

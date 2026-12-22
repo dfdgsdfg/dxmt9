@@ -2,12 +2,14 @@ import Dxmt9TbdrValidator.TbdrLang
 import Dxmt9TbdrValidator.IslandComposeValidator
 import Dxmt9TbdrValidator.EagerFallbackValidator
 import Dxmt9TbdrValidator.GeomAlignValidator
+import Dxmt9TbdrValidator.LoweringLang
 
 /-!
 # Line-Oriented Trace Parser (`Dxmt9TbdrValidator.Parser`)
 
 Parses `DAG_TRACE_V1`, `REORDER_TRACE_V1`, `FUSION_TRACE_V1`, `PS_COORD_TRACE_V1`,
-`ISLAND_COMPOSE_TRACE_V1`, `EAGER_FALLBACK_TRACE_V1`, and `GEOM_ALIGN_TRACE_V1`.
+`ISLAND_COMPOSE_TRACE_V1`, `EAGER_FALLBACK_TRACE_V1`, `GEOM_ALIGN_TRACE_V1`,
+and `LOWERING_TRACE_V1`.
 -/
 
 namespace Dxmt9TbdrValidator
@@ -497,5 +499,237 @@ def parseGeomAlignTraceV1 (lines : List String) : Except String GeomAlignTrace :
       throw "incomplete GEOM_ALIGN_TRACE_V1"
     pure { tr with pts := pts.toList }
   | [] => throw "empty GEOM_ALIGN trace"
+
+private def parsePairsNat : List String → String → Except String (List (Nat × Nat))
+  | [], _ => .ok []
+  | a :: b :: rest, ctx => do
+    let x ← parseNatE a ctx
+    let y ← parseNatE b ctx
+    let tail ← parsePairsNat rest ctx
+    pure ((x, y) :: tail)
+  | [_], ctx => .error s!"odd pair count in {ctx}"
+
+private def takePairsExact : Nat → List String → String →
+    Except String (List (Nat × Nat) × List String)
+  | 0, rest, _ => .ok ([], rest)
+  | n + 1, a :: b :: rest, ctx => do
+    let x ← parseNatE a ctx
+    let y ← parseNatE b ctx
+    let (tail, rem) ← takePairsExact n rest ctx
+    pure ((x, y) :: tail, rem)
+  | _ + 1, _, ctx => .error s!"truncated pair list in {ctx}"
+
+def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := do
+  match lines with
+  | hdr :: rest =>
+    if hdr != "LOWERING_TRACE_V1" then
+      throw s!"expected LOWERING_TRACE_V1, got '{hdr}'"
+    let mut initUndef : List (Nat × Nat) := []
+    let mut initMl : List Nat := []
+    let mut liveOut : List (Nat × Nat) := []
+    let mut d3d9 : Array D3d9Op := #[]
+    let mut m4 : Array Metal4Op := #[]
+    let mut pendingOpen := false
+    let mut pendingNeedColors := 0
+    let mut pendingColors : Array M4ColorAttach := #[]
+    let mut pendingDs : Option M4DsAttach := none
+    let mut pendingLp : List Nat := []
+    for ln in rest do
+      let toks := splitToks ln
+      match toks with
+      | [] => pure ()
+      | "U" :: xs => initUndef := initUndef ++ (← parsePairsNat xs "U")
+      | "ML" :: xs => initMl := initMl ++ (← parseNatList xs "ML")
+      | "LO" :: xs => liveOut := liveOut ++ (← parsePairsNat xs "LO")
+      | ["DC", opS, r0, r1, r2, r3, ds, asp, fc, ct, zt, st] =>
+        d3d9 := d3d9.push (.clear
+          (← parseNatE opS "DC.op")
+          [← parseNatE r0 "DC.r0", ← parseNatE r1 "DC.r1",
+           ← parseNatE r2 "DC.r2", ← parseNatE r3 "DC.r3"]
+          (← parseNatE ds "DC.ds")
+          (← parseNatE asp "DC.asp")
+          (← parseBoolE fc "DC.fc")
+          (← parseNatE ct "DC.ct")
+          (← parseNatE zt "DC.zt")
+          (← parseNatE st "DC.st"))
+      | "DD" :: opS :: r0 :: r1 :: r2 :: r3 :: ds :: cwm :: wD :: wS ::
+        foC :: foD :: foS :: rD :: rS :: hq :: nsS :: sampToks =>
+        let ns ← parseNatE nsS "DD.nSamp"
+        let (samp, rem) ← takePairsExact ns sampToks "DD.samp"
+        if !rem.isEmpty then throw "extra tokens in DD line"
+        d3d9 := d3d9.push (.draw
+          (← parseNatE opS "DD.op")
+          [← parseNatE r0 "DD.r0", ← parseNatE r1 "DD.r1",
+           ← parseNatE r2 "DD.r2", ← parseNatE r3 "DD.r3"]
+          (← parseNatE ds "DD.ds")
+          (← parseNatE cwm "DD.cwm")
+          (← parseBoolE wD "DD.wD")
+          (← parseBoolE wS "DD.wS")
+          (← parseNatE foC "DD.foC")
+          (← parseBoolE foD "DD.foD")
+          (← parseBoolE foS "DD.foS")
+          (← parseBoolE rD "DD.rD")
+          (← parseBoolE rS "DD.rS")
+          samp
+          (← parseBoolE hq "DD.hq"))
+      | ["DS", opS, st, sa, dt, da, fo, vt] =>
+        d3d9 := d3d9.push (.surfaceOp
+          (← parseNatE opS "DS.op")
+          (← parseNatE st "DS.st")
+          (← parseNatE sa "DS.sa")
+          (← parseNatE dt "DS.dt")
+          (← parseNatE da "DS.da")
+          (← parseBoolE fo "DS.fo")
+          (← parseNatE vt "DS.vt"))
+      | ["DQ", opS] => d3d9 := d3d9.push (.query (← parseNatE opS "DQ.op"))
+      | ["DR", opS, st] =>
+        d3d9 := d3d9.push (.readback (← parseNatE opS "DR.op") (← parseNatE st "DR.st"))
+      | ["DP", opS, st, ads, db, dd] =>
+        d3d9 := d3d9.push (.present
+          (← parseNatE opS "DP.op")
+          (← parseNatE st "DP.st")
+          (← parseNatE ads "DP.ads")
+          (← parseBoolE db "DP.db")
+          (← parseBoolE dd "DP.dd"))
+      | ["MB", pm, cm, dv] =>
+        m4 := m4.push (.barrier
+          (← parseNatE pm "MB.pm") (← parseNatE cm "MB.cm") (← parseBoolE dv "MB.dv"))
+      | ["MFU", sl, pm] =>
+        m4 := m4.push (.fenceUpdate (← parseNatE sl "MFU.sl") (← parseNatE pm "MFU.pm"))
+      | ["MFW", sl, cm] =>
+        m4 := m4.push (.fenceWait (← parseNatE sl "MFW.sl") (← parseNatE cm "MFW.cm"))
+      | ["MPM", tid] => m4 := m4.push (.promoteMemoryless (← parseNatE tid "MPM.tid"))
+      | "MO" :: ncS :: hDsS :: dsT :: hD :: dL :: dSt :: dCo :: dCt ::
+        hS :: sL :: sSt :: sCo :: sCt :: dsMl :: nLpS :: lpToks =>
+        if pendingOpen then throw "nested MO before previous MC lines completed"
+        let nc ← parseNatE ncS "MO.nc"
+        let nLp ← parseNatE nLpS "MO.nLp"
+        if lpToks.length != nLp then throw "MO logToPhys count mismatch"
+        let dsOpt : Option M4DsAttach ←
+          if (← parseBoolE hDsS "MO.hasDs") then
+            pure (some {
+              texId := ← parseNatE dsT "MO.dsT"
+              hasDepth := ← parseBoolE hD "MO.hD"
+              dLoad := ← parseNatE dL "MO.dL"
+              dStore := ← parseNatE dSt "MO.dSt"
+              dClearOp := ← parseNatE dCo "MO.dCo"
+              dClearTag := ← parseNatE dCt "MO.dCt"
+              hasStencil := ← parseBoolE hS "MO.hS"
+              sLoad := ← parseNatE sL "MO.sL"
+              sStore := ← parseNatE sSt "MO.sSt"
+              sClearOp := ← parseNatE sCo "MO.sCo"
+              sClearTag := ← parseNatE sCt "MO.sCt"
+              isMemoryless := ← parseBoolE dsMl "MO.dsMl" })
+          else pure none
+        let lp ← parseNatList lpToks "MO.lp"
+        if nc == 0 then
+          m4 := m4.push (.openPass [] dsOpt lp)
+        else
+          pendingOpen := true
+          pendingNeedColors := nc
+          pendingColors := #[]
+          pendingDs := dsOpt
+          pendingLp := lp
+      | ["MC", tid, la, sa, co, ct, ml] =>
+        if !pendingOpen then throw "MC without preceding MO"
+        pendingColors := pendingColors.push {
+          texId := ← parseNatE tid "MC.tid"
+          loadAct := ← parseNatE la "MC.la"
+          storeAct := ← parseNatE sa "MC.sa"
+          clearOpId := ← parseNatE co "MC.co"
+          clearTag := ← parseNatE ct "MC.ct"
+          isMemoryless := ← parseBoolE ml "MC.ml" }
+        if pendingColors.size == pendingNeedColors then
+          m4 := m4.push (.openPass pendingColors.toList pendingDs pendingLp)
+          pendingOpen := false
+          pendingNeedColors := 0
+          pendingColors := #[]
+          pendingDs := none
+          pendingLp := []
+      | "MS" :: nLpS :: restToks =>
+        let nLp ← parseNatE nLpS "MS.nLp"
+        if restToks.length < nLp + 1 then throw "MS truncated"
+        let lp ← parseNatList (restToks.take nLp) "MS.lp"
+        let after := restToks.drop nLp
+        match after with
+        | nTpS :: tpToks =>
+          let nTp ← parseNatE nTpS "MS.nTp"
+          if tpToks.length != nTp then throw "MS tileReadPhys count mismatch"
+          m4 := m4.push (.setSubpassMap lp (← parseNatList tpToks "MS.tp"))
+        | [] => throw "MS missing nTp"
+      | "MD" :: opS :: cwm :: wD :: wS :: foC :: foD :: foS :: rD :: rS :: hq :: nExtS :: restToks =>
+        let nExt ← parseNatE nExtS "MD.nExt"
+        let (ext, afterExt) ← takePairsExact nExt restToks "MD.ext"
+        match afterExt with
+        | nTileS :: tileToks =>
+          let nTile ← parseNatE nTileS "MD.nTile"
+          if tileToks.length != nTile then throw "MD tileReads count mismatch"
+          let tiles ← parseNatList tileToks "MD.tiles"
+          m4 := m4.push (.draw
+            (← parseNatE opS "MD.op")
+            (← parseNatE cwm "MD.cwm")
+            (← parseBoolE wD "MD.wD")
+            (← parseBoolE wS "MD.wS")
+            (← parseNatE foC "MD.foC")
+            (← parseBoolE foD "MD.foD")
+            (← parseBoolE foS "MD.foS")
+            (← parseBoolE rD "MD.rD")
+            (← parseBoolE rS "MD.rS")
+            ext tiles
+            (← parseBoolE hq "MD.hq"))
+        | [] => throw "MD missing nTile"
+      | ["MPC", opS, asp, ct, zt, st] =>
+        m4 := m4.push (.partialClear
+          (← parseNatE opS "MPC.op")
+          (← parseNatE asp "MPC.asp")
+          (← parseNatE ct "MPC.ct")
+          (← parseNatE zt "MPC.zt")
+          (← parseNatE st "MPC.st"))
+      | "MX" :: fd :: fs :: nFcS :: fcToks =>
+        let nFc ← parseNatE nFcS "MX.nFc"
+        if fcToks.length != nFc then throw "MX finalColors count mismatch"
+        m4 := m4.push (.closePass
+          (← parseNatList fcToks "MX.fc")
+          (← parseNatE fd "MX.fd")
+          (← parseNatE fs "MX.fs"))
+      | ["MXB", opS, st, sa, dt, da, fo, vt] =>
+        m4 := m4.push (.computeBlit
+          (← parseNatE opS "MXB.op")
+          (← parseNatE st "MXB.st")
+          (← parseNatE sa "MXB.sa")
+          (← parseNatE dt "MXB.dt")
+          (← parseNatE da "MXB.da")
+          (← parseBoolE fo "MXB.fo")
+          (← parseNatE vt "MXB.vt")
+          1)
+      | ["MXB", opS, st, sa, dt, da, fo, vt, sb] =>
+        m4 := m4.push (.computeBlit
+          (← parseNatE opS "MXB.op")
+          (← parseNatE st "MXB.st")
+          (← parseNatE sa "MXB.sa")
+          (← parseNatE dt "MXB.dt")
+          (← parseNatE da "MXB.da")
+          (← parseBoolE fo "MXB.fo")
+          (← parseNatE vt "MXB.vt")
+          (← parseNatE sb "MXB.sb"))
+      | ["MQ", opS] => m4 := m4.push (.query (← parseNatE opS "MQ.op"))
+      | ["MR", opS, st] =>
+        m4 := m4.push (.readback (← parseNatE opS "MR.op") (← parseNatE st "MR.st"))
+      | ["MP", opS, st, ads, db, dd] =>
+        m4 := m4.push (.present
+          (← parseNatE opS "MP.op")
+          (← parseNatE st "MP.st")
+          (← parseNatE ads "MP.ads")
+          (← parseBoolE db "MP.db")
+          (← parseBoolE dd "MP.dd"))
+      | _ => throw s!"unexpected LOWERING line: {ln}"
+    if pendingOpen then throw "unterminated MO (missing MC lines)"
+    pure {
+      initUndef := initUndef
+      initMemoryless := initMl
+      liveOut := liveOut
+      d3d9Ops := d3d9.toList
+      metal4Ops := m4.toList }
+  | [] => throw "empty LOWERING trace"
 
 end Dxmt9TbdrValidator

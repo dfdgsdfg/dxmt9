@@ -5,6 +5,8 @@
 #include "dxmt9_command_queue.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_tbdr_lowering_trace.hpp"
+#include "dxmt9_tbdr_validator_client.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_query_policy.hpp"
@@ -523,6 +525,25 @@ void CommandQueue::runDirectWireEncodeLoop() {
   auto opsStorage = std::make_unique<direct_wire::MetalDirectBackendOps>(*this);
   auto& ops = *opsStorage;
   ops.bindEncodeState(&encoder.state());
+  const auto certifyMode = direct_wire::runtimeTbdrCertifyMode();
+  direct_wire::TbdrLoweringSession certifySession{};
+  const auto certifyAndResetSession = [&]() {
+    if (certifyMode == direct_wire::RuntimeTbdrCertifyMode::Off || certifySession.empty()) {
+      return;
+    }
+    ops.setLoweringTrace(nullptr);
+    certifySession.finalizeLiveOut();
+    const std::string traceText = direct_wire::serializeLoweringTraceV1(certifySession.trace);
+    const auto verdict = direct_wire::certifyRuntimeTbdrLoweringTrace(traceText);
+    if (!verdict.valid) {
+      util::logf(util::LogLevel::Error, "dxmt9-tbdr-certify", "TBDR lowering REJECT: %s",
+                 verdict.reason.c_str());
+      if (certifyMode == direct_wire::RuntimeTbdrCertifyMode::Strict) {
+        std::abort();
+      }
+    }
+    certifySession.reset();
+  };
   direct_wire::DirectQueueItem item;
   std::vector<core::Handle> markBufs, markTexs, markSurfs;
   resources::BufferUseStampBatch markSnaps;
@@ -590,6 +611,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       return false;
     }
     directEncodeQueue_.markSeqCommitted(committedSeq);
+    certifyAndResetSession();
     return true;
   };
   while (true) {
@@ -618,6 +640,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     }
     if (directEncodeResetPending_.exchange(false, std::memory_order_acq_rel)) {
       if (!flushDeferred()) return;
+      certifyAndResetSession();
       direct_wire::DirectEncodeDefaults defaults;
       {
         std::lock_guard lock(mutex_);
@@ -670,6 +693,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
           encoder.noteExternalRenderPassClosed();
         }
+        if (!encoder.state().passOpen && !encoder.state().pendingClear.aspects) {
+          certifyAndResetSession();
+        }
         if (succeeded && ops.hasActiveCommandBuffer()) {
           // Bound coalesced inline uploads per CB so level-loading storms (1000+
           // textures) flush incrementally instead of exceeding the GPU watchdog.
@@ -691,6 +717,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
           bufPatch->slices, bufPatch->bytes, std::move(bufPatch->completionToken));
       if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
         encoder.noteExternalRenderPassClosed();
+      }
+      if (!encoder.state().passOpen && !encoder.state().pendingClear.aspects) {
+        certifyAndResetSession();
       }
       if (succeeded && ops.hasActiveCommandBuffer()) {
         ++passesInOpenCb;
@@ -851,8 +880,33 @@ void CommandQueue::runDirectWireEncodeLoop() {
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.passLoweringMode);
       if (encoder.state().passOpen && !ops.hasOpenRenderPass())
         encoder.noteExternalRenderPassClosed();
+      if (certifyMode != direct_wire::RuntimeTbdrCertifyMode::Off) {
+        if (!chunk.sectionsValidated && chunk.deferredValidateFn) {
+          if (chunk.deferredValidateFn(
+                  std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
+                  chunk.recordCount, chunk.handleCount, chunk.producerIdentity)) {
+            chunk.sectionsValidated = true;
+          }
+        }
+        certifySession.snapshotInitialSurfaces(chunk, encoder.state(), ops);
+        const std::uint64_t opIdBase = certifySession.allocOpIdBase(chunk.recordCount);
+        (void)direct_wire::extractD3d9ChunkOpsFromWire(chunk, encoder.state(), ops, opIdBase,
+                                                      certifySession);
+        options.traceLowering = true;
+        options.traceOpIdBase = opIdBase;
+        ops.setLoweringTrace(&certifySession.trace);
+      }
       const auto encodeStart = perf::PresentWork::start(work);
       const auto result = encoder.encodeWireChunk(chunk, ops, options);
+      if (certifyMode != direct_wire::RuntimeTbdrCertifyMode::Off) {
+        if (result.succeeded && !encoder.state().passOpen &&
+            !encoder.state().pendingClear.aspects && options.lookaheadChunks.empty()) {
+          certifyAndResetSession();
+        } else if (!result.succeeded) {
+          ops.setLoweringTrace(nullptr);
+          certifySession.reset();
+        }
+      }
       ops.publishDrawCounters();
       if (work) {
         ++work->chunks;

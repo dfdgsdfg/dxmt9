@@ -5,6 +5,7 @@ import Dxmt9TbdrValidator.PsCoordValidator
 import Dxmt9TbdrValidator.IslandComposeValidator
 import Dxmt9TbdrValidator.EagerFallbackValidator
 import Dxmt9TbdrValidator.GeomAlignValidator
+import Dxmt9TbdrValidator.LoweringValidator
 import Dxmt9TbdrValidator.Parser
 
 /-!
@@ -19,6 +20,7 @@ Line-buffered stdin/stdout server:
 - `BEGIN_ISLAND_COMPOSE_TRACE` ... `END_ISLAND_COMPOSE_TRACE` -> `VALID` / `REJECT <reason>`
 - `BEGIN_EAGER_FALLBACK_TRACE` ... `END_EAGER_FALLBACK_TRACE` -> `VALID` / `REJECT <reason>`
 - `BEGIN_GEOM_ALIGN_TRACE` ... `END_GEOM_ALIGN_TRACE` -> `VALID` / `REJECT <reason>`
+- `BEGIN_LOWERING_TRACE` ... `END_LOWERING_TRACE` -> `VALID` / `REJECT <reason>`
 - `QUIT` / EOF -> exit 0
 -/
 
@@ -39,7 +41,7 @@ private def runCheck {α : Type} (parse : List String → Except String α)
 partial def main : IO Unit := do
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout
-  let mut mode := 0  -- 0=idle, 1=dag, 2=reorder, 3=fusion, 4=ps_coord, 5=island, 6=eager, 7=geom
+  let mut mode := 0  -- 0=idle, 1=dag..7=geom, 8=lowering
   let mut buf : Array String := #[]
   while true do
     let line ← stdin.getLine
@@ -68,6 +70,9 @@ partial def main : IO Unit := do
       else if (mode == 7 && trimmed == "END_GEOM_ALIGN_TRACE") then
         stdout.putStrLn (runCheck parseGeomAlignTraceV1 validateGeomAlignWithReason buf.toList)
         stdout.flush; mode := 0; buf := #[]
+      else if (mode == 8 && trimmed == "END_LOWERING_TRACE") then
+        stdout.putStrLn (runCheck parseLoweringTraceV1 validateTbdrLoweringWithReason buf.toList)
+        stdout.flush; mode := 0; buf := #[]
       else
         buf := buf.push trimmed
     else
@@ -90,6 +95,8 @@ partial def main : IO Unit := do
         mode := 6; buf := #[]
       else if trimmed == "BEGIN_GEOM_ALIGN_TRACE" then
         mode := 7; buf := #[]
+      else if trimmed == "BEGIN_LOWERING_TRACE" then
+        mode := 8; buf := #[]
       else
         stdout.putStrLn s!"REJECT unknown command: {sanitizeReason trimmed}"
         stdout.flush

@@ -815,6 +815,10 @@ pub struct TbdrChunkResult {
     pub geom_align_certified: u64,
     pub geom_align_accepted: u64,
     pub geom_align_rejected: u64,
+    pub e2e_lowering_certified: u64,
+    pub e2e_lowering_reordered: u64,
+    pub e2e_lowering_fused: u64,
+    pub e2e_lowering_elided: u64,
     pub error: u32,
     pub failed_step: u32,
 }

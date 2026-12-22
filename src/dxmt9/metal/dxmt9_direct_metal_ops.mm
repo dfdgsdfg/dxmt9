@@ -90,10 +90,16 @@ void* MetalDirectBackendOps::ensureActiveComputeEncoder(const CbBarrierPlan& pla
       const bool war = !rawOrWaw && overlaps(activeComputeReadTextures_, destTexId, effDestMask);
       const std::uint8_t barrierKind = generated::computeIntraBarrierKind(rawOrWaw, war);
       if (barrierKind == 2u) {
+        if (loweringTrace_) {
+          loweringTrace_->recordBarrier(cb_stage::Blit, cb_stage::Blit, true);
+        }
         [comp barrierAfterEncoderStages:MTLStageBlit
                     beforeEncoderStages:MTLStageBlit
                       visibilityOptions:MTL4VisibilityOptionDevice];
       } else if (barrierKind == 1u) {
+        if (loweringTrace_) {
+          loweringTrace_->recordBarrier(cb_stage::Blit, cb_stage::Blit, false);
+        }
         [comp barrierAfterEncoderStages:MTLStageBlit
                     beforeEncoderStages:MTLStageBlit
                       visibilityOptions:MTL4VisibilityOptionNone];
@@ -224,6 +230,9 @@ bool MetalDirectBackendOps::emitQueryIssue(std::span<const std::byte> payload,
   if (outcome.timestampResult) {
     recordTimestampQuery(std::move(outcome.timestampResult), /*inPass=*/false, seq);
   }
+  if (loweringTrace_) {
+    loweringTrace_->recordQuery(activeTraceOpId_);
+  }
   activeCbHasEncodedWork_ = true;
   return true;
 }
@@ -282,6 +291,9 @@ InPassQueryResult MetalDirectBackendOps::tryEmitInPassQueryIssue(
   if (outcome.timestampResult) {
     recordTimestampQuery(std::move(outcome.timestampResult), /*inPass=*/true, seq);
   }
+  if (loweringTrace_) {
+    loweringTrace_->recordQuery(activeTraceOpId_);
+  }
   return InPassQueryResult::Handled;
 }
 
@@ -330,12 +342,18 @@ bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,
                                                 activeSeqId_)) {
       return logDirectWireFailure(activeSeqId_);
     }
+    if (loweringTrace_) {
+      loweringTrace_->recordPromoteMemoryless(resolveOwningTextureId(srcH));
+    }
     src = findCachedSurface(srcH.value);
   }
   if (dst->isMemoryless) {
     if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH,
                                                 activeSeqId_)) {
       return logDirectWireFailure(activeSeqId_);
+    }
+    if (loweringTrace_) {
+      loweringTrace_->recordPromoteMemoryless(resolveOwningTextureId(dstH));
     }
     dst = findCachedSurface(dstH.value);
   }
@@ -344,6 +362,9 @@ bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,
   // CB or publish completion ahead of the direct queue's successful waterline.
   if (!copySurfaceWithFence(srcH, dstH, *src, *dst, fullRect(*src), fullRect(*dst), true))
     return false;
+  if (loweringTrace_) {
+    loweringTrace_->recordReadback(activeTraceOpId_, resolveOwningTextureId(srcH));
+  }
   pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
   activeCbHasEncodedWork_ = true;
   return true;
@@ -358,6 +379,9 @@ void MetalDirectBackendOps::notifyPresentDiscard(core::Handle autoDepthStencil,
   if (passLoweringMode_ == PassLoweringMode::Tbdr && discardDepthStencil && autoDepthStencil) {
     pool.updateSurfaceUndefinedAspectMask(autoDepthStencil, 0u, 2u | 4u);
   }
+  stagedPresentAutoDs_ = autoDepthStencil ? resolveOwningTextureId(autoDepthStencil) : 0u;
+  stagedPresentDiscardBb_ = discardBackbuffer;
+  stagedPresentDiscardDs_ = discardDepthStencil;
 }
 
 bool MetalDirectBackendOps::emitPresentTail(std::span<const std::byte> payload,
@@ -394,6 +418,10 @@ bool MetalDirectBackendOps::emitPresentTail(std::span<const std::byte> payload,
   }
   stagedPresentPayload_ = std::move(desc);
   stagedPresentPending_ = true;
+  stagedPresentOpId_ = activeTraceOpId_;
+  stagedPresentAutoDs_ = 0u;
+  stagedPresentDiscardBb_ = false;
+  stagedPresentDiscardDs_ = false;
   activeChunkHasPresent_ = true;
   activeSeqId_ = seq;
   return true;
@@ -431,6 +459,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
                                                 metal_base::MtlTextureRef{record->texture.handle})];
             cbHazardTracker_.recordActiveComputeBlit(h.value, h.value);
             noteNonWritableTextureWritten(resolveSampledTextureOwningId(h));
+            if (loweringTrace_) {
+              const std::uint64_t tid = resolveSampledTextureOwningId(h);
+              loweringTrace_->recordComputeBlit(activeTraceOpId_, tid, 0u, tid, 0u, false, 0u, 1u);
+            }
             ok = true;
           }
         }
@@ -497,6 +529,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           }
           cbHazardTracker_.recordActiveComputeBlit(srcTexH.value, dstTexH.value);
           noteNonWritableTextureWritten(resolveSampledTextureOwningId(dstTexH));
+          if (loweringTrace_) {
+            loweringTrace_->recordComputeBlit(
+                activeTraceOpId_, resolveSampledTextureOwningId(srcTexH), 0u,
+                resolveSampledTextureOwningId(dstTexH), 0u, true, 0u, 1u);
+          }
           blitOk = true;
         }
       }
@@ -527,18 +564,30 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH,
                                                   activeSeqId_))
         return logDirectWireFailure(activeSeqId_);
+      if (loweringTrace_) loweringTrace_->recordPromoteMemoryless(resolveOwningTextureId(srcH));
       src = surface(w.srcHandleIndex);
     }
     if (dst->isMemoryless) {
       if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH,
                                                   activeSeqId_))
         return logDirectWireFailure(activeSeqId_);
+      if (loweringTrace_) loweringTrace_->recordPromoteMemoryless(resolveOwningTextureId(dstH));
       dst = surface(w.dstHandleIndex);
     }
     if (!copySurfaceWithFence(
             srcH, dstH, *src, *dst, from,
             {std::int32_t(x), std::int32_t(y), std::int32_t(right), std::int32_t(bottom)}))
       return false;
+    if (loweringTrace_) {
+      const bool fullDst =
+          (x == 0 && y == 0 && right == dst->desc.width && bottom == dst->desc.height);
+      const bool fullSrc = (from.left == 0 && from.top == 0 &&
+                            std::uint32_t(from.right) == src->desc.width &&
+                            std::uint32_t(from.bottom) == src->desc.height);
+      loweringTrace_->recordComputeBlit(activeTraceOpId_, resolveOwningTextureId(srcH), 0u,
+                                        resolveOwningTextureId(dstH), 0u, fullDst && fullSrc, 0u,
+                                        1u);
+    }
     pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
     activeCbHasEncodedWork_ = true;
     return true;
@@ -599,6 +648,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             const std::array<std::uint64_t, 2> reszWrites{resolveOwningTextureId(srcH), dstH.value};
             const auto reszPlan = cbHazardTracker_.planRenderPass(reszWrites, {}, false, false);
             waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), reszPlan);
+            if (loweringTrace_) {
+              loweringTrace_->recordComputeBlit(activeTraceOpId_, resolveOwningTextureId(srcH), 1u,
+                                                resolveSampledTextureOwningId(dstH), 1u, true, 0u,
+                                                4u);
+            }
             beginStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             const auto reszUpd = cbHazardTracker_.recordRenderPass(reszWrites, {}, false, false);
             updateMetal4RenderFence(metal_direct::objcRawPtr(encoder), reszUpd);
@@ -693,6 +747,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
                 std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false,
                 std::span<const std::uint64_t>(&fillWriteSubMask, 1u));
             waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), fillPlan);
+            if (loweringTrace_) {
+              loweringTrace_->recordComputeBlit(activeTraceOpId_, fullRectFill ? 0u : fillWriteId,
+                                                0u, fillWriteId, 0u, fullRectFill, w.colorARGB, 4u);
+            }
             beginStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             if (!fullRectFill) {
               id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
@@ -762,6 +820,15 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         dst = surface(w.dstHandleIndex);
       }
       if (!copySurfaceWithFence(srcH, dstH, *src, *dst, from, to)) return false;
+      if (loweringTrace_) {
+        const bool isDs = src->desc.depthStencil && dst->desc.depthStencil;
+        const bool fullDst =
+            (to.left == 0 && to.top == 0 && std::uint32_t(to.right) == dst->desc.width &&
+             std::uint32_t(to.bottom) == dst->desc.height);
+        loweringTrace_->recordComputeBlit(activeTraceOpId_, resolveOwningTextureId(srcH),
+                                          isDs ? 1u : 0u, resolveOwningTextureId(dstH),
+                                          isDs ? 1u : 0u, fullDst, 0u, 1u);
+      }
       perf::countStretchBlitCopy();
       const std::uint8_t dstClearMask =
           dst->desc.depthStencil
@@ -883,6 +950,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
                 std::span<const std::uint64_t>(&stretchReadId, 1u), false, false,
                 std::span<const std::uint64_t>(&stretchWriteSubMask, 1u));
             waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), stretchPlan);
+            if (loweringTrace_) {
+              const bool isDs = src->desc.depthStencil && dst->desc.depthStencil;
+              loweringTrace_->recordComputeBlit(activeTraceOpId_, stretchReadId, isDs ? 1u : 0u,
+                                                stretchWriteId, isDs ? 1u : 0u, fullDst, 0u, 4u);
+            }
             beginStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
                 activeMetal4_.auxFsTable ? activeMetal4_.auxFsTable : activeMetal4_.fsTable);
@@ -1170,7 +1242,8 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
   if (failed_) return false;
   if (upload.textureUploads.empty()) return true;
   auto& pool = queue_.pool();
-  for (const auto& op : upload.textureUploads) {
+  for (std::size_t upIdx = 0u; upIdx < upload.textureUploads.size(); ++upIdx) {
+    const auto& op = upload.textureUploads[upIdx];
     if (!op.texture || op.byteSize == 0u || op.width == 0u || op.height == 0u ||
         op.rowPitch == 0u || !upload.ringData || op.ringOffset > upload.ringCapacity ||
         op.byteSize > upload.ringCapacity - op.ringOffset) {
@@ -1225,6 +1298,11 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
                   destinationOrigin:MTLOriginMake(0, 0, 0)];
             cbHazardTracker_.recordActiveComputeBlit(0u, op.texture.value);
             noteNonWritableTextureWritten(resolveSampledTextureOwningId(op.texture));
+            if (loweringTrace_) {
+              loweringTrace_->recordComputeBlit(activeTraceOpId_, 0u, 0u,
+                                                resolveSampledTextureOwningId(op.texture), 0u, true,
+                                                static_cast<std::uint32_t>(upIdx + 1u), 1u);
+            }
             blitOk = true;
           }
         }
@@ -1251,6 +1329,11 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
             op.texture, op.subresource, op.width, op.height, 1u, op.rowPitch, op.byteSize,
             std::span<const std::uint8_t>(upload.ringData + op.ringOffset, op.byteSize))) {
       return logDirectWireFailure(activeSeqId_);
+    }
+    if (loweringTrace_) {
+      loweringTrace_->recordComputeBlit(activeTraceOpId_, 0u, 0u,
+                                        resolveSampledTextureOwningId(op.texture), 0u, true,
+                                        static_cast<std::uint32_t>(upIdx + 1u), 1u);
     }
     if (countersEnabled_) {
       perf::countUmaRingTexUpload(op.byteSize, /*zeroCopy=*/false);

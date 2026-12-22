@@ -11,7 +11,8 @@ extern "C" {
 
 typedef struct Dxmt9TbdrChunkCommand {
   uint32_t mode;      // 0=dag, 1=reorder, 2=fusion, 3=ps_coord, 4=stage1_kernels,
-                      // 5=encode_state, 6=island_compose, 7=eager_fallback, 8=geom_align
+                      // 5=encode_state, 6=island_compose, 7=eager_fallback, 8=geom_align,
+                      // 9=e2e_lowering
   uint32_t op_count;  // bounded per-mode operation count
   uint32_t flags;     // mode-specific flags
   uint32_t aux;       // mode-specific auxiliary parameter
@@ -36,6 +37,10 @@ typedef struct Dxmt9TbdrChunkResult {
   uint64_t geom_align_certified;
   uint64_t geom_align_accepted;
   uint64_t geom_align_rejected;
+  uint64_t e2e_lowering_certified;
+  uint64_t e2e_lowering_reordered;
+  uint64_t e2e_lowering_fused;
+  uint64_t e2e_lowering_elided;
   uint32_t error;
   uint32_t failed_step;
 } Dxmt9TbdrChunkResult;
@@ -59,14 +64,16 @@ int main(void) {
       {6u, 6u, 1u, 0u, 707ull},
       {7u, 6u, 0u, 0u, 808ull},
       {8u, 4u, 0u, 0u, 909ull},
+      {9u, 6u, 0x1fu, 0u, 1010ull},
   };
   const Dxmt9TbdrChunkResult res =
       dxmt9_ephyra_tbdr_chunk_certified(commands, sizeof(commands) / sizeof(commands[0]));
-  return (res.error == 0u && res.cases_checked == 9u && res.dag_certified == 1u &&
+  return (res.error == 0u && res.cases_checked == 10u && res.dag_certified == 1u &&
           res.reorder_certified == 1u && res.fusion_certified == 1u &&
           res.ps_coord_certified == 1u && res.stage1_kernel_checks >= 32u &&
           res.encode_state_diffs >= 16u && res.island_compose_certified == 1u &&
-          res.eager_fallback_certified == 1u && res.geom_align_certified == 1u)
+          res.eager_fallback_certified == 1u && res.geom_align_certified == 1u &&
+          res.e2e_lowering_certified == 1u)
              ? 0
              : 1;
 }

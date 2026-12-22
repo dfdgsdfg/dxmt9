@@ -37,6 +37,7 @@ public:
   TbdrValidatorVerdict validateIslandComposeTrace(std::string_view traceV1Text);
   TbdrValidatorVerdict validateEagerFallbackTrace(std::string_view traceV1Text);
   TbdrValidatorVerdict validateGeomAlignTrace(std::string_view traceV1Text);
+  TbdrValidatorVerdict validateLoweringTrace(std::string_view traceV1Text);
   void close() noexcept;
 
 private:
@@ -136,5 +137,23 @@ std::string serializePsCoordTraceV1(const dxmt9::d3d9bc::ShaderIR& module,
 std::string serializeIslandComposeTraceV1(const IslandComposeTraceInput& input);
 std::string serializeEagerFallbackTraceV1(const EagerFallbackTraceInput& input);
 std::string serializeGeomAlignTraceV1(const GeomAlignTraceInput& input);
+
+enum class RuntimeTbdrCertifyMode : std::uint8_t {
+  Off = 0,
+  Log = 1,
+  Strict = 2,
+};
+
+struct RuntimeTbdrCertifyStats {
+  std::uint64_t validated = 0u;
+  std::uint64_t rejected = 0u;
+  std::uint64_t validatorErrors = 0u;
+};
+
+RuntimeTbdrCertifyMode runtimeTbdrCertifyMode() noexcept;
+std::string resolveRuntimeTbdrValidatorPath();
+TbdrValidatorVerdict certifyRuntimeTbdrLoweringTrace(std::string_view traceV1Text);
+RuntimeTbdrCertifyStats runtimeTbdrCertifyStats() noexcept;
+void resetRuntimeTbdrCertifyStatsForTest() noexcept;
 
 }  // namespace dxmt9::direct_wire

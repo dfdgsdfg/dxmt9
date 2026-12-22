@@ -3,6 +3,7 @@
 // Unix-only Metal contract shared by the direct pass/draw/ops/decoder TUs.
 // Never import this header into the pointer-free wire or PE boundary.
 #include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_tbdr_lowering_trace.hpp"
 #include "dxmt9_flat_encode_cache.hpp"
 #include "dxmt9_tbdr_ps_coord_proof.hpp"
 #include "dxmt9_cross_frame_elision.hpp"
@@ -185,6 +186,16 @@ public:
   bool resolveSurfaceIsDiscardable(core::Handle surface) const override;
   std::uint8_t resolveSurfaceCrossFrameDiscardMask(core::Handle surface) const override;
   std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const noexcept override;
+  std::uint8_t resolveSampledTextureAspect(core::Handle tex) const noexcept override;
+  std::uint8_t resolveSurfaceSupportedAspectMask(core::Handle surface) const noexcept override;
+  bool resolveSurfaceTraceState(core::Handle surface, std::uint64_t& owningId,
+                                std::uint8_t& undefMask, bool& isMemoryless,
+                                bool& isDepthStencil) const noexcept override;
+  bool resolveSurfaceRectIsFull(core::Handle surface, bool hasRect,
+                                const D9CRect& r) const noexcept override;
+  bool resolveQueryIsOcclusion(core::Handle query) const noexcept override;
+  void noteActiveTraceOpId(std::uint64_t opId) noexcept override { activeTraceOpId_ = opId; }
+  void setLoweringTrace(TbdrLoweringTrace* trace) noexcept { loweringTrace_ = trace; }
   void noteNonWritableTextureWritten(std::uint64_t owningTexId) noexcept;
   bool resolveSampledTextureIsWritable(core::Handle tex) const override;
   std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
@@ -768,9 +779,13 @@ private:
   void closeComputeEncoder() noexcept;
   bool drainPendingInitializerOpsInline();
   void onCommandBufferCommitted() noexcept {
+    const std::uint64_t prevCompletedEpoch = cbHazardTracker_.gpuCompletedEpoch();
     const std::uint64_t completedSeq =
         queue_.metal4() ? queue_.metal4()->completedSeqLockFree() : 0u;
     cbHazardTracker_.onCommandBufferCommitted(lastCommittedMetal4Seq_, completedSeq);
+    if (loweringTrace_ && cbHazardTracker_.gpuCompletedEpoch() > prevCompletedEpoch) {
+      loweringTrace_->recordBarrier(cb_stage::All, cb_stage::All, true);
+    }
     clearAuxPassDesc4Attachments();
   }
   void resetQueueHazardState() noexcept {
@@ -884,6 +899,27 @@ private:
   void prepareGpuTrace(CbCompletionPayload* payload, std::uint64_t seq) noexcept;
   void abandonGpuTrace(CbCompletionPayload* payload) noexcept;
   static void onCbCompleted(void* userData, bool ok, double gpuStart, double gpuEnd) noexcept;
+  void emitTraceBarrierPlan(const CbBarrierPlan& plan) noexcept;
+  void recordTracedDraw(const DirectEncodeState& state, std::uint32_t recordType,
+                        const D9CCommandChunkWireDrawHeader& drawHeader,
+                        std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+                        const DirectUpData& upData) noexcept;
+
+  TbdrLoweringTrace* loweringTrace_ = nullptr;
+  std::uint64_t activeTraceOpId_ = 0u;
+  std::uint8_t activeTracePhysColorCount_ = 0u;
+  std::array<std::uint8_t, 8> activeTracePhysColorLogicalSlot_{};
+  std::array<std::uint8_t, 8> activeTracePhysColorEagerStores_{};
+  bool activeTraceDsHasDepth_ = false;
+  bool activeTraceDsHasStencil_ = false;
+  std::uint8_t activeTraceDepthEagerStore_ = 0u;
+  std::uint8_t activeTraceStencilEagerStore_ = 0u;
+  std::uint8_t activeTraceSubpassTileReadCount_ = 0u;
+  std::array<std::uint64_t, kMaxTileReadsPerSubpass> activeTraceSubpassTileReadIds_{};
+  std::uint64_t stagedPresentOpId_ = 0u;
+  std::uint64_t stagedPresentAutoDs_ = 0u;
+  bool stagedPresentDiscardBb_ = false;
+  bool stagedPresentDiscardDs_ = false;
 
   // Bounded multi-CB commit batch: stages consecutive non-present sub-CBs and
   // submits them in a single Metal 4 `[q commit:cbs count:N options:opts]`

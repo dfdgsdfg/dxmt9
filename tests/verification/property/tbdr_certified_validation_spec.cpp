@@ -13,6 +13,7 @@
 #include "metal/dxmt9_direct_wire_storage.hpp"
 #include "metal/dxmt9_pass_store_elision.hpp"
 #include "metal/dxmt9_tbdr_barrier_tracker.hpp"
+#include "metal/dxmt9_tbdr_lowering_trace.hpp"
 #include "metal/dxmt9_tbdr_ps_coord_proof.hpp"
 #include "metal/dxmt9_tbdr_subpass_fusion.hpp"
 #include "metal/dxmt9_tbdr_validator_client.hpp"
@@ -268,6 +269,7 @@ void verifyValid(TbdrValidatorClient& client, const std::string& trace, int kind
     case 4: v = client.validateIslandComposeTrace(trace); break;
     case 5: v = client.validateEagerFallbackTrace(trace); break;
     case 6: v = client.validateGeomAlignTrace(trace); break;
+    case 7: v = client.validateLoweringTrace(trace); break;
     default: fail("unknown kind");
   }
   check(v.valid, label + " expected VALID, got REJECT: " + v.reason);
@@ -284,6 +286,7 @@ void verifyReject(TbdrValidatorClient& client, const std::string& trace, int kin
     case 4: v = client.validateIslandComposeTrace(trace); break;
     case 5: v = client.validateEagerFallbackTrace(trace); break;
     case 6: v = client.validateGeomAlignTrace(trace); break;
+    case 7: v = client.validateLoweringTrace(trace); break;
     default: fail("unknown kind");
   }
   check(!v.valid, label + " expected REJECT, got VALID");
@@ -874,7 +877,215 @@ int main(int argc, char** argv) {
     verifyReject(client, g3, 6, "mut_geom_undersized");
   }
 
+  // ── 6. End-to-End Lowering Validator (`LOWERING_TRACE_V1`): 5 pos + 6 mut ─
+  std::string lowCoalescedGood, lowReorderGood, lowFusionGood, lowMlMsaaGood, lowFenceBlitGood;
+  {
+    // (a) Coalesced clear + draw + store
+    TbdrLoweringTrace tr{};
+    tr.liveOut = {{10u, 0u}};
+    TbdrD3d9Op c{};
+    c.kind = TbdrD3d9Op::Kind::Clear;
+    c.opId = 1u;
+    c.rts = {10u, 0u, 0u, 0u};
+    c.aspects = 1u;
+    c.fullCov = true;
+    c.cTag = 0xff112233u;
+    tr.d3d9Ops.push_back(c);
+    TbdrD3d9Op d{};
+    d.kind = TbdrD3d9Op::Kind::Draw;
+    d.opId = 2u;
+    d.rts = {10u, 0u, 0u, 0u};
+    d.colorWriteMask = 1u;
+    tr.d3d9Ops.push_back(d);
+    tr.recordOpenPass({{10u, 2u, 1u, 1u, 0xff112233u, false}}, false, {},
+                      {0u, 255u, 255u, 255u});
+    tr.recordDraw(2u, {1u, false, false, false, false}, 0u, false, false, {}, {}, false);
+    tr.recordClosePass({1u}, 0u, 0u);
+    lowCoalescedGood = serializeLoweringTraceV1(tr);
+    verifyValid(client, lowCoalescedGood, 7, "lowering_coalesced_clear_draw");
+  }
+  {
+    // (b) Shadow pass reorder with barrier before consumer
+    TbdrLoweringTrace tr{};
+    tr.liveOut = {{10u, 0u}, {20u, 0u}, {30u, 1u}};
+    TbdrD3d9Op c1{};
+    c1.kind = TbdrD3d9Op::Kind::Clear;
+    c1.opId = 1u;
+    c1.rts = {10u, 0u, 0u, 0u};
+    c1.aspects = 1u;
+    c1.fullCov = true;
+    c1.cTag = 11u;
+    tr.d3d9Ops.push_back(c1);
+    TbdrD3d9Op c2{};
+    c2.kind = TbdrD3d9Op::Kind::Clear;
+    c2.opId = 2u;
+    c2.ds = 30u;
+    c2.aspects = 2u;
+    c2.fullCov = true;
+    c2.zTag = 22u;
+    tr.d3d9Ops.push_back(c2);
+    TbdrD3d9Op dr{};
+    dr.kind = TbdrD3d9Op::Kind::Draw;
+    dr.opId = 3u;
+    dr.rts = {20u, 0u, 0u, 0u};
+    dr.colorWriteMask = 1u;
+    dr.fullOverColorMask = 1u;
+    dr.sampled = {{30u, 1u}};
+    tr.d3d9Ops.push_back(dr);
+
+    TbdrM4DsAttach ds{};
+    ds.texId = 30u;
+    ds.hasDepth = true;
+    ds.dLoad = 2u;
+    ds.dStore = 1u;
+    ds.dClearOp = 2u;
+    ds.dClearTag = 22u;
+    tr.recordOpenPass({}, true, ds, {255u, 255u, 255u, 255u});
+    tr.recordClosePass({}, 1u, 0u);
+    tr.recordOpenPass({{10u, 2u, 1u, 1u, 11u, false}}, false, {}, {0u, 255u, 255u, 255u});
+    tr.recordClosePass({1u}, 0u, 0u);
+    tr.recordBarrier(4u, 4u, true);
+    tr.recordOpenPass({{20u, 0u, 1u, 0u, 0u, false}}, false, {}, {0u, 255u, 255u, 255u});
+    tr.recordDraw(3u, {1u, false, false, false, false}, 1u, false, false, {{30u, 1u}}, {}, false);
+    tr.recordClosePass({1u}, 0u, 0u);
+    lowReorderGood = serializeLoweringTraceV1(tr);
+    verifyValid(client, lowReorderGood, 7, "lowering_shadow_reorder");
+  }
+  {
+    // (c) Fused 2-subpass tile read with elided intermediate store
+    TbdrLoweringTrace tr{};
+    tr.liveOut = {{20u, 0u}};
+    TbdrD3d9Op c1{};
+    c1.kind = TbdrD3d9Op::Kind::Clear;
+    c1.opId = 1u;
+    c1.rts = {10u, 0u, 0u, 0u};
+    c1.aspects = 1u;
+    c1.fullCov = true;
+    c1.cTag = 77u;
+    tr.d3d9Ops.push_back(c1);
+    TbdrD3d9Op d2{};
+    d2.kind = TbdrD3d9Op::Kind::Draw;
+    d2.opId = 2u;
+    d2.rts = {20u, 0u, 0u, 0u};
+    d2.colorWriteMask = 1u;
+    d2.fullOverColorMask = 1u;
+    d2.sampled = {{10u, 0u}};
+    tr.d3d9Ops.push_back(d2);
+    tr.recordOpenPass({{10u, 2u, 0u, 1u, 77u, false}, {20u, 0u, 1u, 0u, 0u, false}}, false, {},
+                      {0u, 255u, 255u, 255u});
+    tr.recordSetSubpassMap({1u, 255u, 255u, 255u}, {0u});
+    tr.recordDraw(2u, {1u, false, false, false, false}, 1u, false, false, {}, {10u}, false);
+    tr.recordClosePass({0u, 1u}, 0u, 0u);
+    lowFusionGood = serializeLoweringTraceV1(tr);
+    verifyValid(client, lowFusionGood, 7, "lowering_fused_subpass");
+  }
+  {
+    // (d) Memoryless MSAA resolve-only + Present
+    TbdrLoweringTrace tr{};
+    tr.initMemoryless = {10u};
+    tr.liveOut = {};
+    TbdrD3d9Op c1{};
+    c1.kind = TbdrD3d9Op::Kind::Clear;
+    c1.opId = 1u;
+    c1.rts = {10u, 0u, 0u, 0u};
+    c1.aspects = 1u;
+    c1.fullCov = true;
+    c1.cTag = 55u;
+    tr.d3d9Ops.push_back(c1);
+    TbdrD3d9Op p{};
+    p.kind = TbdrD3d9Op::Kind::Present;
+    p.opId = 2u;
+    p.srcTex = 10u;
+    p.discardBb = true;
+    tr.d3d9Ops.push_back(p);
+    tr.recordOpenPass({{10u, 2u, 3u, 1u, 55u, true}}, false, {}, {0u, 255u, 255u, 255u});
+    tr.recordClosePass({3u}, 0u, 0u);
+    tr.recordBarrier(4u, 1u, true);
+    tr.recordPresent(2u, 10u, 0u, true, false);
+    lowMlMsaaGood = serializeLoweringTraceV1(tr);
+    verifyValid(client, lowMlMsaaGood, 7, "lowering_memoryless_msaa_resolve_present");
+  }
+  {
+    // (e) Multi-stage fence update/wait + computeBlit + readback
+    TbdrLoweringTrace tr{};
+    tr.liveOut = {{10u, 0u}, {20u, 0u}};
+    TbdrD3d9Op c1{};
+    c1.kind = TbdrD3d9Op::Kind::Clear;
+    c1.opId = 1u;
+    c1.rts = {10u, 0u, 0u, 0u};
+    c1.aspects = 1u;
+    c1.fullCov = true;
+    c1.cTag = 9u;
+    tr.d3d9Ops.push_back(c1);
+    TbdrD3d9Op s{};
+    s.kind = TbdrD3d9Op::Kind::SurfaceOp;
+    s.opId = 2u;
+    s.srcTex = 10u;
+    s.dstTex = 20u;
+    s.fullOver = true;
+    tr.d3d9Ops.push_back(s);
+    TbdrD3d9Op rb{};
+    rb.kind = TbdrD3d9Op::Kind::Readback;
+    rb.opId = 3u;
+    rb.srcTex = 20u;
+    tr.d3d9Ops.push_back(rb);
+    tr.recordOpenPass({{10u, 2u, 1u, 1u, 9u, false}}, false, {}, {0u, 255u, 255u, 255u});
+    tr.recordClosePass({1u}, 0u, 0u);
+    tr.recordFenceUpdate(0u, 4u);
+    tr.recordFenceWait(0u, 1u);
+    tr.recordComputeBlit(2u, 10u, 0u, 20u, 0u, true, 0u, 1u);
+    tr.recordBarrier(1u, 1u, true);
+    tr.recordReadback(3u, 20u);
+    lowFenceBlitGood = serializeLoweringTraceV1(tr);
+    verifyValid(client, lowFenceBlitGood, 7, "lowering_fence_computeblit_readback");
+  }
+  {
+    // 6 live lowering mutations — all must REJECT
+    auto l1 = lowCoalescedGood;
+    replaceFirstOrFail(l1, "MC 10 2 1 1", "MC 10 2 0 1", "low_elide_live");
+    verifyReject(client, l1, 7, "mut_low_elide_live");
+
+    auto l2 = lowReorderGood;
+    replaceFirstOrFail(l2, "MB 4 4 1\n", "", "low_drop_barrier");
+    verifyReject(client, l2, 7, "mut_low_drop_barrier");
+
+    auto l3 = lowFusionGood;
+    replaceFirstOrFail(l3, "MS 4 1 255 255 255 1 0", "MS 4 1 255 255 255 0", "low_bad_tile_phys");
+    verifyReject(client, l3, 7, "mut_low_bad_tile_phys");
+
+    auto l4 = lowMlMsaaGood;
+    replaceFirstOrFail(l4, "MC 10 2 3 1", "MC 10 2 1 1", "low_ml_dram_store");
+    verifyReject(client, l4, 7, "mut_low_ml_dram_store");
+
+    auto l5 = lowFenceBlitGood;
+    replaceFirstOrFail(l5, "MFW 0 1\n", "", "low_drop_fence_wait");
+    verifyReject(client, l5, 7, "mut_low_drop_fence_wait");
+
+    auto l6 = lowCoalescedGood;
+    replaceFirstOrFail(l6, "MX 0 0 1 1\n", "", "low_leave_pass_open");
+    verifyReject(client, l6, 7, "mut_low_leave_pass_open");
+  }
+
+  // Runtime DXMT9_CERTIFY_TBDR gate & stats API check
+  {
+    resetRuntimeTbdrCertifyStatsForTest();
+    ::unsetenv("DXMT9_CERTIFY_TBDR");
+    check(runtimeTbdrCertifyMode() == RuntimeTbdrCertifyMode::Off, "unset -> Off");
+    ::setenv("DXMT9_CERTIFY_TBDR", "log", 1);
+    check(runtimeTbdrCertifyMode() == RuntimeTbdrCertifyMode::Log, "log -> Log");
+    ::setenv("DXMT9_CERTIFY_TBDR", "strict", 1);
+    check(runtimeTbdrCertifyMode() == RuntimeTbdrCertifyMode::Strict, "strict -> Strict");
+    ::setenv("DXMT9_CERTIFY_TBDR_VALIDATOR", argv[1], 1);
+    const auto v = certifyRuntimeTbdrLoweringTrace(lowCoalescedGood);
+    check(v.valid, "certifyRuntimeTbdrLoweringTrace valid: " + v.reason);
+    const auto st = runtimeTbdrCertifyStats();
+    check(st.validated == 1u && st.rejected == 0u && st.validatorErrors == 0u,
+          "runtimeTbdrCertifyStats expected 1/0/0");
+    ::unsetenv("DXMT9_CERTIFY_TBDR");
+    ::unsetenv("DXMT9_CERTIFY_TBDR_VALIDATOR");
+  }
+
   client.close();
-  std::puts("tbdr_certified_validation_spec OK (positive + 21 mutation rejects)");
+  std::puts("tbdr_certified_validation_spec OK (positive + 27 mutation rejects)");
   return 0;
 }

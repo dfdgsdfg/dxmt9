@@ -14,6 +14,7 @@
 #include "provider/device_c_direct_wire_ingress.hpp"
 #include "metal/dxmt9_command_queue.hpp"
 #include "metal/dxmt9_device.hpp"
+#include "metal/dxmt9_tbdr_validator_client.hpp"
 
 #include <algorithm>
 #include <array>
@@ -2135,6 +2136,10 @@ SceneOutput runScene26FfpSubpassFusion(PassLoweringMode mode, Scene26Case kind) 
 
 int main() {
   setenv("DXMT9_METAL_OCCLUSION", "1", 1);
+  const auto certifyMode = dxmt9::direct_wire::runtimeTbdrCertifyMode();
+  if (certifyMode != dxmt9::direct_wire::RuntimeTbdrCertifyMode::Off) {
+    dxmt9::direct_wire::resetRuntimeTbdrCertifyStatsForTest();
+  }
   verifyResolver();
 
   {
@@ -2522,6 +2527,16 @@ int main() {
     check(tbdrNegBump.stats.fusedSubpasses == 0u, "TBDR failed closed on FFP D3DTOP_BUMPENVMAP");
   }
 
-  std::printf("PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver)\n");
+  if (certifyMode != dxmt9::direct_wire::RuntimeTbdrCertifyMode::Off) {
+    const auto stats = dxmt9::direct_wire::runtimeTbdrCertifyStats();
+    check(stats.validated >= 26u && stats.rejected == 0u && stats.validatorErrors == 0u,
+          "DXMT9_CERTIFY_TBDR gate failed (expected >=26 validated, 0 rejected, 0 errors)");
+    std::printf(
+        "PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver, "
+        "certified=%llu)\n",
+        static_cast<unsigned long long>(stats.validated));
+  } else {
+    std::printf("PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver)\n");
+  }
   return 0;
 }

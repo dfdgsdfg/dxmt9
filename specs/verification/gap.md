@@ -12,8 +12,10 @@ Active meta-verification and infrastructure gaps against the
 controls; `20` core models across 6 families verified by strict tri-oracle
 replay) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +
 `Dxmt9Semantics` + `Dxmt9AirValidator` + `Dxmt9MslValidator` +
-`Dxmt9D3dbcValidator` + `Dxmt9TbdrValidator` with `53` core-only theorems and
-9-mode Ephyra `tbdr_chunk_certified` fuzzing, `16` zero-drift generated headers). Domain-specific formal gaps live in
+`Dxmt9D3dbcValidator` + `Dxmt9TbdrValidator` with `67` core-only theorems including
+end-to-end `LoweringValidator` (`LOWERING_TRACE_V1`), runtime gate
+`DXMT9_CERTIFY_TBDR=strict` (`dxmt9-pass-lowering-certified-gpu-oracle-spec`), and
+10-mode Ephyra `tbdr_chunk_certified` fuzzing, `16` zero-drift generated headers). Domain-specific formal gaps live in
 their owning `specs/<domain>/gap.md`.
 
 ## Active Verification Gaps

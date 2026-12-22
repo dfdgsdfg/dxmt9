@@ -271,13 +271,23 @@ bool PendingClearState::canCoalesce(const PendingClearEligibilityInput& input,
 }
 bool PendingClearState::coalesce(const PendingClearEligibilityInput& input,
                                  const D9CCommandChunkWireClear& clear,
-                                 const std::array<core::Handle, 4>& rts, core::Handle ds) noexcept {
+                                 const std::array<core::Handle, 4>& rts, core::Handle ds,
+                                 std::uint64_t opId) noexcept {
   if (clear.rectCount != input.rectCount || clear.flags != input.requestedAspects ||
       !canCoalesce(input, rts, ds))
     return false;
-  if (input.requestedAspects & 1) colorARGB = clear.colorARGB;
-  if (input.requestedAspects & 2) z = clear.z;
-  if (input.requestedAspects & 4) stencil = clear.stencil;
+  if (input.requestedAspects & 1) {
+    colorARGB = clear.colorARGB;
+    colorClearOpId = opId;
+  }
+  if (input.requestedAspects & 2) {
+    z = clear.z;
+    depthClearOpId = opId;
+  }
+  if (input.requestedAspects & 4) {
+    stencil = clear.stencil;
+    stencilClearOpId = opId;
+  }
   aspects |= input.requestedAspects;
   renderTargets = rts;
   depthStencil = ds;

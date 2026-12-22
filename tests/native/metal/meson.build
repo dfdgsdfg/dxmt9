@@ -29,6 +29,15 @@ test('dxmt9-pass-lowering-differential-oracle-spec', pass_lowering_differential_
   env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
   is_parallel: false, timeout: 60,
   suite: ['metal', 'gpu'],)
+test('dxmt9-pass-lowering-certified-gpu-oracle-spec', pass_lowering_differential_oracle_spec,
+  env: dxmt9_native_test_env_vars + [
+    'MTL_DEBUG_LAYER=1',
+    'DXMT9_CERTIFY_TBDR=strict',
+    'DXMT9_CERTIFY_TBDR_VALIDATOR=' + join_paths(meson.project_source_root(),
+                                                 'formal/lean/.lake/build/bin/dxmt9-tbdr-validator'),
+  ],
+  is_parallel: false, timeout: 120,
+  suite: ['verification', 'metal', 'gpu'],)
 
 direct_wire_metal_lifecycle_spec = executable(
   'dxmt9-direct-wire-metal-lifecycle-spec', 'direct_wire_metal_lifecycle_gpu_spec.mm',
