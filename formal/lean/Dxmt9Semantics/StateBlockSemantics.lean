@@ -350,4 +350,21 @@ theorem buggy_pre_fix_stateblock_omissions_refuted :
     (applyState (captureState (renderStateSelected .vertexState) saved) mutated 28 = saved 28) := by
   decide
 
+def scopeIncludesPixel : StateBlockScope → Bool
+  | .none => false
+  | .pixelOnly => true
+  | .vertexOnly => false
+  | .pixelAndVertex => true
+
+def scopeIncludesVertex : StateBlockScope → Bool
+  | .none => false
+  | .pixelOnly => false
+  | .vertexOnly => true
+  | .pixelAndVertex => true
+
+theorem scopeIncludes_exact (s : StateBlockScope) :
+    scopeIncludesPixel s = scopeSelected .pixelState s ∧
+    scopeIncludesVertex s = scopeSelected .vertexState s := by
+  cases s <;> decide
+
 end Dxmt9Semantics.StateBlock

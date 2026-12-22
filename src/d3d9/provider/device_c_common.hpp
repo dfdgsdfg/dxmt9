@@ -14,6 +14,7 @@
 #include "device_c_dense_table.hpp"
 #include "device_c_warm_pin_cache.hpp"
 #include "wire/d3d9_shared_upload_ring.hpp"
+#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
 #include "resources/dxmt9_managed_mutation_lease.hpp"
 #include "tracing/dxmt9_trace.hpp"
@@ -583,11 +584,7 @@ struct D9CBuffer {
     // D9CBuffer::desc stores raw D3D9 D3DPOOL_* and D3DUSAGE_* flags
     // (D3DUSAGE_DYNAMIC = 0x200), NOT normalized dxmt9::core::Usage* bits
     // (where core::UsageDynamic == 0x8 collides with D3DUSAGE_WRITEONLY).
-    constexpr uint32_t kD3DPoolDefault = 0u;
-    constexpr uint32_t kD3DPoolManaged = 1u;
-    constexpr uint32_t kD3DUsageDynamic = 0x00000200u;
-    return desc.pool == kD3DPoolManaged ||
-           (desc.pool == kD3DPoolDefault && (desc.usage & kD3DUsageDynamic) != 0u);
+    return dxmt9::d3d9::generated::d3d9BufferMayHaveVersionedBacking(desc.pool, desc.usage);
   }
 
   explicit D9CBuffer(std::shared_ptr<dxmt9::core::Buffer> o, D9CDevice* d = nullptr)

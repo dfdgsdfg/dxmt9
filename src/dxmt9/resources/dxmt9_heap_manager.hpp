@@ -107,8 +107,8 @@ public:
   // + family. Inputs match what the resource pool already has at create
   // time. `usage` carries D3D9 usage bits (UsageRenderTarget /
   // UsageDepthStencil / UsageDynamic).
-  std::optional<HeapFamily> classifyTexture(u64 footprintBytes, core::Pool pool,
-                                            u32 usage) const noexcept;
+  std::optional<HeapFamily> classifyTexture(u64 footprintBytes, core::Pool pool, u32 usage,
+                                            bool isShared = false) const noexcept;
   std::optional<HeapFamily> classifyBuffer(u64 footprintBytes, core::Pool pool,
                                            u32 usage) const noexcept;
 

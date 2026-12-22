@@ -226,8 +226,9 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
         }
       }
     }
-    if (!record.texture && !desc.shared) {
-      if (const auto family = heapManager_.classifyTexture(footprint, desc.pool, desc.usage)) {
+    if (!record.texture) {
+      if (const auto family =
+              heapManager_.classifyTexture(footprint, desc.pool, desc.usage, desc.shared)) {
         metal_base::MtlHeapRef heap{};
         auto heapTex = heapManager_.allocTexture(*family, info, heap);
         if (heapTex) {

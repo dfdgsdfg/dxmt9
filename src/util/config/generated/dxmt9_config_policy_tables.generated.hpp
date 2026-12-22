@@ -268,7 +268,7 @@ template <typename T>
 
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.computeAvailableTextureMem
 [[nodiscard]] inline constexpr std::uint32_t computeAvailableTextureMem(std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes) noexcept {
-  return static_cast<std::uint32_t>(((((clampAvailableVramMiB(maxAvailableMemoryMiB)) * (1048576ull))) > (usedBytes) ? ((((clampAvailableVramMiB(maxAvailableMemoryMiB)) * (1048576ull))) - (usedBytes)) : 0ull));
+  return static_cast<std::uint32_t>((((static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * static_cast<std::uint64_t>(1048576ull))) > (usedBytes) ? (((static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * static_cast<std::uint64_t>(1048576ull))) - (usedBytes)) : 0ull));
 }
 
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.allowsDefaultPoolVidmemAlloc

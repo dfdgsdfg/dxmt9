@@ -29,7 +29,9 @@
 #include <string_view>
 
 #include "dxmt9/core.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "resources/dxmt9_heap_manager.hpp"
+#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
 namespace {
 
@@ -207,6 +209,49 @@ void testRetireGateStartsMaxAndSkipsLock() {
         "fast-path retireFreedHeaps returns 0 for any seq when no empty heap exists");
 }
 
+void testClassifyRejectsSharedTextureAndResourcePolicyLockstep() {
+  using namespace dxmt9::resources;
+  using namespace dxmt9::core;
+  using dxmt9::d3d9::generated::canReleaseManagedCpuMirror;
+  using dxmt9::d3d9::generated::d3d9BufferMayHaveVersionedBacking;
+  using dxmt9::pipeline::generated::coreBufferHasVersionedBacking;
+  using dxmt9::pipeline::generated::heapStorageModeCompatible;
+
+  HeapManager m;
+  initManager(m);
+  check(!m.classifyTexture(1024u, Pool::Default, 0u, /*isShared=*/true).has_value(),
+        "classifyTexture: shared textures must never allocate from an MTLHeap");
+  check(m.classifyTexture(1024u, Pool::Default, 0u, /*isShared=*/false).has_value(),
+        "classifyTexture: non-shared small Default texture remains heap eligible");
+
+  check(heapStorageModeCompatible(0u, 0u), "matching Shared storage modes are compatible");
+  check(heapStorageModeCompatible(2u, 2u), "matching Private storage modes are compatible");
+  check(!heapStorageModeCompatible(0u, 2u), "mismatched storage modes must be rejected");
+
+  // Lockstep between raw D3D9 buffer flags and translated core buffer flags.
+  for (u32 rawPool : {0u, 1u, 2u, 3u}) {
+    for (u32 rawUsage : {0u, 0x8u, 0x200u, 0x208u}) {
+      u32 coreUsage = 0u;
+      if ((rawUsage & 0x200u) != 0u) coreUsage |= UsageDynamic;
+      if ((rawUsage & 0x8u) != 0u) coreUsage |= UsageWriteOnly;
+      check(coreBufferHasVersionedBacking(rawPool, coreUsage) ==
+                d3d9BufferMayHaveVersionedBacking(rawPool, rawUsage),
+            "core and raw buffer versioned-backing predicates must agree");
+    }
+  }
+
+  check(canReleaseManagedCpuMirror(true, true, false, true, false, 1u, false, 16384u),
+        "eligible write-once 16 KiB managed mirror may release");
+  check(!canReleaseManagedCpuMirror(true, true, false, true, false, 2u, false, 16384u),
+        "repeatedly locked managed mirror must stay resident");
+  check(!canReleaseManagedCpuMirror(true, true, false, true, false, 1u, false, 16383u),
+        "managed mirror below 16 KiB must stay resident");
+  check(!canReleaseManagedCpuMirror(true, true, true, true, false, 1u, false, 32768u),
+        "shared managed mirror must stay resident");
+  check(!canReleaseManagedCpuMirror(true, true, false, true, false, 1u, true, 32768u),
+        "Low4GB-promoted managed mirror must stay resident");
+}
+
 }  // namespace
 
 int main() {
@@ -219,6 +264,7 @@ int main() {
     testClassifyManagedTargetsSharedHeap();
     testClassifyRejectsSystemMemAndScratchPools();
     testRetireGateStartsMaxAndSkipsLock();
+    testClassifyRejectsSharedTextureAndResourcePolicyLockstep();
   } catch (const TestFailure& e) {
     std::cerr << "heap_pooling_spec failed: " << e.what() << '\n';
     return EXIT_FAILURE;

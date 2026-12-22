@@ -128,7 +128,8 @@ def checkDeviceTypePair (adapter adapterCount rawDevType adapterFmt backBufFmt :
       .NotAvailable
     else
       .Ok
-  | err => err
+  | .InvalidCall => .InvalidCall
+  | .NotAvailable => .NotAvailable
 
 def isFlexibleDepthMatchRt (rtFmt : Nat) : Bool :=
   rtFmt == kFmtA2B10G10R10 || rtFmt == kFmtA8B8G8R8 || rtFmt == kFmtX8B8G8R8 ||
@@ -161,7 +162,8 @@ def checkDepthStencilMatch (adapter adapterCount rawDevType rtFmt dsFmt : Nat) :
     FactoryCheckOutcome :=
   match validateFactoryAdapterAndDevType adapter adapterCount rawDevType with
   | .Ok => if isDepthStencilFormatCompatible rtFmt dsFmt then .Ok else .NotAvailable
-  | err => err
+  | .InvalidCall => .InvalidCall
+  | .NotAvailable => .NotAvailable
 
 def canConvertFormatPair (srcFmt dstFmt : Nat) : Bool :=
   if srcFmt == kFmtUnknown || dstFmt == kFmtUnknown then false
@@ -183,15 +185,19 @@ def checkFormatConversion (adapter adapterCount rawDevType srcFmt dstFmt : Nat) 
     FactoryCheckOutcome :=
   match validateFactoryAdapterAndDevType adapter adapterCount rawDevType with
   | .Ok => if canConvertFormatPair srcFmt dstFmt then .Ok else .NotAvailable
-  | err => err
+  | .InvalidCall => .InvalidCall
+  | .NotAvailable => .NotAvailable
 
 /-- `d3d9.shaderModel` (`0..3+`) `D3DCAPS9` cap derivation (`R-CAPS-10`, `F-CAPS-1.2`). -/
 def resolveShaderModelCaps (rawSetting : Nat) : ShaderModelCaps :=
-  match rawSetting with
-  | 0 => { vsVersion := 0,          psVersion := 0,          supportsVs20 := false, supportsPs20 := false, maxVsConst := 0 }
-  | 1 => { vsVersion := 0xfffe0101, psVersion := 0xffff0104, supportsVs20 := false, supportsPs20 := false, maxVsConst := 96 }
-  | 2 => { vsVersion := 0xfffe0200, psVersion := 0xffff0200, supportsVs20 := true,  supportsPs20 := true,  maxVsConst := 256 }
-  | _ => { vsVersion := 0xfffe0300, psVersion := 0xffff0300, supportsVs20 := true,  supportsPs20 := true,  maxVsConst := 256 }
+  if rawSetting == 0 then
+    { vsVersion := 0,          psVersion := 0,          supportsVs20 := false, supportsPs20 := false, maxVsConst := 0 }
+  else if rawSetting == 1 then
+    { vsVersion := 0xfffe0101, psVersion := 0xffff0104, supportsVs20 := false, supportsPs20 := false, maxVsConst := 96 }
+  else if rawSetting == 2 then
+    { vsVersion := 0xfffe0200, psVersion := 0xffff0200, supportsVs20 := true,  supportsPs20 := true,  maxVsConst := 256 }
+  else
+    { vsVersion := 0xfffe0300, psVersion := 0xffff0300, supportsVs20 := true,  supportsPs20 := true,  maxVsConst := 256 }
 
 /-! ### Core-Only Theorems (`F-CAPS-1.1`–`1.3`) -/
 

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Core Family Tri-Oracle Replay: TLA+ counterexample <-> Lean 4 oracle <-> C++ differential spec.
 
-Covers 13 representative core models across 6 protocol families:
+Covers 17 representative core models across 6 protocol families:
   - Rings: SharedCommandRingDoorbell, SharedUploadRing, UmaConstRingDirectBind,
            DynamicBufferStagedRingRefinement
-  - DirectWire State/PSO: DirectWireStateRefinement, DirectBindingShadowRefinement, DirectPsoMemo
-  - Pass/TBDR: PassStoreElisionRefinement, ChunkPassDagRefinement
-  - Lifetime: ProducerMarkReclaim
+  - DirectWire State/PSO: DirectWireStateRefinement, DirectBindingShadowRefinement, DirectPsoMemo,
+                          ArchiveCompactionSafety
+  - Pass/TBDR: PassStoreElisionRefinement, ChunkPassDagRefinement, TbdrBarrierLiveness
+  - Lifetime: ProducerMarkReclaim, TextureMigrationAndHeapReclaim
   - Queries: QueryReplayReceipt, PeQuerySubmissionHints
-  - Present/Lifecycle: DeviceResetDrain
+  - Present/Lifecycle: DeviceResetDrain, AsyncLatestFrameRing
 
 Modes:
   --offline-traces (default): verifies TLA+ model/counterexample manifest integrity +
@@ -331,6 +332,80 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ),
         tla_safe_trace=("AdmitDraw", "BeginReset", "GpuComplete", "ReclaimOldBacking", "PublishResetEpoch"),
         tla_mutant_trace=("AdmitDraw", "BeginReset", "PrematureReclaim"),
+    ),
+    TriOracleCase(
+        family="pass_tbdr",
+        model="TbdrBarrierLiveness",
+        domain="direct_wire",
+        counterexample_suffix=".skip-raw-wait.counterexample",
+        ephyra_driver="pass_store_elision",
+        lean_oracle="semantics",
+        cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        safe_queries=(
+            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 4 1", "0 0 0 1 1"),
+        ),
+        mutant_queries=(
+            # Once waitedEpoch catches up to hazardEpoch (5 == 5), barrier wait elides cleanly
+            ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 5 1", "0 0 0 0 0"),
+        ),
+        tla_safe_trace=("ProducerWrite", "WaitProducerBarrier", "ConsumerRead"),
+        tla_mutant_trace=("ProducerWrite", "SkipRawWait", "ConsumerReadHazard"),
+    ),
+    TriOracleCase(
+        family="present",
+        model="AsyncLatestFrameRing",
+        domain="present",
+        counterexample_suffix=".recycle-while-presenting.counterexample",
+        ephyra_driver="ring_lifecycle",
+        lean_oracle="semantics",
+        cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        safe_queries=(
+            ("WSI_LIFE 1 0 0 0 1 0 1 1 2 3 1 1 0 0", "0 0 1 1 1 0 0 0"),
+        ),
+        mutant_queries=(
+            # Live slot (liveMembers=1) must not recycle even when seq <= completed
+            ("TEX_HEAP_PRES 1 4 0 -1 0 1 0 4096 0 0 1 5 5", "5 0 1 0 2 0"),
+        ),
+        tla_safe_trace=("PublishSlot", "BeginPresent", "FinishPresent", "RecycleSlot"),
+        tla_mutant_trace=("PublishSlot", "BeginPresent", "RecycleWhilePresenting"),
+    ),
+    TriOracleCase(
+        family="direct_wire",
+        model="ArchiveCompactionSafety",
+        domain="pipeline",
+        counterexample_suffix=".non-atomic-write.counterexample",
+        ephyra_driver="d3dbc_msl_lowering",
+        lean_oracle="semantics",
+        cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        safe_queries=(
+            ("PSO_ARCH_CACHE 1 1 1 1 10 10 0", "1 1 1"),
+        ),
+        mutant_queries=(
+            # Non-production debug override disables archive admission (0)
+            ("PSO_ARCH_CACHE 3 1 1 1 10 10 0", "0 1 1"),
+            # Mismatched epoch invalidates cached snapshot (0)
+            ("PSO_ARCH_CACHE 1 1 1 2 10 10 0", "1 1 0"),
+        ),
+        tla_safe_trace=("WriteTempArchive", "AtomicRename", "ReclaimDelta"),
+        tla_mutant_trace=("WriteInPlaceNonAtomic", "CorruptReaderObservation"),
+    ),
+    TriOracleCase(
+        family="lifetime",
+        model="TextureMigrationAndHeapReclaim",
+        domain="resources",
+        counterexample_suffix=".premature-heap-reclaim.counterexample",
+        ephyra_driver="resource_lifetime_reclaim",
+        lean_oracle="semantics",
+        cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
+        safe_queries=(
+            ("TEX_HEAP_PRES 1 4 0 -1 0 1 0 4096 0 0 0 5 5", "5 0 1 0 2 1"),
+        ),
+        mutant_queries=(
+            # Empty heap whose lastUsedSeq=5 > completedSeq=4 must not reclaim (0)
+            ("TEX_HEAP_PRES 1 4 0 -1 0 1 0 4096 0 0 0 5 4", "5 0 1 0 2 0"),
+        ),
+        tla_safe_trace=("MigrateTexture", "ReleaseLastMember", "GpuComplete", "ReclaimHeap"),
+        tla_mutant_trace=("ReleaseLastMember", "PrematureHeapReclaim"),
     ),
 )
 

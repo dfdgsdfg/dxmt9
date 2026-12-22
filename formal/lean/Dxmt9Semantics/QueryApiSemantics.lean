@@ -66,14 +66,13 @@ def QueryApiOutcome.toNat : QueryApiOutcome → Nat
 /-- Exact public ABI byte size for `IDirect3DQuery9::GetDataSize()` (`F-QUERY-1.2`).
     Returns `0` iff `rawType` is unsupported. -/
 def queryDataSize (rawType : Nat) : Nat :=
-  match rawType with
-  | 4  => 16  -- D3DQUERYTYPE_VCACHE: sizeof(D3DDEVINFO_VCACHE)
-  | 8  => 4   -- D3DQUERYTYPE_EVENT: sizeof(BOOL)
-  | 9  => 4   -- D3DQUERYTYPE_OCCLUSION: sizeof(DWORD)
-  | 10 => 8   -- D3DQUERYTYPE_TIMESTAMP: sizeof(UINT64)
-  | 11 => 4   -- D3DQUERYTYPE_TIMESTAMPDISJOINT: sizeof(BOOL)
-  | 12 => 8   -- D3DQUERYTYPE_TIMESTAMPFREQ: sizeof(UINT64)
-  | _  => 0
+  if rawType == 4 then 16       -- D3DQUERYTYPE_VCACHE
+  else if rawType == 8 then 4   -- D3DQUERYTYPE_EVENT
+  else if rawType == 9 then 4   -- D3DQUERYTYPE_OCCLUSION
+  else if rawType == 10 then 8  -- D3DQUERYTYPE_TIMESTAMP
+  else if rawType == 11 then 4  -- D3DQUERYTYPE_TIMESTAMPDISJOINT
+  else if rawType == 12 then 8  -- D3DQUERYTYPE_TIMESTAMPFREQ
+  else 0
 
 /-- Whether `rawType` is supported by `CreateQuery`. -/
 def queryTypeSupported (rawType : Nat) : Bool :=

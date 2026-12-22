@@ -253,4 +253,109 @@ theorem resolve_blend_key_disables_float32_blend :
     (resolveBlendKey 80 true false 1 1 5 6 5 6 0xf).blendEnabled = true := by
   decide
 
+structure LegacyBothBlendPair where
+  src : Nat
+  dst : Nat
+  deriving DecidableEq, Repr
+
+def resolveLegacyBothPair (rawSrc rawDst : Nat) : LegacyBothBlendPair :=
+  if rawSrc == 12 then { src := 5, dst := 6 }
+  else if rawSrc == 13 then { src := 6, dst := 5 }
+  else { src := rawSrc, dst := rawDst }
+
+theorem resolveLegacyBothPair_eq_nat (rawSrc rawDst : Nat) :
+    let p := resolveLegacyBothPair rawSrc rawDst
+    (p.src, p.dst) = resolveLegacyBothPairNat rawSrc rawDst := by
+  unfold resolveLegacyBothPair resolveLegacyBothPairNat
+  by_cases h12 : rawSrc == 12
+  · simp [h12]
+  · by_cases h13 : rawSrc == 13
+    · simp [h12, h13]
+    · simp [h12, h13]
+
+def resolveBlendKeyStruct (pixelFormat : Nat) (blendEnabled separateAlpha : Bool)
+    (rawRgbOp rawAlphaOp rawSrcRgb rawDstRgb rawSrcAlpha rawDstAlpha rawWriteMask : Nat) :
+    BlendKey :=
+  if pixelFormat == 0 then
+    emptyBlendKey
+  else if !blendEnabled || !metalPixelFormatIsBlendable pixelFormat then
+    { pixelFormat := pixelFormat
+      blendEnabled := false
+      rgbOp := kBlendOpAdd
+      alphaOp := kBlendOpAdd
+      srcRgb := kBlendFactorOne
+      dstRgb := kBlendFactorZero
+      srcAlpha := kBlendFactorOne
+      dstAlpha := kBlendFactorZero
+      colorWriteMask := rawWriteMask % 16 }
+  else
+    let rgbPair := resolveLegacyBothPair rawSrcRgb rawDstRgb
+    let aOp := if separateAlpha then rawAlphaOp else rawRgbOp
+    let alphaPair :=
+      if separateAlpha then resolveLegacyBothPair rawSrcAlpha rawDstAlpha
+      else rgbPair
+    { pixelFormat := pixelFormat
+      blendEnabled := true
+      rgbOp := rawRgbOp
+      alphaOp := aOp
+      srcRgb := rgbPair.src
+      dstRgb := rgbPair.dst
+      srcAlpha := alphaPair.src
+      dstAlpha := alphaPair.dst
+      colorWriteMask := rawWriteMask % 16 }
+
+theorem resolveBlendKeyStruct_eq (pf : Nat) (be sa : Bool)
+    (ro ao sr dr sa' da wm : Nat) :
+    resolveBlendKeyStruct pf be sa ro ao sr dr sa' da wm =
+      resolveBlendKey pf be sa ro ao sr dr sa' da wm := by
+  unfold resolveBlendKeyStruct resolveBlendKey resolveLegacyBothPair resolveLegacyBothPairNat
+  split
+  · rfl
+  · split
+    · rfl
+    · cases sa <;> by_cases h1 : sr == 12 <;> by_cases h2 : sr == 13 <;>
+        by_cases h3 : sa' == 12 <;> by_cases h4 : sa' == 13 <;> simp_all
+
+def canonicalizeBlendKeyFlat
+    (pixelFormat : Nat) (blendEnabled : Bool)
+    (rgbOp alphaOp srcRgb dstRgb srcAlpha dstAlpha colorWriteMask : Nat) : BlendKey :=
+  if pixelFormat == 0 then
+    emptyBlendKey
+  else if !blendEnabled || !metalPixelFormatIsBlendable pixelFormat then
+    { pixelFormat := pixelFormat
+      blendEnabled := false
+      rgbOp := kBlendOpAdd
+      alphaOp := kBlendOpAdd
+      srcRgb := kBlendFactorOne
+      dstRgb := kBlendFactorZero
+      srcAlpha := kBlendFactorOne
+      dstAlpha := kBlendFactorZero
+      colorWriteMask := colorWriteMask % 16 }
+  else
+    { pixelFormat := pixelFormat
+      blendEnabled := true
+      rgbOp := rgbOp
+      alphaOp := alphaOp
+      srcRgb := srcRgb
+      dstRgb := dstRgb
+      srcAlpha := srcAlpha
+      dstAlpha := dstAlpha
+      colorWriteMask := colorWriteMask % 16 }
+
+theorem canonicalizeBlendKeyFlat_eq (k : BlendKey) :
+    canonicalizeBlendKeyFlat k.pixelFormat k.blendEnabled k.rgbOp k.alphaOp
+      k.srcRgb k.dstRgb k.srcAlpha k.dstAlpha k.colorWriteMask =
+      canonicalizeBlendKey k := by
+  cases k with
+  | mk pf be ro ao sr dr sra dra wm =>
+    unfold canonicalizeBlendKeyFlat canonicalizeBlendKey
+    dsimp only
+    split
+    · rfl
+    · split
+      · rfl
+      · cases be
+        · simp_all
+        · rfl
+
 end Dxmt9Semantics.BlendMrtPso

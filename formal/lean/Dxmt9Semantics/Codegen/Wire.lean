@@ -110,35 +110,28 @@ def emitLockFlagsHeader : String :=
     , ""
     , "// Maps raw D3DLOCK_* bitmask subset {READONLY(0x10), NOOVERWRITE(0x1000),"
     , "// DISCARD(0x2000), DONOTWAIT(0x4000)} to a 4-bit Fin 16 table index."
-    , "[[nodiscard]] inline constexpr std::uint32_t d3d9LockFlagTableIndex("
-    , "    std::uint32_t rawFlags) noexcept {"
-    , "  return ((rawFlags >> 4u) & 1u) | ((rawFlags >> 11u) & 0xEu);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.d3d9LockFlagTableIndex
+        as "d3d9LockFlagTableIndex" (rawFlags : "std::uint32_t") -> "std::uint32_t"
     , ""
     , "// Maps (hasDiscard, hasReadOnly, hasNoOverwrite, poolIsDefault, isDynamic,"
     , "// isFullExtent) to a 6-bit Fin 64 table index (R-VERIF-20.5)."
-    , "[[nodiscard]] inline constexpr std::uint32_t d3d9SurfaceLockDiscardTableIndex("
-    , "    bool hasDiscard, bool hasReadOnly, bool hasNoOverwrite, bool poolIsDefault,"
-    , "    bool isDynamic, bool isFullExtent) noexcept {"
-    , "  return (hasDiscard ? 1u : 0u) | (hasReadOnly ? 2u : 0u) | (hasNoOverwrite ? 4u : 0u) |"
-    , "         (poolIsDefault ? 8u : 0u) | (isDynamic ? 16u : 0u) | (isFullExtent ? 32u : 0u);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.d3d9SurfaceLockDiscardTableIndex
+        as "d3d9SurfaceLockDiscardTableIndex"
+        (hasDiscard : "bool", hasReadOnly : "bool", hasNoOverwrite : "bool",
+         poolIsDefault : "bool", isDynamic : "bool", isFullExtent : "bool") -> "std::uint32_t"
     , ""
     , "// Maps (hasDiscard, hasReadOnly, hasNoOverwrite, hasDoNotWait, poolIsDefault,"
     , "// isDynamic, allowDiscard) to a 7-bit Fin 128 table index (R-VERIF-20.6)."
-    , "[[nodiscard]] inline constexpr std::uint32_t d3d9BufferLockSanitizeTableIndex("
-    , "    bool hasDiscard, bool hasReadOnly, bool hasNoOverwrite, bool hasDoNotWait,"
-    , "    bool poolIsDefault, bool isDynamic, bool allowDiscard) noexcept {"
-    , "  return (hasDiscard ? 1u : 0u) | (hasReadOnly ? 2u : 0u) | (hasNoOverwrite ? 4u : 0u) |"
-    , "         (hasDoNotWait ? 8u : 0u) | (poolIsDefault ? 16u : 0u) | (isDynamic ? 32u : 0u) |"
-    , "         (allowDiscard ? 64u : 0u);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.d3d9BufferLockSanitizeTableIndex
+        as "d3d9BufferLockSanitizeTableIndex"
+        (hasDiscard : "bool", hasReadOnly : "bool", hasNoOverwrite : "bool",
+         hasDoNotWait : "bool", poolIsDefault : "bool", isDynamic : "bool",
+         allowDiscard : "bool") -> "std::uint32_t"
     , ""
     , "// Proved D3DPOOL_DEFAULT texture/volume lockability gate (R-VERIF-20.7)."
-    , "[[nodiscard]] inline constexpr bool defaultPoolTextureLockAllowed("
-    , "    bool isExtended, bool poolIsDefault, bool isDynamic) noexcept {"
-    , "  return isExtended || !poolIsDefault || isDynamic;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.semD3d9DefaultPoolTextureLockAllowed
+        as "defaultPoolTextureLockAllowed"
+        (isExtended : "bool", poolIsDefault : "bool", isDynamic : "bool") -> "bool"
     , ""
     , "inline constexpr std::array<LockFlagTableEntry, 16> kD3d9LockFlagTable = {{"
     ] ++ entries ++
@@ -194,12 +187,13 @@ def emitResourceCopyHeader : String :=
     ] ++ opBlocks ++
     [ "}};"
     , ""
-    , "[[nodiscard]] inline constexpr bool isCopyOpPoolPairValid("
-    , "    CopyOpKind op, std::uint32_t srcPool, std::uint32_t dstPool) noexcept {"
-    , "  const auto opIdx = static_cast<std::size_t>(op);"
-    , "  if (opIdx >= 4u || srcPool >= 4u || dstPool >= 4u) return false;"
-    , "  return kCopyOpPoolValidTable[opIdx][srcPool][dstPool];"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCopy.isCopyOpPoolPairValidOrd
+        as "isCopyOpPoolPairValid"
+        (op : "CopyOpKind", srcPool : "std::uint32_t", dstPool : "std::uint32_t") -> "bool"
+        ctors (Dxmt9Semantics.ResourceCopy.CopyOp.updateTexture => "CopyOpKind::UpdateTexture",
+               Dxmt9Semantics.ResourceCopy.CopyOp.updateSurface => "CopyOpKind::UpdateSurface",
+               Dxmt9Semantics.ResourceCopy.CopyOp.stretchRect => "CopyOpKind::StretchRect",
+               Dxmt9Semantics.ResourceCopy.CopyOp.getRenderTargetData => "CopyOpKind::GetRenderTargetData")
     , ""
     , "struct UpdateTextureMipPlan {"
     , "  std::uint32_t srcBase = 0u;"
@@ -207,12 +201,9 @@ def emitResourceCopyHeader : String :=
     , "  std::uint32_t copyLevels = 0u;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t mipDimClamped("
-    , "    std::uint32_t base, std::uint32_t level) noexcept {"
-    , "  if (level >= 32u) return 1u;"
-    , "  const std::uint32_t v = base >> level;"
-    , "  return v > 0u ? v : 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCopy.mipDimClamped
+        as "mipDimClamped"
+        (base : "std::uint32_t", level : "std::uint32_t") -> "std::uint32_t"
     , ""
     , "// Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3)."
     , "// Returns std::nullopt when no valid matching sub-level exists."
@@ -285,109 +276,75 @@ def emitResourceCopyHeader : String :=
     , "  return levels;"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t seedTextureLevelCount("
-    , "    std::uint32_t levels, std::uint32_t usage, std::uint32_t w, std::uint32_t h,"
-    , "    std::uint32_t d) noexcept {"
-    , "  if (levels != 0u) return levels;"
-    , "  if ((usage & 0x00000400u /* D3DUSAGE_AUTOGENMIPMAP */) != 0u) return 1u;"
-    , "  const std::uint32_t maxDim = std::max(w, std::max(h, d));"
-    , "  return fullMipLevelCount(maxDim);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.seedTextureLevelCount
+        as "seedTextureLevelCount"
+        (levels : "std::uint32_t", usage : "std::uint32_t", w : "std::uint32_t",
+         h : "std::uint32_t", d : "std::uint32_t") -> "std::uint32_t"
+        using (Dxmt9Semantics.ResourceCreate.fullMipLevelCount => "fullMipLevelCount")
     , ""
-    , "[[nodiscard]] inline constexpr bool validateTextureLevels("
-    , "    std::uint32_t minDim, std::uint32_t maxDim, std::uint32_t levels) noexcept {"
-    , "  if (minDim == 0u) return false;"
-    , "  if (levels != 0u && levels > fullMipLevelCount(maxDim)) return false;"
-    , "  return true;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.validateTextureLevels
+        as "validateTextureLevels"
+        (minDim : "std::uint32_t", maxDim : "std::uint32_t", levels : "std::uint32_t") -> "bool"
+        using (Dxmt9Semantics.ResourceCreate.fullMipLevelCount => "fullMipLevelCount")
     , ""
-    , "[[nodiscard]] inline constexpr bool validateAutogenTexture("
-    , "    std::uint32_t usage, std::uint32_t pool, std::uint32_t levels,"
-    , "    bool isVolume) noexcept {"
-    , "  if ((usage & 0x00000400u /* D3DUSAGE_AUTOGENMIPMAP */) == 0u) return true;"
-    , "  if (isVolume || pool == 2u /* SYSTEMMEM */ || pool == 3u /* SCRATCH */) return false;"
-    , "  return levels == 0u || levels == 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.validateAutogenTexture
+        as "validateAutogenTexture"
+        (usage : "std::uint32_t", pool : "std::uint32_t", levels : "std::uint32_t",
+         isVolume : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool validateResourcePoolAndUsage("
-    , "    ResourceKind kind, bool extended, std::uint32_t pool,"
-    , "    std::uint32_t usage) noexcept {"
-    , "  if (pool > 3u) return false;"
-    , "  if (extended && pool == 1u /* MANAGED */) return false;"
-    , "  const bool isRt = (usage & 0x00000001u) != 0u;"
-    , "  const bool isDs = (usage & 0x00000002u) != 0u;"
-    , "  const bool isDyn = (usage & 0x00000200u) != 0u;"
-    , "  const bool isAutogen = (usage & 0x00000400u) != 0u;"
-    , "  switch (kind) {"
-    , "    case ResourceKind::VertexBuffer:"
-    , "    case ResourceKind::IndexBuffer:"
-    , "      if (pool == 3u /* SCRATCH */) return false;"
-    , "      if (isRt || isDs || isAutogen) return false;"
-    , "      if (isDyn && pool == 1u /* MANAGED */) return false;"
-    , "      return true;"
-    , "    case ResourceKind::OffscreenPlainSurface:"
-    , "      return pool != 1u /* MANAGED */;"
-    , "    case ResourceKind::RenderTargetSurface:"
-    , "    case ResourceKind::DepthStencilSurface:"
-    , "      return pool == 0u /* DEFAULT */;"
-    , "    case ResourceKind::VolumeTexture:"
-    , "      if (isRt || isDs) return false;"
-    , "      if (isDyn && (pool == 1u || pool == 3u)) return false;"
-    , "      return true;"
-    , "    case ResourceKind::Texture2D:"
-    , "    case ResourceKind::CubeTexture:"
-    , "      if ((isRt || isDs) && pool != 0u) return false;"
-    , "      if ((isRt || isDs) && isDyn) return false;"
-    , "      if (isDyn && (pool == 1u || pool == 3u)) return false;"
-    , "      return true;"
-    , "  }"
-    , "  return false;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.validateResourcePoolAndUsage
+        as "validateResourcePoolAndUsage"
+        (kind : "ResourceKind", extended : "bool", pool : "std::uint32_t",
+         usage : "std::uint32_t") -> "bool"
+        ctors (Dxmt9Semantics.ResourceCreate.ResourceKind.texture2D => "ResourceKind::Texture2D",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.volumeTexture => "ResourceKind::VolumeTexture",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.cubeTexture => "ResourceKind::CubeTexture",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.vertexBuffer => "ResourceKind::VertexBuffer",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.indexBuffer => "ResourceKind::IndexBuffer",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.offscreenPlainSurface => "ResourceKind::OffscreenPlainSurface",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.renderTargetSurface => "ResourceKind::RenderTargetSurface",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.depthStencilSurface => "ResourceKind::DepthStencilSurface")
     , ""
     , "// Proved RT/DS bind-time validation (F-CORE-1.5): intentionally independent"
     , "// of the opposite attachment's MultiSampleType so MSAA <-> non-MSAA target"
     , "// switches never deadlock."
-    , "[[nodiscard]] inline constexpr bool validateRenderTargetBind("
-    , "    std::uint32_t idx, bool hasSurf, std::uint32_t pool, std::uint32_t usage) noexcept {"
-    , "  if (idx >= 4u) return false;"
-    , "  if (idx == 0u && !hasSurf) return false;"
-    , "  if (!hasSurf) return true;"
-    , "  return pool == 0u /* DEFAULT */ && (usage & 0x00000001u /* RT */) != 0u &&"
-    , "         (usage & 0x00000002u /* DS */) == 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.validateRenderTargetBind
+        as "validateRenderTargetBind"
+        (idx : "std::uint32_t", hasSurf : "bool", pool : "std::uint32_t",
+         usage : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool validateDepthStencilBind("
-    , "    bool hasSurf, std::uint32_t pool, std::uint32_t usage) noexcept {"
-    , "  if (!hasSurf) return true;"
-    , "  return pool == 0u /* DEFAULT */ && (usage & 0x00000002u /* DS */) != 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.validateDepthStencilBind
+        as "validateDepthStencilBind"
+        (hasSurf : "bool", pool : "std::uint32_t", usage : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr ResourceCreateStatus validateSharedHandle("
-    , "    ResourceKind kind, bool extended, bool hasHandle, std::uint32_t pool,"
-    , "    std::uint32_t levels) noexcept {"
-    , "  if (!hasHandle) return ResourceCreateStatus::Ok;"
-    , "  if (!extended) return ResourceCreateStatus::NotImpl;"
-    , "  switch (kind) {"
-    , "    case ResourceKind::VertexBuffer:"
-    , "    case ResourceKind::IndexBuffer:"
-    , "      return pool == 0u ? ResourceCreateStatus::Ok : ResourceCreateStatus::NotAvailable;"
-    , "    case ResourceKind::Texture2D:"
-    , "      if (pool == 2u) {"
-    , "        return levels == 1u ? ResourceCreateStatus::Ok : ResourceCreateStatus::InvalidCall;"
-    , "      }"
-    , "      return pool == 0u ? ResourceCreateStatus::Ok : ResourceCreateStatus::InvalidCall;"
-    , "    case ResourceKind::VolumeTexture:"
-    , "    case ResourceKind::CubeTexture:"
-    , "      return pool == 0u ? ResourceCreateStatus::Ok : ResourceCreateStatus::InvalidCall;"
-    , "    case ResourceKind::OffscreenPlainSurface:"
-    , "      return (pool == 2u || pool == 0u) ? ResourceCreateStatus::Ok"
-    , "                                        : ResourceCreateStatus::InvalidCall;"
-    , "    case ResourceKind::RenderTargetSurface:"
-    , "    case ResourceKind::DepthStencilSurface:"
-    , "      return ResourceCreateStatus::Ok;"
-    , "  }"
-    , "  return ResourceCreateStatus::InvalidCall;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.validateSharedHandle
+        as "validateSharedHandle"
+        (kind : "ResourceKind", extended : "bool", hasHandle : "bool",
+         pool : "std::uint32_t", levels : "std::uint32_t") -> "ResourceCreateStatus"
+        ctors (Dxmt9Semantics.ResourceCreate.ResourceKind.texture2D => "ResourceKind::Texture2D",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.volumeTexture => "ResourceKind::VolumeTexture",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.cubeTexture => "ResourceKind::CubeTexture",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.vertexBuffer => "ResourceKind::VertexBuffer",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.indexBuffer => "ResourceKind::IndexBuffer",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.offscreenPlainSurface => "ResourceKind::OffscreenPlainSurface",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.renderTargetSurface => "ResourceKind::RenderTargetSurface",
+               Dxmt9Semantics.ResourceCreate.ResourceKind.depthStencilSurface => "ResourceKind::DepthStencilSurface",
+               Dxmt9Semantics.ResourceCreate.ResourceCreateStatus.ok => "ResourceCreateStatus::Ok",
+               Dxmt9Semantics.ResourceCreate.ResourceCreateStatus.invalidCall => "ResourceCreateStatus::InvalidCall",
+               Dxmt9Semantics.ResourceCreate.ResourceCreateStatus.notImpl => "ResourceCreateStatus::NotImpl",
+               Dxmt9Semantics.ResourceCreate.ResourceCreateStatus.notAvailable => "ResourceCreateStatus::NotAvailable")
+    , ""
+    , "// Track 3a: Raw D3D9 buffer versioned-backing predicate (0823c701)."
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.d3d9BufferMayHaveVersionedBacking
+        as "d3d9BufferMayHaveVersionedBacking"
+        (rawPool : "std::uint32_t", rawUsage : "std::uint32_t") -> "bool"
+    , ""
+    , "// Track 3a: MANAGED texture CPU mirror release eligibility (30a7042d)."
+    , dxmt9_cpp_fn% Dxmt9Semantics.ComOwnershipVram.canReleaseManagedCpuMirror
+        as "canReleaseManagedCpuMirror"
+        (isManaged : "bool", formatEligible : "bool", isShared : "bool",
+         backendSupports : "bool", locked : "bool", lockCount : "std::uint32_t",
+         isLow4GBPromoted : "bool", byteSize : "std::uint64_t") -> "bool"
     , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
@@ -444,13 +401,19 @@ def emitStateBlockTablesHeader : String :=
     , "  PixelAndVertex = 3u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr bool scopeIncludesPixel(StateBlockScope scope) noexcept {"
-    , "  return scope == StateBlockScope::PixelOnly || scope == StateBlockScope::PixelAndVertex;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.StateBlock.scopeIncludesPixel
+        as "scopeIncludesPixel" (scope : "StateBlockScope") -> "bool"
+        ctors (Dxmt9Semantics.StateBlock.StateBlockScope.none => "StateBlockScope::None",
+               Dxmt9Semantics.StateBlock.StateBlockScope.pixelOnly => "StateBlockScope::PixelOnly",
+               Dxmt9Semantics.StateBlock.StateBlockScope.vertexOnly => "StateBlockScope::VertexOnly",
+               Dxmt9Semantics.StateBlock.StateBlockScope.pixelAndVertex => "StateBlockScope::PixelAndVertex")
     , ""
-    , "[[nodiscard]] inline constexpr bool scopeIncludesVertex(StateBlockScope scope) noexcept {"
-    , "  return scope == StateBlockScope::VertexOnly || scope == StateBlockScope::PixelAndVertex;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.StateBlock.scopeIncludesVertex
+        as "scopeIncludesVertex" (scope : "StateBlockScope") -> "bool"
+        ctors (Dxmt9Semantics.StateBlock.StateBlockScope.none => "StateBlockScope::None",
+               Dxmt9Semantics.StateBlock.StateBlockScope.pixelOnly => "StateBlockScope::PixelOnly",
+               Dxmt9Semantics.StateBlock.StateBlockScope.vertexOnly => "StateBlockScope::VertexOnly",
+               Dxmt9Semantics.StateBlock.StateBlockScope.pixelAndVertex => "StateBlockScope::PixelAndVertex")
     , ""
     , "// Complete Fin 256 D3DRS_* StateBlock membership table (61 pixel, 45 vertex, 4 shared)."
     , "inline constexpr std::array<StateBlockScope, 256> kRenderStateScopeTable = {{"
@@ -572,29 +535,19 @@ def emitFvfTopologyTablesHeader : String :=
     , "  bool hasW;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr std::optional<FvfPositionInfo> lookupFvfPosition("
-    , "    std::uint32_t rawFvf) noexcept {"
-    , "  switch (rawFvf & 0x400eu) {"
-    , "    case 0x0002u:"
-    , "      return FvfPositionInfo{FvfPositionKind::Xyz, 2u, 0u, 12u, 0u, false, false};"
-    , "    case 0x0004u:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzRhw, 3u, 9u, 16u, 0u, true, true};"
-    , "    case 0x4002u:"
-    , "      return FvfPositionInfo{FvfPositionKind::Xyzw, 3u, 0u, 16u, 0u, false, true};"
-    , "    case 0x0006u:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB1, 2u, 0u, 12u, 1u, false, false};"
-    , "    case 0x0008u:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB2, 2u, 0u, 12u, 2u, false, false};"
-    , "    case 0x000au:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB3, 2u, 0u, 12u, 3u, false, false};"
-    , "    case 0x000cu:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB4, 2u, 0u, 12u, 4u, false, false};"
-    , "    case 0x000eu:"
-    , "      return FvfPositionInfo{FvfPositionKind::XyzB5, 2u, 0u, 12u, 5u, false, false};"
-    , "    default:"
-    , "      return std::nullopt;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FvfTopology.lookupFvfPosition
+        as "lookupFvfPosition" (rawFvf : "std::uint32_t") -> "std::optional<FvfPositionInfo>"
+        ctors (Dxmt9Semantics.FvfTopology.FvfPositionKind.xyz => "FvfPositionKind::Xyz",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzRhw => "FvfPositionKind::XyzRhw",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzw => "FvfPositionKind::Xyzw",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB1 => "FvfPositionKind::XyzB1",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB2 => "FvfPositionKind::XyzB2",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB3 => "FvfPositionKind::XyzB3",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB4 => "FvfPositionKind::XyzB4",
+               Dxmt9Semantics.FvfTopology.FvfPositionKind.xyzB5 => "FvfPositionKind::XyzB5")
+        structs (Dxmt9Semantics.FvfTopology.FvfPositionInfo.mk => "FvfPositionInfo"
+                   ["FvfPositionKind", "std::uint8_t", "std::uint8_t", "std::uint8_t",
+                    "std::uint8_t", "bool", "bool"])
     , ""
     , "struct FvfTexcoordFormat {"
     , "  std::uint8_t declType;"
@@ -607,43 +560,20 @@ def emitFvfTopologyTablesHeader : String :=
     ] ++ tcRows ++
     [ "}};"
     , ""
-    , "[[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat("
-    , "    std::uint32_t rawFvf, std::uint32_t texStage) noexcept {"
-    , "  return kFvfTexcoordFormatTable[(rawFvf >> (16u + texStage * 2u)) & 0x3u];"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FvfTopology.lookupFvfTexcoordFormat
+        as "lookupFvfTexcoordFormat"
+        (rawFvf : "std::uint32_t", texStage : "std::uint32_t") -> "FvfTexcoordFormat"
+        structs (Dxmt9Semantics.FvfTopology.FvfTexcoordFormat.mk => "FvfTexcoordFormat"
+                   ["std::uint8_t", "std::uint8_t", "std::uint8_t"])
     , ""
     , "// Proved D3D9 primitive topology vertex/index count (R-VERIF-30.2)."
     , "// Returns 0u for primitiveCount == 0 across all valid topologies, and"
     , "// std::nullopt for invalid primitive types or 32-bit overflow."
-    , "[[nodiscard]] inline constexpr std::optional<std::uint32_t> checkedPrimitiveVertexCount("
-    , "    std::uint32_t d3dPrimitiveType, std::uint32_t primitiveCount) noexcept {"
-    , "  if (d3dPrimitiveType < 1u || d3dPrimitiveType > 6u) return std::nullopt;"
-    , "  if (primitiveCount == 0u) return 0u;"
-    , "  const std::uint64_t n = primitiveCount;"
-    , "  std::uint64_t out = 0u;"
-    , "  switch (d3dPrimitiveType) {"
-    , "    case 1u:  // D3DPT_POINTLIST"
-    , "      out = n;"
-    , "      break;"
-    , "    case 2u:  // D3DPT_LINELIST"
-    , "      out = n * 2u;"
-    , "      break;"
-    , "    case 3u:  // D3DPT_LINESTRIP"
-    , "      out = n + 1u;"
-    , "      break;"
-    , "    case 4u:  // D3DPT_TRIANGLELIST"
-    , "      out = n * 3u;"
-    , "      break;"
-    , "    case 5u:  // D3DPT_TRIANGLESTRIP"
-    , "    case 6u:  // D3DPT_TRIANGLEFAN"
-    , "      out = n + 2u;"
-    , "      break;"
-    , "    default:"
-    , "      return std::nullopt;"
-    , "  }"
-    , "  if (out > 0xffffffffull) return std::nullopt;"
-    , "  return static_cast<std::uint32_t>(out);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FvfTopology.checkedPrimitiveVertexCount
+        as "checkedPrimitiveVertexCount"
+        (d3dPrimitiveType : "std::uint32_t", primitiveCount : "std::uint32_t")
+        -> "std::optional<std::uint32_t>"
+        wide64
     , ""
     , "// ============================================================================"
     , "// F-BACK-5.1: Shared-Ring Flat Opcode Framing, OP_WRAP & Producer Identity"
@@ -653,48 +583,38 @@ def emitFvfTopologyTablesHeader : String :=
     , "inline constexpr std::uint32_t kFlatCodecMaxOpcode = 23u;"
     , "inline constexpr std::uint32_t kFlatCodecOpWrap = 0xFFFFu;"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint64_t alignUp8(std::uint64_t bytes) noexcept {"
-    , "  return ((bytes + 7ull) / 8ull) * 8ull;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FlatOpcodeCodec.alignUp8
+        as "alignUp8" (bytes : "std::uint64_t") -> "std::uint64_t"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint64_t flatPacketFrameBytes("
-    , "    std::uint32_t payloadBytes) noexcept {"
-    , "  return alignUp8(12ull + static_cast<std::uint64_t>(payloadBytes));"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FlatOpcodeCodec.totalFrameBytes
+        as "flatPacketFrameBytes" (payloadBytes : "std::uint32_t") -> "std::uint64_t"
+        using (Dxmt9Semantics.FlatOpcodeCodec.alignUp8 => "alignUp8")
     , ""
-    , "[[nodiscard]] inline constexpr bool validateFlatRecordHeader("
-    , "    std::uint32_t opcode, std::uint32_t payloadBytes, std::uint64_t remainingBytes) noexcept {"
-    , "  if (opcode < kFlatCodecMinOpcode || opcode > kFlatCodecMaxOpcode) return false;"
-    , "  if ((payloadBytes & 3u) != 0u) return false;"
-    , "  return flatPacketFrameBytes(payloadBytes) <= remainingBytes;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FlatOpcodeCodec.validateFlatRecordHeader
+        as "validateFlatRecordHeader"
+        (opcode : "std::uint32_t", payloadBytes : "std::uint32_t",
+         remainingBytes : "std::uint64_t") -> "bool"
+        using (Dxmt9Semantics.FlatOpcodeCodec.totalFrameBytes => "flatPacketFrameBytes")
     , ""
-    , "[[nodiscard]] inline constexpr bool ringTailNeedsWrap("
-    , "    std::uint64_t cursorBytes, std::uint64_t frameBytes, std::uint64_t ringCapBytes) noexcept {"
-    , "  return cursorBytes + frameBytes > ringCapBytes;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FlatOpcodeCodec.ringTailNeedsWrap
+        as "ringTailNeedsWrap"
+        (cursorBytes : "std::uint64_t", frameBytes : "std::uint64_t",
+         ringCapBytes : "std::uint64_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool producerIdentityImportable("
-    , "    std::uint64_t firstEvent, std::uint64_t lastEvent, std::uint64_t firstSource,"
-    , "    std::uint64_t lastSource) noexcept {"
-    , "  const bool absent ="
-    , "      firstEvent == 0u && lastEvent == 0u && firstSource == 0u && lastSource == 0u;"
-    , "  const bool valid = firstEvent != 0u && lastEvent >= firstEvent && firstSource != 0u &&"
-    , "                     lastSource >= firstSource;"
-    , "  return absent || valid;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FlatOpcodeCodec.producerIdentityImportable
+        as "producerIdentityImportable"
+        (firstEvent : "std::uint64_t", lastEvent : "std::uint64_t",
+         firstSource : "std::uint64_t", lastSource : "std::uint64_t") -> "bool"
     , ""
     , "// F-REC-1.2: Public vs. internal UP post-draw stream0/IB reset predicates (R-CORE-REC-7.72)."
     , "// Kind ordinals: 0=PublicNonIndexed, 1=PublicIndexed, 2=InternalRegularLowering."
-    , "[[nodiscard]] inline constexpr bool upPostDrawClearsStream0("
-    , "    std::uint8_t upKindOrd, bool admitted) noexcept {"
-    , "  return admitted && (upKindOrd == 0u || upKindOrd == 1u);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FlatOpcodeCodec.upPostDrawClearsStream0
+        as "upPostDrawClearsStream0"
+        (upKindOrd : "std::uint8_t", admitted : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool upPostDrawClearsIndexBuffer("
-    , "    std::uint8_t upKindOrd, bool admitted) noexcept {"
-    , "  return admitted && upKindOrd == 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FlatOpcodeCodec.upPostDrawClearsIndexBuffer
+        as "upPostDrawClearsIndexBuffer"
+        (upKindOrd : "std::uint8_t", admitted : "bool") -> "bool"
     , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
@@ -748,36 +668,24 @@ def emitFormatLayoutTablesHeader : String :=
     , "  }"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t mipDimension("
-    , "    std::uint32_t dim, std::uint32_t level) noexcept {"
-    , "  const std::uint32_t shifted = level >= 32u ? 0u : (dim >> level);"
-    , "  return shifted == 0u ? 1u : shifted;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FormatLayout.mipDimensionU32
+        as "mipDimension"
+        (dim : "std::uint32_t", level : "std::uint32_t") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint64_t formatRowPitch64("
-    , "    const FormatLayoutInfo& info, std::uint32_t width) noexcept {"
-    , "  if (width == 0u || info.blockWidth == 0u || info.blockBytes == 0u) return 0u;"
-    , "  const std::uint64_t cols ="
-    , "      (static_cast<std::uint64_t>(width) + info.blockWidth - 1u) / info.blockWidth;"
-    , "  return cols * info.blockBytes;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FormatLayout.formatRowPitch
+        as "formatRowPitch64"
+        (info : "const FormatLayoutInfo&", width : "std::uint32_t") -> "std::uint64_t"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint64_t formatRowCount64("
-    , "    const FormatLayoutInfo& info, std::uint32_t height) noexcept {"
-    , "  if (height == 0u || info.blockHeight == 0u || info.blockBytes == 0u) return 0u;"
-    , "  return (static_cast<std::uint64_t>(height) + info.blockHeight - 1u) / info.blockHeight;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FormatLayout.formatRowCount
+        as "formatRowCount64"
+        (info : "const FormatLayoutInfo&", height : "std::uint32_t") -> "std::uint64_t"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint64_t computeLockSubrectOffset("
-    , "    std::uint32_t blockWidth, std::uint32_t blockHeight, std::uint32_t blockBytes,"
-    , "    std::uint32_t width, std::uint32_t height, std::uint32_t pitch,"
-    , "    std::uint32_t left, std::uint32_t top) noexcept {"
-    , "  if (width == 0u || height == 0u || blockWidth == 0u || blockHeight == 0u) return 0u;"
-    , "  const std::uint32_t bx = std::min(left, width - 1u) / blockWidth;"
-    , "  const std::uint32_t by = std::min(top, height - 1u) / blockHeight;"
-    , "  return static_cast<std::uint64_t>(by) * pitch +"
-    , "         static_cast<std::uint64_t>(bx) * blockBytes;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FormatLayout.lockSubrectByteOffsetFlat
+        as "computeLockSubrectOffset"
+        (blockWidth : "std::uint32_t", blockHeight : "std::uint32_t",
+         blockBytes : "std::uint32_t", width : "std::uint32_t",
+         height : "std::uint32_t", pitch : "std::uint32_t",
+         left : "std::uint32_t", top : "std::uint32_t") -> "std::uint64_t"
     , ""
     , "struct UmaUploadLayout {"
     , "  std::uint32_t rowPitch;"
@@ -785,75 +693,31 @@ def emitFormatLayoutTablesHeader : String :=
     , "  bool needsX8AlphaFill;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr std::optional<UmaUploadLayout> computeDirectUmaUploadLayout("
-    , "    std::uint32_t d3dFmt, std::uint32_t width, std::uint32_t height) noexcept {"
-    , "  if (width == 0u || height == 0u) return std::nullopt;"
-    , "  const auto info = lookupD3d9FormatLayout(d3dFmt);"
-    , "  if (!info || !info->umaDirectUpload) return std::nullopt;"
-    , "  const std::uint64_t pitch = formatRowPitch64(*info, width);"
-    , "  const std::uint64_t rows = formatRowCount64(*info, height);"
-    , "  const std::uint64_t total = pitch * rows;"
-    , "  if (pitch == 0u || total == 0u || pitch > 0x7fffffffu || total > 0xffffffffu) {"
-    , "    return std::nullopt;"
-    , "  }"
-    , "  return UmaUploadLayout{static_cast<std::uint32_t>(pitch),"
-    , "                         static_cast<std::uint32_t>(total), info->needsX8AlphaFill};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FormatLayout.computeDirectUmaUploadLayout
+        as "computeDirectUmaUploadLayout"
+        (d3dFmt : "std::uint32_t", width : "std::uint32_t",
+         height : "std::uint32_t") -> "std::optional<UmaUploadLayout>"
+        wide64
+        using (Dxmt9Semantics.FormatLayout.lookupD3d9FormatLayout => "lookupD3d9FormatLayout",
+               Dxmt9Semantics.FormatLayout.formatRowPitch => "formatRowPitch64",
+               Dxmt9Semantics.FormatLayout.formatRowCount => "formatRowCount64")
+        structs (Dxmt9Semantics.FormatLayout.UmaUploadLayout.mk => "UmaUploadLayout"
+                   ["std::uint32_t", "std::uint32_t", "bool"])
     , ""
     , "// Proved raw D3DFORMAT depth-stencil & stencil-aspect classifiers (R-VERIF-34.3)."
-    , "[[nodiscard]] inline constexpr bool isDepthStencilD3dFormat(std::uint32_t d3dFmt) noexcept {"
-    , "  switch (d3dFmt) {"
-    , "    case 70u:           // D3DFMT_D16_LOCKABLE"
-    , "    case 71u:           // D3DFMT_D32"
-    , "    case 73u:           // D3DFMT_D15S1"
-    , "    case 75u:           // D3DFMT_D24S8"
-    , "    case 77u:           // D3DFMT_D24X8"
-    , "    case 79u:           // D3DFMT_D24X4S4"
-    , "    case 80u:           // D3DFMT_D16"
-    , "    case 82u:           // D3DFMT_D32F_LOCKABLE"
-    , "    case 83u:           // D3DFMT_D24FS8"
-    , "    case 84u:           // D3DFMT_D32_LOCKABLE"
-    , "    case 0x36314644u:   // D3DFMT_DF16"
-    , "    case 0x34324644u:   // D3DFMT_DF24"
-    , "    case 0x5A544E49u:   // D3DFMT_INTZ"
-    , "      return true;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FormatLayout.isDepthStencilD3dFormat
+        as "isDepthStencilD3dFormat" (d3dFmt : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool hasStencilD3dFormat(std::uint32_t d3dFmt) noexcept {"
-    , "  switch (d3dFmt) {"
-    , "    case 73u:           // D3DFMT_D15S1"
-    , "    case 75u:           // D3DFMT_D24S8"
-    , "    case 79u:           // D3DFMT_D24X4S4"
-    , "    case 83u:           // D3DFMT_D24FS8"
-    , "    case 0x5A544E49u:   // D3DFMT_INTZ"
-    , "      return true;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FormatLayout.hasStencilD3dFormat
+        as "hasStencilD3dFormat" (d3dFmt : "std::uint32_t") -> "bool"
     , ""
     , "// Proved PE CheckDeviceFormat capability gates (FormatCapsSemantics.lean, R-VERIF-35.3)."
-    , "[[nodiscard]] inline constexpr bool isDepthAsTextureAllowed(std::uint32_t d3dFmt) noexcept {"
-    , "  switch (d3dFmt) {"
-    , "    case 70u:  // D3DFMT_D16_LOCKABLE"
-    , "    case 71u:  // D3DFMT_D32"
-    , "    case 73u:  // D3DFMT_D15S1"
-    , "    case 79u:  // D3DFMT_D24X4S4"
-    , "    case 82u:  // D3DFMT_D32F_LOCKABLE"
-    , "    case 84u:  // D3DFMT_D32_LOCKABLE"
-    , "      return false;"
-    , "    default:"
-    , "      return true;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FormatCaps.isDepthAsTextureAllowed
+        as "isDepthAsTextureAllowed" (d3dFmt : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool isAutogenQueryAllowed("
-    , "    bool usageDynamic, std::uint32_t d3dRtype) noexcept {"
-    , "  return !usageDynamic && (d3dRtype == 3u /* TEXTURE */ || d3dRtype == 5u /* CUBETEXTURE */);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FormatCaps.isAutogenQueryAllowed
+        as "isAutogenQueryAllowed"
+        (usageDynamic : "bool", d3dRtype : "std::uint32_t") -> "bool"
     , ""
     , "// ============================================================================"
     , "// F-CAPS-1.1..1.3: Factory Validation & Capability Cross-Consistency Algebra"
@@ -873,131 +737,78 @@ def emitFormatLayoutTablesHeader : String :=
     , "  std::uint32_t maxVsConst = 256u;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr bool isKnownFactoryDeviceType(std::uint32_t rawDevType) noexcept {"
-    , "  return rawDevType >= 1u && rawDevType <= 4u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.isKnownDeviceType
+        as "isKnownFactoryDeviceType" (rawDevType : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr FactoryCheckOutcome validateFactoryAdapterAndDevType("
-    , "    std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType) noexcept {"
-    , "  if (adapter >= adapterCount) return FactoryCheckOutcome::InvalidCall;"
-    , "  if (!isKnownFactoryDeviceType(rawDevType)) return FactoryCheckOutcome::InvalidCall;"
-    , "  if (rawDevType != 1u /* D3DDEVTYPE_HAL */) return FactoryCheckOutcome::NotAvailable;"
-    , "  return FactoryCheckOutcome::Ok;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.validateFactoryAdapterAndDevType
+        as "validateFactoryAdapterAndDevType"
+        (adapter : "std::uint32_t", adapterCount : "std::uint32_t",
+         rawDevType : "std::uint32_t") -> "FactoryCheckOutcome"
+        using (Dxmt9Semantics.FactoryCapsAlgebra.isKnownDeviceType => "isKnownFactoryDeviceType")
+        ctors (Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.Ok => "FactoryCheckOutcome::Ok",
+               Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.InvalidCall => "FactoryCheckOutcome::InvalidCall",
+               Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.NotAvailable => "FactoryCheckOutcome::NotAvailable")
     , ""
-    , "[[nodiscard]] inline constexpr bool isFactoryDisplayModeFormat(std::uint32_t rawFmt) noexcept {"
-    , "  switch (rawFmt) {"
-    , "    case 21u:  // D3DFMT_A8R8G8B8"
-    , "    case 22u:  // D3DFMT_X8R8G8B8"
-    , "    case 23u:  // D3DFMT_R5G6B5"
-    , "    case 24u:  // D3DFMT_X1R5G5B5"
-    , "    case 25u:  // D3DFMT_A1R5G5B5"
-    , "    case 35u:  // D3DFMT_A2R10G10B10"
-    , "      return true;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.isDisplayModeFormat
+        as "isFactoryDisplayModeFormat" (rawFmt : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr FactoryCheckOutcome checkDeviceTypePair("
-    , "    std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType,"
-    , "    std::uint32_t adapterFmt, std::uint32_t backBufFmt, bool windowed) noexcept {"
-    , "  const auto gate = validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType);"
-    , "  if (gate != FactoryCheckOutcome::Ok) return gate;"
-    , "  if (!isFactoryDisplayModeFormat(adapterFmt) || !isFactoryDisplayModeFormat(backBufFmt)) {"
-    , "    return FactoryCheckOutcome::NotAvailable;"
-    , "  }"
-    , "  if (!windowed && adapterFmt != backBufFmt &&"
-    , "      !(adapterFmt == 22u && backBufFmt == 21u)) {"
-    , "    return FactoryCheckOutcome::NotAvailable;"
-    , "  }"
-    , "  return FactoryCheckOutcome::Ok;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.checkDeviceTypePair
+        as "checkDeviceTypePair"
+        (adapter : "std::uint32_t", adapterCount : "std::uint32_t",
+         rawDevType : "std::uint32_t", adapterFmt : "std::uint32_t",
+         backBufFmt : "std::uint32_t", windowed : "bool") -> "FactoryCheckOutcome"
+        using (Dxmt9Semantics.FactoryCapsAlgebra.validateFactoryAdapterAndDevType => "validateFactoryAdapterAndDevType",
+               Dxmt9Semantics.FactoryCapsAlgebra.isDisplayModeFormat => "isFactoryDisplayModeFormat")
+        ctors (Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.Ok => "FactoryCheckOutcome::Ok",
+               Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.InvalidCall => "FactoryCheckOutcome::InvalidCall",
+               Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.NotAvailable => "FactoryCheckOutcome::NotAvailable")
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t factoryDsBitDepth(std::uint32_t dsFmt) noexcept {"
-    , "  switch (dsFmt) {"
-    , "    case 71u:           // D3DFMT_D32"
-    , "    case 75u:           // D3DFMT_D24S8"
-    , "    case 77u:           // D3DFMT_D24X8"
-    , "    case 83u:           // D3DFMT_D24FS8"
-    , "    case 0x5A544E49u:   // D3DFMT_INTZ"
-    , "    case 0x34324644u:   // D3DFMT_DF24"
-    , "      return 32u;"
-    , "    case 80u:           // D3DFMT_D16"
-    , "    case 0x36314644u:   // D3DFMT_DF16"
-    , "      return 16u;"
-    , "    default:"
-    , "      return 0u;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.dsBitDepth
+        as "factoryDsBitDepth" (dsFmt : "std::uint32_t") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr bool isDepthStencilFormatCompatible("
-    , "    std::uint32_t rtFmt, std::uint32_t dsFmt) noexcept {"
-    , "  const std::uint32_t dsBits = factoryDsBitDepth(dsFmt);"
-    , "  if (dsBits == 0u) return false;"
-    , "  switch (rtFmt) {"
-    , "    case 0x4C4C554Eu:   // D3DFMT_NULL"
-    , "    case 31u: case 32u: case 33u: case 34u: case 35u: case 36u:"
-    , "    case 111u: case 112u: case 113u: case 114u: case 115u: case 116u:"
-    , "      return true;"
-    , "    case 21u: case 22u:"
-    , "      return dsBits == 32u;"
-    , "    case 23u: case 24u: case 25u: case 26u:"
-    , "      return dsBits == 16u;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.isDepthStencilFormatCompatible
+        as "isDepthStencilFormatCompatible"
+        (rtFmt : "std::uint32_t", dsFmt : "std::uint32_t") -> "bool"
+        using (Dxmt9Semantics.FactoryCapsAlgebra.dsBitDepth => "factoryDsBitDepth")
     , ""
-    , "[[nodiscard]] inline constexpr FactoryCheckOutcome checkDepthStencilMatch("
-    , "    std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType,"
-    , "    std::uint32_t rtFmt, std::uint32_t dsFmt) noexcept {"
-    , "  const auto gate = validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType);"
-    , "  if (gate != FactoryCheckOutcome::Ok) return gate;"
-    , "  return isDepthStencilFormatCompatible(rtFmt, dsFmt) ? FactoryCheckOutcome::Ok"
-    , "                                                      : FactoryCheckOutcome::NotAvailable;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.checkDepthStencilMatch
+        as "checkDepthStencilMatch"
+        (adapter : "std::uint32_t", adapterCount : "std::uint32_t",
+         rawDevType : "std::uint32_t", rtFmt : "std::uint32_t",
+         dsFmt : "std::uint32_t") -> "FactoryCheckOutcome"
+        using (Dxmt9Semantics.FactoryCapsAlgebra.validateFactoryAdapterAndDevType => "validateFactoryAdapterAndDevType",
+               Dxmt9Semantics.FactoryCapsAlgebra.isDepthStencilFormatCompatible => "isDepthStencilFormatCompatible")
+        ctors (Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.Ok => "FactoryCheckOutcome::Ok",
+               Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.InvalidCall => "FactoryCheckOutcome::InvalidCall",
+               Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.NotAvailable => "FactoryCheckOutcome::NotAvailable")
     , ""
-    , "[[nodiscard]] inline constexpr bool isYuvFourcc(std::uint32_t fmt) noexcept {"
-    , "  return fmt == 0x32315659u || fmt == 0x3231564Eu || fmt == 0x32595559u || fmt == 0x59565955u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.isYuvFourcc
+        as "isYuvFourcc" (fmt : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool isStretchRgbTarget(std::uint32_t fmt) noexcept {"
-    , "  switch (fmt) {"
-    , "    case 21u: case 22u: case 23u: case 24u: case 25u: case 26u:"
-    , "    case 31u: case 32u: case 33u: case 35u:"
-    , "      return true;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.isStretchRgbTarget
+        as "isStretchRgbTarget" (fmt : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool canConvertFormatPair("
-    , "    std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {"
-    , "  if (srcFmt == 0u || dstFmt == 0u) return false;"
-    , "  if (srcFmt == dstFmt) return true;"
-    , "  if (isYuvFourcc(srcFmt) && isStretchRgbTarget(dstFmt)) return true;"
-    , "  return (srcFmt == 21u || srcFmt == 22u) && (dstFmt == 21u || dstFmt == 22u);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.canConvertFormatPair
+        as "canConvertFormatPair"
+        (srcFmt : "std::uint32_t", dstFmt : "std::uint32_t") -> "bool"
+        using (Dxmt9Semantics.FactoryCapsAlgebra.isYuvFourcc => "isYuvFourcc",
+               Dxmt9Semantics.FactoryCapsAlgebra.isStretchRgbTarget => "isStretchRgbTarget")
     , ""
-    , "[[nodiscard]] inline constexpr FactoryCheckOutcome checkFormatConversion("
-    , "    std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType,"
-    , "    std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {"
-    , "  const auto gate = validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType);"
-    , "  if (gate != FactoryCheckOutcome::Ok) return gate;"
-    , "  return canConvertFormatPair(srcFmt, dstFmt) ? FactoryCheckOutcome::Ok"
-    , "                                              : FactoryCheckOutcome::NotAvailable;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.checkFormatConversion
+        as "checkFormatConversion"
+        (adapter : "std::uint32_t", adapterCount : "std::uint32_t",
+         rawDevType : "std::uint32_t", srcFmt : "std::uint32_t",
+         dstFmt : "std::uint32_t") -> "FactoryCheckOutcome"
+        using (Dxmt9Semantics.FactoryCapsAlgebra.validateFactoryAdapterAndDevType => "validateFactoryAdapterAndDevType",
+               Dxmt9Semantics.FactoryCapsAlgebra.canConvertFormatPair => "canConvertFormatPair")
+        ctors (Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.Ok => "FactoryCheckOutcome::Ok",
+               Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.InvalidCall => "FactoryCheckOutcome::InvalidCall",
+               Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome.NotAvailable => "FactoryCheckOutcome::NotAvailable")
     , ""
-    , "[[nodiscard]] inline constexpr ShaderModelCaps resolveShaderModelCaps("
-    , "    std::uint32_t rawSetting) noexcept {"
-    , "  switch (rawSetting) {"
-    , "    case 0u: return ShaderModelCaps{0u, 0u, false, false, 0u};"
-    , "    case 1u: return ShaderModelCaps{0xfffe0101u, 0xffff0104u, false, false, 96u};"
-    , "    case 2u: return ShaderModelCaps{0xfffe0200u, 0xffff0200u, true, true, 256u};"
-    , "    default: return ShaderModelCaps{0xfffe0300u, 0xffff0300u, true, true, 256u};"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.FactoryCapsAlgebra.resolveShaderModelCaps
+        as "resolveShaderModelCaps" (rawSetting : "std::uint32_t") -> "ShaderModelCaps"
+        structs (Dxmt9Semantics.FactoryCapsAlgebra.ShaderModelCaps.mk => "ShaderModelCaps"
+                   ["std::uint32_t", "std::uint32_t", "bool", "bool", "std::uint32_t"])
     , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
@@ -1025,80 +836,46 @@ def emitPresentParamsTablesHeader : String :=
     , "  MultisampleQualityWithoutType = 6u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr bool isValidPresentationIntervalRaw("
-    , "    std::uint32_t interval) noexcept {"
-    , "  switch (interval) {"
-    , "    case 0x00000000u:  // D3DPRESENT_INTERVAL_DEFAULT"
-    , "    case 0x00000001u:  // D3DPRESENT_INTERVAL_ONE"
-    , "    case 0x00000002u:  // D3DPRESENT_INTERVAL_TWO"
-    , "    case 0x00000004u:  // D3DPRESENT_INTERVAL_THREE"
-    , "    case 0x00000008u:  // D3DPRESENT_INTERVAL_FOUR"
-    , "    case 0x80000000u:  // D3DPRESENT_INTERVAL_IMMEDIATE"
-    , "      return true;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PresentParams.isValidPresentationIntervalRaw
+        as "isValidPresentationIntervalRaw" (interval : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool isValidSwapEffect("
-    , "    std::uint32_t swapEffect, bool extended) noexcept {"
-    , "  return swapEffect == 1u /* DISCARD */ || swapEffect == 2u /* FLIP */ ||"
-    , "         swapEffect == 3u /* COPY */ || (extended && swapEffect == 5u /* FLIPEX */);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PresentParams.isValidSwapEffect
+        as "isValidSwapEffect" (swapEffect : "std::uint32_t", extended : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t normalizeBackBufferCount("
-    , "    std::uint32_t rawCount) noexcept {"
-    , "  return rawCount == 0u ? 1u : rawCount;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PresentParams.normalizeBackBufferCount
+        as "normalizeBackBufferCount" (rawCount : "std::uint32_t") -> "std::uint32_t"
     , ""
     , "// Proved extraFrontbuffer adjustment preserving D3DSWAPEFFECT_COPY <= 1 (R-VERIF-39.4)."
-    , "[[nodiscard]] inline constexpr std::uint32_t effectiveBackBufferCountWithExtraFrontbuffer("
-    , "    std::uint32_t swapEffect, std::uint32_t count, bool extraFrontbuffer) noexcept {"
-    , "  return (extraFrontbuffer && swapEffect != 3u /* COPY */ && count < 3u) ? (count + 1u) : count;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PresentParams.effectiveBackBufferCountWithExtraFrontbuffer
+        as "effectiveBackBufferCountWithExtraFrontbuffer"
+        (swapEffect : "std::uint32_t", count : "std::uint32_t",
+         extraFrontbuffer : "bool") -> "std::uint32_t"
     , ""
     , "// Proved D3D9Ex SetMaximumFrameLatency contract (R-VERIF-39.5): 0 -> 3, 1..30 -> req, >30 -> nullopt."
-    , "[[nodiscard]] inline constexpr std::optional<std::uint32_t> normalizeMaxFrameLatency("
-    , "    std::uint32_t requested) noexcept {"
-    , "  if (requested > 30u) return std::nullopt;"
-    , "  return requested == 0u ? 3u : requested;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PresentParams.normalizeMaxFrameLatency
+        as "normalizeMaxFrameLatency"
+        (requested : "std::uint32_t") -> "std::optional<std::uint32_t>"
     , ""
-    , "[[nodiscard]] inline constexpr PresentValidationResult validatePresentParameters("
-    , "    std::uint32_t swapEffect, std::uint32_t backBufferCount,"
-    , "    std::uint32_t presentationInterval, std::uint32_t multiSampleType,"
-    , "    std::uint32_t multiSampleQuality, bool extended) noexcept {"
-    , "  if (!isValidSwapEffect(swapEffect, extended)) {"
-    , "    return PresentValidationResult::InvalidSwapEffect;"
-    , "  }"
-    , "  const std::uint32_t maxCount = extended ? 30u : 3u;"
-    , "  if (backBufferCount > maxCount) {"
-    , "    return PresentValidationResult::BackBufferCountExceeded;"
-    , "  }"
-    , "  if (swapEffect == 3u /* COPY */ && backBufferCount > 1u) {"
-    , "    return PresentValidationResult::CopySwapBackBufferLimit;"
-    , "  }"
-    , "  if (!isValidPresentationIntervalRaw(presentationInterval)) {"
-    , "    return PresentValidationResult::InvalidPresentationInterval;"
-    , "  }"
-    , "  if (multiSampleType != 0u && swapEffect != 1u /* DISCARD */) {"
-    , "    return PresentValidationResult::MultisampleRequiresDiscard;"
-    , "  }"
-    , "  if (multiSampleType == 0u && multiSampleQuality != 0u) {"
-    , "    return PresentValidationResult::MultisampleQualityWithoutType;"
-    , "  }"
-    , "  return PresentValidationResult::Ok;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PresentParams.validatePresentParametersFlat
+        as "validatePresentParameters"
+        (swapEffect : "std::uint32_t", backBufferCount : "std::uint32_t",
+         presentationInterval : "std::uint32_t", multiSampleType : "std::uint32_t",
+         multiSampleQuality : "std::uint32_t", extended : "bool") -> "PresentValidationResult"
+        using (Dxmt9Semantics.PresentParams.isValidSwapEffect => "isValidSwapEffect",
+               Dxmt9Semantics.PresentParams.isValidPresentationIntervalRaw => "isValidPresentationIntervalRaw")
+        ctors (Dxmt9Semantics.PresentParams.PresentValidationResult.ok => "PresentValidationResult::Ok",
+               Dxmt9Semantics.PresentParams.PresentValidationResult.invalidSwapEffect => "PresentValidationResult::InvalidSwapEffect",
+               Dxmt9Semantics.PresentParams.PresentValidationResult.backBufferCountExceeded => "PresentValidationResult::BackBufferCountExceeded",
+               Dxmt9Semantics.PresentParams.PresentValidationResult.copySwapBackBufferLimit => "PresentValidationResult::CopySwapBackBufferLimit",
+               Dxmt9Semantics.PresentParams.PresentValidationResult.invalidPresentationInterval => "PresentValidationResult::InvalidPresentationInterval",
+               Dxmt9Semantics.PresentParams.PresentValidationResult.multisampleRequiresDiscard => "PresentValidationResult::MultisampleRequiresDiscard",
+               Dxmt9Semantics.PresentParams.PresentValidationResult.multisampleQualityWithoutType => "PresentValidationResult::MultisampleQualityWithoutType")
     , ""
-    , "[[nodiscard]] inline constexpr bool validateResetExMode("
-    , "    bool windowed, bool hasMode, std::uint32_t modeSize, std::uint32_t expectedModeSize,"
-    , "    std::uint32_t modeW, std::uint32_t modeH, std::uint32_t ppW,"
-    , "    std::uint32_t ppH) noexcept {"
-    , "  if (hasMode && modeSize != expectedModeSize) return false;"
-    , "  if (windowed == hasMode) return false;"
-    , "  if (hasMode && (modeW != ppW || modeH != ppH)) return false;"
-    , "  return true;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.PresentParams.validateResetExMode
+        as "validateResetExMode"
+        (windowed : "bool", hasMode : "bool", modeSize : "std::uint32_t",
+         expectedModeSize : "std::uint32_t", modeW : "std::uint32_t",
+         modeH : "std::uint32_t", ppW : "std::uint32_t", ppH : "std::uint32_t") -> "bool"
     , ""
     , "// Proved D3D9 row-major MultiplyTransform(state, pM): M_new = arg * cur"
     , "// so row-vector transform v * M_new = (v * arg) * cur (R-VERIF-40.2)."
@@ -1138,39 +915,43 @@ def emitPresentParamsTablesHeader : String :=
     , "  bool inScene = false;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr LifecycleOutcome queryCooperativeLevel("
-    , "    bool isEx, DevicePhase phase) noexcept {"
-    , "  if (isEx) return LifecycleOutcome::Ok;"
-    , "  switch (phase) {"
-    , "    case DevicePhase::Active: return LifecycleOutcome::Ok;"
-    , "    case DevicePhase::Lost: return LifecycleOutcome::DeviceLost;"
-    , "    case DevicePhase::NotReset: return LifecycleOutcome::DeviceNotReset;"
-    , "  }"
-    , "  return LifecycleOutcome::DeviceLost;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.queryCooperativeLevel
+        as "queryCooperativeLevel"
+        (isEx : "bool", phase : "DevicePhase") -> "LifecycleOutcome"
+        ctors (Dxmt9Semantics.DeviceLifecycle.DevicePhase.Active => "DevicePhase::Active",
+               Dxmt9Semantics.DeviceLifecycle.DevicePhase.Lost => "DevicePhase::Lost",
+               Dxmt9Semantics.DeviceLifecycle.DevicePhase.NotReset => "DevicePhase::NotReset",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.Ok => "LifecycleOutcome::Ok",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.InvalidCall => "LifecycleOutcome::InvalidCall",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceLost => "LifecycleOutcome::DeviceLost",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceNotReset => "LifecycleOutcome::DeviceNotReset",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.PresentOccluded => "LifecycleOutcome::PresentOccluded")
     , ""
-    , "[[nodiscard]] inline constexpr LifecycleOutcome queryCheckDeviceState("
-    , "    DevicePhase phase, bool occluded) noexcept {"
-    , "  switch (phase) {"
-    , "    case DevicePhase::Lost: return LifecycleOutcome::DeviceLost;"
-    , "    case DevicePhase::NotReset: return LifecycleOutcome::DeviceNotReset;"
-    , "    case DevicePhase::Active:"
-    , "      return occluded ? LifecycleOutcome::PresentOccluded : LifecycleOutcome::Ok;"
-    , "  }"
-    , "  return LifecycleOutcome::DeviceLost;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.queryCheckDeviceState
+        as "queryCheckDeviceState"
+        (phase : "DevicePhase", occluded : "bool") -> "LifecycleOutcome"
+        ctors (Dxmt9Semantics.DeviceLifecycle.DevicePhase.Active => "DevicePhase::Active",
+               Dxmt9Semantics.DeviceLifecycle.DevicePhase.Lost => "DevicePhase::Lost",
+               Dxmt9Semantics.DeviceLifecycle.DevicePhase.NotReset => "DevicePhase::NotReset",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.Ok => "LifecycleOutcome::Ok",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.InvalidCall => "LifecycleOutcome::InvalidCall",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceLost => "LifecycleOutcome::DeviceLost",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceNotReset => "LifecycleOutcome::DeviceNotReset",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.PresentOccluded => "LifecycleOutcome::PresentOccluded")
     , ""
-    , "[[nodiscard]] inline constexpr SceneStepResult stepSceneToggle("
-    , "    bool isEx, DevicePhase phase, bool inScene, bool isBegin) noexcept {"
-    , "  const bool blocked = (phase == DevicePhase::Lost) || (!isEx && phase == DevicePhase::NotReset);"
-    , "  if (blocked) return SceneStepResult{LifecycleOutcome::DeviceLost, inScene};"
-    , "  if (isBegin) {"
-    , "    return inScene ? SceneStepResult{LifecycleOutcome::InvalidCall, true}"
-    , "                   : SceneStepResult{LifecycleOutcome::Ok, true};"
-    , "  }"
-    , "  return inScene ? SceneStepResult{LifecycleOutcome::Ok, false}"
-    , "                 : SceneStepResult{LifecycleOutcome::InvalidCall, false};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.stepSceneToggle
+        as "stepSceneToggle"
+        (isEx : "bool", phase : "DevicePhase", inScene : "bool",
+         isBegin : "bool") -> "SceneStepResult"
+        ctors (Dxmt9Semantics.DeviceLifecycle.DevicePhase.Active => "DevicePhase::Active",
+               Dxmt9Semantics.DeviceLifecycle.DevicePhase.Lost => "DevicePhase::Lost",
+               Dxmt9Semantics.DeviceLifecycle.DevicePhase.NotReset => "DevicePhase::NotReset",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.Ok => "LifecycleOutcome::Ok",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.InvalidCall => "LifecycleOutcome::InvalidCall",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceLost => "LifecycleOutcome::DeviceLost",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceNotReset => "LifecycleOutcome::DeviceNotReset",
+               Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.PresentOccluded => "LifecycleOutcome::PresentOccluded")
+        structs (Prod.mk => "SceneStepResult" ["LifecycleOutcome", "bool"])
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.resetPoolDefaultBlocked
         as "resetPoolDefaultBlocked"
@@ -1192,47 +973,37 @@ def emitPresentParamsTablesHeader : String :=
     , "  Unavailable = 5u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr WsiAdapterKind selectWsiAdapter("
-    , "    bool hasUnixCallSurface, bool hasOwnedLayer, bool hasExtEscape,"
-    , "    bool hasLegacyMacdrv, bool headlessTarget) noexcept {"
-    , "  if (headlessTarget) return WsiAdapterKind::Headless;"
-    , "  if (hasUnixCallSurface) return WsiAdapterKind::WineSurfaceUnixCall;"
-    , "  if (hasOwnedLayer) return WsiAdapterKind::OwnedLayer;"
-    , "  if (hasExtEscape) return WsiAdapterKind::ExtEscape;"
-    , "  if (hasLegacyMacdrv) return WsiAdapterKind::LegacyMacdrv;"
-    , "  return WsiAdapterKind::Unavailable;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.selectWsiAdapterFlat
+        as "selectWsiAdapter"
+        (hasUnixCallSurface : "bool", hasOwnedLayer : "bool", hasExtEscape : "bool",
+         hasLegacyMacdrv : "bool", headlessTarget : "bool") -> "WsiAdapterKind"
+        ctors (Dxmt9Semantics.WsiLifecycle.WsiAdapter.wineSurfaceUnixCall => "WsiAdapterKind::WineSurfaceUnixCall",
+               Dxmt9Semantics.WsiLifecycle.WsiAdapter.ownedLayer => "WsiAdapterKind::OwnedLayer",
+               Dxmt9Semantics.WsiLifecycle.WsiAdapter.extEscape => "WsiAdapterKind::ExtEscape",
+               Dxmt9Semantics.WsiLifecycle.WsiAdapter.legacyMacdrv => "WsiAdapterKind::LegacyMacdrv",
+               Dxmt9Semantics.WsiLifecycle.WsiAdapter.headless => "WsiAdapterKind::Headless",
+               Dxmt9Semantics.WsiLifecycle.WsiAdapter.unavailable => "WsiAdapterKind::Unavailable")
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t selectCurrentSurfaceProtocolOrd("
-    , "    bool escapeQuerySupported, bool legacyQualified) noexcept {"
-    , "  if (escapeQuerySupported) return 1u;"
-    , "  return legacyQualified ? 2u : 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.selectCurrentSurfaceProtocol
+        as "selectCurrentSurfaceProtocolOrd"
+        (escapeQuerySupported : "bool", legacyQualified : "bool") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr bool validWsiAdoptionCandidate("
-    , "    std::uint32_t protocolOrd, std::uint64_t hwnd, std::uint64_t surfaceToken,"
-    , "    std::uint64_t layerToken, bool releaseAttempted) noexcept {"
-    , "  if (releaseAttempted) return false;"
-    , "  if (protocolOrd == 1u) return hwnd != 0u && surfaceToken != 0u && layerToken != 0u;"
-    , "  if (protocolOrd == 2u) return hwnd != 0u && surfaceToken == 0u && layerToken == 0u;"
-    , "  if (protocolOrd == 3u) return surfaceToken == 0u && layerToken == 0u;"
-    , "  return false;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.validWsiAdoptionCandidate
+        as "validWsiAdoptionCandidate"
+        (protocolOrd : "std::uint32_t", hwnd : "std::uint64_t",
+         surfaceToken : "std::uint64_t", layerToken : "std::uint64_t",
+         releaseAttempted : "bool") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool validWsiPresenterRestore("
-    , "    std::uint32_t protocolOrd, std::uint64_t hwnd, std::uint64_t layerToken) noexcept {"
-    , "  if (protocolOrd == 3u) return layerToken == 0u;"
-    , "  if (hwnd == 0u) return false;"
-    , "  if (protocolOrd == 1u) return layerToken != 0u;"
-    , "  return protocolOrd == 2u && layerToken == 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.validWsiPresenterRestore
+        as "validWsiPresenterRestore"
+        (protocolOrd : "std::uint32_t", hwnd : "std::uint64_t",
+         layerToken : "std::uint64_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool canAttemptWsiWineRelease("
-    , "    std::uint32_t protocolOrd, std::uint64_t surfaceToken, bool hasAcquisitionDc,"
-    , "    bool unixQuiescent, bool releaseAttempted) noexcept {"
-    , "  return protocolOrd == 1u && surfaceToken != 0u && hasAcquisitionDc && unixQuiescent &&"
-    , "         !releaseAttempted;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.canAttemptWsiWineRelease
+        as "canAttemptWsiWineRelease"
+        (protocolOrd : "std::uint32_t", surfaceToken : "std::uint64_t",
+         hasAcquisitionDc : "bool", unixQuiescent : "bool",
+         releaseAttempted : "bool") -> "bool"
     , ""
     , "// F-WSI-1.3: Primary & additional SwapChain Present DirectWire routing."
     , "enum class SwapChainPresentRoute : std::uint8_t {"
@@ -1408,51 +1179,44 @@ def emitQueryApiTablesHeader : String :=
     ] ++ beginRows ++
     [ "};"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t queryDataSize(std::uint32_t rawType) noexcept {"
-    , "  return rawType < kQueryDataSizeTable.size() ? kQueryDataSizeTable[rawType] : 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.QueryApi.queryDataSize
+        as "queryDataSize" (rawType : "std::uint32_t") -> "std::uint32_t"
     , ""
-    , "[[nodiscard]] inline constexpr bool queryTypeSupported(std::uint32_t rawType) noexcept {"
-    , "  return queryDataSize(rawType) > 0u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.QueryApi.queryTypeSupported
+        as "queryTypeSupported" (rawType : "std::uint32_t") -> "bool"
+        using (Dxmt9Semantics.QueryApi.queryDataSize => "queryDataSize")
     , ""
-    , "[[nodiscard]] inline constexpr bool querySupportsBegin(std::uint32_t rawType) noexcept {"
-    , "  return rawType < kQuerySupportsBeginTable.size() && kQuerySupportsBeginTable[rawType];"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.QueryApi.querySupportsBegin
+        as "querySupportsBegin" (rawType : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr QueryApiStepResult stepQueryApi("
-    , "    std::uint32_t rawType, QueryApiPhase phase, std::uint32_t rawFlags) noexcept {"
-    , "  if (!queryTypeSupported(rawType)) {"
-    , "    return QueryApiStepResult{QueryApiOutcome::NotAvailable, phase};"
-    , "  }"
-    , "  if (rawFlags == 2u) {"
-    , "    return querySupportsBegin(rawType)"
-    , "               ? QueryApiStepResult{QueryApiOutcome::Ok, QueryApiPhase::Building}"
-    , "               : QueryApiStepResult{QueryApiOutcome::InvalidCall, phase};"
-    , "  }"
-    , "  if (rawFlags == 1u) {"
-    , "    return QueryApiStepResult{QueryApiOutcome::Ok, QueryApiPhase::Issued};"
-    , "  }"
-    , "  return QueryApiStepResult{QueryApiOutcome::InvalidCall, phase};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.QueryApi.stepQueryApi
+        as "stepQueryApi"
+        (rawType : "std::uint32_t", phase : "QueryApiPhase",
+         rawFlags : "std::uint32_t") -> "QueryApiStepResult"
+        using (Dxmt9Semantics.QueryApi.queryTypeSupported => "queryTypeSupported",
+               Dxmt9Semantics.QueryApi.querySupportsBegin => "querySupportsBegin")
+        ctors (Dxmt9Semantics.QueryApi.QueryApiPhase.Signaled => "QueryApiPhase::Signaled",
+               Dxmt9Semantics.QueryApi.QueryApiPhase.Building => "QueryApiPhase::Building",
+               Dxmt9Semantics.QueryApi.QueryApiPhase.Issued => "QueryApiPhase::Issued",
+               Dxmt9Semantics.QueryApi.QueryApiOutcome.Ok => "QueryApiOutcome::Ok",
+               Dxmt9Semantics.QueryApi.QueryApiOutcome.FalsePending => "QueryApiOutcome::FalsePending",
+               Dxmt9Semantics.QueryApi.QueryApiOutcome.InvalidCall => "QueryApiOutcome::InvalidCall",
+               Dxmt9Semantics.QueryApi.QueryApiOutcome.NotAvailable => "QueryApiOutcome::NotAvailable")
+        structs (Prod.mk => "QueryApiStepResult" ["QueryApiOutcome", "QueryApiPhase"])
     , ""
-    , "[[nodiscard]] inline constexpr QueryGetDataDecision classifyQueryGetData("
-    , "    QueryApiPhase phase, bool pDataNull, std::uint32_t size, std::uint32_t requiredSize,"
-    , "    std::uint32_t rawFlags, bool gpuReady) noexcept {"
-    , "  if (rawFlags > 1u) return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};"
-    , "  if (pDataNull && size > 0u) return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};"
-    , "  const std::uint32_t copyBytes = pDataNull ? 0u : (size < requiredSize ? size : requiredSize);"
-    , "  switch (phase) {"
-    , "    case QueryApiPhase::Signaled:"
-    , "      return QueryGetDataDecision{QueryApiOutcome::Ok, copyBytes};"
-    , "    case QueryApiPhase::Building:"
-    , "      return QueryGetDataDecision{QueryApiOutcome::FalsePending, 0u};"
-    , "    case QueryApiPhase::Issued:"
-    , "      return gpuReady ? QueryGetDataDecision{QueryApiOutcome::Ok, copyBytes}"
-    , "                      : QueryGetDataDecision{QueryApiOutcome::FalsePending, 0u};"
-    , "  }"
-    , "  return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.QueryApi.classifyQueryGetData
+        as "classifyQueryGetData"
+        (phase : "QueryApiPhase", pDataNull : "bool", size : "std::uint32_t",
+         requiredSize : "std::uint32_t", rawFlags : "std::uint32_t",
+         gpuReady : "bool") -> "QueryGetDataDecision"
+        ctors (Dxmt9Semantics.QueryApi.QueryApiPhase.Signaled => "QueryApiPhase::Signaled",
+               Dxmt9Semantics.QueryApi.QueryApiPhase.Building => "QueryApiPhase::Building",
+               Dxmt9Semantics.QueryApi.QueryApiPhase.Issued => "QueryApiPhase::Issued",
+               Dxmt9Semantics.QueryApi.QueryApiOutcome.Ok => "QueryApiOutcome::Ok",
+               Dxmt9Semantics.QueryApi.QueryApiOutcome.FalsePending => "QueryApiOutcome::FalsePending",
+               Dxmt9Semantics.QueryApi.QueryApiOutcome.InvalidCall => "QueryApiOutcome::InvalidCall",
+               Dxmt9Semantics.QueryApi.QueryApiOutcome.NotAvailable => "QueryApiOutcome::NotAvailable")
+        structs (Prod.mk => "QueryGetDataDecision" ["QueryApiOutcome", "std::uint32_t"])
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.QueryApi.queryAllowsImmediateCompletion
         as "queryAllowsImmediateCompletion"

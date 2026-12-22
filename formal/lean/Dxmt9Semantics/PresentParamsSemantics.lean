@@ -326,4 +326,16 @@ theorem buggy_max_frame_latency_rejecting_zero_refuted :
     normalizeMaxFrameLatency 31 = none := by
   decide
 
+def validatePresentParametersFlat
+    (swapEffect backBufferCount presentationInterval multiSampleType multiSampleQuality : Nat)
+    (extended : Bool) : PresentValidationResult :=
+  validatePresentParams
+    { swapEffect, backBufferCount, presentationInterval,
+      multiSampleType, multiSampleQuality, extended }
+
+theorem validatePresentParametersFlat_eq (q : PresentParamsQuery) :
+    validatePresentParametersFlat q.swapEffect q.backBufferCount q.presentationInterval
+      q.multiSampleType q.multiSampleQuality q.extended = validatePresentParams q := by
+  rfl
+
 end Dxmt9Semantics.PresentParams

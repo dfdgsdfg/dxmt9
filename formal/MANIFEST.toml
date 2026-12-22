@@ -743,6 +743,7 @@ lean_modules = [
   "Dxmt9Lifetime.Lifetime",
   "Dxmt9Semantics.ResourceCopySemantics",
   "Dxmt9Semantics.ResourceCreateSemantics",
+  "Dxmt9Semantics.TexturePolicyPresentSemantics",
 ]
 tla_domain = "resources"
 generated_headers = [
@@ -753,6 +754,7 @@ bound_sources = [
   "src/d3d9/wire/d3d9_lock_flags.hpp",
   "src/d3d9/provider/device_c_warm_pin_cache.hpp",
   "src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp",
+  "src/dxmt9/resources/dxmt9_lock_scope_policy.hpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec"]

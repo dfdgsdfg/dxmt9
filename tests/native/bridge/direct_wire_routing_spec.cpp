@@ -544,6 +544,8 @@ int main() {
     buf.desc.pool = kD3DPoolScratch;
     buf.desc.usage = 0u;
     require(!buf.mayHaveVersionedBacking());
+    require(d3d9::generated::d3d9BufferMayHaveVersionedBacking(0u, 0x200u));
+    require(!d3d9::generated::d3d9BufferMayHaveVersionedBacking(0u, 0x8u));
   }
   std::puts(
       "PASS: selector, unconditional DirectWire routing, query fence, Metal clear/draw pixels, "

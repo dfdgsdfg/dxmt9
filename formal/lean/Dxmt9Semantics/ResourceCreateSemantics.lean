@@ -111,20 +111,32 @@ def validateResourcePoolAndUsage (kind : ResourceKind) (extended : Bool)
     let isDyn := (usage &&& kUsageDynamic) ≠ 0
     let isAutogen := (usage &&& kUsageAutogenMipmap) ≠ 0
     match kind with
-    | .vertexBuffer | .indexBuffer =>
+    | .vertexBuffer =>
+      if pool == kPoolScratch then false
+      else if isRt || isDs || isAutogen then false
+      else if isDyn && pool == kPoolManaged then false
+      else true
+    | .indexBuffer =>
       if pool == kPoolScratch then false
       else if isRt || isDs || isAutogen then false
       else if isDyn && pool == kPoolManaged then false
       else true
     | .offscreenPlainSurface =>
       pool != kPoolManaged
-    | .renderTargetSurface | .depthStencilSurface =>
+    | .renderTargetSurface =>
+      pool == kPoolDefault
+    | .depthStencilSurface =>
       pool == kPoolDefault
     | .volumeTexture =>
       if isRt || isDs then false
       else if isDyn && (pool == kPoolManaged || pool == kPoolScratch) then false
       else true
-    | .texture2D | .cubeTexture =>
+    | .texture2D =>
+      if (isRt || isDs) && pool != kPoolDefault then false
+      else if (isRt || isDs) && isDyn then false
+      else if isDyn && (pool == kPoolManaged || pool == kPoolScratch) then false
+      else true
+    | .cubeTexture =>
       if (isRt || isDs) && pool != kPoolDefault then false
       else if (isRt || isDs) && isDyn then false
       else if isDyn && (pool == kPoolManaged || pool == kPoolScratch) then false
@@ -142,18 +154,24 @@ def validateSharedHandle (kind : ResourceKind) (extended hasHandle : Bool)
   else if !extended then .notImpl
   else
     match kind with
-    | .vertexBuffer | .indexBuffer =>
+    | .vertexBuffer =>
+      if pool != kPoolDefault then .notAvailable else .ok
+    | .indexBuffer =>
       if pool != kPoolDefault then .notAvailable else .ok
     | .texture2D =>
       if pool == kPoolSystemMem then
         if levels == 1 then .ok else .invalidCall
       else if pool == kPoolDefault then .ok
       else .invalidCall
-    | .volumeTexture | .cubeTexture =>
+    | .volumeTexture =>
+      if pool == kPoolDefault then .ok else .invalidCall
+    | .cubeTexture =>
       if pool == kPoolDefault then .ok else .invalidCall
     | .offscreenPlainSurface =>
       if pool == kPoolSystemMem || pool == kPoolDefault then .ok else .invalidCall
-    | .renderTargetSurface | .depthStencilSurface =>
+    | .renderTargetSurface =>
+      .ok
+    | .depthStencilSurface =>
       .ok
 
 private theorem fullMipLevelCount_mono :
@@ -419,6 +437,56 @@ theorem buggy_bind_time_msaa_mismatch_deadlocks_switch_refuted :
     buggyBindWithMsaaCheck 0 4 = false ∧
     validateRenderTargetBind 0 true kPoolDefault kUsageRenderTarget = true ∧
     validateDepthStencilBind true kPoolDefault kUsageDepthStencil = true := by
+  decide
+
+-- ============================================================================
+-- Track 3a: Raw D3D9 vs Normalized `core::Usage` Buffer Backing Policy
+-- ============================================================================
+
+def translateD3d9UsageToCore (rawUsage : Nat) : Nat :=
+  (if (rawUsage &&& 0x00000001) != 0 then 0x02 else 0) ||| -- RT
+  (if (rawUsage &&& 0x00000002) != 0 then 0x04 else 0) ||| -- DS
+  (if (rawUsage &&& 0x00000200) != 0 then 0x08 else 0) ||| -- Dynamic
+  (if (rawUsage &&& 0x00000008) != 0 then 0x10 else 0) ||| -- WriteOnly
+  (if (rawUsage &&& 0x00000400) != 0 then 0x20 else 0)     -- AutogenMipmap
+
+def d3d9BufferMayHaveVersionedBacking (rawPool rawUsage : Nat) : Bool :=
+  rawPool == kPoolManaged || (rawPool == kPoolDefault && (rawUsage &&& kUsageDynamic) != 0)
+
+def coreBufferIsDynamicRename (corePool coreUsage : Nat) : Bool :=
+  corePool == kPoolDefault && (coreUsage &&& 0x8) != 0
+
+def coreBufferIsManagedVersioned (corePool : Nat) : Bool :=
+  corePool == kPoolManaged
+
+def coreBufferHasVersionedBacking (corePool coreUsage : Nat) : Bool :=
+  coreBufferIsManagedVersioned corePool || coreBufferIsDynamicRename corePool coreUsage
+
+theorem buffer_versioned_backing_raw_core_equiv (rawPool rawUsage : Nat) :
+    coreBufferHasVersionedBacking rawPool (translateD3d9UsageToCore rawUsage) =
+      d3d9BufferMayHaveVersionedBacking rawPool rawUsage := by
+  unfold coreBufferHasVersionedBacking coreBufferIsManagedVersioned coreBufferIsDynamicRename
+         d3d9BufferMayHaveVersionedBacking translateD3d9UsageToCore kUsageDynamic
+  have hbit : ∀ (b1 b2 b3 b4 b5 : Bool),
+      ((((if b1 then 2 else 0) ||| (if b2 then 4 else 0) |||
+         (if b3 then 8 else 0) ||| (if b4 then 16 else 0) |||
+         (if b5 then 32 else 0)) &&& 8) != 0) = b3 := by
+    intro b1 b2 b3 b4 b5
+    cases b1 <;> cases b2 <;> cases b3 <;> cases b4 <;> cases b5 <;> decide
+  by_cases hp : rawPool == kPoolManaged
+  · simp [hp]
+  · by_cases hd : rawPool == kPoolDefault
+    · simp only [hp, hd, Bool.false_or, Bool.true_and]
+      exact hbit ((rawUsage &&& 1) != 0) ((rawUsage &&& 2) != 0) ((rawUsage &&& 512) != 0)
+        ((rawUsage &&& 8) != 0) ((rawUsage &&& 1024) != 0)
+    · simp [hp, hd]
+
+theorem buggy_raw_buffer_checking_core_dynamic_bit_refuted :
+    let buggy := fun (rawPool rawUsage : Nat) => rawPool == 1 || (rawPool == 0 && (rawUsage &&& 0x8) != 0)
+    buggy 0 0x200 = false ∧
+    d3d9BufferMayHaveVersionedBacking 0 0x200 = true ∧
+    buggy 0 0x8 = true ∧
+    d3d9BufferMayHaveVersionedBacking 0 0x8 = false := by
   decide
 
 end Dxmt9Semantics.ResourceCreate

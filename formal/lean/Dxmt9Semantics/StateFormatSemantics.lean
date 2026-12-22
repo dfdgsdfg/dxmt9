@@ -1002,4 +1002,48 @@ theorem default_pool_texture_lock_policy_exact
       (isEx = false ∧ isDef = true ∧ isDyn = false) := by
   cases isEx <;> cases isDef <;> cases isDyn <;> decide
 
+-- ============================================================================
+-- Table Index Extraction Helpers (R-VERIF-20.4..20.6)
+-- ============================================================================
+
+def d3d9LockFlagTableIndex (rawFlags : Nat) : Nat :=
+  ((rawFlags >>> 4) &&& 1) ||| ((rawFlags >>> 11) &&& 0xE)
+
+def d3d9SurfaceLockDiscardTableIndex
+    (hasDiscard hasReadOnly hasNoOverwrite poolIsDefault isDynamic isFullExtent : Bool) : Nat :=
+  (if hasDiscard then 1 else 0) |||
+  (if hasReadOnly then 2 else 0) |||
+  (if hasNoOverwrite then 4 else 0) |||
+  (if poolIsDefault then 8 else 0) |||
+  (if isDynamic then 16 else 0) |||
+  (if isFullExtent then 32 else 0)
+
+def d3d9BufferLockSanitizeTableIndex
+    (hasDiscard hasReadOnly hasNoOverwrite hasDoNotWait poolIsDefault isDynamic allowDiscard : Bool) :
+    Nat :=
+  (if hasDiscard then 1 else 0) |||
+  (if hasReadOnly then 2 else 0) |||
+  (if hasNoOverwrite then 4 else 0) |||
+  (if hasDoNotWait then 8 else 0) |||
+  (if poolIsDefault then 16 else 0) |||
+  (if isDynamic then 32 else 0) |||
+  (if allowDiscard then 64 else 0)
+
+theorem d3d9LockFlagTableIndex_lt_16 (rawFlags : Nat) :
+    d3d9LockFlagTableIndex rawFlags < 16 := by
+  unfold d3d9LockFlagTableIndex
+  apply Nat.lt_of_lt_of_le (Nat.or_lt_two_pow (n := 4) ?_ ?_) (by decide)
+  · exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  · exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+
+theorem d3d9SurfaceLockDiscardTableIndex_lt_64
+    (d r n p dyn full : Bool) :
+    d3d9SurfaceLockDiscardTableIndex d r n p dyn full < 64 := by
+  cases d <;> cases r <;> cases n <;> cases p <;> cases dyn <;> cases full <;> decide
+
+theorem d3d9BufferLockSanitizeTableIndex_lt_128
+    (d r n w p dyn allow : Bool) :
+    d3d9BufferLockSanitizeTableIndex d r n w p dyn allow < 128 := by
+  cases d <;> cases r <;> cases n <;> cases w <;> cases p <;> cases dyn <;> cases allow <;> decide
+
 end Dxmt9Semantics.StateFormat

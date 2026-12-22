@@ -536,24 +536,17 @@ def emitStateTablesHeader : String :=
       s!"    {s},") ++
     [ "}};"
     , ""
-    , "[[nodiscard]] inline constexpr metal_base::SamplerBorderColor lookupSamplerBorderColor("
-    , "    std::uint32_t argb) noexcept {"
-    , "  if (argb == 0xffffffffu) return metal_base::SamplerBorderColor::OpaqueWhite;"
-    , "  return ((argb >> 24u) & 0xffu) == 0u ? metal_base::SamplerBorderColor::TransparentBlack"
-    , "                                     : metal_base::SamplerBorderColor::OpaqueBlack;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Sampler.toMetalBorderColor
+        as "lookupSamplerBorderColor"
+        (argb : "std::uint32_t") -> "metal_base::SamplerBorderColor"
+        ctors (Dxmt9Semantics.Sampler.MetalBorderColor.transparentBlack => "metal_base::SamplerBorderColor::TransparentBlack",
+               Dxmt9Semantics.Sampler.MetalBorderColor.opaqueBlack => "metal_base::SamplerBorderColor::OpaqueBlack",
+               Dxmt9Semantics.Sampler.MetalBorderColor.opaqueWhite => "metal_base::SamplerBorderColor::OpaqueWhite")
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t lookupEffectiveAnisotropy("
-    , "    std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t rawMaxAniso,"
-    , "    bool depthCompare) noexcept {"
-    , "  if (depthCompare) return 1u;"
-    , "  if (minFilter == 3u || magFilter == 3u) {"
-    , "    if (rawMaxAniso < 1u) return 1u;"
-    , "    if (rawMaxAniso > 16u) return 16u;"
-    , "    return rawMaxAniso;"
-    , "  }"
-    , "  return 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.Sampler.resolveEffectiveAnisotropy
+        as "lookupEffectiveAnisotropy"
+        (minFilter : "std::uint32_t", magFilter : "std::uint32_t",
+         rawMaxAniso : "std::uint32_t", depthCompare : "bool") -> "std::uint32_t"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.Sampler.isFetch4Sentinel
         as "isFetch4Sentinel" (rawBias : "std::uint32_t") -> "bool"
@@ -584,12 +577,9 @@ def emitStateTablesHeader : String :=
     , "  std::uint32_t copyLevels = 0u;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr std::uint32_t mipDimClamped("
-    , "    std::uint32_t base, std::uint32_t level) noexcept {"
-    , "  if (level >= 32u) return 1u;"
-    , "  const std::uint32_t v = base >> level;"
-    , "  return v > 0u ? v : 1u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCopy.mipDimClamped
+        as "mipDimClamped"
+        (base : "std::uint32_t", level : "std::uint32_t") -> "std::uint32_t"
     , ""
     , "// Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3)."
     , "// Returns std::nullopt when no valid matching sub-level exists."
@@ -631,42 +621,49 @@ def emitStateTablesHeader : String :=
     , ""
     , "// Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers"
     , "// (DepthStencilSemantics.lean, R-VERIF-33)."
-    , "[[nodiscard]] inline constexpr bool effectiveTwoSidedStencil("
-    , "    bool twoSided, std::uint32_t cullMode) noexcept {"
-    , "  return twoSided && cullMode == 1u /* D3DCULL_NONE */;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.effectiveTwoSidedStencil
+        as "effectiveTwoSidedStencil"
+        (twoSided : "bool", cullMode : "std::uint32_t") -> "bool"
     , ""
-    , "[[nodiscard]] inline constexpr bool stencilOpIsMutating(std::uint32_t rawOp) noexcept {"
-    , "  return rawOp >= 2u && rawOp <= 8u;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.stencilOpIsMutating
+        as "stencilOpIsMutating" (rawOp : "std::uint32_t") -> "bool"
+        ctors (Dxmt9Semantics.StateFormat.D3dStencilOp.keep => "0u",
+               Dxmt9Semantics.StateFormat.D3dStencilOp.zero => "1u",
+               Dxmt9Semantics.StateFormat.D3dStencilOp.replace => "2u",
+               Dxmt9Semantics.StateFormat.D3dStencilOp.incrSat => "3u",
+               Dxmt9Semantics.StateFormat.D3dStencilOp.decrSat => "4u",
+               Dxmt9Semantics.StateFormat.D3dStencilOp.invert => "5u",
+               Dxmt9Semantics.StateFormat.D3dStencilOp.incr => "6u",
+               Dxmt9Semantics.StateFormat.D3dStencilOp.decr => "7u")
     , ""
-    , "[[nodiscard]] inline constexpr bool drawWritesStencilState("
-    , "    bool stencilEnable, std::uint32_t stencilWriteMask, std::uint32_t failOp,"
-    , "    std::uint32_t zFailOp, std::uint32_t passOp, bool twoSided, std::uint32_t cullMode,"
-    , "    std::uint32_t ccwFailOp, std::uint32_t ccwZFailOp, std::uint32_t ccwPassOp) noexcept {"
-    , "  if (!stencilEnable || (stencilWriteMask & 0xffu) == 0u) return false;"
-    , "  if (stencilOpIsMutating(failOp) || stencilOpIsMutating(zFailOp) ||"
-    , "      stencilOpIsMutating(passOp)) {"
-    , "    return true;"
-    , "  }"
-    , "  return effectiveTwoSidedStencil(twoSided, cullMode) &&"
-    , "         (stencilOpIsMutating(ccwFailOp) || stencilOpIsMutating(ccwZFailOp) ||"
-    , "          stencilOpIsMutating(ccwPassOp));"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.drawWritesStencilState
+        as "drawWritesStencilState"
+        (stencilEnable : "bool", stencilWriteMask : "std::uint32_t",
+         failOp : "std::uint32_t", zFailOp : "std::uint32_t", passOp : "std::uint32_t",
+         twoSided : "bool", cullMode : "std::uint32_t",
+         ccwFailOp : "std::uint32_t", ccwZFailOp : "std::uint32_t",
+         ccwPassOp : "std::uint32_t") -> "bool"
+        using (Dxmt9Semantics.DepthStencil.stencilOpIsMutating => "stencilOpIsMutating",
+               Dxmt9Semantics.DepthStencil.effectiveTwoSidedStencil => "effectiveTwoSidedStencil")
     , ""
-    , "[[nodiscard]] inline constexpr bool stencilTestIsAlwaysPass("
-    , "    bool stencilEnable, std::uint32_t stencilFunc, bool twoSided, std::uint32_t cullMode,"
-    , "    std::uint32_t ccwFunc) noexcept {"
-    , "  if (!stencilEnable) return true;"
-    , "  if (stencilFunc >= 1u && stencilFunc <= 7u) return false;"
-    , "  if (!effectiveTwoSidedStencil(twoSided, cullMode)) return true;"
-    , "  return !(ccwFunc >= 1u && ccwFunc <= 7u);"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.stencilTestIsAlwaysPass
+        as "stencilTestIsAlwaysPass"
+        (stencilEnable : "bool", stencilFunc : "std::uint32_t",
+         twoSided : "bool", cullMode : "std::uint32_t",
+         ccwFunc : "std::uint32_t") -> "bool"
+        using (Dxmt9Semantics.DepthStencil.effectiveTwoSidedStencil => "effectiveTwoSidedStencil")
+        ctors (Dxmt9Semantics.StateFormat.D3dCompare.never => "0u",
+               Dxmt9Semantics.StateFormat.D3dCompare.less => "1u",
+               Dxmt9Semantics.StateFormat.D3dCompare.equal => "2u",
+               Dxmt9Semantics.StateFormat.D3dCompare.lessEqual => "3u",
+               Dxmt9Semantics.StateFormat.D3dCompare.greater => "4u",
+               Dxmt9Semantics.StateFormat.D3dCompare.notEqual => "5u",
+               Dxmt9Semantics.StateFormat.D3dCompare.greaterEqual => "6u",
+               Dxmt9Semantics.StateFormat.D3dCompare.always => "7u")
     , ""
-    , "[[nodiscard]] inline constexpr bool depthCanWrite("
-    , "    bool hasDepth, bool zEnable, bool zWriteEnable) noexcept {"
-    , "  return hasDepth && zEnable && zWriteEnable;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.depthCanWrite
+        as "depthCanWrite"
+        (hasDepth : "bool", zEnable : "bool", zWriteEnable : "bool") -> "bool"
     , ""
     , "// Proved Metal Scissor/Clear rect clamping & StretchRect path classifier"
     , "// (RectBlitClearSemantics.lean, R-VERIF-38)."
@@ -677,46 +674,23 @@ def emitStateTablesHeader : String :=
     , "  std::uint64_t height;"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr MetalScissorRect clampMetalScissorRect("
-    , "    bool scissorEnabled, std::int64_t left, std::int64_t top, std::int64_t right,"
-    , "    std::int64_t bottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {"
-    , "  if (!scissorEnabled) {"
-    , "    return MetalScissorRect{0u, 0u, rtW, rtH};"
-    , "  }"
-    , "  const std::int64_t wI = static_cast<std::int64_t>(rtW);"
-    , "  const std::int64_t hI = static_cast<std::int64_t>(rtH);"
-    , "  const std::int64_t l = std::clamp<std::int64_t>(left, 0, wI);"
-    , "  const std::int64_t t = std::clamp<std::int64_t>(top, 0, hI);"
-    , "  const std::int64_t r = std::clamp<std::int64_t>(right, l, wI);"
-    , "  const std::int64_t b = std::clamp<std::int64_t>(bottom, t, hI);"
-    , "  return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),"
-    , "                          static_cast<std::uint64_t>(r - l),"
-    , "                          static_cast<std::uint64_t>(b - t)};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.clampScissorRectFlat
+        as "clampMetalScissorRect"
+        (scissorEnabled : "bool", left : "std::int64_t", top : "std::int64_t",
+         right : "std::int64_t", bottom : "std::int64_t",
+         rtW : "std::uint32_t", rtH : "std::uint32_t") -> "MetalScissorRect"
+        structs (Dxmt9Semantics.RectBlitClear.MetalScissor.mk => "MetalScissorRect"
+                   ["std::uint64_t", "std::uint64_t", "std::uint64_t", "std::uint64_t"])
     , ""
-    , "[[nodiscard]] inline constexpr std::optional<MetalScissorRect> computeClearClipRect("
-    , "    std::int64_t vpLeft, std::int64_t vpTop, std::int64_t vpRight, std::int64_t vpBottom,"
-    , "    bool hasClearRect, std::int64_t crLeft, std::int64_t crTop, std::int64_t crRight,"
-    , "    std::int64_t crBottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {"
-    , "  std::int64_t l = vpLeft;"
-    , "  std::int64_t t = vpTop;"
-    , "  std::int64_t r = vpRight;"
-    , "  std::int64_t b = vpBottom;"
-    , "  if (hasClearRect) {"
-    , "    l = std::max(l, crLeft);"
-    , "    t = std::max(t, crTop);"
-    , "    r = std::min(r, crRight);"
-    , "    b = std::min(b, crBottom);"
-    , "  }"
-    , "  l = std::max<std::int64_t>(0, l);"
-    , "  t = std::max<std::int64_t>(0, t);"
-    , "  r = std::min<std::int64_t>(static_cast<std::int64_t>(rtW), r);"
-    , "  b = std::min<std::int64_t>(static_cast<std::int64_t>(rtH), b);"
-    , "  if (r <= l || b <= t) return std::nullopt;"
-    , "  return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),"
-    , "                          static_cast<std::uint64_t>(r - l),"
-    , "                          static_cast<std::uint64_t>(b - t)};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.computeClearClipRectFlat
+        as "computeClearClipRect"
+        (vpLeft : "std::int64_t", vpTop : "std::int64_t",
+         vpRight : "std::int64_t", vpBottom : "std::int64_t",
+         hasClearRect : "bool", crLeft : "std::int64_t", crTop : "std::int64_t",
+         crRight : "std::int64_t", crBottom : "std::int64_t",
+         rtW : "std::uint32_t", rtH : "std::uint32_t") -> "std::optional<MetalScissorRect>"
+        structs (Dxmt9Semantics.RectBlitClear.MetalScissor.mk => "MetalScissorRect"
+                   ["std::uint64_t", "std::uint64_t", "std::uint64_t", "std::uint64_t"])
     , ""
     , "enum class StretchRectPath : std::uint8_t {"
     , "  BlitFastPath = 0u,"
@@ -724,19 +698,16 @@ def emitStateTablesHeader : String :=
     , "  Invalid = 2u,"
     , "};"
     , ""
-    , "[[nodiscard]] inline constexpr StretchRectPath classifyStretchRectPath("
-    , "    bool srcDepth, bool dstDepth, bool formatBlitCompat, std::uint32_t srcW,"
-    , "    std::uint32_t srcH, std::uint32_t dstW, std::uint32_t dstH, bool srcHasResolve,"
-    , "    bool dstHasResolve, std::uint32_t srcSamples, std::uint32_t dstSamples) noexcept {"
-    , "  if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u) return StretchRectPath::Invalid;"
-    , "  if (formatBlitCompat && srcW == dstW && srcH == dstH && !srcHasResolve &&"
-    , "      !dstHasResolve && srcSamples <= 1u && dstSamples <= 1u) {"
-    , "    return StretchRectPath::BlitFastPath;"
-    , "  }"
-    , "  if (srcDepth || dstDepth) return StretchRectPath::Invalid;"
-    , "  if (srcSamples > 1u && !srcHasResolve) return StretchRectPath::Invalid;"
-    , "  return StretchRectPath::RenderPassFallback;"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.classifyStretchRectPath
+        as "classifyStretchRectPath"
+        (srcDepth : "bool", dstDepth : "bool", formatBlitCompat : "bool",
+         srcW : "std::uint32_t", srcH : "std::uint32_t",
+         dstW : "std::uint32_t", dstH : "std::uint32_t",
+         srcHasResolve : "bool", dstHasResolve : "bool",
+         srcSamples : "std::uint32_t", dstSamples : "std::uint32_t") -> "StretchRectPath"
+        ctors (Dxmt9Semantics.RectBlitClear.StretchRectPath.blitFastPath => "StretchRectPath::BlitFastPath",
+               Dxmt9Semantics.RectBlitClear.StretchRectPath.renderPassFallback => "StretchRectPath::RenderPassFallback",
+               Dxmt9Semantics.RectBlitClear.StretchRectPath.invalid => "StretchRectPath::Invalid")
     , ""
     , "// ============================================================================"
     , "// F-BACK-1.1..1.3: MRT Blend, MULTISAMPLEMASK & AlphaToCoverage Canonicalization"
@@ -757,49 +728,47 @@ def emitStateTablesHeader : String :=
     , dxmt9_cpp_fn% Dxmt9Semantics.BlendMrtPso.metalPixelFormatIsBlendable
         as "metalPixelFormatIsBlendable" (pixelFormat : "std::uint32_t") -> "bool"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.BlendMrtPso.canonicalizeBlendKeyFlat
+        as "canonicalizeBlendKeyFlat"
+        (pixelFormat : "std::uint32_t", blendEnabled : "bool",
+         rgbOp : "std::uint32_t", alphaOp : "std::uint32_t",
+         srcRgb : "std::uint32_t", dstRgb : "std::uint32_t",
+         srcAlpha : "std::uint32_t", dstAlpha : "std::uint32_t",
+         colorWriteMask : "std::uint32_t") -> "CanonicalBlendKey"
+        using (Dxmt9Semantics.BlendMrtPso.metalPixelFormatIsBlendable => "metalPixelFormatIsBlendable")
+        structs (Dxmt9Semantics.BlendMrtPso.BlendKey.mk => "CanonicalBlendKey"
+                   ["std::uint32_t", "bool", "std::uint32_t", "std::uint32_t",
+                    "std::uint32_t", "std::uint32_t", "std::uint32_t", "std::uint32_t",
+                    "std::uint32_t"])
+    , ""
     , "[[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKey("
     , "    CanonicalBlendKey key) noexcept {"
-    , "  if (key.pixelFormat == 0u) return CanonicalBlendKey{};"
-    , "  key.colorWriteMask &= 0xfu;"
-    , "  if (!key.blendingEnabled || !metalPixelFormatIsBlendable(key.pixelFormat)) {"
-    , "    key.blendingEnabled = false;"
-    , "    key.rgbBlendOperation = 1u;"
-    , "    key.alphaBlendOperation = 1u;"
-    , "    key.sourceRGBBlendFactor = 2u;"
-    , "    key.destinationRGBBlendFactor = 1u;"
-    , "    key.sourceAlphaBlendFactor = 2u;"
-    , "    key.destinationAlphaBlendFactor = 1u;"
-    , "  }"
-    , "  return key;"
+    , "  return canonicalizeBlendKeyFlat(key.pixelFormat, key.blendingEnabled,"
+    , "                                  key.rgbBlendOperation, key.alphaBlendOperation,"
+    , "                                  key.sourceRGBBlendFactor, key.destinationRGBBlendFactor,"
+    , "                                  key.sourceAlphaBlendFactor, key.destinationAlphaBlendFactor,"
+    , "                                  key.colorWriteMask);"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr LegacyBothBlendPair resolveLegacyBothPair("
-    , "    std::uint32_t rawSrc, std::uint32_t rawDst) noexcept {"
-    , "  if (rawSrc < kLegacyBothBlendPairTable.size() &&"
-    , "      kLegacyBothBlendPairTable[rawSrc].overridesDst) {"
-    , "    return LegacyBothBlendPair{kLegacyBothBlendPairTable[rawSrc].src,"
-    , "                               kLegacyBothBlendPairTable[rawSrc].dst};"
-    , "  }"
-    , "  return LegacyBothBlendPair{rawSrc, rawDst};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.BlendMrtPso.resolveLegacyBothPair
+        as "resolveLegacyBothPair"
+        (rawSrc : "std::uint32_t", rawDst : "std::uint32_t") -> "LegacyBothBlendPair"
+        structs (Dxmt9Semantics.BlendMrtPso.LegacyBothBlendPair.mk => "LegacyBothBlendPair"
+                   ["std::uint32_t", "std::uint32_t"])
     , ""
-    , "[[nodiscard]] inline constexpr CanonicalBlendKey resolveBlendKey("
-    , "    std::uint32_t pixelFormat, bool blendEnabled, bool separateAlpha,"
-    , "    std::uint32_t rawRgbOp, std::uint32_t rawAlphaOp, std::uint32_t rawSrcRgb,"
-    , "    std::uint32_t rawDstRgb, std::uint32_t rawSrcAlpha, std::uint32_t rawDstAlpha,"
-    , "    std::uint32_t rawWriteMask) noexcept {"
-    , "  if (pixelFormat == 0u) return CanonicalBlendKey{};"
-    , "  if (!blendEnabled || !metalPixelFormatIsBlendable(pixelFormat)) {"
-    , "    return CanonicalBlendKey{pixelFormat, false, 1u, 1u, 2u, 1u, 2u, 1u, rawWriteMask & 0xfu};"
-    , "  }"
-    , "  const auto rgbPair = resolveLegacyBothPair(rawSrcRgb, rawDstRgb);"
-    , "  const std::uint32_t alphaOp = separateAlpha ? rawAlphaOp : rawRgbOp;"
-    , "  const auto alphaPair ="
-    , "      separateAlpha ? resolveLegacyBothPair(rawSrcAlpha, rawDstAlpha) : rgbPair;"
-    , "  return CanonicalBlendKey{pixelFormat,     true,          rawRgbOp,      alphaOp,"
-    , "                           rgbPair.src,     rgbPair.dst,   alphaPair.src, alphaPair.dst,"
-    , "                           rawWriteMask & 0xfu};"
-    , "}"
+    , dxmt9_cpp_fn% Dxmt9Semantics.BlendMrtPso.resolveBlendKeyStruct
+        as "resolveBlendKey"
+        (pixelFormat : "std::uint32_t", blendEnabled : "bool", separateAlpha : "bool",
+         rawRgbOp : "std::uint32_t", rawAlphaOp : "std::uint32_t",
+         rawSrcRgb : "std::uint32_t", rawDstRgb : "std::uint32_t",
+         rawSrcAlpha : "std::uint32_t", rawDstAlpha : "std::uint32_t",
+         rawWriteMask : "std::uint32_t") -> "CanonicalBlendKey"
+        using (Dxmt9Semantics.BlendMrtPso.metalPixelFormatIsBlendable => "metalPixelFormatIsBlendable",
+               Dxmt9Semantics.BlendMrtPso.resolveLegacyBothPair => "resolveLegacyBothPair")
+        structs (Dxmt9Semantics.BlendMrtPso.BlendKey.mk => "CanonicalBlendKey"
+                   ["std::uint32_t", "bool", "std::uint32_t", "std::uint32_t",
+                    "std::uint32_t", "std::uint32_t", "std::uint32_t", "std::uint32_t",
+                    "std::uint32_t"])
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.msMaskActive
         as "multisampleMaskActive" (sampleCount : "std::uint32_t", rawMask : "std::uint32_t") -> "bool"
@@ -973,11 +942,36 @@ def emitPipelinePolicyTablesHeader : String :=
         as "usageBlocksHeapAllocation" (usage : "std::uint32_t") -> "bool"
     , ""
     , "// Returns HeapFamily ordinal (0=PrivateTexture, 1=SharedTextureUm), or 0xFFu for direct."
-    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.classifyTextureHeapOrd
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.classifyTextureHeapWithSharedOrd
         as "classifyTextureHeapFamily"
         (footprintBytes : "std::uint64_t", poolOrd : "std::uint32_t",
-         usage : "std::uint32_t") -> "std::uint8_t"
+         usage : "std::uint32_t", isShared : "bool" = "false") -> "std::uint8_t"
         using (Dxmt9Semantics.TexturePolicyPresent.usageBlocksHeap => "usageBlocksHeapAllocation")
+    , ""
+    , "// Track 3a: MTLHeap family storage-mode guard (aa52c991)."
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.heapStorageModeCompatible
+        as "heapStorageModeCompatible"
+        (familyStorageMode : "std::uint32_t", texStorageMode : "std::uint32_t") -> "bool"
+    , ""
+    , "// Track 3a: Core buffer versioned-backing / rename predicates (0823c701)."
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.coreBufferIsDynamicRename
+        as "coreBufferIsDynamicRename"
+        (corePool : "std::uint32_t", coreUsage : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.coreBufferIsManagedVersioned
+        as "coreBufferIsManagedVersioned"
+        (corePool : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCreate.coreBufferHasVersionedBacking
+        as "coreBufferHasVersionedBacking"
+        (corePool : "std::uint32_t", coreUsage : "std::uint32_t") -> "bool"
+        using (Dxmt9Semantics.ResourceCreate.coreBufferIsManagedVersioned => "coreBufferIsManagedVersioned",
+               Dxmt9Semantics.ResourceCreate.coreBufferIsDynamicRename => "coreBufferIsDynamicRename")
+    , ""
+    , "// Track 3a: Lock-scope prepared-draw-batch destination availability."
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.preparedDrawBatchDestinationAvailable
+        as "preparedDrawBatchDestinationAvailable"
+        (stopped : "bool", arenaActive : "bool", directActive : "bool") -> "bool"
     , ""
     , "// Returns HeapFamily ordinal (2=SharedBuffer), or 0xFFu for direct."
     , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.classifyBufferHeapOrd

@@ -17,12 +17,34 @@ enum class StateBlockScope : std::uint8_t {
   PixelAndVertex = 3u,
 };
 
+// @lean-extracted: Dxmt9Semantics.StateBlock.scopeIncludesPixel
 [[nodiscard]] inline constexpr bool scopeIncludesPixel(StateBlockScope scope) noexcept {
-  return scope == StateBlockScope::PixelOnly || scope == StateBlockScope::PixelAndVertex;
+  switch (scope) {
+    case StateBlockScope::None:
+      return false;
+    case StateBlockScope::PixelOnly:
+      return true;
+    case StateBlockScope::VertexOnly:
+      return false;
+    case StateBlockScope::PixelAndVertex:
+    default:
+      return true;
+  }
 }
 
+// @lean-extracted: Dxmt9Semantics.StateBlock.scopeIncludesVertex
 [[nodiscard]] inline constexpr bool scopeIncludesVertex(StateBlockScope scope) noexcept {
-  return scope == StateBlockScope::VertexOnly || scope == StateBlockScope::PixelAndVertex;
+  switch (scope) {
+    case StateBlockScope::None:
+      return false;
+    case StateBlockScope::PixelOnly:
+      return false;
+    case StateBlockScope::VertexOnly:
+      return true;
+    case StateBlockScope::PixelAndVertex:
+    default:
+      return true;
+  }
 }
 
 // Complete Fin 256 D3DRS_* StateBlock membership table (61 pixel, 45 vertex, 4 shared).

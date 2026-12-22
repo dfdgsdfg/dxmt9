@@ -396,23 +396,38 @@ inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTa
     metal_base::SamplerMipFilter::Linear,
 }};
 
-[[nodiscard]] inline constexpr metal_base::SamplerBorderColor lookupSamplerBorderColor(
-    std::uint32_t argb) noexcept {
-  if (argb == 0xffffffffu) return metal_base::SamplerBorderColor::OpaqueWhite;
-  return ((argb >> 24u) & 0xffu) == 0u ? metal_base::SamplerBorderColor::TransparentBlack
-                                     : metal_base::SamplerBorderColor::OpaqueBlack;
+// @lean-extracted: Dxmt9Semantics.Sampler.toMetalBorderColor
+[[nodiscard]] inline constexpr metal_base::SamplerBorderColor lookupSamplerBorderColor(std::uint32_t argb) noexcept {
+  if ((argb) == (4294967295u)) {
+    return metal_base::SamplerBorderColor::OpaqueWhite;
+  } else {
+    if ((((((argb) >> (24u))) & (255u))) == (0u)) {
+      return metal_base::SamplerBorderColor::TransparentBlack;
+    } else {
+      return metal_base::SamplerBorderColor::OpaqueBlack;
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr std::uint32_t lookupEffectiveAnisotropy(
-    std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t rawMaxAniso,
-    bool depthCompare) noexcept {
-  if (depthCompare) return 1u;
-  if (minFilter == 3u || magFilter == 3u) {
-    if (rawMaxAniso < 1u) return 1u;
-    if (rawMaxAniso > 16u) return 16u;
-    return rawMaxAniso;
+// @lean-extracted: Dxmt9Semantics.Sampler.resolveEffectiveAnisotropy
+[[nodiscard]] inline constexpr std::uint32_t lookupEffectiveAnisotropy(std::uint32_t minFilter, std::uint32_t magFilter, std::uint32_t rawMaxAniso, bool depthCompare) noexcept {
+  if (depthCompare) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    if ((((minFilter) == (3u))) || (((magFilter) == (3u)))) {
+      if ((rawMaxAniso) < (1u)) {
+        return static_cast<std::uint32_t>(1u);
+      } else {
+        if ((rawMaxAniso) > (16u)) {
+          return static_cast<std::uint32_t>(16u);
+        } else {
+          return static_cast<std::uint32_t>(rawMaxAniso);
+        }
+      }
+    } else {
+      return static_cast<std::uint32_t>(1u);
+    }
   }
-  return 1u;
 }
 
 // @lean-extracted: Dxmt9Semantics.Sampler.isFetch4Sentinel
@@ -472,11 +487,18 @@ struct UpdateTextureMipPlan {
   std::uint32_t copyLevels = 0u;
 };
 
-[[nodiscard]] inline constexpr std::uint32_t mipDimClamped(
-    std::uint32_t base, std::uint32_t level) noexcept {
-  if (level >= 32u) return 1u;
-  const std::uint32_t v = base >> level;
-  return v > 0u ? v : 1u;
+// @lean-extracted: Dxmt9Semantics.ResourceCopy.mipDimClamped
+[[nodiscard]] inline constexpr std::uint32_t mipDimClamped(std::uint32_t base, std::uint32_t level) noexcept {
+  if ((level) >= (32u)) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    const auto v_0 = ((base) >> (level));
+    if ((v_0) > (0u)) {
+      return static_cast<std::uint32_t>(v_0);
+    } else {
+      return static_cast<std::uint32_t>(1u);
+    }
+  }
 }
 
 // Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3).
@@ -519,41 +541,43 @@ struct UpdateTextureMipPlan {
 
 // Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers
 // (DepthStencilSemantics.lean, R-VERIF-33).
-[[nodiscard]] inline constexpr bool effectiveTwoSidedStencil(
-    bool twoSided, std::uint32_t cullMode) noexcept {
-  return twoSided && cullMode == 1u /* D3DCULL_NONE */;
+// @lean-extracted: Dxmt9Semantics.DepthStencil.effectiveTwoSidedStencil
+[[nodiscard]] inline constexpr bool effectiveTwoSidedStencil(bool twoSided, std::uint32_t cullMode) noexcept {
+  return ((twoSided) && (((cullMode) == (1u))));
 }
 
+// @lean-extracted: Dxmt9Semantics.DepthStencil.stencilOpIsMutating
 [[nodiscard]] inline constexpr bool stencilOpIsMutating(std::uint32_t rawOp) noexcept {
-  return rawOp >= 2u && rawOp <= 8u;
+  return ((((((rawOp) == (1u))) ? (0u) : (((((rawOp) == (2u))) ? (1u) : (((((rawOp) == (3u))) ? (2u) : (((((rawOp) == (4u))) ? (3u) : (((((rawOp) == (5u))) ? (4u) : (((((rawOp) == (6u))) ? (5u) : (((((rawOp) == (7u))) ? (6u) : (((((rawOp) == (8u))) ? (7u) : (0u))))))))))))))))) != (0u));
 }
 
-[[nodiscard]] inline constexpr bool drawWritesStencilState(
-    bool stencilEnable, std::uint32_t stencilWriteMask, std::uint32_t failOp,
-    std::uint32_t zFailOp, std::uint32_t passOp, bool twoSided, std::uint32_t cullMode,
-    std::uint32_t ccwFailOp, std::uint32_t ccwZFailOp, std::uint32_t ccwPassOp) noexcept {
-  if (!stencilEnable || (stencilWriteMask & 0xffu) == 0u) return false;
-  if (stencilOpIsMutating(failOp) || stencilOpIsMutating(zFailOp) ||
-      stencilOpIsMutating(passOp)) {
-    return true;
+// @lean-extracted: Dxmt9Semantics.DepthStencil.drawWritesStencilState
+[[nodiscard]] inline constexpr bool drawWritesStencilState(bool stencilEnable, std::uint32_t stencilWriteMask, std::uint32_t failOp, std::uint32_t zFailOp, std::uint32_t passOp, bool twoSided, std::uint32_t cullMode, std::uint32_t ccwFailOp, std::uint32_t ccwZFailOp, std::uint32_t ccwPassOp) noexcept {
+  if (((!(stencilEnable))) || (((((stencilWriteMask) & (255u))) == (0u)))) {
+    return false;
+  } else {
+    const auto frontWrites_0 = ((((stencilOpIsMutating(failOp)) || (stencilOpIsMutating(zFailOp)))) || (stencilOpIsMutating(passOp)));
+    const auto backWrites_1 = ((effectiveTwoSidedStencil(twoSided, cullMode)) && (((((stencilOpIsMutating(ccwFailOp)) || (stencilOpIsMutating(ccwZFailOp)))) || (stencilOpIsMutating(ccwPassOp)))));
+    return ((frontWrites_0) || (backWrites_1));
   }
-  return effectiveTwoSidedStencil(twoSided, cullMode) &&
-         (stencilOpIsMutating(ccwFailOp) || stencilOpIsMutating(ccwZFailOp) ||
-          stencilOpIsMutating(ccwPassOp));
 }
 
-[[nodiscard]] inline constexpr bool stencilTestIsAlwaysPass(
-    bool stencilEnable, std::uint32_t stencilFunc, bool twoSided, std::uint32_t cullMode,
-    std::uint32_t ccwFunc) noexcept {
-  if (!stencilEnable) return true;
-  if (stencilFunc >= 1u && stencilFunc <= 7u) return false;
-  if (!effectiveTwoSidedStencil(twoSided, cullMode)) return true;
-  return !(ccwFunc >= 1u && ccwFunc <= 7u);
+// @lean-extracted: Dxmt9Semantics.DepthStencil.stencilTestIsAlwaysPass
+[[nodiscard]] inline constexpr bool stencilTestIsAlwaysPass(bool stencilEnable, std::uint32_t stencilFunc, bool twoSided, std::uint32_t cullMode, std::uint32_t ccwFunc) noexcept {
+  if (!(stencilEnable)) {
+    return true;
+  } else {
+    if ((((((stencilFunc) == (1u))) ? (0u) : (((((stencilFunc) == (2u))) ? (1u) : (((((stencilFunc) == (3u))) ? (2u) : (((((stencilFunc) == (4u))) ? (3u) : (((((stencilFunc) == (5u))) ? (4u) : (((((stencilFunc) == (6u))) ? (5u) : (((((stencilFunc) == (7u))) ? (6u) : (7u))))))))))))))) != (7u)) {
+      return false;
+    } else {
+      return (((!(effectiveTwoSidedStencil(twoSided, cullMode)))) || (((((((ccwFunc) == (1u))) ? (0u) : (((((ccwFunc) == (2u))) ? (1u) : (((((ccwFunc) == (3u))) ? (2u) : (((((ccwFunc) == (4u))) ? (3u) : (((((ccwFunc) == (5u))) ? (4u) : (((((ccwFunc) == (6u))) ? (5u) : (((((ccwFunc) == (7u))) ? (6u) : (7u))))))))))))))) == (7u))));
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr bool depthCanWrite(
-    bool hasDepth, bool zEnable, bool zWriteEnable) noexcept {
-  return hasDepth && zEnable && zWriteEnable;
+// @lean-extracted: Dxmt9Semantics.DepthStencil.depthCanWrite
+[[nodiscard]] inline constexpr bool depthCanWrite(bool hasDepth, bool zEnable, bool zWriteEnable) noexcept {
+  return ((((hasDepth) && (zEnable))) && (zWriteEnable));
 }
 
 // Proved Metal Scissor/Clear rect clamping & StretchRect path classifier
@@ -565,45 +589,36 @@ struct MetalScissorRect {
   std::uint64_t height;
 };
 
-[[nodiscard]] inline constexpr MetalScissorRect clampMetalScissorRect(
-    bool scissorEnabled, std::int64_t left, std::int64_t top, std::int64_t right,
-    std::int64_t bottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {
-  if (!scissorEnabled) {
-    return MetalScissorRect{0u, 0u, rtW, rtH};
+// @lean-extracted: Dxmt9Semantics.RectBlitClear.clampScissorRectFlat
+[[nodiscard]] inline constexpr MetalScissorRect clampMetalScissorRect(bool scissorEnabled, std::int64_t left, std::int64_t top, std::int64_t right, std::int64_t bottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {
+  if (!(scissorEnabled)) {
+    return MetalScissorRect{static_cast<std::uint64_t>(0u), static_cast<std::uint64_t>(0u), static_cast<std::uint64_t>(rtW), static_cast<std::uint64_t>(rtH)};
+  } else {
+    const auto wI_0 = static_cast<std::int64_t>(rtW);
+    const auto hI_1 = static_cast<std::int64_t>(rtH);
+    const auto l_2 = ((((left) < (0ll))) ? (0ll) : (((((left) > (wI_0))) ? (wI_0) : (left))));
+    const auto t_3 = ((((top) < (0ll))) ? (0ll) : (((((top) > (hI_1))) ? (hI_1) : (top))));
+    const auto ri_4 = ((((right) < (l_2))) ? (l_2) : (((((right) > (wI_0))) ? (wI_0) : (right))));
+    const auto bo_5 = ((((bottom) < (t_3))) ? (t_3) : (((((bottom) > (hI_1))) ? (hI_1) : (bottom))));
+    return MetalScissorRect{static_cast<std::uint64_t>(((l_2) < 0ll ? 0u : static_cast<std::uint32_t>(l_2))), static_cast<std::uint64_t>(((t_3) < 0ll ? 0u : static_cast<std::uint32_t>(t_3))), static_cast<std::uint64_t>(((((ri_4) - (l_2))) < 0ll ? 0u : static_cast<std::uint32_t>(((ri_4) - (l_2))))), static_cast<std::uint64_t>(((((bo_5) - (t_3))) < 0ll ? 0u : static_cast<std::uint32_t>(((bo_5) - (t_3)))))};
   }
-  const std::int64_t wI = static_cast<std::int64_t>(rtW);
-  const std::int64_t hI = static_cast<std::int64_t>(rtH);
-  const std::int64_t l = std::clamp<std::int64_t>(left, 0, wI);
-  const std::int64_t t = std::clamp<std::int64_t>(top, 0, hI);
-  const std::int64_t r = std::clamp<std::int64_t>(right, l, wI);
-  const std::int64_t b = std::clamp<std::int64_t>(bottom, t, hI);
-  return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),
-                          static_cast<std::uint64_t>(r - l),
-                          static_cast<std::uint64_t>(b - t)};
 }
 
-[[nodiscard]] inline constexpr std::optional<MetalScissorRect> computeClearClipRect(
-    std::int64_t vpLeft, std::int64_t vpTop, std::int64_t vpRight, std::int64_t vpBottom,
-    bool hasClearRect, std::int64_t crLeft, std::int64_t crTop, std::int64_t crRight,
-    std::int64_t crBottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {
-  std::int64_t l = vpLeft;
-  std::int64_t t = vpTop;
-  std::int64_t r = vpRight;
-  std::int64_t b = vpBottom;
-  if (hasClearRect) {
-    l = std::max(l, crLeft);
-    t = std::max(t, crTop);
-    r = std::min(r, crRight);
-    b = std::min(b, crBottom);
+// @lean-extracted: Dxmt9Semantics.RectBlitClear.computeClearClipRectFlat
+[[nodiscard]] inline constexpr std::optional<MetalScissorRect> computeClearClipRect(std::int64_t vpLeft, std::int64_t vpTop, std::int64_t vpRight, std::int64_t vpBottom, bool hasClearRect, std::int64_t crLeft, std::int64_t crTop, std::int64_t crRight, std::int64_t crBottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {
+  const auto l1_0 = ((hasClearRect) ? (((vpLeft) > (crLeft) ? (vpLeft) : (crLeft))) : (vpLeft));
+  const auto t1_1 = ((hasClearRect) ? (((vpTop) > (crTop) ? (vpTop) : (crTop))) : (vpTop));
+  const auto r1_2 = ((hasClearRect) ? (((vpRight) < (crRight) ? (vpRight) : (crRight))) : (vpRight));
+  const auto b1_3 = ((hasClearRect) ? (((vpBottom) < (crBottom) ? (vpBottom) : (crBottom))) : (vpBottom));
+  const auto l_4 = ((l1_0) > (0ll) ? (l1_0) : (0ll));
+  const auto t_5 = ((t1_1) > (0ll) ? (t1_1) : (0ll));
+  const auto r_6 = ((r1_2) < (static_cast<std::int64_t>(rtW)) ? (r1_2) : (static_cast<std::int64_t>(rtW)));
+  const auto b_7 = ((b1_3) < (static_cast<std::int64_t>(rtH)) ? (b1_3) : (static_cast<std::int64_t>(rtH)));
+  if ((((l_4) < (r_6))) && (((t_5) < (b_7)))) {
+    return MetalScissorRect{static_cast<std::uint64_t>(((l_4) < 0ll ? 0u : static_cast<std::uint32_t>(l_4))), static_cast<std::uint64_t>(((t_5) < 0ll ? 0u : static_cast<std::uint32_t>(t_5))), static_cast<std::uint64_t>(((((r_6) - (l_4))) < 0ll ? 0u : static_cast<std::uint32_t>(((r_6) - (l_4))))), static_cast<std::uint64_t>(((((b_7) - (t_5))) < 0ll ? 0u : static_cast<std::uint32_t>(((b_7) - (t_5)))))};
+  } else {
+    return std::nullopt;
   }
-  l = std::max<std::int64_t>(0, l);
-  t = std::max<std::int64_t>(0, t);
-  r = std::min<std::int64_t>(static_cast<std::int64_t>(rtW), r);
-  b = std::min<std::int64_t>(static_cast<std::int64_t>(rtH), b);
-  if (r <= l || b <= t) return std::nullopt;
-  return MetalScissorRect{static_cast<std::uint64_t>(l), static_cast<std::uint64_t>(t),
-                          static_cast<std::uint64_t>(r - l),
-                          static_cast<std::uint64_t>(b - t)};
 }
 
 enum class StretchRectPath : std::uint8_t {
@@ -612,18 +627,25 @@ enum class StretchRectPath : std::uint8_t {
   Invalid = 2u,
 };
 
-[[nodiscard]] inline constexpr StretchRectPath classifyStretchRectPath(
-    bool srcDepth, bool dstDepth, bool formatBlitCompat, std::uint32_t srcW,
-    std::uint32_t srcH, std::uint32_t dstW, std::uint32_t dstH, bool srcHasResolve,
-    bool dstHasResolve, std::uint32_t srcSamples, std::uint32_t dstSamples) noexcept {
-  if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u) return StretchRectPath::Invalid;
-  if (formatBlitCompat && srcW == dstW && srcH == dstH && !srcHasResolve &&
-      !dstHasResolve && srcSamples <= 1u && dstSamples <= 1u) {
-    return StretchRectPath::BlitFastPath;
+// @lean-extracted: Dxmt9Semantics.RectBlitClear.classifyStretchRectPath
+[[nodiscard]] inline constexpr StretchRectPath classifyStretchRectPath(bool srcDepth, bool dstDepth, bool formatBlitCompat, std::uint32_t srcW, std::uint32_t srcH, std::uint32_t dstW, std::uint32_t dstH, bool srcHasResolve, bool dstHasResolve, std::uint32_t srcSamples, std::uint32_t dstSamples) noexcept {
+  if ((((((((srcW) == (0u))) || (((srcH) == (0u))))) || (((dstW) == (0u))))) || (((dstH) == (0u)))) {
+    return StretchRectPath::Invalid;
+  } else {
+    if ((((((((((((formatBlitCompat) && (((srcW) == (dstW))))) && (((srcH) == (dstH))))) && ((!(srcHasResolve))))) && ((!(dstHasResolve))))) && (((srcSamples) <= (1u))))) && (((dstSamples) <= (1u)))) {
+      return StretchRectPath::BlitFastPath;
+    } else {
+      if ((srcDepth) || (dstDepth)) {
+        return StretchRectPath::Invalid;
+      } else {
+        if ((((srcSamples) > (1u))) && ((!(srcHasResolve)))) {
+          return StretchRectPath::Invalid;
+        } else {
+          return StretchRectPath::RenderPassFallback;
+        }
+      }
+    }
   }
-  if (srcDepth || dstDepth) return StretchRectPath::Invalid;
-  if (srcSamples > 1u && !srcHasResolve) return StretchRectPath::Invalid;
-  return StretchRectPath::RenderPassFallback;
 }
 
 // ============================================================================
@@ -647,48 +669,55 @@ struct CanonicalBlendKey {
   return ((((((((pixelFormat) != (0u))) && (((pixelFormat) != (1u))))) && (((pixelFormat) != (105u))))) && (((pixelFormat) != (125u))));
 }
 
+// @lean-extracted: Dxmt9Semantics.BlendMrtPso.canonicalizeBlendKeyFlat
+[[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKeyFlat(std::uint32_t pixelFormat, bool blendEnabled, std::uint32_t rgbOp, std::uint32_t alphaOp, std::uint32_t srcRgb, std::uint32_t dstRgb, std::uint32_t srcAlpha, std::uint32_t dstAlpha, std::uint32_t colorWriteMask) noexcept {
+  if ((pixelFormat) == (0u)) {
+    return CanonicalBlendKey{static_cast<std::uint32_t>(0u), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(15u)};
+  } else {
+    if (((!(blendEnabled))) || ((!(metalPixelFormatIsBlendable(pixelFormat))))) {
+      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(((16u) == 0u ? (colorWriteMask) : ((colorWriteMask) % (16u))))};
+    } else {
+      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(true), static_cast<std::uint32_t>(rgbOp), static_cast<std::uint32_t>(alphaOp), static_cast<std::uint32_t>(srcRgb), static_cast<std::uint32_t>(dstRgb), static_cast<std::uint32_t>(srcAlpha), static_cast<std::uint32_t>(dstAlpha), static_cast<std::uint32_t>(((16u) == 0u ? (colorWriteMask) : ((colorWriteMask) % (16u))))};
+    }
+  }
+}
+
 [[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKey(
     CanonicalBlendKey key) noexcept {
-  if (key.pixelFormat == 0u) return CanonicalBlendKey{};
-  key.colorWriteMask &= 0xfu;
-  if (!key.blendingEnabled || !metalPixelFormatIsBlendable(key.pixelFormat)) {
-    key.blendingEnabled = false;
-    key.rgbBlendOperation = 1u;
-    key.alphaBlendOperation = 1u;
-    key.sourceRGBBlendFactor = 2u;
-    key.destinationRGBBlendFactor = 1u;
-    key.sourceAlphaBlendFactor = 2u;
-    key.destinationAlphaBlendFactor = 1u;
-  }
-  return key;
+  return canonicalizeBlendKeyFlat(key.pixelFormat, key.blendingEnabled,
+                                  key.rgbBlendOperation, key.alphaBlendOperation,
+                                  key.sourceRGBBlendFactor, key.destinationRGBBlendFactor,
+                                  key.sourceAlphaBlendFactor, key.destinationAlphaBlendFactor,
+                                  key.colorWriteMask);
 }
 
-[[nodiscard]] inline constexpr LegacyBothBlendPair resolveLegacyBothPair(
-    std::uint32_t rawSrc, std::uint32_t rawDst) noexcept {
-  if (rawSrc < kLegacyBothBlendPairTable.size() &&
-      kLegacyBothBlendPairTable[rawSrc].overridesDst) {
-    return LegacyBothBlendPair{kLegacyBothBlendPairTable[rawSrc].src,
-                               kLegacyBothBlendPairTable[rawSrc].dst};
+// @lean-extracted: Dxmt9Semantics.BlendMrtPso.resolveLegacyBothPair
+[[nodiscard]] inline constexpr LegacyBothBlendPair resolveLegacyBothPair(std::uint32_t rawSrc, std::uint32_t rawDst) noexcept {
+  if ((rawSrc) == (12u)) {
+    return LegacyBothBlendPair{static_cast<std::uint32_t>(5u), static_cast<std::uint32_t>(6u)};
+  } else {
+    if ((rawSrc) == (13u)) {
+      return LegacyBothBlendPair{static_cast<std::uint32_t>(6u), static_cast<std::uint32_t>(5u)};
+    } else {
+      return LegacyBothBlendPair{static_cast<std::uint32_t>(rawSrc), static_cast<std::uint32_t>(rawDst)};
+    }
   }
-  return LegacyBothBlendPair{rawSrc, rawDst};
 }
 
-[[nodiscard]] inline constexpr CanonicalBlendKey resolveBlendKey(
-    std::uint32_t pixelFormat, bool blendEnabled, bool separateAlpha,
-    std::uint32_t rawRgbOp, std::uint32_t rawAlphaOp, std::uint32_t rawSrcRgb,
-    std::uint32_t rawDstRgb, std::uint32_t rawSrcAlpha, std::uint32_t rawDstAlpha,
-    std::uint32_t rawWriteMask) noexcept {
-  if (pixelFormat == 0u) return CanonicalBlendKey{};
-  if (!blendEnabled || !metalPixelFormatIsBlendable(pixelFormat)) {
-    return CanonicalBlendKey{pixelFormat, false, 1u, 1u, 2u, 1u, 2u, 1u, rawWriteMask & 0xfu};
+// @lean-extracted: Dxmt9Semantics.BlendMrtPso.resolveBlendKeyStruct
+[[nodiscard]] inline constexpr CanonicalBlendKey resolveBlendKey(std::uint32_t pixelFormat, bool blendEnabled, bool separateAlpha, std::uint32_t rawRgbOp, std::uint32_t rawAlphaOp, std::uint32_t rawSrcRgb, std::uint32_t rawDstRgb, std::uint32_t rawSrcAlpha, std::uint32_t rawDstAlpha, std::uint32_t rawWriteMask) noexcept {
+  if ((pixelFormat) == (0u)) {
+    return CanonicalBlendKey{static_cast<std::uint32_t>(0u), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(15u)};
+  } else {
+    if (((!(blendEnabled))) || ((!(metalPixelFormatIsBlendable(pixelFormat))))) {
+      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(((16u) == 0u ? (rawWriteMask) : ((rawWriteMask) % (16u))))};
+    } else {
+      const auto rgbPair_0 = resolveLegacyBothPair(rawSrcRgb, rawDstRgb);
+      const auto aOp_1 = ((separateAlpha) ? (rawAlphaOp) : (rawRgbOp));
+      const auto alphaPair_2 = ((separateAlpha) ? (resolveLegacyBothPair(rawSrcAlpha, rawDstAlpha)) : (rgbPair_0));
+      return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(true), static_cast<std::uint32_t>(rawRgbOp), static_cast<std::uint32_t>(aOp_1), static_cast<std::uint32_t>((rgbPair_0).src), static_cast<std::uint32_t>((rgbPair_0).dst), static_cast<std::uint32_t>((alphaPair_2).src), static_cast<std::uint32_t>((alphaPair_2).dst), static_cast<std::uint32_t>(((16u) == 0u ? (rawWriteMask) : ((rawWriteMask) % (16u))))};
+    }
   }
-  const auto rgbPair = resolveLegacyBothPair(rawSrcRgb, rawDstRgb);
-  const std::uint32_t alphaOp = separateAlpha ? rawAlphaOp : rawRgbOp;
-  const auto alphaPair =
-      separateAlpha ? resolveLegacyBothPair(rawSrcAlpha, rawDstAlpha) : rgbPair;
-  return CanonicalBlendKey{pixelFormat,     true,          rawRgbOp,      alphaOp,
-                           rgbPair.src,     rgbPair.dst,   alphaPair.src, alphaPair.dst,
-                           rawWriteMask & 0xfu};
 }
 
 // @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.msMaskActive

@@ -76,15 +76,15 @@ struct PresentPacingModeResult {
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.advanceClockTickNs
 [[nodiscard]] inline constexpr std::uint64_t advanceClockTickNs(std::uint64_t prevTickNs, std::uint64_t nowNs, std::uint64_t periodNs, std::uint64_t leadMarginNs, std::uint32_t maxBacklogFrames) noexcept {
-  const auto earliest_0 = ((nowNs) + (leadMarginNs));
+  const auto earliest_0 = (static_cast<std::uint64_t>(nowNs) + static_cast<std::uint64_t>(leadMarginNs));
   if ((periodNs) == (0ull)) {
     return static_cast<std::uint64_t>(earliest_0);
   } else {
     if ((prevTickNs) == (0ull)) {
       return static_cast<std::uint64_t>(earliest_0);
     } else {
-      const auto candidate_1 = ((prevTickNs) + (periodNs));
-      const auto maxAllowed_2 = ((earliest_0) + (((periodNs) * (((1ull) > (maxBacklogFrames) ? (1ull) : (maxBacklogFrames))))));
+      const auto candidate_1 = (static_cast<std::uint64_t>(prevTickNs) + static_cast<std::uint64_t>(periodNs));
+      const auto maxAllowed_2 = (static_cast<std::uint64_t>(earliest_0) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(periodNs) * static_cast<std::uint64_t>(((1ull) > (maxBacklogFrames) ? (1ull) : (maxBacklogFrames))))));
       if ((candidate_1) < (earliest_0)) {
         return static_cast<std::uint64_t>(earliest_0);
       } else {
@@ -110,11 +110,11 @@ struct PresentPacingModeResult {
   } else {
     if ((observedBlockNs) < (lowGuardNs)) {
       const auto dropAmt_0 = ((lowGuardNs) > (observedBlockNs) ? ((lowGuardNs) - (observedBlockNs)) : 0ull);
-      return static_cast<std::uint64_t>(((((curDelayNs) > (((dropAmt_0) * (2ull))) ? ((curDelayNs) - (((dropAmt_0) * (2ull)))) : 0ull)) < (maxDelayNs) ? (((curDelayNs) > (((dropAmt_0) * (2ull))) ? ((curDelayNs) - (((dropAmt_0) * (2ull)))) : 0ull)) : (maxDelayNs)));
+      return static_cast<std::uint64_t>(((((curDelayNs) > ((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull))) ? ((curDelayNs) - ((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull)))) : 0ull)) < (maxDelayNs) ? (((curDelayNs) > ((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull))) ? ((curDelayNs) - ((static_cast<std::uint64_t>(dropAmt_0) * static_cast<std::uint64_t>(2ull)))) : 0ull)) : (maxDelayNs)));
     } else {
       if ((observedBlockNs) > (incThreshNs)) {
         const auto delta_0 = ((((observedBlockNs) > (targetNs) ? ((observedBlockNs) - (targetNs)) : 0ull)) < (maxStepUpNs) ? (((observedBlockNs) > (targetNs) ? ((observedBlockNs) - (targetNs)) : 0ull)) : (maxStepUpNs));
-        return static_cast<std::uint64_t>(((((curDelayNs) + (delta_0))) < (maxDelayNs) ? (((curDelayNs) + (delta_0))) : (maxDelayNs)));
+        return static_cast<std::uint64_t>((((static_cast<std::uint64_t>(curDelayNs) + static_cast<std::uint64_t>(delta_0))) < (maxDelayNs) ? ((static_cast<std::uint64_t>(curDelayNs) + static_cast<std::uint64_t>(delta_0))) : (maxDelayNs)));
       } else {
         return static_cast<std::uint64_t>(((curDelayNs) < (maxDelayNs) ? (curDelayNs) : (maxDelayNs)));
       }
@@ -131,21 +131,53 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 }
 
 // Returns HeapFamily ordinal (0=PrivateTexture, 1=SharedTextureUm), or 0xFFu for direct.
-// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.classifyTextureHeapOrd
-[[nodiscard]] inline constexpr std::uint8_t classifyTextureHeapFamily(std::uint64_t footprintBytes, std::uint32_t poolOrd, std::uint32_t usage) noexcept {
-  if ((((((footprintBytes) == (0ull))) || (((footprintBytes) > (65536ull))))) || (usageBlocksHeapAllocation(usage))) {
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.classifyTextureHeapWithSharedOrd
+[[nodiscard]] inline constexpr std::uint8_t classifyTextureHeapFamily(std::uint64_t footprintBytes, std::uint32_t poolOrd, std::uint32_t usage, bool isShared = false) noexcept {
+  if (isShared) {
     return static_cast<std::uint8_t>(255ull);
   } else {
-    if ((poolOrd) == (0ull)) {
-      return static_cast<std::uint8_t>(0ull);
+    if ((((((footprintBytes) == (0ull))) || (((footprintBytes) > (65536ull))))) || (usageBlocksHeapAllocation(usage))) {
+      return static_cast<std::uint8_t>(255ull);
     } else {
-      if ((poolOrd) == (1ull)) {
-        return static_cast<std::uint8_t>(1ull);
+      if ((poolOrd) == (0ull)) {
+        return static_cast<std::uint8_t>(0ull);
       } else {
-        return static_cast<std::uint8_t>(255ull);
+        if ((poolOrd) == (1ull)) {
+          return static_cast<std::uint8_t>(1ull);
+        } else {
+          return static_cast<std::uint8_t>(255ull);
+        }
       }
     }
   }
+}
+
+// Track 3a: MTLHeap family storage-mode guard (aa52c991).
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.heapStorageModeCompatible
+[[nodiscard]] inline constexpr bool heapStorageModeCompatible(std::uint32_t familyStorageMode, std::uint32_t texStorageMode) noexcept {
+  return ((familyStorageMode) == (texStorageMode));
+}
+
+// Track 3a: Core buffer versioned-backing / rename predicates (0823c701).
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.coreBufferIsDynamicRename
+[[nodiscard]] inline constexpr bool coreBufferIsDynamicRename(std::uint32_t corePool, std::uint32_t coreUsage) noexcept {
+  return ((((corePool) == (0u))) && (((((coreUsage) & (8u))) != (0u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.coreBufferIsManagedVersioned
+[[nodiscard]] inline constexpr bool coreBufferIsManagedVersioned(std::uint32_t corePool) noexcept {
+  return ((corePool) == (1u));
+}
+
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.coreBufferHasVersionedBacking
+[[nodiscard]] inline constexpr bool coreBufferHasVersionedBacking(std::uint32_t corePool, std::uint32_t coreUsage) noexcept {
+  return ((coreBufferIsManagedVersioned(corePool)) || (coreBufferIsDynamicRename(corePool, coreUsage)));
+}
+
+// Track 3a: Lock-scope prepared-draw-batch destination availability.
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.preparedDrawBatchDestinationAvailable
+[[nodiscard]] inline constexpr bool preparedDrawBatchDestinationAvailable(bool stopped, bool arenaActive, bool directActive) noexcept {
+  return (((((!(stopped))) && ((!(arenaActive))))) && ((!(directActive))));
 }
 
 // Returns HeapFamily ordinal (2=SharedBuffer), or 0xFFu for direct.

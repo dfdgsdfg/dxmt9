@@ -288,4 +288,31 @@ theorem producer_identity_importable_exact (fe le fs ls : Nat) :
   simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, decide_eq_true_eq]
   grind
 
+def validateFlatRecordHeader (opcode payloadBytes remainingBytes : Nat) : Bool :=
+  opcode >= kMinOpcode && opcode <= kMaxOpcode &&
+  (payloadBytes &&& 3) == 0 &&
+  totalFrameBytes payloadBytes <= remainingBytes
+
+def upPostDrawClearsStream0 (upKindOrd : Nat) (admitted : Bool) : Bool :=
+  admitted && (upKindOrd == 0 || upKindOrd == 1)
+
+def upPostDrawClearsIndexBuffer (upKindOrd : Nat) (admitted : Bool) : Bool :=
+  admitted && upKindOrd == 1
+
+theorem validateFlatRecordHeader_sound (op pay rem : Nat) :
+    validateFlatRecordHeader op pay rem = true →
+      kMinOpcode ≤ op ∧ op ≤ kMaxOpcode ∧ pay % 4 = 0 ∧ totalFrameBytes pay ≤ rem := by
+  unfold validateFlatRecordHeader
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
+  intro h
+  refine ⟨h.1.1.1, h.1.1.2, ?_, h.2⟩
+  have hmod : pay &&& 3 = pay % 4 := by
+    change pay &&& (2 ^ 2 - 1) = pay % 2 ^ 2
+    exact Nat.and_two_pow_sub_one_eq_mod pay 2
+  rw [← hmod]; exact h.1.2
+
+theorem upPostDrawClears_internal_noop (adm : Bool) :
+    upPostDrawClearsStream0 2 adm = false ∧ upPostDrawClearsIndexBuffer 2 adm = false := by
+  cases adm <;> decide
+
 end Dxmt9Semantics.FlatOpcodeCodec

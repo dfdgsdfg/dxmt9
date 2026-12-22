@@ -463,4 +463,36 @@ theorem lookupFvfTexcoordFormat_matches_decode (rawFvf texStage : Nat) :
     | _ + 4, h => omega
   exact h _ hlt
 
+def checkedPrimitiveVertexCount (d3dPrimitiveType primitiveCount : Nat) : Option Nat :=
+  if d3dPrimitiveType < 1 || d3dPrimitiveType > 6 then none
+  else if primitiveCount == 0 then some 0
+  else
+    let out :=
+      if d3dPrimitiveType == 1 then primitiveCount
+      else if d3dPrimitiveType == 2 then primitiveCount * 2
+      else if d3dPrimitiveType == 3 then primitiveCount + 1
+      else if d3dPrimitiveType == 4 then primitiveCount * 3
+      else primitiveCount + 2
+    if out > 0xffffffff then none else some out
+
+theorem checkedPrimitiveVertexCount_matches_spec (pt primCount : Nat) :
+    match d3dPrimitiveTypeOfNat? pt with
+    | none => checkedPrimitiveVertexCount pt primCount = none
+    | some p =>
+      let exp := primitiveVertexCount p primCount
+      checkedPrimitiveVertexCount pt primCount = (if exp > 0xffffffff then none else some exp) := by
+  unfold d3dPrimitiveTypeOfNat? checkedPrimitiveVertexCount primitiveVertexCount
+  match pt with
+  | 0 => simp
+  | 1 | 2 | 3 | 4 | 5 | 6 =>
+    cases primCount with
+    | zero => simp
+    | succ n =>
+      dsimp only
+      have hnz : (n + 1 == 0) = false := beq_false_of_ne (Nat.succ_ne_zero n)
+      simp only [hnz, Bool.false_eq_true, ↓reduceIte]
+      simp [Nat.add_assoc, Nat.mul_comm]
+  | _ + 7 =>
+    simp
+
 end Dxmt9Semantics.FvfTopology

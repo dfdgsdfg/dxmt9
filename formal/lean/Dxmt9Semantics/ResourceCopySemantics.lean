@@ -263,4 +263,32 @@ theorem update_texture_mip_tail_streaming_witness :
     resolveUpdateTextureMipPlan 128 128 1 2 512 512 1 10 = some ⟨0, 2, 2⟩ := by
   decide
 
+def isCopyOpPoolPairValidOrd (op : CopyOp) (srcPool dstPool : Nat) : Bool :=
+  match op with
+  | .updateTexture       => srcPool == 2 && dstPool == 0
+  | .updateSurface       => srcPool == 2 && dstPool == 0
+  | .stretchRect         => srcPool == 0 && dstPool == 0
+  | .getRenderTargetData => srcPool == 0 && dstPool == 2
+
+theorem isCopyOpPoolPairValidOrd_eq_copyOpPoolsValid
+    (op : CopyOp) (src dst : D3dPool) :
+    let poolToNat := fun p : D3dPool =>
+      match p with | .default => 0 | .managed => 1 | .systemMem => 2 | .scratch => 3
+    isCopyOpPoolPairValidOrd op (poolToNat src) (poolToNat dst) = copyOpPoolsValid op src dst := by
+  cases op <;> cases src <;> cases dst <;> decide
+
+def mipDimClamped (base level : Nat) : Nat :=
+  if level >= 32 then 1
+  else
+    let v := base >>> level
+    if v > 0 then v else 1
+
+theorem mipDimClamped_ge_one (base level : Nat) :
+    mipDimClamped base level ≥ 1 := by
+  unfold mipDimClamped
+  split
+  · omega
+  · dsimp only
+    split <;> omega
+
 end Dxmt9Semantics.ResourceCopy

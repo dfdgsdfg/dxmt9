@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "tests/verification/seeds"))
 sys.path.insert(0, str(ROOT / "tests/verification/hunt"))
 import benchmark_workloads as benchmarks
 import cop_workloads as cop
+import family_monitors
 import hunt_temporal as hunt
 import lean_oracle_client as lean_oracle
 import query_monitor as query
@@ -666,6 +667,125 @@ class WorkloadTests(unittest.TestCase):
             diag["checks"]["pid"] += 1
             with self.assertRaisesRegex(ValueError, "identity"):
                 profile.calibrate(path, diag)
+
+
+class FamilyTlcProjectionTests(unittest.TestCase):
+    def test_audit_family_controls_and_hunt_audit(self):
+        for target in family_monitors.FAMILY_CONTROLS:
+            with self.subTest(target=target):
+                digests = family_monitors.audit_family_controls(target, ROOT)
+                self.assertTrue(digests)
+                self.assertEqual(hunt.audit(target), digests)
+        with self.assertRaises(ValueError):
+            family_monitors.audit_family_controls("unknown", ROOT)
+
+    def test_project_all_six_models_and_negative_controls(self):
+        cases = [
+            (
+                "PassStoreElisionRefinement",
+                "ObservedDepthStencilMatchesReference",
+                "Error: Invariant ObservedDepthStencilMatchesReference is violated.\n"
+                "State 1: <Initial predicate>\nchunk = 0, cursor = 1, passOpen = FALSE, mismatch = FALSE\n"
+                "State 2: <ClosePass>\nchunk = 1, cursor = 2, passOpen = FALSE, mismatch = TRUE\n",
+                ["ClosePass"],
+            ),
+            (
+                "TbdrBarrierLiveness",
+                "NoRawHazardViolation",
+                "Error: Invariant NoRawHazardViolation is violated.\n"
+                "State 1: <Initial predicate>\nepoch = 0, rawFault = FALSE, warFault = FALSE, wawFault = FALSE\n"
+                "State 2: <ConsumerRead>\nepoch = 1, rawFault = TRUE, warFault = FALSE, wawFault = FALSE\n",
+                ["ConsumerRead"],
+            ),
+            (
+                "AsyncLatestFrameRing",
+                "NoRecycleWhilePresenting",
+                "Error: Invariant NoRecycleWhilePresenting is violated.\n"
+                "State 1: <Initial predicate>\nreadySlot = 0, presentingSlot = 0, "
+                "latestPublishedSerial = 0, currentGen = 1, everViolatedRecycle = FALSE, "
+                "everPresentedStaleGen = FALSE\n"
+                "State 2: <RecycleBad>\nreadySlot = 0, presentingSlot = 1, "
+                "latestPublishedSerial = 1, currentGen = 1, everViolatedRecycle = TRUE, "
+                "everPresentedStaleGen = FALSE\n",
+                ["RecycleBad"],
+            ),
+            (
+                "PresentFrameLatency",
+                "SubmittedPresentsEventuallyComplete",
+                "Error: Temporal property SubmittedPresentsEventuallyComplete was violated.\n"
+                "State 1: <Initial predicate>\ncurrentSeqId = 1, completedSeqId = 0, stop = FALSE\n"
+                "State 2: <SubmitPresent>\ncurrentSeqId = 2, completedSeqId = 0, stop = FALSE\n"
+                "State 3: Stuttering\n",
+                ["SubmitPresent", "Stutter"],
+            ),
+            (
+                "CommandQueue",
+                "PendingEventuallyFree",
+                "Error: Temporal property PendingEventuallyFree was violated.\n"
+                "State 1: <Initial predicate>\ncurrentSeqId = 1, completedSeqId = 0\n"
+                "State 2: <WineCommit>\ncurrentSeqId = 2, completedSeqId = 0\n"
+                "State 3: Stuttering\n",
+                ["WineCommit", "Stutter"],
+            ),
+            (
+                "DynamicBufferStagedRingRefinement",
+                "NoOverwriteInFlightBacking",
+                "Error: Invariant NoOverwriteInFlightBacking is violated.\n"
+                "State 1: <Initial predicate>\nseq = 1, completedSeq = 0, active = \"R1\", "
+                "overwriteFault = FALSE, drawMismatch = FALSE\n"
+                "State 2: <LockOverwrite>\nseq = 2, completedSeq = 0, active = \"R1\", "
+                "overwriteFault = TRUE, drawMismatch = FALSE\n",
+                ["LockOverwrite"],
+            ),
+        ]
+        for model, prop, text, expected_actions in cases:
+            with self.subTest(model=model):
+                actions, states = family_monitors.project_family_tlc(model, text, prop)
+                self.assertEqual(actions, expected_actions)
+                self.assertEqual(len(states), 2)
+                # Wrong verdict must fail closed.
+                with self.assertRaisesRegex(ValueError, "wrong TLC verdict"):
+                    family_monitors.project_family_tlc(model, "No error has been found.\n", prop)
+                # Non-contiguous state numbering must fail closed.
+                with self.assertRaisesRegex(ValueError, "missing TLC state"):
+                    family_monitors.project_family_tlc(
+                        model, text.replace("State 2:", "State 4:"), prop)
+                # Unmapped property must fail closed.
+                with self.assertRaisesRegex(ValueError, "unmapped property"):
+                    family_monitors.project_family_tlc(model, text, "BogusProp")
+                if "Stuttering" in text:
+                    with self.assertRaisesRegex(ValueError, "incomplete liveness"):
+                        family_monitors.project_family_tlc(
+                            model, text.replace("State 3: Stuttering\n", ""), prop)
+        # Missing required state field must fail closed.
+        with self.assertRaisesRegex(ValueError, "missing TLC field"):
+            family_monitors.project_family_tlc(
+                "TbdrBarrierLiveness",
+                "Error: Invariant NoRawHazardViolation is violated.\n"
+                "State 1: <Init>\nepoch = 0, rawFault = FALSE, warFault = FALSE\n"
+                "State 2: <Read>\nepoch = 1, rawFault = TRUE, warFault = FALSE\n",
+                "NoRawHazardViolation",
+            )
+
+    def test_monitor_async_frame_ring(self):
+        safe = [{
+            "readySlot": 1, "readySerial": 3, "presentingSlot": 2,
+            "latestPublishedSerial": 3, "currentGen": 1,
+            "everViolatedRecycle": False, "everPresentedStaleGen": False,
+        }]
+        family_monitors.monitor_async_frame_ring(safe)
+
+        recycle_bad = [dict(safe[0], everViolatedRecycle=True)]
+        with self.assertRaisesRegex(query.Violation, "NoRecycleWhilePresenting"):
+            family_monitors.monitor_async_frame_ring(recycle_bad, "NoRecycleWhilePresenting")
+
+        serial_bad = [dict(safe[0], readySerial=2, latestPublishedSerial=3)]
+        with self.assertRaisesRegex(query.Violation, "LatestSerialMonotone"):
+            family_monitors.monitor_async_frame_ring(serial_bad, "LatestSerialMonotone")
+
+        gen_bad = [dict(safe[0], everPresentedStaleGen=True)]
+        with self.assertRaisesRegex(query.Violation, "GenerationMismatchNeverPresented"):
+            family_monitors.monitor_async_frame_ring(gen_bad, "GenerationMismatchNeverPresented")
 
 
 @unittest.skipUnless(NATIVE, "opt-in native adapters")

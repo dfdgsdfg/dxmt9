@@ -32,34 +32,29 @@ struct SurfaceLockDiscardPolicyEntry {
 
 // Maps raw D3DLOCK_* bitmask subset {READONLY(0x10), NOOVERWRITE(0x1000),
 // DISCARD(0x2000), DONOTWAIT(0x4000)} to a 4-bit Fin 16 table index.
-[[nodiscard]] inline constexpr std::uint32_t d3d9LockFlagTableIndex(
-    std::uint32_t rawFlags) noexcept {
-  return ((rawFlags >> 4u) & 1u) | ((rawFlags >> 11u) & 0xEu);
+// @lean-extracted: Dxmt9Semantics.StateFormat.d3d9LockFlagTableIndex
+[[nodiscard]] inline constexpr std::uint32_t d3d9LockFlagTableIndex(std::uint32_t rawFlags) noexcept {
+  return static_cast<std::uint32_t>(((((((rawFlags) >> (4u))) & (1u))) | (((((rawFlags) >> (11u))) & (14u)))));
 }
 
 // Maps (hasDiscard, hasReadOnly, hasNoOverwrite, poolIsDefault, isDynamic,
 // isFullExtent) to a 6-bit Fin 64 table index (R-VERIF-20.5).
-[[nodiscard]] inline constexpr std::uint32_t d3d9SurfaceLockDiscardTableIndex(
-    bool hasDiscard, bool hasReadOnly, bool hasNoOverwrite, bool poolIsDefault,
-    bool isDynamic, bool isFullExtent) noexcept {
-  return (hasDiscard ? 1u : 0u) | (hasReadOnly ? 2u : 0u) | (hasNoOverwrite ? 4u : 0u) |
-         (poolIsDefault ? 8u : 0u) | (isDynamic ? 16u : 0u) | (isFullExtent ? 32u : 0u);
+// @lean-extracted: Dxmt9Semantics.StateFormat.d3d9SurfaceLockDiscardTableIndex
+[[nodiscard]] inline constexpr std::uint32_t d3d9SurfaceLockDiscardTableIndex(bool hasDiscard, bool hasReadOnly, bool hasNoOverwrite, bool poolIsDefault, bool isDynamic, bool isFullExtent) noexcept {
+  return static_cast<std::uint32_t>(((((((((((((hasDiscard) ? (1u) : (0u))) | (((hasReadOnly) ? (2u) : (0u))))) | (((hasNoOverwrite) ? (4u) : (0u))))) | (((poolIsDefault) ? (8u) : (0u))))) | (((isDynamic) ? (16u) : (0u))))) | (((isFullExtent) ? (32u) : (0u)))));
 }
 
 // Maps (hasDiscard, hasReadOnly, hasNoOverwrite, hasDoNotWait, poolIsDefault,
 // isDynamic, allowDiscard) to a 7-bit Fin 128 table index (R-VERIF-20.6).
-[[nodiscard]] inline constexpr std::uint32_t d3d9BufferLockSanitizeTableIndex(
-    bool hasDiscard, bool hasReadOnly, bool hasNoOverwrite, bool hasDoNotWait,
-    bool poolIsDefault, bool isDynamic, bool allowDiscard) noexcept {
-  return (hasDiscard ? 1u : 0u) | (hasReadOnly ? 2u : 0u) | (hasNoOverwrite ? 4u : 0u) |
-         (hasDoNotWait ? 8u : 0u) | (poolIsDefault ? 16u : 0u) | (isDynamic ? 32u : 0u) |
-         (allowDiscard ? 64u : 0u);
+// @lean-extracted: Dxmt9Semantics.StateFormat.d3d9BufferLockSanitizeTableIndex
+[[nodiscard]] inline constexpr std::uint32_t d3d9BufferLockSanitizeTableIndex(bool hasDiscard, bool hasReadOnly, bool hasNoOverwrite, bool hasDoNotWait, bool poolIsDefault, bool isDynamic, bool allowDiscard) noexcept {
+  return static_cast<std::uint32_t>(((((((((((((((hasDiscard) ? (1u) : (0u))) | (((hasReadOnly) ? (2u) : (0u))))) | (((hasNoOverwrite) ? (4u) : (0u))))) | (((hasDoNotWait) ? (8u) : (0u))))) | (((poolIsDefault) ? (16u) : (0u))))) | (((isDynamic) ? (32u) : (0u))))) | (((allowDiscard) ? (64u) : (0u)))));
 }
 
 // Proved D3DPOOL_DEFAULT texture/volume lockability gate (R-VERIF-20.7).
-[[nodiscard]] inline constexpr bool defaultPoolTextureLockAllowed(
-    bool isExtended, bool poolIsDefault, bool isDynamic) noexcept {
-  return isExtended || !poolIsDefault || isDynamic;
+// @lean-extracted: Dxmt9Semantics.StateFormat.semD3d9DefaultPoolTextureLockAllowed
+[[nodiscard]] inline constexpr bool defaultPoolTextureLockAllowed(bool isExtended, bool poolIsDefault, bool isDynamic) noexcept {
+  return ((((isExtended) || ((!(poolIsDefault))))) || (isDynamic));
 }
 
 inline constexpr std::array<LockFlagTableEntry, 16> kD3d9LockFlagTable = {{

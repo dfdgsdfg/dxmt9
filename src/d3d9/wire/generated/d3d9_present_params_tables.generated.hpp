@@ -19,79 +19,93 @@ enum class PresentValidationResult : std::uint8_t {
   MultisampleQualityWithoutType = 6u,
 };
 
-[[nodiscard]] inline constexpr bool isValidPresentationIntervalRaw(
-    std::uint32_t interval) noexcept {
-  switch (interval) {
-    case 0x00000000u:  // D3DPRESENT_INTERVAL_DEFAULT
-    case 0x00000001u:  // D3DPRESENT_INTERVAL_ONE
-    case 0x00000002u:  // D3DPRESENT_INTERVAL_TWO
-    case 0x00000004u:  // D3DPRESENT_INTERVAL_THREE
-    case 0x00000008u:  // D3DPRESENT_INTERVAL_FOUR
-    case 0x80000000u:  // D3DPRESENT_INTERVAL_IMMEDIATE
-      return true;
-    default:
-      return false;
+// @lean-extracted: Dxmt9Semantics.PresentParams.isValidPresentationIntervalRaw
+[[nodiscard]] inline constexpr bool isValidPresentationIntervalRaw(std::uint32_t interval) noexcept {
+  return ((((((((((((interval) == (0u))) || (((interval) == (1u))))) || (((interval) == (2u))))) || (((interval) == (4u))))) || (((interval) == (8u))))) || (((interval) == (2147483648u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.PresentParams.isValidSwapEffect
+[[nodiscard]] inline constexpr bool isValidSwapEffect(std::uint32_t swapEffect, bool extended) noexcept {
+  return ((((((((swapEffect) == (1u))) || (((swapEffect) == (2u))))) || (((swapEffect) == (3u))))) || (((extended) && (((swapEffect) == (5u))))));
+}
+
+// @lean-extracted: Dxmt9Semantics.PresentParams.normalizeBackBufferCount
+[[nodiscard]] inline constexpr std::uint32_t normalizeBackBufferCount(std::uint32_t rawCount) noexcept {
+  if ((rawCount) == (0u)) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    return static_cast<std::uint32_t>(rawCount);
   }
-}
-
-[[nodiscard]] inline constexpr bool isValidSwapEffect(
-    std::uint32_t swapEffect, bool extended) noexcept {
-  return swapEffect == 1u /* DISCARD */ || swapEffect == 2u /* FLIP */ ||
-         swapEffect == 3u /* COPY */ || (extended && swapEffect == 5u /* FLIPEX */);
-}
-
-[[nodiscard]] inline constexpr std::uint32_t normalizeBackBufferCount(
-    std::uint32_t rawCount) noexcept {
-  return rawCount == 0u ? 1u : rawCount;
 }
 
 // Proved extraFrontbuffer adjustment preserving D3DSWAPEFFECT_COPY <= 1 (R-VERIF-39.4).
-[[nodiscard]] inline constexpr std::uint32_t effectiveBackBufferCountWithExtraFrontbuffer(
-    std::uint32_t swapEffect, std::uint32_t count, bool extraFrontbuffer) noexcept {
-  return (extraFrontbuffer && swapEffect != 3u /* COPY */ && count < 3u) ? (count + 1u) : count;
+// @lean-extracted: Dxmt9Semantics.PresentParams.effectiveBackBufferCountWithExtraFrontbuffer
+[[nodiscard]] inline constexpr std::uint32_t effectiveBackBufferCountWithExtraFrontbuffer(std::uint32_t swapEffect, std::uint32_t count, bool extraFrontbuffer) noexcept {
+  if ((((extraFrontbuffer) && (((swapEffect) != (3u))))) && (((count) < (3u)))) {
+    return static_cast<std::uint32_t>(((count) + (1u)));
+  } else {
+    return static_cast<std::uint32_t>(count);
+  }
 }
 
 // Proved D3D9Ex SetMaximumFrameLatency contract (R-VERIF-39.5): 0 -> 3, 1..30 -> req, >30 -> nullopt.
-[[nodiscard]] inline constexpr std::optional<std::uint32_t> normalizeMaxFrameLatency(
-    std::uint32_t requested) noexcept {
-  if (requested > 30u) return std::nullopt;
-  return requested == 0u ? 3u : requested;
+// @lean-extracted: Dxmt9Semantics.PresentParams.normalizeMaxFrameLatency
+[[nodiscard]] inline constexpr std::optional<std::uint32_t> normalizeMaxFrameLatency(std::uint32_t requested) noexcept {
+  if ((requested) > (30u)) {
+    return std::nullopt;
+  } else {
+    if ((requested) == (0u)) {
+      return std::optional<std::uint32_t>{static_cast<std::uint32_t>(3u)};
+    } else {
+      return std::optional<std::uint32_t>{static_cast<std::uint32_t>(requested)};
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr PresentValidationResult validatePresentParameters(
-    std::uint32_t swapEffect, std::uint32_t backBufferCount,
-    std::uint32_t presentationInterval, std::uint32_t multiSampleType,
-    std::uint32_t multiSampleQuality, bool extended) noexcept {
-  if (!isValidSwapEffect(swapEffect, extended)) {
+// @lean-extracted: Dxmt9Semantics.PresentParams.validatePresentParametersFlat
+[[nodiscard]] inline constexpr PresentValidationResult validatePresentParameters(std::uint32_t swapEffect, std::uint32_t backBufferCount, std::uint32_t presentationInterval, std::uint32_t multiSampleType, std::uint32_t multiSampleQuality, bool extended) noexcept {
+  if (!(isValidSwapEffect(swapEffect, extended))) {
     return PresentValidationResult::InvalidSwapEffect;
+  } else {
+    if ((backBufferCount) > (((extended) ? (30u) : (3u)))) {
+      return PresentValidationResult::BackBufferCountExceeded;
+    } else {
+      if ((((swapEffect) == (3u))) && (((backBufferCount) > (1u)))) {
+        return PresentValidationResult::CopySwapBackBufferLimit;
+      } else {
+        if (!(isValidPresentationIntervalRaw(presentationInterval))) {
+          return PresentValidationResult::InvalidPresentationInterval;
+        } else {
+          if ((((multiSampleType) != (0u))) && (((swapEffect) != (1u)))) {
+            return PresentValidationResult::MultisampleRequiresDiscard;
+          } else {
+            if ((((multiSampleType) == (0u))) && (((multiSampleQuality) != (0u)))) {
+              return PresentValidationResult::MultisampleQualityWithoutType;
+            } else {
+              return PresentValidationResult::Ok;
+            }
+          }
+        }
+      }
+    }
   }
-  const std::uint32_t maxCount = extended ? 30u : 3u;
-  if (backBufferCount > maxCount) {
-    return PresentValidationResult::BackBufferCountExceeded;
-  }
-  if (swapEffect == 3u /* COPY */ && backBufferCount > 1u) {
-    return PresentValidationResult::CopySwapBackBufferLimit;
-  }
-  if (!isValidPresentationIntervalRaw(presentationInterval)) {
-    return PresentValidationResult::InvalidPresentationInterval;
-  }
-  if (multiSampleType != 0u && swapEffect != 1u /* DISCARD */) {
-    return PresentValidationResult::MultisampleRequiresDiscard;
-  }
-  if (multiSampleType == 0u && multiSampleQuality != 0u) {
-    return PresentValidationResult::MultisampleQualityWithoutType;
-  }
-  return PresentValidationResult::Ok;
 }
 
-[[nodiscard]] inline constexpr bool validateResetExMode(
-    bool windowed, bool hasMode, std::uint32_t modeSize, std::uint32_t expectedModeSize,
-    std::uint32_t modeW, std::uint32_t modeH, std::uint32_t ppW,
-    std::uint32_t ppH) noexcept {
-  if (hasMode && modeSize != expectedModeSize) return false;
-  if (windowed == hasMode) return false;
-  if (hasMode && (modeW != ppW || modeH != ppH)) return false;
-  return true;
+// @lean-extracted: Dxmt9Semantics.PresentParams.validateResetExMode
+[[nodiscard]] inline constexpr bool validateResetExMode(bool windowed, bool hasMode, std::uint32_t modeSize, std::uint32_t expectedModeSize, std::uint32_t modeW, std::uint32_t modeH, std::uint32_t ppW, std::uint32_t ppH) noexcept {
+  if ((hasMode) && (((modeSize) != (expectedModeSize)))) {
+    return false;
+  } else {
+    if ((windowed) == (hasMode)) {
+      return false;
+    } else {
+      if ((hasMode) && (((((modeW) != (ppW))) || (((modeH) != (ppH)))))) {
+        return false;
+      } else {
+        return true;
+      }
+    }
+  }
 }
 
 // Proved D3D9 row-major MultiplyTransform(state, pM): M_new = arg * cur
@@ -132,38 +146,60 @@ struct SceneStepResult {
   bool inScene = false;
 };
 
-[[nodiscard]] inline constexpr LifecycleOutcome queryCooperativeLevel(
-    bool isEx, DevicePhase phase) noexcept {
-  if (isEx) return LifecycleOutcome::Ok;
-  switch (phase) {
-    case DevicePhase::Active: return LifecycleOutcome::Ok;
-    case DevicePhase::Lost: return LifecycleOutcome::DeviceLost;
-    case DevicePhase::NotReset: return LifecycleOutcome::DeviceNotReset;
+// @lean-extracted: Dxmt9Semantics.DeviceLifecycle.queryCooperativeLevel
+[[nodiscard]] inline constexpr LifecycleOutcome queryCooperativeLevel(bool isEx, DevicePhase phase) noexcept {
+  if (isEx) {
+    return LifecycleOutcome::Ok;
+  } else {
+    switch (phase) {
+      case DevicePhase::Active:
+        return LifecycleOutcome::Ok;
+      case DevicePhase::Lost:
+        return LifecycleOutcome::DeviceLost;
+      case DevicePhase::NotReset:
+      default:
+        return LifecycleOutcome::DeviceNotReset;
+    }
   }
-  return LifecycleOutcome::DeviceLost;
 }
 
-[[nodiscard]] inline constexpr LifecycleOutcome queryCheckDeviceState(
-    DevicePhase phase, bool occluded) noexcept {
+// @lean-extracted: Dxmt9Semantics.DeviceLifecycle.queryCheckDeviceState
+[[nodiscard]] inline constexpr LifecycleOutcome queryCheckDeviceState(DevicePhase phase, bool occluded) noexcept {
   switch (phase) {
-    case DevicePhase::Lost: return LifecycleOutcome::DeviceLost;
-    case DevicePhase::NotReset: return LifecycleOutcome::DeviceNotReset;
     case DevicePhase::Active:
-      return occluded ? LifecycleOutcome::PresentOccluded : LifecycleOutcome::Ok;
+      if (occluded) {
+        return LifecycleOutcome::PresentOccluded;
+      } else {
+        return LifecycleOutcome::Ok;
+      }
+    case DevicePhase::Lost:
+      return LifecycleOutcome::DeviceLost;
+    case DevicePhase::NotReset:
+    default:
+      return LifecycleOutcome::DeviceNotReset;
   }
-  return LifecycleOutcome::DeviceLost;
 }
 
-[[nodiscard]] inline constexpr SceneStepResult stepSceneToggle(
-    bool isEx, DevicePhase phase, bool inScene, bool isBegin) noexcept {
-  const bool blocked = (phase == DevicePhase::Lost) || (!isEx && phase == DevicePhase::NotReset);
-  if (blocked) return SceneStepResult{LifecycleOutcome::DeviceLost, inScene};
-  if (isBegin) {
-    return inScene ? SceneStepResult{LifecycleOutcome::InvalidCall, true}
-                   : SceneStepResult{LifecycleOutcome::Ok, true};
+// @lean-extracted: Dxmt9Semantics.DeviceLifecycle.stepSceneToggle
+[[nodiscard]] inline constexpr SceneStepResult stepSceneToggle(bool isEx, DevicePhase phase, bool inScene, bool isBegin) noexcept {
+  const auto blocked_0 = (((phase) == DevicePhase::Active) ? (false) : ((((phase) == DevicePhase::Lost) ? (true) : ((!(isEx))))));
+  if (blocked_0) {
+    return SceneStepResult{static_cast<LifecycleOutcome>(LifecycleOutcome::DeviceLost), static_cast<bool>(inScene)};
+  } else {
+    if (isBegin) {
+      if (inScene) {
+        return SceneStepResult{static_cast<LifecycleOutcome>(LifecycleOutcome::InvalidCall), static_cast<bool>(true)};
+      } else {
+        return SceneStepResult{static_cast<LifecycleOutcome>(LifecycleOutcome::Ok), static_cast<bool>(true)};
+      }
+    } else {
+      if (inScene) {
+        return SceneStepResult{static_cast<LifecycleOutcome>(LifecycleOutcome::Ok), static_cast<bool>(false)};
+      } else {
+        return SceneStepResult{static_cast<LifecycleOutcome>(LifecycleOutcome::InvalidCall), static_cast<bool>(false)};
+      }
+    }
   }
-  return inScene ? SceneStepResult{LifecycleOutcome::Ok, false}
-                 : SceneStepResult{LifecycleOutcome::InvalidCall, false};
 }
 
 // @lean-extracted: Dxmt9Semantics.DeviceLifecycle.resetPoolDefaultBlocked
@@ -189,46 +225,85 @@ enum class WsiAdapterKind : std::uint8_t {
   Unavailable = 5u,
 };
 
-[[nodiscard]] inline constexpr WsiAdapterKind selectWsiAdapter(
-    bool hasUnixCallSurface, bool hasOwnedLayer, bool hasExtEscape,
-    bool hasLegacyMacdrv, bool headlessTarget) noexcept {
-  if (headlessTarget) return WsiAdapterKind::Headless;
-  if (hasUnixCallSurface) return WsiAdapterKind::WineSurfaceUnixCall;
-  if (hasOwnedLayer) return WsiAdapterKind::OwnedLayer;
-  if (hasExtEscape) return WsiAdapterKind::ExtEscape;
-  if (hasLegacyMacdrv) return WsiAdapterKind::LegacyMacdrv;
-  return WsiAdapterKind::Unavailable;
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.selectWsiAdapterFlat
+[[nodiscard]] inline constexpr WsiAdapterKind selectWsiAdapter(bool hasUnixCallSurface, bool hasOwnedLayer, bool hasExtEscape, bool hasLegacyMacdrv, bool headlessTarget) noexcept {
+  if (headlessTarget) {
+    return WsiAdapterKind::Headless;
+  } else {
+    if (hasUnixCallSurface) {
+      return WsiAdapterKind::WineSurfaceUnixCall;
+    } else {
+      if (hasOwnedLayer) {
+        return WsiAdapterKind::OwnedLayer;
+      } else {
+        if (hasExtEscape) {
+          return WsiAdapterKind::ExtEscape;
+        } else {
+          if (hasLegacyMacdrv) {
+            return WsiAdapterKind::LegacyMacdrv;
+          } else {
+            return WsiAdapterKind::Unavailable;
+          }
+        }
+      }
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr std::uint32_t selectCurrentSurfaceProtocolOrd(
-    bool escapeQuerySupported, bool legacyQualified) noexcept {
-  if (escapeQuerySupported) return 1u;
-  return legacyQualified ? 2u : 0u;
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.selectCurrentSurfaceProtocol
+[[nodiscard]] inline constexpr std::uint32_t selectCurrentSurfaceProtocolOrd(bool escapeQuerySupported, bool legacyQualified) noexcept {
+  if (escapeQuerySupported) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    if (legacyQualified) {
+      return static_cast<std::uint32_t>(2u);
+    } else {
+      return static_cast<std::uint32_t>(0u);
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr bool validWsiAdoptionCandidate(
-    std::uint32_t protocolOrd, std::uint64_t hwnd, std::uint64_t surfaceToken,
-    std::uint64_t layerToken, bool releaseAttempted) noexcept {
-  if (releaseAttempted) return false;
-  if (protocolOrd == 1u) return hwnd != 0u && surfaceToken != 0u && layerToken != 0u;
-  if (protocolOrd == 2u) return hwnd != 0u && surfaceToken == 0u && layerToken == 0u;
-  if (protocolOrd == 3u) return surfaceToken == 0u && layerToken == 0u;
-  return false;
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.validWsiAdoptionCandidate
+[[nodiscard]] inline constexpr bool validWsiAdoptionCandidate(std::uint32_t protocolOrd, std::uint64_t hwnd, std::uint64_t surfaceToken, std::uint64_t layerToken, bool releaseAttempted) noexcept {
+  if (releaseAttempted) {
+    return false;
+  } else {
+    if ((protocolOrd) == (1ull)) {
+      return ((((((hwnd) != (0ull))) && (((surfaceToken) != (0ull))))) && (((layerToken) != (0ull))));
+    } else {
+      if ((protocolOrd) == (2ull)) {
+        return ((((((hwnd) != (0ull))) && (((surfaceToken) == (0ull))))) && (((layerToken) == (0ull))));
+      } else {
+        if ((protocolOrd) == (3ull)) {
+          return ((((surfaceToken) == (0ull))) && (((layerToken) == (0ull))));
+        } else {
+          return false;
+        }
+      }
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr bool validWsiPresenterRestore(
-    std::uint32_t protocolOrd, std::uint64_t hwnd, std::uint64_t layerToken) noexcept {
-  if (protocolOrd == 3u) return layerToken == 0u;
-  if (hwnd == 0u) return false;
-  if (protocolOrd == 1u) return layerToken != 0u;
-  return protocolOrd == 2u && layerToken == 0u;
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.validWsiPresenterRestore
+[[nodiscard]] inline constexpr bool validWsiPresenterRestore(std::uint32_t protocolOrd, std::uint64_t hwnd, std::uint64_t layerToken) noexcept {
+  if ((protocolOrd) == (3ull)) {
+    return ((layerToken) == (0ull));
+  } else {
+    if ((hwnd) == (0ull)) {
+      return false;
+    } else {
+      if ((protocolOrd) == (1ull)) {
+        return ((layerToken) != (0ull));
+      } else {
+        return ((((protocolOrd) == (2ull))) && (((layerToken) == (0ull))));
+      }
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr bool canAttemptWsiWineRelease(
-    std::uint32_t protocolOrd, std::uint64_t surfaceToken, bool hasAcquisitionDc,
-    bool unixQuiescent, bool releaseAttempted) noexcept {
-  return protocolOrd == 1u && surfaceToken != 0u && hasAcquisitionDc && unixQuiescent &&
-         !releaseAttempted;
+// @lean-extracted: Dxmt9Semantics.WsiLifecycle.canAttemptWsiWineRelease
+[[nodiscard]] inline constexpr bool canAttemptWsiWineRelease(std::uint32_t protocolOrd, std::uint64_t surfaceToken, bool hasAcquisitionDc, bool unixQuiescent, bool releaseAttempted) noexcept {
+  return ((((((((((protocolOrd) == (1ull))) && (((surfaceToken) != (0ull))))) && (hasAcquisitionDc))) && (unixQuiescent))) && ((!(releaseAttempted))));
 }
 
 // F-WSI-1.3: Primary & additional SwapChain Present DirectWire routing.

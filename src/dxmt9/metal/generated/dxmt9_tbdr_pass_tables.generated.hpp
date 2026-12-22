@@ -14,9 +14,9 @@ namespace dxmt9::direct_wire::generated {
 
 // @lean-extracted: Dxmt9Semantics.DrawIndexedBounds.indexedTrianglesFit
 [[nodiscard]] inline constexpr bool indexedTrianglesFit(std::uint32_t primitives, std::uint32_t first, std::uint64_t ibBytes, bool wide) noexcept {
-  const auto count_0 = ((3ull) * (primitives));
+  const auto count_0 = (static_cast<std::uint64_t>(3ull) * static_cast<std::uint64_t>(primitives));
   const auto elemBytes_1 = ((wide) ? (4ull) : (2ull));
-  return ((((((count_0) != (0ull))) && (((count_0) <= (4294967295ull))))) && (((((((first) + (count_0))) * (elemBytes_1))) <= (ibBytes))));
+  return ((((((count_0) != (0ull))) && (((count_0) <= (4294967295ull))))) && ((((static_cast<std::uint64_t>((static_cast<std::uint64_t>(first) + static_cast<std::uint64_t>(count_0))) * static_cast<std::uint64_t>(elemBytes_1))) <= (ibBytes))));
 }
 
 // @lean-extracted: Dxmt9Semantics.DrawIndexedBounds.resolveDrawInstanceCount

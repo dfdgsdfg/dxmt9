@@ -403,4 +403,17 @@ theorem metalfx_spatial_fallback_when_ineligible (srcW srcH dstW dstH : Nat) (g 
     metalFxSpatialEligible true true srcW srcH dstW dstH true = false := by
   simp [metalFxSpatialEligible]
 
+def selectWsiAdapterFlat
+    (hasUnixCallSurface hasOwnedLayer hasExtEscape hasLegacyMacdrv headlessTarget : Bool) :
+    WsiAdapter :=
+  selectWsiAdapter
+    { hasUnixCallSurface, hasOwnedLayer, hasExtEscape, hasLegacyMacdrv, unixlibLoaded := false }
+    headlessTarget
+
+theorem selectWsiAdapterFlat_eq (caps : WsiRuntimeCaps) (headless : Bool) :
+    selectWsiAdapterFlat caps.hasUnixCallSurface caps.hasOwnedLayer
+      caps.hasExtEscape caps.hasLegacyMacdrv headless = selectWsiAdapter caps headless := by
+  cases caps
+  rfl
+
 end Dxmt9Semantics.WsiLifecycle

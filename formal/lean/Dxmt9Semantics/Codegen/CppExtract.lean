@@ -436,6 +436,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
+      if ctx.opts.wideUint64 && !s then
+        return s!"(static_cast<std::uint64_t>({a}) + static_cast<std::uint64_t>({b}))"
       return s!"(({a}) + ({b}))"
     if fn == ``Nat.succ && args.size == 1 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
@@ -444,6 +446,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
     if fn == ``Nat.add && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
       let b ← compileExpr ctx (fuel - 1) false args[1]!
+      if ctx.opts.wideUint64 then
+        return s!"(static_cast<std::uint64_t>({a}) + static_cast<std::uint64_t>({b}))"
       return s!"(({a}) + ({b}))"
     if fn == ``Int.add && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) true args[0]!
@@ -471,10 +475,14 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
+      if ctx.opts.wideUint64 && !s then
+        return s!"(static_cast<std::uint64_t>({a}) * static_cast<std::uint64_t>({b}))"
       return s!"(({a}) * ({b}))"
     if fn == ``Nat.mul && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
       let b ← compileExpr ctx (fuel - 1) false args[1]!
+      if ctx.opts.wideUint64 then
+        return s!"(static_cast<std::uint64_t>({a}) * static_cast<std::uint64_t>({b}))"
       return s!"(({a}) * ({b}))"
     if fn == ``HDiv.hDiv && args.size == 6 then
       let s := isSignedLeanType args[2]!
@@ -874,6 +882,7 @@ declare_syntax_cat dxmt9CppClause
 syntax "using" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
 syntax "ctors" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
 syntax "structs" "(" dxmt9CppStructEntry,* ")" : dxmt9CppClause
+syntax "wide64" : dxmt9CppClause
 
 syntax "dxmt9_cpp_fn%" ident "as" str "(" dxmt9CppParam,* ")" "->" str dxmt9CppClause* : term
 
@@ -917,6 +926,7 @@ elab_rules : term
     let mut callMap : List (Name × String) := []
     let mut ctorMap : List (Name × String) := []
     let mut structMap : List (Name × String × List String) := []
+    let mut wideUint64 := false
     for clause in clauses do
       match clause with
       | `(dxmt9CppClause| using ( $entries,* )) =>
@@ -925,9 +935,11 @@ elab_rules : term
         ctorMap := ctorMap ++ (← parseMapEntries entries.getElems)
       | `(dxmt9CppClause| structs ( $entries,* )) =>
         structMap := structMap ++ (← parseStructEntries entries.getElems)
+      | `(dxmt9CppClause| wide64) =>
+        wideUint64 := true
       | _ => throwUnsupportedSyntax
     let extracted ← extractCppFunction leanName cppName.getString params retTy.getString
-      { callMap, ctorMap, structMap }
+      { callMap, ctorMap, structMap, wideUint64 }
     return mkStrLit extracted
 
 end Dxmt9Semantics.Codegen.CppExtract

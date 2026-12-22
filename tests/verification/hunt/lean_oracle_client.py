@@ -129,6 +129,13 @@ class LeanOracleClient:
         except Exception:
             proc.kill()
             proc.wait(timeout=5)
+        finally:
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
 
     def __enter__(self) -> "LeanOracleClient":
         self.start()

@@ -632,4 +632,40 @@ theorem default_pool_vidmem_probe_bounded_termination
     simp [allowsDefaultPoolVidmemAlloc, hZero]
     omega
 
+-- ============================================================================
+-- Track 3a: MANAGED Texture CPU Mirror Release Policy (30a7042d)
+-- ============================================================================
+
+def kMinManagedMirrorReleaseBytes : Nat := 16384
+
+def canReleaseManagedCpuMirror
+    (isManaged formatEligible isShared backendSupports locked : Bool)
+    (lockCount : Nat) (isLow4GBPromoted : Bool) (byteSize : Nat) : Bool :=
+  isManaged && formatEligible && !isShared && backendSupports &&
+  !locked && lockCount <= 1 && !isLow4GBPromoted &&
+  byteSize >= kMinManagedMirrorReleaseBytes
+
+theorem managed_mirror_preserved_on_repeated_lock
+    (isM fmtE isSh bk lck low4 : Bool) (cnt sz : Nat) (h : cnt > 1) :
+    canReleaseManagedCpuMirror isM fmtE isSh bk lck cnt low4 sz = false := by
+  unfold canReleaseManagedCpuMirror
+  have hle : (decide (cnt ≤ 1)) = false := by
+    simp [show ¬(cnt ≤ 1) by omega]
+  simp [hle]
+
+theorem managed_mirror_preserved_below_16k
+    (isM fmtE isSh bk lck low4 : Bool) (cnt sz : Nat) (h : sz < 16384) :
+    canReleaseManagedCpuMirror isM fmtE isSh bk lck cnt low4 sz = false := by
+  unfold canReleaseManagedCpuMirror kMinManagedMirrorReleaseBytes
+  have hge : (decide (sz ≥ 16384)) = false := by
+    simp [show ¬(sz ≥ 16384) by omega]
+  simp [hge]
+
+theorem managed_mirror_preserved_when_shared_or_low4gb
+    (isM fmtE bk lck : Bool) (cnt sz : Nat) :
+    canReleaseManagedCpuMirror isM fmtE true bk lck cnt false sz = false ∧
+    canReleaseManagedCpuMirror isM fmtE false bk lck cnt true sz = false := by
+  unfold canReleaseManagedCpuMirror
+  simp
+
 end Dxmt9Semantics.ComOwnershipVram

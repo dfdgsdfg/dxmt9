@@ -82,12 +82,12 @@ void HeapManager::init(metal_base::MtlDeviceRef device,
 }
 
 std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core::Pool pool,
-                                                       u32 usage) const noexcept {
+                                                       u32 usage, bool isShared) const noexcept {
   if (!initialized_.load(std::memory_order_acquire)) {
     return std::nullopt;
   }
   const std::uint8_t fam = pipeline::generated::classifyTextureHeapFamily(
-      footprintBytes, static_cast<std::uint32_t>(pool), usage);
+      footprintBytes, static_cast<std::uint32_t>(pool), usage, isShared);
   if (fam == 0xFFu) {
     return std::nullopt;
   }
@@ -241,7 +241,9 @@ metal_base::MtlTextureHandle HeapManager::allocTexture(HeapFamily f, metal_base:
     return {};
   }
   auto& family = familyRef(f);
-  if (storageModeOf(info.options) != storageModeOf(family.storageOptions)) {
+  if (!pipeline::generated::heapStorageModeCompatible(
+          static_cast<std::uint32_t>(storageModeOf(family.storageOptions)),
+          static_cast<std::uint32_t>(storageModeOf(info.options)))) {
     perf::countHeapAllocFailure();
     return {};
   }

@@ -345,17 +345,15 @@ theorem uma_direct_upload_layout_agrees_with_core (d3dFmt width height : Nat)
     across PE `CreateRenderTarget`, `CreateDepthStencilSurface`, `StretchRect`,
     and `Clear` (replaces 4 hand-written format lists). -/
 def isDepthStencilD3dFormat (d3dFmt : Nat) : Bool :=
-  match d3dFmt with
-  | 70 | 71 | 73 | 75 | 77 | 79 | 80 | 82 | 83 | 84
-  | 909198916 | 875710020 | 1515474505 => true  -- D16_L, D32, D15S1, D24S8, D24X8, D24X4S4, D16, D32F_L, D24FS8, D32_L, DF16, DF24, INTZ
-  | _ => false
+  d3dFmt == 70 || d3dFmt == 71 || d3dFmt == 73 || d3dFmt == 75 ||
+  d3dFmt == 77 || d3dFmt == 79 || d3dFmt == 80 || d3dFmt == 82 ||
+  d3dFmt == 83 || d3dFmt == 84 || d3dFmt == 909198916 ||
+  d3dFmt == 875710020 || d3dFmt == 1515474505
 
 /-- Raw `D3DFORMAT` stencil-aspect classification for `IDirect3DDevice9::Clear`
     (`D3DCLEAR_STENCIL`). -/
 def hasStencilD3dFormat (d3dFmt : Nat) : Bool :=
-  match d3dFmt with
-  | 73 | 75 | 79 | 83 | 1515474505 => true  -- D15S1, D24S8, D24X4S4, D24FS8, INTZ
-  | _ => false
+  d3dFmt == 73 || d3dFmt == 75 || d3dFmt == 79 || d3dFmt == 83 || d3dFmt == 1515474505
 
 /-- **R-VERIF-34.3**: Every stencil-bearing D3D9 format is a depth-stencil format
     and has a valid entry in `lookupD3d9FormatLayout`. -/
@@ -364,7 +362,41 @@ theorem stencil_format_implies_depth_format (fmt : Nat) :
       isDepthStencilD3dFormat fmt = true ∧ (lookupD3d9FormatLayout fmt).isSome = true := by
   intro h
   unfold hasStencilD3dFormat at h
-  split at h <;> try contradiction
-  all_goals decide
+  simp only [Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with (((rfl | rfl) | rfl) | rfl) | rfl <;> decide
+
+def mipDimensionU32 (dim level : Nat) : Nat :=
+  if level >= 32 then 1
+  else
+    let shifted := dim >>> level
+    if shifted == 0 then 1 else shifted
+
+theorem mipDimensionU32_ge_one (dim level : Nat) :
+    mipDimensionU32 dim level ≥ 1 := by
+  unfold mipDimensionU32
+  split
+  · omega
+  · dsimp only
+    by_cases h : (dim >>> level == 0) = true
+    · simp [h]
+    · have hne : dim >>> level ≠ 0 := fun hz => h (by simp [hz])
+      simp only [h, Bool.false_eq_true, ↓reduceIte]
+      exact Nat.pos_of_ne_zero hne
+
+def lockSubrectByteOffsetFlat
+    (blockWidth blockHeight blockBytes width height pitch left top : Nat) : Nat :=
+  if width == 0 || height == 0 || blockWidth == 0 || blockHeight == 0 then 0
+  else
+    let bx := min left (width - 1) / blockWidth
+    let by_ := min top (height - 1) / blockHeight
+    by_ * pitch + bx * blockBytes
+
+theorem lockSubrectByteOffsetFlat_eq
+    (info : FormatLayoutInfo) (width height pitch left top : Nat) :
+    lockSubrectByteOffsetFlat info.blockWidth info.blockHeight info.blockBytes
+      width height pitch left top =
+    lockSubrectByteOffset info width height pitch left top := by
+  unfold lockSubrectByteOffsetFlat lockSubrectByteOffset
+  simp [Bool.or_comm, Bool.or_left_comm]
 
 end Dxmt9Semantics.FormatLayout

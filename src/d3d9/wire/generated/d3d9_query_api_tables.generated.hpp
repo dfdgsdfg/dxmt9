@@ -91,50 +91,89 @@ inline constexpr std::array<bool, 24> kQuerySupportsBeginTable = {
   false,
 };
 
+// @lean-extracted: Dxmt9Semantics.QueryApi.queryDataSize
 [[nodiscard]] inline constexpr std::uint32_t queryDataSize(std::uint32_t rawType) noexcept {
-  return rawType < kQueryDataSizeTable.size() ? kQueryDataSizeTable[rawType] : 0u;
+  if ((rawType) == (4u)) {
+    return static_cast<std::uint32_t>(16u);
+  } else {
+    if ((rawType) == (8u)) {
+      return static_cast<std::uint32_t>(4u);
+    } else {
+      if ((rawType) == (9u)) {
+        return static_cast<std::uint32_t>(4u);
+      } else {
+        if ((rawType) == (10u)) {
+          return static_cast<std::uint32_t>(8u);
+        } else {
+          if ((rawType) == (11u)) {
+            return static_cast<std::uint32_t>(4u);
+          } else {
+            if ((rawType) == (12u)) {
+              return static_cast<std::uint32_t>(8u);
+            } else {
+              return static_cast<std::uint32_t>(0u);
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
+// @lean-extracted: Dxmt9Semantics.QueryApi.queryTypeSupported
 [[nodiscard]] inline constexpr bool queryTypeSupported(std::uint32_t rawType) noexcept {
-  return queryDataSize(rawType) > 0u;
+  return ((queryDataSize(rawType)) > (0u));
 }
 
+// @lean-extracted: Dxmt9Semantics.QueryApi.querySupportsBegin
 [[nodiscard]] inline constexpr bool querySupportsBegin(std::uint32_t rawType) noexcept {
-  return rawType < kQuerySupportsBeginTable.size() && kQuerySupportsBeginTable[rawType];
+  return ((((rawType) == (9u))) || (((rawType) == (11u))));
 }
 
-[[nodiscard]] inline constexpr QueryApiStepResult stepQueryApi(
-    std::uint32_t rawType, QueryApiPhase phase, std::uint32_t rawFlags) noexcept {
-  if (!queryTypeSupported(rawType)) {
-    return QueryApiStepResult{QueryApiOutcome::NotAvailable, phase};
+// @lean-extracted: Dxmt9Semantics.QueryApi.stepQueryApi
+[[nodiscard]] inline constexpr QueryApiStepResult stepQueryApi(std::uint32_t rawType, QueryApiPhase phase, std::uint32_t rawFlags) noexcept {
+  if (!(queryTypeSupported(rawType))) {
+    return QueryApiStepResult{static_cast<QueryApiOutcome>(QueryApiOutcome::NotAvailable), static_cast<QueryApiPhase>(phase)};
+  } else {
+    if ((rawFlags) == (2u)) {
+      if (querySupportsBegin(rawType)) {
+        return QueryApiStepResult{static_cast<QueryApiOutcome>(QueryApiOutcome::Ok), static_cast<QueryApiPhase>(QueryApiPhase::Building)};
+      } else {
+        return QueryApiStepResult{static_cast<QueryApiOutcome>(QueryApiOutcome::InvalidCall), static_cast<QueryApiPhase>(phase)};
+      }
+    } else {
+      if ((rawFlags) == (1u)) {
+        return QueryApiStepResult{static_cast<QueryApiOutcome>(QueryApiOutcome::Ok), static_cast<QueryApiPhase>(QueryApiPhase::Issued)};
+      } else {
+        return QueryApiStepResult{static_cast<QueryApiOutcome>(QueryApiOutcome::InvalidCall), static_cast<QueryApiPhase>(phase)};
+      }
+    }
   }
-  if (rawFlags == 2u) {
-    return querySupportsBegin(rawType)
-               ? QueryApiStepResult{QueryApiOutcome::Ok, QueryApiPhase::Building}
-               : QueryApiStepResult{QueryApiOutcome::InvalidCall, phase};
-  }
-  if (rawFlags == 1u) {
-    return QueryApiStepResult{QueryApiOutcome::Ok, QueryApiPhase::Issued};
-  }
-  return QueryApiStepResult{QueryApiOutcome::InvalidCall, phase};
 }
 
-[[nodiscard]] inline constexpr QueryGetDataDecision classifyQueryGetData(
-    QueryApiPhase phase, bool pDataNull, std::uint32_t size, std::uint32_t requiredSize,
-    std::uint32_t rawFlags, bool gpuReady) noexcept {
-  if (rawFlags > 1u) return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};
-  if (pDataNull && size > 0u) return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};
-  const std::uint32_t copyBytes = pDataNull ? 0u : (size < requiredSize ? size : requiredSize);
-  switch (phase) {
-    case QueryApiPhase::Signaled:
-      return QueryGetDataDecision{QueryApiOutcome::Ok, copyBytes};
-    case QueryApiPhase::Building:
-      return QueryGetDataDecision{QueryApiOutcome::FalsePending, 0u};
-    case QueryApiPhase::Issued:
-      return gpuReady ? QueryGetDataDecision{QueryApiOutcome::Ok, copyBytes}
-                      : QueryGetDataDecision{QueryApiOutcome::FalsePending, 0u};
+// @lean-extracted: Dxmt9Semantics.QueryApi.classifyQueryGetData
+[[nodiscard]] inline constexpr QueryGetDataDecision classifyQueryGetData(QueryApiPhase phase, bool pDataNull, std::uint32_t size, std::uint32_t requiredSize, std::uint32_t rawFlags, bool gpuReady) noexcept {
+  if ((rawFlags) > (1u)) {
+    return QueryGetDataDecision{static_cast<QueryApiOutcome>(QueryApiOutcome::InvalidCall), static_cast<std::uint32_t>(0u)};
+  } else {
+    if ((pDataNull) && (((size) > (0u)))) {
+      return QueryGetDataDecision{static_cast<QueryApiOutcome>(QueryApiOutcome::InvalidCall), static_cast<std::uint32_t>(0u)};
+    } else {
+      switch (phase) {
+        case QueryApiPhase::Signaled:
+          return QueryGetDataDecision{static_cast<QueryApiOutcome>(QueryApiOutcome::Ok), static_cast<std::uint32_t>(((pDataNull) ? (0u) : (((size) < (requiredSize) ? (size) : (requiredSize)))))};
+        case QueryApiPhase::Building:
+          return QueryGetDataDecision{static_cast<QueryApiOutcome>(QueryApiOutcome::FalsePending), static_cast<std::uint32_t>(0u)};
+        case QueryApiPhase::Issued:
+        default:
+          if (gpuReady) {
+            return QueryGetDataDecision{static_cast<QueryApiOutcome>(QueryApiOutcome::Ok), static_cast<std::uint32_t>(((pDataNull) ? (0u) : (((size) < (requiredSize) ? (size) : (requiredSize)))))};
+          } else {
+            return QueryGetDataDecision{static_cast<QueryApiOutcome>(QueryApiOutcome::FalsePending), static_cast<std::uint32_t>(0u)};
+          }
+      }
+    }
   }
-  return QueryGetDataDecision{QueryApiOutcome::InvalidCall, 0u};
 }
 
 // @lean-extracted: Dxmt9Semantics.QueryApi.queryAllowsImmediateCompletion

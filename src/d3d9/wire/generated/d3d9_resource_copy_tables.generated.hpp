@@ -48,11 +48,19 @@ inline constexpr std::array<std::array<std::array<bool, 4>, 4>, 4> kCopyOpPoolVa
     }},
 }};
 
-[[nodiscard]] inline constexpr bool isCopyOpPoolPairValid(
-    CopyOpKind op, std::uint32_t srcPool, std::uint32_t dstPool) noexcept {
-  const auto opIdx = static_cast<std::size_t>(op);
-  if (opIdx >= 4u || srcPool >= 4u || dstPool >= 4u) return false;
-  return kCopyOpPoolValidTable[opIdx][srcPool][dstPool];
+// @lean-extracted: Dxmt9Semantics.ResourceCopy.isCopyOpPoolPairValidOrd
+[[nodiscard]] inline constexpr bool isCopyOpPoolPairValid(CopyOpKind op, std::uint32_t srcPool, std::uint32_t dstPool) noexcept {
+  switch (op) {
+    case CopyOpKind::UpdateTexture:
+      return ((((srcPool) == (2u))) && (((dstPool) == (0u))));
+    case CopyOpKind::UpdateSurface:
+      return ((((srcPool) == (2u))) && (((dstPool) == (0u))));
+    case CopyOpKind::StretchRect:
+      return ((((srcPool) == (0u))) && (((dstPool) == (0u))));
+    case CopyOpKind::GetRenderTargetData:
+    default:
+      return ((((srcPool) == (0u))) && (((dstPool) == (2u))));
+  }
 }
 
 struct UpdateTextureMipPlan {
@@ -61,11 +69,18 @@ struct UpdateTextureMipPlan {
   std::uint32_t copyLevels = 0u;
 };
 
-[[nodiscard]] inline constexpr std::uint32_t mipDimClamped(
-    std::uint32_t base, std::uint32_t level) noexcept {
-  if (level >= 32u) return 1u;
-  const std::uint32_t v = base >> level;
-  return v > 0u ? v : 1u;
+// @lean-extracted: Dxmt9Semantics.ResourceCopy.mipDimClamped
+[[nodiscard]] inline constexpr std::uint32_t mipDimClamped(std::uint32_t base, std::uint32_t level) noexcept {
+  if ((level) >= (32u)) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    const auto v_0 = ((base) >> (level));
+    if ((v_0) > (0u)) {
+      return static_cast<std::uint32_t>(v_0);
+    } else {
+      return static_cast<std::uint32_t>(1u);
+    }
+  }
 }
 
 // Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3).
@@ -139,108 +154,238 @@ enum class ResourceCreateStatus : std::uint8_t {
   return levels;
 }
 
-[[nodiscard]] inline constexpr std::uint32_t seedTextureLevelCount(
-    std::uint32_t levels, std::uint32_t usage, std::uint32_t w, std::uint32_t h,
-    std::uint32_t d) noexcept {
-  if (levels != 0u) return levels;
-  if ((usage & 0x00000400u /* D3DUSAGE_AUTOGENMIPMAP */) != 0u) return 1u;
-  const std::uint32_t maxDim = std::max(w, std::max(h, d));
-  return fullMipLevelCount(maxDim);
-}
-
-[[nodiscard]] inline constexpr bool validateTextureLevels(
-    std::uint32_t minDim, std::uint32_t maxDim, std::uint32_t levels) noexcept {
-  if (minDim == 0u) return false;
-  if (levels != 0u && levels > fullMipLevelCount(maxDim)) return false;
-  return true;
-}
-
-[[nodiscard]] inline constexpr bool validateAutogenTexture(
-    std::uint32_t usage, std::uint32_t pool, std::uint32_t levels,
-    bool isVolume) noexcept {
-  if ((usage & 0x00000400u /* D3DUSAGE_AUTOGENMIPMAP */) == 0u) return true;
-  if (isVolume || pool == 2u /* SYSTEMMEM */ || pool == 3u /* SCRATCH */) return false;
-  return levels == 0u || levels == 1u;
-}
-
-[[nodiscard]] inline constexpr bool validateResourcePoolAndUsage(
-    ResourceKind kind, bool extended, std::uint32_t pool,
-    std::uint32_t usage) noexcept {
-  if (pool > 3u) return false;
-  if (extended && pool == 1u /* MANAGED */) return false;
-  const bool isRt = (usage & 0x00000001u) != 0u;
-  const bool isDs = (usage & 0x00000002u) != 0u;
-  const bool isDyn = (usage & 0x00000200u) != 0u;
-  const bool isAutogen = (usage & 0x00000400u) != 0u;
-  switch (kind) {
-    case ResourceKind::VertexBuffer:
-    case ResourceKind::IndexBuffer:
-      if (pool == 3u /* SCRATCH */) return false;
-      if (isRt || isDs || isAutogen) return false;
-      if (isDyn && pool == 1u /* MANAGED */) return false;
-      return true;
-    case ResourceKind::OffscreenPlainSurface:
-      return pool != 1u /* MANAGED */;
-    case ResourceKind::RenderTargetSurface:
-    case ResourceKind::DepthStencilSurface:
-      return pool == 0u /* DEFAULT */;
-    case ResourceKind::VolumeTexture:
-      if (isRt || isDs) return false;
-      if (isDyn && (pool == 1u || pool == 3u)) return false;
-      return true;
-    case ResourceKind::Texture2D:
-    case ResourceKind::CubeTexture:
-      if ((isRt || isDs) && pool != 0u) return false;
-      if ((isRt || isDs) && isDyn) return false;
-      if (isDyn && (pool == 1u || pool == 3u)) return false;
-      return true;
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.seedTextureLevelCount
+[[nodiscard]] inline constexpr std::uint32_t seedTextureLevelCount(std::uint32_t levels, std::uint32_t usage, std::uint32_t w, std::uint32_t h, std::uint32_t d) noexcept {
+  if ((levels) != (0u)) {
+    return static_cast<std::uint32_t>(levels);
+  } else {
+    if ((((usage) & (1024u))) != (0u)) {
+      return static_cast<std::uint32_t>(1u);
+    } else {
+      return static_cast<std::uint32_t>(fullMipLevelCount(((w) > (((h) > (d) ? (h) : (d))) ? (w) : (((h) > (d) ? (h) : (d))))));
+    }
   }
-  return false;
+}
+
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.validateTextureLevels
+[[nodiscard]] inline constexpr bool validateTextureLevels(std::uint32_t minDim, std::uint32_t maxDim, std::uint32_t levels) noexcept {
+  if ((minDim) == (0u)) {
+    return false;
+  } else {
+    if ((((levels) != (0u))) && (((levels) > (fullMipLevelCount(maxDim))))) {
+      return false;
+    } else {
+      return true;
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.validateAutogenTexture
+[[nodiscard]] inline constexpr bool validateAutogenTexture(std::uint32_t usage, std::uint32_t pool, std::uint32_t levels, bool isVolume) noexcept {
+  if ((((usage) & (1024u))) == (0u)) {
+    return true;
+  } else {
+    if ((((isVolume) || (((pool) == (2u))))) || (((pool) == (3u)))) {
+      return false;
+    } else {
+      return ((((levels) == (0u))) || (((levels) == (1u))));
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.validateResourcePoolAndUsage
+[[nodiscard]] inline constexpr bool validateResourcePoolAndUsage(ResourceKind kind, bool extended, std::uint32_t pool, std::uint32_t usage) noexcept {
+  if ((pool) > (3u)) {
+    return false;
+  } else {
+    if ((extended) && (((pool) == (1u)))) {
+      return false;
+    } else {
+      const auto isRt_0 = ((((usage) & (1u))) != (0u));
+      const auto isDs_1 = ((((usage) & (2u))) != (0u));
+      const auto isDyn_2 = ((((usage) & (512u))) != (0u));
+      const auto isAutogen_3 = ((((usage) & (1024u))) != (0u));
+      switch (kind) {
+        case ResourceKind::Texture2D:
+          if ((((isRt_0) || (isDs_1))) && (((pool) != (0u)))) {
+            return false;
+          } else {
+            if ((((isRt_0) || (isDs_1))) && (isDyn_2)) {
+              return false;
+            } else {
+              if ((isDyn_2) && (((((pool) == (1u))) || (((pool) == (3u)))))) {
+                return false;
+              } else {
+                return true;
+              }
+            }
+          }
+        case ResourceKind::VolumeTexture:
+          if ((isRt_0) || (isDs_1)) {
+            return false;
+          } else {
+            if ((isDyn_2) && (((((pool) == (1u))) || (((pool) == (3u)))))) {
+              return false;
+            } else {
+              return true;
+            }
+          }
+        case ResourceKind::CubeTexture:
+          if ((((isRt_0) || (isDs_1))) && (((pool) != (0u)))) {
+            return false;
+          } else {
+            if ((((isRt_0) || (isDs_1))) && (isDyn_2)) {
+              return false;
+            } else {
+              if ((isDyn_2) && (((((pool) == (1u))) || (((pool) == (3u)))))) {
+                return false;
+              } else {
+                return true;
+              }
+            }
+          }
+        case ResourceKind::VertexBuffer:
+          if ((pool) == (3u)) {
+            return false;
+          } else {
+            if ((((isRt_0) || (isDs_1))) || (isAutogen_3)) {
+              return false;
+            } else {
+              if ((isDyn_2) && (((pool) == (1u)))) {
+                return false;
+              } else {
+                return true;
+              }
+            }
+          }
+        case ResourceKind::IndexBuffer:
+          if ((pool) == (3u)) {
+            return false;
+          } else {
+            if ((((isRt_0) || (isDs_1))) || (isAutogen_3)) {
+              return false;
+            } else {
+              if ((isDyn_2) && (((pool) == (1u)))) {
+                return false;
+              } else {
+                return true;
+              }
+            }
+          }
+        case ResourceKind::OffscreenPlainSurface:
+          return ((pool) != (1u));
+        case ResourceKind::RenderTargetSurface:
+          return ((pool) == (0u));
+        case ResourceKind::DepthStencilSurface:
+        default:
+          return ((pool) == (0u));
+      }
+    }
+  }
 }
 
 // Proved RT/DS bind-time validation (F-CORE-1.5): intentionally independent
 // of the opposite attachment's MultiSampleType so MSAA <-> non-MSAA target
 // switches never deadlock.
-[[nodiscard]] inline constexpr bool validateRenderTargetBind(
-    std::uint32_t idx, bool hasSurf, std::uint32_t pool, std::uint32_t usage) noexcept {
-  if (idx >= 4u) return false;
-  if (idx == 0u && !hasSurf) return false;
-  if (!hasSurf) return true;
-  return pool == 0u /* DEFAULT */ && (usage & 0x00000001u /* RT */) != 0u &&
-         (usage & 0x00000002u /* DS */) == 0u;
-}
-
-[[nodiscard]] inline constexpr bool validateDepthStencilBind(
-    bool hasSurf, std::uint32_t pool, std::uint32_t usage) noexcept {
-  if (!hasSurf) return true;
-  return pool == 0u /* DEFAULT */ && (usage & 0x00000002u /* DS */) != 0u;
-}
-
-[[nodiscard]] inline constexpr ResourceCreateStatus validateSharedHandle(
-    ResourceKind kind, bool extended, bool hasHandle, std::uint32_t pool,
-    std::uint32_t levels) noexcept {
-  if (!hasHandle) return ResourceCreateStatus::Ok;
-  if (!extended) return ResourceCreateStatus::NotImpl;
-  switch (kind) {
-    case ResourceKind::VertexBuffer:
-    case ResourceKind::IndexBuffer:
-      return pool == 0u ? ResourceCreateStatus::Ok : ResourceCreateStatus::NotAvailable;
-    case ResourceKind::Texture2D:
-      if (pool == 2u) {
-        return levels == 1u ? ResourceCreateStatus::Ok : ResourceCreateStatus::InvalidCall;
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.validateRenderTargetBind
+[[nodiscard]] inline constexpr bool validateRenderTargetBind(std::uint32_t idx, bool hasSurf, std::uint32_t pool, std::uint32_t usage) noexcept {
+  if ((idx) >= (4u)) {
+    return false;
+  } else {
+    if ((((idx) == (0u))) && ((!(hasSurf)))) {
+      return false;
+    } else {
+      if (!(hasSurf)) {
+        return true;
+      } else {
+        return ((((((pool) == (0u))) && (((((usage) & (1u))) != (0u))))) && (((((usage) & (2u))) == (0u))));
       }
-      return pool == 0u ? ResourceCreateStatus::Ok : ResourceCreateStatus::InvalidCall;
-    case ResourceKind::VolumeTexture:
-    case ResourceKind::CubeTexture:
-      return pool == 0u ? ResourceCreateStatus::Ok : ResourceCreateStatus::InvalidCall;
-    case ResourceKind::OffscreenPlainSurface:
-      return (pool == 2u || pool == 0u) ? ResourceCreateStatus::Ok
-                                        : ResourceCreateStatus::InvalidCall;
-    case ResourceKind::RenderTargetSurface:
-    case ResourceKind::DepthStencilSurface:
-      return ResourceCreateStatus::Ok;
+    }
   }
-  return ResourceCreateStatus::InvalidCall;
+}
+
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.validateDepthStencilBind
+[[nodiscard]] inline constexpr bool validateDepthStencilBind(bool hasSurf, std::uint32_t pool, std::uint32_t usage) noexcept {
+  if (!(hasSurf)) {
+    return true;
+  } else {
+    return ((((pool) == (0u))) && (((((usage) & (2u))) != (0u))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.validateSharedHandle
+[[nodiscard]] inline constexpr ResourceCreateStatus validateSharedHandle(ResourceKind kind, bool extended, bool hasHandle, std::uint32_t pool, std::uint32_t levels) noexcept {
+  if (!(hasHandle)) {
+    return ResourceCreateStatus::Ok;
+  } else {
+    if (!(extended)) {
+      return ResourceCreateStatus::NotImpl;
+    } else {
+      switch (kind) {
+        case ResourceKind::Texture2D:
+          if ((pool) == (2u)) {
+            if ((levels) == (1u)) {
+              return ResourceCreateStatus::Ok;
+            } else {
+              return ResourceCreateStatus::InvalidCall;
+            }
+          } else {
+            if ((pool) == (0u)) {
+              return ResourceCreateStatus::Ok;
+            } else {
+              return ResourceCreateStatus::InvalidCall;
+            }
+          }
+        case ResourceKind::VolumeTexture:
+          if ((pool) == (0u)) {
+            return ResourceCreateStatus::Ok;
+          } else {
+            return ResourceCreateStatus::InvalidCall;
+          }
+        case ResourceKind::CubeTexture:
+          if ((pool) == (0u)) {
+            return ResourceCreateStatus::Ok;
+          } else {
+            return ResourceCreateStatus::InvalidCall;
+          }
+        case ResourceKind::VertexBuffer:
+          if ((pool) != (0u)) {
+            return ResourceCreateStatus::NotAvailable;
+          } else {
+            return ResourceCreateStatus::Ok;
+          }
+        case ResourceKind::IndexBuffer:
+          if ((pool) != (0u)) {
+            return ResourceCreateStatus::NotAvailable;
+          } else {
+            return ResourceCreateStatus::Ok;
+          }
+        case ResourceKind::OffscreenPlainSurface:
+          if ((((pool) == (2u))) || (((pool) == (0u)))) {
+            return ResourceCreateStatus::Ok;
+          } else {
+            return ResourceCreateStatus::InvalidCall;
+          }
+        case ResourceKind::RenderTargetSurface:
+          return ResourceCreateStatus::Ok;
+        case ResourceKind::DepthStencilSurface:
+        default:
+          return ResourceCreateStatus::Ok;
+      }
+    }
+  }
+}
+
+// Track 3a: Raw D3D9 buffer versioned-backing predicate (0823c701).
+// @lean-extracted: Dxmt9Semantics.ResourceCreate.d3d9BufferMayHaveVersionedBacking
+[[nodiscard]] inline constexpr bool d3d9BufferMayHaveVersionedBacking(std::uint32_t rawPool, std::uint32_t rawUsage) noexcept {
+  return ((((rawPool) == (1u))) || (((((rawPool) == (0u))) && (((((rawUsage) & (512u))) != (0u))))));
+}
+
+// Track 3a: MANAGED texture CPU mirror release eligibility (30a7042d).
+// @lean-extracted: Dxmt9Semantics.ComOwnershipVram.canReleaseManagedCpuMirror
+[[nodiscard]] inline constexpr bool canReleaseManagedCpuMirror(bool isManaged, bool formatEligible, bool isShared, bool backendSupports, bool locked, std::uint32_t lockCount, bool isLow4GBPromoted, std::uint64_t byteSize) noexcept {
+  return ((((((((((((((isManaged) && (formatEligible))) && ((!(isShared))))) && (backendSupports))) && ((!(locked))))) && (((lockCount) <= (1ull))))) && ((!(isLow4GBPromoted))))) && (((byteSize) >= (16384ull))));
 }
 
 }  // namespace dxmt9::d3d9::generated

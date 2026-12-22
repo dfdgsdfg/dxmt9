@@ -518,4 +518,25 @@ theorem jit_pacer_step_up_bounded
       · refine Nat.le_trans (Nat.min_le_left _ _) ?_; omega
       · refine Nat.le_trans (Nat.min_le_left _ _) ?_; omega
 
+-- ============================================================================
+-- Track 3a: Shared Texture Heap Bypass, Storage-Mode Guard & Lock-Scope Gate
+-- ============================================================================
+
+def classifyTextureHeapWithSharedOrd (footprint pool usage : Nat) (isShared : Bool) : Nat :=
+  if isShared then 0xFF else classifyTextureHeapOrd footprint pool usage
+
+def heapStorageModeCompatible (familyStorageMode texStorageMode : Nat) : Bool :=
+  familyStorageMode == texStorageMode
+
+def preparedDrawBatchDestinationAvailable (stopped arenaActive directActive : Bool) : Bool :=
+  !stopped && !arenaActive && !directActive
+
+theorem shared_texture_never_heap_allocated (footprint pool usage : Nat) :
+    classifyTextureHeapWithSharedOrd footprint pool usage true = 0xFF := by
+  rfl
+
+theorem lock_scope_destination_requires_quiescent_unused_slot (s a d : Bool) :
+    preparedDrawBatchDestinationAvailable s a d = true ↔ (s = false ∧ a = false ∧ d = false) := by
+  cases s <;> cases a <;> cases d <;> decide
+
 end Dxmt9Semantics.TexturePolicyPresent

@@ -147,35 +147,51 @@ struct FormatLayoutInfo {
   }
 }
 
-[[nodiscard]] inline constexpr std::uint32_t mipDimension(
-    std::uint32_t dim, std::uint32_t level) noexcept {
-  const std::uint32_t shifted = level >= 32u ? 0u : (dim >> level);
-  return shifted == 0u ? 1u : shifted;
+// @lean-extracted: Dxmt9Semantics.FormatLayout.mipDimensionU32
+[[nodiscard]] inline constexpr std::uint32_t mipDimension(std::uint32_t dim, std::uint32_t level) noexcept {
+  if ((level) >= (32u)) {
+    return static_cast<std::uint32_t>(1u);
+  } else {
+    const auto shifted_0 = ((dim) >> (level));
+    if ((shifted_0) == (0u)) {
+      return static_cast<std::uint32_t>(1u);
+    } else {
+      return static_cast<std::uint32_t>(shifted_0);
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr std::uint64_t formatRowPitch64(
-    const FormatLayoutInfo& info, std::uint32_t width) noexcept {
-  if (width == 0u || info.blockWidth == 0u || info.blockBytes == 0u) return 0u;
-  const std::uint64_t cols =
-      (static_cast<std::uint64_t>(width) + info.blockWidth - 1u) / info.blockWidth;
-  return cols * info.blockBytes;
+// @lean-extracted: Dxmt9Semantics.FormatLayout.formatRowPitch
+[[nodiscard]] inline constexpr std::uint64_t formatRowPitch64(const FormatLayoutInfo& info, std::uint32_t width) noexcept {
+  if ((((((width) == (0ull))) || ((((info).blockBytes) == (0ull))))) || ((((info).blockWidth) == (0ull)))) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    return static_cast<std::uint64_t>((static_cast<std::uint64_t>((((((info).blockWidth) == (0ull))) ? (0ull) : ((((info).blockWidth) == 0ull ? 0ull : (((((static_cast<std::uint64_t>(width) + static_cast<std::uint64_t>((info).blockWidth))) > (1ull) ? (((static_cast<std::uint64_t>(width) + static_cast<std::uint64_t>((info).blockWidth))) - (1ull)) : 0ull)) / ((info).blockWidth)))))) * static_cast<std::uint64_t>((info).blockBytes)));
+  }
 }
 
-[[nodiscard]] inline constexpr std::uint64_t formatRowCount64(
-    const FormatLayoutInfo& info, std::uint32_t height) noexcept {
-  if (height == 0u || info.blockHeight == 0u || info.blockBytes == 0u) return 0u;
-  return (static_cast<std::uint64_t>(height) + info.blockHeight - 1u) / info.blockHeight;
+// @lean-extracted: Dxmt9Semantics.FormatLayout.formatRowCount
+[[nodiscard]] inline constexpr std::uint64_t formatRowCount64(const FormatLayoutInfo& info, std::uint32_t height) noexcept {
+  if ((((((height) == (0ull))) || ((((info).blockBytes) == (0ull))))) || ((((info).blockHeight) == (0ull)))) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    if (((info).blockHeight) == (0ull)) {
+      return static_cast<std::uint64_t>(0ull);
+    } else {
+      return static_cast<std::uint64_t>((((info).blockHeight) == 0ull ? 0ull : (((((static_cast<std::uint64_t>(height) + static_cast<std::uint64_t>((info).blockHeight))) > (1ull) ? (((static_cast<std::uint64_t>(height) + static_cast<std::uint64_t>((info).blockHeight))) - (1ull)) : 0ull)) / ((info).blockHeight))));
+    }
+  }
 }
 
-[[nodiscard]] inline constexpr std::uint64_t computeLockSubrectOffset(
-    std::uint32_t blockWidth, std::uint32_t blockHeight, std::uint32_t blockBytes,
-    std::uint32_t width, std::uint32_t height, std::uint32_t pitch,
-    std::uint32_t left, std::uint32_t top) noexcept {
-  if (width == 0u || height == 0u || blockWidth == 0u || blockHeight == 0u) return 0u;
-  const std::uint32_t bx = std::min(left, width - 1u) / blockWidth;
-  const std::uint32_t by = std::min(top, height - 1u) / blockHeight;
-  return static_cast<std::uint64_t>(by) * pitch +
-         static_cast<std::uint64_t>(bx) * blockBytes;
+// @lean-extracted: Dxmt9Semantics.FormatLayout.lockSubrectByteOffsetFlat
+[[nodiscard]] inline constexpr std::uint64_t computeLockSubrectOffset(std::uint32_t blockWidth, std::uint32_t blockHeight, std::uint32_t blockBytes, std::uint32_t width, std::uint32_t height, std::uint32_t pitch, std::uint32_t left, std::uint32_t top) noexcept {
+  if ((((((((width) == (0ull))) || (((height) == (0ull))))) || (((blockWidth) == (0ull))))) || (((blockHeight) == (0ull)))) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    const auto bx_0 = ((blockWidth) == 0ull ? 0ull : ((((left) < (((width) > (1ull) ? ((width) - (1ull)) : 0ull)) ? (left) : (((width) > (1ull) ? ((width) - (1ull)) : 0ull)))) / (blockWidth)));
+    const auto by__1 = ((blockHeight) == 0ull ? 0ull : ((((top) < (((height) > (1ull) ? ((height) - (1ull)) : 0ull)) ? (top) : (((height) > (1ull) ? ((height) - (1ull)) : 0ull)))) / (blockHeight)));
+    return static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(by__1) * static_cast<std::uint64_t>(pitch))) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(bx_0) * static_cast<std::uint64_t>(blockBytes)))));
+  }
 }
 
 struct UmaUploadLayout {
@@ -184,74 +200,49 @@ struct UmaUploadLayout {
   bool needsX8AlphaFill;
 };
 
-[[nodiscard]] inline constexpr std::optional<UmaUploadLayout> computeDirectUmaUploadLayout(
-    std::uint32_t d3dFmt, std::uint32_t width, std::uint32_t height) noexcept {
-  if (width == 0u || height == 0u) return std::nullopt;
-  const auto info = lookupD3d9FormatLayout(d3dFmt);
-  if (!info || !info->umaDirectUpload) return std::nullopt;
-  const std::uint64_t pitch = formatRowPitch64(*info, width);
-  const std::uint64_t rows = formatRowCount64(*info, height);
-  const std::uint64_t total = pitch * rows;
-  if (pitch == 0u || total == 0u || pitch > 0x7fffffffu || total > 0xffffffffu) {
+// @lean-extracted: Dxmt9Semantics.FormatLayout.computeDirectUmaUploadLayout
+[[nodiscard]] inline constexpr std::optional<UmaUploadLayout> computeDirectUmaUploadLayout(std::uint32_t d3dFmt, std::uint32_t width, std::uint32_t height) noexcept {
+  if ((((width) == (0ull))) || (((height) == (0ull)))) {
     return std::nullopt;
+  } else {
+    if (const auto opt_0 = lookupD3d9FormatLayout(d3dFmt); opt_0.has_value()) {
+      if (!(((*opt_0)).umaDirectUpload)) {
+        return std::nullopt;
+      } else {
+        const auto pitch_1 = formatRowPitch64((*opt_0), width);
+        const auto total_2 = (static_cast<std::uint64_t>(formatRowPitch64((*opt_0), width)) * static_cast<std::uint64_t>(formatRowCount64((*opt_0), height)));
+        if ((((((((pitch_1) == (0ull))) || (((total_2) == (0ull))))) || (((pitch_1) > (2147483647ull))))) || (((total_2) > (4294967295ull)))) {
+          return std::nullopt;
+        } else {
+          return UmaUploadLayout{static_cast<std::uint32_t>(pitch_1), static_cast<std::uint32_t>(total_2), static_cast<bool>(((*opt_0)).needsX8AlphaFill)};
+        }
+      }
+    } else {
+      return std::nullopt;
+    }
   }
-  return UmaUploadLayout{static_cast<std::uint32_t>(pitch),
-                         static_cast<std::uint32_t>(total), info->needsX8AlphaFill};
 }
 
 // Proved raw D3DFORMAT depth-stencil & stencil-aspect classifiers (R-VERIF-34.3).
+// @lean-extracted: Dxmt9Semantics.FormatLayout.isDepthStencilD3dFormat
 [[nodiscard]] inline constexpr bool isDepthStencilD3dFormat(std::uint32_t d3dFmt) noexcept {
-  switch (d3dFmt) {
-    case 70u:           // D3DFMT_D16_LOCKABLE
-    case 71u:           // D3DFMT_D32
-    case 73u:           // D3DFMT_D15S1
-    case 75u:           // D3DFMT_D24S8
-    case 77u:           // D3DFMT_D24X8
-    case 79u:           // D3DFMT_D24X4S4
-    case 80u:           // D3DFMT_D16
-    case 82u:           // D3DFMT_D32F_LOCKABLE
-    case 83u:           // D3DFMT_D24FS8
-    case 84u:           // D3DFMT_D32_LOCKABLE
-    case 0x36314644u:   // D3DFMT_DF16
-    case 0x34324644u:   // D3DFMT_DF24
-    case 0x5A544E49u:   // D3DFMT_INTZ
-      return true;
-    default:
-      return false;
-  }
+  return ((((((((((((((((((((((((((d3dFmt) == (70u))) || (((d3dFmt) == (71u))))) || (((d3dFmt) == (73u))))) || (((d3dFmt) == (75u))))) || (((d3dFmt) == (77u))))) || (((d3dFmt) == (79u))))) || (((d3dFmt) == (80u))))) || (((d3dFmt) == (82u))))) || (((d3dFmt) == (83u))))) || (((d3dFmt) == (84u))))) || (((d3dFmt) == (909198916u))))) || (((d3dFmt) == (875710020u))))) || (((d3dFmt) == (1515474505u))));
 }
 
+// @lean-extracted: Dxmt9Semantics.FormatLayout.hasStencilD3dFormat
 [[nodiscard]] inline constexpr bool hasStencilD3dFormat(std::uint32_t d3dFmt) noexcept {
-  switch (d3dFmt) {
-    case 73u:           // D3DFMT_D15S1
-    case 75u:           // D3DFMT_D24S8
-    case 79u:           // D3DFMT_D24X4S4
-    case 83u:           // D3DFMT_D24FS8
-    case 0x5A544E49u:   // D3DFMT_INTZ
-      return true;
-    default:
-      return false;
-  }
+  return ((((((((((d3dFmt) == (73u))) || (((d3dFmt) == (75u))))) || (((d3dFmt) == (79u))))) || (((d3dFmt) == (83u))))) || (((d3dFmt) == (1515474505u))));
 }
 
 // Proved PE CheckDeviceFormat capability gates (FormatCapsSemantics.lean, R-VERIF-35.3).
+// @lean-extracted: Dxmt9Semantics.FormatCaps.isDepthAsTextureAllowed
 [[nodiscard]] inline constexpr bool isDepthAsTextureAllowed(std::uint32_t d3dFmt) noexcept {
-  switch (d3dFmt) {
-    case 70u:  // D3DFMT_D16_LOCKABLE
-    case 71u:  // D3DFMT_D32
-    case 73u:  // D3DFMT_D15S1
-    case 79u:  // D3DFMT_D24X4S4
-    case 82u:  // D3DFMT_D32F_LOCKABLE
-    case 84u:  // D3DFMT_D32_LOCKABLE
-      return false;
-    default:
-      return true;
-  }
+  return (!(((((((((((((d3dFmt) == (71u))) || (((d3dFmt) == (73u))))) || (((d3dFmt) == (79u))))) || (((d3dFmt) == (82u))))) || (((d3dFmt) == (70u))))) || (((d3dFmt) == (84u))))));
 }
 
-[[nodiscard]] inline constexpr bool isAutogenQueryAllowed(
-    bool usageDynamic, std::uint32_t d3dRtype) noexcept {
-  return !usageDynamic && (d3dRtype == 3u /* TEXTURE */ || d3dRtype == 5u /* CUBETEXTURE */);
+// @lean-extracted: Dxmt9Semantics.FormatCaps.isAutogenQueryAllowed
+[[nodiscard]] inline constexpr bool isAutogenQueryAllowed(bool usageDynamic, std::uint32_t d3dRtype) noexcept {
+  return (((!(usageDynamic))) && (((((d3dRtype) == (3u))) || (((d3dRtype) == (5u))))));
 }
 
 // ============================================================================
@@ -272,129 +263,157 @@ struct ShaderModelCaps {
   std::uint32_t maxVsConst = 256u;
 };
 
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.isKnownDeviceType
 [[nodiscard]] inline constexpr bool isKnownFactoryDeviceType(std::uint32_t rawDevType) noexcept {
-  return rawDevType >= 1u && rawDevType <= 4u;
+  return ((((((((rawDevType) == (1u))) || (((rawDevType) == (2u))))) || (((rawDevType) == (3u))))) || (((rawDevType) == (4u))));
 }
 
-[[nodiscard]] inline constexpr FactoryCheckOutcome validateFactoryAdapterAndDevType(
-    std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType) noexcept {
-  if (adapter >= adapterCount) return FactoryCheckOutcome::InvalidCall;
-  if (!isKnownFactoryDeviceType(rawDevType)) return FactoryCheckOutcome::InvalidCall;
-  if (rawDevType != 1u /* D3DDEVTYPE_HAL */) return FactoryCheckOutcome::NotAvailable;
-  return FactoryCheckOutcome::Ok;
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.validateFactoryAdapterAndDevType
+[[nodiscard]] inline constexpr FactoryCheckOutcome validateFactoryAdapterAndDevType(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType) noexcept {
+  if ((adapter) >= (adapterCount)) {
+    return FactoryCheckOutcome::InvalidCall;
+  } else {
+    if (!(isKnownFactoryDeviceType(rawDevType))) {
+      return FactoryCheckOutcome::InvalidCall;
+    } else {
+      if ((rawDevType) != (1u)) {
+        return FactoryCheckOutcome::NotAvailable;
+      } else {
+        return FactoryCheckOutcome::Ok;
+      }
+    }
+  }
 }
 
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.isDisplayModeFormat
 [[nodiscard]] inline constexpr bool isFactoryDisplayModeFormat(std::uint32_t rawFmt) noexcept {
-  switch (rawFmt) {
-    case 21u:  // D3DFMT_A8R8G8B8
-    case 22u:  // D3DFMT_X8R8G8B8
-    case 23u:  // D3DFMT_R5G6B5
-    case 24u:  // D3DFMT_X1R5G5B5
-    case 25u:  // D3DFMT_A1R5G5B5
-    case 35u:  // D3DFMT_A2R10G10B10
-      return true;
+  return ((((((((((((rawFmt) == (22u))) || (((rawFmt) == (21u))))) || (((rawFmt) == (23u))))) || (((rawFmt) == (24u))))) || (((rawFmt) == (25u))))) || (((rawFmt) == (35u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.checkDeviceTypePair
+[[nodiscard]] inline constexpr FactoryCheckOutcome checkDeviceTypePair(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType, std::uint32_t adapterFmt, std::uint32_t backBufFmt, bool windowed) noexcept {
+  switch (validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType)) {
+    case FactoryCheckOutcome::Ok:
+      if (((!(isFactoryDisplayModeFormat(adapterFmt)))) || ((!(isFactoryDisplayModeFormat(backBufFmt))))) {
+        return FactoryCheckOutcome::NotAvailable;
+      } else {
+        if (((((!(windowed))) && (((adapterFmt) != (backBufFmt))))) && ((!(((((adapterFmt) == (22u))) && (((backBufFmt) == (21u)))))))) {
+          return FactoryCheckOutcome::NotAvailable;
+        } else {
+          return FactoryCheckOutcome::Ok;
+        }
+      }
+    case FactoryCheckOutcome::InvalidCall:
+      return FactoryCheckOutcome::InvalidCall;
+    case FactoryCheckOutcome::NotAvailable:
     default:
-      return false;
+      return FactoryCheckOutcome::NotAvailable;
   }
 }
 
-[[nodiscard]] inline constexpr FactoryCheckOutcome checkDeviceTypePair(
-    std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType,
-    std::uint32_t adapterFmt, std::uint32_t backBufFmt, bool windowed) noexcept {
-  const auto gate = validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType);
-  if (gate != FactoryCheckOutcome::Ok) return gate;
-  if (!isFactoryDisplayModeFormat(adapterFmt) || !isFactoryDisplayModeFormat(backBufFmt)) {
-    return FactoryCheckOutcome::NotAvailable;
-  }
-  if (!windowed && adapterFmt != backBufFmt &&
-      !(adapterFmt == 22u && backBufFmt == 21u)) {
-    return FactoryCheckOutcome::NotAvailable;
-  }
-  return FactoryCheckOutcome::Ok;
-}
-
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.dsBitDepth
 [[nodiscard]] inline constexpr std::uint32_t factoryDsBitDepth(std::uint32_t dsFmt) noexcept {
-  switch (dsFmt) {
-    case 71u:           // D3DFMT_D32
-    case 75u:           // D3DFMT_D24S8
-    case 77u:           // D3DFMT_D24X8
-    case 83u:           // D3DFMT_D24FS8
-    case 0x5A544E49u:   // D3DFMT_INTZ
-    case 0x34324644u:   // D3DFMT_DF24
-      return 32u;
-    case 80u:           // D3DFMT_D16
-    case 0x36314644u:   // D3DFMT_DF16
-      return 16u;
-    default:
-      return 0u;
+  if ((((((((((((dsFmt) == (75u))) || (((dsFmt) == (77u))))) || (((dsFmt) == (71u))))) || (((dsFmt) == (83u))))) || (((dsFmt) == (1515474505u))))) || (((dsFmt) == (875710020u)))) {
+    return static_cast<std::uint32_t>(32u);
+  } else {
+    if ((((dsFmt) == (80u))) || (((dsFmt) == (909198916u)))) {
+      return static_cast<std::uint32_t>(16u);
+    } else {
+      return static_cast<std::uint32_t>(0u);
+    }
   }
 }
 
-[[nodiscard]] inline constexpr bool isDepthStencilFormatCompatible(
-    std::uint32_t rtFmt, std::uint32_t dsFmt) noexcept {
-  const std::uint32_t dsBits = factoryDsBitDepth(dsFmt);
-  if (dsBits == 0u) return false;
-  switch (rtFmt) {
-    case 0x4C4C554Eu:   // D3DFMT_NULL
-    case 31u: case 32u: case 33u: case 34u: case 35u: case 36u:
-    case 111u: case 112u: case 113u: case 114u: case 115u: case 116u:
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.isDepthStencilFormatCompatible
+[[nodiscard]] inline constexpr bool isDepthStencilFormatCompatible(std::uint32_t rtFmt, std::uint32_t dsFmt) noexcept {
+  const auto dsBits_0 = factoryDsBitDepth(dsFmt);
+  if ((dsBits_0) == (0u)) {
+    return false;
+  } else {
+    if ((((rtFmt) == (1280070990u))) || (((((((((((((((((((((((((rtFmt) == (31u))) || (((rtFmt) == (32u))))) || (((rtFmt) == (33u))))) || (((rtFmt) == (34u))))) || (((rtFmt) == (35u))))) || (((rtFmt) == (36u))))) || (((rtFmt) == (111u))))) || (((rtFmt) == (112u))))) || (((rtFmt) == (113u))))) || (((rtFmt) == (114u))))) || (((rtFmt) == (115u))))) || (((rtFmt) == (116u)))))) {
       return true;
-    case 21u: case 22u:
-      return dsBits == 32u;
-    case 23u: case 24u: case 25u: case 26u:
-      return dsBits == 16u;
-    default:
-      return false;
+    } else {
+      const auto rtBits_1 = ((((((rtFmt) == (21u))) || (((rtFmt) == (22u))))) ? (32u) : (((((((((((rtFmt) == (23u))) || (((rtFmt) == (24u))))) || (((rtFmt) == (25u))))) || (((rtFmt) == (26u))))) ? (16u) : (0u))));
+      return ((((rtBits_1) != (0u))) && (((rtBits_1) == (dsBits_0))));
+    }
   }
 }
 
-[[nodiscard]] inline constexpr FactoryCheckOutcome checkDepthStencilMatch(
-    std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType,
-    std::uint32_t rtFmt, std::uint32_t dsFmt) noexcept {
-  const auto gate = validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType);
-  if (gate != FactoryCheckOutcome::Ok) return gate;
-  return isDepthStencilFormatCompatible(rtFmt, dsFmt) ? FactoryCheckOutcome::Ok
-                                                      : FactoryCheckOutcome::NotAvailable;
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.checkDepthStencilMatch
+[[nodiscard]] inline constexpr FactoryCheckOutcome checkDepthStencilMatch(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType, std::uint32_t rtFmt, std::uint32_t dsFmt) noexcept {
+  switch (validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType)) {
+    case FactoryCheckOutcome::Ok:
+      if (isDepthStencilFormatCompatible(rtFmt, dsFmt)) {
+        return FactoryCheckOutcome::Ok;
+      } else {
+        return FactoryCheckOutcome::NotAvailable;
+      }
+    case FactoryCheckOutcome::InvalidCall:
+      return FactoryCheckOutcome::InvalidCall;
+    case FactoryCheckOutcome::NotAvailable:
+    default:
+      return FactoryCheckOutcome::NotAvailable;
+  }
 }
 
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.isYuvFourcc
 [[nodiscard]] inline constexpr bool isYuvFourcc(std::uint32_t fmt) noexcept {
-  return fmt == 0x32315659u || fmt == 0x3231564Eu || fmt == 0x32595559u || fmt == 0x59565955u;
+  return ((((((((fmt) == (842094169u))) || (((fmt) == (842094158u))))) || (((fmt) == (844715353u))))) || (((fmt) == (1498831189u))));
 }
 
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.isStretchRgbTarget
 [[nodiscard]] inline constexpr bool isStretchRgbTarget(std::uint32_t fmt) noexcept {
-  switch (fmt) {
-    case 21u: case 22u: case 23u: case 24u: case 25u: case 26u:
-    case 31u: case 32u: case 33u: case 35u:
+  return ((((((((((((((((((((fmt) == (21u))) || (((fmt) == (22u))))) || (((fmt) == (32u))))) || (((fmt) == (33u))))) || (((fmt) == (23u))))) || (((fmt) == (24u))))) || (((fmt) == (25u))))) || (((fmt) == (26u))))) || (((fmt) == (35u))))) || (((fmt) == (31u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.canConvertFormatPair
+[[nodiscard]] inline constexpr bool canConvertFormatPair(std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {
+  if ((((srcFmt) == (0u))) || (((dstFmt) == (0u)))) {
+    return false;
+  } else {
+    if ((srcFmt) == (dstFmt)) {
       return true;
-    default:
-      return false;
+    } else {
+      if ((isYuvFourcc(srcFmt)) && (isStretchRgbTarget(dstFmt))) {
+        return true;
+      } else {
+        return ((((((srcFmt) == (21u))) || (((srcFmt) == (22u))))) && (((((dstFmt) == (21u))) || (((dstFmt) == (22u))))));
+      }
+    }
   }
 }
 
-[[nodiscard]] inline constexpr bool canConvertFormatPair(
-    std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {
-  if (srcFmt == 0u || dstFmt == 0u) return false;
-  if (srcFmt == dstFmt) return true;
-  if (isYuvFourcc(srcFmt) && isStretchRgbTarget(dstFmt)) return true;
-  return (srcFmt == 21u || srcFmt == 22u) && (dstFmt == 21u || dstFmt == 22u);
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.checkFormatConversion
+[[nodiscard]] inline constexpr FactoryCheckOutcome checkFormatConversion(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType, std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {
+  switch (validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType)) {
+    case FactoryCheckOutcome::Ok:
+      if (canConvertFormatPair(srcFmt, dstFmt)) {
+        return FactoryCheckOutcome::Ok;
+      } else {
+        return FactoryCheckOutcome::NotAvailable;
+      }
+    case FactoryCheckOutcome::InvalidCall:
+      return FactoryCheckOutcome::InvalidCall;
+    case FactoryCheckOutcome::NotAvailable:
+    default:
+      return FactoryCheckOutcome::NotAvailable;
+  }
 }
 
-[[nodiscard]] inline constexpr FactoryCheckOutcome checkFormatConversion(
-    std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType,
-    std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {
-  const auto gate = validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType);
-  if (gate != FactoryCheckOutcome::Ok) return gate;
-  return canConvertFormatPair(srcFmt, dstFmt) ? FactoryCheckOutcome::Ok
-                                              : FactoryCheckOutcome::NotAvailable;
-}
-
-[[nodiscard]] inline constexpr ShaderModelCaps resolveShaderModelCaps(
-    std::uint32_t rawSetting) noexcept {
-  switch (rawSetting) {
-    case 0u: return ShaderModelCaps{0u, 0u, false, false, 0u};
-    case 1u: return ShaderModelCaps{0xfffe0101u, 0xffff0104u, false, false, 96u};
-    case 2u: return ShaderModelCaps{0xfffe0200u, 0xffff0200u, true, true, 256u};
-    default: return ShaderModelCaps{0xfffe0300u, 0xffff0300u, true, true, 256u};
+// @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.resolveShaderModelCaps
+[[nodiscard]] inline constexpr ShaderModelCaps resolveShaderModelCaps(std::uint32_t rawSetting) noexcept {
+  if ((rawSetting) == (0u)) {
+    return ShaderModelCaps{static_cast<std::uint32_t>(0u), static_cast<std::uint32_t>(0u), static_cast<bool>(false), static_cast<bool>(false), static_cast<std::uint32_t>(0u)};
+  } else {
+    if ((rawSetting) == (1u)) {
+      return ShaderModelCaps{static_cast<std::uint32_t>(4294836481u), static_cast<std::uint32_t>(4294902020u), static_cast<bool>(false), static_cast<bool>(false), static_cast<std::uint32_t>(96u)};
+    } else {
+      if ((rawSetting) == (2u)) {
+        return ShaderModelCaps{static_cast<std::uint32_t>(4294836736u), static_cast<std::uint32_t>(4294902272u), static_cast<bool>(true), static_cast<bool>(true), static_cast<std::uint32_t>(256u)};
+      } else {
+        return ShaderModelCaps{static_cast<std::uint32_t>(4294836992u), static_cast<std::uint32_t>(4294902528u), static_cast<bool>(true), static_cast<bool>(true), static_cast<std::uint32_t>(256u)};
+      }
+    }
   }
 }
 

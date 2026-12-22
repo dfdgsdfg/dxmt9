@@ -162,9 +162,7 @@ def formatSupportsUsage (f : CoreFormat) (u : UsageQuery) (lim : CapLimits) : Bo
 
 /-- PE `CheckDeviceFormat` gate for `D3DRTYPE_TEXTURE (3)` + `D3DUSAGE_DEPTHSTENCIL`. -/
 def isDepthAsTextureAllowed (d3dFmt : Nat) : Bool :=
-  match d3dFmt with
-  | 71 | 73 | 79 | 82 | 70 | 84 => false -- D32, D15S1, D24X4S4, D32F_LOCKABLE, D16_LOCKABLE, D32_LOCKABLE
-  | _ => true
+  !(d3dFmt == 71 || d3dFmt == 73 || d3dFmt == 79 || d3dFmt == 82 || d3dFmt == 70 || d3dFmt == 84)
 
 /-- PE `CheckDeviceFormat` gate for `D3DUSAGE_AUTOGENMIPMAP`.
     `D3DRTYPE_TEXTURE = 3`, `D3DRTYPE_CUBETEXTURE = 5`. -/

@@ -337,4 +337,49 @@ theorem rect_intersection_commutative_and_idempotent (a b : RectI) :
   · simp [Int.max_comm, Int.min_comm]
   · simp [Int.max_self, Int.min_self]
 
+def clampScissorRectFlat
+    (scissorEnabled : Bool) (left top right bottom : Int) (rtW rtH : Nat) : MetalScissor :=
+  if !scissorEnabled then
+    { x := 0, y := 0, width := rtW, height := rtH }
+  else
+    let wI := Int.ofNat rtW
+    let hI := Int.ofNat rtH
+    let l := clampInt left 0 wI
+    let t := clampInt top 0 hI
+    let ri := clampInt right l wI
+    let bo := clampInt bottom t hI
+    { x := l.toNat, y := t.toNat, width := (ri - l).toNat, height := (bo - t).toNat }
+
+theorem clampScissorRectFlat_eq (en : Bool) (r : RectI) (rtW rtH : Nat) :
+    clampScissorRectFlat en r.left r.top r.right r.bottom rtW rtH =
+      clampScissorRect en r rtW rtH := by
+  rfl
+
+def computeClearClipRectFlat
+    (vpLeft vpTop vpRight vpBottom : Int) (hasClearRect : Bool)
+    (crLeft crTop crRight crBottom : Int) (rtW rtH : Nat) : Option MetalScissor :=
+  let l1 := if hasClearRect then max vpLeft crLeft else vpLeft
+  let t1 := if hasClearRect then max vpTop crTop else vpTop
+  let r1 := if hasClearRect then min vpRight crRight else vpRight
+  let b1 := if hasClearRect then min vpBottom crBottom else vpBottom
+  let l := max l1 0
+  let t := max t1 0
+  let r := min r1 (Int.ofNat rtW)
+  let b := min b1 (Int.ofNat rtH)
+  if l < r && t < b then
+    some { x := l.toNat, y := t.toNat, width := (r - l).toNat, height := (b - t).toNat }
+  else
+    none
+
+theorem computeClearClipRectFlat_eq (vp : RectI) (cr : Option RectI) (rtW rtH : Nat) :
+    match cr with
+    | none =>
+      computeClearClipRectFlat vp.left vp.top vp.right vp.bottom false 0 0 0 0 rtW rtH =
+        computeClearClipRect vp none rtW rtH
+    | some c =>
+      computeClearClipRectFlat vp.left vp.top vp.right vp.bottom true
+        c.left c.top c.right c.bottom rtW rtH =
+        computeClearClipRect vp (some c) rtW rtH := by
+  cases cr <;> rfl
+
 end Dxmt9Semantics.RectBlitClear

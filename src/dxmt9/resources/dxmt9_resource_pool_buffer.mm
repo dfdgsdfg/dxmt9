@@ -12,6 +12,7 @@
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "perf/dxmt9_queue.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9_texture_upload_outcome.hpp"
 #include "config/config.hpp"
 #include "util_dynamic_symbol.hpp"
@@ -50,12 +51,16 @@ core::BufferHandle Pool::createBuffer(metal_base::MtlDeviceRef device,
   // allocation is mutually exclusive with the rename ring (heap
   // classifyBuffer rejects UsageDynamic per R-BACK-14.2), so the
   // create-time allocation always lands in the ring's first slot.
+  const auto poolOrd = static_cast<std::uint32_t>(desc.pool);
   record.isDynamicRename =
-      desc.pool == core::Pool::Default && (desc.usage & core::UsageDynamic) != 0u;
+      pipeline::generated::coreBufferIsDynamicRename(poolOrd, desc.usage);
   // R-BACK-5.11 — MANAGED locks write the CPU-authoritative Buffer shadow and
   // never wait for an in-flight Metal allocation. Writable unlock rotates the
   // Shared backing before copying the full shadow.
-  record.isManagedVersioned = desc.pool == core::Pool::Managed;
+  record.isManagedVersioned =
+      pipeline::generated::coreBufferIsManagedVersioned(poolOrd);
+  DXMT9_ASSERT(record.hasVersionedBacking() ==
+               pipeline::generated::coreBufferHasVersionedBacking(poolOrd, desc.usage));
   if (desc.pool != core::Pool::SystemMem && desc.pool != core::Pool::Scratch) {
     constexpr u64 kUmaRemapPageBytes = 16384u;
     const metal_base::ResourceOptions bufferOptions =
@@ -162,9 +167,13 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
   if (record.contents == nullptr) {
     record.shadow.resize(static_cast<std::size_t>(desc.size));
   }
+  const auto poolOrd = static_cast<std::uint32_t>(desc.pool);
   record.isDynamicRename =
-      desc.pool == core::Pool::Default && (desc.usage & core::UsageDynamic) != 0u;
-  record.isManagedVersioned = desc.pool == core::Pool::Managed;
+      pipeline::generated::coreBufferIsDynamicRename(poolOrd, desc.usage);
+  record.isManagedVersioned =
+      pipeline::generated::coreBufferIsManagedVersioned(poolOrd);
+  DXMT9_ASSERT(record.hasVersionedBacking() ==
+               pipeline::generated::coreBufferHasVersionedBacking(poolOrd, desc.usage));
   if (record.hasVersionedBacking()) {
     BufferRenameRingEntry entry;
     entry.buffer = record.buffer;

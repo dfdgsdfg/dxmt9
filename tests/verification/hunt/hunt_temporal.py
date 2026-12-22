@@ -22,6 +22,7 @@ for _p in (GEN_DIR, HUNT_DIR):
 
 import benchmark_workloads as benchmarks
 import cop_workloads
+import family_monitors
 import lean_oracle_client
 import query_profile
 import queued_pass_cost
@@ -67,6 +68,8 @@ def audit(target="query"):
     if binding not in targets[ADAPTERS[target]]["tla_models"]:
         raise ValueError(f"missing {target} model binding")
     if target != "query":
+        if target in family_monitors.FAMILY_CONTROLS:
+            return family_monitors.audit_family_controls(target, ROOT)
         tla_root = ROOT / "formal/tla"
         return {name: sha256(next(tla_root.rglob(name)).read_bytes()).hexdigest()
                 for name in (binding + ".tla", binding + ".cfg")}

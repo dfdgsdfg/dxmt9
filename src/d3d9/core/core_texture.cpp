@@ -501,11 +501,7 @@ std::optional<Texture::InlineUploadData> Texture::prepareDirectShadowInlineUploa
 }
 
 void Texture::releaseCpuMirrorIfEligible(u32 subresource) {
-  if (!valid_ || locked_ || subresource >= levels_.size()) {
-    return;
-  }
-  if (desc_.pool != Pool::Managed || !isManagedMirrorReleaseFormat(desc_.format) || desc_.shared ||
-      !backend_ || !handle_ || !backend_->supportsManagedTextureMirrorRelease()) {
+  if (!valid_ || subresource >= levels_.size()) {
     return;
   }
   auto& storage = levels_[subresource];
@@ -513,9 +509,11 @@ void Texture::releaseCpuMirrorIfEligible(u32 subresource) {
   // tiny managed textures (e.g. 4x4..32x32 LUTs/icons) and repeatedly-locked
   // subresources (lockCount > 1, e.g. Source Engine dynamic lightmap pages)
   // keep their CPU mirror resident to avoid repeated GPU drain + readback stalls.
-  constexpr std::size_t kMinManagedMirrorReleaseBytes = 16u * 1024u;
-  if (storage.lockCount > 1u || storage.bytes.isLow4GBPromoted() ||
-      storage.bytes.size() < kMinManagedMirrorReleaseBytes) {
+  if (!d3d9::generated::canReleaseManagedCpuMirror(
+          desc_.pool == Pool::Managed, isManagedMirrorReleaseFormat(desc_.format), desc_.shared,
+          backend_ && handle_ && backend_->supportsManagedTextureMirrorRelease(), locked_,
+          storage.lockCount, storage.bytes.isLow4GBPromoted(),
+          static_cast<std::uint64_t>(storage.bytes.size()))) {
     return;
   }
   storage.bytes.releaseHeap();
