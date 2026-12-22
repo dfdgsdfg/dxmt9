@@ -471,4 +471,52 @@ struct CrossFrameAspectKernelState {
   return static_cast<std::uint64_t>(((curEpoch) > (cbEpoch) ? (curEpoch) : (cbEpoch)));
 }
 
+// Track 3a: Draw-Access & Fullscreen State Eligibility SSOT Kernels.
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDrawColorWriteMask
+[[nodiscard]] inline constexpr std::uint8_t tbdrDrawColorWriteMask(std::uint8_t boundRtMask, std::uint32_t cwe0, std::uint32_t cwe1, std::uint32_t cwe2, std::uint32_t cwe3) noexcept {
+  const auto m0_0 = ((((((((boundRtMask) & (1u))) != (0u))) && (((((cwe0) & (15u))) != (0u))))) ? (1u) : (0u));
+  const auto m1_1 = ((((((((boundRtMask) & (2u))) != (0u))) && (((((cwe1) & (15u))) != (0u))))) ? (2u) : (0u));
+  const auto m2_2 = ((((((((boundRtMask) & (4u))) != (0u))) && (((((cwe2) & (15u))) != (0u))))) ? (4u) : (0u));
+  const auto m3_3 = ((((((((boundRtMask) & (8u))) != (0u))) && (((((cwe3) & (15u))) != (0u))))) ? (8u) : (0u));
+  return static_cast<std::uint8_t>(((((((m0_0) | (m1_1))) | (m2_2))) | (m3_3)));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDrawWritesDepth
+[[nodiscard]] inline constexpr bool tbdrDrawWritesDepth(bool hasDepth, bool zEnable, bool zWriteEnable) noexcept {
+  return ((((hasDepth) && (zEnable))) && (zWriteEnable));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDrawReadsDepth
+[[nodiscard]] inline constexpr bool tbdrDrawReadsDepth(bool hasDepth, bool zEnable, std::uint32_t zFunc) noexcept {
+  return ((((hasDepth) && (zEnable))) && (((zFunc) != (8u))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDrawReadsStencil
+[[nodiscard]] inline constexpr bool tbdrDrawReadsStencil(bool hasStencil, bool stencilEnable) noexcept {
+  return ((hasStencil) && (stencilEnable));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDrawFullscreenStateEligible
+[[nodiscard]] inline constexpr bool tbdrDrawFullscreenStateEligible(std::uint32_t alphaTestEnable, std::uint32_t alphaFunc, std::uint32_t stencilEnable, std::uint32_t stencilFunc, std::uint32_t twoSided, std::uint32_t stencilCcwFunc, std::uint32_t cullMode, std::uint32_t clipPlaneEnable, std::uint32_t fillMode, std::uint32_t zEnable, std::uint32_t zFunc) noexcept {
+  return ((((((((((((((alphaTestEnable) == (0u))) || (((alphaFunc) == (8u))))) && (((((stencilEnable) == (0u))) || (((((stencilFunc) == (8u))) && (((((((twoSided) == (0u))) || (((cullMode) != (1u))))) || (((stencilCcwFunc) == (8u))))))))))) && (((clipPlaneEnable) == (0u))))) && (((fillMode) == (3u))))) && (((((((cullMode) == (1u))) || (((cullMode) == (2u))))) || (((cullMode) == (3u))))))) && (((((zEnable) == (0u))) || (((zFunc) == (8u))))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDrawFullscreenColorMask
+[[nodiscard]] inline constexpr std::uint8_t tbdrDrawFullscreenColorMask(bool stateEligible, bool blendOpaque, std::uint8_t boundRtMask, std::uint32_t cwe0, std::uint32_t cwe1, std::uint32_t cwe2, std::uint32_t cwe3, std::uint8_t psWrittenColorMask) noexcept {
+  if (((!(stateEligible))) || ((!(blendOpaque)))) {
+    return static_cast<std::uint8_t>(0u);
+  } else {
+    const auto m0_0 = ((((((((((boundRtMask) & (1u))) != (0u))) && (((((cwe0) & (15u))) == (15u))))) && (((((psWrittenColorMask) & (1u))) != (0u))))) ? (1u) : (0u));
+    const auto m1_1 = ((((((((((boundRtMask) & (2u))) != (0u))) && (((((cwe1) & (15u))) == (15u))))) && (((((psWrittenColorMask) & (2u))) != (0u))))) ? (2u) : (0u));
+    const auto m2_2 = ((((((((((boundRtMask) & (4u))) != (0u))) && (((((cwe2) & (15u))) == (15u))))) && (((((psWrittenColorMask) & (4u))) != (0u))))) ? (4u) : (0u));
+    const auto m3_3 = ((((((((((boundRtMask) & (8u))) != (0u))) && (((((cwe3) & (15u))) == (15u))))) && (((((psWrittenColorMask) & (8u))) != (0u))))) ? (8u) : (0u));
+    return static_cast<std::uint8_t>(((((((m0_0) | (m1_1))) | (m2_2))) | (m3_3)));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDrawFullscreenDepthEligible
+[[nodiscard]] inline constexpr bool tbdrDrawFullscreenDepthEligible(bool stateEligible, bool hasDepth, std::uint32_t zEnable, std::uint32_t zWriteEnable, std::uint32_t zFunc) noexcept {
+  return ((((((((stateEligible) && (hasDepth))) && (((zEnable) != (0u))))) && (((zWriteEnable) != (0u))))) && (((zFunc) == (8u))));
+}
+
 }  // namespace dxmt9::direct_wire::generated

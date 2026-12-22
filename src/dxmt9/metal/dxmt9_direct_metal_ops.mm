@@ -338,22 +338,14 @@ bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,
     return logDirectWireFailure(activeSeqId_);
   auto& pool = queue_.pool();
   if (src->isMemoryless && !src->resolveTexture) {
-    if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH,
-                                                activeSeqId_)) {
-      return logDirectWireFailure(activeSeqId_);
-    }
-    if (loweringTrace_) {
-      loweringTrace_->recordPromoteMemoryless(resolveOwningTextureId(srcH));
+    if (!promoteMemorylessSurfaceChecked(srcH)) {
+      return false;
     }
     src = findCachedSurface(srcH.value);
   }
   if (dst->isMemoryless) {
-    if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH,
-                                                activeSeqId_)) {
-      return logDirectWireFailure(activeSeqId_);
-    }
-    if (loweringTrace_) {
-      loweringTrace_->recordPromoteMemoryless(resolveOwningTextureId(dstH));
+    if (!promoteMemorylessSurfaceChecked(dstH)) {
+      return false;
     }
     dst = findCachedSurface(dstH.value);
   }
@@ -363,7 +355,9 @@ bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,
   if (!copySurfaceWithFence(srcH, dstH, *src, *dst, fullRect(*src), fullRect(*dst), true))
     return false;
   if (loweringTrace_) {
-    loweringTrace_->recordReadback(activeTraceOpId_, resolveOwningTextureId(srcH));
+    const std::uint64_t srcSm = resolveSurfaceSubresourceMask(srcH);
+    loweringTrace_->recordReadback(activeTraceOpId_, resolveOwningTextureId(srcH),
+                                   tbdrFirstSubBit(srcSm), srcSm);
   }
   pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
   activeCbHasEncodedWork_ = true;
@@ -561,17 +555,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     if (x < 0 || y < 0 || right > dst->desc.width || bottom > dst->desc.height || !ready())
       return logDirectWireFailure(activeSeqId_);
     if (src->isMemoryless) {
-      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH,
-                                                  activeSeqId_))
-        return logDirectWireFailure(activeSeqId_);
-      if (loweringTrace_) loweringTrace_->recordPromoteMemoryless(resolveOwningTextureId(srcH));
+      if (!promoteMemorylessSurfaceChecked(srcH)) return false;
       src = surface(w.srcHandleIndex);
     }
     if (dst->isMemoryless) {
-      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH,
-                                                  activeSeqId_))
-        return logDirectWireFailure(activeSeqId_);
-      if (loweringTrace_) loweringTrace_->recordPromoteMemoryless(resolveOwningTextureId(dstH));
+      if (!promoteMemorylessSurfaceChecked(dstH)) return false;
       dst = surface(w.dstHandleIndex);
     }
     if (!copySurfaceWithFence(
@@ -584,9 +572,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       const bool fullSrc = (from.left == 0 && from.top == 0 &&
                             std::uint32_t(from.right) == src->desc.width &&
                             std::uint32_t(from.bottom) == src->desc.height);
-      loweringTrace_->recordComputeBlit(activeTraceOpId_, resolveOwningTextureId(srcH), 0u,
-                                        resolveOwningTextureId(dstH), 0u, fullDst && fullSrc, 0u,
-                                        1u);
+      loweringTrace_->recordComputeBlit(
+          activeTraceOpId_, resolveOwningTextureId(srcH), 0u, resolveOwningTextureId(dstH), 0u,
+          fullDst && fullSrc, 0u, 1u, resolveSurfaceSubresourceMask(srcH),
+          resolveSurfaceSubresourceMask(dstH));
     }
     pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
     activeCbHasEncodedWork_ = true;
@@ -608,9 +597,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         src->desc.height != dst->desc.height || !ready())
       return logDirectWireFailure(activeSeqId_);
     if (src->isMemoryless) {
-      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH,
-                                                  activeSeqId_))
-        return logDirectWireFailure(activeSeqId_);
+      if (!promoteMemorylessSurfaceChecked(srcH)) return false;
       src = surface(w.msaaDepthHandleIndex);
       if (!validSurface(src)) return logDirectWireFailure(activeSeqId_);
     }
@@ -649,9 +636,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             const auto reszPlan = cbHazardTracker_.planRenderPass(reszWrites, {}, false, false);
             waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), reszPlan);
             if (loweringTrace_) {
-              loweringTrace_->recordComputeBlit(activeTraceOpId_, resolveOwningTextureId(srcH), 1u,
-                                                resolveSampledTextureOwningId(dstH), 1u, true, 0u,
-                                                4u);
+              loweringTrace_->recordComputeBlit(
+                  activeTraceOpId_, resolveOwningTextureId(srcH), 1u,
+                  resolveSampledTextureOwningId(dstH), 1u, true, 0u, 4u,
+                  resolveSurfaceSubresourceMask(srcH), 0u);
             }
             beginStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             const auto reszUpd = cbHazardTracker_.recordRenderPass(reszWrites, {}, false, false);
@@ -681,9 +669,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         !w.hasRect || (r.left == 0 && r.top == 0 && std::uint32_t(r.right) == dst->desc.width &&
                        std::uint32_t(r.bottom) == dst->desc.height);
     if (dst->isMemoryless) {
-      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH,
-                                                  activeSeqId_))
-        return logDirectWireFailure(activeSeqId_);
+      if (!promoteMemorylessSurfaceChecked(dstH)) return false;
       dst = surface(w.surfaceHandleIndex);
       if (!validSurface(dst)) return logDirectWireFailure(activeSeqId_);
     }
@@ -748,8 +734,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
                 std::span<const std::uint64_t>(&fillWriteSubMask, 1u));
             waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), fillPlan);
             if (loweringTrace_) {
+              const std::uint64_t fillSm = resolveSurfaceSubresourceMask(dstH);
               loweringTrace_->recordComputeBlit(activeTraceOpId_, fullRectFill ? 0u : fillWriteId,
-                                                0u, fillWriteId, 0u, fullRectFill, w.colorARGB, 4u);
+                                                0u, fillWriteId, 0u, fullRectFill, w.colorARGB, 4u,
+                                                fullRectFill ? 0u : fillSm, fillSm);
             }
             beginStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             if (!fullRectFill) {
@@ -808,15 +796,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         core::sampleCount(dst->desc.multiSampleType));
     if (stretchPath == convert::generated::StretchRectPath::BlitFastPath) {
       if (src->isMemoryless) {
-        if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH,
-                                                    activeSeqId_))
-          return logDirectWireFailure(activeSeqId_);
+        if (!promoteMemorylessSurfaceChecked(srcH)) return false;
         src = surface(w.srcHandleIndex);
       }
       if (dst->isMemoryless) {
-        if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH,
-                                                    activeSeqId_))
-          return logDirectWireFailure(activeSeqId_);
+        if (!promoteMemorylessSurfaceChecked(dstH)) return false;
         dst = surface(w.dstHandleIndex);
       }
       if (!copySurfaceWithFence(srcH, dstH, *src, *dst, from, to)) return false;
@@ -825,9 +809,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         const bool fullDst =
             (to.left == 0 && to.top == 0 && std::uint32_t(to.right) == dst->desc.width &&
              std::uint32_t(to.bottom) == dst->desc.height);
-        loweringTrace_->recordComputeBlit(activeTraceOpId_, resolveOwningTextureId(srcH),
-                                          isDs ? 1u : 0u, resolveOwningTextureId(dstH),
-                                          isDs ? 1u : 0u, fullDst, 0u, 1u);
+        loweringTrace_->recordComputeBlit(
+            activeTraceOpId_, resolveOwningTextureId(srcH), isDs ? 1u : 0u,
+            resolveOwningTextureId(dstH), isDs ? 1u : 0u, fullDst, 0u, 1u,
+            resolveSurfaceSubresourceMask(srcH), resolveSurfaceSubresourceMask(dstH));
       }
       perf::countStretchBlitCopy();
       const std::uint8_t dstClearMask =
@@ -844,15 +829,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       return logDirectWireFailure(activeSeqId_);
     closeComputeEncoder();
     if (src->isMemoryless && !src->resolveTexture) {
-      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH,
-                                                  activeSeqId_))
-        return logDirectWireFailure(activeSeqId_);
+      if (!promoteMemorylessSurfaceChecked(srcH)) return false;
       src = surface(w.srcHandleIndex);
     }
     if (dst->isMemoryless) {
-      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH,
-                                                  activeSeqId_))
-        return logDirectWireFailure(activeSeqId_);
+      if (!promoteMemorylessSurfaceChecked(dstH)) return false;
       dst = surface(w.dstHandleIndex);
     }
     if (!validSurface(src) || !validSurface(dst)) return logDirectWireFailure(activeSeqId_);
@@ -952,8 +933,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), stretchPlan);
             if (loweringTrace_) {
               const bool isDs = src->desc.depthStencil && dst->desc.depthStencil;
-              loweringTrace_->recordComputeBlit(activeTraceOpId_, stretchReadId, isDs ? 1u : 0u,
-                                                stretchWriteId, isDs ? 1u : 0u, fullDst, 0u, 4u);
+              loweringTrace_->recordComputeBlit(
+                  activeTraceOpId_, stretchReadId, isDs ? 1u : 0u, stretchWriteId, isDs ? 1u : 0u,
+                  fullDst, 0u, 4u, resolveSurfaceSubresourceMask(srcH),
+                  resolveSurfaceSubresourceMask(dstH));
             }
             beginStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
@@ -1299,9 +1282,10 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
             cbHazardTracker_.recordActiveComputeBlit(0u, op.texture.value);
             noteNonWritableTextureWritten(resolveSampledTextureOwningId(op.texture));
             if (loweringTrace_) {
-              loweringTrace_->recordComputeBlit(activeTraceOpId_, 0u, 0u,
-                                                resolveSampledTextureOwningId(op.texture), 0u, true,
-                                                static_cast<std::uint32_t>(upIdx + 1u), 1u);
+              loweringTrace_->recordComputeBlit(
+                  activeTraceOpId_, 0u, 0u, resolveSampledTextureOwningId(op.texture), 0u, true,
+                  static_cast<std::uint32_t>(upIdx + 1u), 1u, 0u,
+                  resolveTextureSubresourceMask(op.texture, op.subresource));
             }
             blitOk = true;
           }
@@ -1331,9 +1315,10 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
       return logDirectWireFailure(activeSeqId_);
     }
     if (loweringTrace_) {
-      loweringTrace_->recordComputeBlit(activeTraceOpId_, 0u, 0u,
-                                        resolveSampledTextureOwningId(op.texture), 0u, true,
-                                        static_cast<std::uint32_t>(upIdx + 1u), 1u);
+      loweringTrace_->recordComputeBlit(
+          activeTraceOpId_, 0u, 0u, resolveSampledTextureOwningId(op.texture), 0u, true,
+          static_cast<std::uint32_t>(upIdx + 1u), 1u, 0u,
+          resolveTextureSubresourceMask(op.texture, op.subresource));
     }
     if (countersEnabled_) {
       perf::countUmaRingTexUpload(op.byteSize, /*zeroCopy=*/false);

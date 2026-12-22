@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.PsCoordValidator
+
 // Pure static PS 1:1 pixel-aligned coordinate proof lattice for Metal 4 TBDR Subpass Fusion.
 //
 // Proves whether EVERY sample instruction on fragment sampler `s` evaluates at a

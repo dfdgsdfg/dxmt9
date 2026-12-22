@@ -1,3 +1,4 @@
+// @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.TbdrPassKernelSemantics tla=formal/tla/direct_wire/TbdrDeferredHazardAndAlias.tla
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
 
@@ -658,7 +659,7 @@ void MetalDirectBackendOps::recordTracedDraw(
                                         rtOwningIds);
   const std::uint8_t overwriteMask = computeFullscreenOpaqueOverwriteMask(
       s, recordType, drawHeader, bufferSnapshots, upData.vertex, upData.index, nullptr);
-  std::vector<std::pair<std::uint64_t, std::uint8_t>> extSampled;
+  std::vector<TbdrSubSampleRef> extSampled;
   std::uint32_t sampMask = s.nonNullTextureMask & resolveSampledTextureMask(s);
   if (activeFusedSubpassActive_) {
     sampMask &= ~activeSubpassFusedSamplerMask_;
@@ -670,21 +671,30 @@ void MetalDirectBackendOps::recordTracedDraw(
     if (!tex) continue;
     const std::uint64_t tid = resolveSampledTextureOwningId(tex);
     if (tid != 0u) {
-      extSampled.emplace_back(tid, resolveSampledTextureAspect(tex));
+      extSampled.push_back({tid, resolveSampledTextureAspect(tex), 0u});
     }
   }
   std::vector<std::uint64_t> tileReads;
+  std::vector<std::pair<std::uint8_t, std::uint8_t>> shaderTileInputs;
   if (activeFusedSubpassActive_) {
     for (std::uint8_t r = 0u; r < activeTraceSubpassTileReadCount_; ++r) {
       if (activeTraceSubpassTileReadIds_[r] != 0u) {
         tileReads.push_back(activeTraceSubpassTileReadIds_[r]);
       }
     }
+    for (std::size_t r = 0u; r < kMaxTileReadsPerSubpass; ++r) {
+      if (activeBoundPsoTileSamplers_[r] < core::kMaxFragmentSamplers &&
+          activeBoundPsoTileLogicalSlots_[r] < 8u) {
+        shaderTileInputs.emplace_back(activeBoundPsoTileSamplers_[r],
+                                      activeBoundPsoTileLogicalSlots_[r]);
+      }
+    }
   }
   loweringTrace_->recordDraw(activeTraceOpId_, access,
                              static_cast<std::uint8_t>(overwriteMask & 0x0fu),
                              (overwriteMask & 0x10u) != 0u, false, std::move(extSampled),
-                             std::move(tileReads), hasActiveOcclusionQuery());
+                             std::move(tileReads), hasActiveOcclusionQuery(),
+                             std::move(shaderTileInputs), true);
 }
 
 IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
@@ -3167,6 +3177,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     }
   }
   if (!pso) return logDirectWireFailure(activeSeqId_);
+  if (activeFusedSubpassActive_) {
+    activeBoundPsoTileSamplers_ = probeKey.fusedTileInputSamplers;
+    activeBoundPsoTileLogicalSlots_ = probeKey.fusedTileLogicalSlots;
+  } else {
+    activeBoundPsoTileSamplers_.fill(0xffu);
+    activeBoundPsoTileLogicalSlots_.fill(0xffu);
+  }
   outPso = pso;
   return true;
 }

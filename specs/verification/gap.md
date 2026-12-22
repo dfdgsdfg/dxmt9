@@ -12,9 +12,13 @@ Active meta-verification and infrastructure gaps against the
 controls; `20` core models across 6 families verified by strict tri-oracle
 replay) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +
 `Dxmt9Semantics` + `Dxmt9AirValidator` + `Dxmt9MslValidator` +
-`Dxmt9D3dbcValidator` + `Dxmt9TbdrValidator` with `67` core-only theorems including
-end-to-end `LoweringValidator` (`LOWERING_TRACE_V1`), runtime gate
-`DXMT9_CERTIFY_TBDR=strict` (`dxmt9-pass-lowering-certified-gpu-oracle-spec`), and
+`Dxmt9D3dbcValidator` + `Dxmt9TbdrValidator` with `75` core-only theorems including
+end-to-end `LoweringValidator` (`LOWERING_TRACE_V1` with mandatory `DFW` fullscreen witnesses,
+subresource `(mip, slice)` bitmask granularity across `LOS`/`DC`/`DD2`/`MO2`/`MC`/`MXB`/`MR`/`MP`,
+and 8-slot `logToPhys` + bound PSO `[[color(k)]]` slot linkage in `MD2`), `55` Lean-extracted TBDR
+kernels (`530` core-only theorems in `Dxmt9Semantics`), single-source Metal 4 emission helpers,
+`7` core pass-lowering files registered under `@formal-binding` in `formal/MANIFEST.toml`,
+runtime gate `DXMT9_CERTIFY_TBDR=strict` (`dxmt9-pass-lowering-certified-gpu-oracle-spec`), and
 10-mode Ephyra `tbdr_chunk_certified` fuzzing, `16` zero-drift generated headers). Domain-specific formal gaps live in
 their owning `specs/<domain>/gap.md`.
 

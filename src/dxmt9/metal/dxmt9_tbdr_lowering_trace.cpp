@@ -3,9 +3,12 @@
 
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_direct_wire_predicates.hpp"
+#include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <sstream>
 
@@ -44,6 +47,35 @@ void appendUniquePair(std::vector<std::pair<std::uint64_t, std::uint8_t>>& vec, 
   vec.emplace_back(tex, asp);
 }
 
+void appendUniqueLiveKey(std::vector<TbdrLiveKey>& vec, std::uint64_t tex, std::uint8_t asp,
+                         std::uint8_t subIdx) {
+  if (tex == 0u) return;
+  for (const auto& k : vec) {
+    if (k.texId == tex && k.aspect == asp && k.subIdx == subIdx) return;
+  }
+  vec.push_back({tex, asp, subIdx});
+}
+
+void removeLiveKey(std::vector<TbdrLiveKey>& vec, std::uint64_t tex, std::uint8_t asp,
+                   std::uint64_t subMask) {
+  if (subMask == 0u) {
+    std::erase_if(vec, [&](const TbdrLiveKey& k) { return k.texId == tex && k.aspect == asp; });
+  } else {
+    const std::uint8_t sub = tbdrFirstSubBit(subMask);
+    std::erase_if(vec, [&](const TbdrLiveKey& k) {
+      return k.texId == tex && k.aspect == asp && k.subIdx == sub;
+    });
+  }
+}
+
+bool containsLiveKey(const std::vector<TbdrLiveKey>& vec, std::uint64_t tex, std::uint8_t asp,
+                     std::uint8_t subIdx) {
+  for (const auto& k : vec) {
+    if (k.texId == tex && k.aspect == asp && k.subIdx == subIdx) return true;
+  }
+  return false;
+}
+
 void appendUniqueU64(std::vector<std::uint64_t>& vec, std::uint64_t val) {
   if (val == 0u) return;
   for (std::uint64_t v : vec) {
@@ -52,25 +84,31 @@ void appendUniqueU64(std::vector<std::uint64_t>& vec, std::uint64_t val) {
   vec.push_back(val);
 }
 
-void removePair(std::vector<std::pair<std::uint64_t, std::uint8_t>>& vec, std::uint64_t tex,
-                std::uint8_t asp) {
-  std::erase_if(vec, [&](const auto& p) { return p.first == tex && p.second == asp; });
-}
-
-bool containsPair(const std::vector<std::pair<std::uint64_t, std::uint8_t>>& vec, std::uint64_t tex,
-                  std::uint8_t asp) {
-  for (const auto& [t, a] : vec) {
-    if (t == tex && a == asp) return true;
-  }
-  return false;
-}
-
 core::Handle wireHandleAt(std::span<const DirectWireHandleRef> handles, std::uint32_t idx,
                           std::uint32_t kind) noexcept {
   return (idx < handles.size() && handles[idx].kind == kind) ? handles[idx].handle : core::Handle{};
 }
 
 }  // namespace
+
+bool populateTbdrWitnessPts(TbdrFullscreenWitness& w,
+                            std::span<const std::array<float, 2>> pts) noexcept {
+  if (pts.size() > w.ptNum.size()) return false;
+  w.ptCount = static_cast<std::uint8_t>(pts.size());
+  for (std::size_t i = 0u; i < pts.size(); ++i) {
+    const float fx = pts[i][0];
+    const float fy = pts[i][1];
+    if (!std::isfinite(fx) || !std::isfinite(fy) || std::fabs(fx) > 1.0e7f ||
+        std::fabs(fy) > 1.0e7f) {
+      return false;
+    }
+    w.ptNum[i][0] = static_cast<std::int64_t>(
+        std::llround(static_cast<double>(fx) * static_cast<double>(kTbdrWitnessRatDen)));
+    w.ptNum[i][1] = static_cast<std::int64_t>(
+        std::llround(static_cast<double>(fy) * static_cast<double>(kTbdrWitnessRatDen)));
+  }
+  return true;
+}
 
 TracedDrawAccess computeTracedDrawAccess(const DirectEncodeState& state,
                                          std::uint8_t dsSupportedAspectMask,
@@ -82,7 +120,7 @@ TracedDrawAccess computeTracedDrawAccess(const DirectEncodeState& state,
       boundRtMask |= static_cast<std::uint8_t>(1u << s);
     }
   }
-  out.colorWriteMask = computeDrawColorWriteMask(
+  out.colorWriteMask = generated::tbdrDrawColorWriteMask(
       boundRtMask, state.renderStates[core::RS_COLOR_WRITE_ENABLE],
       state.renderStates[core::RS_COLOR_WRITE_ENABLE1],
       state.renderStates[core::RS_COLOR_WRITE_ENABLE2],
@@ -91,22 +129,22 @@ TracedDrawAccess computeTracedDrawAccess(const DirectEncodeState& state,
   const bool hasStencil = state.depthStencil && ((dsSupportedAspectMask & 4u) != 0u);
   const bool zEnable = state.renderStates[core::RS_Z_ENABLE] != 0u;
   const bool zWrite = state.renderStates[core::RS_Z_WRITE_ENABLE] != 0u;
-  const bool zReads = state.renderStates[core::RS_Z_FUNC] != 8u /* D3DCMP_ALWAYS */;
   const bool stencilEnable = state.renderStates[core::RS_STENCIL_ENABLE] != 0u;
-  out.writesDepth = hasDepth && zEnable && zWrite;
-  out.readsDepth = hasDepth && zEnable && zReads;
+  out.writesDepth = generated::tbdrDrawWritesDepth(hasDepth, zEnable, zWrite);
+  out.readsDepth =
+      generated::tbdrDrawReadsDepth(hasDepth, zEnable, state.renderStates[core::RS_Z_FUNC]);
   out.writesStencil =
-      hasStencil && drawWritesStencilState(
+      hasStencil && convert::generated::drawWritesStencilState(
                         stencilEnable, state.renderStates[core::RS_STENCIL_WRITEMASK],
                         state.renderStates[core::RS_STENCIL_FAIL],
                         state.renderStates[core::RS_STENCIL_ZFAIL],
                         state.renderStates[core::RS_STENCIL_PASS],
                         state.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
+                        state.renderStates[core::RS_CULL_MODE],
                         state.renderStates[core::RS_STENCIL_CCW_FAIL],
                         state.renderStates[core::RS_STENCIL_CCW_ZFAIL],
-                        state.renderStates[core::RS_STENCIL_CCW_PASS],
-                        state.renderStates[core::RS_CULL_MODE]);
-  out.readsStencil = hasStencil && stencilEnable;
+                        state.renderStates[core::RS_STENCIL_CCW_PASS]);
+  out.readsStencil = generated::tbdrDrawReadsStencil(hasStencil, stencilEnable);
   return out;
 }
 
@@ -145,7 +183,7 @@ void TbdrLoweringTrace::recordPromoteMemoryless(std::uint64_t texId) {
 
 void TbdrLoweringTrace::recordOpenPass(std::vector<TbdrM4ColorAttach> colors, bool hasDs,
                                        const TbdrM4DsAttach& ds,
-                                       std::array<std::uint8_t, 4> logToPhys) {
+                                       std::array<std::uint8_t, 8> logToPhys) {
   TbdrMetal4Op op{};
   op.kind = TbdrMetal4Op::Kind::OpenPass;
   op.colors = std::move(colors);
@@ -155,7 +193,7 @@ void TbdrLoweringTrace::recordOpenPass(std::vector<TbdrM4ColorAttach> colors, bo
   metal4Ops.push_back(std::move(op));
 }
 
-void TbdrLoweringTrace::recordSetSubpassMap(std::array<std::uint8_t, 4> logToPhys,
+void TbdrLoweringTrace::recordSetSubpassMap(std::array<std::uint8_t, 8> logToPhys,
                                             std::vector<std::uint8_t> tileReadPhys) {
   TbdrMetal4Op op{};
   op.kind = TbdrMetal4Op::Kind::SetSubpassMap;
@@ -164,11 +202,12 @@ void TbdrLoweringTrace::recordSetSubpassMap(std::array<std::uint8_t, 4> logToPhy
   metal4Ops.push_back(std::move(op));
 }
 
-void TbdrLoweringTrace::recordDraw(std::uint64_t opId, const TracedDrawAccess& access,
-                                   std::uint8_t fullOverColorMask, bool fullOverDepth,
-                                   bool fullOverStencil,
-                                   std::vector<std::pair<std::uint64_t, std::uint8_t>> extSampled,
-                                   std::vector<std::uint64_t> tileReads, bool hasActiveQuery) {
+void TbdrLoweringTrace::recordDraw(
+    std::uint64_t opId, const TracedDrawAccess& access, std::uint8_t fullOverColorMask,
+    bool fullOverDepth, bool fullOverStencil, std::vector<TbdrSubSampleRef> extSampled,
+    std::vector<std::uint64_t> tileReads, bool hasActiveQuery,
+    std::vector<std::pair<std::uint8_t, std::uint8_t>> shaderTileInputs,
+    bool hasShaderTileInputs) {
   TbdrMetal4Op op{};
   op.kind = TbdrMetal4Op::Kind::Draw;
   op.opId = opId;
@@ -183,6 +222,8 @@ void TbdrLoweringTrace::recordDraw(std::uint64_t opId, const TracedDrawAccess& a
   op.extSampled = std::move(extSampled);
   op.tileReads = std::move(tileReads);
   op.hasActiveQuery = hasActiveQuery;
+  op.shaderTileInputs = std::move(shaderTileInputs);
+  op.hasShaderTileInputs = hasShaderTileInputs;
   metal4Ops.push_back(std::move(op));
 }
 
@@ -213,14 +254,17 @@ void TbdrLoweringTrace::recordClosePass(std::vector<std::uint8_t> finalColorStor
 void TbdrLoweringTrace::recordComputeBlit(std::uint64_t opId, std::uint64_t srcTex,
                                           std::uint8_t srcAsp, std::uint64_t dstTex,
                                           std::uint8_t dstAsp, bool fullOver, std::uint32_t valTag,
-                                          std::uint8_t stageBit) {
+                                          std::uint8_t stageBit, std::uint64_t srcSubMask,
+                                          std::uint64_t dstSubMask) {
   TbdrMetal4Op op{};
   op.kind = TbdrMetal4Op::Kind::ComputeBlit;
   op.opId = opId;
   op.srcTex = srcTex;
   op.srcAsp = srcAsp;
+  op.srcSubMask = srcSubMask;
   op.dstTex = dstTex;
   op.dstAsp = dstAsp;
+  op.dstSubMask = dstSubMask;
   op.fullOver = fullOver;
   op.valTag = valTag;
   op.stageBit = stageBit;
@@ -234,16 +278,20 @@ void TbdrLoweringTrace::recordQuery(std::uint64_t opId) {
   metal4Ops.push_back(std::move(op));
 }
 
-void TbdrLoweringTrace::recordReadback(std::uint64_t opId, std::uint64_t srcTex) {
+void TbdrLoweringTrace::recordReadback(std::uint64_t opId, std::uint64_t srcTex,
+                                       std::uint8_t srcSub, std::uint64_t srcSubMask) {
   TbdrMetal4Op op{};
   op.kind = TbdrMetal4Op::Kind::Readback;
   op.opId = opId;
   op.srcTex = srcTex;
+  op.srcSub = srcSub;
+  op.srcSubMask = srcSubMask;
   metal4Ops.push_back(std::move(op));
 }
 
 void TbdrLoweringTrace::recordPresent(std::uint64_t opId, std::uint64_t srcTex,
-                                      std::uint64_t autoDs, bool discardBb, bool discardDs) {
+                                      std::uint64_t autoDs, bool discardBb, bool discardDs,
+                                      std::uint8_t srcSub, std::uint64_t srcSubMask) {
   TbdrMetal4Op op{};
   op.kind = TbdrMetal4Op::Kind::Present;
   op.opId = opId;
@@ -251,6 +299,8 @@ void TbdrLoweringTrace::recordPresent(std::uint64_t opId, std::uint64_t srcTex,
   op.autoDs = autoDs;
   op.discardBb = discardBb;
   op.discardDs = discardDs;
+  op.srcSub = srcSub;
+  op.srcSubMask = srcSubMask;
   metal4Ops.push_back(std::move(op));
 }
 
@@ -297,20 +347,22 @@ void TbdrLoweringSession::snapshotInitialSurfaces(const ValidatedWireChunk& chun
 }
 
 void TbdrLoweringSession::markSurfaceDiscardedOnPresent(std::uint64_t owningId,
-                                                        std::uint8_t aspectMask) {
+                                                        std::uint8_t aspectMask,
+                                                        std::uint64_t subMask) {
   if (owningId == 0u) return;
-  if ((aspectMask & 1u) != 0u) appendUniquePair(discardedOnPresent, owningId, 0u);
-  if ((aspectMask & 2u) != 0u) appendUniquePair(discardedOnPresent, owningId, 1u);
-  if ((aspectMask & 4u) != 0u) appendUniquePair(discardedOnPresent, owningId, 2u);
+  const std::uint8_t sub = tbdrFirstSubBit(subMask);
+  if ((aspectMask & 1u) != 0u) appendUniqueLiveKey(discardedOnPresent, owningId, 0u, sub);
+  if ((aspectMask & 2u) != 0u) appendUniqueLiveKey(discardedOnPresent, owningId, 1u, sub);
+  if ((aspectMask & 4u) != 0u) appendUniqueLiveKey(discardedOnPresent, owningId, 2u, sub);
 }
 
 void TbdrLoweringSession::finalizeLiveOut() {
   trace.liveOut.clear();
-  for (const auto& [tex, asp] : writtenLiveCandidates) {
-    if (sawPresent && containsPair(discardedOnPresent, tex, asp)) {
+  for (const auto& k : writtenLiveCandidates) {
+    if (sawPresent && containsLiveKey(discardedOnPresent, k.texId, k.aspect, k.subIdx)) {
       continue;
     }
-    appendUniquePair(trace.liveOut, tex, asp);
+    appendUniqueLiveKey(trace.liveOut, k.texId, k.aspect, k.subIdx);
   }
 }
 
@@ -344,16 +396,20 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
           const auto& tu = up.textureUploads[k];
           const std::uint64_t destId = ops.resolveSampledTextureOwningId(tu.texture);
           if (destId != 0u) {
+            const std::uint64_t dstSubMask = ops.resolveTextureSubresourceMask(tu.texture,
+                                                                               tu.subresource);
             TbdrD3d9Op d{};
             d.kind = TbdrD3d9Op::Kind::SurfaceOp;
             d.opId = opId;
             d.dstTex = destId;
             d.dstAsp = 0u;
+            d.dstSubMask = dstSubMask;
             d.fullOver = true;
             d.valTag = static_cast<std::uint32_t>(k + 1u);
             session.trace.d3d9Ops.push_back(std::move(d));
-            appendUniquePair(session.writtenLiveCandidates, destId, 0u);
-            removePair(session.discardedOnPresent, destId, 0u);
+            const std::uint8_t subIdx = tbdrFirstSubBit(dstSubMask);
+            appendUniqueLiveKey(session.writtenLiveCandidates, destId, 0u, subIdx);
+            removeLiveKey(session.discardedOnPresent, destId, 0u, dstSubMask);
           }
         }
       }
@@ -370,11 +426,15 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         (void)scratch.materializeAllUmaBanksToShadow(0u);
         (void)scratch.materializeAllUmaBanksToShadow(1u);
         std::array<std::uint64_t, 4> rtOwningIds{};
+        std::array<std::uint64_t, 4> rtSubMasks{};
         for (std::size_t s = 0u; s < 4u; ++s) {
-          rtOwningIds[s] = scratch.renderTargets[s]
-                               ? ops.resolveOwningTextureId(scratch.renderTargets[s])
-                               : 0u;
+          if (scratch.renderTargets[s]) {
+            rtOwningIds[s] = ops.resolveOwningTextureId(scratch.renderTargets[s]);
+            rtSubMasks[s] = ops.resolveSurfaceSubresourceMask(scratch.renderTargets[s]);
+          }
         }
+        const std::uint64_t dsSubMask =
+            scratch.depthStencil ? ops.resolveSurfaceSubresourceMask(scratch.depthStencil) : 0u;
         const std::uint8_t dsMask =
             scratch.depthStencil ? ops.resolveSurfaceSupportedAspectMask(scratch.depthStencil) : 0u;
         const auto access = computeTracedDrawAccess(scratch, dsMask, rtOwningIds);
@@ -383,14 +443,18 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
           extractUpSpansLocal(draw, payload, upV, upI);
         }
-        const std::uint8_t overwriteMask = ops.computeFullscreenOpaqueOverwriteMask(
-            scratch, rec.type, draw, chunk.bufferSnapshots, upV, upI, /*pendingClear=*/nullptr);
+        TbdrFullscreenWitness fw{};
+        const std::uint8_t overwriteMask = ops.computeFullscreenOpaqueOverwriteMaskWithWitness(
+            scratch, rec.type, draw, chunk.bufferSnapshots, upV, upI, /*pendingClear=*/nullptr,
+            &fw);
 
         TbdrD3d9Op d{};
         d.kind = TbdrD3d9Op::Kind::Draw;
         d.opId = opId;
         d.rts = rtOwningIds;
+        d.rtSubMasks = rtSubMasks;
         d.ds = scratch.depthStencil ? ops.resolveOwningTextureId(scratch.depthStencil) : 0u;
+        d.dsSubMask = dsSubMask;
         d.colorWriteMask = access.colorWriteMask;
         d.writesDepth = access.writesDepth;
         d.writesStencil = access.writesStencil;
@@ -400,8 +464,12 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         d.readsDepth = access.readsDepth;
         d.readsStencil = access.readsStencil;
         d.hasActiveQuery = session.activeOcclusion;
+        if (fw.valid && (d.fullOverColorMask != 0u || d.fullOverDepth)) {
+          d.fullscreenWitness = fw;
+        }
 
-        const std::uint32_t sampMask = scratch.nonNullTextureMask & ops.resolveSampledTextureMask(scratch);
+        const std::uint32_t sampMask =
+            scratch.nonNullTextureMask & ops.resolveSampledTextureMask(scratch);
         std::uint32_t rem = sampMask;
         while (rem != 0u) {
           const unsigned slot = static_cast<unsigned>(std::countr_zero(rem));
@@ -410,22 +478,25 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
           if (!tex) continue;
           const std::uint64_t tid = ops.resolveSampledTextureOwningId(tex);
           if (tid != 0u) {
-            d.sampled.emplace_back(tid, ops.resolveSampledTextureAspect(tex));
+            d.sampled.push_back({tid, ops.resolveSampledTextureAspect(tex), 0u});
           }
         }
         for (std::size_t s = 0u; s < 4u; ++s) {
           if (d.rts[s] != 0u && (d.colorWriteMask & (1u << s)) != 0u) {
-            appendUniquePair(session.writtenLiveCandidates, d.rts[s], 0u);
-            removePair(session.discardedOnPresent, d.rts[s], 0u);
+            appendUniqueLiveKey(session.writtenLiveCandidates, d.rts[s], 0u,
+                                tbdrFirstSubBit(d.rtSubMasks[s]));
+            removeLiveKey(session.discardedOnPresent, d.rts[s], 0u, d.rtSubMasks[s]);
           }
         }
         if (d.ds != 0u && d.writesDepth) {
-          appendUniquePair(session.writtenLiveCandidates, d.ds, 1u);
-          removePair(session.discardedOnPresent, d.ds, 1u);
+          appendUniqueLiveKey(session.writtenLiveCandidates, d.ds, 1u,
+                              tbdrFirstSubBit(d.dsSubMask));
+          removeLiveKey(session.discardedOnPresent, d.ds, 1u, d.dsSubMask);
         }
         if (d.ds != 0u && d.writesStencil) {
-          appendUniquePair(session.writtenLiveCandidates, d.ds, 2u);
-          removePair(session.discardedOnPresent, d.ds, 2u);
+          appendUniqueLiveKey(session.writtenLiveCandidates, d.ds, 2u,
+                              tbdrFirstSubBit(d.dsSubMask));
+          removeLiveKey(session.discardedOnPresent, d.ds, 2u, d.dsSubMask);
         }
         session.trace.d3d9Ops.push_back(std::move(d));
       }
@@ -448,10 +519,15 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
       d.kind = TbdrD3d9Op::Kind::Clear;
       d.opId = opId;
       for (std::size_t s = 0u; s < 4u; ++s) {
-        d.rts[s] = scratch.renderTargets[s] ? ops.resolveOwningTextureId(scratch.renderTargets[s])
-                                            : 0u;
+        if (scratch.renderTargets[s]) {
+          d.rts[s] = ops.resolveOwningTextureId(scratch.renderTargets[s]);
+          d.rtSubMasks[s] = ops.resolveSurfaceSubresourceMask(scratch.renderTargets[s]);
+        }
       }
-      d.ds = scratch.depthStencil ? ops.resolveOwningTextureId(scratch.depthStencil) : 0u;
+      if (scratch.depthStencil) {
+        d.ds = ops.resolveOwningTextureId(scratch.depthStencil);
+        d.dsSubMask = ops.resolveSurfaceSubresourceMask(scratch.depthStencil);
+      }
       d.aspects = effAspects;
       d.fullCov = (clear.rectCount == 0u) && facts.viewportCoversAttachment;
       d.cTag = clear.colorARGB;
@@ -460,18 +536,19 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
       if ((effAspects & 1u) != 0u) {
         for (std::size_t s = 0u; s < 4u; ++s) {
           if (d.rts[s] != 0u) {
-            appendUniquePair(session.writtenLiveCandidates, d.rts[s], 0u);
-            removePair(session.discardedOnPresent, d.rts[s], 0u);
+            appendUniqueLiveKey(session.writtenLiveCandidates, d.rts[s], 0u,
+                                tbdrFirstSubBit(d.rtSubMasks[s]));
+            removeLiveKey(session.discardedOnPresent, d.rts[s], 0u, d.rtSubMasks[s]);
           }
         }
       }
       if (d.ds != 0u && (effAspects & 2u) != 0u) {
-        appendUniquePair(session.writtenLiveCandidates, d.ds, 1u);
-        removePair(session.discardedOnPresent, d.ds, 1u);
+        appendUniqueLiveKey(session.writtenLiveCandidates, d.ds, 1u, tbdrFirstSubBit(d.dsSubMask));
+        removeLiveKey(session.discardedOnPresent, d.ds, 1u, d.dsSubMask);
       }
       if (d.ds != 0u && (effAspects & 4u) != 0u) {
-        appendUniquePair(session.writtenLiveCandidates, d.ds, 2u);
-        removePair(session.discardedOnPresent, d.ds, 2u);
+        appendUniqueLiveKey(session.writtenLiveCandidates, d.ds, 2u, tbdrFirstSubBit(d.dsSubMask));
+        removeLiveKey(session.discardedOnPresent, d.ds, 2u, d.dsSubMask);
       }
       session.trace.d3d9Ops.push_back(std::move(d));
     } else if (kind == DirectWireOpcodeClass::SurfaceOp) {
@@ -484,11 +561,14 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         const core::Handle dstH =
             wireHandleAt(chunk.handles, w.surfaceHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
         const std::uint64_t dstId = dstH ? ops.resolveOwningTextureId(dstH) : 0u;
+        const std::uint64_t dstSm = dstH ? ops.resolveSurfaceSubresourceMask(dstH) : 0u;
         d.dstTex = dstId;
         d.dstAsp = 0u;
+        d.dstSubMask = dstSm;
         d.fullOver = ops.resolveSurfaceRectIsFull(dstH, w.hasRect != 0u, w.rect);
         d.srcTex = d.fullOver ? 0u : dstId;
         d.srcAsp = 0u;
+        d.srcSubMask = d.fullOver ? 0u : dstSm;
         d.valTag = w.colorARGB;
       } else if (rec.type == D9C_COMMAND_RECORD_STRETCH_RECT &&
                  payload.size() >= sizeof(D9CCommandChunkWireStretchRect)) {
@@ -500,8 +580,10 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         const bool isDs = srcH && dstH && ((ops.resolveSurfaceSupportedAspectMask(dstH) & 6u) != 0u);
         d.srcTex = srcH ? ops.resolveOwningTextureId(srcH) : 0u;
         d.srcAsp = isDs ? 1u : 0u;
+        d.srcSubMask = srcH ? ops.resolveSurfaceSubresourceMask(srcH) : 0u;
         d.dstTex = dstH ? ops.resolveOwningTextureId(dstH) : 0u;
         d.dstAsp = isDs ? 1u : 0u;
+        d.dstSubMask = dstH ? ops.resolveSurfaceSubresourceMask(dstH) : 0u;
         d.fullOver = ops.resolveSurfaceRectIsFull(dstH, w.hasDstRect != 0u, w.dstRect);
       } else if (rec.type == D9C_COMMAND_RECORD_UPDATE_SURFACE &&
                  payload.size() >= sizeof(D9CCommandChunkWireUpdateSurface)) {
@@ -512,8 +594,10 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             wireHandleAt(chunk.handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
         d.srcTex = srcH ? ops.resolveOwningTextureId(srcH) : 0u;
         d.srcAsp = 0u;
+        d.srcSubMask = srcH ? ops.resolveSurfaceSubresourceMask(srcH) : 0u;
         d.dstTex = dstH ? ops.resolveOwningTextureId(dstH) : 0u;
         d.dstAsp = 0u;
+        d.dstSubMask = dstH ? ops.resolveSurfaceSubresourceMask(dstH) : 0u;
         d.fullOver = ops.resolveSurfaceRectIsFull(dstH, w.hasDstPoint != 0u, w.dstPoint) &&
                      ops.resolveSurfaceRectIsFull(srcH, w.hasSrcRect != 0u, w.srcRect);
       } else if (rec.type == D9C_COMMAND_RECORD_UPDATE_TEXTURE &&
@@ -548,13 +632,15 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             wireHandleAt(chunk.handles, w.intzDestHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
         d.srcTex = srcH ? ops.resolveOwningTextureId(srcH) : 0u;
         d.srcAsp = 1u;
+        d.srcSubMask = srcH ? ops.resolveSurfaceSubresourceMask(srcH) : 0u;
         d.dstTex = dstH ? ops.resolveSampledTextureOwningId(dstH) : 0u;
         d.dstAsp = 1u;
         d.fullOver = true;
       }
       if (d.dstTex != 0u) {
-        appendUniquePair(session.writtenLiveCandidates, d.dstTex, d.dstAsp);
-        removePair(session.discardedOnPresent, d.dstTex, d.dstAsp);
+        appendUniqueLiveKey(session.writtenLiveCandidates, d.dstTex, d.dstAsp,
+                            tbdrFirstSubBit(d.dstSubMask));
+        removeLiveKey(session.discardedOnPresent, d.dstTex, d.dstAsp, d.dstSubMask);
         session.trace.d3d9Ops.push_back(std::move(d));
       }
     } else if (kind == DirectWireOpcodeClass::Query) {
@@ -579,10 +665,13 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         const auto rb = loadPod<D9CCommandChunkWireReadback>(payload.data());
         const core::Handle srcH =
             wireHandleAt(chunk.handles, rb.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
+        const std::uint64_t srcSm = srcH ? ops.resolveSurfaceSubresourceMask(srcH) : 0u;
         TbdrD3d9Op d{};
         d.kind = TbdrD3d9Op::Kind::Readback;
         d.opId = opId;
         d.srcTex = srcH ? ops.resolveOwningTextureId(srcH) : 0u;
+        d.srcSub = tbdrFirstSubBit(srcSm);
+        d.srcSubMask = srcSm;
         session.trace.d3d9Ops.push_back(std::move(d));
       }
     } else if (kind == DirectWireOpcodeClass::Present) {
@@ -596,6 +685,7 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
           srcH = scratch.defaultBackbufferHandle;
         }
         const std::uint64_t srcId = srcH ? ops.resolveOwningTextureId(srcH) : 0u;
+        const std::uint64_t srcSm = srcH ? ops.resolveSurfaceSubresourceMask(srcH) : 0u;
         const std::uint64_t autoDsId =
             scratch.autoDepthStencilHandle
                 ? ops.resolveOwningTextureId(scratch.autoDepthStencilHandle)
@@ -604,24 +694,28 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         d.kind = TbdrD3d9Op::Kind::Present;
         d.opId = opId;
         d.srcTex = srcId;
+        d.srcSub = tbdrFirstSubBit(srcSm);
+        d.srcSubMask = srcSm;
         d.autoDs = autoDsId;
         d.discardBb = scratch.discardBackbufferOnPresent;
         d.discardDs = scratch.discardDepthStencilOnPresent;
         session.sawPresent = true;
         if (d.discardBb && srcId != 0u) {
-          appendUniquePair(session.discardedOnPresent, srcId, 0u);
+          appendUniqueLiveKey(session.discardedOnPresent, srcId, 0u, d.srcSub);
         }
         if (d.discardDs && autoDsId != 0u) {
-          appendUniquePair(session.discardedOnPresent, autoDsId, 1u);
-          appendUniquePair(session.discardedOnPresent, autoDsId, 2u);
+          appendUniqueLiveKey(session.discardedOnPresent, autoDsId, 1u, 0u);
+          appendUniqueLiveKey(session.discardedOnPresent, autoDsId, 2u, 0u);
         }
         auto noteDiscardable = [&](core::Handle h) {
           if (!h) return;
           const std::uint8_t cfMask = ops.resolveSurfaceCrossFrameDiscardMask(h);
           if (cfMask != 0u) {
-            session.markSurfaceDiscardedOnPresent(ops.resolveOwningTextureId(h), cfMask);
+            session.markSurfaceDiscardedOnPresent(ops.resolveOwningTextureId(h), cfMask,
+                                                  ops.resolveSurfaceSubresourceMask(h));
           } else if (ops.resolveSurfaceIsDiscardable(h)) {
-            session.markSurfaceDiscardedOnPresent(ops.resolveOwningTextureId(h), 6u);
+            session.markSurfaceDiscardedOnPresent(ops.resolveOwningTextureId(h), 6u,
+                                                  ops.resolveSurfaceSubresourceMask(h));
           }
         };
         noteDiscardable(scratch.depthStencil);
@@ -656,9 +750,10 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
     os << '\n';
   }
   if (!trace.liveOut.empty()) {
-    os << "LO";
-    for (const auto& [t, a] : trace.liveOut) {
-      os << ' ' << t << ' ' << static_cast<unsigned>(a);
+    os << "LOS";
+    for (const auto& k : trace.liveOut) {
+      os << ' ' << k.texId << ' ' << static_cast<unsigned>(k.aspect) << ' '
+         << static_cast<unsigned>(k.subIdx);
     }
     os << '\n';
   }
@@ -667,35 +762,61 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
       case TbdrD3d9Op::Kind::Clear:
         os << "DC " << d.opId << ' ' << d.rts[0] << ' ' << d.rts[1] << ' ' << d.rts[2] << ' '
            << d.rts[3] << ' ' << d.ds << ' ' << static_cast<unsigned>(d.aspects) << ' '
-           << (d.fullCov ? 1u : 0u) << ' ' << d.cTag << ' ' << d.zTag << ' ' << d.sTag << '\n';
+           << (d.fullCov ? 1u : 0u) << ' ' << d.cTag << ' ' << d.zTag << ' ' << d.sTag << ' '
+           << d.rtSubMasks[0] << ' ' << d.rtSubMasks[1] << ' ' << d.rtSubMasks[2] << ' '
+           << d.rtSubMasks[3] << ' ' << d.dsSubMask << '\n';
         break;
       case TbdrD3d9Op::Kind::Draw:
-        os << "DD " << d.opId << ' ' << d.rts[0] << ' ' << d.rts[1] << ' ' << d.rts[2] << ' '
-           << d.rts[3] << ' ' << d.ds << ' ' << static_cast<unsigned>(d.colorWriteMask) << ' '
-           << (d.writesDepth ? 1u : 0u) << ' ' << (d.writesStencil ? 1u : 0u) << ' '
-           << static_cast<unsigned>(d.fullOverColorMask) << ' ' << (d.fullOverDepth ? 1u : 0u)
-           << ' ' << (d.fullOverStencil ? 1u : 0u) << ' ' << (d.readsDepth ? 1u : 0u) << ' '
-           << (d.readsStencil ? 1u : 0u) << ' ' << (d.hasActiveQuery ? 1u : 0u) << ' '
-           << d.sampled.size();
-        for (const auto& [t, a] : d.sampled) {
-          os << ' ' << t << ' ' << static_cast<unsigned>(a);
+        os << "DD2 " << d.opId << ' ' << d.rts[0] << ' ' << d.rts[1] << ' ' << d.rts[2] << ' '
+           << d.rts[3] << ' ' << d.rtSubMasks[0] << ' ' << d.rtSubMasks[1] << ' '
+           << d.rtSubMasks[2] << ' ' << d.rtSubMasks[3] << ' ' << d.ds << ' ' << d.dsSubMask << ' '
+           << static_cast<unsigned>(d.colorWriteMask) << ' ' << (d.writesDepth ? 1u : 0u) << ' '
+           << (d.writesStencil ? 1u : 0u) << ' ' << static_cast<unsigned>(d.fullOverColorMask)
+           << ' ' << (d.fullOverDepth ? 1u : 0u) << ' ' << (d.fullOverStencil ? 1u : 0u) << ' '
+           << (d.readsDepth ? 1u : 0u) << ' ' << (d.readsStencil ? 1u : 0u) << ' '
+           << (d.hasActiveQuery ? 1u : 0u) << ' ' << d.sampled.size();
+        for (const auto& sr : d.sampled) {
+          os << ' ' << sr.texId << ' ' << static_cast<unsigned>(sr.aspect) << ' ' << sr.subMask;
         }
         os << '\n';
+        if (d.fullscreenWitness.valid) {
+          const auto& w = d.fullscreenWitness;
+          os << "DFW " << d.opId << ' ' << w.alphaTestEnable << ' ' << w.alphaFunc << ' '
+             << w.stencilEnable << ' ' << w.stencilFunc << ' ' << w.twoSided << ' '
+             << w.stencilCcwFunc << ' ' << w.clipPlaneEnable << ' ' << w.fillMode << ' '
+             << w.cullMode << ' ' << w.zEnable << ' ' << w.zWriteEnable << ' ' << w.zFunc << ' '
+             << w.blendEnable << ' ' << w.srcBlend << ' ' << w.dstBlend << ' ' << w.blendOp << ' '
+             << w.sepAlpha << ' ' << w.srcBlendAlpha << ' ' << w.dstBlendAlpha << ' '
+             << w.blendOpAlpha << ' ' << w.cwe[0] << ' ' << w.cwe[1] << ' ' << w.cwe[2] << ' '
+             << w.cwe[3] << ' ' << (w.psUsesDiscard ? 1u : 0u) << ' '
+             << static_cast<unsigned>(w.psWrittenMask) << ' ' << (w.vsPassThroughOrPosT ? 1u : 0u)
+             << ' ' << (w.hasDepth ? 1u : 0u) << ' ' << w.rtW << ' ' << w.rtH << ' ' << w.vpX
+             << ' ' << w.vpY << ' ' << w.vpW << ' ' << w.vpH << ' ' << w.scEnable << ' '
+             << w.scLeft << ' ' << w.scTop << ' ' << w.scRight << ' ' << w.scBottom << ' '
+             << (w.isStrip ? 1u : 0u) << ' ' << static_cast<unsigned>(w.ptCount);
+          for (std::uint8_t i = 0u; i < w.ptCount && i < w.ptNum.size(); ++i) {
+            os << ' ' << w.ptNum[i][0] << ' ' << kTbdrWitnessRatDen << ' ' << w.ptNum[i][1] << ' '
+               << kTbdrWitnessRatDen;
+          }
+          os << '\n';
+        }
         break;
       case TbdrD3d9Op::Kind::SurfaceOp:
         os << "DS " << d.opId << ' ' << d.srcTex << ' ' << static_cast<unsigned>(d.srcAsp) << ' '
            << d.dstTex << ' ' << static_cast<unsigned>(d.dstAsp) << ' ' << (d.fullOver ? 1u : 0u)
-           << ' ' << d.valTag << '\n';
+           << ' ' << d.valTag << ' ' << d.srcSubMask << ' ' << d.dstSubMask << '\n';
         break;
       case TbdrD3d9Op::Kind::Query:
         os << "DQ " << d.opId << '\n';
         break;
       case TbdrD3d9Op::Kind::Readback:
-        os << "DR " << d.opId << ' ' << d.srcTex << '\n';
+        os << "DR " << d.opId << ' ' << d.srcTex << ' ' << static_cast<unsigned>(d.srcSub) << ' '
+           << d.srcSubMask << '\n';
         break;
       case TbdrD3d9Op::Kind::Present:
         os << "DP " << d.opId << ' ' << d.srcTex << ' ' << d.autoDs << ' '
-           << (d.discardBb ? 1u : 0u) << ' ' << (d.discardDs ? 1u : 0u) << '\n';
+           << (d.discardBb ? 1u : 0u) << ' ' << (d.discardDs ? 1u : 0u) << ' '
+           << static_cast<unsigned>(d.srcSub) << ' ' << d.srcSubMask << '\n';
         break;
     }
   }
@@ -717,47 +838,69 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
         os << "MPM " << m.texId << '\n';
         break;
       case TbdrMetal4Op::Kind::OpenPass:
-        os << "MO " << m.colors.size() << ' ' << (m.hasDs ? 1u : 0u) << ' ' << m.ds.texId << ' '
+        os << "MO2 " << m.colors.size() << ' ' << (m.hasDs ? 1u : 0u) << ' ' << m.ds.texId << ' '
            << (m.ds.hasDepth ? 1u : 0u) << ' ' << static_cast<unsigned>(m.ds.dLoad) << ' '
            << static_cast<unsigned>(m.ds.dStore) << ' ' << m.ds.dClearOp << ' ' << m.ds.dClearTag
            << ' ' << (m.ds.hasStencil ? 1u : 0u) << ' ' << static_cast<unsigned>(m.ds.sLoad) << ' '
            << static_cast<unsigned>(m.ds.sStore) << ' ' << m.ds.sClearOp << ' ' << m.ds.sClearTag
-           << ' ' << (m.ds.isMemoryless ? 1u : 0u) << " 4 "
-           << static_cast<unsigned>(m.logToPhys[0]) << ' '
-           << static_cast<unsigned>(m.logToPhys[1]) << ' '
-           << static_cast<unsigned>(m.logToPhys[2]) << ' '
-           << static_cast<unsigned>(m.logToPhys[3]) << '\n';
+           << ' ' << (m.ds.isMemoryless ? 1u : 0u) << ' ' << m.ds.subMask << " 8";
+        for (std::size_t i = 0u; i < 8u; ++i) {
+          os << ' ' << static_cast<unsigned>(m.logToPhys[i]);
+        }
+        os << '\n';
         for (const auto& c : m.colors) {
           os << "MC " << c.texId << ' ' << static_cast<unsigned>(c.loadAct) << ' '
              << static_cast<unsigned>(c.storeAct) << ' ' << c.clearOpId << ' ' << c.clearTag << ' '
-             << (c.isMemoryless ? 1u : 0u) << '\n';
+             << (c.isMemoryless ? 1u : 0u) << ' ' << c.subMask << '\n';
         }
         break;
       case TbdrMetal4Op::Kind::SetSubpassMap:
-        os << "MS 4 " << static_cast<unsigned>(m.logToPhys[0]) << ' '
-           << static_cast<unsigned>(m.logToPhys[1]) << ' '
-           << static_cast<unsigned>(m.logToPhys[2]) << ' '
-           << static_cast<unsigned>(m.logToPhys[3]) << ' ' << m.tileReadPhys.size();
+        os << "MS 8";
+        for (std::size_t i = 0u; i < 8u; ++i) {
+          os << ' ' << static_cast<unsigned>(m.logToPhys[i]);
+        }
+        os << ' ' << m.tileReadPhys.size();
         for (std::uint8_t p : m.tileReadPhys) {
           os << ' ' << static_cast<unsigned>(p);
         }
         os << '\n';
         break;
       case TbdrMetal4Op::Kind::Draw:
-        os << "MD " << m.opId << ' ' << static_cast<unsigned>(m.colorWriteMask) << ' '
-           << (m.writesDepth ? 1u : 0u) << ' ' << (m.writesStencil ? 1u : 0u) << ' '
-           << static_cast<unsigned>(m.fullOverColorMask) << ' ' << (m.fullOverDepth ? 1u : 0u)
-           << ' ' << (m.fullOverStencil ? 1u : 0u) << ' ' << (m.readsDepth ? 1u : 0u) << ' '
-           << (m.readsStencil ? 1u : 0u) << ' ' << (m.hasActiveQuery ? 1u : 0u) << ' '
-           << m.extSampled.size();
-        for (const auto& [t, a] : m.extSampled) {
-          os << ' ' << t << ' ' << static_cast<unsigned>(a);
+        if (m.hasShaderTileInputs) {
+          os << "MD2 " << m.opId << ' ' << static_cast<unsigned>(m.colorWriteMask) << ' '
+             << (m.writesDepth ? 1u : 0u) << ' ' << (m.writesStencil ? 1u : 0u) << ' '
+             << static_cast<unsigned>(m.fullOverColorMask) << ' ' << (m.fullOverDepth ? 1u : 0u)
+             << ' ' << (m.fullOverStencil ? 1u : 0u) << ' ' << (m.readsDepth ? 1u : 0u) << ' '
+             << (m.readsStencil ? 1u : 0u) << ' ' << (m.hasActiveQuery ? 1u : 0u) << ' '
+             << m.extSampled.size();
+          for (const auto& sr : m.extSampled) {
+            os << ' ' << sr.texId << ' ' << static_cast<unsigned>(sr.aspect) << ' ' << sr.subMask;
+          }
+          os << ' ' << m.tileReads.size();
+          for (std::uint64_t t : m.tileReads) {
+            os << ' ' << t;
+          }
+          os << ' ' << m.shaderTileInputs.size();
+          for (const auto& [samp, logSlot] : m.shaderTileInputs) {
+            os << ' ' << static_cast<unsigned>(samp) << ' ' << static_cast<unsigned>(logSlot);
+          }
+          os << '\n';
+        } else {
+          os << "MD " << m.opId << ' ' << static_cast<unsigned>(m.colorWriteMask) << ' '
+             << (m.writesDepth ? 1u : 0u) << ' ' << (m.writesStencil ? 1u : 0u) << ' '
+             << static_cast<unsigned>(m.fullOverColorMask) << ' ' << (m.fullOverDepth ? 1u : 0u)
+             << ' ' << (m.fullOverStencil ? 1u : 0u) << ' ' << (m.readsDepth ? 1u : 0u) << ' '
+             << (m.readsStencil ? 1u : 0u) << ' ' << (m.hasActiveQuery ? 1u : 0u) << ' '
+             << m.extSampled.size();
+          for (const auto& sr : m.extSampled) {
+            os << ' ' << sr.texId << ' ' << static_cast<unsigned>(sr.aspect);
+          }
+          os << ' ' << m.tileReads.size();
+          for (std::uint64_t t : m.tileReads) {
+            os << ' ' << t;
+          }
+          os << '\n';
         }
-        os << ' ' << m.tileReads.size();
-        for (std::uint64_t t : m.tileReads) {
-          os << ' ' << t;
-        }
-        os << '\n';
         break;
       case TbdrMetal4Op::Kind::PartialClear:
         os << "MPC " << m.opId << ' ' << static_cast<unsigned>(m.aspects) << ' ' << m.cTag << ' '
@@ -774,17 +917,20 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
       case TbdrMetal4Op::Kind::ComputeBlit:
         os << "MXB " << m.opId << ' ' << m.srcTex << ' ' << static_cast<unsigned>(m.srcAsp) << ' '
            << m.dstTex << ' ' << static_cast<unsigned>(m.dstAsp) << ' ' << (m.fullOver ? 1u : 0u)
-           << ' ' << m.valTag << ' ' << static_cast<unsigned>(m.stageBit) << '\n';
+           << ' ' << m.valTag << ' ' << static_cast<unsigned>(m.stageBit) << ' ' << m.srcSubMask
+           << ' ' << m.dstSubMask << '\n';
         break;
       case TbdrMetal4Op::Kind::Query:
         os << "MQ " << m.opId << '\n';
         break;
       case TbdrMetal4Op::Kind::Readback:
-        os << "MR " << m.opId << ' ' << m.srcTex << '\n';
+        os << "MR " << m.opId << ' ' << m.srcTex << ' ' << static_cast<unsigned>(m.srcSub) << ' '
+           << m.srcSubMask << '\n';
         break;
       case TbdrMetal4Op::Kind::Present:
         os << "MP " << m.opId << ' ' << m.srcTex << ' ' << m.autoDs << ' '
-           << (m.discardBb ? 1u : 0u) << ' ' << (m.discardDs ? 1u : 0u) << '\n';
+           << (m.discardBb ? 1u : 0u) << ' ' << (m.discardDs ? 1u : 0u) << ' '
+           << static_cast<unsigned>(m.srcSub) << ' ' << m.srcSubMask << '\n';
         break;
     }
   }

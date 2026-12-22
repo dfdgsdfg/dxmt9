@@ -22,6 +22,8 @@ class CommandQueue;
 
 namespace dxmt9::direct_wire {
 
+struct TbdrFullscreenWitness;
+
 // Bounded mid-chunk sub-CB commit policy for DirectWireEncode. Production
 // defaults to Off; PerRenderPass and PerNRecords remain available for
 // deterministic sub-CB prefix-drain unit tests.
@@ -303,6 +305,16 @@ public:
     (void)r;
     return !hasRect;
   }
+  virtual std::uint64_t resolveSurfaceSubresourceMask(core::Handle surface) const noexcept {
+    (void)surface;
+    return 0u;
+  }
+  virtual std::uint64_t resolveTextureSubresourceMask(core::Handle texture,
+                                                      std::uint32_t subresource) const noexcept {
+    (void)texture;
+    (void)subresource;
+    return 0u;
+  }
   virtual bool resolveQueryIsOcclusion(core::Handle query) const noexcept {
     (void)query;
     return false;
@@ -425,6 +437,16 @@ public:
     (void)upIndexBytes;
     (void)pendingClear;
     return 0u;
+  }
+  virtual std::uint8_t computeFullscreenOpaqueOverwriteMaskWithWitness(
+      const DirectEncodeState& state, std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
+      const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness) {
+    (void)outWitness;
+    return computeFullscreenOpaqueOverwriteMask(state, recordType, drawHeader, bufferSnapshots,
+                                                upVertexBytes, upIndexBytes, pendingClear);
   }
   virtual bool openFusedSubpassRenderPass(
       const MultiSubpassFusionPlan& plan,

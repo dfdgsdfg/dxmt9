@@ -193,6 +193,9 @@ public:
                                 bool& isDepthStencil) const noexcept override;
   bool resolveSurfaceRectIsFull(core::Handle surface, bool hasRect,
                                 const D9CRect& r) const noexcept override;
+  std::uint64_t resolveSurfaceSubresourceMask(core::Handle surface) const noexcept override;
+  std::uint64_t resolveTextureSubresourceMask(core::Handle texture,
+                                              std::uint32_t subresource) const noexcept override;
   bool resolveQueryIsOcclusion(core::Handle query) const noexcept override;
   void noteActiveTraceOpId(std::uint64_t opId) noexcept override { activeTraceOpId_ = opId; }
   void setLoweringTrace(TbdrLoweringTrace* trace) noexcept { loweringTrace_ = trace; }
@@ -258,6 +261,12 @@ public:
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
       const PendingClearState* pendingClear) override;
+  std::uint8_t computeFullscreenOpaqueOverwriteMaskWithWitness(
+      const DirectEncodeState& state, std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
+      const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness) override;
   bool openFusedSubpassRenderPass(
       const MultiSubpassFusionPlan& plan,
       const std::array<std::optional<PendingClearState>, kMaxFusedSubpasses>& stageClears,
@@ -899,6 +908,83 @@ private:
   void prepareGpuTrace(CbCompletionPayload* payload, std::uint64_t seq) noexcept;
   void abandonGpuTrace(CbCompletionPayload* payload) noexcept;
   static void onCbCompleted(void* userData, bool ok, double gpuStart, double gpuEnd) noexcept;
+  static constexpr std::uint32_t kMaxPhysicalColorAttachments = 8u;
+  struct Metal4ColorAttachSpec {
+    void* tex = nullptr;
+    void* resolveTex = nullptr;
+    std::uint64_t owningId = 0u;
+    std::uint64_t subMask = 0u;
+    std::uint32_t loadAction = 0u;   // MTLLoadAction
+    std::uint32_t storeAction = 1u;  // MTLStoreAction
+    std::uint8_t logicalSlot = 0u;
+    std::uint8_t descIndex = 0u;
+    bool clearing = false;
+    bool isMemoryless = false;
+    double clearR = 0.0, clearG = 0.0, clearB = 0.0, clearA = 0.0;
+    std::uint64_t clearOpId = 0u;
+    std::uint32_t clearTag = 0u;
+  };
+  struct Metal4DsAttachSpec {
+    void* tex = nullptr;
+    std::uint64_t owningId = 0u;
+    std::uint64_t subMask = 0u;
+    bool hasDepth = false;
+    std::uint32_t dLoadAction = 0u;
+    std::uint32_t dStoreAction = 1u;
+    double clearDepth = 1.0;
+    std::uint64_t dClearOpId = 0u;
+    std::uint32_t dClearTag = 0u;
+    bool hasStencil = false;
+    std::uint32_t sLoadAction = 0u;
+    std::uint32_t sStoreAction = 1u;
+    std::uint32_t clearStencil = 0u;
+    std::uint64_t sClearOpId = 0u;
+    std::uint32_t sClearTag = 0u;
+    bool isMemoryless = false;
+  };
+  struct Metal4PassOpenSpec {
+    std::array<Metal4ColorAttachSpec, kMaxPhysicalColorAttachments> colors{};
+    std::uint8_t colorCount = 0u;
+    bool hasDs = false;
+    Metal4DsAttachSpec ds{};
+    std::array<std::uint8_t, 8> initialLogToPhys{255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u};
+    bool supportColorAttachmentMapping = false;
+    std::uint32_t renderTargetWidth = 0u;
+    std::uint32_t renderTargetHeight = 0u;
+    bool clearUnboundColorSlots = true;
+    const PassVisibility* visibility = nullptr;
+    CbBarrierPlan barrierPlan{};
+  };
+  struct Metal4PassCloseSpec {
+    std::array<std::uint32_t, kMaxPhysicalColorAttachments> colorStoreActions{};
+    std::array<std::uint8_t, kMaxPhysicalColorAttachments> colorDescIndices{0u, 1u, 2u, 3u,
+                                                                            4u, 5u, 6u, 7u};
+    std::array<bool, kMaxPhysicalColorAttachments> applyColorStore{};
+    std::uint8_t colorCount = 0u;
+    bool hasDepth = false;
+    bool applyDepthStore = false;
+    std::uint32_t depthStoreAction = 0u;
+    bool hasStencil = false;
+    bool applyStencilStore = false;
+    std::uint32_t stencilStoreAction = 0u;
+    CbFenceUpdate fenceUpdate{};
+    bool hasStageTimestamp = false;
+    std::uint32_t stageTimestampBucket = 1u;
+  };
+
+  bool promoteMemorylessSurfaceChecked(core::Handle surface);
+  void* beginMetal4RenderPassFromSpec(void* desc4, const Metal4PassOpenSpec& spec);
+  void finalizeMetal4RenderPassClose(void* enc4, const Metal4PassCloseSpec& spec) noexcept;
+  bool applyMetal4SubpassMapAndRecord(
+      void* enc4, std::uint8_t subpassIndex, const MultiSubpassFusionPlan& plan,
+      const std::array<std::uint8_t, kMaxTileReadsPerSubpass>& tileInputSamplers);
+  std::uint8_t computeFullscreenOpaqueOverwriteMaskImpl(
+      const DirectEncodeState& state, std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
+      const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness);
+
   void emitTraceBarrierPlan(const CbBarrierPlan& plan) noexcept;
   void recordTracedDraw(const DirectEncodeState& state, std::uint32_t recordType,
                         const D9CCommandChunkWireDrawHeader& drawHeader,
@@ -909,6 +995,7 @@ private:
   std::uint64_t activeTraceOpId_ = 0u;
   std::uint8_t activeTracePhysColorCount_ = 0u;
   std::array<std::uint8_t, 8> activeTracePhysColorLogicalSlot_{};
+  std::array<std::uint8_t, 8> activeTracePhysColorDescIdx_{0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u};
   std::array<std::uint8_t, 8> activeTracePhysColorEagerStores_{};
   bool activeTraceDsHasDepth_ = false;
   bool activeTraceDsHasStencil_ = false;
@@ -916,6 +1003,10 @@ private:
   std::uint8_t activeTraceStencilEagerStore_ = 0u;
   std::uint8_t activeTraceSubpassTileReadCount_ = 0u;
   std::array<std::uint64_t, kMaxTileReadsPerSubpass> activeTraceSubpassTileReadIds_{};
+  std::array<std::uint8_t, kMaxTileReadsPerSubpass> activeBoundPsoTileSamplers_{0xffu, 0xffu,
+                                                                                 0xffu, 0xffu};
+  std::array<std::uint8_t, kMaxTileReadsPerSubpass> activeBoundPsoTileLogicalSlots_{0xffu, 0xffu,
+                                                                                     0xffu, 0xffu};
   std::uint64_t stagedPresentOpId_ = 0u;
   std::uint64_t stagedPresentAutoDs_ = 0u;
   bool stagedPresentDiscardBb_ = false;

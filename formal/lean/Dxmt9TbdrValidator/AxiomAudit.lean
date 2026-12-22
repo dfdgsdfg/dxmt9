@@ -74,6 +74,9 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.validateTbdrLowering_pass_closed
 #print axioms Dxmt9TbdrValidator.validateTbdrLowering_obs_equiv
 #print axioms Dxmt9TbdrValidator.validateTbdrLowering_no_live_store_elision
+#print axioms Dxmt9TbdrValidator.validateTbdrLowering_fullscreen_witnesses_valid
+#print axioms Dxmt9TbdrValidator.memUpdateSub_disjoint_preserve
+#print axioms Dxmt9TbdrValidator.stageMapAnySub_disjoint_no_hazard
 #print axioms Dxmt9TbdrValidator.neg_lowering_false_live_store_elision
 #print axioms Dxmt9TbdrValidator.neg_lowering_unsound_shadow_reorder_raw
 #print axioms Dxmt9TbdrValidator.neg_lowering_false_dontcare_load_on_partial_draw
@@ -82,3 +85,8 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.neg_lowering_memoryless_load_rejected
 #print axioms Dxmt9TbdrValidator.neg_lowering_unresolved_store_unknown
 #print axioms Dxmt9TbdrValidator.neg_lowering_present_observation_mismatch
+#print axioms Dxmt9TbdrValidator.nc_lowering_rejects_fullover_missing_witness
+#print axioms Dxmt9TbdrValidator.nc_lowering_rejects_fullover_bad_geom_witness
+#print axioms Dxmt9TbdrValidator.nc_lowering_rejects_fullover_blend_enabled_witness
+#print axioms Dxmt9TbdrValidator.nc_lowering_rejects_shader_tile_slot_mismatch
+#print axioms Dxmt9TbdrValidator.nc_lowering_disjoint_subresources_pass_and_overlap_raw_reject

@@ -16,7 +16,76 @@ namespace dxmt9::direct_wire {
 class DirectMetalBackendOps;
 struct ValidatedWireChunk;
 
-// Shared pure predicate mirrored 1-to-1 with `Dxmt9TbdrValidator.LoweringValidator`.
+inline constexpr std::uint64_t kTbdrWitnessRatDen = 1048576ull;  // 2^20
+
+// Returns the lowest set subresource bit index (`0..63`), or `0` when `subMask == 0`
+// (meaning "all subresources").
+constexpr std::uint8_t tbdrFirstSubBit(std::uint64_t subMask) noexcept {
+  if (subMask == 0u) return 0u;
+  return static_cast<std::uint8_t>(std::countr_zero(subMask));
+}
+
+// Raw render-state + exact-rational geometry witness certifying a `fullOver` draw
+// claim in `Dxmt9TbdrValidator.LoweringValidator` (`DFW`).
+struct TbdrFullscreenWitness {
+  bool valid = false;
+  std::uint32_t alphaTestEnable = 0u;
+  std::uint32_t alphaFunc = 8u;
+  std::uint32_t stencilEnable = 0u;
+  std::uint32_t stencilFunc = 8u;
+  std::uint32_t twoSided = 0u;
+  std::uint32_t stencilCcwFunc = 8u;
+  std::uint32_t clipPlaneEnable = 0u;
+  std::uint32_t fillMode = 3u;
+  std::uint32_t cullMode = 1u;
+  std::uint32_t zEnable = 0u;
+  std::uint32_t zWriteEnable = 0u;
+  std::uint32_t zFunc = 8u;
+  std::uint32_t blendEnable = 0u;
+  std::uint32_t srcBlend = 2u;
+  std::uint32_t dstBlend = 1u;
+  std::uint32_t blendOp = 1u;
+  std::uint32_t sepAlpha = 0u;
+  std::uint32_t srcBlendAlpha = 2u;
+  std::uint32_t dstBlendAlpha = 1u;
+  std::uint32_t blendOpAlpha = 1u;
+  std::array<std::uint32_t, 4> cwe{0xfu, 0xfu, 0xfu, 0xfu};
+  bool psUsesDiscard = false;
+  std::uint8_t psWrittenMask = 0u;
+  bool vsPassThroughOrPosT = false;
+  bool hasDepth = false;
+  std::uint32_t rtW = 0u;
+  std::uint32_t rtH = 0u;
+  std::uint32_t vpX = 0u;
+  std::uint32_t vpY = 0u;
+  std::uint32_t vpW = 0u;
+  std::uint32_t vpH = 0u;
+  std::uint32_t scEnable = 0u;
+  std::int32_t scLeft = 0;
+  std::int32_t scTop = 0;
+  std::int32_t scRight = 0;
+  std::int32_t scBottom = 0;
+  bool isStrip = false;
+  std::uint8_t ptCount = 0u;
+  std::array<std::array<std::int64_t, 2>, 6> ptNum{};
+};
+
+bool populateTbdrWitnessPts(TbdrFullscreenWitness& w,
+                            std::span<const std::array<float, 2>> pts) noexcept;
+
+struct TbdrSubSampleRef {
+  std::uint64_t texId = 0u;
+  std::uint8_t aspect = 0u;
+  std::uint64_t subMask = 0u;  // 0 = all subresources
+};
+
+struct TbdrLiveKey {
+  std::uint64_t texId = 0u;
+  std::uint8_t aspect = 0u;
+  std::uint8_t subIdx = 0u;
+};
+
+// Shared pure predicate backed by Lean-extracted `TbdrPassKernel` + `DepthStencil` SSOT.
 struct TracedDrawAccess {
   std::uint8_t colorWriteMask = 0u;
   bool writesDepth = false;
@@ -42,7 +111,9 @@ struct TbdrD3d9Op {
   Kind kind = Kind::Clear;
   std::uint64_t opId = 0u;
   std::array<std::uint64_t, 4> rts{};
+  std::array<std::uint64_t, 4> rtSubMasks{};
   std::uint64_t ds = 0u;
+  std::uint64_t dsSubMask = 0u;
   std::uint8_t aspects = 0u;
   bool fullCov = false;
   std::uint32_t cTag = 0u;
@@ -58,12 +129,16 @@ struct TbdrD3d9Op {
   bool readsDepth = false;
   bool readsStencil = false;
   bool hasActiveQuery = false;
-  std::vector<std::pair<std::uint64_t, std::uint8_t>> sampled;
+  std::vector<TbdrSubSampleRef> sampled;
+  TbdrFullscreenWitness fullscreenWitness{};
 
   std::uint64_t srcTex = 0u;
   std::uint8_t srcAsp = 0u;
+  std::uint64_t srcSubMask = 0u;
+  std::uint8_t srcSub = 0u;
   std::uint64_t dstTex = 0u;
   std::uint8_t dstAsp = 0u;
+  std::uint64_t dstSubMask = 0u;
   bool fullOver = false;
   std::uint32_t valTag = 0u;
 
@@ -79,6 +154,7 @@ struct TbdrM4ColorAttach {
   std::uint64_t clearOpId = 0u;
   std::uint32_t clearTag = 0u;
   bool isMemoryless = false;
+  std::uint64_t subMask = 0u;  // 0 = all subresources
 };
 
 struct TbdrM4DsAttach {
@@ -94,6 +170,7 @@ struct TbdrM4DsAttach {
   std::uint64_t sClearOp = 0u;
   std::uint32_t sClearTag = 0u;
   bool isMemoryless = false;
+  std::uint64_t subMask = 0u;  // 0 = all subresources
 };
 
 struct TbdrMetal4Op {
@@ -125,7 +202,7 @@ struct TbdrMetal4Op {
   std::vector<TbdrM4ColorAttach> colors;
   bool hasDs = false;
   TbdrM4DsAttach ds{};
-  std::array<std::uint8_t, 4> logToPhys{255u, 255u, 255u, 255u};
+  std::array<std::uint8_t, 8> logToPhys{255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u};
   std::vector<std::uint8_t> tileReadPhys;
 
   std::uint8_t colorWriteMask = 0u;
@@ -137,8 +214,11 @@ struct TbdrMetal4Op {
   bool readsDepth = false;
   bool readsStencil = false;
   bool hasActiveQuery = false;
-  std::vector<std::pair<std::uint64_t, std::uint8_t>> extSampled;
+  std::vector<TbdrSubSampleRef> extSampled;
   std::vector<std::uint64_t> tileReads;
+  // Actual bound PSO `[[color(k)]]` tile-input `(samplerSlot, logicalColorSlot)` bindings.
+  bool hasShaderTileInputs = true;
+  std::vector<std::pair<std::uint8_t, std::uint8_t>> shaderTileInputs;
 
   std::uint8_t aspects = 0u;
   std::uint32_t cTag = 0u;
@@ -151,8 +231,11 @@ struct TbdrMetal4Op {
 
   std::uint64_t srcTex = 0u;
   std::uint8_t srcAsp = 0u;
+  std::uint64_t srcSubMask = 0u;
+  std::uint8_t srcSub = 0u;
   std::uint64_t dstTex = 0u;
   std::uint8_t dstAsp = 0u;
+  std::uint64_t dstSubMask = 0u;
   bool fullOver = false;
   std::uint32_t valTag = 0u;
   std::uint8_t stageBit = 1u;
@@ -165,7 +248,7 @@ struct TbdrMetal4Op {
 struct TbdrLoweringTrace {
   std::vector<std::pair<std::uint64_t, std::uint8_t>> initUndef;
   std::vector<std::uint64_t> initMemoryless;
-  std::vector<std::pair<std::uint64_t, std::uint8_t>> liveOut;
+  std::vector<TbdrLiveKey> liveOut;
   std::vector<TbdrD3d9Op> d3d9Ops;
   std::vector<TbdrMetal4Op> metal4Ops;
 
@@ -183,32 +266,36 @@ struct TbdrLoweringTrace {
   void recordFenceWait(std::uint8_t slot, std::uint8_t consMask);
   void recordPromoteMemoryless(std::uint64_t texId);
   void recordOpenPass(std::vector<TbdrM4ColorAttach> colors, bool hasDs, const TbdrM4DsAttach& ds,
-                      std::array<std::uint8_t, 4> logToPhys);
-  void recordSetSubpassMap(std::array<std::uint8_t, 4> logToPhys,
+                      std::array<std::uint8_t, 8> logToPhys);
+  void recordSetSubpassMap(std::array<std::uint8_t, 8> logToPhys,
                            std::vector<std::uint8_t> tileReadPhys);
   void recordDraw(std::uint64_t opId, const TracedDrawAccess& access,
                   std::uint8_t fullOverColorMask, bool fullOverDepth, bool fullOverStencil,
-                  std::vector<std::pair<std::uint64_t, std::uint8_t>> extSampled,
-                  std::vector<std::uint64_t> tileReads, bool hasActiveQuery);
+                  std::vector<TbdrSubSampleRef> extSampled, std::vector<std::uint64_t> tileReads,
+                  bool hasActiveQuery,
+                  std::vector<std::pair<std::uint8_t, std::uint8_t>> shaderTileInputs = {},
+                  bool hasShaderTileInputs = true);
   void recordPartialClear(std::uint64_t opId, std::uint8_t aspects, std::uint32_t cTag,
                           std::uint32_t zTag, std::uint32_t sTag);
   void recordClosePass(std::vector<std::uint8_t> finalColorStores, std::uint8_t finalDepthStore,
                        std::uint8_t finalStencilStore);
   void recordComputeBlit(std::uint64_t opId, std::uint64_t srcTex, std::uint8_t srcAsp,
                          std::uint64_t dstTex, std::uint8_t dstAsp, bool fullOver,
-                         std::uint32_t valTag, std::uint8_t stageBit = 1u);
+                         std::uint32_t valTag, std::uint8_t stageBit = 1u,
+                         std::uint64_t srcSubMask = 0u, std::uint64_t dstSubMask = 0u);
   void recordQuery(std::uint64_t opId);
-  void recordReadback(std::uint64_t opId, std::uint64_t srcTex);
+  void recordReadback(std::uint64_t opId, std::uint64_t srcTex, std::uint8_t srcSub = 0u,
+                      std::uint64_t srcSubMask = 0u);
   void recordPresent(std::uint64_t opId, std::uint64_t srcTex, std::uint64_t autoDs, bool discardBb,
-                     bool discardDs);
+                     bool discardDs, std::uint8_t srcSub = 0u, std::uint64_t srcSubMask = 0u);
 };
 
 struct TbdrLoweringSession {
   TbdrLoweringTrace trace{};
   std::uint64_t nextOpIdBase = 1u;
   std::vector<std::uint64_t> seenSurfaces{};
-  std::vector<std::pair<std::uint64_t, std::uint8_t>> writtenLiveCandidates{};
-  std::vector<std::pair<std::uint64_t, std::uint8_t>> discardedOnPresent{};
+  std::vector<TbdrLiveKey> writtenLiveCandidates{};
+  std::vector<TbdrLiveKey> discardedOnPresent{};
   bool sawPresent = false;
   bool activeOcclusion = false;
 
@@ -231,7 +318,8 @@ struct TbdrLoweringSession {
   void snapshotInitialSurfaces(const ValidatedWireChunk& chunk, const DirectEncodeState& state,
                                const DirectMetalBackendOps& ops);
   void finalizeLiveOut();
-  void markSurfaceDiscardedOnPresent(std::uint64_t owningId, std::uint8_t aspectMask);
+  void markSurfaceDiscardedOnPresent(std::uint64_t owningId, std::uint8_t aspectMask,
+                                     std::uint64_t subMask = 0u);
 };
 
 bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,

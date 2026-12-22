@@ -1,3 +1,4 @@
+// @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.IslandComposeValidator tla=formal/tla/direct_wire/PassStoreElisionRefinement.tla
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_pass_store_elision.hpp"
 #include "dxmt9_tbdr_subpass_fusion.hpp"

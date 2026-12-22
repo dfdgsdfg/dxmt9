@@ -1323,8 +1323,11 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       }
     }
     if (loweringTrace_) {
+      const std::uint64_t presentSrcSm =
+          desc.sourceSurface ? resolveSurfaceSubresourceMask(desc.sourceSurface) : 0u;
       loweringTrace_->recordPresent(stagedPresentOpId_, presentSrcOwningId, stagedPresentAutoDs_,
-                                    stagedPresentDiscardBb_, stagedPresentDiscardDs_);
+                                    stagedPresentDiscardBb_, stagedPresentDiscardDs_,
+                                    tbdrFirstSubBit(presentSrcSm), presentSrcSm);
     }
     crossFrameLedger_.advanceFrame();
     if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(true);

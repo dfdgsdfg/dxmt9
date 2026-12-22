@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.FusionValidator tla=formal/tla/direct_wire/PassStoreElisionRefinement.tla
+
 #include "dxmt9_chunk_pass_dag.hpp"
 #include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"

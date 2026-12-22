@@ -1082,6 +1082,46 @@ def emitTbdrPassTablesHeader : String :=
         (curEpoch : "std::uint64_t", cbEpoch : "std::uint64_t") -> "std::uint64_t"
         wide64
     , ""
+    , "// Track 3a: Draw-Access & Fullscreen State Eligibility SSOT Kernels."
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDrawColorWriteMask
+        as "tbdrDrawColorWriteMask"
+        (boundRtMask : "std::uint8_t", cwe0 : "std::uint32_t",
+         cwe1 : "std::uint32_t", cwe2 : "std::uint32_t",
+         cwe3 : "std::uint32_t") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDrawWritesDepth
+        as "tbdrDrawWritesDepth"
+        (hasDepth : "bool", zEnable : "bool", zWriteEnable : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDrawReadsDepth
+        as "tbdrDrawReadsDepth"
+        (hasDepth : "bool", zEnable : "bool", zFunc : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDrawReadsStencil
+        as "tbdrDrawReadsStencil"
+        (hasStencil : "bool", stencilEnable : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDrawFullscreenStateEligible
+        as "tbdrDrawFullscreenStateEligible"
+        (alphaTestEnable : "std::uint32_t", alphaFunc : "std::uint32_t",
+         stencilEnable : "std::uint32_t", stencilFunc : "std::uint32_t",
+         twoSided : "std::uint32_t", stencilCcwFunc : "std::uint32_t",
+         cullMode : "std::uint32_t", clipPlaneEnable : "std::uint32_t",
+         fillMode : "std::uint32_t", zEnable : "std::uint32_t",
+         zFunc : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDrawFullscreenColorMask
+        as "tbdrDrawFullscreenColorMask"
+        (stateEligible : "bool", blendOpaque : "bool",
+         boundRtMask : "std::uint8_t", cwe0 : "std::uint32_t",
+         cwe1 : "std::uint32_t", cwe2 : "std::uint32_t",
+         cwe3 : "std::uint32_t", psWrittenColorMask : "std::uint8_t") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDrawFullscreenDepthEligible
+        as "tbdrDrawFullscreenDepthEligible"
+        (stateEligible : "bool", hasDepth : "bool", zEnable : "std::uint32_t",
+         zWriteEnable : "std::uint32_t", zFunc : "std::uint32_t") -> "bool"
+    , ""
     , "}  // namespace dxmt9::direct_wire::generated"
     ]
 

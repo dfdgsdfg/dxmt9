@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.DagValidator tla=formal/tla/direct_wire/PassStoreElisionRefinement.tla
+
 #include "device_c_chunk_schema.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_wire_predicates.hpp"

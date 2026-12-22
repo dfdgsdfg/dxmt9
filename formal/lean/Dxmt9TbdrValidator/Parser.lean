@@ -519,6 +519,39 @@ private def takePairsExact : Nat → List String → String →
     pure ((x, y) :: tail, rem)
   | _ + 1, _, ctx => .error s!"truncated pair list in {ctx}"
 
+private def takeTriplesExact : Nat → List String → String →
+    Except String (List (Nat × Nat × Nat) × List String)
+  | 0, rest, _ => .ok ([], rest)
+  | n + 1, a :: b :: c :: rest, ctx => do
+    let x ← parseNatE a ctx
+    let y ← parseNatE b ctx
+    let z ← parseNatE c ctx
+    let (tail, rem) ← takeTriplesExact n rest ctx
+    pure ((x, y, z) :: tail, rem)
+  | _ + 1, _, ctx => .error s!"truncated triple list in {ctx}"
+
+private def parseTriplesNat : List String → String → Except String (List (Nat × Nat × Nat))
+  | [], _ => .ok []
+  | a :: b :: c :: rest, ctx => do
+    let x ← parseNatE a ctx
+    let y ← parseNatE b ctx
+    let z ← parseNatE c ctx
+    let tail ← parseTriplesNat rest ctx
+    pure ((x, y, z) :: tail)
+  | _, ctx => .error s!"invalid triple count in {ctx}"
+
+private def takeGeomPtsExact : Nat → List String → String →
+    Except String (List GeomPt × List String)
+  | 0, rest, _ => .ok ([], rest)
+  | n + 1, xn :: xd :: yn :: yd :: rest, ctx => do
+    let xN ← parseIntE xn ctx
+    let xD ← parseNatE xd ctx
+    let yN ← parseIntE yn ctx
+    let yD ← parseNatE yd ctx
+    let (tail, rem) ← takeGeomPtsExact n rest ctx
+    pure ({ x := { num := xN, den := xD }, y := { num := yN, den := yD } } :: tail, rem)
+  | _ + 1, _, ctx => .error s!"truncated geom point list in {ctx}"
+
 def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := do
   match lines with
   | hdr :: rest =>
@@ -526,7 +559,7 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
       throw s!"expected LOWERING_TRACE_V1, got '{hdr}'"
     let mut initUndef : List (Nat × Nat) := []
     let mut initMl : List Nat := []
-    let mut liveOut : List (Nat × Nat) := []
+    let mut liveOut : List (Nat × Nat × Nat) := []
     let mut d3d9 : Array D3d9Op := #[]
     let mut m4 : Array Metal4Op := #[]
     let mut pendingOpen := false
@@ -540,7 +573,10 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
       | [] => pure ()
       | "U" :: xs => initUndef := initUndef ++ (← parsePairsNat xs "U")
       | "ML" :: xs => initMl := initMl ++ (← parseNatList xs "ML")
-      | "LO" :: xs => liveOut := liveOut ++ (← parsePairsNat xs "LO")
+      | "LO" :: xs =>
+        let ps ← parsePairsNat xs "LO"
+        liveOut := liveOut ++ (ps.map fun (t, a) => (t, a, 0))
+      | "LOS" :: xs => liveOut := liveOut ++ (← parseTriplesNat xs "LOS")
       | ["DC", opS, r0, r1, r2, r3, ds, asp, fc, ct, zt, st] =>
         d3d9 := d3d9.push (.clear
           (← parseNatE opS "DC.op")
@@ -552,6 +588,20 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           (← parseNatE ct "DC.ct")
           (← parseNatE zt "DC.zt")
           (← parseNatE st "DC.st"))
+      | ["DC", opS, r0, r1, r2, r3, ds, asp, fc, ct, zt, st, rs0, rs1, rs2, rs3, dsm] =>
+        d3d9 := d3d9.push (.clear
+          (← parseNatE opS "DC.op")
+          [← parseNatE r0 "DC.r0", ← parseNatE r1 "DC.r1",
+           ← parseNatE r2 "DC.r2", ← parseNatE r3 "DC.r3"]
+          (← parseNatE ds "DC.ds")
+          (← parseNatE asp "DC.asp")
+          (← parseBoolE fc "DC.fc")
+          (← parseNatE ct "DC.ct")
+          (← parseNatE zt "DC.zt")
+          (← parseNatE st "DC.st")
+          [← parseNatE rs0 "DC.rs0", ← parseNatE rs1 "DC.rs1",
+           ← parseNatE rs2 "DC.rs2", ← parseNatE rs3 "DC.rs3"]
+          (← parseNatE dsm "DC.dsm"))
       | "DD" :: opS :: r0 :: r1 :: r2 :: r3 :: ds :: cwm :: wD :: wS ::
         foC :: foD :: foS :: rD :: rS :: hq :: nsS :: sampToks =>
         let ns ← parseNatE nsS "DD.nSamp"
@@ -570,8 +620,91 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           (← parseBoolE foS "DD.foS")
           (← parseBoolE rD "DD.rD")
           (← parseBoolE rS "DD.rS")
-          samp
+          (samp.map fun (t, a) => (t, a, 0))
           (← parseBoolE hq "DD.hq"))
+      | "DD2" :: opS :: r0 :: r1 :: r2 :: r3 :: rs0 :: rs1 :: rs2 :: rs3 ::
+        ds :: dsm :: cwm :: wD :: wS :: foC :: foD :: foS :: rD :: rS :: hq ::
+        nsS :: sampToks =>
+        let ns ← parseNatE nsS "DD2.nSamp"
+        let (samp, rem) ← takeTriplesExact ns sampToks "DD2.samp"
+        if !rem.isEmpty then throw "extra tokens in DD2 line"
+        d3d9 := d3d9.push (.draw
+          (← parseNatE opS "DD2.op")
+          [← parseNatE r0 "DD2.r0", ← parseNatE r1 "DD2.r1",
+           ← parseNatE r2 "DD2.r2", ← parseNatE r3 "DD2.r3"]
+          (← parseNatE ds "DD2.ds")
+          (← parseNatE cwm "DD2.cwm")
+          (← parseBoolE wD "DD2.wD")
+          (← parseBoolE wS "DD2.wS")
+          (← parseNatE foC "DD2.foC")
+          (← parseBoolE foD "DD2.foD")
+          (← parseBoolE foS "DD2.foS")
+          (← parseBoolE rD "DD2.rD")
+          (← parseBoolE rS "DD2.rS")
+          samp
+          (← parseBoolE hq "DD2.hq")
+          [← parseNatE rs0 "DD2.rs0", ← parseNatE rs1 "DD2.rs1",
+           ← parseNatE rs2 "DD2.rs2", ← parseNatE rs3 "DD2.rs3"]
+          (← parseNatE dsm "DD2.dsm"))
+      | "DFW" :: opS :: aEn :: aFn :: sEn :: sFn :: twoS :: sCcw ::
+        clip :: fill :: cull :: zEn :: zW :: zFn ::
+        bEn :: sb :: db :: bo :: sep :: sba :: dba :: boa ::
+        cwe0 :: cwe1 :: cwe2 :: cwe3 ::
+        psDisc :: psWM :: vsOk :: hasD ::
+        rtW :: rtH :: vpX :: vpY :: vpW :: vpH ::
+        scEn :: scL :: scT :: scR :: scB ::
+        isStrip :: nPtsS :: ptToks =>
+        let opId ← parseNatE opS "DFW.op"
+        let nPts ← parseNatE nPtsS "DFW.nPts"
+        let (pts, rem) ← takeGeomPtsExact nPts ptToks "DFW.pts"
+        if !rem.isEmpty then throw "extra tokens in DFW line"
+        let fw : FullscreenWitness := {
+          alphaTestEnable := ← parseNatE aEn "DFW.aEn"
+          alphaFunc := ← parseNatE aFn "DFW.aFn"
+          stencilEnable := ← parseNatE sEn "DFW.sEn"
+          stencilFunc := ← parseNatE sFn "DFW.sFn"
+          twoSided := ← parseNatE twoS "DFW.twoS"
+          stencilCcwFunc := ← parseNatE sCcw "DFW.sCcw"
+          clipPlaneEnable := ← parseNatE clip "DFW.clip"
+          fillMode := ← parseNatE fill "DFW.fill"
+          cullMode := ← parseNatE cull "DFW.cull"
+          zEnable := ← parseNatE zEn "DFW.zEn"
+          zWriteEnable := ← parseNatE zW "DFW.zW"
+          zFunc := ← parseNatE zFn "DFW.zFn"
+          blendEnable := ← parseNatE bEn "DFW.bEn"
+          srcBlend := ← parseNatE sb "DFW.sb"
+          dstBlend := ← parseNatE db "DFW.db"
+          blendOp := ← parseNatE bo "DFW.bo"
+          sepAlpha := ← parseNatE sep "DFW.sep"
+          srcBlendAlpha := ← parseNatE sba "DFW.sba"
+          dstBlendAlpha := ← parseNatE dba "DFW.dba"
+          blendOpAlpha := ← parseNatE boa "DFW.boa"
+          cwe := [← parseNatE cwe0 "DFW.cwe0", ← parseNatE cwe1 "DFW.cwe1",
+                  ← parseNatE cwe2 "DFW.cwe2", ← parseNatE cwe3 "DFW.cwe3"]
+          psUsesDiscard := ← parseBoolE psDisc "DFW.psDisc"
+          psWrittenMask := ← parseNatE psWM "DFW.psWM"
+          vsPassThroughOrPosT := ← parseBoolE vsOk "DFW.vsOk"
+          hasDepth := ← parseBoolE hasD "DFW.hasD"
+          rtW := ← parseNatE rtW "DFW.rtW"
+          rtH := ← parseNatE rtH "DFW.rtH"
+          vpX := ← parseNatE vpX "DFW.vpX"
+          vpY := ← parseNatE vpY "DFW.vpY"
+          vpW := ← parseNatE vpW "DFW.vpW"
+          vpH := ← parseNatE vpH "DFW.vpH"
+          scEnable := ← parseNatE scEn "DFW.scEn"
+          scLeft := ← parseIntE scL "DFW.scL"
+          scTop := ← parseIntE scT "DFW.scT"
+          scRight := ← parseIntE scR "DFW.scR"
+          scBottom := ← parseIntE scB "DFW.scB"
+          isStrip := ← parseBoolE isStrip "DFW.isStrip"
+          pts := pts }
+        if d3d9.isEmpty then throw "DFW without preceding DD/DD2"
+        let lastIdx := d3d9.size - 1
+        match d3d9[lastIdx]! with
+        | .draw dOp rts ds cwm wD wS foC foD foS rD rS samp hq rtSubs dsm _ =>
+          if dOp != opId then throw s!"DFW opId mismatch (expected {dOp}, got {opId})"
+          d3d9 := d3d9.set! lastIdx (.draw dOp rts ds cwm wD wS foC foD foS rD rS samp hq rtSubs dsm (some fw))
+        | _ => throw "DFW must immediately follow DD/DD2"
       | ["DS", opS, st, sa, dt, da, fo, vt] =>
         d3d9 := d3d9.push (.surfaceOp
           (← parseNatE opS "DS.op")
@@ -581,9 +714,26 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           (← parseNatE da "DS.da")
           (← parseBoolE fo "DS.fo")
           (← parseNatE vt "DS.vt"))
+      | ["DS", opS, st, sa, dt, da, fo, vt, ssm, dsm] =>
+        d3d9 := d3d9.push (.surfaceOp
+          (← parseNatE opS "DS.op")
+          (← parseNatE st "DS.st")
+          (← parseNatE sa "DS.sa")
+          (← parseNatE dt "DS.dt")
+          (← parseNatE da "DS.da")
+          (← parseBoolE fo "DS.fo")
+          (← parseNatE vt "DS.vt")
+          (← parseNatE ssm "DS.ssm")
+          (← parseNatE dsm "DS.dsm"))
       | ["DQ", opS] => d3d9 := d3d9.push (.query (← parseNatE opS "DQ.op"))
       | ["DR", opS, st] =>
         d3d9 := d3d9.push (.readback (← parseNatE opS "DR.op") (← parseNatE st "DR.st"))
+      | ["DR", opS, st, ss, ssm] =>
+        d3d9 := d3d9.push (.readback
+          (← parseNatE opS "DR.op")
+          (← parseNatE st "DR.st")
+          (← parseNatE ss "DR.ss")
+          (← parseNatE ssm "DR.ssm"))
       | ["DP", opS, st, ads, db, dd] =>
         d3d9 := d3d9.push (.present
           (← parseNatE opS "DP.op")
@@ -591,6 +741,15 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           (← parseNatE ads "DP.ads")
           (← parseBoolE db "DP.db")
           (← parseBoolE dd "DP.dd"))
+      | ["DP", opS, st, ads, db, dd, ss, ssm] =>
+        d3d9 := d3d9.push (.present
+          (← parseNatE opS "DP.op")
+          (← parseNatE st "DP.st")
+          (← parseNatE ads "DP.ads")
+          (← parseBoolE db "DP.db")
+          (← parseBoolE dd "DP.dd")
+          (← parseNatE ss "DP.ss")
+          (← parseNatE ssm "DP.ssm"))
       | ["MB", pm, cm, dv] =>
         m4 := m4.push (.barrier
           (← parseNatE pm "MB.pm") (← parseNatE cm "MB.cm") (← parseBoolE dv "MB.dv"))
@@ -630,6 +789,38 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           pendingColors := #[]
           pendingDs := dsOpt
           pendingLp := lp
+      | "MO2" :: ncS :: hDsS :: dsT :: hD :: dL :: dSt :: dCo :: dCt ::
+        hS :: sL :: sSt :: sCo :: sCt :: dsMl :: dsm :: nLpS :: lpToks =>
+        if pendingOpen then throw "nested MO2 before previous MC lines completed"
+        let nc ← parseNatE ncS "MO2.nc"
+        let nLp ← parseNatE nLpS "MO2.nLp"
+        if lpToks.length != nLp then throw "MO2 logToPhys count mismatch"
+        let dsOpt : Option M4DsAttach ←
+          if (← parseBoolE hDsS "MO2.hasDs") then
+            pure (some {
+              texId := ← parseNatE dsT "MO2.dsT"
+              hasDepth := ← parseBoolE hD "MO2.hD"
+              dLoad := ← parseNatE dL "MO2.dL"
+              dStore := ← parseNatE dSt "MO2.dSt"
+              dClearOp := ← parseNatE dCo "MO2.dCo"
+              dClearTag := ← parseNatE dCt "MO2.dCt"
+              hasStencil := ← parseBoolE hS "MO2.hS"
+              sLoad := ← parseNatE sL "MO2.sL"
+              sStore := ← parseNatE sSt "MO2.sSt"
+              sClearOp := ← parseNatE sCo "MO2.sCo"
+              sClearTag := ← parseNatE sCt "MO2.sCt"
+              isMemoryless := ← parseBoolE dsMl "MO2.dsMl"
+              subMask := ← parseNatE dsm "MO2.dsm" })
+          else pure none
+        let lp ← parseNatList lpToks "MO2.lp"
+        if nc == 0 then
+          m4 := m4.push (.openPass [] dsOpt lp)
+        else
+          pendingOpen := true
+          pendingNeedColors := nc
+          pendingColors := #[]
+          pendingDs := dsOpt
+          pendingLp := lp
       | ["MC", tid, la, sa, co, ct, ml] =>
         if !pendingOpen then throw "MC without preceding MO"
         pendingColors := pendingColors.push {
@@ -639,6 +830,23 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           clearOpId := ← parseNatE co "MC.co"
           clearTag := ← parseNatE ct "MC.ct"
           isMemoryless := ← parseBoolE ml "MC.ml" }
+        if pendingColors.size == pendingNeedColors then
+          m4 := m4.push (.openPass pendingColors.toList pendingDs pendingLp)
+          pendingOpen := false
+          pendingNeedColors := 0
+          pendingColors := #[]
+          pendingDs := none
+          pendingLp := []
+      | ["MC", tid, la, sa, co, ct, ml, sm] =>
+        if !pendingOpen then throw "MC without preceding MO"
+        pendingColors := pendingColors.push {
+          texId := ← parseNatE tid "MC.tid"
+          loadAct := ← parseNatE la "MC.la"
+          storeAct := ← parseNatE sa "MC.sa"
+          clearOpId := ← parseNatE co "MC.co"
+          clearTag := ← parseNatE ct "MC.ct"
+          isMemoryless := ← parseBoolE ml "MC.ml"
+          subMask := ← parseNatE sm "MC.sm" }
         if pendingColors.size == pendingNeedColors then
           m4 := m4.push (.openPass pendingColors.toList pendingDs pendingLp)
           pendingOpen := false
@@ -675,9 +883,39 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
             (← parseBoolE foS "MD.foS")
             (← parseBoolE rD "MD.rD")
             (← parseBoolE rS "MD.rS")
-            ext tiles
+            (ext.map fun (t, a) => (t, a, 0))
+            tiles
             (← parseBoolE hq "MD.hq"))
         | [] => throw "MD missing nTile"
+      | "MD2" :: opS :: cwm :: wD :: wS :: foC :: foD :: foS :: rD :: rS :: hq :: nExtS :: restToks =>
+        let nExt ← parseNatE nExtS "MD2.nExt"
+        let (ext, afterExt) ← takeTriplesExact nExt restToks "MD2.ext"
+        match afterExt with
+        | nTileS :: restTile =>
+          let nTile ← parseNatE nTileS "MD2.nTile"
+          if restTile.length < nTile + 1 then throw "MD2 truncated after nTile"
+          let tiles ← parseNatList (restTile.take nTile) "MD2.tiles"
+          let afterTile := restTile.drop nTile
+          match afterTile with
+          | nStiS :: stiToks =>
+            let nSti ← parseNatE nStiS "MD2.nSti"
+            let (sti, rem) ← takePairsExact nSti stiToks "MD2.sti"
+            if !rem.isEmpty then throw "extra tokens in MD2 line"
+            m4 := m4.push (.draw
+              (← parseNatE opS "MD2.op")
+              (← parseNatE cwm "MD2.cwm")
+              (← parseBoolE wD "MD2.wD")
+              (← parseBoolE wS "MD2.wS")
+              (← parseNatE foC "MD2.foC")
+              (← parseBoolE foD "MD2.foD")
+              (← parseBoolE foS "MD2.foS")
+              (← parseBoolE rD "MD2.rD")
+              (← parseBoolE rS "MD2.rS")
+              ext tiles
+              (← parseBoolE hq "MD2.hq")
+              (some sti))
+          | [] => throw "MD2 missing nSti"
+        | [] => throw "MD2 missing nTile"
       | ["MPC", opS, asp, ct, zt, st] =>
         m4 := m4.push (.partialClear
           (← parseNatE opS "MPC.op")
@@ -712,9 +950,27 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           (← parseBoolE fo "MXB.fo")
           (← parseNatE vt "MXB.vt")
           (← parseNatE sb "MXB.sb"))
+      | ["MXB", opS, st, sa, dt, da, fo, vt, sb, ssm, dsm] =>
+        m4 := m4.push (.computeBlit
+          (← parseNatE opS "MXB.op")
+          (← parseNatE st "MXB.st")
+          (← parseNatE sa "MXB.sa")
+          (← parseNatE dt "MXB.dt")
+          (← parseNatE da "MXB.da")
+          (← parseBoolE fo "MXB.fo")
+          (← parseNatE vt "MXB.vt")
+          (← parseNatE sb "MXB.sb")
+          (← parseNatE ssm "MXB.ssm")
+          (← parseNatE dsm "MXB.dsm"))
       | ["MQ", opS] => m4 := m4.push (.query (← parseNatE opS "MQ.op"))
       | ["MR", opS, st] =>
         m4 := m4.push (.readback (← parseNatE opS "MR.op") (← parseNatE st "MR.st"))
+      | ["MR", opS, st, ss, ssm] =>
+        m4 := m4.push (.readback
+          (← parseNatE opS "MR.op")
+          (← parseNatE st "MR.st")
+          (← parseNatE ss "MR.ss")
+          (← parseNatE ssm "MR.ssm"))
       | ["MP", opS, st, ads, db, dd] =>
         m4 := m4.push (.present
           (← parseNatE opS "MP.op")
@@ -722,6 +978,15 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           (← parseNatE ads "MP.ads")
           (← parseBoolE db "MP.db")
           (← parseBoolE dd "MP.dd"))
+      | ["MP", opS, st, ads, db, dd, ss, ssm] =>
+        m4 := m4.push (.present
+          (← parseNatE opS "MP.op")
+          (← parseNatE st "MP.st")
+          (← parseNatE ads "MP.ads")
+          (← parseBoolE db "MP.db")
+          (← parseBoolE dd "MP.dd")
+          (← parseNatE ss "MP.ss")
+          (← parseNatE ssm "MP.ssm"))
       | _ => throw s!"unexpected LOWERING line: {ln}"
     if pendingOpen then throw "unterminated MO (missing MC lines)"
     pure {

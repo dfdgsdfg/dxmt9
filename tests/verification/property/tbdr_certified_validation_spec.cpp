@@ -320,6 +320,55 @@ void replaceFieldOnFirstPrefixLine(std::string& text, const std::string& prefix,
   fail("line prefix missing: " + label);
 }
 
+TbdrFullscreenWitness makeValidQuadWitness(std::uint32_t w, std::uint32_t h) {
+  TbdrFullscreenWitness fw{};
+  fw.valid = true;
+  fw.alphaTestEnable = 0u;
+  fw.alphaFunc = 8u;
+  fw.stencilEnable = 0u;
+  fw.stencilFunc = 8u;
+  fw.twoSided = 0u;
+  fw.stencilCcwFunc = 8u;
+  fw.clipPlaneEnable = 0u;
+  fw.fillMode = 3u;
+  fw.cullMode = 1u;
+  fw.zEnable = 0u;
+  fw.zWriteEnable = 0u;
+  fw.zFunc = 8u;
+  fw.blendEnable = 0u;
+  fw.srcBlend = 5u;
+  fw.dstBlend = 6u;
+  fw.blendOp = 1u;
+  fw.sepAlpha = 0u;
+  fw.srcBlendAlpha = 5u;
+  fw.dstBlendAlpha = 6u;
+  fw.blendOpAlpha = 1u;
+  fw.cwe = {0xfu, 0xfu, 0xfu, 0xfu};
+  fw.psUsesDiscard = false;
+  fw.psWrittenMask = 1u;
+  fw.vsPassThroughOrPosT = true;
+  fw.hasDepth = false;
+  fw.rtW = w;
+  fw.rtH = h;
+  fw.vpX = 0u;
+  fw.vpY = 0u;
+  fw.vpW = w;
+  fw.vpH = h;
+  fw.scEnable = 0u;
+  fw.scLeft = 0;
+  fw.scTop = 0;
+  fw.scRight = static_cast<std::int32_t>(w);
+  fw.scBottom = static_cast<std::int32_t>(h);
+  fw.isStrip = true;
+  const std::array<std::array<float, 2>, 4> quad{
+      {{0.0f, 0.0f},
+       {static_cast<float>(w), 0.0f},
+       {0.0f, static_cast<float>(h)},
+       {static_cast<float>(w), static_cast<float>(h)}}};
+  check(populateTbdrWitnessPts(fw, quad), "populateTbdrWitnessPts failed for valid quad");
+  return fw;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -877,12 +926,13 @@ int main(int argc, char** argv) {
     verifyReject(client, g3, 6, "mut_geom_undersized");
   }
 
-  // ── 6. End-to-End Lowering Validator (`LOWERING_TRACE_V1`): 5 pos + 6 mut ─
-  std::string lowCoalescedGood, lowReorderGood, lowFusionGood, lowMlMsaaGood, lowFenceBlitGood;
+  // ── 6. End-to-End Lowering Validator (`LOWERING_TRACE_V1`): 6 pos + 12 mut ─
+  std::string lowCoalescedGood, lowReorderGood, lowFusionGood, lowMlMsaaGood, lowFenceBlitGood,
+      lowDisjointSubresGood;
   {
     // (a) Coalesced clear + draw + store
     TbdrLoweringTrace tr{};
-    tr.liveOut = {{10u, 0u}};
+    tr.liveOut = {{10u, 0u, 0u}};
     TbdrD3d9Op c{};
     c.kind = TbdrD3d9Op::Kind::Clear;
     c.opId = 1u;
@@ -898,7 +948,7 @@ int main(int argc, char** argv) {
     d.colorWriteMask = 1u;
     tr.d3d9Ops.push_back(d);
     tr.recordOpenPass({{10u, 2u, 1u, 1u, 0xff112233u, false}}, false, {},
-                      {0u, 255u, 255u, 255u});
+                      {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
     tr.recordDraw(2u, {1u, false, false, false, false}, 0u, false, false, {}, {}, false);
     tr.recordClosePass({1u}, 0u, 0u);
     lowCoalescedGood = serializeLoweringTraceV1(tr);
@@ -907,7 +957,7 @@ int main(int argc, char** argv) {
   {
     // (b) Shadow pass reorder with barrier before consumer
     TbdrLoweringTrace tr{};
-    tr.liveOut = {{10u, 0u}, {20u, 0u}, {30u, 1u}};
+    tr.liveOut = {{10u, 0u, 0u}, {20u, 0u, 0u}, {30u, 1u, 0u}};
     TbdrD3d9Op c1{};
     c1.kind = TbdrD3d9Op::Kind::Clear;
     c1.opId = 1u;
@@ -930,7 +980,8 @@ int main(int argc, char** argv) {
     dr.rts = {20u, 0u, 0u, 0u};
     dr.colorWriteMask = 1u;
     dr.fullOverColorMask = 1u;
-    dr.sampled = {{30u, 1u}};
+    dr.sampled = {{30u, 1u, 0u}};
+    dr.fullscreenWitness = makeValidQuadWitness(64u, 64u);
     tr.d3d9Ops.push_back(dr);
 
     TbdrM4DsAttach ds{};
@@ -940,13 +991,16 @@ int main(int argc, char** argv) {
     ds.dStore = 1u;
     ds.dClearOp = 2u;
     ds.dClearTag = 22u;
-    tr.recordOpenPass({}, true, ds, {255u, 255u, 255u, 255u});
+    tr.recordOpenPass({}, true, ds, {255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
     tr.recordClosePass({}, 1u, 0u);
-    tr.recordOpenPass({{10u, 2u, 1u, 1u, 11u, false}}, false, {}, {0u, 255u, 255u, 255u});
+    tr.recordOpenPass({{10u, 2u, 1u, 1u, 11u, false}}, false, {},
+                      {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
     tr.recordClosePass({1u}, 0u, 0u);
     tr.recordBarrier(4u, 4u, true);
-    tr.recordOpenPass({{20u, 0u, 1u, 0u, 0u, false}}, false, {}, {0u, 255u, 255u, 255u});
-    tr.recordDraw(3u, {1u, false, false, false, false}, 1u, false, false, {{30u, 1u}}, {}, false);
+    tr.recordOpenPass({{20u, 0u, 1u, 0u, 0u, false}}, false, {},
+                      {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
+    tr.recordDraw(3u, {1u, false, false, false, false}, 1u, false, false, {{30u, 1u, 0u}}, {},
+                  false);
     tr.recordClosePass({1u}, 0u, 0u);
     lowReorderGood = serializeLoweringTraceV1(tr);
     verifyValid(client, lowReorderGood, 7, "lowering_shadow_reorder");
@@ -954,7 +1008,7 @@ int main(int argc, char** argv) {
   {
     // (c) Fused 2-subpass tile read with elided intermediate store
     TbdrLoweringTrace tr{};
-    tr.liveOut = {{20u, 0u}};
+    tr.liveOut = {{20u, 0u, 0u}};
     TbdrD3d9Op c1{};
     c1.kind = TbdrD3d9Op::Kind::Clear;
     c1.opId = 1u;
@@ -969,12 +1023,14 @@ int main(int argc, char** argv) {
     d2.rts = {20u, 0u, 0u, 0u};
     d2.colorWriteMask = 1u;
     d2.fullOverColorMask = 1u;
-    d2.sampled = {{10u, 0u}};
+    d2.sampled = {{10u, 0u, 0u}};
+    d2.fullscreenWitness = makeValidQuadWitness(64u, 64u);
     tr.d3d9Ops.push_back(d2);
     tr.recordOpenPass({{10u, 2u, 0u, 1u, 77u, false}, {20u, 0u, 1u, 0u, 0u, false}}, false, {},
-                      {0u, 255u, 255u, 255u});
-    tr.recordSetSubpassMap({1u, 255u, 255u, 255u}, {0u});
-    tr.recordDraw(2u, {1u, false, false, false, false}, 1u, false, false, {}, {10u}, false);
+                      {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
+    tr.recordSetSubpassMap({1u, 255u, 255u, 255u, 0u, 255u, 255u, 255u}, {0u});
+    tr.recordDraw(2u, {1u, false, false, false, false}, 1u, false, false, {}, {10u}, false,
+                  {{0u, 4u}}, true);
     tr.recordClosePass({0u, 1u}, 0u, 0u);
     lowFusionGood = serializeLoweringTraceV1(tr);
     verifyValid(client, lowFusionGood, 7, "lowering_fused_subpass");
@@ -998,7 +1054,8 @@ int main(int argc, char** argv) {
     p.srcTex = 10u;
     p.discardBb = true;
     tr.d3d9Ops.push_back(p);
-    tr.recordOpenPass({{10u, 2u, 3u, 1u, 55u, true}}, false, {}, {0u, 255u, 255u, 255u});
+    tr.recordOpenPass({{10u, 2u, 3u, 1u, 55u, true}}, false, {},
+                      {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
     tr.recordClosePass({3u}, 0u, 0u);
     tr.recordBarrier(4u, 1u, true);
     tr.recordPresent(2u, 10u, 0u, true, false);
@@ -1008,7 +1065,7 @@ int main(int argc, char** argv) {
   {
     // (e) Multi-stage fence update/wait + computeBlit + readback
     TbdrLoweringTrace tr{};
-    tr.liveOut = {{10u, 0u}, {20u, 0u}};
+    tr.liveOut = {{10u, 0u, 0u}, {20u, 0u, 0u}};
     TbdrD3d9Op c1{};
     c1.kind = TbdrD3d9Op::Kind::Clear;
     c1.opId = 1u;
@@ -1029,7 +1086,8 @@ int main(int argc, char** argv) {
     rb.opId = 3u;
     rb.srcTex = 20u;
     tr.d3d9Ops.push_back(rb);
-    tr.recordOpenPass({{10u, 2u, 1u, 1u, 9u, false}}, false, {}, {0u, 255u, 255u, 255u});
+    tr.recordOpenPass({{10u, 2u, 1u, 1u, 9u, false}}, false, {},
+                      {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
     tr.recordClosePass({1u}, 0u, 0u);
     tr.recordFenceUpdate(0u, 4u);
     tr.recordFenceWait(0u, 1u);
@@ -1040,7 +1098,38 @@ int main(int argc, char** argv) {
     verifyValid(client, lowFenceBlitGood, 7, "lowering_fence_computeblit_readback");
   }
   {
-    // 6 live lowering mutations — all must REJECT
+    // (f) Disjoint mip 0 (subMask=1) and mip 1 (subMask=2) clears without barrier
+    TbdrLoweringTrace tr{};
+    tr.liveOut = {{10u, 0u, 0u}, {10u, 0u, 1u}};
+    TbdrD3d9Op c1{};
+    c1.kind = TbdrD3d9Op::Kind::Clear;
+    c1.opId = 1u;
+    c1.rts = {10u, 0u, 0u, 0u};
+    c1.rtSubMasks = {1u, 0u, 0u, 0u};
+    c1.aspects = 1u;
+    c1.fullCov = true;
+    c1.cTag = 11u;
+    tr.d3d9Ops.push_back(c1);
+    TbdrD3d9Op c2{};
+    c2.kind = TbdrD3d9Op::Kind::Clear;
+    c2.opId = 2u;
+    c2.rts = {10u, 0u, 0u, 0u};
+    c2.rtSubMasks = {2u, 0u, 0u, 0u};
+    c2.aspects = 1u;
+    c2.fullCov = true;
+    c2.cTag = 22u;
+    tr.d3d9Ops.push_back(c2);
+    tr.recordOpenPass({{10u, 2u, 1u, 1u, 11u, false, 1u}}, false, {},
+                      {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
+    tr.recordClosePass({1u}, 0u, 0u);
+    tr.recordOpenPass({{10u, 2u, 1u, 2u, 22u, false, 2u}}, false, {},
+                      {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
+    tr.recordClosePass({1u}, 0u, 0u);
+    lowDisjointSubresGood = serializeLoweringTraceV1(tr);
+    verifyValid(client, lowDisjointSubresGood, 7, "lowering_disjoint_subresources");
+  }
+  {
+    // 12 live lowering mutations — all must REJECT
     auto l1 = lowCoalescedGood;
     replaceFirstOrFail(l1, "MC 10 2 1 1", "MC 10 2 0 1", "low_elide_live");
     verifyReject(client, l1, 7, "mut_low_elide_live");
@@ -1050,7 +1139,8 @@ int main(int argc, char** argv) {
     verifyReject(client, l2, 7, "mut_low_drop_barrier");
 
     auto l3 = lowFusionGood;
-    replaceFirstOrFail(l3, "MS 4 1 255 255 255 1 0", "MS 4 1 255 255 255 0", "low_bad_tile_phys");
+    replaceFirstOrFail(l3, "MS 8 1 255 255 255 0 255 255 255 1 0",
+                       "MS 8 1 255 255 255 0 255 255 255 0", "low_bad_tile_phys");
     verifyReject(client, l3, 7, "mut_low_bad_tile_phys");
 
     auto l4 = lowMlMsaaGood;
@@ -1064,6 +1154,35 @@ int main(int argc, char** argv) {
     auto l6 = lowCoalescedGood;
     replaceFirstOrFail(l6, "MX 0 0 1 1\n", "", "low_leave_pass_open");
     verifyReject(client, l6, 7, "mut_low_leave_pass_open");
+
+    auto l7 = lowReorderGood;
+    const auto dfwStart = l7.find("DFW 3 ");
+    check(dfwStart != std::string::npos, "mutation anchor missing: low_drop_dfw");
+    const auto dfwEnd = l7.find('\n', dfwStart);
+    check(dfwEnd != std::string::npos, "mutation newline missing: low_drop_dfw");
+    l7.erase(dfwStart, dfwEnd - dfwStart + 1u);
+    verifyReject(client, l7, 7, "mut_low_drop_dfw");
+
+    auto l8 = lowReorderGood;
+    replaceFirstOrFail(l8, " 67108864 ", " 33554432 ", "low_bad_dfw_geom");
+    verifyReject(client, l8, 7, "mut_low_bad_dfw_geom");
+
+    auto l9 = lowReorderGood;
+    replaceFieldOnFirstPrefixLine(l9, "DFW 3 ", 14u, "1", "low_bad_dfw_blend");
+    verifyReject(client, l9, 7, "mut_low_bad_dfw_blend");
+
+    auto l10 = lowFusionGood;
+    replaceFirstOrFail(l10, " 1 10 1 0 4\n", " 1 10 1 0 5\n", "low_bad_shader_tile_unmapped");
+    verifyReject(client, l10, 7, "mut_low_bad_shader_tile_unmapped");
+
+    auto l11 = lowFusionGood;
+    replaceFirstOrFail(l11, " 1 10 1 0 4\n", " 1 10 1 0 0\n", "low_bad_shader_tile_alias_out");
+    verifyReject(client, l11, 7, "mut_low_bad_shader_tile_alias_out");
+
+    auto l12 = lowDisjointSubresGood;
+    replaceFirstOrFail(l12, "MC 10 2 1 2 22 0 2\n", "MC 10 2 1 2 22 0 0\n",
+                       "low_overlap_subres_waw");
+    verifyReject(client, l12, 7, "mut_low_overlap_subres_waw");
   }
 
   // Runtime DXMT9_CERTIFY_TBDR gate & stats API check
@@ -1086,6 +1205,6 @@ int main(int argc, char** argv) {
   }
 
   client.close();
-  std::puts("tbdr_certified_validation_spec OK (positive + 27 mutation rejects)");
+  std::puts("tbdr_certified_validation_spec OK (positive + 33 mutation rejects)");
   return 0;
 }

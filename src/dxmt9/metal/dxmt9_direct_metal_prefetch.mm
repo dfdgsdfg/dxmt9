@@ -1,3 +1,4 @@
+// @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.GeomAlignValidator
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
 
@@ -869,21 +870,40 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     std::span<const DirectWireBufferSnapshot> bufferSnapshots,
     std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
     const PendingClearState* pendingClear) {
+  return computeFullscreenOpaqueOverwriteMaskImpl(s, recordType, drawHeader, bufferSnapshots,
+                                                  upVertexBytes, upIndexBytes, pendingClear,
+                                                  nullptr);
+}
+
+std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskWithWitness(
+    const DirectEncodeState& s, std::uint32_t recordType,
+    const D9CCommandChunkWireDrawHeader& drawHeader,
+    std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+    std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
+    const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness) {
+  return computeFullscreenOpaqueOverwriteMaskImpl(s, recordType, drawHeader, bufferSnapshots,
+                                                  upVertexBytes, upIndexBytes, pendingClear,
+                                                  outWitness);
+}
+
+std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
+    const DirectEncodeState& s, std::uint32_t recordType,
+    const D9CCommandChunkWireDrawHeader& drawHeader,
+    std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+    std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
+    const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness) {
+  if (outWitness) *outWitness = {};
   if (passLoweringMode_ != PassLoweringMode::Tbdr) return 0u;
-  // Fast O(1) render-state rejection: require un-tested, solid, unclipped draw
-  // with no alpha-test, stencil rejection, or depth-compare rejection.
+  // Fast O(1) render-state rejection delegated to Lean-extracted SSOT kernel.
   // Alpha blend blocks Color overwrite (bits 0..3) but NOT Depth overwrite (bit 4).
   const std::uint32_t cullMode = s.renderStates[RS_CULL_MODE];
-  if (!alphaTestIsAlwaysPass(s.renderStates[RS_ALPHA_TEST_ENABLE], s.renderStates[RS_ALPHA_FUNC]) ||
-      !stencilTestIsAlwaysPass(s.renderStates[RS_STENCIL_ENABLE], s.renderStates[RS_STENCIL_FUNC],
-                               s.renderStates[RS_TWO_SIDED_STENCIL_MODE],
-                               s.renderStates[RS_STENCIL_CCW_FUNC], cullMode) ||
-      s.renderStates[RS_CLIP_PLANE_ENABLE] != 0u ||
-      s.renderStates[RS_FILL_MODE] != 3u /* D3DFILL_SOLID */ ||
-      (cullMode != 1u /* NONE */ && cullMode != 2u /* CW */ && cullMode != 3u /* CCW */)) {
-    return 0u;
-  }
-  if (s.renderStates[RS_Z_ENABLE] != 0u && s.renderStates[RS_Z_FUNC] != 8u /* D3DCMP_ALWAYS */) {
+  const bool stateEligible = generated::tbdrDrawFullscreenStateEligible(
+      s.renderStates[RS_ALPHA_TEST_ENABLE], s.renderStates[RS_ALPHA_FUNC],
+      s.renderStates[RS_STENCIL_ENABLE], s.renderStates[RS_STENCIL_FUNC],
+      s.renderStates[RS_TWO_SIDED_STENCIL_MODE], s.renderStates[RS_STENCIL_CCW_FUNC], cullMode,
+      s.renderStates[RS_CLIP_PLANE_ENABLE], s.renderStates[RS_FILL_MODE],
+      s.renderStates[RS_Z_ENABLE], s.renderStates[RS_Z_FUNC]);
+  if (!stateEligible) {
     return 0u;
   }
 
@@ -913,10 +933,7 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
       s.renderStates[RS_SEPARATE_ALPHA_BLEND_ENABLE], s.renderStates[RS_SRC_BLEND_ALPHA],
       s.renderStates[RS_DEST_BLEND_ALPHA], s.renderStates[RS_BLEND_OP_ALPHA]);
   std::uint32_t rtW = 0u, rtH = 0u;
-  std::uint8_t candidateMask = 0u;
-  constexpr std::array<std::uint32_t, 4> kColorWriteRs = {
-      RS_COLOR_WRITE_ENABLE, RS_COLOR_WRITE_ENABLE1, RS_COLOR_WRITE_ENABLE2,
-      RS_COLOR_WRITE_ENABLE3};
+  std::uint8_t eligibleRtMask = 0u;
   for (std::uint8_t i = 0u; i < 4u; ++i) {
     const core::Handle rtHdl = s.renderTargets[i];
     if (!rtHdl) continue;
@@ -928,35 +945,44 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     } else if (surf->desc.width != rtW || surf->desc.height != rtH) {
       return 0u;
     }
-    if (!alphaBlendOff) continue;
     const bool alreadyCleared = pendingClear && (pendingClear->aspects & 1u) != 0u &&
                                 pendingClear->renderTargets[i] == rtHdl;
     if (alreadyCleared) continue;
-    if ((s.renderStates[kColorWriteRs[i]] & 0xfu) != 0xfu) continue;
-    candidateMask |= static_cast<std::uint8_t>(1u << i);
+    eligibleRtMask |= static_cast<std::uint8_t>(1u << i);
   }
-  const bool writesDepthAlways = s.renderStates[RS_Z_ENABLE] != 0u &&
-                                 s.renderStates[RS_Z_WRITE_ENABLE] != 0u &&
-                                 s.renderStates[RS_Z_FUNC] == 8u /* D3DCMP_ALWAYS */;
-  if (writesDepthAlways && s.depthStencil) {
+  bool hasDepthSurface = false;
+  bool depthCandidate = false;
+  if (s.depthStencil) {
     const auto* dsSurf = findCachedSurface(s.depthStencil.value);
     if (dsSurf && dsSurf->texture && dsSurf->desc.depthStencil &&
         convert::formatHasDepthAspect(dsSurf->desc.format)) {
-      const bool dsAlreadyCleared = pendingClear && (pendingClear->aspects & 2u) != 0u &&
-                                    pendingClear->depthStencil == s.depthStencil;
-      if (!dsAlreadyCleared) {
-        if (rtW == 0u) {
-          rtW = dsSurf->desc.width;
-          rtH = dsSurf->desc.height;
-          candidateMask |= 0x10u;
-        } else if (dsSurf->desc.width == rtW && dsSurf->desc.height == rtH) {
-          // Only mark depthLoadDontCare when DS matches the render area exactly
-          // (never for an oversized depth buffer attached to a smaller RT).
-          candidateMask |= 0x10u;
+      hasDepthSurface = true;
+      const bool writesDepthAlways = generated::tbdrDrawFullscreenDepthEligible(
+          stateEligible, true, s.renderStates[RS_Z_ENABLE], s.renderStates[RS_Z_WRITE_ENABLE],
+          s.renderStates[RS_Z_FUNC]);
+      if (writesDepthAlways) {
+        const bool dsAlreadyCleared = pendingClear && (pendingClear->aspects & 2u) != 0u &&
+                                      pendingClear->depthStencil == s.depthStencil;
+        if (!dsAlreadyCleared) {
+          if (rtW == 0u) {
+            rtW = dsSurf->desc.width;
+            rtH = dsSurf->desc.height;
+            depthCandidate = true;
+          } else if (dsSurf->desc.width == rtW && dsSurf->desc.height == rtH) {
+            // Only mark depthLoadDontCare when DS matches the render area exactly
+            // (never for an oversized depth buffer attached to a smaller RT).
+            depthCandidate = true;
+          }
         }
       }
     }
   }
+  std::uint8_t candidateMask = static_cast<std::uint8_t>(
+      generated::tbdrDrawFullscreenColorMask(
+          stateEligible, alphaBlendOff, eligibleRtMask, s.renderStates[RS_COLOR_WRITE_ENABLE],
+          s.renderStates[RS_COLOR_WRITE_ENABLE1], s.renderStates[RS_COLOR_WRITE_ENABLE2],
+          s.renderStates[RS_COLOR_WRITE_ENABLE3], 0xfu) |
+      (depthCandidate ? 0x10u : 0u));
   if (candidateMask == 0u || rtW == 0u || rtH == 0u) return 0u;
 
   // Viewport & scissor must cover the full RT.
@@ -984,17 +1010,23 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
   // written with full `xyzw` mask qualify. Depth overwrite (bit 4) is preserved
   // whenever `!psUsesDiscard` since fixed-function or oDepth unconditionally writes
   // depth for every rasterized pixel when ZWRITEENABLE=TRUE and ZFUNC=ALWAYS.
+  bool psUsesDiscard = false;
+  std::uint8_t psWrittenMask = 0x01u;
   if (s.pixelShader) {
     if (!adapter.resolvePixelShader) return 0u;
     ShaderRef psRef{};
     if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) return 0u;
     const CachedShaderUsage& psUsage = resolveShaderUsage(psRef, false);
-    if (psUsage.psUsesDiscard) return 0u;
-    candidateMask = static_cast<std::uint8_t>((candidateMask & psUsage.psWrittenColorMask) |
-                                              (candidateMask & 0x10u));
-  } else {
-    candidateMask = static_cast<std::uint8_t>((candidateMask & 0x01u) | (candidateMask & 0x10u));
+    psUsesDiscard = psUsage.psUsesDiscard;
+    if (psUsesDiscard) return 0u;
+    psWrittenMask = psUsage.psWrittenColorMask;
   }
+  candidateMask = static_cast<std::uint8_t>(
+      generated::tbdrDrawFullscreenColorMask(
+          stateEligible, alphaBlendOff, eligibleRtMask, s.renderStates[RS_COLOR_WRITE_ENABLE],
+          s.renderStates[RS_COLOR_WRITE_ENABLE1], s.renderStates[RS_COLOR_WRITE_ENABLE2],
+          s.renderStates[RS_COLOR_WRITE_ENABLE3], psWrittenMask) |
+      (depthCandidate ? 0x10u : 0u));
   if (candidateMask == 0u) return 0u;
 
   // Vertex shader proof: either pre-transformed POSITIONT (`!s.vertexShader`) OR
@@ -1164,6 +1196,51 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
           std::span<const std::array<float, 2>>(pts.data(), vertexCount), isStrip, rtW, rtH,
           cullMode)) {
     return 0u;
+  }
+  if (outWitness) {
+    TbdrFullscreenWitness w{};
+    w.alphaTestEnable = s.renderStates[RS_ALPHA_TEST_ENABLE];
+    w.alphaFunc = s.renderStates[RS_ALPHA_FUNC];
+    w.stencilEnable = s.renderStates[RS_STENCIL_ENABLE];
+    w.stencilFunc = s.renderStates[RS_STENCIL_FUNC];
+    w.twoSided = s.renderStates[RS_TWO_SIDED_STENCIL_MODE];
+    w.stencilCcwFunc = s.renderStates[RS_STENCIL_CCW_FUNC];
+    w.clipPlaneEnable = s.renderStates[RS_CLIP_PLANE_ENABLE];
+    w.fillMode = s.renderStates[RS_FILL_MODE];
+    w.cullMode = cullMode;
+    w.zEnable = s.renderStates[RS_Z_ENABLE];
+    w.zWriteEnable = s.renderStates[RS_Z_WRITE_ENABLE];
+    w.zFunc = s.renderStates[RS_Z_FUNC];
+    w.blendEnable = s.renderStates[RS_ALPHABLEND_ENABLE];
+    w.srcBlend = s.renderStates[RS_SRC_BLEND];
+    w.dstBlend = s.renderStates[RS_DEST_BLEND];
+    w.blendOp = s.renderStates[RS_BLEND_OP];
+    w.sepAlpha = s.renderStates[RS_SEPARATE_ALPHA_BLEND_ENABLE];
+    w.srcBlendAlpha = s.renderStates[RS_SRC_BLEND_ALPHA];
+    w.dstBlendAlpha = s.renderStates[RS_DEST_BLEND_ALPHA];
+    w.blendOpAlpha = s.renderStates[RS_BLEND_OP_ALPHA];
+    w.cwe = {s.renderStates[RS_COLOR_WRITE_ENABLE], s.renderStates[RS_COLOR_WRITE_ENABLE1],
+             s.renderStates[RS_COLOR_WRITE_ENABLE2], s.renderStates[RS_COLOR_WRITE_ENABLE3]};
+    w.psUsesDiscard = psUsesDiscard;
+    w.psWrittenMask = psWrittenMask;
+    w.vsPassThroughOrPosT = true;
+    w.hasDepth = hasDepthSurface;
+    w.rtW = rtW;
+    w.rtH = rtH;
+    w.vpX = s.viewport.x;
+    w.vpY = s.viewport.y;
+    w.vpW = s.viewport.width;
+    w.vpH = s.viewport.height;
+    w.scEnable = s.renderStates[RS_SCISSOR_TEST_ENABLE];
+    w.scLeft = s.scissorRect.left;
+    w.scTop = s.scissorRect.top;
+    w.scRight = s.scissorRect.right;
+    w.scBottom = s.scissorRect.bottom;
+    w.isStrip = isStrip;
+    if (populateTbdrWitnessPts(w, std::span<const std::array<float, 2>>(pts.data(), vertexCount))) {
+      w.valid = true;
+      *outWitness = w;
+    }
   }
   return candidateMask;
 }

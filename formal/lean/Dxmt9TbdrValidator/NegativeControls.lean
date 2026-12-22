@@ -319,10 +319,20 @@ private def negGeomUndersizedQuad : GeomAlignTrace :=
 theorem neg_geom_undersized_quad_accepted :
     (validateGeomAlignWithReason negGeomUndersizedQuad).isOk = false := by decide
 
--- ── 8. End-to-End Lowering Validator Negative Controls (8) ──────────────────
+-- ── 8. End-to-End Lowering Validator Negative Controls (13) ─────────────────
+
+private def validFsQuadWitness (rtW rtH : Nat) (psMask : Nat) : FullscreenWitness :=
+  { psWrittenMask := psMask
+    vsPassThroughOrPosT := true
+    rtW := rtW, rtH := rtH, vpW := rtW, vpH := rtH
+    isStrip := true
+    pts := [ { x := { num := 0, den := 1 }, y := { num := 0, den := 1 } },
+             { x := { num := rtW, den := 1 }, y := { num := 0, den := 1 } },
+             { x := { num := 0, den := 1 }, y := { num := rtH, den := 1 } },
+             { x := { num := rtW, den := 1 }, y := { num := rtH, den := 1 } } ] }
 
 private def negLowLiveStoreElision : LoweringTrace :=
-  { liveOut := [(10, 0)]
+  { liveOut := [(10, 0, 0)]
     d3d9Ops := [.clear 1 [10, 0, 0, 0] 0 1 true 42 0 0]
     metal4Ops := [
       .openPass [{ texId := 10, loadAct := 2, storeAct := 0, clearOpId := 1, clearTag := 42 }]
@@ -334,14 +344,15 @@ theorem neg_lowering_false_live_store_elision :
     (validateTbdrLoweringWithReason negLowLiveStoreElision).isOk = false := by decide
 
 private def negLowShadowReorderRaw : LoweringTrace :=
-  { liveOut := [(10, 0), (20, 0)]
+  { liveOut := [(10, 0, 0), (20, 0, 0)]
     d3d9Ops := [
       .clear 1 [10, 0, 0, 0] 0 1 true 11 0 0,
-      .draw 2 [20, 0, 0, 0] 0 1 false false 1 false false false false [(10, 0)] false
+      .draw 2 [20, 0, 0, 0] 0 1 false false 1 false false false false [(10, 0, 0)] false [] 0
+        (some (validFsQuadWitness 64 64 1))
     ]
     metal4Ops := [
       .openPass [{ texId := 20, loadAct := 0, storeAct := 1 }] none [0, 255, 255, 255],
-      .draw 2 1 false false 1 false false false false [(10, 0)] [] false,
+      .draw 2 1 false false 1 false false false false [(10, 0, 0)] [] false,
       .closePass [1] 0 0,
       .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 11 }]
         none [0, 255, 255, 255],
@@ -352,7 +363,7 @@ theorem neg_lowering_unsound_shadow_reorder_raw :
     (validateTbdrLoweringWithReason negLowShadowReorderRaw).isOk = false := by decide
 
 private def negLowDontCarePartial : LoweringTrace :=
-  { liveOut := [(10, 0)]
+  { liveOut := [(10, 0, 0)]
     d3d9Ops := [
       .clear 1 [10, 0, 0, 0] 0 1 true 5 0 0,
       .draw 2 [10, 0, 0, 0] 0 1 false false 0 false false false false [] false
@@ -371,17 +382,18 @@ theorem neg_lowering_false_dontcare_load_on_partial_draw :
     (validateTbdrLoweringWithReason negLowDontCarePartial).isOk = false := by decide
 
 private def negLowMissingRawBarrier : LoweringTrace :=
-  { liveOut := [(10, 0), (20, 0)]
+  { liveOut := [(10, 0, 0), (20, 0, 0)]
     d3d9Ops := [
       .clear 1 [10, 0, 0, 0] 0 1 true 7 0 0,
-      .draw 2 [20, 0, 0, 0] 0 1 false false 1 false false false false [(10, 0)] false
+      .draw 2 [20, 0, 0, 0] 0 1 false false 1 false false false false [(10, 0, 0)] false [] 0
+        (some (validFsQuadWitness 64 64 1))
     ]
     metal4Ops := [
       .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 7 }]
         none [0, 255, 255, 255],
       .closePass [1] 0 0,
       .openPass [{ texId := 20, loadAct := 0, storeAct := 1 }] none [0, 255, 255, 255],
-      .draw 2 1 false false 1 false false false false [(10, 0)] [] false,
+      .draw 2 1 false false 1 false false false false [(10, 0, 0)] [] false,
       .closePass [1] 0 0
     ] }
 
@@ -389,15 +401,16 @@ theorem neg_lowering_missing_raw_barrier :
     (validateTbdrLoweringWithReason negLowMissingRawBarrier).isOk = false := by decide
 
 private def negLowExtSampleAlias : LoweringTrace :=
-  { liveOut := [(10, 0)]
+  { liveOut := [(10, 0, 0)]
     d3d9Ops := [
       .clear 1 [10, 0, 0, 0] 0 1 true 3 0 0,
-      .draw 2 [10, 0, 0, 0] 0 1 false false 1 false false false false [(10, 0)] false
+      .draw 2 [10, 0, 0, 0] 0 1 false false 1 false false false false [(10, 0, 0)] false [] 0
+        (some (validFsQuadWitness 64 64 1))
     ]
     metal4Ops := [
       .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 3 }]
         none [0, 255, 255, 255],
-      .draw 2 1 false false 1 false false false false [(10, 0)] [] false,
+      .draw 2 1 false false 1 false false false false [(10, 0, 0)] [] false,
       .closePass [1] 0 0
     ] }
 
@@ -418,7 +431,7 @@ theorem neg_lowering_memoryless_load_rejected :
     (validateTbdrLoweringWithReason negLowMemorylessLoad).isOk = false := by decide
 
 private def negLowStoreUnknown : LoweringTrace :=
-  { liveOut := [(10, 0)]
+  { liveOut := [(10, 0, 0)]
     d3d9Ops := [.clear 1 [10, 0, 0, 0] 0 1 true 9 0 0]
     metal4Ops := [
       .openPass [{ texId := 10, loadAct := 2, storeAct := 2, clearOpId := 1, clearTag := 9 }]
@@ -445,5 +458,103 @@ private def negLowPresentMismatch : LoweringTrace :=
 
 theorem neg_lowering_present_observation_mismatch :
     (validateTbdrLoweringWithReason negLowPresentMismatch).isOk = false := by decide
+
+private def negLowMissingWitness : LoweringTrace :=
+  { liveOut := [(10, 0, 0)]
+    d3d9Ops := [
+      .draw 1 [10, 0, 0, 0] 0 1 false false 1 false false false false [] false [] 0 none
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 0, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 1 1 false false 1 false false false false [] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem nc_lowering_rejects_fullover_missing_witness :
+    (validateTbdrLoweringWithReason negLowMissingWitness).isOk = false := by decide
+
+private def negLowBadGeomWitness : LoweringTrace :=
+  { liveOut := [(10, 0, 0)]
+    d3d9Ops := [
+      .draw 1 [10, 0, 0, 0] 0 1 false false 1 false false false false [] false [] 0
+        (some { validFsQuadWitness 64 64 1 with
+          pts := [ { x := { num := 0, den := 1 }, y := { num := 0, den := 1 } },
+                   { x := { num := 32, den := 1 }, y := { num := 0, den := 1 } },
+                   { x := { num := 0, den := 1 }, y := { num := 64, den := 1 } },
+                   { x := { num := 32, den := 1 }, y := { num := 64, den := 1 } } ] })
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 0, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 1 1 false false 1 false false false false [] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem nc_lowering_rejects_fullover_bad_geom_witness :
+    (validateTbdrLoweringWithReason negLowBadGeomWitness).isOk = false := by decide
+
+private def negLowBlendWitness : LoweringTrace :=
+  { liveOut := [(10, 0, 0)]
+    d3d9Ops := [
+      .draw 1 [10, 0, 0, 0] 0 1 false false 1 false false false false [] false [] 0
+        (some { validFsQuadWitness 64 64 1 with blendEnable := 1, srcBlend := 5, dstBlend := 6 })
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 0, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 1 1 false false 1 false false false false [] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem nc_lowering_rejects_fullover_blend_enabled_witness :
+    (validateTbdrLoweringWithReason negLowBlendWitness).isOk = false := by decide
+
+private def negLowShaderTileMismatch : LoweringTrace :=
+  { liveOut := [(20, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 7 0 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 0, clearOpId := 1, clearTag := 7 },
+                 { texId := 20, loadAct := 0, storeAct := 1 }]
+        none [0, 255, 255, 255, 255, 255, 255, 255],
+      .setSubpassMap [1, 255, 255, 255, 0, 255, 255, 255] [0],
+      .draw 2 1 false false 0 false false false false [] [10] false (some [(0, 5)]),
+      .closePass [0, 1] 0 0
+    ] }
+
+theorem nc_lowering_rejects_shader_tile_slot_mismatch :
+    (validateTbdrLoweringWithReason negLowShaderTileMismatch).isOk = false := by decide
+
+private def posDisjointSubresTrace : LoweringTrace :=
+  { liveOut := [(10, 0, 0), (10, 0, 1)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 11 0 0 [1, 0, 0, 0] 0,
+      .clear 2 [10, 0, 0, 0] 0 1 true 22 0 0 [2, 0, 0, 0] 0
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 11, subMask := 1 },
+                 { texId := 10, loadAct := 2, storeAct := 1, clearOpId := 2, clearTag := 22, subMask := 2 }]
+        none [0, 1, 255, 255, 255, 255, 255, 255],
+      .closePass [1, 1] 0 0
+    ] }
+
+private def negOverlapSubresRawTrace : LoweringTrace :=
+  { liveOut := [(10, 0, 0), (20, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 11 0 0 [1, 0, 0, 0] 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 1)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 1, clearOpId := 1, clearTag := 11, subMask := 1 }]
+        none [0, 255, 255, 255],
+      .closePass [1] 0 0,
+      .openPass [{ texId := 20, loadAct := 0, storeAct := 1 }] none [0, 255, 255, 255],
+      .draw 2 1 false false 0 false false false false [(10, 0, 1)] [] false,
+      .closePass [1] 0 0
+    ] }
+
+theorem nc_lowering_disjoint_subresources_pass_and_overlap_raw_reject :
+    (validateTbdrLoweringWithReason posDisjointSubresTrace).isOk = true ∧
+    (validateTbdrLoweringWithReason negOverlapSubresRawTrace).isOk = false := by decide
 
 end Dxmt9TbdrValidator

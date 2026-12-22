@@ -710,7 +710,7 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9TbdrValidator/AxiomAudit.lean"
-min_theorems = 60
+min_theorems = 72
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-tbdr-validator"
@@ -793,6 +793,13 @@ bound_sources = [
   "src/dxmt9/metal/dxmt9_tbdr_lowering_trace.hpp",
   "src/dxmt9/metal/dxmt9_tbdr_lowering_trace.cpp",
   "src/dxmt9/metal/dxmt9_direct_metal_ops.mm",
+  "src/dxmt9/metal/dxmt9_direct_metal_pass.mm",
+  "src/dxmt9/metal/dxmt9_direct_metal_draw.mm",
+  "src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp",
+  "src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp",
+  "src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp",
+  "src/dxmt9/metal/dxmt9_tbdr_ps_coord_proof.hpp",
+  "src/dxmt9/metal/dxmt9_direct_metal_prefetch.mm",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-cross-chunk-render-graph-prop-spec", "dxmt9-tbdr-certified-validation-spec"]
 gpu_oracles = ["dxmt9-pass-lowering-differential-oracle-spec", "dxmt9-pass-lowering-certified-gpu-oracle-spec"]

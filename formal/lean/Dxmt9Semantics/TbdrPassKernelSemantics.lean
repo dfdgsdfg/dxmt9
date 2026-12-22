@@ -691,4 +691,87 @@ theorem cb_waterline_advance_monotone_and_requires_retirement (cur cb seq done :
   unfold cbWaterlineAdvanceEpoch cbWaterlineCanRetireCommitted
   simp [Nat.le_max_left, Nat.le_max_right]
 
+-- ============================================================================
+-- Track 3a: Draw-Access & Fullscreen State Eligibility SSOT Kernels
+-- ============================================================================
+
+def tbdrDrawColorWriteMask (boundRtMask cwe0 cwe1 cwe2 cwe3 : Nat) : Nat :=
+  let m0 := if (boundRtMask &&& 1) != 0 && (cwe0 &&& 0xf) != 0 then 1 else 0
+  let m1 := if (boundRtMask &&& 2) != 0 && (cwe1 &&& 0xf) != 0 then 2 else 0
+  let m2 := if (boundRtMask &&& 4) != 0 && (cwe2 &&& 0xf) != 0 then 4 else 0
+  let m3 := if (boundRtMask &&& 8) != 0 && (cwe3 &&& 0xf) != 0 then 8 else 0
+  m0 ||| m1 ||| m2 ||| m3
+
+def tbdrDrawWritesDepth (hasDepth zEnable zWriteEnable : Bool) : Bool :=
+  hasDepth && zEnable && zWriteEnable
+
+def tbdrDrawReadsDepth (hasDepth zEnable : Bool) (zFunc : Nat) : Bool :=
+  hasDepth && zEnable && zFunc != 8
+
+def tbdrDrawReadsStencil (hasStencil stencilEnable : Bool) : Bool :=
+  hasStencil && stencilEnable
+
+def tbdrDrawFullscreenStateEligible
+    (alphaTestEnable alphaFunc stencilEnable stencilFunc twoSided stencilCcwFunc
+     cullMode clipPlaneEnable fillMode zEnable zFunc : Nat) : Bool :=
+  (alphaTestEnable == 0 || alphaFunc == 8) &&
+  (stencilEnable == 0 || (stencilFunc == 8 && (twoSided == 0 || cullMode != 1 || stencilCcwFunc == 8))) &&
+  clipPlaneEnable == 0 &&
+  fillMode == 3 &&
+  (cullMode == 1 || cullMode == 2 || cullMode == 3) &&
+  (zEnable == 0 || zFunc == 8)
+
+def tbdrDrawFullscreenColorMask
+    (stateEligible blendOpaque : Bool)
+    (boundRtMask cwe0 cwe1 cwe2 cwe3 psWrittenColorMask : Nat) : Nat :=
+  if !stateEligible || !blendOpaque then 0
+  else
+    let m0 := if (boundRtMask &&& 1) != 0 && (cwe0 &&& 0xf) == 0xf && (psWrittenColorMask &&& 1) != 0 then 1 else 0
+    let m1 := if (boundRtMask &&& 2) != 0 && (cwe1 &&& 0xf) == 0xf && (psWrittenColorMask &&& 2) != 0 then 2 else 0
+    let m2 := if (boundRtMask &&& 4) != 0 && (cwe2 &&& 0xf) == 0xf && (psWrittenColorMask &&& 4) != 0 then 4 else 0
+    let m3 := if (boundRtMask &&& 8) != 0 && (cwe3 &&& 0xf) == 0xf && (psWrittenColorMask &&& 8) != 0 then 8 else 0
+    m0 ||| m1 ||| m2 ||| m3
+
+def tbdrDrawFullscreenDepthEligible
+    (stateEligible hasDepth : Bool) (zEnable zWriteEnable zFunc : Nat) : Bool :=
+  stateEligible && hasDepth && zEnable != 0 && zWriteEnable != 0 && zFunc == 8
+
+theorem tbdrDrawColorWriteMask_zero_when_unbound (cwe0 cwe1 cwe2 cwe3 : Nat) :
+    tbdrDrawColorWriteMask 0 cwe0 cwe1 cwe2 cwe3 = 0 := by
+  simp [tbdrDrawColorWriteMask]
+
+theorem tbdrDrawWritesDepth_requires_all_true (hasDepth zEnable zWriteEnable : Bool) :
+    tbdrDrawWritesDepth hasDepth zEnable zWriteEnable = true ↔
+    hasDepth = true ∧ zEnable = true ∧ zWriteEnable = true := by
+  simp [tbdrDrawWritesDepth, Bool.and_eq_true, and_assoc]
+
+theorem tbdrDrawReadsDepth_always_false (hasDepth zEnable : Bool) :
+    tbdrDrawReadsDepth hasDepth zEnable 8 = false := by
+  simp [tbdrDrawReadsDepth]
+
+theorem tbdrDrawReadsStencil_iff (hasStencil stencilEnable : Bool) :
+    tbdrDrawReadsStencil hasStencil stencilEnable = true ↔
+    hasStencil = true ∧ stencilEnable = true := by
+  simp [tbdrDrawReadsStencil, Bool.and_eq_true]
+
+theorem tbdrDrawFullscreenStateEligible_rejects_clip_or_wireframe
+    (aEn aFn sEn sFn twoS sCcw cull zEn zFn : Nat) :
+    tbdrDrawFullscreenStateEligible aEn aFn sEn sFn twoS sCcw cull 1 3 zEn zFn = false ∧
+    tbdrDrawFullscreenStateEligible aEn aFn sEn sFn twoS sCcw cull 0 2 zEn zFn = false := by
+  simp [tbdrDrawFullscreenStateEligible]
+
+theorem tbdrDrawFullscreenColorMask_zero_when_blended
+    (stateEligible : Bool) (boundRtMask cwe0 cwe1 cwe2 cwe3 psMask : Nat) :
+    tbdrDrawFullscreenColorMask stateEligible false boundRtMask cwe0 cwe1 cwe2 cwe3 psMask = 0 := by
+  simp [tbdrDrawFullscreenColorMask]
+
+theorem tbdrDrawFullscreenDepthEligible_requires_zalways
+    (stateEligible hasDepth : Bool) (zEnable zWriteEnable zFunc : Nat) :
+    tbdrDrawFullscreenDepthEligible stateEligible hasDepth zEnable zWriteEnable zFunc = true →
+    stateEligible = true ∧ hasDepth = true ∧ zEnable ≠ 0 ∧ zWriteEnable ≠ 0 ∧ zFunc = 8 := by
+  unfold tbdrDrawFullscreenDepthEligible
+  intro h
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
 end Dxmt9Semantics.TbdrPassKernel
