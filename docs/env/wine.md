@@ -20,6 +20,7 @@ harnesses:
 | `DXMT9_EXPERIMENT_WINE_DLLOVERRIDES` | Wine `WINEDLLOVERRIDES` snippet for the experiment harness |
 | `DXCA_ROOT` | dxca checkout containing `scripts/wine/stage_dxca.py` and matching Unix, x86 and ARM64X or x64 builds. Defaults to `../sg/dxca` relative to the dxmt9 checkout. |
 | `DXMT9_EXPERIMENT_SKIP_DXCA_STAGE` | Set to `1` to reuse installed audio DLLs. Skipping staging preserves Wine DLL overrides and previously installed files. |
+| `DXMT9_SUPCOM_FA_NOMOVIE` | Forged Alliance skips the startup movies by default. The launcher seeds `dxmt9-skip-intro.prefs` once from the prefix's `Game.prefs` when available and sets `movie.nologo`. Settings persist independently in this profile. Set `0` to use the game's normal profile and intro settings. An explicit `/prefs` in `DXMT9_SUPCOM_FA_EXTRA` takes precedence. Avoid `/nomovie` because the splash screen waits for video playback to finish. |
 | `DXMT9_DM_USE_DXCA`, `DXMT9_FLATOUT2_USE_DXCA`, `DXMT9_OBLIVION_USE_DXCA`, `DXMT9_SUPCOM_FA_USE_DXCA`, `DXMT9_STKCOP_USE_DXCA`, `DXMT9_HEAVEN_USE_DXCA` | Set to `0` to skip dxca staging for one launcher. SupCom stages XAudio2, X3DAudio and XACT 2.9 to load its sound banks. |
 | `DXMT9_HEAVEN_SOUND_APP` | Heaven keeps its silent benchmark default (`null`). Set `openal` or `xaudio2` to test the corresponding builtin audio backend instead of the bundled DLLs. |
 | `DXMT9_EXPERIMENT_WINE_ID` | Select a Wine manifest entry for experiment runs |

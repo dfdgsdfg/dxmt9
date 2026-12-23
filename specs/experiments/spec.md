@@ -86,6 +86,13 @@ count. The runner then converts that dump into `actual.png` before SSIM
 comparison. Window capture remains a fallback for applications that cannot use
 the internal frame-dump path.
 
+By default, title matching searches onscreen windows. A catalogue entry
+with `capture_offscreen_window = true` can also capture a window on another
+Space. This mode requires an exact case-insensitive title match and a window
+owner in the launcher's process group. The runner records visibility in
+`window_info.onscreen`. An offscreen image verifies rendered content only.
+Input and focus require separate checks.
+
 Comparison uses **SSIM** (Structural Similarity Index):
 - SSIM ≥ 0.90 → pass (visually equivalent)
 - SSIM 0.75–0.90 → warn (investigate; may be acceptable)

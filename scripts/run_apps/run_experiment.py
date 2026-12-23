@@ -157,6 +157,7 @@ class ExperimentApp:
     status: str
     requires_wine: bool = True
     window_title: str | None = None
+    capture_offscreen_window: bool = False
     capture_delay_sec: float = 3.0
     run_timeout_sec: float = 45.0
     capture_frame: int = 0
@@ -223,6 +224,7 @@ class ExperimentApp:
             status=data.get("status", "untested"),
             requires_wine=bool(data.get("requires_wine", True)),
             window_title=data.get("window_title"),
+            capture_offscreen_window=bool(data.get("capture_offscreen_window", False)),
             capture_delay_sec=float(data.get("capture_delay_sec", 3.0)),
             run_timeout_sec=float(data.get("run_timeout_sec", 45.0)),
             capture_frame=int(data.get("capture_frame", 0)),
@@ -516,19 +518,26 @@ def run_command(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[st
     return subprocess.run(cmd, check=True, text=True, **kwargs)
 
 
-def find_window_by_title(expected_title: str) -> dict[str, Any] | None:
+def find_window_by_title(expected_title: str, *, process_group: int | None = None) -> dict[str, Any] | None:
     script = r"""
 import Foundation
 import CoreGraphics
+import Darwin
 
 let expected = CommandLine.arguments[1].lowercased()
-let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+let group = Int32(CommandLine.arguments[2]) ?? 0
+let scope: CGWindowListOption = group > 0 ? .optionAll : .optionOnScreenOnly
+let list = CGWindowListCopyWindowInfo([scope, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
 var matches: [[String: Any]] = []
 for w in list {
     let owner = (w[kCGWindowOwnerName as String] as? String) ?? ""
     let name = (w[kCGWindowName as String] as? String) ?? ""
     let haystack = (owner + " " + name).lowercased()
-    if !haystack.contains(expected) {
+    // Only the launched process group may supply an offscreen game window.
+    if group > 0 {
+        guard name.lowercased() == expected, let pid = w[kCGWindowOwnerPID as String] as? Int32,
+              pid > 0, getpgid(pid) == group else { continue }
+    } else if !haystack.contains(expected) {
         continue
     }
     let bounds = (w[kCGWindowBounds as String] as? [String: Any]) ?? [:]
@@ -542,6 +551,7 @@ for w in list {
         "window_id": w[kCGWindowNumber as String] ?? 0,
         "process_name": owner,
         "window_title": name,
+        "onscreen": w[kCGWindowIsOnscreen as String] as? Bool ?? false,
         "x": Int((bounds["X"] as? Double) ?? 0),
         "y": Int((bounds["Y"] as? Double) ?? 0),
         "width": Int(width),
@@ -566,7 +576,7 @@ if matches.isEmpty {
     print(String(data: data, encoding: .utf8)!)
 }
 """
-    result = run_command(["swift", "-e", script, expected_title], capture_output=True)
+    result = run_command(["swift", "-e", script, expected_title, str(process_group or 0)], capture_output=True)
     payload = result.stdout.strip()
     if not payload or payload == "null":
         return None
@@ -575,16 +585,19 @@ if matches.isEmpty {
     return info
 
 
-def capture_window_by_title(output_path: Path, expected_title: str, timeout_sec: float) -> dict[str, Any]:
+def capture_window_by_title(
+    output_path: Path, expected_title: str, timeout_sec: float, *, process_group: int | None = None,
+) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
-        info = find_window_by_title(expected_title)
+        info = find_window_by_title(expected_title, process_group=process_group)
         if info is not None:
             run_command(["screencapture", "-x", "-l", str(info["window_id"]), str(output_path)])
             info["capture_mode"] = "window_id"
             return info
         time.sleep(0.2)
-    raise RuntimeError(f"unable to find onscreen window matching title: {expected_title}")
+    scope = f"process group {process_group}" if process_group else "onscreen"
+    raise RuntimeError(f"unable to find {scope} window matching title: {expected_title}")
 
 
 def capture_frontmost_window(output_path: Path, expected_title: str | None, timeout_sec: float) -> dict[str, Any]:
@@ -1726,7 +1739,10 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 if process.poll() is None and not actual_dump_path.exists():
                     try:
                         if app.window_title:
-                            window_info = capture_window_by_title(actual_path, app.window_title, timeout_sec=10.0)
+                            window_info = capture_window_by_title(
+                                actual_path, app.window_title, timeout_sec=10.0,
+                                process_group=process.pid if app.capture_offscreen_window else None,
+                            )
                         else:
                             window_info = capture_frontmost_window(actual_path, app.window_title, timeout_sec=10.0)
                     except Exception as exc:  # noqa: BLE001
