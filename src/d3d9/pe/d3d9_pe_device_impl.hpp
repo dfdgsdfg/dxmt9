@@ -1344,6 +1344,7 @@ public:
   }
 
   void logCommandStats() const noexcept;
+  void resetCursorState() noexcept;
   ~D3D9DeviceImpl();
 
   /* ── IUnknown ── */

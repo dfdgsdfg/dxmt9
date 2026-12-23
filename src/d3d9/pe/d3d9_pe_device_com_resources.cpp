@@ -8,8 +8,11 @@
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <new>
+#include <vector>
 
 namespace {
 
@@ -26,6 +29,57 @@ inline uint32_t userMemoryBytesPerPixel(D3DFORMAT fmt) noexcept {
     return 0u;
   }
   return info->blockBytes;
+}
+
+HCURSOR createWin32CursorFromSurface(UINT xHotSpot, UINT yHotSpot, UINT width, UINT height,
+                                     const uint8_t* srcBits, INT srcPitch) noexcept {
+  if (width == 0u || height == 0u || width > 1024u || height > 1024u || !srcBits ||
+      srcPitch <= 0) {
+    return nullptr;
+  }
+  const size_t rowBytes = static_cast<size_t>(width) * sizeof(uint32_t);
+  if (static_cast<size_t>(srcPitch) < rowBytes) {
+    return nullptr;
+  }
+  try {
+    std::vector<uint32_t> colorPixels(static_cast<size_t>(width) * static_cast<size_t>(height), 0u);
+    const size_t maskRowBytes = ((static_cast<size_t>(width) + 15u) / 16u) * 2u;
+    std::vector<uint8_t> maskBytes(maskRowBytes * static_cast<size_t>(height), 0u);
+    for (UINT row = 0u; row < height; ++row) {
+      const uint8_t* srcRow = srcBits + static_cast<size_t>(row) * static_cast<size_t>(srcPitch);
+      uint32_t* dstRow = colorPixels.data() + static_cast<size_t>(row) * static_cast<size_t>(width);
+      std::memcpy(dstRow, srcRow, rowBytes);
+      uint8_t* maskRow = maskBytes.data() + static_cast<size_t>(row) * maskRowBytes;
+      for (UINT col = 0u; col < width; ++col) {
+        if ((dstRow[col] & 0xFF000000u) == 0u) {
+          maskRow[col >> 3u] |= static_cast<uint8_t>(0x80u >> (col & 7u));
+        }
+      }
+    }
+    HBITMAP hbmMask = ::CreateBitmap(static_cast<int>(width), static_cast<int>(height), 1, 1,
+                                     maskBytes.data());
+    HBITMAP hbmColor = ::CreateBitmap(static_cast<int>(width), static_cast<int>(height), 1, 32,
+                                      colorPixels.data());
+    HCURSOR cursor = nullptr;
+    if (hbmMask && hbmColor) {
+      ICONINFO info{};
+      info.fIcon = FALSE;
+      info.xHotspot = std::min(xHotSpot, width - 1u);
+      info.yHotspot = std::min(yHotSpot, height - 1u);
+      info.hbmMask = hbmMask;
+      info.hbmColor = hbmColor;
+      cursor = reinterpret_cast<HCURSOR>(::CreateIconIndirect(&info));
+    }
+    if (hbmMask) {
+      ::DeleteObject(hbmMask);
+    }
+    if (hbmColor) {
+      ::DeleteObject(hbmColor);
+    }
+    return cursor;
+  } catch (...) {
+    return nullptr;
+  }
 }
 
 DWORD seedTextureLevelCount(UINT levels, DWORD usage, UINT w, UINT h, UINT d) noexcept {
@@ -154,9 +208,23 @@ D3D9DeviceImpl::GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* pParams) no
   return S_OK;
 }
 
+void D3D9DeviceImpl::resetCursorState() noexcept {
+  HCURSOR cursor = semanticRecorderState_
+                       ? static_cast<HCURSOR>(semanticRecorderState_->cursorHandle)
+                       : nullptr;
+  if (cursor && ::GetCursor() == cursor) {
+    ::SetCursor(nullptr);
+  }
+  if (cursor) {
+    ::DestroyCursor(cursor);
+    semanticRecorderState_->cursorHandle = nullptr;
+  }
+  cursorVisible_ = false;
+  cursorSurfaceSet_ = false;
+}
+
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetCursorProperties(UINT x, UINT y,
                                                               IDirect3DSurface9* surface) noexcept {
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_set_cursor_properties device=%p x=%u y=%u surface=%p", this, x, y,
                       surface);
   if (!surface) {
@@ -173,15 +241,43 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetCursorProperties(UINT x, UINT y,
   if (desc.Format != D3DFMT_A8R8G8B8 || !isPowerOfTwo(desc.Width) || !isPowerOfTwo(desc.Height)) {
     return D3DERR_INVALIDCALL;
   }
+  // Lock before acquiring PeRecorderGuard: LockRect may flush the PE recorder
+  // and take recorderMutex under D3DCREATE_MULTITHREADED.
+  D3DLOCKED_RECT locked{};
+  const HRESULT lockHr = surface->LockRect(&locked, nullptr, D3DLOCK_READONLY);
+  if (FAILED(lockHr)) return lockHr;
+  const HCURSOR newCursor = createWin32CursorFromSurface(
+      x, y, desc.Width, desc.Height, static_cast<const uint8_t*>(locked.pBits), locked.Pitch);
+  const HRESULT unlockHr = surface->UnlockRect();
+  if (FAILED(unlockHr)) {
+    if (newCursor) ::DestroyCursor(newCursor);
+    return unlockHr;
+  }
+  if (!newCursor) return D3DERR_INVALIDCALL;
+
+  // Publish only a complete replacement. Win32 must stop using the old
+  // cursor before its handle can be destroyed.
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!semanticRecorderState_) {
+    ::DestroyCursor(newCursor);
+    return D3DERR_INVALIDCALL;
+  }
+  const HCURSOR oldCursor = static_cast<HCURSOR>(semanticRecorderState_->cursorHandle);
+  semanticRecorderState_->cursorHandle = newCursor;
   cursorSurfaceSet_ = true;
+  if (cursorVisible_) ::SetCursor(newCursor);
+  if (oldCursor) ::DestroyCursor(oldCursor);
   return S_OK;
 }
 
 void STDMETHODCALLTYPE D3D9DeviceImpl::SetCursorPosition(int x, int y, DWORD flags) noexcept {
-  // stub: Wine returns S_OK; cursor positioning belongs to the WindowServer / window manager,
-  // the app's hint is informational.
+  (void)flags;
   dxmt9DeviceDebugLog("device_set_cursor_position device=%p x=%d y=%d flags=0x%x", this, x, y,
                       (unsigned)flags);
+  POINT cur{};
+  if (!::GetCursorPos(&cur) || cur.x != x || cur.y != y) {
+    ::SetCursorPos(x, y);
+  }
 }
 
 BOOL STDMETHODCALLTYPE D3D9DeviceImpl::ShowCursor(BOOL show) noexcept {
@@ -192,6 +288,10 @@ BOOL STDMETHODCALLTYPE D3D9DeviceImpl::ShowCursor(BOOL show) noexcept {
   }
   const BOOL previous = cursorVisible_ ? TRUE : FALSE;
   cursorVisible_ = show ? true : false;
+  if (semanticRecorderState_ && semanticRecorderState_->cursorHandle) {
+    ::SetCursor(cursorVisible_ ? static_cast<HCURSOR>(semanticRecorderState_->cursorHandle)
+                               : nullptr);
+  }
   return previous;
 }
 
@@ -421,6 +521,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
     recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
     deviceNotReset_ = false;
     inScene_ = false;
+    resetCursorState();
     // reset_lockable_backbuffer_policy: capture the new
     // PresentParameters.Flags so future GetSwapChain wrapper
     // creations see the updated value.
@@ -1639,6 +1740,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
     recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
     deviceNotReset_ = false;
     inScene_ = false;
+    resetCursorState();
     // Same flags-capture as Reset().
     implicitSwapchainFlagsShadow_ = pPP->Flags;
     if (semanticRecorderState_) {

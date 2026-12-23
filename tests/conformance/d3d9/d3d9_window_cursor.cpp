@@ -175,13 +175,49 @@ void cursor_api_surface_shape() {
   CHECK_HR(hr, D3D_OK);
   if (!cursor) return;
 
+  // A failed first install must not enable ShowCursor or unlock the caller's surface.
+  D3DLOCKED_RECT locked{};
+  CHECK_HR(cursor->LockRect(&locked, nullptr, 0), D3D_OK);
+  CHECK_HR(fixture.device->SetCursorProperties(0, 0, cursor), D3DERR_INVALIDCALL);
+  CHECK(fixture.device->ShowCursor(TRUE) == FALSE);
+  CHECK(fixture.device->ShowCursor(TRUE) == FALSE);
+  CHECK_HR(cursor->UnlockRect(), D3D_OK);
   CHECK_HR(fixture.device->SetCursorProperties(0, 0, cursor), D3D_OK);
-  release_if(cursor);
 
   visible = fixture.device->ShowCursor(TRUE);
   CHECK(visible == FALSE);
   visible = fixture.device->ShowCursor(TRUE);
   CHECK(visible == TRUE);
+  const HCURSOR installed = GetCursor();
+  CHECK(installed != nullptr);
+  auto check_preserved = [&] {
+    CHECK(GetCursor() == installed);
+    CHECK(fixture.device->ShowCursor(FALSE) == TRUE);
+    CHECK(GetCursor() == nullptr);
+    CHECK(fixture.device->ShowCursor(TRUE) == FALSE);
+    CHECK(GetCursor() == installed);
+  };
+
+  CHECK_HR(cursor->LockRect(&locked, nullptr, 0), D3D_OK);
+  CHECK_HR(fixture.device->SetCursorProperties(0, 0, cursor), D3DERR_INVALIDCALL);
+  CHECK_HR(cursor->UnlockRect(), D3D_OK);
+  check_preserved();
+
+  // The surface locks successfully, but exceeds the PE cursor builder's size limit.
+  IDirect3DSurface9* oversized = nullptr;
+  CHECK_HR(fixture.device->CreateOffscreenPlainSurface(2048, 2, D3DFMT_A8R8G8B8,
+                                                      D3DPOOL_SCRATCH, &oversized, nullptr),
+           D3D_OK);
+  if (oversized) {
+    CHECK_HR(fixture.device->SetCursorProperties(0, 0, oversized), D3DERR_INVALIDCALL);
+    check_preserved();
+    CHECK_HR(oversized->LockRect(&locked, nullptr, 0), D3D_OK);
+    CHECK_HR(oversized->UnlockRect(), D3D_OK);
+    release_if(oversized);
+  }
+  CHECK_HR(fixture.device->SetCursorProperties(1, 1, cursor), D3D_OK);
+  CHECK(GetCursor() != nullptr && GetCursor() != installed);
+  release_if(cursor);
   fixture.device->ShowCursor(FALSE);
 
   struct CursorSize {

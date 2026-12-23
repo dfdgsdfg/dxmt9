@@ -237,6 +237,7 @@ struct PeProductionSemanticRecorderState {
   std::uint64_t presentEpochCounter = 0u;
   std::uint64_t wirePresentOrdinal = 0u;
   bool firstWriterAfterPresent = false;
+  void* cursorHandle = nullptr;
   struct CommandStats {
     std::uint64_t prefixChecks = 0u;
     std::uint64_t prefixBusy = 0u;

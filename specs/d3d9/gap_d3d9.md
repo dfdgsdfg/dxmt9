@@ -235,7 +235,7 @@ All 3 methods implemented and tested (`✅`).
 
 | Method | Status | Notes |
 |---|---|---|
-| `SetCursorProperties` / `SetCursorPosition` / `ShowCursor` | 🟡 | Shadow/validation-only (`CursorCaps = 0`; no WindowServer integration). |
+| `SetCursorProperties` / `SetCursorPosition` / `ShowCursor` | 🟢 | PE drives Win32 color `HCURSOR` via `CreateIconIndirect` / `SetCursor` / `SetCursorPos` (`D3DCURSORCAPS_COLOR` advertised; `Reset`/`ResetEx`/dtor destroy handle). |
 | `SetDialogBoxMode` | 🟡 | Logs only, returns `S_OK`. |
 | `ValidateDevice` | 🟡 | Writes `*pPasses = 1`, returns `S_OK` without validation. |
 | `SetNPatchMode` / `GetNPatchMode` / `DeletePatch` | 🟡 | N-patch unsupported (`S_OK` / `0.0f` no-op). |

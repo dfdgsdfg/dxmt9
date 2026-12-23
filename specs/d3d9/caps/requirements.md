@@ -54,11 +54,14 @@ format/windowed combination.
 advertised only after the render backend implements observable output
 dithering.
 
-**R-CAPS-9** `CursorCaps` must remain zero while `SetCursorProperties()`,
-`SetCursorPosition()`, and `ShowCursor()` provide validation and PE shadow state
-without a presenter-owned cursor-render path or WindowServer cursor integration.
-`D3DCURSORCAPS_COLOR` and `D3DCURSORCAPS_LOWRES` may be advertised only after the
-corresponding cursor behavior is observable.
+**R-CAPS-9** `CursorCaps` advertises `D3DCURSORCAPS_COLOR` (`0x00000001`)
+because `SetCursorProperties()`, `SetCursorPosition()`, and `ShowCursor()`
+materialize and drive a Win32 color `HCURSOR` via `CreateIconIndirect()`,
+`SetCursor()`, and `SetCursorPos()` when the source surface is lockable.
+A failed surface lock or unlock propagates its HRESULT. If the cursor cannot
+be created, the call returns `D3DERR_INVALIDCALL`. A failed installation
+preserves the previous cursor and its visibility, including the initial
+state with no cursor. `D3DCURSORCAPS_LOWRES` must remain clear.
 
 **R-CAPS-10** *(Configurable shader model cap.)* When configured via
 `d3d9.shaderModel` (integer `0..3`, default `3`, resolved per `R-CFG-1.2`),

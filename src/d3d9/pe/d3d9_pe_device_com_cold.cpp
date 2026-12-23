@@ -153,6 +153,7 @@ void D3D9DeviceImpl::logCommandStats() const noexcept {
 
 D3D9DeviceImpl::~D3D9DeviceImpl() {
   logCommandStats();
+  resetCursorState();
   std::int32_t teardownFaultHr = 0;
   // Teardown is terminal by definition: consume the probe for matrix
   // accounting, but never turn destruction into a recoverable operation.

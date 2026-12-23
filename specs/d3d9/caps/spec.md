@@ -21,7 +21,7 @@ are implementation guidance for the normative rules in
 | `Caps2` | FULLSCREENGAMMA \| CANAUTOGENMIPMAP \| DYNAMICTEXTURES (`0x60020000`) | |
 | `Caps3` | ALPHA_FULLSCREEN_FLIP_OR_DISCARD \| COPY_TO_VIDMEM \| COPY_TO_SYSTEMMEM (`0x320`) | |
 | `PresentationIntervals` | D3DPRESENT_INTERVAL_ONE \| D3DPRESENT_INTERVAL_TWO \| D3DPRESENT_INTERVAL_IMMEDIATE (`0x80000003`) | Matches `core::PresentInterval` and `resolvePresentPacing`; `THREE`/`FOUR` remain unadvertised until honored |
-| `CursorCaps` | 0 | Color/low-resolution cursor support is not advertised while device cursor methods are PE shadow-only |
+| `CursorCaps` | `D3DCURSORCAPS_COLOR` (`0x00000001`) | PE cursor methods drive a Win32 `HCURSOR` via `CreateIconIndirect` / `SetCursor` / `SetCursorPos`; `D3DCURSORCAPS_LOWRES` stays clear |
 
 ## Rasterizer
 
