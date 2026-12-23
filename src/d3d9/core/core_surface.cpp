@@ -98,6 +98,23 @@ LockedRegion Surface::lockRect(const Rect* rect, u32 flags) {
     standaloneBytes_.assign(formatByteSize(desc_.format, desc_.width, desc_.height), 0);
   } else {
     ensureStandaloneBytes();
+    if (desc_.lockable && !isNullRenderTarget() && !desc_.depthStencil &&
+        !core::isYuvFormat(desc_.format) && (desc_.pool == Pool::Default || desc_.renderTarget) &&
+        backend_ && handle_ && !standaloneBytes_.empty() && standalonePitch_ != 0u) {
+      ReadbackPixels rb;
+      if (backend_->readbackSurface(ReadbackDesc{.source = handle_}, rb)) {
+        const u32 rowBytes = formatRowPitch(desc_.format, desc_.width);
+        const u32 rows = formatRowCount(desc_.format, desc_.height);
+        if (rowBytes != 0u && rows != 0u && standalonePitch_ >= rowBytes && rb.pitch >= rowBytes &&
+            rb.bytes.size() >= static_cast<size_t>(rb.pitch) * rows &&
+            standaloneBytes_.size() >= static_cast<size_t>(standalonePitch_) * rows) {
+          for (u32 y = 0u; y < rows; ++y) {
+            std::memcpy(standaloneBytes_.data() + static_cast<size_t>(y) * standalonePitch_,
+                        rb.bytes.data() + static_cast<size_t>(y) * rb.pitch, rowBytes);
+          }
+        }
+      }
+    }
   }
   locked_ = true;
   if (standaloneLockCount_ < 255u) {
@@ -119,8 +136,7 @@ void Surface::unlockRect() {
     if (auto tex = textureContainer_.lock()) {
       tex->unlockRect(level_);
     }
-  } else if (locked_ && backend_ && handle_ && !standaloneBytes_.empty() &&
-             core::isYuvFormat(desc_.format)) {
+  } else if (locked_ && backend_ && handle_ && !standaloneBytes_.empty() && !isNullRenderTarget()) {
     backend_->uploadSurface(handle_, standalonePitch_,
                             std::span<const u8>(standaloneBytes_.data(), standaloneBytes_.size()));
   }

@@ -237,9 +237,30 @@ void check_getdc(IDirect3DDevice9* device) {
   CHECK_HR(hr, D3D_OK);
   if (!surface) return;
 
+  D3DLOCKED_RECT lr = {};
+  CHECK_HR(surface->LockRect(&lr, nullptr, 0), D3D_OK);
+  CHECK(lr.pBits != nullptr);
+  if (lr.pBits) {
+    for (UINT y = 0; y < 16; ++y) {
+      DWORD* row = reinterpret_cast<DWORD*>(static_cast<BYTE*>(lr.pBits) + y * lr.Pitch);
+      for (UINT x = 0; x < 16; ++x) row[x] = 0xFF112233u;
+    }
+  }
+  CHECK_HR(surface->UnlockRect(), D3D_OK);
+
   HDC dc = nullptr;
   CHECK_HR(surface->GetDC(&dc), D3D_OK);
   CHECK(dc != nullptr);
+
+  CHECK_HR(surface->LockRect(&lr, nullptr, 0), D3DERR_INVALIDCALL);
+  CHECK(GetPixel(dc, 2, 3) == RGB(0x11, 0x22, 0x33));
+  SetPixel(dc, 4, 5, RGB(0xAA, 0xBB, 0xCC));
+  HBRUSH brush = CreateSolidBrush(RGB(0x44, 0x55, 0x66));
+  if (brush) {
+    RECT rc = {8, 8, 12, 12};
+    FillRect(dc, &rc, brush);
+    DeleteObject(brush);
+  }
 
   HDC dc2 = reinterpret_cast<HDC>(static_cast<UINT_PTR>(0x1234));
   CHECK_HR(surface->GetDC(&dc2), D3DERR_INVALIDCALL);
@@ -247,6 +268,19 @@ void check_getdc(IDirect3DDevice9* device) {
 
   CHECK_HR(surface->ReleaseDC(dc), D3D_OK);
   CHECK_HR(surface->ReleaseDC(dc), D3DERR_INVALIDCALL);
+
+  lr = {};
+  CHECK_HR(surface->LockRect(&lr, nullptr, D3DLOCK_READONLY), D3D_OK);
+  if (lr.pBits) {
+    auto px = [&](UINT x, UINT y) -> DWORD {
+      return *reinterpret_cast<const DWORD*>(static_cast<const BYTE*>(lr.pBits) + y * lr.Pitch +
+                                             x * 4);
+    };
+    CHECK((px(4, 5) & 0x00FFFFFFu) == 0x00AABBCCu);
+    CHECK((px(9, 9) & 0x00FFFFFFu) == 0x00445566u);
+    CHECK(px(2, 3) == 0xFF112233u);
+  }
+  CHECK_HR(surface->UnlockRect(), D3D_OK);
   release_if(surface);
 }
 

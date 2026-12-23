@@ -2,10 +2,17 @@
   Dxmt9Rings/CommandRing.lean
   Unbounded parametric formalization and proofs for the Shared Command Ring
   (include/dxmt9/device_c.h D9CSharedCommandRingHeader,
+   src/d3d9/wire/d3d9_shared_command_ring_policy.hpp,
    src/d3d9/pe/d3d9_pe_device_recorder.cpp,
    src/d3d9/provider/device_c_direct_wire_ingress.cpp,
    src/dxmt9/metal/dxmt9_direct_encode_queue.cpp).
   Requirement: R-VERIF-10.3.
+
+  Models copy-then-early-release (F2/F3): Unix ingress copies each slot into
+  private snapshot memory and immediately frees the ring slot back to `.free`
+  (`consumerSeq` governs slot reuse), while GPU retirement (`completedSeq`)
+  tracks decoding/completion of the independent private copies independently
+  so PE can reuse freed slots before GPU completion passes them.
 
   Exclusions (R-VERIF-10.9): does not prove ARM64/x86 atomic weak-memory
   reordering, Wine PE/unix virtual-memory mapping faults, or OS wakeup fairness.
@@ -16,7 +23,6 @@ namespace Dxmt9Rings.CommandRing
 inductive SlotState where
   | free
   | published
-  | ingested
   deriving DecidableEq, Repr
 
 structure SlotMeta where
@@ -35,6 +41,7 @@ structure State where
   slots : Array SlotMeta
   publishedHistory : List Nat := []
   observedFifo : List Nat := []
+  retiredFifo : List Nat := []
   deriving DecidableEq, Repr
 
 def init (slotCount : Nat) : State :=
@@ -46,10 +53,11 @@ def isSlotFree (st : State) (idx : Nat) : Bool :=
   | some m => m.state == .free
   | none => false
 
+/-- Shared PE publish eligibility matches `canPublishSharedCommandSlot`:
+    failStop is clear, slotCount >= 2, and the target slot is `.free`
+    (no GPU-retirement gate `producerSeq - completedSeq < slotCount`). -/
 def pePublish (st : State) : Option State :=
   if st.failStop || st.slotCount < 2 || st.slots.size != st.slotCount then
-    none
-  else if st.producerSeq - st.completedSeq >= st.slotCount then
     none
   else
     let idx := st.producerSeq % st.slotCount
@@ -63,6 +71,8 @@ def pePublish (st : State) : Option State :=
         slots := nextSlots
         publishedHistory := st.publishedHistory ++ [nextSeq] }
 
+/-- Unix ingress copies the published slot into private snapshot memory and
+    immediately releases the ring slot back to `.free`. -/
 def unixAdopt (st : State) : Option State :=
   if st.failStop || st.slotCount < 2 || st.slots.size != st.slotCount then
     none
@@ -74,7 +84,7 @@ def unixAdopt (st : State) : Option State :=
     match st.slots[idx]? with
     | some m =>
       if m.state == .published && m.seqToken == expected then
-        let nextSlots := st.slots.set! idx { m with state := .ingested }
+        let nextSlots := st.slots.set! idx { state := .free, seqToken := 0 }
         some { st with
           consumerSeq := expected
           slots := nextSlots
@@ -83,24 +93,18 @@ def unixAdopt (st : State) : Option State :=
         none
     | none => none
 
+/-- Worker completes decoding from its private snapshot copy and retires
+    `completedSeq` independently of the shared ring slots. -/
 def workerFinishDecode (st : State) : Option State :=
   if st.slotCount < 2 || st.slots.size != st.slotCount then
     none
   else if st.completedSeq >= st.consumerSeq then
     none
   else
-    let idx := st.completedSeq % st.slotCount
     let expected := st.completedSeq + 1
-    match st.slots[idx]? with
-    | some m =>
-      if m.state == .ingested && m.seqToken == expected then
-        let nextSlots := st.slots.set! idx { state := .free, seqToken := 0 }
-        some { st with
-          completedSeq := expected
-          slots := nextSlots }
-      else
-        none
-    | none => none
+    some { st with
+      completedSeq := expected
+      retiredFifo := st.retiredFifo ++ [expected] }
 
 def peRequestFlush (st : State) : State :=
   if st.failStop then st
@@ -157,23 +161,23 @@ theorem slot_index_unique_in_window {slotCount a b : Nat}
   have hle : slotCount ≤ b - a := Nat.le_of_dvd hpos hdiv
   omega
 
-/-- Core structural invariant for unbounded SharedCommandRing. -/
+/-- Core structural invariant for unbounded SharedCommandRing separating
+    slot reuse (`consumerSeq`) from GPU retirement (`completedSeq`). -/
 structure Invariant (st : State) : Prop where
   slotCountGe2 : st.slotCount ≥ 2
   slotsSize : st.slots.size = st.slotCount
   orderCompletedConsumer : st.completedSeq ≤ st.consumerSeq
   orderConsumerProducer : st.consumerSeq ≤ st.producerSeq
-  windowBound : st.producerSeq - st.completedSeq ≤ st.slotCount
+  slotWindowBound : st.producerSeq - st.consumerSeq ≤ st.slotCount
   flushBound : st.ackFlushSeq ≤ st.requestedFlushSeq ∧ st.requestedFlushSeq ≤ st.producerSeq
   historyExact : st.publishedHistory = seqRange 0 st.producerSeq
   observedExact : st.observedFifo = seqRange 0 st.consumerSeq
+  retiredExact : st.retiredFifo = seqRange 0 st.completedSeq
   slotOwnership : ∀ i (hi : i < st.slotCount),
     let m := st.slots[i]'(by rw [slotsSize]; exact hi)
-    (∃ s, st.completedSeq ≤ s ∧ s < st.consumerSeq ∧ s % st.slotCount = i ∧
-          m = { state := .ingested, seqToken := s + 1 }) ∨
     (∃ s, st.consumerSeq ≤ s ∧ s < st.producerSeq ∧ s % st.slotCount = i ∧
           m = { state := .published, seqToken := s + 1 }) ∨
-    ((∀ s, st.completedSeq ≤ s → s < st.producerSeq → s % st.slotCount ≠ i) ∧
+    ((∀ s, st.consumerSeq ≤ s → s < st.producerSeq → s % st.slotCount ≠ i) ∧
      m = { state := .free, seqToken := 0 })
 
 theorem inv_init {slotCount : Nat} (h : slotCount ≥ 2) : Invariant (init slotCount) where
@@ -181,12 +185,13 @@ theorem inv_init {slotCount : Nat} (h : slotCount ≥ 2) : Invariant (init slotC
   slotsSize := by simp [init]
   orderCompletedConsumer := Nat.le_refl 0
   orderConsumerProducer := Nat.le_refl 0
-  windowBound := by simp [init]
+  slotWindowBound := by simp [init]
   flushBound := by simp [init]
   historyExact := by simp [init, seqRange]
   observedExact := by simp [init, seqRange]
+  retiredExact := by simp [init, seqRange]
   slotOwnership := fun i hi => by
-    right; right
+    right
     refine ⟨fun s hs1 hs2 => by simp [init] at hs1 hs2, ?_⟩
     simp [init]
 
@@ -195,6 +200,12 @@ theorem fifo_refinement {st : State} (hInv : Invariant st) :
     st.publishedHistory = st.observedFifo ++ seqRange st.consumerSeq st.producerSeq := by
   rw [hInv.historyExact, hInv.observedExact]
   exact seqRange_split (Nat.zero_le _) hInv.orderConsumerProducer
+
+/-- Retired GPU completions form an exact prefix of ingested snapshot copies. -/
+theorem retired_refines_observed {st : State} (hInv : Invariant st) :
+    st.observedFifo = st.retiredFifo ++ seqRange st.completedSeq st.consumerSeq := by
+  rw [hInv.observedExact, hInv.retiredExact]
+  exact seqRange_split (Nat.zero_le _) hInv.orderCompletedConsumer
 
 /-- Fail-stop is absorbing for publish and adopt. -/
 theorem failstop_absorbing_publish {st : State} (hfs : st.failStop = true) :
@@ -205,31 +216,27 @@ theorem failstop_absorbing_adopt {st : State} (hfs : st.failStop = true) :
     unixAdopt st = none := by
   simp [unixAdopt, hfs]
 
-/-- pePublish never overwrites a Published or Ingested slot. -/
+/-- pePublish never overwrites a Published slot. -/
 theorem no_overwrite_live_slot {st st' : State} (hPub : pePublish st = some st') :
-    st.slots[st.producerSeq % st.slotCount]? = some { state := .free, seqToken := 0 } ∨
-    (∃ tok, st.slots[st.producerSeq % st.slotCount]? = some { state := .free, seqToken := tok }) := by
+    ∃ tok, st.slots[st.producerSeq % st.slotCount]? = some { state := .free, seqToken := tok } := by
   unfold pePublish at hPub
   split at hPub
   · contradiction
-  · split at hPub
+  · dsimp only at hPub
+    split at hPub
     · contradiction
-    · dsimp only at hPub
-      split at hPub
-      · contradiction
-      · rename_i hNotFree
-        simp only [Bool.not_eq_true', isSlotFree] at hNotFree
-        cases hget : st.slots[st.producerSeq % st.slotCount]? with
-        | none => rw [hget] at hNotFree; simp at hNotFree
-        | some m =>
-          rw [hget] at hNotFree
-          right
-          refine ⟨m.seqToken, ?_⟩
-          cases m with
-          | mk s t =>
-            simp only at hNotFree
-            cases s <;> simp at hNotFree
-            rfl
+    · rename_i hNotFree
+      simp only [Bool.not_eq_true', isSlotFree] at hNotFree
+      cases hget : st.slots[st.producerSeq % st.slotCount]? with
+      | none => rw [hget] at hNotFree; simp at hNotFree
+      | some m =>
+        rw [hget] at hNotFree
+        refine ⟨m.seqToken, ?_⟩
+        cases m with
+        | mk s t =>
+          simp only at hNotFree
+          cases s <;> simp at hNotFree
+          rfl
 
 private theorem getElem_set!_self {α : Type} (a : Array α) (i : Nat) (v : α)
     (hi : i < a.size) : (a.set! i v)[i]'(by simp [hi]) = v := by
@@ -247,53 +254,69 @@ theorem inv_preserved_publish {st st' : State} (hInv : Invariant st)
   have hSz : st.slots.size = st.slotCount := hInv.slotsSize
   split at hPub
   · contradiction
-  · split at hPub
+  · dsimp only at hPub
+    split at hPub
     · contradiction
-    · dsimp only at hPub
-      split at hPub
-      · contradiction
-      · rename_i _hCond1 hWin _hFree
-        have hWinLt : st.producerSeq - st.completedSeq < st.slotCount := by omega
-        injection hPub with hEq
-        subst hEq
-        have hIdxLt : st.producerSeq % st.slotCount < st.slotCount :=
-          Nat.mod_lt _ (by have := hInv.slotCountGe2; omega)
-        have hIdxSz : st.producerSeq % st.slotCount < st.slots.size := by rw [hSz]; exact hIdxLt
-        refine
-          { slotCountGe2 := hInv.slotCountGe2
-            slotsSize := by simp [hSz]
-            orderCompletedConsumer := hInv.orderCompletedConsumer
-            orderConsumerProducer := Nat.le_succ_of_le hInv.orderConsumerProducer
-            windowBound := by dsimp only; omega
-            flushBound := ⟨hInv.flushBound.1, Nat.le_succ_of_le hInv.flushBound.2⟩
-            historyExact := by
-              dsimp only
-              rw [hInv.historyExact]
-              exact (seqRange_append_one (Nat.zero_le _)).symm
-            observedExact := hInv.observedExact
-            slotOwnership := fun i hi => ?_ }
-        dsimp only
-        by_cases hEqIdx : i = st.producerSeq % st.slotCount
-        · subst hEqIdx
-          right; left
-          refine ⟨st.producerSeq, hInv.orderConsumerProducer, Nat.lt_succ_self _, rfl, ?_⟩
-          exact getElem_set!_self st.slots (st.producerSeq % st.slotCount) _ hIdxSz
-        · have hGet : (st.slots.set! (st.producerSeq % st.slotCount)
-              { state := .published, seqToken := st.producerSeq + 1 })[i]'(by simp [hSz]; exact hi) =
-              st.slots[i]'(by rw [hSz]; exact hi) := by
-            exact getElem_set!_ne st.slots (st.producerSeq % st.slotCount) i _ (by rw [hSz]; exact hi) (Ne.symm hEqIdx)
-          rw [hGet]
-          rcases hInv.slotOwnership i hi with h1 | h2 | h3
-          · left; exact h1
-          · right; left
-            rcases h2 with ⟨s, hs1, hs2, hmod, hm⟩
-            exact ⟨s, hs1, Nat.lt_succ_of_lt hs2, hmod, hm⟩
-          · right; right
-            rcases h3 with ⟨hnone, hm⟩
-            refine ⟨fun s hs1 hs2 => ?_, hm⟩
-            by_cases hsp : s = st.producerSeq
-            · subst hsp; exact Ne.symm hEqIdx
-            · exact hnone s hs1 (by omega)
+    · rename_i _hCond1 hNotFree
+      injection hPub with hEq
+      subst hEq
+      have hIdxLt : st.producerSeq % st.slotCount < st.slotCount :=
+        Nat.mod_lt _ (by have := hInv.slotCountGe2; omega)
+      have hIdxSz : st.producerSeq % st.slotCount < st.slots.size := by rw [hSz]; exact hIdxLt
+      simp only [Bool.not_eq_true', isSlotFree, Array.getElem?_eq_getElem hIdxSz] at hNotFree
+      -- Derive slotWindowBound strictly from slotOwnership + target slot being free.
+      have hWinLt : st.producerSeq - st.consumerSeq < st.slotCount := by
+        cases Nat.lt_or_ge (st.producerSeq - st.consumerSeq) st.slotCount with
+        | inl hlt => exact hlt
+        | inr hGe =>
+          have hFull : st.producerSeq - st.consumerSeq = st.slotCount := by
+            have := hInv.slotWindowBound; omega
+          have hConsMod : st.consumerSeq % st.slotCount = st.producerSeq % st.slotCount := by
+            have hProdEq : st.producerSeq = st.consumerSeq + st.slotCount := by omega
+            rw [hProdEq, Nat.add_mod_right]
+          rcases hInv.slotOwnership (st.producerSeq % st.slotCount) hIdxLt with hPubSlot | hFreeSlot
+          · rcases hPubSlot with ⟨_, _, _, _, hm⟩
+            rw [hm] at hNotFree
+            simp at hNotFree
+          · rcases hFreeSlot with ⟨hNone, _⟩
+            have hConsLtProd : st.consumerSeq < st.producerSeq := by
+              have := hInv.slotCountGe2; omega
+            exact absurd hConsMod (hNone st.consumerSeq (Nat.le_refl _) hConsLtProd)
+      refine
+        { slotCountGe2 := hInv.slotCountGe2
+          slotsSize := by simp [hSz]
+          orderCompletedConsumer := hInv.orderCompletedConsumer
+          orderConsumerProducer := Nat.le_succ_of_le hInv.orderConsumerProducer
+          slotWindowBound := by dsimp only; omega
+          flushBound := ⟨hInv.flushBound.1, Nat.le_succ_of_le hInv.flushBound.2⟩
+          historyExact := by
+            dsimp only
+            rw [hInv.historyExact]
+            exact (seqRange_append_one (Nat.zero_le _)).symm
+          observedExact := hInv.observedExact
+          retiredExact := hInv.retiredExact
+          slotOwnership := fun i hi => ?_ }
+      dsimp only
+      by_cases hEqIdx : i = st.producerSeq % st.slotCount
+      · subst hEqIdx
+        left
+        refine ⟨st.producerSeq, hInv.orderConsumerProducer, Nat.lt_succ_self _, rfl, ?_⟩
+        exact getElem_set!_self st.slots (st.producerSeq % st.slotCount) _ hIdxSz
+      · have hGet : (st.slots.set! (st.producerSeq % st.slotCount)
+            { state := .published, seqToken := st.producerSeq + 1 })[i]'(by simp [hSz]; exact hi) =
+            st.slots[i]'(by rw [hSz]; exact hi) := by
+          exact getElem_set!_ne st.slots (st.producerSeq % st.slotCount) i _ (by rw [hSz]; exact hi) (Ne.symm hEqIdx)
+        rw [hGet]
+        rcases hInv.slotOwnership i hi with h1 | h2
+        · left
+          rcases h1 with ⟨s, hs1, hs2, hmod, hm⟩
+          exact ⟨s, hs1, Nat.lt_succ_of_lt hs2, hmod, hm⟩
+        · right
+          rcases h2 with ⟨hnone, hm⟩
+          refine ⟨fun s hs1 hs2 => ?_, hm⟩
+          by_cases hsp : s = st.producerSeq
+          · subst hsp; exact Ne.symm hEqIdx
+          · exact hnone s hs1 (by omega)
 
 theorem inv_preserved_adopt {st st' : State} (hInv : Invariant st)
     (hAd : unixAdopt st = some st') : Invariant st' := by
@@ -323,92 +346,63 @@ theorem inv_preserved_adopt {st st' : State} (hInv : Invariant st)
             slotsSize := by simp [hSz]
             orderCompletedConsumer := Nat.le_succ_of_le hInv.orderCompletedConsumer
             orderConsumerProducer := hConsLt
-            windowBound := hInv.windowBound
+            slotWindowBound := by dsimp only; have := hInv.slotWindowBound; omega
             flushBound := hInv.flushBound
             historyExact := hInv.historyExact
             observedExact := by
               dsimp only
               rw [hInv.observedExact]
               exact (seqRange_append_one (Nat.zero_le _)).symm
+            retiredExact := hInv.retiredExact
             slotOwnership := fun i hi => ?_ }
         dsimp only
         by_cases hEqIdx : i = st.consumerSeq % st.slotCount
         · subst hEqIdx
-          left
-          refine ⟨st.consumerSeq, hInv.orderCompletedConsumer, Nat.lt_succ_self _, rfl, ?_⟩
-          rw [getElem_set!_self st.slots (st.consumerSeq % st.slotCount) _ hIdxSz, hMatch.2]
+          right
+          refine ⟨fun s hs1 hs2 => ?_, getElem_set!_self st.slots (st.consumerSeq % st.slotCount) _ hIdxSz⟩
+          have hwin : s - st.consumerSeq < st.slotCount := by
+            have := hInv.slotWindowBound; omega
+          exact (slot_index_unique_in_window hInv.slotCountGe2 (by omega) hwin).symm
         · have hGet : (st.slots.set! (st.consumerSeq % st.slotCount)
-              { state := .ingested, seqToken := (st.slots[st.consumerSeq % st.slotCount]'hIdxSz).seqToken })[i]'(by simp [hSz]; exact hi) =
+              { state := .free, seqToken := 0 })[i]'(by simp [hSz]; exact hi) =
               st.slots[i]'(by rw [hSz]; exact hi) := by
             exact getElem_set!_ne st.slots (st.consumerSeq % st.slotCount) i _ (by rw [hSz]; exact hi) (Ne.symm hEqIdx)
           rw [hGet]
-          rcases hInv.slotOwnership i hi with h1 | h2 | h3
+          rcases hInv.slotOwnership i hi with h1 | h2
           · left
             rcases h1 with ⟨s, hs1, hs2, hmod, hm⟩
-            exact ⟨s, hs1, Nat.lt_succ_of_lt hs2, hmod, hm⟩
-          · right; left
-            rcases h2 with ⟨s, hs1, hs2, hmod, hm⟩
             have hne : s ≠ st.consumerSeq := by
               intro hseq; subst hseq; exact hEqIdx hmod.symm
             exact ⟨s, by omega, hs2, hmod, hm⟩
-          · right; right; exact h3
+          · right
+            rcases h2 with ⟨hnone, hm⟩
+            exact ⟨fun s hs1 hs2 => hnone s (by omega) hs2, hm⟩
       · contradiction
 
 theorem inv_preserved_finish {st st' : State} (hInv : Invariant st)
     (hFin : workerFinishDecode st = some st') : Invariant st' := by
   unfold workerFinishDecode at hFin
-  have hSz : st.slots.size = st.slotCount := hInv.slotsSize
   split at hFin
   · contradiction
   · split at hFin
     · contradiction
     · rename_i _hCond1 hLt
-      dsimp only at hFin
-      have hCompLt : st.completedSeq < st.consumerSeq := by omega
-      have hIdxLt : st.completedSeq % st.slotCount < st.slotCount :=
-        Nat.mod_lt _ (by have := hInv.slotCountGe2; omega)
-      have hIdxSz : st.completedSeq % st.slotCount < st.slots.size := by rw [hSz]; exact hIdxLt
-      have hGetSome : st.slots[st.completedSeq % st.slotCount]? =
-          some (st.slots[st.completedSeq % st.slotCount]'hIdxSz) := Array.getElem?_eq_getElem hIdxSz
-      rw [hGetSome] at hFin
-      dsimp only at hFin
-      split at hFin
-      · injection hFin with hEq
-        subst hEq
-        refine
-          { slotCountGe2 := hInv.slotCountGe2
-            slotsSize := by simp [hSz]
-            orderCompletedConsumer := hCompLt
-            orderConsumerProducer := hInv.orderConsumerProducer
-            windowBound := by dsimp only; have := hInv.windowBound; omega
-            flushBound := hInv.flushBound
-            historyExact := hInv.historyExact
-            observedExact := hInv.observedExact
-            slotOwnership := fun i hi => ?_ }
-        dsimp only
-        by_cases hEqIdx : i = st.completedSeq % st.slotCount
-        · subst hEqIdx
-          right; right
-          refine ⟨fun s hs1 hs2 => ?_, getElem_set!_self st.slots (st.completedSeq % st.slotCount) _ hIdxSz⟩
-          have hwin : s - st.completedSeq < st.slotCount := by
-            have := hInv.windowBound; omega
-          exact (slot_index_unique_in_window hInv.slotCountGe2 (by omega) hwin).symm
-        · have hGet : (st.slots.set! (st.completedSeq % st.slotCount)
-              { state := .free, seqToken := 0 })[i]'(by simp [hSz]; exact hi) =
-              st.slots[i]'(by rw [hSz]; exact hi) := by
-            exact getElem_set!_ne st.slots (st.completedSeq % st.slotCount) i _ (by rw [hSz]; exact hi) (Ne.symm hEqIdx)
-          rw [hGet]
-          rcases hInv.slotOwnership i hi with h1 | h2 | h3
-          · left
-            rcases h1 with ⟨s, hs1, hs2, hmod, hm⟩
-            have hne : s ≠ st.completedSeq := by
-              intro hseq; subst hseq; exact hEqIdx hmod.symm
-            exact ⟨s, by omega, hs2, hmod, hm⟩
-          · right; left; exact h2
-          · right; right
-            rcases h3 with ⟨hnone, hm⟩
-            exact ⟨fun s hs1 hs2 => hnone s (by omega) hs2, hm⟩
-      · contradiction
+      injection hFin with hEq
+      subst hEq
+      exact
+        { slotCountGe2 := hInv.slotCountGe2
+          slotsSize := hInv.slotsSize
+          orderCompletedConsumer := by dsimp only; omega
+          orderConsumerProducer := hInv.orderConsumerProducer
+          slotWindowBound := hInv.slotWindowBound
+          flushBound := hInv.flushBound
+          historyExact := hInv.historyExact
+          observedExact := hInv.observedExact
+          retiredExact := by
+            dsimp only
+            rw [hInv.retiredExact]
+            exact (seqRange_append_one (Nat.zero_le _)).symm
+          slotOwnership := hInv.slotOwnership }
 
 theorem inv_preserved_flush {st : State} (hInv : Invariant st) :
     Invariant (peRequestFlush st) := by
@@ -420,10 +414,11 @@ theorem inv_preserved_flush {st : State} (hInv : Invariant st) :
         slotsSize := hInv.slotsSize
         orderCompletedConsumer := hInv.orderCompletedConsumer
         orderConsumerProducer := hInv.orderConsumerProducer
-        windowBound := hInv.windowBound
+        slotWindowBound := hInv.slotWindowBound
         flushBound := by dsimp only; have := hInv.flushBound; omega
         historyExact := hInv.historyExact
         observedExact := hInv.observedExact
+        retiredExact := hInv.retiredExact
         slotOwnership := hInv.slotOwnership }
 
 theorem inv_preserved_ack {st : State} (hInv : Invariant st) :
@@ -435,10 +430,11 @@ theorem inv_preserved_ack {st : State} (hInv : Invariant st) :
         slotsSize := hInv.slotsSize
         orderCompletedConsumer := hInv.orderCompletedConsumer
         orderConsumerProducer := hInv.orderConsumerProducer
-        windowBound := hInv.windowBound
+        slotWindowBound := hInv.slotWindowBound
         flushBound := by dsimp only; have := hInv.flushBound; omega
         historyExact := hInv.historyExact
         observedExact := hInv.observedExact
+        retiredExact := hInv.retiredExact
         slotOwnership := hInv.slotOwnership }
   · exact hInv
 
@@ -448,10 +444,80 @@ theorem inv_preserved_failstop {st : State} (hInv : Invariant st) :
     slotsSize := hInv.slotsSize
     orderCompletedConsumer := hInv.orderCompletedConsumer
     orderConsumerProducer := hInv.orderConsumerProducer
-    windowBound := hInv.windowBound
+    slotWindowBound := hInv.slotWindowBound
     flushBound := hInv.flushBound
     historyExact := hInv.historyExact
     observedExact := hInv.observedExact
+    retiredExact := hInv.retiredExact
     slotOwnership := hInv.slotOwnership }
+
+/-- Explicit witness (F3): on a 2-slot ring, PE publishes 1 and 2, Unix adopts
+    both (freeing both ring slots while GPU `completedSeq` remains 0), and PE
+    successfully publishes 3 BEFORE any GPU retirement, preserving `Invariant`. -/
+theorem slot_reuse_before_gpu_retirement_witness :
+    ∃ st5,
+      (do
+        let st1 ← pePublish (init 2)
+        let st2 ← pePublish st1
+        let st3 ← unixAdopt st2
+        let st4 ← unixAdopt st3
+        pePublish st4) = some st5 ∧
+      st5.producerSeq = 3 ∧
+      st5.consumerSeq = 2 ∧
+      st5.completedSeq = 0 ∧
+      Invariant st5 := by
+  have h0 : Invariant (init 2) := inv_init (by omega)
+  cases h1 : pePublish (init 2) with
+  | none => simp [pePublish, init, isSlotFree] at h1
+  | some s1 =>
+    have hi1 : Invariant s1 := inv_preserved_publish h0 h1
+    cases h2 : pePublish s1 with
+    | none => simp [pePublish, init, isSlotFree] at h1; subst h1; simp [pePublish, isSlotFree] at h2
+    | some s2 =>
+      have hi2 : Invariant s2 := inv_preserved_publish hi1 h2
+      cases h3 : unixAdopt s2 with
+      | none =>
+        simp [pePublish, init, isSlotFree] at h1; subst h1
+        simp [pePublish, isSlotFree] at h2; subst h2
+        simp [unixAdopt] at h3
+      | some s3 =>
+        have hi3 : Invariant s3 := inv_preserved_adopt hi2 h3
+        cases h4 : unixAdopt s3 with
+        | none =>
+          simp [pePublish, init, isSlotFree] at h1; subst h1
+          simp [pePublish, isSlotFree] at h2; subst h2
+          simp [unixAdopt] at h3; subst h3
+          simp [unixAdopt] at h4
+        | some s4 =>
+          have hi4 : Invariant s4 := inv_preserved_adopt hi3 h4
+          cases h5 : pePublish s4 with
+          | none =>
+            simp [pePublish, init, isSlotFree] at h1; subst h1
+            simp [pePublish, isSlotFree] at h2; subst h2
+            simp [unixAdopt] at h3; subst h3
+            simp [unixAdopt] at h4; subst h4
+            simp [pePublish, isSlotFree] at h5
+          | some s5 =>
+            have hi5 : Invariant s5 := inv_preserved_publish hi4 h5
+            refine ⟨s5, ?_, ?_, ?_, ?_, hi5⟩
+            · simp [Bind.bind, Option.bind, h2, h3, h4, h5]
+            · simp [pePublish, init, isSlotFree] at h1; subst h1
+              simp [pePublish, isSlotFree] at h2; subst h2
+              simp [unixAdopt] at h3; subst h3
+              simp [unixAdopt] at h4; subst h4
+              simp [pePublish, isSlotFree] at h5; subst h5
+              rfl
+            · simp [pePublish, init, isSlotFree] at h1; subst h1
+              simp [pePublish, isSlotFree] at h2; subst h2
+              simp [unixAdopt] at h3; subst h3
+              simp [unixAdopt] at h4; subst h4
+              simp [pePublish, isSlotFree] at h5; subst h5
+              rfl
+            · simp [pePublish, init, isSlotFree] at h1; subst h1
+              simp [pePublish, isSlotFree] at h2; subst h2
+              simp [unixAdopt] at h3; subst h3
+              simp [unixAdopt] at h4; subst h4
+              simp [pePublish, isSlotFree] at h5; subst h5
+              rfl
 
 end Dxmt9Rings.CommandRing

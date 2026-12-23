@@ -82,6 +82,15 @@ struct SharedUploadRingAllocator {
 // that is still in flight. Once the final in-flight deferred upload retires on
 // GPU completion, `consumerCursor` catches up to `max(deferred, pendingNonDeferred)`.
 //
+// Caller precondition (proved necessary in UploadRing.lean / F4):
+//   - `noteDeferredUpload(c)` is invoked with strictly monotonic cursors
+//     above `maxNotedDeferred_` and `publishedCursor_`.
+//   - `completeDeferredUpload(c)` retires deferred cursors in FIFO waterline
+//     order (each `c` is the minimum currently in-flight deferred cursor).
+//     Retiring out-of-order (e.g. `note(10)`, `note(20)`, `completeDeferred(20)`)
+//     cannot be represented by a single max-completed cursor and can overtake
+//     in-flight cursor 10.
+//
 // Ordering invariant (verified in SharedUploadRingConsumerTracker.tla):
 //   - Encode thread publishes `maxNotedDeferred_` BEFORE `pendingNonDeferred_`
 //     (`seq_cst`).
@@ -131,11 +140,11 @@ public:
     return publishMax(target, hdr);
   }
 
-  void reset() noexcept DXMT9_NONBLOCKING {
-    maxNotedDeferred_.store(0u, std::memory_order_seq_cst);
-    pendingNonDeferred_.store(0u, std::memory_order_seq_cst);
-    maxCompletedDeferred_.store(0u, std::memory_order_seq_cst);
-    publishedCursor_.store(0u, std::memory_order_seq_cst);
+  void reset(std::uint64_t initialCursor = 0u) noexcept DXMT9_NONBLOCKING {
+    maxNotedDeferred_.store(initialCursor, std::memory_order_seq_cst);
+    pendingNonDeferred_.store(initialCursor, std::memory_order_seq_cst);
+    maxCompletedDeferred_.store(initialCursor, std::memory_order_seq_cst);
+    publishedCursor_.store(initialCursor, std::memory_order_seq_cst);
   }
 
   std::uint64_t publishedCursor() const noexcept DXMT9_NONBLOCKING {

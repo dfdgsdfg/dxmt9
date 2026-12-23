@@ -203,8 +203,12 @@ wsi::QuiescenceDisposition CommandQueue::beginWsiQuiescence() noexcept {
     if (wsiQuiescenceActive_) return wsi::QuiescenceDisposition::AlreadyActive;
     wsiQuiescenceActive_ = true;
   }
-  return drainDirectEncodeQueue() ? wsi::QuiescenceDisposition::Complete
-                                  : wsi::QuiescenceDisposition::QueueStopped;
+  if (!drainDirectEncodeQueue()) {
+    std::lock_guard lock(mutex_);
+    wsiQuiescenceActive_ = false;
+    return wsi::QuiescenceDisposition::QueueStopped;
+  }
+  return wsi::QuiescenceDisposition::Complete;
 }
 wsi::QuiescenceDisposition CommandQueue::beginFinalWsiQuiescence() noexcept {
   return beginWsiQuiescence();
@@ -417,10 +421,15 @@ bool CommandQueue::drainDirectEncodeQueue() {
              orphanBlitSubmitted_.load(std::memory_order_acquire);
 }
 
-bool CommandQueue::recoverDirectEncodeQueueFromFailStop() {
+bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
+    void (*beforeWorkerRestart)(void*) noexcept, void* ctx) {
   const auto p = directEncodeQueue_.progress();
   if (p.stopped) return false;
-  if (!p.failStop) return drainDirectEncodeQueue();
+  if (!p.failStop) {
+    if (!drainDirectEncodeQueue()) return false;
+    if (beforeWorkerRestart) beforeWorkerRestart(ctx);
+    return true;
+  }
   directEncodeQueue_.enterFailStop();
   if (directEncodeThread_.joinable()) {
     directEncodeThread_.join();
@@ -442,9 +451,19 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop() {
                             std::memory_order_release);
   queryPendingTerminal_.store(false, std::memory_order_release);
   orphanCbActive_.store(false, std::memory_order_release);
+  const auto submittedOrphans = orphanBlitSubmitted_.load(std::memory_order_acquire);
+  auto completedOrphans = orphanBlitCompleted_.load(std::memory_order_acquire);
+  while (completedOrphans < submittedOrphans &&
+         !orphanBlitCompleted_.compare_exchange_weak(completedOrphans, submittedOrphans,
+                                                     std::memory_order_acq_rel,
+                                                     std::memory_order_acquire)) {
+  }
   directEncodeResetPending_.store(true, std::memory_order_release);
   if (!directEncodeQueue_.resetAfterFailStop()) {
     return false;
+  }
+  if (beforeWorkerRestart) {
+    beforeWorkerRestart(ctx);
   }
   directEncodeThread_ = std::thread([this] { runDirectWireEncodeLoop(); });
   return true;
@@ -455,11 +474,11 @@ void CommandQueue::noteOrphanBlitSubmitted() noexcept {
 }
 
 void CommandQueue::completeOrphanBlit(bool succeeded) noexcept {
+  orphanBlitCompleted_.fetch_add(1, std::memory_order_acq_rel);
   if (!succeeded) {
     completeDirectWireChunk(0, false, 0, false);
     return;
   }
-  orphanBlitCompleted_.fetch_add(1, std::memory_order_acq_rel);
   {
     std::lock_guard lock(completionMutex_);
   }
@@ -1070,7 +1089,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   }
 }
 
-core::PresentId CommandQueue::registerPresenter(Presenter* presenter) noexcept {
+core::PresentId CommandQueue::registerPresenter(std::shared_ptr<Presenter> presenter) noexcept {
   if (!presenter) {
     return {};
   }
@@ -1086,7 +1105,7 @@ core::PresentId CommandQueue::registerPresenter(Presenter* presenter) noexcept {
       presenterSlots_.emplace_back();
     }
     auto& slot = presenterSlots_[slotIndex];
-    slot.presenter = presenter;
+    slot.presenter = std::move(presenter);
     // Generation is bumped on free; the current value is what the caller
     // observes for this allocation lifetime.
     return core::PresentId{encodePresentId(slotIndex, slot.generation)};
@@ -1099,6 +1118,7 @@ void CommandQueue::unregisterPresenter(core::PresentId id) noexcept {
   if (!id) {
     return;
   }
+  std::shared_ptr<Presenter> dropped;
   try {
     std::lock_guard lock(presenterRegistryMutex_);
     const std::uint32_t slotIndex = decodePresentIdSlot(id);
@@ -1109,7 +1129,7 @@ void CommandQueue::unregisterPresenter(core::PresentId id) noexcept {
     if (slot.generation != decodePresentIdGeneration(id)) {
       return;
     }
-    slot.presenter = nullptr;
+    dropped = std::move(slot.presenter);
     // Bump generation so any in-flight PresentId carrying the old value
     // resolves to nullptr in lookupPresenter — the encoder will skip the
     // present rather than reach into a destroyed Presenter.
@@ -1120,9 +1140,10 @@ void CommandQueue::unregisterPresenter(core::PresentId id) noexcept {
     // A synchronization-runtime failure cannot escape a cold C ABI teardown.
     // No slot state was changed if mutex acquisition failed.
   }
+  dropped.reset();
 }
 
-Presenter* CommandQueue::lookupPresenter(core::PresentId id) const {
+std::shared_ptr<Presenter> CommandQueue::lookupPresenter(core::PresentId id) const {
   if (!id) {
     return nullptr;
   }

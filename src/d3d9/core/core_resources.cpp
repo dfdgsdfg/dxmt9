@@ -422,16 +422,31 @@ SwapChain::~SwapChain() {
   // sees a nullptr and skips the present instead of dereferencing
   // freed memory.
   (void)teardownWsiSurface();
+  std::lock_guard wsiLock(wsiMutex_);
+  if (presentId_.value != 0 || presenter_) {
+    unregisterPresenter();
+  }
+  wsiProtocol_ = 0u;
+  wsiHwnd_ = 0u;
+  wsiLayerToken_ = 0u;
 }
 
-void SwapChain::unregisterPresenter() {
+void SwapChain::unregisterPresenter(
+    std::shared_ptr<dxmt9::Presenter>* outDropped,
+    std::shared_ptr<dxmt9::HeadlessPresentOutput>* outDroppedHeadless) {
   if (presentId_.value != 0) {
     if (auto upper = lockUpperDevice()) {
       upper->queue().unregisterPresenter(presentId_);
     }
     presentId_ = {};
   }
+  if (outDropped) {
+    *outDropped = presenter_;
+  }
   presenter_.reset();
+  if (outDroppedHeadless) {
+    *outDroppedHeadless = headlessOutput_;
+  }
   headlessOutput_.reset();
 }
 
@@ -471,7 +486,7 @@ std::shared_ptr<dxmt9::HeadlessPresentOutput> SwapChain::headlessPresentOutput()
   return headlessOutput_;
 }
 
-std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
+std::shared_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
     u32 protocol, u64 hwnd, u64 layerToken, HResult& failure,
     std::shared_ptr<dxmt9::HeadlessPresentOutput>* outHeadless) const noexcept {
   failure = D3DERR_NOTAVAILABLE;
@@ -502,7 +517,7 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
         return {};
       }
       auto presenter =
-          std::make_unique<dxmt9::Presenter>(metalDevice, headless, upper->shaderArchive());
+          std::make_shared<dxmt9::Presenter>(metalDevice, headless, upper->shaderArchive());
       if (outHeadless) {
         *outHeadless = std::move(headless);
       }
@@ -519,7 +534,7 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
   }
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::ExtEscapeV1) {
     try {
-      return std::make_unique<dxmt9::Presenter>(metalDevice, hwnd, protocol, layerToken,
+      return std::make_shared<dxmt9::Presenter>(metalDevice, hwnd, protocol, layerToken,
                                                 upper->shaderArchive());
     } catch (const std::bad_alloc&) {
       failure = E_OUTOFMEMORY;
@@ -530,7 +545,7 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
   }
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) {
     try {
-      return std::make_unique<dxmt9::Presenter>(metalDevice, hwnd, protocol, 0ull,
+      return std::make_shared<dxmt9::Presenter>(metalDevice, hwnd, protocol, 0ull,
                                                 upper->shaderArchive());
     } catch (const std::bad_alloc&) {
       failure = E_OUTOFMEMORY;
@@ -543,7 +558,7 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
 }
 
 bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> output) noexcept {
-  std::lock_guard wsiLock(wsiMutex_);
+  std::lock_guard transitionLock(wsiTransitionMutex_);
   if (!output) {
     return false;
   }
@@ -556,9 +571,9 @@ bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> outpu
     return false;
   }
   WsiQuiescenceScope quiescenceScope(*upper);
-  std::unique_ptr<dxmt9::Presenter> candidate;
+  std::shared_ptr<dxmt9::Presenter> candidate;
   try {
-    candidate = std::make_unique<dxmt9::Presenter>(upper->metalDevice(), std::move(output),
+    candidate = std::make_shared<dxmt9::Presenter>(upper->metalDevice(), std::move(output),
                                                    upper->shaderArchive());
   } catch (...) {
     return false;
@@ -566,7 +581,7 @@ bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> outpu
   if (!candidate || !candidate->valid()) {
     return false;
   }
-  const PresentId candidateId = upper->queue().registerPresenter(candidate.get());
+  const PresentId candidateId = upper->queue().registerPresenter(candidate);
   if (!candidateId) {
     return false;
   }
@@ -574,14 +589,28 @@ bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> outpu
     upper->queue().unregisterPresenter(candidateId);
     return false;
   }
-  unregisterPresenter();
-  presenter_ = std::move(candidate);
-  presentId_ = candidateId;
+  std::shared_ptr<dxmt9::Presenter> droppedPresenter;
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> droppedHeadless;
+  {
+    std::lock_guard wsiLock(wsiMutex_);
+    unregisterPresenter(&droppedPresenter, &droppedHeadless);
+    presenter_ = std::move(candidate);
+    presentId_ = candidateId;
+  }
   return true;
 }
 
 void SwapChain::restoreWindowPresenter() noexcept {
-  std::lock_guard wsiLock(wsiMutex_);
+  std::lock_guard transitionLock(wsiTransitionMutex_);
+  u32 protocol = 0u;
+  u64 hwnd = 0u;
+  u64 layerToken = 0u;
+  {
+    std::lock_guard wsiLock(wsiMutex_);
+    protocol = wsiProtocol_;
+    hwnd = wsiHwnd_;
+    layerToken = wsiLayerToken_;
+  }
   const auto upper = lockUpperDevice();
   if (!upper) {
     return;
@@ -594,11 +623,11 @@ void SwapChain::restoreWindowPresenter() noexcept {
   HResult failure = D3DERR_NOTAVAILABLE;
   std::shared_ptr<dxmt9::HeadlessPresentOutput> candidateHeadless;
   auto candidate =
-      makeWindowPresenter(wsiProtocol_, wsiHwnd_, wsiLayerToken_, failure, &candidateHeadless);
+      makeWindowPresenter(protocol, hwnd, layerToken, failure, &candidateHeadless);
   if (!candidate || !candidate->valid()) {
     return;
   }
-  const PresentId candidateId = upper->queue().registerPresenter(candidate.get());
+  const PresentId candidateId = upper->queue().registerPresenter(candidate);
   if (!candidateId) {
     return;
   }
@@ -606,15 +635,20 @@ void SwapChain::restoreWindowPresenter() noexcept {
     upper->queue().unregisterPresenter(candidateId);
     return;
   }
-  unregisterPresenter();
-  presenter_ = std::move(candidate);
-  headlessOutput_ = std::move(candidateHeadless);
-  presentId_ = candidateId;
+  std::shared_ptr<dxmt9::Presenter> droppedPresenter;
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> droppedHeadless;
+  {
+    std::lock_guard wsiLock(wsiMutex_);
+    unregisterPresenter(&droppedPresenter, &droppedHeadless);
+    presenter_ = std::move(candidate);
+    headlessOutput_ = std::move(candidateHeadless);
+    presentId_ = candidateId;
+  }
 }
 
 HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
                                    u64 layerToken) noexcept {
-  std::lock_guard wsiLock(wsiMutex_);
+  std::lock_guard transitionLock(wsiTransitionMutex_);
   if (!dxmt9::d3d9::generated::validWsiAdoptionCandidate(protocol, hwnd, surfaceToken, layerToken,
                                                          /*releaseAttempted=*/false)) {
     return D3DERR_NOTAVAILABLE;
@@ -635,7 +669,7 @@ HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
   if (!candidate || !candidate->valid()) {
     return failure;
   }
-  const PresentId candidateId = upper->queue().registerPresenter(candidate.get());
+  const PresentId candidateId = upper->queue().registerPresenter(candidate);
   if (!candidateId) {
     return E_OUTOFMEMORY;
   }
@@ -648,23 +682,31 @@ HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
     upper->queue().unregisterPresenter(candidateId);
     return D3DERR_NOTAVAILABLE;
   }
-  unregisterPresenter();
-  presenter_ = std::move(candidate);
-  headlessOutput_ = std::move(candidateHeadless);
-  presentId_ = candidateId;
-  wsiProtocol_ = protocol;
-  wsiHwnd_ = hwnd;
-  wsiLayerToken_ = layerToken;
+  std::shared_ptr<dxmt9::Presenter> droppedPresenter;
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> droppedHeadless;
+  {
+    std::lock_guard wsiLock(wsiMutex_);
+    unregisterPresenter(&droppedPresenter, &droppedHeadless);
+    presenter_ = std::move(candidate);
+    headlessOutput_ = std::move(candidateHeadless);
+    presentId_ = candidateId;
+    wsiProtocol_ = protocol;
+    wsiHwnd_ = hwnd;
+    wsiLayerToken_ = layerToken;
+  }
   return D3D_OK;
 }
 
 HResult SwapChain::teardownWsiSurface() noexcept {
-  std::lock_guard wsiLock(wsiMutex_);
-  if (!presenter_) {
-    wsiProtocol_ = 0u;
-    wsiHwnd_ = 0u;
-    wsiLayerToken_ = 0u;
-    return D3D_OK;
+  std::lock_guard transitionLock(wsiTransitionMutex_);
+  {
+    std::lock_guard wsiLock(wsiMutex_);
+    if (!presenter_) {
+      wsiProtocol_ = 0u;
+      wsiHwnd_ = 0u;
+      wsiLayerToken_ = 0u;
+      return D3D_OK;
+    }
   }
   const auto upper = lockUpperDevice();
   if (!upper) {
@@ -675,10 +717,15 @@ HResult SwapChain::teardownWsiSurface() noexcept {
     return D3DERR_NOTAVAILABLE;
   }
   WsiQuiescenceScope quiescenceScope(*upper);
-  unregisterPresenter();
-  wsiProtocol_ = 0u;
-  wsiHwnd_ = 0u;
-  wsiLayerToken_ = 0u;
+  std::shared_ptr<dxmt9::Presenter> droppedPresenter;
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> droppedHeadless;
+  {
+    std::lock_guard wsiLock(wsiMutex_);
+    unregisterPresenter(&droppedPresenter, &droppedHeadless);
+    wsiProtocol_ = 0u;
+    wsiHwnd_ = 0u;
+    wsiLayerToken_ = 0u;
+  }
   return D3D_OK;
 }
 

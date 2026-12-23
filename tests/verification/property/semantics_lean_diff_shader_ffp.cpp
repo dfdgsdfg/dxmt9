@@ -516,6 +516,33 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
     }
   }
 
+  // R2: perspective vs orthogonal/unset projection selects W-fog (fogSource=2) vs Z-fog (0).
+  {
+    direct_wire::DirectEncodeState state{};
+    state.renderStates[core::RS_FOG_ENABLE] = 1u;
+    state.renderStates[core::RS_FOG_TABLE_MODE] = static_cast<std::uint32_t>(core::FogMode::Linear);
+    auto& proj = state.transforms[direct_wire::DirectEncodeState::kTransformProjection];
+    proj.m[0] = 1.0f;
+    proj.m[5] = 1.0f;
+    proj.m[10] = 1000.0f / 999.0f;
+    proj.m[11] = 1.0f;
+    proj.m[14] = -1000.0f / 999.0f;
+    proj.m[15] = 0.0f;
+    const auto perspConsts = direct_wire::draw_detail::ffpPixelConstants(state, false);
+    CHECK_EQ(perspConsts.fogMode, static_cast<std::uint32_t>(core::FogMode::Linear));
+    CHECK_EQ(perspConsts.fogSource, 2u);
+    const auto preTransConsts = direct_wire::draw_detail::ffpPixelConstants(state, true);
+    CHECK_EQ(preTransConsts.fogSource, 0u);
+
+    proj = {};
+    proj.m[0] = 1.0f;
+    proj.m[5] = 1.0f;
+    proj.m[10] = 1.0f;
+    proj.m[15] = 1.0f;
+    const auto orthoConsts = direct_wire::draw_detail::ffpPixelConstants(state, false);
+    CHECK_EQ(orthoConsts.fogSource, 0u);
+  }
+
   CHECK_EQ(idx, responses.size());
 }
 

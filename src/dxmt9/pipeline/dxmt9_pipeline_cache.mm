@@ -969,10 +969,10 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       pixelShaderModel1 = outIrEntry->decoded.major == 1u;
       pixelFogAllowed = outIrEntry->decoded.major < 3u;
     }
-    const bool fcFogEligible = !isVertex && shader.isFfpPixel() &&
-                               shaderSource.useFunctionConstants &&
-                               shader.pixelKey()->fogMode != core::FogMode::None &&
-                               shaders::vsoutEmitFogFactor(shaderSource.vsOutLayout);
+    const bool fcFogEligible =
+        !isVertex && shader.isFfpPixel() && shaderSource.useFunctionConstants &&
+        (shader.pixelKey()->fogMode != core::FogMode::None || shaderSource.fogActive) &&
+        shaders::vsoutEmitFogFactor(shaderSource.vsOutLayout);
     const StageAirCacheKey airKey =
         makeStageAirCacheKey(isVertex, shader, key, shaderSource, samplerUsage, pixelShaderModel1,
                              !isVertex && isBytecode, pixelFogAllowed, fcFogEligible);

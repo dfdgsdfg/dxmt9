@@ -227,9 +227,14 @@ struct FfpIrBuilder {
     const ValueId fExp = sat1(exp1(neg1(d)));
     // Exp2 (2): saturate(exp(-(d * d)))
     const ValueId fExp2 = sat1(exp1(neg1(mul1(d, d))));
-    // Linear (3): saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1e-6))
-    const ValueId denom = max1(sub1(fogEnd, fogStart), cF(1.0e-6f));
-    const ValueId fLinear = sat1(div1(sub1(fogEnd, fogDepth), denom));
+    // Linear (3): preserve sign of (fogEnd - fogStart) for inverted ranges;
+    // degenerate zero-span range uses (fogDepth < fogEnd ? 1 : 0).
+    const ValueId span = sub1(fogEnd, fogStart);
+    const ValueId isDegen = cmp1(BinaryKind::Lt, abs1(span), cF(1.0e-6f));
+    const ValueId safeDenom = sel1(isDegen, cF(1.0f), span);
+    const ValueId rawLinear = sat1(div1(sub1(fogEnd, fogDepth), safeDenom));
+    const ValueId degenLinear = sel1(cmp1(BinaryKind::Lt, fogDepth, fogEnd), cF(1.0f), cF(0.0f));
+    const ValueId fLinear = sel1(isDegen, degenLinear, rawLinear);
 
     ValueId f = cF(1.0f);
     f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(1u)), fExp, f);
@@ -291,9 +296,9 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   const bool emitLodBias = context.samplerLodBias && hasTextureParams;
   const bool fcEnabled = context.useFunctionConstants;
   const bool fcFogEligible =
-      fcEnabled && key.fogMode != FogMode::None && shaders::vsoutEmitFogFactor(context.vsOutLayout);
-  const bool emitFog = !context.stripFogForDebug && key.fogMode != FogMode::None &&
-                       (fcFogEligible || context.fogActive);
+      fcEnabled && (key.fogMode != FogMode::None || context.fogActive) &&
+      shaders::vsoutEmitFogFactor(context.vsOutLayout);
+  const bool emitFog = !context.stripFogForDebug && (fcFogEligible || context.fogActive);
   const bool emitAlphaTest =
       (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
   const bool emitSampleMask = context.sampleCount > 1u && context.multisampleMaskActive;
@@ -649,7 +654,8 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
     b.emitVoid(Discard{shouldDiscard});
   }
 
-  // Fog tail: table fog uses fragment depth `in.position.z`, never pixel alpha.
+  // Fog tail: table fog selects eye-space W (`1 / |pos.w|`) when fogSource == 2
+  // (perspective projection) and fragment depth `in.position.z` when fogSource == 0.
   if (emitFog) {
     const ValueId fogColor = b.loadU(RuntimeUniformSource::FfpPsConsts,
                                      RuntimeUniformField::FfpPsFogColor, ValueType::f32Ty(4u));
@@ -659,8 +665,14 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
                                    RuntimeUniformField::FfpPsFogEnd, ValueType::f32Ty(1u));
     const ValueId fogDensity = b.loadU(RuntimeUniformSource::FfpPsConsts,
                                        RuntimeUniformField::FfpPsFogDensity, ValueType::f32Ty(1u));
+    const ValueId runtimeFogSrc = b.loadU(RuntimeUniformSource::FfpPsConsts,
+                                          RuntimeUniformField::FfpPsFogSource, ValueType::u32Ty(1u));
     const ValueId vFog = b.sat1(b.emit(ValueType::f32Ty(1u), LoadInput{inFogId}));
-    const ValueId fogDepth = b.lane(b.emit(ValueType::f32Ty(4u), LoadInput{inPosId}), 2u);
+    const ValueId vpos = b.emit(ValueType::f32Ty(4u), LoadInput{inPosId});
+    const ValueId invPosW =
+        b.div1(b.cF(1.0f), b.max1(b.abs1(b.lane(vpos, 3u)), b.cF(1.0e-8f)));
+    const ValueId fogDepth =
+        b.sel1(b.cmp1(BinaryKind::Eq, runtimeFogSrc, b.cU(2u)), invPosW, b.lane(vpos, 2u));
 
     ValueId fogFactor{};
     if (fcEnabled) {
@@ -669,13 +681,10 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       const ValueId runtimeFogMode =
           b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsFogMode,
                   ValueType::u32Ty(1u));
-      const ValueId runtimeFogSrc =
-          b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsFogSource,
-                  ValueType::u32Ty(1u));
       const ValueId rtTable =
           b.computeFogFactor(runtimeFogMode, fogDepth, fogStart, fogEnd, fogDensity);
       const ValueId rtFactor =
-          b.sel1(b.cmp1(BinaryKind::Ne, runtimeFogSrc, b.cU(0u)), vFog, rtTable);
+          b.sel1(b.cmp1(BinaryKind::Eq, runtimeFogSrc, b.cU(1u)), vFog, rtTable);
 
       const ValueId fcTable = b.computeFogFactor(fcFog, fogDepth, fogStart, fogEnd, fogDensity);
       const ValueId isOff = b.cmp1(BinaryKind::Eq, fcFog, b.cU(0u));
@@ -689,10 +698,8 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
     } else {
       const ValueId fogMode = b.loadU(RuntimeUniformSource::FfpPsConsts,
                                       RuntimeUniformField::FfpPsFogMode, ValueType::u32Ty(1u));
-      const ValueId fogSrc = b.loadU(RuntimeUniformSource::FfpPsConsts,
-                                     RuntimeUniformField::FfpPsFogSource, ValueType::u32Ty(1u));
       const ValueId tableF = b.computeFogFactor(fogMode, fogDepth, fogStart, fogEnd, fogDensity);
-      fogFactor = b.sel1(b.cmp1(BinaryKind::Ne, fogSrc, b.cU(0u)), vFog, tableF);
+      fogFactor = b.sel1(b.cmp1(BinaryKind::Eq, runtimeFogSrc, b.cU(1u)), vFog, tableF);
     }
     const ValueId fogged = b.mix4(fogColor, color, b.splat4(fogFactor));
     color = b.merge4(color, fogged, 0x7u);
@@ -1193,7 +1200,8 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
 
   // Vertex fog factor.
   if (outFog.valid()) {
-    ValueId fogF = b.cF(1.0f);
+    const ValueId appFog = layout->hasSpecular ? b.lane(specularVal, 3u) : b.cF(1.0f);
+    ValueId fogF = appFog;
     if (!layout->preTransformed) {
       const ValueId rangeFog = b.loadFfpVsScalarU32(offsetof(FfpVsConsts, rangeFog));
       const ValueId fogDepth = b.sel1(b.cmp1(BinaryKind::Ne, rangeFog, b.cU(0u)),
@@ -1202,7 +1210,12 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
       const ValueId fogStart = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, fogStart));
       const ValueId fogEnd = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, fogEnd));
       const ValueId fogDensity = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, fogDensity));
-      fogF = b.computeFogFactor(fogMode, fogDepth, fogStart, fogEnd, fogDensity);
+      const ValueId computedFog =
+          b.computeFogFactor(fogMode, fogDepth, fogStart, fogEnd, fogDensity);
+      const ValueId hasVertexFogMode =
+          b.bin(BinaryKind::And, ValueType::boolTy(1u), b.cmp1(BinaryKind::Ge, fogMode, b.cU(1u)),
+                b.cmp1(BinaryKind::Le, fogMode, b.cU(3u)));
+      fogF = b.sel1(hasVertexFogMode, computedFog, appFog);
     }
     b.emitVoid(StoreOutput{outFog, fogF});
   }

@@ -297,6 +297,27 @@ def run_tla(
             print(f"formal/prove(tla): {err}", file=sys.stderr)
         return 1
 
+    def match_item(dom: str, name: str) -> bool:
+        if domain and dom != domain:
+            return False
+        if model_filter and name != model_filter:
+            return False
+        return True
+
+    if domain or model_filter:
+        matched = (
+            sum(1 for m in tla_manifest["model"] if match_item(m["domain"], m["name"]))
+            + sum(1 for p in tla_manifest["progress"] if match_item(p["domain"], p["model"]))
+            + sum(1 for c in tla_manifest["counterexample"] if match_item(c["domain"], c["model"]))
+        )
+        if matched == 0:
+            print(
+                f"formal/prove(tla): filter matched 0 configs "
+                f"(domain={domain!r}, model={model_filter!r})",
+                file=sys.stderr,
+            )
+            return 1
+
     counts = tla_manifest["counts"]
     print(
         f"prove(tla): inventory PASS ({counts['safety']} safety + {counts['progress']} progress "
@@ -316,21 +337,27 @@ def run_tla(
         # Pass TLA-Library so models in formal/tla/<domain>/ can EXTENDS tables in formal/tla/generated/
         java_lib_prefix = []
         if len(tlc_cmd) >= 2 and Path(tlc_cmd[0]).name == "java":
-            tlc_base = [tlc_cmd[0], f"-DTLA-Library={gen_dir}", *tlc_cmd[1:]]
+            tlc_is_java = True
         else:
-            tlc_base = [*tlc_cmd]
-            java_lib_prefix = [f"TLA_LIBRARY={gen_dir}"]
+            tlc_is_java = False
 
-        env = os.environ.copy()
-        if java_lib_prefix:
-            env["TLA_LIBRARY"] = str(gen_dir)
+        base_env = os.environ.copy()
 
-        def match_item(dom: str, name: str) -> bool:
-            if domain and dom != domain:
-                return False
-            if model_filter and name != model_filter:
-                return False
-            return True
+        def run_tlc_cmd(spec: Path, cfg: Path, metadir: Path, capture: bool = False):
+            tla_lib = f"{spec.parent}{os.pathsep}{gen_dir}"
+            env = base_env.copy()
+            if tlc_is_java:
+                cmd = [tlc_cmd[0], f"-DTLA-Library={tla_lib}", *tlc_cmd[1:]]
+            else:
+                cmd = [*tlc_cmd]
+                env["TLA_LIBRARY"] = tla_lib
+            return subprocess.run(
+                [*cmd, "-workers", workers, "-metadir", str(metadir), "-config", str(cfg), str(spec)],
+                cwd=metadir,
+                env=env,
+                capture_output=capture,
+                text=capture,
+            )
 
         ran = 0
         for m in tla_manifest["model"]:
@@ -341,11 +368,7 @@ def run_tla(
             metadir = tmp_path / f"meta_{ran}"
             metadir.mkdir()
             print(f"=== {m['domain']}/{m['name']}.tla ===")
-            res = subprocess.run(
-                [*tlc_base, "-workers", workers, "-metadir", str(metadir), "-config", str(cfg), str(spec)],
-                cwd=spec.parent,
-                env=env,
-            )
+            res = run_tlc_cmd(spec, cfg, metadir)
             if res.returncode != 0:
                 return res.returncode
             ran += 1
@@ -358,11 +381,7 @@ def run_tla(
             metadir = tmp_path / f"meta_{ran}"
             metadir.mkdir()
             print(f"=== {p['domain']}/{p['config']} ===")
-            res = subprocess.run(
-                [*tlc_base, "-workers", workers, "-metadir", str(metadir), "-config", str(cfg), str(spec)],
-                cwd=spec.parent,
-                env=env,
-            )
+            res = run_tlc_cmd(spec, cfg, metadir)
             if res.returncode != 0:
                 return res.returncode
             ran += 1
@@ -374,13 +393,7 @@ def run_tla(
             cfg = tla_dir / c["domain"] / f"{c['model']}{c['suffix']}.cfg"
             metadir = tmp_path / f"meta_{ran}"
             metadir.mkdir()
-            res = subprocess.run(
-                [*tlc_base, "-workers", workers, "-metadir", str(metadir), "-config", str(cfg), str(spec)],
-                cwd=spec.parent,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            res = run_tlc_cmd(spec, cfg, metadir, capture=True)
             log = res.stdout + res.stderr
             if res.returncode == 0 or not re.search(c["expected"], log):
                 sys.stderr.write(log)
@@ -401,6 +414,13 @@ def run_tla(
             print(f"=== {c['domain']}/{c['model']}{c['suffix']}.cfg (expected failure) PASS ===")
             ran += 1
 
+    if ran == 0:
+        print(
+            f"formal/prove(tla): 0 configs checked "
+            f"(domain={domain!r}, model={model_filter!r})",
+            file=sys.stderr,
+        )
+        return 1
     print(f"formal/prove(tla): PASS ({ran} configs checked)")
     return 0
 

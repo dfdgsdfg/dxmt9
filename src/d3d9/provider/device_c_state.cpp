@@ -93,31 +93,36 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
     return dxmt9::core::D3DERR_DEVICELOST;
   }
   if (auto* dq = upper->directEncodeQueue(); dq && dq->isStoppedOrFailStoppedFast()) {
-    if (!upper->recoverDirectEncodeQueueFromFailStop()) {
-      return dxmt9::core::D3DERR_DEVICELOST;
-    }
-    d->deferredSharedCommandIngest.reset();
-    if (d->sharedCommandRing && d->sharedCommandRing->header) {
-      auto* hdr = d->sharedCommandRing->header;
-      const uint64_t prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
-      for (uint32_t i = 0u; i < hdr->slotCount && i < D9C_SHARED_COMMAND_RING_SLOTS; ++i) {
-        __atomic_store_n(&hdr->slots[i].state, 0u, __ATOMIC_RELEASE);
+    auto resetSharedRings = [](void* ctx) noexcept {
+      auto* dev = static_cast<D9CDevice*>(ctx);
+      dxmt9::d3d9::resetDeferredSharedCommandIngest(dev);
+      if (dev->sharedCommandRing && dev->sharedCommandRing->header) {
+        auto* hdr = dev->sharedCommandRing->header;
+        const uint64_t prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
+        for (uint32_t i = 0u; i < hdr->slotCount && i < D9C_SHARED_COMMAND_RING_SLOTS; ++i) {
+          __atomic_store_n(&hdr->slots[i].state, 0u, __ATOMIC_RELEASE);
+        }
+        __atomic_store_n(&hdr->consumerSeq, prod, __ATOMIC_RELEASE);
+        __atomic_store_n(&hdr->completedProducerSeq, prod, __ATOMIC_RELEASE);
+        __atomic_store_n(&hdr->requestedFlushProducerSeq, prod, __ATOMIC_RELEASE);
+        __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
       }
-      __atomic_store_n(&hdr->consumerSeq, prod, __ATOMIC_RELEASE);
-      __atomic_store_n(&hdr->completedProducerSeq, prod, __ATOMIC_RELEASE);
-      __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
-    }
-    if (d->sharedUploadRing && d->sharedUploadRing->header) {
-      auto* hdr = d->sharedUploadRing->header;
-      const uint64_t prod = __atomic_load_n(&hdr->producerCursor, __ATOMIC_ACQUIRE);
-      __atomic_store_n(&hdr->consumerCursor, prod, __ATOMIC_RELEASE);
-      __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
-    }
-    if (d->sharedConstRing && d->sharedConstRing->header) {
-      auto* hdr = d->sharedConstRing->header;
-      const uint64_t prod = __atomic_load_n(&hdr->producerCursor, __ATOMIC_ACQUIRE);
-      __atomic_store_n(&hdr->gpuCompletedCursor, prod, __ATOMIC_RELEASE);
-      __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
+      if (dev->sharedUploadRing && dev->sharedUploadRing->header) {
+        auto* hdr = dev->sharedUploadRing->header;
+        const uint64_t prod = __atomic_load_n(&hdr->producerCursor, __ATOMIC_ACQUIRE);
+        dev->sharedUploadRing->consumerTracker.reset(prod);
+        __atomic_store_n(&hdr->consumerCursor, prod, __ATOMIC_RELEASE);
+        __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
+      }
+      if (dev->sharedConstRing && dev->sharedConstRing->header) {
+        auto* hdr = dev->sharedConstRing->header;
+        const uint64_t prod = __atomic_load_n(&hdr->producerCursor, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&hdr->gpuCompletedCursor, prod, __ATOMIC_RELEASE);
+        __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
+      }
+    };
+    if (!upper->recoverDirectEncodeQueueFromFailStop(resetSharedRings, d)) {
+      return dxmt9::core::D3DERR_DEVICELOST;
     }
   } else if (!dxmt9::d3d9::drainDirectQueue(d, op)) {
     return dxmt9::core::D3DERR_DEVICELOST;

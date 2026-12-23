@@ -145,7 +145,8 @@ bool drainDirectQueueForSurfaceLock(D9CSurface* surface, std::uint32_t) {
   if (!surface->obj) return true;
   const auto& desc = surface->obj->desc();
   if (desc.renderTarget || desc.depthStencil ||
-      (desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u) {
+      (desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u ||
+      (!surface->ownerTex && desc.pool == core::Pool::Default && desc.lockable)) {
     return drainDirectQueue(surface->device);
   }
   return true;

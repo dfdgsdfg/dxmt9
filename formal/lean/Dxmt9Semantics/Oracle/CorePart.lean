@@ -395,6 +395,17 @@ def handleCorePart? (toks : Array String) : Option String :=
         | some sm, some k => s!"{defaultSamplerStateValue sm k}"
         | _, _ => "ERR"
       else "ERR"
+    | "SB_CAPTURE_APPLY" =>
+      -- SB_CAPTURE_APPLY <dispNat> <key> <capturedVal> <mutatedVal> -> <restoredVal> <tracked01>
+      if toks.size == 5 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat? with
+        | some dispNat, some k, some capVal, some mutVal =>
+          let disp := dispositionFromD3dType dispNat
+          let mask := renderStateSelected disp
+          let restored := applyState (captureState mask (fun _ => capVal)) (fun _ => mutVal) k
+          s!"{restored} {bool01 (mask k)}"
+        | _, _, _, _ => "ERR"
+      else "ERR"
     | "FVF_POS" =>
       -- FVF_POS <rawFvf> -> <valid01> <declType> <usage> <byteSize> <betaCount> <pretrans01> <hasW01>
       if toks.size == 2 then

@@ -29,7 +29,7 @@ std::array<float, 4> argb(std::uint32_t v);
 
 state::ProgVsFixupConsts progVsFixupConstants(const DirectEncodeState& s);
 state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s);
-state::FfpPsConsts ffpPixelConstants(const DirectEncodeState& s);
+state::FfpPsConsts ffpPixelConstants(const DirectEncodeState& s, bool preTransformed = false);
 
 bool masksIntersect(const std::array<std::uint64_t, 4>& a,
                     const std::array<std::uint64_t, 4>& b) noexcept;

@@ -1620,7 +1620,7 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
         isReadOnly = false;
         shadow->readOnly = false;
       }
-    } else if (s->ownerTex != nullptr || dxmt9::core::isYuvFormat(unlockDesc.format)) {
+    } else if (s->ownerTex != nullptr || !s->obj->isNullRenderTarget()) {
       isReadOnly = false;
     }
   }

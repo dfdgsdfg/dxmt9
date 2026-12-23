@@ -817,13 +817,19 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
       out << "  out.color = float4(1.0);\n";
     }
-    if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
-      out << "  out.secondaryColor = "
+    const bool emitPreSpecular =
+        layout->hasSpecular && (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) ||
+                                shaders::vsoutEmitFogFactor(context.vsOutLayout));
+    if (emitPreSpecular) {
+      out << "  float4 dxmt9_inSpecular = "
           << (useStageIn
                   ? shaders::emitStageInToFloat4Expr(layout->specularType, "stageIn.aSpecular")
                   : rawPullFloat4Expr(layout->specularType, layout->specularStream,
                                       layout->specularOffset))
           << ";\n";
+    }
+    if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
+      out << "  out.secondaryColor = dxmt9_inSpecular;\n";
     } else if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
       out << "  out.secondaryColor = float4(0.0);\n";
     }
@@ -831,7 +837,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  float4 dxmt9_cameraPosition = float4(0.0f, 0.0f, 0.0f, 1.0f);\n";
     emitStageTexcoords(out);
     if (shaders::vsoutEmitFogFactor(context.vsOutLayout)) {
-      out << "  out.fogFactor = 1.0;\n";
+      out << "  out.fogFactor = " << (layout->hasSpecular ? "dxmt9_inSpecular.a" : "1.0f") << ";\n";
     }
     if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
       if (layout->hasPointSize) {
@@ -1100,13 +1106,19 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
       out << "  out.color = float4(1.0);\n";
     }
-    if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
-      out << "  out.secondaryColor = "
+    const bool emitInSpecular =
+        layout->hasSpecular && (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) ||
+                                shaders::vsoutEmitFogFactor(context.vsOutLayout));
+    if (emitInSpecular) {
+      out << "  float4 dxmt9_inSpecular = "
           << (useStageIn
                   ? shaders::emitStageInToFloat4Expr(layout->specularType, "stageIn.aSpecular")
                   : rawPullFloat4Expr(layout->specularType, layout->specularStream,
                                       layout->specularOffset))
           << ";\n";
+    }
+    if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
+      out << "  out.secondaryColor = dxmt9_inSpecular;\n";
     } else if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
       out << "  out.secondaryColor = float4(0.0);\n";
     }
@@ -1116,9 +1128,13 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     if (shaders::vsoutEmitFogFactor(context.vsOutLayout)) {
       out << "  float dxmt9_fogDepth = ffpVs.rangeFog != 0u ? length(dxmt9_cameraPosition.xyz) : "
              "fabs(dxmt9_cameraPosition.z);\n";
-      out << "  out.fogFactor = dxmt9_compute_fog_factor(ffpVs.fogMode, dxmt9_fogDepth,\n";
-      out << "                                           ffpVs.fogStart, ffpVs.fogEnd,\n";
-      out << "                                           ffpVs.fogDensity);\n";
+      out << "  float dxmt9_appFog = " << (layout->hasSpecular ? "dxmt9_inSpecular.a" : "1.0f")
+          << ";\n";
+      out << "  out.fogFactor = (ffpVs.fogMode >= 1u && ffpVs.fogMode <= 3u)\n";
+      out << "      ? dxmt9_compute_fog_factor(ffpVs.fogMode, dxmt9_fogDepth,\n";
+      out << "                                 ffpVs.fogStart, ffpVs.fogEnd,\n";
+      out << "                                 ffpVs.fogDensity)\n";
+      out << "      : dxmt9_appFog;\n";
     }
     if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
       if (layout->hasPointSize) {
@@ -1264,7 +1280,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   };
   const bool fcEnabled = context.useFunctionConstants;
   const bool fcFogEligible =
-      fcEnabled && key.fogMode != FogMode::None && shaders::vsoutEmitFogFactor(context.vsOutLayout);
+      fcEnabled && (key.fogMode != FogMode::None || context.fogActive) &&
+      shaders::vsoutEmitFogFactor(context.vsOutLayout);
   const bool emitFog = !context.stripFogForDebug;
   const bool emitAlphaTest =
       (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
@@ -1622,30 +1639,39 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   // no-ops at runtime). context.fogActive carries the resolved could-apply
   // predicate, so a fog-disabled draw now omits the call and its per-fragment
   // ffpPs.fog* loads entirely instead of runtime-gating them.
-  if (emitFog && key.fogMode != FogMode::None && (fcFogEligible || context.fogActive)) {
+  if (emitFog && (fcFogEligible || context.fogActive)) {
     if (fcEnabled) {
       out << "  if (dxmt9_fc_fog != 0u) {\n";
       out << "    if (dxmt9_fc_fog == 4u) {\n";
       out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, saturate(in.fogFactor)), "
              "color.a);\n";
       out << "    } else if (dxmt9_fc_fog == 1u) {\n";
-      out << "      float f = saturate(exp(-ffpPs.fogDensity * in.position.z));\n";
+      out << "      float fogDepth = (ffpPs.fogSource == 2u) ? (1.0f / max(fabs(in.position.w), "
+             "1.0e-8f)) : in.position.z;\n";
+      out << "      float f = saturate(exp(-ffpPs.fogDensity * fogDepth));\n";
       out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
       out << "    } else if (dxmt9_fc_fog == 2u) {\n";
-      out << "      float d = ffpPs.fogDensity * in.position.z;\n";
+      out << "      float fogDepth = (ffpPs.fogSource == 2u) ? (1.0f / max(fabs(in.position.w), "
+             "1.0e-8f)) : in.position.z;\n";
+      out << "      float d = ffpPs.fogDensity * fogDepth;\n";
       out << "      float f = saturate(exp(-(d * d)));\n";
       out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
       out << "    } else if (dxmt9_fc_fog == 3u) {\n";
-      out << "      float f = saturate((ffpPs.fogEnd - in.position.z) / max(ffpPs.fogEnd - "
-             "ffpPs.fogStart, 1.0e-6f));\n";
+      out << "      float fogDepth = (ffpPs.fogSource == 2u) ? (1.0f / max(fabs(in.position.w), "
+             "1.0e-8f)) : in.position.z;\n";
+      out << "      float span = ffpPs.fogEnd - ffpPs.fogStart;\n";
+      out << "      float f = fabs(span) < 1.0e-6f ? (fogDepth < ffpPs.fogEnd ? 1.0f : 0.0f)\n";
+      out << "                                     : saturate((ffpPs.fogEnd - fogDepth) / span);\n";
       out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
       out << "    } else {\n";
-      out << "      float fogDepth = in.position.z;\n";
+      out << "      float fogDepth = (ffpPs.fogSource == 2u) ? (1.0f / max(fabs(in.position.w), "
+             "1.0e-8f)) : in.position.z;\n";
       out << "      color = dxmt9_apply_fog(color, ffpPs, fogDepth, in.fogFactor);\n";
       out << "    }\n";
       out << "  }\n";
     } else {
-      out << "  float fogDepth = in.position.z;\n";
+      out << "  float fogDepth = (ffpPs.fogSource == 2u) ? (1.0f / max(fabs(in.position.w), "
+             "1.0e-8f)) : in.position.z;\n";
       out << "  color = dxmt9_apply_fog(color, ffpPs, fogDepth, in.fogFactor);\n";
     }
   }

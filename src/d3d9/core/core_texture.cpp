@@ -356,7 +356,7 @@ void Texture::copySubresourceFrom(u32 dstSubresource, const Texture& src, u32 sr
     return;
   }
   src.ensureLevelAllocated(srcSubresource);
-  ensureLevelAllocated(dstSubresource);
+  ensureLevelHydrated(dstSubresource, /*discardContents=*/true);
   if (levels_[dstSubresource].bytes.size() == src.levels_[srcSubresource].bytes.size()) {
     levels_[dstSubresource].bytes.copyFrom(src.levels_[srcSubresource].bytes.constSpan());
     levels_[dstSubresource].dirty = true;
@@ -691,18 +691,15 @@ HResult Device::updateTexture(const std::shared_ptr<Texture>& src,
       }
     }
   }
-  // Only copy CPU-side LevelStorage mirrors when there is no GPU mirror-release
-  // backend (e.g. CPU/mock core tests) or the destination is CPU-owned
-  // (SystemMem/Scratch). Real GPU DEFAULT/MANAGED textures sync via GPU blit.
   // Always follow the resolved mipPlan + face layout rather than raw index 0..N.
-  if (!upperDevice_ || !upperDevice_->supportsManagedTextureMirrorRelease() ||
-      dst->desc().pool == Pool::SystemMem || dst->desc().pool == Pool::Scratch) {
-    for (u32 face = 0u; face < srcFaces; ++face) {
-      for (u32 m = 0u; m < mipPlan->copyLevels; ++m) {
-        const u32 srcSub = face * srcLevels + mipPlan->srcBase + m;
-        const u32 dstSub = face * dstLevels + mipPlan->dstBase + m;
-        dst->copySubresourceFrom(dstSub, *src, srcSub);
-      }
+  // `DeviceImpl` does not override `submitSurfaceCopy`, so copying through
+  // `copySubresourceFrom` updates both the CPU mirror and Metal backing on the
+  // direct C-ABI `dxmt9c_device_update_texture` path.
+  for (u32 face = 0u; face < srcFaces; ++face) {
+    for (u32 m = 0u; m < mipPlan->copyLevels; ++m) {
+      const u32 srcSub = face * srcLevels + mipPlan->srcBase + m;
+      const u32 dstSub = face * dstLevels + mipPlan->dstBase + m;
+      dst->copySubresourceFrom(dstSub, *src, srcSub);
     }
   }
   if ((dst->desc().usage & UsageAutoGenMipmap) != 0) {

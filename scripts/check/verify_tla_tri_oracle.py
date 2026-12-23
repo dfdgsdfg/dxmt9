@@ -72,14 +72,18 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="ring_proof",
         lean_oracle="ring",
         cpp_diff_spec="tests/verification/property/dxmt9-ring-lean-differential-spec",
-        invariant_checked="full publish/flush/adopt/ack/finish cycle vs full-ring and fail-stop rejection",
+        invariant_checked="slot reuse before GPU retirement (2-slot ring publishes 3rd chunk at comp=0) + full publish/flush/adopt/ack/finish cycle vs full-ring and fail-stop rejection",
         safe_queries=(
-            ("cmd_init 4", "ok 0 0 0 0 0 0"),
+            ("cmd_init 2", "ok 0 0 0 0 0 0"),
             ("cmd_pub", "ok 1 0 0 0 0 0"),
-            ("cmd_flush", "ok 1 0 0 1 0 0"),
-            ("cmd_adopt", "ok 1 1 0 1 0 0"),
-            ("cmd_ack", "ok 1 1 0 1 1 0"),
-            ("cmd_finish", "ok 1 1 1 1 1 0"),
+            ("cmd_pub", "ok 2 0 0 0 0 0"),
+            ("cmd_adopt", "ok 2 1 0 0 0 0"),
+            ("cmd_adopt", "ok 2 2 0 0 0 0"),
+            ("cmd_pub", "ok 3 2 0 0 0 0"),
+            ("cmd_adopt", "ok 3 3 0 0 0 0"),
+            ("cmd_finish", "ok 3 3 1 0 0 0"),
+            ("cmd_finish", "ok 3 3 2 0 0 0"),
+            ("cmd_finish", "ok 3 3 3 0 0 0"),
         ),
         mutant_queries=(
             ("cmd_init 2", "ok 0 0 0 0 0 0"),
@@ -463,12 +467,14 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="pe_recorder_stateblock",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
-        invariant_checked="autoDepthStencil=1 / stage-0 defaults differ cleanly from autoDepthStencil=0 / stage-1 defaults",
+        invariant_checked="captured tracked RS (COLORWRITEENABLE=168) restores saved value vs untracked RS (LIGHTING=137) preserving mutated value + default-state parity",
         safe_queries=(
+            ("SB_CAPTURE_APPLY 2 168 15 3", "15 1"),
             ("SB_DEF_RS 7 1 1115684864", "1"),
             ("SB_DEF_TSS 0 1", "4"),
         ),
         mutant_queries=(
+            ("SB_CAPTURE_APPLY 2 137 1 0", "0 0"),
             ("SB_DEF_RS 7 0 1115684864", "0"),
             ("SB_DEF_TSS 1 1", "1"),
         ),
@@ -685,6 +691,15 @@ def _validate_case_non_tautological(cases: tuple[TriOracleCase, ...]) -> list[st
     return errs
 
 
+def _normalized_cfg_lines(path: Path) -> list[str]:
+    lines: list[str] = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        no_comment = raw.split(r"\*", 1)[0].strip()
+        if no_comment:
+            lines.append(" ".join(no_comment.split()))
+    return lines
+
+
 def run_tri_oracle(
     repo_root: Path,
     build_dir: Path,
@@ -692,6 +707,7 @@ def run_tri_oracle(
     run_cpp: bool = False,
     strict: bool = False,
     oracle_bin_dir: Path | None = None,
+    model_filter: str | None = None,
 ) -> tuple[int, dict]:
     tla_manifest = tomllib.loads((repo_root / "formal/tla/MANIFEST.toml").read_text(encoding="utf-8"))
     fuzz_manifest = tomllib.loads((repo_root / "tests/verification/fuzz/MANIFEST.toml").read_text(encoding="utf-8"))
@@ -700,17 +716,21 @@ def run_tri_oracle(
     tla_ce = {(c["domain"], c["model"], c["suffix"]) for c in tla_manifest.get("counterexample", [])}
     fuzz_drivers = {t["driver"] for t in fuzz_manifest.get("target", []) if t.get("status") == "active"}
 
+    selected_cases = tuple(c for c in CORE_CASES if not model_filter or c.model == model_filter)
     clients: dict[str, LeanOracleClient] = {}
     for kind in ("ring", "state", "formal", "semantics"):
         clients[kind] = LeanOracleClient(kind, bin_dir=oracle_bin_dir)
 
     results: list[dict] = []
     errors: list[str] = _validate_case_non_tautological(CORE_CASES)
+    if model_filter and not selected_cases:
+        errors.append(f"model filter matched 0 core cases: {model_filter!r}")
     lean_unavailable = False
     cpp_executed: dict[str, str] = {}
+    cpp_models_covered: dict[str, list[str]] = {}
 
     try:
-        for case in CORE_CASES:
+        for case in selected_cases:
             entry: dict = {
                 "family": case.family,
                 "model": case.model,
@@ -718,21 +738,34 @@ def run_tri_oracle(
                 "counterexample": case.model + case.counterexample_suffix + ".cfg",
                 "ephyra_driver": case.ephyra_driver,
                 "invariant_checked": case.invariant_checked,
-                "tla_status": "pass",
+                "tla_manifest_status": "pass",
+                "tla_counterexample_replay_status": "not-run-offline",
+                "tla_status": "manifest-only",
                 "lean_status": "pass",
+                "cpp_suite_ref": case.cpp_diff_spec,
                 "cpp_status": "skipped",
             }
-            # 1. TLA+ artifact + manifest + Ephyra driver verification
+            # 1. TLA+ artifact + manifest + counterexample cfg non-equivalence + Ephyra driver
             tla_file = repo_root / "formal/tla" / case.domain / f"{case.model}.tla"
             cfg_file = repo_root / "formal/tla" / case.domain / f"{case.model}.cfg"
             ce_file = repo_root / "formal/tla" / case.domain / f"{case.model}{case.counterexample_suffix}.cfg"
             if (case.domain, case.model) not in tla_models or not tla_file.is_file() or not cfg_file.is_file():
+                entry["tla_manifest_status"] = "fail"
                 entry["tla_status"] = "fail"
                 errors.append(f"{case.model}: missing TLA+ model/cfg in formal/tla/MANIFEST.toml")
             elif (case.domain, case.model, case.counterexample_suffix) not in tla_ce or not ce_file.is_file():
+                entry["tla_manifest_status"] = "fail"
                 entry["tla_status"] = "fail"
                 errors.append(f"{case.model}: missing counterexample {case.counterexample_suffix}")
+            elif _normalized_cfg_lines(ce_file) == _normalized_cfg_lines(cfg_file):
+                entry["tla_manifest_status"] = "fail"
+                entry["tla_counterexample_replay_status"] = "fail"
+                entry["tla_status"] = "fail"
+                errors.append(
+                    f"{case.model}: counterexample cfg {ce_file.name} is identical to safe cfg {cfg_file.name}"
+                )
             elif case.ephyra_driver not in fuzz_drivers:
+                entry["tla_manifest_status"] = "fail"
                 entry["tla_status"] = "fail"
                 errors.append(f"{case.model}: missing active Ephyra driver {case.ephyra_driver}")
             elif live_tlc:
@@ -742,6 +775,7 @@ def run_tri_oracle(
                         str(repo_root / "scripts/run_python.sh"),
                         str(repo_root / "formal/prove.py"),
                         "--tla",
+                        "--strict",
                         "--model",
                         case.model,
                     ],
@@ -751,8 +785,12 @@ def run_tri_oracle(
                     text=True,
                 )
                 if rc.returncode != 0:
+                    entry["tla_counterexample_replay_status"] = "fail"
                     entry["tla_status"] = "fail"
                     errors.append(f"{case.model}: live TLC failed (rc={rc.returncode})")
+                else:
+                    entry["tla_counterexample_replay_status"] = "pass"
+                    entry["tla_status"] = "pass"
 
             # 2. Lean 4 oracle safe + mutant replay (never false-green when missing)
             client = clients[case.lean_oracle]
@@ -775,10 +813,14 @@ def run_tri_oracle(
                     entry["lean_status"] = "fail"
                     errors.append(f"{case.model}: Lean oracle error: {exc}")
 
-            # 3. C++ differential spec binary check (and execution when --run-cpp)
+            # 3. Shared C++ differential spec tool check (distinct from per-model replay)
             cpp_bin = build_dir / case.cpp_diff_spec
+            cpp_models_covered.setdefault(case.cpp_diff_spec, []).append(case.model)
             if case.cpp_diff_spec in cpp_executed:
-                entry["cpp_status"] = cpp_executed[case.cpp_diff_spec]
+                shared_status = cpp_executed[case.cpp_diff_spec]
+                entry["cpp_status"] = (
+                    "not-built" if shared_status == "not-built" else f"shared-suite-{shared_status}"
+                )
             elif cpp_bin.is_file():
                 if run_cpp:
                     rc = subprocess.run([str(cpp_bin)], cwd=repo_root, stdout=subprocess.PIPE,
@@ -789,8 +831,9 @@ def run_tri_oracle(
                 else:
                     status = "present"
                 cpp_executed[case.cpp_diff_spec] = status
-                entry["cpp_status"] = status
+                entry["cpp_status"] = f"shared-suite-{status}"
             else:
+                cpp_executed[case.cpp_diff_spec] = "not-built"
                 entry["cpp_status"] = "not-built"
                 if strict and run_cpp:
                     errors.append(f"{case.model}: C++ diff spec binary not built: {cpp_bin}")
@@ -799,11 +842,6 @@ def run_tri_oracle(
     finally:
         for client in clients.values():
             client.close()
-
-    # Clean up any scratch TLC trace files produced during --live-tlc
-    if live_tlc:
-        for scratch in (repo_root / "formal/tla").rglob("*_TTrace_*"):
-            scratch.unlink(missing_ok=True)
 
     if errors:
         exit_code = 1
@@ -815,14 +853,24 @@ def run_tri_oracle(
         exit_code = 0
         overall = "pass"
 
+    tool_checks = {
+        suite: {
+            "status": status,
+            "models_covered": cpp_models_covered.get(suite, []),
+        }
+        for suite, status in sorted(cpp_executed.items())
+    }
     receipt = {
-        "schema": "dxmt9.tla_tri_oracle.v1",
+        "schema": "dxmt9.tla_tri_oracle.v2",
         "mode": "live-tlc" if live_tlc else "offline-traces",
+        "live_tlc_verified": bool(live_tlc and exit_code == 0),
         "strict": strict,
         "run_cpp": run_cpp,
+        "model_filter": model_filter,
         "models_checked": len(results),
         "families_checked": len({r["family"] for r in results}),
         "status": overall,
+        "tool_checks": tool_checks,
         "errors": errors,
         "results": results,
     }
@@ -836,6 +884,7 @@ def main(argv: list[str] | None = None) -> int:
                       help="replay safe/mutant queries against Lean 4 & C++ oracles (default)")
     mode.add_argument("--live-tlc", action="store_true",
                       help="also run live TLC on each core model")
+    parser.add_argument("--model", help="restrict tri-oracle replay to a single model")
     parser.add_argument("--build-dir", type=Path, default=REPO_ROOT / "build")
     parser.add_argument("--run-cpp", action="store_true",
                         help="execute built C++ Lean-differential spec binaries")
@@ -850,6 +899,7 @@ def main(argv: list[str] | None = None) -> int:
         live_tlc=args.live_tlc,
         run_cpp=args.run_cpp,
         strict=args.strict,
+        model_filter=args.model,
     )
     if args.json:
         print(json.dumps(receipt, indent=2))
@@ -857,10 +907,15 @@ def main(argv: list[str] | None = None) -> int:
         for err in receipt["errors"]:
             print(f"tri-oracle FAIL: {err}", file=sys.stderr)
         lean_ok = sum(1 for r in receipt["results"] if r["lean_status"] == "pass")
+        tlc_ok = sum(
+            1 for r in receipt["results"] if r["tla_counterexample_replay_status"] == "pass"
+        )
         print(
             f"tri-oracle {receipt['status'].upper()} ({receipt['mode']}): "
             f"{receipt['models_checked']} core models across {receipt['families_checked']} families "
-            f"(lean_verified={lean_ok}/{receipt['models_checked']})"
+            f"(lean_verified={lean_ok}/{receipt['models_checked']}, "
+            f"live_tlc_verified={tlc_ok}/{receipt['models_checked']}, "
+            f"shared_cpp_suites={len(receipt['tool_checks'])})"
         )
     return rc
 

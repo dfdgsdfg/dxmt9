@@ -301,6 +301,11 @@ struct DirectMetalEncoder::ChunkSession {
       }
       if (oldVs != state_.vertexShader && !state_.vertexShader)
         state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpVs;
+      if ((oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf ||
+           oldVs != state_.vertexShader) &&
+          state_.renderStates[core::RS_FOG_ENABLE] != 0u &&
+          state_.renderStates[core::RS_FOG_TABLE_MODE] != 0u)
+        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
       if (oldPs != state_.pixelShader && !state_.pixelShader)
         state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
       if (kind == DirectWireOpcodeClass::Draw) {
@@ -1402,6 +1407,11 @@ struct DirectMetalEncoder::ChunkSession {
                       }
                       if (oldVs != state_.vertexShader && !state_.vertexShader)
                         state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpVs;
+                      if ((oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf ||
+                           oldVs != state_.vertexShader) &&
+                          state_.renderStates[core::RS_FOG_ENABLE] != 0u &&
+                          state_.renderStates[core::RS_FOG_TABLE_MODE] != 0u)
+                        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
                       if (oldPs != state_.pixelShader && !state_.pixelShader)
                         state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
                       if (rKind == DirectWireOpcodeClass::Draw) {

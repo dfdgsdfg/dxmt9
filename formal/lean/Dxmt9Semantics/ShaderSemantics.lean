@@ -357,13 +357,12 @@ theorem alpha_test_mode_token_preserves_d3d9 (enabled : Bool) (func : Nat)
 /-- Production `resolveFragmentFog` + `pixelShaderAllowsFfpFog` (`dxmt9_draw_state.cpp`). -/
 def resolveFragmentFog (fogEnable : Bool) (tableMode vertexMode : Nat) : Nat × Nat :=
   if !fogEnable then (0, 0)
-  else if tableMode != 0 then (tableMode, 0)
-  else if vertexMode != 0 then (vertexMode, 1)
-  else (0, 0)
+  else if 1 ≤ tableMode && tableMode ≤ 3 then (tableMode, 0)
+  else if 1 ≤ vertexMode && vertexMode ≤ 3 then (vertexMode, 1)
+  else (0, 1)
 
 def encodeFogConfig (fog : Nat × Nat) : Nat :=
-  if fog.1 == 0 then 0
-  else if fog.2 != 0 then 4
+  if fog.2 != 0 then 4
   else if 1 ≤ fog.1 && fog.1 ≤ 3 then fog.1
   else 0
 
@@ -376,20 +375,25 @@ theorem ffp_fog_resolution_sound (psMajor : Nat) (fogEnable : Bool)
     (tableMode vertexMode : Nat) :
     (psMajor ≥ 3 → resolveEffectiveFfpFog psMajor fogEnable tableMode vertexMode = (0, 0)) ∧
     (!fogEnable → resolveEffectiveFfpFog psMajor fogEnable tableMode vertexMode = (0, 0)) ∧
-    (psMajor < 3 → fogEnable = true → tableMode ≠ 0 →
-      resolveEffectiveFfpFog psMajor fogEnable tableMode vertexMode = (tableMode, 0)) := by
-  refine ⟨?_, ?_, ?_⟩
+    (psMajor < 3 → fogEnable = true → 1 ≤ tableMode ∧ tableMode ≤ 3 →
+      resolveEffectiveFfpFog psMajor fogEnable tableMode vertexMode = (tableMode, 0)) ∧
+    (psMajor < 3 → fogEnable = true → tableMode = 0 → vertexMode = 0 →
+      resolveEffectiveFfpFog psMajor fogEnable tableMode vertexMode = (0, 1) ∧
+      encodeFogConfig (resolveFragmentFog fogEnable tableMode vertexMode) = 4) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro h; simp [resolveEffectiveFfpFog, h]
   · intro h
     unfold resolveEffectiveFfpFog resolveFragmentFog
     split <;> rfl
-  · intro hps hen htab
+  · intro hps hen ⟨ht1, ht3⟩
     have hnot : ¬ (psMajor ≥ 3) := by omega
-    have htb : (tableMode != 0) = true := by
-      cases tableMode with
-      | zero => exact absurd rfl htab
-      | succ _ => rfl
+    have htb : ((1 ≤ tableMode && tableMode ≤ 3) = true) := by
+      simp [ht1, ht3]
     simp [resolveEffectiveFfpFog, resolveFragmentFog, hnot, hen, htb]
+  · intro hps hen ht hv
+    have hnot : ¬ (psMajor ≥ 3) := by omega
+    subst ht hv
+    simp [resolveEffectiveFfpFog, resolveFragmentFog, encodeFogConfig, hnot, hen]
 
 -- ============================================================================
 -- SM3.0 VS->PS Varying Semantic Linkage (`R-VERIF-19.5`)

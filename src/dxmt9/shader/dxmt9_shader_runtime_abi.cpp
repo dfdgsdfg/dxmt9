@@ -485,9 +485,10 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
                                    RuntimeUniformField::FfpPsFogSource);
   ValueId fogMode = dynFogMode;
   ValueId useVertex =
-      b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, dynFogSource, b.constU32(0u)});
-  ValueId active =
+      b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, dynFogSource, b.constU32(1u)});
+  ValueId hasDynMode =
       b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, dynFogMode, b.constU32(0u)});
+  ValueId active = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Or, hasDynMode, useVertex});
   if (abi.useFunctionConstants) {
     // dxmt9_fc_fog encoding (matches FfpFogKind / kFogConfigTable):
     //   0 = off, 1 = table exp, 2 = table exp2, 3 = table linear, 4 = vertex fog, 5 = dynamic.
@@ -516,16 +517,35 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
                                RuntimeUniformField::FfpPsFogColor);
 
   ValueId vpos = b.emit(ValueType::f32Ty(4u), LoadInput{vposIn});
-  ValueId fogDepth = b.emit(ValueType::f32Ty(1u), ExtractLane{vpos, 2u});
+  ValueId posZ = b.emit(ValueType::f32Ty(1u), ExtractLane{vpos, 2u});
+  ValueId posW = b.emit(ValueType::f32Ty(1u), ExtractLane{vpos, 3u});
+  ValueId absPosW = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, posW});
+  ValueId safePosW =
+      b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, absPosW, b.constF32(1.0e-8f)});
+  ValueId invW = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, b.constF32(1.0f), safePosW});
+  ValueId useWFog =
+      b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, dynFogSource, b.constU32(2u)});
+  ValueId fogDepth =
+      b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, useWFog, invW, posZ});
 
   // D3D9 D3DFOGMODE (FfpLightingSemantics.lean): 1=Exp, 2=Exp2, 3=Linear.
-  // Mode 3: linear = saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1e-6f))
+  // Mode 3: preserve sign of (fogEnd - fogStart) for inverted ranges;
+  // degenerate zero-span range uses (fogDepth < fogEnd ? 1.0 : 0.0).
   ValueId num = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, fogEnd, fogDepth});
   ValueId span = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, fogEnd, fogStart});
+  ValueId absSpan = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, span});
   ValueId eps = b.constF32(1.0e-6f);
-  ValueId denom = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, span, eps});
-  ValueId linRatio = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, num, denom});
-  ValueId lin = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, linRatio});
+  ValueId isDegen = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, absSpan, eps});
+  ValueId safeDenom =
+      b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, isDegen, b.constF32(1.0f), span});
+  ValueId linRatio = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, num, safeDenom});
+  ValueId rawLin = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, linRatio});
+  ValueId belowEnd = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, fogDepth, fogEnd});
+  ValueId degenLin = b.emit(
+      ValueType::f32Ty(1u),
+      TernaryOp{TernaryKind::Select, belowEnd, b.constF32(1.0f), b.constF32(0.0f)});
+  ValueId lin =
+      b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, isDegen, degenLin, rawLin});
 
   // Mode 1: exp = saturate(exp(-fogDensity * fogDepth))
   // Mode 2: exp2 = saturate(exp(-(densZ * densZ)))

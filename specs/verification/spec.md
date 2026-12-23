@@ -274,7 +274,7 @@ order nor its execution cost is a measured game trace.
 ## Exact active TLC inventory
 
 The [TLC manifest](../../formal/tla/MANIFEST.toml) declares **110 safety models + 15 progress
-configurations + 337 expected counterexamples = 462 configurations**. Every
+configurations + 341 expected counterexamples = 466 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.

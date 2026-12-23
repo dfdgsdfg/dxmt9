@@ -488,6 +488,7 @@ private:
   std::uint32_t cachedShaderUsageGen_ = 0u;
   DirectMetal4ImpCache metal4ImpCache_{};
   core::VertexDeclSnapshot cachedDeclSnapshot_{};
+  bool cachedDeclPreTransformed_ = false;
   std::uint32_t cachedConsumedStreams_ = 1u;
   core::Handle cachedLastDeclLayoutHandle_{};
   std::uint32_t cachedLastDeclLayoutFvf_ = 0u;
@@ -552,7 +553,8 @@ private:
   [[gnu::noinline]] bool prepareFfpVertexConstantsSlow(const DirectEncodeState& s,
                                                        bool forceUpload) noexcept;
   [[gnu::noinline]] bool prepareFfpPixelConstantsSlow(const DirectEncodeState& s,
-                                                      bool forceUpload) noexcept;
+                                                      bool forceUpload,
+                                                      bool preTransformed) noexcept;
   [[gnu::noinline]] metal_base::MtlDepthStencilRef resolveNoStencilDssSlow(
       std::uint8_t fastIdx, bool depthEnable, bool depthWrite, std::uint32_t canonFunc) noexcept;
   [[gnu::noinline]] bool resolveStencilDssSlow(const DirectEncodeState& s, bool hasDepthFmt,
@@ -662,6 +664,7 @@ private:
   bool lastFfpVsWasCompact_ = false;
   std::array<std::byte, (sizeof(state::FfpVsConsts) + 15u) & ~std::size_t{15u}> lastFfpVsUpload_{};
   bool hasBoundFfpPs_ = false;
+  bool lastFfpPsPreTransformed_ = false;
   std::array<std::byte, (sizeof(state::FfpPsConsts) + 15u) & ~std::size_t{15u}> lastFfpPsUpload_{};
   bool hasBoundVsVolatile_ = false;
   bool hasBoundFsVolatile_ = false;

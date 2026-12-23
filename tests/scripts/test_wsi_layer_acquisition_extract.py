@@ -190,14 +190,14 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         ]
         self.assertLess(
             install.index("beginWsiQuiescence()"),
-            install.index("registerPresenter(candidate.get())"),
+            install.index("registerPresenter(candidate)"),
         )
         self.assertLess(
             install.index("beginWsiQuiescence()"),
-            install.index("unregisterPresenter();"),
+            install.index("unregisterPresenter("),
         )
         self.assertLess(
-            install.index("unregisterPresenter();"),
+            install.index("unregisterPresenter("),
             install.index("presentId_ = candidateId"),
         )
 
@@ -230,7 +230,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         ]
         cancel_mirror = core[
             core.index("void SwapChain::cancelPresentMirror") :
-            core.index("std::unique_ptr<dxmt9::Presenter>")
+            core.index("std::shared_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter")
         ]
         self.assertIn("std::lock_guard wsiLock(wsiMutex_)", snapshot_id)
         self.assertIn("std::lock_guard wsiLock(wsiMutex_)", reserve_mirror)

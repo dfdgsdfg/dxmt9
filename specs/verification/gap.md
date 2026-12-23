@@ -8,11 +8,12 @@ tags: [specs, verification, gap]
 # Verification Gaps
 
 Active meta-verification and infrastructure gaps against the
-[462-config TLA+ suite](spec.md) (`110` safety + `15` progress + `337` negative
+[466-config TLA+ suite](spec.md) (`110` safety + `15` progress + `341` negative
 controls; `36` core models across all 8 families — `rings`, `direct_wire`, `pass_tbdr`,
-`lifetime`, `queries`, `present`, `pe`, `tracing` — verified by strict tri-oracle
-replay) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +
-`Dxmt9Semantics` (`555` core-only theorems including `RectBlitClearSemantics` surface ops
+`lifetime`, `queries`, `present`, `pe`, `tracing` — covered by offline manifest/config-distinction
+plus Lean 4 / shared C++ differential replay, with live per-model TLC counterexample verification
+run separately via `--live-tlc` or `dxmt9-verify-tla`) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +
+`Dxmt9Semantics` (`556` core-only theorems including `RectBlitClearSemantics` surface ops
 and Present/Async Ring/WSI/macdrv/HUD SSOT bindings across `dxmt9_direct_metal_ops.mm`,
 `dxmt9_presenter.mm`, `dxmt9_presenter_macdrv.mm`, and `dxmt9_hud.mm`) +
 `Dxmt9AirValidator` (`71` core-only theorems including pure-Lean `MTLB` container,

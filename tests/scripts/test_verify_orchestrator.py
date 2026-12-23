@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -170,12 +171,58 @@ class VerifyOrchestratorTests(unittest.TestCase):
         if all_built:
             self.assertEqual(rc, 0, receipt["errors"])
             self.assertEqual(receipt["status"], "pass")
+            self.assertFalse(receipt["live_tlc_verified"])
+            self.assertIn("tool_checks", receipt)
             self.assertTrue(all(r["lean_status"] == "pass" for r in receipt["results"]))
+            self.assertTrue(all(r["tla_status"] == "manifest-only" for r in receipt["results"]))
+            self.assertTrue(
+                all(r["tla_counterexample_replay_status"] == "not-run-offline" for r in receipt["results"])
+            )
         else:
             self.assertIn(rc, (0, 77), receipt["errors"])
         self.assertEqual(receipt["models_checked"], len(CORE_CASES))
         self.assertGreaterEqual(receipt["models_checked"], 36)
         self.assertEqual(receipt["families_checked"], 8)
+
+    def test_prove_tla_zero_match_filter_fails(self) -> None:
+        res = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "scripts/run_python.sh"),
+                str(ROOT / "formal/prove.py"),
+                "--tla",
+                "--strict",
+                "--model",
+                "PeStateBlockValues_typo",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("matched 0 configs", res.stderr)
+
+    def test_tri_oracle_rejects_counterexample_cfg_identical_to_safe_cfg(self) -> None:
+        import shutil
+        from scripts.check.verify_tla_tri_oracle import run_tri_oracle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            shutil.copytree(ROOT / "formal/tla", tmp_root / "formal/tla")
+            shutil.copytree(ROOT / "tests/verification/fuzz", tmp_root / "tests/verification/fuzz",
+                            ignore=shutil.ignore_patterns("target"))
+            pe_dir = tmp_root / "formal/tla/pe"
+            shutil.copyfile(
+                pe_dir / "PeStateBlockValues.cfg",
+                pe_dir / "PeStateBlockValues.stale-apply.counterexample.cfg",
+            )
+            rc, receipt = run_tri_oracle(tmp_root, ROOT / "build", live_tlc=False, strict=True)
+            self.assertEqual(rc, 1)
+            self.assertEqual(receipt["status"], "fail")
+            self.assertTrue(
+                any("identical to safe cfg" in err for err in receipt["errors"]),
+                receipt["errors"],
+            )
 
     def test_tri_oracle_missing_lean_oracles_never_false_green(self) -> None:
         from scripts.check.verify_tla_tri_oracle import run_tri_oracle

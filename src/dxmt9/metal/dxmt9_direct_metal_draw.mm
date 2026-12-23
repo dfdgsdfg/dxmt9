@@ -957,12 +957,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     cachedDeclSnapshot_ = std::move(decl);
     cachedDeclHandle_ = s.vertexDeclaration;
     u32 consumed = 0u;
-    for (const auto& element : cachedDeclSnapshot_.elements)
+    bool hasPositionT = false;
+    for (const auto& element : cachedDeclSnapshot_.elements) {
       if (element.stream < kMaxStreams) consumed |= 1u << element.stream;
+      if (element.usage == 9u) hasPositionT = true;  // D3DDECLUSAGE_POSITIONT
+    }
+    cachedDeclPreTransformed_ =
+        hasPositionT ||
+        (cachedDeclSnapshot_.elements.empty() && (cachedDeclSnapshot_.fvf & 0x0Eu) == 0x04u);
     cachedConsumedStreams_ = consumed ? consumed : 1u;
   }
   if (!s.vertexDeclaration) {
     cachedDeclSnapshot_.fvf = s.fvf;
+    cachedDeclPreTransformed_ = (s.fvf & 0x0Eu) == 0x04u;  // D3DFVF_XYZRHW
     cachedConsumedStreams_ = 1u;
   }
   std::array<const resources::TextureRecord*, kMaxTextures> lookedUpTextures;
@@ -1324,7 +1331,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const bool bindFragmentStage =
       generated::tbdrShouldBindFragmentStage(lastBoundFragmentlessDepthOnly_);
   const bool flushFfpPs = bindFragmentStage && psNeedsFfpPs &&
-                          (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_);
+                          (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_ ||
+                           lastFfpPsPreTransformed_ != cachedDeclPreTransformed_);
   if (has(dirty, DirectDirtyMask::DepthStencil)) {
     const auto& r = s.renderStates;
     const bool forceVis = debug::forceVisibleDraw();
@@ -2160,10 +2168,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     clean(s, DirectDirtyMask::FfpVs);
   }
   if (flushFfpPs) {
-    if (prepareFfpPixelConstantsSlow(s, !hasBoundFfpPs_)) {
+    if (prepareFfpPixelConstantsSlow(s, !hasBoundFfpPs_, cachedDeclPreTransformed_)) {
       encoder.setFragmentBytes(lastFfpPsUpload_.data(), lastFfpPsUpload_.size(), 3);
     }
     hasBoundFfpPs_ = true;
+    lastFfpPsPreTransformed_ = cachedDeclPreTransformed_;
     clean(s, DirectDirtyMask::FfpPs);
   }
   if (!bindFragmentStage) {
@@ -2870,8 +2879,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
 }
 
 [[gnu::noinline]] bool MetalDirectBackendOps::prepareFfpPixelConstantsSlow(
-    const DirectEncodeState& s, bool forceUpload) noexcept {
-  const auto c = ffpPixelConstants(s);
+    const DirectEncodeState& s, bool forceUpload, bool preTransformed) noexcept {
+  const auto c = ffpPixelConstants(s, preTransformed);
   constexpr std::size_t kAlignedPsSize = (sizeof(c) + 15u) & ~std::size_t{15u};
   static_assert(kAlignedPsSize == sizeof(lastFfpPsUpload_));
   std::array<std::byte, kAlignedPsSize> upload;

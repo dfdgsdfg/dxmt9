@@ -360,6 +360,34 @@ void perSeqFlushAndCommit() {
   require(sharedQueue.isStoppedOrFailStoppedFast());
   require(shared->failStopOrLost == 1);
 }
+void resetAfterFailStopWithPriorWork() {
+  // C1 regression: after prior = {0, 1, 31, 32, 33}, fail-stop + recovery must
+  // align spscHead_/spscTail_/slot seq with lastOrd and clear executingOrdinal.
+  for (const std::uint64_t prior : {0ull, 1ull, 31ull, 32ull, 33ull}) {
+    DirectWireSlabPool pool;
+    std::atomic<unsigned> releases{0};
+    DirectEncodeQueue queue;
+    DirectQueueItem item;
+    for (std::uint64_t i = 1u; i <= prior; ++i) {
+      require(queue.enqueueWireChunk(chunk(pool, releases), false));
+      require(queue.dequeueNext(item, false));
+      require(queue.markItemEncoded(i));
+      require(queue.advanceWaterlineAndRetire(i, 0));
+    }
+    queue.enterFailStop();
+    require(queue.resetAfterFailStop());
+    std::uint64_t fifoOrd = 0;
+    require(queue.enqueueWireChunk(chunk(pool, releases), false, nullptr, &fifoOrd));
+    require(fifoOrd == prior + 1u);
+    require(queue.progress().queuedItems == 1u);
+    require(queue.dequeueNext(item, false));
+    require(queue.progress().queuedItems == 0u);
+    require(queue.markItemEncoded(fifoOrd));
+    require(queue.advanceWaterlineAndRetire(fifoOrd, prior));
+    require(queue.waitDrained());
+    require(queue.progress().encodedOrdinal == prior + 1u);
+  }
+}
 }  // namespace
 
 int main() {
@@ -375,5 +403,6 @@ int main() {
   completionRetirement();
   validationAndLateCompletion();
   perSeqFlushAndCommit();
+  resetAfterFailStopWithPriorWork();
   std::cout << "direct wire queue: FIFO, rollback, back-pressure, drain and retirement passed\n";
 }

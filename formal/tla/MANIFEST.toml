@@ -4,8 +4,8 @@
 [counts]
 safety = 110
 progress = 15
-counterexample = 337
-total = 462
+counterexample = 341
+total = 466
 
 [generated]
 dir = "generated"
@@ -1266,6 +1266,24 @@ suffix = ".retry-drops-slab.counterexample"
 expected = "Invariant NoOverwriteBeforeDecode is violated"
 
 [[counterexample]]
+model = "SharedCommandRing"
+domain = "rings"
+suffix = ".release-before-copy.counterexample"
+expected = "Invariant NoOverwriteBeforeDecode is violated"
+
+[[counterexample]]
+model = "SharedCommandRing"
+domain = "rings"
+suffix = ".queue-reads-slot-instead-of-copy.counterexample"
+expected = "Invariant NoOverwriteBeforeDecode is violated"
+
+[[counterexample]]
+model = "SharedCommandRing"
+domain = "rings"
+suffix = ".retry-loses-copy.counterexample"
+expected = "Invariant NoOverwriteBeforeDecode is violated"
+
+[[counterexample]]
 model = "SharedCommandRingDoorbell"
 domain = "rings"
 suffix = ".no-dekker-recheck.counterexample"
@@ -2367,6 +2385,12 @@ expected = "Invariant NoResetWithLiveDefaultResource is violated"
 model = "SharedUploadRingConsumerTracker"
 domain = "rings"
 suffix = ".read-noted-before-pending.counterexample"
+expected = "Invariant NeverOvertakeInFlightDeferred is violated"
+
+[[counterexample]]
+model = "SharedUploadRingConsumerTracker"
+domain = "rings"
+suffix = ".out-of-order-deferred-complete.counterexample"
 expected = "Invariant NeverOvertakeInFlightDeferred is violated"
 
 [[counterexample]]

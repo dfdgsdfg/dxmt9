@@ -140,7 +140,7 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(const core::FfpPixelKey& key,
   // `color`, `current`, `diffuse`, and `specular`.
   layout.color = true;
   layout.secondaryColor = true;
-  if (fogActive && !stripFogForDebug && key.fogMode != FogMode::None) {
+  if (fogActive && !stripFogForDebug) {
     layout.fogFactor = true;
   }
 

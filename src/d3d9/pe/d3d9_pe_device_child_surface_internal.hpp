@@ -13,6 +13,7 @@
 #include "d3d9_pe_child_validation.hpp"
 #include "d3d9_pe_hot_child_header.hpp"
 #include "d3d9_pe_hot_knobs.hpp"
+#include "d3d9_pe_subresource_lock.hpp"
 #include "d3d9_pe_validated_object_writer.hpp"
 
 #include "d3d9_pe_level_surface_cache.hpp"
@@ -386,15 +387,7 @@ inline void releaseCachedLevelSurfaces(PeLevelSurfaceCache& cache,
 /* ── Surface ────────────────────────────────────────────────────────────────
  */
 
-struct PeUmaTexLockSlot {
-  void* ringPtr = nullptr;
-  std::uint32_t ringOffset = 0u;
-  std::uint32_t byteSize = 0u;
-  std::uint32_t rowPitch = 0u;
-  std::uint32_t width = 0u;
-  std::uint32_t height = 0u;
-  bool needsX8AlphaFill = false;
-};
+using PeUmaTexLockSlot = dxmt9::d3d9::pe::PeUmaTexLockSlot;
 
 inline bool isFullExtentRect(const RECT* pRect, UINT width, UINT height) noexcept {
   if (!pRect) return true;
@@ -445,7 +438,9 @@ IDirect3DSurface9* createPeChildLevelSurface(
     std::uint32_t parentSubresourceIndex = 0u, const PeBorrowedSurfaceHandle* borrowed = nullptr,
     const D9CSurfaceDesc* seededDesc = nullptr,
     const PeLazyLevelSurfaceSource* lazySource = nullptr,
-    const D9CWireObjectIdentity* seededIdentity = nullptr) noexcept;
+    const D9CWireObjectIdentity* seededIdentity = nullptr,
+    dxmt9::d3d9::pe::PeSubresourceLockSlot* sharedLockSlot = nullptr,
+    dxmt9::d3d9::pe::PeTextureUmaSyncState* sharedUmaSync = nullptr) noexcept;
 
 void destroyPeChildLevelSurface(IDirect3DSurface9* surface) noexcept;
 

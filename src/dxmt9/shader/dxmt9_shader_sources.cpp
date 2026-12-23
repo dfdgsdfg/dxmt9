@@ -528,13 +528,15 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "    float d = fogDensity * fogDepth;\n";
   out << "    fog = saturate(exp(-(d * d)));\n";
   out << "  } else if (fogMode == 3u) {\n";
-  out << "    fog = saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1.0e-6f));\n";
+  out << "    float span = fogEnd - fogStart;\n";
+  out << "    fog = fabs(span) < 1.0e-6f ? (fogDepth < fogEnd ? 1.0f : 0.0f)\n";
+  out << "                               : saturate((fogEnd - fogDepth) / span);\n";
   out << "  }\n";
   out << "  return fog;\n";
   out << "}\n";
   out << "inline float4 dxmt9_apply_fog(float4 color, constant FfpPsConsts& ffpPs,\n";
   out << "                              float fogDepth, float vertexFog) {\n";
-  out << "  float fog = ffpPs.fogSource != 0u ? saturate(vertexFog) :\n";
+  out << "  float fog = ffpPs.fogSource == 1u ? saturate(vertexFog) :\n";
   out << "      dxmt9_compute_fog_factor(ffpPs.fogMode, fogDepth,\n";
   out << "                               ffpPs.fogStart, ffpPs.fogEnd,\n";
   out << "                               ffpPs.fogDensity);\n";

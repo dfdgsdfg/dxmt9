@@ -2,6 +2,7 @@
 // step-by-step against the formally proven Lean 4 oracle (`dxmt9-ring-lean-oracle`).
 // Requirements: R-VERIF-10.3 through R-VERIF-10.8.
 
+#include "d3d9_shared_command_ring_policy.hpp"
 #include "d3d9_shared_upload_ring.hpp"
 #include "d3d9_uma_const_ring.hpp"
 #include "dxmt9/core.hpp"
@@ -274,15 +275,16 @@ void testSharedCommandRingDifferential(LeanOracleClient& oracle) {
     for (int step = 0; step < 180; ++step) {
       const std::uint32_t op = static_cast<std::uint32_t>(rng() % 100u);
       if (op < 35u) {
-        // PE publish into real shared ring slot + header (mirrors d3d9_pe_device_recorder.cpp)
+        // PE publish into real shared ring slot + header (uses shared
+        // canPublishSharedCommandSlot predicate without GPU-retirement gate; F3).
         bool ok = false;
         const std::uint64_t prod = __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE);
-        const std::uint64_t comp = __atomic_load_n(&hdr.completedProducerSeq, __ATOMIC_ACQUIRE);
-        if (__atomic_load_n(&hdr.failStop, __ATOMIC_ACQUIRE) == 0u && hdr.slotCount >= 2u &&
-            (prod - comp) < hdr.slotCount) {
+        const std::uint32_t failStop = __atomic_load_n(&hdr.failStop, __ATOMIC_ACQUIRE);
+        if (hdr.slotCount >= 2u) {
           const std::uint32_t idx = static_cast<std::uint32_t>(prod % hdr.slotCount);
           auto& meta = hdr.slots[idx];
-          if (__atomic_load_n(&meta.state, __ATOMIC_ACQUIRE) == 0u) {
+          const std::uint32_t slotState = __atomic_load_n(&meta.state, __ATOMIC_ACQUIRE);
+          if (dxmt9::d3d9::canPublishSharedCommandSlot(failStop, hdr.slotCount, slotState)) {
             std::memcpy(ringStorage->data + static_cast<std::size_t>(idx) * kSlotCapacity,
                         validBlob.data(), validBlob.size());
             const std::uint64_t nextSeq = prod + 1u;
@@ -391,6 +393,111 @@ void testSharedCommandRingDifferential(LeanOracleClient& oracle) {
       }
     }
 
+    queue.clearSharedCommandIngestCallback();
+    queue.requestShutdown();
+  }
+
+  // Deterministic F3 regression: 2-slot ring reuses slots freed by ingest BEFORE GPU retirement.
+  {
+    auto upper = std::make_shared<CpuDirectRingDevice>();
+    auto& queue = upper->queue().directEncodeQueue();
+    dxmt9::core::AdapterInfo adapter{};
+    dxmt9::core::BackendLimits limits{};
+    dxmt9::core::PresentParameters pp{};
+    pp.backBufferWidth = 4u;
+    pp.backBufferHeight = 4u;
+    pp.backBufferFormat = dxmt9::core::Format::A8R8G8B8;
+    pp.backBufferCount = 1u;
+    pp.windowed = true;
+    auto coreDev = std::make_shared<dxmt9::core::Device>(adapter, limits, pp, 0u, upper, false);
+
+    D9CDevice device(coreDev);
+    device.directWireEnabled = true;
+
+    D9CSharedCommandRingHeader hdr{};
+    hdr.slotCount = 2u;
+    hdr.slotCapacity = kSlotCapacity;
+    std::vector<std::uint8_t> arena(2u * kSlotCapacity);
+    auto ringStorage = std::make_shared<D9CSharedCommandRingStorage>();
+    ringStorage->header = &hdr;
+    ringStorage->data = arena.data();
+    ringStorage->slotCount = 2u;
+    ringStorage->slotCapacity = kSlotCapacity;
+    device.sharedCommandRing = ringStorage;
+    queue.setSharedCommandIngestCallback(&dxmt9::d3d9::ingestSharedCommandRingFromWorker, &device,
+                                         &hdr);
+
+    const auto formatLocal = [&](const char* tag) {
+      std::ostringstream oss;
+      oss << tag << " " << __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE) << " "
+          << __atomic_load_n(&hdr.consumerSeq, __ATOMIC_ACQUIRE) << " "
+          << __atomic_load_n(&hdr.completedProducerSeq, __ATOMIC_ACQUIRE) << " "
+          << __atomic_load_n(&hdr.requestedFlushProducerSeq, __ATOMIC_ACQUIRE) << " "
+          << queue.acknowledgedSharedFlushSeqFast() << " "
+          << (__atomic_load_n(&hdr.failStop, __ATOMIC_ACQUIRE) != 0u ? 1 : 0);
+      return oss.str();
+    };
+    const auto tryPub = [&]() {
+      const std::uint64_t prod = __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE);
+      const std::uint32_t idx = static_cast<std::uint32_t>(prod % hdr.slotCount);
+      auto& meta = hdr.slots[idx];
+      if (!dxmt9::d3d9::canPublishSharedCommandSlot(
+              __atomic_load_n(&hdr.failStop, __ATOMIC_ACQUIRE), hdr.slotCount,
+              __atomic_load_n(&meta.state, __ATOMIC_ACQUIRE))) {
+        return false;
+      }
+      std::memcpy(ringStorage->data + static_cast<std::size_t>(idx) * kSlotCapacity,
+                  validBlob.data(), validBlob.size());
+      const std::uint64_t nextSeq = prod + 1u;
+      meta.byteSize = static_cast<std::uint32_t>(validBlob.size());
+      meta.recordCount = 1u;
+      meta.handleCount = 0u;
+      meta.seqToken = nextSeq;
+      meta.flags = D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY;
+      meta.producerIdentity = {};
+      __atomic_store_n(&meta.state, 1u, __ATOMIC_RELEASE);
+      __atomic_store_n(&hdr.producerSeq, nextSeq, __ATOMIC_SEQ_CST);
+      return true;
+    };
+
+    CHECK_EQ(oracle.query("cmd_init 2"), formatLocal("ok"));
+    CHECK(tryPub());
+    CHECK_EQ(oracle.query("cmd_pub"), formatLocal("ok"));
+    CHECK(tryPub());
+    CHECK_EQ(oracle.query("cmd_pub"), formatLocal("ok"));
+    CHECK(!tryPub());
+    CHECK_EQ(oracle.query("cmd_pub"), formatLocal("err"));
+    std::size_t ingested = 0u;
+    CHECK_EQ(dxmt9::d3d9::ingestPendingSharedCommandSlots(&device, false, nullptr, &ingested),
+             dxmt9::core::D3D_OK);
+    CHECK_EQ(ingested, 2u);
+    CHECK(oracle.query("cmd_adopt").rfind("ok ", 0) == 0);
+    CHECK_EQ(oracle.query("cmd_adopt"), formatLocal("ok"));
+    // Both ring slots are now Free while completedProducerSeq is still 0: 3rd publish MUST succeed!
+    CHECK_EQ(__atomic_load_n(&hdr.completedProducerSeq, __ATOMIC_ACQUIRE), 0u);
+    CHECK(tryPub());
+    CHECK_EQ(oracle.query("cmd_pub"), formatLocal("ok"));
+    CHECK_EQ(__atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE), 3u);
+    CHECK_EQ(__atomic_load_n(&hdr.consumerSeq, __ATOMIC_ACQUIRE), 2u);
+    CHECK_EQ(__atomic_load_n(&hdr.completedProducerSeq, __ATOMIC_ACQUIRE), 0u);
+    CHECK_EQ(dxmt9::d3d9::ingestPendingSharedCommandSlots(&device, false, nullptr, &ingested),
+             dxmt9::core::D3D_OK);
+    CHECK_EQ(ingested, 1u);
+    CHECK_EQ(oracle.query("cmd_adopt"), formatLocal("ok"));
+    for (int k = 0; k < 3; ++k) {
+      DirectQueueItem item;
+      CHECK(queue.dequeueNext(item, false));
+      auto* chunk = std::get_if<ValidatedWireChunk>(&item.payload);
+      CHECK(chunk != nullptr);
+      CHECK_EQ(chunk->producerSeq, static_cast<std::uint64_t>(k + 1));
+      DirectWireCompletionRecord rec;
+      CHECK(chunk->splitForCompletion(rec));
+      const std::uint64_t seqId = rec.chunkSeqId;
+      CHECK(queue.recordPendingCompletion(std::move(rec)));
+      CHECK(queue.markItemEncoded(item.fifoOrdinal));
+      CHECK(queue.advanceWaterlineAndRetire(seqId, 0u));
+      CHECK_EQ(oracle.query("cmd_finish"), formatLocal("ok"));
+    }
     queue.clearSharedCommandIngestCallback();
     queue.requestShutdown();
   }

@@ -188,17 +188,17 @@ bool anySamplerLodBiasNonzero(core::FlatDrawStateView state);
 // reads the per-draw FsVolatile immediate; fragmentAlphaTestEnabled now feeds
 // only the FfpPsConsts upload, buildFsVolatile, and encoder diagnostics.
 // resolveFragmentFog mirrors the historical
-// buildFfpPsConsts resolution exactly: RS_FOG_ENABLE gates fog entirely, the
-// table mode wins, and the vertex mode is the fallback (fogSource=1 marks the
-// vertex-fog-factor lane).
+// buildFfpPsConsts resolution: RS_FOG_ENABLE gates fog entirely, the
+// table mode wins, the vertex mode is the fallback, and when both modes are
+// NONE with RS_FOG_ENABLE=1 fogSource=1 selects the app-supplied fog factor.
 struct ResolvedFragmentFog {
   u32 fogMode = static_cast<u32>(core::FogMode::None);
-  u32 fogSource = 0;  // 1 = interpolated vertex fog factor, 0 = table/depth fog
+  u32 fogSource = 0;  // 0 = table Z-fog, 1 = vertex/app fog, 2 = table W-fog
 };
 bool fragmentAlphaTestEnabled(const core::FlatRenderStateSet& renderStates);
 ResolvedFragmentFog resolveFragmentFog(const core::FlatRenderStateSet& renderStates);
-// True iff the resolved draw state can produce a non-zero ffpPs.fogMode at
-// upload time — the coarse "could fog apply" signal the fog variant keys on.
+// True iff the resolved draw state can produce active fog (non-zero fogMode
+// or non-zero fogSource) at upload time — the coarse signal the fog variant keys on.
 bool fragmentFogCouldApply(const core::FlatRenderStateSet& renderStates);
 bool fragmentFogCouldApply(std::span<const u32> rawRenderStates);
 // D3D9 fixed-function fog applies only to FFP and ps_1_x..2_x pixel shaders,

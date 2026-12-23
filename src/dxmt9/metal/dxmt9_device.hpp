@@ -66,7 +66,15 @@ public:
 
   virtual direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept { return nullptr; }
   virtual bool drainDirectEncodeQueue() { return true; }
-  virtual bool recoverDirectEncodeQueueFromFailStop() { return drainDirectEncodeQueue(); }
+  virtual bool recoverDirectEncodeQueueFromFailStop(void (*beforeWorkerRestart)(void*) noexcept,
+                                                    void* ctx) {
+    if (!drainDirectEncodeQueue()) return false;
+    if (beforeWorkerRestart) beforeWorkerRestart(ctx);
+    return true;
+  }
+  bool recoverDirectEncodeQueueFromFailStop() {
+    return recoverDirectEncodeQueueFromFailStop(nullptr, nullptr);
+  }
   virtual void retainDeviceLivedOwner(std::shared_ptr<void>) {}
   virtual void waitGpuIdleForTeardown() noexcept {}
   virtual void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter,

@@ -1194,6 +1194,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateSurface(IDirect3DSurface9* src, 
       appendRecord(D9C_COMMAND_RECORD_UPDATE_SURFACE, kStableUpdateSurfaceCadenceBytes);
   if (SUCCEEDED(appendHr)) {
     D3D9PeMarkSurfaceAutogenDirty(dst);
+    D3D9PeMarkSurfaceExternallyWritten(dst);
   }
   return appendHr;
 }
@@ -1306,6 +1307,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateTexture(IDirect3DBaseTexture9* s
   // destination remains unchanged; the normal command bytes are also
   // left on their existing failure path.
   if (SUCCEEDED(appendHr)) {
+    D3D9PeMarkTextureExternallyWritten(dst);
   }
   if (FAILED(appendHr) || !palettizedUpdate) {
     return appendHr;
@@ -1524,6 +1526,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
       appendRecord(D9C_COMMAND_RECORD_STRETCH_RECT, kStableStretchRectCadenceBytes);
   if (SUCCEEDED(appendHr)) {
     D3D9PeMarkSurfaceAutogenDirty(dst);
+    D3D9PeMarkSurfaceExternallyWritten(dst);
   }
   return appendHr;
 }
@@ -1576,6 +1579,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ColorFill(IDirect3DSurface9* pSurf, co
       appendRecord(D9C_COMMAND_RECORD_COLOR_FILL, kStableColorFillCadenceBytes);
   if (SUCCEEDED(appendHr)) {
     D3D9PeMarkSurfaceAutogenDirty(pSurf);
+    D3D9PeMarkSurfaceExternallyWritten(pSurf);
   }
   return appendHr;
 }

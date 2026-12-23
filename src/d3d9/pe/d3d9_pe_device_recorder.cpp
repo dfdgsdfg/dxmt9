@@ -8,6 +8,7 @@
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
 #include "d3d9_pe_trace.hpp"
+#include "wire/d3d9_shared_command_ring_policy.hpp"
 #include "util_diagnostic_report.hpp"
 
 #include <algorithm>
@@ -1046,8 +1047,9 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
       const std::uint32_t idx = semanticOwner->directRingSlotIndex();
       const auto* hdr = sr->sharedCommandRingHeader.load(std::memory_order_acquire);
       if (sr->sharedCommandRingActive.load(std::memory_order_acquire) && hdr != nullptr &&
-          __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u &&
-          __atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) == 0u &&
+          dxmt9::d3d9::canPublishSharedCommandSlot(
+              __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE), sr->sharedCommandRingSlotCount,
+              __atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE)) &&
           semanticOwner->emitDirectRingSlot(semanticExact)) {
         claimedCommandSlot = idx;
         emitted = true;
@@ -1099,8 +1101,9 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
             ++sr->producerSample.slotWaits;
           }
         }
-        if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) == 0u &&
-            __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u) {
+        if (dxmt9::d3d9::canPublishSharedCommandSlot(
+                __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE), sr->sharedCommandRingSlotCount,
+                __atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE))) {
           std::byte* slotPtr = reinterpret_cast<std::byte*>(sr->sharedCommandRingData +
                                                             static_cast<std::size_t>(idx) *
                                                                 sr->sharedCommandRingSlotCapacity);

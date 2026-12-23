@@ -101,12 +101,19 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
     cachedPsUsage_ = nullptr;
     cachedShaderUsageGen_ = shaderUsageCache_.generation();
     cachedDeclSnapshot_ = {};
+    cachedDeclPreTransformed_ = false;
     cachedConsumedStreams_ = 1u;
     cachedLastDeclLayoutValid_ = false;
     cachedIbType_ = core::IndexType::UInt16;
     cachedTexLodHandles_ = {};
     cachedTexLods_ = {};
     texLodL0_ = {};
+    cachedBoundSamplerLodValidMask_ = 0u;
+    if (activeEncodeState_) {
+      activeEncodeState_->stateDirty =
+          activeEncodeState_->stateDirty | DirectDirtyMask::Samplers;
+      activeEncodeState_->dirtySamplerMask = 0xfffffu;
+    }
   }
   metal4ImpCache_.lastEnc = nullptr;
   metal4ImpCache_.lastTbl = nullptr;
@@ -1131,6 +1138,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
           payload->asyncPresentSlot, payload->asyncPresentSerial, payload->asyncPresentGeneration,
           /*ok=*/false);
     }
+    queue_.completeOrphanBlit(false);
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);
   }
@@ -1245,12 +1253,12 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       return self->constRing_.gpuAddress + off;
     };
     const Presenter::UploadBytesCallback uploadBytes{uploadPresentGammaBytes, this};
-    Presenter* presenter = queue_.lookupPresenter(desc.presentId);
+    std::shared_ptr<Presenter> presenter = queue_.lookupPresenter(desc.presentId);
     const std::uint64_t presentSrcOwningId =
         desc.sourceSurface ? resolveOwningTextureId(desc.sourceSurface) : 0u;
     const bool planForBlit =
         presentSrcOwningId != 0u &&
-        canAttemptPresentBlitMetal4(queue_.pool(), presenter, desc, desc.sourceSurface);
+        canAttemptPresentBlitMetal4(queue_.pool(), presenter.get(), desc, desc.sourceSurface);
     Presenter::Metal4PresentSync presentSync{};
     presentSync.allowBlit = planForBlit;
     CbBarrierPlan blitPlan{};
@@ -1300,8 +1308,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       presentSync.render.needsDeviceVisibility = anyFence;
     }
     const bool presentEncoded =
-        encodePresentMetal4(activeMetal4_, m4, queue_.pool(), presenter, desc, desc.sourceSurface,
-                            seq, presentSync, uploadBytes, presentOut);
+        encodePresentMetal4(activeMetal4_, m4, queue_.pool(), presenter.get(), desc,
+                            desc.sourceSurface, seq, presentSync, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u && (presentEncoded || presentOut.encoded)) {
       crossFrameLedger_.noteReadOrLoad(presentSrcOwningId, 1u);
       if (presentOut.usedMetalFx) {
@@ -1440,6 +1448,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
           payload->asyncPresentSlot, payload->asyncPresentSerial, payload->asyncPresentGeneration,
           /*ok=*/false);
     }
+    queue_.completeOrphanBlit(false);
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);
   }

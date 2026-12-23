@@ -183,12 +183,14 @@ public:
     cv_.notify_all();
   }
 
-  // Blocks presenter thread until a ready frame is available or stop is set.
+  // Blocks presenter thread until a ready frame is available while no prior
+  // frame is still presenting, or stop is set.
   bool waitUntilReadyOrStop() noexcept {
     ScopedUniqueLock lock(mutex_);
-    cv_.wait(lock.native(),
-             [this]() DXMT9_REQUIRES(mutex_) { return stopped_ || readySlot_ != kInvalidSlot; });
-    return !stopped_ && readySlot_ != kInvalidSlot;
+    cv_.wait(lock.native(), [this]() DXMT9_REQUIRES(mutex_) {
+      return stopped_ || (presentingSlot_ == kInvalidSlot && readySlot_ != kInvalidSlot);
+    });
+    return !stopped_ && presentingSlot_ == kInvalidSlot && readySlot_ != kInvalidSlot;
   }
 
   // Post-nextDrawable late-latch: atomically claims the freshest completed slot

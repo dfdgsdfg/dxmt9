@@ -614,9 +614,13 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
     info.mipmap_level_count = 1;
     info.sample_count = sc;
     info.array_length = 1;
-    // Surfaces are RT/DS attachments; storage mode is always Private on
-    // Metal 4 Apple Silicon UMA.
-    const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage);
+    // Standalone non-DS single-sample lockable surfaces (including lockable
+    // Pool::Default render targets) use Shared storage so CPU uploadSurface
+    // replaceRegion: stays coherent with GPU Blit/ColorFill/StretchRect.
+    const auto baseStorage =
+        (desc.lockable && !desc.depthStencil && sc == 1u)
+            ? metal_base::ResourceOptions::StorageModeShared
+            : convert::toResourceOptions(desc.pool, desc.usage);
     info.options =
         desc.shared ? baseStorage
                     : static_cast<metal_base::ResourceOptions>(
@@ -1349,12 +1353,14 @@ void Pool::uploadSurface(core::SurfaceHandle handle, const void* data, u32 rowPi
     return;
   }
   id<MTLTexture> tex = metal_direct::mtlTexture(metal_base::MtlTextureRef{plane0.handle});
+  const std::uint32_t rows = std::max(1u, core::formatRowCount(desc.format, h));
   if ([tex storageMode] == MTLStorageModeShared &&
-      byteSize >= static_cast<std::size_t>(rowPitch) * h) {
+      byteSize >= static_cast<std::size_t>(rowPitch) * rows) {
     [tex replaceRegion:MTLRegionMake2D(0, 0, w, h)
            mipmapLevel:0
              withBytes:src
            bytesPerRow:rowPitch];
+    updateSurfaceUndefinedAspectMask(handle, 1u, 0u);
   }
 }
 

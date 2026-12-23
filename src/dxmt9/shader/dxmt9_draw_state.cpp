@@ -71,13 +71,15 @@ ResolvedFragmentFog resolveFragmentFog(const core::FlatRenderStateSet& renderSta
 }
 
 bool fragmentFogCouldApply(const core::FlatRenderStateSet& renderStates) {
-  return resolveFragmentFog(renderStates).fogMode != static_cast<u32>(FogMode::None);
+  const auto resolved = resolveFragmentFog(renderStates);
+  return resolved.fogMode != static_cast<u32>(FogMode::None) || resolved.fogSource != 0u;
 }
 
 bool fragmentFogCouldApply(std::span<const u32> rawRenderStates) {
-  return resolveFragmentFogImpl([&](u32 key, u32 fallback) {
-           return key < rawRenderStates.size() ? rawRenderStates[key] : fallback;
-         }).fogMode != static_cast<u32>(FogMode::None);
+  const auto resolved = resolveFragmentFogImpl([&](u32 key, u32 fallback) {
+    return key < rawRenderStates.size() ? rawRenderStates[key] : fallback;
+  });
+  return resolved.fogMode != static_cast<u32>(FogMode::None) || resolved.fogSource != 0u;
 }
 
 namespace {
@@ -88,11 +90,11 @@ constexpr std::uint8_t encodeAlphaTestMode(bool enabled, u32 func) noexcept {
              : 0u;
 }
 constexpr std::uint8_t encodeFogConfig(ResolvedFragmentFog fog) noexcept {
-  const std::size_t srcIdx = fog.fogSource != 0u ? 1u : 0u;
-  if (fog.fogMode == static_cast<u32>(FogMode::None)) return 0u;
+  const std::size_t srcIdx = fog.fogSource == 1u ? 1u : 0u;
+  if (srcIdx != 0u) return 4u;
   return fog.fogMode < shaders::generated::kFogConfigTable.size()
-             ? shaders::generated::kFogConfigTable[fog.fogMode][srcIdx]
-             : (srcIdx != 0u ? 4u : 0u);
+             ? shaders::generated::kFogConfigTable[fog.fogMode][0u]
+             : 0u;
 }
 }  // namespace
 

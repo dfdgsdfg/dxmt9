@@ -34,10 +34,7 @@ bool fixtureAlphaTestEnabled(const ::dxmt9::core::RenderStateSnapshot& renderSta
 
 bool fixtureFogCouldApply(const ::dxmt9::core::RenderStateSnapshot& renderStates) {
   using namespace ::dxmt9::core;
-  if (renderStates.values.valueOr(RS_FOG_ENABLE, 0u) == 0u) return false;
-  const u32 none = static_cast<u32>(FogMode::None);
-  if (renderStates.values.valueOr(RS_FOG_TABLE_MODE, none) != none) return true;
-  return renderStates.values.valueOr(RS_FOG_FROM_VERTEX, none) != none;
+  return renderStates.values.valueOr(RS_FOG_ENABLE, 0u) != 0u;
 }
 
 }  // namespace
@@ -79,10 +76,7 @@ bool fixtureAlphaTestEnabled(const ::dxmt9::core::RenderStateSnapshot& renderSta
 
 bool fixtureFogCouldApply(const ::dxmt9::core::RenderStateSnapshot& renderStates) {
   using namespace ::dxmt9::core;
-  if (renderStates.values.valueOr(RS_FOG_ENABLE, 0u) == 0u) return false;
-  const u32 none = static_cast<u32>(FogMode::None);
-  if (renderStates.values.valueOr(RS_FOG_TABLE_MODE, none) != none) return true;
-  return renderStates.values.valueOr(RS_FOG_FROM_VERTEX, none) != none;
+  return renderStates.values.valueOr(RS_FOG_ENABLE, 0u) != 0u;
 }
 
 }  // namespace dxmt9::drawshader
@@ -106,10 +100,7 @@ bool fixtureAlphaTestEnabled(const ::dxmt9::core::RenderStateSnapshot& renderSta
 
 bool fixtureFogCouldApply(const ::dxmt9::core::RenderStateSnapshot& renderStates) {
   using namespace ::dxmt9::core;
-  if (renderStates.values.valueOr(RS_FOG_ENABLE, 0u) == 0u) return false;
-  const u32 none = static_cast<u32>(FogMode::None);
-  if (renderStates.values.valueOr(RS_FOG_TABLE_MODE, none) != none) return true;
-  return renderStates.values.valueOr(RS_FOG_FROM_VERTEX, none) != none;
+  return renderStates.values.valueOr(RS_FOG_ENABLE, 0u) != 0u;
 }
 
 }  // namespace dxmt9::translator::test

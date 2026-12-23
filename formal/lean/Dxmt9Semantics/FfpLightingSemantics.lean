@@ -192,9 +192,10 @@ def fogKindToNat : FfpFogKind → Nat
   | .exp2 => 2
   | .linear => 3
 
-/-- Exact D3D9 FFP fog precedence (`dxmt9_direct_metal_constants.cpp:316-325`):
+/-- Exact D3D9 FFP fog precedence (`dxmt9_direct_metal_constants.cpp`):
     `fogEnable = false` -> `disabled`; else `tableMode != none` -> `tableFog`;
-    else `vertexMode != none` -> `vertexFog`; else `disabled`. -/
+    else `vertexMode != none` -> `vertexFog`; else `.vertexFog .none`
+    (app-supplied vertex fog factor: `specular.a` in FFP or `oFog` in VS 1.x/2.x). -/
 def resolveFfpFogSelection (fogEnable : Bool) (rawTableMode rawVertexMode : Nat) :
     FfpFogSelection :=
   if !fogEnable then .disabled
@@ -204,7 +205,7 @@ def resolveFfpFogSelection (fogEnable : Bool) (rawTableMode rawVertexMode : Nat)
     else
       let vm := fogKindOfNat rawVertexMode
       if vm != .none then .vertexFog vm
-      else .disabled
+      else .vertexFog .none
 
 def ffpFogSelectionModeNat : FfpFogSelection → Nat
   | .disabled => 0
@@ -234,6 +235,19 @@ def evalSpotConeLinear (rho cosIn cosOut : RatQ) : RatQ :=
       else if RatQ.le RatQ.one q then RatQ.one
       else q
     else RatQ.one
+
+/-- Exact rational linear fog factor (`R4`): preserves sign of `fogEnd - fogStart`
+    for both normal (`start < end`) and inverted (`start > end`) ranges, and handles
+    degenerate `start == end` cleanly (`depth < end -> 1`, else `0`). -/
+def evalLinearFog (depth fogStart fogEnd : RatQ) : RatQ :=
+  let span := RatQ.sub fogEnd fogStart
+  if hZero : span.num = 0 then
+    if RatQ.le fogEnd depth then RatQ.zero else RatQ.one
+  else
+    let q := RatQ.divPos (RatQ.sub fogEnd depth) span hZero
+    if RatQ.le q RatQ.zero then RatQ.zero
+    else if RatQ.le RatQ.one q then RatQ.one
+    else q
 
 /-- Safe 3D half-vector check: detects opposite `lightVec = -eyeVec` (sum = 0)
     where raw `normalize(0)` produces `NaN`, falling back to unit `(0, 0, 1)`. -/
@@ -449,7 +463,9 @@ theorem ffp_clip_plane_covector_invariance
 
 /-- **R-VERIF-32.3**: Exhaustive FFP fog precedence over `Bool × Fin 5 × Fin 5`:
     `fogEnable = false` always disables fog; table fog strictly dominates vertex fog;
-    `fogSource = 1` iff `vertexFog` is selected. -/
+    when `fogEnable = true` and both modes are none, `.vertexFog .none` selects the
+    app-supplied fog factor (`fogMode = 0, fogSource = 1`); `fogSource = 1` iff
+    `vertexFog` is selected. -/
 theorem ffp_fog_precedence_exact :
     (∀ tm vm : Fin 5,
       resolveFfpFogSelection false tm.val vm.val = .disabled ∧
@@ -459,8 +475,54 @@ theorem ffp_fog_precedence_exact :
       ffpFogSelectionSourceNat (resolveFfpFogSelection true tm.val vm.val) = 0) ∧
     (∀ vm : Fin 5, vm.val ≥ 1 ∧ vm.val ≤ 3 →
       resolveFfpFogSelection true 0 vm.val = .vertexFog (fogKindOfNat vm.val) ∧
-      ffpFogSelectionSourceNat (resolveFfpFogSelection true 0 vm.val) = 1) := by
+      ffpFogSelectionSourceNat (resolveFfpFogSelection true 0 vm.val) = 1) ∧
+    (∀ tm vm : Fin 5, fogKindOfNat tm.val = .none → fogKindOfNat vm.val = .none →
+      resolveFfpFogSelection true tm.val vm.val = .vertexFog .none ∧
+      ffpFogSelectionModeNat (resolveFfpFogSelection true tm.val vm.val) = 0 ∧
+      ffpFogSelectionSourceNat (resolveFfpFogSelection true tm.val vm.val) = 1) := by
   decide
+
+/-- **R-VERIF-32.3 (R4)**: Linear fog preserves denominator sign for inverted ranges
+    (`start > end`), handles degenerate `start == end` without dividing by zero,
+    and is universally bounded in `[0, 1]`. -/
+theorem ffp_linear_fog_sign_and_bounds :
+    RatQ.eqv (evalLinearFog (RatQ.mk 1 2 (by decide)) RatQ.zero RatQ.one)
+      (RatQ.mk 1 2 (by decide)) ∧
+    RatQ.eqv (evalLinearFog (RatQ.mk 1 2 (by decide)) RatQ.one RatQ.zero)
+      (RatQ.mk 1 2 (by decide)) ∧
+    RatQ.eqv (evalLinearFog (RatQ.mk 1 4 (by decide)) RatQ.one RatQ.zero)
+      (RatQ.mk 1 4 (by decide)) ∧
+    evalLinearFog (RatQ.mk 1 4 (by decide)) (RatQ.mk 1 2 (by decide)) (RatQ.mk 1 2 (by decide)) =
+      RatQ.one ∧
+    evalLinearFog (RatQ.mk 1 2 (by decide)) (RatQ.mk 1 2 (by decide)) (RatQ.mk 1 2 (by decide)) =
+      RatQ.zero ∧
+    evalLinearFog (RatQ.mk 3 4 (by decide)) (RatQ.mk 1 2 (by decide)) (RatQ.mk 1 2 (by decide)) =
+      RatQ.zero ∧
+    (∀ d s e : RatQ,
+      RatQ.le RatQ.zero (evalLinearFog d s e) ∧
+      RatQ.le (evalLinearFog d s e) RatQ.one) := by
+  refine ⟨by unfold RatQ.eqv; decide, by unfold RatQ.eqv; decide, by unfold RatQ.eqv; decide,
+          rfl, rfl, rfl, ?_⟩
+  intro d s e
+  unfold evalLinearFog
+  by_cases h0 : (RatQ.sub e s).num = 0
+  · simp only [h0, ↓reduceDIte]
+    split <;> exact ⟨by decide, by decide⟩
+  · simp only [h0, ↓reduceDIte]
+    have hClamp : ∀ q : RatQ,
+        RatQ.le RatQ.zero (if RatQ.le q RatQ.zero then RatQ.zero else if RatQ.le RatQ.one q then RatQ.one else q) ∧
+        RatQ.le (if RatQ.le q RatQ.zero then RatQ.zero else if RatQ.le RatQ.one q then RatQ.one else q) RatQ.one := by
+      intro q
+      by_cases hq0 : RatQ.le q RatQ.zero
+      · simp only [hq0, ↓reduceIte]; exact ⟨by decide, by decide⟩
+      · simp only [hq0, ↓reduceIte]
+        by_cases hq1 : RatQ.le RatQ.one q
+        · simp only [hq1, ↓reduceIte]; exact ⟨by decide, by decide⟩
+        · simp only [hq1, ↓reduceIte]
+          constructor
+          · dsimp only [RatQ.le, RatQ.zero, RatQ.ofInt] at hq0 ⊢; omega
+          · dsimp only [RatQ.le, RatQ.one, RatQ.ofInt] at hq1 ⊢; omega
+    exact hClamp _
 
 /-- **R-VERIF-32.4 (1)**: Exact spotlight cone clamping bounds over `RatQ`:
     outside outer cone (`rho ≤ cosOut`) → `0`; inside inner cone (`rho ≥ cosIn > cosOut`) → `1`;

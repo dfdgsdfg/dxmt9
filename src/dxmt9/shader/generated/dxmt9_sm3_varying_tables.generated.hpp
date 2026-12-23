@@ -95,7 +95,7 @@ inline constexpr std::array<std::array<std::uint8_t, 10>, 2> kAlphaTestModeTable
 
 // Encoded FFP fog config table [fogMode][fogSource != 0] (R-VERIF-19.4).
 inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{
-    {{0u, 0u}},
+    {{0u, 4u}},
     {{1u, 4u}},
     {{2u, 4u}},
     {{3u, 4u}},

@@ -319,7 +319,22 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
   return out;
 }
 
-state::FfpPsConsts ffpPixelConstants(const DirectEncodeState& s) {
+namespace {
+
+bool isProjectionOrthogonalOrUnset(const D9CMatrix& proj) noexcept {
+  // Standard D3D9 orthogonal projection has last column (0, 0, 0, 1).
+  // Also treat an all-zero uninitialized matrix (used by unit tests
+  // constructing default DirectEncodeState{}) as orthogonal / Z-fog.
+  const bool isOrtho =
+      (proj.m[3] == 0.0f && proj.m[7] == 0.0f && proj.m[11] == 0.0f && proj.m[15] == 1.0f);
+  const bool isZero =
+      (proj.m[3] == 0.0f && proj.m[7] == 0.0f && proj.m[11] == 0.0f && proj.m[15] == 0.0f);
+  return isOrtho || isZero;
+}
+
+}  // namespace
+
+state::FfpPsConsts ffpPixelConstants(const DirectEncodeState& s, bool preTransformed) {
   state::FfpPsConsts out;
   out.textureFactor = argb(s.renderStates[RS_TEXTURE_FACTOR]);
   out.alphaTestEnable = !debug::disableAlphaTest() && (s.renderStates[RS_ALPHA_TEST_ENABLE] != 0u);
@@ -333,8 +348,12 @@ state::FfpPsConsts ffpPixelConstants(const DirectEncodeState& s) {
                    out.fogSource = 0u;
                  },
                  [&](shaders::generated::FfpTableFog f) {
+                   const bool useWFog =
+                       !preTransformed &&
+                       !isProjectionOrthogonalOrUnset(
+                           s.transforms[DirectEncodeState::kTransformProjection]);
                    out.fogMode = static_cast<u32>(f.mode);
-                   out.fogSource = 0u;
+                   out.fogSource = useWFog ? 2u : 0u;
                  },
                  [&](shaders::generated::FfpVertexFog f) {
                    out.fogMode = static_cast<u32>(f.mode);

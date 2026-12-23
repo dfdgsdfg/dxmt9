@@ -737,6 +737,24 @@ void testStateBlockSemanticsDifferential(const std::string& oraclePath,
   for (unsigned k = 0u; k < 16u; ++k) {
     cmds.push_back("SB_DEF_SAMP 0 " + std::to_string(k));
   }
+  // 8) StateBlock capture/apply transition replay (F6: PeStateBlockValues)
+  struct CaptureApplyCase {
+    unsigned disp;
+    unsigned key;
+    unsigned capVal;
+    unsigned mutVal;
+  };
+  const std::array<CaptureApplyCase, 5> capApplyCases{{
+      {2u, 168u, 15u, 3u},  // D3DSBT_PIXELSTATE (2) tracks COLORWRITEENABLE (168)
+      {2u, 137u, 1u, 0u},   // D3DSBT_PIXELSTATE (2) ignores LIGHTING (137)
+      {3u, 137u, 1u, 0u},   // D3DSBT_VERTEXSTATE (3) tracks LIGHTING (137)
+      {3u, 168u, 15u, 3u},  // D3DSBT_VERTEXSTATE (3) ignores COLORWRITEENABLE (168)
+      {1u, 168u, 15u, 3u},  // D3DSBT_ALL (1) tracks all keys
+  }};
+  for (const auto& c : capApplyCases) {
+    cmds.push_back("SB_CAPTURE_APPLY " + std::to_string(c.disp) + " " + std::to_string(c.key) +
+                   " " + std::to_string(c.capVal) + " " + std::to_string(c.mutVal));
+  }
 
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
@@ -800,6 +818,17 @@ void testStateBlockSemanticsDifferential(const std::string& oraclePath,
     unsigned long long expVal = 0;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expVal), 1);
     CHECK_EQ(dxmt9::d3d9::defaultSamplerStateValue(0u, k), static_cast<std::uint32_t>(expVal));
+  }
+  for (const auto& c : capApplyCases) {
+    unsigned expRestored = 999u, expTracked = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &expRestored, &expTracked), 2);
+    const auto disp = c.disp == 2u   ? StateBlockCaptureDisposition::PixelState
+                      : c.disp == 3u ? StateBlockCaptureDisposition::VertexState
+                                     : StateBlockCaptureDisposition::All;
+    const bool tracked = stateBlockRenderStateSelected(disp, c.key);
+    const unsigned restored = tracked ? c.capVal : c.mutVal;
+    CHECK_EQ(tracked ? 1u : 0u, expTracked);
+    CHECK_EQ(restored, expRestored);
   }
   CHECK_EQ(idx, responses.size());
 }

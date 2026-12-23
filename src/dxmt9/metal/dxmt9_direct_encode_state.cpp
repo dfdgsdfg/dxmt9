@@ -1004,7 +1004,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           if (apply) {
             transforms[v.state] = v.matrix;
             xformChanged = true;
-            dirty = dirty | D::FfpVs;
+            dirty = dirty | (v.state == kTransformProjection ? (D::FfpVs | D::FfpPs) : D::FfpVs);
           }
         }
         if (xformChanged) {

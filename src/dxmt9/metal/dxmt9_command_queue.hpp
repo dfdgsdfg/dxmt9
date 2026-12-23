@@ -129,7 +129,8 @@ public:
     return sharedConstRingEpoch_.load(std::memory_order_acquire);
   }
   bool drainDirectEncodeQueue();
-  bool recoverDirectEncodeQueueFromFailStop();
+  bool recoverDirectEncodeQueueFromFailStop(void (*beforeWorkerRestart)(void*) noexcept = nullptr,
+                                            void* ctx = nullptr);
   void resetDirectEncodeState() { resetDirectEncodeState({}); }
   void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults);
   void runDirectWireEncodeLoop();
@@ -211,9 +212,9 @@ public:
   void endWsiQuiescence() noexcept;
   void requestSchedulingStopLocked() noexcept;
 
-  core::PresentId registerPresenter(Presenter*) noexcept;
+  core::PresentId registerPresenter(std::shared_ptr<Presenter>) noexcept;
   void unregisterPresenter(core::PresentId) noexcept;
-  Presenter* lookupPresenter(core::PresentId) const;
+  std::shared_ptr<Presenter> lookupPresenter(core::PresentId) const;
 
   void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter draw,
                               direct_wire::DirectQueryIssueAdapter query,
@@ -351,7 +352,7 @@ private:
   std::thread directEncodeThread_;
 
   struct PresenterSlot {
-    Presenter* presenter = nullptr;
+    std::shared_ptr<Presenter> presenter{};
     std::uint32_t generation = 0;
     std::int32_t nextFree = -1;
   };

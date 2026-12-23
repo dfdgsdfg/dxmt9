@@ -1467,12 +1467,16 @@ bool DirectEncodeQueue::resetAfterFailStop() {
   if (!failStopAtomic_.load(std::memory_order_acquire)) {
     return true;
   }
+  const std::uint64_t lastOrd = lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire);
+  const std::uint64_t lastSeq = lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
   for (std::size_t i = 0u; i < kSpscRingCapacity; ++i) {
-    spscRing_[i].item.reset();
-    spscRing_[i].seq.store(i, std::memory_order_relaxed);
+    const std::uint64_t pos = lastOrd + i;
+    auto& slot = spscRing_[static_cast<std::size_t>(pos & kSpscRingMask)];
+    slot.item.reset();
+    slot.seq.store(pos, std::memory_order_relaxed);
   }
-  spscHead_.store(0u, std::memory_order_release);
-  spscTail_.store(0u, std::memory_order_release);
+  spscHead_.store(lastOrd, std::memory_order_release);
+  spscTail_.store(lastOrd, std::memory_order_release);
   for (std::size_t i = 0u; i < kPendingRingCapacity; ++i) {
     pendingRing_[i].rec.reset();
     pendingRing_[i].chunkSeqId.store(0u, std::memory_order_relaxed);
@@ -1487,9 +1491,7 @@ bool DirectEncodeQueue::resetAfterFailStop() {
   fastPendingCountAtomic_.store(0u, std::memory_order_release);
   queuedBytesAtomic_.store(0u, std::memory_order_release);
   failedSeqIdAtomic_.store(0u, std::memory_order_release);
-  const std::uint64_t lastOrd = lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire);
-  const std::uint64_t lastSeq = lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
-  executingOrdinalAtomic_.store(lastOrd, std::memory_order_release);
+  executingOrdinalAtomic_.store(0u, std::memory_order_release);
   nextExecuteOrdinalAtomic_.store(lastOrd + 1u, std::memory_order_release);
   encodedOrdinalAtomic_.store(lastOrd, std::memory_order_release);
   completedSeqAtomic_.store(lastSeq, std::memory_order_release);

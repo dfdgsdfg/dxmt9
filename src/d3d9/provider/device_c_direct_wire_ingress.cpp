@@ -1,6 +1,7 @@
 #include "device_c_provider.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "config/config.hpp"
+#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 #include <cstdlib>
 #include <limits>
 #include <mutex>
@@ -376,6 +377,8 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
   std::vector<std::uint32_t> heapUploadRecs;
   std::size_t uploadRecCount = 0u;
   std::vector<std::uint32_t> readbackRecs;
+  std::vector<std::uint32_t> updateTextureRecs;
+  std::vector<std::uint32_t> updateSurfaceRecs;
   if (!skipRecordScan) {
     const std::uint32_t recTotal = static_cast<std::uint32_t>(view.records.size());
     for (std::uint32_t ri = 0u; ri < recTotal; ++ri) {
@@ -386,6 +389,10 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
       } else if (type == D9C_COMMAND_RECORD_READBACK) {
         candidate.hasReadback = true;
         readbackRecs.push_back(ri);
+      } else if (type == D9C_COMMAND_RECORD_UPDATE_TEXTURE) {
+        updateTextureRecs.push_back(ri);
+      } else if (type == D9C_COMMAND_RECORD_UPDATE_SURFACE) {
+        updateSurfaceRecs.push_back(ri);
       } else if (type == D9C_COMMAND_RECORD_QUERY_ISSUE) {
         if (outQueryIssues) {
           if (queryRecCount < stackQueryRecs.size() && heapQueryRecs.empty()) {
@@ -690,6 +697,87 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
       auto* dstSurf = static_cast<D9CSurface*>(objects[dstIdx]);
       if (dstSurf && dstSurf->obj) {
         readbackDevice->pendingReadbackDestinations.push_back(dstSurf->obj);
+      }
+    }
+  }
+  if (direct && (!updateTextureRecs.empty() || !updateSurfaceRecs.empty())) {
+    for (const std::uint32_t ri : updateTextureRecs) {
+      const auto& record = view.records[ri];
+      if (record.payloadSize < sizeof(D9CCommandChunkWireUpdateTexture) ||
+          record.payloadOffset > view.payloadArena.size() ||
+          record.payloadSize > view.payloadArena.size() - record.payloadOffset) {
+        continue;
+      }
+      D9CCommandChunkWireUpdateTexture w{};
+      std::memcpy(&w, view.payloadArena.data() + record.payloadOffset, sizeof(w));
+      const auto dstIdx = static_cast<std::size_t>(w.dstHandleIndex);
+      if (dstIdx >= view.handles.size() ||
+          view.handles[dstIdx].kind != D9C_CHUNK_HANDLE_KIND_TEXTURE || !objects[dstIdx]) {
+        continue;
+      }
+      auto* dstTex = static_cast<D9CTexture*>(objects[dstIdx]);
+      if (!dstTex->obj) continue;
+      bool markedPlan = false;
+      const auto srcIdx = static_cast<std::size_t>(w.srcHandleIndex);
+      if (srcIdx < view.handles.size() &&
+          view.handles[srcIdx].kind == D9C_CHUNK_HANDLE_KIND_TEXTURE && objects[srcIdx]) {
+        auto* srcTex = static_cast<D9CTexture*>(objects[srcIdx]);
+        if (srcTex->obj) {
+          const auto& sDesc = srcTex->obj->desc();
+          const auto& dDesc = dstTex->obj->desc();
+          const std::uint32_t srcFaces = sDesc.type == core::TextureType::Cube ? 6u : 1u;
+          const std::uint32_t dstFaces = dDesc.type == core::TextureType::Cube ? 6u : 1u;
+          const std::uint32_t srcLevels =
+              std::max(1u, srcTex->obj->subresourceCount() / srcFaces);
+          const std::uint32_t dstLevels =
+              std::max(1u, dstTex->obj->subresourceCount() / dstFaces);
+          if (const auto mipPlan = dxmt9::d3d9::generated::resolveUpdateTextureMipPlan(
+                  sDesc.width, sDesc.height, std::max(1u, sDesc.depth), srcLevels, dDesc.width,
+                  dDesc.height, std::max(1u, dDesc.depth), dstLevels)) {
+            for (std::uint32_t face = 0u; face < std::min(srcFaces, dstFaces); ++face) {
+              for (std::uint32_t m = 0u; m < mipPlan->copyLevels; ++m) {
+                const std::uint32_t dstSub = face * dstLevels + mipPlan->dstBase + m;
+                dstTex->obj->markExternalGpuUpload(dstSub);
+                if (dstSub < 64u) {
+                  dstTex->writtenLevelMask.fetch_or(1ull << dstSub, std::memory_order_release);
+                }
+              }
+            }
+            markedPlan = true;
+          }
+        }
+      }
+      if (!markedPlan) {
+        const std::uint32_t totalSubs = dstTex->obj->subresourceCount();
+        for (std::uint32_t sub = 0u; sub < totalSubs; ++sub) {
+          dstTex->obj->markExternalGpuUpload(sub);
+          if (sub < 64u) {
+            dstTex->writtenLevelMask.fetch_or(1ull << sub, std::memory_order_release);
+          }
+        }
+      }
+    }
+    for (const std::uint32_t ri : updateSurfaceRecs) {
+      const auto& record = view.records[ri];
+      if (record.payloadSize < sizeof(D9CCommandChunkWireUpdateSurface) ||
+          record.payloadOffset > view.payloadArena.size() ||
+          record.payloadSize > view.payloadArena.size() - record.payloadOffset) {
+        continue;
+      }
+      D9CCommandChunkWireUpdateSurface w{};
+      std::memcpy(&w, view.payloadArena.data() + record.payloadOffset, sizeof(w));
+      const auto dstIdx = static_cast<std::size_t>(w.dstHandleIndex);
+      if (dstIdx >= view.handles.size() ||
+          view.handles[dstIdx].kind != D9C_CHUNK_HANDLE_KIND_SURFACE || !objects[dstIdx]) {
+        continue;
+      }
+      auto* dstSurf = static_cast<D9CSurface*>(objects[dstIdx]);
+      if (dstSurf->ownerTex && dstSurf->ownerTex->obj) {
+        dstSurf->ownerTex->obj->markExternalGpuUpload(dstSurf->ownerLevel);
+        if (dstSurf->ownerLevel < 64u) {
+          dstSurf->ownerTex->writtenLevelMask.fetch_or(1ull << dstSurf->ownerLevel,
+                                                       std::memory_order_release);
+        }
       }
     }
   }
@@ -1124,6 +1212,17 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
       nullptr, &observedPresentOrd, &device->lastAdmittedReadbackSeqId);
   return hr;
 }
+void resetDeferredSharedCommandIngest(D9CDevice* device) noexcept {
+  if (!device) return;
+  if (auto deferred = std::static_pointer_cast<DeferredSharedCommandIngestState>(
+          std::move(device->deferredSharedCommandIngest))) {
+    if (!deferred->touchedWarmSlots.empty()) {
+      device->warmPinCache.finishCapture(deferred->touchedWarmSlots, 0u, false);
+      deferred->touchedWarmSlots.clear();
+    }
+  }
+}
+
 std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
                                              std::uint64_t* outPresentOrdinal,
                                              std::size_t* outIngestedCount) noexcept {
@@ -1153,13 +1252,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     }
   };
   auto dropDeferredOnFailStop = [&]() noexcept {
-    if (auto deferred = std::static_pointer_cast<DeferredSharedCommandIngestState>(
-            std::move(device->deferredSharedCommandIngest))) {
-      if (!deferred->touchedWarmSlots.empty()) {
-        device->warmPinCache.finishCapture(deferred->touchedWarmSlots, 0u, false);
-        deferred->touchedWarmSlots.clear();
-      }
-    }
+    resetDeferredSharedCommandIngest(device);
   };
   for (;;) {
     if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||

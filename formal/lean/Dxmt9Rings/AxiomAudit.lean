@@ -11,6 +11,8 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 -- R-VERIF-10.3: Shared Command Ring
 #print axioms Dxmt9Rings.CommandRing.inv_init
 #print axioms Dxmt9Rings.CommandRing.fifo_refinement
+#print axioms Dxmt9Rings.CommandRing.retired_refines_observed
+#print axioms Dxmt9Rings.CommandRing.slot_reuse_before_gpu_retirement_witness
 #print axioms Dxmt9Rings.CommandRing.failstop_absorbing_publish
 #print axioms Dxmt9Rings.CommandRing.failstop_absorbing_adopt
 #print axioms Dxmt9Rings.CommandRing.no_overwrite_live_slot
@@ -30,6 +32,15 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.UploadRing.tracker_deferred_monotone
 #print axioms Dxmt9Rings.UploadRing.tracker_no_advance_past_deferred
 #print axioms Dxmt9Rings.UploadRing.tracker_catchup_when_drained
+#print axioms Dxmt9Rings.UploadRing.trackerInv_init
+#print axioms Dxmt9Rings.UploadRing.trackerRefines_init
+#print axioms Dxmt9Rings.UploadRing.trackerRefines_preserved_note
+#print axioms Dxmt9Rings.UploadRing.trackerInv_preserved_note
+#print axioms Dxmt9Rings.UploadRing.trackerRefines_preserved_nonDeferred
+#print axioms Dxmt9Rings.UploadRing.trackerInv_preserved_nonDeferred
+#print axioms Dxmt9Rings.UploadRing.trackerRefines_preserved_deferred
+#print axioms Dxmt9Rings.UploadRing.trackerInv_preserved_deferred
+#print axioms Dxmt9Rings.UploadRing.out_of_order_completeDeferred_overtakes
 
 -- R-VERIF-10.5: UMA Constant & UP Ring
 #print axioms Dxmt9Rings.UmaConstRing.umaAlloc_aligned_waterline_safe

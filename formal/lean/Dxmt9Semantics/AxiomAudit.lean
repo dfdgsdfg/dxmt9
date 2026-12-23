@@ -201,6 +201,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.FfpLighting.ffp_clip_min_collapse_exact
 #print axioms Dxmt9Semantics.FfpLighting.ffp_clip_plane_covector_invariance
 #print axioms Dxmt9Semantics.FfpLighting.ffp_fog_precedence_exact
+#print axioms Dxmt9Semantics.FfpLighting.ffp_linear_fog_sign_and_bounds
 #print axioms Dxmt9Semantics.FfpLighting.ffp_spot_cone_bounds
 #print axioms Dxmt9Semantics.FfpLighting.ffp_safe_half_vector_nonzero
 #print axioms Dxmt9Semantics.FfpLighting.planLightEnable_preserves_nodup

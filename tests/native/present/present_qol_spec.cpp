@@ -4,11 +4,14 @@
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
+#include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -234,6 +237,39 @@ void testAsyncLatestFrameRingAndJitPacer() {
   check(!ring.claimFreshestReady(ls2, lg2).has_value(),
         "late frame 1 must be discarded after frame 2 published");
   check(ring.presentedCount() == 1u, "presentedCount must equal 1");
+
+  // F1 regression: waitUntilReadyOrStop() must NOT wake while a prior slot is
+  // still Presenting even when a newer slot is ReadyLatest.
+  {
+    std::uint64_t fa = 0, ga = 0, fb = 0, gb = 0;
+    const auto slotA = ring.acquireFreeSlot(fa, ga);
+    const auto slotB = ring.acquireFreeSlot(fb, gb);
+    check(slotA.has_value() && slotB.has_value(), "F1 acquire A/B");
+    ring.markSubmitted(*slotA);
+    ring.markSubmitted(*slotB);
+    ring.completeSubmitted(*slotA, fa, ga, true);
+    std::uint64_t ca = 0, cga = 0;
+    const auto claimedA = ring.claimFreshestReady(ca, cga);
+    check(claimedA.has_value() && *claimedA == *slotA, "F1 claim A");
+    ring.completeSubmitted(*slotB, fb, gb, true);
+    std::atomic<bool> woke{false};
+    std::atomic<bool> waitResult{false};
+    std::thread waiter([&] {
+      waitResult.store(ring.waitUntilReadyOrStop(), std::memory_order_release);
+      woke.store(true, std::memory_order_release);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    check(!woke.load(std::memory_order_acquire),
+          "F1 waitUntilReadyOrStop must block while slot A is still Presenting");
+    ring.finishPresenting(*claimedA);
+    waiter.join();
+    check(woke.load(std::memory_order_acquire) && waitResult.load(std::memory_order_acquire),
+          "F1 waitUntilReadyOrStop must wake once slot A finishes Presenting");
+    std::uint64_t cb = 0, cgb = 0;
+    const auto claimedB = ring.claimFreshestReady(cb, cgb);
+    check(claimedB.has_value() && *claimedB == *slotB, "F1 claim B after A finishes");
+    ring.finishPresenting(*claimedB);
+  }
 
   // Supersession test: frame 4 supersedes frame 3 before latch.
   std::uint64_t s3 = 0, g3 = 0, s4 = 0, g4 = 0;

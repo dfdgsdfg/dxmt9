@@ -465,11 +465,14 @@ public:
   std::shared_ptr<dxmt9::HeadlessPresentOutput> headlessPresentOutput() const noexcept;
 
 private:
-  std::unique_ptr<dxmt9::Presenter> makeWindowPresenter(
+  std::shared_ptr<dxmt9::Presenter> makeWindowPresenter(
       u32 protocol, u64 hwnd, u64 layerToken, HResult& failure,
       std::shared_ptr<dxmt9::HeadlessPresentOutput>* outHeadless = nullptr) const noexcept;
   std::shared_ptr<dxmt9::Device> lockUpperDevice() const noexcept;
-  void unregisterPresenter() DXMT9_REQUIRES(wsiMutex_);
+  void unregisterPresenter(
+      std::shared_ptr<dxmt9::Presenter>* outDropped = nullptr,
+      std::shared_ptr<dxmt9::HeadlessPresentOutput>* outDroppedHeadless = nullptr)
+      DXMT9_REQUIRES(wsiMutex_);
 
   std::weak_ptr<Device> owner_;
   // Kept separately so SwapChain member destruction can unregister before
@@ -480,8 +483,11 @@ private:
   PresentParameters params_{};
   std::vector<std::shared_ptr<Surface>> backBuffers_;
   std::shared_ptr<Surface> depthStencilSurface_;
-  mutable std::mutex wsiMutex_;
-  std::unique_ptr<dxmt9::Presenter> presenter_ DXMT9_GUARDED_BY(wsiMutex_){};
+  // Serializes WSI transitions without blocking encode-worker snapshotPresentId()
+  // calls on wsiMutex_ while beginWsiQuiescence() drains the queue (C6).
+  mutable std::mutex wsiTransitionMutex_;
+  mutable std::mutex wsiMutex_ DXMT9_ACQUIRED_AFTER(wsiTransitionMutex_);
+  std::shared_ptr<dxmt9::Presenter> presenter_ DXMT9_GUARDED_BY(wsiMutex_){};
   std::shared_ptr<dxmt9::HeadlessPresentOutput> headlessOutput_ DXMT9_GUARDED_BY(wsiMutex_){};
   PresentId presentId_ DXMT9_GUARDED_BY(wsiMutex_){};
   u32 wsiProtocol_ DXMT9_GUARDED_BY(wsiMutex_) = 0u;

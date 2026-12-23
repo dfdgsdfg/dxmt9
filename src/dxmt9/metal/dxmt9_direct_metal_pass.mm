@@ -684,22 +684,11 @@ std::uint8_t MetalDirectBackendOps::resolveSurfaceCrossFrameDiscardMask(
   if (!surface || passLoweringMode_ != PassLoweringMode::Tbdr) return 0u;
   const auto* s = findCachedSurface(surface.value);
   if (!s) return 0u;
-  std::uint8_t mask =
-      (s->desc.depthStencil && s->desc.discardable) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
-  // CrossFrameTransientLedger tracks per-owning-texture history, not per-mip/per-face.
-  // Exclude multi-mip and cubemap/volume textures so clearing one face/mip can never
-  // authorize store-elision on sibling faces/mips read in a later frame.
-  if (s->aliasTexture) {
-    if (const auto* t = findCachedTexture(s->aliasTexture.value)) {
-      if (t->desc.levels > 1u || t->desc.type != core::TextureType::TwoD) {
-        return mask;
-      }
-    }
-  }
-  const std::uint64_t owningId = resolveOwningTextureId(surface);
-  mask |= crossFrameLedger_.eligibleDiscardMask(owningId, /*allowColor=*/!s->desc.depthStencil,
-                                                /*allowDepthStencil=*/s->desc.depthStencil);
-  return mask;
+  // Authorize cross-chunk/present store elision only from explicit D3D9
+  // discardability, never from speculative multi-frame clear-first history
+  // (R1: a non-discardable depth/color surface cleared in frames 1..N-1 may
+  // legitimately be read before clear in frame N+1).
+  return (s->desc.depthStencil && s->desc.discardable) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
 }
 
 bool MetalDirectBackendOps::resolveSampledTextureIsWritable(core::Handle tex) const {

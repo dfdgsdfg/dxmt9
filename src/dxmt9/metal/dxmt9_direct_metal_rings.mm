@@ -367,6 +367,7 @@ void MetalDirectBackendOps::retireCbRingSpans(std::uint64_t committedSeq, bool t
   }
   hasBoundFfpVs_ = false;
   hasBoundFfpPs_ = false;
+  lastFfpPsPreTransformed_ = false;
   hasBoundLodBias_ = false;
   hasBoundVsVolatile_ = false;
   hasBoundFsVolatile_ = false;

@@ -67,4 +67,6 @@ std::int32_t waitForSharedCommandRingIngested(D9CDevice* device,
 
 bool ingestSharedCommandRingFromWorker(void* ctx) noexcept;
 
+void resetDeferredSharedCommandIngest(D9CDevice* device) noexcept;
+
 }  // namespace dxmt9::d3d9

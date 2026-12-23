@@ -372,7 +372,7 @@ using FfpFogSelection = std::variant<FfpFogDisabled, FfpTableFog, FfpVertexFog>;
       if ((vm_1) != (FfpFogKind::None)) {
         return FfpVertexFog{static_cast<FfpFogKind>(vm_1)};
       } else {
-        return FfpFogDisabled{};
+        return FfpVertexFog{static_cast<FfpFogKind>(FfpFogKind::None)};
       }
     }
   }

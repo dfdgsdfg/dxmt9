@@ -236,6 +236,226 @@ structure TrackerInv (t : TrackerState) : Prop where
     t.maxCompletedDeferred < t.maxNotedDeferred →
       t.publishedCursor ≤ t.maxCompletedDeferred ∨ t.publishedCursor < t.maxNotedDeferred
 
+/-- Refinement coupling `TrackerState` to the ghost list `inFlight` of
+    unretired deferred upload cursors under the monotonic-note / FIFO-waterline
+    retirement caller precondition (`R-VERIF-10.4` / `F4`). -/
+structure TrackerRefines (t : TrackerState) (inFlight : List Nat) : Prop where
+  inv : TrackerInv t
+  inFlightAboveDone : ∀ d ∈ inFlight, t.maxCompletedDeferred < d
+  inFlightLeNoted : ∀ d ∈ inFlight, d ≤ t.maxNotedDeferred
+  notedWitness : t.maxCompletedDeferred < t.maxNotedDeferred → t.maxNotedDeferred ∈ inFlight
+  emptyIffDrained : inFlight = [] ↔ t.maxCompletedDeferred = t.maxNotedDeferred
+  neverOvertake : ∀ d ∈ inFlight, t.publishedCursor < d
+
+theorem trackerInv_init : TrackerInv {} where
+  doneLeNoted := Nat.le_refl 0
+  pubSafeWhenDeferredInFlight := fun h => absurd h (Nat.lt_irrefl 0)
+
+theorem trackerRefines_init : TrackerRefines {} [] where
+  inv := trackerInv_init
+  inFlightAboveDone := fun _ hd => by cases hd
+  inFlightLeNoted := fun _ hd => by cases hd
+  notedWitness := fun h => absurd h (Nat.lt_irrefl 0)
+  emptyIffDrained := ⟨fun _ => rfl, fun _ => rfl⟩
+  neverOvertake := fun _ hd => by cases hd
+
+/-- `noteDeferred` preserves `TrackerRefines` under monotonic caller precondition
+    `t.maxNotedDeferred < c ∧ t.publishedCursor < c`. -/
+theorem trackerRefines_preserved_note {t : TrackerState} {inFlight : List Nat} {c : Nat}
+    (hRef : TrackerRefines t inFlight)
+    (hAboveNoted : t.maxNotedDeferred < c)
+    (hAbovePub : t.publishedCursor < c) :
+    TrackerRefines (noteDeferred t c) (c :: inFlight) := by
+  have hNotLe : ¬ c ≤ t.publishedCursor := by omega
+  have hDoneLtC : t.maxCompletedDeferred < c := by
+    have := hRef.inv.doneLeNoted; omega
+  have hMaxEq : max t.maxNotedDeferred c = c := by omega
+  unfold noteDeferred
+  simp only [hNotLe, ↓reduceIte]
+  refine
+    { inv :=
+        { doneLeNoted := by dsimp only; omega
+          pubSafeWhenDeferredInFlight := fun _ => Or.inr (by dsimp only; omega) }
+      inFlightAboveDone := fun d hd => by
+        dsimp only
+        rcases List.mem_cons.mp hd with rfl | hMem
+        · exact hDoneLtC
+        · exact hRef.inFlightAboveDone d hMem
+      inFlightLeNoted := fun d hd => by
+        dsimp only
+        rcases List.mem_cons.mp hd with rfl | hMem
+        · omega
+        · have := hRef.inFlightLeNoted d hMem; omega
+      notedWitness := fun _ => by
+        dsimp only; rw [hMaxEq]; exact List.mem_cons_self
+      emptyIffDrained := by
+        dsimp only; constructor
+        · intro h; cases h
+        · intro h; omega
+      neverOvertake := fun d hd => by
+        dsimp only
+        rcases List.mem_cons.mp hd with rfl | hMem
+        · exact hAbovePub
+        · exact hRef.neverOvertake d hMem }
+
+theorem trackerInv_preserved_note {t : TrackerState} {c : Nat}
+    (hInv : TrackerInv t) (hAboveNoted : t.maxNotedDeferred < c)
+    (hAbovePub : t.publishedCursor < c) :
+    TrackerInv (noteDeferred t c) := by
+  have hNotLe : ¬ c ≤ t.publishedCursor := by omega
+  unfold noteDeferred
+  simp only [hNotLe, ↓reduceIte]
+  exact
+    { doneLeNoted := by dsimp only; have := hInv.doneLeNoted; omega
+      pubSafeWhenDeferredInFlight := fun _ => Or.inr (by dsimp only; omega) }
+
+/-- `completeNonDeferred` preserves `TrackerRefines` unconditionally. -/
+theorem trackerRefines_preserved_nonDeferred {t : TrackerState} {inFlight : List Nat} {c : Nat}
+    (hRef : TrackerRefines t inFlight) :
+    TrackerRefines (completeNonDeferred t c) inFlight := by
+  unfold completeNonDeferred
+  dsimp only
+  split
+  · exact
+      { inv :=
+          { doneLeNoted := hRef.inv.doneLeNoted
+            pubSafeWhenDeferredInFlight := hRef.inv.pubSafeWhenDeferredInFlight }
+        inFlightAboveDone := hRef.inFlightAboveDone
+        inFlightLeNoted := hRef.inFlightLeNoted
+        notedWitness := hRef.notedWitness
+        emptyIffDrained := hRef.emptyIffDrained
+        neverOvertake := hRef.neverOvertake }
+  · rename_i hNotLt
+    have hEq : t.maxCompletedDeferred = t.maxNotedDeferred := by
+      have := hRef.inv.doneLeNoted; omega
+    have hEmpty : inFlight = [] := hRef.emptyIffDrained.mpr hEq
+    exact
+      { inv :=
+          { doneLeNoted := hRef.inv.doneLeNoted
+            pubSafeWhenDeferredInFlight := fun h => absurd h hNotLt }
+        inFlightAboveDone := hRef.inFlightAboveDone
+        inFlightLeNoted := hRef.inFlightLeNoted
+        notedWitness := fun h => absurd h hNotLt
+        emptyIffDrained := hRef.emptyIffDrained
+        neverOvertake := fun d hd => by rw [hEmpty] at hd; cases hd }
+
+theorem trackerInv_preserved_nonDeferred {t : TrackerState} {c : Nat}
+    (hInv : TrackerInv t) : TrackerInv (completeNonDeferred t c) := by
+  unfold completeNonDeferred
+  dsimp only
+  split
+  · exact
+      { doneLeNoted := hInv.doneLeNoted
+        pubSafeWhenDeferredInFlight := hInv.pubSafeWhenDeferredInFlight }
+  · rename_i hNotLt
+    exact
+      { doneLeNoted := hInv.doneLeNoted
+        pubSafeWhenDeferredInFlight := fun h => absurd h hNotLt }
+
+/-- `completeDeferred` preserves `TrackerRefines` under the FIFO retirement
+    caller precondition (`c` is in `inFlight` and is the minimum in-flight
+    deferred cursor), proving `publishedCursor` never overtakes any remaining
+    in-flight deferred upload. -/
+theorem trackerRefines_preserved_deferred {t : TrackerState} {inFlight : List Nat} {c : Nat}
+    (hRef : TrackerRefines t inFlight)
+    (hMem : c ∈ inFlight)
+    (hMin : ∀ d ∈ inFlight, c ≤ d) :
+    TrackerRefines (completeDeferred t c) (inFlight.filter (· != c)) := by
+  have hDoneLtC : t.maxCompletedDeferred < c := hRef.inFlightAboveDone c hMem
+  have hCLeNoted : c ≤ t.maxNotedDeferred := hRef.inFlightLeNoted c hMem
+  have hMaxDone : max t.maxCompletedDeferred c = c := by omega
+  have hMemAbove : ∀ d ∈ inFlight.filter (· != c), c < d := by
+    intro d hd
+    rw [List.mem_filter] at hd
+    have hLe : c ≤ d := hMin d hd.1
+    have hNe : d ≠ c := by
+      have hb := hd.2
+      simp only [bne_iff_ne, ne_eq] at hb
+      exact hb
+    omega
+  unfold completeDeferred
+  dsimp only
+  rw [hMaxDone]
+  by_cases hAllDone : c = t.maxNotedDeferred
+  · have hFilterEmpty : inFlight.filter (· != c) = [] := by
+      cases hfl : inFlight.filter (· != c) with
+      | nil => rfl
+      | cons d ds =>
+        have hdm : d ∈ inFlight.filter (· != c) := by rw [hfl]; exact List.mem_cons_self
+        have hgt : c < d := hMemAbove d hdm
+        rw [List.mem_filter] at hdm
+        have hle : d ≤ t.maxNotedDeferred := hRef.inFlightLeNoted d hdm.1
+        omega
+    refine
+      { inv :=
+          { doneLeNoted := by dsimp only; omega
+            pubSafeWhenDeferredInFlight := fun h => by dsimp only at h; omega }
+        inFlightAboveDone := fun d hd => by rw [hFilterEmpty] at hd; cases hd
+        inFlightLeNoted := fun d hd => by rw [hFilterEmpty] at hd; cases hd
+        notedWitness := fun h => by dsimp only at h; omega
+        emptyIffDrained := by dsimp only; exact ⟨fun _ => hAllDone, fun _ => hFilterEmpty⟩
+        neverOvertake := fun d hd => by rw [hFilterEmpty] at hd; cases hd }
+  · have hCLtNoted : c < t.maxNotedDeferred := by omega
+    have hCondFalse : (decide (c ≥ t.maxNotedDeferred) && decide (t.pendingNonDeferred > c)) = false := by
+      have : ¬ (c ≥ t.maxNotedDeferred) := by omega
+      simp [this]
+    simp only [hCondFalse, Bool.false_eq_true, ↓reduceIte]
+    have hNotedInFlight : t.maxNotedDeferred ∈ inFlight :=
+      hRef.notedWitness (by omega)
+    have hNotedInFilter : t.maxNotedDeferred ∈ inFlight.filter (· != c) := by
+      rw [List.mem_filter]
+      refine ⟨hNotedInFlight, ?_⟩
+      simp only [bne_iff_ne, ne_eq]; omega
+    have hPubLtNoted : t.publishedCursor < t.maxNotedDeferred :=
+      hRef.neverOvertake t.maxNotedDeferred hNotedInFlight
+    refine
+      { inv :=
+          { doneLeNoted := by dsimp only; omega
+            pubSafeWhenDeferredInFlight := fun _ => Or.inr (by dsimp only; omega) }
+        inFlightAboveDone := fun d hd => by dsimp only; exact hMemAbove d hd
+        inFlightLeNoted := fun d hd => by
+          dsimp only; rw [List.mem_filter] at hd; exact hRef.inFlightLeNoted d hd.1
+        notedWitness := fun _ => by dsimp only; exact hNotedInFilter
+        emptyIffDrained := by
+          dsimp only; constructor
+          · intro hEmp; rw [hEmp] at hNotedInFilter; cases hNotedInFilter
+          · intro hEq; omega
+        neverOvertake := fun d hd => by
+          dsimp only
+          have hPubOld : t.publishedCursor < d := by
+            rw [List.mem_filter] at hd; exact hRef.neverOvertake d hd.1
+          have hCLtD : c < d := hMemAbove d hd
+          omega }
+
+theorem trackerInv_preserved_deferred {t : TrackerState} {c : Nat}
+    (hInv : TrackerInv t) (hLeNoted : c ≤ t.maxNotedDeferred) :
+    TrackerInv (completeDeferred t c) := by
+  unfold completeDeferred
+  dsimp only
+  refine
+    { doneLeNoted := by dsimp only; have := hInv.doneLeNoted; omega
+      pubSafeWhenDeferredInFlight := fun hInFlight => ?_ }
+  dsimp only at hInFlight ⊢
+  have hCondFalse :
+      (decide (max t.maxCompletedDeferred c ≥ t.maxNotedDeferred) &&
+       decide (t.pendingNonDeferred > c)) = false := by
+    have : ¬ (max t.maxCompletedDeferred c ≥ t.maxNotedDeferred) := by omega
+    simp [this]
+  simp only [hCondFalse, Bool.false_eq_true, ↓reduceIte]
+  rcases hInv.pubSafeWhenDeferredInFlight (by omega) with hLe | hLt
+  · left; omega
+  · right; omega
+
+/-- Negative control (F4): retiring deferred cursor 20 while earlier cursor 10
+    is still in flight advances `publishedCursor` to 20, overtaking 10. Proves
+    the FIFO waterline-retirement precondition is necessary. -/
+theorem out_of_order_completeDeferred_overtakes :
+    let t1 := noteDeferred {} 10
+    let t2 := noteDeferred t1 20
+    let t3 := completeDeferred t2 20
+    t3.publishedCursor = 20 ∧ t3.publishedCursor > 10 := by
+  decide
+
 theorem tracker_note_monotone (t : TrackerState) (c : Nat) :
     t.publishedCursor ≤ (noteDeferred t c).publishedCursor := by
   unfold noteDeferred; split <;> exact Nat.le_refl _

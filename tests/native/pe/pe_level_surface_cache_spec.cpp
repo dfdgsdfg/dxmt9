@@ -5,6 +5,7 @@
 // is compile-checked by the two PE cross lanes.
 
 #include "pe/d3d9_pe_level_surface_cache.hpp"
+#include "pe/d3d9_pe_subresource_lock.hpp"
 
 #include <cstdint>
 #include <iostream>
@@ -205,6 +206,71 @@ void testContainerSubresourceTableCanonicalIdentityAndDelegatedRefcount() {
   check(container.destroyedChildren == 3, "destroyAll is idempotent");
 }
 
+void testSubresourceLockTableAndGdiDibLayout() {
+  dxmt9::d3d9::pe::PeSubresourceLockTable<4u> table;
+  check(table.allowFreshOrDiscardUma(0u, false), "fresh subresource allows non-DISCARD UMA");
+  table.markWritten(0u);
+  check(!table.allowFreshOrDiscardUma(0u, false),
+        "A2 written subresource rejects non-DISCARD UMA");
+  check(table.allowFreshOrDiscardUma(0u, true), "A2 written subresource still allows DISCARD UMA");
+  check(table.allowFreshOrDiscardUma(1u, false), "unwritten sibling still allows fresh UMA");
+  table.markAllWritten();
+  check(!table.allowFreshOrDiscardUma(1u, false),
+        "A2 markAllWritten disables fresh UMA on every subresource");
+  check(!table.allowFreshOrDiscardUma(4u, false), "out-of-range subresource rejects fresh UMA");
+
+  // A5: shared slot + UMA sync state visible to both container and surface view.
+  auto* slot = table.slot(2u);
+  auto* sync = &table.umaSync;
+  check(slot != nullptr, "slot 2 accessible");
+  slot->locked = true;
+  slot->umaLocked = true;
+  sync->hasPendingUmaUpload = true;
+  sync->lastUmaUploadSeq = 7u;
+  check(table.slots[2].locked && table.slots[2].umaLocked, "surface lock visible on container");
+  int aborted = 0;
+  table.abortActiveUmaLocks([&]() noexcept { ++aborted; });
+  check(aborted == 1 && !slot->locked && !slot->umaLocked, "abort clears shared UMA lock once");
+  slot->dcActive = true;
+  check(table.slots[2].dcActive, "dcActive shared with container");
+
+  // A4: DIB layout descriptors and unsupported format rejection.
+  const auto argb = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(21u, 16u, 16u);
+  check(argb && argb->bitCount == 32u && argb->compression == 0u && argb->rowCopyBytes == 64u &&
+            argb->dibPitch == 64u,
+        "A8R8G8B8 DIB layout");
+  const auto xrgb = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(22u, 10u, 10u);
+  check(xrgb && xrgb->bitCount == 32u && xrgb->compression == 0u && xrgb->dibPitch == 40u,
+        "X8R8G8B8 DIB layout");
+  const auto rgb24 = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(20u, 5u, 4u);
+  check(rgb24 && rgb24->bitCount == 24u && rgb24->rowCopyBytes == 15u && rgb24->dibPitch == 16u,
+        "R8G8B8 odd-width DWORD pitch alignment");
+  const auto r5g6b5 = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(23u, 5u, 2u);
+  check(r5g6b5 && r5g6b5->bitCount == 16u && r5g6b5->compression == 3u &&
+            r5g6b5->masks[0] == 0xF800u && r5g6b5->masks[1] == 0x07E0u &&
+            r5g6b5->masks[2] == 0x001Fu && r5g6b5->rowCopyBytes == 10u && r5g6b5->dibPitch == 12u,
+        "R5G6B5 BI_BITFIELDS DIB layout");
+  const auto x1r5 = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(24u, 3u, 3u);
+  check(x1r5 && x1r5->bitCount == 16u && x1r5->compression == 0u && x1r5->dibPitch == 8u,
+        "X1R5G5B5 DIB layout");
+  const auto a1r5 = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(25u, 3u, 3u);
+  check(a1r5 && a1r5->bitCount == 16u && a1r5->compression == 0u && a1r5->dibPitch == 8u,
+        "A1R5G5B5 DIB layout");
+  const auto abgr = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(32u, 4u, 4u);
+  check(abgr && abgr->bitCount == 32u && abgr->compression == 3u &&
+            abgr->masks[0] == 0x000000FFu && abgr->masks[2] == 0x00FF0000u,
+        "A8B8G8R8 BI_BITFIELDS DIB layout");
+  const auto xbgr = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(33u, 4u, 4u);
+  check(xbgr && xbgr->bitCount == 32u && xbgr->compression == 3u &&
+            xbgr->masks[0] == 0x000000FFu && xbgr->masks[2] == 0x00FF0000u,
+        "X8B8G8R8 BI_BITFIELDS DIB layout");
+  check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(0x31545844u, 16u, 16u), "DXT1 rejected");
+  check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(75u, 16u, 16u), "D24S8 rejected");
+  check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(113u, 16u, 16u), "A16B16G16R16F rejected");
+  check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(21u, 0u, 16u), "zero width rejected");
+  check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(21u, 16u, 0u), "zero height rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -215,6 +281,7 @@ int main() {
   testReleaseAllVisitsEveryResolvedEntryOnce();
   testReuseAfterRelease();
   testContainerSubresourceTableCanonicalIdentityAndDelegatedRefcount();
+  testSubresourceLockTableAndGdiDibLayout();
 
   if (failures != 0) {
     std::cerr << failures << " level-surface-cache check(s) failed\n";

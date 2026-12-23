@@ -20,10 +20,12 @@ EXTENDS Naturals
 
 CONSTANTS
   MaxCursor,
-  FaultReadNotedBeforePending
+  FaultReadNotedBeforePending,
+  AllowOutOfOrderDeferredComplete
 
 ASSUME MaxCursor \in Nat /\ MaxCursor >= 3
 ASSUME FaultReadNotedBeforePending \in BOOLEAN
+ASSUME AllowOutOfOrderDeferredComplete \in BOOLEAN
 
 VARIABLES
   nextCursor,
@@ -97,23 +99,26 @@ EncodeCompleteNonDeferred ==
         /\ UNCHANGED <<inFlightDeferred, maxNotedDeferred, maxCompletedDeferred,
                        gpuPc, gpuCursor, gpuObservedPending, gpuObservedNoted>>
 
-\* GPU completion thread step 1: retire minimum in-flight deferred cursor and
-\* execute the FIRST load (`pending` in safe mode, `noted` in faulty mode).
+\* GPU completion thread step 1: retire minimum in-flight deferred cursor
+\* (FIFO waterline caller precondition when ~AllowOutOfOrderDeferredComplete),
+\* or any in-flight cursor when AllowOutOfOrderDeferredComplete = TRUE (F4),
+\* and execute the FIRST load (`pending` in safe mode, `noted` in faulty mode).
 GpuCompleteStep1 ==
   /\ gpuPc = "Idle"
   /\ inFlightDeferred /= {}
-  /\ LET c == CHOOSE m \in inFlightDeferred : \A x \in inFlightDeferred : m <= x
-     IN /\ inFlightDeferred' = inFlightDeferred \ {c}
-        /\ maxCompletedDeferred' = Max2(maxCompletedDeferred, c)
-        /\ gpuCursor' = c
-        /\ gpuPc' = "LoadedFirst"
-        /\ IF FaultReadNotedBeforePending
-           THEN /\ gpuObservedNoted' = maxNotedDeferred
-                /\ gpuObservedPending' = 0
-           ELSE /\ gpuObservedPending' = pendingNonDeferred
-                /\ gpuObservedNoted' = 0
-        /\ UNCHANGED <<nextCursor, maxNotedDeferred, pendingNonDeferred,
-                       publishedCursor, overtakeFault>>
+  /\ \E c \in inFlightDeferred :
+       /\ (AllowOutOfOrderDeferredComplete \/ (\A x \in inFlightDeferred : c <= x))
+       /\ inFlightDeferred' = inFlightDeferred \ {c}
+       /\ maxCompletedDeferred' = Max2(maxCompletedDeferred, c)
+       /\ gpuCursor' = c
+       /\ gpuPc' = "LoadedFirst"
+       /\ IF FaultReadNotedBeforePending
+          THEN /\ gpuObservedNoted' = maxNotedDeferred
+               /\ gpuObservedPending' = 0
+          ELSE /\ gpuObservedPending' = pendingNonDeferred
+               /\ gpuObservedNoted' = 0
+       /\ UNCHANGED <<nextCursor, maxNotedDeferred, pendingNonDeferred,
+                      publishedCursor, overtakeFault>>
 
 \* GPU completion thread step 2: execute the SECOND load and publish max cursor.
 GpuCompleteStep2 ==

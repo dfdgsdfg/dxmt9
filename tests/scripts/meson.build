@@ -64,6 +64,9 @@ test('dxmt9-api-constants-drift-audit', python3,
      args: [join_paths(meson.project_source_root(), 'formal/generator/generate.py'),
             '--check', '--constants'],
      suite: ['verification', 'audits', 'scripts'])
+# Offline structural audit: checks TLA+ manifest/cfg non-equivalence, replays
+# Lean 4 safe/mutant queries, and runs shared C++ differential suites. Live
+# per-model TLC counterexample replay runs under `--live-tlc` / `dxmt9-verify-tla`.
 test('dxmt9-tla-tri-oracle-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/verify_tla_tri_oracle.py'),
             '--offline-traces', '--run-cpp', '--build-dir', meson.project_build_root()],
