@@ -908,19 +908,29 @@ void testSkinningRectPresentAndTransformDifferential(const std::string& oraclePa
     std::int64_t vl, vt, vr, vb;
     unsigned hasCr;
     std::int64_t cl, ct, cr, cb;
+    unsigned scEn;
+    std::int64_t sl, st, sr, sb;
     std::uint32_t w, h;
   };
   const std::vector<ClearCase> clCases{
-      {0, 0, 100, 100, 0u, 0, 0, 0, 0, 100u, 100u},
-      {10, 10, 90, 90, 1u, 20, 5, 80, 120, 100u, 100u},
-      {0, 0, 50, 50, 1u, 60, 60, 100, 100, 100u, 100u},
-      {-10, -10, 200, 200, 0u, 0, 0, 0, 0, 64u, 48u},
+      {0, 0, 100, 100, 0u, 0, 0, 0, 0, 0u, 0, 0, 0, 0, 100u, 100u},
+      {10, 10, 90, 90, 1u, 20, 5, 80, 120, 0u, 0, 0, 0, 0, 100u, 100u},
+      {0, 0, 50, 50, 1u, 60, 60, 100, 100, 0u, 0, 0, 0, 0, 100u, 100u},
+      {-10, -10, 200, 200, 0u, 0, 0, 0, 0, 0u, 0, 0, 0, 0, 64u, 48u},
+      // A26: D3D9 Clear honors D3DRS_SCISSORTESTENABLE.
+      {0, 0, 64, 64, 0u, 0, 0, 0, 0, 1u, 20, 20, 24, 24, 64u, 64u},
+      {0, 0, 64, 64, 1u, 0, 0, 32, 32, 1u, 16, 16, 48, 48, 64u, 64u},
+      {0, 0, 30, 30, 0u, 0, 0, 0, 0, 1u, 40, 40, 60, 60, 64u, 64u},
+      {0, 0, 64, 64, 0u, 0, 0, 0, 0, 1u, -8, -8, 80, 80, 64u, 64u},
+      {0, 0, 64, 64, 0u, 0, 0, 0, 0, 0u, 20, 20, 24, 24, 64u, 64u},
   };
   for (const auto& c : clCases) {
     cmds.push_back("CLEAR_CLIP " + std::to_string(c.vl) + " " + std::to_string(c.vt) + " " +
                    std::to_string(c.vr) + " " + std::to_string(c.vb) + " " +
                    std::to_string(c.hasCr) + " " + std::to_string(c.cl) + " " +
                    std::to_string(c.ct) + " " + std::to_string(c.cr) + " " + std::to_string(c.cb) +
+                   " " + std::to_string(c.scEn) + " " + std::to_string(c.sl) + " " +
+                   std::to_string(c.st) + " " + std::to_string(c.sr) + " " + std::to_string(c.sb) +
                    " " + std::to_string(c.w) + " " + std::to_string(c.h));
   }
   struct StretchCase {
@@ -1038,8 +1048,9 @@ void testSkinningRectPresentAndTransformDifferential(const std::string& oraclePa
     CHECK_EQ(
         std::sscanf(responses[idx++].c_str(), "%u %llu %llu %llu %llu", &eOk, &ex, &ey, &ew, &eh),
         5);
-    const auto got = convert::generated::computeClearClipRect(c.vl, c.vt, c.vr, c.vb, c.hasCr != 0u,
-                                                              c.cl, c.ct, c.cr, c.cb, c.w, c.h);
+    const auto got = convert::generated::computeClearClipRect(
+        c.vl, c.vt, c.vr, c.vb, c.hasCr != 0u, c.cl, c.ct, c.cr, c.cb, c.scEn != 0u, c.sl, c.st,
+        c.sr, c.sb, c.w, c.h);
     CHECK_EQ(got.has_value() ? 1u : 0u, eOk);
     if (got) {
       CHECK_EQ(got->x, ex);

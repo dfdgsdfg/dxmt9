@@ -2216,7 +2216,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           : 0u;
   const u32 pendingSampMask = (incomingSampDirty | deferredSampBindMask_) & 0xfffffu;
   const u32 pendingSampStateOnly =
-      (incomingSampStateOnly | (deferredSampStateOnlyMask_ & ~incomingSampDirty)) & pendingSampMask;
+      (incomingSampStateOnly | deferredSampStateOnlyMask_) & pendingSampMask;
   const u32 effectiveTexDirtyMask =
       generated::tbdrEffectiveTexDirtyMask(texDirtyMask, activeSubpassFusedSamplerMask_);
   const u32 pendingTexMask = (effectiveTexDirtyMask | deferredTexBindMask_) & 0xfffffu;

@@ -1439,13 +1439,18 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
     D3DSURFACE_DESC sdDst{};
     const bool gotSrc = SUCCEEDED(src->GetDesc(&sdSrc));
     const bool gotDst = SUCCEEDED(dst->GetDesc(&sdDst));
+    constexpr D3DFORMAT kFmtD32fLockable = static_cast<D3DFORMAT>(82u);
+    constexpr D3DFORMAT kFmtD24fs8 = static_cast<D3DFORMAT>(83u);
     constexpr D3DFORMAT kFmtIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
     constexpr D3DFORMAT kFmtDf24 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4'));
     auto isDepth = [](D3DFORMAT f) noexcept {
       return dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(f));
     };
-    auto isDepth32Compatible = [](D3DFORMAT f) {
-      return f == D3DFMT_D24X8 || f == D3DFMT_D32 || f == kFmtIntz || f == kFmtDf24;
+    auto isDepth32FloatCompatible = [](D3DFORMAT f) {
+      return f == D3DFMT_D32 || f == kFmtD32fLockable || f == kFmtDf24;
+    };
+    auto isDepth32FloatStencil8Compatible = [](D3DFORMAT f) {
+      return f == kFmtD24fs8 || f == kFmtIntz;
     };
     if (gotSrc && gotDst) {
       if (!dxmt9::d3d9::generated::isCopyOpPoolPairValid(
@@ -1458,9 +1463,27 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
       const bool compatibleDepthPair =
           srcIsDepth && dstIsDepth &&
           (sdSrc.Format == sdDst.Format ||
-           (isDepth32Compatible(sdSrc.Format) && isDepth32Compatible(sdDst.Format)));
+           (isDepth32FloatCompatible(sdSrc.Format) && isDepth32FloatCompatible(sdDst.Format)) ||
+           (isDepth32FloatStencil8Compatible(sdSrc.Format) &&
+            isDepth32FloatStencil8Compatible(sdDst.Format)));
       if ((srcIsDepth || dstIsDepth) && !compatibleDepthPair) {
         return D3DERR_INVALIDCALL;
+      }
+      if (srcIsDepth || dstIsDepth) {
+        // Wine depth_blit_test (visual.c:14800-14825) & A27: depth StretchRect
+        // requires full matching-size non-MSAA surfaces; rejecting here prevents
+        // Unix StretchRectPath::Invalid from fail-stopping the device.
+        const bool fullSrc = !srcRect || (srcRect->left == 0 && srcRect->top == 0 &&
+                                          static_cast<UINT>(srcRect->right) == sdSrc.Width &&
+                                          static_cast<UINT>(srcRect->bottom) == sdSrc.Height);
+        const bool fullDst = !dstRect || (dstRect->left == 0 && dstRect->top == 0 &&
+                                          static_cast<UINT>(dstRect->right) == sdDst.Width &&
+                                          static_cast<UINT>(dstRect->bottom) == sdDst.Height);
+        if (!fullSrc || !fullDst || sdSrc.Width != sdDst.Width || sdSrc.Height != sdDst.Height ||
+            sdSrc.MultiSampleType != D3DMULTISAMPLE_NONE ||
+            sdDst.MultiSampleType != D3DMULTISAMPLE_NONE) {
+          return D3DERR_INVALIDCALL;
+        }
       }
     }
     // Wine d3d9 test_format_conversion (visual.c:27960) contract:

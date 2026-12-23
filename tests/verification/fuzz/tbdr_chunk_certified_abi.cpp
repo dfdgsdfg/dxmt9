@@ -1229,7 +1229,7 @@ public:
   }
   PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
-      const D9CViewport& vp, const D9CRect&, bool) const override {
+      const D9CViewport& vp, const D9CRect& sc, bool scEn) const override {
     PendingClearEligibilityInput f{};
     f.requestedAspects = static_cast<std::uint8_t>(clearFlags & 7u);
     std::uint32_t w = 64u, h = 64u;
@@ -1251,8 +1251,11 @@ public:
       }
     }
     f.viewportCoversAttachment = (vp.x == 0u && vp.y == 0u && vp.width >= w && vp.height >= h);
-    f.scissorEnabled = false;
-    f.scissorCoversAttachment = true;
+    f.scissorEnabled = scEn;
+    f.scissorCoversAttachment =
+        !scEn || (sc.left <= 0 && sc.top <= 0 &&
+                  static_cast<std::int64_t>(sc.right) >= static_cast<std::int64_t>(w) &&
+                  static_cast<std::int64_t>(sc.bottom) >= static_cast<std::int64_t>(h));
     f.preservesUnclearedAspects = true;
     return f;
   }
@@ -1803,9 +1806,9 @@ public:
   }
   bool emitImmediateClear(const D9CCommandChunkWireClear& clear, std::span<const D9CRect> rects,
                           const std::array<core::Handle, 4>& rts, core::Handle ds,
-                          const D9CViewport& vp, const D9CRect& sc, bool) override {
+                          const D9CViewport& vp, const D9CRect& sc, bool scEn) override {
     closeRenderPass();
-    const auto facts = resolveAttachmentClearFacts(rts, ds, clear.flags, vp, sc, false);
+    const auto facts = resolveAttachmentClearFacts(rts, ds, clear.flags, vp, sc, scEn);
     if (rects.empty() && canCoalescePendingClear(facts)) {
       PendingClearState pending{};
       pending.aspects = static_cast<std::uint8_t>(clear.flags & 7u);

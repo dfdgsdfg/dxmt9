@@ -333,7 +333,7 @@ void testVendorDepthPseudoFormats() {
     check(df24->depthStencil, "DF24 is a depth-stencil format");
     check(!df24->renderTarget, "DF24 is not a color render target");
     checkEq(df24->backendFormat, BackendPixelFormat::Depth32Float,
-            "DF24 backend pixel format mirrors INTZ's Depth32Float target");
+            "DF24 backend pixel format is Depth32Float");
   }
 
   // CheckDeviceFormat: NVIDIA (0x10de default) rejects ATI DF16/DF24 (matching

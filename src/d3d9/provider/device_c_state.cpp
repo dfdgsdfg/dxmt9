@@ -100,6 +100,8 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
       auto* dev = static_cast<D9CDevice*>(ctx);
       dxmt9::d3d9::resetDeferredSharedCommandIngest(dev);
       {
+        std::lock_guard flushLock(dev->managedPatchFlushMutex);
+        dev->managedPatchFlushContended.store(false, std::memory_order_release);
         std::lock_guard dirtyLock(dev->dirtyManagedPatchesMutex);
         dev->deferredManagedPatchFlushes.clear();
         dev->hasDirtyManagedPatches.store(!dev->dirtyManagedPatchBuffers.empty(),

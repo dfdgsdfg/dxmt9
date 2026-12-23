@@ -568,6 +568,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.PresentParams.validatePresentParametersFlat_eq
 #print axioms Dxmt9Semantics.WsiLifecycle.selectWsiAdapterFlat_eq
 #print axioms Dxmt9Semantics.RectBlitClear.clampScissorRectFlat_eq
+#print axioms Dxmt9Semantics.RectBlitClear.clear_respects_scissor_clipping
 #print axioms Dxmt9Semantics.RectBlitClear.computeClearClipRectFlat_eq
 #print axioms Dxmt9Semantics.BlendMrtPso.resolveLegacyBothPair_eq_nat
 #print axioms Dxmt9Semantics.BlendMrtPso.resolveBlendKeyStruct_eq

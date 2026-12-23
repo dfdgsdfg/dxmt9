@@ -572,9 +572,10 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
           (clear.flags & 1u) == 0u ? std::array<core::Handle, 4>{} : scratch.renderTargets;
       const core::Handle clearDs =
           (clear.flags & (2u | 4u)) == 0u ? core::Handle{} : scratch.depthStencil;
+      const bool scissorEnabled = scratch.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u;
       const auto facts =
           ops.resolveAttachmentClearFacts(clearRts, clearDs, clear.flags, scratch.viewport,
-                                          scratch.scissorRect, /*scissorEnabled=*/false);
+                                          scratch.scissorRect, scissorEnabled);
       const std::uint8_t effAspects =
           static_cast<std::uint8_t>(clear.flags & facts.backingPresentAspects & 7u);
       if (effAspects == 0u) {
@@ -594,7 +595,8 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         d.dsSubMask = ops.resolveSurfaceSubresourceMask(scratch.depthStencil);
       }
       d.aspects = effAspects;
-      d.fullCov = (clear.rectCount == 0u) && facts.viewportCoversAttachment;
+      d.fullCov = (clear.rectCount == 0u) && facts.viewportCoversAttachment &&
+                  (!facts.scissorEnabled || facts.scissorCoversAttachment);
       d.cTag = clear.colorARGB;
       d.zTag = std::bit_cast<std::uint32_t>(clear.z);
       d.sTag = clear.stencil & 0xffu;

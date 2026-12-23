@@ -361,7 +361,6 @@ void fillDepthStencil(std::vector<u8>& bytes, u32 pitch, u32 width, u32 height, 
         case Format::D32:
         case Format::D32F_LOCKABLE:
         case Format::D32_LOCKABLE:
-        case Format::INTZ:
         case Format::DF24: {
           const u32 raw = std::bit_cast<u32>(std::array<u8, 4>{px[0], px[1], px[2], px[3]});
           currentDepth = std::bit_cast<f32>(raw);
@@ -376,7 +375,8 @@ void fillDepthStencil(std::vector<u8>& bytes, u32 pitch, u32 width, u32 height, 
           currentDepth = readDepth24(px);
           break;
         }
-        case Format::D24FS8: {
+        case Format::D24FS8:
+        case Format::INTZ: {
           const u32 raw = std::bit_cast<u32>(std::array<u8, 4>{px[0], px[1], px[2], px[3]});
           currentDepth = std::bit_cast<f32>(raw);
           currentStencil = px[4];
@@ -410,7 +410,6 @@ void fillDepthStencil(std::vector<u8>& bytes, u32 pitch, u32 width, u32 height, 
         case Format::D32:
         case Format::D32F_LOCKABLE:
         case Format::D32_LOCKABLE:
-        case Format::INTZ:
         case Format::DF24: {
           const u32 raw = std::bit_cast<u32>(currentDepth);
           const auto bytes32 = std::bit_cast<std::array<u8, 4>>(raw);
@@ -436,7 +435,8 @@ void fillDepthStencil(std::vector<u8>& bytes, u32 pitch, u32 width, u32 height, 
           px[3] = 0;
           break;
         }
-        case Format::D24FS8: {
+        case Format::D24FS8:
+        case Format::INTZ: {
           const u32 raw = std::bit_cast<u32>(currentDepth);
           const auto bytes32 = std::bit_cast<std::array<u8, 4>>(raw);
           px[0] = bytes32[0];

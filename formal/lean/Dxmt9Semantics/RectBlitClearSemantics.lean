@@ -4,13 +4,15 @@ import Dxmt9Semantics.Rat
 # `StretchRect`, `Clear`, `Viewport` & `Scissor` Rect Algebra (`R-VERIF-38`)
 
 Formalizes screen-space rectangle clipping, hardware Metal scissor bounds,
-`Clear()` viewport/rect intersection (independent of `RS_SCISSORTESTENABLE`),
+`Clear()` viewport/rect/scissor intersection (honoring `RS_SCISSORTESTENABLE`
+per Wine `dlls/d3d9/tests/visual.c:1323-1375`),
 `StretchRect` blit fast-path vs render-pass selection, exact rational affine
 viewport endpoint mapping, and ARGB8 color unpacking:
 - **R-VERIF-38.1**: Metal hardware scissor clamping ALWAYS guarantees
   `x ≥ 0 ∧ y ≥ 0 ∧ x + w ≤ rtW ∧ y + h ≤ rtH` for arbitrary signed 32-bit `D3DRECT`s.
-- **R-VERIF-38.2**: D3D9 `Clear()` clips strictly to `viewport ∩ clearRect ∩ attachment`,
-  ignoring draw `RS_SCISSORTESTENABLE`, and `ARGB8` unpacks exact `(R, G, B, A)` lanes.
+- **R-VERIF-38.2**: D3D9 `Clear()` clips strictly to
+  `viewport ∩ clearRect ∩ scissor (when enabled) ∩ attachment`, and `ARGB8`
+  unpacks exact `(R, G, B, A)` lanes.
 - **R-VERIF-38.3**: `StretchRect` blit vs render-pass classification soundness and
   exact rational proof that the fullscreen-triangle viewport transform
   `(toL - fromL * scaleX, srcW * scaleX)` maps source endpoints `[fromL, fromR]` onto
@@ -69,21 +71,25 @@ def clampScissorRect (scissorEnabled : Bool) (r : RectI) (rtW rtH : Nat) : Metal
     , height := (bo - t).toNat
     }
 
-/-- D3D9 `Clear()` effective scissor rect (`dxmt9_direct_metal_pass.mm:1130-1148`):
-    intersects viewport, optional clear rect, and attachment bounds `[0, rtW) × [0, rtH)`.
-    Intentionally ignores `RS_SCISSORTESTENABLE` per D3D9 spec! -/
-def computeClearClipRect (vp : RectI) (optClearRect : Option RectI) (rtW rtH : Nat) :
-    Option MetalScissor :=
+/-- D3D9 `Clear()` effective scissor rect (`dxmt9_direct_metal_pass.mm`):
+    intersects viewport, optional clear rect, optional draw scissor (when
+    `D3DRS_SCISSORTESTENABLE` is true, matching Wine `visual.c:1323-1375`),
+    and attachment bounds `[0, rtW) × [0, rtH)`. -/
+def computeClearClipRect (vp : RectI) (optClearRect : Option RectI)
+    (optScissor : Option RectI) (rtW rtH : Nat) : Option MetalScissor :=
   let att : RectI := { left := 0, top := 0, right := Int.ofNat rtW, bottom := Int.ofNat rtH }
   let r1 := match optClearRect with
     | some cr => intersectRect vp cr
     | none => vp
-  let r2 := intersectRect r1 att
-  if r2.left < r2.right && r2.top < r2.bottom then
-    some { x := r2.left.toNat
-         , y := r2.top.toNat
-         , width := (r2.right - r2.left).toNat
-         , height := (r2.bottom - r2.top).toNat
+  let r2 := match optScissor with
+    | some sc => intersectRect r1 sc
+    | none => r1
+  let r3 := intersectRect r2 att
+  if r3.left < r3.right && r3.top < r3.bottom then
+    some { x := r3.left.toNat
+         , y := r3.top.toNat
+         , width := (r3.right - r3.left).toNat
+         , height := (r3.bottom - r3.top).toNat
          }
   else
     none
@@ -167,42 +173,118 @@ theorem scissor_clamp_always_valid_metal_bounds (en : Bool) (r : RectI) (rtW rtH
     exact ⟨hClampBounds r.left r.right rtW, hClampBounds r.top r.bottom rtH⟩
 
 /-- **R-VERIF-38.2 (1)**: `computeClearClipRect` ALWAYS yields a strictly non-empty
-    Metal scissor inside `[0, rtW] × [0, rtH]` and strictly inside `vp` (and `cr` if given). -/
-theorem clear_rect_in_bounds_and_subset (vp : RectI) (optCr : Option RectI) (rtW rtH : Nat)
+    Metal scissor inside `[0, rtW] × [0, rtH]` and strictly inside `vp`, `cr` (if given),
+    and `sr` (if scissor test is enabled). -/
+theorem clear_rect_in_bounds_and_subset (vp : RectI) (optCr optSc : Option RectI) (rtW rtH : Nat)
     (sc : MetalScissor)
-    (hSome : computeClearClipRect vp optCr rtW rtH = some sc) :
+    (hSome : computeClearClipRect vp optCr optSc rtW rtH = some sc) :
     sc.width > 0 ∧ sc.height > 0 ∧
     sc.x + sc.width ≤ rtW ∧ sc.y + sc.height ≤ rtH ∧
     Int.ofNat sc.x ≥ vp.left ∧ Int.ofNat (sc.x + sc.width) ≤ vp.right ∧
-    Int.ofNat sc.y ≥ vp.top ∧ Int.ofNat (sc.y + sc.height) ≤ vp.bottom := by
+    Int.ofNat sc.y ≥ vp.top ∧ Int.ofNat (sc.y + sc.height) ≤ vp.bottom ∧
+    (∀ cr, optCr = some cr →
+      Int.ofNat sc.x ≥ cr.left ∧ Int.ofNat (sc.x + sc.width) ≤ cr.right ∧
+      Int.ofNat sc.y ≥ cr.top ∧ Int.ofNat (sc.y + sc.height) ≤ cr.bottom) ∧
+    (∀ sr, optSc = some sr →
+      Int.ofNat sc.x ≥ sr.left ∧ Int.ofNat (sc.x + sc.width) ≤ sr.right ∧
+      Int.ofNat sc.y ≥ sr.top ∧ Int.ofNat (sc.y + sc.height) ≤ sr.bottom) := by
+  have hCore : ∀ (r : RectI),
+      (r.left ≥ vp.left ∧ r.right ≤ vp.right ∧ r.top ≥ vp.top ∧ r.bottom ≤ vp.bottom) →
+      (∀ cr, optCr = some cr →
+        r.left ≥ cr.left ∧ r.right ≤ cr.right ∧ r.top ≥ cr.top ∧ r.bottom ≤ cr.bottom) →
+      (∀ sr, optSc = some sr →
+        r.left ≥ sr.left ∧ r.right ≤ sr.right ∧ r.top ≥ sr.top ∧ r.bottom ≤ sr.bottom) →
+      (let r3 := intersectRect r { left := 0, top := 0, right := Int.ofNat rtW, bottom := Int.ofNat rtH }
+       (if r3.left < r3.right && r3.top < r3.bottom then
+          some { x := r3.left.toNat, y := r3.top.toNat,
+                 width := (r3.right - r3.left).toNat, height := (r3.bottom - r3.top).toNat }
+        else none) = some sc) →
+      sc.width > 0 ∧ sc.height > 0 ∧
+      sc.x + sc.width ≤ rtW ∧ sc.y + sc.height ≤ rtH ∧
+      Int.ofNat sc.x ≥ vp.left ∧ Int.ofNat (sc.x + sc.width) ≤ vp.right ∧
+      Int.ofNat sc.y ≥ vp.top ∧ Int.ofNat (sc.y + sc.height) ≤ vp.bottom ∧
+      (∀ cr, optCr = some cr →
+        Int.ofNat sc.x ≥ cr.left ∧ Int.ofNat (sc.x + sc.width) ≤ cr.right ∧
+        Int.ofNat sc.y ≥ cr.top ∧ Int.ofNat (sc.y + sc.height) ≤ cr.bottom) ∧
+      (∀ sr, optSc = some sr →
+        Int.ofNat sc.x ≥ sr.left ∧ Int.ofNat (sc.x + sc.width) ≤ sr.right ∧
+        Int.ofNat sc.y ≥ sr.top ∧ Int.ofNat (sc.y + sc.height) ≤ sr.bottom) := by
+    intro r hVp hCr hSr hEq
+    dsimp only [intersectRect] at hEq
+    split at hEq
+    · rename_i hCond
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hCond
+      injection hEq with hSc
+      subst hSc
+      dsimp only
+      simp only [Int.ofNat_eq_natCast] at hCond ⊢
+      have hX : max r.left 0 < min r.right (rtW : Int) := hCond.1
+      have hY : max r.top 0 < min r.bottom (rtH : Int) := hCond.2
+      have hRx : ((max r.left 0).toNat : Int) = max r.left 0 := by omega
+      have hRy : ((max r.top 0).toNat : Int) = max r.top 0 := by omega
+      have hRw : (((max r.left 0).toNat + (min r.right (rtW : Int) - max r.left 0).toNat : Nat) : Int) =
+          min r.right (rtW : Int) := by omega
+      have hRh : (((max r.top 0).toNat + (min r.bottom (rtH : Int) - max r.top 0).toNat : Nat) : Int) =
+          min r.bottom (rtH : Int) := by omega
+      have hSub : ∀ (b : RectI),
+          r.left ≥ b.left ∧ r.right ≤ b.right ∧ r.top ≥ b.top ∧ r.bottom ≤ b.bottom →
+          ((max r.left 0).toNat : Int) ≥ b.left ∧
+          (((max r.left 0).toNat + (min r.right (rtW : Int) - max r.left 0).toNat : Nat) : Int) ≤ b.right ∧
+          ((max r.top 0).toNat : Int) ≥ b.top ∧
+          (((max r.top 0).toNat + (min r.bottom (rtH : Int) - max r.top 0).toNat : Nat) : Int) ≤ b.bottom := by
+        intro b hb
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · rw [hRx]; exact Int.le_trans hb.1 (Int.le_max_left _ _)
+        · rw [hRw]; exact Int.le_trans (Int.min_le_left _ _) hb.2.1
+        · rw [hRy]; exact Int.le_trans hb.2.2.1 (Int.le_max_left _ _)
+        · rw [hRh]; exact Int.le_trans (Int.min_le_left _ _) hb.2.2.2
+      have hVpB := hSub vp hVp
+      refine ⟨by omega, by omega, by omega, by omega,
+              hVpB.1, hVpB.2.1, hVpB.2.2.1, hVpB.2.2.2,
+              fun cr h => hSub cr (hCr cr h),
+              fun sr h => hSub sr (hSr sr h)⟩
+    · contradiction
+  have hSubL : ∀ (a b : RectI),
+      (intersectRect a b).left ≥ a.left ∧ (intersectRect a b).right ≤ a.right ∧
+      (intersectRect a b).top ≥ a.top ∧ (intersectRect a b).bottom ≤ a.bottom := fun a b =>
+    ⟨Int.le_max_left _ _, Int.min_le_left _ _, Int.le_max_left _ _, Int.min_le_left _ _⟩
+  have hSubR : ∀ (a b : RectI),
+      (intersectRect a b).left ≥ b.left ∧ (intersectRect a b).right ≤ b.right ∧
+      (intersectRect a b).top ≥ b.top ∧ (intersectRect a b).bottom ≤ b.bottom := fun a b =>
+    ⟨Int.le_max_right _ _, Int.min_le_right _ _, Int.le_max_right _ _, Int.min_le_right _ _⟩
   unfold computeClearClipRect at hSome
-  cases optCr with
-  | none =>
-    simp only [intersectRect] at hSome
-    split at hSome
-    · rename_i hCond
-      simp only [Bool.and_eq_true, Int.ofNat_eq_natCast] at hCond ⊢
-      injection hSome with hEq
-      subst hEq
-      have hL : max vp.left 0 < min vp.right (rtW : Int) := of_decide_eq_true hCond.1
-      have hT : max vp.top 0 < min vp.bottom (rtH : Int) := of_decide_eq_true hCond.2
-      simp only [Int.ofNat_eq_natCast]
-      omega
-    · contradiction
-  | some cr =>
-    simp only [intersectRect] at hSome
-    split at hSome
-    · rename_i hCond
-      simp only [Bool.and_eq_true, Int.ofNat_eq_natCast] at hCond ⊢
-      injection hSome with hEq
-      subst hEq
-      have hL : max (max vp.left cr.left) 0 < min (min vp.right cr.right) (rtW : Int) :=
-        of_decide_eq_true hCond.1
-      have hT : max (max vp.top cr.top) 0 < min (min vp.bottom cr.bottom) (rtH : Int) :=
-        of_decide_eq_true hCond.2
-      simp only [Int.ofNat_eq_natCast]
-      omega
-    · contradiction
+  let r1 := match optCr with | some cr => intersectRect vp cr | none => vp
+  let r2 := match optSc with | some sr => intersectRect r1 sr | none => r1
+  have hr1Vp : r1.left ≥ vp.left ∧ r1.right ≤ vp.right ∧ r1.top ≥ vp.top ∧ r1.bottom ≤ vp.bottom := by
+    cases h : optCr <;> simp only [r1, h]
+    · exact ⟨Int.le_refl _, Int.le_refl _, Int.le_refl _, Int.le_refl _⟩
+    · exact hSubL vp _
+  have hr1Cr : ∀ cr, optCr = some cr →
+      r1.left ≥ cr.left ∧ r1.right ≤ cr.right ∧ r1.top ≥ cr.top ∧ r1.bottom ≤ cr.bottom := by
+    intro cr h; simp only [r1, h]; exact hSubR vp cr
+  have hr2R1 : r2.left ≥ r1.left ∧ r2.right ≤ r1.right ∧ r2.top ≥ r1.top ∧ r2.bottom ≤ r1.bottom := by
+    cases h : optSc <;> simp only [r2, h]
+    · exact ⟨Int.le_refl _, Int.le_refl _, Int.le_refl _, Int.le_refl _⟩
+    · exact hSubL r1 _
+  have hr2Sr : ∀ sr, optSc = some sr →
+      r2.left ≥ sr.left ∧ r2.right ≤ sr.right ∧ r2.top ≥ sr.top ∧ r2.bottom ≤ sr.bottom := by
+    intro sr h; simp only [r2, h]; exact hSubR r1 sr
+  exact hCore r2
+    ⟨Int.le_trans hr1Vp.1 hr2R1.1, Int.le_trans hr2R1.2.1 hr1Vp.2.1,
+     Int.le_trans hr1Vp.2.2.1 hr2R1.2.2.1, Int.le_trans hr2R1.2.2.2 hr1Vp.2.2.2⟩
+    (fun cr h => let c := hr1Cr cr h
+      ⟨Int.le_trans c.1 hr2R1.1, Int.le_trans hr2R1.2.1 c.2.1,
+       Int.le_trans c.2.2.1 hr2R1.2.2.1, Int.le_trans hr2R1.2.2.2 c.2.2.2⟩)
+    hr2Sr hSome
+
+/-- **R-VERIF-38.2 (A26)**: Enabling draw scissor restricts `Clear()` to the scissor
+    rectangle instead of clearing the whole viewport. -/
+theorem clear_respects_scissor_clipping :
+    let vp : RectI := { left := 0, top := 0, right := 64, bottom := 64 }
+    let sr : RectI := { left := 20, top := 20, right := 24, bottom := 24 }
+    computeClearClipRect vp none (some sr) 64 64 = some { x := 20, y := 20, width := 4, height := 4 } ∧
+    computeClearClipRect vp none (some sr) 64 64 ≠ computeClearClipRect vp none none 64 64 := by
+  decide
 
 /-- **R-VERIF-38.3 (1) — Exact Rational Affine Endpoint Proof**:
     For ALL `srcDim > 0`, `fromL < fromR`, and arbitrary `toL, toR`, the `StretchRect`
@@ -362,30 +444,44 @@ theorem clampScissorRectFlat_eq (en : Bool) (r : RectI) (rtW rtH : Nat) :
 
 def computeClearClipRectFlat
     (vpLeft vpTop vpRight vpBottom : Int) (hasClearRect : Bool)
-    (crLeft crTop crRight crBottom : Int) (rtW rtH : Nat) : Option MetalScissor :=
+    (crLeft crTop crRight crBottom : Int)
+    (scissorEnabled : Bool) (scLeft scTop scRight scBottom : Int)
+    (rtW rtH : Nat) : Option MetalScissor :=
   let l1 := if hasClearRect then max vpLeft crLeft else vpLeft
   let t1 := if hasClearRect then max vpTop crTop else vpTop
   let r1 := if hasClearRect then min vpRight crRight else vpRight
   let b1 := if hasClearRect then min vpBottom crBottom else vpBottom
-  let l := max l1 0
-  let t := max t1 0
-  let r := min r1 (Int.ofNat rtW)
-  let b := min b1 (Int.ofNat rtH)
+  let l2 := if scissorEnabled then max l1 scLeft else l1
+  let t2 := if scissorEnabled then max t1 scTop else t1
+  let r2 := if scissorEnabled then min r1 scRight else r1
+  let b2 := if scissorEnabled then min b1 scBottom else b1
+  let l := max l2 0
+  let t := max t2 0
+  let r := min r2 (Int.ofNat rtW)
+  let b := min b2 (Int.ofNat rtH)
   if l < r && t < b then
     some { x := l.toNat, y := t.toNat, width := (r - l).toNat, height := (b - t).toNat }
   else
     none
 
-theorem computeClearClipRectFlat_eq (vp : RectI) (cr : Option RectI) (rtW rtH : Nat) :
-    match cr with
-    | none =>
-      computeClearClipRectFlat vp.left vp.top vp.right vp.bottom false 0 0 0 0 rtW rtH =
-        computeClearClipRect vp none rtW rtH
-    | some c =>
+theorem computeClearClipRectFlat_eq (vp : RectI) (cr sc : Option RectI) (rtW rtH : Nat) :
+    match cr, sc with
+    | none, none =>
+      computeClearClipRectFlat vp.left vp.top vp.right vp.bottom false 0 0 0 0 false 0 0 0 0 rtW rtH =
+        computeClearClipRect vp none none rtW rtH
+    | none, some s =>
+      computeClearClipRectFlat vp.left vp.top vp.right vp.bottom false 0 0 0 0
+        true s.left s.top s.right s.bottom rtW rtH =
+        computeClearClipRect vp none (some s) rtW rtH
+    | some c, none =>
       computeClearClipRectFlat vp.left vp.top vp.right vp.bottom true
-        c.left c.top c.right c.bottom rtW rtH =
-        computeClearClipRect vp (some c) rtW rtH := by
-  cases cr <;> rfl
+        c.left c.top c.right c.bottom false 0 0 0 0 rtW rtH =
+        computeClearClipRect vp (some c) none rtW rtH
+    | some c, some s =>
+      computeClearClipRectFlat vp.left vp.top vp.right vp.bottom true
+        c.left c.top c.right c.bottom true s.left s.top s.right s.bottom rtW rtH =
+        computeClearClipRect vp (some c) (some s) rtW rtH := by
+  cases cr <;> cases sc <;> rfl
 
 -- ============================================================================
 -- 4. Surface Ops (`ColorFill` / `StretchRect`) Tight-Binding Helpers (Track A.3)

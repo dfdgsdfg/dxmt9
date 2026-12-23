@@ -226,7 +226,7 @@ inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{
     case core::Format::D32_LOCKABLE:
       return metal_base::PixelFormat::Depth32Float;
     case core::Format::INTZ:
-      return metal_base::PixelFormat::Depth32Float;
+      return metal_base::PixelFormat::Depth32Float_Stencil8;
     case core::Format::DF24:
       return metal_base::PixelFormat::Depth32Float;
     case core::Format::D24FS8:
@@ -333,6 +333,7 @@ lookupShaderReadSwizzle(core::Format format) noexcept {
 [[nodiscard]] inline constexpr bool lookupFormatHasStencilAspect(core::Format format) noexcept {
   switch (format) {
     case core::Format::D24S8:
+    case core::Format::INTZ:
     case core::Format::D24FS8:
       return true;
     default:
@@ -605,17 +606,21 @@ struct MetalScissorRect {
 }
 
 // @lean-extracted: Dxmt9Semantics.RectBlitClear.computeClearClipRectFlat
-[[nodiscard]] inline constexpr std::optional<MetalScissorRect> computeClearClipRect(std::int64_t vpLeft, std::int64_t vpTop, std::int64_t vpRight, std::int64_t vpBottom, bool hasClearRect, std::int64_t crLeft, std::int64_t crTop, std::int64_t crRight, std::int64_t crBottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {
+[[nodiscard]] inline constexpr std::optional<MetalScissorRect> computeClearClipRect(std::int64_t vpLeft, std::int64_t vpTop, std::int64_t vpRight, std::int64_t vpBottom, bool hasClearRect, std::int64_t crLeft, std::int64_t crTop, std::int64_t crRight, std::int64_t crBottom, bool scissorEnabled, std::int64_t scLeft, std::int64_t scTop, std::int64_t scRight, std::int64_t scBottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {
   const auto l1_0 = ((hasClearRect) ? (((vpLeft) > (crLeft) ? (vpLeft) : (crLeft))) : (vpLeft));
   const auto t1_1 = ((hasClearRect) ? (((vpTop) > (crTop) ? (vpTop) : (crTop))) : (vpTop));
   const auto r1_2 = ((hasClearRect) ? (((vpRight) < (crRight) ? (vpRight) : (crRight))) : (vpRight));
   const auto b1_3 = ((hasClearRect) ? (((vpBottom) < (crBottom) ? (vpBottom) : (crBottom))) : (vpBottom));
-  const auto l_4 = ((l1_0) > (0ll) ? (l1_0) : (0ll));
-  const auto t_5 = ((t1_1) > (0ll) ? (t1_1) : (0ll));
-  const auto r_6 = ((r1_2) < (static_cast<std::int64_t>(rtW)) ? (r1_2) : (static_cast<std::int64_t>(rtW)));
-  const auto b_7 = ((b1_3) < (static_cast<std::int64_t>(rtH)) ? (b1_3) : (static_cast<std::int64_t>(rtH)));
-  if ((((l_4) < (r_6))) && (((t_5) < (b_7)))) {
-    return MetalScissorRect{static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(l_4)))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(t_5)))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(r_6)) - static_cast<std::uint64_t>(static_cast<std::int64_t>(l_4))))))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(b_7)) - static_cast<std::uint64_t>(static_cast<std::int64_t>(t_5)))))))};
+  const auto l2_4 = ((scissorEnabled) ? (((l1_0) > (scLeft) ? (l1_0) : (scLeft))) : (l1_0));
+  const auto t2_5 = ((scissorEnabled) ? (((t1_1) > (scTop) ? (t1_1) : (scTop))) : (t1_1));
+  const auto r2_6 = ((scissorEnabled) ? (((r1_2) < (scRight) ? (r1_2) : (scRight))) : (r1_2));
+  const auto b2_7 = ((scissorEnabled) ? (((b1_3) < (scBottom) ? (b1_3) : (scBottom))) : (b1_3));
+  const auto l_8 = ((l2_4) > (0ll) ? (l2_4) : (0ll));
+  const auto t_9 = ((t2_5) > (0ll) ? (t2_5) : (0ll));
+  const auto r_10 = ((r2_6) < (static_cast<std::int64_t>(rtW)) ? (r2_6) : (static_cast<std::int64_t>(rtW)));
+  const auto b_11 = ((b2_7) < (static_cast<std::int64_t>(rtH)) ? (b2_7) : (static_cast<std::int64_t>(rtH)));
+  if ((((l_8) < (r_10))) && (((t_9) < (b_11)))) {
+    return MetalScissorRect{static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(l_8)))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(t_9)))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(r_10)) - static_cast<std::uint64_t>(static_cast<std::int64_t>(l_8))))))), static_cast<std::uint64_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(b_11)) - static_cast<std::uint64_t>(static_cast<std::int64_t>(t_9)))))))};
   } else {
     return std::nullopt;
   }

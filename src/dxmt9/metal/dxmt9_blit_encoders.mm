@@ -50,7 +50,8 @@ std::optional<metal_base::ScissorRect> clipClearRect(const core::Rect& rect, u32
                                                      u32 height) noexcept {
   const auto clipped = convert::generated::computeClearClipRect(
       0, 0, static_cast<std::int64_t>(width), static_cast<std::int64_t>(height),
-      /*hasClearRect=*/true, rect.left, rect.top, rect.right, rect.bottom, width, height);
+      /*hasClearRect=*/true, rect.left, rect.top, rect.right, rect.bottom,
+      /*scissorEnabled=*/false, 0, 0, 0, 0, width, height);
   if (!clipped) {
     return std::nullopt;
   }

@@ -561,7 +561,9 @@ public:
       umaSync_->hasPendingUmaUpload = false;
       umaSync_->lastUmaUploadSeq = 0u;
     }
-    if (isRtOrDs || umaSync_->hasPendingUmaUpload) {
+    const bool isDefaultOffscreenPlain =
+        haveDesc && !textureAlias_ && !isRtOrDs && desc.pool == D3DPOOL_DEFAULT;
+    if (isRtOrDs || isDefaultOffscreenPlain || umaSync_->hasPendingUmaUpload) {
       const HRESULT flushHr = flushChildRecorder(context_);
       if (FAILED(flushHr)) return flushHr;
       umaSync_->hasPendingUmaUpload = false;

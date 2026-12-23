@@ -248,17 +248,20 @@ def handleShaderAndStatePart? (toks : Array String) : Option String :=
         | _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | "CLEAR_CLIP" =>
-      -- CLEAR_CLIP <vpL> <vpT> <vpR> <vpB> <hasCr> <crL> <crT> <crR> <crB> <rtW> <rtH> -> <ok> <x> <y> <w> <h>
-      if toks.size == 12 then
+      -- CLEAR_CLIP <vpL> <vpT> <vpR> <vpB> <hasCr> <crL> <crT> <crR> <crB> <scEn> <scL> <scT> <scR> <scB> <rtW> <rtH> -> <ok> <x> <y> <w> <h>
+      if toks.size == 17 then
         match toks[1]!.toInt?, toks[2]!.toInt?, toks[3]!.toInt?, toks[4]!.toInt?,
               toks[5]!.toNat?, toks[6]!.toInt?, toks[7]!.toInt?, toks[8]!.toInt?,
-              toks[9]!.toInt?, toks[10]!.toNat?, toks[11]!.toNat? with
-        | some vl, some vt, some vr, some vb, some hc, some cl, some ct, some cr, some cb, some w, some h =>
+              toks[9]!.toInt?, toks[10]!.toNat?, toks[11]!.toInt?, toks[12]!.toInt?,
+              toks[13]!.toInt?, toks[14]!.toInt?, toks[15]!.toNat?, toks[16]!.toNat? with
+        | some vl, some vt, some vr, some vb, some hc, some cl, some ct, some cr, some cb,
+          some se, some sl, some st, some sr, some sb, some w, some h =>
           let optCr := if hc != 0 then some { left := cl, top := ct, right := cr, bottom := cb } else none
-          match computeClearClipRect { left := vl, top := vt, right := vr, bottom := vb } optCr w h with
+          let optSc := if se != 0 then some { left := sl, top := st, right := sr, bottom := sb } else none
+          match computeClearClipRect { left := vl, top := vt, right := vr, bottom := vb } optCr optSc w h with
           | some sc => s!"1 {sc.x} {sc.y} {sc.width} {sc.height}"
           | none => "0 0 0 0 0"
-        | _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
       else "ERR"
     | "STRETCH_PATH" =>
       -- STRETCH_PATH <sD> <dD> <compat> <sW> <sH> <dW> <dH> <sRes> <dRes> <sSc> <dSc> -> <pathId>

@@ -408,6 +408,38 @@ void test_stretch_rect_depth_stencil_policy(const struct d3d9_api* api) {
     IDirect3DSurface9_Release(mismatch_ds);
   }
 
+  /* A27 / Wine depth_blit_test: partial, mismatched-size, and MSAA->1x depth
+     * StretchRect calls must return D3DERR_INVALIDCALL without fail-stopping. */
+  {
+    RECT partial = {0, 0, 32, 32};
+    IDirect3DSurface9* small_ds = NULL;
+    IDirect3DSurface9* msaa_ds = NULL;
+
+    hr = IDirect3DDevice9_StretchRect(device, src_ds, &partial, dst_ds, &partial, D3DTEXF_POINT);
+    CHECK_HR(hr, D3DERR_INVALIDCALL);
+
+    hr = IDirect3DDevice9_CreateDepthStencilSurface(device, 32, 32, D3DFMT_D24S8,
+                                                    D3DMULTISAMPLE_NONE, 0, FALSE, &small_ds, NULL);
+    if (SUCCEEDED(hr)) {
+      hr = IDirect3DDevice9_StretchRect(device, small_ds, NULL, dst_ds, NULL, D3DTEXF_POINT);
+      CHECK_HR(hr, D3DERR_INVALIDCALL);
+      hr = IDirect3DDevice9_StretchRect(device, src_ds, NULL, small_ds, NULL, D3DTEXF_POINT);
+      CHECK_HR(hr, D3DERR_INVALIDCALL);
+      IDirect3DSurface9_Release(small_ds);
+    }
+
+    hr = IDirect3DDevice9_CreateDepthStencilSurface(
+        device, 64, 64, D3DFMT_D24S8, D3DMULTISAMPLE_4_SAMPLES, 0, FALSE, &msaa_ds, NULL);
+    if (SUCCEEDED(hr)) {
+      hr = IDirect3DDevice9_StretchRect(device, msaa_ds, NULL, dst_ds, NULL, D3DTEXF_POINT);
+      CHECK_HR(hr, D3DERR_INVALIDCALL);
+      IDirect3DSurface9_Release(msaa_ds);
+    }
+
+    hr = IDirect3DDevice9_TestCooperativeLevel(device);
+    CHECK_HR(hr, D3D_OK);
+  }
+
   IDirect3DSurface9_Release(dst_ds);
 done_src:
   IDirect3DSurface9_Release(src_ds);

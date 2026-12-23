@@ -688,6 +688,8 @@ def emitStateTablesHeader : String :=
          vpRight : "std::int64_t", vpBottom : "std::int64_t",
          hasClearRect : "bool", crLeft : "std::int64_t", crTop : "std::int64_t",
          crRight : "std::int64_t", crBottom : "std::int64_t",
+         scissorEnabled : "bool", scLeft : "std::int64_t", scTop : "std::int64_t",
+         scRight : "std::int64_t", scBottom : "std::int64_t",
          rtW : "std::uint32_t", rtH : "std::uint32_t") -> "std::optional<MetalScissorRect>"
         structs (Dxmt9Semantics.RectBlitClear.MetalScissor.mk => "MetalScissorRect"
                    ["std::uint64_t", "std::uint64_t", "std::uint64_t", "std::uint64_t"])

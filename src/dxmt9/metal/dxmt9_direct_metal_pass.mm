@@ -530,6 +530,12 @@ bool viewportCovers(const D9CViewport& vp, const resources::SurfaceRecord& s) {
                                                    s.desc.height,
                                                    util::runtimeConfig().lenientClear);
 }
+
+bool scissorCovers(const D9CRect& sc, const resources::SurfaceRecord& s) {
+  return s.desc.width > 0u && s.desc.height > 0u && sc.left <= 0 && sc.top <= 0 &&
+         static_cast<std::int64_t>(sc.right) >= static_cast<std::int64_t>(s.desc.width) &&
+         static_cast<std::int64_t>(sc.bottom) >= static_cast<std::int64_t>(s.desc.height);
+}
 }  // namespace
 
 std::uint64_t MetalDirectBackendOps::resolveOwningTextureId(core::Handle h) const {
@@ -779,12 +785,10 @@ bool MetalDirectBackendOps::resolveSampledTextureIsWritable(core::Handle tex) co
 PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
     const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
     const D9CViewport& viewport, const D9CRect& scissor, bool scissorEnabled) const {
-  (void)scissor;
-  (void)scissorEnabled;
   PendingClearEligibilityInput f{};
   f.requestedAspects = (flags & ~7u) ? 0 : static_cast<std::uint8_t>(flags);
-  // D3D9 Clear ignores D3DRS_SCISSORTESTENABLE; only viewport and pRects clip it.
-  f.scissorEnabled = false;
+  // D3D9 Clear honors D3DRS_SCISSORTESTENABLE (Wine visual.c:1323-1375, R-VERIF-38.2).
+  f.scissorEnabled = scissorEnabled;
   f.viewportCoversAttachment = true;
   f.scissorCoversAttachment = true;
   f.preservesUnclearedAspects = true;
@@ -803,6 +807,7 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
     hasColor = true;
     if (wantColor) {
       f.viewportCoversAttachment &= viewportCovers(viewport, *s);
+      if (scissorEnabled) f.scissorCoversAttachment &= scissorCovers(scissor, *s);
     }
     if (firstColor) {
       compatible &= firstColor->desc.width == s->desc.width &&
@@ -817,6 +822,7 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
   if (const auto* s = findCachedSurface(ds.value); s && s->texture && s->desc.depthStencil) {
     if (wantDs) {
       f.viewportCoversAttachment &= viewportCovers(viewport, *s);
+      if (scissorEnabled) f.scissorCoversAttachment &= scissorCovers(scissor, *s);
     }
     if (firstColor) {
       // D3D9 allows a DS larger than color RTs; exact match is only required
@@ -1607,18 +1613,15 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
                                                core::Handle ds, const D9CViewport& viewport,
                                                const D9CRect& scissor, bool scissorEnabled) {
   if (failed_ || clearRects.size() != clear.rectCount) return logDirectWireFailure(activeSeqId_);
-  (void)scissorEnabled;
   closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::ClearBarrier);
   closeComputeEncoder();
-  // D3D9 Clear ignores the draw scissor (only viewport and pRects clip it).
-  // Pass scissorEnabled=false for this standalone clear pass so scissored
-  // full-viewport clears take hardware MTLLoadActionClear instead of the
-  // legacy Load+Store fill-triangle pipeline.
+  // D3D9 Clear honors D3DRS_SCISSORTESTENABLE alongside viewport and pRects
+  // (Wine visual.c:1323-1375, R-VERIF-38.2).
   const std::array<core::Handle, 4> clearRts =
       (clear.flags & 1u) == 0u ? std::array<core::Handle, 4>{} : rts;
   const core::Handle clearDs = (clear.flags & (2u | 4u)) == 0u ? core::Handle{} : ds;
   const auto facts = resolveAttachmentClearFacts(clearRts, clearDs, clear.flags, viewport, scissor,
-                                                 /*scissorEnabled=*/false);
+                                                 scissorEnabled);
   if (clearRects.empty() && canCoalescePendingClear(facts)) {
     PendingClearState pending{};
     pending.aspects = static_cast<std::uint8_t>(clear.flags & 7u);
@@ -1657,11 +1660,12 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   auto& archive = queue_.shaderArchive();
   auto drawRects = [&](auto encoder, const resources::SurfaceRecord& s) {
     auto drawRect = [&](const D9CRect* r) {
-      // D3D9 Clear ignores the draw scissor; only viewport and pRects clip it (R-VERIF-38.2).
+      // D3D9 Clear honors D3DRS_SCISSORTESTENABLE alongside viewport and pRects (R-VERIF-38.2).
       const auto clip = convert::generated::computeClearClipRect(
           viewport.x, viewport.y, std::int64_t(viewport.x) + viewport.width,
           std::int64_t(viewport.y) + viewport.height, r != nullptr, r ? r->left : 0, r ? r->top : 0,
-          r ? r->right : 0, r ? r->bottom : 0, s.desc.width, s.desc.height);
+          r ? r->right : 0, r ? r->bottom : 0, scissorEnabled, scissor.left, scissor.top,
+          scissor.right, scissor.bottom, s.desc.width, s.desc.height);
       if (!clip) return;
       [encoder setScissorRect:MTLScissorRect{clip->x, clip->y, clip->width, clip->height}];
       [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];

@@ -1013,10 +1013,10 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
 }
 
 // INTZ — FOURCC depth-as-color sampler trick. dxmt9 maps the format
-// onto MTLPixelFormatDepth32Float and exposes both ShaderRead and
-// RenderTarget usage so the same texture can be a depth-stencil target
-// and a sampler source. The format table is asserted directly so the
-// mapping survives refactors of the surface-creation seam.
+// onto MTLPixelFormatDepth32Float_Stencil8 (matching Wine/DXVK and the PE
+// stencil-aspect table) and exposes both ShaderRead and RenderTarget usage
+// so the same texture can be a depth-stencil target and a sampler source.
+// The format table is asserted directly so the mapping survives refactors.
 void testIntzDepthSampleableFormatMapping() {
   checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtINTZ), Format::INTZ,
           "INTZ FOURCC maps to core Format::INTZ");
@@ -1029,16 +1029,17 @@ void testIntzDepthSampleableFormatMapping() {
     check(info->depthStencil, "INTZ is a depth-stencil format");
     check(!info->renderTarget, "INTZ is not a color render target");
     check(!info->compressed, "INTZ is not block-compressed");
-    checkEq(info->bytesPerPixel, 4u, "INTZ is four bytes per pixel (Depth32Float storage)");
-    checkEq(info->backendFormat, BackendPixelFormat::Depth32Float,
-            "INTZ backend pixel format is Depth32Float");
+    checkEq(info->bytesPerPixel, 8u, "INTZ is eight bytes per pixel (Depth32Float_Stencil8 storage)");
+    checkEq(info->backendFormat, BackendPixelFormat::Depth32Float_Stencil8,
+            "INTZ backend pixel format is Depth32Float_Stencil8");
   }
 
   const auto limits = defaultLimits();
   checkEq(dxmt9::convert::toPixelFormat(Format::INTZ, limits),
-          dxmt9::metal_base::PixelFormat::Depth32Float, "INTZ Metal pixel format is Depth32Float");
+          dxmt9::metal_base::PixelFormat::Depth32Float_Stencil8,
+          "INTZ Metal pixel format is Depth32Float_Stencil8");
   check(dxmt9::convert::formatHasDepthAspect(Format::INTZ), "INTZ exposes a depth aspect");
-  check(!dxmt9::convert::formatHasStencilAspect(Format::INTZ), "INTZ has no stencil aspect");
+  check(dxmt9::convert::formatHasStencilAspect(Format::INTZ), "INTZ exposes a stencil aspect");
 
   // INTZ + D3DUSAGE_DEPTHSTENCIL + D3DRTYPE_TEXTURE must be supported.
   check(formatSupportsUsage(Format::INTZ, UsageTexture | UsageDepthStencil, limits),

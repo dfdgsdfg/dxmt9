@@ -297,6 +297,10 @@ struct D9CDevice {
   };
   // Coalesced partial Lock/Unlock dirty-range patches for GPU-busy MANAGED buffers.
   // Fast-path guarded by atomic `hasDirtyManagedPatches` (zero cost when empty).
+  // Lock order: `managedPatchFlushMutex` (outer) -> `dirtyManagedPatchesMutex` (inner);
+  // never hold `dirtyManagedPatchesMutex` across `patchManagedBufferRangesGpu`.
+  std::mutex managedPatchFlushMutex;
+  std::atomic<bool> managedPatchFlushContended{false};
   std::atomic<bool> hasDirtyManagedPatches{false};
   std::mutex dirtyManagedPatchesMutex;
   std::vector<D9CBuffer*> dirtyManagedPatchBuffers DXMT9_GUARDED_BY(dirtyManagedPatchesMutex);

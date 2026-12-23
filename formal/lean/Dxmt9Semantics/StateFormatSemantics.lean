@@ -108,7 +108,7 @@ def semD3d9HasDepth : D3dFormat → Bool
   | _ => false
 
 def semD3d9HasStencil : D3dFormat → Bool
-  | .d24s8 | .d24fs8 => true
+  | .d24s8 | .d24fs8 | .intz => true
   | _ => false
 
 /-- Independent Metal pixel-format raw shader-read channels (before swizzle).
@@ -202,8 +202,8 @@ def toMetalPixelFormat (supportsD24S8 supportsD32FS8 : Bool) : D3dFormat → Met
   | .d24x8 =>
     if supportsD24S8 then .depth24UnormStencil8 else .depth32Float
   | .d16 | .df16 => .depth16Unorm
-  | .d32 | .d32f | .intz | .df24 => .depth32Float
-  | .d24fs8 => .depth32FloatStencil8
+  | .d32 | .d32f | .df24 => .depth32Float
+  | .d24fs8 | .intz => .depth32FloatStencil8
 
 def toShaderReadSwizzle : D3dFormat → SwizzleChannels
   | .x8r8g8b8 | .x8b8g8r8 | .x1r5g5b5 => { r := .red, g := .green, b := .blue, a := .one }
@@ -225,7 +225,7 @@ def formatHasDepthAspect (f : D3dFormat) : Bool :=
 
 def formatHasStencilAspect (f : D3dFormat) : Bool :=
   match f with
-  | .d24s8 | .d24fs8 => true
+  | .d24s8 | .d24fs8 | .intz => true
   | _ => false
 
 /-- **R-VERIF-20.1 (1)**: Composed `(toMetalPixelFormat, toShaderReadSwizzle)`

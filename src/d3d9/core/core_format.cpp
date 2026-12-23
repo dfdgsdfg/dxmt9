@@ -153,18 +153,17 @@ const std::vector<FormatEntry>& formatEntries() {
       {{Format::S8_LOCKABLE, BackendPixelFormat::Unknown, FormatClass::Unsupported, 1, false, false,
         false, true}},
       // INTZ — vendor FOURCC depth-as-color sampler trick. Backed by
-      // Depth32Float on Metal; sampled returns depth in .r. The format
-      // is required to advertise depthStencil=true so CheckDeviceFormat
-      // with D3DUSAGE_DEPTHSTENCIL succeeds; renderTarget stays false
-      // because INTZ is not a color render target.
-      {{Format::INTZ, BackendPixelFormat::Depth32Float, FormatClass::Optional, 4, false, true,
-        false, false}},
-      // DF16 / DF24 — vendor depth-as-texture pseudo-formats, handled like
-      // INTZ (sampleable depth-stencil, not a color render target). DF16 is
-      // 16-bit depth (Depth16Unorm, 2 bpp). DF24 is 24-bit depth, which has
-      // no Metal-native target, so it reuses INTZ's Depth32Float (4 bpp) —
-      // depth precision is over-provisioned, which is safe for the shadow-map
-      // sampling these formats are used for. See specs/d3d9/gap_d3d9.md §C.5.
+      // Depth32Float_Stencil8 on Metal so depth sampling and stencil aspect
+      // match Wine/DXVK and the PE layout table (R16). The format advertises
+      // depthStencil=true so CheckDeviceFormat with D3DUSAGE_DEPTHSTENCIL
+      // succeeds; renderTarget stays false because INTZ is not a color RT.
+      {{Format::INTZ, BackendPixelFormat::Depth32Float_Stencil8, FormatClass::Optional, 8, false,
+        true, false, true}},
+      // DF16 / DF24 — vendor depth-as-texture pseudo-formats (sampleable
+      // depth-stencil, not a color render target). DF16 is 16-bit depth
+      // (Depth16Unorm, 2 bpp). DF24 is 24-bit depth, mapped to Depth32Float
+      // (4 bpp) because Metal has no native depth-only 24-bit format.
+      // See specs/d3d9/gap_d3d9.md §C.5.
       {{Format::DF16, BackendPixelFormat::Depth16Unorm, FormatClass::Optional, 2, false, true,
         false, false}},
       {{Format::DF24, BackendPixelFormat::Depth32Float, FormatClass::Optional, 4, false, true,
