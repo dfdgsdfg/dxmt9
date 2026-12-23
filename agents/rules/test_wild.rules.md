@@ -143,6 +143,7 @@ Before reporting a dxmt9 regression from a wild run, confirm:
 ## Related
 
 - `docs/env/index.md` — `DXMT*` runtime knobs.
+- [wine-prefix](../skills/wine-prefix/SKILL.md) — create, stage, and audit qualified Wine prefixes (`RetinaMode=N` default, `dxmt9`/`dxca` parity).
 - `agents/rules/debug_xcode_metal.rules.md` — capture / counter / signpost
   workflow that assumes a clean Wine baseline.
 - `experiments/README.md` — per-app wild-run conventions and the

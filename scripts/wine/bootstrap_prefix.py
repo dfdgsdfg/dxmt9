@@ -105,6 +105,7 @@ def ensure_mac_driver_retina_mode(
     env = wine.runtime_env(os.environ.copy())
     env["WINEPREFIX"] = str(prefix_path)
     env["WINEDEBUG"] = "-all"
+    env.setdefault("WINEDLLOVERRIDES", "mscoree,mshtml,winemenubuilder.exe=d")
     cp = subprocess.run(
         [
             str(wine.wine_bin()),
@@ -130,6 +131,17 @@ def ensure_mac_driver_retina_mode(
         raise RuntimeError(
             f"failed to set Mac Driver RetinaMode={target} in {prefix_path} "
             f"(returncode={cp.returncode}): {cp.stdout}{cp.stderr}"
+        )
+    wineserver = wine.path / "bin" / "wineserver"
+    if wineserver.is_file() and os.access(wineserver, os.X_OK):
+        subprocess.run(
+            [str(wineserver), "-w"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=env,
         )
     return True
 

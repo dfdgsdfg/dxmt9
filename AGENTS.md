@@ -24,7 +24,7 @@ touching that surface — they encode hard-won constraints, not suggestions:
 | `agents/rules/formal.rules.md` (`formal_proven`, `formal_temporal`) | First-class formal modeling (`R-VERIF-41`): `specs/ -> formal/ -> src/ -> tests/`, `generator` ↔ `generated`, Lean 4 theorem proving/reflection, TLA+/TLC temporal models. |
 | `agents/rules/verification.rules.md` (`verification_rendering`, `verification_shader`) | Formal-bound verification (`@formal-binding`, differential oracles, Ephyra fuzzing, cost/temporal hunting), stateful rendering promotion gates, and shader/AGX/AIR verification. |
 | `agents/rules/test.rules.md` | Traditional unit, GPU, conformance, integration tests and profiler-first performance triage. |
-| `agents/rules/test_wild.rules.md` | Running against real D3D9 binaries under Wine (runtime selection — must use Sikarugir/symbol-exposing `winemac.so`). |
+| `agents/rules/test_wild.rules.md` | Running against real D3D9 binaries under Wine (runtime selection — must use Sikarugir/symbol-exposing `winemac.so`). Workflow: `agents/skills/wine-prefix/SKILL.md`. |
 | `agents/rules/debug_rea.rules.md` | Inspecting target app binaries to understand D3D9 usage, control flow, and compatibility assumptions; provider setup and evidence workflow. Workflow: `agents/skills/binprobe/SKILL.md`. |
 | `agents/rules/trace_perfetto.rules.md` | Capturing or interpreting Perfetto performance traces; evidence qualification and platform limits. Workflows: `agents/skills/cputrace/SKILL.md` and `agents/skills/gputrace/SKILL.md`. |
 | `agents/rules/trace_xctrace.rules.md` | **Profiler-first bottleneck triage**: prefer `xcrun xctrace` (`Time Profiler`/`System Trace`) before adding custom hot-path timers or C-ABI probes; bounded recording and TOC/schema export. |
